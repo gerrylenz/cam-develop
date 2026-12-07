@@ -142,6 +142,7 @@ impl PocketStockModel {
     fn removal_profile(tool: &CuttingToolSpec) -> RemovalProfile {
         match tool.kind.normalize(tool.corner_radius) {
             ToolKind::BallMill => RemovalProfile::BallNose,
+            ToolKind::BullNose if tool.corner_radius > 1e-6 => RemovalProfile::torus(tool.corner_radius),
             ToolKind::TaperMill => RemovalProfile::Unsupported,
             _ => RemovalProfile::FlatEnd,
         }

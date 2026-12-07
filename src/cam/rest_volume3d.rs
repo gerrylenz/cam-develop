@@ -37,7 +37,8 @@
 //!   **plus** cylindrical flute of radius R from the equator toward +axis for
 //!   `max(0, flute_length − R)`. Continuous at the equator (union, no gap/double
 //!   contour). Not a full sphere.
-//! - **BullMill**: not carved — no corner radius in [`RemovalProfile`].
+//! - **Torus** (bull nose): flat bottom to `R − r`, the corner radius r,
+//!   cylinder above ([`Self::carve_torus`]).
 //! - Shank/holder are never cutting geometry.
 //!
 //! # Sweep step
@@ -1547,13 +1548,13 @@ impl RestVolume3D {
                     && match profile {
                         RemovalProfile::FlatEnd => flute_len > 0.0,
                         RemovalProfile::BallNose => flute_len + 1e-12 >= 2.0 * tool_radius,
-                        // Cone: stamped (its rays below), no exact sweep.
-                        RemovalProfile::Cone { .. } | RemovalProfile::Unsupported => false,
+                        // Cone / torus: stamped (their rays below), no exact sweep.
+                        RemovalProfile::Cone { .. } | RemovalProfile::Torus { .. } | RemovalProfile::Unsupported => false,
                     };
                 self.dexel_defer = sweep;
                 match profile {
                     RemovalProfile::Unsupported => {
-                        // No cutting volume — BullMill / undefined solids.
+                        // No cutting volume — undefined solids.
                     }
                     RemovalProfile::BallNose => {
                         if flute_len + 1e-12 < tool_radius {
@@ -1575,6 +1576,19 @@ impl RestVolume3D {
                                 let tip = a + (b - a) * t.min(t1);
                                 carved +=
                                     self.carve_flat_cylinder(tip, axis, tool_radius, flute_len);
+                                if t >= t1 {
+                                    break;
+                                }
+                                t = (t + step / seg).min(t1);
+                            }
+                        }
+                    }
+                    RemovalProfile::Torus { .. } => {
+                        if let (Some(torus), true) = (profile.torus_shape(), flute_len > 0.0) {
+                            let mut t = t0;
+                            while t <= t1 + 1e-9 {
+                                let tip = a + (b - a) * t.min(t1);
+                                carved += self.carve_torus(tip, axis, tool_radius, torus, flute_len);
                                 if t >= t1 {
                                     break;
                                 }
@@ -1644,8 +1658,65 @@ impl RestVolume3D {
                     None,
                 ]
             }),
-            RemovalProfile::Cone { .. } | RemovalProfile::Unsupported => {}
+            RemovalProfile::Cone { .. } | RemovalProfile::Torus { .. } | RemovalProfile::Unsupported => {}
         }
+    }
+
+    /// Bull nose body: flat to `R − r`, the corner (radius `torus.radius_at(h)`),
+    /// then cylinder, `0 ≤ h ≤ flute_len` along `axis`. Cells by centre;
+    /// display rays exactly for a vertical axis (as [`Self::carve_cone`]).
+    pub fn carve_torus(
+        &mut self,
+        tip: DVec3,
+        axis: DVec3,
+        radius: f64,
+        torus: crate::cam::heightfield::TorusShape,
+        flute_len: f64,
+    ) -> usize {
+        let axis = axis.normalize_or_zero();
+        if axis.length_squared() < 1e-12 || radius <= 0.0 || flute_len <= 0.0 {
+            return 0;
+        }
+        let pad_r = self.effective_radius(radius) - radius;
+        let far = tip + axis * flute_len;
+        let cs = self.cell_size();
+        let pad = radius + pad_r + cs.x.max(cs.y).max(cs.z);
+        let min = tip.min(far) - DVec3::splat(pad);
+        let max = tip.max(far) + DVec3::splat(pad);
+        let Some((ix0, iy0, iz0, ix1, iy1, iz1)) = self.cell_range_for_aabb(min, max) else {
+            return 0;
+        };
+        let bmin = self.bounds.min;
+        let nx = self.nx;
+        let ny = self.ny;
+        let mut n = 0usize;
+        for iz in iz0..=iz1 {
+            for iy in iy0..=iy1 {
+                for ix in ix0..=ix1 {
+                    let i = Self::index(nx, ny, ix, iy, iz);
+                    if !self.occupied[i] {
+                        continue;
+                    }
+                    let p = cell_center_at(bmin, cs, ix, iy, iz);
+                    if point_in_torus(p, tip, axis, radius, pad_r, torus, flute_len) {
+                        Arc::make_mut(&mut self.occupied)[i] = false;
+                        n += 1;
+                    }
+                }
+            }
+        }
+        if (axis - DVec3::Z).length_squared() < 1e-18 {
+            let (r_out, z_top) = (radius + pad_r, tip.z + flute_len);
+            self.dexel_carve(min, max, |x, y| {
+                let d = (x - tip.x).hypot(y - tip.y);
+                if d > r_out {
+                    return [None, None];
+                }
+                [Some((tip.z + torus.height_at((d - pad_r).max(0.0), radius), z_top)), None]
+            });
+        }
+        self.note_cells_cleared(n);
+        n
     }
 
     /// Chamfer mill body: cone from the tip (radius `cone.radius_at(h)`) up to
@@ -2058,6 +2129,25 @@ pub fn point_in_cone(
     (d - axis * h).length_squared() <= r * r
 }
 
+/// `p` inside the bull nose body (radius `torus.radius_at(h)` + `pad`).
+pub fn point_in_torus(
+    p: DVec3,
+    tip: DVec3,
+    axis: DVec3,
+    radius: f64,
+    pad: f64,
+    torus: crate::cam::heightfield::TorusShape,
+    flute_len: f64,
+) -> bool {
+    let d = p - tip;
+    let h = d.dot(axis);
+    if h < -1e-12 || h > flute_len + 1e-12 {
+        return false;
+    }
+    let r = torus.radius_at(h, radius) + pad;
+    (d - axis * h).length_squared() <= r * r
+}
+
 pub fn point_in_ball_nose(
     p: DVec3,
     tip: DVec3,
@@ -2240,6 +2330,24 @@ mod cone_tests {
 
     /// The chamfer mill body: cone from the tip up to the tool radius, then
     /// the cylinder, up to the flute length.
+    #[test]
+    fn point_in_torus_body() {
+        // Ø10, r = 2: flat to 3, corner to 5 at h = 2.
+        let t = crate::cam::heightfield::TorusShape { corner_r: 2.0 };
+        let tip = DVec3::ZERO;
+        let inside = |x: f64, z: f64| point_in_torus(DVec3::new(x, 0.0, z), tip, DVec3::Z, 5.0, 0.0, t, 20.0);
+        assert!(inside(3.0, 0.0) && !inside(3.1, 0.0), "flat bottom to R − r");
+        // On the corner at 45°: d = 3 + 2·sin45, h = 2 − 2·cos45.
+        let (d, h) = (3.0 + 2.0 * 0.5_f64.sqrt(), 2.0 - 2.0 * 0.5_f64.sqrt());
+        assert!(inside(d - 0.01, h) && !inside(d + 0.01, h));
+        assert!(inside(5.0, 2.0) && inside(5.0, 10.0) && !inside(5.1, 10.0), "cylinder above the corner");
+        assert!(!inside(0.0, 20.1) && !inside(0.0, -0.1));
+        // Limits: r → 0 is the flat end, r = R the ball.
+        assert_eq!(t.height_at(1.0, 5.0), 0.0);
+        let ball = crate::cam::heightfield::TorusShape { corner_r: 5.0 };
+        assert!((ball.height_at(3.0, 5.0) - (5.0 - 4.0)).abs() < 1e-12);
+    }
+
     #[test]
     fn point_in_cone_body() {
         let cone = crate::cam::heightfield::ConeShape { tan_half: 1.0, tip_r: 0.1 };

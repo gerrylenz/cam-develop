@@ -180,7 +180,7 @@ pub fn plan_surface_domain(input: DomainPlanInput<'_>) -> Result<SurfaceDomainPl
     let t0 = Instant::now();
     let mut notes = Vec::new();
     let profile = RemovalProfile::from_tool(input.tool);
-    if matches!(profile, RemovalProfile::Unsupported) {
+    if matches!(profile, RemovalProfile::Unsupported | RemovalProfile::Torus { .. }) {
         return Err(t!("finish3d.domain.unsupported_profile").into());
     }
 

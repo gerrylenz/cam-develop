@@ -48,9 +48,10 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - Schaftfräser nur auf flachen Bereichen
   - andere Werkzeuge werden abgelehnt
   - Hinterschnitte gelten als unerreichbar
-- **Torusfräser:** Der Eckenradius wird im Materialabtrag nicht abgebildet.
-  Deshalb gibt es mit Torusfräsern keine Restbearbeitung und keine
-  3D-Restsimulation.
+- **Torusfräser:** Materialabtrag, Restbearbeitung und Bauteilprüfung
+  rechnen mit dem Eckenradius. Eingriffsprüfung und Materialkontakt beim
+  Planfräsen rechnen ihn noch als flachen Zylinder; sie melden damit eher zu
+  viel Eingriff als zu wenig.
 - Bohrer, Zentrierbohrer und Gewindefräser werden im Materialabtrag nur als
   flache Scheibe angenähert.
 - **Kein Gewindebohren** (kein G84/G33); Gewinde werden nur gefräst.

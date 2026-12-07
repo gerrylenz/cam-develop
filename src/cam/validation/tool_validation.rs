@@ -184,10 +184,16 @@ pub fn check_tool(
 
     // Phase 10.3 — 3D cutting-body support (RestVolume3D / RemovalProfile).
     match tool.kind.normalize(tool.corner_radius) {
-        ToolKind::BullNose => {
+        // Torusfräser (accepted 2026-12-07): its corner is modelled in the
+        // material removal; a corner wider than the tool radius is no tool.
+        ToolKind::BullNose if tool.corner_radius > tool.diameter * 0.5 + 1e-9 => {
             report.push(
-                FeasibilityStatus::Limited,
-                t!("validation.bull_mill_3d"),
+                FeasibilityStatus::Infeasible,
+                t!(
+                    "validation.bull_corner_too_big",
+                    r = format!("{:.3}", tool.corner_radius),
+                    big_r = format!("{:.3}", tool.diameter * 0.5)
+                ),
             );
         }
         ToolKind::BallMill => {

@@ -612,7 +612,7 @@ pub fn assess_surface_normalized(
     let mut messages = Vec::new();
     if matches!(
         profile,
-        RemovalProfile::Unsupported | RemovalProfile::FlatEnd
+        RemovalProfile::Unsupported | RemovalProfile::Torus { .. } | RemovalProfile::FlatEnd
     ) {
         return empty_metrics(
             SurfaceNormStatus::UnsupportedGeometry,

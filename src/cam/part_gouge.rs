@@ -56,6 +56,38 @@ impl GougeHit {
     }
 }
 
+/// A tool body of revolution with a profiled end (cone of a chamfer mill,
+/// corner of a bull nose): height of its surface above the tip at radial
+/// distance `d`, and its radius at height `h`.
+trait RevolvedBody {
+    fn surface_h(&self, d: f64) -> f64;
+    fn radius_at(&self, h: f64) -> f64;
+}
+
+impl RevolvedBody for crate::cam::heightfield::ConeShape {
+    fn surface_h(&self, d: f64) -> f64 {
+        self.height_at(d)
+    }
+    fn radius_at(&self, h: f64) -> f64 {
+        self.tip_r + h.max(0.0) * self.tan_half
+    }
+}
+
+/// Bull nose corner of a tool of radius `radius`.
+struct TorusBody {
+    t: crate::cam::heightfield::TorusShape,
+    radius: f64,
+}
+
+impl RevolvedBody for TorusBody {
+    fn surface_h(&self, d: f64) -> f64 {
+        self.t.height_at(d, self.radius)
+    }
+    fn radius_at(&self, h: f64) -> f64 {
+        self.t.radius_at(h, self.radius)
+    }
+}
+
 /// Part material along vertical rays over a world XY window.
 #[derive(Debug, Clone)]
 pub struct PartGougeChecker {
@@ -328,6 +360,8 @@ impl PartGougeChecker {
     }
 
     /// First place where `path` (all motions) cuts into the part, or `None`.
+    /// Cone and bull nose: their surface (stamps); ball: its sweep; other
+    /// tools: the flat cylinder.
     pub fn check(
         &self,
         path: &Toolpath,
@@ -350,11 +384,17 @@ impl PartGougeChecker {
             // Chamfer / taper mill: sampled cone stamps; a tilted cone (3+1,
             // 2026-12-06) as a stack of short cylinders, each with the radius
             // of its upper end (encloses the cone).
-            if let Some(cone) = profile.cone_shape() {
+            // Bull nose: the same stamps with the corner's surface.
+            let body: Option<Box<dyn RevolvedBody>> = match (profile.cone_shape(), profile.torus_shape()) {
+                (Some(c), _) => Some(Box::new(c)),
+                (None, Some(t)) => Some(Box::new(TorusBody { t, radius })),
+                _ => None,
+            };
+            if let Some(body) = body {
                 let hit = if vertical {
-                    self.cone_stamps(a, b, radius, r, cone, flute_len, i)
+                    self.cone_stamps(a, b, radius, r, body.as_ref(), flute_len, i)
                 } else {
-                    self.tilted_cone_stamps(a, b, axis, radius, r, cone, flute_len, i)
+                    self.tilted_cone_stamps(a, b, axis, radius, r, body.as_ref(), flute_len, i)
                 };
                 if hit.is_some() {
                     return hit;
@@ -411,7 +451,7 @@ impl PartGougeChecker {
         b: DVec3,
         radius: f64,
         r: f64,
-        cone: crate::cam::heightfield::ConeShape,
+        cone: &dyn RevolvedBody,
         flute_len: f64,
         segment: usize,
     ) -> Option<GougeHit> {
@@ -429,7 +469,7 @@ impl PartGougeChecker {
                     if d > r {
                         return [None, None];
                     }
-                    [Some((tip.z + cone.height_at(d + tol), tip.z + flute_len)), None]
+                    [Some((tip.z + cone.surface_h(d + tol), tip.z + flute_len)), None]
                 },
                 segment,
             );
@@ -453,19 +493,19 @@ impl PartGougeChecker {
         axis: DVec3,
         radius: f64,
         r: f64,
-        cone: crate::cam::heightfield::ConeShape,
+        cone: &dyn RevolvedBody,
         flute_len: f64,
         segment: usize,
     ) -> Option<GougeHit> {
         let tol = radius - r;
-        let t_full = cone.height_at(radius).min(flute_len);
+        let t_full = cone.surface_h(radius).min(flute_len);
         let n = ((t_full / 0.1).ceil() as usize).clamp(1, 40);
         let step = t_full / n as f64;
         // (t0, t1, radius² less the tolerance) of every slice.
         let mut slices: Vec<(f64, f64, f64)> = (0..n)
             .map(|k| {
                 let t1 = (k + 1) as f64 * step;
-                let rr = (cone.tip_r + t1 * cone.tan_half).min(radius) - tol;
+                let rr = cone.radius_at(t1).min(radius) - tol;
                 (k as f64 * step, t1, rr.max(0.0).powi(2))
             })
             .filter(|s| s.2 > 0.0)

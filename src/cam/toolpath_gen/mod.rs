@@ -713,6 +713,9 @@ fn remaining_stock_vs_profile(
                 crate::cam::heightfield::RemovalProfile::Cone { .. } => {
                     tip_f.z + profile.cone_shape().map_or(0.0, |c| c.height_at(d2.sqrt()))
                 }
+                crate::cam::heightfield::RemovalProfile::Torus { .. } => {
+                    tip_f.z + profile.torus_shape().map_or(0.0, |t| t.height_at(d2.sqrt(), r))
+                }
                 crate::cam::heightfield::RemovalProfile::Unsupported => tip_f.z,
             };
             if let Some(top) = hf.sample_z(x, y) {

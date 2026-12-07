@@ -75,6 +75,11 @@ fn tool_ok(tool: &CuttingToolSpec) -> Result<(f64, RemovalProfile), ThreeDFinish
         RemovalProfile::Cone { .. } => Err(ThreeDFinishingError::UnsupportedTool(
             t!("finish3d.generate.chamfer_tool").into(),
         )),
+        // 3D finishing with a bull nose: not supported (only its material
+        // removal is modelled).
+        RemovalProfile::Torus { .. } => Err(ThreeDFinishingError::UnsupportedTool(
+            t!("finish3d.generate.bull_nose").into(),
+        )),
     }
 }
 

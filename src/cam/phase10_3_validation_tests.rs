@@ -134,28 +134,21 @@ mod tests {
         }
     }
 
+    /// Torusfräser (accepted 2026-12-07, was „Unsupported“ in Phase 10.3):
+    /// a bull nose is its own profile — never the flat end or the ball — and
+    /// carves its corner; a bull nose without a corner radius stays
+    /// unsupported; a corner wider than R is refused.
     #[test]
     fn phase103_bullmill_not_flat_or_ball() {
-        assert_eq!(
-            RemovalProfile::from_tool_kind(ToolKind::BullNose),
-            RemovalProfile::Unsupported
-        );
+        assert_eq!(RemovalProfile::from_tool_kind(ToolKind::BullNose), RemovalProfile::Unsupported);
         assert!(!RemovalProfile::Unsupported.is_supported_for_rest3d());
-        assert_ne!(
-            RemovalProfile::from_tool_kind(ToolKind::BullNose),
-            RemovalProfile::FlatEnd
-        );
-        assert_ne!(
-            RemovalProfile::from_tool_kind(ToolKind::BullNose),
-            RemovalProfile::BallNose
-        );
-        // EndMill + corner radius must normalize to Unsupported (not FlatEnd).
         let mut end_with_corner = CuttingToolSpec::end_mill(ToolId(98), "CR", 10.0);
         end_with_corner.corner_radius = 1.5;
-        assert_eq!(
-            RemovalProfile::from_tool(&end_with_corner),
-            RemovalProfile::Unsupported
-        );
+        let p = RemovalProfile::from_tool(&end_with_corner);
+        assert_eq!(p, RemovalProfile::Torus { corner_radius_um: 1500 });
+        assert!(p.is_supported_for_rest3d());
+        assert_ne!(p, RemovalProfile::FlatEnd);
+        assert_ne!(p, RemovalProfile::BallNose);
 
         let mut tool = CuttingToolSpec::end_mill(ToolId(99), "Bull", 10.0);
         tool.kind = ToolKind::BullNose;
@@ -185,22 +178,13 @@ mod tests {
         );
         op.depth = 10.0;
         let report = check_tool(&feat, &op, Some(&tool));
-        assert!(
-            matches!(
-                report.status,
-                FeasibilityStatus::Limited | FeasibilityStatus::Infeasible
-            ),
-            "BullMill must be Limited/Infeasible, got {:?}",
-            report.status
-        );
-        assert!(
-            report.messages.iter().any(|m| m.contains("BullMill")),
-            "{:?}",
-            report.messages
-        );
+        assert_eq!(report.status, FeasibilityStatus::Feasible, "{:?}", report.messages);
+        tool.corner_radius = 5.5;
+        let report = check_tool(&feat, &op, Some(&tool));
+        assert_eq!(report.status, FeasibilityStatus::Infeasible, "{:?}", report.messages);
 
-        let mut v = RestVolume3D::from_stock(&box_stock(), 2.0);
-        let before = v.occupied_count();
+        // The corner leaves material that the flat end would take: one pass
+        // Ø10 r = 2 at z = 10 into a stock 20 high, cells of 0.5 mm.
         let tp = Toolpath::new(
             ToolpathId(1),
             "x",
@@ -209,9 +193,20 @@ mod tests {
                 ToolpathPoint::xyz(dvec3(30.0, 20.0, 10.0), MotionType::Feed),
             ],
         );
-        let n = v.apply_toolpath_append(&tp, 1.0, 5.0, DVec3::Z, RemovalProfile::Unsupported, 20.0);
-        assert_eq!(n, 0);
-        assert_eq!(v.occupied_count(), before);
+        let carve = |profile| {
+            let mut v = RestVolume3D::from_stock(&box_stock(), 0.5);
+            let before = v.occupied_count();
+            let n = v.apply_toolpath_append(&tp, 1.0, 5.0, DVec3::Z, profile, 20.0);
+            assert_eq!(before - v.occupied_count(), n);
+            n
+        };
+        let (flat, torus, ball) = (
+            carve(RemovalProfile::FlatEnd),
+            carve(RemovalProfile::torus(2.0)),
+            carve(RemovalProfile::BallNose),
+        );
+        assert!(ball < torus && torus < flat, "ball {ball} < torus {torus} < flat {flat}");
+        assert_eq!(carve(RemovalProfile::Unsupported), 0);
     }
 
     fn path_parts(points: &[DVec3], parts: usize) -> Toolpath {

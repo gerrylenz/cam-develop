@@ -23,6 +23,8 @@
 //! - [`RemovalProfile::BallNose`] — BallMill: lower hemisphere
 //!   `z = tip_z + R − √(R² − d²)` (tool axis = field +Z). Error ≤ one cell
 //!   diagonally when the true axis differs from the field height axis.
+//! - [`RemovalProfile::Torus`] — bull nose (corner radius r): flat to
+//!   `R − r`, then the quarter circle `z = tip_z + r − √(r² − (d − R + r)²)`.
 //!
 //! Rapids never cut. Frame changes use [`HeightField::remap_remaining_to_frame`].
 
@@ -44,9 +46,12 @@ pub enum RemovalProfile {
     FlatEnd,
     /// Ball-nose: southern hemisphere (tip = south pole) + cylindrical flute (Phase 10.2).
     BallNose,
-    /// Cutting volume not modelled (Phase 10.3): BullMill / unknown solids.
+    /// Cutting volume not modelled (Phase 10.3): unknown solids.
     /// Must not be silently treated as FlatEnd or BallNose.
     Unsupported,
+    /// Bull nose (Torusfräser): flat bottom up to `R − r`, the corner a
+    /// quarter circle of radius `corner_radius_um` µm, cylinder above.
+    Torus { corner_radius_um: u32 },
     /// Chamfer mill: cone from the flat tip (radius `tip_radius_um` µm) with
     /// half angle `half_angle_mdeg` (milli-degrees) up to the tool radius,
     /// cylinder above. Integers keep the profile `Eq` / `Copy`.
@@ -74,10 +79,41 @@ impl ConeShape {
     }
 }
 
+/// Corner of a bull nose: tool radius at height `h` above the tip and
+/// height of the surface at radial distance `d` (tool radius `radius`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TorusShape {
+    /// Corner radius r [mm] (0 < r ≤ R).
+    pub corner_r: f64,
+}
+
+impl TorusShape {
+    /// Radius of the tool body at height `h` ≥ 0 above the tip.
+    pub fn radius_at(&self, h: f64, radius: f64) -> f64 {
+        let r = self.corner_r.min(radius);
+        if h >= r {
+            return radius;
+        }
+        let dy = r - h.max(0.0);
+        radius - r + (r * r - dy * dy).max(0.0).sqrt()
+    }
+
+    /// Height above the tip of the tool surface at radial distance `d`
+    /// (d ≤ R − r → 0; beyond R: the corner's top, r).
+    pub fn height_at(&self, d: f64, radius: f64) -> f64 {
+        let r = self.corner_r.min(radius);
+        let dx = (d - (radius - r)).max(0.0);
+        if dx >= r {
+            return r;
+        }
+        r - (r * r - dx * dx).max(0.0).sqrt()
+    }
+}
+
 impl RemovalProfile {
     #[cfg(test)]
     /// Map a stored tool kind. Prefer [`Self::from_tool`] when corner radius is known —
-    /// `EndMill` with `corner_radius > 0` normalizes to BullMill → Unsupported.
+    /// `EndMill` with `corner_radius > 0` normalizes to BullNose → Torus.
     pub fn from_tool_kind(kind: ToolKind) -> Self {
         Self::from_tool_kind_and_corner(kind, 0.0)
     }
@@ -85,6 +121,7 @@ impl RemovalProfile {
     pub fn from_tool_kind_and_corner(kind: ToolKind, corner_radius: f64) -> Self {
         match kind.normalize(corner_radius) {
             ToolKind::BallMill => Self::BallNose,
+            ToolKind::BullNose if corner_radius > 1e-6 => Self::torus(corner_radius),
             ToolKind::BullNose => Self::Unsupported,
             ToolKind::EndMill | ToolKind::FaceMill => Self::FlatEnd,
             // Drills / chamfer / taper: HF disk approximation (existing); not BullMill.
@@ -108,6 +145,19 @@ impl RemovalProfile {
             }
         }
         Self::from_tool_kind_and_corner(tool.kind, tool.corner_radius)
+    }
+
+    /// Bull nose profile from its corner radius [mm].
+    pub fn torus(corner_radius: f64) -> Self {
+        Self::Torus { corner_radius_um: (corner_radius.max(0.0) * 1000.0).round().max(1.0) as u32 }
+    }
+
+    /// The corner of a [`Self::Torus`] profile.
+    pub fn torus_shape(self) -> Option<TorusShape> {
+        match self {
+            Self::Torus { corner_radius_um } => Some(TorusShape { corner_r: corner_radius_um as f64 / 1000.0 }),
+            _ => None,
+        }
     }
 
     /// Cone profile from half angle [deg] and tip radius [mm].
@@ -640,6 +690,32 @@ impl HeightField {
         }
     }
 
+    /// Bull nose: flat to `R − r`, then the corner (tool axis = field +Z).
+    pub fn mill_torus(&mut self, x: f64, y: f64, tip_z: f64, radius: f64, torus: TorusShape) {
+        let r = radius.max(1e-9);
+        let r2 = r * r;
+        let sx = self.aabb.size().x / self.nx as f64;
+        let sy = self.aabb.size().y / self.ny as f64;
+        let margin = r + sx.max(sy);
+        for iy in 0..self.ny {
+            for ix in 0..self.nx {
+                let (cx, cy) = self.cell_center(ix, iy);
+                if (cx - x).abs() > margin || (cy - y).abs() > margin {
+                    continue;
+                }
+                let d2 = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+                if d2 > r2 + 1e-12 {
+                    continue;
+                }
+                let z_surf = (tip_z + torus.height_at(d2.sqrt(), r)).clamp(self.z_bottom, self.z_top);
+                let i = iy * self.nx + ix;
+                if self.heights[i] > z_surf && self.heights[i] > self.z_bottom + 1e-12 {
+                    self.heights[i] = z_surf;
+                }
+            }
+        }
+    }
+
     fn mill_profile(&mut self, x: f64, y: f64, tip_z: f64, radius: f64, profile: RemovalProfile) {
         match profile {
             RemovalProfile::FlatEnd => self.mill_disk(x, y, tip_z, radius),
@@ -647,6 +723,11 @@ impl HeightField {
             RemovalProfile::Cone { .. } => {
                 if let Some(c) = profile.cone_shape() {
                     self.mill_cone(x, y, tip_z, radius, c);
+                }
+            }
+            RemovalProfile::Torus { .. } => {
+                if let Some(t) = profile.torus_shape() {
+                    self.mill_torus(x, y, tip_z, radius, t);
                 }
             }
             RemovalProfile::Unsupported => {}
@@ -1763,6 +1844,30 @@ mod tests {
             z_side_ball > z_side_flat + 0.5,
             "ball must leave more material at rim than flat disk ({z_side_ball} vs {z_side_flat})"
         );
+    }
+
+    /// Torusfräser (accepted 2026-12-07): flat to R − r, then the corner.
+    #[test]
+    fn bull_nose_flat_centre_and_corner() {
+        let stock = StockBox::from_aabb(Aabb { min: dvec3(0.0, 0.0, 0.0), max: dvec3(40.0, 40.0, 20.0) }, 0.0);
+        let frame = CutFrame::from_approach(dvec3(20.0, 20.0, 20.0), DVec3::Z);
+        let mut hf = HeightField::from_stock_in_frame(&stock, 160, &frame);
+        let (tip_z, r, rc) = (-4.0, 5.0, 2.0);
+        let t = RemovalProfile::torus(rc).torus_shape().unwrap();
+        hf.mill_torus(0.0, 0.0, tip_z, r, t);
+        // Flat up to R − r = 3.
+        for d in [0.0, 1.5, 2.8] {
+            assert!((hf.sample_z(d, 0.0).unwrap() - tip_z).abs() < 0.05, "flat at {d}");
+        }
+        // On the corner: z = tip + r − √(r² − (d − 3)²).
+        let d = 4.5;
+        let expect = tip_z + rc - (rc * rc - (d - 3.0_f64).powi(2)).sqrt();
+        assert!((hf.sample_z(d, 0.0).unwrap() - expect).abs() < 0.2, "{} vs {expect}", hf.sample_z(d, 0.0).unwrap());
+        assert!(hf.sample_z(d, 0.0).unwrap() > tip_z + 0.3);
+        // The tool profile matches: Unsupported only without a corner.
+        let mut tool = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "T", 10.0);
+        tool.corner_radius = rc;
+        assert_eq!(RemovalProfile::from_tool(&tool), RemovalProfile::torus(rc));
     }
 
     #[test]

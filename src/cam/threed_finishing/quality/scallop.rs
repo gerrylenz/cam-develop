@@ -305,7 +305,7 @@ pub fn assess_scallop_continuous(
         n_not: 0,
     };
 
-    if matches!(profile, RemovalProfile::Unsupported) {
+    if matches!(profile, RemovalProfile::Unsupported | RemovalProfile::Torus { .. }) {
         return (
             ScallopSummary {
                 n_pairs: 0,

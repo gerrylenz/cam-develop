@@ -309,7 +309,7 @@ pub fn assess_coverage_ex(
                     }
                 }
             }
-            RemovalProfile::Cone { .. } | RemovalProfile::Unsupported => (CoverageClass::Uncertain, None),
+            RemovalProfile::Cone { .. } | RemovalProfile::Unsupported | RemovalProfile::Torus { .. } => (CoverageClass::Uncertain, None),
         };
 
         if matches!(class, CoverageClass::MachinableUncovered) {
@@ -464,7 +464,7 @@ pub fn assess_coverage_ex(
     let ok = n_unc <= tot / 5
         && mach > 0
         && mach_pct >= 40.0
-        && !matches!(profile, RemovalProfile::Unsupported);
+        && !matches!(profile, RemovalProfile::Unsupported | RemovalProfile::Torus { .. });
 
     if n_uncov > 0 {
         messages.push(t!(

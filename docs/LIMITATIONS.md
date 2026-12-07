@@ -47,9 +47,10 @@ This page lists every limitation the code shows.
   - flat end mills only on flat areas
   - other tools are rejected
   - undercuts count as unreachable
-- **Bull nose mills:** the corner radius is not modelled in the material
-  removal. So there is no rest machining and no 3D rest simulation with bull
-  nose mills.
+- **Bull nose mills:** material removal, rest machining and the part check
+  use the corner radius. The engagement guard and the material contact of
+  facing still treat it as a flat cylinder; they report too much engagement
+  rather than too little.
 - Drills, spot drills and thread mills are approximated as a flat disc in the
   material removal.
 - **No tapping** (no G84/G33); threads are milled only.

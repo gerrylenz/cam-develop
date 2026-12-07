@@ -273,6 +273,25 @@ fn control_harmless_path_is_exported() {
     assert!(export(&mut s), "{}", s.status);
 }
 
+/// Torusfräser (accepted 2026-12-07): with its corner modelled in the
+/// material removal a bull nose path is exported (it was refused as
+/// „profile unsupported“), and the checks still refuse it into the table.
+#[test]
+fn bull_nose_path_is_exported_and_checked() {
+    let bull = |s: &mut AppState| {
+        let t = s.cam.tools.get_mut(&ToolId(9_101)).unwrap();
+        t.corner_radius = 1.0;
+        assert_eq!(t.kind.normalize(t.corner_radius), crate::cam::tool::ToolKind::BullNose);
+    };
+    let mut s = state_with_path(HARMLESS);
+    bull(&mut s);
+    assert!(export(&mut s), "{}", s.status);
+    let mut s = state_with_path(FEED_INTO_TABLE);
+    bull(&mut s);
+    assert_eq!(collision_check(&mut s), CollisionCheckStatus::CheckedWithFindings);
+    assert!(!export(&mut s), "bull nose into the table was exported");
+}
+
 /// Befund 1 — a collision found by 14.28 blocks the export.
 #[test]
 fn found_collision_blocks_export() {

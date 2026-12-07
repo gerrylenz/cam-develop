@@ -219,7 +219,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
         };
     }
 
-    if matches!(input.profile, RemovalProfile::Unsupported) {
+    if matches!(input.profile, RemovalProfile::Unsupported | RemovalProfile::Torus { .. }) {
         let q = assess(
             input.brep,
             input.toolpath,
