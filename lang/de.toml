@@ -2898,6 +2898,7 @@ out_of_limits = "Werkzeugorientierung nicht erreichbar: {axis}={angle}° außerh
 rotary_unconfigured = "Rotationsachsen-Kinematik (Lage, Richtung, Verfahrgrenzen) nicht konfiguriert"
 machine_frame = "Maschinen-Koordinatenrahmen der Aufspannung nicht eindeutig"
 limits = "Verfahrgrenzen der Rotationsachse nicht konfiguriert"
+not_mounted = "Teil nicht im Futter der Drehachse gespannt (liegt auf dem Tisch) — Umspannen nötig"
 [machine]
 jaw_neg_x = "Spannbacke −X"
 jaw_pos_x = "Spannbacke +X"

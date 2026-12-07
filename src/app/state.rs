@@ -90,6 +90,10 @@ pub struct AppState {
     /// „Auf A-Achse spannen“: applied after the queued re-import (no table
     /// placement; mount, G54, axis centre, chuck).
     pub pending_mount: Option<crate::app::part_pose::MountRequest>,
+    /// Tests: the part counts as held on the rotary axis without a chuck
+    /// mount (rotary positions allowed, as before 2026-12-08).
+    #[cfg(test)]
+    pub test_part_on_axis: bool,
     /// Setup → Achsen: length of the part inside the jaws and which end.
     pub mount_clamp_len: f64,
     pub mount_flip: bool,
@@ -179,6 +183,8 @@ impl AppState {
             model_pose: glam::DMat4::IDENTITY,
             pending_reimport: None,
             pending_mount: None,
+            #[cfg(test)]
+            test_part_on_axis: false,
             mount_clamp_len: 0.0,
             mount_flip: false,
             chuck_align: false,
@@ -676,6 +682,13 @@ impl AppState {
         self.replace_model(document, scene);
         self.model_pose = pose.unwrap_or(glam::DMat4::IDENTITY);
         self.cam_engine.step_pose = pose;
+        // Rotary positions (and the features they turn up) only for a part
+        // clamped in the chuck; on the table the axis cannot turn it.
+        self.cam_engine.machine_kinematics.part_off_axis = self.pending_mount.is_none();
+        #[cfg(test)]
+        if self.test_part_on_axis {
+            self.cam_engine.machine_kinematics.part_off_axis = false;
+        }
         let mut out = String::new();
         if let Some(doc) = self.document.as_mut() {
             match self.cam_engine.run_recognition(doc) {

@@ -1873,6 +1873,10 @@ impl CamSession {
         // M36 — material for the entry / engagement guard: stock minus every
         // *accepted* milling path (all strategies, incl. slots and drills).
         let mut guard_hf: Option<HeightField> = None;
+        // The guard's and the planning field's fields of the frames left
+        // behind (setups in other rotary positions, see `switch_frame`).
+        let mut guard_kept: Vec<HeightField> = Vec::new();
+        let mut rest_kept: Vec<HeightField> = Vec::new();
         // Accepted paths in plan order: material state of the engagement measurement.
         let mut engagement_priors: Vec<crate::cam::engagement_angle::PriorCut> = Vec::new();
         let mut engagement_warned = 0usize;
@@ -1999,11 +2003,7 @@ impl CamSession {
                     }
                     Some(hf) => {
                         if !hf.frame_matches(&job_frame) {
-                            *hf = hf.remap_remaining_to_frame(
-                                stock,
-                                &job_frame,
-                                self.heightfield_resolution,
-                            );
+                            hf.switch_frame(stock, &job_frame, self.heightfield_resolution, &mut guard_kept);
                         }
                     }
                 }
@@ -2038,11 +2038,7 @@ impl CamSession {
                         }
                         Some(hf) => {
                             if !hf.frame_matches(&job_frame) {
-                                *hf = hf.remap_remaining_to_frame(
-                                    stock,
-                                    &job_frame,
-                                    self.heightfield_resolution,
-                                );
+                                hf.switch_frame(stock, &job_frame, self.heightfield_resolution, &mut rest_kept);
                                 current_rest_frame = Some(job_frame);
                             }
                         }
@@ -5586,6 +5582,7 @@ impl CamSession {
             None => HeightField::from_stock(&stock, res),
         };
         let mut hf: Option<HeightField> = None;
+        let mut kept: Vec<HeightField> = Vec::new();
         if self.playback_cumulative {
             if let Some(end) = self.toolpath_playback_order.iter().position(|id| *id == active) {
                 for tid in &self.toolpath_playback_order[..end] {
@@ -5598,7 +5595,7 @@ impl CamSession {
                     match frame {
                         Some(f) => {
                             if !h.frame_matches(&f) {
-                                *h = h.remap_remaining_to_frame(&stock, &f, res);
+                                h.switch_frame(&stock, &f, res, &mut kept);
                             }
                             h.apply_toolpath_append_with_profile_ex(path, 1.0, radius, step, profile, Some(f.z));
                         }
@@ -5611,7 +5608,10 @@ impl CamSession {
         }
         let frame = self.toolpath_frames.get(&active).copied();
         Some(match (hf, frame) {
-            (Some(h), Some(f)) if !h.frame_matches(&f) => h.remap_remaining_to_frame(&stock, &f, res),
+            (Some(mut h), Some(f)) if !h.frame_matches(&f) => {
+                h.switch_frame(&stock, &f, res, &mut kept);
+                h
+            }
             (Some(h), Some(_)) => h,
             (Some(h), None) if h.frame.is_none() => h,
             (_, f) => fresh(f),
@@ -5646,6 +5646,7 @@ impl CamSession {
                 .position(|id| *id == active_id)
                 .unwrap_or(0);
             let mut built: Option<HeightField> = None;
+            let mut kept: Vec<HeightField> = Vec::new();
             for (i, tid) in self.toolpath_playback_order[..=end_idx].iter().enumerate() {
                 let Some(path) = self.toolpaths.get(tid).cloned() else {
                     continue;
@@ -5695,11 +5696,7 @@ impl CamSession {
                     (Some(hf), Some(f)) => {
                         if !hf.frame_matches(&f) {
                             let t0 = Instant::now();
-                            *hf = hf.remap_remaining_to_frame(
-                                &stock,
-                                &f,
-                                self.heightfield_resolution,
-                            );
+                            hf.switch_frame(&stock, &f, self.heightfield_resolution, &mut kept);
                             hf_reset_ms += t0.elapsed().as_secs_f64() * 1000.0;
                         }
                         let t1 = Instant::now();

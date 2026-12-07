@@ -150,6 +150,8 @@ impl AppState {
     fn apply_loaded_project(&mut self, project_path: &Path, project: CamProjectFile, warning: Option<String>) -> ProjectLoad {
         match self.cam.apply_project(&mut self.scene, &project) {
             Ok(()) => {
+                // Rotary positions only for a part clamped in the chuck.
+                self.cam_engine.machine_kinematics.part_off_axis = self.cam.rotary_mount.is_none();
                 match project.cam_plan {
                     Some(plan) => self.cam_engine.restore_from_snapshot(plan),
                     None => self.cam_engine.clear(),

@@ -1159,6 +1159,8 @@ fn part_on_rotary_with(rel: &str, deg: f64, center_wcs: Option<DVec3>, prep: imp
     // The rotary axis is machine data: set before the import (recognition
     // from every direction it turns up).
     let mut s = load_with(&p, pose, |s| {
+        // Held on the axis (rotary positions allowed) without a chuck mount.
+        s.test_part_on_axis = true;
         s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
             name: RotaryAxisName::A,
             axis_machine: DVec3::X,
@@ -2090,4 +2092,61 @@ fn paths_on_the_worker_equal_the_paths_at_once() {
     };
     assert_eq!(paths(&s), paths(&direct));
     assert!(s.cam.toolpaths.len() > 0);
+}
+
+/// fig8 on a machine with a configured A axis (accepted 2026-12-08):
+/// - the part lies on the table (not clamped in the chuck): no setup in a
+///   rotary position — the underside is a finding „nicht im Futter gespannt“;
+/// - with rotary positions allowed, the underside A 180° between the top
+///   facing and the bores: the bores and the contour still see the faced
+///   top (Z 20, not the raw stock at Z 22) and get their paths.
+#[test]
+fn fig8_rotary_axis_part_on_table_and_turned_setup() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryConfig};
+    use crate::cam::operations::OperationKind as K;
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/fig8.step");
+    let rotary = RotaryConfig::Configured(RotaryAxis {
+        name: RotaryAxisName::A,
+        axis_machine: DVec3::X,
+        limits_deg: Some((-180.0, 180.0)),
+        center_wcs: Some(DVec3::ZERO),
+        reversed: false,
+        chuck: None,
+    });
+    let plan = |allow_turn: bool| {
+        let mut s = load_with(&p, None, |s| {
+            s.cam_engine.machine_kinematics.rotary = rotary;
+            s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+            s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        })
+        .unwrap();
+        assert!(s.cam_engine.machine_kinematics.part_off_axis, "no mount: the part lies on the table");
+        s.cam_engine.machine_kinematics.part_off_axis = !allow_turn;
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        for cmd in ["plan.auto", "plan.toolpaths"] {
+            let mut d = NoDialogs;
+            let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+            crate::app::commands::run(cmd, &mut s, &mut ctx);
+        }
+        s
+    };
+    let path_of = |s: &AppState, k: K| {
+        let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == k).collect();
+        assert!(!ops.is_empty(), "{k:?}");
+        ops.iter().all(|o| o.toolpath_id.is_some())
+    };
+    let findings = |s: &AppState| s.cam_engine.machine_findings.iter().map(|m| format!("{} — {}", m.feature_name, m.reason)).collect::<Vec<_>>();
+
+    let s = plan(false);
+    assert_eq!(s.cam_engine.setups.len(), 1, "{:?}", s.cam_engine.setups.iter().map(|x| x.name.clone()).collect::<Vec<_>>());
+    assert!(findings(&s).iter().any(|f| f.contains("nicht im Futter")), "{:?}", findings(&s));
+    for k in [K::Drilling, K::ContourMilling] {
+        assert!(path_of(&s, k), "{k:?}: {:?}", findings(&s));
+    }
+
+    let s = plan(true);
+    assert_eq!(s.cam_engine.setups.len(), 2, "the underside in A 180°");
+    for k in [K::Drilling, K::ContourMilling] {
+        assert!(path_of(&s, k), "{k:?} after the turned setup: {:?}", findings(&s));
+    }
 }

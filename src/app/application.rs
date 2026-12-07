@@ -168,6 +168,7 @@ impl CamApplication {
 
         // Axes of the machine from the Setup window.
         state.cam_engine.machine_kinematics = state.cam.tool_library.machine.kinematics;
+        state.cam_engine.machine_kinematics.part_off_axis = state.cam.rotary_mount.is_none();
         // Session tools = persistent tool table (Auto-Plan / Bahnen pick from here).
         match state.cam.sync_tools_from_library(&mut state.scene) {
             Ok(()) => {

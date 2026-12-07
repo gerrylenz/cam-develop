@@ -488,6 +488,27 @@ impl HeightField {
         new_frame: &CutFrame,
         resolution: usize,
     ) -> Self {
+        self.remap_remaining_within(stock, new_frame, resolution, &[])
+    }
+
+    /// As [`Self::remap_remaining_to_frame`], a point counting as material
+    /// only when it is in this field and in each of `also` (fields of other
+    /// directions that still know surfaces this one cannot see).
+    fn remap_remaining_within(
+        &self,
+        stock: &StockBox,
+        new_frame: &CutFrame,
+        resolution: usize,
+        also: &[HeightField],
+    ) -> Self {
+        // Outside another field's grid it knows nothing: no material taken away.
+        let contains = |w: DVec3| {
+            self.remaining_contains_world(w)
+                && also.iter().all(|k| {
+                    let p = k.world_tip_to_field(w);
+                    k.sample_z_bilinear(p.x, p.y).is_none_or(|top| p.z <= top + 1e-9)
+                })
+        };
         let mut neu = Self::from_stock_in_frame(stock, resolution, new_frame);
         let (cx, cy) = self.cell_size_xy();
         let z_step = (cx.min(cy) * 0.25).clamp(0.02, 0.15);
@@ -510,7 +531,7 @@ impl HeightField {
                 for s in 0..=steps {
                     let zl = bot + z_span * (s as f64 / steps as f64);
                     let w = new_frame.world(dvec3(u, v, zl));
-                    let inside = self.remaining_contains_world(w);
+                    let inside = contains(w);
                     if inside {
                         top = zl;
                         last_in_z = zl;
@@ -526,7 +547,7 @@ impl HeightField {
                     for _ in 0..12 {
                         let mid = 0.5 * (lo + hi);
                         let w = new_frame.world(dvec3(u, v, mid));
-                        if self.remaining_contains_world(w) {
+                        if contains(w) {
                             lo = mid;
                         } else {
                             hi = mid;
@@ -539,6 +560,22 @@ impl HeightField {
         }
         neu.ball_axis_rejected = false;
         neu
+    }
+
+    /// Frame change that keeps what the earlier frames knew. A field seen
+    /// from another side loses the surfaces it cannot see (after a setup
+    /// turned by 180° the faced top is back at the raw stock). The field left
+    /// behind is kept in `kept` (one per direction); the new field counts a
+    /// point as material only when the current field and every kept field of
+    /// another direction do. Each is an upper bound of the material (material
+    /// only goes), so their intersection is too.
+    pub fn switch_frame(&mut self, stock: &StockBox, new_frame: &CutFrame, resolution: usize, kept: &mut Vec<HeightField>) {
+        let mine = self.field_height_axis();
+        let others: Vec<HeightField> = kept.iter().filter(|k| k.field_height_axis().dot(mine) < 0.999_999).cloned().collect();
+        let neu = self.remap_remaining_within(stock, new_frame, resolution, &others);
+        let left = std::mem::replace(self, neu);
+        kept.retain(|k| k.field_height_axis().dot(mine) < 0.999_999);
+        kept.push(left);
     }
 
     /// Frames match within angular / origin tolerance (same rest-stock basis).

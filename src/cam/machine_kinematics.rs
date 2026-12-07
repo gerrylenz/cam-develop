@@ -192,6 +192,12 @@ pub struct MachineKinematics {
     /// not exportable.
     #[serde(default)]
     pub postprocessor_rotary_output: bool,
+    /// The part lies on the table, not in the chuck of the rotary axis (no
+    /// „Auf A-Achse spannen“): the axis cannot turn it, so no rotary
+    /// position is planned (accepted 2026-12-08). Session state, set by the
+    /// app from the mount; not saved with the machine.
+    #[serde(skip)]
+    pub part_off_axis: bool,
 }
 
 impl MachineKinematics {
@@ -205,6 +211,7 @@ impl MachineKinematics {
         Self {
             rotary: RotaryConfig::NotPresent,
             postprocessor_rotary_output: false,
+            part_off_axis: false,
         }
     }
 
@@ -226,6 +233,7 @@ impl MachineKinematics {
         Ok(Self {
             rotary: RotaryConfig::Configured(axis),
             postprocessor_rotary_output,
+            part_off_axis: false,
         })
     }
 
@@ -430,6 +438,12 @@ pub fn orientation_reach(
             return Some(OrientationReach::KinematicsMissing {
                 tilt_deg: tilt,
                 what: "kinematics.missing.rotary_unconfigured",
+            });
+        }
+        RotaryConfig::Configured(_) if kin.part_off_axis => {
+            return Some(OrientationReach::KinematicsMissing {
+                tilt_deg: tilt,
+                what: "kinematics.missing.not_mounted",
             });
         }
         RotaryConfig::Configured(ax) => ax,

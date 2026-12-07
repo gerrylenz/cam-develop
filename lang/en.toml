@@ -2898,6 +2898,7 @@ out_of_limits = "Tool orientation not reachable: {axis}={angle}° outside the li
 rotary_unconfigured = "Rotary axis kinematics (position, direction, travel limits) not configured"
 machine_frame = "Machine coordinate frame of the setup not unique"
 limits = "Travel limits of the rotary axis not configured"
+not_mounted = "Part not clamped in the chuck of the rotary axis (lies on the table) — re-clamping needed"
 [machine]
 jaw_neg_x = "Vise jaw −X"
 jaw_pos_x = "Vise jaw +X"

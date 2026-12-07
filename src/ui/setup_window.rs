@@ -676,6 +676,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if changed_kin {
         state.cam_engine.machine_kinematics = kin;
+        state.cam_engine.machine_kinematics.part_off_axis = state.cam.rotary_mount.is_none();
         state.status = t!("setup.axes_changed").into();
     }
     // The chuck (machine part) follows its data and file.
