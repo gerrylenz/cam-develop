@@ -53,6 +53,7 @@ impl ToolSketch {
             ToolKind::Drill => ToolSketch { tip_deg: 118.0, ..base(8.0, 40.0, 75.0, 8.0, 52.0) },
             ToolKind::CenterDrill => ToolSketch { tip_deg: 90.0, ..base(6.0, 4.0, 40.0, 10.0, 24.0) },
             ToolKind::ThreadMill => neck(base(4.8, 2.0, 58.0, 6.0, 40.0)),
+            ToolKind::Reamer => base(10.0, 40.0, 100.0, 10.0, 60.0),
         }
     }
 

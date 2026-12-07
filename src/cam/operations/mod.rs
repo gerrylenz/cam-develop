@@ -84,7 +84,21 @@ pub fn defaults_for_kind(
         OperationKind::Chamfering => chamfer_defaults(id, feature_id),
         OperationKind::ThreadMilling => thread_defaults(id, feature_id),
         OperationKind::Engraving => engraving_defaults(id, feature_id),
+        OperationKind::Reaming => reaming_defaults(id, feature_id),
     }
+}
+
+/// Reiben: one pass in and out at feed; speed and feed from the reamer
+/// (about a third of the drilling speed, two to three times its feed).
+pub fn reaming_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = CamOperation::base(id, OperationKind::Reaming, OperationKind::Reaming.label(), feature_id);
+    op.stepdown = 0.0;
+    op.stepover = 0.0;
+    op.feed_rate = 150.0;
+    op.spindle_rpm = 600.0;
+    op.lead_in = LeadStrategy::Plunge;
+    op.rough_finish = RoughFinish::Finish;
+    op
 }
 
 /// Gravieren: along the stroke centre lines, layers ≤ ap, pendulum ramp

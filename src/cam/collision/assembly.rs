@@ -32,6 +32,8 @@ impl SupportedCutterFamily {
             ToolKind::ChamferMill => Some(Self::Chamfer),
             // The teeth as the cylinder of their tip Ø (encloses the profile).
             ToolKind::ThreadMill => Some(Self::FlatEndMill),
+            // Flat end with a short lead chamfer: the cylinder of its Ø encloses it.
+            ToolKind::Reamer => Some(Self::FlatEndMill),
             ToolKind::TaperMill => {
                 let _ = diameter;
                 None // not fully modelled for Clear claims

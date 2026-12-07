@@ -476,6 +476,7 @@ fn m54_strategy_tiles_create_operations() {
         ("strat.drill", K::Drilling),
         ("strat.3d", K::ThreeDFinishing),
         ("strat.thread", K::ThreadMilling),
+        ("strat.ream", K::Reaming),
         ("strat.engrave", K::Engraving),
         // Last: it marks the chamfer feature it makes.
         ("strat.chamfer", K::Chamfering),
@@ -522,8 +523,8 @@ fn m54_strategy_tiles_create_operations() {
                     s.status
                 );
             }
-            // Gewinde replaces only a thread: refused, the others stay.
-            K::ThreadMilling => {
+            // Gewinde / Reiben replace only their own kind: refused, the others stay.
+            K::ThreadMilling | K::Reaming => {
                 assert!(!kinds.contains(&K::ThreadMilling), "{kinds:?}");
                 assert!(s.status.contains("passt nicht"), "{id}: {}", s.status);
             }

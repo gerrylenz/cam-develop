@@ -56,7 +56,7 @@ pub fn evaluate_geometry_for_operation(
         OperationKind::SlotMilling => {
             eval_slot_geometry(feature, &mut limited, &mut uncertain);
         }
-        OperationKind::Drilling => {
+        OperationKind::Drilling | OperationKind::Reaming => {
             eval_drill_geometry(feature, &mut limited, &mut uncertain);
         }
         OperationKind::ThreeDFinishing => {

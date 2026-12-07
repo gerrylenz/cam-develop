@@ -25,6 +25,9 @@ pub enum OperationKind {
     ThreadMilling,
     /// Engraving along the centre line of each stroke (end mill Ø ≤ width).
     Engraving,
+    /// Reaming a pre-drilled bore to size with a machine reamer: in and out
+    /// at feed, no pecking.
+    Reaming,
 }
 
 impl OperationKind {
@@ -41,6 +44,7 @@ impl OperationKind {
             Self::Chamfering => t!("operations.kind.chamfer"),
             Self::ThreadMilling => t!("operations.kind.thread"),
             Self::Engraving => t!("operations.kind.engrave"),
+            Self::Reaming => t!("operations.kind.ream"),
         }
     }
 }

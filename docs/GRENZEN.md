@@ -54,8 +54,16 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Bohrer, Zentrierbohrer und Gewindefräser werden im Materialabtrag nur als
   flache Scheibe angenähert.
 - **Kein Gewindebohren** (kein G84/G33); Gewinde werden nur gefräst.
-- **Kein Reiben als Bahn.** „Reiben“ markiert nur, dass die Bohrung
-  anderweitig fertig wird.
+- **Reiben nur einfach:**
+  - ein Zug mit Vorschub hinein und heraus, ohne Verweilzeit
+  - Passungen (H7 usw.) werden nicht aus STEP gelesen. Der Planer reibt nur,
+    wenn kein Bohrer im Bohrungsmaß, aber eine Reibahle da ist; sonst legt
+    man „Reiben“ von Hand an.
+  - Die Schnittwerte sind eine Annahme aus den Bohrwerten (40 % der
+    Schnittgeschwindigkeit, 2,5-facher Vorschub je Umdrehung).
+  - Die Reibzugabe (0,05–0,5 mm) prüft das Programm aus den Werkzeugdaten.
+    Der Materialabtrag ist dafür zu grob; er erkennt nur eine nicht oder zu
+    flach vorgebohrte Bohrung.
 - Kein Taschenräumen mit Kegelfräser.
 - Rohteile nur als Quader, gedrehter Quader, Zylinder oder grobes Voxelmodell,
   nicht als beliebiger Körper.

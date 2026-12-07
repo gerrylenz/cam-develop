@@ -53,8 +53,15 @@ This page lists every limitation the code shows.
 - Drills, spot drills and thread mills are approximated as a flat disc in the
   material removal.
 - **No tapping** (no G84/G33); threads are milled only.
-- **No reaming toolpath.** "Reiben" (reaming) only marks that the hole is
-  finished some other way.
+- **Reaming kept simple:**
+  - one pass in and out at feed, no dwell
+  - fits (H7 etc.) are not read from STEP. The planner reams only when there
+    is no drill of the hole size but a reamer; otherwise add "Reiben" by hand.
+  - The cutting values are an assumption from the drilling values (40 % of
+    the cutting speed, 2.5 × the feed per revolution).
+  - The reaming allowance (0.05–0.5 mm) is checked from the tool data. The
+    material model is too coarse for it; it only detects a hole that is not
+    pre-drilled or not deep enough.
 - No pocket clearing with a tapered mill.
 - Stock only as a box, rotated box, cylinder or coarse voxel model, not as an
   arbitrary body.

@@ -75,6 +75,7 @@ pub fn scoped_base_kind(
         (FeatureKind::Slot, K::SlotMilling) => Some(K::SlotMilling),
         (FeatureKind::Hole, K::Drilling) => Some(K::Drilling),
         (FeatureKind::Hole | FeatureKind::Boss, K::ThreadMilling) => Some(K::ThreadMilling),
+        (FeatureKind::Hole, K::Reaming) => Some(K::Reaming),
         (FeatureKind::Chamfer, K::Chamfering) => Some(K::Chamfering),
         (FeatureKind::Engraving, K::Engraving) => Some(K::Engraving),
         _ => None,
@@ -1509,6 +1510,9 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             let site = crate::cam::thread::site_of(feat.kind, feat.dimensions.primary, feat.dimensions.depth, feat.hole_kind);
             let spec = crate::cam::thread::ThreadSpec { internal: feat.kind != crate::cam::feature::FeatureKind::Boss, ..Default::default() };
             crate::cam::thread::pick_tool(&spec, &site, input.tools)
+        } else if kind == OperationKind::Reaming {
+            // Reiben: a reamer of the bore's size, long enough; none → a finding.
+            crate::cam::reaming::pick_reamer(input.tools, feat.dimensions.primary, feat.dimensions.depth).map(|t| t.id)
         } else if kind == OperationKind::Chamfering {
             // Fasen: the smallest chamfer mill that cuts this chamfer (angle,
             // flute, effective Ø); none → a finding, no substitute tool.
@@ -1568,7 +1572,31 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             let d = feat.dimensions.primary;
             d <= 0.0 || (t.diameter <= d + 1e-6 && (t.diameter - d).abs() <= d * 0.05 + 0.05)
         });
-        if kind == OperationKind::Drilling && !drill_fits {
+        // Reiben: no drill of the bore's size, but a reamer of it and a
+        // drill a reaming allowance smaller → drill undersize, then ream
+        // (a second operation after this one). Not for threaded holes.
+        let ream: Option<(&CuttingToolSpec, &CuttingToolSpec)> = (kind == OperationKind::Drilling
+            && feat.step_thread.is_none()
+            && feat.dimensions.primary > 0.0
+            && !picked.is_some_and(|t| t.kind == ToolKind::Drill && (t.diameter - feat.dimensions.primary).abs() <= 0.05))
+        .then(|| {
+            let (d, depth) = (feat.dimensions.primary, feat.dimensions.depth);
+            Some((crate::cam::reaming::pick_predrill(input.tools, d, depth)?, crate::cam::reaming::pick_reamer(input.tools, d, depth)?))
+        })
+        .flatten();
+        if let Some((pre, reamer)) = ream {
+            op.tool_id = Some(pre.id);
+            op.bore_finish = Some(crate::cam::operations::BoreFinish::Reaming);
+            op.strategy_notes.push(t!(
+                "planning.predrill_for_ream",
+                drill = pre.name,
+                d = format!("{:.2}", pre.diameter),
+                reamer = reamer.name,
+                hole = format!("{:.2}", feat.dimensions.primary),
+                a = format!("{:.2}", feat.dimensions.primary - pre.diameter)
+            ));
+        }
+        if kind == OperationKind::Drilling && !drill_fits && ream.is_none() {
             helix_tool = pick_helix_bore_tool(input.tools, feat);
         }
         if let Some(t) = helix_tool {
@@ -1591,7 +1619,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             ));
         }
         // M57: no axially cutting tool for the hole → say why (fail-closed).
-        if kind == OperationKind::Drilling && tool_id.is_none() && helix_tool.is_none() {
+        if kind == OperationKind::Drilling && tool_id.is_none() && helix_tool.is_none() && ream.is_none() {
             let reason = t!(
                 "planning.no_drill_tool",
                 hole = format!("{:.2}", feat.dimensions.primary),
@@ -1643,6 +1671,16 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 findings.push(finding(reason, vec![t!("planning.alt.add_thread_mill").into()], true));
             }
         }
+        // Reiben without a reamer of the bore's size: say which one is needed.
+        if kind == OperationKind::Reaming && op.tool_id.is_none() {
+            let reason = t!(
+                "planning.no_reamer",
+                hole = format!("{:.3}", feat.dimensions.primary),
+                depth = format!("{:.1}", feat.dimensions.depth)
+            );
+            op.strategy_notes.push(reason.clone());
+            findings.push(finding(reason, vec![t!("planning.alt.add_reamer").into()], true));
+        }
         // Fasen without a fitting chamfer mill: say which one is needed.
         if kind == OperationKind::Chamfering && op.tool_id.is_none() {
             let params = crate::cam::operations::ChamferParams::default();
@@ -1666,6 +1704,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         if kind != OperationKind::Drilling
             && kind != OperationKind::Chamfering
             && kind != OperationKind::ThreadMilling
+            && kind != OperationKind::Reaming
             && op.tool_id.is_none()
             && feat.dimensions.depth > 0.0
         {
@@ -1673,7 +1712,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             let longest = input
                 .tools
                 .iter()
-                .filter(|t| !t.kind.is_drill() && t.reach_depth().is_finite())
+                .filter(|t| !t.kind.is_axial() && t.reach_depth().is_finite())
                 .max_by(|a, b| a.reach_depth().partial_cmp(&b.reach_depth()).unwrap_or(std::cmp::Ordering::Equal));
             let reason = match longest {
                 Some(t) => t!(
@@ -1709,8 +1748,14 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             use crate::cam::feasibility::FeasibilityStatus;
             op.feasibility = FeasibilityStatus::Limited;
         }
-        if let Some(tool) = helix_tool.or(picked) {
+        if let Some(tool) = helix_tool.or(ream.map(|(pre, _)| pre)).or(picked) {
             apply_tool_defaults(&mut op, tool);
+        }
+        // Reiben: one pass; no stepdown lets material in the core pass the
+        // engagement guard.
+        if kind == OperationKind::Reaming {
+            op.stepdown = 0.0;
+            op.stepover = 0.0;
         }
         // Taschenfräsen: one operation — clearing to the allowances, then the
         // floor and wall finishing passes (defaults: Harvey / Sandvik, see
@@ -1912,7 +1957,31 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
             s.operation_ids.push(op.id);
         }
+        let ream_after = (op.kind == OperationKind::Drilling).then_some(ream).flatten();
+        let drill_notes = op.strategy_notes.clone();
         operations.push(op);
+        // Reiben after the undersized drilling, same setup and approach.
+        if let Some((_, reamer)) = ream_after {
+            let mut r = operations::defaults_for_feature_as(
+                OperationId(ids.next()),
+                feat,
+                OperationKind::Reaming,
+                Some(reamer.id),
+                Some(setup_id),
+            );
+            r.approach = cut_approach;
+            r.strategy_notes = drill_notes.iter().filter(|n| decision.messages.contains(n)).cloned().collect();
+            apply_tool_defaults(&mut r, reamer);
+            r.stepdown = 0.0;
+            r.stepover = 0.0;
+            r.name = t!("planning.op_name", op = OperationKind::Reaming.label(), feature = feat.name);
+            r.sequence = seq;
+            seq += 1;
+            if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                s.operation_ids.push(r.id);
+            }
+            operations.push(r);
+        }
     }
 
     // M49 — second pass: weigh every pocket again knowing all tools the rest of

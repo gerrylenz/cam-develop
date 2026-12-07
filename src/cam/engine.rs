@@ -770,12 +770,13 @@ impl CamEngine {
             return t!("engine.mark_feature").into();
         }
         // Replace: drop the existing operations of the scoped features (a
-        // thread replaces only a thread: the core drilling stays).
+        // thread replaces only a thread, a reaming only a reaming: the
+        // drilling stays).
         let removed: Vec<OperationId> = self
             .operations
             .iter()
             .filter(|o| features.contains(&o.feature_id))
-            .filter(|o| strategy != OperationKind::ThreadMilling || o.kind == OperationKind::ThreadMilling)
+            .filter(|o| !matches!(strategy, OperationKind::ThreadMilling | OperationKind::Reaming) || o.kind == strategy)
             .map(|o| o.id)
             .collect();
         self.operations.retain(|o| !removed.contains(&o.id));
@@ -1138,7 +1139,7 @@ impl CamEngine {
         let tools_map: Vec<_> = tools.to_vec();
         let ops: Vec<_> = self.operations.clone();
         let features = self.features.clone();
-        for op in ops {
+        for op in ops.iter().cloned() {
             let feature = match features.iter().find(|f| f.id == op.feature_id) {
                 Some(f) => f,
                 None => continue,
@@ -1151,7 +1152,7 @@ impl CamEngine {
             let decision = crate::cam::strategy::evaluate_strategy(feature, op.kind, op.approach);
             let machine =
                 crate::cam::strategy::evaluate_machine_capability(op.approach, setup_axis);
-            let report = validate_operation(ValidationContext {
+            let mut report = validate_operation(ValidationContext {
                 feature,
                 operation: &op,
                 tool,
@@ -1160,6 +1161,11 @@ impl CamEngine {
                 body_bounds,
                 all_features: &features,
             });
+            // Reiben: a drilling operation on the bore before it must leave
+            // the allowance (fail-closed).
+            if let Some(why) = crate::cam::reaming::predrill_problem(&op, feature, &ops, &self.operation_order, &tools_map) {
+                report.push(crate::cam::feasibility::FeasibilityStatus::Infeasible, why);
+            }
             if let Some(o) = self.operation_mut(op.id) {
                 o.feasibility = report.status;
                 o.feasibility_before_paths = None;

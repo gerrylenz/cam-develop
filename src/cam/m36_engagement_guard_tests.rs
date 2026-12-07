@@ -432,3 +432,30 @@ fn straight_descent_beside_the_stock_needs_the_safety_distance() {
     // Above the stock top nothing is in the way.
     assert!(straight_descent_free(&hf, DVec3::new(50.0, 50.0, 20.5), 6.0, 12.0));
 }
+
+/// Reiben (accepted 2026-12-07): the reamer Ø10 enters at feed. Into solid
+/// stock it is a plunge; into a bore pre-drilled Ø9.75 only the allowance
+/// ring is the cut and the path passes; pre-drilled only 8 of 15 mm deep it
+/// is refused. (The allowance itself is below the field's cell size: its
+/// size is the check's, `reaming::predrill_problem`.)
+#[test]
+fn reaming_passes_only_a_predrilled_bore() {
+    use crate::cam::engagement_guard::ThreadRing;
+    let ream = path(&[(R, 50.0, 50.0, 30.0), (R, 50.0, 50.0, 21.0), (F, 50.0, 50.0, 5.0), (F, 50.0, 50.0, 21.0), (R, 50.0, 50.0, 30.0)]);
+    let mut p = params(0.0, false);
+    p.thread_ring = Some(ThreadRing {
+        center_world: DVec3::new(50.0, 50.0, 20.0),
+        r_in: 5.0 - 0.5 * crate::cam::reaming::MAX_ALLOWANCE_MM,
+        r_out: 5.0,
+    });
+    let solid = stock_field();
+    assert!(check_toolpath_engagement(&ream, &solid, &p).is_some(), "reamer into solid stock");
+    for (drilled, ok) in [(15.0, true), (8.0, false)] {
+        let mut hf = stock_field();
+        for i in 0..=30 {
+            hf.mill_disk(50.0, 50.0, 20.0 - drilled * i as f64 / 30.0, 0.5 * 9.75);
+        }
+        let v = check_toolpath_engagement(&ream, &hf, &p);
+        assert_eq!(v.is_none(), ok, "pre-drilled {drilled} mm deep: {v:?}");
+    }
+}

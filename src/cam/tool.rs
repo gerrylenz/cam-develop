@@ -22,6 +22,9 @@ pub enum ToolKind {
     CenterDrill,
     /// Thread mill (helical interpolation): single profile or multi-form.
     ThreadMill,
+    /// Machine reamer: brings a pre-drilled bore to size; cuts only at its
+    /// lead chamfer, never into solid material.
+    Reamer,
 }
 
 impl ToolKind {
@@ -36,6 +39,7 @@ impl ToolKind {
             Self::Drill => t!("tool.kind.drill"),
             Self::CenterDrill => t!("tool.kind.center_drill"),
             Self::ThreadMill => t!("tool.kind.thread_mill"),
+            Self::Reamer => t!("tool.kind.reamer"),
         }
     }
 
@@ -50,6 +54,7 @@ impl ToolKind {
             Self::Drill => t!("tool.kind_short.drill"),
             Self::CenterDrill => t!("tool.kind_short.center_drill"),
             Self::ThreadMill => t!("tool.kind_short.thread_mill"),
+            Self::Reamer => t!("tool.kind_short.reamer"),
         }
     }
 
@@ -64,16 +69,24 @@ impl ToolKind {
             "drill" => Some(Self::Drill),
             "center_drill" | "centerdrill" | "centre_drill" | "spot" => Some(Self::CenterDrill),
             "thread_mill" | "threadmill" | "thread mill" | "thread" => Some(Self::ThreadMill),
+            "reamer" | "reibahle" | "ream" => Some(Self::Reamer),
             _ => None,
         }
     }
 
     pub fn is_mill(self) -> bool {
-        !matches!(self, Self::Drill | Self::CenterDrill)
+        !self.is_axial()
     }
 
+    /// Drills: may enter solid material axially.
     pub fn is_drill(self) -> bool {
         matches!(self, Self::Drill | Self::CenterDrill)
+    }
+
+    /// Cuts only along its axis, feed given per revolution: drills and the
+    /// reamer (which needs a pre-drilled bore).
+    pub fn is_axial(self) -> bool {
+        self.is_drill() || self == Self::Reamer
     }
 
     pub fn normalize(self, corner_radius: f64) -> Self {
@@ -95,10 +108,11 @@ impl ToolKind {
             Self::Drill => (121, 140),
             Self::CenterDrill => (141, 160),
             Self::ThreadMill => (161, 180),
+            Self::Reamer => (181, 200),
         }
     }
 
-    pub const ALL: [ToolKind; 9] = [
+    pub const ALL: [ToolKind; 10] = [
         ToolKind::FaceMill,
         ToolKind::EndMill,
         ToolKind::BullNose,
@@ -108,6 +122,7 @@ impl ToolKind {
         ToolKind::Drill,
         ToolKind::CenterDrill,
         ToolKind::ThreadMill,
+        ToolKind::Reamer,
     ];
 }
 
@@ -516,7 +531,7 @@ impl CuttingToolSpec {
     /// passes the walls is the collision check's call, the flute length only
     /// bounds the stepdown. Drills: the flute length.
     pub fn reach_depth(&self) -> f64 {
-        if self.kind.is_drill() {
+        if self.kind.is_axial() {
             return self.usable_depth();
         }
         match &self.mount {

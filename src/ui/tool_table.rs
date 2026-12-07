@@ -759,7 +759,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                         });
                         let is_drill = ToolKind::ALL
                             .get(state.tool_table.edit_kind)
-                            .is_some_and(|k| k.is_drill());
+                            .is_some_and(|k| k.is_axial());
                         if !is_drill {
                             // M81: entry limits from the manufacturer's data sheet.
                             let opt_field = |ui: &mut egui::Ui, label: &str, v: &mut Option<f64>, def: f64, suffix: &str, range: std::ops::RangeInclusive<f64>, tip: &str| {

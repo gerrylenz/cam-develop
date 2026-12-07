@@ -1093,6 +1093,7 @@ impl CamSession {
                 OperationKind::Chamfering => 8,
                 OperationKind::ThreadMilling => 9,
                 OperationKind::Engraving => 10,
+                OperationKind::Reaming => 11,
             }
         };
         engine
@@ -6580,6 +6581,7 @@ impl CamSession {
                         Some(crate::cam::operations::OperationKind::Chamfering) => 9,
                         Some(crate::cam::operations::OperationKind::ThreadMilling) => 10,
                         Some(crate::cam::operations::OperationKind::Engraving) => 11,
+                        Some(crate::cam::operations::OperationKind::Reaming) => 12,
                         None => 0,
                     };
                     (c.approach, axis, tag)
@@ -7930,11 +7932,14 @@ impl CamSession {
             helix_max_ratio: None,
             outside_clearance: job.entry.outside_clearance_mm(job.tool.diameter),
             // Gewindefräsen: the thread ring is the cut.
-            thread_ring: crate::cam::thread::ring_of(job).map(|z| {
-                // A z-map has one height per column: the widest annulus.
-                let (r_in, r_out) = z.widest();
-                crate::cam::engagement_guard::ThreadRing { center_world: z.c, r_in, r_out }
-            }),
+            thread_ring: crate::cam::thread::ring_of(job)
+                .map(|z| {
+                    // A z-map has one height per column: the widest annulus.
+                    let (r_in, r_out) = z.widest();
+                    crate::cam::engagement_guard::ThreadRing { center_world: z.c, r_in, r_out }
+                })
+                // Reiben: the allowance ring is the cut, the core is judged.
+                .or_else(|| crate::cam::reaming::ring_of(job)),
         }
         .with_tool_limits(&job.tool)
     }
@@ -8001,6 +8006,8 @@ impl CamSession {
                         o.helix_bore || drill(o).is_some_and(|d| (d - bore).abs() <= TOL_MM)
                     }
                     K::PocketMilling | K::ContourMilling => true,
+                    // Reiben with a reamer of the bore's size.
+                    K::Reaming => drill(o).is_some_and(|d| (d - bore).abs() <= TOL_MM),
                     _ => false,
                 }
         });

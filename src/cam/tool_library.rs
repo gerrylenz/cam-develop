@@ -982,7 +982,9 @@ impl ToolLibrary {
                 return cut_values(0.0, 0.0, feed, (feed * 0.5).max(1.0), rpm, feed);
             }
         }
-        if tool.kind.is_mill() {
+        if tool.kind == ToolKind::Reamer {
+            reamer_cuts(tool, &profile, &self.material_profile(material))
+        } else if tool.kind.is_mill() {
             mill_cuts(tool, &profile, &self.material_profile(material))
         } else {
             drill_cuts(
@@ -1388,6 +1390,7 @@ fn fusion_tool_from_json(item: &Value) -> Option<LibraryTool> {
             geom.get("SIG").and_then(|v| v.as_f64()).unwrap_or(118.0),
         ),
         "thread mill" => (ToolKind::ThreadMill, 0.0),
+        "reamer" => (ToolKind::Reamer, 0.0),
         _ => return None,
     };
 
@@ -1632,6 +1635,18 @@ fn drill_cuts(
     let feed = feed_from_f_rev(f_rev, rpm);
     let peck = (mat.peck_frac * d).clamp(0.15, if center { 2.0 } else { 8.0 });
     cut_values(peck, d, feed, feed, rpm, 0.0)
+}
+
+/// Reiben from the drilling start values of the material (assumption,
+/// common rule of the reamer makers): about 40 % of the drilling speed,
+/// 2.5 × its feed per revolution; no pecking.
+fn reamer_cuts(tool: &LibraryTool, machine: &MachineProfile, mat: &MaterialProfile) -> CutValues {
+    let d = tool.diameter.clamp(0.8, 40.0);
+    let vc = mat.vc_drill * crate::cam::reaming::VC_SHARE_OF_DRILL;
+    let rpm = machine.clamp_rpm(fixed_rpm(tool).unwrap_or(rpm_from_vc(vc, d)));
+    let f_rev = (mat.f_rev * crate::cam::reaming::F_REV_FACTOR * (d / 6.0).powf(0.2).clamp(0.6, 1.3)).clamp(0.03, 0.8);
+    let feed = feed_from_f_rev(f_rev, rpm);
+    cut_values(0.0, 0.0, feed, feed, rpm, 0.0)
 }
 
 fn default_material(m: Material) -> MaterialProfile {

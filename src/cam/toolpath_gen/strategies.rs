@@ -5414,6 +5414,47 @@ pub(crate) fn drill_peck(
     Ok(())
 }
 
+/// Reiben: rapid over the bore, at feed down to its depth in one pass and
+/// at feed back out (a rapid retract would scratch the reamed wall), then
+/// rapid up. The reamer needs the pre-drilled bore — the engagement guard
+/// judges its core like any plunge (only the allowance ring is the cut).
+pub(crate) fn ream_pass(
+    job: &ToolpathJobSpec,
+    b: &mut PathBuilder,
+    rest: Option<&HeightField>,
+) -> Result<(), ToolpathGenError> {
+    if job.tool.kind != crate::cam::tool::ToolKind::Reamer {
+        return Err(ToolpathGenError::KeepOutCollision(t!(
+            "toolpath_gen.ream_needs_reamer",
+            kind = job.tool.kind.label()
+        )));
+    }
+    let clear = clearance(job);
+    let total = cut_depth(job).max(0.5);
+    for s in job.feature.hole_steps.iter().filter(|s| s.depth.abs() > 1e-6) {
+        if s.diameter > 1e-6 && job.tool.diameter > s.diameter + crate::cam::reaming::SIZE_TOL_MM {
+            return Err(ToolpathGenError::KeepOutCollision(t!(
+                "toolpath_gen.drill_wider_than_step",
+                d = format!("{:.2}", job.tool.diameter),
+                step = format!("{:.2}", s.diameter)
+            )));
+        }
+    }
+    let floor = -job.feature.hole_steps.iter().map(|s| s.depth.abs()).fold(total, f64::max);
+    // Start just above the material left over the bore (as the drill).
+    let z0 = rest
+        .and_then(|hf| rest_top_under(b, hf, &[(0.0, 0.0)], (job.tool.diameter * 0.5).max(0.05)))
+        .map(|t| t.min(clear - 1.0).max(floor + 0.05))
+        .unwrap_or(0.0);
+    let start = (z0 + 1.0).min(clear);
+    b.rapid_local(DVec3::new(0.0, 0.0, clear));
+    b.rapid_local(DVec3::new(0.0, 0.0, start));
+    b.feed_local(DVec3::new(0.0, 0.0, floor));
+    b.feed_local(DVec3::new(0.0, 0.0, start));
+    b.rapid_local(DVec3::new(0.0, 0.0, clear));
+    Ok(())
+}
+
 /// Helix entry into pocket center down to `z_target`.
 pub(crate) fn helix_entry(
     job: &ToolpathJobSpec,

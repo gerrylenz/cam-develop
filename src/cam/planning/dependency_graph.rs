@@ -35,6 +35,8 @@ fn priority(op: &CamOperation) -> u32 {
         OperationKind::ThreadMilling => 5,
         // On the finished faces (after facing / contouring), before chamfers.
         OperationKind::Engraving => 5,
+        // After drilling its bore (same rank, finish after rough/single).
+        OperationKind::Reaming => 4,
     };
     let rf = match op.rough_finish {
         RoughFinish::Rough => 0,

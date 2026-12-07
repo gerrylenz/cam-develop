@@ -129,6 +129,9 @@ be edited, excluded or added by hand in the browser.
 - **Drilling:**
   - peck drilling with chip breaking
   - helical boring with an end mill when no suitable drill is available
+- **Reaming:** with a reamer into the pre-drilled hole, in and out at feed.
+  If there is no drill of the hole size but a reamer, the planner pre-drills
+  with a reaming allowance and reams afterwards.
 - **Thread milling:** internal and external, helical with tangential lead-in
   and lead-out, several radial steps and a spring pass.
 - **Chamfering:** closed and open edge chains.
@@ -316,7 +319,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Processes | milling only; no turning, EDM, sheet metal |
 | Import | STEP is the only CAD format |
 | Toolpaths | 2.5D plus 3D finishing (3-axis, with a ball end mill); no 3D roughing of freeform surfaces |
-| Drilling | threads are milled only, no tapping; reaming creates no toolpath |
+| Drilling | threads are milled only, no tapping; fits (H7) are not read from STEP |
 | NC export | LinuxCNC only, only G0/G1 in mm; no arcs, cutter compensation or drilling cycles |
 | Collision | approximate (bounding shapes, sampled moves), no exact B-rep collision |
 | Platform | developed and tested on Linux; Windows untested, macOS not supported |

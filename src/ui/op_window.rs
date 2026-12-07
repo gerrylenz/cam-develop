@@ -356,7 +356,7 @@ fn cutting_data_page(
         }
     }
     let data = tool.as_ref().and_then(|t| cut_data(op, t));
-    let drill = tool.as_ref().is_some_and(|t| t.kind.is_drill());
+    let drill = tool.as_ref().is_some_and(|t| t.kind.is_axial());
     let mut input = None;
     card(ui, IconKind::Path, t!("op_window.cutting.feed_speed"), |ui| {
         if let Some(d) = data {
@@ -440,7 +440,7 @@ fn cutting_data_page(
             use crate::cam::cutting_data::apply_formula_cut;
             let material = state.cam.library_material;
             kienzle_rows(ui, op, t, &machine, material, crate::cam::cutting_data::cut_load(op, t, &machine, material));
-            if !t.kind.is_drill()
+            if !t.kind.is_axial()
                 && crate::ui::chrome::icon_button(ui, "calc", t!("op_window.cutting.calc"))
                     .on_hover_text(
                         t!("op_window.cutting.calc_hint"),

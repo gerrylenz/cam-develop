@@ -200,7 +200,7 @@ pub fn apply_formula_cut(op: &mut CamOperation, tool: &CuttingToolSpec, machine:
     }
     let d = tool.diameter;
     let (n, z) = (op.spindle_rpm, teeth(tool));
-    if tool.kind.is_drill() || d <= 1e-6 || n <= 1e-6 || op.feed_rate <= 1e-6 {
+    if tool.kind.is_axial() || d <= 1e-6 || n <= 1e-6 || op.feed_rate <= 1e-6 {
         return;
     }
     let Some((ae, why)) = formula_ae(op, d) else {
@@ -245,7 +245,7 @@ pub fn adaptive_cut(
     table_ap: f64,
 ) -> Option<AdaptiveCut> {
     let (d, n, z) = (tool.diameter, tool.default_rpm, teeth(tool));
-    if tool.kind.is_drill() || d <= 1e-6 || n <= 1e-6 || tool.default_feed <= 1e-6 {
+    if tool.kind.is_axial() || d <= 1e-6 || n <= 1e-6 || tool.default_feed <= 1e-6 {
         return None;
     }
     let ae = (hem_ae_share(machine.class()) * d * 100.0).round() / 100.0;
@@ -416,7 +416,7 @@ fn set_face_note(op: &mut CamOperation, text: String) {
 pub fn apply_face_cut(op: &mut CamOperation, tool: &CuttingToolSpec, machine: &MachineProfile, material: Material) {
     let (d, z) = (tool.diameter, teeth(tool));
     if op.kind != OperationKind::FaceMilling
-        || tool.kind.is_drill()
+        || tool.kind.is_axial()
         || d <= 1e-6
         || tool.default_rpm <= 1e-6
         || tool.default_feed <= 1e-6
@@ -463,7 +463,7 @@ pub fn face_cut_input(
     input: FaceInput,
 ) -> Option<String> {
     let (d, z) = (tool.diameter, teeth(tool));
-    if op.kind != OperationKind::FaceMilling || tool.kind.is_drill() || d <= 1e-6 {
+    if op.kind != OperationKind::FaceMilling || tool.kind.is_axial() || d <= 1e-6 {
         return None;
     }
     if input == FaceInput::Tool {
@@ -654,7 +654,7 @@ pub struct CutData {
 
 /// Cutting edges that share the feed (a drill is given per revolution).
 fn teeth(tool: &CuttingToolSpec) -> f64 {
-    if tool.kind.is_drill() { 1.0 } else { tool.flutes.max(1) as f64 }
+    if tool.kind.is_axial() { 1.0 } else { tool.flutes.max(1) as f64 }
 }
 
 pub fn cut_data(op: &CamOperation, tool: &CuttingToolSpec) -> Option<CutData> {
@@ -665,7 +665,7 @@ pub fn cut_data(op: &CamOperation, tool: &CuttingToolSpec) -> Option<CutData> {
     let fz = op.feed_rate / (n * teeth(tool));
     // A thread's chip follows the groove, not stepover/stepdown:
     // [`thread_cut_load`].
-    let mill = !tool.kind.is_drill() && op.kind != OperationKind::ThreadMilling;
+    let mill = !tool.kind.is_axial() && op.kind != OperationKind::ThreadMilling;
     let ae = formula_ae(op, d).map_or(op.stepover.min(d), |(ae, _)| ae);
     let r = (ae / d).clamp(0.0, 1.0);
     Some(CutData {
@@ -720,10 +720,15 @@ pub fn drill_power_kw(fn_: f64, vc: f64, d: f64, tip_angle_deg: f64, k: &Kienzle
 /// [`formula_ae`], drilling by the drilling formula. `None` without kc or
 /// for 3D finishing.
 pub fn net_power_of(op: &CamOperation, tool: &CuttingToolSpec, material: Material) -> Option<f64> {
+    // Reiben: the thin allowance ring needs little power; the drilling
+    // formula (full Ø) does not apply — none shown.
+    if tool.kind == crate::cam::tool::ToolKind::Reamer {
+        return None;
+    }
     let now = cut_data(op, tool)?;
     let k = Kienzle::of(material, tool.tool_material)?;
     let d = tool.diameter;
-    if tool.kind.is_drill() {
+    if tool.kind.is_axial() {
         return Some(drill_power_kw(now.fz, now.vc, d, tool.tip_angle_deg.unwrap_or(118.0), &k));
     }
     let (ae, _) = formula_ae(op, d)?;
@@ -751,7 +756,7 @@ pub fn cut_load(op: &CamOperation, tool: &CuttingToolSpec, machine: &MachineProf
     let k = Kienzle::of(material, tool.tool_material)?;
     let pc = net_power_of(op, tool, material)?;
     let d = tool.diameter;
-    let (kc, fc_tooth) = if tool.kind.is_drill() {
+    let (kc, fc_tooth) = if tool.kind.is_axial() {
         let kr = (0.5 * tool.tip_angle_deg.unwrap_or(118.0)).to_radians();
         let h = 0.5 * now.fz * kr.sin();
         (k.kc(h), k.force_n(0.5 * d / kr.sin().max(1e-6), h))
@@ -861,7 +866,7 @@ pub fn cut_warnings(
     let Some(now) = cut_data(op, tool) else {
         return out;
     };
-    if op.kind == OperationKind::AdaptiveClearing && !tool.kind.is_drill() && tool.diameter > 1e-6 {
+    if op.kind == OperationKind::AdaptiveClearing && !tool.kind.is_axial() && tool.diameter > 1e-6 {
         let d = tool.diameter;
         let share = op.stepover / d;
         if !(HEM_AE_MIN - 1e-9..=HEM_AE_MAX + 1e-9).contains(&share) {
@@ -871,7 +876,7 @@ pub fn cut_warnings(
             out.push(t!("cutting.adaptive_stepdown", ap = format!("{:.2}", op.stepdown)));
         }
     }
-    if op.kind == OperationKind::FaceMilling && !tool.kind.is_drill() && tool.diameter > 1e-6 {
+    if op.kind == OperationKind::FaceMilling && !tool.kind.is_axial() && tool.diameter > 1e-6 {
         let d = tool.diameter;
         if op.face_pattern != crate::cam::operations::FacePattern::Trochoidal
             && op.stepover > 1e-6
@@ -901,8 +906,9 @@ pub fn cut_warnings(
     }
     if let Some(l) = cut_load(op, tool, machine, material) {
         out.extend(load_warnings(&l, machine));
-    } else if op.kind == OperationKind::ThreadMilling {
-        // Its load needs the feature (core hole): [`thread_cut_load`].
+    } else if op.kind == OperationKind::ThreadMilling || tool.kind == crate::cam::tool::ToolKind::Reamer {
+        // Thread: its load needs the feature (core hole), [`thread_cut_load`];
+        // reamer: no load model (thin allowance ring).
     } else if material.kc1_mc().is_none() && material.iso() != crate::cam::work_material::IsoGroup::O {
         // Wood, plastics and composites have no Kienzle values in the sources
         // (their stepdown comes from the tool table); a metal without them is
@@ -929,11 +935,11 @@ pub fn cut_warnings(
             out.push(t!("cutting.vc_over", vc = format!("{:.0}", now.vc), table = format!("{:.0}", t.vc)));
         }
         if now.fz > t.fz * 1.01 {
-            let name = if tool.kind.is_drill() { "fn" } else { "fz" };
+            let name = if tool.kind.is_axial() { "fn" } else { "fz" };
             out.push(t!("cutting.fz_over", name = name, fz = format!("{:.4}", now.fz), table = format!("{:.4}", t.fz)));
         }
     }
-    if !tool.kind.is_drill() {
+    if !tool.kind.is_axial() {
         if tool.flute_length > 1e-6 && op.stepdown > tool.flute_length + 1e-9 {
             out.push(t!(
                 "cutting.stepdown_over_flute",

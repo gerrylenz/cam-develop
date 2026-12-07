@@ -1666,6 +1666,89 @@ fn thread_milling_in_a_drilled_hole() {
     assert!(op.toolpath_id.is_none(), "thread without core hole released");
 }
 
+/// Reiben (accepted 2026-12-07): no Ø8 drill in the table, but a Ø8 reamer
+/// and a Ø7.8 drill → the auto plan drills the gallery Ø8 hole with Ø7.8
+/// („später reiben“) and reams it after; the reaming path passes the
+/// guards, runs in and out at feed on the hole axis and is exported. With
+/// the drilling removed, the check marks it not executable and the guard
+/// refuses its path.
+#[test]
+fn reaming_after_undersized_drilling() {
+    use crate::cam::feasibility::FeasibilityStatus;
+    use crate::cam::operations::BoreFinish;
+    use crate::cam::tool::ToolKind;
+    let mut s = gallery_state();
+    s.cam.tool_library.tools.retain(|t| !(t.kind == ToolKind::Drill && (t.diameter - 8.0).abs() < 0.3));
+    for (number, name, kind, d) in [(122, "Bohrer Ø7.8", "drill", 7.8), (181, "Reibahle Ø8 H7", "reamer", 8.0)] {
+        let t: crate::cam::tool_library::LibraryTool = serde_json::from_value(serde_json::json!({
+            "number": number, "name": name, "kind": kind, "diameter": d,
+            "flutes": if kind == "reamer" { 6 } else { 2 }, "flute_length": 60.0, "overall_length": 110.0,
+            "tip_angle_deg": if kind == "drill" { 118.0 } else { 0.0 }, "tool_material": "carbide"
+        }))
+        .unwrap();
+        s.cam.tool_library.tools.push(t);
+    }
+    let doc = s.document.as_mut().unwrap();
+    s.cam_engine.run_recognition(doc).unwrap();
+    let bounds = doc.bounding_box;
+    s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
+    let f = s.cam_engine.features.iter().find(|f| f.name.contains("Ø8.000")).cloned().expect("Ø8 hole");
+    let tool_of = |s: &AppState, o: &crate::cam::operations::CamOperation| o.tool_id.and_then(|t| s.cam.tools.get(&t)).cloned().unwrap();
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == f.id).cloned().collect();
+    let drill = ops.iter().find(|o| o.kind == OperationKind::Drilling).unwrap_or_else(|| panic!("{ops:?}"));
+    let ream = ops.iter().find(|o| o.kind == OperationKind::Reaming).unwrap_or_else(|| panic!("no reaming: {:?}", drill.strategy_notes));
+    assert!((tool_of(&s, drill).diameter - 7.8).abs() < 1e-9 && drill.bore_finish == Some(BoreFinish::Reaming));
+    assert!(!drill.helix_bore);
+    assert_eq!(tool_of(&s, ream).kind, ToolKind::Reamer);
+    assert!(drill.strategy_notes.iter().any(|n| n.contains("Reibzugabe 0.20")), "{:?}", drill.strategy_notes);
+    // Drilling before reaming; the reaming is executable and has its path.
+    let pos = |id| s.cam_engine.operation_order.iter().position(|o| *o == id);
+    assert!(pos(drill.id) < pos(ream.id), "{:?}", s.cam_engine.operation_order);
+    assert_ne!(ream.feasibility, FeasibilityStatus::Infeasible, "{:?}", ream.strategy_notes);
+    let tid = ream.toolpath_id.unwrap_or_else(|| panic!("no reaming path: {:?}", ream.strategy_notes));
+    // No note about a bore left too small.
+    assert!(s.cam.undersized_hole(&s.cam_engine, drill).is_none());
+    // In and out at feed on the axis, to the hole depth.
+    let tp = &s.cam.toolpaths[&tid];
+    let feeds: Vec<_> = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+    assert_eq!(feeds.len(), 2, "{:?}", tp.points);
+    for p in &feeds {
+        assert!((p.x - f.position.x).hypot(p.y - f.position.y) < 1e-6, "off axis {p}");
+    }
+    let z_low = feeds.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    let top = tp.points.iter().map(|p| p.position.z).fold(f64::NEG_INFINITY, f64::max);
+    assert!(feeds[1].z > feeds[0].z, "out at feed");
+    assert!(top - z_low >= f.dimensions.depth, "{top} {z_low}");
+    // NC program: drilling and reaming, the reamer's section with G1 down
+    // and G1 up.
+    let keep = [drill.id, ream.id];
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = keep.contains(&o.id);
+    }
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("reiben.nc");
+    let mut d = SaveTo(out.clone());
+    commands::run("export.program", &mut s, &mut CommandCtx::new(&mut d, false));
+    let prog = std::fs::read_to_string(&out).unwrap_or_else(|_| panic!("{}", s.status));
+    assert!(prog.contains("T181 M6\nG43 H181\n"), "{prog}");
+    let ream_part = &prog[prog.find("T181 M6").unwrap()..];
+    assert_eq!(ream_part.lines().filter(|l| l.starts_with("G1")).count(), 2, "{ream_part}");
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = true;
+    }
+    // Without the drilling: not executable, and no path.
+    s.delete_operation(drill.id);
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), bounds.as_ref());
+    let r = s.cam_engine.operation(ream.id).unwrap().clone();
+    assert_eq!(r.feasibility, FeasibilityStatus::Infeasible);
+    assert!(r.strategy_notes.iter().any(|n| n.contains("nicht vorgebohrt")), "{:?}", r.strategy_notes);
+    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let r = s.cam_engine.operation(ream.id).unwrap().clone();
+    assert!(r.toolpath_id.is_none(), "reaming without pre-drilling released: {:?}", r.strategy_notes);
+}
+
 /// „Kernloch …?“ in the feature tree: the gallery Ø8 hole is no metric core
 /// hole but the one of 3/8-16 UNC (9.525 − 1.5875 = 7.94); accepting the
 /// hint makes a Gewindefräsen operation with that thread and the thread

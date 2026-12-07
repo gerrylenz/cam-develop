@@ -251,7 +251,8 @@ pub fn evaluate_strategy_with(
                 d.messages.push(t!("strategy.engrave.ok").into());
             }
         }
-        OperationKind::Drilling => {
+        // Reiben: a bore along the spindle, as drilling.
+        OperationKind::Drilling | OperationKind::Reaming => {
             eval_drill(feature, align, tol, &mut d);
         }
         OperationKind::ThreeDFinishing => {

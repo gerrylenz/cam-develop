@@ -129,6 +129,9 @@ anlegen.
 - **Bohren:**
   - Tieflochbohren mit Spanbruch
   - Helixbohren mit einem Fräser, wenn kein passender Bohrer da ist
+- **Reiben:** mit einer Reibahle in die vorgebohrte Bohrung, mit Vorschub
+  hinein und heraus. Fehlt ein Bohrer im Bohrungsmaß, aber eine Reibahle ist
+  da, bohrt der Planer mit Reibzugabe vor und reibt danach.
 - **Gewindefräsen:** innen und außen, helikal mit tangentialem An- und
   Abfahren, mehrere radiale Zustellungen und ein Leerschnitt.
 - **Fasen:** geschlossene und offene Kantenzüge.
@@ -318,7 +321,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Verfahren | nur Fräsen; kein Drehen, Erodieren, Blech |
 | Import | nur STEP als CAD-Format |
 | Bahnen | 2,5D plus 3D-Schlichten (3-achsig, mit Kugelfräser); kein 3D-Schruppen von Freiformflächen |
-| Bohren | Gewinde nur gefräst, kein Gewindebohren; Reiben erzeugt keine Bahn |
+| Bohren | Gewinde nur gefräst, kein Gewindebohren; Passungen (H7) werden nicht aus STEP gelesen |
 | NC-Export | nur LinuxCNC, nur G0/G1 in mm; keine Kreisbögen, Radiuskorrektur oder Bohrzyklen |
 | Kollision | näherungsweise (Hüllkörper, abgetastete Bewegungen), keine exakte B-Rep-Kollision |
 | Plattform | entwickelt und getestet unter Linux; Windows ungetestet, macOS nicht unterstützt |

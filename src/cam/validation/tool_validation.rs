@@ -27,6 +27,22 @@ pub fn check_tool(
                 }
             }
         }
+        OperationKind::Reaming => {
+            // A reamer makes only its own size; it is never a drill.
+            let d = feature.dimensions.primary;
+            if tool.kind != ToolKind::Reamer {
+                report.push(FeasibilityStatus::Infeasible, t!("validation.not_reamer", name = tool.name));
+            } else if feature.kind != FeatureKind::Hole {
+                report.push(FeasibilityStatus::Infeasible, t!("validation.ream_not_hole"));
+            } else if d <= 0.0 {
+                report.push(FeasibilityStatus::Unknown, t!("validation.helix_hole_missing"));
+            } else if !crate::cam::reaming::reamer_fits(tool, d) {
+                report.push(
+                    FeasibilityStatus::Infeasible,
+                    t!("validation.reamer_size", d = format!("{:.3}", tool.diameter), hole = format!("{d:.3}")),
+                );
+            }
+        }
         OperationKind::Chamfering => {
             if let Err(e) = crate::cam::chamfer::chamfer_cut(tool, &op.chamfer, feature.chamfer.as_ref()) {
                 report.push(FeasibilityStatus::Infeasible, e);
@@ -190,7 +206,7 @@ pub fn check_tool(
         // Reach: milling cutters up to the holder (stick-out; without a holder
         // no limit) — shank and holder are the collision check's call; drills:
         // the flute length (l3 for a relieved neck).
-        let axial = tool.kind.is_drill() || (op.kind == OperationKind::Drilling && !op.helix_bore);
+        let axial = tool.kind.is_axial() || (op.kind == OperationKind::Drilling && !op.helix_bore);
         let reach = if axial { tool.usable_depth() } else { tool.reach_depth() };
         let what = if axial {
             if reach > tool.flute_length + 1e-9 { t!("validation.usable_l3") } else { t!("validation.flute_length") }
@@ -205,7 +221,7 @@ pub fn check_tool(
         }
     } else if matches!(
         op.kind,
-        OperationKind::PocketMilling | OperationKind::SlotMilling | OperationKind::Drilling
+        OperationKind::PocketMilling | OperationKind::SlotMilling | OperationKind::Drilling | OperationKind::Reaming
     ) {
         report.push(FeasibilityStatus::Unknown, t!("validation.depth_for_reach_missing"));
     }

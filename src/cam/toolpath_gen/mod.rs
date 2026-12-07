@@ -29,7 +29,7 @@ use crate::scene::object_id::ToolpathId;
 use glam::DVec3;
 use strategies::{
     AdaptiveHfMode, adaptive_clear_engaged, adaptive_clear_trochoid_ex, adaptive_profile_engaged,
-    helix_bore, center_blocked_by_island, contour_pass, drill_peck, thread_mill,
+    helix_bore, center_blocked_by_island, contour_pass, drill_peck, ream_pass, thread_mill,
     chamfer_pass, face_milling, floor_origin_axial_range, helix_entry, pocket_clear, ramp_entry,
     slot_pass, stock_clear_islands_adaptive, stock_clear_zigzag, uses_floor_origin_axial,
 };
@@ -1206,6 +1206,7 @@ fn generate_with_rest_ex_mode(
         // M70: helix boring with a milling cutter instead of the drill cycle.
         OperationKind::Drilling if job.helix_bore => helix_bore(job, &mut b, rest)?,
         OperationKind::Drilling => drill_peck(job, &mut b, rest)?,
+        OperationKind::Reaming => ream_pass(job, &mut b, rest)?,
         OperationKind::Chamfering => chamfer_pass(job, &mut b)?,
         OperationKind::ThreadMilling => thread_mill(job, &mut b)?,
         OperationKind::Engraving => engraving::engraving(job, &mut b)?,

@@ -158,6 +158,7 @@ fn tool_kind_tag(k: crate::cam::tool::ToolKind) -> u8 {
         crate::cam::tool::ToolKind::Drill => 7,
         crate::cam::tool::ToolKind::CenterDrill => 8,
         crate::cam::tool::ToolKind::ThreadMill => 9,
+        crate::cam::tool::ToolKind::Reamer => 10,
     }
 }
 

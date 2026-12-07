@@ -871,6 +871,10 @@ fn r_strat_engrave(s: &mut AppState, _: &mut CommandCtx) {
 fn r_strat_thread(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::ThreadMilling);
 }
+/// Reiben: a reamer of the bore's size after its drilling.
+fn r_strat_ream(s: &mut AppState, _: &mut CommandCtx) {
+    add_strategy_op(s, crate::cam::OperationKind::Reaming);
+}
 fn r_strat_chamfer(s: &mut AppState, _: &mut CommandCtx) {
     let marked = s.cam_engine.marked_features();
     if marked.is_empty() {
@@ -1608,6 +1612,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.3d", Strat3D, None, feature_selected, r_strat_3d),
     cmd!("strat.chamfer", StratContour, None, feature_selected, r_strat_chamfer),
     cmd!("strat.thread", StratDrill, None, feature_selected, r_strat_thread),
+    cmd!("strat.ream", StratDrill, None, feature_selected, r_strat_ream),
     cmd!("strat.engrave", StratSlot, None, feature_selected, r_strat_engrave),
     cmd!(
         "op.add",
