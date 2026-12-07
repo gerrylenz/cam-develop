@@ -28,9 +28,9 @@ pub enum OpPage {
 impl OpPage {
     /// (group title, pages) in navigation order.
     pub const GROUPS: [(&'static str, &'static [OpPage]); 4] = [
-        ("ALLGEMEIN", &[OpPage::Uebersicht]),
+        ("op_dialog.group.general", &[OpPage::Uebersicht]),
         (
-            "BEARBEITUNG",
+            "op_dialog.group.machining",
             &[
                 OpPage::Werkzeug,
                 OpPage::Schnittdaten,
@@ -39,59 +39,59 @@ impl OpPage {
                 OpPage::Anfahren,
             ],
         ),
-        ("UMFELD", &[OpPage::Aufspannung, OpPage::Rohteil, OpPage::Maschine]),
-        ("PRÜFUNG", &[OpPage::Sicherheit, OpPage::Notizen, OpPage::Diagnose]),
+        ("op_dialog.group.context", &[OpPage::Aufspannung, OpPage::Rohteil, OpPage::Maschine]),
+        ("op_dialog.group.checks", &[OpPage::Sicherheit, OpPage::Notizen, OpPage::Diagnose]),
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            OpPage::Uebersicht => "Übersicht",
-            OpPage::Werkzeug => "Werkzeug",
-            OpPage::Schnittdaten => "Schnittdaten",
-            OpPage::Hoehen => "Höhen",
-            OpPage::Durchgaenge => "Durchgänge",
-            OpPage::Anfahren => "Anfahren",
-            OpPage::Aufspannung => "Aufspannung",
-            OpPage::Rohteil => "Rohteil",
-            OpPage::Maschine => "Maschine",
-            OpPage::Sicherheit => "Sicherheit",
-            OpPage::Notizen => "Notizen",
-            OpPage::Diagnose => "Diagnose",
+            OpPage::Uebersicht => t!("op_dialog.page.overview"),
+            OpPage::Werkzeug => t!("op_dialog.page.tool"),
+            OpPage::Schnittdaten => t!("op_dialog.page.cutting"),
+            OpPage::Hoehen => t!("op_dialog.page.heights"),
+            OpPage::Durchgaenge => t!("op_dialog.page.passes"),
+            OpPage::Anfahren => t!("op_dialog.page.entry"),
+            OpPage::Aufspannung => t!("op_dialog.page.setup"),
+            OpPage::Rohteil => t!("op_dialog.page.stock"),
+            OpPage::Maschine => t!("op_dialog.page.machine"),
+            OpPage::Sicherheit => t!("op_dialog.page.safety"),
+            OpPage::Notizen => t!("op_dialog.page.notes"),
+            OpPage::Diagnose => t!("op_dialog.page.diagnostics"),
         }
     }
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            OpPage::Uebersicht => "Strategie, Name und Zustand der Operation.",
-            OpPage::Werkzeug => "Werkzeug aus der Werkzeugtabelle und seine Daten.",
-            OpPage::Schnittdaten => "Vorschub, Drehzahl, Zustellung und Schrittweite.",
-            OpPage::Hoehen => "Sicherheitsabstand und Bearbeitungstiefe.",
-            OpPage::Durchgaenge => "Schruppen / Schlichten und Reihenfolge.",
-            OpPage::Anfahren => "Einfahren ins Material (Rampe / Helix / von außen).",
-            OpPage::Aufspannung => "Aufspannung, Nullpunkt und Werkzeugachse.",
-            OpPage::Rohteil => "Rohteil, aus dem die Operation Material abträgt.",
-            OpPage::Maschine => "Maschinenachsen und Positionierung.",
-            OpPage::Sicherheit => "Ergebnisse der zentralen Prüfungen (nur Anzeige).",
-            OpPage::Notizen => "Begründungen des Planers und der Prüfungen.",
-            OpPage::Diagnose => "Erweiterte Diagnose der Strategie.",
+            OpPage::Uebersicht => t!("op_dialog.subtitle.overview"),
+            OpPage::Werkzeug => t!("op_dialog.subtitle.tool"),
+            OpPage::Schnittdaten => t!("op_dialog.subtitle.cutting"),
+            OpPage::Hoehen => t!("op_dialog.subtitle.heights"),
+            OpPage::Durchgaenge => t!("op_dialog.subtitle.passes"),
+            OpPage::Anfahren => t!("op_dialog.subtitle.entry"),
+            OpPage::Aufspannung => t!("op_dialog.subtitle.setup"),
+            OpPage::Rohteil => t!("op_dialog.subtitle.stock"),
+            OpPage::Maschine => t!("op_dialog.subtitle.machine"),
+            OpPage::Sicherheit => t!("op_dialog.subtitle.safety"),
+            OpPage::Notizen => t!("op_dialog.subtitle.notes"),
+            OpPage::Diagnose => t!("op_dialog.subtitle.diagnostics"),
         }
     }
 
     /// Search words (label + the settings on the page).
     pub fn keywords(self) -> &'static str {
         match self {
-            OpPage::Uebersicht => "übersicht strategie name aktiv feature status",
-            OpPage::Werkzeug => "werkzeug tool durchmesser ø schneidenlänge l2 l3 hals über mitte tabelle",
-            OpPage::Schnittdaten => "schnittdaten vorschub f drehzahl s zustellung schrittweite",
-            OpPage::Hoehen => "höhen sicherheitsabstand tiefe oberkante",
-            OpPage::Durchgaenge => "durchgänge schruppen schlichten reihenfolge position",
-            OpPage::Anfahren => "anfahren eintauchen rampe helix austauchen",
-            OpPage::Aufspannung => "aufspannung setup nullpunkt wcs g54 achse",
-            OpPage::Rohteil => "rohteil stock material aufmaß",
-            OpPage::Maschine => "maschine achsen rotation 3+1 positionierung",
-            OpPage::Sicherheit => "sicherheit kollision freigabe export",
-            OpPage::Notizen => "notizen planer begründung",
-            OpPage::Diagnose => "diagnose erweitert 3d pocket engine strategieprüfung",
+            OpPage::Uebersicht => t!("op_dialog.keywords.overview"),
+            OpPage::Werkzeug => t!("op_dialog.keywords.tool"),
+            OpPage::Schnittdaten => t!("op_dialog.keywords.cutting"),
+            OpPage::Hoehen => t!("op_dialog.keywords.heights"),
+            OpPage::Durchgaenge => t!("op_dialog.keywords.passes"),
+            OpPage::Anfahren => t!("op_dialog.keywords.entry"),
+            OpPage::Aufspannung => t!("op_dialog.keywords.setup"),
+            OpPage::Rohteil => t!("op_dialog.keywords.stock"),
+            OpPage::Maschine => t!("op_dialog.keywords.machine"),
+            OpPage::Sicherheit => t!("op_dialog.keywords.safety"),
+            OpPage::Notizen => t!("op_dialog.keywords.notes"),
+            OpPage::Diagnose => t!("op_dialog.keywords.diagnostics"),
         }
     }
 
@@ -130,8 +130,8 @@ pub fn set_draft_kind(op: &mut CamOperation, kind: OperationKind) {
     if kind == OperationKind::ThreeDFinishing {
         op.rough_finish = crate::cam::operations::RoughFinish::Finish;
         op.strategy_notes = vec![
-            "3D Finishing: Z-Level (steil) + Parallel (flach) auf B-Rep".into(),
-            "Winkelgrenzen / Parallelrichtung / Sehne über Zustellung·Schrittwärts·Safe-Z".into(),
+            t!("op_dialog.note_3d_finish").into(),
+            t!("op_dialog.note_3d_finish_params").into(),
         ];
     }
 }
@@ -200,12 +200,9 @@ impl AppState {
             dlg.draft = op.clone();
         }
         self.status = if n > 0 {
-            format!(
-                "{} übernommen · {n} Bahnen veraltet und entfernt — Planen → Bahnen",
-                d.draft.name
-            )
+            t!("op_dialog.applied_outdated", name = d.draft.name, n = n)
         } else {
-            format!("{} übernommen", d.draft.name)
+            t!("op_dialog.applied", name = d.draft.name)
         };
         true
     }
@@ -223,12 +220,12 @@ impl AppState {
                 let n = self.invalidate_from(first);
                 let name = self.cam_engine.operation(id).map(|o| o.name.clone()).unwrap_or_default();
                 self.status = if n > 0 {
-                    format!("{name} verschoben · {n} Bahnen veraltet und entfernt — Planen → Bahnen")
+                    t!("op_dialog.moved_outdated", name = name, n = n)
                 } else {
-                    format!("{name} verschoben")
+                    t!("op_dialog.moved", name = name)
                 };
             }
-            Err(e) => self.status = format!("Nicht verschoben: {e}"),
+            Err(e) => self.status = t!("op_dialog.not_moved", error = e),
         }
     }
 
@@ -237,9 +234,9 @@ impl AppState {
         let first = self.cam_engine.automatic_order();
         let n = self.invalidate_from(first);
         self.status = if n > 0 {
-            format!("Reihenfolge automatisch · {n} Bahnen veraltet und entfernt — Planen → Bahnen")
+            t!("op_dialog.auto_order_outdated", n = n)
         } else {
-            "Reihenfolge automatisch".into()
+            t!("op_dialog.auto_order").into()
         };
     }
 
@@ -363,7 +360,7 @@ impl AppState {
             }
         }
         if n > 0 {
-            self.status = format!("Eingaben geändert · {n} Bahnen veraltet und entfernt — Planen → Bahnen");
+            self.status = t!("op_dialog.inputs_changed", n = n);
         }
         n
     }
@@ -417,7 +414,7 @@ impl AppState {
                     face.sequence = op.sequence + 1;
                 }
                 self.cam_engine.recompute_order();
-                self.status = "Planfräsen nach dem Räumen hinzugefügt — Planen → Bahnen".into();
+                self.status = t!("op_dialog.face_after_added").into();
             }
             _ => {}
         }
@@ -456,9 +453,9 @@ impl AppState {
         }
         self.meshes_dirty = true;
         self.status = if outdated > 0 {
-            format!("{} gelöscht · {outdated} Bahnen veraltet und entfernt — Planen → Bahnen", op.name)
+            t!("op_dialog.deleted_outdated", name = op.name, n = outdated)
         } else {
-            format!("{} gelöscht", op.name)
+            t!("op_dialog.deleted", name = op.name)
         };
         true
     }
@@ -481,9 +478,9 @@ impl AppState {
                 .filter(|id| self.cam_engine.operation(**id).is_some_and(|o| o.toolpath_id.is_none()))
                 .count();
             self.status = if lost > 0 {
-                format!("{deleted} Operationen gelöscht · {lost} Bahnen veraltet und entfernt — Planen → Bahnen")
+                t!("op_dialog.deleted_many_outdated", count = deleted, n = lost)
             } else {
-                format!("{deleted} Operationen gelöscht")
+                t!("op_dialog.deleted_many", count = deleted)
             };
         }
         deleted
@@ -494,7 +491,7 @@ impl AppState {
         if apply {
             self.apply_op_dialog();
         } else if self.op_dialog_dirty() {
-            self.status = "Änderungen verworfen".into();
+            self.status = t!("op_dialog.discarded").into();
         }
         self.op_dialog = None;
     }

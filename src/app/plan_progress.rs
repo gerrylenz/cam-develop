@@ -23,11 +23,12 @@ const P_CUTS: f32 = 0.94;
 const HOLD_SECS: f64 = 1.8;
 const FADE_SECS: f64 = 0.4;
 
+/// Text keys of the stages.
 const STAGES: [&str; 4] = [
-    "Werkzeugtabelle und Geometrie",
-    "Features planen",
-    "Schnittwerte berechnen",
-    "Machbarkeit prüfen",
+    "plan_progress.stage_tools",
+    "plan_progress.stage_features",
+    "plan_progress.stage_cuts",
+    "plan_progress.stage_feasibility",
 ];
 
 /// What came out of the plan.
@@ -66,7 +67,7 @@ impl PlanRun {
         std::thread::spawn(move || {
             let _ = tx.send(job.run(Some(&c)));
         });
-        state.status = "Auto-Plan läuft …".into();
+        state.status = t!("plan_progress.auto_running").into();
         Some(Self {
             rx: Some(rx),
             counter,
@@ -111,7 +112,7 @@ impl PlanRun {
                 self.rx = None;
                 self.prep = None;
                 self.anim.dismissed = true;
-                state.status = "Auto-Plan abgebrochen (interner Fehler)".into();
+                state.status = t!("plan_progress.auto_aborted").into();
             }
         }
     }
@@ -138,7 +139,7 @@ impl PlanRun {
         let done = self.anim.full();
         let k = self.counter.load(Ordering::Relaxed).min(self.total);
         let mut stages: Vec<(String, f32)> =
-            STAGES.iter().zip([P_PREPARED, P_PLANNED, P_CUTS, 0.999]).map(|(s, r)| (s.to_string(), r)).collect();
+            STAGES.iter().zip([P_PREPARED, P_PLANNED, P_CUTS, 0.999]).map(|(s, r)| (crate::i18n::tr(s).to_string(), r)).collect();
         if self.total > 0 {
             stages[1].0 = format!("{}  {k} / {}", stages[1].0, self.total);
         }
@@ -148,7 +149,7 @@ impl PlanRun {
         };
         let view = CardView {
             failed: false,
-            title: if done { "Plan fertig" } else { "Auto-Plan" }.into(),
+            title: if done { t!("plan_progress.plan_done") } else { t!("plan_progress.auto_plan") }.into(),
             subtitle: self.subtitle(now),
             stages,
             chips,
@@ -162,17 +163,17 @@ impl PlanRun {
         if let (Some(o), true) = (&self.outcome, self.anim.full()) {
             let setups = match o.new_setups {
                 0 => String::new(),
-                1 => " · 1 neue Aufspannung".into(),
-                n => format!(" · {n} neue Aufspannungen"),
+                1 => t!("plan_progress.new_setup").into(),
+                n => t!("plan_progress.new_setups", n = n),
             };
-            let ops = if o.ops == 1 { "1 Operation".into() } else { format!("{} Operationen", o.ops) };
+            let ops = if o.ops == 1 { t!("plan_progress.one_op").into() } else { t!("plan_progress.n_ops", n = o.ops) };
             return format!("{ops}{setups} · {}", secs_de(o.secs));
         }
         let k = self.counter.load(Ordering::Relaxed).min(self.total);
         let what = match k.checked_sub(1).and_then(|i| self.names.get(i)) {
             Some(n) if self.outcome.is_none() => format!("▸ {n}"),
-            _ if self.outcome.is_some() => "Schnittwerte und Machbarkeit".into(),
-            _ => "Vorbereiten".into(),
+            _ if self.outcome.is_some() => t!("plan_progress.cuts_and_feasibility").into(),
+            _ => t!("plan_progress.preparing").into(),
         };
         with_elapsed(what, now - self.t0)
     }
@@ -234,10 +235,10 @@ impl PathsRun {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 cam.generate_planned_toolpaths_ex(&mut engine, &mut scene, doc.as_ref()).map_err(|e| e.to_string())
             }))
-            .unwrap_or_else(|_| Err("interner Fehler bei der Bahnberechnung".into()));
+            .unwrap_or_else(|_| Err(t!("plan_progress.paths_internal_error").into()));
             let _ = tx.send((cam, engine, scene, doc, r));
         });
-        state.status = "Bahnen werden berechnet …".into();
+        state.status = t!("plan_progress.paths_running").into();
         Self { rx: Some(rx), progress, t0: now, outcome: None, anim: Anim::new(now) }
     }
 
@@ -260,7 +261,7 @@ impl PathsRun {
         let ok = r.is_ok();
         state.status = match r {
             Ok(msg) => msg,
-            Err(err) => format!("Bahnen: {err}"),
+            Err(err) => t!("plan_progress.paths_error", err = err),
         };
         use crate::cam::FeasibilityStatus as F;
         let ops: Vec<_> = state.cam_engine.operations.iter().filter(|o| o.enabled).collect();
@@ -294,33 +295,33 @@ impl PathsRun {
         let t = crate::ui::theme::tokens();
         let done = self.anim.full();
         let (pass, k, n) = (self.progress.pass.load(Relaxed), self.progress.done.load(Relaxed), self.progress.total.load(Relaxed));
-        let mut making = "Bahnen erzeugen".to_string();
+        let mut making = t!("plan_progress.stage_make_paths").to_string();
         if n > 0 {
             making = format!("{making}  {} / {n}", k.min(n));
         }
         if pass > 1 {
-            making = format!("{making} · Durchgang {pass}");
+            making = format!("{making} · {}", t!("plan_progress.pass", pass = pass));
         }
         let stages = vec![
-            ("Werkzeuge, Rohteil und Geometrie".to_string(), Q_PREPARED),
+            (t!("plan_progress.stage_paths_prep").to_string(), Q_PREPARED),
             (making, Q_MADE),
-            ("Restmaterial und Kollision prüfen".to_string(), 0.999),
+            (t!("plan_progress.stage_paths_check").to_string(), 0.999),
         ];
         let subtitle = match (&self.outcome, done) {
-            (Some(o), true) => format!("{} von {} Bahnen · {}", o.made, o.ops, secs_de(o.secs)),
+            (Some(o), true) => t!("plan_progress.paths_made", made = o.made, ops = o.ops, secs = secs_de(o.secs)),
             _ if self.outcome.is_some() || self.progress.checking.load(Relaxed) => {
-                with_elapsed("Plan prüfen".into(), now - self.t0)
+                with_elapsed(t!("plan_progress.checking_plan").into(), now - self.t0)
             }
             _ => {
                 let label = self.progress.label.lock().map(|l| l.clone()).unwrap_or_default();
-                let what = if label.is_empty() { "Vorbereiten".into() } else { format!("▸ {label}") };
+                let what = if label.is_empty() { t!("plan_progress.preparing").into() } else { format!("▸ {label}") };
                 with_elapsed(what, now - self.t0)
             }
         };
         let (title, chips) = match (&self.outcome, done) {
-            (Some(o), true) if o.ok => ("Bahnen fertig", feasibility_chips(o.ops - o.limited - o.bad, o.limited, o.bad, &t)),
-            (Some(_), true) => ("Bahnen fehlgeschlagen", vec![("siehe Statuszeile".to_string(), t.error)]),
-            _ => ("Bahnen berechnen", Vec::new()),
+            (Some(o), true) if o.ok => (t!("plan_progress.paths_done"), feasibility_chips(o.ops - o.limited - o.bad, o.limited, o.bad, &t)),
+            (Some(_), true) => (t!("plan_progress.paths_failed"), vec![(t!("plan_progress.see_status").to_string(), t.error)]),
+            _ => (t!("plan_progress.paths_computing"), Vec::new()),
         };
         let failed = self.outcome.as_ref().is_some_and(|o| !o.ok);
         let view = CardView { failed, title: title.into(), subtitle, stages, chips };
@@ -337,10 +338,10 @@ fn with_elapsed(what: String, el: f64) -> String {
 fn feasibility_chips(ok: usize, limited: usize, bad: usize, t: &crate::ui::theme::ThemeTokens) -> Vec<(String, Color32)> {
     let mut v = vec![(format!("{ok} ok"), t.ok)];
     if limited > 0 {
-        v.push((format!("{limited} eingeschränkt"), t.warning));
+        v.push((t!("plan_progress.chip_limited", n = limited), t.warning));
     }
     if bad > 0 {
-        v.push((format!("{bad} unmöglich"), t.error));
+        v.push((t!("plan_progress.chip_impossible", n = bad), t.error));
     }
     v
 }
@@ -487,8 +488,10 @@ fn clip_text(s: &str, n: usize) -> String {
     }
 }
 
+/// Seconds with two decimals; German decimal comma.
 fn secs_de(s: f64) -> String {
-    format!("{s:.2} s").replace('.', ",")
+    let text = format!("{s:.2} s");
+    if crate::i18n::lang() == crate::i18n::Lang::De { text.replace('.', ",") } else { text }
 }
 
 #[derive(Clone, Copy, PartialEq)]

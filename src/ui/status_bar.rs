@@ -36,13 +36,13 @@ pub fn show(ctx: &egui::Context, state: &AppState, importing: bool, card: Rect) 
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "—".into());
                 let status_left = if importing {
-                    "Import…".to_string()
+                    t!("status_bar.importing").to_string()
                 } else if state.error.is_some() {
-                    "Fehler".to_string()
+                    t!("status_bar.error").to_string()
                 } else if state.document.is_some() {
-                    "OK".to_string()
+                    t!("common.ok").to_string()
                 } else {
-                    "Bereit".to_string()
+                    t!("status_bar.ready").to_string()
                 };
                 let status_color = if state.error.is_some() {
                     tokens.error
@@ -63,8 +63,8 @@ pub fn show(ctx: &egui::Context, state: &AppState, importing: bool, card: Rect) 
                     .map(|d| d.triangle_count())
                     .unwrap_or(0);
                 let proj = match state.viewport.camera.projection {
-                    Projection::Perspective => "Perspektive",
-                    Projection::Orthographic => "Orthogonal",
+                    Projection::Perspective => t!("status_bar.perspective"),
+                    Projection::Orthographic => t!("status_bar.orthographic"),
                 };
                 let mode = match state.viewport.display_mode {
                     DisplayMode::Shaded => "Shaded",
@@ -72,8 +72,14 @@ pub fn show(ctx: &egui::Context, state: &AppState, importing: bool, card: Rect) 
                     DisplayMode::Wireframe => "Wireframe",
                     DisplayMode::HiddenLineRemoval => "HLR",
                 };
-                let mut left = format!(
-                    "{file}  ·  {status_left}  ·  {bodies} Bauteile  ·  {tris} Δ  ·  {proj} · {mode}"
+                let mut left = t!(
+                    "status_bar.summary",
+                    file = file,
+                    status_left = status_left,
+                    bodies = bodies,
+                    tris = tris,
+                    proj = proj,
+                    mode = mode
                 );
                 if let Some(d) = state.import_duration {
                     left.push_str(&format!("  ·  {:.2}s", d.as_secs_f64()));

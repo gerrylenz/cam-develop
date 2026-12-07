@@ -107,7 +107,7 @@ fn stock_sketch(ui: &mut egui::Ui, spec: &mut StockSpec, part_h: f64) {
                 painter.extend(dashed(&[q(i), q(j)], part));
             }
         }
-        painter.text(p(a * 0.5, 0.0, c * 0.36) + Vec2::new(-26.0, 4.0), Align2::CENTER_CENTER, "Werkstück", FontId::proportional(11.0), t.text_dim);
+        painter.text(p(a * 0.5, 0.0, c * 0.36) + Vec2::new(-26.0, 4.0), Align2::CENTER_CENTER, t!("stock_dialog.workpiece"), FontId::proportional(11.0), t.text_dim);
     }
     // Axis triad.
     let o = Pos2::new(rect.left() + 30.0, rect.top() + 185.0);
@@ -149,46 +149,46 @@ fn stock_sketch(ui: &mut egui::Ui, spec: &mut StockSpec, part_h: f64) {
             painter.text(
                 Pos2::new(rect.center().x, rect.top() + 14.0),
                 Align2::CENTER_CENTER,
-                if round { "Rohteil = kleinster Zylinder um die Werkstück-Mitte" } else { "Rohteil = Hüllquader des Werkstücks" },
+                if round { t!("stock_dialog.part_only_round") } else { t!("stock_dialog.part_only_rect") },
                 FontId::proportional(12.0),
                 t.text_dim,
             );
         }
         (StockSizing::FromPart, false) => {
-            field(ui, top_c + Vec2::new(0.0, -95.0), Some(top_c), "Aufmaß +Z (oben)", &mut spec.z_pos, "Material über der Werkstück-Oberseite");
+            field(ui, top_c + Vec2::new(0.0, -95.0), Some(top_c), t!("stock_dialog.allow_top"), &mut spec.z_pos, t!("stock_dialog.allow_top_hint"));
             let front = p(a * 0.5, 0.0, c * 0.5);
-            field(ui, front + Vec2::new(-150.0, 78.0), Some(front), "Aufmaß −Y (vorn)", &mut spec.y_neg, "Zugabe vorn (−Y) am Werkstück");
+            field(ui, front + Vec2::new(-150.0, 78.0), Some(front), t!("stock_dialog.allow_front"), &mut spec.y_neg, t!("stock_dialog.allow_front_hint"));
             let right = p(a, b * 0.5, c * 0.5);
-            field(ui, right + Vec2::new(130.0, 52.0), Some(right), "Aufmaß +X (rechts)", &mut spec.x_pos, "Zugabe rechts des Werkstücks");
+            field(ui, right + Vec2::new(130.0, 52.0), Some(right), t!("stock_dialog.allow_right"), &mut spec.x_pos, t!("stock_dialog.allow_right_hint"));
             let back = p(a * 0.5, b, c * 0.5);
-            field(ui, back + Vec2::new(150.0, -46.0), Some(back), "Aufmaß +Y (hinten)", &mut spec.y_pos, "Zugabe hinten (+Y) am Werkstück");
+            field(ui, back + Vec2::new(150.0, -46.0), Some(back), t!("stock_dialog.allow_back"), &mut spec.y_pos, t!("stock_dialog.allow_back_hint"));
             let left = p(0.0, b * 0.5, c * 0.5);
-            field(ui, left + Vec2::new(-120.0, -40.0), Some(left), "Aufmaß −X (links)", &mut spec.x_neg, "Zugabe links des Werkstücks");
+            field(ui, left + Vec2::new(-120.0, -40.0), Some(left), t!("stock_dialog.allow_left"), &mut spec.x_neg, t!("stock_dialog.allow_left_hint"));
             let bottom = p(a, 0.0, 0.0);
-            field(ui, bottom + Vec2::new(40.0, 50.0), Some(p(cx, cy, 0.0)), "Aufmaß −Z (unten)", &mut spec.z_neg, "0 = Unterseite bündig mit dem Werkstück");
+            field(ui, bottom + Vec2::new(40.0, 50.0), Some(p(cx, cy, 0.0)), t!("stock_dialog.allow_bottom"), &mut spec.z_neg, t!("stock_dialog.allow_bottom_hint"));
         }
         (StockSizing::FromPart, true) => {
-            field(ui, top_c + Vec2::new(0.0, -95.0), Some(top_c), "Aufmaß +Z (oben)", &mut spec.z_pos, "Material über der Werkstück-Oberseite");
+            field(ui, top_c + Vec2::new(0.0, -95.0), Some(top_c), t!("stock_dialog.allow_top"), &mut spec.z_pos, t!("stock_dialog.allow_top_hint"));
             let side = p(cx + r * t_right.cos(), cy + r * t_right.sin(), c * 0.5);
-            field(ui, side + Vec2::new(130.0, 0.0), Some(side), "Aufmaß Radius", &mut spec.radial, "Zugabe rundum auf den Radius");
+            field(ui, side + Vec2::new(130.0, 0.0), Some(side), t!("stock_dialog.allow_radius"), &mut spec.radial, t!("stock_dialog.allow_radius_hint"));
             let bottom = p(cx, cy, 0.0);
-            field(ui, bottom + Vec2::new(0.0, 84.0), Some(bottom), "Aufmaß −Z (unten)", &mut spec.z_neg, "0 = Unterseite bündig mit dem Werkstück");
+            field(ui, bottom + Vec2::new(0.0, 84.0), Some(bottom), t!("stock_dialog.allow_bottom"), &mut spec.z_neg, t!("stock_dialog.allow_bottom_hint"));
         }
         (StockSizing::Exact, false) => {
-            shown(top_c + Vec2::new(0.0, -95.0), top_c, "Aufmaß +Z (oben)", spec.height - part_h);
+            shown(top_c + Vec2::new(0.0, -95.0), top_c, t!("stock_dialog.allow_top"), spec.height - part_h);
             let ex = p(a * 0.5, 0.0, 0.0);
-            field(ui, ex + Vec2::new(-110.0, 46.0), Some(ex), "Länge X", &mut spec.len_x, "Rohteil-Länge in X");
+            field(ui, ex + Vec2::new(-110.0, 46.0), Some(ex), t!("stock_dialog.length_x"), &mut spec.len_x, t!("stock_dialog.length_x_hint"));
             let ey = p(a, b * 0.5, 0.0);
-            field(ui, ey + Vec2::new(120.0, 40.0), Some(ey), "Breite Y", &mut spec.len_y, "Rohteil-Breite in Y");
+            field(ui, ey + Vec2::new(120.0, 40.0), Some(ey), t!("stock_dialog.width_y"), &mut spec.len_y, t!("stock_dialog.width_y_hint"));
             let ez = p(a, 0.0, c * 0.5);
-            field(ui, ez + Vec2::new(110.0, -10.0), Some(ez), "Höhe", &mut spec.height, "Rohteil-Höhe in Z");
+            field(ui, ez + Vec2::new(110.0, -10.0), Some(ez), t!("stock_dialog.height"), &mut spec.height, t!("stock_dialog.height_hint"));
         }
         (StockSizing::Exact, true) => {
-            shown(top_c + Vec2::new(0.0, -95.0), top_c, "Aufmaß +Z (oben)", spec.height - part_h);
+            shown(top_c + Vec2::new(0.0, -95.0), top_c, t!("stock_dialog.allow_top"), spec.height - part_h);
             let rim = p(cx + r * t_right.cos(), cy + r * t_right.sin(), c);
-            field(ui, rim + Vec2::new(130.0, -30.0), Some(rim), "Durchmesser", &mut spec.diameter, "Rohteil-Durchmesser");
+            field(ui, rim + Vec2::new(130.0, -30.0), Some(rim), t!("stock_dialog.diameter"), &mut spec.diameter, t!("stock_dialog.diameter_hint"));
             let side = p(cx + r * t_right.cos(), cy + r * t_right.sin(), c * 0.5);
-            field(ui, side + Vec2::new(130.0, 40.0), Some(side), "Höhe", &mut spec.height, "Rohteil-Höhe in Z");
+            field(ui, side + Vec2::new(130.0, 40.0), Some(side), t!("stock_dialog.height"), &mut spec.height, t!("stock_dialog.height_hint"));
         }
     }
 }
@@ -209,9 +209,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             egui::vec2(ui.available_width(), 26.0),
             egui::Layout::left_to_right(egui::Align::Max),
             |ui| {
-            ui.heading("Rohteil anlegen");
+            ui.heading(t!("stock_dialog.title"));
             ui.add_space(10.0);
-            ui.label(egui::RichText::new(format!("Werkstück {:.1} × {:.1} × {:.1} mm", s.x, s.y, s.z)).weak());
+            ui.label(egui::RichText::new(t!("stock_dialog.part_size", x = format!("{:.1}", s.x), y = format!("{:.1}", s.y), z = format!("{:.1}", s.z))).weak());
             },
         );
         ui.separator();
@@ -219,9 +219,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         ui.separator();
         let spec = &mut dlg.spec;
         ui.horizontal(|ui| {
-            ui.label("Form:");
-            ui.selectable_value(&mut spec.form, StockForm::Rect, "Rechteckig");
-            ui.selectable_value(&mut spec.form, StockForm::Round, "Rund");
+            ui.label(t!("stock_dialog.form"));
+            ui.selectable_value(&mut spec.form, StockForm::Rect, t!("stock_dialog.rect"));
+            ui.selectable_value(&mut spec.form, StockForm::Round, t!("stock_dialog.round"));
         });
         // Round: axis X / Y / Z (2026-12-06); automatic = the rotary axis
         // the part is clamped on, else its longest side.
@@ -229,21 +229,21 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         if spec.form == StockForm::Round {
             use crate::cam::stock_spec::RoundAxis;
             ui.horizontal(|ui| {
-                ui.label("Achse:");
+                ui.label(t!("stock_dialog.axis"));
                 for a in [RoundAxis::Auto, RoundAxis::X, RoundAxis::Y, RoundAxis::Z] {
                     ui.selectable_value(&mut spec.round_axis, a, a.label());
                 }
                 if spec.round_axis == RoundAxis::Auto {
-                    let why = if clamped.is_some() { "Drehachse" } else { "runder Querschnitt, sonst Z" };
+                    let why = if clamped.is_some() { t!("stock_dialog.axis_rotary") } else { t!("stock_dialog.axis_round_section") };
                     ui.label(egui::RichText::new(format!("→ {} ({why})", ["X", "Y", "Z"][axis_k])).weak());
                 }
             });
         }
         ui.horizontal(|ui| {
-            ui.label("Größe:");
-            ui.selectable_value(&mut spec.sizing, StockSizing::PartOnly, "Aus Werkstück ohne Aufmaß");
-            ui.selectable_value(&mut spec.sizing, StockSizing::FromPart, "Aus Werkstück + Aufmaß");
-            ui.selectable_value(&mut spec.sizing, StockSizing::Exact, "Genaue Maße");
+            ui.label(t!("stock_dialog.size"));
+            ui.selectable_value(&mut spec.sizing, StockSizing::PartOnly, t!("stock_dialog.sizing_part_only"));
+            ui.selectable_value(&mut spec.sizing, StockSizing::FromPart, t!("stock_dialog.sizing_from_part"));
+            ui.selectable_value(&mut spec.sizing, StockSizing::Exact, t!("stock_dialog.sizing_exact"));
         });
         ui.add_space(6.0);
         let axis_k = spec.resolved_axis(&dlg.part, clamped);
@@ -257,12 +257,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     ui.end_row();
                 };
                 if spec.sizing == StockSizing::Exact {
-                    row(ui, "Durchmesser", &mut spec.diameter, "Ø des Rundmaterials");
-                    row(ui, &format!("Länge entlang {name}"), &mut spec.height, "ab dem −-Ende des Werkstücks");
+                    row(ui, t!("stock_dialog.diameter"), &mut spec.diameter, t!("stock_dialog.bar_diameter_hint"));
+                    row(ui, &t!("stock_dialog.length_along", name = name), &mut spec.height, t!("stock_dialog.length_along_hint"));
                 } else if spec.sizing == StockSizing::FromPart {
-                    row(ui, "Aufmaß Radius", &mut spec.radial, "Zugabe rundum auf den Radius");
-                    row(ui, &format!("Aufmaß −{name}"), &mut spec.z_neg, "Zugabe am −-Ende entlang der Achse");
-                    row(ui, &format!("Aufmaß +{name}"), &mut spec.z_pos, "Zugabe am +-Ende entlang der Achse");
+                    row(ui, t!("stock_dialog.allow_radius"), &mut spec.radial, t!("stock_dialog.allow_radius_hint"));
+                    row(ui, &t!("stock_dialog.allow_axis_neg", name = name), &mut spec.z_neg, t!("stock_dialog.allow_axis_neg_hint"));
+                    row(ui, &t!("stock_dialog.allow_axis_pos", name = name), &mut spec.z_pos, t!("stock_dialog.allow_axis_pos_hint"));
                 }
             });
         } else {
@@ -270,7 +270,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         }
         if spec.sizing == StockSizing::Exact {
             ui.label(
-                egui::RichText::new("Mittig zum Werkstück in X/Y; Unterseite bündig mit dem Werkstück — das Aufmaß oben ergibt sich aus der Höhe.")
+                egui::RichText::new(t!("stock_dialog.exact_note"))
                     .weak()
                     .small(),
             );
@@ -281,9 +281,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 let z = st.size();
                 let txt = match st.shape {
                     crate::cam::stock::StockShape::Cylinder { radius, half_len, .. } => {
-                        format!("Ergebnis: Ø {:.2} × {:.2} mm", 2.0 * radius, 2.0 * half_len)
+                        t!("stock_dialog.result_round", d = format!("{:.2}", 2.0 * radius), len = format!("{:.2}", 2.0 * half_len))
                     }
-                    _ => format!("Ergebnis: {:.2} × {:.2} × {:.2} mm", z.x, z.y, z.z),
+                    _ => t!("stock_dialog.result_rect", x = format!("{:.2}", z.x), y = format!("{:.2}", z.y), z = format!("{:.2}", z.z)),
                 };
                 ui.label(txt);
             }
@@ -297,10 +297,10 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         ui.separator();
         // Buttons right-aligned (right to left: Abbrechen, then Anlegen).
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-            if crate::ui::chrome::icon_button(ui, "close", "Abbrechen").clicked() {
+            if crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked() {
                 cancel = true;
             }
-            if crate::ui::chrome::icon_button(ui, "check", "Anlegen").clicked() {
+            if crate::ui::chrome::icon_button(ui, "check", t!("stock_dialog.create")).clicked() {
                 create = true;
             }
         });
@@ -314,10 +314,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             Ok(()) => {
                 let n = state.set_workpiece_material(dlg.material);
                 if n > 0 {
-                    state.status = format!(
-                        "{} · Werkstoff {} — {n} Operationen neu berechnet, Bahnen neu planen",
-                        state.status,
-                        dlg.material.label()
+                    state.status = t!(
+                        "stock_dialog.material_set",
+                        status = state.status,
+                        material = dlg.material.label(),
+                        n = n
                     );
                 }
                 return;
@@ -334,7 +335,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
 /// hints (safety, assumptions).
 fn material_picker(ui: &mut egui::Ui, material: &mut Material) {
     ui.horizontal(|ui| {
-        ui.label("Werkstoff:");
+        ui.label(t!("stock_dialog.material"));
         egui::ComboBox::from_id_salt("stock_material")
             .selected_text(material.label())
             .width(260.0)
@@ -363,11 +364,11 @@ fn material_picker(ui: &mut egui::Ui, material: &mut Material) {
                 }
             })
             .response
-            .on_hover_text("Werkstoff des Rohteils; bestimmt die Schnittwerte aller Operationen.");
+            .on_hover_text(t!("stock_dialog.material_hint"));
     });
     let d = material.data();
     let kc = d.kc.map_or_else(
-        || "kein kc (Zustellung aus der Werkzeugtabelle)".to_string(),
+        || t!("stock_dialog.no_kc").to_string(),
         |(k, m, code)| format!("kc1.1 {k:.0} N/mm², mc {m:.2} ({code}, Kienzle)"),
     );
     let iso = material.iso();

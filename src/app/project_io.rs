@@ -8,10 +8,6 @@ use crate::cam::project::{CamProjectFile, WorkpiecePlacement, file_fingerprint, 
 use glam::{DMat4, DVec2};
 use std::path::{Path, PathBuf};
 
-/// Question when the STEP file differs from the one the project was saved with.
-pub const STEP_CHANGED_QUESTION: &str =
-    "STEP-Datei wurde seit dem Speichern geändert – Plan kann nicht mehr passen. Trotzdem laden?";
-
 /// A project waiting for its STEP re-import.
 #[derive(Debug, Clone)]
 pub struct PendingProject {
@@ -104,19 +100,19 @@ impl AppState {
             .find(|p| p.is_file())
             .or_else(|| dialogs.pick_step());
         let Some(step) = found else {
-            let warn = format!("STEP-Datei nicht gefunden ({}) – Projekt ohne Teil geladen", w.step_path.display());
+            let warn = t!("project.step_not_found", path = w.step_path.display());
             return self.apply_loaded_project(project_path, project, Some(warn));
         };
         match file_fingerprint(&step) {
             Ok((hash, size)) if hash == w.step_blake3 && size == w.step_size => {}
             Ok(_) => {
-                if !dialogs.confirm(STEP_CHANGED_QUESTION) {
-                    self.status = "Projekt laden abgebrochen".into();
+                if !dialogs.confirm(t!("project.step_changed_question")) {
+                    self.status = t!("project.load_aborted").into();
                     return ProjectLoad::Aborted;
                 }
             }
             Err(err) => {
-                self.status = format!("STEP-Datei nicht lesbar: {err}");
+                self.status = t!("project.step_unreadable", err = err);
                 return ProjectLoad::Aborted;
             }
         }
@@ -127,8 +123,8 @@ impl AppState {
             return self.apply_loaded_project(project_path, project, None);
         }
         self.pending_project = Some(PendingProject { project, project_path: project_path.to_path_buf() });
-        self.pending_reimport = Some((step, pose, "Projekt: Teil geladen".into()));
-        self.status = "Projekt: Teil wird importiert …".into();
+        self.pending_reimport = Some((step, pose, t!("project.part_loaded").into()));
+        self.status = t!("project.part_importing").into();
         ProjectLoad::Queued
     }
 
@@ -159,12 +155,12 @@ impl AppState {
                     None => self.cam_engine.clear(),
                 }
                 self.meshes_dirty = true;
-                self.status = format!("CAM-Projekt geladen: {}", project_path.display());
+                self.status = t!("project.loaded", path = project_path.display());
                 if let Some(warn) = warning {
                     self.status.push_str(&format!(" — {warn}"));
                 } else if project.workpiece.is_none() {
                     if let Some(hint) = &project.step_path {
-                        self.status.push_str(&format!(" (STEP-Hinweis: {})", hint.display()));
+                        self.status.push_str(&t!("project.step_hint", path = hint.display()));
                     }
                 }
                 ProjectLoad::Applied
@@ -172,7 +168,7 @@ impl AppState {
             Err(err) => {
                 self.error = Some(err.to_string());
                 self.show_error_modal = true;
-                self.status = format!("Laden fehlgeschlagen: {err}");
+                self.status = t!("project.load_failed", err = err);
                 ProjectLoad::Aborted
             }
         }

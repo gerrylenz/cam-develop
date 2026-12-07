@@ -1,5 +1,7 @@
 //! cam-develop — STEP CAD viewer with CAM foundation (OCCT + wgpu).
 
+#[macro_use]
+mod i18n;
 mod app;
 mod cad;
 mod cam;
@@ -13,6 +15,7 @@ use app::application::CamApplication;
 use std::path::PathBuf;
 
 fn main() {
+    i18n::init();
     // Child process: OCCT import isolated from the GUI.
     if let Some((step, out, tol, pose)) = parse_import_worker_args() {
         cad::import_worker::run_worker(step, out, tol, pose);

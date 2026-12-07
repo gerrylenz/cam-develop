@@ -39,7 +39,7 @@ pub fn search(
     let mut hits: Vec<(&'static CommandSpec, Availability)> = commands::registry()
         .iter()
         .filter(|c| {
-            let hay = norm(&format!("{} {} {}", c.label, c.short, c.id));
+            let hay = norm(&format!("{} {} {}", c.label(), c.short(), c.id));
             words.iter().all(|w| hay.contains(w.as_str()))
         })
         .map(|c| (c, (c.available)(state, importing)))
@@ -47,7 +47,7 @@ pub fn search(
     hits.sort_by(|a, b| {
         a.1.is_err()
             .cmp(&b.1.is_err())
-            .then_with(|| a.0.label.cmp(b.0.label))
+            .then_with(|| a.0.label().cmp(b.0.label()))
     });
     hits
 }
@@ -74,7 +74,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     let hits = search(&state.command_search.query, state, importing);
     let mut query = state.command_search.query.clone();
     let focus = std::mem::take(&mut state.command_search.focus);
-    egui::Window::new("Befehl suchen")
+    egui::Window::new(t!("command_search.title"))
+        .id(egui::Id::new("command_search_window"))
         .collapsible(false)
         .resizable(false)
         .title_bar(false)
@@ -83,7 +84,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         .show(ctx, |ui| {
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut query)
-                    .hint_text("Befehl suchen …  (Enter = ausführen, Esc = schließen)")
+                    .hint_text(t!("command_search.hint"))
                     .desired_width(f32::INFINITY),
             );
             if focus {
@@ -95,17 +96,17 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
                 .show(ui, |ui| {
                     for (c, avail) in hits.iter().take(40) {
                         let enabled = avail.is_ok();
-                        let mut text = egui::RichText::new(c.label);
+                        let mut text = egui::RichText::new(c.label());
                         if !enabled {
                             text = text.color(t.text_dim.gamma_multiply(0.6));
                         }
                         let mut tip = c.id.to_string();
-                        if let Some(k) = c.key {
+                        if let Some(k) = c.key() {
                             tip.push_str(&format!("  [{k}]"));
                         }
                         let row = ui.horizontal(|ui| {
                             let r = ui.add_enabled(enabled, egui::Button::new(text).frame(false));
-                            if let Some(k) = c.key {
+                            if let Some(k) = c.key() {
                                 ui.label(egui::RichText::new(k).small().color(t.text_dim));
                             }
                             if let Err(why) = avail {
@@ -118,7 +119,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
                         }
                     }
                     if hits.is_empty() {
-                        ui.label(egui::RichText::new("Kein Befehl gefunden").color(t.text_dim));
+                        ui.label(egui::RichText::new(t!("command_search.no_match")).color(t.text_dim));
                     }
                 });
             if ui.input(|i| i.key_pressed(egui::Key::Enter)) {

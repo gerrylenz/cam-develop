@@ -1132,9 +1132,9 @@ fn draw_collision_diagnostic(
         }
         if let Some(screen) = project(vp, pos, rect) {
             let tag = match item.severity {
-                CollisionSeverity::ConfirmedCollision => "K",
-                CollisionSeverity::NearMissClearance => "C",
-                CollisionSeverity::Uncertain => "U",
+                CollisionSeverity::ConfirmedCollision => t!("overlays.tag_collision"),
+                CollisionSeverity::NearMissClearance => t!("overlays.tag_clearance"),
+                CollisionSeverity::Uncertain => t!("overlays.tag_uncertain"),
             };
             painter.text(
                 screen + egui::vec2(6.0, -8.0),
@@ -1456,7 +1456,7 @@ fn draw_wcs_nodes(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect, vp: 
             painter.text(
                 s + egui::vec2(10.0, -10.0),
                 egui::Align2::LEFT_BOTTOM,
-                format!("WCS hierher  ({:.1}, {:.1}, {:.1})", p.x, p.y, p.z),
+                t!("overlays.wcs_here", x = format!("{:.1}", p.x), y = format!("{:.1}", p.y), z = format!("{:.1}", p.z)),
                 egui::FontId::proportional(12.0),
                 t.text,
             );

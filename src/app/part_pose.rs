@@ -71,7 +71,7 @@ fn rotation_text(r: DQuat) -> String {
     let (axis, angle) = r.to_axis_angle();
     let deg = angle.to_degrees();
     if deg.abs() < 1e-6 {
-        return "ohne Drehung".into();
+        return t!("part_pose.no_rotation").into();
     }
     let name = [(DVec3::X, "X"), (DVec3::Y, "Y"), (DVec3::Z, "Z")]
         .iter()
@@ -85,7 +85,7 @@ fn rotation_text(r: DQuat) -> String {
             }
         })
         .unwrap_or_else(|| format!("({:.2}, {:.2}, {:.2})", axis.x, axis.y, axis.z));
-    format!("{deg:.1}° um {name}")
+    t!("part_pose.rotation", deg = format!("{deg:.1}"), axis = name)
 }
 
 /// Lay the plane face `face` on the table: its outward normal onto −Z (the
@@ -93,13 +93,13 @@ fn rotation_text(r: DQuat) -> String {
 /// middle. Refused for a face that is not plane or not a support (part
 /// below its plane).
 pub fn lay_face_pose(state: &AppState, face: FaceId) -> Result<PoseChange, String> {
-    let doc = state.document.as_ref().ok_or("Kein Modell geladen")?;
+    let doc = state.document.as_ref().ok_or(t!("part_pose.no_model"))?;
     let (body, f) = doc
         .bodies
         .iter()
         .find_map(|b| b.faces.iter().find(|f| f.id == face).map(|f| (b, f)))
-        .ok_or("Fläche gehört zu keinem Körper des Modells")?;
-    let mesh = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id)).ok_or("Fläche ohne Tessellierung")?;
+        .ok_or(t!("part_pose.face_no_body"))?;
+    let mesh = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id)).ok_or(t!("part_pose.face_no_mesh"))?;
     let w = world_of_body(state, body.id);
     let v: Vec<DVec3> = mesh.vertices.iter().map(|p| w.transform_point3(*p)).collect();
     // Area-weighted normal of the triangles (their winding is the face's
@@ -111,35 +111,35 @@ pub fn lay_face_pose(state: &AppState, face: FaceId) -> Result<PoseChange, Strin
     }
     let n = n.normalize_or_zero();
     if n == DVec3::ZERO {
-        return Err("Fläche ohne Normale".into());
+        return Err(t!("part_pose.face_no_normal").into());
     }
     // Plane: every vertex on the plane through the first one.
     let off = v.iter().map(|p| (*p - v[0]).dot(n).abs()).fold(0.0, f64::max);
     if off > PLANE_TOL {
-        return Err(format!("Nur ebene Flächen können auf den Tisch (Fläche weicht {off:.2} mm von einer Ebene ab)"));
+        return Err(t!("part_pose.not_planar", off = format!("{off:.2}")));
     }
     let r = DQuat::from_rotation_arc(n, -DVec3::Z);
-    let model = model_points(state).ok_or("Modell ohne Tessellierung")?;
+    let model = model_points(state).ok_or(t!("part_pose.model_no_mesh"))?;
     let z_face = (r * v[0]).z;
     let z_min = model.points.iter().map(|p| (r * *p).z).fold(f64::INFINITY, f64::min);
     if z_min < z_face - PLANE_TOL {
-        return Err(format!("Fläche ist keine Auflage: Teil ragt {:.2} mm darunter", z_face - z_min));
+        return Err(t!("part_pose.not_support", below = format!("{:.2}", z_face - z_min)));
     }
     let place = onto_table(&model.points, r, -z_face);
     let pose = place * DMat4::from_quat(r) * current_pose(state, body.id);
-    Ok(PoseChange { pose, note: format!("Seite auf den Tisch gelegt ({})", rotation_text(r)) })
+    Ok(PoseChange { pose, note: t!("part_pose.face_on_table", rotation = rotation_text(r)) })
 }
 
 /// Turn the part by `quarter_turns` × 90° about Z (counter-clockwise seen
 /// from above) on the table middle; Z stays.
 pub fn rotate_z_pose(state: &AppState, quarter_turns: i32) -> Result<PoseChange, String> {
-    let doc = state.document.as_ref().ok_or("Kein Modell geladen")?;
-    let body = doc.bodies.first().ok_or("Modell ohne Körper")?;
-    let model = model_points(state).ok_or("Modell ohne Tessellierung")?;
+    let doc = state.document.as_ref().ok_or(t!("part_pose.no_model"))?;
+    let body = doc.bodies.first().ok_or(t!("part_pose.model_no_body"))?;
+    let model = model_points(state).ok_or(t!("part_pose.model_no_mesh"))?;
     let r = DQuat::from_rotation_z(f64::from(quarter_turns) * std::f64::consts::FRAC_PI_2);
     let place = onto_table(&model.points, r, 0.0);
     let pose = place * DMat4::from_quat(r) * current_pose(state, body.id);
-    Ok(PoseChange { pose, note: format!("Teil gedreht ({})", rotation_text(r)) })
+    Ok(PoseChange { pose, note: t!("part_pose.rotated", rotation = rotation_text(r)) })
 }
 
 /// What happens after the re-import of a part clamped on the rotary axis.
@@ -162,31 +162,32 @@ pub fn mount_on_rotary_pose(
 ) -> Result<(PoseChange, MountRequest), String> {
     use crate::cam::machine_kinematics::{RotaryChuck, RotaryConfig, RotaryMount};
     let RotaryConfig::Configured(axis) = state.cam_engine.machine_kinematics.rotary else {
-        return Err("Keine Drehachse eingerichtet (Setup → Achsen)".into());
+        return Err(t!("part_pose.no_rotary").into());
     };
     let chuck = axis
         .chuck
         .filter(|c| c.is_valid())
-        .ok_or("Futter / Lage der Drehachse nicht eingetragen (Setup → Achsen: Achshöhe, Futter-Ø, Längen)")?;
+        .ok_or(t!("part_pose.chuck_missing"))?;
     if !chuck.on_table {
-        return Err("Futter ist nicht auf dem Tisch (Vorbereiten → Maschine → Futter)".into());
+        return Err(t!("part_pose.chuck_not_on_table").into());
     }
     if !chuck.aligned {
-        return Err("Futterlage nicht ausgerichtet — Vorbereiten → Maschine → Futter (oder Achshöhe / Lage im Setup eintragen)".into());
+        return Err(t!("part_pose.chuck_not_aligned").into());
     }
     let u = axis.axis_machine.normalize();
     if u.z.abs() > 0.5 {
-        return Err("Spannen im Futter nur an einer waagerechten Drehachse (A oder B)".into());
+        return Err(t!("part_pose.horizontal_axis_only").into());
     }
     if !(clamp_len > 0.0 && clamp_len <= chuck.jaw_len + 1e-9) {
-        return Err(format!(
-            "Einspannlänge {clamp_len:.1} mm: muss > 0 und ≤ Backenüberstand {:.1} mm sein",
-            chuck.jaw_len
+        return Err(t!(
+            "part_pose.clamp_len_range",
+            clamp_len = format!("{clamp_len:.1}"),
+            jaw_len = format!("{:.1}", chuck.jaw_len)
         ));
     }
-    let doc = state.document.as_ref().ok_or("Kein Modell geladen")?;
-    let body = doc.bodies.first().ok_or("Modell ohne Körper")?;
-    let model = model_points(state).ok_or("Modell ohne Tessellierung")?;
+    let doc = state.document.as_ref().ok_or(t!("part_pose.no_model"))?;
+    let body = doc.bodies.first().ok_or(t!("part_pose.model_no_body"))?;
+    let model = model_points(state).ok_or(t!("part_pose.model_no_mesh"))?;
     // The part's axis: chosen cylinder, largest cylinder, longest extent.
     let cyl = |f: &crate::cad::geometry::CadFace| f.cylinder_axis.filter(|a| a.length_squared() > 0.5);
     let chosen = state
@@ -219,7 +220,7 @@ pub fn mount_on_rotary_pose(
     let (v0, v1) = range(v);
     let (z0, z1) = range(DVec3::Z);
     if clamp_len >= s1 - s0 {
-        return Err(format!("Einspannlänge {clamp_len:.1} mm ≥ Teillänge {:.1} mm", s1 - s0));
+        return Err(t!("part_pose.clamp_len_too_long", clamp_len = format!("{clamp_len:.1}"), part_len = format!("{:.1}", s1 - s0)));
     }
     let t = crate::cam::machine::default_machine_table_aabb();
     let top = DVec3::new(0.5 * (t.min.x + t.max.x), 0.5 * (t.min.y + t.max.y), t.max.z);
@@ -231,7 +232,7 @@ pub fn mount_on_rotary_pose(
     Ok((
         PoseChange {
             pose,
-            note: format!("Teil auf der Drehachse gespannt ({}, {clamp_len:.1} mm im Futter)", rotation_text(r)),
+            note: t!("part_pose.mounted", rotation = rotation_text(r), clamp_len = format!("{clamp_len:.1}")),
         },
         MountRequest { mount: RotaryMount { chuck, axis: u, clamp_len, part_d: (v1 - v0).max(z1 - z0) }, g54_origin },
     ))

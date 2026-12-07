@@ -156,7 +156,7 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
     let (bottom, top) = (58.0_f32, 46.0_f32);
     let s = ((H - bottom - top) / l1 as f32).min(38.0 / max_r as f32);
     // Room on the left for the horizontal diameter names.
-    let names_w = ["Durchmesser (Ø)", "Schaftdurchmesser (DMM)"]
+    let names_w = [t!("tool_sketch.diameter"), t!("tool_sketch.shank_diameter")]
         .iter()
         .map(|n| painter.layout_no_wrap(n.to_string(), egui::FontId::proportional(11.0), Color32::WHITE).size().x)
         .fold(0.0_f32, f32::max);
@@ -237,14 +237,14 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
 
     // Length dimensions right of the tool, all from the tip.
     // (name, height in the picture, value of the tool)
-    let mut lens: Vec<(&str, f64, f64)> = vec![("Schneidenlänge (l2)", l2, t.flute_len)];
+    let mut lens: Vec<(&str, f64, f64)> = vec![(t!("tool_sketch.flute_length"), l2, t.flute_len)];
     if g.shoulder_len > l2 {
-        lens.push(("Schulterlänge (l3)", g.shoulder_len, t.shoulder_len));
+        lens.push((t!("tool_sketch.shoulder_length"), g.shoulder_len, t.shoulder_len));
     }
     if let Some(st) = g.stickout {
-        lens.push(("Auskraglänge (LPR)", st, t.stickout.unwrap_or(0.0)));
+        lens.push((t!("tool_sketch.stickout"), st, t.stickout.unwrap_or(0.0)));
     }
-    lens.push(("Gesamtlänge (l1)", l1, t.overall));
+    lens.push((t!("tool_sketch.overall_length"), l1, t.overall));
     // Dimension lines close together; the labels in a column to their
     // right, horizontal, each at the height of its dimension end.
     let x0 = axis_x + max_r as f32 * s + 18.0;
@@ -294,7 +294,7 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
         painter.galley(rr.min + Vec2::new(4.0, 2.0), gv, ink);
         painter.line_segment([Pos2::new(rr.right(), y_line), Pos2::new(xl - 6.0, y_line)], Stroke::new(0.6_f32, dim));
     };
-    hdim(0.0, r, tip_y + 30.0, "Durchmesser (Ø)", t.diameter);
+    hdim(0.0, r, tip_y + 30.0, t!("tool_sketch.diameter"), t.diameter);
     // Shank diameter between the flutes and the holder (or the shank end).
     let shank_top = g.stickout.filter(|&v| v > 0.0 && v < l1).unwrap_or(l1);
     // The point before (rs, l1) is where the full shank begins.
@@ -302,7 +302,7 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
     let shank_y = (shank_start + shank_top) * 0.5;
     let sy = at(0.0, shank_y).y;
     if sy < tip_y - 60.0 {
-        hdim(shank_y, rs, sy, "Schaftdurchmesser (DMM)", t.shank_dia);
+        hdim(shank_y, rs, sy, t!("tool_sketch.shank_diameter"), t.shank_dia);
     }
 }
 

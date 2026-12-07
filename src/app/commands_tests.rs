@@ -62,12 +62,27 @@ fn load_gallery(state: &mut AppState) {
     state.last_path = Some(PathBuf::from(GALLERY));
 }
 
+/// Every registered command has its texts in the language files
+/// (`cmd.<id>.label` / `.short`, `.key` when it has a key hint).
+#[test]
+fn registry_texts_in_language_files() {
+    let mut missing = Vec::new();
+    for c in commands::registry() {
+        let mut keys = vec![format!("cmd.{}.label", c.id), format!("cmd.{}.short", c.id)];
+        if c.key().is_some() {
+            keys.push(format!("cmd.{}.key", c.id));
+        }
+        missing.extend(keys.into_iter().filter(|k| !crate::i18n::has(k)));
+    }
+    assert!(missing.is_empty(), "no text for {missing:?}");
+}
+
 #[test]
 fn g1_registry_ids_unique_and_complete() {
     let mut seen = HashSet::new();
     for c in commands::registry() {
         assert!(seen.insert(c.id), "duplicate id {}", c.id);
-        assert!(!c.label.is_empty() && !c.short.is_empty(), "{}", c.id);
+        assert!(!c.label().is_empty() && !c.short().is_empty(), "{}", c.id);
         assert!(c.id.contains('.'), "id {} must be namespaced", c.id);
     }
     for tab in RibbonTab::ALL {
@@ -435,10 +450,10 @@ fn m53_feature_outline_toggle() {
     assert!(
         ribbon_layout(RibbonTab::Ansicht)
             .iter()
-            .any(|(t, ids)| *t == "Anzeige" && ids.contains(&"show.feature_outlines"))
+            .any(|(t, ids)| *t == "toolbar.section.show" && ids.contains(&"show.feature_outlines"))
     );
     assert!(!s.viewport.show_feature_outlines, "default off");
-    assert_eq!(commands::find("show.feature_outlines").unwrap().label, "Feature Box");
+    assert_eq!(commands::find("show.feature_outlines").unwrap().label(), "Feature Box");
     assert_eq!(run(&mut s, "show.feature_outlines").0, Dispatch::Ran);
     assert!(s.viewport.show_feature_outlines);
     assert_eq!(run(&mut s, "show.feature_outlines").0, Dispatch::Ran);
@@ -467,7 +482,7 @@ fn m54_strategy_tiles_create_operations() {
     ];
     let section = ribbon_layout(RibbonTab::Planen)
         .iter()
-        .find(|(t, _)| *t == "Strategien")
+        .find(|(t, _)| *t == "toolbar.section.strategies")
         .expect("Strategien section");
     assert_eq!(section.1.len(), tiles.len());
     let mut s = headless_state();

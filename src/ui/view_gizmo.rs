@@ -116,16 +116,16 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, top_right: Pos2) {
                 state.viewport.camera.orbit(DVec2::new(d.x as f64 * 0.01, d.y as f64 * 0.01));
             }
             let tip = match hovered {
-                Some(a) => format!("Ansicht {}", match view_of(a) {
-                    StandardView::Right => "von rechts (+X)",
-                    StandardView::Left => "von links (−X)",
-                    StandardView::Back => "von hinten (+Y)",
-                    StandardView::Front => "von vorn (−Y)",
-                    StandardView::Top => "von oben (+Z)",
-                    StandardView::Bottom => "von unten (−Z)",
-                    StandardView::Isometric => "isometrisch",
-                }),
-                None => "Ziehen: Ansicht drehen · Klick auf eine Achse: entlang der Achse sehen".into(),
+                Some(a) => match view_of(a) {
+                    StandardView::Right => t!("view_gizmo.view_right"),
+                    StandardView::Left => t!("view_gizmo.view_left"),
+                    StandardView::Back => t!("view_gizmo.view_back"),
+                    StandardView::Front => t!("view_gizmo.view_front"),
+                    StandardView::Top => t!("view_gizmo.view_top"),
+                    StandardView::Bottom => t!("view_gizmo.view_bottom"),
+                    StandardView::Isometric => t!("view_gizmo.view_iso"),
+                },
+                None => t!("view_gizmo.disc_hint"),
             };
             disc_resp.on_hover_text(tip);
 
@@ -134,8 +134,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, top_right: Pos2) {
             let home = Rect::from_min_size(Pos2::new(center.x - DISC_R - 4.0, rect.top()), Vec2::splat(b));
             let back = Rect::from_min_size(Pos2::new(center.x + DISC_R + 4.0 - b, rect.top()), Vec2::splat(b));
             for (r, icon, tip, id) in [
-                (home, "home", "Startansicht: isometrisch, ganzes Modell", "gizmo_home"),
-                (back, "undo", "Vorherige Ansicht", "gizmo_back"),
+                (home, "home", t!("view_gizmo.home"), "gizmo_home"),
+                (back, "undo", t!("view_gizmo.previous"), "gizmo_back"),
             ] {
                 let resp = ui.interact(r, ui.id().with(id), Sense::click());
                 let fill = if resp.hovered() { disc_fill.gamma_multiply(1.5) } else { disc_fill };

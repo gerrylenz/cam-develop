@@ -13,7 +13,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
 
     let mut open = true;
     let mut close_clicked = false;
-    egui::Window::new("Importfehler")
+    egui::Window::new(t!("error_modal.import_error"))
+        .id(egui::Id::new("import_error_modal"))
         .collapsible(false)
         .resizable(true)
         .default_width(480.0)
@@ -22,18 +23,18 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         .show(ctx, |ui| {
             ui.colored_label(
                 egui::Color32::from_rgb(220, 80, 80),
-                "STEP-Import fehlgeschlagen",
+                t!("error_modal.step_import_failed"),
             );
             ui.separator();
             ui.label(&message);
             ui.add_space(8.0);
             ui.label(
-                egui::RichText::new("Das zuvor geladene Modell bleibt erhalten.")
+                egui::RichText::new(t!("error_modal.model_kept"))
                     .weak()
                     .italics(),
             );
             ui.add_space(8.0);
-            if crate::ui::chrome::icon_button(ui, "close", "Schließen").clicked() {
+            if crate::ui::chrome::icon_button(ui, "close", t!("common.close")).clicked() {
                 close_clicked = true;
             }
         });
@@ -52,21 +53,19 @@ pub fn show_rerecognize_confirm(ctx: &egui::Context, state: &mut AppState) {
     let n_paths = state.cam.toolpaths.len();
     let mut confirm = false;
     let mut cancel = false;
-    egui::Window::new("Features neu erkennen?")
+    egui::Window::new(t!("error_modal.rerecognize_title"))
+        .id(egui::Id::new("rerecognize_confirm"))
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.label(format!(
-                "Der vorhandene Plan ({n_ops} Operationen, {n_paths} Bahnen) wird verworfen,\n\
-                 weil die Operationen auf die bisherigen Features verweisen."
-            ));
+            ui.label(t!("error_modal.rerecognize_body", n_ops = n_ops, n_paths = n_paths));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if crate::ui::chrome::icon_button(ui, "refresh", "Neu erkennen und Plan verwerfen").clicked() {
+                if crate::ui::chrome::icon_button(ui, "refresh", t!("error_modal.rerecognize_confirm")).clicked() {
                     confirm = true;
                 }
-                if crate::ui::chrome::icon_button(ui, "close", "Abbrechen").clicked() {
+                if crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked() {
                     cancel = true;
                 }
             });

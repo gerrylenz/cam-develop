@@ -27,38 +27,38 @@ pub enum FeatureEdit {
 /// Read-out rows of a feature branch (key, value).
 pub fn feature_rows(state: &AppState, f: &CamFeature) -> Vec<(&'static str, String)> {
     let mut rows = vec![
-        ("Typ", f.kind.label().to_string()),
-        ("Konfidenz", format!("{:.0}%", f.confidence * 100.0)),
-        ("Status", format!("{:?}", f.recognition)),
+        (t!("feature_branch.row.type"), f.kind.label().to_string()),
+        (t!("feature_branch.row.confidence"), format!("{:.0}%", f.confidence * 100.0)),
+        (t!("feature_branch.row.status"), format!("{:?}", f.recognition)),
         (
-            "Maße",
+            t!("feature_branch.row.dims"),
             format!(
                 "{:.3} × {:.3} × {:.3}",
                 f.dimensions.primary, f.dimensions.secondary, f.dimensions.depth
             ),
         ),
         (
-            "Maßherkunft",
-            format!(
-                "{} · Import: {}",
-                f.dimension_origin.label(),
-                f.imported_dimension_origin.label()
+            t!("feature_branch.row.dims_origin"),
+            t!(
+                "feature_branch.dims_origin_value",
+                origin = f.dimension_origin.label(),
+                import = f.imported_dimension_origin.label()
             ),
         ),
     ];
     if let Some(tilt) = f.tilt_to_axis_deg {
-        rows.push(("Neigung", format!("{tilt:.1}° zur Werkzeugachse")));
+        rows.push((t!("feature_branch.row.tilt"), t!("feature_branch.tilt_value", tilt = format!("{tilt:.1}"))));
     }
     if f.has_draft_walls {
-        rows.push(("Seitenwände", "Draft/geneigt (Heuristik)".into()));
+        rows.push((t!("feature_branch.row.side_walls"), t!("feature_branch.draft_walls").into()));
     }
     rows.push((
-        "Flächen",
-        format!(
-            "{} · Kanten {} · gewählt {}",
-            f.face_ids.len(),
-            f.edge_ids.len(),
-            state.cam_engine.selected_face_ids.len()
+        t!("feature_branch.row.faces"),
+        t!(
+            "feature_branch.faces_value",
+            faces = f.face_ids.len(),
+            edges = f.edge_ids.len(),
+            selected = state.cam_engine.selected_face_ids.len()
         ),
     ));
     let ops = state
@@ -67,9 +67,9 @@ pub fn feature_rows(state: &AppState, f: &CamFeature) -> Vec<(&'static str, Stri
         .iter()
         .filter(|o| o.feature_id == f.id)
         .count();
-    rows.push(("Operationen", ops.to_string()));
+    rows.push((t!("feature_branch.row.operations"), ops.to_string()));
     if !f.stable_key.is_empty() {
-        rows.push(("Key", f.stable_key.clone()));
+        rows.push((t!("feature_branch.row.key"), f.stable_key.clone()));
     }
     rows
 }
@@ -97,10 +97,14 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, f: &CamFeature) -> Option<Featu
         .filter(|m| m.feature_id == id)
     {
         let t = crate::ui::theme::tokens();
-        let head = if m.blocked { "Maschine: nicht ausführbar" } else { "Maschine" };
+        let head = if m.blocked {
+            t!("feature_branch.machine_blocked", reason = &m.reason)
+        } else {
+            t!("feature_branch.machine_finding", reason = &m.reason)
+        };
         ui.colored_label(
             if m.blocked { t.error } else { t.warning },
-            egui::RichText::new(format!("{head} — {}", m.reason)).small(),
+            egui::RichText::new(head).small(),
         );
         for a in &m.alternatives {
             ui.label(egui::RichText::new(format!("→ {a}")).small());
@@ -109,19 +113,16 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, f: &CamFeature) -> Option<Featu
 
     if f.kind == FeatureKind::Pocket && f.boundary_polyline.len() < 3 {
         ui.label(
-            egui::RichText::new(
-                "Ohne Wire nur mit explizit eingegebenen Maßen planbar (Limited). \
-                 Geschätzte oder AABB-Maße sperren den Auto-Plan.",
-            )
+            egui::RichText::new(t!("feature_branch.pocket_no_wire"))
             .small()
             .weak(),
         );
         let (mut p, mut s, mut d) = (f.dimensions.primary, f.dimensions.secondary, f.dimensions.depth);
         let mut changed = false;
         ui.horizontal(|ui| {
-            changed |= ui.add(egui::DragValue::new(&mut p).speed(0.1).prefix("L ")).changed();
-            changed |= ui.add(egui::DragValue::new(&mut s).speed(0.1).prefix("B ")).changed();
-            changed |= ui.add(egui::DragValue::new(&mut d).speed(0.1).prefix("T ")).changed();
+            changed |= ui.add(egui::DragValue::new(&mut p).speed(0.1).prefix(t!("feature_branch.prefix_length"))).changed();
+            changed |= ui.add(egui::DragValue::new(&mut s).speed(0.1).prefix(t!("feature_branch.prefix_width"))).changed();
+            changed |= ui.add(egui::DragValue::new(&mut d).speed(0.1).prefix(t!("feature_branch.prefix_depth"))).changed();
         });
         if changed {
             edit = Some(FeatureEdit::PocketDims { primary: p, secondary: s, depth: d });
@@ -129,10 +130,10 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, f: &CamFeature) -> Option<Featu
     }
 
     ui.horizontal(|ui| {
-        if ui.small_button("Ausschließen").clicked() {
+        if ui.small_button(t!("feature_branch.exclude")).clicked() {
             edit = Some(FeatureEdit::Exclude);
         }
-        if ui.small_button("Richtung umkehren").clicked() {
+        if ui.small_button(t!("feature_branch.reverse_direction")).clicked() {
             edit = Some(FeatureEdit::ReverseDirection);
         }
     });
@@ -147,7 +148,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, f: &CamFeature) -> Option<Featu
         .collect();
     if !merge.is_empty() {
         egui::ComboBox::from_id_salt(("feat_merge", id))
-            .selected_text("Zusammenfassen mit …")
+            .selected_text(t!("feature_branch.merge_with"))
             .show_ui(ui, |ui| {
                 for (oid, name) in &merge {
                     if ui.selectable_label(false, name).clicked() {
@@ -168,7 +169,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, f: &CamFeature) -> Option<Featu
     if ui
         .add_enabled(
             !split.is_empty(),
-            egui::Button::new(format!("Abspalten ({} Flächen)", split.len())).small(),
+            egui::Button::new(t!("feature_branch.split_off", n = split.len())).small(),
         )
         .clicked()
     {
@@ -178,15 +179,15 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, f: &CamFeature) -> Option<Featu
     // Create a manual feature from the face selection.
     if !state.cam_engine.selected_face_ids.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("Aus Auswahl:").small());
+            ui.label(egui::RichText::new(t!("feature_branch.from_selection")).small());
             for (label, kind) in [
-                ("Tasche", FeatureKind::Pocket),
-                ("Plan", FeatureKind::PlanarFace),
-                ("Kontur", FeatureKind::Contour),
-                ("Nut", FeatureKind::Slot),
-                ("Bohrung", FeatureKind::Hole),
+                ("feature_branch.kind.pocket", FeatureKind::Pocket),
+                ("feature_branch.kind.planar", FeatureKind::PlanarFace),
+                ("feature_branch.kind.contour", FeatureKind::Contour),
+                ("feature_branch.kind.slot", FeatureKind::Slot),
+                ("feature_branch.kind.hole", FeatureKind::Hole),
             ] {
-                if ui.small_button(label).clicked() {
+                if ui.small_button(crate::i18n::tr(label)).clicked() {
                     edit = Some(FeatureEdit::CreateManual(kind));
                 }
             }
@@ -207,8 +208,7 @@ pub fn apply(state: &mut AppState, id: FeatureId, edit: FeatureEdit) {
                 .set_explicit_pocket_dimensions(id, primary, secondary, depth)
             {
                 Ok(()) => {
-                    state.status =
-                        "Explizite Taschenmaße übernommen — ohne Wire nur Limited".into();
+                    state.status = t!("feature_branch.pocket_dims_applied").into();
                 }
                 Err(e) => state.status = e,
             }
@@ -221,13 +221,13 @@ pub fn apply(state: &mut AppState, id: FeatureId, edit: FeatureEdit) {
             state.cam_engine.set_feature_orientation(id, f.orientation * -1.0);
         }
         FeatureEdit::MergeWith(other) => match state.cam_engine.merge_features(id, other) {
-            Ok(()) => state.status = "Features zusammengefasst".into(),
+            Ok(()) => state.status = t!("feature_branch.merged").into(),
             Err(e) => state.status = e,
         },
         FeatureEdit::SplitFaces(faces) => match state.cam_engine.split_feature_faces(id, &faces) {
             Ok(nid) => {
                 state.cam_engine.selected_face_ids.clear();
-                state.status = format!("Feature abgespaltet ({})", nid.0);
+                state.status = t!("feature_branch.split_done", id = nid.0);
             }
             Err(e) => state.status = e,
         },
@@ -242,7 +242,7 @@ pub fn apply(state: &mut AppState, id: FeatureId, edit: FeatureEdit) {
                 f.orientation,
             );
             state.cam_engine.selected_face_ids.clear();
-            state.status = format!("Manuelles Feature ({})", nid.0);
+            state.status = t!("feature_branch.manual_created", id = nid.0);
         }
     }
 }
@@ -283,11 +283,11 @@ fn thread_in_core_hole(state: &mut AppState, f: &CamFeature, series: crate::cam:
             op.tool_id = Some(t);
             // The planner looked for the default thread of the hole.
             op.strategy_notes.retain(|n| !n.starts_with("Kein "));
-            state.status = format!("Gewinde {des} angelegt · Planen → Bahnen für Werkzeugwege");
+            state.status = t!("feature_branch.thread_created", des = &des);
         }
         None => {
             op.tool_id = None;
-            state.status = format!("Gewinde {des} angelegt — kein passender Gewindefräser in der Werkzeugtabelle");
+            state.status = t!("feature_branch.thread_created_no_tool", des = &des);
         }
     }
 }

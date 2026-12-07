@@ -2454,12 +2454,12 @@ fn overrun_is_a_note_and_the_card_does_not_overlap() {
         let ctx = egui::Context::default();
         ctx.style_mut(|s| s.animation_time = 0.0);
         for title in [
-            "Sicherheit",
-            "Nullpunkt (WCS)",
-            "Anzeige",
-            "Simulation (Raster)",
-            "Prüfung und Diagnose",
-            "Restmaterial und Export",
+            "setup.page.safety",
+            "setup.page.wcs",
+            "setup.page.view",
+            "setup.page.raster",
+            "setup.page.diagnosis",
+            "setup.page.rest",
         ] {
             crate::ui::setup_window::open_section(&ctx, title);
         }

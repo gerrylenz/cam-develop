@@ -37,7 +37,7 @@ fn set_chuck(state: &mut AppState, c: Option<RotaryChuck>) {
 }
 
 fn dims_for(own: &str) -> Result<(f64, f64, f64), String> {
-    let path = crate::cam::machine::chuck_step_path(own).ok_or("Futter-STEP nicht gefunden")?;
+    let path = crate::cam::machine::chuck_step_path(own).ok_or(t!("chuck_menu.step_not_found"))?;
     crate::cam::machine::chuck_dims_from_model(&path)
 }
 
@@ -46,7 +46,7 @@ pub fn section(ui: &mut egui::Ui, group: Rect, x: &mut f32, title: &str, state: 
     let open_key = egui::Id::new("chuck_menu_open");
     let c = chuck(state);
     let on = c.is_some_and(|c| c.on_table);
-    let label = if on { "Futter an" } else { "Futter aus" };
+    let label = if on { t!("chuck_menu.chuck_on") } else { t!("chuck_menu.chuck_off") };
     let (clicked, tile) = chrome::ribbon_dropdown_section(
         ui,
         group,
@@ -55,7 +55,7 @@ pub fn section(ui: &mut egui::Ui, group: Rect, x: &mut f32, title: &str, state: 
         IconKind::Machine,
         Some("fixtures"),
         label,
-        "Klick: Dreibackenfutter auf den Tisch / vom Tisch · ▾: Einstellungen des Futters",
+        t!("chuck_menu.tile_hint"),
     );
     if on {
         ui.painter().rect_stroke(
@@ -74,7 +74,7 @@ pub fn section(ui: &mut egui::Ui, group: Rect, x: &mut f32, title: &str, state: 
         } else if let Some(mut k) = c {
             k.on_table = !k.on_table;
             set_chuck(state, Some(k));
-            state.status = if k.on_table { "Futter auf dem Tisch".into() } else { "Futter vom Tisch genommen".into() };
+            state.status = if k.on_table { t!("chuck_menu.on_table").into() } else { t!("chuck_menu.removed").into() };
         }
     }
     if open {
@@ -108,12 +108,12 @@ fn num(ui: &mut egui::Ui, label: &str, v: &mut f64, tip: &str) -> bool {
 
 fn menu(ui: &mut egui::Ui, state: &mut AppState) {
     let RotaryConfig::Configured(axis) = state.cam.tool_library.machine.kinematics.rotary else {
-        ui.label("Keine Drehachse eingerichtet.");
-        ui.label(egui::RichText::new("Setup → Achsen: „3+1“ und A/B/C wählen.").small().weak());
+        ui.label(t!("chuck_menu.no_rotary"));
+        ui.label(egui::RichText::new(t!("chuck_menu.no_rotary_hint")).small().weak());
         return;
     };
     let Some(mut c) = axis.chuck else {
-        if ui.button("Dreibackenfutter eintragen").on_hover_text("Maße aus dem Futter-Modell, Startlage auf dem Tisch am Rand −X").clicked() {
+        if ui.button(t!("chuck_menu.add_chuck")).on_hover_text(t!("chuck_menu.add_chuck_tip")).clicked() {
             match dims_for(&state.cam.tool_library.machine.chuck_step) {
                 Ok(d) => set_chuck(state, Some(RotaryChuck::at_start(d, axis.axis_machine.normalize()))),
                 Err(e) => state.status = e,
@@ -122,19 +122,19 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     };
     let before = c;
-    ui.checkbox(&mut c.on_table, "Futter auf dem Tisch");
+    ui.checkbox(&mut c.on_table, t!("chuck_menu.on_table"));
     ui.separator();
     // Model file.
-    ui.label(egui::RichText::new("Modell").strong());
+    ui.label(egui::RichText::new(t!("chuck_menu.model")).strong());
     ui.horizontal(|ui| {
         let own = state.cam.tool_library.machine.chuck_step.clone();
         let shown = if own.is_empty() {
-            "Standard (futter_k11_100.step)".to_string()
+            t!("chuck_menu.default_model").to_string()
         } else {
             std::path::Path::new(&own).file_name().map_or(own.clone(), |n| n.to_string_lossy().into_owned())
         };
         ui.label(egui::RichText::new(shown).small());
-        if ui.button("Datei…").clicked() {
+        if ui.button(t!("chuck_menu.file")).clicked() {
             if let Some(p) = rfd::FileDialog::new().add_filter("STEP", &["step", "stp"]).pick_file() {
                 let own = p.to_string_lossy().into_owned();
                 match dims_for(&own) {
@@ -146,29 +146,29 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             }
         }
-        if !own.is_empty() && ui.button("Standard").clicked() {
+        if !own.is_empty() && ui.button(t!("chuck_menu.default")).clicked() {
             state.cam.tool_library.machine.chuck_step.clear();
             if let Ok((d, l, j)) = dims_for("") {
                 (c.chuck_d, c.body_len, c.jaw_len) = (d, l, j);
             }
         }
     });
-    num(ui, "Futter-Ø", &mut c.chuck_d, "Außendurchmesser (auch Hülle der Backen)");
-    num(ui, "Futterlänge", &mut c.body_len, "Futterkörper hinter der Planfläche");
-    num(ui, "Backenüberstand", &mut c.jaw_len, "So weit ragen die Backen vor die Planfläche");
+    num(ui, t!("chuck_menu.chuck_dia"), &mut c.chuck_d, t!("chuck_menu.chuck_dia_tip"));
+    num(ui, t!("chuck_menu.body_len"), &mut c.body_len, t!("chuck_menu.body_len_tip"));
+    num(ui, t!("chuck_menu.jaw_len"), &mut c.jaw_len, t!("chuck_menu.jaw_len_tip"));
     ui.separator();
     // Position.
-    ui.label(egui::RichText::new("Lage auf dem Tisch").strong());
+    ui.label(egui::RichText::new(t!("chuck_menu.position")).strong());
     let mut placed = false;
-    placed |= num(ui, "Achshöhe über Tisch", &mut c.axis_height, "Achsmitte über der Tischoberseite");
-    placed |= num(ui, "Lage quer zur Achse", &mut c.axis_cross, "Von der Tischmitte, quer zur Achse");
-    placed |= num(ui, "Futter-Planfläche", &mut c.face_pos, "Entlang der Achse, von der Tischmitte");
+    placed |= num(ui, t!("chuck_menu.axis_height"), &mut c.axis_height, t!("chuck_menu.axis_height_tip"));
+    placed |= num(ui, t!("chuck_menu.axis_cross"), &mut c.axis_cross, t!("chuck_menu.axis_cross_tip"));
+    placed |= num(ui, t!("chuck_menu.face_pos"), &mut c.face_pos, t!("chuck_menu.face_pos_tip"));
     if placed {
         c.aligned = true;
     }
     ui.horizontal(|ui| {
         let on = state.chuck_align;
-        if ui.button(if on { "Ausrichten beenden" } else { "Mit Gizmo ausrichten" }).clicked() {
+        if ui.button(if on { t!("chuck_menu.align_stop") } else { t!("chuck_menu.align_gizmo") }).clicked() {
             state.chuck_align = !on;
             if !on {
                 let _ = state.cam.add_machine_table(&mut state.scene);
@@ -176,23 +176,23 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         ui.label(
-            egui::RichText::new(if c.aligned { "ausgerichtet" } else { "noch nicht ausgerichtet" })
+            egui::RichText::new(if c.aligned { t!("chuck_menu.aligned") } else { t!("chuck_menu.not_aligned") })
                 .small()
                 .weak(),
         );
     });
     ui.separator();
     // Clamping.
-    ui.label(egui::RichText::new("Werkstück spannen").strong());
+    ui.label(egui::RichText::new(t!("chuck_menu.clamp_part")).strong());
     ui.horizontal(|ui| {
-        ui.label("Einspannlänge");
+        ui.label(t!("chuck_menu.clamp_len"));
         ui.add(egui::DragValue::new(&mut state.mount_clamp_len).range(0.0..=500.0).speed(0.5).suffix(" mm"));
-        ui.checkbox(&mut state.mount_flip, "anderes Ende");
+        ui.checkbox(&mut state.mount_flip, t!("chuck_menu.other_end"));
     });
     if c != before {
         set_chuck(state, Some(c));
     }
-    if ui.button("Auf A-Achse spannen").clicked() {
+    if ui.button(t!("chuck_menu.mount_a")).clicked() {
         match crate::app::part_pose::mount_on_rotary_pose(state, state.mount_clamp_len, state.mount_flip) {
             Ok((change, mount)) => {
                 let mut d = crate::app::commands::NativeDialogs;
@@ -201,8 +201,8 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             }
             Err(e) => {
-                state.status = format!("Auf A-Achse: {e}");
-                state.error = Some(format!("Auf A-Achse spannen nicht möglich: {e}"));
+                state.status = t!("chuck_menu.mount_a_status", e = &e);
+                state.error = Some(t!("chuck_menu.mount_a_failed", e = &e));
                 state.show_error_modal = true;
             }
         }

@@ -15,7 +15,7 @@ fn collision_message(state: &AppState) -> Option<String> {
                 | crate::cam::CollisionKind::HolderInFixture
         )
     {
-        msg.push_str(" + Halter");
+        msg.push_str(t!("cam_panel.plus_holder"));
     }
     Some(msg)
 }
@@ -75,7 +75,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                         return;
                     }
                     let playing = state.cam.playback.playing;
-                    if icon_only_button(ui, true, if playing { "pause" } else { "play" }, if playing { "Pause" } else { "Abspielen" })
+                    if icon_only_button(ui, true, if playing { "pause" } else { "play" }, if playing { t!("cam_panel.pause") } else { t!("cam_panel.play") })
                         .clicked()
                     {
                         if playing {
@@ -83,13 +83,13 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                             // Refresh the removal when pausing (skipped during play).
                             let p = state.cam.playback.progress;
                             state.cam.request_seek_progress(&mut state.scene, p);
-                            state.status = "Pause — Restmaterial-Neuaufbau…".into();
+                            state.status = t!("cam_panel.pause_rebuild").into();
                             state.meshes_dirty = true;
                         } else {
                             state.cam.playback.play();
                         }
                     }
-                    if icon_only_button(ui, true, "sim_start", "An den Anfang").clicked() {
+                    if icon_only_button(ui, true, "sim_start", t!("cam_panel.to_start")).clicked() {
                         if let Some(msg) = state.cam.jump_to_start() {
                             state.status = msg;
                         }
@@ -98,11 +98,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                             state.meshes_dirty = true;
                         }
                     }
-                    if icon_only_button(ui, true, "step_back", "Segment zurück (←)").clicked() {
+                    if icon_only_button(ui, true, "step_back", t!("cam_panel.step_back")).clicked() {
                         let m = state.cam.step_segment_back();
                         after_jump(state, m);
                     }
-                    if icon_only_button(ui, true, "step_fwd", "Segment vor (→)").clicked() {
+                    if icon_only_button(ui, true, "step_fwd", t!("cam_panel.step_fwd")).clicked() {
                         let m = state.cam.step_segment_forward();
                         after_jump(state, m);
                     }
@@ -127,7 +127,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                         .and_then(|id| paths.iter().find(|(i, _)| *i == id))
                         .map(|(_, n)| n.as_str())
                         .unwrap_or("—");
-                    ui.label("Bahn");
+                    ui.label(t!("cam_panel.path"));
                     egui::ComboBox::from_id_salt("cam-path").width(220.0).selected_text(name).show_ui(ui, |ui| {
                         for (id, name) in &paths {
                             if ui.selectable_label(active == Some(*id), name).clicked() {
@@ -159,7 +159,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                             ui.add(egui::ProgressBar::new(p).text(format!("{:.0} %", p * 100.0)).desired_width(w));
                         } else if state.cam.rest_material_stale || state.cam.pending_seek_progress.is_some() {
                             let p = state.cam.pending_seek_progress.unwrap_or(state.cam.playback.progress) as f32;
-                            ui.add(egui::ProgressBar::new(p).text("Restmaterial wird berechnet…").desired_width(w));
+                            ui.add(egui::ProgressBar::new(p).text(t!("cam_panel.computing_rest")).desired_width(w));
                         } else {
                             let mut progress = state.cam.playback.progress;
                             ui.spacing_mut().slider_width = (w - 60.0).max(60.0);
@@ -169,7 +169,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                             {
                                 // Defer the rebuild: one frame busy, then the full rebuild.
                                 state.cam.request_seek_progress(&mut state.scene, progress);
-                                state.status = "Restmaterial-Neuaufbau…".into();
+                                state.status = t!("cam_panel.rebuild").into();
                                 state.meshes_dirty = true;
                             }
                         }
@@ -210,11 +210,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                         let has_stops = state.cam.active_path().is_some_and(|p| !p.program_stop_indices().is_empty());
                         if has_stops {
                             ui.separator();
-                            if icon_only_button(ui, true, "stop_prev", "Voriger Programmhalt").clicked() {
+                            if icon_only_button(ui, true, "stop_prev", t!("cam_panel.prev_stop")).clicked() {
                                 let m = state.cam.focus_prev_program_stop();
                                 after_jump(state, m);
                             }
-                            if icon_only_button(ui, true, "stop_next", "Nächster Programmhalt").clicked() {
+                            if icon_only_button(ui, true, "stop_next", t!("cam_panel.next_stop")).clicked() {
                                 let m = state.cam.focus_next_program_stop();
                                 after_jump(state, m);
                             }
@@ -222,11 +222,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                         let has_t = state.cam.active_path().is_some_and(|p| !p.tool_change_indices().is_empty());
                         if has_t {
                             ui.separator();
-                            if icon_only_button(ui, true, "tool_prev", "Voriger Werkzeugwechsel").clicked() {
+                            if icon_only_button(ui, true, "tool_prev", t!("cam_panel.prev_tool")).clicked() {
                                 let m = state.cam.focus_prev_tool_change();
                                 after_jump(state, m);
                             }
-                            if icon_only_button(ui, true, "tool_next", "Nächster Werkzeugwechsel").clicked() {
+                            if icon_only_button(ui, true, "tool_next", t!("cam_panel.next_tool")).clicked() {
                                 let m = state.cam.focus_next_tool_change();
                                 after_jump(state, m);
                             }
@@ -235,28 +235,28 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if has_paths {
                             let pb = &mut state.cam.playback;
-                            let resp = icon_only_button(ui, true, "settings", "Wiedergabe-Optionen: Loop, F-Zeit, Halt M0/M1");
+                            let resp = icon_only_button(ui, true, "settings", t!("cam_panel.options"));
                             let popup = ui.make_persistent_id("playback_options");
                             if resp.clicked() {
                                 ui.memory_mut(|m| m.toggle_popup(popup));
                             }
                             egui::popup_below_widget(ui, popup, &resp, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
                                 ui.set_min_width(260.0);
-                                ui.checkbox(&mut pb.loop_playback, "Loop (ganzes Programm wiederholen)");
-                                ui.checkbox(&mut pb.use_feed_time, "Programmierte Vorschübe (F-Zeit)");
-                                ui.checkbox(&mut pb.pause_on_m0, "Halt bei M0");
-                                ui.checkbox(&mut pb.pause_on_m1, "Halt bei M1");
+                                ui.checkbox(&mut pb.loop_playback, t!("cam_panel.loop"));
+                                ui.checkbox(&mut pb.use_feed_time, t!("cam_panel.feed_time"));
+                                ui.checkbox(&mut pb.pause_on_m0, t!("cam_panel.pause_m0"));
+                                ui.checkbox(&mut pb.pause_on_m1, t!("cam_panel.pause_m1"));
                             });
                             // Speed, always visible.
                             ui.spacing_mut().slider_width = 110.0;
                             if pb.use_feed_time {
                                 ui.add(egui::Slider::new(&mut pb.time_scale, 0.1..=100.0).logarithmic(true).suffix(" ×"))
-                                    .on_hover_text("Wiedergabe-Geschwindigkeit: Vielfaches der programmierten Vorschübe");
-                                ui.label("Tempo");
+                                    .on_hover_text(t!("cam_panel.time_scale_tip"));
+                                ui.label(t!("cam_panel.speed"));
                             } else {
                                 ui.add(egui::Slider::new(&mut pb.speed, 1.0..=5_000.0).logarithmic(true).suffix(" mm/s"))
-                                    .on_hover_text("Wiedergabe-Geschwindigkeit entlang der Bahn");
-                                ui.label("Tempo");
+                                    .on_hover_text(t!("cam_panel.speed_tip"));
+                                ui.label(t!("cam_panel.speed"));
                             }
                         }
                         if let Some(msg) = collision_message(state) {

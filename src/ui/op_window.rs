@@ -100,7 +100,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     // M58b: a normal window — movable by its title bar, not modal, not pinned
     // above the other cards (raised only when clicked).
     let mut open = true;
-    let title = format!("Operation — {}", dlg.draft.name);
+    let title = t!("op_window.title", name = dlg.draft.name);
     egui::Window::new(title)
         .id(egui::Id::new("op_window"))
         .open(&mut open)
@@ -130,7 +130,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     ui.add(
                         egui::TextEdit::singleline(&mut dlg.search)
                             .id(search_id)
-                            .hint_text("Einstellung suchen   Strg F")
+                            .hint_text(t!("op_window.search_hint"))
                             .desired_width(220.0),
                     );
                 });
@@ -163,7 +163,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                                     any = true;
                                     ui.add_space(6.0);
                                     ui.label(
-                                        egui::RichText::new(group)
+                                        egui::RichText::new(crate::i18n::tr(group))
                                             .small()
                                             .strong()
                                             .color(t.text_dim),
@@ -207,7 +207,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                                 }
                                 if !any {
                                     ui.label(
-                                        egui::RichText::new("keine Treffer")
+                                        egui::RichText::new(t!("op_window.no_matches"))
                                             .small()
                                             .weak()
                                             .italics(),
@@ -252,21 +252,21 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 if ui
                     .add_enabled(
                         dlg.draft.tool_id.is_some(),
-                        egui::Button::new("Werkzeugwerte übernehmen"),
+                        egui::Button::new(t!("op_window.tool_defaults")),
                     )
                     .on_hover_text(
-                        "Vorschub, Drehzahl, Zustellung, Schrittweite aus der Werkzeugtabelle",
+                        t!("op_window.tool_defaults_hint"),
                     )
                     .clicked()
                 {
                     action_tool_defaults = true;
                 }
                 if dirty_now {
-                    ui.label(egui::RichText::new("geändert").small().color(t.warning));
+                    ui.label(egui::RichText::new(t!("op_window.modified")).small().color(t.warning));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let ok =
-                        egui::Button::new(egui::RichText::new("OK").strong().color(Color32::WHITE))
+                        egui::Button::new(egui::RichText::new(t!("common.ok")).strong().color(Color32::WHITE))
                             .fill(t.accent)
                             .min_size(egui::vec2(72.0, 26.0));
                     if ui.add(ok).clicked() {
@@ -275,14 +275,14 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                     if ui
                         .add_enabled(
                             dirty_now,
-                            egui::Button::new("Anwenden").min_size(egui::vec2(80.0, 26.0)),
+                            egui::Button::new(t!("op_window.apply")).min_size(egui::vec2(80.0, 26.0)),
                         )
                         .clicked()
                     {
                         action_apply = true;
                     }
                     if ui
-                        .add(egui::Button::new("Abbrechen").min_size(egui::vec2(80.0, 26.0)))
+                        .add(egui::Button::new(t!("common.cancel")).min_size(egui::vec2(80.0, 26.0)))
                         .clicked()
                     {
                         action_cancel = true;
@@ -358,39 +358,39 @@ fn cutting_data_page(
     let data = tool.as_ref().and_then(|t| cut_data(op, t));
     let drill = tool.as_ref().is_some_and(|t| t.kind.is_drill());
     let mut input = None;
-    card(ui, IconKind::Path, "Vorschub & Drehzahl", |ui| {
+    card(ui, IconKind::Path, t!("op_window.cutting.feed_speed"), |ui| {
         if let Some(d) = data {
-            row(ui, "Schnittgeschw. vc", |ui| {
+            row(ui, t!("op_window.cutting.vc"), |ui| {
                 input = entry(ui, d.vc, 1.0, 0.1..=5000.0, 1, " m/min").map(CutInput::Vc);
             });
         }
-        row(ui, "Drehzahl S", |ui| {
+        row(ui, t!("op_window.cutting.spindle_s"), |ui| {
             if let Some(v) = entry(ui, op.spindle_rpm, 50.0, 1.0..=100000.0, 0, " 1/min") {
                 input = Some(CutInput::Rpm(v));
             }
         });
         if let Some(d) = data {
-            let label = if drill { "Vorschub/Umdr. fn" } else { "Vorschub/Zahn fz" };
+            let label = if drill { t!("op_window.cutting.feed_rev") } else { t!("op_window.cutting.feed_tooth") };
             row(ui, label, |ui| {
                 if let Some(v) = entry(ui, d.fz, 0.001, 0.0001..=10.0, 4, " mm") {
                     input = Some(CutInput::Fz(v));
                 }
             });
         }
-        row(ui, "Vorschub F", |ui| {
+        row(ui, t!("op_window.cutting.feed_f"), |ui| {
             if let Some(v) = entry(ui, op.feed_rate, 10.0, 1.0..=100000.0, 1, " mm/min") {
                 input = Some(CutInput::Vf(v));
             }
         });
         match &tool {
-            Some(t) if !drill => info(ui, "Zähne / Ø", format!("{} / {:.2} mm", t.flutes, t.diameter)),
+            Some(t) if !drill => info(ui, t!("op_window.cutting.flutes_dia"), format!("{} / {:.2} mm", t.flutes, t.diameter)),
             Some(t) => info(ui, "Ø", format!("{:.2} mm", t.diameter)),
             None => {
-                ui.label(egui::RichText::new("Ohne Werkzeug keine Umrechnung.").small().weak());
+                ui.label(egui::RichText::new(t!("op_window.cutting.no_tool")).small().weak());
             }
         }
         ui.label(
-            egui::RichText::new("Mit Enter übernehmen; vc und S halten den Vorschub je Zahn.")
+            egui::RichText::new(t!("op_window.cutting.enter_hint"))
                 .small()
                 .weak(),
         );
@@ -413,14 +413,14 @@ fn cutting_data_page(
     if op.kind == crate::cam::OperationKind::ThreadMilling {
         thread_power_card(ui, state, op, tool.as_ref(), &machine);
     } else {
-    card(ui, IconKind::Tess, "Zustellung", |ui| {
-        row(ui, "Zustellung (axial)", |ui| {
+    card(ui, IconKind::Tess, t!("op_window.cutting.stepdown"), |ui| {
+        row(ui, t!("op_window.cutting.stepdown_axial"), |ui| {
             if let Some(v) = entry(ui, op.stepdown, 0.05, 0.01..=100.0, 3, " mm") {
                 op.stepdown = v;
             }
         });
         if !drill {
-            row(ui, "Schrittweite (seitlich)", |ui| {
+            row(ui, t!("op_window.cutting.stepover_side"), |ui| {
                 if let Some(v) = entry(ui, op.stepover, 0.05, 0.01..=100.0, 3, " mm") {
                     op.stepover = v;
                 }
@@ -441,12 +441,9 @@ fn cutting_data_page(
             let material = state.cam.library_material;
             kienzle_rows(ui, op, t, &machine, material, crate::cam::cutting_data::cut_load(op, t, &machine, material));
             if !t.kind.is_drill()
-                && crate::ui::chrome::icon_button(ui, "calc", "Schnittwerte berechnen")
+                && crate::ui::chrome::icon_button(ui, "calc", t!("op_window.cutting.calc"))
                     .on_hover_text(
-                        "ap aus der vollen Spindelleistung (Pc = ae·ap·vf·kc / 60·10⁶), \
-                         begrenzt auf Schneidenlänge und 2 × Dc (HEM) bzw. 1 × Dc (Nut, Vollnut), \
-                         dann × Steifigkeit (Portal). Adaptives Räumen: ae 10 % / 15 % Dc und fz nach \
-                         Spanausdünnung.",
+                        t!("op_window.cutting.calc_hint"),
                     )
                     .clicked()
             {
@@ -454,7 +451,7 @@ fn cutting_data_page(
             }
         }
         ui.label(
-            egui::RichText::new("Die Zustellung wird nie überschritten (Eingriffswächter).")
+            egui::RichText::new(t!("op_window.cutting.stepdown_never"))
                 .small()
                 .weak(),
         );
@@ -464,12 +461,12 @@ fn cutting_data_page(
         if let (Some(q), Some(hex)) = (d.q, d.hex) {
             let report = state.cam.engagement_reports.get(&op_id).cloned();
             let material = state.cam.library_material;
-            card(ui, IconKind::Scan, "Berechnet", |ui| {
+            card(ui, IconKind::Scan, t!("op_window.cutting.computed"), |ui| {
                 if let Some((ae, why)) = formula_ae(op, t.diameter) {
-                    info(ui, "Gerechnet mit", format!("ae {ae:.2} mm · {why}"));
+                    info(ui, t!("op_window.cutting.computed_with"), format!("ae {ae:.2} mm · {why}"));
                 }
-                info(ui, "Zeitspanvolumen Q", format!("{q:.2} cm³/min"));
-                info(ui, "Max. Spandicke hex", format!("{hex:.4} mm"));
+                info(ui, t!("op_window.cutting.mrr"), format!("{q:.2} cm³/min"));
+                info(ui, t!("op_window.cutting.max_chip"), format!("{hex:.4} mm"));
                 // Measured along the planned path: the largest engagement.
                 if let (Some(rep), Some(k)) =
                     (report, crate::cam::cutting_data::Kienzle::of(material, t.tool_material))
@@ -478,7 +475,7 @@ fn cutting_data_page(
                     let pc = crate::cam::cutting_data::net_power_kw(op.stepdown, ae, op.feed_rate, d.fz, t.diameter, &k);
                     info(
                         ui,
-                        "Bahn gemessen max.",
+                        t!("op_window.cutting.path_measured_max"),
                         format!("ae {ae:.2} mm · Q {:.2} cm³/min · Pc {pc:.2} kW", op.stepdown * ae * op.feed_rate / 1000.0),
                     );
                 }
@@ -489,24 +486,24 @@ fn cutting_data_page(
     if let (Some(rep), Some(t)) = (state.cam.engagement_reports.get(&op_id).cloned(), &tool) {
         use crate::cam::engagement_angle::{angle_deg, hex_at};
         let fz = cut_data(op, t).map(|d| d.fz);
-        card(ui, IconKind::Path, "Eingriff entlang der Bahn", |ui| {
+        card(ui, IconKind::Path, t!("op_window.cutting.engagement"), |ui| {
             info(
                 ui,
-                "Geplant",
+                t!("op_window.cutting.planned"),
                 if rep.planned_ae > 1e-6 {
                     format!("ae {:.2} mm · φ {:.0}°", rep.planned_ae, angle_deg(rep.planned_ae, rep.tool_d))
                 } else {
-                    "keine Schrittweite (nur Vollnut wird gewarnt)".to_string()
+                    t!("op_window.cutting.no_stepover").to_string()
                 },
             );
             info(
                 ui,
-                "Gemessen Median",
+                t!("op_window.cutting.measured_median"),
                 format!("ae {:.2} mm · φ {:.0}°", rep.median_ae, angle_deg(rep.median_ae, rep.tool_d)),
             );
             info(
                 ui,
-                "Gemessen max.",
+                t!("op_window.cutting.measured_max"),
                 format!(
                     "ae {:.2} mm · φ {:.0}° · ap {:.2} mm",
                     rep.max_ae,
@@ -515,14 +512,17 @@ fn cutting_data_page(
                 ),
             );
             if let Some(fz) = fz {
-                info(ui, "hex dort", format!("{:.4} mm", hex_at(fz, rep.max_ae, rep.tool_d)));
+                info(ui, t!("op_window.cutting.hex_there"), format!("{:.4} mm", hex_at(fz, rep.max_ae, rep.tool_d)));
             }
             ui.label(
-                egui::RichText::new(format!(
-                    "Abgetragene Fläche je Vorschubweg, Raster {:.2} mm{}; φ = arccos(1 − 2·ae/Dc).",
-                    rep.cell_mm,
-                    if rep.approximate { ", frühere Bahnen anderer Achse grob" } else { "" }
-                ))
+                egui::RichText::new({
+                    let cell = format!("{:.2}", rep.cell_mm);
+                    if rep.approximate {
+                        t!("op_window.cutting.engagement_note_rough", cell = cell)
+                    } else {
+                        t!("op_window.cutting.engagement_note", cell = cell)
+                    }
+                })
                 .small()
                 .weak(),
             );
@@ -536,7 +536,7 @@ fn cutting_data_page(
     {
         let m = state.cam.library_material;
         let warn = crate::ui::theme::tokens().warning;
-        ui.label(egui::RichText::new(format!("Werkstoff: {} (Rohteil)", m.label())).small().weak());
+        ui.label(egui::RichText::new(t!("op_window.cutting.material_of_stock", material = m.label())).small().weak());
         for h in m.hints() {
             ui.colored_label(warn, egui::RichText::new(*h).small());
         }
@@ -562,65 +562,62 @@ fn face_cutting_page(
     let material = state.cam.library_material;
     let d = t.diameter;
     let Some(now) = cut_data(op, t) else {
-        ui.label(egui::RichText::new("Drehzahl fehlt — keine Umrechnung.").small().weak());
+        ui.label(egui::RichText::new(t!("op_window.cutting.no_rpm")).small().weak());
         return;
     };
     let hex = hex_of(now.fz, d, op.stepover.min(d));
     let mut input = None;
-    card(ui, IconKind::Path, "Schnittwerte", |ui| {
+    card(ui, IconKind::Path, t!("op_window.cutting.values"), |ui| {
         let mut put = |i: Option<FaceInput>| {
             if i.is_some() {
                 input = i;
             }
         };
-        row(ui, "Schnittgeschw. vc", |ui| {
+        row(ui, t!("op_window.cutting.vc"), |ui| {
             put(entry(ui, now.vc, 1.0, 0.1..=5000.0, 1, " m/min").map(FaceInput::Vc));
             ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text("vc = π·Dc·n / 1000");
         });
-        row(ui, "Drehzahl n", |ui| {
+        row(ui, t!("op_window.cutting.spindle_n"), |ui| {
             put(entry(ui, op.spindle_rpm, 50.0, 1.0..=100000.0, 0, " 1/min").map(FaceInput::Rpm));
         });
-        row(ui, "Vorschub/Zahn fz", |ui| {
+        row(ui, t!("op_window.cutting.feed_tooth"), |ui| {
             put(entry(ui, now.fz, 0.001, 0.0001..=10.0, 4, " mm").map(FaceInput::Fz));
             ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text("vf = n·zc·fz");
         });
-        row(ui, "Max. Spandicke hex", |ui| {
+        row(ui, t!("op_window.cutting.max_chip"), |ui| {
             put(entry(ui, hex, 0.001, 0.0001..=10.0, 4, " mm").map(FaceInput::Hex));
-            ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text("ae < Dc/2: hex = fz·2·√(ae/Dc − (ae/Dc)²), sonst hex = fz (κr 90° angenommen)");
+            ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text(t!("op_window.cutting.hex_hint"));
         });
-        row(ui, "Vorschub vf", |ui| {
+        row(ui, t!("op_window.cutting.feed_vf"), |ui| {
             put(entry(ui, op.feed_rate, 10.0, 1.0..=100000.0, 1, " mm/min").map(FaceInput::Vf));
         });
-        row(ui, "Schrittweite ae", |ui| {
+        row(ui, t!("op_window.cutting.stepover_ae"), |ui| {
             put(entry(ui, op.stepover, 0.05, 0.01..=d, 2, " mm").map(FaceInput::Ae));
             let pct = op.stepover / d * 100.0;
             put(entry(ui, pct, 1.0, 0.1..=100.0, 1, " % Dc").map(|p| FaceInput::Ae(p / 100.0 * d)));
             ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text(
-            "Spirale / Zickzack: Dc / 1,35 — aus „Fräserdurchmesser 20–50 % größer als das \
-             Werkstück“ je Bahn (abgeleitet). Trochoidal: 10 % / 15 % Dc.",
+            t!("op_window.cutting.face_ae_hint"),
         );
         });
-        row(ui, "Zustellung ap", |ui| {
+        row(ui, t!("op_window.cutting.stepdown_ap"), |ui| {
             put(entry(ui, op.stepdown, 0.05, 0.01..=100.0, 2, " mm").map(FaceInput::Ap));
             ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text(
-            "Aus der Spindelleistung: Pc = ae·ap·vf·kc / 60·10⁶, begrenzt auf Schneidenlänge und \
-             1 × Dc (2 × Dc bei ae ≤ 30 % Dc), × Steifigkeit. Eingegeben: vf wird gesenkt, wenn die \
-             Leistung nicht reicht.",
+            t!("op_window.cutting.face_ap_hint"),
         );
         });
-        info(ui, "Zähne / Ø", format!("{} / {:.2} mm", t.flutes, d));
+        info(ui, t!("op_window.cutting.flutes_dia"), format!("{} / {:.2} mm", t.flutes, d));
         if let Some(q) = now.q {
-            info(ui, "Zeitspanvolumen Q", format!("{q:.2} cm³/min"));
+            info(ui, t!("op_window.cutting.mrr"), format!("{q:.2} cm³/min"));
         }
         kienzle_rows(ui, op, t, &machine, material, crate::cam::cutting_data::cut_load(op, t, &machine, material));
-        if crate::ui::chrome::icon_button(ui, "calc", "Aus Werkzeugtabelle neu berechnen")
-            .on_hover_text("n und fz (als hex) aus der Werkzeugtabelle, ae nach Muster, ap aus der Leistung.")
+        if crate::ui::chrome::icon_button(ui, "calc", t!("op_window.cutting.recalc"))
+            .on_hover_text(t!("op_window.cutting.recalc_face_hint"))
             .clicked()
         {
             input = Some(FaceInput::Tool);
         }
         ui.label(
-            egui::RichText::new("Mit Enter übernehmen; jeder Wert berechnet die anderen neu.")
+            egui::RichText::new(t!("op_window.cutting.enter_hint_all"))
                 .small()
                 .weak(),
         );
@@ -632,7 +629,7 @@ fn face_cutting_page(
     }
     let warn = cut_warnings(op, t, &machine, material);
     if !warn.is_empty() {
-        card(ui, IconKind::Scan, "Hinweise", |ui| {
+        card(ui, IconKind::Scan, t!("op_window.cutting.hints"), |ui| {
             for w in &warn {
                 ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(w).small());
             }
@@ -653,42 +650,42 @@ fn chamfer_cutting_page(
     let material = state.cam.library_material;
     let mut input = None;
     let mut recompute = false;
-    card(ui, IconKind::Path, "Schnittwerte", |ui| {
+    card(ui, IconKind::Path, t!("op_window.cutting.values"), |ui| {
         match chamfer_vc_at_dcap(op, t) {
             Some((vc, dcap)) => {
-                row(ui, "vc bei D_cap", |ui| {
+                row(ui, t!("op_window.cutting.vc_at_dcap"), |ui| {
                     input = entry(ui, vc, 1.0, 0.1..=5000.0, 1, " m/min").map(CutInput::Vc);
                     ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text(
-                        "Schnittgeschwindigkeit am wirksamen Ø D_cap — n = vc · 1000 / (π · D_cap).",
+                        t!("op_window.cutting.vc_dcap_hint"),
                     );
                 });
-                info(ui, "D_cap", format!("{dcap:.2} mm (Werkzeug-Ø {:.2} mm)", t.diameter));
+                info(ui, "D_cap", t!("op_window.cutting.dcap_value", dcap = format!("{dcap:.2}"), dia = format!("{:.2}", t.diameter)));
             }
-            None => info(ui, "D_cap", "— (Fase passt nicht zum Werkzeug, siehe Übersicht)".to_string()),
+            None => info(ui, "D_cap", t!("op_window.cutting.dcap_none").to_string()),
         }
-        row(ui, "Drehzahl n", |ui| {
+        row(ui, t!("op_window.cutting.spindle_n"), |ui| {
             if let Some(v) = entry(ui, op.spindle_rpm, 50.0, 1.0..=100000.0, 0, " 1/min") {
                 input = Some(CutInput::Rpm(v));
             }
         });
         if let Some(d) = cut_data(op, t) {
-            row(ui, "Vorschub/Zahn fz", |ui| {
+            row(ui, t!("op_window.cutting.feed_tooth"), |ui| {
                 if let Some(v) = entry(ui, d.fz, 0.001, 0.0001..=10.0, 4, " mm") {
                     input = Some(CutInput::Fz(v));
                 }
             });
         }
-        row(ui, "Vorschub vf", |ui| {
+        row(ui, t!("op_window.cutting.feed_vf"), |ui| {
             if let Some(v) = entry(ui, op.feed_rate, 10.0, 1.0..=100000.0, 1, " mm/min") {
                 input = Some(CutInput::Vf(v));
             }
         });
-        row(ui, "Zustellung je Ebene", |ui| {
+        row(ui, t!("op_window.cutting.stepdown_per_level"), |ui| {
             if let Some(v) = entry(ui, op.stepdown, 0.05, 0.01..=100.0, 2, " mm") {
                 op.stepdown = v;
             }
         });
-        if crate::ui::chrome::icon_button(ui, "calc", "Aus Werkzeugtabelle neu berechnen").clicked() {
+        if crate::ui::chrome::icon_button(ui, "calc", t!("op_window.cutting.recalc")).clicked() {
             recompute = true;
         }
     });
@@ -702,7 +699,7 @@ fn chamfer_cutting_page(
     }
     let warn = cut_warnings(op, t, &machine, material);
     if !warn.is_empty() {
-        card(ui, IconKind::Scan, "Hinweise", |ui| {
+        card(ui, IconKind::Scan, t!("op_window.cutting.hints"), |ui| {
             for w in &warn {
                 ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(w).small());
             }
@@ -714,38 +711,38 @@ fn chamfer_cutting_page(
 fn chamfer_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operations::CamOperation) {
     let geom = state.cam_engine.feature(op.feature_id).and_then(|f| f.chamfer);
     let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t)).cloned();
-    card(ui, IconKind::StratContour, "Fase", |ui| {
+    card(ui, IconKind::StratContour, t!("op_window.chamfer.title"), |ui| {
         let model = geom.and_then(|g| g.model_width);
         if let Some(w) = model {
-            info(ui, "Fasenbreite (Modell)", format!("{w:.2} mm"));
+            info(ui, t!("op_window.chamfer.width_model"), format!("{w:.2} mm"));
             if let Some(a) = geom.and_then(|g| g.model_half_angle_deg) {
-                info(ui, "Fasenwinkel (Modell)", format!("{a:.1}° zur Achse"));
+                info(ui, t!("op_window.chamfer.angle_model"), t!("op_window.chamfer.angle_value", a = format!("{a:.1}")));
             }
         } else {
-            row(ui, "Fasenbreite b", |ui| {
+            row(ui, t!("op_window.chamfer.width"), |ui| {
                 ui.add(egui::DragValue::new(&mut op.chamfer.width).speed(0.05).range(0.05..=20.0).max_decimals(2).suffix(" mm"))
-                    .on_hover_text("Waagerechter Schenkel der Fase (Kante brechen).");
+                    .on_hover_text(t!("op_window.chamfer.width_hint"));
             });
         }
-        row(ui, "Spitzenversatz e", |ui| {
+        row(ui, t!("op_window.chamfer.tip_offset"), |ui| {
             ui.add(egui::DragValue::new(&mut op.chamfer.tip_offset).speed(0.05).range(0.0..=10.0).max_decimals(2).suffix(" mm"))
-                .on_hover_text("So weit geht die Spitze unter die Fase, damit sie deren Unterkante nicht schneidet.");
+                .on_hover_text(t!("op_window.chamfer.tip_offset_hint"));
         });
         if let Some(g) = geom {
-            info(ui, "Seite", if g.part_inside { "Außenkante (Bauteil innen)" } else { "Öffnung (Bauteil außen)" });
+            info(ui, t!("op_window.chamfer.side"), if g.part_inside { t!("op_window.chamfer.side_outer") } else { t!("op_window.chamfer.side_opening") });
         }
         match tool.as_ref().map(|t| crate::cam::chamfer::chamfer_cut(t, &op.chamfer, geom.as_ref())) {
             Some(Ok(c)) => {
-                info(ui, "Fasenhöhe h = b / tan α", format!("{:.2} mm (α {:.1}°)", c.height, c.half_angle_deg));
-                info(ui, "Spitzentiefe h + e", format!("{:.2} mm unter der Kante", c.depth));
-                info(ui, "Achse a = d_t/2 + e·tan α", format!("{:.2} mm neben der Kante", c.offset));
+                info(ui, t!("op_window.chamfer.height"), format!("{:.2} mm (α {:.1}°)", c.height, c.half_angle_deg));
+                info(ui, t!("op_window.chamfer.tip_depth"), t!("op_window.chamfer.below_edge", d = format!("{:.2}", c.depth)));
+                info(ui, t!("op_window.chamfer.axis"), t!("op_window.chamfer.beside_edge", d = format!("{:.2}", c.offset)));
                 info(ui, "D_cap", format!("{:.2} mm", c.dcap));
             }
             Some(Err(e)) => {
                 ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(e).small());
             }
             None => {
-                ui.label(egui::RichText::new("Kein Werkzeug — Fasenfräser wählen.").small().weak());
+                ui.label(egui::RichText::new(t!("op_window.chamfer.no_tool")).small().weak());
             }
         }
     });
@@ -757,13 +754,13 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
     use crate::cam::thread;
     let feature = state.cam_engine.feature(op.feature_id).cloned();
     let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t)).cloned();
-    card(ui, IconKind::StratDrill, "Gewinde", |ui| {
+    card(ui, IconKind::StratDrill, t!("op_window.thread.title"), |ui| {
         let t = &mut op.thread;
-        row(ui, "Art", |ui| {
-            ui.selectable_value(&mut t.internal, true, "Innengewinde (Bohrung)");
-            ui.selectable_value(&mut t.internal, false, "Außengewinde (Zapfen)");
+        row(ui, t!("op_window.kind"), |ui| {
+            ui.selectable_value(&mut t.internal, true, t!("op_window.thread.internal"));
+            ui.selectable_value(&mut t.internal, false, t!("op_window.thread.external"));
         });
-        row(ui, "Reihe", |ui| {
+        row(ui, t!("op_window.thread.series"), |ui| {
             for se in thread::ThreadSeries::ALL {
                 if ui.selectable_label(t.series == se, se.label()).clicked() && t.series != se {
                     t.series = se;
@@ -772,14 +769,14 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
                 }
             }
         });
-        row(ui, "Größe", |ui| {
+        row(ui, t!("op_window.size"), |ui| {
             let table = thread::series_table(t.series);
             let current = table
                 .iter()
                 .find(|(_, d, p)| (d - t.nominal_d).abs() < 1e-3 && (t.pitch == 0.0 || (p - t.pitch).abs() < 1e-4))
-                .map_or_else(|| if t.nominal_d > 0.0 { "eigene".to_string() } else { "aus der Bohrung".to_string() }, |r| r.0.clone());
+                .map_or_else(|| if t.nominal_d > 0.0 { t!("op_window.thread.custom").to_string() } else { t!("op_window.thread.from_hole").to_string() }, |r| r.0.clone());
             egui::ComboBox::from_id_salt("thread_size").selected_text(current).show_ui(ui, |ui| {
-                if ui.selectable_label(t.nominal_d == 0.0, "aus der Bohrung / dem Zapfen").clicked() {
+                if ui.selectable_label(t.nominal_d == 0.0, t!("op_window.thread.from_hole_boss")).clicked() {
                     (t.nominal_d, t.pitch) = (0.0, 0.0);
                 }
                 for (name, d, p) in &table {
@@ -789,41 +786,41 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
                 }
             });
         });
-        row(ui, "Nenn-Ø D", |ui| {
+        row(ui, t!("op_window.thread.nominal"), |ui| {
             ui.add(egui::DragValue::new(&mut t.nominal_d).speed(0.1).range(0.0..=200.0).max_decimals(2).suffix(" mm"))
-                .on_hover_text("0 = aus der Bohrung (Kernloch = D − P, DIN 336; Zoll D − 1/TPI) bzw. dem Zapfen-Ø");
-            ui.label("Steigung P");
+                .on_hover_text(t!("op_window.thread.nominal_hint"));
+            ui.label(t!("op_window.thread.pitch"));
             ui.add(egui::DragValue::new(&mut t.pitch).speed(0.01).range(0.0..=10.0).max_decimals(4).suffix(" mm"))
-                .on_hover_text("0 = aus der Tabelle der Reihe (ISO 261 Regelgewinde, ASME B1.1 UNC/UNF)");
+                .on_hover_text(t!("op_window.thread.pitch_hint"));
         });
-        row(ui, "Richtung", |ui| {
-            ui.selectable_value(&mut t.right_hand, true, "rechts");
-            ui.selectable_value(&mut t.right_hand, false, "links");
-            ui.label("Gänge");
+        row(ui, t!("op_window.thread.hand"), |ui| {
+            ui.selectable_value(&mut t.right_hand, true, t!("op_window.thread.right"));
+            ui.selectable_value(&mut t.right_hand, false, t!("op_window.thread.left"));
+            ui.label(t!("op_window.thread.starts"));
             ui.add(egui::DragValue::new(&mut t.starts).range(1..=8));
         });
-        row(ui, "Gewindelänge", |ui| {
+        row(ui, t!("op_window.thread.length"), |ui| {
             ui.add(egui::DragValue::new(&mut t.length).speed(0.1).range(0.0..=500.0).max_decimals(2).suffix(" mm"))
-                .on_hover_text("0 = ganze Tiefe des Features");
+                .on_hover_text(t!("op_window.thread.length_hint"));
         });
-        row(ui, "Radiale Durchgänge", |ui| {
+        row(ui, t!("op_window.thread.radial_passes"), |ui| {
             ui.add(egui::DragValue::new(&mut t.passes).range(1..=10))
-                .on_hover_text("Gleicher Spanquerschnitt je Durchgang: Tiefe T·√(i/n) (Smid). Harte und zähe Werkstoffe: 2 und mehr (Sandvik).");
-            ui.checkbox(&mut t.spring_pass, "Leerschnitt");
+                .on_hover_text(t!("op_window.thread.passes_hint"));
+            ui.checkbox(&mut t.spring_pass, t!("op_window.thread.spring_pass"));
         });
         let Some(f) = feature.as_ref() else { return };
         let site = thread::site_of(f.kind, f.dimensions.primary, op.depth.max(f.dimensions.depth), f.hole_kind);
         match op.thread.resolve(&site) {
             Ok(r) => {
-                info(ui, "Gewinde", format!("{} {}", r.designation(), if r.right_hand { "rechts" } else { "links" }));
+                info(ui, t!("op_window.thread.title"), format!("{} {}", r.designation(), if r.right_hand { t!("op_window.thread.right") } else { t!("op_window.thread.left") }));
                 match r.series {
                     thread::ThreadSeries::Metric => {}
                     thread::ThreadSeries::Npt => {
                         if let Some(g) = thread::npt_geometry(r.nominal) {
                             let (lo, hi) = thread::npt_core_range(&g);
-                            info(ui, "NPT (ASME B1.20.1)", format!("{:.1} TPI · Kegel 1:16 · h = 0,8·P = {:.3} mm", 25.4 / r.pitch, r.depth));
+                            info(ui, "NPT (ASME B1.20.1)", t!("op_window.thread.npt_value", tpi = format!("{:.1}", 25.4 / r.pitch), h = format!("{:.3}", r.depth)));
                             info(ui, "E0 / E1 · L1 / L2", format!("Ø{:.3} / Ø{:.3} mm · {:.2} / {:.2} mm", g.e0, g.e1, g.l1, g.l2));
-                            info(ui, "Kernloch gerade", format!("Ø{lo:.2} (Handeinschraubtiefe) … Ø{hi:.2} (Stirn)"));
+                            info(ui, t!("op_window.thread.straight_core"), t!("op_window.thread.straight_core_value", lo = format!("{lo:.2}"), hi = format!("{hi:.2}")));
                         }
                         if let Some(f) = feature.as_ref() {
                             let site = thread::site_of(f.kind, f.dimensions.primary, op.depth.max(f.dimensions.depth), f.hole_kind);
@@ -832,11 +829,11 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
                             }
                         }
                     }
-                    _ => info(ui, "Gänge pro Zoll", format!("{:.1} TPI · P {:.4} mm · Kernloch D − 1/TPI Ø{:.3} mm", 25.4 / r.pitch, r.pitch, r.d - r.pitch)),
+                    _ => info(ui, t!("op_window.thread.tpi"), t!("op_window.thread.tpi_value", tpi = format!("{:.1}", 25.4 / r.pitch), p = format!("{:.4}", r.pitch), core = format!("{:.3}", r.d - r.pitch))),
                 }
                 info(
                     ui,
-                    if r.internal { "Gewindetiefe H1 = 0,5413·P" } else { "Gewindetiefe h3 = 0,6134·P" },
+                    if r.internal { t!("op_window.thread.depth_internal") } else { t!("op_window.thread.depth_external") },
                     format!("{:.3} mm", r.depth),
                 );
                 match tool.as_ref() {
@@ -844,7 +841,7 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
                         match thread::ride(&r, &site, &thread::tool_of(tl), 5.0) {
                             Ok(_) => {
                                 let radii = thread::pass_radii(&r, &site, 0.5 * tl.diameter);
-                                info(ui, "Mittelpunktsbahn", format!("r {:.3} mm (letzter Durchgang)", radii.last().copied().unwrap_or(0.0)));
+                                info(ui, t!("op_window.thread.center_path"), { let r = format!("{:.3}", radii.last().copied().unwrap_or(0.0)); t!("op_window.thread.center_path_value", r = r) });
                             }
                             Err(e) => {
                                 ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(e).small());
@@ -852,7 +849,7 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
                         }
                     }
                     _ => {
-                        ui.label(egui::RichText::new("Gewindefräser wählen.").small().weak());
+                        ui.label(egui::RichText::new(t!("op_window.thread.choose_mill")).small().weak());
                     }
                 }
             }
@@ -874,49 +871,43 @@ fn pocket_finish_card(
     use crate::cam::operations::RoughFinish;
     let d = tool.map(|t| t.diameter).unwrap_or(0.0);
     let wall_only = op.rough_finish == RoughFinish::Finish;
-    card(ui, IconKind::StratPocket, "Aufmaß & Schlichtdurchgänge", |ui| {
+    card(ui, IconKind::StratPocket, t!("op_window.pocket.title"), |ui| {
         let f = &mut op.finish;
-        row(ui, "Wand: Gänge", |ui| {
-            ui.add(egui::DragValue::new(&mut f.wall_passes).range(0..=20).suffix(" Gänge"));
+        row(ui, t!("op_window.pocket.wall_passes"), |ui| {
+            ui.add(egui::DragValue::new(&mut f.wall_passes).range(0..=20).suffix(t!("op_window.passes_suffix")));
         });
-        row(ui, "Wand: ae je Gang", |ui| {
+        row(ui, t!("op_window.pocket.wall_ae"), |ui| {
             ui.add(egui::DragValue::new(&mut f.wall_step).speed(0.01).range(0.01..=5.0).max_decimals(2).suffix(" mm"))
-                .on_hover_text("Seitliche Zustellung beim Schlichten: 2 … 5 % des Fräserdurchmessers. Standard 5 % Dc.");
+                .on_hover_text(t!("op_window.pocket.wall_ae_hint"));
             if d > 1e-6 && crate::ui::chrome::icon_button(ui, "calc", "5 % Dc").clicked() {
                 f.wall_step = crate::cam::cutting_data::pocket_finish_defaults(d).wall_step;
             }
         });
         if !wall_only {
-            row(ui, "Boden: Gänge", |ui| {
-                ui.add(egui::DragValue::new(&mut f.floor_passes).range(0..=10).suffix(" Gänge"));
+            row(ui, t!("op_window.pocket.floor_passes"), |ui| {
+                ui.add(egui::DragValue::new(&mut f.floor_passes).range(0..=10).suffix(t!("op_window.passes_suffix")));
             });
-            row(ui, "Boden: ap je Gang", |ui| {
+            row(ui, t!("op_window.pocket.floor_ap"), |ui| {
                 ui.add(egui::DragValue::new(&mut f.floor_step).speed(0.01).range(0.05..=5.0).max_decimals(2).suffix(" mm"))
-                    .on_hover_text("Axiale Zustellung beim Schlichten: 0,5 … 1,0 mm.");
+                    .on_hover_text(t!("op_window.floor_ap_hint"));
             });
         }
         let note = match op.rough_finish {
-            RoughFinish::Finish => format!(
-                "Nur Wandbahnen: {} Ringe à {:.2} mm, der letzte auf der Wand — nimmt Aufmaß und Ecken der Operation davor ab.",
-                f.wall_passes, f.wall_step
-            ),
-            RoughFinish::Rough => format!(
-                "Schruppt auf Aufmaß Wand {:.2} mm (für „Wand schlichten“ danach), Boden {:.2} mm in {} Gängen.",
-                f.wall_total(),
-                f.floor_total(),
-                f.floor_passes
-            ),
-            RoughFinish::Single => format!(
-                "Schruppt auf Aufmaß Wand {:.2} / Boden {:.2} mm, dann die Schlichtgänge — alle Ebenen ≤ Zustellung.",
-                f.wall_total(),
-                f.floor_total()
-            ),
+            RoughFinish::Finish => t!("op_window.pocket.note_finish", n = f.wall_passes, step = format!("{:.2}", f.wall_step)),
+            RoughFinish::Rough => {
+                let (wall, floor) = (format!("{:.2}", f.wall_total()), format!("{:.2}", f.floor_total()));
+                t!("op_window.pocket.note_rough", wall = wall, floor = floor, n = f.floor_passes)
+            },
+            RoughFinish::Single => {
+                let (wall, floor) = (format!("{:.2}", f.wall_total()), format!("{:.2}", f.floor_total()));
+                t!("op_window.pocket.note_single", wall = wall, floor = floor)
+            },
         };
         ui.label(egui::RichText::new(note).small().weak());
         if d > 1e-6 && f.wall_passes > 0 && op.spindle_rpm > 1e-6 {
             let z = tool.map(|t| t.flutes.max(1) as f64).unwrap_or(1.0);
             let fz = op.feed_rate / (op.spindle_rpm * z);
-            info(ui, "hex Wandgang", format!("{:.4} mm", crate::cam::cutting_data::hex_of(fz, d, f.wall_step)));
+            info(ui, t!("op_window.pocket.hex_wall"), format!("{:.4} mm", crate::cam::cutting_data::hex_of(fz, d, f.wall_step)));
         }
         let warn = crate::ui::theme::tokens().warning;
         for w in crate::cam::cutting_data::pocket_finish_warnings(f, d) {
@@ -925,10 +916,7 @@ fn pocket_finish_card(
         if !wall_only && f.floor_passes > 0 && f.floor_step > op.stepdown + 1e-9 {
             ui.colored_label(
                 warn,
-                format!(
-                    "Boden-ap {:.2} mm > Zustellung {:.2} mm — der Bodengang nimmt nur die Zustellung (nie tiefer als ap).",
-                    f.floor_step, op.stepdown
-                ),
+                t!("op_window.pocket.floor_ap_warn", ap = format!("{:.2}", f.floor_step), stepdown = format!("{:.2}", op.stepdown)),
             );
         }
     });
@@ -937,12 +925,12 @@ fn pocket_finish_card(
 /// Planfräsen „Durchgänge“: optional finishing stepdowns at the end (the
 /// last layers before the plane).
 fn face_finish_card(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOperation) {
-    card(ui, IconKind::StratFace, "Schlichtdurchgänge", |ui| {
+    card(ui, IconKind::StratFace, t!("op_window.face.finish_passes"), |ui| {
         let f = &mut op.finish;
         let mut on = f.floor_passes > 0;
         if ui
-            .checkbox(&mut on, "Schlichtdurchgänge")
-            .on_hover_text("Die letzten Lagen vor dem Endmaß mit eigener, kleiner Zustellung.")
+            .checkbox(&mut on, t!("op_window.face.finish_passes"))
+            .on_hover_text(t!("op_window.face.finish_hint"))
             .changed()
         {
             if on {
@@ -955,19 +943,18 @@ fn face_finish_card(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOpera
             }
         }
         if f.floor_passes > 0 {
-            row(ui, "Anzahl", |ui| {
-                ui.add(egui::DragValue::new(&mut f.floor_passes).range(1..=10).suffix(" Gänge"));
+            row(ui, t!("op_window.count"), |ui| {
+                ui.add(egui::DragValue::new(&mut f.floor_passes).range(1..=10).suffix(t!("op_window.passes_suffix")));
             });
-            row(ui, "Zustellung je Gang", |ui| {
+            row(ui, t!("op_window.face.stepdown_per_pass"), |ui| {
                 ui.add(egui::DragValue::new(&mut f.floor_step).speed(0.01).range(0.05..=5.0).max_decimals(2).suffix(" mm"))
-                    .on_hover_text("Axiale Zustellung beim Schlichten: 0,5 … 1,0 mm.");
+                    .on_hover_text(t!("op_window.floor_ap_hint"));
             });
         }
         f.wall_passes = 0;
         ui.label(
             egui::RichText::new(
-                "Geschruppt wird bis auf Endmaß in gleichen Lagen ≤ Zustellung ap; \
-                 Schlichtdurchgänge sind die letzten Lagen davon.",
+                t!("op_window.face.finish_note"),
             )
             .small()
             .weak(),
@@ -984,7 +971,7 @@ fn page_content(
     let op = &mut dlg.draft;
     match dlg.page {
         OpPage::Uebersicht => {
-            card(ui, chrome::strategy_icon(op.kind), "Strategie", |ui| {
+            card(ui, chrome::strategy_icon(op.kind), t!("op_window.overview.strategy"), |ui| {
                 let mut kind = op.kind;
                 egui::ComboBox::from_id_salt("ow_kind")
                     .selected_text(kind.label())
@@ -1005,10 +992,10 @@ fn page_content(
                         }
                     });
                 crate::app::op_dialog::set_draft_kind(op, kind);
-                row(ui, "Name", |ui| {
+                row(ui, t!("op_window.overview.name"), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut op.name).desired_width(280.0));
                 });
-                ui.checkbox(&mut op.enabled, "Operation aktiv");
+                ui.checkbox(&mut op.enabled, t!("op_window.overview.enabled"));
                 if op.kind == crate::cam::OperationKind::Chamfering {
                     chamfer_card(ui, state, op);
                 }
@@ -1017,7 +1004,7 @@ fn page_content(
                 }
                 if op.kind == crate::cam::OperationKind::FaceMilling {
                     use crate::cam::operations::{FacePattern, FaceRegion};
-                    row(ui, "Bereich", |ui| {
+                    row(ui, t!("op_window.region"), |ui| {
                         for r in FaceRegion::ALL {
                             ui.selectable_value(&mut op.face_region, r, r.label());
                         }
@@ -1025,17 +1012,17 @@ fn page_content(
                     ui.label(
                         egui::RichText::new(match op.face_region {
                             FaceRegion::Stock => {
-                                "Die ganze Rohteil-Oberseite bis auf die Fläche, Überlauf ein Werkzeugradius                                  über die Rohteilkante (nur wenn die Fläche die oberste des Bauteils ist)."
+                                t!("op_window.overview.stock_region")
                             }
                             FaceRegion::PartHull => {
-                                "Nur die Hülle des Bauteil-Grundrisses; Rohteil daneben bleibt stehen."
+                                t!("op_window.overview.hull_region")
                             }
                         })
                         .small()
                         .weak(),
                     );
                     let before = op.face_pattern;
-                    row(ui, "Bahnmuster", |ui| {
+                    row(ui, t!("op_window.overview.pattern"), |ui| {
                         for p in FacePattern::ALL {
                             ui.selectable_value(&mut op.face_pattern, p, p.label());
                         }
@@ -1055,8 +1042,7 @@ fn page_content(
                     if op.face_pattern == FacePattern::Trochoidal {
                         ui.label(
                             egui::RichText::new(
-                                "Jede Lage mit konstantem Eingriff (adaptiver Kern), kleine Schrittweite, \
-                                 Vorschub nach Spanausdünnung.",
+                                t!("op_window.overview.trochoidal_note"),
                             )
                             .small()
                             .weak(),
@@ -1065,8 +1051,7 @@ fn page_content(
                     if op.face_pattern == FacePattern::Spiral {
                         ui.label(
                             egui::RichText::new(
-                                "Ringe von außen nach innen, auch um Inseln, Ecken mit ¼ Dc gerundet, \
-                                 Gleichlauf.",
+                                t!("op_window.overview.spiral_note"),
                             )
                             .small()
                             .weak(),
@@ -1074,54 +1059,54 @@ fn page_content(
                     }
                 }
             });
-            card(ui, IconKind::Feature, "Feature", |ui| {
+            card(ui, IconKind::Feature, t!("op_window.overview.feature"), |ui| {
                 let feat = state.cam_engine.feature(op.feature_id);
                 info(
                     ui,
-                    "Feature",
+                    t!("op_window.overview.feature"),
                     feat.map(|f| f.name.clone()).unwrap_or_else(|| "—".into()),
                 );
                 if let Some(f) = feat {
-                    info(ui, "Art", f.kind.label());
+                    info(ui, t!("op_window.kind"), f.kind.label());
                     info(
                         ui,
-                        "Maße",
+                        t!("op_window.overview.dimensions"),
                         format!(
                             "{:.1} × {:.1} × {:.1} mm",
                             f.dimensions.primary, f.dimensions.secondary, f.dimensions.depth
                         ),
                     );
                     if let Some(tilt) = f.tilt_to_axis_deg {
-                        info(ui, "Neigung zur Achse", format!("{tilt:.1}°"));
+                        info(ui, t!("op_window.overview.tilt"), format!("{tilt:.1}°"));
                     }
                 }
                 info(
                     ui,
-                    "Bereich",
+                    t!("op_window.region"),
                     if op.feature_bound_region {
-                        "auf Feature begrenzt"
+                        t!("op_window.overview.bounded")
                     } else {
-                        "Feature-Kontur"
+                        t!("op_window.overview.contour")
                     },
                 );
             });
-            card(ui, IconKind::Stock, "Rohteil", |ui| {
+            card(ui, IconKind::Stock, t!("op_window.stock"), |ui| {
                 let m = state.cam.library_material;
-                info(ui, "Werkstoff", m.label().to_string());
-                info(ui, "Gruppe", m.group().label().to_string());
+                info(ui, t!("op_window.overview.material"), m.label().to_string());
+                info(ui, t!("op_window.overview.group"), m.group().label().to_string());
                 info(
                     ui,
                     "kc1 / mc",
                     m.data().kc.map_or_else(
-                        || "kein Wert (Zustellung aus der Werkzeugtabelle)".to_string(),
+                        || t!("op_window.overview.no_kc").to_string(),
                         |(k, mc, code)| format!("{k:.0} N/mm² / {mc:.2} ({code})"),
                     ),
                 );
                 if state.cam.stock.is_none() {
-                    ui.label(egui::RichText::new("Noch kein Rohteil angelegt — Werkstoff im Rohteil-Dialog wählen.").small().weak());
+                    ui.label(egui::RichText::new(t!("op_window.overview.no_stock")).small().weak());
                 }
             });
-            card(ui, IconKind::Scan, "Zustand", |ui| {
+            card(ui, IconKind::Scan, t!("op_window.overview.state"), |ui| {
                 if let Some(cur) = state.cam_engine.operation(op_id) {
                     let st = crate::app::op_status::op_status(&state.cam, cur);
                     ui.horizontal(|ui| {
@@ -1136,12 +1121,12 @@ fn page_content(
                     if let Some(r) = st.reason() {
                         ui.label(egui::RichText::new(r).small().weak());
                     }
-                    info(ui, "Machbarkeit", cur.feasibility.label());
+                    info(ui, t!("op_window.overview.feasibility"), cur.feasibility.label());
                 }
             });
         }
         OpPage::Werkzeug => {
-            card(ui, IconKind::Tool, "Werkzeug", |ui| {
+            card(ui, IconKind::Tool, t!("op_window.tool.title"), |ui| {
                 let mut tools: Vec<_> = state
                     .cam
                     .tools
@@ -1159,7 +1144,7 @@ fn page_content(
                             Some(p) => format!("T{p} · {} · Ø{:.1}", x.2, x.3),
                             None => format!("{} · Ø{:.1}", x.2, x.3),
                         })
-                        .unwrap_or_else(|| "(kein Werkzeug)".into())
+                        .unwrap_or_else(|| t!("op_window.tool.none").into())
                 };
                 let tool_before = op.tool_id;
                 // „Auswählen“ in the tool table (opened from here).
@@ -1177,12 +1162,12 @@ fn page_content(
                             .width(360.0)
                             .height(320.0)
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut op.tool_id, None, "(kein Werkzeug)");
+                                ui.selectable_value(&mut op.tool_id, None, t!("op_window.tool.none"));
                                 for x in &tools {
                                     ui.selectable_value(&mut op.tool_id, Some(x.0), label(Some(x.0)));
                                 }
                             });
-                        if crate::ui::chrome::icon_button(ui, "tool", "Werkzeugtabelle öffnen…").clicked() {
+                        if crate::ui::chrome::icon_button(ui, "tool", t!("op_window.tool.open_table")).clicked() {
                             crate::ui::tool_table::open_for_op(state, op.tool_id);
                         }
                     },
@@ -1213,33 +1198,33 @@ fn page_content(
                 }
             });
             if let Some(tool) = op.tool_id.and_then(|t| state.cam.tools.get(&t)) {
-                card(ui, IconKind::Tool, "Werkzeugdaten", |ui| {
-                    info(ui, "Typ", format!("{:?}", tool.kind));
-                    info(ui, "Durchmesser", format!("{:.2} mm", tool.diameter));
-                    info(ui, "Eckenradius", format!("{:.2} mm", tool.corner_radius));
+                card(ui, IconKind::Tool, t!("op_window.tool.data"), |ui| {
+                    info(ui, t!("op_window.tool.type"), format!("{:?}", tool.kind));
+                    info(ui, t!("op_window.tool.diameter"), format!("{:.2} mm", tool.diameter));
+                    info(ui, t!("op_window.tool.corner_radius"), format!("{:.2} mm", tool.corner_radius));
                     info(
                         ui,
-                        "Schneidenlänge l2",
+                        t!("op_window.tool.flute_length"),
                         format!("{:.1} mm", tool.flute_length),
                     );
                     info(
                         ui,
-                        "Nutzbare Tiefe (l3)",
+                        t!("op_window.tool.usable_depth"),
                         format!("{:.1} mm", tool.usable_depth()),
                     );
-                    info(ui, "Gesamtlänge", format!("{:.1} mm", tool.overall_length));
-                    info(ui, "Zähne", tool.flutes.to_string());
+                    info(ui, t!("op_window.tool.overall_length"), format!("{:.1} mm", tool.overall_length));
+                    info(ui, t!("op_window.tool.flutes"), tool.flutes.to_string());
                     info(
                         ui,
-                        "Axial eintauchen",
+                        t!("op_window.tool.plunge"),
                         if tool.may_enter_axially() {
-                            "ja (Bohrer / über Mitte schneidend)"
+                            t!("op_window.tool.plunge_yes")
                         } else {
-                            "nein — nur Rampe / Helix / von außen"
+                            t!("op_window.tool.plunge_no")
                         },
                     );
                     ui.label(
-                        egui::RichText::new("Werkzeugdaten ändern: Werkzeugtabelle.")
+                        egui::RichText::new(t!("op_window.tool.edit_hint"))
                             .small()
                             .weak(),
                     );
@@ -1250,8 +1235,8 @@ fn page_content(
             cutting_data_page(ui, state, op_id, op);
         }
         OpPage::Hoehen => {
-            card(ui, IconKind::View, "Höhen", |ui| {
-                row(ui, "Sicherheitsabstand", |ui| {
+            card(ui, IconKind::View, t!("op_window.heights.title"), |ui| {
+                row(ui, t!("op_window.heights.clearance"), |ui| {
                     ui.add(
                         egui::DragValue::new(&mut op.clearance)
                             .speed(0.1)
@@ -1259,7 +1244,7 @@ fn page_content(
                             .suffix(" mm"),
                     );
                 });
-                row(ui, "Tiefe", |ui| {
+                row(ui, t!("op_window.heights.depth"), |ui| {
                     ui.add(
                         egui::DragValue::new(&mut op.depth)
                             .speed(0.1)
@@ -1267,7 +1252,7 @@ fn page_content(
                             .suffix(" mm"),
                     );
                 });
-                info(ui, "Oberkante", "aus Restmaterial (automatisch)");
+                info(ui, t!("op_window.top"), t!("op_window.heights.top_auto"));
             });
         }
         OpPage::Durchgaenge => {
@@ -1289,14 +1274,14 @@ fn page_content(
                             &state.cam_engine.features,
                         )
                 });
-                card(ui, IconKind::StratFace, "Schlichten im letzten Gang", |ui| {
+                card(ui, IconKind::StratFace, t!("op_window.passes.finish_last"), |ui| {
                     let f = &mut op.finish;
                     let min_n = if islands { 1 } else { 0 };
                     let pair = |ui: &mut egui::Ui, label: &str, n: &mut u32, mm: &mut f64, tip: &str| {
                         row(ui, label, |ui| {
-                            ui.add(egui::DragValue::new(n).range(min_n..=10).suffix(" Gänge"))
+                            ui.add(egui::DragValue::new(n).range(min_n..=10).suffix(t!("op_window.passes_suffix")))
                                 .on_hover_text(tip);
-                            ui.label("je");
+                            ui.label(t!("op_window.passes.each"));
                             ui.add(
                                 egui::DragValue::new(mm)
                                     .speed(0.01)
@@ -1304,35 +1289,30 @@ fn page_content(
                                     .max_decimals(2)
                                     .suffix(" mm"),
                             )
-                            .on_hover_text("Material, das jeder Schlichtgang abnimmt.");
+                            .on_hover_text(t!("op_window.passes.per_pass_hint"));
                         });
                     };
                     pair(
                         ui,
-                        "Boden",
+                        t!("op_window.passes.floor"),
                         &mut f.floor_passes,
                         &mut f.floor_step,
-                        "Das Räumen bleibt Anzahl × mm über dem Boden; danach je Gang eine \
-                         Ebene von mm Tiefe. 0 = aus.",
+                        t!("op_window.passes.floor_hint"),
                     );
                     pair(
                         ui,
-                        "Wand",
+                        t!("op_window.passes.wall"),
                         &mut f.wall_passes,
                         &mut f.wall_step,
-                        "Das Räumen bleibt Anzahl × mm von Wänden und Inseln weg; danach je \
-                         Gang ein Umlauf, der mm seitlich nimmt (Gleichlauf, Ebenen ≤ Zustellung). 0 = aus.",
+                        t!("op_window.passes.wall_hint"),
                     );
                     if islands {
                         *f = f.with_island_minimum();
                         ui.label(
-                            egui::RichText::new(format!(
-                                "Inseln im Bereich: Boden und Wand mindestens {:.1} mm, mindestens ein Gang. \
-                                 Der Räumkern rechnet auf einem Raster und kommt bis etwa 0,25 mm näher an \
-                                 die Insel als geplant — mit weniger Aufmaß würde das Schruppen sie anschneiden. \
-                                 Und ein Schlichtgang braucht eine Schicht, die er schneidet statt schabt.",
-                                crate::cam::operations::FinishPasses::ISLAND_MIN_MM
-                            ))
+                            egui::RichText::new({
+                                let min = format!("{:.1}", crate::cam::operations::FinishPasses::ISLAND_MIN_MM);
+                                t!("op_window.passes.islands_note", min = min)
+                            })
                             .small()
                             .weak(),
                         );
@@ -1340,9 +1320,7 @@ fn page_content(
                     if contour {
                         ui.label(
                             egui::RichText::new(
-                                "Konturfräsen: das Schruppen bleibt Anzahl × mm von der Wand weg, \
-                                 jeder Wandgang fährt einen Umlauf näher (Ebenen ≤ Zustellung). \
-                                 Boden nur, wo die Kontur nicht durch das Rohteil geht.",
+                                t!("op_window.passes.contour_note"),
                             )
                             .small()
                             .weak(),
@@ -1350,72 +1328,60 @@ fn page_content(
                     }
                     let (af, aw) = (f.floor_total(), f.wall_total());
                     if af > 0.0 || aw > 0.0 {
-                        let what = if contour { "Aufmaß beim Schruppen" } else { "Aufmaß beim Räumen" };
-                        info(ui, what, format!("Boden {af:.2} mm · Wand {aw:.2} mm"));
+                        let what = if contour { t!("op_window.passes.allowance_rough") } else { t!("op_window.passes.allowance_clear") };
+                        info(ui, what, t!("op_window.passes.allowance_value", floor = format!("{af:.2}"), wall = format!("{aw:.2}")));
                     }
                 });
             }
             if op.kind == crate::cam::operations::OperationKind::PocketMilling {
                 // M72: dogbone reliefs (released per operation).
-                card(ui, IconKind::StratPocket, "Ecken", |ui| {
-                    ui.checkbox(&mut op.dogbone, "Dogbone-Freischnitte in Innenecken")
+                card(ui, IconKind::StratPocket, t!("op_window.passes.corners"), |ui| {
+                    ui.checkbox(&mut op.dogbone, t!("op_window.passes.dogbone"))
                         .on_hover_text(
-                            "Fräst in jeder spitzen Innenecke der Tasche entlang der \
-                             Winkelhalbierenden bis die Schneide die Ecke erreicht — damit \
-                             eckige Gegenstücke passen. Das geht absichtlich über die CAD-Kontur \
-                             hinaus; die Bauteilprüfung nimmt genau diese Eckbereiche aus. Wirkt im \
-                             Gang auf der Wand (Schlichten / Einzeln), nicht beim Schruppen mit Aufmaß.",
+                            t!("op_window.passes.dogbone_hint"),
                         );
                 });
             }
             if op.kind == crate::cam::operations::OperationKind::Drilling {
                 // M70: helix boring with a milling cutter.
-                card(ui, IconKind::StratDrill, "Bohrverfahren", |ui| {
-                    ui.checkbox(&mut op.helix_bore, "Helixbohren (mit Fräser)")
+                card(ui, IconKind::StratDrill, t!("op_window.passes.drill_method"), |ui| {
+                    ui.checkbox(&mut op.helix_bore, t!("op_window.passes.helix_bore"))
                         .on_hover_text(
-                            "Bohrung per Helix-Interpolation mit einem Schaftfräser kleiner als \
-                             die Bohrung: ebenenweise Helix (keine axiale Einfahrt), dann Ringe \
-                             bis zur Wand. Für Bohrungen ohne passenden Bohrer.",
+                            t!("op_window.passes.helix_bore_hint"),
                         );
                     ui.horizontal(|ui| {
                         use crate::cam::operations::BoreFinish;
-                        ui.label("Danach separat").on_hover_text(
-                            "Bohrung wird bewusst kleiner gebohrt und außerhalb des Programms \
-                             auf Maß gebracht. Hebt die Untermaß-Sperre des Exports auf.",
+                        ui.label(t!("op_window.passes.finish_later")).on_hover_text(
+                            t!("op_window.passes.finish_later_hint"),
                         );
                         egui::ComboBox::from_id_salt("op_bore_finish")
-                            .selected_text(op.bore_finish.map_or("nein", |f| f.label_de()))
+                            .selected_text(op.bore_finish.map_or(t!("op_window.passes.no"), |f| f.label_de()))
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut op.bore_finish, None, "nein");
+                                ui.selectable_value(&mut op.bore_finish, None, t!("op_window.passes.no"));
                                 for f in [BoreFinish::Reaming, BoreFinish::Thread] {
                                     ui.selectable_value(&mut op.bore_finish, Some(f), f.label_de());
                                 }
                             });
                     });
-                    ui.checkbox(&mut op.steps_elsewhere, "Stufen/Senkung werden separat gefertigt")
+                    ui.checkbox(&mut op.steps_elsewhere, t!("op_window.passes.steps_elsewhere"))
                         .on_hover_text(
-                            "Ohne Haken sperrt eine offene Stufe oder Senkung dieser Bohrung \
-                             den Export.",
+                            t!("op_window.passes.steps_elsewhere_hint"),
                         );
                 });
             }
             if op.kind == crate::cam::operations::OperationKind::ContourMilling {
                 // M69: adaptive profiling (engagement controlled) instead of a
                 // plain contour pass.
-                card(ui, IconKind::StratAdaptive, "Profil", |ui| {
-                    ui.checkbox(&mut op.adaptive_profile, "Adaptiv profilieren (eingriffsgeregelt)")
+                card(ui, IconKind::StratAdaptive, t!("op_window.passes.profile"), |ui| {
+                    ui.checkbox(&mut op.adaptive_profile, t!("op_window.passes.adaptive_profile"))
                         .on_hover_text(
-                            "Räumt das Rohteil außerhalb der Kontur mit gleichbleibendem \
-                             Eingriff (Schrittweite) und endet auf der Kontur. Sinnvoll bei \
-                             viel Material um die Kontur (z. B. Rohteilecken um runde Teile).",
+                            t!("op_window.passes.adaptive_profile_hint"),
                         );
                     let mut on = op.tabs.is_some();
                     if ui
-                        .checkbox(&mut on, "Haltestege")
+                        .checkbox(&mut on, t!("op_window.passes.tabs"))
                         .on_hover_text(
-                            "Lässt Brücken zum umgebenden Rohteil stehen, wenn die Kontur das \
-                             Teil freischneidet. Nur ohne adaptives Profilieren; außerhalb der \
-                             Fräsbahn muss Rohteil stehen bleiben.",
+                            t!("op_window.passes.tabs_hint"),
                         )
                         .changed()
                     {
@@ -1423,16 +1389,16 @@ fn page_content(
                     }
                     if let Some(t) = op.tabs.as_mut() {
                         ui.horizontal(|ui| {
-                            ui.label("Anzahl");
+                            ui.label(t!("op_window.count"));
                             ui.add(egui::DragValue::new(&mut t.count).range(2..=50));
-                            ui.label("Breite");
+                            ui.label(t!("op_window.passes.width"));
                             ui.add(
                                 egui::DragValue::new(&mut t.width)
                                     .range(0.5..=100.0)
                                     .speed(0.1)
                                     .suffix(" mm"),
                             );
-                            ui.label("Höhe");
+                            ui.label(t!("op_window.passes.height"));
                             ui.add(
                                 egui::DragValue::new(&mut t.height)
                                     .range(0.2..=50.0)
@@ -1443,17 +1409,17 @@ fn page_content(
                     }
                 });
             }
-            card(ui, IconKind::Path, "Reihenfolge", |ui| {
+            card(ui, IconKind::Path, t!("op_window.passes.order"), |ui| {
                 let order = &state.cam_engine.operation_order;
                 let pos = order
                     .iter()
                     .position(|id| *id == op_id)
                     .map(|i| i + 1)
                     .unwrap_or(0);
-                info(ui, "Position im Plan", format!("{pos} von {}", order.len()));
+                info(ui, t!("op_window.passes.position"), t!("op_window.passes.position_value", pos = pos, total = order.len()));
                 ui.label(
                     egui::RichText::new(
-                        "Die Reihenfolge ergibt sich aus der Planung (Abhängigkeiten).",
+                        t!("op_window.passes.order_note"),
                     )
                     .small()
                     .weak(),
@@ -1461,15 +1427,15 @@ fn page_content(
             });
         }
         OpPage::Anfahren => {
-            card(ui, IconKind::Play, "Einfahren", |ui| {
+            card(ui, IconKind::Play, t!("op_window.entry.title"), |ui| {
                 // M67: only the entries the generator implements for this
                 // strategy; a single one is fixed (shown, not selectable).
                 let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t));
                 let opts = if op.kind == crate::cam::operations::OperationKind::Drilling && op.helix_bore {
                     vec![crate::cam::operations::EntryOption {
                         lead: crate::cam::operations::LeadStrategy::Plunge,
-                        label: "Helix (ebenenweise)",
-                        detail: "Je Ebene Helix ≤ 1:10, höchstens ¼ des Helixkreis-Ø tief, dann flache Runde.",
+                        label: t!("op_window.entry.helix_layers"),
+                        detail: t!("op_window.entry.helix_layers_detail"),
                     }]
                 } else {
                     crate::cam::operations::entry_options(op.kind, tool)
@@ -1477,16 +1443,16 @@ fn page_content(
                 let cur = crate::cam::operations::current_entry(op.kind, op.lead_in, tool);
                 match opts.len() {
                     0 => {
-                        row(ui, "Eintauchen", |ui| {
+                        row(ui, t!("op_window.entry.plunge"), |ui| {
                             ui.colored_label(
                                 crate::ui::theme::tokens().error,
-                                "kein zulässiges Eintauchen — Werkzeug schneidet nicht über Mitte",
+                                t!("op_window.entry.no_entry"),
                             );
                         });
                     }
-                    1 => info(ui, "Eintauchen", opts[0].label),
+                    1 => info(ui, t!("op_window.entry.plunge"), opts[0].label),
                     _ => {
-                        row(ui, "Eintauchen", |ui| {
+                        row(ui, t!("op_window.entry.plunge"), |ui| {
                             egui::ComboBox::from_id_salt("ow_lead_in")
                                 .selected_text(cur.as_ref().map(|c| c.label).unwrap_or("—"))
                                 .width(260.0)
@@ -1512,7 +1478,7 @@ fn page_content(
                 if op.kind == crate::cam::operations::OperationKind::AdaptiveClearing
                     && op.lead_in != crate::cam::operations::LeadStrategy::Helix
                 {
-                    row(ui, "Einfahrseite", |ui| {
+                    row(ui, t!("op_window.entry.side"), |ui| {
                         egui::ComboBox::from_id_salt("ow_entry_side")
                             .selected_text(op.entry.side.label())
                             .width(260.0)
@@ -1523,20 +1489,17 @@ fn page_content(
                             })
                             .response
                             .on_hover_text(
-                                "Rohteilseite, an der die Einfahrt von außen beginnt. Automatisch: \
-                                 die erste Seite (−Y, +Y, −X, +X) ohne Spannmittel daneben. \
-                                 Am Nullpunkt: die zulässige Einfahrstelle, die dem WCS-Nullpunkt \
-                                 am nächsten liegt.",
+                                t!("op_window.entry.side_hint"),
                             );
                     });
                 }
-                info(ui, "Austauchen", "Rückzug aus dem geräumten Bereich");
+                info(ui, t!("op_window.entry.exit"), t!("op_window.entry.exit_value"));
             });
             // M73: entry slope and entry feed (strategy default when unset).
-            card(ui, IconKind::Play, "Einfahrwerte", |ui| {
-                row(ui, "Steigung", |ui| {
+            card(ui, IconKind::Play, t!("op_window.entry.values"), |ui| {
+                row(ui, t!("op_window.entry.slope"), |ui| {
                     let mut own = op.entry.slope.is_some();
-                    if ui.checkbox(&mut own, "eigene").changed() {
+                    if ui.checkbox(&mut own, t!("op_window.entry.own_slope")).changed() {
                         op.entry.slope = own.then_some(0.1);
                     }
                     match op.entry.slope.as_mut() {
@@ -1544,7 +1507,7 @@ fn page_content(
                             let mut n = 1.0 / sl.max(1e-3);
                             if ui
                                 .add(egui::DragValue::new(&mut n).range(4.0..=100.0).speed(0.2).prefix("1 : "))
-                                .on_hover_text("Höhe : Länge von Rampe / Helix. Steiler als 1 : 4 lässt der Einfahr-Wächter nicht zu.")
+                                .on_hover_text(t!("op_window.entry.slope_hint"))
                                 .changed()
                             {
                                 *sl = 1.0 / n.max(4.0);
@@ -1552,16 +1515,16 @@ fn page_content(
                         }
                         None => {
                             ui.label(
-                                egui::RichText::new("Standard der Strategie (1 : 10, Kontur 1 : 19)")
+                                egui::RichText::new(t!("op_window.entry.slope_default"))
                                     .small()
                                     .weak(),
                             );
                         }
                     }
                 });
-                row(ui, "Einfahr-Vorschub", |ui| {
+                row(ui, t!("op_window.entry.feed"), |ui| {
                     let mut own = op.entry.feed_factor.is_some();
-                    if ui.checkbox(&mut own, "eigener").changed() {
+                    if ui.checkbox(&mut own, t!("op_window.entry.own_feed")).changed() {
                         op.entry.feed_factor = own.then_some(0.5);
                     }
                     match op.entry.feed_factor.as_mut() {
@@ -1569,7 +1532,7 @@ fn page_content(
                             let mut pct = *f * 100.0;
                             if ui
                                 .add(egui::DragValue::new(&mut pct).range(5.0..=100.0).speed(1.0).suffix(" %"))
-                                .on_hover_text("Vorschub auf Rampe, Helix und Bogen in % des Bahnvorschubs.")
+                                .on_hover_text(t!("op_window.entry.feed_hint"))
                                 .changed()
                             {
                                 *f = (pct / 100.0).clamp(0.05, 1.0);
@@ -1581,14 +1544,13 @@ fn page_content(
                             );
                         }
                         None => {
-                            ui.label(egui::RichText::new("wie Bahnvorschub").small().weak());
+                            ui.label(egui::RichText::new(t!("op_window.entry.same_feed")).small().weak());
                         }
                     }
                 });
                 ui.label(
                     egui::RichText::new(
-                        "Ins Material nur über Rampe, Helix, von außen oder vorgebohrt. \
-                         Senkrecht nur beim Bohren mit Bohrer / über Mitte schneidendem Fräser.",
+                        t!("op_window.entry.note"),
                     )
                     .small()
                     .weak(),
@@ -1596,7 +1558,7 @@ fn page_content(
             });
         }
         OpPage::Aufspannung => {
-            card(ui, IconKind::Wcs, "Aufspannung", |ui| {
+            card(ui, IconKind::Wcs, t!("op_window.setup.title"), |ui| {
                 let setups: Vec<_> = state
                     .cam_engine
                     .setups
@@ -1607,12 +1569,12 @@ fn page_content(
                     .setup_id
                     .and_then(|sid| setups.iter().find(|x| x.0 == sid))
                     .map(|x| x.1.clone())
-                    .unwrap_or_else(|| "(keine)".into());
+                    .unwrap_or_else(|| t!("op_window.setup.none").into());
                 egui::ComboBox::from_id_salt("ow_setup")
                     .selected_text(cur)
                     .width(260.0)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut op.setup_id, None, "(keine)");
+                        ui.selectable_value(&mut op.setup_id, None, t!("op_window.setup.none"));
                         for (sid, name) in &setups {
                             ui.selectable_value(&mut op.setup_id, Some(*sid), name);
                         }
@@ -1622,44 +1584,44 @@ fn page_content(
                     let a = s.tool_axis();
                     info(
                         ui,
-                        "Nullpunkt",
+                        t!("op_window.setup.origin"),
                         format!("X {:.2} · Y {:.2} · Z {:.2}", o.x, o.y, o.z),
                     );
                     info(
                         ui,
-                        "Werkzeugachse",
+                        t!("op_window.setup.tool_axis"),
                         format!("({:.3}, {:.3}, {:.3})", a.x, a.y, a.z),
                     );
-                    info(ui, "Features", s.feature_ids.len().to_string());
+                    info(ui, t!("op_window.setup.features"), s.feature_ids.len().to_string());
                 }
             });
         }
         OpPage::Rohteil => {
-            card(ui, IconKind::Stock, "Rohteil", |ui| {
+            card(ui, IconKind::Stock, t!("op_window.stock"), |ui| {
                 match state.cam.stock.as_ref() {
                     Some(st) => {
                         let s = st.size();
                         info(
                             ui,
-                            "Größe",
+                            t!("op_window.size"),
                             format!("{:.1} × {:.1} × {:.1} mm", s.x, s.y, s.z),
                         );
-                        info(ui, "Oberkante", format!("Z {:.2}", st.aabb.max.z));
+                        info(ui, t!("op_window.top"), format!("Z {:.2}", st.aabb.max.z));
                     }
                     None => {
                         ui.label(
-                            egui::RichText::new("Kein Rohteil — Vorbereiten → Rohteil").weak(),
+                            egui::RichText::new(t!("op_window.stock_none")).weak(),
                         );
                     }
                 }
             });
         }
         OpPage::Maschine => {
-            card(ui, IconKind::Machine, "Maschine", |ui| {
+            card(ui, IconKind::Machine, t!("op_window.machine.title"), |ui| {
                 info(
                     ui,
-                    "Achsen",
-                    "3 Linearachsen, max. 3+1 (Rotation nur positionierend)",
+                    t!("op_window.machine.axes"),
+                    t!("op_window.machine.axes_value"),
                 );
                 let findings = state
                     .cam_engine
@@ -1669,7 +1631,7 @@ fn page_content(
                     .collect::<Vec<_>>();
                 if findings.is_empty() {
                     ui.label(
-                        egui::RichText::new("keine Befunde zu diesem Feature")
+                        egui::RichText::new(t!("op_window.machine.no_findings"))
                             .small()
                             .weak(),
                     );
@@ -1683,7 +1645,7 @@ fn page_content(
             });
         }
         OpPage::Sicherheit => {
-            card(ui, IconKind::Scan, "Sicherheit", |ui| {
+            card(ui, IconKind::Scan, t!("op_window.safety"), |ui| {
                 crate::ui::properties::show_operation_safety(ui, state, op_id);
             });
         }
@@ -1700,7 +1662,7 @@ fn page_content(
                     ui.set_width(w - 30.0);
                     ui.set_min_height(440.0);
                     if op.strategy_notes.is_empty() {
-                        ui.label(egui::RichText::new("keine").size(15.0).weak());
+                        ui.label(egui::RichText::new(t!("common.none")).size(15.0).weak());
                     }
                     for n in &op.strategy_notes {
                         ui.add(egui::Label::new(egui::RichText::new(format!("• {n}")).size(15.0)).wrap());
@@ -1710,7 +1672,7 @@ fn page_content(
         }
         OpPage::Diagnose => {
             let snapshot = op.clone();
-            card(ui, IconKind::Zoom, "Diagnose", |ui| {
+            card(ui, IconKind::Zoom, t!("op_window.diagnostics"), |ui| {
                 crate::ui::properties::show_operation_advanced(ui, state, &snapshot, op_id);
             });
         }
@@ -1733,14 +1695,10 @@ fn thread_power_card(
     let Ok(r) = op.thread.resolve(&site) else { return };
     let material = state.cam.library_material;
     let load = cutting_data::thread_cut_load(op, t, machine, material, &r, &site);
-    card(ui, IconKind::Tess, "Leistung (größter Durchgang)", |ui| {
+    card(ui, IconKind::Tess, t!("op_window.power.title"), |ui| {
         kienzle_rows(ui, op, t, machine, material, load);
-        ui.label(egui::RichText::new("ⓘ Gerechnet mit").small().weak()).on_hover_text(
-            "Pc = A·vf·kc / 60·10⁶ (Sandvik, ae·ap = A): A die Fläche der Gewindefurche, die der \
-             größte radiale Durchgang abträgt (ISO 68-1, Flanken 60°), × Zahnreihen eines \
-             Mehrzahn-Fräsers; vf der Vorschub an der Schneide (EMUGE); kc bei der mittleren \
-             Spandicke eines geraden Schnitts mit ae = Durchgangstiefe (innen ist der \
-             Eingriffsbogen etwas länger, kc etwas höher).",
+        ui.label(egui::RichText::new(t!("op_window.power.computed_with")).small().weak()).on_hover_text(
+            t!("op_window.power.hint"),
         );
         if let Some(l) = load {
             let warn = crate::ui::theme::tokens().warning;
@@ -1770,29 +1728,29 @@ fn kienzle_rows(
         let kc = material
             .data()
             .kc
-            .map_or_else(|| "keine Kienzle-Werte".to_string(), |(k, m, code)| format!("kc1.1 {k:.0} N/mm² · mc {m:.2} ({code})"));
+            .map_or_else(|| t!("op_window.kienzle.no_values").to_string(), |(k, m, code)| format!("kc1.1 {k:.0} N/mm² · mc {m:.2} ({code})"));
         ui.label(egui::RichText::new(format!("{} · {kc} · {}", material.label(), t.tool_material.label())).small());
     });
     let _ = op;
     let Some(l) = load else {
-        info(ui, "Schnittleistung Pc", "kein kc für diesen Werkstoff".to_string());
+        info(ui, t!("op_window.kienzle.power"), t!("op_window.kienzle.no_kc").to_string());
         return;
     };
     let limit = machine
         .spindle_power()
-        .map_or_else(|| "Spindelleistung nicht angegeben".to_string(), |p| format!("Spindel {p:.2} kW"));
+        .map_or_else(|| t!("op_window.kienzle.no_spindle_power").to_string(), |p| t!("op_window.kienzle.spindle_kw", p = format!("{p:.2}")));
     info(ui, "kc (Kienzle)", format!("{:.0} N/mm²", l.kc));
     info(
         ui,
-        "Schnittleistung Pc",
-        format!("{:.2} kW · an der Spindel {:.2} kW (η {:.2}) · {limit}", l.pc, l.p_spindle, machine.eta()),
+        t!("op_window.kienzle.power"),
+        { let (pc, ps, eta) = (format!("{:.2}", l.pc), format!("{:.2}", l.p_spindle), format!("{:.2}", machine.eta())); t!("op_window.kienzle.power_value", pc = pc, ps = ps, eta = eta, limit = limit) },
     );
-    let mlimit = machine.spindle_torque().map_or_else(String::new, |m| format!(" · Spindel {m:.1} Nm"));
-    info(ui, "Drehmoment Mc", format!("{:.2} Nm{mlimit}", l.torque));
-    info(ui, "Schnittkraft je Schneide", format!("{:.0} N (bei hex)", l.fc_tooth));
+    let mlimit = machine.spindle_torque().map_or_else(String::new, |m| t!("op_window.kienzle.torque_limit", m = format!("{m:.1}")));
+    info(ui, t!("op_window.kienzle.torque"), format!("{:.2} Nm{mlimit}", l.torque));
+    info(ui, t!("op_window.kienzle.force"), t!("op_window.kienzle.force_value", f = format!("{:.0}", l.fc_tooth)));
     info(
         ui,
-        "Mit Verschleiß",
-        format!("Pc × {WEAR_FACTOR:.1} = {:.2} kW an der Spindel", l.p_spindle * WEAR_FACTOR),
+        t!("op_window.kienzle.wear"),
+        t!("op_window.kienzle.wear_value", factor = format!("{WEAR_FACTOR:.1}"), p = format!("{:.2}", l.p_spindle * WEAR_FACTOR)),
     );
 }

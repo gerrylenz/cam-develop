@@ -310,7 +310,7 @@ pub fn label(state: &AppState) -> Option<String> {
 /// Status note when the view turns about a guessed pivot.
 pub fn guessed_note(state: &AppState) -> Option<String> {
     let (deg, _, _, guessed) = target(state)?;
-    guessed.then(|| format!("Drehlage {}={deg:.0}° (Achsmitte unbekannt — Ansicht um Rohteilmitte)", axis_letter(state)))
+    guessed.then(|| t!("sim_pose.guessed_pivot", axis = axis_letter(state), deg = format!("{deg:.0}")))
 }
 
 fn axis_letter(state: &AppState) -> String {

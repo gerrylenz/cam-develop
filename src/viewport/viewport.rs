@@ -589,7 +589,7 @@ pub fn show(
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            "wgpu nicht verfügbar — mit WGPU-Renderer starten",
+            t!("viewport.no_wgpu"),
             egui::FontId::proportional(16.0),
             egui::Color32::LIGHT_GRAY,
         );

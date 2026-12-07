@@ -118,10 +118,10 @@ fn control_button(ui: &mut Ui, rect: Rect, c: Control, maximized: bool) -> bool 
         }
     }
     let tip = match c {
-        Control::Minimize => "Minimieren",
-        Control::Maximize if maximized => "Wiederherstellen",
-        Control::Maximize => "Maximieren",
-        Control::Close => "Schließen",
+        Control::Minimize => t!("title_bar.minimize"),
+        Control::Maximize if maximized => t!("title_bar.restore"),
+        Control::Maximize => t!("title_bar.maximize"),
+        Control::Close => t!("common.close"),
     };
     resp.on_hover_text(tip).clicked()
 }

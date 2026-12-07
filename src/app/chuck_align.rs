@@ -60,9 +60,11 @@ pub fn apply_gizmo(state: &mut AppState, out: (usize, f64, bool), fine: bool, co
     let delta = crate::viewport::move_gizmo::AXES[out.0] * off;
     let c = moved(start, u, delta);
     set_chuck(state, c);
-    state.status = format!(
-        "Futter: Achshöhe {:.1} · quer {:.1} · Planfläche {:.1} mm",
-        c.axis_height, c.axis_cross, c.face_pos
+    state.status = t!(
+        "chuck_align.status",
+        height = format!("{:.1}", c.axis_height),
+        cross = format!("{:.1}", c.axis_cross),
+        face = format!("{:.1}", c.face_pos)
     );
     if !out.2 {
         return;

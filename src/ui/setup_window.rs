@@ -10,8 +10,8 @@ use glam::DVec3;
 
 type Body = fn(&mut egui::Ui, &mut AppState);
 
-/// One page of the setup window: title (also the key of [`open_section`]),
-/// subtitle, navigation icon, contents.
+/// One page of the setup window: title (a text key, also the key of
+/// [`open_section`]), subtitle (a text key), navigation icon, contents.
 struct Page {
     title: &'static str,
     subtitle: &'static str,
@@ -22,29 +22,30 @@ struct Page {
 /// Navigation of the setup window, in groups (as the operation window).
 const GROUPS: &[(&str, &[Page])] = &[
     (
-        "Maschine",
+        "setup.group.machine",
         &[
-            Page { title: "Maschine und Achsen", subtitle: "Maschinenklasse, Spindel und Rotationsachsen", icon: IconKind::Machine, body: machine },
-            Page { title: "Standard-Halter", subtitle: "Werkzeughalter und Haltermaße der Werkzeuge", icon: IconKind::Tool, body: holder },
-            Page { title: "Arbeitsraum (Soft-Limits)", subtitle: "Verfahrgrenzen der Maschine", icon: IconKind::Grid, body: soft_limits },
-            Page { title: "Sicherheit", subtitle: "Sicherheitshöhe, Einfahren von außen und Sperrbereiche", icon: IconKind::View, body: safety },
+            Page { title: "setup.page.machine", subtitle: "setup.page.machine_sub", icon: IconKind::Machine, body: machine },
+            Page { title: "setup.page.holder", subtitle: "setup.page.holder_sub", icon: IconKind::Tool, body: holder },
+            Page { title: "setup.page.soft_limits", subtitle: "setup.page.soft_limits_sub", icon: IconKind::Grid, body: soft_limits },
+            Page { title: "setup.page.safety", subtitle: "setup.page.safety_sub", icon: IconKind::View, body: safety },
         ],
     ),
     (
-        "Werkstück",
+        "setup.group.workpiece",
         &[
-            Page { title: "Spannen und Opferplatte", subtitle: "Opferplatte unter dem Rohteil und Bestätigung der Spannmittel", icon: IconKind::Stock, body: clamping },
-            Page { title: "Nullpunkt (WCS)", subtitle: "Werkstück-Nullpunkt der Bahnen und des Exports", icon: IconKind::Wcs, body: wcs_origin },
-            Page { title: "Lage beim Import", subtitle: "Importiertes Teil auf die Tischmitte setzen", icon: IconKind::Stock, body: import_placement },
+            Page { title: "setup.page.clamping", subtitle: "setup.page.clamping_sub", icon: IconKind::Stock, body: clamping },
+            Page { title: "setup.page.wcs", subtitle: "setup.page.wcs_sub", icon: IconKind::Wcs, body: wcs_origin },
+            Page { title: "setup.page.import", subtitle: "setup.page.import_sub", icon: IconKind::Stock, body: import_placement },
         ],
     ),
     (
-        "Anzeige und Prüfung",
+        "setup.group.view",
         &[
-            Page { title: "Anzeige", subtitle: "Darstellung im Viewport", icon: IconKind::Shaded, body: view },
-            Page { title: "Simulation (Raster)", subtitle: "Auflösung des Materialmodells", icon: IconKind::Tess, body: raster },
-            Page { title: "Prüfung und Diagnose", subtitle: "Kollisionsprüfung und Kennzahlen", icon: IconKind::Scan, body: diagnosis },
-            Page { title: "Restmaterial und Export", subtitle: "Restmaterial-Anzeige und NC-Export", icon: IconKind::Export, body: rest_material },
+            Page { title: "setup.page.view", subtitle: "setup.page.view_sub", icon: IconKind::Shaded, body: view },
+            Page { title: "setup.page.raster", subtitle: "setup.page.raster_sub", icon: IconKind::Tess, body: raster },
+            Page { title: "setup.page.diagnosis", subtitle: "setup.page.diagnosis_sub", icon: IconKind::Scan, body: diagnosis },
+            Page { title: "setup.page.rest", subtitle: "setup.page.rest_sub", icon: IconKind::Export, body: rest_material },
+            Page { title: "setup.page.language", subtitle: "setup.page.language_sub", icon: IconKind::Help, body: language },
         ],
     ),
 ];
@@ -67,7 +68,9 @@ fn pages() -> impl Iterator<Item = &'static Page> {
 
 fn matches(p: &Page, q: &str) -> bool {
     let q = q.trim().to_lowercase();
-    q.is_empty() || p.title.to_lowercase().contains(&q) || p.subtitle.to_lowercase().contains(&q)
+    q.is_empty()
+        || crate::i18n::tr(p.title).to_lowercase().contains(&q)
+        || crate::i18n::tr(p.subtitle).to_lowercase().contains(&q)
 }
 
 /// The settings of a page in a framed card (as the operation window).
@@ -87,8 +90,8 @@ fn page_card(ui: &mut egui::Ui, p: &Page, state: &mut AppState) {
 
 fn page_head(ui: &mut egui::Ui, p: &Page) {
     ui.add_space(4.0);
-    ui.label(egui::RichText::new(p.title).size(20.0).strong());
-    ui.label(egui::RichText::new(p.subtitle).weak());
+    ui.label(egui::RichText::new(crate::i18n::tr(p.title)).size(20.0).strong());
+    ui.label(egui::RichText::new(crate::i18n::tr(p.subtitle)).weak());
     ui.add_space(12.0);
 }
 
@@ -104,7 +107,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     let search_id = egui::Id::new("setup_window_search");
     let mut open = true;
     let mut close = false;
-    egui::Window::new("Setup")
+    egui::Window::new(t!("setup.title"))
         .id(egui::Id::new("setup_window"))
         .open(&mut open)
         .collapsible(false)
@@ -122,12 +125,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
                 chrome::paint_icon(ui.painter(), r, IconKind::Machine, t.accent);
-                ui.label(egui::RichText::new("Setup").strong().size(15.0));
+                ui.label(egui::RichText::new(t!("setup.title")).strong().size(15.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut search)
                             .id(search_id)
-                            .hint_text("Einstellung suchen   Strg F")
+                            .hint_text(t!("setup.search_hint"))
                             .desired_width(220.0),
                     );
                 });
@@ -154,7 +157,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                                     }
                                     any = true;
                                     ui.add_space(6.0);
-                                    ui.label(egui::RichText::new(*group).small().strong().color(t.text_dim));
+                                    ui.label(egui::RichText::new(crate::i18n::tr(group)).small().strong().color(t.text_dim));
                                     for p in visible {
                                         let active = current == p.title;
                                         let (r, resp) = ui.allocate_exact_size(
@@ -178,7 +181,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                                         ui.painter().text(
                                             egui::pos2(r.left() + 32.0, r.center().y),
                                             egui::Align2::LEFT_CENTER,
-                                            p.title,
+                                            crate::i18n::tr(p.title),
                                             egui::FontId::proportional(13.0),
                                             col,
                                         );
@@ -188,7 +191,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                                     }
                                 }
                                 if !any {
-                                    ui.label(egui::RichText::new("keine Treffer").small().weak().italics());
+                                    ui.label(egui::RichText::new(t!("setup.no_matches")).small().weak().italics());
                                 }
                             });
                     },
@@ -218,13 +221,13 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("Änderungen gelten sofort und werden gespeichert.")
+                    egui::RichText::new(t!("setup.footer"))
                         .small()
                         .weak(),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let b = egui::Button::new(
-                        egui::RichText::new("Schließen").strong().color(egui::Color32::WHITE),
+                        egui::RichText::new(t!("common.close")).strong().color(egui::Color32::WHITE),
                     )
                     .fill(t.accent)
                     .min_size(egui::vec2(90.0, 26.0));
@@ -250,10 +253,10 @@ pub(crate) fn contents(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-/// Shows the page `title` (e.g. from „→ Setup, Standard-Halter“).
+/// Shows the page with the text key `key` (e.g. `"setup.page.holder"`).
 #[allow(dead_code)]
-pub fn open_section(ctx: &egui::Context, title: &str) {
-    if let Some(p) = pages().find(|p| p.title == title || title.starts_with(p.title) || p.title.starts_with(title)) {
+pub fn open_section(ctx: &egui::Context, key: &str) {
+    if let Some(p) = pages().find(|p| p.title == key) {
         ctx.data_mut(|d| d.insert_temp(page_key(), p.title.to_string()));
     }
 }
@@ -261,7 +264,7 @@ pub fn open_section(ctx: &egui::Context, title: &str) {
 /// Library changed here: save it and refresh the tools of the session.
 pub(crate) fn library_changed(state: &mut AppState) {
     if let Err(e) = state.cam.save_tool_library() {
-        state.status = format!("Setup nicht gespeichert: {e}");
+        state.status = t!("setup.not_saved", error = e);
     }
     crate::ui::tool_table::sync_tools(state);
     state.meshes_dirty = true;
@@ -283,12 +286,34 @@ fn machine_block(ui: &mut egui::Ui, title: &str, id: &str, add: impl FnOnce(&mut
 /// Chuck measures from the chuck STEP the machine uses (`own` empty: the
 /// shipped one).
 fn chuck_dims_for(own: &str) -> Result<(f64, f64, f64), String> {
-    let path = crate::cam::machine::chuck_step_path(own).ok_or("Futter-STEP nicht gefunden")?;
+    let path = crate::cam::machine::chuck_step_path(own).ok_or(t!("setup.chuck_step_missing"))?;
     crate::cam::machine::chuck_dims_from_model(&path)
 }
 
 fn note(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).small().weak());
+}
+
+fn language(ui: &mut egui::Ui, state: &mut AppState) {
+    use crate::i18n::{self, Lang};
+    machine_block(ui, t!("lang.name"), "setup_language_grid", |ui| {
+        ui.label(t!("lang.choice"));
+        ui.horizontal(|ui| {
+            for lang in Lang::ALL {
+                if ui.radio(i18n::lang() == lang, lang.native_name()).clicked() && i18n::lang() != lang {
+                    i18n::set_lang(lang);
+                    state.status = match i18n::save(lang) {
+                        Ok(()) => t!("lang.changed", lang = lang.native_name()),
+                        Err(e) => t!("lang.not_saved", error = e),
+                    };
+                }
+            }
+        });
+        ui.end_row();
+        ui.label("");
+        note(ui, t!("lang.note"));
+        ui.end_row();
+    });
 }
 
 fn machine(ui: &mut egui::Ui, state: &mut AppState) {
@@ -299,38 +324,38 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
         let r = ui.add(egui::DragValue::new(v).range(lo..=hi).suffix(suffix).speed(speed));
         r.drag_stopped() || r.lost_focus()
     };
-    machine_block(ui, "Maschine", "setup_machine_grid", |ui| {
-        ui.label("Name");
+    machine_block(ui, t!("setup.machine"), "setup_machine_grid", |ui| {
+        ui.label(t!("setup.name"));
         commit |= ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(200.0)).lost_focus();
         ui.end_row();
     });
-    machine_block(ui, "Spindel", "setup_spindle_grid", |ui| {
-        ui.label("Drehzahl");
+    machine_block(ui, t!("setup.spindle"), "setup_spindle_grid", |ui| {
+        ui.label(t!("setup.speed"));
         ui.horizontal(|ui| {
-            commit |= value(ui, &mut m.spindle_rpm_min, 100.0, 60_000.0, " U/min", 10.0);
-            ui.label("bis");
-            commit |= value(ui, &mut m.spindle_rpm_max, 100.0, 60_000.0, " U/min", 10.0);
+            commit |= value(ui, &mut m.spindle_rpm_min, 100.0, 60_000.0, t!("setup.rpm_suffix"), 10.0);
+            ui.label(t!("setup.to"));
+            commit |= value(ui, &mut m.spindle_rpm_max, 100.0, 60_000.0, t!("setup.rpm_suffix"), 10.0);
         });
         ui.end_row();
-        ui.label("Leistung");
+        ui.label(t!("setup.power"));
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.spindle_power_kw, 0.0, 100.0, " kW", 0.05);
-            note(ui, "0 = unbekannt · bestimmt die Zustellung aller Fräsoperationen");
+            note(ui, t!("setup.power_note"));
         });
         ui.end_row();
-        ui.label("Wirkungsgrad η");
+        ui.label(t!("setup.efficiency"));
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.efficiency, 0.3, 1.0, "", 0.01);
-            note(ui, "Anteil der Spindelleistung an der Schneide · Sandvik rechnet mit 0,8");
+            note(ui, t!("setup.efficiency_note"));
         });
         ui.end_row();
-        ui.label("Drehmoment");
+        ui.label(t!("setup.torque"));
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.spindle_torque_nm, 0.0, 2000.0, " Nm", 0.1);
-            note(ui, "0 = unbekannt · Warnung, wenn Mc / η darüber liegt");
+            note(ui, t!("setup.torque_note"));
         });
         ui.end_row();
-        ui.label("Werkzeugwechsel");
+        ui.label(t!("setup.tool_change"));
         ui.vertical(|ui| {
             use crate::cam::tool_library::ToolChangeMode;
             for mode in [ToolChangeMode::ManualTouchOff, ToolChangeMode::M6ToolTable] {
@@ -341,13 +366,13 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
         ui.end_row();
-        ui.label("Rückzug (G53 Z)");
+        ui.label(t!("setup.retract"));
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.retract_g53_z, -2000.0, 2000.0, " mm", 0.5);
-            note(ui, "Maschinen-Z vor Werkzeugwechsel und Drehung (LinuxCNC meist 0 = oben)");
+            note(ui, t!("setup.retract_note"));
         });
         ui.end_row();
-        ui.label("Aufnahme");
+        ui.label(t!("setup.spindle_mount"));
         ui.vertical(|ui| {
             use crate::cam::holder_catalog::SpindleMount;
             egui::ComboBox::from_id_salt("setup_spindle_mount")
@@ -364,16 +389,16 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                 });
             if m.spindle_mount.direct_er().is_some() {
                 ui.horizontal(|ui| {
-                    ui.label("Gehäuse Ø");
+                    ui.label(t!("setup.housing_dia"));
                     commit |= value(ui, &mut m.spindle_housing_d, 10.0, 300.0, " mm", 0.5);
-                    ui.label("Mutter → Gehäuse");
+                    ui.label(t!("setup.nut_to_housing"));
                     commit |= value(ui, &mut m.spindle_nose_len, 0.0, 200.0, " mm", 0.5);
-                    ui.label("Länge");
+                    ui.label(t!("setup.length"));
                     commit |= value(ui, &mut m.spindle_housing_len, 10.0, 600.0, " mm", 1.0);
                 });
-                note(ui, "Kollisionskontur: Spannmutter, Spindelnase, Gehäuse");
+                note(ui, t!("setup.collision_contour"));
             } else {
-                note(ui, "bestimmt die Halter im Katalog (Standard-Halter unten)");
+                note(ui, t!("setup.mount_note"));
             }
             if m.spindle_mount.assumed() {
                 // No source for this flange / collar: measured values replace
@@ -381,8 +406,8 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                 let t = m.spindle_mount.taper().unwrap_or(crate::cam::holder_catalog::ISO20);
                 let mut measured = m.spindle_flange.is_some();
                 if ui
-                    .checkbox(&mut measured, "Flansch/Bund am Halter gemessen")
-                    .on_hover_text("Ohne Messung rechnet die Kollision mit angenommenen Maßen (keine Herstellerzeichnung gefunden).")
+                    .checkbox(&mut measured, t!("setup.flange_measured"))
+                    .on_hover_text(t!("setup.flange_measured_hint"))
                     .changed()
                 {
                     m.spindle_flange = measured.then_some(crate::cam::tool_library::MeasuredFlange {
@@ -396,67 +421,61 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.horizontal(|ui| {
                         ui.label("Ø");
                         commit |= value(ui, &mut f.flange_d, 5.0, 200.0, " mm", 0.1);
-                        ui.label("Dicke");
+                        ui.label(t!("setup.thickness"));
                         commit |= value(ui, &mut f.flange_t, 1.0, 60.0, " mm", 0.1);
-                        ui.label("Spindelanlage → Flansch");
+                        ui.label(t!("setup.standoff"));
                         commit |= value(ui, &mut f.standoff, 0.0, 30.0, " mm", 0.1);
                     });
                 } else {
                     ui.colored_label(
                         ui.visuals().warn_fg_color,
-                        egui::RichText::new(format!(
-                            "Flansch-/Bundmaße ohne Quelle angenommen (Ø{} × {} mm) — am Halter nachmessen",
-                            t.flange_d, t.flange_t
-                        ))
+                        egui::RichText::new(t!("setup.flange_assumed", d = t.flange_d, thick = t.flange_t))
                         .small(),
                     );
                 }
             }
         });
         ui.end_row();
-        ui.label("Hochlauf");
+        ui.label(t!("setup.spin_up"));
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.spindle_start_s, 0.0, 60.0, " s", 0.1);
-            note(ui, "Wartezeit nach dem Einschalten (NC-Export)");
+            note(ui, t!("setup.spin_up_note"));
         });
         ui.end_row();
-        ui.label("Steifigkeit");
+        ui.label(t!("setup.stiffness"));
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 commit |= value(ui, &mut m.stiffness_pct, 1.0, 100.0, " %", 0.5);
-                note(ui, "Zustellung aus der Leistung × dieser Anteil");
+                note(ui, t!("setup.stiffness_note"));
             });
             note(
                 ui,
                 match m.class() {
-                    MachineClass::Hobby => "unter 100 % = Portalmaschine: adaptives Räumen ae 10 % Dc · Bohren vc −25 %",
-                    MachineClass::Industry => "100 % = Industriemaschine: adaptives Räumen ae 15 % Dc · Bohren vc nach Tabelle",
+                    MachineClass::Hobby => t!("setup.class_hobby"),
+                    MachineClass::Industry => t!("setup.class_industry"),
                 },
             );
         })
         .response
         .on_hover_text(
-            "Die Zustellung der Fräsoperationen wird zuerst aus der vollen Spindelleistung \
-             berechnet und dann auf diesen Anteil gesenkt (Steifigkeit des Gestells). \
-             Vorschub und Spandicke bleiben. Eine Einstellung, keine Formel. Bei 100 % \
-             gelten die Werte für Industriemaschinen, darunter die für Portalmaschinen.",
+            t!("setup.stiffness_hint"),
         );
         ui.end_row();
     });
-    machine_block(ui, "Achsen", "setup_axes_grid", |ui| {
-        ui.label("Anzahl");
+    machine_block(ui, t!("setup.axes"), "setup_axes_grid", |ui| {
+        ui.label(t!("setup.count"));
         let rotary = !matches!(m.kinematics.rotary, RotaryConfig::NotPresent);
         ui.vertical(|ui| {
             if ui.radio(!rotary, "3 (X/Y/Z)").clicked() {
                 m.kinematics.rotary = RotaryConfig::NotPresent;
             }
-            if ui.radio(rotary, "3+1 (Drehachse nur positionierend)").clicked() && !rotary {
+            if ui.radio(rotary, t!("setup.axes_3p1")).clicked() && !rotary {
                 m.kinematics.rotary = RotaryConfig::Unconfigured;
             }
         });
         ui.end_row();
         if !matches!(m.kinematics.rotary, RotaryConfig::NotPresent) {
-            ui.label("Drehachse");
+            ui.label(t!("setup.rotary_axis"));
             let now = match m.kinematics.rotary {
                 RotaryConfig::Configured(a) => Some(a.name),
                 _ => None,
@@ -468,7 +487,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                         (RotaryAxisName::B, DVec3::Y),
                         (RotaryAxisName::C, DVec3::Z),
                     ] {
-                        let text = format!("{} um {}", name.label(), ["X", "Y", "Z"][name as usize]);
+                        let text = t!("setup.rotary_about", axis = name.label(), around = ["X", "Y", "Z"][name as usize]);
                         if ui.radio(now == Some(name), text).clicked() && now != Some(name) {
                             m.kinematics.postprocessor_rotary_output = true;
                             m.kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
@@ -482,31 +501,31 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                         }
                     }
                 });
-                if ui.radio(now.is_none(), "nicht eingerichtet").clicked() {
+                if ui.radio(now.is_none(), t!("setup.not_set_up")).clicked() {
                     m.kinematics.rotary = RotaryConfig::Unconfigured;
                 }
             });
             ui.end_row();
             if let RotaryConfig::Configured(a) = &mut m.kinematics.rotary {
-                ui.label("Verfahrgrenzen");
+                ui.label(t!("setup.travel_limits"));
                 ui.horizontal(|ui| {
                     let mut known = a.limits_deg.is_some();
-                    if ui.checkbox(&mut known, "bekannt").changed() {
+                    if ui.checkbox(&mut known, t!("setup.known")).changed() {
                         a.limits_deg = known.then_some((-90.0, 90.0));
                     }
                     if let Some((lo, hi)) = &mut a.limits_deg {
                         ui.add(egui::DragValue::new(lo).range(-36_000.0..=*hi).suffix(" °"));
-                        ui.label("bis");
+                        ui.label(t!("setup.to"));
                         ui.add(egui::DragValue::new(hi).range(*lo..=36_000.0).suffix(" °"));
                     }
                 });
                 ui.end_row();
             }
             if let RotaryConfig::Configured(a) = &mut m.kinematics.rotary {
-                ui.label("Achsmitte");
+                ui.label(t!("setup.axis_center"));
                 ui.vertical(|ui| {
                     let mut known = a.center_wcs.is_some();
-                    if ui.checkbox(&mut known, "bekannt (in G54)").changed() {
+                    if ui.checkbox(&mut known, t!("setup.known_g54")).changed() {
                         a.center_wcs = known.then_some(DVec3::ZERO);
                     }
                     if let Some(c) = &mut a.center_wcs {
@@ -516,24 +535,24 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                                 ui.add(egui::DragValue::new(v).speed(0.1).suffix(" mm"));
                             }
                         });
-                        note(ui, "ein Nullpunkt G54 für alle Drehlagen — das Programm rechnet um die Achse um");
+                        note(ui, t!("setup.center_known_note"));
                     } else {
-                        note(ui, "unbekannt: jede Drehlage hat ihren eigenen Nullpunkt (nach dem Drehen antasten)");
+                        note(ui, t!("setup.center_unknown_note"));
                     }
                 });
                 ui.end_row();
-                ui.label("Drehsinn");
+                ui.label(t!("setup.direction"));
                 ui.vertical(|ui| {
-                    ui.checkbox(&mut a.reversed, "umgekehrt (gegen die Rechte-Hand-Regel)");
-                    note(ui, "Rechte Hand: Daumen in +X (A) — positive Drehung in Fingerrichtung. Im Zweifel ohne Werkstück prüfen.");
+                    ui.checkbox(&mut a.reversed, t!("setup.reversed"));
+                    note(ui, t!("setup.right_hand_note"));
                 });
                 ui.end_row();
                 // Three-jaw chuck and where the axis stands (accepted
                 // 2026-12-06): needed for „Auf A-Achse spannen“.
-                ui.label("Futter / Achslage");
+                ui.label(t!("setup.chuck_axis"));
                 ui.vertical(|ui| {
                     let mut known = a.chuck.is_some();
-                    if ui.checkbox(&mut known, "Dreibackenfutter eingetragen").changed() {
+                    if ui.checkbox(&mut known, t!("setup.chuck_entered")).changed() {
                         // Measures from the chuck model, start position on the
                         // table at the −axis edge, not aligned (2026-12-06).
                         a.chuck = if known {
@@ -551,12 +570,12 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                     if let Some(c) = &mut a.chuck {
                         let place_before = (c.axis_height, c.axis_cross, c.face_pos);
                         for (label, v, tip) in [
-                            ("Achshöhe über Tisch", &mut c.axis_height, "Achsmitte über der Tischoberseite (Datenblatt des Teilapparats)"),
-                            ("Lage quer zur Achse", &mut c.axis_cross, "Abstand der Achse von der Tischmitte, quer zur Achse in der Tischebene"),
-                            ("Futter-Planfläche", &mut c.face_pos, "Lage der Futter-Planfläche entlang der Achse, von der Tischmitte"),
-                            ("Futter-Ø", &mut c.chuck_d, "Außendurchmesser des Futters (auch Hülle der Backen)"),
-                            ("Futterlänge", &mut c.body_len, "Länge des Futterkörpers hinter der Planfläche"),
-                            ("Backenüberstand", &mut c.jaw_len, "So weit ragen die Backen vor die Planfläche"),
+                            (t!("setup.axis_height"), &mut c.axis_height, t!("setup.axis_height_hint")),
+                            (t!("setup.axis_cross"), &mut c.axis_cross, t!("setup.axis_cross_hint")),
+                            (t!("setup.chuck_face"), &mut c.face_pos, t!("setup.chuck_face_hint")),
+                            (t!("setup.chuck_dia"), &mut c.chuck_d, t!("setup.chuck_dia_hint")),
+                            (t!("setup.chuck_len"), &mut c.body_len, t!("setup.chuck_len_hint")),
+                            (t!("setup.jaw_len"), &mut c.jaw_len, t!("setup.jaw_len_hint")),
                         ] {
                             ui.horizontal(|ui| {
                                 ui.label(label).on_hover_text(tip);
@@ -568,25 +587,25 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                             c.aligned = true;
                         }
                         if !c.is_valid() {
-                            note(ui, "unvollständig: Achshöhe, Futter-Ø und Futterlänge > 0 eintragen");
+                            note(ui, t!("setup.chuck_incomplete"));
                         } else if c.aligned {
-                            note(ui, "Lage ausgerichtet");
+                            note(ui, t!("setup.chuck_aligned"));
                         } else {
-                            note(ui, "Lage noch nicht ausgerichtet — Vorbereiten → Maschine → Futter (Startlage: auf dem Tisch am Rand −X)");
+                            note(ui, t!("setup.chuck_not_aligned"));
                         }
                         let (d, l, j) = crate::cam::chuck_model::K11_100;
-                        note(ui, &format!("typisch K11-100: Ø {d:.0}, Länge {l:.0}, Backenüberstand {j:.0} mm (Annahme — nachmessen)"));
+                        note(ui, &t!("setup.chuck_typical", d = format!("{d:.0}"), l = format!("{l:.0}"), j = format!("{j:.0}")));
                     }
                 });
                 ui.end_row();
                 if a.chuck.is_some() {
-                    ui.label("Futter-Modell");
+                    ui.label(t!("setup.chuck_model"));
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            let shown = if m.chuck_step.is_empty() { "Standard (futter_k11_100.step)".to_string() } else { m.chuck_step.clone() };
+                            let shown = if m.chuck_step.is_empty() { t!("setup.chuck_default").to_string() } else { m.chuck_step.clone() };
                             ui.label(egui::RichText::new(shown).small());
-                            if crate::ui::chrome::icon_button(ui, "path_load", "Futter-STEP…")
-                                .on_hover_text("Eigene STEP-Datei des Futters (Achse +X, Planfläche bei X 0)")
+                            if crate::ui::chrome::icon_button(ui, "path_load", t!("setup.chuck_step"))
+                                .on_hover_text(t!("setup.chuck_step_hint"))
                                 .clicked()
                             {
                                 if let Some(p) = rfd::FileDialog::new().add_filter("STEP", &["step", "stp"]).pick_file() {
@@ -603,7 +622,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                                     }
                                 }
                             }
-                            if !m.chuck_step.is_empty() && crate::ui::chrome::icon_button(ui, "undo", "Standard").clicked() {
+                            if !m.chuck_step.is_empty() && crate::ui::chrome::icon_button(ui, "undo", t!("setup.default")).clicked() {
                                 m.chuck_step.clear();
                                 if let (Ok((d, l, j)), Some(c)) = (chuck_dims_for(""), a.chuck.as_mut()) {
                                     (c.chuck_d, c.body_len, c.jaw_len) = (d, l, j);
@@ -611,41 +630,41 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                             }
                         });
                         let on = state.chuck_align;
-                        if crate::ui::chrome::icon_button(ui, "fixtures", if on { "Fertig" } else { "Futter ausrichten" })
-                            .on_hover_text("Futter mit dem 3-Achsen-Gizmo in der Ansicht verschieben (Raster 1 mm, Shift 0,1 mm); Esc beendet")
+                        if crate::ui::chrome::icon_button(ui, "fixtures", if on { t!("setup.done") } else { t!("setup.align_chuck") })
+                            .on_hover_text(t!("setup.align_chuck_hint"))
                             .clicked()
                         {
                             state.chuck_align = !on;
                         }
-                        note(ui, "Futter ist ein Maschinenteil wie der Tisch: außerhalb von „Futter ausrichten“ nicht verschiebbar.");
+                        note(ui, t!("setup.chuck_fixed_note"));
                     });
                     ui.end_row();
                 }
-                ui.label("Klemmen / Lösen");
+                ui.label(t!("setup.clamp_unclamp"));
                 ui.horizontal(|ui| {
-                    commit |= ui.add(egui::TextEdit::singleline(&mut m.rotary_clamp).hint_text("z. B. M64 P0").desired_width(90.0)).lost_focus();
-                    commit |= ui.add(egui::TextEdit::singleline(&mut m.rotary_unclamp).hint_text("z. B. M65 P0").desired_width(90.0)).lost_focus();
-                    note(ui, "leer = keine Klemmung");
+                    commit |= ui.add(egui::TextEdit::singleline(&mut m.rotary_clamp).hint_text(t!("setup.eg_m64")).desired_width(90.0)).lost_focus();
+                    commit |= ui.add(egui::TextEdit::singleline(&mut m.rotary_unclamp).hint_text(t!("setup.eg_m65")).desired_width(90.0)).lost_focus();
+                    note(ui, t!("setup.no_clamp_note"));
                 });
                 ui.end_row();
-                ui.label("Ausgabe");
-                ui.checkbox(&mut m.kinematics.postprocessor_rotary_output, "NC-Programm gibt die Drehachse aus");
+                ui.label(t!("setup.output"));
+                ui.checkbox(&mut m.kinematics.postprocessor_rotary_output, t!("setup.output_rotary"));
                 ui.end_row();
             }
-            ui.label("Werkstück spannen");
+            ui.label(t!("setup.clamp_part"));
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Einspannlänge");
+                    ui.label(t!("setup.clamp_len"));
                     ui.add(egui::DragValue::new(&mut state.mount_clamp_len).range(0.0..=500.0).speed(0.5).suffix(" mm"));
-                    ui.checkbox(&mut state.mount_flip, "anderes Ende ins Futter");
+                    ui.checkbox(&mut state.mount_flip, t!("setup.other_end"));
                 });
-                note(ui, "Vorbereiten → Lage → „Auf A-Achse“: Teilachse auf die Drehachse, G54 an der freien Stirnfläche.");
+                note(ui, t!("setup.mount_a_note"));
             });
             ui.end_row();
             ui.label("");
-            note(ui, "Aufspannungen mit Drehlage: Export → NC-Programm (Rückzug G53, Drehachse, Klemmung).");
+            note(ui, t!("setup.setups_rotary_note"));
             ui.label("");
-            note(ui, "Spannmittel gelten als mitdrehend (Futter/Reitstock); Tisch, Arbeitsraum und Opferplatte drehen nicht mit.");
+            note(ui, t!("setup.fixtures_rotate_note"));
             ui.end_row();
         }
     });
@@ -657,7 +676,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if changed_kin {
         state.cam_engine.machine_kinematics = kin;
-        state.status = "Achsen geändert — Plan neu berechnen (Planen → Auto-Plan)".into();
+        state.status = t!("setup.axes_changed").into();
     }
     // The chuck (machine part) follows its data and file.
     if changed_kin || chuck_file {
@@ -669,21 +688,21 @@ fn holder(ui: &mut egui::Ui, state: &mut AppState) {
     let lib = &mut state.cam.tool_library;
     let before = lib.default_holder.clone();
     ui.horizontal_wrapped(|ui| {
-        ui.label("Standard-Halter");
+        ui.label(t!("setup.default_holder"));
         egui::ComboBox::from_id_salt("setup_default_holder")
             .width(240.0)
             .selected_text(if lib.default_holder.is_empty() {
-                "— keiner —"
+                t!("setup.no_holder")
             } else {
                 lib.default_holder.as_str()
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut lib.default_holder, String::new(), "— keiner —");
+                ui.selectable_value(&mut lib.default_holder, String::new(), t!("setup.no_holder"));
                 for name in lib.holder_names() {
                     ui.selectable_value(&mut lib.default_holder, name.clone(), &name);
                 }
             });
-        if crate::ui::chrome::icon_button(ui, "tool", "Werkzeugtabelle…").clicked() {
+        if crate::ui::chrome::icon_button(ui, "tool", t!("setup.tool_table")).clicked() {
             state.tool_table.open = true;
             state.tool_table.pick_for_op = false;
         }
@@ -691,17 +710,14 @@ fn holder(ui: &mut egui::Ui, state: &mut AppState) {
     let lib = &state.cam.tool_library;
     ui.label(
         egui::RichText::new(
-            "Halter aus dem Katalog passend zur Spindelaufnahme (Maschine); eigene Halter: \
-             Werkzeugtabelle → Import… (Fusion-Format).",
+            t!("setup.holder_catalog_note"),
         )
         .small()
         .weak(),
     );
     ui.label(
         egui::RichText::new(
-            "Gilt für alle Werkzeuge. Ohne Angabe beim Werkzeug wird mit der kürzestmöglichen \
-             Auskraglänge gerechnet (Halter direkt über der Schneide); weiter auszuspannen ist \
-             sicherer. Kürzer darf nicht gespannt werden.",
+            t!("setup.holder_all_note"),
         )
         .small()
         .weak(),
@@ -711,12 +727,12 @@ fn holder(ui: &mut egui::Ui, state: &mut AppState) {
     match holder {
         Some(h) => holder_sketch(ui, &h.segments),
         None => {
-            ui.label(egui::RichText::new("— kein Halter gewählt —").weak());
+            ui.label(egui::RichText::new(t!("setup.no_holder_chosen")).weak());
         }
     }
     if state.cam.tool_library.default_holder != before {
         library_changed(state);
-        state.status = "Standard-Halter geändert — Bahnen prüfen".into();
+        state.status = t!("setup.default_holder_changed").into();
     }
 }
 
@@ -783,24 +799,24 @@ fn holder_sketch(ui: &mut egui::Ui, segs: &[crate::cam::tool::HolderSegment]) {
     let tw = ((segs[0].lower_diameter * 0.35) as f32 * k).clamp(4.0, 18.0);
     let tool = Rect::from_min_max(Pos2::new(cx - tw * 0.5, base), Pos2::new(cx + tw * 0.5, base + tool_px - 6.0));
     painter.rect_filled(tool, 1.0, t.accent.gamma_multiply(0.55));
-    painter.text(Pos2::new(cx + tw * 0.5 + 6.0, base + tool_px * 0.5 - 3.0), Align2::LEFT_CENTER, "Werkzeug", small, t.text_dim);
+    painter.text(Pos2::new(cx + tw * 0.5 + 6.0, base + tool_px * 0.5 - 3.0), Align2::LEFT_CENTER, t!("setup.tool"), small, t.text_dim);
     let _ = Rect::NOTHING;
 }
 
 fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
-    machine_block(ui, "Arbeitsraum", "setup_envelope_grid", |ui| {
-        ui.label("Soft-Limits");
+    machine_block(ui, t!("setup.envelope"), "setup_envelope_grid", |ui| {
+        ui.label(t!("setup.soft_limits"));
         ui.horizontal(|ui| {
-            ui.checkbox(&mut state.cam.work_envelope_enabled, "prüfen");
-            ui.checkbox(&mut state.cam.show_work_envelope, "Raum anzeigen");
+            ui.checkbox(&mut state.cam.work_envelope_enabled, t!("setup.check"));
+            ui.checkbox(&mut state.cam.show_work_envelope, t!("setup.show_envelope"));
         });
         ui.end_row();
         // Machine data: travel of the tool tip on the table.
         let before = state.cam.tool_library.machine.work_envelope;
         let mut entered = before.is_some();
-        ui.label("Verfahrbereich");
+        ui.label(t!("setup.travel"));
         ui.horizontal(|ui| {
-            if ui.checkbox(&mut entered, "eingetragen").changed() {
+            if ui.checkbox(&mut entered, t!("setup.entered")).changed() {
                 // Start from the table model (X/Y); Z has no source: 0 =
                 // to be entered (invalid until then).
                 let t = state.cam.table_aabb();
@@ -816,7 +832,7 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.add(egui::DragValue::new(v).range(-5000.0..=5000.0).speed(1.0).suffix(" mm"));
             };
             for (label, lo, hi) in [("X", &mut w.x_min, &mut w.x_max), ("Y", &mut w.y_min, &mut w.y_max)] {
-                ui.label(format!("{label} von / bis"));
+                ui.label(t!("setup.axis_from_to", axis = label));
                 ui.horizontal(|ui| {
                     field(ui, lo);
                     ui.label("…");
@@ -824,25 +840,25 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
                 });
                 ui.end_row();
             }
-            ui.label("Z bis");
+            ui.label(t!("setup.z_to"));
             ui.horizontal(|ui| {
                 field(ui, &mut w.z_max);
-                ui.label("über der Tischoberseite");
+                ui.label(t!("setup.above_table"));
             });
             ui.end_row();
         }
         ui.label("");
-        note(ui, "Werkzeugspitze, in Tischkoordinaten: X/Y um die Tischmitte, Z ab Tischoberseite (Boden: Tisch / Opferplatte). Gilt für die Maschine, nicht für das Rohteil.");
+        note(ui, t!("setup.envelope_note"));
         ui.end_row();
         if state.cam.tool_library.machine.work_envelope != before {
             library_changed(state);
             state.cam.sync_work_envelope();
             state.cam.clear_collision_diagnostic();
         }
-        ui.label("Grenzen");
+        ui.label(t!("setup.limits"));
         match (state.cam.tool_library.machine.work_envelope, state.cam.work_envelope) {
             (Some(w), _) if !w.is_valid() => {
-                note(ui, "ungültig: bis muss größer als von sein, Z größer 0 — Arbeitsraum nicht geprüft");
+                note(ui, t!("setup.envelope_invalid"));
             }
             (Some(_), Some(env)) => {
                 ui.vertical(|ui| {
@@ -852,7 +868,7 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
                 });
             }
             _ => {
-                note(ui, "Arbeitsraum nicht eingetragen — der Export prüft ihn nicht.");
+                note(ui, t!("setup.envelope_missing"));
             }
         }
         ui.end_row();
@@ -862,40 +878,40 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
 /// Safety: the safe height, the entry from outside and the display of the
 /// blocked regions.
 fn safety(ui: &mut egui::Ui, state: &mut AppState) {
-    machine_block(ui, "Sicherheitshöhe (Safe-Z)", "setup_safez_grid", |ui| {
-        ui.label("Safe-Z");
+    machine_block(ui, t!("setup.safe_z_title"), "setup_safez_grid", |ui| {
+        ui.label(t!("setup.safe_z"));
         ui.horizontal(|ui| {
-            ui.checkbox(&mut state.cam.clearance_enabled, "aktiv");
-            ui.checkbox(&mut state.cam.show_clearance_plane, "Ebene anzeigen");
+            ui.checkbox(&mut state.cam.clearance_enabled, t!("setup.active"));
+            ui.checkbox(&mut state.cam.show_clearance_plane, t!("setup.show_plane"));
         });
         ui.end_row();
-        ui.label("Höhe");
+        ui.label(t!("setup.height"));
         ui.horizontal(|ui| {
             let mut z = state.cam.clearance_z;
             if ui.add(egui::DragValue::new(&mut z).range(-50.0..=500.0).speed(0.5).prefix("Z ").suffix(" mm")).changed() {
                 state.cam.clearance_z = z;
                 state.cam.clear_collision_diagnostic();
             }
-            if chrome::icon_button(ui, "stock_model", "aus Rohteil").clicked() {
+            if chrome::icon_button(ui, "stock_model", t!("setup.from_stock")).clicked() {
                 state.cam.sync_clearance_from_stock();
                 state.cam.clear_collision_diagnostic();
             }
         });
         ui.end_row();
-        ui.label("Abstand über Rohteil");
+        ui.label(t!("setup.offset_above_stock"));
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut state.cam.clearance_offset).range(0.0..=50.0).speed(0.1).suffix(" mm"));
-            note(ui, "für „aus Rohteil“");
+            note(ui, t!("setup.for_from_stock"));
         });
         ui.end_row();
     });
-    machine_block(ui, "Einfahren von außen", "setup_entry_grid", |ui| {
-        ui.label("Sicherheitsabstand");
+    machine_block(ui, t!("setup.entry_outside"), "setup_entry_grid", |ui| {
+        ui.label(t!("setup.clearance"));
         ui.horizontal(|ui| {
             let mut own = state.cam.entry_outside_clearance.is_some();
             if ui
-                .checkbox(&mut own, "eigener Wert")
-                .on_hover_text("Ohne eigenen Wert: 1 × Werkzeugdurchmesser")
+                .checkbox(&mut own, t!("setup.own_value"))
+                .on_hover_text(t!("setup.own_value_hint"))
                 .changed()
             {
                 state.cam.entry_outside_clearance = own.then_some(5.0);
@@ -905,7 +921,7 @@ fn safety(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.add(egui::DragValue::new(v).range(0.0..=100.0).speed(0.1).suffix(" mm"));
                 }
                 None => {
-                    note(ui, "1 × Werkzeug-Ø");
+                    note(ui, t!("setup.one_tool_dia"));
                 }
             }
         });
@@ -913,17 +929,16 @@ fn safety(ui: &mut egui::Ui, state: &mut AppState) {
         ui.label("");
         note(
             ui,
-            "Abstand Werkzeugkante → Rohteil, bevor neben dem Rohteil senkrecht abgesenkt wird. \
-             Gilt für alle Strategien; Bahnen danach neu erzeugen.",
+            t!("setup.entry_note"),
         );
         ui.end_row();
     });
-    machine_block(ui, "Sperrbereiche anzeigen", "setup_keepout_grid", |ui| {
-        ui.label("Anzeige");
+    machine_block(ui, t!("setup.show_keepouts"), "setup_keepout_grid", |ui| {
+        ui.label(t!("setup.display"));
         ui.horizontal(|ui| {
-            ui.checkbox(&mut state.cam.show_keepouts, "Keepouts");
-            ui.checkbox(&mut state.cam.show_material_islands, "Inseln");
-            ui.checkbox(&mut state.cam.show_uncertain, "Unsichere Bereiche");
+            ui.checkbox(&mut state.cam.show_keepouts, t!("setup.keepouts"));
+            ui.checkbox(&mut state.cam.show_material_islands, t!("setup.islands"));
+            ui.checkbox(&mut state.cam.show_uncertain, t!("setup.uncertain_regions"));
         });
         ui.end_row();
     });
@@ -932,24 +947,23 @@ fn safety(ui: &mut egui::Ui, state: &mut AppState) {
 fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
     // Through features that stop above an allowance below the part.
     if let Some((ops, left)) = state.cam.ops_stopped_by_bottom_stock(&state.cam_engine, &state.scene) {
-        machine_block(ui, "Rohteil unten", "setup_bottom_grid", |ui| {
-            ui.label("Durchbrüche");
+        machine_block(ui, t!("setup.stock_bottom"), "setup_bottom_grid", |ui| {
+            ui.label(t!("setup.through"));
             ui.vertical(|ui| {
                 ui.colored_label(
                     egui::Color32::from_rgb(220, 120, 40),
-                    format!("{} Operationen gehen nicht durch: {left:.1} mm Rohteil bleiben unten", ops.len()),
+                    t!("setup.not_through", n = ops.len(), left = format!("{left:.1}")),
                 )
                 .on_hover_text(ops.join("\n"));
-                if chrome::icon_button(ui, "align_bottom", "Rohteil unten bündig")
+                if chrome::icon_button(ui, "align_bottom", t!("setup.flush_bottom"))
                     .on_hover_text(
-                        "Nur wenn das echte Rohteil unten kein Aufmaß hat. Danach \
-                         Bahnen neu berechnen; ggf. Opferplatte einlegen.",
+                        t!("setup.flush_bottom_hint"),
                     )
                     .clicked()
                 {
                     state.status = match state.cam.flush_stock_bottom(&mut state.scene) {
-                        Ok(()) => "Rohteil unten bündig — Bahnen neu berechnen".into(),
-                        Err(e) => format!("Rohteil: {e}"),
+                        Ok(()) => t!("setup.flushed").into(),
+                        Err(e) => t!("setup.stock_error", error = e),
                     };
                     state.meshes_dirty = true;
                 }
@@ -959,25 +973,25 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     // Sacrificial plate: suggested when a path reaches the stock underside.
-    machine_block(ui, "Opferplatte", "setup_plate_grid", |ui| match state.cam.plate() {
+    machine_block(ui, t!("setup.plate"), "setup_plate_grid", |ui| match state.cam.plate() {
         None => {
             let ops = state.cam.ops_reaching_underside(&state.cam_engine);
-            ui.label("Status");
+            ui.label(t!("setup.status"));
             if ops.is_empty() {
-                note(ui, "keine – keine Bahn erreicht die Rohteil-Unterseite");
+                note(ui, t!("setup.plate_not_needed"));
             } else {
-                ui.colored_label(egui::Color32::from_rgb(220, 120, 40), format!("nötig ({} Operationen)", ops.len()))
-                    .on_hover_text(format!("Erreichen die Rohteil-Unterseite:\n{}", ops.join("\n")));
+                ui.colored_label(egui::Color32::from_rgb(220, 120, 40), t!("setup.plate_needed", n = ops.len()))
+                    .on_hover_text(t!("setup.reach_underside", ops = ops.join("\n")));
             }
             ui.end_row();
             ui.label("");
-            if chrome::icon_button(ui, "plate", "Einlegen (MDF 10 mm)")
-                .on_hover_text("Platte unter das Rohteil legen. Danach Bahnen neu berechnen.")
+            if chrome::icon_button(ui, "plate", t!("setup.plate_add"))
+                .on_hover_text(t!("setup.plate_add_hint"))
                 .clicked()
             {
                 let p = Some(Default::default());
                 state.status = match state.cam.set_plate(&mut state.scene, p) {
-                    Ok(()) => "Opferplatte eingelegt — Bahnen neu berechnen".into(),
+                    Ok(()) => t!("setup.plate_added").into(),
                     Err(e) => e,
                 };
                 state.meshes_dirty = true;
@@ -986,18 +1000,18 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
         }
         Some(plate) => {
             let mut p = plate;
-            ui.label("Dicke");
+            ui.label(t!("setup.thickness"));
             let a = ui.add(egui::DragValue::new(&mut p.thickness).range(2.0..=100.0).speed(0.1).suffix(" mm"));
             ui.end_row();
-            ui.label("Überstand");
+            ui.label(t!("setup.margin"));
             let b = ui.add(egui::DragValue::new(&mut p.margin).range(0.0..=200.0).speed(0.1).suffix(" mm"));
             ui.end_row();
             let mut new = (a.changed() || b.changed()).then_some(Some(p));
             if let Some(why) = state.cam.plate_fixture_conflict(&state.scene) {
-                ui.label("Spannmittel");
+                ui.label(t!("setup.fixtures"));
                 ui.vertical(|ui| {
                     ui.colored_label(egui::Color32::from_rgb(220, 120, 40), why);
-                    if plate.margin > 0.0 && chrome::icon_button(ui, "plate", "Überstand 0").clicked() {
+                    if plate.margin > 0.0 && chrome::icon_button(ui, "plate", t!("setup.margin_zero")).clicked() {
                         p.margin = 0.0;
                         new = Some(Some(p));
                     }
@@ -1005,7 +1019,7 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.end_row();
             }
             ui.label("");
-            if chrome::icon_button(ui, "delete", "Entfernen").clicked() {
+            if chrome::icon_button(ui, "delete", t!("setup.remove")).clicked() {
                 new = Some(None);
             }
             ui.end_row();
@@ -1019,19 +1033,19 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
     });
 
     // Clamping of the active path's setup.
-    machine_block(ui, "Spannmittel", "setup_clamp_grid", |ui| {
+    machine_block(ui, t!("setup.fixtures"), "setup_clamp_grid", |ui| {
         let n_fix = state.cam.fixture_object_ids().len();
-        ui.label("Im Arbeitsbereich");
+        ui.label(t!("setup.in_work_area"));
         match n_fix {
-            0 => note(ui, "keine – anlegen unter VORBEREITEN → Spann"),
+            0 => note(ui, t!("setup.no_fixtures")),
             n => {
                 ui.label(format!("{n}"));
             }
         }
         ui.end_row();
-        ui.label("Bestätigung");
+        ui.label(t!("setup.confirmation"));
         let Some(tid) = state.cam.active_toolpath else {
-            note(ui, "zuerst eine Werkzeugbahn auswählen");
+            note(ui, t!("setup.select_path_first"));
             ui.end_row();
             return;
         };
@@ -1044,22 +1058,18 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
             .and_then(|id| state.cam_engine.setup(id));
         let date = state.cam.confirmed_clamping(setup, &state.scene).map(str::to_string);
         let what = match n_fix {
-            0 => "Keine Spannmittel im Arbeitsbereich".to_string(),
-            n => format!("{n} Spannmittel wie angezeigt"),
+            0 => t!("setup.no_fixtures_confirm").to_string(),
+            n => t!("setup.fixtures_as_shown", n = n),
         };
         let mut on = date.is_some();
         let text = match &date {
-            Some(d) => format!("{what} (bestätigt am {d})"),
-            None => format!("{what} – bestätigen"),
+            Some(d) => t!("setup.confirmed_on", what = what, date = d),
+            None => t!("setup.to_confirm", what = what),
         };
-        let name = setup.map_or("ohne Aufspannung", |s| s.name.as_str());
+        let name = setup.map_or(t!("setup.no_setup"), |s| s.name.as_str());
         if ui
             .checkbox(&mut on, text)
-            .on_hover_text(format!(
-                "Aufspannung: {name}. Freiwillig: der NC-Export hängt nicht davon ab \
-                 (Verantwortung beim Anwender); jede Änderung an Rohteil, Spannmitteln \
-                 oder Aufspannung hebt sie auf."
-            ))
+            .on_hover_text(t!("setup.confirm_hint", name = name))
             .changed()
         {
             if on {
@@ -1075,10 +1085,10 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn wcs_origin(ui: &mut egui::Ui, state: &mut AppState) {
-    machine_block(ui, "WCS-Ursprung", "setup_wcs_grid", |ui| {
+    machine_block(ui, t!("setup.wcs_origin"), "setup_wcs_grid", |ui| {
         if !state.cam.show_wcs {
-            ui.label("Anzeige");
-            note(ui, "WCS ausgeblendet — einblenden unter Setup → Anzeige → Nullpunkt (WCS)");
+            ui.label(t!("setup.display"));
+            note(ui, t!("setup.wcs_hidden"));
             ui.end_row();
             return;
         }
@@ -1089,7 +1099,7 @@ fn wcs_origin(ui: &mut egui::Ui, state: &mut AppState) {
             ui.end_row();
         }
         ui.label("");
-        if chrome::icon_button(ui, "wcs_reset", "Null").on_hover_text("WCS auf den Weltnullpunkt").clicked() {
+        if chrome::icon_button(ui, "wcs_reset", t!("setup.zero")).on_hover_text(t!("setup.zero_hint")).clicked() {
             state.cam.reset_wcs();
         }
         ui.end_row();
@@ -1097,15 +1107,14 @@ fn wcs_origin(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn import_placement(ui: &mut egui::Ui, state: &mut AppState) {
-    machine_block(ui, "Lage beim Import", "setup_import_place_grid", |ui| {
-        ui.label("Tischmitte");
-        ui.checkbox(&mut state.place_on_table_on_import, "Beim Import auf Tischmitte setzen");
+    machine_block(ui, t!("setup.import_place"), "setup_import_place_grid", |ui| {
+        ui.label(t!("setup.table_center"));
+        ui.checkbox(&mut state.place_on_table_on_import, t!("setup.center_on_import"));
         ui.end_row();
         ui.label("");
         note(
             ui,
-            "Die Mitte des Teils (XY) kommt auf die Tischmitte, Z bleibt; Features und Nullpunkt wandern mit. \
-             Aus: das Teil bleibt an den Koordinaten der STEP-Datei (z. B. schon in Maschinenkoordinaten modelliert).",
+            t!("setup.import_note"),
         );
         ui.end_row();
     });
@@ -1134,18 +1143,18 @@ fn view_group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
 fn view(ui: &mut egui::Ui, state: &mut AppState) {
     ui.label(
         egui::RichText::new(
-            "Nur Darstellung: Bahnen, Restmaterial und Prüfungen ändern sich dadurch nicht.",
+            t!("setup.view_note"),
         )
         .weak(),
     );
-    view_group(ui, "Werkzeug", |ui| {
+    view_group(ui, t!("setup.tool"), |ui| {
         let c = &mut state.cam;
-        view_opt(ui, &mut c.show_tool_mesh, "Werkzeug", "Schattiertes Werkzeug an der aktuellen Position.");
-        view_opt(ui, &mut c.show_tool_holder, "Halter", "Halter über der Schneide.");
-        view_opt(ui, &mut c.show_tool_preview, "Drahtmodell", "Werkzeugumriss als Linien.");
+        view_opt(ui, &mut c.show_tool_mesh, t!("setup.tool"), t!("setup.v_tool"));
+        view_opt(ui, &mut c.show_tool_holder, t!("setup.holder"), t!("setup.v_holder"));
+        view_opt(ui, &mut c.show_tool_preview, t!("setup.wireframe"), t!("setup.v_wire"));
     });
-    view_group(ui, "Rohteil und Restmaterial", |ui| {
-        if view_opt(ui, &mut state.cam.show_stock, "Rohteil-Rahmen", "Umriss des Rohteils (Referenz, nicht das Restmaterial).") {
+    view_group(ui, t!("setup.g_stock"), |ui| {
+        if view_opt(ui, &mut state.cam.show_stock, t!("setup.stock_frame"), t!("setup.v_stock_frame")) {
             if let Some(oid) = state.cam.stock_object {
                 let _ = state.scene.set_visible(oid, state.cam.show_stock);
             }
@@ -1153,60 +1162,60 @@ fn view(ui: &mut egui::Ui, state: &mut AppState) {
         view_opt(
             ui,
             &mut state.cam.show_stock_wire_reference,
-            "Rahmen bei leerem Rest",
-            "Rohteil-Umriss automatisch zeigen, wenn kaum Restmaterial übrig ist.",
+            t!("setup.frame_empty"),
+            t!("setup.v_frame_empty"),
         );
-        if view_opt(ui, &mut state.cam.show_remaining_mesh, "Restmaterial", "Material, das nach den Bahnen noch steht.") {
+        if view_opt(ui, &mut state.cam.show_remaining_mesh, t!("setup.rest"), t!("setup.v_rest")) {
             let on = state.cam.show_remaining_mesh;
             state.meshes_dirty |= state.cam.set_remaining_visible(&mut state.scene, on);
         }
         let mut fine = state.cam.rest_fine_display;
-        if view_opt(ui, &mut fine, "Restmaterial fein", "Feinere Säulen, weiche Wände. Aus = schneller bei großen Rohteilen.") {
+        if view_opt(ui, &mut fine, t!("setup.rest_fine"), t!("setup.v_rest_fine")) {
             state.meshes_dirty |= state.cam.set_rest_fine_display(&mut state.scene, fine);
         }
         if view_opt(
             ui,
             &mut state.cam.rest_compare_colors,
-            "Soll-Ist-Farben",
-            "Grün = fertig, gelb→orange = Überstand, rot = Bauteil verletzt.",
+            t!("setup.compare_colors"),
+            t!("setup.v_compare_colors"),
         ) && state.cam.show_remaining_mesh
         {
             let _ = state.cam.push_remaining_mesh(&mut state.scene);
             state.meshes_dirty = true;
         }
     });
-    view_group(ui, "Maschine und Aufspannung", |ui| {
-        if view_opt(ui, &mut state.cam.show_machine_table, "Maschinentisch", "Tisch unter dem Rohteil.") {
+    view_group(ui, t!("setup.g_machine"), |ui| {
+        if view_opt(ui, &mut state.cam.show_machine_table, t!("setup.machine_table"), t!("setup.v_table")) {
             state.cam.sync_machine_visibility(&mut state.scene);
         }
-        if view_opt(ui, &mut state.cam.show_fixtures, "Spannmittel", "Spannbacken im Arbeitsbereich.") {
+        if view_opt(ui, &mut state.cam.show_fixtures, t!("setup.fixtures"), t!("setup.v_fixtures")) {
             state.cam.sync_machine_visibility(&mut state.scene);
         }
-        view_opt(ui, &mut state.cam.show_wcs, "Nullpunkt (WCS)", "Achsenkreuz des Werkstück-Nullpunkts.");
+        view_opt(ui, &mut state.cam.show_wcs, t!("setup.wcs"), t!("setup.v_wcs"));
     });
-    view_group(ui, "Werkzeugbahn", |ui| {
+    view_group(ui, t!("setup.g_toolpath"), |ui| {
         let c = &mut state.cam;
-        view_opt(ui, &mut c.show_machining_progress, "Fortschritt", "Abgefahrene Bahn anders färben als die restliche.");
-        view_opt(ui, &mut c.show_feed_colors, "Vorschub-Farben", "Vorschubstrecken nach programmiertem F färben.");
-        view_opt(ui, &mut c.show_program_stops, "Programmhalt (M0/M1)", "Markierungen an Programmhalten.");
-        view_opt(ui, &mut c.show_tool_changes, "Werkzeugwechsel", "Markierungen an T-Wechseln.");
+        view_opt(ui, &mut c.show_machining_progress, t!("setup.progress"), t!("setup.v_progress"));
+        view_opt(ui, &mut c.show_feed_colors, t!("setup.feed_colors"), t!("setup.v_feed_colors"));
+        view_opt(ui, &mut c.show_program_stops, t!("setup.program_stops"), t!("setup.v_program_stops"));
+        view_opt(ui, &mut c.show_tool_changes, t!("setup.tool_change"), t!("setup.v_tool_changes"));
     });
-    view_group(ui, "Prüfung und Kollision", |ui| {
+    view_group(ui, t!("setup.g_check"), |ui| {
         let c = &mut state.cam;
-        view_opt(ui, &mut c.show_collisions, "Kollisionen", "Bestätigte Kollisionen (rot).");
-        view_opt(ui, &mut c.show_collision_zone, "Kollisionszone", "Umriss des getroffenen Hindernisses.");
-        view_opt(ui, &mut c.show_uncertain_collisions, "Unsichere Stellen", "Stellen, die nicht sicher geprüft werden konnten.");
-        view_opt(ui, &mut c.show_clearance_warnings, "Knappe Abstände", "Beinahe-Kollisionen (gelb/orange), keine Kollision.");
-        view_opt(ui, &mut c.show_collision_segments, "Kritische Segmente", "Bahnstücke mit Befund hervorheben.");
-        view_opt(ui, &mut c.show_path_scan_markers, "Scan-Marken", "Treffer der Bahnprüfung.");
-        view_opt(ui, &mut c.show_deviation_overlay, "Soll/Ist-Punkte", "Abweichungen: Rest, Verletzung, Rohteil (Punkte).");
+        view_opt(ui, &mut c.show_collisions, t!("setup.collisions"), t!("setup.v_collisions"));
+        view_opt(ui, &mut c.show_collision_zone, t!("setup.collision_zone"), t!("setup.v_collision_zone"));
+        view_opt(ui, &mut c.show_uncertain_collisions, t!("setup.uncertain_spots"), t!("setup.v_uncertain"));
+        view_opt(ui, &mut c.show_clearance_warnings, t!("setup.near_misses"), t!("setup.v_near_misses"));
+        view_opt(ui, &mut c.show_collision_segments, t!("setup.critical_segments"), t!("setup.v_critical"));
+        view_opt(ui, &mut c.show_path_scan_markers, t!("setup.scan_marks"), t!("setup.v_scan"));
+        view_opt(ui, &mut c.show_deviation_overlay, t!("setup.deviation_points"), t!("setup.v_deviation"));
     });
-    view_group(ui, "Rechenraster (Diagnose)", |ui| {
-        view_opt(ui, &mut state.cam.show_heightfield_wire, "Höhenfeld-Gitter", "Gitter des Höhenfelds als Linien.");
-        if view_opt(ui, &mut state.cam.show_occupancy, "Voxel", "Grobes Belegungsraster.") && state.cam.show_occupancy {
+    view_group(ui, t!("setup.g_grid"), |ui| {
+        view_opt(ui, &mut state.cam.show_heightfield_wire, t!("setup.hf_grid"), t!("setup.v_hf_grid"));
+        if view_opt(ui, &mut state.cam.show_occupancy, "Voxel", t!("setup.v_voxel")) && state.cam.show_occupancy {
             state.cam.rebuild_heightfield(false);
         }
-        if view_opt(ui, &mut state.cam.show_octree, "Octree", "Adaptives Raster; wird im Hintergrund berechnet.")
+        if view_opt(ui, &mut state.cam.show_octree, "Octree", t!("setup.v_octree"))
             && state.cam.show_octree
         {
             // Phase 12.5: async request — do not rebuild HF / block GUI.
@@ -1217,10 +1226,10 @@ fn view(ui: &mut egui::Ui, state: &mut AppState) {
 
 fn raster(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal_wrapped(|ui| {
-        ui.label("Raster:");
+        ui.label(t!("setup.grid_label"));
         let mut res = state.cam.heightfield_resolution as u32;
         if ui
-            .add(egui::Slider::new(&mut res, 16..=96).text("Auflösung"))
+            .add(egui::Slider::new(&mut res, 16..=96).text(t!("setup.resolution")))
             .changed()
         {
             state.cam.heightfield_resolution = res as usize;
@@ -1234,9 +1243,9 @@ fn raster(ui: &mut egui::Ui, state: &mut AppState) {
         match state.cam.rest_material_display() {
             crate::cam::RestMaterialDisplayKind::Unsupported => {
                 if let Some(hf) = &state.cam.heightfield {
-                    ui.label(format!(
-                        "HF abgetragen ≈ {:.0}%",
-                        hf.removed_cell_fraction() * 100.0
+                    ui.label(t!(
+                        "setup.hf_removed",
+                        pct = format!("{:.0}", hf.removed_cell_fraction() * 100.0)
                     ));
                 }
             }
@@ -1262,20 +1271,26 @@ fn raster(ui: &mut egui::Ui, state: &mut AppState) {
                 };
                 ui.colored_label(
                     color,
-                    format!(
-                        "Rest {:.1}% · {:.0} mm³ · {}",
-                        frac * 100.0,
-                        rem_mm3,
-                        kind.label_de()
+                    t!(
+                        "setup.rest_line",
+                        pct = format!("{:.1}", frac * 100.0),
+                        vol = format!("{:.0}", rem_mm3),
+                        kind = kind.label_de()
                     ),
                 );
                 if let Some(info) = state.cam.rest3d_raster_info() {
                     let [ax, ay, az] = info.actual_cell_mm;
                     let [nx, ny, nz] = info.grid;
                     ui.label(
-                        egui::RichText::new(format!(
-                            "Zelle Ist {:.3}/{:.3}/{:.3} mm · Raster {}×{}×{} · e_max {:.3} mm",
-                            ax, ay, az, nx, ny, nz, info.e_max_mm
+                        egui::RichText::new(t!(
+                            "setup.cell_line",
+                            ax = format!("{ax:.3}"),
+                            ay = format!("{ay:.3}"),
+                            az = format!("{az:.3}"),
+                            nx = nx,
+                            ny = ny,
+                            nz = nz,
+                            e = format!("{:.3}", info.e_max_mm)
                         ))
                         .small(),
                     );
@@ -1286,10 +1301,7 @@ fn raster(ui: &mut egui::Ui, state: &mut AppState) {
                     {
                         ui.colored_label(
                             egui::Color32::from_rgb(200, 140, 80),
-                            format!(
-                                "Gewünscht {:.3} mm — gekappt (Limit 128/Achse)",
-                                info.wanted_cell_mm
-                            ),
+                            t!("setup.capped", cell = format!("{:.3}", info.wanted_cell_mm)),
                         );
                     } else if matches!(
                         kind,
@@ -1298,7 +1310,7 @@ fn raster(ui: &mut egui::Ui, state: &mut AppState) {
                     ) {
                         ui.label(
                             egui::RichText::new(
-                                "Kleine Reste ggf. unter CenterInside-Unsicherheit",
+                                t!("setup.small_rest"),
                             )
                             .small()
                             .color(egui::Color32::from_rgb(160, 160, 160)),
@@ -1319,22 +1331,22 @@ fn raster(ui: &mut egui::Ui, state: &mut AppState) {
                 state.cam.rebuild_occupancy();
             }
             if let Some(g) = &state.cam.occupancy {
-                ui.label(format!("belegt {:.0}%", g.occupancy_fraction() * 100.0));
+                ui.label(t!("setup.occupied", pct = format!("{:.0}", g.occupancy_fraction() * 100.0)));
             }
         }
         if state.cam.show_octree {
             ui.separator();
             ui.label("Octree:");
             let life = state.cam.octree_lifecycle().label();
-            ui.label(format!("Status: {life}"));
+            ui.label(t!("setup.octree_status", life = life));
             if let crate::cam::octree_async::OctreeLifecycle::Failed { error, .. } =
                 state.cam.octree_lifecycle()
             {
                 ui.colored_label(
                     egui::Color32::from_rgb(200, 80, 80),
-                    format!("Fehler: {error}"),
+                    t!("setup.error", error = error),
                 );
-                if crate::ui::chrome::icon_button(ui, "refresh", "Erneut").clicked() {
+                if crate::ui::chrome::icon_button(ui, "refresh", t!("setup.retry")).clicked() {
                     let _ = state.cam.request_octree_async();
                 }
             }
@@ -1343,11 +1355,11 @@ fn raster(ui: &mut egui::Ui, state: &mut AppState) {
                 crate::cam::octree_async::OctreeLifecycle::Building { .. }
             ) {
                 ui.spinner();
-                ui.label("Aufbau im Hintergrund…");
+                ui.label(t!("setup.building"));
             }
             let mut depth = state.cam.octree_max_depth as u32;
             if ui
-                .add(egui::Slider::new(&mut depth, 2..=7).text("Tiefe"))
+                .add(egui::Slider::new(&mut depth, 2..=7).text(t!("setup.depth")))
                 .changed()
             {
                 state.cam.octree_max_depth = depth as u8;
@@ -1355,10 +1367,10 @@ fn raster(ui: &mut egui::Ui, state: &mut AppState) {
             }
             if state.cam.octree_is_current() {
                 if let Some(t) = &state.cam.octree {
-                    ui.label(format!(
-                        "{} Blätter · {:.0}%",
-                        t.leaf_count,
-                        t.occupancy_fraction() * 100.0
+                    ui.label(t!(
+                        "setup.leaves",
+                        n = t.leaf_count,
+                        pct = format!("{:.0}", t.occupancy_fraction() * 100.0)
                     ));
                 }
             }
@@ -1379,14 +1391,14 @@ fn diagnosis(ui: &mut egui::Ui, state: &mut AppState) {
             }
         } else if let Some(m) = tool.mount.as_ref() {
             ui.label(
-                egui::RichText::new(format!("Werkzeugmontage: {}", m.holder))
+                egui::RichText::new(t!("setup.assembly", holder = m.holder))
                 .small()
                 .color(egui::Color32::from_rgb(70, 110, 140)),
             );
         } else {
             ui.label(
                 egui::RichText::new(
-                    "Werkzeugmontage: Katalog-Heuristik (keine CAD-B-Rep-Montage)",
+                    t!("setup.assembly_heuristic"),
                 )
                 .small()
                 .color(egui::Color32::from_rgb(140, 110, 70)),
@@ -1402,7 +1414,7 @@ fn diagnosis(ui: &mut egui::Ui, state: &mut AppState) {
             .as_ref()
             .is_some_and(|r| !r.hits.is_empty()))
         && ui
-            .add_sized([72.0, 22.0], egui::Button::new("Nächster"))
+            .add_sized([72.0, 22.0], egui::Button::new(t!("setup.next")))
             .clicked()
     {
         if let Some(msg) = state.cam.focus_next_scan_hit() {
@@ -1417,77 +1429,76 @@ fn diagnosis(ui: &mut egui::Ui, state: &mut AppState) {
         let item = &state.cam.collision_diagnostic.items[idx];
         ui.group(|ui| {
             ui.label(
-                egui::RichText::new(format!(
-                    "Kollisionsdiagnose {}/{} — {}",
-                    idx + 1,
-                    n,
-                    item.severity.label_de()
+                egui::RichText::new(t!(
+                    "setup.diag_title",
+                    i = idx + 1,
+                    n = n,
+                    severity = item.severity.label_de()
                 ))
                 .strong(),
             );
-            ui.label(format!("Art: {}", item.classification.label_de()));
-            ui.label(format!(
-                "Quelle: {}",
-                item.source.kind.label_de()
-            ));
-            ui.label(format!(
-                "Operation: {}",
-                item.source
+            ui.label(t!("setup.diag_kind", v = item.classification.label_de()));
+            ui.label(t!("setup.diag_source", v = item.source.kind.label_de()));
+            ui.label(t!(
+                "setup.diag_operation",
+                v = item.source
                     .operation_id
                     .map(|o| format!("{}", o.0))
-                    .unwrap_or_else(|| "nicht verfügbar".into())
+                    .unwrap_or_else(|| t!("setup.not_available").into())
             ));
-            ui.label(format!(
-                "Werkzeug: {}",
-                item.source
+            ui.label(t!(
+                "setup.diag_tool",
+                v = item.source
                     .tool_id
                     .map(|t| format!("{}", t.0))
-                    .unwrap_or_else(|| "nicht verfügbar".into())
+                    .unwrap_or_else(|| t!("setup.not_available").into())
             ));
-            ui.label(format!(
-                "Komponente: {}",
-                item.tool_component
+            ui.label(t!(
+                "setup.diag_component",
+                v = item.tool_component
                     .map(|c| c.label_de().to_string())
-                    .unwrap_or_else(|| "nicht verfügbar".into())
+                    .unwrap_or_else(|| t!("setup.not_available").into())
             ));
-            ui.label(format!(
-                "Geometrie: {}{}",
-                item.geometry.role.label_de(),
-                item.geometry
+            ui.label(t!(
+                "setup.diag_geometry",
+                v = item.geometry.role.label_de(),
+                name = item.geometry
                     .name
                     .as_ref()
                     .map(|n| format!(" ({n})"))
                     .unwrap_or_default()
             ));
             if let Some(p) = item.position {
-                ui.label(format!(
-                    "Position [mm]: X={:.3} Y={:.3} Z={:.3}",
-                    p.world_mm.x, p.world_mm.y, p.world_mm.z
+                ui.label(t!(
+                    "setup.diag_position",
+                    x = format!("{:.3}", p.world_mm.x),
+                    y = format!("{:.3}", p.world_mm.y),
+                    z = format!("{:.3}", p.world_mm.z)
                 ));
             } else {
-                ui.label("Position: nicht verfügbar");
+                ui.label(t!("setup.diag_no_position"));
             }
-            ui.label(format!(
-                "Bahnsegment: {}",
-                item.segment
+            ui.label(t!(
+                "setup.diag_segment",
+                v = item.segment
                     .segment_index
                     .map(|s| s.to_string())
-                    .unwrap_or_else(|| "nicht verfügbar".into())
+                    .unwrap_or_else(|| t!("setup.not_available").into())
             ));
-            ui.label(format!(
-                "Abstand: {}",
-                item.distance_mm
+            ui.label(t!(
+                "setup.diag_distance",
+                v = item.distance_mm
                     .map(|d| format!("{d:.4} mm"))
-                    .unwrap_or_else(|| "nicht verfügbar".into())
+                    .unwrap_or_else(|| t!("setup.not_available").into())
             ));
-            ui.label(format!(
-                "Eindringtiefe: {}",
-                item.penetration_mm
+            ui.label(t!(
+                "setup.diag_penetration",
+                v = item.penetration_mm
                     .map(|d| format!("{d:.4} mm"))
-                    .unwrap_or_else(|| "nicht verfügbar".into())
+                    .unwrap_or_else(|| t!("setup.not_available").into())
             ));
             if let Some(reason) = &item.uncertainty_reason {
-                ui.label(format!("Unsicherheit: {reason}"));
+                ui.label(t!("setup.diag_uncertainty", reason = reason));
             }
         });
     }
@@ -1518,10 +1529,10 @@ fn metrics(ui: &mut egui::Ui, state: &AppState) {
                     paint_metric(format!("Oct {oct:+.2}"), color);
                 }
                 if let Some(d) = state.cam.tip_part_distance {
-                    paint_metric(format!("Bauteil Δ {d:.2}"), normal);
+                    paint_metric(t!("setup.part_delta", d = format!("{d:.2}")), normal);
                 }
                 if let Some(t) = state.cam.tip_axis_hit {
-                    paint_metric(format!("Achse t={t:.2}"), normal);
+                    paint_metric(t!("setup.axis_t", t = format!("{t:.2}")), normal);
                 }
                 {
                     use crate::cam::CollisionCheckStatus;
@@ -1529,19 +1540,19 @@ fn metrics(ui: &mut egui::Ui, state: &AppState) {
                     match diag.check_status {
                         CollisionCheckStatus::NotChecked => {
                             paint_metric(
-                                "Kollision: nicht geprüft".into(),
+                                t!("setup.coll_unchecked").into(),
                                 egui::Color32::from_rgb(160, 160, 160),
                             );
                         }
                         CollisionCheckStatus::CheckedClear => {
                             paint_metric(
-                                "Kollision: geprüft OK".into(),
+                                t!("setup.coll_ok").into(),
                                 egui::Color32::from_rgb(80, 180, 100),
                             );
                         }
                         CollisionCheckStatus::CheckedWithFindings => {
                             paint_metric(
-                                format!("Kollision: {} Befunde", diag.items.len()),
+                                t!("setup.coll_findings", n = diag.items.len()),
                                 egui::Color32::from_rgb(255, 70, 50),
                             );
                         }
@@ -1568,10 +1579,10 @@ fn metrics(ui: &mut egui::Ui, state: &AppState) {
 fn rest_material(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal_wrapped(|ui| {
         ui.separator();
-        ui.label("Soll-/Ist-Diagnose (Phase 13.0):");
+        ui.label(t!("setup.compare_title"));
         if ui
-            .add_sized([140.0, 22.0], egui::Button::new("Vergleichen"))
-            .on_hover_text("RestVolume3D gegen STEP-Sollgeometrie klassifizieren")
+            .add_sized([140.0, 22.0], egui::Button::new(t!("setup.compare")))
+            .on_hover_text(t!("setup.compare_hint"))
             .clicked()
         {
             match state.document.as_ref() {
@@ -1580,59 +1591,58 @@ fn rest_material(ui: &mut egui::Ui, state: &mut AppState) {
                     .run_rest_material_comparison(doc, &state.scene)
                 {
                     Ok(msg) => {
-                        state.status = format!("Soll/Ist: {msg}");
+                        state.status = t!("setup.compare_status", msg = msg);
                         state.cam.show_deviation_overlay = true;
                     }
-                    Err(e) => state.status = format!("Soll/Ist: {e}"),
+                    Err(e) => state.status = t!("setup.compare_status", msg = e),
                 },
-                None => state.status = "Soll/Ist: kein STEP geladen".into(),
+                None => state.status = t!("setup.compare_no_step").into(),
             }
         }
         if let Some(doc) = state.document.as_ref() {
             if let Some(cmp) = state.cam.current_rest_material_comparison(doc) {
                 ui.label(
-                    egui::RichText::new(format!(
-                        "Rest {:.0} mm³ · Gouge {:.0} mm³ · Rohteil− {:.0} mm³ · Grenze {}",
-                        cmp.remaining_material_volume,
-                        cmp.gouge_volume,
-                        cmp.insufficient_stock_volume,
-                        cmp.boundary_uncertain_cells
+                    egui::RichText::new(t!(
+                        "setup.compare_line",
+                        rest = format!("{:.0}", cmp.remaining_material_volume),
+                        gouge = format!("{:.0}", cmp.gouge_volume),
+                        short = format!("{:.0}", cmp.insufficient_stock_volume),
+                        boundary = cmp.boundary_uncertain_cells
                     ))
                     .small(),
                 );
             } else if state.cam.last_rest_material_comparison.is_some() {
                 ui.colored_label(
                     egui::Color32::from_rgb(200, 140, 80),
-                    "Diagnose veraltet — erneut Vergleichen",
+                    t!("setup.compare_stale"),
                 );
             }
         }
         ui.separator();
-        ui.label("Restbearbeitung (Phase 14.10):");
-        ui.checkbox(&mut state.cam.show_rest_components, "Overlay Komponenten")
+        ui.label(t!("setup.rest_title"));
+        ui.checkbox(&mut state.cam.show_rest_components, t!("setup.overlay_components"))
             .on_hover_text(
-                "Restmaterial-Komponenten und Pocket-Konturen (Außen/Inseln) im Overlay",
+                t!("setup.overlay_components_hint"),
             );
         ui.horizontal(|ui| {
             if ui
-                .add_sized([160.0, 22.0], egui::Button::new("Restbearbeitung…"))
+                .add_sized([160.0, 22.0], egui::Button::new(t!("setup.rest_panel")))
                 .on_hover_text(
-                    "Eigenständiges Panel: Baum, Detail, Filter, Aktionen \
-                     (keine CAM-Neuberechnung beim Öffnen)",
+                    t!("setup.rest_panel_hint"),
                 )
                 .clicked()
             {
                 state.rest_window.open = true;
                 state.status =
-                    "Restbearbeitung: Panel geöffnet (keine CAM-Neuberechnung)"
+                    t!("setup.rest_panel_opened")
                         .into();
             }
             ui.label(
-                egui::RichText::new(format!(
-                    "{} Komp. · {} Kand. · Sel. {:?}",
-                    state.cam.rest_components.len(),
-                    state.cam.rest_candidates.len(),
-                    state.cam.selected_rest_candidate
+                egui::RichText::new(t!(
+                    "setup.rest_counts",
+                    comp = state.cam.rest_components.len(),
+                    cand = state.cam.rest_candidates.len(),
+                    sel = format!("{:?}", state.cam.selected_rest_candidate)
                 ))
                 .small()
                 .weak(),
@@ -1641,20 +1651,21 @@ fn rest_material(ui: &mut egui::Ui, state: &mut AppState) {
         if let Some(diag) = &state.cam.last_classical_export_diagnosis {
             let (cr, cg, cb) = diag.release.ui_color_rgb();
             ui.label(
-                egui::RichText::new(format!(
-                    "Klassischer Export: {} · {} · Swept {:.1} ms",
-                    diag.gui_status,
-                    diag.collision.label_de(),
-                    diag.analyze_ms
+                egui::RichText::new(t!(
+                    "setup.classic_export",
+                    status = diag.gui_status,
+                    collision = diag.collision.label_de(),
+                    ms = format!("{:.1}", diag.analyze_ms)
                 ))
                 .small()
                 .color(egui::Color32::from_rgb(cr, cg, cb)),
             );
             if let Some(name) = &diag.obstacle_name {
                 ui.label(
-                    egui::RichText::new(format!(
-                        "Hindernis: {name}{}",
-                        diag.collision_component
+                    egui::RichText::new(t!(
+                        "setup.obstacle",
+                        name = name,
+                        component = diag.collision_component
                             .as_ref()
                             .map(|c| format!(" · {c}"))
                             .unwrap_or_default()
@@ -1665,7 +1676,7 @@ fn rest_material(ui: &mut egui::Ui, state: &mut AppState) {
             }
             if let Some(u) = &diag.uncertainty {
                 ui.label(
-                    egui::RichText::new(format!("Unsicher: {u}"))
+                    egui::RichText::new(t!("setup.uncertain", u = u))
                         .small()
                         .color(egui::Color32::from_rgb(180, 120, 40)),
                 );
@@ -1686,12 +1697,12 @@ fn rest_material(ui: &mut egui::Ui, state: &mut AppState) {
             );
             let (cr, cg, cb) = release.ui_color_rgb();
             ui.label(
-                egui::RichText::new(format!(
-                    "Preflight: {} · {} · Rem {:.0}→{:.0} · Details im Restbearbeitungspanel",
-                    release.label_de(),
-                    pf.status.label_de(),
-                    pf.remaining_before_mm3,
-                    pf.remaining_after_mm3,
+                egui::RichText::new(t!(
+                    "setup.preflight",
+                    release = release.label_de(),
+                    status = pf.status.label_de(),
+                    before = format!("{:.0}", pf.remaining_before_mm3),
+                    after = format!("{:.0}", pf.remaining_after_mm3),
                 ))
                 .small()
                 .color(egui::Color32::from_rgb(cr, cg, cb)),
@@ -1699,10 +1710,10 @@ fn rest_material(ui: &mut egui::Ui, state: &mut AppState) {
         }
         if let Some(plan) = &state.cam.global_rest_plan {
             ui.label(
-                egui::RichText::new(format!(
-                    "Globalplan: Sequenz {} · planbar {} · siehe Restbearbeitungspanel",
-                    plan.sequence.len(),
-                    plan.audit.candidates_planable
+                egui::RichText::new(t!(
+                    "setup.global_plan",
+                    seq = plan.sequence.len(),
+                    plannable = plan.audit.candidates_planable
                 ))
                 .small()
                 .color(egui::Color32::from_rgb(120, 120, 140)),

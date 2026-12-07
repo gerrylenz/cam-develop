@@ -36,13 +36,13 @@ impl RibbonTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            RibbonTab::Vorbereiten => "VORBEREITEN",
-            RibbonTab::Planen => "PLANEN",
-            RibbonTab::Pruefen => "PRÜFEN",
-            RibbonTab::Simulation => "SIMULATION",
-            RibbonTab::Export => "EXPORT",
-            RibbonTab::Ansicht => "ANSICHT",
-            RibbonTab::Operation => "OPERATION",
+            RibbonTab::Vorbereiten => t!("state.tab.prepare"),
+            RibbonTab::Planen => t!("state.tab.plan"),
+            RibbonTab::Pruefen => t!("state.tab.check"),
+            RibbonTab::Simulation => t!("state.tab.simulation"),
+            RibbonTab::Export => t!("state.tab.export"),
+            RibbonTab::Ansicht => t!("state.tab.view"),
+            RibbonTab::Operation => t!("state.tab.operation"),
         }
     }
 
@@ -64,8 +64,8 @@ impl BrowserTab {
     pub const ALL: [BrowserTab; 2] = [BrowserTab::Modell, BrowserTab::Setup];
     pub fn label(self) -> &'static str {
         match self {
-            BrowserTab::Modell => "Modell",
-            BrowserTab::Setup => "Setup",
+            BrowserTab::Modell => t!("state.browser.model"),
+            BrowserTab::Setup => t!("state.browser.setup"),
         }
     }
 }
@@ -191,7 +191,7 @@ impl AppState {
             paths_requested: false,
             chuck_drag_start: None,
             pending_project: None,
-            status: "Bereit — STEP öffnen (Projekt → STEP öffnen)".into(),
+            status: t!("state.ready").into(),
             import_duration: None,
             error: None,
             show_error_modal: false,
@@ -255,13 +255,12 @@ impl AppState {
     pub fn rerecognize_features(&mut self, discard_plan: bool) {
         self.confirm_rerecognize = false;
         if self.document.is_none() {
-            self.status = "Kein STEP geladen".into();
+            self.status = t!("state.no_step").into();
             return;
         }
         if self.has_plan() {
             if !discard_plan {
-                self.status =
-                    "Neu erkennen abgebrochen: vorhandener Plan bleibt erhalten".into();
+                self.status = t!("state.rerecognize_aborted").into();
                 return;
             }
             self.cam.clear_toolpaths(&mut self.scene);
@@ -291,13 +290,13 @@ impl AppState {
                     }
                 }
                 self.status = if discard_plan {
-                    format!("{msg} · alter Plan verworfen")
+                    t!("state.plan_discarded", msg = msg)
                 } else {
                     msg
                 };
                 self.meshes_dirty = true;
             }
-            Err(e) => self.status = format!("Erkennung: {e}"),
+            Err(e) => self.status = t!("state.recognition_failed", e = e),
         }
     }
 
@@ -328,11 +327,11 @@ impl AppState {
     pub fn apply_chain_pick(&mut self, hc: &crate::viewport::viewport::HoverChain, additive: bool) {
         use crate::cam::feature_recognition::edge_chain::{chain_key, contour_from_chain};
         let Some(body) = self.document.as_ref().and_then(|d| d.bodies.iter().find(|b| b.id == hc.body_id)) else {
-            self.status = "Kette: Körper nicht gefunden".into();
+            self.status = t!("state.chain_no_body").into();
             return;
         };
         let Some(lines) = self.scene.edge_lines.get(&hc.mesh_id) else {
-            self.status = "Kette: keine Kanten".into();
+            self.status = t!("state.chain_no_edges").into();
             return;
         };
         if hc.edge_run {
@@ -359,7 +358,7 @@ impl AppState {
         let id = match made {
             Ok(id) => id,
             Err(e) => {
-                self.status = format!("Kette: {e}");
+                self.status = t!("state.chain_error", e = e);
                 return;
             }
         };
@@ -375,7 +374,7 @@ impl AppState {
         let faces = self.cam_engine.feature(id).map(|f| f.face_ids.clone()).unwrap_or_default();
         self.cam_engine.selected_face_ids = faces;
         let name = self.cam_engine.feature(id).map(|f| f.name.clone()).unwrap_or_default();
-        self.status = format!("{name} gewählt · Kachel Kontur plant sie");
+        self.status = t!("state.chain_picked", name = name);
     }
 
     /// Alt pick of an edge run: it becomes a chamfer feature (Fasen, Fall A)
@@ -384,11 +383,11 @@ impl AppState {
     pub fn apply_edge_run_pick(&mut self, hc: &crate::viewport::viewport::HoverChain, additive: bool) {
         use crate::cam::feature_recognition::edge_chain::{chamfer_from_chain, edge_key, edge_run, lines_of_edge_key};
         let Some(body) = self.document.as_ref().and_then(|d| d.bodies.iter().find(|b| b.id == hc.body_id)) else {
-            self.status = "Kante: Körper nicht gefunden".into();
+            self.status = t!("state.edge_no_body").into();
             return;
         };
         let Some(lines) = self.scene.edge_lines.get(&hc.mesh_id) else {
-            self.status = "Kante: keine Kanten".into();
+            self.status = t!("state.edge_no_edges").into();
             return;
         };
         let mut chain = hc.chain.clone();
@@ -434,7 +433,7 @@ impl AppState {
         let id = match made {
             Ok(id) => id,
             Err(e) => {
-                self.status = format!("Kante: {e}");
+                self.status = t!("state.edge_error", e = e);
                 return;
             }
         };
@@ -455,7 +454,7 @@ impl AppState {
         let faces = self.cam_engine.feature(id).map(|f| f.face_ids.clone()).unwrap_or_default();
         self.cam_engine.selected_face_ids = faces;
         let name = self.cam_engine.feature(id).map(|f| f.name.clone()).unwrap_or_default();
-        self.status = format!("{name} gewählt · Kachel Fasen plant sie (Alt+Umschalt: Kante anfügen)");
+        self.status = t!("state.edge_picked", name = name);
     }
 
     /// M37 — viewport click on a B-Rep face: select the most specific feature
@@ -523,23 +522,21 @@ impl AppState {
                             self.cam_engine.toggle_feature_mark(id);
                         }
                     }
-                    self.status = format!(
-                        "{} Features markiert · {} Flächen · zuletzt {name}",
-                        self.cam_engine.marked_features().len(),
-                        self.cam_engine.selected_face_ids.len()
+                    self.status = t!(
+                        "state.features_marked",
+                        n = self.cam_engine.marked_features().len(),
+                        faces = self.cam_engine.selected_face_ids.len(),
+                        name = name
                     );
                 } else {
                     self.cam_engine.select_feature_only(id);
-                    self.status = format!("Feature: {name}");
+                    self.status = t!("state.feature_selected", name = name);
                 }
             }
             None => {
                 self.cam_engine.selected_feature = None;
                 self.cam_engine.selected_features.clear();
-                self.status = format!(
-                    "Fläche {} gehört zu keinem erkannten Feature (Körper im Baum wählen)",
-                    face.0
-                );
+                self.status = t!("state.face_no_feature", face = face.0);
             }
         }
     }
@@ -584,9 +581,9 @@ impl AppState {
                 .cloned();
             self.cam_engine.selected_feature = Some(fid);
             self.status = if let Some(why) = reject {
-                format!("Op {name} · {kind} · {feas} · {why}")
+                t!("state.op_status_why", name = name, kind = kind, feas = feas, why = why)
             } else {
-                format!("Op {name} · {kind} · {feas}")
+                t!("state.op_status", name = name, kind = kind, feas = feas)
             };
         }
         let mut after = self.cam.capture_frame_sync_with_scene(
@@ -630,7 +627,7 @@ impl AppState {
             _ => None,
         };
         let Some(next) = next else {
-            self.status = "Wiedergabe: letzte Operation abgeschlossen".into();
+            self.status = t!("state.playback_done").into();
             return;
         };
         let _ = self.select_toolpath_gui(next);
@@ -643,7 +640,7 @@ impl AppState {
             .find(|o| o.toolpath_id == Some(next))
             .map(|o| o.name.clone())
             .unwrap_or_default();
-        self.status = format!("Wiedergabe: {name}");
+        self.status = t!("state.playback_op", name = name);
     }
 
     pub fn select_toolpath_gui(&mut self, tid: ToolpathId) -> Option<FrameSyncSnapshot> {
@@ -698,7 +695,7 @@ impl AppState {
                     self.meshes_dirty = true;
                 }
                 Err(err) => {
-                    out.push_str(&format!("Feature-Erkennung: {err}"));
+                    out.push_str(&t!("state.recognition_error", err = err));
                     eprintln!("cam-develop: Feature-Erkennung: {err}");
                 }
             }
@@ -725,9 +722,11 @@ impl AppState {
         let _ = self.cam.add_machine_table(&mut self.scene);
         let _ = self.cam.add_fixtures(&mut self.scene);
         self.cam.sync_work_envelope();
-        format!(
-            "G54 an der Stirnfläche auf der Achse ({:.1}, {:.1}, {:.1})",
-            m.g54_origin.x, m.g54_origin.y, m.g54_origin.z
+        t!(
+            "state.g54_on_face",
+            x = format!("{:.1}", m.g54_origin.x),
+            y = format!("{:.1}", m.g54_origin.y),
+            z = format!("{:.1}", m.g54_origin.z)
         )
     }
 
@@ -735,13 +734,13 @@ impl AppState {
     /// (asks first when a plan exists — it belongs to the old pose).
     pub fn request_repose(&mut self, change: crate::app::part_pose::PoseChange, confirm: impl FnOnce(&str) -> bool) -> bool {
         let Some(path) = self.last_path.clone().or_else(|| self.document.as_ref().map(|d| d.source_path.clone())) else {
-            self.status = "Kein Modell geladen".into();
+            self.status = t!("state.no_model").into();
             return false;
         };
         if !self.cam_engine.operations.is_empty()
-            && !confirm("Der CAM-Plan (Operationen, Bahnen, Rohteil) gehört zur alten Lage und wird verworfen. Teil umlegen?")
+            && !confirm(t!("state.repose_confirm"))
         {
-            self.status = "Umlegen abgebrochen".into();
+            self.status = t!("state.repose_aborted").into();
             return false;
         }
         self.status = format!("{} …", change.note);
@@ -768,9 +767,15 @@ impl AppState {
         self.move_model_xy(dx, dy);
         let (sx, sy) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
         let (tx, ty) = (table.max.x - table.min.x, table.max.y - table.min.y);
-        let mut msg = format!("Auf Tischmitte gesetzt (X {dx:+.1}, Y {dy:+.1} mm)");
+        let mut msg = t!("state.placed_center", dx = format!("{dx:+.1}"), dy = format!("{dy:+.1}"));
         if sx > tx + 1e-6 || sy > ty + 1e-6 {
-            msg.push_str(&format!(" — Teil {sx:.0} × {sy:.0} mm größer als der Tisch {tx:.0} × {ty:.0} mm"));
+            msg.push_str(&t!(
+                "state.larger_than_table",
+                sx = format!("{sx:.0}"),
+                sy = format!("{sy:.0}"),
+                tx = format!("{tx:.0}"),
+                ty = format!("{ty:.0}")
+            ));
         }
         Some(msg)
     }

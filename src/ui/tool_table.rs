@@ -153,29 +153,29 @@ fn run_import(state: &mut AppState) {
     let tools: Vec<_> = imp.selected.iter().map(|i| imp.file.tools[*i].clone()).collect();
     let lib = &mut state.cam.tool_library;
     let mut report = lib.import_tools(&tools);
-    let mut text = format!("{} von {} Werkzeugen importiert", report.added, tools.len());
+    let mut text = t!("tool_table.imported", n = report.added, total = tools.len());
     if imp.with_holders {
         match lib.import_fusion_holders_json(&imp.path) {
             Ok((n, bad)) => {
-                text.push_str(&format!(", {n} Halter"));
+                text.push_str(&t!("tool_table.imported_holders", n = n));
                 if bad > 0 {
                     report
                         .refused
-                        .push((format!("{bad} Halter"), "Kontur unvollständig".into()));
+                        .push((t!("tool_table.n_holders", n = bad), t!("tool_table.contour_incomplete").into()));
                 }
             }
-            Err(e) => report.refused.push(("Halter".into(), e)),
+            Err(e) => report.refused.push((t!("tool_table.holder").into(), e)),
         }
     }
     if let Err(e) = state.cam.save_tool_library() {
-        report.refused.push(("Bibliothek".into(), format!("nicht gespeichert: {e}")));
+        report.refused.push((t!("tool_table.library").into(), t!("tool_table.not_saved", error = e)));
     }
     sync_tools(state);
     state.meshes_dirty = true;
     state.tool_table.pick = 0;
     reload_editor(state);
     if !report.refused.is_empty() {
-        text.push_str(&format!(", {} nicht übernommen", report.refused.len()));
+        text.push_str(&t!("tool_table.not_taken", n = report.refused.len()));
     }
     state.status = text.clone();
     imp.selected.clear();
@@ -189,7 +189,8 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
     };
     let mut open = true;
     let (mut go, mut close) = (false, false);
-    egui::Window::new("Werkzeuge importieren")
+    egui::Window::new(t!("tool_table.import_title"))
+        .id(egui::Id::new("Werkzeuge importieren"))
         .default_size([640.0, 460.0])
         .open(&mut open)
         .show(ctx, |ui| {
@@ -205,54 +206,55 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
                         }
                     },
                 );
-                close = crate::ui::chrome::icon_button(ui, "close", "Schließen").clicked();
+                close = crate::ui::chrome::icon_button(ui, "close", t!("common.close")).clicked();
                 return;
             }
             let lib = &state.cam.tool_library;
             ui.horizontal(|ui| {
-                ui.label("Suche");
+                ui.label(t!("tool_table.search"));
                 ui.add(egui::TextEdit::singleline(&mut imp.search).desired_width(160.0));
                 egui::ComboBox::from_id_salt("tt_import_kind")
-                    .selected_text(imp.kind.map_or("alle Arten", |k| k.short_label()))
+                    .selected_text(imp.kind.map_or(t!("tool_table.all_kinds"), |k| k.short_label()))
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut imp.kind, None, "alle Arten");
+                        ui.selectable_value(&mut imp.kind, None, t!("tool_table.all_kinds"));
                         for k in ToolKind::ALL {
                             ui.selectable_value(&mut imp.kind, Some(k), k.short_label());
                         }
                     });
-                ui.label("Ø").on_hover_text("Schneidendurchmesser (DC).");
+                ui.label("Ø").on_hover_text(t!("tool_table.cutting_dia_hint"));
                 ui.add(egui::DragValue::new(&mut imp.dia_min).range(0.0..=200.0).speed(0.1));
-                ui.label("bis");
+                ui.label(t!("tool_table.to"));
                 ui.add(
                     egui::DragValue::new(&mut imp.dia_max)
                         .range(0.0..=1000.0)
                         .speed(0.1)
                         .suffix(" mm"),
-                ).on_hover_text("Schneidendurchmesser (DC).");
+                ).on_hover_text(t!("tool_table.cutting_dia_hint"));
             });
             let visible = imp.visible();
             let free = lib.free_slots();
             ui.horizontal(|ui| {
-                ui.label(format!(
-                    "{} von {} angezeigt · {} gewählt · {free} Plätze frei",
-                    visible.len(),
-                    imp.file.tools.len(),
-                    imp.selected.len()
+                ui.label(t!(
+                    "tool_table.import_counts",
+                    shown = visible.len(),
+                    total = imp.file.tools.len(),
+                    selected = imp.selected.len(),
+                    free = free
                 ));
-                if crate::ui::chrome::icon_button(ui, "select_all", "Alle angezeigten").clicked() {
+                if crate::ui::chrome::icon_button(ui, "select_all", t!("tool_table.select_shown")).clicked() {
                     imp.selected.extend(visible.iter().copied());
                 }
-                if crate::ui::chrome::icon_button(ui, "select_none", "Keine").clicked() {
+                if crate::ui::chrome::icon_button(ui, "select_none", t!("tool_table.select_none")).clicked() {
                     imp.selected.clear();
                 }
             });
             for (why, n) in &imp.file.unreadable {
-                ui.label(egui::RichText::new(format!("{n} nicht lesbar: {why}")).small().weak());
+                ui.label(egui::RichText::new(t!("tool_table.unreadable", n = n, why = why)).small().weak());
             }
             if imp.file.holders > 0 {
                 ui.checkbox(
                     &mut imp.with_holders,
-                    format!("{} Halter übernehmen (gleicher Name wird ersetzt)", imp.file.holders),
+                    t!("tool_table.import_holders", n = imp.file.holders),
                 );
             }
             egui::ScrollArea::vertical()
@@ -288,17 +290,14 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
             if imp.selected.len() > free {
                 ui.colored_label(
                     egui::Color32::from_rgb(220, 120, 40),
-                    format!(
-                        "{} gewählt, aber nur {free} Plätze frei — bitte Auswahl verkleinern",
-                        imp.selected.len()
-                    ),
+                    t!("tool_table.too_many", n = imp.selected.len(), free = free),
                 );
             }
             let holders = imp.with_holders && imp.file.holders > 0;
             ui.horizontal(|ui| {
                 let ok = imp.selected.len() <= free && (!imp.selected.is_empty() || holders);
-                go = crate::ui::chrome::icon_button_enabled(ui, ok, "import", "Importieren").clicked();
-                close = crate::ui::chrome::icon_button(ui, "close", "Abbrechen").clicked();
+                go = crate::ui::chrome::icon_button_enabled(ui, ok, "import", t!("tool_table.import")).clicked();
+                close = crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked();
             });
         });
     if open && !close {
@@ -432,7 +431,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     // First opening centred in the app window (egui keeps the position the
     // user moves it to afterwards).
     let size = egui::vec2(1150.0, 560.0_f32.min(bounds.height() - 40.0));
-    egui::Window::new("Werkzeugtabelle")
+    egui::Window::new(t!("tool_table.title"))
+        .id(egui::Id::new("Werkzeugtabelle"))
         .default_size(size)
         .default_pos(bounds.center() - size * 0.5)
         .min_width(960.0)
@@ -454,63 +454,60 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
 fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
     // Machine header
     ui.horizontal(|ui| {
-        ui.label("Maschine").on_hover_text("Name der Maschine.");
+        ui.label(t!("tool_table.machine")).on_hover_text(t!("tool_table.machine_hint"));
         ui.add(
             egui::TextEdit::singleline(&mut state.cam.tool_library.machine.name)
                 .desired_width(120.0),
-        ).on_hover_text("Name der Maschine.");
-        ui.label("min").on_hover_text("Kleinste Spindeldrehzahl der Maschine.");
+        ).on_hover_text(t!("tool_table.machine_hint"));
+        ui.label("min").on_hover_text(t!("tool_table.rpm_min_hint"));
         ui.add(
             egui::DragValue::new(&mut state.cam.tool_library.machine.spindle_rpm_min)
                 .range(100.0..=60_000.0)
-                .suffix(" U/min"),
-        ).on_hover_text("Kleinste Spindeldrehzahl der Maschine.");
-        ui.label("max").on_hover_text("Größte Spindeldrehzahl der Maschine.");
+                .suffix(t!("tool_table.rpm_suffix")),
+        ).on_hover_text(t!("tool_table.rpm_min_hint"));
+        ui.label("max").on_hover_text(t!("tool_table.rpm_max_hint"));
         ui.add(
             egui::DragValue::new(&mut state.cam.tool_library.machine.spindle_rpm_max)
                 .range(100.0..=60_000.0)
-                .suffix(" U/min"),
-        ).on_hover_text("Größte Spindeldrehzahl der Maschine.");
-        ui.label("Hochlauf")
-            .on_hover_text("Wartezeit nach dem Einschalten der Spindel (NC-Export).");
+                .suffix(t!("tool_table.rpm_suffix")),
+        ).on_hover_text(t!("tool_table.rpm_max_hint"));
+        ui.label(t!("tool_table.spin_up"))
+            .on_hover_text(t!("tool_table.spin_up_hint"));
         ui.add(
             egui::DragValue::new(&mut state.cam.tool_library.machine.spindle_start_s)
                 .range(0.0..=60.0)
                 .speed(0.1)
                 .suffix(" s"),
-        ).on_hover_text("Wartezeit nach dem Einschalten der Spindel (NC-Export).");
-        let power_tip = "Nennleistung der Spindel; 0 = unbekannt. Bestimmt die Zustellung aller Fräsoperationen \
-                         (Pc = ae·ap·vf·kc / 60·10⁶).";
-        ui.label("Leistung").on_hover_text(power_tip);
+        ).on_hover_text(t!("tool_table.spin_up_hint"));
+        let power_tip = t!("tool_table.power_hint");
+        ui.label(t!("tool_table.power")).on_hover_text(power_tip);
         ui.add(
             egui::DragValue::new(&mut state.cam.tool_library.machine.spindle_power_kw)
                 .range(0.0..=100.0)
                 .speed(0.05)
                 .suffix(" kW"),
         ).on_hover_text(power_tip);
-        let pct_tip = "Steifigkeit des Gestells: die aus der vollen Spindelleistung berechnete Zustellung wird \
-                       auf diesen Anteil gesenkt. 100 % = Industriemaschine (deren Werte), darunter Portalmaschine. \
-                       Vorschub und Spandicke bleiben. Eine Einstellung, keine Formel.";
-        ui.label("Steifigkeit").on_hover_text(pct_tip);
+        let pct_tip = t!("tool_table.stiffness_hint");
+        ui.label(t!("tool_table.stiffness")).on_hover_text(pct_tip);
         ui.add(
             egui::DragValue::new(&mut state.cam.tool_library.machine.stiffness_pct)
                 .range(1.0..=100.0)
                 .suffix(" %"),
         ).on_hover_text(pct_tip);
         // Standard holder (same setting as in the setup window).
-        let holder_tip = "Standard-Halter: gilt für alle Werkzeuge (Kollision, Reichweite).";
-        ui.label("Halter").on_hover_text(holder_tip);
+        let holder_tip = t!("tool_table.default_holder_hint");
+        ui.label(t!("tool_table.holder")).on_hover_text(holder_tip);
         let lib = &mut state.cam.tool_library;
         let before = lib.default_holder.clone();
         egui::ComboBox::from_id_salt("tt_default_holder")
             .width(220.0)
             .selected_text(if lib.default_holder.is_empty() {
-                "— keiner —"
+                t!("tool_table.no_holder")
             } else {
                 lib.default_holder.as_str()
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut lib.default_holder, String::new(), "— keiner —");
+                ui.selectable_value(&mut lib.default_holder, String::new(), t!("tool_table.no_holder"));
                 for name in lib.holder_names() {
                     ui.selectable_value(&mut lib.default_holder, name.clone(), &name);
                 }
@@ -519,7 +516,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .on_hover_text(holder_tip);
         if state.cam.tool_library.default_holder != before {
             crate::ui::setup_window::library_changed(state);
-            state.status = "Standard-Halter geändert — Bahnen prüfen".into();
+            state.status = t!("tool_table.default_holder_changed").into();
         }
     });
     ui.separator();
@@ -537,26 +534,26 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     // All table actions in one row below the machine header.
     ui.horizontal(|ui| {
-        if crate::ui::chrome::icon_button(ui, "op_add", "Hinzufügen").clicked() {
+        if crate::ui::chrome::icon_button(ui, "op_add", t!("tool_table.add")).clicked() {
             next_pick = tools_snapshot.len();
             next_kind = Some(state.tool_table.new_kind.max(1));
         }
         let can_del = next_pick < tools_snapshot.len();
-        if crate::ui::chrome::icon_button_enabled(ui, can_del, "op_remove", "Löschen").clicked() {
+        if crate::ui::chrome::icon_button_enabled(ui, can_del, "op_remove", t!("common.delete")).clicked() {
             do_delete = true;
         }
-        if crate::ui::chrome::icon_button(ui, "import", "Import…").clicked() {
+        if crate::ui::chrome::icon_button(ui, "import", t!("tool_table.import_dots")).clicked() {
             do_import = true;
         }
         ui.add_space(16.0);
-        if crate::ui::chrome::icon_button(ui, "check", "Übernehmen")
-            .on_hover_text("Änderungen für diese Sitzung übernehmen (nicht in die Datei)")
+        if crate::ui::chrome::icon_button(ui, "check", t!("common.apply"))
+            .on_hover_text(t!("tool_table.apply_hint"))
             .clicked()
         {
             do_apply = true;
         }
-        if crate::ui::chrome::icon_button(ui, "save", "Speichern")
-            .on_hover_text("Änderungen übernehmen und die Werkzeugtabelle in die Datei speichern")
+        if crate::ui::chrome::icon_button(ui, "save", t!("common.save"))
+            .on_hover_text(t!("tool_table.save_hint"))
             .clicked()
         {
             do_apply = true;
@@ -575,11 +572,8 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .get(state.tool_table.pick)
                     .map(|t| crate::scene::object_id::ToolId(t.number as u64))
                     .filter(|id| state.cam.tools.contains_key(id));
-                if crate::ui::chrome::icon_button_enabled(ui, picked.is_some(), "tool", "Auswählen")
-                    .on_hover_text(
-                        "Dieses Werkzeug für die Operation im offenen Dialog wählen \
-                         (gespeicherter Stand des Werkzeugs; Änderungen vorher übernehmen).",
-                    )
+                if crate::ui::chrome::icon_button_enabled(ui, picked.is_some(), "tool", t!("tool_table.choose"))
+                    .on_hover_text(t!("tool_table.choose_hint"))
                     .clicked()
                 {
                     state.tool_table.chosen = picked;
@@ -635,7 +629,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                 let new_sel = next_pick >= tools_snapshot.len()
                                     && state.tool_table.new_kind == ki;
                                 if ui
-                                    .selectable_label(new_sel, "+ Neu")
+                                    .selectable_label(new_sel, t!("tool_table.new"))
                                     .clicked()
                                 {
                                     next_pick = tools_snapshot.len();
@@ -671,28 +665,28 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
                 ui.horizontal(|ui| {
                     state.tool_table.material = state.cam.library_material;
-                    ui.label("Werkstoff").on_hover_text("Werkstoff des Rohteils; bestimmt die Schnittwerte.");
+                    ui.label(t!("tool_table.material")).on_hover_text(t!("tool_table.material_hint"));
                     ui.label(egui::RichText::new(state.tool_table.material.label()).strong());
-                    ui.label(egui::RichText::new("(im Rohteil-Dialog wählen)").small().weak());
+                    ui.label(egui::RichText::new(t!("tool_table.material_where")).small().weak());
                 });
                 ui.separator();
-                ui.heading("Geometrie");
+                ui.heading(t!("tool_table.geometry"));
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            ui.label("T").on_hover_text("Werkzeugnummer im NC-Programm (T-Wort).");
+                            ui.label("T").on_hover_text(t!("tool_table.number_hint"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut state.tool_table.edit_number)
                                     .desired_width(48.0),
-                            ).on_hover_text("Werkzeugnummer im NC-Programm (T-Wort).");
-                            ui.label("Name").on_hover_text("Frei wählbare Bezeichnung.");
+                            ).on_hover_text(t!("tool_table.number_hint"));
+                            ui.label(t!("tool_table.name")).on_hover_text(t!("tool_table.name_hint"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut state.tool_table.edit_name)
                                     .desired_width(180.0),
-                            ).on_hover_text("Frei wählbare Bezeichnung.");
+                            ).on_hover_text(t!("tool_table.name_hint"));
                         });
                         ui.horizontal(|ui| {
-                            ui.label("Typ").on_hover_text("Werkzeugart; bestimmt Spitzenform, Bild und passende Strategien.");
+                            ui.label(t!("tool_table.kind")).on_hover_text(t!("tool_table.kind_hint"));
                             egui::ComboBox::from_id_salt("tt_kind")
                                 .selected_text(
                                     ToolKind::ALL
@@ -710,7 +704,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                     }
                                 })
                                 .response
-                                .on_hover_text("Werkzeugart; bestimmt Spitzenform, Bild und passende Strategien.");
+                                .on_hover_text(t!("tool_table.kind_hint"));
                         });
                         ui.horizontal(|ui| {
                             ui.label("Ø");
@@ -720,47 +714,47 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                     .speed(0.1)
                                     .suffix(" mm"),
                             );
-                            ui.label("RE").on_hover_text("Eckenradius der Schneide. 0 = scharfe Ecke, Ø/2 = Kugel.");
+                            ui.label("RE").on_hover_text(t!("tool_table.corner_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_corner)
                                     .range(0.0..=100.0)
                                     .speed(0.05)
                                     .suffix(" mm"),
-                            ).on_hover_text("Eckenradius der Schneide. 0 = scharfe Ecke, Ø/2 = Kugel.");
-                            ui.label("Zähne").on_hover_text("Anzahl der Schneiden; geht in den Vorschub ein (fz × z × n).");
+                            ).on_hover_text(t!("tool_table.corner_hint"));
+                            ui.label(t!("tool_table.flutes")).on_hover_text(t!("tool_table.flutes_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_flutes).range(1..=20),
-                            ).on_hover_text("Anzahl der Schneiden; geht in den Vorschub ein (fz × z × n).");
+                            ).on_hover_text(t!("tool_table.flutes_hint"));
                         });
                         ui.horizontal(|ui| {
-                            ui.label("l2 (LCF)").on_hover_text("Schneidenlänge: Spitze bis Ende der Schneide.");
+                            ui.label("l2 (LCF)").on_hover_text(t!("tool_table.flute_len_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_flute_len)
                                     .range(0.5..=500.0)
                                     .suffix(" mm"),
-                            ).on_hover_text("Schneidenlänge: Spitze bis Ende der Schneide.");
-                            ui.label("l1 (OAL)").on_hover_text("Gesamtlänge: Spitze bis Schaftende.");
+                            ).on_hover_text(t!("tool_table.flute_len_hint"));
+                            ui.label("l1 (OAL)").on_hover_text(t!("tool_table.overall_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_overall)
                                     .range(1.0..=800.0)
                                     .suffix(" mm"),
-                            ).on_hover_text("Gesamtlänge: Spitze bis Schaftende.");
+                            ).on_hover_text(t!("tool_table.overall_hint"));
                         });
                         ui.horizontal(|ui| {
-                            ui.label("l3").on_hover_text("Schulterlänge: Spitze bis Ende des Halses. Nutzbare Tiefe = l3, wenn der Hals dünner als Ø ist. 0 = kein Hals.");
+                            ui.label("l3").on_hover_text(t!("tool_table.shoulder_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_shoulder_len)
                                     .range(0.0..=800.0)
                                     .suffix(" mm"),
-                            ).on_hover_text("Schulterlänge: Spitze bis Ende des Halses. Nutzbare Tiefe = l3, wenn der Hals dünner als Ø ist. 0 = kein Hals.");
-                            ui.label("Hals-Ø").on_hover_text("Durchmesser zwischen Schneide und Schaft. 0 = Schaft-Ø.");
+                            ).on_hover_text(t!("tool_table.shoulder_hint"));
+                            ui.label(t!("tool_table.neck_dia")).on_hover_text(t!("tool_table.neck_dia_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_shoulder_dia)
                                     .range(0.0..=200.0)
                                     .suffix(" mm"),
-                            ).on_hover_text("Durchmesser zwischen Schneide und Schaft. 0 = Schaft-Ø.");
+                            ).on_hover_text(t!("tool_table.neck_dia_hint"));
                             if state.tool_table.edit_shoulder_dia <= 0.0 {
-                                ui.label(egui::RichText::new("= Schaft-Ø").small().weak());
+                                ui.label(egui::RichText::new(t!("tool_table.eq_shank_dia")).small().weak());
                             }
                         });
                         let is_drill = ToolKind::ALL
@@ -779,7 +773,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                             ui.add(egui::DragValue::new(x).range(range).speed(0.1).suffix(suffix)).on_hover_text(tip);
                                         }
                                         None => {
-                                            ui.label(egui::RichText::new(format!("leer → Annahme {def}{suffix}")).small().weak());
+                                            ui.label(egui::RichText::new(t!("tool_table.empty_assumed", def = def, suffix = suffix)).small().weak());
                                         }
                                     }
                                 });
@@ -787,53 +781,50 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                             let el = &mut state.tool_table.edit_entry_limits;
                             opt_field(
                                 ui,
-                                "max. Rampenwinkel",
+                                t!("tool_table.max_ramp"),
                                 &mut el.max_ramp_deg,
                                 crate::cam::tool::ToolEntryLimits::ASSUMED_MAX_RAMP_DEG,
                                 "°",
                                 0.1..=45.0,
-                                "Höchster Rampen-/Helixwinkel laut Herstellerdatenblatt.",
+                                t!("tool_table.max_ramp_hint"),
                             );
                             opt_field(
                                 ui,
-                                "min. Helix-Ø",
+                                t!("tool_table.helix_min"),
                                 &mut el.helix_min_pct,
                                 crate::cam::tool::ToolEntryLimits::ASSUMED_HELIX_MIN_PCT,
                                 " % Dc",
                                 101.0..=400.0,
-                                "Kleinster Helix-Außen-Ø (= Bohrungs-Ø) in % des Werkzeug-Ø laut Datenblatt.",
+                                t!("tool_table.helix_min_hint"),
                             );
                             opt_field(
                                 ui,
-                                "max. Helix-Ø",
+                                t!("tool_table.helix_max"),
                                 &mut el.helix_max_pct,
                                 200.0,
                                 " % Dc",
                                 101.0..=1000.0,
-                                "Größter Helix-Außen-Ø in % des Werkzeug-Ø laut Datenblatt (leer = keine Grenze).",
+                                t!("tool_table.helix_max_hint"),
                             );
-                            ui.checkbox(&mut state.tool_table.edit_center_cutting, "über Mitte schneidend")
-                                .on_hover_text(
-                                    "Fräser darf in einer Bohroperation axial eintauchen. \
-                                     Nicht gesetzt = unbekannt → axiales Eintauchen wird abgelehnt.",
-                                );
+                            ui.checkbox(&mut state.tool_table.edit_center_cutting, t!("tool_table.center_cutting"))
+                                .on_hover_text(t!("tool_table.center_cutting_hint"));
                         }
                         ui.horizontal(|ui| {
-                            ui.label("Helix").on_hover_text("Drallwinkel der Schneiden.");
+                            ui.label(t!("tool_table.helix")).on_hover_text(t!("tool_table.helix_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_helix)
                                     .range(0.0..=60.0)
                                     .suffix(" °"),
-                            ).on_hover_text("Drallwinkel der Schneiden.");
-                            ui.label("Spitze").on_hover_text("Spitzenwinkel (Bohrer, Fasen-, Kegelfräser). 0 = Standard: 118° Bohrer, 90° Zentrierbohrer.");
+                            ).on_hover_text(t!("tool_table.helix_hint"));
+                            ui.label(t!("tool_table.tip")).on_hover_text(t!("tool_table.tip_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_tip)
                                     .range(0.0..=150.0)
                                     .suffix(" °"),
-                            ).on_hover_text("Spitzenwinkel (Bohrer, Fasen-, Kegelfräser). 0 = Standard: 118° Bohrer, 90° Zentrierbohrer.");
+                            ).on_hover_text(t!("tool_table.tip_hint"));
                             if ToolKind::ALL.get(state.tool_table.edit_kind) == Some(&ToolKind::ChamferMill) {
-                                let tip = "Durchmesser der abgeflachten Spitze des Fasenfräsers (0 = spitz).";
-                                ui.label("Spitzen-Ø").on_hover_text(tip);
+                                let tip = t!("tool_table.tip_dia_hint");
+                                ui.label(t!("tool_table.tip_dia")).on_hover_text(tip);
                                 ui.add(
                                     egui::DragValue::new(&mut state.tool_table.edit_tip_dia)
                                         .speed(0.05)
@@ -842,26 +833,26 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                 ).on_hover_text(tip);
                             }
                             if ToolKind::ALL.get(state.tool_table.edit_kind) == Some(&ToolKind::ThreadMill) {
-                                let tip = "Mehrzahn-Gewindefräser: feste Steigung und Zahnreihen. Einzahn: Steigung 0, 1 Reihe (jede Steigung).";
-                                ui.label("Steigung").on_hover_text(tip);
+                                let tip = t!("tool_table.thread_hint");
+                                ui.label(t!("tool_table.pitch")).on_hover_text(tip);
                                 ui.add(
                                     egui::DragValue::new(&mut state.tool_table.edit_thread_pitch)
                                         .speed(0.01)
                                         .range(0.0..=6.0)
                                         .suffix(" mm"),
                                 ).on_hover_text(tip);
-                                ui.label("Reihen").on_hover_text(tip);
+                                ui.label(t!("tool_table.rows")).on_hover_text(tip);
                                 ui.add(egui::DragValue::new(&mut state.tool_table.edit_thread_rows).range(1..=40)).on_hover_text(tip);
                             }
                         });
                         ui.horizontal(|ui| {
-                            let tip = "Feste Drehzahl nur für dieses Werkzeug. 0 = aus der Schnittgeschwindigkeit berechnet. Min/Max der Maschine begrenzen.";
-                            ui.label("Drehzahl").on_hover_text(tip);
+                            let tip = t!("tool_table.rpm_hint");
+                            ui.label(t!("tool_table.rpm")).on_hover_text(tip);
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_rpm)
                                     .range(0.0..=60_000.0)
                                     .speed(10.0)
-                                    .suffix(" U/min"),
+                                    .suffix(t!("tool_table.rpm_suffix")),
                             )
                             .on_hover_text(tip);
                             // The speed actually used (clamped, or derived).
@@ -871,8 +862,8 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                     .tool_library
                                     .derive_cuts(&tool, state.tool_table.material)
                                     .spindle_rpm;
-                                ui.label(egui::RichText::new(format!("→ {n:.0} U/min")).small().weak())
-                                    .on_hover_text("Drehzahl, mit der gerechnet wird.");
+                                ui.label(egui::RichText::new(t!("tool_table.rpm_used", n = format!("{n:.0}"))).small().weak())
+                                    .on_hover_text(t!("tool_table.rpm_used_hint"));
                             }
                         });
 
@@ -893,20 +884,20 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                             } else {
                                 String::new()
                             };
-                            ui.label(missing("Auskraglänge", tt.edit_stickout, &holder)).on_hover_text("Spitze bis Unterkante Halter, wie eingespannt gemessen (LPR).");
+                            ui.label(missing(t!("tool_table.stickout"), tt.edit_stickout, &holder)).on_hover_text(t!("tool_table.stickout_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut tt.edit_stickout)
                                     .range(0.0..=800.0)
                                     .speed(0.1)
                                     .suffix(" mm"),
-                            ).on_hover_text("Spitze bis Unterkante Halter, wie eingespannt gemessen (LPR).");
-                            ui.label(missing("Schaft-Ø", tt.edit_shank, &holder)).on_hover_text("Durchmesser des Schafts, der im Halter steckt (DMM).");
+                            ).on_hover_text(t!("tool_table.stickout_hint"));
+                            ui.label(missing(t!("tool_table.shank_dia"), tt.edit_shank, &holder)).on_hover_text(t!("tool_table.shank_dia_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut tt.edit_shank)
                                     .range(0.0..=200.0)
                                     .speed(0.1)
                                     .suffix(" mm"),
-                            ).on_hover_text("Durchmesser des Schafts, der im Halter steckt (DMM).");
+                            ).on_hover_text(t!("tool_table.shank_dia_hint"));
                         });
                     });
                     ui.add_space(12.0);
@@ -914,16 +905,16 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     crate::ui::tool_sketch::show(ui, &sketch);
                 });
                 ui.separator();
-                ui.heading("Halter");
+                ui.heading(t!("tool_table.holder"));
                 if !state.cam.tool_library.default_holder.is_empty() {
-                    ui.label(format!(
-                        "{} — Standard-Halter aller Werkzeuge (Setup)",
-                        state.cam.tool_library.default_holder
+                    ui.label(t!(
+                        "tool_table.default_holder_all",
+                        holder = state.cam.tool_library.default_holder
                     ));
                 } else {
                 ui.horizontal(|ui| {
                     let tt = &mut state.tool_table;
-                    let none = "— keiner (geschätzt) —";
+                    let none = t!("tool_table.no_holder_estimated");
                     egui::ComboBox::from_id_salt("tt_holder")
                         .selected_text(if tt.edit_holder.is_empty() {
                             none
@@ -941,7 +932,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                             }
                         })
                         .response
-                        .on_hover_text("Halter, in dem das Werkzeug steckt; seine Kontur geht in die Kollisionsprüfung ein.");
+                        .on_hover_text(t!("tool_table.holder_hint"));
                 });
                 }
 
@@ -950,25 +941,24 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 if let Ok(tool) = preview {
                     if let Some(c) = state.cam.tool_library.clamp_length(&tool) {
                         let stick = tool.overall_length - c;
-                        ui.label(format!(
-                            "Einspannlänge {c:.1} mm = l1 {:.1} − Auskraglänge {stick:.1}",
-                            tool.overall_length
+                        ui.label(t!(
+                            "tool_table.clamp_length",
+                            c = format!("{c:.1}"),
+                            l1 = format!("{:.1}", tool.overall_length),
+                            stick = format!("{stick:.1}")
                         ))
-                        .on_hover_text(
-                            "Ohne eigene Auskraglänge: l1 − l2 − Halslänge (l3 zählt ab der \
-                             Spitze und enthält l2) − 1 mm Zuschlag.",
-                        );
+                        .on_hover_text(t!("tool_table.clamp_length_hint"));
                     }
                     if let Some(note) = state.cam.tool_library.mount_note(&tool) {
                         ui.colored_label(egui::Color32::from_rgb(220, 120, 40), note);
                     }
                     match state.cam.tool_library.mount_of(&tool) {
                         Ok(Some(m)) => {
-                            ui.label(format!(
-                                "Kollision rechnet mit Ø{:.1} × {:.1} ab {:.1} mm",
-                                m.holder_radius() * 2.0,
-                                m.holder_length(),
-                                m.holder_z0()
+                            ui.label(t!(
+                                "tool_table.collision_holder",
+                                d = format!("{:.1}", m.holder_radius() * 2.0),
+                                len = format!("{:.1}", m.holder_length()),
+                                z0 = format!("{:.1}", m.holder_z0())
                             ));
                             // Catalog holder of a mount whose flange has no source:
                             // a note names the assumption (2026-12-04).
@@ -982,7 +972,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                         Err(e) => {
                             ui.colored_label(
                                 egui::Color32::from_rgb(220, 120, 40),
-                                format!("{e} — Halter wird geschätzt"),
+                                t!("tool_table.holder_estimated", error = e),
                             );
                         }
                     }
@@ -991,10 +981,14 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                         .tool_library
                         .derive_cuts(&tool, state.tool_table.material);
                     ui.separator();
-                    ui.heading("Schnittdaten (abgeleitet)");
-                    ui.label(format!(
-                        "n = {:.0} U/min · vf = {:.0} mm/min · ap = {:.2} mm · ae = {:.2} mm · plunge = {:.0}",
-                        cuts.spindle_rpm, cuts.feed, cuts.stepdown, cuts.stepover, cuts.plunge
+                    ui.heading(t!("tool_table.cuts_derived"));
+                    ui.label(t!(
+                        "tool_table.cuts_line",
+                        n = format!("{:.0}", cuts.spindle_rpm),
+                        vf = format!("{:.0}", cuts.feed),
+                        ap = format!("{:.2}", cuts.stepdown),
+                        ae = format!("{:.2}", cuts.stepover),
+                        plunge = format!("{:.0}", cuts.plunge)
                     ));
                     if let Some(vc) = &tool.vendor_cuts {
                         if vc.n > 0.0 || vc.vf > 0.0 {
@@ -1009,7 +1003,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 if state.tool_table.confirm_delete {
                     ui.colored_label(
                         egui::Color32::from_rgb(220, 120, 40),
-                        "Löschen bestätigen: nochmals „Löschen“",
+                        t!("tool_table.confirm_delete"),
                     );
                 }
 
@@ -1030,12 +1024,12 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
     if do_import {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter("Fusion tools", &["json"])
-            .set_title("Fusion tools.json importieren")
+            .set_title(t!("tool_table.import_dialog_title"))
             .pick_file()
         {
             match crate::cam::tool_library::FusionFile::read(&path) {
                 Ok(file) => state.tool_table.import = Some(ImportState::new(path, file)),
-                Err(e) => state.status = format!("Import: {e}"),
+                Err(e) => state.status = t!("tool_table.import_failed", error = e),
             }
         }
     }
@@ -1050,7 +1044,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 state.meshes_dirty = true;
                 state.tool_table.pick = 0;
                 reload_editor(state);
-                state.status = format!("T{n} entfernt");
+                state.status = t!("tool_table.removed", n = n);
             }
             state.tool_table.confirm_delete = false;
         } else {
@@ -1072,12 +1066,12 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 state.meshes_dirty = true;
                 reload_editor(state);
                 state.status = match saved {
-                    None => format!("{msg} (übernommen, nicht gespeichert)"),
-                    Some(Ok(())) => format!("{msg} · Werkzeugtabelle gespeichert"),
-                    Some(Err(e)) => format!("{msg} · Werkzeugtabelle nicht gespeichert: {e}"),
+                    None => t!("tool_table.applied_unsaved", msg = msg),
+                    Some(Ok(())) => t!("tool_table.table_saved", msg = msg),
+                    Some(Err(e)) => t!("tool_table.table_not_saved", msg = msg, error = e),
                 };
             }
-            Err(e) => state.status = format!("Werkzeug: {e}"),
+            Err(e) => state.status = t!("tool_table.tool_error", error = e),
         }
     }
 }
@@ -1110,7 +1104,7 @@ fn build_preview_tool(tt: &ToolTableState) -> Result<LibraryTool, String> {
         .edit_number
         .trim()
         .parse()
-        .map_err(|_| "T-Nummer ungültig".to_string())?;
+        .map_err(|_| t!("tool_table.bad_number").to_string())?;
     let kind = ToolKind::ALL
         .get(tt.edit_kind)
         .copied()
@@ -1181,7 +1175,7 @@ fn apply_edits(state: &mut AppState) -> Result<String, String> {
     // A new tool or a new number never replaces another tool.
     let own = state.tool_table.edit_base.as_ref().map(|b| b.number);
     if own != Some(n) && state.cam.tool_library.find(n).is_some() {
-        return Err(format!("T{n} ist schon vergeben"));
+        return Err(t!("tool_table.number_taken", n = n));
     }
     state.cam.tool_library.upsert(tool)?;
     // Select the upserted tool
@@ -1196,15 +1190,15 @@ fn apply_edits(state: &mut AppState) -> Result<String, String> {
     }
     let lib = &state.cam.tool_library;
     Ok(match lib.find(n).map(|t| lib.mount_of(t)) {
-        Some(Err(why)) => format!("T{n} gespeichert, Halter NICHT aktiv: {why}"),
+        Some(Err(why)) => t!("tool_table.saved_holder_inactive", n = n, why = why),
         Some(Ok(Some(m))) => {
             let note = lib
                 .find(n)
                 .and_then(|t| lib.mount_note(t))
                 .map_or(String::new(), |n| format!(" · {n}"));
-            format!("T{n} übernommen, Halter {} aktiv{note}", m.holder)
+            t!("tool_table.applied_holder_active", n = n, holder = m.holder, note = note)
         }
-        _ => format!("T{n} übernommen"),
+        _ => t!("tool_table.applied", n = n),
     })
 }
 

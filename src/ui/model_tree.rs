@@ -28,8 +28,8 @@ pub fn show(
                 let sub = state
                     .document
                     .as_ref()
-                    .map(|d| format!("{} Körper", d.bodies.len()));
-                let header = chrome::panel_header(ui, "Browser", sub.as_deref());
+                    .map(|d| t!("tree.bodies", n = d.bodies.len()));
+                let header = chrome::panel_header(ui, t!("tree.title"), sub.as_deref());
                 let docked =
                     Rect::from_min_size(card.min - state.card_offsets.browser, card.size());
                 shell::drag_card(
@@ -43,9 +43,9 @@ pub fn show(
 
                 // M64: no path / assembly line on top; only the hint without a document.
                 if state.document.is_none() {
-                    ui.label("Kein Dokument geladen.");
+                    ui.label(t!("tree.no_document"));
                     ui.label(
-                        egui::RichText::new("Projekt → STEP öffnen… (.step / .stp)")
+                        egui::RichText::new(t!("tree.open_step_hint"))
                             .weak()
                             .italics(),
                     );
@@ -79,10 +79,10 @@ pub fn show(
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if tab == crate::app::state::BrowserTab::Setup {
-                            ui.strong("CAM-Plan");
+                            ui.strong(t!("tree.cam_plan"));
                             // M56: setups as nodes, operations in machining order below.
                             show_cam_tree(ui, state);
-                            egui::CollapsingHeader::new("Rohmaterial")
+                            egui::CollapsingHeader::new(t!("tree.stock"))
                                 .id_salt("browser_stock")
                                 .default_open(false)
                                 .show(ui, |ui| {
@@ -92,7 +92,7 @@ pub fn show(
                             // M75: document summary and multi-selection (were
                             // the properties panel) live in the browser.
                             if state.document.is_some() {
-                                egui::CollapsingHeader::new("Dokument")
+                                egui::CollapsingHeader::new(t!("tree.document"))
                                     .id_salt("browser_doc_summary")
                                     .default_open(false)
                                     .show(ui, |ui| {
@@ -100,9 +100,9 @@ pub fn show(
                                     });
                             }
                             if state.scene.selection.len() > 1 {
-                                egui::CollapsingHeader::new(format!(
-                                    "{} Objekte ausgewählt",
-                                    state.scene.selection.len()
+                                egui::CollapsingHeader::new(t!(
+                                    "tree.objects_selected",
+                                    n = state.scene.selection.len()
                                 ))
                                 .id_salt("browser_multi_sel")
                                 .default_open(true)
@@ -113,7 +113,7 @@ pub fn show(
                             if state.cam_engine.features.is_empty() {
                                 if state.document.is_some() {
                                     ui.label(
-                                        egui::RichText::new("Keine Features — neu erkennen: S / Strg+K")
+                                        egui::RichText::new(t!("tree.no_features"))
                                             .small()
                                             .weak()
                                             .italics(),
@@ -121,16 +121,16 @@ pub fn show(
                                 }
                             } else {
                                 ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} Features · Strg/Shift-Klick markiert mehrere · Eigenschaften im Ast",
-                                        state.cam_engine.features.len()
+                                    egui::RichText::new(t!(
+                                        "tree.features_hint",
+                                        n = state.cam_engine.features.len()
                                     ))
                                     .small()
                                     .weak(),
                                 );
                             }
                             if state.scene.objects.is_empty() {
-                                ui.label("(leer)");
+                                ui.label(t!("tree.empty"));
                             } else {
                                 let roots = state.scene.root_ids.clone();
                                 for root in roots {
@@ -170,12 +170,12 @@ pub fn show(
                     state.cam_engine.selected_operation = None;
                     let n = state.scene.selection.len();
                     state.status = if n > 1 {
-                        format!("{n} Objekte ausgewählt")
+                        t!("tree.objects_selected", n = n)
                     } else {
                         state
                             .scene
                             .get(id)
-                            .map(|o| format!("Ausgewählt: {}", o.name))
+                            .map(|o| t!("tree.selected_one", name = &o.name))
                             .unwrap_or_default()
                     };
                 }
@@ -188,7 +188,7 @@ pub fn show(
                     if let Some(bb) = state.scene.get(id).and_then(|o| o.bounding_box) {
                         state.viewport.camera.fit_aabb(&bb, 1.0);
                         state.viewport.camera.set_pivot(bb.center());
-                        state.status = "Zoom auf Auswahl".into();
+                        state.status = t!("tree.zoom_to_selection").into();
                     }
                 }
                 if let Some((id, en)) = feat_toggle {
@@ -208,14 +208,14 @@ pub fn show(
                         .add_enabled(
                             !state.scene.selection.is_empty()
                                 || state.cam_engine.selected_feature.is_some(),
-                            egui::Button::new("Auswahl aufheben"),
+                            egui::Button::new(t!("tree.clear_selection")),
                         )
                         .clicked()
                     {
                         state.scene.set_selection(None);
                         state.cam_engine.selected_feature = None;
                         state.cam_engine.selected_operation = None;
-                        state.status = "Auswahl aufgehoben".into();
+                        state.status = t!("tree.selection_cleared").into();
                     }
                 });
                 let measured = footer.response.rect.height();
@@ -293,49 +293,46 @@ fn apply_feature_selection(state: &mut AppState, id: FeatureId, multi: bool) {
     state.scene.set_selection(None);
     let marked = state.cam_engine.marked_features();
     if multi {
-        state.status = format!(
-            "{} Features markiert (Strg/Shift-Klick fügt hinzu / entfernt)",
-            marked.len()
-        );
+        state.status = t!("tree.features_marked", n = marked.len());
         return;
     }
     let Some(f) = state.cam_engine.feature(id) else {
         return;
     };
     state.status = match f.kind {
-        crate::cam::feature::FeatureKind::Hole => format!(
-            "Feature {} · {} ({}) · Ø{:.2}×{:.2} · {:.0}%",
-            f.name,
-            f.kind.label(),
-            f.hole_kind.label(),
-            f.dimensions.primary,
-            f.dimensions.depth,
-            f.confidence * 100.0
+        crate::cam::feature::FeatureKind::Hole => t!(
+            "tree.feature_status_hole",
+            name = &f.name,
+            kind = f.kind.label(),
+            hole = f.hole_kind.label(),
+            d = format!("{:.2}", f.dimensions.primary),
+            depth = format!("{:.2}", f.dimensions.depth),
+            conf = format!("{:.0}", f.confidence * 100.0)
         ),
         crate::cam::feature::FeatureKind::Pocket | crate::cam::feature::FeatureKind::Slot => {
-            format!(
-                "Feature {} · {} · {:.1}×{:.1}×{:.1} · {:.0}%",
-                f.name,
-                f.kind.label(),
-                f.dimensions.primary,
-                f.dimensions.secondary,
-                f.dimensions.depth,
-                f.confidence * 100.0
+            t!(
+                "tree.feature_status_pocket",
+                name = &f.name,
+                kind = f.kind.label(),
+                l = format!("{:.1}", f.dimensions.primary),
+                w = format!("{:.1}", f.dimensions.secondary),
+                depth = format!("{:.1}", f.dimensions.depth),
+                conf = format!("{:.0}", f.confidence * 100.0)
             )
         }
-        crate::cam::feature::FeatureKind::Boss => format!(
-            "Feature {} · {} · Ø{:.1}×{:.1} · {:.0}%",
-            f.name,
-            f.kind.label(),
-            f.dimensions.primary,
-            f.dimensions.depth,
-            f.confidence * 100.0
+        crate::cam::feature::FeatureKind::Boss => t!(
+            "tree.feature_status_boss",
+            name = &f.name,
+            kind = f.kind.label(),
+            d = format!("{:.1}", f.dimensions.primary),
+            height = format!("{:.1}", f.dimensions.depth),
+            conf = format!("{:.0}", f.confidence * 100.0)
         ),
-        _ => format!(
-            "Feature {} · {} · Konfidenz {:.0}%",
-            f.name,
-            f.kind.label(),
-            f.confidence * 100.0
+        _ => t!(
+            "tree.feature_status",
+            name = &f.name,
+            kind = f.kind.label(),
+            conf = format!("{:.0}", f.confidence * 100.0)
         ),
     };
 }
@@ -350,13 +347,15 @@ fn show_stock_info(ui: &mut egui::Ui, state: &AppState) {
             // unequal or missing allowance, e.g. none at the bottom).
             let allow = crate::cam::CamSession::workpiece_world_aabb(&state.scene).map(|p| {
                 let (lo, hi) = (p.min - stock.aabb.min, stock.aabb.max - p.max);
-                format!(
-                    "Aufmaß X −{:.1}/+{:.1} · Y −{:.1}/+{:.1} · Z −{:.1}/+{:.1}",
-                    lo.x, hi.x, lo.y, hi.y, lo.z, hi.z
+                t!(
+                    "tree.stock_allowance",
+                    x = format!("−{:.1}/+{:.1}", lo.x, hi.x),
+                    y = format!("−{:.1}/+{:.1}", lo.y, hi.y),
+                    z = format!("−{:.1}/+{:.1}", lo.z, hi.z)
                 )
             });
             ui.label(
-                egui::RichText::new(format!("Mitte ({:.1}, {:.1}, {:.1})", c.x, c.y, c.z))
+                egui::RichText::new(t!("tree.stock_center", xyz = format!("{:.1}, {:.1}, {:.1}", c.x, c.y, c.z)))
                     .small()
                     .weak(),
             );
@@ -366,7 +365,7 @@ fn show_stock_info(ui: &mut egui::Ui, state: &AppState) {
         }
         None => {
             ui.label(
-                egui::RichText::new("Kein Rohteil — CAM → Rohteil")
+                egui::RichText::new(t!("tree.no_stock"))
                     .small()
                     .weak()
                     .italics(),
@@ -381,7 +380,7 @@ fn select_setup(state: &mut AppState, id: crate::scene::object_id::SetupId) {
     state.scene.set_selection(None);
     if let Some(s) = state.cam_engine.setup(id) {
         state.cam.wcs_origin = s.origin();
-        state.status = format!("Setup aktiv: {} ({})", s.name, s.wcs_slot.label());
+        state.status = t!("tree.setup_active", name = &s.name, wcs = s.wcs_slot.label());
     }
 }
 
@@ -428,7 +427,7 @@ enum OpFilter {
 fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
     if state.cam_engine.operations.is_empty() && state.cam_engine.setups.is_empty() {
         ui.label(
-            egui::RichText::new("PLANEN → Strategie wählen oder Auto-Plan")
+            egui::RichText::new(t!("tree.no_operations"))
                 .small()
                 .weak()
                 .italics(),
@@ -451,14 +450,14 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (f, label, n, tip) in [
-            (OpFilter::All, "Alle", order.len(), "alle Operationen"),
-            (OpFilter::Machinable, "ok", groups[0].len(), "Bahn ok, bearbeitbar"),
-            (OpFilter::Limited, "eingeschr.", groups[1].len(), "Bahn vorhanden, eingeschränkt"),
+            (OpFilter::All, t!("tree.filter.all"), order.len(), t!("tree.filter.all_tip")),
+            (OpFilter::Machinable, t!("tree.filter.ok"), groups[0].len(), t!("tree.filter.ok_tip")),
+            (OpFilter::Limited, t!("tree.filter.limited"), groups[1].len(), t!("tree.filter.limited_tip")),
             (
                 OpFilter::Other,
-                "übrige",
+                t!("tree.filter.other"),
                 groups[2].len(),
-                "gesperrt, ohne Bahn, veraltet, deaktiviert oder nicht nachgewiesen",
+                t!("tree.filter.other_tip"),
             ),
         ] {
             if ui
@@ -482,18 +481,18 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
         )
     });
     ui.horizontal(|ui| {
-        if ui.small_button("Alle an").on_hover_text("Alle Bahnen einblenden").clicked() {
+        if ui.small_button(t!("tree.all_on")).on_hover_text(t!("tree.all_on_tip")).clicked() {
             let n = set_paths_visible(state, &order, true);
-            state.status = format!("{n} Bahnen eingeblendet");
+            state.status = t!("tree.paths_shown", n = n);
         }
-        if ui.small_button("Alle aus").on_hover_text("Alle Bahnen ausblenden").clicked() {
+        if ui.small_button(t!("tree.all_off")).on_hover_text(t!("tree.all_off_tip")).clicked() {
             let n = set_paths_visible(state, &order, false);
-            state.status = format!("{n} Bahnen ausgeblendet");
+            state.status = t!("tree.paths_hidden", n = n);
         }
         if state.cam_engine.manual_order
             && ui
-                .small_button("Reihenfolge automatisch")
-                .on_hover_text("Eigene Reihenfolge verwerfen: wieder nach Strategie und Abhängigkeiten")
+                .small_button(t!("tree.auto_order"))
+                .on_hover_text(t!("tree.auto_order_tip"))
                 .clicked()
         {
             state.automatic_operation_order();
@@ -538,7 +537,7 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
                         selected,
                         egui::RichText::new(format!("{title} ({})", rows.len())).strong(),
                     )
-                    .on_hover_text("Aufspannung aktivieren (WCS)")
+                    .on_hover_text(t!("tree.activate_setup_tip"))
                     .clicked()
                 {
                     setup_click = Some(*sid);
@@ -546,14 +545,14 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
             })
             .body(|ui| {
                 // M75: setup properties as a branch (was the properties panel).
-                egui::CollapsingHeader::new(egui::RichText::new("Eigenschaften").small())
+                egui::CollapsingHeader::new(egui::RichText::new(t!("tree.properties")).small())
                     .id_salt(("setup_props", sid.0))
                     .default_open(false)
                     .show(ui, |ui| {
                         crate::ui::properties::show_setup_props_for(ui, state, *sid);
                     });
                 if rows.is_empty() {
-                    ui.label(egui::RichText::new("keine Operation").small().weak().italics());
+                    ui.label(egui::RichText::new(t!("tree.no_operation")).small().weak().italics());
                 }
                 show_operation_rows(ui, state, &rows);
             });
@@ -570,7 +569,7 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
         })
         .collect();
     if !orphan.is_empty() {
-        egui::CollapsingHeader::new(format!("Ohne Aufspannung ({})", orphan.len()))
+        egui::CollapsingHeader::new(t!("tree.without_setup", n = orphan.len()))
             .id_salt("cam_setup_none")
             .default_open(true)
             .show(ui, |ui| show_operation_rows(ui, state, &orphan));
@@ -729,11 +728,11 @@ fn show_operation_rows(
             })
             .unwrap_or_else(|| "—".into());
         let suffix = match &status {
-            crate::app::op_status::OpStatus::Disabled => Some("deaktiviert"),
-            crate::app::op_status::OpStatus::NothingToCut(_) => Some("nichts zu fräsen"),
-            crate::app::op_status::OpStatus::NoPath => Some("keine Bahn"),
-            crate::app::op_status::OpStatus::Outdated => Some("veraltet"),
-            _ if scene_oid.is_some() && !local_vis => Some("ausgeblendet"),
+            crate::app::op_status::OpStatus::Disabled => Some(t!("tree.op.disabled")),
+            crate::app::op_status::OpStatus::NothingToCut(_) => Some(t!("tree.op.nothing_to_cut")),
+            crate::app::op_status::OpStatus::NoPath => Some(t!("tree.op.no_path")),
+            crate::app::op_status::OpStatus::Outdated => Some(t!("tree.op.outdated")),
+            _ if scene_oid.is_some() && !local_vis => Some(t!("tree.op.hidden")),
             _ => None,
         };
         // Name on the first line; feature, status and tool on a second,
@@ -759,7 +758,7 @@ fn show_operation_rows(
             op.feasibility.label(),
             status.label(),
             status.reason().map(|r| format!(": {r}")).unwrap_or_default(),
-            tool.map(|t| t.name.as_str()).unwrap_or("kein Werkzeug")
+            tool.map(|t| t.name.as_str()).unwrap_or(t!("tree.op.no_tool"))
         );
         let (op_id, enabled) = (op.id, op.enabled);
         let kind = op.kind;
@@ -779,9 +778,9 @@ fn show_operation_rows(
             let cb = ui
                 .add_enabled(scene_oid.is_some(), egui::Checkbox::new(&mut vis, ""))
                 .on_hover_text(if scene_oid.is_some() {
-                    "Bahn ein-/ausblenden"
+                    t!("tree.op.toggle_path_tip")
                 } else {
-                    "keine Bahn"
+                    t!("tree.op.no_path")
                 });
             if cb.changed() {
                 if let Some(sid) = scene_oid {
@@ -830,16 +829,16 @@ fn show_operation_rows(
             if let Some(many) = many {
                 resp.context_menu(|ui| {
                     let n = many.len();
-                    if ui.button(format!("{n} Operationen aktivieren")).clicked() {
+                    if ui.button(t!("tree.op.enable_n", n = n)).clicked() {
                         action = Some(RowAction::EnableMany(many.clone(), true));
                         ui.close_menu();
                     }
-                    if ui.button(format!("{n} Operationen deaktivieren")).clicked() {
+                    if ui.button(t!("tree.op.disable_n", n = n)).clicked() {
                         action = Some(RowAction::EnableMany(many.clone(), false));
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button(format!("{n} Operationen löschen")).clicked() {
+                    if ui.button(t!("tree.op.delete_n", n = n)).clicked() {
                         action = Some(RowAction::DeleteMany(many.clone()));
                         ui.close_menu();
                     }
@@ -847,24 +846,24 @@ fn show_operation_rows(
                 return;
             }
             resp.context_menu(|ui| {
-                if ui.button("Bearbeiten…").clicked() {
+                if ui.button(t!("tree.op.edit")).clicked() {
                     action = Some(RowAction::Edit(op_id));
                     ui.close_menu();
                 }
                 if let Some(sid) = scene_oid {
-                    let l = if local_vis { "Bahn ausblenden" } else { "Bahn einblenden" };
+                    let l = if local_vis { t!("tree.op.hide_path") } else { t!("tree.op.show_path") };
                     if ui.button(l).clicked() {
                         action = Some(RowAction::PathVisible(sid, !local_vis));
                         ui.close_menu();
                     }
                 }
-                let l = if enabled { "Deaktivieren" } else { "Aktivieren" };
+                let l = if enabled { t!("tree.op.disable") } else { t!("tree.op.enable") };
                 if ui.button(l).clicked() {
                     action = Some(RowAction::Enable(op_id, !enabled));
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Löschen").clicked() {
+                if ui.button(t!("common.delete")).clicked() {
                     action = Some(RowAction::Delete(op_id));
                     ui.close_menu();
                 }
@@ -885,8 +884,8 @@ fn show_operation_rows(
                 crate::ui::properties::show_operation_safety(ui, state, op_id);
             });
             if ui
-                .small_button("Bearbeiten…")
-                .on_hover_text("Operations-Fenster öffnen (auch Doppelklick)")
+                .small_button(t!("tree.op.edit"))
+                .on_hover_text(t!("tree.op.edit_tip"))
                 .clicked()
             {
                 action = Some(RowAction::Edit(op_id));
@@ -941,7 +940,7 @@ fn show_operation_rows(
                 mem.data.insert_temp(marked_ops_key(), m.clone());
                 mem.data.insert_temp(mark_anchor_key(), Some(id));
             });
-            state.status = format!("{} Operationen markiert — Rechtsklick für Aktionen", m.len());
+            state.status = t!("tree.op.marked", n = m.len());
         }
         Some(RowAction::Range(id)) => {
             let anchor: Option<crate::scene::object_id::OperationId> = ui
@@ -955,7 +954,7 @@ fn show_operation_rows(
                 _ => vec![id],
             };
             ui.ctx().memory_mut(|mem| mem.data.insert_temp(marked_ops_key(), m.clone()));
-            state.status = format!("{} Operationen markiert — Rechtsklick für Aktionen", m.len());
+            state.status = t!("tree.op.marked", n = m.len());
         }
         Some(RowAction::EnableMany(ids, en)) => {
             for id in &ids {
@@ -963,7 +962,11 @@ fn show_operation_rows(
                     op.enabled = en;
                 }
             }
-            state.status = format!("{} Operationen {}", ids.len(), if en { "aktiviert" } else { "deaktiviert" });
+            state.status = if en {
+                t!("tree.op.n_enabled", n = ids.len())
+            } else {
+                t!("tree.op.n_disabled", n = ids.len())
+            };
         }
         Some(RowAction::DeleteMany(ids)) => {
             ui.ctx().memory_mut(|mem| mem.data.remove::<Vec<crate::scene::object_id::OperationId>>(marked_ops_key()));
@@ -977,7 +980,7 @@ fn show_operation_rows(
             // M56: an open dialog follows the selection unless it has changes.
             let dialog_other = state.op_dialog.as_ref().is_some_and(|d| d.op_id != id);
             if dialog_other && state.op_dialog_dirty() {
-                state.status = "Operations-Dialog: erst OK oder Abbrechen".into();
+                state.status = t!("tree.op.dialog_busy").into();
             } else {
                 // Selected at once; activated (Phase 10.5 path
                 // `select_operation_gui`) after the double-click window.
@@ -991,7 +994,7 @@ fn show_operation_rows(
         }
         Some(RowAction::Edit(id)) => {
             if state.op_dialog.as_ref().is_some_and(|d| d.op_id != id) && state.op_dialog_dirty() {
-                state.status = "Operations-Dialog: erst OK oder Abbrechen".into();
+                state.status = t!("tree.op.dialog_busy").into();
             } else {
                 ui.ctx().memory_mut(|m| m.data.remove::<Option<(crate::scene::object_id::OperationId, f64)>>(pending_key));
                 let _ = state.select_operation_gui(id);
@@ -1001,16 +1004,16 @@ fn show_operation_rows(
         Some(RowAction::PathVisible(sid, vis)) => {
             let _ = state.scene.set_visible(sid, vis);
             state.status = if vis {
-                "Bahn eingeblendet".into()
+                t!("tree.op.path_shown").into()
             } else {
-                "Bahn ausgeblendet".into()
+                t!("tree.op.path_hidden").into()
             };
         }
         Some(RowAction::Enable(id, en)) => {
             if let Some(op) = state.cam_engine.operation_mut(id) {
                 op.enabled = en;
             }
-            state.status = if en { "Operation aktiviert".into() } else { "Operation deaktiviert".into() };
+            state.status = if en { t!("tree.op.enabled").into() } else { t!("tree.op.disabled_status").into() };
         }
         Some(RowAction::Delete(id)) => {
             // M76: with its toolpath; later paths become outdated.
@@ -1035,7 +1038,7 @@ pub fn op_branch_rows(
         .tool_id
         .and_then(|t| state.cam.tools.get(&t))
         .map(|t| format!("{} · Ø{:.1}", t.name, t.diameter))
-        .unwrap_or_else(|| "(kein Werkzeug)".into());
+        .unwrap_or_else(|| t!("tree.row.no_tool").into());
     let feat = state
         .cam_engine
         .feature(op.feature_id)
@@ -1054,15 +1057,15 @@ pub fn op_branch_rows(
         })
         .unwrap_or_else(|| "—".into());
     vec![
-        ("Strategie", op.kind.label().to_string()),
-        ("Werkzeug", tool),
-        ("Feature", feat),
-        ("Aufspannung", setup),
-        ("Tiefe", format!("{:.2} mm", op.depth)),
-        ("Zustellung", format!("{:.2} mm", op.stepdown)),
-        ("Schrittweite", format!("{:.2} mm", op.stepover)),
-        ("F / S", format!("{:.0} mm/min · {:.0} 1/min", op.feed_rate, op.spindle_rpm)),
-        ("Aktiv", if op.enabled { "ja".into() } else { "nein".into() }),
+        (t!("tree.row.strategy"), op.kind.label().to_string()),
+        (t!("tree.row.tool"), tool),
+        (t!("tree.row.feature"), feat),
+        (t!("tree.row.setup"), setup),
+        (t!("tree.row.depth"), format!("{:.2} mm", op.depth)),
+        (t!("tree.row.stepdown"), format!("{:.2} mm", op.stepdown)),
+        (t!("tree.row.stepover"), format!("{:.2} mm", op.stepover)),
+        (t!("tree.row.feed_speed"), format!("{:.0} mm/min · {:.0} 1/min", op.feed_rate, op.spindle_rpm)),
+        (t!("tree.row.active"), if op.enabled { t!("common.yes").into() } else { t!("common.no").into() }),
     ]
 }
 
@@ -1186,7 +1189,7 @@ fn feature_row(
             let mut en = f.enabled;
             if ui
                 .checkbox(&mut en, "")
-                .on_hover_text("Feature aktiv")
+                .on_hover_text(t!("tree.feature_enabled_tip"))
                 .changed()
             {
                 *feat_toggle = Some((f.id, en));
@@ -1199,7 +1202,7 @@ fn feature_row(
             );
             let resp = ui
                 .selectable_label(selected, feature_label(f))
-                .on_hover_text(format!("{} · Körper {}", f.kind.label(), f.body_id.0));
+                .on_hover_text(t!("tree.feature_tip", kind = f.kind.label(), body = f.body_id.0));
             if reveal == Some(f.id) {
                 // Vertical only: the list also scrolls sideways, and a wide row
                 // must not shift it to the right.
@@ -1220,34 +1223,37 @@ fn feature_row(
             if let Some(t) = f.step_thread.as_ref().filter(|_| !has_thread_op) {
                 let des = crate::cam::thread::designation(t.series, t.nominal_d, t.pitch);
                 let mut hover = if t.text.is_empty() {
-                    format!("Gewindezylinder im STEP: Ø{:.3}", t.nominal_d)
+                    t!("tree.thread.cylinder", d = format!("{:.3}", t.nominal_d))
                 } else {
-                    format!("Gewindeangabe im STEP: „{}“", t.text)
+                    t!("tree.thread.callout", text = &t.text)
                 };
                 if t.pitch_assumed {
-                    hover.push_str(&format!("\nSteigung {} ANGENOMMEN (Regelgewinde) — steht nicht in der Datei", t.pitch));
+                    hover.push_str(&t!("tree.thread.pitch_assumed", pitch = t.pitch));
                 }
                 if t.length > 0.0 {
-                    hover.push_str(&format!("\nGewindelänge {:.2} mm", t.length));
+                    hover.push_str(&t!("tree.thread.length", len = format!("{:.2}", t.length)));
                 }
                 if let Some(m) = t.modeled_d {
-                    hover.push_str(&format!("\nBohrung auf Nenn-Ø {m:.2} modelliert: gebohrt wird das Kernloch Ø{:.2}", f.dimensions.primary));
+                    hover.push_str(&t!(
+                        "tree.thread.modeled_nominal",
+                        m = format!("{m:.2}"),
+                        core = format!("{:.2}", f.dimensions.primary)
+                    ));
                 }
-                hover.push_str("\nKlick legt eine Gewindefräs-Operation an.");
-                let label = if t.pitch_assumed { format!("Gewinde {des}? (STEP, P angenommen)") } else { format!("Gewinde {des} (STEP)") };
+                hover.push_str(t!("tree.thread.click_creates"));
+                let label = if t.pitch_assumed { t!("tree.thread.button_assumed", des = &des) } else { t!("tree.thread.button", des = &des) };
                 if ui.small_button(label).on_hover_text(hover).clicked() {
                     *feat_edit = Some((f.id, crate::ui::feature_branch::FeatureEdit::ThreadInCoreHole(t.series, t.nominal_d, t.pitch)));
                 }
             } else if let Some((se, d, p)) = crate::cam::thread::core_hole_hint(f).filter(|_| !has_thread_op) {
                 let des = crate::cam::thread::designation(se, d, p);
                 if ui
-                    .small_button(format!("Kernloch {des}?"))
-                    .on_hover_text(format!(
-                        "Ø{:.2} passt zum Kernlochbohrer von {des} (D − P = Ø{:.3}). \
-                         Klick legt eine Gewindefräs-Operation an. Nur ein Hinweis: \
-                         derselbe Ø kann auch eine Durchgangsbohrung sein.",
-                        f.dimensions.primary,
-                        d - p
+                    .small_button(t!("tree.thread.core_hole", des = &des))
+                    .on_hover_text(t!(
+                        "tree.thread.core_hole_tip",
+                        d = format!("{:.2}", f.dimensions.primary),
+                        des = &des,
+                        core = format!("{:.3}", d - p)
                     ))
                     .clicked()
                 {
@@ -1283,7 +1289,7 @@ fn show_feature_children(
     let reveal = feature_to_reveal(ui, state);
     CollapsingState::load_with_default_open(ui.ctx(), feat_folder_id(body_id), false)
         .show_header(ui, |ui| {
-            ui.label(egui::RichText::new(format!("Features ({})", features.len())).strong());
+            ui.label(egui::RichText::new(t!("tree.features_folder", n = features.len())).strong());
         })
         .body(|ui| {
             for f in &features {
@@ -1313,7 +1319,7 @@ fn show_orphan_features(
         return;
     }
     let reveal = feature_to_reveal(ui, state);
-    egui::CollapsingHeader::new(format!("Features ohne Körper ({})", orphans.len()))
+    egui::CollapsingHeader::new(t!("tree.features_orphan", n = orphans.len()))
         .id_salt("tree_feat_orphans")
         .default_open(true)
         .show(ui, |ui| {
@@ -1356,7 +1362,7 @@ fn show_node(
     let text = if effective {
         name.clone()
     } else {
-        format!("{name} (aus)")
+        t!("tree.hidden_name", name = &name)
     };
 
     let feat_count = body_id
@@ -1386,7 +1392,7 @@ fn show_node(
             let mut vis = local_vis;
             if ui
                 .checkbox(&mut vis, "")
-                .on_hover_text("Sichtbarkeit")
+                .on_hover_text(t!("tree.visibility"))
                 .changed()
             {
                 *toggle_vis = Some((id, vis));
@@ -1412,7 +1418,7 @@ fn show_node(
             let mut vis = local_vis;
             if ui
                 .checkbox(&mut vis, "")
-                .on_hover_text("Sichtbarkeit")
+                .on_hover_text(t!("tree.visibility"))
                 .changed()
             {
                 *toggle_vis = Some((id, vis));
@@ -1432,7 +1438,7 @@ fn show_node(
             }
         })
         .body(|ui| {
-            egui::CollapsingHeader::new(egui::RichText::new("Eigenschaften").small())
+            egui::CollapsingHeader::new(egui::RichText::new(t!("tree.properties")).small())
                 .id_salt(("obj_props", id.0))
                 .default_open(false)
                 .show(ui, |ui| {
@@ -1455,11 +1461,11 @@ fn show_node(
             if let Some(body_id) = body_id {
                 if let Some(doc) = &state.document {
                     if let Some(body) = doc.find_body(body_id) {
-                        ui.weak(format!(
-                            "{} Flächen · {} Kanten · {} Vertices",
-                            body.faces.len(),
-                            body.edges.len(),
-                            body.vertices.len()
+                        ui.weak(t!(
+                            "tree.body_topology",
+                            faces = body.faces.len(),
+                            edges = body.edges.len(),
+                            vertices = body.vertices.len()
                         ));
                     }
                 }

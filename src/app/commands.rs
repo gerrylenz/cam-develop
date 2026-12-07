@@ -98,15 +98,30 @@ pub type Availability = Result<(), &'static str>;
 pub struct CommandSpec {
     /// Stable id, e.g. `"plan.auto"`.
     pub id: &'static str,
-    /// Full German label (tooltip, command search).
-    pub label: &'static str,
-    /// Short ribbon tile label.
-    pub short: &'static str,
     pub icon: IconKind,
-    /// Keyboard hint shown in tooltips (handled by `ui::shortcuts`).
-    pub key: Option<&'static str>,
+    /// Whether there is a keyboard hint (German text for reference; the
+    /// shown text is `cmd.<id>.key`, see [`CommandSpec::key`]).
+    key: Option<&'static str>,
     pub available: fn(&AppState, bool) -> Availability,
     pub run: fn(&mut AppState, &mut CommandCtx),
+}
+
+impl CommandSpec {
+    /// Full label (tooltip, command search): `cmd.<id>.label`.
+    pub fn label(&self) -> &'static str {
+        crate::i18n::tr(&format!("cmd.{}.label", self.id))
+    }
+
+    /// Short ribbon tile label: `cmd.<id>.short`.
+    pub fn short(&self) -> &'static str {
+        crate::i18n::tr(&format!("cmd.{}.short", self.id))
+    }
+
+    /// Keyboard hint shown in tooltips (handled by `ui::shortcuts`):
+    /// `cmd.<id>.key`.
+    pub fn key(&self) -> Option<&'static str> {
+        self.key.map(|_| crate::i18n::tr(&format!("cmd.{}.key", self.id)))
+    }
 }
 
 /// Result of [`run`].
@@ -129,7 +144,7 @@ pub fn registry() -> &'static [CommandSpec] {
 pub fn availability(id: &str, state: &AppState, importing: bool) -> Availability {
     match find(id) {
         Some(c) => (c.available)(state, importing),
-        None => Err("unbekannter Befehl"),
+        None => Err(t!("commands.unknown_command")),
     }
 }
 
@@ -139,7 +154,7 @@ pub fn run(id: &str, state: &mut AppState, ctx: &mut CommandCtx) -> Dispatch {
         return Dispatch::Unknown;
     };
     if let Err(why) = (cmd.available)(state, ctx.importing) {
-        state.status = format!("{}: nicht verfügbar — {why}", cmd.label);
+        state.status = t!("commands.not_available", label = cmd.label(), why = why);
         return Dispatch::Refused(why);
     }
     (cmd.run)(state, ctx);
@@ -155,7 +170,7 @@ fn always(_: &AppState, _: bool) -> Availability {
 }
 fn not_importing(_: &AppState, importing: bool) -> Availability {
     if importing {
-        Err("STEP-Import läuft")
+        Err(t!("commands.why.step_importing"))
     } else {
         Ok(())
     }
@@ -164,10 +179,10 @@ fn has_active_toolpath_aabb(s: &AppState, _: bool) -> Availability {
     s.cam
         .active_toolpath_aabb()
         .map(|_| ())
-        .ok_or("keine aktive Werkzeugbahn")
+        .ok_or(t!("commands.why.no_active_toolpath"))
 }
 fn has_stock_aabb(s: &AppState, _: bool) -> Availability {
-    s.cam.stock_aabb().map(|_| ()).ok_or("kein Rohteil")
+    s.cam.stock_aabb().map(|_| ()).ok_or(t!("commands.why.no_stock"))
 }
 fn can_cycle_hits(s: &AppState, _: bool) -> Availability {
     if s.cam
@@ -177,7 +192,7 @@ fn can_cycle_hits(s: &AppState, _: bool) -> Availability {
     {
         Ok(())
     } else {
-        Err("keine Kollisionstreffer — erst Kollision prüfen")
+        Err(t!("commands.why.no_collision_hits"))
     }
 }
 fn has_stops(s: &AppState, _: bool) -> Availability {
@@ -187,7 +202,7 @@ fn has_stops(s: &AppState, _: bool) -> Availability {
     {
         Ok(())
     } else {
-        Err("aktive Bahn ohne Programmhalt")
+        Err(t!("commands.why.no_program_stop"))
     }
 }
 fn has_tool_changes(s: &AppState, _: bool) -> Availability {
@@ -197,7 +212,7 @@ fn has_tool_changes(s: &AppState, _: bool) -> Availability {
     {
         Ok(())
     } else {
-        Err("aktive Bahn ohne Werkzeugwechsel")
+        Err(t!("commands.why.no_tool_change"))
     }
 }
 fn can_export(s: &AppState, _: bool) -> Availability {
@@ -208,30 +223,30 @@ fn can_export(s: &AppState, _: bool) -> Availability {
     {
         Ok(())
     } else {
-        Err("keine Werkzeugbahn vorhanden")
+        Err(t!("commands.why.no_toolpath_present"))
     }
 }
 fn has_document(s: &AppState, _: bool) -> Availability {
     if s.document.is_some() {
         Ok(())
     } else {
-        Err("kein STEP geladen")
+        Err(t!("commands.why.no_step"))
     }
 }
 fn one_face_selected(s: &AppState, importing: bool) -> Availability {
     if importing {
-        Err("Import läuft")
+        Err(t!("commands.why.importing"))
     } else if s.document.is_none() {
-        Err("kein STEP geladen")
+        Err(t!("commands.why.no_step"))
     } else if s.cam_engine.selected_face_ids.len() != 1 {
-        Err("genau eine ebene Fläche des Werkstücks im Viewport anklicken")
+        Err(t!("commands.why.pick_one_face"))
     } else {
         Ok(())
     }
 }
 fn model_idle(s: &AppState, importing: bool) -> Availability {
     if importing {
-        Err("Import läuft")
+        Err(t!("commands.why.importing"))
     } else {
         has_document(s, importing)
     }
@@ -241,19 +256,19 @@ fn feature_selected(s: &AppState, _: bool) -> Availability {
     if !marked.is_empty() && marked.iter().all(|id| s.cam_engine.feature(*id).is_some()) {
         Ok(())
     } else {
-        Err("Feature(s) im Browser oder Viewport markieren (Strg/Shift für mehrere)")
+        Err(t!("commands.why.mark_features"))
     }
 }
 fn has_features(s: &AppState, _: bool) -> Availability {
     if s.cam_engine.features.is_empty() {
-        Err("keine Features — erst erkennen")
+        Err(t!("commands.why.no_features"))
     } else {
         Ok(())
     }
 }
 fn has_operations(s: &AppState, _: bool) -> Availability {
     if s.cam_engine.operations.is_empty() {
-        Err("keine Operationen — erst Auto-Plan")
+        Err(t!("commands.why.no_operations"))
     } else {
         Ok(())
     }
@@ -262,12 +277,12 @@ fn has_ops_or_features(s: &AppState, i: bool) -> Availability {
     if has_operations(s, i).is_ok() || has_features(s, i).is_ok() {
         Ok(())
     } else {
-        Err("keine Features und keine Operationen")
+        Err(t!("commands.why.no_features_no_ops"))
     }
 }
 fn has_selection(s: &AppState, _: bool) -> Availability {
     if s.scene.selection.is_empty() {
-        Err("nichts ausgewählt")
+        Err(t!("commands.why.nothing_selected"))
     } else {
         Ok(())
     }
@@ -276,20 +291,20 @@ fn has_stock(s: &AppState, _: bool) -> Availability {
     if s.cam.stock.is_some() {
         Ok(())
     } else {
-        Err("kein Rohteil")
+        Err(t!("commands.why.no_stock"))
     }
 }
 fn has_any_path(s: &AppState, _: bool) -> Availability {
     if s.cam.active_toolpath.is_some() || !s.cam.toolpaths.is_empty() {
         Ok(())
     } else {
-        Err("keine Werkzeugbahn")
+        Err(t!("commands.why.no_toolpath"))
     }
 }
 fn can_place_wcs(s: &AppState, i: bool) -> Availability {
     has_any_path(s, i)?;
     if s.cam.is_toolpath_placed_on_wcs() {
-        Err("Bahn liegt bereits an WCS")
+        Err(t!("commands.why.already_on_wcs"))
     } else {
         Ok(())
     }
@@ -298,13 +313,13 @@ fn is_placed_wcs(s: &AppState, _: bool) -> Availability {
     if s.cam.is_toolpath_placed_on_wcs() {
         Ok(())
     } else {
-        Err("Bahn liegt nicht an WCS")
+        Err(t!("commands.why.not_on_wcs"))
     }
 }
 fn has_selected_op(s: &AppState, _: bool) -> Availability {
     match s.cam_engine.selected_operation {
         Some(id) if s.cam_engine.operation(id).is_some() => Ok(()),
-        _ => Err("keine Operation ausgewählt"),
+        _ => Err(t!("commands.why.no_op_selected")),
     }
 }
 fn selected_op_has_path(s: &AppState, i: bool) -> Availability {
@@ -312,12 +327,12 @@ fn selected_op_has_path(s: &AppState, i: bool) -> Availability {
     let id = s.cam_engine.selected_operation.unwrap();
     match s.cam_engine.operation(id).and_then(|o| o.toolpath_id) {
         Some(_) => Ok(()),
-        None => Err("ausgewählte Operation hat keine Bahn"),
+        None => Err(t!("commands.why.op_without_path")),
     }
 }
 fn has_toolpaths(s: &AppState, _: bool) -> Availability {
     if s.cam.toolpaths.is_empty() {
-        Err("keine Werkzeugbahn")
+        Err(t!("commands.why.no_toolpath"))
     } else {
         Ok(())
     }
@@ -370,8 +385,8 @@ fn r_part_mount_rotary(state: &mut AppState, ctx: &mut CommandCtx) {
         }
         // Visible: the status line alone was overlooked („nichts passiert“).
         Err(e) => {
-            state.status = format!("Auf A-Achse: {e}");
-            state.error = Some(format!("Auf A-Achse spannen nicht möglich: {e}"));
+            state.status = t!("commands.mount_rotary_failed", e = e);
+            state.error = Some(t!("commands.mount_rotary_impossible", e = e));
             state.show_error_modal = true;
         }
     }
@@ -430,17 +445,17 @@ fn r_zoom_model(s: &mut AppState, _: &mut CommandCtx) {
 }
 fn r_zoom_selection(s: &mut AppState, _: &mut CommandCtx) {
     if let Some(bb) = crate::cam::CamSession::selection_world_aabb(&s.scene) {
-        zoom_to(s, bb, "Zoom auf Auswahl");
+        zoom_to(s, bb, t!("commands.zoom_selection"));
     }
 }
 fn r_zoom_toolpath(s: &mut AppState, _: &mut CommandCtx) {
     if let Some(bb) = s.cam.active_toolpath_aabb() {
-        zoom_to(s, bb, "Zoom auf Werkzeugbahn");
+        zoom_to(s, bb, t!("commands.zoom_toolpath"));
     }
 }
 fn r_zoom_stock(s: &mut AppState, _: &mut CommandCtx) {
     if let Some(bb) = s.cam.stock_aabb() {
-        zoom_to(s, bb, "Zoom auf Rohteil");
+        zoom_to(s, bb, t!("commands.zoom_stock"));
     }
 }
 fn r_zoom_wcs(s: &mut AppState, _: &mut CommandCtx) {
@@ -458,7 +473,7 @@ fn r_zoom_wcs(s: &mut AppState, _: &mut CommandCtx) {
     let bb = s.cam.wcs_focus_aabb(extent);
     s.viewport.camera.fit_aabb(&bb, 1.0);
     s.viewport.camera.set_pivot(s.cam.wcs_origin);
-    s.status = "Zoom auf WCS".into();
+    s.status = t!("commands.zoom_wcs").into();
 }
 fn r_show_grid(s: &mut AppState, _: &mut CommandCtx) {
     s.viewport.show_grid = !s.viewport.show_grid;
@@ -472,9 +487,9 @@ fn r_show_bbox(s: &mut AppState, _: &mut CommandCtx) {
 fn r_show_feature_outlines(s: &mut AppState, _: &mut CommandCtx) {
     s.viewport.show_feature_outlines = !s.viewport.show_feature_outlines;
     s.status = if s.viewport.show_feature_outlines {
-        "Feature Box eingeblendet".into()
+        t!("commands.feature_box_shown").into()
     } else {
-        "Feature Box ausgeblendet".into()
+        t!("commands.feature_box_hidden").into()
     };
 }
 fn r_show_toolpaths(s: &mut AppState, _: &mut CommandCtx) {
@@ -510,7 +525,7 @@ fn r_path_load_wcs(s: &mut AppState, ctx: &mut CommandCtx) {
 }
 fn r_path_clear(s: &mut AppState, _: &mut CommandCtx) {
     s.cam.clear_toolpaths(&mut s.scene);
-    s.status = "Werkzeugbahnen entfernt".into();
+    s.status = t!("commands.toolpaths_removed").into();
 }
 fn r_check_collision(s: &mut AppState, _: &mut CommandCtx) {
     match s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, true) {
@@ -520,7 +535,7 @@ fn r_check_collision(s: &mut AppState, _: &mut CommandCtx) {
                 s.meshes_dirty = true;
             }
         }
-        Err(err) => s.status = format!("Bahnprüfung: {err}"),
+        Err(err) => s.status = t!("commands.path_check_failed", err = err),
     }
 }
 fn r_check_next_hit(s: &mut AppState, _: &mut CommandCtx) {
@@ -533,7 +548,7 @@ fn r_report_collision(s: &mut AppState, ctx: &mut CommandCtx) {
 }
 fn r_rest_open(s: &mut AppState, _: &mut CommandCtx) {
     s.rest_window.open = true;
-    s.status = "Restbearbeitung: Panel geöffnet (keine CAM-Neuberechnung)".into();
+    s.status = t!("commands.rest_opened").into();
 }
 fn r_export_world(s: &mut AppState, ctx: &mut CommandCtx) {
     export_toolpath(s, ctx, false);
@@ -555,10 +570,10 @@ fn r_sim_play_pause(s: &mut AppState, _: &mut CommandCtx) {
         // Catch up remaining-stock mesh after play (skipped while playing).
         s.cam.rebuild_heightfield(false);
         refresh_after_jump(s);
-        s.status = "Pause".into();
+        s.status = t!("commands.pause").into();
     } else {
         s.cam.playback.play();
-        s.status = "Play".into();
+        s.status = t!("commands.play").into();
     }
 }
 fn r_sim_start(s: &mut AppState, _: &mut CommandCtx) {
@@ -618,7 +633,7 @@ fn r_feature_recognize(s: &mut AppState, _: &mut CommandCtx) {
     // M52: a present plan is only discarded after confirmation (dialog).
     if s.has_plan() {
         s.confirm_rerecognize = true;
-        s.status = "Features neu erkennen verwirft den vorhandenen Plan — bitte bestätigen".into();
+        s.status = t!("commands.rerecognize_confirm").into();
     } else {
         s.rerecognize_features(false);
     }
@@ -674,13 +689,13 @@ pub(crate) struct AutoPlanPrep {
 pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
     // Auto-Plan selects from the persistent tool table (library).
     if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
-        s.status = format!("Werkzeugtabelle: {e}");
+        s.status = t!("commands.tool_table_error", e = e);
         return None;
     }
     s.meshes_dirty = true;
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     if tools.is_empty() {
-        s.status = "Keine Werkzeuge in der Tabelle — Vorbereiten → Tabelle…".into();
+        s.status = t!("commands.no_tools_in_table").into();
         return None;
     }
     let before = op_ids(s);
@@ -709,9 +724,9 @@ pub(crate) fn auto_plan_finish(
     let n_ops = s.cam_engine.operations.len();
     let n_paths = s.cam.toolpaths.len();
     s.status = if n_ops == 0 {
-        format!("{msg} · keine Operation — Geometrie/Maschine prüfen")
+        t!("commands.plan_no_ops", msg = msg)
     } else if n_paths == 0 {
-        format!("{msg} · Planen → Bahnen für sichtbare Werkzeugwege")
+        t!("commands.plan_no_paths", msg = msg)
     } else {
         msg
     };
@@ -732,7 +747,7 @@ fn r_plan_validate(s: &mut AppState, _: &mut CommandCtx) {
     let ok = count(|f| matches!(f, crate::cam::FeasibilityStatus::Feasible));
     let lim = count(|f| matches!(f, crate::cam::FeasibilityStatus::Limited));
     let bad = count(|f| matches!(f, crate::cam::FeasibilityStatus::Infeasible));
-    s.status = format!("Machbarkeit: {ok} ok · {lim} eingeschränkt · {bad} unmöglich");
+    s.status = t!("commands.feasibility", ok = ok, lim = lim, bad = bad);
 }
 fn r_setup_add(s: &mut AppState, _: &mut CommandCtx) {
     let axis = s
@@ -744,10 +759,10 @@ fn r_setup_add(s: &mut AppState, _: &mut CommandCtx) {
     let frame = crate::cam::WcsFrame::from_origin_z(s.cam.wcs_origin, axis);
     let id = s
         .cam_engine
-        .add_setup(format!("Setup {}", s.cam_engine.setups.len() + 1), frame);
+        .add_setup(t!("commands.setup_name", n = s.cam_engine.setups.len() + 1), frame);
     s.cam_engine.activate_setup_wcs(id);
     s.cam.wcs_origin = frame.origin;
-    s.status = format!("Setup angelegt ({})", id.0);
+    s.status = t!("commands.setup_added", id = id.0);
 }
 fn r_plan_toolpaths(s: &mut AppState, _: &mut CommandCtx) {
     // In the app: on a worker thread with a progress card (`app::plan_progress`).
@@ -763,12 +778,12 @@ fn r_plan_toolpaths(s: &mut AppState, _: &mut CommandCtx) {
             s.status = msg;
             s.meshes_dirty = true;
         }
-        Err(err) => s.status = format!("Bahnen: {err}"),
+        Err(err) => s.status = t!("commands.toolpaths_failed", err = err),
     }
 }
 fn r_op_add(s: &mut AppState, _: &mut CommandCtx) {
     let Some(fid) = s.cam_engine.selected_feature else {
-        s.status = "Feature auswählen".into();
+        s.status = t!("commands.select_feature").into();
         return;
     };
     let kind = s
@@ -785,7 +800,7 @@ fn r_op_add(s: &mut AppState, _: &mut CommandCtx) {
     let tool = s.cam.active_tool;
     let setup = s.cam_engine.selected_setup;
     let oid = s.cam_engine.add_operation(fid, kind, tool, setup);
-    s.status = format!("Operation angelegt ({})", oid.0);
+    s.status = t!("commands.op_added", id = oid.0);
 }
 /// M55 — strategy tiles: auto plan for the marked features with this main
 /// strategy (rough / finish / clearing added by the planner). Operations of
@@ -793,17 +808,17 @@ fn r_op_add(s: &mut AppState, _: &mut CommandCtx) {
 pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind) {
     let marked = s.cam_engine.marked_features();
     if marked.is_empty() {
-        s.status = "Feature auswählen".into();
+        s.status = t!("commands.select_feature").into();
         return;
     }
     if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
-        s.status = format!("Werkzeugtabelle: {e}");
+        s.status = t!("commands.tool_table_error", e = e);
         return;
     }
     s.meshes_dirty = true;
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     if tools.is_empty() && kind != crate::cam::OperationKind::ThreeDFinishing {
-        s.status = "Keine Werkzeuge in der Tabelle — Vorbereiten → Tabelle…".into();
+        s.status = t!("commands.no_tools_in_table").into();
         return;
     }
     let origin = s.cam.wcs_origin;
@@ -821,7 +836,7 @@ pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind)
     let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
     s.cam_engine
         .validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
-    s.status = format!("{msg} · Planen → Bahnen für Werkzeugwege");
+    s.status = t!("commands.strategy_planned", msg = msg);
 }
 fn r_strat_face(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::FaceMilling);
@@ -859,19 +874,19 @@ fn r_strat_thread(s: &mut AppState, _: &mut CommandCtx) {
 fn r_strat_chamfer(s: &mut AppState, _: &mut CommandCtx) {
     let marked = s.cam_engine.marked_features();
     if marked.is_empty() {
-        s.status = "Kontur, Tasche oder Fase auswählen".into();
+        s.status = t!("commands.select_chamfer_target").into();
         return;
     }
     let (ids, refused) = s.cam_engine.chamfer_features_for(&marked);
     if ids.is_empty() {
-        s.status = format!("Fasen: {}", refused.join(" · "));
+        s.status = t!("commands.chamfer_refused", list = refused.join(" · "));
         return;
     }
     s.cam_engine.selected_features = ids.clone();
     s.cam_engine.selected_feature = ids.first().copied();
     add_strategy_op(s, crate::cam::OperationKind::Chamfering);
     if !refused.is_empty() {
-        s.status = format!("{} · abgelehnt: {}", s.status, refused.join(" · "));
+        s.status = t!("commands.with_refused", status = &s.status, list = refused.join(" · "));
     }
 }
 fn r_op_remove(s: &mut AppState, _: &mut CommandCtx) {
@@ -879,12 +894,18 @@ fn r_op_remove(s: &mut AppState, _: &mut CommandCtx) {
         // M76: with its toolpath; later paths become outdated.
         s.delete_operation(oid);
     } else {
-        s.status = "Operation auswählen".into();
+        s.status = t!("commands.select_op").into();
     }
 }
 fn stock_status(s: &AppState, prefix: &str, fallback: &str) -> String {
     match s.cam.stock.as_ref().map(|st| st.size()) {
-        Some(sz) => format!("{prefix}: {:.1}×{:.1}×{:.1}", sz.x, sz.y, sz.z),
+        Some(sz) => t!(
+            "commands.stock_size",
+            what = prefix,
+            x = format!("{:.1}", sz.x),
+            y = format!("{:.1}", sz.y),
+            z = format!("{:.1}", sz.z)
+        ),
         None => fallback.into(),
     }
 }
@@ -892,43 +913,43 @@ fn r_stock_selection(s: &mut AppState, _: &mut CommandCtx) {
     match s.cam.set_stock_from_selection(&mut s.scene, 2.0) {
         Ok(_) => {
             s.meshes_dirty = true;
-            s.status = stock_status(s, "Rohteil aus Auswahl", "Rohteil aus Auswahl angelegt");
+            s.status = stock_status(s, t!("commands.stock_from_selection"), t!("commands.stock_from_selection_done"));
         }
-        Err(err) => s.status = format!("Rohteil: {err}"),
+        Err(err) => s.status = t!("commands.stock_error", err = err),
     }
 }
 fn r_stock_model(s: &mut AppState, _: &mut CommandCtx) {
     let Some(bb) = stock_aabb_from_model(s) else {
-        s.status = "Kein Modell-AABB — STEP laden".into();
+        s.status = t!("commands.no_model_aabb").into();
         return;
     };
     match s.cam.set_stock_from_aabb(&mut s.scene, bb, 2.0) {
         Ok(_) => {
             s.meshes_dirty = true;
-            s.status = stock_status(s, "Rohteil angelegt", "Rohteil angelegt");
+            s.status = stock_status(s, t!("commands.stock_created"), t!("commands.stock_created"));
         }
-        Err(err) => s.status = format!("Rohteil: {err}"),
+        Err(err) => s.status = t!("commands.stock_error", err = err),
     }
 }
 fn r_stock_dialog(s: &mut AppState, _: &mut CommandCtx) {
     let Some(bb) = stock_aabb_from_model(s) else {
-        s.status = "Kein Modell-AABB — STEP laden".into();
+        s.status = t!("commands.no_model_aabb").into();
         return;
     };
     s.stock_dialog = Some(crate::ui::stock_dialog::StockDialog::open(s, bb));
 }
 /// Rohteil-Dialog „Anlegen“: build and install; the error stays in the dialog.
 pub(crate) fn create_stock_from_spec(s: &mut AppState) -> Result<(), String> {
-    let bb = stock_aabb_from_model(s).ok_or("Kein Modell-AABB — STEP laden")?;
+    let bb = stock_aabb_from_model(s).ok_or(t!("commands.no_model_aabb"))?;
     let spec = s.stock_spec.clone();
     s.cam.set_stock_from_spec(&mut s.scene, bb, &spec)?;
     s.meshes_dirty = true;
-    s.status = stock_status(s, "Rohteil angelegt", "Rohteil angelegt");
+    s.status = stock_status(s, t!("commands.stock_created"), t!("commands.stock_created"));
     Ok(())
 }
 fn r_stock_clear(s: &mut AppState, _: &mut CommandCtx) {
     s.cam.clear_stock(&mut s.scene);
-    s.status = "Rohteil entfernt".into();
+    s.status = t!("commands.stock_removed").into();
     s.meshes_dirty = true;
 }
 fn r_setup_window(s: &mut AppState, _: &mut CommandCtx) {
@@ -940,15 +961,21 @@ fn r_tools_table(s: &mut AppState, _: &mut CommandCtx) {
     let mat = s.cam.library_material;
     let lib = s.cam.tool_library.clone();
     s.tool_table.load_from_library(&lib, mat);
-    s.status = "Werkzeugtabelle".into();
+    s.status = t!("commands.tool_table").into();
 }
 fn wcs_status(s: &mut AppState, r: Result<(), String>, what: &str) {
     match r {
         Ok(()) => {
             let o = s.cam.wcs_origin;
-            s.status = format!("{what}: ({:.2}, {:.2}, {:.2})", o.x, o.y, o.z);
+            s.status = t!(
+                "commands.wcs_at",
+                what = what,
+                x = format!("{:.2}", o.x),
+                y = format!("{:.2}", o.y),
+                z = format!("{:.2}", o.z)
+            );
         }
-        Err(err) => s.status = format!("WCS: {err}"),
+        Err(err) => s.status = t!("commands.wcs_error", err = err),
     }
 }
 /// The session WCS just set also becomes the active setup's zero (the
@@ -969,7 +996,7 @@ fn r_wcs_selection(s: &mut AppState, _: &mut CommandCtx) {
         .set_wcs_from_selection(&s.scene)
         .map_err(|e| e.to_string());
     let regen = wcs_to_setup(s, &r);
-    wcs_status(s, r, "WCS gesetzt");
+    wcs_status(s, r, t!("commands.wcs_set"));
     if let Some(m) = regen {
         s.status = m;
     }
@@ -977,7 +1004,7 @@ fn r_wcs_selection(s: &mut AppState, _: &mut CommandCtx) {
 fn r_wcs_stock_min(s: &mut AppState, _: &mut CommandCtx) {
     let r = s.cam.set_wcs_from_stock_min().map_err(|e| e.to_string());
     let regen = wcs_to_setup(s, &r);
-    wcs_status(s, r, "WCS Min");
+    wcs_status(s, r, t!("commands.wcs_min"));
     if let Some(m) = regen {
         s.status = m;
     }
@@ -985,40 +1012,40 @@ fn r_wcs_stock_min(s: &mut AppState, _: &mut CommandCtx) {
 fn r_wcs_stock_center(s: &mut AppState, _: &mut CommandCtx) {
     let r = s.cam.set_wcs_from_stock_center().map_err(|e| e.to_string());
     let regen = wcs_to_setup(s, &r);
-    wcs_status(s, r, "WCS Zentrum");
+    wcs_status(s, r, t!("commands.wcs_center"));
     if let Some(m) = regen {
         s.status = m;
     }
 }
 fn r_wcs_reset(s: &mut AppState, _: &mut CommandCtx) {
     s.cam.reset_wcs();
-    s.status = wcs_to_setup(s, &Ok(())).unwrap_or_else(|| "WCS = Welt-Null".into());
+    s.status = wcs_to_setup(s, &Ok(())).unwrap_or_else(|| t!("commands.wcs_world_zero").into());
 }
 fn r_path_place_wcs(s: &mut AppState, _: &mut CommandCtx) {
     match s.cam.place_active_toolpath_on_wcs(&mut s.scene) {
         Ok(()) => {
-            s.status = "Bahn an WCS gelegt (Offset gemerkt)".into();
+            s.status = t!("commands.path_placed").into();
             s.meshes_dirty = true;
         }
-        Err(err) => s.status = format!("WCS legen: {err}"),
+        Err(err) => s.status = t!("commands.place_wcs_error", err = err),
     }
 }
 fn r_path_unplace_wcs(s: &mut AppState, _: &mut CommandCtx) {
     match s.cam.unplace_active_toolpath_from_wcs(&mut s.scene) {
         Ok(()) => {
-            s.status = "Bahn von WCS gelöst".into();
+            s.status = t!("commands.path_unplaced").into();
             s.meshes_dirty = true;
         }
-        Err(err) => s.status = format!("WCS lösen: {err}"),
+        Err(err) => s.status = t!("commands.unplace_wcs_error", err = err),
     }
 }
 fn r_machine_table(s: &mut AppState, _: &mut CommandCtx) {
     match s.cam.add_machine_table(&mut s.scene) {
         Ok(_) => {
-            s.status = "Tisch (tisch.step) geladen".into();
+            s.status = t!("commands.table_loaded").into();
             s.meshes_dirty = true;
         }
-        Err(err) => s.status = format!("Maschinentisch: {err}"),
+        Err(err) => s.status = t!("commands.machine_table_error", err = err),
     }
 }
 /// „Futter ausrichten“ on / off (accepted 2026-12-06): table and chuck
@@ -1028,24 +1055,24 @@ fn r_machine_chuck_align(s: &mut AppState, _: &mut CommandCtx) {
     if s.chuck_align {
         let _ = s.cam.add_machine_table(&mut s.scene);
         s.meshes_dirty = true;
-        s.status = "Futter ausrichten: Pfeil ziehen (Raster 1 mm, Shift 0,1 mm), Esc beendet".into();
+        s.status = t!("commands.chuck_align_on").into();
     } else {
-        s.status = "Futter ausrichten beendet".into();
+        s.status = t!("commands.chuck_align_off").into();
     }
 }
 fn chuck_entered(s: &AppState, _: bool) -> Availability {
     match s.cam.tool_library.machine.kinematics.rotary {
         crate::cam::machine_kinematics::RotaryConfig::Configured(a) if a.chuck.is_some_and(|c| c.is_valid()) => Ok(()),
-        _ => Err("kein Futter eingetragen (Setup → Achsen)"),
+        _ => Err(t!("commands.why.no_chuck")),
     }
 }
 fn r_machine_fixtures(s: &mut AppState, _: &mut CommandCtx) {
     match s.cam.add_fixtures(&mut s.scene) {
         Ok(()) => {
-            s.status = "Spannbacken angelegt".into();
+            s.status = t!("commands.jaws_added").into();
             s.meshes_dirty = true;
         }
-        Err(err) => s.status = format!("Spannmittel: {err}"),
+        Err(err) => s.status = t!("commands.fixtures_error", err = err),
     }
 }
 fn r_machine_plate(s: &mut AppState, _: &mut CommandCtx) {
@@ -1056,8 +1083,8 @@ fn r_machine_plate(s: &mut AppState, _: &mut CommandCtx) {
     match s.cam.set_plate(&mut s.scene, plate) {
         Ok(()) => {
             s.status = match plate {
-                Some(_) => "Opferplatte eingelegt — Bahnen neu berechnen".into(),
-                None => "Opferplatte entfernt — Bahnen neu berechnen".into(),
+                Some(_) => t!("commands.plate_inserted").into(),
+                None => t!("commands.plate_removed").into(),
             };
             s.meshes_dirty = true;
         }
@@ -1066,7 +1093,7 @@ fn r_machine_plate(s: &mut AppState, _: &mut CommandCtx) {
 }
 fn r_machine_clear(s: &mut AppState, _: &mut CommandCtx) {
     s.cam.clear_machine(&mut s.scene);
-    s.status = "Maschine/Spannmittel entfernt".into();
+    s.status = t!("commands.machine_removed").into();
     s.meshes_dirty = true;
 }
 fn r_search(_: &mut AppState, ctx: &mut CommandCtx) {
@@ -1079,10 +1106,11 @@ fn r_op_toggle(s: &mut AppState, _: &mut CommandCtx) {
     if let Some(op) = s.cam_engine.operation_mut(id) {
         op.enabled = !op.enabled;
         let (name, on) = (op.name.clone(), op.enabled);
-        s.status = format!(
-            "Operation {name} {} — Bahnen neu berechnen, um den Plan zu aktualisieren",
-            if on { "aktiviert" } else { "deaktiviert" }
-        );
+        s.status = if on {
+            t!("commands.op_enabled", name = name)
+        } else {
+            t!("commands.op_disabled", name = name)
+        };
     }
 }
 fn r_op_focus(s: &mut AppState, _: &mut CommandCtx) {
@@ -1096,11 +1124,11 @@ fn r_op_focus(s: &mut AppState, _: &mut CommandCtx) {
 }
 fn r_op_deselect(s: &mut AppState, _: &mut CommandCtx) {
     s.cam_engine.selected_operation = None;
-    s.status = "Operation abgewählt".into();
+    s.status = t!("commands.op_deselected").into();
 }
 fn has_ops_in_order(s: &AppState, _: bool) -> Availability {
     if crate::ui::process_bar::ordered_ops(s).is_empty() {
-        Err("keine Operationen")
+        Err(t!("commands.why.no_ops"))
     } else {
         Ok(())
     }
@@ -1121,9 +1149,9 @@ fn r_findings_toggle(s: &mut AppState, _: &mut CommandCtx) {
 fn r_opt_auto_wcs(s: &mut AppState, _: &mut CommandCtx) {
     s.cam.auto_place_on_wcs = !s.cam.auto_place_on_wcs;
     s.status = if s.cam.auto_place_on_wcs {
-        "Auto WCS: an".into()
+        t!("commands.auto_wcs_on").into()
     } else {
-        "Auto WCS: aus".into()
+        t!("commands.auto_wcs_off").into()
     };
 }
 
@@ -1132,11 +1160,9 @@ fn r_opt_auto_wcs(s: &mut AppState, _: &mut CommandCtx) {
 // ---------------------------------------------------------------------------
 
 macro_rules! cmd {
-    ($id:literal, $label:literal, $short:literal, $icon:ident, $key:expr, $avail:path, $run:path) => {
+    ($id:literal, $icon:ident, $key:expr, $avail:path, $run:path) => {
         CommandSpec {
             id: $id,
-            label: $label,
-            short: $short,
             icon: IconKind::$icon,
             key: $key,
             available: $avail,
@@ -1149,8 +1175,6 @@ static REGISTRY: &[CommandSpec] = &[
     // Datei / Hilfe
     cmd!(
         "file.open_step",
-        "STEP öffnen…",
-        "STEP",
         Open,
         None,
         not_importing,
@@ -1158,8 +1182,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "file.load_project",
-        "CAM-Projekt laden…",
-        "CAM laden",
         Folder,
         None,
         always,
@@ -1167,8 +1189,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "file.save_project",
-        "CAM-Projekt speichern…",
-        "CAM speichern",
         Save,
         None,
         always,
@@ -1176,8 +1196,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "help.about",
-        "Über cam-develop",
-        "Über",
         About,
         None,
         always,
@@ -1185,18 +1203,14 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "help.shortcuts",
-        "CAM-Tastaturkürzel",
-        "Kürzel",
         Help,
         None,
         always,
         r_shortcuts
     ),
-    cmd!("app.quit", "Beenden", "Beenden", Quit, None, always, r_quit),
+    cmd!("app.quit", Quit, None, always, r_quit),
     cmd!(
         "app.search",
-        "Befehl suchen…",
-        "Suchen",
         Zoom,
         Some("S / Strg+K"),
         always,
@@ -1205,8 +1219,6 @@ static REGISTRY: &[CommandSpec] = &[
     // Ansicht
     cmd!(
         "view.iso",
-        "Ansicht isometrisch",
-        "Iso",
         Iso,
         None,
         always,
@@ -1214,8 +1226,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "view.front",
-        "Ansicht vorne",
-        "Vorne",
         View,
         None,
         always,
@@ -1223,8 +1233,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "view.top",
-        "Ansicht oben",
-        "Oben",
         View,
         None,
         always,
@@ -1232,8 +1240,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "view.right",
-        "Ansicht rechts",
-        "Rechts",
         View,
         None,
         always,
@@ -1241,8 +1247,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "view.back",
-        "Ansicht hinten",
-        "Hinten",
         View,
         None,
         always,
@@ -1250,8 +1254,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "view.left",
-        "Ansicht links",
-        "Links",
         View,
         None,
         always,
@@ -1259,8 +1261,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "view.bottom",
-        "Ansicht unten",
-        "Unten",
         View,
         None,
         always,
@@ -1268,8 +1268,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "view.reset",
-        "Kamera zurücksetzen",
-        "Reset",
         Zoom,
         None,
         always,
@@ -1277,8 +1275,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "zoom.model",
-        "Zoom auf Modell",
-        "Modell",
         Zoom,
         None,
         always,
@@ -1286,8 +1282,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "zoom.selection",
-        "Zoom auf Auswahl",
-        "Auswahl",
         Zoom,
         None,
         always,
@@ -1295,8 +1289,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "zoom.toolpath",
-        "Zoom auf Werkzeugbahn",
-        "Bahn",
         Zoom,
         None,
         has_active_toolpath_aabb,
@@ -1304,8 +1296,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "zoom.stock",
-        "Zoom auf Rohteil",
-        "Rohteil",
         Zoom,
         None,
         has_stock_aabb,
@@ -1313,8 +1303,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "zoom.wcs",
-        "Zoom auf WCS",
-        "WCS",
         Wcs,
         None,
         always,
@@ -1322,8 +1310,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "show.grid",
-        "Raster ein/aus",
-        "Raster",
         Grid,
         None,
         always,
@@ -1331,8 +1317,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "show.axes",
-        "Achsen ein/aus",
-        "Achsen",
         View,
         None,
         always,
@@ -1340,8 +1324,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "show.feature_outlines",
-        "Feature Box",
-        "Feature Box",
         Feature,
         None,
         always,
@@ -1349,8 +1331,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "show.bbox",
-        "Begrenzungsboxen ein/aus",
-        "BBox",
         Stock,
         None,
         always,
@@ -1358,8 +1338,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "show.toolpaths",
-        "Werkzeugbahnen ein/aus",
-        "Bahnen",
         Path,
         None,
         always,
@@ -1367,8 +1345,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "display.shaded",
-        "Darstellung schattiert",
-        "Shaded",
         Shaded,
         None,
         always,
@@ -1376,8 +1352,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "display.edges",
-        "Darstellung schattiert mit Kanten",
-        "+Edges",
         Shaded,
         None,
         always,
@@ -1385,8 +1359,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "display.wire",
-        "Darstellung Drahtmodell",
-        "Wire",
         Grid,
         None,
         always,
@@ -1394,8 +1366,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "display.hlr",
-        "Darstellung verdeckte Kanten",
-        "HLR",
         View,
         None,
         always,
@@ -1403,8 +1373,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "tess.coarse",
-        "Tessellierung grob",
-        "Grob",
         Tess,
         None,
         always,
@@ -1412,8 +1380,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "tess.medium",
-        "Tessellierung mittel",
-        "Mittel",
         Tess,
         None,
         always,
@@ -1421,8 +1387,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "tess.fine",
-        "Tessellierung fein",
-        "Fein",
         Tess,
         None,
         always,
@@ -1431,8 +1395,6 @@ static REGISTRY: &[CommandSpec] = &[
     // Bahn / Prüfung / Simulation / Export
     cmd!(
         "path.load",
-        "Werkzeugbahn laden…",
-        "Laden",
         Path,
         None,
         always,
@@ -1440,8 +1402,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "path.load_wcs",
-        "Werkzeugbahn laden und an WCS legen…",
-        "an WCS",
         Wcs,
         None,
         always,
@@ -1449,8 +1409,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "path.clear",
-        "Werkzeugbahnen entfernen",
-        "Entfernen",
         Trash,
         None,
         always,
@@ -1458,8 +1416,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "check.collision",
-        "Kollision der aktiven Bahn prüfen",
-        "Kollision",
         Scan,
         None,
         always,
@@ -1467,8 +1423,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "check.next_hit",
-        "Nächster Kollisionstreffer",
-        "Nächster",
         Scan,
         None,
         can_cycle_hits,
@@ -1476,8 +1430,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "report.collision",
-        "Kollisionsbericht exportieren…",
-        "Bericht",
         Export,
         None,
         always,
@@ -1485,8 +1437,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "sim.play_pause",
-        "Wiedergabe / Pause",
-        "Play",
         Play,
         Some("Leertaste"),
         has_toolpaths,
@@ -1494,8 +1444,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "sim.start",
-        "Zum Bahnstart",
-        "Start",
         Play,
         Some("Pos1"),
         has_toolpaths,
@@ -1503,8 +1451,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "sim.end",
-        "Zum Bahnende",
-        "Ende",
         Play,
         Some("Ende"),
         has_toolpaths,
@@ -1512,8 +1458,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "sim.step_fwd",
-        "Segment vor",
-        "Seg▶",
         Play,
         Some("→"),
         has_toolpaths,
@@ -1521,8 +1465,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "sim.step_back",
-        "Segment zurück",
-        "◀Seg",
         Play,
         Some("←"),
         has_toolpaths,
@@ -1530,8 +1472,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "sim.next_stop",
-        "Nächster Programmhalt",
-        "Halt▶",
         Play,
         Some("]"),
         has_stops,
@@ -1539,8 +1479,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "sim.prev_stop",
-        "Voriger Programmhalt",
-        "◀Halt",
         Play,
         Some("["),
         has_stops,
@@ -1548,8 +1486,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "sim.next_tool",
-        "Nächster Werkzeugwechsel",
-        "T▶",
         Tool,
         Some("."),
         has_tool_changes,
@@ -1557,8 +1493,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "sim.prev_tool",
-        "Voriger Werkzeugwechsel",
-        "◀T",
         Tool,
         Some(","),
         has_tool_changes,
@@ -1566,8 +1500,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "flow.prev_op",
-        "Vorige Operation (Materialstand danach)",
-        "◀Op",
         Play,
         None,
         has_ops_in_order,
@@ -1575,8 +1507,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "flow.next_op",
-        "Nächste Operation (Materialstand danach)",
-        "Op▶",
         Play,
         None,
         has_ops_in_order,
@@ -1584,8 +1514,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "findings.toggle",
-        "Befunde (Fenster) ein/aus",
-        "Befunde",
         Scan,
         None,
         always,
@@ -1593,8 +1521,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "rest.open",
-        "Restbearbeitung öffnen",
-        "Restbearb.",
         Scan,
         None,
         always,
@@ -1602,8 +1528,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "export.world",
-        "NC exportieren (Welt)…",
-        "Welt",
         Export,
         None,
         can_export,
@@ -1611,8 +1535,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "export.wcs",
-        "NC exportieren (WCS)…",
-        "WCS",
         Export,
         None,
         can_export,
@@ -1620,8 +1542,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "export.program",
-        "NC-Programm exportieren (alle Operationen)…",
-        "Programm",
         Export,
         None,
         can_export,
@@ -1629,8 +1549,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "export.program_setup",
-        "NC-Programm exportieren (Aufspannung)…",
-        "Aufspannung",
         Export,
         None,
         can_export,
@@ -1639,8 +1557,6 @@ static REGISTRY: &[CommandSpec] = &[
     // Features / Planung
     cmd!(
         "feature.recognize",
-        "Features neu erkennen",
-        "Neu erkennen",
         Scan,
         None,
         has_document,
@@ -1648,8 +1564,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "plan.dialog",
-        "Auto-Plan… (Schlichtaufmaß Planflächen abfragen)",
-        "Auto-Plan",
         Path,
         None,
         has_document,
@@ -1657,8 +1571,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "plan.auto",
-        "Automatisch planen",
-        "Auto-Plan",
         Path,
         None,
         has_features,
@@ -1666,8 +1578,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "plan.validate",
-        "Machbarkeit prüfen",
-        "Prüfen",
         Scan,
         None,
         has_ops_or_features,
@@ -1675,8 +1585,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "setup.add",
-        "Aufspannung anlegen",
-        "Setup+",
         Wcs,
         None,
         has_features,
@@ -1684,29 +1592,25 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "plan.toolpaths",
-        "Bahnen berechnen",
-        "Bahnen",
         Path,
         None,
         has_operations,
         r_plan_toolpaths
     ),
     // M54 — Planen → Strategien (operation on the marked feature)
-    cmd!("strat.face", "Planfräsen", "Planfräsen", StratFace, None, feature_selected, r_strat_face),
-    cmd!("strat.stock", "Stock-Räumen", "Räumen", Stock, None, feature_selected, r_strat_stock),
-    cmd!("strat.pocket", "Taschenfräsen", "Tasche", StratPocket, None, feature_selected, r_strat_pocket),
-    cmd!("strat.adaptive", "Adaptives Räumen", "Adaptiv", StratAdaptive, None, feature_selected, r_strat_adaptive),
-    cmd!("strat.contour", "Konturfräsen", "Kontur", StratContour, None, feature_selected, r_strat_contour),
-    cmd!("strat.slot", "Nutfräsen", "Nut", StratSlot, None, feature_selected, r_strat_slot),
-    cmd!("strat.drill", "Bohren", "Bohren", StratDrill, None, feature_selected, r_strat_drill),
-    cmd!("strat.3d", "3D-Schlichten", "3D-Schlicht", Strat3D, None, feature_selected, r_strat_3d),
-    cmd!("strat.chamfer", "Fasen (Kante brechen / Modellfase)", "Fasen", StratContour, None, feature_selected, r_strat_chamfer),
-    cmd!("strat.thread", "Gewindefräsen (Bohrung innen / Zapfen außen)", "Gewinde", StratDrill, None, feature_selected, r_strat_thread),
-    cmd!("strat.engrave", "Gravieren (Gravur-Feature: Mittellinie, Schaft-/Kegelfräser oder Stichel)", "Gravieren", StratSlot, None, feature_selected, r_strat_engrave),
+    cmd!("strat.face", StratFace, None, feature_selected, r_strat_face),
+    cmd!("strat.stock", Stock, None, feature_selected, r_strat_stock),
+    cmd!("strat.pocket", StratPocket, None, feature_selected, r_strat_pocket),
+    cmd!("strat.adaptive", StratAdaptive, None, feature_selected, r_strat_adaptive),
+    cmd!("strat.contour", StratContour, None, feature_selected, r_strat_contour),
+    cmd!("strat.slot", StratSlot, None, feature_selected, r_strat_slot),
+    cmd!("strat.drill", StratDrill, None, feature_selected, r_strat_drill),
+    cmd!("strat.3d", Strat3D, None, feature_selected, r_strat_3d),
+    cmd!("strat.chamfer", StratContour, None, feature_selected, r_strat_chamfer),
+    cmd!("strat.thread", StratDrill, None, feature_selected, r_strat_thread),
+    cmd!("strat.engrave", StratSlot, None, feature_selected, r_strat_engrave),
     cmd!(
         "op.add",
-        "Operation anlegen",
-        "Op+",
         Tool,
         None,
         has_features,
@@ -1714,8 +1618,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "op.remove",
-        "Operation löschen",
-        "Op−",
         Trash,
         None,
         has_operations,
@@ -1723,8 +1625,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "op.toggle_enabled",
-        "Operation aktivieren/deaktivieren",
-        "Ein/Aus",
         Tool,
         None,
         has_selected_op,
@@ -1732,8 +1632,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "op.focus",
-        "Bahn der Operation zeigen",
-        "Zeigen",
         Zoom,
         None,
         selected_op_has_path,
@@ -1741,8 +1639,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "op.deselect",
-        "Operation abwählen",
-        "Schließen",
         Quit,
         None,
         has_selected_op,
@@ -1751,29 +1647,23 @@ static REGISTRY: &[CommandSpec] = &[
     // Lage des Teils
     cmd!(
         "part.lay_face",
-        "Seite auf Tisch (gewählte ebene Fläche nach unten)",
-        "Seite auf Tisch",
         Stock,
         None,
         one_face_selected,
         r_part_lay_face
     ),
-    cmd!("part.rot_z_ccw", "Teil um Z drehen, 90° links herum", "Z +90°", Stock, None, model_idle, r_part_rot_ccw),
+    cmd!("part.rot_z_ccw", Stock, None, model_idle, r_part_rot_ccw),
     cmd!(
         "part.mount_rotary",
-        "Teil im Dreibackenfutter der Drehachse spannen (Achse auf die Drehachse, Einspannlänge aus Setup → Achsen)",
-        "Auf A-Achse",
         Stock,
         None,
         model_idle,
         r_part_mount_rotary
     ),
-    cmd!("part.rot_z_cw", "Teil um Z drehen, 90° rechts herum", "Z −90°", Stock, None, model_idle, r_part_rot_cw),
+    cmd!("part.rot_z_cw", Stock, None, model_idle, r_part_rot_cw),
     // Rohteil / Werkzeuge / WCS / Maschine
     cmd!(
         "stock.from_selection",
-        "Rohteil aus Auswahl",
-        "Auswahl",
         Stock,
         None,
         has_selection,
@@ -1781,8 +1671,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "stock.dialog",
-        "Rohteil anlegen… (rund / rechteckig, Aufmaß oder Maße)",
-        "Modell",
         Stock,
         None,
         has_document,
@@ -1790,8 +1678,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "stock.from_model",
-        "Rohteil aus Modell (2 mm Aufmaß, ohne Dialog)",
-        "Modell",
         Stock,
         None,
         has_document,
@@ -1799,8 +1685,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "stock.clear",
-        "Rohteil entfernen",
-        "Rohteil",
         Trash,
         None,
         always,
@@ -1808,8 +1692,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "app.setup",
-        "Setup (Maschine, Halter, Arbeitsraum, Anzeige)",
-        "Setup",
         Machine,
         None,
         always,
@@ -1817,8 +1699,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "tools.table",
-        "Werkzeugtabelle…",
-        "Tabelle…",
         Tool,
         None,
         always,
@@ -1826,8 +1706,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "wcs.from_selection",
-        "WCS aus Auswahl",
-        "Auswahl",
         Wcs,
         None,
         has_selection,
@@ -1835,8 +1713,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "wcs.stock_min",
-        "WCS auf Rohteil-Minimum",
-        "Roh Min",
         Wcs,
         None,
         has_stock,
@@ -1844,8 +1720,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "wcs.stock_center",
-        "WCS auf Rohteil-Zentrum",
-        "Roh Ztr",
         Wcs,
         None,
         has_stock,
@@ -1853,8 +1727,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "wcs.reset",
-        "WCS auf Welt-Null",
-        "Null",
         Wcs,
         None,
         always,
@@ -1862,8 +1734,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "path.place_wcs",
-        "Bahn an WCS legen",
-        "Bahn→WCS",
         Path,
         None,
         can_place_wcs,
@@ -1871,8 +1741,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "path.unplace_wcs",
-        "Bahn von WCS lösen",
-        "Lösen",
         Path,
         None,
         is_placed_wcs,
@@ -1880,8 +1748,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "machine.table",
-        "Maschinentisch laden",
-        "Tisch",
         Machine,
         None,
         always,
@@ -1889,8 +1755,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "machine.fixtures",
-        "Spannbacken anlegen",
-        "Spann",
         Machine,
         None,
         always,
@@ -1898,8 +1762,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "machine.chuck_align",
-        "Futter der Drehachse mit dem 3-Achsen-Gizmo ausrichten (Esc beendet)",
-        "Futter",
         Machine,
         None,
         chuck_entered,
@@ -1907,8 +1769,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "machine.plate",
-        "Opferplatte einlegen / entfernen",
-        "Opferplatte",
         Machine,
         None,
         always,
@@ -1916,8 +1776,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "machine.clear",
-        "Maschine/Spannmittel entfernen",
-        "Spannmittel",
         Trash,
         None,
         always,
@@ -1925,8 +1783,6 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!(
         "opt.auto_wcs",
-        "Bahnen automatisch an WCS legen (an/aus)",
-        "Auto WCS",
         Wcs,
         None,
         always,
@@ -1947,7 +1803,7 @@ fn load_cam_project(state: &mut AppState, ctx: &mut CommandCtx) {
             Err(err) => {
                 state.error = Some(err.to_string());
                 state.show_error_modal = true;
-                state.status = format!("Laden fehlgeschlagen: {err}");
+                state.status = t!("commands.load_failed", err = err);
             }
         }
     }
@@ -1958,12 +1814,12 @@ fn save_cam_project(state: &mut AppState, ctx: &mut CommandCtx) {
         let proj = state.project_for_save(&out);
         match crate::cam::save_cam_project(&out, &proj) {
             Ok(()) => {
-                state.status = format!("CAM-Projekt gespeichert: {}", out.display());
+                state.status = t!("commands.project_saved", path = out.display());
             }
             Err(err) => {
                 state.error = Some(err.to_string());
                 state.show_error_modal = true;
-                state.status = format!("Speichern fehlgeschlagen: {err}");
+                state.status = t!("commands.save_failed", err = err);
             }
         }
     }
@@ -1981,12 +1837,9 @@ fn import_toolpath(state: &mut AppState, ctx: &mut CommandCtx, on_wcs: bool) {
                 if on_wcs {
                     let placed = state.cam.is_toolpath_placed_on_wcs();
                     state.status = if placed {
-                        format!("Bahn an WCS gelegt: {}", path.display())
+                        t!("commands.path_loaded_on_wcs", path = path.display())
                     } else {
-                        format!(
-                            "Bahn geladen (WCS=Null, nicht verschoben): {}",
-                            path.display()
-                        )
+                        t!("commands.path_loaded_not_moved", path = path.display())
                     };
                 } else {
                     let n = state
@@ -1997,18 +1850,15 @@ fn import_toolpath(state: &mut AppState, ctx: &mut CommandCtx, on_wcs: bool) {
                         .unwrap_or(0);
                     let tools = state.cam.tools.len();
                     let placed = if state.cam.is_toolpath_placed_on_wcs() {
-                        ", an WCS"
+                        t!("commands.path_loaded_on_wcs_suffix")
                     } else {
                         ""
                     };
-                    state.status = format!(
-                        "Bahn geladen: {} ({} Punkte, {} Werkzeug{}{})",
-                        path.display(),
-                        n,
-                        tools,
-                        if tools == 1 { "" } else { "e" },
-                        placed
-                    );
+                    state.status = if tools == 1 {
+                        t!("commands.path_loaded_one", path = path.display(), n = n, tools = tools, placed = placed)
+                    } else {
+                        t!("commands.path_loaded_many", path = path.display(), n = n, tools = tools, placed = placed)
+                    };
                 }
                 state.meshes_dirty = true;
                 if let Some(sid) = state.cam.toolpath_objects.get(&id).copied() {
@@ -2026,7 +1876,7 @@ fn import_toolpath(state: &mut AppState, ctx: &mut CommandCtx, on_wcs: bool) {
             Err(err) => {
                 state.error = Some(err.to_string());
                 state.show_error_modal = true;
-                state.status = format!("Werkzeugbahn-Fehler: {err}");
+                state.status = t!("commands.toolpath_error", err = err);
             }
         }
     }
@@ -2035,7 +1885,7 @@ fn import_toolpath(state: &mut AppState, ctx: &mut CommandCtx, on_wcs: bool) {
 fn export_collision_report(state: &mut AppState, ctx: &mut CommandCtx) {
     if state.cam.last_path_scan.is_none() {
         if let Err(err) = state.cam.scan_active_path_collisions(Some(&state.cam_engine), &state.scene, false) {
-            state.status = format!("Bahnprüfung: {err}");
+            state.status = t!("commands.path_check_failed", err = err);
             return;
         }
     }
@@ -2044,16 +1894,16 @@ fn export_collision_report(state: &mut AppState, ctx: &mut CommandCtx) {
             .cam
             .active_path()
             .map(|p| p.name.as_str())
-            .unwrap_or("Werkzeugbahn");
+            .unwrap_or(t!("commands.default_path_name"));
         let report = state.cam.last_path_scan.as_ref().unwrap();
         match crate::cam::save_collision_report(&out, report, name) {
             Ok(()) => {
-                state.status = format!("Kollisionsbericht gespeichert: {}", out.display());
+                state.status = t!("commands.report_saved", path = out.display());
             }
             Err(err) => {
                 state.error = Some(err.to_string());
                 state.show_error_modal = true;
-                state.status = format!("Bericht-Export fehlgeschlagen: {err}");
+                state.status = t!("commands.report_failed", err = err);
             }
         }
     }
@@ -2070,17 +1920,17 @@ fn export_refusal_text(
     use crate::cam::rest_machining::accessibility::CollisionStatus;
     let mut why: Vec<String> = Vec::new();
     if d.collision.is_rejecting() {
-        why.push(format!(
-            "Kollision: {}{}",
-            d.collision.label_de(),
-            d.obstacle_name
+        why.push(t!(
+            "commands.refusal.collision",
+            what = d.collision.label_de(),
+            obstacle = d.obstacle_name
                 .as_ref()
                 .map_or(String::new(), |o| format!(" ({o})"))
         ));
     } else if matches!(d.collision, CollisionStatus::Unknown) {
-        why.push(format!(
-            "Kollisionsprüfung nicht möglich{}",
-            d.uncertainty
+        why.push(t!(
+            "commands.refusal.collision_unchecked",
+            detail = d.uncertainty
                 .as_ref()
                 .map_or(String::new(), |u| format!(": {u}"))
         ));
@@ -2095,18 +1945,18 @@ fn export_refusal_text(
     }) {
         let text = match e.geometry_class.as_str() {
             "ToolAssembly" => match &tool.mount {
-                None => format!("{name}: kein Halter zugeordnet → Setup, Standard-Halter"),
-                Some(_) => format!("{name}: Haltermaße nicht bestätigt → Setup, Standard-Halter"),
+                None => t!("commands.refusal.no_holder", name = name),
+                Some(_) => t!("commands.refusal.holder_unconfirmed", name = name),
             },
             "Fixture" => {
-                "Spannmittel nicht bestätigt → Setup, Spannen und Opferplatte (auch „Keine Spannmittel im Arbeitsbereich“)".into()
+                t!("commands.refusal.fixture_unconfirmed").into()
             }
-            "MachineTable" => "Maschinentisch fehlt → VORBEREITEN, Tisch".into(),
-            "WorkpieceBRep" => "CAD-Modell des Werkstücks fehlt → STEP laden".into(),
+            "MachineTable" => t!("commands.refusal.no_table").into(),
+            "WorkpieceBRep" => t!("commands.refusal.no_model").into(),
             _ => format!(
                 "{}: {}",
                 e.object_label,
-                e.restriction_reason.as_deref().unwrap_or("nicht nachgewiesen")
+                e.restriction_reason.as_deref().unwrap_or(t!("commands.refusal.not_proven"))
             ),
         };
         if !why.contains(&text) {
@@ -2114,14 +1964,14 @@ fn export_refusal_text(
         }
     }
     if why.is_empty() {
-        return format!("Export gesperrt: {} · {technical}", d.gui_status);
+        return t!("commands.refusal.blocked_technical", status = &d.gui_status, technical = technical);
     }
     let clear = if d.collision.is_rejecting() || matches!(d.collision, CollisionStatus::Unknown) {
         ""
     } else {
-        " (keine Kollision gefunden)"
+        t!("commands.refusal.no_collision_found")
     };
-    format!("Export gesperrt{clear}:\n• {}", why.join("\n• "))
+    t!("commands.refusal.blocked_list", clear = clear, list = why.join("\n• "))
 }
 
 /// LinuxCNC program frame of the export (start stop, approach, spindle dwell).
@@ -2132,7 +1982,7 @@ fn linuxcnc_post_for(
     frame: &crate::cam::wcs::WcsFrame,
     tool: Option<&crate::cam::tool::CuttingToolSpec>,
 ) -> Result<crate::cam::linuxcnc_post::LinuxCncPost, String> {
-    let tool = tool.ok_or("Export: kein Werkzeug gebunden")?;
+    let tool = tool.ok_or(t!("commands.export.no_tool_bound"))?;
     let axis = state
         .cam_engine
         .operations
@@ -2155,13 +2005,15 @@ fn linuxcnc_post_for(
         .filter_map(|p| p.spindle_rpm)
         .find(|s| *s > max + 0.5)
     {
-        return Err(format!(
-            "Export gesperrt: {s:.0} U/min über der Höchstdrehzahl {max:.0} der Maschine"
+        return Err(t!(
+            "commands.export.rpm_over_max",
+            s = format!("{s:.0}"),
+            max = format!("{max:.0}")
         ));
     }
     let number = tool.pocket.map_or(String::new(), |n| format!("T{n} "));
     let mount = tool.mount.as_ref().map_or(String::new(), |m| {
-        format!(", {} Auskragung {:.1} mm", m.holder, m.stickout)
+        t!("commands.export.tool_mount", holder = &m.holder, stickout = format!("{:.1}", m.stickout))
     });
     Ok(crate::cam::linuxcnc_post::LinuxCncPost {
         tool_label: format!("{number}{}{mount}", tool.name),
@@ -2181,9 +2033,10 @@ fn assert_path_uses_checked_tool(
     let pocket = tool.and_then(|t| t.pocket);
     let mut numbers = tp.points.iter().filter_map(|p| p.tool_number);
     if let Some(t) = numbers.find(|t| Some(*t) != pocket) {
-        return Err(format!(
-            "Export gesperrt: Bahn enthält Werkzeug T{t}, geprüft ist {}",
-            pocket.map_or("kein Werkzeug mit T-Nummer".into(), |n| format!("T{n}"))
+        return Err(t!(
+            "commands.export.other_tool",
+            t = t,
+            checked = pocket.map_or(t!("commands.export.no_t_number").into(), |n| format!("T{n}"))
         ));
     }
     Ok(())
@@ -2210,17 +2063,17 @@ fn export_prechecks(
     if let Some(tool) = bound_tool {
         let profile = crate::cam::heightfield::RemovalProfile::from_tool(tool);
         if !profile.is_supported_for_rest3d() {
-            return Err(format!(
-                "Werkzeugprofil {} (Corner-R={:.3}) hat keine unterstützte 3D-Schneidgeometrie (kein FlatEnd/BallNose-Ersatz)",
-                tool.kind.label(),
-                tool.corner_radius
+            return Err(t!(
+                "commands.export.profile_unsupported",
+                kind = tool.kind.label(),
+                r = format!("{:.3}", tool.corner_radius)
             ));
         }
         if matches!(tool.kind, crate::cam::tool::ToolKind::BallMill) && tool.flute_length + 1e-9 < tool.diameter * 0.5 {
-            return Err(format!(
-                "Kugelfräser: Schneidenlänge {:.3} kleiner als R {:.3}",
-                tool.flute_length,
-                tool.diameter * 0.5
+            return Err(t!(
+                "commands.export.ball_flute_short",
+                flute = format!("{:.3}", tool.flute_length),
+                r = format!("{:.3}", tool.diameter * 0.5)
             ));
         }
     }
@@ -2247,7 +2100,7 @@ fn resolve_toolbar_prepared_export(
 > {
     requested.validate_rigid()?;
     if !tp.has_cutting_move() {
-        return Err("Bahn ohne Fräsbewegung — nichts zu exportieren".into());
+        return Err(t!("commands.export.no_cutting_move").into());
     }
     export_prechecks(state, active_id, bound_tool)?;
     assert_path_uses_checked_tool(tp, bound_tool)?;
@@ -2267,7 +2120,7 @@ fn resolve_toolbar_prepared_export(
                 .unwrap_or(false);
         if same_path {
             let verdict = pkg.coverage_verdict.as_ref().ok_or_else(|| {
-                "Preflight ohne CoverageVerdict — bitte Vorabprüfung erneut ausführen".to_string()
+                t!("commands.export.preflight_no_verdict").to_string()
             })?;
             if let Some(prep) = pkg.prepared_export.as_ref() {
                 if prep.matches_frame(requested) {
@@ -2290,9 +2143,9 @@ fn resolve_toolbar_prepared_export(
                                 || rest.occupancy_revision() != pkg.occupancy_revision
                                 || !pkg.preflight.source_fingerprint.matches_comparison(cmp)
                             {
-                                return Err(format!(
-                                    "Export abgelehnt: {}",
-                                    crate::cam::job_identity::StaleReason::OccupancyChanged
+                                return Err(t!(
+                                    "commands.export.rejected",
+                                    why = crate::cam::job_identity::StaleReason::OccupancyChanged
                                         .label_de()
                                 ));
                             }
@@ -2327,15 +2180,9 @@ fn resolve_toolbar_prepared_export(
                     )?;
                     return Ok((prep, permit));
                 }
-                return Err(format!(
-                    "Angeforderter WCS weicht vom Preflight-Export-WCS ab — \
-                     bitte Preflight mit diesem WCS erneut ausführen \
-                     (kein erneutes Quantisieren einer bereits vorbereiteten Bahn)"
-                ));
+                return Err(t!("commands.export.wcs_differs").into());
             }
-            return Err(
-                "Preflight ohne PreparedExport — bitte Vorabprüfung erneut ausführen".into(),
-            );
+            return Err(t!("commands.export.preflight_no_prepared").into());
         }
     }
     // Phase 14.32.5 — regional pocket FullyMachined gate (cannot bypass via classical path).
@@ -2347,7 +2194,7 @@ fn resolve_toolbar_prepared_export(
     let mut prep = crate::cam::export_fidelity::PreparedExport::prepare(tp, requested)?;
     prep.validate_roundtrip()?;
     let tool = bound_tool.ok_or_else(|| {
-        "Klassischer Export: kein Werkzeug gebunden — Swept/Coverage nicht möglich".to_string()
+        t!("commands.export.classical_no_tool").to_string()
     })?;
     // Real tool axis of the operation (without one: the spindle axis).
     let axis = state
@@ -2412,10 +2259,10 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                 if let Some(op) = linked_op {
                     let setup = op.setup_id.and_then(|sid| state.cam_engine.setup(sid));
                     if let Some(pos) = setup.and_then(|s| s.rotary_position) {
-                        let msg = format!(
-                            "Export verweigert: Aufspannung mit Drehlage {}={:.3}° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)",
-                            pos.axis.label(),
-                            pos.angle_deg
+                        let msg = t!(
+                            "commands.export.rotary_setup",
+                            axis = pos.axis.label(),
+                            angle = format!("{:.3}", pos.angle_deg)
                         );
                         state.error = Some(msg.clone());
                         state.show_error_modal = true;
@@ -2458,10 +2305,10 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                                         < 1.0 - 1e-12)
                         });
                         if let Some(s) = shared {
-                            let msg = format!(
-                                "Export gesperrt: {} ist auch der Nullpunkt von „{}“ mit anderer Lage",
-                                slot.label(),
-                                s.name
+                            let msg = t!(
+                                "commands.export.offset_shared",
+                                slot = slot.label(),
+                                name = &s.name
                             );
                             state.error = Some(msg.clone());
                             state.show_error_modal = true;
@@ -2502,9 +2349,9 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                 match result {
                     Ok(()) => {
                         state.status = if wcs {
-                            format!("Werkzeugbahn exportiert (WCS-Frame): {}", out.display())
+                            t!("commands.export.done_wcs", path = out.display())
                         } else {
-                            format!("Werkzeugbahn exportiert (Welt): {}", out.display())
+                            t!("commands.export.done_world", path = out.display())
                         };
                         if let Some(n) = envelope_unchecked_note(state) {
                             state.status.push_str(&format!(" · {n}"));
@@ -2514,10 +2361,10 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                         state.error = Some(err.to_string());
                         state.show_error_modal = true;
                         let text = one_line(&err.to_string());
-                        state.status = if text.starts_with("Export gesperrt") {
+                        state.status = if text.starts_with(t!("commands.export.blocked")) {
                             text
                         } else {
-                            format!("Export-Fehler: {text}")
+                            t!("commands.export.error", text = text)
                         };
                     }
                 }
@@ -2548,13 +2395,13 @@ fn export_program(state: &mut AppState, ctx: &mut CommandCtx, only_setup: bool) 
         .and_then(|text| crate::cam::toolpath_export::write_gcode_atomic(&out, &text).map_err(|e| e.to_string()));
     match result {
         Ok(()) => {
-            state.status = format!("NC-Programm exportiert: {}", out.display());
+            state.status = t!("commands.export.program_done", path = out.display());
             if let Some(n) = envelope_unchecked_note(state) {
                 state.status.push_str(&format!(" · {n}"));
             }
         }
         Err(e) => {
-            let msg = if e.starts_with("Export") { e } else { format!("Export verweigert: {e}") };
+            let msg = if e.starts_with("Export") { e } else { t!("commands.export.refused", e = e) };
             state.error = Some(msg.clone());
             state.show_error_modal = true;
             state.status = one_line(&msg);
@@ -2564,10 +2411,8 @@ fn export_program(state: &mut AppState, ctx: &mut CommandCtx, only_setup: bool) 
 
 /// The export checks the work envelope only when it is entered (Setup →
 /// Arbeitsraum, machine data); said in the status and the program.
-const ENVELOPE_UNCHECKED: &str = "Arbeitsraum nicht eingetragen (Setup) — nicht geprüft";
-
 fn envelope_unchecked_note(state: &AppState) -> Option<&'static str> {
-    (state.cam.work_envelope_enabled && state.cam.work_envelope.is_none()).then_some(ENVELOPE_UNCHECKED)
+    (state.cam.work_envelope_enabled && state.cam.work_envelope.is_none()).then(|| t!("commands.export.envelope_unchecked"))
 }
 
 fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, String> {
@@ -2593,7 +2438,7 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
         let tp = state.cam.toolpaths[&id].clone();
         let setup = op.setup_id.and_then(|sid| state.cam_engine.setup(sid)).cloned();
         let named = |e: String| format!("{}: {e}", op.name);
-        let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t)).cloned().ok_or_else(|| named("kein Werkzeug".into()))?;
+        let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t)).cloned().ok_or_else(|| named(t!("commands.export.no_tool").into()))?;
         // Axis, rotary, profile, ball mill: in `export_prechecks` (W1.4).
         export_prechecks(state, id, Some(&tool)).map_err(named)?;
         let pos = setup.as_ref().and_then(|s| s.rotary_position);
@@ -2605,10 +2450,10 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
                 let f = offset_frame_on_axis(&base, a.axis_machine, c, p.angle_deg);
                 let own = setup.as_ref().map(|s| s.frame.orientation).unwrap_or_default();
                 if f.orientation.dot(own).abs() < 1.0 - 1e-9 {
-                    return Err(named(format!(
-                        "Lage der Aufspannung passt nicht zu G54 gedreht um {}={:.3}° — G54 und Drehachse prüfen",
-                        p.axis.label(),
-                        p.angle_deg
+                    return Err(named(t!(
+                        "commands.export.rotary_frame_mismatch",
+                        axis = p.axis.label(),
+                        angle = format!("{:.3}", p.angle_deg)
                     )));
                 }
                 (f, WcsSlot::G54)
@@ -2627,7 +2472,7 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
                 s.wcs_slot == slot
                     && ((s.frame.origin - frame.origin).length() > 1e-6 || s.frame.orientation.dot(frame.orientation).abs() < 1.0 - 1e-12)
             }) {
-                return Err(named(format!("{} ist auch der Nullpunkt von „{}“ mit anderer Lage", slot.label(), o.name)));
+                return Err(named(t!("commands.export.offset_shared_short", slot = slot.label(), name = &o.name)));
             }
         }
         let (prep, permit) = resolve_toolbar_prepared_export(state, id, &tp, &frame, true, Some(&tool)).map_err(named)?;
@@ -2649,12 +2494,12 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
                 }
             };
             if centre.is_none() {
-                add("Arbeitsraum quer zur Drehachse und Tisch nicht geprüft — Achsmitte unbekannt (Setup)");
+                add(t!("commands.export.rotary_envelope_unchecked"));
             }
             if state.cam.plate().is_some() {
-                add("Opferplatte gilt nicht in Drehlage");
+                add(t!("commands.export.plate_not_rotary"));
             }
-            add("Spannmittel gelten als mitdrehend (Futter/Reitstock)");
+            add(t!("commands.export.fixtures_rotate"));
         }
         sections.push(ProgramSection {
             title: op.name.clone(),
@@ -2666,7 +2511,7 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
         });
     }
     if sections.is_empty() {
-        return Err("keine Operation mit Bahn".into());
+        return Err(t!("commands.export.no_op_with_path").into());
     }
     let frame = ProgramFrame {
         retract_g53_z: machine.retract_g53_z,

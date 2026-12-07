@@ -7,8 +7,8 @@ static PENDING_OPEN: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub fn pick_step_file() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .add_filter("STEP", &["step", "stp", "STEP", "STP"])
-        .add_filter("Alle Dateien", &["*"])
-        .set_title("STEP-Datei öffnen")
+        .add_filter(t!("dialogs.all_files"), &["*"])
+        .set_title(t!("dialogs.open_step"))
         .pick_file()
 }
 
@@ -16,11 +16,11 @@ pub fn pick_step_file() -> Option<PathBuf> {
 pub fn pick_toolpath_file() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .add_filter(
-            "Werkzeugbahn",
+            t!("dialogs.toolpath"),
             &["nc", "cnc", "gcode", "ngc", "path", "txt"],
         )
-        .add_filter("Alle Dateien", &["*"])
-        .set_title("Werkzeugbahn öffnen")
+        .add_filter(t!("dialogs.all_files"), &["*"])
+        .set_title(t!("dialogs.open_toolpath"))
         .pick_file()
 }
 
@@ -28,37 +28,37 @@ pub fn pick_toolpath_file() -> Option<PathBuf> {
 pub fn save_toolpath_file() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .add_filter("NC / G-code", &["nc", "ngc", "gcode"])
-        .add_filter("Alle Dateien", &["*"])
+        .add_filter(t!("dialogs.all_files"), &["*"])
         .set_file_name("toolpath.nc")
-        .set_title("Werkzeugbahn exportieren")
+        .set_title(t!("dialogs.export_toolpath"))
         .save_file()
 }
 
 /// Save dialog for a path-collision report (.txt / .csv).
 pub fn save_collision_report_file() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .add_filter("Textbericht", &["txt"])
+        .add_filter(t!("dialogs.text_report"), &["txt"])
         .add_filter("CSV", &["csv"])
-        .add_filter("Alle Dateien", &["*"])
-        .set_file_name("kollisionsbericht.txt")
-        .set_title("Kollisionsbericht exportieren")
+        .add_filter(t!("dialogs.all_files"), &["*"])
+        .set_file_name(t!("dialogs.collision_report_file"))
+        .set_title(t!("dialogs.export_collision_report"))
         .save_file()
 }
 
 pub fn save_cam_project_file() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .add_filter("CAM-Projekt", &["camproj"])
-        .add_filter("Alle Dateien", &["*"])
+        .add_filter(t!("dialogs.cam_project"), &["camproj"])
+        .add_filter(t!("dialogs.all_files"), &["*"])
         .set_file_name("session.camproj")
-        .set_title("CAM-Projekt speichern")
+        .set_title(t!("dialogs.save_project"))
         .save_file()
 }
 
 pub fn pick_cam_project_file() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .add_filter("CAM-Projekt", &["camproj"])
-        .add_filter("Alle Dateien", &["*"])
-        .set_title("CAM-Projekt laden")
+        .add_filter(t!("dialogs.cam_project"), &["camproj"])
+        .add_filter(t!("dialogs.all_files"), &["*"])
+        .set_title(t!("dialogs.load_project"))
         .pick_file()
 }
 

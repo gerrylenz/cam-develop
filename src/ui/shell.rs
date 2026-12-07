@@ -215,7 +215,7 @@ pub fn drag_card(
             Sense::click_and_drag(),
         )
         .on_hover_cursor(egui::CursorIcon::Grab)
-        .on_hover_text("Ziehen zum Verschieben · Doppelklick: zurücksetzen");
+        .on_hover_text(t!("shell.card_drag"));
     if resp.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         *offset += resp.drag_delta();

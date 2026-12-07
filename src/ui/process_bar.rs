@@ -89,7 +89,7 @@ pub fn show_findings_window(ctx: &egui::Context, state: &mut AppState) {
     let mut focus: Option<crate::scene::object_id::FeatureId> = None;
     let mut open = true;
     let n = state.cam_engine.machine_findings.len();
-    egui::Window::new(format!("Befunde ({n})"))
+    egui::Window::new(t!("process_bar.findings_title", n = n))
         .id(egui::Id::new("findings_window"))
         .open(&mut open)
         .collapsible(false)
@@ -99,7 +99,7 @@ pub fn show_findings_window(ctx: &egui::Context, state: &mut AppState) {
         .default_pos(ctx.screen_rect().center())
         .show(ctx, |ui| {
             if state.cam_engine.machine_findings.is_empty() {
-                ui.label(egui::RichText::new("Keine Befunde.").color(t.text_dim));
+                ui.label(egui::RichText::new(t!("process_bar.no_findings")).color(t.text_dim));
                 return;
             }
             egui::ScrollArea::vertical().show(ui, |ui| {
@@ -110,7 +110,7 @@ pub fn show_findings_window(ctx: &egui::Context, state: &mut AppState) {
                         ui.painter().circle_filled(dot.center(), 4.0, c);
                         if ui
                             .link(egui::RichText::new(&f.feature_name).strong())
-                            .on_hover_text("Feature auswählen und zeigen")
+                            .on_hover_text(t!("process_bar.select_feature"))
                             .clicked()
                         {
                             focus = Some(f.feature_id);
@@ -133,7 +133,7 @@ pub fn show_findings_window(ctx: &egui::Context, state: &mut AppState) {
             state.viewport.camera.set_pivot(bb.center());
         }
         if let Some(f) = state.cam_engine.feature(fid) {
-            state.status = format!("Feature: {}", f.name);
+            state.status = t!("process_bar.feature_status", name = &f.name);
         }
     }
 }

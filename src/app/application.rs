@@ -158,11 +158,11 @@ impl CamApplication {
         match state.cam.add_machine_table(&mut state.scene) {
             Ok(_) => {
                 state.meshes_dirty = true;
-                state.status = "Tisch geladen".into();
+                state.status = t!("app.table_loaded").into();
             }
             Err(err) => {
                 eprintln!("cam-develop: Tisch nicht geladen: {err}");
-                state.status = format!("Tisch fehlt: {err}");
+                state.status = t!("app.table_missing", err = err);
             }
         }
 
@@ -174,7 +174,7 @@ impl CamApplication {
                 state.meshes_dirty = true;
                 let n = state.cam.tools.len();
                 if n > 0 {
-                    state.status = format!("Tisch geladen · {n} Werkzeuge aus Tabelle");
+                    state.status = t!("app.table_loaded_tools", n = n);
                 }
             }
             Err(err) => {
@@ -1492,7 +1492,7 @@ impl CamApplication {
                 }
             }
             Err(err) => {
-                self.state.status = format!("Auto-Plan: {err}");
+                self.state.status = t!("app.auto_plan_error", err = &err);
                 eprintln!("cam-develop: --auto-plan failed: {err}");
             }
         }
@@ -1538,7 +1538,7 @@ impl CamApplication {
         self.importing = true;
         self.state.error = None;
         self.state.show_error_modal = false;
-        self.state.status = format!("Importiere {} …", path.display());
+        self.state.status = t!("app.importing", path = path.display());
         let tolerance = self.state.tessellation_tolerance;
         let pose = self.import_pose;
         let (tx, rx) = mpsc::channel();
@@ -1578,13 +1578,13 @@ impl CamApplication {
                 if let Some(gpu) = self.gpu.as_mut() {
                     gpu.clear_meshes();
                 }
-                self.state.status = format!(
-                    "Import OK: {} Körper, {} Faces, {} Meshes, {} Dreiecke in {:.2}s",
-                    document.bodies.len(),
-                    document.face_count(),
-                    scene.render_meshes.len(),
-                    document.triangle_count(),
-                    duration.as_secs_f64()
+                self.state.status = t!(
+                    "app.import_ok",
+                    bodies = document.bodies.len(),
+                    faces = document.face_count(),
+                    meshes = scene.render_meshes.len(),
+                    tris = document.triangle_count(),
+                    secs = format!("{:.2}", duration.as_secs_f64())
                 );
                 self.state.import_duration = Some(duration);
                 self.state.last_path = Some(path);
@@ -1599,7 +1599,7 @@ impl CamApplication {
                 if self.state.pending_project.is_some() {
                     // Project load: part back to its place, then the stored plan.
                     self.state.finish_project_load();
-                } else if self.auto_plan_after_import && !msg.starts_with("Feature-Erkennung") {
+                } else if self.auto_plan_after_import && !msg.starts_with(&t!("state.recognition_error", err = "")) {
                     self.pending_auto_plan = true;
                 }
                 self.importing = false;
@@ -1608,7 +1608,7 @@ impl CamApplication {
             Ok(ImportMsg::Failed { message }) => {
                 self.state.error = Some(message.clone());
                 self.state.show_error_modal = true;
-                self.state.status = format!("Import fehlgeschlagen: {message}");
+                self.state.status = t!("app.import_failed", message = &message);
                 self.state.pending_project = None;
                 self.importing = false;
                 self.import_rx = None;
@@ -1618,9 +1618,9 @@ impl CamApplication {
             Err(TryRecvError::Disconnected) => {
                 self.importing = false;
                 self.import_rx = None;
-                self.state.status = "Import-Prozess abgebrochen".into();
+                self.state.status = t!("app.import_aborted").into();
                 self.state.pending_project = None;
-                self.state.error = Some("Import-Prozess abgebrochen".into());
+                self.state.error = Some(t!("app.import_aborted").into());
                 self.state.show_error_modal = true;
             }
         }
@@ -1729,17 +1729,14 @@ impl CamApplication {
         let (mut save, mut discard, mut cancel) = (false, false, false);
         egui::Modal::new(egui::Id::new("quit_unsaved_tools")).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.heading("Ungespeicherte Werkzeugänderungen");
+            ui.heading(t!("app.unsaved_tools_title"));
             ui.separator();
-            ui.label(
-                "Die Werkzeugtabelle wurde übernommen, aber nicht gespeichert. \
-                 Ohne Speichern gehen diese Änderungen beim Beenden verloren.",
-            );
+            ui.label(t!("app.unsaved_tools_body"));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                save = crate::ui::chrome::icon_button(ui, "save", "Speichern und beenden").clicked();
-                discard = crate::ui::chrome::icon_button(ui, "warning", "Ohne Speichern beenden").clicked();
-                cancel = crate::ui::chrome::icon_button(ui, "close", "Abbrechen").clicked();
+                save = crate::ui::chrome::icon_button(ui, "save", t!("app.save_and_quit")).clicked();
+                discard = crate::ui::chrome::icon_button(ui, "warning", t!("app.quit_without_saving")).clicked();
+                cancel = crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked();
             });
         });
         if save {
@@ -1749,7 +1746,7 @@ impl CamApplication {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 Err(e) => {
-                    self.state.status = format!("Werkzeugtabelle nicht gespeichert: {e}");
+                    self.state.status = t!("app.tools_not_saved", e = e);
                     self.quit_prompt = false;
                 }
             }
@@ -1869,15 +1866,16 @@ impl CamApplication {
             if self.state.cam.flush_pending_seek(&mut self.state.scene) {
                 self.state.meshes_dirty = true;
                 if let Some(p) = &self.state.cam.last_seek_profile {
-                    self.state.status = format!(
-                        "Seek-Neuaufbau {:.0} ms · Rest {:.1}% ({})",
-                        p.total_ms,
-                        if p.virgin_occupied > 0 {
-                            100.0 * p.occupied as f64 / p.virgin_occupied as f64
-                        } else {
-                            0.0
-                        },
-                        p.display.label_de()
+                    let rest = if p.virgin_occupied > 0 {
+                        100.0 * p.occupied as f64 / p.virgin_occupied as f64
+                    } else {
+                        0.0
+                    };
+                    self.state.status = t!(
+                        "app.seek_rebuild",
+                        ms = format!("{:.0}", p.total_ms),
+                        rest = format!("{rest:.1}"),
+                        display = p.display.label_de()
                     );
                 }
             }
@@ -1921,7 +1919,7 @@ impl CamApplication {
                     .pocket
                     .map(|n| format!("T{n}"))
                     .unwrap_or_else(|| "?".into());
-                self.state.status = format!("Werkzeugwechsel → {t} Ø{:.1}", spec.diameter);
+                self.state.status = t!("app.tool_change", tool = t, dia = format!("{:.1}", spec.diameter));
             }
         }
         self.state.cam.sync_tool_pose(&mut self.state.scene);
@@ -2095,7 +2093,7 @@ impl CamApplication {
                         .show(ctx, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label("Import läuft im Hintergrund (OCCT-Subprozess) …");
+                                ui.label(t!("app.import_background"));
                             });
                         });
                 }
@@ -2223,7 +2221,7 @@ impl CamApplication {
                             egui::Frame::popup(ui.style()).show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new(text).strong().monospace());
-                                    if ui.small_button("↺ 0°").on_hover_text("Ansicht zurück auf 0° (Doppelklick aufs Futter)").clicked() {
+                                    if ui.small_button("↺ 0°").on_hover_text(t!("app.rotary_view_reset")).clicked() {
                                         crate::app::sim_machine_pose::chuck_gesture(
                                             &mut self.state,
                                             crate::app::sim_machine_pose::ChuckGesture::Reset,
@@ -2249,11 +2247,11 @@ impl CamApplication {
                         .show(ctx, |ui| {
                             egui::Frame::popup(ui.style()).show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("Futter ausrichten").strong());
-                                    ui.label("Pfeil ziehen · Raster 1 mm, Shift 0,1 mm");
-                                    if crate::ui::chrome::icon_button(ui, "check", "Fertig (Esc)").clicked() {
+                                    ui.label(egui::RichText::new(t!("app.chuck_align")).strong());
+                                    ui.label(t!("app.chuck_align_hint"));
+                                    if crate::ui::chrome::icon_button(ui, "check", t!("app.done_esc")).clicked() {
                                         self.state.chuck_align = false;
-                                        self.state.status = "Futter ausrichten beendet".into();
+                                        self.state.status = t!("app.chuck_align_done").into();
                                     }
                                 });
                             });
@@ -2293,7 +2291,7 @@ impl CamApplication {
                 }
                 Ok(None) => {}
                 Err(err) => {
-                    self.state.status = format!("Nach Verschieben: {err}");
+                    self.state.status = t!("app.after_move", err = err);
                 }
             }
         }
@@ -2306,11 +2304,11 @@ impl CamApplication {
             } else {
                 let n = self.state.scene.selection.len();
                 self.state.status = if n > 1 {
-                    format!("{n} Objekte ausgewählt")
+                    t!("app.n_selected", n = n)
                 } else if let Some(obj) = self.state.scene.selected_object() {
-                    format!("Ausgewählt: {}", obj.name)
+                    t!("app.selected", name = &obj.name)
                 } else {
-                    "Auswahl aufgehoben".into()
+                    t!("app.selection_cleared").into()
                 };
             }
         }
@@ -2342,7 +2340,7 @@ impl CamApplication {
             layout.drag_bounds,
         ) {
             self.pending_open = Some(path);
-            self.state.status = "Import wird gestartet …".into();
+            self.state.status = t!("app.import_starting").into();
             ctx.request_repaint();
         }
         model_tree::show(

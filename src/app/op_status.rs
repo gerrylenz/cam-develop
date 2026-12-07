@@ -38,14 +38,14 @@ pub enum OpStatus {
 impl OpStatus {
     pub fn label(&self) -> &'static str {
         match self {
-            OpStatus::PathOk => "Bahn ok",
-            OpStatus::Limited(_) => "eingeschränkt",
-            OpStatus::Blocked(_) => "gesperrt",
-            OpStatus::NoPath => "ohne Bahn",
-            OpStatus::NothingToCut(_) => "nichts zu fräsen",
-            OpStatus::Disabled => "deaktiviert",
-            OpStatus::Unknown(_) => "unbekannt",
-            OpStatus::Outdated => "Bahn veraltet — Planen → Bahnen",
+            OpStatus::PathOk => t!("op_status.path_ok"),
+            OpStatus::Limited(_) => t!("op_status.limited"),
+            OpStatus::Blocked(_) => t!("op_status.blocked"),
+            OpStatus::NoPath => t!("op_status.no_path"),
+            OpStatus::NothingToCut(_) => t!("op_status.nothing_to_cut"),
+            OpStatus::Disabled => t!("op_status.disabled"),
+            OpStatus::Unknown(_) => t!("op_status.unknown"),
+            OpStatus::Outdated => t!("op_status.outdated"),
         }
     }
 
@@ -112,7 +112,7 @@ fn status_reason(op: &CamOperation) -> Option<String> {
     if let Some(first) = causes.first() {
         let more = causes.len() - 1;
         return Some(if more > 0 {
-            format!("{first} (+{more} weitere, siehe Dialog)")
+            t!("op_status.more_causes", first = first, more = more)
         } else {
             first.to_string()
         });
@@ -143,14 +143,14 @@ fn pocket_block_reason(cam: &CamSession, op: &CamOperation) -> String {
     }
     if let Some(d) = cam.pocket_diagnoses.get(&op.id) {
         if !d.engine_verdict.is_exportable() {
-            return format!(
-                "Taschen-Engine: {} — {}",
-                d.engine_verdict.label_de(),
-                d.strategy_summary
+            return t!(
+                "op_status.pocket_engine",
+                verdict = d.engine_verdict.label_de(),
+                summary = &d.strategy_summary
             );
         }
     }
-    "Taschenfreigabe über RestVolume3D nicht erteilt".to_string()
+    t!("op_status.pocket_not_released").to_string()
 }
 
 pub fn op_status(cam: &CamSession, op: &CamOperation) -> OpStatus {
@@ -169,7 +169,7 @@ pub fn op_status(cam: &CamSession, op: &CamOperation) -> OpStatus {
         return OpStatus::Blocked(n.trim_start_matches("Bahn verworfen:").trim().to_string());
     }
     if matches!(op.feasibility, FeasibilityStatus::Infeasible) {
-        return OpStatus::Blocked(status_reason(op).unwrap_or_else(|| "nicht bearbeitbar".to_string()));
+        return OpStatus::Blocked(status_reason(op).unwrap_or_else(|| t!("op_status.not_machinable").to_string()));
     }
     // M79: an outdated path is removed from the viewport — the status still
     // says why the path is missing.
@@ -188,10 +188,10 @@ pub fn op_status(cam: &CamSession, op: &CamOperation) -> OpStatus {
     match op.feasibility {
         FeasibilityStatus::Feasible => OpStatus::PathOk,
         FeasibilityStatus::Limited => OpStatus::Limited(
-            status_reason(op).unwrap_or_else(|| "eingeschränkt bearbeitbar".to_string()),
+            status_reason(op).unwrap_or_else(|| t!("op_status.limited_machinable").to_string()),
         ),
         FeasibilityStatus::Unknown => {
-            OpStatus::Unknown("Machbarkeit nicht nachgewiesen".to_string())
+            OpStatus::Unknown(t!("op_status.feasibility_unproven").to_string())
         }
         FeasibilityStatus::Infeasible => unreachable!("handled above"),
     }

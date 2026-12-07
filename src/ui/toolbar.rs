@@ -59,14 +59,14 @@ pub fn show(
             x += 12.0;
 
             let (file_clicked, file_rect) =
-                chrome::app_bar_text_button(ui, x, bar, "Projekt", true);
+                chrome::app_bar_text_button(ui, x, bar, t!("toolbar.project"), true);
             file_menu_x = file_rect.left();
             if file_clicked {
                 show_file_menu = true;
             }
             x = file_rect.right() + 6.0;
             let (setup_clicked, setup_rect) =
-                chrome::app_bar_text_button(ui, x, bar, "Setup", false);
+                chrome::app_bar_text_button(ui, x, bar, t!("toolbar.setup"), false);
             if setup_clicked {
                 clicked = Some("app.setup");
             }
@@ -76,7 +76,7 @@ pub fn show(
                 ui,
                 Pos2::new(x + 16.0, bar.center().y),
                 IconKind::Open,
-                "STEP öffnen",
+                t!("toolbar.open_step"),
                 !importing,
             ) {
                 clicked = Some("file.open_step");
@@ -86,7 +86,7 @@ pub fn show(
                 ui,
                 Pos2::new(x + 16.0, bar.center().y),
                 IconKind::Save,
-                "CAM-Projekt speichern",
+                t!("toolbar.save_project"),
                 true,
             ) {
                 clicked = Some("file.save_project");
@@ -96,7 +96,7 @@ pub fn show(
                 ui,
                 Pos2::new(x + 16.0, bar.center().y),
                 IconKind::Zoom,
-                "Befehl suchen  [S / Strg+K]",
+                t!("toolbar.search"),
                 true,
             ) {
                 clicked = Some("app.search");
@@ -109,7 +109,7 @@ pub fn show(
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Kein Dokument".into());
+                .unwrap_or_else(|| t!("toolbar.no_document").into());
             ui.painter().text(
                 Pos2::new(x + 16.0, bar.center().y),
                 Align2::LEFT_CENTER,
@@ -122,7 +122,7 @@ pub fn show(
             let controls_left = crate::ui::title_bar::window_controls(ui, bar);
             chrome::app_bar_separator(ui, bar, controls_left - 6.0);
             let help_c = Pos2::new(controls_left - 28.0, bar.center().y);
-            if chrome::app_bar_icon(ui, help_c, IconKind::Help, "Hilfe", true) {
+            if chrome::app_bar_icon(ui, help_c, IconKind::Help, t!("toolbar.help"), true) {
                 show_help_menu = true;
             }
         });
@@ -212,13 +212,15 @@ pub fn show(
 
                 let mut x = group.left();
                 let mut tess_tol: Option<f64> = None;
-                for (title, ids) in ribbon_layout(state.ribbon_tab) {
-                    let hit = if *title == ORIENTATION_SECTION {
+                for (key, ids) in ribbon_layout(state.ribbon_tab) {
+                    // The table holds text keys; shown in the current language.
+                    let title = crate::i18n::tr(key);
+                    let hit = if *key == ORIENTATION_SECTION {
                         orientation_dropdown(ui, group, &mut x, title, ids)
-                    } else if *title == CHUCK_SECTION {
+                    } else if *key == CHUCK_SECTION {
                         crate::ui::chuck_menu::section(ui, group, &mut x, title, state);
                         None
-                    } else if *title == TESS_SECTION {
+                    } else if *key == TESS_SECTION {
                         let (hit, tol) = tess_dropdown(ui, group, &mut x, title, ids, state);
                         tess_tol = tol;
                         hit
@@ -319,7 +321,7 @@ pub const SEARCH_ONLY: &[&str] = &["feature.recognize", "stock.from_model", "pla
 
 /// M51 — the view-orientation section of the „Ansicht“ tab is drawn as one
 /// drop-down tile (button size) instead of one tile per orientation.
-pub const ORIENTATION_SECTION: &str = "Ausrichtung";
+pub const ORIENTATION_SECTION: &str = "toolbar.section.orientation";
 /// M51 — entries of the orientation drop-down, in list order
 /// (`view.reset` last, below a separator).
 pub const ORIENTATION_IDS: &[&str] = &[
@@ -335,10 +337,10 @@ pub const ORIENTATION_IDS: &[&str] = &[
 
 /// M60 — the tessellation section of the „Ansicht“ tab is one drop-down tile
 /// (presets + free tolerance); it replaced the block in the browser panel.
-pub const TESS_SECTION: &str = "Tessellation";
+pub const TESS_SECTION: &str = "toolbar.section.tessellation";
 /// Futter: a split tile — click toggles the chuck on the table, ▾ opens
 /// its settings (2026-12-06).
-pub const CHUCK_SECTION: &str = "Futter";
+pub const CHUCK_SECTION: &str = "toolbar.section.chuck";
 pub const TESS_IDS: &[&str] = &["tess.coarse", "tess.medium", "tess.fine"];
 
 /// G3 ribbon layout: tabs in workflow order, sections of command ids.
@@ -346,11 +348,11 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
     match tab {
         RibbonTab::Vorbereiten => &[
             (
-                "Rohteil",
+                "toolbar.section.stock",
                 &["stock.dialog", "stock.from_selection", "stock.clear"],
             ),
             (
-                "WCS",
+                "toolbar.section.wcs",
                 &[
                     "wcs.from_selection",
                     "wcs.stock_min",
@@ -358,9 +360,9 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
                     "wcs.reset",
                 ],
             ),
-            ("Lage", &["part.lay_face", "part.rot_z_ccw", "part.rot_z_cw", "part.mount_rotary"]),
+            ("toolbar.section.placement", &["part.lay_face", "part.rot_z_ccw", "part.rot_z_cw", "part.mount_rotary"]),
             (
-                "Maschine",
+                "toolbar.section.machine",
                 &[
                     "machine.table",
                     "machine.fixtures",
@@ -369,13 +371,13 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
                 ],
             ),
             (CHUCK_SECTION, &[]),
-            ("Werkzeuge", &["tools.table"]),
-            ("Setup", &["app.setup"]),
+            ("toolbar.section.tools", &["tools.table"]),
+            ("toolbar.section.setup", &["app.setup"]),
         ],
         RibbonTab::Planen => &[
-            ("Plan", &["plan.dialog", "setup.add"]),
+            ("toolbar.section.plan", &["plan.dialog", "setup.add"]),
             (
-                "Strategien",
+                "toolbar.section.strategies",
                 &[
                     "strat.face",
                     "strat.stock",
@@ -390,20 +392,20 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
                     "strat.engrave",
                 ],
             ),
-            ("Operation", &["op.add", "op.remove"]),
-            ("Bahnen", &["plan.toolpaths"]),
+            ("toolbar.section.operation", &["op.add", "op.remove"]),
+            ("toolbar.section.toolpaths", &["plan.toolpaths"]),
         ],
         RibbonTab::Pruefen => &[
-            ("Machbarkeit", &["plan.validate", "findings.toggle"]),
+            ("toolbar.section.feasibility", &["plan.validate", "findings.toggle"]),
             (
-                "Kollision",
+                "toolbar.section.collision",
                 &["check.collision", "check.next_hit", "report.collision"],
             ),
-            ("Rest", &["rest.open"]),
+            ("toolbar.section.rest", &["rest.open"]),
         ],
         RibbonTab::Simulation => &[
             (
-                "Wiedergabe",
+                "toolbar.section.playback",
                 &[
                     "sim.play_pause",
                     "sim.start",
@@ -412,23 +414,23 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
                     "sim.end",
                 ],
             ),
-            ("Programmhalt", &["sim.prev_stop", "sim.next_stop"]),
-            ("Werkzeugwechsel", &["sim.prev_tool", "sim.next_tool"]),
-            ("Ablauf", &["flow.prev_op", "flow.next_op"]),
+            ("toolbar.section.program_stop", &["sim.prev_stop", "sim.next_stop"]),
+            ("toolbar.section.tool_change", &["sim.prev_tool", "sim.next_tool"]),
+            ("toolbar.section.sequence", &["flow.prev_op", "flow.next_op"]),
         ],
         RibbonTab::Export => &[
-            ("NC-Export", &["export.world", "export.wcs", "export.program", "export.program_setup"]),
+            ("toolbar.section.nc_export", &["export.world", "export.wcs", "export.program", "export.program_setup"]),
             (
-                "Bahn ↔ WCS",
+                "toolbar.section.path_wcs",
                 &["path.place_wcs", "path.unplace_wcs", "opt.auto_wcs"],
             ),
-            ("Bahnen", &["path.load", "path.load_wcs", "path.clear"]),
-            ("Projekt", &["file.save_project"]),
+            ("toolbar.section.toolpaths", &["path.load", "path.load_wcs", "path.clear"]),
+            ("toolbar.section.project", &["file.save_project"]),
         ],
         RibbonTab::Ansicht => &[
             (ORIENTATION_SECTION, ORIENTATION_IDS),
             (
-                "Zoom",
+                "toolbar.section.zoom",
                 &[
                     "zoom.model",
                     "zoom.selection",
@@ -438,7 +440,7 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
                 ],
             ),
             (
-                "Anzeige",
+                "toolbar.section.show",
                 &[
                     "show.grid",
                     "show.axes",
@@ -448,7 +450,7 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
                 ],
             ),
             (
-                "Darstellung",
+                "toolbar.section.display",
                 &[
                     "display.shaded",
                     "display.edges",
@@ -459,10 +461,10 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
             (TESS_SECTION, TESS_IDS),
         ],
         RibbonTab::Operation => &[
-            ("Operation", &["op.focus", "op.toggle_enabled", "op.remove"]),
-            ("Bahnen", &["plan.toolpaths", "check.collision"]),
-            ("Export", &["export.world", "export.wcs"]),
-            ("Auswahl", &["op.deselect"]),
+            ("toolbar.section.operation", &["op.focus", "op.toggle_enabled", "op.remove"]),
+            ("toolbar.section.toolpaths", &["plan.toolpaths", "check.collision"]),
+            ("toolbar.section.export", &["export.world", "export.wcs"]),
+            ("toolbar.section.selection", &["op.deselect"]),
         ],
     }
 }
@@ -472,12 +474,13 @@ pub fn command_tooltip(id: &str, state: &AppState, importing: bool) -> String {
     let Some(c) = commands::find(id) else {
         return id.to_string();
     };
-    let mut tip = c.label.to_string();
-    if let Some(k) = c.key {
+    let mut tip = c.label().to_string();
+    if let Some(k) = c.key() {
         tip.push_str(&format!("  [{k}]"));
     }
     if let Err(why) = (c.available)(state, importing) {
-        tip.push_str(&format!("\nNicht verfügbar: {why}"));
+        tip.push('\n');
+        tip.push_str(&t!("toolbar.unavailable", why = why));
     }
     tip
 }
@@ -503,7 +506,7 @@ fn command_section(
             (
                 c.icon,
                 crate::ui::svg_icons::for_command(c.id),
-                c.short,
+                c.short(),
                 (c.available)(state, importing).is_ok(),
                 tip.as_str(),
             )
@@ -528,7 +531,7 @@ fn orientation_dropdown(
         .memory(|m| m.data.get_temp::<String>(last_key))
         .unwrap_or_else(|| "view.iso".into());
     let current = commands::find(&last).or_else(|| ids.first().and_then(|id| commands::find(id)));
-    let (icon, short) = current.map(|c| (c.icon, c.short)).unwrap_or((IconKind::View, "Ansicht"));
+    let (icon, short) = current.map(|c| (c.icon, c.short())).unwrap_or((IconKind::View, t!("toolbar.view")));
     let (clicked, tile) = chrome::ribbon_dropdown_section(
         ui,
         group,
@@ -537,7 +540,7 @@ fn orientation_dropdown(
         icon,
         Some(crate::ui::svg_icons::VIEW_ORIENT),
         short,
-        "Ansicht ausrichten — Liste öffnen",
+        t!("toolbar.orientation_tip"),
     );
     let mut open = ui
         .ctx()
@@ -562,7 +565,7 @@ fn orientation_dropdown(
                             ui.separator();
                         }
                         let selected = c.id == last;
-                        if ui.selectable_label(selected, c.label).clicked() {
+                        if ui.selectable_label(selected, c.label()).clicked() {
                             chosen = Some(c.id);
                         }
                     }
@@ -599,10 +602,10 @@ fn tess_dropdown(
     let open_key = egui::Id::new("tess_dropdown_open");
     let current = state.tessellation_quality;
     let short = match current {
-        Q::Coarse => "Grob",
-        Q::Medium => "Mittel",
-        Q::Fine => "Fein",
-        Q::Custom(_) => "Eigen",
+        Q::Coarse => t!("toolbar.tess_coarse"),
+        Q::Medium => t!("toolbar.tess_medium"),
+        Q::Fine => t!("toolbar.tess_fine"),
+        Q::Custom(_) => t!("toolbar.tess_custom"),
     };
     let (clicked, tile) = chrome::ribbon_dropdown_section(
         ui,
@@ -612,7 +615,7 @@ fn tess_dropdown(
         IconKind::Tess,
         Some(crate::ui::svg_icons::TESSELLATION),
         short,
-        "Tessellierung — Genauigkeit der Darstellung (nächster Import)",
+        t!("toolbar.tess_tip"),
     );
     let mut open = ui
         .ctx()
@@ -641,7 +644,7 @@ fn tess_dropdown(
                                 | ("tess.medium", Q::Medium)
                                 | ("tess.fine", Q::Fine)
                         );
-                        if ui.selectable_label(selected, c.label).clicked() {
+                        if ui.selectable_label(selected, c.label()).clicked() {
                             chosen = Some(c.id);
                         }
                     }
@@ -649,7 +652,7 @@ fn tess_dropdown(
                     if ui
                         .add(
                             egui::Slider::new(&mut tol, 0.005..=2.0)
-                                .text("Toleranz mm")
+                                .text(t!("toolbar.tolerance_mm"))
                                 .logarithmic(true),
                         )
                         .changed()
@@ -657,7 +660,7 @@ fn tess_dropdown(
                         tol_changed = Some(tol);
                     }
                     ui.label(
-                        egui::RichText::new("Gilt für den nächsten Import.")
+                        egui::RichText::new(t!("toolbar.next_import"))
                             .small()
                             .weak(),
                     );
@@ -682,11 +685,11 @@ fn paint_plan_counts(ui: &mut egui::Ui, state: &AppState, group: Rect, x: f32) {
     ui.painter().text(
         info.left_center(),
         Align2::LEFT_CENTER,
-        format!(
-            "{} Feat · {} Setup · {} Ops",
-            state.cam_engine.features.len(),
-            state.cam_engine.setups.len(),
-            state.cam_engine.operations.len()
+        t!(
+            "toolbar.plan_counts",
+            features = state.cam_engine.features.len(),
+            setups = state.cam_engine.setups.len(),
+            ops = state.cam_engine.operations.len()
         ),
         FontId::proportional(metrics::FONT_CAPTION),
         theme::tokens().text_dim,
@@ -750,8 +753,8 @@ fn show_menu_popup(
                         ui.separator();
                     }
                     let avail = (c.available)(state, importing);
-                    let mut btn = egui::Button::new(c.label);
-                    if let Some(k) = c.key {
+                    let mut btn = egui::Button::new(c.label());
+                    if let Some(k) = c.key() {
                         btn = btn.shortcut_text(k);
                     }
                     let resp = ui.add_enabled(avail.is_ok(), btn);
@@ -789,7 +792,8 @@ fn show_about_window(ctx: &egui::Context) {
             .unwrap_or(false)
     });
     if about_open {
-        egui::Window::new("Über cam-develop")
+        egui::Window::new(t!("toolbar.about_title"))
+            .id(egui::Id::new("about_window"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -798,12 +802,12 @@ fn show_about_window(ctx: &egui::Context) {
                 ui.heading("cam-develop");
                 ui.label(format!("Version {}", crate::app::build_info::version()));
                 ui.label(format!("Build {}", crate::app::build_info::build_label()));
-                ui.label("Native STEP-CAD-Viewer + CAM-Fundament");
+                ui.label(t!("toolbar.about_tagline"));
                 ui.label("OCCT · wgpu · egui");
-                ui.label("Autor: Gernot Lenz & KI");
+                ui.label(t!("toolbar.about_author"));
                 ui.separator();
-                ui.label("Steuerung: LMB Orbit · MMB/RMB Pan · Rad Zoom");
-                ui.label("Befehlssuche: S oder Strg+K");
+                ui.label(t!("toolbar.about_controls"));
+                ui.label(t!("toolbar.about_search"));
             });
         ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("about_open"), about_open));
     }
@@ -816,20 +820,21 @@ fn show_shortcuts_window(ctx: &egui::Context) {
             .unwrap_or(false)
     });
     if shortcuts_open {
-        egui::Window::new("CAM-Tastaturkürzel")
+        egui::Window::new(t!("toolbar.shortcuts_title"))
+            .id(egui::Id::new("shortcuts_window"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut shortcuts_open)
             .show(ctx, |ui| {
-                ui.label("Wirksam wenn keine Eingabe fokussiert ist:");
+                ui.label(t!("toolbar.shortcuts_intro"));
                 ui.separator();
-                ui.monospace("Leertaste     Play / Pause");
-                ui.monospace("Pos1 / Home  Bahnstart");
-                ui.monospace("Ende         Bahnende");
-                ui.monospace("← / →        Segment zurück / vor");
-                ui.monospace("[ / ]        voriger / nächster Halt");
-                ui.monospace(", / .        voriger / nächster T-Wechsel");
+                ui.monospace(t!("toolbar.key_space"));
+                ui.monospace(t!("toolbar.key_home"));
+                ui.monospace(t!("toolbar.key_end"));
+                ui.monospace(t!("toolbar.key_arrows"));
+                ui.monospace(t!("toolbar.key_stops"));
+                ui.monospace(t!("toolbar.key_tools"));
             });
         ctx.memory_mut(|m| {
             m.data
