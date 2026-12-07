@@ -39,6 +39,10 @@ pub struct CamApplication {
     plan_run: Option<crate::app::plan_progress::PlanRun>,
     /// „Bahnen berechnen“ on its worker thread, with the progress card.
     paths_run: Option<crate::app::plan_progress::PathsRun>,
+    /// `--record-demo`: plays the workflow and writes frames.
+    recorder: Option<crate::app::demo_recorder::DemoRecorder>,
+    /// A recording ran in this process: settings are not saved.
+    recording: bool,
     gpu: Option<CadGpuRenderer>,
     window_prefs: WindowPrefs,
     /// Re-apply maximize/geometry for this many frames (Wayland often ignores the first).
@@ -185,6 +189,8 @@ impl CamApplication {
             state,
             plan_run: None,
             paths_run: None,
+            recorder: None,
+            recording: false,
             importing: false,
             pending_open: None,
             import_pose: None,
@@ -297,6 +303,30 @@ impl CamApplication {
     /// Phase 10.5: `iso|top|side|detail|section` after content is ready.
     pub fn queue_camera_view(&mut self, view: String) {
         self.pending_camera_view = Some(view);
+    }
+
+    /// `--record-demo <dir>`: play load → stock → plan → paths → simulation
+    /// and write the frames into `dir`.
+    pub fn set_record_demo(&mut self, dir: std::path::PathBuf) {
+        self.recorder = Some(crate::app::demo_recorder::DemoRecorder::new(dir));
+        self.recording = true;
+    }
+
+    /// Advance the recording; close the app when it is done.
+    fn frame_recorder(&mut self, ctx: &egui::Context) {
+        let Some(mut rec) = self.recorder.take() else { return };
+        let view = crate::app::demo_recorder::AppView {
+            importing: self.importing || self.pending_open.is_some(),
+            plan_busy: self.plan_run.is_some(),
+            paths_busy: self.paths_run.is_some(),
+        };
+        rec.frame(ctx, &mut self.state, view);
+        if rec.done() {
+            self.quit_confirmed = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            self.recorder = Some(rec);
+        }
     }
 
     /// Phase 10.5: quit after `ms` for screenshot automation.
@@ -1600,7 +1630,8 @@ impl CamApplication {
 impl eframe::App for CamApplication {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         // The session is on the paths worker: its stand-in must not be saved.
-        if self.paths_run.as_ref().is_some_and(|r| r.busy()) {
+        // A demo recording leaves the settings as they are.
+        if self.recording || self.paths_run.as_ref().is_some_and(|r| r.busy()) {
             return;
         }
         eframe::set_value(storage, "ui.card_offsets", &self.state.card_offsets);
@@ -1649,6 +1680,7 @@ impl eframe::App for CamApplication {
             }
             self.frame_viewport(ctx, frame, ctx.screen_rect(), true);
             self.frame_plan_progress(ctx);
+            self.frame_recorder(ctx);
             return;
         }
         self.frame_pending_jobs(ctx);
@@ -1665,6 +1697,7 @@ impl eframe::App for CamApplication {
         self.frame_viewport(ctx, frame, full, blocked);
         self.frame_chrome(ctx, &layout, full);
         self.frame_plan_progress(ctx);
+        self.frame_recorder(ctx);
         self.frame_quit_guard(ctx);
         self.frame_feature_highlight(ctx);
         // M79: paths whose inputs changed leave the viewport.

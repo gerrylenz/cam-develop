@@ -216,6 +216,13 @@ pub struct PathsRun {
 impl PathsRun {
     pub fn start(state: &mut AppState, now: f64) -> Self {
         let progress = Arc::new(crate::cam::session::GenProgress::default());
+        // The view keeps showing a copy of the scene: rest material only in
+        // the Simulation tab, as the normal view does.
+        if state.ribbon_tab != crate::app::state::RibbonTab::Simulation {
+            if let Some(oid) = state.cam.remaining_object_id() {
+                let _ = state.scene.set_visible(oid, false);
+            }
+        }
         let mut cam = std::mem::take(&mut state.cam);
         cam.gen_progress = Some(Arc::clone(&progress));
         let mut engine = std::mem::take(&mut state.cam_engine);

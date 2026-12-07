@@ -5,6 +5,12 @@ erkennt die Bearbeitungsfeatures, plant die Bearbeitung, erzeugt
 Werkzeugbahnen, prüft und simuliert sie und schreibt ein NC-Programm für
 LinuxCNC.
 
+![Ablauf: Modell laden, Rohteil, Auto-Plan, Bahnen, Simulation](docs/demo.gif)
+
+*Modell laden → Rohteil aus dem Modell → Auto-Plan → Bahnen berechnen
+(Zeitraffer) → Simulation mit Materialabtrag. Neu aufnehmen mit
+`bash scripts/record-demo.sh`.*
+
 Ein Grundsatz zieht sich durch das ganze Programm: Wenn eine Prüfung nicht
 sicher sagen kann, dass eine Bahn in Ordnung ist, wird sie gesperrt. Das
 Programm gibt dann den Grund an, statt still eine Ersatzlösung zu wählen.
@@ -221,6 +227,7 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 | `--self-test-plan <step>` | Import, Erkennung, Plan und Bahnen ohne Oberfläche |
 | `--camera-view <ansicht>` | Startansicht |
 | `--auto-exit-ms <n>` | nach n ms beenden |
+| `--record-demo <ordner>` | Ablauf selbst durchspielen und Bilder für eine Animation schreiben (`scripts/record-demo.sh`) |
 
 ## Bedienung
 

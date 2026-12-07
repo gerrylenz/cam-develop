@@ -61,6 +61,16 @@ fn main() {
     let collision_overlay = parse_collision_overlay_arg();
     let auto_path_scan = std::env::args().any(|a| a == "--auto-path-scan");
     let hide_restmaterial = std::env::args().any(|a| a == "--hide-restmaterial");
+    let record_demo = {
+        let mut args = std::env::args().skip(1);
+        let mut dir = None;
+        while let Some(a) = args.next() {
+            if a == "--record-demo" {
+                dir = args.next().map(std::path::PathBuf::from);
+            }
+        }
+        dir
+    };
     let code = match run_gui(
         open_path,
         auto_plan,
@@ -79,6 +89,7 @@ fn main() {
         collision_overlay,
         auto_path_scan,
         hide_restmaterial,
+        record_demo,
     ) {
         Ok(()) => 0,
         Err(err) => {
@@ -260,6 +271,7 @@ fn run_gui(
     collision_overlay: Option<String>,
     auto_path_scan: bool,
     hide_restmaterial: bool,
+    record_demo: Option<PathBuf>,
 ) -> eframe::Result<()> {
     // Primary monitor is discovered inside the binary (KScreen) — no start script.
     let primary = ui::window_prefs::primary_screen();
@@ -365,6 +377,9 @@ fn run_gui(
             }
             if hide_restmaterial {
                 app.set_hide_restmaterial(true);
+            }
+            if let Some(dir) = record_demo {
+                app.set_record_demo(dir);
             }
             Ok(Box::new(app))
         }),

@@ -8,6 +8,7 @@ pub mod op_dialog;
 pub mod op_status;
 pub mod part_pose;
 pub mod project_io;
+pub mod demo_recorder;
 pub mod plan_progress;
 pub mod sim_machine_pose;
 #[cfg(test)]

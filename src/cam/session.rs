@@ -1065,7 +1065,6 @@ impl CamSession {
         })
     }
 
-    #[cfg(test)]
     /// Plan order of successfully generated toolpaths (Phase 9.3 cumulative playback).
     pub fn toolpath_playback_order(&self) -> &[ToolpathId] {
         &self.toolpath_playback_order
