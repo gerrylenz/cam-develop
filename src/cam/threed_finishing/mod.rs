@@ -7,6 +7,7 @@
 mod classify;
 mod generate;
 pub(crate) mod merge;
+pub(crate) mod top_map;
 mod parallel;
 mod params;
 pub mod quality;

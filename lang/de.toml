@@ -3390,8 +3390,7 @@ empty = "keine Bahn erzeugt: {reason}"
 [finish3d.generate]
 no_silent_fallback = "RemovalProfile::Unsupported — kein stiller Fallback"
 chamfer_tool = "Fasenfräser (Kegel) ist kein 3D-Schlichtwerkzeug"
-bull_nose = "Torusfräser: 3D-Schlichten nur mit Kugelfräser (Schaftfräser auf flachen Bereichen)"
-flat_end = "FlatEnd: nur fachlich korrekte flache Bereiche; BallNose bevorzugt"
+flat_end = "Schaftfräser: auf Schrägen bleiben Stufen zwischen den Bahnen stehen; Kugel- oder Torusfräser besser"
 surface_domain = "14.4 surface_domain: {faces} Faces · {regions} Regionen · erreichbar {reachable}"
 no_feed_points = "keine Feed-Punkte"
 unclassified = "{n} Samples Unclassified — keine automatische Freigabe dieser Bereiche"
@@ -3401,6 +3400,7 @@ mixed_faces = "{n} Flächen mit wechselnder Neigung — lokal klassifiziert / gg
 skipped_dup = "Merge: {n} Parallel-Läufe als Übergangsduplikat übersprungen"
 
 [finish3d.parallel]
+no_top_map = "Höhenraster des Teils nicht erstellbar — Schaft-/Torusfräser-Bahnen aus dem Berührpunkt"
 empty_xy = "Parallel: leerer XY-Bereich"
 no_projections = "Parallel: keine belastbaren Projektionen"
 
@@ -3708,7 +3708,7 @@ drill_differs = "Bohrer-Ø {d} weicht von Loch-Ø {hole} ab"
 unusual_drill_tool = "Werkzeugtyp {kind} für Bohren unüblich"
 end_mill_for_hole = "Schaftfräser statt Bohrer für Bohrung"
 tiny_face_mill = "Sehr kleiner Planfräser"
-flat_end_3d = "FlatEnd nur auf flachen Bereichen fachlich korrekt"
+flat_end_3d = "Schaftfräser: auf Schrägen bleiben Stufen zwischen den Bahnen stehen; Kugel- oder Torusfräser besser"
 unsupported_3d = "{kind} für 3D-Schlichten Unsupported — kein stiller Fallback"
 rough3d_ball = "Kugelfräser zum 3D-Schruppen: geht, lässt aber zwischen den Ebenen mehr stehen — Schaft- oder Torusfräser besser"
 unsupported_rough3d = "{kind} zum 3D-Schruppen nicht geeignet (Schaft-, Torus- oder Planfräser)"

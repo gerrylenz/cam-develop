@@ -3800,3 +3800,83 @@ fn rough3d_on_rounded_block_is_checked_and_exported() {
     let prog = std::fs::read_to_string(dir.path().join("rough3d.nc")).unwrap_or_else(|_| panic!("{}", s.status));
     assert!(prog.lines().filter(|l| l.starts_with("G1")).count() > 20, "{prog}");
 }
+
+/// 3D-Schlichten after 3D-Schruppen through the app: the rounded block
+/// roughed (stepdown 1), then finished with a bull nose Ø10 r2, a ball nose
+/// and an end mill Ø10 (tile, own tool); each path accepted by the guard
+/// (entries over the material the roughing left) and the part check, and
+/// exported.
+#[test]
+fn bull_nose_3d_finishing_through_the_app() {
+    finish_after_rough3d("bull_nose", 2.0);
+    finish_after_rough3d("ball_mill", 5.0);
+    finish_after_rough3d("end_mill", 0.0);
+}
+
+fn finish_after_rough3d(kind: &str, corner: f64) {
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("rounded_block.step");
+    let shape = opencascade::primitives::Shape::box_with_dimensions(60.0, 40.0, 25.0).fillet(8.0);
+    crate::cad::step_io::write_step(&shape, &step).unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).expect("import");
+    let mut s = AppState::new();
+    s.cam.tool_library = ToolLibrary::default();
+    let tool: crate::cam::tool_library::LibraryTool = serde_json::from_value(serde_json::json!({
+        "number": 77, "name": "Finish Ø10", "kind": kind, "diameter": 10.0, "corner_radius": corner,
+        "flutes": 3, "flute_length": 30.0, "overall_length": 80.0, "tool_material": "carbide"
+    }))
+    .unwrap();
+    s.cam.tool_library.tools.push(tool);
+    s.scene = scene;
+    s.document = Some(doc);
+    let mut d = SaveTo(dir.path().join("finish3d.nc"));
+    let mut run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut d, false));
+    run(&mut s, "feature.recognize");
+    run(&mut s, "stock.from_model");
+    let top = s
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| f.bounds.is_some())
+        .max_by(|a, b| a.bounds.unwrap().max.z.total_cmp(&b.bounds.unwrap().max.z))
+        .cloned()
+        .expect("a feature");
+    let low = s
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| f.bounds.is_some())
+        .min_by(|a, b| a.bounds.unwrap().min.z.total_cmp(&b.bounds.unwrap().min.z))
+        .cloned()
+        .unwrap();
+    s.cam_engine.operations.clear();
+    // Roughed first (3D-Schruppen around the whole part), then finished.
+    s.cam_engine.select_feature_only(low.id);
+    run(&mut s, "strat.rough3d");
+    for o in s.cam_engine.operations.iter_mut().filter(|o| o.kind == OperationKind::ThreeDRoughing) {
+        o.stepdown = 1.0;
+    }
+    s.cam_engine.select_feature_only(top.id);
+    run(&mut s, "strat.3d");
+    let tid = s.cam.tools.values().find(|t| t.name == "Finish Ø10").map(|t| t.id).expect("tool in the table");
+    let op_id = {
+        let op = s.cam_engine.operations.iter_mut().find(|o| o.kind == OperationKind::ThreeDFinishing).expect("3D op");
+        op.tool_id = Some(tid);
+        op.stepdown = 1.0;
+        op.stepover = 1.5;
+        op.id
+    };
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let body = s.document.as_ref().unwrap().bounding_box;
+    s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body.as_ref());
+    let op = s.cam_engine.operation(op_id).unwrap().clone();
+    assert_ne!(op.feasibility, crate::cam::feasibility::FeasibilityStatus::Infeasible, "{kind}: {:?}", op.strategy_notes);
+    run(&mut s, "plan.toolpaths");
+    let op = s.cam_engine.operation(op_id).unwrap().clone();
+    let path = op.toolpath_id.unwrap_or_else(|| panic!("{kind}: no path: {:?} / {}", op.strategy_notes, s.status));
+    let feeds = s.cam.toolpaths[&path].points.iter().filter(|p| p.motion == MotionType::Feed).count();
+    assert!(feeds > 50, "{kind}: {feeds} feeds");
+    run(&mut s, "export.program");
+    let prog = std::fs::read_to_string(dir.path().join("finish3d.nc")).unwrap_or_else(|_| panic!("{kind}: {}", s.status));
+    assert!(prog.contains("T77"), "{kind}: tool not in the program");
+}

@@ -145,7 +145,9 @@ anlegen.
   markierten Fläche, adaptiv wie das Räumen. Je Ebene bleibt die Silhouette
   des Teils darüber plus Aufmaß (0,5 mm) als Insel stehen.
 - **3D-Schlichten:** Z-Ebenen in steilen und parallele Bahnen in flachen
-  Bereichen; Zustellung auch aus der Rauhtiefe.
+  Bereichen; Zustellung auch aus der Rauhtiefe. Mit Kugel-, Torus- oder
+  Schaftfräser. Nach einem 3D-Schruppen fährt es über dem Material ein, das
+  das Schruppen stehen gelassen hat.
 - **Bahnen berechnen** läuft im Hintergrund mit Fortschrittsanzeige.
 
 ### Prüfungen

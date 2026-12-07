@@ -58,7 +58,7 @@ pub fn assess_face_reachability(
     let flute = tool.flute_length.max(0.0);
     let overall = tool.overall_length.max(flute);
 
-    if matches!(profile, RemovalProfile::Unsupported | RemovalProfile::Torus { .. }) {
+    if matches!(profile, RemovalProfile::Unsupported) {
         return ReachabilityAssessment {
             status: ReachabilityStatus::UncertainAccessibility,
             alpha_deg: f64::NAN,

@@ -1329,6 +1329,18 @@ fn generate_with_rest_ex_mode(
     b.finish(id, name)
 }
 
+/// 3D finishing parameters of a job (its stepdown, stepover and clearance;
+/// surface domains on).
+pub(crate) fn threed_params_for_job(job: &ToolpathJobSpec) -> crate::cam::threed_finishing::ThreeDFinishingParams {
+    let mut p = crate::cam::threed_finishing::ThreeDFinishingParams::default();
+    p.z_step_mm = job.stepdown.max(0.05);
+    p.stepover_mm = Some(job.stepover.max(0.05));
+    p.retract_clearance_mm = job.clearance.max(1.0);
+    // Job-Pfad: Flächenpartitionierung 14.4 aktiv (Tests behalten Default=false).
+    p.enable_surface_domain = true;
+    p
+}
+
 /// Phase 14.0 — B-Rep Z-Level + Parallel finishing (requires `job.brep_path`).
 fn generate_threed_finishing_job(
     job: &ToolpathJobSpec,
@@ -1341,15 +1353,7 @@ fn generate_threed_finishing_job(
     if !brep.is_file() {
         return Err(ToolpathGenError::InvalidGeometry);
     }
-    let mut params = job.threed_finish.clone().unwrap_or_else(|| {
-        let mut p = crate::cam::threed_finishing::ThreeDFinishingParams::default();
-        p.z_step_mm = job.stepdown.max(0.05);
-        p.stepover_mm = Some(job.stepover.max(0.05));
-        p.retract_clearance_mm = job.clearance.max(1.0);
-        // Job-Pfad: Flächenpartitionierung 14.4 aktiv (Tests behalten Default=false).
-        p.enable_surface_domain = true;
-        p
-    });
+    let mut params = job.threed_finish.clone().unwrap_or_else(|| threed_params_for_job(job));
     // M73/M81: the entry slope from the tool's maximum ramping angle (an own,
     // flatter operation slope is kept).
     params.entry_ramp_slope =

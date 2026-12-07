@@ -56,6 +56,15 @@ pub struct ThreeDFinishingParams {
     /// M73 — entry ramp slope override (None = 1:10).
     #[serde(default)]
     pub entry_ramp_slope: Option<f64>,
+    /// Corner radius of the cutter [mm]: `None` = ball nose (the tool
+    /// radius), 0 = flat end mill, between = bull nose. Set by the generator
+    /// from the tool.
+    #[serde(default)]
+    pub corner_radius_mm: Option<f64>,
+    /// Material left on the part by a 3D roughing before [mm] (allowance
+    /// plus its steps): entry ramps start above it. `None`: none.
+    #[serde(default)]
+    pub rest_above_part_mm: Option<f64>,
 }
 
 fn default_true() -> bool {
@@ -66,6 +75,8 @@ impl Default for ThreeDFinishingParams {
     fn default() -> Self {
         Self {
             entry_ramp_slope: None,
+            corner_radius_mm: None,
+            rest_above_part_mm: None,
             thresholds: SlopeThresholds::default(),
             parallel_dir_local: DVec3::X,
             stepover_mm: Some(0.5),
@@ -96,6 +107,19 @@ impl ThreeDFinishingParams {
             return None;
         }
         Some(2.0 * inner.sqrt())
+    }
+
+    /// Corner radius of the cutter for tool radius `r` (ball nose: `r`).
+    pub fn corner(&self, r: f64) -> f64 {
+        self.corner_radius_mm.map_or(r, |c| c.clamp(0.0, r))
+    }
+
+    /// Radius the scallop between two passes follows: the corner radius
+    /// (the flat bottom of a bull nose leaves no scallop on flat ground; on
+    /// slopes its corner cuts) — a flat end mill falls back to `r`.
+    pub fn scallop_radius(&self, r: f64) -> f64 {
+        let c = self.corner(r);
+        if c > 1e-6 { c } else { r }
     }
 
     /// Effective lateral stepover [mm].

@@ -5,7 +5,7 @@ use super::params::ThreeDFinishingParams;
 use super::refine::{
     RefinementLimits, analyze_curvature_at, curvature_adaptive_stepover, summarize_region_curvature,
 };
-use super::zlevel::ball_tip_from_contact;
+use super::zlevel::cutter_tip_from_contact;
 use crate::cad::occt_cyl::brep_project_along_axis;
 use crate::cam::cut_frame::CutFrame;
 use glam::DVec3;
@@ -90,7 +90,13 @@ pub fn generate_parallel_ex(
 ) -> ParallelResult {
     let mut notes = Vec::new();
     let mut passes = Vec::new();
-    let base_step = params.effective_stepover(tool_radius).max(0.05);
+    let base_step = params.effective_stepover(params.scallop_radius(tool_radius)).max(0.05);
+    let corner = params.corner(tool_radius);
+    // Height map of the part for dropping a non-ball cutter.
+    let top = if corner < tool_radius - 1e-9 { super::top_map::TopMap::from_brep(brep, frame) } else { None };
+    if corner < tool_radius - 1e-9 && top.is_none() {
+        notes.push(t!("finish3d.parallel.no_top_map").into());
+    }
     let (dir, perp) = dir_basis(params.parallel_dir_local);
     let spindle = frame.z;
     let near_r = (tool_radius * 2.0)
@@ -143,6 +149,18 @@ pub fn generate_parallel_ex(
             let local = DVec3::new(dir.x * t + perp.x * s, dir.y * t + perp.y * s, z_seed_local);
             seeds.push(frame.world(local));
         }
+        // Bull nose / flat end mill: tips by dropping the cutter at the seed
+        // (the contact offset jumps where the normal's horizontal direction
+        // turns, e.g. over a crest).
+        let dropped = top.as_ref().map(|m| {
+            seeds
+                .iter()
+                .map(|s| {
+                    let l = frame.local(*s);
+                    m.drop_cutter(l.x, l.y, tool_radius, corner).map(|z| frame.world(DVec3::new(l.x, l.y, z)))
+                })
+                .collect::<Vec<_>>()
+        });
         match brep_project_along_axis(brep, &seeds, spindle) {
             Ok(hits) => {
                 // Split into contiguous eligible runs — no feed bridge across gaps.
@@ -163,7 +181,7 @@ pub fn generate_parallel_ex(
                         tip.clear();
                     }
                 };
-                for h in &hits {
+                for (hi, h) in hits.iter().enumerate() {
                     if !h.ok {
                         flush(&mut run_contact, &mut run_tip, &mut passes, line_i);
                         continue;
@@ -184,7 +202,16 @@ pub fn generate_parallel_ex(
                             continue; // too dense
                         }
                     }
-                    let tip = ball_tip_from_contact(h.point, h.normal, spindle, tool_radius);
+                    let tip = match &dropped {
+                        None => cutter_tip_from_contact(h.point, h.normal, spindle, tool_radius, corner),
+                        Some(d) => match d.get(hi).copied().flatten() {
+                            Some(t) => t,
+                            None => {
+                                flush(&mut run_contact, &mut run_tip, &mut passes, line_i);
+                                continue;
+                            }
+                        },
+                    };
                     run_contact.push(h.point);
                     run_tip.push(tip);
                 }

@@ -50,18 +50,22 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - Taschen und Hohlräume im Teil werden nicht geräumt: je Ebene zählt nur
     die äußere Silhouette des Teils darüber
   - zwischen den Ebenen bleiben Stufen bis zu einer Zustellung stehen; die
-    nimmt das 3D-Schlichten
+    nimmt das 3D-Schlichten. Ist dessen Zustellung kleiner als die Stufen
+    plus Aufmaß, lehnt die Eingriffsprüfung die Schlichtbahn ab
   - ein Hinterschnitt zwischen zwei Schnitten (alle 0,5 mm) kann um weniger
     als das Aufmaß angefahren werden; die Bauteilprüfung prüft das danach
   - wird nicht automatisch geplant, nur über die Kachel
 - **3D-Schlichten nur 3-achsig:**
-  - richtig nur mit Kugelfräser
-  - Schaftfräser nur auf flachen Bereichen
+  - Kugel- und Torusfräser folgen der Fläche; ein Schaftfräser auch, lässt
+    aber auf Schrägen Stufen zwischen den Bahnen stehen
   - andere Werkzeuge werden abgelehnt
-  - Hinterschnitte gelten als unerreichbar
-- **Torusfräser:** Materialabtrag, Restbearbeitung und Bauteilprüfung
-  rechnen mit dem Eckenradius. Eingriffsprüfung und Materialkontakt beim
-  Planfräsen rechnen ihn noch als flachen Zylinder; sie melden damit eher zu
+  - Hinterschnitte gelten als unerreichbar und werden ausgelassen
+  - nach einem 3D-Schruppen wird angenommen, dass höchstens eine Zustellung
+    plus Aufmaß (und 0,3 mm) über dem Teil stehen geblieben ist; die
+    Einfahrten beginnen darüber
+- **Torusfräser:** Materialabtrag, Restbearbeitung, Eingriffs- und
+  Bauteilprüfung rechnen mit dem Eckenradius. Der Materialkontakt beim
+  Planfräsen rechnet ihn noch als flachen Zylinder; er meldet damit eher zu
   viel Eingriff als zu wenig.
 - Bohrer, Zentrierbohrer und Gewindefräser werden im Materialabtrag nur als
   flache Scheibe angenähert.

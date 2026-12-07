@@ -1,7 +1,7 @@
 //! Top-level ThreeD_Finishing generation (Phase 14.0).
 
 use super::classify::{SlopeClass, SlopeClassification, classify_brep_slopes};
-use super::merge::{MergedFinishingPath, merge_finishing_passes};
+use super::merge::{MergedFinishingPath, merge_finishing_passes_ex};
 use super::parallel::generate_parallel;
 use super::params::ThreeDFinishingParams;
 use super::validate::{FinishingValidation, validate_finishing};
@@ -75,11 +75,8 @@ fn tool_ok(tool: &CuttingToolSpec) -> Result<(f64, RemovalProfile), ThreeDFinish
         RemovalProfile::Cone { .. } => Err(ThreeDFinishingError::UnsupportedTool(
             t!("finish3d.generate.chamfer_tool").into(),
         )),
-        // 3D finishing with a bull nose: not supported (only its material
-        // removal is modelled).
-        RemovalProfile::Torus { .. } => Err(ThreeDFinishingError::UnsupportedTool(
-            t!("finish3d.generate.bull_nose").into(),
-        )),
+        // Bull nose: tips from its corner (`cutter_tip_from_contact`).
+        RemovalProfile::Torus { .. } => Ok(((tool.diameter * 0.5).max(0.05), profile)),
     }
 }
 
@@ -121,6 +118,14 @@ pub fn generate_threed_finishing(
 ) -> Result<ThreeDFinishingReport, ThreeDFinishingError> {
     let mut notes = Vec::new();
     let (radius, profile) = tool_ok(tool)?;
+    // The cutter's corner for the tip positions (ball nose: none set).
+    let mut own = params.clone();
+    own.corner_radius_mm = match profile {
+        RemovalProfile::FlatEnd => Some(0.0),
+        RemovalProfile::Torus { .. } => Some(tool.corner_radius.clamp(0.0, radius)),
+        _ => None,
+    };
+    let params = &own;
     if matches!(profile, RemovalProfile::FlatEnd) {
         notes.push(t!("finish3d.generate.flat_end").into());
     }
@@ -217,7 +222,7 @@ pub fn generate_threed_finishing(
     );
 
     let retract = zmax + params.retract_clearance_mm.max(1.0);
-    let merged = merge_finishing_passes(
+    let merged = merge_finishing_passes_ex(
         id,
         name,
         frame,
@@ -229,6 +234,15 @@ pub fn generate_threed_finishing(
         tool.pocket,
         params.transition_overlap_mm.max(0.2),
         params.entry_ramp_slope,
+        params.rest_above_part_mm.and_then(|t| {
+            Some(super::merge::EntryFloor {
+                map: std::sync::Arc::new(super::top_map::TopMap::from_brep(brep, frame)?),
+                radius: radius + t,
+                above: t,
+                tool_radius: radius,
+                corner: params.corner(radius),
+            })
+        }),
     );
 
     let parallel_mids: Vec<(DVec3, DVec3)> = parallel
@@ -374,6 +388,71 @@ impl IfEmpty for String {
             alt.into()
         } else {
             self
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cam::tool::{CuttingToolSpec, ToolKind};
+    use crate::cam::toolpath::MotionType;
+    use crate::scene::object_id::ToolId;
+
+    /// Distance from `c` to a cutter (radius `r`, corner `rc`) standing with
+    /// its tip at `t` on the vertical axis.
+    fn dist_to_cutter(c: DVec3, t: DVec3, r: f64, rc: f64) -> f64 {
+        let dh = (c.truncate() - t.truncate()).length();
+        let zc = t.z + rc;
+        if c.z >= zc {
+            // Beside the shank (cylinder R above the corner centres).
+            return (dh - r).max(0.0);
+        }
+        let out = (dh - (r - rc)).max(0.0);
+        out.hypot(zc - c.z) - rc
+    }
+
+    /// 3D finishing of a sphere R20 with a bull nose Ø10 r2, a flat end mill
+    /// and a ball nose Ø10 as the app runs it (surface domains): on the upper
+    /// half no tool position cuts into the sphere (links and entry ramps
+    /// included), and the cutter touches it.
+    #[test]
+    fn bull_nose_and_flat_end_follow_a_sphere() {
+        let dir = tempfile::tempdir().unwrap();
+        let brep = dir.path().join("sphere.brep");
+        assert!(crate::cad::occt_cyl::write_sphere_solid_brep(&brep, DVec3::ZERO, 20.0));
+        let frame = CutFrame::from_approach(DVec3::new(0.0, 0.0, 20.0), DVec3::Z);
+        for (rc, kind) in [(2.0, ToolKind::BullNose), (0.0, ToolKind::EndMill), (5.0, ToolKind::BallMill)] {
+            let mut tool = CuttingToolSpec::end_mill(ToolId(1), "T", 10.0);
+            tool.kind = kind;
+            tool.corner_radius = rc;
+            tool.flute_length = 30.0;
+            tool.overall_length = 80.0;
+            let mut params = ThreeDFinishingParams::default();
+            params.z_step_mm = 1.0;
+            params.stepover_mm = Some(1.5);
+            params.enable_surface_domain = true;
+            let rep = generate_threed_finishing(&brep, &frame, &tool, &params, ToolpathId(1), "t", 600.0, 9000.0)
+                .unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+            let tips: Vec<DVec3> = rep
+                .merged
+                .toolpath
+                .points
+                .iter()
+                .filter(|p| p.motion == MotionType::Feed && p.position.z > 1.0)
+                .map(|p| p.position)
+                .collect();
+            assert!(tips.len() > 50, "{kind:?}: {} feeds", tips.len());
+            let mut touching = 0;
+            for t in &tips {
+                let d = dist_to_cutter(DVec3::ZERO, *t, 5.0, rc);
+                assert!(d >= 20.0 - 0.05, "{kind:?}: tool at {t:?} cuts {:.3} mm into the sphere", 20.0 - d);
+                if d < 20.0 + 0.05 {
+                    touching += 1;
+                }
+            }
+            // On the surface (the rest: entry ramps, links, passes between).
+            assert!(touching * 4 > tips.len(), "{kind:?}: only {touching} of {} positions touch", tips.len());
         }
     }
 }

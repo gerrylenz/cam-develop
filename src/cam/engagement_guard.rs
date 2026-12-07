@@ -24,8 +24,8 @@ pub const DEPTH_TOL_MM: f64 = 0.1;
 /// Sampling pitch along feed moves [mm].
 const SAMPLE_PITCH_MM: f64 = 0.5;
 /// A descent into material is a plunge when it is steeper than this: depth below
-/// the material present at the start of the descending run divided by the
-/// run's lateral extent (distance from its start). Ramps (1:10) and helices of
+/// the material that stood under the tool before the descending run began
+/// divided by the run's lateral extent (distance from its start). Ramps (1:10) and helices of
 /// sensible radius pass; vertical feeds and back-and-forth strokes on a tiny
 /// length do not (≈ 14°).
 pub const MAX_ENTRY_SLOPE: f64 = 0.25;
@@ -146,19 +146,47 @@ impl GuardParams {
     }
 }
 
+/// Bottom of a cutter that is not flat: a chamfer mill's cone, or the
+/// rounded bottom of a ball (corner = radius) or bull nose.
+#[derive(Debug, Clone, Copy)]
+enum Bottom {
+    Cone(crate::cam::heightfield::ConeShape),
+    Round { r: f64, corner: f64 },
+}
+
+impl Bottom {
+    fn of(profile: RemovalProfile, r: f64) -> Option<Self> {
+        match profile {
+            RemovalProfile::BallNose => Some(Self::Round { r, corner: r }),
+            RemovalProfile::Torus { .. } => {
+                profile.torus_shape().map(|t| Self::Round { r, corner: t.corner_r.min(r) })
+            }
+            _ => profile.cone_shape().map(Self::Cone),
+        }
+    }
+
+    /// Height of the bottom above the tip at radial distance `d`.
+    fn height_at(&self, d: f64) -> f64 {
+        match self {
+            Self::Cone(c) => c.height_at(d),
+            Self::Round { r, corner } => crate::cam::threed_finishing::top_map::profile_height(d, *r, *corner),
+        }
+    }
+}
+
 /// Highest material top under the tool footprint (field coords), or `None`
 /// when no part of the footprint lies on the field (outside the stock).
 ///
-/// Chamfer mill (`cone`): the material counts above the cone surface — each
-/// sample is lowered by the cone's height at its radius, so `top − tip` is
-/// the real axial engagement (rings dense enough for the contact near the
-/// tip). Flat and ball tools: unchanged.
+/// Chamfer mill, ball and bull nose (`cone`): the material counts above the
+/// cutter's bottom — each sample is lowered by the bottom's height at its
+/// radius, so `top − tip` is the real axial engagement (rings dense enough
+/// for the contact near the tip). Flat tools: the disk.
 fn material_top(
     hf: &HeightField,
     x: f64,
     y: f64,
     r: f64,
-    cone: Option<crate::cam::heightfield::ConeShape>,
+    cone: Option<Bottom>,
     ring: Option<(f64, f64, f64, f64)>,
 ) -> Option<f64> {
     // Footprint rings shrunk by one cell diagonal: a finished wall that only
@@ -246,7 +274,7 @@ pub fn check_toolpath_engagement(
 ) -> Option<EngagementViolation> {
     let mut hf = before.clone();
     let r = p.tool_radius.max(0.01);
-    let cone = p.profile.cone_shape();
+    let cone = Bottom::of(p.profile, r);
     let ring = p.thread_ring.map(|t| {
         let c = hf.world_tip_to_field(t.center_world);
         (c.x, c.y, t.r_in, t.r_out)
@@ -264,6 +292,13 @@ pub fn check_toolpath_engagement(
     let mut run_kinked = false;
     // The run started beside the stock (no material under the tool).
     let mut run_off_field = false;
+    // Material as it was when the current descending run began: `hf` less
+    // the removals still pending (applied at the next run start). A descent
+    // is judged against what stood under the tool *where it is now* before
+    // the run — its own removals do not hide a plunge, and a pass running
+    // down a slope is not measured against the material at its start.
+    let mut base = hf.clone();
+    let mut pending: Vec<Toolpath> = Vec::new();
     for w in tp.points.windows(2) {
         if !matches!(w[1].motion, MotionType::Feed) {
             run_start = None;
@@ -281,6 +316,9 @@ pub fn check_toolpath_engagement(
         let lateral = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
         if dz < -1e-6 {
             if run_start.is_none() {
+                for seg in pending.drain(..) {
+                    base.apply_toolpath_append_with_profile_ex(&seg, 1.0, r, p.removal_step, p.profile, Some(p.tool_axis_world));
+                }
                 run_start = Some((a.x, a.y));
                 run_top = material_top(&hf, a.x, a.y, r, cone, ring);
                 run_off_field = run_top.is_none();
@@ -319,7 +357,11 @@ pub fn check_toolpath_engagement(
         // the tool) — counting the drop through the air into a later ramp
         // rejected a 2° ramp that ran towards a finished wall.
         let steep = -dz > MAX_ENTRY_SLOPE * lateral;
-        if !p.allow_plunge && steep && run_off_field && p.outside_clearance > 1e-6 {
+        // Once the tool stands over the stock, rule 2 judges the descent
+        // (a ramp from beside the stock onto a finishing pass).
+        if !p.allow_plunge && steep && run_off_field && p.outside_clearance > 1e-6
+            && material_top(&hf, b.x, b.y, r, cone, ring).is_none()
+        {
             if let Some(top) = material_top(&hf, b.x, b.y, r + p.outside_clearance, None, ring) {
                 // A stretch that begins below that top (in its own kerf beside
                 // a wall) is judged by what it descends itself.
@@ -337,12 +379,10 @@ pub fn check_toolpath_engagement(
 
         // Rule 2 — entry into material without a real ramp / helix.
         if !p.allow_plunge && dz < -1e-6 {
-            // Depth below the material that was there when the descent began
-            // (the run's own tiny removals must not hide a plunge).
-            let top = match (run_top, material_top(&hf, b.x, b.y, r, cone, ring)) {
-                (Some(t0), Some(t1)) => Some(t0.max(t1)),
-                (t0, t1) => t0.or(t1),
-            };
+            // Depth below the material that stood under the tool here when
+            // the descent began (the run's own removals must not hide a
+            // plunge).
+            let top = material_top(&base, b.x, b.y, r, cone, ring).or(run_top);
             // M81 — a recognised helix is judged by the accepted criteria
             // (Tungaloy / Kennametal: pitch = π(Dh − Dc)·tan α ⇒ descent ≤
             // tan α_max · path length; helix Ø within the tool's Dh/Dc range)
@@ -429,6 +469,7 @@ pub fn check_toolpath_engagement(
             p.profile,
             Some(p.tool_axis_world),
         );
+        pending.push(seg);
     }
     None
 }

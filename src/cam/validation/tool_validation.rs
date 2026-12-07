@@ -181,6 +181,8 @@ pub fn check_tool(
                     );
                 }
             }
+            // Bull nose: its corner follows the surface (tips from the corner).
+            ToolKind::BullNose => {}
             ToolKind::EndMill | ToolKind::FaceMill => {
                 report.push(
                     FeasibilityStatus::Limited,

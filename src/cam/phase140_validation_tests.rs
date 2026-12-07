@@ -227,8 +227,10 @@ mod phase140 {
         ));
         let frame = CutFrame::from_approach(dvec3(0.0, 0.0, 10.0), DVec3::Z);
         let mut tool = CuttingToolSpec::end_mill(ToolId(41), "Bull", 10.0);
+        // Bull nose without a corner radius: cutting body unknown (a bull
+        // nose with one is a 3D finishing tool since 2026-12-07).
         tool.kind = ToolKind::BullNose;
-        tool.corner_radius = 1.0;
+        tool.corner_radius = 0.0;
         tool.flute_length = 20.0;
         let err = generate_threed_finishing(
             &brep,

@@ -511,7 +511,8 @@ fn m54_strategy_tiles_create_operations() {
         match kind {
             // Taschenfräsen: one operation (rough to allowance + finishing passes).
             K::PocketMilling => assert_eq!(kinds, vec![K::PocketMilling], "{}", s.status),
-            K::ThreeDFinishing => assert_eq!(kinds, vec![K::ThreeDFinishing], "{}", s.status),
+            // 3D-Schlichten keeps the 3D roughing of the tile before.
+            K::ThreeDFinishing => assert_eq!(kinds, vec![K::ThreeDRoughing, K::ThreeDFinishing], "{}", s.status),
             // 3D-Schruppen: any feature with an extent (it clears around the part).
             K::ThreeDRoughing => assert_eq!(kinds, vec![K::ThreeDRoughing], "{}", s.status),
             // Fasen: the pocket's rim becomes a chamfer feature of its own.

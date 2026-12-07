@@ -10,7 +10,7 @@ use crate::cam::cut_frame::CutFrame;
 use crate::cam::heightfield::RemovalProfile;
 use crate::cam::stock::StockBox;
 use crate::cam::threed_finishing::classify::{SlopeClassification, classify_brep_slopes};
-use crate::cam::threed_finishing::merge::{MergedFinishingPath, merge_finishing_passes};
+use crate::cam::threed_finishing::merge::{MergedFinishingPath, merge_finishing_passes_ex};
 use crate::cam::threed_finishing::parallel::{ParallelPass, ParallelResult, generate_parallel};
 use crate::cam::threed_finishing::params::ThreeDFinishingParams;
 use crate::cam::threed_finishing::quality::{
@@ -180,7 +180,7 @@ pub fn plan_surface_domain(input: DomainPlanInput<'_>) -> Result<SurfaceDomainPl
     let t0 = Instant::now();
     let mut notes = Vec::new();
     let profile = RemovalProfile::from_tool(input.tool);
-    if matches!(profile, RemovalProfile::Unsupported | RemovalProfile::Torus { .. }) {
+    if matches!(profile, RemovalProfile::Unsupported) {
         return Err(t!("finish3d.domain.unsupported_profile").into());
     }
 
@@ -285,7 +285,7 @@ pub fn plan_surface_domain(input: DomainPlanInput<'_>) -> Result<SurfaceDomainPl
     let parallel = filter_parallel(parallel_raw, &partition.regions, &analysis, input.frame);
 
     let retract = zmax + input.params.retract_clearance_mm.max(1.0);
-    let merged = merge_finishing_passes(
+    let merged = merge_finishing_passes_ex(
         input.id,
         input.name,
         input.frame,
@@ -297,6 +297,15 @@ pub fn plan_surface_domain(input: DomainPlanInput<'_>) -> Result<SurfaceDomainPl
         input.tool.pocket,
         input.params.transition_overlap_mm.max(0.2),
         input.params.entry_ramp_slope,
+        input.params.rest_above_part_mm.and_then(|t| {
+            Some(crate::cam::threed_finishing::merge::EntryFloor {
+                map: std::sync::Arc::new(crate::cam::threed_finishing::top_map::TopMap::from_brep(input.brep, input.frame)?),
+                radius: radius + t,
+                above: t,
+                tool_radius: radius,
+                corner: input.params.corner(radius),
+            })
+        }),
     );
     let path_ms = tpath.elapsed().as_secs_f64() * 1000.0;
     notes.extend(merged.notes.iter().cloned());

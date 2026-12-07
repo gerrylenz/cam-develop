@@ -772,7 +772,7 @@ impl CamEngine {
         // Replace: drop the existing operations of the scoped features (a
         // thread replaces only a thread, a reaming only a reaming: the
         // drilling stays; a 3D roughing only a 3D roughing: the finishing
-        // stays).
+        // stays; a 3D finishing keeps the 3D roughing before it).
         let removed: Vec<OperationId> = self
             .operations
             .iter()
@@ -783,6 +783,8 @@ impl CamEngine {
                     OperationKind::ThreadMilling | OperationKind::Reaming | OperationKind::ThreeDRoughing
                 ) || o.kind == strategy
             })
+            // The 3D finishing follows a 3D roughing of the same surface.
+            .filter(|o| !(strategy == OperationKind::ThreeDFinishing && o.kind == OperationKind::ThreeDRoughing))
             .map(|o| o.id)
             .collect();
         self.operations.retain(|o| !removed.contains(&o.id));

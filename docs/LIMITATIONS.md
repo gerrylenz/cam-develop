@@ -49,18 +49,21 @@ This page lists every limitation the code shows.
   - pockets and cavities in the part are not cleared: each level uses only
     the outer silhouette of the part above it
   - steps of up to one stepdown remain between the levels; the 3D finishing
-    takes them
+    takes them. If its stepdown is smaller than the steps plus the
+    allowance, the engagement guard rejects the finishing path
   - an undercut between two sections (every 0.5 mm) may be approached closer
     than the allowance; the part check verifies the path afterwards
   - not planned automatically, only through the tile
 - **3D finishing is 3-axis only:**
-  - correct only with a ball end mill
-  - flat end mills only on flat areas
+  - ball and bull nose mills follow the surface; a flat end mill does too,
+    but leaves steps between the passes on slopes
   - other tools are rejected
-  - undercuts count as unreachable
-- **Bull nose mills:** material removal, rest machining and the part check
-  use the corner radius. The engagement guard and the material contact of
-  facing still treat it as a flat cylinder; they report too much engagement
+  - undercuts count as unreachable and are left out
+  - after a 3D roughing, at most one stepdown plus the allowance (and
+    0.3 mm) is assumed to be left on the part; the entries start above it
+- **Bull nose mills:** material removal, rest machining, the engagement
+  guard and the part check use the corner radius. The material contact of
+  facing still treats it as a flat cylinder; it reports too much engagement
   rather than too little.
 - Drills, spot drills and thread mills are approximated as a flat disc in the
   material removal.

@@ -64,18 +64,45 @@ pub(crate) fn pick_tool(tools: &[crate::cam::tool::CuttingToolSpec], depth: f64)
 }
 
 /// Levels from the stock top `z_top` down to `z_final` (local, above the
-/// floor), one stepdown `sd` apart; the last one is `z_final`.
-fn levels(z_top: f64, z_final: f64, sd: f64) -> Vec<f64> {
+/// floor), one stepdown `sd` apart; the last one is `z_final`. `extra`:
+/// heights of flat faces plus the allowance — a level each, so no stock
+/// thicker than the allowance stays on a flat (the levels below them follow
+/// one stepdown apart again).
+fn levels(z_top: f64, z_final: f64, sd: f64, extra: &[f64]) -> Vec<f64> {
+    let mut stops: Vec<f64> =
+        extra.iter().copied().filter(|e| *e > z_final + 1e-3 && *e < z_top - 1e-3).collect();
+    stops.push(z_final);
+    stops.sort_by(|a, b| b.total_cmp(a));
+    stops.dedup_by(|a, b| (*a - *b).abs() < 0.05);
     let mut out = vec![z_top];
     let mut z = z_top;
-    while z - sd > z_final + 1e-6 {
-        z -= sd;
-        out.push(z);
-    }
-    if z > z_final + 1e-6 {
-        out.push(z_final);
+    for stop in stops {
+        while z - sd > stop + 1e-6 {
+            z -= sd;
+            out.push(z);
+        }
+        if z > stop + 1e-6 {
+            z = stop;
+            out.push(z);
+        }
     }
     out
+}
+
+/// World heights of the horizontal flat faces of the body (top faces and
+/// undersides alike).
+fn flat_heights(brep: &std::path::Path) -> Vec<f64> {
+    let Ok(samples) = crate::cad::occt_cyl::brep_face_normal_samples(brep, 0.25) else {
+        return Vec::new();
+    };
+    let mut faces: std::collections::BTreeMap<i32, (bool, f64, f64)> = std::collections::BTreeMap::new();
+    for s in &samples {
+        let e = faces.entry(s.face_index).or_insert((true, f64::INFINITY, f64::NEG_INFINITY));
+        e.0 &= s.normal.normalize_or_zero().z.abs() > 0.999;
+        e.1 = e.1.min(s.point.z);
+        e.2 = e.2.max(s.point.z);
+    }
+    faces.values().filter(|(flat, lo, hi)| *flat && hi - lo < 1e-3).map(|(_, lo, _)| *lo).collect()
 }
 
 /// Region of one horizontal section of the body at world height `z`
@@ -197,7 +224,8 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<ToolpathJobSpec, Toolpath
         return Err(ToolpathGenError::EmptyPath);
     }
     let a = allowance(job);
-    let lv = levels(stock.max.z - floor_z, a, super::stepdown(job).max(0.2));
+    let extra: Vec<f64> = flat_heights(&brep).iter().map(|z| z - floor_z + a).collect();
+    let lv = levels(stock.max.z - floor_z, a, super::stepdown(job).max(0.2), &extra);
     let section = |z: f64| section_region(&brep, z);
     let polys = terraces(&lv, floor_z, a, &section, stock.max.z);
 
@@ -233,8 +261,12 @@ mod tests {
 
     #[test]
     fn levels_end_on_the_floor() {
-        assert_eq!(levels(10.0, 0.5, 2.0), vec![10.0, 8.0, 6.0, 4.0, 2.0, 0.5]);
-        assert_eq!(levels(4.5, 0.5, 2.0), vec![4.5, 2.5, 0.5]);
+        assert_eq!(levels(10.0, 0.5, 2.0, &[]), vec![10.0, 8.0, 6.0, 4.0, 2.0, 0.5]);
+        assert_eq!(levels(4.5, 0.5, 2.0, &[]), vec![4.5, 2.5, 0.5]);
+        // A flat at 6.7 (+ allowance): a level on it, then a stepdown apart.
+        let lv = levels(10.0, 0.5, 2.0, &[7.2, 20.0, 0.2]);
+        let want = [10.0, 8.0, 7.2, 5.2, 3.2, 1.2, 0.5];
+        assert!(lv.len() == want.len() && lv.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9), "{lv:?}");
     }
 
     /// A pyramid: the section shrinks upwards. Each terrace keeps the
@@ -243,7 +275,7 @@ mod tests {
     fn pyramid_terraces_grow_downwards() {
         // Body from z 0 to 10, half width 10 − z.
         let section = |z: f64| if (0.0..10.0).contains(&z) { vec![square((0.0, 0.0), 10.0 - z)] } else { Vec::new() };
-        let lv = levels(12.0, 0.5, 2.0);
+        let lv = levels(12.0, 0.5, 2.0, &[]);
         let t = terraces(&lv, 0.0, 0.5, &section, 10.0);
         // Levels 12, 10, 8, 6, 4, 2, 0.5: terrace k from the silhouette at lv[k+1] − 0.5.
         assert_eq!(t.len(), lv.len() - 1);

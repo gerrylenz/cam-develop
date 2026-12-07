@@ -1764,6 +1764,20 @@ impl CamSession {
                 }
             }
         }
+        // 3D finishing after a 3D roughing: its steps (up to a stepdown) and
+        // allowance stand on the part — the entry ramps start above them.
+        let rough3d_left = jobs
+            .iter()
+            .filter(|j| j.operation_kind == crate::cam::operations::OperationKind::ThreeDRoughing)
+            .map(|j| crate::cam::toolpath_gen::stepdown(j).max(0.2) + crate::cam::toolpath_gen::rough3d::allowance(j))
+            .fold(0.0_f64, f64::max);
+        if rough3d_left > 0.0 {
+            for job in jobs.iter_mut().filter(|j| j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing) {
+                let mut p = job.threed_finish.clone().unwrap_or_else(|| crate::cam::toolpath_gen::threed_params_for_job(job));
+                p.rest_above_part_mm = Some(rough3d_left + 0.3);
+                job.threed_finish = Some(p);
+            }
+        }
         if jobs.is_empty() {
             return Ok(t!("session.no_jobs").into());
         }

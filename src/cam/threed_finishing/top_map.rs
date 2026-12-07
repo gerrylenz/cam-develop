@@ -1,0 +1,152 @@
+//! Height map of a part from above (cut frame): the highest part point per
+//! cell, from the B-Rep's trimmed tessellation. Drop-cutter queries on it
+//! (axis along the frame's Z) for cutters with a flat bottom and a corner.
+//!
+//! The B-Rep projection along the axis meets the *untrimmed* surfaces (a top
+//! plane continues beyond the part), so it cannot tell where a cutter stands;
+//! the tessellation holds only the real faces.
+
+use crate::cam::cut_frame::CutFrame;
+use glam::DVec3;
+use std::path::Path;
+
+/// Highest part point per cell (local Z of the frame), `NEG_INFINITY` where
+/// there is no part.
+#[derive(Debug, Clone)]
+pub struct TopMap {
+    x0: f64,
+    y0: f64,
+    cell: f64,
+    nx: usize,
+    ny: usize,
+    z: Vec<f64>,
+}
+
+/// Height of a cutter's profile above its tip at radial distance `d`
+/// (radius `r`, corner `rc`): 0 on the flat bottom, the corner arc outside.
+pub fn profile_height(d: f64, r: f64, rc: f64) -> f64 {
+    let flat = r - rc;
+    if d <= flat {
+        return 0.0;
+    }
+    let e = (d - flat).min(rc);
+    rc - (rc * rc - e * e).max(0.0).sqrt()
+}
+
+impl TopMap {
+    /// Map of the B-Rep in `frame`; cells about 0.1 mm (coarser on large
+    /// parts, at most ~2000 per side). `None` when it cannot be tessellated.
+    pub fn from_brep(brep: &Path, frame: &CutFrame) -> Option<Self> {
+        let flat = crate::cad::occt_cyl::mesh_brep_faces_raw(brep, 0.01, 0.1, false, true, -1);
+        let mesh = crate::cam::face_mapped_mesh::decode_bridge_mesh(&flat).ok()?;
+        let mut tris: Vec<[DVec3; 3]> = Vec::new();
+        for f in &mesh.faces {
+            let local: Vec<DVec3> = f.nodes.iter().map(|p| frame.local(*p)).collect();
+            for t in &f.raw_triangles {
+                let get = |i: i64| local.get((i - 1) as usize).copied();
+                if let (Some(a), Some(b), Some(c)) = (get(t[0]), get(t[1]), get(t[2])) {
+                    tris.push([a, b, c]);
+                }
+            }
+        }
+        Self::from_triangles(&tris)
+    }
+
+    /// Map of triangles given in the frame's local coordinates.
+    pub fn from_triangles(tris: &[[DVec3; 3]]) -> Option<Self> {
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for p in tris.iter().flatten() {
+            (x0, y0, x1, y1) = (x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y));
+        }
+        if !(x1 > x0 && y1 > y0) {
+            return None;
+        }
+        let cell = ((x1 - x0).max(y1 - y0) / 2000.0).max(0.1);
+        let nx = ((x1 - x0) / cell).ceil() as usize + 1;
+        let ny = ((y1 - y0) / cell).ceil() as usize + 1;
+        let mut m = Self { x0, y0, cell, nx, ny, z: vec![f64::NEG_INFINITY; nx * ny] };
+        // Samples over each triangle at most half a cell apart in 3D (walls
+        // included): every cell the surface crosses gets its highest point to
+        // within half a cell.
+        let step = 0.5 * cell;
+        for [a, b, c] in tris {
+            let n = (((*b - *a).length().max((*c - *a).length()).max((*c - *b).length())) / step).ceil().max(1.0) as usize;
+            for i in 0..=n {
+                for j in 0..=(n - i) {
+                    let (u, v) = (i as f64 / n as f64, j as f64 / n as f64);
+                    let p = *a + (*b - *a) * u + (*c - *a) * v;
+                    m.raise(p.x, p.y, p.z + 0.5 * step);
+                }
+            }
+        }
+        Some(m)
+    }
+
+    fn index(&self, x: f64, y: f64) -> Option<usize> {
+        let i = ((x - self.x0) / self.cell).floor();
+        let j = ((y - self.y0) / self.cell).floor();
+        (i >= 0.0 && j >= 0.0 && (i as usize) < self.nx && (j as usize) < self.ny).then(|| j as usize * self.nx + i as usize)
+    }
+
+    fn raise(&mut self, x: f64, y: f64, z: f64) {
+        if let Some(k) = self.index(x, y) {
+            if z > self.z[k] {
+                self.z[k] = z;
+            }
+        }
+    }
+
+    /// Tip height (local Z) of a cutter (radius `r`, corner `rc`) dropped on
+    /// the part at the local point (`x`, `y`); `None` where nothing of the
+    /// part is under it. Each cell counts at its point nearest the axis.
+    pub fn drop_cutter(&self, x: f64, y: f64, r: f64, rc: f64) -> Option<f64> {
+        let half_diag = self.cell * std::f64::consts::FRAC_1_SQRT_2;
+        let reach = r + half_diag;
+        let i0 = (((x - reach - self.x0) / self.cell).floor().max(0.0)) as usize;
+        let j0 = (((y - reach - self.y0) / self.cell).floor().max(0.0)) as usize;
+        let i1 = (((x + reach - self.x0) / self.cell).ceil() as isize).clamp(-1, self.nx as isize - 1);
+        let j1 = (((y + reach - self.y0) / self.cell).ceil() as isize).clamp(-1, self.ny as isize - 1);
+        if i1 < 0 || j1 < 0 {
+            return None;
+        }
+        let mut best = f64::NEG_INFINITY;
+        for j in j0..=j1 as usize {
+            let cy = self.y0 + (j as f64 + 0.5) * self.cell;
+            for i in i0..=i1 as usize {
+                let z = self.z[j * self.nx + i];
+                if z == f64::NEG_INFINITY {
+                    continue;
+                }
+                let cx = self.x0 + (i as f64 + 0.5) * self.cell;
+                let d = ((cx - x).hypot(cy - y) - half_diag).max(0.0);
+                if d > r {
+                    continue;
+                }
+                best = best.max(z - profile_height(d, r, rc));
+            }
+        }
+        best.is_finite().then_some(best)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A square plate 10×10 at z 5: a flat cutter beside it stands on it as
+    /// soon as it overlaps, not beyond (the plane does not continue).
+    #[test]
+    fn drop_on_a_plate_stops_at_its_edge() {
+        let (a, b, c, d) =
+            (DVec3::new(0.0, 0.0, 5.0), DVec3::new(10.0, 0.0, 5.0), DVec3::new(10.0, 10.0, 5.0), DVec3::new(0.0, 10.0, 5.0));
+        let m = TopMap::from_triangles(&[[a, b, c], [a, c, d]]).unwrap();
+        let on = m.drop_cutter(5.0, 5.0, 3.0, 0.0).unwrap();
+        assert!((on - 5.0).abs() < 0.06, "{on}");
+        assert!(m.drop_cutter(12.5, 5.0, 3.0, 0.0).is_some(), "overlaps the edge");
+        assert!(m.drop_cutter(13.5, 5.0, 3.0, 0.0).is_none(), "beside the plate");
+        // A bull nose r1 whose corner reaches 0.5 over the edge sits lower.
+        let t = m.drop_cutter(12.5, 5.0, 3.0, 1.0).unwrap();
+        let want = 5.0 - profile_height(2.5, 3.0, 1.0);
+        assert!((t - want).abs() < 0.1, "{t} vs {want}");
+    }
+}

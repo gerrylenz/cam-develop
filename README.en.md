@@ -144,7 +144,9 @@ be edited, excluded or added by hand in the browser.
   the marked surface, adaptively like the clearing. On each level the part's
   silhouette above it plus the allowance (0.5 mm) stays as an island.
 - **3D finishing:** Z levels in steep areas and parallel passes in flat ones;
-  stepover can also come from the surface roughness.
+  stepover can also come from the surface roughness. With a ball nose, bull
+  nose or flat end mill. After a 3D roughing it enters above the material
+  the roughing left.
 - **Calculate toolpaths** runs in the background with a
   progress display.
 

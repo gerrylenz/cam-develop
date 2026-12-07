@@ -3390,8 +3390,7 @@ empty = "no toolpath generated: {reason}"
 [finish3d.generate]
 no_silent_fallback = "RemovalProfile::Unsupported — no silent fallback"
 chamfer_tool = "Chamfer mill (cone) is not a 3D finishing tool"
-bull_nose = "Bull nose mill: 3D finishing only with a ball mill (end mill on flat areas)"
-flat_end = "FlatEnd: only technically correct flat areas; BallNose preferred"
+flat_end = "Flat end mill: steps between the passes remain on slopes; a ball nose or bull nose is better"
 surface_domain = "14.4 surface_domain: {faces} faces · {regions} regions · reachable {reachable}"
 no_feed_points = "no feed points"
 unclassified = "{n} samples Unclassified — no automatic release of these areas"
@@ -3401,6 +3400,7 @@ mixed_faces = "{n} faces with changing slope — classified locally / split if n
 skipped_dup = "Merge: {n} parallel runs skipped as transition duplicates"
 
 [finish3d.parallel]
+no_top_map = "Height map of the part not available — end mill / bull nose passes from the contact point"
 empty_xy = "Parallel: empty XY range"
 no_projections = "Parallel: no reliable projections"
 
@@ -3708,7 +3708,7 @@ drill_differs = "Drill Ø {d} differs from hole Ø {hole}"
 unusual_drill_tool = "Tool type {kind} unusual for drilling"
 end_mill_for_hole = "End mill instead of drill for a hole"
 tiny_face_mill = "Very small face mill"
-flat_end_3d = "FlatEnd only correct on flat areas"
+flat_end_3d = "Flat end mill: steps between the passes remain on slopes; a ball nose or bull nose is better"
 unsupported_3d = "{kind} Unsupported for 3D finishing — no silent fallback"
 rough3d_ball = "Ball nose for 3D roughing: works, but leaves more between the levels — an end mill or bull nose is better"
 unsupported_rough3d = "{kind} unsuitable for 3D roughing (end mill, bull nose or face mill)"
