@@ -284,14 +284,14 @@ impl crate::app::commands::FileDialogs for NoDialogs {
     }
 }
 
-/// fig8 (testdata/models/fig8.step, 85 × 196 × 20, bores Ø30 / Ø60, all top
+/// fig8 (testdata/fig8.step, 85 × 196 × 20, bores Ø30 / Ø60, all top
 /// edges 1 × 45°): what today's fixes hold on the real part (accepted
 /// 2026-12-03) — spindle +Z (top face plannable), no Senkung, the chamfers
 /// as Fasen, the outer contour, and the same holes upside down.
 #[test]
 fn fig8_recognition_and_plan() {
     use crate::cam::operations::OperationKind as K;
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/fig8.step");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/fig8.step");
     let mut s = load(&p, None).unwrap();
     let bb = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
     let names: Vec<_> = s.cam_engine.features.iter().map(|f| f.name.clone()).collect();
@@ -1115,7 +1115,7 @@ fn gallery_open_pocket_sides_are_run_over() {
 fn bore_on_pocket_wall_pocket_is_machined() {
     use crate::app::op_status::{OpStatus, op_status};
     use crate::cam::operations::OperationKind as K;
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/hole_on_pocket_wall.step");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/hole_on_pocket_wall.step");
     let s = plan_with(&p, &[]);
     let pocket = s.cam_engine.features.iter().find(|f| f.kind == FeatureKind::Pocket).expect("pocket");
     assert!(
@@ -1143,7 +1143,7 @@ impl crate::app::commands::FileDialogs for SaveNc {
 /// `bar_cross_holes` turned 90° about X before import (the cross hole lies
 /// along Y) on a 3+1 machine: A about X, ±180°, M6; Auto-Plan and paths.
 fn bar_on_rotary(deg: f64, center_wcs: Option<DVec3>) -> AppState {
-    part_on_rotary("testdata/models/bar_cross_holes.step", deg, center_wcs)
+    part_on_rotary("testdata/bar_cross_holes.step", deg, center_wcs)
 }
 
 /// Any part (repo path) on the 3+1 machine of [`bar_on_rotary`].
@@ -1278,7 +1278,7 @@ fn three_plus_one_export_checks_in_machine_pose() {
 #[ignore]
 fn three_plus_one_walkthrough() {
     let deg: f64 = std::env::var("CAM_POSE_X_DEG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let part = std::env::var("CAM_PART").unwrap_or_else(|_| "testdata/models/bar_cross_holes.step".into());
+    let part = std::env::var("CAM_PART").unwrap_or_else(|_| "testdata/bar_cross_holes.step".into());
     let mut s = part_on_rotary(&part, deg, None);
     eprintln!("status: {}", s.status);
     for st in &s.cam_engine.setups {
@@ -1301,7 +1301,7 @@ fn three_plus_one_walkthrough() {
 /// one per rotary position — „CAM“ at 0°, „4TH“ at 90°, „AXIS“ at 180°,
 /// „TEST“ at 270° about X. Letters are straight strokes (no font), each a
 /// flat-bottomed groove at R − 0.8 below the word's centre line.
-/// Writes `testdata/models/engraved_cylinder.step`.
+/// Writes `testdata/engraved_cylinder.step`.
 /// Run: cargo test --release make_engraved_cylinder -- --ignored
 #[test]
 #[ignore]
@@ -1347,7 +1347,7 @@ fn make_engraved_cylinder() {
             }
         }
     }
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/engraved_cylinder.step");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
     crate::cad::step_io::write_step(&part, &path).unwrap();
     eprintln!("written {}", path.display());
 }
@@ -1413,7 +1413,7 @@ fn three_plus_one_gallery_turned_like_upright() {
 #[test]
 fn engraved_cylinder_four_rotary_positions() {
     use crate::cam::feature::FeatureKind as K;
-    let mut s = part_on_rotary_with("testdata/models/engraved_cylinder.step", 0.0, None, |s| {
+    let mut s = part_on_rotary_with("testdata/engraved_cylinder.step", 0.0, None, |s| {
         let lib = &mut s.cam.tool_library;
         let mut t = lib.tools.iter().find(|t| t.kind == crate::cam::tool::ToolKind::EndMill).expect("end mill").clone();
         t.number = 99;
@@ -1461,8 +1461,9 @@ fn engraved_cylinder_four_rotary_positions() {
 #[ignore]
 fn engraving_survey() {
     let mut all = parts();
+    // The local model collection (not in the repository) when present.
     let models = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models");
-    let mut m: Vec<PathBuf> = std::fs::read_dir(models).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "step")).collect();
+    let mut m: Vec<PathBuf> = std::fs::read_dir(models).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "step")).collect();
     m.sort();
     all.extend(m);
     for p in all {
@@ -1486,7 +1487,7 @@ fn engraving_survey() {
 fn part_clamped_on_the_rotary_axis() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
     let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 60.0, jaw_len: 15.0, aligned: true, on_table: true };
-    for rel in ["testdata/models/bar_cross_holes.step", "testdata/models/engraved_cylinder.step"] {
+    for rel in ["testdata/bar_cross_holes.step", "testdata/engraved_cylinder.step"] {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
         let mut s = load_with(&p, None, |s| {
             s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
@@ -1647,7 +1648,7 @@ fn chuck_measures_from_model_start_position_and_alignment_gate() {
     assert!(!start.aligned && (start.axis_height - 0.5 * d).abs() < 1e-9);
     // Body on the table, its back at the −X edge.
     assert!((start.face_pos - l - (t.min.x - t.center().x)).abs() < 1e-9);
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/bar_cross_holes.step");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bar_cross_holes.step");
     let mut s = load_with(&p, None, |s| {
         s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
             name: RotaryAxisName::A,
@@ -1697,7 +1698,7 @@ fn chuck_measures_from_model_start_position_and_alignment_gate() {
 fn engraved_cylinder_with_taper_mill_and_engraving_point() {
     use crate::cam::feature::FeatureKind as K;
     use crate::cam::tool::ToolKind;
-    let mut s = part_on_rotary_with("testdata/models/engraved_cylinder.step", 0.0, None, |s| {
+    let mut s = part_on_rotary_with("testdata/engraved_cylinder.step", 0.0, None, |s| {
         let lib = &mut s.cam.tool_library;
         let base = lib.tools.iter().find(|t| t.kind == ToolKind::EndMill).expect("end mill").clone();
         let mut taper = base.clone();
@@ -1765,7 +1766,7 @@ fn engraved_cylinder_with_taper_mill_and_engraving_point() {
 fn chuck_off_the_table_is_not_shown_and_not_used() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
     let mut chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: false };
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/bar_cross_holes.step");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bar_cross_holes.step");
     let set = |s: &mut AppState, c: RotaryChuck| {
         let kin = crate::cam::machine_kinematics::MachineKinematics {
             rotary: RotaryConfig::Configured(RotaryAxis {
@@ -1799,7 +1800,7 @@ fn chuck_off_the_table_is_not_shown_and_not_used() {
 fn clamped_bar_gets_round_stock_along_the_axis() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
     let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -150.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/engraved_cylinder.step");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
     let mut s = load_with(&p, None, |s| {
         s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
             name: RotaryAxisName::A,
@@ -1969,7 +1970,7 @@ fn simulation_view_turns_into_the_machine_position() {
 /// result equals the plan made at once.
 #[test]
 fn auto_plan_on_the_worker_equals_the_plan_at_once() {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/fig8.step");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/fig8.step");
     let mut direct = load(&p, None).unwrap();
     crate::app::commands::run_auto_plan(&mut direct);
     let mut s = load(&p, None).unwrap();
@@ -1997,7 +1998,7 @@ fn auto_plan_on_the_worker_equals_the_plan_at_once() {
 /// progress counts the jobs.
 #[test]
 fn paths_on_the_worker_equal_the_paths_at_once() {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/Milling-test.step");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Milling-test.step");
     let prep = || {
         let mut s = load(&p, None).unwrap();
         let bb = crate::app::commands::stock_aabb_from_model(&s).unwrap();

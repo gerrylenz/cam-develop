@@ -284,10 +284,9 @@ bash scripts/test.sh                  # nacheinander
 bash scripts/test-parallel.sh -j 8    # parallel, ein Prozess je Test
 ```
 
-Beide Skripte nehmen Filter wie `cargo test`. Testdaten liegen in
-[`testdata/`](testdata/). Die Testmodelle unter `testdata/models/` gehören
-nicht zum Repository; Tests, die sie brauchen, laufen nur dort, wo der Ordner
-lokal vorhanden ist.
+Beide Skripte nehmen Filter wie `cargo test`. Testdaten und die Testmodelle,
+die die Tests brauchen, liegen in [`testdata/`](testdata/); ihre Herkunft
+steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 
 ---
 

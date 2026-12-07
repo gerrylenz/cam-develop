@@ -2509,7 +2509,7 @@ fn engrave_tile_plans_the_marked_engraving() {
     use crate::cam::operations::OperationKind as K;
     use crate::cam::FeatureKind;
     let mut s = headless_state();
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/engraved_cylinder.step");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
     let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
     s.replace_model(doc, scene);
     assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
