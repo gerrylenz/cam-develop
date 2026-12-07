@@ -1915,6 +1915,45 @@ fn chuck_and_selection_turn_the_view() {
     assert!(smp::target(&s).is_none());
 }
 
+/// Nothing clamped, chuck on the table: turning the chuck turns the view
+/// about the chuck's own axis line — not about the stock centre or a
+/// stale axis centre from an earlier clamping.
+#[test]
+fn unclamped_chuck_turns_about_its_own_axis() {
+    use crate::app::sim_machine_pose as smp;
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let chuck = RotaryChuck { axis_height: 65.0, axis_cross: 12.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bar_cross_holes.step");
+    let mut s = load_with(&p, None, |s| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: Some((-180.0, 180.0)),
+            center_wcs: Some(DVec3::new(0.0, 0.0, 300.0)), // stale
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+    })
+    .unwrap();
+    assert!(s.cam.rotary_mount.is_none());
+    let t = crate::cam::machine::default_machine_table_aabb();
+    let top = DVec3::new(0.5 * (t.min.x + t.max.x), 0.5 * (t.min.y + t.max.y), t.max.z);
+    let face = chuck.face_centre(top, DVec3::X);
+    let (u, pivot, guessed) = smp::view_axis(&s).expect("rotary axis");
+    assert!(u.abs_diff_eq(DVec3::X, 1e-12) && !guessed);
+    assert!(pivot.abs_diff_eq(face, 1e-9), "{pivot} vs {face}");
+    // Turned 90°: every point of the chuck axis stays put.
+    s.view_a_deg = 90.0;
+    smp::frame(&mut s, 0.0);
+    smp::frame(&mut s, smp::TURN_SECS + 0.1);
+    let m = s.viewport.camera.machine_pose;
+    for x in [-50.0, 0.0, 80.0] {
+        let q = face + DVec3::X * x;
+        assert!(m.transform_point3(q).abs_diff_eq(q, 1e-6), "axis point moved: {q}");
+    }
+}
+
 /// 3+1 simulation view (accepted 2026-12-06): in the Simulation tab the
 /// active path's setup turns the view so its approach shows as the spindle
 /// (+Z); outside the tab or upright the view is unchanged.

@@ -162,6 +162,16 @@ pub fn view_axis(state: &AppState) -> Option<(DVec3, DVec3, bool)> {
     let RotaryConfig::Configured(ax) = state.cam_engine.machine_kinematics.rotary else {
         return None;
     };
+    // Nothing clamped, chuck on the table: the chuck turns about its own axis
+    // line (machine data), not about a stock centre or a stale G54.
+    if state.cam.rotary_mount.is_none() {
+        if let Some(c) = ax.chuck.filter(|c| c.is_valid() && c.on_table) {
+            let u = ax.axis_machine.normalize();
+            let t = crate::cam::machine::default_machine_table_aabb();
+            let top = DVec3::new(0.5 * (t.min.x + t.max.x), 0.5 * (t.min.y + t.max.y), t.max.z);
+            return Some((u, c.face_centre(top, u), false));
+        }
+    }
     let base = state.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
     // As MachinePlacement::of: R(u, θ) maps the setup's approach to the spindle.
     let u = (base.orientation * ax.axis_machine).normalize();
