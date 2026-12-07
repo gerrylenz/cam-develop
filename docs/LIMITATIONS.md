@@ -1,0 +1,94 @@
+# Limitations of cam-develop in detail
+
+[Deutsch](GRENZEN.md) · **English**
+
+The short version is in the [README](../README.en.md#what-the-program-cannot-do).
+This page lists every limitation the code shows.
+
+## Machine and axes
+
+- **At most 3+1 axes.** While cutting, only X, Y and Z move. The single
+  rotary axis (A, B or C) only positions and is then clamped.
+- **No simultaneous 4- or 5-axis machining** and no second rotary axis.
+  Orientations that only a second rotary axis could reach are rejected.
+- **Milling only.** No turning, no wire EDM, no sheet metal work.
+- Without a rotary axis set up, pockets, slots, bosses and chamfers are only
+  recognized from the top (+Z). The part must then be turned over by hand
+  ("Seite auf Tisch", face on table).
+
+## Import
+
+- **STEP is the only** CAD format. No IGES, STL, OBJ, Parasolid and no native
+  CAD format.
+- G-code import is a simplified subset only:
+  - arcs only in XY; they are split into short lines
+  - M6 is ignored
+  - no cycles, no variables and subprograms
+- The STEP file is not embedded in the project; it must stay at the saved
+  location.
+
+## Recognition
+
+- Holes only from cylindrical inner faces.
+- Bosses only cylindrical.
+- Slots only straight or D-shaped.
+- Cut-outs only with vertical walls.
+- Chamfers from the model only between 10° and 80° to the spindle axis.
+- Engravings only as flat grooves with straight walls (up to 3 mm wide, 2 mm
+  deep).
+- Freeform surfaces are not recognized as features; there is only 3D
+  finishing for them.
+
+## Toolpaths and tools
+
+- **2.5D toolpaths** plus 3D finishing. No 3D roughing of freeform surfaces.
+- **3D finishing is 3-axis only:**
+  - correct only with a ball end mill
+  - flat end mills only on flat areas
+  - other tools are rejected
+  - undercuts count as unreachable
+- **Bull nose mills:** the corner radius is not modelled in the material
+  removal. So there is no rest machining and no 3D rest simulation with bull
+  nose mills.
+- Drills, spot drills and thread mills are approximated as a flat disc in the
+  material removal.
+- **No tapping** (no G84/G33); threads are milled only.
+- **No reaming toolpath.** "Reiben" (reaming) only marks that the hole is
+  finished some other way.
+- No pocket clearing with a tapered mill.
+- Stock only as a box, rotated box, cylinder or coarse voxel model, not as an
+  arbitrary body.
+- If trochoidal clearing is not possible, the program falls back to stock
+  clearing (with a note).
+
+## NC export
+
+- **LinuxCNC only.** No post processor for Fanuc, Heidenhain, Siemens, GRBL
+  or other controls.
+- **G0/G1 only.** No arcs (G2/G3) in the program, no cutter radius
+  compensation (G41/G42), no drilling cycles (G81–G83). Peck drilling is
+  written out as single moves.
+- **Millimetres only** (G21) and absolute (G90). No inch programs, no G91.
+- The control's look-ahead is not modelled.
+- A 3+1 program can only be exported if rotary axis output is switched on in
+  the setup.
+- Unsafe toolpaths, or toolpaths that cannot be checked, are not exported.
+
+## Collision and simulation
+
+- **Approximate collision check:** bounding boxes, cylinders and sampled
+  moves, no exact B-rep collision.
+- Tools whose cutting geometry is not modelled get no release.
+- If the numerical accuracy is not enough for a segment, it counts as unsafe
+  and is blocked.
+- The machine is only taken into account as table, spindle nose and work
+  envelope, not as a complete machine model.
+
+## Platform
+
+- **Developed and tested on Linux** (x86-64). Windows is possible in
+  principle but untested; the scripts are Bash. macOS is not supported.
+- Under Wayland the window runs through XWayland. With
+  `CAM_DEVELOP_WAYLAND=1` it runs natively on Wayland.
+- The CAD kernel (Open CASCADE) is not thread-safe. That is why the import
+  runs in a separate process and the tests run one by one.

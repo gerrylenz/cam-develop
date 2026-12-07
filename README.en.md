@@ -320,7 +320,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Platform | developed and tested on Linux; Windows untested, macOS not supported |
 
 The program blocks uncertain toolpaths on purpose instead of writing them out.
-All limits in detail are in [`docs/GRENZEN.md`](docs/GRENZEN.md) (in German).
+All limits in detail are in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
 
 ---
 

@@ -1,5 +1,7 @@
 # Grenzen von cam-develop im Detail
 
+**Deutsch** · [English](LIMITATIONS.md)
+
 Die Kurzfassung steht in der [README](../README.md#was-das-programm-nicht-kann).
 Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
