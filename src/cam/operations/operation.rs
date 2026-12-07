@@ -28,6 +28,10 @@ pub enum OperationKind {
     /// Reaming a pre-drilled bore to size with a machine reamer: in and out
     /// at feed, no pecking.
     Reaming,
+    /// 3D roughing of freeform parts: the stock cleared level by level with
+    /// the adaptive core, the part silhouette above each level plus the
+    /// allowance kept as an island (terraces).
+    ThreeDRoughing,
 }
 
 impl OperationKind {
@@ -45,6 +49,7 @@ impl OperationKind {
             Self::ThreadMilling => t!("operations.kind.thread"),
             Self::Engraving => t!("operations.kind.engrave"),
             Self::Reaming => t!("operations.kind.ream"),
+            Self::ThreeDRoughing => t!("operations.kind.rough3d"),
         }
     }
 }

@@ -102,7 +102,7 @@ be edited, excluded or added by hand in the browser.
     makeshift solution
 - **Strategies** (applied to selected features): facing, stock clearing,
   adaptive clearing (trochoidal), pocketing, contouring, slotting, drilling,
-  thread milling, chamfering, engraving, 3D finishing.
+  reaming, thread milling, chamfering, engraving, 3D roughing, 3D finishing.
 - **Options per operation:**
   - roughing and finishing, allowance, finishing passes on floor and wall
   - plunge straight, by ramp or by helix; lead-in and lead-out on an arc or
@@ -140,6 +140,9 @@ be edited, excluded or added by hand in the browser.
   - with an end mill, tapered mill or engraving bit
   - if no tool fits exactly, the next best pointed tool is used, with a note
     that the engraving will only be approximate
+- **3D roughing:** clears the stock in levels down to the lowest point of
+  the marked surface, adaptively like the clearing. On each level the part's
+  silhouette above it plus the allowance (0.5 mm) stays as an island.
 - **3D finishing:** Z levels in steep areas and parallel passes in flat ones;
   stepover can also come from the surface roughness.
 - **Calculate toolpaths** runs in the background with a
@@ -318,7 +321,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Axes | at most 3+1: X, Y, Z simultaneous, one rotary axis for positioning only; no simultaneous 4/5-axis machining |
 | Processes | milling only; no turning, EDM, sheet metal |
 | Import | STEP is the only CAD format |
-| Toolpaths | 2.5D plus 3D finishing (3-axis, with a ball end mill); no 3D roughing of freeform surfaces |
+| Toolpaths | 2.5D plus 3D roughing in levels and 3D finishing (3-axis, vertical tool axis only) |
 | Drilling | threads are milled only, no tapping; fits (H7) are not read from STEP |
 | NC export | LinuxCNC only, only G0/G1 in mm; no arcs, cutter compensation or drilling cycles |
 | Collision | approximate (bounding shapes, sampled moves), no exact B-rep collision |

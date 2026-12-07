@@ -101,7 +101,8 @@ anlegen.
     einer Notlösung
 - **Strategien** (einzeln auf markierte Features): Planfräsen, Stock-Räumen,
   Adaptives Räumen (trochoidal), Taschenfräsen, Konturfräsen, Nutfräsen,
-  Bohren, Gewindefräsen, Fasen, Gravieren, 3D-Schlichten.
+  Bohren, Reiben, Gewindefräsen, Fasen, Gravieren, 3D-Schruppen,
+  3D-Schlichten.
 - **Optionen je Operation:**
   - Schruppen und Schlichten, Aufmaß, Schlichtgänge an Boden und Wand
   - Eintauchen senkrecht, per Rampe oder Helix; An- und Abfahren auf Bogen
@@ -140,6 +141,9 @@ anlegen.
   - mit Schaftfräser, Kegelfräser oder Gravierstichel
   - passt kein Werkzeug genau, wird das nächstbeste Spitzwerkzeug genommen,
     mit dem Hinweis, dass die Gravur nur annähernd wird
+- **3D-Schruppen:** räumt das Rohteil in Ebenen bis zum tiefsten Punkt der
+  markierten Fläche, adaptiv wie das Räumen. Je Ebene bleibt die Silhouette
+  des Teils darüber plus Aufmaß (0,5 mm) als Insel stehen.
 - **3D-Schlichten:** Z-Ebenen in steilen und parallele Bahnen in flachen
   Bereichen; Zustellung auch aus der Rauhtiefe.
 - **Bahnen berechnen** läuft im Hintergrund mit Fortschrittsanzeige.
@@ -320,7 +324,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Achsen | höchstens 3+1: X, Y, Z simultan, eine Drehachse nur positionierend; keine 4/5-Achs-Simultanbearbeitung |
 | Verfahren | nur Fräsen; kein Drehen, Erodieren, Blech |
 | Import | nur STEP als CAD-Format |
-| Bahnen | 2,5D plus 3D-Schlichten (3-achsig, mit Kugelfräser); kein 3D-Schruppen von Freiformflächen |
+| Bahnen | 2,5D plus 3D-Schruppen in Ebenen und 3D-Schlichten (3-achsig, nur senkrechte Werkzeugachse) |
 | Bohren | Gewinde nur gefräst, kein Gewindebohren; Passungen (H7) werden nicht aus STEP gelesen |
 | NC-Export | nur LinuxCNC, nur G0/G1 in mm; keine Kreisbögen, Radiuskorrektur oder Bohrzyklen |
 | Kollision | näherungsweise (Hüllkörper, abgetastete Bewegungen), keine exakte B-Rep-Kollision |

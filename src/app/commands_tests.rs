@@ -474,6 +474,7 @@ fn m54_strategy_tiles_create_operations() {
         ("strat.contour", K::ContourMilling),
         ("strat.slot", K::SlotMilling),
         ("strat.drill", K::Drilling),
+        ("strat.rough3d", K::ThreeDRoughing),
         ("strat.3d", K::ThreeDFinishing),
         ("strat.thread", K::ThreadMilling),
         ("strat.ream", K::Reaming),
@@ -511,6 +512,8 @@ fn m54_strategy_tiles_create_operations() {
             // Taschenfräsen: one operation (rough to allowance + finishing passes).
             K::PocketMilling => assert_eq!(kinds, vec![K::PocketMilling], "{}", s.status),
             K::ThreeDFinishing => assert_eq!(kinds, vec![K::ThreeDFinishing], "{}", s.status),
+            // 3D-Schruppen: any feature with an extent (it clears around the part).
+            K::ThreeDRoughing => assert_eq!(kinds, vec![K::ThreeDRoughing], "{}", s.status),
             // Fasen: the pocket's rim becomes a chamfer feature of its own.
             K::Chamfering => {
                 // The pocket's own operations stay as they are.

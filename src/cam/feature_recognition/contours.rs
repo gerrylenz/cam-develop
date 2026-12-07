@@ -328,7 +328,7 @@ fn notched_top_silhouette(
 
 /// Section pieces joined end to end into closed loops (first point not
 /// repeated); pieces that do not close are dropped.
-fn join_loops(mut pieces: Vec<Vec<DVec3>>) -> Vec<Vec<DVec3>> {
+pub(crate) fn join_loops(mut pieces: Vec<Vec<DVec3>>) -> Vec<Vec<DVec3>> {
     const JOIN_MM: f64 = 0.01;
     pieces.retain(|p| p.len() >= 2);
     let mut loops = Vec::new();

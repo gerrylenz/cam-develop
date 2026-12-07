@@ -38,11 +38,22 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Gravuren nur als flache Rillen mit geraden Wänden (bis 3 mm breit, 2 mm
   tief).
 - Freiformflächen werden nicht als Feature erkannt; dafür gibt es nur das
-  3D-Schlichten.
+  3D-Schruppen und das 3D-Schlichten.
 
 ## Bahnen und Werkzeuge
 
-- **2,5D-Bahnen** plus 3D-Schlichten. Kein 3D-Schruppen von Freiformflächen.
+- **2,5D-Bahnen** plus 3D-Schruppen und 3D-Schlichten.
+- **3D-Schruppen nur in Ebenen:**
+  - nur mit senkrechter Werkzeugachse und auf einem Rohteil
+  - Schaft- oder Torusfräser; ein Kugelfräser geht, lässt aber zwischen den
+    Ebenen mehr stehen
+  - Taschen und Hohlräume im Teil werden nicht geräumt: je Ebene zählt nur
+    die äußere Silhouette des Teils darüber
+  - zwischen den Ebenen bleiben Stufen bis zu einer Zustellung stehen; die
+    nimmt das 3D-Schlichten
+  - ein Hinterschnitt zwischen zwei Schnitten (alle 0,5 mm) kann um weniger
+    als das Aufmaß angefahren werden; die Bauteilprüfung prüft das danach
+  - wird nicht automatisch geplant, nur über die Kachel
 - **3D-Schlichten nur 3-achsig:**
   - richtig nur mit Kugelfräser
   - Schaftfräser nur auf flachen Bereichen

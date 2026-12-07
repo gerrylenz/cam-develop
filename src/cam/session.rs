@@ -1094,6 +1094,7 @@ impl CamSession {
                 OperationKind::ThreadMilling => 9,
                 OperationKind::Engraving => 10,
                 OperationKind::Reaming => 11,
+                OperationKind::ThreeDRoughing => 12,
             }
         };
         engine
@@ -1732,10 +1733,14 @@ impl CamSession {
                 Some(body_brep)
             },
         );
-        // ThreeDFinishing: ensure brep_path even if Face path already set it.
+        // ThreeDFinishing / ThreeDRoughing: ensure brep_path even if Face path already set it.
         if let Some(doc) = doc {
             for job in &mut jobs {
-                if job.operation_kind != crate::cam::operations::OperationKind::ThreeDFinishing {
+                if !matches!(
+                    job.operation_kind,
+                    crate::cam::operations::OperationKind::ThreeDFinishing
+                        | crate::cam::operations::OperationKind::ThreeDRoughing
+                ) {
                     continue;
                 }
                 if job.brep_path.is_some() {
@@ -1955,6 +1960,7 @@ impl CamSession {
                     | crate::cam::operations::OperationKind::PocketMilling
                     | crate::cam::operations::OperationKind::ContourMilling
                     | crate::cam::operations::OperationKind::ThreeDFinishing
+                    | crate::cam::operations::OperationKind::ThreeDRoughing
                     | crate::cam::operations::OperationKind::SlotMilling
                     | crate::cam::operations::OperationKind::Drilling
                     | crate::cam::operations::OperationKind::Chamfering
@@ -6582,6 +6588,7 @@ impl CamSession {
                         Some(crate::cam::operations::OperationKind::ThreadMilling) => 10,
                         Some(crate::cam::operations::OperationKind::Engraving) => 11,
                         Some(crate::cam::operations::OperationKind::Reaming) => 12,
+                        Some(crate::cam::operations::OperationKind::ThreeDRoughing) => 13,
                         None => 0,
                     };
                     (c.approach, axis, tag)

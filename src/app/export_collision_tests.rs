@@ -3732,3 +3732,71 @@ fn no_fixed_home_path_in_the_sources() {
     }
     assert!(found.is_empty(), "fixed home paths: {found:?}");
 }
+
+/// 3D-Schruppen through the app: a block with all edges rounded R8
+/// (cylinder and sphere patches), the tile on its lowest feature, paths generated and
+/// accepted by the guard and the part check, the roughing stays the
+/// allowance off the vertical walls, and the program is exported.
+#[test]
+fn rough3d_on_rounded_block_is_checked_and_exported() {
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("rounded_block.step");
+    let shape = opencascade::primitives::Shape::box_with_dimensions(60.0, 40.0, 25.0).fillet(8.0);
+    crate::cad::step_io::write_step(&shape, &step).unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).expect("import");
+    let mut s = AppState::new();
+    s.cam.tool_library = ToolLibrary::default();
+    s.scene = scene;
+    s.document = Some(doc);
+    let mut d = SaveTo(dir.path().join("rough3d.nc"));
+    let mut run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut d, false));
+    run(&mut s, "feature.recognize");
+    run(&mut s, "stock.from_model");
+    let body = s.document.as_ref().unwrap().bounding_box.unwrap();
+    // The feature reaching lowest: the roughing goes down to its bottom.
+    let f = s
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| f.bounds.is_some())
+        .min_by(|a, b| a.bounds.unwrap().min.z.total_cmp(&b.bounds.unwrap().min.z))
+        .cloned()
+        .expect("a feature");
+    s.cam_engine.operations.clear();
+    s.cam_engine.select_feature_only(f.id);
+    run(&mut s, "strat.rough3d");
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::ThreeDRoughing).cloned();
+    let op = op.unwrap_or_else(|| panic!("no 3D roughing: {}", s.status));
+    let tool = s.cam.tools[&op.tool_id.unwrap()].clone();
+    assert!(matches!(tool.kind, crate::cam::tool::ToolKind::EndMill | crate::cam::tool::ToolKind::BullNose), "{tool:?}");
+    run(&mut s, "plan.toolpaths");
+    let op = s.cam_engine.operation(op.id).unwrap().clone();
+    let tid = op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?} / {}", op.strategy_notes, s.status));
+    let feeds: Vec<_> =
+        s.cam.toolpaths[&tid].points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+    assert!(feeds.len() > 20, "{} feeds", feeds.len());
+    let (r, a) = (tool.diameter * 0.5, op.floor_allowance.max(0.3));
+    let floor = f.bounds.unwrap().min.z.max(s.cam.stock.as_ref().unwrap().aabb.min.z);
+    let z_min = feeds.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    assert!((z_min - (floor + a)).abs() < 0.05, "deepest level {z_min}, floor {floor}");
+    // Beside the vertical walls (below the top rounding, above the bottom
+    // one): never closer than the allowance.
+    let mut close = 0;
+    for p in feeds.iter().filter(|p| p.z > body.min.z + 8.0 && p.z < body.max.z - 8.0) {
+        // Footprint: the block with its vertical edges rounded R8 too.
+        let dx = (body.min.x + 8.0 - p.x).max(p.x - body.max.x + 8.0).max(0.0);
+        let dy = (body.min.y + 8.0 - p.y).max(p.y - body.max.y + 8.0).max(0.0);
+        let gap = dx.hypot(dy) - 8.0 - r;
+        assert!(gap >= a - 0.15, "tool at {p:?} {gap:.3} mm off the wall");
+        if gap < a + 1.0 {
+            close += 1;
+        }
+    }
+    assert!(close > 0, "the roughing never comes near the walls");
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = o.id == op.id;
+    }
+    run(&mut s, "export.program");
+    let prog = std::fs::read_to_string(dir.path().join("rough3d.nc")).unwrap_or_else(|_| panic!("{}", s.status));
+    assert!(prog.lines().filter(|l| l.starts_with("G1")).count() > 20, "{prog}");
+}

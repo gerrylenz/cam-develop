@@ -85,7 +85,24 @@ pub fn defaults_for_kind(
         OperationKind::ThreadMilling => thread_defaults(id, feature_id),
         OperationKind::Engraving => engraving_defaults(id, feature_id),
         OperationKind::Reaming => reaming_defaults(id, feature_id),
+        OperationKind::ThreeDRoughing => threed_roughing_defaults(id, feature_id),
     }
+}
+
+/// 3D-Schruppen: adaptive levels down to the lowest point of the marked
+/// surface, 0.5 mm allowance on the part (`floor_allowance`) for the 3D
+/// finishing.
+pub fn threed_roughing_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = CamOperation::base(id, OperationKind::ThreeDRoughing, OperationKind::ThreeDRoughing.label(), feature_id);
+    op.depth = 0.0;
+    op.stepdown = 2.0;
+    op.stepover = 2.0;
+    op.feed_rate = 1000.0;
+    op.spindle_rpm = 5000.0;
+    op.lead_in = LeadStrategy::None;
+    op.rough_finish = RoughFinish::Rough;
+    op.floor_allowance = crate::cam::toolpath_gen::rough3d::DEFAULT_ALLOWANCE_MM;
+    op
 }
 
 /// Reiben: one pass in and out at feed; speed and feed from the reamer

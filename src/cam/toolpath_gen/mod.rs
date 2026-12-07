@@ -11,6 +11,7 @@ pub(crate) mod keepout;
 pub(crate) mod links;
 pub(crate) mod poly_offset;
 pub(crate) mod region;
+pub(crate) mod rough3d;
 mod strategies;
 
 pub(crate) use region::{
@@ -1150,6 +1151,15 @@ fn generate_with_rest_ex_mode(
     hf_mode: AdaptiveHfMode,
     pocket_mode: PocketPathMode,
 ) -> Result<Toolpath, ToolpathGenError> {
+    // 3D-Schruppen: the stock clearing of a prepared job (stock outline at
+    // the floor, the part's terraces as obstacles with their heights).
+    let prepared;
+    let job = if job.operation_kind == OperationKind::ThreeDRoughing {
+        prepared = rough3d::prepare(job)?;
+        &prepared
+    } else {
+        job
+    };
     let frame = wcs_start_frame(job, cut_frame_for_job(job));
     let mut b = PathBuilder::new(job, frame);
     let name = format!(
@@ -1213,15 +1223,31 @@ fn generate_with_rest_ex_mode(
         OperationKind::Chamfering => chamfer_pass(job, &mut b)?,
         OperationKind::ThreadMilling => thread_mill(job, &mut b)?,
         OperationKind::Engraving => engraving::engraving(job, &mut b)?,
+        OperationKind::ThreeDRoughing => {
+            stock_clear_islands_adaptive(job, &mut b).unwrap_or(Err(ToolpathGenError::EmptyPath))?;
+            adaptive_stock = true;
+        }
         OperationKind::ThreeDFinishing => {
             // Handled below via dedicated generator (needs B-Rep path).
             return generate_threed_finishing_job(job, id);
         }
     }
 
+    // Highest obstacle above the cut plane: bosses; for the 3D roughing its
+    // terraces (they reach the stock top).
+    let boss_h = job
+        .islands
+        .iter()
+        .map(|i| i.height)
+        .chain(
+            job.facing_obstacle_polys
+                .iter()
+                .filter(|_| job.operation_kind == OperationKind::ThreeDRoughing)
+                .map(|p| p.height),
+        )
+        .fold(0.0_f64, f64::max);
     // Retract to clearance (+ island height) at last XY (lead-out / common finish).
     if let Some(last) = b.points.last().map(|p| p.position) {
-        let boss_h = job.islands.iter().map(|i| i.height).fold(0.0_f64, f64::max);
         let local = DVec3::new(
             (last - frame.origin).dot(frame.x),
             (last - frame.origin).dot(frame.y),
@@ -1284,13 +1310,14 @@ fn generate_with_rest_ex_mode(
         let face_roughing = job.operation_kind == OperationKind::FaceMilling && job.face_rough_job.is_some();
         // Taschenfräsen: an island blocks only the layers below its top.
         let pocket = job.operation_kind == OperationKind::PocketMilling;
-        let kos: Vec<(keepout::KeepOut, f64)> = if keepout::clears_over_island_tops(job) || face_roughing || pocket {
+        // 3D-Schruppen: each terrace blocks only the levels below its height.
+        let rough3d = job.operation_kind == OperationKind::ThreeDRoughing;
+        let kos: Vec<(keepout::KeepOut, f64)> = if keepout::clears_over_island_tops(job) || face_roughing || pocket || rough3d {
             keepout::keepouts_xy_frame_heights(job, &frame)
         } else {
             keepout::keepouts_xy_frame(job, &frame).into_iter().map(|k| (k, f64::INFINITY)).collect()
         };
         if !kos.is_empty() {
-            let boss_h = job.islands.iter().map(|i| i.height).fold(0.0_f64, f64::max);
             // Rapids at/above clearance (+ boss) are treated as safe XY transit.
             let safe_z = clearance(job) + boss_h.max(0.0) - 0.25;
             if let Err(msg) = keepout::validate_toolpath_keepouts_heights(&b.points, &frame, &kos, safe_z) {

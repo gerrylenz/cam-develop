@@ -859,6 +859,11 @@ fn r_strat_slot(s: &mut AppState, _: &mut CommandCtx) {
 fn r_strat_drill(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::Drilling);
 }
+/// 3D-Schruppen: the stock around the part in levels, allowance for the
+/// 3D finishing.
+fn r_strat_rough3d(s: &mut AppState, _: &mut CommandCtx) {
+    add_strategy_op(s, crate::cam::OperationKind::ThreeDRoughing);
+}
 fn r_strat_3d(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::ThreeDFinishing);
 }
@@ -1609,6 +1614,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.contour", StratContour, None, feature_selected, r_strat_contour),
     cmd!("strat.slot", StratSlot, None, feature_selected, r_strat_slot),
     cmd!("strat.drill", StratDrill, None, feature_selected, r_strat_drill),
+    cmd!("strat.rough3d", Strat3D, None, feature_selected, r_strat_rough3d),
     cmd!("strat.3d", Strat3D, None, feature_selected, r_strat_3d),
     cmd!("strat.chamfer", StratContour, None, feature_selected, r_strat_chamfer),
     cmd!("strat.thread", StratDrill, None, feature_selected, r_strat_thread),

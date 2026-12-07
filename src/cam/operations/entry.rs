@@ -93,7 +93,8 @@ pub fn entry_options(kind: OperationKind, tool: Option<&CuttingToolSpec>) -> Vec
                 detail: t!("operations.entry.outside_detail"),
             },
         ],
-        K::AdaptiveClearing => vec![
+        // 3D-Schruppen runs the adaptive core level by level: the same entries.
+        K::AdaptiveClearing | K::ThreeDRoughing => vec![
             EntryOption {
                 lead: L::Plunge,
                 label: t!("operations.entry.outside_else_helix"),

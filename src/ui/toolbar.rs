@@ -386,6 +386,7 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
                     "strat.contour",
                     "strat.slot",
                     "strat.drill",
+                    "strat.rough3d",
                     "strat.3d",
                     "strat.chamfer",
                     "strat.thread",

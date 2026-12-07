@@ -771,12 +771,18 @@ impl CamEngine {
         }
         // Replace: drop the existing operations of the scoped features (a
         // thread replaces only a thread, a reaming only a reaming: the
-        // drilling stays).
+        // drilling stays; a 3D roughing only a 3D roughing: the finishing
+        // stays).
         let removed: Vec<OperationId> = self
             .operations
             .iter()
             .filter(|o| features.contains(&o.feature_id))
-            .filter(|o| !matches!(strategy, OperationKind::ThreadMilling | OperationKind::Reaming) || o.kind == strategy)
+            .filter(|o| {
+                !matches!(
+                    strategy,
+                    OperationKind::ThreadMilling | OperationKind::Reaming | OperationKind::ThreeDRoughing
+                ) || o.kind == strategy
+            })
             .map(|o| o.id)
             .collect();
         self.operations.retain(|o| !removed.contains(&o.id));
@@ -792,7 +798,28 @@ impl CamEngine {
             .collect();
         let mut refused: Vec<String> = Vec::new();
         let mut created = 0usize;
-        if strategy == OperationKind::ThreeDFinishing {
+        if strategy == OperationKind::ThreeDRoughing {
+            // 3D-Schruppen: one roughing each with the roughing cutter that
+            // suits best; no finishing added (the 3D-Schlichten tile does that).
+            let setup = self.selected_setup;
+            for &fid in features {
+                let depth = match (stock, self.feature(fid).and_then(|f| f.bounds)) {
+                    (Some(s), Some(b)) => (s.aabb.max.z - b.min.z).max(0.0),
+                    _ => 0.0,
+                };
+                let tool = crate::cam::toolpath_gen::rough3d::pick_tool(tools, depth);
+                let Some(tool) = tool else {
+                    let name = self.feature(fid).map(|f| f.name.clone()).unwrap_or_default();
+                    refused.push(format!("{name}: {}", t!("rough3d.no_tool")));
+                    continue;
+                };
+                let oid = self.add_operation(fid, strategy, Some(tool.id), setup);
+                if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                    op.strategy_notes.push(t!("engine.rough3d_note").into());
+                }
+                created += 1;
+            }
+        } else if strategy == OperationKind::ThreeDFinishing {
             let setup = self.selected_setup;
             for &fid in features {
                 let oid = self.add_operation(fid, strategy, None, setup);

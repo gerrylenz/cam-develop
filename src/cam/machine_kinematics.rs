@@ -290,7 +290,8 @@ impl OperationKind {
             | OperationKind::Chamfering
             | OperationKind::ThreadMilling
             | OperationKind::Engraving
-            | OperationKind::Reaming => AxisRequirement::THREE_AXIS,
+            | OperationKind::Reaming
+            | OperationKind::ThreeDRoughing => AxisRequirement::THREE_AXIS,
         }
     }
 }

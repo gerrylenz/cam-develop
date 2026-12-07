@@ -59,8 +59,8 @@ pub fn evaluate_geometry_for_operation(
         OperationKind::Drilling | OperationKind::Reaming => {
             eval_drill_geometry(feature, &mut limited, &mut uncertain);
         }
-        OperationKind::ThreeDFinishing => {
-            // B-Rep finishing: require boundary or face set; no AABB substitute.
+        OperationKind::ThreeDFinishing | OperationKind::ThreeDRoughing => {
+            // B-Rep finishing / roughing: require boundary or face set; no AABB substitute.
             if feature.face_ids.is_empty() && feature.boundary_polyline.len() < 3 {
                 uncertain.push(t!("geometry_quality.finish3d_no_faces").into());
             }

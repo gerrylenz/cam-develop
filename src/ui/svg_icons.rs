@@ -45,6 +45,7 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "strat.slot" => "strat_slot",
         "strat.drill" => "strat_drill",
         "strat.3d" => "strat_3d",
+        "strat.rough3d" => "strat_3d",
         "op.add" => "op_add",
         "op.remove" => "op_remove",
         "plan.toolpaths" => "paths",
@@ -150,6 +151,7 @@ pub fn for_operation(kind: crate::cam::OperationKind) -> &'static str {
         K::ThreadMilling => "strat_drill",
         K::Engraving => "strat_slot",
         K::Reaming => "strat_drill",
+        K::ThreeDRoughing => "strat_3d",
     }
 }
 

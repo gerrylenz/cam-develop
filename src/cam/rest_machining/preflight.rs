@@ -648,6 +648,7 @@ pub fn run_rest_preflight_with_export_wcs(
                     Some(crate::cam::operations::OperationKind::ThreadMilling) => 10,
                     Some(crate::cam::operations::OperationKind::Engraving) => 11,
                     Some(crate::cam::operations::OperationKind::Reaming) => 12,
+                    Some(crate::cam::operations::OperationKind::ThreeDRoughing) => 13,
                     None => 0,
                 };
                 let mut obstacle_cad_digests = Vec::new();

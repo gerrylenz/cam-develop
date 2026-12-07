@@ -255,6 +255,17 @@ pub fn evaluate_strategy_with(
         OperationKind::Drilling | OperationKind::Reaming => {
             eval_drill(feature, align, tol, &mut d);
         }
+        // 3D-Schruppen: levels along the spindle axis, as the finishing.
+        OperationKind::ThreeDRoughing => {
+            if align.abs() < tol.axis_align_soft {
+                d.push(StrategyVerdict::Unsuitable, t!("strategy.threed.axis"));
+                d.indexed_setup_suggested = true;
+            } else if feature.bounds.is_none() {
+                d.push(StrategyVerdict::InsufficientlyChecked, t!("strategy.rough3d.no_bounds"));
+            } else {
+                d.push(StrategyVerdict::Suitable, t!("strategy.rough3d.ok"));
+            }
+        }
         OperationKind::ThreeDFinishing => {
             // 3-axis finishing: require spindle-aligned setup; steep walls OK.
             if align.abs() < tol.axis_align_soft {

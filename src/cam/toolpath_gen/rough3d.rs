@@ -1,0 +1,397 @@
+//! 3D-Schruppen (3D roughing of freeform parts, vertical tool axis).
+//!
+//! The stock is cleared from its top down to the lowest point of the marked
+//! surface in levels of one stepdown, with the adaptive core of the stock
+//! clearing. Each level keeps an island off the part: the silhouette of
+//! everything of the part above that level less the allowance (terraces),
+//! grown by the allowance. The terraces enter the job as polygonal
+//! obstacles with a height (one band per level in `adaptive_clear_region`),
+//! so the generator, its keep-out check and the later checks (engagement,
+//! part gouge) see the same islands.
+//!
+//! The silhouette is the union of horizontal B-Rep sections from the top
+//! down (sampled at the levels and at most [`SAMPLE_STEP_MM`] apart); only
+//! outer rings count, so pockets inside the part are left for later
+//! operations (conservative).
+
+use super::ToolpathGenError;
+use super::adaptive as ad;
+use crate::cam::toolpath_job::{FacingObstaclePoly, ToolpathJobSpec};
+use glam::DVec3;
+
+/// Allowance on the part the roughing leaves for the 3D finishing [mm].
+pub(crate) const DEFAULT_ALLOWANCE_MM: f64 = 0.5;
+
+/// Largest distance between two sections of the silhouette [mm].
+const SAMPLE_STEP_MM: f64 = 0.5;
+
+/// Chord tolerance of the B-Rep sections [mm].
+const CHORD_TOL_MM: f64 = 0.02;
+
+/// Simplification of the terrace rings [mm] (inside the allowance).
+const SIMPLIFY_MM: f64 = 0.01;
+
+/// Allowance the roughing keeps off the part [mm]: the operation's allowance,
+/// never below the island minimum of the adaptive core.
+pub(crate) fn allowance(job: &ToolpathJobSpec) -> f64 {
+    job.floor_allowance.max(crate::cam::operations::FinishPasses::ISLAND_MIN_MM)
+}
+
+/// Roughing cutter for a 3D roughing `depth` deep (stock top to the lowest
+/// point): flat end mills and bull noses, the largest that reaches the depth;
+/// without one the one that reaches deepest. Ball noses only when nothing
+/// else is there; face mills (short, wide) are never picked.
+pub(crate) fn pick_tool(tools: &[crate::cam::tool::CuttingToolSpec], depth: f64) -> Option<&crate::cam::tool::CuttingToolSpec> {
+    use crate::cam::tool::ToolKind as K;
+    let rank = |t: &crate::cam::tool::CuttingToolSpec| match t.kind.normalize(t.corner_radius) {
+        K::EndMill | K::BullNose => Some(0),
+        K::BallMill => Some(1),
+        _ => None,
+    };
+    for r in [0, 1] {
+        let pool: Vec<&crate::cam::tool::CuttingToolSpec> =
+            tools.iter().filter(|t| t.diameter > 0.0 && rank(t) == Some(r)).collect();
+        let reaching = pool
+            .iter()
+            .copied()
+            .filter(|t| t.reach_depth() + 1e-6 >= depth)
+            .max_by(|a, b| a.diameter.total_cmp(&b.diameter));
+        if let Some(t) = reaching.or_else(|| pool.iter().copied().max_by(|a, b| a.reach_depth().total_cmp(&b.reach_depth()))) {
+            return Some(t);
+        }
+    }
+    None
+}
+
+/// Levels from the stock top `z_top` down to `z_final` (local, above the
+/// floor), one stepdown `sd` apart; the last one is `z_final`.
+fn levels(z_top: f64, z_final: f64, sd: f64) -> Vec<f64> {
+    let mut out = vec![z_top];
+    let mut z = z_top;
+    while z - sd > z_final + 1e-6 {
+        z -= sd;
+        out.push(z);
+    }
+    if z > z_final + 1e-6 {
+        out.push(z_final);
+    }
+    out
+}
+
+/// Region of one horizontal section of the body at world height `z`
+/// (even-odd over the closed loops; outer rings CCW, holes CW).
+fn section_region(brep: &std::path::Path, z: f64) -> Vec<Vec<(f64, f64)>> {
+    let Ok(pieces) = crate::cad::occt_cyl::brep_plane_section(brep, DVec3::new(0.0, 0.0, z), DVec3::Z, CHORD_TOL_MM)
+    else {
+        return Vec::new();
+    };
+    let loops = crate::cam::feature_recognition::contours::join_loops(pieces.into_iter().map(|p| p.points).collect());
+    let rings: Vec<Vec<(f64, f64)>> =
+        loops.iter().map(|l| l.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()).filter(|r| r.len() >= 3).collect();
+    if rings.is_empty() {
+        return Vec::new();
+    }
+    ad::from_paths64(&clipper2_rust::union_subjects_64(&ad::to_paths64(&rings), clipper2_rust::FillRule::EvenOdd))
+}
+
+/// Union of two regions (rings of any orientation read non-zero after
+/// Clipper's output convention: outer CCW, holes CW).
+fn union(a: &[Vec<(f64, f64)>], b: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
+    if a.is_empty() {
+        return b.to_vec();
+    }
+    if b.is_empty() {
+        return a.to_vec();
+    }
+    ad::from_paths64(&clipper2_rust::union_64(&ad::to_paths64(a), &ad::to_paths64(b), clipper2_rust::FillRule::NonZero))
+}
+
+/// Outer rings only (holes filled).
+fn outers(rings: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
+    rings.iter().filter(|r| super::poly_offset::signed_area(r) > 0.0).cloned().collect()
+}
+
+/// Silhouettes of the part above each of the world heights `at` (sampled
+/// just below them): cumulative union of sections from the top down. The
+/// result is parallel to `at`; heights above the body give empty regions.
+fn silhouettes(
+    at: &[f64],
+    z_lo: f64,
+    section: &dyn Fn(f64) -> Vec<Vec<(f64, f64)>>,
+    z_body_top: f64,
+) -> Vec<Vec<Vec<(f64, f64)>>> {
+    // Sample heights: the requested ones plus a grid between them.
+    let mut samples: Vec<(f64, Option<usize>)> = Vec::new();
+    for (i, &s) in at.iter().enumerate() {
+        samples.push(((s - 0.01).max(z_lo + 0.01), Some(i)));
+    }
+    let mut z = z_body_top - 0.01;
+    while z > z_lo + 0.01 {
+        samples.push((z, None));
+        z -= SAMPLE_STEP_MM;
+    }
+    samples.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out = vec![Vec::new(); at.len()];
+    let mut acc: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut last_z = f64::INFINITY;
+    for (z, idx) in samples {
+        if z < z_body_top && (last_z - z).abs() > 1e-4 {
+            acc = outers(&union(&acc, &section(z)));
+            last_z = z;
+        }
+        if let Some(i) = idx {
+            out[i] = acc.clone();
+        }
+    }
+    out
+}
+
+/// Terrace obstacles for the levels `lv` (local, from the stock top down;
+/// `floor_z`: world height of local 0): obstacle k keeps the silhouette above
+/// `lv[k+1] − a`, grown by `a`, off every level below `lv[k]`.
+fn terraces(
+    lv: &[f64],
+    floor_z: f64,
+    a: f64,
+    section: &dyn Fn(f64) -> Vec<Vec<(f64, f64)>>,
+    z_body_top: f64,
+) -> Vec<FacingObstaclePoly> {
+    if lv.len() < 2 {
+        return Vec::new();
+    }
+    let at: Vec<f64> = lv[1..].iter().map(|l| floor_z + l - a).collect();
+    let sil = silhouettes(&at, floor_z, section, z_body_top);
+    let mut out = Vec::new();
+    for (k, s) in sil.iter().enumerate() {
+        if s.is_empty() {
+            continue;
+        }
+        let grown = outers(&ad::offset(s, a, true));
+        let simple = clipper2_rust::simplify_paths(&ad::to_paths64(&grown), SIMPLIFY_MM * 10_000.0, true);
+        for ring in ad::from_paths64(&simple) {
+            out.push(FacingObstaclePoly {
+                name: t!("rough3d.terrace").into(),
+                height: lv[k],
+                points_world: ring.iter().map(|&(x, y)| DVec3::new(x, y, floor_z)).collect(),
+            });
+        }
+    }
+    out
+}
+
+/// The job the adaptive stock clearing runs for a 3D roughing: the stock
+/// outline at the floor (lowest point of the marked surface) as boundary,
+/// the terraces as obstacles, no other islands.
+pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<ToolpathJobSpec, ToolpathGenError> {
+    if job.approach.normalize_or_zero().dot(DVec3::Z) < 0.999 {
+        return Err(ToolpathGenError::InvalidContour(t!("rough3d.vertical_only").into()));
+    }
+    let brep = match &job.brep_path {
+        Some(p) if p.is_file() => p.clone(),
+        _ => return Err(ToolpathGenError::InvalidContour(t!("rough3d.no_brep").into())),
+    };
+    let stock = job.stock_aabb.ok_or_else(|| ToolpathGenError::InvalidContour(t!("rough3d.no_stock").into()))?;
+    let fb = job.feature.bounds.ok_or(ToolpathGenError::InvalidGeometry)?;
+    let floor_z = fb.min.z.max(stock.min.z);
+    if stock.max.z <= floor_z + 1e-3 {
+        return Err(ToolpathGenError::EmptyPath);
+    }
+    let a = allowance(job);
+    let lv = levels(stock.max.z - floor_z, a, super::stepdown(job).max(0.2));
+    let section = |z: f64| section_region(&brep, z);
+    let polys = terraces(&lv, floor_z, a, &section, stock.max.z);
+
+    let mut j = job.clone();
+    let (x0, y0, x1, y1) = (stock.min.x, stock.min.y, stock.max.x, stock.max.y);
+    j.feature.boundary_polyline = vec![
+        DVec3::new(x0, y0, floor_z),
+        DVec3::new(x1, y0, floor_z),
+        DVec3::new(x1, y1, floor_z),
+        DVec3::new(x0, y1, floor_z),
+        DVec3::new(x0, y0, floor_z),
+    ];
+    j.feature.inner_boundary_polylines.clear();
+    j.inner_void_mask.clear();
+    j.islands.clear();
+    j.feature.depth = 0.0;
+    j.depth = 0.0;
+    j.floor_allowance = a;
+    j.finish = Default::default();
+    j.feature_bound_region = false;
+    j.approach = DVec3::Z;
+    j.facing_obstacle_polys = polys;
+    Ok(j)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(c: (f64, f64), h: f64) -> Vec<(f64, f64)> {
+        vec![(c.0 - h, c.1 - h), (c.0 + h, c.1 - h), (c.0 + h, c.1 + h), (c.0 - h, c.1 + h)]
+    }
+
+    #[test]
+    fn levels_end_on_the_floor() {
+        assert_eq!(levels(10.0, 0.5, 2.0), vec![10.0, 8.0, 6.0, 4.0, 2.0, 0.5]);
+        assert_eq!(levels(4.5, 0.5, 2.0), vec![4.5, 2.5, 0.5]);
+    }
+
+    /// A pyramid: the section shrinks upwards. Each terrace keeps the
+    /// silhouette one level lower (less the allowance) plus the allowance.
+    #[test]
+    fn pyramid_terraces_grow_downwards() {
+        // Body from z 0 to 10, half width 10 − z.
+        let section = |z: f64| if (0.0..10.0).contains(&z) { vec![square((0.0, 0.0), 10.0 - z)] } else { Vec::new() };
+        let lv = levels(12.0, 0.5, 2.0);
+        let t = terraces(&lv, 0.0, 0.5, &section, 10.0);
+        // Levels 12, 10, 8, 6, 4, 2, 0.5: terrace k from the silhouette at lv[k+1] − 0.5.
+        assert_eq!(t.len(), lv.len() - 1);
+        for (k, p) in t.iter().enumerate() {
+            assert!((p.height - lv[k]).abs() < 1e-9);
+            let s = (lv[k + 1] - 0.5 - 0.01).max(0.01);
+            let want = 10.0 - s + 0.5;
+            let half = p.points_world.iter().map(|q| q.x.abs().max(q.y.abs())).fold(0.0, f64::max);
+            assert!((half - want).abs() < 0.05, "terrace {k}: half width {half}, want {want}");
+        }
+    }
+
+    /// An overhang (wider at the top) stays in every lower silhouette.
+    #[test]
+    fn overhang_is_kept_below() {
+        let section = |z: f64| match z {
+            z if (5.0..10.0).contains(&z) => vec![square((0.0, 0.0), 8.0)],
+            z if (0.0..5.0).contains(&z) => vec![square((0.0, 0.0), 2.0)],
+            _ => Vec::new(),
+        };
+        let sil = silhouettes(&[7.0, 3.0, 1.0], 0.0, &section, 10.0);
+        for s in &sil {
+            let a: f64 = s.iter().map(|r| super::super::poly_offset::signed_area(r)).sum();
+            assert!((a - 256.0).abs() < 1.0, "area {a}");
+        }
+    }
+
+    /// A ring section (pocket inside the part) is kept filled.
+    #[test]
+    fn inner_pockets_are_filled() {
+        let section = |z: f64| {
+            if (0.0..5.0).contains(&z) {
+                let mut inner = square((0.0, 0.0), 3.0);
+                inner.reverse();
+                vec![square((0.0, 0.0), 6.0), inner]
+            } else {
+                Vec::new()
+            }
+        };
+        let sil = silhouettes(&[2.0], 0.0, &section, 5.0);
+        let a: f64 = sil[0].iter().map(|r| super::super::poly_offset::signed_area(r)).sum();
+        assert!((a - 144.0).abs() < 1.0, "area {a}");
+    }
+
+    /// A sphere R20 about the origin, its upper half marked: roughed from the
+    /// stock top down to the equator plus the allowance, never closer to the
+    /// sphere than the allowance, and close to it on the last level.
+    #[test]
+    fn sphere_roughed_in_terraces() {
+        use crate::cam::feature::{DimensionOrigin, FeatureKind};
+        use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
+        use crate::cam::tool::{CuttingToolSpec, ToolKind};
+        use crate::cam::toolpath::MotionType;
+        use crate::cam::toolpath_job::FeatureJobSnapshot;
+        use crate::geometry::bounding_box::Aabb;
+        use crate::scene::object_id::{BodyId, FeatureId, OperationId, ToolId, ToolpathId};
+        let dir = tempfile::tempdir().unwrap();
+        let brep = dir.path().join("sphere.brep");
+        assert!(crate::cad::occt_cyl::write_sphere_solid_brep(&brep, DVec3::ZERO, 20.0));
+        let mut tool = CuttingToolSpec::end_mill(ToolId(1), "EM10", 10.0);
+        tool.kind = ToolKind::EndMill;
+        tool.flute_length = 30.0;
+        tool.overall_length = 80.0;
+        let job = ToolpathJobSpec {
+            adaptive_profile: false,
+            helix_bore: false,
+            dogbone: false,
+            tabs: None,
+            entry: Default::default(),
+            operation_id: OperationId(1),
+            operation_kind: OperationKind::ThreeDRoughing,
+            rough_finish: RoughFinish::Rough,
+            feature: FeatureJobSnapshot {
+                feature_id: FeatureId(1),
+                kind: FeatureKind::Other,
+                body_id: BodyId(1),
+                face_ids: vec![],
+                edge_ids: vec![],
+                bounds: Some(Aabb { min: DVec3::new(-20.0, -20.0, 0.0), max: DVec3::new(20.0, 20.0, 20.0) }),
+                position: DVec3::new(0.0, 0.0, 20.0),
+                orientation: DVec3::Z,
+                primary: 40.0,
+                secondary: 40.0,
+                depth: 20.0,
+                hole_kind: Default::default(),
+                hole_steps: vec![],
+                boundary_polyline: vec![],
+                inner_boundary_polylines: vec![],
+                dimension_origin: DimensionOrigin::ExplicitUser,
+                imported_dimension_origin: DimensionOrigin::Unknown,
+                outer_part_contour: false,
+                chamfer: None,
+                open_side_entries: Vec::new(),
+                material_top_axis: None,
+            },
+            tool_id: ToolId(1),
+            tool,
+            setup_id: None,
+            wcs: Default::default(),
+            stock_round: None,
+            floor_allowance: DEFAULT_ALLOWANCE_MM,
+            finish: Default::default(),
+            stock_aabb: Some(Aabb { min: DVec3::new(-30.0, -30.0, -20.0), max: DVec3::new(30.0, 30.0, 22.0) }),
+            depth: 0.0,
+            clearance: 5.0,
+            stepdown: 3.0,
+            stepover: 2.0,
+            feed_rate: 1000.0,
+            spindle_rpm: 5000.0,
+            approach: DVec3::Z,
+            lead_in: LeadStrategy::None,
+            lead_out: LeadStrategy::None,
+            islands: vec![],
+            inner_void_mask: vec![],
+            feature_bound_region: false,
+            facing_obstacle_polys: vec![],
+            brep_path: Some(brep.clone()),
+            threed_finish: None,
+            face_floor_at_plane: false,
+            geometry_snapshot: None,
+            face_pattern: Default::default(),
+            face_rough_job: None,
+            chamfer: Default::default(),
+            thread: Default::default(),
+        };
+        let tp = super::super::generate(&job, ToolpathId(1)).expect("3D roughing path");
+        let feeds: Vec<DVec3> = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+        assert!(feeds.len() > 50, "{} feed points", feeds.len());
+        let (r, a) = (5.0, DEFAULT_ALLOWANCE_MM);
+        // Sphere radius at height z (largest of the part at or above z).
+        let rs = |z: f64| if z >= 20.0 { 0.0 } else { (400.0 - z.max(0.0).powi(2)).sqrt() };
+        let z_min = feeds.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        assert!((z_min - a).abs() < 0.02, "deepest level {z_min}");
+        let mut closest = f64::INFINITY;
+        for p in &feeds {
+            let gap = p.truncate().length() - r - rs(p.z);
+            assert!(gap >= a - 0.15, "tool at {p:?} {gap:.3} mm off the sphere");
+            if p.z < a + 0.01 {
+                closest = closest.min(gap);
+            }
+        }
+        assert!(closest < a + 1.0, "last level stays {closest:.2} mm off the part");
+        // Levels: from the stock top one stepdown apart.
+        let mut zs: Vec<i64> = feeds.iter().map(|p| (p.z * 100.0).round() as i64).collect();
+        zs.sort();
+        zs.dedup();
+        for want in [19.0, 16.0, 13.0, 10.0, 7.0, 4.0, 1.0] {
+            assert!(zs.contains(&((want * 100.0) as i64)), "level {want} missing: {zs:?}");
+        }
+    }
+}

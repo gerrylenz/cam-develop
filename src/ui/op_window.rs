@@ -1263,6 +1263,22 @@ fn page_content(
                 let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t)).cloned();
                 pocket_finish_card(ui, op, tool.as_ref());
             }
+            // 3D-Schruppen: the allowance kept on the part (radial and axial).
+            if op.kind == crate::cam::operations::OperationKind::ThreeDRoughing {
+                card(ui, IconKind::Strat3D, t!("rough3d.allowance_title"), |ui| {
+                    let min = crate::cam::operations::FinishPasses::ISLAND_MIN_MM;
+                    row(ui, t!("rough3d.allowance"), |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut op.floor_allowance)
+                                .speed(0.01)
+                                .range(min..=5.0)
+                                .max_decimals(2)
+                                .suffix(" mm"),
+                        )
+                        .on_hover_text(t!("rough3d.allowance_hint"));
+                    });
+                });
+            }
             let contour = op.kind == crate::cam::operations::OperationKind::ContourMilling;
             if op.kind == crate::cam::operations::OperationKind::AdaptiveClearing || contour {
                 // Islands in the region of a planar face: the minimum holds.

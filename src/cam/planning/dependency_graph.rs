@@ -29,6 +29,8 @@ fn priority(op: &CamOperation) -> u32 {
         OperationKind::ContourMilling => 3,
         OperationKind::Drilling => 4,
         OperationKind::ThreeDFinishing => 5,
+        // Before the 3D finishing of its surface (same rank, rough first).
+        OperationKind::ThreeDRoughing => 5,
         // Last: the edge must have its final faces on both sides.
         OperationKind::Chamfering => 6,
         // After drilling the core hole, before chamfering its edge.

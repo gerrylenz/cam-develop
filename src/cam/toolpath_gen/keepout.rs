@@ -49,11 +49,13 @@ pub(crate) fn operation_uses_keepouts(kind: OperationKind) -> bool {
             | OperationKind::AdaptiveClearing
             | OperationKind::PocketMilling
             | OperationKind::ContourMilling
+            | OperationKind::ThreeDRoughing
     )
 }
 
 pub(crate) fn keepout_clearance_mm(job: &ToolpathJobSpec) -> f64 {
-    if island_allowance_by_finish(job) {
+    // 3D-Schruppen: the terraces carry the allowance already.
+    if island_allowance_by_finish(job) || job.operation_kind == OperationKind::ThreeDRoughing {
         return tool_radius(job);
     }
     tool_radius(job) + KEEP_MARGIN_MM
@@ -154,6 +156,7 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
             | OperationKind::StockClearing
             | OperationKind::AdaptiveClearing
             | OperationKind::PocketMilling
+            | OperationKind::ThreeDRoughing
     ) {
         for poly in &job.facing_obstacle_polys {
             if poly.height <= face_eps && !crate::i18n::contains_key(&poly.name, crate::cam::validation::INNER_CONTOUR_KEY) {

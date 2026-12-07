@@ -37,11 +37,22 @@ This page lists every limitation the code shows.
 - Engravings only as flat grooves with straight walls (up to 3 mm wide, 2 mm
   deep).
 - Freeform surfaces are not recognized as features; there is only 3D
-  finishing for them.
+  roughing and 3D finishing for them.
 
 ## Toolpaths and tools
 
-- **2.5D toolpaths** plus 3D finishing. No 3D roughing of freeform surfaces.
+- **2.5D toolpaths** plus 3D roughing and 3D finishing.
+- **3D roughing in levels only:**
+  - vertical tool axis and a stock only
+  - end mill or bull nose; a ball nose works but leaves more between the
+    levels
+  - pockets and cavities in the part are not cleared: each level uses only
+    the outer silhouette of the part above it
+  - steps of up to one stepdown remain between the levels; the 3D finishing
+    takes them
+  - an undercut between two sections (every 0.5 mm) may be approached closer
+    than the allowance; the part check verifies the path afterwards
+  - not planned automatically, only through the tile
 - **3D finishing is 3-axis only:**
   - correct only with a ball end mill
   - flat end mills only on flat areas
