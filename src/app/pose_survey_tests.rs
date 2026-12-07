@@ -1486,7 +1486,9 @@ fn engraving_survey() {
 #[test]
 fn part_clamped_on_the_rotary_axis() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
-    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 60.0, jaw_len: 15.0, aligned: true, on_table: true };
+    // The measures of the bundled chuck model (K11-100): the jaws shown are
+    // the jaws checked.
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
     for rel in ["testdata/bar_cross_holes.step", "testdata/engraved_cylinder.step"] {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
         let mut s = load_with(&p, None, |s| {
@@ -1503,7 +1505,7 @@ fn part_clamped_on_the_rotary_axis() {
         })
         .unwrap();
         // Too long a clamp: refused with the reason.
-        assert!(crate::app::part_pose::mount_on_rotary_pose(&s, 20.0, false).unwrap_err().contains("Backenüberstand"));
+        assert!(crate::app::part_pose::mount_on_rotary_pose(&s, 35.0, false).unwrap_err().contains("Backenüberstand"));
         let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
         assert!(s.request_repose(change, |_| true));
         s.pending_mount = Some(mount);
@@ -1513,7 +1515,7 @@ fn part_clamped_on_the_rotary_axis() {
         let bb = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
         let c = bb.center();
         assert!(c.y.abs() < 1e-6 && (c.z - 80.0).abs() < 1e-6, "{rel}: axis at {c:?}");
-        assert!((bb.min.x - (-100.0 + 15.0 - 10.0)).abs() < 1e-6, "{rel}: chuck end {}", bb.min.x);
+        assert!((bb.min.x - (-100.0 + 30.0 - 10.0)).abs() < 1e-6, "{rel}: chuck end {}", bb.min.x);
         let g54 = s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54).origin;
         assert!((g54 - DVec3::new(bb.max.x, 0.0, 80.0)).length() < 1e-6, "{rel}: G54 {g54:?}");
         let RotaryConfig::Configured(a) = s.cam_engine.machine_kinematics.rotary else { panic!() };
@@ -1530,6 +1532,21 @@ fn part_clamped_on_the_rotary_axis() {
         assert!((x0 - (-100.0 - 55.0)).abs() < 0.5 && (x1 - (-100.0 + 30.0)).abs() < 0.5, "asset chuck at the face: {x0} … {x1}");
         assert!(s.cam.fixture_object_ids().iter().all(|o| s.scene.get(*o).unwrap().mesh_id.is_none()));
         let chuck_bb = chuck.bounding_box;
+        // The collision sees the chuck as shown, jaws on the part: a Ø10
+        // cutter coming down beside the upper jaw (inside the old envelope
+        // box) is clear; over the jaw it touches it — only there.
+        {
+            use crate::cam::collision::Obstacle;
+            let shapes = s.cam.fixture_shapes(&s.scene);
+            assert_eq!(shapes.len(), 1, "{rel}: the chuck body");
+            let (x, top) = (-100.0 + 20.0, bb.max.z);
+            let down = |y: f64| shapes[0].cylinder_contact(DVec3::new(x, y, top + 2.0), DVec3::Z, 100.0, 5.0);
+            let env = shapes[0].bounds();
+            assert!(env.min.y < 15.0 && env.max.y > 25.0 && env.max.z > top + 2.0, "{rel}: inside the envelope {env:?}");
+            assert!(down(20.0).is_none(), "{rel}: beside the jaw {:?}", down(20.0));
+            let z = down(0.0).expect("over the jaw");
+            assert!(z.min.y >= -7.5 && z.max.y <= 7.5 && z.min.z >= top - 1.0, "{rel}: contact on the jaw only: {z:?}");
+        }
         // The jaws hold the clamped length of the part.
         let jaws = s.scene.get(s.cam.fixture_object_ids()[1]).unwrap().bounding_box.unwrap();
         assert!(jaws.min.x <= bb.min.x + 1e-6 && jaws.max.x >= bb.min.x + 10.0 - 1e-6, "{jaws:?}");

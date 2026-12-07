@@ -97,8 +97,6 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 ## Kollision und Simulation
 
-- **Näherungsweise Kollisionsprüfung:** Hüllquader, Zylinder und abgetastete
-  Bewegungen, keine exakte B-Rep-Kollision.
 - Werkzeuge, deren Schneidengeometrie nicht abgebildet ist, bekommen keine
   Freigabe.
 - Reicht die Rechengenauigkeit für ein Segment nicht, gilt es als unsicher

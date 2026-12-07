@@ -16,6 +16,9 @@ pub struct CollisionSolid {
     pub aabb: Aabb,
     /// When false, any contact involving this solid → Uncertain (not Clear).
     pub geometry_valid: bool,
+    /// The body as displayed (a fixture's mesh): tested instead of `aabb`,
+    /// which is then only its bounds.
+    pub body: Option<std::sync::Arc<super::fixture_body::FixtureBody>>,
 }
 
 impl CollisionSolid {
@@ -25,6 +28,7 @@ impl CollisionSolid {
             name: name.into(),
             aabb,
             geometry_valid: aabb_valid(&aabb),
+            body: None,
         }
     }
 
@@ -34,6 +38,7 @@ impl CollisionSolid {
             name: name.into(),
             aabb,
             geometry_valid: aabb_valid(&aabb),
+            body: None,
         }
     }
 
@@ -43,6 +48,7 @@ impl CollisionSolid {
             name: name.into(),
             aabb,
             geometry_valid: aabb_valid(&aabb),
+            body: None,
         }
     }
 
@@ -52,6 +58,7 @@ impl CollisionSolid {
             name: name.into(),
             aabb,
             geometry_valid: aabb_valid(&aabb),
+            body: None,
         }
     }
 
@@ -61,6 +68,7 @@ impl CollisionSolid {
             name: name.into(),
             aabb,
             geometry_valid: aabb_valid(&aabb),
+            body: None,
         }
     }
 
@@ -70,6 +78,7 @@ impl CollisionSolid {
             name: name.into(),
             aabb: stock.aabb,
             geometry_valid: aabb_valid(&stock.aabb),
+            body: None,
         }
     }
 
@@ -79,6 +88,29 @@ impl CollisionSolid {
             name: name.into(),
             aabb,
             geometry_valid: false,
+            body: None,
+        }
+    }
+}
+
+impl CollisionSolid {
+    /// A fixture as it is displayed.
+    pub fn fixture_body(name: impl Into<String>, body: std::sync::Arc<super::fixture_body::FixtureBody>) -> Self {
+        let aabb = body.bounds();
+        Self {
+            kind: CollisionPartnerKind::Fixture,
+            name: name.into(),
+            aabb,
+            geometry_valid: aabb_valid(&aabb),
+            body: Some(body),
+        }
+    }
+
+    /// A finite cylinder (flat caps) touches the solid: its body, else its box.
+    pub fn cylinder_hits(&self, origin: glam::DVec3, axis: glam::DVec3, length: f64, radius: f64) -> bool {
+        match &self.body {
+            Some(b) => b.cylinder_contact(origin, axis, length, radius).is_some(),
+            None => super::heuristics::cylinder_hits_aabb(origin, axis, length, radius, &self.aabb),
         }
     }
 }
@@ -121,6 +153,16 @@ impl CollisionGeometry {
 
     pub fn with_fixture(mut self, name: impl Into<String>, aabb: Aabb) -> Self {
         self.push(CollisionSolid::fixture(name, aabb));
+        self
+    }
+
+    /// A fixture as an obstacle of the checks (box or displayed body).
+    pub fn with_fixture_shape(mut self, name: impl Into<String>, shape: &super::fixture_body::FixtureShape) -> Self {
+        use super::fixture_body::FixtureShape;
+        self.push(match shape {
+            FixtureShape::Box(b) => CollisionSolid::fixture(name, *b),
+            FixtureShape::Body(b) => CollisionSolid::fixture_body(name, b.clone()),
+        });
         self
     }
 

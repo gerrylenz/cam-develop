@@ -292,7 +292,7 @@ fn stock_model_from_session(
 fn collision_geometry(
     stock: Option<&StockBox>,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[crate::cam::collision::FixtureShape],
 ) -> CollisionGeometry {
     let mut g = CollisionGeometry::new();
     if let Some(s) = stock {
@@ -301,8 +301,8 @@ fn collision_geometry(
     if let Some(bb) = table {
         g = g.with_table(t!("pocket.gui.machine_table"), *bb);
     }
-    for (i, bb) in fixtures.iter().enumerate() {
-        g = g.with_fixture(t!("pocket.gui.fixture", n = i + 1), *bb);
+    for (i, f) in fixtures.iter().enumerate() {
+        g = g.with_fixture_shape(t!("pocket.gui.fixture", n = i + 1), f);
     }
     g
 }
@@ -414,7 +414,7 @@ pub fn generate_pocket_in_rotary_position(
     rest_hf: Option<&HeightField>,
     epoch: GeometryEpoch,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[crate::cam::collision::FixtureShape],
 ) -> PocketPathOutcome {
     let axis = axis_from_job(job);
     if axis.z.abs() < 1.0 - 1e-6 {
@@ -430,7 +430,16 @@ pub fn generate_pocket_in_rotary_position(
             h
         });
         let local_table = table.map(|t| local_aabb(t, &frame));
-        let local_fixtures: Vec<Aabb> = fixtures.iter().map(|b| local_aabb(b, &frame)).collect();
+        let local_fixtures: Vec<crate::cam::collision::FixtureShape> = fixtures
+            .iter()
+            .filter_map(|f| {
+                use crate::cam::collision::FixtureShape;
+                match f {
+                    FixtureShape::Box(b) => Some(FixtureShape::Box(local_aabb(b, &frame))),
+                    FixtureShape::Body(b) => b.mapped(|p| frame.local(p)).map(|b| FixtureShape::Body(std::sync::Arc::new(b))),
+                }
+            })
+            .collect();
         let out = generate_pocket_for_gui(
             &local_job,
             id,
@@ -474,7 +483,7 @@ pub fn generate_pocket_for_gui(
     rest_hf: Option<&HeightField>,
     epoch: GeometryEpoch,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[crate::cam::collision::FixtureShape],
 ) -> PocketPathOutcome {
     let budget = PocketBudget::default();
     let stock = stock_model_from_session(stock_box, rest_hf, epoch, &budget);

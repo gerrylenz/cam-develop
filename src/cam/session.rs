@@ -550,6 +550,9 @@ pub struct CamSession {
     /// The three-jaw chuck as a machine part (like the table): loaded from
     /// its STEP, placed by the machine data, not draggable.
     chuck_object: Option<CadObjectId>,
+    /// The displayed fixture bodies as collision obstacles, with the key of
+    /// what they were built from ([`Self::fixture_shapes`]).
+    fixture_shape_cache: std::sync::Mutex<Option<(u64, Vec<crate::cam::collision::FixtureShape>)>>,
     chuck_mesh_id: Option<MeshId>,
     /// Shaded remaining-stock GPU mesh (Phase 11).
     pub show_remaining_mesh: bool,
@@ -702,6 +705,10 @@ impl CamSession {
                 return None;
             }
         };
+        // The jaws closed onto the clamped part (as they stand on the machine).
+        if let Some(m) = self.rotary_mount.filter(|m| m.part_d > 0.0) {
+            crate::cam::machine::open_chuck_jaws(&mut mesh, 0.5 * m.part_d);
+        }
         let mesh_id = *self.chuck_mesh_id.get_or_insert_with(|| MeshId(9_300_000 + self.ids.next()));
         mesh.id = mesh_id;
         let q = glam::DQuat::from_rotation_arc(DVec3::X, u);
@@ -817,6 +824,7 @@ impl CamSession {
             auto_place_on_wcs: false,
             rotary_mount: None,
             chuck_object: None,
+            fixture_shape_cache: Default::default(),
             gen_progress: None,
             chuck_mesh_id: None,
             show_remaining_mesh: true,
@@ -2086,11 +2094,7 @@ impl CamSession {
                         let table_bb = self
                             .machine_table_object
                             .and_then(|oid| world_aabb_of(scene, oid));
-                        let fixture_bbs: Vec<Aabb> = self
-                            .fixture_objects
-                            .iter()
-                            .filter_map(|oid| world_aabb_of(scene, *oid))
-                            .collect();
+                        let fixture_bbs = self.fixture_shapes(scene);
                         let epoch = self.geometry_epoch;
                         // 3+1: a setup in a rotary position runs its pocket in
                         // the cut frame (accepted 2026-12-06).
@@ -3258,11 +3262,7 @@ impl CamSession {
         let table_bb = self
             .machine_table_object
             .and_then(|id| world_aabb_of(scene, id));
-        let fixture_bbs: Vec<Aabb> = self
-            .fixture_objects
-            .iter()
-            .filter_map(|id| world_aabb_of(scene, *id))
-            .collect();
+        let fixture_bbs = self.fixture_shapes(scene);
 
         let travel = pose.as_ref().and_then(|p| {
             self.active_path()
@@ -3861,9 +3861,11 @@ impl CamSession {
         }
         let mut geom = c::CollisionGeometry::new();
         for (i, oid) in self.fixture_objects.iter().enumerate() {
-            let bb = world_aabb_of(scene, *oid)
-                .ok_or_else(|| t!("session.export_fixture_no_geometry", n = i + 1))?;
-            geom = geom.with_fixture(t!("session.fixture_n", n = i + 1), bb);
+            world_aabb_of(scene, *oid).ok_or_else(|| t!("session.export_fixture_no_geometry", n = i + 1))?;
+        }
+        // The fixtures as displayed (on the rotary axis the chuck and its jaws).
+        for (i, f) in self.fixture_shapes(scene).iter().enumerate() {
+            geom = geom.with_fixture_shape(t!("session.fixture_n", n = i + 1), f);
         }
         let r = c::check_toolpath_3d(
             path,
@@ -3981,11 +3983,7 @@ impl CamSession {
         let table_bb = self
             .machine_table_object
             .and_then(|id| world_aabb_of(scene, id));
-        let fixture_bbs: Vec<Aabb> = self
-            .fixture_objects
-            .iter()
-            .filter_map(|id| world_aabb_of(scene, *id))
-            .collect();
+        let fixture_bbs = self.fixture_shapes(scene);
 
         // The material before this path (prior paths of the plan carved), the
         // path's own feeds carved along the scan — not the playback state,
@@ -4087,8 +4085,8 @@ impl CamSession {
             if let Some(bb) = table_bb.as_ref() {
                 geom = geom.with_table("Maschinentisch", *bb);
             }
-            for (i, bb) in fixture_bbs.iter().enumerate() {
-                geom = geom.with_fixture(t!("session.fixture_n", n = i + 1), *bb);
+            for (i, f) in fixture_bbs.iter().enumerate() {
+                geom = geom.with_fixture_shape(t!("session.fixture_n", n = i + 1), f);
             }
             let opts = crate::cam::collision::ToolpathCollisionOptions {
                 allow_cutting_engagement: true,
@@ -5295,6 +5293,68 @@ impl CamSession {
     /// Mesh of the chuck (machine part), re-uploaded when it moves.
     pub fn chuck_mesh_id_public(&self) -> Option<MeshId> {
         self.chuck_mesh_id
+    }
+
+    /// The fixtures as the collision checks see them: the bodies as they are
+    /// displayed — on the rotary axis the chuck with its jaws, else each jaw
+    /// by its mesh; a fixture without a mesh by its box. Bodies are checked
+    /// with their safety margin ([`crate::cam::collision::FixtureBody::margin`]).
+    pub fn fixture_shapes(&self, scene: &Scene) -> Vec<crate::cam::collision::FixtureShape> {
+        use crate::cam::collision::{FixtureBody, FixtureShape};
+        use std::hash::{Hash, Hasher};
+        // (object, mesh) of each displayed fixture body; boxes for the rest.
+        let mut sources: Vec<(CadObjectId, Option<MeshId>)> = Vec::new();
+        let chuck = self
+            .rotary_mount
+            .and(self.chuck_object)
+            .and_then(|oid| scene.get(oid).and_then(|o| o.mesh_id).map(|m| (oid, m)))
+            .filter(|(_, m)| scene.render_meshes.contains_key(m));
+        match chuck {
+            Some((oid, m)) => sources.push((oid, Some(m))),
+            None => sources.extend(self.fixture_objects.iter().map(|oid| (*oid, scene.get(*oid).and_then(|o| o.mesh_id)))),
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for (oid, m) in &sources {
+            oid.0.hash(&mut h);
+            if let Some(mesh) = m.and_then(|m| scene.render_meshes.get(&m)) {
+                mesh.vertices.len().hash(&mut h);
+                for v in [mesh.vertices.first(), mesh.vertices.last()].into_iter().flatten() {
+                    v.to_array().map(f64::to_bits).hash(&mut h);
+                }
+            }
+            if let Some(w) = scene.world_matrix(*oid) {
+                w.to_cols_array().map(f64::to_bits).hash(&mut h);
+            }
+            if let Some(bb) = scene.get(*oid).and_then(|o| o.bounding_box) {
+                [bb.min.to_array(), bb.max.to_array()].map(|a| a.map(f64::to_bits)).hash(&mut h);
+            }
+        }
+        let key = h.finish();
+        let mut cache = self.fixture_shape_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((k, shapes)) = cache.as_ref() {
+            if *k == key {
+                return shapes.clone();
+            }
+        }
+        let shapes: Vec<FixtureShape> = sources
+            .iter()
+            .filter_map(|(oid, m)| {
+                let body = m.and_then(|m| scene.render_meshes.get(&m).map(|mesh| (m, mesh))).and_then(|(mid, mesh)| {
+                    let world = scene.world_matrix(*oid).unwrap_or(glam::DMat4::IDENTITY);
+                    // How far the mesh may be off the body: the generated box
+                    // jaws are exact, the chuck (and anything else) is
+                    // tessellated.
+                    let deflection = if self.fixture_mesh_ids.contains(&mid) { 0.0 } else { crate::cam::machine::CHUCK_MESH_TOL_MM };
+                    FixtureBody::from_mesh(&mesh.vertices, &mesh.indices, world, deflection)
+                });
+                match body {
+                    Some(b) => Some(FixtureShape::Body(std::sync::Arc::new(b))),
+                    None => world_aabb_of(scene, *oid).map(FixtureShape::Box),
+                }
+            })
+            .collect();
+        *cache = Some((key, shapes.clone()));
+        shapes
     }
 
     pub fn fixture_mesh_ids_public(&self) -> &[MeshId] {
@@ -8446,6 +8506,8 @@ impl CamSession {
         self.show_work_envelope = v.show_work_envelope;
         self.work_envelope_enabled = v.work_envelope_enabled;
         self.rotary_mount = v.rotary_mount;
+        // The chuck's jaws on the clamped part (or closed).
+        self.sync_chuck_object(scene);
         // The envelope is machine data now (saved projects' boxes ignored).
         self.sync_work_envelope();
         self.show_wcs = v.show_wcs;

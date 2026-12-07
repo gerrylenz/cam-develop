@@ -686,6 +686,8 @@ impl AppState {
                         Some(m) => out.push_str(&format!(" · {}", self.apply_mount(m))),
                         None => {
                             self.cam.rotary_mount = None;
+                            // The chuck's jaws close again.
+                            self.cam.sync_chuck_object(&mut self.scene);
                             // Recognised in file coordinates; now onto the table.
                             if let Some(placed) = self.place_model_on_table() {
                                 out.push_str(&format!(" · {placed}"));

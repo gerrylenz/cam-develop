@@ -8,7 +8,6 @@
 //! If the subdivision budget is exhausted before the step bound is met, the
 //! segment is reported as Uncertain (fail-closed).
 
-use crate::cam::collision::heuristics::cylinder_hits_aabb;
 use crate::geometry::bounding_box::Aabb;
 use glam::DVec3;
 
@@ -51,6 +50,30 @@ pub fn tip_segment_hits_expanded_aabb(
 /// below it — so with the tool axis +Z the solid's top grows only by `pad`
 /// (a tip 2 mm above the table is no collision for a Ø12 cutter). Other
 /// axes: grown by `radius` on every side (conservative, as before).
+/// [`tip_segment_hits_cutter`] against a solid: its displayed body when it
+/// has one (the tip's disc of `radius`, `pad` high, every half millimetre of
+/// the way), else its box.
+fn solid_tip_path_hit(
+    solid: &crate::cam::collision::CollisionSolid,
+    p0: DVec3,
+    p1: DVec3,
+    radius: f64,
+    pad: f64,
+    axis: DVec3,
+) -> Option<(f64, DVec3)> {
+    let Some(body) = &solid.body else {
+        return tip_segment_hits_cutter(p0, p1, &solid.aabb, radius, pad, axis);
+    };
+    // Samples at most SAMPLE_MM apart; the cylinder grows by half the step
+    // on every side, so the tip between two samples is covered too.
+    let n = (((p1 - p0).length() / crate::cam::collision::fixture_body::SAMPLE_MM).ceil() as usize).max(1);
+    let half = 0.5 * (p1 - p0).length() / n as f64;
+    (0..=n).map(|i| i as f64 / n as f64).find_map(|t| {
+        let p = p0 + (p1 - p0) * t;
+        body.cylinder_contact(p - axis * (pad + half), axis, 2.0 * (pad + half), radius + half).map(|_| (t, p))
+    })
+}
+
 pub fn tip_segment_hits_cutter(
     p0: DVec3,
     p1: DVec3,
@@ -173,13 +196,7 @@ pub fn check_pose_assembly(
 
     for solid in &geometry.solids {
         // Cutting flute cylinder
-        let flute_hit = cylinder_hits_aabb(
-            pose.tip_mm,
-            pose.axis,
-            assembly.flute_length_mm,
-            assembly.flute_radius_mm + pad,
-            &solid.aabb,
-        );
+        let flute_hit = solid.cylinder_hits(pose.tip_mm, pose.axis, assembly.flute_length_mm, assembly.flute_radius_mm + pad);
         if flute_hit {
             let v = classify_cutting_vs_collision(solid, motion, allow_cut);
             // Non-cutting partners (fixture/table/boss) always Collision even for flute.
@@ -236,7 +253,7 @@ pub fn check_pose_assembly(
         if let (Some(br), Some(bl)) = (assembly.body_radius_mm, assembly.body_length_mm) {
             if bl > 1e-9 && br > 1e-9 {
                 let origin = pose.tip_mm + pose.axis * assembly.flute_length_mm;
-                if cylinder_hits_aabb(origin, pose.axis, bl, br + pad, &solid.aabb) {
+                if solid.cylinder_hits(origin, pose.axis, bl, br + pad) {
                     return SegmentCheckOutcome {
                         verdict: CollisionVerdict::Collision,
                         hit: Some(hit_detail(
@@ -261,7 +278,7 @@ pub fn check_pose_assembly(
             if sl > 1e-9 && sr > 1e-9 {
                 let z0 = assembly.flute_length_mm + assembly.body_length_mm.unwrap_or(0.0);
                 let origin = pose.tip_mm + pose.axis * z0;
-                if cylinder_hits_aabb(origin, pose.axis, sl, sr + pad, &solid.aabb) {
+                if solid.cylinder_hits(origin, pose.axis, sl, sr + pad) {
                     return SegmentCheckOutcome {
                         verdict: CollisionVerdict::Collision,
                         hit: Some(hit_detail(
@@ -297,7 +314,7 @@ pub fn check_pose_assembly(
                     } else {
                         origin
                     };
-                    if cylinder_hits_aabb(origin, pose.axis, hl, hr + pad, &solid.aabb) {
+                    if solid.cylinder_hits(origin, pose.axis, hl, hr + pad) {
                         return SegmentCheckOutcome {
                             verdict: CollisionVerdict::Collision,
                             hit: Some(hit_detail(
@@ -330,10 +347,10 @@ pub fn check_pose_assembly(
                 | CollisionPartnerKind::MaterialIsland
                 | CollisionPartnerKind::KeepOut
         ) {
-            if tip_segment_hits_cutter(
+            if solid_tip_path_hit(
+                solid,
                 pose.tip_mm,
                 pose.tip_mm,
-                &solid.aabb,
                 assembly.flute_radius_mm + pad,
                 pad,
                 pose.axis,
@@ -425,10 +442,10 @@ pub fn check_segment_continuous(
         ) {
             continue;
         }
-        if let Some((t, pos)) = tip_segment_hits_cutter(
+        if let Some((t, pos)) = solid_tip_path_hit(
+            solid,
             start.tip_mm,
             end.tip_mm,
-            &solid.aabb,
             assembly.flute_radius_mm + pad,
             pad,
             start.axis,

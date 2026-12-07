@@ -161,6 +161,12 @@ be edited, excluded or added by hand in the browser.
   table, fixtures, stock, part, rest material and work envelope.
   - hits can be visited one after another
   - report as `.txt` or `.csv`
+  - Note: fixtures and the chuck are checked as the bodies shown (triangle
+    mesh, sampled at 0.5 mm), with the chuck jaws opened to the part's
+    clamping diameter. A safety margin from mesh deviation and sampling gap
+    applies, about 0.5 mm for the chuck and about 0.3 mm for box jaws: a tool
+    that comes closer already counts as a collision. Accessibility and safe
+    heights still use the bounding boxes (safe side).
 - **Rest material:** tracked for every move (height field, 3D voxels,
   Z-dexels).
 - **Engagement angle** as a warning.
@@ -326,7 +332,6 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Toolpaths | 2.5D plus 3D roughing in levels and 3D finishing (3-axis, vertical tool axis only) |
 | Drilling | threads are milled only, no tapping; fits (H7) are not read from STEP |
 | NC export | LinuxCNC only, only G0/G1 in mm; no arcs, cutter compensation or drilling cycles |
-| Collision | approximate (bounding shapes, sampled moves), no exact B-rep collision |
 | Platform | developed and tested on Linux; Windows untested, macOS not supported |
 
 The program blocks uncertain toolpaths on purpose instead of writing them out.

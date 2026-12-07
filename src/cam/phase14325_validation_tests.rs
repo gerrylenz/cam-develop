@@ -302,7 +302,7 @@ fn phase14325_09_blocking_fixture_not_export_clear() {
         None,
         GeometryEpoch(1),
         None,
-        &[wall],
+        &[wall.into()],
     );
     match out {
         PocketPathOutcome::Accepted { diagnosis, .. }

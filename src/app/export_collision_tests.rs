@@ -389,11 +389,14 @@ fn hidden_holder_is_still_checked() {
         r.hits.iter().filter(|h| h.holder_involved).count()
     };
     // A fixture high above the path, in reach of the holder only.
+    // (Box only: the checks take a fixture's displayed mesh, so it goes.)
     let oid = s.cam.fixture_object_ids()[0];
-    s.scene.get_mut(oid).unwrap().bounding_box = Some(Aabb {
+    let o = s.scene.get_mut(oid).unwrap();
+    o.bounding_box = Some(Aabb {
         min: dvec3(40.0, 40.0, 29.0 + 60.0),
         max: dvec3(60.0, 60.0, 29.0 + 75.0),
     });
+    o.mesh_id = None;
     let shown = events(&mut s);
     assert!(shown > 0, "control: holder hit expected");
     s.cam.show_tool_holder = false;
@@ -416,7 +419,9 @@ fn hidden_fixture_over_pockets_still_blocks_pocket_paths() {
             // One jaw covers the whole part.
             let bb = s.cam.stock.as_ref().unwrap().aabb;
             let oid = s.cam.fixture_object_ids()[0];
-            s.scene.get_mut(oid).unwrap().bounding_box = Some(bb);
+            let o = s.scene.get_mut(oid).unwrap();
+            o.bounding_box = Some(bb);
+            o.mesh_id = None;
         }
         s.cam.show_fixtures = shown;
         s.cam
@@ -1092,10 +1097,12 @@ fn linuxcnc_program_frame() {
 fn approach_through_a_fixture_is_refused() {
     let mut s = state_with_path(HARMLESS);
     let oid = s.cam.fixture_object_ids()[0];
-    s.scene.get_mut(oid).unwrap().bounding_box = Some(Aabb {
+    let o = s.scene.get_mut(oid).unwrap();
+    o.bounding_box = Some(Aabb {
         min: dvec3(40.0, -30.0, 150.0),
         max: dvec3(60.0, -10.0, 160.0),
     });
+    o.mesh_id = None;
     s.cam.confirm_clamping(None, &s.scene).unwrap();
     assert!(!export(&mut s));
     assert!(s.status.contains("Anfahrt"), "{}", s.status);
@@ -2547,7 +2554,9 @@ fn overrun_is_a_note_and_the_card_does_not_overlap() {
     s.cam.add_fixtures(&mut s.scene).unwrap();
     let bb = s.cam.stock.as_ref().unwrap().aabb;
     let oid = s.cam.fixture_object_ids()[0];
-    s.scene.get_mut(oid).unwrap().bounding_box = Some(bb);
+    let o = s.scene.get_mut(oid).unwrap();
+    o.bounding_box = Some(bb);
+    o.mesh_id = None;
     collision_check(&mut s);
     assert!(!s.cam.collision_diagnostic.items.is_empty());
     let draw = |s: &mut AppState, width: f32, setup: bool| {

@@ -94,8 +94,6 @@ This page lists every limitation the code shows.
 
 ## Collision and simulation
 
-- **Approximate collision check:** bounding boxes, cylinders and sampled
-  moves, no exact B-rep collision.
 - Tools whose cutting geometry is not modelled get no release.
 - If the numerical accuracy is not enough for a segment, it counts as unsafe
   and is blocked.

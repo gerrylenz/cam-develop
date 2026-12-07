@@ -148,12 +148,12 @@ pub struct ScanCarve {
     pub axis: Option<DVec3>,
 }
 
-pub fn scan_toolpath_collisions(
+pub fn scan_toolpath_collisions<F: crate::cam::collision::Obstacle>(
     path: &Toolpath,
     stock: Option<&StockBox>,
     field: Option<&HeightField>,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[F],
     flute_radius: f64,
     flute_length: f64,
     holder_radius: f64,
@@ -180,12 +180,12 @@ pub fn scan_toolpath_collisions(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn scan_toolpath_collisions_carved(
+pub fn scan_toolpath_collisions_carved<F: crate::cam::collision::Obstacle>(
     path: &Toolpath,
     stock: Option<&StockBox>,
     field: Option<&HeightField>,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[F],
     flute_radius: f64,
     flute_length: f64,
     holder_radius: f64,
@@ -330,7 +330,7 @@ mod tests {
         );
         let scan = |carve: Option<ScanCarve>| {
             scan_toolpath_collisions_carved(
-                &path, Some(&stock), Some(&field), None, &[], 3.0, 20.0, 0.0, 0.0, None, None, 512, carve,
+                &path, Some(&stock), Some(&field), None, &[] as &[crate::geometry::bounding_box::Aabb], 3.0, 20.0, 0.0, 0.0, None, None, 512, carve,
             )
             .hits
             .iter()
@@ -345,7 +345,7 @@ mod tests {
         bad.points.push(ToolpathPoint::xyz(dvec3(35.0, 35.0, 30.0), MotionType::Rapid));
         bad.points.push(ToolpathPoint::xyz(dvec3(35.0, 35.0, 2.0), MotionType::Rapid));
         let hit = scan_toolpath_collisions_carved(
-            &bad, Some(&stock), Some(&field), None, &[], 3.0, 20.0, 0.0, 0.0, None, None, 512,
+            &bad, Some(&stock), Some(&field), None, &[] as &[crate::geometry::bounding_box::Aabb], 3.0, 20.0, 0.0, 0.0, None, None, 512,
             Some(ScanCarve { radius: 3.0, step: 0.5, profile: RemovalProfile::FlatEnd, axis: None }),
         );
         assert!(hit.hits.iter().any(|h| h.kind == CollisionKind::RapidGougeSurface));
@@ -373,7 +373,7 @@ mod tests {
             Some(&stock),
             None,
             None,
-            &[],
+            &[] as &[crate::geometry::bounding_box::Aabb],
             5.0,
             20.0,
             0.0,

@@ -161,6 +161,12 @@ anlegen.
   Spannmittel, Rohteil, Bauteil, Restmaterial und Arbeitsraum.
   - Treffer lassen sich der Reihe nach anspringen.
   - Bericht als `.txt` oder `.csv`.
+  - Notiz: Spannmittel und Futter werden als die angezeigten Körper geprüft
+    (Dreiecksnetz, Abtastung 0,5 mm), die Futterbacken auf den Spann-Ø des
+    Teils geöffnet. Es gilt ein Sicherheitszuschlag aus Netzabweichung und
+    Abtastlücke, beim Futter rund 0,5 mm, bei Quaderbacken rund 0,3 mm: Ein
+    Werkzeug, das näher kommt, gilt schon als Kollision. Zugänglichkeit und
+    sichere Höhen rechnen weiterhin mit den Hüllquadern (sichere Seite).
 - **Restmaterial:** mitlaufend für jede Bewegung (Höhenfeld, 3D-Voxel,
   Z-Dexel).
 - **Eingriffswinkel** als Warnung.
@@ -329,7 +335,6 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Bahnen | 2,5D plus 3D-Schruppen in Ebenen und 3D-Schlichten (3-achsig, nur senkrechte Werkzeugachse) |
 | Bohren | Gewinde nur gefräst, kein Gewindebohren; Passungen (H7) werden nicht aus STEP gelesen |
 | NC-Export | nur LinuxCNC, nur G0/G1 in mm; keine Kreisbögen, Radiuskorrektur oder Bohrzyklen |
-| Kollision | näherungsweise (Hüllkörper, abgetastete Bewegungen), keine exakte B-Rep-Kollision |
 | Plattform | entwickelt und getestet unter Linux; Windows ungetestet, macOS nicht unterstützt |
 
 Unsichere Bahnen sperrt das Programm absichtlich, statt sie auszugeben. Alle

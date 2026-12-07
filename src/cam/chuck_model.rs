@@ -1,8 +1,8 @@
 //! Three-jaw chuck as own CAD geometry (MIT, accepted 2026-12-06), built
 //! like the T-slot table: body, centre bore, bolt circle at the back, three
 //! jaw guides on the face and three stepped jaws closed onto the clamped
-//! part. Display only — the collision keeps the envelope cylinder about
-//! chuck and jaws (safe side).
+//! part. The collision checks take the displayed chuck (its mesh, jaws
+//! opened onto the part by `machine::open_chuck_jaws`).
 //!
 //! Local coordinates: the axis is +X, the chuck face at X 0, the body
 //! behind it (X < 0), the jaws in front (0 … `jaw_len`).

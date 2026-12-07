@@ -7,6 +7,7 @@ use crate::cam::stock::StockBox;
 use crate::cam::toolpath::MotionType;
 use crate::geometry::bounding_box::Aabb;
 use crate::geometry::spatial_query::aabb_contains;
+use super::fixture_body::Obstacle;
 use glam::{DVec3, dvec3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +54,8 @@ impl CollisionKind {
 #[derive(Debug, Clone, Copy)]
 pub struct CollisionHit {
     pub kind: CollisionKind,
-    /// Obstacle AABB used for the warning overlay (Phase 19).
+    /// Warning overlay (Phase 19): the box around the contact with a fixture
+    /// body, else the obstacle's box.
     pub zone: Aabb,
     /// Holder cylinder also (or only) intersects a machine obstacle.
     pub holder_involved: bool,
@@ -185,12 +187,12 @@ pub fn cylinder_hits_aabb(origin: DVec3, axis: DVec3, length: f64, radius: f64, 
 }
 
 /// Flute + optional holder cylinders vs table / fixtures (world AABBs).
-pub fn check_tool_vs_machine(
+pub fn check_tool_vs_machine<F: Obstacle>(
     pose: &ToolPose,
     radius: f64,
     flute_length: f64,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[F],
 ) -> Option<CollisionHit> {
     check_tool_vs_machine_ex(pose, radius, flute_length, 0.0, 0.0, table, fixtures)
 }
@@ -199,14 +201,14 @@ pub fn check_tool_vs_machine(
 ///
 /// Flute and holder are evaluated independently so simultaneous hits keep
 /// `holder_involved` set (holder stays highlighted).
-pub fn check_tool_vs_machine_ex(
+pub fn check_tool_vs_machine_ex<F: Obstacle>(
     pose: &ToolPose,
     flute_radius: f64,
     flute_length: f64,
     holder_radius: f64,
     holder_length: f64,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[F],
 ) -> Option<CollisionHit> {
     let axis = pose.axis.try_normalize().unwrap_or(DVec3::Z);
     // Exact mesh lengths — do not inflate (avoids holder starting too low).
@@ -219,9 +221,9 @@ pub fn check_tool_vs_machine_ex(
         }
     }
     if flute.is_none() {
-        for bb in fixtures {
-            if cylinder_hits_aabb(pose.position, axis, flute_len, flute_radius, bb) {
-                flute = Some(CollisionHit::new(CollisionKind::TipInFixture, *bb));
+        for f in fixtures {
+            if let Some(zone) = f.cylinder_contact(pose.position, axis, flute_len, flute_radius) {
+                flute = Some(CollisionHit::new(CollisionKind::TipInFixture, zone));
                 break;
             }
         }
@@ -240,11 +242,11 @@ pub fn check_tool_vs_machine_ex(
             }
         }
         if holder.is_none() {
-            for bb in fixtures {
-                if cylinder_hits_aabb(holder_origin, axis, holder_length, holder_radius, bb) {
+            for f in fixtures {
+                if let Some(zone) = f.cylinder_contact(holder_origin, axis, holder_length, holder_radius) {
                     holder = Some(CollisionHit {
                         kind: CollisionKind::HolderInFixture,
-                        zone: *bb,
+                        zone,
                         holder_involved: true,
                     });
                     break;
@@ -265,10 +267,10 @@ pub fn check_tool_vs_machine_ex(
 }
 
 /// Backward-compatible tip-only check.
-pub fn check_tip_vs_machine(
+pub fn check_tip_vs_machine<F: Obstacle>(
     tip: DVec3,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[F],
 ) -> Option<CollisionHit> {
     let pose = ToolPose {
         position: tip,
@@ -286,22 +288,22 @@ pub fn check_tip_vs_machine(
 }
 
 /// Machine obstacles first (tool cylinder), then stock / height-field heuristics.
-pub fn check_tip_full(
+pub fn check_tip_full<F: Obstacle>(
     pose: &ToolPose,
     stock: Option<&StockBox>,
     field: Option<&HeightField>,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[F],
 ) -> Option<CollisionHit> {
     check_tip_full_with_tool(pose, stock, field, table, fixtures, 0.0, 0.0)
 }
 
-pub fn check_tip_full_with_tool(
+pub fn check_tip_full_with_tool<F: Obstacle>(
     pose: &ToolPose,
     stock: Option<&StockBox>,
     field: Option<&HeightField>,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[F],
     tool_radius: f64,
     flute_length: f64,
 ) -> Option<CollisionHit> {
@@ -329,12 +331,12 @@ pub fn rapid_clearance_applies(travel: DVec3) -> bool {
     xy > 1e-3 && xy >= z * 0.25
 }
 
-pub fn check_tip_full_with_tool_ex(
+pub fn check_tip_full_with_tool_ex<F: Obstacle>(
     pose: &ToolPose,
     stock: Option<&StockBox>,
     field: Option<&HeightField>,
     table: Option<&Aabb>,
-    fixtures: &[Aabb],
+    fixtures: &[F],
     flute_radius: f64,
     flute_length: f64,
     holder_radius: f64,
@@ -509,7 +511,7 @@ mod tests {
             Some(&s),
             Some(&hf),
             None,
-            &[],
+            &[] as &[crate::geometry::bounding_box::Aabb],
             0.0,
             0.0,
             0.0,
@@ -545,7 +547,7 @@ mod tests {
             None,
             None,
             None,
-            &[],
+            &[] as &[crate::geometry::bounding_box::Aabb],
             0.0,
             0.0,
             0.0,
@@ -583,7 +585,7 @@ mod tests {
             Some(&s),
             Some(&hf),
             None,
-            &[],
+            &[] as &[crate::geometry::bounding_box::Aabb],
             0.0,
             0.0,
             0.0,
@@ -601,7 +603,7 @@ mod tests {
             min: dvec3(-5.0, -5.0, -20.0),
             max: dvec3(15.0, 15.0, 0.0),
         };
-        let hit = check_tip_vs_machine(dvec3(5.0, 5.0, -5.0), Some(&table), &[]).unwrap();
+        let hit = check_tip_vs_machine(dvec3(5.0, 5.0, -5.0), Some(&table), &[] as &[crate::geometry::bounding_box::Aabb]).unwrap();
         assert_eq!(hit.kind, CollisionKind::TipInMachineTable);
     }
 
@@ -623,7 +625,7 @@ mod tests {
             min: dvec3(-5.0, -5.0, -20.0),
             max: dvec3(15.0, 15.0, 0.0),
         };
-        let hit = check_tip_full(&pose, Some(&stock()), None, Some(&table), &[]).unwrap();
+        let hit = check_tip_full(&pose, Some(&stock()), None, Some(&table), &[] as &[crate::geometry::bounding_box::Aabb]).unwrap();
         assert_eq!(hit.kind, CollisionKind::TipInMachineTable);
     }
 

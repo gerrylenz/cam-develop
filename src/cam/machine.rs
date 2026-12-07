@@ -124,6 +124,10 @@ pub fn chuck_step_path(own: &str) -> Option<PathBuf> {
     dev.is_file().then_some(dev)
 }
 
+/// Tessellation tolerance of the chuck model: its mesh is at most this far
+/// off the real chuck (the collision checks add it to their margin) [mm].
+pub const CHUCK_MESH_TOL_MM: f64 = 0.2;
+
 /// Tessellated chuck STEP in its own coordinates, cached per file.
 pub fn chuck_mesh_template(path: &Path) -> Result<RenderMeshData, String> {
     static CACHE: std::sync::Mutex<Option<(PathBuf, RenderMeshData)>> = std::sync::Mutex::new(None);
@@ -134,9 +138,70 @@ pub fn chuck_mesh_template(path: &Path) -> Result<RenderMeshData, String> {
         }
     }
     let shape = crate::cad::step_io::read_step(path).map_err(|e| t!("machine.chuck_step_read", path = path.display(), e = e))?;
-    let mesh = mesh_shape(&shape, 0.2, MeshId(0), BodyId(0), None).map_err(|e| e.to_string())?;
+    let mesh = mesh_shape(&shape, CHUCK_MESH_TOL_MM, MeshId(0), BodyId(0), None).map_err(|e| e.to_string())?;
     *c = Some((path.to_path_buf(), mesh.clone()));
     Ok(mesh)
+}
+
+/// Opens the jaws of a chuck model (local coordinates: axis +X, face at
+/// X 0, jaws in front of it) onto a part of radius `part_r`: each jaw —
+/// the vertices in front of the face, grouped by their direction about the
+/// axis — slides out along its direction until its inner end meets the
+/// part, together with its foot in the guide behind the face (down to
+/// `GUIDE_DEPTH` + 0.5). Jaws already further out stay. Returns the number
+/// of jaws found.
+pub fn open_chuck_jaws(mesh: &mut RenderMeshData, part_r: f64) -> usize {
+    let foot = -(crate::cam::chuck_model::GUIDE_DEPTH + 0.5);
+    // Directions about the axis of the vertices in front of the face.
+    let mut front: Vec<(f64, DVec3)> = mesh
+        .vertices
+        .iter()
+        .filter(|v| v.x > 1e-3 && v.y.hypot(v.z) > 1e-6)
+        .map(|v| (v.z.atan2(v.y), *v))
+        .collect();
+    if front.is_empty() || !(part_r > 0.0) {
+        return 0;
+    }
+    front.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Groups: a gap of more than 20° between neighbouring directions
+    // separates two jaws (the first and the last group may join across ±180°).
+    let gap = 20f64.to_radians();
+    let mut groups: Vec<Vec<DVec3>> = vec![vec![front[0].1]];
+    for w in front.windows(2) {
+        if w[1].0 - w[0].0 > gap {
+            groups.push(Vec::new());
+        }
+        groups.last_mut().unwrap().push(w[1].1);
+    }
+    if groups.len() > 1 && front[0].0 + std::f64::consts::TAU - front[front.len() - 1].0 <= gap {
+        let first = groups.remove(0);
+        groups.last_mut().unwrap().extend(first);
+    }
+    let jaws: Vec<(DVec3, DVec3, f64, f64)> = groups
+        .iter()
+        .filter_map(|g| {
+            let d = g.iter().fold(DVec3::ZERO, |a, v| a + dvec3(0.0, v.y, v.z).normalize()).normalize_or_zero();
+            if d == DVec3::ZERO {
+                return None;
+            }
+            let p = DVec3::X.cross(d);
+            let w = g.iter().map(|v| v.dot(p).abs()).fold(0.0, f64::max);
+            let r = g.iter().map(|v| v.dot(d)).fold(f64::INFINITY, f64::min);
+            Some((d, p, w, r))
+        })
+        .collect();
+    for v in mesh.vertices.iter_mut() {
+        if v.x < foot {
+            continue;
+        }
+        for (d, p, w, r) in &jaws {
+            if part_r > *r && v.dot(*p).abs() <= w + 1e-6 && v.dot(*d) >= r - 1e-6 {
+                *v += *d * (part_r - r);
+                break;
+            }
+        }
+    }
+    jaws.len()
 }
 
 /// Chuck measures from its model (axis +X, face at X 0): Ø across the axis,
@@ -438,6 +503,28 @@ mod tests {
             .filter_map(Result::ok)
             .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
             .count()
+    }
+
+    /// The bundled chuck opened onto a Ø50 part: three jaws, each with its
+    /// inner end at r 25 and its full length; the body stays.
+    #[test]
+    fn chuck_jaws_open_onto_the_part() {
+        let Some(path) = chuck_step_path("") else { return };
+        let closed = chuck_mesh_template(&path).unwrap();
+        let mut m = closed.clone();
+        assert_eq!(open_chuck_jaws(&mut m, 25.0), 3);
+        let jaw_r = |m: &RenderMeshData| m.vertices.iter().filter(|v| v.x > 1e-3).map(|v| v.y.hypot(v.z)).fold(f64::INFINITY, f64::min);
+        let len = |m: &RenderMeshData| m.vertices.iter().map(|v| v.x).fold(f64::NEG_INFINITY, f64::max);
+        assert!(jaw_r(&closed) < 20.0, "closed jaws: {}", jaw_r(&closed));
+        // Inner corners of a jaw 14 wide: √(25² + 7²).
+        assert!(jaw_r(&m) >= 25.0 - 1e-6 && jaw_r(&m) < 26.5, "{}", jaw_r(&m));
+        assert!((len(&m) - len(&closed)).abs() < 1e-9);
+        let behind = |m: &RenderMeshData| m.vertices.iter().filter(|v| v.x < -4.0).count();
+        assert!(closed.vertices.iter().zip(&m.vertices).filter(|(a, _)| a.x < -4.0).all(|(a, b)| a == b) && behind(&m) > 0);
+        // Already open enough: nothing moves.
+        let mut n = closed.clone();
+        open_chuck_jaws(&mut n, 5.0);
+        assert_eq!(n.vertices, closed.vertices);
     }
 
     #[test]
