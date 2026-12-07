@@ -1,0 +1,396 @@
+//! LinuxCNC program of several operations (positioned 3+1 included).
+//!
+//! Every operation is first released on its own exactly as a single
+//! export (prepared path, safety permit, written moves re-read and
+//! compared, LinuxCNC frame). The program joins these sections and only
+//! adds, between them: spindle and coolant off, a retract in machine
+//! coordinates (`G53 G0 Z…`), and — where the rotary position changes —
+//! release, `G0 A…`, clamp. Order after LinuxCNC/PathPilot practice: the
+//! rotary axis turns only with the spindle stopped and the tool at the top
+//! of its travel, never while cutting.
+//!
+//! Work offsets of positioned setups:
+//! - without a known rotary centre: every setup keeps its own offset
+//!   (G55 …), touched off after the rotary move;
+//! - with the centre of the axis known (in the base offset G54): one offset
+//!   serves every rotary position — the coordinates of a setup turned by θ
+//!   are written in the base offset as the part stands after the turn, a
+//!   rigid frame (see [`offset_frame_on_axis`]).
+//!
+//! [`verify_program`] re-reads the whole program independently: every
+//! section's moves equal its released moves, the rotary axis only moves at
+//! the retract with the spindle off and stays inside its limits, each
+//! section runs in its offset, rotary position and (M6) tool.
+
+use crate::cam::machine_kinematics::RotaryAxisName;
+use crate::cam::toolpath::{MotionType, ToolpathPoint};
+use crate::cam::wcs::{WcsFrame, WcsSlot};
+use glam::{DQuat, DVec3};
+use std::fmt::Write as _;
+
+/// Marker comment at the start of each section.
+pub const SECTION_MARK: &str = "(cam-develop section ";
+
+/// One released operation.
+#[derive(Debug, Clone)]
+pub struct ProgramSection {
+    pub title: String,
+    /// Framed one-tool program of the single export (ends with `M2`).
+    pub text: String,
+    /// The released moves in program coordinates.
+    pub wcs_points: Vec<ToolpathPoint>,
+    pub slot: Option<WcsSlot>,
+    /// Rotary position the section runs in (machine with a rotary axis).
+    pub rotary: Option<f64>,
+    /// T number (checked with M6).
+    pub tool: Option<u32>,
+}
+
+/// Machine data of the program frame.
+#[derive(Debug, Clone)]
+pub struct ProgramFrame {
+    pub retract_g53_z: f64,
+    pub rotary_axis: Option<RotaryAxisName>,
+    pub limits_deg: Option<(f64, f64)>,
+    /// Program angle = −θ (axis turns against the right-hand rule).
+    pub reversed: bool,
+    pub clamp: String,
+    pub unclamp: String,
+    pub m6: bool,
+}
+
+/// Frame of a setup turned by `angle_deg` about the rotary axis, written in
+/// the base offset `base`: `axis_machine` is the axis direction in the base
+/// frame, `center_wcs` a point on it in base coordinates. A point p of the
+/// part (world, as modelled) stands at c + R(θ)(p − c) after the turn; its
+/// program coordinates in the base offset are Bᵀ(c + R(θ)(p − c) − o) — the
+/// frame with orientation R(−θ)·B and origin c + R(−θ)(o − c).
+pub fn offset_frame_on_axis(base: &WcsFrame, axis_machine: DVec3, center_wcs: DVec3, angle_deg: f64) -> WcsFrame {
+    let u = (base.orientation * axis_machine).normalize();
+    let c = base.wcs_to_world(center_wcs);
+    let back = DQuat::from_axis_angle(u, -angle_deg.to_radians());
+    WcsFrame { origin: c + back * (base.origin - c), orientation: (back * base.orientation).normalize() }
+}
+
+impl ProgramFrame {
+    fn a_word(&self, theta: f64) -> Option<String> {
+        let name = self.rotary_axis?;
+        let a = if self.reversed { -theta } else { theta };
+        Some(format!("{}{:.3}", name.label(), a + 0.0))
+    }
+
+    fn retract(&self) -> String {
+        format!("G53 G0 Z{:.4}\n", self.retract_g53_z)
+    }
+}
+
+/// Join released sections into one program.
+pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Result<String, String> {
+    if sections.is_empty() {
+        return Err("Programm ohne Operation".into());
+    }
+    let mut out = String::new();
+    let _ = writeln!(out, "( cam-develop program: {} operations, LinuxCNC )", sections.len());
+    let mut a_now: Option<f64> = None;
+    for (i, s) in sections.iter().enumerate() {
+        let _ = writeln!(out, "{SECTION_MARK}{}: {} )", i + 1, crate::cam::export_fidelity::comment_text(&s.title));
+        if i > 0 {
+            out.push_str("M5\nM9\n");
+            out.push_str(&frame.retract());
+        }
+        if let Some(theta) = s.rotary {
+            if let Some((lo, hi)) = frame.limits_deg {
+                if theta < lo - 1e-9 || theta > hi + 1e-9 {
+                    return Err(format!("Drehlage {theta:.3}° außerhalb der Achsgrenzen {lo:.1}°…{hi:.1}°"));
+                }
+            } else {
+                return Err("Drehachse ohne bekannte Verfahrgrenzen — Programm gesperrt".into());
+            }
+            if a_now.is_none_or(|a| (a - theta).abs() > 1e-9) {
+                let word = frame.a_word(theta).ok_or("Drehlage ohne eingerichtete Drehachse")?;
+                if i == 0 {
+                    out.push_str("M5\nM9\n");
+                    out.push_str(&frame.retract());
+                }
+                if !frame.unclamp.trim().is_empty() {
+                    let _ = writeln!(out, "{}", frame.unclamp.trim());
+                }
+                let _ = writeln!(out, "G0 {word}");
+                if !frame.clamp.trim().is_empty() {
+                    let _ = writeln!(out, "{}", frame.clamp.trim());
+                }
+                a_now = Some(theta);
+            }
+        }
+        let body = s.text.trim_end();
+        let body = body.strip_suffix("M2").ok_or("Abschnitt endet nicht mit M2")?;
+        out.push_str(body.trim_end());
+        out.push('\n');
+    }
+    out.push_str("M5\nM9\n");
+    out.push_str(&frame.retract());
+    out.push_str("M2\n");
+    Ok(out)
+}
+
+#[derive(Default)]
+struct Parsed {
+    points: Vec<ToolpathPoint>,
+    slot: Option<WcsSlot>,
+    a: Option<f64>,
+    tool: Option<u32>,
+}
+
+fn word(token: &str, letter: char) -> Option<f64> {
+    token.strip_prefix(letter)?.parse().ok()
+}
+
+/// Re-read `text` independently and check it against the sections.
+pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFrame) -> Result<(), String> {
+    let mut parsed: Vec<Parsed> = Vec::new();
+    let (mut x, mut y, mut z) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut motion = MotionType::Rapid;
+    let (mut spindle_on, mut retracted, mut in_if) = (false, false, false);
+    let mut a_now: Option<f64> = None;
+    let mut slot: Option<WcsSlot> = None;
+    let mut tool: Option<u32> = None;
+    let a_letter = frame.rotary_axis.map(|n| n.label().chars().next().unwrap_or('A'));
+    for (no, raw) in text.lines().enumerate() {
+        let line_no = no + 1;
+        let err = |m: String| format!("Programm Zeile {line_no}: {m}");
+        if raw.trim_start().starts_with(SECTION_MARK) {
+            parsed.push(Parsed::default());
+            continue;
+        }
+        let lower = raw.trim().to_ascii_lowercase();
+        if lower.starts_with('o') {
+            if lower.contains(" if ") {
+                in_if = true;
+            } else if lower.contains("endif") {
+                in_if = false;
+            }
+            continue;
+        }
+        let mut l = raw.to_string();
+        while let (Some(a), Some(b)) = (l.find('('), l.find(')')) {
+            if b <= a {
+                break;
+            }
+            l.replace_range(a..=b, " ");
+        }
+        let l = l.to_ascii_uppercase();
+        let toks: Vec<&str> = l.split_whitespace().collect();
+        if toks.is_empty() {
+            continue;
+        }
+        if in_if {
+            // The conditional first-approach lift: only `G0 Z…` above the work.
+            if !(toks.len() == 2 && toks[0] == "G0" && toks[1].starts_with('Z')) {
+                return Err(err(format!("unerwartete Zeile im Anfahrblock: {}", raw.trim())));
+            }
+            continue;
+        }
+        let mut g53 = false;
+        let (mut nx, mut ny, mut nz, mut xyz) = (x, y, z, false);
+        let mut a_word = None;
+        let mut h_word = None;
+        for t in &toks {
+            if let Some(g) = word(t, 'G') {
+                match g as u32 {
+                    0 => motion = MotionType::Rapid,
+                    1 => motion = MotionType::Feed,
+                    53 => g53 = true,
+                    2 | 3 => return Err(err("G2/G3 im Programm".into())),
+                    20 | 91 | 61 | 41 | 42 => return Err(err(format!("G{} nicht erlaubt", g as u32))),
+                    54..=59 => slot = WcsSlot::from_index((g as usize) - 54),
+                    _ => {}
+                }
+            } else if let Some(v) = word(t, 'X') {
+                nx = v;
+                xyz = true;
+            } else if let Some(v) = word(t, 'Y') {
+                ny = v;
+                xyz = true;
+            } else if let Some(v) = word(t, 'Z') {
+                nz = v;
+                xyz = true;
+            } else if let Some(v) = word(t, 'T') {
+                tool = Some(v as u32);
+            } else if let Some(v) = word(t, 'H') {
+                h_word = Some(v as u32);
+            } else if let Some(v) = word(t, 'M') {
+                match v as u32 {
+                    3 | 4 => spindle_on = true,
+                    5 => spindle_on = false,
+                    _ => {}
+                }
+            } else if let Some(c) = t.chars().next().filter(|c| matches!(c, 'A' | 'B' | 'C')) {
+                if Some(c) != a_letter {
+                    return Err(err(format!("Achse {c} ist nicht die Drehachse der Maschine")));
+                }
+                a_word = word(t, c);
+            }
+        }
+        if let Some(h) = h_word {
+            if Some(h) != tool {
+                return Err(err(format!("G43 H{h} passt nicht zum Werkzeug T{tool:?}")));
+            }
+        }
+        if g53 {
+            // Machine coordinates: only the retract along Z.
+            if motion != MotionType::Rapid || toks.iter().any(|t| t.starts_with('X') || t.starts_with('Y')) || a_word.is_some() {
+                return Err(err("G53 nur als Rückzug G0 Z".into()));
+            }
+            retracted = true;
+            continue;
+        }
+        if let Some(a) = a_word {
+            if xyz || motion != MotionType::Rapid || spindle_on || !retracted {
+                return Err(err("Drehachse bewegt sich nicht allein, bei laufender Spindel oder ohne Rückzug".into()));
+            }
+            let theta = if frame.reversed { -a } else { a };
+            match frame.limits_deg {
+                Some((lo, hi)) if theta >= lo - 1e-9 && theta <= hi + 1e-9 => {}
+                _ => return Err(err(format!("Drehlage {theta:.3}° außerhalb der Achsgrenzen"))),
+            }
+            a_now = Some(theta);
+            continue;
+        }
+        if xyz {
+            let cur = parsed.last_mut().ok_or_else(|| err("Bewegung vor dem ersten Abschnitt".into()))?;
+            if cur.points.is_empty() {
+                cur.slot = slot;
+                cur.a = a_now;
+                cur.tool = tool;
+            }
+            (x, y, z) = (nx, ny, nz);
+            retracted = false;
+            cur.points.push(ToolpathPoint::xyz(DVec3::new(x, y, z), motion));
+        }
+    }
+    if parsed.len() != sections.len() {
+        return Err(format!("Programm hat {} Abschnitte, erwartet {}", parsed.len(), sections.len()));
+    }
+    for (i, (p, s)) in parsed.iter().zip(sections).enumerate() {
+        let n = i + 1;
+        // The frame's first approach (XY at the approach height) comes first.
+        let ok_approach = p.points.len() == s.wcs_points.len() + 1
+            && p.points[0].motion == MotionType::Rapid
+            && s.wcs_points.first().is_some_and(|f| {
+                (p.points[0].position.x - f.position.x).abs() < 1e-12 && (p.points[0].position.y - f.position.y).abs() < 1e-12
+            });
+        if !ok_approach {
+            return Err(format!("Abschnitt {n}: Bewegungen weichen von der freigegebenen Bahn ab (Anzahl/Anfahrt)"));
+        }
+        for (a, b) in p.points[1..].iter().zip(&s.wcs_points) {
+            if a.motion != b.motion || (a.position - b.position).length() > 1e-12 {
+                return Err(format!("Abschnitt {n}: Bewegung weicht von der freigegebenen Bahn ab"));
+            }
+        }
+        if s.slot.is_some() && p.slot != s.slot {
+            return Err(format!("Abschnitt {n}: Nullpunkt {:?} statt {:?}", p.slot, s.slot));
+        }
+        match (s.rotary, p.a) {
+            (Some(t), Some(a)) if (t - a).abs() <= 1e-9 => {}
+            (None, _) => {}
+            _ => return Err(format!("Abschnitt {n}: Drehlage {:?} statt {:?}", p.a, s.rotary)),
+        }
+        if frame.m6 && s.tool.is_some() && p.tool != s.tool {
+            return Err(format!("Abschnitt {n}: Werkzeug T{:?} statt T{:?}", p.tool, s.tool));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn section(title: &str, x0: f64, slot: WcsSlot, rotary: Option<f64>, tool: u32, m6: bool) -> ProgramSection {
+        let pts = vec![
+            ToolpathPoint::xyz(DVec3::new(x0, 0.0, 5.0), MotionType::Rapid),
+            ToolpathPoint::xyz(DVec3::new(x0, 0.0, -1.0), MotionType::Feed),
+            ToolpathPoint::xyz(DVec3::new(x0 + 10.0, 0.0, -1.0), MotionType::Feed),
+        ];
+        let change = if m6 { format!("T{tool} M6\nG43 H{tool}\n") } else { "M0\n".into() };
+        let text = format!(
+            "( cam-develop export: {title} )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\n{}\nG64 P0.0100 Q0\n{change}o100 if [#5422 LT 20.0000]\n  G0 Z20.0000\no100 endif\nG0 X{x0:.4} Y0.0000\nS10000\nM3\nG0 X{x0:.4} Y0.0000 Z5.0000\nG1 X{x0:.4} Y0.0000 Z-1.0000 F500.000\nG1 X{:.4} Y0.0000 Z-1.0000\nM5\nM2\n",
+            slot.label(),
+            x0 + 10.0
+        );
+        ProgramSection { title: title.into(), text, wcs_points: pts, slot: Some(slot), rotary, tool: Some(tool) }
+    }
+
+    fn frame(m6: bool) -> ProgramFrame {
+        ProgramFrame {
+            retract_g53_z: 0.0,
+            rotary_axis: Some(RotaryAxisName::A),
+            limits_deg: Some((-120.0, 120.0)),
+            reversed: false,
+            clamp: "M64 P0".into(),
+            unclamp: "M65 P0".into(),
+            m6,
+        }
+    }
+
+    #[test]
+    fn two_setups_two_tools_with_rotary_moves_at_the_retract() {
+        for m6 in [false, true] {
+            let f = frame(m6);
+            let secs = [section("Planen", 0.0, WcsSlot::G54, Some(0.0), 1, m6), section("Fase", 5.0, WcsSlot::G55, Some(90.0), 2, m6)];
+            let text = compose_program(&secs, &f).unwrap();
+            verify_program(&text, &secs, &f).unwrap_or_else(|e| panic!("{e}\n{text}"));
+            // Retract, release, turn, clamp — in this order before section 2.
+            let i = text.find("G0 A90.000").unwrap();
+            let before = &text[..i];
+            assert!(before.ends_with("M5\nM9\nG53 G0 Z0.0000\nM65 P0\n"), "{text}");
+            assert!(text[i..].starts_with("G0 A90.000\nM64 P0\n"));
+            assert!(text.ends_with("M5\nM9\nG53 G0 Z0.0000\nM2\n"));
+            assert_eq!(text.matches("M2\n").count(), 1);
+            if m6 {
+                assert!(text.contains("T2 M6\nG43 H2\n"));
+            }
+        }
+    }
+
+    #[test]
+    fn verification_refuses_unsafe_programs() {
+        let f = frame(true);
+        let secs = [section("Planen", 0.0, WcsSlot::G54, Some(0.0), 1, true), section("Fase", 5.0, WcsSlot::G55, Some(90.0), 2, true)];
+        let text = compose_program(&secs, &f).unwrap();
+        // The rotary axis moving without the retract.
+        let bad = text.replacen("G53 G0 Z0.0000\nM65 P0\nG0 A90.000", "M65 P0\nG0 A90.000", 1);
+        assert!(verify_program(&bad, &secs, &f).unwrap_err().contains("Rückzug"));
+        // … while cutting.
+        let bad = text.replacen("G1 X15.0000 Y0.0000 Z-1.0000", "G1 X15.0000 Y0.0000 Z-1.0000 A10", 1);
+        assert!(verify_program(&bad, &secs, &f).is_err());
+        // A move that differs from the released one.
+        let bad = text.replacen("Z-1.0000 F500.000", "Z-1.5000 F500.000", 1);
+        assert!(verify_program(&bad, &secs, &f).unwrap_err().contains("weicht"));
+        // Wrong length offset.
+        let bad = text.replacen("G43 H2", "G43 H1", 1);
+        assert!(verify_program(&bad, &secs, &f).unwrap_err().contains("G43"));
+        // Angle outside the limits.
+        let mut far = secs.clone();
+        far[1].rotary = Some(150.0);
+        assert!(compose_program(&far, &f).unwrap_err().contains("Achsgrenzen"));
+    }
+
+    #[test]
+    fn one_offset_on_the_axis_turns_the_coordinates() {
+        // Base offset at (10, 20, 30), A about X through (0, 40, 5) in base
+        // coordinates; a setup turned by 90°.
+        let base = WcsFrame { origin: DVec3::new(10.0, 20.0, 30.0), orientation: DQuat::IDENTITY };
+        let f = offset_frame_on_axis(&base, DVec3::X, DVec3::new(0.0, 40.0, 5.0), 90.0);
+        let c = base.wcs_to_world(DVec3::new(0.0, 40.0, 5.0));
+        let turn = DQuat::from_axis_angle(DVec3::X, 90f64.to_radians());
+        for p in [DVec3::new(15.0, 25.0, 35.0), DVec3::new(-3.0, 70.0, 12.0)] {
+            // Where the point stands after the turn, read in the base offset.
+            let want = base.world_to_wcs(c + turn * (p - c));
+            assert!((f.world_to_wcs(p) - want).length() < 1e-9);
+        }
+        // Points on the axis do not move.
+        assert!((f.world_to_wcs(c) - base.world_to_wcs(c)).length() < 1e-9);
+        f.validate_rigid().unwrap();
+    }
+}

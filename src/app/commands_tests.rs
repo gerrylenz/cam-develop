@@ -1,0 +1,2548 @@
+//! GUI 2.0 / G1 — command layer tests (headless).
+
+use crate::app::commands::{self, CommandCtx, Dispatch, FileDialogs, UiRequest};
+use crate::app::state::{AppState, RibbonTab};
+use crate::cad::kernel::OcctKernel;
+use crate::cad::step_importer::StepImporter;
+use crate::cam::tool_library::ToolLibrary;
+use crate::ui::command_search::search;
+use crate::ui::shortcuts::CAM_KEYS;
+use crate::ui::toolbar::{HELP_MENU, PROJECT_MENU, SEARCH_ONLY, command_tooltip, ribbon_layout};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+const GALLERY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/feature_gallery.step");
+
+/// Dialog stub: STEP picker returns `step`, every other dialog is cancelled.
+#[derive(Default)]
+struct StubDialogs {
+    step: Option<PathBuf>,
+}
+
+impl FileDialogs for StubDialogs {
+    fn pick_step(&mut self) -> Option<PathBuf> {
+        self.step.clone()
+    }
+    fn pick_toolpath(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn save_toolpath(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn save_collision_report(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_project(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn save_project(&mut self) -> Option<PathBuf> {
+        None
+    }
+}
+
+fn run(state: &mut AppState, id: &str) -> (Dispatch, Vec<UiRequest>) {
+    let mut d = StubDialogs::default();
+    let mut ctx = CommandCtx::new(&mut d, false);
+    let r = commands::run(id, state, &mut ctx);
+    (r, ctx.requests)
+}
+
+fn headless_state() -> AppState {
+    let mut s = AppState::new();
+    // Deterministic tools (not the user's library file).
+    s.cam.tool_library = ToolLibrary::default();
+    s
+}
+
+fn load_gallery(state: &mut AppState) {
+    let (doc, scene) = StepImporter::new(OcctKernel::new())
+        .import(Path::new(GALLERY), 0.2)
+        .expect("import gallery");
+    state.replace_model(doc, scene);
+    state.last_path = Some(PathBuf::from(GALLERY));
+}
+
+#[test]
+fn g1_registry_ids_unique_and_complete() {
+    let mut seen = HashSet::new();
+    for c in commands::registry() {
+        assert!(seen.insert(c.id), "duplicate id {}", c.id);
+        assert!(!c.label.is_empty() && !c.short.is_empty(), "{}", c.id);
+        assert!(c.id.contains('.'), "id {} must be namespaced", c.id);
+    }
+    for tab in RibbonTab::ALL {
+        for (_, ids) in ribbon_layout(tab) {
+            for id in *ids {
+                assert!(
+                    commands::find(id).is_some(),
+                    "ribbon id {id} not registered"
+                );
+            }
+        }
+    }
+    for (_, id) in CAM_KEYS {
+        assert!(commands::find(id).is_some(), "key id {id} not registered");
+    }
+}
+
+/// G3: every registered command is reachable from the ribbon (incl. the
+/// context tab) or a title-bar menu; nothing from the pre-G3 ribbon got lost.
+#[test]
+fn g3_every_command_reachable() {
+    let mut reachable: HashSet<&str> = HashSet::new();
+    let mut tabs = RibbonTab::ALL.to_vec();
+    tabs.push(RibbonTab::Operation);
+    for tab in tabs {
+        for (title, ids) in ribbon_layout(tab) {
+            assert!(!title.is_empty(), "{tab:?} section without title");
+            reachable.extend(ids.iter().copied());
+        }
+    }
+    reachable.extend(PROJECT_MENU.iter().copied());
+    reachable.extend(HELP_MENU.iter().copied());
+    reachable.extend(SEARCH_ONLY.iter().copied());
+    for id in PROJECT_MENU.iter().chain(HELP_MENU) {
+        assert!(commands::find(id).is_some(), "menu id {id} not registered");
+    }
+    let missing: Vec<_> = commands::registry()
+        .iter()
+        .map(|c| c.id)
+        .filter(|id| !reachable.contains(id))
+        .collect();
+    assert!(missing.is_empty(), "not reachable: {missing:?}");
+}
+
+#[test]
+fn g3_tabs_in_workflow_order() {
+    let labels: Vec<_> = RibbonTab::ALL.iter().map(|t| t.label()).collect();
+    assert_eq!(
+        labels,
+        [
+            "VORBEREITEN",
+            "PLANEN",
+            "PRÜFEN",
+            "SIMULATION",
+            "EXPORT",
+            "ANSICHT"
+        ]
+    );
+    assert!(
+        !RibbonTab::ALL.contains(&RibbonTab::Operation),
+        "context tab not always shown"
+    );
+}
+
+#[test]
+fn g3_command_search_finds_and_explains() {
+    let s = headless_state();
+    let all = search("", &s, false);
+    assert_eq!(all.len(), commands::registry().len());
+    let hits = search("auto plan", &s, false);
+    let (c, avail) = hits
+        .iter()
+        .find(|(c, _)| c.id == "plan.auto")
+        .expect("plan.auto");
+    assert_eq!(c.id, "plan.auto");
+    assert_eq!(*avail, Err("keine Features — erst erkennen"));
+    // Available commands are listed before unavailable ones.
+    let first_err = all
+        .iter()
+        .position(|(_, a)| a.is_err())
+        .unwrap_or(all.len());
+    assert!(all[first_err..].iter().all(|(_, a)| a.is_err()));
+    assert!(search("xyz-nichts", &s, false).is_empty());
+    assert_eq!(
+        run(&mut headless_state(), "app.search").1,
+        vec![UiRequest::OpenCommandSearch]
+    );
+}
+
+#[test]
+fn g1_unavailable_command_is_refused_with_reason() {
+    let mut s = headless_state();
+    let (r, _) = run(&mut s, "plan.auto");
+    assert_eq!(r, Dispatch::Refused("keine Features — erst erkennen"));
+    assert!(s.status.contains("nicht verfügbar"), "{}", s.status);
+    assert!(
+        s.cam_engine.operations.is_empty(),
+        "refused command must not act"
+    );
+    let tip = command_tooltip("plan.auto", &s, false);
+    assert!(tip.contains("Nicht verfügbar: keine Features"), "{tip}");
+    // Import running → Open refused.
+    let mut d = StubDialogs::default();
+    let mut ctx = CommandCtx::new(&mut d, true);
+    assert!(matches!(
+        commands::run("file.open_step", &mut s, &mut ctx),
+        Dispatch::Refused(_)
+    ));
+    assert_eq!(run(&mut s, "no.such").0, Dispatch::Unknown);
+}
+
+#[test]
+fn g1_ui_requests_from_commands() {
+    let mut s = headless_state();
+    let mut d = StubDialogs {
+        step: Some(PathBuf::from(GALLERY)),
+    };
+    let mut ctx = CommandCtx::new(&mut d, false);
+    commands::run("file.open_step", &mut s, &mut ctx);
+    assert_eq!(
+        ctx.requests,
+        vec![UiRequest::OpenStep(PathBuf::from(GALLERY))]
+    );
+    assert_eq!(run(&mut s, "help.about").1, vec![UiRequest::ShowAbout]);
+    assert_eq!(
+        run(&mut s, "help.shortcuts").1,
+        vec![UiRequest::ShowShortcuts]
+    );
+    assert_eq!(run(&mut s, "app.quit").1, vec![UiRequest::Quit]);
+}
+
+/// Headless workflow on the gallery through commands only, then every command once.
+#[test]
+fn g1_gallery_workflow_via_commands() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert!(!s.cam_engine.features.is_empty(), "{}", s.status);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert!(s.cam.stock.is_some(), "{}", s.status);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert!(!s.cam_engine.operations.is_empty(), "{}", s.status);
+    assert_eq!(run(&mut s, "plan.validate").0, Dispatch::Ran);
+    assert!(s.status.starts_with("Machbarkeit:"), "{}", s.status);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    assert!(!s.cam.toolpaths.is_empty(), "{}", s.status);
+    // Every planned path belongs to an operation of the engine (no GUI-only paths).
+    for tid in s.cam.toolpaths.keys() {
+        assert!(
+            s.cam_engine
+                .operations
+                .iter()
+                .any(|o| o.toolpath_id == Some(*tid)),
+            "path {tid:?} without operation"
+        );
+    }
+    // G3: a selected operation offers the context tab, but the ribbon stays
+    // in the user's tab (no jump to OPERATION).
+    let op = s.cam_engine.operations[0].id;
+    s.ribbon_tab = RibbonTab::Planen;
+    s.cam_engine.selected_operation = Some(op);
+    let tabs = s.sync_context_tab();
+    assert_eq!(s.ribbon_tab, RibbonTab::Planen);
+    assert!(tabs.contains(&RibbonTab::Operation));
+    s.ribbon_tab = RibbonTab::Ansicht;
+    s.sync_context_tab();
+    assert_eq!(s.ribbon_tab, RibbonTab::Ansicht);
+    assert_eq!(run(&mut s, "op.toggle_enabled").0, Dispatch::Ran);
+    assert!(!s.cam_engine.operation(op).unwrap().enabled);
+    assert_eq!(run(&mut s, "op.toggle_enabled").0, Dispatch::Ran);
+    assert!(s.cam_engine.operation(op).unwrap().enabled);
+    s.ribbon_tab = RibbonTab::Operation;
+    assert_eq!(run(&mut s, "op.deselect").0, Dispatch::Ran);
+    let tabs = s.sync_context_tab();
+    assert_eq!(s.ribbon_tab, RibbonTab::Planen);
+    assert!(!tabs.contains(&RibbonTab::Operation));
+    // Switching the path in the playback card selects its operation but
+    // keeps the Simulation tab (no jump to the OPERATION context tab).
+    s.ribbon_tab = RibbonTab::Simulation;
+    let (pick_op, pick_tid) = s
+        .cam_engine
+        .operations
+        .iter()
+        .rev()
+        .find_map(|o| o.toolpath_id.map(|t| (o.id, t)))
+        .expect("operation with a path");
+    let _ = s.select_toolpath_gui(pick_tid);
+    s.sync_context_tab();
+    assert_eq!(s.cam_engine.selected_operation, Some(pick_op));
+    assert_eq!(s.ribbon_tab, RibbonTab::Simulation);
+    assert_eq!(run(&mut s, "op.deselect").0, Dispatch::Ran);
+    s.sync_context_tab();
+
+    // Export with a cancelled dialog writes nothing and keeps the plan.
+    let n_paths = s.cam.toolpaths.len();
+    assert_eq!(run(&mut s, "export.world").0, Dispatch::Ran);
+    assert_eq!(s.cam.toolpaths.len(), n_paths);
+
+    // Every registered command once: never panics; refused ones carry a reason.
+    for c in commands::registry() {
+        if c.id == "app.quit" {
+            continue;
+        }
+        match run(&mut s, c.id).0 {
+            Dispatch::Ran => {}
+            Dispatch::Refused(why) => assert!(!why.is_empty(), "{}", c.id),
+            Dispatch::Unknown => panic!("{} unknown", c.id),
+        }
+    }
+}
+
+/// M37: a plain click on a face selects the feature owning it (most specific),
+/// Shift/Ctrl toggles faces, an unowned face selects no feature.
+#[test]
+fn m37_face_click_selects_its_feature() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let f43 = s
+        .cam_engine
+        .features
+        .iter()
+        .find(|f| f.name.contains("Tasche 50.0×40.0×10.0"))
+        .expect("pocket with island")
+        .clone();
+    let face = f43.face_ids[0];
+    s.apply_face_pick(face, f43.body_id, false);
+    assert_eq!(s.cam_engine.selected_feature, Some(f43.id), "{}", s.status);
+    assert_eq!(s.cam_engine.selected_face_ids, vec![face]);
+    assert!(s.scene.selection.is_empty(), "no whole-body selection");
+    // Additive click on a second face extends, a second additive click removes it.
+    let f5 = s
+        .cam_engine
+        .features
+        .iter()
+        .find(|f| f.name == "Planfläche F5")
+        .unwrap()
+        .clone();
+    s.apply_face_pick(f5.face_ids[0], f5.body_id, true);
+    assert_eq!(s.cam_engine.selected_face_ids.len(), 2);
+    assert_eq!(s.cam_engine.selected_feature, Some(f5.id));
+    s.apply_face_pick(f5.face_ids[0], f5.body_id, true);
+    assert_eq!(s.cam_engine.selected_face_ids, vec![face]);
+    // A plain click replaces the face selection.
+    s.apply_face_pick(f5.face_ids[0], f5.body_id, false);
+    assert_eq!(s.cam_engine.selected_face_ids, vec![f5.face_ids[0]]);
+    // Face not owned by any feature.
+    s.apply_face_pick(crate::scene::object_id::FaceId(999_999), f5.body_id, false);
+    assert_eq!(s.cam_engine.selected_feature, None);
+    assert!(
+        s.status.contains("keinem erkannten Feature"),
+        "{}",
+        s.status
+    );
+}
+
+/// M50: the marked feature's faces are highlighted; a stale face pick from
+/// another feature is not, an additive pick together with the feature is.
+#[test]
+fn hovered_face_lights_up_its_feature() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let f43 = s.cam_engine.features.iter().find(|f| f.name.contains("Tasche 50.0×40.0×10.0")).unwrap().clone();
+    assert!(s.hover_feature_faces().is_empty(), "nothing under the pointer");
+    // Pointer on one of its faces: all faces of the feature, as a click
+    // would pick it (most specific owner).
+    s.viewport.hover_face = Some((f43.face_ids[0], f43.body_id));
+    let owner = s.face_owner(f43.face_ids[0], f43.body_id).unwrap().clone();
+    assert_eq!(s.hover_feature_faces(), owner.face_ids);
+    // A face of no feature lights nothing.
+    s.viewport.hover_face = Some((crate::scene::object_id::FaceId(u64::MAX), f43.body_id));
+    assert!(s.hover_feature_faces().is_empty());
+}
+
+#[test]
+fn m50_feature_highlight_faces_follow_selection() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert!(s.feature_highlight_faces().is_empty() || s.cam_engine.selected_feature.is_some());
+    let f43 = s.cam_engine.features.iter().find(|f| f.name.contains("Tasche 50.0×40.0×10.0")).unwrap().clone();
+    let f5 = s.cam_engine.features.iter().find(|f| f.name == "Planfläche F5").unwrap().clone();
+    s.apply_face_pick(f43.face_ids[0], f43.body_id, false);
+    let mut want = f43.face_ids.clone();
+    want.sort_by_key(|f| f.0);
+    want.dedup();
+    assert_eq!(s.feature_highlight_faces(), want);
+    // Tree selection of another feature: only its faces, not the old pick.
+    s.cam_engine.selected_feature = Some(f5.id);
+    let h = s.feature_highlight_faces();
+    assert!(f5.face_ids.iter().all(|f| h.contains(f)));
+    assert!(!h.contains(&f43.face_ids[0]) || f5.face_ids.contains(&f43.face_ids[0]));
+    // Additive pick: feature faces plus the earlier picked face.
+    s.apply_face_pick(f5.face_ids[0], f5.body_id, true);
+    let h = s.feature_highlight_faces();
+    assert!(h.contains(&f43.face_ids[0]) && h.contains(&f5.face_ids[0]));
+    s.cam_engine.selected_feature = None;
+    s.cam_engine.selected_face_ids.clear();
+    assert!(s.feature_highlight_faces().is_empty());
+}
+
+/// M51: all view orientations live in the single „Ausrichtung“ drop-down of
+/// the Ansicht tab; no other section repeats them.
+#[test]
+fn m51_view_orientations_in_one_dropdown() {
+    use crate::ui::toolbar::{ORIENTATION_IDS, ORIENTATION_SECTION};
+    let layout = ribbon_layout(RibbonTab::Ansicht);
+    let drop: Vec<_> = layout.iter().filter(|(t, _)| *t == ORIENTATION_SECTION).collect();
+    assert_eq!(drop.len(), 1, "one orientation section");
+    assert_eq!(drop[0].1, ORIENTATION_IDS);
+    for id in [
+        "view.iso", "view.front", "view.top", "view.right", "view.back", "view.left",
+        "view.bottom", "view.reset",
+    ] {
+        assert!(ORIENTATION_IDS.contains(&id), "{id} missing in drop-down");
+        assert!(commands::find(id).is_some(), "{id} not registered");
+    }
+    for (title, ids) in layout.iter().filter(|(t, _)| *t != ORIENTATION_SECTION) {
+        assert!(
+            ids.iter().all(|id| !ORIENTATION_IDS.contains(id)),
+            "section {title} repeats an orientation"
+        );
+    }
+}
+
+/// M52: recognition is not on the ribbon; re-running it with a plan asks for
+/// confirmation, cancel keeps the plan, confirm discards it cleanly.
+#[test]
+fn m52_rerecognize_guards_existing_plan() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert!(RibbonTab::ALL.iter().all(|t| ribbon_layout(*t)
+        .iter()
+        .all(|(_, ids)| !ids.contains(&"feature.recognize"))));
+    // Without a plan: runs directly.
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert!(!s.confirm_rerecognize);
+    assert!(!s.cam_engine.features.is_empty());
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let n_ops = s.cam_engine.operations.len();
+    assert!(n_ops > 0, "{}", s.status);
+    // With a plan: only asks.
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert!(s.confirm_rerecognize);
+    assert_eq!(s.cam_engine.operations.len(), n_ops);
+    // Cancel keeps everything.
+    s.rerecognize_features(false);
+    assert!(!s.confirm_rerecognize);
+    assert_eq!(s.cam_engine.operations.len(), n_ops);
+    // Confirm discards the plan; no operation refers to a missing feature.
+    s.confirm_rerecognize = true;
+    s.rerecognize_features(true);
+    assert!(!s.confirm_rerecognize);
+    assert!(s.cam_engine.operations.is_empty() && s.cam_engine.setups.is_empty());
+    assert!(s.cam.toolpaths.is_empty());
+    assert!(!s.cam_engine.features.is_empty(), "{}", s.status);
+}
+
+/// M53: Ansicht → Anzeige has the „Feature Box“ toggle; it flips the
+/// viewport flag (default off) and back.
+#[test]
+fn m53_feature_outline_toggle() {
+    let mut s = headless_state();
+    assert!(
+        ribbon_layout(RibbonTab::Ansicht)
+            .iter()
+            .any(|(t, ids)| *t == "Anzeige" && ids.contains(&"show.feature_outlines"))
+    );
+    assert!(!s.viewport.show_feature_outlines, "default off");
+    assert_eq!(commands::find("show.feature_outlines").unwrap().label, "Feature Box");
+    assert_eq!(run(&mut s, "show.feature_outlines").0, Dispatch::Ran);
+    assert!(s.viewport.show_feature_outlines);
+    assert_eq!(run(&mut s, "show.feature_outlines").0, Dispatch::Ran);
+    assert!(!s.viewport.show_feature_outlines);
+}
+
+/// M54/M55: Planen → Strategien holds one tile per standard strategy; each is
+/// refused without a marked feature and plans the marked feature with it
+/// (strategies that do not fit are refused with a reason, no operation).
+#[test]
+fn m54_strategy_tiles_create_operations() {
+    use crate::cam::OperationKind as K;
+    let tiles = [
+        ("strat.face", K::FaceMilling),
+        ("strat.stock", K::StockClearing),
+        ("strat.pocket", K::PocketMilling),
+        ("strat.adaptive", K::AdaptiveClearing),
+        ("strat.contour", K::ContourMilling),
+        ("strat.slot", K::SlotMilling),
+        ("strat.drill", K::Drilling),
+        ("strat.3d", K::ThreeDFinishing),
+        ("strat.thread", K::ThreadMilling),
+        ("strat.engrave", K::Engraving),
+        // Last: it marks the chamfer feature it makes.
+        ("strat.chamfer", K::Chamfering),
+    ];
+    let section = ribbon_layout(RibbonTab::Planen)
+        .iter()
+        .find(|(t, _)| *t == "Strategien")
+        .expect("Strategien section");
+    assert_eq!(section.1.len(), tiles.len());
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.cam_engine.selected_feature = None;
+    for (id, _) in tiles {
+        assert!(section.1.contains(&id), "{id} not on the ribbon");
+        assert!(matches!(run(&mut s, id).0, Dispatch::Refused(_)), "{id} without feature");
+    }
+    assert!(s.cam_engine.operations.is_empty());
+    // A pocket: only „Tasche“ and „3D-Schlicht“ plan it, the others refuse.
+    let f = s.cam_engine.features.iter().find(|f| f.name.contains("F10")).unwrap().id;
+    s.cam_engine.select_feature_only(f);
+    for (id, kind) in tiles {
+        assert_eq!(run(&mut s, id).0, Dispatch::Ran, "{id}");
+        let kinds: Vec<_> = s
+            .cam_engine
+            .operations
+            .iter()
+            .filter(|o| o.feature_id == f)
+            .map(|o| o.kind)
+            .collect();
+        match kind {
+            // Taschenfräsen: one operation (rough to allowance + finishing passes).
+            K::PocketMilling => assert_eq!(kinds, vec![K::PocketMilling], "{}", s.status),
+            K::ThreeDFinishing => assert_eq!(kinds, vec![K::ThreeDFinishing], "{}", s.status),
+            // Fasen: the pocket's rim becomes a chamfer feature of its own.
+            K::Chamfering => {
+                // The pocket's own operations stay as they are.
+                assert!(!kinds.contains(&K::Chamfering), "{kinds:?}");
+                let name = s.cam_engine.feature(f).unwrap().name.clone();
+                assert!(
+                    s.cam_engine.operations.iter().any(|o| o.kind == K::Chamfering
+                        && s.cam_engine.feature(o.feature_id).is_some_and(|c| c.name == format!("Fase an {name}"))),
+                    "{}",
+                    s.status
+                );
+            }
+            // Gewinde replaces only a thread: refused, the others stay.
+            K::ThreadMilling => {
+                assert!(!kinds.contains(&K::ThreadMilling), "{kinds:?}");
+                assert!(s.status.contains("passt nicht"), "{id}: {}", s.status);
+            }
+            _ => {
+                assert!(kinds.is_empty(), "{id}: {kinds:?}");
+                assert!(s.status.contains("passt nicht"), "{id}: {}", s.status);
+            }
+        }
+    }
+}
+
+/// M55: Strg/Shift marks several features (browser path and face picks);
+/// the strategy tile then plans all marked features.
+#[test]
+fn m55_multi_mark_and_strategy_tile() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let f10 = s.cam_engine.features.iter().find(|f| f.name.contains("Tasche 35.0×20.0×8.0")).unwrap().clone();
+    let f42 = s.cam_engine.features.iter().find(|f| f.name.contains("Tasche 25.0×25.0×3.0")).unwrap().clone();
+    s.cam_engine.select_feature_only(f10.id);
+    s.cam_engine.toggle_feature_mark(f42.id);
+    assert_eq!(s.cam_engine.marked_features(), vec![f10.id, f42.id]);
+    let h = s.feature_highlight_faces();
+    assert!(f10.face_ids.iter().chain(&f42.face_ids).all(|f| h.contains(f)));
+    // Toggle off again, then back on via an additive face pick.
+    s.cam_engine.toggle_feature_mark(f42.id);
+    assert_eq!(s.cam_engine.marked_features(), vec![f10.id]);
+    s.apply_face_pick(f42.face_ids[0], f42.body_id, true);
+    assert_eq!(s.cam_engine.marked_features(), vec![f10.id, f42.id]);
+    // A plain selection elsewhere collapses the marks.
+    s.cam_engine.selected_feature = Some(f10.id);
+    s.cam_engine.selected_features.clear();
+    assert_eq!(s.cam_engine.marked_features(), vec![f10.id]);
+    s.cam_engine.toggle_feature_mark(f42.id);
+    assert_eq!(run(&mut s, "strat.pocket").0, Dispatch::Ran, "{}", s.status);
+    for f in [f10.id, f42.id] {
+        assert_eq!(
+            s.cam_engine.operations.iter().filter(|o| o.feature_id == f).count(),
+            1,
+            "{}",
+            s.status
+        );
+    }
+    assert_eq!(s.cam_engine.operations.len(), 2, "{}", s.status);
+}
+
+/// M56: the operation dialog edits a draft — Abbrechen leaves the plan
+/// untouched, Übernehmen writes it and marks this and every later path
+/// outdated (status „veraltet“, browser group „übrige“); „Bahnen“ clears it.
+#[test]
+fn m56_op_dialog_draft_apply_cancel_outdated() {
+    use crate::app::op_status::{OpStatus, op_status};
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let order = s.cam_engine.operation_order.clone();
+    // An operation in the middle of the order that has a path.
+    let (pos, id) = order
+        .iter()
+        .enumerate()
+        .skip(order.len() / 3)
+        .find(|(_, id)| s.cam_engine.operation(**id).unwrap().toolpath_id.is_some())
+        .map(|(i, id)| (i, *id))
+        .expect("op with path");
+    let before = s.cam_engine.operation(id).unwrap().stepdown;
+    assert!(s.open_op_dialog(id));
+    assert!(!s.op_dialog_dirty());
+    // Cancel: draft dropped.
+    s.op_dialog.as_mut().unwrap().draft.stepdown = before * 0.5;
+    assert!(s.op_dialog_dirty());
+    s.close_op_dialog(false);
+    assert!(s.op_dialog.is_none());
+    assert_eq!(s.cam_engine.operation(id).unwrap().stepdown, before);
+    assert!(s.cam.outdated_ops.is_empty());
+    // Apply: written, this and later paths outdated, earlier ones untouched.
+    s.open_op_dialog(id);
+    s.op_dialog.as_mut().unwrap().draft.stepdown = before * 0.5;
+    assert!(s.apply_op_dialog());
+    assert!(!s.op_dialog_dirty(), "draft refreshed after apply");
+    assert_eq!(s.cam_engine.operation(id).unwrap().stepdown, before * 0.5);
+    for (i, oid) in s.cam_engine.operation_order.iter().enumerate() {
+        let op = s.cam_engine.operation(*oid).unwrap();
+        let outdated = s.cam.outdated_ops.contains(oid);
+        if op.toolpath_id.is_some() && i >= pos {
+            assert!(outdated, "{} after edited op must be outdated", op.name);
+            if op.enabled {
+                assert_eq!(op_status(&s.cam, op), OpStatus::Outdated, "{}", op.name);
+            }
+        }
+        if i < pos {
+            assert!(!outdated, "{} before edited op stays valid", op.name);
+        }
+    }
+    assert!(s.status.contains("veraltet"), "{}", s.status);
+    s.close_op_dialog(true);
+    // Paths rebuilt: nothing outdated any more.
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    assert!(s.cam.outdated_ops.is_empty());
+}
+
+/// M56: strategy icon for every operation kind (browser / dialog).
+#[test]
+fn m56_strategy_icon_per_kind() {
+    use crate::cam::OperationKind as K;
+    use crate::ui::chrome::{IconKind, strategy_icon};
+    let all = [
+        K::FaceMilling,
+        K::StockClearing,
+        K::PocketMilling,
+        K::AdaptiveClearing,
+        K::ContourMilling,
+        K::SlotMilling,
+        K::Drilling,
+        K::ThreeDFinishing,
+    ];
+    let icons: std::collections::HashSet<_> = all.iter().map(|k| format!("{:?}", strategy_icon(*k))).collect();
+    assert_eq!(icons.len(), all.len(), "distinct icons");
+    assert_eq!(strategy_icon(K::Drilling), IconKind::StratDrill);
+}
+
+/// M57: axial entry only for operation Bohren with an axially cutting tool —
+/// a drill passes, an end mill not marked as centre cutting is refused with
+/// the reason, the same end mill marked as centre cutting is no longer
+/// refused for that reason.
+#[test]
+fn m57_axial_entry_needs_axially_cutting_tool() {
+    use crate::cam::OperationKind as K;
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    // A drilling op that has a path with a drill.
+    let op = s
+        .cam_engine
+        .operations
+        .iter()
+        .find(|o| {
+            o.kind == K::Drilling
+                && o.toolpath_id.is_some()
+                && o.tool_id.and_then(|t| s.cam.tools.get(&t)).is_some_and(|t| t.kind.is_drill())
+        })
+        .expect("drilling op with drill path")
+        .clone();
+    let hole_d = s.cam_engine.feature(op.feature_id).unwrap().dimensions.primary;
+    // An end mill smaller than the hole.
+    let em = s
+        .cam
+        .tools
+        .values()
+        .filter(|t| t.kind == crate::cam::tool::ToolKind::EndMill && t.diameter < hole_d - 0.5)
+        .max_by(|a, b| a.diameter.partial_cmp(&b.diameter).unwrap())
+        .expect("end mill below hole Ø")
+        .id;
+    s.cam.tools.get_mut(&em).unwrap().center_cutting = false;
+    s.cam_engine.operation_mut(op.id).unwrap().tool_id = Some(em);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let o = s.cam_engine.operation(op.id).unwrap();
+    assert!(o.toolpath_id.is_none(), "end mill without centre cut must not plunge");
+    assert!(
+        o.strategy_notes.iter().any(|n| n.contains("nicht über Mitte")),
+        "{:?}",
+        o.strategy_notes
+    );
+    // Marked as centre cutting: this refusal reason is gone.
+    s.cam.tools.get_mut(&em).unwrap().center_cutting = true;
+    s.cam_engine.operation_mut(op.id).unwrap().strategy_notes.clear();
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let o = s.cam_engine.operation(op.id).unwrap();
+    assert!(
+        !o.strategy_notes.iter().any(|n| n.contains("nicht über Mitte")),
+        "{:?}",
+        o.strategy_notes
+    );
+}
+
+/// M58: operation window — every page is reachable by its own label in the
+/// search, a nonsense query hides all pages, and „Werkzeugwerte übernehmen“
+/// changes only the draft (the plan changes on Anwenden).
+#[test]
+fn m58_op_window_search_and_tool_defaults() {
+    use crate::app::op_dialog::OpPage;
+    let pages: Vec<OpPage> = OpPage::GROUPS.iter().flat_map(|(_, p)| p.iter().copied()).collect();
+    assert_eq!(pages.len(), 12);
+    for p in &pages {
+        assert!(p.matches(p.label()), "{}", p.label());
+        assert!(p.matches(""), "empty query shows all");
+        assert!(!p.matches("xyzzy"), "{}", p.label());
+    }
+    assert!(OpPage::Werkzeug.matches("l3") && OpPage::Aufspannung.matches("G54"));
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let op = s.cam_engine.operations.iter().find(|o| o.tool_id.is_some()).unwrap().clone();
+    let tool = s.cam.tools.get(&op.tool_id.unwrap()).unwrap().clone();
+    s.open_op_dialog(op.id);
+    s.op_dialog.as_mut().unwrap().draft.feed_rate = 1.0;
+    assert!(s.op_dialog_tool_defaults());
+    assert_eq!(s.op_dialog.as_ref().unwrap().draft.feed_rate, tool.default_feed);
+    assert_eq!(s.cam_engine.operation(op.id).unwrap().feed_rate, op.feed_rate, "plan untouched");
+}
+
+/// M60: tessellation is one drop-down section of the „Ansicht“ tab (presets
+/// there; the browser panel no longer carries it); presets still apply.
+#[test]
+fn m60_tessellation_in_view_ribbon() {
+    use crate::cad::tessellation::TessellationQuality as Q;
+    use crate::ui::toolbar::{TESS_IDS, TESS_SECTION};
+    let layout = ribbon_layout(RibbonTab::Ansicht);
+    let tess: Vec<_> = layout.iter().filter(|(t, _)| *t == TESS_SECTION).collect();
+    assert_eq!(tess.len(), 1, "one tessellation section");
+    assert_eq!(tess[0].1, TESS_IDS);
+    let mut s = headless_state();
+    for (id, q) in [("tess.fine", Q::Fine), ("tess.coarse", Q::Coarse), ("tess.medium", Q::Medium)] {
+        run(&mut s, id);
+        assert_eq!(s.tessellation_quality, q, "{id}");
+        assert!((s.tessellation_tolerance - q.linear_deflection()).abs() < 1e-12);
+    }
+}
+
+/// M61: an operation's properties are its browser branch; the separate
+/// properties panel is hidden while an operation is the selection.
+#[test]
+fn m61_operation_properties_are_browser_branch() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    s.cam_engine.selected_operation = None;
+    s.cam_engine.selected_feature = None;
+    // M75: the properties panel is gone altogether.
+    assert!(!crate::ui::properties::panel_visible(&s), "no panel at all");
+    let id = s.cam_engine.operation_order[0];
+    let _ = s.select_operation_gui(id);
+    assert!(!crate::ui::properties::panel_visible(&s), "op selected → no panel");
+    let op = s.cam_engine.operation(id).unwrap().clone();
+    let rows = crate::ui::model_tree::op_branch_rows(&s, &op);
+    let keys: Vec<_> = rows.iter().map(|(k, _)| *k).collect();
+    for k in ["Strategie", "Werkzeug", "Feature", "Aufspannung", "Tiefe", "Zustellung", "Schrittweite", "F / S", "Aktiv"] {
+        assert!(keys.contains(&k), "{k} missing in branch");
+    }
+    let v = |k: &str| rows.iter().find(|(kk, _)| *kk == k).unwrap().1.clone();
+    assert_eq!(v("Strategie"), op.kind.label());
+    assert_eq!(v("Zustellung"), format!("{:.2} mm", op.stepdown));
+    if let Some(setup) = op.setup_id.and_then(|sid| s.cam_engine.setup(sid)) {
+        let slot = setup.wcs_slot.label();
+        assert_eq!(v("Aufspannung").matches(slot).count(), 1, "WCS slot shown once");
+    }
+    // M75: nothing selected — still no panel (properties are browser branches).
+    s.cam_engine.selected_operation = None;
+    s.cam_engine.selected_feature = None;
+    assert!(!crate::ui::properties::panel_visible(&s));
+}
+
+/// M62: features appear once in the browser (body „Features“ folder) and
+/// their properties are their branch; panel hidden for a feature selection;
+/// branch edits use the same engine calls as before.
+#[test]
+fn m62_feature_properties_are_browser_branch() {
+    use crate::ui::feature_branch::{FeatureEdit, apply, feature_rows};
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.cam_engine.selected_operation = None;
+    s.cam_engine.selected_feature = None;
+    s.scene.set_selection(None);
+    assert!(!crate::ui::properties::panel_visible(&s), "M75: no panel at all");
+    let f = s.cam_engine.features[0].clone();
+    s.cam_engine.select_feature_only(f.id);
+    assert!(!crate::ui::properties::panel_visible(&s), "feature selected → no panel");
+    let rows = feature_rows(&s, &f);
+    let keys: Vec<_> = rows.iter().map(|(k, _)| *k).collect();
+    for k in ["Typ", "Konfidenz", "Status", "Maße", "Maßherkunft", "Flächen", "Operationen"] {
+        assert!(keys.contains(&k), "{k} missing in feature branch");
+    }
+    // Every feature belongs to a body in the scene (no orphan folder needed).
+    let bodies: std::collections::HashSet<_> =
+        s.scene.objects.iter().filter_map(|o| o.cad_body_id).collect();
+    assert!(s.cam_engine.features.iter().all(|f| bodies.contains(&f.body_id)));
+    // Branch edit: reverse direction.
+    apply(&mut s, f.id, FeatureEdit::ReverseDirection);
+    let o = s.cam_engine.feature(f.id).unwrap().orientation;
+    assert!((o + f.orientation).length() < 1e-9, "orientation reversed");
+}
+
+/// M63: the browser panel has the tabs Modell (first, default) and Setup.
+#[test]
+fn m63_browser_tabs_modell_then_setup() {
+    use crate::app::state::BrowserTab;
+    assert_eq!(BrowserTab::ALL, [BrowserTab::Modell, BrowserTab::Setup]);
+    assert_eq!(BrowserTab::ALL.map(|t| t.label()), ["Modell", "Setup"]);
+    let s = headless_state();
+    assert_eq!(s.browser_tab, BrowserTab::Modell, "Modell is the start tab");
+}
+
+/// M67: the operation window offers only the entries the generator implements
+/// per strategy — pockets choose (helix / ramp / automatic), others show their
+/// fixed entry, drilling without an axially cutting tool has none; never a
+/// vertical plunge for milling.
+#[test]
+fn m67_entry_options_per_operation() {
+    use crate::cam::operations::{LeadStrategy as L, OperationKind as K, current_entry, entry_options};
+    let pocket = entry_options(K::PocketMilling, None);
+    // 2026-12-05: from outside through an open side, else helix — first.
+    assert_eq!(pocket.iter().map(|o| o.lead).collect::<Vec<_>>(), vec![L::Outside, L::Helix, L::Ramp, L::Plunge]);
+    // M71: contours choose between the ramp on the contour and arc leads.
+    let contour = entry_options(K::ContourMilling, None);
+    assert_eq!(contour.iter().map(|o| o.lead).collect::<Vec<_>>(), vec![L::Ramp, L::Arc]);
+    // M73: facing / stock clearing, slot and adaptive offer variants too.
+    assert_eq!(entry_options(K::FaceMilling, None).iter().map(|o| o.lead).collect::<Vec<_>>(), vec![L::Plunge, L::Outside]);
+    assert_eq!(entry_options(K::SlotMilling, None).iter().map(|o| o.lead).collect::<Vec<_>>(), vec![L::Plunge, L::Ramp, L::Helix]);
+    assert_eq!(entry_options(K::AdaptiveClearing, None).iter().map(|o| o.lead).collect::<Vec<_>>(), vec![L::Plunge, L::Helix, L::Outside]);
+    for k in [K::ThreeDFinishing] {
+        let o = entry_options(k, None);
+        assert_eq!(o.len(), 1, "{k:?}: fixed entry");
+        assert!(!o[0].label.to_lowercase().contains("senkrecht"), "{k:?}: no plunge for milling");
+    }
+    let mut em = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "EM6", 6.0);
+    em.center_cutting = false;
+    assert!(entry_options(K::Drilling, Some(&em)).is_empty(), "no admissible entry");
+    em.center_cutting = true;
+    assert_eq!(entry_options(K::Drilling, Some(&em))[0].label, "Senkrecht (Bohrzyklus)");
+    // Pocket: lead_in None counts as automatic; Helix stays Helix.
+    assert_eq!(current_entry(K::PocketMilling, L::None, None).unwrap().lead, L::Plunge);
+    assert_eq!(current_entry(K::PocketMilling, L::Helix, None).unwrap().lead, L::Helix);
+    // A dialog choice is applied to the plan like every other setting.
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let id = s
+        .cam_engine
+        .operations
+        .iter()
+        .find(|o| o.kind == K::PocketMilling)
+        .map(|o| o.id)
+        .expect("pocket op");
+    assert!(s.open_op_dialog(id));
+    s.op_dialog.as_mut().unwrap().draft.lead_in = L::Ramp;
+    s.close_op_dialog(true);
+    assert_eq!(s.cam_engine.operation(id).unwrap().lead_in, L::Ramp);
+    // Every offered pocket entry gives a valid path wherever the automatic
+    // one does (gallery: 7 pocket operations, one each — all with a path).
+    let mut counts = Vec::new();
+    for lead in [L::Ramp, L::Helix, L::Plunge] {
+        for o in s.cam_engine.operations.iter_mut().filter(|o| o.kind == K::PocketMilling) {
+            o.lead_in = lead;
+        }
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let ok = s
+            .cam_engine
+            .operations
+            .iter()
+            .filter(|o| o.kind == K::PocketMilling && o.toolpath_id.is_some())
+            .count();
+        counts.push(ok);
+    }
+    assert!(counts.iter().all(|c| *c == counts[2]), "pocket paths per entry {counts:?}");
+    assert!(counts[2] >= 7, "{counts:?}");
+}
+
+/// M76: deleting an operation removes its toolpath too (scene object in the
+/// model tree, caches); later operations with paths become outdated.
+#[test]
+fn m76_delete_operation_removes_its_toolpath() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let order = s.cam_engine.operation_order.clone();
+    let (id, tid) = order
+        .iter()
+        .take(order.len() / 2)
+        .find_map(|o| s.cam_engine.operation(*o).and_then(|op| op.toolpath_id.map(|t| (*o, t))))
+        .expect("op with path in the first half");
+    let scene_obj = *s.cam.toolpath_objects.get(&tid).expect("scene object of the path");
+    // M79: paths of later operations become invalid and leave the viewport too.
+    let pos = order.iter().position(|o| *o == id).unwrap();
+    let earlier_paths = order[..pos]
+        .iter()
+        .filter(|o| s.cam_engine.operation(**o).is_some_and(|op| op.toolpath_id.is_some()))
+        .count();
+    let later: Vec<_> = order[pos + 1..]
+        .iter()
+        .copied()
+        .filter(|o| s.cam_engine.operation(*o).is_some_and(|op| op.toolpath_id.is_some()))
+        .collect();
+    s.cam_engine.selected_operation = Some(id);
+    assert_eq!(run(&mut s, "op.remove").0, Dispatch::Ran);
+    assert!(s.cam_engine.operation(id).is_none(), "operation gone");
+    assert!(!s.cam.toolpaths.contains_key(&tid), "toolpath gone");
+    assert_eq!(s.cam.toolpaths.len(), earlier_paths, "only earlier paths remain");
+    for o in &later {
+        assert!(s.cam_engine.operation(*o).unwrap().toolpath_id.is_none(), "later path removed");
+        assert_eq!(
+            crate::app::op_status::op_status(&s.cam, s.cam_engine.operation(*o).unwrap()),
+            crate::app::op_status::OpStatus::Outdated
+        );
+    }
+    assert!(s.scene.get(scene_obj).is_none(), "scene object (model tree entry) gone");
+    assert!(!s.cam.toolpath_playback_order().contains(&tid));
+    assert!(!s.cam.outdated_ops.is_empty(), "later paths are outdated");
+}
+
+/// M77: the facing pass after an adaptive face clearing can be switched off
+/// and on in the operation window (applied with Anwenden / OK).
+#[test]
+fn m77_face_after_adaptive_switchable() {
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    let f5 = s.cam_engine.features.iter().find(|f| f.name.contains("F5")).unwrap().id;
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let origin = s.cam.wcs_origin;
+    let stock = s.cam.stock.clone();
+    s.cam_engine.run_scoped_plan(&tools, origin, stock.as_ref(), &[f5], K::AdaptiveClearing);
+    let ad = s.cam_engine.operations.iter().find(|o| o.kind == K::AdaptiveClearing).unwrap().id;
+    assert!(s.face_after_op(ad).is_none(), "the chosen clearing only");
+    // On → added.
+    assert!(s.open_op_dialog(ad));
+    s.op_dialog.as_mut().unwrap().face_after = Some(true);
+    s.close_op_dialog(true);
+    assert!(s.face_after_op(ad).is_some());
+    // Off → the facing pass is gone after Anwenden.
+    assert!(s.open_op_dialog(ad));
+    s.op_dialog.as_mut().unwrap().face_after = Some(false);
+    assert!(s.op_dialog_dirty());
+    s.close_op_dialog(true);
+    assert!(s.face_after_op(ad).is_none(), "facing removed");
+    // On again → added with the clearing's tool.
+    assert!(s.open_op_dialog(ad));
+    s.op_dialog.as_mut().unwrap().face_after = Some(true);
+    s.close_op_dialog(true);
+    let fid = s.face_after_op(ad).expect("facing added again");
+    let (a, f) = (s.cam_engine.operation(ad).unwrap(), s.cam_engine.operation(fid).unwrap());
+    assert_eq!(a.tool_id, f.tool_id);
+    assert_eq!(f.kind, K::FaceMilling);
+    let order = &s.cam_engine.operation_order;
+    let (pa, pf) = (order.iter().position(|o| *o == ad).unwrap(), order.iter().position(|o| *o == fid).unwrap());
+    assert!(pf > pa, "facing after the clearing");
+}
+
+/// M79: paths whose inputs change leave the viewport — none right after the
+/// generation (no false alarms), all after a stock change, from the first
+/// affected operation on after a tool change.
+#[test]
+fn m79_changed_inputs_remove_paths() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let paths = s.cam.toolpaths.len();
+    assert!(paths > 5);
+    // No change → nothing removed (also on repeated checks).
+    assert_eq!(s.check_path_inputs(), 0);
+    assert_eq!(s.check_path_inputs(), 0);
+    assert_eq!(s.cam.toolpaths.len(), paths);
+    // Tool change: a later operation's tool gets another feed in the table.
+    let order = s.cam_engine.operation_order.clone();
+    let (pos, tool) = order
+        .iter()
+        .enumerate()
+        .skip(order.len() / 2)
+        .find_map(|(i, o)| {
+            let op = s.cam_engine.operation(*o)?;
+            op.toolpath_id?;
+            op.tool_id.map(|t| (i, t))
+        })
+        .expect("later op with path and tool");
+    let first_user = order
+        .iter()
+        .position(|o| s.cam_engine.operation(*o).is_some_and(|op| op.tool_id == Some(tool) && op.toolpath_id.is_some()))
+        .unwrap();
+    assert!(first_user <= pos);
+    s.cam.tools.get_mut(&tool).unwrap().default_feed += 111.0;
+    let removed = s.check_path_inputs();
+    assert!(removed > 0, "tool change removes paths");
+    for (i, o) in order.iter().enumerate() {
+        let op = s.cam_engine.operation(*o).unwrap();
+        if i < first_user {
+            assert!(
+                op.toolpath_id.is_some() || s.cam.outdated_ops.get(o).is_none(),
+                "operations before the change stay"
+            );
+        } else {
+            assert!(op.toolpath_id.is_none(), "path from the changed operation on removed");
+        }
+    }
+    // Rebuild, then a stock change removes every path.
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    assert_eq!(s.check_path_inputs(), 0);
+    let mut st = s.cam.stock.clone().unwrap();
+    st.margin += 1.0;
+    let mut bb = st.aabb;
+    bb.max.z += 1.0;
+    let _ = s.cam.set_stock_from_aabb(&mut s.scene, bb, 0.0);
+    assert!(s.check_path_inputs() > 0);
+    assert!(s.cam.toolpaths.is_empty(), "stock change: all paths removed");
+}
+
+/// Rohteil-Dialog: „Modell“ opens the dialog; round stock from the workpiece
+/// is a cylinder holding the part, its envelope corners are air in the
+/// material model (HeightField below the stock top there).
+#[test]
+fn stock_dialog_round_from_part() {
+    use crate::cam::stock::StockShape;
+    use glam::dvec3;
+    use crate::cam::stock_spec::{StockForm, StockSizing};
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "stock.dialog").0, Dispatch::Ran);
+    let dlg = s.stock_dialog.clone().expect("dialog open");
+    assert!(dlg.spec.len_x > dlg.part.size().x && dlg.spec.height > dlg.part.size().z);
+    s.stock_spec = crate::cam::stock_spec::StockSpec {
+        form: StockForm::Round,
+        sizing: StockSizing::FromPart,
+        radial: 1.0,
+        z_pos: 1.0,
+        z_neg: 0.0,
+        ..dlg.spec.clone()
+    };
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let st = s.cam.stock.clone().unwrap();
+    let StockShape::Cylinder { center, radius, half_len, .. } = st.shape else {
+        panic!("{:?}", st.shape)
+    };
+    assert!(st.bottom_flush);
+    let part = dlg.part;
+    for c in [part.min, dvec3(part.max.x, part.min.y, part.min.z), part.max] {
+        assert!((c.x - center.x).hypot(c.y - center.y) <= radius + 1e-6, "part corner inside");
+    }
+    let hf = s.cam.heightfield.as_ref().expect("heightfield");
+    let below_top = center.z + half_len - 1.0;
+    assert!(hf.remaining_contains_world(dvec3(center.x, center.y, below_top)));
+    let corner = dvec3(st.aabb.min.x + 1.0, st.aabb.min.y + 1.0, below_top);
+    assert!(!st.contains_world(corner));
+    assert!(!hf.remaining_contains_world(corner), "envelope corner is air");
+    // Exact Ø too small → refused, the old stock stays.
+    s.stock_spec.sizing = StockSizing::Exact;
+    s.stock_spec.diameter = 10.0;
+    assert!(commands::create_stock_from_spec(&mut s).unwrap_err().contains("ragt aus"));
+    assert!(matches!(s.cam.stock.as_ref().unwrap().shape, StockShape::Cylinder { .. }));
+    // Rectangular, exact: centred on the part.
+    s.stock_spec = crate::cam::stock_spec::StockSpec { form: StockForm::Rect, ..dlg.spec.clone() };
+    s.stock_spec.sizing = StockSizing::Exact;
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let st = s.cam.stock.clone().unwrap();
+    assert!((st.size().x - dlg.spec.len_x).abs() < 1e-9 && (st.size().z - dlg.spec.height).abs() < 1e-9);
+    assert!(((st.aabb.min.x + st.aabb.max.x) - (part.min.x + part.max.x)).abs() < 1e-9);
+}
+
+/// Round stock through the whole plan: the engine hands the circle to the
+/// generators — no clearing / facing feed beyond circle + R.
+#[test]
+fn round_stock_paths_stay_on_the_circle() {
+    use crate::cam::operations::OperationKind;
+    use crate::cam::stock::StockShape;
+    use crate::cam::stock_spec::{StockForm, StockSizing, StockSpec};
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = StockSpec { form: StockForm::Round, sizing: StockSizing::FromPart, ..StockSpec::default() };
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let StockShape::Cylinder { center, radius, .. } = s.cam.stock.clone().unwrap().shape else {
+        panic!()
+    };
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let mut checked = 0;
+    for op in &s.cam_engine.operations {
+        if !matches!(op.kind, OperationKind::StockClearing | OperationKind::FaceMilling) {
+            continue;
+        }
+        let Some(tp) = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)) else { continue };
+        let rt = op.tool_id.and_then(|t| s.cam.tools.get(&t)).map_or(5.0, |t| t.diameter * 0.5);
+        for p in tp.points.iter().filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed) {
+            let d = (p.position.x - center.x).hypot(p.position.y - center.y);
+            assert!(d <= radius + rt + 0.5, "{}: feed {d:.2} from the axis (R {radius:.2})", op.name);
+        }
+        checked += 1;
+    }
+    assert!(checked > 0, "{}", s.status);
+}
+
+/// Rohteil-Dialog with different allowances per side (the user's values:
+/// −X 2, +X 10, −Y 2, +Y 2, −Z 0, +Z 2): every consumer sees exactly that
+/// box — stock, scene object, HeightField, RestVolume3D, the jobs of the
+/// generated paths (feeds reach the +X allowance).
+#[test]
+fn stock_dialog_asymmetric_allowances_reach_every_consumer() {
+    use crate::cam::stock_spec::StockSpec;
+    use glam::dvec3;
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let part = crate::cam::CamSession::workpiece_world_aabb(&s.scene).unwrap();
+    s.stock_spec = StockSpec { x_neg: 2.0, x_pos: 10.0, y_neg: 2.0, y_pos: 2.0, z_neg: 0.0, z_pos: 2.0, ..StockSpec::default() };
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let st = s.cam.stock.clone().unwrap();
+    let want_min = part.min - dvec3(2.0, 2.0, 0.0);
+    let want_max = part.max + dvec3(10.0, 2.0, 2.0);
+    let near = |a: glam::DVec3, b: glam::DVec3| (a - b).abs().max_element() < 1e-6;
+    assert!(near(st.aabb.min, want_min) && near(st.aabb.max, want_max), "stock {:?}, part {:?}", st.aabb, part);
+    assert!(st.bottom_flush);
+    // Scene object.
+    let obj = s.scene.get(s.cam.stock_object.unwrap()).unwrap();
+    let ob = obj.bounding_box.unwrap();
+    assert!(near(ob.min, want_min) && near(ob.max, want_max), "scene {ob:?}");
+    // HeightField: material from −X−2 … +X+10, top at part top + 2.
+    let hf = s.cam.heightfield.as_ref().unwrap();
+    let wb = hf.world_aabb();
+    assert!(wb.min.x <= want_min.x + 1e-6 && wb.max.x >= want_max.x - 1e-6, "hf {wb:?}");
+    let z = want_max.z - 0.5;
+    assert!(hf.remaining_contains_world(dvec3(want_max.x - 1.0, part.min.y + 1.0, z)), "material in the +X allowance");
+    assert!(!hf.remaining_contains_world(dvec3(want_max.x + 1.0, part.min.y + 1.0, z)));
+    // RestVolume3D.
+    s.cam.rebuild_rest3d_timed();
+    let rv = s.cam.rest3d.as_ref().expect("rest3d");
+    assert!(rv.bounds.min.x <= want_min.x + 1e-6 && rv.bounds.max.x >= want_max.x - 1e-6, "rest3d {:?}", rv.bounds);
+    assert!(rv.contains_world(dvec3(want_max.x - 1.0, part.min.y + 1.0, z)));
+    // Generated paths: the top clearing reaches into the +X allowance.
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let max_x = s.cam.toolpaths.values()
+        .flat_map(|tp| tp.points.iter())
+        .filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed && p.position.z > part.max.z - 1e-6)
+        .map(|p| p.position.x)
+        .fold(f64::MIN, f64::max);
+    assert!(max_x > part.max.x + 4.0, "feeds above the part reach x = {max_x:.2} (part to {:.2}, stock to {:.2})", part.max.x, want_max.x);
+}
+
+/// Vorbereiten: the Rohteil nodes (8 corners + 6 face centres) set the WCS —
+/// in the session and in the active setup (the export's zero), and the
+/// origin survives generating paths.
+#[test]
+fn wcs_node_sets_session_and_setup_origin() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let st = s.cam.stock.clone().unwrap();
+    let nodes = s.cam.wcs_nodes();
+    assert_eq!(nodes.len(), 14);
+    assert!(nodes.contains(&st.aabb.min) && nodes.contains(&st.aabb.max));
+    let top_centre = glam::DVec3::new(st.aabb.center().x, st.aabb.center().y, st.aabb.max.z);
+    assert!(nodes.iter().any(|n| (*n - top_centre).length() < 1e-9));
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let sid = s.cam_engine.setups.first().map(|x| x.id).expect("setup");
+    s.cam_engine.selected_setup = Some(sid);
+    s.cam.set_wcs_origin_everywhere(&mut s.cam_engine, top_centre);
+    assert_eq!(s.cam.wcs_origin, top_centre);
+    assert_eq!(s.cam_engine.setup(sid).unwrap().frame.origin, top_centre);
+    // Generating paths keeps it (the active setup's frame is the authority).
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    assert_eq!(s.cam.wcs_origin, top_centre);
+    // The ribbon buttons set the setup too.
+    assert_eq!(run(&mut s, "wcs.stock_min").0, Dispatch::Ran);
+    assert_eq!(s.cam_engine.setup(sid).unwrap().frame.origin, st.aabb.min);
+    assert_eq!(run(&mut s, "wcs.stock_center").0, Dispatch::Ran);
+    assert_eq!(s.cam_engine.setup(sid).unwrap().frame.origin, st.aabb.center());
+    assert_eq!(run(&mut s, "wcs.reset").0, Dispatch::Ran);
+    assert_eq!(s.cam_engine.setup(sid).unwrap().frame.origin, glam::DVec3::ZERO);
+    // Screen pick: the nearest node within the radius.
+    let vp = glam::DMat4::IDENTITY;
+    let rect = eframe::egui::Rect::from_min_size(eframe::egui::pos2(0.0, 0.0), eframe::egui::vec2(200.0, 200.0));
+    let pts = [glam::DVec3::new(0.0, 0.0, 0.0), glam::DVec3::new(0.5, 0.5, 0.0)];
+    let hit = crate::viewport::overlays::wcs_node_at(vp, rect, &pts, eframe::egui::pos2(103.0, 98.0));
+    assert_eq!(hit, Some(pts[0]));
+    assert_eq!(crate::viewport::overlays::wcs_node_at(vp, rect, &pts, eframe::egui::pos2(130.0, 100.0)), None);
+}
+
+/// Planfräsen alone on the top face: the auto plan makes one Planfräsen and
+/// no Stock-Räumen; it roughs down to the plane in layers ≤ its stepdown.
+/// With one finishing stepdown of 0.5 mm the last layer is on the plane and
+/// the one above it 0.5 mm higher. „Auto-Plan“ plans at once (no dialog).
+#[test]
+fn face_milling_roughs_to_plane_with_optional_finishing_stepdowns() {
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let f5 = s.cam_engine.features.iter().find(|f| f.name.ends_with("F5")).unwrap().id;
+    let plane = s.cam_engine.feature(f5).unwrap().position.z;
+    assert_eq!(run(&mut s, "plan.dialog").0, Dispatch::Ran);
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == f5).collect();
+    assert_eq!(ops.len(), 1, "{:?}", ops.iter().map(|o| o.kind).collect::<Vec<_>>());
+    assert_eq!(ops[0].kind, K::FaceMilling);
+    let id = ops[0].id;
+    // Feed levels (long horizontal feeds) of the path, top to bottom.
+    let levels = |s: &AppState| -> Vec<f64> {
+        let op = s.cam_engine.operation(id).unwrap();
+        let tp = s.cam.toolpaths.get(&op.toolpath_id.expect("path")).unwrap();
+        let mut out: Vec<f64> = Vec::new();
+        for w in tp.points.windows(2) {
+            let (a, b) = (w[0].position, w[1].position);
+            if w[1].motion == crate::cam::toolpath::MotionType::Feed
+                && (a.z - b.z).abs() < 1e-9
+                && (a - b).length() > 1.0
+                && !out.iter().any(|z| (z - b.z).abs() < 1e-6)
+            {
+                out.push(b.z);
+            }
+        }
+        out.sort_by(|a, b| b.total_cmp(a));
+        out
+    };
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let ap = s.cam_engine.operation(id).unwrap().stepdown;
+    let lv = levels(&s);
+    assert!((lv.last().unwrap() - plane).abs() < 0.02, "floor {lv:?}, plane {plane:.3}");
+    for w in lv.windows(2) {
+        assert!(w[0] - w[1] <= ap + 1e-6, "layer {:.3} > ap {ap:.3}: {lv:?}", w[0] - w[1]);
+    }
+    // One finishing stepdown of 0.5 mm.
+    {
+        let op = s.cam_engine.operation_mut(id).unwrap();
+        op.finish.floor_passes = 1;
+        op.finish.floor_step = 0.5;
+        op.toolpath_id = None;
+    }
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let lv = levels(&s);
+    let n = lv.len();
+    assert!(n >= 2, "{lv:?}");
+    assert!((lv[n - 1] - plane).abs() < 0.02, "{lv:?}");
+    assert!((lv[n - 2] - (plane + 0.5)).abs() < 0.02, "{lv:?}");
+}
+
+/// The clearing of the top face as the chosen tile Stock-Räumen — the auto
+/// plan no longer puts one ahead of the Planfräsen (that roughs its overhang
+/// itself). Feature: the one of the Planfräsen whose plane lies highest.
+fn add_top_face_clearing(s: &mut AppState) -> crate::scene::object_id::OperationId {
+    use crate::cam::operations::OperationKind as K;
+    let fid = s
+        .cam_engine
+        .operations
+        .iter()
+        .filter(|o| o.kind == K::FaceMilling)
+        .map(|o| o.feature_id)
+        .max_by(|a, b| {
+            let z = |f| s.cam_engine.feature(f).unwrap().position.z;
+            z(*a).total_cmp(&z(*b))
+        })
+        .expect("a Planfräsen");
+    s.cam_engine.select_feature_only(fid);
+    assert_eq!(run(s, "strat.stock").0, Dispatch::Ran);
+    s.cam_engine
+        .operations
+        .iter()
+        .find(|o| o.kind == K::StockClearing && o.feature_id == fid)
+        .unwrap_or_else(|| panic!("Stock-Räumen tile: {}", s.status))
+        .id
+}
+
+/// A WCS set by hand applies to every path: all setups take it, existing
+/// paths are generated again and start at the new corner, and a run of
+/// drillings with one tool starts at the hole nearest to it.
+#[test]
+fn manual_wcs_applies_to_all_paths() {
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    // Rows (zig-zag) start at the corner nearest the WCS.
+    let f5 = s.cam_engine.features.iter().find(|f| f.name.ends_with("F5")).unwrap().id;
+    let face_id = s.cam_engine.operations.iter().find(|o| o.kind == K::FaceMilling && o.feature_id == f5).unwrap().id;
+    s.cam_engine.operation_mut(face_id).unwrap().face_pattern = crate::cam::operations::FacePattern::Zigzag;
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let n_paths = s.cam.toolpaths.len();
+    let st = s.cam.stock.clone().unwrap();
+    let corner = glam::DVec3::new(st.aabb.max.x, st.aabb.max.y, st.aabb.max.z);
+    let msg = s.cam.apply_wcs(&mut s.cam_engine, &mut s.scene, s.document.as_ref(), corner);
+    assert!(msg.contains("Bahnen neu"), "{msg}");
+    assert_eq!(s.cam.toolpaths.len(), n_paths);
+    assert!(s.cam_engine.setups.iter().all(|x| x.frame.origin == corner));
+    // The facing rows start at the +X/+Y corner now.
+    let sc = s.cam_engine.operation(face_id).unwrap();
+    let tp = &s.cam.toolpaths[&sc.toolpath_id.unwrap()];
+    let p = tp.points.iter().find(|p| p.motion == crate::cam::toolpath::MotionType::Feed).unwrap().position;
+    let c = st.aabb.center();
+    assert!(p.x > c.x && p.y > c.y, "first facing feed {p:?} not on the WCS side");
+    // Drilling runs: nearest hole to the WCS first.
+    let order = s.cam_engine.operation_order.clone();
+    let op = |id| s.cam_engine.operations.iter().find(|o| o.id == id).unwrap();
+    let mut i = 0;
+    while i < order.len() {
+        let o = op(order[i]);
+        if o.kind != K::Drilling {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < order.len() && op(order[j]).kind == K::Drilling && op(order[j]).tool_id == o.tool_id && op(order[j]).setup_id == o.setup_id {
+            j += 1;
+        }
+        let d = |id| (s.cam_engine.feature(op(id).feature_id).unwrap().position - corner).length();
+        let first = d(order[i]);
+        assert!(order[i..j].iter().all(|id| d(*id) >= first - 1e-9), "drilling run does not start nearest the WCS");
+        i = j;
+    }
+}
+
+/// After a workpiece move the paths are generated like „Bahnen“ (with the
+/// CAD document): the same paths, no refused one comes back (without the
+/// document a refused facing got a path).
+#[test]
+fn regeneration_after_move_uses_the_document() {
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let with: Vec<String> =
+        s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).map(|o| o.name.clone()).collect();
+    s.cam
+        .regenerate_after_workpiece_move(&mut s.cam_engine, &mut s.scene, s.document.as_ref(), None)
+        .unwrap();
+    let after: Vec<String> =
+        s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).map(|o| o.name.clone()).collect();
+    // The same paths: none of the refused operations got one.
+    assert_eq!(after, with);
+    assert!(s.cam_engine.operations.iter().any(|o| o.kind == K::FaceMilling && o.toolpath_id.is_none()), "a refused facing");
+}
+
+/// The outer contour of a plate is cut down to the part bottom, not just one
+/// stepdown below its top face (Sample Plate: face z 8, bottom z 0), and
+/// starts below what the stock clearing already removed; with stock left
+/// below, the contour is listed as not cutting through.
+#[test]
+fn outer_contour_reaches_the_part_bottom() {
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    // 2 mm of stock below the part (the default lies flush now).
+    s.stock_spec = crate::cam::stock_spec::StockSpec { z_neg: 2.0, ..Default::default() };
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let part = s.document.as_ref().unwrap().bounding_box.unwrap();
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == K::ContourMilling).expect("contour planned");
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.expect("contour path")).unwrap();
+    let low = tp
+        .points
+        .iter()
+        .filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed)
+        .map(|p| p.position.z)
+        .fold(f64::INFINITY, f64::min);
+    assert!((low - part.min.z).abs() < 0.05, "contour floor {low:.3}, part bottom {:.3}", part.min.z);
+    let high = tp
+        .points
+        .iter()
+        .filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed)
+        .map(|p| p.position.z)
+        .fold(f64::NEG_INFINITY, f64::max);
+    // Stock-Räumen took everything above the face (+0.3) first: the contour
+    // starts there, not at the stock top.
+    let face = s.cam_engine.features.iter().find(|f| f.name.ends_with("F6")).unwrap().position.z;
+    assert!(high < face + 1.0, "contour starts at {high:.3}, cleared down to {:.3}", face + 0.3);
+    let (ops, _) = s.cam.ops_stopped_by_bottom_stock(&s.cam_engine, &s.scene).expect("stock below");
+    assert!(ops.iter().any(|n| n == &op.name), "{ops:?}");
+    // The same for adaptive profiling (M69) around the contour.
+    let op_id = op.id;
+    s.cam_engine.operation_mut(op_id).unwrap().adaptive_profile = true;
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(op_id).unwrap();
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.unwrap_or_else(|| panic!("adaptive profile: {:?}", op.strategy_notes))).unwrap();
+    let high = tp
+        .points
+        .iter()
+        .filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed)
+        .map(|p| p.position.z)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(high < face + 1.0, "adaptive profile starts at {high:.3}");
+}
+
+#[test]
+fn adaptive_clearing_finishes_floor_and_walls_in_its_last_passes() {
+    use crate::cam::operations::OperationKind as K;
+    use crate::cam::toolpath::MotionType;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let op_id = add_top_face_clearing(&mut s);
+    // Returns the feeds and the floor of the clearing.
+    let mut generate = |wall_passes: u32| {
+        {
+            let op = s.cam_engine.operation_mut(op_id).unwrap();
+            op.kind = K::AdaptiveClearing;
+            op.finish.floor_passes = 2;
+            op.finish.floor_step = 0.2;
+            op.finish.wall_passes = wall_passes;
+            op.finish.wall_step = 0.3;
+        }
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let op = s.cam_engine.operation(op_id).unwrap();
+        let tp = s
+            .cam
+            .toolpaths
+            .get(&op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes)))
+            .unwrap();
+        let floor = s.cam_engine.feature(op.feature_id).unwrap().position.z + op.floor_allowance;
+        let feeds: Vec<_> =
+            tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+        (feeds, floor)
+    };
+    let at = |feeds: &[glam::DVec3], z: f64| feeds.iter().filter(|p| (p.z - z).abs() < 0.02).count();
+    let (floor_only, floor) = generate(0);
+    // Floor: the clearing ends 0.4 above, then levels at +0.2 and the floor.
+    assert!(at(&floor_only, floor + 0.4) > 10, "clearing level at +0.4");
+    assert!(at(&floor_only, floor + 0.2) > 10, "floor finishing level at +0.2");
+    assert!(at(&floor_only, floor) > 10, "floor finishing level at the floor");
+    // Walls: rings along walls and islands down to the floor, never below it.
+    let (with_walls, _) = generate(2);
+    assert!(
+        at(&with_walls, floor) > at(&floor_only, floor),
+        "wall rings at the floor: {} vs {}",
+        at(&with_walls, floor),
+        at(&floor_only, floor)
+    );
+    let low = with_walls.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    assert!(low > floor - 0.02, "below the floor: {low:.3} < {floor:.3}");
+}
+
+#[test]
+fn path_scan_judges_each_sample_by_the_material_of_its_moment() {
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let op_id = add_top_face_clearing(&mut s);
+    let others: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.id != op_id).map(|o| o.id).collect();
+    for o in others {
+        s.cam_engine.operation_mut(o).unwrap().enabled = false;
+    }
+    s.cam_engine.operation_mut(op_id).unwrap().kind = K::AdaptiveClearing;
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    s.cam.active_toolpath = s.cam_engine.operation(op_id).unwrap().toolpath_id;
+    // Playback halfway: the end of the path (retract out of the cleared
+    // face) is not simulated yet — the scan must not take that state.
+    s.cam.playback.progress = 0.5;
+    s.cam.rebuild_heightfield(false);
+    let rep = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
+    assert!(rep.hits.is_empty(), "{}", rep.summary());
+}
+
+#[test]
+fn adaptive_clearing_from_outside_only_has_room_beside_the_stock() {
+    use crate::cam::operations::{LeadStrategy, OperationKind as K};
+    use crate::cam::toolpath::MotionType;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let op_id = add_top_face_clearing(&mut s);
+    {
+        let op = s.cam_engine.operation_mut(op_id).unwrap();
+        op.kind = K::AdaptiveClearing;
+        op.lead_in = LeadStrategy::Outside;
+    }
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(op_id).unwrap();
+    let tp = s
+        .cam
+        .toolpaths
+        .get(&op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes)))
+        .unwrap();
+    // No helix or ramp inside the stock — every entry of the clearing and
+    // every re-entry goes down beside it (before: the only entry the core
+    // found was a helix inside, so nothing was left). Straight descents inside
+    // are the wall finishing rings going down in the cleared area (air): the
+    // entry guard refuses any straight descent into material.
+    let st = s.cam.stock.as_ref().unwrap().aabb;
+    for w in tp.points.windows(2) {
+        let (a, b) = (w[0].position, w[1].position);
+        if w[1].motion == MotionType::Feed && b.z < a.z - 1e-4 && b.z < st.max.z {
+            let inside = b.x > st.min.x && b.x < st.max.x && b.y > st.min.y && b.y < st.max.y;
+            let lateral = (b - a).truncate().length();
+            assert!(!inside || lateral < 1e-6, "ramp / helix inside the stock at {b:?}");
+        }
+    }
+}
+
+#[test]
+fn stock_clearing_around_islands_enters_beside_the_stock() {
+    use crate::cam::operations::OperationKind as K;
+    use crate::cam::toolpath::MotionType;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let sc_id = add_top_face_clearing(&mut s);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(sc_id).unwrap();
+    let tp = s
+        .cam
+        .toolpaths
+        .get(&op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes)))
+        .unwrap();
+    // The boss makes it adaptive; with room beside the stock it goes down
+    // there instead of by a helix in the material.
+    let st = s.cam.stock.as_ref().unwrap().aabb;
+    let first = tp
+        .points
+        .windows(2)
+        .find(|w| w[1].motion == MotionType::Feed && w[1].position.z < w[0].position.z - 1e-4)
+        .map(|w| w[1].position)
+        .expect("a descent");
+    let inside = first.x > st.min.x && first.x < st.max.x && first.y > st.min.y && first.y < st.max.y;
+    assert!(!inside, "first entry inside the stock at {first:?}");
+}
+
+#[test]
+fn adaptive_clearing_with_islands_finishes_floor_and_island_wall_to_size() {
+    use crate::cam::operations::{FinishPasses, OperationKind as K};
+    use crate::cam::toolpath::MotionType;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    // The auto plan loads the tools; then plan with the Adaptiv tile only.
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let f6 = s.cam_engine.features.iter().find(|f| f.name.ends_with("F6")).unwrap().clone();
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let (origin, stock) = (s.cam.wcs_origin, s.cam.stock.clone());
+    s.cam_engine.operations.clear();
+    s.cam_engine.run_scoped_plan(&tools, origin, stock.as_ref(), &[f6.id], K::AdaptiveClearing);
+    // The boss stands in the region: one finishing pass on floor and wall, no facing.
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == K::AdaptiveClearing).expect("adaptive").clone();
+    assert_eq!(op.finish, FinishPasses::island_default(), "{:?}", op.strategy_notes);
+    assert_eq!(op.floor_allowance, 0.0);
+    assert!(!s.cam_engine.operations.iter().any(|o| o.kind == K::FaceMilling));
+    let bb = s.document.as_ref().and_then(|d| d.bounding_box);
+    s.cam_engine.validate_all(&tools, stock.as_ref(), bb.as_ref());
+    let msg = s.cam.generate_planned_toolpaths_ex(&mut s.cam_engine, &mut s.scene, s.document.as_ref());
+    let op = s.cam_engine.operation(op.id).unwrap();
+    let _ = msg;
+    let tp = s
+        .cam
+        .toolpaths
+        .get(&op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes)))
+        .unwrap();
+    let face = f6.position.z;
+    let feeds: Vec<_> = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+    let low = feeds.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    assert!((low - face).abs() < 0.02, "floor to size: {low:.3} vs {face:.3}");
+    // The last wall ring runs one tool radius off the real boss wall.
+    let (circles, _) =
+        crate::cam::validation::facing_obstacle_set_ex(&f6, op.approach, &s.cam_engine.features, 10.0, None)
+            .path_keepouts();
+    let boss = circles.first().expect("boss");
+    let r_tool = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
+    let closest = feeds
+        .iter()
+        .filter(|p| (p.z - face).abs() < 0.02)
+        .map(|p| (p.truncate() - boss.center_world.truncate()).length())
+        .fold(f64::INFINITY, f64::min);
+    let want = boss.radius + r_tool;
+    assert!(closest > want - 0.02 && closest < want + 0.2, "ring at {closest:.3}, wall + R = {want:.3}");
+    // The stock standing on the boss (Z allowance of the stock) is cleared
+    // too: above the boss top its keep-out does not apply, down to that top.
+    let top = face + boss.height;
+    let over: Vec<f64> = feeds
+        .iter()
+        .filter(|p| (p.truncate() - boss.center_world.truncate()).length() < boss.radius)
+        .map(|p| p.z)
+        .collect();
+    let lowest = over.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(!over.is_empty() && (lowest - top).abs() < 0.02, "over the boss down to {lowest:.3}, top {top:.3}");
+}
+
+
+/// Chain selection: an outline edge gives its closed chain and a contour —
+/// the plate's top edge cuts down to the plate bottom, the boss's top circle
+/// down to the plate (the plate stands outside the boss outline); planned
+/// with the Kontur tile, both get a path.
+#[test]
+fn chain_selection_makes_a_contour_the_kontur_tile_plans() {
+    use crate::cam::operations::OperationKind as K;
+    use crate::viewport::viewport::HoverChain;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let obj = s.scene.objects.iter().find(|o| o.cad_body_id.is_some() && o.mesh_id.is_some()).unwrap().clone();
+    let mesh = obj.mesh_id.unwrap();
+    let lines = s.scene.edge_lines.get(&mesh).unwrap().clone();
+    assert!(lines.iter().all(|l| l.edge_index >= 0), "edge lines carry their B-Rep edge");
+    let bb = s.document.as_ref().unwrap().bounding_box.unwrap();
+    let at = |z: f64, pred: &dyn Fn(&crate::cad::geometry::EdgeLine) -> bool| {
+        lines
+            .iter()
+            .position(|l| l.points.iter().all(|p| (p.z - z).abs() < 1e-3) && pred(l))
+            .unwrap_or_else(|| panic!("no edge at z={z}"))
+    };
+    let pick = |s: &mut AppState, line: usize, additive: bool| {
+        let chain = crate::cam::feature_recognition::edge_chain::chain_from_edge(&lines, line, glam::DVec3::Z).expect("chain");
+        let hc = HoverChain {
+            object_id: obj.id,
+            body_id: obj.cad_body_id.unwrap(),
+            mesh_id: mesh,
+            world: s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY),
+            up_local: glam::DVec3::Z,
+            chain,
+            edge_run: false,
+        };
+        s.apply_chain_pick(&hc, additive);
+    };
+    // Plate: an edge on its right side at the plate top (the boss face F6).
+    let plate_top = s.cam_engine.features.iter().find(|f| f.name.ends_with("F6")).unwrap().position.z;
+    let outer = at(plate_top, &|l| l.points.iter().all(|p| (p.x - bb.max.x).abs() < 1e-3));
+    pick(&mut s, outer, false);
+    let plate = s.cam_engine.feature(s.cam_engine.marked_features()[0]).unwrap().clone();
+    assert!(plate.name.starts_with("Kontur (Auswahl)"), "{}", plate.name);
+    assert!((plate.dimensions.primary - 80.0).abs() < 0.1 && (plate.dimensions.secondary - 50.0).abs() < 0.1);
+    assert!((plate.dimensions.depth - (plate_top - bb.min.z)).abs() < 0.05, "plate depth {}", plate.dimensions.depth);
+    // The same chain again is the same feature.
+    pick(&mut s, outer, false);
+    assert_eq!(s.cam_engine.marked_features(), vec![plate.id]);
+    // Boss: its top circle, added to the marks.
+    let boss_top = bb.max.z;
+    let circle = at(boss_top, &|l| l.points.len() > 8);
+    pick(&mut s, circle, true);
+    let marked = s.cam_engine.marked_features();
+    assert_eq!(marked.len(), 2, "{}", s.status);
+    let boss = s.cam_engine.feature(marked[1]).unwrap().clone();
+    assert!((boss.dimensions.depth - (boss_top - plate_top)).abs() < 0.05, "boss depth {}", boss.dimensions.depth);
+    // Kontur tile plans both; paths are generated.
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let (origin, stock) = (s.cam.wcs_origin, s.cam.stock.clone());
+    s.cam_engine.run_scoped_plan(&tools, origin, stock.as_ref(), &marked, K::ContourMilling);
+    let bbox = s.document.as_ref().and_then(|d| d.bounding_box);
+    s.cam_engine.validate_all(&tools, stock.as_ref(), bbox.as_ref());
+    let _ = s.cam.generate_planned_toolpaths_ex(&mut s.cam_engine, &mut s.scene, s.document.as_ref());
+    for f in [&plate, &boss] {
+        let op = s
+            .cam_engine
+            .operations
+            .iter()
+            .find(|o| o.feature_id == f.id && o.kind == K::ContourMilling)
+            .unwrap_or_else(|| panic!("no contour op for {}", f.name));
+        assert!(op.toolpath_id.is_some(), "{}: {:?}", f.name, op.strategy_notes);
+    }
+    // Re-recognition keeps the chosen contours.
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert!(s.cam_engine.features.iter().any(|f| f.stable_key == plate.stable_key));
+}
+
+/// „Von außen, sonst Helix“ on the Sample Plate: after a link over material
+/// the core's next pass is entered straight down in the area already
+/// cleared, not by a ramp or helix in the material.
+#[test]
+fn adaptive_reentries_go_down_in_cleared_area() {
+    use crate::cam::operations::{LeadStrategy, OperationKind as K};
+    use crate::cam::toolpath::MotionType;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let op_id = add_top_face_clearing(&mut s);
+    {
+        let op = s.cam_engine.operation_mut(op_id).unwrap();
+        op.kind = K::AdaptiveClearing;
+        op.lead_in = LeadStrategy::Plunge;
+    }
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(op_id).unwrap();
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes))).unwrap();
+    let st = s.cam.stock.as_ref().unwrap().aabb;
+    for w in tp.points.windows(2) {
+        let (a, b) = (w[0].position, w[1].position);
+        if w[1].motion == MotionType::Feed && b.z < a.z - 1e-4 && b.z < st.max.z {
+            let inside = b.x > st.min.x && b.x < st.max.x && b.y > st.min.y && b.y < st.max.y;
+            assert!(!inside || (b - a).truncate().length() < 1e-6, "ramp / helix inside the stock at {b:?}");
+        }
+    }
+}
+
+/// „Nur von außen“ around the boss of the Sample Plate: the core links over
+/// material below the boss top; each re-entry goes down in the area the
+/// level has already cleared and the whole region is cleared (before: the
+/// region ended at the first such link, a ring around the boss stayed and
+/// the wall finishing ran into it with up to φ 141°). Simulated with a flat
+/// disc on a 0.25 mm raster: no cutting step with more than 30 % of the tool
+/// periphery in material, and at the end nothing above the floor beside the
+/// boss.
+#[test]
+fn adaptive_from_outside_clears_around_the_boss() {
+    use crate::cam::operations::{LeadStrategy, OperationKind as K};
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let op_id = add_top_face_clearing(&mut s);
+    {
+        let op = s.cam_engine.operation_mut(op_id).unwrap();
+        op.kind = K::AdaptiveClearing;
+        op.lead_in = LeadStrategy::Outside;
+    }
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(op_id).unwrap().clone();
+    let r = s.cam.tools.get(&op.tool_id.unwrap()).unwrap().diameter * 0.5;
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes))).unwrap();
+    let st = s.cam.stock.as_ref().unwrap().aabb;
+    let floor = s.cam_engine.feature(op.feature_id).unwrap().position.z;
+    let c = 0.25;
+    let nx = ((st.max.x - st.min.x) / c).ceil() as usize;
+    let ny = ((st.max.y - st.min.y) / c).ceil() as usize;
+    let mut h = vec![st.max.z; nx * ny];
+    let idx = |x: f64, y: f64| -> Option<usize> {
+        let (i, j) = (((x - st.min.x) / c).floor(), ((y - st.min.y) / c).floor());
+        (i >= 0.0 && j >= 0.0 && (i as usize) < nx && (j as usize) < ny).then(|| j as usize * nx + i as usize)
+    };
+    for w in tp.points.windows(2) {
+        let (a, b) = (w[0].position, w[1].position);
+        let n = ((b - a).length() / 0.2).ceil().max(1.0) as usize;
+        for k in 1..=n {
+            let q = a + (b - a) * (k as f64 / n as f64);
+            let engaged = (0..72)
+                .filter(|j| {
+                    let an = *j as f64 / 72.0 * std::f64::consts::TAU;
+                    idx(q.x + (r - 0.05) * an.cos(), q.y + (r - 0.05) * an.sin()).is_some_and(|i| h[i] > q.z + 0.05)
+                })
+                .count();
+            assert!(engaged <= 21, "{}/72 of the periphery in material at {q:?}", engaged);
+            let (i0, i1) = (((q.x - r - st.min.x) / c).floor().max(0.0) as usize, (((q.x + r - st.min.x) / c).ceil() as usize).min(nx));
+            let (j0, j1) = (((q.y - r - st.min.y) / c).floor().max(0.0) as usize, (((q.y + r - st.min.y) / c).ceil() as usize).min(ny));
+            for j in j0..j1 {
+                for i in i0..i1 {
+                    let (x, y) = (st.min.x + (i as f64 + 0.5) * c, st.min.y + (j as f64 + 0.5) * c);
+                    if (x - q.x).hypot(y - q.y) <= r && h[j * nx + i] > q.z {
+                        h[j * nx + i] = q.z;
+                    }
+                }
+            }
+        }
+    }
+    // Beside the boss (Ø24 at X40 Y25, allowance ≤ 1 mm) on the part: at the floor.
+    for j in 0..ny {
+        for i in 0..nx {
+            let (x, y) = (st.min.x + (i as f64 + 0.5) * c, st.min.y + (j as f64 + 0.5) * c);
+            if x < 1.0 || x > 79.0 || y < 1.0 || y > 49.0 || (x - 40.0).hypot(y - 25.0) < 13.0 {
+                continue;
+            }
+            assert!(h[j * nx + i] < floor + 0.5, "material left at ({x:.2}, {y:.2}): top {:.2}, floor {floor:.2}", h[j * nx + i]);
+        }
+    }
+}
+
+/// Adaptive clearing of the round flange face (Planfläche F4) in a square
+/// stock: the room for an entry from outside is only a narrow band beside the
+/// stock. A ring as wide as the safety distance around the round face was
+/// cleared by the core as if it were material — circles up to 23.6 mm beside
+/// the stock on every level.
+#[test]
+fn adaptive_round_face_in_square_stock_stays_at_the_stock() {
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bolted_flange.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = crate::cam::stock_spec::StockSpec {
+        x_neg: 1.0,
+        x_pos: 1.0,
+        y_neg: 1.0,
+        y_pos: 1.0,
+        z_neg: 0.0,
+        z_pos: 1.0,
+        ..Default::default()
+    };
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let f4 = s.cam_engine.features.iter().find(|f| f.name.ends_with("F4")).unwrap().id;
+    s.cam_engine.selected_feature = Some(f4);
+    assert_eq!(run(&mut s, "strat.adaptive").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let st = s.cam.stock.as_ref().unwrap().aabb;
+    let o = s.cam_engine.operations.iter().find(|o| o.kind == K::AdaptiveClearing).unwrap();
+    let tp = s.cam.toolpaths.get(&o.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", o.strategy_notes))).unwrap();
+    let r = s.cam.tools.get(&o.tool_id.unwrap()).unwrap().diameter * 0.5;
+    // Entry descents keep the safety distance (planned in air); every other
+    // feed stays within one tool radius + the band beside the stock — links
+    // at depth through cleared space (air beside the stock) clear nothing.
+    let beyond = |q: glam::DVec3| {
+        (st.min.x - q.x).max(q.x - st.max.x).max(0.0).hypot((st.min.y - q.y).max(q.y - st.max.y).max(0.0))
+    };
+    let far = tp
+        .points
+        .iter()
+        .filter(|q| {
+            q.motion == crate::cam::toolpath::MotionType::Feed
+                && !matches!(q.role, crate::cam::toolpath::MoveRole::Plunge | crate::cam::toolpath::MoveRole::Link)
+        })
+        .map(|q| beyond(q.position))
+        .fold(0.0_f64, f64::max);
+    assert!(far < r + 2.0, "feed {far:.1} mm beside the stock (tool radius {r})");
+    // Below the top layer every level enters from outside the stock, no
+    // helix inside it (a helix: a long run of descending points; re-entries
+    // into cleared air take two). The chamfered part corners leave the stock
+    // corners out of the region, the core's entry ring had vertices only
+    // there and it helixed in inside on every level.
+    let (mut run, mut longest) = (0usize, 0usize);
+    for q in &tp.points {
+        let inside = q.role == crate::cam::toolpath::MoveRole::Plunge
+            && q.position.z < st.max.z - 1.5
+            && beyond(q.position) <= 0.0;
+        run = if inside { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    assert!(longest <= 4, "helix inside the stock ({longest} descending points) instead of an entry from outside");
+}
+
+#[test]
+fn stock_material_recalculates_every_operation_and_is_saved() {
+    use crate::cam::tool_library::Material;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bolted_flange.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let feeds = |s: &AppState| s.cam_engine.operations.iter().map(|o| o.feed_rate).collect::<Vec<_>>();
+    let alu = feeds(&s);
+    assert!(!alu.is_empty());
+    // Steel: every operation takes the steel tool values (vc 75 vs 500 m/min).
+    let n = s.set_workpiece_material(Material::S235);
+    assert_eq!(n, s.cam_engine.operations.iter().filter(|o| o.tool_id.is_some()).count());
+    let steel = feeds(&s);
+    assert!(steel.iter().zip(&alu).all(|(st, al)| st < al), "steel {steel:?} alu {alu:?}");
+    assert_eq!(s.set_workpiece_material(Material::S235), 0, "same material: nothing to do");
+    // Saved with the project and loaded back.
+    let file = s.cam.to_project(None, &s.scene);
+    assert_eq!(file.material, Some(Material::S235));
+    let json = serde_json::to_string(&file).unwrap();
+    let back: crate::cam::project::CamProjectFile = serde_json::from_str(&json).unwrap();
+    s.cam.library_material = Material::Aluminum;
+    s.cam.apply_project(&mut s.scene, &back).unwrap();
+    assert_eq!(s.cam.library_material, Material::S235);
+}
+
+#[test]
+fn facing_spiral_plans_on_the_flange_top() {
+    use crate::cam::operations::{FacePattern, OperationKind as K};
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bolted_flange.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = crate::cam::stock_spec::StockSpec { x_neg: 1.0, x_pos: 1.0, y_neg: 1.0, y_pos: 1.0, z_neg: 0.0, z_pos: 1.0, ..Default::default() };
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let ids: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == K::FaceMilling).map(|o| o.id).collect();
+    assert!(!ids.is_empty(), "no facing operation");
+    for id in &ids {
+        s.cam_engine.operation_mut(*id).unwrap().face_pattern = FacePattern::Spiral;
+    }
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    for id in &ids {
+        let o = s.cam_engine.operation(*id).unwrap();
+        let tp = o.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("no path: {:?}", o.strategy_notes));
+        assert!(
+            !o.strategy_notes.iter().any(|n| n.contains("Spirale nicht möglich")),
+            "fell back to zig-zag: {:?}",
+            o.strategy_notes
+        );
+        assert!(tp.points.iter().any(|q| q.motion == crate::cam::toolpath::MotionType::Feed));
+    }
+}
+
+/// Adaptive profiling in a thin (1 mm) and a wider (5 mm) stock band: the
+/// own core clears both itself, no fallback to the plain contour pass.
+#[test]
+fn adaptive_profile_in_a_thin_stock_band_is_cleared_by_the_core() {
+    use crate::cam::operations::OperationKind as K;
+    for al in [1.0, 5.0] {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+        let mut s = headless_state();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+        s.replace_model(doc, scene);
+        assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+        s.stock_spec = crate::cam::stock_spec::StockSpec {
+            x_neg: al,
+            x_pos: al,
+            y_neg: al,
+            y_pos: al,
+            z_neg: 0.0,
+            z_pos: 1.0,
+            ..Default::default()
+        };
+        commands::create_stock_from_spec(&mut s).unwrap();
+        let f = s.cam_engine.features.iter().find(|f| f.name.starts_with("Außenkontur")).unwrap().id;
+        s.cam_engine.selected_feature = Some(f);
+        assert_eq!(run(&mut s, "strat.contour").0, Dispatch::Ran);
+        for o in s.cam_engine.operations.iter_mut().filter(|o| o.kind == K::ContourMilling) {
+            o.adaptive_profile = true;
+        }
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let o = s.cam_engine.operations.iter().find(|o| o.kind == K::ContourMilling).unwrap();
+        assert!(o.toolpath_id.is_some(), "allowance {al}: no path {:?}", o.strategy_notes);
+        let note = o.strategy_notes.iter().any(|n| n.contains("normale Konturbahn"));
+        assert!(!note, "allowance {al}: {:?}", o.strategy_notes);
+    }
+}
+
+/// A 90° chamfer mill (pointed tip, Ø6, flute 6) added to the test library.
+fn add_chamfer_mill(s: &mut AppState) {
+    let t: crate::cam::tool_library::LibraryTool = serde_json::from_value(serde_json::json!({
+        "number": 83, "name": "Fasenfräser D6 90°", "kind": "chamfer_mill", "diameter": 6.0,
+        "flutes": 3, "flute_length": 6.0, "overall_length": 50.0, "tip_angle_deg": 90.0
+    }))
+    .unwrap();
+    s.cam.tool_library.tools.push(t);
+    s.cam.sync_tools_from_library(&mut s.scene).unwrap();
+}
+
+/// Feeds of an operation's path and the horizontal distance of each to the
+/// feature's edge chain.
+fn feeds_and_edge_distance(s: &AppState, op: &crate::cam::operations::CamOperation) -> Vec<(glam::DVec3, f64)> {
+    let f = s.cam_engine.feature(op.feature_id).unwrap();
+    let edge: Vec<(f64, f64)> = f.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
+    let n = edge.len();
+    let dist = |x: f64, y: f64| {
+        (0..n)
+            .map(|i| {
+                let (a, b) = (edge[i], edge[(i + 1) % n]);
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let l2 = dx * dx + dy * dy;
+                let t = if l2 > 1e-18 { (((x - a.0) * dx + (y - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                (x - a.0 - t * dx).hypot(y - a.1 - t * dy)
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes))).unwrap();
+    tp.points
+        .iter()
+        .filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed)
+        .map(|p| (p.position, dist(p.position.x, p.position.y)))
+        .collect()
+}
+
+/// Fasen, Fall A, outer edge: the outer contour of the Sample Plate broken
+/// with b 0.5 / e 0.5 and a pointed 90° chamfer mill — the tip 1.0 below the
+/// edge, the axis 0.5 beside it; the chamfer it is meant to cut is no part
+/// violation, the path is accepted.
+#[test]
+fn chamfer_breaks_the_outer_edge() {
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    add_chamfer_mill(&mut s);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let contour = s.cam_engine.operations.iter().find(|o| o.kind == K::ContourMilling).expect("outer contour").feature_id;
+    s.cam_engine.select_feature_only(contour);
+    assert_eq!(run(&mut s, "strat.chamfer").0, Dispatch::Ran);
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == K::Chamfering).unwrap_or_else(|| panic!("{}", s.status)).clone();
+    let tool = s.cam.tools[&op.tool_id.expect("a chamfer mill")].clone();
+    assert_eq!(tool.kind, crate::cam::tool::ToolKind::ChamferMill);
+    let f = s.cam_engine.feature(op.feature_id).unwrap();
+    assert!(f.chamfer.is_some_and(|g| g.part_inside && g.model_width.is_none()));
+    let edge_z = f.boundary_polyline[0].z;
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(op.id).unwrap().clone();
+    assert!(!op.strategy_notes.iter().any(|n| n.starts_with("Bahn verworfen")), "{:?}", op.strategy_notes);
+    let feeds = feeds_and_edge_distance(&s, &op);
+    let low = feeds.iter().map(|(p, _)| p.z).fold(f64::INFINITY, f64::min);
+    assert!((low - (edge_z - 1.0)).abs() < 1e-6, "tip {low:.3}, edge {edge_z:.3}");
+    // On the full depth the axis runs 0.5 beside the edge (polygon chords:
+    // a little more on arcs).
+    for (p, d) in feeds.iter().filter(|(p, _)| (p.z - low).abs() < 1e-6) {
+        assert!((0.5 - 1e-6..=0.6).contains(d), "axis {d:.3} from the edge at {p:?}");
+    }
+}
+
+/// Fasen, Fall A, opening: a pocket's edge is broken from inside (part
+/// outside the outline, the outline lifted to the pocket top).
+#[test]
+fn chamfer_breaks_a_pocket_edge_from_inside() {
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    add_chamfer_mill(&mut s);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    // A closed rectangular pocket.
+    let pocket = s
+        .cam_engine
+        .features
+        .iter()
+        .find(|f| f.kind == crate::cam::feature::FeatureKind::Pocket && f.boundary_polyline.len() >= 4 && f.name.contains("Tasche"))
+        .expect("a pocket")
+        .clone();
+    s.cam_engine.select_feature_only(pocket.id);
+    assert_eq!(run(&mut s, "strat.chamfer").0, Dispatch::Ran);
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == K::Chamfering).unwrap_or_else(|| panic!("{}", s.status)).clone();
+    let f = s.cam_engine.feature(op.feature_id).unwrap().clone();
+    assert!(f.chamfer.is_some_and(|g| !g.part_inside));
+    let top = pocket.position.z + pocket.dimensions.depth;
+    assert!(f.boundary_polyline.iter().all(|p| (p.z - top).abs() < 1e-6), "edge at the pocket top {top}");
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(op.id).unwrap().clone();
+    assert!(!op.strategy_notes.iter().any(|n| n.starts_with("Bahn verworfen")), "{:?}", op.strategy_notes);
+    // Inside the opening: every feed point inside the outline.
+    let edge: Vec<(f64, f64)> = f.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
+    let inside = |x: f64, y: f64| {
+        let n = edge.len();
+        let mut ins = false;
+        for i in 0..n {
+            let (a, b) = (edge[i], edge[(i + 1) % n]);
+            if (a.1 > y) != (b.1 > y) && x < a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1) {
+                ins = !ins;
+            }
+        }
+        ins
+    };
+    for (p, d) in feeds_and_edge_distance(&s, &op).iter().filter(|(p, _)| p.z < top - 0.9) {
+        assert!(inside(p.x, p.y) && *d > 0.45, "feed {p:?} {d:.3}");
+    }
+}
+
+/// Fasen, Fall B: the chamfers of the model are features of their own (not
+/// inclined planar faces); the auto plan chamfers them with a 90° chamfer
+/// mill, the paths pass every check (the cone runs on the model's chamfer).
+/// Without a fitting chamfer mill a finding says which one is needed.
+#[test]
+fn model_chamfers_are_recognised_and_planned() {
+    use crate::cam::feature::FeatureKind as F;
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/chamfer_plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let chamfers: Vec<_> = s.cam_engine.features.iter().filter(|f| f.kind == F::Chamfer).cloned().collect();
+    assert_eq!(chamfers.len(), 2, "{:?}", s.cam_engine.features.iter().map(|f| (f.kind, f.name.clone())).collect::<Vec<_>>());
+    let outer = chamfers.iter().find(|f| f.chamfer.unwrap().part_inside).expect("outer chamfer");
+    let rim = chamfers.iter().find(|f| !f.chamfer.unwrap().part_inside).expect("pocket rim chamfer");
+    let g = outer.chamfer.unwrap();
+    assert!((g.model_width.unwrap() - 1.0).abs() < 0.02 && (g.model_half_angle_deg.unwrap() - 45.0).abs() < 0.5, "{g:?}");
+    assert!((rim.chamfer.unwrap().model_width.unwrap() - 0.5).abs() < 0.02);
+    // The virtual sharp edge: the plate outline at the top.
+    assert!(outer.boundary_polyline.iter().all(|p| (p.z - 10.0).abs() < 1e-6));
+    let (x0, x1) = outer.boundary_polyline.iter().fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p.x), m.1.max(p.x)));
+    assert!((x0 - 0.0).abs() < 0.02 && (x1 - 80.0).abs() < 0.02, "{x0} {x1}");
+    // No inclined planar face left over from the chamfer faces.
+    assert!(
+        !s.cam_engine.features.iter().any(|f| f.kind == F::PlanarFace && f.orientation.z < 0.99 && f.orientation.z > 0.1),
+        "chamfer faces taken as inclined planar faces"
+    );
+    commands::create_stock_from_spec(&mut s).unwrap();
+    // Without a chamfer mill: a finding, no path.
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let ch: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == K::Chamfering).collect();
+    assert_eq!(ch.len(), 2);
+    assert!(ch.iter().all(|o| o.tool_id.is_none() && o.strategy_notes.iter().any(|n| n.contains("90°"))), "{:?}", ch.iter().map(|o| &o.strategy_notes).collect::<Vec<_>>());
+    // With one: both planned and their paths accepted.
+    add_chamfer_mill(&mut s);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    // The outer contour runs on the walls below the chamfer (80×50) and
+    // leaves the chamfer to the Fasen operation.
+    let contour = s.cam_engine.operations.iter().find(|o| o.kind == K::ContourMilling).expect("contour op");
+    assert!(contour.toolpath_id.is_some(), "contour: {:?}", contour.strategy_notes);
+    let cf = s.cam_engine.feature(contour.feature_id).unwrap();
+    assert!((cf.dimensions.primary - 80.0).abs() < 0.05 && (cf.dimensions.secondary - 50.0).abs() < 0.05, "{}", cf.name);
+    for o in s.cam_engine.operations.iter().filter(|o| o.kind == K::Chamfering) {
+        assert!(o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes);
+        let f = s.cam_engine.feature(o.feature_id).unwrap();
+        let g = f.chamfer.unwrap();
+        let low = feeds_and_edge_distance(&s, o).iter().map(|(p, _)| p.z).fold(f64::INFINITY, f64::min);
+        // Tip: chamfer height (b at 45°) + tip offset 0.5 below the top.
+        assert!((low - (10.0 - g.model_width.unwrap() - 0.5)).abs() < 0.03, "{}: tip {low:.3}", o.name);
+    }
+}
+
+/// Feeds of an operation's path and their horizontal distance to the
+/// feature's open edge chain (no closing segment).
+fn feeds_and_open_edge_distance(s: &AppState, op: &crate::cam::operations::CamOperation) -> Vec<(glam::DVec3, f64)> {
+    let f = s.cam_engine.feature(op.feature_id).unwrap();
+    let edge: Vec<(f64, f64)> = f.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
+    let dist = |x: f64, y: f64| {
+        edge.windows(2)
+            .map(|w| {
+                let (a, b) = (w[0], w[1]);
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let l2 = dx * dx + dy * dy;
+                let t = if l2 > 1e-18 { (((x - a.0) * dx + (y - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                (x - a.0 - t * dx).hypot(y - a.1 - t * dy)
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes))).unwrap();
+    tp.points
+        .iter()
+        .filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed)
+        .map(|p| (p.position, dist(p.position.x, p.position.y)))
+        .collect()
+}
+
+/// Fasen, Fall B, a wire chamfered in part: the front top edge of a plate
+/// (1 × 45°) is an open chamfer feature along the front, part on its right;
+/// planned, its path runs past both ends and passes every check.
+#[test]
+fn partial_model_chamfer_is_an_open_chamfer() {
+    use crate::cam::feature::FeatureKind as F;
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/chamfer_front.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    // The outer contour follows the walls below the chamfer (60×40), not
+    // the top face (60×39).
+    let outer = s.cam_engine.features.iter().find(|f| f.is_outer_part_contour()).expect("outer contour");
+    assert!((outer.dimensions.primary - 60.0).abs() < 0.05 && (outer.dimensions.secondary - 40.0).abs() < 0.05, "{}", outer.name);
+    assert!(outer.boundary_polyline.iter().all(|p| (p.z - 10.0).abs() < 1e-6));
+    assert!((outer.dimensions.depth - 10.0).abs() < 0.05, "depth {}", outer.dimensions.depth);
+    let ch: Vec<_> = s.cam_engine.features.iter().filter(|f| f.kind == F::Chamfer).cloned().collect();
+    assert_eq!(ch.len(), 1, "{:?}", s.cam_engine.features.iter().map(|f| (f.kind, f.name.clone())).collect::<Vec<_>>());
+    let f = &ch[0];
+    let g = f.chamfer.unwrap();
+    assert!(g.open && (g.model_width.unwrap() - 1.0).abs() < 0.02, "{g:?}");
+    // The virtual sharp edge: the front (y 0) at the top, run +X (part on its right... seen from
+    // above with +Y away: running −X puts the part (y > 0) on the right).
+    let e = &f.boundary_polyline;
+    assert!(e.iter().all(|p| p.y.abs() < 0.02 && (p.z - 10.0).abs() < 1e-6), "{e:?}");
+    assert!(e[0].x > e[e.len() - 1].x, "run −X: {e:?}");
+    commands::create_stock_from_spec(&mut s).unwrap();
+    add_chamfer_mill(&mut s);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == K::Chamfering).unwrap_or_else(|| {
+        panic!(
+            "chamfer op: ops {:?} findings {:?} status {}",
+            s.cam_engine.operations.iter().map(|o| (o.kind, o.name.clone())).collect::<Vec<_>>(),
+            s.cam_engine.machine_findings.iter().map(|f| (f.feature_name.clone(), f.reason.clone())).collect::<Vec<_>>(),
+            s.status
+        )
+    }).clone();
+    assert!(op.toolpath_id.is_some(), "{:?}", op.strategy_notes);
+    let contour = s.cam_engine.operations.iter().find(|o| o.kind == K::ContourMilling).expect("contour op");
+    assert!(contour.toolpath_id.is_some(), "contour: {:?}", contour.strategy_notes);
+    let feeds = feeds_and_open_edge_distance(&s, &op);
+    let low = feeds.iter().map(|(p, _)| p.z).fold(f64::INFINITY, f64::min);
+    assert!((low - 8.5).abs() < 0.03, "tip {low:.3}");
+    let bottom: Vec<_> = feeds.iter().filter(|(p, _)| (p.z - low).abs() < 1e-6).collect();
+    // Axis 0.5 in front of the edge; run past both ends by D_cap/2 + 0.5 = 2.0.
+    assert!(bottom.iter().all(|(p, _)| (p.y + 0.5).abs() < 1e-6), "{bottom:?}");
+    let (x0, x1) = bottom.iter().fold((f64::MAX, f64::MIN), |m, (p, _)| (m.0.min(p.x), m.1.max(p.x)));
+    assert!((x0 + 2.0).abs() < 0.03 && (x1 - 62.0).abs() < 0.03, "{x0} {x1}");
+}
+
+/// Fasen, Fall A, open edge chain: Alt pick of the plate's back top edge is
+/// that edge alone (corners are not tangent), Alt+Shift on the right top
+/// edge joins it; the Fasen tile plans the run and its path passes the
+/// checks: axis 0.5 beside the edges, tip 1.0 below, run past both ends.
+#[test]
+fn alt_picked_edges_are_chamfered_as_an_open_chain() {
+    use crate::cam::operations::OperationKind as K;
+    use crate::viewport::viewport::HoverChain;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/chamfer_front.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    add_chamfer_mill(&mut s);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let obj = s.scene.objects.iter().find(|o| o.cad_body_id.is_some() && o.mesh_id.is_some()).unwrap().clone();
+    let mesh = obj.mesh_id.unwrap();
+    let lines = s.scene.edge_lines.get(&mesh).unwrap().clone();
+    let at = |pred: &dyn Fn(&glam::DVec3) -> bool| {
+        lines.iter().position(|l| l.points.iter().all(|p| (p.z - 10.0).abs() < 1e-3 && pred(p))).expect("edge")
+    };
+    let pick = |s: &mut AppState, line: usize, additive: bool| {
+        let chain = crate::cam::feature_recognition::edge_chain::edge_run(&lines, line, glam::DVec3::Z, true, None).expect("run");
+        let hc = HoverChain {
+            object_id: obj.id,
+            body_id: obj.cad_body_id.unwrap(),
+            mesh_id: mesh,
+            world: s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY),
+            up_local: glam::DVec3::Z,
+            chain,
+            edge_run: true,
+        };
+        s.apply_chain_pick(&hc, additive);
+    };
+    let back = at(&|p| (p.y - 40.0).abs() < 1e-3);
+    pick(&mut s, back, false);
+    let one = s.cam_engine.feature(s.cam_engine.marked_features()[0]).unwrap().clone();
+    assert!(one.chamfer.is_some_and(|g| g.open && g.model_width.is_none()), "{}", s.status);
+    assert_eq!(one.boundary_polyline.len(), 2);
+    // Part on the right: along the back edge that is running +X.
+    assert!(one.boundary_polyline[1].x > one.boundary_polyline[0].x);
+    let right = at(&|p| (p.x - 60.0).abs() < 1e-3);
+    pick(&mut s, right, true);
+    let marked = s.cam_engine.marked_features();
+    assert_eq!(marked.len(), 1, "joined: {}", s.status);
+    let run_f = s.cam_engine.feature(marked[0]).unwrap().clone();
+    assert_eq!(run_f.boundary_polyline.len(), 3, "{:?}", run_f.boundary_polyline);
+    assert_eq!(run(&mut s, "strat.chamfer").0, Dispatch::Ran);
+    let op = s
+        .cam_engine
+        .operations
+        .iter()
+        .find(|o| o.kind == K::Chamfering && o.feature_id == run_f.id)
+        .unwrap_or_else(|| panic!("{}", s.status))
+        .clone();
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(op.id).unwrap().clone();
+    assert!(!op.strategy_notes.iter().any(|n| n.starts_with("Bahn verworfen")), "{:?}", op.strategy_notes);
+    let feeds = feeds_and_open_edge_distance(&s, &op);
+    let low = feeds.iter().map(|(p, _)| p.z).fold(f64::INFINITY, f64::min);
+    assert!((low - 9.0).abs() < 1e-6, "tip {low:.3}");
+    let bottom: Vec<_> = feeds.iter().filter(|(p, _)| (p.z - low).abs() < 1e-6).collect();
+    for (p, d) in &bottom {
+        assert!((0.5 - 1e-6..=0.5 + 1e-6).contains(d) || p.x < 0.0 || p.y < 1.0, "axis {d:.3} at {p:?}");
+    }
+    // Run-out: D_cap/2 + 0.5 = 1.5 past the back-left and the front-right end.
+    assert!(bottom.iter().any(|(p, _)| p.x < -1.4), "no run-out at the left");
+    assert!(bottom.iter().any(|(p, _)| p.y < 1.0 - 1.4), "no run-out at the front");
+}
+
+/// Playback goes on with the next operation of the plan when a path ends;
+/// after the last one it stops, or with loop starts the first again.
+#[test]
+fn playback_continues_with_the_next_operation() {
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let order: Vec<_> = s.cam.toolpaths_for_playback(&s.cam_engine).into_iter().map(|(id, _)| id).collect();
+    assert!(order.len() >= 2, "{order:?}");
+    let _ = s.select_toolpath_gui(order[0]);
+    s.cam.playback.loop_playback = false;
+    s.cam.playback.progress = 0.999;
+    s.cam.playback.playing = true;
+    s.cam.playback.speed = 1.0e6;
+    s.cam.tick_playback(0.1);
+    assert!(std::mem::take(&mut s.cam.playback.reached_end));
+    s.play_next_operation();
+    assert_eq!(s.cam.active_toolpath, Some(order[1]));
+    assert!(s.cam.playback.playing && s.cam.playback.progress == 0.0);
+    // Last operation: stops without loop, the first again with it.
+    let last = *order.last().unwrap();
+    let _ = s.select_toolpath_gui(last);
+    s.cam.playback.playing = false;
+    s.play_next_operation();
+    assert_eq!(s.cam.active_toolpath, Some(last));
+    assert!(!s.cam.playback.playing);
+    s.cam.playback.loop_playback = true;
+    s.play_next_operation();
+    assert_eq!(s.cam.active_toolpath, Some(order[0]));
+    assert!(s.cam.playback.playing);
+}
+
+/// After a pause (seek rebuild) the rest material is shown again: what was
+/// removed stays visible.
+#[test]
+fn rest_material_stays_visible_after_a_pause() {
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    s.cam.show_remaining_mesh = true;
+    let first = s.cam.toolpaths_for_playback(&s.cam_engine)[0].0;
+    let _ = s.select_toolpath_gui(first);
+    // Pause half way: the rebuild is requested (hidden while stale) …
+    s.cam.request_seek_progress(&mut s.scene, 0.5);
+    let oid = s.cam.remaining_object_id().expect("rest object");
+    assert!(!s.scene.get(oid).unwrap().visible);
+    // … and the rebuilt rest material is visible again.
+    assert!(s.cam.flush_pending_seek(&mut s.scene));
+    assert!(s.scene.get(oid).unwrap().visible, "rest material hidden after the pause");
+}
+
+/// Adaptive clearing around an island (bolted flange F4, stock 2 mm over):
+/// the core's clearing left wedges up to ~4 mm before its finishing ring
+/// round the boss (ae 4.12 instead of 1.2 over 2 m). Approach rings take
+/// them in steps of ae first — no engagement above 1.25 · ae; the planning
+/// guards (no plunge, ≤ stepdown, part not touched) accept the path.
+#[test]
+fn adaptive_takes_rest_wedges_at_an_island_in_steps() {
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bolted_flange.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = crate::cam::stock_spec::StockSpec {
+        x_neg: 2.0, x_pos: 2.0, y_neg: 2.0, y_pos: 2.0, z_neg: 0.0, z_pos: 2.0,
+        ..Default::default()
+    };
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let f4 = s.cam_engine.features.iter().find(|f| f.name.ends_with("F4")).unwrap().id;
+    s.cam_engine.select_feature_only(f4);
+    assert_eq!(run(&mut s, "strat.adaptive").0, Dispatch::Ran, "{}", s.status);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s
+        .cam_engine
+        .operations
+        .iter()
+        .find(|o| o.kind == crate::cam::operations::OperationKind::AdaptiveClearing)
+        .expect("adaptive operation");
+    assert!(op.toolpath_id.is_some(), "no path: {:?}", op.strategy_notes);
+    let over: Vec<_> =
+        op.strategy_notes.iter().filter(|n| n.starts_with(crate::cam::engagement_angle::NOTE_PREFIX)).collect();
+    assert!(over.is_empty(), "{over:?}");
+}
+
+/// Planfräsen „Trochoidal“ beside an island (bolted flange F4): the adaptive
+/// core keeps the Planfräsen island distance (tool radius + margin) its
+/// keep-out check uses — the path was refused before (0.18 mm inside).
+#[test]
+fn trochoidal_facing_keeps_the_island_distance_of_planfraesen() {
+    use crate::cam::operations::{FacePattern, OperationKind as K};
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bolted_flange.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = crate::cam::stock_spec::StockSpec {
+        x_neg: 2.0, x_pos: 2.0, y_neg: 2.0, y_pos: 2.0, z_neg: 0.0, z_pos: 2.0,
+        ..Default::default()
+    };
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let f4 = s.cam_engine.features.iter().find(|f| f.name.ends_with("F4")).unwrap().id;
+    s.cam_engine.select_feature_only(f4);
+    assert_eq!(run(&mut s, "strat.face").0, Dispatch::Ran, "{}", s.status);
+    for o in s.cam_engine.operations.iter_mut().filter(|o| o.kind == K::FaceMilling) {
+        o.face_pattern = FacePattern::Trochoidal;
+    }
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == K::FaceMilling).expect("face operation");
+    assert!(op.toolpath_id.is_some(), "no path: {:?}", op.strategy_notes);
+}
+
+/// A chamfer whose edge still stands in stock (the contour before it has no
+/// path) is said when the paths are generated — in the status and on the
+/// operation, not only at the export; with the contour milled first, nothing.
+#[test]
+fn chamfer_in_standing_stock_is_said_at_generation() {
+    use crate::cam::operations::OperationKind as K;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    add_chamfer_mill(&mut s);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let contour = s.cam_engine.operations.iter().find(|o| o.kind == K::ContourMilling).expect("outer contour").feature_id;
+    s.cam_engine.select_feature_only(contour);
+    assert_eq!(run(&mut s, "strat.chamfer").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let note = crate::cam::session::CHAMFER_NOT_FREE_NOTE;
+    let chamfer_op = |s: &AppState| s.cam_engine.operations.iter().find(|o| o.kind == K::Chamfering).unwrap().clone();
+    let op = chamfer_op(&s);
+    assert!(op.toolpath_id.is_some(), "{} / {:?}", s.status, op.strategy_notes);
+    assert!(!op.strategy_notes.iter().any(|n| n.starts_with(note)), "{:?}", op.strategy_notes);
+    assert!(!s.status.contains(note), "{}", s.status);
+    // The contour's path gone: the stock beside the edge stands.
+    for o in s.cam_engine.operations.iter_mut().filter(|o| o.kind != K::Chamfering) {
+        o.toolpath_id = None;
+    }
+    let msg = s.cam.after_generation_inputs(&mut s.cam_engine, String::new());
+    assert!(msg.contains(note), "{msg}");
+    let op = chamfer_op(&s);
+    let n = op.strategy_notes.iter().find(|n| n.starts_with(note)).unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
+    assert!(n.contains("Kontur/Planfräsen") && n.contains("Export gesperrt"), "{n}");
+    // Once only, also when checked again.
+    s.cam.after_generation_inputs(&mut s.cam_engine, String::new());
+    assert_eq!(chamfer_op(&s).strategy_notes.iter().filter(|n| n.starts_with(note)).count(), 1);
+}
+
+/// lobe_chamfer (top split into three coplanar pieces): the outer contour
+/// runs round the whole outline (not only the largest piece), so after the
+/// auto plan (facing, contour) the outline chamfer is cut within its depth.
+#[test]
+fn split_top_contour_then_chamfer() {
+    use crate::cam::operations::OperationKind as K;
+    use crate::cam::FeatureKind;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/phase7_1/lobe_chamfer.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let c = s.cam_engine.features.iter().find(|f| f.kind == FeatureKind::Contour).unwrap();
+    let (x0, x1, y0, y1) = c.boundary_polyline.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |m, p| {
+        (m.0.min(p.x), m.1.max(p.x), m.2.min(p.y), m.3.max(p.y))
+    });
+    assert!(
+        (x0 + 30.0).abs() < 0.1 && (x1 - 30.0).abs() < 0.1 && (y0 + 30.0).abs() < 0.1 && (y1 - 80.0).abs() < 0.1,
+        "outline of the whole part: x {x0}..{x1} y {y0}..{y1}"
+    );
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    add_chamfer_mill(&mut s);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let chamfer = s
+        .cam_engine
+        .features
+        .iter()
+        .find(|f| f.kind == FeatureKind::Chamfer && f.chamfer.is_some_and(|g| g.part_inside))
+        .unwrap()
+        .id;
+    s.cam_engine.select_feature_only(chamfer);
+    assert_eq!(run(&mut s, "strat.chamfer").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let ops: Vec<_> = s.cam_engine.operations.iter().map(|o| (o.kind, o.toolpath_id.is_some())).collect();
+    for kind in [K::ContourMilling, K::Chamfering] {
+        let o = s
+            .cam_engine
+            .operations
+            .iter()
+            .find(|o| o.kind == kind && (kind != K::Chamfering || o.feature_id == chamfer))
+            .unwrap_or_else(|| panic!("{kind:?} missing: {ops:?}"));
+        assert!(o.toolpath_id.is_some(), "{kind:?}: {} / {:?}", s.status, o.strategy_notes);
+        assert!(
+            !o.strategy_notes.iter().any(|n| n.starts_with(crate::cam::session::CHAMFER_NOT_FREE_NOTE)),
+            "{:?}",
+            o.strategy_notes
+        );
+    }
+}
+
+/// The Gravieren tile plans a marked engraving (and refuses a pocket).
+#[test]
+fn engrave_tile_plans_the_marked_engraving() {
+    use crate::cam::operations::OperationKind as K;
+    use crate::cam::FeatureKind;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/engraved_cylinder.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let Some(g) = s.cam_engine.features.iter().find(|f| f.kind == FeatureKind::Engraving).map(|f| f.id) else {
+        // +Z holds no engraving on this part in file coordinates: nothing to test.
+        let kinds: Vec<_> = s.cam_engine.features.iter().map(|f| f.kind).collect();
+        panic!("no engraving recognised: {kinds:?}");
+    };
+    s.cam_engine.select_feature_only(g);
+    assert_eq!(run(&mut s, "strat.engrave").0, Dispatch::Ran, "{}", s.status);
+    assert!(
+        s.cam_engine.operations.iter().any(|o| o.kind == K::Engraving && o.feature_id == g),
+        "{}",
+        s.status
+    );
+}
+
+/// Browser multi-selection: several operations deleted at once, with their
+/// paths; one status line for all.
+#[test]
+fn delete_several_operations_at_once() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let ids: Vec<_> = s.cam_engine.operation_order.iter().take(2).copied().collect();
+    let n = s.cam_engine.operations.len();
+    assert!(n >= 3, "{n} operations");
+    let paths: Vec<_> = ids.iter().filter_map(|id| s.cam_engine.operation(*id).and_then(|o| o.toolpath_id)).collect();
+    assert_eq!(s.delete_operations(&ids), 2);
+    assert_eq!(s.cam_engine.operations.len(), n - 2);
+    assert!(ids.iter().all(|id| s.cam_engine.operation(*id).is_none()));
+    assert!(paths.iter().all(|t| !s.cam.toolpaths.contains_key(t)), "paths of the deleted operations stay");
+    assert!(s.status.starts_with("2 Operationen gelöscht"), "{}", s.status);
+}

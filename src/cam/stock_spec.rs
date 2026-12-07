@@ -1,0 +1,479 @@
+//! Rohteil-Dialog: form (rectangular / round), sizing (from the workpiece
+//! with allowances, or exact dimensions) → [`StockBox`].
+//!
+//! Exact dimensions are placed centred on the workpiece in XY; the stock top
+//! lies `top` above the workpiece top. A stock that does not hold the
+//! workpiece is refused (for round stock: every workpiece vertex inside the
+//! circle; the rectangular check is the session's containment check).
+
+use crate::cam::stock::StockBox;
+use crate::geometry::bounding_box::Aabb;
+use glam::{DVec3, dvec3};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StockForm {
+    Rect,
+    Round,
+}
+
+/// Axis of a round stock (2026-12-06). `Auto`: the rotary axis when the
+/// part is clamped on it, else the axis of a round cross-section (two about
+/// equal extents: the third), else Z.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RoundAxis {
+    #[default]
+    Auto,
+    X,
+    Y,
+    Z,
+}
+
+impl RoundAxis {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "automatisch",
+            Self::X => "X",
+            Self::Y => "Y",
+            Self::Z => "Z",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StockSizing {
+    /// Workpiece envelope plus allowances.
+    FromPart,
+    /// Workpiece envelope without allowance (round: the circle through the
+    /// outermost workpiece point).
+    PartOnly,
+    /// Given dimensions.
+    Exact,
+}
+
+/// Values of the dialog [mm]; kept between sessions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StockSpec {
+    pub form: StockForm,
+    pub sizing: StockSizing,
+    /// Rectangular allowances per side of the workpiece envelope.
+    pub x_neg: f64,
+    pub x_pos: f64,
+    pub y_neg: f64,
+    pub y_pos: f64,
+    /// Below the workpiece underside (0: flush) — rectangular and round.
+    pub z_neg: f64,
+    /// Above the workpiece top (from the workpiece + allowance). Exact
+    /// dimensions do not use it: the stock lies flush underneath, its top
+    /// allowance follows from the height.
+    pub z_pos: f64,
+    /// Round: allowance on the radius.
+    pub radial: f64,
+    /// Exact rectangular length X, width Y.
+    pub len_x: f64,
+    pub len_y: f64,
+    /// Exact round diameter.
+    pub diameter: f64,
+    /// Exact height (round: length along its axis).
+    pub height: f64,
+    /// Round: axis of the cylinder.
+    pub round_axis: RoundAxis,
+}
+
+impl Default for StockSpec {
+    fn default() -> Self {
+        Self {
+            form: StockForm::Rect,
+            sizing: StockSizing::FromPart,
+            x_neg: 2.0,
+            x_pos: 2.0,
+            y_neg: 2.0,
+            y_pos: 2.0,
+            // Underside flush with the workpiece by default (it lies on the
+            // table); stock below is entered when there is some.
+            z_neg: 0.0,
+            z_pos: 2.0,
+            radial: 2.0,
+            len_x: 0.0,
+            len_y: 0.0,
+            diameter: 0.0,
+            height: 0.0,
+            round_axis: RoundAxis::Auto,
+        }
+    }
+}
+
+/// Smallest radius around `c` (XY) holding every point.
+fn radius_around(c: DVec3, pts: &[DVec3]) -> f64 {
+    pts.iter()
+        .map(|p| (p.x - c.x).hypot(p.y - c.y))
+        .fold(0.0, f64::max)
+}
+
+/// Workpiece points for the round radius: mesh vertices, else the corners
+/// of the envelope (conservative).
+fn part_points(part: &Aabb, vertices: &[DVec3]) -> Vec<DVec3> {
+    if vertices.is_empty() {
+        vec![
+            dvec3(part.min.x, part.min.y, 0.0),
+            dvec3(part.max.x, part.min.y, 0.0),
+            dvec3(part.min.x, part.max.y, 0.0),
+            dvec3(part.max.x, part.max.y, 0.0),
+        ]
+    } else {
+        vertices.to_vec()
+    }
+}
+
+impl StockSpec {
+    /// Prefill the exact dimensions from the workpiece (envelope + the
+    /// allowances, rounded up to whole mm), so switching to „exakt“ starts
+    /// from a stock that fits.
+    pub fn prefill_exact(&mut self, part: &Aabb, vertices: &[DVec3]) {
+        let s = part.size();
+        let c = (part.min + part.max) * 0.5;
+        let up = |v: f64| (v - 1e-6).ceil().max(1.0);
+        self.len_x = up(s.x + self.x_neg + self.x_pos);
+        self.len_y = up(s.y + self.y_neg + self.y_pos);
+        self.diameter = up(2.0 * (radius_around(c, &part_points(part, vertices)) + self.radial));
+        self.height = up(s.z + self.z_pos + self.z_neg);
+    }
+
+    /// The stock for workpiece `part` (world envelope) with its mesh
+    /// `vertices` (world; empty → envelope corners).
+    pub fn build(&self, part: &Aabb, vertices: &[DVec3]) -> Result<StockBox, String> {
+        self.build_ex(part, vertices, None)
+    }
+
+    /// The round axis in effect: chosen, else `clamped` (the rotary axis the
+    /// part is clamped on), else the longest side of `part` (Z on a tie).
+    pub fn resolved_axis(&self, part: &Aabb, clamped: Option<DVec3>) -> usize {
+        match self.round_axis {
+            RoundAxis::X => 0,
+            RoundAxis::Y => 1,
+            RoundAxis::Z => 2,
+            RoundAxis::Auto => match clamped {
+                Some(a) => (0..3).max_by(|&i, &j| a[i].abs().total_cmp(&a[j].abs())).unwrap_or(2),
+                // Two about equal extents = a round cross-section: the axis is
+                // the third (bar along X → X, disc → Z); otherwise Z as before.
+                None => {
+                    let s = part.size();
+                    let same = |a: f64, b: f64| (a - b).abs() <= 0.05 * a.max(b);
+                    if same(s.y, s.z) && !same(s.x, s.y) {
+                        0
+                    } else if same(s.x, s.z) && !same(s.y, s.x) {
+                        1
+                    } else {
+                        2
+                    }
+                }
+            },
+        }
+    }
+
+    /// [`Self::build`] with the rotary axis the part is clamped on (round
+    /// stock along it on „automatisch“).
+    pub fn build_ex(&self, part: &Aabb, vertices: &[DVec3], clamped: Option<DVec3>) -> Result<StockBox, String> {
+        if self.form == StockForm::Round && self.resolved_axis(part, clamped) != 2 && self.sizing != StockSizing::PartOnly {
+            return self.build_round_across(part, vertices, self.resolved_axis(part, clamped));
+        }
+        if self.sizing == StockSizing::PartOnly {
+            let bare = StockSpec {
+                sizing: StockSizing::FromPart,
+                x_neg: 0.0,
+                x_pos: 0.0,
+                y_neg: 0.0,
+                y_pos: 0.0,
+                z_neg: 0.0,
+                z_pos: 0.0,
+                radial: 0.0,
+                ..self.clone()
+            };
+            return bare.build_ex(part, vertices, clamped);
+        }
+        let pos = |v: f64, what: &str| {
+            if v.is_finite() && v >= 0.0 {
+                Ok(v)
+            } else {
+                Err(format!("{what} muss ≥ 0 sein"))
+            }
+        };
+        let xn = pos(self.x_neg, "Aufmaß −X")?;
+        let xp = pos(self.x_pos, "Aufmaß +X")?;
+        let yn = pos(self.y_neg, "Aufmaß −Y")?;
+        let yp = pos(self.y_pos, "Aufmaß +Y")?;
+        let bottom = pos(self.z_neg, "Aufmaß −Z")?;
+        let top = pos(self.z_pos, "Aufmaß +Z")?;
+        let radial = pos(self.radial, "Aufmaß Radius")?;
+        let c = (part.min + part.max) * 0.5;
+        let z_top = part.max.z + top;
+        let (stock, z_bottom) = match (self.form, self.sizing) {
+            (StockForm::Rect, StockSizing::FromPart | StockSizing::PartOnly) => {
+                let aabb = Aabb {
+                    min: part.min - dvec3(xn, yn, bottom),
+                    max: part.max + dvec3(xp, yp, top),
+                };
+                let mut s = StockBox::from_aabb(aabb, 0.0);
+                s.margin = xn.min(xp).min(yn).min(yp);
+                (s, aabb.min.z)
+            }
+            (StockForm::Rect, StockSizing::Exact) => {
+                // The stock the user has: its sizes; centred on the workpiece
+                // in X/Y, underside flush with it (lying on the table) — the
+                // allowance on top follows from the height.
+                let (lx, ly, h) = (self.len_x, self.len_y, self.height);
+                if !(lx > 0.0 && ly > 0.0 && h > 0.0) {
+                    return Err("Länge, Breite und Höhe müssen > 0 sein".into());
+                }
+                let ps = part.size();
+                for (what, have, need) in [("Länge X", lx, ps.x), ("Breite Y", ly, ps.y), ("Höhe", h, ps.z)] {
+                    if have + 1e-6 < need {
+                        return Err(format!("Rohteil kleiner als Werkstück: {what} {have:.2} mm < {need:.2} mm"));
+                    }
+                }
+                let aabb = Aabb {
+                    min: dvec3(c.x - 0.5 * lx, c.y - 0.5 * ly, part.min.z),
+                    max: dvec3(c.x + 0.5 * lx, c.y + 0.5 * ly, part.min.z + h),
+                };
+                (StockBox::from_aabb(aabb, 0.0), aabb.min.z)
+            }
+            (StockForm::Round, sizing) => {
+                let pts = part_points(part, vertices);
+                let need = radius_around(c, &pts);
+                let (d, z_bottom) = match sizing {
+                    StockSizing::FromPart | StockSizing::PartOnly => (2.0 * (need + radial), part.min.z - bottom),
+                    StockSizing::Exact => {
+                        if !(self.diameter > 0.0 && self.height > 0.0) {
+                            return Err("Durchmesser und Höhe müssen > 0 sein".into());
+                        }
+                        let ph = part.size().z;
+                        if self.height + 1e-6 < ph {
+                            return Err(format!(
+                                "Rohteil kleiner als Werkstück: Höhe {:.2} mm < {ph:.2} mm",
+                                self.height
+                            ));
+                        }
+                        // Underside flush with the workpiece (see the rectangle).
+                        (self.diameter, part.min.z)
+                    }
+                };
+                if 0.5 * d + 1e-6 < need {
+                    return Err(format!(
+                        "Werkstück ragt aus dem runden Rohteil: benötigt Ø ≥ {:.2} mm",
+                        2.0 * need
+                    ));
+                }
+                let z_top = if sizing == StockSizing::Exact { z_bottom + self.height } else { z_top };
+                let mut s = StockBox::cylinder(dvec3(c.x, c.y, z_bottom), d, z_top - z_bottom);
+                s.margin = radial;
+                (s, z_bottom)
+            }
+        };
+        if z_bottom > part.min.z + 1e-6 {
+            return Err(format!(
+                "Rohteil zu niedrig: Unterseite {:.2} mm über der Werkstück-Unterseite",
+                z_bottom - part.min.z
+            ));
+        }
+        let mut stock = stock;
+        stock.bottom_flush = (z_bottom - part.min.z).abs() < 1e-6;
+        Ok(stock)
+    }
+
+    /// Round stock along X (`k` = 0) or Y (1): radius about the part's
+    /// centre line along that axis (+ radial allowance), length along it
+    /// with the −/+ allowances (`z_neg` / `z_pos`, labelled along the axis);
+    /// exact: Ø and length, starting at the part's − end.
+    fn build_round_across(&self, part: &Aabb, vertices: &[DVec3], k: usize) -> Result<StockBox, String> {
+        let pos = |v: f64, what: &str| if v.is_finite() && v >= 0.0 { Ok(v) } else { Err(format!("{what} muss ≥ 0 sein")) };
+        let neg = pos(self.z_neg, "Aufmaß −")?;
+        let plus = pos(self.z_pos, "Aufmaß +")?;
+        let radial = pos(self.radial, "Aufmaß Radius")?;
+        let mut axis = DVec3::ZERO;
+        axis[k] = 1.0;
+        let c = (part.min + part.max) * 0.5;
+        let pts = if vertices.is_empty() {
+            (0..8)
+                .map(|i| dvec3(
+                    if i & 1 == 0 { part.min.x } else { part.max.x },
+                    if i & 2 == 0 { part.min.y } else { part.max.y },
+                    if i & 4 == 0 { part.min.z } else { part.max.z },
+                ))
+                .collect()
+        } else {
+            vertices.to_vec()
+        };
+        let need = pts.iter().map(|p| { let d = *p - c; (d.length_squared() - d[k] * d[k]).max(0.0).sqrt() }).fold(0.0, f64::max);
+        let (d, lo, hi) = match self.sizing {
+            StockSizing::Exact => {
+                if !(self.diameter > 0.0 && self.height > 0.0) {
+                    return Err("Durchmesser und Länge müssen > 0 sein".into());
+                }
+                let pl = part.max[k] - part.min[k];
+                if self.height + 1e-6 < pl {
+                    return Err(format!("Rohteil kleiner als Werkstück: Länge {:.2} mm < {pl:.2} mm", self.height));
+                }
+                (self.diameter, part.min[k], part.min[k] + self.height)
+            }
+            _ => (2.0 * (need + radial), part.min[k] - neg, part.max[k] + plus),
+        };
+        if 0.5 * d + 1e-6 < need {
+            return Err(format!("Werkstück ragt aus dem runden Rohteil: benötigt Ø ≥ {:.2} mm", 2.0 * need));
+        }
+        let mut centre = c;
+        centre[k] = 0.5 * (lo + hi);
+        let mut s = StockBox::cylinder_along(centre, axis, d, hi - lo);
+        s.margin = radial;
+        Ok(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cam::stock::StockShape;
+
+    fn part() -> Aabb {
+        Aabb {
+            min: dvec3(0.0, 0.0, 0.0),
+            max: dvec3(100.0, 80.0, 27.0),
+        }
+    }
+
+    #[test]
+    fn rect_from_part_uses_the_allowances() {
+        let spec = StockSpec {
+            x_neg: 3.0,
+            x_pos: 5.0,
+            y_neg: 1.0,
+            y_pos: 4.0,
+            z_neg: 0.0,
+            z_pos: 1.5,
+            ..StockSpec::default()
+        };
+        let s = spec.build(&part(), &[]).unwrap();
+        assert_eq!(s.aabb.min, dvec3(-3.0, -1.0, 0.0));
+        assert_eq!(s.aabb.max, dvec3(105.0, 84.0, 28.5));
+        assert!(s.bottom_flush);
+        assert!(matches!(s.shape, StockShape::Aabb));
+    }
+
+    #[test]
+    fn part_only_is_the_envelope() {
+        // Allowances set but ignored.
+        let spec = StockSpec { sizing: StockSizing::PartOnly, x_pos: 10.0, ..StockSpec::default() };
+        let s = spec.build(&part(), &[]).unwrap();
+        assert_eq!(s.aabb.min, part().min);
+        assert_eq!(s.aabb.max, part().max);
+        assert!(s.bottom_flush);
+        let round = StockSpec { form: StockForm::Round, ..spec };
+        let verts = [dvec3(0.0, 40.0, 0.0), dvec3(100.0, 40.0, 0.0), dvec3(50.0, 0.0, 27.0)];
+        let s = round.build(&part(), &verts).unwrap();
+        let StockShape::Cylinder { radius, half_len, .. } = s.shape else { panic!() };
+        assert!((radius - 50.0).abs() < 1e-9 && (half_len - 13.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn rect_exact_is_centred_and_lies_flush() {
+        let spec = StockSpec {
+            sizing: StockSizing::Exact,
+            len_x: 110.0,
+            len_y: 90.0,
+            height: 30.0,
+            z_pos: 1.0,
+            ..StockSpec::default()
+        };
+        let s = spec.build(&part(), &[]).unwrap();
+        // Centred in X/Y, underside flush (the allowance on top follows:
+        // 30 − 27 = 3; the entered 1 plays no part).
+        assert_eq!(s.aabb.min, dvec3(-5.0, -5.0, 0.0));
+        assert_eq!(s.aabb.max, dvec3(105.0, 85.0, 30.0));
+        assert!(s.bottom_flush);
+        // Smaller than the workpiece: refused, naming the size.
+        let low = StockSpec { height: 20.0, ..spec.clone() };
+        let e = low.build(&part(), &[]).unwrap_err();
+        assert!(e.contains("Höhe 20.00 mm < 27.00 mm"), "{e}");
+        let short = StockSpec { len_x: 90.0, ..spec };
+        assert!(short.build(&part(), &[]).unwrap_err().contains("Länge X 90.00 mm < 100.00 mm"));
+    }
+
+    #[test]
+    fn round_from_part_holds_every_vertex() {
+        // A Ø60 disc: vertices on its circle, the envelope corners outside.
+        let verts: Vec<DVec3> = (0..36)
+            .map(|k| {
+                let a = k as f64 * 10f64.to_radians();
+                dvec3(50.0 + 30.0 * a.cos(), 40.0 + 30.0 * a.sin(), 0.0)
+            })
+            .collect();
+        let disc = Aabb { min: dvec3(20.0, 10.0, 0.0), max: dvec3(80.0, 70.0, 15.0) };
+        let spec = StockSpec { form: StockForm::Round, radial: 2.0, z_pos: 1.0, z_neg: 1.0, ..StockSpec::default() };
+        let s = spec.build(&disc, &verts).unwrap();
+        let StockShape::Cylinder { center, radius, half_len, .. } = s.shape else { panic!() };
+        assert!((radius - 32.0).abs() < 1e-9);
+        assert!((center.z - 7.5).abs() < 1e-9 && (half_len - 8.5).abs() < 1e-9);
+        assert!(s.contains_world(dvec3(50.0 + 31.9, 40.0, 5.0)));
+        assert!(!s.contains_world(dvec3(50.0 + 31.0, 40.0 + 31.0, 5.0)), "corner is air");
+        // Exact Ø too small → refused with the needed Ø.
+        let small = StockSpec { sizing: StockSizing::Exact, diameter: 55.0, height: 20.0, ..spec };
+        assert!(small.build(&disc, &verts).unwrap_err().contains("Ø ≥ 60.00"));
+        // Without vertices the envelope corners count (conservative).
+        let s = spec.build(&disc, &[]).unwrap();
+        let StockShape::Cylinder { radius, .. } = s.shape else { panic!() };
+        assert!((radius - (30.0 * 2f64.sqrt() + 2.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cylinder_ray_interval_is_exact() {
+        let s = StockBox::cylinder(dvec3(0.0, 0.0, 0.0), 20.0, 10.0);
+        // Down through the axis: z 10 … 0.
+        let (a, b) = s.ray_solid_interval(dvec3(0.0, 0.0, 20.0), -DVec3::Z).unwrap();
+        assert!((a - 10.0).abs() < 1e-9 && (b - 20.0).abs() < 1e-9);
+        // Outside the circle, inside the envelope corner: no material.
+        assert!(s.ray_solid_interval(dvec3(9.0, 9.0, 20.0), -DVec3::Z).is_none());
+        // Sideways along X at mid height: x −10 … 10.
+        let (a, b) = s.ray_solid_interval(dvec3(-30.0, 0.0, 5.0), DVec3::X).unwrap();
+        assert!((a - 20.0).abs() < 1e-9 && (b - 40.0).abs() < 1e-9);
+    }
+
+    /// 2026-12-06: round stock along X / Y — automatic takes the clamped
+    /// rotary axis, else the longest side; radius about the part's centre
+    /// line along the axis, length with the −/+ allowances; inside the
+    /// cylinder is material, the box corners are air; older files (no axis)
+    /// read as Z.
+    #[test]
+    fn round_stock_along_x_and_y() {
+        // A bar 100 long in X, Ø40 (its box; vertices on the circle).
+        let verts: Vec<DVec3> = (0..64)
+            .flat_map(|k| {
+                let a = std::f64::consts::TAU * k as f64 / 64.0;
+                [dvec3(0.0, 20.0 * a.cos(), 20.0 + 20.0 * a.sin()), dvec3(100.0, 20.0 * a.cos(), 20.0 + 20.0 * a.sin())]
+            })
+            .collect();
+        let bar = Aabb { min: dvec3(0.0, -20.0, 0.0), max: dvec3(100.0, 20.0, 40.0) };
+        let spec = StockSpec { form: StockForm::Round, radial: 2.0, z_neg: 3.0, z_pos: 5.0, ..StockSpec::default() };
+        assert_eq!(spec.resolved_axis(&bar, None), 0, "round cross-section in Y/Z");
+        let disc = Aabb { min: DVec3::ZERO, max: dvec3(60.0, 60.0, 15.0) };
+        assert_eq!(spec.resolved_axis(&disc, None), 2, "a disc stands on Z");
+        assert_eq!(spec.resolved_axis(&bar, Some(DVec3::Y)), 1, "clamped axis wins");
+        let s = spec.build_ex(&bar, &verts, None).unwrap();
+        let StockShape::Cylinder { center, radius, half_len, axis } = s.shape else { panic!("{:?}", s.shape) };
+        assert_eq!(axis, DVec3::X);
+        assert!((radius - 22.0).abs() < 1e-6 && (half_len - 54.0).abs() < 1e-9);
+        assert!((center - dvec3(51.0, 0.0, 20.0)).length() < 1e-9);
+        assert!(s.contains_world(dvec3(10.0, 0.0, 41.9)) && !s.contains_world(dvec3(10.0, 21.0, 41.0)), "corner is air");
+        assert!((s.aabb.min - dvec3(-3.0, -22.0, -2.0)).length() < 1e-6 && (s.aabb.max - dvec3(105.0, 22.0, 42.0)).length() < 1e-6);
+        // Along Y chosen.
+        let sy = StockSpec { round_axis: RoundAxis::Y, ..spec.clone() }.build_ex(&bar, &verts, None).unwrap();
+        let StockShape::Cylinder { axis, .. } = sy.shape else { panic!() };
+        assert_eq!(axis, DVec3::Y);
+        // Old file: no axis → Z.
+        let mut v = serde_json::to_value(&StockShape::Cylinder { center: DVec3::ZERO, radius: 1.0, half_len: 1.0, axis: DVec3::Z }).unwrap();
+        v.as_object_mut().unwrap().values_mut().for_each(|x| {
+            x.as_object_mut().map(|o| o.remove("axis"));
+        });
+        let old: StockShape = serde_json::from_value(v).unwrap();
+        assert!(matches!(old, StockShape::Cylinder { axis, .. } if axis == DVec3::Z));
+    }
+}

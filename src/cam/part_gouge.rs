@@ -1,0 +1,872 @@
+//! M47 — part gouge check before a toolpath is released.
+//!
+//! The finished part (workpiece render mesh) is sampled once per plan along
+//! vertical rays (≈ 0.5 mm grid). Every motion of a candidate toolpath sweeps
+//! the tool's cutting body; where that swept body overlaps part material the
+//! path would cut into the finished part and is refused.
+//!
+//! Tolerances: the swept body is checked with the radius reduced by
+//! [`PART_LATERAL_TOL_MM`] (chord error of the part tessellation — round walls
+//! are meshed slightly inside the true circle, the tool runs on the true
+//! circle) and the tip raised by [`PART_AXIAL_TOL_MM`]. Lateral gouges below
+//! the lateral tolerance and features finer than the ray grid are not seen.
+//!
+//! Vertical tool axis: exact analytic sweep per segment. Tilted axis: stamps
+//! every ≤ 0.5 mm along the segment (finite cylinder / ball-nose pieces).
+
+use crate::cam::heightfield::RemovalProfile;
+use crate::cam::rest_dexel::{
+    Column, ball_nose_intervals, ball_sweep_interval, cylinder_interval, flat_sweep_interval,
+    stadium_row_x,
+};
+use crate::cam::toolpath::Toolpath;
+use crate::geometry::bounding_box::Aabb;
+use crate::scene::object::ObjectKind;
+use crate::scene::scene::Scene;
+use glam::DVec3;
+
+/// Lateral tolerance [mm]: part tessellation chord error (import 0.2 mm) + margin.
+pub const PART_LATERAL_TOL_MM: f64 = 0.25;
+/// Axial tolerance [mm] (as the target/actual comparison).
+pub const PART_AXIAL_TOL_MM: f64 = 0.05;
+/// Ray grid spacing [mm].
+pub const PART_RAY_SPACING_MM: f64 = 0.5;
+
+/// First place where a toolpath cuts into the part.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GougeHit {
+    /// Ray position (world XY) and the top of the overlap (world Z).
+    pub at: DVec3,
+    /// Overlap length along the ray [mm].
+    pub depth: f64,
+    /// Index of the motion segment (end point index − 1).
+    pub segment: usize,
+}
+
+impl GougeHit {
+    pub fn message_de(&self) -> String {
+        format!(
+            "Bauteilverletzung: Werkzeug schneidet {:.2} mm ins Bauteil bei ({:.1}, {:.1}, {:.1}) — Segment {}",
+            self.depth, self.at.x, self.at.y, self.at.z, self.segment
+        )
+    }
+}
+
+/// Part material along vertical rays over a world XY window.
+#[derive(Debug, Clone)]
+pub struct PartGougeChecker {
+    x0: f64,
+    y0: f64,
+    d: f64,
+    nx: usize,
+    ny: usize,
+    /// `None` = unknown (mesh not closed along that ray).
+    rays: Vec<Option<Column>>,
+}
+
+impl PartGougeChecker {
+    /// From closed part triangles (world) over `window` (XY used).
+    pub fn from_triangles(tris: &[[DVec3; 3]], window: &Aabb, spacing: f64) -> Option<Self> {
+        if tris.is_empty() {
+            return None;
+        }
+        let d = spacing.max(0.05);
+        let size = window.size();
+        let nx = ((size.x / d).ceil() as usize).clamp(1, 4000);
+        let ny = ((size.y / d).ceil() as usize).clamp(1, 4000);
+        let rays = crate::cam::rest_dexel_mesh::cast_vertical_rays(
+            window.min.x,
+            window.min.y,
+            d,
+            d,
+            nx,
+            ny,
+            tris,
+        );
+        Some(Self {
+            x0: window.min.x,
+            y0: window.min.y,
+            d,
+            nx,
+            ny,
+            rays,
+        })
+    }
+
+    /// All workpiece meshes of the scene (world transform applied), over the
+    /// XY of `window` (normally the stock) widened by `margin`.
+    pub fn from_scene(scene: &Scene, window: &Aabb, margin: f64) -> Option<Self> {
+        let mut tris = Vec::new();
+        let mut part_box: Option<Aabb> = None;
+        for o in scene
+            .objects
+            .iter()
+            .filter(|o| matches!(o.kind, ObjectKind::Workpiece))
+        {
+            let Some(m) = o.mesh_id.and_then(|id| scene.render_meshes.get(&id)) else {
+                continue;
+            };
+            let w = scene.world_matrix(o.id).unwrap_or(glam::DMat4::IDENTITY);
+            for t in m.indices.chunks_exact(3) {
+                let v = |i: u32| w.transform_point3(m.vertices[i as usize]);
+                let tri = [v(t[0]), v(t[1]), v(t[2])];
+                for p in tri {
+                    part_box = Some(match part_box {
+                        None => Aabb { min: p, max: p },
+                        Some(b) => Aabb {
+                            min: b.min.min(p),
+                            max: b.max.max(p),
+                        },
+                    });
+                }
+                tris.push(tri);
+            }
+        }
+        let part_box = part_box?;
+        let win = Aabb {
+            min: window.min.min(part_box.min) - DVec3::splat(margin),
+            max: window.max.max(part_box.max) + DVec3::splat(margin),
+        };
+        Self::from_triangles(&tris, &win, PART_RAY_SPACING_MM)
+    }
+
+    fn ray_xy(&self, ix: usize, iy: usize) -> (f64, f64) {
+        (
+            self.x0 + (ix as f64 + 0.5) * self.d,
+            self.y0 + (iy as f64 + 0.5) * self.d,
+        )
+    }
+
+    /// M72 — a copy without part material inside the given world-XY disks
+    /// `(x, y, r)` (planned dogbone reliefs, released per operation); every
+    /// other ray is kept, so any other part violation is still found.
+    pub fn without_disks(&self, disks: &[(f64, f64, f64)]) -> Self {
+        let mut c = self.clone();
+        if disks.is_empty() {
+            return c;
+        }
+        for iy in 0..self.ny {
+            for ix in 0..self.nx {
+                let (x, y) = self.ray_xy(ix, iy);
+                if disks.iter().any(|&(cx, cy, r)| (x - cx).hypot(y - cy) <= r) {
+                    c.rays[ix + iy * self.nx] = Some(Vec::new());
+                }
+            }
+        }
+        c
+    }
+
+    /// Gewindefräsen: a copy without the part material of the thread zone
+    /// (a ring about the vertical axis, a cone for a taper thread: per ray
+    /// only the heights where it lies in the zone); every other ray and
+    /// height is kept.
+    pub fn without_ring(&self, z: &crate::cam::thread::ThreadRingZone) -> Self {
+        // The part mesh meets a round core hole on chords up to the chord
+        // error inside its true circle: there the true part is air. The
+        // inner (wall) side of an internal thread starts by the lateral
+        // tolerance further in — the same margin the tool radius gets
+        // (accepted 2026-12-04). Only here; the engagement guard keeps no
+        // inward slack (an undrilled core hole must stay refused).
+        let mut zone = *z;
+        if zone.internal {
+            zone.r_in = (zone.r_in - PART_LATERAL_TOL_MM).max(0.0);
+        }
+        let z = &zone;
+        let mut out = self.clone();
+        for iy in 0..self.ny {
+            for ix in 0..self.nx {
+                let (x, y) = self.ray_xy(ix, iy);
+                let d = (x - z.c.x).hypot(y - z.c.y);
+                // Heights where this ray lies in the (taper) ring.
+                let Some((z_lo, z_hi)) = z.z_range_at(d) else { continue };
+                if let Some(col) = out.rays[ix + iy * self.nx].as_mut() {
+                    let mut kept = Vec::with_capacity(col.len() + 1);
+                    for &[a, b] in col.iter() {
+                        if a < z_lo {
+                            kept.push([a, b.min(z_lo)]);
+                        }
+                        if b > z_hi {
+                            kept.push([a.max(z_hi), b]);
+                        }
+                    }
+                    kept.retain(|[a, b]| b > a);
+                    *col = kept;
+                }
+            }
+        }
+        out
+    }
+
+    /// Fasen of a sharp edge (Fall A): a copy without the part material the
+    /// planned chamfer removes — on the part side of `edge` (world, vertical
+    /// tool axis; closed: inside or outside by `part_inside`; `open`: right
+    /// of the chain, beside it, not beyond its ends), within `width` of it,
+    /// everything above
+    /// the chamfer face `z = z_edge − height + δ · height / width` (δ =
+    /// distance to the edge). Every other ray is kept, so any other part
+    /// violation is still found.
+    pub fn without_chamfer(&self, edge: &[DVec3], part_inside: bool, open: bool, width: f64, height: f64) -> Self {
+        let mut c = self.clone();
+        if edge.len() < if open { 2 } else { 3 } || width <= 1e-9 {
+            return c;
+        }
+        let pts: Vec<(f64, f64)> = edge.iter().map(|p| (p.x, p.y)).collect();
+        let z_edge = edge.iter().map(|p| p.z).sum::<f64>() / edge.len() as f64;
+        let n = pts.len();
+        let segs = if open { n - 1 } else { n };
+        let inside = |x: f64, y: f64| {
+            let mut ins = false;
+            for i in 0..n {
+                let (a, b) = (pts[i], pts[(i + 1) % n]);
+                if (a.1 > y) != (b.1 > y) && x < a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1) {
+                    ins = !ins;
+                }
+            }
+            ins
+        };
+        // Distance to the edge and, for an open chain, whether the point lies
+        // on the part side (right) of its nearest segment and beside the chain
+        // (not beyond its ends).
+        let nearest = |x: f64, y: f64| {
+            let mut best = (f64::INFINITY, false);
+            for i in 0..segs {
+                let (a, b) = (pts[i], pts[(i + 1) % n]);
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let l2 = dx * dx + dy * dy;
+                let raw = if l2 > 1e-18 { ((x - a.0) * dx + (y - a.1) * dy) / l2 } else { 0.0 };
+                let t = raw.clamp(0.0, 1.0);
+                let d = (x - a.0 - t * dx).hypot(y - a.1 - t * dy);
+                if d < best.0 {
+                    let beyond = (i == 0 && raw < 0.0) || (i == segs - 1 && raw > 1.0);
+                    let right = dx * (y - a.1) - dy * (x - a.0) <= 0.0;
+                    best = (d, right && !beyond);
+                }
+            }
+            best
+        };
+        for iy in 0..self.ny {
+            for ix in 0..self.nx {
+                let (x, y) = self.ray_xy(ix, iy);
+                let (d, part_side) = nearest(x, y);
+                let on_part = if open { part_side } else { inside(x, y) == part_inside };
+                if d > width || !on_part {
+                    continue;
+                }
+                let z_face = z_edge - height + d * height / width;
+                if let Some(col) = c.rays[ix + iy * self.nx].as_mut() {
+                    for iv in col.iter_mut() {
+                        if iv[1] > z_face && iv[0] < z_edge + PART_AXIAL_TOL_MM {
+                            iv[1] = iv[1].min(z_face).max(iv[0]);
+                        }
+                    }
+                }
+            }
+        }
+        c
+    }
+
+    /// Overlap of `[lo, hi]` with the part along ray (ix, iy) → (length, top).
+    fn overlap(&self, ix: usize, iy: usize, lo: f64, hi: f64) -> Option<(f64, f64)> {
+        let col = self.rays[ix + iy * self.nx].as_ref()?;
+        let mut len = 0.0;
+        let mut top = f64::NEG_INFINITY;
+        for &[a, b] in col {
+            let (s, e) = (a.max(lo), b.min(hi));
+            if e > s {
+                len += e - s;
+                top = top.max(e);
+            }
+        }
+        (len > 1e-9).then_some((len, top))
+    }
+
+    /// Visit rays with x in `row(y)` for rows y in [y_lo, y_hi]; `body(x, y)`
+    /// gives the swept body's interval(s); first overlap wins.
+    fn scan(
+        &self,
+        y_lo: f64,
+        y_hi: f64,
+        row: impl Fn(f64) -> Option<(f64, f64)>,
+        body: impl Fn(f64, f64) -> [Option<(f64, f64)>; 2],
+        segment: usize,
+    ) -> Option<GougeHit> {
+        let iy0 = (((y_lo - self.y0) / self.d - 0.5).ceil().max(0.0)) as usize;
+        let iy1f = ((y_hi - self.y0) / self.d - 0.5).floor();
+        if iy1f < 0.0 {
+            return None;
+        }
+        let iy1 = (iy1f as usize).min(self.ny - 1);
+        for iy in iy0..=iy1 {
+            let y = self.y0 + (iy as f64 + 0.5) * self.d;
+            let Some((xa, xb)) = row(y) else {
+                continue;
+            };
+            let ix0 = (((xa - self.x0) / self.d - 0.5).ceil().max(0.0)) as usize;
+            let ix1f = ((xb - self.x0) / self.d - 0.5).floor();
+            if ix1f < 0.0 {
+                continue;
+            }
+            let ix1 = (ix1f as usize).min(self.nx - 1);
+            for ix in ix0..=ix1 {
+                let (x, y) = self.ray_xy(ix, iy);
+                for iv in body(x, y).into_iter().flatten() {
+                    if let Some((len, top)) = self.overlap(ix, iy, iv.0, iv.1) {
+                        return Some(GougeHit {
+                            at: DVec3::new(x, y, top),
+                            depth: len,
+                            segment,
+                        });
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// First place where `path` (all motions) cuts into the part, or `None`.
+    pub fn check(
+        &self,
+        path: &Toolpath,
+        radius: f64,
+        axis: DVec3,
+        profile: RemovalProfile,
+        flute_len: f64,
+    ) -> Option<GougeHit> {
+        let axis = axis.normalize_or_zero();
+        let r = radius - PART_LATERAL_TOL_MM;
+        if r <= 0.0 || axis.length_squared() < 1e-12 || flute_len <= 0.0 {
+            return None;
+        }
+        let r2 = r * r;
+        let lift = axis * PART_AXIAL_TOL_MM;
+        let vertical = (axis - DVec3::Z).length_squared() < 1e-18;
+        for (i, w) in path.points.windows(2).enumerate() {
+            let a = w[0].position + lift;
+            let b = w[1].position + lift;
+            // Chamfer / taper mill: sampled cone stamps; a tilted cone (3+1,
+            // 2026-12-06) as a stack of short cylinders, each with the radius
+            // of its upper end (encloses the cone).
+            if let Some(cone) = profile.cone_shape() {
+                let hit = if vertical {
+                    self.cone_stamps(a, b, radius, r, cone, flute_len, i)
+                } else {
+                    self.tilted_cone_stamps(a, b, axis, radius, r, cone, flute_len, i)
+                };
+                if hit.is_some() {
+                    return hit;
+                }
+                continue;
+            }
+            let hit = if vertical {
+                let rows = |y: f64| stadium_row_x(y, a, b, r);
+                let (y_lo, y_hi) = (a.y.min(b.y) - r, a.y.max(b.y) + r);
+                match profile {
+                    RemovalProfile::BallNose if flute_len + 1e-12 >= 2.0 * radius => self.scan(
+                        y_lo,
+                        y_hi,
+                        rows,
+                        |x, y| [ball_sweep_interval(x, y, a, b, radius, r2, flute_len), None],
+                        i,
+                    ),
+                    RemovalProfile::BallNose => self.stamps(a, b, axis, radius, r, flute_len, true, i),
+                    _ => self.scan(
+                        y_lo,
+                        y_hi,
+                        rows,
+                        |x, y| [flat_sweep_interval(x, y, a, b, r2, flute_len), None],
+                        i,
+                    ),
+                }
+            } else {
+                self.stamps(
+                    a,
+                    b,
+                    axis,
+                    radius,
+                    r,
+                    flute_len,
+                    matches!(profile, RemovalProfile::BallNose),
+                    i,
+                )
+            };
+            if hit.is_some() {
+                return hit;
+            }
+        }
+        None
+    }
+
+    /// Sampled cone stamps along a → b (vertical axis): at each XY ray the
+    /// body spans from the cone surface up to the end of the flute. `r` is
+    /// the radius less the lateral tolerance (the same margin as the other
+    /// bodies: the cone is narrowed by it).
+    #[allow(clippy::too_many_arguments)]
+    fn cone_stamps(
+        &self,
+        a: DVec3,
+        b: DVec3,
+        radius: f64,
+        r: f64,
+        cone: crate::cam::heightfield::ConeShape,
+        flute_len: f64,
+        segment: usize,
+    ) -> Option<GougeHit> {
+        let len = (b - a).length();
+        let n = ((len / 0.5_f64.min(r * 0.5).max(0.05)).ceil() as usize).max(1);
+        let tol = radius - r;
+        for k in 0..=n {
+            let tip = a + (b - a) * (k as f64 / n as f64);
+            let hit = self.scan(
+                tip.y - radius,
+                tip.y + radius,
+                |_| Some((tip.x - radius, tip.x + radius)),
+                |x, y| {
+                    let d = (x - tip.x).hypot(y - tip.y);
+                    if d > r {
+                        return [None, None];
+                    }
+                    [Some((tip.z + cone.height_at(d + tol), tip.z + flute_len)), None]
+                },
+                segment,
+            );
+            if hit.is_some() {
+                return hit;
+            }
+        }
+        None
+    }
+
+    /// Cone stamps along a → b for a tilted axis: the cone as slices from
+    /// the tip to where it reaches the full radius (≤ 40 slices, each the
+    /// radius of its upper end), the cylinder above up to the flute end;
+    /// the intervals of a vertical ray through them merged (the body is
+    /// convex: one interval).
+    #[allow(clippy::too_many_arguments)]
+    fn tilted_cone_stamps(
+        &self,
+        a: DVec3,
+        b: DVec3,
+        axis: DVec3,
+        radius: f64,
+        r: f64,
+        cone: crate::cam::heightfield::ConeShape,
+        flute_len: f64,
+        segment: usize,
+    ) -> Option<GougeHit> {
+        let tol = radius - r;
+        let t_full = cone.height_at(radius).min(flute_len);
+        let n = ((t_full / 0.1).ceil() as usize).clamp(1, 40);
+        let step = t_full / n as f64;
+        // (t0, t1, radius² less the tolerance) of every slice.
+        let mut slices: Vec<(f64, f64, f64)> = (0..n)
+            .map(|k| {
+                let t1 = (k + 1) as f64 * step;
+                let rr = (cone.tip_r + t1 * cone.tan_half).min(radius) - tol;
+                (k as f64 * step, t1, rr.max(0.0).powi(2))
+            })
+            .filter(|s| s.2 > 0.0)
+            .collect();
+        if flute_len > t_full + 1e-9 {
+            slices.push((t_full, flute_len, r * r));
+        }
+        let len = (b - a).length();
+        let ns = ((len / 0.5_f64.min(r * 0.5).max(0.05)).ceil() as usize).max(1);
+        let far = axis * flute_len;
+        for k in 0..=ns {
+            let tip = a + (b - a) * (k as f64 / ns as f64);
+            let (lo, hi) = (tip.min(tip + far), tip.max(tip + far));
+            let pad = radius;
+            let hit = self.scan(
+                lo.y - pad,
+                hi.y + pad,
+                |_| Some((lo.x - pad, hi.x + pad)),
+                |x, y| {
+                    let mut out: Option<(f64, f64)> = None;
+                    for &(t0, t1, rr2) in &slices {
+                        if let Some((z0, z1)) = cylinder_interval(x, y, tip + axis * t0, tip + axis * t1, rr2) {
+                            out = Some(match out {
+                                None => (z0, z1),
+                                Some((p, q)) => (p.min(z0), q.max(z1)),
+                            });
+                        }
+                    }
+                    [out, None]
+                },
+                segment,
+            );
+            if hit.is_some() {
+                return hit;
+            }
+        }
+        None
+    }
+
+    /// Sampled stamps along a → b (tilted axis or short ball-nose flute).
+    #[allow(clippy::too_many_arguments)]
+    fn stamps(
+        &self,
+        a: DVec3,
+        b: DVec3,
+        axis: DVec3,
+        radius: f64,
+        r: f64,
+        flute_len: f64,
+        ball: bool,
+        segment: usize,
+    ) -> Option<GougeHit> {
+        let len = (b - a).length();
+        let n = ((len / 0.5_f64.min(r * 0.5).max(0.05)).ceil() as usize).max(1);
+        let r2 = r * r;
+        let far = axis * flute_len;
+        for k in 0..=n {
+            let tip = a + (b - a) * (k as f64 / n as f64);
+            let (lo, hi) = (tip.min(tip + far), tip.max(tip + far));
+            let pad = radius;
+            let hit = self.scan(
+                lo.y - pad,
+                hi.y + pad,
+                |_| Some((lo.x - pad, hi.x + pad)),
+                |x, y| {
+                    if ball {
+                        ball_nose_intervals(x, y, tip, axis, radius, r2, flute_len)
+                    } else {
+                        [cylinder_interval(x, y, tip, tip + far, r2), None]
+                    }
+                },
+                segment,
+            );
+            if hit.is_some() {
+                return hit;
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cam::toolpath::{MotionType, ToolpathPoint};
+    use crate::scene::object_id::ToolpathId;
+    use glam::dvec3;
+
+    /// Closed box as triangles (outward winding).
+    fn box_tris(a: DVec3, b: DVec3) -> Vec<[DVec3; 3]> {
+        let c = |x: bool, y: bool, z: bool| {
+            dvec3(if x { b.x } else { a.x }, if y { b.y } else { a.y }, if z { b.z } else { a.z })
+        };
+        let quads = [
+            [c(false, false, true), c(true, false, true), c(true, true, true), c(false, true, true)],
+            [c(false, true, false), c(true, true, false), c(true, false, false), c(false, false, false)],
+            [c(false, false, false), c(true, false, false), c(true, false, true), c(false, false, true)],
+            [c(true, true, false), c(false, true, false), c(false, true, true), c(true, true, true)],
+            [c(true, false, false), c(true, true, false), c(true, true, true), c(true, false, true)],
+            [c(false, true, false), c(false, false, false), c(false, false, true), c(false, true, true)],
+        ];
+        let mut t = Vec::new();
+        for q in quads {
+            t.push([q[0], q[1], q[2]]);
+            t.push([q[0], q[2], q[3]]);
+        }
+        t
+    }
+
+    /// Plate with a vertical cylindrical hole (polygon of `n` chords) —
+    /// approximated as a ring of boxes between the chord polygon and the plate.
+    fn plate_with_hole(cx: f64, cy: f64, r: f64, n: usize) -> Vec<[DVec3; 3]> {
+        // Top / bottom fans around the hole polygon to the square plate
+        // border, plus the chord walls of the hole and the plate sides.
+        let (z0, z1) = (0.0, 10.0);
+        let (x0, y0, x1, y1) = (cx - 20.0, cy - 20.0, cx + 20.0, cy + 20.0);
+        let ring: Vec<DVec3> = (0..n)
+            .map(|i| {
+                let a = i as f64 * std::f64::consts::TAU / n as f64;
+                dvec3(cx + r * a.cos(), cy + r * a.sin(), 0.0)
+            })
+            .collect();
+        let border = |a: f64| {
+            // Point on the plate border along direction a.
+            let (dx, dy) = (a.cos(), a.sin());
+            let t = (20.0 / dx.abs().max(1e-12)).min(20.0 / dy.abs().max(1e-12));
+            dvec3(cx + dx * t, cy + dy * t, 0.0)
+        };
+        let mut tris = Vec::new();
+        let m = 4 * n;
+        for i in 0..m {
+            let a0 = i as f64 * std::f64::consts::TAU / m as f64;
+            let a1 = (i + 1) as f64 * std::f64::consts::TAU / m as f64;
+            // Hole point for this wedge (nearest polygon vertex projection).
+            let hp = |a: f64| {
+                let k = (a / (std::f64::consts::TAU / n as f64)).floor() as usize % n;
+                let (p, q) = (ring[k], ring[(k + 1) % n]);
+                // Intersection of ray from centre at angle a with chord p→q.
+                let d = dvec3(a.cos(), a.sin(), 0.0);
+                let e = q - p;
+                let den = d.x * e.y - d.y * e.x;
+                let s = ((p.x - cx) * e.y - (p.y - cy) * e.x) / den;
+                dvec3(cx + d.x * s, cy + d.y * s, 0.0)
+            };
+            let (h0, h1, b0, b1) = (hp(a0), hp(a1), border(a0), border(a1));
+            for z in [z0, z1] {
+                let up = z == z1;
+                let (p0, p1, q0, q1) = (
+                    h0 + DVec3::Z * z,
+                    h1 + DVec3::Z * z,
+                    b0 + DVec3::Z * z,
+                    b1 + DVec3::Z * z,
+                );
+                if up {
+                    tris.push([p0, q0, q1]);
+                    tris.push([p0, q1, p1]);
+                } else {
+                    tris.push([p0, q1, q0]);
+                    tris.push([p0, p1, q1]);
+                }
+            }
+        }
+        let _ = (x0, y0, x1, y1);
+        tris
+    }
+
+    fn line(a: DVec3, b: DVec3) -> Toolpath {
+        Toolpath::new(
+            ToolpathId(1),
+            "t",
+            vec![ToolpathPoint::xyz(a, MotionType::Feed), ToolpathPoint::xyz(b, MotionType::Feed)],
+        )
+    }
+
+    fn checker(tris: &[[DVec3; 3]]) -> PartGougeChecker {
+        let win = Aabb {
+            min: dvec3(-40.0, -40.0, -5.0),
+            max: dvec3(60.0, 60.0, 30.0),
+        };
+        PartGougeChecker::from_triangles(tris, &win, PART_RAY_SPACING_MM).unwrap()
+    }
+
+    #[test]
+    fn m47_detects_cut_into_part_and_passes_finish_cuts() {
+        let c = checker(&box_tris(dvec3(0.0, 0.0, 0.0), dvec3(40.0, 30.0, 20.0)));
+        let flat = RemovalProfile::FlatEnd;
+        // 1 mm below the top across the part: gouge.
+        let h = c.check(&line(dvec3(-10.0, 15.0, 19.0), dvec3(50.0, 15.0, 19.0)), 5.0, DVec3::Z, flat, 20.0);
+        assert!(h.as_ref().is_some_and(|h| (h.depth - 1.0).abs() < 0.06), "{h:?}");
+        // Facing exactly on the top: no gouge.
+        assert!(c.check(&line(dvec3(-10.0, 15.0, 20.0), dvec3(50.0, 15.0, 20.0)), 5.0, DVec3::Z, flat, 20.0).is_none());
+        // Side wall finish at exactly R outside the wall: no gouge.
+        assert!(c.check(&line(dvec3(-5.0, -5.0, 2.0), dvec3(-5.0, 35.0, 2.0)), 5.0, DVec3::Z, flat, 20.0).is_none());
+        // 0.5 mm into the wall: gouge (beyond the lateral tolerance).
+        assert!(c.check(&line(dvec3(-4.5, -5.0, 2.0), dvec3(-4.5, 35.0, 2.0)), 5.0, DVec3::Z, flat, 20.0).is_some());
+        // Ball nose 1 mm into the top: gouge.
+        assert!(c.check(&line(dvec3(-10.0, 15.0, 19.0), dvec3(50.0, 15.0, 19.0)), 3.0, DVec3::Z, RemovalProfile::BallNose, 12.0).is_some());
+    }
+
+    #[test]
+    fn m47_round_wall_tessellation_is_not_a_gouge() {
+        // Hole R 10 meshed with 24 chords (sagitta 0.086 mm); Ø10 tool runs the
+        // true circle at radius 5 from the wall.
+        let tris = plate_with_hole(10.0, 10.0, 10.0, 24);
+        let c = checker(&tris);
+        let mut pts = Vec::new();
+        for i in 0..=96 {
+            let a = i as f64 * std::f64::consts::TAU / 96.0;
+            pts.push(ToolpathPoint::xyz(dvec3(10.0 + 5.0 * a.cos(), 10.0 + 5.0 * a.sin(), 2.0), MotionType::Feed));
+        }
+        let ring = Toolpath::new(crate::scene::object_id::ToolpathId(2), "ring", pts.clone());
+        assert!(c.check(&ring, 5.0, DVec3::Z, RemovalProfile::FlatEnd, 20.0).is_none());
+        // 0.5 mm into the wall: gouge.
+        let over: Vec<_> = pts
+            .iter()
+            .map(|p| {
+                let d = (p.position - dvec3(10.0, 10.0, 2.0)).normalize();
+                ToolpathPoint::xyz(dvec3(10.0, 10.0, 2.0) + d * 5.5, MotionType::Feed)
+            })
+            .collect();
+        let over = Toolpath::new(crate::scene::object_id::ToolpathId(3), "over", over);
+        assert!(c.check(&over, 5.0, DVec3::Z, RemovalProfile::FlatEnd, 20.0).is_some());
+    }
+
+    #[test]
+    fn m47_tilted_axis_gouge() {
+        let c = checker(&box_tris(dvec3(0.0, 0.0, 0.0), dvec3(40.0, 30.0, 20.0)));
+        // Axis tilted 30° in XZ; tip 0.5 mm below the top: gouge.
+        let axis = dvec3(0.5, 0.0, 0.866_025_403_784_438_6);
+        let p = line(dvec3(10.0, 15.0, 19.5), dvec3(30.0, 15.0, 19.5));
+        assert!(c.check(&p, 4.0, axis, RemovalProfile::FlatEnd, 15.0).is_some());
+        // Tip 1 mm above the top: the tilted end face's rim dips R·sin30° = 2 mm
+        // below the tip → 1 mm into the part: gouge.
+        let q = line(dvec3(10.0, 15.0, 21.0), dvec3(30.0, 15.0, 21.0));
+        assert!(c.check(&q, 4.0, axis, RemovalProfile::FlatEnd, 15.0).is_some());
+        // Tip 3 mm above: rim 1 mm above the top: no gouge.
+        let q = line(dvec3(10.0, 15.0, 23.0), dvec3(30.0, 15.0, 23.0));
+        assert!(c.check(&q, 4.0, axis, RemovalProfile::FlatEnd, 15.0).is_none());
+    }
+}
+
+#[cfg(test)]
+mod chamfer_tests {
+    use super::*;
+    use crate::cam::heightfield::RemovalProfile;
+    use crate::cam::toolpath::{MotionType, ToolpathPoint};
+    use crate::scene::object_id::ToolpathId;
+    use glam::dvec3;
+
+    fn box_checker() -> PartGougeChecker {
+        let (a, b) = (dvec3(0.0, 0.0, 0.0), dvec3(20.0, 20.0, 10.0));
+        let c = |x: bool, y: bool, z: bool| dvec3(if x { b.x } else { a.x }, if y { b.y } else { a.y }, if z { b.z } else { a.z });
+        let quads = [
+            [c(false, false, true), c(true, false, true), c(true, true, true), c(false, true, true)],
+            [c(false, true, false), c(true, true, false), c(true, false, false), c(false, false, false)],
+            [c(false, false, false), c(true, false, false), c(true, false, true), c(false, false, true)],
+            [c(true, true, false), c(false, true, false), c(false, true, true), c(true, true, true)],
+            [c(true, false, false), c(true, true, false), c(true, true, true), c(true, false, true)],
+            [c(false, true, false), c(false, false, false), c(false, false, true), c(false, true, true)],
+        ];
+        let mut t = Vec::new();
+        for q in quads {
+            t.push([q[0], q[1], q[2]]);
+            t.push([q[0], q[2], q[3]]);
+        }
+        let win = Aabb { min: dvec3(-40.0, -40.0, -5.0), max: dvec3(60.0, 60.0, 30.0) };
+        PartGougeChecker::from_triangles(&t, &win, PART_RAY_SPACING_MM).unwrap()
+    }
+
+    pub(super) fn box_checker_pub() -> PartGougeChecker {
+        box_checker()
+    }
+
+    fn pass(x: f64, z: f64) -> Toolpath {
+        Toolpath::new(
+            ToolpathId(1),
+            "f",
+            vec![
+                ToolpathPoint::xyz(dvec3(x, 2.0, z), MotionType::Feed),
+                ToolpathPoint::xyz(dvec3(x, 18.0, z), MotionType::Feed),
+            ],
+        )
+    }
+
+    /// A tilted 90° cone (axis 45° between +X and +Z, as in a 3+1 rotary
+    /// position, 2026-12-06) over the +X top edge of the box: its flanks run
+    /// along the top and the side face — no part violation; pushed into the
+    /// edge it is one. (The case a full cylinder refused wrongly — a cone in
+    /// a narrow groove — is `engraved_cylinder_with_taper_mill_and_engraving_point`.)
+    #[test]
+    fn tilted_cone_is_checked_as_a_cone() {
+        let c = box_checker();
+        let axis = dvec3(1.0, 0.0, 1.0).normalize();
+        let cone = RemovalProfile::cone(45.0, 0.0);
+        let at = |d: f64| {
+            let tip = dvec3(20.0, 0.0, 10.0) + axis * d;
+            Toolpath::new(
+                ToolpathId(1),
+                "f",
+                vec![
+                    ToolpathPoint::xyz(tip + dvec3(0.0, 2.0, 0.0), MotionType::Feed),
+                    ToolpathPoint::xyz(tip + dvec3(0.0, 18.0, 0.0), MotionType::Feed),
+                ],
+            )
+        };
+        assert!(c.check(&at(0.3), 3.0, axis, cone, 6.0).is_none(), "cone clear of the edge");
+        assert!(c.check(&at(-0.8), 3.0, axis, cone, 6.0).is_some(), "cone pushed into the edge");
+    }
+
+    /// 90° chamfer mill (pointed, Ø6) along the +X edge of a 20×20×10 box:
+    /// b 1.0, e 0.5 → axis 0.5 beside the edge, tip 1.5 below. On the sharp
+    /// model it is a part violation (a chamfer well above the 0.25 mm lateral
+    /// tolerance); with the planned chamfer exempt it is none — and one
+    /// 0.6 mm deeper than planned is still found.
+    #[test]
+    fn planned_chamfer_is_exempt_a_deeper_one_is_not() {
+        let c = box_checker();
+        let cone = RemovalProfile::cone(45.0, 0.0);
+        let planned = pass(20.5, 8.5);
+        assert!(c.check(&planned, 3.0, DVec3::Z, cone, 6.0).is_some(), "sharp model: the chamfer cuts it");
+        let edge = [dvec3(0.0, 0.0, 10.0), dvec3(20.0, 0.0, 10.0), dvec3(20.0, 20.0, 10.0), dvec3(0.0, 20.0, 10.0)];
+        let ex = c.without_chamfer(&edge, true, false, 1.0, 1.0);
+        assert!(ex.check(&planned, 3.0, DVec3::Z, cone, 6.0).is_none());
+        assert!(ex.check(&pass(20.5, 7.9), 3.0, DVec3::Z, cone, 6.0).is_some(), "deeper chamfer found");
+        // As a flat disk of Ø6 the same pass would cut a step into the wall.
+        assert!(ex.check(&planned, 3.0, DVec3::Z, RemovalProfile::FlatEnd, 6.0).is_some());
+    }
+
+    /// Open edge chain: only the +X edge (part on its right, run −Y). The
+    /// pass along it, run out past both corners, is exempt; the same chamfer
+    /// on the +Y edge (not chosen) is still found.
+    #[test]
+    fn open_chamfer_exempts_only_its_edge() {
+        let c = box_checker();
+        let cone = RemovalProfile::cone(45.0, 0.0);
+        let edge = [dvec3(20.0, 20.0, 10.0), dvec3(20.0, 0.0, 10.0)];
+        let ex = c.without_chamfer(&edge, true, true, 1.0, 1.0);
+        let run_out = Toolpath::new(
+            ToolpathId(1),
+            "f",
+            vec![
+                ToolpathPoint::xyz(dvec3(20.5, 25.0, 8.5), MotionType::Feed),
+                ToolpathPoint::xyz(dvec3(20.5, -5.0, 8.5), MotionType::Feed),
+            ],
+        );
+        assert!(c.check(&run_out, 3.0, DVec3::Z, cone, 6.0).is_some());
+        assert!(ex.check(&run_out, 3.0, DVec3::Z, cone, 6.0).is_none());
+        let other = Toolpath::new(
+            ToolpathId(1),
+            "f",
+            vec![
+                ToolpathPoint::xyz(dvec3(2.0, 20.5, 8.5), MotionType::Feed),
+                ToolpathPoint::xyz(dvec3(18.0, 20.5, 8.5), MotionType::Feed),
+            ],
+        );
+        assert!(ex.check(&other, 3.0, DVec3::Z, cone, 6.0).is_some(), "+Y edge not chosen");
+        // The wrong side (chain run +Y: part on its left) exempts nothing there.
+        let flipped = c.without_chamfer(&[edge[1], edge[0]], true, true, 1.0, 1.0);
+        assert!(flipped.check(&run_out, 3.0, DVec3::Z, cone, 6.0).is_some());
+    }
+}
+
+#[cfg(test)]
+mod thread_ring_tests {
+    use super::*;
+    use crate::cam::thread::ThreadRingZone;
+    use glam::dvec3;
+
+    /// Internal thread zone r 3…4 about (10,10) in a 20×20×10 block: in the
+    /// part check a ray up to the lateral tolerance inside the core hole wall
+    /// is exempt (the mesh meets a round wall on chords inside it), one
+    /// further in is kept; an external zone gets no such slack (accepted
+    /// 2026-12-04).
+    #[test]
+    fn internal_ring_starts_the_chord_tolerance_inside_the_wall() {
+        let c = super::chamfer_tests::box_checker_pub();
+        let zone = |internal| ThreadRingZone {
+            c: dvec3(10.0, 10.0, 10.0),
+            r_in: 3.0,
+            r_out: 4.0,
+            taper_in: 0.0,
+            taper_out: 0.0,
+            z_lo: 0.0,
+            z_hi: 10.5,
+            internal,
+        };
+        let rays_in = |ch: &PartGougeChecker, lo: f64, hi: f64| {
+            let mut v = Vec::new();
+            for iy in 0..ch.ny {
+                for ix in 0..ch.nx {
+                    let (x, y) = ch.ray_xy(ix, iy);
+                    let d = (x - 10.0).hypot(y - 10.0);
+                    if d > lo && d < hi {
+                        v.push(ch.rays[ix + iy * ch.nx].clone().unwrap_or_default());
+                    }
+                }
+            }
+            v
+        };
+        let ex = c.without_ring(&zone(true));
+        let near = rays_in(&ex, 2.80, 2.95);
+        assert!(!near.is_empty() && near.iter().all(|col| col.is_empty()), "{near:?}");
+        let deeper = rays_in(&ex, 2.3, 2.7);
+        assert!(!deeper.is_empty() && deeper.iter().all(|col| !col.is_empty()), "{deeper:?}");
+        let ext = c.without_ring(&zone(false));
+        assert!(rays_in(&ext, 2.80, 2.95).iter().all(|col| !col.is_empty()));
+    }
+}

@@ -1,0 +1,163 @@
+//! Which tool engraves a stroke and how (accepted 2026-12-06): a flat end
+//! mill Ø ≤ stroke width (model-true, flat floor), a taper mill whose width
+//! at the model depth fits (model-true but for 1–5° walls), or an engraving
+//! point (chamfer mill) — a V groove along the centre line, its depth
+//! limited so the groove is as wide as the stroke at the top.
+//!
+//! Groove width of a pointed tool at depth t: b(t) = 2·tip_r + 2·t·tan(α/2).
+
+use crate::cam::tool::{CuttingToolSpec, ToolKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngraveKind {
+    Flat,
+    Taper,
+    Point,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EngravePlan {
+    pub kind: EngraveKind,
+    /// Depth cut below the top of the groove [mm].
+    pub depth: f64,
+    /// Radius of the tool at the top of its cut: the centre line is cut
+    /// back where the outline is nearer; rings start at it.
+    pub r_top: f64,
+    /// Rings inside the outline needed (tool narrower than the stroke).
+    pub rings: bool,
+    /// Note for the operation (limited: V floor / slanted walls).
+    pub note: Option<String>,
+}
+
+/// How `tool` engraves a stroke `width` wide and `depth` deep.
+pub fn engrave_plan(tool: &CuttingToolSpec, width: f64, depth: f64) -> Result<EngravePlan, String> {
+    let kind = tool.kind.normalize(tool.corner_radius);
+    if kind == ToolKind::EndMill {
+        let r = 0.5 * tool.diameter;
+        if tool.diameter > width + 1e-6 {
+            return Err(format!("Werkzeug-Ø {:.2} > Strichbreite {:.2}", tool.diameter, width));
+        }
+        return Ok(EngravePlan { kind: EngraveKind::Flat, depth, r_top: r, rings: r < 0.5 * width - 0.02, note: None });
+    }
+    let Some((tip_r, tan)) = tool.engraving_cone() else {
+        return Err(format!("{} ist kein Gravierwerkzeug (Schaftfräser, Stichel oder Kegelfräser mit Winkel)", tool.name));
+    };
+    if 2.0 * tip_r > width + 1e-6 {
+        return Err(format!("Spitze Ø {:.2} > Strichbreite {:.2}", 2.0 * tip_r, width));
+    }
+    // Both pointed tools cut at most as deep as their groove stays within
+    // the stroke (wider would cut into the finished walls).
+    let fit = (width - 2.0 * tip_r) / (2.0 * tan);
+    let d = depth.min(fit);
+    if d < MIN_APPROX_DEPTH_MM {
+        return Err(format!(
+            "{}: nur {:.2} mm tief in der Strichbreite {width:.2} — zu flach",
+            tool.name,
+            d.max(0.0)
+        ));
+    }
+    let shallow = if d < depth - 1e-6 { format!(", Tiefe {d:.2} statt {depth:.2} mm") } else { String::new() };
+    match kind {
+        ToolKind::TaperMill => {
+            let r_top = tip_r + d * tan;
+            Ok(EngravePlan {
+                kind: EngraveKind::Taper,
+                depth: d,
+                r_top,
+                rings: r_top < 0.5 * width - 0.02,
+                note: Some(format!(
+                    "{APPROX_NOTE}: Kegelfräser {} — Wände {:.1}° schräg{shallow}",
+                    tool.name,
+                    tan.atan().to_degrees()
+                )),
+            })
+        }
+        _ => Ok(EngravePlan {
+            kind: EngraveKind::Point,
+            depth: d,
+            r_top: tip_r + d * tan,
+            rings: false,
+            note: Some(format!(
+                "{APPROX_NOTE}: Stichel {} — V-Grund{shallow}",
+                tool.name
+            )),
+        }),
+    }
+}
+
+/// Start of the note of every engraving with a pointed tool (V floor or
+/// slanted walls, maybe shallower): the model is only approximated.
+pub const APPROX_NOTE: &str = "Gravur nur annähernd mit dem vorhandenen Werkzeug";
+
+/// A pointed tool that reaches less than this into the stroke is no
+/// engraving tool for it [mm].
+pub const MIN_APPROX_DEPTH_MM: f64 = 0.05;
+
+/// Auto-Plan rank of `tool` for a stroke (higher is better): engraving
+/// points and taper mills always before end mills (accepted 2026-12-07),
+/// among them the one that reaches deepest, a taper before a point at the
+/// same depth, then the smaller angle. `None`: the tool cannot engrave it.
+pub fn engrave_rank(tool: &CuttingToolSpec, width: f64, depth: f64) -> Option<f64> {
+    let p = engrave_plan(tool, width, depth).ok()?;
+    let tan = tool.engraving_cone().map_or(0.0, |c| c.1);
+    Some(match p.kind {
+        EngraveKind::Flat => tool.diameter,
+        EngraveKind::Taper | EngraveKind::Point => {
+            let share = if depth > 1e-9 { (p.depth / depth).min(1.0) } else { 1.0 };
+            let taper = if p.kind == EngraveKind::Taper { 1.0 } else { 0.0 };
+            1000.0 + 100.0 * share + 10.0 * taper - tan
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::object_id::ToolId;
+
+    fn point(angle: f64) -> CuttingToolSpec {
+        let mut t = CuttingToolSpec::end_mill(ToolId(1), "Stichel", 3.175);
+        t.kind = ToolKind::ChamferMill;
+        t.tip_angle_deg = Some(angle);
+        t.tip_diameter = 0.2;
+        t
+    }
+
+    /// T82 (60°, tip 0.2) on a 1.0 × 0.8 stroke: 0.69 mm deep, as wide as
+    /// the stroke at the top; T81 (90°): 0.40; T101 (taper 5°, R0.25):
+    /// full depth, 0.64 wide, rings; an end mill wider than the stroke: no.
+    #[test]
+    fn engraving_tools_on_a_1_by_0_8_stroke() {
+        let p = engrave_plan(&point(60.0), 1.0, 0.8).unwrap();
+        assert_eq!(p.kind, EngraveKind::Point);
+        assert!((p.depth - 0.4 / 30f64.to_radians().tan()).abs() < 1e-9 && (p.depth - 0.693).abs() < 1e-3);
+        assert!((2.0 * p.r_top - 1.0).abs() < 1e-9 && !p.rings && p.note.unwrap().contains("V-Grund"));
+        assert!((engrave_plan(&point(90.0), 1.0, 0.8).unwrap().depth - 0.4).abs() < 1e-9);
+        let mut taper = CuttingToolSpec::end_mill(ToolId(2), "Intarsie", 3.175);
+        taper.kind = ToolKind::TaperMill;
+        taper.tip_angle_deg = Some(5.0);
+        taper.corner_radius = 0.25;
+        let t = engrave_plan(&taper, 1.0, 0.8).unwrap();
+        assert_eq!(t.kind, EngraveKind::Taper);
+        assert!((t.depth - 0.8).abs() < 1e-12 && (2.0 * t.r_top - 0.64).abs() < 0.01 && t.rings);
+        assert!(engrave_plan(&CuttingToolSpec::end_mill(ToolId(3), "EM", 3.0), 1.0, 0.8).is_err());
+        // Every pointed plan says it only approximates the model.
+        assert!(t.note.as_ref().unwrap().starts_with(APPROX_NOTE), "{:?}", t.note);
+        // A taper too wide at full depth: shallower, not refused.
+        taper.tip_angle_deg = Some(20.0);
+        let w = engrave_plan(&taper, 1.0, 0.8).unwrap();
+        let want = (1.0 - 0.5) / (2.0 * 20f64.to_radians().tan());
+        assert!((w.depth - want).abs() < 1e-9 && (2.0 * w.r_top - 1.0).abs() < 1e-9, "{w:?}");
+        assert!(w.note.unwrap().contains("statt 0.80"));
+        assert!(engrave_plan(&CuttingToolSpec::end_mill(ToolId(4), "EM1", 1.0), 1.0, 0.8).is_ok());
+    }
+
+    /// Pointed tools rank before a fitting end mill; among them the deepest.
+    #[test]
+    fn pointed_tools_rank_first() {
+        let em = CuttingToolSpec::end_mill(ToolId(4), "EM1", 1.0);
+        let (p60, p90) = (point(60.0), point(90.0));
+        let r = |t: &CuttingToolSpec| engrave_rank(t, 1.0, 0.8).unwrap();
+        assert!(r(&p90) > r(&em) && r(&p60) > r(&p90));
+    }
+}

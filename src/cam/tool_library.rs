@@ -1,0 +1,1878 @@
+//! Persistent CAM tool library (the author's own library, carried over from solidcraft-cam).
+//!
+//! Stored as `cam_tools.json` under the cam-develop data folder. On first load,
+//! migrates the user's earlier `cam_tools.json` from the SolidCraft data folder when present.
+
+use crate::cam::tool::{CuttingToolSpec, ToolKind};
+use crate::scene::object_id::ToolId;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// One tool per T number 1–199.
+pub const MAX_TOOLS: usize = MAX_TOOL_NUMBER as usize;
+pub const MAX_TOOL_NUMBER: u32 = 199;
+pub const TOOLS_FILE: &str = "cam_tools.json";
+
+/// App data folder (tool library, machine profile, app settings): on Linux
+/// `$XDG_CONFIG_HOME/cam-develop`, i.e. `~/.config/cam-develop`.
+pub fn data_dir() -> Option<PathBuf> {
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+    };
+    if cfg!(windows) {
+        Some(env("LOCALAPPDATA")?.join("cam-develop"))
+    } else if cfg!(target_os = "macos") {
+        Some(env("HOME")?.join("Library/Application Support/cam-develop"))
+    } else {
+        Some(
+            env("XDG_CONFIG_HOME")
+                .or_else(|| env("HOME").map(|h| h.join(".config")))?
+                .join("cam-develop"),
+        )
+    }
+}
+
+/// Earlier app data folder on Linux (`~/.local/share/cam-develop`).
+fn old_data_dir() -> Option<PathBuf> {
+    if cfg!(windows) || cfg!(target_os = "macos") {
+        return None;
+    }
+    let env = |k: &str| std::env::var_os(k).filter(|d| !d.is_empty()).map(PathBuf::from);
+    Some(env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share")))?.join("cam-develop"))
+}
+
+/// Takes the files of the earlier data folder over into [`data_dir`] once
+/// (only those not there yet); the old folder stays as it is. Returns the
+/// files copied.
+pub fn migrate_data_dir() -> Vec<PathBuf> {
+    let (Some(old), Some(new)) = (old_data_dir(), data_dir()) else {
+        return Vec::new();
+    };
+    if old == new || !old.is_dir() {
+        return Vec::new();
+    }
+    let mut copied = Vec::new();
+    for name in [TOOLS_FILE, "app.ron"] {
+        let (from, to) = (old.join(name), new.join(name));
+        if from.is_file() && !to.exists() && fs::create_dir_all(&new).is_ok() && fs::copy(&from, &to).is_ok() {
+            copied.push(to);
+        }
+    }
+    copied
+}
+
+fn solidcraft_tools_path() -> Option<PathBuf> {
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+    };
+    let dir = if cfg!(windows) {
+        env("LOCALAPPDATA")?.join("SolidCraft")
+    } else if cfg!(target_os = "macos") {
+        env("HOME")?.join("Library/Application Support/SolidCraft")
+    } else {
+        env("XDG_DATA_HOME")
+            .or_else(|| env("HOME").map(|h| h.join(".local/share")))?
+            .join("solidcraft")
+    };
+    Some(dir.join(TOOLS_FILE))
+}
+
+pub fn tools_path() -> Option<PathBuf> {
+    data_dir().map(|d| d.join(TOOLS_FILE))
+}
+
+/// Which values a machine takes, derived from its stiffness (no setting of
+/// its own any more): 100 % = industrial, less = gantry (hobby) machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineClass {
+    Industry,
+    #[default]
+    Hobby,
+}
+
+pub use crate::cam::work_material::{Material, MaterialGroup};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CutValues {
+    pub stepdown: f64,
+    pub stepover: f64,
+    pub feed: f64,
+    pub plunge: f64,
+    #[serde(default = "default_spindle_rpm")]
+    pub spindle_rpm: f64,
+    #[serde(default)]
+    pub trochoidal_feed: f64,
+}
+
+fn default_spindle_rpm() -> f64 {
+    8000.0
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "MachineProfileFile")]
+pub struct MachineProfile {
+    #[serde(default = "default_machine_name")]
+    pub name: String,
+    #[serde(default = "default_rpm_min")]
+    pub spindle_rpm_min: f64,
+    #[serde(default = "default_rpm_max")]
+    pub spindle_rpm_max: f64,
+    /// Dwell after the spindle start [s] (NC export).
+    #[serde(default = "default_spindle_start_s")]
+    pub spindle_start_s: f64,
+    /// Axes of the machine (3 or positioned 3+1).
+    #[serde(default)]
+    pub kinematics: crate::cam::machine_kinematics::MachineKinematics,
+    /// Rated spindle power [kW]; 0 = unknown (no power limit on the
+    /// adaptive cutting values, the table stepdown stays).
+    #[serde(default)]
+    pub spindle_power_kw: f64,
+    /// Stiffness of the frame [%]: the share of the stepdown calculated from
+    /// the full spindle power that is used. 100 % = industrial machine
+    /// (industrial values), less = gantry machine (gantry values). A setting,
+    /// not a formula.
+    pub stiffness_pct: f64,
+    /// Efficiency η of the spindle drive: the spindle delivers η × its
+    /// rated power at the cutter. Sandvik Coromant calculates with ηmt = 0,8
+    /// („Metalcutting Technical Guide“, Milling, D26).
+    #[serde(default = "default_efficiency")]
+    pub efficiency: f64,
+    /// Rated spindle torque [Nm]; 0 = unknown (no torque check).
+    #[serde(default)]
+    pub spindle_torque_nm: f64,
+    /// Spindle mount: which catalog holders fit (unknown: all).
+    #[serde(default)]
+    pub spindle_mount: crate::cam::holder_catalog::SpindleMount,
+    /// Direct ER spindle: housing Ø, nut → housing, housing length [mm].
+    #[serde(default = "default_housing_d")]
+    pub spindle_housing_d: f64,
+    #[serde(default = "default_nose_len")]
+    pub spindle_nose_len: f64,
+    #[serde(default = "default_housing_len")]
+    pub spindle_housing_len: f64,
+    /// ISO20 / ISO25 / TTS: flange (collar) as measured on the holder —
+    /// Ø, thickness, gauge line (spindle face) → flange [mm]. `None`: the
+    /// catalog's assumption (no source found; accepted 2026-12-04).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spindle_flange: Option<MeasuredFlange>,
+    /// NC program: how a tool change is written.
+    #[serde(default)]
+    pub tool_change: ToolChangeMode,
+    /// Travel of the tool tip (soft limits) in table coordinates; `None` = not
+    /// entered (the work envelope is then not checked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_envelope: Option<WorkEnvelope>,
+    /// Own STEP of the three-jaw chuck (axis +X, face at X 0); empty: the
+    /// shipped `assets/futter_k11_100.step` (accepted 2026-12-06).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub chuck_step: String,
+    /// Machine Z [mm, G53] the tool retracts to before a tool change or a
+    /// rotary move (LinuxCNC: 0 = top of travel on most machines).
+    #[serde(default)]
+    pub retract_g53_z: f64,
+    /// M-codes that clamp / release the rotary axis (empty: none), e.g.
+    /// `M64 P0` / `M65 P0`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rotary_clamp: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rotary_unclamp: String,
+}
+
+/// Flange / collar of a holder as measured [mm] (mounts without a source).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MeasuredFlange {
+    pub flange_d: f64,
+    pub flange_t: f64,
+    /// Gauge line (spindle face) → back face of the flange.
+    #[serde(default)]
+    pub standoff: f64,
+}
+
+/// How the NC program changes tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolChangeMode {
+    /// Stop (M0) with a message: clamp the tool and touch off Z; no T/M6/G43.
+    #[default]
+    ManualTouchOff,
+    /// `T… M6` then `G43 H…`: lengths from the control's tool table.
+    M6ToolTable,
+}
+
+impl ToolChangeMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ManualTouchOff => "Manuell: anhalten, einspannen, Z antasten",
+            Self::M6ToolTable => "M6 mit Werkzeuglänge aus der Werkzeugtabelle (G43 H)",
+        }
+    }
+}
+
+fn default_housing_d() -> f64 {
+    crate::cam::holder_catalog::DirectSpindle::default().housing_d
+}
+fn default_nose_len() -> f64 {
+    crate::cam::holder_catalog::DirectSpindle::default().nose_len
+}
+fn default_housing_len() -> f64 {
+    crate::cam::holder_catalog::DirectSpindle::default().housing_len
+}
+
+pub fn default_efficiency() -> f64 {
+    0.8
+}
+
+/// New machines: a gantry machine at 80 %.
+fn default_stiffness_pct() -> f64 {
+    80.0
+}
+
+/// The machine profile as stored, also in the former form (class Hobby /
+/// Industry + `hobby_power_pct`): Industry becomes 100 %, Hobby keeps its
+/// share (missing: 100 %, as before).
+#[derive(Deserialize)]
+struct MachineProfileFile {
+    #[serde(default)]
+    class: Option<MachineClass>,
+    #[serde(default = "default_machine_name")]
+    name: String,
+    #[serde(default = "default_rpm_min")]
+    spindle_rpm_min: f64,
+    #[serde(default = "default_rpm_max")]
+    spindle_rpm_max: f64,
+    #[serde(default = "default_spindle_start_s")]
+    spindle_start_s: f64,
+    #[serde(default)]
+    kinematics: crate::cam::machine_kinematics::MachineKinematics,
+    #[serde(default)]
+    spindle_power_kw: f64,
+    #[serde(default)]
+    stiffness_pct: Option<f64>,
+    #[serde(default)]
+    hobby_power_pct: Option<f64>,
+    #[serde(default = "default_efficiency")]
+    efficiency: f64,
+    #[serde(default)]
+    spindle_torque_nm: f64,
+    #[serde(default)]
+    spindle_mount: crate::cam::holder_catalog::SpindleMount,
+    #[serde(default = "default_housing_d")]
+    spindle_housing_d: f64,
+    #[serde(default = "default_nose_len")]
+    spindle_nose_len: f64,
+    #[serde(default = "default_housing_len")]
+    spindle_housing_len: f64,
+    #[serde(default)]
+    spindle_flange: Option<MeasuredFlange>,
+    #[serde(default)]
+    tool_change: ToolChangeMode,
+    #[serde(default)]
+    work_envelope: Option<WorkEnvelope>,
+    #[serde(default)]
+    chuck_step: String,
+    #[serde(default)]
+    retract_g53_z: f64,
+    #[serde(default)]
+    rotary_clamp: String,
+    #[serde(default)]
+    rotary_unclamp: String,
+}
+
+impl From<MachineProfileFile> for MachineProfile {
+    fn from(f: MachineProfileFile) -> Self {
+        let stiffness_pct = match (f.stiffness_pct, f.class) {
+            (Some(v), _) => v,
+            (None, Some(MachineClass::Industry)) => 100.0,
+            (None, _) => f.hobby_power_pct.unwrap_or(100.0),
+        };
+        Self {
+            name: f.name,
+            spindle_rpm_min: f.spindle_rpm_min,
+            spindle_rpm_max: f.spindle_rpm_max,
+            spindle_start_s: f.spindle_start_s,
+            kinematics: f.kinematics,
+            spindle_power_kw: f.spindle_power_kw,
+            stiffness_pct: stiffness_pct.clamp(1.0, 100.0),
+            efficiency: if f.efficiency > 0.0 && f.efficiency <= 1.0 { f.efficiency } else { default_efficiency() },
+            spindle_torque_nm: f.spindle_torque_nm.max(0.0),
+            spindle_mount: f.spindle_mount,
+            spindle_housing_d: f.spindle_housing_d,
+            spindle_nose_len: f.spindle_nose_len,
+            spindle_housing_len: f.spindle_housing_len,
+            spindle_flange: f.spindle_flange,
+            tool_change: f.tool_change,
+            work_envelope: f.work_envelope,
+            chuck_step: f.chuck_step,
+            retract_g53_z: f.retract_g53_z,
+            rotary_clamp: f.rotary_clamp,
+            rotary_unclamp: f.rotary_unclamp,
+        }
+    }
+}
+
+/// mm without trailing zeros, decimal comma (36 / 38,1 / 12,7).
+fn fmt_mm(v: f64) -> String {
+    let s = format!("{v:.2}");
+    let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
+    s.replace('.', ",")
+}
+
+fn default_machine_name() -> String {
+    "Default".into()
+}
+fn default_rpm_min() -> f64 {
+    1000.0
+}
+fn default_rpm_max() -> f64 {
+    24_000.0
+}
+
+fn default_spindle_start_s() -> f64 {
+    5.0
+}
+
+/// Travel of the tool tip [mm] in table coordinates: X/Y about the table
+/// centre, Z above the table top (its floor is the table / plate).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WorkEnvelope {
+    pub x_min: f64,
+    pub x_max: f64,
+    pub y_min: f64,
+    pub y_max: f64,
+    pub z_max: f64,
+}
+
+impl WorkEnvelope {
+    /// Box in the scene: about the centre of `table`, from its top up.
+    pub fn on_table(&self, table: &crate::geometry::bounding_box::Aabb) -> crate::geometry::bounding_box::Aabb {
+        let c = table.center();
+        let top = table.max.z;
+        crate::geometry::bounding_box::Aabb {
+            min: glam::dvec3(c.x + self.x_min, c.y + self.y_min, top),
+            max: glam::dvec3(c.x + self.x_max, c.y + self.y_max, top + self.z_max),
+        }
+    }
+
+    /// Usable: every range positive.
+    pub fn is_valid(&self) -> bool {
+        [self.x_min, self.x_max, self.y_min, self.y_max, self.z_max].iter().all(|v| v.is_finite())
+            && self.x_max > self.x_min
+            && self.y_max > self.y_min
+            && self.z_max > 0.0
+    }
+}
+
+impl Default for MachineProfile {
+    fn default() -> Self {
+        Self {
+            name: default_machine_name(),
+            spindle_rpm_min: default_rpm_min(),
+            spindle_rpm_max: default_rpm_max(),
+            spindle_start_s: default_spindle_start_s(),
+            kinematics: Default::default(),
+            spindle_power_kw: 0.0,
+            stiffness_pct: default_stiffness_pct(),
+            efficiency: default_efficiency(),
+            spindle_torque_nm: 0.0,
+            spindle_mount: Default::default(),
+            spindle_housing_d: default_housing_d(),
+            spindle_nose_len: default_nose_len(),
+            spindle_housing_len: default_housing_len(),
+            spindle_flange: None,
+            tool_change: ToolChangeMode::default(),
+            work_envelope: None,
+            chuck_step: String::new(),
+            retract_g53_z: 0.0,
+            rotary_clamp: String::new(),
+            rotary_unclamp: String::new(),
+        }
+    }
+}
+
+impl MachineProfile {
+    /// Spindle power [kW] the cutting values are calculated with; `None` when
+    /// it is unknown.
+    pub fn spindle_power(&self) -> Option<f64> {
+        (self.spindle_power_kw > 1e-6).then_some(self.spindle_power_kw)
+    }
+
+    /// Efficiency of the spindle drive (0 < η ≤ 1).
+    pub fn eta(&self) -> f64 {
+        if self.efficiency > 0.0 && self.efficiency <= 1.0 { self.efficiency } else { default_efficiency() }
+    }
+
+    /// Power the spindle delivers at the cutter [kW]: η × rated power.
+    pub fn power_at_cutter(&self) -> Option<f64> {
+        self.spindle_power().map(|p| p * self.eta())
+    }
+
+    /// Rated spindle torque [Nm]; `None` when unknown.
+    pub fn spindle_torque(&self) -> Option<f64> {
+        (self.spindle_torque_nm > 1e-6).then_some(self.spindle_torque_nm)
+    }
+
+    /// The spindle of a direct ER machine.
+    pub fn direct_spindle(&self) -> crate::cam::holder_catalog::DirectSpindle {
+        let d = crate::cam::holder_catalog::DirectSpindle::default();
+        let pos = |v: f64, def: f64| if v.is_finite() && v > 0.0 { v } else { def };
+        crate::cam::holder_catalog::DirectSpindle {
+            housing_d: pos(self.spindle_housing_d, d.housing_d),
+            nose_len: if self.spindle_nose_len.is_finite() && self.spindle_nose_len >= 0.0 { self.spindle_nose_len } else { d.nose_len },
+            housing_len: pos(self.spindle_housing_len, d.housing_len),
+            measured_flange: self.measured_flange(),
+        }
+    }
+
+    /// The measured flange as the catalog's ring (the mount's gauge Ø kept);
+    /// `None` when not measured, not valid, or the mount has a source.
+    pub fn measured_flange(&self) -> Option<crate::cam::holder_catalog::Taper> {
+        let f = self.spindle_flange?;
+        let t = self.spindle_mount.taper()?;
+        (self.spindle_mount.assumed()
+            && f.flange_d.is_finite()
+            && f.flange_d > 0.0
+            && f.flange_t.is_finite()
+            && f.flange_t > 0.0
+            && f.standoff.is_finite()
+            && f.standoff >= 0.0)
+            .then_some(crate::cam::holder_catalog::Taper {
+                gauge_d: t.gauge_d,
+                flange_d: f.flange_d,
+                flange_t: f.flange_t,
+                standoff: f.standoff,
+            })
+    }
+
+    /// Flange of an assumed mount still unmeasured: the note for the holder
+    /// confirmation, e.g. „ISO20-Flansch Ø36 × 12 angenommen — am Halter
+    /// nachmessen (Setup → Maschine)“.
+    pub fn assumed_flange_note(&self, mount: crate::cam::holder_catalog::SpindleMount) -> Option<String> {
+        if !mount.assumed() || (mount == self.spindle_mount && self.measured_flange().is_some()) {
+            return None;
+        }
+        let t = mount.taper()?;
+        let what = if mount == crate::cam::holder_catalog::SpindleMount::Tts { "Bund" } else { "Flansch" };
+        Some(format!(
+            "{}-{what} Ø{} × {} angenommen — am Halter nachmessen (Setup → Maschine)",
+            mount.short(),
+            fmt_mm(t.flange_d),
+            fmt_mm(t.flange_t)
+        ))
+    }
+
+    /// Share of the calculated stepdown a machine takes (frame stiffness).
+    /// A setting, not a formula.
+    pub fn stiffness_share(&self) -> f64 {
+        self.stiffness_pct.clamp(1.0, 100.0) / 100.0
+    }
+
+    /// The values the machine takes: industrial at 100 % stiffness, gantry
+    /// (hobby) below — HEM ae, start stepdowns of the table, drilling vc.
+    pub fn class(&self) -> MachineClass {
+        if self.stiffness_pct >= 100.0 - 1e-9 { MachineClass::Industry } else { MachineClass::Hobby }
+    }
+
+    pub fn clamp_rpm(&self, rpm: f64) -> f64 {
+        let lo = self.spindle_rpm_min.max(100.0);
+        let hi = self.spindle_rpm_max.max(lo);
+        rpm.clamp(lo, hi)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaterialProfile {
+    pub id: String,
+    pub label: String,
+    pub vc: f64,
+    pub fz: f64,
+    pub ap_frac: f64,
+    pub ae_frac: f64,
+    #[serde(default = "default_vc_drill")]
+    pub vc_drill: f64,
+    #[serde(default = "default_f_rev")]
+    pub f_rev: f64,
+    #[serde(default = "default_peck_frac")]
+    pub peck_frac: f64,
+}
+
+fn default_vc_drill() -> f64 {
+    80.0
+}
+fn default_f_rev() -> f64 {
+    0.08
+}
+fn default_peck_frac() -> f64 {
+    0.25
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct VendorCuts {
+    #[serde(default)]
+    pub material_hint: String,
+    #[serde(default)]
+    pub vc: f64,
+    #[serde(default)]
+    pub fz: f64,
+    #[serde(default)]
+    pub n: f64,
+    #[serde(default)]
+    pub vf: f64,
+    #[serde(default)]
+    pub vf_plunge: f64,
+    #[serde(default)]
+    pub vf_ramp: f64,
+    #[serde(default)]
+    pub ramp_angle_deg: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LibraryTool {
+    pub number: u32,
+    pub name: String,
+    pub kind: ToolKind,
+    pub diameter: f64,
+    #[serde(default)]
+    pub corner_radius: f64,
+    #[serde(default = "default_flutes")]
+    pub flutes: u32,
+    #[serde(default)]
+    pub flute_length: f64,
+    #[serde(default)]
+    pub overall_length: f64,
+    #[serde(default = "default_helix")]
+    pub helix_angle_deg: f64,
+    #[serde(default)]
+    pub tip_angle_deg: f64,
+    /// Chamfer mill: diameter of the flat tip [mm] (0 = pointed).
+    #[serde(default)]
+    pub tip_diameter: f64,
+    /// Thread mill: fixed pitch of a multi-form mill [mm]; 0 = single profile.
+    #[serde(default)]
+    pub thread_pitch: f64,
+    /// Thread mill: tooth rows (0/1 = single profile).
+    #[serde(default)]
+    pub thread_rows: u32,
+    #[serde(default)]
+    pub tool_material: String,
+    #[serde(default)]
+    pub vendor: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub product_id: String,
+    #[serde(default)]
+    pub product_link: String,
+    #[serde(default)]
+    pub vendor_cuts: Option<VendorCuts>,
+    #[serde(default, skip_serializing)]
+    pub cuts: Option<Value>,
+    /// M45 — l3: tip → end of the relieved neck [mm] (0 = unknown).
+    #[serde(default)]
+    pub shoulder_length: f64,
+    /// M45 — neck diameter [mm] (0 = unknown).
+    #[serde(default)]
+    pub shoulder_diameter: f64,
+    /// M57 — cuts over centre (axial entry allowed in drilling). false = unknown.
+    #[serde(default)]
+    pub center_cutting: bool,
+    /// M81 — entry limits from the data sheet.
+    #[serde(default)]
+    pub entry_limits: crate::cam::tool::ToolEntryLimits,
+    /// Assigned holder (name in [`ToolLibrary::holders`]); empty = none.
+    #[serde(default)]
+    pub holder: String,
+    /// Tip → lower end of the holder [mm]; 0 = not set.
+    #[serde(default)]
+    pub stickout: f64,
+    /// Shank diameter [mm]; 0 = unknown.
+    #[serde(default)]
+    pub shank_diameter: f64,
+    /// Fixed spindle speed of this tool [1/min]; 0 = from vc.
+    #[serde(default)]
+    pub spindle_rpm: f64,
+}
+
+/// Holder of the library (contour from the cutter side upwards).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LibraryHolder {
+    pub name: String,
+    pub segments: Vec<crate::cam::tool::HolderSegment>,
+}
+
+fn default_flutes() -> u32 {
+    2
+}
+fn default_helix() -> f64 {
+    30.0
+}
+
+impl LibraryTool {
+    pub fn validate(&self) -> Result<(), String> {
+        validate_number(self.number)?;
+        if self.name.trim().is_empty() || self.name.len() > 128 {
+            return Err("Werkzeugname 1–128 Zeichen".into());
+        }
+        validate_diameter(self.diameter)?;
+        if self.flutes == 0 || self.flutes > 20 {
+            return Err("Zähne 1–20".into());
+        }
+        if self.corner_radius < 0.0 || self.corner_radius > self.diameter * 0.5 + 1e-9 {
+            return Err("Eckenradius 0 … Ø/2".into());
+        }
+        Ok(())
+    }
+
+    pub fn tree_label(&self) -> String {
+        let kind = self.kind.normalize(self.corner_radius);
+        if self.vendor.trim().is_empty() {
+            format!("{} · Ø{}", self.name, trim_float(self.diameter))
+        } else {
+            format!(
+                "{} · {} Ø{}",
+                self.vendor.trim(),
+                kind.short_label(),
+                trim_float(self.diameter)
+            )
+        }
+    }
+
+    pub fn to_cutting_spec(&self, cuts: &CutValues) -> CuttingToolSpec {
+        let kind = self.kind.normalize(self.corner_radius);
+        let flute = if self.flute_length > 0.05 {
+            self.flute_length
+        } else {
+            self.diameter * 3.0
+        };
+        let overall = if self.overall_length > flute {
+            self.overall_length
+        } else {
+            flute + 28.0
+        };
+        CuttingToolSpec {
+            id: ToolId(self.number as u64),
+            name: self.name.clone(),
+            diameter: self.diameter,
+            flute_length: flute,
+            overall_length: overall,
+            pocket: Some(self.number),
+            kind,
+            default_feed: cuts.feed,
+            default_rpm: cuts.spindle_rpm,
+            corner_radius: if matches!(kind, ToolKind::BallMill) {
+                self.diameter * 0.5
+            } else {
+                self.corner_radius.clamp(0.0, self.diameter * 0.5)
+            },
+            flutes: self.flutes.max(1),
+            tip_angle_deg: if kind.is_drill() {
+                Some(if self.tip_angle_deg > 1.0 {
+                    self.tip_angle_deg
+                } else if matches!(kind, ToolKind::CenterDrill) {
+                    90.0
+                } else {
+                    118.0
+                })
+            } else if matches!(kind, ToolKind::ChamferMill) {
+                // Included angle of the cone; unknown → none (no invented cone).
+                (self.tip_angle_deg > 1.0 && self.tip_angle_deg < 179.0).then_some(self.tip_angle_deg)
+            } else if matches!(kind, ToolKind::TaperMill) {
+                // Taper angle per side (half angle, Fusion „TA“); unknown → none.
+                (self.tip_angle_deg > 0.1 && self.tip_angle_deg < 45.0).then_some(self.tip_angle_deg)
+            } else {
+                None
+            },
+            tip_diameter: if matches!(kind, ToolKind::ChamferMill | ToolKind::TaperMill) {
+                self.tip_diameter.clamp(0.0, self.diameter)
+            } else {
+                0.0
+            },
+            stepdown: Some(cuts.stepdown),
+            stepover: Some(cuts.stepover),
+            plunge: Some(cuts.plunge),
+            assembly_cad: None,
+            reach_length: if self.shoulder_length > flute { self.shoulder_length } else { 0.0 },
+            // No neck Ø given: the neck is as thick as the shank.
+            neck_diameter: if self.shoulder_diameter > 0.0 {
+                Some(self.shoulder_diameter)
+            } else if self.shoulder_length > flute && self.shank_diameter > 0.0 {
+                Some(self.shank_diameter)
+            } else {
+                None
+            },
+            center_cutting: self.center_cutting,
+            entry_limits: self.entry_limits,
+            mount: None,
+            tool_material: crate::cam::tool::ToolMaterial::parse(&self.tool_material),
+            thread_pitch: if kind == ToolKind::ThreadMill { self.thread_pitch.max(0.0) } else { 0.0 },
+            thread_rows: if kind == ToolKind::ThreadMill { self.thread_rows.max(1) } else { 1 },
+        }
+    }
+}
+
+fn trim_float(v: f64) -> String {
+    let s = format!("{v:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolLibrary {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub machine: MachineProfile,
+    #[serde(default = "default_materials")]
+    pub materials: Vec<MaterialProfile>,
+    #[serde(default)]
+    pub tools: Vec<LibraryTool>,
+    #[serde(default)]
+    pub holders: Vec<LibraryHolder>,
+    /// Holder of every tool without its own; empty = none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_holder: String,
+}
+
+fn default_version() -> u32 {
+    2
+}
+
+impl Default for ToolLibrary {
+    fn default() -> Self {
+        Self {
+            version: 3,
+            machine: MachineProfile::default(),
+            materials: default_materials(),
+            tools: default_catalog(),
+            holders: Vec::new(),
+            default_holder: String::new(),
+        }
+    }
+}
+
+impl ToolLibrary {
+    /// Holder by name: an own (imported) holder first, else a catalog
+    /// holder drawn for this machine's spindle.
+    pub fn holder(&self, name: &str) -> Option<LibraryHolder> {
+        if let Some(h) = self.holders.iter().find(|h| h.name == name) {
+            return Some(h.clone());
+        }
+        let c = crate::cam::holder_catalog::find(name)?;
+        Some(LibraryHolder { name: c.name(), segments: c.segments(&self.machine.direct_spindle()) })
+    }
+
+    /// Names of the holders to choose from: the own ones, then the catalog
+    /// holders of the machine's spindle mount (all when it is unknown).
+    pub fn holder_names(&self) -> Vec<String> {
+        use crate::cam::holder_catalog::{SpindleMount, catalog, for_mount};
+        let mut v: Vec<String> = self.holders.iter().map(|h| h.name.clone()).collect();
+        let cat = match self.machine.spindle_mount {
+            SpindleMount::Unknown => catalog(),
+            m => for_mount(m),
+        };
+        v.extend(cat.iter().map(|c| c.name()).filter(|n| !self.holders.iter().any(|h| &h.name == n)));
+        v
+    }
+
+    pub fn find(&self, number: u32) -> Option<&LibraryTool> {
+        self.tools.iter().find(|t| t.number == number)
+    }
+
+    pub fn find_mut(&mut self, number: u32) -> Option<&mut LibraryTool> {
+        self.tools.iter_mut().find(|t| t.number == number)
+    }
+
+    pub fn material_profile(&self, material: Material) -> MaterialProfile {
+        let id = material.as_str();
+        self.materials
+            .iter()
+            .find(|m| m.id == id)
+            .cloned()
+            .unwrap_or_else(|| default_material(material))
+    }
+
+    pub fn upsert(&mut self, tool: LibraryTool) -> Result<(), String> {
+        tool.validate()?;
+        if self.tools.len() >= MAX_TOOLS && self.find(tool.number).is_none() {
+            return Err(format!("max. {MAX_TOOLS} Werkzeuge"));
+        }
+        match self.find_mut(tool.number) {
+            Some(slot) => *slot = tool,
+            None => self.tools.push(tool),
+        }
+        self.tools.sort_by_key(|t| t.number);
+        Ok(())
+    }
+
+    /// Mount of `tool`. With a default holder every tool is clamped in it: at
+    /// its entered stickout, else at the overall length less
+    /// [`Self::CLAMP_LENGTH_MM`] (decided by the user 2026-12-03: the default
+    /// holder clamps the tools, no per-tool entry needed). An impossible
+    /// stickout (holder on the flutes) falls back to the shortest one right
+    /// above the flutes / neck ([`Self::auto_mount`]). Without a default
+    /// holder: the tool's own — `Ok(None)` when it has none, `Err` when its
+    /// data are unusable.
+    pub fn mount_of(
+        &self,
+        tool: &LibraryTool,
+    ) -> Result<Option<crate::cam::tool::ToolMount>, String> {
+        if self.default_holder.is_empty() {
+            if tool.holder.is_empty() {
+                return Ok(None);
+            }
+            return self
+                .mount_with(tool, &tool.holder, tool.stickout, tool.shank_diameter)
+                .map(Some);
+        }
+        self.default_mount(tool).or_else(|_| self.auto_mount(tool)).map(Some)
+    }
+
+    /// Shank length held in the default holder when no stickout is entered
+    /// [mm] (user's rule, 2026-12-03).
+    pub const CLAMP_LENGTH_MM: f64 = 15.0;
+
+    /// Stickout without an entered one: overall length less the clamped
+    /// length; `None` when the overall length is unknown.
+    fn clamped_stickout(tool: &LibraryTool) -> Option<f64> {
+        (tool.overall_length > Self::CLAMP_LENGTH_MM).then(|| tool.overall_length - Self::CLAMP_LENGTH_MM)
+    }
+
+    /// Default holder with the tool's own values, gaps filled (no stickout:
+    /// overall length less the clamped length).
+    fn default_mount(&self, tool: &LibraryTool) -> Result<crate::cam::tool::ToolMount, String> {
+        let auto = self.auto_values(tool);
+        let stickout = if tool.stickout > 0.0 {
+            tool.stickout
+        } else {
+            Self::clamped_stickout(tool).unwrap_or(auto.0)
+        };
+        let shank = if tool.shank_diameter > 0.0 { tool.shank_diameter } else { auto.1 };
+        self.mount_with(tool, &self.default_holder, stickout, shank)
+    }
+
+    /// Default holder right above the flutes / neck: the shortest stickout, where
+    /// the holder reaches lowest. Clamping the tool out further is only safer.
+    fn auto_mount(&self, tool: &LibraryTool) -> Result<crate::cam::tool::ToolMount, String> {
+        let (stickout, shank) = self.auto_values(tool);
+        self.mount_with(tool, &self.default_holder, stickout, shank)
+    }
+
+    /// (stickout, shank Ø) when nothing is entered. The shank has no length at
+    /// this stickout, its Ø does not matter for collisions.
+    fn auto_values(&self, tool: &LibraryTool) -> (f64, f64) {
+        (
+            Self::body_end(tool) + crate::cam::tool::ToolMount::STICKOUT_ALLOWANCE_MM,
+            tool.diameter,
+        )
+    }
+
+    /// End of the flutes / neck from the tip.
+    fn body_end(tool: &LibraryTool) -> f64 {
+        let spec = tool.to_cutting_spec(&CutValues::default());
+        spec.usable_depth().max(crate::cam::tool_mesh::flute_dims(&spec).1)
+    }
+
+    fn mount_with(
+        &self,
+        tool: &LibraryTool,
+        holder: &str,
+        stickout: f64,
+        shank_diameter: f64,
+    ) -> Result<crate::cam::tool::ToolMount, String> {
+        let h = self.holder(holder).ok_or_else(|| format!("Halter „{holder}“ nicht in der Bibliothek"))?;
+        if shank_diameter > 0.0 {
+            if let Some(c) = crate::cam::holder_catalog::find(holder).filter(|_| !self.holders.iter().any(|o| o.name == holder)) {
+                c.fits_shank(shank_diameter)?;
+            }
+        }
+        let mount = crate::cam::tool::ToolMount {
+            holder: h.name.clone(),
+            stickout,
+            shank_diameter,
+            segments: h.segments.clone(),
+        };
+        let overall = tool.to_cutting_spec(&CutValues::default()).overall_length;
+        mount.validate(Self::body_end(tool), overall)?;
+        Ok(mount)
+    }
+
+    /// Clamped length inside the holder: l1 − stickout. Without an entered
+    /// stickout that is l1 − l2 − neck (l3 counts from the tip and contains l2)
+    /// less the stickout allowance.
+    pub fn clamp_length(&self, tool: &LibraryTool) -> Option<f64> {
+        let m = self.mount_of(tool).ok().flatten()?;
+        let l1 = tool.to_cutting_spec(&CutValues::default()).overall_length;
+        Some(l1 - m.stickout)
+    }
+
+    /// What is assumed or wrong about the mount of `tool` (default holder).
+    pub fn mount_note(&self, tool: &LibraryTool) -> Option<String> {
+        if self.default_holder.is_empty() {
+            return None;
+        }
+        let (stickout, _) = self.auto_values(tool);
+        if tool.stickout <= 0.0 && self.default_mount(tool).is_ok() {
+            return Some(format!(
+                "Auskraglänge nicht eingetragen — gespannt mit {:.0} mm (Auskragung {:.1} mm)",
+                Self::CLAMP_LENGTH_MM,
+                Self::clamped_stickout(tool).unwrap_or(stickout)
+            ));
+        }
+        if let Err(why) = self.default_mount(tool) {
+            return Some(match self.auto_mount(tool) {
+                Ok(_) => format!("{why} — gerechnet mit Auskraglänge {stickout:.1} mm"),
+                Err(e) => format!("Halter nicht möglich: {e}"),
+            });
+        }
+        let _ = stickout;
+        None
+    }
+
+    /// Import Fusion holders (`type: holder`); an existing name is replaced.
+    /// Returns (imported, skipped).
+    pub fn import_fusion_holders_json(&mut self, path: &Path) -> Result<(usize, usize), String> {
+        let bytes = fs::read(path).map_err(|e| format!("lesen {}: {e}", path.display()))?;
+        let root: Value =
+            serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))?;
+        let data = root
+            .get("data")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| "data[] fehlt".to_string())?;
+        let (mut added, mut skipped) = (0, 0);
+        for item in data {
+            if item.get("type").and_then(|v| v.as_str()) != Some("holder") {
+                continue;
+            }
+            match fusion_holder_from_json(item) {
+                Some(h) => {
+                    self.holders.retain(|o| o.name != h.name);
+                    self.holders.push(h);
+                    added += 1;
+                }
+                None => skipped += 1,
+            }
+        }
+        self.holders.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok((added, skipped))
+    }
+
+    pub fn remove(&mut self, number: u32) -> Result<(), String> {
+        let before = self.tools.len();
+        self.tools.retain(|t| t.number != number);
+        if self.tools.len() == before {
+            return Err(format!("kein T{number}"));
+        }
+        if self.tools.is_empty() {
+            self.tools = default_catalog();
+        }
+        Ok(())
+    }
+
+    pub fn derive_cuts(&self, tool: &LibraryTool, material: Material) -> CutValues {
+        let profile = self.machine.clone();
+        if tool.kind == ToolKind::ThreadMill {
+            if let Some((vc, fz)) = crate::cam::thread::emuge_start(material, tool.diameter) {
+                // Feed at the cutting edge; the ride scales it to the centre.
+                let rpm = profile.clamp_rpm(fixed_rpm(tool).unwrap_or(rpm_from_vc(vc, tool.diameter.clamp(0.5, 50.0))));
+                let feed = feed_from_fz(fz, tool.flutes.max(1), rpm);
+                return cut_values(0.0, 0.0, feed, (feed * 0.5).max(1.0), rpm, feed);
+            }
+        }
+        if tool.kind.is_mill() {
+            mill_cuts(tool, &profile, &self.material_profile(material))
+        } else {
+            drill_cuts(
+                tool,
+                &profile,
+                &self.material_profile(material),
+                matches!(tool.kind, ToolKind::CenterDrill),
+            )
+        }
+    }
+
+    pub fn to_session_tools(&self, material: Material) -> Vec<CuttingToolSpec> {
+        self.tools
+            .iter()
+            .map(|t| {
+                let cuts = self.derive_cuts(t, material);
+                let mut spec = t.to_cutting_spec(&cuts);
+                spec.mount = self.mount_of(t).ok().flatten();
+                spec
+            })
+            .collect()
+    }
+
+    pub fn sanitize(mut self) -> Self {
+        // Version 3: the material catalog (stored profiles were the four
+        // earlier defaults, never edited in the app) — take the catalog.
+        if self.version < 3 || self.materials.is_empty() {
+            self.materials = default_materials();
+            self.version = 3;
+        }
+        self.materials.retain(|m| {
+            !m.id.trim().is_empty()
+                && (1.0..=2000.0).contains(&m.vc)
+                && (0.001..=1.0).contains(&m.fz)
+        });
+        if self.materials.is_empty() {
+            self.materials = default_materials();
+        }
+        for t in &mut self.tools {
+            t.kind = t.kind.normalize(t.corner_radius);
+            t.cuts = None;
+            if t.flutes == 0 {
+                t.flutes = assumed_endmill_flutes(t.diameter);
+            }
+            if t.helix_angle_deg <= 0.0 {
+                t.helix_angle_deg = 30.0;
+            }
+        }
+        self.tools.retain(|t| t.validate().is_ok());
+        self.tools.sort_by_key(|t| t.number);
+        self.tools.dedup_by_key(|t| t.number);
+        if self.tools.len() > MAX_TOOLS {
+            self.tools.truncate(MAX_TOOLS);
+        }
+        if self.tools.is_empty() {
+            self.tools = default_catalog();
+        }
+        self.version = self.version.max(3);
+        self
+    }
+
+    pub fn load_from_path(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|e| format!("lesen {}: {e}", path.display()))?;
+        if bytes.len() > 4 * 1024 * 1024 {
+            return Err("Werkzeugdatei zu groß".into());
+        }
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))?;
+        Ok(migrate_library_json(value).sanitize())
+    }
+
+    pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Ordner {}: {e}", parent.display()))?;
+        }
+        let json = serde_json::to_vec_pretty(self).map_err(|e| format!("encode: {e}"))?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, &json).map_err(|e| format!("schreiben {}: {e}", tmp.display()))?;
+        fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", path.display()))?;
+        Ok(())
+    }
+
+    /// Load cam-develop library, or migrate once from SolidCraft, or defaults.
+    pub fn load_user_or_default() -> Self {
+        if let Some(path) = tools_path() {
+            if path.is_file() {
+                if let Ok(lib) = Self::load_from_path(&path) {
+                    return lib;
+                }
+            }
+        }
+        if let Some(sc) = solidcraft_tools_path() {
+            if sc.is_file() {
+                if let Ok(lib) = Self::load_from_path(&sc) {
+                    let _ = lib.save_user_file();
+                    return lib;
+                }
+            }
+        }
+        let lib = Self::default();
+        let _ = lib.save_user_file();
+        lib
+    }
+
+    pub fn save_user_file(&self) -> Result<(), String> {
+        // Tests never write the user's tool table (2026-12-06: a test saved
+        // the built-in table over the real one). They use `save_to_path`.
+        if cfg!(test) {
+            return Ok(());
+        }
+        let path = tools_path().ok_or_else(|| "Datenordner nicht auflösbar".to_string())?;
+        self.save_to_path(&path)
+    }
+
+    #[cfg(test)]
+    pub fn import_fusion_tools_json(&mut self, path: &Path) -> Result<usize, String> {
+        let file = FusionFile::read(path)?;
+        Ok(self.import_tools(&file.tools).added)
+    }
+
+    /// Why `tool` would not be taken over (already there, invalid), if so.
+    pub fn import_conflict(&self, tool: &LibraryTool) -> Option<String> {
+        let same = |t: &LibraryTool| {
+            if !tool.product_id.is_empty() || !t.product_id.is_empty() {
+                t.product_id == tool.product_id && t.vendor == tool.vendor
+            } else {
+                t.name == tool.name && t.kind == tool.kind && t.diameter == tool.diameter
+            }
+        };
+        if let Some(t) = self.tools.iter().find(|t| same(t)) {
+            return Some(format!("schon vorhanden als T{}", t.number));
+        }
+        let mut probe = tool.clone();
+        probe.number = 1;
+        probe.validate().err()
+    }
+
+    pub fn free_slots(&self) -> usize {
+        MAX_TOOLS.saturating_sub(self.tools.len())
+    }
+
+    /// Adds `tools` under free numbers; never replaces a tool. Everything not
+    /// taken over is listed with its reason.
+    pub fn import_tools(&mut self, tools: &[LibraryTool]) -> ImportReport {
+        let mut report = ImportReport::default();
+        for tool in tools {
+            let mut tool = tool.clone();
+            let refused = self.import_conflict(&tool).or_else(|| {
+                if self.free_slots() == 0 {
+                    return Some(format!("Bibliothek voll ({MAX_TOOLS} Werkzeuge)"));
+                }
+                if self.find(tool.number).is_some() || validate_number(tool.number).is_err() {
+                    match free_number(&self.tools, tool.kind) {
+                        Some(n) => tool.number = n,
+                        None => return Some("keine freie T-Nummer".into()),
+                    }
+                }
+                None
+            });
+            let name = tool.name.clone();
+            match refused.map_or_else(|| self.upsert(tool), Err) {
+                Ok(()) => report.added += 1,
+                Err(why) => report.refused.push((name, why)),
+            }
+        }
+        report
+    }
+
+    pub fn next_free_for_kind(&self, kind: ToolKind) -> u32 {
+        next_free_in_block(&self.tools, kind)
+    }
+}
+
+pub fn validate_number(number: u32) -> Result<(), String> {
+    if !(1..=MAX_TOOL_NUMBER).contains(&number) {
+        return Err("T-Nummer 1–199".into());
+    }
+    Ok(())
+}
+
+pub fn validate_diameter(diameter: f64) -> Result<(), String> {
+    if !(0.1..=200.0).contains(&diameter) {
+        return Err("Durchmesser 0.1–200 mm".into());
+    }
+    Ok(())
+}
+
+/// Free number: in the block of `kind`, else anywhere.
+fn free_number(tools: &[LibraryTool], kind: ToolKind) -> Option<u32> {
+    let (lo, hi) = kind.number_block();
+    (lo..=hi)
+        .chain(1..=MAX_TOOL_NUMBER)
+        .find(|n| tools.iter().all(|t| t.number != *n))
+}
+
+fn next_free_in_block(tools: &[LibraryTool], kind: ToolKind) -> u32 {
+    free_number(tools, kind).unwrap_or(199)
+}
+
+/// Result of [`ToolLibrary::import_tools`].
+#[derive(Clone, Debug, Default)]
+pub struct ImportReport {
+    pub added: usize,
+    /// (tool, reason)
+    pub refused: Vec<(String, String)>,
+}
+
+/// Tools of a Fusion library file, before choosing what to import.
+#[derive(Clone, Debug, Default)]
+pub struct FusionFile {
+    pub tools: Vec<LibraryTool>,
+    /// Entries that cannot be read as a tool: reason → count (holders excluded).
+    pub unreadable: std::collections::BTreeMap<String, usize>,
+    pub holders: usize,
+}
+
+impl FusionFile {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|e| format!("lesen {}: {e}", path.display()))?;
+        let root: Value =
+            serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))?;
+        let data = root
+            .get("data")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| "tools.json: data[] fehlt".to_string())?;
+        let mut out = Self::default();
+        for item in data {
+            let typ = item.get("type").and_then(|v| v.as_str()).unwrap_or("ohne Art");
+            if typ == "holder" {
+                out.holders += 1;
+            } else if let Some(t) = fusion_tool_from_json(item) {
+                out.tools.push(t);
+            } else {
+                let why = if fusion_unit(item).is_none() {
+                    "unbekannte Einheit".to_string()
+                } else if !FUSION_TYPES.contains(&typ.to_ascii_lowercase().as_str()) {
+                    format!("Art „{typ}“ nicht unterstützt")
+                } else {
+                    format!("„{typ}“ ohne Maße")
+                };
+                *out.unreadable.entry(why).or_default() += 1;
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Fusion tool types [`fusion_tool_from_json`] understands.
+const FUSION_TYPES: [&str; 6] = [
+    "flat end mill",
+    "ball end mill",
+    "chamfer mill",
+    "tapered mill",
+    "drill",
+    "thread mill",
+];
+
+fn migrate_library_json(value: Value) -> ToolLibrary {
+    if value.get("materials").is_some() {
+        if let Ok(lib) = serde_json::from_value::<ToolLibrary>(value.clone()) {
+            return lib;
+        }
+    }
+    let mut lib = ToolLibrary::default();
+    lib.tools.clear();
+    if let Some(arr) = value.get("tools").and_then(|t| t.as_array()) {
+        for t in arr {
+            let number = t.get("number").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            let name = t
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Tool")
+                .to_string();
+            let kind = t
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .and_then(ToolKind::parse)
+                .unwrap_or(ToolKind::EndMill);
+            let diameter = t.get("diameter").and_then(|v| v.as_f64()).unwrap_or(6.0);
+            let corner_radius = t
+                .get("corner_radius")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let kind = kind.normalize(corner_radius);
+            let flutes = assumed_endmill_flutes(diameter);
+            let flute_length = diameter * 3.0;
+            let entry = LibraryTool {
+                number,
+                name,
+                kind,
+                diameter,
+                corner_radius,
+                flutes,
+                flute_length,
+                overall_length: flute_length + 20.0,
+                helix_angle_deg: 30.0,
+                tip_angle_deg: 0.0,
+                tip_diameter: 0.0,
+                thread_pitch: 0.0,
+                thread_rows: 1,
+                tool_material: String::new(),
+                vendor: String::new(),
+                description: String::new(),
+                product_id: String::new(),
+                product_link: String::new(),
+                vendor_cuts: None,
+                cuts: None,
+                shoulder_length: 0.0,
+                shoulder_diameter: 0.0,
+                center_cutting: false,
+                entry_limits: Default::default(),
+                holder: String::new(),
+                stickout: 0.0,
+                shank_diameter: 0.0,
+        spindle_rpm: 0.0,
+            };
+            if entry.validate().is_ok() {
+                lib.tools.push(entry);
+            }
+        }
+    }
+    if lib.tools.is_empty() {
+        lib.tools = default_catalog();
+    }
+    lib
+}
+
+/// Factor unit → mm and cutting speed → m/min of a Fusion entry. Missing = mm;
+/// an unknown unit is not guessed.
+fn fusion_unit(item: &Value) -> Option<(f64, f64)> {
+    let Some(u) = item.get("unit") else {
+        return Some((1.0, 1.0));
+    };
+    match u.as_str()?.to_ascii_lowercase().as_str() {
+        "millimeters" => Some((1.0, 1.0)),
+        // in → mm, in/min → mm/min; cutting speed ft/min → m/min.
+        "inches" => Some((25.4, 0.3048)),
+        _ => None,
+    }
+}
+
+fn fusion_holder_from_json(item: &Value) -> Option<LibraryHolder> {
+    let (mm, _) = fusion_unit(item)?;
+    let name = item.get("description")?.as_str()?.trim().to_string();
+    let segments = item
+        .get("segments")?
+        .as_array()?
+        .iter()
+        .map(|s| {
+            let v = |k: &str| s.get(k).and_then(|v| v.as_f64()).map(|v| v * mm);
+            Some(crate::cam::tool::HolderSegment {
+                height: v("height")?,
+                lower_diameter: v("lower-diameter")?,
+                upper_diameter: v("upper-diameter")?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    crate::cam::tool::validate_holder_segments(&segments).ok()?;
+    (!name.is_empty()).then_some(LibraryHolder { name, segments })
+}
+
+fn fusion_tool_from_json(item: &Value) -> Option<LibraryTool> {
+    let typ = item.get("type")?.as_str()?.to_ascii_lowercase();
+    let geom = item.get("geometry")?;
+    // Lengths and feeds follow the tool's own unit; internally everything is mm.
+    let (mm, vc_m_min) = fusion_unit(item)?;
+    let len = |key: &str| geom.get(key).and_then(|v| v.as_f64()).map(|v| v * mm);
+    let diameter = len("DC")?;
+    let flutes = geom.get("NOF").and_then(|v| v.as_u64()).unwrap_or(2) as u32;
+    let flute_length = len("LCF").unwrap_or(diameter * 3.0);
+    let overall_length = len("OAL").unwrap_or(flute_length + 20.0);
+    let mut corner_radius = len("RE").unwrap_or(0.0);
+    // M45: l3 (from the tip) and the neck diameter of relieved tools.
+    let shoulder_length = len("shoulder-length").unwrap_or(0.0);
+    let shoulder_diameter = len("shoulder-diameter").unwrap_or(0.0);
+    let shank_diameter = len("SFDM").unwrap_or(0.0);
+    let tip_angle = geom.get("TA").and_then(|v| v.as_f64()).unwrap_or(0.0);
+
+    let (kind, tip_angle_deg) = match typ.as_str() {
+        "flat end mill" => {
+            if corner_radius > 1e-6 {
+                (ToolKind::BullNose, 0.0)
+            } else {
+                (ToolKind::EndMill, 0.0)
+            }
+        }
+        "ball end mill" => {
+            corner_radius = diameter * 0.5;
+            (ToolKind::BallMill, 0.0)
+        }
+        "chamfer mill" => (
+            ToolKind::ChamferMill,
+            if tip_angle > 0.0 {
+                tip_angle * 2.0
+            } else {
+                90.0
+            },
+        ),
+        "tapered mill" => (ToolKind::TaperMill, tip_angle),
+        // SIG = point angle.
+        "drill" => (
+            ToolKind::Drill,
+            geom.get("SIG").and_then(|v| v.as_f64()).unwrap_or(118.0),
+        ),
+        "thread mill" => (ToolKind::ThreadMill, 0.0),
+        _ => return None,
+    };
+
+    let description = item
+        .get("description")
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            item.pointer("/expressions/tool_description")
+                .and_then(|v| v.as_str())
+        })
+        .unwrap_or("")
+        .to_string();
+    let product_id = item
+        .get("product-id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let product_link = item
+        .get("product-link")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let vendor = item
+        .get("vendor")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let tool_material = item
+        .get("BMC")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let name = if description.is_empty() {
+        format!("{} Ø{}", kind.short_label(), trim_float(diameter))
+    } else {
+        // Library names are limited to 128 bytes.
+        let mut end = description.len().min(128);
+        while !description.is_char_boundary(end) {
+            end -= 1;
+        }
+        description[..end].trim().to_string()
+    };
+
+    let vendor_cuts = item
+        .pointer("/start-values/presets")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .map(|p| {
+            let hint = p
+                .pointer("/material/query")
+                .and_then(|v| v.as_str())
+                .or_else(|| p.get("name").and_then(|v| v.as_str()))
+                .unwrap_or("")
+                .to_string();
+            VendorCuts {
+                material_hint: hint,
+                vc: p.get("v_c").and_then(|v| v.as_f64()).unwrap_or(0.0) * vc_m_min,
+                fz: p.get("f_z").and_then(|v| v.as_f64()).unwrap_or(0.0) * mm,
+                n: p.get("n").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                vf: p.get("v_f").and_then(|v| v.as_f64()).unwrap_or(0.0) * mm,
+                vf_plunge: p.get("v_f_plunge").and_then(|v| v.as_f64()).unwrap_or(0.0) * mm,
+                vf_ramp: p.get("v_f_ramp").and_then(|v| v.as_f64()).unwrap_or(0.0) * mm,
+                ramp_angle_deg: p.get("ramp-angle").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            }
+        });
+
+    let number = item
+        .pointer("/post-process/number")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as u32)
+        .filter(|&n| (1..=199).contains(&n))
+        .unwrap_or_else(|| kind.number_block().0);
+
+    Some(LibraryTool {
+        number,
+        name,
+        kind,
+        diameter,
+        corner_radius,
+        flutes: flutes.max(1),
+        flute_length,
+        overall_length,
+        helix_angle_deg: 30.0,
+        tip_angle_deg,
+        tip_diameter: len("tip-diameter").unwrap_or(0.0).max(0.0),
+        // Fusion thread mill: its pitch (multi-form); single profile unknown.
+        thread_pitch: len("thread-pitch").unwrap_or(0.0).max(0.0),
+        thread_rows: 1,
+        tool_material,
+        vendor,
+        description,
+        product_id,
+        product_link,
+        vendor_cuts,
+        cuts: None,
+        shoulder_length,
+        shoulder_diameter,
+        // M57: catalogue JSON has no centre-cutting flag → unknown (set in the table).
+        center_cutting: false,
+        entry_limits: Default::default(),
+        holder: String::new(),
+        // Clamping is the user's: catalogue LB is no reliable stickout.
+        stickout: 0.0,
+        shank_diameter,
+        spindle_rpm: 0.0,
+    })
+}
+
+fn rpm_from_vc(vc_m_min: f64, diameter_mm: f64) -> f64 {
+    let d = diameter_mm.max(0.5);
+    let vc = vc_m_min.max(1.0);
+    ((vc * 1000.0) / (std::f64::consts::PI * d)).clamp(100.0, 60_000.0)
+}
+
+fn feed_from_fz(fz_mm: f64, flutes: u32, rpm: f64) -> f64 {
+    let z = flutes.max(1) as f64;
+    (fz_mm.max(0.001) * z * rpm.max(100.0)).clamp(1.0, 20_000.0)
+}
+
+fn feed_from_f_rev(f_mm_rev: f64, rpm: f64) -> f64 {
+    (f_mm_rev.max(0.001) * rpm.max(100.0)).clamp(1.0, 5_000.0)
+}
+
+const FZ_TABLE_D: [f64; 9] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0];
+
+/// fz over Ø (manufacturer table for hobby machines, 2021). Materials without a row of their own
+/// take the course of the nearest group, scaled to their fz at Ø6:
+/// copper and composites like wrought aluminium, steel, stainless, cast
+/// iron, heat-resistant, titanium and hardened like cast aluminium (the
+/// flattest course) — an assumption.
+fn table_fz_row(material: Material) -> [f64; 9] {
+    match material.group() {
+        MaterialGroup::AluCast
+        | MaterialGroup::Steel
+        | MaterialGroup::Stainless
+        | MaterialGroup::CastIron
+        | MaterialGroup::Hrsa
+        | MaterialGroup::Titanium
+        | MaterialGroup::Hardened => [
+            0.010, 0.010, 0.010, 0.015, 0.015, 0.025, 0.030, 0.038, 0.050,
+        ],
+        MaterialGroup::AluWrought | MaterialGroup::Copper | MaterialGroup::Composite => [
+            0.010, 0.020, 0.025, 0.050, 0.050, 0.050, 0.064, 0.080, 0.100,
+        ],
+        MaterialGroup::Wood => [
+            0.025, 0.030, 0.035, 0.060, 0.070, 0.090, 0.100, 0.110, 0.160,
+        ],
+        MaterialGroup::Plastic => [
+            0.025, 0.030, 0.035, 0.045, 0.065, 0.090, 0.100, 0.200, 0.300,
+        ],
+    }
+}
+
+fn fz_for_diameter(mat: &MaterialProfile, material: Material, diameter_mm: f64) -> f64 {
+    let row = table_fz_row(material);
+    let at_d = interpolate_fz(&FZ_TABLE_D, &row, diameter_mm);
+    let at_6 = row[5];
+    let scale = if at_6 > 1e-9 { mat.fz / at_6 } else { 1.0 };
+    (at_d * scale).clamp(0.005, 0.60)
+}
+
+fn interpolate_fz(xs: &[f64; 9], ys: &[f64; 9], x: f64) -> f64 {
+    let x = x.clamp(xs[0], xs[8]);
+    for i in 0..8 {
+        if x <= xs[i + 1] {
+            let t = (x - xs[i]) / (xs[i + 1] - xs[i]);
+            return ys[i] + t * (ys[i + 1] - ys[i]);
+        }
+    }
+    ys[8]
+}
+
+fn assumed_endmill_flutes(diameter_mm: f64) -> u32 {
+    if diameter_mm < 4.0 { 2 } else { 3 }
+}
+
+fn ap_series_scale(machine: MachineClass, material: Material) -> f64 {
+    let non_ferrous = material.group().non_ferrous();
+    match (machine, non_ferrous) {
+        (MachineClass::Hobby, _) => 1.0,
+        (MachineClass::Industry, true) => 6.0,
+        (MachineClass::Industry, false) => 2.0,
+    }
+}
+
+fn cut_values(
+    stepdown: f64,
+    stepover: f64,
+    feed: f64,
+    plunge: f64,
+    rpm: f64,
+    trochoidal_feed: f64,
+) -> CutValues {
+    CutValues {
+        stepdown: stepdown.clamp(0.05, 50.0),
+        stepover: stepover.clamp(0.05, 100.0),
+        feed: feed.clamp(1.0, 20_000.0),
+        plunge: plunge.clamp(1.0, 5_000.0),
+        spindle_rpm: rpm.clamp(100.0, 60_000.0),
+        trochoidal_feed: trochoidal_feed.clamp(0.0, 20_000.0),
+    }
+}
+
+/// Fixed speed of the tool (None: from vc).
+fn fixed_rpm(tool: &LibraryTool) -> Option<f64> {
+    (tool.spindle_rpm > 100.0).then_some(tool.spindle_rpm)
+}
+
+fn mill_cuts(tool: &LibraryTool, machine: &MachineProfile, mat: &MaterialProfile) -> CutValues {
+    let d = tool.diameter.clamp(1.0, 25.0);
+    let material = Material::parse(&mat.id).unwrap_or(Material::Aluminum);
+    let mut rpm = rpm_from_vc(mat.vc, d);
+    rpm = fixed_rpm(tool).unwrap_or(rpm);
+    rpm = machine.clamp_rpm(rpm);
+    let z = tool.flutes.max(1);
+    let fz = fz_for_diameter(mat, material, d);
+    let feed = feed_from_fz(fz, z, rpm);
+    let ap = (mat.ap_frac * ap_series_scale(machine.class(), material) * d).clamp(0.05, 12.0);
+    let ae = (mat.ae_frac * d).clamp(0.05, 16.0);
+    let plunge_hi = feed.min(2_000.0).max(1.0);
+    let plunge = (feed * 0.25).clamp(40.0_f64.min(plunge_hi), plunge_hi);
+    let troch = (feed * 1.25).clamp(1.0, 20_000.0);
+    cut_values(ap, ae, feed, plunge, rpm, troch)
+}
+
+fn drill_cuts(
+    tool: &LibraryTool,
+    machine: &MachineProfile,
+    mat: &MaterialProfile,
+    center: bool,
+) -> CutValues {
+    let d = tool.diameter.clamp(0.8, 25.0);
+    // Horn start values are for industrial machines: − 25 % on a gantry
+    // machine (hobby machine table: lower vc up to 25 % for roughing).
+    let industrial = Material::parse(&mat.id).is_some_and(|m| m.data().drill_industrial);
+    let hobby = if industrial && machine.class() == MachineClass::Hobby { 0.75 } else { 1.0 };
+    let vc = mat.vc_drill * hobby * if center { 0.85 } else { 1.0 };
+    let mut rpm = rpm_from_vc(vc, d);
+    rpm = fixed_rpm(tool).unwrap_or(rpm);
+    rpm = machine.clamp_rpm(rpm);
+    let f_rev = (mat.f_rev * (d / 6.0).powf(0.2).clamp(0.6, 1.3)).clamp(0.01, 0.35);
+    let feed = feed_from_f_rev(f_rev, rpm);
+    let peck = (mat.peck_frac * d).clamp(0.15, if center { 2.0 } else { 8.0 });
+    cut_values(peck, d, feed, feed, rpm, 0.0)
+}
+
+fn default_material(m: Material) -> MaterialProfile {
+    let d = m.data();
+    let (ap_frac, ae_frac) = d.group.ap_ae_frac();
+    MaterialProfile {
+        id: d.id.into(),
+        label: d.label.into(),
+        vc: d.vc,
+        fz: d.fz6,
+        ap_frac,
+        ae_frac,
+        vc_drill: d.vc_drill,
+        f_rev: d.f_rev,
+        peck_frac: d.group.peck_frac(),
+    }
+}
+
+fn default_materials() -> Vec<MaterialProfile> {
+    Material::ALL.iter().map(|m| default_material(*m)).collect()
+}
+
+fn mill_tool(number: u32, diameter: f64) -> LibraryTool {
+    let flutes = assumed_endmill_flutes(diameter);
+    let flute_length = diameter * (if diameter < 5.0 { 4.0 } else { 3.5 });
+    LibraryTool {
+        number,
+        name: format!("Schaftfräser Ø{}", trim_float(diameter)),
+        kind: ToolKind::EndMill,
+        diameter,
+        corner_radius: 0.0,
+        flutes,
+        flute_length,
+        overall_length: flute_length + 28.0,
+        helix_angle_deg: 30.0,
+        tip_angle_deg: 0.0,
+        tip_diameter: 0.0,
+        thread_pitch: 0.0,
+        thread_rows: 1,
+        tool_material: "carbide".into(),
+        vendor: String::new(),
+        description: String::new(),
+        product_id: String::new(),
+        product_link: String::new(),
+        vendor_cuts: None,
+        cuts: None,
+        shoulder_length: 0.0,
+        shoulder_diameter: 0.0,
+        center_cutting: false,
+        entry_limits: Default::default(),
+        holder: String::new(),
+        stickout: 0.0,
+        shank_diameter: 0.0,
+        spindle_rpm: 0.0,
+    }
+}
+
+fn drill_tool(number: u32, name: &str, diameter: f64, kind: ToolKind) -> LibraryTool {
+    LibraryTool {
+        number,
+        name: name.into(),
+        kind,
+        diameter,
+        corner_radius: 0.0,
+        flutes: 2,
+        flute_length: diameter * 5.0,
+        overall_length: diameter * 8.0 + 20.0,
+        helix_angle_deg: 30.0,
+        tip_angle_deg: if matches!(kind, ToolKind::CenterDrill) {
+            90.0
+        } else {
+            118.0
+        },
+        tip_diameter: 0.0,
+        thread_pitch: 0.0,
+        thread_rows: 1,
+        tool_material: "hss".into(),
+        vendor: String::new(),
+        description: String::new(),
+        product_id: String::new(),
+        product_link: String::new(),
+        vendor_cuts: None,
+        cuts: None,
+        shoulder_length: 0.0,
+        shoulder_diameter: 0.0,
+        center_cutting: false,
+        entry_limits: Default::default(),
+        holder: String::new(),
+        stickout: 0.0,
+        shank_diameter: 0.0,
+        spindle_rpm: 0.0,
+    }
+}
+
+fn default_catalog() -> Vec<LibraryTool> {
+    vec![
+        mill_tool(1, 6.0),
+        mill_tool(3, 3.0),
+        mill_tool(7, 4.0),
+        mill_tool(8, 5.0),
+        mill_tool(9, 7.0),
+        mill_tool(10, 8.0),
+        mill_tool(11, 12.0),
+        drill_tool(2, "Bohrer Ø6", 6.0, ToolKind::Drill),
+        drill_tool(4, "Bohrer Ø8", 8.0, ToolKind::Drill),
+        drill_tool(5, "Bohrer Ø12", 12.0, ToolKind::Drill),
+        drill_tool(6, "Zentrier Ø3", 3.0, ToolKind::CenterDrill),
+    ]
+}
+
+#[cfg(test)]
+mod data_dir_tests {
+    use super::*;
+
+    /// App data in ~/.config/cam-develop; the earlier ~/.local/share folder
+    /// is taken over once, files already there are kept.
+    #[test]
+    fn data_dir_is_the_config_folder_and_old_files_move_over_once() {
+        if cfg!(windows) || cfg!(target_os = "macos") {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("cam_data_dir_{}", std::process::id()));
+        let (data, config) = (base.join("share"), base.join("config"));
+        let saved = (std::env::var_os("XDG_DATA_HOME"), std::env::var_os("XDG_CONFIG_HOME"));
+        // SAFETY: tests run with --test-threads=1 in this project.
+        unsafe {
+            std::env::set_var("XDG_DATA_HOME", &data);
+            std::env::set_var("XDG_CONFIG_HOME", &config);
+        }
+        let old = data.join("cam-develop");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join(TOOLS_FILE), "old tools").unwrap();
+        fs::write(old.join("app.ron"), "old app").unwrap();
+        assert_eq!(data_dir(), Some(config.join("cam-develop")));
+        let copied = migrate_data_dir();
+        assert_eq!(copied.len(), 2);
+        assert_eq!(fs::read_to_string(config.join("cam-develop").join(TOOLS_FILE)).unwrap(), "old tools");
+        // Second start: nothing overwritten.
+        fs::write(config.join("cam-develop").join("app.ron"), "new app").unwrap();
+        assert!(migrate_data_dir().is_empty());
+        assert_eq!(fs::read_to_string(config.join("cam-develop").join("app.ron")).unwrap(), "new app");
+        unsafe {
+            match saved.0 {
+                Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+                None => std::env::remove_var("XDG_DATA_HOME"),
+            }
+            match saved.1 {
+                Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+                None => std::env::remove_var("XDG_CONFIG_HOME"),
+            }
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Former profiles: Industry → 100 % (industrial values), Hobby keeps its
+    /// share (missing: 100 %); new ones are stored without a class.
+    #[test]
+    fn stiffness_replaces_the_machine_class() {
+        let load = |v: serde_json::Value| -> MachineProfile { serde_json::from_value(v).unwrap() };
+        let ind = load(serde_json::json!({"class": "industry", "hobby_power_pct": 60.0}));
+        assert_eq!((ind.stiffness_pct, ind.class()), (100.0, MachineClass::Industry));
+        let hob = load(serde_json::json!({"class": "hobby", "hobby_power_pct": 80.0}));
+        assert_eq!((hob.stiffness_pct, hob.class()), (80.0, MachineClass::Hobby));
+        assert_eq!(load(serde_json::json!({})).stiffness_pct, 100.0);
+        let new = MachineProfile::default();
+        assert_eq!((new.stiffness_pct, new.class()), (80.0, MachineClass::Hobby));
+        let json = serde_json::to_value(&hob).unwrap();
+        assert!(json.get("class").is_none() && json.get("hobby_power_pct").is_none(), "{json}");
+        assert_eq!(load(json), hob);
+    }
+
+
+    /// The tool's own speed replaces the one from vc and stays within the
+    /// machine range; the feed follows (fz × z × n).
+    #[test]
+    fn tool_speed_overrides_the_derived_speed() {
+        let mut lib = ToolLibrary::default();
+        lib.machine.spindle_rpm_min = 1_000.0;
+        lib.machine.spindle_rpm_max = 20_000.0;
+        let mut t = lib.find(1).unwrap().clone();
+        t.spindle_rpm = 18_000.0;
+        let machine = lib.derive_cuts(&t, Material::Aluminum);
+        assert_eq!(machine.spindle_rpm, 18_000.0);
+        t.spindle_rpm = 12_000.0;
+        let own = lib.derive_cuts(&t, Material::Aluminum);
+        assert_eq!(own.spindle_rpm, 12_000.0);
+        assert!((own.feed / machine.feed - 12.0 / 18.0).abs() < 1e-6);
+        t.spindle_rpm = 30_000.0;
+        assert_eq!(lib.derive_cuts(&t, Material::Aluminum).spindle_rpm, 20_000.0);
+    }
+
+    /// Without a neck Ø the neck is as thick as the shank: a shank thinner
+    /// than the cutter makes l3 usable, an equal one keeps l2.
+    #[test]
+    fn missing_neck_diameter_takes_the_shank() {
+        let lib = ToolLibrary::default();
+        let mut t = lib.find(1).unwrap().clone();
+        t.diameter = 10.0;
+        t.flute_length = 20.0;
+        t.overall_length = 60.0;
+        t.shoulder_length = 30.0;
+        t.shoulder_diameter = 0.0;
+        t.shank_diameter = 8.0;
+        let spec = t.to_cutting_spec(&CutValues::default());
+        assert_eq!(spec.neck_diameter, Some(8.0));
+        assert_eq!(spec.usable_depth(), 30.0);
+        t.shank_diameter = 10.0;
+        assert_eq!(t.to_cutting_spec(&CutValues::default()).usable_depth(), 20.0);
+        t.shoulder_diameter = 9.0;
+        assert_eq!(t.to_cutting_spec(&CutValues::default()).neck_diameter, Some(9.0));
+    }
+
+    #[test]
+    fn default_library_resolves_feeds() {
+        let mut lib = ToolLibrary::default();
+        lib.machine.spindle_rpm_max = 60_000.0;
+        let t = lib.find(1).unwrap();
+        let cuts = lib.derive_cuts(t, Material::Aluminum);
+        assert!((cuts.stepdown - 0.3).abs() < 0.05);
+        assert!(cuts.spindle_rpm > 20_000.0);
+    }
+
+    #[test]
+    fn round_trip_json() {
+        let dir = std::env::temp_dir().join(format!("cam-dev-tools-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cam_tools.json");
+        let mut lib = ToolLibrary::default();
+        let mut tool = lib.find(1).unwrap().clone();
+        tool.name = "Custom".into();
+        lib.upsert(tool).unwrap();
+        lib.save_to_path(&path).unwrap();
+        let loaded = ToolLibrary::load_from_path(&path).unwrap();
+        assert_eq!(loaded.find(1).unwrap().name, "Custom");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

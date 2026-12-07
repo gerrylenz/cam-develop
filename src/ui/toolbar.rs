@@ -1,0 +1,839 @@
+use crate::app::commands::{self, CommandCtx, NativeDialogs, UiRequest};
+use crate::app::state::{AppState, RibbonTab};
+use crate::ui::chrome::{self, IconKind};
+use crate::ui::shell;
+use crate::ui::theme::{self, metrics};
+use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
+use std::path::PathBuf;
+
+/// Window title bar (app bar, full width, replaces the system decoration) and the
+/// floating ribbon card below it. Returns a path if the user chose Open.
+pub fn show(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    importing: bool,
+    title_bar: Rect,
+    card: Rect,
+    drag_bounds: Rect,
+) -> Option<PathBuf> {
+    let mut open_path = None;
+    // G1: every action is a command id, dispatched once after painting.
+    let mut clicked: Option<&'static str> = None;
+    let mut show_file_menu = false;
+    let mut show_help_menu = false;
+    let mut file_menu_x = 120.0;
+    let tokens = theme::tokens();
+
+    // —— Title bar = app bar (client-side window decoration) ——
+    egui::Area::new(egui::Id::new("title_bar"))
+        .fixed_pos(title_bar.min)
+        .order(egui::Order::Middle)
+        .interactable(true)
+        .show(ctx, |ui| {
+            ui.set_min_size(title_bar.size());
+            ui.set_max_size(title_bar.size());
+            let bar = title_bar;
+            ui.painter().rect_filled(bar, 0.0, tokens.app_bar);
+            // Background of the whole bar: drag moves the window, double-click maximises.
+            // Registered first so the buttons painted on top keep their own clicks.
+            crate::ui::title_bar::window_drag_area(ui, bar);
+
+            let brand_rect = ui.painter().text(
+                Pos2::new(bar.left() + 12.0, bar.center().y),
+                Align2::LEFT_CENTER,
+                "cam-develop",
+                FontId::proportional(metrics::FONT_HEADING),
+                tokens.accent,
+            );
+            // Version: major.minor from Cargo.toml + build number (0.2.1162).
+            let build_label = crate::app::build_info::version();
+            let build_rect = ui.painter().text(
+                Pos2::new(brand_rect.right() + 8.0, bar.center().y),
+                Align2::LEFT_CENTER,
+                build_label,
+                FontId::proportional(metrics::FONT_BODY),
+                tokens.text_dim,
+            );
+            let mut x = build_rect.right() + 12.0;
+            chrome::app_bar_separator(ui, bar, x);
+            x += 12.0;
+
+            let (file_clicked, file_rect) =
+                chrome::app_bar_text_button(ui, x, bar, "Projekt", true);
+            file_menu_x = file_rect.left();
+            if file_clicked {
+                show_file_menu = true;
+            }
+            x = file_rect.right() + 6.0;
+            let (setup_clicked, setup_rect) =
+                chrome::app_bar_text_button(ui, x, bar, "Setup", false);
+            if setup_clicked {
+                clicked = Some("app.setup");
+            }
+            x = setup_rect.right() + 6.0;
+
+            if chrome::app_bar_icon(
+                ui,
+                Pos2::new(x + 16.0, bar.center().y),
+                IconKind::Open,
+                "STEP öffnen",
+                !importing,
+            ) {
+                clicked = Some("file.open_step");
+            }
+            x += 34.0;
+            if chrome::app_bar_icon(
+                ui,
+                Pos2::new(x + 16.0, bar.center().y),
+                IconKind::Save,
+                "CAM-Projekt speichern",
+                true,
+            ) {
+                clicked = Some("file.save_project");
+            }
+            x += 34.0;
+            if chrome::app_bar_icon(
+                ui,
+                Pos2::new(x + 16.0, bar.center().y),
+                IconKind::Zoom,
+                "Befehl suchen  [S / Strg+K]",
+                true,
+            ) {
+                clicked = Some("app.search");
+            }
+            x += 40.0;
+            chrome::app_bar_separator(ui, bar, x);
+
+            let title = state
+                .last_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Kein Dokument".into());
+            ui.painter().text(
+                Pos2::new(x + 16.0, bar.center().y),
+                Align2::LEFT_CENTER,
+                title,
+                FontId::proportional(metrics::FONT_BODY),
+                tokens.text_dim,
+            );
+
+            // Right: window controls, then help left of them.
+            let controls_left = crate::ui::title_bar::window_controls(ui, bar);
+            chrome::app_bar_separator(ui, bar, controls_left - 6.0);
+            let help_c = Pos2::new(controls_left - 28.0, bar.center().y);
+            if chrome::app_bar_icon(ui, help_c, IconKind::Help, "Hilfe", true) {
+                show_help_menu = true;
+            }
+        });
+
+    // —— Ribbon card (floating, below the title bar) ——
+    egui::Area::new(egui::Id::new("top_chrome_card"))
+        .fixed_pos(card.min)
+        .order(egui::Order::Middle)
+        .interactable(true)
+        .show(ctx, |ui| {
+            shell::top_chrome_frame().show(ui, |ui| {
+                ui.set_min_size(card.size());
+                ui.set_max_size(card.size());
+                let inner = ui.max_rect();
+                // Own clicks on blank chrome so they don't fall through to the viewport.
+                ui.interact(inner, ui.id().with("top_chrome_bg"), Sense::click());
+                let ribbon = inner;
+                let tab_row = Rect::from_min_size(
+                    ribbon.left_top(),
+                    Vec2::new(ribbon.width(), metrics::TAB_ROW),
+                );
+                let inset = metrics::TAB_INSET;
+                let mut tx = tab_row.left() + inset;
+                for tab in state.sync_context_tab() {
+                    if tab.is_context() {
+                        // Context tab: hairline separator, then the tab.
+                        tx += 6.0;
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(tx, tab_row.top() + 7.0),
+                                Pos2::new(tx, tab_row.bottom() - 7.0),
+                            ],
+                            egui::Stroke::new(1.0_f32, tokens.border),
+                        );
+                        tx += 8.0;
+                    }
+                    let label = tab.label();
+                    let w = ui
+                        .painter()
+                        .layout_no_wrap(
+                            label.to_string(),
+                            FontId::proportional(metrics::FONT_BUTTON),
+                            tokens.text,
+                        )
+                        .size()
+                        .x
+                        + 24.0;
+                    let tr = Rect::from_min_size(
+                        Pos2::new(tx, tab_row.top() + inset),
+                        Vec2::new(w, metrics::TAB_ROW - 2.0 * inset),
+                    );
+                    if chrome::ribbon_tab_pill(ui, tr, label, state.ribbon_tab == tab) {
+                        state.ribbon_tab = tab;
+                    }
+                    tx += w + 2.0;
+                }
+                // Empty tab-row area right of the tabs drags the ribbon card.
+                let docked =
+                    Rect::from_min_size(card.min - state.card_offsets.top_chrome, card.size());
+                let drag_band = Rect::from_min_max(
+                    Pos2::new(tx + 8.0, tab_row.top()),
+                    Pos2::new(tab_row.right() - 8.0, tab_row.bottom()),
+                );
+                if drag_band.width() > 20.0 {
+                    shell::drag_card(
+                        ui,
+                        drag_band,
+                        "top_chrome",
+                        &mut state.card_offsets.top_chrome,
+                        docked,
+                        drag_bounds,
+                    );
+                }
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(ribbon.left(), tab_row.bottom() - 0.5),
+                        Pos2::new(ribbon.right(), tab_row.bottom() - 0.5),
+                    ],
+                    egui::Stroke::new(1.0_f32, tokens.panel_rule()),
+                );
+
+                let group = Rect::from_min_max(
+                    Pos2::new(ribbon.left() + 4.0, tab_row.bottom()),
+                    Pos2::new(ribbon.right() - 4.0, ribbon.bottom()),
+                );
+                ui.allocate_rect(group, Sense::hover());
+
+                let mut x = group.left();
+                let mut tess_tol: Option<f64> = None;
+                for (title, ids) in ribbon_layout(state.ribbon_tab) {
+                    let hit = if *title == ORIENTATION_SECTION {
+                        orientation_dropdown(ui, group, &mut x, title, ids)
+                    } else if *title == CHUCK_SECTION {
+                        crate::ui::chuck_menu::section(ui, group, &mut x, title, state);
+                        None
+                    } else if *title == TESS_SECTION {
+                        let (hit, tol) = tess_dropdown(ui, group, &mut x, title, ids, state);
+                        tess_tol = tol;
+                        hit
+                    } else {
+                        command_section(ui, group, &mut x, title, ids, state, importing)
+                    };
+                    if let Some(id) = hit {
+                        clicked = Some(id);
+                    }
+                }
+                if let Some(t) = tess_tol {
+                    state.tessellation_tolerance = t;
+                    state.set_tessellation_quality(
+                        crate::cad::tessellation::TessellationQuality::Custom(t),
+                    );
+                }
+                if matches!(state.ribbon_tab, RibbonTab::Planen) {
+                    paint_plan_counts(ui, state, group, x);
+                }
+            });
+        });
+
+    if show_file_menu {
+        ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("file_menu_open"), true));
+    }
+    if show_help_menu {
+        ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("help_menu_open"), true));
+    }
+    if let Some(id) = show_menu_popup(
+        ctx,
+        state,
+        importing,
+        "file_menu_open",
+        PROJECT_MENU,
+        MenuAnchor::Left(file_menu_x),
+        show_file_menu,
+    ) {
+        clicked = Some(id);
+    }
+    if let Some(id) = show_menu_popup(
+        ctx,
+        state,
+        importing,
+        "help_menu_open",
+        HELP_MENU,
+        MenuAnchor::Right(8.0 + 3.0 * crate::ui::title_bar::CONTROL_W),
+        show_help_menu,
+    ) {
+        clicked = Some(id);
+    }
+    if crate::ui::command_search::hotkey_pressed(ctx) {
+        state.command_search.open();
+    }
+    if let Some(id) = crate::ui::command_search::show(ctx, state, importing) {
+        clicked = Some(id);
+    }
+    if let Some(id) = clicked {
+        let mut dialogs = NativeDialogs;
+        let mut cctx = CommandCtx::new(&mut dialogs, importing);
+        commands::run(id, state, &mut cctx);
+        for req in cctx.requests {
+            match req {
+                UiRequest::OpenStep(path) => open_path = Some(path),
+                UiRequest::OpenCommandSearch => state.command_search.open(),
+                UiRequest::ShowAbout => {
+                    ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("about_open"), true))
+                }
+                UiRequest::ShowShortcuts => {
+                    ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("shortcuts_open"), true))
+                }
+                UiRequest::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            }
+        }
+    }
+    show_about_window(ctx);
+    show_shortcuts_window(ctx);
+
+    open_path
+}
+
+/// Title-bar „Projekt“ menu (command ids).
+pub const PROJECT_MENU: &[&str] = &[
+    "file.open_step",
+    "file.load_project",
+    "file.save_project",
+    "path.load",
+    "path.load_wcs",
+    "app.quit",
+];
+
+/// Title-bar help menu (command ids).
+pub const HELP_MENU: &[&str] = &["app.search", "help.shortcuts", "help.about"];
+
+/// M52 — commands deliberately reachable only via the command search
+/// (S / Strg+K), not from the ribbon.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const SEARCH_ONLY: &[&str] = &["feature.recognize", "stock.from_model", "plan.auto", "machine.chuck_align"];
+
+/// M51 — the view-orientation section of the „Ansicht“ tab is drawn as one
+/// drop-down tile (button size) instead of one tile per orientation.
+pub const ORIENTATION_SECTION: &str = "Ausrichtung";
+/// M51 — entries of the orientation drop-down, in list order
+/// (`view.reset` last, below a separator).
+pub const ORIENTATION_IDS: &[&str] = &[
+    "view.iso",
+    "view.front",
+    "view.top",
+    "view.right",
+    "view.back",
+    "view.left",
+    "view.bottom",
+    "view.reset",
+];
+
+/// M60 — the tessellation section of the „Ansicht“ tab is one drop-down tile
+/// (presets + free tolerance); it replaced the block in the browser panel.
+pub const TESS_SECTION: &str = "Tessellation";
+/// Futter: a split tile — click toggles the chuck on the table, ▾ opens
+/// its settings (2026-12-06).
+pub const CHUCK_SECTION: &str = "Futter";
+pub const TESS_IDS: &[&str] = &["tess.coarse", "tess.medium", "tess.fine"];
+
+/// G3 ribbon layout: tabs in workflow order, sections of command ids.
+pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'static str])] {
+    match tab {
+        RibbonTab::Vorbereiten => &[
+            (
+                "Rohteil",
+                &["stock.dialog", "stock.from_selection", "stock.clear"],
+            ),
+            (
+                "WCS",
+                &[
+                    "wcs.from_selection",
+                    "wcs.stock_min",
+                    "wcs.stock_center",
+                    "wcs.reset",
+                ],
+            ),
+            ("Lage", &["part.lay_face", "part.rot_z_ccw", "part.rot_z_cw", "part.mount_rotary"]),
+            (
+                "Maschine",
+                &[
+                    "machine.table",
+                    "machine.fixtures",
+                    "machine.plate",
+                    "machine.clear",
+                ],
+            ),
+            (CHUCK_SECTION, &[]),
+            ("Werkzeuge", &["tools.table"]),
+            ("Setup", &["app.setup"]),
+        ],
+        RibbonTab::Planen => &[
+            ("Plan", &["plan.dialog", "setup.add"]),
+            (
+                "Strategien",
+                &[
+                    "strat.face",
+                    "strat.stock",
+                    "strat.pocket",
+                    "strat.adaptive",
+                    "strat.contour",
+                    "strat.slot",
+                    "strat.drill",
+                    "strat.3d",
+                    "strat.chamfer",
+                    "strat.thread",
+                    "strat.engrave",
+                ],
+            ),
+            ("Operation", &["op.add", "op.remove"]),
+            ("Bahnen", &["plan.toolpaths"]),
+        ],
+        RibbonTab::Pruefen => &[
+            ("Machbarkeit", &["plan.validate", "findings.toggle"]),
+            (
+                "Kollision",
+                &["check.collision", "check.next_hit", "report.collision"],
+            ),
+            ("Rest", &["rest.open"]),
+        ],
+        RibbonTab::Simulation => &[
+            (
+                "Wiedergabe",
+                &[
+                    "sim.play_pause",
+                    "sim.start",
+                    "sim.step_back",
+                    "sim.step_fwd",
+                    "sim.end",
+                ],
+            ),
+            ("Programmhalt", &["sim.prev_stop", "sim.next_stop"]),
+            ("Werkzeugwechsel", &["sim.prev_tool", "sim.next_tool"]),
+            ("Ablauf", &["flow.prev_op", "flow.next_op"]),
+        ],
+        RibbonTab::Export => &[
+            ("NC-Export", &["export.world", "export.wcs", "export.program", "export.program_setup"]),
+            (
+                "Bahn ↔ WCS",
+                &["path.place_wcs", "path.unplace_wcs", "opt.auto_wcs"],
+            ),
+            ("Bahnen", &["path.load", "path.load_wcs", "path.clear"]),
+            ("Projekt", &["file.save_project"]),
+        ],
+        RibbonTab::Ansicht => &[
+            (ORIENTATION_SECTION, ORIENTATION_IDS),
+            (
+                "Zoom",
+                &[
+                    "zoom.model",
+                    "zoom.selection",
+                    "zoom.toolpath",
+                    "zoom.stock",
+                    "zoom.wcs",
+                ],
+            ),
+            (
+                "Anzeige",
+                &[
+                    "show.grid",
+                    "show.axes",
+                    "show.bbox",
+                    "show.toolpaths",
+                    "show.feature_outlines",
+                ],
+            ),
+            (
+                "Darstellung",
+                &[
+                    "display.shaded",
+                    "display.edges",
+                    "display.wire",
+                    "display.hlr",
+                ],
+            ),
+            (TESS_SECTION, TESS_IDS),
+        ],
+        RibbonTab::Operation => &[
+            ("Operation", &["op.focus", "op.toggle_enabled", "op.remove"]),
+            ("Bahnen", &["plan.toolpaths", "check.collision"]),
+            ("Export", &["export.world", "export.wcs"]),
+            ("Auswahl", &["op.deselect"]),
+        ],
+    }
+}
+
+/// Tooltip: full label, key hint, and the refusal reason when unavailable.
+pub fn command_tooltip(id: &str, state: &AppState, importing: bool) -> String {
+    let Some(c) = commands::find(id) else {
+        return id.to_string();
+    };
+    let mut tip = c.label.to_string();
+    if let Some(k) = c.key {
+        tip.push_str(&format!("  [{k}]"));
+    }
+    if let Err(why) = (c.available)(state, importing) {
+        tip.push_str(&format!("\nNicht verfügbar: {why}"));
+    }
+    tip
+}
+
+fn command_section(
+    ui: &mut egui::Ui,
+    group: Rect,
+    x: &mut f32,
+    title: &str,
+    ids: &[&'static str],
+    state: &AppState,
+    importing: bool,
+) -> Option<&'static str> {
+    let specs: Vec<_> = ids.iter().filter_map(|id| commands::find(id)).collect();
+    let tips: Vec<String> = specs
+        .iter()
+        .map(|c| command_tooltip(c.id, state, importing))
+        .collect();
+    let tiles: Vec<(IconKind, Option<&'static str>, &str, bool, &str)> = specs
+        .iter()
+        .zip(tips.iter())
+        .map(|(c, tip)| {
+            (
+                c.icon,
+                crate::ui::svg_icons::for_command(c.id),
+                c.short,
+                (c.available)(state, importing).is_ok(),
+                tip.as_str(),
+            )
+        })
+        .collect();
+    chrome::ribbon_section_tips(ui, group, x, title, &tiles).map(|i| specs[i].id)
+}
+
+/// M51 — one button-sized tile showing the last chosen orientation; a click
+/// opens the list of all orientations. Returns the chosen command id.
+fn orientation_dropdown(
+    ui: &mut egui::Ui,
+    group: Rect,
+    x: &mut f32,
+    title: &str,
+    ids: &[&'static str],
+) -> Option<&'static str> {
+    let last_key = egui::Id::new("view_orientation_last");
+    let open_key = egui::Id::new("view_orientation_open");
+    let last: String = ui
+        .ctx()
+        .memory(|m| m.data.get_temp::<String>(last_key))
+        .unwrap_or_else(|| "view.iso".into());
+    let current = commands::find(&last).or_else(|| ids.first().and_then(|id| commands::find(id)));
+    let (icon, short) = current.map(|c| (c.icon, c.short)).unwrap_or((IconKind::View, "Ansicht"));
+    let (clicked, tile) = chrome::ribbon_dropdown_section(
+        ui,
+        group,
+        x,
+        title,
+        icon,
+        Some(crate::ui::svg_icons::VIEW_ORIENT),
+        short,
+        "Ansicht ausrichten — Liste öffnen",
+    );
+    let mut open = ui
+        .ctx()
+        .memory(|m| m.data.get_temp::<bool>(open_key))
+        .unwrap_or(false);
+    if clicked {
+        open = !open;
+    }
+    let mut chosen = None;
+    if open {
+        let area = egui::Area::new(open_key)
+            .order(egui::Order::Foreground)
+            .fixed_pos(tile.left_bottom() + Vec2::new(0.0, 2.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(tile.width() * 2.2);
+                    for id in ids {
+                        let Some(c) = commands::find(id) else {
+                            continue;
+                        };
+                        if *id == "view.reset" {
+                            ui.separator();
+                        }
+                        let selected = c.id == last;
+                        if ui.selectable_label(selected, c.label).clicked() {
+                            chosen = Some(c.id);
+                        }
+                    }
+                });
+            });
+        let outside_click = ui.ctx().input(|i| i.pointer.any_click())
+            && !area.response.contains_pointer()
+            && !clicked;
+        if chosen.is_some() || outside_click {
+            open = false;
+        }
+    }
+    ui.ctx().memory_mut(|m| {
+        m.data.insert_temp(open_key, open);
+        if let Some(id) = chosen.filter(|id| *id != "view.reset") {
+            m.data.insert_temp(last_key, id.to_string());
+        }
+    });
+    chosen
+}
+
+/// M60 — one button-sized tile showing the tessellation preset; the list
+/// holds Grob / Mittel / Fein and the free tolerance (applies to the next
+/// import). Returns (chosen preset command, changed free tolerance).
+fn tess_dropdown(
+    ui: &mut egui::Ui,
+    group: Rect,
+    x: &mut f32,
+    title: &str,
+    ids: &[&'static str],
+    state: &AppState,
+) -> (Option<&'static str>, Option<f64>) {
+    use crate::cad::tessellation::TessellationQuality as Q;
+    let open_key = egui::Id::new("tess_dropdown_open");
+    let current = state.tessellation_quality;
+    let short = match current {
+        Q::Coarse => "Grob",
+        Q::Medium => "Mittel",
+        Q::Fine => "Fein",
+        Q::Custom(_) => "Eigen",
+    };
+    let (clicked, tile) = chrome::ribbon_dropdown_section(
+        ui,
+        group,
+        x,
+        title,
+        IconKind::Tess,
+        Some(crate::ui::svg_icons::TESSELLATION),
+        short,
+        "Tessellierung — Genauigkeit der Darstellung (nächster Import)",
+    );
+    let mut open = ui
+        .ctx()
+        .memory(|m| m.data.get_temp::<bool>(open_key))
+        .unwrap_or(false);
+    if clicked {
+        open = !open;
+    }
+    let mut chosen = None;
+    let mut tol_changed = None;
+    if open {
+        let mut tol = state.tessellation_tolerance;
+        let area = egui::Area::new(open_key)
+            .order(egui::Order::Foreground)
+            .fixed_pos(tile.left_bottom() + Vec2::new(0.0, 2.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(tile.width() * 3.2);
+                    for id in ids {
+                        let Some(c) = commands::find(id) else {
+                            continue;
+                        };
+                        let selected = matches!(
+                            (*id, current),
+                            ("tess.coarse", Q::Coarse)
+                                | ("tess.medium", Q::Medium)
+                                | ("tess.fine", Q::Fine)
+                        );
+                        if ui.selectable_label(selected, c.label).clicked() {
+                            chosen = Some(c.id);
+                        }
+                    }
+                    ui.separator();
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut tol, 0.005..=2.0)
+                                .text("Toleranz mm")
+                                .logarithmic(true),
+                        )
+                        .changed()
+                    {
+                        tol_changed = Some(tol);
+                    }
+                    ui.label(
+                        egui::RichText::new("Gilt für den nächsten Import.")
+                            .small()
+                            .weak(),
+                    );
+                });
+            });
+        let outside_click = ui.ctx().input(|i| i.pointer.any_click())
+            && !area.response.contains_pointer()
+            && !clicked;
+        if chosen.is_some() || outside_click {
+            open = false;
+        }
+    }
+    ui.ctx().memory_mut(|m| m.data.insert_temp(open_key, open));
+    (chosen, tol_changed)
+}
+
+fn paint_plan_counts(ui: &mut egui::Ui, state: &AppState, group: Rect, x: f32) {
+    let info = Rect::from_min_size(
+        Pos2::new(x, group.center().y - 10.0),
+        Vec2::new(280.0, 24.0),
+    );
+    ui.painter().text(
+        info.left_center(),
+        Align2::LEFT_CENTER,
+        format!(
+            "{} Feat · {} Setup · {} Ops",
+            state.cam_engine.features.len(),
+            state.cam_engine.setups.len(),
+            state.cam_engine.operations.len()
+        ),
+        FontId::proportional(metrics::FONT_CAPTION),
+        theme::tokens().text_dim,
+    );
+}
+
+pub enum MenuAnchor {
+    Left(f32),
+    Right(f32),
+}
+
+/// Title-bar popup menu built from command ids; returns the chosen id.
+fn show_menu_popup(
+    ctx: &egui::Context,
+    state: &AppState,
+    importing: bool,
+    mem_key: &'static str,
+    ids: &[&'static str],
+    anchor: MenuAnchor,
+    just_opened: bool,
+) -> Option<&'static str> {
+    let mut open = ctx.memory(|m| {
+        m.data
+            .get_temp::<bool>(egui::Id::new(mem_key))
+            .unwrap_or(false)
+    });
+    if !open {
+        return None;
+    }
+    let mut chosen = None;
+    let mut close = false;
+    // A real dropdown: menu frame, flat full-width entries, shortcut right.
+    let mut area = egui::Area::new(egui::Id::new(mem_key))
+        .order(egui::Order::Foreground)
+        .interactable(true);
+    area = match anchor {
+        MenuAnchor::Left(x) => area.fixed_pos(egui::pos2(x, metrics::APP_BAR + 2.0)),
+        MenuAnchor::Right(dx) => area.anchor(
+            egui::Align2::RIGHT_TOP,
+            egui::vec2(-dx, metrics::APP_BAR + 2.0),
+        ),
+    };
+    let resp = area.show(ctx, |ui| {
+        egui::Frame::menu(ui.style()).show(ui, |ui| {
+            ui.set_min_width(220.0);
+            ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+            ui.spacing_mut().item_spacing.y = 1.0;
+            // Menu look: entries without a frame at rest; under the pointer
+            // the theme's hover colours (theme::apply).
+            {
+                let w = &mut ui.visuals_mut().widgets.inactive;
+                w.weak_bg_fill = egui::Color32::TRANSPARENT;
+                w.bg_stroke = egui::Stroke::NONE;
+            }
+            ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                for id in ids {
+                    let Some(c) = commands::find(id) else {
+                        continue;
+                    };
+                    if *id == "app.quit" {
+                        ui.separator();
+                    }
+                    let avail = (c.available)(state, importing);
+                    let mut btn = egui::Button::new(c.label);
+                    if let Some(k) = c.key {
+                        btn = btn.shortcut_text(k);
+                    }
+                    let resp = ui.add_enabled(avail.is_ok(), btn);
+                    let resp = match avail {
+                        Err(why) => resp.on_disabled_hover_text(why),
+                        Ok(()) => resp,
+                    };
+                    if resp.clicked() {
+                        chosen = Some(c.id);
+                        close = true;
+                    }
+                }
+            });
+        });
+    });
+    // The click that opened the menu lies outside it: not a close click.
+    let outside_click = ctx.input(|i| i.pointer.any_click())
+        && !ctx
+            .pointer_interact_pos()
+            .is_some_and(|p| resp.response.rect.contains(p));
+    if (!just_opened && outside_click) || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        close = true;
+    }
+    if close {
+        open = false;
+    }
+    ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new(mem_key), open));
+    chosen
+}
+
+fn show_about_window(ctx: &egui::Context) {
+    let mut about_open = ctx.memory(|m| {
+        m.data
+            .get_temp::<bool>(egui::Id::new("about_open"))
+            .unwrap_or(false)
+    });
+    if about_open {
+        egui::Window::new("Über cam-develop")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut about_open)
+            .show(ctx, |ui| {
+                ui.heading("cam-develop");
+                ui.label(format!("Version {}", crate::app::build_info::version()));
+                ui.label(format!("Build {}", crate::app::build_info::build_label()));
+                ui.label("Native STEP-CAD-Viewer + CAM-Fundament");
+                ui.label("OCCT · wgpu · egui");
+                ui.label("Autor: Gernot Lenz & KI");
+                ui.separator();
+                ui.label("Steuerung: LMB Orbit · MMB/RMB Pan · Rad Zoom");
+                ui.label("Befehlssuche: S oder Strg+K");
+            });
+        ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("about_open"), about_open));
+    }
+}
+
+fn show_shortcuts_window(ctx: &egui::Context) {
+    let mut shortcuts_open = ctx.memory(|m| {
+        m.data
+            .get_temp::<bool>(egui::Id::new("shortcuts_open"))
+            .unwrap_or(false)
+    });
+    if shortcuts_open {
+        egui::Window::new("CAM-Tastaturkürzel")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .open(&mut shortcuts_open)
+            .show(ctx, |ui| {
+                ui.label("Wirksam wenn keine Eingabe fokussiert ist:");
+                ui.separator();
+                ui.monospace("Leertaste     Play / Pause");
+                ui.monospace("Pos1 / Home  Bahnstart");
+                ui.monospace("Ende         Bahnende");
+                ui.monospace("← / →        Segment zurück / vor");
+                ui.monospace("[ / ]        voriger / nächster Halt");
+                ui.monospace(", / .        voriger / nächster T-Wechsel");
+            });
+        ctx.memory_mut(|m| {
+            m.data
+                .insert_temp(egui::Id::new("shortcuts_open"), shortcuts_open)
+        });
+    }
+}

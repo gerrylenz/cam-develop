@@ -1,0 +1,517 @@
+//! Core machining operation data model.
+
+use crate::cam::feasibility::FeasibilityStatus;
+use crate::scene::object_id::{FeatureId, OperationId, SetupId, ToolId, ToolpathId};
+use glam::DVec3;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OperationKind {
+    FaceMilling,
+    PocketMilling,
+    ContourMilling,
+    SlotMilling,
+    Drilling,
+    /// Clear stock AABB down to the feature plane (Prompt 10, no HSM).
+    StockClearing,
+    /// Engagement-limited clearing (trochoid-style) with optional rest-height filtering.
+    AdaptiveClearing,
+    /// Phase 14.0 — integrated 3-axis 3D finishing (Z-Level + Parallel on B-Rep).
+    ThreeDFinishing,
+    /// Chamfer along an edge chain with a chamfer mill (sharp edge broken, or
+    /// a chamfer face of the model).
+    Chamfering,
+    /// Helical thread milling of a hole (internal) or a boss (external).
+    ThreadMilling,
+    /// Engraving along the centre line of each stroke (end mill Ø ≤ width).
+    Engraving,
+}
+
+impl OperationKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FaceMilling => "Planfräsen",
+            Self::PocketMilling => "Taschenfräsen",
+            Self::ContourMilling => "Konturfräsen",
+            Self::SlotMilling => "Nutfräsen",
+            Self::Drilling => "Bohren",
+            Self::StockClearing => "Stock-Räumen",
+            Self::AdaptiveClearing => "Adaptives Räumen",
+            Self::ThreeDFinishing => "3D-Schlichten",
+            Self::Chamfering => "Fasen",
+            Self::ThreadMilling => "Gewindefräsen",
+            Self::Engraving => "Gravieren",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RoughFinish {
+    #[default]
+    Rough,
+    Finish,
+    Single,
+}
+
+impl RoughFinish {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LeadStrategy {
+    #[default]
+    Plunge,
+    Ramp,
+    Helix,
+    None,
+    /// M71 — tangential quarter-arc lead-in / lead-out (contour), entered
+    /// only where no material stands; otherwise the contour ramp.
+    Arc,
+    /// M73 — enter from outside the stock (facing rows / adaptive regions);
+    /// where that is impossible: facing falls back to the ramp, adaptive
+    /// leaves the region out.
+    Outside,
+}
+
+impl LeadStrategy {}
+
+/// How an intentionally undersized bore gets its size after drilling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BoreFinish {
+    Reaming,
+    /// Metric thread whose nominal diameter is the modelled bore.
+    Thread,
+}
+
+impl BoreFinish {
+    pub fn label_de(self) -> &'static str {
+        match self {
+            Self::Reaming => "Reiben",
+            Self::Thread => "Gewinde",
+        }
+    }
+
+    /// Plausibility of drill Ø `drill` for a bore Ø `bore`: a warning, if any.
+    pub fn warning(self, drill: f64, bore: f64) -> Option<String> {
+        match self {
+            // Usual reaming allowances stay below 0.5 mm on the diameter.
+            Self::Reaming => (bore - drill > 0.5 + 1e-6).then(|| {
+                format!("Reibzugabe {:.2} mm ist ungewöhnlich groß (üblich bis 0.5 mm)", bore - drill)
+            }),
+            // Core drill = nominal diameter − pitch (DIN 336), coarse pitch ISO 261.
+            Self::Thread => {
+                const COARSE: [(f64, f64); 13] = [
+                    (2.0, 0.4),
+                    (2.5, 0.45),
+                    (3.0, 0.5),
+                    (4.0, 0.7),
+                    (5.0, 0.8),
+                    (6.0, 1.0),
+                    (8.0, 1.25),
+                    (10.0, 1.5),
+                    (12.0, 1.75),
+                    (14.0, 2.0),
+                    (16.0, 2.0),
+                    (20.0, 2.5),
+                    (24.0, 3.0),
+                ];
+                match COARSE.iter().find(|(d, _)| (d - bore).abs() <= 0.05) {
+                    None => Some(format!("Ø{bore:.2} ist kein metrisches Regelgewinde der Tabelle")),
+                    Some((d, p)) => {
+                        // Tables round the core drill to 0.05 mm (M4: 3.3, M8: 6.8, M12: 10.2).
+                        let core = d - p;
+                        ((drill - core).abs() > 0.1 + 1e-6).then(|| {
+                            format!("Kernloch M{d:.1}×{p}: Ø{core:.2}, Bohrer ist Ø{drill:.2}")
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Bridges left between part and surrounding stock, measured from the stock
+/// underside.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HoldingTabs {
+    pub count: u32,
+    /// Width of the remaining bridge along the contour [mm].
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Default for HoldingTabs {
+    fn default() -> Self {
+        Self {
+            count: 4,
+            width: 5.0,
+            height: 1.5,
+        }
+    }
+}
+
+/// Editable machining operation — parameters for Phase-9 toolpath generation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CamOperation {
+    pub id: OperationId,
+    pub kind: OperationKind,
+    pub name: String,
+    pub feature_id: FeatureId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_id: Option<ToolId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_id: Option<SetupId>,
+    /// Cutting depth [mm].
+    pub depth: f64,
+    /// Safe retract / clearance above top [mm].
+    pub clearance: f64,
+    /// Axial stepdown [mm].
+    pub stepdown: f64,
+    /// Radial stepover [mm] (0 for drilling).
+    pub stepover: f64,
+    /// Feed rate [mm/min].
+    pub feed_rate: f64,
+    /// Spindle speed [rpm].
+    pub spindle_rpm: f64,
+    /// Tool approach / machining direction (unit, CAD world).
+    pub approach: DVec3,
+    pub lead_in: LeadStrategy,
+    pub lead_out: LeadStrategy,
+    pub rough_finish: RoughFinish,
+    pub enabled: bool,
+    #[serde(default)]
+    pub feasibility: FeasibilityStatus,
+    /// Feasibility before the last path generation lowered it; restored when
+    /// the paths are generated again (`None` after a new validation).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feasibility_before_paths: Option<FeasibilityStatus>,
+    /// Filled in Phase 9 when a path is generated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolpath_id: Option<ToolpathId>,
+    /// Sort key within the plan (lower first).
+    pub sequence: u32,
+    /// Geometric strategy rationale (Phase 14).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strategy_notes: Vec<String>,
+    /// StockClearing: when true, XY region follows the linked feature (+ lead), not full stock.
+    /// Set by the auto-planner for overhang clears tied to a PlanarFace.
+    #[serde(default)]
+    pub feature_bound_region: bool,
+    /// M69 — ContourMilling: adaptive profiling (adaptive core, engagement
+    /// controlled) — clears the stock outside the contour, ends on it.
+    #[serde(default)]
+    pub adaptive_profile: bool,
+    /// M70 — Drilling: helix boring with a milling cutter (circular helix
+    /// interpolation, levels ≤ the entry rule) instead of an axial drill cycle.
+    #[serde(default)]
+    pub helix_bore: bool,
+    /// M72 — PocketMilling: dogbone reliefs in sharp inner corners (cut past
+    /// the CAD corner on purpose; the part check exempts exactly these zones).
+    #[serde(default)]
+    pub dogbone: bool,
+    /// Drilling — counterbore / countersink of this hole is made elsewhere (by
+    /// hand, other setup): its absence does not block the export.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steps_elsewhere: bool,
+    /// Drilling — the bore is brought to size elsewhere; the drill is meant to be
+    /// smaller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bore_finish: Option<BoreFinish>,
+    /// ContourMilling that cuts the part free: holding tabs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<HoldingTabs>,
+    /// M73 — entry parameters (ramp / helix slope, entry feed).
+    #[serde(default)]
+    pub entry: EntryParams,
+    /// Planfräsen: path pattern.
+    #[serde(default)]
+    pub face_pattern: FacePattern,
+    /// Planfräsen: area it faces (default the whole stock top).
+    #[serde(default)]
+    pub face_region: FaceRegion,
+    /// Stock / adaptive clearing of a face: stop this far above the target
+    /// plane [mm] — the finishing allowance a following Planfräsen takes.
+    #[serde(default)]
+    pub floor_allowance: f64,
+    /// Adaptive clearing: allowance left on floor and walls, finished in the
+    /// last passes of this operation (count × mm per pass).
+    #[serde(default)]
+    pub finish: FinishPasses,
+    /// Fasen: chamfer width and tip offset.
+    #[serde(default)]
+    pub chamfer: ChamferParams,
+    /// Gewindefräsen: the thread.
+    #[serde(default)]
+    pub thread: crate::cam::thread::ThreadSpec,
+}
+
+/// Fasen: width of the chamfer (horizontal leg, sharp edge broken) and how
+/// far the tool tip goes below the chamfer (so the tip does not cut its
+/// bottom edge). Defaults 0.5 / 0.5 mm (settings, not manufacturer values).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ChamferParams {
+    #[serde(default = "ChamferParams::default_width")]
+    pub width: f64,
+    #[serde(default = "ChamferParams::default_tip_offset")]
+    pub tip_offset: f64,
+}
+
+impl ChamferParams {
+    fn default_width() -> f64 {
+        0.5
+    }
+    fn default_tip_offset() -> f64 {
+        0.5
+    }
+}
+
+impl Default for ChamferParams {
+    fn default() -> Self {
+        Self { width: Self::default_width(), tip_offset: Self::default_tip_offset() }
+    }
+}
+
+/// Finishing passes at the end of an adaptive clearing: the clearing leaves
+/// `passes × step` on the floor (axial) and on the walls (radial); each
+/// finishing pass then takes `step`. 0 passes = off.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct FinishPasses {
+    #[serde(default)]
+    pub floor_passes: u32,
+    #[serde(default)]
+    pub floor_step: f64,
+    #[serde(default)]
+    pub wall_passes: u32,
+    #[serde(default)]
+    pub wall_step: f64,
+}
+
+impl FinishPasses {
+    /// Axial allowance the clearing leaves on the floor [mm].
+    pub fn floor_total(&self) -> f64 {
+        self.floor_passes as f64 * self.floor_step.max(0.0)
+    }
+    /// Radial allowance the clearing leaves on the walls [mm].
+    pub fn wall_total(&self) -> f64 {
+        self.wall_passes as f64 * self.wall_step.max(0.0)
+    }
+
+    /// Smallest allowance with islands in the region [mm]: the adaptive core
+    /// works on an integer grid and lets the tool edge come up to ~0.25 mm
+    /// closer than planned (measured on the gallery) — less would rough into
+    /// the island; and a finishing pass needs a layer it really cuts.
+    pub const ISLAND_MIN_MM: f64 = 0.3;
+
+    /// Auto-plan default with islands: one finishing pass of the minimum on
+    /// floor and walls.
+    pub fn island_default() -> Self {
+        Self {
+            floor_passes: 1,
+            floor_step: Self::ISLAND_MIN_MM,
+            wall_passes: 1,
+            wall_step: Self::ISLAND_MIN_MM,
+        }
+    }
+
+    /// With islands: at least one pass and `ISLAND_MIN_MM` in total on floor
+    /// and walls (the step is raised, never lowered).
+    pub fn with_island_minimum(self) -> Self {
+        let fix = |n: u32, step: f64| {
+            let n = n.max(1);
+            let min_step = ((Self::ISLAND_MIN_MM / n as f64) * 100.0).ceil() / 100.0;
+            (n, step.max(min_step))
+        };
+        let (floor_passes, floor_step) = fix(self.floor_passes, self.floor_step);
+        let (wall_passes, wall_step) = fix(self.wall_passes, self.wall_step);
+        Self { floor_passes, floor_step, wall_passes, wall_step }
+    }
+}
+
+#[cfg(test)]
+mod finish_passes_tests {
+    use super::FinishPasses;
+
+    #[test]
+    fn island_minimum_is_never_undercut() {
+        let f = FinishPasses::default().with_island_minimum();
+        assert_eq!((f.floor_passes, f.wall_passes), (1, 1));
+        assert!(f.floor_total() >= 0.3 - 1e-9 && f.wall_total() >= 0.3 - 1e-9);
+        // 3 × 0.05 → 3 × 0.1; more stays as it is.
+        let f = FinishPasses { floor_passes: 3, floor_step: 0.05, wall_passes: 2, wall_step: 0.5 }
+            .with_island_minimum();
+        assert!((f.floor_step - 0.1).abs() < 1e-9 && (f.wall_step - 0.5).abs() < 1e-9);
+        assert_eq!(FinishPasses::island_default(), FinishPasses::island_default().with_island_minimum());
+    }
+}
+
+/// Planfräsen path pattern. `Spiral`: closed rings from outside to inside
+/// with corner radii of ¼ Dc for an even load (practice guidance given by
+/// the user: „Spirale von außen nach innen mit Eckenradien ca. ¼–½ D“ —
+/// no primary manufacturer source checked yet); `Zigzag`: rows back and
+/// forth; `Trochoidal`: engagement-controlled clearing (the adaptive core,
+/// HEM cutting values) on every layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FacePattern {
+    #[default]
+    Zigzag,
+    Spiral,
+    Trochoidal,
+}
+
+impl FacePattern {
+    pub const ALL: [FacePattern; 3] = [FacePattern::Spiral, FacePattern::Zigzag, FacePattern::Trochoidal];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Zigzag => "Zickzack",
+            Self::Spiral => "Spirale außen → innen",
+            Self::Trochoidal => "Trochoidal (Wirbelfräsen)",
+        }
+    }
+}
+
+/// Planfräsen: the area faced. `Stock` (default, as common CAM face
+/// operations): the stock outline on the face plane plus the lead of one
+/// tool radius beyond its edge — the whole stock top comes down to the
+/// plane. Only when the face is the outermost of the part (nothing of it
+/// above the plane); otherwise the face's own outline. `PartHull`: the
+/// convex hull of the part footprint (stock beside it stays standing).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FaceRegion {
+    #[default]
+    Stock,
+    PartHull,
+}
+
+impl FaceRegion {
+    pub const ALL: [FaceRegion; 2] = [FaceRegion::Stock, FaceRegion::PartHull];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stock => "Ganzes Rohteil",
+            Self::PartHull => "Bauteil-Umriss (Hülle)",
+        }
+    }
+}
+
+/// M73 — entry parameters of an operation. `None` = strategy default.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct EntryParams {
+    /// Ramp / helix slope (rise over run); clamped to ≤ 0.25 (1:4, the limit
+    /// of the entry guard) and ≥ 0.01.
+    #[serde(default)]
+    pub slope: Option<f64>,
+    /// Entry feed as a fraction of the path feed (0.05 … 1.0).
+    #[serde(default)]
+    pub feed_factor: Option<f64>,
+    /// Adaptive clearing: stock side the entry from outside starts at.
+    #[serde(default)]
+    pub side: EntrySide,
+    /// Safety distance tool edge → stock for an entry from outside [mm]
+    /// (the blank is never exactly to size); `None` = the session value, by
+    /// default one tool diameter.
+    #[serde(default)]
+    pub outside_clearance: Option<f64>,
+}
+
+impl EntryParams {
+    /// Safety distance tool edge → stock for entering from outside [mm].
+    pub fn outside_clearance_mm(&self, tool_diameter: f64) -> f64 {
+        self.outside_clearance.unwrap_or(tool_diameter).max(0.0)
+    }
+}
+
+/// Stock side of the entry from outside (adaptive clearing). `Wcs` (default):
+/// nearest to the work zero; `Auto`: the side without clamping (jaws), else
+/// the core's own choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EntrySide {
+    Auto,
+    XNeg,
+    XPos,
+    YNeg,
+    YPos,
+    /// Nearest to the work zero (WCS origin) — the default: paths start at
+    /// the WCS as far as the entry rules allow.
+    #[default]
+    Wcs,
+}
+
+impl EntrySide {
+    pub const ALL: [EntrySide; 6] = [Self::Wcs, Self::Auto, Self::XNeg, Self::XPos, Self::YNeg, Self::YPos];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automatisch (Seite ohne Spannmittel)",
+            Self::XNeg => "−X",
+            Self::XPos => "+X",
+            Self::YNeg => "−Y",
+            Self::YPos => "+Y",
+            Self::Wcs => "Am Nullpunkt (WCS)",
+        }
+    }
+
+    /// Unit direction (world XY) from the stock centre to this side.
+    pub fn dir(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Auto | Self::Wcs => None,
+            Self::XNeg => Some((-1.0, 0.0)),
+            Self::XPos => Some((1.0, 0.0)),
+            Self::YNeg => Some((0.0, -1.0)),
+            Self::YPos => Some((0.0, 1.0)),
+        }
+    }
+}
+
+impl EntryParams {
+    pub const MAX_SLOPE: f64 = 0.25;
+    pub fn feed_factor(&self) -> Option<f64> {
+        self.feed_factor.map(|f| f.clamp(0.05, 1.0))
+    }
+}
+
+impl CamOperation {
+    pub fn base(
+        id: OperationId,
+        kind: OperationKind,
+        name: impl Into<String>,
+        feature_id: FeatureId,
+    ) -> Self {
+        Self {
+            id,
+            kind,
+            name: name.into(),
+            feature_id,
+            tool_id: None,
+            setup_id: None,
+            depth: 0.0,
+            clearance: 5.0,
+            stepdown: 1.0,
+            stepover: 2.0,
+            feed_rate: 500.0,
+            spindle_rpm: 6000.0,
+            approach: DVec3::Z,
+            lead_in: LeadStrategy::Plunge,
+            lead_out: LeadStrategy::None,
+            rough_finish: RoughFinish::Single,
+            enabled: true,
+            feasibility: FeasibilityStatus::Unknown,
+            feasibility_before_paths: None,
+            toolpath_id: None,
+            sequence: 0,
+            strategy_notes: Vec::new(),
+            feature_bound_region: false,
+            adaptive_profile: false,
+            helix_bore: false,
+            dogbone: false,
+            tabs: None,
+            steps_elsewhere: false,
+            bore_finish: None,
+            entry: EntryParams::default(),
+            face_pattern: FacePattern::default(),
+            face_region: FaceRegion::default(),
+            floor_allowance: 0.0,
+            finish: Default::default(),
+            chamfer: Default::default(),
+            thread: Default::default(),
+        }
+    }
+}

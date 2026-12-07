@@ -1,0 +1,338 @@
+# cam-develop
+
+CAM-Programm für Fräsmaschinen, geschrieben in Rust. Es lädt ein STEP-Modell,
+erkennt die Bearbeitungsfeatures, plant die Bearbeitung, erzeugt
+Werkzeugbahnen, prüft und simuliert sie und schreibt ein NC-Programm für
+LinuxCNC.
+
+Ein Grundsatz zieht sich durch das ganze Programm: Wenn eine Prüfung nicht
+sicher sagen kann, dass eine Bahn in Ordnung ist, wird sie gesperrt. Das
+Programm gibt dann den Grund an, statt still eine Ersatzlösung zu wählen.
+
+---
+
+## Was das Programm kann
+
+### Import
+
+- **STEP** (`.step`, `.stp`). Baugruppen werden in ihre Körper zerlegt. Der
+  Import läuft in einem eigenen Prozess; stürzt der CAD-Kern ab, bleibt die
+  Oberfläche offen.
+- **Gewindeangaben aus STEP:** AP242-PMI wie `4X M12x1.75-6H` und
+  kosmetische Gewinde ohne Text. Bei Letzteren nimmt das Programm
+  Regelgewinde an und weist darauf hin.
+- **Werkzeugbahnen und G-Code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …)
+  zum Anzeigen und Prüfen fremder Bahnen. Unterstützt werden G0/G1, G2/G3 in
+  der XY-Ebene, F, S, T, M3–M5, M7–M9, M0/M1 und reine XYZ-Tabellen.
+- **Werkzeugbibliothek aus Fusion 360** (`tools.json`, mit Haltern).
+- **Projekte** (`.camproj`).
+
+### Feature-Erkennung
+
+Das Programm erkennt die Features aus der exakten B-Rep des Modells:
+
+- **Planflächen**
+- **Taschen:** geschlossen, offen und durchgehend (Durchbrüche)
+- **Bohrungen:** Durchgangs- und Sacklöcher, Stufenbohrungen, Senkungen,
+  Bohrungsfasen, Bohrspitze von Sacklöchern
+- **Gewinde** aus STEP: metrisch ISO, UNC, UNF, NPT. Ist die Bohrung mit dem
+  Nennmaß modelliert, wird das Kernloch gebohrt.
+- **Nuten:** gerade und D-förmig
+- **Zapfen:** zylindrisch, auch Flanschnaben
+- **Konturen:** außen und innen
+- **Fasen:** aus dem Modell oder über eine Kantenwahl im Viewport
+- **Gravuren:** flache Rillen bis 3 mm breit und 2 mm tief, zu Zeichen und
+  Wörtern zusammengefasst
+
+Mit eingerichteter Drehachse erkennt es Features auch auf den Seiten des
+Teils, also aus jeder Richtung, die die Achse erreicht (3+1). Erkannte
+Features lassen sich im Browser bearbeiten, ausschließen oder von Hand
+anlegen.
+
+### Vorbereitung
+
+- **Rohteil:** quader- oder rundförmig, aus dem Modell mit Aufmaß, mit
+  festen Maßen oder aus einer Auswahl.
+- **Werkstücknullpunkte** G54–G59: aus Auswahl, Rohteilecke oder
+  Rohteilmitte.
+- **Maschine:**
+  - T-Nuten-Tisch, Spannbacken und Opferplatte (Bahnen dürfen nur um eine
+    feste Tiefe hineinfahren)
+  - Arbeitsraum mit Softlimits
+  - Dreibackenfutter auf der Drehachse; es lässt sich mit einem
+    Verschiebe-Werkzeug ausrichten
+- **Teil ausrichten:** „Seite auf Tisch“ legt eine Fläche nach unten,
+  außerdem ±90° um Z drehen oder ins Futter der A-Achse spannen.
+- **Werkzeuge:**
+  - Tabelle mit bis zu 199 Werkzeugen
+  - Typen: Planfräser, Schaftfräser, Torusfräser, Kugelfräser, Fasfräser,
+    Kegelfräser, Bohrer, Zentrierbohrer, Gewindefräser
+  - Schneidstoffe HM, HSS und Keramik
+  - Halterkatalog mit 29 Spindelaufnahmen (ER, ISO, SK, BT, CAT, HSK, TTS)
+    und Spannarten (Spannzange, Weldon, Schrumpf)
+- **Aufspannungen:** jede mit eigenem Nullpunkt und optional einer Lage der
+  Drehachse.
+- **Maschinenprofil:** Hobby oder Industrie, Spindelleistung und Drehmoment,
+  Werkzeugwechsel manuell (M0) oder per M6.
+
+### Planung
+
+- **Auto-Plan:**
+  - ordnet jedem Feature eine Bearbeitung zu und wählt passende Werkzeuge
+  - legt bei Bedarf Aufspannungen an
+  - läuft im Hintergrund mit Fortschrittsanzeige
+  - wenn kein Werkzeug passt, erscheint ein Befund mit Alternativen statt
+    einer Notlösung
+- **Strategien** (einzeln auf markierte Features): Planfräsen, Stock-Räumen,
+  Adaptives Räumen (trochoidal), Taschenfräsen, Konturfräsen, Nutfräsen,
+  Bohren, Gewindefräsen, Fasen, Gravieren, 3D-Schlichten.
+- **Optionen je Operation:**
+  - Schruppen und Schlichten, Aufmaß, Schlichtgänge an Boden und Wand
+  - Eintauchen senkrecht, per Rampe oder Helix; An- und Abfahren auf Bogen
+    oder von außen
+  - Haltestege, Dogbones
+  - Muster beim Planfräsen: Zickzack, Spirale oder trochoidal
+- **Schnittwerte:**
+  - aus Formeln (vc, fz, ae, ap, Zeitspanvolumen, Spanungsdicke)
+  - Schnittkraft nach Kienzle; Leistung und Drehmoment werden gegen die
+    Spindel geprüft
+  - rund 40 Werkstoffe in den ISO-Gruppen P, M, K, N, S, H und O, von Holz
+    und Kunststoff über Aluminium und Stahl bis Titan und Inconel
+- **Restbearbeitung:** eigenes Fenster mit Vorprüfung.
+
+### Werkzeugbahnen
+
+- **Planfräsen:** Zickzack, Spirale oder adaptive Schruppbahnen, Einfahrt
+  von außen oder per Rampe.
+- **Räumen und Taschen:**
+  - adaptives Räumen mit eigenem Kern, um Inseln herum
+  - Spiral- oder Zickzack-Taschen nach Kostenvergleich
+  - Wandschlichtgänge
+- **Kontur:** Bogen-Anfahrt, Rampe, Haltestege, optional adaptives
+  Profilieren.
+- **Bohren:**
+  - Tieflochbohren mit Spanbruch
+  - Helixbohren mit einem Fräser, wenn kein passender Bohrer da ist
+- **Gewindefräsen:** innen und außen, helikal mit tangentialem An- und
+  Abfahren, mehrere radiale Zustellungen und ein Leerschnitt.
+- **Fasen:** geschlossene und offene Kantenzüge.
+- **Gravieren:**
+  - auf der Mittellinie der Schrift, mit Pendelrampe je Lage
+  - mit Schaftfräser, Kegelfräser oder Gravierstichel
+  - passt kein Werkzeug genau, wird das nächstbeste Spitzwerkzeug genommen,
+    mit dem Hinweis, dass die Gravur nur annähernd wird
+- **3D-Schlichten:** Z-Ebenen in steilen und parallele Bahnen in flachen
+  Bereichen; Zustellung auch aus der Rauhtiefe.
+- **Bahnen berechnen** läuft im Hintergrund mit Fortschrittsanzeige.
+
+### Prüfungen
+
+- **Machbarkeit** je Operation: Werkzeug passt, Länge reicht, Werkstoff,
+  Leistung.
+- **Feste Regeln auf jeder Bahn:**
+  - nicht tiefer als die Zustellung schneiden, nicht ins Material tauchen
+  - Bauteilverletzung auf einem Strahlenraster von etwa 0,5 mm
+- **Kollision:** Schneide, Hals, Schaft, Halter und Spindelnase gegen Tisch,
+  Spannmittel, Rohteil, Bauteil, Restmaterial und Arbeitsraum.
+  - Treffer lassen sich der Reihe nach anspringen.
+  - Bericht als `.txt` oder `.csv`.
+- **Restmaterial:** mitlaufend für jede Bewegung (Höhenfeld, 3D-Voxel,
+  Z-Dexel).
+- **Eingriffswinkel** als Warnung.
+- **Exportsperre:** Geschrieben wird nur bei uneingeschränkter Freigabe. Die
+  geschriebene Datei wird zurückgelesen und mit den Bahnen verglichen.
+- **Bestätigungen:** Werkzeugeinbau und Spannung bestätigt der Nutzer; das
+  Datum steht im NC-Programm.
+
+### Simulation
+
+- Abspielen mit Materialabtrag, Schrittweise vor und zurück.
+- Sprung zu Programmhalt, Werkzeugwechsel oder zur vorigen bzw. nächsten
+  Operation.
+- Werkzeug und Halter maßstäblich.
+- Farbige Anzeige von Vorschub, Fortschritt und Kollisionszonen.
+- Restmaterial grob oder fein.
+- **3+1-Ansicht:** Das Teil steht in der Lage der Drehachse, die Spindel
+  bleibt senkrecht.
+- **Drehachse von Hand:**
+  - Klick aufs Futter dreht +90°, Shift+Klick −90°
+  - Ziehen dreht im 5°-Raster, Doppelklick zurück auf 0°
+  - Die Ansicht dreht automatisch mit der gewählten Operation, Aufspannung
+    oder dem gewählten Feature mit.
+
+### NC-Export (LinuxCNC)
+
+- Einzelne Bahn in Welt- oder Werkstückkoordinaten, das ganze Programm oder
+  eine Aufspannung.
+- **Programmaufbau:**
+  - G21, G90, G17, G64
+  - Verweilzeit nach dem Spindelstart, sicherer erster Anfahrweg
+  - zwischen den Operationen Spindel und Kühlung aus, Rückzug mit G53
+- **Werkzeugwechsel:** manuell mit M0 und Meldung, oder `T… M6` mit `G43 H…`.
+- **3+1:** `G0 A…` mit Lösen und Klemmen. Die Achse dreht nur bei stehender
+  Spindel und zurückgezogenem Werkzeug.
+
+### Projekt und Bedienung
+
+- **Projekt** speichern und laden (`.camproj`): Plan, Bahnen, Werkzeuge,
+  Rohteil, Werkstoff und Ansicht. Die STEP-Datei wird in der gespeicherten
+  Lage neu eingelesen; hat sie sich geändert, fragt das Programm nach.
+- **Setup-Fenster** mit Maschine, Achsen, Arbeitsraum, Sicherheit,
+  Spannmitteln, Nullpunkt, Anzeige und Prüfungen.
+- **Befehlssuche** (S oder Strg+K): Nicht verfügbare Befehle bleiben grau in
+  der Liste, mit Begründung.
+- **Browser:** Mehrfachauswahl von Operationen mit Strg/Shift; Aktivieren,
+  Deaktivieren und Löschen per Rechtsklick.
+- Einstellungen wie Einspannlänge und Fensteraufteilung bleiben über einen
+  Neustart erhalten.
+
+---
+
+## Bauen und starten
+
+**Voraussetzungen:**
+
+- Rust stable (Edition 2024)
+- CMake ≥ 3.16 und ein C++-Compiler
+- ein GPU-Treiber mit Vulkan- oder OpenGL-Unterstützung für wgpu
+
+Open CASCADE 7.8.1 wird über `occt-sys` statisch mitgebaut. Der erste Build
+dauert entsprechend lange.
+
+```bash
+bash scripts/build.sh                    # Release-Build → ~/.cache/cam-develop/dist/cam-develop
+bash scripts/run.sh                      # starten
+bash scripts/run.sh --open teil.step     # mit Datei starten
+```
+
+In der Titelleiste steht die Version: Haupt- und Nebenversion aus
+`Cargo.toml`, dahinter die fortlaufende Build-Nummer (z. B. `0.2.1163`).
+Build-Artefakte liegen immer unter `~/.cache/cam-develop/`, auch wenn der
+Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
+`CARGO_TARGET_DIR`.
+
+**Startoptionen** (Auswahl, alle in [`src/main.rs`](src/main.rs)):
+
+| Option | Wirkung |
+|---|---|
+| `--open <datei>` | Datei beim Start öffnen |
+| `--auto-plan` | nach dem Laden Rohteil, Plan und Bahnen erzeugen |
+| `--self-test-import <step>` | Import ohne Oberfläche prüfen |
+| `--self-test-plan <step>` | Import, Erkennung, Plan und Bahnen ohne Oberfläche |
+| `--camera-view <ansicht>` | Startansicht |
+| `--auto-exit-ms <n>` | nach n ms beenden |
+
+## Bedienung
+
+**Typischer Ablauf:**
+
+1. **Projekt → STEP öffnen…**: Die Features werden beim Import erkannt.
+2. **VORBEREITEN:** Rohteil, Nullpunkt, Spannmittel und Werkzeuge festlegen.
+3. **PLANEN:** Auto-Plan oder einzelne Strategien, dann **Bahnen**.
+4. **PRÜFEN:** Machbarkeit, Befunde und Kollision ansehen.
+5. **SIMULATION:** Bahnen mit Materialabtrag abspielen.
+6. **EXPORT:** NC-Programm schreiben, Projekt speichern.
+
+**Maus im Viewport:**
+
+| Eingabe | Wirkung |
+|---|---|
+| rechte Taste ziehen | Ansicht drehen |
+| mittlere Taste ziehen | verschieben |
+| Mausrad | zoomen |
+| Klick | Fläche/Feature wählen; Strg oder Shift erweitert die Auswahl |
+| Klick auf eine Kante | Kantenzug wählen (mit Alt einzelne Kanten für Fasen) |
+| linke Taste ziehen | Werkstück auf dem Tisch verschieben |
+| Klick / Ziehen am Futter | Drehachse drehen (siehe Simulation) |
+
+**Tastatur** (wirkt nur, wenn kein Eingabefeld aktiv ist):
+
+| Taste | Wirkung |
+|---|---|
+| S, Strg+K | Befehlssuche |
+| Leertaste | Abspielen / Pause |
+| Pos1 / Ende | Bahnanfang / Bahnende |
+| ← / → | Segment zurück / vor |
+| `[` / `]` | voriger / nächster Programmhalt |
+| `,` / `.` | voriger / nächster Werkzeugwechsel |
+| Strg+F | Suche im Operations- und Setup-Fenster |
+| Esc | Futter ausrichten beenden |
+
+## Daten
+
+- **Werkzeugtabelle und Einstellungen:** `~/.config/cam-develop/`
+- **Zwischenspeicher:** `~/.cache/cam-develop/`
+
+Mit `bash scripts/userdata.sh save` bzw. `restore` lassen sich Werkzeuge und
+Einstellungen über `userdata/` im Repository sichern und zurückspielen.
+
+## Entwicklung
+
+| Pfad | Inhalt |
+|---|---|
+| `src/cad` | Open-CASCADE-Anbindung, STEP-Import (eigener Prozess), Tessellation |
+| `src/cam` | Features, Planung, Strategien, Bahnen, Abtrag, Prüfungen, Export |
+| `src/scene` | Szenengraph, unabhängig von CAD-Kern und Grafik |
+| `src/renderer`, `src/viewport` | wgpu-Darstellung, Kamera, Picking |
+| `src/ui`, `src/app` | Oberfläche (egui), Zustand, Befehle |
+
+**Tests:** Open CASCADE ist prozessglobal, deshalb läuft jeder Test in einem
+eigenen Prozess:
+
+```bash
+bash scripts/test.sh                  # nacheinander
+bash scripts/test-parallel.sh -j 8    # parallel, ein Prozess je Test
+```
+
+Beide Skripte nehmen Filter wie `cargo test`. Testdaten liegen in
+[`testdata/`](testdata/). Die Testmodelle unter `testdata/models/` gehören
+nicht zum Repository; Tests, die sie brauchen, laufen nur dort, wo der Ordner
+lokal vorhanden ist.
+
+---
+
+## Was das Programm nicht kann
+
+| Bereich | Grenze |
+|---|---|
+| Achsen | höchstens 3+1: X, Y, Z simultan, eine Drehachse nur positionierend; keine 4/5-Achs-Simultanbearbeitung |
+| Verfahren | nur Fräsen; kein Drehen, Erodieren, Blech |
+| Import | nur STEP als CAD-Format |
+| Bahnen | 2,5D plus 3D-Schlichten (3-achsig, mit Kugelfräser); kein 3D-Schruppen von Freiformflächen |
+| Bohren | Gewinde nur gefräst, kein Gewindebohren; Reiben erzeugt keine Bahn |
+| NC-Export | nur LinuxCNC, nur G0/G1 in mm; keine Kreisbögen, Radiuskorrektur oder Bohrzyklen |
+| Kollision | näherungsweise (Hüllkörper, abgetastete Bewegungen), keine exakte B-Rep-Kollision |
+| Plattform | entwickelt und getestet unter Linux; Windows ungetestet, macOS nicht unterstützt |
+
+Unsichere Bahnen sperrt das Programm absichtlich, statt sie auszugeben. Alle
+Grenzen im Einzelnen stehen in [`docs/GRENZEN.md`](docs/GRENZEN.md).
+
+---
+
+## Lizenz
+
+Der eigene Code steht unter der **Apache License 2.0**, siehe
+[`LICENSE`](LICENSE). Wer das Programm oder darauf aufbauende Werke
+weitergibt, muss die Datei [`NOTICE`](NOTICE) mit der Urheberangabe
+(„Copyright 2026 Gernot Lenz“) mitliefern und sichtbar machen (Abschnitt 4 d
+der Lizenz). Geänderte Dateien müssen als geändert gekennzeichnet werden.
+
+Die Modelle in `assets/` sind eigene Geometrie und stehen ebenfalls unter
+Apache-2.0 (siehe [`assets/SOURCES.md`](assets/SOURCES.md)).
+
+### Fremdkomponenten
+
+| Komponente | Lizenz | Hinweis |
+|---|---|---|
+| [Open CASCADE Technology](https://dev.opencascade.org/) 7.8.1 (über `occt-sys`, `opencascade`, `opencascade-sys`) | LGPL-2.1 mit OCCT-Ausnahme | wird **statisch** gelinkt, siehe unten |
+| [Clipper2](https://github.com/AngusJohnson/Clipper2) (`clipper2-rust`) | BSL-1.0 | Polygon-Offsets |
+| egui-Standardschriften (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | in die Binary eingebettet |
+| Icons in `third_party/solidcraft_icon_tools` | MIT oder Apache-2.0 | Lizenztexte im Ordner |
+| übrige Rust-Crates (egui, wgpu, glam, serde, spade, …) | MIT, Apache-2.0, Zlib, BSD, ISC, Unicode-3.0, CC0 | vollständige Liste über `Cargo.lock` |
+
+**Open CASCADE und die LGPL:** Weil OCCT statisch in die Binary gelinkt wird,
+muss jeder, der eine fertige Binary weitergibt, den Empfängern das Neu-Linken
+gegen eine geänderte OCCT-Fassung ermöglichen. Das ist hier über den offenen
+Quellcode gegeben. Der Weitergabe sind außerdem der LGPL-2.1-Lizenztext und
+der Copyright-Hinweis von OCCT beizulegen. Für die reine Nutzung und für den
+Quellcode gilt keine zusätzliche Pflicht.

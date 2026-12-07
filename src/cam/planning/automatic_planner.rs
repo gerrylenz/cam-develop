@@ -1,0 +1,2502 @@
+//! Feature → operation mapping and tool/setup assignment.
+
+use crate::cam::feature::{CamFeature, FeatureKind};
+use crate::cam::operations::{self, CamOperation, OperationKind, RoughFinish};
+use crate::cam::setup::CamSetup;
+use crate::cam::stock::StockBox;
+use crate::cam::strategy::{StrategyVerdict, evaluate_strategy};
+use crate::cam::tolerance::dirs_codirectional;
+use crate::cam::tool::{CuttingToolSpec, ToolKind};
+use crate::cam::validation::max_facing_tool_diameter;
+use crate::cam::wcs::WcsFrame;
+use crate::geometry::bounding_box::Aabb;
+use crate::scene::object_id::{FeatureId, IdGenerator, OperationId, SetupId, ToolId};
+use glam::DVec3;
+
+pub struct AutoPlanInput<'a> {
+    pub features: &'a [CamFeature],
+    pub tools: &'a [CuttingToolSpec],
+    pub setups: &'a mut Vec<CamSetup>,
+    /// World origin hint for new setups (e.g. stock min or WCS).
+    pub origin_hint: DVec3,
+    /// Optional Rohteil — triggers StockClearing before facing when overhang.
+    pub stock: Option<&'a StockBox>,
+    /// Central machine capability (max 3+1, rotary positioning only).
+    pub kinematics: &'a crate::cam::machine_kinematics::MachineKinematics,
+    /// M55 — plan only these features with this main strategy (None = all
+    /// features, strategy by feature kind as before).
+    pub scope: Option<&'a PlanScope>,
+    /// B-Rep of each body (world pose) — pockets with an open side whose
+    /// entry from outside is certain need no helix room (2026-12-05).
+    /// `None`: not known, every pocket needs its helix.
+    pub body_brep: Option<&'a std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
+    /// Counts the features worked through (progress display); `None`: not shown.
+    pub progress: Option<&'a std::sync::atomic::AtomicUsize>,
+}
+
+/// M55 — scoped auto plan: the marked features and the strategy the user
+/// chose on the ribbon. The planner adds the steps the strategy needs
+/// (rough / finish, clearing above a face) itself.
+#[derive(Debug, Clone)]
+pub struct PlanScope {
+    pub features: Vec<FeatureId>,
+    pub strategy: OperationKind,
+}
+
+/// What to do instead of a strategy that does not fit the feature.
+fn scoped_hint(kind: FeatureKind) -> String {
+    let tile = match kind {
+        FeatureKind::PlanarFace => "Planfräsen, Räumen oder Adaptiv",
+        FeatureKind::Pocket => "Tasche",
+        FeatureKind::Contour | FeatureKind::Boss => "Kontur",
+        FeatureKind::Slot => "Nut",
+        FeatureKind::Hole => "Bohren",
+        FeatureKind::Chamfer => "Fasen",
+        FeatureKind::Engraving => "Gravieren",
+        FeatureKind::Other => return "für dieses Feature gibt es keine Strategie-Kachel".into(),
+    };
+    format!("Kachel {tile} wählen")
+}
+
+/// M55 — does the chosen strategy fit the feature? Returns the planner's base
+/// operation kind for the feature, or the reason why the strategy does not
+/// fit (the request is refused, never silently replaced).
+pub fn scoped_base_kind(
+    feature_kind: FeatureKind,
+    strategy: OperationKind,
+) -> Result<OperationKind, String> {
+    use OperationKind as K;
+    let ok = match (feature_kind, strategy) {
+        (FeatureKind::PlanarFace, K::FaceMilling | K::StockClearing | K::AdaptiveClearing) => {
+            Some(K::FaceMilling)
+        }
+        (FeatureKind::Pocket, K::PocketMilling) => Some(K::PocketMilling),
+        (FeatureKind::Contour | FeatureKind::Boss, K::ContourMilling) => Some(K::ContourMilling),
+        (FeatureKind::Slot, K::SlotMilling) => Some(K::SlotMilling),
+        (FeatureKind::Hole, K::Drilling) => Some(K::Drilling),
+        (FeatureKind::Hole | FeatureKind::Boss, K::ThreadMilling) => Some(K::ThreadMilling),
+        (FeatureKind::Chamfer, K::Chamfering) => Some(K::Chamfering),
+        (FeatureKind::Engraving, K::Engraving) => Some(K::Engraving),
+        _ => None,
+    };
+    ok.ok_or_else(|| {
+        let fits = match feature_kind {
+            FeatureKind::PlanarFace => "Planfräsen, Stock-Räumen, Adaptives Räumen",
+            FeatureKind::Pocket => "Taschenfräsen",
+            FeatureKind::Contour => "Konturfräsen",
+            FeatureKind::Slot => "Nutfräsen",
+            FeatureKind::Hole => "Bohren, Gewindefräsen",
+            FeatureKind::Boss => "Konturfräsen, Gewindefräsen",
+            FeatureKind::Chamfer => "Fasen",
+            FeatureKind::Engraving => "Gravieren",
+            FeatureKind::Other => "keine Strategie-Kachel",
+        };
+        format!(
+            "{} passt nicht zu {} (passend: {fits})",
+            strategy.label(),
+            feature_kind.label()
+        )
+    })
+}
+
+pub struct AutoPlanResult {
+    pub operations: Vec<CamOperation>,
+    pub created_setup_ids: Vec<SetupId>,
+    pub summary: String,
+    /// Features skipped because no geometrically suitable auto strategy.
+    pub excluded: usize,
+    /// Feature + concrete reason for exclusions / non-executable orientations,
+    /// with the alternatives searched.
+    pub findings: Vec<crate::cam::machine_kinematics::MachineFinding>,
+}
+
+fn tool_kind_ok(want: ToolKind, tool_kind: ToolKind, feature: &CamFeature) -> bool {
+    match want {
+        ToolKind::Drill => {
+            tool_kind == ToolKind::Drill
+                || (tool_kind == ToolKind::EndMill && feature.kind == FeatureKind::Hole)
+                || (tool_kind == ToolKind::BullNose && feature.kind == FeatureKind::Hole)
+        }
+        ToolKind::FaceMill => matches!(
+            tool_kind,
+            ToolKind::FaceMill | ToolKind::EndMill | ToolKind::BullNose
+        ),
+        // Pocket / contour / slot: shaft mills from the library table (not face mills).
+        ToolKind::EndMill => matches!(
+            tool_kind,
+            ToolKind::EndMill | ToolKind::BullNose | ToolKind::BallMill
+        ),
+        other => tool_kind == other,
+    }
+}
+
+fn pick_tool(
+    tools: &[CuttingToolSpec],
+    kind: OperationKind,
+    feature: &CamFeature,
+    max_diameter: Option<f64>,
+) -> Option<ToolId> {
+    let want = match kind {
+        OperationKind::Drilling => ToolKind::Drill,
+        OperationKind::FaceMilling
+        | OperationKind::StockClearing
+        | OperationKind::AdaptiveClearing => ToolKind::FaceMill,
+        OperationKind::ThreeDFinishing => ToolKind::BallMill,
+        _ => ToolKind::EndMill,
+    };
+    let width = match feature.kind {
+        FeatureKind::Pocket | FeatureKind::Slot => {
+            feature.dimensions.secondary.min(feature.dimensions.primary)
+        }
+        FeatureKind::Hole => feature.dimensions.primary,
+        // Gravur: end mill Ø ≤ stroke width, the largest (accepted 2026-12-06).
+        FeatureKind::Engraving => feature.dimensions.secondary,
+        _ => f64::INFINITY,
+    };
+    let depth = feature.dimensions.depth;
+    let hole_target = if matches!(kind, OperationKind::Drilling) && width.is_finite() {
+        Some(width)
+    } else {
+        None
+    };
+
+    let mut best: Option<(ToolId, f64)> = None;
+    for t in tools {
+        // Gravieren (accepted 2026-12-07): an engraving point or taper mill
+        // that roughly fits (the deepest), an end mill only without one;
+        // see `engrave_rank`.
+        if kind == OperationKind::Engraving {
+            let (w, d) = (feature.dimensions.secondary, feature.dimensions.depth);
+            let Ok(p) = crate::cam::engraving_tool::engrave_plan(t, w, d) else {
+                continue;
+            };
+            if d > 0.0 && t.reach_depth() + 1e-6 < p.depth {
+                continue;
+            }
+            let Some(score) = crate::cam::engraving_tool::engrave_rank(t, w, d) else {
+                continue;
+            };
+            let better = match best {
+                None => true,
+                Some((bid, s)) => score > s || (score == s && t.id.0 < bid.0),
+            };
+            if better {
+                best = Some((t.id, score));
+            }
+            continue;
+        }
+        if !tool_kind_ok(want, t.kind, feature) {
+            continue;
+        }
+        // M57: drilling enters axially — only drills or centre-cutting mills.
+        // (Ø stays "closest"; validation marks a wrong Ø as before.)
+        if matches!(kind, OperationKind::Drilling) && !t.may_enter_axially() {
+            continue;
+        }
+        // Reach: free length below the holder (milling); axial drilling: the
+        // flute length (chip evacuation), for every tool.
+        let reach = if matches!(kind, OperationKind::Drilling) { t.usable_depth() } else { t.reach_depth() };
+        if depth > 0.0 && reach + 1e-6 < depth {
+            continue;
+        }
+        if let Some(max_d) = max_diameter {
+            if t.diameter > max_d + 1e-6 {
+                continue;
+            }
+        }
+        let score = if let Some(target) = hole_target {
+            // Closest Ø to the hole; prefer Drill over EndMill on ties.
+            let mismatch = (t.diameter - target).abs();
+            let kind_bonus = if t.kind == ToolKind::Drill { 0.01 } else { 0.0 };
+            -(mismatch) + kind_bonus
+        } else {
+            // Milling: largest tool that still fits.
+            if width.is_finite() && t.diameter > width + 1e-6 {
+                continue;
+            }
+            // Prefer FaceMill for facing, flat EndMill for pockets (over ball / face).
+            let kind_bonus = match (want, t.kind) {
+                (ToolKind::FaceMill, ToolKind::FaceMill) => 0.02,
+                (ToolKind::EndMill, ToolKind::EndMill) => 0.02,
+                (ToolKind::EndMill, ToolKind::BullNose) => 0.01,
+                _ => 0.0,
+            };
+            t.diameter + kind_bonus
+        };
+        // Higher score wins; equal scores → lowest ToolId (deterministic: the
+        // session passes tools in HashMap order).
+        let better = match best {
+            None => true,
+            Some((bid, s)) => score > s || (score == s && t.id.0 < bid.0),
+        };
+        if better {
+            best = Some((t.id, score));
+        }
+    }
+    best.map(|(id, _)| id)
+}
+
+/// W1.3 (accepted 2026-12-04) — a pocket as seen along its tool axis: for a
+/// tilted axis the feature (outline, inner wires, position, bounds) and its
+/// islands are rotated rigidly about the pocket position so the axis becomes
+/// +Z; the world-XY clearance then applies as for a vertical pocket. Vertical
+/// pockets (±Z) come back unchanged. Returns (feature, islands, axis).
+fn pocket_seen_along_axis(
+    feature: &CamFeature,
+    a: DVec3,
+    all: &[CamFeature],
+) -> (CamFeature, Vec<crate::cam::toolpath_job::IslandObstacle>, DVec3) {
+    let islands = crate::cam::validation::facing_islands(feature, a, all);
+    if 1.0 - a.z.abs() <= 1e-6 {
+        return (feature.clone(), islands, a);
+    }
+    let q = glam::DQuat::from_rotation_arc(a, DVec3::Z);
+    let pivot = feature.position;
+    let rot = |p: DVec3| pivot + q * (p - pivot);
+    let mut f = feature.clone();
+    f.boundary_polyline = f.boundary_polyline.iter().map(|&p| rot(p)).collect();
+    f.inner_boundary_polylines = f
+        .inner_boundary_polylines
+        .iter()
+        .map(|w| w.iter().map(|&p| rot(p)).collect())
+        .collect();
+    f.orientation = DVec3::Z;
+    if let Some(&p0) = f.boundary_polyline.first() {
+        let (mut lo, mut hi) = (p0, p0);
+        for &p in &f.boundary_polyline {
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        let d = f.dimensions.depth.max(0.0);
+        f.bounds = Some(crate::geometry::bounding_box::Aabb {
+            min: DVec3::new(lo.x, lo.y, lo.z - d),
+            max: DVec3::new(hi.x, hi.y, hi.z + d),
+        });
+    }
+    let islands = islands
+        .into_iter()
+        .map(|mut i| {
+            i.center_world = rot(i.center_world);
+            i
+        })
+        .collect();
+    (f, islands, DVec3::Z)
+}
+
+/// Result of the clearance-based pocket tool choice (Phase 14.36 C).
+#[derive(Debug, Clone)]
+pub(crate) struct PocketToolChoice {
+    pub tool_id: ToolId,
+    pub diameter: f64,
+    pub access: crate::cam::pocket_strategy::AccessClass,
+    pub note: String,
+}
+
+/// Largest pocket tool whose required free width (Ø + 2·0.75 mm) fits the real
+/// passages of the pocket (saddles, islands from `facing_islands`).
+///
+/// Order: largest `Accessible` tool; otherwise the largest `Restricted` one
+/// (tool-feasible areas machined, too narrow passages stay rest material).
+/// `None` (keep the nominal choice) when no candidate fits at all or the
+/// pocket has no usable outer wire. A tilted pocket is seen along its axis
+/// ([`pocket_seen_along_axis`], W1.3).
+///
+/// Tools whose usable length (flute / relieved neck) reaches the wall depth
+/// from the stock top come first; only when none of them fits, the others
+/// (their shank would run below the stock top — the planner says so).
+pub(crate) fn pick_pocket_tool_by_clearance(
+    tools: &[CuttingToolSpec],
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+    stock_top: Option<f64>,
+) -> Option<PocketToolChoice> {
+    let deep = pocket_tools_reaching(tools, feature, pocket_wall_depth(feature, stock_top));
+    if !deep.is_empty() {
+        if let Some(c) = pick_pocket_tool_by_clearance_any(&deep, feature, approach, all) {
+            return Some(c);
+        }
+    }
+    pick_pocket_tool_by_clearance_any(tools, feature, approach, all)
+}
+
+/// Depth of a pocket's walls from the stock top [mm]: stock top − floor
+/// (lowest point of the feature), at least the feature depth (a pocket in
+/// the floor of another one counts the upper one too).
+pub(crate) fn pocket_wall_depth(feature: &CamFeature, stock_top: Option<f64>) -> f64 {
+    let d = feature.dimensions.depth.max(0.0);
+    match (stock_top, feature.bounds) {
+        (Some(top), Some(b)) => d.max(top - b.min.z),
+        _ => d,
+    }
+}
+
+/// Pocket tools whose usable length (flute, or the length of a relieved
+/// neck) reaches `wall` [mm]: only their shank stays above the stock top —
+/// cutting length ≥ axial depth of cut (Harvey Tool, reached tools; Sandvik
+/// Coromant, solid end mills, a_p ≤ l_c).
+fn pocket_tools_reaching(tools: &[CuttingToolSpec], feature: &CamFeature, wall: f64) -> Vec<CuttingToolSpec> {
+    tools
+        .iter()
+        .filter(|t| tool_kind_ok(ToolKind::EndMill, t.kind, feature))
+        .filter(|t| wall <= 0.0 || t.usable_depth() + 1e-6 >= wall)
+        .cloned()
+        .collect()
+}
+
+fn pick_pocket_tool_by_clearance_any(
+    tools: &[CuttingToolSpec],
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+) -> Option<PocketToolChoice> {
+    use crate::cam::pocket_strategy::{
+        AccessClass, PocketRegion, evaluate_cluster_clearance, required_free_width_mm,
+    };
+    let a = approach.normalize_or_zero();
+    if feature.boundary_polyline.len() < 3 || a.length_squared() < 0.5 {
+        return None;
+    }
+    // A tilted pocket is seen along its axis (W1.3, accepted 2026-12-04).
+    let (seen, islands, a) = pocket_seen_along_axis(feature, a, all);
+    let feature = &seen;
+    let region = PocketRegion::from_feature(feature, &islands, a);
+    let width = feature.dimensions.secondary.min(feature.dimensions.primary);
+    let depth = feature.dimensions.depth;
+    let mut cands: Vec<&CuttingToolSpec> = tools
+        .iter()
+        .filter(|t| tool_kind_ok(ToolKind::EndMill, t.kind, feature))
+        .filter(|t| !(depth > 0.0 && t.reach_depth() + 1e-6 < depth))
+        .filter(|t| t.diameter > 0.0 && t.diameter <= width + 1e-6)
+        .collect();
+    let kind_rank = |k: ToolKind| match k {
+        ToolKind::EndMill => 0,
+        ToolKind::BullNose => 1,
+        _ => 2,
+    };
+    cands.sort_by(|x, y| {
+        y.diameter
+            .partial_cmp(&x.diameter)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(kind_rank(x.kind).cmp(&kind_rank(y.kind)))
+            // Deterministic tie-break: the session hands tools over in HashMap
+            // order; equal Ø/kind tools must not be chosen at random.
+            .then(x.id.0.cmp(&y.id.0))
+    });
+    // Restricted tools with their reachable share (accepted 2026-12-05).
+    let mut restricted: Vec<(PocketToolChoice, f64)> = Vec::new();
+    for t in cands {
+        let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, t.diameter);
+        let make = |access: AccessClass| PocketToolChoice {
+            tool_id: t.id,
+            diameter: t.diameter,
+            access,
+            note: format!(
+                "Werkzeugwahl nach Freiraum (14.36): Ø{:.1} {} — benötigt {:.2} mm, Engstelle ≥ {:.2} mm (Rand {:.2}){}",
+                t.diameter,
+                access.label_de(),
+                required_free_width_mm(t.diameter),
+                clr.clearance_lower_bound_mm,
+                clr.error_bound.combined_mm,
+                if clr.passages.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " · {} nicht befahrbare Durchfahrt(en) bleiben Restmaterial",
+                        clr.passages.len()
+                    )
+                }
+            ),
+        };
+        // M45: a dead-end leg narrower than the tool is no "passage" for the
+        // cluster clearance but stays unreachable — such a tool is Restricted.
+        let access = if matches!(clr.access, AccessClass::Accessible)
+            && islands.is_empty()
+            && pocket_area_unreachable(feature, t.diameter * 0.5 + POCKET_ROUGH_WALL_MM)
+        {
+            AccessClass::Restricted
+        } else {
+            clr.access
+        };
+        match access {
+            AccessClass::Accessible => return Some(make(AccessClass::Accessible)),
+            AccessClass::Restricted => {
+                let r = t.diameter * 0.5 + POCKET_ROUGH_WALL_MM;
+                let frac = if islands.is_empty() {
+                    pocket_reach_fraction(feature, r)
+                } else {
+                    pocket_reach_fraction_with_islands(feature, &islands, r)
+                };
+                restricted.push((make(AccessClass::Restricted), frac.unwrap_or(0.0)));
+            }
+            _ => {}
+        }
+    }
+    // No tool passes everywhere: the largest one that still reaches ≥ 90 %
+    // of the area (the roughing threshold); none does: the one reaching the
+    // most. (Before: always the largest — tasche_2: Ø10 reached too little
+    // beside its islands for the release, a Ø6 would have.)
+    let best = restricted
+        .iter()
+        .find(|(_, f)| *f >= ROUGH_MIN_REACH - 1e-9)
+        .or_else(|| restricted.iter().max_by(|a, b| a.1.total_cmp(&b.1)))?;
+    let (mut c, f) = best.clone();
+    c.note.push_str(&format!(" · erreicht {:.0} % der Fläche", f * 100.0));
+    Some(c)
+}
+
+/// Reachable share of a pocket with islands for a tool of radius `r`: the
+/// free area (outline minus the islands grown by the keep-out margin),
+/// opened by `r` (inward, back outward, round joins) over the free area.
+/// `None` when the outline is unusable.
+pub(crate) fn pocket_reach_fraction_with_islands(
+    feature: &CamFeature,
+    islands: &[crate::cam::toolpath_job::IslandObstacle],
+    r: f64,
+) -> Option<f64> {
+    use crate::cam::toolpath_gen::adaptive as ad;
+    let mut xy: Vec<(f64, f64)> = feature.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
+    if xy.len() >= 2 && (xy[0].0 - xy[xy.len() - 1].0).hypot(xy[0].1 - xy[xy.len() - 1].1) < 1e-9 {
+        xy.pop();
+    }
+    if xy.len() < 3 {
+        return None;
+    }
+    let signed = |p: &[(f64, f64)]| -> f64 {
+        let n = p.len();
+        (0..n).map(|i| p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1).sum::<f64>() * 0.5
+    };
+    if signed(&xy) < 0.0 {
+        xy.reverse();
+    }
+    let margin = crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
+    let disks: Vec<Vec<(f64, f64)>> = islands
+        .iter()
+        .map(|i| {
+            let rr = (i.radius + margin) / (std::f64::consts::PI / 64.0).cos();
+            (0..64)
+                .map(|k| {
+                    let a = std::f64::consts::TAU * k as f64 / 64.0;
+                    (i.center_world.x + rr * a.cos(), i.center_world.y + rr * a.sin())
+                })
+                .collect()
+        })
+        .collect();
+    let free = if disks.is_empty() { vec![xy] } else { ad::difference(&[xy], &disks) };
+    let net = |rings: &[Vec<(f64, f64)>]| rings.iter().map(|r| signed(r)).sum::<f64>().abs();
+    let a0 = net(&free);
+    if a0 < 1e-6 {
+        return None;
+    }
+    let inner = ad::offset(&free, -r, true);
+    if inner.is_empty() {
+        return Some(0.0);
+    }
+    let opened = ad::offset(&inner, r, true);
+    Some((net(&opened) / a0).clamp(0.0, 1.0))
+}
+
+/// M45: wall stock of pocket roughing [mm] (see `pocket_spiral_adaptive`).
+const POCKET_ROUGH_WALL_MM: f64 = 0.3;
+
+/// M45: the part of a pocket (world XY outline) a tool of radius `r` cannot
+/// reach — morphological opening: inward by `r`, back outward by `r` (miter
+/// joins keep sharp corners, so only too-narrow parts are lost). `true` when
+/// more than 2 % of the area is lost, or nothing is reachable.
+pub(crate) fn pocket_area_unreachable(feature: &CamFeature, r: f64) -> bool {
+    pocket_reach_fraction(feature, r).is_some_and(|f| f < 0.98)
+}
+
+/// M49: reachable fraction (0…1) of a pocket outline for a tool of radius
+/// `r` (morphological opening, see [`pocket_area_unreachable`]); `None` when
+/// the outline is unusable.
+pub(crate) fn pocket_reach_fraction(feature: &CamFeature, r: f64) -> Option<f64> {
+    use crate::cam::toolpath_gen::{offset_closed_xy_inward_multi_miter as offset_closed_xy_inward_multi, offset_closed_xy_multi};
+    let mut xy: Vec<(f64, f64)> = feature.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
+    if xy.len() >= 2 {
+        let (a, b) = (xy[0], xy[xy.len() - 1]);
+        if (a.0 - b.0).hypot(a.1 - b.1) < 1e-9 {
+            xy.pop();
+        }
+    }
+    if xy.len() < 3 {
+        return None;
+    }
+    let area = |p: &[(f64, f64)]| -> f64 {
+        let n = p.len();
+        (0..n)
+            .map(|i| {
+                let (a, b) = (p[i], p[(i + 1) % n]);
+                a.0 * b.1 - b.0 * a.1
+            })
+            .sum::<f64>()
+            .abs()
+            * 0.5
+    };
+    let open_ring = |p: &[(f64, f64)]| -> Vec<(f64, f64)> {
+        let mut v = p.to_vec();
+        if v.len() >= 2 && (v[0].0 - v[v.len() - 1].0).hypot(v[0].1 - v[v.len() - 1].1) < 1e-9 {
+            v.pop();
+        }
+        v
+    };
+    let a0 = area(&xy);
+    if a0 < 1e-6 {
+        return None;
+    }
+    let inner = offset_closed_xy_inward_multi(&xy, -r);
+    if inner.is_empty() {
+        return Some(0.0);
+    }
+    let reached: f64 = inner
+        .iter()
+        .flat_map(|ring| offset_closed_xy_multi(ring, r))
+        .map(|ring| area(&open_ring(&ring)))
+        .sum();
+    Some((reached / a0).clamp(0.0, 1.0))
+}
+
+/// M49 — tool change time charged to a tool not yet used in the plan [s].
+pub(crate) const TOOL_CHANGE_S: f64 = 10.0;
+/// M49 — minimum reachable area fraction for a roughing tool.
+pub(crate) const ROUGH_MIN_REACH: f64 = 0.90;
+
+/// M49 — rough and finish tool of a pocket, with the reasoning.
+#[derive(Debug, Clone)]
+pub(crate) struct PocketToolPlan {
+    pub rough: PocketToolChoice,
+    pub finish: PocketToolChoice,
+    pub note: String,
+}
+
+/// M49 — estimated roughing time [s] for `volume` with the tool's default
+/// engagement (stepover × stepdown × feed).
+fn rough_time_s(tool: &CuttingToolSpec, volume_mm3: f64) -> f64 {
+    let ae = tool.stepover.filter(|v| *v > 0.0).unwrap_or(tool.diameter * 0.4).max(0.05);
+    let ap = tool.stepdown.filter(|v| *v > 0.0).unwrap_or(tool.diameter * 0.5).max(0.05);
+    let vf = tool.default_feed.max(1.0) / 60.0; // mm/s
+    volume_mm3 / (ae * ap * vf)
+}
+
+/// Can `tool` enter this pocket from outside through an open side, for
+/// sure already at planning time (see [`plan_automatic`])?
+pub(crate) type OutsideEntryCheck<'a> = &'a dyn Fn(&CamFeature, &CuttingToolSpec) -> bool;
+
+/// No pocket is known to be enterable from outside.
+pub(crate) fn no_outside_entry(_: &CamFeature, _: &CuttingToolSpec) -> bool {
+    false
+}
+
+/// M49 — weigh the pocket tools: finishing takes the largest tool reaching
+/// the whole pocket (a smaller already-used one when ≥ 75 % of its Ø — one
+/// change less); roughing takes the tool with the least estimated time
+/// (volume / removal rate + change time for a new tool) among those reaching
+/// ≥ 90 % of the area. `None` when no tool fits at all.
+///
+/// Only tools reaching the wall depth from the stock top with their usable
+/// length, when they give a plan; otherwise all (see
+/// [`pick_pocket_tool_by_clearance`]).
+pub(crate) fn pocket_tool_plan(
+    tools: &[CuttingToolSpec],
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+    used: &[ToolId],
+    stock_top: Option<f64>,
+    outside: OutsideEntryCheck<'_>,
+) -> Option<PocketToolPlan> {
+    let deep = pocket_tools_reaching(tools, feature, pocket_wall_depth(feature, stock_top));
+    if !deep.is_empty() {
+        if let Some(p) = pocket_tool_plan_any(&deep, feature, approach, all, used, outside) {
+            return Some(p);
+        }
+    }
+    pocket_tool_plan_any(tools, feature, approach, all, used, outside)
+}
+
+fn pocket_tool_plan_any(
+    tools: &[CuttingToolSpec],
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+    used: &[ToolId],
+    outside: OutsideEntryCheck<'_>,
+) -> Option<PocketToolPlan> {
+    use crate::cam::pocket_strategy::AccessClass;
+    let a = approach.normalize_or_zero();
+    if feature.boundary_polyline.len() < 3 || a.length_squared() < 0.5 {
+        return None;
+    }
+    // A tilted pocket is seen along its axis (W1.3, accepted 2026-12-04);
+    // the per-tool picks below rotate it themselves.
+    let (seen, islands, a) = pocket_seen_along_axis(feature, a, all);
+    // Candidates with their access class (same rules as the clearance pick).
+    // Roughing may only use tools the free-width clearance (14.36, Ø + margin)
+    // accepts: a tool restricted there cannot enter (helix room) — only a tool
+    // restricted solely by an unreachable dead-end leg (M45) may rough.
+    let region = crate::cam::pocket_strategy::PocketRegion::from_feature(&seen, &islands, a);
+    let mut access: Vec<(&CuttingToolSpec, AccessClass)> = Vec::new();
+    for t in tools {
+        if let Some(c) = pick_pocket_tool_by_clearance_any(std::slice::from_ref(t), feature, approach, all)
+        {
+            let clr = crate::cam::pocket_strategy::evaluate_cluster_clearance(
+                &region,
+                &region.broadphase_aabb,
+                t.diameter,
+            );
+            if matches!(clr.access, AccessClass::Accessible) {
+                access.push((t, c.access));
+            }
+        }
+    }
+    if access.is_empty() {
+        return None;
+    }
+    let finish_choice = pick_pocket_tool_by_clearance_any(tools, feature, approach, all)?;
+    // Finish: prefer an already-used accessible tool close in size.
+    let mut finish = finish_choice.clone();
+    if matches!(finish.access, AccessClass::Accessible) {
+        if let Some((t, _)) = access
+            .iter()
+            .filter(|(t, ac)| {
+                matches!(ac, AccessClass::Accessible)
+                    && used.contains(&t.id)
+                    && t.diameter >= 0.75 * finish_choice.diameter - 1e-9
+                    && t.id != finish_choice.tool_id
+            })
+            .max_by(|x, y| x.0.diameter.partial_cmp(&y.0.diameter).unwrap_or(std::cmp::Ordering::Equal))
+        {
+            if !used.contains(&finish_choice.tool_id) {
+                finish = PocketToolChoice {
+                    tool_id: t.id,
+                    diameter: t.diameter,
+                    access: AccessClass::Accessible,
+                    note: format!(
+                        "{} · Werkzeugabwägung: Ø{:.1} schon im Plan statt Ø{:.1} (ein Wechsel weniger)",
+                        finish_choice.note, t.diameter, finish_choice.diameter
+                    ),
+                };
+            }
+        }
+    }
+    // Rough: least estimated time among tools reaching ≥ 90 %.
+    let area = feature.dimensions.primary.max(0.0) * feature.dimensions.secondary.max(0.0);
+    let depth = feature.dimensions.depth.max(0.0);
+    // Accepted 2026-12-05: a closed pocket is entered by a helix — a tool
+    // whose largest possible helix stays below its minimum helix Ø is no
+    // roughing candidate (when another one is; else the plan stays and says
+    // so).
+    let mut entry_rejected: Vec<String> = Vec::new();
+    let entry_ok: Vec<bool> = access
+        .iter()
+        .map(|(t, _)| {
+            if !islands.is_empty() {
+                return true;
+            }
+            // Entry from outside through an open side (2026-12-05): no helix.
+            if outside(feature, t) {
+                return true;
+            }
+            match pocket_entry_helix_rejection(&seen, t) {
+                Some(n) => {
+                    entry_rejected.push(n);
+                    false
+                }
+                None => true,
+            }
+        })
+        .collect();
+    let any_entry = entry_ok.iter().any(|ok| *ok);
+    if !any_entry {
+        entry_rejected.push(
+            "kein Werkzeug mit passender Helix-Einfahrt — kleineres Werkzeug anlegen oder \
+             Mindest-Helix aus dem Datenblatt eintragen"
+                .into(),
+        );
+    }
+    let mut best: Option<(f64, &CuttingToolSpec, AccessClass, f64)> = None;
+    for (k, (t, ac)) in access.iter().enumerate() {
+        if any_entry && !entry_ok[k] {
+            continue;
+        }
+        let frac = if islands.is_empty() {
+            match pocket_reach_fraction(&seen, t.diameter * 0.5 + POCKET_ROUGH_WALL_MM) {
+                Some(f) => f,
+                None => continue,
+            }
+        } else if matches!(ac, AccessClass::Accessible) {
+            1.0
+        } else {
+            continue; // islands + restricted: reach unknown → not for roughing
+        };
+        if frac < ROUGH_MIN_REACH {
+            continue;
+        }
+        let change = if used.contains(&t.id) || t.id == finish.tool_id {
+            0.0
+        } else {
+            TOOL_CHANGE_S
+        };
+        let time = rough_time_s(t, area * depth * frac) + change;
+        let better = match best {
+            None => true,
+            Some((bt, bt_tool, ..)) => {
+                time < bt - 1e-9 || ((time - bt).abs() <= 1e-9 && t.id.0 < bt_tool.id.0)
+            }
+        };
+        if better {
+            best = Some((time, t, *ac, frac));
+        }
+    }
+    // The roughing tool reaches the whole pocket (≥ 98 % of the area; with
+    // islands only accessible tools count as full reach): it also finishes —
+    // no change between rough and finish.
+    if let Some((_, t, _, frac)) = best {
+        if frac >= 0.98 && t.id != finish.tool_id {
+            finish = PocketToolChoice {
+                tool_id: t.id,
+                diameter: t.diameter,
+                access: AccessClass::Accessible,
+                note: format!(
+                    "{} · Werkzeugabwägung: Schlichten mit dem Schruppwerkzeug Ø{:.1} (kein Wechsel)",
+                    finish_choice.note, t.diameter
+                ),
+            };
+        }
+    }
+    let rough = match best {
+        Some((time, t, ac, frac)) => PocketToolChoice {
+            tool_id: t.id,
+            diameter: t.diameter,
+            access: ac,
+            note: format!(
+                "Werkzeugabwägung Schruppen: Ø{:.1} — erreicht {:.0} % der Fläche, geschätzt {:.0} s{}",
+                t.diameter,
+                frac * 100.0,
+                time,
+                if t.id == finish.tool_id {
+                    ""
+                } else {
+                    " · Rest schlichtet das kleinere Werkzeug"
+                }
+            ),
+        },
+        None => finish.clone(),
+    };
+    let mut note = format!(
+        "Werkzeugabwägung (M49): Schruppen Ø{:.1}, Schlichten Ø{:.1}",
+        rough.diameter, finish.diameter
+    );
+    for n in &entry_rejected {
+        note.push_str(" · Werkzeugabwägung: ");
+        note.push_str(n);
+    }
+    Some(PocketToolPlan { rough, finish, note })
+}
+
+/// Reserve on the helix Ø [mm] against the discretised helix the engagement
+/// guard measures.
+const ENTRY_HELIX_RESERVE_MM: f64 = 0.02;
+
+/// Accepted 2026-12-05 — the largest helix a closed pocket holds for tool
+/// `t`: the ring the pocket path offsets inward by Dc/2 + the wall allowance
+/// the plan sets for `t` (one pass of 5 % Dc). Its Ø as the engagement guard
+/// measures it (farthest point from the start within half a turn): Dc + max(short
+/// side, long side / 2) of the ring. `Some(note)` when it stays below the
+/// tool's minimum helix Ø (data sheet, else the assumed 130 % — Seco).
+fn pocket_entry_helix_rejection(seen: &CamFeature, t: &CuttingToolSpec) -> Option<String> {
+    let mut xy: Vec<(f64, f64)> = seen.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
+    if xy.len() >= 2 {
+        let (a, b) = (xy[0], xy[xy.len() - 1]);
+        if (a.0 - b.0).hypot(a.1 - b.1) < 1e-9 {
+            xy.pop();
+        }
+    }
+    if xy.len() < 3 || t.diameter <= 0.0 {
+        return None;
+    }
+    let dc = t.diameter;
+    let wall = crate::cam::cutting_data::pocket_finish_defaults(dc).wall_step;
+    let (ratio, assumed) = t.entry_limits.helix_min_ratio();
+    let rings = crate::cam::toolpath_gen::offset_closed_xy_inward_multi_miter(&xy, -(0.5 * dc + wall));
+    let width = rings
+        .iter()
+        .map(|r| {
+            let (mut x0, mut x1, mut y0, mut y1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+            for &(x, y) in r {
+                x0 = x0.min(x);
+                x1 = x1.max(x);
+                y0 = y0.min(y);
+                y1 = y1.max(y);
+            }
+            let (a, b) = (x1 - x0, y1 - y0);
+            a.min(b).max(0.5 * a.max(b))
+        })
+        .fold(0.0_f64, f64::max);
+    let dh = dc + width;
+    if dh + 1e-9 >= ratio * dc + ENTRY_HELIX_RESERVE_MM {
+        return None;
+    }
+    Some(format!(
+        "Ø{dc:.1} verworfen — Helix-Einfahrt passt nicht (Dh {dh:.1} mm = {:.0} % < {:.0} % von Dc{})",
+        (100.0 * dh / dc).floor(),
+        ratio * 100.0,
+        if assumed { "; Annahme, Datenblattwert fehlt" } else { "" }
+    ))
+}
+
+/// Pocket tool whose usable length (flute / relieved neck) is shorter than
+/// the wall depth from the stock top: its shank would run below the stock top
+/// and rub the finished wall — say so (note + finding) instead of leaving
+/// only the path's „keine gültige regionale Bahn“.
+fn pocket_flute_findings(
+    operations: &mut [CamOperation],
+    features: &[CamFeature],
+    tools: &[CuttingToolSpec],
+    stock_top: Option<f64>,
+    findings: &mut Vec<crate::cam::machine_kinematics::MachineFinding>,
+) {
+    for op in operations.iter_mut().filter(|o| o.kind == OperationKind::PocketMilling) {
+        let Some(feat) = features.iter().find(|f| f.id == op.feature_id) else {
+            continue;
+        };
+        let Some(t) = op.tool_id.and_then(|id| tools.iter().find(|t| t.id == id)) else {
+            continue;
+        };
+        let wall = pocket_wall_depth(feat, stock_top);
+        if wall <= 0.0 || t.usable_depth() + 1e-6 >= wall {
+            continue;
+        }
+        let what = if t.usable_depth() > t.flute_length + 1e-9 { "Halslänge" } else { "Schneidenlänge" };
+        let reason = format!(
+            "Kein Werkzeug mit Schneiden-/Halslänge ≥ {wall:.1} mm ({}: {what} {:.1} mm) — \
+             der Schaft liefe unter der Rohteiloberkante an der Wand",
+            t.name,
+            t.usable_depth()
+        );
+        op.strategy_notes.retain(|n| !n.starts_with("Kein Werkzeug mit Schneiden-/Halslänge"));
+        op.strategy_notes.insert(0, reason.clone());
+        if findings.iter().any(|f| f.feature_id == feat.id && f.reason == reason) {
+            continue;
+        }
+        findings.push(crate::cam::machine_kinematics::MachineFinding {
+            feature_id: feat.id,
+            feature_name: feat.name.clone(),
+            operation: Some(OperationKind::PocketMilling),
+            reason,
+            alternatives: vec![
+                format!("Fräser mit Schneidenlänge ≥ {wall:.1} mm in die Werkzeugtabelle aufnehmen"),
+                format!("Halsfräser (freigestellter Hals ≥ {wall:.1} mm) in die Werkzeugtabelle aufnehmen"),
+            ],
+            blocked: true,
+            from_path: false,
+        });
+    }
+}
+
+/// M49 — re-run [`pocket_tool_plan`] per pocket with the tools of all other
+/// operations as "used"; updates the rough / finish tool, defaults and notes.
+fn reweigh_pocket_tools(
+    operations: &mut [CamOperation],
+    features: &[CamFeature],
+    tools: &[CuttingToolSpec],
+    stock_top: Option<f64>,
+    outside: OutsideEntryCheck<'_>,
+) {
+    let pockets: Vec<usize> = operations
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| o.kind == OperationKind::PocketMilling)
+        .map(|(i, _)| i)
+        .collect();
+    let mut done: Vec<crate::scene::object_id::FeatureId> = Vec::new();
+    for &i in &pockets {
+        let fid = operations[i].feature_id;
+        if done.contains(&fid) {
+            continue;
+        }
+        done.push(fid);
+        let Some(feat) = features.iter().find(|f| f.id == fid) else {
+            continue;
+        };
+        let approach = operations[i].approach;
+        let used: Vec<ToolId> = operations
+            .iter()
+            .filter(|o| o.feature_id != fid)
+            .filter_map(|o| o.tool_id)
+            .collect();
+        let Some(plan) = pocket_tool_plan(tools, feat, approach, features, &used, stock_top, outside) else {
+            continue;
+        };
+        for op in operations.iter_mut().filter(|o| {
+            o.feature_id == fid && o.kind == OperationKind::PocketMilling
+        }) {
+            let (choice, finish) = match op.rough_finish {
+                RoughFinish::Finish => (&plan.finish, true),
+                _ => (&plan.rough, false),
+            };
+            if op.tool_id == Some(choice.tool_id) {
+                continue;
+            }
+            op.tool_id = Some(choice.tool_id);
+            if let Some(t) = tools.iter().find(|t| t.id == choice.tool_id) {
+                apply_tool_defaults(op, t);
+                // Taschenfräsen: the finishing passes follow the tool (5 % Dc).
+                if finish {
+                    op.finish.wall_step = crate::cam::cutting_data::pocket_finish_defaults(t.diameter).wall_step;
+                } else {
+                    let keep_walls = op.finish.wall_passes;
+                    op.finish = crate::cam::cutting_data::pocket_finish_defaults(t.diameter);
+                    op.finish.wall_passes = keep_walls.max(1);
+                }
+            }
+            op.strategy_notes
+                .retain(|n| !n.contains("Werkzeugabwägung") && !n.starts_with("Werkzeugwahl nach Freiraum"));
+            if finish {
+                op.strategy_notes.push(choice.note.clone());
+            } else {
+                op.strategy_notes.push(format!("{} · {}", choice.note, plan.note));
+            }
+        }
+        // „Wand schlichten“ after a re-weighed roughing tool: its passes
+        // cover the allowance and the corners the large tool leaves.
+        let rough = operations
+            .iter()
+            .find(|o| o.feature_id == fid && o.kind == OperationKind::PocketMilling && o.rough_finish == RoughFinish::Rough)
+            .map(|o| (o.tool_id, o.finish.wall_total()));
+        let d_of = |id: Option<ToolId>| id.and_then(|id| tools.iter().find(|t| t.id == id)).map(|t| t.diameter);
+        if let Some((rt, wall_left)) = rough {
+            let rough_d = d_of(rt).unwrap_or(0.0);
+            for op in operations.iter_mut().filter(|o| {
+                o.feature_id == fid && o.kind == OperationKind::PocketMilling && o.rough_finish == RoughFinish::Finish
+            }) {
+                let finish_d = d_of(op.tool_id).unwrap_or(rough_d);
+                op.finish.wall_passes = crate::cam::cutting_data::pocket_wall_finish_passes(
+                    wall_left,
+                    rough_d,
+                    finish_d,
+                    op.finish.wall_step,
+                );
+            }
+        }
+    }
+}
+
+/// Tool table values → operation (F, S, stepdown, stepover).
+pub fn apply_tool_defaults(op: &mut CamOperation, tool: &CuttingToolSpec) {
+    op.feed_rate = tool.default_feed;
+    op.spindle_rpm = tool.default_rpm;
+    if let Some(sd) = tool.stepdown.filter(|v| *v > 0.0) {
+        op.stepdown = sd;
+    }
+    if op.stepover > 0.0 {
+        op.stepover = tool
+            .stepover
+            .filter(|v| *v > 0.0)
+            .unwrap_or((tool.diameter * 0.4).max(0.1));
+    }
+}
+
+fn find_or_create_setup(
+    setups: &mut Vec<CamSetup>,
+    ids: &mut IdGenerator,
+    approach: DVec3,
+    origin: DVec3,
+    created: &mut Vec<SetupId>,
+) -> SetupId {
+    let approach = approach.normalize_or_zero();
+    for s in setups.iter() {
+        // +Z vs −Z are different setups (flip), not the same indexed frame.
+        if dirs_codirectional(s.tool_axis(), approach) {
+            return s.id;
+        }
+    }
+    let id = SetupId(ids.next());
+    let frame = WcsFrame::from_origin_z(origin, approach);
+    let slot = crate::cam::wcs::WcsSlot::from_index(setups.len().min(5))
+        .unwrap_or(crate::cam::wcs::WcsSlot::G54);
+    let name = format!("Setup {} ({})", setups.len() + 1, slot.label());
+    setups.push(CamSetup::new(id, name, frame).with_slot(slot));
+    created.push(id);
+    id
+}
+
+/// Positioned 3+1 setup: workpiece rotated by the rotary position so that the
+/// required `approach` becomes the machine spindle. Reuses a setup with the
+/// same tool axis and rotary position.
+fn find_or_create_positioned_setup(
+    setups: &mut Vec<CamSetup>,
+    ids: &mut IdGenerator,
+    approach: DVec3,
+    origin: DVec3,
+    orientation: glam::DQuat,
+    pos: crate::cam::machine_kinematics::RotaryPosition,
+    created: &mut Vec<SetupId>,
+) -> SetupId {
+    let approach = approach.normalize_or_zero();
+    for s in setups.iter() {
+        if let Some(p) = s.rotary_position {
+            if p.axis == pos.axis
+                && (p.angle_deg - pos.angle_deg).abs() < 1e-6
+                && dirs_codirectional(s.tool_axis(), approach)
+            {
+                return s.id;
+            }
+        }
+    }
+    let id = SetupId(ids.next());
+    let frame = WcsFrame {
+        origin,
+        orientation,
+    };
+    let slot = crate::cam::wcs::WcsSlot::from_index(setups.len().min(5))
+        .unwrap_or(crate::cam::wcs::WcsSlot::G54);
+    let name = format!(
+        "Setup {} ({}) · 3+1 {}={:.3}°",
+        setups.len() + 1,
+        slot.label(),
+        pos.axis.label(),
+        pos.angle_deg
+    );
+    let mut setup = CamSetup::new(id, name, frame).with_slot(slot);
+    setup.rotary_position = Some(pos);
+    setups.push(setup);
+    created.push(id);
+    id
+}
+
+/// Slot cut approach: floor-plane normal from the boundary wire when available.
+/// Falls back to world +Z (or Y/X) when the length direction is roughly horizontal.
+fn slot_cut_approach(feat: &CamFeature) -> DVec3 {
+    if let Some(n) = crate::cam::feature_recognition::wire_poly::plane_normal_from_polyline(
+        &feat.boundary_polyline,
+    ) {
+        // Prefer the free-side hemisphere of world +Z (3-axis table default).
+        return if n.z >= 0.0 { n } else { -n };
+    }
+    let length = feat.orientation.normalize_or_zero();
+    if length.z.abs() < 0.75 {
+        DVec3::Z
+    } else if length.y.abs() < 0.75 {
+        DVec3::Y
+    } else {
+        DVec3::X
+    }
+}
+
+/// M32: manual alternatives for a feature whose strategy check blocked Auto-Plan.
+/// Wording only — nothing here is planned automatically.
+fn strategy_block_alternatives(feat: &CamFeature, kind: OperationKind) -> Vec<String> {
+    use crate::cam::finding_classification::Counterbore;
+    if let Some(cb) = Counterbore::from_feature(feat) {
+        return vec![
+            format!(
+                "Bohrung Ø{:.1} bohren, Senkstufe Ø{:.1}×{:.1} manuell mit Flachsenker Ø{:.1} oder als Zirkular-/Kreistasche anlegen",
+                cb.bore_diameter, cb.sink_diameter, cb.sink_depth, cb.sink_diameter
+            ),
+            "Senkstufe im CAD als eigenes Taschen-Feature modellieren".into(),
+        ];
+    }
+    if kind == OperationKind::Drilling
+        && feat.taper_angle_deg.is_none()
+        && feat.name.contains("Senkung")
+    {
+        return vec![
+            "Kegelsenkung: STEP mit analytischer Kegelfläche exportieren (Kegelwinkel aus B-Rep)"
+                .into(),
+            "Senkung manuell mit bekanntem Senkerwinkel anlegen".into(),
+        ];
+    }
+    if kind == OperationKind::ContourMilling
+        && crate::cam::geometry_quality::is_inner_floor_contour(feat)
+    {
+        return vec![
+            "Vertiefung als Tasche erkennen lassen bzw. im CAD als Tasche modellieren (Taschenfräsen fräst Wände innen)".into(),
+            if feat.dimensions.depth > 1e-6 {
+                format!(
+                    "Innenkontur manuell mit Werkzeugversatz nach innen und Ebenen bis zum Boden (Tiefe {:.1} mm) programmieren",
+                    feat.dimensions.depth
+                )
+            } else {
+                "Innenkontur manuell mit Werkzeugversatz nach innen und Ebenen bis zum Boden programmieren".into()
+            },
+        ];
+    }
+    vec![
+        "Feature-Geometrie im CAD prüfen (fehlende Maße/Kontur ergänzen)".into(),
+        format!("{} manuell anlegen und Parameter prüfen", kind.label()),
+    ]
+}
+
+/// Distance in XY from `q` to the closed polyline `poly`.
+fn xy_distance_to_ring(q: (f64, f64), poly: &[DVec3]) -> f64 {
+    let n = poly.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let l2 = dx * dx + dy * dy;
+            let t = if l2 > 1e-18 { (((q.0 - a.x) * dx + (q.1 - a.y) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            (q.0 - a.x - t * dx).hypot(q.1 - a.y - t * dy)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// A vertical planar wall lying on the outline of an enabled contour or
+/// pocket of the same body: both ends of its base line within 0.1 mm of the
+/// outline in XY, its height within that feature's machining depth.
+fn wall_on_outline(wall: &CamFeature, features: &[CamFeature]) -> bool {
+    const ON_MM: f64 = 0.1;
+    let Some(bb) = wall.bounds else {
+        return false;
+    };
+    let n = DVec3::new(wall.orientation.x, wall.orientation.y, 0.0).normalize_or_zero();
+    if n.length_squared() < 0.5 {
+        return false;
+    }
+    let d = DVec3::new(-n.y, n.x, 0.0);
+    let c = bb.center();
+    let half = 0.5 * ((bb.max.x - bb.min.x) * d.x.abs() + (bb.max.y - bb.min.y) * d.y.abs());
+    let ends = [(c.x - d.x * half, c.y - d.y * half), (c.x + d.x * half, c.y + d.y * half)];
+    features.iter().filter(|f| f.enabled && f.body_id == wall.body_id).any(|f| {
+        if !matches!(f.kind, FeatureKind::Contour | FeatureKind::Pocket) {
+            return false;
+        }
+        let rings = std::iter::once(&f.boundary_polyline).chain(f.inner_boundary_polylines.iter());
+        let top = f.boundary_polyline.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+        if !top.is_finite() {
+            return false;
+        }
+        let low = top - f.dimensions.depth;
+        if bb.max.z > top + ON_MM || bb.min.z < low - ON_MM {
+            return false;
+        }
+        rings.filter(|r| r.len() >= 2).any(|r| ends.iter().all(|q| xy_distance_to_ring(*q, r) <= ON_MM))
+    })
+}
+
+/// Create operations for all enabled features; group into 3+2 setups by approach.
+pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPlanResult {
+    let mut operations = Vec::new();
+    let mut created_setup_ids = Vec::new();
+    let mut seq = 0u32;
+    let mut excluded = 0usize;
+    // The spindle comes from world +Z, the table lies below (accepted
+    // 2026-12-03): which side is up is the user's choice (Seite auf Tisch /
+    // Z ±90°). No longer guessed from the feature axes — a part with
+    // chamfers on both sides tipped that average to −Z.
+    let primary = DVec3::Z;
+    let kin = input.kinematics;
+    // Machine axes in world: known only for a world-Z base spindle.
+    let base_frame = crate::cam::machine_kinematics::machine_frame_for_spindle(primary);
+    let mut findings: Vec<crate::cam::machine_kinematics::MachineFinding> = Vec::new();
+    // Pocket tool choice: wall depth counted from the stock top.
+    let stock_top = input.stock.map(|s| s.aabb.max.z);
+    // Entry from outside, certain at planning time (accepted 2026-12-05):
+    // an open side whose corridor (part air) reaches beside the stock box
+    // with radius + safety distance (Dc). Cached per pocket and tool.
+    let outside_cache: std::cell::RefCell<std::collections::HashMap<(FeatureId, ToolId), bool>> =
+        Default::default();
+    let (brep_map, stock_aabb) = (input.body_brep, input.stock.map(|s| s.aabb));
+    let outside = |f: &CamFeature, t: &CuttingToolSpec| -> bool {
+        let (Some(map), Some(bb)) = (brep_map, stock_aabb) else {
+            return false;
+        };
+        let Some(path) = map.get(&f.body_id) else {
+            return false;
+        };
+        *outside_cache.borrow_mut().entry((f.id, t.id)).or_insert_with(|| {
+            let mut is_air = |pts: &[DVec3]| -> Vec<bool> {
+                crate::cad::occt_cyl::classify_brep_points(path, pts, 1e-7)
+                    .into_iter()
+                    .map(|c| c == crate::cad::occt_cyl::BrepPointClass::Outside)
+                    .collect()
+            };
+            crate::cam::pocket_open_sides::outside_entry_beside_stock(f, t.diameter, t.diameter, &bb, &mut is_air)
+        })
+    };
+
+    for feat in input.features.iter().filter(|f| f.enabled) {
+        if let Some(p) = input.progress {
+            p.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        // M55: scoped plan — only the marked features, strategy must fit.
+        let scoped_kind = match input.scope {
+            Some(sc) if !sc.features.contains(&feat.id) => continue,
+            Some(sc) => match scoped_base_kind(feat.kind, sc.strategy) {
+                Ok(k) => Some(k),
+                Err(reason) => {
+                    findings.push(crate::cam::machine_kinematics::MachineFinding {
+                        feature_id: feat.id,
+                        feature_name: feat.name.clone(),
+                        operation: Some(sc.strategy),
+                        reason,
+                        alternatives: vec![scoped_hint(feat.kind)],
+                        blocked: true,
+                        from_path: false,
+                    });
+                    excluded += 1;
+                    continue;
+                }
+            },
+            None => None,
+        };
+        if scoped_kind.is_none() && matches!(feat.kind, FeatureKind::Boss | FeatureKind::Other) {
+            continue;
+        }
+        // Slot.orientation is length direction (not tool axis). Prefer the floor
+        // plane normal from the boundary wire (Phase 9 inclined slots); else +Z
+        // when the length lies roughly in XY.
+        let approach = match feat.kind {
+            FeatureKind::Slot => slot_cut_approach(feat),
+            // A through hole is open on both ends: the CAD cylinder axis has
+            // any sign, so it is worked from the spindle side.
+            FeatureKind::Hole
+                if feat.hole_kind == crate::cam::feature::HoleKind::Through
+                    && feat.orientation.dot(primary) < 0.0 =>
+            {
+                -feat.orientation.normalize()
+            }
+            _ if feat.orientation.length_squared() > 1e-12 => feat.orientation.normalize(),
+            _ => DVec3::Z,
+        };
+        // A tile chooses the kind (Gewindefräsen on a hole); the auto plan
+        // takes the feature's base kind.
+        let kind = match scoped_kind {
+            Some(k) => k,
+            None => match feat.kind {
+            FeatureKind::PlanarFace => OperationKind::FaceMilling,
+            FeatureKind::Pocket => OperationKind::PocketMilling,
+            FeatureKind::Contour => OperationKind::ContourMilling,
+            FeatureKind::Slot => OperationKind::SlotMilling,
+            FeatureKind::Hole => OperationKind::Drilling,
+            // Only on request (tile); skipped above for the auto plan.
+            FeatureKind::Boss => OperationKind::ContourMilling,
+            FeatureKind::Chamfer => OperationKind::Chamfering,
+            FeatureKind::Engraving => OperationKind::Engraving,
+            FeatureKind::Other => continue,
+            },
+        };
+        let finding = |reason: String, alternatives: Vec<String>, blocked: bool| {
+            crate::cam::machine_kinematics::MachineFinding {
+                feature_id: feat.id,
+                feature_name: feat.name.clone(),
+                operation: Some(kind),
+                reason,
+                alternatives,
+                blocked,
+                from_path: false,
+            }
+        };
+
+        // Central machine model: strategy axes are checked before planning.
+        if let Err(e) =
+            crate::cam::machine_kinematics::check_strategy_axes(kind.axis_requirement(), kin)
+        {
+            findings.push(finding(
+                e,
+                vec!["keine ausführbare Alternativstrategie mit X/Y/Z simultan".into()],
+                true,
+            ));
+            excluded += 1;
+            continue;
+        }
+        // Required tool orientation vs machine (3-axis, or one rotary position).
+        let reach =
+            crate::cam::machine_kinematics::orientation_reach(approach, primary, base_frame, kin);
+        let positioned = match reach {
+            Some(crate::cam::machine_kinematics::OrientationReach::Positioned {
+                axis,
+                angle_deg,
+                ..
+            }) => Some(crate::cam::machine_kinematics::RotaryPosition { axis, angle_deg }),
+            _ => None,
+        };
+        let reach_reason = reach
+            .map(|r| r.reason_de())
+            .unwrap_or_else(|| "Werkzeugorientierung nicht bestimmbar".into());
+        let kin_alternatives = || -> Vec<String> {
+            let mut v = Vec::new();
+            match kin.rotary {
+                crate::cam::machine_kinematics::RotaryConfig::Unconfigured => v.push(
+                    "positioniert 3+1: Rotationsachse (Richtung, Verfahrgrenzen) konfigurieren"
+                        .into(),
+                ),
+                crate::cam::machine_kinematics::RotaryConfig::NotPresent => {
+                    v.push("Maschine ohne Rotationsachse".into())
+                }
+                crate::cam::machine_kinematics::RotaryConfig::Configured(_) => {}
+            }
+            v.push("Umspannen (manuelle Aufspannung entlang der Feature-Normale)".into());
+            v
+        };
+        // M32: what the finding is about (wording only — exclusion rules unchanged).
+        let face_class = if matches!(feat.kind, FeatureKind::PlanarFace) {
+            crate::cam::finding_classification::FaceOrientationClass::classify(approach, primary)
+        } else {
+            None
+        };
+        let face_class_label = || -> String {
+            match face_class {
+                Some(c) => c.label_de(),
+                None if matches!(feat.kind, FeatureKind::PlanarFace) => {
+                    "Planfläche (Orientierung nicht bestimmbar)".into()
+                }
+                None => format!("{} (Werkzeugachse)", kind.label()),
+            }
+        };
+        let face_alternatives = || -> Vec<String> {
+            let mut v = face_class.map(|c| c.alternatives_de()).unwrap_or_default();
+            for a in kin_alternatives() {
+                if !(a.starts_with("Umspannen") && !v.is_empty()) {
+                    v.push(a);
+                }
+            }
+            v
+        };
+
+        // A vertical wall on the outline of a contour or pocket is cut by that
+        // operation with the tool's periphery: no finding for it (accepted
+        // 2026-12-03 — it was reported „3-Achs nicht ausführbar“).
+        if matches!(face_class, Some(crate::cam::finding_classification::FaceOrientationClass::Side { .. }))
+            && scoped_kind.is_none()
+            && wall_on_outline(feat, input.features)
+        {
+            continue;
+        }
+
+        // Unterseite / abgewandte Planfläche: nicht automatisch planfräsen
+        // (Tischseite — nur manuell nach Umspannen), außer eine positionierte
+        // 3+1-Lage ist nachweislich erreichbar.
+        if matches!(feat.kind, FeatureKind::PlanarFace)
+            && approach.dot(primary) < 0.35
+            && positioned.is_none()
+        {
+            findings.push(finding(
+                format!("{}: {reach_reason}", face_class_label()),
+                face_alternatives(),
+                true,
+            ));
+            excluded += 1;
+            continue;
+        }
+
+        // Phase 6: Face/Stock/Adaptive plan along the **feature normal** (CutFrame).
+        // Machine 3-axis capability vs primary spindle is evaluated separately — no silent 3+2.
+        let cut_approach = approach;
+        let decision = evaluate_strategy(feat, kind, cut_approach);
+        if !decision.allows_auto_create() {
+            findings.push(finding(
+                format!(
+                    "Strategie nicht anwendbar: {}",
+                    decision.messages.join(" · ")
+                ),
+                strategy_block_alternatives(feat, kind),
+                true,
+            ));
+            excluded += 1;
+            continue;
+        }
+        let tol = crate::cam::strategy::StrategyTolerances::global();
+        let machine_primary = crate::cam::strategy::evaluate_machine_capability_kin(
+            cut_approach,
+            primary,
+            base_frame,
+            kin,
+            tol,
+        );
+        let use_positioned =
+            positioned.filter(|_| !matches!(machine_primary.verdict, StrategyVerdict::Suitable));
+        let (setup_id, machine) = if let (Some(pos), Some(frame0)) = (use_positioned, base_frame) {
+            // Alternative: positioned 3+1 setup (rotary positioned, then clamped).
+            let u_world = match kin.rotary {
+                crate::cam::machine_kinematics::RotaryConfig::Configured(a) => {
+                    frame0 * a.axis_machine
+                }
+                _ => unreachable!("positioned reach needs configured rotary"),
+            };
+            let orient = crate::cam::machine_kinematics::positioned_setup_orientation(
+                frame0,
+                u_world,
+                pos.angle_deg,
+            );
+            let sid = find_or_create_positioned_setup(
+                input.setups,
+                ids,
+                cut_approach,
+                input.origin_hint,
+                orient,
+                pos,
+                &mut created_setup_ids,
+            );
+            let axis = input
+                .setups
+                .iter()
+                .find(|s| s.id == sid)
+                .map(|s| s.tool_axis())
+                .unwrap_or(cut_approach);
+            let mut m = crate::cam::strategy::evaluate_machine_capability_kin(
+                cut_approach,
+                axis,
+                None,
+                kin,
+                tol,
+            );
+            m.messages.push(format!(
+                "Alternative gewählt: positionierte 3+1-Aufspannung {}={:.3}° (Rotationsachse positioniert und geklemmt, Fräsen nur X/Y/Z)",
+                pos.axis.label(),
+                pos.angle_deg
+            ));
+            (sid, m)
+        } else {
+            if matches!(
+                machine_primary.verdict,
+                StrategyVerdict::Unsuitable | StrategyVerdict::InsufficientlyChecked
+            ) {
+                findings.push(finding(
+                    format!(
+                        "{}: {} · {reach_reason}",
+                        face_class_label(),
+                        machine_primary
+                            .messages
+                            .first()
+                            .cloned()
+                            .unwrap_or_default()
+                    ),
+                    face_alternatives(),
+                    true,
+                ));
+                excluded += 1;
+                continue;
+            }
+            if matches!(machine_primary.verdict, StrategyVerdict::Limited) {
+                // Path stays visible as Limited; export stays refused.
+                findings.push(finding(
+                    format!("{}: {reach_reason}", face_class_label()),
+                    face_alternatives(),
+                    true,
+                ));
+            }
+            // Setup WCS / spindle stays on the primary 3-axis frame.
+            let sid = find_or_create_setup(
+                input.setups,
+                ids,
+                primary,
+                input.origin_hint,
+                &mut created_setup_ids,
+            );
+            (sid, machine_primary)
+        };
+        // Register feature on setup.
+        if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+            if !s.feature_ids.contains(&feat.id) {
+                s.feature_ids.push(feat.id);
+            }
+        }
+
+        // Island-aware facing: Ø must fit the ring outside the boss keep-out.
+        let max_d = if kind == OperationKind::FaceMilling {
+            max_facing_tool_diameter(feat, cut_approach, input.features)
+        } else {
+            None
+        };
+        let mut tool_id = if kind == OperationKind::ThreadMilling {
+            // Gewindefräsen: the largest thread mill whose ride fits this
+            // thread (core hole, neck, reach, pitch); none → a finding.
+            let site = crate::cam::thread::site_of(feat.kind, feat.dimensions.primary, feat.dimensions.depth, feat.hole_kind);
+            let spec = crate::cam::thread::ThreadSpec { internal: feat.kind != crate::cam::feature::FeatureKind::Boss, ..Default::default() };
+            crate::cam::thread::pick_tool(&spec, &site, input.tools)
+        } else if kind == OperationKind::Chamfering {
+            // Fasen: the smallest chamfer mill that cuts this chamfer (angle,
+            // flute, effective Ø); none → a finding, no substitute tool.
+            let params = crate::cam::operations::ChamferParams::default();
+            input
+                .tools
+                .iter()
+                .filter(|t| crate::cam::chamfer::chamfer_cut(t, &params, feat.chamfer.as_ref()).is_ok())
+                .min_by(|a, b| a.diameter.total_cmp(&b.diameter).then(a.id.0.cmp(&b.id.0)))
+                .map(|t| t.id)
+        } else {
+            pick_tool(input.tools, kind, feat, max_d)
+        };
+        // Phase 14.36 C: pocket tool by real free width (passages incl. margin),
+        // not by nominal pocket width.
+        let mut clearance_note: Option<String> = None;
+        // M49: rough / finish tools weighed separately for pockets.
+        let mut finish_tool: Option<(ToolId, String)> = None;
+        if kind == OperationKind::PocketMilling {
+            let used: Vec<ToolId> = operations.iter().filter_map(|o: &CamOperation| o.tool_id).collect();
+            if let Some(plan) =
+                pocket_tool_plan(input.tools, feat, cut_approach, input.features, &used, stock_top, &outside)
+            {
+                tool_id = Some(plan.rough.tool_id);
+                clearance_note = Some(format!("{} · {}", plan.rough.note, plan.note));
+                finish_tool = Some((plan.finish.tool_id, plan.finish.note));
+            } else if let Some(choice) =
+                pick_pocket_tool_by_clearance(input.tools, feat, cut_approach, input.features, stock_top)
+            {
+                tool_id = Some(choice.tool_id);
+                clearance_note = Some(choice.note);
+            }
+        }
+        let picked = tool_id.and_then(|tid| input.tools.iter().find(|t| t.id == tid));
+        let mut op = operations::defaults_for_feature_as(
+            OperationId(ids.next()),
+            feat,
+            kind,
+            tool_id,
+            Some(setup_id),
+        );
+        // Cut approach = feature normal for facing; slot override uses planner approach.
+        op.approach = cut_approach;
+        op.strategy_notes = decision.messages.clone();
+        // Taschenfräsen: entry from outside through an open side where the
+        // corridor is free, else the helix in the middle (accepted 2026-12-05).
+        if kind == OperationKind::PocketMilling {
+            op.lead_in = crate::cam::operations::LeadStrategy::Outside;
+        }
+        // M70: no axially cutting tool for the hole → helix boring with the
+        // largest milling cutter that fits (ring outside its dead centre,
+        // usable length ≥ hole depth).
+        // Also when the closest drill does not fit the hole Ø (oversized, or off
+        // by more than the validation tolerance 5 % + 0.05 mm).
+        let mut helix_tool: Option<&CuttingToolSpec> = None;
+        let drill_fits = picked.is_some_and(|t| {
+            let d = feat.dimensions.primary;
+            d <= 0.0 || (t.diameter <= d + 1e-6 && (t.diameter - d).abs() <= d * 0.05 + 0.05)
+        });
+        if kind == OperationKind::Drilling && !drill_fits {
+            helix_tool = pick_helix_bore_tool(input.tools, feat);
+        }
+        if let Some(t) = helix_tool {
+            if let Some(dr) = picked {
+                op.strategy_notes.push(format!(
+                    "Bohrer {} (Ø{:.1}) passt nicht zu Ø{:.2}",
+                    dr.name, dr.diameter, feat.dimensions.primary
+                ));
+            }
+            op.tool_id = Some(t.id);
+            op.helix_bore = true;
+            op.name = format!("Helixbohren — {}", feat.name);
+            op.strategy_notes.push(format!(
+                "Kein Bohrer für Ø{:.2} — Helixbohren mit {} (Ø{:.1}, Helix ebenenweise, keine axiale Einfahrt)",
+                feat.dimensions.primary, t.name, t.diameter
+            ));
+        }
+        // M57: no axially cutting tool for the hole → say why (fail-closed).
+        if kind == OperationKind::Drilling && tool_id.is_none() && helix_tool.is_none() {
+            let reason = format!(
+                "Kein Bohrwerkzeug für Ø{:.2}: kein Bohrer mit nutzbarer Länge ≥ {:.1} mm; \
+                 Fräser nur, wenn als „über Mitte schneidend“ markiert",
+                feat.dimensions.primary, feat.dimensions.depth
+            );
+            op.strategy_notes.push(reason.clone());
+            findings.push(finding(
+                reason,
+                vec![
+                    "längeren Bohrer in die Werkzeugtabelle aufnehmen".into(),
+                    "über Mitte schneidenden Fräser in der Werkzeugtabelle markieren".into(),
+                    "Bohrung von beiden Seiten / nach Umspannen bohren".into(),
+                ],
+                true,
+            ));
+        }
+        // A hole the STEP file threads, modelled at the nominal Ø: the core
+        // hole is drilled (the feature's Ø already is the core Ø).
+        if kind == OperationKind::Drilling {
+            if let Some(t) = feat.step_thread.as_ref() {
+                if let Some(m) = t.modeled_d {
+                    op.strategy_notes.push(format!(
+                        "Kernloch Ø{:.2} für {} (Bohrung auf Nenn-Ø {m:.2} modelliert; {})",
+                        feat.dimensions.primary,
+                        crate::cam::thread::designation(t.series, t.nominal_d, t.pitch),
+                        if t.series == crate::cam::thread::ThreadSeries::Npt { "ASME B1.20.1, E0 − 0,8·P" } else { "DIN 336: D − P" }
+                    ));
+                }
+            }
+        }
+        // Fasen of a model chamfer: its width is the operation's.
+        if kind == OperationKind::Chamfering {
+            if let Some(w) = feat.chamfer.and_then(|g| g.model_width) {
+                op.chamfer.width = w;
+            }
+        }
+        // Gewindefräsen: internal on a hole, external on a boss; no fitting
+        // thread mill → a finding.
+        if kind == OperationKind::ThreadMilling {
+            op.thread.internal = feat.kind != crate::cam::feature::FeatureKind::Boss;
+            if op.tool_id.is_none() {
+                let site = crate::cam::thread::site_of(feat.kind, feat.dimensions.primary, feat.dimensions.depth, feat.hole_kind);
+                let reason = match op.thread.resolve(&site) {
+                    Err(e) => e,
+                    Ok(t) => format!("Kein Gewindefräser für {} in der Werkzeugtabelle, der passt", t.designation()),
+                };
+                op.strategy_notes.push(reason.clone());
+                findings.push(finding(reason, vec!["Gewindefräser in die Werkzeugtabelle aufnehmen / Gewinde angeben".into()], true));
+            }
+        }
+        // Fasen without a fitting chamfer mill: say which one is needed.
+        if kind == OperationKind::Chamfering && op.tool_id.is_none() {
+            let params = crate::cam::operations::ChamferParams::default();
+            let angle = feat.chamfer.and_then(|g| g.model_half_angle_deg).map(|a| 2.0 * a);
+            let why = input
+                .tools
+                .iter()
+                .find_map(|t| crate::cam::chamfer::chamfer_cut(t, &params, feat.chamfer.as_ref()).err().filter(|_| {
+                    t.kind.normalize(t.corner_radius) == crate::cam::tool::ToolKind::ChamferMill
+                }));
+            let reason = match (angle, why) {
+                (Some(a), _) => format!("Kein Fasenfräser mit {a:.0}° Spitzenwinkel, der diese Fase schneidet"),
+                (None, Some(w)) => format!("Kein passender Fasenfräser: {w}"),
+                (None, None) => "Kein Fasenfräser in der Werkzeugtabelle".into(),
+            };
+            op.strategy_notes.push(reason.clone());
+            findings.push(finding(reason, vec!["Fasenfräser in die Werkzeugtabelle aufnehmen".into()], true));
+        }
+        // No milling cutter reaches the depth: say why instead of leaving the
+        // operation silently without a tool.
+        if kind != OperationKind::Drilling
+            && kind != OperationKind::Chamfering
+            && kind != OperationKind::ThreadMilling
+            && op.tool_id.is_none()
+            && feat.dimensions.depth > 0.0
+        {
+            let depth = feat.dimensions.depth;
+            let longest = input
+                .tools
+                .iter()
+                .filter(|t| !t.kind.is_drill() && t.reach_depth().is_finite())
+                .max_by(|a, b| a.reach_depth().partial_cmp(&b.reach_depth()).unwrap_or(std::cmp::Ordering::Equal));
+            let reason = match longest {
+                Some(t) => format!(
+                    "Kein Werkzeug reicht {depth:.1} mm tief — am weitesten {} mit {:.1} mm ({})",
+                    t.name,
+                    t.reach_depth(),
+                    "Auskraglänge bis zum Halter"
+                ),
+                None => format!("Kein Fräswerkzeug für {depth:.1} mm Tiefe in der Werkzeugtabelle"),
+            };
+            op.strategy_notes.push(reason.clone());
+            findings.push(finding(
+                reason,
+                vec![
+                    "Auskraglänge des Werkzeugs in der Werkzeugtabelle eintragen".into(),
+                    "längeres Werkzeug in die Werkzeugtabelle aufnehmen".into(),
+                    "von der Rückseite in einer zweiten Aufspannung fräsen".into(),
+                ],
+                true,
+            ));
+        }
+        if let Some(n) = &clearance_note {
+            op.strategy_notes.push(n.clone());
+        }
+        for m in &machine.messages {
+            if !op.strategy_notes.iter().any(|x| x == m) {
+                op.strategy_notes.push(m.clone());
+            }
+        }
+        if matches!(decision.verdict, StrategyVerdict::Limited)
+            || matches!(machine.verdict, StrategyVerdict::Limited)
+        {
+            use crate::cam::feasibility::FeasibilityStatus;
+            op.feasibility = FeasibilityStatus::Limited;
+        }
+        if let Some(tool) = helix_tool.or(picked) {
+            apply_tool_defaults(&mut op, tool);
+        }
+        // Taschenfräsen: one operation — clearing to the allowances, then the
+        // floor and wall finishing passes (defaults: Harvey / Sandvik, see
+        // `cutting_data::pocket_finish_defaults`). Only when the tool that
+        // reaches the corners and passages is smaller than the roughing tool, a
+        // second operation „Wand schlichten“ with it runs the wall passes (the
+        // first leaves the wall allowance).
+        if kind == OperationKind::PocketMilling {
+            let rough_d = picked.map(|t| t.diameter).unwrap_or(0.0);
+            let finish_tool_id = finish_tool.as_ref().map(|(t, _)| *t).or(tool_id);
+            let finish_picked =
+                finish_tool_id.and_then(|tid| input.tools.iter().find(|t| t.id == tid));
+            let finish_d = finish_picked.map(|t| t.diameter).unwrap_or(rough_d);
+            let two_tools = finish_picked.is_some() && finish_tool_id != tool_id && finish_d < rough_d - 1e-9;
+            op.finish = crate::cam::cutting_data::pocket_finish_defaults(rough_d);
+            op.rough_finish = if two_tools { RoughFinish::Rough } else { RoughFinish::Single };
+            op.name = format!("Taschenfräsen — {}", feat.name);
+            op.sequence = seq;
+            seq += 1;
+            let rough_id = op.id;
+            let wall_left = op.finish.wall_total();
+            if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                s.operation_ids.push(rough_id);
+            }
+            operations.push(op);
+            if !two_tools {
+                continue;
+            }
+            let mut finish = operations::defaults_for_feature(
+                OperationId(ids.next()),
+                feat,
+                finish_tool_id,
+                Some(setup_id),
+            );
+            finish.approach = cut_approach;
+            finish.strategy_notes = decision.messages.clone();
+            if let Some((_, n)) = &finish_tool {
+                finish.strategy_notes.push(n.clone());
+            }
+            if let Some(tool) = finish_picked {
+                apply_tool_defaults(&mut finish, tool);
+            }
+            // Wall passes of the small tool: the allowance the large one left
+            // plus what it leaves in the corners — (R − r)(√2 − 1) on the
+            // bisector of a right-angled corner — in steps of 5 % Dc.
+            let mut f = crate::cam::cutting_data::pocket_finish_defaults(finish_d);
+            f.floor_passes = 0;
+            let corner = (rough_d - finish_d).max(0.0) * 0.5 * (std::f64::consts::SQRT_2 - 1.0);
+            f.wall_passes = crate::cam::cutting_data::pocket_wall_finish_passes(wall_left, rough_d, finish_d, f.wall_step);
+            finish.finish = f;
+            finish.rough_finish = RoughFinish::Finish;
+            finish.name = format!("Wand schlichten — {}", feat.name);
+            finish.strategy_notes.push(format!(
+                "Wand schlichten: Ø{finish_d:.1} nach Ø{rough_d:.1} — {} Gänge à {:.2} mm (Aufmaß {wall_left:.2} mm + Ecken {corner:.2} mm)",
+                f.wall_passes, f.wall_step
+            ));
+            finish.sequence = seq;
+            seq += 1;
+            if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                s.operation_ids.push(finish.id);
+            }
+            operations.push(finish);
+            continue;
+        }
+
+        if kind == OperationKind::FaceMilling {
+            op.name = format!("Planfräsen — {}", feat.name);
+            if let Some(stock) = input.stock {
+                let approach_n = cut_approach.normalize_or_zero();
+                let face_h = feat.position.dot(approach_n);
+                let stock_hi = aabb_max_along(&stock.aabb, approach_n);
+                let overhang = stock_hi - face_h;
+                // A chosen clearing tile plans the clearing and nothing else; the
+                // facing pass is added on request (operation window).
+                let chosen_clearing = input.scope.map(|s| s.strategy).filter(|k| {
+                    matches!(k, OperationKind::AdaptiveClearing | OperationKind::StockClearing)
+                });
+                // M55: a chosen clearing strategy (Adaptiv / Stock-Räumen) is kept.
+                // M65: otherwise trochoidal clearing (Adaptives Räumen) is checked
+                // first — strategy verdict + a tool — and Stock-Räumen is the
+                // fallback; the reason is recorded in the operation notes.
+                let (clear_kind, clear_choice_note) = match input.scope.map(|s| s.strategy) {
+                    Some(OperationKind::AdaptiveClearing) => (OperationKind::AdaptiveClearing, None),
+                    Some(OperationKind::StockClearing) => (OperationKind::StockClearing, None),
+                    _ if PREFER_TROCHOID_FACE_CLEARING => {
+                        choose_face_clearing(input.tools, feat, cut_approach, max_d)
+                    }
+                    _ => (OperationKind::StockClearing, None),
+                };
+                // Without a chosen clearing tile the Planfräsen itself roughs the
+                // overhang down to the plane (layers ≤ its stepdown, optional
+                // finishing stepdowns) — no Stock-Räumen in front of it.
+                if chosen_clearing.is_some() && overhang > op.depth.max(0.5) + 0.35 {
+                    let clear_dec = evaluate_strategy(feat, clear_kind, cut_approach);
+                    if clear_dec.allows_auto_create() {
+                        let clear_tool = pick_tool(input.tools, clear_kind, feat, max_d);
+                        let clear_picked =
+                            clear_tool.and_then(|tid| input.tools.iter().find(|t| t.id == tid));
+                        let mut clear = operations::defaults_for_kind(
+                            OperationId(ids.next()),
+                            feat.id,
+                            clear_kind,
+                        );
+                        clear.feature_id = feat.id;
+                        clear.tool_id = clear_tool;
+                        clear.setup_id = Some(setup_id);
+                        clear.approach = cut_approach;
+                        // Bound XY to this planar feature — not the full stock silhouette.
+                        clear.feature_bound_region = true;
+                        clear.name = format!("{} — {}", clear_kind.label(), feat.name);
+                        clear.strategy_notes = clear_dec.messages.clone();
+                        if let Some(n) = &clear_choice_note {
+                            clear.strategy_notes.insert(0, n.clone());
+                        }
+                        for m in &machine.messages {
+                            if !clear.strategy_notes.iter().any(|x| x == m) {
+                                clear.strategy_notes.push(m.clone());
+                            }
+                        }
+                        if matches!(machine.verdict, StrategyVerdict::Limited) {
+                            use crate::cam::feasibility::FeasibilityStatus;
+                            clear.feasibility = FeasibilityStatus::Limited;
+                        }
+                        if let Some(tool) = clear_picked {
+                            apply_tool_defaults(&mut clear, tool);
+                        }
+                        clear.sequence = seq;
+                        seq += 1;
+                        if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                            s.operation_ids.push(clear.id);
+                        }
+                        // Adaptive clearing finishes in its own last passes:
+                        // with islands floor and walls (allowance ≥ the
+                        // minimum), without straight to size — no Planfräsen.
+                        if clear_kind == OperationKind::AdaptiveClearing {
+                            let islands = crate::cam::validation::face_clearing_has_islands(
+                                feat,
+                                cut_approach,
+                                input.features,
+                            );
+                            clear.floor_allowance = 0.0;
+                            clear.finish = if islands {
+                                crate::cam::operations::FinishPasses::island_default()
+                            } else {
+                                Default::default()
+                            };
+                            clear.strategy_notes.push(if islands {
+                                format!(
+                                    "Inseln im Bereich: Schlichten im letzten Gang, Boden und Wand {:.2} mm",
+                                    crate::cam::operations::FinishPasses::ISLAND_MIN_MM
+                                )
+                            } else {
+                                "Keine Inseln im Bereich: direkt auf Endmaß".into()
+                            });
+                            operations.push(clear);
+                            continue;
+                        }
+                        operations.push(clear);
+                        continue;
+                    }
+                }
+                if let Some(k) = chosen_clearing {
+                    let min = op.depth.max(0.5) + 0.35;
+                    let reason = if overhang > min {
+                        let dec = evaluate_strategy(feat, k, cut_approach);
+                        dec.messages.last().cloned().unwrap_or_else(|| "Strategieprüfung negativ".into())
+                    } else {
+                        format!(
+                            "{}: nur {:.2} mm Aufmaß über der Fläche (nötig: mehr als {min:.2} mm)",
+                            k.label(),
+                            overhang.max(0.0)
+                        )
+                    };
+                    findings.push(finding(reason, vec!["Planfräsen wählen".into()], true));
+                    excluded += 1;
+                    continue;
+                }
+            } else if let Some(k) = input.scope.map(|s| s.strategy).filter(|k| {
+                matches!(k, OperationKind::AdaptiveClearing | OperationKind::StockClearing)
+            }) {
+                findings.push(finding(
+                    format!("{}: kein Rohteil", k.label()),
+                    vec!["Rohteil anlegen".into()],
+                    true,
+                ));
+                excluded += 1;
+                continue;
+            }
+        }
+
+        op.sequence = seq;
+        seq += 1;
+        if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+            s.operation_ids.push(op.id);
+        }
+        operations.push(op);
+    }
+
+    // M49 — second pass: weigh every pocket again knowing all tools the rest of
+    // the plan uses (the first pass sees only features planned before it).
+    reweigh_pocket_tools(&mut operations, input.features, input.tools, stock_top, &outside);
+    pocket_flute_findings(&mut operations, input.features, input.tools, stock_top, &mut findings);
+
+    let assigned = operations.iter().filter(|o| o.tool_id.is_some()).count();
+    let summary = format!(
+        "Plan: {} Operationen · {} ausgeschlossen · {} mit Werkzeug · {} Setups neu · {} Features · {} Werkzeuge",
+        operations.len(),
+        excluded,
+        assigned,
+        created_setup_ids.len(),
+        input.features.iter().filter(|f| f.enabled).count(),
+        input.tools.len(),
+    );
+    AutoPlanResult {
+        operations,
+        created_setup_ids,
+        summary,
+        excluded,
+        findings,
+    }
+}
+
+/// M70 — largest milling cutter for helix boring a hole: smaller than the
+/// hole, helix ring (hole radius − R) outside the cutter's dead centre unless
+/// it cuts over centre, usable length ≥ hole depth.
+pub(crate) fn pick_helix_bore_tool<'a>(
+    tools: &'a [CuttingToolSpec],
+    feat: &CamFeature,
+) -> Option<&'a CuttingToolSpec> {
+    let d = feat.dimensions.primary;
+    let depth = feat.dimensions.depth;
+    if d <= 0.0 {
+        return None;
+    }
+    tools
+        .iter()
+        .filter(|t| matches!(t.kind, ToolKind::EndMill | ToolKind::BullNose))
+        .filter(|t| depth <= 0.0 || t.reach_depth() + 1e-6 >= depth)
+        .filter(|t| {
+            let r = 0.5 * t.diameter;
+            let ring = 0.5 * d - r;
+            let min_ring = if t.may_enter_axially() {
+                0.05
+            } else {
+                crate::cam::toolpath_gen::HELIX_BORE_MIN_RING_SHARE * r
+            }
+            // M81: the tool's minimum helix Ø (Dh ≥ min ratio · Dc).
+            .max(crate::cam::entry_calc::min_helix_path_r(t));
+            t.diameter > 0.5 && ring >= min_ring
+        })
+        .max_by(|a, b| a.diameter.partial_cmp(&b.diameter).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// M65 — the auto plan tries trochoidal clearing (Adaptives Räumen) before
+/// Stock-Räumen over planar faces. Off since M68 (user decision 2026-11-24):
+/// the engagement-controlled core still leaves rest at region edges / notches,
+/// so the plan comparison kept Stock-Räumen anyway at 3–4× the generation
+/// time. Adaptive stays available via the „Adaptiv“ tile.
+pub const PREFER_TROCHOID_FACE_CLEARING: bool = false;
+
+/// M65 — first note of a clearing the auto plan made trochoidal; path
+/// generation falls back to Stock-Räumen when that path is refused.
+pub const TROCHOID_CHOSEN_NOTE: &str = "Trochoidal (Adaptives Räumen) geprüft: möglich";
+
+/// M65 — clearing above a planar face: trochoidal (Adaptives Räumen) when the
+/// strategy check allows it and a tool is available, else Stock-Räumen.
+/// Returns the kind and the note explaining the choice.
+pub(crate) fn choose_face_clearing(
+    tools: &[CuttingToolSpec],
+    feat: &CamFeature,
+    cut_approach: DVec3,
+    max_d: Option<f64>,
+) -> (OperationKind, Option<String>) {
+    let dec = evaluate_strategy(feat, OperationKind::AdaptiveClearing, cut_approach);
+    let reason = if !dec.allows_auto_create() {
+        Some(
+            dec.messages
+                .last()
+                .cloned()
+                .unwrap_or_else(|| "Strategieprüfung negativ".into()),
+        )
+    } else if pick_tool(tools, OperationKind::AdaptiveClearing, feat, max_d).is_none() {
+        Some("kein passendes Werkzeug".into())
+    } else {
+        None
+    };
+    match reason {
+        None => (
+            OperationKind::AdaptiveClearing,
+            Some(format!("{TROCHOID_CHOSEN_NOTE} — statt Stock-Räumen; Bahn wird geprüft")),
+        ),
+        Some(r) => (
+            OperationKind::StockClearing,
+            Some(format!(
+                "Trochoidal (Adaptives Räumen) geprüft: nicht möglich — {r} → Stock-Räumen"
+            )),
+        ),
+    }
+}
+
+fn aabb_max_along(bb: &Aabb, axis: DVec3) -> f64 {
+    let a = axis.normalize_or_zero();
+    let corners = [
+        DVec3::new(bb.min.x, bb.min.y, bb.min.z),
+        DVec3::new(bb.min.x, bb.min.y, bb.max.z),
+        DVec3::new(bb.min.x, bb.max.y, bb.min.z),
+        DVec3::new(bb.min.x, bb.max.y, bb.max.z),
+        DVec3::new(bb.max.x, bb.min.y, bb.min.z),
+        DVec3::new(bb.max.x, bb.min.y, bb.max.z),
+        DVec3::new(bb.max.x, bb.max.y, bb.min.z),
+        DVec3::new(bb.max.x, bb.max.y, bb.max.z),
+    ];
+    corners
+        .iter()
+        .map(|c| c.dot(a))
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cam::tool::CuttingToolSpec;
+    use crate::cam::tool_library::{Material, ToolLibrary};
+    use crate::scene::object_id::{BodyId, FaceId, FeatureId, ToolId};
+
+    fn pocket_with(outline: &[(f64, f64)]) -> CamFeature {
+        let mut f = CamFeature::pocket(
+            FeatureId(42),
+            "L",
+            BodyId(1),
+            FaceId(1),
+            DVec3::ZERO,
+            DVec3::Z,
+            25.0,
+            25.0,
+            3.0,
+            None,
+            0.9,
+        );
+        f.boundary_polyline = outline.iter().map(|&(x, y)| DVec3::new(x, y, 22.0)).collect();
+        f
+    }
+
+    /// M45: a 10 mm dead-end leg is unreachable for Ø12 / Ø10 (+0.3 wall),
+    /// reachable for Ø8; a plain square loses only its corners (not counted).
+    #[test]
+    fn m45_pocket_area_unreachable_detects_narrow_leg() {
+        let l = [
+            (180.0, 95.0),
+            (180.0, 120.0),
+            (195.1, 120.0),
+            (195.1, 105.0),
+            (205.0, 105.0),
+            (205.0, 95.0),
+            (180.0, 95.0),
+        ];
+        let rev: Vec<_> = l.iter().rev().copied().collect();
+        for poly in [l.to_vec(), rev] {
+            let f = pocket_with(&poly);
+            assert!(pocket_area_unreachable(&f, 6.3), "Ø12");
+            assert!(pocket_area_unreachable(&f, 5.3), "Ø10");
+            assert!(!pocket_area_unreachable(&f, 4.3), "Ø8");
+        }
+        let sq = pocket_with(&[(0.0, 0.0), (25.0, 0.0), (25.0, 25.0), (0.0, 25.0), (0.0, 0.0)]);
+        assert!(!pocket_area_unreachable(&sq, 6.3));
+    }
+
+    /// M49: rough with the fast large tool reaching ≥ 90 %, finish with the
+    /// tool that reaches the narrow dead-end leg; plain pocket → one tool.
+    #[test]
+    fn m49_pocket_tool_plan_rough_large_finish_small() {
+        let mut notch = pocket_with(&[
+            (0.0, 0.0),
+            (60.0, 0.0),
+            (60.0, 40.0),
+            (40.0, 40.0),
+            (40.0, 48.0),
+            (30.0, 48.0),
+            (30.0, 40.0),
+            (0.0, 40.0),
+            (0.0, 0.0),
+        ]);
+        notch.dimensions.primary = 60.0;
+        notch.dimensions.secondary = 48.0;
+        notch.dimensions.depth = 6.0;
+        let tool = |id: u64, d: f64, feed: f64| {
+            let mut t = CuttingToolSpec::end_mill(ToolId(id), format!("EM{d}"), d);
+            t.flute_length = 30.0;
+            t.overall_length = 80.0;
+            t.default_feed = feed;
+            t.stepover = Some(d * 0.4);
+            t.stepdown = Some(1.0);
+            t
+        };
+        let tools = [tool(1, 12.0, 2000.0), tool(2, 8.0, 1500.0)];
+        let all = [notch.clone()];
+        let plan = pocket_tool_plan(&tools, &notch, DVec3::Z, &all, &[], None, &no_outside_entry).unwrap();
+        assert_eq!(plan.rough.tool_id, ToolId(1), "{}", plan.rough.note);
+        assert_eq!(plan.finish.tool_id, ToolId(2), "{}", plan.finish.note);
+        let sq = pocket_with(&[(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0), (0.0, 0.0)]);
+        let plan = pocket_tool_plan(&tools, &sq, DVec3::Z, &[sq.clone()], &[], None, &no_outside_entry).unwrap();
+        assert_eq!(plan.rough.tool_id, plan.finish.tool_id);
+    }
+
+    /// Accepted 2026-12-05: a closed Ø14 pocket holds no 130 % helix for Ø10
+    /// (allowance 0.5 → 129 %): Ø8 roughs, with the reason; a data sheet
+    /// minimum of 120 % keeps Ø10; a long 14 × 40 pocket keeps Ø10.
+    #[test]
+    fn pocket_tool_needs_room_for_the_entry_helix() {
+        let circle = |r: f64, n: usize| -> Vec<(f64, f64)> {
+            (0..=n).map(|k| {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                (r * a.cos(), r * a.sin())
+            }).collect()
+        };
+        let mut f = pocket_with(&circle(7.0, 28));
+        f.dimensions.primary = 14.0;
+        f.dimensions.secondary = 14.0;
+        let tool = |id: u64, d: f64| {
+            let mut t = CuttingToolSpec::end_mill(ToolId(id), format!("EM{d}"), d);
+            t.flute_length = 20.0;
+            t.overall_length = 60.0;
+            t.default_feed = 1500.0;
+            t.stepover = Some(d * 0.4);
+            t.stepdown = Some(1.0);
+            t
+        };
+        let tools = [tool(1, 10.0), tool(2, 8.0)];
+        let plan = pocket_tool_plan(&tools, &f, DVec3::Z, &[f.clone()], &[], None, &no_outside_entry).unwrap();
+        assert_eq!(plan.rough.tool_id, ToolId(2), "{}", plan.note);
+        assert!(plan.note.contains("Ø10.0 verworfen — Helix-Einfahrt passt nicht (Dh 12.9 mm = 129 % < 130 %"), "{}", plan.note);
+        let mut sheet = tools.clone();
+        sheet[0].entry_limits.helix_min_pct = Some(120.0);
+        let plan = pocket_tool_plan(&sheet, &f, DVec3::Z, &[f.clone()], &[], None, &no_outside_entry).unwrap();
+        assert_eq!(plan.rough.tool_id, ToolId(1), "{}", plan.note);
+        // Only Ø10: the plan stays and says so.
+        let plan = pocket_tool_plan(&tools[..1], &f, DVec3::Z, &[f.clone()], &[], None, &no_outside_entry).unwrap();
+        assert_eq!(plan.rough.tool_id, ToolId(1));
+        assert!(plan.note.contains("kein Werkzeug mit passender Helix-Einfahrt"), "{}", plan.note);
+        let mut long = pocket_with(&[(0.0, 0.0), (40.0, 0.0), (40.0, 14.0), (0.0, 14.0), (0.0, 0.0)]);
+        long.dimensions.primary = 40.0;
+        long.dimensions.secondary = 14.0;
+        let plan = pocket_tool_plan(&tools, &long, DVec3::Z, &[long.clone()], &[], None, &no_outside_entry).unwrap();
+        assert!(!plan.note.contains("verworfen"), "{}", plan.note);
+        // Entry from outside certain (2026-12-05): the helix room of Ø10
+        // does not count any more.
+        let outside = |_: &CamFeature, t: &CuttingToolSpec| t.diameter > 9.0;
+        let plan = pocket_tool_plan(&tools, &f, DVec3::Z, &[f.clone()], &[], None, &outside).unwrap();
+        assert_eq!(plan.rough.tool_id, ToolId(1), "{}", plan.note);
+        assert!(!plan.note.contains("verworfen"), "{}", plan.note);
+    }
+
+    /// Auto-Plan's „entry from outside certain“ (2026-12-05): a 40 × 14
+    /// pocket open to −Y (part edge y = 0, air beyond): with 2 mm stock
+    /// allowance Ø10 stands beside the stock at 2 + 5 + 10 mm ≤ the corridor;
+    /// with 40 mm stock beyond the edge the corridor (≤ r + c + 30) ends
+    /// before; a closed pocket never.
+    #[test]
+    fn outside_entry_beside_stock_needs_the_stock_edge_within_the_corridor() {
+        use crate::cam::pocket_open_sides::outside_entry_beside_stock;
+        use crate::geometry::bounding_box::Aabb;
+        let mut f = pocket_with(&[(0.0, 0.0), (40.0, 0.0), (40.0, 14.0), (0.0, 14.0), (0.0, 0.0)]);
+        f.dimensions.depth = 5.0;
+        let inside = |p: &DVec3| p.x > 0.0 && p.x < 40.0 && p.y > 0.0 && p.y < 14.0;
+        let mut open = |pts: &[DVec3]| -> Vec<bool> { pts.iter().map(|p| p.y < 0.0 || inside(p)).collect() };
+        let stock = |ymin: f64| Aabb { min: DVec3::new(-2.0, ymin, 0.0), max: DVec3::new(60.0, 30.0, 29.0) };
+        assert!(outside_entry_beside_stock(&f, 10.0, 10.0, &stock(-2.0), &mut open));
+        assert!(!outside_entry_beside_stock(&f, 10.0, 10.0, &stock(-40.0), &mut open));
+        let mut closed = |pts: &[DVec3]| -> Vec<bool> { pts.iter().map(|p| inside(p)).collect() };
+        assert!(!outside_entry_beside_stock(&f, 10.0, 10.0, &stock(-2.0), &mut closed));
+    }
+
+    /// M45: a pocket deeper than l2 is planned with a relieved tool whose l3
+    /// reaches the floor; without relief the tool is not chosen.
+    #[test]
+    fn m45_tool_choice_uses_l3() {
+        let mut deep = pocket_with(&[(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0), (0.0, 0.0)]);
+        deep.dimensions.primary = 40.0;
+        deep.dimensions.secondary = 30.0;
+        deep.dimensions.depth = 25.0;
+        let tool = |id: u64, l3: f64, neck: Option<f64>| {
+            let mut t = CuttingToolSpec::end_mill(ToolId(id), "N", 10.0);
+            t.flute_length = 11.0;
+            t.overall_length = 100.0;
+            t.reach_length = l3;
+            t.neck_diameter = neck;
+            t
+        };
+        // Clamped right above the flutes / the neck: the holder limits the reach.
+        let held = |mut t: CuttingToolSpec| {
+            t.mount = Some(crate::cam::tool::ToolMount {
+                holder: "H".into(),
+                stickout: t.usable_depth() + 1.0,
+                shank_diameter: 10.0,
+                segments: vec![crate::cam::tool::HolderSegment { height: 40.0, lower_diameter: 20.0, upper_diameter: 20.0 }],
+            });
+            t
+        };
+        let short = held(tool(1, 0.0, None));
+        let reach = held(tool(2, 30.0, Some(9.5)));
+        let all = [deep.clone()];
+        let pick = pick_pocket_tool_by_clearance(&[short.clone(), reach], &deep, DVec3::Z, &all, None)
+            .expect("a tool reaching 25 mm");
+        assert_eq!(pick.tool_id, ToolId(2));
+        assert!(pick_pocket_tool_by_clearance(&[short], &deep, DVec3::Z, &all, None).is_none());
+        // Without a holder there is no length limit.
+        assert!(pick_pocket_tool_by_clearance(&[tool(1, 0.0, None)], &deep, DVec3::Z, &all, None).is_some());
+    }
+
+    #[test]
+    fn auto_plan_picks_from_library_catalog() {
+        let lib = ToolLibrary::default();
+        let tools = lib.to_session_tools(Material::Aluminum);
+        assert!(tools.len() >= 5);
+
+        let features = vec![
+            CamFeature::pocket(
+                FeatureId(1),
+                "Tasche",
+                BodyId(1),
+                FaceId(1),
+                DVec3::ZERO,
+                DVec3::Z,
+                40.0,
+                25.0,
+                8.0,
+                None,
+                0.9,
+            ),
+            CamFeature::hole(
+                FeatureId(2),
+                "Bohrung",
+                BodyId(1),
+                FaceId(2),
+                DVec3::X * 10.0,
+                DVec3::Z,
+                8.0,
+                12.0,
+                None,
+                crate::cam::feature::HoleKind::Through,
+                0.9,
+            ),
+        ];
+        let mut setups = Vec::new();
+        let mut ids = IdGenerator::new();
+        let result = plan_automatic(
+            AutoPlanInput {
+                body_brep: None,
+                kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
+                features: &features,
+                tools: &tools,
+                setups: &mut setups,
+                origin_hint: DVec3::ZERO,
+                stock: None,
+                scope: None,
+                progress: None,
+            },
+            &mut ids,
+        );
+        assert!(!result.operations.is_empty());
+        for op in &result.operations {
+            let tid = op.tool_id.expect("library tool assigned");
+            assert!(
+                tools.iter().any(|t| t.id == tid),
+                "op {} tool {:?} not in library",
+                op.name,
+                tid
+            );
+        }
+        let drill = result
+            .operations
+            .iter()
+            .find(|o| o.kind == OperationKind::Drilling)
+            .expect("drill op");
+        let drill_tool = tools
+            .iter()
+            .find(|t| t.id == drill.tool_id.unwrap())
+            .unwrap();
+        assert_eq!(drill_tool.kind, ToolKind::Drill);
+        assert!((drill_tool.diameter - 8.0).abs() < 1e-6);
+    }
+
+    /// A through hole whose CAD cylinder axis points down (sign is arbitrary)
+    /// is drilled from the spindle side, not refused as "Umspannen".
+    #[test]
+    fn through_hole_axis_down_is_drilled_from_above() {
+        let lib = ToolLibrary::default();
+        let tools = lib.to_session_tools(Material::Aluminum);
+        let mk = |id: u64, kind| {
+            CamFeature::hole(
+                FeatureId(id),
+                "Bohrung",
+                BodyId(1),
+                FaceId(id),
+                DVec3::new(10.0 * id as f64, 0.0, 10.0),
+                -DVec3::Z,
+                8.0,
+                20.0,
+                None,
+                kind,
+                0.9,
+            )
+        };
+        let features = vec![mk(1, crate::cam::feature::HoleKind::Through), mk(2, crate::cam::feature::HoleKind::Blind)];
+        let mut setups = Vec::new();
+        let mut ids = IdGenerator::new();
+        let result = plan_automatic(
+            AutoPlanInput {
+                body_brep: None,
+                kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
+                features: &features,
+                tools: &tools,
+                setups: &mut setups,
+                origin_hint: DVec3::ZERO,
+                stock: None,
+                scope: None,
+                progress: None,
+            },
+            &mut ids,
+        );
+        let drill = result
+            .operations
+            .iter()
+            .find(|o| o.kind == OperationKind::Drilling && o.feature_id == FeatureId(1))
+            .unwrap_or_else(|| panic!("{:?}", result.findings.iter().map(|f| &f.reason).collect::<Vec<_>>()));
+        assert!(drill.approach.dot(DVec3::Z) > 0.999, "{:?}", drill.approach);
+        // A blind hole opening down still needs the part turned over.
+        assert!(!result.operations.iter().any(|o| o.feature_id == FeatureId(2)));
+    }
+
+    /// The spindle is world +Z (accepted 2026-12-03): a part whose hole
+    /// features point down more often than up (chamfers on both sides, as
+    /// fig8) still faces its top from above; the bottom stays a finding.
+    #[test]
+    fn spindle_is_world_z_not_the_feature_majority() {
+        let tools = vec![CuttingToolSpec::face_mill(ToolId(1), "FM40", 40.0)];
+        let top = CamFeature::planar_face(FeatureId(1), "Planfläche F21", BodyId(1), FaceId(1), DVec3::Z * 20.0, DVec3::Z, 5_000.0, None, 0.95);
+        let bottom = CamFeature::planar_face(FeatureId(2), "Planfläche F26", BodyId(1), FaceId(2), DVec3::ZERO, -DVec3::Z, 5_000.0, None, 0.95);
+        let mut features = vec![top, bottom];
+        // 5 chamfer holes opening down, 4 opening up.
+        for i in 0..9u64 {
+            let up = i >= 5;
+            features.push(CamFeature::hole(
+                FeatureId(10 + i),
+                "Senkung",
+                BodyId(1),
+                FaceId(10 + i),
+                DVec3::new(10.0 * i as f64, 0.0, if up { 20.0 } else { 0.0 }),
+                if up { DVec3::Z } else { -DVec3::Z },
+                40.0,
+                1.0,
+                None,
+                crate::cam::feature::HoleKind::Through,
+                0.9,
+            ));
+        }
+        let mut setups = Vec::new();
+        let mut ids = IdGenerator::new();
+        let scope = crate::cam::planning::PlanScope { features: vec![FeatureId(1), FeatureId(2)], strategy: OperationKind::FaceMilling };
+        let result = plan_automatic(
+            AutoPlanInput {
+                body_brep: None,
+                kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
+                features: &features,
+                tools: &tools,
+                setups: &mut setups,
+                origin_hint: DVec3::ZERO,
+                stock: None,
+                scope: Some(&scope),
+                progress: None,
+            },
+            &mut ids,
+        );
+        let ops: Vec<_> = result.operations.iter().filter(|o| o.kind == OperationKind::FaceMilling).collect();
+        assert_eq!(ops.len(), 1, "{} {:?}", result.summary, result.findings.iter().map(|f| &f.reason).collect::<Vec<_>>());
+        assert_eq!(ops[0].feature_id, FeatureId(1));
+        assert!(!result.findings.iter().any(|f| f.feature_id == FeatureId(1)));
+        let under = result.findings.iter().find(|f| f.feature_id == FeatureId(2)).expect("bottom is a finding");
+        assert!(under.reason.starts_with("Unterseite"), "{}", under.reason);
+    }
+
+    /// A vertical wall on the outer contour's outline is cut by the contour:
+    /// no „Seitenfläche“ finding; a wall on no outline keeps it.
+    #[test]
+    fn wall_on_contour_outline_is_no_finding() {
+        use crate::geometry::bounding_box::Aabb;
+        let tools = vec![CuttingToolSpec::end_mill(ToolId(1), "EM10", 10.0)];
+        let mut outer = CamFeature::contour(FeatureId(1), "Außenkontur 100×50", BodyId(1), vec![FaceId(1)], DVec3::new(50.0, 25.0, 20.0), DVec3::Z, 300.0, true, None, 0.9);
+        outer.boundary_polyline = vec![
+            DVec3::new(0.0, 0.0, 20.0),
+            DVec3::new(100.0, 0.0, 20.0),
+            DVec3::new(100.0, 50.0, 20.0),
+            DVec3::new(0.0, 50.0, 20.0),
+        ];
+        outer.dimensions.depth = 20.0;
+        let wall = |id: u64, x: f64| {
+            CamFeature::planar_face(
+                FeatureId(id),
+                format!("Planfläche F{id}"),
+                BodyId(1),
+                FaceId(id),
+                DVec3::new(x, 25.0, 10.0),
+                DVec3::X,
+                1_000.0,
+                Some(Aabb { min: DVec3::new(x, 0.0, 0.0), max: DVec3::new(x, 50.0, 20.0) }),
+                0.95,
+            )
+        };
+        let features = vec![outer, wall(2, 100.0), wall(3, 150.0)];
+        let mut setups = Vec::new();
+        let mut ids = IdGenerator::new();
+        let result = plan_automatic(
+            AutoPlanInput {
+                body_brep: None,
+                kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
+                features: &features,
+                tools: &tools,
+                setups: &mut setups,
+                origin_hint: DVec3::ZERO,
+                stock: None,
+                scope: None,
+                progress: None,
+            },
+            &mut ids,
+        );
+        let reasons: Vec<_> = result.findings.iter().map(|f| (f.feature_id, f.reason.clone())).collect();
+        assert!(!result.findings.iter().any(|f| f.feature_id == FeatureId(2)), "{reasons:?}");
+        let free = result.findings.iter().find(|f| f.feature_id == FeatureId(3)).unwrap_or_else(|| panic!("{reasons:?}"));
+        assert!(free.reason.starts_with("Seitenfläche"), "{}", free.reason);
+    }
+
+    #[test]
+    fn auto_plan_tilted_planar_facing_is_limited_not_skipped() {
+        use crate::cam::feasibility::FeasibilityStatus;
+        let tools = vec![CuttingToolSpec::face_mill(ToolId(1), "FM40", 40.0)];
+        let flat = CamFeature::planar_face(
+            FeatureId(1),
+            "Planfläche F1",
+            BodyId(1),
+            FaceId(1),
+            DVec3::ZERO,
+            DVec3::Z,
+            5_000.0,
+            None,
+            0.95,
+        );
+        let tilted_n = DVec3::new(0.0, 0.5, 0.866);
+        let tilted = CamFeature::planar_face(
+            FeatureId(2),
+            "Schräg 30°",
+            BodyId(1),
+            FaceId(2),
+            DVec3::Y,
+            tilted_n,
+            2_000.0,
+            None,
+            0.9,
+        );
+        let mut setups = Vec::new();
+        let mut ids = IdGenerator::new();
+        let result = plan_automatic(
+            AutoPlanInput {
+                body_brep: None,
+                kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
+                features: &[flat, tilted],
+                tools: &tools,
+                setups: &mut setups,
+                origin_hint: DVec3::ZERO,
+                stock: None,
+                scope: None,
+                progress: None,
+            },
+            &mut ids,
+        );
+        // Phase 6: both faces get FaceMilling; tilted uses feature normal + Limited.
+        let tilted_ops: Vec<_> = result
+            .operations
+            .iter()
+            .filter(|o| o.feature_id == FeatureId(2))
+            .collect();
+        assert_eq!(tilted_ops.len(), 1, "summary={}", result.summary);
+        let top = tilted_ops[0];
+        assert_eq!(top.kind, OperationKind::FaceMilling);
+        assert!((top.approach - tilted_n.normalize()).length() < 1e-6);
+        assert_eq!(top.feasibility, FeasibilityStatus::Limited);
+        assert!(
+            top.strategy_notes
+                .iter()
+                .any(|m| m.contains("3-Achs") || m.contains("3+2")),
+            "notes={:?}",
+            top.strategy_notes
+        );
+        // Setup spindle remains primary (+Z), not an indexed face-normal setup.
+        assert_eq!(setups.len(), 1);
+        assert!(setups[0].tool_axis().dot(DVec3::Z) > 0.99);
+    }
+}

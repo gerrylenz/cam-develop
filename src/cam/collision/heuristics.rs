@@ -1,0 +1,725 @@
+//! Tool ↔ stock / height-field / machine collision heuristics (Phase 13/14/19).
+//! Exact B-Rep collision comes later via `CadKernel`.
+
+use crate::cam::heightfield::HeightField;
+use crate::cam::playback::ToolPose;
+use crate::cam::stock::StockBox;
+use crate::cam::toolpath::MotionType;
+use crate::geometry::bounding_box::Aabb;
+use crate::geometry::spatial_query::aabb_contains;
+use glam::{DVec3, dvec3};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CollisionKind {
+    /// Rapid move while tip is inside the stock AABB.
+    RapidInsideStock,
+    /// Rapid digs below the remaining height-field surface.
+    RapidGougeSurface,
+    /// Tip below stock bottom (over-travel in Z).
+    TipBelowStock,
+    /// Feed with tip outside stock XY footprint.
+    FeedOutsideStockXy,
+    /// Tip / flute inside machine-table AABB (Phase 19).
+    TipInMachineTable,
+    /// Tip / flute inside a fixture / clamp AABB (Phase 19).
+    TipInFixture,
+    /// Tool holder hits machine table (Phase 23).
+    HolderInMachineTable,
+    /// Tool holder hits fixture (Phase 23).
+    HolderInFixture,
+    /// Rapid tip below the configured clearance / safe Z over stock XY (Phase 28).
+    RapidBelowClearance,
+    /// Tip outside the machine soft-limit / work envelope AABB (Phase 30).
+    TipOutsideWorkEnvelope,
+}
+
+impl CollisionKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RapidInsideStock => "Rapid im Rohteil",
+            Self::RapidGougeSurface => "Rapid unter Oberfläche",
+            Self::TipBelowStock => "Unter Rohteil-Boden",
+            Self::FeedOutsideStockXy => "Feed außerhalb XY",
+            Self::TipInMachineTable => "Kollision Maschinentisch",
+            Self::TipInFixture => "Kollision Spannmittel",
+            Self::HolderInMachineTable => "Halter ↔ Maschinentisch",
+            Self::HolderInFixture => "Halter ↔ Spannmittel",
+            Self::RapidBelowClearance => "Rapid unter Sicherheitsebene",
+            Self::TipOutsideWorkEnvelope => "Außerhalb Soft-Limits",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CollisionHit {
+    pub kind: CollisionKind,
+    /// Obstacle AABB used for the warning overlay (Phase 19).
+    pub zone: Aabb,
+    /// Holder cylinder also (or only) intersects a machine obstacle.
+    pub holder_involved: bool,
+}
+
+impl CollisionHit {
+    pub fn new(kind: CollisionKind, zone: Aabb) -> Self {
+        Self {
+            kind,
+            zone,
+            holder_involved: false,
+        }
+    }
+}
+
+pub fn check_tip_vs_stock(pose: &ToolPose, stock: &StockBox) -> Option<CollisionKind> {
+    check_tip(pose, stock, None).map(|h| h.kind)
+}
+
+pub fn check_tip(
+    pose: &ToolPose,
+    stock: &StockBox,
+    field: Option<&HeightField>,
+) -> Option<CollisionHit> {
+    let p = pose.position;
+    let bb = stock.aabb;
+
+    if p.z < bb.min.z - 1e-6 {
+        return Some(CollisionHit::new(CollisionKind::TipBelowStock, bb));
+    }
+
+    // With a height field, remaining material is the source of truth — not the
+    // original stock AABB (air above a milled surface is still inside that box).
+    if let Some(hf) = field {
+        match pose.motion {
+            MotionType::Rapid => {
+                if let Some(surf_z) = hf.sample_z(p.x, p.y) {
+                    if p.z < surf_z - 0.05 {
+                        return Some(CollisionHit::new(CollisionKind::RapidGougeSurface, bb));
+                    }
+                }
+                // Rapid at/above remaining surface (or outside XY) is clear.
+                return None;
+            }
+            MotionType::Feed => {
+                let in_xy =
+                    p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y;
+                if !in_xy {
+                    return Some(CollisionHit::new(CollisionKind::FeedOutsideStockXy, bb));
+                }
+                return None;
+            }
+        }
+    }
+
+    // No height field yet: fall back to the stock AABB.
+    let inside = aabb_contains(&bb, p);
+    match pose.motion {
+        MotionType::Rapid if inside => Some(CollisionHit::new(CollisionKind::RapidInsideStock, bb)),
+        MotionType::Feed => {
+            let in_xy = p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y;
+            if !in_xy {
+                Some(CollisionHit::new(CollisionKind::FeedOutsideStockXy, bb))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// True if a finite cylinder (flat caps) hits the AABB.
+///
+/// Uses **radial** distance to the AABB (perpendicular to `axis`), not a 3D
+/// capsule test — avoids false positives when the box is axially offset.
+pub fn cylinder_hits_aabb(origin: DVec3, axis: DVec3, length: f64, radius: f64, bb: &Aabb) -> bool {
+    let axis = axis.try_normalize().unwrap_or(DVec3::Z);
+    let length = length.max(0.0);
+    let radius = radius.max(0.0);
+    let n = 24usize;
+
+    // Axis samples: inside box, or radial clearance in this slice.
+    for i in 0..=n {
+        let t = length * (i as f64) / n as f64;
+        let p = origin + axis * t;
+        if aabb_contains(bb, p) {
+            return true;
+        }
+        let q = DVec3::new(
+            p.x.clamp(bb.min.x, bb.max.x),
+            p.y.clamp(bb.min.y, bb.max.y),
+            p.z.clamp(bb.min.z, bb.max.z),
+        );
+        let d = q - p;
+        let axial = d.dot(axis);
+        let t_contact = t + axial;
+        if t_contact < -1e-4 || t_contact > length + 1e-4 {
+            continue;
+        }
+        let radial = (d - axis * axial).length();
+        if radial <= radius + 1e-4 {
+            return true;
+        }
+    }
+
+    // AABB corners: if a corner lies beside the cylinder band, catch edge cases.
+    let corners = [
+        dvec3(bb.min.x, bb.min.y, bb.min.z),
+        dvec3(bb.max.x, bb.min.y, bb.min.z),
+        dvec3(bb.max.x, bb.max.y, bb.min.z),
+        dvec3(bb.min.x, bb.max.y, bb.min.z),
+        dvec3(bb.min.x, bb.min.y, bb.max.z),
+        dvec3(bb.max.x, bb.min.y, bb.max.z),
+        dvec3(bb.max.x, bb.max.y, bb.max.z),
+        dvec3(bb.min.x, bb.max.y, bb.max.z),
+    ];
+    for c in corners {
+        let w = c - origin;
+        let t = w.dot(axis);
+        if t < 0.0 || t > length {
+            continue;
+        }
+        let radial = (w - axis * t).length();
+        if radial <= radius + 1e-4 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Flute + optional holder cylinders vs table / fixtures (world AABBs).
+pub fn check_tool_vs_machine(
+    pose: &ToolPose,
+    radius: f64,
+    flute_length: f64,
+    table: Option<&Aabb>,
+    fixtures: &[Aabb],
+) -> Option<CollisionHit> {
+    check_tool_vs_machine_ex(pose, radius, flute_length, 0.0, 0.0, table, fixtures)
+}
+
+/// Like [`check_tool_vs_machine`], plus holder cylinder above the flute (Phase 23).
+///
+/// Flute and holder are evaluated independently so simultaneous hits keep
+/// `holder_involved` set (holder stays highlighted).
+pub fn check_tool_vs_machine_ex(
+    pose: &ToolPose,
+    flute_radius: f64,
+    flute_length: f64,
+    holder_radius: f64,
+    holder_length: f64,
+    table: Option<&Aabb>,
+    fixtures: &[Aabb],
+) -> Option<CollisionHit> {
+    let axis = pose.axis.try_normalize().unwrap_or(DVec3::Z);
+    // Exact mesh lengths — do not inflate (avoids holder starting too low).
+    let flute_len = flute_length.max(0.0);
+
+    let mut flute: Option<CollisionHit> = None;
+    if let Some(bb) = table {
+        if cylinder_hits_aabb(pose.position, axis, flute_len, flute_radius, bb) {
+            flute = Some(CollisionHit::new(CollisionKind::TipInMachineTable, *bb));
+        }
+    }
+    if flute.is_none() {
+        for bb in fixtures {
+            if cylinder_hits_aabb(pose.position, axis, flute_len, flute_radius, bb) {
+                flute = Some(CollisionHit::new(CollisionKind::TipInFixture, *bb));
+                break;
+            }
+        }
+    }
+
+    let mut holder: Option<CollisionHit> = None;
+    if holder_radius > 1e-6 && holder_length > 1e-6 {
+        let holder_origin = pose.position + axis * flute_len;
+        if let Some(bb) = table {
+            if cylinder_hits_aabb(holder_origin, axis, holder_length, holder_radius, bb) {
+                holder = Some(CollisionHit {
+                    kind: CollisionKind::HolderInMachineTable,
+                    zone: *bb,
+                    holder_involved: true,
+                });
+            }
+        }
+        if holder.is_none() {
+            for bb in fixtures {
+                if cylinder_hits_aabb(holder_origin, axis, holder_length, holder_radius, bb) {
+                    holder = Some(CollisionHit {
+                        kind: CollisionKind::HolderInFixture,
+                        zone: *bb,
+                        holder_involved: true,
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
+    match (flute, holder) {
+        (Some(mut f), Some(_)) => {
+            f.holder_involved = true;
+            Some(f)
+        }
+        (Some(f), None) => Some(f),
+        (None, Some(h)) => Some(h),
+        (None, None) => None,
+    }
+}
+
+/// Backward-compatible tip-only check.
+pub fn check_tip_vs_machine(
+    tip: DVec3,
+    table: Option<&Aabb>,
+    fixtures: &[Aabb],
+) -> Option<CollisionHit> {
+    let pose = ToolPose {
+        position: tip,
+        axis: DVec3::Z,
+        motion: MotionType::Rapid,
+        segment_index: 0,
+        feed_rate: None,
+        spindle_rpm: None,
+        tool_number: None,
+        spindle: crate::cam::toolpath::SpindleState::Off,
+        coolant: crate::cam::toolpath::CoolantState::Off,
+        program_stop: crate::cam::toolpath::ProgramStop::None,
+    };
+    check_tool_vs_machine(&pose, 0.0, 0.0, table, fixtures)
+}
+
+/// Machine obstacles first (tool cylinder), then stock / height-field heuristics.
+pub fn check_tip_full(
+    pose: &ToolPose,
+    stock: Option<&StockBox>,
+    field: Option<&HeightField>,
+    table: Option<&Aabb>,
+    fixtures: &[Aabb],
+) -> Option<CollisionHit> {
+    check_tip_full_with_tool(pose, stock, field, table, fixtures, 0.0, 0.0)
+}
+
+pub fn check_tip_full_with_tool(
+    pose: &ToolPose,
+    stock: Option<&StockBox>,
+    field: Option<&HeightField>,
+    table: Option<&Aabb>,
+    fixtures: &[Aabb],
+    tool_radius: f64,
+    flute_length: f64,
+) -> Option<CollisionHit> {
+    check_tip_full_with_tool_ex(
+        pose,
+        stock,
+        field,
+        table,
+        fixtures,
+        tool_radius,
+        flute_length,
+        0.0,
+        0.0,
+        None,
+        DVec3::ZERO,
+        None,
+    )
+}
+
+/// Clearance-Z applies only to Rapids with meaningful **XY** travel.
+/// Vertical retract / plunge must not warn (Phase 28 fix).
+pub fn rapid_clearance_applies(travel: DVec3) -> bool {
+    let xy = (travel.x * travel.x + travel.y * travel.y).sqrt();
+    let z = travel.z.abs();
+    xy > 1e-3 && xy >= z * 0.25
+}
+
+pub fn check_tip_full_with_tool_ex(
+    pose: &ToolPose,
+    stock: Option<&StockBox>,
+    field: Option<&HeightField>,
+    table: Option<&Aabb>,
+    fixtures: &[Aabb],
+    flute_radius: f64,
+    flute_length: f64,
+    holder_radius: f64,
+    holder_length: f64,
+    clearance_z: Option<f64>,
+    // Current segment direction (end − start). Vertical Rapids skip clearance.
+    travel: DVec3,
+    work_envelope: Option<&Aabb>,
+) -> Option<CollisionHit> {
+    if let Some(hit) = check_tool_vs_machine_ex(
+        pose,
+        flute_radius,
+        flute_length,
+        holder_radius,
+        holder_length,
+        table,
+        fixtures,
+    ) {
+        return Some(hit);
+    }
+    if let Some(env) = work_envelope {
+        if !aabb_contains(env, pose.position) {
+            return Some(CollisionHit::new(
+                CollisionKind::TipOutsideWorkEnvelope,
+                *env,
+            ));
+        }
+    }
+    if let Some(hit) = stock.and_then(|s| check_tip(pose, s, field)) {
+        return Some(hit);
+    }
+    if let (Some(z_clear), Some(s), MotionType::Rapid) = (clearance_z, stock, pose.motion) {
+        if rapid_clearance_applies(travel) {
+            let p = pose.position;
+            let bb = s.aabb;
+            let in_xy = p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y;
+            if in_xy && p.z < z_clear - 0.05 {
+                let zone = Aabb {
+                    min: dvec3(bb.min.x, bb.min.y, z_clear - 0.1),
+                    max: dvec3(bb.max.x, bb.max.y, z_clear + 0.1),
+                };
+                return Some(CollisionHit::new(CollisionKind::RapidBelowClearance, zone));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::dvec3;
+
+    fn stock() -> StockBox {
+        StockBox::from_aabb(
+            Aabb {
+                min: dvec3(0.0, 0.0, 0.0),
+                max: dvec3(10.0, 10.0, 10.0),
+            },
+            0.0,
+        )
+    }
+
+    #[test]
+    fn detects_rapid_inside() {
+        let pose = ToolPose {
+            position: dvec3(5.0, 5.0, 5.0),
+            axis: dvec3(0.0, 0.0, 1.0),
+            motion: MotionType::Rapid,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        assert_eq!(
+            check_tip_vs_stock(&pose, &stock()),
+            Some(CollisionKind::RapidInsideStock)
+        );
+    }
+
+    #[test]
+    fn feed_inside_ok() {
+        let pose = ToolPose {
+            position: dvec3(5.0, 5.0, 5.0),
+            axis: dvec3(0.0, 0.0, 1.0),
+            motion: MotionType::Feed,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        assert_eq!(check_tip_vs_stock(&pose, &stock()), None);
+    }
+
+    #[test]
+    fn rapid_gouge_on_field() {
+        let s = stock();
+        let hf = HeightField::from_stock(&s, 20);
+        let pose = ToolPose {
+            position: dvec3(5.0, 5.0, 5.0),
+            axis: dvec3(0.0, 0.0, 1.0),
+            motion: MotionType::Rapid,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        assert_eq!(
+            check_tip(&pose, &s, Some(&hf)).map(|h| h.kind),
+            Some(CollisionKind::RapidGougeSurface)
+        );
+    }
+
+    #[test]
+    fn rapid_retract_above_milled_surface_ok() {
+        let s = stock();
+        let mut hf = HeightField::from_stock(&s, 20);
+        // Pocket: remaining top at z=2, tip retracts at z=5 (still inside AABB).
+        for h in &mut hf.heights {
+            *h = 2.0;
+        }
+        let pose = ToolPose {
+            position: dvec3(5.0, 5.0, 5.0),
+            axis: dvec3(0.0, 0.0, 1.0),
+            motion: MotionType::Rapid,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        assert_eq!(
+            check_tip(&pose, &s, Some(&hf)).map(|h| h.kind),
+            None,
+            "air above remaining stock must not be RapidInsideStock"
+        );
+    }
+
+    #[test]
+    fn rapid_below_clearance_over_stock_xy() {
+        let s = stock();
+        let mut hf = HeightField::from_stock(&s, 16);
+        for h in &mut hf.heights {
+            *h = 2.0;
+        }
+        let pose = ToolPose {
+            position: dvec3(5.0, 5.0, 5.0),
+            axis: dvec3(0.0, 0.0, 1.0),
+            motion: MotionType::Rapid,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        // Lateral Rapid below clearance Z=15.
+        let hit = check_tip_full_with_tool_ex(
+            &pose,
+            Some(&s),
+            Some(&hf),
+            None,
+            &[],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            Some(15.0),
+            dvec3(10.0, 0.0, 0.0),
+            None,
+        )
+        .unwrap();
+        assert_eq!(hit.kind, CollisionKind::RapidBelowClearance);
+    }
+
+    #[test]
+    fn tip_outside_work_envelope() {
+        let env = Aabb {
+            min: dvec3(0.0, 0.0, 0.0),
+            max: dvec3(10.0, 10.0, 10.0),
+        };
+        let pose = ToolPose {
+            position: dvec3(50.0, 0.0, 5.0),
+            axis: dvec3(0.0, 0.0, 1.0),
+            motion: MotionType::Rapid,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        let hit = check_tip_full_with_tool_ex(
+            &pose,
+            None,
+            None,
+            None,
+            &[],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            None,
+            DVec3::ZERO,
+            Some(&env),
+        )
+        .unwrap();
+        assert_eq!(hit.kind, CollisionKind::TipOutsideWorkEnvelope);
+    }
+
+    #[test]
+    fn rapid_retract_ignores_clearance() {
+        let s = stock();
+        let mut hf = HeightField::from_stock(&s, 16);
+        for h in &mut hf.heights {
+            *h = 2.0;
+        }
+        let pose = ToolPose {
+            position: dvec3(5.0, 5.0, 5.0),
+            axis: dvec3(0.0, 0.0, 1.0),
+            motion: MotionType::Rapid,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        // Vertical retract (+Z) must not warn.
+        let hit = check_tip_full_with_tool_ex(
+            &pose,
+            Some(&s),
+            Some(&hf),
+            None,
+            &[],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            Some(15.0),
+            dvec3(0.0, 0.0, 20.0),
+            None,
+        );
+        assert!(hit.is_none());
+    }
+
+    #[test]
+    fn tip_in_table() {
+        let table = Aabb {
+            min: dvec3(-5.0, -5.0, -20.0),
+            max: dvec3(15.0, 15.0, 0.0),
+        };
+        let hit = check_tip_vs_machine(dvec3(5.0, 5.0, -5.0), Some(&table), &[]).unwrap();
+        assert_eq!(hit.kind, CollisionKind::TipInMachineTable);
+    }
+
+    #[test]
+    fn machine_before_stock() {
+        let pose = ToolPose {
+            position: dvec3(5.0, 5.0, -2.0),
+            axis: dvec3(0.0, 0.0, 1.0),
+            motion: MotionType::Rapid,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        let table = Aabb {
+            min: dvec3(-5.0, -5.0, -20.0),
+            max: dvec3(15.0, 15.0, 0.0),
+        };
+        let hit = check_tip_full(&pose, Some(&stock()), None, Some(&table), &[]).unwrap();
+        assert_eq!(hit.kind, CollisionKind::TipInMachineTable);
+    }
+
+    #[test]
+    fn tool_radius_hits_nearby_fixture() {
+        // Tip at x=0; fixture from x=3..8 — tip alone misses, Ø10 tool (r=5) hits.
+        let fixture = Aabb {
+            min: dvec3(3.0, -5.0, 0.0),
+            max: dvec3(8.0, 5.0, 20.0),
+        };
+        let pose = ToolPose {
+            position: dvec3(0.0, 0.0, 5.0),
+            axis: dvec3(0.0, 0.0, 1.0),
+            motion: MotionType::Feed,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        assert!(check_tool_vs_machine(&pose, 0.0, 10.0, None, &[fixture]).is_none());
+        let hit = check_tool_vs_machine(&pose, 5.0, 10.0, None, &[fixture]).unwrap();
+        assert_eq!(hit.kind, CollisionKind::TipInFixture);
+    }
+
+    #[test]
+    fn moved_fixture_into_tool_hits() {
+        // Fixture originally at x=40..50; after −42 move → x=-2..8, overlaps tip.
+        let world = Aabb {
+            min: dvec3(-2.0, -5.0, 0.0),
+            max: dvec3(8.0, 5.0, 20.0),
+        };
+        let pose = ToolPose {
+            position: dvec3(0.0, 0.0, 5.0),
+            axis: DVec3::Z,
+            motion: MotionType::Feed,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        let hit = check_tool_vs_machine(&pose, 5.0, 20.0, None, &[world]).unwrap();
+        assert_eq!(hit.kind, CollisionKind::TipInFixture);
+    }
+
+    #[test]
+    fn holder_hits_fixture_above_flute() {
+        // Flute ends at z=25 (clear); holder z=25..55 hits fixture at z=40..50.
+        let fixture = Aabb {
+            min: dvec3(-20.0, -20.0, 40.0),
+            max: dvec3(20.0, 20.0, 50.0),
+        };
+        let pose = ToolPose {
+            position: dvec3(0.0, 0.0, 0.0),
+            axis: DVec3::Z,
+            motion: MotionType::Feed,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        assert!(check_tool_vs_machine_ex(&pose, 5.0, 25.0, 0.0, 0.0, None, &[fixture]).is_none());
+        let hit = check_tool_vs_machine_ex(&pose, 5.0, 25.0, 8.0, 30.0, None, &[fixture]).unwrap();
+        assert_eq!(hit.kind, CollisionKind::HolderInFixture);
+        assert!(hit.holder_involved);
+    }
+
+    #[test]
+    fn flute_and_holder_both_mark_holder() {
+        // Tall obstacle: flute and holder both overlap.
+        let obstacle = Aabb {
+            min: dvec3(-20.0, -20.0, 0.0),
+            max: dvec3(20.0, 20.0, 80.0),
+        };
+        let pose = ToolPose {
+            position: dvec3(0.0, 0.0, 10.0),
+            axis: DVec3::Z,
+            motion: MotionType::Feed,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        let hit = check_tool_vs_machine_ex(&pose, 5.0, 25.0, 8.0, 30.0, None, &[obstacle]).unwrap();
+        assert_eq!(hit.kind, CollisionKind::TipInFixture);
+        assert!(hit.holder_involved);
+    }
+}

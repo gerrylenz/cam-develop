@@ -1,0 +1,678 @@
+use crate::renderer::camera::{Camera, Projection};
+use crate::renderer::gpu::CadGpuRenderer;
+use crate::renderer::picking::{
+    FacePickResult, Ray, pick_face, pick_scene, pointer_to_ndc, ray_from_ndc,
+};
+use crate::scene::object_id::CadObjectId;
+use crate::scene::scene::Scene;
+use crate::viewport::navigation::{DisplayMode, StandardView}; // StandardView used by Viewport::apply_standard_view
+use crate::viewport::orbit::{DragMode, OrbitController};
+use eframe::egui;
+use glam::{DMat4, DVec2, DVec3};
+
+#[derive(Debug)]
+pub struct Viewport {
+    pub camera: Camera,
+    /// View before the last change by the view selector (its „back“ button).
+    pub prev_camera: Option<Camera>,
+    pub display_mode: DisplayMode,
+    pub show_grid: bool,
+    pub show_axes: bool,
+    pub show_bounding_boxes: bool,
+    pub show_toolpaths: bool,
+    /// M53 — green feature boxes in the viewport (Ansicht → Anzeige → Feature Box; default off).
+    pub show_feature_outlines: bool,
+    pub orbit: OrbitController,
+    pub fitted_once: bool,
+    /// Last face pick of a primary click (M37: plain click selects the face's
+    /// feature; Shift/Ctrl adds or removes faces).
+    pub last_face_pick: Option<FacePickResult>,
+    /// M37: the last face pick extends the face selection (Shift/Ctrl).
+    pub last_face_pick_additive: bool,
+    /// Set when a table move finished — object id to realign Rohteil / regen toolpaths.
+    pub move_end_object: Option<CadObjectId>,
+    /// XY delta this frame; session WCS + Rohteil follow in `application` after overlays drop.
+    pub pending_move_delta_xy: DVec2,
+    /// A click on a Rohteil node (Vorbereiten): put the WCS there.
+    pub pending_wcs_node: Option<DVec3>,
+    /// Chain under the pointer (an outline edge): drawn as a preview.
+    pub hover_chain: Option<HoverChain>,
+    /// B-Rep face under the pointer (no chain there, not dragging):
+    /// (face, body) — the app lights up its feature.
+    pub hover_face: Option<(crate::scene::object_id::FaceId, crate::scene::object_id::BodyId)>,
+    /// A click on a chain: (chain, additive) for the app to turn into a contour.
+    pub pending_chain_pick: Option<(HoverChain, bool)>,
+    /// Move gizmo (3 axes) at this world point; `None`: no gizmo.
+    pub gizmo_origin: Option<DVec3>,
+    /// Running gizmo drag: axis, ray parameter and gizmo origin at its start.
+    pub gizmo_drag: Option<(usize, f64, DVec3)>,
+    /// Gizmo result of this frame: axis, offset since the drag start, drag
+    /// finished. Taken by the application.
+    pub gizmo_output: Option<(usize, f64, bool)>,
+    /// The chuck object, when a click on it turns the rotary view (set by
+    /// the application each frame).
+    pub chuck_object: Option<CadObjectId>,
+    /// Running chuck drag: pointer y at its start, last distance [points].
+    pub chuck_drag: Option<(f32, f64)>,
+    /// Chuck gesture of this frame, taken by the application.
+    pub chuck_gesture: Option<crate::app::sim_machine_pose::ChuckGesture>,
+}
+
+/// An edge chain of a body under the pointer (body-local geometry).
+#[derive(Debug, Clone)]
+pub struct HoverChain {
+    pub object_id: CadObjectId,
+    pub body_id: crate::scene::object_id::BodyId,
+    pub mesh_id: crate::scene::object_id::MeshId,
+    /// Body-local → world.
+    pub world: DMat4,
+    /// Spindle axis in body-local coordinates.
+    pub up_local: DVec3,
+    pub chain: crate::cam::feature_recognition::edge_chain::EdgeChain,
+    /// Picked with Alt: an edge run for Fasen (not a contour).
+    pub edge_run: bool,
+}
+
+/// The chuck is the nearest thing under the ray (no face or object before it).
+fn chuck_under(scene: &Scene, ray: Ray, chuck: CadObjectId) -> bool {
+    let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
+    let Some(hit) = crate::renderer::picking::pick_object(scene, ray, &world_of, chuck) else {
+        return false;
+    };
+    let before = |d: f64| d < hit.distance - 1e-6;
+    !pick_face(scene, ray, &world_of).is_some_and(|f| before(f.distance))
+        && !pick_scene(scene, ray, &world_of).is_some_and(|o| o.object_id != chuck && before(o.distance))
+}
+
+/// Pick radius around an edge on screen [points].
+const EDGE_PICK_PX: f32 = 6.0;
+
+/// The closed outline chain of the visible edge nearest to `pos` (within
+/// [`EDGE_PICK_PX`]), the axis being world +Z — with `edge_run` (Alt) the
+/// edge with its tangent neighbours in that plane instead (Fasen of single
+/// edges, open or closed). Edges behind a face are not hit.
+fn chain_at(scene: &Scene, vp: DMat4, rect: egui::Rect, pos: egui::Pos2, ray: Ray, edge_run: bool) -> Option<HoverChain> {
+    use crate::cad::geometry::EdgeLineKind;
+    let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
+    let face_t = pick_face(scene, ray, &world_of).map(|h| h.distance);
+    let mut best: Option<(f32, CadObjectId, usize)> = None;
+    for obj in scene.objects.iter().filter(|o| o.visible) {
+        let (Some(_), Some(mesh)) = (obj.cad_body_id, obj.mesh_id) else { continue };
+        let Some(lines) = scene.edge_lines.get(&mesh) else { continue };
+        let w = world_of(obj.id);
+        for (i, l) in lines.iter().enumerate() {
+            if l.kind == EdgeLineKind::Seam {
+                continue;
+            }
+            for seg in l.points.windows(2) {
+                let (a, b) = (w.transform_point3(seg[0]), w.transform_point3(seg[1]));
+                let (Some(pa), Some(pb)) = (
+                    crate::viewport::overlays::project(vp, a, rect),
+                    crate::viewport::overlays::project(vp, b, rect),
+                ) else {
+                    continue;
+                };
+                let ab = pb - pa;
+                let t = ((pos - pa).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
+                let d = (pos - (pa + ab * t)).length();
+                if d > EDGE_PICK_PX || best.is_some_and(|bb| d >= bb.0) {
+                    continue;
+                }
+                // Hidden behind a face nearer than the edge point (1 mm slack).
+                let p = a.lerp(b, t as f64);
+                let along = (p - ray.origin).dot(ray.direction);
+                if face_t.is_some_and(|ft| along > ft + 1.0) {
+                    continue;
+                }
+                best = Some((d, obj.id, i));
+            }
+        }
+    }
+    let (_, oid, line) = best?;
+    let obj = scene.get(oid)?;
+    let (body_id, mesh_id) = (obj.cad_body_id?, obj.mesh_id?);
+    let lines = scene.edge_lines.get(&mesh_id)?;
+    let world = world_of(oid);
+    let up_local = world.inverse().transform_vector3(DVec3::Z).normalize_or_zero();
+    let chain = if edge_run {
+        crate::cam::feature_recognition::edge_chain::edge_run(lines, line, up_local, true, None)?
+    } else {
+        crate::cam::feature_recognition::edge_chain::chain_from_edge(lines, line, up_local)?
+    };
+    Some(HoverChain { object_id: oid, body_id, mesh_id, world, up_local, chain, edge_run })
+}
+
+impl Default for Viewport {
+    fn default() -> Self {
+        Self {
+            camera: Camera::default(),
+            display_mode: DisplayMode::ShadedWithEdges,
+            show_grid: true,
+            show_axes: true,
+            show_bounding_boxes: false,
+            show_toolpaths: true,
+            show_feature_outlines: false,
+            orbit: OrbitController::default(),
+            fitted_once: false,
+            last_face_pick: None,
+            last_face_pick_additive: false,
+            move_end_object: None,
+            pending_move_delta_xy: DVec2::ZERO,
+            pending_wcs_node: None,
+            hover_chain: None,
+            hover_face: None,
+            pending_chain_pick: None,
+            gizmo_origin: None,
+            gizmo_drag: None,
+            gizmo_output: None,
+            chuck_object: None,
+            chuck_drag: None,
+            chuck_gesture: None,
+            prev_camera: None,
+        }
+    }
+}
+
+impl Viewport {
+    /// Frame the scene centered in an isometric view (default / first view).
+    pub fn fit_scene(&mut self, scene: &Scene, aspect: f64) {
+        if let Some(bb) = workpiece_bounds(scene).or_else(|| scene_bounds(scene)) {
+            // Iso direction first so fit_aabb sizes along that ray, then re-apply
+            // Iso so a previous Front/Top/… view cannot stick after framing.
+            self.camera
+                .set_standard_view(StandardView::Isometric, self.camera.distance().max(1.0));
+            self.camera.fit_aabb(&bb, aspect);
+            let dist = self.camera.distance().max(1.0);
+            self.camera.set_standard_view(StandardView::Isometric, dist);
+            self.fitted_once = true;
+        }
+    }
+
+    pub fn apply_standard_view(&mut self, view: StandardView) {
+        let dist = self.camera.distance().max(1.0);
+        self.camera.set_standard_view(view, dist);
+    }
+}
+
+/// Bounds of the visible workpiece (part bodies, stock, rest material) —
+/// machine table, fixtures, tools and paths are left out so "Zoom auf Modell"
+/// frames the part, not the table it sits on.
+pub(crate) fn workpiece_bounds(scene: &Scene) -> Option<crate::geometry::bounding_box::Aabb> {
+    use crate::scene::object::ObjectKind as K;
+    let mut out: Option<crate::geometry::bounding_box::Aabb> = None;
+    for obj in &scene.objects {
+        if !obj.visible
+            || !matches!(
+                obj.kind,
+                K::Solid
+                    | K::Part
+                    | K::Workpiece
+                    | K::FinishedPart
+                    | K::Stock
+                    | K::RemainingStock
+                    | K::MachiningResult
+                    | K::Other
+            )
+        {
+            continue;
+        }
+        if let Some(bb) = obj.bounding_box {
+            out = Some(match out {
+                Some(o) => crate::geometry::bounding_box::Aabb {
+                    min: o.min.min(bb.min),
+                    max: o.max.max(bb.max),
+                },
+                None => bb,
+            });
+        }
+    }
+    out
+}
+
+fn scene_bounds(scene: &Scene) -> Option<crate::geometry::bounding_box::Aabb> {
+    let mut min = glam::DVec3::splat(f64::INFINITY);
+    let mut max = glam::DVec3::splat(f64::NEG_INFINITY);
+    let mut any = false;
+    // Only visible objects — a hidden machine table must not dominate framing
+    // (Phase 10.5: synthetic Restmesh demos hide Tisch, then auto-fit must not
+    // zoom to the invisible table AABB).
+    for obj in &scene.objects {
+        if !obj.visible {
+            continue;
+        }
+        if let Some(bb) = obj.bounding_box {
+            any = true;
+            min = min.min(bb.min);
+            max = max.max(bb.max);
+        }
+    }
+    if any {
+        Some(crate::geometry::bounding_box::Aabb { min, max })
+    } else {
+        None
+    }
+}
+
+/// Top face Z of the machine table, or 0 when no table is present.
+fn table_top_z(scene: &Scene) -> f64 {
+    scene
+        .objects
+        .iter()
+        .filter(|o| o.kind == crate::scene::object::ObjectKind::MachineTable)
+        .filter_map(|o| o.bounding_box.map(|bb| bb.max.z))
+        .fold(None, |acc: Option<f64>, z| {
+            Some(acc.map_or(z, |a| a.max(z)))
+        })
+        .unwrap_or(0.0)
+}
+
+fn ray_hit_z_plane(ray: Ray, z: f64) -> Option<DVec3> {
+    if ray.direction.z.abs() < 1e-12 {
+        return None;
+    }
+    let t = (z - ray.origin.z) / ray.direction.z;
+    if t < 0.0 {
+        return None;
+    }
+    Some(ray.origin + ray.direction * t)
+}
+
+pub(crate) fn translate_object_xy(
+    scene: &mut Scene,
+    cam_engine: &mut crate::cam::engine::CamEngine,
+    viewport: &mut Viewport,
+    id: CadObjectId,
+    dx: f64,
+    dy: f64,
+) {
+    // The whole workpiece moves, whichever part was grabbed (accepted
+    // 2026-12-04): stock, WCS and the one stored offset belong to all parts.
+    let mut roots = crate::app::state::model_root_ids(scene);
+    if roots.is_empty() {
+        roots.push(id);
+    }
+    crate::app::state::translate_workpiece_xy(scene, cam_engine, &roots, dx, dy);
+    viewport.pending_move_delta_xy += DVec2::new(dx, dy);
+}
+
+/// Draw the 3D viewport into `ui`. Returns true if a pick changed selection.
+///
+/// When `allow_input` is false (pointer over floating chrome), orbit/pick are skipped
+/// but the scene still renders full-bleed underneath the cards.
+pub fn show(
+    ui: &mut egui::Ui,
+    viewport: &mut Viewport,
+    scene: &mut Scene,
+    cam_engine: &mut crate::cam::engine::CamEngine,
+    toolpaths: &[&crate::cam::Toolpath],
+    tool_preview: Option<crate::viewport::overlays::ToolPreview<'_>>,
+    overlay_opts: crate::viewport::overlays::CamOverlayOpts<'_>,
+    gpu: &mut Option<CadGpuRenderer>,
+    frame: &eframe::Frame,
+    allow_input: bool,
+) -> bool {
+    let mut selection_changed = false;
+
+    // Full-bleed: view controls live in the floating ribbon (ANSICHT).
+    let available = ui.available_size();
+    let sense = if allow_input {
+        egui::Sense::click_and_drag()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(available, sense);
+
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let pixel_w = (rect.width() * pixels_per_point).round().max(1.0) as u32;
+    let pixel_h = (rect.height() * pixels_per_point).round().max(1.0) as u32;
+    let aspect = (rect.width() / rect.height().max(1.0)) as f64;
+
+    if !viewport.fitted_once && !scene.objects.is_empty() {
+        viewport.fit_scene(scene, aspect);
+    }
+
+    if allow_input {
+        let perspective = matches!(viewport.camera.projection, Projection::Perspective);
+        let view_proj_inv = viewport.camera.view_proj(aspect).inverse();
+        let make_ray = |pos: egui::Pos2| -> Ray {
+            let ndc = pointer_to_ndc(
+                DVec2::new(pos.x as f64, pos.y as f64),
+                DVec2::new(rect.min.x as f64, rect.min.y as f64),
+                DVec2::new(rect.width() as f64, rect.height() as f64),
+            );
+            ray_from_ndc(view_proj_inv, ndc, perspective)
+        };
+
+        // Move gizmo (accepted 2026-12-06): an arrow drag moves along its
+        // axis and takes the primary button from selection / table move.
+        let vp_gizmo = viewport.camera.view_proj(aspect);
+        let mut gizmo_busy = false;
+        if let Some(origin) = viewport.gizmo_origin {
+            use crate::viewport::move_gizmo as mg;
+            if response.drag_started_by(egui::PointerButton::Primary) && viewport.gizmo_drag.is_none() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    if let Some(ax) = mg::axis_at(vp_gizmo, rect, origin, pos) {
+                        if let Some(t) = mg::line_param(&make_ray(pos), origin, mg::AXES[ax]) {
+                            viewport.gizmo_drag = Some((ax, t, origin));
+                        }
+                    }
+                }
+            }
+            if let Some((ax, t0, o0)) = viewport.gizmo_drag {
+                gizmo_busy = true;
+                let offset = response
+                    .interact_pointer_pos()
+                    .or_else(|| response.hover_pos())
+                    .and_then(|pos| mg::line_param(&make_ray(pos), o0, mg::AXES[ax]))
+                    .map(|t| t - t0);
+                if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+                    viewport.gizmo_output = Some((ax, offset.or(viewport.gizmo_output.map(|g| g.1)).unwrap_or(0.0), true));
+                    viewport.gizmo_drag = None;
+                } else if let Some(off) = offset {
+                    viewport.gizmo_output = Some((ax, off, false));
+                }
+            }
+        }
+
+        // Rotary view (accepted 2026-12-07): a drag on the chuck turns the view.
+        let mut chuck_busy = false;
+        if let Some(cid) = viewport.chuck_object.filter(|_| !gizmo_busy) {
+            if response.drag_started_by(egui::PointerButton::Primary) && viewport.chuck_drag.is_none() {
+                let start = ui.input(|i| i.pointer.press_origin());
+                if let Some(p) = start.filter(|&p| chuck_under(scene, make_ray(p), cid)) {
+                    viewport.chuck_drag = Some((p.y, 0.0));
+                }
+            }
+            if let Some((y0, last)) = viewport.chuck_drag {
+                chuck_busy = true;
+                let px = response.interact_pointer_pos().map_or(last, |p| (y0 - p.y) as f64);
+                let done = response.drag_stopped() || !ui.input(|i| i.pointer.primary_down());
+                viewport.chuck_gesture = Some(crate::app::sim_machine_pose::ChuckGesture::Drag { px, done });
+                viewport.chuck_drag = (!done).then_some((y0, px));
+            }
+        }
+
+        // CAD-style: RMB orbit, MMB pan, LMB select / drag workpiece on table.
+        if gizmo_busy || chuck_busy {
+        } else if response.dragged_by(egui::PointerButton::Secondary) {
+            if viewport.orbit.drag != DragMode::Orbit {
+                viewport.orbit.begin_orbit();
+            }
+            let delta = response.drag_delta();
+            // Negate X (grab feel) and Y (drag-down → look down / pitch correct for Z-up).
+            viewport.orbit.on_drag(
+                &mut viewport.camera,
+                DVec2::new(-(delta.x as f64), -(delta.y as f64)),
+                DVec2::new(rect.width() as f64, rect.height() as f64),
+            );
+        } else if response.dragged_by(egui::PointerButton::Middle) {
+            if viewport.orbit.drag != DragMode::Pan {
+                viewport.orbit.begin_pan();
+            }
+            let delta = response.drag_delta();
+            viewport.orbit.on_drag(
+                &mut viewport.camera,
+                DVec2::new(delta.x as f64, delta.y as f64),
+                DVec2::new(rect.width() as f64, rect.height() as f64),
+            );
+        } else if response.dragged_by(egui::PointerButton::Primary) {
+            let table_z = table_top_z(scene);
+            if let Some(pos) = response.interact_pointer_pos() {
+                let ray = make_ray(pos);
+                let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
+                if viewport.orbit.drag != DragMode::MoveOnTable {
+                    if let Some(hit) = pick_scene(scene, ray, &world_of) {
+                        if scene
+                            .get(hit.object_id)
+                            .is_some_and(|o| o.kind.movable_on_table())
+                        {
+                            if let Some(plane_hit) = ray_hit_z_plane(ray, table_z) {
+                                scene.set_selection(Some(hit.object_id));
+                                selection_changed = true;
+                                viewport.orbit.begin_table_move(hit.object_id, plane_hit);
+                            }
+                        }
+                    }
+                }
+                if viewport.orbit.drag == DragMode::MoveOnTable {
+                    if let Some(plane_hit) = ray_hit_z_plane(ray, table_z) {
+                        if let Some(mv) = viewport.orbit.table_move {
+                            let delta = plane_hit - mv.last_hit;
+                            translate_object_xy(
+                                scene,
+                                cam_engine,
+                                viewport,
+                                mv.object_id,
+                                delta.x,
+                                delta.y,
+                            );
+                            viewport.orbit.table_move =
+                                Some(crate::viewport::orbit::TableMoveDrag {
+                                    object_id: mv.object_id,
+                                    last_hit: plane_hit,
+                                });
+                        }
+                    }
+                }
+            }
+        } else if response.drag_stopped() {
+            if viewport.orbit.drag == DragMode::MoveOnTable {
+                viewport.move_end_object = viewport.orbit.table_move.map(|m| m.object_id);
+            }
+            viewport.orbit.end();
+        }
+
+        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        if response.hovered() && scroll.abs() > 0.0 {
+            // Negate so egui scroll-up matches previous zoom-in direction; keep magnitude.
+            OrbitController::on_scroll(&mut viewport.camera, -(scroll as f64));
+        }
+
+        // Chain preview: the outline under the pointer (not while dragging).
+        viewport.hover_chain = match response.hover_pos() {
+            Some(pos) if viewport.orbit.drag == DragMode::None => {
+                let alt = ui.input(|i| i.modifiers.alt);
+                chain_at(scene, viewport.camera.view_proj(aspect), rect, pos, make_ray(pos), alt)
+            }
+            _ => None,
+        };
+        // Feature preview: the face under the pointer where no chain is.
+        viewport.hover_face = match response.hover_pos() {
+            Some(pos) if viewport.orbit.drag == DragMode::None && viewport.hover_chain.is_none() => {
+                let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
+                pick_face(scene, make_ray(pos), &world_of).map(|f| (f.face_id, f.body_id))
+            }
+            _ => None,
+        };
+
+        let on_chuck = response.clicked_by(egui::PointerButton::Primary)
+            && viewport.chuck_object.zip(response.interact_pointer_pos()).is_some_and(|(cid, p)| chuck_under(scene, make_ray(p), cid));
+        if on_chuck {
+            // Click +90°, Shift+click −90°, double-click back to 0°.
+            use crate::app::sim_machine_pose::ChuckGesture;
+            viewport.chuck_gesture = Some(if response.double_clicked() {
+                ChuckGesture::Reset
+            } else if ui.input(|i| i.modifiers.shift) {
+                ChuckGesture::Step(-1)
+            } else {
+                ChuckGesture::Step(1)
+            });
+        } else if response.clicked_by(egui::PointerButton::Primary)
+            && !matches!(viewport.orbit.drag, DragMode::MoveOnTable)
+        {
+            let node = response.interact_pointer_pos().and_then(|pos| {
+                crate::viewport::overlays::wcs_node_at(
+                    viewport.camera.view_proj(aspect),
+                    rect,
+                    overlay_opts.wcs_nodes,
+                    pos,
+                )
+            });
+            if let Some(p) = node {
+                // A WCS node takes the click (no selection change).
+                viewport.pending_wcs_node = Some(p);
+            } else if let Some(hc) = viewport.hover_chain.clone() {
+                // An outline edge takes the click: its whole chain.
+                let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+                viewport.pending_chain_pick = Some((hc, additive));
+                viewport.last_face_pick = None;
+                selection_changed = true;
+            } else if let Some(pos) = response.interact_pointer_pos() {
+                let multi = ui.input(|i| i.modifiers.command);
+                let additive = multi || ui.input(|i| i.modifiers.shift);
+                let ray = make_ray(pos);
+                let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
+                // M37: a click on a B-Rep face selects its feature (bodies are
+                // selected in the tree). Objects without faces (stock, table,
+                // fixtures, paths) keep object selection.
+                let face_hit = pick_face(scene, ray, &world_of);
+                if face_hit.is_some() {
+                    viewport.last_face_pick = face_hit;
+                    viewport.last_face_pick_additive = additive;
+                    selection_changed = true;
+                } else if let Some(hit) = pick_scene(scene, ray, &world_of) {
+                    viewport.last_face_pick = None;
+                    if multi {
+                        scene.toggle_selection_multi(hit.object_id);
+                    } else {
+                        scene.set_selection(Some(hit.object_id));
+                    }
+                    selection_changed = true;
+                } else if !multi {
+                    scene.set_selection(None);
+                    selection_changed = true;
+                }
+            }
+        }
+    }
+
+    let mut grid_in_gpu = false;
+    let mut paths_in_gpu = false;
+    if let Some(gpu) = gpu.as_mut() {
+        if let Some(rs) = frame.wgpu_render_state() {
+            let mut renderer = rs.renderer.write();
+            gpu.line_scale = pixels_per_point;
+            // M41: toolpaths go into the depth-tested 3D pass.
+            gpu.begin_toolpaths();
+            for (tp, spec) in
+                crate::viewport::overlays::toolpath_draw_specs(scene, toolpaths, &overlay_opts)
+            {
+                let key = crate::viewport::overlays::toolpath_gpu_key(tp, &spec);
+                let cut = spec.progress.map(|p| p * tp.total_length());
+                gpu.push_toolpath(tp.id, key, cut, || {
+                    crate::viewport::overlays::toolpath_path_instances(tp, &spec)
+                });
+            }
+            gpu.end_toolpaths();
+            if let Some(tex) = gpu.render(
+                scene,
+                &viewport.camera,
+                viewport.display_mode,
+                [pixel_w, pixel_h],
+                aspect,
+                viewport.show_grid,
+                &mut renderer,
+            ) {
+                grid_in_gpu = viewport.show_grid;
+                paths_in_gpu = true;
+                ui.painter().image(
+                    tex,
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+        }
+    } else {
+        ui.painter()
+            .rect_filled(rect, 0.0, egui::Color32::from_gray(30));
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "wgpu nicht verfügbar — mit WGPU-Renderer starten",
+            egui::FontId::proportional(16.0),
+            egui::Color32::LIGHT_GRAY,
+        );
+    }
+
+    let mut overlay_opts = overlay_opts;
+    // Grid is the bottom GPU layer (depth-tested); skip the egui overlay grid.
+    if grid_in_gpu {
+        overlay_opts.show_grid = false;
+    }
+    overlay_opts.toolpaths_in_gpu = paths_in_gpu;
+    crate::viewport::overlays::draw(
+        ui,
+        rect,
+        &viewport.camera,
+        aspect,
+        scene,
+        toolpaths,
+        tool_preview,
+        overlay_opts,
+    );
+    if let Some(hc) = &viewport.hover_chain {
+        let vp = viewport.camera.view_proj(aspect);
+        let pts: Vec<egui::Pos2> = hc
+            .chain
+            .points
+            .iter()
+            .chain(hc.chain.points.first().filter(|_| hc.chain.closed))
+            .filter_map(|p| crate::viewport::overlays::project(vp, hc.world.transform_point3(*p), rect))
+            .collect();
+        let color = egui::Color32::from_rgb(255, 150, 30);
+        ui.painter_at(rect).add(egui::Shape::line(pts, egui::Stroke::new(3.0, color)));
+    }
+
+    // Move gizmo on top of the scene.
+    if let Some(origin) = viewport.gizmo_origin {
+        let vp = viewport.camera.view_proj(aspect);
+        let hot = viewport.gizmo_drag.map(|d| d.0).or_else(|| {
+            ui.input(|i| i.pointer.hover_pos())
+                .filter(|p| rect.contains(*p))
+                .and_then(|p| crate::viewport::move_gizmo::axis_at(vp, rect, origin, p))
+        });
+        crate::viewport::move_gizmo::draw(&ui.painter_at(rect), vp, rect, origin, hot);
+    }
+    selection_changed
+}
+
+#[cfg(test)]
+mod zoom_model_tests {
+    use super::*;
+    use crate::geometry::bounding_box::Aabb;
+    use crate::scene::object::{ObjectKind, SceneObject};
+
+    fn obj(id: u64, kind: ObjectKind, min: DVec3, max: DVec3) -> SceneObject {
+        let mut o = SceneObject::new(CadObjectId(id), "o", kind);
+        o.bounding_box = Some(Aabb { min, max });
+        o
+    }
+
+    #[test]
+    fn zoom_on_model_frames_the_workpiece_not_the_table() {
+        let mut scene = Scene::new();
+        scene
+            .add(obj(1, ObjectKind::MachineTable, DVec3::new(-500.0, -300.0, -50.0), DVec3::new(500.0, 300.0, 0.0)))
+            .unwrap();
+        scene
+            .add(obj(2, ObjectKind::Fixture, DVec3::new(-80.0, -20.0, 0.0), DVec3::new(-60.0, 20.0, 30.0)))
+            .unwrap();
+        scene
+            .add(obj(3, ObjectKind::Part, DVec3::new(0.0, 0.0, 0.0), DVec3::new(50.0, 40.0, 20.0)))
+            .unwrap();
+        scene
+            .add(obj(4, ObjectKind::Stock, DVec3::new(-1.0, -1.0, 0.0), DVec3::new(51.0, 41.0, 21.0)))
+            .unwrap();
+        let bb = workpiece_bounds(&scene).unwrap();
+        assert_eq!(bb.min, DVec3::new(-1.0, -1.0, 0.0));
+        assert_eq!(bb.max, DVec3::new(51.0, 41.0, 21.0));
+        // Only a table: fall back to the whole scene.
+        let mut only_table = Scene::new();
+        only_table
+            .add(obj(1, ObjectKind::MachineTable, DVec3::splat(-1.0), DVec3::splat(1.0)))
+            .unwrap();
+        assert!(workpiece_bounds(&only_table).is_none());
+        assert!(scene_bounds(&only_table).is_some());
+    }
+}

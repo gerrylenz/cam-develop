@@ -1,0 +1,241 @@
+//! CAM project file — save / load session without the STEP document (Phase 21).
+//!
+//! Format: JSON `.camproj`. Rebuilds stock, toolpaths, tools and optional
+//! machine placeholders into the current scene after load.
+
+use crate::cam::engine::CamEngineSnapshot;
+use crate::cam::stock::StockBox;
+use crate::cam::tool::CuttingToolSpec;
+use crate::cam::toolpath::Toolpath;
+use crate::scene::object_id::{ToolId, ToolpathId};
+use crate::scene::transform::Transform3;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Current write version. Version 1 files still load (plan fields default empty);
+/// version 2 files have no workpiece placement (the STEP is not re-imported).
+pub const CAM_PROJECT_VERSION: u32 = 3;
+pub const CAM_PROJECT_VERSION_MIN: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CamProjectFile {
+    pub version: u32,
+    /// Optional hint — STEP is not embedded; reopen separately if needed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_path: Option<PathBuf>,
+    pub toolpaths: Vec<Toolpath>,
+    pub tools: Vec<CuttingToolSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock: Option<StockBox>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_toolpath: Option<ToolpathId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tool: Option<ToolId>,
+    pub playback: PlaybackSnapshot,
+    pub view: ViewSnapshot,
+    pub machine: MachineSnapshot,
+    /// Workpiece material of the stock (`None`: earlier files — aluminium).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<crate::cam::tool_library::Material>,
+    /// Prompt 8 CAM plan (features, setups, operations, WCS table).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cam_plan: Option<CamEngineSnapshot>,
+    /// Version 3: which STEP file in which pose and where on the table — the
+    /// plan is stored in table coordinates, so loading re-imports the part there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workpiece: Option<WorkpiecePlacement>,
+}
+
+/// The workpiece of a project: the STEP file (not embedded), the pose it was
+/// imported in (file → model, „Seite auf Tisch“ / „Z ±90°“) and its XY move on
+/// the table since that import (table middle + drags).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkpiecePlacement {
+    pub step_path: PathBuf,
+    /// `step_path` relative to the project file's folder (moved folders).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_path_relative: Option<PathBuf>,
+    /// Column-major 4×4 pose matrix (glam `DMat4::to_cols_array`).
+    pub pose: [f64; 16],
+    pub offset_xy: [f64; 2],
+    /// blake3 of the STEP file at save time (hex) and its size in bytes.
+    pub step_blake3: String,
+    pub step_size: u64,
+}
+
+/// blake3 (hex) and size of a file — tells a changed STEP file apart.
+pub fn file_fingerprint(path: &Path) -> std::io::Result<(String, u64)> {
+    let bytes = fs::read(path)?;
+    Ok((blake3::hash(&bytes).to_hex().to_string(), bytes.len() as u64))
+}
+
+/// `target` relative to the folder `base` (`None`: different roots).
+pub fn relative_path(target: &Path, base: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let t: Vec<Component> = target.components().collect();
+    let b: Vec<Component> = base.components().collect();
+    if t.first() != b.first() {
+        return None;
+    }
+    let common = t.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let mut out = PathBuf::new();
+    for _ in common..b.len() {
+        out.push("..");
+    }
+    for c in &t[common..] {
+        out.push(c.as_os_str());
+    }
+    Some(out)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaybackSnapshot {
+    pub progress: f64,
+    pub speed: f64,
+    pub loop_playback: bool,
+    /// Programmed F/rapid timing (Phase 34).
+    #[serde(default)]
+    pub use_feed_time: bool,
+    /// Multiplier on programmed time (Phase 34).
+    #[serde(default = "default_time_scale")]
+    pub time_scale: f64,
+    #[serde(default = "default_true")]
+    pub pause_on_m0: bool,
+    #[serde(default)]
+    pub pause_on_m1: bool,
+}
+
+fn default_time_scale() -> f64 {
+    10.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ViewSnapshot {
+    pub show_stock: bool,
+    pub show_tool_mesh: bool,
+    pub show_tool_holder: bool,
+    pub show_tool_preview: bool,
+    pub show_machining_progress: bool,
+    pub show_remaining_mesh: bool,
+    pub show_heightfield_wire: bool,
+    pub show_occupancy: bool,
+    #[serde(default)]
+    pub show_octree: bool,
+    #[serde(default = "default_true")]
+    pub show_path_scan_markers: bool,
+    #[serde(default = "default_true")]
+    pub show_program_stops: bool,
+    /// Color feed path by F (Phase 44); default off.
+    #[serde(default)]
+    pub show_feed_colors: bool,
+    /// Draw T-change markers (Phase 45).
+    #[serde(default = "default_true")]
+    pub show_tool_changes: bool,
+    pub show_collision_zone: bool,
+    pub show_machine_table: bool,
+    pub show_fixtures: bool,
+    #[serde(default = "default_true")]
+    pub show_clearance_plane: bool,
+    pub heightfield_resolution: usize,
+    pub occupancy_resolution: usize,
+    #[serde(default = "default_octree_max_depth")]
+    pub octree_max_depth: u8,
+    #[serde(default = "default_true")]
+    pub clearance_enabled: bool,
+    #[serde(default = "default_clearance_z")]
+    pub clearance_z: f64,
+    #[serde(default = "default_clearance_offset")]
+    pub clearance_offset: f64,
+    #[serde(default = "default_true")]
+    pub show_work_envelope: bool,
+    #[serde(default = "default_true")]
+    pub work_envelope_enabled: bool,
+    /// Read for old files only: the work envelope is machine data since
+    /// 2026-12-06 (Setup → Arbeitsraum), no longer derived from the stock.
+    #[serde(default = "default_work_envelope_margin")]
+    pub work_envelope_margin: f64,
+    /// Written for information (the box in effect); ignored when loading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_envelope: Option<crate::geometry::bounding_box::Aabb>,
+    #[serde(default = "default_true")]
+    pub show_wcs: bool,
+    #[serde(default = "default_wcs_origin")]
+    pub wcs_origin: [f64; 3],
+    /// Offset applied by „Bahn an WCS legen“ (Phase 37).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wcs_place_offset: Option<[f64; 3]>,
+    /// Auto-place imported NC onto WCS (Phase 41).
+    #[serde(default)]
+    pub auto_place_on_wcs: bool,
+    /// The part is clamped in the chuck of the rotary axis (2026-12-06).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotary_mount: Option<crate::cam::machine_kinematics::RotaryMount>,
+}
+
+fn default_octree_max_depth() -> u8 {
+    5
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_clearance_z() -> f64 {
+    20.0
+}
+
+fn default_clearance_offset() -> f64 {
+    5.0
+}
+
+fn default_work_envelope_margin() -> f64 {
+    20.0
+}
+
+fn default_wcs_origin() -> [f64; 3] {
+    [0.0, 0.0, 0.0]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MachineSnapshot {
+    pub include_table: bool,
+    pub include_fixtures: bool,
+    /// Local transforms of fixture objects (same order as created ±X).
+    #[serde(default)]
+    pub fixture_transforms: Vec<Transform3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_transform: Option<Transform3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plate: Option<crate::cam::sacrificial_plate::SacrificialPlate>,
+    /// Confirmed clamping per setup id (0 = without setup).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub clamping: std::collections::BTreeMap<u64, crate::cam::confirmation::ClampingConfirmation>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CamProjectError {
+    #[error("Datei lesen/schreiben: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("Nicht unterstützte Projektversion {0} (erwartet {CAM_PROJECT_VERSION})")]
+    Version(u32),
+    #[error("{0}")]
+    Other(String),
+}
+
+pub fn save_cam_project(path: &Path, project: &CamProjectFile) -> Result<(), CamProjectError> {
+    let text = serde_json::to_string_pretty(project)?;
+    fs::write(path, text)?;
+    Ok(())
+}
+
+pub fn load_cam_project(path: &Path) -> Result<CamProjectFile, CamProjectError> {
+    let text = fs::read_to_string(path)?;
+    let project: CamProjectFile = serde_json::from_str(&text)?;
+    if project.version < CAM_PROJECT_VERSION_MIN || project.version > CAM_PROJECT_VERSION {
+        return Err(CamProjectError::Version(project.version));
+    }
+    Ok(project)
+}

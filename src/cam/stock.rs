@@ -1,0 +1,926 @@
+//! Stock solid for rest-material initialization (Phase 9 + F4/F5).
+//!
+//! # Geometry sources
+//!
+//! The session stock is **not** an OCCT B-Rep. Available representations:
+//!
+//! | Shape | Meaning | Accuracy |
+//! |-------|---------|----------|
+//! | [`StockShape::Aabb`] | World axis-aligned box (legacy) | Exact for that box; **over-approximates** a rotated workpiece |
+//! | [`StockShape::OrientedBox`] | Rectangular solid with world orientation | Exact for a rotated/tilted rectangular blank |
+//! | [`StockShape::Occupancy`] | Coarse voxel solid in a world AABB | Approximate; cell size = AABB / resolution |
+//! | [`StockShape::Cylinder`] | Round blank (axis world Z) | Exact; the envelope AABB holds air in its corners |
+//!
+//! The world AABB (`StockBox::aabb`) is always a **search bounds** envelope.
+//! HeightField initialization must use [`StockBox::contains_world`] / column
+//! queries — never treat the envelope alone as material when a tighter shape exists.
+//!
+//! # Session policy
+//!
+//! - Prefer [`StockBox::try_from_world_meshes`] → `Occupancy` when workpiece body
+//!   meshes are closed/manifold and have positive volume.
+//! - Otherwise fall back to [`StockBox::from_aabb`] (`StockShape::Aabb`) and record why.
+
+use crate::geometry::bounding_box::Aabb;
+use crate::geometry::mesh_metrics::triangle_mesh_volume;
+use crate::geometry::spatial_query::{point_inside_triangle_mesh, triangle_mesh_usable_as_solid};
+use glam::{DVec3, dvec3};
+use serde::{Deserialize, Serialize};
+
+/// Why mesh→Occupancy stock could not be built (session falls back to AABB).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StockMeshReject {
+    NoBodyMesh,
+    NotManifoldClosed,
+    DegenerateVolume,
+    EmptyOccupancy,
+}
+
+impl StockMeshReject {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::NoBodyMesh => "kein Körper-Mesh",
+            Self::NotManifoldClosed => "Mesh nicht geschlossen/manifold",
+            Self::DegenerateVolume => "Mesh-Volumen zu klein / unzuverlässig",
+            Self::EmptyOccupancy => "Occupancy ohne Materialzellen",
+        }
+    }
+}
+
+/// How to choose occupancy grid density.
+#[derive(Debug, Clone, Copy)]
+pub enum OccupancyBuildRequest {
+    /// Legacy: isotropic `n×n×n` (clamped 4…128).
+    Fixed(usize),
+    /// Target max cell edge [mm]; `max_cells_per_axis` is the hard cap.
+    MaxCellMm {
+        max_cell_mm: f64,
+        max_cells_per_axis: usize,
+    },
+}
+
+/// Actual grid produced by an occupancy build (for accuracy reporting).
+#[derive(Debug, Clone, Copy)]
+pub struct OccupancyBuildReport {
+    pub nx: usize,
+    pub ny: usize,
+    pub nz: usize,
+    /// Cell edge lengths [mm] along world X/Y/Z of the envelope.
+    pub cell_mm: DVec3,
+    pub requested_max_cell_mm: Option<f64>,
+    /// True if the cell-cap forced a larger cell than requested.
+    pub capped: bool,
+}
+
+/// True stock solid inside the search AABB.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StockShape {
+    /// Material = entire [`StockBox::aabb`] (legacy default).
+    Aabb,
+    /// Rectangular blank: center + orthonormal axes + half-extents (local XYZ).
+    OrientedBox {
+        center: DVec3,
+        x: DVec3,
+        y: DVec3,
+        z: DVec3,
+        half_extents: DVec3,
+    },
+    /// Round blank: axis through `center` along `axis` (world X, Y or Z;
+    /// older files: Z), `radius`, `half_len` either side of `center` along
+    /// it. The envelope AABB is its exact bounding box.
+    Cylinder {
+        center: DVec3,
+        radius: f64,
+        half_len: f64,
+        #[serde(default = "cylinder_axis_default")]
+        axis: DVec3,
+    },
+    /// Voxel occupancy, row-major `ix + iy*nx + iz*nx*ny`, inside `bounds`.
+    Occupancy {
+        bounds: Aabb,
+        nx: usize,
+        ny: usize,
+        nz: usize,
+        occupied: Vec<bool>,
+    },
+}
+
+fn cylinder_axis_default() -> DVec3 {
+    DVec3::Z
+}
+
+/// Two unit vectors across `axis` (an orthonormal frame with it).
+pub fn cylinder_basis(axis: DVec3) -> (DVec3, DVec3) {
+    let a = if axis.length_squared() < 1e-12 { DVec3::Z } else { axis.normalize() };
+    let e1 = if a.x.abs() < 0.9 { DVec3::X.cross(a).normalize() } else { DVec3::Y.cross(a).normalize() };
+    (e1, a.cross(e1))
+}
+
+impl Default for StockShape {
+    fn default() -> Self {
+        Self::Aabb
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StockBox {
+    /// Search / envelope AABB in world (always valid).
+    pub aabb: Aabb,
+    /// Extra margin applied when created from a part AABB.
+    pub margin: f64,
+    /// No allowance below: the underside is the part's underside.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bottom_flush: bool,
+    /// Actual material solid (defaults to filling `aabb`).
+    #[serde(default)]
+    pub shape: StockShape,
+}
+
+impl StockBox {
+    pub fn from_aabb(aabb: Aabb, margin: f64) -> Self {
+        let m = DVec3::splat(margin.max(0.0));
+        Self {
+            aabb: Aabb {
+                min: aabb.min - m,
+                max: aabb.max + m,
+            },
+            margin,
+            bottom_flush: false,
+            shape: StockShape::Aabb,
+        }
+    }
+
+    /// Round blank standing on world Z: centre of its underside `base`,
+    /// diameter `d`, height `h`.
+    pub fn cylinder(base: DVec3, d: f64, h: f64) -> Self {
+        let r = 0.5 * d.max(0.0);
+        let h = h.max(0.0);
+        Self {
+            aabb: Aabb {
+                min: base - dvec3(r, r, 0.0),
+                max: base + dvec3(r, r, h),
+            },
+            margin: 0.0,
+            bottom_flush: false,
+            shape: StockShape::Cylinder {
+                center: base + dvec3(0.0, 0.0, 0.5 * h),
+                radius: r,
+                half_len: 0.5 * h,
+                axis: DVec3::Z,
+            },
+        }
+    }
+
+    /// Round blank along `axis` (world X, Y or Z): centre `center`,
+    /// diameter `d`, length `len` (2026-12-06).
+    pub fn cylinder_along(center: DVec3, axis: DVec3, d: f64, len: f64) -> Self {
+        let r = 0.5 * d.max(0.0);
+        let half = 0.5 * len.max(0.0);
+        let a = if axis.length_squared() < 1e-12 { DVec3::Z } else { axis.normalize() };
+        let ext = a.abs() * half + (DVec3::ONE - a.abs()) * r;
+        Self {
+            aabb: Aabb { min: center - ext, max: center + ext },
+            margin: 0.0,
+            bottom_flush: false,
+            shape: StockShape::Cylinder { center, radius: r, half_len: half, axis: a },
+        }
+    }
+
+    #[cfg(test)]
+    /// Rectangular blank with arbitrary orientation. Envelope AABB is the OBB hull.
+    pub fn from_oriented_box(
+        center: DVec3,
+        x: DVec3,
+        y: DVec3,
+        z: DVec3,
+        half_extents: DVec3,
+    ) -> Self {
+        let x = x.normalize_or_zero();
+        let y = y.normalize_or_zero();
+        let z = z.normalize_or_zero();
+        let hx = half_extents.x.abs();
+        let hy = half_extents.y.abs();
+        let hz = half_extents.z.abs();
+        let corners = obb_corners(center, x, y, z, dvec3(hx, hy, hz));
+        let mut min = DVec3::splat(f64::INFINITY);
+        let mut max = DVec3::splat(f64::NEG_INFINITY);
+        for c in corners {
+            min = min.min(c);
+            max = max.max(c);
+        }
+        Self {
+            aabb: Aabb { min, max },
+            margin: 0.0,
+            bottom_flush: false,
+            shape: StockShape::OrientedBox {
+                center,
+                x,
+                y,
+                z,
+                half_extents: dvec3(hx, hy, hz),
+            },
+        }
+    }
+
+    #[cfg(test)]
+    /// Build an occupancy solid by sampling `contains` on a regular grid inside `bounds`.
+    ///
+    /// Cell size = `bounds.size() / (nx,ny,nz)`. Material-free cells stay empty.
+    pub fn from_occupancy_sample(
+        bounds: Aabb,
+        resolution: usize,
+        contains: impl FnMut(DVec3) -> bool,
+    ) -> Self {
+        let n = resolution.clamp(4, 128);
+        Self::from_occupancy_sample_dims(bounds, n, n, n, contains)
+    }
+
+    /// Anisotropic occupancy grid (per-axis cell counts).
+    pub fn from_occupancy_sample_dims(
+        bounds: Aabb,
+        nx: usize,
+        ny: usize,
+        nz: usize,
+        mut contains: impl FnMut(DVec3) -> bool,
+    ) -> Self {
+        let nx = nx.clamp(4, 128);
+        let ny = ny.clamp(4, 128);
+        let nz = nz.clamp(4, 128);
+        let size = bounds.size();
+        let mut occupied = vec![false; nx * ny * nz];
+        for iz in 0..nz {
+            for iy in 0..ny {
+                for ix in 0..nx {
+                    let p = dvec3(
+                        bounds.min.x + (ix as f64 + 0.5) * size.x / nx as f64,
+                        bounds.min.y + (iy as f64 + 0.5) * size.y / ny as f64,
+                        bounds.min.z + (iz as f64 + 0.5) * size.z / nz as f64,
+                    );
+                    occupied[ix + iy * nx + iz * nx * ny] = contains(p);
+                }
+            }
+        }
+        Self {
+            aabb: bounds,
+            margin: 0.0,
+            bottom_flush: false,
+            shape: StockShape::Occupancy {
+                bounds,
+                nx,
+                ny,
+                nz,
+                occupied,
+            },
+        }
+    }
+
+    /// Plan occupancy dimensions from envelope size and a max cell edge [mm].
+    ///
+    /// Returns `(nx, ny, nz, cell_mm, capped)` where `capped` means at least one
+    /// axis hit `max_cells_per_axis` so the actual cell is **larger** than requested.
+    /// Plan RestVolume3D / Occupancy grid dimensions.
+    ///
+    /// Productive callers pass `max_cells_per_axis = 128` (Phase 10–12 default).
+    /// Diagnostic studies (Phase 12.7) may pass 192/256; the hard ceiling is 512.
+    pub fn plan_occupancy_dims(
+        bounds: &Aabb,
+        max_cell_mm: f64,
+        max_cells_per_axis: usize,
+    ) -> (usize, usize, usize, DVec3, bool) {
+        let max_n = max_cells_per_axis.clamp(8, 512);
+        let size = bounds.size();
+        let max_cell = max_cell_mm.max(1e-6);
+        let mut capped = false;
+        let mut dim = |extent: f64| -> usize {
+            if extent < 1e-9 {
+                return 8;
+            }
+            let want = (extent / max_cell).ceil() as usize;
+            let n = want.clamp(8, max_n);
+            if n < want {
+                capped = true;
+            }
+            n
+        };
+        let nx = dim(size.x);
+        let ny = dim(size.y);
+        let nz = dim(size.z);
+        let cell = dvec3(size.x / nx as f64, size.y / ny as f64, size.z / nz as f64);
+        (nx, ny, nz, cell, capped)
+    }
+
+    #[cfg(test)]
+    /// Build Occupancy stock from one or more **world-space** closed body meshes.
+    ///
+    /// Rejects open / non-manifold / zero-volume meshes instead of inventing a
+    /// fake solid. Multi-body: a cell is occupied if inside **any** mesh (union).
+    ///
+    /// Legacy: fixed isotropic `resolution` (clamped 4…128).
+    pub fn try_from_world_meshes(
+        meshes: &[(Vec<DVec3>, Vec<u32>)],
+        margin: f64,
+        resolution: usize,
+    ) -> Result<Self, StockMeshReject> {
+        Self::try_from_world_meshes_ex(meshes, margin, OccupancyBuildRequest::Fixed(resolution))
+            .map(|(s, _)| s)
+    }
+
+    /// Occupancy from meshes with either fixed resolution or max cell size [mm].
+    pub fn try_from_world_meshes_ex(
+        meshes: &[(Vec<DVec3>, Vec<u32>)],
+        margin: f64,
+        request: OccupancyBuildRequest,
+    ) -> Result<(Self, OccupancyBuildReport), StockMeshReject> {
+        if meshes.is_empty() {
+            return Err(StockMeshReject::NoBodyMesh);
+        }
+        let mut min = DVec3::splat(f64::INFINITY);
+        let mut max = DVec3::splat(f64::NEG_INFINITY);
+        let mut any_vert = false;
+        let mut total_vol = 0.0;
+        let mut prepared: Vec<(Vec<DVec3>, Vec<u32>)> = Vec::with_capacity(meshes.len());
+        for (verts, indices) in meshes {
+            if verts.is_empty() || indices.len() < 3 {
+                return Err(StockMeshReject::NoBodyMesh);
+            }
+            // Weld tessellation seams; accept near-closed display meshes.
+            let Some((pv, pi)) = triangle_mesh_usable_as_solid(verts, indices, 1e-4) else {
+                return Err(StockMeshReject::NotManifoldClosed);
+            };
+            let vol = triangle_mesh_volume(&pv, &pi);
+            if vol < 1e-9 {
+                return Err(StockMeshReject::DegenerateVolume);
+            }
+            total_vol += vol;
+            for v in &pv {
+                min = min.min(*v);
+                max = max.max(*v);
+                any_vert = true;
+            }
+            prepared.push((pv, pi));
+        }
+        if !any_vert || total_vol < 1e-9 {
+            return Err(StockMeshReject::DegenerateVolume);
+        }
+        let m = margin.max(0.0);
+        let bounds = Aabb {
+            min: min - DVec3::splat(m),
+            max: max + DVec3::splat(m),
+        };
+        let aabb_vol = {
+            let s = bounds.size();
+            (s.x * s.y * s.z).max(1e-12)
+        };
+        // Volume must be a plausible fraction of the envelope (guards open shells).
+        if total_vol < aabb_vol * 1e-6 {
+            return Err(StockMeshReject::DegenerateVolume);
+        }
+        let (nx, ny, nz, cell_mm, capped, requested) = match request {
+            OccupancyBuildRequest::Fixed(n) => {
+                let n = n.clamp(4, 128);
+                let s = bounds.size();
+                (
+                    n,
+                    n,
+                    n,
+                    dvec3(s.x / n as f64, s.y / n as f64, s.z / n as f64),
+                    false,
+                    None,
+                )
+            }
+            OccupancyBuildRequest::MaxCellMm {
+                max_cell_mm,
+                max_cells_per_axis,
+            } => {
+                let (nx, ny, nz, cell, capped) =
+                    Self::plan_occupancy_dims(&bounds, max_cell_mm, max_cells_per_axis);
+                (nx, ny, nz, cell, capped, Some(max_cell_mm))
+            }
+        };
+        let stock = Self::from_occupancy_sample_dims(bounds, nx, ny, nz, |p| {
+            prepared
+                .iter()
+                .any(|(v, i)| point_inside_triangle_mesh(p, v, i))
+        });
+        match &stock.shape {
+            StockShape::Occupancy { occupied, .. } => {
+                if !occupied.iter().any(|&o| o) {
+                    return Err(StockMeshReject::EmptyOccupancy);
+                }
+            }
+            _ => return Err(StockMeshReject::EmptyOccupancy),
+        }
+        let report = OccupancyBuildReport {
+            nx,
+            ny,
+            nz,
+            cell_mm,
+            requested_max_cell_mm: requested,
+            capped,
+        };
+        Ok((Self { margin: m, ..stock }, report))
+    }
+
+    #[cfg(test)]
+    /// Occupancy cell size [mm] if shape is Occupancy.
+    pub fn occupancy_cell_mm(&self) -> Option<DVec3> {
+        match &self.shape {
+            StockShape::Occupancy {
+                bounds, nx, ny, nz, ..
+            } => {
+                let s = bounds.size();
+                Some(dvec3(
+                    s.x / (*nx as f64).max(1.0),
+                    s.y / (*ny as f64).max(1.0),
+                    s.z / (*nz as f64).max(1.0),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn is_occupancy(&self) -> bool {
+        matches!(self.shape, StockShape::Occupancy { .. })
+    }
+
+    pub fn shape_kind_label(&self) -> &'static str {
+        match self.shape {
+            StockShape::Aabb => "Aabb",
+            StockShape::OrientedBox { .. } => "OrientedBox",
+            StockShape::Cylinder { .. } => "Cylinder",
+            StockShape::Occupancy { .. } => "Occupancy",
+        }
+    }
+
+    pub fn size(&self) -> DVec3 {
+        self.aabb.size()
+    }
+
+    #[cfg(test)]
+    pub fn volume(&self) -> f64 {
+        match &self.shape {
+            StockShape::Aabb => {
+                let s = self.size();
+                s.x * s.y * s.z
+            }
+            StockShape::OrientedBox { half_extents, .. } => {
+                8.0 * half_extents.x * half_extents.y * half_extents.z
+            }
+            StockShape::Cylinder { radius, half_len, .. } => {
+                std::f64::consts::PI * radius * radius * 2.0 * half_len
+            }
+            StockShape::Occupancy {
+                bounds,
+                nx,
+                ny,
+                nz,
+                occupied,
+            } => {
+                let cell = bounds.size().x / *nx as f64
+                    * (bounds.size().y / *ny as f64)
+                    * (bounds.size().z / *nz as f64);
+                occupied.iter().filter(|&&o| o).count() as f64 * cell
+            }
+        }
+    }
+
+    /// True if world point is inside the **actual** stock solid (not merely the envelope).
+    pub fn contains_world(&self, p: DVec3) -> bool {
+        match &self.shape {
+            StockShape::Aabb => point_in_aabb(p, &self.aabb),
+            StockShape::OrientedBox {
+                center,
+                x,
+                y,
+                z,
+                half_extents,
+            } => {
+                let d = p - *center;
+                let lx = d.dot(*x).abs();
+                let ly = d.dot(*y).abs();
+                let lz = d.dot(*z).abs();
+                lx <= half_extents.x + 1e-9
+                    && ly <= half_extents.y + 1e-9
+                    && lz <= half_extents.z + 1e-9
+            }
+            StockShape::Cylinder { center, radius, half_len, axis } => {
+                let d = p - *center;
+                let along = d.dot(*axis);
+                along.abs() <= half_len + 1e-9 && d.length_squared() - along * along <= (radius + 1e-9) * (radius + 1e-9)
+            }
+            StockShape::Occupancy {
+                bounds,
+                nx,
+                ny,
+                nz,
+                occupied,
+            } => {
+                if !point_in_aabb(p, bounds) {
+                    return false;
+                }
+                let size = bounds.size();
+                if size.x < 1e-12 || size.y < 1e-12 || size.z < 1e-12 {
+                    return false;
+                }
+                let ix = ((p.x - bounds.min.x) / size.x * *nx as f64).floor() as isize;
+                let iy = ((p.y - bounds.min.y) / size.y * *ny as f64).floor() as isize;
+                let iz = ((p.z - bounds.min.z) / size.z * *nz as f64).floor() as isize;
+                if ix < 0
+                    || iy < 0
+                    || iz < 0
+                    || ix >= *nx as isize
+                    || iy >= *ny as isize
+                    || iz >= *nz as isize
+                {
+                    return false;
+                }
+                occupied[ix as usize + iy as usize * *nx + iz as usize * *nx * *ny]
+            }
+        }
+    }
+
+    /// World corners used to derive projected UV bounds (shape hull, not inflated empty corners
+    /// beyond the solid — for `Aabb` shape this is the envelope itself).
+    pub fn solid_corners(&self) -> Vec<DVec3> {
+        match &self.shape {
+            StockShape::Aabb => aabb_corners(&self.aabb).to_vec(),
+            StockShape::OrientedBox {
+                center,
+                x,
+                y,
+                z,
+                half_extents,
+            } => obb_corners(*center, *x, *y, *z, *half_extents).to_vec(),
+            StockShape::Cylinder { center, radius, half_len, axis } => {
+                // Circumscribed 32-gon at both ends: its hull holds the solid.
+                let n = 32;
+                let rr = radius / (std::f64::consts::PI / n as f64).cos();
+                let (e1, e2) = cylinder_basis(*axis);
+                let mut out = Vec::with_capacity(2 * n);
+                for k in 0..n {
+                    let a = 2.0 * std::f64::consts::PI * k as f64 / n as f64;
+                    for dz in [-*half_len, *half_len] {
+                        out.push(*center + e1 * (rr * a.cos()) + e2 * (rr * a.sin()) + *axis * dz);
+                    }
+                }
+                out
+            }
+            StockShape::Occupancy {
+                bounds,
+                nx,
+                ny,
+                nz,
+                occupied,
+            } => {
+                // Corners of occupied cells (sampled); fall back to bounds if empty.
+                let mut out = Vec::new();
+                let size = bounds.size();
+                let sx = size.x / *nx as f64;
+                let sy = size.y / *ny as f64;
+                let sz = size.z / *nz as f64;
+                for iz in 0..*nz {
+                    for iy in 0..*ny {
+                        for ix in 0..*nx {
+                            if !occupied[ix + iy * *nx + iz * *nx * *ny] {
+                                continue;
+                            }
+                            let min = dvec3(
+                                bounds.min.x + ix as f64 * sx,
+                                bounds.min.y + iy as f64 * sy,
+                                bounds.min.z + iz as f64 * sz,
+                            );
+                            let max = min + dvec3(sx, sy, sz);
+                            out.extend(aabb_corners(&Aabb { min, max }));
+                        }
+                    }
+                }
+                if out.is_empty() {
+                    aabb_corners(bounds).to_vec()
+                } else {
+                    out
+                }
+            }
+        }
+    }
+
+    /// Intersection of the approach ray `origin + t * dir` with the solid as local-Z interval
+    /// when `origin` has local z=0 and `dir` is the unit approach (CutFrame +Z).
+    ///
+    /// Returns `(t_enter, t_exit)` in the same parameter as local Z, or `None` if empty.
+    pub fn ray_solid_interval(&self, origin: DVec3, dir: DVec3) -> Option<(f64, f64)> {
+        match &self.shape {
+            StockShape::Aabb => ray_aabb_interval(origin, dir, &self.aabb),
+            StockShape::OrientedBox {
+                center,
+                x,
+                y,
+                z,
+                half_extents,
+            } => {
+                // Transform ray into OBB local (AABB at origin ± half).
+                let o = origin - *center;
+                let o_l = dvec3(o.dot(*x), o.dot(*y), o.dot(*z));
+                let d_l = dvec3(dir.dot(*x), dir.dot(*y), dir.dot(*z));
+                let local_bb = Aabb {
+                    min: -*half_extents,
+                    max: *half_extents,
+                };
+                ray_aabb_interval(o_l, d_l, &local_bb)
+            }
+            StockShape::Cylinder { center, radius, half_len, axis } => {
+                // In the cylinder's own frame (its axis as local Z).
+                let (e1, e2) = cylinder_basis(*axis);
+                let to = |v: DVec3| DVec3::new(v.dot(e1), v.dot(e2), v.dot(*axis));
+                ray_cylinder_interval(to(origin - *center), to(dir), *radius, *half_len)
+            }
+            StockShape::Occupancy { .. } => {
+                // Analytical ray–voxel is heavy; caller should use column sampling via contains.
+                None
+            }
+        }
+    }
+
+    /// Sample column along `dir` between `t_lo`..`t_hi` using `contains_world`.
+    /// Returns `(t_min_hit, t_max_hit)` or None.
+    pub fn sample_column_interval(
+        &self,
+        origin: DVec3,
+        dir: DVec3,
+        t_lo: f64,
+        t_hi: f64,
+        steps: usize,
+    ) -> Option<(f64, f64)> {
+        if let Some(iv) = self.ray_solid_interval(origin, dir) {
+            return Some(iv);
+        }
+        let steps = steps.max(8);
+        let mut t_min = f64::INFINITY;
+        let mut t_max = f64::NEG_INFINITY;
+        for i in 0..=steps {
+            let t = t_lo + (t_hi - t_lo) * (i as f64 / steps as f64);
+            let p = origin + dir * t;
+            if self.contains_world(p) {
+                t_min = t_min.min(t);
+                t_max = t_max.max(t);
+            }
+        }
+        if t_min.is_finite() {
+            Some((t_min, t_max))
+        } else {
+            None
+        }
+    }
+}
+
+fn point_in_aabb(p: DVec3, bb: &Aabb) -> bool {
+    p.x >= bb.min.x - 1e-9
+        && p.x <= bb.max.x + 1e-9
+        && p.y >= bb.min.y - 1e-9
+        && p.y <= bb.max.y + 1e-9
+        && p.z >= bb.min.z - 1e-9
+        && p.z <= bb.max.z + 1e-9
+}
+
+fn aabb_corners(bb: &Aabb) -> [DVec3; 8] {
+    [
+        dvec3(bb.min.x, bb.min.y, bb.min.z),
+        dvec3(bb.max.x, bb.min.y, bb.min.z),
+        dvec3(bb.min.x, bb.max.y, bb.min.z),
+        dvec3(bb.max.x, bb.max.y, bb.min.z),
+        dvec3(bb.min.x, bb.min.y, bb.max.z),
+        dvec3(bb.max.x, bb.min.y, bb.max.z),
+        dvec3(bb.min.x, bb.max.y, bb.max.z),
+        dvec3(bb.max.x, bb.max.y, bb.max.z),
+    ]
+}
+
+fn obb_corners(center: DVec3, x: DVec3, y: DVec3, z: DVec3, half: DVec3) -> [DVec3; 8] {
+    let mut out = [DVec3::ZERO; 8];
+    let mut i = 0;
+    for sx in [-1.0, 1.0] {
+        for sy in [-1.0, 1.0] {
+            for sz in [-1.0, 1.0] {
+                out[i] = center + x * (sx * half.x) + y * (sy * half.y) + z * (sz * half.z);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Ray `o + t·d` (relative to the cylinder centre) against the cylinder
+/// along Z of `radius`, |z| ≤ `half_len`: `(t_enter, t_exit)`.
+fn ray_cylinder_interval(o: DVec3, d: DVec3, radius: f64, half_len: f64) -> Option<(f64, f64)> {
+    // Slab in z.
+    let (mut t0, mut t1) = if d.z.abs() < 1e-15 {
+        if o.z.abs() > half_len {
+            return None;
+        }
+        (f64::NEG_INFINITY, f64::INFINITY)
+    } else {
+        let a = (-half_len - o.z) / d.z;
+        let b = (half_len - o.z) / d.z;
+        (a.min(b), a.max(b))
+    };
+    // Infinite cylinder x² + y² ≤ r².
+    let a = d.x * d.x + d.y * d.y;
+    let c = o.x * o.x + o.y * o.y - radius * radius;
+    if a < 1e-15 {
+        if c > 0.0 {
+            return None;
+        }
+    } else {
+        let b = 2.0 * (o.x * d.x + o.y * d.y);
+        let disc = b * b - 4.0 * a * c;
+        if disc < 0.0 {
+            return None;
+        }
+        let q = disc.sqrt();
+        t0 = t0.max((-b - q) / (2.0 * a));
+        t1 = t1.min((-b + q) / (2.0 * a));
+    }
+    (t0 <= t1).then_some((t0, t1))
+}
+
+/// Slab ray–AABB: `(t_enter, t_exit)` along `origin + t * dir`.
+pub fn ray_aabb_interval(origin: DVec3, dir: DVec3, bb: &Aabb) -> Option<(f64, f64)> {
+    let mut tmin = f64::NEG_INFINITY;
+    let mut tmax = f64::INFINITY;
+    for i in 0..3 {
+        let o = origin[i];
+        let d = dir[i];
+        let bmin = bb.min[i];
+        let bmax = bb.max[i];
+        if d.abs() < 1e-15 {
+            if o < bmin || o > bmax {
+                return None;
+            }
+        } else {
+            let mut t1 = (bmin - o) / d;
+            let mut t2 = (bmax - o) / d;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    Some((tmin, tmax))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::dvec3;
+    use std::f64::consts::FRAC_PI_4;
+
+    #[test]
+    fn margin_expands() {
+        let bb = Aabb {
+            min: dvec3(0.0, 0.0, 0.0),
+            max: dvec3(10.0, 10.0, 10.0),
+        };
+        let stock = StockBox::from_aabb(bb, 1.0);
+        assert!((stock.size().x - 12.0).abs() < 1e-9);
+        assert!((stock.volume() - 12.0 * 12.0 * 12.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn oriented_box_excludes_aabb_corner_air() {
+        // 20×20×10 blank rotated 45° about Z — world AABB has empty corners.
+        let half = dvec3(10.0, 10.0, 5.0);
+        let c = dvec3(0.0, 0.0, 5.0);
+        let ang = FRAC_PI_4;
+        let x = dvec3(ang.cos(), ang.sin(), 0.0);
+        let y = dvec3(-ang.sin(), ang.cos(), 0.0);
+        let z = DVec3::Z;
+        let stock = StockBox::from_oriented_box(c, x, y, z, half);
+        // Corner of world AABB should be outside the diamond footprint.
+        let corner = dvec3(stock.aabb.max.x, stock.aabb.max.y, 5.0);
+        assert!(
+            !stock.contains_world(corner),
+            "AABB corner must be air for 45° blank"
+        );
+        assert!(stock.contains_world(c));
+        // Axis point on blank face along local X.
+        let on_face = c + x * 9.0;
+        assert!(stock.contains_world(on_face));
+    }
+
+    #[test]
+    fn occupancy_l_shape_has_air_notch() {
+        let bounds = Aabb {
+            min: dvec3(0.0, 0.0, 0.0),
+            max: dvec3(20.0, 20.0, 10.0),
+        };
+        // L: x<12 or y<8
+        let stock = StockBox::from_occupancy_sample(bounds, 20, |p| p.x < 12.0 || p.y < 8.0);
+        assert!(stock.contains_world(dvec3(5.0, 15.0, 5.0)));
+        assert!(stock.contains_world(dvec3(15.0, 5.0, 5.0)));
+        assert!(
+            !stock.contains_world(dvec3(16.0, 16.0, 5.0)),
+            "L notch must be empty"
+        );
+    }
+
+    fn unit_cube_mesh(min: DVec3, max: DVec3) -> (Vec<DVec3>, Vec<u32>) {
+        let (x0, y0, z0) = (min.x, min.y, min.z);
+        let (x1, y1, z1) = (max.x, max.y, max.z);
+        let verts = vec![
+            dvec3(x0, y0, z0),
+            dvec3(x1, y0, z0),
+            dvec3(x1, y1, z0),
+            dvec3(x0, y1, z0),
+            dvec3(x0, y0, z1),
+            dvec3(x1, y0, z1),
+            dvec3(x1, y1, z1),
+            dvec3(x0, y1, z1),
+        ];
+        let indices = vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7,
+            6, 3, 0, 4, 3, 4, 7,
+        ];
+        (verts, indices)
+    }
+
+    #[test]
+    fn mesh_occupancy_from_closed_cube() {
+        let mesh = unit_cube_mesh(dvec3(0.0, 0.0, 0.0), dvec3(10.0, 10.0, 10.0));
+        let stock = StockBox::try_from_world_meshes(&[mesh], 0.0, 16).unwrap();
+        assert!(stock.is_occupancy());
+        assert!(stock.contains_world(dvec3(5.0, 5.0, 5.0)));
+        assert!(!stock.contains_world(dvec3(15.0, 5.0, 5.0)));
+    }
+
+    #[test]
+    fn mesh_occupancy_rejects_open_quad() {
+        let verts = vec![
+            dvec3(0.0, 0.0, 0.0),
+            dvec3(1.0, 0.0, 0.0),
+            dvec3(1.0, 1.0, 0.0),
+            dvec3(0.0, 1.0, 0.0),
+        ];
+        let indices = vec![0u32, 1, 2, 0, 2, 3];
+        let err = StockBox::try_from_world_meshes(&[(verts, indices)], 0.0, 8).unwrap_err();
+        assert_eq!(err, StockMeshReject::NotManifoldClosed);
+    }
+
+    #[test]
+    fn plan_occupancy_dims_respects_max_cell_and_cap() {
+        let bounds = Aabb {
+            min: dvec3(0.0, 0.0, 0.0),
+            max: dvec3(100.0, 50.0, 20.0),
+        };
+        let (nx, ny, nz, cell, capped) = StockBox::plan_occupancy_dims(&bounds, 1.0, 96);
+        assert_eq!(nx, 96); // 100/1 → 100 capped to 96
+        assert!(capped);
+        assert!((cell.x - 100.0 / 96.0).abs() < 1e-9);
+        assert_eq!(ny, 50);
+        assert_eq!(nz, 20);
+        assert!(!cell.y.is_nan());
+        let (nx2, _, _, cell2, capped2) = StockBox::plan_occupancy_dims(&bounds, 2.0, 96);
+        assert_eq!(nx2, 50);
+        assert!(!capped2);
+        assert!((cell2.x - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mesh_occupancy_max_cell_reports_mm() {
+        let mesh = unit_cube_mesh(dvec3(0.0, 0.0, 0.0), dvec3(20.0, 20.0, 10.0));
+        let (stock, report) = StockBox::try_from_world_meshes_ex(
+            &[mesh],
+            0.0,
+            OccupancyBuildRequest::MaxCellMm {
+                max_cell_mm: 1.0,
+                max_cells_per_axis: 96,
+            },
+        )
+        .unwrap();
+        assert!(stock.is_occupancy());
+        assert!(!report.capped);
+        assert_eq!(report.nx, 20);
+        assert_eq!(report.nz, 10);
+        let cell = stock.occupancy_cell_mm().unwrap();
+        assert!((cell.x - 1.0).abs() < 1e-9);
+        assert!((cell.z - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mesh_occupancy_l_from_two_boxes_union() {
+        // Two closed boxes forming an L (union).
+        let a = unit_cube_mesh(dvec3(0.0, 0.0, 0.0), dvec3(12.0, 20.0, 10.0));
+        let b = unit_cube_mesh(dvec3(0.0, 0.0, 0.0), dvec3(20.0, 8.0, 10.0));
+        let stock = StockBox::try_from_world_meshes(&[a, b], 0.0, 20).unwrap();
+        assert!(stock.is_occupancy());
+        assert!(stock.contains_world(dvec3(5.0, 15.0, 5.0)));
+        assert!(stock.contains_world(dvec3(15.0, 4.0, 5.0)));
+        assert!(
+            !stock.contains_world(dvec3(16.0, 16.0, 5.0)),
+            "L notch must stay empty"
+        );
+    }
+}

@@ -1,0 +1,583 @@
+//! Phase 14.28 — continuous / adaptive collision along a linear tip motion.
+//!
+//! Guarantee: sampling step ≤ `max_step_mm` derived from tool diameter and
+//! geometric tolerance. Additionally, tip vs expanded AABB uses an exact
+//! segment–AABB test so mid-path collisions between clear endpoints are caught
+//! even when both ends are free.
+//!
+//! If the subdivision budget is exhausted before the step bound is met, the
+//! segment is reported as Uncertain (fail-closed).
+
+use crate::cam::collision::heuristics::cylinder_hits_aabb;
+use crate::geometry::bounding_box::Aabb;
+use glam::DVec3;
+
+use super::assembly::ToolAssembly;
+use super::geometry::{CollisionGeometry, CollisionSolid};
+use super::result::CollisionHitDetail;
+use super::types::{
+    AssemblyPart, CollisionPartnerKind, CollisionTolerances, CollisionVerdict, MotionContext,
+    ToolPose3d,
+};
+
+const MAX_SUBDIVISIONS: usize = 4096;
+
+#[derive(Debug, Clone)]
+pub struct SegmentCheckOutcome {
+    pub verdict: CollisionVerdict,
+    pub hit: Option<CollisionHitDetail>,
+    pub samples: usize,
+    pub subdivisions: usize,
+}
+
+/// Exact tip-point segment vs AABB expanded by `radius` (Minkowski sum in all axes).
+/// Returns first hit parameter t ∈ [0,1] when the segment intersects the expanded box.
+pub fn tip_segment_hits_expanded_aabb(
+    p0: DVec3,
+    p1: DVec3,
+    bb: &Aabb,
+    radius: f64,
+) -> Option<(f64, DVec3)> {
+    let r = radius.max(0.0);
+    let expanded = Aabb {
+        min: DVec3::new(bb.min.x - r, bb.min.y - r, bb.min.z - r),
+        max: DVec3::new(bb.max.x + r, bb.max.y + r, bb.max.z + r),
+    };
+    segment_aabb_first_hit(p0, p1, &expanded)
+}
+
+/// Tip path vs a solid for the cutting part of a tool standing on its tip:
+/// the cutter reaches `radius` sideways and upwards from the tip, but not
+/// below it — so with the tool axis +Z the solid's top grows only by `pad`
+/// (a tip 2 mm above the table is no collision for a Ø12 cutter). Other
+/// axes: grown by `radius` on every side (conservative, as before).
+pub fn tip_segment_hits_cutter(
+    p0: DVec3,
+    p1: DVec3,
+    bb: &Aabb,
+    radius: f64,
+    pad: f64,
+    axis: DVec3,
+) -> Option<(f64, DVec3)> {
+    let r = radius.max(0.0);
+    if axis.normalize_or_zero().z < 0.9999 {
+        return tip_segment_hits_expanded_aabb(p0, p1, bb, r);
+    }
+    let expanded = Aabb {
+        min: DVec3::new(bb.min.x - r, bb.min.y - r, bb.min.z - r),
+        max: DVec3::new(bb.max.x + r, bb.max.y + r, bb.max.z + pad.max(0.0)),
+    };
+    segment_aabb_first_hit(p0, p1, &expanded)
+}
+
+/// Liang–Barsky style segment–AABB intersection; first hit along [0,1].
+pub fn segment_aabb_first_hit(p0: DVec3, p1: DVec3, bb: &Aabb) -> Option<(f64, DVec3)> {
+    let d = p1 - p0;
+    let mut t0 = 0.0_f64;
+    let mut t1 = 1.0_f64;
+    for i in 0..3 {
+        let p = [-d[i], d[i]];
+        let q = [p0[i] - bb.min[i], bb.max[i] - p0[i]];
+        for k in 0..2 {
+            if p[k].abs() < 1e-18 {
+                if q[k] < 0.0 {
+                    return None;
+                }
+            } else {
+                let t = q[k] / p[k];
+                if p[k] < 0.0 {
+                    if t > t1 {
+                        return None;
+                    }
+                    if t > t0 {
+                        t0 = t;
+                    }
+                } else {
+                    if t < t0 {
+                        return None;
+                    }
+                    if t < t1 {
+                        t1 = t;
+                    }
+                }
+            }
+        }
+    }
+    if t0 <= t1 {
+        let t = t0.clamp(0.0, 1.0);
+        Some((t, p0 + d * t))
+    } else {
+        None
+    }
+}
+
+fn classify_cutting_vs_collision(
+    solid: &CollisionSolid,
+    motion: MotionContext,
+    allow_cut: bool,
+) -> CollisionVerdict {
+    if !solid.geometry_valid || matches!(solid.kind, CollisionPartnerKind::UncertainGeometry) {
+        return CollisionVerdict::Uncertain;
+    }
+    let material_like = matches!(
+        solid.kind,
+        CollisionPartnerKind::Stock
+            | CollisionPartnerKind::Workpiece
+            | CollisionPartnerKind::RestMaterial
+    );
+    if material_like && allow_cut && motion.allows_cutting_engagement() {
+        CollisionVerdict::AllowedCut
+    } else {
+        CollisionVerdict::Collision
+    }
+}
+
+fn hit_detail(
+    verdict: CollisionVerdict,
+    solid: &CollisionSolid,
+    part: AssemblyPart,
+    pos: DVec3,
+    pose: ToolPose3d,
+    seg_i: Option<usize>,
+    tol: CollisionTolerances,
+    reason: impl Into<String>,
+) -> CollisionHitDetail {
+    CollisionHitDetail {
+        verdict,
+        partner: solid.kind,
+        partner_name: solid.name.clone(),
+        tool_part: part,
+        position_mm: Some(pos),
+        pose: Some(pose),
+        segment_index: seg_i,
+        min_distance_mm: Some(0.0),
+        safety_clearance_mm: tol.safety_clearance_mm,
+        geometry_tol_mm: tol.contact_pad_mm(),
+        reason: reason.into(),
+    }
+}
+
+/// Check flute / body / shaft / holder at a single pose against all solids.
+pub fn check_pose_assembly(
+    assembly: &ToolAssembly,
+    geometry: &CollisionGeometry,
+    pose: ToolPose3d,
+    motion: MotionContext,
+    allow_cut: bool,
+    tol: CollisionTolerances,
+    seg_i: Option<usize>,
+) -> SegmentCheckOutcome {
+    let pad = tol.contact_pad_mm();
+    let samples = 1usize;
+    let mut allowed: Option<CollisionHitDetail> = None;
+
+    for solid in &geometry.solids {
+        // Cutting flute cylinder
+        let flute_hit = cylinder_hits_aabb(
+            pose.tip_mm,
+            pose.axis,
+            assembly.flute_length_mm,
+            assembly.flute_radius_mm + pad,
+            &solid.aabb,
+        );
+        if flute_hit {
+            let v = classify_cutting_vs_collision(solid, motion, allow_cut);
+            // Non-cutting partners (fixture/table/boss) always Collision even for flute.
+            let v = if matches!(
+                solid.kind,
+                CollisionPartnerKind::Fixture
+                    | CollisionPartnerKind::MachineTable
+                    | CollisionPartnerKind::MachineObstacle
+                    | CollisionPartnerKind::Boss
+                    | CollisionPartnerKind::MaterialIsland
+                    | CollisionPartnerKind::KeepOut
+            ) {
+                CollisionVerdict::Collision
+            } else {
+                v
+            };
+            if v.is_rejecting() {
+                return SegmentCheckOutcome {
+                    verdict: v,
+                    hit: Some(hit_detail(
+                        v,
+                        solid,
+                        AssemblyPart::Cutting,
+                        pose.tip_mm,
+                        pose,
+                        seg_i,
+                        tol,
+                        format!(
+                            "{}: Schneide ↔ {} ({})",
+                            v.label_de(),
+                            solid.name,
+                            solid.kind.label_de()
+                        ),
+                    )),
+                    samples,
+                    subdivisions: 0,
+                };
+            }
+            if matches!(v, CollisionVerdict::AllowedCut) && allowed.is_none() {
+                allowed = Some(hit_detail(
+                    CollisionVerdict::AllowedCut,
+                    solid,
+                    AssemblyPart::Cutting,
+                    pose.tip_mm,
+                    pose,
+                    seg_i,
+                    tol,
+                    format!(
+                        "AllowedCut: Schneide ↔ {} ({})",
+                        solid.name,
+                        solid.kind.label_de()
+                    ),
+                ));
+            }
+        }
+
+        // Tool body (neck)
+        if let (Some(br), Some(bl)) = (assembly.body_radius_mm, assembly.body_length_mm) {
+            if bl > 1e-9 && br > 1e-9 {
+                let origin = pose.tip_mm + pose.axis * assembly.flute_length_mm;
+                if cylinder_hits_aabb(origin, pose.axis, bl, br + pad, &solid.aabb) {
+                    return SegmentCheckOutcome {
+                        verdict: CollisionVerdict::Collision,
+                        hit: Some(hit_detail(
+                            CollisionVerdict::Collision,
+                            solid,
+                            AssemblyPart::ToolBody,
+                            origin,
+                            pose,
+                            seg_i,
+                            tol,
+                            format!(
+                                "Kollision: Werkzeugkörper ↔ {} ({})",
+                                solid.name,
+                                solid.kind.label_de()
+                            ),
+                        )),
+                        samples,
+                        subdivisions: 0,
+                    };
+                }
+            }
+        }
+
+        // Shaft
+        if let (Some(sr), Some(sl)) = (assembly.shaft_radius_mm, assembly.shaft_length_mm) {
+            if sl > 1e-9 && sr > 1e-9 {
+                let z0 = assembly.flute_length_mm + assembly.body_length_mm.unwrap_or(0.0);
+                let origin = pose.tip_mm + pose.axis * z0;
+                if cylinder_hits_aabb(origin, pose.axis, sl, sr + pad, &solid.aabb) {
+                    return SegmentCheckOutcome {
+                        verdict: CollisionVerdict::Collision,
+                        hit: Some(hit_detail(
+                            CollisionVerdict::Collision,
+                            solid,
+                            AssemblyPart::Shaft,
+                            origin,
+                            pose,
+                            seg_i,
+                            tol,
+                            format!(
+                                "Kollision: Schaft ↔ {} ({})",
+                                solid.name,
+                                solid.kind.label_de()
+                            ),
+                        )),
+                        samples,
+                        subdivisions: 0,
+                    };
+                }
+            }
+        }
+
+        // Holder
+        if assembly.holder_geometry_known {
+            if let (Some(hr), Some(hl)) = (assembly.holder_radius_mm, assembly.holder_length_mm) {
+                if hl > 1e-9 && hr > 1e-9 {
+                    let z0 = assembly.flute_length_mm
+                        + assembly.body_length_mm.unwrap_or(0.0)
+                        + assembly.shaft_length_mm.unwrap_or(0.0);
+                    let origin = pose.tip_mm + pose.axis * z0.max(assembly.flute_length_mm);
+                    // Catalogue holder often starts at flute end when shaft unknown
+                    let origin = if assembly.shaft_length_mm.is_none()
+                        && assembly.body_length_mm.is_none()
+                    {
+                        pose.tip_mm + pose.axis * assembly.flute_length_mm
+                    } else {
+                        origin
+                    };
+                    if cylinder_hits_aabb(origin, pose.axis, hl, hr + pad, &solid.aabb) {
+                        return SegmentCheckOutcome {
+                            verdict: CollisionVerdict::Collision,
+                            hit: Some(hit_detail(
+                                CollisionVerdict::Collision,
+                                solid,
+                                AssemblyPart::Holder,
+                                origin,
+                                pose,
+                                seg_i,
+                                tol,
+                                format!(
+                                    "Kollision: Halter ↔ {} ({})",
+                                    solid.name,
+                                    solid.kind.label_de()
+                                ),
+                            )),
+                            samples,
+                            subdivisions: 0,
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    // Exact tip vs fixture/table/boss (point + flute radius) — catches edge cases
+    for solid in &geometry.solids {
+        if matches!(
+            solid.kind,
+            CollisionPartnerKind::Fixture
+                | CollisionPartnerKind::MachineTable
+                | CollisionPartnerKind::MachineObstacle
+                | CollisionPartnerKind::Boss
+                | CollisionPartnerKind::MaterialIsland
+                | CollisionPartnerKind::KeepOut
+        ) {
+            if tip_segment_hits_cutter(
+                pose.tip_mm,
+                pose.tip_mm,
+                &solid.aabb,
+                assembly.flute_radius_mm + pad,
+                pad,
+                pose.axis,
+            )
+            .is_some()
+            {
+                return SegmentCheckOutcome {
+                    verdict: CollisionVerdict::Collision,
+                    hit: Some(hit_detail(
+                        CollisionVerdict::Collision,
+                        solid,
+                        AssemblyPart::Cutting,
+                        pose.tip_mm,
+                        pose,
+                        seg_i,
+                        tol,
+                        format!(
+                            "Kollision: Spitze ↔ {} ({})",
+                            solid.name,
+                            solid.kind.label_de()
+                        ),
+                    )),
+                    samples,
+                    subdivisions: 0,
+                };
+            }
+        }
+    }
+
+    if let Some(hit) = allowed {
+        return SegmentCheckOutcome {
+            verdict: CollisionVerdict::AllowedCut,
+            hit: Some(hit),
+            samples,
+            subdivisions: 0,
+        };
+    }
+    SegmentCheckOutcome {
+        verdict: CollisionVerdict::Clear,
+        hit: None,
+        samples,
+        subdivisions: 0,
+    }
+}
+
+/// Continuous check along tip motion `start` → `end` (linear).
+pub fn check_segment_continuous(
+    assembly: &ToolAssembly,
+    geometry: &CollisionGeometry,
+    start: ToolPose3d,
+    end: ToolPose3d,
+    motion: MotionContext,
+    allow_cut: bool,
+    tol: CollisionTolerances,
+    seg_i: Option<usize>,
+) -> SegmentCheckOutcome {
+    // Orientation change: refuse Clear unless axes match.
+    if (start.axis - end.axis).length() > 1e-6 {
+        return SegmentCheckOutcome {
+            verdict: CollisionVerdict::Uncertain,
+            hit: Some(CollisionHitDetail {
+                verdict: CollisionVerdict::Uncertain,
+                partner: CollisionPartnerKind::Unknown,
+                partner_name: "Orientierung".into(),
+                tool_part: AssemblyPart::Unknown,
+                position_mm: Some(start.tip_mm),
+                pose: Some(start),
+                segment_index: seg_i,
+                min_distance_mm: None,
+                safety_clearance_mm: tol.safety_clearance_mm,
+                geometry_tol_mm: tol.contact_pad_mm(),
+                reason: "Uncertain: Werkzeugachsenänderung — Mid-only nicht anwendbar".into(),
+            }),
+            samples: 0,
+            subdivisions: 0,
+        };
+    }
+
+    let max_step = assembly.max_step_mm(tol.contact_pad_mm());
+    let travel = (end.tip_mm - start.tip_mm).length();
+    let pad = tol.contact_pad_mm();
+
+    // Exact tip-path vs non-cutting solids (mid-path guarantee).
+    for solid in &geometry.solids {
+        if !matches!(
+            solid.kind,
+            CollisionPartnerKind::Fixture
+                | CollisionPartnerKind::MachineTable
+                | CollisionPartnerKind::MachineObstacle
+                | CollisionPartnerKind::Boss
+                | CollisionPartnerKind::MaterialIsland
+                | CollisionPartnerKind::KeepOut
+        ) {
+            continue;
+        }
+        if let Some((t, pos)) = tip_segment_hits_cutter(
+            start.tip_mm,
+            end.tip_mm,
+            &solid.aabb,
+            assembly.flute_radius_mm + pad,
+            pad,
+            start.axis,
+        ) {
+            let pose = ToolPose3d::new(pos, start.axis);
+            return SegmentCheckOutcome {
+                verdict: CollisionVerdict::Collision,
+                hit: Some(hit_detail(
+                    CollisionVerdict::Collision,
+                    solid,
+                    AssemblyPart::Cutting,
+                    pos,
+                    pose,
+                    seg_i,
+                    tol,
+                    format!(
+                        "Kollision während Bewegung (t={:.3}): Spitze ↔ {} ({})",
+                        t,
+                        solid.name,
+                        solid.kind.label_de()
+                    ),
+                )),
+                samples: 2,
+                subdivisions: 1,
+            };
+        }
+    }
+
+    // Adaptive pose sampling for shaft/holder (and material AllowedCut/Collision).
+    let n = if travel <= 1e-12 {
+        1usize
+    } else {
+        ((travel / max_step).ceil() as usize).clamp(2, MAX_SUBDIVISIONS)
+    };
+    if travel > 1e-12
+        && n >= MAX_SUBDIVISIONS
+        && travel / (MAX_SUBDIVISIONS as f64) > max_step + 1e-9
+    {
+        return SegmentCheckOutcome {
+            verdict: CollisionVerdict::Uncertain,
+            hit: Some(CollisionHitDetail {
+                verdict: CollisionVerdict::Uncertain,
+                partner: CollisionPartnerKind::Unknown,
+                partner_name: "Segmentierung".into(),
+                tool_part: AssemblyPart::Unknown,
+                position_mm: Some(start.tip_mm),
+                pose: Some(start),
+                segment_index: seg_i,
+                min_distance_mm: None,
+                safety_clearance_mm: tol.safety_clearance_mm,
+                geometry_tol_mm: tol.contact_pad_mm(),
+                reason: format!(
+                    "Uncertain: Segmentlänge {:.3} mm überschreitet Unterteilungsbudget \
+                     (max_step={:.3} mm)",
+                    travel, max_step
+                ),
+            }),
+            samples: 0,
+            subdivisions: 0,
+        };
+    }
+
+    let mut samples = 0usize;
+    let mut allowed: Option<CollisionHitDetail> = None;
+    for i in 0..n {
+        let t = if n <= 1 {
+            0.0
+        } else {
+            i as f64 / (n - 1) as f64
+        };
+        let tip = start.tip_mm.lerp(end.tip_mm, t);
+        let pose = ToolPose3d::new(tip, start.axis);
+        let out = check_pose_assembly(assembly, geometry, pose, motion, allow_cut, tol, seg_i);
+        samples += out.samples;
+        match out.verdict {
+            CollisionVerdict::Clear => {}
+            CollisionVerdict::AllowedCut => {
+                if allowed.is_none() {
+                    allowed = out.hit;
+                }
+            }
+            other if other.is_rejecting() => {
+                return SegmentCheckOutcome {
+                    verdict: other,
+                    hit: out.hit,
+                    samples,
+                    subdivisions: n.saturating_sub(1),
+                };
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(hit) = allowed {
+        return SegmentCheckOutcome {
+            verdict: CollisionVerdict::AllowedCut,
+            hit: Some(hit),
+            samples,
+            subdivisions: n.saturating_sub(1),
+        };
+    }
+
+    SegmentCheckOutcome {
+        verdict: CollisionVerdict::Clear,
+        hit: None,
+        samples,
+        subdivisions: n.saturating_sub(1),
+    }
+}
+
+#[cfg(test)]
+mod cutter_tip_tests {
+    use super::*;
+    use glam::dvec3;
+
+    #[test]
+    fn cutter_does_not_reach_below_its_tip() {
+        let table = Aabb { min: dvec3(-300.0, -300.0, -22.0), max: dvec3(300.0, 300.0, -2.0) };
+        let (r, pad, z) = (6.0, 0.05, DVec3::Z);
+        // Feed 2 mm above the table: a Ø12 cutter does not touch it.
+        let above = tip_segment_hits_cutter(dvec3(-6.0, 0.0, 0.0), dvec3(-6.0, 20.0, 0.0), &table, r, pad, z);
+        assert!(above.is_none(), "{above:?}");
+        // Into the table: hit.
+        assert!(tip_segment_hits_cutter(dvec3(0.0, 0.0, 0.0), dvec3(0.0, 0.0, -3.0), &table, r, pad, z).is_some());
+        // Beside a jaw (sideways the cutter reaches its radius): hit.
+        let jaw = Aabb { min: dvec3(10.0, -5.0, -2.0), max: dvec3(20.0, 5.0, 20.0) };
+        assert!(tip_segment_hits_cutter(dvec3(5.0, 0.0, 5.0), dvec3(5.0, 0.0, 4.0), &jaw, r, pad, z).is_some());
+        // Tilted axis: conservative as before.
+        let tilted = dvec3(0.0, 0.6, 0.8);
+        assert!(tip_segment_hits_cutter(dvec3(-6.0, 0.0, 0.0), dvec3(-6.0, 20.0, 0.0), &table, r, pad, tilted).is_some());
+    }
+}

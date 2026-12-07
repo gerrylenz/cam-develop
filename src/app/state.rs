@@ -1,0 +1,868 @@
+use crate::cad::geometry::CadDocument;
+use crate::cad::tessellation::TessellationQuality;
+use crate::cam::session::FrameSyncSnapshot;
+use crate::cam::{CamEngine, CamSession};
+use crate::scene::object_id::{OperationId, ToolpathId};
+use crate::scene::scene::Scene;
+use crate::viewport::Viewport;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Ribbon tabs ordered by the CAM workflow (G3). `Operation` is a context tab
+/// that is only shown while an operation is selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum RibbonTab {
+    #[default]
+    Vorbereiten,
+    Planen,
+    Pruefen,
+    Simulation,
+    Export,
+    Ansicht,
+    /// Context tab (selected operation).
+    Operation,
+}
+
+impl RibbonTab {
+    /// Always-visible tabs in workflow order.
+    pub const ALL: [RibbonTab; 6] = [
+        RibbonTab::Vorbereiten,
+        RibbonTab::Planen,
+        RibbonTab::Pruefen,
+        RibbonTab::Simulation,
+        RibbonTab::Export,
+        RibbonTab::Ansicht,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RibbonTab::Vorbereiten => "VORBEREITEN",
+            RibbonTab::Planen => "PLANEN",
+            RibbonTab::Pruefen => "PRÜFEN",
+            RibbonTab::Simulation => "SIMULATION",
+            RibbonTab::Export => "EXPORT",
+            RibbonTab::Ansicht => "ANSICHT",
+            RibbonTab::Operation => "OPERATION",
+        }
+    }
+
+    pub fn is_context(self) -> bool {
+        matches!(self, RibbonTab::Operation)
+    }
+}
+
+/// M63 — tabs of the browser panel: model structure first, then the setup
+/// (CAM plan with setups and operations, tools, stock).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BrowserTab {
+    #[default]
+    Modell,
+    Setup,
+}
+
+impl BrowserTab {
+    pub const ALL: [BrowserTab; 2] = [BrowserTab::Modell, BrowserTab::Setup];
+    pub fn label(self) -> &'static str {
+        match self {
+            BrowserTab::Modell => "Modell",
+            BrowserTab::Setup => "Setup",
+        }
+    }
+}
+
+/// Shared application state owned by the UI thread.
+pub struct AppState {
+    pub document: Option<CadDocument>,
+    pub scene: Scene,
+    pub cam: CamSession,
+    /// Prompt-8 CAM engine (features / planning) — separate from NC playback.
+    pub cam_engine: CamEngine,
+    pub viewport: Viewport,
+    pub last_path: Option<PathBuf>,
+    /// Put an imported part on the middle of the table (XY), after the
+    /// feature recognition (Setup → Lage beim Import).
+    pub place_on_table_on_import: bool,
+    /// Pose the model was imported with (file → model coordinates).
+    pub model_pose: glam::DMat4,
+    /// Re-import of the current file in a new pose (Seite auf Tisch / um Z
+    /// drehen), started by the application: path, pose, status note.
+    pub pending_reimport: Option<(PathBuf, glam::DMat4, String)>,
+    /// „Auf A-Achse spannen“: applied after the queued re-import (no table
+    /// placement; mount, G54, axis centre, chuck).
+    pub pending_mount: Option<crate::app::part_pose::MountRequest>,
+    /// Setup → Achsen: length of the part inside the jaws and which end.
+    pub mount_clamp_len: f64,
+    pub mount_flip: bool,
+    /// „Futter ausrichten“: the chuck is moved with the 3-axis gizmo.
+    pub chuck_align: bool,
+    /// 3+1 simulation view: rotary turn now shown (`app::sim_machine_pose`).
+    pub sim_turn: crate::app::sim_machine_pose::SimTurn,
+    /// Rotary view angle [deg] (all tabs; chuck click, selection follow).
+    pub view_a_deg: f64,
+    /// Selection the rotary view last followed.
+    pub view_follow: crate::app::sim_machine_pose::FollowKeys,
+    /// Running chuck drag: view angle at its start.
+    pub view_turn_drag: Option<f64>,
+    /// Auto-Plan on a worker thread with a progress card (the app); off:
+    /// at once (headless, tests).
+    pub async_plan: bool,
+    /// Auto-Plan asked for; the app starts the worker.
+    pub plan_requested: bool,
+    /// „Bahnen berechnen“ asked for; the app starts the worker.
+    pub paths_requested: bool,
+    /// Chuck data at the start of a gizmo drag (offset applied to them).
+    pub chuck_drag_start: Option<crate::cam::machine_kinematics::RotaryChuck>,
+    /// A loaded project waiting for its STEP re-import (`app::project_io`).
+    pub pending_project: Option<crate::app::project_io::PendingProject>,
+    pub status: String,
+    pub import_duration: Option<Duration>,
+    pub error: Option<String>,
+    /// Show a modal when `error` is set after a failed import.
+    pub show_error_modal: bool,
+    /// M52 — „Features neu erkennen“ waits for confirmation because it
+    /// discards the existing plan (operations would point to old features).
+    pub confirm_rerecognize: bool,
+    /// M56 — open operation dialog (draft copy), shown in the right card.
+    pub op_dialog: Option<crate::app::op_dialog::OpDialog>,
+    pub tessellation_quality: TessellationQuality,
+    pub tessellation_tolerance: f64,
+    pub meshes_dirty: bool,
+    pub ribbon_tab: RibbonTab,
+    /// Findings window open; it opens by itself on new findings.
+    pub show_findings: bool,
+    /// Key of the findings the window was last opened for.
+    pub findings_seen: u64,
+    /// G3: command search popup state.
+    pub command_search: crate::ui::command_search::CommandSearchState,
+    /// Floating browser card width.
+    pub browser_width: f32,
+    /// M63 — active tab of the browser panel.
+    pub browser_tab: BrowserTab,
+    /// Floating properties card width.
+    pub props_width: f32,
+    /// Drag offsets for floating cards (from docked defaults).
+    pub card_offsets: crate::ui::shell::CardOffsets,
+    /// User-chosen browser card height (0 = fill up to status bar − 10px).
+    pub browser_card_height: f32,
+    /// User-chosen properties card height (0 = fill up to status bar − 10px).
+    pub props_card_height: f32,
+    /// Floating tool-library window.
+    pub tool_table: crate::ui::tool_table::ToolTableState,
+    pub show_setup_window: bool,
+    /// Rohteil-Dialog: last values (kept over a restart) and the open dialog.
+    pub stock_spec: crate::cam::stock_spec::StockSpec,
+    pub stock_dialog: Option<crate::ui::stock_dialog::StockDialog>,
+    /// Phase 14.10 — Restbearbeitung panel state (UI only; shell card, not Window).
+    pub rest_window: crate::ui::rest_machining_window::RestMachiningWindowState,
+    /// Restbearbeitung panel width / height (shell card).
+    pub rest_panel_width: f32,
+    pub rest_panel_height: f32,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        let quality = TessellationQuality::Medium;
+        Self {
+            document: None,
+            scene: Scene::new(),
+            cam: CamSession::new(),
+            cam_engine: CamEngine::new(),
+            viewport: Viewport::default(),
+            last_path: None,
+            place_on_table_on_import: true,
+            model_pose: glam::DMat4::IDENTITY,
+            pending_reimport: None,
+            pending_mount: None,
+            mount_clamp_len: 0.0,
+            mount_flip: false,
+            chuck_align: false,
+            sim_turn: Default::default(),
+            view_a_deg: 0.0,
+            view_follow: Default::default(),
+            view_turn_drag: None,
+            async_plan: false,
+            plan_requested: false,
+            paths_requested: false,
+            chuck_drag_start: None,
+            pending_project: None,
+            status: "Bereit — STEP öffnen (Projekt → STEP öffnen)".into(),
+            import_duration: None,
+            error: None,
+            show_error_modal: false,
+            confirm_rerecognize: false,
+            op_dialog: None,
+            tessellation_quality: quality,
+            tessellation_tolerance: quality.linear_deflection(),
+            meshes_dirty: false,
+            ribbon_tab: RibbonTab::Vorbereiten,
+            show_findings: false,
+            findings_seen: 0,
+            command_search: Default::default(),
+            browser_width: crate::ui::theme::metrics::BROWSER_WIDTH,
+            browser_tab: BrowserTab::Modell,
+            props_width: crate::ui::theme::metrics::PROPS_WIDTH,
+            card_offsets: crate::ui::shell::CardOffsets::default(),
+            browser_card_height: 0.0,
+            props_card_height: 0.0,
+            tool_table: crate::ui::tool_table::ToolTableState::default(),
+            show_setup_window: false,
+            stock_spec: crate::cam::stock_spec::StockSpec::default(),
+            stock_dialog: None,
+            rest_window: crate::ui::rest_machining_window::RestMachiningWindowState::default(),
+            rest_panel_width: 860.0,
+            rest_panel_height: 560.0,
+        }
+    }
+
+    /// G3: the context tab is offered while an operation is selected — the
+    /// ribbon never switches to it by itself (the user stays in the tab they
+    /// chose); it is left when the selection is gone. Returns the tabs to draw.
+    pub fn sync_context_tab(&mut self) -> Vec<RibbonTab> {
+        let sel = self.cam_engine.selected_operation;
+        if sel.is_none() && self.ribbon_tab == RibbonTab::Operation {
+            self.ribbon_tab = RibbonTab::Planen;
+        }
+        let mut tabs = RibbonTab::ALL.to_vec();
+        if sel.is_some() {
+            tabs.push(RibbonTab::Operation);
+        }
+        tabs
+    }
+
+    pub fn set_tessellation_quality(&mut self, quality: TessellationQuality) {
+        self.tessellation_quality = quality;
+        if !matches!(quality, TessellationQuality::Custom(_)) {
+            self.tessellation_tolerance = quality.linear_deflection();
+        }
+    }
+
+    /// M52 — true when re-running the recognition would discard a plan.
+    pub fn has_plan(&self) -> bool {
+        !self.cam_engine.operations.is_empty()
+            || !self.cam_engine.setups.is_empty()
+            || !self.cam.toolpaths.is_empty()
+    }
+
+    /// M52 — run the feature recognition again. With `discard_plan` the
+    /// existing plan (setups, operations, toolpaths, path diagnostics) is
+    /// dropped first; without it, a present plan refuses the re-run.
+    pub fn rerecognize_features(&mut self, discard_plan: bool) {
+        self.confirm_rerecognize = false;
+        if self.document.is_none() {
+            self.status = "Kein STEP geladen".into();
+            return;
+        }
+        if self.has_plan() {
+            if !discard_plan {
+                self.status =
+                    "Neu erkennen abgebrochen: vorhandener Plan bleibt erhalten".into();
+                return;
+            }
+            self.cam.clear_toolpaths(&mut self.scene);
+            self.cam.clear_collision_diagnostic();
+            self.cam.safety_overlay.clear();
+            self.cam_engine.clear_plan();
+        }
+        let Some(doc) = self.document.as_mut() else {
+            return;
+        };
+        // Kept features (chain contours, edge runs) are already on the table.
+        let kept: std::collections::HashSet<_> = self.cam_engine.features.iter().map(|f| f.id).collect();
+        let bodies: Vec<_> = doc.bodies.iter().map(|b| b.id).collect();
+        match self.cam_engine.run_recognition(doc) {
+            Ok(msg) => {
+                // The document stays in file coordinates; the part was moved
+                // onto the table (`workpiece_xy`): the new features follow it.
+                let xy = self.cam_engine.workpiece_xy;
+                if xy.length_squared() > 0.0 {
+                    let moved: Vec<_> = self.cam_engine.features.iter().filter(|f| kept.contains(&f.id)).map(|f| (f.id, f.clone())).collect();
+                    self.cam_engine.translate_features_xy(&bodies, xy.x, xy.y);
+                    // Undo the shift on the kept ones (they were placed already).
+                    for (id, f) in moved {
+                        if let Some(slot) = self.cam_engine.feature_mut(id) {
+                            *slot = f;
+                        }
+                    }
+                }
+                self.status = if discard_plan {
+                    format!("{msg} · alter Plan verworfen")
+                } else {
+                    msg
+                };
+                self.meshes_dirty = true;
+            }
+            Err(e) => self.status = format!("Erkennung: {e}"),
+        }
+    }
+
+    /// M50 — B-Rep faces to draw orange: the marked feature's faces, plus the
+    /// individually picked faces when that pick belongs to the marked feature
+    /// (a stale pick from before a tree selection is not shown). Sorted, unique.
+    pub fn feature_highlight_faces(&self) -> Vec<crate::scene::object_id::FaceId> {
+        // M55: all marked features (multi selection).
+        let mut faces: Vec<_> = self
+            .cam_engine
+            .marked_features()
+            .iter()
+            .filter_map(|id| self.cam_engine.feature(*id))
+            .flat_map(|f| f.face_ids.iter().copied())
+            .collect();
+        let picked = &self.cam_engine.selected_face_ids;
+        if picked.iter().any(|p| faces.contains(p)) {
+            faces.extend(picked.iter().copied());
+        }
+        faces.sort_by_key(|f| f.0);
+        faces.dedup();
+        faces
+    }
+
+    /// Chain selection: a click on an outline edge makes the closed chain a
+    /// contour feature (the same chain is the same feature) and marks it;
+    /// `additive` (Shift/Ctrl) adds it to the marks.
+    pub fn apply_chain_pick(&mut self, hc: &crate::viewport::viewport::HoverChain, additive: bool) {
+        use crate::cam::feature_recognition::edge_chain::{chain_key, contour_from_chain};
+        let Some(body) = self.document.as_ref().and_then(|d| d.bodies.iter().find(|b| b.id == hc.body_id)) else {
+            self.status = "Kette: Körper nicht gefunden".into();
+            return;
+        };
+        let Some(lines) = self.scene.edge_lines.get(&hc.mesh_id) else {
+            self.status = "Kette: keine Kanten".into();
+            return;
+        };
+        if hc.edge_run {
+            self.apply_edge_run_pick(hc, additive);
+            return;
+        }
+        let key = chain_key(hc.body_id, lines, &hc.chain);
+        let w = hc.world;
+        let made = self.cam_engine.add_chain_feature(&key, |id| {
+            let mut f = contour_from_chain(body, lines, &hc.chain, hc.up_local, id)?;
+            // Body-local → world (the workpiece may stand moved on the table).
+            f.position = w.transform_point3(f.position);
+            f.orientation = w.transform_vector3(f.orientation).normalize_or_zero();
+            for p in &mut f.boundary_polyline {
+                *p = w.transform_point3(*p);
+            }
+            if let Some(bb) = f.bounds.as_mut() {
+                let d = w.transform_point3(bb.min) - bb.min;
+                bb.min += d;
+                bb.max += d;
+            }
+            Ok(f)
+        });
+        let id = match made {
+            Ok(id) => id,
+            Err(e) => {
+                self.status = format!("Kette: {e}");
+                return;
+            }
+        };
+        self.cam_engine.selected_operation = None;
+        self.scene.set_selection(None);
+        if additive {
+            if !self.cam_engine.marked_features().contains(&id) {
+                self.cam_engine.toggle_feature_mark(id);
+            }
+        } else {
+            self.cam_engine.select_feature_only(id);
+        }
+        let faces = self.cam_engine.feature(id).map(|f| f.face_ids.clone()).unwrap_or_default();
+        self.cam_engine.selected_face_ids = faces;
+        let name = self.cam_engine.feature(id).map(|f| f.name.clone()).unwrap_or_default();
+        self.status = format!("{name} gewählt · Kachel Kontur plant sie");
+    }
+
+    /// Alt pick of an edge run: it becomes a chamfer feature (Fasen, Fall A)
+    /// and is marked. `additive`: a marked edge-run feature of the same body
+    /// it joins end to end is replaced by the joined run.
+    pub fn apply_edge_run_pick(&mut self, hc: &crate::viewport::viewport::HoverChain, additive: bool) {
+        use crate::cam::feature_recognition::edge_chain::{chamfer_from_chain, edge_key, edge_run, lines_of_edge_key};
+        let Some(body) = self.document.as_ref().and_then(|d| d.bodies.iter().find(|b| b.id == hc.body_id)) else {
+            self.status = "Kante: Körper nicht gefunden".into();
+            return;
+        };
+        let Some(lines) = self.scene.edge_lines.get(&hc.mesh_id) else {
+            self.status = "Kante: keine Kanten".into();
+            return;
+        };
+        let mut chain = hc.chain.clone();
+        let mut replaced = None;
+        if additive && !chain.closed {
+            for fid in self.cam_engine.marked_features() {
+                let Some(f) = self.cam_engine.feature(fid) else { continue };
+                if f.body_id != hc.body_id || !f.chamfer.is_some_and(|g| g.open) {
+                    continue;
+                }
+                let mut allow = lines_of_edge_key(hc.body_id, lines, &f.stable_key);
+                if allow.is_empty() {
+                    continue;
+                }
+                allow.extend(chain.lines.iter().copied());
+                allow.sort_unstable();
+                allow.dedup();
+                if let Some(joined) = edge_run(lines, chain.lines[0], hc.up_local, false, Some(&allow)) {
+                    if joined.lines.len() == allow.len() {
+                        chain = joined;
+                        replaced = Some(fid);
+                        break;
+                    }
+                }
+            }
+        }
+        let key = edge_key(hc.body_id, lines, &chain);
+        let w = hc.world;
+        let made = self.cam_engine.add_chain_feature(&key, |id| {
+            let mut f = chamfer_from_chain(body, lines, &chain, hc.up_local, id)?;
+            f.position = w.transform_point3(f.position);
+            f.orientation = w.transform_vector3(f.orientation).normalize_or_zero();
+            for p in &mut f.boundary_polyline {
+                *p = w.transform_point3(*p);
+            }
+            if let Some(bb) = f.bounds.as_mut() {
+                let d = w.transform_point3(bb.min) - bb.min;
+                bb.min += d;
+                bb.max += d;
+            }
+            Ok(f)
+        });
+        let id = match made {
+            Ok(id) => id,
+            Err(e) => {
+                self.status = format!("Kante: {e}");
+                return;
+            }
+        };
+        self.cam_engine.selected_operation = None;
+        self.scene.set_selection(None);
+        if let Some(old) = replaced {
+            if self.cam_engine.marked_features().contains(&old) {
+                self.cam_engine.toggle_feature_mark(old);
+            }
+        }
+        if additive {
+            if !self.cam_engine.marked_features().contains(&id) {
+                self.cam_engine.toggle_feature_mark(id);
+            }
+        } else {
+            self.cam_engine.select_feature_only(id);
+        }
+        let faces = self.cam_engine.feature(id).map(|f| f.face_ids.clone()).unwrap_or_default();
+        self.cam_engine.selected_face_ids = faces;
+        let name = self.cam_engine.feature(id).map(|f| f.name.clone()).unwrap_or_default();
+        self.status = format!("{name} gewählt · Kachel Fasen plant sie (Alt+Umschalt: Kante anfügen)");
+    }
+
+    /// M37 — viewport click on a B-Rep face: select the most specific feature
+    /// that owns the face (not the whole body). `additive` (Shift/Ctrl) toggles
+    /// the face in the face selection instead of replacing it.
+    /// Feature a face belongs to — the most specific: non-contour features
+    /// first, then the one with the fewest faces.
+    pub fn face_owner(
+        &self,
+        face: crate::scene::object_id::FaceId,
+        body: crate::scene::object_id::BodyId,
+    ) -> Option<&crate::cam::feature::CamFeature> {
+        self.cam_engine
+            .features
+            .iter()
+            .filter(|f| f.body_id == body && f.face_ids.contains(&face))
+            .min_by_key(|f| (matches!(f.kind, crate::cam::FeatureKind::Contour) as u8, f.face_ids.len()))
+    }
+
+    /// Faces of the feature under the pointer (empty: none there).
+    pub fn hover_feature_faces(&self) -> Vec<crate::scene::object_id::FaceId> {
+        self.viewport
+            .hover_face
+            .and_then(|(face, body)| self.face_owner(face, body))
+            .map(|f| f.face_ids.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn apply_face_pick(
+        &mut self,
+        face: crate::scene::object_id::FaceId,
+        body: crate::scene::object_id::BodyId,
+        additive: bool,
+    ) {
+        if additive {
+            self.cam_engine.toggle_face_selection(face);
+        } else {
+            self.cam_engine.selected_face_ids.clear();
+            self.cam_engine.selected_face_ids.push(face);
+        }
+        let owner = self.face_owner(face, body).map(|f| (f.id, f.name.clone()));
+        self.cam_engine.selected_operation = None;
+        self.scene.set_selection(None);
+        match owner {
+            Some((id, name)) => {
+                if additive {
+                    // M55: Strg/Shift extends the feature marks as well; the
+                    // feature leaves the marks when none of its faces stays picked.
+                    let picked_now = self.cam_engine.selected_face_ids.contains(&face);
+                    let marked = self.cam_engine.marked_features().contains(&id);
+                    if picked_now && !marked {
+                        self.cam_engine.toggle_feature_mark(id);
+                    } else if picked_now {
+                        self.cam_engine.selected_feature = Some(id);
+                    } else if marked {
+                        let any_left = self
+                            .cam_engine
+                            .feature(id)
+                            .is_some_and(|f| {
+                                f.face_ids
+                                    .iter()
+                                    .any(|x| self.cam_engine.selected_face_ids.contains(x))
+                            });
+                        if !any_left {
+                            self.cam_engine.toggle_feature_mark(id);
+                        }
+                    }
+                    self.status = format!(
+                        "{} Features markiert · {} Flächen · zuletzt {name}",
+                        self.cam_engine.marked_features().len(),
+                        self.cam_engine.selected_face_ids.len()
+                    );
+                } else {
+                    self.cam_engine.select_feature_only(id);
+                    self.status = format!("Feature: {name}");
+                }
+            }
+            None => {
+                self.cam_engine.selected_feature = None;
+                self.cam_engine.selected_features.clear();
+                self.status = format!(
+                    "Fläche {} gehört zu keinem erkannten Feature (Körper im Baum wählen)",
+                    face.0
+                );
+            }
+        }
+    }
+
+    /// Same path as a feature-tree operation click (Phase 10.5).
+    ///
+    /// Activates the linked toolpath, rebuilds HeightField + RestVolume3D, pushes
+    /// Restmesh and marks GPU dirty. Tests must call this (not only session APIs)
+    /// to prove interactive GUI frame switching.
+    pub fn select_operation_gui(&mut self, op_id: OperationId) -> Option<FrameSyncSnapshot> {
+        let t0 = std::time::Instant::now();
+        let before = self.cam.capture_frame_sync_with_scene(
+            &self.cam_engine,
+            Some(&self.scene),
+            "before_select",
+        );
+        self.cam_engine.selected_operation = Some(op_id);
+        self.scene.set_selection(None);
+        let activated = self
+            .cam
+            .activate_operation_toolpath(&self.cam_engine, op_id);
+        if activated {
+            self.cam.set_only_active_toolpath_visible(&mut self.scene);
+            self.cam.rebuild_heightfield(true);
+            if self.cam.show_remaining_mesh {
+                let _ = self.cam.push_remaining_mesh(&mut self.scene);
+                self.meshes_dirty = true;
+            }
+        }
+        if let Some(op) = self.cam_engine.operation(op_id) {
+            let fid = op.feature_id;
+            let name = op.name.clone();
+            let kind = op.kind.label().to_string();
+            let feas = op.feasibility.label().to_string();
+            let reject = op
+                .strategy_notes
+                .iter()
+                .find(|n| {
+                    n.starts_with("Bahn verworfen:")
+                        || n.starts_with(crate::cam::session::NOTHING_TO_CUT_NOTE)
+                })
+                .cloned();
+            self.cam_engine.selected_feature = Some(fid);
+            self.status = if let Some(why) = reject {
+                format!("Op {name} · {kind} · {feas} · {why}")
+            } else {
+                format!("Op {name} · {kind} · {feas}")
+            };
+        }
+        let mut after = self.cam.capture_frame_sync_with_scene(
+            &self.cam_engine,
+            Some(&self.scene),
+            "after_select",
+        );
+        after.label = format!(
+            "after_select op={} switch_ms={:.3}",
+            op_id.0,
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        self.cam.record_frame_switch(before, after.clone());
+        if activated { Some(after) } else { None }
+    }
+
+    /// Select by 1-based index in the engine operation order (GUI tree order).
+    pub fn select_operation_gui_by_index(&mut self, one_based: usize) -> Option<FrameSyncSnapshot> {
+        let order: Vec<_> = if self.cam_engine.operation_order.is_empty() {
+            self.cam_engine.operations.iter().map(|o| o.id).collect()
+        } else {
+            self.cam_engine.operation_order.clone()
+        };
+        let id = order.get(one_based.saturating_sub(1)).copied()?;
+        self.select_operation_gui(id)
+    }
+
+    /// Playback combo path: activate a toolpath and keep engine selection in sync.
+    /// Playback reached the end of the active operation's path: start the
+    /// next operation of the plan (its path from the start, playing); after
+    /// the last one the first again when looping, else stop at the end.
+    pub fn play_next_operation(&mut self) {
+        let order: Vec<ToolpathId> =
+            self.cam.toolpaths_for_playback(&self.cam_engine).into_iter().map(|(id, _)| id).collect();
+        let Some(cur) = self.cam.active_toolpath else {
+            return;
+        };
+        let next = match order.iter().position(|t| *t == cur) {
+            Some(i) if i + 1 < order.len() => Some(order[i + 1]),
+            _ if self.cam.playback.loop_playback => order.first().copied(),
+            _ => None,
+        };
+        let Some(next) = next else {
+            self.status = "Wiedergabe: letzte Operation abgeschlossen".into();
+            return;
+        };
+        let _ = self.select_toolpath_gui(next);
+        self.cam.playback.progress = 0.0;
+        self.cam.playback.playing = true;
+        let name = self
+            .cam_engine
+            .operations
+            .iter()
+            .find(|o| o.toolpath_id == Some(next))
+            .map(|o| o.name.clone())
+            .unwrap_or_default();
+        self.status = format!("Wiedergabe: {name}");
+    }
+
+    pub fn select_toolpath_gui(&mut self, tid: ToolpathId) -> Option<FrameSyncSnapshot> {
+        if let Some(op) = self
+            .cam_engine
+            .operations
+            .iter()
+            .find(|o| o.toolpath_id == Some(tid))
+        {
+            let id = op.id;
+            return self.select_operation_gui(id);
+        }
+        let before = self.cam.capture_frame_sync(&self.cam_engine, "before_path");
+        self.cam.active_toolpath = Some(tid);
+        self.cam.playback.reset();
+        if let Some(f) = self.cam.toolpath_cut_frame(tid) {
+            self.cam.heightfield_frame = Some(f);
+        }
+        self.cam.rebuild_heightfield(true);
+        if self.cam.show_remaining_mesh {
+            let _ = self.cam.push_remaining_mesh(&mut self.scene);
+            self.meshes_dirty = true;
+        }
+        let after = self.cam.capture_frame_sync(&self.cam_engine, "after_path");
+        self.cam.record_frame_switch(before, after.clone());
+        Some(after)
+    }
+
+    /// Finish an import (GUI worker or in-process): new model, pose,
+    /// feature recognition (STEP threads in file coordinates through the
+    /// pose), then onto the table middle. Returns the status additions.
+    pub fn apply_import(&mut self, document: CadDocument, scene: Scene, pose: Option<glam::DMat4>) -> String {
+        self.replace_model(document, scene);
+        self.model_pose = pose.unwrap_or(glam::DMat4::IDENTITY);
+        self.cam_engine.step_pose = pose;
+        let mut out = String::new();
+        if let Some(doc) = self.document.as_mut() {
+            match self.cam_engine.run_recognition(doc) {
+                Ok(msg) => {
+                    out.push_str(&msg);
+                    match self.pending_mount.take() {
+                        // Clamped on the rotary axis: the pose put it there.
+                        Some(m) => out.push_str(&format!(" · {}", self.apply_mount(m))),
+                        None => {
+                            self.cam.rotary_mount = None;
+                            // Recognised in file coordinates; now onto the table.
+                            if let Some(placed) = self.place_model_on_table() {
+                                out.push_str(&format!(" · {placed}"));
+                            }
+                        }
+                    }
+                    self.meshes_dirty = true;
+                }
+                Err(err) => {
+                    out.push_str(&format!("Feature-Erkennung: {err}"));
+                    eprintln!("cam-develop: Feature-Erkennung: {err}");
+                }
+            }
+        }
+        out
+    }
+
+    /// After the re-import of a part clamped on the rotary axis: mount state,
+    /// G54 on the axis at the free end face, the axis centre known in G54
+    /// (0, 0, 0 — machine data), table and chuck in the scene.
+    fn apply_mount(&mut self, m: crate::app::part_pose::MountRequest) -> String {
+        use crate::cam::machine_kinematics::RotaryConfig;
+        self.cam.rotary_mount = Some(m.mount);
+        let f = self.cam_engine.wcs.frame_mut(crate::cam::wcs::WcsSlot::G54);
+        f.origin = m.g54_origin;
+        f.orientation = glam::DQuat::IDENTITY;
+        self.cam.wcs_origin = m.g54_origin;
+        for kin in [&mut self.cam_engine.machine_kinematics, &mut self.cam.tool_library.machine.kinematics] {
+            if let RotaryConfig::Configured(a) = &mut kin.rotary {
+                a.center_wcs = Some(glam::DVec3::ZERO);
+            }
+        }
+        let _ = self.cam.save_tool_library();
+        let _ = self.cam.add_machine_table(&mut self.scene);
+        let _ = self.cam.add_fixtures(&mut self.scene);
+        self.cam.sync_work_envelope();
+        format!(
+            "G54 an der Stirnfläche auf der Achse ({:.1}, {:.1}, {:.1})",
+            m.g54_origin.x, m.g54_origin.y, m.g54_origin.z
+        )
+    }
+
+    /// Queue the re-import of the current file in the pose of `change`
+    /// (asks first when a plan exists — it belongs to the old pose).
+    pub fn request_repose(&mut self, change: crate::app::part_pose::PoseChange, confirm: impl FnOnce(&str) -> bool) -> bool {
+        let Some(path) = self.last_path.clone().or_else(|| self.document.as_ref().map(|d| d.source_path.clone())) else {
+            self.status = "Kein Modell geladen".into();
+            return false;
+        };
+        if !self.cam_engine.operations.is_empty()
+            && !confirm("Der CAM-Plan (Operationen, Bahnen, Rohteil) gehört zur alten Lage und wird verworfen. Teil umlegen?")
+        {
+            self.status = "Umlegen abgebrochen".into();
+            return false;
+        }
+        self.status = format!("{} …", change.note);
+        self.pending_reimport = Some((path, change.pose, change.note));
+        true
+    }
+
+    /// After a STEP import (recognition done, in file coordinates): the
+    /// part's XY centre onto the middle of the table — part, features and
+    /// work offsets move together, Z stays. Returns the status line
+    /// (`None`: switched off, nothing to move, or already in the middle).
+    pub fn place_model_on_table(&mut self) -> Option<String> {
+        if !self.place_on_table_on_import {
+            return None;
+        }
+        let model = self.model_object_ids();
+        let bb = crate::cam::CamSession::union_cad_aabb(&self.scene, &model)?;
+        let table = crate::cam::machine::default_machine_table_aabb();
+        let (c, t) = ((bb.min + bb.max) * 0.5, (table.min + table.max) * 0.5);
+        let (dx, dy) = (t.x - c.x, t.y - c.y);
+        if dx.abs() < 1e-6 && dy.abs() < 1e-6 {
+            return None;
+        }
+        self.move_model_xy(dx, dy);
+        let (sx, sy) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
+        let (tx, ty) = (table.max.x - table.min.x, table.max.y - table.min.y);
+        let mut msg = format!("Auf Tischmitte gesetzt (X {dx:+.1}, Y {dy:+.1} mm)");
+        if sx > tx + 1e-6 || sy > ty + 1e-6 {
+            msg.push_str(&format!(" — Teil {sx:.0} × {sy:.0} mm größer als der Tisch {tx:.0} × {ty:.0} mm"));
+        }
+        Some(msg)
+    }
+
+    /// The model objects of the scene (CAD bodies, not stock / machine).
+    pub fn model_object_ids(&self) -> Vec<crate::scene::object_id::CadObjectId> {
+        model_object_ids(&self.scene)
+    }
+
+    /// Move the whole model on the table in XY: its top-level objects (each
+    /// once), features, work offsets, WCS origin and stock.
+    pub fn move_model_xy(&mut self, dx: f64, dy: f64) {
+        let roots = model_root_ids(&self.scene);
+        translate_workpiece_xy(&mut self.scene, &mut self.cam_engine, &roots, dx, dy);
+        self.cam.translate_wcs_origin_xy(dx, dy);
+        self.cam.translate_stock_xy(&mut self.scene, dx, dy);
+        self.meshes_dirty = true;
+    }
+
+    /// Drop previous document/scene so GPU + CAD memory can be reclaimed.
+    /// Clears model-derived CAM (stock, bahnen, plan/features); keeps tool library.
+    pub fn replace_model(&mut self, document: CadDocument, scene: Scene) {
+        self.document = None;
+        self.scene = Scene::new();
+        // Another part: a confirmed clamping no longer holds.
+        self.cam.clamping.clear();
+        self.document = Some(document);
+        self.scene = scene;
+        let _ = self.cam.reset_for_new_document(&mut self.scene);
+        self.cam_engine.clear();
+        self.cam_engine.workpiece_xy = glam::DVec2::ZERO;
+        self.viewport.fitted_once = false;
+        self.meshes_dirty = true;
+        self.error = None;
+        self.show_error_modal = false;
+    }
+}
+
+/// The model objects of a scene (CAD bodies, not stock / machine).
+pub fn model_object_ids(scene: &Scene) -> Vec<crate::scene::object_id::CadObjectId> {
+    use crate::scene::object::ObjectKind as K;
+    scene
+        .objects
+        .iter()
+        .filter(|o| matches!(o.kind, K::Solid | K::Part | K::Workpiece | K::FinishedPart | K::Assembly | K::Other) && o.cad_body_id.is_some())
+        .map(|o| o.id)
+        .collect()
+}
+
+/// The top-level objects of the model (each once): the whole workpiece. A
+/// drag on any of its parts moves these (accepted 2026-12-04) — the
+/// assembly is one workpiece in one clamping, one stored offset.
+pub fn model_root_ids(scene: &Scene) -> Vec<crate::scene::object_id::CadObjectId> {
+    let mut roots: Vec<_> = Vec::new();
+    for id in model_object_ids(scene) {
+        let mut r = id;
+        while let Some(p) = scene.get(r).and_then(|o| o.parent) {
+            r = p;
+        }
+        if !roots.contains(&r) {
+            roots.push(r);
+        }
+    }
+    roots
+}
+
+/// Move the workpiece on the table in XY: the objects (with their
+/// subtrees), the features of their bodies and the work offsets — the drag
+/// on the table and the placement after an import. The WCS origin and the
+/// stock follow in the caller (they belong to the session).
+pub fn translate_workpiece_xy(
+    scene: &mut Scene,
+    cam_engine: &mut crate::cam::engine::CamEngine,
+    ids: &[crate::scene::object_id::CadObjectId],
+    dx: f64,
+    dy: f64,
+) {
+    let mut body_ids = Vec::new();
+    for &id in ids {
+        for oid in scene.subtree_ids(id) {
+            if let Some(b) = scene.get(oid).and_then(|o| o.cad_body_id) {
+                body_ids.push(b);
+            }
+        }
+        let Some(obj) = scene.get(id) else { continue };
+        let t = obj.transform;
+        let p = t.translation();
+        let t = crate::scene::transform::Transform3::from_trs(glam::DVec3::new(p.x + dx, p.y + dy, p.z), t.rotation(), t.scale());
+        let _ = scene.set_transform(id, t);
+    }
+    cam_engine.translate_features_xy(&body_ids, dx, dy);
+    cam_engine.translate_wcs_xy(dx, dy);
+    cam_engine.workpiece_xy += glam::DVec2::new(dx, dy);
+}
+

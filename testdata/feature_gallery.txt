@@ -1,0 +1,23 @@
+feature_gallery.step — Testplatte für Feature Recognition (Prompt 8)
+=====================================================================
+Erzeugt mit: scripts/gen_feature_gallery_step.rs (cargo run --release --bin gen_feature_gallery_step)
+Rohteil: 220 × 140 × 25 mm, Ursprung unten links, Bearbeitung von +Z
+
+Lage (X,Y ungefähr, von oben):
+
+ 1. Rechtecktasche 40×30×8          @ (15–55, 90–120)
+ 2. Kreistasche Ø32×6               @ (90, 105)
+ 3. Tasche 50×40×10 mit Insel Ø16   @ (130–180, 85–125), Insel @ (155,105)
+ 4. Durchgangsbohrung Ø10           @ (30, 50)
+ 5. Sackloch Ø8×12                  @ (55, 50)
+ 6. Stufenbohrung Ø6 durch + Ø12×4  @ (80, 50)
+ 7. Senkung-ähnlich Ø6 + Ø14×3      @ (105, 50)
+ 8. Gerade Nut 45×8×6               @ Mitte ~(50, 22)
+ 9. D-Nut 40×10×6                   @ Mitte ~(125, 22)
+10. Offene Randtasche 35×20×8       @ (170–205, Y≈0)
+11. Flache koplanare Tasche 25×25×3 @ (180–205, 95–120)
+12. Geneigte Fläche 28°             @ Ecke (+X,+Y): x 200→220, y 122–140 (kein Hinterschnitt)
+13. Außenkontur                     = Rohteil 220×140
+
+Erwartete Feature-Klassen: Pocket, Hole (Through/Blind/Stufen), Slot
+(gerade + D), Planflächen, Außenkontur; Insel in Tasche 3.

@@ -1,0 +1,672 @@
+//! CAM feature data model (Prompt 8 / Phase 47).
+
+use crate::geometry::bounding_box::Aabb;
+use crate::scene::object_id::{BodyId, EdgeId, FaceId, FeatureId};
+use glam::DVec3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FeatureKind {
+    PlanarFace,
+    Pocket,
+    Hole,
+    Slot,
+    Boss,
+    Contour,
+    /// Edge to be chamfered: a sharp edge chosen to be broken, or a chamfer
+    /// face of the model (see [`ChamferGeom`]).
+    Chamfer,
+    /// Engraving: narrow flat-bottomed grooves (≤ 3 mm wide, ≤ 2 mm deep)
+    /// grouped into characters and words; outlines in `engraving_outlines`.
+    Engraving,
+    Other,
+}
+
+/// Hole subtype (Prompt 8 / Phase 48).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum HoleKind {
+    #[default]
+    Unknown,
+    Through,
+    Blind,
+}
+
+impl HoleKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "unbekannt",
+            Self::Through => "Durchgang",
+            Self::Blind => "Sackloch",
+        }
+    }
+}
+
+impl FeatureKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PlanarFace => "Planfläche",
+            Self::Pocket => "Tasche",
+            Self::Hole => "Bohrung",
+            Self::Slot => "Nut",
+            Self::Boss => "Zapfen",
+            Self::Contour => "Kontur",
+            Self::Chamfer => "Fase",
+            Self::Engraving => "Gravur",
+            Self::Other => "Sonstiges",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum RecognitionStatus {
+    Auto,
+    Manual,
+    Edited,
+    Excluded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum MachiningStatus {
+    Pending,
+    Planned,
+    Skipped,
+}
+
+/// Where lateral/depth numbers came from. Unknown is not a licence to plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum DimensionOrigin {
+    /// Nobody recorded a source. Not explicit user input and not a measured wire.
+    #[default]
+    Unknown,
+    /// Extents taken from a real outer wire polyline.
+    Wire,
+    /// Cylinder/cone (or similar) analytical parameters.
+    Analytical,
+    /// Bounding-box estimate used only as a recognition hint — not a contour.
+    AabbEstimate,
+    /// The user typed the numbers. Distinct from every automatic estimate.
+    ExplicitUser,
+}
+
+impl DimensionOrigin {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "unbekannt",
+            Self::Wire => "Wire",
+            Self::Analytical => "analytisch",
+            Self::AabbEstimate => "AABB-Schätzung",
+            Self::ExplicitUser => "explizite Eingabe",
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct FeatureDimensions {
+    /// Primary size (e.g. face extent X or diameter).
+    pub primary: f64,
+    /// Secondary size (e.g. face extent Y or width).
+    pub secondary: f64,
+    /// Depth when applicable (0 for pure planar faces).
+    pub depth: f64,
+}
+
+impl Default for FeatureDimensions {
+    fn default() -> Self {
+        Self {
+            primary: 0.0,
+            secondary: 0.0,
+            depth: 0.0,
+        }
+    }
+}
+
+/// Stable identity while the underlying CAD body topology is unchanged.
+/// Format: `b{body}.f{local0,local1,…}` sorted face local indices.
+pub fn feature_stable_key(body_id: BodyId, face_local_indices: &[u32]) -> String {
+    let mut idxs: Vec<u32> = face_local_indices.to_vec();
+    idxs.sort_unstable();
+    idxs.dedup();
+    let faces: String = idxs
+        .iter()
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("b{}.f{{{}}}", body_id.0, faces)
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct HoleStep {
+    pub diameter: f64,
+    pub depth: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CamFeature {
+    pub id: FeatureId,
+    pub kind: FeatureKind,
+    pub name: String,
+    pub body_id: BodyId,
+    pub face_ids: Vec<FaceId>,
+    pub edge_ids: Vec<EdgeId>,
+    pub bounds: Option<Aabb>,
+    pub position: DVec3,
+    pub orientation: DVec3,
+    pub dimensions: FeatureDimensions,
+    /// 0…1 recognition confidence.
+    pub confidence: f64,
+    pub recognition: RecognitionStatus,
+    pub machining: MachiningStatus,
+    /// User can exclude from planning without deleting.
+    pub enabled: bool,
+    /// Hole subtype when `kind == Hole`.
+    #[serde(default)]
+    pub hole_kind: HoleKind,
+    /// Deterministic key from body + face local indices (Prompt 8).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stable_key: String,
+    /// Stepped / counterbored diameters (largest first) when known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hole_steps: Vec<HoleStep>,
+    /// Island / boss face ids inside a pocket when known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub island_face_ids: Vec<FaceId>,
+    /// Ordered outer boundary polyline in world [mm] (closed loop: first≈last optional).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boundary_polyline: Vec<DVec3>,
+    /// Inner wire polylines (holes / pockets in the face), each closed. Not merged into outer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inner_boundary_polylines: Vec<Vec<DVec3>>,
+    /// Last evaluated tilt [deg] of orientation vs active tool axis (Phase 14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_to_axis_deg: Option<f64>,
+    /// Heuristic: multiple faces on pocket (walls / draft) — Phase 14.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_draft_walls: bool,
+    /// Analytical cone semi-angle [deg] when known (Phase 7); never invented from AABB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taper_angle_deg: Option<f64>,
+    /// M33: bore under a cylindrical counterbore — the Senkstufe pocket feature
+    /// that must be milled (with an exportable path) before this hole is drilled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterbore_step: Option<FeatureId>,
+    /// True when analytical cone/ellipse params are incomplete — do not treat dims as exact.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub geometry_uncertain: bool,
+    /// Source of the current [`Self::dimensions`].
+    #[serde(default)]
+    pub dimension_origin: DimensionOrigin,
+    /// What recognition stored before any manual edit. `Unknown` means no import measurement.
+    #[serde(default)]
+    pub imported_dimension_origin: DimensionOrigin,
+    /// Dimensions as recognition wrote them, when it wrote any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_dimensions: Option<FeatureDimensions>,
+    /// [`FeatureKind::Chamfer`]: side and (from the model) width and angle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chamfer: Option<ChamferGeom>,
+    /// Thread the STEP file specifies here (callout text or cosmetic thread
+    /// cylinder), see [`crate::cad::step_threads`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_thread: Option<FeatureThread>,
+}
+
+/// A thread read from the STEP file and assigned to this hole / boss.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeatureThread {
+    pub series: crate::cam::thread::ThreadSeries,
+    /// Nominal Ø [mm] (NPT: pipe OD).
+    pub nominal_d: f64,
+    pub pitch: f64,
+    /// The file gives no pitch (thread cylinder without text): coarse / UNC.
+    pub pitch_assumed: bool,
+    pub internal: bool,
+    /// Thread length [mm] from the thread cylinder; 0 = not in the file.
+    pub length: f64,
+    /// Callout text (empty: thread cylinder only).
+    pub text: String,
+    /// Tolerance class (`6H`), shown only.
+    pub class: String,
+    /// The hole is modelled at the nominal Ø (this value): the feature's Ø
+    /// was set to the core hole that is drilled.
+    pub modeled_d: Option<f64>,
+}
+
+/// Geometry of an edge to be chamfered. The feature's `boundary_polyline`
+/// is the (virtual) sharp edge at the height of the face above it.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ChamferGeom {
+    /// The part lies inside the edge chain (outer edge) — else outside it
+    /// (the edge of an opening).
+    pub part_inside: bool,
+    /// Chamfer face of the model: its horizontal width [mm]. `None` = a sharp
+    /// edge that is broken (width from the operation).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_width: Option<f64>,
+    /// Chamfer face of the model: its angle to the tool axis [deg] (45 for
+    /// a 45° chamfer) — the tool's half angle must match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_half_angle_deg: Option<f64>,
+    /// An open edge chain (`part_inside` unused): `boundary_polyline` runs
+    /// with the part on its right, the free side on its left (seen from
+    /// above along the spindle axis). The cut runs past both ends by the
+    /// tool's reach, into the air there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
+}
+
+impl CamFeature {
+    /// The outer contour of the part: recognised („Außenkontur …“) or a
+    /// chain selected on the part's walls (rest contours are manual too, but
+    /// have no faces: outside them is part).
+    pub fn is_outer_part_contour(&self) -> bool {
+        self.kind == FeatureKind::Contour
+            && (self.name.starts_with(crate::cam::feature_recognition::OUTER_CONTOUR_PREFIX)
+                || (self.recognition == RecognitionStatus::Manual && !self.face_ids.is_empty()))
+    }
+}
+
+impl CamFeature {
+    pub fn planar_face(
+        id: FeatureId,
+        name: impl Into<String>,
+        body_id: BodyId,
+        face_id: FaceId,
+        center: DVec3,
+        normal: DVec3,
+        area: f64,
+        bounds: Option<Aabb>,
+        confidence: f64,
+    ) -> Self {
+        let extent = area.sqrt();
+        Self {
+            step_thread: None,
+            id,
+            kind: FeatureKind::PlanarFace,
+            name: name.into(),
+            body_id,
+            face_ids: vec![face_id],
+            edge_ids: Vec::new(),
+            bounds,
+            position: center,
+            orientation: normal.normalize_or_zero(),
+            dimensions: FeatureDimensions {
+                primary: extent,
+                secondary: extent,
+                depth: 0.0,
+            },
+            confidence: confidence.clamp(0.0, 1.0),
+            recognition: RecognitionStatus::Auto,
+            machining: MachiningStatus::Pending,
+            enabled: true,
+            hole_kind: HoleKind::Unknown,
+            stable_key: String::new(),
+            hole_steps: Vec::new(),
+            island_face_ids: Vec::new(),
+            boundary_polyline: Vec::new(),
+            inner_boundary_polylines: Vec::new(),
+            tilt_to_axis_deg: None,
+            has_draft_walls: false,
+            taper_angle_deg: None,
+            counterbore_step: None,
+            geometry_uncertain: false,
+            dimension_origin: DimensionOrigin::Unknown,
+            imported_dimension_origin: DimensionOrigin::Unknown,
+            imported_dimensions: None,
+            chamfer: None,
+        }
+    }
+
+    pub fn hole(
+        id: FeatureId,
+        name: impl Into<String>,
+        body_id: BodyId,
+        face_id: FaceId,
+        center: DVec3,
+        axis: DVec3,
+        diameter: f64,
+        depth: f64,
+        bounds: Option<Aabb>,
+        hole_kind: HoleKind,
+        confidence: f64,
+    ) -> Self {
+        Self {
+            step_thread: None,
+            id,
+            kind: FeatureKind::Hole,
+            name: name.into(),
+            body_id,
+            face_ids: vec![face_id],
+            edge_ids: Vec::new(),
+            bounds,
+            position: center,
+            orientation: axis.normalize_or_zero(),
+            dimensions: FeatureDimensions {
+                primary: diameter,
+                secondary: diameter,
+                depth,
+            },
+            confidence: confidence.clamp(0.0, 1.0),
+            recognition: RecognitionStatus::Auto,
+            machining: MachiningStatus::Pending,
+            enabled: true,
+            hole_kind,
+            stable_key: String::new(),
+            hole_steps: Vec::new(),
+            island_face_ids: Vec::new(),
+            boundary_polyline: Vec::new(),
+            inner_boundary_polylines: Vec::new(),
+            tilt_to_axis_deg: None,
+            has_draft_walls: false,
+            taper_angle_deg: None,
+            counterbore_step: None,
+            geometry_uncertain: false,
+            dimension_origin: DimensionOrigin::Unknown,
+            imported_dimension_origin: DimensionOrigin::Unknown,
+            imported_dimensions: None,
+            chamfer: None,
+        }
+    }
+
+    pub fn pocket(
+        id: FeatureId,
+        name: impl Into<String>,
+        body_id: BodyId,
+        face_id: FaceId,
+        center: DVec3,
+        normal: DVec3,
+        length: f64,
+        width: f64,
+        depth: f64,
+        bounds: Option<Aabb>,
+        confidence: f64,
+    ) -> Self {
+        Self {
+            step_thread: None,
+            id,
+            kind: FeatureKind::Pocket,
+            name: name.into(),
+            body_id,
+            face_ids: vec![face_id],
+            edge_ids: Vec::new(),
+            bounds,
+            position: center,
+            orientation: normal.normalize_or_zero(),
+            dimensions: FeatureDimensions {
+                primary: length,
+                secondary: width,
+                depth,
+            },
+            confidence: confidence.clamp(0.0, 1.0),
+            recognition: RecognitionStatus::Auto,
+            machining: MachiningStatus::Pending,
+            enabled: true,
+            hole_kind: HoleKind::Unknown,
+            stable_key: String::new(),
+            hole_steps: Vec::new(),
+            island_face_ids: Vec::new(),
+            boundary_polyline: Vec::new(),
+            inner_boundary_polylines: Vec::new(),
+            tilt_to_axis_deg: None,
+            has_draft_walls: false,
+            taper_angle_deg: None,
+            counterbore_step: None,
+            geometry_uncertain: false,
+            dimension_origin: DimensionOrigin::Unknown,
+            imported_dimension_origin: DimensionOrigin::Unknown,
+            imported_dimensions: None,
+            chamfer: None,
+        }
+    }
+
+    /// Straight / D-shaped slot (Prompt 8 §6.3).
+    /// `orientation` = length direction; dimensions = L × B × Tiefe.
+    pub fn slot(
+        id: FeatureId,
+        name: impl Into<String>,
+        body_id: BodyId,
+        face_ids: Vec<FaceId>,
+        center: DVec3,
+        length_dir: DVec3,
+        length: f64,
+        width: f64,
+        depth: f64,
+        bounds: Option<Aabb>,
+        confidence: f64,
+    ) -> Self {
+        Self {
+            step_thread: None,
+            id,
+            kind: FeatureKind::Slot,
+            name: name.into(),
+            body_id,
+            face_ids,
+            edge_ids: Vec::new(),
+            bounds,
+            position: center,
+            orientation: length_dir.normalize_or_zero(),
+            dimensions: FeatureDimensions {
+                primary: length,
+                secondary: width,
+                depth,
+            },
+            confidence: confidence.clamp(0.0, 1.0),
+            recognition: RecognitionStatus::Auto,
+            machining: MachiningStatus::Pending,
+            enabled: true,
+            hole_kind: HoleKind::Unknown,
+            stable_key: String::new(),
+            hole_steps: Vec::new(),
+            island_face_ids: Vec::new(),
+            boundary_polyline: Vec::new(),
+            inner_boundary_polylines: Vec::new(),
+            tilt_to_axis_deg: None,
+            has_draft_walls: false,
+            taper_angle_deg: None,
+            counterbore_step: None,
+            geometry_uncertain: false,
+            dimension_origin: DimensionOrigin::Unknown,
+            imported_dimension_origin: DimensionOrigin::Unknown,
+            imported_dimensions: None,
+            chamfer: None,
+        }
+    }
+
+    /// Closed circle at the upper end of a cylindrical boss (from its exact
+    /// cylinder: axis, radius, height; the axis points to the end cap).
+    /// Vertices lie on the circle, chord deviation ≤ 0.002 mm.
+    pub fn boss_outline(&self) -> Option<Vec<DVec3>> {
+        let a = self.orientation.normalize_or_zero();
+        let (d, h) = (self.dimensions.primary, self.dimensions.depth);
+        if self.kind != FeatureKind::Boss
+            || a.length_squared() < 0.5
+            || d <= 1e-6
+            || h <= 1e-6
+            || (d - self.dimensions.secondary).abs() > 1e-6
+        {
+            return None;
+        }
+        let r = d * 0.5;
+        let step = 2.0 * (1.0 - (0.002 / r).min(0.5)).acos();
+        let n = ((std::f64::consts::TAU / step).ceil() as usize).clamp(48, 720);
+        let u = a.any_orthonormal_vector();
+        let v = a.cross(u);
+        let c = self.position + a * (h * 0.5);
+        Some(
+            (0..=n)
+                .map(|i| {
+                    let t = std::f64::consts::TAU * (i % n) as f64 / n as f64;
+                    c + u * (r * t.cos()) + v * (r * t.sin())
+                })
+                .collect(),
+        )
+    }
+
+    /// Cylindrical or prismatic boss / island (Prompt 8 / Phase 51).
+    pub fn boss(
+        id: FeatureId,
+        name: impl Into<String>,
+        body_id: BodyId,
+        face_ids: Vec<FaceId>,
+        center: DVec3,
+        axis: DVec3,
+        primary: f64,
+        secondary: f64,
+        height: f64,
+        bounds: Option<Aabb>,
+        confidence: f64,
+    ) -> Self {
+        Self {
+            step_thread: None,
+            id,
+            kind: FeatureKind::Boss,
+            name: name.into(),
+            body_id,
+            face_ids,
+            edge_ids: Vec::new(),
+            bounds,
+            position: center,
+            orientation: axis.normalize_or_zero(),
+            dimensions: FeatureDimensions {
+                primary,
+                secondary,
+                depth: height,
+            },
+            confidence: confidence.clamp(0.0, 1.0),
+            recognition: RecognitionStatus::Auto,
+            machining: MachiningStatus::Pending,
+            enabled: true,
+            hole_kind: HoleKind::Unknown,
+            stable_key: String::new(),
+            hole_steps: Vec::new(),
+            island_face_ids: Vec::new(),
+            boundary_polyline: Vec::new(),
+            inner_boundary_polylines: Vec::new(),
+            tilt_to_axis_deg: None,
+            has_draft_walls: false,
+            taper_angle_deg: None,
+            counterbore_step: None,
+            geometry_uncertain: false,
+            dimension_origin: DimensionOrigin::Unknown,
+            imported_dimension_origin: DimensionOrigin::Unknown,
+            imported_dimensions: None,
+            chamfer: None,
+        }
+    }
+
+    pub fn contour(
+        id: FeatureId,
+        name: impl Into<String>,
+        body_id: BodyId,
+        face_ids: Vec<FaceId>,
+        center: DVec3,
+        normal: DVec3,
+        length: f64,
+        closed: bool,
+        bounds: Option<Aabb>,
+        confidence: f64,
+    ) -> Self {
+        let _ = closed;
+        Self {
+            step_thread: None,
+            id,
+            kind: FeatureKind::Contour,
+            name: name.into(),
+            body_id,
+            face_ids,
+            edge_ids: Vec::new(),
+            bounds,
+            position: center,
+            orientation: normal.normalize_or_zero(),
+            dimensions: FeatureDimensions {
+                primary: length,
+                secondary: length,
+                depth: 0.0,
+            },
+            confidence: confidence.clamp(0.0, 1.0),
+            recognition: RecognitionStatus::Auto,
+            machining: MachiningStatus::Pending,
+            enabled: true,
+            hole_kind: HoleKind::Unknown,
+            stable_key: String::new(),
+            hole_steps: Vec::new(),
+            island_face_ids: Vec::new(),
+            boundary_polyline: Vec::new(),
+            inner_boundary_polylines: Vec::new(),
+            tilt_to_axis_deg: None,
+            has_draft_walls: false,
+            taper_angle_deg: None,
+            counterbore_step: None,
+            geometry_uncertain: false,
+            dimension_origin: DimensionOrigin::Unknown,
+            imported_dimension_origin: DimensionOrigin::Unknown,
+            imported_dimensions: None,
+            chamfer: None,
+        }
+    }
+
+    /// Record that `dimensions` were produced by recognition (not by the user).
+    pub fn note_imported_dimensions(&mut self, origin: DimensionOrigin) {
+        self.dimension_origin = origin;
+        self.imported_dimension_origin = origin;
+        self.imported_dimensions = Some(self.dimensions.clone());
+    }
+
+    /// Store pocket size the user typed. Refuses estimated or contradictory import data.
+    pub fn set_explicit_dimensions(
+        &mut self,
+        primary: f64,
+        secondary: f64,
+        depth: f64,
+    ) -> Result<(), String> {
+        if self.boundary_polyline.len() >= 3 {
+            return Err(
+                "Wire-Kontur vorhanden — Maße bleiben an der Kontur, keine zweite Quelle".into(),
+            );
+        }
+        if self.imported_dimension_origin == DimensionOrigin::AabbEstimate {
+            return Err(
+                "AABB-Ersatzgeometrie ist keine Taschenkontur — manuelle Übernahme gesperrt".into(),
+            );
+        }
+        if self.imported_dimension_origin != DimensionOrigin::Unknown || self.geometry_uncertain {
+            return Err(
+                "Importdaten sind vorhanden oder unzuverlässig — explizite Maße nicht übernommen"
+                    .into(),
+            );
+        }
+        if let Some(imp) = &self.imported_dimensions {
+            let clash = (imp.primary - primary).abs() > 0.5
+                || (imp.secondary - secondary).abs() > 0.5
+                || (imp.depth - depth).abs() > 0.5;
+            if clash {
+                return Err("Explizite Maße widersprechen den Importdaten".into());
+            }
+        }
+        if !explicit_dims_plausible(primary, secondary, depth) {
+            return Err("Maße unvollständig oder unplausibel".into());
+        }
+        self.dimensions.primary = primary;
+        self.dimensions.secondary = secondary;
+        self.dimensions.depth = depth;
+        self.dimension_origin = DimensionOrigin::ExplicitUser;
+        if self.recognition == RecognitionStatus::Auto {
+            self.recognition = RecognitionStatus::Edited;
+        }
+        Ok(())
+    }
+
+    /// Attach stable key from CAD face local indices.
+    pub fn with_stable_key(mut self, face_local_indices: &[u32]) -> Self {
+        self.stable_key = feature_stable_key(self.body_id, face_local_indices);
+        self
+    }
+}
+
+/// Positive, finite, shop-floor sizes. Rejects empty and absurd values.
+pub(crate) fn explicit_dims_plausible(primary: f64, secondary: f64, depth: f64) -> bool {
+    let ok = |v: f64, lo: f64, hi: f64| v.is_finite() && v >= lo && v <= hi;
+    if !ok(primary, 0.2, 2000.0) || !ok(secondary, 0.2, 2000.0) || !ok(depth, 0.05, 500.0) {
+        return false;
+    }
+    let aspect = primary.max(secondary) / primary.min(secondary);
+    aspect <= 40.0
+}

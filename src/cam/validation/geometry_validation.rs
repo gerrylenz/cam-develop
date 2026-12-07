@@ -1,0 +1,89 @@
+use crate::cam::feasibility::{FeasibilityReport, FeasibilityStatus};
+use crate::cam::feature::{CamFeature, FeatureKind};
+use crate::cam::operations::{CamOperation, OperationKind};
+use crate::cam::strategy::evaluate_strategy;
+use crate::geometry::bounding_box::Aabb;
+
+#[cfg(test)]
+pub fn check_geometry(feature: &CamFeature, op: &CamOperation) -> FeasibilityReport {
+    check_geometry_with_body(feature, op, None)
+}
+
+pub fn check_geometry_with_body(
+    feature: &CamFeature,
+    op: &CamOperation,
+    body_bounds: Option<&Aabb>,
+) -> FeasibilityReport {
+    let mut report = FeasibilityReport::ok();
+    let _ = body_bounds;
+
+    if feature.dimensions.primary <= 0.0 && feature.dimensions.secondary <= 0.0 {
+        report.push(FeasibilityStatus::Unknown, "Feature-Abmessungen fehlen");
+        return report;
+    }
+
+    // Shared geometric strategy gate (Phase 14) — same rules as Auto-Plan.
+    let tool_axis = if op.approach.length_squared() > 1e-12 {
+        op.approach
+    } else {
+        glam::DVec3::Z
+    };
+    let decision = evaluate_strategy(feature, op.kind, tool_axis);
+    let strat = decision.to_feasibility_report();
+    for m in strat.messages {
+        report.messages.push(m);
+    }
+    report.status = report.status.merge(strat.status);
+
+    match (feature.kind, op.kind) {
+        (FeatureKind::Hole, OperationKind::Drilling) => {
+            if feature.dimensions.primary <= 0.0 {
+                report.push(FeasibilityStatus::Unknown, "Bohrungsdurchmesser unbekannt");
+            }
+            if feature.dimensions.depth <= 0.0
+                && !matches!(feature.hole_kind, crate::cam::feature::HoleKind::Through)
+            {
+                report.push(FeasibilityStatus::Unknown, "Bohrungstiefe unbekannt");
+            }
+        }
+        (FeatureKind::Pocket, OperationKind::PocketMilling)
+        | (FeatureKind::Slot, OperationKind::SlotMilling) => {
+            let width = feature.dimensions.secondary.min(feature.dimensions.primary);
+            if width <= 0.0 {
+                report.push(FeasibilityStatus::Unknown, "Breite unbekannt");
+            }
+            if feature.dimensions.depth <= 0.0 {
+                report.push(FeasibilityStatus::Unknown, "Tiefe unbekannt");
+            }
+        }
+        (FeatureKind::PlanarFace, OperationKind::FaceMilling)
+        | (FeatureKind::PlanarFace, OperationKind::StockClearing)
+        | (FeatureKind::PlanarFace, OperationKind::AdaptiveClearing)
+        | (FeatureKind::Pocket, OperationKind::AdaptiveClearing)
+        | (FeatureKind::Contour | FeatureKind::Boss, OperationKind::ContourMilling) => {}
+        (FeatureKind::Engraving, OperationKind::Engraving) => {
+            if feature.dimensions.secondary <= 0.0 || feature.dimensions.depth <= 0.0 {
+                report.push(FeasibilityStatus::Unknown, "Strichbreite oder Tiefe unbekannt");
+            }
+        }
+        _ => {
+            // Unusual pairs already flagged by strategy; keep a soft note if still Feasible.
+            if matches!(report.status, FeasibilityStatus::Feasible) {
+                report.push(
+                    FeasibilityStatus::Limited,
+                    format!(
+                        "Feature {} ↔ Operation {} ungewöhnlich",
+                        feature.kind.label(),
+                        op.kind.label()
+                    ),
+                );
+            }
+        }
+    }
+
+    if op.approach.length_squared() < 1e-12 {
+        report.push(FeasibilityStatus::Unknown, "Bearbeitungsrichtung fehlt");
+    }
+
+    report
+}

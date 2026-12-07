@@ -1,0 +1,398 @@
+//! Operation dependency ordering (rough before finish, facing before pockets, …).
+
+use crate::cam::operations::{CamOperation, OperationKind, RoughFinish};
+use crate::scene::object_id::OperationId;
+use std::collections::{HashMap, HashSet, VecDeque};
+
+#[derive(Debug, Clone, Copy)]
+pub struct DependencyEdge {
+    /// Must finish before `dependent`.
+    pub prerequisite: OperationId,
+    pub dependent: OperationId,
+    /// Why (shown when a manual reorder would break it).
+    pub reason: &'static str,
+}
+
+const R_ROUGH: &str = "Schruppen vor Schlichten am selben Feature";
+const R_STOCK: &str = "Rohteil räumen vor Planfräsen derselben Fläche";
+const R_FACE: &str = "Planfräsen vor Taschen, Konturen und Nuten — Material oben zuerst";
+const R_DRILL: &str = "Bohren auf der fertigen Oberfläche — Plan-, Räum-, Taschen- und Nutfräsen vorher";
+const R_OUTER: &str = "Außenkontur zuletzt — vorher bohren, solange das Teil fest gespannt ist";
+const R_WALL_BORE: &str = "Bohrung an der Taschenwand vor der Tasche — auf der ebenen Oberseite bohren, nicht auf der Stufe";
+
+fn priority(op: &CamOperation) -> u32 {
+    let kind_rank = match op.kind {
+        OperationKind::StockClearing | OperationKind::AdaptiveClearing => 0,
+        OperationKind::FaceMilling => 1,
+        OperationKind::PocketMilling | OperationKind::SlotMilling => 2,
+        OperationKind::ContourMilling => 3,
+        OperationKind::Drilling => 4,
+        OperationKind::ThreeDFinishing => 5,
+        // Last: the edge must have its final faces on both sides.
+        OperationKind::Chamfering => 6,
+        // After drilling the core hole, before chamfering its edge.
+        OperationKind::ThreadMilling => 5,
+        // On the finished faces (after facing / contouring), before chamfers.
+        OperationKind::Engraving => 5,
+    };
+    let rf = match op.rough_finish {
+        RoughFinish::Rough => 0,
+        RoughFinish::Single => 1,
+        RoughFinish::Finish => 2,
+    };
+    kind_rank * 10 + rf
+}
+
+/// Build edges: same-feature rough→finish; facing before pocket/contour/slot on same setup;
+/// milling before drilling when sharing a setup.
+pub fn build_edges(ops: &[CamOperation]) -> Vec<DependencyEdge> {
+    build_edges_with(ops, &|_| false)
+}
+
+/// Drilling comes after the operations that change the surface it starts
+/// on (facing, clearing, pockets, slots, 3D finishing) — not after contours,
+/// which mill beside it. `outer`: operations on the part's outer contour —
+/// they come after drilling (the part is still held fully).
+pub fn build_edges_with(ops: &[CamOperation], outer: &dyn Fn(&CamOperation) -> bool) -> Vec<DependencyEdge> {
+    build_edges_ex(ops, outer, &|_, _| false)
+}
+
+/// [`build_edges_with`]; `drill_first(drill, pocket)`: a bore on that
+/// pocket's wall (accepted 2026-12-06) — drilled before the pocket, the
+/// usual „pocket before drilling“ is reversed for that pair only.
+pub fn build_edges_ex(
+    ops: &[CamOperation],
+    outer: &dyn Fn(&CamOperation) -> bool,
+    drill_first: &dyn Fn(&CamOperation, &CamOperation) -> bool,
+) -> Vec<DependencyEdge> {
+    let mut edges = Vec::new();
+    for (i, a) in ops.iter().enumerate() {
+        if !a.enabled {
+            continue;
+        }
+        for b in ops.iter().skip(i + 1) {
+            if !b.enabled {
+                continue;
+            }
+            // Same feature: rough before finish.
+            if a.feature_id == b.feature_id {
+                match (a.rough_finish, b.rough_finish) {
+                    (RoughFinish::Rough, RoughFinish::Finish) => {
+                        edges.push(DependencyEdge {
+                            prerequisite: a.id,
+                            dependent: b.id,
+                            reason: R_ROUGH,
+                        });
+                    }
+                    (RoughFinish::Finish, RoughFinish::Rough) => {
+                        edges.push(DependencyEdge {
+                            prerequisite: b.id,
+                            dependent: a.id,
+                            reason: R_ROUGH,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            // Stock clear before facing; facing before other milling on same setup.
+            if a.setup_id.is_some() && a.setup_id == b.setup_id {
+                if a.kind == OperationKind::StockClearing
+                    && b.kind == OperationKind::FaceMilling
+                    && a.feature_id == b.feature_id
+                {
+                    edges.push(DependencyEdge {
+                        prerequisite: a.id,
+                        dependent: b.id,
+                        reason: R_STOCK,
+                    });
+                } else if b.kind == OperationKind::StockClearing
+                    && a.kind == OperationKind::FaceMilling
+                    && a.feature_id == b.feature_id
+                {
+                    edges.push(DependencyEdge {
+                        prerequisite: b.id,
+                        dependent: a.id,
+                        reason: R_STOCK,
+                    });
+                }
+                if a.kind == OperationKind::FaceMilling
+                    && matches!(
+                        b.kind,
+                        OperationKind::PocketMilling
+                            | OperationKind::ContourMilling
+                            | OperationKind::SlotMilling
+                    )
+                {
+                    edges.push(DependencyEdge {
+                        prerequisite: a.id,
+                        dependent: b.id,
+                        reason: R_FACE,
+                    });
+                } else if b.kind == OperationKind::FaceMilling
+                    && matches!(
+                        a.kind,
+                        OperationKind::PocketMilling
+                            | OperationKind::ContourMilling
+                            | OperationKind::SlotMilling
+                    )
+                {
+                    edges.push(DependencyEdge {
+                        prerequisite: b.id,
+                        dependent: a.id,
+                        reason: R_FACE,
+                    });
+                }
+                // Drilling on the finished surface; the outer contour after drilling.
+                let surface = |o: &CamOperation| {
+                    matches!(
+                        o.kind,
+                        OperationKind::FaceMilling
+                            | OperationKind::StockClearing
+                            | OperationKind::AdaptiveClearing
+                            | OperationKind::PocketMilling
+                            | OperationKind::SlotMilling
+                            | OperationKind::ThreeDFinishing
+                    )
+                };
+                for (d, m) in [(a, b), (b, a)] {
+                    if d.kind != OperationKind::Drilling {
+                        continue;
+                    }
+                    if m.kind == OperationKind::PocketMilling && drill_first(d, m) {
+                        edges.push(DependencyEdge { prerequisite: d.id, dependent: m.id, reason: R_WALL_BORE });
+                    } else if surface(m) {
+                        edges.push(DependencyEdge { prerequisite: m.id, dependent: d.id, reason: R_DRILL });
+                    } else if m.kind == OperationKind::ContourMilling && outer(m) {
+                        edges.push(DependencyEdge { prerequisite: d.id, dependent: m.id, reason: R_OUTER });
+                    }
+                }
+            }
+        }
+    }
+    edges
+}
+
+/// Topological order; tie-break by kind priority then sequence then id.
+pub fn order_operations(ops: &[CamOperation]) -> Vec<OperationId> {
+    order_operations_with(ops, false, &|_| false)
+}
+
+/// [`order_operations`]; `manual`: the user's order (`sequence`) breaks the
+/// ties instead of the kind priority — the dependencies still hold.
+pub fn order_operations_with(
+    ops: &[CamOperation],
+    manual: bool,
+    outer: &dyn Fn(&CamOperation) -> bool,
+) -> Vec<OperationId> {
+    order_operations_ex(ops, manual, outer, &|_, _| false)
+}
+
+/// [`order_operations_with`] with the bores drilled before their pocket
+/// (see [`build_edges_ex`]).
+pub fn order_operations_ex(
+    ops: &[CamOperation],
+    manual: bool,
+    outer: &dyn Fn(&CamOperation) -> bool,
+    drill_first: &dyn Fn(&CamOperation, &CamOperation) -> bool,
+) -> Vec<OperationId> {
+    let enabled: Vec<&CamOperation> = ops.iter().filter(|o| o.enabled).collect();
+    let edges = build_edges_ex(ops, outer, drill_first);
+    let mut indeg: HashMap<OperationId, usize> = HashMap::new();
+    let mut adj: HashMap<OperationId, Vec<OperationId>> = HashMap::new();
+    for o in &enabled {
+        indeg.entry(o.id).or_insert(0);
+        adj.entry(o.id).or_default();
+    }
+    let mut seen = HashSet::new();
+    for e in &edges {
+        if !indeg.contains_key(&e.prerequisite) || !indeg.contains_key(&e.dependent) {
+            continue;
+        }
+        let key = (e.prerequisite.0, e.dependent.0);
+        if !seen.insert(key) {
+            continue;
+        }
+        adj.entry(e.prerequisite).or_default().push(e.dependent);
+        *indeg.entry(e.dependent).or_insert(0) += 1;
+    }
+
+    let by_id: HashMap<OperationId, &CamOperation> = enabled.iter().map(|o| (o.id, *o)).collect();
+
+    let mut ready: VecDeque<OperationId> = indeg
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(id, _)| *id)
+        .collect();
+
+    let sort_ready = |q: &mut VecDeque<OperationId>| {
+        let mut v: Vec<_> = q.drain(..).collect();
+        v.sort_by_key(|id| {
+            let o = by_id[id];
+            (if manual { 0 } else { priority(o) }, o.sequence, id.0)
+        });
+        for id in v {
+            q.push_back(id);
+        }
+    };
+    sort_ready(&mut ready);
+
+    let mut out = Vec::new();
+    // Accepted 2026-12-05: among the ready operations of the front one's
+    // priority, the next keeps the tool of the previous one (no needless
+    // tool change); the user's own order (`manual`) stays as it is.
+    let mut last_tool = None;
+    while !ready.is_empty() {
+        let at = match (manual, last_tool) {
+            (false, Some(t)) => {
+                let p = priority(by_id[&ready[0]]);
+                ready
+                    .iter()
+                    .position(|id| priority(by_id[id]) == p && by_id[id].tool_id == Some(t))
+                    .unwrap_or(0)
+            }
+            _ => 0,
+        };
+        let Some(id) = ready.remove(at) else {
+            break;
+        };
+        last_tool = by_id[&id].tool_id;
+        out.push(id);
+        if let Some(nexts) = adj.get(&id) {
+            for n in nexts {
+                if let Some(d) = indeg.get_mut(n) {
+                    *d = d.saturating_sub(1);
+                    if *d == 0 {
+                        ready.push_back(*n);
+                    }
+                }
+            }
+            sort_ready(&mut ready);
+        }
+    }
+
+    // Append any leftover (cycle) by priority.
+    if out.len() < enabled.len() {
+        let mut rest: Vec<_> = enabled
+            .iter()
+            .map(|o| o.id)
+            .filter(|id| !out.contains(id))
+            .collect();
+        rest.sort_by_key(|id| {
+            let o = by_id[id];
+            (if manual { 0 } else { priority(o) }, o.sequence, id.0)
+        });
+        out.extend(rest);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cam::operations::CamOperation;
+    use crate::scene::object_id::{FeatureId, OperationId, SetupId, ToolId};
+
+    /// Accepted 2026-12-05: pockets with Ø8 / Ø12 / Ø8 are bundled by tool
+    /// (the facing tool first); rough → finish still holds; a manual order
+    /// stays as set.
+    #[test]
+    fn same_tool_operations_follow_each_other() {
+        let op = |id: u64, kind: OperationKind, feat: u64, tool: u64, seq: u32| {
+            let mut o = CamOperation::base(OperationId(id), kind, "O", FeatureId(feat));
+            o.tool_id = Some(ToolId(tool));
+            o.sequence = seq;
+            o
+        };
+        let face = op(1, OperationKind::FaceMilling, 10, 12, 0);
+        let p8a = op(2, OperationKind::PocketMilling, 11, 8, 1);
+        let p12 = op(3, OperationKind::PocketMilling, 12, 12, 2);
+        let p8b = op(4, OperationKind::PocketMilling, 13, 8, 3);
+        let drill = op(5, OperationKind::Drilling, 14, 12, 4);
+        let ops = [face.clone(), p8a.clone(), p12.clone(), p8b.clone(), drill.clone()];
+        let ids = |v: &[u64]| v.iter().map(|i| OperationId(*i)).collect::<Vec<_>>();
+        // Ø12 from facing goes on with the Ø12 pocket, then both Ø8; the
+        // drilling (Ø12 too) stays after the pockets.
+        assert_eq!(order_operations(&ops), ids(&[1, 3, 2, 4, 5]));
+        // Manual order: unchanged.
+        assert_eq!(order_operations_with(&ops, true, &|_| false), ids(&[1, 2, 3, 4, 5]));
+        // Rough → finish of one feature holds although the tool differs.
+        let mut rough = op(6, OperationKind::PocketMilling, 20, 12, 0);
+        rough.rough_finish = RoughFinish::Rough;
+        let mut fin = op(7, OperationKind::PocketMilling, 20, 8, 1);
+        fin.rough_finish = RoughFinish::Finish;
+        let mut other = op(8, OperationKind::PocketMilling, 21, 8, 2);
+        other.rough_finish = RoughFinish::Rough;
+        let order = order_operations(&[rough, fin, other]);
+        let pos = |i: u64| order.iter().position(|x| *x == OperationId(i)).unwrap();
+        assert!(pos(6) < pos(7), "{order:?}");
+    }
+
+    /// Accepted 2026-12-06: a bore on a pocket wall is drilled before that
+    /// pocket (after facing); any other bore stays after the pocket; without
+    /// the pair everything is as before.
+    #[test]
+    fn bore_on_pocket_wall_is_drilled_before_the_pocket() {
+        let op = |id: u64, kind: OperationKind, feat: u64, tool: u64| {
+            let mut o = CamOperation::base(OperationId(id), kind, "O", FeatureId(feat));
+            o.tool_id = Some(ToolId(tool));
+            o.setup_id = Some(SetupId(1));
+            o.sequence = id as u32;
+            o
+        };
+        let ops = [
+            op(1, OperationKind::FaceMilling, 10, 12),
+            op(2, OperationKind::PocketMilling, 11, 12),
+            op(5, OperationKind::Drilling, 14, 6),
+            op(6, OperationKind::Drilling, 15, 6),
+        ];
+        let ids = |v: &[u64]| v.iter().map(|i| OperationId(*i)).collect::<Vec<_>>();
+        let wall = |d: &CamOperation, p: &CamOperation| d.id == OperationId(5) && p.id == OperationId(2);
+        assert_eq!(order_operations_ex(&ops, false, &|_| false, &wall), ids(&[1, 5, 2, 6]));
+        assert_eq!(order_operations(&ops), ids(&[1, 2, 5, 6]));
+        let edges = build_edges_ex(&ops, &|_| false, &wall);
+        assert!(edges.iter().any(|e| e.prerequisite == OperationId(5) && e.dependent == OperationId(2) && e.reason == R_WALL_BORE));
+        assert!(!edges.iter().any(|e| e.prerequisite == OperationId(2) && e.dependent == OperationId(5)));
+        assert!(edges.iter().any(|e| e.prerequisite == OperationId(1) && e.dependent == OperationId(5)));
+    }
+
+    #[test]
+    fn facing_before_pocket_same_setup() {
+        let mut face = CamOperation::base(
+            OperationId(1),
+            OperationKind::FaceMilling,
+            "F",
+            FeatureId(10),
+        );
+        face.setup_id = Some(SetupId(1));
+        let mut pocket = CamOperation::base(
+            OperationId(2),
+            OperationKind::PocketMilling,
+            "P",
+            FeatureId(11),
+        );
+        pocket.setup_id = Some(SetupId(1));
+        let order = order_operations(&[pocket.clone(), face.clone()]);
+        assert_eq!(order, vec![OperationId(1), OperationId(2)]);
+    }
+
+    #[test]
+    fn rough_before_finish_same_feature() {
+        let mut rough = CamOperation::base(
+            OperationId(1),
+            OperationKind::PocketMilling,
+            "R",
+            FeatureId(5),
+        );
+        rough.rough_finish = RoughFinish::Rough;
+        let mut finish = CamOperation::base(
+            OperationId(2),
+            OperationKind::PocketMilling,
+            "F",
+            FeatureId(5),
+        );
+        finish.rough_finish = RoughFinish::Finish;
+        let order = order_operations(&[finish, rough]);
+        assert_eq!(order[0], OperationId(1));
+        assert_eq!(order[1], OperationId(2));
+    }
+}

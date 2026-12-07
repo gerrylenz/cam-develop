@@ -1,0 +1,18 @@
+/target/
+/dist/
+.cargo/config.toml
+**/*.rs.bk
+.idea/
+.vscode/
+*.swp
+.DS_Store
+**/__pycache__/
+*.pyc
+
+# Claude Code: personal settings (memory path of this clone) and its memory
+# (kept locally, not in the public repo)
+.claude/settings.local.json
+claude-memory/
+
+# Test models: kept locally, not in the repo (2026-12-07)
+testdata/models/

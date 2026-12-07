@@ -1,0 +1,487 @@
+//! M42 — Z-dexels: continuous material intervals along one vertical ray per
+//! RestVolume3D column (through the cell centres, the same XY where cells are
+//! classified).
+//!
+//! `RestVolume3D.occupied[]` stays the only productive material authority. The
+//! dexels refine the *display* in Z (floors / tops to ≈ µm instead of a cell
+//! height) and carry one fail-safe invariant: wherever `occupied[]` says
+//! material, the dexel of that column contains the cell centre — the display
+//! never shows less material than the authority.
+//!
+//! Every carve primitive is convex (finite cylinder, sphere, ball-nose pieces),
+//! so its intersection with a vertical ray is one closed interval, solved
+//! analytically below (same inclusive predicates as the cell classification).
+//! Dexel technique: Van Hook 1986; own implementation, no code taken over.
+
+use glam::DVec3;
+
+/// Material intervals `[z_lo, z_hi]` (mm, world Z) of one column, sorted,
+/// disjoint, non-empty.
+pub type Column = Vec<[f64; 2]>;
+
+/// `[z0, z1]` overlaps material of `col` with positive length.
+pub fn overlaps(col: &Column, z0: f64, z1: f64) -> bool {
+    col.iter().any(|&[a, b]| b > z0 && a < z1)
+}
+
+/// Remove `[z0, z1]` from `col` (in place; allocates only to split an interval).
+pub fn subtract(col: &mut Column, z0: f64, z1: f64) {
+    if z1 < z0 {
+        return;
+    }
+    let mut i = 0;
+    while i < col.len() {
+        let [a, b] = col[i];
+        if b <= z0 || a >= z1 {
+            i += 1;
+        } else if a < z0 && b > z1 {
+            col[i] = [a, z0];
+            col.insert(i + 1, [z1, b]);
+            return;
+        } else if a < z0 {
+            col[i][1] = z0;
+            i += 1;
+        } else if b > z1 {
+            col[i][0] = z1;
+            i += 1;
+        } else {
+            col.remove(i);
+        }
+    }
+}
+
+/// Add `[z0, z1]` to `col` (merging overlaps).
+pub fn add(col: &mut Column, z0: f64, z1: f64) {
+    if z1 < z0 {
+        return;
+    }
+    let mut lo = z0;
+    let mut hi = z1;
+    let mut out: Column = Vec::with_capacity(col.len() + 1);
+    let mut placed = false;
+    for &[a, b] in col.iter() {
+        if b < lo {
+            out.push([a, b]);
+        } else if a > hi {
+            if !placed {
+                out.push([lo, hi]);
+                placed = true;
+            }
+            out.push([a, b]);
+        } else {
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+    }
+    if !placed {
+        out.push([lo, hi]);
+    }
+    *col = out;
+}
+
+/// `z` lies in material of `col` (closed intervals).
+pub fn contains(col: &Column, z: f64) -> bool {
+    col.iter().any(|&[a, b]| z >= a && z <= b)
+}
+
+/// Intersection of two closed intervals.
+fn meet(a: Option<(f64, f64)>, b: Option<(f64, f64)>) -> Option<(f64, f64)> {
+    let (a0, a1) = a?;
+    let (b0, b1) = b?;
+    let lo = a0.max(b0);
+    let hi = a1.min(b1);
+    (lo <= hi).then_some((lo, hi))
+}
+
+/// `{ z : k0 + k1·z ≤ 0 }` (all / none when `k1` ≈ 0).
+fn half_line(k0: f64, k1: f64) -> Option<(f64, f64)> {
+    if k1.abs() < 1e-12 {
+        return (k0 <= 0.0).then_some((f64::NEG_INFINITY, f64::INFINITY));
+    }
+    let z = -k0 / k1;
+    if k1 > 0.0 {
+        Some((f64::NEG_INFINITY, z))
+    } else {
+        Some((z, f64::INFINITY))
+    }
+}
+
+/// Vertical ray (cx, cy, z) ∩ ball(centre, √r2).
+pub fn sphere_interval(cx: f64, cy: f64, centre: DVec3, r2: f64) -> Option<(f64, f64)> {
+    let h2 = (cx - centre.x).powi(2) + (cy - centre.y).powi(2);
+    if h2 > r2 {
+        return None;
+    }
+    let dz = (r2 - h2).sqrt();
+    Some((centre.z - dz, centre.z + dz))
+}
+
+/// Vertical ray ∩ finite cylinder a→b of radius √r2 (no end caps), the same
+/// solid as `point_in_finite_cylinder` (projection parameter t ∈ [0, 1],
+/// radial distance² ≤ r2).
+pub fn cylinder_interval(cx: f64, cy: f64, a: DVec3, b: DVec3, r2: f64) -> Option<(f64, f64)> {
+    let u = b - a;
+    let l2 = u.length_squared();
+    if l2 < 1e-24 {
+        return sphere_interval(cx, cy, a, r2);
+    }
+    // p(z) - a = d0 + z·ez
+    let d0 = DVec3::new(cx - a.x, cy - a.y, -a.z);
+    let du = d0.dot(u);
+    // t(z) = (du + z·uz) / l2 ∈ [0, 1]  ⇔  -(du + z uz) ≤ 0  and  du + z uz - l2 ≤ 0
+    let t_range = meet(half_line(-du, -u.z), half_line(du - l2, u.z));
+    // radial²(z) = d0x² + d0y² + (z - az)² - (du + z uz)² / l2 ≤ r2
+    let qa = 1.0 - u.z * u.z / l2;
+    let qb = -2.0 * a.z - 2.0 * du * u.z / l2;
+    let qc = d0.x * d0.x + d0.y * d0.y + a.z * a.z - du * du / l2 - r2;
+    let radial = if qa < 1e-12 {
+        // Axis (nearly) vertical: radial distance constant along the ray.
+        let horiz = d0.x * d0.x + d0.y * d0.y;
+        let along = if l2 > 0.0 {
+            (d0.x * u.x + d0.y * u.y).powi(2) / l2
+        } else {
+            0.0
+        };
+        (horiz - along <= r2).then_some((f64::NEG_INFINITY, f64::INFINITY))
+    } else {
+        let disc = qb * qb - 4.0 * qa * qc;
+        if disc < 0.0 {
+            None
+        } else {
+            let s = disc.sqrt();
+            Some(((-qb - s) / (2.0 * qa), (-qb + s) / (2.0 * qa)))
+        }
+    };
+    meet(t_range, radial)
+}
+
+/// Ball-nose pieces along the ray, matching `point_in_ball_nose`: southern
+/// hemisphere (d·axis ≤ 1e-12 from the centre) and the flute cylinder
+/// centre → centre + axis·(flute − R). Up to two intervals (subtracted one by one).
+pub fn ball_nose_intervals(
+    cx: f64,
+    cy: f64,
+    tip: DVec3,
+    axis: DVec3,
+    radius: f64,
+    r2: f64,
+    flute_len: f64,
+) -> [Option<(f64, f64)>; 2] {
+    let centre = tip + axis * radius;
+    // (p - centre)·axis ≤ 1e-12 with p = (cx, cy, z)
+    let k0 = (cx - centre.x) * axis.x + (cy - centre.y) * axis.y - centre.z * axis.z - 1e-12;
+    let hemi = meet(sphere_interval(cx, cy, centre, r2), half_line(k0, axis.z));
+    let h = (flute_len - radius).max(0.0);
+    let flute = if h > 0.0 {
+        cylinder_interval(cx, cy, centre, centre + axis * h, r2)
+    } else {
+        None
+    };
+    [hemi, flute]
+}
+
+/// M44: parameters `t ∈ [0, 1]` where the vertical axis of a tool moving
+/// a → b (tips) passes within √r2 of the ray (cx, cy), seen from above.
+pub fn sweep_t_range(cx: f64, cy: f64, a: DVec3, b: DVec3, r2: f64) -> Option<(f64, f64)> {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let (qx, qy) = (cx - a.x, cy - a.y);
+    let dd = dx * dx + dy * dy;
+    let qq = qx * qx + qy * qy;
+    if dd < 1e-18 {
+        return (qq <= r2).then_some((0.0, 1.0));
+    }
+    // dd·t² − 2(d·q)t + qq − r2 ≤ 0
+    let dq = dx * qx + dy * qy;
+    let disc = dq * dq - dd * (qq - r2);
+    if disc < 0.0 {
+        return None;
+    }
+    let s = disc.sqrt();
+    let t0 = ((dq - s) / dd).max(0.0);
+    let t1 = ((dq + s) / dd).min(1.0);
+    (t0 <= t1).then_some((t0, t1))
+}
+
+/// M44: x-range of the 2D stadium (segment a → b in XY ⊕ disk of radius `r`)
+/// on the row `y` (a convex shape: one interval), with a small margin.
+pub fn stadium_row_x(y: f64, a: DVec3, b: DVec3, r: f64) -> Option<(f64, f64)> {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let mut take = |x0: f64, x1: f64| {
+        lo = lo.min(x0);
+        hi = hi.max(x1);
+    };
+    for p in [a, b] {
+        let dy = y - p.y;
+        let rem = r * r - dy * dy;
+        if rem >= 0.0 {
+            let d = rem.sqrt();
+            take(p.x - d, p.x + d);
+        }
+    }
+    // Band: points p(t) + n·s with |s| ≤ r (n ⟂ segment); the band ∩ row is
+    // spanned by the row's crossings of the two offset lines (t ∈ [0, 1]).
+    let (ux, uy) = (b.x - a.x, b.y - a.y);
+    let len = (ux * ux + uy * uy).sqrt();
+    if len > 1e-12 {
+        let (nx, ny) = (-uy / len * r, ux / len * r);
+        for sgn in [-1.0, 1.0] {
+            let (ox, oy) = (a.x + nx * sgn, a.y + ny * sgn);
+            if uy.abs() > 1e-12 {
+                let t = (y - oy) / uy;
+                if (0.0..=1.0).contains(&t) {
+                    let x = ox + ux * t;
+                    take(x, x);
+                }
+            } else if (y - oy).abs() <= 1e-12 {
+                take(ox.min(ox + ux), ox.max(ox + ux));
+            }
+        }
+        // Row strictly inside the band (between the offset lines): the band
+        // spans from one offset line to the other — covered by the end disks
+        // and line crossings above for a convex hull, except a horizontal
+        // segment whose band rows cross no offset line.
+        if uy.abs() <= 1e-12 && (y - a.y).abs() <= r {
+            take(a.x.min(b.x), a.x.max(b.x));
+        }
+    }
+    (lo <= hi).then_some((lo - 1e-9, hi + 1e-9))
+}
+
+/// M44: ray ∩ volume swept by a flat end mill (vertical axis, tip a → b,
+/// radius √r2, flute length `flute`): exact (tip height is linear in t).
+pub fn flat_sweep_interval(
+    cx: f64,
+    cy: f64,
+    a: DVec3,
+    b: DVec3,
+    r2: f64,
+    flute: f64,
+) -> Option<(f64, f64)> {
+    let (t0, t1) = sweep_t_range(cx, cy, a, b, r2)?;
+    let z0 = a.z + (b.z - a.z) * t0;
+    let z1 = a.z + (b.z - a.z) * t1;
+    Some((z0.min(z1), z0.max(z1) + flute))
+}
+
+/// M44: ray ∩ volume swept by a ball-nose mill (vertical axis, tip a → b,
+/// radius R = √r2 classification radius `r2`, ball radius `radius`, flute
+/// length `flute ≥ 2·radius` so the flute cylinder covers the upper half
+/// ball). Swept ball = capsule; swept flute as for the flat end mill.
+pub fn ball_sweep_interval(
+    cx: f64,
+    cy: f64,
+    a: DVec3,
+    b: DVec3,
+    radius: f64,
+    r2: f64,
+    flute: f64,
+) -> Option<(f64, f64)> {
+    let ca = a + DVec3::Z * radius;
+    let cb = b + DVec3::Z * radius;
+    let (t0, t1) = sweep_t_range(cx, cy, ca, cb, r2)?;
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for iv in [
+        cylinder_interval(cx, cy, ca, cb, r2),
+        sphere_interval(cx, cy, ca, r2),
+        sphere_interval(cx, cy, cb, r2),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        lo = lo.min(iv.0);
+        hi = hi.max(iv.1);
+    }
+    let h = (flute - radius).max(0.0);
+    let z0 = ca.z + (cb.z - ca.z) * t0;
+    let z1 = ca.z + (cb.z - ca.z) * t1;
+    lo = lo.min(z0.min(z1));
+    hi = hi.max(z0.max(z1) + h);
+    (lo <= hi).then_some((lo, hi))
+}
+
+/// Remove `[z0, z1]` from `col` while keeping the fail-safe invariant: every
+/// `kept` cell-centre height (cells the authority still marks as material)
+/// stays inside the dexel. A centre inside the removal interval moves the
+/// nearer interval end onto it. Returns the largest such shift [mm]
+/// (numerical disagreement with the cell classification; ≈ 0).
+pub fn subtract_keeping(col: &mut Column, z0: f64, z1: f64, kept: &[f64]) -> f64 {
+    let mut lo = z0;
+    let mut hi = z1;
+    let mut shift = 0.0_f64;
+    for &zc in kept {
+        if zc < lo || zc > hi {
+            continue;
+        }
+        let (dl, dh) = (zc - lo, hi - zc);
+        if dl <= dh {
+            shift = shift.max(dl);
+            lo = zc + f64::EPSILON * zc.abs().max(1.0);
+        } else {
+            shift = shift.max(dh);
+            hi = zc - f64::EPSILON * zc.abs().max(1.0);
+        }
+        if lo > hi {
+            return shift;
+        }
+    }
+    subtract(col, lo, hi);
+    shift
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::dvec3;
+
+    #[test]
+    fn m42_interval_algebra() {
+        let mut c: Column = vec![[0.0, 10.0]];
+        subtract(&mut c, 4.0, 6.0);
+        assert_eq!(c, vec![[0.0, 4.0], [6.0, 10.0]]);
+        subtract(&mut c, -1.0, 1.0);
+        assert_eq!(c, vec![[1.0, 4.0], [6.0, 10.0]]);
+        add(&mut c, 3.0, 7.0);
+        assert_eq!(c, vec![[1.0, 10.0]]);
+        assert!(contains(&c, 5.0) && !contains(&c, 0.5));
+    }
+
+    #[test]
+    fn m42_vertical_cylinder_interval() {
+        // Flat end mill tip at z=24.4, axis +Z, flute 20, R 5: ray at 3 mm off axis.
+        let a = dvec3(0.0, 0.0, 24.4);
+        let iv = cylinder_interval(3.0, 0.0, a, a + DVec3::Z * 20.0, 25.0).unwrap();
+        assert!((iv.0 - 24.4).abs() < 1e-12 && (iv.1 - 44.4).abs() < 1e-12);
+        assert!(cylinder_interval(5.01, 0.0, a, a + DVec3::Z * 20.0, 25.0).is_none());
+    }
+
+    #[test]
+    fn m42_tilted_cylinder_matches_predicate() {
+        let a = dvec3(1.0, 2.0, 3.0);
+        let axis = dvec3(0.3, -0.2, 0.9).normalize();
+        let b = a + axis * 12.0;
+        let r2 = 4.0;
+        let inside = |p: DVec3| {
+            let u = b - a;
+            let t = (p - a).dot(u) / u.length_squared();
+            (0.0..=1.0).contains(&t) && (p - (a + u * t)).length_squared() <= r2
+        };
+        for (cx, cy) in [(1.0, 2.0), (2.5, 1.0), (3.0, 0.5), (0.0, 3.5)] {
+            let iv = cylinder_interval(cx, cy, a, b, r2);
+            for k in 0..400 {
+                let z = -5.0 + k as f64 * 0.05;
+                let want = inside(dvec3(cx, cy, z));
+                if iv.is_some_and(|(z0, z1)| (z - z0).abs() < 1e-6 || (z - z1).abs() < 1e-6) {
+                    continue;
+                }
+                let got = iv.is_some_and(|(z0, z1)| z >= z0 && z <= z1);
+                assert_eq!(want, got, "({cx},{cy},{z}) iv={iv:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn m42_ball_nose_matches_predicate() {
+        let tip = dvec3(0.0, 0.0, 10.0);
+        let axis = dvec3(0.2, 0.1, 1.0).normalize();
+        let (r, flute) = (3.0, 15.0);
+        for (cx, cy) in [(0.0, 0.0), (1.5, 0.5), (2.9, 0.0), (0.5, 2.0)] {
+            let ivs = ball_nose_intervals(cx, cy, tip, axis, r, r * r, flute);
+            for k in 0..600 {
+                let z = 5.0 + k as f64 * 0.05;
+                let p = dvec3(cx, cy, z);
+                let want =
+                    crate::cam::rest_volume3d::point_in_ball_nose(p, tip, axis, r, r * r, flute);
+                // Points within 1e-6 of a boundary are rounding-dependent.
+                if ivs
+                    .iter()
+                    .flatten()
+                    .any(|&(z0, z1)| (z - z0).abs() < 1e-6 || (z - z1).abs() < 1e-6)
+                {
+                    continue;
+                }
+                let got = ivs.iter().flatten().any(|&(z0, z1)| z >= z0 && z <= z1);
+                assert_eq!(want, got, "({cx},{cy},{z})");
+            }
+        }
+    }
+
+    /// Dense stamps along the segment, union per ray, vs the analytic sweep.
+    #[test]
+    fn m44_sweeps_match_dense_stamps() {
+        let a = dvec3(0.0, 0.0, 10.0);
+        let b = dvec3(12.0, 5.0, 7.5);
+        let (r, flute) = (3.0, 9.0);
+        for (cx, cy) in [(0.0, 0.0), (6.0, 2.5), (2.0, 3.5), (12.5, 7.0), (-2.9, 0.3), (6.0, -0.5)] {
+            let mut lo_f = f64::INFINITY;
+            let mut hi_f = f64::NEG_INFINITY;
+            let mut lo_b = f64::INFINITY;
+            let mut hi_b = f64::NEG_INFINITY;
+            let n = 20000;
+            for i in 0..=n {
+                let tip = a + (b - a) * (i as f64 / n as f64);
+                if let Some(iv) = cylinder_interval(cx, cy, tip, tip + DVec3::Z * flute, r * r) {
+                    lo_f = lo_f.min(iv.0);
+                    hi_f = hi_f.max(iv.1);
+                }
+                for iv in ball_nose_intervals(cx, cy, tip, DVec3::Z, r, r * r, flute)
+                    .into_iter()
+                    .flatten()
+                {
+                    lo_b = lo_b.min(iv.0);
+                    hi_b = hi_b.max(iv.1);
+                }
+            }
+            let f = flat_sweep_interval(cx, cy, a, b, r * r, flute);
+            let g = ball_sweep_interval(cx, cy, a, b, r, r * r, flute);
+            match f {
+                Some((l, h)) => assert!((l - lo_f).abs() < 2e-3 && (h - hi_f).abs() < 2e-3,
+                    "flat ({cx},{cy}) {l},{h} vs {lo_f},{hi_f}"),
+                None => assert!(lo_f.is_infinite(), "flat ({cx},{cy}) missed"),
+            }
+            match g {
+                Some((l, h)) => assert!((l - lo_b).abs() < 2e-3 && (h - hi_b).abs() < 2e-3,
+                    "ball ({cx},{cy}) {l},{h} vs {lo_b},{hi_b}"),
+                None => assert!(lo_b.is_infinite(), "ball ({cx},{cy}) missed"),
+            }
+        }
+    }
+
+    /// The row range covers every point of the stadium on that row.
+    #[test]
+    fn m44_stadium_row_covers_stadium() {
+        let cases = [
+            (dvec3(0.0, 0.0, 0.0), dvec3(10.0, 4.0, 0.0)),
+            (dvec3(0.0, 0.0, 0.0), dvec3(10.0, 0.0, 0.0)),
+            (dvec3(0.0, 0.0, 0.0), dvec3(0.0, 10.0, 0.0)),
+            (dvec3(3.0, 3.0, 0.0), dvec3(3.0, 3.0, 5.0)),
+            (dvec3(5.0, -2.0, 0.0), dvec3(-4.0, 7.0, 0.0)),
+        ];
+        let r = 2.5;
+        for (a, b) in cases {
+            for iy in 0..300 {
+                let y = -6.0 + iy as f64 * 0.07;
+                let row = stadium_row_x(y, a, b, r);
+                for ix in 0..400 {
+                    let x = -8.0 + ix as f64 * 0.06;
+                    let inside = sweep_t_range(x, y, a, b, r * r).is_some();
+                    if inside {
+                        let (x0, x1) = row.expect("row must exist");
+                        assert!(x >= x0 && x <= x1, "a={a:?} b={b:?} ({x},{y}) row {row:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn m42_subtract_keeping_protects_authority_centres() {
+        let mut c: Column = vec![[0.0, 10.0]];
+        // Centre 4.0 still occupied per authority, removal [3.9999999, 8]
+        let s = subtract_keeping(&mut c, 4.0 - 1e-7, 8.0, &[4.0]);
+        assert!(s < 1e-6);
+        assert!(contains(&c, 4.0));
+        assert!(!contains(&c, 5.0));
+    }
+}

@@ -1,0 +1,179 @@
+//! M41 — toolpaths drawn depth-tested in the 3D pass; travelled part hidden.
+
+use crate::cam::toolpath::{MotionType, Toolpath, ToolpathPoint};
+use crate::cad::tessellation::mesh_shape;
+use crate::renderer::camera::Camera;
+use crate::renderer::gpu::CadGpuRenderer;
+use crate::scene::object::{ObjectKind, SceneObject};
+use crate::scene::object_id::{BodyId, CadObjectId, MeshId, ToolpathId};
+use crate::scene::scene::Scene;
+use crate::viewport::navigation::DisplayMode;
+use crate::viewport::overlays::{ToolpathDrawSpec, toolpath_gpu_key, toolpath_path_instances};
+use glam::DVec3;
+use opencascade::primitives::Shape;
+
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Wake, Waker};
+    struct Nop;
+    impl Wake for Nop {
+        fn wake(self: Arc<Self>) {}
+    }
+    let waker = Waker::from(Arc::new(Nop));
+    let mut fut = Box::pin(f);
+    let mut cx = Context::from_waker(&waker);
+    for _ in 0..30_000 {
+        if let Poll::Ready(v) = fut.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("future did not complete");
+}
+
+fn try_gpu() -> Option<CadGpuRenderer> {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::PRIMARY,
+        ..Default::default()
+    });
+    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::LowPower,
+        compatible_surface: None,
+        force_fallback_adapter: true,
+    }))?;
+    let (device, queue) = block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("m41"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::downlevel_defaults(),
+            memory_hints: Default::default(),
+        },
+        None,
+    ))
+    .ok()?;
+    let mut gpu = CadGpuRenderer::new(device, queue, wgpu::TextureFormat::Rgba8UnormSrgb);
+    gpu.background = [1.0, 1.0, 1.0, 1.0];
+    Some(gpu)
+}
+
+/// Rapid 10 mm down to height `z`, then a feed line along X from x0 to x1
+/// (y = 5). A segment's motion is that of its end point.
+fn line_path(z: f64, x0: f64, x1: f64) -> Toolpath {
+    let p = |x: f64, z: f64, m| ToolpathPoint::xyz(DVec3::new(x, 5.0, z), m);
+    Toolpath::new(
+        ToolpathId(7),
+        "t",
+        vec![
+            p(x0, z + 10.0, MotionType::Rapid),
+            p(x0, z, MotionType::Rapid),
+            p(x1, z, MotionType::Feed),
+        ],
+    )
+}
+
+fn spec(progress: Option<f64>) -> ToolpathDrawSpec {
+    ToolpathDrawSpec {
+        selected: false,
+        progress,
+        feed_colors: false,
+    }
+}
+
+/// Box 20×10×5 (0..20, 0..10, 0..5) as a scene body.
+fn box_scene() -> Scene {
+    let shape = Shape::box_with_dimensions(20.0, 10.0, 5.0);
+    let mut scene = Scene::new();
+    scene.ensure_default_materials();
+    let mid = MeshId(10);
+    scene
+        .render_meshes
+        .insert(mid, mesh_shape(&shape, 0.1, mid, BodyId(2), None).unwrap());
+    scene
+        .add(
+            SceneObject::new(CadObjectId(1), "box", ObjectKind::Workpiece)
+                .with_cad_body(BodyId(2))
+                .with_mesh(mid),
+        )
+        .unwrap();
+    scene
+}
+
+/// Looking straight down (top view) on the box.
+fn top_camera() -> Camera {
+    let mut c = Camera::default();
+    c.look_along_feature(DVec3::new(10.0, 5.0, 2.5), DVec3::Z, 30.0);
+    c
+}
+
+fn render(gpu: &mut CadGpuRenderer, scene: &Scene, tp: &Toolpath, s: ToolpathDrawSpec) -> Vec<u8> {
+    gpu.sync_meshes(scene);
+    gpu.begin_toolpaths();
+    let cut = s.progress.map(|p| p * tp.total_length());
+    gpu.push_toolpath(tp.id, toolpath_gpu_key(tp, &s), cut, || {
+        toolpath_path_instances(tp, &s)
+    });
+    gpu.end_toolpaths();
+    gpu.render_offscreen_rgba(scene, &top_camera(), DisplayMode::Shaded, [320, 240])
+}
+
+/// Pixels close to the feed colour (orange).
+fn orange_pixels(px: &[u8]) -> usize {
+    px.chunks_exact(4)
+        .filter(|p| p[0] > 200 && (90..200).contains(&p[1]) && p[2] < 90)
+        .count()
+}
+
+#[test]
+fn m41_instances_carry_path_length_and_motion_colours() {
+    let tp = line_path(6.0, 0.0, 20.0);
+    let inst = toolpath_path_instances(&tp, &spec(None));
+    assert_eq!(inst.len(), 2);
+    // rapid 10 mm down, then 20 mm feed
+    assert_eq!(inst[0].style[1], 0.0);
+    assert!((inst[0].style[2] - 10.0).abs() < 1e-5);
+    assert!((inst[1].style[1] - 10.0).abs() < 1e-5);
+    assert!((inst[1].style[2] - 20.0).abs() < 1e-5);
+    assert!(inst[0].style[0] < inst[1].style[0], "rapid thinner than feed");
+    assert_ne!(inst[0].color, inst[1].color, "rapid and feed colours differ");
+    // Key changes with the look, not with the progress value.
+    assert_eq!(
+        toolpath_gpu_key(&tp, &spec(Some(0.1))),
+        toolpath_gpu_key(&tp, &spec(Some(0.9)))
+    );
+    assert_ne!(
+        toolpath_gpu_key(&tp, &spec(None)),
+        toolpath_gpu_key(&tp, &spec(Some(0.1)))
+    );
+}
+
+#[test]
+fn m41_path_hidden_by_material_and_travelled_part_hidden() {
+    let Some(mut gpu) = try_gpu() else {
+        eprintln!("M41 SKIPPED: no wgpu adapter");
+        return;
+    };
+    let scene = box_scene();
+    // Above the box (z = 6): visible from the top.
+    let above = line_path(6.0, 0.0, 20.0);
+    let n_above = orange_pixels(&render(&mut gpu, &scene, &above, spec(None)));
+    // Inside the box (z = 2, under its top at 5): hidden by the material.
+    let inside = line_path(2.0, 0.0, 20.0);
+    let n_inside = orange_pixels(&render(&mut gpu, &scene, &inside, spec(None)));
+    // Playback at 70 %: the travelled part is not drawn.
+    let n_half = orange_pixels(&render(&mut gpu, &scene, &above, spec(Some(0.7))));
+    let n_end = orange_pixels(&render(&mut gpu, &scene, &above, spec(Some(1.0))));
+    eprintln!("M41 above={n_above} inside={n_inside} p70={n_half} p100={n_end}");
+    assert!(n_above > 200, "path above the part is visible: {n_above}");
+    assert!(n_inside * 20 < n_above, "path inside material hidden: {n_inside}");
+    // 30 mm path, cut at 21 mm → 9 mm of the 20 mm feed line remain (45 %).
+    assert!(
+        n_half * 100 > n_above * 30 && n_half * 100 < n_above * 60,
+        "only the part ahead of the tool: {n_half} of {n_above}"
+    );
+    assert_eq!(n_end, 0, "finished path fully hidden");
+    assert_eq!(gpu.gpu_path_segment_count(), 2);
+    // A frame without paths releases the buffers.
+    gpu.begin_toolpaths();
+    gpu.end_toolpaths();
+    assert_eq!(gpu.gpu_path_segment_count(), 0);
+}

@@ -1,0 +1,27 @@
+pub mod cam_panel;
+pub mod chrome;
+pub mod chuck_menu;
+pub mod command_search;
+pub mod dialogs;
+pub mod error_modal;
+pub mod feature_branch;
+pub mod model_tree;
+pub mod op_window;
+pub mod process_bar;
+#[cfg(test)]
+mod process_bar_tests;
+pub mod properties;
+pub mod rest_machining_window;
+pub mod shell;
+pub mod shortcuts;
+pub mod status_bar;
+pub mod stock_dialog;
+pub mod svg_icons;
+pub mod theme;
+pub mod title_bar;
+pub mod setup_window;
+pub mod view_gizmo;
+pub mod tool_sketch;
+pub mod tool_table;
+pub mod toolbar;
+pub mod window_prefs;

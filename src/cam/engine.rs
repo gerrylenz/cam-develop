@@ -1,0 +1,1827 @@
+//! CAM engine — feature recognition, setups, operations & planning (Prompt 8).
+//!
+//! Independent of egui/wgpu. Session/UI bind into this via AppState.
+
+use crate::cad::geometry::CadDocument;
+use crate::cam::feasibility::FeasibilityStatus;
+use crate::cam::feature::{CamFeature, FeatureKind, MachiningStatus, RecognitionStatus};
+use crate::cam::feature_recognition::{RecognitionReport, recognize_features};
+use crate::cam::operations::{CamOperation, OperationKind};
+use crate::cam::planning::{AutoPlanInput, ManualPlanner, plan_automatic};
+use crate::cam::setup::CamSetup;
+use crate::cam::stock::StockBox;
+use crate::cam::tool::CuttingToolSpec;
+use crate::cam::toolpath_job::ToolpathJobSpec;
+use crate::cam::validation::{ValidationContext, facing_islands, validate_operation};
+use crate::cam::wcs::{WcsFrame, WcsSlot, WcsTable};
+use crate::geometry::bounding_box::Aabb;
+use crate::scene::object_id::{
+    EdgeId, FaceId, FeatureId, IdGenerator, OperationId, SetupId, ToolId,
+};
+use glam::DVec3;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct CamEngine {
+    #[serde(skip)]
+    ids: IdGenerator,
+    pub features: Vec<CamFeature>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_report: Option<RecognitionReportSnapshot>,
+    /// Feature highlighted in the viewport (Prompt 8 UI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_feature: Option<FeatureId>,
+    /// M55 — multi selection (Strg/Shift). Only valid while it contains
+    /// `selected_feature`; see [`CamEngine::marked_features`].
+    #[serde(skip)]
+    pub selected_features: Vec<FeatureId>,
+    #[serde(default)]
+    pub setups: Vec<CamSetup>,
+    #[serde(default)]
+    pub operations: Vec<CamOperation>,
+    #[serde(default)]
+    pub wcs: WcsTable,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_setup: Option<SetupId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_operation: Option<OperationId>,
+    /// Ordered operation ids after last plan / reorder.
+    #[serde(default)]
+    pub operation_order: Vec<OperationId>,
+    /// The user reordered operations by hand: `sequence` decides between
+    /// operations the dependencies leave free (not the kind priority).
+    #[serde(default)]
+    pub manual_order: bool,
+    /// Faces selected for manual feature definition.
+    #[serde(default)]
+    pub selected_face_ids: Vec<FaceId>,
+    /// Pose the model was imported with (file → model coordinates; `None`:
+    /// as in the file) — STEP thread sites are read in file coordinates.
+    #[serde(skip)]
+    pub step_pose: Option<glam::DMat4>,
+    /// XY move of the model on the table since its import (table middle +
+    /// drags) — stored in a project so loading puts the part back there.
+    #[serde(skip)]
+    pub workpiece_xy: glam::DVec2,
+    /// Central machine capability (max 3+1, rotary positioning only). Default:
+    /// rotary kinematics not configured (nothing needing the rotary is provable).
+    #[serde(default)]
+    pub machine_kinematics: crate::cam::machine_kinematics::MachineKinematics,
+    /// Findings of the last plan: feature + concrete reason + alternatives.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machine_findings: Vec<crate::cam::machine_kinematics::MachineFinding>,
+}
+
+/// Serializable subset of recognition report counts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RecognitionReportSnapshot {
+    pub planar_count: usize,
+    pub hole_count: usize,
+    pub pocket_count: usize,
+    pub slot_count: usize,
+    pub boss_count: usize,
+    pub contour_count: usize,
+    pub total_faces: usize,
+    pub classified_faces: usize,
+    pub summary: String,
+}
+
+impl From<&RecognitionReport> for RecognitionReportSnapshot {
+    fn from(r: &RecognitionReport) -> Self {
+        Self {
+            planar_count: r.planar_count,
+            hole_count: r.hole_count,
+            pocket_count: r.pocket_count,
+            slot_count: r.slot_count,
+            boss_count: r.boss_count,
+            contour_count: r.contour_count,
+            total_faces: r.total_faces,
+            classified_faces: r.classified_faces,
+            summary: r.summary(),
+        }
+    }
+}
+
+impl CamEngine {
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.features.clear();
+        self.last_report = None;
+        self.selected_feature = None;
+        self.selected_features.clear();
+        self.setups.clear();
+        self.operations.clear();
+        self.selected_setup = None;
+        self.selected_operation = None;
+        self.operation_order.clear();
+        self.selected_face_ids.clear();
+        self.wcs = WcsTable::default();
+        self.ids = IdGenerator::new();
+    }
+
+    /// M52 — drop setups and operations (the plan) but keep features, WCS
+    /// and the id generator, so a re-recognition leaves no dangling feature
+    /// references in operations.
+    pub fn clear_plan(&mut self) {
+        self.setups.clear();
+        self.operations.clear();
+        self.selected_setup = None;
+        self.selected_operation = None;
+        self.operation_order.clear();
+    }
+
+    fn bump_ids_from_state(&mut self) {
+        for f in &self.features {
+            self.ids.bump_at_least(f.id.0);
+        }
+        for s in &self.setups {
+            self.ids.bump_at_least(s.id.0);
+        }
+        for o in &self.operations {
+            self.ids.bump_at_least(o.id.0);
+        }
+    }
+
+    /// Restore engine after `.camproj` load.
+    pub fn restore_from_snapshot(&mut self, snap: CamEngineSnapshot) {
+        self.features = snap.features;
+        self.setups = snap.setups;
+        self.operations = snap.operations;
+        self.wcs = snap.wcs;
+        self.selected_feature = snap.selected_feature;
+        self.selected_setup = snap.selected_setup;
+        self.selected_operation = snap.selected_operation;
+        self.operation_order = snap.operation_order;
+        self.manual_order = snap.manual_order;
+        self.last_report = snap.last_report;
+        self.bump_ids_from_state();
+    }
+
+    pub fn snapshot(&self) -> CamEngineSnapshot {
+        CamEngineSnapshot {
+            features: self.features.clone(),
+            setups: self.setups.clone(),
+            operations: self.operations.clone(),
+            wcs: self.wcs.clone(),
+            selected_feature: self.selected_feature,
+            selected_setup: self.selected_setup,
+            selected_operation: self.selected_operation,
+            operation_order: self.operation_order.clone(),
+            manual_order: self.manual_order,
+            last_report: self.last_report.clone(),
+        }
+    }
+
+    /// Run B-Rep feature recognition on the CAD document.
+    pub fn run_recognition(&mut self, doc: &mut CadDocument) -> Result<String, String> {
+        let report = recognize_features(doc, &mut self.ids)?;
+        // Fill stable keys from face local indices.
+        let mut features = report.features.clone();
+        // 3+1: pockets, slots, bosses and chamfers from the other directions
+        // the rotary axis turns up (accepted 2026-12-06); 3-axis: nothing.
+        let mut turned_note = None;
+        if matches!(self.machine_kinematics.rotary, crate::cam::machine_kinematics::RotaryConfig::Configured(_)) {
+            let dir = crate::cam::feature_recognition::directional::recognize_other_directions(
+                doc,
+                &features,
+                &self.machine_kinematics,
+                self.step_pose,
+                &mut self.ids,
+            )?;
+            if !dir.added.is_empty() {
+                turned_note = Some(format!(
+                    "{} Features aus {} Drehlagen-Richtungen",
+                    dir.added.len(),
+                    dir.directions
+                ));
+            }
+            features.retain(|f| !dir.replaced.contains(&f.id));
+            features.extend(dir.added);
+        }
+        for feat in &mut features {
+            let locals: Vec<u32> = doc
+                .bodies
+                .iter()
+                .find(|b| b.id == feat.body_id)
+                .map(|b| {
+                    feat.face_ids
+                        .iter()
+                        .filter_map(|fid| {
+                            b.faces.iter().find(|f| f.id == *fid).map(|f| f.local_index)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            *feat = feat.clone().with_stable_key(&locals);
+        }
+        let summary = match turned_note {
+            Some(n) => format!("{} · {n}", report.summary()),
+            None => report.summary(),
+        };
+        self.last_report = Some(RecognitionReportSnapshot::from(&report));
+        // Contours chosen by chain selection and edge runs chosen for Fasen
+        // stay (the B-Rep is the same).
+        let chains: Vec<CamFeature> = self
+            .features
+            .drain(..)
+            .filter(|f| {
+                (f.stable_key.starts_with("chain.")
+                    || f.stable_key.starts_with(crate::cam::feature_recognition::edge_chain::EDGE_KEY_PREFIX))
+                    && doc.bodies.iter().any(|b| b.id == f.body_id)
+            })
+            .collect();
+        features.extend(chains);
+        // Threads the STEP file specifies (callout text / thread cylinders).
+        let mut summary = summary;
+        let is_step = doc
+            .source_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("step") || e.eq_ignore_ascii_case("stp"));
+        if is_step {
+            let pose = self.step_pose;
+            if let Some(line) = crate::cad::step_threads::scan_file(&doc.source_path)
+                .map(|mut scan| {
+                    if let Some(m) = pose {
+                        scan.transform(m);
+                    }
+                    scan
+                })
+                .and_then(|scan| crate::cam::thread::assign_step_threads(&mut features, &scan))
+            {
+                summary = format!("{summary} · {line}");
+            }
+        }
+        self.features = features;
+        self.selected_feature = self.features.first().map(|f| f.id);
+        Ok(summary)
+    }
+
+    pub fn feature(&self, id: FeatureId) -> Option<&CamFeature> {
+        self.features.iter().find(|f| f.id == id)
+    }
+
+    pub fn feature_mut(&mut self, id: FeatureId) -> Option<&mut CamFeature> {
+        self.features.iter_mut().find(|f| f.id == id)
+    }
+
+    /// Shift feature positions/bounds in XY after the workpiece was moved on the table.
+    /// Re-recognition is not needed — B-Rep is unchanged; CAM poses must follow the scene.
+    pub fn translate_features_xy(
+        &mut self,
+        body_ids: &[crate::scene::object_id::BodyId],
+        dx: f64,
+        dy: f64,
+    ) {
+        if dx.abs() < 1e-15 && dy.abs() < 1e-15 {
+            return;
+        }
+        let delta = glam::dvec3(dx, dy, 0.0);
+        for f in &mut self.features {
+            if !body_ids.contains(&f.body_id) {
+                continue;
+            }
+            f.position += delta;
+            if let Some(bb) = f.bounds.as_mut() {
+                bb.min += delta;
+                bb.max += delta;
+            }
+            // The outlines are world coordinates too: the machining region of
+            // every strategy is built from them.
+            for p in &mut f.boundary_polyline {
+                *p += delta;
+            }
+            for ring in &mut f.inner_boundary_polylines {
+                for p in ring {
+                    *p += delta;
+                }
+            }
+        }
+    }
+
+    /// Shift setup frames and WCS table origins in XY (same delta as the workpiece move).
+    pub fn translate_wcs_xy(&mut self, dx: f64, dy: f64) {
+        if dx.abs() < 1e-15 && dy.abs() < 1e-15 {
+            return;
+        }
+        let delta = glam::dvec3(dx, dy, 0.0);
+        for setup in &mut self.setups {
+            setup.frame.origin += delta;
+        }
+        for frame in &mut self.wcs.frames {
+            frame.origin += delta;
+        }
+    }
+
+    pub fn set_feature_enabled(&mut self, id: FeatureId, enabled: bool) -> bool {
+        if let Some(f) = self.feature_mut(id) {
+            f.enabled = enabled;
+            if !enabled {
+                f.recognition = RecognitionStatus::Excluded;
+                f.machining = MachiningStatus::Skipped;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    // --- Manual feature editing ---
+
+    pub fn exclude_feature(&mut self, id: FeatureId) -> bool {
+        self.set_feature_enabled(id, false)
+    }
+
+    pub fn set_feature_orientation(&mut self, id: FeatureId, orientation: DVec3) -> bool {
+        if let Some(f) = self.feature_mut(id) {
+            f.orientation = orientation.normalize_or_zero();
+            f.recognition = RecognitionStatus::Edited;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Phase 8: pocket without a wire may take user-typed sizes only.
+    pub fn set_explicit_pocket_dimensions(
+        &mut self,
+        id: FeatureId,
+        primary: f64,
+        secondary: f64,
+        depth: f64,
+    ) -> Result<(), String> {
+        let f = self
+            .feature_mut(id)
+            .ok_or_else(|| "Feature nicht gefunden".to_string())?;
+        if f.kind != FeatureKind::Pocket {
+            return Err("Explizite Maße ohne Wire gelten nur für Taschen".into());
+        }
+        f.set_explicit_dimensions(primary, secondary, depth)
+    }
+
+    pub fn merge_features(&mut self, keep: FeatureId, absorb: FeatureId) -> Result<(), String> {
+        if keep == absorb {
+            return Err("Gleiche Feature-ID".into());
+        }
+        let other = self
+            .features
+            .iter()
+            .find(|f| f.id == absorb)
+            .cloned()
+            .ok_or_else(|| "Feature zum Zusammenfassen nicht gefunden".to_string())?;
+        let dest = self
+            .feature_mut(keep)
+            .ok_or_else(|| "Ziel-Feature nicht gefunden".to_string())?;
+        if dest.body_id != other.body_id {
+            return Err("Features gehören zu unterschiedlichen Körpern".into());
+        }
+        for fid in other.face_ids {
+            if !dest.face_ids.contains(&fid) {
+                dest.face_ids.push(fid);
+            }
+        }
+        for eid in other.edge_ids {
+            if !dest.edge_ids.contains(&eid) {
+                dest.edge_ids.push(eid);
+            }
+        }
+        if let (Some(a), Some(b)) = (dest.bounds, other.bounds) {
+            dest.bounds = Some(Aabb {
+                min: a.min.min(b.min),
+                max: a.max.max(b.max),
+            });
+        }
+        dest.recognition = RecognitionStatus::Edited;
+        self.features.retain(|f| f.id != absorb);
+        self.operations.retain(|o| o.feature_id != absorb);
+        Ok(())
+    }
+
+    pub fn split_feature_faces(
+        &mut self,
+        id: FeatureId,
+        move_faces: &[FaceId],
+    ) -> Result<FeatureId, String> {
+        if move_faces.is_empty() {
+            return Err("Keine Flächen zum Abspalten".into());
+        }
+        let src = self
+            .feature_mut(id)
+            .ok_or_else(|| "Feature nicht gefunden".to_string())?;
+        let remaining: Vec<FaceId> = src
+            .face_ids
+            .iter()
+            .copied()
+            .filter(|f| !move_faces.contains(f))
+            .collect();
+        if remaining.is_empty() {
+            return Err("Split würde alle Flächen entfernen".into());
+        }
+        let moved: Vec<FaceId> = src
+            .face_ids
+            .iter()
+            .copied()
+            .filter(|f| move_faces.contains(f))
+            .collect();
+        if moved.is_empty() {
+            return Err("Keine der angegebenen Flächen gehört zum Feature".into());
+        }
+        let kind = src.kind;
+        let body_id = src.body_id;
+        let orientation = src.orientation;
+        let position = src.position;
+        src.face_ids = remaining;
+        src.recognition = RecognitionStatus::Edited;
+
+        let new_id = FeatureId(self.ids.next());
+        let mut neu = CamFeature {
+            step_thread: None,
+            id: new_id,
+            kind,
+            name: format!("{} (Teil)", kind.label()),
+            body_id,
+            face_ids: moved,
+            edge_ids: Vec::new(),
+            bounds: None,
+            position,
+            orientation,
+            dimensions: Default::default(),
+            confidence: 0.5,
+            recognition: RecognitionStatus::Manual,
+            machining: MachiningStatus::Pending,
+            enabled: true,
+            hole_kind: Default::default(),
+            stable_key: String::new(),
+            hole_steps: Vec::new(),
+            island_face_ids: Vec::new(),
+            boundary_polyline: Vec::new(),
+            inner_boundary_polylines: Vec::new(),
+            tilt_to_axis_deg: None,
+            has_draft_walls: false,
+            taper_angle_deg: None,
+            counterbore_step: None,
+            geometry_uncertain: false,
+            dimension_origin: crate::cam::feature::DimensionOrigin::Unknown,
+            imported_dimension_origin: crate::cam::feature::DimensionOrigin::Unknown,
+            imported_dimensions: None,
+            chamfer: None,
+        };
+        neu.stable_key = format!("manual.{}", new_id.0);
+        self.features.push(neu);
+        self.selected_feature = Some(new_id);
+        Ok(new_id)
+    }
+
+    /// Contour from a chain selection ([`crate::cam::feature_recognition::edge_chain`]):
+    /// the same chain (stable key) is the existing feature, else `make` builds
+    /// it with a new id. Returns its id.
+    pub fn add_chain_feature(
+        &mut self,
+        stable_key: &str,
+        make: impl FnOnce(FeatureId) -> Result<CamFeature, String>,
+    ) -> Result<FeatureId, String> {
+        if let Some(f) = self.features.iter().find(|f| f.stable_key == stable_key) {
+            return Ok(f.id);
+        }
+        let feat = make(FeatureId(self.ids.next()))?;
+        let id = feat.id;
+        self.features.push(feat);
+        Ok(id)
+    }
+
+    /// Fall A of Fasen: the edges of the marked features to be broken — an
+    /// outer contour (part inside its outline, at its top) or a pocket (the
+    /// opening: its floor outline lifted by the depth, part outside). A
+    /// chamfer feature is kept as it is. The same source gives the same
+    /// chamfer feature. Returns the chamfer features and the refused ones.
+    pub fn chamfer_features_for(&mut self, marked: &[FeatureId]) -> (Vec<FeatureId>, Vec<String>) {
+        let mut out = Vec::new();
+        let mut refused = Vec::new();
+        for &fid in marked {
+            let Some(src) = self.feature(fid).cloned() else {
+                continue;
+            };
+            let (part_inside, lift) = match src.kind {
+                FeatureKind::Chamfer => {
+                    out.push(fid);
+                    continue;
+                }
+                FeatureKind::Contour => (true, 0.0),
+                FeatureKind::Pocket => (false, src.dimensions.depth.max(0.0)),
+                k => {
+                    refused.push(format!("{}: Fasen nur an Kontur oder Tasche ({})", src.name, k.label()));
+                    continue;
+                }
+            };
+            if src.boundary_polyline.len() < 3 {
+                refused.push(format!("{}: keine Kantenkette", src.name));
+                continue;
+            }
+            let key = format!("chamfer.{}", if src.stable_key.is_empty() { fid.0.to_string() } else { src.stable_key.clone() });
+            let up = src.orientation.normalize_or_zero();
+            let made = self.add_chain_feature(&key, |id| {
+                let mut f = src.clone();
+                f.id = id;
+                f.kind = FeatureKind::Chamfer;
+                f.name = format!("Fase an {}", src.name);
+                f.stable_key = key.clone();
+                f.recognition = crate::cam::feature::RecognitionStatus::Manual;
+                f.machining = MachiningStatus::Pending;
+                f.boundary_polyline = src.boundary_polyline.iter().map(|p| *p + up * lift).collect();
+                f.inner_boundary_polylines.clear();
+                f.position = src.position + up * lift;
+                f.chamfer = Some(crate::cam::feature::ChamferGeom {
+                    part_inside,
+                    model_width: None,
+                    model_half_angle_deg: None,
+                    open: false,
+                });
+                Ok(f)
+            });
+            match made {
+                Ok(id) => out.push(id),
+                Err(e) => refused.push(format!("{}: {e}", src.name)),
+            }
+        }
+        (out, refused)
+    }
+
+    pub fn create_manual_feature(
+        &mut self,
+        kind: FeatureKind,
+        body_id: crate::scene::object_id::BodyId,
+        face_ids: Vec<FaceId>,
+        edge_ids: Vec<EdgeId>,
+        position: DVec3,
+        orientation: DVec3,
+    ) -> FeatureId {
+        let id = FeatureId(self.ids.next());
+        let mut f = CamFeature {
+            step_thread: None,
+            id,
+            kind,
+            name: format!("Manuell — {}", kind.label()),
+            body_id,
+            face_ids,
+            edge_ids,
+            bounds: None,
+            position,
+            orientation: orientation.normalize_or_zero(),
+            dimensions: Default::default(),
+            confidence: 1.0,
+            recognition: RecognitionStatus::Manual,
+            machining: MachiningStatus::Pending,
+            enabled: true,
+            hole_kind: Default::default(),
+            stable_key: format!("manual.{}", id.0),
+            hole_steps: Vec::new(),
+            island_face_ids: Vec::new(),
+            boundary_polyline: Vec::new(),
+            inner_boundary_polylines: Vec::new(),
+            tilt_to_axis_deg: None,
+            has_draft_walls: false,
+            taper_angle_deg: None,
+            counterbore_step: None,
+            geometry_uncertain: false,
+            dimension_origin: crate::cam::feature::DimensionOrigin::Unknown,
+            imported_dimension_origin: crate::cam::feature::DimensionOrigin::Unknown,
+            imported_dimensions: None,
+            chamfer: None,
+        };
+        let _ = &mut f;
+        self.features.push(f);
+        self.selected_feature = Some(id);
+        id
+    }
+
+    pub fn toggle_face_selection(&mut self, face: FaceId) {
+        if let Some(i) = self.selected_face_ids.iter().position(|f| *f == face) {
+            self.selected_face_ids.remove(i);
+        } else {
+            self.selected_face_ids.push(face);
+        }
+    }
+
+    // --- Setups ---
+
+    pub fn add_setup(&mut self, name: impl Into<String>, frame: WcsFrame) -> SetupId {
+        let id = SetupId(self.ids.next());
+        let slot = WcsSlot::from_index(self.setups.len().min(5)).unwrap_or(WcsSlot::G54);
+        self.wcs.frames[slot.index()] = frame;
+        let setup = CamSetup::new(id, name, frame).with_slot(slot);
+        self.setups.push(setup);
+        self.selected_setup = Some(id);
+        id
+    }
+
+    pub fn setup(&self, id: SetupId) -> Option<&CamSetup> {
+        self.setups.iter().find(|s| s.id == id)
+    }
+
+    pub fn setup_mut(&mut self, id: SetupId) -> Option<&mut CamSetup> {
+        self.setups.iter_mut().find(|s| s.id == id)
+    }
+
+    pub fn activate_setup_wcs(&mut self, id: SetupId) -> bool {
+        let Some(s) = self.setup(id).cloned() else {
+            return false;
+        };
+        self.wcs.active = s.wcs_slot;
+        *self.wcs.frame_mut(s.wcs_slot) = s.frame;
+        self.selected_setup = Some(id);
+        true
+    }
+
+    // --- Planning ---
+
+    #[cfg(test)]
+    pub fn run_automatic_plan(&mut self, tools: &[CuttingToolSpec], origin_hint: DVec3) -> String {
+        self.run_automatic_plan_with_stock(tools, origin_hint, None)
+    }
+
+    pub fn run_automatic_plan_with_stock(
+        &mut self,
+        tools: &[CuttingToolSpec],
+        origin_hint: DVec3,
+        stock: Option<&StockBox>,
+    ) -> String {
+        self.run_automatic_plan_ex(tools, origin_hint, stock, None)
+    }
+
+    /// [`Self::run_automatic_plan_with_stock`] with the bodies' B-Rep
+    /// (world pose): pockets that are certainly entered from outside need no
+    /// helix room (2026-12-05).
+    pub fn run_automatic_plan_ex(
+        &mut self,
+        tools: &[CuttingToolSpec],
+        origin_hint: DVec3,
+        stock: Option<&StockBox>,
+        body_brep: Option<&std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
+    ) -> String {
+        let done = self.auto_plan_job(tools, origin_hint, stock, body_brep).run(None);
+        self.apply_auto_plan(done)
+    }
+
+    /// Owned inputs of an auto plan, to run on a worker thread (progress
+    /// display); [`Self::apply_auto_plan`] takes its result.
+    pub fn auto_plan_job(
+        &self,
+        tools: &[CuttingToolSpec],
+        origin_hint: DVec3,
+        stock: Option<&StockBox>,
+        body_brep: Option<&std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
+    ) -> AutoPlanJob {
+        AutoPlanJob {
+            features: self.features.clone(),
+            tools: tools.to_vec(),
+            setups: self.setups.clone(),
+            kinematics: self.machine_kinematics.clone(),
+            origin_hint,
+            stock: stock.cloned(),
+            body_brep: body_brep.cloned(),
+            ids: self.ids.clone(),
+        }
+    }
+
+    /// Take a finished auto plan: operations, setups, findings, feature
+    /// status, order. Returns the summary.
+    pub fn apply_auto_plan(&mut self, done: AutoPlanDone) -> String {
+        let AutoPlanDone { result, setups, ids } = done;
+        self.setups = setups;
+        self.ids = ids;
+        self.operations = result.operations;
+        self.machine_findings = result.findings;
+        for feat in &mut self.features {
+            if !feat.enabled {
+                feat.machining = MachiningStatus::Skipped;
+            } else if self.operations.iter().any(|o| o.feature_id == feat.id) {
+                feat.machining = MachiningStatus::Planned;
+            }
+        }
+        self.recompute_order();
+        if let Some(first) = self.operation_order.first() {
+            self.selected_operation = Some(*first);
+        }
+        result.summary
+    }
+
+    /// M55 — the marked features: the multi selection when it contains the
+    /// primary `selected_feature`, else just the primary (a plain selection
+    /// set anywhere else collapses a stale multi selection).
+    pub fn marked_features(&self) -> Vec<FeatureId> {
+        match self.selected_feature {
+            Some(p) if self.selected_features.contains(&p) => self.selected_features.clone(),
+            Some(p) => vec![p],
+            None => Vec::new(),
+        }
+    }
+
+    /// M55 — plain selection of one feature (clears the multi selection).
+    pub fn select_feature_only(&mut self, id: FeatureId) {
+        self.selected_feature = Some(id);
+        self.selected_features = vec![id];
+    }
+
+    /// M55 — Strg/Shift: add or remove `id` from the marked features. The
+    /// primary becomes `id` when added, else the last remaining one.
+    pub fn toggle_feature_mark(&mut self, id: FeatureId) {
+        let mut marked = self.marked_features();
+        if let Some(i) = marked.iter().position(|f| *f == id) {
+            marked.remove(i);
+            self.selected_feature = marked.last().copied();
+        } else {
+            marked.push(id);
+            self.selected_feature = Some(id);
+        }
+        self.selected_features = marked;
+    }
+
+    /// M55 — auto plan for the marked features with the chosen main strategy.
+    /// Operations of these features are replaced; all others stay. Strategies
+    /// that do not fit a feature are refused with a reason (findings).
+    /// 3D-Schlichten has no automatic roughing: one finishing operation each.
+    pub fn run_scoped_plan(
+        &mut self,
+        tools: &[CuttingToolSpec],
+        origin_hint: DVec3,
+        stock: Option<&StockBox>,
+        features: &[FeatureId],
+        strategy: OperationKind,
+    ) -> String {
+        self.run_scoped_plan_ex(tools, origin_hint, stock, features, strategy, None)
+    }
+
+    /// [`Self::run_scoped_plan`] with the bodies' B-Rep (see
+    /// [`Self::run_automatic_plan_ex`]).
+    pub fn run_scoped_plan_ex(
+        &mut self,
+        tools: &[CuttingToolSpec],
+        origin_hint: DVec3,
+        stock: Option<&StockBox>,
+        features: &[FeatureId],
+        strategy: OperationKind,
+        body_brep: Option<&std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
+    ) -> String {
+        if features.is_empty() {
+            return "Feature markieren".into();
+        }
+        // Replace: drop the existing operations of the scoped features (a
+        // thread replaces only a thread: the core drilling stays).
+        let removed: Vec<OperationId> = self
+            .operations
+            .iter()
+            .filter(|o| features.contains(&o.feature_id))
+            .filter(|o| strategy != OperationKind::ThreadMilling || o.kind == OperationKind::ThreadMilling)
+            .map(|o| o.id)
+            .collect();
+        self.operations.retain(|o| !removed.contains(&o.id));
+        for s in &mut self.setups {
+            s.operation_ids.retain(|id| !removed.contains(id));
+        }
+        if self.selected_operation.is_some_and(|id| removed.contains(&id)) {
+            self.selected_operation = None;
+        }
+        let names: Vec<String> = features
+            .iter()
+            .filter_map(|id| self.feature(*id).map(|f| f.name.clone()))
+            .collect();
+        let mut refused: Vec<String> = Vec::new();
+        let mut created = 0usize;
+        if strategy == OperationKind::ThreeDFinishing {
+            let setup = self.selected_setup;
+            for &fid in features {
+                let oid = self.add_operation(fid, strategy, None, setup);
+                if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                    op.rough_finish = crate::cam::operations::RoughFinish::Finish;
+                    op.strategy_notes = vec![
+                        "3D Finishing: Z-Level (steil) + Parallel (flach) auf B-Rep".into(),
+                        "Schruppen davor wird nicht automatisch geplant".into(),
+                    ];
+                }
+                created += 1;
+            }
+        } else {
+            let scope = crate::cam::planning::PlanScope {
+                features: features.to_vec(),
+                strategy,
+            };
+            let result = plan_automatic(
+                AutoPlanInput {
+                    body_brep,
+                    kinematics: &self.machine_kinematics,
+                    features: &self.features,
+                    tools,
+                    setups: &mut self.setups,
+                    origin_hint,
+                    stock,
+                    scope: Some(&scope),
+                    progress: None,
+                },
+                &mut self.ids,
+            );
+            created = result.operations.len();
+            refused = result
+                .findings
+                .iter()
+                .filter(|f| f.blocked)
+                .map(|f| format!("{}: {}", f.feature_name, f.reason))
+                .collect();
+            // Findings of these features are replaced, others stay.
+            self.machine_findings.retain(|f| !features.contains(&f.feature_id));
+            self.machine_findings.extend(result.findings);
+            self.operations.extend(result.operations);
+        }
+        for feat in &mut self.features {
+            if features.contains(&feat.id)
+                && self.operations.iter().any(|o| o.feature_id == feat.id)
+            {
+                feat.machining = MachiningStatus::Planned;
+            }
+        }
+        self.recompute_order();
+        let mut msg = format!(
+            "{}: {} Operationen für {} ({} ersetzt)",
+            strategy.label(),
+            created,
+            names.join(", "),
+            removed.len()
+        );
+        if !refused.is_empty() {
+            msg.push_str(&format!(" · abgelehnt: {}", refused.join(" · ")));
+        }
+        msg
+    }
+
+    /// Operations on the part's outer contour (they come after drilling).
+    fn outer_contour_ops(&self) -> std::collections::HashSet<OperationId> {
+        self.operations
+            .iter()
+            .filter(|o| self.feature(o.feature_id).is_some_and(|f| f.is_outer_part_contour()))
+            .map(|o| o.id)
+            .collect()
+    }
+
+    /// (drill, pocket) operation pairs of bores on that pocket's wall.
+    fn wall_bore_pairs(&self) -> Vec<(OperationId, OperationId)> {
+        let mut out = Vec::new();
+        for d in self.operations.iter().filter(|o| o.kind == OperationKind::Drilling) {
+            for p in self.operations.iter().filter(|o| o.kind == OperationKind::PocketMilling) {
+                if self.drill_before_pocket(d, p) {
+                    out.push((d.id, p.id));
+                }
+            }
+        }
+        out
+    }
+
+    /// Bore on a pocket wall: drilled before that pocket (accepted 2026-12-06).
+    fn drill_before_pocket(&self, drill: &crate::cam::operations::CamOperation, pocket: &crate::cam::operations::CamOperation) -> bool {
+        match (self.feature(drill.feature_id), self.feature(pocket.feature_id)) {
+            (Some(h), Some(p)) => crate::cam::feature_recognition::pockets::bore_on_pocket_wall(h, p),
+            _ => false,
+        }
+    }
+
+    pub fn recompute_order(&mut self) {
+        let outer = self.outer_contour_ops();
+        let outer = |o: &crate::cam::operations::CamOperation| outer.contains(&o.id);
+        let pairs = self.wall_bore_pairs();
+        let drill_first = |d: &crate::cam::operations::CamOperation, p: &crate::cam::operations::CamOperation| {
+            pairs.contains(&(d.id, p.id))
+        };
+        if self.manual_order {
+            // New operations (not in the last order) go to the end.
+            let mut next = self.operations.iter().map(|o| o.sequence).max().unwrap_or(0) + 1;
+            for o in &mut self.operations {
+                if !self.operation_order.contains(&o.id) {
+                    o.sequence = next;
+                    next += 1;
+                }
+            }
+            let order = crate::cam::planning::order_operations_ex(&self.operations, true, &outer, &drill_first);
+            self.operation_order = order;
+        } else {
+            let order = crate::cam::planning::order_operations_ex(&self.operations, false, &outer, &drill_first);
+            self.operation_order = order;
+            self.order_drilling_from_wcs();
+        }
+        for (i, id) in self.operation_order.iter().enumerate() {
+            if let Some(op) = self.operations.iter_mut().find(|o| o.id == *id) {
+                op.sequence = i as u32;
+            }
+        }
+    }
+
+    /// Moves operation `id` in the machining order before `before` (`None`:
+    /// after the last operation of its setup), within its setup. Refused
+    /// (with the reason) when a dependency would break. From then on the
+    /// order is the user's ([`Self::manual_order`]). Returns the first
+    /// position whose operation changed (paths from there are outdated).
+    pub fn move_operation(&mut self, id: OperationId, before: Option<OperationId>) -> Result<usize, String> {
+        let setup = self.operation(id).ok_or("Operation nicht gefunden")?.setup_id;
+        let old = self.operation_order.clone();
+        let mut order: Vec<OperationId> = old.iter().copied().filter(|o| *o != id).collect();
+        if !old.contains(&id) {
+            return Err("deaktivierte Operation — erst aktivieren".into());
+        }
+        let at = match before {
+            Some(b) => {
+                if b == id {
+                    return Ok(old.len());
+                }
+                if self.operation(b).map(|o| o.setup_id) != Some(setup) {
+                    return Err("nur innerhalb der eigenen Aufspannung verschiebbar".into());
+                }
+                order.iter().position(|o| *o == b).ok_or("Ziel nicht in der Reihenfolge")?
+            }
+            None => order
+                .iter()
+                .rposition(|o| self.operation(*o).map(|x| x.setup_id) == Some(setup))
+                .map_or(order.len(), |i| i + 1),
+        };
+        order.insert(at, id);
+        let pos = |o: OperationId| order.iter().position(|x| *x == o);
+        let name = |o: OperationId| self.operation(o).map(|x| x.name.clone()).unwrap_or_default();
+        let outer = self.outer_contour_ops();
+        let drill_first = |d: &crate::cam::operations::CamOperation, p: &crate::cam::operations::CamOperation| {
+            self.drill_before_pocket(d, p)
+        };
+        for e in crate::cam::planning::build_edges_ex(&self.operations, &|o| outer.contains(&o.id), &drill_first) {
+            if let (Some(a), Some(b)) = (pos(e.prerequisite), pos(e.dependent)) {
+                if a > b {
+                    return Err(format!("{} muss nach {} kommen ({})", name(e.dependent), name(e.prerequisite), e.reason));
+                }
+            }
+        }
+        let first = old.iter().zip(&order).position(|(a, b)| a != b).unwrap_or(old.len());
+        for (i, o) in order.iter().enumerate() {
+            if let Some(op) = self.operations.iter_mut().find(|x| x.id == *o) {
+                op.sequence = i as u32;
+            }
+        }
+        self.manual_order = true;
+        self.operation_order = order;
+        self.recompute_order();
+        Ok(first)
+    }
+
+    /// Back to the computed order (kind priority, holes from the work zero).
+    /// Returns the first position whose operation changed.
+    pub fn automatic_order(&mut self) -> usize {
+        let old = self.operation_order.clone();
+        self.manual_order = false;
+        // The hand order must not break ties any more (then: creation order).
+        for o in &mut self.operations {
+            o.sequence = 0;
+        }
+        self.recompute_order();
+        old.iter().zip(&self.operation_order).position(|(a, b)| a != b).unwrap_or(old.len().min(self.operation_order.len()))
+    }
+
+    /// Paths start at the WCS: within a run of consecutive drilling
+    /// operations with the same tool and setup, the hole nearest to the work
+    /// zero comes first, then always the nearest remaining one.
+    fn order_drilling_from_wcs(&mut self) {
+        let key = |e: &Self, id: OperationId| {
+            e.operations
+                .iter()
+                .find(|o| o.id == id)
+                .filter(|o| o.kind == OperationKind::Drilling)
+                .map(|o| (o.tool_id, o.setup_id))
+        };
+        let pos = |e: &Self, id: OperationId| {
+            e.operations
+                .iter()
+                .find(|o| o.id == id)
+                .and_then(|o| e.feature(o.feature_id))
+                .map(|f| f.position)
+                .unwrap_or(DVec3::ZERO)
+        };
+        let mut i = 0;
+        while i < self.operation_order.len() {
+            let Some(k) = key(self, self.operation_order[i]) else {
+                i += 1;
+                continue;
+            };
+            let mut j = i + 1;
+            while j < self.operation_order.len() && key(self, self.operation_order[j]) == Some(k) {
+                j += 1;
+            }
+            if j - i > 1 {
+                let mut at = k
+                    .1
+                    .and_then(|sid| self.setup(sid))
+                    .map(|s| s.frame.origin)
+                    .unwrap_or_else(|| self.wcs.active_frame().origin);
+                let mut rest: Vec<OperationId> = self.operation_order[i..j].to_vec();
+                let mut sorted = Vec::with_capacity(rest.len());
+                while !rest.is_empty() {
+                    let (n, _) = rest
+                        .iter()
+                        .enumerate()
+                        .map(|(n, id)| (n, (pos(self, *id) - at).length()))
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .unwrap();
+                    let id = rest.remove(n);
+                    at = pos(self, id);
+                    sorted.push(id);
+                }
+                self.operation_order[i..j].copy_from_slice(&sorted);
+            }
+            i = j;
+        }
+    }
+
+    pub fn add_operation(
+        &mut self,
+        feature_id: FeatureId,
+        kind: OperationKind,
+        tool_id: Option<ToolId>,
+        setup_id: Option<SetupId>,
+    ) -> OperationId {
+        let id = ManualPlanner::add_operation(
+            &mut self.ids,
+            &mut self.operations,
+            feature_id,
+            kind,
+            tool_id,
+            setup_id,
+        );
+        // Phase 6: facing approach = feature normal; setup spindle checked separately.
+        let setup_axis = setup_id
+            .and_then(|sid| self.setup(sid).map(|s| s.tool_axis()))
+            .unwrap_or(DVec3::Z);
+        if let Some(feat) = self.feature(feature_id).cloned() {
+            let cut_approach = match kind {
+                OperationKind::FaceMilling
+                | OperationKind::StockClearing
+                | OperationKind::AdaptiveClearing
+                    if feat.kind == crate::cam::feature::FeatureKind::PlanarFace =>
+                {
+                    let n = feat.orientation.normalize_or_zero();
+                    if n.length_squared() > 1e-12 {
+                        n
+                    } else {
+                        setup_axis.normalize_or_zero()
+                    }
+                }
+                _ => setup_axis.normalize_or_zero(),
+            };
+            let decision = crate::cam::strategy::evaluate_strategy(&feat, kind, cut_approach);
+            let machine =
+                crate::cam::strategy::evaluate_machine_capability(cut_approach, setup_axis);
+            if let Some(op) = self.operation_mut(id) {
+                op.approach = cut_approach;
+                if op.approach.length_squared() < 1e-12 {
+                    op.approach = feat.orientation.normalize_or_zero();
+                }
+                op.strategy_notes = decision.messages.clone();
+                for m in &machine.messages {
+                    if !op.strategy_notes.iter().any(|x| x == m) {
+                        op.strategy_notes.push(m.clone());
+                    }
+                }
+                let mut status = decision.verdict.to_feasibility();
+                status = status.merge(machine.verdict.to_feasibility());
+                op.feasibility = status;
+                op.feasibility_before_paths = None;
+            }
+            if let Some(f) = self.feature_mut(feature_id) {
+                f.tilt_to_axis_deg = machine.tilt_to_axis_deg.or(decision.tilt_to_axis_deg);
+                f.machining = MachiningStatus::Planned;
+            }
+        } else if let Some(f) = self.feature_mut(feature_id) {
+            f.machining = MachiningStatus::Planned;
+        }
+        if let Some(sid) = setup_id {
+            if let Some(s) = self.setup_mut(sid) {
+                if !s.operation_ids.contains(&id) {
+                    s.operation_ids.push(id);
+                }
+            }
+        }
+        self.recompute_order();
+        self.selected_operation = Some(id);
+        id
+    }
+
+    pub fn remove_operation(&mut self, id: OperationId) -> bool {
+        let ok = ManualPlanner::remove_operation(&mut self.operations, id);
+        for s in &mut self.setups {
+            s.operation_ids.retain(|oid| *oid != id);
+        }
+        if self.selected_operation == Some(id) {
+            self.selected_operation = None;
+        }
+        self.recompute_order();
+        ok
+    }
+
+    pub fn operation(&self, id: OperationId) -> Option<&CamOperation> {
+        self.operations.iter().find(|o| o.id == id)
+    }
+
+    pub fn operation_mut(&mut self, id: OperationId) -> Option<&mut CamOperation> {
+        self.operations.iter_mut().find(|o| o.id == id)
+    }
+
+    pub fn validate_all(
+        &mut self,
+        tools: &[CuttingToolSpec],
+        stock: Option<&StockBox>,
+        body_bounds: Option<&Aabb>,
+    ) {
+        let tools_map: Vec<_> = tools.to_vec();
+        let ops: Vec<_> = self.operations.clone();
+        let features = self.features.clone();
+        for op in ops {
+            let feature = match features.iter().find(|f| f.id == op.feature_id) {
+                Some(f) => f,
+                None => continue,
+            };
+            let tool = op
+                .tool_id
+                .and_then(|tid| tools_map.iter().find(|t| t.id == tid));
+            let setup = op.setup_id.and_then(|sid| self.setup(sid)).cloned();
+            let setup_axis = setup.as_ref().map(|s| s.tool_axis()).unwrap_or(op.approach);
+            let decision = crate::cam::strategy::evaluate_strategy(feature, op.kind, op.approach);
+            let machine =
+                crate::cam::strategy::evaluate_machine_capability(op.approach, setup_axis);
+            let report = validate_operation(ValidationContext {
+                feature,
+                operation: &op,
+                tool,
+                setup: setup.as_ref(),
+                stock,
+                body_bounds,
+                all_features: &features,
+            });
+            if let Some(o) = self.operation_mut(op.id) {
+                o.feasibility = report.status;
+                o.feasibility_before_paths = None;
+                // Why the check limited the status: one marked note each
+                // (replaced per run) — the status shows it (2026-12-05).
+                let limit_prefix = crate::cam::feasibility::LIMIT_NOTE_PREFIX;
+                o.strategy_notes.retain(|n| !n.starts_with(limit_prefix));
+                let limits: Vec<&String> = if matches!(
+                    report.status,
+                    crate::cam::feasibility::FeasibilityStatus::Limited
+                        | crate::cam::feasibility::FeasibilityStatus::Infeasible
+                ) {
+                    report.limits.iter().collect()
+                } else {
+                    Vec::new()
+                };
+                let is_limit = |m: &String| limits.iter().any(|l| *l == m);
+                for m in decision.messages.iter().chain(&machine.messages) {
+                    if !is_limit(m) && !o.strategy_notes.iter().any(|x| x == m) {
+                        o.strategy_notes.push(m.clone());
+                    }
+                }
+                for m in &limits {
+                    let note = format!("{limit_prefix}{m}");
+                    o.strategy_notes.retain(|x| x != *m);
+                    if !o.strategy_notes.contains(&note) {
+                        o.strategy_notes.push(note);
+                    }
+                }
+            }
+            if let Some(f) = self.feature_mut(op.feature_id) {
+                f.tilt_to_axis_deg = machine.tilt_to_axis_deg.or(decision.tilt_to_axis_deg);
+            }
+        }
+    }
+
+    pub fn toolpath_jobs(
+        &self,
+        tools: &[CuttingToolSpec],
+        stock: Option<&StockBox>,
+    ) -> Vec<ToolpathJobSpec> {
+        self.toolpath_jobs_ex(tools, stock, None)
+    }
+
+    /// Phase 14.33.2 — optional per-body B-Rep paths for Face-Milling narrowphase.
+    pub fn toolpath_jobs_ex(
+        &self,
+        tools: &[CuttingToolSpec],
+        stock: Option<&StockBox>,
+        body_brep: Option<
+            &std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>,
+        >,
+    ) -> Vec<ToolpathJobSpec> {
+        let mut jobs = Vec::new();
+        for id in &self.operation_order {
+            let Some(op) = self.operation(*id) else {
+                continue;
+            };
+            if !op.enabled {
+                continue;
+            }
+            let Some(feature) = self.feature(op.feature_id) else {
+                continue;
+            };
+            let Some(tid) = op.tool_id else {
+                continue;
+            };
+            let Some(tool) = tools.iter().find(|t| t.id == tid) else {
+                continue;
+            };
+            if matches!(op.feasibility, FeasibilityStatus::Infeasible) {
+                continue;
+            }
+            // Hard stop: never emit facing that attacks the face through the solid
+            // (e.g. underside with +Z approach / "von oben").
+            if matches!(op.kind, OperationKind::FaceMilling)
+                && feature.kind == FeatureKind::PlanarFace
+            {
+                let n = feature.orientation.normalize_or_zero();
+                let a = op.approach.normalize_or_zero();
+                if n.length_squared() > 1e-12 && a.length_squared() > 1e-12 && n.dot(a) < 0.5 {
+                    continue;
+                }
+            }
+            let Some(mut job) = self.job_for_op(op, feature, tool, stock, body_brep) else {
+                continue;
+            };
+            // Planfräsen: the roughing layers clear the region Stock-Räumen
+            // would (M35: the hull of the body footprint on the outermost
+            // face); obstacles, void mask and everything else stay those of
+            // the Planfräsen — the keep-out check of the path measures
+            // against them. Kind Stock-Räumen: low islands stay keep-outs too
+            // (never fewer keep-outs than the check).
+            // Default (FaceRegion::Stock): roughing and finishing layers face
+            // the whole stock top — its outline on the face plane — when the
+            // face is the outermost of the part; the region adds the lead of
+            // one tool radius beyond the stock edge.
+            let stock_outline = (op.kind == OperationKind::FaceMilling
+                && op.face_region == crate::cam::operations::FaceRegion::Stock)
+                .then(|| stock)
+                .flatten()
+                .filter(|s| {
+                    face_is_outermost_with_stock(feature, op.approach, &self.features, Some(&s.aabb))
+                })
+                .and_then(|s| stock_outline_on_face_plane(s, feature, op.approach));
+            if let Some(outline) = stock_outline {
+                job.feature.boundary_polyline = outline.clone();
+                let mut rough = job.clone();
+                rough.operation_kind = OperationKind::StockClearing;
+                rough.feature_bound_region = true;
+                rough.feature.boundary_polyline = outline;
+                job.face_rough_job = Some(Box::new(rough));
+            } else if op.kind == OperationKind::FaceMilling {
+                let mut clearing = op.clone();
+                clearing.kind = OperationKind::StockClearing;
+                clearing.feature_bound_region = true;
+                if let Some(c) = self.job_for_op(&clearing, feature, tool, stock, body_brep) {
+                    let mut rough = job.clone();
+                    rough.operation_kind = OperationKind::StockClearing;
+                    rough.feature_bound_region = true;
+                    rough.feature.boundary_polyline = c.feature.boundary_polyline;
+                    job.face_rough_job = Some(Box::new(rough));
+                }
+            }
+            jobs.push(job);
+        }
+        jobs
+    }
+
+    /// The path job of one operation (tool, setup frame, obstacles, void
+    /// mask, region rules). `None` when the operation gives no job.
+    fn job_for_op(
+        &self,
+        op: &CamOperation,
+        feature: &CamFeature,
+        tool: &CuttingToolSpec,
+        stock: Option<&StockBox>,
+        body_brep: Option<
+            &std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>,
+        >,
+    ) -> Option<ToolpathJobSpec> {
+        let wcs = op
+            .setup_id
+            .and_then(|sid| self.setup(sid))
+            .map(|s| s.frame)
+            .unwrap_or_else(|| *self.wcs.active_frame());
+        let brep = body_brep
+            .and_then(|m| m.get(&feature.body_id))
+            .map(|p| p.as_path());
+        // Phase 14.33.1/2: Face obstacles from facing_geometry (+ optional B-Rep).
+        let (islands, facing_polys) = if matches!(op.kind, OperationKind::FaceMilling) {
+            let set = crate::cam::validation::facing_obstacle_set_ex(
+                feature,
+                op.approach,
+                &self.features,
+                tool.diameter,
+                brep,
+            );
+            // W1.3: precise planar-face footprints replace AABB circles
+            // for the path; bosses / inner contours keep their circles.
+            set.path_keepouts()
+        } else if matches!(op.kind, OperationKind::StockClearing | OperationKind::PocketMilling)
+            || (op.kind == OperationKind::AdaptiveClearing
+                && feature.kind == crate::cam::feature::FeatureKind::PlanarFace)
+        {
+            // Taschenfräsen (accepted 2026-12-04): the same W1.3 keep-outs —
+            // planar obstacle faces by their footprint, not a circle.
+            // M78: adaptive clearing of a planar face uses the stock-clearing
+            // obstacle set (voids over open holes are no keep-outs).
+            // W1.3: same obstacle set as `facing_islands` (Ø10, no B-Rep),
+            // with precise planar-face footprints for the path.
+            crate::cam::validation::facing_obstacle_set_ex(
+                feature,
+                op.approach,
+                &self.features,
+                10.0,
+                None,
+            )
+            .path_keepouts()
+        } else {
+            (
+                facing_islands(feature, op.approach, &self.features),
+                Vec::new(),
+            )
+        };
+        // Phase 14.26/14.27: shared material-side classification + operation-
+        // specific tool clearance (Facing / Contour / Pocket). Geometry class
+        // is never mutated by clearance.
+        let void_mask = crate::cam::material_side::void_skip_mask_for_operation(
+            op.kind,
+            feature,
+            op.approach,
+            &self.features,
+            tool.diameter,
+            op.depth,
+        );
+        if let Some(mut job) = ToolpathJobSpec::from_parts_ex(
+            op,
+            feature,
+            tool,
+            wcs,
+            stock.map(|s| s.aabb),
+            islands,
+            void_mask,
+        ) {
+            job.facing_obstacle_polys = facing_polys;
+            // Round stock: the generators clear / filter on its circle.
+            job.stock_round = stock.and_then(|s| match s.shape {
+                // Only a round stock along Z bounds facing from above by its
+                // circle; along X / Y its silhouette is the box (2026-12-06).
+                crate::cam::stock::StockShape::Cylinder { center, radius, axis, .. } if axis.z.abs() > 1.0 - 1e-9 => {
+                    Some((center.x, center.y, radius))
+                }
+                _ => None,
+            });
+            // M35: stock clearing of the outermost face must leave nothing out
+            // that lies below its target plane — open pockets, lower steps and
+            // inclined corners that cut into the face outline included. By the
+            // outermost proof the whole body lies below the plane, so the
+            // clearing region is the convex hull of the body's footprint
+            // (feature outlines). Keep-outs, 14.28 and RestVolume3D
+            // stay as they are.
+            if matches!(op.kind, OperationKind::StockClearing)
+                && op.feature_bound_region
+                && face_is_outermost_with_stock(
+                    feature,
+                    op.approach,
+                    &self.features,
+                    job.stock_aabb.as_ref(),
+                )
+            {
+                let mut pts: Vec<DVec3> = Vec::new();
+                for f in self
+                    .features
+                    .iter()
+                    .filter(|f| f.body_id == feature.body_id)
+                {
+                    // Real outlines only — AABB corners would turn a round
+                    // part into a square and clear stock outside the part.
+                    pts.extend(f.boundary_polyline.iter().copied());
+                }
+                // Hull points must lie ON the face plane: the cut frame is
+                // derived from the outline, a lower point would lower the floor.
+                let n = op.approach.normalize_or_zero();
+                let plane = crate::cam::material_side::facing_target_z(feature, n);
+                for p in pts.iter_mut() {
+                    *p -= n * (p.dot(n) - plane);
+                }
+                if let Some(hull) = convex_hull_in_plane(&pts, op.approach) {
+                    job.feature.boundary_polyline = hull;
+                }
+            }
+            // Open pocket sides (accepted 2026-12-05): a side without a wall
+            // (part edge, deeper neighbouring pocket) is moved outward for
+            // the path, so the tool runs over it — sharp corners there, no
+            // strip left. Probed against the body (OCCT); `On`/`Unknown`
+            // count as material.
+            if op.kind == OperationKind::PocketMilling
+                && feature.kind == FeatureKind::Pocket
+                && feature.boundary_polyline.len() >= 3
+            {
+                if let Some(path) = brep {
+                    let mut is_air = |pts: &[DVec3]| -> Vec<bool> {
+                        crate::cad::occt_cyl::classify_brep_points(path, pts, 1e-7)
+                            .into_iter()
+                            .map(|c| c == crate::cad::occt_cyl::BrepPointClass::Outside)
+                            .collect()
+                    };
+                    // Entry from outside (accepted 2026-12-05): only with
+                    // that entry option — a chosen helix / ramp stays.
+                    let r = 0.5 * tool.diameter;
+                    let entry_max_d = (op.lead_in == crate::cam::operations::LeadStrategy::Outside).then(|| {
+                        r + job.entry.outside_clearance_mm(tool.diameter)
+                            + crate::cam::pocket_open_sides::ENTRY_EXTRA_MAX_MM
+                    });
+                    if let Some(crate::cam::pocket_open_sides::OpenSides { outline, entries, .. }) =
+                        crate::cam::pocket_open_sides::pocket_open_sides(
+                            &feature.boundary_polyline,
+                            feature.dimensions.depth,
+                            op.approach,
+                            r,
+                            entry_max_d,
+                            &mut is_air,
+                        )
+                    {
+                        job.feature.open_side_entries = entries;
+                        // The bounds grow with it: the regional engine clips
+                        // its clearing to them — else only the wall passes
+                        // at the end ran over the open side (full strip).
+                        if let Some(bb) = job.feature.bounds.as_mut() {
+                            for p in &outline {
+                                bb.min.x = bb.min.x.min(p.x);
+                                bb.min.y = bb.min.y.min(p.y);
+                                bb.max.x = bb.max.x.max(p.x);
+                                bb.max.y = bb.max.y.max(p.y);
+                            }
+                        }
+                        job.feature.boundary_polyline = outline;
+                    }
+                }
+            }
+            // The outline of a boss belongs to the job only: the feature itself
+            // stays without one (obstacles and identity are unchanged).
+            if op.kind == OperationKind::ContourMilling
+                && job.feature.boundary_polyline.is_empty()
+            {
+                if let Some(circle) = feature.boss_outline() {
+                    job.feature.boundary_polyline = circle;
+                    // The boss is what the contour goes around, not an obstacle:
+                    // drop circles that lie inside its own outline.
+                    let a = feature.orientation.normalize_or_zero();
+                    let r = feature.dimensions.primary * 0.5;
+                    job.islands.retain(|i| {
+                        let d = i.center_world - feature.position;
+                        (d - a * d.dot(a)).length() + i.radius > r + 0.02
+                    });
+                }
+            }
+            if matches!(op.kind, OperationKind::FaceMilling) {
+                job.brep_path = brep.map(|p| p.to_path_buf());
+                // M45: a recognised planar face is finished part geometry —
+                // Face Milling ends on its plane. The legacy skim of `depth`
+                // below the plane cut into the part on every inner face
+                // (F37: 0.5 mm into an inclined face). Non-planar features
+                // keep the M34 rule.
+                job.face_floor_at_plane = matches!(feature.kind, FeatureKind::PlanarFace)
+                    || face_is_outermost_with_stock(
+                        feature,
+                        op.approach,
+                        &self.features,
+                        job.stock_aabb.as_ref(),
+                    );
+            }
+            return Some(job);
+        }
+        None
+    }
+}
+
+/// M34 — a planar face is the finished outermost part surface along `approach`
+/// when no feature of the same body reaches beyond its plane, and the stock
+/// demonstrably overhangs that plane. Only then Face Milling must end on the
+/// plane. AABB corners over-estimate for tilted approaches → stays `false`
+/// (legacy behaviour) whenever not proven.
+/// M35 — convex hull of points projected onto the plane normal to `approach`;
+/// returns a closed polyline made of input points (their height is irrelevant —
+/// the cut frame projects them), or `None` when degenerate.
+pub(crate) fn convex_hull_in_plane(outline: &[DVec3], approach: DVec3) -> Option<Vec<DVec3>> {
+    let n = approach.normalize_or_zero();
+    if n.length_squared() < 1e-12 || outline.len() < 3 {
+        return None;
+    }
+    let u = n.any_orthonormal_vector();
+    let v = n.cross(u);
+    let mut pts: Vec<(f64, f64, DVec3)> =
+        outline.iter().map(|p| (p.dot(u), p.dot(v), *p)).collect();
+    pts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9);
+    if pts.len() < 3 {
+        return None;
+    }
+    let cross = |o: &(f64, f64, DVec3), a: &(f64, f64, DVec3), b: &(f64, f64, DVec3)| {
+        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+    };
+    // Andrew's monotone chain.
+    let mut lower: Vec<(f64, f64, DVec3)> = Vec::new();
+    for p in &pts {
+        while lower.len() >= 2
+            && cross(&lower[lower.len() - 2], &lower[lower.len() - 1], p) <= 1e-12
+        {
+            lower.pop();
+        }
+        lower.push(*p);
+    }
+    let mut upper: Vec<(f64, f64, DVec3)> = Vec::new();
+    for p in pts.iter().rev() {
+        while upper.len() >= 2
+            && cross(&upper[upper.len() - 2], &upper[upper.len() - 1], p) <= 1e-12
+        {
+            upper.pop();
+        }
+        upper.push(*p);
+    }
+    lower.pop();
+    upper.pop();
+    let mut hull: Vec<DVec3> = lower.into_iter().chain(upper).map(|p| p.2).collect();
+    if hull.len() < 3 {
+        return None;
+    }
+    hull.push(hull[0]);
+    Some(hull)
+}
+
+/// Stock outline on the plane of a face (box: its corners, round stock: its
+/// circle at both ends), as the convex hull in that plane — the area a
+/// Planfräsen on the whole stock top covers.
+pub(crate) fn stock_outline_on_face_plane(
+    stock: &StockBox,
+    face: &CamFeature,
+    approach: DVec3,
+) -> Option<Vec<DVec3>> {
+    let n = approach.normalize_or_zero();
+    if n.length_squared() < 1e-12 {
+        return None;
+    }
+    let mut pts: Vec<DVec3> = Vec::new();
+    match &stock.shape {
+        crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis } => {
+            const SEG: usize = 72;
+            let (e1, e2) = crate::cam::stock::cylinder_basis(*axis);
+            for z in [-half_len, *half_len] {
+                for i in 0..SEG {
+                    let a = std::f64::consts::TAU * i as f64 / SEG as f64;
+                    pts.push(*center + e1 * (radius * a.cos()) + e2 * (radius * a.sin()) + *axis * z);
+                }
+            }
+        }
+        _ => {
+            let b = &stock.aabb;
+            for &x in &[b.min.x, b.max.x] {
+                for &y in &[b.min.y, b.max.y] {
+                    for &z in &[b.min.z, b.max.z] {
+                        pts.push(DVec3::new(x, y, z));
+                    }
+                }
+            }
+        }
+    }
+    let plane = crate::cam::material_side::facing_target_z(face, n);
+    for p in pts.iter_mut() {
+        *p -= n * (p.dot(n) - plane);
+    }
+    convex_hull_in_plane(&pts, n)
+}
+
+pub(crate) fn face_is_outermost_with_stock(
+    face: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+    stock: Option<&Aabb>,
+) -> bool {
+    const EPS: f64 = 1e-3;
+    if !matches!(face.kind, FeatureKind::PlanarFace) {
+        return false;
+    }
+    let axis = approach.normalize_or_zero();
+    if axis.length_squared() < 1e-12 {
+        return false;
+    }
+    let plane = crate::cam::material_side::facing_target_z(face, axis);
+    let corners_max = |b: &Aabb| -> f64 {
+        let mut m = f64::NEG_INFINITY;
+        for &x in &[b.min.x, b.max.x] {
+            for &y in &[b.min.y, b.max.y] {
+                for &z in &[b.min.z, b.max.z] {
+                    m = m.max(DVec3::new(x, y, z).dot(axis));
+                }
+            }
+        }
+        m
+    };
+    let Some(stock) = stock else {
+        return false;
+    };
+    if corners_max(stock) <= plane + EPS {
+        return false;
+    }
+    let mut any = false;
+    for f in all.iter().filter(|f| f.body_id == face.body_id) {
+        let Some(b) = f.bounds.as_ref() else {
+            return false;
+        };
+        let top = corners_max(b);
+        if !top.is_finite() || top > plane + EPS {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CamEngineSnapshot {
+    #[serde(default)]
+    pub features: Vec<CamFeature>,
+    #[serde(default)]
+    pub setups: Vec<CamSetup>,
+    #[serde(default)]
+    pub operations: Vec<CamOperation>,
+    #[serde(default)]
+    pub wcs: WcsTable,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_feature: Option<FeatureId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_setup: Option<SetupId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_operation: Option<OperationId>,
+    #[serde(default)]
+    pub operation_order: Vec<OperationId>,
+    #[serde(default)]
+    pub manual_order: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_report: Option<RecognitionReportSnapshot>,
+}
+
+#[cfg(test)]
+mod manual_api_tests {
+    use super::*;
+    use crate::scene::object_id::BodyId;
+    use glam::dvec3;
+
+    #[test]
+    fn operations_move_by_hand_within_their_dependencies() {
+        use crate::cam::operations::CamOperation;
+        use crate::scene::object_id::SetupId;
+        let mut eng = CamEngine::new();
+        let op = |id: u64, kind: OperationKind, f: u64| {
+            let mut o = CamOperation::base(OperationId(id), kind, &format!("Op{id}"), FeatureId(f));
+            o.setup_id = Some(SetupId(1));
+            o
+        };
+        // Facing 1, pocket 2, slot 3, adaptive 4 (computed: 4, 1, 2, 3).
+        eng.operations = vec![
+            op(1, OperationKind::FaceMilling, 10),
+            op(2, OperationKind::PocketMilling, 11),
+            op(3, OperationKind::SlotMilling, 12),
+            op(4, OperationKind::AdaptiveClearing, 13),
+        ];
+        eng.recompute_order();
+        let ids = |e: &CamEngine| e.operation_order.iter().map(|o| o.0).collect::<Vec<_>>();
+        assert_eq!(ids(&eng), vec![4, 1, 2, 3]);
+        // Slot before pocket: free of dependencies → moved, first change at 2.
+        assert_eq!(eng.move_operation(OperationId(3), Some(OperationId(2))), Ok(2));
+        assert_eq!(ids(&eng), vec![4, 1, 3, 2]);
+        assert!(eng.manual_order);
+        // Recomputing keeps the hand order.
+        eng.recompute_order();
+        assert_eq!(ids(&eng), vec![4, 1, 3, 2]);
+        // Pocket before facing breaks „facing first“: refused with the reason.
+        let e = eng.move_operation(OperationId(2), Some(OperationId(1))).unwrap_err();
+        assert!(e.contains("Op2 muss nach Op1 kommen") && e.contains("Material oben zuerst"), "{e}");
+        assert_eq!(ids(&eng), vec![4, 1, 3, 2]);
+        // Drilling 6 and the outer contour 7: drilling
+        // is free before a contour, the outer contour comes after drilling.
+        // A chain selected on the part's walls counts as its outer contour.
+        let outer = eng.create_manual_feature(
+            FeatureKind::Contour,
+            BodyId(1),
+            vec![FaceId(1)],
+            Vec::new(),
+            dvec3(0.0, 0.0, 0.0),
+            dvec3(0.0, 0.0, 1.0),
+        );
+        assert!(eng.feature(outer).unwrap().is_outer_part_contour());
+        let saved = (eng.operations.clone(), eng.operation_order.clone());
+        eng.operations.push(op(6, OperationKind::Drilling, 15));
+        eng.operations.push(op(7, OperationKind::ContourMilling, outer.0));
+        eng.recompute_order();
+        let p = |e: &CamEngine, id: u64| e.operation_order.iter().position(|o| o.0 == id).unwrap();
+        assert!(p(&eng, 6) < p(&eng, 7));
+        let e = eng.move_operation(OperationId(7), Some(OperationId(6))).unwrap_err();
+        assert!(e.contains("Außenkontur zuletzt"), "{e}");
+        // Drilling still after the pocket (finished surface).
+        let e = eng.move_operation(OperationId(6), Some(OperationId(2))).unwrap_err();
+        assert!(e.contains("fertigen Oberfläche"), "{e}");
+        (eng.operations, eng.operation_order) = saved;
+        eng.features.clear();
+        // Adaptive to the end of the setup: allowed (no dependency).
+        assert_eq!(eng.move_operation(OperationId(4), None), Ok(0));
+        assert_eq!(ids(&eng), vec![1, 3, 2, 4]);
+        // A new operation goes to the end.
+        eng.operations.push(op(5, OperationKind::ContourMilling, 14));
+        eng.recompute_order();
+        assert_eq!(ids(&eng), vec![1, 3, 2, 4, 5]);
+        // Saved with the plan.
+        let mut back = CamEngine::new();
+        back.restore_from_snapshot(eng.snapshot());
+        assert!(back.manual_order);
+        back.recompute_order();
+        assert_eq!(ids(&back), vec![1, 3, 2, 4, 5]);
+        // Automatic again: computed order, first change at 0.
+        assert_eq!(eng.automatic_order(), 0);
+        assert!(!eng.manual_order);
+        assert_eq!(ids(&eng), vec![4, 1, 2, 3, 5]);
+    }
+
+    #[test]
+    fn create_merge_exclude_manual_features() {
+        let mut eng = CamEngine::new();
+        let body = BodyId(1);
+        let a = eng.create_manual_feature(
+            FeatureKind::PlanarFace,
+            body,
+            vec![FaceId(10), FaceId(11)],
+            Vec::new(),
+            dvec3(0.0, 0.0, 25.0),
+            dvec3(0.0, 0.0, 1.0),
+        );
+        let b = eng.create_manual_feature(
+            FeatureKind::PlanarFace,
+            body,
+            vec![FaceId(12)],
+            Vec::new(),
+            dvec3(40.0, 0.0, 25.0),
+            dvec3(0.0, 0.0, 1.0),
+        );
+        assert_eq!(eng.features.len(), 2);
+        eng.merge_features(a, b).expect("merge");
+        assert_eq!(eng.features.len(), 1);
+        let f = eng.feature(a).unwrap();
+        assert!(f.face_ids.contains(&FaceId(10)));
+        assert!(f.face_ids.contains(&FaceId(12)));
+        assert_eq!(f.recognition, RecognitionStatus::Edited);
+        assert!(eng.exclude_feature(a));
+        let f = eng.feature(a).unwrap();
+        assert!(!f.enabled);
+        assert_eq!(f.recognition, RecognitionStatus::Excluded);
+    }
+}
+
+/// Auto plan inputs owned by a worker thread ([`CamEngine::auto_plan_job`]).
+pub struct AutoPlanJob {
+    features: Vec<CamFeature>,
+    tools: Vec<CuttingToolSpec>,
+    setups: Vec<CamSetup>,
+    kinematics: crate::cam::machine_kinematics::MachineKinematics,
+    origin_hint: DVec3,
+    stock: Option<StockBox>,
+    body_brep: Option<std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
+    ids: IdGenerator,
+}
+
+/// A finished auto plan for [`CamEngine::apply_auto_plan`].
+pub struct AutoPlanDone {
+    result: crate::cam::planning::automatic_planner::AutoPlanResult,
+    setups: Vec<CamSetup>,
+    ids: IdGenerator,
+}
+
+impl AutoPlanJob {
+    /// Features the planner works through (the progress total).
+    pub fn feature_count(&self) -> usize {
+        self.features.iter().filter(|f| f.enabled).count()
+    }
+
+    /// Plan (existing setups kept, the planner may add more); `progress`
+    /// counts the features worked through.
+    pub fn run(mut self, progress: Option<&std::sync::atomic::AtomicUsize>) -> AutoPlanDone {
+        let result = plan_automatic(
+            AutoPlanInput {
+                body_brep: self.body_brep.as_ref(),
+                kinematics: &self.kinematics,
+                features: &self.features,
+                tools: &self.tools,
+                setups: &mut self.setups,
+                origin_hint: self.origin_hint,
+                stock: self.stock.as_ref(),
+                scope: None,
+                progress,
+            },
+            &mut self.ids,
+        );
+        AutoPlanDone { result, setups: self.setups, ids: self.ids }
+    }
+}

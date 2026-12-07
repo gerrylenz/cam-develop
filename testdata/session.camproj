@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "step_path": "/home/projekte/Sample Plate.step",
+  "toolpaths": [],
+  "tools": [
+    {
+      "id": 17,
+      "name": "Schaftfräser Ø10.0 T1",
+      "diameter": 10.0,
+      "flute_length": 30.0,
+      "overall_length": 80.0,
+      "pocket": 1
+    },
+    {
+      "id": 19,
+      "name": "Schaftfräser Ø6.0 T2",
+      "diameter": 6.0,
+      "flute_length": 18.0,
+      "overall_length": 48.0,
+      "pocket": 2
+    },
+    {
+      "id": 6,
+      "name": "Schaftfräser Ø10.0",
+      "diameter": 10.0,
+      "flute_length": 30.0,
+      "overall_length": 80.0
+    }
+  ],
+  "stock": {
+    "aabb": {
+      "min": [
+        -2.0000001,
+        -2.0000001,
+        -2.0000001
+      ],
+      "max": [
+        82.00000010000001,
+        52.00000010000001,
+        24.0000001
+      ]
+    },
+    "margin": 2.0
+  },
+  "active_tool": 17,
+  "playback": {
+    "progress": 0.0,
+    "speed": 50.0,
+    "loop_playback": true,
+    "use_feed_time": false,
+    "time_scale": 10.0,
+    "pause_on_m0": true,
+    "pause_on_m1": false
+  },
+  "view": {
+    "show_stock": true,
+    "show_tool_mesh": true,
+    "show_tool_holder": true,
+    "show_tool_preview": false,
+    "show_machining_progress": true,
+    "show_remaining_mesh": true,
+    "show_heightfield_wire": false,
+    "show_occupancy": false,
+    "show_octree": false,
+    "show_path_scan_markers": true,
+    "show_program_stops": true,
+    "show_feed_colors": false,
+    "show_tool_changes": true,
+    "show_collision_zone": true,
+    "show_machine_table": true,
+    "show_fixtures": true,
+    "show_clearance_plane": true,
+    "heightfield_resolution": 48,
+    "occupancy_resolution": 16,
+    "octree_max_depth": 5,
+    "clearance_enabled": true,
+    "clearance_z": 29.0000001,
+    "clearance_offset": 5.0,
+    "show_work_envelope": true,
+    "work_envelope_enabled": true,
+    "work_envelope_margin": 20.0,
+    "work_envelope": {
+      "min": [
+        -22.0000001,
+        -22.0000001,
+        -22.0000001
+      ],
+      "max": [
+        102.00000010000001,
+        72.00000010000001,
+        44.0000001
+      ]
+    },
+    "show_wcs": true,
+    "wcs_origin": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "auto_place_on_wcs": false
+  },
+  "machine": {
+    "include_table": true,
+    "include_fixtures": true,
+    "fixture_transforms": [
+      {
+        "pose": {
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    ],
+    "table_transform": {
+      "pose": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    }
+  }
+}

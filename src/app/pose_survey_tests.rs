@@ -1,0 +1,2036 @@
+//! Survey (not a regression test): every STEP part of the repo recognised in
+//! its own pose and upside down (180° about X, part on Z 0); every feature
+//! matched to its counterpart, differences listed. Never fails.
+//! Run: cargo test --release pose_survey -- --ignored --nocapture
+
+use crate::app::state::AppState;
+use crate::cad::kernel::OcctKernel;
+use crate::cad::step_importer::StepImporter;
+use crate::cam::feature::{CamFeature, FeatureKind, HoleKind};
+use crate::geometry::bounding_box::Aabb;
+use glam::{DMat4, DVec2, DVec3};
+use std::path::{Path, PathBuf};
+
+const TOL: f64 = 0.05;
+
+fn parts() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
+    let mut out = Vec::new();
+    for dir in ["", "phase7_1", "phase8", "nist"] {
+        let Ok(rd) = std::fs::read_dir(root.join(dir)) else { continue };
+        let mut v: Vec<_> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("step" | "stp")))
+            .collect();
+        v.sort();
+        out.extend(v);
+    }
+    out
+}
+
+fn load(path: &Path, pose: Option<DMat4>) -> Result<AppState, String> {
+    load_with(path, pose, |_| {})
+}
+
+/// [`load`] with the state prepared before the import (machine data the
+/// recognition depends on, e.g. a rotary axis).
+fn load_with(path: &Path, pose: Option<DMat4>, prep: impl FnOnce(&mut AppState)) -> Result<AppState, String> {
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(path, 0.2, pose).map_err(|e| e.to_string())?;
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    prep(&mut s);
+    s.last_path = Some(path.to_path_buf());
+    s.apply_import(doc, scene, pose);
+    Ok(s)
+}
+
+fn map_bb(bb: Aabb, m: DMat4) -> Aabb {
+    let a = m.transform_point3(bb.min);
+    let b = m.transform_point3(bb.max);
+    Aabb { min: a.min(b), max: a.max(b) }
+}
+
+fn bb_close(a: Aabb, b: Aabb) -> bool {
+    (a.min - b.min).abs().max_element() < TOL && (a.max - b.max).abs().max_element() < TOL
+}
+
+fn label(f: &CamFeature) -> String {
+    format!("{:?} „{}“", f.kind, f.name)
+}
+
+/// Differences of one matched pair (expected = mapped original).
+fn compare(o: &CamFeature, n: &CamFeature, rot: DMat4) -> Vec<String> {
+    let mut d = Vec::new();
+    if o.kind != n.kind {
+        d.push(format!("Art {:?} → {:?}", o.kind, n.kind));
+    }
+    for (what, a, b) in [
+        ("Ø/Maß1", o.dimensions.primary, n.dimensions.primary),
+        ("Maß2", o.dimensions.secondary, n.dimensions.secondary),
+        ("Tiefe", o.dimensions.depth, n.dimensions.depth),
+    ] {
+        if (a - b).abs() > TOL {
+            d.push(format!("{what} {a:.2} → {b:.2}"));
+        }
+    }
+    if o.kind == FeatureKind::Hole && o.hole_kind != n.hole_kind {
+        d.push(format!("{:?} → {:?}", o.hole_kind, n.hole_kind));
+    }
+    let want = rot.transform_vector3(o.orientation).normalize_or_zero();
+    let got = n.orientation.normalize_or_zero();
+    let dot = want.dot(got);
+    let blind = n.kind == FeatureKind::Hole && n.hole_kind == HoleKind::Blind;
+    if dot.abs() < 0.999 || (blind && dot < 0.999) {
+        d.push(format!("Achse erwartet {want:.2?}, ist {got:.2?}"));
+    }
+    d
+}
+
+fn survey_part(path: &Path) -> Result<Vec<String>, String> {
+    let a = load(path, None)?;
+    let model = a.model_object_ids();
+    let bb = crate::cam::CamSession::union_cad_aabb(&a.scene, &model).ok_or("kein Modell")?;
+    // Upside down: 180° about X, the old top on Z 0 (Z after the turn = zmax − z).
+    let rot = DMat4::from_rotation_x(std::f64::consts::PI);
+    let pose = DMat4::from_translation(DVec3::new(0.0, 0.0, bb.max.z)) * rot;
+    let b = load(path, Some(pose))?;
+    // World A → file → world B (placement moves XY only).
+    let wa = a.cam_engine.workpiece_xy;
+    let wb = b.cam_engine.workpiece_xy;
+    let a_to_b = DMat4::from_translation(DVec3::new(wb.x, wb.y, 0.0)) * pose * DMat4::from_translation(DVec3::new(-wa.x, -wa.y, 0.0));
+    let feats = |s: &AppState| -> Vec<CamFeature> {
+        s.cam_engine.features.iter().filter(|f| f.kind != FeatureKind::PlanarFace).cloned().collect()
+    };
+    let (fa, fb) = (feats(&a), feats(&b));
+    let planar = |s: &AppState| s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::PlanarFace).count();
+    let mut out = Vec::new();
+    let mut used = vec![false; fb.len()];
+    for o in &fa {
+        let want = o.bounds.map(|bb| map_bb(bb, a_to_b));
+        let pos = a_to_b.transform_point3(o.position);
+        let hit = fb.iter().enumerate().find(|(i, n)| {
+            !used[*i]
+                && match (want, n.bounds) {
+                    (Some(w), Some(nb)) => bb_close(w, nb),
+                    _ => (pos - n.position).length() < TOL,
+                }
+        });
+        match hit {
+            Some((i, n)) => {
+                used[i] = true;
+                let d = compare(o, n, rot);
+                if !d.is_empty() {
+                    out.push(format!("  ≠ {}: {}", label(o), d.join("; ")));
+                }
+            }
+            None => out.push(format!("  − fehlt kopfüber: {}", label(o))),
+        }
+    }
+    for (i, n) in fb.iter().enumerate() {
+        if !used[i] {
+            out.push(format!("  + nur kopfüber: {}", label(n)));
+        }
+    }
+    out.insert(0, format!("  Features {} / {} · Planflächen {} / {}", fa.len(), fb.len(), planar(&a), planar(&b)));
+    Ok(out)
+}
+
+#[test]
+#[ignore = "survey, run on request"]
+fn pose_survey_upside_down() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
+    let mut text = String::new();
+    for p in parts() {
+        let name = p.strip_prefix(&root).unwrap_or(&p).display().to_string();
+        text.push_str(&format!("== {name}\n"));
+        match survey_part(&p) {
+            Ok(lines) => {
+                for l in lines {
+                    text.push_str(&l);
+                    text.push('\n');
+                }
+            }
+            Err(e) => text.push_str(&format!("  Fehler: {e}\n")),
+        }
+    }
+    eprintln!("{text}");
+    if let Ok(out) = std::env::var("POSE_SURVEY_OUT") {
+        let _ = std::fs::write(out, &text);
+    }
+}
+
+/// Upside down (accepted 2026-12-03, „Weg 2“): a round outer contour stays a
+/// contour, an outer cone no Senkung, a rim chamfer towards the table no
+/// Senkung, an oblique blind hole points out of its mouth in both poses.
+#[test]
+fn upside_down_keeps_contours_cones_rims_and_oblique_axes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
+    let flipped = |rel: &str| -> AppState {
+        let p = root.join(rel);
+        let a = load(&p, None).unwrap();
+        let bb = crate::cam::CamSession::union_cad_aabb(&a.scene, &a.model_object_ids()).unwrap();
+        let pose = DMat4::from_translation(DVec3::new(0.0, 0.0, bb.max.z)) * DMat4::from_rotation_x(std::f64::consts::PI);
+        load(&p, Some(pose)).unwrap()
+    };
+    let names = |s: &AppState| s.cam_engine.features.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    for rel in ["phase8/plan_circle.step", "bolted_flange.step"] {
+        let s = flipped(rel);
+        let n = names(&s);
+        assert!(!n.iter().any(|x| x.starts_with("Rundtasche")), "{rel}: {n:?}");
+        assert!(s.cam_engine.features.iter().any(|f| f.is_outer_part_contour()), "{rel}: {n:?}");
+    }
+    for rel in ["phase7_1/outer_cone.step", "phase7_1/lobe_chamfer.step"] {
+        let n = names(&flipped(rel));
+        assert!(!n.iter().any(|x| x.contains("Senkung")), "{rel}: {n:?}");
+    }
+    // CTC 04: the 30 bore-rim chamfers (Ø20 on Ø14 bores) no Senkung. (Its
+    // threaded blind holes read „Senkung Øx/Øx“ in both poses — a separate
+    // finding, not a pose one.)
+    let n = names(&flipped("nist/nist_ctc_04_asme1_ap242-e1.stp"));
+    assert!(!n.iter().any(|x| x.starts_with("Senkung Ø20.0/Ø14.0")), "{n:?}");
+    let lobe = flipped("phase7_1/lobe_chamfer.step");
+    for d in [20.0, 16.0] {
+        assert!(
+            lobe.cam_engine.features.iter().any(|f| f.kind == FeatureKind::Hole && (f.dimensions.primary - d).abs() < 0.05),
+            "Ø{d}: {:?}",
+            names(&lobe)
+        );
+    }
+    let stc = survey_part(&root.join("nist/nist_stc_10_asme1_ap242-e2.stp")).unwrap();
+    assert!(!stc.iter().any(|l| l.contains("Ø2.000 Sackloch") && l.contains("Achse")), "{stc:#?}");
+}
+
+/// NIST CTC 04: the drilled blind holes (bores and 118° points stored as
+/// half shells) are blind holes with their point, pointing out of the mouth —
+/// not „Senkung Øx/Øx“ (accepted 2026-12-03).
+#[test]
+fn ctc04_split_drilled_holes_are_blind_holes() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/nist/nist_ctc_04_asme1_ap242-e1.stp");
+    let s = load(&p, None).unwrap();
+    let doc = s.document.as_ref().unwrap();
+    let names: Vec<_> = s.cam_engine.features.iter().map(|f| f.name.clone()).collect();
+    assert!(!names.iter().any(|n| n.contains("Senkung")), "{names:?}");
+    let pointed: Vec<_> = s.cam_engine.features.iter().filter(|f| f.name.contains("Spitze 118°")).collect();
+    assert_eq!(pointed.len(), 22, "{names:?}");
+    for h in pointed {
+        assert_eq!(h.hole_kind, HoleKind::Blind, "{}", h.name);
+        let apex = h
+            .face_ids
+            .iter()
+            .filter_map(|id| doc.bodies.iter().flat_map(|b| b.faces.iter()).find(|f| f.id == *id))
+            .find_map(|f| f.cone_apex)
+            .expect("point cone owned");
+        // CAD faces stay in file coordinates; the features moved onto the table.
+        let xy = s.cam_engine.workpiece_xy;
+        let apex = apex + DVec3::new(xy.x, xy.y, 0.0);
+        // The mouth lies away from the point.
+        assert!(h.orientation.dot(h.position - apex) > 0.0, "{}: axis {:?} pos {:?} apex {:?}", h.name, h.orientation, h.position, apex);
+    }
+}
+
+/// tilt_15 / tilt_30 (plate 100 × 70 × 25, slanted top): the outer contour
+/// runs along the vertical walls — their footprint, depth 25, axis +Z — and
+/// gets a path (accepted 2026-12-03; spindle fixed to +Z).
+#[test]
+fn slanted_top_outer_contour_follows_the_vertical_walls() {
+    // The full bottom 100 × 70 is the walls' footprint (tilt_30: the slant
+    // ends at the bottom edge).
+    for (name, width) in [("tilt_15.step", 70.0), ("tilt_30.step", 70.0)] {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/phase8").join(name);
+        let mut s = load(&p, None).unwrap();
+        let outer = s.cam_engine.features.iter().find(|f| f.is_outer_part_contour()).unwrap_or_else(|| panic!("{name}: no outer contour"));
+        assert!(
+            (outer.dimensions.primary - 100.0).abs() < 0.05 && (outer.dimensions.secondary - width).abs() < 0.1,
+            "{name}: {}",
+            outer.name
+        );
+        assert!((outer.dimensions.depth - 25.0).abs() < 0.05, "{name}: depth {}", outer.dimensions.depth);
+        assert!(outer.orientation.z > 0.999999, "{name}: axis {:?}", outer.orientation);
+        let id = outer.id;
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        for cmd in ["plan.auto", "plan.toolpaths"] {
+            let mut d = NoDialogs;
+            let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+            crate::app::commands::run(cmd, &mut s, &mut ctx);
+        }
+        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == id).unwrap_or_else(|| {
+            panic!("{name}: no contour op; findings {:?}", s.cam_engine.machine_findings.iter().map(|f| f.reason.clone()).collect::<Vec<_>>())
+        });
+        assert!(op.toolpath_id.is_some(), "{name}: {:?}", op.strategy_notes);
+    }
+}
+
+/// Dialogs of a headless run: nothing picked, every question answered yes.
+struct NoDialogs;
+impl crate::app::commands::FileDialogs for NoDialogs {
+    fn pick_step(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_toolpath(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn save_toolpath(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn save_collision_report(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_project(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn save_project(&mut self) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// fig8 (testdata/models/fig8.step, 85 × 196 × 20, bores Ø30 / Ø60, all top
+/// edges 1 × 45°): what today's fixes hold on the real part (accepted
+/// 2026-12-03) — spindle +Z (top face plannable), no Senkung, the chamfers
+/// as Fasen, the outer contour, and the same holes upside down.
+#[test]
+fn fig8_recognition_and_plan() {
+    use crate::cam::operations::OperationKind as K;
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/fig8.step");
+    let mut s = load(&p, None).unwrap();
+    let bb = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+    let names: Vec<_> = s.cam_engine.features.iter().map(|f| f.name.clone()).collect();
+    assert!(!names.iter().any(|n| n.contains("Senkung")), "{names:?}");
+
+    // Two through bores Ø30 / Ø60, axis +Z, inside the part.
+    let holes: Vec<_> = s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Hole).collect();
+    let mut ds: Vec<f64> = holes.iter().map(|h| h.dimensions.primary).collect();
+    ds.sort_by(f64::total_cmp);
+    assert!(ds.len() == 2 && (ds[0] - 30.0).abs() < 0.05 && (ds[1] - 60.0).abs() < 0.05, "{names:?}");
+    for h in &holes {
+        assert_eq!(h.hole_kind, HoleKind::Through, "{}", h.name);
+        assert!(h.orientation.z > 0.999999, "{}: {:?}", h.name, h.orientation);
+        assert!(h.position.z > bb.min.z - 1e-3 && h.position.z < bb.max.z + 1e-3, "{}: {:?}", h.name, h.position);
+    }
+
+    // Outer contour along the walls: 196 × 85, depth 20, axis +Z.
+    let outer = s.cam_engine.features.iter().find(|f| f.is_outer_part_contour()).expect("outer contour");
+    // Its carrier's inner wires are the bores — openings, no islands: plain name.
+    assert_eq!(outer.name, "Außenkontur 196×85");
+    assert!(
+        (outer.dimensions.primary - 196.0).abs() < 0.1 && (outer.dimensions.secondary - 85.0).abs() < 0.1,
+        "{}",
+        outer.name
+    );
+    assert!((outer.dimensions.depth - 20.0).abs() < 0.05 && outer.orientation.z > 0.999999, "{} {:?}", outer.dimensions.depth, outer.orientation);
+
+    // Three closed 1 × 45° chamfers on the top: outline and both bore rims.
+    let ch: Vec<_> = s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Chamfer).collect();
+    assert_eq!(ch.len(), 3, "{names:?}");
+    for c in &ch {
+        let g = c.chamfer.expect("chamfer geometry");
+        assert!(!g.open && g.model_width.is_some_and(|w| (w - 1.0).abs() < 0.02), "{}: {g:?}", c.name);
+        assert!((c.position.z - bb.max.z).abs() < 0.05, "{}: {:?}", c.name, c.position);
+    }
+    for h in &holes {
+        assert!(
+            ch.iter().any(|c| (c.position.x - h.position.x).hypot(c.position.y - h.position.y) < 1.0),
+            "no rim chamfer at {}",
+            h.name
+        );
+    }
+
+    // Auto plan with a 90° chamfer mill: every op has a path; the top face is
+    // planned (no finding), the bottom is a finding „Unterseite“.
+    let t: crate::cam::tool_library::LibraryTool = serde_json::from_value(serde_json::json!({
+        "number": 83, "name": "Fasenfräser D6 90°", "kind": "chamfer_mill", "diameter": 6.0,
+        "flutes": 3, "flute_length": 6.0, "overall_length": 50.0, "tip_angle_deg": 90.0
+    }))
+    .unwrap();
+    s.cam.tool_library.tools.push(t);
+    s.cam.sync_tools_from_library(&mut s.scene).unwrap();
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        let mut d = NoDialogs;
+        let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+        crate::app::commands::run(cmd, &mut s, &mut ctx);
+    }
+    let ops: Vec<_> = s.cam_engine.operations.iter().map(|o| (o.kind, o.name.clone(), o.toolpath_id.is_some())).collect();
+    let findings: Vec<_> = s.cam_engine.machine_findings.iter().map(|m| format!("{} — {}", m.feature_name, m.reason)).collect();
+    for kind in [K::FaceMilling, K::Drilling, K::ContourMilling, K::Chamfering] {
+        assert!(ops.iter().any(|o| o.0 == kind), "{kind:?} missing: {ops:?} {findings:?}");
+    }
+    assert_eq!(ops.iter().filter(|o| o.0 == K::Drilling).count(), 2, "{ops:?}");
+    assert_eq!(ops.iter().filter(|o| o.0 == K::Chamfering).count(), 3, "{ops:?}");
+    assert!(ops.iter().all(|o| o.2), "ops without path: {ops:?} findings {findings:?}");
+    let top = s
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| f.kind == FeatureKind::PlanarFace && f.orientation.z > 0.999)
+        .max_by(|a, b| a.position.z.total_cmp(&b.position.z))
+        .expect("top face");
+    assert!(!findings.iter().any(|f| f.starts_with(&top.name)), "top face {}: {findings:?}", top.name);
+    assert!(findings.iter().any(|f| f.contains("Unterseite")), "{findings:?}");
+    // The straight walls of the outline are cut by the contour: no finding.
+    assert!(!findings.iter().any(|f| f.contains("Seitenfläche")), "{findings:?}");
+
+    // Upside down: both bores again, no Senkung, the outer contour stays.
+    let pose = DMat4::from_translation(DVec3::new(0.0, 0.0, bb.max.z)) * DMat4::from_rotation_x(std::f64::consts::PI);
+    let u = load(&p, Some(pose)).unwrap();
+    let un: Vec<_> = u.cam_engine.features.iter().map(|f| f.name.clone()).collect();
+    assert!(!un.iter().any(|n| n.contains("Senkung")), "{un:?}");
+    let mut ud: Vec<f64> = u.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Hole).map(|f| f.dimensions.primary).collect();
+    ud.sort_by(f64::total_cmp);
+    assert!(ud.len() == 2 && (ud[0] - 30.0).abs() < 0.05 && (ud[1] - 60.0).abs() < 0.05, "{un:?}");
+    assert!(u.cam_engine.features.iter().any(|f| f.is_outer_part_contour()), "{un:?}");
+}
+
+/// Upside down (accepted 2026-12-03): the ceiling of a cavity open downward
+/// is neither a pocket floor nor an inner contour; a through opening is
+/// found in both poses, worked from +Z.
+#[test]
+fn upside_down_ceilings_are_no_pockets_or_contours() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
+    let flipped = |rel: &str| -> AppState {
+        let p = root.join(rel);
+        let a = load(&p, None).unwrap();
+        let bb = crate::cam::CamSession::union_cad_aabb(&a.scene, &a.model_object_ids()).unwrap();
+        let pose = DMat4::from_translation(DVec3::new(0.0, 0.0, bb.max.z)) * DMat4::from_rotation_x(std::f64::consts::PI);
+        load(&p, Some(pose)).unwrap()
+    };
+    let names = |s: &AppState| s.cam_engine.features.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    // Gallery edge pocket / combined pocket: their ceilings no inner contour.
+    for rel in ["feature_gallery.step", "phase8/combined.step"] {
+        let s = flipped(rel);
+        let n = names(&s);
+        assert!(!n.iter().any(|x| x.starts_with("Innenkontur")), "{rel}: {n:?}");
+    }
+    // Deep pockets with a thin floor: no pocket from the ceiling.
+    for rel in ["tasche_1.step", "tasche_2.step", "phase8/pocket_island.step"] {
+        let s = flipped(rel);
+        let shallow: Vec<_> = s
+            .cam_engine
+            .features
+            .iter()
+            .filter(|f| f.kind == FeatureKind::Pocket && f.orientation.z < 0.999)
+            .map(|f| f.name.clone())
+            .collect();
+        assert!(shallow.is_empty(), "{rel}: pockets not worked from +Z: {shallow:?}");
+        let n = names(&s);
+        assert!(!n.iter().any(|x| x.starts_with("Tasche 96.0×46.0×2.0") || x.starts_with("Tasche 56.0×40.0×14.0")), "{rel}: {n:?}");
+    }
+    // tasche.step: the through opening in both poses, depth 50, axis +Z.
+    let p = root.join("tasche.step");
+    for s in [load(&p, None).unwrap(), flipped("tasche.step")] {
+        let n = names(&s);
+        let d = s
+            .cam_engine
+            .features
+            .iter()
+            .find(|f| f.name.starts_with("Durchbruch"))
+            .unwrap_or_else(|| panic!("no Durchbruch: {n:?}"));
+        assert!((d.dimensions.depth - 50.0).abs() < 0.1 && d.orientation.z > 0.999, "{} depth {} axis {:?}", d.name, d.dimensions.depth, d.orientation);
+    }
+}
+
+/// NIST STC 10 stands upright (thin in Y): seen from +Z it yields no
+/// „Tasche (offen)“ across the material and no outer contour of ~0 depth
+/// (accepted 2026-12-04).
+#[test]
+fn upright_part_has_no_false_open_pocket_or_flat_contour() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/nist/nist_stc_10_asme1_ap242-e2.stp");
+    let s = load(&p, None).unwrap();
+    let n: Vec<_> = s.cam_engine.features.iter().map(|f| (f.name.clone(), f.dimensions.depth)).collect();
+    assert!(!n.iter().any(|(x, _)| x.starts_with("Tasche (offen)")), "{n:?}");
+    for f in s.cam_engine.features.iter().filter(|f| f.is_outer_part_contour()) {
+        assert!(f.dimensions.depth >= 1.0, "{}: depth {}", f.name, f.dimensions.depth);
+    }
+}
+
+/// Inner contours come only from faces recessed below the carrier (not from a
+/// rim or island top above a large floor); a recess floor's depth is the height
+/// of the walls rising from it (accepted 2026-12-04).
+#[test]
+fn inner_contour_only_below_carrier_with_wall_depth() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
+    for rel in ["tasche.step", "tasche_1.step", "tasche_2.step"] {
+        let s = load(&root.join(rel), None).unwrap();
+        let n: Vec<_> = s.cam_engine.features.iter().map(|f| f.name.clone()).collect();
+        assert!(!n.iter().any(|x| x.starts_with("Innenkontur")), "{rel}: {n:?}");
+    }
+    // tasche_2: the floor of the 96×46 pocket lies 48 mm below the rim.
+    let s = load(&root.join("tasche_2.step"), None).unwrap();
+    let doc = s.document.as_ref().unwrap();
+    let body = &doc.bodies[0];
+    let g = crate::cam::feature_recognition::graph::build_face_graph(body);
+    let floor = body
+        .faces
+        .iter()
+        .filter(|f| f.surface_kind.is_planar() && f.normal.z > 0.99)
+        .min_by(|a, b| a.center.z.total_cmp(&b.center.z))
+        .unwrap();
+    let d = crate::cam::feature_recognition::graph::rising_wall_height(floor, body, &g).unwrap();
+    assert!((d - 48.0).abs() < 0.05, "floor z {} depth {d}", floor.center.z);
+}
+
+/// Inner contour seen by the contour recogniser itself (the analyzer drops it
+/// when a pocket owns the floor): its depth from the rising walls equals the
+/// pocket depth of the same floor (accepted 2026-12-04). Needs the corrected
+/// inner wire count (a top with one opening reported 0 before).
+#[test]
+fn inner_contour_depth_matches_pocket_of_same_floor() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/phase8/pocket_island.step");
+    let mut s = load(&p, None).unwrap();
+    let names: Vec<_> = s.cam_engine.features.iter().map(|f| f.name.clone()).collect();
+    assert!(!names.iter().any(|x| x.starts_with("Innenkontur")), "pocket owns its floor: {names:?}");
+    let pocket = s.cam_engine.features.iter().find(|f| f.kind == FeatureKind::Pocket).cloned().expect("pocket");
+    let mut doc = s.document.take().unwrap();
+    let mut ids = crate::scene::object_id::IdGenerator::new();
+    let contours = crate::cam::feature_recognition::contours::recognize_contours(&mut doc, &mut ids).unwrap();
+    let inner = contours.iter().find(|c| c.name.starts_with("Innenkontur")).expect("inner contour below the top");
+    assert!(pocket.face_ids.contains(&inner.face_ids[0]), "{} faces {:?} vs pocket {:?}", inner.name, inner.face_ids, pocket.face_ids);
+    assert!((pocket.dimensions.depth - 10.0).abs() < 0.05, "pocket depth {}", pocket.dimensions.depth);
+    assert!(
+        (inner.dimensions.depth - pocket.dimensions.depth).abs() < 0.05,
+        "inner {} vs pocket {}",
+        inner.dimensions.depth,
+        pocket.dimensions.depth
+    );
+}
+
+
+/// Auto plan of `path` (default library + `extra` tools, stock from spec,
+/// paths computed); returns the state.
+fn plan_with(path: &Path, extra: &[serde_json::Value]) -> AppState {
+    let mut s = load(path, None).unwrap();
+    for t in extra {
+        let t: crate::cam::tool_library::LibraryTool = serde_json::from_value(t.clone()).unwrap();
+        s.cam.tool_library.tools.push(t);
+    }
+    s.cam.sync_tools_from_library(&mut s.scene).unwrap();
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        let mut d = NoDialogs;
+        let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+        crate::app::commands::run(cmd, &mut s, &mut ctx);
+    }
+    s
+}
+
+/// The 48 mm deep pocket of tasche_1 (accepted 2026-12-04), 50 mm from the
+/// stock top (2 mm allowance): no default tool has a flute ≥ 50 mm (Ø12:
+/// 42 mm) — the pocket operation says so first, with a blocking finding;
+/// with a Ø10 of 55 mm flute in the library the planner takes it and the
+/// pocket gets a path.
+#[test]
+fn deep_pocket_needs_flute_or_neck_length() {
+    use crate::cam::operations::OperationKind as K;
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/tasche_1.step");
+    let deep = |s: &AppState| {
+        let f = s
+            .cam_engine
+            .features
+            .iter()
+            .filter(|f| f.kind == FeatureKind::Pocket)
+            .max_by(|a, b| a.dimensions.depth.total_cmp(&b.dimensions.depth))
+            .expect("pocket")
+            .clone();
+        let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == f.id && o.kind == K::PocketMilling).cloned().collect();
+        (f, ops)
+    };
+
+    let s = plan_with(&p, &[]);
+    let (f, ops) = deep(&s);
+    assert!(f.dimensions.depth > 47.0, "{} {}", f.name, f.dimensions.depth);
+    assert!(!ops.is_empty(), "no pocket op");
+    for o in &ops {
+        let n = &o.strategy_notes[0];
+        assert!(n.starts_with("Kein Werkzeug mit Schneiden-/Halslänge ≥ 50.0 mm") && n.contains("42.0 mm"), "{:?}", o.strategy_notes);
+    }
+    let fnd: Vec<_> = s.cam_engine.machine_findings.iter().filter(|m| m.feature_id == f.id).collect();
+    assert!(fnd.iter().any(|m| m.blocked && m.reason.contains("≥ 50.0 mm")), "{:?}", fnd.iter().map(|m| &m.reason).collect::<Vec<_>>());
+
+    let long = serde_json::json!({
+        "number": 77, "name": "Schaftfräser D10 lang", "kind": "end_mill", "diameter": 10.0,
+        "flutes": 3, "flute_length": 55.0, "overall_length": 90.0
+    });
+    let s = plan_with(&p, &[long]);
+    let (f, ops) = deep(&s);
+    let t77 = s.cam.tools.values().find(|t| t.name == "Schaftfräser D10 lang").expect("tool").id;
+    assert!(!ops.is_empty() && ops.iter().all(|o| o.tool_id == Some(t77)), "{:?}", ops.iter().map(|o| (o.tool_id, &o.strategy_notes)).collect::<Vec<_>>());
+    assert!(ops.iter().all(|o| !o.strategy_notes.iter().any(|n| n.starts_with("Kein Werkzeug mit"))));
+    assert!(!s.cam_engine.machine_findings.iter().any(|m| m.feature_id == f.id && m.reason.contains("Schneiden-/Halslänge")));
+    // The islands (10 mm high) block only the layers below their top: no
+    // ring fragment above them, no plunge — the pocket gets a path.
+    for o in &ops {
+        assert!(!o.strategy_notes.iter().any(|n| n.contains("Schaft ↔ Rohteil")), "{:?}", o.strategy_notes);
+        assert!(o.toolpath_id.is_some(), "{:?}", o.strategy_notes);
+    }
+}
+
+/// A blocked pocket names its concrete cause (accepted
+/// 2026-12-04): NIST ctc_04's 80 mm pocket — no tool long enough; a released
+/// pocket (pocket_island) is not blocked.
+#[test]
+fn blocked_pocket_status_names_the_cause() {
+    use crate::app::op_status::{OpStatus, op_status};
+    use crate::cam::operations::OperationKind as K;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
+    let s = plan_with(&root.join("nist/nist_ctc_04_asme1_ap242-e1.stp"), &[]);
+    let deep = s
+        .cam_engine
+        .operations
+        .iter()
+        .filter(|o| o.kind == K::PocketMilling)
+        .find(|o| s.cam_engine.features.iter().any(|f| f.id == o.feature_id && f.dimensions.depth > 79.0))
+        .expect("80 mm pocket op");
+    match op_status(&s.cam, deep) {
+        OpStatus::Blocked(r) => assert!(r.starts_with("Kein Werkzeug mit Schneiden-/Halslänge ≥ 82.0 mm"), "{r}"),
+        st => panic!("{st:?}"),
+    }
+
+    let s = plan_with(&root.join("phase8/pocket_island.step"), &[]);
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == K::PocketMilling).expect("pocket op");
+    // Released (its own limits, e.g. a full-slot note, stay as they are).
+    assert_eq!(s.cam.pocket_export_gate(op.toolpath_id.expect("path")), Some(true));
+    assert!(!matches!(op_status(&s.cam, op), OpStatus::Blocked(_)), "{:?}", op.strategy_notes);
+}
+
+/// Pocket islands by their footprint (W1.3, accepted 2026-12-04): tasche_1's
+/// step face F17 (Ø17 rim around the Ø11 bore, top z 12) is kept out by its
+/// outline grown by tool radius + margin, not by a circle — no feed below its
+/// top comes closer, and the contour pass runs along it.
+#[test]
+fn pocket_island_keepout_follows_the_footprint() {
+    use crate::cam::operations::OperationKind as K;
+    use crate::cam::toolpath::MotionType;
+    use crate::cam::toolpath_gen::poly_offset::dist_point_to_poly_boundary;
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/tasche_1.step");
+    let long = serde_json::json!({
+        "number": 77, "name": "Schaftfräser D10 lang", "kind": "end_mill", "diameter": 10.0,
+        "flutes": 3, "flute_length": 55.0, "overall_length": 90.0
+    });
+    let s = plan_with(&p, &[long]);
+    let step = s
+        .cam_engine
+        .features
+        .iter()
+        .find(|f| f.kind == FeatureKind::PlanarFace && (f.position.z - 12.0).abs() < 0.01)
+        .expect("step face at z 12");
+    let outline: Vec<(f64, f64)> = step.boundary_polyline.iter().map(|q| (q.x, q.y)).collect();
+    assert!(outline.len() >= 4, "{}", step.name);
+    let inside = |x: f64, y: f64| crate::cam::toolpath_gen::region::point_in_poly(x, y, &outline);
+    let op = s
+        .cam_engine
+        .operations
+        .iter()
+        .filter(|o| o.kind == K::PocketMilling)
+        .max_by(|a, b| a.depth.total_cmp(&b.depth))
+        .expect("pocket op");
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.expect("pocket path")).expect("toolpath");
+    // The pocket's obstacle set keeps F17 by its footprint polygon.
+    let pocket = s.cam_engine.features.iter().find(|f| f.id == op.feature_id).expect("pocket");
+    let set = crate::cam::validation::facing_obstacle_set_ex(pocket, DVec3::Z, &s.cam_engine.features, 10.0, None);
+    let (_, polys) = set.path_keepouts();
+    assert!(polys.iter().any(|p| p.name.contains(&step.name)), "{:?}", polys.iter().map(|p| &p.name).collect::<Vec<_>>());
+    let keep = 5.0 + crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
+    let mut near = 0;
+    for q in tp.points.iter().filter(|q| q.motion == MotionType::Feed && q.position.z < 12.0 - 1e-3) {
+        let (x, y) = (q.position.x, q.position.y);
+        let d = if inside(x, y) { -dist_point_to_poly_boundary(x, y, &outline) } else { dist_point_to_poly_boundary(x, y, &outline) };
+        assert!(d >= keep - 0.05, "feed {:?} {d:.2} mm from {} (≥ {keep:.2})", q.position, step.name);
+        near += usize::from(d < keep + 0.5);
+    }
+    // The contour pass runs along the grown outline.
+    assert!(near > 0, "no feed along the island outline");
+}
+
+/// Pocket spiral inside out (accepted 2026-12-04): the full slot of the
+/// gallery's spiral pockets shrinks from the first ring of every layer to the
+/// innermost ring (before: Rundtasche Ø32 454 mm, Tasche 40×30 846 mm); the
+/// paths stay released.
+#[test]
+fn pocket_spiral_inside_out_shortens_the_full_slot() {
+    use crate::cam::operations::OperationKind as K;
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let s = plan_with(&p, &[]);
+    for (name, before) in [("Rundtasche Ø32.0", 454.0), ("Tasche 40.0×30.0", 846.0)] {
+        let op = s
+            .cam_engine
+            .operations
+            .iter()
+            .find(|o| o.kind == K::PocketMilling && o.name.contains(name))
+            .unwrap_or_else(|| panic!("{name}"));
+        let tid = op.toolpath_id.unwrap_or_else(|| panic!("{name}: no path {:?}", op.strategy_notes));
+        assert_eq!(s.cam.pocket_export_gate(tid), Some(true), "{name}: {:?}", op.strategy_notes);
+        let r = s.cam.engagement_reports.get(&op.id).expect("engagement report");
+        assert!(r.slot_len < 0.5 * before, "{name}: full slot {:.0} mm (before {before:.0})", r.slot_len);
+    }
+}
+
+/// No feature of any test part carries „(Inseln)“ (accepted 2026-12-04: the
+/// carrier's inner wires are openings, not islands).
+#[test]
+fn no_outer_contour_named_islands() {
+    for p in parts() {
+        let Ok((mut doc, _)) = StepImporter::new(OcctKernel::new()).import_posed(&p, 0.2, None) else { continue };
+        let mut e = crate::cam::engine::CamEngine::new();
+        if e.run_recognition(&mut doc).is_err() {
+            continue;
+        }
+        for f in &e.features {
+            assert!(!f.name.contains("(Inseln)"), "{}: {}", p.display(), f.name);
+        }
+    }
+}
+
+/// W1.3 (accepted 2026-12-04): the tool choice of a tilted pocket is made
+/// along its axis — pocket_tilt_island_20 (50 × 36 tilted 20°, island Ø14:
+/// 11 mm free beside it) no longer gets the nominal Ø12; pocket_tilt_20
+/// (no island) keeps the Ø12.
+#[test]
+fn tilted_pocket_tool_choice_sees_the_island() {
+    use crate::cam::operations::OperationKind as K;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/phase9");
+    let tool_of = |f: &str| {
+        let s = plan_with(&dir.join(f), &[]);
+        let op = s.cam_engine.operations.iter().find(|o| o.kind == K::PocketMilling).expect("pocket op");
+        assert!(op.approach.z < 0.99, "{f}: tilted approach expected, {:?}", op.approach);
+        let t = op.tool_id.and_then(|id| s.cam.tools.get(&id)).expect("tool").clone();
+        (t.diameter, op.strategy_notes.clone())
+    };
+    let (d, notes) = tool_of("pocket_tilt_island_20.step");
+    assert!(d + 1.5 <= 11.0 + 1e-6, "Ø{d} does not pass beside the island: {notes:?}");
+    assert!(notes.iter().any(|n| n.starts_with("Werkzeugabwägung Schruppen: Ø")), "{notes:?}");
+    let (d, notes) = tool_of("pocket_tilt_20.step");
+    assert_eq!(d, 12.0, "{notes:?}");
+}
+
+/// NIST CTC 04 as an assembly (built here as STEP text, not in the repo):
+/// the part twice — moved, and moved + turned 90° about Z. `broken`: the
+/// second placement without its ITEM_DEFINED_TRANSFORMATION.
+fn ctc04_assembly(broken: bool) -> String {
+    let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/nist/nist_ctc_04_asme1_ap242-e1.stp")).unwrap();
+    let end = src.rfind("ENDSEC;").unwrap();
+    let mut add = String::from(
+        "#900001=PRODUCT('ASM','ASM','',(#7));\n#900002=PRODUCT_DEFINITION_FORMATION('','',#900001);\n\
+         #900003=PRODUCT_DEFINITION('design','',#900002,#10);\n#900004=PRODUCT_DEFINITION_SHAPE('','',#900003);\n\
+         #900005=CARTESIAN_POINT('',(0.,0.,0.));\n#900006=DIRECTION('',(0.,0.,1.));\n#900007=DIRECTION('',(1.,0.,0.));\n\
+         #900008=AXIS2_PLACEMENT_3D('',#900005,#900006,#900007);\n#900009=SHAPE_REPRESENTATION('',(#900008),#5);\n\
+         #900010=SHAPE_DEFINITION_REPRESENTATION(#900004,#900009);\n",
+    );
+    for (k, (t, x)) in [((400.0, 0.0, 0.0), (1.0, 0.0, 0.0)), ((0.0, 600.0, 0.0), (0.0, 1.0, 0.0))].into_iter().enumerate() {
+        let b = 900100 + 10 * k as u64;
+        let idt = if broken && k == 1 { String::new() } else { format!("#{}", b + 6) };
+        add.push_str(&format!(
+            "#{b}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('{k}','','',#900003,#11,$);\n#{}=PRODUCT_DEFINITION_SHAPE('','',#{b});\n\
+             #{}=CARTESIAN_POINT('',({:.1},{:.1},{:.1}));\n#{}=DIRECTION('',(0.,0.,1.));\n#{}=DIRECTION('',({:.1},{:.1},0.));\n\
+             #{}=AXIS2_PLACEMENT_3D('',#{},#{},#{});\n#{}=ITEM_DEFINED_TRANSFORMATION('','',#18026,#{});\n\
+             #{}=(REPRESENTATION_RELATIONSHIP('','',#18049,#900009)REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION({idt})SHAPE_REPRESENTATION_RELATIONSHIP());\n\
+             #{}=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{},#{});\n",
+            b + 1,
+            b + 2, t.0, t.1, t.2,
+            b + 3,
+            b + 4, x.0, x.1,
+            b + 5, b + 2, b + 3, b + 4,
+            b + 6, b + 5,
+            b + 7,
+            b + 8, b + 7, b + 1,
+        ));
+    }
+    format!("{}{}{}", &src[..end], add, &src[end..])
+}
+
+/// STEP threads in an assembly (accepted 2026-12-05): placed per occurrence
+/// of the part, both instances get their threads like the single part; a
+/// placement that cannot be followed is listed, not guessed.
+#[test]
+fn step_threads_in_an_assembly() {
+    let single = load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/nist/nist_ctc_04_asme1_ap242-e1.stp"), None).unwrap();
+    let threads = |s: &AppState| {
+        let mut v: Vec<(crate::scene::object_id::BodyId, String)> = s
+            .cam_engine
+            .features
+            .iter()
+            .filter_map(|f| f.step_thread.as_ref().map(|t| (f.body_id, crate::cam::thread::designation(t.series, t.nominal_d, t.pitch))))
+            .collect();
+        v.sort_by(|a, b| a.1.cmp(&b.1));
+        v
+    };
+    let one = threads(&single);
+    assert!(!one.is_empty(), "single CTC 04 has threads");
+
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("ctc04_asm.stp");
+    std::fs::write(&p, ctc04_assembly(false)).unwrap();
+    let scan = crate::cad::step_threads::scan_file(&p).unwrap();
+    assert!(scan.assembly && scan.skipped.iter().all(|w| !w.contains("nicht bestimmbar")), "{:?}", scan.skipped);
+    let asm = load(&p, None).unwrap();
+    let two = threads(&asm);
+    let bodies: std::collections::HashSet<_> = two.iter().map(|t| t.0).collect();
+    assert_eq!(bodies.len(), 2, "threads on both instances: {two:?}");
+    assert_eq!(two.len(), 2 * one.len(), "single {one:?}\nassembly {two:?}");
+    for b in &bodies {
+        let mut names: Vec<_> = two.iter().filter(|t| t.0 == *b).map(|t| t.1.clone()).collect();
+        names.sort();
+        let mut want: Vec<_> = one.iter().map(|t| t.1.clone()).collect();
+        want.sort();
+        assert_eq!(names, want, "instance {b:?}");
+    }
+
+    // The second placement without its transformation: the part is listed
+    // with the reason and not matched at all (no partial guess).
+    let scan = crate::cad::step_threads::scan_text(&ctc04_assembly(true));
+    assert!(scan.skipped.iter().any(|w| w.contains("nicht bestimmbar")), "{:?}", scan.skipped);
+    assert!(scan.threads.is_empty(), "{:?}", scan.threads);
+}
+
+/// A thin-walled box (accepted 2026-12-05): tasche_1 / tasche_2 (100 × 50
+/// × 50, 2 mm walls) — the pocket floor is the largest upward face, yet the
+/// outer contour follows the walls' footprint over the full height.
+#[test]
+fn thin_walled_box_has_its_outer_contour() {
+    for f in ["tasche_1.step", "tasche_2.step"] {
+        let s = load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata").join(f), None).unwrap();
+        let names: Vec<_> = s.cam_engine.features.iter().map(|x| x.name.clone()).collect();
+        let c = s.cam_engine.features.iter().find(|x| x.is_outer_part_contour()).unwrap_or_else(|| panic!("{f}: {names:?}"));
+        assert!(
+            (c.dimensions.primary - 100.0).abs() < 0.1 && (c.dimensions.secondary - 50.0).abs() < 0.1 && (c.dimensions.depth - 50.0).abs() < 0.1,
+            "{f}: {} {:?}",
+            c.name,
+            c.dimensions
+        );
+        // The pocket keeps its floor.
+        assert!(s.cam_engine.features.iter().any(|x| x.kind == FeatureKind::Pocket && x.dimensions.depth > 47.0), "{f}: {names:?}");
+    }
+}
+
+/// Counterbores at the lower end (accepted 2026-12-05): the gallery upside
+/// down — both Ø6 through bores are plain holes from above „(Senkstufe
+/// unten)“ and the auto plan drills them (before: „Flachsenkung … /
+/// Bohrung“, refused).
+#[test]
+fn counterbore_below_leaves_a_plain_bore() {
+    use crate::cam::operations::OperationKind as K;
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let up = load(&p, None).unwrap();
+    let bb = crate::cam::CamSession::union_cad_aabb(&up.scene, &up.model_object_ids()).unwrap();
+    let pose = DMat4::from_translation(DVec3::new(0.0, 0.0, bb.max.z)) * DMat4::from_rotation_x(std::f64::consts::PI);
+    let mut s = load(&p, Some(pose)).unwrap();
+    let names: Vec<_> = s.cam_engine.features.iter().map(|x| x.name.clone()).collect();
+    assert!(!names.iter().any(|n| n.contains("Flachsenkung")), "{names:?}");
+    let holes: Vec<_> = s.cam_engine.features.iter().filter(|x| x.name.contains("(Senkstufe unten)")).cloned().collect();
+    assert_eq!(holes.len(), 2, "{names:?}");
+    for h in &holes {
+        assert!((h.dimensions.primary - 6.0).abs() < 1e-6 && h.hole_kind == HoleKind::Through && h.hole_steps.len() == 1, "{}: {:?}", h.name, h.hole_steps);
+    }
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let mut d = NoDialogs;
+    let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+    crate::app::commands::run("plan.auto", &mut s, &mut ctx);
+    for h in &holes {
+        assert!(s.cam_engine.operations.iter().any(|o| o.feature_id == h.id && o.kind == K::Drilling), "{} not drilled", h.name);
+    }
+}
+
+/// No tool passes tasche_2's 2.35 mm channel (accepted 2026-12-05): of the
+/// restricted tools the largest one reaching ≥ 90 % beside the islands is
+/// taken — with a long Ø10 and a long Ø6 the Ø6 (the Ø10 left too much for
+/// the release), and the pocket is released.
+#[test]
+fn restricted_pocket_takes_the_tool_that_reaches_enough() {
+    use crate::cam::operations::OperationKind as K;
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/tasche_2.step");
+    let long = |n: u32, d: f64| serde_json::json!({"number": n, "name": format!("Schaftfräser D{d} lang"), "kind": "end_mill", "diameter": d, "flutes": 3, "flute_length": 55.0, "overall_length": 90.0});
+    let s = plan_with(&p, &[long(77, 10.0), long(78, 6.0)]);
+    let op = s
+        .cam_engine
+        .operations
+        .iter()
+        .filter(|o| o.kind == K::PocketMilling)
+        .max_by(|a, b| a.depth.total_cmp(&b.depth))
+        .expect("pocket op");
+    let t = op.tool_id.and_then(|id| s.cam.tools.get(&id)).expect("tool");
+    assert_eq!(t.diameter, 6.0, "{:?}", op.strategy_notes);
+    assert!(op.strategy_notes.iter().any(|n| n.contains("eingeschränkt") && n.contains("erreicht")), "{:?}", op.strategy_notes);
+    let tid = op.toolpath_id.expect("path");
+    assert_eq!(s.cam.pocket_export_gate(tid), Some(true), "{:?}", op.strategy_notes);
+}
+
+/// With a spindle power the pocket stepdown grows (gallery, 2.2 kW): the
+/// counterbore Ø14 (its upper layers cut nothing) and the 25 × 25 pocket
+/// (innermost ring shorter than the ramp) are entered without plunging and
+/// released (accepted 2026-12-05).
+#[test]
+fn pockets_enter_without_plunge_with_spindle_power() {
+    use crate::cam::operations::OperationKind as K;
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let mut s = load(&p, None).unwrap();
+    s.cam.tool_library.machine.spindle_power_kw = 2.2;
+    s.cam.sync_tools_from_library(&mut s.scene).unwrap();
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        let mut d = NoDialogs;
+        let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+        crate::app::commands::run(cmd, &mut s, &mut ctx);
+    }
+    for name in ["Senkstufe Ø14.0×3.0", "Tasche 25.0×25.0"] {
+        let op = s.cam_engine.operations.iter().find(|o| o.kind == K::PocketMilling && o.name.contains(name)).unwrap_or_else(|| panic!("{name}"));
+        assert!(op.stepdown > 1.0, "{name}: stepdown {} — the power should raise it", op.stepdown);
+        assert!(!op.strategy_notes.iter().any(|n| n.starts_with("Bahn verworfen")), "{name}: {:?}", op.strategy_notes);
+        let tid = op.toolpath_id.unwrap_or_else(|| panic!("{name}: no path"));
+        assert_eq!(s.cam.pocket_export_gate(tid), Some(true), "{name}: {:?}", op.strategy_notes);
+    }
+}
+
+/// The gallery end to end (2026-12-05): auto plan, paths and the NC program.
+/// (1) the program is written — the helix bore Ø10's shank runs in its own
+/// bore, judged against the rest material, not the untouched stock box;
+/// (2) no „Vollnut … gelten dort nicht“ on operations laid out for a full
+/// slot; (3) the blind hole's floor is no planar face of its own, and the
+/// tilted face's operation names the machine as the cause.
+#[test]
+fn gallery_full_workflow_writes_the_program() {
+    struct Save(PathBuf);
+    impl crate::app::commands::FileDialogs for Save {
+        fn pick_step(&mut self) -> Option<PathBuf> { None }
+        fn pick_toolpath(&mut self) -> Option<PathBuf> { None }
+        fn save_toolpath(&mut self) -> Option<PathBuf> { Some(self.0.clone()) }
+        fn save_collision_report(&mut self) -> Option<PathBuf> { None }
+        fn pick_project(&mut self) -> Option<PathBuf> { None }
+        fn save_project(&mut self) -> Option<PathBuf> { None }
+    }
+    use crate::cam::operations::OperationKind as K;
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let s0 = load(&p, None).unwrap();
+    // (3) the Ø8 blind hole owns its floor: no planar face 8 × 8 at its bottom.
+    let blind = s0.cam_engine.features.iter().find(|f| f.name.contains("Sackloch")).expect("blind hole");
+    assert!(
+        !s0.cam_engine.features.iter().any(|f| f.kind == FeatureKind::PlanarFace
+            && (f.position.x - blind.position.x).hypot(f.position.y - blind.position.y) < 0.1
+            && f.dimensions.primary < 8.5),
+        "blind hole floor still a planar face"
+    );
+    let mut s = s0;
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        let mut d = NoDialogs;
+        let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+        crate::app::commands::run(cmd, &mut s, &mut ctx);
+    }
+    // (2)
+    for o in s.cam_engine.operations.iter().filter(|o| matches!(o.kind, K::SlotMilling | K::PocketMilling | K::ContourMilling)) {
+        assert!(!o.strategy_notes.iter().any(|n| n.contains("gelten dort nicht")), "{}: {:?}", o.name, o.strategy_notes);
+    }
+    // (3) the tilted face: its refusal names the machine.
+    if let Some(o) = s.cam_engine.operations.iter().find(|o| o.strategy_notes.iter().any(|n| n.starts_with("Bahn verworfen") && n.contains("keine Punkte"))) {
+        let n = o.strategy_notes.iter().find(|n| n.starts_with("Bahn verworfen")).unwrap();
+        assert!(n.contains("nicht ausführbar"), "{}: {n}", o.name);
+    }
+    // (1)
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("gallery.ngc");
+    let mut d = Save(out.clone());
+    let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+    crate::app::commands::run("export.program", &mut s, &mut ctx);
+    assert!(out.exists(), "no program: {}", s.status);
+    assert!(!s.status.contains('\n'));
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.lines().count() > 1000, "program too short");
+}
+
+
+/// Accepted 2026-12-05: with a Ø10 end mill in the table (as in the user's
+/// library) the counterbores Ø14 / Ø12 get no tool whose entry helix cannot
+/// fit — both get a path, the Ø14 op names the rejected Ø10.
+#[test]
+fn gallery_counterbores_skip_a_tool_without_helix_room() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let mut s = load(&p, None).unwrap();
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let mut t10 = s
+        .cam
+        .tool_library
+        .tools
+        .iter()
+        .filter(|t| t.kind == crate::cam::tool::ToolKind::EndMill && (t.diameter - 8.0).abs() < 1e-9)
+        .min_by_key(|t| t.number)
+        .expect("Ø8 end mill")
+        .clone();
+    t10.number = s.cam.tool_library.tools.iter().map(|t| t.number).max().unwrap_or(0) + 1;
+    t10.diameter = 10.0;
+    t10.name = "Schaftfräser Ø10 (Test)".into();
+    s.cam.tool_library.tools.push(t10);
+    s.cam.sync_tools_from_library(&mut s.scene).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        let mut d = NoDialogs;
+        let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+        crate::app::commands::run(cmd, &mut s, &mut ctx);
+    }
+    for name in ["Senkstufe Ø14", "Senkstufe Ø12"] {
+        let o = s
+            .cam_engine
+            .operations
+            .iter()
+            .find(|o| o.kind == crate::cam::operations::OperationKind::PocketMilling && o.name.contains(name))
+            .expect(name);
+        let d = o.tool_id.and_then(|id| s.cam.tools.get(&id)).map(|t| t.diameter);
+        assert_ne!(d, Some(10.0), "{name}: {:?}", o.strategy_notes);
+        assert!(o.toolpath_id.is_some(), "{name}: {:?}", o.strategy_notes);
+        assert!(!o.strategy_notes.iter().any(|n| n.contains("Helix-Ø außerhalb")), "{name}: {:?}", o.strategy_notes);
+        if name == "Senkstufe Ø14" {
+            assert!(o.strategy_notes.iter().any(|n| n.contains("Ø10.0 verworfen — Helix-Einfahrt passt nicht")), "{:?}", o.strategy_notes);
+        }
+    }
+}
+
+
+/// Accepted 2026-12-05: operations with the same tool follow each other
+/// within their strategy — the gallery plan clamps 6 tools instead of 9.
+#[test]
+fn gallery_plan_bundles_operations_by_tool() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let mut s = load(&p, None).unwrap();
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let mut d = NoDialogs;
+    let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+    crate::app::commands::run("plan.auto", &mut s, &mut ctx);
+    let tools: Vec<_> = s
+        .cam_engine
+        .operation_order
+        .iter()
+        .filter_map(|id| s.cam_engine.operations.iter().find(|o| o.id == *id))
+        .map(|o| o.tool_id)
+        .collect();
+    let loads = 1 + tools.windows(2).filter(|w| w[0] != w[1]).count();
+    assert_eq!(loads, 6, "{tools:?}");
+}
+
+/// Accepted 2026-12-05: the open sides of the gallery pockets — 35×20 at the
+/// −Y edge (y = 0), 25×25 towards the deeper pocket 50×40 (x = 180) — are
+/// run over by the tool centre (sharp corners, no strip); a closed pocket
+/// keeps its outline.
+#[test]
+fn gallery_open_pocket_sides_are_run_over() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let mut s = load(&p, None).unwrap();
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        let mut d = NoDialogs;
+        let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+        crate::app::commands::run(cmd, &mut s, &mut ctx);
+    }
+    let path_of = |name: &str| {
+        let o = s
+            .cam_engine
+            .operations
+            .iter()
+            .find(|o| o.kind == crate::cam::operations::OperationKind::PocketMilling && o.name.contains(name))
+            .expect(name);
+        let tp = o
+            .toolpath_id
+            .and_then(|id| s.cam.toolpaths.get(&id))
+            .unwrap_or_else(|| panic!("{name}: no path {:?}", o.strategy_notes));
+        let feeds: Vec<DVec3> = tp
+            .points
+            .iter()
+            .filter(|q| q.motion != crate::cam::toolpath::MotionType::Rapid)
+            .map(|q| q.position)
+            .collect();
+        let f = s.cam_engine.features.iter().find(|f| f.id == o.feature_id).unwrap();
+        let bb = f.boundary_polyline.iter().fold((f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY), |b, p| {
+            (b.0.min(p.x), b.1.max(p.x), b.2.min(p.y), b.3.max(p.y))
+        });
+        (feeds, o.strategy_notes.clone(), bb)
+    };
+    // (The part is centred on the table at import: judged against the outlines.)
+    let (open_y, notes, bb) = path_of("Tasche 35.0×20.0");
+    let ymin = open_y.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+    assert!(ymin < bb.2, "35×20: centre stays at y {ymin:.2} (edge {:.2}) {notes:?}", bb.2);
+    assert!(open_y.iter().all(|p| p.x > bb.0 && p.x < bb.1 && p.y < bb.3));
+    let (open_x, notes, bb) = path_of("Tasche 25.0×25.0");
+    let xmin = open_x.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+    assert!(xmin < bb.0, "25×25: centre stays at x {xmin:.2} (edge {:.2}) {notes:?}", bb.0);
+    assert!(open_x.iter().all(|p| p.y > bb.2 && p.y < bb.3 && p.x < bb.1));
+    // Closed 40×30: the centre stays inside.
+    // Cleared over the edge layer by layer, not only by the wall passes at
+    // the end: the first point beyond the edge comes before the floor.
+    let before_floor = |f: &[DVec3], beyond: &dyn Fn(&DVec3) -> bool| {
+        let zmin = f.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        let floor = f.iter().position(|p| p.z < zmin + 1e-3).unwrap();
+        f.iter().position(|p| beyond(p)).is_some_and(|b| b < floor)
+    };
+    let (open_y2, _, bby) = path_of("Tasche 35.0×20.0");
+    assert!(before_floor(&open_y2, &|p| p.y < bby.2 - 0.01), "35×20: only the wall passes run over the edge");
+    let (open_x2, _, bbx) = path_of("Tasche 25.0×25.0");
+    assert!(before_floor(&open_x2, &|p| p.x < bbx.0 - 0.01), "25×25: only the wall passes run over the edge");
+    let (closed, _, bb) = path_of("Tasche 40.0×30.0");
+    assert!(closed.iter().all(|p| p.x > bb.0 && p.x < bb.1 && p.y > bb.2 && p.y < bb.3));
+    // Entry from outside (accepted 2026-12-05): the 35×20 (Ø12, open at the
+    // part edge) starts every clearing layer beside the edge — straight down
+    // through air, then in; the 25×25 keeps the helix (the deeper 50×40
+    // behind its open side is not cleared yet when it runs).
+    let op = s
+        .cam_engine
+        .operations
+        .iter()
+        .find(|o| o.kind == crate::cam::operations::OperationKind::PocketMilling && o.name.contains("Tasche 35.0×20.0"))
+        .unwrap();
+    assert_eq!(op.lead_in, crate::cam::operations::LeadStrategy::Outside);
+    let note = op
+        .strategy_notes
+        .iter()
+        .find(|n| n.starts_with("Einfahrt von außen über die offene Seite:"))
+        .unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
+    let layers: usize = note.split_whitespace().nth(7).and_then(|n| n.parse().ok()).unwrap_or(0);
+    assert!(layers >= 2, "{note}");
+    // Planfräsen took the stock allowance before: the layers start at the
+    // material left (accepted 2026-12-05), 8 mm deep in steps of ap — no
+    // layer through air above it (were 17 from the stock top).
+    let need = (8.0 / op.stepdown - 1e-9).ceil() as usize;
+    assert!(layers <= need, "{layers} layers > {need} for 8 mm at ap {}", op.stepdown);
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.unwrap()).unwrap();
+    let beside: Vec<_> = tp
+        .points
+        .windows(2)
+        .filter(|w| {
+            w[1].motion == crate::cam::toolpath::MotionType::Feed
+                && w[1].position.z < w[0].position.z - 1e-6
+                && (w[1].position.truncate() - w[0].position.truncate()).length() < 1e-6
+                && w[1].position.y < bby.2 - 6.0
+        })
+        .collect();
+    assert!(beside.len() >= layers, "{} straight descents beside the edge, {layers} layers", beside.len());
+    let op25 = s
+        .cam_engine
+        .operations
+        .iter()
+        .find(|o| o.kind == crate::cam::operations::OperationKind::PocketMilling && o.name.contains("Tasche 25.0×25.0"))
+        .unwrap();
+    assert!(!op25.strategy_notes.iter().any(|n| n.starts_with("Einfahrt von außen")), "{:?}", op25.strategy_notes);
+}
+
+/// Accepted 2026-12-06: hole_on_pocket_wall.step (own model) — a Ø6 through
+/// bore whose axis lies on the wall x = 70 of the 140 × 50 × 4 pocket. The
+/// pocket outline bridges the bore's notch (no arc point left), the bore is
+/// drilled before the pocket, the pocket gets a released path (it was
+/// refused: the miter offset at the notch put the tool 2.5 mm into the wall).
+#[test]
+fn bore_on_pocket_wall_pocket_is_machined() {
+    use crate::app::op_status::{OpStatus, op_status};
+    use crate::cam::operations::OperationKind as K;
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/hole_on_pocket_wall.step");
+    let s = plan_with(&p, &[]);
+    let pocket = s.cam_engine.features.iter().find(|f| f.kind == FeatureKind::Pocket).expect("pocket");
+    assert!(
+        pocket.boundary_polyline.iter().all(|q| (q.x.abs() - 70.0).abs() < 1e-6 || (q.y.abs() - 25.0).abs() < 1e-6),
+        "{:?}",
+        pocket.boundary_polyline
+    );
+    let pos = |k: K| s.cam_engine.operation_order.iter().position(|id| s.cam_engine.operation(*id).unwrap().kind == k).unwrap();
+    assert!(pos(K::Drilling) < pos(K::PocketMilling), "{:?}", s.cam_engine.operation_order);
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == K::PocketMilling).unwrap();
+    assert_eq!(op_status(&s.cam, op), OpStatus::PathOk, "{:?}", op.strategy_notes);
+    assert_eq!(s.cam.pocket_export_gate(op.toolpath_id.unwrap()), Some(true));
+}
+
+struct SaveNc(PathBuf);
+impl crate::app::commands::FileDialogs for SaveNc {
+    fn pick_step(&mut self) -> Option<PathBuf> { None }
+    fn pick_toolpath(&mut self) -> Option<PathBuf> { None }
+    fn save_toolpath(&mut self) -> Option<PathBuf> { Some(self.0.clone()) }
+    fn save_collision_report(&mut self) -> Option<PathBuf> { None }
+    fn pick_project(&mut self) -> Option<PathBuf> { None }
+    fn save_project(&mut self) -> Option<PathBuf> { None }
+}
+
+/// `bar_cross_holes` turned 90° about X before import (the cross hole lies
+/// along Y) on a 3+1 machine: A about X, ±180°, M6; Auto-Plan and paths.
+fn bar_on_rotary(deg: f64, center_wcs: Option<DVec3>) -> AppState {
+    part_on_rotary("testdata/models/bar_cross_holes.step", deg, center_wcs)
+}
+
+/// Any part (repo path) on the 3+1 machine of [`bar_on_rotary`].
+fn part_on_rotary(rel: &str, deg: f64, center_wcs: Option<DVec3>) -> AppState {
+    part_on_rotary_with(rel, deg, center_wcs, |_| {})
+}
+
+/// [`part_on_rotary`] with the state prepared before the import (tools).
+fn part_on_rotary_with(rel: &str, deg: f64, center_wcs: Option<DVec3>, prep: impl FnOnce(&mut AppState)) -> AppState {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryConfig};
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
+    let pose = (deg != 0.0).then(|| DMat4::from_rotation_x(deg.to_radians()));
+    // The rotary axis is machine data: set before the import (recognition
+    // from every direction it turns up).
+    let mut s = load_with(&p, pose, |s| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: Some((-180.0, 180.0)),
+            center_wcs,
+            reversed: false,
+            chuck: None,
+        });
+        s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+    })
+    .unwrap();
+    prep(&mut s);
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+    // Machine travel on the table (Setup → Arbeitsraum).
+    s.cam.tool_library.machine.work_envelope = Some(crate::cam::tool_library::WorkEnvelope {
+        x_min: -300.0,
+        x_max: 300.0,
+        y_min: -450.0,
+        y_max: 450.0,
+        z_max: 200.0,
+    });
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        let mut d = NoDialogs;
+        let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+        crate::app::commands::run(cmd, &mut s, &mut ctx);
+    }
+    s
+}
+
+/// „NC-Programm“ through the real command; `None` = refused (see status).
+fn export_program(s: &mut AppState) -> Option<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("p.ngc");
+    let mut d = SaveNc(out.clone());
+    let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+    crate::app::commands::run("export.program", s, &mut ctx);
+    std::fs::read_to_string(&out).ok()
+}
+
+/// Accepted 2026-12-06: export checks of a 3+1 setup in the machine pose —
+/// the work envelope compares the turned tips (centre unknown: only along
+/// the axis, said in the program); the table is checked in the machine pose
+/// (centre known); the plate does not apply in a rotary position.
+#[test]
+fn three_plus_one_export_checks_in_machine_pose() {
+    // Hole along Y → A=90°; was refused as „outside the work envelope“.
+    let mut s = bar_on_rotary(90.0, None);
+    let drill = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::Drilling || o.name.starts_with("Helixbohren")).expect("hole op").clone();
+    let sid = drill.setup_id.expect("setup");
+    let pos = s.cam_engine.setup(sid).and_then(|x| x.rotary_position).expect("rotary position");
+    assert!((pos.angle_deg - 90.0).abs() < 1e-6, "{pos:?}");
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = o.id == drill.id;
+    }
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("{}", s.status));
+    assert!(prog.contains("G53 G0 Z0.0000\nG0 A90.000\n"), "{prog}");
+    assert!(prog.contains("Achsmitte unbekannt") && prog.contains("mitdrehend"), "{prog}");
+    // Placement: the setup's approach turns onto the spindle.
+    let tp = drill.toolpath_id.unwrap();
+    let pl = s.cam.machine_placement(&s.cam_engine, tp);
+    let crate::cam::machine_kinematics::MachinePlacement::Turned { q, .. } = pl else { panic!("{pl:?}") };
+    assert!((q * drill.approach.normalize() - DVec3::Z).length() < 1e-9, "{:?}", q * drill.approach);
+    // Along the axis the envelope still decides.
+    let pts: Vec<DVec3> = s.cam.toolpaths[&tp].points.iter().map(|p| p.position).collect();
+    let x_max = pts.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+    let keep = s.cam.work_envelope;
+    let mut env = keep.expect("work envelope");
+    env.max.x = x_max - 1.0;
+    s.cam.work_envelope = Some(env);
+    assert!(export_program(&mut s).is_none());
+    assert!(s.status.contains("Arbeitsraum"), "{}", s.status);
+    s.cam.work_envelope = keep;
+
+    // Centre known (on the bar axis = stock centre): full envelope in the
+    // machine pose, and the table.
+    let set_centre = |s: &mut AppState, world: DVec3| {
+        let c = s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54).local_from_world(world);
+        if let crate::cam::machine_kinematics::RotaryConfig::Configured(a) = &mut s.cam_engine.machine_kinematics.rotary {
+            a.center_wcs = Some(c);
+        }
+    };
+    let mut s = bar_on_rotary(90.0, None);
+    let mid = s.cam.stock.as_ref().unwrap().aabb.center();
+    set_centre(&mut s, mid);
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = o.name.starts_with("Helixbohren");
+    }
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("{}", s.status));
+    assert!(!prog.contains("Achsmitte unbekannt"), "{prog}");
+    let tp = s.cam_engine.operations.iter().find(|o| o.enabled).unwrap().toolpath_id.unwrap();
+    let pl = s.cam.machine_placement(&s.cam_engine, tp);
+    let top = s.cam.toolpaths[&tp].points.iter().filter_map(|p| pl.to_machine(p.position)).map(|m| m.z).fold(f64::NEG_INFINITY, f64::max);
+    let keep = s.cam.work_envelope;
+    let mut env = keep.expect("work envelope");
+    env.max.z = top - 1.0;
+    s.cam.work_envelope = Some(env);
+    assert!(export_program(&mut s).is_none());
+    assert!(s.status.contains("Arbeitsraum"), "{}", s.status);
+    s.cam.work_envelope = keep;
+    // Axis placed so that, turned, the deepest drill points reach into the
+    // table (machine = c + R(p − c), R = 90° about X: z = y − 52, the hole
+    // bottom at y ≈ 17 → z ≈ −35, table −45 … −25).
+    set_centre(&mut s, DVec3::new(mid.x, 26.0, -26.0));
+    s.cam.work_envelope_enabled = false;
+    assert!(export_program(&mut s).is_none());
+    assert!(s.status.contains("Drehlage"), "{}", s.status);
+}
+
+/// Walkthrough (dev, not a regression test): `bar_cross_holes` on a 3+1
+/// machine (A about X, ±180°, centre unknown, M6) — Auto-Plan, paths, NC
+/// program; prints the plan and writes the program to `$CAM_NC_DUMP`
+/// (part: `CAM_PART`, repo path; pose: `CAM_POSE_X_DEG`, rotation about X
+/// before import).
+/// Run: CAM_NC_DUMP=<dir> cargo test --release three_plus_one_walkthrough -- --ignored --nocapture
+#[test]
+#[ignore]
+fn three_plus_one_walkthrough() {
+    let deg: f64 = std::env::var("CAM_POSE_X_DEG").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let part = std::env::var("CAM_PART").unwrap_or_else(|_| "testdata/models/bar_cross_holes.step".into());
+    let mut s = part_on_rotary(&part, deg, None);
+    eprintln!("status: {}", s.status);
+    for st in &s.cam_engine.setups {
+        eprintln!("S {} slot={} rot={:?}", st.name, st.wcs_slot.label(), st.rotary_position);
+    }
+    for o in &s.cam_engine.operations {
+        let setup = o.setup_id.and_then(|i| s.cam_engine.setup(i)).map_or("-".into(), |x| x.name.clone());
+        let why: Vec<&String> = o.strategy_notes.iter().filter(|n| n.contains("verworfen") || n.contains("Fehler") || n.starts_with("Eingeschränkt")).collect();
+        eprintln!("O {} | {} | path={} | {:?}", o.name, setup, o.toolpath_id.is_some(), why);
+    }
+    let prog = export_program(&mut s);
+    eprintln!("export.program: {}", s.status);
+    if let (Some(text), Ok(dir)) = (prog, std::env::var("CAM_NC_DUMP")) {
+        std::fs::write(PathBuf::from(dir).join("walkthrough_3plus1.ngc"), text).unwrap();
+    }
+}
+
+/// Test part for the rotary axis (own geometry, MIT like the repo): a round
+/// bar Ø50 × 100 along X with four words engraved 0.8 mm deep, 1 mm wide,
+/// one per rotary position — „CAM“ at 0°, „4TH“ at 90°, „AXIS“ at 180°,
+/// „TEST“ at 270° about X. Letters are straight strokes (no font), each a
+/// flat-bottomed groove at R − 0.8 below the word's centre line.
+/// Writes `testdata/models/engraved_cylinder.step`.
+/// Run: cargo test --release make_engraved_cylinder -- --ignored
+#[test]
+#[ignore]
+fn make_engraved_cylinder() {
+    use opencascade::primitives::Shape;
+    const R: f64 = 25.0;
+    const LEN: f64 = 100.0;
+    const DEPTH: f64 = 0.8;
+    const WIDTH: f64 = 1.0;
+    // Cell 4 × 6 mm (u along the axis, v around), origin bottom left.
+    fn glyph(c: char) -> &'static [((f64, f64), (f64, f64))] {
+        match c {
+            'C' => &[((4., 6.), (0., 6.)), ((0., 6.), (0., 0.)), ((0., 0.), (4., 0.))],
+            'A' => &[((0., 0.), (2., 6.)), ((2., 6.), (4., 0.)), ((1., 3.), (3., 3.))],
+            'M' => &[((0., 0.), (0., 6.)), ((0., 6.), (2., 3.)), ((2., 3.), (4., 6.)), ((4., 6.), (4., 0.))],
+            '4' => &[((3., 0.), (3., 6.)), ((3., 6.), (0., 2.)), ((0., 2.), (4., 2.))],
+            'T' => &[((0., 6.), (4., 6.)), ((2., 6.), (2., 0.))],
+            'H' => &[((0., 0.), (0., 6.)), ((4., 0.), (4., 6.)), ((0., 3.), (4., 3.))],
+            'X' => &[((0., 0.), (4., 6.)), ((0., 6.), (4., 0.))],
+            'I' => &[((2., 0.), (2., 6.))],
+            'S' => &[((4., 6.), (0., 6.)), ((0., 6.), (0., 3.)), ((0., 3.), (4., 3.)), ((4., 3.), (4., 0.)), ((4., 0.), (0., 0.))],
+            'E' => &[((4., 6.), (0., 6.)), ((0., 6.), (0., 0.)), ((0., 0.), (4., 0.)), ((0., 3.), (3., 3.))],
+            _ => panic!("no glyph {c}"),
+        }
+    }
+    let mut part = Shape::cylinder(DVec3::new(-LEN / 2.0, 0.0, 0.0), R, DVec3::X, LEN);
+    for (word, deg) in [("CAM", 0.0_f64), ("4TH", 90.0), ("AXIS", 180.0), ("TEST", 270.0)] {
+        let pitch = 6.0;
+        let width = word.len() as f64 * pitch - (pitch - 4.0);
+        for (i, ch) in word.chars().enumerate() {
+            let u0 = -width / 2.0 + i as f64 * pitch;
+            for &((a, b), (c, d)) in glyph(ch) {
+                // Stroke in the top frame (u = X, v = Y, surface at z = R).
+                let (p, q) = (DVec2::new(u0 + a, b - 3.0), DVec2::new(u0 + c, d - 3.0));
+                let len = (q - p).length();
+                let h = DEPTH + 3.0;
+                let mid = (p + q) * 0.5;
+                let stroke = Shape::box_centered(len + WIDTH, WIDTH, h)
+                    .rotated(DVec3::Z, (q - p).y.atan2((q - p).x))
+                    .translated(DVec3::new(mid.x, mid.y, R - DEPTH + h / 2.0))
+                    .rotated(DVec3::X, deg.to_radians());
+                part = part.subtract(&stroke).into();
+            }
+        }
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/engraved_cylinder.step");
+    crate::cad::step_io::write_step(&part, &path).unwrap();
+    eprintln!("written {}", path.display());
+}
+
+
+/// Accepted 2026-12-06: „Neu erkennen“ after the part was placed on the
+/// table keeps the features where the part stands (the document stays in
+/// file coordinates; before, every feature lay off by the placement).
+#[test]
+fn rerecognition_keeps_the_table_placement() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let mut s = load(&p, None).unwrap();
+    assert!(s.cam_engine.workpiece_xy.length() > 1.0, "placed on the table");
+    let before: Vec<(String, DVec3)> = s.cam_engine.features.iter().map(|f| (f.name.clone(), f.position)).collect();
+    s.rerecognize_features(false);
+    let after: Vec<(String, DVec3)> = s.cam_engine.features.iter().map(|f| (f.name.clone(), f.position)).collect();
+    assert_eq!(before.len(), after.len());
+    for (b, a) in before.iter().zip(&after) {
+        assert_eq!(b.0, a.0);
+        assert!((b.1 - a.1).length() < 1e-9, "{}: {:?} → {:?}", b.0, b.1, a.1);
+    }
+}
+
+/// Accepted 2026-12-06 (3+1 plans 1–3): `feature_gallery` turned 90° about X
+/// on a machine with A about X has the pockets, slots, counterbore steps and
+/// holes of the upright part — in the rotary position A=−90° — and none of
+/// the side views of open pockets / slots; the program exports. Upright the
+/// rotary axis changes nothing in the recognition.
+#[test]
+fn three_plus_one_gallery_turned_like_upright() {
+    use crate::cam::feature::FeatureKind as K;
+    let names = |s: &AppState, k: K| -> Vec<String> {
+        let mut v: Vec<String> = s.cam_engine.features.iter().filter(|f| f.kind == k).map(|f| f.name.clone()).collect();
+        v.sort();
+        v
+    };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let plain = load(&p, None).unwrap();
+    let upright = part_on_rotary("testdata/feature_gallery.step", 0.0, None);
+    for k in [K::Pocket, K::Slot, K::Hole, K::Boss] {
+        assert_eq!(names(&plain, k), names(&upright, k), "{k:?} upright with rotary axis");
+    }
+    let mut s = part_on_rotary("testdata/feature_gallery.step", 90.0, None);
+    for k in [K::Pocket, K::Slot] {
+        assert_eq!(names(&plain, k), names(&s, k), "{k:?} turned");
+    }
+    for f in s.cam_engine.features.iter().filter(|f| matches!(f.kind, K::Pocket | K::Slot)) {
+        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f.id).unwrap_or_else(|| panic!("{} without op", f.name));
+        let pos = op.setup_id.and_then(|i| s.cam_engine.setup(i)).and_then(|x| x.rotary_position);
+        assert!(pos.is_some_and(|p| (p.angle_deg + 90.0).abs() < 1e-6), "{}: {pos:?}", f.name);
+    }
+    // Holes along the old Z: from their own direction, with their steps.
+    assert_eq!(names(&plain, K::Hole).len(), names(&s, K::Hole).len());
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("{}", s.status));
+    assert!(prog.contains("G0 A-90.000"), "no turned section");
+}
+
+/// Accepted 2026-12-06 (plan 2): `engraved_cylinder` on A about X — four
+/// engravings, one per rotary position (3, 3, 4 and 4 characters, stroke
+/// 1.0 × 0.8), none of their faces left as planar faces; with a Ø1 end
+/// mill each gets a path in its position that stays on the floor depth and
+/// never enters steeper than the ramp; the program has the four positions.
+#[test]
+fn engraved_cylinder_four_rotary_positions() {
+    use crate::cam::feature::FeatureKind as K;
+    let mut s = part_on_rotary_with("testdata/models/engraved_cylinder.step", 0.0, None, |s| {
+        let lib = &mut s.cam.tool_library;
+        let mut t = lib.tools.iter().find(|t| t.kind == crate::cam::tool::ToolKind::EndMill).expect("end mill").clone();
+        t.number = 99;
+        t.name = "VHM Ø1".into();
+        t.diameter = 1.0;
+        t.corner_radius = 0.0;
+        t.flute_length = 3.0;
+        t.overall_length = 40.0;
+        lib.tools.push(t);
+    });
+    let mut chars: Vec<String> = s.cam_engine.features.iter().filter(|f| f.kind == K::Engraving).map(|f| f.name.clone()).collect();
+    chars.sort();
+    assert_eq!(chars.len(), 4, "{chars:?}");
+    assert!(chars.iter().all(|n| n.contains("Strich 1.0 × 0.8")), "{chars:?}");
+    assert_eq!(chars.iter().filter(|n| n.starts_with("Gravur 3 Zeichen")).count(), 2, "{chars:?}");
+    assert_eq!(chars.iter().filter(|n| n.starts_with("Gravur 4 Zeichen")).count(), 2, "{chars:?}");
+    let engraved: std::collections::HashSet<_> =
+        s.cam_engine.features.iter().filter(|f| f.kind == K::Engraving).flat_map(|f| f.face_ids.iter().copied()).collect();
+    assert!(
+        !s.cam_engine.features.iter().any(|f| f.kind == K::PlanarFace && f.face_ids.iter().any(|x| engraved.contains(x))),
+        "stroke faces left as planar faces"
+    );
+    let mut angles: Vec<i64> = Vec::new();
+    for f in s.cam_engine.features.iter().filter(|f| f.kind == K::Engraving) {
+        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f.id).unwrap_or_else(|| panic!("{} without op", f.name));
+        assert_eq!(op.kind, crate::cam::OperationKind::Engraving);
+        let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{}: no path {:?}", f.name, op.strategy_notes));
+        // Floor depth along the approach: no tip below the floor.
+        let floor = f.boundary_polyline[0].dot(f.orientation);
+        let lowest = tp.points.iter().map(|p| p.position.dot(f.orientation)).fold(f64::INFINITY, f64::min);
+        assert!((lowest - floor).abs() < 1e-3, "{}: lowest {lowest} floor {floor}", f.name);
+        let a = op.setup_id.and_then(|i| s.cam_engine.setup(i)).and_then(|x| x.rotary_position).map_or(0.0, |p| p.angle_deg);
+        angles.push(a.round() as i64);
+    }
+    angles.sort();
+    angles.dedup();
+    assert_eq!(angles.len(), 4, "{angles:?}");
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("{}", s.status));
+    assert!(prog.matches("\nG0 A").count() >= 4, "rotary moves");
+}
+
+/// Survey (dev): parts of the repo with an engraving recognised (upright,
+/// without rotary axis). Expected: only `engraved_cylinder`.
+#[test]
+#[ignore]
+fn engraving_survey() {
+    let mut all = parts();
+    let models = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models");
+    let mut m: Vec<PathBuf> = std::fs::read_dir(models).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "step")).collect();
+    m.sort();
+    all.extend(m);
+    for p in all {
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        if name.starts_with("tool_csys") {
+            continue;
+        }
+        let Ok(s) = load(&p, None) else { continue };
+        for f in s.cam_engine.features.iter().filter(|f| f.kind == crate::cam::feature::FeatureKind::Engraving) {
+            eprintln!("ENGRAVING {name}: {}", f.name);
+        }
+    }
+}
+
+/// Accepted 2026-12-06: „Auf A-Achse spannen“ — the part's axis on the
+/// rotary axis at the entered height, `clamp_len` in the jaws, G54 on the
+/// axis at the free end face, the axis centre known (no „Achsmitte
+/// unbekannt“ note), the chuck as fixtures, the table at Z 0 under the axis
+/// (not following the stock), the mount kept by the project.
+#[test]
+fn part_clamped_on_the_rotary_axis() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 60.0, jaw_len: 15.0, aligned: true, on_table: true };
+    for rel in ["testdata/models/bar_cross_holes.step", "testdata/models/engraved_cylinder.step"] {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
+        let mut s = load_with(&p, None, |s| {
+            s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+                name: RotaryAxisName::A,
+                axis_machine: DVec3::X,
+                limits_deg: Some((-180.0, 180.0)),
+                center_wcs: None,
+                reversed: false,
+                chuck: Some(chuck),
+            });
+            s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+            s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        })
+        .unwrap();
+        // Too long a clamp: refused with the reason.
+        assert!(crate::app::part_pose::mount_on_rotary_pose(&s, 20.0, false).unwrap_err().contains("Backenüberstand"));
+        let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+        assert!(s.request_repose(change, |_| true));
+        s.pending_mount = Some(mount);
+        let (path, pose, _) = s.pending_reimport.take().unwrap();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+        s.apply_import(doc, scene, Some(pose));
+        let bb = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+        let c = bb.center();
+        assert!(c.y.abs() < 1e-6 && (c.z - 80.0).abs() < 1e-6, "{rel}: axis at {c:?}");
+        assert!((bb.min.x - (-100.0 + 15.0 - 10.0)).abs() < 1e-6, "{rel}: chuck end {}", bb.min.x);
+        let g54 = s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54).origin;
+        assert!((g54 - DVec3::new(bb.max.x, 0.0, 80.0)).length() < 1e-6, "{rel}: G54 {g54:?}");
+        let RotaryConfig::Configured(a) = s.cam_engine.machine_kinematics.rotary else { panic!() };
+        assert_eq!(a.center_wcs, Some(DVec3::ZERO));
+        assert_eq!(s.cam.fixture_object_ids().len(), 2, "chuck body and jaws");
+        // The chuck is a machine part (like the table): loaded from its STEP,
+        // face centre on the axis at the entered place, not draggable; the
+        // fixtures are its envelope boxes without a mesh (collision only).
+        let chuck = s.scene.objects.iter().find(|o| o.kind == crate::scene::ObjectKind::MachineComponent).expect("chuck object");
+        assert!(!chuck.kind.movable_on_table());
+        let mesh = chuck.mesh_id.and_then(|m| s.scene.render_meshes.get(&m)).expect("chuck mesh");
+        let xs = mesh.vertices.iter().map(|v| v.x);
+        let (x0, x1) = (xs.clone().fold(f64::INFINITY, f64::min), xs.fold(f64::NEG_INFINITY, f64::max));
+        assert!((x0 - (-100.0 - 55.0)).abs() < 0.5 && (x1 - (-100.0 + 30.0)).abs() < 0.5, "asset chuck at the face: {x0} … {x1}");
+        assert!(s.cam.fixture_object_ids().iter().all(|o| s.scene.get(*o).unwrap().mesh_id.is_none()));
+        let chuck_bb = chuck.bounding_box;
+        // The jaws hold the clamped length of the part.
+        let jaws = s.scene.get(s.cam.fixture_object_ids()[1]).unwrap().bounding_box.unwrap();
+        assert!(jaws.min.x <= bb.min.x + 1e-6 && jaws.max.x >= bb.min.x + 10.0 - 1e-6, "{jaws:?}");
+        // Stock: the table stays at Z 0.
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        assert!(s.cam.table_aabb().max.z.abs() < 1e-9);
+        let still = s.scene.objects.iter().find(|o| o.kind == crate::scene::ObjectKind::MachineComponent).unwrap().bounding_box;
+        assert_eq!(still, chuck_bb, "the chuck does not follow the stock");
+        // The project keeps the mount.
+        let json = serde_json::to_string(&s.cam.to_project(None, &s.scene)).unwrap();
+        let mut t = AppState::new();
+        t.cam.apply_project(&mut t.scene, &serde_json::from_str(&json).unwrap()).unwrap();
+        assert_eq!(t.cam.rotary_mount, s.cam.rotary_mount);
+        assert!(s.cam.rotary_mount.is_some());
+        // Program: one G54 for every rotary position, no unknown-centre note.
+        if rel.contains("bar_cross_holes") {
+            for cmd in ["plan.auto", "plan.toolpaths"] {
+                let mut d = NoDialogs;
+                let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+                crate::app::commands::run(cmd, &mut s, &mut ctx);
+            }
+            for o in s.cam_engine.operations.iter_mut() {
+                o.enabled = o.toolpath_id.is_some() && o.name.contains("Bohr");
+            }
+            let prog = export_program(&mut s).unwrap_or_else(|| panic!("{}", s.status));
+            assert!(!prog.contains("Achsmitte unbekannt"), "{prog}");
+            assert!(prog.contains("G54") && !prog.contains("G55"), "one offset on the axis");
+        }
+    }
+}
+
+/// Accepted 2026-12-06: an own chuck STEP (machine data) is loaded instead
+/// of the shipped one; moving the chuck data moves the chuck object.
+#[test]
+fn chuck_from_own_step_and_moved_by_its_data() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    let chuck = RotaryChuck { axis_height: 70.0, axis_cross: 10.0, face_pos: -50.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    s.cam.tool_library.machine.kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+        name: RotaryAxisName::A,
+        axis_machine: DVec3::X,
+        limits_deg: Some((-180.0, 180.0)),
+        center_wcs: None,
+        reversed: false,
+        chuck: Some(chuck),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own.step");
+    let shape = crate::cam::chuck_model::chuck_shape(&crate::cam::chuck_model::ChuckDims { d: 160.0, body_len: 80.0, jaw_len: 40.0, part_d: 0.0 }).unwrap();
+    crate::cad::step_io::write_step(&shape, &own).unwrap();
+    s.cam.tool_library.machine.chuck_step = own.to_string_lossy().into_owned();
+    s.cam.add_machine_table(&mut s.scene).unwrap();
+    let bb = |s: &AppState| s.scene.objects.iter().find(|o| o.kind == crate::scene::ObjectKind::MachineComponent).and_then(|o| o.mesh_id).and_then(|m| s.scene.render_meshes.get(&m)).map(|m| {
+        m.vertices.iter().fold((DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)), |(lo, hi), v| (lo.min(*v), hi.max(*v)))
+    }).expect("chuck");
+    let (lo, hi) = bb(&s);
+    assert!(((hi.y - lo.y) - 160.0).abs() < 1.0, "own file: Ø {}", hi.y - lo.y);
+    // Mesh vertices of the cylinder are not symmetric to the tessellation.
+    assert!((0.5 * (lo.z + hi.z) - 70.0).abs() < 0.5 && (0.5 * (lo.y + hi.y) - 10.0).abs() < 0.5, "{lo:?} {hi:?}");
+    // Moving the data (as the gizmo does) moves the chuck.
+    let moved = crate::app::chuck_align::moved(chuck, DVec3::X, DVec3::new(-5.0, 0.0, 2.0));
+    if let RotaryConfig::Configured(a) = &mut s.cam.tool_library.machine.kinematics.rotary {
+        a.chuck = Some(moved);
+    }
+    s.cam.sync_chuck_object(&mut s.scene);
+    let (lo2, hi2) = bb(&s);
+    assert!(((lo2 - lo) - DVec3::new(-5.0, 0.0, 2.0)).length() < 1e-6 && ((hi2 - hi) - DVec3::new(-5.0, 0.0, 2.0)).length() < 1e-6);
+    // Without the table the chuck goes too.
+    s.cam.clear_machine(&mut s.scene);
+    assert!(!s.scene.objects.iter().any(|o| o.kind == crate::scene::ObjectKind::MachineComponent));
+}
+
+/// Loading a part keeps the chuck (machine part): the import's new scene
+/// gets a new chuck object, no part object is taken for it (2026-12-06).
+#[test]
+fn chuck_stays_when_a_part_is_loaded() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -200.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let mut s = load_with(&p, None, |s| {
+        s.cam.tool_library.machine.kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: Some((-180.0, 180.0)),
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(chuck),
+        });
+    })
+    .unwrap();
+    let chucks = |s: &AppState| s.scene.objects.iter().filter(|o| o.kind == crate::scene::ObjectKind::MachineComponent).count();
+    assert_eq!(chucks(&s), 1, "chuck after the first import");
+    // A second import (another part / the same again).
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&p, 0.2, None).unwrap();
+    s.apply_import(doc, scene, None);
+    assert_eq!(chucks(&s), 1, "chuck after loading a part");
+    let model_meshes: Vec<_> = s.model_object_ids().iter().filter_map(|id| s.scene.get(*id).and_then(|o| o.mesh_id)).collect();
+    let chuck_mesh = s.scene.objects.iter().find(|o| o.kind == crate::scene::ObjectKind::MachineComponent).and_then(|o| o.mesh_id);
+    assert!(!model_meshes.iter().any(|m| Some(*m) == chuck_mesh), "a part object got the chuck mesh");
+}
+
+/// Accepted 2026-12-06: „Dreibackenfutter eingetragen“ takes Ø / length /
+/// jaw overhang from the chuck model and puts the chuck at the start
+/// position (on the table at the −X edge, not aligned); clamping is
+/// refused until it is aligned (gizmo or typed position); another file
+/// changes only the measures; data saved without the flag count as aligned.
+#[test]
+fn chuck_measures_from_model_start_position_and_alignment_gate() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let asset = crate::cam::machine::chuck_step_path("").expect("asset");
+    let (d, l, j) = crate::cam::machine::chuck_dims_from_model(&asset).unwrap();
+    assert!((d - 100.0).abs() < 0.3 && (l - 55.0).abs() < 1e-6 && (j - 30.0).abs() < 1e-6, "{d} {l} {j}");
+    let start = RotaryChuck::at_start((d, l, j), DVec3::X);
+    let t = crate::cam::machine::default_machine_table_aabb();
+    assert!(!start.aligned && (start.axis_height - 0.5 * d).abs() < 1e-9);
+    // Body on the table, its back at the −X edge.
+    assert!((start.face_pos - l - (t.min.x - t.center().x)).abs() < 1e-9);
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/bar_cross_holes.step");
+    let mut s = load_with(&p, None, |s| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: Some((-180.0, 180.0)),
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(start),
+        });
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+    })
+    .unwrap();
+    // Shown at once (start position) …
+    assert!(s.scene.objects.iter().any(|o| o.kind == crate::scene::ObjectKind::MachineComponent), "chuck shown at the start position");
+    // … but no clamping before it is aligned.
+    let e = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap_err();
+    assert!(e.contains("nicht ausgerichtet"), "{e}");
+    // A gizmo move aligns it.
+    let aligned = crate::app::chuck_align::moved(start, DVec3::X, DVec3::new(0.0, 0.0, 15.0));
+    assert!(aligned.aligned && (aligned.axis_height - (0.5 * d + 15.0)).abs() < 1e-9);
+    for kin in [&mut s.cam_engine.machine_kinematics, &mut s.cam.tool_library.machine.kinematics] {
+        if let RotaryConfig::Configured(a) = &mut kin.rotary {
+            a.chuck = Some(aligned);
+        }
+    }
+    assert!(crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).is_ok());
+    // Another model: its measures.
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own.step");
+    let shape = crate::cam::chuck_model::chuck_shape(&crate::cam::chuck_model::ChuckDims { d: 160.0, body_len: 80.0, jaw_len: 40.0, part_d: 0.0 }).unwrap();
+    crate::cad::step_io::write_step(&shape, &own).unwrap();
+    let (d2, l2, j2) = crate::cam::machine::chuck_dims_from_model(&own).unwrap();
+    assert!((d2 - 160.0).abs() < 0.3 && (l2 - 80.0).abs() < 1e-6 && (j2 - 40.0).abs() < 1e-6);
+    // Old machine data (no flag): aligned.
+    let mut v = serde_json::to_value(aligned).unwrap();
+    v.as_object_mut().unwrap().remove("aligned");
+    let old: RotaryChuck = serde_json::from_value(v).unwrap();
+    assert!(old.aligned);
+}
+
+/// Accepted 2026-12-06: engraving with a taper mill (T101-like: 5° half
+/// angle, R0.25) and an engraving point (T82-like: 60°, tip 0.2). Auto-Plan
+/// takes the taper mill (full depth 0.8); with the point the groove is cut
+/// 0.69 deep (as wide as the stroke at the top) and the operation says so;
+/// the program exports in the four rotary positions.
+#[test]
+fn engraved_cylinder_with_taper_mill_and_engraving_point() {
+    use crate::cam::feature::FeatureKind as K;
+    use crate::cam::tool::ToolKind;
+    let mut s = part_on_rotary_with("testdata/models/engraved_cylinder.step", 0.0, None, |s| {
+        let lib = &mut s.cam.tool_library;
+        let base = lib.tools.iter().find(|t| t.kind == ToolKind::EndMill).expect("end mill").clone();
+        let mut taper = base.clone();
+        taper.number = 101;
+        taper.name = "Intarsienfräser 10° R0.25".into();
+        taper.kind = ToolKind::TaperMill;
+        taper.diameter = 3.175;
+        taper.tip_angle_deg = 5.0;
+        taper.tip_diameter = 0.0;
+        taper.corner_radius = 0.25;
+        taper.flute_length = 15.0;
+        taper.overall_length = 40.0;
+        let mut point = base.clone();
+        point.number = 82;
+        point.name = "Gravierstichel 60°".into();
+        point.kind = ToolKind::ChamferMill;
+        point.diameter = 3.175;
+        point.tip_angle_deg = 60.0;
+        point.tip_diameter = 0.2;
+        point.corner_radius = 0.0;
+        point.flute_length = 2.0;
+        point.overall_length = 40.0;
+        lib.tools.push(taper);
+        lib.tools.push(point);
+    });
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::Engraving).cloned().collect();
+    assert_eq!(ops.len(), 4);
+    let tool_of = |s: &AppState, o: &crate::cam::operations::CamOperation| s.cam.tools[&o.tool_id.unwrap()].clone();
+    for o in &ops {
+        let t = tool_of(&s, o);
+        assert_eq!(t.kind, ToolKind::TaperMill, "{}: Auto-Plan takes the taper mill", o.name);
+        let f = s.cam_engine.feature(o.feature_id).unwrap().clone();
+        assert_eq!(f.kind, K::Engraving);
+        let tp = o.toolpath_id.and_then(|id| s.cam.toolpaths.get(&id)).unwrap_or_else(|| panic!("{}: no path {:?}", o.name, o.strategy_notes));
+        let floor = f.boundary_polyline[0].dot(f.orientation);
+        let lowest = tp.points.iter().map(|p| p.position.dot(f.orientation)).fold(f64::INFINITY, f64::min);
+        assert!((lowest - floor).abs() < 1e-3, "taper: full depth");
+    }
+    // The engraving point on every engraving.
+    let point_id = s.cam.tools.values().find(|t| t.kind == ToolKind::ChamferMill && t.tip_angle_deg == Some(60.0)).unwrap().id;
+    for o in s.cam_engine.operations.iter_mut().filter(|o| o.kind == crate::cam::OperationKind::Engraving) {
+        o.tool_id = Some(point_id);
+    }
+    for cmd in ["plan.validate", "plan.toolpaths"] {
+        let mut d = NoDialogs;
+        let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+        crate::app::commands::run(cmd, &mut s, &mut ctx);
+    }
+    for o in s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::Engraving) {
+        let f = s.cam_engine.feature(o.feature_id).unwrap().clone();
+        let tp = o.toolpath_id.and_then(|id| s.cam.toolpaths.get(&id)).unwrap_or_else(|| panic!("{}: no path {:?}", o.name, o.strategy_notes));
+        let floor = f.boundary_polyline[0].dot(f.orientation);
+        let lowest = tp.points.iter().map(|p| p.position.dot(f.orientation)).fold(f64::INFINITY, f64::min);
+        let want = 0.8 - 0.4 / 30f64.to_radians().tan();
+        assert!((lowest - floor - want).abs() < 1e-3, "point: {:.3} above the floor, want {want:.3}", lowest - floor);
+        assert!(o.strategy_notes.iter().any(|n| n.contains("V-Grund")), "{:?}", o.strategy_notes);
+    }
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("{}", s.status));
+    assert!(prog.matches("\nG0 A").count() >= 4);
+}
+
+/// 2026-12-06: „Futter aus“ (ribbon Vorbereiten → Futter) takes the chuck
+/// off the table: not shown, clamping refused; on again: shown.
+#[test]
+fn chuck_off_the_table_is_not_shown_and_not_used() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let mut chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: false };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/bar_cross_holes.step");
+    let set = |s: &mut AppState, c: RotaryChuck| {
+        let kin = crate::cam::machine_kinematics::MachineKinematics {
+            rotary: RotaryConfig::Configured(RotaryAxis {
+                name: RotaryAxisName::A,
+                axis_machine: DVec3::X,
+                limits_deg: Some((-180.0, 180.0)),
+                center_wcs: None,
+                reversed: false,
+                chuck: Some(c),
+            }),
+            ..s.cam_engine.machine_kinematics
+        };
+        s.cam_engine.machine_kinematics = kin;
+        s.cam.tool_library.machine.kinematics = kin;
+    };
+    let mut s = load_with(&p, None, |s| set(s, chuck)).unwrap();
+    let shown = |s: &AppState| s.scene.objects.iter().any(|o| o.kind == crate::scene::ObjectKind::MachineComponent);
+    assert!(!shown(&s), "off the table: not shown");
+    assert!(crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap_err().contains("nicht auf dem Tisch"));
+    chuck.on_table = true;
+    set(&mut s, chuck);
+    s.cam.sync_chuck_object(&mut s.scene);
+    assert!(shown(&s));
+    assert!(crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).is_ok());
+}
+
+/// 2026-12-06: the engraved bar clamped on the A axis gets a round stock
+/// along X (automatic), its radius about the axis; engravings and program
+/// as before.
+#[test]
+fn clamped_bar_gets_round_stock_along_the_axis() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -150.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/engraved_cylinder.step");
+    let mut s = load_with(&p, None, |s| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: Some((-180.0, 180.0)),
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        s.stock_spec = crate::cam::stock_spec::StockSpec {
+            form: crate::cam::stock_spec::StockForm::Round,
+            radial: 1.0,
+            z_neg: 0.0,
+            z_pos: 2.0,
+            ..Default::default()
+        };
+    })
+    .unwrap();
+    let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+    assert!(s.request_repose(change, |_| true));
+    s.pending_mount = Some(mount);
+    let (path, pose, _) = s.pending_reimport.take().unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+    s.apply_import(doc, scene, Some(pose));
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let st = s.cam.stock.clone().unwrap();
+    let crate::cam::stock::StockShape::Cylinder { center, radius, axis, .. } = st.shape else { panic!("{:?}", st.shape) };
+    assert_eq!(axis, DVec3::X);
+    assert!((radius - 26.0).abs() < 0.05, "Ø50 bar + 1 mm: r {radius}");
+    assert!(center.y.abs() < 1e-6 && (center.z - 80.0).abs() < 1e-6, "on the rotary axis: {center:?}");
+}
+
+/// Rotary view (accepted 2026-12-07): the chuck turns the view by hand in
+/// every tab; selecting an operation, setup or feature turns it to their A
+/// position; without a rotary axis nothing turns.
+#[test]
+fn chuck_and_selection_turn_the_view() {
+    use crate::app::sim_machine_pose::{self as smp, ChuckGesture};
+    use crate::app::state::RibbonTab;
+    let c = DVec3::new(0.0, 0.0, 10.0);
+    let mut s = bar_on_rotary(90.0, Some(c));
+    s.ribbon_tab = RibbonTab::Planen;
+    s.cam_engine.selected_operation = None;
+    s.cam_engine.selected_feature = None;
+    s.cam_engine.selected_setup = None;
+    smp::frame(&mut s, 0.0);
+    s.view_a_deg = 0.0;
+    smp::frame(&mut s, 0.1);
+    smp::frame(&mut s, 1.0);
+    assert_eq!(s.viewport.camera.machine_pose, DMat4::IDENTITY);
+    // Click +90°, Shift+click −90°, double-click back.
+    smp::chuck_gesture(&mut s, ChuckGesture::Step(1));
+    assert_eq!(s.view_a_deg, 90.0);
+    smp::frame(&mut s, 2.0);
+    smp::frame(&mut s, 2.0 + smp::TURN_SECS);
+    let m = s.viewport.camera.machine_pose;
+    assert!(m.transform_vector3(DVec3::Y).abs_diff_eq(DVec3::Z, 1e-9), "A+90 turns +Y up: {m:?}");
+    assert_eq!(smp::label(&s).as_deref(), Some("A 90°"));
+    smp::chuck_gesture(&mut s, ChuckGesture::Step(-1));
+    smp::chuck_gesture(&mut s, ChuckGesture::Step(-1));
+    assert_eq!(s.view_a_deg, -90.0);
+    for _ in 0..3 {
+        smp::chuck_gesture(&mut s, ChuckGesture::Step(1));
+    }
+    assert_eq!(s.view_a_deg, 180.0);
+    smp::chuck_gesture(&mut s, ChuckGesture::Step(1));
+    assert_eq!(smp::label(&s).as_deref(), Some("A -90°"), "shown wrapped");
+    smp::chuck_gesture(&mut s, ChuckGesture::Reset);
+    assert_eq!(s.view_a_deg, 360.0, "back to 0° the short way");
+    assert!(smp::label(&s).is_none());
+    // Drag: follows the pointer at once, 5° raster.
+    s.view_a_deg = 0.0;
+    smp::chuck_gesture(&mut s, ChuckGesture::Drag { px: 63.0, done: false });
+    assert_eq!(s.view_a_deg, 30.0);
+    assert!(!smp::frame(&mut s, 10.0));
+    assert_eq!(s.sim_turn.shown, 30.0, "no easing while dragged");
+    smp::chuck_gesture(&mut s, ChuckGesture::Drag { px: 182.0, done: true });
+    assert!((s.view_a_deg - 90.0).abs() < 1e-9, "snaps to the turned setup: {}", s.view_a_deg);
+    assert!(s.view_turn_drag.is_none());
+    // Follow: an operation of an upright and of a turned setup.
+    let angle_of = |s: &AppState, o: &crate::cam::operations::CamOperation| {
+        o.setup_id.and_then(|sid| s.cam_engine.setup(sid)).and_then(|x| x.rotary_position).map_or(0.0, |p| p.angle_deg)
+    };
+    let turned = s.cam_engine.operations.iter().find(|o| angle_of(&s, o).abs() > 1.0).expect("turned op").clone();
+    s.view_a_deg = 0.0;
+    s.cam_engine.selected_operation = Some(turned.id);
+    smp::frame(&mut s, 20.0);
+    assert!((s.view_a_deg - angle_of(&s, &turned)).abs() < 1e-9);
+    smp::frame(&mut s, 20.0 + smp::TURN_SECS);
+    assert!(s.viewport.camera.machine_pose.transform_vector3(turned.approach.normalize()).abs_diff_eq(DVec3::Z, 1e-9));
+    // A feature: the position it needs, as the planner found it.
+    s.cam_engine.selected_feature = Some(turned.feature_id);
+    s.view_a_deg = 0.0;
+    smp::frame(&mut s, 30.0);
+    assert!((s.view_a_deg - angle_of(&s, &turned)).abs() < 1e-9);
+    // Unplanned feature: from its orientation.
+    let fid = turned.feature_id;
+    s.cam_engine.operations.retain(|o| o.feature_id != fid);
+    s.cam_engine.selected_feature = None;
+    smp::frame(&mut s, 40.0);
+    s.view_a_deg = 0.0;
+    s.cam_engine.selected_feature = Some(fid);
+    smp::frame(&mut s, 41.0);
+    assert!((s.view_a_deg - angle_of(&s, &turned)).abs() < 1e-6, "{} vs {}", s.view_a_deg, angle_of(&s, &turned));
+    // No rotary axis: the chuck does nothing, the view stays upright.
+    s.cam_engine.machine_kinematics.rotary = crate::cam::machine_kinematics::RotaryConfig::NotPresent;
+    s.view_a_deg = 0.0;
+    smp::chuck_gesture(&mut s, ChuckGesture::Step(1));
+    assert_eq!(s.view_a_deg, 0.0);
+    assert!(smp::target(&s).is_none());
+}
+
+/// 3+1 simulation view (accepted 2026-12-06): in the Simulation tab the
+/// active path's setup turns the view so its approach shows as the spindle
+/// (+Z); outside the tab or upright the view is unchanged.
+#[test]
+fn simulation_view_turns_into_the_machine_position() {
+    use crate::app::sim_machine_pose as smp;
+    use crate::app::state::RibbonTab;
+    let c = DVec3::new(0.0, 0.0, 10.0);
+    let mut s = bar_on_rotary(90.0, Some(c));
+    let turned = s
+        .cam_engine
+        .operations
+        .iter()
+        .find(|o| {
+            o.toolpath_id.is_some()
+                && o.setup_id.and_then(|sid| s.cam_engine.setup(sid)).and_then(|x| x.rotary_position).is_some_and(|p| p.angle_deg.abs() > 1.0)
+        })
+        .expect("op in a turned setup")
+        .clone();
+    s.cam.active_toolpath = turned.toolpath_id;
+    // Not in the Simulation tab and nothing selected: upright (the active
+    // path drives the view only in Simulation).
+    s.ribbon_tab = RibbonTab::Planen;
+    s.cam_engine.selected_operation = None;
+    s.cam_engine.selected_feature = None;
+    s.cam_engine.selected_setup = None;
+    smp::frame(&mut s, 0.0);
+    assert_eq!(s.viewport.camera.machine_pose, DMat4::IDENTITY);
+    assert!(smp::label(&s).is_none());
+    // Simulation: turns within TURN_SECS, approach → +Z.
+    s.ribbon_tab = RibbonTab::Simulation;
+    assert!(smp::frame(&mut s, 1.0));
+    assert!(!smp::frame(&mut s, 1.0 + smp::TURN_SECS));
+    let m = s.viewport.camera.machine_pose;
+    assert!(m.transform_vector3(turned.approach.normalize()).abs_diff_eq(DVec3::Z, 1e-9), "{m:?}");
+    let world_c = s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54).wcs_to_world(c);
+    assert!(m.transform_point3(world_c).abs_diff_eq(world_c, 1e-9));
+    assert_eq!(smp::label(&s).as_deref(), Some("A 90°"));
+    // A path in an upright setup: back to identity.
+    if let Some(up) = s.cam_engine.operations.iter().find(|o| {
+        o.toolpath_id.is_some() && o.setup_id.and_then(|sid| s.cam_engine.setup(sid)).and_then(|x| x.rotary_position).is_none_or(|p| p.angle_deg.abs() < 1e-9)
+    }) {
+        s.cam.active_toolpath = up.toolpath_id;
+        smp::frame(&mut s, 5.0);
+        smp::frame(&mut s, 5.0 + smp::TURN_SECS);
+        assert_eq!(s.viewport.camera.machine_pose, DMat4::IDENTITY);
+    }
+}
+
+
+/// Auto-Plan progress card (accepted 2026-12-07): in the app the ribbon asks
+/// for the plan, a worker makes it while the features are counted, and the
+/// result equals the plan made at once.
+#[test]
+fn auto_plan_on_the_worker_equals_the_plan_at_once() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/fig8.step");
+    let mut direct = load(&p, None).unwrap();
+    crate::app::commands::run_auto_plan(&mut direct);
+    let mut s = load(&p, None).unwrap();
+    s.async_plan = true;
+    crate::app::commands::run_auto_plan(&mut s);
+    assert!(s.plan_requested && s.cam_engine.operations.is_empty(), "only asked for");
+    let mut run = crate::app::plan_progress::PlanRun::start(&mut s, 0.0).expect("starts");
+    let t0 = std::time::Instant::now();
+    while run.busy() {
+        assert!(t0.elapsed().as_secs() < 60, "worker hangs");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        run.poll(&mut s, 0.1);
+    }
+    let kinds = |s: &AppState| s.cam_engine.operations.iter().map(|o| (o.kind, o.feature_id, o.tool_id, o.setup_id)).collect::<Vec<_>>();
+    assert!(!direct.cam_engine.operations.is_empty());
+    assert_eq!(kinds(&s), kinds(&direct));
+    assert_eq!(s.cam_engine.setups.len(), direct.cam_engine.setups.len());
+    assert_eq!(s.status, direct.status);
+    let feas = |s: &AppState| s.cam_engine.operations.iter().map(|o| o.feasibility.clone()).collect::<Vec<_>>();
+    assert_eq!(format!("{:?}", feas(&s)), format!("{:?}", feas(&direct)));
+}
+
+/// „Bahnen berechnen“ on the worker (accepted 2026-12-07): the session goes
+/// to the worker and comes back with the same paths as made at once; the
+/// progress counts the jobs.
+#[test]
+fn paths_on_the_worker_equal_the_paths_at_once() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/models/Milling-test.step");
+    let prep = || {
+        let mut s = load(&p, None).unwrap();
+        let bb = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+        s.cam.set_stock_from_aabb(&mut s.scene, bb, 2.0).unwrap();
+        crate::app::commands::run_auto_plan(&mut s);
+        s
+    };
+    let mut direct = prep();
+    let r = direct.cam.generate_planned_toolpaths_ex(&mut direct.cam_engine, &mut direct.scene, direct.document.as_ref());
+    let direct_status = r.unwrap();
+    let mut s = prep();
+    s.async_plan = true;
+    let mut d = crate::app::commands::NativeDialogs;
+    let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut ctx);
+    assert!(s.paths_requested && s.cam.toolpaths.is_empty(), "only asked for");
+    let mut run = crate::app::plan_progress::PathsRun::start(&mut s, 0.0);
+    assert!(s.document.is_none() && s.cam_engine.operations.is_empty(), "session on the worker");
+    let t0 = std::time::Instant::now();
+    while run.busy() {
+        assert!(t0.elapsed().as_secs() < 300, "worker hangs");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        run.poll(&mut s, 1.0);
+    }
+    assert!(s.document.is_some() && s.cam.gen_progress.is_none());
+    assert_eq!(s.status, direct_status);
+    let paths = |s: &AppState| {
+        s.cam_engine
+            .operations
+            .iter()
+            .map(|o| (o.id, format!("{:?}", o.feasibility), o.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).map(|tp| tp.points.len())))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(&s), paths(&direct));
+    assert!(s.cam.toolpaths.len() > 0);
+}

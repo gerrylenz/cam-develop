@@ -1,0 +1,415 @@
+//! Laying the part on the table: a chosen plane face down, or a quarter
+//! turn about Z. The model itself is re-imported in the new pose (file →
+//! model coordinates), so recognition, checks and export see the part as if
+//! it were modelled that way; the CAM plan of the old pose is dropped.
+
+use crate::app::state::AppState;
+use crate::scene::object_id::FaceId;
+use glam::{DMat4, DQuat, DVec3};
+
+/// A new pose of the model and what it does (for the status line).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PoseChange {
+    /// File → model coordinates, composed with the current pose.
+    pub pose: DMat4,
+    pub note: String,
+}
+
+/// Plane tolerance of a support face and of the part above it [mm].
+const PLANE_TOL: f64 = 0.01;
+
+/// World points of the whole model (tessellation vertices).
+struct ModelPoints {
+    points: Vec<DVec3>,
+}
+
+fn world_of_body(state: &AppState, body: crate::scene::object_id::BodyId) -> DMat4 {
+    state
+        .scene
+        .objects
+        .iter()
+        .find(|o| o.cad_body_id == Some(body))
+        .and_then(|o| state.scene.world_matrix(o.id))
+        .unwrap_or(DMat4::IDENTITY)
+}
+
+fn model_points(state: &AppState) -> Option<ModelPoints> {
+    let doc = state.document.as_ref()?;
+    let mut points = Vec::new();
+    for b in &doc.bodies {
+        let w = world_of_body(state, b.id);
+        for f in &b.faces {
+            if let Some(m) = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id)) {
+                points.extend(m.vertices.iter().map(|v| w.transform_point3(*v)));
+            }
+        }
+    }
+    (!points.is_empty()).then_some(ModelPoints { points })
+}
+
+/// Current world pose of the model: the import pose and the scene move.
+fn current_pose(state: &AppState, body: crate::scene::object_id::BodyId) -> DMat4 {
+    world_of_body(state, body) * state.model_pose
+}
+
+/// The part's XY centre onto the table middle, plus `dz`.
+fn onto_table(points: &[DVec3], r: DQuat, dz: f64) -> DMat4 {
+    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+    for p in points {
+        let q = r * *p;
+        lo = lo.min(q);
+        hi = hi.max(q);
+    }
+    let table = crate::cam::machine::default_machine_table_aabb();
+    let t = (table.min + table.max) * 0.5;
+    let c = (lo + hi) * 0.5;
+    DMat4::from_translation(DVec3::new(t.x - c.x, t.y - c.y, dz))
+}
+
+/// Readable rotation: „180° um X“, „90° um (0.71, 0.00, 0.71)“.
+fn rotation_text(r: DQuat) -> String {
+    let (axis, angle) = r.to_axis_angle();
+    let deg = angle.to_degrees();
+    if deg.abs() < 1e-6 {
+        return "ohne Drehung".into();
+    }
+    let name = [(DVec3::X, "X"), (DVec3::Y, "Y"), (DVec3::Z, "Z")]
+        .iter()
+        .find_map(|(a, n)| {
+            if axis.dot(*a) > 1.0 - 1e-9 {
+                Some(n.to_string())
+            } else if axis.dot(*a) < -1.0 + 1e-9 {
+                Some(format!("−{n}"))
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| format!("({:.2}, {:.2}, {:.2})", axis.x, axis.y, axis.z));
+    format!("{deg:.1}° um {name}")
+}
+
+/// Lay the plane face `face` on the table: its outward normal onto −Z (the
+/// shortest turn), the face at Z 0, the part's XY centre on the table
+/// middle. Refused for a face that is not plane or not a support (part
+/// below its plane).
+pub fn lay_face_pose(state: &AppState, face: FaceId) -> Result<PoseChange, String> {
+    let doc = state.document.as_ref().ok_or("Kein Modell geladen")?;
+    let (body, f) = doc
+        .bodies
+        .iter()
+        .find_map(|b| b.faces.iter().find(|f| f.id == face).map(|f| (b, f)))
+        .ok_or("Fläche gehört zu keinem Körper des Modells")?;
+    let mesh = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id)).ok_or("Fläche ohne Tessellierung")?;
+    let w = world_of_body(state, body.id);
+    let v: Vec<DVec3> = mesh.vertices.iter().map(|p| w.transform_point3(*p)).collect();
+    // Area-weighted normal of the triangles (their winding is the face's
+    // outward orientation).
+    let mut n = DVec3::ZERO;
+    for t in mesh.indices.chunks_exact(3) {
+        let (a, b, c) = (v[t[0] as usize], v[t[1] as usize], v[t[2] as usize]);
+        n += (b - a).cross(c - a);
+    }
+    let n = n.normalize_or_zero();
+    if n == DVec3::ZERO {
+        return Err("Fläche ohne Normale".into());
+    }
+    // Plane: every vertex on the plane through the first one.
+    let off = v.iter().map(|p| (*p - v[0]).dot(n).abs()).fold(0.0, f64::max);
+    if off > PLANE_TOL {
+        return Err(format!("Nur ebene Flächen können auf den Tisch (Fläche weicht {off:.2} mm von einer Ebene ab)"));
+    }
+    let r = DQuat::from_rotation_arc(n, -DVec3::Z);
+    let model = model_points(state).ok_or("Modell ohne Tessellierung")?;
+    let z_face = (r * v[0]).z;
+    let z_min = model.points.iter().map(|p| (r * *p).z).fold(f64::INFINITY, f64::min);
+    if z_min < z_face - PLANE_TOL {
+        return Err(format!("Fläche ist keine Auflage: Teil ragt {:.2} mm darunter", z_face - z_min));
+    }
+    let place = onto_table(&model.points, r, -z_face);
+    let pose = place * DMat4::from_quat(r) * current_pose(state, body.id);
+    Ok(PoseChange { pose, note: format!("Seite auf den Tisch gelegt ({})", rotation_text(r)) })
+}
+
+/// Turn the part by `quarter_turns` × 90° about Z (counter-clockwise seen
+/// from above) on the table middle; Z stays.
+pub fn rotate_z_pose(state: &AppState, quarter_turns: i32) -> Result<PoseChange, String> {
+    let doc = state.document.as_ref().ok_or("Kein Modell geladen")?;
+    let body = doc.bodies.first().ok_or("Modell ohne Körper")?;
+    let model = model_points(state).ok_or("Modell ohne Tessellierung")?;
+    let r = DQuat::from_rotation_z(f64::from(quarter_turns) * std::f64::consts::FRAC_PI_2);
+    let place = onto_table(&model.points, r, 0.0);
+    let pose = place * DMat4::from_quat(r) * current_pose(state, body.id);
+    Ok(PoseChange { pose, note: format!("Teil gedreht ({})", rotation_text(r)) })
+}
+
+/// What happens after the re-import of a part clamped on the rotary axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MountRequest {
+    pub mount: crate::cam::machine_kinematics::RotaryMount,
+    /// G54: on the axis at the free end face of the part (world).
+    pub g54_origin: DVec3,
+}
+
+/// Clamp the part in the three-jaw chuck of the rotary axis (accepted
+/// 2026-12-06): its axis — the axis of the chosen cylinder face, else of
+/// the largest cylinder face, else the longest extent of its box — onto
+/// the rotary axis at the entered height, `clamp_len` of it inside the
+/// jaws (the other end with `flip`), G54 on the axis at the free end face.
+pub fn mount_on_rotary_pose(
+    state: &AppState,
+    clamp_len: f64,
+    flip: bool,
+) -> Result<(PoseChange, MountRequest), String> {
+    use crate::cam::machine_kinematics::{RotaryChuck, RotaryConfig, RotaryMount};
+    let RotaryConfig::Configured(axis) = state.cam_engine.machine_kinematics.rotary else {
+        return Err("Keine Drehachse eingerichtet (Setup → Achsen)".into());
+    };
+    let chuck = axis
+        .chuck
+        .filter(|c| c.is_valid())
+        .ok_or("Futter / Lage der Drehachse nicht eingetragen (Setup → Achsen: Achshöhe, Futter-Ø, Längen)")?;
+    if !chuck.on_table {
+        return Err("Futter ist nicht auf dem Tisch (Vorbereiten → Maschine → Futter)".into());
+    }
+    if !chuck.aligned {
+        return Err("Futterlage nicht ausgerichtet — Vorbereiten → Maschine → Futter (oder Achshöhe / Lage im Setup eintragen)".into());
+    }
+    let u = axis.axis_machine.normalize();
+    if u.z.abs() > 0.5 {
+        return Err("Spannen im Futter nur an einer waagerechten Drehachse (A oder B)".into());
+    }
+    if !(clamp_len > 0.0 && clamp_len <= chuck.jaw_len + 1e-9) {
+        return Err(format!(
+            "Einspannlänge {clamp_len:.1} mm: muss > 0 und ≤ Backenüberstand {:.1} mm sein",
+            chuck.jaw_len
+        ));
+    }
+    let doc = state.document.as_ref().ok_or("Kein Modell geladen")?;
+    let body = doc.bodies.first().ok_or("Modell ohne Körper")?;
+    let model = model_points(state).ok_or("Modell ohne Tessellierung")?;
+    // The part's axis: chosen cylinder, largest cylinder, longest extent.
+    let cyl = |f: &crate::cad::geometry::CadFace| f.cylinder_axis.filter(|a| a.length_squared() > 0.5);
+    let chosen = state
+        .cam_engine
+        .selected_face_ids
+        .first()
+        .and_then(|id| doc.bodies.iter().flat_map(|b| b.faces.iter()).find(|f| f.id == *id))
+        .and_then(cyl);
+    let largest = doc
+        .bodies
+        .iter()
+        .flat_map(|b| b.faces.iter())
+        .filter(|f| cyl(f).is_some())
+        .max_by(|a, b| a.area.partial_cmp(&b.area).unwrap_or(std::cmp::Ordering::Equal))
+        .and_then(cyl);
+    let a = match chosen.or(largest) {
+        Some(a) => a.normalize(),
+        None => {
+            let (lo, hi) = model.points.iter().fold((DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+            let s = hi - lo;
+            if s.x >= s.y && s.x >= s.z { DVec3::X } else if s.y >= s.z { DVec3::Y } else { DVec3::Z }
+        }
+    };
+    let r = DQuat::from_rotation_arc(a, if flip { -u } else { u });
+    let v = RotaryChuck::cross_dir(u);
+    let range = |d: DVec3| {
+        model.points.iter().map(|p| (r * *p).dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)))
+    };
+    let (s0, s1) = range(u);
+    let (v0, v1) = range(v);
+    let (z0, z1) = range(DVec3::Z);
+    if clamp_len >= s1 - s0 {
+        return Err(format!("Einspannlänge {clamp_len:.1} mm ≥ Teillänge {:.1} mm", s1 - s0));
+    }
+    let t = crate::cam::machine::default_machine_table_aabb();
+    let top = DVec3::new(0.5 * (t.min.x + t.max.x), 0.5 * (t.min.y + t.max.y), t.max.z);
+    let face = chuck.face_centre(top, u);
+    let target = face.dot(u) + chuck.jaw_len - clamp_len;
+    let shift = u * (target - s0) + v * (face.dot(v) - 0.5 * (v0 + v1)) + DVec3::Z * (face.z - 0.5 * (z0 + z1));
+    let pose = DMat4::from_translation(shift) * DMat4::from_quat(r) * current_pose(state, body.id);
+    let g54_origin = face + u * (target + (s1 - s0) - face.dot(u));
+    Ok((
+        PoseChange {
+            pose,
+            note: format!("Teil auf der Drehachse gespannt ({}, {clamp_len:.1} mm im Futter)", rotation_text(r)),
+        },
+        MountRequest { mount: RotaryMount { chuck, axis: u, clamp_len, part_d: (v1 - v0).max(z1 - z0) }, g54_origin },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cad::kernel::OcctKernel;
+    use crate::cad::step_importer::StepImporter;
+    use std::path::Path;
+
+    fn load(name: &str) -> AppState {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata").join(name);
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).expect("import");
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        s.last_path = Some(p);
+        s.apply_import(doc, scene, None);
+        s
+    }
+
+    /// The re-import the application runs for a queued pose.
+    fn repose(s: &mut AppState, c: PoseChange) -> String {
+        assert!(s.request_repose(c, |_| true));
+        let (path, pose, note) = s.pending_reimport.take().unwrap();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).expect("posed import");
+        format!("{note} · {}", s.apply_import(doc, scene, Some(pose)))
+    }
+
+    /// (face, world outward normal, world centroid, area) of every plane face.
+    fn plane_faces(s: &AppState) -> Vec<(FaceId, DVec3, DVec3, f64)> {
+        let doc = s.document.as_ref().unwrap();
+        let mut out = Vec::new();
+        for b in &doc.bodies {
+            let w = world_of_body(s, b.id);
+            for f in &b.faces {
+                let Some(m) = f.mesh_id.and_then(|id| s.scene.render_meshes.get(&id)) else { continue };
+                let v: Vec<DVec3> = m.vertices.iter().map(|p| w.transform_point3(*p)).collect();
+                let mut n = DVec3::ZERO;
+                for t in m.indices.chunks_exact(3) {
+                    n += (v[t[1] as usize] - v[t[0] as usize]).cross(v[t[2] as usize] - v[t[0] as usize]);
+                }
+                let area = 0.5 * n.length();
+                let n = n.normalize_or_zero();
+                if v.iter().all(|p| (*p - v[0]).dot(n).abs() < 1e-6) {
+                    let c = v.iter().copied().sum::<DVec3>() / v.len() as f64;
+                    out.push((f.id, n, c, area));
+                }
+            }
+        }
+        out
+    }
+
+    fn bbox(s: &AppState) -> (DVec3, DVec3) {
+        let p = model_points(s).unwrap().points;
+        p.iter().fold((DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)), |(lo, hi), q| (lo.min(*q), hi.max(*q)))
+    }
+
+    /// Every side of a box down: that side lies at Z 0 with its outward
+    /// normal −Z, the part on the table middle, the size permuted; then a
+    /// quarter turn about Z swaps X and Y and keeps Z.
+    #[test]
+    fn box_on_each_side_and_turned() {
+        let s0 = load("box.step");
+        let (lo0, hi0) = bbox(&s0);
+        let size0 = hi0 - lo0;
+        let mut sizes0 = [size0.x, size0.y, size0.z];
+        sizes0.sort_by(f64::total_cmp);
+        let faces = plane_faces(&s0);
+        assert_eq!(faces.len(), 6);
+        // The outward normals: the bottom face points −Z, the top +Z.
+        assert!(faces.iter().any(|f| f.1.z < -0.999 && (f.2.z - lo0.z).abs() < 1e-6), "{faces:?}");
+        assert!(faces.iter().any(|f| f.1.z > 0.999 && (f.2.z - hi0.z).abs() < 1e-6), "{faces:?}");
+        for (face, n, _, area) in faces {
+            let mut s = load("box.step");
+            let c = lay_face_pose(&s, face).unwrap();
+            let msg = repose(&mut s, c);
+            let (lo, hi) = bbox(&s);
+            let size = hi - lo;
+            assert!(lo.z.abs() < 1e-6, "{n:?}: bottom {lo:?} ({msg})");
+            assert!(((lo + hi) * 0.5).truncate().length() < 1e-6, "{n:?}: not centred {lo:?} {hi:?}");
+            let mut sizes = [size.x, size.y, size.z];
+            sizes.sort_by(f64::total_cmp);
+            assert!((0..3).all(|i| (sizes[i] - sizes0[i]).abs() < 1e-6));
+            // The chosen side is now the bottom face (same area, normal −Z).
+            let bottom = plane_faces(&s).into_iter().find(|f| f.1.z < -0.999).unwrap();
+            assert!((bottom.3 - area).abs() < 1e-6 && bottom.2.z.abs() < 1e-6, "{n:?}: {bottom:?} area {area}");
+            assert!(msg.starts_with("Seite auf den Tisch gelegt"), "{msg}");
+        }
+        // A quarter turn about Z: X and Y swap, Z stays, still centred.
+        let mut s = load("box.step");
+        let c = rotate_z_pose(&s, 1).unwrap();
+        assert!(c.note.contains("90.0° um Z"), "{}", c.note);
+        repose(&mut s, c);
+        let (lo, hi) = bbox(&s);
+        assert!(((hi.x - lo.x) - size0.y).abs() < 1e-6 && ((hi.y - lo.y) - size0.x).abs() < 1e-6);
+        assert!((lo.z - lo0.z).abs() < 1e-6 && ((lo + hi) * 0.5).truncate().length() < 1e-6);
+        // Poses compose: turned back, then onto its side.
+        let c = rotate_z_pose(&s, -1).unwrap();
+        repose(&mut s, c);
+        let (lo, hi) = bbox(&s);
+        assert!(((hi - lo) - size0).length() < 1e-6);
+    }
+
+    /// The gallery part upside down: its top face down, every hole still
+    /// found (now opening downwards); a pocket floor and a hole wall refused.
+    #[test]
+    fn gallery_upside_down_and_refusals() {
+        let mut s = load("feature_gallery.step");
+        let (_, hi0) = bbox(&s);
+        let holes0: Vec<f64> = s
+            .cam_engine
+            .features
+            .iter()
+            .filter(|f| f.kind == crate::cam::feature::FeatureKind::Hole)
+            .map(|f| f.dimensions.primary)
+            .collect();
+        let faces = plane_faces(&s);
+        // Pocket floor: plane, facing up, below the top: not a support.
+        let floor = faces.iter().find(|f| f.1.z > 0.999 && f.2.z < hi0.z - 1.0).expect("pocket floor");
+        let e = lay_face_pose(&s, floor.0).unwrap_err();
+        assert!(e.starts_with("Fläche ist keine Auflage"), "{e}");
+        // A hole wall is no plane.
+        let doc = s.document.as_ref().unwrap();
+        let wall = doc.bodies[0].faces.iter().find(|f| !faces.iter().any(|p| p.0 == f.id)).unwrap().id;
+        assert!(lay_face_pose(&s, wall).unwrap_err().starts_with("Nur ebene Flächen"));
+        // The top face down.
+        let top = faces.iter().filter(|f| f.1.z > 0.999 && (f.2.z - hi0.z).abs() < 1e-6).max_by(|a, b| a.3.total_cmp(&b.3)).unwrap();
+        let c = lay_face_pose(&s, top.0).unwrap();
+        assert!(c.note.contains("180.0°"), "{}", c.note);
+        let msg = repose(&mut s, c);
+        let holes: Vec<_> = s.cam_engine.features.iter().filter(|f| f.kind == crate::cam::feature::FeatureKind::Hole).collect();
+        // Every hole found again. The Ø8 blind hole now opens downwards and
+        // points out of its mouth (−Z); through holes keep the canonical +Z
+        // axis (open on both sides, reachable from above).
+        for d in &holes0 {
+            assert!(holes.iter().any(|f| (f.dimensions.primary - d).abs() < 1e-6), "Ø{d} missing: {msg}");
+        }
+        use crate::cam::feature::HoleKind;
+        let blind = holes.iter().find(|f| (f.dimensions.primary - 8.0).abs() < 1e-6).unwrap();
+        assert_eq!(blind.hole_kind, HoleKind::Blind, "{}", blind.name);
+        assert!(blind.orientation.z < -0.999, "{:?}", blind.orientation);
+        assert!(
+            holes.iter().filter(|f| f.hole_kind == HoleKind::Through).all(|f| f.orientation.z.abs() > 0.999),
+            "{:?}",
+            holes.iter().map(|f| (f.name.clone(), f.orientation)).collect::<Vec<_>>()
+        );
+        // The Ø16 island of pocket 3 is a boss, not a hole — its cap now lies
+        // at the low end (the end-disk check must not depend on the axis sign).
+        assert!(!holes.iter().any(|f| (f.dimensions.primary - 16.0).abs() < 1e-6), "{:?}", holes.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+        assert!(bbox(&s).0.z.abs() < 1e-6);
+    }
+
+    /// NIST CTC 04 on its side: the threads from STEP still at their holes
+    /// (the scan runs in file coordinates through the pose).
+    #[test]
+    fn step_threads_follow_the_pose() {
+        let mut s = load("nist/nist_ctc_04_asme1_ap242-e1.stp");
+        let n0 = s.cam_engine.features.iter().filter(|f| f.step_thread.is_some()).count();
+        let side = plane_faces(&s).into_iter().filter(|f| f.1.x > 0.999).max_by(|a, b| a.3.total_cmp(&b.3)).unwrap();
+        let c = lay_face_pose(&s, side.0);
+        // The +X side may not be a support (it has to be the outermost):
+        // then turn instead.
+        let c = c.or_else(|_| rotate_z_pose(&s, 1)).unwrap();
+        let msg = repose(&mut s, c);
+        let n = s.cam_engine.features.iter().filter(|f| f.step_thread.is_some()).count();
+        assert_eq!((n0, n), (16, 16), "{msg}");
+    }
+
+    /// With a plan, laying asks first; „no“ keeps everything.
+    #[test]
+    fn repose_asks_before_dropping_a_plan() {
+        let mut s = load("box.step");
+        let f = s.cam_engine.features.first().unwrap().id;
+        s.cam_engine.add_operation(f, crate::cam::OperationKind::FaceMilling, None, None);
+        let c = rotate_z_pose(&s, 1).unwrap();
+        assert!(!s.request_repose(c, |_| false));
+        assert!(s.pending_reimport.is_none() && s.status == "Umlegen abgebrochen");
+    }
+}

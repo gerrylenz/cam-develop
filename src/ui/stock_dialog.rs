@@ -1,0 +1,394 @@
+//! Rohteil-Dialog (ribbon „Modell“): before the stock is created — round or
+//! rectangular, from the workpiece with allowances or with exact dimensions.
+
+use crate::app::state::AppState;
+use crate::cam::stock_spec::{StockForm, StockSizing, StockSpec};
+use crate::cam::tool_library::{Material, MaterialGroup};
+use crate::geometry::bounding_box::Aabb;
+use eframe::egui;
+
+/// Open dialog: values being edited (taken over into `AppState::stock_spec`
+/// on „Anlegen“) and the last refusal.
+#[derive(Debug, Clone)]
+pub struct StockDialog {
+    pub spec: StockSpec,
+    pub part: Aabb,
+    /// Workpiece vertices (world) for the round radius, taken on opening.
+    pub verts: Vec<glam::DVec3>,
+    /// Workpiece material (all operations take their cutting values from it).
+    pub material: Material,
+    pub error: Option<String>,
+}
+
+impl StockDialog {
+    /// Start from the last values; exact dimensions not set yet are filled
+    /// from the workpiece.
+    pub fn open(state: &AppState, part: Aabb) -> Self {
+        let mut spec = state.stock_spec.clone();
+        let verts = crate::cam::CamSession::workpiece_vertices_world(&state.scene);
+        if spec.len_x <= 0.0 || spec.len_y <= 0.0 || spec.diameter <= 0.0 || spec.height <= 0.0 {
+            spec.prefill_exact(&part, &verts);
+        }
+        Self { spec, part, verts, material: state.cam.library_material, error: None }
+    }
+}
+
+/// Size of the stock sketch (a picture of what each field means, not to scale).
+const SKETCH_W: f32 = 620.0;
+const SKETCH_H: f32 = 330.0;
+/// Size of one value field in the sketch.
+const FIELD_W: f32 = 92.0;
+const FIELD_H: f32 = 20.0;
+
+/// Isometric picture of the stock (X right-down, Y right-up, Z up) with its
+/// value fields at the sides they set: allowances at the faces, lengths at
+/// the edges, the workpiece dashed inside. Same picture for every part.
+fn stock_sketch(ui: &mut egui::Ui, spec: &mut StockSpec, part_h: f64) {
+    use egui::{Align2, FontId, Pos2, Rect, Shape, Stroke, Vec2};
+    let t = crate::ui::theme::tokens();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(SKETCH_W, SKETCH_H), egui::Sense::hover());
+    // The fields are placed by hand in a child of the sketch's size: `put`
+    // on the dialog itself would move its cursor back up to the last field
+    // (the lines below the sketch were drawn into it).
+    let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let painter = ui.painter_at(rect);
+    let (c30, s30) = (30f32.to_radians().cos(), 30f32.to_radians().sin());
+    let k = 92.0;
+    let origin = rect.center() + Vec2::new(-1.3 * k, 0.2 * k);
+    let p = |x: f32, y: f32, z: f32| origin + Vec2::new((x + y) * c30 * k, (x - y) * s30 * k - z * k);
+    let wire = Stroke::new(1.6_f32, t.text);
+    let hidden = Stroke::new(1.0_f32, t.text_dim);
+    let part = Stroke::new(1.2_f32, t.text_dim);
+    let arrow_c = t.accent;
+    let dashed = |pts: &[Pos2], st: Stroke| Shape::dashed_line(pts, st, 5.0, 4.0);
+    let round = spec.form == StockForm::Round;
+    // Stock body (A × B × C, schematic).
+    let (a, b, c) = (1.7f32, 1.1f32, 0.75f32);
+    let ell = |cx: f32, cy: f32, z: f32, r: f32, t0: f32, t1: f32| -> Vec<Pos2> {
+        (0..=48).map(|i| {
+            let th = t0 + (t1 - t0) * i as f32 / 48.0;
+            p(cx + r * th.cos(), cy + r * th.sin(), z)
+        }).collect()
+    };
+    let (cx, cy, r) = (a * 0.5, b * 0.5, 0.62f32);
+    // Screen-left / right of the circle: directions ±(1, 1)/√2 in XY.
+    let (t_left, t_right) = (std::f32::consts::PI * 1.25, std::f32::consts::PI * 0.25);
+    if round {
+        use std::f32::consts::PI;
+        painter.add(Shape::line(ell(cx, cy, c, r, 0.0, 2.0 * PI), wire));
+        // Bottom: front half solid, back half hidden.
+        painter.add(Shape::line(ell(cx, cy, 0.0, r, t_left - 2.0 * PI + 2.0 * PI, t_right + 2.0 * PI), wire));
+        painter.extend(dashed(&ell(cx, cy, 0.0, r, t_right, t_left), hidden));
+        for th in [t_left, t_right] {
+            let (x, y) = (cx + r * th.cos(), cy + r * th.sin());
+            painter.line_segment([p(x, y, 0.0), p(x, y, c)], wire);
+        }
+    } else {
+        let corner = |i: usize| p(if i & 1 == 0 { 0.0 } else { a }, if i & 2 == 0 { 0.0 } else { b }, if i & 4 == 0 { 0.0 } else { c });
+        // Hidden corner: x 0, y B, z 0 (index 2).
+        for (i, j) in [(0, 1), (0, 2), (1, 3), (2, 3), (4, 5), (4, 6), (5, 7), (6, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
+            if i == 2 || j == 2 {
+                painter.extend(dashed(&[corner(i), corner(j)], hidden));
+            } else {
+                painter.line_segment([corner(i), corner(j)], wire);
+            }
+        }
+    }
+    // Workpiece inside (dashed) when the stock comes from it.
+    if spec.sizing == StockSizing::FromPart {
+        if round {
+            use std::f32::consts::PI;
+            painter.extend(dashed(&ell(cx, cy, c * 0.72, r * 0.7, 0.0, 2.0 * PI), part));
+            painter.extend(dashed(&ell(cx, cy, 0.0, r * 0.7, t_left - 2.0 * PI + 2.0 * PI, t_right + 2.0 * PI), part));
+        } else {
+            let (x0, x1, y0, y1, z0, z1) = (0.28, a - 0.28, 0.24, b - 0.24, 0.0, c * 0.72);
+            let q = |i: usize| p(if i & 1 == 0 { x0 } else { x1 }, if i & 2 == 0 { y0 } else { y1 }, if i & 4 == 0 { z0 } else { z1 });
+            for (i, j) in [(0, 1), (1, 3), (4, 5), (4, 6), (5, 7), (6, 7), (0, 4), (1, 5), (3, 7)] {
+                painter.extend(dashed(&[q(i), q(j)], part));
+            }
+        }
+        painter.text(p(a * 0.5, 0.0, c * 0.36) + Vec2::new(-26.0, 4.0), Align2::CENTER_CENTER, "Werkstück", FontId::proportional(11.0), t.text_dim);
+    }
+    // Axis triad.
+    let o = Pos2::new(rect.left() + 30.0, rect.top() + 185.0);
+    for (d, col, name) in [
+        (Vec2::new(c30, s30), egui::Color32::from_rgb(208, 87, 75), "X"),
+        (Vec2::new(c30, -s30), egui::Color32::from_rgb(79, 163, 92), "Y"),
+        (Vec2::new(0.0, -1.0), egui::Color32::from_rgb(41, 118, 184), "Z"),
+    ] {
+        painter.arrow(o, d * 22.0, Stroke::new(1.6_f32, col));
+        painter.text(o + d * 30.0, Align2::CENTER_CENTER, name, FontId::proportional(11.0), col);
+    }
+    // A value field: caption above, value below, at `at` (field centre); an
+    // arrow from it to `target`.
+    let field = |ui: &mut egui::Ui, at: Pos2, target: Option<Pos2>, label: &str, v: &mut f64, hint: &str| {
+        let fr = Rect::from_center_size(at, Vec2::new(FIELD_W, FIELD_H));
+        if let Some(tg) = target {
+            let from = Pos2::new(fr.center().x.clamp(fr.left(), fr.right()), fr.center().y);
+            let dir = tg - from;
+            let start = from + dir.normalized() * (FIELD_W * 0.5).min(dir.length() * 0.3);
+            painter.arrow(start, (tg - start) * 0.92, Stroke::new(1.2_f32, arrow_c));
+        }
+        painter.text(fr.center_top() - Vec2::new(0.0, 2.0), Align2::CENTER_BOTTOM, label, FontId::proportional(11.5), t.text);
+        ui.put(fr, egui::DragValue::new(v).speed(0.1).range(0.0..=5000.0).suffix(" mm").max_decimals(2))
+            .on_hover_text(hint);
+    };
+    // A value that follows from the others: caption and value, no field.
+    let shown = |at: Pos2, target: Pos2, label: &str, v: f64| {
+        let fr = Rect::from_center_size(at, Vec2::new(FIELD_W, FIELD_H));
+        let dir = target - fr.center();
+        let start = fr.center() + dir.normalized() * (FIELD_H * 0.5 + 2.0);
+        painter.arrow(start, (target - start) * 0.92, Stroke::new(1.2_f32, arrow_c));
+        painter.text(fr.center_top() - Vec2::new(0.0, 2.0), Align2::CENTER_BOTTOM, label, FontId::proportional(11.5), t.text);
+        let col = if v < -1e-6 { ui.visuals().warn_fg_color } else { t.text_dim };
+        painter.text(fr.center(), Align2::CENTER_CENTER, format!("{v:.2} mm"), FontId::proportional(13.0), col);
+    };
+    let top_c = p(cx, cy, c);
+    match (spec.sizing, round) {
+        (StockSizing::PartOnly, _) => {
+            painter.text(
+                Pos2::new(rect.center().x, rect.top() + 14.0),
+                Align2::CENTER_CENTER,
+                if round { "Rohteil = kleinster Zylinder um die Werkstück-Mitte" } else { "Rohteil = Hüllquader des Werkstücks" },
+                FontId::proportional(12.0),
+                t.text_dim,
+            );
+        }
+        (StockSizing::FromPart, false) => {
+            field(ui, top_c + Vec2::new(0.0, -95.0), Some(top_c), "Aufmaß +Z (oben)", &mut spec.z_pos, "Material über der Werkstück-Oberseite");
+            let front = p(a * 0.5, 0.0, c * 0.5);
+            field(ui, front + Vec2::new(-150.0, 78.0), Some(front), "Aufmaß −Y (vorn)", &mut spec.y_neg, "Zugabe vorn (−Y) am Werkstück");
+            let right = p(a, b * 0.5, c * 0.5);
+            field(ui, right + Vec2::new(130.0, 52.0), Some(right), "Aufmaß +X (rechts)", &mut spec.x_pos, "Zugabe rechts des Werkstücks");
+            let back = p(a * 0.5, b, c * 0.5);
+            field(ui, back + Vec2::new(150.0, -46.0), Some(back), "Aufmaß +Y (hinten)", &mut spec.y_pos, "Zugabe hinten (+Y) am Werkstück");
+            let left = p(0.0, b * 0.5, c * 0.5);
+            field(ui, left + Vec2::new(-120.0, -40.0), Some(left), "Aufmaß −X (links)", &mut spec.x_neg, "Zugabe links des Werkstücks");
+            let bottom = p(a, 0.0, 0.0);
+            field(ui, bottom + Vec2::new(40.0, 50.0), Some(p(cx, cy, 0.0)), "Aufmaß −Z (unten)", &mut spec.z_neg, "0 = Unterseite bündig mit dem Werkstück");
+        }
+        (StockSizing::FromPart, true) => {
+            field(ui, top_c + Vec2::new(0.0, -95.0), Some(top_c), "Aufmaß +Z (oben)", &mut spec.z_pos, "Material über der Werkstück-Oberseite");
+            let side = p(cx + r * t_right.cos(), cy + r * t_right.sin(), c * 0.5);
+            field(ui, side + Vec2::new(130.0, 0.0), Some(side), "Aufmaß Radius", &mut spec.radial, "Zugabe rundum auf den Radius");
+            let bottom = p(cx, cy, 0.0);
+            field(ui, bottom + Vec2::new(0.0, 84.0), Some(bottom), "Aufmaß −Z (unten)", &mut spec.z_neg, "0 = Unterseite bündig mit dem Werkstück");
+        }
+        (StockSizing::Exact, false) => {
+            shown(top_c + Vec2::new(0.0, -95.0), top_c, "Aufmaß +Z (oben)", spec.height - part_h);
+            let ex = p(a * 0.5, 0.0, 0.0);
+            field(ui, ex + Vec2::new(-110.0, 46.0), Some(ex), "Länge X", &mut spec.len_x, "Rohteil-Länge in X");
+            let ey = p(a, b * 0.5, 0.0);
+            field(ui, ey + Vec2::new(120.0, 40.0), Some(ey), "Breite Y", &mut spec.len_y, "Rohteil-Breite in Y");
+            let ez = p(a, 0.0, c * 0.5);
+            field(ui, ez + Vec2::new(110.0, -10.0), Some(ez), "Höhe", &mut spec.height, "Rohteil-Höhe in Z");
+        }
+        (StockSizing::Exact, true) => {
+            shown(top_c + Vec2::new(0.0, -95.0), top_c, "Aufmaß +Z (oben)", spec.height - part_h);
+            let rim = p(cx + r * t_right.cos(), cy + r * t_right.sin(), c);
+            field(ui, rim + Vec2::new(130.0, -30.0), Some(rim), "Durchmesser", &mut spec.diameter, "Rohteil-Durchmesser");
+            let side = p(cx + r * t_right.cos(), cy + r * t_right.sin(), c * 0.5);
+            field(ui, side + Vec2::new(130.0, 40.0), Some(side), "Höhe", &mut spec.height, "Rohteil-Höhe in Z");
+        }
+    }
+}
+
+pub fn show(ctx: &egui::Context, state: &mut AppState) {
+    let Some(mut dlg) = state.stock_dialog.take() else {
+        return;
+    };
+    let mut create = false;
+    let mut cancel = false;
+    let clamped = state.cam.rotary_mount.map(|m| m.axis);
+    let modal = egui::Modal::new(egui::Id::new("stock_dialog")).show(ctx, |ui| {
+        ui.set_width(SKETCH_W);
+        // Title with the workpiece beside it.
+        let s = dlg.part.size();
+        // One line: title and workpiece on a common bottom edge.
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 26.0),
+            egui::Layout::left_to_right(egui::Align::Max),
+            |ui| {
+            ui.heading("Rohteil anlegen");
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new(format!("Werkstück {:.1} × {:.1} × {:.1} mm", s.x, s.y, s.z)).weak());
+            },
+        );
+        ui.separator();
+        material_picker(ui, &mut dlg.material);
+        ui.separator();
+        let spec = &mut dlg.spec;
+        ui.horizontal(|ui| {
+            ui.label("Form:");
+            ui.selectable_value(&mut spec.form, StockForm::Rect, "Rechteckig");
+            ui.selectable_value(&mut spec.form, StockForm::Round, "Rund");
+        });
+        // Round: axis X / Y / Z (2026-12-06); automatic = the rotary axis
+        // the part is clamped on, else its longest side.
+        let axis_k = spec.resolved_axis(&dlg.part, clamped);
+        if spec.form == StockForm::Round {
+            use crate::cam::stock_spec::RoundAxis;
+            ui.horizontal(|ui| {
+                ui.label("Achse:");
+                for a in [RoundAxis::Auto, RoundAxis::X, RoundAxis::Y, RoundAxis::Z] {
+                    ui.selectable_value(&mut spec.round_axis, a, a.label());
+                }
+                if spec.round_axis == RoundAxis::Auto {
+                    let why = if clamped.is_some() { "Drehachse" } else { "runder Querschnitt, sonst Z" };
+                    ui.label(egui::RichText::new(format!("→ {} ({why})", ["X", "Y", "Z"][axis_k])).weak());
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.label("Größe:");
+            ui.selectable_value(&mut spec.sizing, StockSizing::PartOnly, "Aus Werkstück ohne Aufmaß");
+            ui.selectable_value(&mut spec.sizing, StockSizing::FromPart, "Aus Werkstück + Aufmaß");
+            ui.selectable_value(&mut spec.sizing, StockSizing::Exact, "Genaue Maße");
+        });
+        ui.add_space(6.0);
+        let axis_k = spec.resolved_axis(&dlg.part, clamped);
+        if spec.form == StockForm::Round && axis_k != 2 {
+            // Lying round stock: its values as a list (the sketch shows Z).
+            let name = ["X", "Y", "Z"][axis_k];
+            egui::Grid::new("round_across").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+                let mut row = |ui: &mut egui::Ui, label: &str, v: &mut f64, tip: &str| {
+                    ui.label(label).on_hover_text(tip);
+                    ui.add(egui::DragValue::new(v).range(0.0..=1000.0).speed(0.1).suffix(" mm")).on_hover_text(tip);
+                    ui.end_row();
+                };
+                if spec.sizing == StockSizing::Exact {
+                    row(ui, "Durchmesser", &mut spec.diameter, "Ø des Rundmaterials");
+                    row(ui, &format!("Länge entlang {name}"), &mut spec.height, "ab dem −-Ende des Werkstücks");
+                } else if spec.sizing == StockSizing::FromPart {
+                    row(ui, "Aufmaß Radius", &mut spec.radial, "Zugabe rundum auf den Radius");
+                    row(ui, &format!("Aufmaß −{name}"), &mut spec.z_neg, "Zugabe am −-Ende entlang der Achse");
+                    row(ui, &format!("Aufmaß +{name}"), &mut spec.z_pos, "Zugabe am +-Ende entlang der Achse");
+                }
+            });
+        } else {
+            stock_sketch(ui, spec, dlg.part.size().z);
+        }
+        if spec.sizing == StockSizing::Exact {
+            ui.label(
+                egui::RichText::new("Mittig zum Werkstück in X/Y; Unterseite bündig mit dem Werkstück — das Aufmaß oben ergibt sich aus der Höhe.")
+                    .weak()
+                    .small(),
+            );
+        }
+        // Preview of the result (same rule as „Anlegen“).
+        match spec.build_ex(&dlg.part, &dlg.verts, clamped) {
+            Ok(st) => {
+                let z = st.size();
+                let txt = match st.shape {
+                    crate::cam::stock::StockShape::Cylinder { radius, half_len, .. } => {
+                        format!("Ergebnis: Ø {:.2} × {:.2} mm", 2.0 * radius, 2.0 * half_len)
+                    }
+                    _ => format!("Ergebnis: {:.2} × {:.2} × {:.2} mm", z.x, z.y, z.z),
+                };
+                ui.label(txt);
+            }
+            Err(e) => {
+                ui.colored_label(ui.visuals().warn_fg_color, e);
+            }
+        }
+        if let Some(e) = &dlg.error {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        ui.separator();
+        // Buttons right-aligned (right to left: Abbrechen, then Anlegen).
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+            if crate::ui::chrome::icon_button(ui, "close", "Abbrechen").clicked() {
+                cancel = true;
+            }
+            if crate::ui::chrome::icon_button(ui, "check", "Anlegen").clicked() {
+                create = true;
+            }
+        });
+    });
+    if modal.should_close() {
+        cancel = true;
+    }
+    if create {
+        state.stock_spec = dlg.spec.clone();
+        match crate::app::commands::create_stock_from_spec(state) {
+            Ok(()) => {
+                let n = state.set_workpiece_material(dlg.material);
+                if n > 0 {
+                    state.status = format!(
+                        "{} · Werkstoff {} — {n} Operationen neu berechnet, Bahnen neu planen",
+                        state.status,
+                        dlg.material.label()
+                    );
+                }
+                return;
+            }
+            Err(e) => dlg.error = Some(e),
+        }
+    }
+    if !cancel {
+        state.stock_dialog = Some(dlg);
+    }
+}
+
+/// Workpiece material, grouped; below it the source of the values and the
+/// hints (safety, assumptions).
+fn material_picker(ui: &mut egui::Ui, material: &mut Material) {
+    ui.horizontal(|ui| {
+        ui.label("Werkstoff:");
+        egui::ComboBox::from_id_salt("stock_material")
+            .selected_text(material.label())
+            .width(260.0)
+            .height(420.0)
+            .show_ui(ui, |ui| {
+                // ISO 513 main groups with their colour code, the material
+                // groups inside.
+                for iso in crate::cam::work_material::IsoGroup::ALL {
+                    let [r, g, b] = iso.rgb();
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!(" {} ", iso.letter()))
+                                .strong()
+                                .small()
+                                .color(egui::Color32::WHITE)
+                                .background_color(egui::Color32::from_rgb(r, g, b)),
+                        );
+                        ui.label(egui::RichText::new(iso.label()).strong().small());
+                    });
+                    for grp in MaterialGroup::ALL.into_iter().filter(|grp| grp.iso() == iso) {
+                        ui.label(egui::RichText::new(format!("  {}", grp.label())).small().weak());
+                        for m in Material::ALL.into_iter().filter(|m| m.group() == grp) {
+                            ui.selectable_value(material, m, format!("     {}", m.label()));
+                        }
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Werkstoff des Rohteils; bestimmt die Schnittwerte aller Operationen.");
+    });
+    let d = material.data();
+    let kc = d.kc.map_or_else(
+        || "kein kc (Zustellung aus der Werkzeugtabelle)".to_string(),
+        |(k, m, code)| format!("kc1.1 {k:.0} N/mm², mc {m:.2} ({code}, Kienzle)"),
+    );
+    let iso = material.iso();
+    let [r, g, b] = iso.rgb();
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!(" {} ", iso.letter()))
+                .strong()
+                .color(egui::Color32::WHITE)
+                .background_color(egui::Color32::from_rgb(r, g, b)),
+        );
+        ui.label(egui::RichText::new(format!("ISO 513 · {}", iso.label())).small());
+    });
+    // Cutting values of the material (a little larger than small print).
+    ui.label(
+        egui::RichText::new(format!("vc {:.0} m/min · fz Ø6 {:.3} mm · {kc}", d.vc, d.fz6))
+            .size(crate::ui::theme::metrics::FONT_BODY)
+            .weak(),
+    );
+    for h in d.hints {
+        ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(*h).small());
+    }
+}
+

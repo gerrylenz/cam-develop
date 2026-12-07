@@ -1,0 +1,1469 @@
+use crate::app::state::AppState;
+use crate::scene::object::ObjectKind;
+use crate::scene::object_id::{CadObjectId, FeatureId};
+use crate::ui::chrome;
+use crate::ui::shell;
+use eframe::egui::{self, Rect, Sense, collapsing_header::CollapsingState};
+
+/// Floating left browser: Struktur-Baum (ein-/ausklappbar) + Setups/Ops.
+/// Height is user-resizable (bottom edge); capped by `max_height` (status bar − 10px).
+pub fn show(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    card: Rect,
+    max_height: f32,
+    drag_bounds: Rect,
+) {
+    egui::Area::new(egui::Id::new("browser_card"))
+        .fixed_pos(card.min)
+        .order(egui::Order::Middle)
+        .interactable(true)
+        .show(ctx, |ui| {
+            shell::floating_card_frame(shell::float_panel_fill()).show(ui, |ui| {
+                let inner = shell::card_inner_size(card.size());
+                ui.set_min_size(inner);
+                ui.set_max_size(inner);
+                ui.interact(ui.max_rect(), ui.id().with("browser_bg"), Sense::click());
+
+                let sub = state
+                    .document
+                    .as_ref()
+                    .map(|d| format!("{} Körper", d.bodies.len()));
+                let header = chrome::panel_header(ui, "Browser", sub.as_deref());
+                let docked =
+                    Rect::from_min_size(card.min - state.card_offsets.browser, card.size());
+                shell::drag_card(
+                    ui,
+                    header,
+                    "browser",
+                    &mut state.card_offsets.browser,
+                    docked,
+                    drag_bounds,
+                );
+
+                // M64: no path / assembly line on top; only the hint without a document.
+                if state.document.is_none() {
+                    ui.label("Kein Dokument geladen.");
+                    ui.label(
+                        egui::RichText::new("Projekt → STEP öffnen… (.step / .stp)")
+                            .weak()
+                            .italics(),
+                    );
+                    ui.separator();
+                }
+
+                let mut select: Option<(CadObjectId, bool)> = None;
+                let mut toggle_vis: Option<(CadObjectId, bool)> = None;
+                let mut fit_id: Option<CadObjectId> = None;
+                let mut feat_select: Option<FeatureId> = None;
+                let mut feat_toggle: Option<(FeatureId, bool)> = None;
+                let mut feat_edit: Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)> = None;
+
+                // M63: tabs — Modell first, then Setup.
+                browser_tabs(ui, state);
+                let tab = state.browser_tab;
+
+                // Leave room for the "Auswahl aufheben" row below the list:
+                // its height as measured last frame (plus the spacing before it).
+                let footer_key = egui::Id::new("browser_footer_h");
+                let footer_h: f32 = ui
+                    .ctx()
+                    .memory(|m| m.data.get_temp(footer_key))
+                    .unwrap_or(ui.spacing().interact_size.y + 8.0);
+                let body_max = (ui.available_height() - footer_h - ui.spacing().item_spacing.y).max(40.0);
+                // Both axes: content wider than the card scrolls instead of
+                // stretching the card past its width (header stays aligned).
+                egui::ScrollArea::both()
+                    .id_salt(("browser_structure", tab.label()))
+                    .max_height(body_max)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if tab == crate::app::state::BrowserTab::Setup {
+                            ui.strong("CAM-Plan");
+                            // M56: setups as nodes, operations in machining order below.
+                            show_cam_tree(ui, state);
+                            egui::CollapsingHeader::new("Rohmaterial")
+                                .id_salt("browser_stock")
+                                .default_open(false)
+                                .show(ui, |ui| {
+                                    show_stock_info(ui, state);
+                                });
+                        } else {
+                            // M75: document summary and multi-selection (were
+                            // the properties panel) live in the browser.
+                            if state.document.is_some() {
+                                egui::CollapsingHeader::new("Dokument")
+                                    .id_salt("browser_doc_summary")
+                                    .default_open(false)
+                                    .show(ui, |ui| {
+                                        crate::ui::properties::show_document_summary(ui, state);
+                                    });
+                            }
+                            if state.scene.selection.len() > 1 {
+                                egui::CollapsingHeader::new(format!(
+                                    "{} Objekte ausgewählt",
+                                    state.scene.selection.len()
+                                ))
+                                .id_salt("browser_multi_sel")
+                                .default_open(true)
+                                .show(ui, |ui| {
+                                    crate::ui::properties::show_multi_selection(ui, state);
+                                });
+                            }
+                            if state.cam_engine.features.is_empty() {
+                                if state.document.is_some() {
+                                    ui.label(
+                                        egui::RichText::new("Keine Features — neu erkennen: S / Strg+K")
+                                            .small()
+                                            .weak()
+                                            .italics(),
+                                    );
+                                }
+                            } else {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} Features · Strg/Shift-Klick markiert mehrere · Eigenschaften im Ast",
+                                        state.cam_engine.features.len()
+                                    ))
+                                    .small()
+                                    .weak(),
+                                );
+                            }
+                            if state.scene.objects.is_empty() {
+                                ui.label("(leer)");
+                            } else {
+                                let roots = state.scene.root_ids.clone();
+                                for root in roots {
+                                    show_node(
+                                        ui,
+                                        state,
+                                        root,
+                                        0,
+                                        &mut select,
+                                        &mut toggle_vis,
+                                        &mut fit_id,
+                                        &mut feat_select,
+                                        &mut feat_toggle,
+                                        &mut feat_edit,
+                                    );
+                                }
+                            }
+                            // M62: features whose body is not in the scene stay reachable.
+                            show_orphan_features(
+                                ui,
+                                state,
+                                &mut feat_select,
+                                &mut feat_toggle,
+                                &mut feat_edit,
+                            );
+                        }
+
+                    });
+
+                if let Some((id, multi)) = select {
+                    if multi {
+                        state.scene.toggle_selection_multi(id);
+                    } else {
+                        state.scene.set_selection(Some(id));
+                    }
+                    state.cam_engine.selected_feature = None;
+                    state.cam_engine.selected_operation = None;
+                    let n = state.scene.selection.len();
+                    state.status = if n > 1 {
+                        format!("{n} Objekte ausgewählt")
+                    } else {
+                        state
+                            .scene
+                            .get(id)
+                            .map(|o| format!("Ausgewählt: {}", o.name))
+                            .unwrap_or_default()
+                    };
+                }
+                if let Some((id, vis)) = toggle_vis {
+                    if state.cam.set_object_visible(&mut state.scene, id, vis) {
+                        state.meshes_dirty = true;
+                    }
+                }
+                if let Some(id) = fit_id {
+                    if let Some(bb) = state.scene.get(id).and_then(|o| o.bounding_box) {
+                        state.viewport.camera.fit_aabb(&bb, 1.0);
+                        state.viewport.camera.set_pivot(bb.center());
+                        state.status = "Zoom auf Auswahl".into();
+                    }
+                }
+                if let Some((id, en)) = feat_toggle {
+                    state.cam_engine.set_feature_enabled(id, en);
+                }
+                if let Some((id, edit)) = feat_edit {
+                    crate::ui::feature_branch::apply(state, id, edit);
+                }
+                if let Some(id) = feat_select {
+                    // M55: Strg/Shift-click adds / removes a feature.
+                    let multi = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+                    apply_feature_selection(state, id, multi);
+                }
+
+                let footer = ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            !state.scene.selection.is_empty()
+                                || state.cam_engine.selected_feature.is_some(),
+                            egui::Button::new("Auswahl aufheben"),
+                        )
+                        .clicked()
+                    {
+                        state.scene.set_selection(None);
+                        state.cam_engine.selected_feature = None;
+                        state.cam_engine.selected_operation = None;
+                        state.status = "Auswahl aufgehoben".into();
+                    }
+                });
+                let measured = footer.response.rect.height();
+                if (measured - footer_h).abs() > 0.5 {
+                    ui.ctx().memory_mut(|m| m.data.insert_temp(footer_key, measured));
+                    ui.ctx().request_repaint();
+                }
+
+                let full = ui.max_rect();
+                let side = Rect::from_min_max(
+                    egui::pos2(full.right() - 4.0, full.top()),
+                    egui::pos2(full.right() + 2.0, full.bottom() - 6.0),
+                );
+                let side_resp = ui.interact(side, ui.id().with("browser_resize_w"), Sense::drag());
+                if side_resp.dragged() {
+                    state.browser_width =
+                        (state.browser_width + side_resp.drag_delta().x).clamp(170.0, 620.0);
+                }
+                if side_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                }
+
+                let bottom = Rect::from_min_max(
+                    egui::pos2(full.left(), full.bottom() - 4.0),
+                    egui::pos2(full.right() - 6.0, full.bottom() + 2.0),
+                );
+                let bottom_resp =
+                    ui.interact(bottom, ui.id().with("browser_resize_h"), Sense::drag());
+                if bottom_resp.dragged() {
+                    let base =
+                        if state.browser_card_height < crate::ui::theme::metrics::CARD_MIN_HEIGHT {
+                            card.height()
+                        } else {
+                            state.browser_card_height
+                        };
+                    state.browser_card_height = (base + bottom_resp.drag_delta().y)
+                        .clamp(crate::ui::theme::metrics::CARD_MIN_HEIGHT, max_height);
+                }
+                if bottom_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                }
+
+                let corner = Rect::from_min_max(
+                    egui::pos2(full.right() - 8.0, full.bottom() - 8.0),
+                    egui::pos2(full.right() + 2.0, full.bottom() + 2.0),
+                );
+                let corner_resp =
+                    ui.interact(corner, ui.id().with("browser_resize_wh"), Sense::drag());
+                if corner_resp.dragged() {
+                    state.browser_width =
+                        (state.browser_width + corner_resp.drag_delta().x).clamp(170.0, 620.0);
+                    let base =
+                        if state.browser_card_height < crate::ui::theme::metrics::CARD_MIN_HEIGHT {
+                            card.height()
+                        } else {
+                            state.browser_card_height
+                        };
+                    state.browser_card_height = (base + corner_resp.drag_delta().y)
+                        .clamp(crate::ui::theme::metrics::CARD_MIN_HEIGHT, max_height);
+                }
+                if corner_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+                }
+            });
+        });
+}
+
+fn apply_feature_selection(state: &mut AppState, id: FeatureId, multi: bool) {
+    if multi {
+        state.cam_engine.toggle_feature_mark(id);
+    } else {
+        state.cam_engine.select_feature_only(id);
+    }
+    state.cam_engine.selected_operation = None;
+    state.scene.set_selection(None);
+    let marked = state.cam_engine.marked_features();
+    if multi {
+        state.status = format!(
+            "{} Features markiert (Strg/Shift-Klick fügt hinzu / entfernt)",
+            marked.len()
+        );
+        return;
+    }
+    let Some(f) = state.cam_engine.feature(id) else {
+        return;
+    };
+    state.status = match f.kind {
+        crate::cam::feature::FeatureKind::Hole => format!(
+            "Feature {} · {} ({}) · Ø{:.2}×{:.2} · {:.0}%",
+            f.name,
+            f.kind.label(),
+            f.hole_kind.label(),
+            f.dimensions.primary,
+            f.dimensions.depth,
+            f.confidence * 100.0
+        ),
+        crate::cam::feature::FeatureKind::Pocket | crate::cam::feature::FeatureKind::Slot => {
+            format!(
+                "Feature {} · {} · {:.1}×{:.1}×{:.1} · {:.0}%",
+                f.name,
+                f.kind.label(),
+                f.dimensions.primary,
+                f.dimensions.secondary,
+                f.dimensions.depth,
+                f.confidence * 100.0
+            )
+        }
+        crate::cam::feature::FeatureKind::Boss => format!(
+            "Feature {} · {} · Ø{:.1}×{:.1} · {:.0}%",
+            f.name,
+            f.kind.label(),
+            f.dimensions.primary,
+            f.dimensions.depth,
+            f.confidence * 100.0
+        ),
+        _ => format!(
+            "Feature {} · {} · Konfidenz {:.0}%",
+            f.name,
+            f.kind.label(),
+            f.confidence * 100.0
+        ),
+    };
+}
+
+fn show_stock_info(ui: &mut egui::Ui, state: &AppState) {
+    match &state.cam.stock {
+        Some(stock) => {
+            let s = stock.size();
+            let c = stock.aabb.center();
+            ui.label(format!("{:.1} × {:.1} × {:.1} mm", s.x, s.y, s.z));
+            // Allowance per side against the part (one "Rand" value hid an
+            // unequal or missing allowance, e.g. none at the bottom).
+            let allow = crate::cam::CamSession::workpiece_world_aabb(&state.scene).map(|p| {
+                let (lo, hi) = (p.min - stock.aabb.min, stock.aabb.max - p.max);
+                format!(
+                    "Aufmaß X −{:.1}/+{:.1} · Y −{:.1}/+{:.1} · Z −{:.1}/+{:.1}",
+                    lo.x, hi.x, lo.y, hi.y, lo.z, hi.z
+                )
+            });
+            ui.label(
+                egui::RichText::new(format!("Mitte ({:.1}, {:.1}, {:.1})", c.x, c.y, c.z))
+                    .small()
+                    .weak(),
+            );
+            if let Some(a) = allow {
+                ui.label(egui::RichText::new(a).small().weak());
+            }
+        }
+        None => {
+            ui.label(
+                egui::RichText::new("Kein Rohteil — CAM → Rohteil")
+                    .small()
+                    .weak()
+                    .italics(),
+            );
+        }
+    }
+}
+
+fn select_setup(state: &mut AppState, id: crate::scene::object_id::SetupId) {
+    state.cam_engine.activate_setup_wcs(id);
+    state.cam_engine.selected_operation = None;
+    state.scene.set_selection(None);
+    if let Some(s) = state.cam_engine.setup(id) {
+        state.cam.wcs_origin = s.origin();
+        state.status = format!("Setup aktiv: {} ({})", s.name, s.wcs_slot.label());
+    }
+}
+
+/// Full machining order (operation ids).
+fn operation_order(state: &AppState) -> Vec<crate::scene::object_id::OperationId> {
+    if state.cam_engine.operation_order.is_empty() {
+        state.cam_engine.operations.iter().map(|o| o.id).collect()
+    } else {
+        state.cam_engine.operation_order.clone()
+    }
+}
+
+/// Show / hide the paths of the given operations; returns how many changed.
+fn set_paths_visible(
+    state: &mut AppState,
+    order: &[crate::scene::object_id::OperationId],
+    vis: bool,
+) -> usize {
+    let mut n = 0usize;
+    for oid in order {
+        let Some(tid) = state.cam_engine.operation(*oid).and_then(|o| o.toolpath_id) else {
+            continue;
+        };
+        if let Some(&sid) = state.cam.toolpath_objects.get(&tid) {
+            let _ = state.scene.set_visible(sid, vis);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// M56 — operation filter of the CAM tree (status groups of M40).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpFilter {
+    All,
+    Machinable,
+    Limited,
+    Other,
+}
+
+/// M56 — CAM tree: filter chips, setups as nodes with their operations in
+/// machining order (numbers = position in the full order), then operations
+/// without setup.
+fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
+    if state.cam_engine.operations.is_empty() && state.cam_engine.setups.is_empty() {
+        ui.label(
+            egui::RichText::new("PLANEN → Strategie wählen oder Auto-Plan")
+                .small()
+                .weak()
+                .italics(),
+        );
+        return;
+    }
+    let order = operation_order(state);
+    let groups = crate::app::op_status::group_operations(&state.cam, &state.cam_engine, &order);
+    let fid = egui::Id::new("browser_op_filter");
+    let mut filter = ui
+        .ctx()
+        .memory(|m| m.data.get_temp::<u8>(fid))
+        .map(|v| match v {
+            1 => OpFilter::Machinable,
+            2 => OpFilter::Limited,
+            3 => OpFilter::Other,
+            _ => OpFilter::All,
+        })
+        .unwrap_or(OpFilter::All);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (f, label, n, tip) in [
+            (OpFilter::All, "Alle", order.len(), "alle Operationen"),
+            (OpFilter::Machinable, "ok", groups[0].len(), "Bahn ok, bearbeitbar"),
+            (OpFilter::Limited, "eingeschr.", groups[1].len(), "Bahn vorhanden, eingeschränkt"),
+            (
+                OpFilter::Other,
+                "übrige",
+                groups[2].len(),
+                "gesperrt, ohne Bahn, veraltet, deaktiviert oder nicht nachgewiesen",
+            ),
+        ] {
+            if ui
+                .selectable_label(filter == f, egui::RichText::new(format!("{label} {n}")).small())
+                .on_hover_text(tip)
+                .clicked()
+            {
+                filter = f;
+            }
+        }
+    });
+    ui.ctx().memory_mut(|m| {
+        m.data.insert_temp(
+            fid,
+            match filter {
+                OpFilter::All => 0u8,
+                OpFilter::Machinable => 1,
+                OpFilter::Limited => 2,
+                OpFilter::Other => 3,
+            },
+        )
+    });
+    ui.horizontal(|ui| {
+        if ui.small_button("Alle an").on_hover_text("Alle Bahnen einblenden").clicked() {
+            let n = set_paths_visible(state, &order, true);
+            state.status = format!("{n} Bahnen eingeblendet");
+        }
+        if ui.small_button("Alle aus").on_hover_text("Alle Bahnen ausblenden").clicked() {
+            let n = set_paths_visible(state, &order, false);
+            state.status = format!("{n} Bahnen ausgeblendet");
+        }
+        if state.cam_engine.manual_order
+            && ui
+                .small_button("Reihenfolge automatisch")
+                .on_hover_text("Eigene Reihenfolge verwerfen: wieder nach Strategie und Abhängigkeiten")
+                .clicked()
+        {
+            state.automatic_operation_order();
+        }
+    });
+    let shown: Vec<(usize, crate::scene::object_id::OperationId)> = match filter {
+        OpFilter::All => order.iter().copied().enumerate().collect(),
+        OpFilter::Machinable => groups[0].clone(),
+        OpFilter::Limited => groups[1].clone(),
+        OpFilter::Other => groups[2].clone(),
+    };
+    let setups: Vec<_> = state
+        .cam_engine
+        .setups
+        .iter()
+        .map(|s| {
+            let slot = s.wcs_slot.label();
+            let title = if s.name.contains(slot) {
+                s.name.clone()
+            } else {
+                format!("{} · {slot}", s.name)
+            };
+            (s.id, title)
+        })
+        .collect();
+    let mut setup_click = None;
+    for (sid, title) in &setups {
+        let rows: Vec<_> = shown
+            .iter()
+            .copied()
+            .filter(|(_, oid)| {
+                state.cam_engine.operation(*oid).and_then(|o| o.setup_id) == Some(*sid)
+            })
+            .collect();
+        let selected = state.cam_engine.selected_setup == Some(*sid);
+        let cid = ui.make_persistent_id(("cam_setup_node", sid.0));
+        CollapsingState::load_with_default_open(ui.ctx(), cid, true)
+            .show_header(ui, |ui| {
+                crate::ui::svg_icons::row_icon(ui, "origin", 16.0, 1.0);
+                if ui
+                    .selectable_label(
+                        selected,
+                        egui::RichText::new(format!("{title} ({})", rows.len())).strong(),
+                    )
+                    .on_hover_text("Aufspannung aktivieren (WCS)")
+                    .clicked()
+                {
+                    setup_click = Some(*sid);
+                }
+            })
+            .body(|ui| {
+                // M75: setup properties as a branch (was the properties panel).
+                egui::CollapsingHeader::new(egui::RichText::new("Eigenschaften").small())
+                    .id_salt(("setup_props", sid.0))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        crate::ui::properties::show_setup_props_for(ui, state, *sid);
+                    });
+                if rows.is_empty() {
+                    ui.label(egui::RichText::new("keine Operation").small().weak().italics());
+                }
+                show_operation_rows(ui, state, &rows);
+            });
+    }
+    let orphan: Vec<_> = shown
+        .iter()
+        .copied()
+        .filter(|(_, oid)| {
+            state
+                .cam_engine
+                .operation(*oid)
+                .and_then(|o| o.setup_id)
+                .is_none_or(|sid| !setups.iter().any(|(s, _)| *s == sid))
+        })
+        .collect();
+    if !orphan.is_empty() {
+        egui::CollapsingHeader::new(format!("Ohne Aufspannung ({})", orphan.len()))
+            .id_salt("cam_setup_none")
+            .default_open(true)
+            .show(ui, |ui| show_operation_rows(ui, state, &orphan));
+    }
+    if let Some(id) = setup_click {
+        select_setup(state, id);
+    }
+}
+
+/// M56 — row action collected while drawing, applied after the loop.
+enum RowAction {
+    Select(crate::scene::object_id::OperationId),
+    Edit(crate::scene::object_id::OperationId),
+    PathVisible(CadObjectId, bool),
+    Enable(crate::scene::object_id::OperationId, bool),
+    Delete(crate::scene::object_id::OperationId),
+    /// Ctrl+click: toggle the row in the multi-selection.
+    Toggle(crate::scene::object_id::OperationId),
+    /// Shift+click: mark the rows from the anchor to this one.
+    Range(crate::scene::object_id::OperationId),
+    /// Right-click menu on a multi-selection.
+    EnableMany(Vec<crate::scene::object_id::OperationId>, bool),
+    DeleteMany(Vec<crate::scene::object_id::OperationId>),
+    /// Drag & drop: move before the second (`None`: to the end of the setup).
+    Move(crate::scene::object_id::OperationId, Option<crate::scene::object_id::OperationId>),
+}
+
+/// Operations marked in the browser besides the selected one (Ctrl / Shift
+/// click); the right-click menu acts on all of them.
+fn marked_ops_key() -> egui::Id {
+    egui::Id::new("browser_marked_ops")
+}
+
+/// Last row clicked without Shift: start of a Shift range.
+fn mark_anchor_key() -> egui::Id {
+    egui::Id::new("browser_mark_anchor")
+}
+
+/// Operation being dragged in the browser (reordering).
+fn dragged_op_key() -> egui::Id {
+    egui::Id::new("browser_dragged_op")
+}
+
+/// Two-line label of an operation row: name, then the details small and weak.
+fn op_row_text(ui: &egui::Ui, title: &str, details: &str, enabled: bool) -> egui::text::LayoutJob {
+    let style = ui.style();
+    let strong = if enabled {
+        style.visuals.text_color()
+    } else {
+        style.visuals.weak_text_color()
+    };
+    let weak = style.visuals.weak_text_color();
+    let strike = if enabled {
+        egui::Stroke::NONE
+    } else {
+        egui::Stroke::new(1.0_f32, weak)
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        title,
+        0.0,
+        egui::TextFormat {
+            font_id: egui::TextStyle::Body.resolve(style),
+            color: strong,
+            strikethrough: strike,
+            ..Default::default()
+        },
+    );
+    job.append(
+        &format!("\n{details}"),
+        0.0,
+        egui::TextFormat {
+            font_id: egui::TextStyle::Small.resolve(style),
+            color: weak,
+            strikethrough: strike,
+            ..Default::default()
+        },
+    );
+    job
+}
+
+/// Operation rows: status dot, path visibility, strategy icon, number + name,
+/// tool tag. Click selects, double click opens the dialog, right click menu.
+fn show_operation_rows(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    rows: &[(usize, crate::scene::object_id::OperationId)],
+) {
+    let mut action: Option<RowAction> = None;
+    let tokens = crate::ui::theme::tokens();
+    // A single click activates its operation (path, rest material: up to
+    // ~1 s) only after the double-click window: done at once, the next frame
+    // came too late for egui to see the second click (only the first
+    // operations — no prior paths — could be double-clicked).
+    let pending_key = egui::Id::new("op_row_pending_select");
+    let now = ui.input(|i| i.time);
+    let window = ui.ctx().options(|o| o.input_options.max_double_click_delay) + 0.05;
+    let pending: Option<(crate::scene::object_id::OperationId, f64)> =
+        ui.ctx().memory(|m| m.data.get_temp(pending_key)).flatten();
+    if let Some((id, at)) = pending {
+        if now - at >= window {
+            ui.ctx().memory_mut(|m| m.data.remove::<Option<(crate::scene::object_id::OperationId, f64)>>(pending_key));
+            if state.cam_engine.selected_operation == Some(id) {
+                let _ = state.select_operation_gui(id);
+            }
+        } else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(window - (now - at)));
+        }
+    }
+    // M61: a newly selected operation (browser, viewport, flow, CLI) is
+    // scrolled into view; its property branch opens only via its arrow.
+    let last_key = egui::Id::new("op_branch_last_selected");
+    let last: Option<crate::scene::object_id::OperationId> =
+        ui.ctx().memory(|m| m.data.get_temp(last_key)).flatten();
+    let sel = state.cam_engine.selected_operation;
+    let mut scroll_to = None;
+    if sel != last {
+        if let Some(id) = sel.filter(|id| rows.iter().any(|(_, r)| r == id)) {
+            scroll_to = Some(id);
+            ui.ctx().memory_mut(|m| m.data.insert_temp(last_key, sel));
+        } else if sel.is_none() {
+            ui.ctx().memory_mut(|m| m.data.insert_temp(last_key, sel));
+        }
+    }
+    let mut row_rects: Vec<(crate::scene::object_id::OperationId, egui::Rect)> = Vec::new();
+    // Multi-selection (Ctrl / Shift click): only operations that still exist.
+    let marked: Vec<crate::scene::object_id::OperationId> = ui
+        .ctx()
+        .memory(|m| m.data.get_temp::<Vec<crate::scene::object_id::OperationId>>(marked_ops_key()))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|id| state.cam_engine.operation(*id).is_some())
+        .collect();
+    let modifiers = ui.input(|i| i.modifiers);
+    for (i, oid) in rows.iter().map(|(i, id)| (*i, id)) {
+        let Some(op) = state.cam_engine.operation(*oid) else {
+            continue;
+        };
+        let selected = if marked.is_empty() {
+            state.cam_engine.selected_operation == Some(op.id)
+        } else {
+            marked.contains(&op.id)
+        };
+        let scene_oid = op
+            .toolpath_id
+            .and_then(|tid| state.cam.toolpath_objects.get(&tid).copied());
+        let local_vis = scene_oid
+            .and_then(|sid| state.scene.get(sid).map(|o| o.visible))
+            .unwrap_or(true);
+        let status = crate::app::op_status::op_status(&state.cam, op);
+        let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t));
+        let tool_tag = tool
+            .map(|t| match t.pocket {
+                Some(p) => format!("T{p} Ø{:.0}", t.diameter),
+                None => format!("Ø{:.1}", t.diameter),
+            })
+            .unwrap_or_else(|| "—".into());
+        let suffix = match &status {
+            crate::app::op_status::OpStatus::Disabled => Some("deaktiviert"),
+            crate::app::op_status::OpStatus::NothingToCut(_) => Some("nichts zu fräsen"),
+            crate::app::op_status::OpStatus::NoPath => Some("keine Bahn"),
+            crate::app::op_status::OpStatus::Outdated => Some("veraltet"),
+            _ if scene_oid.is_some() && !local_vis => Some("ausgeblendet"),
+            _ => None,
+        };
+        // Name on the first line; feature, status and tool on a second,
+        // smaller line ("Planfräsen — Planfläche F5" → "Planfräsen" / "Planfläche F5 · …").
+        let (head, feature) = match op.name.split_once(" — ") {
+            Some((h, f)) => (h, Some(f)),
+            None => (op.name.as_str(), None),
+        };
+        let details: Vec<&str> = feature
+            .into_iter()
+            .chain(suffix)
+            .chain(std::iter::once(tool_tag.as_str()))
+            .collect();
+        let text = op_row_text(
+            ui,
+            &format!("{}. {head}", i + 1),
+            &details.join(" · "),
+            op.enabled,
+        );
+        let tip = format!(
+            "{} · {} · {}{}\n{}",
+            op.kind.label(),
+            op.feasibility.label(),
+            status.label(),
+            status.reason().map(|r| format!(": {r}")).unwrap_or_default(),
+            tool.map(|t| t.name.as_str()).unwrap_or("kein Werkzeug")
+        );
+        let (op_id, enabled) = (op.id, op.enabled);
+        let kind = op.kind;
+        let branch = op_branch_rows(state, op);
+        // M61: the properties of the operation are its branch in the browser
+        // (no separate properties panel for operations).
+        let header = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(),
+            op_branch_id(op_id),
+            false,
+        );
+        header.show_header(ui, |ui| {
+            let (dot, resp) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.5, status.color(&tokens));
+            resp.on_hover_text(status.label());
+            let mut vis = local_vis;
+            let cb = ui
+                .add_enabled(scene_oid.is_some(), egui::Checkbox::new(&mut vis, ""))
+                .on_hover_text(if scene_oid.is_some() {
+                    "Bahn ein-/ausblenden"
+                } else {
+                    "keine Bahn"
+                });
+            if cb.changed() {
+                if let Some(sid) = scene_oid {
+                    action = Some(RowAction::PathVisible(sid, vis));
+                }
+            }
+            crate::ui::svg_icons::row_icon(
+                ui,
+                crate::ui::svg_icons::for_operation(kind),
+                16.0,
+                if enabled { 1.0 } else { 0.45 },
+            );
+            // Click selects, holding the button and dragging reorders.
+            let resp = ui
+                .selectable_label(selected, text)
+                .interact(Sense::drag())
+                .on_hover_text(tip);
+            if resp.drag_started() {
+                ui.ctx().memory_mut(|m| m.data.insert_temp(dragged_op_key(), Some(op_id)));
+            }
+            if resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+            row_rects.push((op_id, ui.min_rect()));
+            if scroll_to == Some(op_id) {
+                // Vertical only: the list also scrolls sideways, and a wide row
+                // must not shift it to the right.
+                // Only as far as needed (no alignment): a row clicked in view
+                // stays put, so the second click of a double click hits it.
+                let r = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), resp.rect.y_range());
+                ui.scroll_to_rect(r, None);
+            }
+            if resp.double_clicked() && !(modifiers.command || modifiers.shift) {
+                action = Some(RowAction::Edit(op_id));
+            } else if resp.clicked() {
+                action = Some(if modifiers.shift {
+                    RowAction::Range(op_id)
+                } else if modifiers.command {
+                    RowAction::Toggle(op_id)
+                } else {
+                    RowAction::Select(op_id)
+                });
+            }
+            // Right click on a row of the multi-selection: for all of them.
+            let many = (marked.len() > 1 && marked.contains(&op_id)).then(|| marked.clone());
+            if let Some(many) = many {
+                resp.context_menu(|ui| {
+                    let n = many.len();
+                    if ui.button(format!("{n} Operationen aktivieren")).clicked() {
+                        action = Some(RowAction::EnableMany(many.clone(), true));
+                        ui.close_menu();
+                    }
+                    if ui.button(format!("{n} Operationen deaktivieren")).clicked() {
+                        action = Some(RowAction::EnableMany(many.clone(), false));
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button(format!("{n} Operationen löschen")).clicked() {
+                        action = Some(RowAction::DeleteMany(many.clone()));
+                        ui.close_menu();
+                    }
+                });
+                return;
+            }
+            resp.context_menu(|ui| {
+                if ui.button("Bearbeiten…").clicked() {
+                    action = Some(RowAction::Edit(op_id));
+                    ui.close_menu();
+                }
+                if let Some(sid) = scene_oid {
+                    let l = if local_vis { "Bahn ausblenden" } else { "Bahn einblenden" };
+                    if ui.button(l).clicked() {
+                        action = Some(RowAction::PathVisible(sid, !local_vis));
+                        ui.close_menu();
+                    }
+                }
+                let l = if enabled { "Deaktivieren" } else { "Aktivieren" };
+                if ui.button(l).clicked() {
+                    action = Some(RowAction::Enable(op_id, !enabled));
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.button("Löschen").clicked() {
+                    action = Some(RowAction::Delete(op_id));
+                    ui.close_menu();
+                }
+            });
+        })
+        .body(|ui| {
+            egui::Grid::new(("op_branch_grid", op_id))
+                .num_columns(2)
+                .spacing(egui::vec2(10.0, 2.0))
+                .show(ui, |ui| {
+                    for (k, v) in &branch {
+                        ui.label(egui::RichText::new(*k).small().weak());
+                        ui.label(egui::RichText::new(v).small());
+                        ui.end_row();
+                    }
+                });
+            ui.push_id(("op_branch_safety", op_id), |ui| {
+                crate::ui::properties::show_operation_safety(ui, state, op_id);
+            });
+            if ui
+                .small_button("Bearbeiten…")
+                .on_hover_text("Operations-Fenster öffnen (auch Doppelklick)")
+                .clicked()
+            {
+                action = Some(RowAction::Edit(op_id));
+            }
+        });
+    }
+    // Drag & drop within these rows (one setup): a line where the operation
+    // lands; released → move.
+    let dragged: Option<crate::scene::object_id::OperationId> =
+        ui.ctx().memory(|m| m.data.get_temp(dragged_op_key())).flatten();
+    if let Some(d) = dragged.filter(|d| row_rects.iter().any(|(id, _)| id == d)) {
+        if let Some(p) = ui.ctx().pointer_latest_pos() {
+            let target = row_rects.iter().find(|(_, r)| p.y < r.center().y).map(|(id, _)| *id);
+            let y = match target {
+                Some(t) => row_rects.iter().find(|(id, _)| *id == t).map(|(_, r)| r.top()),
+                None => row_rects.last().map(|(_, r)| r.bottom()),
+            };
+            let x = row_rects.first().map(|(_, r)| (r.left(), r.right()));
+            if let (Some(y), Some((x0, x1))) = (y, x) {
+                ui.painter().hline(x0..=x1, y, egui::Stroke::new(2.0, tokens.accent));
+            }
+            if ui.input(|i| i.pointer.any_released()) {
+                ui.ctx().memory_mut(|m| m.data.remove::<Option<crate::scene::object_id::OperationId>>(dragged_op_key()));
+                if target != Some(d) {
+                    action = Some(RowAction::Move(d, target));
+                }
+            }
+        }
+    }
+    if ui.input(|i| i.pointer.any_released()) && action.is_none() {
+        // Released elsewhere (another setup, outside): nothing moves.
+        if dragged.is_some_and(|d| row_rects.iter().any(|(id, _)| *id == d)) {
+            ui.ctx().memory_mut(|m| m.data.remove::<Option<crate::scene::object_id::OperationId>>(dragged_op_key()));
+        }
+    }
+    match action {
+        Some(RowAction::Move(id, before)) => {
+            state.move_operation_in_order(id, before);
+        }
+        Some(RowAction::Toggle(id)) => {
+            let mut m = marked.clone();
+            if m.is_empty() {
+                m.extend(state.cam_engine.selected_operation.filter(|s| *s != id));
+            }
+            match m.iter().position(|x| *x == id) {
+                Some(p) => {
+                    m.remove(p);
+                }
+                None => m.push(id),
+            }
+            ui.ctx().memory_mut(|mem| {
+                mem.data.insert_temp(marked_ops_key(), m.clone());
+                mem.data.insert_temp(mark_anchor_key(), Some(id));
+            });
+            state.status = format!("{} Operationen markiert — Rechtsklick für Aktionen", m.len());
+        }
+        Some(RowAction::Range(id)) => {
+            let anchor: Option<crate::scene::object_id::OperationId> = ui
+                .ctx()
+                .memory(|mem| mem.data.get_temp(mark_anchor_key()))
+                .flatten()
+                .or(state.cam_engine.selected_operation);
+            let pos = |x: crate::scene::object_id::OperationId| rows.iter().position(|(_, r)| *r == x);
+            let m: Vec<_> = match (anchor.and_then(pos), pos(id)) {
+                (Some(a), Some(b)) => rows[a.min(b)..=a.max(b)].iter().map(|(_, r)| *r).collect(),
+                _ => vec![id],
+            };
+            ui.ctx().memory_mut(|mem| mem.data.insert_temp(marked_ops_key(), m.clone()));
+            state.status = format!("{} Operationen markiert — Rechtsklick für Aktionen", m.len());
+        }
+        Some(RowAction::EnableMany(ids, en)) => {
+            for id in &ids {
+                if let Some(op) = state.cam_engine.operation_mut(*id) {
+                    op.enabled = en;
+                }
+            }
+            state.status = format!("{} Operationen {}", ids.len(), if en { "aktiviert" } else { "deaktiviert" });
+        }
+        Some(RowAction::DeleteMany(ids)) => {
+            ui.ctx().memory_mut(|mem| mem.data.remove::<Vec<crate::scene::object_id::OperationId>>(marked_ops_key()));
+            state.delete_operations(&ids);
+        }
+        Some(RowAction::Select(id)) => {
+            ui.ctx().memory_mut(|mem| {
+                mem.data.remove::<Vec<crate::scene::object_id::OperationId>>(marked_ops_key());
+                mem.data.insert_temp(mark_anchor_key(), Some(id));
+            });
+            // M56: an open dialog follows the selection unless it has changes.
+            let dialog_other = state.op_dialog.as_ref().is_some_and(|d| d.op_id != id);
+            if dialog_other && state.op_dialog_dirty() {
+                state.status = "Operations-Dialog: erst OK oder Abbrechen".into();
+            } else {
+                // Selected at once; activated (Phase 10.5 path
+                // `select_operation_gui`) after the double-click window.
+                state.cam_engine.selected_operation = Some(id);
+                ui.ctx().memory_mut(|m| m.data.insert_temp(pending_key, Some((id, now))));
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(window));
+                if dialog_other {
+                    state.open_op_dialog(id);
+                }
+            }
+        }
+        Some(RowAction::Edit(id)) => {
+            if state.op_dialog.as_ref().is_some_and(|d| d.op_id != id) && state.op_dialog_dirty() {
+                state.status = "Operations-Dialog: erst OK oder Abbrechen".into();
+            } else {
+                ui.ctx().memory_mut(|m| m.data.remove::<Option<(crate::scene::object_id::OperationId, f64)>>(pending_key));
+                let _ = state.select_operation_gui(id);
+                state.open_op_dialog(id);
+            }
+        }
+        Some(RowAction::PathVisible(sid, vis)) => {
+            let _ = state.scene.set_visible(sid, vis);
+            state.status = if vis {
+                "Bahn eingeblendet".into()
+            } else {
+                "Bahn ausgeblendet".into()
+            };
+        }
+        Some(RowAction::Enable(id, en)) => {
+            if let Some(op) = state.cam_engine.operation_mut(id) {
+                op.enabled = en;
+            }
+            state.status = if en { "Operation aktiviert".into() } else { "Operation deaktiviert".into() };
+        }
+        Some(RowAction::Delete(id)) => {
+            // M76: with its toolpath; later paths become outdated.
+            state.delete_operation(id);
+        }
+        None => {}
+    }
+}
+
+/// M61 — id of the browser branch of an operation (stable across filters).
+pub fn op_branch_id(id: crate::scene::object_id::OperationId) -> egui::Id {
+    egui::Id::new(("op_branch", id))
+}
+
+/// M61 — property rows of an operation's browser branch (read-out only;
+/// editing happens in the operation window).
+pub fn op_branch_rows(
+    state: &AppState,
+    op: &crate::cam::operations::CamOperation,
+) -> Vec<(&'static str, String)> {
+    let tool = op
+        .tool_id
+        .and_then(|t| state.cam.tools.get(&t))
+        .map(|t| format!("{} · Ø{:.1}", t.name, t.diameter))
+        .unwrap_or_else(|| "(kein Werkzeug)".into());
+    let feat = state
+        .cam_engine
+        .feature(op.feature_id)
+        .map(|f| f.name.clone())
+        .unwrap_or_else(|| "—".into());
+    let setup = op
+        .setup_id
+        .and_then(|sid| state.cam_engine.setup(sid))
+        .map(|s| {
+            let slot = s.wcs_slot.label();
+            if s.name.contains(slot) {
+                s.name.clone()
+            } else {
+                format!("{} ({slot})", s.name)
+            }
+        })
+        .unwrap_or_else(|| "—".into());
+    vec![
+        ("Strategie", op.kind.label().to_string()),
+        ("Werkzeug", tool),
+        ("Feature", feat),
+        ("Aufspannung", setup),
+        ("Tiefe", format!("{:.2} mm", op.depth)),
+        ("Zustellung", format!("{:.2} mm", op.stepdown)),
+        ("Schrittweite", format!("{:.2} mm", op.stepover)),
+        ("F / S", format!("{:.0} mm/min · {:.0} 1/min", op.feed_rate, op.spindle_rpm)),
+        ("Aktiv", if op.enabled { "ja".into() } else { "nein".into() }),
+    ]
+}
+
+fn feature_label(f: &crate::cam::feature::CamFeature) -> String {
+    match f.kind {
+        crate::cam::feature::FeatureKind::Hole => format!(
+            "{} · {:.0}% · Ø{:.2}×{:.2}",
+            f.name,
+            f.confidence * 100.0,
+            f.dimensions.primary,
+            f.dimensions.depth
+        ),
+        crate::cam::feature::FeatureKind::Pocket | crate::cam::feature::FeatureKind::Slot => {
+            format!(
+                "{} · {:.0}% · {:.1}×{:.1}×{:.1}",
+                f.name,
+                f.confidence * 100.0,
+                f.dimensions.primary,
+                f.dimensions.secondary,
+                f.dimensions.depth
+            )
+        }
+        crate::cam::feature::FeatureKind::Boss => format!(
+            "{} · {:.0}% · Ø{:.1}×{:.1}",
+            f.name,
+            f.confidence * 100.0,
+            f.dimensions.primary,
+            f.dimensions.depth
+        ),
+        crate::cam::feature::FeatureKind::Contour => format!(
+            "{} · {:.0}% · L≈{:.0}",
+            f.name,
+            f.confidence * 100.0,
+            f.dimensions.primary
+        ),
+        _ => format!(
+            "{} · {:.0}% · {}",
+            f.name,
+            f.confidence * 100.0,
+            f.kind.label()
+        ),
+    }
+}
+
+/// M63 — tab row of the browser panel (underlined active tab).
+fn browser_tabs(ui: &mut egui::Ui, state: &mut AppState) {
+    use crate::app::state::BrowserTab;
+    let t = crate::ui::theme::tokens();
+    ui.horizontal(|ui| {
+        for tab in BrowserTab::ALL {
+            let active = state.browser_tab == tab;
+            let text = egui::RichText::new(tab.label()).color(if active { t.accent } else { t.text_dim });
+            let resp = ui.add(egui::Button::new(text).frame(false));
+            if active {
+                let r = resp.rect;
+                ui.painter().line_segment(
+                    [egui::pos2(r.left(), r.bottom() + 1.0), egui::pos2(r.right(), r.bottom() + 1.0)],
+                    egui::Stroke::new(2.0_f32, t.accent),
+                );
+            }
+            if resp.clicked() {
+                state.browser_tab = tab;
+            }
+            ui.add_space(6.0);
+        }
+    });
+    ui.separator();
+}
+
+/// M62 — id of the „Features“ folder of a body (stable, for auto-open).
+fn feat_folder_id(body_id: crate::scene::object_id::BodyId) -> egui::Id {
+    egui::Id::new(("tree_feat_folder", body_id.0))
+}
+
+/// M62 — id of the property branch of a feature.
+pub fn feat_branch_id(id: FeatureId) -> egui::Id {
+    egui::Id::new(("feat_branch", id))
+}
+
+fn set_open(ctx: &egui::Context, id: egui::Id, open: bool) {
+    let mut cs = CollapsingState::load_with_default_open(ctx, id, false);
+    cs.set_open(open);
+    cs.store(ctx);
+}
+
+/// M62 — a newly selected feature (browser, viewport pick, strategy tiles)
+/// opens its body folder once and is scrolled into view. Its property branch
+/// stays as it is — it opens only via its arrow.
+/// Not while an operation is selected (that selects the op's feature too).
+fn feature_to_reveal(ui: &egui::Ui, state: &AppState) -> Option<FeatureId> {
+    let key = egui::Id::new("feat_branch_last_selected");
+    let sel = if state.cam_engine.selected_operation.is_some() {
+        None
+    } else {
+        state.cam_engine.selected_feature
+    };
+    let last: Option<FeatureId> = ui.ctx().memory(|m| m.data.get_temp(key)).flatten();
+    if sel == last {
+        return None;
+    }
+    ui.ctx().memory_mut(|m| m.data.insert_temp(key, sel));
+    let id = sel?;
+    let f = state.cam_engine.feature(id)?;
+    set_open(ui.ctx(), feat_folder_id(f.body_id), true);
+    Some(id)
+}
+
+/// M62 — one feature row (active checkbox + label) with its property branch.
+fn feature_row(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    f: &crate::cam::feature::CamFeature,
+    reveal: Option<FeatureId>,
+    feat_select: &mut Option<FeatureId>,
+    feat_toggle: &mut Option<(FeatureId, bool)>,
+    feat_edit: &mut Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)>,
+) {
+    let selected = state.cam_engine.marked_features().contains(&f.id);
+    CollapsingState::load_with_default_open(ui.ctx(), feat_branch_id(f.id), false)
+        .show_header(ui, |ui| {
+            let mut en = f.enabled;
+            if ui
+                .checkbox(&mut en, "")
+                .on_hover_text("Feature aktiv")
+                .changed()
+            {
+                *feat_toggle = Some((f.id, en));
+            }
+            crate::ui::svg_icons::row_icon(
+                ui,
+                crate::ui::svg_icons::for_feature(f.kind),
+                16.0,
+                if f.enabled { 1.0 } else { 0.45 },
+            );
+            let resp = ui
+                .selectable_label(selected, feature_label(f))
+                .on_hover_text(format!("{} · Körper {}", f.kind.label(), f.body_id.0));
+            if reveal == Some(f.id) {
+                // Vertical only: the list also scrolls sideways, and a wide row
+                // must not shift it to the right.
+                let r = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), resp.rect.y_range());
+                ui.scroll_to_rect(r, Some(egui::Align::TOP));
+            }
+            if resp.clicked() {
+                *feat_select = Some(f.id);
+            }
+            // Hole Ø = core drill of a table thread, no thread yet: a hint,
+            // never an operation of its own (it can be a clearance hole).
+            let has_thread_op = state
+                .cam_engine
+                .operations
+                .iter()
+                .any(|o| o.feature_id == f.id && o.kind == crate::cam::OperationKind::ThreadMilling);
+            // The STEP file names the thread: that first.
+            if let Some(t) = f.step_thread.as_ref().filter(|_| !has_thread_op) {
+                let des = crate::cam::thread::designation(t.series, t.nominal_d, t.pitch);
+                let mut hover = if t.text.is_empty() {
+                    format!("Gewindezylinder im STEP: Ø{:.3}", t.nominal_d)
+                } else {
+                    format!("Gewindeangabe im STEP: „{}“", t.text)
+                };
+                if t.pitch_assumed {
+                    hover.push_str(&format!("\nSteigung {} ANGENOMMEN (Regelgewinde) — steht nicht in der Datei", t.pitch));
+                }
+                if t.length > 0.0 {
+                    hover.push_str(&format!("\nGewindelänge {:.2} mm", t.length));
+                }
+                if let Some(m) = t.modeled_d {
+                    hover.push_str(&format!("\nBohrung auf Nenn-Ø {m:.2} modelliert: gebohrt wird das Kernloch Ø{:.2}", f.dimensions.primary));
+                }
+                hover.push_str("\nKlick legt eine Gewindefräs-Operation an.");
+                let label = if t.pitch_assumed { format!("Gewinde {des}? (STEP, P angenommen)") } else { format!("Gewinde {des} (STEP)") };
+                if ui.small_button(label).on_hover_text(hover).clicked() {
+                    *feat_edit = Some((f.id, crate::ui::feature_branch::FeatureEdit::ThreadInCoreHole(t.series, t.nominal_d, t.pitch)));
+                }
+            } else if let Some((se, d, p)) = crate::cam::thread::core_hole_hint(f).filter(|_| !has_thread_op) {
+                let des = crate::cam::thread::designation(se, d, p);
+                if ui
+                    .small_button(format!("Kernloch {des}?"))
+                    .on_hover_text(format!(
+                        "Ø{:.2} passt zum Kernlochbohrer von {des} (D − P = Ø{:.3}). \
+                         Klick legt eine Gewindefräs-Operation an. Nur ein Hinweis: \
+                         derselbe Ø kann auch eine Durchgangsbohrung sein.",
+                        f.dimensions.primary,
+                        d - p
+                    ))
+                    .clicked()
+                {
+                    *feat_edit = Some((f.id, crate::ui::feature_branch::FeatureEdit::ThreadInCoreHole(se, d, p)));
+                }
+            }
+        })
+        .body(|ui| {
+            if let Some(e) = crate::ui::feature_branch::show(ui, state, f) {
+                *feat_edit = Some((f.id, e));
+            }
+        });
+}
+
+fn show_feature_children(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    body_id: crate::scene::object_id::BodyId,
+    feat_select: &mut Option<FeatureId>,
+    feat_toggle: &mut Option<(FeatureId, bool)>,
+    feat_edit: &mut Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)>,
+) {
+    let features: Vec<_> = state
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| f.body_id == body_id)
+        .cloned()
+        .collect();
+    if features.is_empty() {
+        return;
+    }
+    let reveal = feature_to_reveal(ui, state);
+    CollapsingState::load_with_default_open(ui.ctx(), feat_folder_id(body_id), false)
+        .show_header(ui, |ui| {
+            ui.label(egui::RichText::new(format!("Features ({})", features.len())).strong());
+        })
+        .body(|ui| {
+            for f in &features {
+                feature_row(ui, state, f, reveal, feat_select, feat_toggle, feat_edit);
+            }
+        });
+}
+
+/// M62 — features whose body is not part of the scene tree.
+fn show_orphan_features(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    feat_select: &mut Option<FeatureId>,
+    feat_toggle: &mut Option<(FeatureId, bool)>,
+    feat_edit: &mut Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)>,
+) {
+    let bodies: std::collections::HashSet<_> =
+        state.scene.objects.iter().filter_map(|o| o.cad_body_id).collect();
+    let orphans: Vec<_> = state
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| !bodies.contains(&f.body_id))
+        .cloned()
+        .collect();
+    if orphans.is_empty() {
+        return;
+    }
+    let reveal = feature_to_reveal(ui, state);
+    egui::CollapsingHeader::new(format!("Features ohne Körper ({})", orphans.len()))
+        .id_salt("tree_feat_orphans")
+        .default_open(true)
+        .show(ui, |ui| {
+            for f in &orphans {
+                feature_row(ui, state, f, reveal, feat_select, feat_toggle, feat_edit);
+            }
+        });
+}
+
+fn show_node(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    id: CadObjectId,
+    depth: u32,
+    select: &mut Option<(CadObjectId, bool)>,
+    toggle_vis: &mut Option<(CadObjectId, bool)>,
+    fit_id: &mut Option<CadObjectId>,
+    feat_select: &mut Option<FeatureId>,
+    feat_toggle: &mut Option<(FeatureId, bool)>,
+    feat_edit: &mut Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)>,
+) {
+    let Some(obj) = state.scene.get(id) else {
+        return;
+    };
+    // Library / preview cutters belong in the tool table, not the model structure.
+    if matches!(obj.kind, ObjectKind::CuttingTool | ObjectKind::ToolHolder) {
+        return;
+    }
+    let children = obj.children.clone();
+    let name = obj.name.clone();
+    let kind = obj.kind;
+    let kind_name = kind.display_name();
+    let local_vis = obj.visible;
+    let effective = state.scene.is_effectively_visible(id);
+    let selected = obj.selected;
+    let body_id = obj.cad_body_id;
+
+    let icon = crate::ui::svg_icons::for_object(kind);
+
+    let text = if effective {
+        name.clone()
+    } else {
+        format!("{name} (aus)")
+    };
+
+    let feat_count = body_id
+        .map(|bid| {
+            state
+                .cam_engine
+                .features
+                .iter()
+                .filter(|f| f.body_id == bid)
+                .count()
+        })
+        .unwrap_or(0);
+    let has_body_details = body_id.is_some()
+        && state
+            .document
+            .as_ref()
+            .and_then(|d| body_id.and_then(|b| d.find_body(b)))
+            .is_some();
+    let has_branch = !children.is_empty() || feat_count > 0 || has_body_details;
+
+    // M75: every object has a branch — at least its properties (the former
+    // properties panel). Leaves start closed.
+    if false {
+        // Leaf row — no collapse arrow.
+        ui.horizontal(|ui| {
+            ui.add_space(18.0); // align with rows that have a ▶
+            let mut vis = local_vis;
+            if ui
+                .checkbox(&mut vis, "")
+                .on_hover_text("Sichtbarkeit")
+                .changed()
+            {
+                *toggle_vis = Some((id, vis));
+            }
+            crate::ui::svg_icons::row_icon(ui, icon, 16.0, if effective { 1.0 } else { 0.45 });
+            let label = ui.selectable_label(selected, text).on_hover_text(kind_name);
+            if label.clicked() {
+                let multi = ui.input(|i| i.modifiers.command);
+                *select = Some((id, multi));
+            }
+            if label.double_clicked() {
+                *select = Some((id, false));
+                *fit_id = Some(id);
+            }
+        });
+        return;
+    }
+
+    let collapse_id = ui.make_persistent_id(("tree_node", id.0));
+    let default_open = depth < 2 && has_branch;
+    CollapsingState::load_with_default_open(ui.ctx(), collapse_id, default_open)
+        .show_header(ui, |ui| {
+            let mut vis = local_vis;
+            if ui
+                .checkbox(&mut vis, "")
+                .on_hover_text("Sichtbarkeit")
+                .changed()
+            {
+                *toggle_vis = Some((id, vis));
+            }
+            crate::ui::svg_icons::row_icon(ui, icon, 16.0, if effective { 1.0 } else { 0.45 });
+            let label = ui.selectable_label(selected, text).on_hover_text(kind_name);
+            if label.clicked() {
+                let multi = ui.input(|i| i.modifiers.command);
+                *select = Some((id, multi));
+            }
+            if label.double_clicked() {
+                *select = Some((id, false));
+                *fit_id = Some(id);
+            }
+            if feat_count > 0 {
+                ui.weak(format!("({feat_count})"));
+            }
+        })
+        .body(|ui| {
+            egui::CollapsingHeader::new(egui::RichText::new("Eigenschaften").small())
+                .id_salt(("obj_props", id.0))
+                .default_open(false)
+                .show(ui, |ui| {
+                    crate::ui::properties::show_object_props(ui, state, id);
+                });
+            for child in &children {
+                show_node(
+                    ui,
+                    state,
+                    *child,
+                    depth + 1,
+                    select,
+                    toggle_vis,
+                    fit_id,
+                    feat_select,
+                    feat_toggle,
+                    feat_edit,
+                );
+            }
+            if let Some(body_id) = body_id {
+                if let Some(doc) = &state.document {
+                    if let Some(body) = doc.find_body(body_id) {
+                        ui.weak(format!(
+                            "{} Flächen · {} Kanten · {} Vertices",
+                            body.faces.len(),
+                            body.edges.len(),
+                            body.vertices.len()
+                        ));
+                    }
+                }
+                show_feature_children(ui, state, body_id, feat_select, feat_toggle, feat_edit);
+            }
+        });
+}

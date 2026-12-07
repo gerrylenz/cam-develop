@@ -1,0 +1,113 @@
+//! Machining operations — parameters consumed by Phase-9 toolpath generation.
+
+mod adaptive;
+mod chamfer;
+mod contour;
+mod drilling;
+mod entry;
+mod facing;
+mod operation;
+mod pocket;
+mod slot;
+mod stock_clearing;
+mod threed_finishing;
+
+pub use adaptive::adaptive_clearing_defaults;
+pub use contour::contour_defaults;
+pub use drilling::drilling_defaults;
+pub use entry::{EntryOption, current_entry, entry_options};
+pub use facing::facing_defaults;
+pub use operation::{BoreFinish, CamOperation, ChamferParams, FacePattern, FaceRegion, EntryParams, EntrySide, FinishPasses, HoldingTabs, LeadStrategy, OperationKind, RoughFinish};
+pub use pocket::pocket_defaults;
+pub use slot::slot_defaults;
+pub use stock_clearing::stock_clearing_defaults;
+pub use threed_finishing::threed_finishing_defaults;
+pub use chamfer::chamfer_defaults;
+
+use crate::cam::feature::{CamFeature, FeatureKind};
+use crate::scene::object_id::{FeatureId, OperationId, SetupId, ToolId};
+
+/// Build a default operation for a recognized feature kind.
+pub fn defaults_for_feature(
+    id: OperationId,
+    feature: &CamFeature,
+    tool_id: Option<ToolId>,
+    setup_id: Option<SetupId>,
+) -> CamOperation {
+    let kind = match feature.kind {
+        FeatureKind::PlanarFace => OperationKind::FaceMilling,
+        FeatureKind::Pocket => OperationKind::PocketMilling,
+        FeatureKind::Contour => OperationKind::ContourMilling,
+        FeatureKind::Slot => OperationKind::SlotMilling,
+        FeatureKind::Hole => OperationKind::Drilling,
+        FeatureKind::Chamfer => OperationKind::Chamfering,
+        FeatureKind::Engraving => OperationKind::Engraving,
+        FeatureKind::Boss | FeatureKind::Other => OperationKind::ContourMilling,
+    };
+    defaults_for_feature_as(id, feature, kind, tool_id, setup_id)
+}
+
+/// [`defaults_for_feature`] with a chosen kind (a strategy tile, e.g.
+/// Gewindefräsen on a hole).
+pub fn defaults_for_feature_as(
+    id: OperationId,
+    feature: &CamFeature,
+    kind: OperationKind,
+    tool_id: Option<ToolId>,
+    setup_id: Option<SetupId>,
+) -> CamOperation {
+    let mut op = defaults_for_kind(id, feature.id, kind);
+    op.tool_id = tool_id;
+    op.setup_id = setup_id;
+    if feature.dimensions.depth > 0.0 {
+        op.depth = feature.dimensions.depth;
+    }
+    op.approach = feature.orientation.normalize_or_zero();
+    op
+}
+
+/// Convenience when only the feature id/kind are known.
+pub fn defaults_for_kind(
+    id: OperationId,
+    feature_id: FeatureId,
+    kind: OperationKind,
+) -> CamOperation {
+    match kind {
+        OperationKind::FaceMilling => facing_defaults(id, feature_id),
+        OperationKind::PocketMilling => pocket_defaults(id, feature_id),
+        OperationKind::ContourMilling => contour_defaults(id, feature_id),
+        OperationKind::SlotMilling => slot_defaults(id, feature_id),
+        OperationKind::Drilling => drilling_defaults(id, feature_id),
+        OperationKind::StockClearing => stock_clearing_defaults(id, feature_id),
+        OperationKind::AdaptiveClearing => adaptive_clearing_defaults(id, feature_id),
+        OperationKind::ThreeDFinishing => threed_finishing_defaults(id, feature_id),
+        OperationKind::Chamfering => chamfer_defaults(id, feature_id),
+        OperationKind::ThreadMilling => thread_defaults(id, feature_id),
+        OperationKind::Engraving => engraving_defaults(id, feature_id),
+    }
+}
+
+/// Gravieren: along the stroke centre lines, layers ≤ ap, pendulum ramp
+/// along the stroke (accepted 2026-12-06); cutting values by formula.
+pub fn engraving_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = CamOperation::base(id, OperationKind::Engraving, "Gravieren", feature_id);
+    op.stepdown = 0.2;
+    op.stepover = 0.0;
+    op.feed_rate = 300.0;
+    op.spindle_rpm = 12000.0;
+    op.lead_in = LeadStrategy::Ramp;
+    op.rough_finish = RoughFinish::Single;
+    op
+}
+
+/// Gewindefräsen: one ride per radial pass; feed and speed from the tool.
+pub fn thread_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = CamOperation::base(id, OperationKind::ThreadMilling, "Gewindefräsen", feature_id);
+    op.stepdown = 0.0;
+    op.stepover = 0.0;
+    op.feed_rate = 300.0;
+    op.spindle_rpm = 6000.0;
+    op.lead_in = LeadStrategy::Helix;
+    op.rough_finish = RoughFinish::Single;
+    op
+}

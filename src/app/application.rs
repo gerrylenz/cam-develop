@@ -1,0 +1,2570 @@
+use crate::app::state::{AppState, RibbonTab};
+use crate::cad::geometry::CadDocument;
+use crate::cad::import_worker;
+use crate::renderer::gpu::CadGpuRenderer;
+use crate::scene::scene::Scene;
+use crate::ui::window_prefs::WindowPrefs;
+use crate::ui::{
+    cam_panel, dialogs, error_modal, model_tree, properties, shell, shortcuts, status_bar, theme,
+    toolbar,
+};
+use crate::viewport;
+use crate::viewport::overlays::{CamOverlayOpts, ToolPreview};
+use eframe::egui;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+enum ImportMsg {
+    Done {
+        document: CadDocument,
+        scene: Scene,
+        duration: Duration,
+        path: std::path::PathBuf,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+pub struct CamApplication {
+    state: AppState,
+    importing: bool,
+    pending_open: Option<std::path::PathBuf>,
+    /// Pose and note of the running import (re-import in a new pose).
+    import_pose: Option<glam::DMat4>,
+    import_note: Option<String>,
+    import_rx: Option<Receiver<ImportMsg>>,
+    /// Auto-Plan on its worker thread, with the progress card.
+    plan_run: Option<crate::app::plan_progress::PlanRun>,
+    /// „Bahnen berechnen“ on its worker thread, with the progress card.
+    paths_run: Option<crate::app::plan_progress::PathsRun>,
+    gpu: Option<CadGpuRenderer>,
+    window_prefs: WindowPrefs,
+    /// Re-apply maximize/geometry for this many frames (Wayland often ignores the first).
+    window_place_retries: u8,
+    /// Quit guard: the dialog „ungespeicherte Werkzeugänderungen“ is open.
+    quit_prompt: bool,
+    /// The user chose to quit despite unsaved tool changes (or saved).
+    quit_confirmed: bool,
+    last_window_capture: Instant,
+    /// Wall-clock mark for playback `dt` (egui `stable_dt` can stay 0 under continuous repaint).
+    last_playback_instant: Instant,
+    /// After STEP import + recognition: Rohteil → Auto-Plan → Bahnen (same ribbon code path).
+    auto_plan_after_import: bool,
+    pending_auto_plan: bool,
+    /// After auto-plan + playback-view: seek progress ∈ [0,1] (Phase 9.2 GUI abnahme).
+    seek_playback_after_plan: Option<f64>,
+    /// Phase 10.4: synthetic RestVolume3D demo `(kind, cell_mm)`.
+    pending_restmesh_demo: Option<(String, f64)>,
+    /// Phase 13.2: run Restbearbeitung GUI sequence once content is ready.
+    pending_rest_preflight_demo: bool,
+    rest_preflight_demo_attempts: u8,
+    /// Phase 13.4: Contour rest GUI path with commit + screenshots (stages 0..3).
+    pending_rest_contour_demo: bool,
+    /// Phase 13.14: same GUI path but AdaptiveClearing + phase13_14 artefacts.
+    rest_adaptive_demo: bool,
+    rest_contour_demo_stage: u8,
+    rest_contour_demo_attempts: u8,
+    /// Phase 13.5: multi-strategy global rest GUI path (stages 0..4).
+    pending_rest_global_demo: bool,
+    rest_global_demo_stage: u8,
+    rest_global_demo_attempts: u8,
+    /// Phase 13.7: same pipeline as global demo, artefacts under phase13_7/gui.
+    rest_access_demo: bool,
+    /// After demo: request egui viewport screenshot to this path.
+    pending_gui_screenshot: Option<std::path::PathBuf>,
+    /// When a screenshot finishes, continue Contour demo at this stage (if any).
+    rest_contour_after_shot: Option<u8>,
+    /// When a screenshot finishes, continue Global demo at this stage (if any).
+    rest_global_after_shot: Option<u8>,
+    /// Phase 10.5: after auto-plan / demo, select ops by 1-based tree index via GUI callback.
+    pending_select_ops: Vec<usize>,
+    /// Phase 10.5: camera view after content is ready (`iso|top|side|detail|section`).
+    pending_camera_view: Option<String>,
+    /// Phase 10.5: exit after this wall-clock delay (screenshot automation).
+    auto_exit_at: Option<Instant>,
+    /// Displays were switched by a command line option (not stored).
+    display_forced: bool,
+    /// Optional append-only sync log path.
+    sync_log_path: Option<std::path::PathBuf>,
+    /// Phase 14.25: run path collision scan once toolpaths are ready.
+    pending_auto_path_scan: bool,
+}
+
+impl CamApplication {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::apply(&cc.egui_ctx);
+
+        let gpu = cc
+            .wgpu_render_state
+            .as_ref()
+            .map(|rs| CadGpuRenderer::new(rs.device.clone(), rs.queue.clone(), rs.target_format));
+
+        let mut state = AppState::new();
+        let mut window_prefs = WindowPrefs::default();
+        if let Some(storage) = cc.storage {
+            if let Some(offsets) = eframe::get_value(storage, "ui.card_offsets") {
+                state.card_offsets = offsets;
+            }
+            if let Some(w) = eframe::get_value::<f32>(storage, "ui.browser_width") {
+                state.browser_width = w.clamp(170.0, 620.0);
+            }
+            if let Some(w) = eframe::get_value::<f32>(storage, "ui.props_width") {
+                state.props_width = w.clamp(160.0, 480.0);
+            }
+            if let Some(h) = eframe::get_value::<f32>(storage, "ui.browser_height") {
+                state.browser_card_height = h;
+            }
+            if let Some(h) = eframe::get_value::<f32>(storage, "ui.props_height") {
+                state.props_card_height = h;
+            }
+            if let Some(d) = eframe::get_value::<crate::cam::display_settings::DisplaySettings>(
+                storage,
+                "ui.display",
+            ) {
+                d.apply(&mut state.cam);
+                crate::cam::rest_volume3d::set_fine_display(state.cam.rest_fine_display);
+            }
+            if let Some(v) = eframe::get_value(storage, "ui.stock_spec") {
+                state.stock_spec = v;
+            }
+            if let Some(v) = eframe::get_value::<bool>(storage, "ui.place_on_table_on_import") {
+                state.place_on_table_on_import = v;
+            }
+            // Setup → Achsen / Futter: clamping length and end of the part.
+            if let Some(v) = eframe::get_value::<f64>(storage, "ui.mount_clamp_len") {
+                state.mount_clamp_len = v.clamp(0.0, 500.0);
+            }
+            if let Some(v) = eframe::get_value::<bool>(storage, "ui.mount_flip") {
+                state.mount_flip = v;
+            }
+            if let Some(v) = eframe::get_value::<Option<f64>>(storage, "ui.outside_clearance") {
+                state.cam.entry_outside_clearance = v.map(|x| x.max(0.0));
+            }
+            if let Some(tab) = eframe::get_value(storage, "ui.ribbon_tab") {
+                state.ribbon_tab = tab;
+            }
+            if let Some(wp) = eframe::get_value(storage, WindowPrefs::STORAGE_KEY) {
+                window_prefs = wp;
+            }
+        }
+
+        // Load bundled T-slot table immediately (no Rohteil required).
+        match state.cam.add_machine_table(&mut state.scene) {
+            Ok(_) => {
+                state.meshes_dirty = true;
+                state.status = "Tisch geladen".into();
+            }
+            Err(err) => {
+                eprintln!("cam-develop: Tisch nicht geladen: {err}");
+                state.status = format!("Tisch fehlt: {err}");
+            }
+        }
+
+        // Axes of the machine from the Setup window.
+        state.cam_engine.machine_kinematics = state.cam.tool_library.machine.kinematics;
+        // Session tools = persistent tool table (Auto-Plan / Bahnen pick from here).
+        match state.cam.sync_tools_from_library(&mut state.scene) {
+            Ok(()) => {
+                state.meshes_dirty = true;
+                let n = state.cam.tools.len();
+                if n > 0 {
+                    state.status = format!("Tisch geladen · {n} Werkzeuge aus Tabelle");
+                }
+            }
+            Err(err) => {
+                eprintln!("cam-develop: Werkzeugtabelle: {err}");
+            }
+        }
+
+        // Auto-Plan from the ribbon: worker thread with a progress card.
+        state.async_plan = true;
+
+        Self {
+            state,
+            plan_run: None,
+            paths_run: None,
+            importing: false,
+            pending_open: None,
+            import_pose: None,
+            import_note: None,
+            import_rx: None,
+            gpu,
+            window_prefs,
+            // Wayland/KWin: create-time maximize is often ignored; keep pushing for a few frames.
+            window_place_retries: 12,
+            quit_prompt: false,
+            quit_confirmed: false,
+            last_window_capture: Instant::now(),
+            last_playback_instant: Instant::now(),
+            auto_plan_after_import: false,
+            pending_auto_plan: false,
+            seek_playback_after_plan: None,
+            pending_restmesh_demo: None,
+            pending_rest_preflight_demo: false,
+            rest_preflight_demo_attempts: 0,
+            pending_rest_contour_demo: false,
+            rest_adaptive_demo: false,
+            rest_contour_demo_stage: 0,
+            rest_contour_demo_attempts: 0,
+            pending_rest_global_demo: false,
+            rest_global_demo_stage: 0,
+            rest_global_demo_attempts: 0,
+            rest_access_demo: false,
+            pending_gui_screenshot: None,
+            rest_contour_after_shot: None,
+            rest_global_after_shot: None,
+            pending_select_ops: Vec::new(),
+            pending_camera_view: None,
+            auto_exit_at: None,
+            display_forced: false,
+            sync_log_path: None,
+            pending_auto_path_scan: false,
+        }
+    }
+
+    /// Phase 14.25 — queue offline path collision scan after plan/select.
+    pub fn queue_auto_path_scan(&mut self) {
+        self.pending_auto_path_scan = true;
+    }
+
+    /// Phase 13.2: queue CAM-panel Restbearbeitung sequence (Vorabprüfung visible).
+    pub fn queue_rest_preflight_demo(&mut self) {
+        self.pending_rest_preflight_demo = true;
+        self.rest_preflight_demo_attempts = 0;
+    }
+
+    /// Phase 13.4: Contour rest GUI — Diagnose → Contour-Kandidat → Preflight →
+    /// Screenshot → Commit → erneute Diagnose → Screenshot → Reject-Anzeige.
+    pub fn queue_rest_contour_demo(&mut self) {
+        self.pending_rest_contour_demo = true;
+        self.rest_adaptive_demo = false;
+        self.rest_contour_demo_stage = 0;
+        self.rest_contour_demo_attempts = 0;
+        self.rest_contour_after_shot = None;
+    }
+
+    /// Phase 13.14: same GUI sequence with AdaptiveClearing.
+    pub fn queue_rest_adaptive_demo(&mut self) {
+        self.pending_rest_contour_demo = true;
+        self.rest_adaptive_demo = true;
+        self.rest_contour_demo_stage = 0;
+        self.rest_contour_demo_attempts = 0;
+        self.rest_contour_after_shot = None;
+    }
+
+    /// Phase 13.5: Global planen → Nächster Schritt → Screenshot → Schritt übernehmen → Screenshot.
+    pub fn queue_rest_global_demo(&mut self) {
+        self.pending_rest_global_demo = true;
+        self.rest_global_demo_stage = 0;
+        self.rest_global_demo_attempts = 0;
+        self.rest_global_after_shot = None;
+        self.rest_access_demo = false;
+    }
+
+    /// Phase 13.7: accessibility/collision GUI demo (writes under phase13_7/gui).
+    pub fn queue_rest_access_demo(&mut self) {
+        self.queue_rest_global_demo();
+        self.rest_access_demo = true;
+    }
+
+    /// When true, the next successful STEP import runs Rohteil + Auto-Plan + Bahnen.
+    pub fn set_auto_plan_after_import(&mut self, enabled: bool) {
+        self.auto_plan_after_import = enabled;
+    }
+
+    /// Seek playback progress after `--auto-plan` prepares the feature view (0=start, 1=end).
+    pub fn set_seek_playback_after_plan(&mut self, progress: Option<f64>) {
+        self.seek_playback_after_plan = progress.map(|p| p.clamp(0.0, 1.0));
+    }
+
+    /// Queue a STEP path for import on the next UI tick (e.g. `--open`).
+    pub fn queue_open(&mut self, path: std::path::PathBuf) {
+        self.pending_open = Some(path);
+    }
+
+    /// Phase 10.4: queue synthetic RestVolume3D demo (kind, cell_mm) on next tick.
+    pub fn queue_restmesh_demo(&mut self, kind: String, cell_mm: f64) {
+        self.pending_restmesh_demo = Some((kind, cell_mm));
+    }
+
+    /// Phase 10.5: queue 1-based operation indices to select via GUI callback after plan/demo.
+    pub fn queue_select_ops(&mut self, indices: Vec<usize>) {
+        self.pending_select_ops = indices;
+    }
+
+    /// Phase 10.5: `iso|top|side|detail|section` after content is ready.
+    pub fn queue_camera_view(&mut self, view: String) {
+        self.pending_camera_view = Some(view);
+    }
+
+    /// Phase 10.5: quit after `ms` for screenshot automation.
+    pub fn set_auto_exit_ms(&mut self, ms: u64) {
+        self.auto_exit_at = Some(Instant::now() + Duration::from_millis(ms));
+    }
+
+    /// Phase 14.32.3 Korrektur 2 — hide Restmaterial mesh so Feed/Rapid overlays are readable.
+    pub fn set_hide_restmaterial(&mut self, hide: bool) {
+        if hide {
+            self.state.cam.show_remaining_mesh = false;
+            self.display_forced = true;
+        }
+    }
+
+    /// Phase 14.24 — CLI visibility for safety overlays (no CAM mutation).
+    /// `spec`: `all` | `none` | comma list of `keepouts`,`islands`,`uncertain`.
+    pub fn set_safety_overlay_visibility(&mut self, spec: &str) {
+        let s = spec.trim().to_ascii_lowercase();
+        if s.is_empty() || s == "all" {
+            self.state.cam.show_keepouts = true;
+            self.state.cam.show_material_islands = true;
+            self.state.cam.show_uncertain = true;
+            return;
+        }
+        if s == "none" || s == "off" {
+            self.state.cam.show_keepouts = false;
+            self.state.cam.show_material_islands = false;
+            self.state.cam.show_uncertain = false;
+            return;
+        }
+        self.state.cam.show_keepouts = false;
+        self.state.cam.show_material_islands = false;
+        self.state.cam.show_uncertain = false;
+        for part in s.split(',') {
+            match part.trim() {
+                "keepouts" | "keepout" => self.state.cam.show_keepouts = true,
+                "islands" | "island" | "material" => self.state.cam.show_material_islands = true,
+                "uncertain" | "warn" => self.state.cam.show_uncertain = true,
+                _ => {}
+            }
+        }
+    }
+
+    /// Phase 14.25 — CLI visibility for collision diagnostic overlays (no CAM mutation).
+    /// `spec`: `all` | `none` | comma list of `collisions`,`clearance`,`uncertain`,`segments`.
+    pub fn set_collision_overlay_visibility(&mut self, spec: &str) {
+        let s = spec.trim().to_ascii_lowercase();
+        if s.is_empty() || s == "all" {
+            self.state.cam.show_collisions = true;
+            self.state.cam.show_clearance_warnings = true;
+            self.state.cam.show_uncertain_collisions = true;
+            self.state.cam.show_collision_segments = true;
+            return;
+        }
+        if s == "none" || s == "off" {
+            self.state.cam.show_collisions = false;
+            self.state.cam.show_clearance_warnings = false;
+            self.state.cam.show_uncertain_collisions = false;
+            self.state.cam.show_collision_segments = false;
+            return;
+        }
+        self.state.cam.show_collisions = false;
+        self.state.cam.show_clearance_warnings = false;
+        self.state.cam.show_uncertain_collisions = false;
+        self.state.cam.show_collision_segments = false;
+        for part in s.split(',') {
+            match part.trim() {
+                "collisions" | "collision" | "confirmed" => self.state.cam.show_collisions = true,
+                "clearance" | "nearmiss" | "near-miss" => {
+                    self.state.cam.show_clearance_warnings = true
+                }
+                "uncertain" | "warn" => self.state.cam.show_uncertain_collisions = true,
+                "segments" | "segment" => self.state.cam.show_collision_segments = true,
+                _ => {}
+            }
+        }
+    }
+
+    pub fn set_sync_log_path(&mut self, path: std::path::PathBuf) {
+        self.sync_log_path = Some(path);
+    }
+
+    fn append_sync_log(&self, line: &str) {
+        let Some(path) = self.sync_log_path.as_ref() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+
+    /// Phase 13.2 GUI sequence — same CamSession methods as CAM-panel buttons.
+    fn run_pending_rest_preflight_demo(&mut self, ctx: &egui::Context) {
+        if !self.pending_rest_preflight_demo {
+            return;
+        }
+        if self.importing || self.pending_open.is_some() || self.pending_auto_plan {
+            ctx.request_repaint();
+            return;
+        }
+        if self.state.cam.pending_seek_progress.is_some() {
+            ctx.request_repaint();
+            return;
+        }
+        if self.state.document.is_none() {
+            self.rest_preflight_demo_attempts = self.rest_preflight_demo_attempts.saturating_add(1);
+            if self.rest_preflight_demo_attempts > 120 {
+                self.pending_rest_preflight_demo = false;
+                self.append_sync_log("REST_PREFLIGHT_DEMO FAIL: kein STEP-Dokument");
+                eprintln!("cam-develop: rest-preflight-demo: kein Dokument");
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if self.state.cam.stock.is_none() {
+            self.append_sync_log("REST_PREFLIGHT_DEMO FAIL: kein Rohteil");
+            self.pending_rest_preflight_demo = false;
+            return;
+        }
+        // Guarantee a RemainingMaterial slab for the GUI sequence: expand stock in +X
+        // and rebuild a virgin RestVolume3D (no toolpath carve) so Soll/Ist sees rest.
+        {
+            // One-sided +X overhang (Phase 13.1/13.2 E2E geometry) — avoids a ring
+            // silhouette that StockClearing would expand over the Soll.
+            let finished = self
+                .state
+                .document
+                .as_ref()
+                .and_then(|d| d.bounding_box)
+                .unwrap_or_else(|| self.state.cam.stock.as_ref().unwrap().aabb);
+            let pad = 12.0;
+            let aabb = crate::geometry::bounding_box::Aabb {
+                min: finished.min,
+                max: glam::dvec3(finished.max.x + pad, finished.max.y, finished.max.z),
+            };
+            match self
+                .state
+                .cam
+                .set_stock_from_aabb(&mut self.state.scene, aabb, 0.0)
+            {
+                Ok(_) => {
+                    // Virgin Occupancy only — do not carve planned toolpaths for this demo.
+                    if let Some(stock) = self.state.cam.stock.clone() {
+                        let vol =
+                            crate::cam::rest_volume3d::RestVolume3D::from_stock_ex(&stock, 1.5, 48);
+                        self.state.cam.rest3d = Some(vol);
+                        self.state.cam.invalidate_rest_material_comparison();
+                    }
+                    {
+                        use crate::cam::tool::{CuttingToolSpec, ToolKind};
+                        use crate::scene::object_id::ToolId;
+                        let id = ToolId(13_200);
+                        let mut t = CuttingToolSpec::end_mill(id, "Demo-EM2", 2.0);
+                        t.flute_length = 80.0;
+                        t.overall_length = 100.0;
+                        t.kind = ToolKind::EndMill;
+                        self.state.cam.tools.insert(id, t);
+                    }
+                    self.append_sync_log(&format!(
+                        "REST_PREFLIGHT_DEMO side_slab +{pad}mm X · virgin RestVolume3D · Demo-EM2"
+                    ));
+                }
+                Err(e) => {
+                    self.append_sync_log(&format!("REST_PREFLIGHT_DEMO FAIL stock: {e}"));
+                    self.pending_rest_preflight_demo = false;
+                    return;
+                }
+            }
+        }
+        self.state.ribbon_tab = RibbonTab::Pruefen;
+        self.state.cam.show_rest_components = true;
+        self.state.cam.show_deviation_overlay = true;
+
+        eprintln!("cam-develop: rest-preflight-demo: 1 Soll/Ist-Diagnose");
+        let cmp_msg = {
+            let doc = self.state.document.as_ref().unwrap();
+            match self
+                .state
+                .cam
+                .run_rest_material_comparison(doc, &self.state.scene)
+            {
+                Ok(m) => m,
+                Err(e) => {
+                    self.append_sync_log(&format!("REST_PREFLIGHT_DEMO FAIL diagnose: {e}"));
+                    self.state.status = format!("Demo Diagnose: {e}");
+                    self.pending_rest_preflight_demo = false;
+                    return;
+                }
+            }
+        };
+        self.append_sync_log(&format!("REST_PREFLIGHT_DEMO diagnose: {cmp_msg}"));
+
+        eprintln!("cam-develop: rest-preflight-demo: 2 Komponenten");
+        let comp_msg = match self.state.cam.extract_rest_material_components() {
+            Ok(m) => m,
+            Err(e) => {
+                self.append_sync_log(&format!("REST_PREFLIGHT_DEMO FAIL components: {e}"));
+                self.state.status = format!("Demo Komponenten: {e}");
+                self.pending_rest_preflight_demo = false;
+                return;
+            }
+        };
+        self.append_sync_log(&format!("REST_PREFLIGHT_DEMO components: {comp_msg}"));
+
+        eprintln!("cam-develop: rest-preflight-demo: 3 Kandidaten");
+        let cand_msg = {
+            let doc = self.state.document.as_ref().unwrap();
+            match self.state.cam.evaluate_rest_machining_candidates(doc) {
+                Ok(m) => m,
+                Err(e) => {
+                    self.append_sync_log(&format!("REST_PREFLIGHT_DEMO FAIL candidates: {e}"));
+                    self.state.status = format!("Demo Kandidaten: {e}");
+                    self.pending_rest_preflight_demo = false;
+                    return;
+                }
+            }
+        };
+        self.append_sync_log(&format!("REST_PREFLIGHT_DEMO candidates: {cand_msg}"));
+
+        // Prefer Demo-EM2 (Ø2) when present.
+        let idx = self
+            .state
+            .cam
+            .rest_candidates
+            .iter()
+            .position(|c| {
+                c.tool_name.as_deref() == Some("Demo-EM2")
+                    && matches!(
+                        c.status,
+                        crate::cam::rest_machining::RestMachiningStatus::Feasible
+                            | crate::cam::rest_machining::RestMachiningStatus::Limited
+                    )
+            })
+            .or_else(|| {
+                self.state.cam.rest_candidates.iter().position(|c| {
+                    matches!(
+                        c.status,
+                        crate::cam::rest_machining::RestMachiningStatus::Feasible
+                            | crate::cam::rest_machining::RestMachiningStatus::Limited
+                    )
+                })
+            });
+        self.state.cam.selected_rest_candidate = idx;
+        eprintln!("cam-develop: rest-preflight-demo: 4 Vorabprüfung");
+        match idx {
+            Some(i) => {
+                let doc = self.state.document.as_ref().unwrap();
+                match self
+                    .state
+                    .cam
+                    .preflight_rest_candidate(i, doc, &self.state.scene)
+                {
+                    Ok(m) => {
+                        self.append_sync_log(&format!("REST_PREFLIGHT_DEMO preflight: {m}"));
+                        self.state.status = format!("Demo Preflight: {m}");
+                    }
+                    Err(e) => {
+                        self.append_sync_log(&format!("REST_PREFLIGHT_DEMO FAIL preflight: {e}"));
+                        self.state.status = format!("Demo Preflight: {e}");
+                    }
+                }
+            }
+            None => {
+                let statuses: Vec<_> = self
+                    .state
+                    .cam
+                    .rest_candidates
+                    .iter()
+                    .map(|c| c.status.label_de())
+                    .collect();
+                self.append_sync_log(&format!(
+                    "REST_PREFLIGHT_DEMO no_feasible statuses={statuses:?}"
+                ));
+                self.state.status =
+                    "Demo: kein machbarer Kandidat (Ablehnung sichtbar im Panel)".into();
+            }
+        }
+
+        // Do not auto-commit — Übernehmen remains an explicit user action.
+        self.append_sync_log("REST_PREFLIGHT_DEMO OK (commit bewusst nicht automatisch)");
+        self.pending_rest_preflight_demo = false;
+        self.state.meshes_dirty = true;
+        let shot = crate::cam::cache_dir().join("phase13_2/gui/02_preflight_panel.png");
+        self.pending_gui_screenshot = Some(shot);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        ctx.request_repaint();
+    }
+
+    fn run_pending_rest_contour_demo(&mut self, ctx: &egui::Context) {
+        if !self.pending_rest_contour_demo {
+            return;
+        }
+        if self.pending_gui_screenshot.is_some() {
+            ctx.request_repaint();
+            return;
+        }
+        if self.importing || self.pending_open.is_some() || self.pending_auto_plan {
+            ctx.request_repaint();
+            return;
+        }
+        if self.state.cam.pending_seek_progress.is_some() {
+            ctx.request_repaint();
+            return;
+        }
+        if self.state.document.is_none() {
+            self.rest_contour_demo_attempts = self.rest_contour_demo_attempts.saturating_add(1);
+            if self.rest_contour_demo_attempts > 120 {
+                self.pending_rest_contour_demo = false;
+                self.append_sync_log(if self.rest_adaptive_demo {
+                    "REST_ADAPTIVE_DEMO FAIL: kein STEP-Dokument"
+                } else {
+                    "REST_CONTOUR_DEMO FAIL: kein STEP-Dokument"
+                });
+            }
+            ctx.request_repaint();
+            return;
+        }
+
+        let adaptive = self.rest_adaptive_demo;
+        let gui_dir = crate::cam::cache_dir().join(if adaptive { "phase13_19/gui" } else { "phase13_13_1/gui" });
+        let _ = std::fs::create_dir_all(&gui_dir);
+        let tag = if adaptive {
+            "REST_ADAPTIVE_DEMO"
+        } else {
+            "REST_CONTOUR_DEMO"
+        };
+
+        match self.rest_contour_demo_stage {
+            0 => {
+                // Setup elongated side-slab Remaining + Demo-EM2, then Diagnose→Kandidaten→Preflight.
+                let finished = match self.state.document.as_ref().and_then(|d| d.bounding_box) {
+                    Some(bb) => bb,
+                    None => {
+                        self.append_sync_log(&format!("{tag} FAIL: keine Bauteil-BoundingBox"));
+                        self.pending_rest_contour_demo = false;
+                        return;
+                    }
+                };
+                let pad = 20.0;
+                let aabb = crate::geometry::bounding_box::Aabb {
+                    min: finished.min,
+                    max: glam::dvec3(finished.max.x + pad, finished.max.y, finished.max.z),
+                };
+                if let Err(e) = self
+                    .state
+                    .cam
+                    .set_stock_from_aabb(&mut self.state.scene, aabb, 0.0)
+                {
+                    self.append_sync_log(&format!("{tag} FAIL stock: {e}"));
+                    self.pending_rest_contour_demo = false;
+                    return;
+                }
+                if let Some(stock) = self.state.cam.stock.clone() {
+                    // Phase 13.14.3: Occupancy fine enough for engage proof
+                    // (half-cell ≤ 0.5·0.3·D ≈ 0.3 mm) without over-triggering gouge.
+                    let vol =
+                        crate::cam::rest_volume3d::RestVolume3D::from_stock_ex(&stock, 0.5, 96);
+                    self.state.cam.rest3d = Some(vol);
+                    self.state.cam.invalidate_rest_material_comparison();
+                }
+                {
+                    use crate::cam::tool::{CuttingToolSpec, ToolKind};
+                    use crate::scene::object_id::ToolId;
+                    let id = ToolId(13_400);
+                    let mut t = CuttingToolSpec::end_mill(id, "Demo-EM2", 2.0);
+                    t.flute_length = 80.0;
+                    t.overall_length = 100.0;
+                    t.kind = ToolKind::EndMill;
+                    self.state.cam.tools.insert(id, t);
+                    // Oversized tool for reject display later.
+                    let id_big = ToolId(13_401);
+                    let mut big = CuttingToolSpec::end_mill(id_big, "Demo-EM25", 25.0);
+                    big.flute_length = 80.0;
+                    big.overall_length = 100.0;
+                    big.kind = ToolKind::EndMill;
+                    self.state.cam.tools.insert(id_big, big);
+                }
+                self.state.ribbon_tab = RibbonTab::Pruefen;
+                self.state.cam.show_rest_components = true;
+                self.state.cam.show_deviation_overlay = true;
+
+                let doc = self.state.document.as_ref().unwrap();
+                let diag = match self
+                    .state
+                    .cam
+                    .run_rest_material_comparison(doc, &self.state.scene)
+                {
+                    Ok(m) => m,
+                    Err(e) => {
+                        self.append_sync_log(&format!("{tag} FAIL diagnose: {e}"));
+                        self.pending_rest_contour_demo = false;
+                        return;
+                    }
+                };
+                self.append_sync_log(&format!("{tag} diagnose: {diag}"));
+                let comp = match self.state.cam.extract_rest_material_components() {
+                    Ok(m) => m,
+                    Err(e) => {
+                        self.append_sync_log(&format!("{tag} FAIL components: {e}"));
+                        self.pending_rest_contour_demo = false;
+                        return;
+                    }
+                };
+                self.append_sync_log(&format!("{tag} components: {comp}"));
+                let cand_msg = match self.state.cam.evaluate_rest_machining_candidates(doc) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        self.append_sync_log(&format!("{tag} FAIL candidates: {e}"));
+                        self.pending_rest_contour_demo = false;
+                        return;
+                    }
+                };
+                self.append_sync_log(&format!("{tag} candidates: {cand_msg}"));
+                let want_kind = if adaptive {
+                    crate::cam::operations::OperationKind::AdaptiveClearing
+                } else {
+                    crate::cam::operations::OperationKind::ContourMilling
+                };
+                for (i, c) in self.state.cam.rest_candidates.iter().enumerate() {
+                    if c.operation_kind == Some(want_kind) {
+                        self.append_sync_log(&format!(
+                            "{tag} cand i={i} kind={} status={} z_band={:?} z=[{:?},{:?}]",
+                            want_kind.label(),
+                            c.status.label_de(),
+                            c.z_band_id,
+                            c.z_band_z_min_mm,
+                            c.z_band_z_max_mm
+                        ));
+                    }
+                }
+
+                let idx = self.state.cam.rest_candidates.iter().position(|c| {
+                    c.operation_kind == Some(want_kind)
+                        && c.tool_name.as_deref() == Some("Demo-EM2")
+                        && matches!(
+                            c.status,
+                            crate::cam::rest_machining::RestMachiningStatus::Feasible
+                                | crate::cam::rest_machining::RestMachiningStatus::Limited
+                        )
+                });
+                let Some(i) = idx else {
+                    self.append_sync_log(&format!(
+                        "{tag} FAIL: kein {}-Kandidat",
+                        want_kind.label()
+                    ));
+                    self.pending_rest_contour_demo = false;
+                    return;
+                };
+                self.state.cam.selected_rest_candidate = Some(i);
+                match self
+                    .state
+                    .cam
+                    .preflight_rest_candidate(i, doc, &self.state.scene)
+                {
+                    Ok(m) => {
+                        self.append_sync_log(&format!("{tag} preflight: {m}"));
+                        self.state.status = format!("{tag} Preflight: {m}");
+                    }
+                    Err(e) => {
+                        self.append_sync_log(&format!("{tag} FAIL preflight: {e}"));
+                        self.pending_rest_contour_demo = false;
+                        return;
+                    }
+                }
+                let accepted = self
+                    .state
+                    .cam
+                    .last_rest_preflight
+                    .as_ref()
+                    .map(|p| p.preflight.status.is_accepted())
+                    .unwrap_or(false);
+                if !accepted {
+                    self.append_sync_log(&format!("{tag} FAIL: Preflight nicht Accepted"));
+                    self.pending_rest_contour_demo = false;
+                    return;
+                }
+                if adaptive {
+                    // No NC file here (W1.4, accepted 2026-12-05): every NC
+                    // write goes through the export gate; the demo only checks
+                    // the prepared export in memory.
+                    self.append_sync_log(&format!("{tag} export: über die Exportfreigabe, nicht in der Demo"));
+                    let identity_pkg = self.state.cam.last_rest_preflight.clone();
+                    let wcs_cases: [(&str, crate::cam::wcs::WcsFrame); 3] = [
+                        (
+                            "translation",
+                            crate::cam::wcs::WcsFrame {
+                                origin: glam::dvec3(3.0, -2.0, 0.5),
+                                orientation: glam::DQuat::IDENTITY,
+                            },
+                        ),
+                        (
+                            "rotation",
+                            crate::cam::wcs::WcsFrame::try_from_origin_matrix(
+                                glam::DVec3::ZERO,
+                                glam::DMat3::from_rotation_z(0.12),
+                            )
+                            .expect("rigid rotation WCS"),
+                        ),
+                        (
+                            "combo",
+                            crate::cam::wcs::WcsFrame::try_from_origin_matrix(
+                                glam::dvec3(1.5, 0.5, 0.0),
+                                glam::DMat3::from_rotation_z(-0.08),
+                            )
+                            .expect("rigid combo WCS"),
+                        ),
+                    ];
+                    for (label, frame) in &wcs_cases {
+                        match self.state.cam.preflight_rest_candidate_with_export_wcs(
+                            i,
+                            doc,
+                            &self.state.scene,
+                            *frame,
+                        ) {
+                            Ok(m) => self.append_sync_log(&format!("{tag} preflight {label}: {m}")),
+                            Err(e) => {
+                                self.append_sync_log(&format!("{tag} FAIL preflight {label}: {e}"));
+                                continue;
+                            }
+                        }
+                        let ok_status = self
+                            .state
+                            .cam
+                            .last_rest_preflight
+                            .as_ref()
+                            .map(|p| {
+                                p.preflight.status.is_accepted()
+                                    && p.preflight.collision_status
+                                        == Some(crate::cam::rest_machining::CollisionStatus::Clear)
+                            })
+                            .unwrap_or(false);
+                        if !ok_status {
+                            self.append_sync_log(&format!(
+                                "{tag} FAIL {label}: not Accepted/Clear"
+                            ));
+                            continue;
+                        }
+                        // The prepared export's round trip, in memory only (no NC file).
+                        if let Some(prep) = self
+                            .state
+                            .cam
+                            .last_rest_preflight
+                            .as_ref()
+                            .and_then(|p| p.prepared_export.clone())
+                        {
+                            let text = prep.format_gcode();
+                            match crate::cam::parse_cam_develop_export(&text) {
+                                Ok(parsed) => {
+                                    let max_e = prep
+                                        .wcs_points()
+                                        .iter()
+                                        .zip(parsed.iter())
+                                        .map(|(a, b)| (a.position - b.position).length())
+                                        .fold(0.0_f64, f64::max);
+                                    self.append_sync_log(&format!(
+                                        "{tag} prepared {label}: points={} max_e={max_e:.3e} (kein NC geschrieben)",
+                                        prep.wcs_points().len()
+                                    ));
+                                }
+                                Err(e) => self.append_sync_log(&format!("{tag} FAIL prepared {label}: {e}")),
+                            }
+                        }
+                    }
+                    // Restore identity package so commit matches the first Accepted path.
+                    self.state.cam.last_rest_preflight = identity_pkg;
+                }
+                self.rest_contour_demo_stage = 1;
+                self.rest_contour_after_shot = Some(2);
+                let shot1 = if adaptive {
+                    "01_adaptive_preflight.ppm"
+                } else {
+                    "01_contour_preflight.ppm"
+                };
+                self.pending_gui_screenshot = Some(gui_dir.join(shot1));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                ctx.request_repaint();
+            }
+            2 => {
+                // Explicit commit via session API used by the Übernehmen button.
+                match self.state.cam.commit_rest_preflight(&mut self.state.scene) {
+                    Ok(m) => {
+                        self.append_sync_log(&format!("{tag} commit: {m}"));
+                        self.state.status = format!("{tag} Commit: {m}");
+                        self.state.meshes_dirty = true;
+                    }
+                    Err(e) => {
+                        self.append_sync_log(&format!("{tag} FAIL commit: {e}"));
+                        self.pending_rest_contour_demo = false;
+                        return;
+                    }
+                }
+                let doc = self.state.document.as_ref().unwrap();
+                match self
+                    .state
+                    .cam
+                    .run_rest_material_comparison(doc, &self.state.scene)
+                {
+                    Ok(m) => {
+                        self.append_sync_log(&format!("{tag} rediagnose: {m}"));
+                    }
+                    Err(e) => {
+                        self.append_sync_log(&format!("{tag} FAIL rediagnose: {e}"));
+                        self.pending_rest_contour_demo = false;
+                        return;
+                    }
+                }
+                let _ = self.state.cam.extract_rest_material_components();
+                let _ = self.state.cam.evaluate_rest_machining_candidates(doc);
+                // Select a rejected oversized candidate for GUI reject display.
+                let reject_idx = self.state.cam.rest_candidates.iter().position(|c| {
+                    matches!(
+                        c.status,
+                        crate::cam::rest_machining::RestMachiningStatus::ToolTooLarge
+                            | crate::cam::rest_machining::RestMachiningStatus::InsufficientSafeRegion
+                    )
+                });
+                if let Some(ri) = reject_idx {
+                    self.state.cam.selected_rest_candidate = Some(ri);
+                    self.append_sync_log(&format!(
+                        "{tag} reject_candidate idx={ri} status={}",
+                        self.state.cam.rest_candidates[ri].status.label_de()
+                    ));
+                }
+                self.rest_contour_demo_stage = 3;
+                self.rest_contour_after_shot = Some(4);
+                let shot2 = if adaptive {
+                    "02_adaptive_commit_rediagnose.ppm"
+                } else {
+                    "02_contour_commit_rediagnose.ppm"
+                };
+                self.pending_gui_screenshot = Some(gui_dir.join(shot2));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                ctx.request_repaint();
+            }
+            1 | 3 => {
+                // Waiting for screenshot capture to advance stage via rest_contour_after_shot.
+                ctx.request_repaint();
+            }
+            4 => {
+                self.append_sync_log(&format!("{tag} OK"));
+                self.pending_rest_contour_demo = false;
+                self.rest_contour_demo_stage = 5;
+                eprintln!(
+                    "cam-develop: {} complete",
+                    if adaptive {
+                        "rest-adaptive-demo"
+                    } else {
+                        "rest-contour-demo"
+                    }
+                );
+            }
+            _ => {
+                self.pending_rest_contour_demo = false;
+            }
+        }
+    }
+
+    fn run_pending_rest_global_demo(&mut self, ctx: &egui::Context) {
+        if !self.pending_rest_global_demo {
+            return;
+        }
+        if self.pending_gui_screenshot.is_some() {
+            ctx.request_repaint();
+            return;
+        }
+        if self.importing || self.pending_open.is_some() || self.pending_auto_plan {
+            ctx.request_repaint();
+            return;
+        }
+        if self.state.cam.pending_seek_progress.is_some() {
+            ctx.request_repaint();
+            return;
+        }
+        if self.state.document.is_none() {
+            self.rest_global_demo_attempts = self.rest_global_demo_attempts.saturating_add(1);
+            if self.rest_global_demo_attempts > 120 {
+                self.pending_rest_global_demo = false;
+                self.append_sync_log(if self.rest_access_demo {
+                    "REST_ACCESS_DEMO FAIL: kein STEP-Dokument"
+                } else {
+                    "REST_GLOBAL_DEMO FAIL: kein STEP-Dokument"
+                });
+            }
+            ctx.request_repaint();
+            return;
+        }
+
+        let gui_dir = if self.rest_access_demo {
+            // Phase 13.10 reuses the access demo pipeline; artefacts under phase13_10/gui.
+            crate::cam::cache_dir().join("phase13_10/gui")
+        } else {
+            crate::cam::cache_dir().join("phase13_6/gui")
+        };
+        let _ = std::fs::create_dir_all(&gui_dir);
+        let demo_tag = if self.rest_access_demo {
+            "REST_SWEPT_DEMO"
+        } else {
+            "REST_GLOBAL_DEMO"
+        };
+
+        match self.rest_global_demo_stage {
+            0 => {
+                let finished = match self.state.document.as_ref().and_then(|d| d.bounding_box) {
+                    Some(bb) => bb,
+                    None => {
+                        self.append_sync_log(&format!(
+                            "{demo_tag} FAIL: keine Bauteil-BoundingBox"
+                        ));
+                        self.pending_rest_global_demo = false;
+                        return;
+                    }
+                };
+                // Elongated +X side slab (same envelope as Phase-13.4 Contour demo) —
+                // adaptive class + multi-strategy candidates; Preflight-safe Contour.
+                let pad = 20.0;
+                let aabb = crate::geometry::bounding_box::Aabb {
+                    min: finished.min,
+                    max: glam::dvec3(finished.max.x + pad, finished.max.y, finished.max.z),
+                };
+                if let Err(e) = self
+                    .state
+                    .cam
+                    .set_stock_from_aabb(&mut self.state.scene, aabb, 0.0)
+                {
+                    self.append_sync_log(&format!("{demo_tag} FAIL stock: {e}"));
+                    self.pending_rest_global_demo = false;
+                    return;
+                }
+                if let Some(stock) = self.state.cam.stock.clone() {
+                    let vol =
+                        crate::cam::rest_volume3d::RestVolume3D::from_stock_ex(&stock, 1.5, 48);
+                    self.state.cam.rest3d = Some(vol);
+                    self.state.cam.invalidate_rest_material_comparison();
+                }
+                {
+                    use crate::cam::tool::{CuttingToolSpec, ToolKind};
+                    use crate::scene::object_id::ToolId;
+                    // Clear library tools so ranking only sees demo tools.
+                    self.state.cam.tools.clear();
+                    let id = ToolId(13_500);
+                    let mut t = CuttingToolSpec::end_mill(id, "Global-EM2", 2.0);
+                    t.flute_length = 80.0;
+                    t.overall_length = 100.0;
+                    t.kind = ToolKind::EndMill;
+                    self.state.cam.tools.insert(id, t);
+                    let id2 = ToolId(13_501);
+                    let mut t2 = CuttingToolSpec::end_mill(id2, "Global-EM3", 3.0);
+                    t2.flute_length = 80.0;
+                    t2.overall_length = 100.0;
+                    t2.kind = ToolKind::EndMill;
+                    self.state.cam.tools.insert(id2, t2);
+                }
+                self.state.ribbon_tab = RibbonTab::Pruefen;
+                self.state.cam.show_rest_components = true;
+                self.state.cam.show_deviation_overlay = true;
+
+                let doc = self.state.document.as_ref().unwrap();
+                match self
+                    .state
+                    .cam
+                    .run_rest_material_comparison(doc, &self.state.scene)
+                {
+                    Ok(m) => self.append_sync_log(&format!("{demo_tag} diagnose: {m}")),
+                    Err(e) => {
+                        self.append_sync_log(&format!("{demo_tag} FAIL diagnose: {e}"));
+                        self.pending_rest_global_demo = false;
+                        return;
+                    }
+                }
+                match self.state.cam.plan_global_rest_machining(
+                    doc,
+                    crate::cam::rest_machining::RestPlanScoreWeights::default(),
+                    8,
+                ) {
+                    Ok(m) => {
+                        self.append_sync_log(&format!("{demo_tag} plan: {m}"));
+                        if let Some(f) = self.state.cam.rest_component_features.first() {
+                            self.append_sync_log(&format!(
+                                "{demo_tag} class={} vol={:.1} B={:.1}/{:.1} T={:.1} reach_hint",
+                                f.class.label_de(),
+                                f.volume_mm3,
+                                f.min_width_mm,
+                                f.max_width_mm,
+                                f.max_depth_mm
+                            ));
+                        }
+                        self.state.status = format!("{demo_tag} Plan: {m}");
+                    }
+                    Err(e) => {
+                        self.append_sync_log(&format!("{demo_tag} FAIL plan: {e}"));
+                        self.pending_rest_global_demo = false;
+                        return;
+                    }
+                }
+                match self
+                    .state
+                    .cam
+                    .prepare_global_rest_step(doc, &self.state.scene)
+                {
+                    Ok(m) => {
+                        self.append_sync_log(&format!("{demo_tag} prepare: {m}"));
+                        if let Some(pkg) = self.state.cam.last_rest_preflight.as_ref() {
+                            if let Some(msg) = &pkg.preflight.accessibility_message {
+                                self.append_sync_log(&format!("{demo_tag} access: {msg}"));
+                            }
+                            if let Some(cs) = pkg.preflight.collision_status {
+                                self.append_sync_log(&format!(
+                                    "{demo_tag} collision: {}",
+                                    cs.label_de()
+                                ));
+                            }
+                        }
+                        self.state.status = format!("{demo_tag} Schritt: {m}");
+                    }
+                    Err(e) => {
+                        self.append_sync_log(&format!("{demo_tag} FAIL prepare: {e}"));
+                        self.pending_rest_global_demo = false;
+                        return;
+                    }
+                }
+                let accepted = self
+                    .state
+                    .cam
+                    .last_rest_preflight
+                    .as_ref()
+                    .map(|p| p.preflight.status.is_accepted())
+                    .unwrap_or(false);
+                if !accepted {
+                    self.append_sync_log(&format!("{demo_tag} FAIL: Preflight nicht Accepted"));
+                    self.pending_rest_global_demo = false;
+                    return;
+                }
+                // Planned ≠ committed yet — Occupancy still pre-commit.
+                self.rest_global_demo_stage = 1;
+                self.rest_global_after_shot = Some(2);
+                let shot = if self.rest_access_demo {
+                    "01_access_reachable.ppm"
+                } else {
+                    "01_global_preflight.ppm"
+                };
+                self.pending_gui_screenshot = Some(gui_dir.join(shot));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                ctx.request_repaint();
+            }
+            2 => {
+                let doc = self.state.document.as_ref().unwrap();
+                match self
+                    .state
+                    .cam
+                    .commit_global_rest_step(doc, &mut self.state.scene)
+                {
+                    Ok(m) => {
+                        self.append_sync_log(&format!("{demo_tag} commit: {m}"));
+                        self.state.status = format!("{demo_tag} Commit: {m}");
+                        self.state.meshes_dirty = true;
+                    }
+                    Err(e) => {
+                        self.append_sync_log(&format!("{demo_tag} FAIL commit: {e}"));
+                        self.pending_rest_global_demo = false;
+                        return;
+                    }
+                }
+                if let Some(plan) = self.state.cam.global_rest_plan.as_ref() {
+                    self.append_sync_log(&format!(
+                        "{demo_tag} audit iters={} comps={} planable={} tool_changes={}",
+                        plan.audit.iterations,
+                        plan.audit.components_at_start,
+                        plan.audit.candidates_planable,
+                        plan.audit.tool_changes
+                    ));
+                }
+                self.rest_global_demo_stage = 3;
+                self.rest_global_after_shot = Some(4);
+                let shot = if self.rest_access_demo {
+                    "02_access_after_commit.ppm"
+                } else {
+                    "02_global_commit_rediagnose.ppm"
+                };
+                self.pending_gui_screenshot = Some(gui_dir.join(shot));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                ctx.request_repaint();
+            }
+            1 | 3 => {
+                ctx.request_repaint();
+            }
+            4 => {
+                self.append_sync_log(&format!("{demo_tag} OK"));
+                self.pending_rest_global_demo = false;
+                self.rest_global_demo_stage = 5;
+                eprintln!(
+                    "cam-develop: {} complete",
+                    if self.rest_access_demo {
+                        "rest-access-demo"
+                    } else {
+                        "rest-global-demo"
+                    }
+                );
+            }
+            _ => {
+                self.pending_rest_global_demo = false;
+            }
+        }
+    }
+
+    fn apply_camera_view(&mut self, view: &str) {
+        use crate::viewport::navigation::StandardView;
+        let target = if let Some(r3) = self.state.cam.rest3d.as_ref() {
+            r3.bounds.center()
+        } else if let Some(stock) = self.state.cam.stock.as_ref() {
+            stock.aabb.center()
+        } else {
+            glam::dvec3(20.0, 20.0, 10.0)
+        };
+        let span = if let Some(r3) = self.state.cam.rest3d.as_ref() {
+            r3.bounds.size().length().max(20.0)
+        } else {
+            55.0
+        };
+        let cam = &mut self.state.viewport.camera;
+        cam.target = target;
+        match view {
+            "top" => {
+                cam.set_standard_view(StandardView::Top, span * 1.2);
+                cam.ortho_height = span * 0.9;
+            }
+            "side" | "front" => {
+                cam.set_standard_view(StandardView::Front, span * 1.2);
+                cam.ortho_height = span * 0.85;
+            }
+            "detail" => {
+                let dir = glam::dvec3(0.55, 0.35, 0.75).normalize();
+                cam.look_along_feature(target, dir, span * 0.45);
+            }
+            "section" => {
+                // Side-on through cavity centre (no clip plane in renderer).
+                let dir = glam::dvec3(1.0, 0.05, 0.08).normalize();
+                cam.look_along_feature(target, dir, span * 0.55);
+            }
+            _ => {
+                // iso — slightly elevated so cavity floor is visible
+                let dir = glam::dvec3(0.55, -0.55, 0.65).normalize();
+                cam.look_along_feature(target, dir, span * 0.95);
+            }
+        }
+        // Hide machine table / fixtures / tool for synthetic demos so cavity is readable.
+        if self.state.cam.stock.is_some() && self.state.document.is_none() {
+            self.display_forced = true;
+            self.state.cam.show_machine_table = false;
+            self.state.cam.show_fixtures = false;
+            self.state.cam.show_tool_mesh = false;
+            self.state.cam.show_tool_holder = false;
+            self.state
+                .cam
+                .sync_machine_visibility(&mut self.state.scene);
+            for &oid in self.state.cam.tool_objects.values() {
+                let _ = self.state.scene.set_visible(oid, false);
+            }
+            self.state.meshes_dirty = true;
+            // Prevent auto fit_scene from reframing to a hidden table AABB.
+            self.state.viewport.fitted_once = true;
+            if let Some(r3) = self.state.cam.rest3d.as_ref() {
+                let t = r3.bounds.center();
+                let span = r3.bounds.size().length().max(20.0);
+                match view {
+                    "top" => {
+                        self.state.viewport.camera.target = t;
+                        self.state.viewport.camera.set_standard_view(
+                            crate::viewport::navigation::StandardView::Top,
+                            span,
+                        );
+                        self.state.viewport.camera.ortho_height = span * 0.75;
+                    }
+                    "side" | "front" => {
+                        // Look along +X so the L-path / calotte profile is edge-on.
+                        self.state.viewport.camera.look_along_feature(
+                            t,
+                            glam::dvec3(1.0, 0.15, 0.12).normalize(),
+                            span * 0.75,
+                        );
+                    }
+                    "detail" => {
+                        self.state.viewport.camera.look_along_feature(
+                            t,
+                            glam::dvec3(0.55, 0.35, 0.75).normalize(),
+                            span * 0.4,
+                        );
+                    }
+                    "section" => {
+                        self.state.viewport.camera.look_along_feature(
+                            t,
+                            glam::dvec3(1.0, 0.02, 0.05).normalize(),
+                            span * 0.5,
+                        );
+                    }
+                    _ => {
+                        self.state.viewport.camera.look_along_feature(
+                            t,
+                            glam::dvec3(0.6, -0.55, 0.55).normalize(),
+                            span * 0.85,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn run_pending_auto_path_scan(&mut self) {
+        if !self.pending_auto_path_scan {
+            return;
+        }
+        if self.importing || self.pending_auto_plan || !self.pending_select_ops.is_empty() {
+            return;
+        }
+        if self.state.cam.active_path().is_none() {
+            return;
+        }
+        self.pending_auto_path_scan = false;
+        let scan_result = self
+            .state
+            .cam
+            .scan_active_path_collisions(Some(&self.state.cam_engine), &self.state.scene, false)
+            .map(|r| (r.samples, r.hits.len()));
+        match scan_result {
+            Ok((samples, hits)) => {
+                let status = self.state.cam.collision_diagnostic.check_status.label_de();
+                let line = format!("auto-path-scan samples={samples} hits={hits} status={status}");
+                self.append_sync_log(&line);
+                eprintln!("cam-develop: {line}");
+                self.state.status = self.state.cam.collision_diagnostic.source_summary.clone();
+            }
+            Err(e) => {
+                eprintln!("cam-develop: auto-path-scan: {e}");
+            }
+        }
+    }
+
+    fn run_pending_select_ops(&mut self) {
+        if self.importing || self.pending_auto_plan {
+            return;
+        }
+        let has_ops = !self.state.cam_engine.operations.is_empty();
+        if !self.pending_select_ops.is_empty() && !has_ops {
+            return;
+        }
+        if !self.pending_select_ops.is_empty() {
+            let indices = std::mem::take(&mut self.pending_select_ops);
+            for idx in indices {
+                let t0 = Instant::now();
+                let snap = self.state.select_operation_gui_by_index(idx);
+                let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                if let Some(s) = snap.as_ref() {
+                    let line = format!("{} select_idx={idx} gui_ms={ms:.3}", s.to_log_line());
+                    self.append_sync_log(&line);
+                    eprintln!("cam-develop: {line}");
+                } else {
+                    let line = format!("FRAME_SYNC select_idx={idx} FAILED gui_ms={ms:.3}");
+                    self.append_sync_log(&line);
+                    eprintln!("cam-develop: {line}");
+                }
+            }
+            // M58: screenshot automation — open the operation window.
+            if std::env::var_os("CAM_DEVELOP_OPEN_OP_WINDOW").is_some() {
+                if let Some(id) = self.state.cam_engine.selected_operation {
+                    self.state.open_op_dialog(id);
+                    if let Ok(page) = std::env::var("CAM_DEVELOP_OPEN_OP_WINDOW") {
+                        if let (Some(d), Some(p)) = (
+                            self.state.op_dialog.as_mut(),
+                            crate::app::op_dialog::OpPage::GROUPS
+                                .iter()
+                                .flat_map(|(_, ps)| ps.iter().copied())
+                                .find(|p| p.label().eq_ignore_ascii_case(&page)),
+                        ) {
+                            d.page = p;
+                        }
+                    }
+                }
+            }
+            // Phase 14.23: activate_operation_toolpath resets playback — re-apply
+            // --seek-playback after GUI select so mid-path screenshots stay valid.
+            if let Some(p) = self.seek_playback_after_plan {
+                self.state.cam.playback.progress = p;
+                self.state.cam.playback.playing = false;
+                self.state.cam.rebuild_heightfield(true);
+                if self.state.cam.show_remaining_mesh {
+                    let _ = self.state.cam.push_remaining_mesh(&mut self.state.scene);
+                }
+                self.state.meshes_dirty = true;
+                eprintln!("cam-develop: re-seek after select progress={p:.2}");
+                // M43c screenshot automation: play on from the seek position.
+                if std::env::var("CAM_DEVELOP_AUTOPLAY").is_ok_and(|v| v == "1") {
+                    self.state.cam.playback.playing = true;
+                    eprintln!("cam-develop: autoplay from {p:.2}");
+                }
+            }
+        }
+        if let Some(view) = self.pending_camera_view.take() {
+            // Apply only once content exists (ops or restmesh).
+            if has_ops || self.state.cam.rest3d.is_some() {
+                self.apply_camera_view(&view);
+            } else {
+                self.pending_camera_view = Some(view);
+            }
+        }
+    }
+
+    fn run_pending_auto_plan(&mut self) {
+        if !self.pending_auto_plan {
+            return;
+        }
+        self.pending_auto_plan = false;
+        let body_bb = stock_aabb_from_scene(&self.state);
+        match self.state.cam.run_gui_plan_pipeline_ex(
+            &mut self.state.cam_engine,
+            &mut self.state.scene,
+            self.state.document.as_ref(),
+            body_bb,
+            true,
+        ) {
+            Ok(report) => {
+                self.state.status = report.status_line();
+                self.state.meshes_dirty = true;
+                self.state.viewport.show_toolpaths = true;
+                // Phase 9.2: frame the preferred cutting path along its CutFrame so
+                // Home/End playback differences are visible (not a distant iso view).
+                if let Some((target, dir, span, name)) = self
+                    .state
+                    .cam
+                    .prepare_playback_view(&self.state.cam_engine, &mut self.state.scene)
+                {
+                    self.state
+                        .viewport
+                        .camera
+                        .look_along_feature(target, dir, span);
+                    if let Some(p) = self.seek_playback_after_plan {
+                        self.state.cam.playback.progress = p;
+                        self.state.cam.playback.playing = false;
+                        self.state.cam.rebuild_heightfield(true);
+                        if self.state.cam.show_remaining_mesh {
+                            let _ = self.state.cam.push_remaining_mesh(&mut self.state.scene);
+                        }
+                        eprintln!(
+                            "cam-develop: --auto-plan {} · playback-view '{name}' along n={dir:?} · seek={p:.2}",
+                            report.status_line()
+                        );
+                    } else {
+                        eprintln!(
+                            "cam-develop: --auto-plan {} · playback-view '{name}' along n={dir:?}",
+                            report.status_line()
+                        );
+                    }
+                    self.state.meshes_dirty = true;
+                } else {
+                    eprintln!("cam-develop: --auto-plan {}", report.status_line());
+                }
+            }
+            Err(err) => {
+                self.state.status = format!("Auto-Plan: {err}");
+                eprintln!("cam-develop: --auto-plan failed: {err}");
+            }
+        }
+    }
+
+    /// Auto-Plan: start the worker when asked, take its plan, draw the card.
+    fn frame_plan_progress(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if std::mem::take(&mut self.state.plan_requested) && self.plan_run.as_ref().is_none_or(|r| !r.busy()) {
+            self.plan_run = crate::app::plan_progress::PlanRun::start(&mut self.state, now);
+        }
+        if std::mem::take(&mut self.state.paths_requested) && self.paths_run.as_ref().is_none_or(|r| !r.busy()) {
+            self.paths_run = Some(crate::app::plan_progress::PathsRun::start(&mut self.state, now));
+        }
+        if let Some(run) = self.paths_run.as_mut() {
+            if !run.show(ctx, now) {
+                self.paths_run = None;
+            }
+        }
+        let Some(run) = self.plan_run.as_mut() else { return };
+        let was_busy = run.busy();
+        run.poll(&mut self.state, now);
+        if was_busy && !run.busy() {
+            self.state.meshes_dirty = true;
+        }
+        if !run.show(ctx, now) {
+            self.plan_run = None;
+        }
+    }
+
+    /// Waiter thread only — OCCT runs exclusively in the child process.
+    fn start_import(&mut self, path: std::path::PathBuf) {
+        self.start_import_posed(path, None, None);
+    }
+
+    /// Import with the model placed by `pose` (re-import in a new pose).
+    fn start_import_posed(&mut self, path: std::path::PathBuf, pose: Option<glam::DMat4>, note: Option<String>) {
+        if self.importing {
+            return;
+        }
+        self.import_pose = pose;
+        self.import_note = note;
+        self.importing = true;
+        self.state.error = None;
+        self.state.show_error_modal = false;
+        self.state.status = format!("Importiere {} …", path.display());
+        let tolerance = self.state.tessellation_tolerance;
+        let pose = self.import_pose;
+        let (tx, rx) = mpsc::channel();
+        self.import_rx = Some(rx);
+
+        thread::spawn(
+            move || match import_worker::import_via_subprocess_posed(&path, tolerance, pose) {
+                Ok((document, scene, duration)) => {
+                    let _ = tx.send(ImportMsg::Done {
+                        document,
+                        scene,
+                        duration,
+                        path,
+                    });
+                }
+                Err(err) => {
+                    let _ = tx.send(ImportMsg::Failed {
+                        message: err.to_string(),
+                    });
+                }
+            },
+        );
+    }
+
+    fn poll_import(&mut self) {
+        let Some(rx) = self.import_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(ImportMsg::Done {
+                document,
+                scene,
+                duration,
+                path,
+            }) => {
+                // Free previous GPU buffers before swapping models.
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.clear_meshes();
+                }
+                self.state.status = format!(
+                    "Import OK: {} Körper, {} Faces, {} Meshes, {} Dreiecke in {:.2}s",
+                    document.bodies.len(),
+                    document.face_count(),
+                    scene.render_meshes.len(),
+                    document.triangle_count(),
+                    duration.as_secs_f64()
+                );
+                self.state.import_duration = Some(duration);
+                self.state.last_path = Some(path);
+                let pose = self.import_pose.take();
+                let note = self.import_note.take();
+                let msg = self.state.apply_import(document, scene, pose);
+                self.state.viewport.fit_scene(&self.state.scene, 1.0);
+                self.state.status = match note {
+                    Some(n) => format!("{n} · {msg}"),
+                    None => format!("{} · {msg}", self.state.status),
+                };
+                if self.state.pending_project.is_some() {
+                    // Project load: part back to its place, then the stored plan.
+                    self.state.finish_project_load();
+                } else if self.auto_plan_after_import && !msg.starts_with("Feature-Erkennung") {
+                    self.pending_auto_plan = true;
+                }
+                self.importing = false;
+                self.import_rx = None;
+            }
+            Ok(ImportMsg::Failed { message }) => {
+                self.state.error = Some(message.clone());
+                self.state.show_error_modal = true;
+                self.state.status = format!("Import fehlgeschlagen: {message}");
+                self.state.pending_project = None;
+                self.importing = false;
+                self.import_rx = None;
+                eprintln!("cam-develop: Import fehlgeschlagen: {message}");
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.importing = false;
+                self.import_rx = None;
+                self.state.status = "Import-Prozess abgebrochen".into();
+                self.state.pending_project = None;
+                self.state.error = Some("Import-Prozess abgebrochen".into());
+                self.state.show_error_modal = true;
+            }
+        }
+    }
+}
+
+impl eframe::App for CamApplication {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        // The session is on the paths worker: its stand-in must not be saved.
+        if self.paths_run.as_ref().is_some_and(|r| r.busy()) {
+            return;
+        }
+        eframe::set_value(storage, "ui.card_offsets", &self.state.card_offsets);
+        eframe::set_value(storage, "ui.browser_width", &self.state.browser_width);
+        eframe::set_value(storage, "ui.props_width", &self.state.props_width);
+        eframe::set_value(
+            storage,
+            "ui.browser_height",
+            &self.state.browser_card_height,
+        );
+        eframe::set_value(storage, "ui.props_height", &self.state.props_card_height);
+        eframe::set_value(storage, "ui.ribbon_tab", &self.state.ribbon_tab);
+        // Automation and demos switch displays off: not the user's choice.
+        if self.auto_exit_at.is_none() && !self.display_forced {
+            eframe::set_value(
+                storage,
+                "ui.display",
+                &crate::cam::display_settings::DisplaySettings::of(&self.state.cam),
+            );
+        }
+        eframe::set_value(storage, "ui.stock_spec", &self.state.stock_spec);
+        eframe::set_value(storage, "ui.outside_clearance", &self.state.cam.entry_outside_clearance);
+        eframe::set_value(storage, "ui.place_on_table_on_import", &self.state.place_on_table_on_import);
+        eframe::set_value(storage, "ui.mount_clamp_len", &self.state.mount_clamp_len);
+        eframe::set_value(storage, "ui.mount_flip", &self.state.mount_flip);
+        eframe::set_value(storage, WindowPrefs::STORAGE_KEY, &self.window_prefs);
+    }
+
+    fn auto_save_interval(&self) -> Duration {
+        // Default 30s is too slow when the process exits via `_exit` after OCCT work.
+        Duration::from_secs(3)
+    }
+
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // G6: one call per frame step; each step keeps its previous order.
+        self.frame_window_prefs(ctx);
+        self.frame_gui_screenshot(ctx);
+        // Paths on the worker: it holds session, engine and document — only
+        // the view (a copy of the scene) and the card until it hands back.
+        if let Some(run) = self.paths_run.as_mut() {
+            run.poll(&mut self.state, ctx.input(|i| i.time));
+        }
+        if self.paths_run.as_ref().is_some_and(|r| r.busy()) {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            self.frame_viewport(ctx, frame, ctx.screen_rect(), true);
+            self.frame_plan_progress(ctx);
+            return;
+        }
+        self.frame_pending_jobs(ctx);
+        // No shortcuts while the plan is made (it replaces operations).
+        if !self.plan_run.as_ref().is_some_and(|r| r.busy()) {
+            let _ = shortcuts::handle_cam(ctx, &mut self.state);
+        }
+        self.frame_pending_seek(ctx);
+        self.frame_playback(ctx);
+        self.frame_gpu_sync();
+        self.frame_open_request(ctx);
+        let full = ctx.screen_rect();
+        let (layout, blocked) = self.frame_layout(ctx, full);
+        self.frame_viewport(ctx, frame, full, blocked);
+        self.frame_chrome(ctx, &layout, full);
+        self.frame_plan_progress(ctx);
+        self.frame_quit_guard(ctx);
+        self.frame_feature_highlight(ctx);
+        // M79: paths whose inputs changed leave the viewport.
+        if self.state.check_path_inputs() > 0 {
+            ctx.request_repaint();
+        }
+    }
+
+}
+
+/// G6 — frame steps of `eframe::App::update`, in call order.
+impl CamApplication {
+    /// Quitting with tool table changes that were only „übernommen“: cancel
+    /// the close and ask (save and quit / quit without saving / cancel).
+    /// Automation (`auto_exit_at`) quits without asking.
+    fn frame_quit_guard(&mut self, ctx: &egui::Context) {
+        let unsaved = self.state.cam.tool_library_unsaved;
+        if ctx.input(|i| i.viewport().close_requested())
+            && unsaved
+            && !self.quit_confirmed
+            && self.auto_exit_at.is_none()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quit_prompt = true;
+        }
+        if !self.quit_prompt {
+            return;
+        }
+        let (mut save, mut discard, mut cancel) = (false, false, false);
+        egui::Modal::new(egui::Id::new("quit_unsaved_tools")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.heading("Ungespeicherte Werkzeugänderungen");
+            ui.separator();
+            ui.label(
+                "Die Werkzeugtabelle wurde übernommen, aber nicht gespeichert. \
+                 Ohne Speichern gehen diese Änderungen beim Beenden verloren.",
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                save = crate::ui::chrome::icon_button(ui, "save", "Speichern und beenden").clicked();
+                discard = crate::ui::chrome::icon_button(ui, "warning", "Ohne Speichern beenden").clicked();
+                cancel = crate::ui::chrome::icon_button(ui, "close", "Abbrechen").clicked();
+            });
+        });
+        if save {
+            match self.state.cam.save_tool_library() {
+                Ok(()) => {
+                    self.quit_confirmed = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Err(e) => {
+                    self.state.status = format!("Werkzeugtabelle nicht gespeichert: {e}");
+                    self.quit_prompt = false;
+                }
+            }
+        } else if discard {
+            self.quit_confirmed = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if cancel {
+            self.quit_prompt = false;
+        }
+    }
+
+    fn frame_window_prefs(&mut self, ctx: &egui::Context) {
+        if self.window_place_retries > 0 {
+            if self.window_place_retries == 12 {
+                eprintln!(
+                    "cam-develop: window place → maximized={} (Wayland re-apply)",
+                    self.window_prefs.maximized
+                );
+            }
+            self.window_prefs.apply(ctx);
+            self.window_place_retries -= 1;
+            ctx.request_repaint();
+        } else if self.last_window_capture.elapsed() > Duration::from_secs(1) {
+            self.window_prefs.capture_from(ctx);
+            self.last_window_capture = Instant::now();
+        }
+    }
+
+    /// Capture GUI frame after rest demos (13.2 / 13.4).
+    fn frame_gui_screenshot(&mut self, ctx: &egui::Context) {
+        if let Some(path) = self.pending_gui_screenshot.clone() {
+            for ev in &ctx.input(|i| i.raw.events.clone()) {
+                if let egui::Event::Screenshot { image, .. } = ev {
+                    if save_color_image_ppm(image.as_ref(), &path).is_ok() {
+                        self.append_sync_log(&format!("GUI_SCREENSHOT ok={}", path.display()));
+                        eprintln!("cam-develop: wrote screenshot {}", path.display());
+                    } else {
+                        self.append_sync_log(&format!(
+                            "GUI_SCREENSHOT FAIL path={}",
+                            path.display()
+                        ));
+                    }
+                    self.pending_gui_screenshot = None;
+                    if let Some(next) = self.rest_contour_after_shot.take() {
+                        self.rest_contour_demo_stage = next;
+                        ctx.request_repaint();
+                    }
+                    if let Some(next) = self.rest_global_after_shot.take() {
+                        self.rest_global_demo_stage = next;
+                        ctx.request_repaint();
+                    }
+                    break;
+                }
+            }
+            if self.pending_gui_screenshot.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Imports, auto-plan, demos and auto-exit queued from the command line / UI.
+    fn frame_pending_jobs(&mut self, ctx: &egui::Context) {
+        if let Some(path) = self.pending_open.take() {
+            self.start_import(path);
+        }
+        if !self.importing {
+            if let Some((path, pose, note)) = self.state.pending_reimport.take() {
+                let pose = (pose != glam::DMat4::IDENTITY).then_some(pose);
+                self.start_import_posed(path, pose, Some(note));
+            }
+        }
+        self.poll_import();
+        self.run_pending_auto_plan();
+        if let Some((kind, cell)) = self.pending_restmesh_demo.take() {
+            match self
+                .state
+                .cam
+                .load_synthetic_rest_demo(&mut self.state.scene, &kind, cell)
+            {
+                Ok(msg) => {
+                    self.state.status = msg.clone();
+                    self.state.meshes_dirty = true;
+                    let view = self
+                        .pending_camera_view
+                        .clone()
+                        .unwrap_or_else(|| "iso".into());
+                    self.apply_camera_view(&view);
+                    self.pending_camera_view = None;
+                    eprintln!("cam-develop: {msg}");
+                }
+                Err(e) => {
+                    self.state.error = Some(e.clone());
+                    eprintln!("cam-develop: demo-restmesh: {e}");
+                }
+            }
+            ctx.request_repaint();
+        }
+        self.run_pending_select_ops();
+        self.run_pending_auto_path_scan();
+        self.run_pending_rest_preflight_demo(ctx);
+        self.run_pending_rest_contour_demo(ctx);
+        self.run_pending_rest_global_demo(ctx);
+        if let Some(deadline) = self.auto_exit_at {
+            if Instant::now() >= deadline {
+                eprintln!("cam-develop: auto-exit");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn frame_pending_seek(&mut self, ctx: &egui::Context) {
+        // Phase 12.1 — apply deferred Seek after one frame of "stale/busy" UI.
+        if self.state.cam.pending_seek_progress.is_some() {
+            if self.state.cam.flush_pending_seek(&mut self.state.scene) {
+                self.state.meshes_dirty = true;
+                if let Some(p) = &self.state.cam.last_seek_profile {
+                    self.state.status = format!(
+                        "Seek-Neuaufbau {:.0} ms · Rest {:.1}% ({})",
+                        p.total_ms,
+                        if p.virgin_occupied > 0 {
+                            100.0 * p.occupied as f64 / p.virgin_occupied as f64
+                        } else {
+                            0.0
+                        },
+                        p.display.label_de()
+                    );
+                }
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    /// Place of the view selector: top right of the free viewport area (left
+    /// of the properties card when it is shown).
+    fn view_gizmo_rect(&self, layout: &shell::Layout) -> egui::Rect {
+        let right = if properties::panel_visible(&self.state) {
+            layout.properties.left() - 10.0
+        } else {
+            layout.top_chrome.right() - 4.0
+        };
+        let top = layout.top_chrome.bottom() + 10.0;
+        egui::Rect::from_min_size(egui::pos2(right - crate::ui::view_gizmo::SIZE.x, top), crate::ui::view_gizmo::SIZE)
+    }
+
+    fn frame_playback(&mut self, ctx: &egui::Context) {
+        // Playback dt from wall clock — egui stable_dt is often 0 when we only
+        // `request_repaint()` (tool then never advances; scrub still works).
+        let now = Instant::now();
+        let dt = now
+            .saturating_duration_since(self.last_playback_instant)
+            .as_secs_f64()
+            .clamp(0.0, 0.1);
+        self.last_playback_instant = now;
+        self.state.cam.tick_playback(dt);
+        if std::mem::take(&mut self.state.cam.playback.reached_end) {
+            self.state.play_next_operation();
+        }
+        if self.state.cam.playback.playing {
+            let p = self.state.cam.playback.progress * 100.0;
+            self.state.status = format!("Play {p:.0}%");
+        }
+        if self.state.cam.sync_tool_from_pose_t(&mut self.state.scene) {
+            self.state.meshes_dirty = true;
+            if let Some(spec) = self.state.cam.active_tool_spec() {
+                let t = spec
+                    .pocket
+                    .map(|n| format!("T{n}"))
+                    .unwrap_or_else(|| "?".into());
+                self.state.status = format!("Werkzeugwechsel → {t} Ø{:.1}", spec.diameter);
+            }
+        }
+        self.state.cam.sync_tool_pose(&mut self.state.scene);
+        if self.state.cam.sync_heightfield(&mut self.state.scene) {
+            self.state.meshes_dirty = true;
+        }
+        // 3+1: the Simulation view turns into the active setup's machine position.
+        if crate::app::sim_machine_pose::frame(&mut self.state, ctx.input(|i| i.time)) {
+            ctx.request_repaint();
+        }
+        // Keep redrawing during CAM so moved fixtures update collision live.
+        if self.importing
+            || self.state.cam.playback.playing
+            || self.state.cam.stock.is_some()
+            || !self.state.cam.toolpaths.is_empty()
+        {
+            ctx.request_repaint();
+        }
+    }
+
+    /// M50 — keep the orange face highlight in step with the marked feature
+    /// (and picked faces). Uploads only the per-face meshes that are missing.
+    fn frame_feature_highlight(&mut self, ctx: &egui::Context) {
+        let want = self.state.feature_highlight_faces();
+        let hover = self.state.hover_feature_faces();
+        if want == self.state.scene.highlight_faces && hover == self.state.scene.hover_faces {
+            return;
+        }
+        self.state.scene.highlight_faces = want;
+        self.state.scene.hover_faces = hover;
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.sync_meshes(&self.state.scene);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Upload changed meshes to the GPU (unchanged Phase 10.4 logic).
+    fn frame_gpu_sync(&mut self) {
+        if self.state.meshes_dirty
+            || self.state.cam.remaining_mesh_gpu_dirty
+            || self.state.cam.tool_mesh_gpu_dirty
+            || self.state.cam.machine_mesh_gpu_dirty
+        {
+            if let Some(gpu) = self.gpu.as_mut() {
+                if self.state.meshes_dirty
+                    && !self.state.cam.remaining_mesh_gpu_dirty
+                    && !self.state.cam.tool_mesh_gpu_dirty
+                    && !self.state.cam.machine_mesh_gpu_dirty
+                {
+                    gpu.clear_meshes();
+                } else {
+                    if self.state.cam.remaining_mesh_gpu_dirty {
+                        if let Some(mid) = self.state.cam.remaining_mesh_id_public() {
+                            gpu.forget_mesh(mid);
+                        }
+                        self.state.cam.remaining_mesh_gpu_dirty = false;
+                    }
+                    if self.state.cam.tool_mesh_gpu_dirty {
+                        if let Some(mid) = self.state.cam.tool_mesh_id_public() {
+                            gpu.forget_mesh(mid);
+                        }
+                        if let Some(mid) = self.state.cam.holder_mesh_id_public() {
+                            gpu.forget_mesh(mid);
+                        }
+                        self.state.cam.tool_mesh_gpu_dirty = false;
+                    }
+                    if self.state.cam.machine_mesh_gpu_dirty {
+                        if let Some(mid) = self.state.cam.machine_table_mesh_id_public() {
+                            gpu.forget_mesh(mid);
+                        }
+                        for &mid in self.state.cam.fixture_mesh_ids_public() {
+                            gpu.forget_mesh(mid);
+                        }
+                        // The chuck moves with „Futter ausrichten“.
+                        if let Some(mid) = self.state.cam.chuck_mesh_id_public() {
+                            gpu.forget_mesh(mid);
+                        }
+                        self.state.cam.machine_mesh_gpu_dirty = false;
+                    }
+                }
+                let forgets_before = gpu.mesh_buffer_forgets;
+                let creates_before = gpu.mesh_buffer_creates;
+                gpu.sync_meshes(&self.state.scene);
+                let forgets = gpu.mesh_buffer_forgets - forgets_before;
+                let creates = gpu.mesh_buffer_creates - creates_before;
+                if forgets > 0 || creates > 0 {
+                    let line = format!(
+                        "GPU_SYNC forgets=+{forgets} creates=+{creates} total_forgets={} total_creates={} gpu_meshes={}",
+                        gpu.mesh_buffer_forgets,
+                        gpu.mesh_buffer_creates,
+                        gpu.gpu_mesh_count()
+                    );
+                    self.append_sync_log(&line);
+                    eprintln!("cam-develop: {line}");
+                }
+                self.state.meshes_dirty = false;
+            }
+        }
+    }
+
+    fn frame_open_request(&mut self, ctx: &egui::Context) {
+        if let Some(path) = dialogs::consume_open_request() {
+            self.pending_open = Some(path);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Floating shell layout; `blocked` = pointer over chrome (viewport input off).
+    fn frame_layout(&mut self, ctx: &egui::Context, full: egui::Rect) -> (shell::Layout, bool) {
+        let full = ctx.screen_rect();
+        let rest_size = self
+            .state
+            .rest_window
+            .open
+            .then_some((self.state.rest_panel_width, self.state.rest_panel_height));
+        let layout = shell::Layout::compute(
+            full,
+            self.state.browser_width,
+            self.state.props_width,
+            self.state.browser_card_height,
+            self.state.props_card_height,
+            // The playback card: always in the Simulation tab, only there.
+            cam_panel::desired_height(&self.state)
+                .filter(|_| self.state.ribbon_tab == crate::app::state::RibbonTab::Simulation),
+            rest_size,
+            &self.state.card_offsets,
+        );
+        let mut chrome = layout.chrome_rects();
+        // The view selector takes its clicks (no pick in the viewport below).
+        chrome.push(self.view_gizmo_rect(&layout));
+        // Keep orbit (RMB) / pan (MMB) alive when the pointer crosses floating chrome.
+        let continuing_navigation = ctx.input(|i| {
+            (i.pointer.middle_down() || i.pointer.secondary_down())
+                && i.pointer
+                    .press_origin()
+                    .is_some_and(|p| full.contains(p) && !shell::covered(&chrome, p))
+        });
+        let blocked = !continuing_navigation
+            && ctx
+                .input(|i| i.pointer.latest_pos())
+                .is_some_and(|p| shell::covered(&chrome, p));
+        (layout, blocked)
+    }
+
+    fn frame_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &mut eframe::Frame,
+        full: egui::Rect,
+        blocked: bool,
+    ) {
+        let tokens = theme::tokens();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(tokens.viewport))
+            .show(ctx, |ui| {
+                let mut viewport_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(full)
+                        .id_salt("floating_viewport"),
+                );
+
+                if self.importing || self.pending_open.is_some() {
+                    // Floating above the viewport: allocating it in the
+                    // viewport's layout pushed the 3D view below it (the top
+                    // half stayed empty while importing).
+                    let tip = egui::pos2(full.center().x - 160.0, full.center().y - 12.0);
+                    egui::Area::new(egui::Id::new("import_busy"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(tip)
+                        .interactable(false)
+                        .show(ctx, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Import läuft im Hintergrund (OCCT-Subprozess) …");
+                            });
+                        });
+                }
+
+                // Phase 12.5: async octree — request + poll; never block the GUI frame.
+                let frame_t0 = std::time::Instant::now();
+                self.state.cam.poll_octree_async();
+                if self.state.cam.show_octree {
+                    let _ = self.state.cam.request_octree_async();
+                }
+                let toolpaths: Vec<&crate::cam::Toolpath> =
+                    self.state.cam.toolpaths.values().collect();
+                let pose = self.state.cam.current_pose();
+                let tool = self.state.cam.active_tool_spec();
+                let preview = if self.state.cam.show_tool_preview {
+                    match (pose, tool) {
+                        (Some(mut pose), Some(tool)) => {
+                            // The spindle stays put on the machine (camera::spindle_model).
+                            let cam = &self.state.viewport.camera;
+                            if cam.spindle_moved() {
+                                let m = cam.spindle_model(glam::DMat4::from_translation(pose.position));
+                                pose.position = m.transform_point3(glam::DVec3::ZERO);
+                                pose.axis = m.transform_vector3(glam::DVec3::Z);
+                            }
+                            Some(ToolPreview { pose, tool })
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let feature_bounds_all: Vec<_> = self
+                    .state
+                    .cam_engine
+                    .features
+                    .iter()
+                    .filter(|f| f.enabled)
+                    .filter_map(|f| f.bounds)
+                    .collect();
+                let feature_dim_label = self
+                    .state
+                    .cam_engine
+                    .selected_feature
+                    .and_then(|id| self.state.cam_engine.feature(id))
+                    .map(|f| {
+                        format!(
+                            "{}  {:.1}×{:.1}×{:.1}",
+                            f.kind.label(),
+                            f.dimensions.primary,
+                            f.dimensions.secondary,
+                            f.dimensions.depth
+                        )
+                    });
+                // Vorbereiten: Rohteil corners / face centres set the WCS on click.
+                let wcs_nodes = if self.state.ribbon_tab == crate::app::state::RibbonTab::Vorbereiten {
+                    self.state.cam.wcs_nodes()
+                } else {
+                    Vec::new()
+                };
+                let mut overlay_opts = build_overlay_opts(
+                    &self.state.cam,
+                    &self.state.cam_engine,
+                    &self.state.viewport,
+                    feature_bounds_all.as_slice(),
+                    feature_dim_label.as_deref(),
+                );
+                overlay_opts.wcs_nodes = &wcs_nodes;
+                // Rest material is drawn in the Simulation tab only. The switch
+                // and the session's visibility stay as they are; the mesh is
+                // just left out of this frame (render, picking, framing).
+                let rest_hidden = (self.state.ribbon_tab != crate::app::state::RibbonTab::Simulation)
+                    .then(|| self.state.cam.remaining_object_id())
+                    .flatten()
+                    .filter(|&oid| self.state.scene.get(oid).is_some_and(|o| o.visible));
+                if let Some(oid) = rest_hidden {
+                    let _ = self.state.scene.set_visible(oid, false);
+                }
+                // „Futter ausrichten“: the gizmo at the chuck face; Esc ends.
+                if self.state.chuck_align && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.state.chuck_align = false;
+                }
+                self.state.viewport.gizmo_origin = crate::app::chuck_align::gizmo_origin(&self.state);
+                // Rotary view: the chuck takes clicks and drags (not while aligning it).
+                self.state.viewport.chuck_object = (!self.state.chuck_align
+                    && crate::app::sim_machine_pose::view_axis(&self.state).is_some())
+                .then(|| self.state.cam.chuck_object_id())
+                .flatten();
+                let changed = viewport::viewport::show(
+                    &mut viewport_ui,
+                    &mut self.state.viewport,
+                    &mut self.state.scene,
+                    &mut self.state.cam_engine,
+                    &toolpaths,
+                    preview,
+                    overlay_opts,
+                    &mut self.gpu,
+                    frame,
+                    !blocked,
+                );
+                if let Some(oid) = rest_hidden {
+                    let _ = self.state.scene.set_visible(oid, true);
+                }
+                let frame_ms = frame_t0.elapsed().as_secs_f64() * 1000.0;
+                self.state.cam.last_gui_frame_ms = Some(frame_ms);
+                self.state.cam.last_gui_frame_max_ms = Some(
+                    self.state
+                        .cam
+                        .last_gui_frame_max_ms
+                        .unwrap_or(0.0)
+                        .max(frame_ms),
+                );
+                self.after_viewport(changed);
+                if let Some(g) = self.state.viewport.chuck_gesture.take() {
+                    crate::app::sim_machine_pose::chuck_gesture(&mut self.state, g);
+                    ctx.request_repaint();
+                }
+                // Rotary view: angle and the way back to 0°, on top of the view
+                // (below the „Futter ausrichten“ bar while that is open).
+                if let Some(text) = crate::app::sim_machine_pose::label(&self.state) {
+                    let y = if self.state.chuck_align { 200.0 } else { 150.0 };
+                    egui::Area::new(egui::Id::new("rotary_view_hud"))
+                        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, y))
+                        .order(egui::Order::Foreground)
+                        .show(ctx, |ui| {
+                            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(text).strong().monospace());
+                                    if ui.small_button("↺ 0°").on_hover_text("Ansicht zurück auf 0° (Doppelklick aufs Futter)").clicked() {
+                                        crate::app::sim_machine_pose::chuck_gesture(
+                                            &mut self.state,
+                                            crate::app::sim_machine_pose::ChuckGesture::Reset,
+                                        );
+                                    }
+                                });
+                            });
+                        });
+                }
+                if let Some(out) = self.state.viewport.gizmo_output.take() {
+                    let fine = ctx.input(|i| i.modifiers.shift);
+                    crate::app::chuck_align::apply_gizmo(&mut self.state, out, fine, |q| {
+                        crate::app::commands::FileDialogs::confirm(&mut crate::app::commands::NativeDialogs, q)
+                    });
+                    ctx.request_repaint();
+                }
+                // „Futter ausrichten“: what to do and how to finish, on top
+                // of the view.
+                if self.state.chuck_align {
+                    egui::Area::new(egui::Id::new("chuck_align_bar"))
+                        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 150.0))
+                        .order(egui::Order::Foreground)
+                        .show(ctx, |ui| {
+                            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new("Futter ausrichten").strong());
+                                    ui.label("Pfeil ziehen · Raster 1 mm, Shift 0,1 mm");
+                                    if crate::ui::chrome::icon_button(ui, "check", "Fertig (Esc)").clicked() {
+                                        self.state.chuck_align = false;
+                                        self.state.status = "Futter ausrichten beendet".into();
+                                    }
+                                });
+                            });
+                        });
+                }
+            });
+    }
+
+    /// Workpiece move / regenerate / face pick after the viewport frame.
+    fn after_viewport(&mut self, changed: bool) {
+        if let Some(p) = self.state.viewport.pending_wcs_node.take() {
+            self.state.status =
+                self.state
+                    .cam
+                    .apply_wcs(&mut self.state.cam_engine, &mut self.state.scene, self.state.document.as_ref(), p);
+            self.state.meshes_dirty = true;
+        }
+        let move_d = self.state.viewport.pending_move_delta_xy;
+        if move_d.length_squared() > 0.0 {
+            self.state.cam.translate_wcs_origin_xy(move_d.x, move_d.y);
+            self.state
+                .cam
+                .translate_stock_xy(&mut self.state.scene, move_d.x, move_d.y);
+            self.state.viewport.pending_move_delta_xy = glam::DVec2::ZERO;
+            self.state.meshes_dirty = true;
+        }
+        if let Some(moved) = self.state.viewport.move_end_object.take() {
+            match self.state.cam.regenerate_after_workpiece_move(
+                &mut self.state.cam_engine,
+                &mut self.state.scene,
+                self.state.document.as_ref(),
+                Some(moved),
+            ) {
+                Ok(Some(msg)) => {
+                    self.state.status = msg;
+                    self.state.meshes_dirty = true;
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    self.state.status = format!("Nach Verschieben: {err}");
+                }
+            }
+        }
+        if changed {
+            if let Some((hc, additive)) = self.state.viewport.pending_chain_pick.take() {
+                self.state.apply_chain_pick(&hc, additive);
+            } else if let Some(fp) = self.state.viewport.last_face_pick.take() {
+                let additive = std::mem::take(&mut self.state.viewport.last_face_pick_additive);
+                self.state.apply_face_pick(fp.face_id, fp.body_id, additive);
+            } else {
+                let n = self.state.scene.selection.len();
+                self.state.status = if n > 1 {
+                    format!("{n} Objekte ausgewählt")
+                } else if let Some(obj) = self.state.scene.selected_object() {
+                    format!("Ausgewählt: {}", obj.name)
+                } else {
+                    "Auswahl aufgehoben".into()
+                };
+            }
+        }
+    }
+
+    /// Title bar, ribbon, side cards, process bar, status bar and windows.
+    fn frame_chrome(&mut self, ctx: &egui::Context, layout: &shell::Layout, full: egui::Rect) {
+        let tokens = theme::tokens();
+        // Concave corners where the title bar meets the viewport below it.
+        shell::paint_top_corners(
+            &ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Background,
+                egui::Id::new("shell_corners"),
+            )),
+            egui::Rect::from_min_max(
+                egui::pos2(full.left(), layout.title_bar.bottom()),
+                full.right_bottom(),
+            ),
+            tokens.app_bar,
+        );
+        crate::ui::title_bar::resize_zones(ctx);
+
+        if let Some(path) = toolbar::show(
+            ctx,
+            &mut self.state,
+            self.importing,
+            layout.title_bar,
+            layout.top_chrome,
+            layout.drag_bounds,
+        ) {
+            self.pending_open = Some(path);
+            self.state.status = "Import wird gestartet …".into();
+            ctx.request_repaint();
+        }
+        model_tree::show(
+            ctx,
+            &mut self.state,
+            layout.browser,
+            layout.side_max_height,
+            layout.drag_bounds,
+        );
+        if properties::panel_visible(&self.state) {
+            properties::show(
+                ctx,
+                &mut self.state,
+                layout.properties,
+                layout.side_max_height,
+                layout.drag_bounds,
+            );
+        }
+        if let Some(pb) = layout.playback {
+            cam_panel::show(ctx, &mut self.state, pb, layout.drag_bounds);
+        }
+        // View selector: top right of the free viewport area.
+        let gizmo = self.view_gizmo_rect(&layout);
+        crate::ui::view_gizmo::show(ctx, &mut self.state, gizmo.right_top());
+        crate::ui::process_bar::show_findings_window(ctx, &mut self.state);
+        status_bar::show(
+            ctx,
+            &self.state,
+            self.importing || self.pending_open.is_some(),
+            layout.status,
+        );
+        error_modal::show(ctx, &mut self.state);
+        error_modal::show_rerecognize_confirm(ctx, &mut self.state);
+        crate::ui::op_window::show(ctx, &mut self.state);
+        crate::ui::tool_table::show(ctx, &mut self.state);
+        crate::ui::setup_window::show(ctx, &mut self.state);
+        crate::ui::stock_dialog::show(ctx, &mut self.state);
+        if let Some(rest) = layout.rest {
+            crate::ui::rest_machining_window::show(
+                ctx,
+                &mut self.state,
+                rest,
+                layout.side_max_height,
+                layout.drag_bounds,
+            );
+        }
+    }
+}
+
+/// Viewport overlay switches and data for one frame (moved unchanged from `update`).
+fn build_overlay_opts<'a>(
+    cam: &'a crate::cam::CamSession,
+    engine: &crate::cam::CamEngine,
+    vp: &crate::viewport::Viewport,
+    feature_bounds_all: &'a [crate::geometry::bounding_box::Aabb],
+    feature_dim_label: Option<&'a str>,
+) -> CamOverlayOpts<'a> {
+    CamOverlayOpts {
+        show_grid: vp.show_grid,
+        show_axes: vp.show_axes,
+        show_bboxes: vp.show_bounding_boxes,
+        show_toolpaths: vp.show_toolpaths,
+        toolpaths_in_gpu: false,
+        show_stock: cam.show_stock,
+        show_machining_progress: cam.show_machining_progress,
+        show_heightfield_wire: cam.show_heightfield_wire,
+        show_occupancy: cam.show_occupancy,
+        show_octree: cam.show_octree,
+        show_path_scan_markers: cam.show_path_scan_markers
+            && cam
+                .last_path_scan
+                .as_ref()
+                .is_some_and(|r| !r.hits.is_empty()),
+        path_scan_hits: cam.last_path_scan.as_ref().map(|r| r.hits.as_slice()),
+        path_scan_focus: cam.path_scan_focus,
+        show_program_stops: cam.show_program_stops,
+        show_tool_changes: cam.show_tool_changes,
+        show_feed_colors: cam.show_feed_colors,
+        show_clearance_plane: cam.show_clearance_plane
+            && cam.clearance_enabled
+            && cam.stock.is_some(),
+        clearance_z: cam.clearance_z_active(),
+        clearance_xy: cam.stock.as_ref().map(|s| s.aabb),
+        show_work_envelope: cam.show_work_envelope
+            && cam.work_envelope_enabled
+            && cam.work_envelope.is_some(),
+        work_envelope: cam.work_envelope,
+        show_wcs: cam.show_wcs,
+        wcs_origin: cam.show_wcs.then_some(cam.wcs_origin),
+        show_collision_zone: cam.show_collision_zone && cam.collision.is_some(),
+        collision_zone: cam.collision_zone,
+        collision_tip: cam.collision.and(cam.current_pose()).map(|p| p.position),
+        path_progress: cam.playback.progress,
+        active_toolpath_id: cam.active_toolpath,
+        stock_aabb: cam.stock.as_ref().map(|s| s.aabb),
+        wcs_nodes: &[],
+        stock_cylinder: cam.stock.as_ref().and_then(|s| match s.shape {
+            crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis } => {
+                Some((center - axis * half_len, radius, 2.0 * half_len, axis))
+            }
+            _ => None,
+        }),
+        heightfield: cam.heightfield.as_ref(),
+        occupancy: cam.occupancy.as_ref(),
+        // Only publish a Ready, identity-current tree (never Building/stale).
+        octree: if cam.octree_is_current() {
+            cam.octree.as_ref()
+        } else {
+            None
+        },
+        show_deviation_overlay: cam.show_deviation_overlay,
+        deviation_points: cam
+            .last_rest_material_comparison
+            .as_ref()
+            .filter(|_| cam.show_deviation_overlay)
+            .map(|c| c.overlay_points.as_slice()),
+        show_rest_components: cam.show_rest_components,
+        rest_components: cam
+            .show_rest_components
+            .then_some(cam.rest_components.as_slice()),
+        rest_pocket_outer: cam
+            .selected_rest_candidate
+            .and_then(|i| cam.rest_candidates.get(i))
+            .filter(|_| cam.show_rest_components)
+            .map(|c| c.boundary_polyline.as_slice()),
+        rest_pocket_inners: cam
+            .selected_rest_candidate
+            .and_then(|i| cam.rest_candidates.get(i))
+            .filter(|_| cam.show_rest_components)
+            .map(|c| c.inner_boundary_polylines.as_slice()),
+        show_features: !engine.features.is_empty() || engine.selected_feature.is_some(),
+        show_feature_outlines: vp.show_feature_outlines,
+        feature_bounds: engine
+            .selected_feature
+            .and_then(|id| engine.feature(id))
+            .and_then(|f| f.bounds),
+        feature_position: engine
+            .selected_feature
+            .and_then(|id| engine.feature(id))
+            .map(|f| f.position),
+        feature_normal: engine
+            .selected_feature
+            .and_then(|id| engine.feature(id))
+            .map(|f| f.orientation),
+        feature_approach: engine
+            .selected_operation
+            .and_then(|id| engine.operation(id))
+            .map(|o| o.approach)
+            .or_else(|| {
+                engine
+                    .selected_feature
+                    .and_then(|id| engine.feature(id))
+                    .map(|f| f.orientation)
+            }),
+        feature_bounds_all,
+        feature_dim_label,
+        safety_overlay: (!cam.safety_overlay.is_empty()).then_some(&cam.safety_overlay),
+        show_keepouts: cam.show_keepouts,
+        show_material_islands: cam.show_material_islands,
+        show_uncertain: cam.show_uncertain,
+        collision_diagnostic: (!matches!(
+            cam.collision_diagnostic.check_status,
+            crate::cam::CollisionCheckStatus::NotChecked
+        ))
+        .then_some(&cam.collision_diagnostic),
+        collision_diag_focus: cam.collision_diag_focus,
+        show_collisions: cam.show_collisions,
+        show_clearance_warnings: cam.show_clearance_warnings,
+        show_uncertain_collisions: cam.show_uncertain_collisions,
+        show_collision_segments: cam.show_collision_segments,
+    }
+}
+
+fn stock_aabb_from_scene(state: &AppState) -> Option<crate::geometry::bounding_box::Aabb> {
+    use crate::geometry::bounding_box::Aabb;
+    use glam::DVec3;
+    let ids: Vec<_> = state
+        .scene
+        .objects
+        .iter()
+        .filter(|o| {
+            matches!(
+                o.kind,
+                crate::scene::ObjectKind::Solid
+                    | crate::scene::ObjectKind::Part
+                    | crate::scene::ObjectKind::Workpiece
+                    | crate::scene::ObjectKind::FinishedPart
+                    | crate::scene::ObjectKind::Assembly
+                    | crate::scene::ObjectKind::Other
+            )
+        })
+        .map(|o| o.id)
+        .collect();
+    crate::cam::CamSession::union_cad_aabb(&state.scene, &ids).or_else(|| {
+        let mut any = false;
+        let mut min = DVec3::splat(f64::INFINITY);
+        let mut max = DVec3::splat(f64::NEG_INFINITY);
+        for obj in &state.scene.objects {
+            if matches!(
+                obj.kind,
+                crate::scene::ObjectKind::CuttingTool
+                    | crate::scene::ObjectKind::ToolHolder
+                    | crate::scene::ObjectKind::Toolpath
+                    | crate::scene::ObjectKind::Stock
+                    | crate::scene::ObjectKind::RemainingStock
+                    | crate::scene::ObjectKind::MachineTable
+                    | crate::scene::ObjectKind::MachineComponent
+                    | crate::scene::ObjectKind::Fixture
+            ) {
+                continue;
+            }
+            if let Some(bb) = obj.bounding_box {
+                let world = state
+                    .scene
+                    .world_matrix(obj.id)
+                    .unwrap_or(glam::DMat4::IDENTITY);
+                let corners = [
+                    glam::dvec3(bb.min.x, bb.min.y, bb.min.z),
+                    glam::dvec3(bb.max.x, bb.min.y, bb.min.z),
+                    glam::dvec3(bb.max.x, bb.max.y, bb.min.z),
+                    glam::dvec3(bb.min.x, bb.max.y, bb.min.z),
+                    glam::dvec3(bb.min.x, bb.min.y, bb.max.z),
+                    glam::dvec3(bb.max.x, bb.min.y, bb.max.z),
+                    glam::dvec3(bb.max.x, bb.max.y, bb.max.z),
+                    glam::dvec3(bb.min.x, bb.max.y, bb.max.z),
+                ];
+                for c in corners {
+                    let p = world.transform_point3(c);
+                    min = min.min(p);
+                    max = max.max(p);
+                }
+                any = true;
+            }
+        }
+        any.then_some(Aabb { min, max })
+    })
+}
+
+/// Minimal PPM writer for egui [`ColorImage`] GUI captures (no extra image crate).
+fn save_color_image_ppm(
+    image: &egui::ColorImage,
+    path: &std::path::Path,
+) -> Result<(), std::io::Error> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let w = image.width();
+    let h = image.height();
+    let mut out = Vec::with_capacity(64 + w * h * 3);
+    use std::io::Write;
+    writeln!(out, "P6\n{w} {h}\n255")?;
+    for px in &image.pixels {
+        out.push(px.r());
+        out.push(px.g());
+        out.push(px.b());
+    }
+    std::fs::write(path, out)
+}

@@ -1,0 +1,15 @@
+( Phase 35 — T-Wort / Werkzeugwechsel )
+T1 M6
+S3000 M3
+G0 X0 Y0 Z15
+G1 Z2 F200
+G1 X30
+G0 Z15
+T2 M6
+S4500
+G0 X0 Y20 Z15
+G1 Z2 F150
+G1 X30
+G0 Z15
+M5
+M2

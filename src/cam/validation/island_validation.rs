@@ -1,0 +1,478 @@
+//! Island / boss interference with facing and contour ops.
+//!
+//! Phase 14.21 — inner contours are classified before becoming keep-outs:
+//! voids (holes / depressions) must not be treated as raised material islands.
+
+use crate::cam::feasibility::{FeasibilityReport, FeasibilityStatus};
+use crate::cam::feature::{CamFeature, FeatureKind};
+use crate::cam::operations::{CamOperation, OperationKind};
+use crate::cam::toolpath_job::IslandObstacle;
+use glam::DVec3;
+use serde::{Deserialize, Serialize};
+
+/// Classification of a planar-face inner contour for facing / linking (Phase 14.21).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FacingInnerClass {
+    /// Matched through hole — void in the facing plane.
+    VoidThroughHole,
+    /// Matched blind hole — void opening (floor below plane).
+    VoidBlindHole,
+    /// Matched hole with unknown kind — still a void opening, not a raised island.
+    VoidHoleUnknown,
+    /// Matched pocket rim — depression / void in the facing plane.
+    VoidPocket,
+    /// Inner coincides with a protruding boss footprint (covered by boss island).
+    BossFootprint,
+    /// Raised material island from geometry (rare for pure inners).
+    MaterialIsland,
+    /// Material side / topology not proven — fail-closed keep-out.
+    Uncertain,
+}
+
+impl FacingInnerClass {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::VoidThroughHole => "VoidThroughHole",
+            Self::VoidBlindHole => "VoidBlindHole",
+            Self::VoidHoleUnknown => "VoidHoleUnknown",
+            Self::VoidPocket => "VoidPocket",
+            Self::BossFootprint => "BossFootprint",
+            Self::MaterialIsland => "MaterialIsland",
+            Self::Uncertain => "Uncertain",
+        }
+    }
+
+    /// True → no facing keep-out / no Safe-Z solely due to this contour.
+    pub fn is_void(self) -> bool {
+        matches!(
+            self,
+            Self::VoidThroughHole
+                | Self::VoidBlindHole
+                | Self::VoidHoleUnknown
+                | Self::VoidPocket
+                | Self::BossFootprint
+        )
+    }
+
+    #[cfg(test)]
+    /// True → must remain a tool-centre exclusion (raised or fail-closed).
+    pub fn requires_keepout(self) -> bool {
+        matches!(self, Self::MaterialIsland | Self::Uncertain)
+    }
+}
+
+#[cfg(test)]
+/// Phase 14.26 — thin adapter: central [`crate::cam::material_side`] → [`FacingInnerClass`].
+pub fn classify_facing_inner(
+    inner: &[DVec3],
+    face: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+) -> FacingInnerClass {
+    let epoch = crate::cam::material_side::GeometryEpoch::from_features(all);
+    let idx = face
+        .inner_boundary_polylines
+        .iter()
+        .position(|p| p.as_slice() == inner)
+        .unwrap_or(0);
+    let entry = crate::cam::material_side::classify_inner(inner, idx, face, approach, all, epoch);
+    facing_class_from_kind(entry.kind)
+}
+
+/// Parallel classification for every inner of `feature` (central authority).
+pub fn classify_facing_inners(
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+) -> Vec<FacingInnerClass> {
+    let epoch = crate::cam::material_side::GeometryEpoch::from_features(all);
+    crate::cam::material_side::classify_face_inners(feature, approach, all, epoch)
+        .into_iter()
+        .map(|e| facing_class_from_kind(e.kind))
+        .collect()
+}
+
+fn facing_class_from_kind(kind: crate::cam::material_side::MaterialSideKind) -> FacingInnerClass {
+    use crate::cam::material_side::MaterialSideKind as K;
+    match kind {
+        K::ThroughHole => FacingInnerClass::VoidThroughHole,
+        K::BlindHole => FacingInnerClass::VoidBlindHole,
+        K::HoleUnknown => FacingInnerClass::VoidHoleUnknown,
+        K::PocketVoid => FacingInnerClass::VoidPocket,
+        K::Boss => FacingInnerClass::BossFootprint,
+        K::MaterialIsland => FacingInnerClass::MaterialIsland,
+        K::Uncertain | K::Unknown => FacingInnerClass::Uncertain,
+    }
+}
+
+/// True for each inner that must not become a facing keep-out (void / boss foot).
+/// Phase 14.26: Facing clearance policy on central classification.
+pub fn facing_inner_void_mask(
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+) -> Vec<bool> {
+    crate::cam::material_side::facing_inner_void_mask(feature, approach, all)
+}
+
+/// Radial safety margin — single source with keep-out [`VOID_RADIAL_MARGIN_MM`].
+pub const CONTOUR_VOID_RADIAL_MARGIN_MM: f64 =
+    crate::cam::material_side::CONTOUR_VOID_RADIAL_MARGIN_MM;
+
+/// Phase 14.25/14.26 — Contour void mask via central clearance (tool radius + depth).
+pub fn contour_inner_void_mask(
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+    tool_diameter_mm: f64,
+    contour_depth_mm: f64,
+) -> Vec<bool> {
+    crate::cam::material_side::contour_inner_void_mask(
+        feature,
+        approach,
+        all,
+        tool_diameter_mm,
+        contour_depth_mm,
+    )
+}
+
+/// Bosses / pads protruding into a facing region, plus fail-closed inners.
+///
+/// Phase 14.33.1: built from [`crate::cam::material_side::facing_geometry`] so
+/// Kanal 2 matches Kanal 1 (void-skip). Feature type alone is not a keep-out.
+pub fn facing_islands(
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+) -> Vec<IslandObstacle> {
+    facing_islands_ex(feature, approach, all, 10.0, None)
+}
+
+/// Like [`facing_islands`] with tool diameter + optional B-Rep for local samples.
+pub fn facing_islands_ex(
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+    tool_diameter_mm: f64,
+    brep_path: Option<&std::path::Path>,
+) -> Vec<IslandObstacle> {
+    facing_obstacle_set_ex(feature, approach, all, tool_diameter_mm, brep_path).islands
+}
+
+/// Adaptive clearing of a planar face has islands in its region — the same
+/// obstacle set its path uses (flat footprints at the face height do not
+/// stand in the way). Then it roughs with a finishing allowance and finishes
+/// floor and walls in its last passes.
+pub fn face_clearing_has_islands(feature: &CamFeature, approach: DVec3, all: &[CamFeature]) -> bool {
+    let (circles, polys) = facing_obstacle_set_ex(feature, approach, all, 10.0, None).path_keepouts();
+    let eps = crate::cam::material_side::FACE_HEIGHT_EPS_MM;
+    !circles.is_empty() || polys.iter().any(|p| p.height > eps || p.name.contains("Innenkontur"))
+}
+
+/// Name tag of an island inside an outer contour's outline: it only lifts the
+/// retract height (see [`facing_obstacle_set_ex`]).
+pub const INSIDE_OUTER_CONTOUR_TAG: &str = "[innerhalb Außenkontur]";
+
+/// The footprint of `solid` (its outline, else its bounds) lies inside the
+/// outline of the outer contour `contour`, projected along `approach`
+/// (0.05 mm tolerance). Same body only; unknown footprint → `false`.
+fn inside_outer_outline(contour: &CamFeature, solid: &CamFeature, approach: DVec3) -> bool {
+    const TOL_MM: f64 = 0.05;
+    if solid.id == contour.id || solid.body_id != contour.body_id {
+        return false;
+    }
+    let pts: Vec<DVec3> = if solid.boundary_polyline.len() >= 3 {
+        solid.boundary_polyline.clone()
+    } else if let Some(c) = solid.boss_outline() {
+        c
+    } else if let Some(b) = solid.bounds {
+        (0..8)
+            .map(|i| {
+                DVec3::new(
+                    if i & 1 == 0 { b.min.x } else { b.max.x },
+                    if i & 2 == 0 { b.min.y } else { b.max.y },
+                    if i & 4 == 0 { b.min.z } else { b.max.z },
+                )
+            })
+            .collect()
+    } else {
+        return false;
+    };
+    let n = approach.normalize_or_zero();
+    let u = n.any_orthonormal_vector();
+    let v = n.cross(u);
+    let uv = |p: &DVec3| (p.dot(u), p.dot(v));
+    let outline: Vec<(f64, f64)> = contour.boundary_polyline.iter().map(uv).collect();
+    pts.iter().map(uv).all(|(x, y)| {
+        crate::cam::toolpath_gen::region::point_in_poly(x, y, &outline)
+            || crate::cam::toolpath_gen::poly_offset::dist_point_to_poly_boundary(x, y, &outline) <= TOL_MM
+    })
+}
+
+/// Phase 14.33.2 — islands + polygonal facing obstacles from the same authority.
+pub fn facing_obstacle_set_ex(
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+    tool_diameter_mm: f64,
+    brep_path: Option<&std::path::Path>,
+) -> crate::cam::material_side::FacingObstacleSet {
+    let approach = approach.normalize_or_zero();
+    if approach.length_squared() < 1e-12 {
+        return crate::cam::material_side::FacingObstacleSet::default();
+    }
+    let mut out = crate::cam::material_side::facing_obstacles_from_geometry(
+        feature,
+        approach,
+        all,
+        tool_diameter_mm,
+        brep_path,
+    );
+    // An outer part contour runs outside its outline: material of the part
+    // lying wholly inside it (its top above a lower contour level, a hub on
+    // the plate) cannot be reached in XY. It stays an island — rapids still
+    // clear its height — tagged so it is no keep-out, no overlay disc and no
+    // restriction. What overhangs the outline stays a keep-out.
+    if feature.is_outer_part_contour() && feature.boundary_polyline.len() >= 3 {
+        let inside: Vec<String> = all
+            .iter()
+            .filter(|s| inside_outer_outline(feature, s, approach))
+            .map(|s| format!("{} [14.33.2]", s.name))
+            .collect();
+        for isl in out.islands.iter_mut() {
+            if inside.contains(&isl.name) {
+                isl.name = format!("{} {INSIDE_OUTER_CONTOUR_TAG}", isl.name);
+            }
+        }
+    }
+    // Fail-closed circular inners when facing_geometry denies void_skip.
+    let epoch = crate::cam::material_side::GeometryEpoch::from_features(all);
+    let entries = crate::cam::material_side::classify_face_inners(feature, approach, all, epoch);
+    for (i, (inner, entry)) in feature
+        .inner_boundary_polylines
+        .iter()
+        .zip(entries.iter())
+        .enumerate()
+    {
+        if inner.len() < 3 {
+            continue;
+        }
+        let d = crate::cam::material_side::classify_facing_inner_region(
+            entry,
+            feature,
+            approach,
+            all,
+            tool_diameter_mm,
+            Some(inner.as_slice()),
+            brep_path,
+        );
+        if d.void_skip || !d.emit_keepout {
+            continue;
+        }
+        if let Some((c, r)) =
+            crate::cam::feature_recognition::wire_poly::fit_circle_polyline(inner, 0.05)
+        {
+            out.islands.push(IslandObstacle {
+                center_world: c,
+                radius: r,
+                height: 0.0,
+                name: format!(
+                    "Innenkontur {} ({})",
+                    i + 1,
+                    facing_class_from_kind(entry.kind).label()
+                ),
+            });
+            // Inner contour lies inside the face outline: central.
+            out.island_central.push(true);
+            out.island_keepout
+                .push(crate::cam::material_side::IslandKeepout::Circle);
+        }
+    }
+    out
+}
+
+/// Like [`polygonal_inner_keepouts`] with approach + feature list for void classification.
+///
+/// Phase 14.33.1: skip/emit from the same [`classify_facing_inner_region`] authority
+/// as void-skip and island keepouts (not feature-kind alone).
+pub fn polygonal_inner_keepouts_ex(
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+) -> Vec<(String, Vec<DVec3>)> {
+    let mut out = Vec::new();
+    if all.is_empty() {
+        // No geometry context → fail-closed: keep non-circular inners.
+        for (i, inner) in feature.inner_boundary_polylines.iter().enumerate() {
+            if inner.len() < 3 {
+                continue;
+            }
+            if crate::cam::feature_recognition::wire_poly::fit_circle_polyline(inner, 0.05)
+                .is_some()
+            {
+                continue;
+            }
+            out.push((format!("Innenkontur {} (Uncertain)", i + 1), inner.clone()));
+        }
+        return out;
+    }
+    let epoch = crate::cam::material_side::GeometryEpoch::from_features(all);
+    let entries = crate::cam::material_side::classify_face_inners(feature, approach, all, epoch);
+    for (i, (inner, entry)) in feature
+        .inner_boundary_polylines
+        .iter()
+        .zip(entries.iter())
+        .enumerate()
+    {
+        if inner.len() < 3 {
+            continue;
+        }
+        if crate::cam::feature_recognition::wire_poly::fit_circle_polyline(inner, 0.05).is_some() {
+            continue;
+        }
+        let d = crate::cam::material_side::classify_facing_inner_region(
+            entry,
+            feature,
+            approach,
+            all,
+            0.0,
+            Some(inner.as_slice()),
+            None,
+        );
+        // Same authority as void-skip: skip released openings; emit local shape.
+        if d.void_skip && !d.emit_keepout {
+            continue;
+        }
+        if let crate::cam::material_side::FacingKeepoutShape::Polygon { points } = &d.keepout {
+            if points.len() >= 3 {
+                out.push((
+                    format!("Innenkontur {} ({})", i + 1, d.class.label()),
+                    points.clone(),
+                ));
+                continue;
+            }
+        }
+        if d.emit_keepout || !d.void_skip {
+            out.push((
+                format!("Innenkontur {} ({})", i + 1, d.class.label()),
+                inner.clone(),
+            ));
+        }
+    }
+    out
+}
+
+/// Face milling / contour over a plane must not be marked Feasible when a boss
+/// protrudes into the tool envelope (naive AABB path would collide).
+pub fn check_islands(
+    feature: &CamFeature,
+    op: &CamOperation,
+    all: &[CamFeature],
+) -> FeasibilityReport {
+    let mut report = FeasibilityReport::ok();
+    let needs = matches!(
+        op.kind,
+        OperationKind::FaceMilling
+            | OperationKind::StockClearing
+            | OperationKind::AdaptiveClearing
+            | OperationKind::ContourMilling
+            | OperationKind::PocketMilling
+    );
+    if !needs {
+        return report;
+    }
+    if !matches!(
+        feature.kind,
+        FeatureKind::PlanarFace | FeatureKind::Contour | FeatureKind::Pocket
+    ) {
+        return report;
+    }
+
+    for isl in facing_islands(feature, op.approach, all)
+        .into_iter()
+        .filter(|i| !i.name.contains(INSIDE_OUTER_CONTOUR_TAG))
+    {
+        let msg = if isl.height > 1e-3 {
+            format!(
+                "Zapfen „{}“ ragt {:.1} mm über die Planfläche — Insel-Bahn + erhöhter Retract nötig (nicht frei planbar)",
+                isl.name, isl.height
+            )
+        } else {
+            format!(
+                "Kreisförmige „{}“ — Keep-out mit Werkzeugradius (nicht frei planbar)",
+                isl.name
+            )
+        };
+        report.push(FeasibilityStatus::Limited, msg);
+    }
+    for (name, poly) in polygonal_inner_keepouts_ex(feature, op.approach, all) {
+        report.push(
+            FeasibilityStatus::Limited,
+            format!(
+                "Polygonale „{}“ ({} Punkte) — Keep-out mit Werkzeugradius-Offset (nicht frei planbar)",
+                name,
+                poly.len()
+            ),
+        );
+    }
+    // Diagnose voids (holes) — Limited only for info, not as material islands.
+    for (i, class) in classify_facing_inners(feature, op.approach, all)
+        .into_iter()
+        .enumerate()
+    {
+        if class.is_void() && !matches!(class, FacingInnerClass::BossFootprint) {
+            report.push(
+                FeasibilityStatus::Feasible,
+                format!(
+                    "Innenkontur {} klassifiziert als {} — kein Materialinsel-Keep-out",
+                    i + 1,
+                    class.label()
+                ),
+            );
+        }
+    }
+    report
+}
+
+/// Max tool Ø that still leaves an annular facing path around islands (mm).
+/// `None` = no island constraint.
+pub fn max_facing_tool_diameter(
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+) -> Option<f64> {
+    // U2: only central obstacles need an annular ring around them. Edge walls
+    // (material above the plane only beside the face / on its outline) stay
+    // keep-outs for path generation and 14.28, but do not limit Ø here.
+    let set = facing_obstacle_set_ex(feature, approach, all, 10.0, None);
+    let islands: Vec<_> = set.central_islands().collect();
+    if islands.is_empty() {
+        return None;
+    }
+    let face_r = face_half_extent(feature, approach);
+    let boss_r = islands.iter().map(|i| i.radius).fold(0.0_f64, f64::max);
+    // keep_out = boss_r + D/2 + 0.5 must stay inside face_r − D/2
+    // ⇒ D < face_r − boss_r − 0.5
+    Some((face_r - boss_r - 0.5).max(0.5))
+}
+
+fn face_half_extent(feature: &CamFeature, approach: DVec3) -> f64 {
+    if let Some(bb) = feature.bounds {
+        let s = bb.size();
+        let ax = approach.normalize_or_zero().abs();
+        let (hx, hy) = if ax.z >= ax.x && ax.z >= ax.y {
+            (s.x * 0.5, s.y * 0.5)
+        } else if ax.y >= ax.x {
+            (s.x * 0.5, s.z * 0.5)
+        } else {
+            (s.y * 0.5, s.z * 0.5)
+        };
+        return hx.min(hy).max(1.0);
+    }
+    feature
+        .dimensions
+        .primary
+        .max(feature.dimensions.secondary)
+        .max(2.0)
+        * 0.5
+}

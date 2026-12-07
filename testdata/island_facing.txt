@@ -1,0 +1,14 @@
+island_facing.step — Prompt-9 Insel-Planfräsen / Retract
+========================================================
+Erzeugt mit: cargo run --release --bin gen_island_facing_step
+
+Geometrie (mm, Ursprung unten links, Bearbeitung von +Z):
+  - Platte 100 × 80 × 15
+  - Zapfen Ø30 × 12 auf der Plattenmitte (Oberseite z=15 … z=27)
+
+Erwartung:
+  - Planfläche +Z mit Boss-Insel (Limited / Höhe ≈ 12 mm)
+  - Bahnen: Zigzag um Keep-out; Segmentwechsel Retract ≥ Clearance + Boss-Höhe
+  - Mehrlagig wenn Tiefe/Stepdown oder Inselhöhe greifen
+
+Alternativ Flansch: testdata/bolted_flange.step (Hub Ø44×16 auf Flanschscheibe)

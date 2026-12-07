@@ -1,0 +1,270 @@
+//! CAM playback controls — multi-row layout so nothing clips on the right.
+//! Panel height is stable: collision warnings never insert an extra row.
+
+use crate::app::state::AppState;
+use crate::cam::toolpath::MotionType;
+use eframe::egui;
+
+fn collision_message(state: &AppState) -> Option<String> {
+    let col = state.cam.collision?;
+    let mut msg = col.label().to_string();
+    if state.cam.holder_colliding
+        && !matches!(
+            col,
+            crate::cam::CollisionKind::HolderInMachineTable
+                | crate::cam::CollisionKind::HolderInFixture
+        )
+    {
+        msg.push_str(" + Halter");
+    }
+    Some(msg)
+}
+
+/// Desired floating playback card height, or `None` when hidden.
+pub fn desired_height(state: &AppState) -> Option<f32> {
+    if state.cam.toolpaths.is_empty() && state.cam.stock.is_none() {
+        return None;
+    }
+    // Two rows: controls + position; pose, jumps and options.
+    Some(64.0)
+}
+
+/// Rebuild the rest material after a jump (as every navigation does).
+fn after_jump(state: &mut AppState, msg: Option<String>) {
+    if let Some(msg) = msg {
+        state.status = msg;
+        if state.cam.show_remaining_mesh {
+            let _ = state.cam.push_remaining_mesh(&mut state.scene);
+            state.meshes_dirty = true;
+        }
+    }
+}
+
+pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bounds: egui::Rect) {
+    use crate::ui::chrome::icon_only_button;
+    if state.cam.toolpaths.is_empty() && state.cam.stock.is_none() {
+        return;
+    }
+    let has_paths = !state.cam.toolpaths.is_empty();
+    let tokens = crate::ui::theme::tokens();
+
+    // The card's outer bottom edge sits on `card.bottom()` (gap above the
+    // status bar): anchored at its bottom centre, the inner size is the card
+    // minus the frame's margin and stroke, so it never grows over the gap.
+    let frame = crate::ui::shell::floating_card_frame(crate::ui::shell::chrome_fill());
+    let chrome = frame.total_margin().sum();
+    let inner = (card.size() - chrome).max(egui::Vec2::ZERO);
+    egui::Area::new(egui::Id::new("playback_card"))
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(egui::pos2(card.center().x, card.bottom()))
+        .order(egui::Order::Middle)
+        .interactable(true)
+        .show(ctx, |ui| {
+            frame.show(ui, |ui| {
+                ui.set_min_size(inner);
+                ui.set_max_width(inner.x);
+                ui.interact(ui.max_rect(), ui.id().with("playback_bg"), egui::Sense::click());
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+
+                // ── Row 1: controls, path, position, time ──
+                ui.horizontal(|ui| {
+                    // Fixed place (centred above the status bar): not draggable.
+                    let _ = drag_bounds;
+                    ui.colored_label(tokens.accent, egui::RichText::new("Playback").strong());
+                    if !has_paths {
+                        return;
+                    }
+                    let playing = state.cam.playback.playing;
+                    if icon_only_button(ui, true, if playing { "pause" } else { "play" }, if playing { "Pause" } else { "Abspielen" })
+                        .clicked()
+                    {
+                        if playing {
+                            state.cam.playback.playing = false;
+                            // Refresh the removal when pausing (skipped during play).
+                            let p = state.cam.playback.progress;
+                            state.cam.request_seek_progress(&mut state.scene, p);
+                            state.status = "Pause — Restmaterial-Neuaufbau…".into();
+                            state.meshes_dirty = true;
+                        } else {
+                            state.cam.playback.play();
+                        }
+                    }
+                    if icon_only_button(ui, true, "sim_start", "An den Anfang").clicked() {
+                        if let Some(msg) = state.cam.jump_to_start() {
+                            state.status = msg;
+                        }
+                        if state.cam.show_remaining_mesh {
+                            let _ = state.cam.push_remaining_mesh(&mut state.scene);
+                            state.meshes_dirty = true;
+                        }
+                    }
+                    if icon_only_button(ui, true, "step_back", "Segment zurück (←)").clicked() {
+                        let m = state.cam.step_segment_back();
+                        after_jump(state, m);
+                    }
+                    if icon_only_button(ui, true, "step_fwd", "Segment vor (→)").clicked() {
+                        let m = state.cam.step_segment_forward();
+                        after_jump(state, m);
+                    }
+                    ui.separator();
+
+                    let paths = state.cam.toolpaths_for_playback(&state.cam_engine);
+                    let active = state
+                        .cam
+                        .active_toolpath
+                        .filter(|id| paths.iter().any(|(i, _)| i == id))
+                        .or_else(|| paths.first().map(|(id, _)| *id));
+                    // Silent repair must still rebuild Restmesh/GPU (Phase 10.5).
+                    if state.cam.active_toolpath != active {
+                        if let Some(tid) = active {
+                            let _ = state.select_toolpath_gui(tid);
+                        } else {
+                            state.cam.active_toolpath = None;
+                        }
+                    }
+                    let active = state.cam.active_toolpath;
+                    let name = active
+                        .and_then(|id| paths.iter().find(|(i, _)| *i == id))
+                        .map(|(_, n)| n.as_str())
+                        .unwrap_or("—");
+                    ui.label("Bahn");
+                    egui::ComboBox::from_id_salt("cam-path").width(220.0).selected_text(name).show_ui(ui, |ui| {
+                        for (id, name) in &paths {
+                            if ui.selectable_label(active == Some(*id), name).clicked() {
+                                let _ = state.select_toolpath_gui(*id);
+                            }
+                        }
+                    });
+
+                    // Time on the right, the position fills the rest.
+                    let time = state.cam.active_toolpath.and_then(|id| state.cam.toolpaths.get(&id)).map(|tp| {
+                        let rapid = crate::cam::DEFAULT_RAPID_RATE;
+                        let total = tp.estimate_cycle_time(rapid).seconds;
+                        let elapsed = tp.programmed_time_to_progress(state.cam.playback.progress, rapid);
+                        format!(
+                            "{} / {}",
+                            crate::cam::format_cycle_time(elapsed),
+                            crate::cam::format_cycle_time(total)
+                        )
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(t) = time {
+                            ui.monospace(t);
+                        }
+                        let w = (ui.available_width() - 8.0).max(80.0);
+                        if state.cam.playback.playing {
+                            // No interactive slider while playing (egui could write the
+                            // pre-tick value back and freeze progress).
+                            let p = state.cam.playback.progress as f32;
+                            ui.add(egui::ProgressBar::new(p).text(format!("{:.0} %", p * 100.0)).desired_width(w));
+                        } else if state.cam.rest_material_stale || state.cam.pending_seek_progress.is_some() {
+                            let p = state.cam.pending_seek_progress.unwrap_or(state.cam.playback.progress) as f32;
+                            ui.add(egui::ProgressBar::new(p).text("Restmaterial wird berechnet…").desired_width(w));
+                        } else {
+                            let mut progress = state.cam.playback.progress;
+                            ui.spacing_mut().slider_width = (w - 60.0).max(60.0);
+                            if ui
+                                .add(egui::Slider::new(&mut progress, 0.0..=1.0).show_value(true).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)))
+                                .changed()
+                            {
+                                // Defer the rebuild: one frame busy, then the full rebuild.
+                                state.cam.request_seek_progress(&mut state.scene, progress);
+                                state.status = "Restmaterial-Neuaufbau…".into();
+                                state.meshes_dirty = true;
+                            }
+                        }
+                    });
+                });
+
+                // ── Row 2: pose, jumps, options, collision ──
+                ui.horizontal(|ui| {
+                    if let Some(pose) = state.cam.current_pose() {
+                        let mode = match pose.motion {
+                            MotionType::Feed => "Feed",
+                            MotionType::Rapid => "Rapid",
+                        };
+                        let p = if state.cam.show_wcs { state.cam.to_wcs(pose.position) } else { pose.position };
+                        let mut line = format!("{mode:<5} X {:>8.2}  Y {:>8.2}  Z {:>7.2}", p.x, p.y, p.z);
+                        if let Some(f) = pose.feed_rate {
+                            line.push_str(&format!("  F {f:.0}"));
+                        }
+                        if let Some(sp) = pose.spindle_rpm {
+                            line.push_str(&format!("  S {sp:.0}"));
+                        }
+                        if let Some(a) = crate::app::sim_machine_pose::label(state) {
+                            line.push_str(&format!("  {a}"));
+                        }
+                        if let Some(t) = pose.tool_number {
+                            line.push_str(&format!("  T{t}"));
+                        }
+                        line.push_str(&format!("  {}", pose.spindle.label()));
+                        if pose.coolant.is_on() {
+                            line.push_str(&format!(" {}", pose.coolant.label()));
+                        }
+                        if let Some(stop) = pose.program_stop.label() {
+                            line.push_str(&format!("  {stop}"));
+                        }
+                        ui.monospace(line);
+                    }
+                    if has_paths {
+                        let has_stops = state.cam.active_path().is_some_and(|p| !p.program_stop_indices().is_empty());
+                        if has_stops {
+                            ui.separator();
+                            if icon_only_button(ui, true, "stop_prev", "Voriger Programmhalt").clicked() {
+                                let m = state.cam.focus_prev_program_stop();
+                                after_jump(state, m);
+                            }
+                            if icon_only_button(ui, true, "stop_next", "Nächster Programmhalt").clicked() {
+                                let m = state.cam.focus_next_program_stop();
+                                after_jump(state, m);
+                            }
+                        }
+                        let has_t = state.cam.active_path().is_some_and(|p| !p.tool_change_indices().is_empty());
+                        if has_t {
+                            ui.separator();
+                            if icon_only_button(ui, true, "tool_prev", "Voriger Werkzeugwechsel").clicked() {
+                                let m = state.cam.focus_prev_tool_change();
+                                after_jump(state, m);
+                            }
+                            if icon_only_button(ui, true, "tool_next", "Nächster Werkzeugwechsel").clicked() {
+                                let m = state.cam.focus_next_tool_change();
+                                after_jump(state, m);
+                            }
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if has_paths {
+                            let pb = &mut state.cam.playback;
+                            let resp = icon_only_button(ui, true, "settings", "Wiedergabe-Optionen: Loop, F-Zeit, Halt M0/M1");
+                            let popup = ui.make_persistent_id("playback_options");
+                            if resp.clicked() {
+                                ui.memory_mut(|m| m.toggle_popup(popup));
+                            }
+                            egui::popup_below_widget(ui, popup, &resp, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                                ui.set_min_width(260.0);
+                                ui.checkbox(&mut pb.loop_playback, "Loop (ganzes Programm wiederholen)");
+                                ui.checkbox(&mut pb.use_feed_time, "Programmierte Vorschübe (F-Zeit)");
+                                ui.checkbox(&mut pb.pause_on_m0, "Halt bei M0");
+                                ui.checkbox(&mut pb.pause_on_m1, "Halt bei M1");
+                            });
+                            // Speed, always visible.
+                            ui.spacing_mut().slider_width = 110.0;
+                            if pb.use_feed_time {
+                                ui.add(egui::Slider::new(&mut pb.time_scale, 0.1..=100.0).logarithmic(true).suffix(" ×"))
+                                    .on_hover_text("Wiedergabe-Geschwindigkeit: Vielfaches der programmierten Vorschübe");
+                                ui.label("Tempo");
+                            } else {
+                                ui.add(egui::Slider::new(&mut pb.speed, 1.0..=5_000.0).logarithmic(true).suffix(" mm/s"))
+                                    .on_hover_text("Wiedergabe-Geschwindigkeit entlang der Bahn");
+                                ui.label("Tempo");
+                            }
+                        }
+                        if let Some(msg) = collision_message(state) {
+                            state.status = msg.clone();
+                            ui.colored_label(egui::Color32::from_rgb(255, 70, 50), format!("⚠ {msg}"));
+                        }
+                    });
+                });
+            });
+        });
+}

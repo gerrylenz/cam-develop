@@ -1,0 +1,448 @@
+//! CAM project save / load with the workpiece: the STEP file is re-imported in
+//! the stored pose and put back at its stored place on the table before the
+//! plan (stored in table coordinates) is applied (project version 3).
+
+use crate::app::commands::FileDialogs;
+use crate::app::state::AppState;
+use crate::cam::project::{CamProjectFile, WorkpiecePlacement, file_fingerprint, relative_path};
+use glam::{DMat4, DVec2};
+use std::path::{Path, PathBuf};
+
+/// Question when the STEP file differs from the one the project was saved with.
+pub const STEP_CHANGED_QUESTION: &str =
+    "STEP-Datei wurde seit dem Speichern geändert – Plan kann nicht mehr passen. Trotzdem laden?";
+
+/// A project waiting for its STEP re-import.
+#[derive(Debug, Clone)]
+pub struct PendingProject {
+    pub project: CamProjectFile,
+    pub project_path: PathBuf,
+}
+
+/// Outcome of [`AppState::begin_project_load`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProjectLoad {
+    /// Applied now (status line set).
+    Applied,
+    /// STEP re-import queued (`pending_reimport`); the application calls
+    /// [`AppState::finish_project_load`] when it is done.
+    Queued,
+    /// Nothing changed (status line set).
+    Aborted,
+}
+
+fn pose_of(w: &WorkpiecePlacement) -> DMat4 {
+    DMat4::from_cols_array(&w.pose)
+}
+
+fn same_pose(a: DMat4, b: DMat4) -> bool {
+    a.to_cols_array().iter().zip(b.to_cols_array()).all(|(x, y)| (x - y).abs() < 1e-9)
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+impl AppState {
+    /// Path of the loaded STEP model, if any.
+    fn model_path(&self) -> Option<PathBuf> {
+        self.document.as_ref()?;
+        self.last_path.clone().or_else(|| self.document.as_ref().map(|d| d.source_path.clone()))
+    }
+
+    /// The workpiece record for a project saved at `project_path`
+    /// (`None`: no model loaded or its file cannot be read).
+    pub fn workpiece_placement(&self, project_path: &Path) -> Option<WorkpiecePlacement> {
+        let step = self.model_path()?;
+        let step = step.canonicalize().unwrap_or(step);
+        let (step_blake3, step_size) = file_fingerprint(&step).ok()?;
+        let dir = project_path.parent().map(|d| d.canonicalize().unwrap_or_else(|_| d.to_path_buf()));
+        let xy = self.cam_engine.workpiece_xy;
+        Some(WorkpiecePlacement {
+            step_path_relative: dir.and_then(|d| relative_path(&step, &d)),
+            step_path: step,
+            pose: self.model_pose.to_cols_array(),
+            offset_xy: [xy.x, xy.y],
+            step_blake3,
+            step_size,
+        })
+    }
+
+    /// The project to save at `project_path`: CAM state, plan and workpiece.
+    pub fn project_for_save(&self, project_path: &Path) -> CamProjectFile {
+        let mut proj = self.cam.to_project(self.last_path.clone(), &self.scene);
+        proj.cam_plan = Some(self.cam_engine.snapshot());
+        proj.workpiece = self.workpiece_placement(project_path);
+        proj
+    }
+
+    /// Start loading `project` (read from `project_path`). With a workpiece
+    /// record the STEP file is found (stored path, path relative to the
+    /// project, else picked by the user), checked against its fingerprint
+    /// (asks when changed) and re-imported in the stored pose unless that
+    /// exact model is already loaded. Without a record (version ≤ 2) or when
+    /// no STEP file is found, the project is applied to the current scene.
+    pub fn begin_project_load(
+        &mut self,
+        project_path: &Path,
+        project: CamProjectFile,
+        dialogs: &mut dyn FileDialogs,
+    ) -> ProjectLoad {
+        let Some(w) = project.workpiece.clone() else {
+            return self.apply_loaded_project(project_path, project, None);
+        };
+        let relative = w
+            .step_path_relative
+            .as_ref()
+            .and_then(|r| project_path.parent().map(|d| d.join(r)));
+        let found = [Some(w.step_path.clone()), relative]
+            .into_iter()
+            .flatten()
+            .find(|p| p.is_file())
+            .or_else(|| dialogs.pick_step());
+        let Some(step) = found else {
+            let warn = format!("STEP-Datei nicht gefunden ({}) – Projekt ohne Teil geladen", w.step_path.display());
+            return self.apply_loaded_project(project_path, project, Some(warn));
+        };
+        match file_fingerprint(&step) {
+            Ok((hash, size)) if hash == w.step_blake3 && size == w.step_size => {}
+            Ok(_) => {
+                if !dialogs.confirm(STEP_CHANGED_QUESTION) {
+                    self.status = "Projekt laden abgebrochen".into();
+                    return ProjectLoad::Aborted;
+                }
+            }
+            Err(err) => {
+                self.status = format!("STEP-Datei nicht lesbar: {err}");
+                return ProjectLoad::Aborted;
+            }
+        }
+        let pose = pose_of(&w);
+        let loaded = self.model_path().is_some_and(|p| same_file(&p, &step)) && same_pose(self.model_pose, pose);
+        if loaded {
+            self.put_model_at(&w);
+            return self.apply_loaded_project(project_path, project, None);
+        }
+        self.pending_project = Some(PendingProject { project, project_path: project_path.to_path_buf() });
+        self.pending_reimport = Some((step, pose, "Projekt: Teil geladen".into()));
+        self.status = "Projekt: Teil wird importiert …".into();
+        ProjectLoad::Queued
+    }
+
+    /// After the queued STEP import: the part to its stored place, then the
+    /// project. `None` when no project was waiting.
+    pub fn finish_project_load(&mut self) -> Option<ProjectLoad> {
+        let PendingProject { project, project_path } = self.pending_project.take()?;
+        if let Some(w) = &project.workpiece {
+            self.put_model_at(w);
+        }
+        Some(self.apply_loaded_project(&project_path, project, None))
+    }
+
+    /// Move the loaded model so its XY move since import is the stored one.
+    fn put_model_at(&mut self, w: &WorkpiecePlacement) {
+        let d = DVec2::new(w.offset_xy[0], w.offset_xy[1]) - self.cam_engine.workpiece_xy;
+        if d.x.abs() > 1e-12 || d.y.abs() > 1e-12 {
+            self.move_model_xy(d.x, d.y);
+        }
+    }
+
+    /// Apply CAM state and plan of `project` to the current scene.
+    fn apply_loaded_project(&mut self, project_path: &Path, project: CamProjectFile, warning: Option<String>) -> ProjectLoad {
+        match self.cam.apply_project(&mut self.scene, &project) {
+            Ok(()) => {
+                match project.cam_plan {
+                    Some(plan) => self.cam_engine.restore_from_snapshot(plan),
+                    None => self.cam_engine.clear(),
+                }
+                self.meshes_dirty = true;
+                self.status = format!("CAM-Projekt geladen: {}", project_path.display());
+                if let Some(warn) = warning {
+                    self.status.push_str(&format!(" — {warn}"));
+                } else if project.workpiece.is_none() {
+                    if let Some(hint) = &project.step_path {
+                        self.status.push_str(&format!(" (STEP-Hinweis: {})", hint.display()));
+                    }
+                }
+                ProjectLoad::Applied
+            }
+            Err(err) => {
+                self.error = Some(err.to_string());
+                self.show_error_modal = true;
+                self.status = format!("Laden fehlgeschlagen: {err}");
+                ProjectLoad::Aborted
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::part_pose::rotate_z_pose;
+    use crate::cad::kernel::OcctKernel;
+    use crate::cad::step_importer::StepImporter;
+    use glam::DVec3;
+
+    /// Dialogs of a test: no file picked, a fixed answer, questions counted.
+    struct Fake {
+        answer: bool,
+        asked: usize,
+        pick: Option<PathBuf>,
+    }
+    impl FileDialogs for Fake {
+        fn pick_step(&mut self) -> Option<PathBuf> {
+            self.pick.clone()
+        }
+        fn pick_toolpath(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn save_toolpath(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn save_collision_report(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn pick_project(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn save_project(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn confirm(&mut self, _q: &str) -> bool {
+            self.asked += 1;
+            self.answer
+        }
+    }
+    fn fake(answer: bool) -> Fake {
+        Fake { answer, asked: 0, pick: None }
+    }
+
+    fn fresh() -> AppState {
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        s
+    }
+
+    /// The import the application runs for a queued (re-)import.
+    fn run_queued_import(s: &mut AppState) {
+        let (path, pose, _) = s.pending_reimport.take().expect("queued import");
+        let pose = (pose != DMat4::IDENTITY).then_some(pose);
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, pose).expect("import");
+        s.last_path = Some(path);
+        s.apply_import(doc, scene, pose);
+    }
+
+    fn open_step(path: &Path) -> AppState {
+        let mut s = fresh();
+        s.pending_reimport = Some((path.to_path_buf(), DMat4::IDENTITY, String::new()));
+        run_queued_import(&mut s);
+        s
+    }
+
+    fn model_bbox(s: &AppState) -> (DVec3, DVec3) {
+        let bb = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).expect("model");
+        (bb.min, bb.max)
+    }
+
+    fn close(a: DVec3, b: DVec3) -> bool {
+        (a - b).length() < 1e-6
+    }
+
+    /// Turned (Z +90°), dragged, saved; the folder moved; loaded into a fresh
+    /// app: part, features, work offsets and stock are where they were. A
+    /// second load with that model loaded applies at once.
+    #[test]
+    fn pose_and_place_survive_save_and_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        std::fs::create_dir(&a).unwrap();
+        let step = a.join("gallery.step");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step"), &step).unwrap();
+
+        let mut s = open_step(&step);
+        let c = rotate_z_pose(&s, 1).unwrap();
+        assert!(s.request_repose(c, |_| true));
+        run_queued_import(&mut s);
+        s.move_model_xy(37.5, -12.25);
+        let before = model_bbox(&s);
+        let feats: Vec<_> = s.cam_engine.features.iter().map(|f| (f.id, f.position)).collect();
+        assert!(!feats.is_empty());
+        let wcs = s.cam.wcs_origin;
+        let proj = s.project_for_save(&a.join("p.camproj"));
+        let w = proj.workpiece.clone().expect("workpiece record");
+        assert_eq!(w.step_path_relative.as_deref(), Some(Path::new("gallery.step")));
+        assert!(!same_pose(pose_of(&w), DMat4::IDENTITY));
+        crate::cam::save_cam_project(&a.join("p.camproj"), &proj).unwrap();
+
+        // The folder moves: the stored absolute path is gone, the relative one holds.
+        let b = tmp.path().join("b");
+        std::fs::rename(&a, &b).unwrap();
+        let pp = b.join("p.camproj");
+        let loaded = crate::cam::load_cam_project(&pp).unwrap();
+        assert_eq!(loaded.version, crate::cam::project::CAM_PROJECT_VERSION);
+
+        let mut t = fresh();
+        let mut d = fake(true);
+        assert_eq!(t.begin_project_load(&pp, loaded.clone(), &mut d), ProjectLoad::Queued);
+        assert_eq!(d.asked, 0, "unchanged STEP file: no question");
+        run_queued_import(&mut t);
+        assert_eq!(t.finish_project_load(), Some(ProjectLoad::Applied));
+        let after = model_bbox(&t);
+        assert!(close(before.0, after.0) && close(before.1, after.1), "{before:?} vs {after:?}");
+        for (id, p) in &feats {
+            let q = t.cam_engine.feature(*id).expect("feature").position;
+            assert!(close(*p, q), "feature {id:?}: {p:?} vs {q:?}");
+        }
+        assert!(close(wcs, t.cam.wcs_origin));
+        assert!(t.status.starts_with("CAM-Projekt geladen"), "{}", t.status);
+
+        // Same model in the same pose already loaded: applied at once.
+        assert_eq!(t.begin_project_load(&pp, loaded, &mut d), ProjectLoad::Applied);
+        assert!(t.pending_reimport.is_none());
+        let again = model_bbox(&t);
+        assert!(close(before.0, again.0) && close(before.1, again.1));
+    }
+
+    /// A part of an assembly (tasche.step: frame + insert) dragged on
+    /// the table moves the whole workpiece (accepted 2026-12-04): both parts,
+    /// features and WCS by the same amount, one stored offset; after save and
+    /// load both parts and the features are where they were.
+    #[test]
+    fn dragging_one_part_moves_the_workpiece_and_survives_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let step = tmp.path().join("tasche.step");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/tasche.step"), &step).unwrap();
+        let mut s = open_step(&step);
+        // The solids (frame, insert) under the assembly root.
+        let parts = |s: &AppState| -> Vec<_> {
+            s.model_object_ids().into_iter().filter(|&id| s.scene.get(id).is_some_and(|o| o.parent.is_some())).collect()
+        };
+        let ids = parts(&s);
+        assert!(ids.len() >= 2, "two parts under the root: {ids:?}");
+        let bb = |s: &AppState, id| crate::cam::CamSession::union_cad_aabb(&s.scene, &[id]).expect("part box");
+        let before: Vec<_> = ids.iter().map(|&id| bb(&s, id)).collect();
+        let xy0 = s.cam_engine.workpiece_xy;
+        let wcs0 = s.cam.wcs_origin;
+        // Drag the second part as the viewport does, then the application's
+        // follow-up (WCS origin, stock).
+        let d = DVec3::new(11.5, -7.25, 0.0);
+        crate::viewport::viewport::translate_object_xy(&mut s.scene, &mut s.cam_engine, &mut s.viewport, ids[1], d.x, d.y);
+        let m = s.viewport.pending_move_delta_xy;
+        s.cam.translate_wcs_origin_xy(m.x, m.y);
+        s.cam.translate_stock_xy(&mut s.scene, m.x, m.y);
+        s.viewport.pending_move_delta_xy = glam::DVec2::ZERO;
+        for (i, &id) in ids.iter().enumerate() {
+            let b = bb(&s, id);
+            assert!(close(b.min, before[i].min + d) && close(b.max, before[i].max + d), "part {i}: {b:?} vs {:?}", before[i]);
+        }
+        assert!((s.cam_engine.workpiece_xy - xy0 - glam::DVec2::new(d.x, d.y)).length() < 1e-9);
+        assert!(close(s.cam.wcs_origin, wcs0 + d));
+
+        let after: Vec<_> = ids.iter().map(|&id| bb(&s, id)).collect();
+        let feats: Vec<_> = s.cam_engine.features.iter().map(|f| (f.id, f.position)).collect();
+        let pp = tmp.path().join("p.camproj");
+        crate::cam::save_cam_project(&pp, &s.project_for_save(&pp)).unwrap();
+        let loaded = crate::cam::load_cam_project(&pp).unwrap();
+        let mut t = fresh();
+        let mut dl = fake(true);
+        assert_eq!(t.begin_project_load(&pp, loaded, &mut dl), ProjectLoad::Queued);
+        run_queued_import(&mut t);
+        assert_eq!(t.finish_project_load(), Some(ProjectLoad::Applied));
+        let tids = parts(&t);
+        assert_eq!(tids.len(), ids.len());
+        for (i, &id) in tids.iter().enumerate() {
+            let b = bb(&t, id);
+            assert!(close(b.min, after[i].min) && close(b.max, after[i].max), "loaded part {i}: {b:?} vs {:?}", after[i]);
+        }
+        for (id, p) in &feats {
+            let q = t.cam_engine.feature(*id).expect("feature").position;
+            assert!(close(*p, q), "feature {id:?}: {p:?} vs {q:?}");
+        }
+    }
+
+    /// A pocket path restored from a project has no release yet (it lives
+    /// with the computed path): the export says to recompute the paths
+    /// (2026-12-05).
+    #[test]
+    fn loaded_pocket_path_says_recompute() {
+        let tmp = tempfile::tempdir().unwrap();
+        let step = tmp.path().join("gallery.step");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step"), &step).unwrap();
+        let mut s = open_step(&step);
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        for cmd in ["plan.auto", "plan.toolpaths"] {
+            let mut d = fake(true);
+            let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+            crate::app::commands::run(cmd, &mut s, &mut ctx);
+        }
+        let pocket = s
+            .cam_engine
+            .operations
+            .iter()
+            .find(|o| o.kind == crate::cam::operations::OperationKind::PocketMilling && o.toolpath_id.is_some())
+            .expect("pocket with a path")
+            .clone();
+        let pp = tmp.path().join("p.camproj");
+        crate::cam::save_cam_project(&pp, &s.project_for_save(&pp)).unwrap();
+        let loaded = crate::cam::load_cam_project(&pp).unwrap();
+        let mut t = fresh();
+        let mut d = fake(true);
+        assert_eq!(t.begin_project_load(&pp, loaded, &mut d), ProjectLoad::Queued);
+        run_queued_import(&mut t);
+        assert_eq!(t.finish_project_load(), Some(ProjectLoad::Applied));
+        let op = t.cam_engine.operation(pocket.id).expect("pocket op restored");
+        let tid = op.toolpath_id.expect("path restored");
+        let err = t.cam.assert_pocket_export_allowed(tid, Some(&t.cam_engine)).expect_err("no release after load");
+        assert!(err.contains("Bahnen neu berechnen"), "{err}");
+    }
+
+    /// Version 2 (no workpiece record): applied to the scene as before.
+    /// Missing STEP file and nothing picked: loaded without the part, warned.
+    /// Changed STEP file: asks; „no“ changes nothing, „yes“ re-imports.
+    #[test]
+    fn old_projects_missing_and_changed_step_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let step = tmp.path().join("box.step");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/box.step"), &step).unwrap();
+        let s = open_step(&step);
+        let pp = tmp.path().join("p.camproj");
+        let proj = s.project_for_save(&pp);
+
+        let mut v2 = proj.clone();
+        v2.version = 2;
+        v2.workpiece = None;
+        let mut t = fresh();
+        assert_eq!(t.begin_project_load(&pp, v2, &mut fake(true)), ProjectLoad::Applied);
+        assert!(t.pending_reimport.is_none() && t.status.contains("STEP-Hinweis"), "{}", t.status);
+
+        let mut gone = proj.clone();
+        let w = gone.workpiece.as_mut().unwrap();
+        w.step_path = tmp.path().join("weg.step");
+        w.step_path_relative = None;
+        let mut t = fresh();
+        assert_eq!(t.begin_project_load(&pp, gone, &mut fake(true)), ProjectLoad::Applied);
+        assert!(t.pending_reimport.is_none() && t.status.contains("nicht gefunden"), "{}", t.status);
+
+        let mut changed = proj.clone();
+        changed.workpiece.as_mut().unwrap().step_blake3 = "0".repeat(64);
+        let mut t = fresh();
+        let mut no = fake(false);
+        assert_eq!(t.begin_project_load(&pp, changed.clone(), &mut no), ProjectLoad::Aborted);
+        assert_eq!(no.asked, 1);
+        assert!(t.pending_reimport.is_none() && t.pending_project.is_none());
+        assert_eq!(t.status, "Projekt laden abgebrochen");
+        let mut yes = fake(true);
+        assert_eq!(t.begin_project_load(&pp, changed, &mut yes), ProjectLoad::Queued);
+        assert_eq!(yes.asked, 1);
+    }
+
+    #[test]
+    fn relative_paths() {
+        assert_eq!(relative_path(Path::new("/a/b/c.step"), Path::new("/a/b")), Some(PathBuf::from("c.step")));
+        assert_eq!(relative_path(Path::new("/a/x/c.step"), Path::new("/a/b")), Some(PathBuf::from("../x/c.step")));
+    }
+}

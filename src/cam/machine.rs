@@ -1,0 +1,535 @@
+//! Machine table + fixture placeholders (Phase 18 / 13.10 CAD).
+//!
+//! The machine table mesh comes from `assets/tisch.step` (600×900×20 T-slots).
+//! Phase 13.10 also materializes a BREP cache of that STEP for ExactKnown collision.
+
+use crate::cad::geometry::RenderMeshData;
+use crate::cad::occt_cyl::{BrepValidation, brep_cache_invalidate_path, validate_brep};
+use crate::cad::tessellation::mesh_shape;
+use crate::cam::identity_hash::CanonicalHasher;
+use crate::cam::rest_machining::brep_collision::{materialize_aabb_box_brep, step_to_brep_file};
+use crate::cam::rest_machining::obstacles::{CadObstacleGeometry, GeometryQuality};
+use crate::cam::stock::StockBox;
+use crate::geometry::bounding_box::Aabb;
+use crate::scene::object_id::{BodyId, MeshId};
+use glam::{DVec3, dvec3};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Fixed T-slot table size matching `assets/tisch.step`.
+pub const T_SLOT_TABLE_X: f64 = 600.0;
+pub const T_SLOT_TABLE_Y: f64 = 900.0;
+pub const T_SLOT_TABLE_Z: f64 = 20.0;
+
+/// Default table pose: centered on origin, top face at Z=0 (no Rohteil needed).
+pub fn default_machine_table_aabb() -> Aabb {
+    Aabb {
+        min: dvec3(
+            -T_SLOT_TABLE_X * 0.5,
+            -T_SLOT_TABLE_Y * 0.5,
+            -T_SLOT_TABLE_Z,
+        ),
+        max: dvec3(T_SLOT_TABLE_X * 0.5, T_SLOT_TABLE_Y * 0.5, 0.0),
+    }
+}
+
+/// Machine-table pose. XY is fixed at the origin pose (workpiece/Rohteil move
+/// on the table, the table does not follow in XY). M59: with a Rohteil the
+/// table top always sits at the Rohteil underside — the Rohteil lies on the
+/// table, it never floats above it or sinks into it. The same pose feeds the
+/// render mesh and the collision geometry.
+pub fn machine_table_aabb(stock: Option<&StockBox>) -> Aabb {
+    let d = default_machine_table_aabb();
+    match stock {
+        Some(s) => {
+            let dz = s.aabb.min.z - d.max.z;
+            Aabb {
+                min: dvec3(d.min.x, d.min.y, d.min.z + dz),
+                max: dvec3(d.max.x, d.max.y, d.max.z + dz),
+            }
+        }
+        None => d,
+    }
+}
+
+/// Two clamp blocks on ±X of the stock, sitting on the table top.
+pub fn fixture_aabbs(stock: &StockBox) -> [(Aabb, &'static str); 2] {
+    let s = stock.aabb;
+    let jaw_w = (s.size().x * 0.08).clamp(8.0, 25.0);
+    let jaw_h = (s.size().z * 0.55).clamp(10.0, 60.0);
+    let jaw_d = (s.size().y * 0.45).clamp(15.0, 80.0);
+    let cy = (s.min.y + s.max.y) * 0.5;
+    let z0 = s.min.z;
+    let z1 = z0 + jaw_h;
+    let left = Aabb {
+        min: dvec3(s.min.x - jaw_w, cy - jaw_d * 0.5, z0),
+        max: dvec3(s.min.x, cy + jaw_d * 0.5, z1),
+    };
+    let right = Aabb {
+        min: dvec3(s.max.x, cy - jaw_d * 0.5, z0),
+        max: dvec3(s.max.x + jaw_w, cy + jaw_d * 0.5, z1),
+    };
+    [(left, "Spannbacke −X"), (right, "Spannbacke +X")]
+}
+
+/// Resolve `tisch.step` next to the binary, then under `assets/`, then project `assets/`.
+pub fn tisch_step_path() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("CAM_TISCH_STEP") {
+        let path = PathBuf::from(p);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for rel in ["tisch.step", "assets/tisch.step"] {
+                let cand = dir.join(rel);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/tisch.step");
+    dev.is_file().then_some(dev)
+}
+
+/// The chuck STEP (accepted 2026-12-06): `CAM_FUTTER_STEP`, the machine's
+/// own file, else `futter_k11_100.step` next to the binary / under
+/// `assets/` / in the project. Axis +X, chuck face at X 0.
+pub fn chuck_step_path(own: &str) -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("CAM_FUTTER_STEP") {
+        let path = PathBuf::from(p);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if !own.trim().is_empty() {
+        let p = PathBuf::from(own.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for rel in ["futter_k11_100.step", "assets/futter_k11_100.step"] {
+                let cand = dir.join(rel);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/futter_k11_100.step");
+    dev.is_file().then_some(dev)
+}
+
+/// Tessellated chuck STEP in its own coordinates, cached per file.
+pub fn chuck_mesh_template(path: &Path) -> Result<RenderMeshData, String> {
+    static CACHE: std::sync::Mutex<Option<(PathBuf, RenderMeshData)>> = std::sync::Mutex::new(None);
+    let mut c = CACHE.lock().map_err(|_| "Futter-Cache gesperrt".to_string())?;
+    if let Some((p, m)) = c.as_ref() {
+        if p == path {
+            return Ok(m.clone());
+        }
+    }
+    let shape = crate::cad::step_io::read_step(path).map_err(|e| format!("Futter-STEP lesen {}: {e}", path.display()))?;
+    let mesh = mesh_shape(&shape, 0.2, MeshId(0), BodyId(0), None).map_err(|e| e.to_string())?;
+    *c = Some((path.to_path_buf(), mesh.clone()));
+    Ok(mesh)
+}
+
+/// Chuck measures from its model (axis +X, face at X 0): Ø across the axis,
+/// body length behind the face, jaw overhang in front of it.
+pub fn chuck_dims_from_model(path: &Path) -> Result<(f64, f64, f64), String> {
+    let m = chuck_mesh_template(path)?;
+    let (lo, hi) = m
+        .vertices
+        .iter()
+        .fold((DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    if m.vertices.is_empty() || lo.x >= -1e-6 {
+        return Err("Futter-STEP: Achse +X, Planfläche bei X 0 erwartet (nichts hinter X 0)".into());
+    }
+    let d = (hi.y - lo.y).max(hi.z - lo.z);
+    Ok(((d * 10.0).round() / 10.0, (-lo.x * 10.0).round() / 10.0, (hi.x.max(0.0) * 10.0).round() / 10.0))
+}
+
+/// Tessellate `tisch.step` once (local coords 0…600 × 0…900 × 0…20) and cache.
+fn tisch_mesh_template() -> Result<&'static RenderMeshData, String> {
+    static MESH: OnceLock<Result<RenderMeshData, String>> = OnceLock::new();
+    let stored = MESH.get_or_init(|| {
+        let path = tisch_step_path().ok_or_else(|| {
+            "tisch.step nicht gefunden (assets/tisch.step neben Binary oder CAM_TISCH_STEP)"
+                .to_string()
+        })?;
+        load_tisch_step(&path)
+    });
+    match stored {
+        Ok(m) => Ok(m),
+        Err(e) => Err(e.clone()),
+    }
+}
+
+fn load_tisch_step(path: &Path) -> Result<RenderMeshData, String> {
+    let shape =
+        crate::cad::step_io::read_step(path).map_err(|e| format!("STEP lesen {}: {e}", path.display()))?;
+    // Medium deflection is enough for a prismatic T-slot plate.
+    mesh_shape(&shape, 0.25, MeshId(0), BodyId(0), None).map_err(|e| e.to_string())
+}
+
+/// Cached BREP path for `tisch.step` (local coords, origin = plate corner).
+pub fn tisch_brep_path() -> Option<&'static Path> {
+    static BREP: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let stored = BREP.get_or_init(|| {
+        let step = tisch_step_path()?;
+        let dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
+            .join(".cache/cam-develop/phase13_10/brep_cache");
+        let _ = std::fs::create_dir_all(&dir);
+        let out = dir.join("tisch.brep");
+        if !out.is_file() {
+            if let Err(e) = step_to_brep_file(&step, &out) {
+                eprintln!("cam-develop: tisch BREP cache: {e}");
+                return None;
+            }
+        }
+        Some(out)
+    });
+    stored.as_deref()
+}
+
+/// CAD obstacle for the machine table in world space.
+///
+/// Default: ExactKnown **prismatic box** matching the table AABB (fast, conservative —
+/// T-slot voids count as solid). Set `CAM_TISCH_BREP_EXACT=1` to use the full STEP BREP
+/// (slower DistShapeShape against T-slots).
+pub fn machine_table_cad(world_bb: &Aabb) -> Option<CadObstacleGeometry> {
+    let exact = std::env::var_os("CAM_TISCH_BREP_EXACT").is_some();
+    if exact {
+        let brep = tisch_brep_path()?.to_path_buf();
+        return Some(CadObstacleGeometry {
+            brep_path: brep,
+            local_origin_world: world_bb.min,
+            bounds_world: *world_bb,
+            geometry_quality: GeometryQuality::ExactKnown,
+            geometry_version: 1,
+            transform_version: 1,
+            prismatic_aabb_solid: false, // T-slot STEP — keep DistShapeShape
+        });
+    }
+    let dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
+        .join(".cache/cam-develop/phase13_10/brep_cache");
+    let _ = std::fs::create_dir_all(&dir);
+    // World-frame box (local_origin = 0) so queries need no translation.
+    let path = materialize_content_addressed_box(&dir, "tisch_prism", world_bb.min, world_bb.max)?;
+    Some(CadObstacleGeometry {
+        brep_path: path,
+        local_origin_world: DVec3::ZERO,
+        bounds_world: *world_bb,
+        geometry_quality: GeometryQuality::ExactKnown,
+        geometry_version: 1,
+        transform_version: 1,
+        prismatic_aabb_solid: true,
+    })
+}
+
+/// Prismatic ExactKnown solid for a fixture AABB (box BREP in world coords).
+pub fn fixture_cad_from_aabb(aabb: &Aabb, name: &str) -> Option<CadObstacleGeometry> {
+    let dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
+        .join(".cache/cam-develop/phase13_10/brep_cache");
+    let _ = std::fs::create_dir_all(&dir);
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let path =
+        materialize_content_addressed_box(&dir, &format!("fixture_{safe}"), aabb.min, aabb.max)?;
+    Some(CadObstacleGeometry {
+        brep_path: path,
+        local_origin_world: DVec3::ZERO,
+        bounds_world: *aabb,
+        geometry_quality: GeometryQuality::ExactKnown,
+        geometry_version: 1,
+        transform_version: 1,
+        prismatic_aabb_solid: true,
+    })
+}
+
+/// Box BREP in a shared cache dir, named by its content (`<stem>_<hash>.brep`).
+///
+/// A fixed name per caller (former `tisch_prism.brep`) let a later call with a
+/// different box overwrite the file an earlier `CadObstacleGeometry` still
+/// points to — and let parallel processes clobber each other. Here:
+/// * the name binds the exact min/max (canonical f64 bits), so a path always
+///   holds exactly one box,
+/// * an existing, valid file is reused without rewriting,
+/// * new files are written under a unique temporary name and renamed into
+///   place, so readers never see a partial file.
+fn materialize_content_addressed_box(
+    dir: &Path,
+    stem: &str,
+    min: DVec3,
+    max: DVec3,
+) -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let mut h = CanonicalHasher::new("aabb_box_brep.v1");
+    h.vec3(min, "box.min").ok()?;
+    h.vec3(max, "box.max").ok()?;
+    let hex = h.finalize().to_hex();
+    let name = format!("{stem}_{}", &hex[..16]);
+    let final_path = dir.join(format!("{name}.brep"));
+    if final_path.is_file() && matches!(validate_brep(&final_path), BrepValidation::Ok { .. }) {
+        return Some(final_path);
+    }
+    let tmp_stem = format!(
+        "{name}.tmp{}_{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    let tmp = materialize_aabb_box_brep(dir, &tmp_stem, min, max)?;
+    let renamed = std::fs::rename(&tmp, &final_path);
+    brep_cache_invalidate_path(&tmp);
+    if renamed.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+    brep_cache_invalidate_path(&final_path);
+    Some(final_path)
+}
+
+/// Place the cached Tisch STEP mesh into `world_bb` (translation only).
+pub fn tisch_mesh_at(mesh_id: MeshId, world_bb: &Aabb) -> Result<RenderMeshData, String> {
+    let tmpl = tisch_mesh_template()?;
+    let offset = world_bb.min; // STEP local origin = plate corner
+    let vertices: Vec<DVec3> = tmpl.vertices.iter().map(|v| *v + offset).collect();
+    Ok(RenderMeshData {
+        id: mesh_id,
+        cad_body_id: BodyId(0),
+        cad_face_id: None,
+        vertices,
+        normals: tmpl.normals.clone(),
+        indices: tmpl.indices.clone(),
+    })
+}
+
+/// Axis-aligned box mesh (fixtures / fallbacks).
+pub fn box_mesh(mesh_id: MeshId, bb: &Aabb) -> RenderMeshData {
+    let mut vertices = Vec::new();
+    let mut normals = Vec::new();
+    let mut indices = Vec::new();
+    append_box(&mut vertices, &mut normals, &mut indices, bb.min, bb.max);
+    RenderMeshData {
+        id: mesh_id,
+        cad_body_id: BodyId(0),
+        cad_face_id: None,
+        vertices,
+        normals,
+        indices,
+    }
+}
+
+fn append_box(
+    vertices: &mut Vec<DVec3>,
+    normals: &mut Vec<DVec3>,
+    indices: &mut Vec<u32>,
+    min: DVec3,
+    max: DVec3,
+) {
+    let (x0, y0, z0) = (min.x, min.y, min.z);
+    let (x1, y1, z1) = (max.x, max.y, max.z);
+    let base = vertices.len() as u32;
+    vertices.extend_from_slice(&[
+        dvec3(x0, y0, z0),
+        dvec3(x1, y0, z0),
+        dvec3(x1, y1, z0),
+        dvec3(x0, y1, z0),
+        dvec3(x0, y0, z1),
+        dvec3(x1, y0, z1),
+        dvec3(x1, y1, z1),
+        dvec3(x0, y1, z1),
+        dvec3(x0, y0, z0),
+        dvec3(x1, y0, z0),
+        dvec3(x1, y0, z1),
+        dvec3(x0, y0, z1),
+        dvec3(x0, y1, z0),
+        dvec3(x1, y1, z0),
+        dvec3(x1, y1, z1),
+        dvec3(x0, y1, z1),
+        dvec3(x0, y0, z0),
+        dvec3(x0, y1, z0),
+        dvec3(x0, y1, z1),
+        dvec3(x0, y0, z1),
+        dvec3(x1, y0, z0),
+        dvec3(x1, y1, z0),
+        dvec3(x1, y1, z1),
+        dvec3(x1, y0, z1),
+    ]);
+    normals.extend_from_slice(&[
+        dvec3(0.0, 0.0, -1.0),
+        dvec3(0.0, 0.0, -1.0),
+        dvec3(0.0, 0.0, -1.0),
+        dvec3(0.0, 0.0, -1.0),
+        dvec3(0.0, 0.0, 1.0),
+        dvec3(0.0, 0.0, 1.0),
+        dvec3(0.0, 0.0, 1.0),
+        dvec3(0.0, 0.0, 1.0),
+        dvec3(0.0, -1.0, 0.0),
+        dvec3(0.0, -1.0, 0.0),
+        dvec3(0.0, -1.0, 0.0),
+        dvec3(0.0, -1.0, 0.0),
+        dvec3(0.0, 1.0, 0.0),
+        dvec3(0.0, 1.0, 0.0),
+        dvec3(0.0, 1.0, 0.0),
+        dvec3(0.0, 1.0, 0.0),
+        dvec3(-1.0, 0.0, 0.0),
+        dvec3(-1.0, 0.0, 0.0),
+        dvec3(-1.0, 0.0, 0.0),
+        dvec3(-1.0, 0.0, 0.0),
+        dvec3(1.0, 0.0, 0.0),
+        dvec3(1.0, 0.0, 0.0),
+        dvec3(1.0, 0.0, 0.0),
+        dvec3(1.0, 0.0, 0.0),
+    ]);
+    // Counter-clockwise seen from outside (front faces; the viewport culls
+    // back faces): −Z, +Y and −X need the reversed vertex order. With −Y
+    // reversed and +Y not, both Y sides were culled from outside and the
+    // box looked transparent (Opferplatte, jaws).
+    for face in 0..6u32 {
+        let b = base + face * 4;
+        if matches!(face, 0 | 3 | 4) {
+            indices.extend_from_slice(&[b, b + 2, b + 1, b, b + 3, b + 2]);
+        } else {
+            indices.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod box_winding_tests {
+    use super::*;
+
+    #[test]
+    fn box_mesh_triangles_face_outwards() {
+        let bb = Aabb { min: dvec3(-1.0, -2.0, -3.0), max: dvec3(4.0, 5.0, 6.0) };
+        let m = box_mesh(MeshId(1), &bb);
+        let c = 0.5 * (bb.min + bb.max);
+        for t in m.indices.chunks_exact(3) {
+            let (a, b, d) = (m.vertices[t[0] as usize], m.vertices[t[1] as usize], m.vertices[t[2] as usize]);
+            let n = (b - a).cross(d - a);
+            // Counter-clockwise from outside: the winding normal points away
+            // from the centre and along the stored normal.
+            assert!(n.dot((a + b + d) / 3.0 - c) > 0.0, "inward triangle {t:?}");
+            assert!(n.dot(m.normals[t[0] as usize]) > 0.0, "winding against the normal {t:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::dvec3;
+
+    fn boxed(dir: &Path, stem: &str, max_x: f64) -> Option<PathBuf> {
+        materialize_content_addressed_box(dir, stem, DVec3::ZERO, dvec3(max_x, 10.0, 1.0))
+    }
+
+    fn tmp_leftovers(dir: &Path) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .count()
+    }
+
+    #[test]
+    fn content_addressed_box_never_overwrites_another_box() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = boxed(dir.path(), "tisch_prism", 10.0).unwrap();
+        let a_bytes = std::fs::read(&a).unwrap();
+        // Different box → different file; the first file stays untouched.
+        let b = boxed(dir.path(), "tisch_prism", 20.0).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read(&a).unwrap(), a_bytes, "earlier file changed");
+        // Same box → same path, reused (content unchanged).
+        let a2 = boxed(dir.path(), "tisch_prism", 10.0).unwrap();
+        assert_eq!(a, a2);
+        assert_eq!(std::fs::read(&a2).unwrap(), a_bytes);
+        assert!(matches!(validate_brep(&a), BrepValidation::Ok { .. }));
+        assert!(matches!(validate_brep(&b), BrepValidation::Ok { .. }));
+        assert_eq!(tmp_leftovers(dir.path()), 0, "no temporary files left");
+        // Non-finite input is refused, not written.
+        let nan = dvec3(f64::NAN, 0.0, 0.0);
+        assert!(materialize_content_addressed_box(dir.path(), "x", nan, DVec3::ONE).is_none());
+    }
+
+    #[test]
+    fn machine_table_cad_paths_bind_the_box() {
+        let t1 = Aabb {
+            min: dvec3(-300.0, -450.0, -20.0),
+            max: dvec3(300.0, 450.0, 0.0),
+        };
+        let t2 = Aabb {
+            min: dvec3(-300.0, -450.0, -25.0),
+            max: dvec3(300.0, 450.0, 0.0),
+        };
+        let c1 = machine_table_cad(&t1).unwrap();
+        let c2 = machine_table_cad(&t2).unwrap();
+        assert_ne!(c1.brep_path, c2.brep_path);
+        assert_eq!(machine_table_cad(&t1).unwrap().brep_path, c1.brep_path);
+        let j1 = fixture_cad_from_aabb(&t1, "jaw0").unwrap();
+        let j2 = fixture_cad_from_aabb(&t2, "jaw0").unwrap();
+        assert_ne!(j1.brep_path, j2.brep_path);
+    }
+
+    #[test]
+    fn tisch_step_loads_and_meshes() {
+        let path = tisch_step_path().expect("assets/tisch.step present");
+        let mesh = load_tisch_step(&path).expect("load tisch.step");
+        assert!(mesh.vertices.len() > 100, "verts={}", mesh.vertices.len());
+        assert!(!mesh.indices.is_empty());
+        let placed = tisch_mesh_at(
+            MeshId(1),
+            &Aabb {
+                min: dvec3(10.0, 20.0, -20.0),
+                max: dvec3(610.0, 920.0, 0.0),
+            },
+        )
+        .expect("place");
+        assert!((placed.vertices[0].x - (mesh.vertices[0].x + 10.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn table_aabb_matches_step_size() {
+        let stock = StockBox::from_aabb(
+            Aabb {
+                min: dvec3(100.0, 200.0, 10.0),
+                max: dvec3(120.0, 220.0, 30.0),
+            },
+            0.0,
+        );
+        // M59: XY stays at the default origin pose; the top follows the
+        // Rohteil underside (Z 10) — the Rohteil lies on the table.
+        let t = machine_table_aabb(Some(&stock));
+        let d = default_machine_table_aabb();
+        assert!((t.min.x - d.min.x).abs() < 1e-9 && (t.min.y - d.min.y).abs() < 1e-9);
+        assert!((t.max.x - d.max.x).abs() < 1e-9 && (t.max.y - d.max.y).abs() < 1e-9);
+        assert!((t.max.z - 10.0).abs() < 1e-9, "table top at Rohteil underside");
+        assert!((t.size().x - T_SLOT_TABLE_X).abs() < 1e-9);
+        assert!((t.size().y - T_SLOT_TABLE_Y).abs() < 1e-9);
+        assert!((t.size().z - T_SLOT_TABLE_Z).abs() < 1e-9);
+    }
+
+    #[test]
+    fn fixtures_flank_stock() {
+        let stock = StockBox::from_aabb(
+            Aabb {
+                min: dvec3(0.0, 0.0, 0.0),
+                max: dvec3(40.0, 30.0, 20.0),
+            },
+            0.0,
+        );
+        let [left, right] = fixture_aabbs(&stock);
+        assert!(left.0.max.x <= stock.aabb.min.x + 1e-9);
+        assert!(right.0.min.x >= stock.aabb.max.x - 1e-9);
+    }
+}

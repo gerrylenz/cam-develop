@@ -1,0 +1,423 @@
+//! M36 — entry / engagement guard (binding rule, same rank as Phase 14.28).
+//!
+//! Two hard rules for every productive milling path:
+//! 1. Never cut deeper than the operation's stepdown into existing material.
+//! 2. Never enter material without an entry strategy: a (near) vertical feed
+//!    that ends inside material is a forbidden plunge. Ramps / helices (feeds
+//!    with lateral travel) and entries from outside the material are allowed.
+//!    Exempt from rule 2 only: operation Bohren with a tool that may cut
+//!    axially — a drill / centre drill, or a milling cutter marked as cutting
+//!    over centre in the tool table (M57; unknown = not allowed).
+//!
+//! Material = the cumulative planning height field in the path's cut frame (stock
+//! minus every path accepted before, plus this path's own progress). The field
+//! has continuous height, so 0.4–0.6 mm stepdowns can be measured; the
+//! RestVolume3D grid (≈2 mm cells) cannot resolve them. A violating path is
+//! rejected with its location and depth — nothing is clamped or repaired here.
+
+use crate::cam::heightfield::{HeightField, RemovalProfile};
+use crate::cam::toolpath::{MotionType, Toolpath};
+use glam::DVec3;
+
+/// Height tolerance [mm] (numerical slack of the continuous field height).
+pub const DEPTH_TOL_MM: f64 = 0.1;
+/// Sampling pitch along feed moves [mm].
+const SAMPLE_PITCH_MM: f64 = 0.5;
+/// A descent into material is a plunge when it is steeper than this: depth below
+/// the material present at the start of the descending run divided by the
+/// run's lateral extent (distance from its start). Ramps (1:10) and helices of
+/// sensible radius pass; vertical feeds and back-and-forth strokes on a tiny
+/// length do not (≈ 14°).
+pub const MAX_ENTRY_SLOPE: f64 = 0.25;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViolationKind {
+    PlungeIntoMaterial,
+    OverStepdown,
+    /// M81 — helical entry steeper than the tool's maximum ramping angle.
+    HelixTooSteep,
+    /// M81 — helical entry outside the tool's helix Ø range (Dh / Dc).
+    HelixDiameter,
+    /// Descent beside the stock with the tool edge closer to the stock than
+    /// the safety distance (the blank is never exactly to size).
+    OutsideTooClose,
+}
+
+/// M81 — a descending run is judged as a helix once it turned this far in
+/// one sense (half a revolution): then its tool-centre path Ø is known.
+const HELIX_MIN_TURN_RAD: f64 = std::f64::consts::PI;
+/// Direction change [rad] above which a run is a reversal (back-and-forth
+/// stroke), never a helix.
+const HELIX_MAX_KINK_RAD: f64 = 2.0 * std::f64::consts::FRAC_PI_3;
+/// Relative slack on the ramping angle (discretised helix, numerics).
+const HELIX_SLOPE_SLACK: f64 = 1.05;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EngagementViolation {
+    pub kind: ViolationKind,
+    pub at_world: DVec3,
+    pub depth_mm: f64,
+    pub limit_mm: f64,
+}
+
+impl EngagementViolation {
+    pub fn message_de(&self) -> String {
+        let p = self.at_world;
+        match self.kind {
+            ViolationKind::PlungeIntoMaterial => format!(
+                "Eintauchen ohne Einfahrstrategie: {:.2} mm steiler als 1:4 ins Material bei ({:.1}, {:.1}, {:.1}) — Rampe/Helix oder Einfahrt von außen nötig",
+                self.depth_mm, p.x, p.y, p.z
+            ),
+            ViolationKind::OverStepdown => format!(
+                "Zustellung überschritten: {:.2} mm im Material (zulässig {:.2} mm) bei ({:.1}, {:.1}, {:.1})",
+                self.depth_mm, self.limit_mm, p.x, p.y, p.z
+            ),
+            // depth_mm = actual angle [°], limit_mm = tool maximum [°].
+            ViolationKind::HelixTooSteep => format!(
+                "Helix-Einfahrt zu steil: {:.2}° > max. Rampenwinkel {:.2}° des Werkzeugs bei ({:.1}, {:.1}, {:.1})",
+                self.depth_mm, self.limit_mm, p.x, p.y, p.z
+            ),
+            // limit_mm = safety distance tool edge → stock.
+            ViolationKind::OutsideTooClose => format!(
+                "Absenken neben dem Rohteil zu nah: Werkzeugkante weniger als {:.1} mm vom Rohteil (Sicherheitsabstand Einfahrt von außen) bei ({:.1}, {:.1}, {:.1})",
+                self.limit_mm, p.x, p.y, p.z
+            ),
+            // depth_mm = actual Dh/Dc [%], limit_mm = limit [%].
+            ViolationKind::HelixDiameter => format!(
+                "Helix-Ø außerhalb des Werkzeugbereichs: Dh = {:.0} % von Dc (Grenze {:.0} %) bei ({:.1}, {:.1}, {:.1})",
+                self.depth_mm, self.limit_mm, p.x, p.y, p.z
+            ),
+        }
+    }
+}
+
+/// Engagement guard parameters for one path.
+#[derive(Debug, Clone, Copy)]
+pub struct GuardParams {
+    pub tool_radius: f64,
+    pub stepdown: f64,
+    pub profile: RemovalProfile,
+    pub tool_axis_world: DVec3,
+    /// Removal stamp step (same value the planner uses for this field).
+    pub removal_step: f64,
+    /// Axial entry allowed: operation Bohren with an axially cutting tool (M57).
+    pub allow_plunge: bool,
+    /// M81 — tool's maximum ramping angle as tan α (data sheet / assumption).
+    pub max_ramp_tan: f64,
+    /// M81 — helix outer Ø range Dh/Dc of the tool (min, optional max).
+    pub helix_min_ratio: f64,
+    pub helix_max_ratio: Option<f64>,
+    /// Safety distance tool edge → stock for a descent beside the stock [mm].
+    pub outside_clearance: f64,
+    /// Gewindefräsen: the thread ring (world point on the axis, radii
+    /// [mm]) — material there is the thread the tool is meant to cut; the
+    /// rest (the core hole above all) is judged as always.
+    pub thread_ring: Option<ThreadRing>,
+}
+
+/// The ring a thread mill cuts: between `r_in` and `r_out` about the
+/// (vertical) axis through `center_world`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThreadRing {
+    pub center_world: DVec3,
+    pub r_in: f64,
+    pub r_out: f64,
+}
+
+impl GuardParams {
+    /// M81 — entry limits of `tool` (data sheet values or the assumptions).
+    pub fn with_tool_limits(mut self, tool: &crate::cam::tool::CuttingToolSpec) -> Self {
+        let l = tool.entry_limits;
+        self.max_ramp_tan = l.max_ramp_deg().0.to_radians().tan();
+        self.helix_min_ratio = l.helix_min_ratio().0;
+        self.helix_max_ratio = l.helix_max_pct.filter(|p| *p > 100.0).map(|p| p / 100.0);
+        self
+    }
+}
+
+/// Highest material top under the tool footprint (field coords), or `None`
+/// when no part of the footprint lies on the field (outside the stock).
+///
+/// Chamfer mill (`cone`): the material counts above the cone surface — each
+/// sample is lowered by the cone's height at its radius, so `top − tip` is
+/// the real axial engagement (rings dense enough for the contact near the
+/// tip). Flat and ball tools: unchanged.
+fn material_top(
+    hf: &HeightField,
+    x: f64,
+    y: f64,
+    r: f64,
+    cone: Option<crate::cam::heightfield::ConeShape>,
+    ring: Option<(f64, f64, f64, f64)>,
+) -> Option<f64> {
+    // Footprint rings shrunk by one cell diagonal: a finished wall that only
+    // touches the tool rim must not count as cut material (grid quantisation).
+    // A tool within one cell of its centre is judged by the centre alone (a
+    // floor of 0.3 R let a cell reaching over a Ø6 bore wall count as
+    // material under a Ø4 helix — every level after the first a "plunge").
+    let (cx, cy) = hf.cell_size_xy();
+    let shrink = (cx * cx + cy * cy).sqrt();
+    let r_out = (r - shrink).max(0.0);
+    let mut top: Option<f64> = None;
+    // The thread ring (field coords: centre, inner, outer radius): its
+    // material is the thread being cut. No cell slack inwards — the core
+    // hole is always judged (a coarse field must not exempt the centre);
+    // one cell outwards (the major Ø lies inside a wall cell).
+    let in_ring = |sx: f64, sy: f64| {
+        ring.is_some_and(|(cx, cy, lo, hi)| {
+            let d = (sx - cx).hypot(sy - cy);
+            d >= lo - 0.05 && d <= hi + shrink
+        })
+    };
+    let mut take = |z: Option<f64>| {
+        if let Some(z) = z {
+            top = Some(top.map_or(z, |t: f64| t.max(z)));
+        }
+    };
+    if let Some(c) = cone {
+        // Rings every half cell (at least 8), each sample less the cone height
+        // one cell diagonal further out: a cell's height may stand for
+        // material up to that much further away (the same grid allowance as
+        // the shrunk footprint of a flat tool).
+        if !in_ring(x, y) {
+            take(hf.sample_z(x, y).map(|z| z - c.height_at(shrink)));
+        }
+        let step = (shrink * 0.5).max(0.05);
+        let n = ((r_out / step).ceil() as usize).clamp(8, 200);
+        for i in 1..=n {
+            let ring = r_out * i as f64 / n as f64;
+            let lower = c.height_at(ring + shrink);
+            for k in 0..24 {
+                let a = k as f64 * std::f64::consts::TAU / 24.0;
+                let (sx, sy) = (x + ring * a.cos(), y + ring * a.sin());
+                if !in_ring(sx, sy) {
+                    take(hf.sample_z(sx, sy).map(|z| z - lower));
+                }
+            }
+        }
+        return top;
+    }
+    if !in_ring(x, y) {
+        take(hf.sample_z(x, y));
+    }
+    for rr in [r_out * 0.5, r_out].into_iter().filter(|r| *r > 1e-9) {
+        for k in 0..16 {
+            let a = k as f64 * std::f64::consts::TAU / 16.0;
+            let (sx, sy) = (x + rr * a.cos(), y + rr * a.sin());
+            if !in_ring(sx, sy) {
+                take(hf.sample_z(sx, sy));
+            }
+        }
+    }
+    top
+}
+
+/// Entry from outside (accepted 2026-12-05): may a flat tool of radius `r`
+/// go straight down at `world` (tip; its z = the deepest level) under rules
+/// 2 and 3? Beside the stock (no field under the tool): no material within
+/// `r + clearance` above that level; on the field: none under the tool. The
+/// same footprint as the guard itself.
+pub fn straight_descent_free(hf: &HeightField, world: DVec3, r: f64, clearance: f64) -> bool {
+    let f = hf.world_tip_to_field(world);
+    let top = match material_top(hf, f.x, f.y, r, None, None) {
+        None => material_top(hf, f.x, f.y, r + clearance.max(0.0), None, None),
+        under => under,
+    };
+    top.is_none_or(|t| t <= f.z + 1e-3)
+}
+
+/// Check `tp` against the material state `before` (not modified).
+/// Returns the first violation found.
+pub fn check_toolpath_engagement(
+    tp: &Toolpath,
+    before: &HeightField,
+    p: &GuardParams,
+) -> Option<EngagementViolation> {
+    let mut hf = before.clone();
+    let r = p.tool_radius.max(0.01);
+    let cone = p.profile.cone_shape();
+    let ring = p.thread_ring.map(|t| {
+        let c = hf.world_tip_to_field(t.center_world);
+        (c.x, c.y, t.r_in, t.r_out)
+    });
+    // Start (field XY), material top under the tool at the start (before the
+    // run removed anything) and lateral extent of the current descending run.
+    let mut run_start: Option<(f64, f64)> = None;
+    let mut run_top: Option<f64> = None;
+    let mut run_extent = 0.0_f64;
+    // M81 — helix recognition of the run: XY path length, signed turning,
+    // last XY direction, reversal seen.
+    let mut run_len = 0.0_f64;
+    let mut run_turn = 0.0_f64;
+    let mut run_dir: Option<(f64, f64)> = None;
+    let mut run_kinked = false;
+    // The run started beside the stock (no material under the tool).
+    let mut run_off_field = false;
+    for w in tp.points.windows(2) {
+        if !matches!(w[1].motion, MotionType::Feed) {
+            run_start = None;
+            run_top = None;
+            run_extent = 0.0;
+            run_len = 0.0;
+            run_turn = 0.0;
+            run_dir = None;
+            run_kinked = false;
+            continue;
+        }
+        let a = hf.world_tip_to_field(w[0].position);
+        let b = hf.world_tip_to_field(w[1].position);
+        let dz = b.z - a.z;
+        let lateral = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+        if dz < -1e-6 {
+            if run_start.is_none() {
+                run_start = Some((a.x, a.y));
+                run_top = material_top(&hf, a.x, a.y, r, cone, ring);
+                run_off_field = run_top.is_none();
+            }
+            let s0 = run_start.unwrap_or((a.x, a.y));
+            run_extent = run_extent.max((b.x - s0.0).hypot(b.y - s0.1));
+            if lateral > 1e-6 {
+                let d = ((b.x - a.x) / lateral, (b.y - a.y) / lateral);
+                if let Some(p0) = run_dir {
+                    let turn = (p0.0 * d.1 - p0.1 * d.0).atan2(p0.0 * d.0 + p0.1 * d.1);
+                    if turn.abs() > HELIX_MAX_KINK_RAD
+                        || (run_turn.abs() > 1e-6 && turn.abs() > 1e-6 && turn.signum() != run_turn.signum())
+                    {
+                        run_kinked = true;
+                    }
+                    run_turn += turn;
+                }
+                run_dir = Some(d);
+                run_len += lateral;
+            }
+        } else {
+            run_start = None;
+            run_top = None;
+            run_extent = 0.0;
+            run_len = 0.0;
+            run_turn = 0.0;
+            run_dir = None;
+            run_kinked = false;
+        }
+
+        // Rule 3 — a descent that starts beside the stock keeps the safety
+        // distance: material within radius + clearance counts as if it were
+        // under the tool (a blank that is a little larger). Only the straight
+        // part is judged (steeper than 1:4): a straight stretch must not end
+        // below that top. Flat ramp stretches are rule 2's (material under
+        // the tool) — counting the drop through the air into a later ramp
+        // rejected a 2° ramp that ran towards a finished wall.
+        let steep = -dz > MAX_ENTRY_SLOPE * lateral;
+        if !p.allow_plunge && steep && run_off_field && p.outside_clearance > 1e-6 {
+            if let Some(top) = material_top(&hf, b.x, b.y, r + p.outside_clearance, None, ring) {
+                // A stretch that begins below that top (in its own kerf beside
+                // a wall) is judged by what it descends itself.
+                let d = top.min(a.z) - b.z;
+                if d > DEPTH_TOL_MM {
+                    return Some(EngagementViolation {
+                        kind: ViolationKind::OutsideTooClose,
+                        at_world: w[1].position,
+                        depth_mm: d,
+                        limit_mm: p.outside_clearance,
+                    });
+                }
+            }
+        }
+
+        // Rule 2 — entry into material without a real ramp / helix.
+        if !p.allow_plunge && dz < -1e-6 {
+            // Depth below the material that was there when the descent began
+            // (the run's own tiny removals must not hide a plunge).
+            let top = match (run_top, material_top(&hf, b.x, b.y, r, cone, ring)) {
+                (Some(t0), Some(t1)) => Some(t0.max(t1)),
+                (t0, t1) => t0.or(t1),
+            };
+            // M81 — a recognised helix is judged by the accepted criteria
+            // (Tungaloy / Kennametal: pitch = π(Dh − Dc)·tan α ⇒ descent ≤
+            // tan α_max · path length; helix Ø within the tool's Dh/Dc range)
+            // instead of the ¼-extent proxy. Straight ramps / plunges /
+            // back-and-forth strokes keep the proxy. Stepdown (rule 1) applies
+            // to both.
+            let helix = !run_kinked && run_turn.abs() >= HELIX_MIN_TURN_RAD - 1e-3;
+            if let (Some(top), true) = (top, helix) {
+                let d = top - b.z;
+                // Binding rule: one helical descent goes at most one stepdown
+                // into the material (the per-turn engagement is only the pitch,
+                // so rule 1 alone would not bound it).
+                if d > p.stepdown + DEPTH_TOL_MM {
+                    return Some(EngagementViolation {
+                        kind: ViolationKind::OverStepdown,
+                        at_world: w[1].position,
+                        depth_mm: d,
+                        limit_mm: p.stepdown,
+                    });
+                }
+                if d > DEPTH_TOL_MM {
+                    let dc = 2.0 * r;
+                    let ratio = (run_extent + dc) / dc;
+                    let lim_min = p.helix_min_ratio.max(1.0);
+                    if ratio + 1e-3 < lim_min || p.helix_max_ratio.is_some_and(|m| ratio > m + 1e-3) {
+                        return Some(EngagementViolation {
+                            kind: ViolationKind::HelixDiameter,
+                            at_world: w[1].position,
+                            depth_mm: ratio * 100.0,
+                            limit_mm: if ratio < lim_min { lim_min } else { p.helix_max_ratio.unwrap_or(lim_min) } * 100.0,
+                        });
+                    }
+                    // Local slope of this move and mean slope of the run.
+                    let local = if lateral > 1e-9 { -dz / lateral } else { f64::INFINITY };
+                    let mean = d / run_len.max(1e-9);
+                    let lim = p.max_ramp_tan.max(1e-4) * HELIX_SLOPE_SLACK;
+                    if local > lim || mean > lim + DEPTH_TOL_MM / run_len.max(1e-9) {
+                        return Some(EngagementViolation {
+                            kind: ViolationKind::HelixTooSteep,
+                            at_world: w[1].position,
+                            depth_mm: local.max(mean).atan().to_degrees(),
+                            limit_mm: p.max_ramp_tan.atan().to_degrees(),
+                        });
+                    }
+                }
+            } else if let Some(top) = top {
+                let d = top - b.z;
+                if d > DEPTH_TOL_MM && d > MAX_ENTRY_SLOPE * run_extent {
+                    return Some(EngagementViolation {
+                        kind: ViolationKind::PlungeIntoMaterial,
+                        at_world: w[1].position,
+                        depth_mm: d,
+                        limit_mm: 0.0,
+                    });
+                }
+            }
+        }
+
+        // Rule 1 — axial engagement ≤ stepdown along the whole move.
+        let n = (lateral.max(dz.abs()) / SAMPLE_PITCH_MM).ceil().max(1.0) as usize;
+        for s in 1..=n {
+            let t = s as f64 / n as f64;
+            let q = a + (b - a) * t;
+            if let Some(top) = material_top(&hf, q.x, q.y, r, cone, ring) {
+                let d = top - q.z;
+                if d > p.stepdown + DEPTH_TOL_MM {
+                    let world = w[0].position + (w[1].position - w[0].position) * t;
+                    return Some(EngagementViolation {
+                        kind: ViolationKind::OverStepdown,
+                        at_world: world,
+                        depth_mm: d,
+                        limit_mm: p.stepdown,
+                    });
+                }
+            }
+        }
+        // This feed's removal is material state for the following moves.
+        let seg = Toolpath::new(tp.id, "", vec![w[0].clone(), w[1].clone()]);
+        hf.apply_toolpath_append_with_profile_ex(
+            &seg,
+            1.0,
+            r,
+            p.removal_step,
+            p.profile,
+            Some(p.tool_axis_world),
+        );
+    }
+    None
+}

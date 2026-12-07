@@ -1,0 +1,316 @@
+//! Motion check against the rest material (`RestVolume3D`) *as of each motion*.
+//!
+//! The stock is replayed in plan order, the path itself is carved segment by
+//! segment. Judged per occupied cell centre:
+//! - rapid: no part of the assembly (cutting edge included) may meet material;
+//! - feed: shaft / neck / holder may not meet the material the cut leaves.
+//!
+//! Complements Phase 14.28, whose stock is the full box (it would reject a
+//! retract out of the tool's own hole). Resolution is the cell size: a graze
+//! below half a cell can stay unseen.
+
+use std::collections::HashSet;
+
+use glam::DVec3;
+
+use crate::cam::collision::types::CollisionTolerances;
+use crate::cam::collision::{
+    AssemblyPart, CollisionPartnerKind, CollisionResult, CollisionVerdict, MotionContext,
+    ToolAssembly, ToolPose3d,
+};
+use crate::cam::heightfield::RemovalProfile;
+use crate::cam::rest_machining::accessibility::{AssemblySegment, ToolComponent};
+use crate::cam::rest_volume3d::RestVolume3D;
+use crate::cam::tool::CuttingToolSpec;
+use crate::cam::toolpath::{MotionType, Toolpath};
+use crate::geometry::bounding_box::Aabb;
+use crate::scene::object_id::ToolpathId;
+
+type Cell = (usize, usize, usize);
+
+/// Rest material plus the cells the axis of a thin cutter has passed (a cutter
+/// thinner than a cell may never contain a cell centre, so it carves nothing).
+pub struct RestMotionState {
+    vol: RestVolume3D,
+    passed: HashSet<Cell>,
+}
+
+fn cell_at(vol: &RestVolume3D, p: DVec3) -> Option<(Cell, bool)> {
+    let e = DVec3::splat(1e-6);
+    let mut out = None;
+    vol.for_each_overlapping_cell(&Aabb { min: p - e, max: p + e }, |x, y, z, occ| {
+        if out.is_none() {
+            out = Some(((x, y, z), occ));
+        }
+    });
+    out
+}
+
+fn part_of(c: ToolComponent) -> AssemblyPart {
+    match c {
+        ToolComponent::Cutting => AssemblyPart::Cutting,
+        ToolComponent::Neck => AssemblyPart::ToolBody,
+        ToolComponent::Shaft => AssemblyPart::Shaft,
+        _ => AssemblyPart::Holder,
+    }
+}
+
+impl RestMotionState {
+    pub fn new(vol: RestVolume3D) -> Self {
+        Self {
+            vol,
+            passed: HashSet::new(),
+        }
+    }
+
+    fn min_cell(&self) -> f64 {
+        let c = self.vol.cell_size();
+        c.x.min(c.y).min(c.z)
+    }
+
+    fn is_thin(&self, r: f64) -> bool {
+        r < 0.5 * self.vol.cell_diag()
+    }
+
+    /// Axis points of the cutting edge, half a cell apart.
+    fn axis_points(&self, tip: DVec3, axis: DVec3, len: f64) -> Vec<DVec3> {
+        let h = 0.5 * self.min_cell();
+        let n = (len / h).ceil().max(1.0) as usize;
+        (0..=n).map(|i| tip + axis * (len * i as f64 / n as f64)).collect()
+    }
+
+    fn carve_segment(&mut self, seg: &Toolpath, tool: &CuttingToolSpec, axis: DVec3) {
+        if seg.points[1].motion != MotionType::Feed {
+            return;
+        }
+        let r = tool.diameter * 0.5;
+        let profile = RemovalProfile::from_tool(tool);
+        let flute = tool.flute_length.max(0.0);
+        self.vol
+            .apply_toolpath_append(seg, 1.0, r, axis, profile, flute);
+        if !profile.is_supported_for_rest3d() || !self.is_thin(r) {
+            return;
+        }
+        let (a, b) = (seg.points[0].position, seg.points[1].position);
+        let n = ((b - a).length() / (0.5 * self.min_cell())).ceil().max(1.0) as usize;
+        for i in 0..=n {
+            let tip = a.lerp(b, i as f64 / n as f64);
+            for p in self.axis_points(tip, axis, flute) {
+                if let Some((c, _)) = cell_at(&self.vol, p) {
+                    self.passed.insert(c);
+                }
+            }
+        }
+    }
+
+    /// Carve a whole earlier path.
+    pub fn carve_path(&mut self, path: &Toolpath, tool: &CuttingToolSpec, axis: DVec3) {
+        for w in path.points.windows(2) {
+            let seg = Toolpath::new(ToolpathId(0), "", w.to_vec());
+            self.carve_segment(&seg, tool, axis);
+        }
+    }
+
+    /// Material inside `seg` with the tip anywhere on `a → b`. A pointed
+    /// cutting part (`cone`: chamfer / spot mill) is the cone it is, not a
+    /// cylinder of its full Ø — the same shape the carving removes (a
+    /// retract out of a finished chamfer touched the part beside the tip).
+    fn hit(
+        &self,
+        a: DVec3,
+        b: DVec3,
+        axis: DVec3,
+        seg: &AssemblySegment,
+        cone: Option<crate::cam::heightfield::ConeShape>,
+        samples: &mut usize,
+    ) -> Option<DVec3> {
+        let step = (0.5 * self.min_cell()).min((seg.radius_mm * 0.5).max(0.1));
+        let n = ((b - a).length() / step).ceil().max(1.0) as usize;
+        let r = seg.radius_mm;
+        for i in 0..=n {
+            *samples += 1;
+            let tip = a.lerp(b, i as f64 / n as f64);
+            let (lo, hi) = (tip + axis * seg.z0_mm, tip + axis * seg.z1_mm);
+            let q = Aabb {
+                min: lo.min(hi) - r,
+                max: lo.max(hi) + r,
+            };
+            let mut hit = false;
+            self.vol.for_each_overlapping_cell(&q, |x, y, z, occ| {
+                if hit || !occ || self.passed.contains(&(x, y, z)) {
+                    return;
+                }
+                let d = self.vol.cell_center(x, y, z) - tip;
+                let t = d.dot(axis);
+                let r_at = match cone {
+                    Some(c) if seg.component.is_cutting() => c.radius_at(t, r),
+                    _ => r,
+                };
+                hit = t > seg.z0_mm && t < seg.z1_mm && (d - axis * t).length() < r_at;
+            });
+            // Thin cutter: the cells its axis runs through count as well.
+            if !hit && seg.component.is_cutting() && self.is_thin(r) {
+                hit = self
+                    .axis_points(tip, axis, seg.z1_mm)
+                    .into_iter()
+                    .any(|p| match cell_at(&self.vol, p) {
+                        Some((c, true)) if !self.passed.contains(&c) => {
+                            let t = (self.vol.cell_center(c.0, c.1, c.2) - tip).dot(axis);
+                            t > seg.z0_mm && t < seg.z1_mm
+                        }
+                        _ => false,
+                    });
+            }
+            if hit {
+                return Some(tip);
+            }
+        }
+        None
+    }
+
+    /// Check `path` from the current state (which is carved along).
+    pub fn check_path(
+        &mut self,
+        path: &Toolpath,
+        tool: &CuttingToolSpec,
+        axis: DVec3,
+    ) -> CollisionResult {
+        let t0 = std::time::Instant::now();
+        let tol = CollisionTolerances::default();
+        let mut samples = 0usize;
+        let asm = ToolAssembly::from_tool(tool);
+        let cone = RemovalProfile::from_tool(tool).cone_shape();
+        let axis = axis.normalize_or_zero();
+        let parts: Vec<_> = asm.segments.iter().map(|s| part_of(s.component)).collect();
+        let reject = |verdict, part, pos: Option<DVec3>, idx, motion, samples, reason: String| {
+            CollisionResult::rejecting(
+                verdict,
+                crate::cam::collision::result::CollisionHitDetail {
+                    verdict,
+                    partner: CollisionPartnerKind::RestMaterial,
+                    partner_name: "Restmaterial".into(),
+                    tool_part: part,
+                    position_mm: pos,
+                    pose: pos.map(|p| ToolPose3d::new(p, axis)),
+                    segment_index: idx,
+                    min_distance_mm: None,
+                    safety_clearance_mm: tol.safety_clearance_mm,
+                    geometry_tol_mm: tol.contact_pad_mm(),
+                    reason,
+                },
+                samples,
+                0,
+                motion,
+                tol,
+                vec!["Restmaterial".into()],
+                parts.clone(),
+                t0.elapsed().as_secs_f64() * 1000.0,
+            )
+        };
+        let why = if path.points.len() < 2 {
+            Some("Werkzeugbahn hat weniger als 2 Punkte")
+        } else if axis == DVec3::ZERO {
+            Some("Werkzeugachse ungültig")
+        } else if !path.points.iter().all(|p| p.position.is_finite()) {
+            Some("ungültige Koordinaten")
+        } else if !RemovalProfile::from_tool(tool).is_supported_for_rest3d() {
+            Some("Werkzeugform für Restmaterial nicht unterstützt")
+        } else if !asm.full_assembly_clear_supported() {
+            Some("Werkzeug-/Haltergeometrie unvollständig")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return reject(
+                CollisionVerdict::Uncertain,
+                AssemblyPart::Unknown,
+                None,
+                None,
+                MotionContext::Unknown,
+                0,
+                format!("Uncertain: Restmaterialprüfung nicht möglich — {why}"),
+            );
+        }
+
+        // The start point is reached by a rapid from somewhere.
+        let p0 = path.points[0].position;
+        for (i, w) in std::iter::once(None)
+            .chain(path.points.windows(2).map(Some))
+            .enumerate()
+        {
+            let (a, b, rapid) = match w {
+                None => (p0, p0, true),
+                Some(w) => (
+                    w[0].position,
+                    w[1].position,
+                    w[1].motion != MotionType::Feed,
+                ),
+            };
+            if let Some(w) = w {
+                let seg = Toolpath::new(ToolpathId(0), "", w.to_vec());
+                self.carve_segment(&seg, tool, axis);
+            }
+            for s in &asm.segments {
+                if !rapid && s.component.is_cutting() {
+                    continue;
+                }
+                if let Some(p) = self.hit(a, b, axis, s, cone, &mut samples) {
+                    let part = part_of(s.component);
+                    let what = if rapid { "Eilgang" } else { "Vorschub" };
+                    return reject(
+                        CollisionVerdict::Collision,
+                        part,
+                        Some(p),
+                        Some(i.saturating_sub(1)),
+                        if rapid { MotionContext::Rapid } else { MotionContext::Feed },
+                        samples,
+                        format!(
+                            "Kollision: {} im {what} im Restmaterial bei ({:.2}, {:.2}, {:.2})",
+                            s.component.label_de(),
+                            p.x,
+                            p.y,
+                            p.z
+                        ),
+                    );
+                }
+            }
+        }
+        CollisionResult::clear(
+            samples,
+            0,
+            MotionContext::Unknown,
+            tol,
+            vec!["Restmaterial".into()],
+            parts,
+            t0.elapsed().as_secs_f64() * 1000.0,
+        )
+    }
+}
+
+/// Finding of the sacrificial-plate check in the form of a collision result.
+pub fn plate_finding(segment: usize, pos: DVec3, axis: DVec3, reason: String) -> CollisionResult {
+    let tol = CollisionTolerances::default();
+    CollisionResult::rejecting(
+        CollisionVerdict::Collision,
+        crate::cam::collision::result::CollisionHitDetail {
+            verdict: CollisionVerdict::Collision,
+            partner: CollisionPartnerKind::Fixture,
+            partner_name: "Opferplatte".into(),
+            tool_part: AssemblyPart::Unknown,
+            position_mm: Some(pos),
+            pose: Some(ToolPose3d::new(pos, axis)),
+            segment_index: Some(segment),
+            min_distance_mm: None,
+            safety_clearance_mm: tol.safety_clearance_mm,
+            geometry_tol_mm: tol.contact_pad_mm(),
+            reason,
+        },
+        1,
+        0,
+        MotionContext::Unknown,
+        tol,
+        vec!["Opferplatte".into()],
+        Vec::new(),
+        0.0,
+    )
+}
