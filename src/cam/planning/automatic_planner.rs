@@ -46,16 +46,16 @@ pub struct PlanScope {
 /// What to do instead of a strategy that does not fit the feature.
 fn scoped_hint(kind: FeatureKind) -> String {
     let tile = match kind {
-        FeatureKind::PlanarFace => "Planfräsen, Räumen oder Adaptiv",
-        FeatureKind::Pocket => "Tasche",
-        FeatureKind::Contour | FeatureKind::Boss => "Kontur",
-        FeatureKind::Slot => "Nut",
-        FeatureKind::Hole => "Bohren",
-        FeatureKind::Chamfer => "Fasen",
-        FeatureKind::Engraving => "Gravieren",
-        FeatureKind::Other => return "für dieses Feature gibt es keine Strategie-Kachel".into(),
+        FeatureKind::PlanarFace => t!("planning.tile.face_tiles"),
+        FeatureKind::Pocket => t!("planning.tile.pocket"),
+        FeatureKind::Contour | FeatureKind::Boss => t!("planning.tile.contour"),
+        FeatureKind::Slot => t!("planning.tile.slot"),
+        FeatureKind::Hole => t!("planning.tile.drill"),
+        FeatureKind::Chamfer => t!("planning.tile.chamfer"),
+        FeatureKind::Engraving => t!("planning.tile.engrave"),
+        FeatureKind::Other => return t!("planning.no_tile_for_feature").into(),
     };
-    format!("Kachel {tile} wählen")
+    t!("planning.choose_tile", tile = tile)
 }
 
 /// M55 — does the chosen strategy fit the feature? Returns the planner's base
@@ -81,20 +81,21 @@ pub fn scoped_base_kind(
     };
     ok.ok_or_else(|| {
         let fits = match feature_kind {
-            FeatureKind::PlanarFace => "Planfräsen, Stock-Räumen, Adaptives Räumen",
-            FeatureKind::Pocket => "Taschenfräsen",
-            FeatureKind::Contour => "Konturfräsen",
-            FeatureKind::Slot => "Nutfräsen",
-            FeatureKind::Hole => "Bohren, Gewindefräsen",
-            FeatureKind::Boss => "Konturfräsen, Gewindefräsen",
-            FeatureKind::Chamfer => "Fasen",
-            FeatureKind::Engraving => "Gravieren",
-            FeatureKind::Other => "keine Strategie-Kachel",
+            FeatureKind::PlanarFace => t!("planning.fits.face"),
+            FeatureKind::Pocket => t!("planning.fits.pocket"),
+            FeatureKind::Contour => t!("planning.fits.contour"),
+            FeatureKind::Slot => t!("planning.fits.slot"),
+            FeatureKind::Hole => t!("planning.fits.hole"),
+            FeatureKind::Boss => t!("planning.fits.boss"),
+            FeatureKind::Chamfer => t!("planning.fits.chamfer"),
+            FeatureKind::Engraving => t!("planning.fits.engrave"),
+            FeatureKind::Other => t!("planning.fits.other"),
         };
-        format!(
-            "{} passt nicht zu {} (passend: {fits})",
-            strategy.label(),
-            feature_kind.label()
+        t!(
+            "planning.strategy_mismatch",
+            strategy = strategy.label(),
+            kind = feature_kind.label(),
+            fits = fits
         )
     })
 }
@@ -391,20 +392,17 @@ fn pick_pocket_tool_by_clearance_any(
             tool_id: t.id,
             diameter: t.diameter,
             access,
-            note: format!(
-                "Werkzeugwahl nach Freiraum (14.36): Ø{:.1} {} — benötigt {:.2} mm, Engstelle ≥ {:.2} mm (Rand {:.2}){}",
-                t.diameter,
-                access.label_de(),
-                required_free_width_mm(t.diameter),
-                clr.clearance_lower_bound_mm,
-                clr.error_bound.combined_mm,
-                if clr.passages.is_empty() {
+            note: t!(
+                "planning.clearance_choice",
+                d = format!("{:.1}", t.diameter),
+                access = access.label_de(),
+                need = format!("{:.2}", required_free_width_mm(t.diameter)),
+                narrow = format!("{:.2}", clr.clearance_lower_bound_mm),
+                margin = format!("{:.2}", clr.error_bound.combined_mm),
+                passages = if clr.passages.is_empty() {
                     String::new()
                 } else {
-                    format!(
-                        " · {} nicht befahrbare Durchfahrt(en) bleiben Restmaterial",
-                        clr.passages.len()
-                    )
+                    t!("planning.clearance_passages", n = clr.passages.len())
                 }
             ),
         };
@@ -441,7 +439,7 @@ fn pick_pocket_tool_by_clearance_any(
         .find(|(_, f)| *f >= ROUGH_MIN_REACH - 1e-9)
         .or_else(|| restricted.iter().max_by(|a, b| a.1.total_cmp(&b.1)))?;
     let (mut c, f) = best.clone();
-    c.note.push_str(&format!(" · erreicht {:.0} % der Fläche", f * 100.0));
+    c.note.push_str(&t!("planning.reaches_area", pct = format!("{:.0}", f * 100.0)));
     Some(c)
 }
 
@@ -671,9 +669,11 @@ fn pocket_tool_plan_any(
                     tool_id: t.id,
                     diameter: t.diameter,
                     access: AccessClass::Accessible,
-                    note: format!(
-                        "{} · Werkzeugabwägung: Ø{:.1} schon im Plan statt Ø{:.1} (ein Wechsel weniger)",
-                        finish_choice.note, t.diameter, finish_choice.diameter
+                    note: t!(
+                        "planning.tradeoff_in_plan",
+                        note = finish_choice.note,
+                        d = format!("{:.1}", t.diameter),
+                        instead = format!("{:.1}", finish_choice.diameter)
                     ),
                 };
             }
@@ -757,9 +757,10 @@ fn pocket_tool_plan_any(
                 tool_id: t.id,
                 diameter: t.diameter,
                 access: AccessClass::Accessible,
-                note: format!(
-                    "{} · Werkzeugabwägung: Schlichten mit dem Schruppwerkzeug Ø{:.1} (kein Wechsel)",
-                    finish_choice.note, t.diameter
+                note: t!(
+                    "planning.tradeoff_finish_with_rough",
+                    note = finish_choice.note,
+                    d = format!("{:.1}", t.diameter)
                 ),
             };
         }
@@ -769,27 +770,27 @@ fn pocket_tool_plan_any(
             tool_id: t.id,
             diameter: t.diameter,
             access: ac,
-            note: format!(
-                "Werkzeugabwägung Schruppen: Ø{:.1} — erreicht {:.0} % der Fläche, geschätzt {:.0} s{}",
-                t.diameter,
-                frac * 100.0,
-                time,
-                if t.id == finish.tool_id {
+            note: t!(
+                "planning.tradeoff_rough",
+                d = format!("{:.1}", t.diameter),
+                pct = format!("{:.0}", frac * 100.0),
+                time = format!("{time:.0}"),
+                rest = if t.id == finish.tool_id {
                     ""
                 } else {
-                    " · Rest schlichtet das kleinere Werkzeug"
+                    t!("planning.tradeoff_rest_smaller")
                 }
             ),
         },
         None => finish.clone(),
     };
-    let mut note = format!(
-        "Werkzeugabwägung (M49): Schruppen Ø{:.1}, Schlichten Ø{:.1}",
-        rough.diameter, finish.diameter
+    let mut note = t!(
+        "planning.tradeoff_summary",
+        rough = format!("{:.1}", rough.diameter),
+        finish = format!("{:.1}", finish.diameter)
     );
     for n in &entry_rejected {
-        note.push_str(" · Werkzeugabwägung: ");
-        note.push_str(n);
+        note.push_str(&t!("planning.tradeoff_item", item = n));
     }
     Some(PocketToolPlan { rough, finish, note })
 }
@@ -837,11 +838,13 @@ fn pocket_entry_helix_rejection(seen: &CamFeature, t: &CuttingToolSpec) -> Optio
     if dh + 1e-9 >= ratio * dc + ENTRY_HELIX_RESERVE_MM {
         return None;
     }
-    Some(format!(
-        "Ø{dc:.1} verworfen — Helix-Einfahrt passt nicht (Dh {dh:.1} mm = {:.0} % < {:.0} % von Dc{})",
-        (100.0 * dh / dc).floor(),
-        ratio * 100.0,
-        if assumed { "; Annahme, Datenblattwert fehlt" } else { "" }
+    Some(t!(
+        "planning.helix_reject",
+        dc = format!("{dc:.1}"),
+        dh = format!("{dh:.1}"),
+        pct = format!("{:.0}", (100.0 * dh / dc).floor()),
+        min = format!("{:.0}", ratio * 100.0),
+        assumed = if assumed { t!("planning.helix_reject_assumed") } else { "" }
     ))
 }
 
@@ -867,14 +870,19 @@ fn pocket_flute_findings(
         if wall <= 0.0 || t.usable_depth() + 1e-6 >= wall {
             continue;
         }
-        let what = if t.usable_depth() > t.flute_length + 1e-9 { "Halslänge" } else { "Schneidenlänge" };
-        let reason = format!(
-            "Kein Werkzeug mit Schneiden-/Halslänge ≥ {wall:.1} mm ({}: {what} {:.1} mm) — \
-             der Schaft liefe unter der Rohteiloberkante an der Wand",
-            t.name,
-            t.usable_depth()
+        let what = if t.usable_depth() > t.flute_length + 1e-9 {
+            t!("planning.neck_length")
+        } else {
+            t!("planning.flute_length")
+        };
+        let reason = t!(
+            "planning.flute_too_short",
+            wall = format!("{wall:.1}"),
+            tool = t.name,
+            what = what,
+            len = format!("{:.1}", t.usable_depth())
         );
-        op.strategy_notes.retain(|n| !n.starts_with("Kein Werkzeug mit Schneiden-/Halslänge"));
+        op.strategy_notes.retain(|n| !crate::i18n::starts_with_key(n, "planning.flute_too_short"));
         op.strategy_notes.insert(0, reason.clone());
         if findings.iter().any(|f| f.feature_id == feat.id && f.reason == reason) {
             continue;
@@ -885,8 +893,8 @@ fn pocket_flute_findings(
             operation: Some(OperationKind::PocketMilling),
             reason,
             alternatives: vec![
-                format!("Fräser mit Schneidenlänge ≥ {wall:.1} mm in die Werkzeugtabelle aufnehmen"),
-                format!("Halsfräser (freigestellter Hals ≥ {wall:.1} mm) in die Werkzeugtabelle aufnehmen"),
+                t!("planning.add_long_flute", wall = format!("{wall:.1}")),
+                t!("planning.add_neck_tool", wall = format!("{wall:.1}")),
             ],
             blocked: true,
             from_path: false,
@@ -951,7 +959,10 @@ fn reweigh_pocket_tools(
                 }
             }
             op.strategy_notes
-                .retain(|n| !n.contains("Werkzeugabwägung") && !n.starts_with("Werkzeugwahl nach Freiraum"));
+                .retain(|n| {
+                    !crate::i18n::contains_key(n, "planning.tradeoff")
+                        && !crate::i18n::starts_with_key(n, "planning.clearance_choice")
+                });
             if finish {
                 op.strategy_notes.push(choice.note.clone());
             } else {
@@ -1090,41 +1101,39 @@ fn strategy_block_alternatives(feat: &CamFeature, kind: OperationKind) -> Vec<St
     use crate::cam::finding_classification::Counterbore;
     if let Some(cb) = Counterbore::from_feature(feat) {
         return vec![
-            format!(
-                "Bohrung Ø{:.1} bohren, Senkstufe Ø{:.1}×{:.1} manuell mit Flachsenker Ø{:.1} oder als Zirkular-/Kreistasche anlegen",
-                cb.bore_diameter, cb.sink_diameter, cb.sink_depth, cb.sink_diameter
+            t!(
+                "planning.alt.counterbore",
+                bore = format!("{:.1}", cb.bore_diameter),
+                sink = format!("{:.1}", cb.sink_diameter),
+                depth = format!("{:.1}", cb.sink_depth)
             ),
-            "Senkstufe im CAD als eigenes Taschen-Feature modellieren".into(),
+            t!("planning.alt.counterbore_cad").into(),
         ];
     }
     if kind == OperationKind::Drilling
         && feat.taper_angle_deg.is_none()
-        && feat.name.contains("Senkung")
+        && crate::i18n::contains_key(&feat.name, "recognition.countersink")
     {
         return vec![
-            "Kegelsenkung: STEP mit analytischer Kegelfläche exportieren (Kegelwinkel aus B-Rep)"
-                .into(),
-            "Senkung manuell mit bekanntem Senkerwinkel anlegen".into(),
+            t!("planning.alt.countersink_step").into(),
+            t!("planning.alt.countersink_manual").into(),
         ];
     }
     if kind == OperationKind::ContourMilling
         && crate::cam::geometry_quality::is_inner_floor_contour(feat)
     {
         return vec![
-            "Vertiefung als Tasche erkennen lassen bzw. im CAD als Tasche modellieren (Taschenfräsen fräst Wände innen)".into(),
+            t!("planning.alt.recess_as_pocket").into(),
             if feat.dimensions.depth > 1e-6 {
-                format!(
-                    "Innenkontur manuell mit Werkzeugversatz nach innen und Ebenen bis zum Boden (Tiefe {:.1} mm) programmieren",
-                    feat.dimensions.depth
-                )
+                t!("planning.alt.inner_contour_depth", depth = format!("{:.1}", feat.dimensions.depth))
             } else {
-                "Innenkontur manuell mit Werkzeugversatz nach innen und Ebenen bis zum Boden programmieren".into()
+                t!("planning.alt.inner_contour").into()
             },
         ];
     }
     vec![
-        "Feature-Geometrie im CAD prüfen (fehlende Maße/Kontur ergänzen)".into(),
-        format!("{} manuell anlegen und Parameter prüfen", kind.label()),
+        t!("planning.alt.check_cad").into(),
+        t!("planning.alt.create_manually", op = kind.label()),
     ]
 }
 
@@ -1295,7 +1304,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         {
             findings.push(finding(
                 e,
-                vec!["keine ausführbare Alternativstrategie mit X/Y/Z simultan".into()],
+                vec![t!("planning.alt.no_xyz_strategy").into()],
                 true,
             ));
             excluded += 1;
@@ -1314,20 +1323,17 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         };
         let reach_reason = reach
             .map(|r| r.reason_de())
-            .unwrap_or_else(|| "Werkzeugorientierung nicht bestimmbar".into());
+            .unwrap_or_else(|| t!("planning.orientation_unknown").into());
         let kin_alternatives = || -> Vec<String> {
             let mut v = Vec::new();
             match kin.rotary {
-                crate::cam::machine_kinematics::RotaryConfig::Unconfigured => v.push(
-                    "positioniert 3+1: Rotationsachse (Richtung, Verfahrgrenzen) konfigurieren"
-                        .into(),
-                ),
+                crate::cam::machine_kinematics::RotaryConfig::Unconfigured => v.push(t!("planning.alt.configure_rotary").into()),
                 crate::cam::machine_kinematics::RotaryConfig::NotPresent => {
-                    v.push("Maschine ohne Rotationsachse".into())
+                    v.push(t!("planning.alt.no_rotary").into())
                 }
                 crate::cam::machine_kinematics::RotaryConfig::Configured(_) => {}
             }
-            v.push("Umspannen (manuelle Aufspannung entlang der Feature-Normale)".into());
+            v.push(t!("planning.alt.reclamp").into());
             v
         };
         // M32: what the finding is about (wording only — exclusion rules unchanged).
@@ -1340,15 +1346,15 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             match face_class {
                 Some(c) => c.label_de(),
                 None if matches!(feat.kind, FeatureKind::PlanarFace) => {
-                    "Planfläche (Orientierung nicht bestimmbar)".into()
+                    t!("planning.face_orientation_unknown").into()
                 }
-                None => format!("{} (Werkzeugachse)", kind.label()),
+                None => t!("planning.op_tool_axis", op = kind.label()),
             }
         };
         let face_alternatives = || -> Vec<String> {
             let mut v = face_class.map(|c| c.alternatives_de()).unwrap_or_default();
             for a in kin_alternatives() {
-                if !(a.starts_with("Umspannen") && !v.is_empty()) {
+                if !(crate::i18n::starts_with_key(&a, "planning.alt.reclamp") && !v.is_empty()) {
                     v.push(a);
                 }
             }
@@ -1387,10 +1393,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         let decision = evaluate_strategy(feat, kind, cut_approach);
         if !decision.allows_auto_create() {
             findings.push(finding(
-                format!(
-                    "Strategie nicht anwendbar: {}",
-                    decision.messages.join(" · ")
-                ),
+                t!("planning.strategy_not_applicable", why = decision.messages.join(" · ")),
                 strategy_block_alternatives(feat, kind),
                 true,
             ));
@@ -1442,10 +1445,10 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 kin,
                 tol,
             );
-            m.messages.push(format!(
-                "Alternative gewählt: positionierte 3+1-Aufspannung {}={:.3}° (Rotationsachse positioniert und geklemmt, Fräsen nur X/Y/Z)",
-                pos.axis.label(),
-                pos.angle_deg
+            m.messages.push(t!(
+                "planning.positioned_chosen",
+                axis = pos.axis.label(),
+                angle = format!("{:.3}", pos.angle_deg)
             ));
             (sid, m)
         } else {
@@ -1570,33 +1573,37 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         }
         if let Some(t) = helix_tool {
             if let Some(dr) = picked {
-                op.strategy_notes.push(format!(
-                    "Bohrer {} (Ø{:.1}) passt nicht zu Ø{:.2}",
-                    dr.name, dr.diameter, feat.dimensions.primary
+                op.strategy_notes.push(t!(
+                    "planning.drill_mismatch",
+                    drill = dr.name,
+                    d = format!("{:.1}", dr.diameter),
+                    hole = format!("{:.2}", feat.dimensions.primary)
                 ));
             }
             op.tool_id = Some(t.id);
             op.helix_bore = true;
-            op.name = format!("Helixbohren — {}", feat.name);
-            op.strategy_notes.push(format!(
-                "Kein Bohrer für Ø{:.2} — Helixbohren mit {} (Ø{:.1}, Helix ebenenweise, keine axiale Einfahrt)",
-                feat.dimensions.primary, t.name, t.diameter
+            op.name = t!("planning.helix_bore_name", feature = feat.name);
+            op.strategy_notes.push(t!(
+                "planning.helix_bore_note",
+                hole = format!("{:.2}", feat.dimensions.primary),
+                tool = t.name,
+                d = format!("{:.1}", t.diameter)
             ));
         }
         // M57: no axially cutting tool for the hole → say why (fail-closed).
         if kind == OperationKind::Drilling && tool_id.is_none() && helix_tool.is_none() {
-            let reason = format!(
-                "Kein Bohrwerkzeug für Ø{:.2}: kein Bohrer mit nutzbarer Länge ≥ {:.1} mm; \
-                 Fräser nur, wenn als „über Mitte schneidend“ markiert",
-                feat.dimensions.primary, feat.dimensions.depth
+            let reason = t!(
+                "planning.no_drill_tool",
+                hole = format!("{:.2}", feat.dimensions.primary),
+                depth = format!("{:.1}", feat.dimensions.depth)
             );
             op.strategy_notes.push(reason.clone());
             findings.push(finding(
                 reason,
                 vec![
-                    "längeren Bohrer in die Werkzeugtabelle aufnehmen".into(),
-                    "über Mitte schneidenden Fräser in der Werkzeugtabelle markieren".into(),
-                    "Bohrung von beiden Seiten / nach Umspannen bohren".into(),
+                    t!("planning.alt.longer_drill").into(),
+                    t!("planning.alt.mark_center_cutting").into(),
+                    t!("planning.alt.drill_both_sides").into(),
                 ],
                 true,
             ));
@@ -1606,11 +1613,12 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         if kind == OperationKind::Drilling {
             if let Some(t) = feat.step_thread.as_ref() {
                 if let Some(m) = t.modeled_d {
-                    op.strategy_notes.push(format!(
-                        "Kernloch Ø{:.2} für {} (Bohrung auf Nenn-Ø {m:.2} modelliert; {})",
-                        feat.dimensions.primary,
-                        crate::cam::thread::designation(t.series, t.nominal_d, t.pitch),
-                        if t.series == crate::cam::thread::ThreadSeries::Npt { "ASME B1.20.1, E0 − 0,8·P" } else { "DIN 336: D − P" }
+                    op.strategy_notes.push(t!(
+                        "planning.core_hole_note",
+                        core = format!("{:.2}", feat.dimensions.primary),
+                        des = crate::cam::thread::designation(t.series, t.nominal_d, t.pitch),
+                        nominal = format!("{m:.2}"),
+                        rule = if t.series == crate::cam::thread::ThreadSeries::Npt { "ASME B1.20.1, E0 − 0,8·P" } else { "DIN 336: D − P" }
                     ));
                 }
             }
@@ -1629,10 +1637,10 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 let site = crate::cam::thread::site_of(feat.kind, feat.dimensions.primary, feat.dimensions.depth, feat.hole_kind);
                 let reason = match op.thread.resolve(&site) {
                     Err(e) => e,
-                    Ok(t) => format!("Kein Gewindefräser für {} in der Werkzeugtabelle, der passt", t.designation()),
+                    Ok(t) => t!("planning.no_thread_mill", des = t.designation()),
                 };
                 op.strategy_notes.push(reason.clone());
-                findings.push(finding(reason, vec!["Gewindefräser in die Werkzeugtabelle aufnehmen / Gewinde angeben".into()], true));
+                findings.push(finding(reason, vec![t!("planning.alt.add_thread_mill").into()], true));
             }
         }
         // Fasen without a fitting chamfer mill: say which one is needed.
@@ -1646,12 +1654,12 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                     t.kind.normalize(t.corner_radius) == crate::cam::tool::ToolKind::ChamferMill
                 }));
             let reason = match (angle, why) {
-                (Some(a), _) => format!("Kein Fasenfräser mit {a:.0}° Spitzenwinkel, der diese Fase schneidet"),
-                (None, Some(w)) => format!("Kein passender Fasenfräser: {w}"),
-                (None, None) => "Kein Fasenfräser in der Werkzeugtabelle".into(),
+                (Some(a), _) => t!("planning.no_chamfer_mill_angle", a = format!("{a:.0}")),
+                (None, Some(w)) => t!("planning.no_fitting_chamfer_mill", why = w),
+                (None, None) => t!("planning.no_chamfer_mill").into(),
             };
             op.strategy_notes.push(reason.clone());
-            findings.push(finding(reason, vec!["Fasenfräser in die Werkzeugtabelle aufnehmen".into()], true));
+            findings.push(finding(reason, vec![t!("planning.alt.add_chamfer_mill").into()], true));
         }
         // No milling cutter reaches the depth: say why instead of leaving the
         // operation silently without a tool.
@@ -1668,21 +1676,21 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 .filter(|t| !t.kind.is_drill() && t.reach_depth().is_finite())
                 .max_by(|a, b| a.reach_depth().partial_cmp(&b.reach_depth()).unwrap_or(std::cmp::Ordering::Equal));
             let reason = match longest {
-                Some(t) => format!(
-                    "Kein Werkzeug reicht {depth:.1} mm tief — am weitesten {} mit {:.1} mm ({})",
-                    t.name,
-                    t.reach_depth(),
-                    "Auskraglänge bis zum Halter"
+                Some(t) => t!(
+                    "planning.no_reach",
+                    depth = format!("{depth:.1}"),
+                    tool = t.name,
+                    reach = format!("{:.1}", t.reach_depth())
                 ),
-                None => format!("Kein Fräswerkzeug für {depth:.1} mm Tiefe in der Werkzeugtabelle"),
+                None => t!("planning.no_mill_for_depth", depth = format!("{depth:.1}")),
             };
             op.strategy_notes.push(reason.clone());
             findings.push(finding(
                 reason,
                 vec![
-                    "Auskraglänge des Werkzeugs in der Werkzeugtabelle eintragen".into(),
-                    "längeres Werkzeug in die Werkzeugtabelle aufnehmen".into(),
-                    "von der Rückseite in einer zweiten Aufspannung fräsen".into(),
+                    t!("planning.alt.enter_stickout").into(),
+                    t!("planning.alt.longer_tool").into(),
+                    t!("planning.alt.from_back").into(),
                 ],
                 true,
             ));
@@ -1719,7 +1727,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             let two_tools = finish_picked.is_some() && finish_tool_id != tool_id && finish_d < rough_d - 1e-9;
             op.finish = crate::cam::cutting_data::pocket_finish_defaults(rough_d);
             op.rough_finish = if two_tools { RoughFinish::Rough } else { RoughFinish::Single };
-            op.name = format!("Taschenfräsen — {}", feat.name);
+            op.name = t!("planning.op_name", op = OperationKind::PocketMilling.label(), feature = feat.name);
             op.sequence = seq;
             seq += 1;
             let rough_id = op.id;
@@ -1754,10 +1762,15 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             f.wall_passes = crate::cam::cutting_data::pocket_wall_finish_passes(wall_left, rough_d, finish_d, f.wall_step);
             finish.finish = f;
             finish.rough_finish = RoughFinish::Finish;
-            finish.name = format!("Wand schlichten — {}", feat.name);
-            finish.strategy_notes.push(format!(
-                "Wand schlichten: Ø{finish_d:.1} nach Ø{rough_d:.1} — {} Gänge à {:.2} mm (Aufmaß {wall_left:.2} mm + Ecken {corner:.2} mm)",
-                f.wall_passes, f.wall_step
+            finish.name = t!("planning.wall_finish_name", feature = feat.name);
+            finish.strategy_notes.push(t!(
+                "planning.wall_finish_note",
+                finish = format!("{finish_d:.1}"),
+                rough = format!("{rough_d:.1}"),
+                n = f.wall_passes,
+                step = format!("{:.2}", f.wall_step),
+                left = format!("{wall_left:.2}"),
+                corner = format!("{corner:.2}")
             ));
             finish.sequence = seq;
             seq += 1;
@@ -1769,7 +1782,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         }
 
         if kind == OperationKind::FaceMilling {
-            op.name = format!("Planfräsen — {}", feat.name);
+            op.name = t!("planning.op_name", op = OperationKind::FaceMilling.label(), feature = feat.name);
             if let Some(stock) = input.stock {
                 let approach_n = cut_approach.normalize_or_zero();
                 let face_h = feat.position.dot(approach_n);
@@ -1850,12 +1863,12 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                                 Default::default()
                             };
                             clear.strategy_notes.push(if islands {
-                                format!(
-                                    "Inseln im Bereich: Schlichten im letzten Gang, Boden und Wand {:.2} mm",
-                                    crate::cam::operations::FinishPasses::ISLAND_MIN_MM
+                                t!(
+                                    "planning.islands_finish",
+                                    mm = format!("{:.2}", crate::cam::operations::FinishPasses::ISLAND_MIN_MM)
                                 )
                             } else {
-                                "Keine Inseln im Bereich: direkt auf Endmaß".into()
+                                t!("planning.no_islands").into()
                             });
                             operations.push(clear);
                             continue;
@@ -1868,15 +1881,16 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                     let min = op.depth.max(0.5) + 0.35;
                     let reason = if overhang > min {
                         let dec = evaluate_strategy(feat, k, cut_approach);
-                        dec.messages.last().cloned().unwrap_or_else(|| "Strategieprüfung negativ".into())
+                        dec.messages.last().cloned().unwrap_or_else(|| t!("planning.strategy_check_negative").into())
                     } else {
-                        format!(
-                            "{}: nur {:.2} mm Aufmaß über der Fläche (nötig: mehr als {min:.2} mm)",
-                            k.label(),
-                            overhang.max(0.0)
+                        t!(
+                            "planning.too_little_stock",
+                            op = k.label(),
+                            have = format!("{:.2}", overhang.max(0.0)),
+                            min = format!("{min:.2}")
                         )
                     };
-                    findings.push(finding(reason, vec!["Planfräsen wählen".into()], true));
+                    findings.push(finding(reason, vec![t!("planning.alt.choose_facing").into()], true));
                     excluded += 1;
                     continue;
                 }
@@ -1884,8 +1898,8 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 matches!(k, OperationKind::AdaptiveClearing | OperationKind::StockClearing)
             }) {
                 findings.push(finding(
-                    format!("{}: kein Rohteil", k.label()),
-                    vec!["Rohteil anlegen".into()],
+                    t!("planning.no_stock", op = k.label()),
+                    vec![t!("planning.alt.create_stock").into()],
                     true,
                 ));
                 excluded += 1;
@@ -1907,14 +1921,14 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
     pocket_flute_findings(&mut operations, input.features, input.tools, stock_top, &mut findings);
 
     let assigned = operations.iter().filter(|o| o.tool_id.is_some()).count();
-    let summary = format!(
-        "Plan: {} Operationen · {} ausgeschlossen · {} mit Werkzeug · {} Setups neu · {} Features · {} Werkzeuge",
-        operations.len(),
-        excluded,
-        assigned,
-        created_setup_ids.len(),
-        input.features.iter().filter(|f| f.enabled).count(),
-        input.tools.len(),
+    let summary = t!(
+        "planning.summary",
+        ops = operations.len(),
+        excluded = excluded,
+        assigned = assigned,
+        setups = created_setup_ids.len(),
+        features = input.features.iter().filter(|f| f.enabled).count(),
+        tools = input.tools.len(),
     );
     AutoPlanResult {
         operations,
@@ -1963,9 +1977,12 @@ pub(crate) fn pick_helix_bore_tool<'a>(
 /// time. Adaptive stays available via the „Adaptiv“ tile.
 pub const PREFER_TROCHOID_FACE_CLEARING: bool = false;
 
-/// M65 — first note of a clearing the auto plan made trochoidal; path
-/// generation falls back to Stock-Räumen when that path is refused.
-pub const TROCHOID_CHOSEN_NOTE: &str = "Trochoidal (Adaptives Räumen) geprüft: möglich";
+/// M65 — is `note` the first note of a clearing the auto plan made
+/// trochoidal (in any language)? Path generation falls back to Stock-Räumen
+/// when that path is refused.
+pub fn is_trochoid_chosen_note(note: &str) -> bool {
+    crate::i18n::starts_with_key(note, "planning.trochoid_chosen")
+}
 
 /// M65 — clearing above a planar face: trochoidal (Adaptives Räumen) when the
 /// strategy check allows it and a tool is available, else Stock-Räumen.
@@ -1982,23 +1999,21 @@ pub(crate) fn choose_face_clearing(
             dec.messages
                 .last()
                 .cloned()
-                .unwrap_or_else(|| "Strategieprüfung negativ".into()),
+                .unwrap_or_else(|| t!("planning.strategy_check_negative").into()),
         )
     } else if pick_tool(tools, OperationKind::AdaptiveClearing, feat, max_d).is_none() {
-        Some("kein passendes Werkzeug".into())
+        Some(t!("planning.no_fitting_tool").into())
     } else {
         None
     };
     match reason {
         None => (
             OperationKind::AdaptiveClearing,
-            Some(format!("{TROCHOID_CHOSEN_NOTE} — statt Stock-Räumen; Bahn wird geprüft")),
+            Some(t!("planning.trochoid_chosen").to_string()),
         ),
         Some(r) => (
             OperationKind::StockClearing,
-            Some(format!(
-                "Trochoidal (Adaptives Räumen) geprüft: nicht möglich — {r} → Stock-Räumen"
-            )),
+            Some(t!("planning.trochoid_rejected", why = r)),
         ),
     }
 }

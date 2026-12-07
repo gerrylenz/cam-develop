@@ -697,7 +697,7 @@ fn classify_probes(
                     distance_mm: Some(0.0),
                     point_on_tool: Some(p),
                     point_on_obstacle: Some(p),
-                    reason: "Punktklassifikation IN/ON".into(),
+                    reason: t!("rest.accel.point_in_on").into(),
                 });
             }
             BrepPointClass::Unknown => unknown = true,
@@ -738,7 +738,7 @@ pub fn classify_cylinder_vs_brep_accel(
             distance_mm: None,
             point_on_tool: None,
             point_on_obstacle: None,
-            reason: "ungültige Zylinderparameter".into(),
+            reason: t!("rest.accel.bad_cylinder").into(),
         };
     }
 
@@ -852,12 +852,13 @@ fn dist_only(
                 point_on_tool: Some(d.point_on_a),
                 point_on_obstacle: Some(d.point_on_b),
                 reason: if hit {
-                    format!(
-                        "Zylinder↔BREP Abstand {:.4} ≤ tol {:.4}",
-                        d.distance_mm, contact_tol_mm
+                    t!(
+                        "rest.accel.dist_hit",
+                        d = format!("{:.4}", d.distance_mm),
+                        tol = format!("{:.4}", contact_tol_mm)
                     )
                 } else {
-                    format!("Zylinder↔BREP Abstand {:.4}", d.distance_mm)
+                    t!("rest.accel.dist", d = format!("{:.4}", d.distance_mm))
                 },
             }
         }
@@ -866,14 +867,14 @@ fn dist_only(
             distance_mm: None,
             point_on_tool: None,
             point_on_obstacle: None,
-            reason: "Hindernis-BREP null".into(),
+            reason: t!("rest.accel.obstacle_null").into(),
         },
         BrepDistStatus::NoSolution | BrepDistStatus::KernelError => BrepDistanceResult {
             result: BrepCollisionResult::Unknown,
             distance_mm: None,
             point_on_tool: None,
             point_on_obstacle: None,
-            reason: "Zylinder↔BREP Distanz unbekannt".into(),
+            reason: t!("rest.accel.dist_unknown").into(),
         },
     }
 }

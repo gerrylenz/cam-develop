@@ -415,9 +415,7 @@ pub fn merge_finishing_passes(
         em.emit_pass(&pass.tip, FinishStrategyOrigin::Parallel);
     }
     if skipped_dup > 0 {
-        notes.push(format!(
-            "Merge: {skipped_dup} Parallel-Läufe als Übergangsduplikat übersprungen"
-        ));
+        notes.push(t!("finish3d.merge.skipped_dup", n = skipped_dup));
     }
 
     let mut merged = em.finish(id, name);

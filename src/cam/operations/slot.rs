@@ -2,7 +2,7 @@ use super::operation::{CamOperation, LeadStrategy, OperationKind, RoughFinish};
 use crate::scene::object_id::{FeatureId, OperationId};
 
 pub fn slot_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
-    let mut op = CamOperation::base(id, OperationKind::SlotMilling, "Nutfräsen", feature_id);
+    let mut op = CamOperation::base(id, OperationKind::SlotMilling, OperationKind::SlotMilling.label(), feature_id);
     op.stepdown = 1.0;
     op.stepover = 0.0;
     op.feed_rate = 400.0;

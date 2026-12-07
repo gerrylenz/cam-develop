@@ -39,10 +39,10 @@ pub enum StockMeshReject {
 impl StockMeshReject {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::NoBodyMesh => "kein Körper-Mesh",
-            Self::NotManifoldClosed => "Mesh nicht geschlossen/manifold",
-            Self::DegenerateVolume => "Mesh-Volumen zu klein / unzuverlässig",
-            Self::EmptyOccupancy => "Occupancy ohne Materialzellen",
+            Self::NoBodyMesh => t!("stock.reject.no_body_mesh"),
+            Self::NotManifoldClosed => t!("stock.reject.not_closed"),
+            Self::DegenerateVolume => t!("stock.reject.degenerate_volume"),
+            Self::EmptyOccupancy => t!("stock.reject.empty_occupancy"),
         }
     }
 }

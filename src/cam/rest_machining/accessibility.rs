@@ -60,13 +60,13 @@ pub enum CollisionStatus {
 impl CollisionStatus {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Clear => "kollisionsfrei",
-            Self::CuttingContact => "zulässiger Schneidkontakt",
-            Self::ShaftCollision => "Schaftkollision",
-            Self::HolderCollision => "Halterkollision",
-            Self::ToolBodyCollision => "Werkzeugkörper-Kollision",
-            Self::WorkpieceCollision => "Werkstückkollision",
-            Self::Unknown => "unbekannt (Daten unvollständig)",
+            Self::Clear => t!("rest.access.coll_clear"),
+            Self::CuttingContact => t!("rest.access.coll_cutting"),
+            Self::ShaftCollision => t!("rest.access.coll_shaft"),
+            Self::HolderCollision => t!("rest.access.coll_holder"),
+            Self::ToolBodyCollision => t!("rest.access.coll_body"),
+            Self::WorkpieceCollision => t!("rest.access.coll_workpiece"),
+            Self::Unknown => t!("rest.access.coll_unknown"),
         }
     }
 
@@ -103,15 +103,15 @@ pub enum RestAccessStatus {
 impl RestAccessStatus {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Reachable => "Reachable: mit Werkzeugbaugruppe erreichbar",
-            Self::PartiallyReachable => "PartiallyReachable: nur teilweise erreichbar",
-            Self::BlockedByWorkpiece => "BlockedByWorkpiece: Werkstückgeometrie blockiert",
-            Self::BlockedByRestMaterial => "BlockedByRestMaterial: Restmaterial blockiert",
-            Self::ToolTooLarge => "ToolTooLarge: Werkzeuggeometrie verhindert Zugang",
-            Self::InsufficientFluteLength => "InsufficientFluteLength: Schneidenlänge unzureichend",
-            Self::ShaftCollision => "ShaftCollision: Schaft kollidiert",
-            Self::HolderCollision => "HolderCollision: Halter kollidiert",
-            Self::Unknown => "Unknown: keine belastbare Aussage",
+            Self::Reachable => t!("rest.access.acc_reachable"),
+            Self::PartiallyReachable => t!("rest.access.acc_partial"),
+            Self::BlockedByWorkpiece => t!("rest.access.acc_blocked_wp"),
+            Self::BlockedByRestMaterial => t!("rest.access.acc_blocked_rest"),
+            Self::ToolTooLarge => t!("rest.access.acc_too_large"),
+            Self::InsufficientFluteLength => t!("rest.access.acc_flute"),
+            Self::ShaftCollision => t!("rest.access.acc_shaft"),
+            Self::HolderCollision => t!("rest.access.acc_holder"),
+            Self::Unknown => t!("rest.access.acc_unknown"),
         }
     }
 
@@ -145,11 +145,11 @@ pub enum ToolComponent {
 impl ToolComponent {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Cutting => "Schneide",
-            Self::Neck => "Hals/Körper",
-            Self::Shaft => "Schaft",
-            Self::Holder => "Halter",
-            Self::ToolHolder => "Werkzeugaufnahme",
+            Self::Cutting => t!("rest.access.comp_cutting"),
+            Self::Neck => t!("rest.access.comp_neck"),
+            Self::Shaft => t!("rest.access.comp_shaft"),
+            Self::Holder => t!("rest.access.comp_holder"),
+            Self::ToolHolder => t!("rest.access.comp_tool_holder"),
         }
     }
 
@@ -208,9 +208,10 @@ impl ToolAssemblyProfile {
             };
             let shaft_z0 = fl + neck.map_or(0.0, |(l, _)| l);
             let known = m.validate(shaft_z0, tool.overall_length).is_ok();
-            notes.push(format!(
-                "Halter „{}“, Auskraglänge {:.2} mm",
-                m.holder, m.stickout
+            notes.push(t!(
+                "rest.access.holder_stickout",
+                holder = m.holder,
+                stickout = format!("{:.2}", m.stickout)
             ));
             return Self {
                 diameter_mm: tool.diameter,
@@ -231,7 +232,7 @@ impl ToolAssemblyProfile {
         // flutes, a measured relieved neck (l3, thinner than Ø) and the shank
         // with the cutter Ø up to the overall length.
         let _ = (hr, hh);
-        notes.push("Kein Halter angegeben — Halter wird nicht geprüft".into());
+        notes.push(t!("rest.access.no_holder").into());
         let measured_neck = match tool.neck_diameter {
             Some(d) if tool.usable_depth() > fl + 1e-6 && d > 0.0 => {
                 Some((tool.usable_depth() - fl, d * 0.5))
@@ -386,9 +387,7 @@ impl SweptCollisionReport {
             uncertainty_reason: None,
             tolerance_mm: tol,
             analyze_ms: ms,
-            message: format!(
-                "Clear: Alle bekannten Hindernisse wurden konservativ geprüft ({segments} Segmente, {subs} Unterteilungen)."
-            ),
+            message: t!("rest.access.swept_clear", segments = segments, subs = subs),
             obstacle_kind: None,
             obstacle_name: None,
             geometry_quality: Some(GeometryQuality::ConservativeBoundingVolume),
@@ -426,7 +425,7 @@ impl AccessibilityFinding {
             min_clearance_mm: None,
             tolerance_mm: 0.05,
             data_complete: true,
-            message: "Reachable: Restfläche mit Werkzeugbaugruppe erreichbar.".into(),
+            message: t!("rest.access.reachable_assembly").into(),
             path_report: None,
             analyze_ms: ms,
             swept: None,
@@ -778,7 +777,7 @@ pub fn assess_toolpath_accessibility(
             min_clearance_mm: None,
             tolerance_mm: 0.05,
             data_complete: false,
-            message: "Unknown: ungültige Werkzeugabmessungen.".into(),
+            message: t!("rest.access.bad_tool_dims").into(),
             path_report: None,
             analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
             swept: None,
@@ -820,14 +819,14 @@ pub fn assess_toolpath_accessibility(
             min_clearance_mm: None,
             tolerance_mm: 0.05,
             data_complete: profile.holder_geometry_known,
-            message: format!(
-                "{}: {} bei ({:.2},{:.2},{:.2}) · {}",
-                access.label_de(),
-                first.kind.label(),
-                first.position.x,
-                first.position.y,
-                first.position.z,
-                report.summary()
+            message: t!(
+                "rest.access.path_hit",
+                access = access.label_de(),
+                kind = first.kind.label(),
+                x = format!("{:.2}", first.position.x),
+                y = format!("{:.2}", first.position.y),
+                z = format!("{:.2}", first.position.z),
+                summary = report.summary()
             ),
             path_report: Some(report),
             analyze_ms: ms,
@@ -845,9 +844,7 @@ pub fn assess_toolpath_accessibility(
             min_clearance_mm: None,
             tolerance_mm: 0.05,
             data_complete: false,
-            message:
-                "Unknown: Haltergeometrie nicht vorhanden; Kollisionsfreiheit nicht nachweisbar."
-                    .into(),
+            message: t!("rest.access.no_holder_geom_path").into(),
             path_report: Some(report),
             analyze_ms: ms,
             swept: None,
@@ -857,10 +854,7 @@ pub fn assess_toolpath_accessibility(
     let mut finding = AccessibilityFinding::clear_ok(ms);
     finding.path_report = Some(report);
     finding.data_complete = true;
-    finding.message = format!(
-        "Reachable: Restfläche mit Werkzeug Ø{:.1} mm erreichbar (Bahnkollision Clear).",
-        tool.diameter
-    );
+    finding.message = t!("rest.access.reachable_path", d = format!("{:.1}", tool.diameter));
     finding
 }
 
@@ -1228,30 +1222,12 @@ fn status_for_obstacle(comp: ToolComponent, kind: ObstacleKind) -> CollisionStat
 
 fn diagnose_obstacle(kind: ObstacleKind, comp: ToolComponent) -> String {
     match kind {
-        ObstacleKind::MachineTable => format!(
-            "MachineTableCollision: {} kollidiert mit Maschinentisch.",
-            comp.label_de()
-        ),
-        ObstacleKind::StockEnvelope => format!(
-            "StockEnvelopeCollision: {} kollidiert mit ursprünglichem Stock.",
-            comp.label_de()
-        ),
-        ObstacleKind::Fixture => format!(
-            "FixtureCollision: {} kollidiert mit Spannmittel.",
-            comp.label_de()
-        ),
-        ObstacleKind::KeepOut => format!(
-            "KeepOutCollision: {} kollidiert mit Keep-out.",
-            comp.label_de()
-        ),
-        ObstacleKind::MachineStructure => format!(
-            "MachineEnvelopeViolation: {} überschreitet Maschinen-Arbeitsraum.",
-            comp.label_de()
-        ),
-        ObstacleKind::Workpiece => format!(
-            "WorkpieceCollision: {} kollidiert mit Werkstückgrenze.",
-            comp.label_de()
-        ),
+        ObstacleKind::MachineTable => t!("rest.access.hit_table", comp = comp.label_de()),
+        ObstacleKind::StockEnvelope => t!("rest.access.hit_stock", comp = comp.label_de()),
+        ObstacleKind::Fixture => t!("rest.access.hit_fixture", comp = comp.label_de()),
+        ObstacleKind::KeepOut => t!("rest.access.hit_keepout", comp = comp.label_de()),
+        ObstacleKind::MachineStructure => t!("rest.access.hit_envelope", comp = comp.label_de()),
+        ObstacleKind::Workpiece => t!("rest.access.hit_workpiece", comp = comp.label_de()),
     }
 }
 
@@ -1280,7 +1256,7 @@ fn check_obstacles_swept(
                     min: tip0,
                     max: tip0,
                 },
-                "ungültige Werkzeugachse",
+                t!("rest.access.bad_axis"),
                 tol,
             ),
         ));
@@ -1715,8 +1691,7 @@ fn probe_span_hit(
         if let Some((st, comp, p)) = probe_swept_leaf(tip0, tip1, axis, seg, rest, cmp, tol) {
             let reason = if st == CollisionStatus::Unknown {
                 Some(
-                    "SweptUnknown: Segment konnte nicht vollständig konservativ geprüft werden."
-                        .into(),
+                    t!("rest.access.swept_unknown_seg").into(),
                 )
             } else {
                 None
@@ -1746,7 +1721,7 @@ fn refine_segment(
             CollisionStatus::Unknown,
             ToolComponent::Shaft,
             tip0,
-            Some("ungültige Koordinaten".into()),
+            Some(t!("rest.access.bad_coords").into()),
             None,
         ));
     }
@@ -1895,11 +1870,11 @@ pub fn assess_swept_assembly_collision(
                 collision_position: None,
                 minimum_clearance_mm: None,
                 uncertainty_reason: Some(
-                    "Werkzeugachsenänderung zwischen Posen — Mid-only nicht anwendbar".into(),
+                    t!("rest.access.axis_change").into(),
                 ),
                 tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                message: "Unknown: Orientierungsänderung — keine feste-Achsen-Freigabe.".into(),
+                message: t!("rest.access.axis_change_msg").into(),
                 obstacle_kind: None,
                 obstacle_name: None,
                 geometry_quality: Some(GeometryQuality::Unknown),
@@ -1931,10 +1906,10 @@ pub fn assess_swept_assembly_collision(
                 collision_component: None,
                 collision_position: None,
                 minimum_clearance_mm: None,
-                uncertainty_reason: Some("Diagnose-Raster ≠ RestVolume3D".into()),
+                uncertainty_reason: Some(t!("rest.access.grid_mismatch_reason").into()),
                 tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                message: "Unknown: Diagnose-Raster ≠ RestVolume3D.".into(),
+                message: t!("rest.access.grid_mismatch").into(),
                 obstacle_kind: None,
                 obstacle_name: None,
                 geometry_quality: None,
@@ -1953,13 +1928,13 @@ pub fn assess_swept_assembly_collision(
                 collision_position: None,
                 minimum_clearance_mm: None,
                 uncertainty_reason: Some(
-                    "Maschinentisch erforderlich, aber nicht definiert".into(),
+                    t!("rest.access.table_required").into(),
                 ),
                 tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                message: "Unknown: Tischgeometrie fehlt bei erforderlicher Tischprüfung.".into(),
+                message: t!("rest.access.table_missing_msg").into(),
                 obstacle_kind: Some(ObstacleKind::MachineTable),
-                obstacle_name: Some("Maschinentisch".into()),
+                obstacle_name: Some(t!("rest.access.machine_table").into()),
                 geometry_quality: Some(GeometryQuality::Unknown),
                 collision_profile: None,
             },
@@ -1977,11 +1952,11 @@ pub fn assess_swept_assembly_collision(
                 collision_position: None,
                 minimum_clearance_mm: None,
                 uncertainty_reason: Some(
-                    "Stock fehlt — Swept-Prüfung nicht freigabefähig (fail-closed)".into(),
+                    t!("rest.access.stock_missing").into(),
                 ),
                 tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                message: "Unknown: kein Stock — keine Swept-Freigabe.".into(),
+                message: t!("rest.access.stock_missing_msg").into(),
                 obstacle_kind: Some(ObstacleKind::StockEnvelope),
                 obstacle_name: Some("Stock".into()),
                 geometry_quality: Some(GeometryQuality::Unknown),
@@ -1999,11 +1974,10 @@ pub fn assess_swept_assembly_collision(
                 collision_component: Some(ToolComponent::Holder),
                 collision_position: None,
                 minimum_clearance_mm: None,
-                uncertainty_reason: Some("Haltergeometrie unvollständig".into()),
+                uncertainty_reason: Some(t!("rest.access.holder_incomplete").into()),
                 tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                message: "Unknown: Haltergeometrie nicht vorhanden; Swept-Clear nicht nachweisbar."
-                    .into(),
+                message: t!("rest.access.no_holder_geom_swept").into(),
                 obstacle_kind: None,
                 obstacle_name: None,
                 geometry_quality: Some(GeometryQuality::Incomplete),
@@ -2023,10 +1997,10 @@ pub fn assess_swept_assembly_collision(
                 collision_component: None,
                 collision_position: None,
                 minimum_clearance_mm: None,
-                uncertainty_reason: Some("Kein Werkzeugprofil".into()),
+                uncertainty_reason: Some(t!("rest.access.no_profile").into()),
                 tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                message: "Unknown: kein prüfbares Werkzeugprofil im Katalog.".into(),
+                message: t!("rest.access.no_profile_msg").into(),
                 obstacle_kind: None,
                 obstacle_name: None,
                 geometry_quality: Some(GeometryQuality::Incomplete),
@@ -2069,9 +2043,12 @@ pub fn assess_swept_assembly_collision(
                     uncertainty_reason: None,
                     tolerance_mm: tol,
                     analyze_ms: ms,
-                    message: format!(
-                        "ToolBodyCollision: Schneide fährt in {} ({:.2},{:.2},{:.2}).",
-                        o.name, tip.x, tip.y, tip.z
+                    message: t!(
+                        "rest.access.flutes_into",
+                        obstacle = o.name,
+                        x = format!("{:.2}", tip.x),
+                        y = format!("{:.2}", tip.y),
+                        z = format!("{:.2}", tip.z)
                     ),
                     obstacle_kind: Some(o.kind),
                     obstacle_name: Some(o.name.clone()),
@@ -2103,32 +2080,28 @@ pub fn assess_swept_assembly_collision(
             } else {
                 match st {
                     CollisionStatus::ShaftCollision => {
-                        "ShaftCollision: Schaft kollidiert mit verbleibendem Restmaterial (Swept)."
-                            .to_string()
+                        t!("rest.access.shaft_rest_swept").to_string()
                     }
                     CollisionStatus::HolderCollision => {
-                        "HolderCollision: Halter kollidiert (Swept/Fixture).".to_string()
+                        t!("rest.access.holder_swept").to_string()
                     }
                     CollisionStatus::ToolBodyCollision => {
-                        format!(
-                            "ToolBodyCollision: {} kollidiert entlang der Bahn.",
-                            comp.label_de()
-                        )
+                        t!("rest.access.body_along", comp = comp.label_de())
                     }
-                    CollisionStatus::Unknown => format!(
-                        "SweptUnknown: {}",
-                        reason.as_deref().unwrap_or("Segmentabdeckung unsicher")
+                    CollisionStatus::Unknown => t!(
+                        "rest.access.swept_unknown",
+                        reason = reason.as_deref().unwrap_or(t!("rest.access.seg_uncertain"))
                     ),
                     CollisionStatus::WorkpieceCollision => {
-                        "WorkpieceCollision: CorrectMaterial im Nichtschneidbereich (Swept).".into()
+                        t!("rest.access.workpiece_swept").into()
                     }
-                    other => format!(
-                        "SweptCollision: {} an {} · ({:.2},{:.2},{:.2})",
-                        other.label_de(),
-                        comp.label_de(),
-                        p.x,
-                        p.y,
-                        p.z
+                    other => t!(
+                        "rest.access.swept_collision",
+                        status = other.label_de(),
+                        comp = comp.label_de(),
+                        x = format!("{:.2}", p.x),
+                        y = format!("{:.2}", p.y),
+                        z = format!("{:.2}", p.z)
                     ),
                 }
             };
@@ -2179,14 +2152,16 @@ pub fn assess_assembly_motion(
     // Preserve path report for GUI.
     finding.path_report = path.path_report;
     if finding.collision == CollisionStatus::Clear {
-        finding.message = format!(
-            "Clear: Vollständige konservative Prüfung erfolgreich. {}",
-            finding
+        finding.message = t!(
+            "rest.access.full_clear",
+            detail = finding
                 .swept
                 .as_ref()
-                .map(|s| format!(
-                    "Segmente {} · Unterteilungen {} · Ø{:.1} mm",
-                    s.checked_segments, s.checked_subdivisions, tool.diameter
+                .map(|s| t!(
+                    "rest.access.full_clear_detail",
+                    segments = s.checked_segments,
+                    subs = s.checked_subdivisions,
+                    d = format!("{:.1}", tool.diameter)
                 ))
                 .unwrap_or_default()
         );

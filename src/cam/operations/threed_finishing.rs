@@ -5,7 +5,7 @@ pub fn threed_finishing_defaults(id: OperationId, feature_id: FeatureId) -> CamO
     let mut op = CamOperation::base(
         id,
         OperationKind::ThreeDFinishing,
-        "3D-Schlichten",
+        OperationKind::ThreeDFinishing.label(),
         feature_id,
     );
     op.depth = 0.2;
@@ -16,6 +16,6 @@ pub fn threed_finishing_defaults(id: OperationId, feature_id: FeatureId) -> CamO
     op.lead_in = LeadStrategy::None;
     op.lead_out = LeadStrategy::None;
     op.rough_finish = RoughFinish::Finish;
-    op.strategy_notes = vec!["Z-Level für steile, Parallel für flache Bereiche (B-Rep)".into()];
+    op.strategy_notes = vec![t!("operations.threed_note").into()];
     op
 }

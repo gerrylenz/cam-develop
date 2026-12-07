@@ -156,9 +156,7 @@ pub fn build_quality_map(q: &FinishingQualityReport, quality_fp: &str) -> Qualit
         Some(IntegrationStatus::NotConverged) | Some(IntegrationStatus::IntegrationFailed) | None
     );
     if integration_blocks {
-        messages.push(format!(
-            "Integration {integration} — nur Diagnosekarte; keine refinable Freigabe aus Unsicherheit"
-        ));
+        messages.push(t!("finish3d.refine.map_diagnostic_only", integration = integration));
     }
 
     let mut entries: Vec<QualityMapEntry> = Vec::new();

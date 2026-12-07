@@ -98,15 +98,15 @@ impl SpindleMount {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Unknown => "— nicht angegeben —",
-            Self::DirectEr11 => "Direkt ER11 (Spannmutter auf der Spindel)",
-            Self::DirectEr16 => "Direkt ER16 (Spannmutter auf der Spindel)",
-            Self::DirectEr20 => "Direkt ER20 (Spannmutter auf der Spindel)",
-            Self::DirectEr25 => "Direkt ER25 (Spannmutter auf der Spindel)",
-            Self::DirectEr32 => "Direkt ER32 (Spannmutter auf der Spindel)",
-            Self::Iso20 => "ISO20 (Wechsler, Holz/Alu) — Flanschmaße angenommen",
-            Self::Iso25 => "ISO25 (Wechsler, Holz/Alu) — Flanschmaße angenommen",
-            Self::Iso30 => "ISO30 (Wechsler, Holz/Alu)",
+            Self::Unknown => t!("holder.mount.unknown"),
+            Self::DirectEr11 => t!("holder.mount.direct_er11"),
+            Self::DirectEr16 => t!("holder.mount.direct_er16"),
+            Self::DirectEr20 => t!("holder.mount.direct_er20"),
+            Self::DirectEr25 => t!("holder.mount.direct_er25"),
+            Self::DirectEr32 => t!("holder.mount.direct_er32"),
+            Self::Iso20 => t!("holder.mount.iso20"),
+            Self::Iso25 => t!("holder.mount.iso25"),
+            Self::Iso30 => t!("holder.mount.iso30"),
             Self::Sk30 => "SK30 (DIN 69871)",
             Self::Sk40 => "SK40 (DIN 69871)",
             Self::Sk50 => "SK50 (DIN 69871)",
@@ -126,7 +126,7 @@ impl SpindleMount {
             Self::HskA80 => "HSK-A80 (DIN 69893)",
             Self::HskA100 => "HSK-A100 (DIN 69893)",
             Self::HskA125 => "HSK-A125 (DIN 69893)",
-            Self::Tts => "Tormach TTS — Bundmaße angenommen",
+            Self::Tts => t!("holder.mount.tts"),
         }
     }
 
@@ -395,13 +395,17 @@ impl CatalogHolder {
         let name = self.name();
         match self.clamp {
             Clamp::Er(er) if shank_d >= er.min_bore - 1e-9 && shank_d <= er.max_bore + 1e-9 => Ok(()),
-            Clamp::Er(er) => Err(format!(
-                "Schaft Ø{shank_d:.2} mm passt nicht in {name}: {}-Spannzangen spannen Ø{}–{} mm",
-                er.name, er.min_bore, er.max_bore
+            Clamp::Er(er) => Err(t!(
+                "holder.shank_not_in_collet",
+                shank = format!("{shank_d:.2}"),
+                name = name,
+                er = er.name,
+                min = er.min_bore,
+                max = er.max_bore
             )),
             Clamp::Weldon { bore, .. } | Clamp::Shrink { bore, .. } if (shank_d - bore).abs() <= BORE_SLACK_MM => Ok(()),
             Clamp::Weldon { bore, .. } | Clamp::Shrink { bore, .. } => {
-                Err(format!("Schaft Ø{shank_d:.2} mm passt nicht in {name}: Bohrung Ø{bore:.0} mm"))
+                Err(t!("holder.shank_not_in_bore", shank = format!("{shank_d:.2}"), name = name, bore = format!("{bore:.0}")))
             }
         }
     }

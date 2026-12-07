@@ -109,9 +109,7 @@ pub fn reconstruct_tracks(
             if let Some(o) = cur_origin.take() {
                 flush(o, &mut cur_idxs, &mut cur_tips, &mut tracks, &mut next_id);
             }
-            messages.push(format!(
-                "Feed-Punkt {i} ohne segment_origins — eigene Spurfragmente"
-            ));
+            messages.push(t!("finish3d.quality.point_no_origin", i = i));
             continue;
         };
 
@@ -151,7 +149,7 @@ pub fn reconstruct_tracks(
     }
 
     if tracks.is_empty() {
-        messages.push("keine zusammenhängenden Feed-Spuren rekonstruiert".into());
+        messages.push(t!("finish3d.quality.no_tracks").into());
     }
 
     TrackReconstruction {

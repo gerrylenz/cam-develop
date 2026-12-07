@@ -75,7 +75,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             PocketMachiningVerdict::Uncertain,
             region,
             req,
-            "Uncertain: GeometryEpoch veraltet",
+            t!("pocket.engine.epoch_outdated"),
             ms(),
         );
     }
@@ -84,7 +84,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             PocketMachiningVerdict::Uncertain,
             region,
             req,
-            "Uncertain: Stock-Version/Epoch veraltet — keine Mutation",
+            t!("pocket.engine.stock_outdated"),
             ms(),
         );
     }
@@ -93,7 +93,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             PocketMachiningVerdict::Unsupported,
             region,
             req,
-            "Unsupported: Werkzeuggeometrie",
+            t!("pocket.engine.tool_geometry"),
             ms(),
         );
     }
@@ -107,7 +107,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             PocketMachiningVerdict::Unsupported,
             region,
             req,
-            "Unsupported: geneigte Taschenachse (regionale Engine nur Welt-Z)",
+            t!("pocket.engine.tilted_axis"),
             ms(),
         );
     }
@@ -131,7 +131,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                 PocketMachiningVerdict::Uncertain,
                 region,
                 req,
-                "Uncertain: Plan-Timeout fail-closed",
+                t!("pocket.engine.plan_timeout"),
                 ms(),
             );
         }
@@ -168,7 +168,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
         if dual_regions >= MAX_DUAL_REGIONS {
             any_uncertain = true;
             dec.plan = RegionPlanKind::Uncertain;
-            dec.reason = "Budget: max Dual-Regionen".into();
+            dec.reason = t!("pocket.engine.budget_dual").into();
             decisions.push(dec);
             continue;
         }
@@ -217,7 +217,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                 PocketMachiningVerdict::Uncertain,
                 region,
                 req,
-                "Uncertain: Kollisions-Budget überschritten",
+                t!("pocket.engine.collision_budget"),
                 ms(),
             );
         }
@@ -243,7 +243,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                         PocketMachiningVerdict::Uncertain,
                         region,
                         req,
-                        format!("Uncertain: Wand-Schlichtgänge — {e}"),
+                        t!("pocket.engine.wall_passes", e = e),
                         ms(),
                     );
                 }
@@ -261,9 +261,9 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             }
         }
         let message = if why.is_empty() {
-            "Uncertain: keine gültige regionale Bahn".to_string()
+            t!("pocket.engine.no_regional_path").to_string()
         } else {
-            format!("Uncertain: keine gültige regionale Bahn — {}", why.join("; "))
+            t!("pocket.engine.no_regional_path_why", why = why.join("; "))
         };
         return PocketStrategyResult {
             verdict: PocketMachiningVerdict::Uncertain,
@@ -309,7 +309,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             PocketMachiningVerdict::Uncertain,
             region,
             req,
-            "Uncertain: Epoch/Stock vor Commit veraltet",
+            t!("pocket.engine.outdated_before_commit"),
             ms(),
         );
     }
@@ -409,7 +409,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                     final_coverage: None,
                     stock: req.stock,
                     revalidation: last_reval,
-                    message: format!("Uncertain: Stock-Carve abgelehnt — {e}"),
+                    message: t!("pocket.engine.carve_rejected", e = e),
                     analyze_ms: ms(),
                     exportable: false,
                     region_decisions: decisions,
@@ -432,10 +432,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             final_coverage: None,
             stock: req.stock,
             revalidation: last_reval,
-            message: format!(
-                "Unmachined: Kollision — keine Stock-Mutation ({})",
-                col1.message
-            ),
+            message: t!("pocket.engine.collision", message = col1.message),
             analyze_ms: ms(),
             exportable: false,
             region_decisions: decisions,
@@ -522,23 +519,25 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
         Some(cov) if cov.meets_full_tolerance() && !any_uncertain => (
             PocketMachiningVerdict::FullyMachined,
             true,
-            format!(
-                "FullyMachined: coverage={:.3}{} · Restmaterial (nicht erreichbar) {:.1} mm³ · zig={zig}/spi={spi} · cost-select · {:?} · passes={}",
-                cov.coverage_ratio,
-                if cov.already_cleared {
-                    " (bereits geräumt)"
+            t!(
+                "pocket.engine.fully_machined",
+                coverage = format!("{:.3}", cov.coverage_ratio),
+                cleared = if cov.already_cleared {
+                    t!("pocket.engine.already_cleared")
                 } else {
                     ""
                 },
-                cov.rest_unreachable_mm3,
-                cov.basis,
-                passes.len()
+                rest = format!("{:.1}", cov.rest_unreachable_mm3),
+                zig = zig,
+                spi = spi,
+                basis = format!("{:?}", cov.basis),
+                passes = passes.len()
             ),
         ),
         Some(cov) if cov.meets_full_tolerance() && any_uncertain => (
             PocketMachiningVerdict::PartiallyMachined,
             false,
-            "PartiallyMachined: Coverage ok aber Uncertain-Regionen — nicht exportierbar".into(),
+            t!("pocket.engine.partial_uncertain").into(),
         ),
         Some(cov) if cov.cells_removed > 0 || cov.removal_ratio > 0.0 => (
             PocketMachiningVerdict::PartiallyMachined,
@@ -551,12 +550,12 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
         Some(_) => (
             PocketMachiningVerdict::Unmachined,
             false,
-            "Unmachined: keine Zellen entfernt".into(),
+            t!("pocket.engine.no_cells_removed").into(),
         ),
         None => (
             PocketMachiningVerdict::Unmachined,
             false,
-            "Unmachined: kein Coverage".into(),
+            t!("pocket.engine.no_coverage").into(),
         ),
     };
 

@@ -206,7 +206,7 @@ fn classify_priority(
         {
             return (
                 RegionPlanPriority::Unreachable,
-                Some("nicht erreichbar".into()),
+                Some(t!("finish3d.refine.unreachable").into()),
             );
         }
         if matches!(
@@ -216,13 +216,13 @@ fn classify_priority(
         {
             return (
                 RegionPlanPriority::Uncertain,
-                Some("unsicher / nicht konvergent — kein positives Ziel".into()),
+                Some(t!("finish3d.refine.uncertain_target").into()),
             );
         }
         if !r.refine_eligible {
             return (
                 RegionPlanPriority::Uncertain,
-                Some("nicht refine-eligible".into()),
+                Some(t!("finish3d.refine.not_eligible").into()),
             );
         }
     }
@@ -233,10 +233,7 @@ fn classify_priority(
     ) {
         return (
             RegionPlanPriority::Uncertain,
-            Some(format!(
-                "Klasse {} nicht machinable-priorisiert",
-                r.class.label()
-            )),
+            Some(t!("finish3d.refine.class_not_prioritized", class = r.class.label())),
         );
     }
 
@@ -461,7 +458,7 @@ pub fn plan_refinement_targets_ex(
         let (priority, reject) = if integration_blocks && r.refine_eligible {
             (
                 RegionPlanPriority::Uncertain,
-                Some("Map-Integration nicht belastbar — kein positives Ziel".into()),
+                Some(t!("finish3d.refine.map_unreliable").into()),
             )
         } else {
             classify_priority(r, map, keepouts, tool_radius)

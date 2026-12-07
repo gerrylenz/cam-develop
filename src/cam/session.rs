@@ -151,35 +151,36 @@ impl GuiPlanReport {
     /// Fully planned / partially planned / not plannable from path success vs ops.
     pub fn planning_completeness(&self) -> &'static str {
         if self.operations == 0 {
-            "nicht planbar"
+            t!("session.not_plannable")
         } else if self.paths_failed == 0 && self.toolpaths > 0 {
-            "vollständig geplant"
+            t!("session.fully_planned")
         } else if self.toolpaths > 0 {
-            "teilweise geplant"
+            t!("session.partially_planned")
         } else {
-            "nicht planbar"
+            t!("session.not_plannable")
         }
     }
 
     pub fn status_line(&self) -> String {
-        format!(
-            "{} · {} · {} · Features {} · Setups {} · Ops {} (ok {} · Limited {} · Infeasible {}) · Bahnen {}{} · Rohteil {}",
-            self.plan_summary,
-            self.paths_summary,
-            self.planning_completeness(),
-            self.features,
-            self.setups,
-            self.operations,
-            self.operations_feasible,
-            self.operations_limited,
-            self.operations_infeasible,
-            self.toolpaths,
-            if self.paths_failed > 0 {
-                format!(" · {} verworfen", self.paths_failed)
-            } else {
-                String::new()
-            },
-            if self.stock_present { "ja" } else { "nein" }
+        let failed = if self.paths_failed > 0 {
+            t!("session.paths_failed", n = self.paths_failed)
+        } else {
+            String::new()
+        };
+        t!(
+            "session.plan_status_line",
+            plan = self.plan_summary,
+            paths = self.paths_summary,
+            completeness = self.planning_completeness(),
+            features = self.features,
+            setups = self.setups,
+            ops = self.operations,
+            ok = self.operations_feasible,
+            limited = self.operations_limited,
+            infeasible = self.operations_infeasible,
+            toolpaths = self.toolpaths,
+            failed = failed,
+            stock = if self.stock_present { t!("session.yes_lower") } else { t!("session.no_lower") }
         )
     }
 }
@@ -731,7 +732,7 @@ impl CamSession {
             }
         } else {
             let oid = Self::alloc_scene_id(scene);
-            let obj = SceneObject::new(oid, "Dreibackenfutter", ObjectKind::MachineComponent)
+            let obj = SceneObject::new(oid, t!("session.three_jaw_chuck"), ObjectKind::MachineComponent)
                 .with_mesh(mesh_id)
                 .with_bounds(bb)
                 .with_material(Scene::default_material_for(ObjectKind::Fixture));
@@ -1301,7 +1302,7 @@ impl CamSession {
                 n => 5.0 + (n % 5) as f64,
             };
             let id = ToolId(self.ids.next());
-            let name = format!("Schaftfräser Ø{diameter:.1} T{pocket}");
+            let name = t!("session.end_mill_pocket", d = format!("{diameter:.1}"), pocket = pocket);
             let tool = CuttingToolSpec::end_mill(id, name, diameter).with_pocket(pocket);
             self.add_tool_spec(scene, tool)?;
             created += 1;
@@ -1335,17 +1336,17 @@ impl CamSession {
         create_stock_if_missing: bool,
     ) -> Result<GuiPlanReport, String> {
         self.sync_tools_from_library(scene)
-            .map_err(|e| format!("Werkzeugtabelle: {e}"))?;
+            .map_err(|e| t!("session.tool_table_error", e = e))?;
         let tools: Vec<_> = self.tools.values().cloned().collect();
         if tools.is_empty() {
-            return Err("Keine Werkzeuge in der Tabelle".into());
+            return Err(t!("session.no_tools_in_table").into());
         }
 
         let mut stock_created = false;
         if create_stock_if_missing && self.stock.is_none() {
             if let Some(bb) = body_aabb {
                 self.set_stock_from_aabb(scene, bb, 2.0)
-                    .map_err(|e| format!("Rohteil: {e}"))?;
+                    .map_err(|e| t!("session.stock_error", e = e))?;
                 stock_created = true;
             }
         }
@@ -1364,7 +1365,7 @@ impl CamSession {
 
         let paths_summary = match self.generate_planned_toolpaths_ex(engine, scene, doc) {
             Ok(msg) => msg,
-            Err(e) => format!("Bahnen: {e}"),
+            Err(e) => t!("session.paths_error", e = e),
         };
 
         // Re-count after path generation — keep-out rejects may mark ops Limited.
@@ -1434,7 +1435,7 @@ impl CamSession {
                 o.kind == crate::cam::operations::OperationKind::AdaptiveClearing
                     && o.strategy_notes
                         .first()
-                        .is_some_and(|n| n.starts_with(crate::cam::planning::TROCHOID_CHOSEN_NOTE))
+                        .is_some_and(|n| crate::cam::planning::is_trochoid_chosen_note(n))
                     && o.toolpath_id.is_none()
             })
             .map(|o| o.id)
@@ -1448,28 +1449,23 @@ impl CamSession {
                     .strategy_notes
                     .iter()
                     .rev()
-                    .find_map(|n| n.strip_prefix("Bahn verworfen:"))
-                    .map(|r| r.trim().to_string())
-                    .unwrap_or_else(|| "keine Bahn".into());
+                    .find_map(|n| path_rejected_reason(n))
+                    .map(|r| r.to_string())
+                    .unwrap_or_else(|| t!("session.no_path").into());
                 op.kind = crate::cam::operations::OperationKind::StockClearing;
                 op.name = op.name.replacen(
                     crate::cam::operations::OperationKind::AdaptiveClearing.label(),
                     crate::cam::operations::OperationKind::StockClearing.label(),
                     1,
                 );
-                op.strategy_notes.retain(|n| !n.starts_with("Bahn verworfen:"));
-                op.strategy_notes[0] = format!(
-                    "Trochoidal (Adaptives Räumen) geprüft: nicht möglich — Bahn verworfen: {reason} → Stock-Räumen"
-                );
+                op.strategy_notes.retain(|n| !crate::i18n::starts_with_key(n, PATH_REJECTED_NOTE));
+                op.strategy_notes[0] = t!("session.trochoid_rejected", reason = reason);
             }
         }
         engine.machine_findings = findings_before.clone();
         let msg = self.generate_planned_toolpaths_pass(engine, scene, doc)?;
         let msg = self.after_generation_inputs(engine, msg);
-        let msg = format!(
-            "{msg} · {} × Trochoidal verworfen → Stock-Räumen",
-            fallback.len()
-        );
+        let msg = t!("session.trochoid_fallback", msg = msg, n = fallback.len());
         self.compare_trochoid_with_stock(engine, scene, doc, msg, findings_before)
     }
 
@@ -1494,11 +1490,12 @@ impl CamSession {
         for op in &mut engine.operations {
             op.strategy_notes
                 .retain(|n| {
-                    !n.starts_with("Untermaß:")
-                        && !n.starts_with(BORE_FINISH_NOTE)
-                        && !n.starts_with("Offene ")
-                        && !n.starts_with(FREE_PART_NOTE)
-                        && !n.starts_with(CHAMFER_NOT_FREE_NOTE)
+                    !crate::i18n::starts_with_key(n, UNDERSIZED_NOTE)
+                        && !crate::i18n::starts_with_key(n, BORE_FINISH_NOTE)
+                        && !crate::i18n::starts_with_key(n, OPEN_COUNTERSINK_NOTE)
+                        && !crate::i18n::starts_with_key(n, OPEN_STEP_NOTE)
+                        && !crate::i18n::starts_with_key(n, FREE_PART_NOTE)
+                        && !crate::i18n::starts_with_key(n, CHAMFER_NOT_FREE_NOTE)
                 });
         }
         // A chamfer needs the material beside its edge gone: checked here on
@@ -1518,7 +1515,7 @@ impl CamSession {
                         .hits
                         .first()
                         .and_then(|h| h.position_mm)
-                        .map(|p| format!(" bei ({:.1}, {:.1}, {:.1})", p.x, p.y, p.z))
+                        .map(|p| t!("session.at_point", x = format!("{:.1}", p.x), y = format!("{:.1}", p.y), z = format!("{:.1}", p.z)))
                         .unwrap_or_default();
                     (o.id, at)
                 })
@@ -1526,16 +1523,14 @@ impl CamSession {
             .collect();
         for (id, at) in &blocked {
             if let Some(op) = engine.operation_mut(*id) {
-                op.strategy_notes.push(format!(
-                    "{CHAMFER_NOT_FREE_NOTE}{at} — erst Kontur/Planfräsen davor einplanen — Export gesperrt"
-                ));
+                op.strategy_notes.push(t!("session.chamfer_not_free_blocked", note = crate::i18n::tr(CHAMFER_NOT_FREE_NOTE), at = at));
                 if op.feasibility == crate::cam::feasibility::FeasibilityStatus::Feasible {
                     op.feasibility = crate::cam::feasibility::FeasibilityStatus::Limited;
                 }
             }
         }
         if let Some((_, at)) = blocked.first() {
-            msg.push_str(&format!(" · {CHAMFER_NOT_FREE_NOTE}{at} — erst Kontur/Planfräsen"));
+            msg.push_str(&t!("session.chamfer_not_free_msg", note = crate::i18n::tr(CHAMFER_NOT_FREE_NOTE), at = at));
         }
         let finishes: Vec<_> = engine
             .operations
@@ -1561,14 +1556,12 @@ impl CamSession {
             .collect();
         for id in free {
             if let Some(op) = engine.operation_mut(id) {
-                op.strategy_notes.push(format!(
-                    "{FREE_PART_NOTE} ohne Haltestege — Teil anders halten oder Stege setzen"
-                ));
+                op.strategy_notes.push(t!("session.free_part_no_tabs", note = crate::i18n::tr(FREE_PART_NOTE)));
             }
         }
         for (id, note) in notes {
             if let Some(op) = engine.operation_mut(id) {
-                op.strategy_notes.push(format!("{note} — Export gesperrt"));
+                op.strategy_notes.push(t!("session.note_export_blocked", note = note));
                 if op.feasibility == crate::cam::feasibility::FeasibilityStatus::Feasible {
                     op.feasibility = crate::cam::feasibility::FeasibilityStatus::Limited;
                 }
@@ -1663,7 +1656,7 @@ impl CamSession {
                     && o.toolpath_id.is_some()
                     && o.strategy_notes
                         .first()
-                        .is_some_and(|n| n.starts_with(crate::cam::planning::TROCHOID_CHOSEN_NOTE))
+                        .is_some_and(|n| crate::cam::planning::is_trochoid_chosen_note(n))
             })
             .map(|o| o.id)
             .collect();
@@ -1698,16 +1691,10 @@ impl CamSession {
         if with_stock > with_troch {
             for id in &troch {
                 if let Some(op) = engine.operation_mut(*id) {
-                    op.strategy_notes[0] = format!(
-                        "Trochoidal (Adaptives Räumen) geprüft: nicht möglich — Plan verliert damit {} Bahn(en) (Restmaterial für Folgeoperationen) → Stock-Räumen",
-                        with_stock - with_troch
-                    );
+                    op.strategy_notes[0] = t!("session.trochoid_loses_paths", n = with_stock - with_troch);
                 }
             }
-            return Ok(format!(
-                "{stock_msg} · Trochoidal kostet {} Bahn(en) → Stock-Räumen",
-                with_stock - with_troch
-            ));
+            return Ok(t!("session.trochoid_costs_paths", msg = stock_msg, n = with_stock - with_troch));
         }
         // Trochoidal is at least as good: restore it (the session holds the
         // Stock-Räumen variant now).
@@ -1715,7 +1702,7 @@ impl CamSession {
         engine.machine_findings = findings_before;
         let msg = self.generate_planned_toolpaths_pass(engine, scene, doc)?;
         let msg = self.after_generation_inputs(engine, msg);
-        Ok(format!("{msg} · Trochoidal geprüft und behalten"))
+        Ok(t!("session.trochoid_kept", msg = msg))
     }
 
     fn generate_planned_toolpaths_pass(
@@ -1772,7 +1759,7 @@ impl CamSession {
             }
         }
         if jobs.is_empty() {
-            return Ok("Keine Jobs (Plan/Tools/Machbarkeit prüfen)".into());
+            return Ok(t!("session.no_jobs").into());
         }
         if let Some(p) = &self.gen_progress {
             p.begin_pass(jobs.len());
@@ -1831,17 +1818,19 @@ impl CamSession {
             op.feasibility_before_paths = Some(op.feasibility);
             // Drop prior path-reject notes so a re-run does not accumulate duplicates.
             op.strategy_notes.retain(|n| {
-                !n.starts_with("Bahn verworfen:")
-                    && !n.starts_with(NOTHING_TO_CUT_NOTE)
-                    && !n.starts_with("Untermaß:")
-                    && !n.starts_with(FREE_PART_NOTE)
-                    && !n.starts_with("Offene ")
-                    && !n.starts_with(BORE_FINISH_NOTE)
-                    && !n.starts_with("Pocket-Engine:")
-                    && !n.starts_with("Materialbilanz")
+                !crate::i18n::starts_with_key(n, PATH_REJECTED_NOTE)
+                    && !crate::i18n::starts_with_key(n, NOTHING_TO_CUT_NOTE)
+                    && !crate::i18n::starts_with_key(n, UNDERSIZED_NOTE)
+                    && !crate::i18n::starts_with_key(n, FREE_PART_NOTE)
+                    && !crate::i18n::starts_with_key(n, OPEN_COUNTERSINK_NOTE)
+                    && !crate::i18n::starts_with_key(n, OPEN_STEP_NOTE)
+                    && !crate::i18n::starts_with_key(n, BORE_FINISH_NOTE)
+                    && !crate::i18n::starts_with_key(n, "pocket.gui.engine")
+                    && !crate::i18n::starts_with_key(n, "pocket.balance.line")
+                    && !crate::i18n::starts_with_key(n, "pocket.gui.balance_unproven")
                     && !n.starts_with("POCKET_")
-                    && !n.starts_with(crate::cam::entry_calc::KEY_FIGURE_PREFIX)
-                    && !n.starts_with(crate::cam::engagement_angle::NOTE_PREFIX)
+                    && !crate::i18n::starts_with_key(n, crate::cam::entry_calc::KEY_FIGURE_PREFIX_KEY)
+                    && !crate::i18n::starts_with_key(n, crate::cam::engagement_angle::NOTE_PREFIX_KEY)
             });
         }
         let mut ok = 0usize;
@@ -1903,7 +1892,7 @@ impl CamSession {
                 if let Some(op) = engine.operation_mut(job.operation_id) {
                     use crate::cam::feasibility::FeasibilityStatus;
                     op.toolpath_id = None;
-                    op.strategy_notes.push(format!("Bahn verworfen: {reason}"));
+                    op.strategy_notes.push(t!("session.path_rejected", reason = reason));
                     if op.feasibility != FeasibilityStatus::Infeasible {
                         op.feasibility = FeasibilityStatus::Limited;
                     }
@@ -1941,7 +1930,7 @@ impl CamSession {
                 counterbore_drill_finding(engine, job, &reason);
                 if let Some(op) = engine.operation_mut(job.operation_id) {
                     op.toolpath_id = None;
-                    op.strategy_notes.push(format!("Bahn verworfen: {reason}"));
+                    op.strategy_notes.push(t!("session.path_rejected", reason = reason));
                     use crate::cam::feasibility::FeasibilityStatus;
                     if matches!(
                         op.feasibility,
@@ -2070,7 +2059,7 @@ impl CamSession {
             ) {
                 match plan_stock.as_ref() {
                     None => Err(ToolpathGenError::KeepOutCollision(
-                        "Pocket regional: kein Rohteil — fail-closed".into(),
+                        t!("session.pocket_no_stock").into(),
                     )),
                     Some(stock_box) => {
                         let table_bb = self
@@ -2216,9 +2205,9 @@ impl CamSession {
                     if let Some(op) = engine.operation_mut(job.operation_id) {
                         op.toolpath_id = None;
                         op.strategy_notes.push(if by.is_empty() {
-                            format!("{NOTHING_TO_CUT_NOTE} kein Material im Bereich der Operation")
+                            t!("session.nothing_to_cut", reason = t!("session.nothing_to_cut_no_material"))
                         } else {
-                            format!("{NOTHING_TO_CUT_NOTE} Material bereits abgetragen durch {}", by.join(", "))
+                            t!("session.nothing_to_cut", reason = t!("session.nothing_to_cut_removed_by", ops = by.join(", ")))
                         });
                     }
                 }
@@ -2243,15 +2232,12 @@ impl CamSession {
                     ) && !job.helix_bore;
                     let verdict = match guard_hf.as_ref() {
                         None => Some(
-                            "Eingriff nicht prüfbar: kein Rohteil — Bahn nicht freigegeben"
-                                .to_string(),
+                            t!("session.engagement_no_stock").to_string(),
                         ),
                         // M57 — axial entry only with a tool that may cut axially.
-                        Some(_) if drilling && !job.tool.may_enter_axially() => Some(format!(
-                            "Eintauchen ohne Einfahrstrategie: {} schneidet nicht über Mitte \
-                             (in der Werkzeugtabelle nicht als „über Mitte schneidend“ markiert) \
-                             — Bohren nur mit Bohrer oder über Mitte schneidendem Fräser",
-                            job.tool.name
+                        Some(_) if drilling && !job.tool.may_enter_axially() => Some(t!(
+                            "session.plunge_not_center_cutting",
+                            tool = job.tool.name
                         )),
                         // Gravieren (accepted 2026-12-06): the shared field's
                         // cells (stock / resolution, ~1.6 mm) are wider than a
@@ -2329,7 +2315,7 @@ impl CamSession {
                             == crate::cam::operations::OperationKind::ContourMilling
                             && job.feature.kind == crate::cam::feature::FeatureKind::Boss
                         {
-                            format!("{v} — Fläche um den Zapfen zuerst räumen")
+                            t!("session.clear_around_boss", v = v)
                         } else {
                             v
                         }
@@ -2344,7 +2330,7 @@ impl CamSession {
                         current_rest_frame = rest_frame_snapshot;
                         if let Some(op) = engine.operation_mut(job.operation_id) {
                             op.toolpath_id = None;
-                            op.strategy_notes.push(format!("Bahn verworfen: {reason}"));
+                            op.strategy_notes.push(t!("session.path_rejected", reason = reason));
                             use crate::cam::feasibility::FeasibilityStatus;
                             if matches!(
                                 op.feasibility,
@@ -2365,7 +2351,7 @@ impl CamSession {
                     let op_name = engine
                         .operation(job.operation_id)
                         .map(|o| o.name.as_str())
-                        .unwrap_or("Bahn");
+                        .unwrap_or(t!("session.path_default_name"));
                     tp.name = format!("{seq}. {op_name}");
                     // Thread: only inside the core hole (the crests stay material).
                     let radius = crate::cam::thread::removal_radius(job).unwrap_or(job.tool.diameter * 0.5);
@@ -2577,7 +2563,7 @@ impl CamSession {
                     }
                     if matches!(profile, RemovalProfile::Unsupported) {
                         if let Some(op) = engine.operation_mut(job.operation_id) {
-                            let note = "3D-Schneidgeometrie nicht unterstützt (BullMill/RemovalProfile::Unsupported) — kein FlatEnd/BallNose-Ersatz";
+                            let note = t!("session.cut_geometry_unsupported");
                             if !op
                                 .strategy_notes
                                 .iter()
@@ -2598,9 +2584,10 @@ impl CamSession {
                         let r = radius;
                         if job.tool.flute_length + 1e-9 < r {
                             if let Some(op) = engine.operation_mut(job.operation_id) {
-                                op.strategy_notes.push(format!(
-                                    "BallNose: flute_length {:.3} < R {:.3} — 3D-Carve verweigert",
-                                    job.tool.flute_length, r
+                                op.strategy_notes.push(t!(
+                                    "session.ball_flute_too_short",
+                                    flute = format!("{:.3}", job.tool.flute_length),
+                                    r = format!("{r:.3}")
                                 ));
                                 use crate::cam::feasibility::FeasibilityStatus;
                                 op.feasibility = FeasibilityStatus::Infeasible;
@@ -2652,8 +2639,8 @@ impl CamSession {
                                         for w in r.warnings_de(fz) {
                                             op.strategy_notes.push(format!(
                                                 "{}{}",
-                                                crate::cam::engagement_angle::NOTE_PREFIX,
-                                                w.trim_start_matches("Eingriff ")
+                                                crate::i18n::tr(crate::cam::engagement_angle::NOTE_PREFIX_KEY),
+                                                w.trim_start_matches(t!("engagement.lead_word"))
                                             ));
                                         }
                                     }
@@ -2702,14 +2689,14 @@ impl CamSession {
                         let kin = op
                             .strategy_notes
                             .iter()
-                            .find(|n| n.starts_with("Maschinenkinematik") && n.contains("nicht ausführbar"))
+                            .find(|n| crate::i18n::starts_with_key(n, "strategy.machine.kinematics") && (crate::i18n::contains_key(n, "kinematics.reach.kinematics_missing") || crate::i18n::contains_key(n, "kinematics.reach.no_rotary")))
                             .cloned();
                         let why = match kin {
-                            Some(k) => format!("{} ({last_err})", k.trim_start_matches("Maschinenkinematik 3+1:").trim()),
+                            Some(k) => format!("{} ({last_err})", k.split_once(": ").map_or(k.as_str(), |(_, r)| r).trim()),
                             None => last_err.clone(),
                         };
                         op.strategy_notes
-                            .push(format!("Bahn verworfen: {why}"));
+                            .push(t!("session.path_rejected", reason = why));
                         use crate::cam::feasibility::FeasibilityStatus;
                         if matches!(
                             op.feasibility,
@@ -2743,15 +2730,15 @@ impl CamSession {
         if ok == 0 && err > 0 {
             return Err(ToolpathGenError::EmptyPath);
         }
-        let mut msg = format!("Bahnen erzeugt: {ok}/{}", jobs.len());
+        let mut msg = t!("session.paths_generated", ok = ok, n = jobs.len());
         if nothing > 0 {
-            msg.push_str(&format!(" · {nothing} × nichts zu fräsen"));
+            msg.push_str(&t!("session.paths_nothing_to_cut", n = nothing));
         }
         if engagement_warned > 0 {
-            msg.push_str(&format!(" · {engagement_warned} × Eingriff größer als geplant"));
+            msg.push_str(&t!("session.paths_engagement_warned", n = engagement_warned));
         }
         if err > 0 {
-            msg.push_str(&format!(" · {err} Fehler ({last_err})"));
+            msg.push_str(&t!("session.paths_errors", n = err, e = last_err));
         }
         Ok(msg)
     }
@@ -3009,9 +2996,11 @@ impl CamSession {
         }
 
         if self.toolpaths.is_empty() {
-            return Ok(Some(format!(
-                "WCS nach Verschieben: ({:.2}, {:.2}, {:.2})",
-                self.wcs_origin.x, self.wcs_origin.y, self.wcs_origin.z
+            return Ok(Some(t!(
+                "session.wcs_after_move",
+                x = format!("{:.2}", self.wcs_origin.x),
+                y = format!("{:.2}", self.wcs_origin.y),
+                z = format!("{:.2}", self.wcs_origin.z)
             )));
         }
 
@@ -3028,9 +3017,12 @@ impl CamSession {
         if self.show_remaining_mesh {
             let _ = self.push_remaining_mesh(scene);
         }
-        Ok(Some(format!(
-            "WCS ({:.2}, {:.2}, {:.2}) · Bahnen neu: {msg}",
-            self.wcs_origin.x, self.wcs_origin.y, self.wcs_origin.z
+        Ok(Some(t!(
+            "session.wcs_paths_regenerated",
+            x = format!("{:.2}", self.wcs_origin.x),
+            y = format!("{:.2}", self.wcs_origin.y),
+            z = format!("{:.2}", self.wcs_origin.z),
+            msg = msg
         )))
     }
 
@@ -3063,7 +3055,7 @@ impl CamSession {
         diameter: f64,
     ) -> Result<ToolId, SceneError> {
         let id = ToolId(self.ids.next());
-        let name = format!("Schaftfräser Ø{diameter:.1}");
+        let name = t!("session.end_mill_name", d = format!("{diameter:.1}"));
         let tool = CuttingToolSpec::end_mill(id, name, diameter);
         self.add_tool_spec(scene, tool)
     }
@@ -3120,7 +3112,7 @@ impl CamSession {
         scene.render_meshes.insert(mesh_id, mesh);
         let scene_id = Self::alloc_scene_id(scene);
         scene.add(
-            SceneObject::new(scene_id, "Werkzeughalter", ObjectKind::ToolHolder)
+            SceneObject::new(scene_id, t!("session.tool_holder"), ObjectKind::ToolHolder)
                 .with_mesh(mesh_id)
                 .with_material(MaterialId(1))
                 .with_bounds(Some(bb)),
@@ -3168,13 +3160,13 @@ impl CamSession {
             .clamp(0.5, 800.0);
 
         let Some(tool) = self.tools.get_mut(&tool_id) else {
-            return Err("Werkzeug nicht gefunden".into());
+            return Err(t!("session.tool_not_found").into());
         };
         tool.diameter = diameter;
         tool.flute_length = flute_length;
         tool.overall_length = overall_length;
-        if tool.name.starts_with("Schaftfräser") || tool.name.contains('Ø') {
-            tool.name = format!("Schaftfräser Ø{diameter:.1}");
+        if crate::i18n::starts_with_key(&tool.name, "session.end_mill_name") || tool.name.contains('Ø') {
+            tool.name = t!("session.end_mill_name", d = format!("{diameter:.1}"));
         }
         let tool_snap = tool.clone();
 
@@ -3464,7 +3456,7 @@ impl CamSession {
     /// WCS at selection AABB center (multi-select aware).
     pub fn set_wcs_from_selection(&mut self, scene: &Scene) -> Result<(), String> {
         let bb = Self::selection_world_aabb(scene)
-            .ok_or_else(|| "Keine Auswahl mit AABB".to_string())?;
+            .ok_or_else(|| t!("session.no_selection_aabb").to_string())?;
         self.wcs_origin = bb.center();
         Ok(())
     }
@@ -3474,7 +3466,7 @@ impl CamSession {
         let stock = self
             .stock
             .as_ref()
-            .ok_or_else(|| "Kein Rohteil".to_string())?;
+            .ok_or_else(|| t!("session.no_stock").to_string())?;
         self.wcs_origin = stock.aabb.min;
         Ok(())
     }
@@ -3552,7 +3544,12 @@ impl CamSession {
         origin: glam::DVec3,
     ) -> String {
         self.set_wcs_origin_everywhere(engine, origin);
-        let head = format!("WCS gesetzt: ({:.2}, {:.2}, {:.2})", origin.x, origin.y, origin.z);
+        let head = t!(
+            "session.wcs_set",
+            x = format!("{:.2}", origin.x),
+            y = format!("{:.2}", origin.y),
+            z = format!("{:.2}", origin.z)
+        );
         if self.toolpaths.is_empty() {
             return head;
         }
@@ -3563,7 +3560,7 @@ impl CamSession {
         }
         let msg = match self.generate_planned_toolpaths_ex(engine, scene, doc) {
             Ok(m) => m,
-            Err(e) => return format!("{head} · Bahnen: {e}"),
+            Err(e) => return t!("session.wcs_paths_error", head = head, e = e),
         };
         if replace {
             let _ = self.place_active_toolpath_on_wcs(scene);
@@ -3572,7 +3569,7 @@ impl CamSession {
         if self.show_remaining_mesh {
             let _ = self.push_remaining_mesh(scene);
         }
-        format!("{head} · Bahnen neu: {msg}")
+        t!("session.wcs_paths_new", head = head, msg = msg)
     }
 
     /// WCS at stock AABB center.
@@ -3580,7 +3577,7 @@ impl CamSession {
         let stock = self
             .stock
             .as_ref()
-            .ok_or_else(|| "Kein Rohteil".to_string())?;
+            .ok_or_else(|| t!("session.no_stock").to_string())?;
         self.wcs_origin = stock.aabb.center();
         Ok(())
     }
@@ -3594,9 +3591,9 @@ impl CamSession {
         let id = self
             .active_toolpath
             .or_else(|| self.toolpaths.keys().next().copied())
-            .ok_or_else(|| "Keine Werkzeugbahn".to_string())?;
+            .ok_or_else(|| t!("session.no_toolpath").to_string())?;
         let Some(tp) = self.toolpaths.get_mut(&id) else {
-            return Err("Bahn nicht gefunden".into());
+            return Err(t!("session.path_not_found").into());
         };
         for p in &mut tp.points {
             p.position += delta;
@@ -3617,11 +3614,11 @@ impl CamSession {
     /// Remembers the applied offset so **lösen** can undo exactly, even if WCS moves.
     pub fn place_active_toolpath_on_wcs(&mut self, scene: &mut Scene) -> Result<(), String> {
         if self.wcs_place_offset.is_some() {
-            return Err("Bahn liegt bereits auf WCS — zuerst lösen".into());
+            return Err(t!("session.path_already_on_wcs").into());
         }
         let origin = self.wcs_origin;
         if origin.length_squared() < 1e-18 {
-            return Err("WCS ist Welt-Null — nichts zu verschieben".into());
+            return Err(t!("session.wcs_is_world_zero").into());
         }
         self.shift_active_toolpath(scene, origin)?;
         self.wcs_place_offset = Some(origin);
@@ -3631,9 +3628,7 @@ impl CamSession {
     /// Undo the last **legen** using the stored offset (not the current WCS).
     pub fn unplace_active_toolpath_from_wcs(&mut self, scene: &mut Scene) -> Result<(), String> {
         let Some(offset) = self.wcs_place_offset.take() else {
-            return Err(
-                "Bahn wurde nicht an WCS gelegt — „Lösen“ nur nach „Bahn an WCS legen“".into(),
-            );
+            return Err(t!("session.path_not_placed_on_wcs").into());
         };
         self.shift_active_toolpath(scene, -offset)
     }
@@ -3680,7 +3675,7 @@ impl CamSession {
         let stock = self
             .stock
             .as_ref()
-            .ok_or_else(|| "Restmaterialprüfung: kein Rohteil".to_string())?;
+            .ok_or_else(|| t!("session.rest_check_no_stock").to_string())?;
         let mut state = RestMotionState::new(RestVolume3D::from_stock_ex(
             stock,
             self.rest3d_max_cell_mm,
@@ -3694,9 +3689,7 @@ impl CamSession {
         });
         if let Some((engine, current)) = current {
             if self.outdated_ops.contains(&current) {
-                return Err(
-                    "Werkzeugbahn ist veraltet — bitte neu berechnen (Export gesperrt)".into(),
-                );
+                return Err(t!("session.path_outdated").into());
             }
             // Only a position inside the order defines "before".
             let before: &[_] = engine
@@ -3795,21 +3788,22 @@ impl CamSession {
                     .find(|p| placement.to_machine(*p).is_some_and(|m| outside(&m))),
             };
             if let Some(p) = hit {
-                return Err(format!(
-                    "Export gesperrt: Werkzeugspitze außerhalb des Arbeitsraums bei \
-                     ({:.2}, {:.2}, {:.2}) — Rand im Setup unter „Arbeitsraum“ prüfen",
-                    p.x, p.y, p.z
+                return Err(t!(
+                    "session.export_outside_envelope",
+                    x = format!("{:.2}", p.x),
+                    y = format!("{:.2}", p.y),
+                    z = format!("{:.2}", p.z)
                 ));
             }
         }
         // The plate lies on the table: only for parts standing upright.
         if !placement.is_turned() {
             if let Some(why) = self.plate_fixture_conflict(scene) {
-                return Err(format!("Export gesperrt: {why}"));
+                return Err(t!("session.export_blocked", why = why));
             }
             if let (Some(plate), Some(stock)) = (self.plate, self.stock.as_ref()) {
                 if let Some((_, _, why)) = plate.violation(stock, path, tool, axis) {
-                    return Err(format!("Export gesperrt: {why}"));
+                    return Err(t!("session.export_blocked", why = why));
                 }
             }
         }
@@ -3826,7 +3820,7 @@ impl CamSession {
             let r = c::check_toolpath_3d(
                 &turned,
                 &c::ToolAssembly::from_tool(tool),
-                &c::CollisionGeometry::new().with_table("Maschinentisch", table),
+                &c::CollisionGeometry::new().with_table(t!("session.machine_table"), table),
                 &c::ToolpathCollisionOptions {
                     default_axis: (q * axis).normalize(),
                     tolerances: c::CollisionTolerances {
@@ -3837,18 +3831,18 @@ impl CamSession {
                 },
             );
             if r.is_rejecting() {
-                return Err(format!("Export gesperrt (in Drehlage): {}", r.message));
+                return Err(t!("session.export_blocked_turned", why = r.message));
             }
         }
         let rest = self.check_path_against_rest(Some(engine), path, tool, axis)?;
         if rest.is_rejecting() {
-            return Err(format!("Export gesperrt: {}", rest.message));
+            return Err(t!("session.export_blocked", why = rest.message));
         }
         let mut geom = c::CollisionGeometry::new();
         for (i, oid) in self.fixture_objects.iter().enumerate() {
             let bb = world_aabb_of(scene, *oid)
-                .ok_or_else(|| format!("Export gesperrt: Spannmittel {} ohne Geometrie", i + 1))?;
-            geom = geom.with_fixture(format!("Spannmittel {}", i + 1), bb);
+                .ok_or_else(|| t!("session.export_fixture_no_geometry", n = i + 1))?;
+            geom = geom.with_fixture(t!("session.fixture_n", n = i + 1), bb);
         }
         let r = c::check_toolpath_3d(
             path,
@@ -3865,7 +3859,7 @@ impl CamSession {
             },
         );
         if r.is_rejecting() {
-            return Err(format!("Export gesperrt: {}", r.message));
+            return Err(t!("session.export_blocked", why = r.message));
         }
         Ok(())
     }
@@ -3886,17 +3880,13 @@ impl CamSession {
         use crate::cam::collision as c;
         let z_axis = frame.tool_axis();
         if z_axis.dot(axis) < 1.0 - 1e-9 {
-            return Err(
-                "Export gesperrt: Z des Programms ist nicht die Werkzeugachse \
-                 (WCS der Aufspannung verwenden)"
-                    .into(),
-            );
+            return Err(t!("session.export_z_not_tool_axis").into());
         }
-        let start = path.points.first().ok_or("Export: leere Bahn")?.position;
-        let mut boxes = vec![self.stock.as_ref().ok_or("Export: kein Rohteil")?.aabb];
+        let start = path.points.first().ok_or(t!("session.export_empty_path"))?.position;
+        let mut boxes = vec![self.stock.as_ref().ok_or(t!("session.export_no_stock"))?.aabb];
         for (i, oid) in self.fixture_objects.iter().enumerate() {
             boxes.push(world_aabb_of(scene, *oid).ok_or_else(|| {
-                format!("Export gesperrt: Spannmittel {} ohne Geometrie", i + 1)
+                t!("session.export_fixture_no_geometry", n = i + 1)
             })?);
         }
         let mut top = frame.local_from_world(start).z;
@@ -3914,7 +3904,7 @@ impl CamSession {
         // Same id: the same earlier operations count as done.
         let down = Toolpath::new(
             path.id,
-            "Anfahrt",
+            t!("session.approach"),
             vec![
                 ToolpathPoint::xyz(
                     start + z_axis * (safe - frame.local_from_world(start).z),
@@ -3925,11 +3915,11 @@ impl CamSession {
         );
         let rest = self.check_path_against_rest(Some(engine), &down, tool, axis)?;
         if rest.is_rejecting() {
-            return Err(format!("Export gesperrt: Anfahrt — {}", rest.message));
+            return Err(t!("session.export_blocked_approach", why = rest.message));
         }
         let mut geom = c::CollisionGeometry::new();
         for (i, bb) in boxes.iter().skip(1).enumerate() {
-            geom = geom.with_fixture(format!("Spannmittel {}", i + 1), *bb);
+            geom = geom.with_fixture(t!("session.fixture_n", n = i + 1), *bb);
         }
         let r = c::check_toolpath_3d(
             &down,
@@ -3941,7 +3931,7 @@ impl CamSession {
             },
         );
         if r.is_rejecting() {
-            return Err(format!("Export gesperrt: Anfahrt — {}", r.message));
+            return Err(t!("session.export_blocked_approach", why = r.message));
         }
         Ok(safe)
     }
@@ -3958,7 +3948,7 @@ impl CamSession {
         let path = self
             .active_path()
             .cloned()
-            .ok_or_else(|| "Keine Werkzeugbahn geladen".to_string())?;
+            .ok_or_else(|| t!("session.no_toolpath_loaded").to_string())?;
 
         let tool_spec = self.active_tool_spec().cloned();
         let (radius, flute) = tool_spec.as_ref().map(scan_dims).unwrap_or((5.0, 20.0));
@@ -4077,7 +4067,7 @@ impl CamSession {
                 geom = geom.with_table("Maschinentisch", *bb);
             }
             for (i, bb) in fixture_bbs.iter().enumerate() {
-                geom = geom.with_fixture(format!("Spannmittel {}", i + 1), *bb);
+                geom = geom.with_fixture(t!("session.fixture_n", n = i + 1), *bb);
             }
             let opts = crate::cam::collision::ToolpathCollisionOptions {
                 allow_cutting_engagement: true,
@@ -4153,12 +4143,12 @@ impl CamSession {
                 self.playback.progress = p;
                 self.playback.playing = false;
             }
-            return Some(format!(
-                "Diagnose {}/{} · {} — {}",
-                self.collision_diag_focus + 1,
-                n,
-                item.severity.label_de(),
-                item.message
+            return Some(t!(
+                "session.diagnostic_focus",
+                i = self.collision_diag_focus + 1,
+                n = n,
+                severity = item.severity.label_de(),
+                msg = item.message
             ));
         }
         let report = self.last_path_scan.as_ref()?;
@@ -4170,12 +4160,12 @@ impl CamSession {
         let hit = &report.hits[self.path_scan_focus];
         self.playback.progress = hit.progress;
         self.playback.playing = false;
-        Some(format!(
-            "Scan-Treffer {}/{} · {:.0}% — {}",
-            self.path_scan_focus + 1,
-            report.hits.len(),
-            hit.progress * 100.0,
-            hit.kind.label()
+        Some(t!(
+            "session.scan_hit",
+            i = self.path_scan_focus + 1,
+            n = report.hits.len(),
+            pct = format!("{:.0}", hit.progress * 100.0),
+            kind = hit.kind.label()
         ))
     }
 
@@ -4220,10 +4210,12 @@ impl CamSession {
         self.playback.playing = false;
         self.rebuild_heightfield(false);
         let which = stops.iter().position(|&i| i == index).unwrap_or(0) + 1;
-        Some(format!(
-            "Halt {which}/{} · {label} @ {:.0}%",
-            stops.len(),
-            prog * 100.0
+        Some(t!(
+            "session.program_stop",
+            which = which,
+            n = stops.len(),
+            label = label,
+            pct = format!("{:.0}", prog * 100.0)
         ))
     }
 
@@ -4238,7 +4230,7 @@ impl CamSession {
         let target = (1..n)
             .find(|&i| path.progress_at_point(i) > cur + 1e-6)
             .unwrap_or(n - 1);
-        self.jump_to_point_index(target, "Segment")
+        self.jump_to_point_index(target, t!("session.segment"))
     }
 
     /// Step to previous segment start / prior point. Phase 46.
@@ -4253,7 +4245,7 @@ impl CamSession {
             .rev()
             .find(|&i| path.progress_at_point(i) < cur - 1e-6)
             .unwrap_or(0);
-        self.jump_to_point_index(target, "Segment")
+        self.jump_to_point_index(target, t!("session.segment"))
     }
 
     /// Jump to path start and pause. Phase 46.
@@ -4263,7 +4255,7 @@ impl CamSession {
         }
         self.playback.reset();
         self.rebuild_heightfield(false);
-        Some("Bahnstart".into())
+        Some(t!("session.path_start").into())
     }
 
     /// Jump to path end and pause. Phase 46.
@@ -4274,7 +4266,7 @@ impl CamSession {
         self.playback.progress = 1.0;
         self.playback.playing = false;
         self.rebuild_heightfield(false);
-        Some("Bahnende".into())
+        Some(t!("session.path_end").into())
     }
 
     fn jump_to_point_index(&mut self, index: usize, kind: &str) -> Option<String> {
@@ -4284,7 +4276,7 @@ impl CamSession {
         self.playback.progress = prog;
         self.playback.playing = false;
         self.rebuild_heightfield(false);
-        Some(format!("{kind} {index}/{last} @ {:.0}%", prog * 100.0))
+        Some(t!("session.point_jump", kind = kind, index = index, last = last, pct = format!("{:.0}", prog * 100.0)))
     }
 
     /// Jump to next tool change (T) along the active path (wraps). Phase 45.
@@ -4328,10 +4320,12 @@ impl CamSession {
         self.playback.playing = false;
         self.rebuild_heightfield(false);
         let which = changes.iter().position(|&i| i == index).unwrap_or(0) + 1;
-        Some(format!(
-            "T-Wechsel {which}/{} · T{t} @ {:.0}%",
-            changes.len(),
-            prog * 100.0
+        Some(t!(
+            "session.tool_change",
+            which = which,
+            n = changes.len(),
+            t = t,
+            pct = format!("{:.0}", prog * 100.0)
         ))
     }
 
@@ -4415,7 +4409,7 @@ impl CamSession {
 
     pub fn set_tool_pocket(&mut self, tool_id: ToolId, pocket: Option<u32>) -> Result<(), String> {
         let Some(tool) = self.tools.get_mut(&tool_id) else {
-            return Err("Werkzeug nicht gefunden".into());
+            return Err(t!("session.tool_not_found").into());
         };
         tool.pocket = pocket;
         Ok(())
@@ -4478,7 +4472,7 @@ impl CamSession {
     ) -> Result<CadObjectId, String> {
         let selected = scene.selection.clone();
         if selected.is_empty() {
-            return Err("Keine Auswahl".into());
+            return Err(t!("session.no_selection").into());
         }
         let mut ids = Vec::new();
         for &id in &selected {
@@ -4487,7 +4481,7 @@ impl CamSession {
             let _ = Self::mark_as_workpiece(scene, id);
         }
         let bb = Self::union_cad_aabb(scene, &ids).ok_or_else(|| {
-            "Auswahl hat kein CAD-Bounding-Box (Körper/Baugruppe wählen)".to_string()
+            t!("session.selection_no_bbox").to_string()
         })?;
         let meshes = Self::collect_workpiece_body_meshes_world(scene, &ids);
         let request = if self.stock_occupancy_max_cell_mm > 0.0 {
@@ -4582,14 +4576,14 @@ impl CamSession {
         let size = stock.size();
         let name = match stock.shape {
             crate::cam::stock::StockShape::Cylinder { radius, half_len, .. } => {
-                format!("Rohteil Ø{:.1}×{:.1} [rund]", 2.0 * radius, 2.0 * half_len)
+                t!("session.stock_name_round", d = format!("{:.1}", 2.0 * radius), l = format!("{:.1}", 2.0 * half_len))
             }
-            _ => format!(
-                "Rohteil {:.1}×{:.1}×{:.1} [{}]",
-                size.x,
-                size.y,
-                size.z,
-                stock.shape_kind_label()
+            _ => t!(
+                "session.stock_name_box",
+                x = format!("{:.1}", size.x),
+                y = format!("{:.1}", size.y),
+                z = format!("{:.1}", size.z),
+                kind = stock.shape_kind_label()
             ),
         };
         scene.add(
@@ -4649,10 +4643,7 @@ impl CamSession {
             }
         }
         (!miss.is_empty()).then(|| {
-            format!(
-                "Rohteil abgelehnt: Bauteil liegt nicht im Rohteil (fehlt {})",
-                miss.join(", ")
-            )
+            t!("session.stock_rejected_part_outside", missing = miss.join(", "))
         })
     }
 
@@ -4689,7 +4680,7 @@ impl CamSession {
         // Explicit AABB path — only set fallback reason if not already explained
         // by a failed mesh attempt in `set_stock_from_selection`.
         if self.stock_aabb_fallback_reason.is_none() {
-            self.stock_aabb_fallback_reason = Some("explizit AABB (set_stock_from_aabb)".into());
+            self.stock_aabb_fallback_reason = Some(t!("session.stock_explicit_aabb").into());
         }
         let stock = StockBox::from_aabb(aabb, margin);
         self.install_stock(scene, stock)
@@ -4811,12 +4802,12 @@ impl CamSession {
         plate: Option<crate::cam::sacrificial_plate::SacrificialPlate>,
     ) -> Result<(), String> {
         if plate.is_some() && self.stock.is_none() {
-            return Err("Kein Rohteil — Opferplatte liegt unter dem Rohteil".into());
+            return Err(t!("session.plate_needs_stock").into());
         }
         if let Some(p) = plate {
             let min = 2.0;
             if !(p.thickness.is_finite() && p.thickness >= min && p.margin.is_finite()) {
-                return Err(format!("Opferplatte: Dicke mindestens {min:.0} mm"));
+                return Err(t!("session.plate_min_thickness", min = format!("{min:.0}")));
             }
         }
         self.change_plate(plate);
@@ -4834,13 +4825,12 @@ impl CamSession {
             let f = world_aabb_of(scene, *oid)?;
             let overlap = f.max.min(p.max) - f.min.max(p.min);
             (overlap.min_element() > TOL).then(|| {
-                format!(
-                    "Spannmittel {} und Opferplatte überschneiden sich ({:.1}×{:.1}×{:.1} mm) — \
-                     Überstand verkleinern oder Spannmittel versetzen",
-                    i + 1,
-                    overlap.x,
-                    overlap.y,
-                    overlap.z
+                t!(
+                    "session.plate_fixture_overlap",
+                    n = i + 1,
+                    x = format!("{:.1}", overlap.x),
+                    y = format!("{:.1}", overlap.y),
+                    z = format!("{:.1}", overlap.z)
                 )
             })
         })
@@ -4861,7 +4851,7 @@ impl CamSession {
             .filter(|o| {
                 o.enabled
                     && (self.reaches_underside(o)
-                        || o.strategy_notes.iter().any(|n| n.contains(NEEDS_PLATE)))
+                        || o.strategy_notes.iter().any(|n| crate::i18n::contains_key(n, NEEDS_PLATE)))
             })
             .map(|o| o.name.clone())
             .collect()
@@ -4913,10 +4903,10 @@ impl CamSession {
 
     /// Stock without allowance below; everything on the table follows.
     pub fn flush_stock_bottom(&mut self, scene: &mut Scene) -> Result<(), String> {
-        let part = Self::workpiece_world_aabb(scene).ok_or("Kein Bauteil")?;
-        let mut stock = self.stock.clone().ok_or("Kein Rohteil")?;
+        let part = Self::workpiece_world_aabb(scene).ok_or(t!("session.no_part"))?;
+        let mut stock = self.stock.clone().ok_or(t!("session.no_stock"))?;
         if !matches!(stock.shape, crate::cam::stock::StockShape::Aabb) {
-            return Err("Nur für quaderförmiges Rohteil".into());
+            return Err(t!("session.box_stock_only").into());
         }
         stock.aabb.min.z = part.min.z;
         stock.bottom_flush = true;
@@ -4975,18 +4965,17 @@ impl CamSession {
                 return Ok(());
             }
             if self.plate.is_none() {
-                return Err(format!(
-                    "{NEEDS_PLATE} — durchgehend bis zur Rohteil-Unterseite"
-                ));
+                return Err(t!("session.needs_plate_through", note = crate::i18n::tr(NEEDS_PLATE)));
             }
             let d = frame.origin.z - stock.aabb.min.z + sp::BREAK_THROUGH_MM;
             let down = DVec3::new(0.0, 0.0, -d);
             let depth = job.depth.max(job.feature.depth) + d;
             if job.tool.reach_depth() + 1e-6 < depth {
-                return Err(format!(
-                    "Durchbruch in die Opferplatte braucht {depth:.2} mm, nutzbar sind {:.2} mm ({})",
-                    job.tool.reach_depth(),
-                    job.tool.name
+                return Err(t!(
+                    "session.plate_breakthrough_reach",
+                    need = format!("{depth:.2}"),
+                    usable = format!("{:.2}", job.tool.reach_depth()),
+                    tool = job.tool.name
                 ));
             }
             job.feature.position += down;
@@ -5041,10 +5030,11 @@ impl CamSession {
             job.tool.reach_depth()
         };
         if reach + 1e-6 < extended {
-            return Err(format!(
-                "Durchbruch in die Opferplatte braucht {extended:.2} mm, nutzbar sind {:.2} mm ({})",
-                reach,
-                job.tool.name
+            return Err(t!(
+                "session.plate_breakthrough_reach",
+                need = format!("{extended:.2}"),
+                usable = format!("{reach:.2}"),
+                tool = job.tool.name
             ));
         }
         job.depth = extended;
@@ -5081,7 +5071,7 @@ impl CamSession {
         let mesh_id = MeshId(9_300_000 + self.ids.next());
         scene.render_meshes.insert(mesh_id, box_mesh(mesh_id, &bb));
         let oid = Self::alloc_scene_id(scene);
-        let name = format!("Opferplatte {:.1} mm", plate.thickness);
+        let name = t!("session.plate_name", t = format!("{:.1}", plate.thickness));
         let added = scene.add(
             SceneObject::new(oid, name, ObjectKind::Fixture)
                 .with_mesh(mesh_id)
@@ -5125,7 +5115,7 @@ impl CamSession {
 
         if let Some(oid) = self.machine_table_object {
             if let Some(obj) = scene.get_mut(oid) {
-                obj.name = "Tisch".into();
+                obj.name = t!("session.table").into();
                 obj.mesh_id = Some(mesh_id);
                 obj.bounding_box = Some(bb);
                 obj.visible = self.show_machine_table;
@@ -5138,7 +5128,7 @@ impl CamSession {
         let oid = Self::alloc_scene_id(scene);
         scene
             .add(
-                SceneObject::new(oid, "Tisch", ObjectKind::MachineTable)
+                SceneObject::new(oid, t!("session.table"), ObjectKind::MachineTable)
                     .with_mesh(mesh_id)
                     .with_bounds(Some(bb))
                     .with_material(Scene::default_material_for(ObjectKind::MachineTable)),
@@ -5195,7 +5185,7 @@ impl CamSession {
         }
         let digest = self
             .clamping_digest(setup, scene)
-            .ok_or("Aufspannung unvollständig (Rohteil oder Spannmittel ohne Geometrie)")?;
+            .ok_or(t!("session.clamping_incomplete"))?;
         self.clamping.insert(
             setup.map_or(0, |s| s.id.0),
             crate::cam::confirmation::ClampingConfirmation {
@@ -5239,7 +5229,7 @@ impl CamSession {
                     (bb, name)
                 })
                 .collect(),
-            (None, None) => return Err("Kein Rohteil — zuerst Rohteil-Box anlegen".into()),
+            (None, None) => return Err(t!("session.no_stock_create_first").into()),
         };
         scene.ensure_default_materials();
 
@@ -5984,28 +5974,25 @@ impl CamSession {
     ) -> Result<String, String> {
         if self.rest_material_stale || self.pending_seek_progress.is_some() {
             self.invalidate_rest_material_comparison();
-            return Err(
-                "Restmaterial ist veraltet (Seek ausstehend) — Diagnose nicht veröffentlicht"
-                    .into(),
-            );
+            return Err(t!("session.rest_stale_seek_pending").into());
         }
         let rest = self
             .rest3d
             .as_ref()
-            .ok_or_else(|| "Kein RestVolume3D — zuerst Simulation/Seek".to_string())?;
+            .ok_or_else(|| t!("session.no_rest_volume_seek").to_string())?;
         let stock = self
             .stock
             .as_ref()
-            .ok_or_else(|| "Kein Rohteil (Stock) gesetzt".to_string())?;
+            .ok_or_else(|| t!("session.no_stock_set").to_string())?;
         let resolve = self.resolve_sollgeometrie(doc);
         let body_ids = match resolve {
             TargetGeometryResolve::Ok { body_ids } => body_ids,
             TargetGeometryResolve::Ambiguous { candidates } => {
                 self.invalidate_rest_material_comparison();
-                return Err(format!(
-                    "Sollgeometrie mehrdeutig ({} Körper) — explizit wählen: {:?}",
-                    candidates.len(),
-                    candidates
+                return Err(t!(
+                    "session.target_ambiguous",
+                    n = candidates.len(),
+                    list = format!("{candidates:?}")
                 ));
             }
             TargetGeometryResolve::Missing { reason } => {
@@ -6031,25 +6018,27 @@ impl CamSession {
     pub fn extract_rest_material_components(&mut self) -> Result<String, String> {
         if self.rest_material_stale || self.pending_seek_progress.is_some() {
             self.invalidate_rest_machining();
-            return Err("Restmaterial veraltet — zuerst Seek abschließen".into());
+            return Err(t!("session.rest_stale_finish_seek").into());
         }
         let cmp = self
             .last_rest_material_comparison
             .as_ref()
-            .ok_or_else(|| "Keine Soll/Ist-Diagnose — zuerst Vergleichen".to_string())?;
+            .ok_or_else(|| t!("session.no_diagnosis_compare").to_string())?;
         let rest = self
             .rest3d
             .as_ref()
-            .ok_or_else(|| "Kein RestVolume3D".to_string())?;
+            .ok_or_else(|| t!("session.no_rest_volume").to_string())?;
         let rep = extract_rest_components(cmp, rest, Connectivity::Faces6)?;
         let n = rep.components.len();
         let vol: f64 = rep.components.iter().map(|c| c.volume_mm3).sum();
         self.last_rest_component_extract_ms = rep.extract_ms;
         self.rest_components = rep.components;
         self.rest_candidates.clear();
-        Ok(format!(
-            "{n} Restkomponente(n) · {vol:.1} mm³ · {:.1} ms",
-            self.last_rest_component_extract_ms
+        Ok(t!(
+            "session.rest_components",
+            n = n,
+            vol = format!("{vol:.1}"),
+            ms = format!("{:.1}", self.last_rest_component_extract_ms)
         ))
     }
 
@@ -6059,21 +6048,21 @@ impl CamSession {
         doc: &CadDocument,
     ) -> Result<String, String> {
         if self.rest_components.is_empty() {
-            return Err("Keine Restkomponenten — zuerst Komponenten bilden".into());
+            return Err(t!("session.no_rest_components").into());
         }
         let rest = self
             .rest3d
             .as_ref()
-            .ok_or_else(|| "Kein RestVolume3D".to_string())?;
+            .ok_or_else(|| t!("session.no_rest_volume").to_string())?;
         let cmp = self
             .last_rest_material_comparison
             .as_ref()
-            .ok_or_else(|| "Diagnose fehlt".to_string())?;
+            .ok_or_else(|| t!("session.diagnosis_missing").to_string())?;
         // Stale gate: component fingerprint must match current diagnosis.
         if let Some(c0) = self.rest_components.first() {
             if !c0.source_fingerprint.matches_comparison(cmp) {
                 self.invalidate_rest_machining();
-                return Err("Restkomponenten veraltet — Diagnose/Komponenten erneut".into());
+                return Err(t!("session.rest_components_stale").into());
             }
         }
         let body_id = cmp
@@ -6082,7 +6071,7 @@ impl CamSession {
             .first()
             .copied()
             .or_else(|| doc.bodies.first().map(|b| b.id))
-            .ok_or_else(|| "Kein Body für Restfeature".to_string())?;
+            .ok_or_else(|| t!("session.no_body_rest_feature").to_string())?;
         let tools: Vec<_> = self.tools.values().cloned().collect();
         let tools = if tools.is_empty() {
             self.tool_library.to_session_tools(self.library_material)
@@ -6119,10 +6108,13 @@ impl CamSession {
                 component_reachability(&st).is_unsafe_or_blocked()
             })
             .count();
-        Ok(format!(
-            "{n} Kandidat(en), davon {feasible} machbar · Klasse {:.1} ms · \
-             nicht erreichbar {unreachable} · {:.1} ms",
-            self.last_rest_classify_ms, self.last_rest_candidate_eval_ms
+        Ok(t!(
+            "session.rest_candidates",
+            n = n,
+            feasible = feasible,
+            classify_ms = format!("{:.1}", self.last_rest_classify_ms),
+            unreachable = unreachable,
+            ms = format!("{:.1}", self.last_rest_candidate_eval_ms)
         ))
     }
 
@@ -6152,17 +6144,17 @@ impl CamSession {
         let t_gui = std::time::Instant::now();
         if self.rest_material_stale || self.pending_seek_progress.is_some() {
             self.last_rest_preflight = None;
-            return Err("Restmaterial veraltet — Preflight abgebrochen".into());
+            return Err(t!("session.rest_stale_preflight").into());
         }
         let t_setup = std::time::Instant::now();
         let cand = self
             .rest_candidates
             .get(index)
             .cloned()
-            .ok_or_else(|| "Kandidat-Index ungültig".to_string())?;
+            .ok_or_else(|| t!("session.candidate_index_invalid").to_string())?;
         let tool_id = cand
             .tool_id
-            .ok_or_else(|| "Kandidat ohne Werkzeug".to_string())?;
+            .ok_or_else(|| t!("session.candidate_no_tool").to_string())?;
         let tool = self
             .tools
             .get(&tool_id)
@@ -6173,20 +6165,20 @@ impl CamSession {
                     .into_iter()
                     .find(|t| t.id == tool_id)
             })
-            .ok_or_else(|| "Werkzeug nicht gefunden".to_string())?;
+            .ok_or_else(|| t!("session.tool_not_found").to_string())?;
         let stock = self
             .stock
             .as_ref()
-            .ok_or_else(|| "Kein Stock".to_string())?
+            .ok_or_else(|| t!("session.no_stock_short").to_string())?
             .clone();
         let rest = self
             .rest3d
             .as_ref()
-            .ok_or_else(|| "Kein RestVolume3D".to_string())?;
+            .ok_or_else(|| t!("session.no_rest_volume").to_string())?;
         let before = self
             .last_rest_material_comparison
             .as_ref()
-            .ok_or_else(|| "Keine Soll/Ist-Diagnose".to_string())?
+            .ok_or_else(|| t!("session.no_diagnosis").to_string())?
             .clone();
         let body_ids = before.target_geometry_id.body_ids.clone();
         let op_id = crate::scene::object_id::OperationId(self.ids.next());
@@ -6249,16 +6241,17 @@ impl CamSession {
         pkg.preflight.volume_metrics.session_apply_ms = session_apply_ms;
         pkg.preflight.volume_metrics.gui_wall_ms = gui_wall_ms;
         let stages = pkg.preflight.volume_metrics.format_exclusive_stages();
-        let msg = format!(
-            "{} · Rest {:.1}→{:.1} mm³ · Gouge {:.1}→{:.1} · Feed {} · {:.1} ms · {stages}{}",
-            status.label_de(),
-            pkg.preflight.remaining_before_mm3,
-            pkg.preflight.remaining_after_mm3,
-            pkg.preflight.gouge_before_mm3,
-            pkg.preflight.gouge_after_mm3,
-            pkg.preflight.feed_points,
-            pkg.preflight.total_ms,
-            if access.is_empty() {
+        let msg = t!(
+            "session.preflight_summary",
+            status = status.label_de(),
+            rest_before = format!("{:.1}", pkg.preflight.remaining_before_mm3),
+            rest_after = format!("{:.1}", pkg.preflight.remaining_after_mm3),
+            gouge_before = format!("{:.1}", pkg.preflight.gouge_before_mm3),
+            gouge_after = format!("{:.1}", pkg.preflight.gouge_after_mm3),
+            feed = pkg.preflight.feed_points,
+            ms = format!("{:.1}", pkg.preflight.total_ms),
+            stages = stages,
+            access = if access.is_empty() {
                 String::new()
             } else {
                 format!(" · {access}")
@@ -6294,7 +6287,7 @@ impl CamSession {
         use crate::cam::rest_volume3d::RestVolume3D;
 
         let stock = self.stock.as_ref().ok_or_else(|| {
-            "Klassischer Export: kein Stock — Swept-Prüfung nicht möglich".to_string()
+            t!("session.classic_export_no_stock").to_string()
         })?;
 
         // Prefer live RestVolume3D; otherwise ephemeral stock grid (no session mutation).
@@ -6379,9 +6372,9 @@ impl CamSession {
         };
 
         let table_label = if turned {
-            "Maschinentisch (Drehlage: in Maschinenlage geprüft, bei unbekannter Achsmitte nicht)"
+            t!("session.machine_table_turned")
         } else {
-            "Maschinentisch"
+            t!("session.machine_table")
         };
         let machine_table = match (table_bb.as_ref(), table_cad_full.as_ref()) {
             (_, Some(cad)) => Some(ClassicalGeometryInput {
@@ -6396,7 +6389,7 @@ impl CamSession {
                 cad_quality: Some(cad.geometry_quality),
             }),
             (Some(_), None) => Some(ClassicalGeometryInput {
-                label: "Maschinentisch".into(),
+                label: t!("session.machine_table").into(),
                 geometry_class: "MachineTable".into(),
                 enclosure_proven: false,
                 has_cad: false,
@@ -6419,8 +6412,8 @@ impl CamSession {
                 // The jaws are generated boxes: they count only as an envelope,
                 // and only when the user confirmed the clamping.
                 label: match confirmed {
-                    Some(d) => format!("Spannmittel {} bestätigt am {d}", i + 1),
-                    None => format!("Spannmittel {} (nicht bestätigt)", i + 1),
+                    Some(d) => t!("session.fixture_confirmed", n = i + 1, d = d),
+                    None => t!("session.fixture_unconfirmed", n = i + 1),
                 },
                 geometry_class: "Fixture".into(),
                 enclosure_proven: confirmed.is_some(),
@@ -6430,7 +6423,7 @@ impl CamSession {
         }
         if let (true, Some(d)) = (fixture_bbs.is_empty(), confirmed) {
             fixtures.push(ClassicalGeometryInput {
-                label: format!("Keine Spannmittel im Arbeitsbereich, bestätigt am {d}"),
+                label: t!("session.no_fixtures_confirmed", d = d),
                 geometry_class: "NoFixtureConfirmed".into(),
                 enclosure_proven: true,
                 has_cad: false,
@@ -6477,7 +6470,7 @@ impl CamSession {
         let pkg = self
             .last_rest_preflight
             .as_ref()
-            .ok_or_else(|| "Kein Preflight — zuerst Vorabprüfung".to_string())?
+            .ok_or_else(|| t!("session.no_preflight").to_string())?
             .clone();
         // Phase 13.28 — central commit gate (limited OK, rejected not; not G-Code).
         crate::cam::geometry_coverage_policy::assert_commit_permitted(
@@ -6485,16 +6478,12 @@ impl CamSession {
             pkg.coverage_verdict.as_ref(),
         )
         .map_err(|e| {
-            format!(
-                "Preflight nicht freigegeben: {} ({})",
-                pkg.preflight.status.label_de(),
-                e
-            )
+            t!("session.preflight_not_released", status = pkg.preflight.status.label_de(), e = e)
         })?;
         let rest = self
             .rest3d
             .as_ref()
-            .ok_or_else(|| "Kein RestVolume3D".to_string())?;
+            .ok_or_else(|| t!("session.no_rest_volume").to_string())?;
         if rest.occupancy_content_fingerprint() != pkg.occupancy_fingerprint
             || rest.occupancy_revision() != pkg.occupancy_revision
         {
@@ -6508,7 +6497,7 @@ impl CamSession {
         let cmp = self
             .last_rest_material_comparison
             .as_ref()
-            .ok_or_else(|| "Diagnose fehlt".to_string())?;
+            .ok_or_else(|| t!("session.diagnosis_missing").to_string())?;
         if !pkg.preflight.source_fingerprint.matches_comparison(cmp) {
             self.last_rest_preflight = None;
             return Err(format!(
@@ -6521,7 +6510,7 @@ impl CamSession {
         if let Some(prep) = pkg.prepared_export.as_ref() {
             if let Err(e) = prep.assert_sealed_integrity() {
                 self.last_rest_preflight = None;
-                return Err(format!("Commit abgelehnt: {e}"));
+                return Err(t!("session.commit_refused", e = e));
             }
         }
         // Phase 13.28 — coverage digest / class re-checked (same gate as above, stale clears pkg).
@@ -6538,14 +6527,14 @@ impl CamSession {
             let cap = pkg
                 .identity_capture
                 .as_ref()
-                .ok_or_else(|| "Preflight ohne Auftrags-Identity-Capture".to_string())?;
+                .ok_or_else(|| t!("session.preflight_no_identity").to_string())?;
             // Job identity was hashed on PreparedExport::world_toolpath (quantized tips).
             let tp_for_job = pkg
                 .prepared_export
                 .as_ref()
                 .map(|p| p.world_toolpath())
                 .or(pkg.toolpath.as_ref())
-                .ok_or_else(|| "Preflight ohne Werkzeugbahn".to_string())?;
+                .ok_or_else(|| t!("session.preflight_no_toolpath").to_string())?;
             // Live stock when session holds one; otherwise the captured Preflight stock.
             let stock_aabb = self
                 .stock
@@ -6622,7 +6611,7 @@ impl CamSession {
                 feed_decimals: crate::cam::export_fidelity::EXPORT_FEED_DECIMALS,
             };
             let live_job = crate::cam::job_identity::CamJobFingerprint::compute(&live_inp)
-                .map_err(|e| format!("Commit-Identität: {e}"))?;
+                .map_err(|e| t!("session.commit_identity", e = e))?;
             let live_pf = crate::cam::job_identity::PreflightFingerprint::compute(
                 live_job,
                 rest.occupancy_content_fingerprint(),
@@ -6639,14 +6628,14 @@ impl CamSession {
             if let Some(prep) = pkg.prepared_export.as_ref() {
                 if let Err(e) = prep.assert_job_binding(live_job) {
                     self.last_rest_preflight = None;
-                    return Err(format!("Commit abgelehnt: {e}"));
+                    return Err(t!("session.commit_refused", e = e));
                 }
             }
         }
         let tp = pkg
             .toolpath
             .clone()
-            .ok_or_else(|| "Preflight ohne Werkzeugbahn".to_string())?;
+            .ok_or_else(|| t!("session.preflight_no_toolpath").to_string())?;
         let tool = pkg.tool.clone();
         let path_id = tp.id;
         let radius = tool.diameter * 0.5;
@@ -6669,7 +6658,7 @@ impl CamSession {
         if let Some(after) = pkg.after_volume.clone() {
             self.rest3d = Some(after);
         } else {
-            return Err("Accepted Preflight ohne after_volume — Commit abgebrochen".into());
+            return Err(t!("session.commit_no_after_volume").into());
         }
         let after_fp = self
             .rest3d
@@ -6681,10 +6670,11 @@ impl CamSession {
             let _ = self.push_remaining_mesh(scene);
         }
         self.last_rest_preflight = None;
-        Ok(format!(
-            "Restbahn übernommen · Occupancy {before_fp:#x}→{after_fp:#x} · \
-             Rest −{:.1} mm³ (Preflight)",
-            pkg.preflight.removed_remaining_mm3
+        Ok(t!(
+            "session.rest_path_committed",
+            before = format!("{before_fp:#x}"),
+            after = format!("{after_fp:#x}"),
+            removed = format!("{:.1}", pkg.preflight.removed_remaining_mm3)
         ))
     }
 
@@ -6730,10 +6720,7 @@ impl CamSession {
         if self.rest_components.is_empty() {
             plan.audit.abort = Some(GlobalRestAbortReason::NoRestMaterial);
             plan.audit.total_ms = t_all.elapsed().as_secs_f64() * 1000.0;
-            let msg = format!(
-                "{} · 0 Komponenten",
-                GlobalRestAbortReason::NoRestMaterial.label_de()
-            );
+            let msg = t!("session.global_no_components", reason = GlobalRestAbortReason::NoRestMaterial.label_de());
             self.global_rest_plan = Some(plan);
             return Ok(msg);
         }
@@ -6782,13 +6769,13 @@ impl CamSession {
         plan.audit.total_ms = t_all.elapsed().as_secs_f64() * 1000.0;
         let n_plan = plan.audit.candidates_planable;
         let n_seq = plan.sequence.len();
-        let msg = format!(
-            "Globalplan: {} Komponenten · {} Kandidaten · {} planbar · Sequenz {} · {:.1} ms",
-            plan.audit.components_at_start,
-            plan.audit.candidates_generated,
-            n_plan,
-            n_seq,
-            plan.audit.total_ms
+        let msg = t!(
+            "session.global_plan",
+            components = plan.audit.components_at_start,
+            candidates = plan.audit.candidates_generated,
+            plannable = n_plan,
+            seq = n_seq,
+            ms = format!("{:.1}", plan.audit.total_ms)
         );
         if let Some(first) = plan.sequence.first().copied() {
             self.selected_rest_candidate = Some(first);
@@ -6810,7 +6797,7 @@ impl CamSession {
             let plan = self
                 .global_rest_plan
                 .as_ref()
-                .ok_or_else(|| "Kein Globalplan — zuerst Global planen".to_string())?;
+                .ok_or_else(|| t!("session.no_global_plan").to_string())?;
             if plan.audit.iterations >= plan.max_iterations {
                 if let Some(p) = self.global_rest_plan.as_mut() {
                     p.audit.abort = Some(GlobalRestAbortReason::MaxIterations);
@@ -6859,9 +6846,10 @@ impl CamSession {
                 if let Some(p) = self.global_rest_plan.as_mut() {
                     p.audit.abort = Some(GlobalRestAbortReason::NoPreflightAccepted);
                 }
-                return Err(format!(
-                    "{} · zuletzt: {last_msg}",
-                    GlobalRestAbortReason::NoPreflightAccepted.label_de()
+                return Err(t!(
+                    "session.global_last",
+                    reason = GlobalRestAbortReason::NoPreflightAccepted.label_de(),
+                    last = last_msg
                 ));
             };
 
@@ -6926,24 +6914,24 @@ impl CamSession {
                         preflight_status: Some(pkg.preflight.status),
                         committed: false,
                         notes: if accepted {
-                            "Preflight Accepted — wartet auf Benutzer-Übernahme".into()
+                            t!("session.preflight_accepted_waiting").into()
                         } else if safety {
-                            format!("Sicherheit verworfen: {}", pkg.preflight.status.label_de())
+                            t!("session.safety_rejected", status = pkg.preflight.status.label_de())
                         } else {
-                            format!("Preflight verworfen: {}", pkg.preflight.status.label_de())
+                            t!("session.preflight_rejected", status = pkg.preflight.status.label_de())
                         },
                     });
                     if accepted && !preflight_has_progress(pkg, 1e-9) {
                         // Treat as non-progress: skip and continue searching.
                         p.audit.steps.last_mut().unwrap().notes =
-                            "Accepted ohne messbaren Occupancy-Fortschritt — übersprungen".into();
+                            t!("session.accepted_no_progress").into();
                         continue;
                     }
                 }
             }
 
             if accepted {
-                return Ok(format!("Global Schritt vorbereitet · {msg}"));
+                return Ok(t!("session.global_step_prepared", msg = msg));
             }
             // Rejected — try next candidate; never promote a Gouge winner.
         }
@@ -7048,7 +7036,7 @@ impl CamSession {
             gouge_after_mm3: gouge_a,
             preflight_status: Some(RestMachiningPreflightStatus::Accepted),
             committed: true,
-            notes: format!("Commit + Re-Diagnose: {diag}"),
+            notes: t!("session.commit_rediagnose", diag = diag),
         });
         if let Some(s) = self.global_rest_plan.as_mut().and_then(|p| {
             p.ranked
@@ -7832,7 +7820,7 @@ impl CamSession {
         } else {
             let oid = Self::alloc_scene_id(scene);
             let _ = scene.add(
-                SceneObject::new(oid, "Restmaterial", ObjectKind::RemainingStock)
+                SceneObject::new(oid, t!("session.remaining_stock"), ObjectKind::RemainingStock)
                     .with_mesh(mesh_id)
                     .with_material(Scene::default_material_for(ObjectKind::RemainingStock))
                     .with_bounds(bounds),
@@ -7919,9 +7907,7 @@ impl CamSession {
     ) -> Option<String> {
         let (d, bore) = self.unfinished_bore(engine, op)?;
         op.bore_finish.is_none().then(|| {
-            format!(
-                "Untermaß: Bohrer Ø{d:.2} in Bohrung Ø{bore:.2}, keine Operation bearbeitet sie fertig"
-            )
+            t!("session.undersized_bore", d = format!("{d:.2}"), bore = format!("{bore:.2}"))
         })
     }
 
@@ -7964,10 +7950,13 @@ impl CamSession {
         let how = op.bore_finish?;
         let warn = how
             .warning(d, bore)
-            .map_or(String::new(), |w| format!(" — Achtung: {w}"));
-        Some(format!(
-            "{BORE_FINISH_NOTE} {} (Bohrer Ø{d:.2}, Bohrung Ø{bore:.2}){warn}",
-            how.label_de()
+            .map_or(String::new(), |w| t!("session.bore_finish_warning", w = w));
+        Some(t!(
+            "session.bore_finish",
+            how = how.label_de(),
+            d = format!("{d:.2}"),
+            bore = format!("{bore:.2}"),
+            warn = warn
         ))
     }
 
@@ -8067,11 +8056,11 @@ impl CamSession {
             .map(|s| format!("Ø{:.2}×{:.2}", s.diameter, s.depth.abs()))
             .collect();
         (!open.is_empty()).then(|| {
-            format!(
-                "Offene {}: {} — keine Operation fertigt sie",
-                if cone { "Senkung" } else { "Stufe" },
-                open.join(", ")
-            )
+            if cone {
+                t!("session.open_countersink", list = open.join(", "))
+            } else {
+                t!("session.open_step", list = open.join(", "))
+            }
         })
     }
 
@@ -8090,7 +8079,7 @@ impl CamSession {
                     .or_else(|| self.open_hole_steps(engine, o))
             })
         {
-            Some(why) => Err(format!("Export gesperrt: {why}")),
+            Some(why) => Err(t!("session.export_blocked", why = why)),
             None => Ok(()),
         }
     }
@@ -8133,10 +8122,10 @@ impl CamSession {
                         || d.verdict
                             != crate::cam::pocket_strategy::PocketMachiningVerdict::FullyMachined
                     {
-                        return Err(format!(
-                            "Pocket-Export gesperrt: {} ({})",
-                            d.verdict.label_de(),
-                            d.message
+                        return Err(t!(
+                            "session.pocket_export_blocked_verdict",
+                            verdict = d.verdict.label_de(),
+                            msg = d.message
                         ));
                     }
                 }
@@ -8148,13 +8137,13 @@ impl CamSession {
                     .values()
                     .find(|d| d.toolpath_id == Some(toolpath_id))
                     .map(|d| format!("{} — {}", d.verdict.label_de(), d.message))
-                    .unwrap_or_else(|| "nicht FullyMachined".into());
-                Err(format!("Pocket-Export gesperrt: {detail}"))
+                    .unwrap_or_else(|| t!("session.not_fully_machined").into());
+                Err(t!("session.pocket_export_blocked", detail = detail))
             }
             None => {
                 // E.g. after loading a project: the release lives with the
                 // computed path (2026-12-05: say what to do).
-                Err("Pocket-Export gesperrt: keine Coverage-/Engine-Diagnose (fail-closed) — Bahnen neu berechnen (Planen → Bahnen)".into())
+                Err(t!("session.pocket_export_no_diagnosis").into())
             }
         }
     }
@@ -8868,25 +8857,20 @@ fn counterbore_drill_block(
         .iter()
         .find(|f| f.id == step_id)
         .map(|f| f.name.clone())
-        .unwrap_or_else(|| format!("Feature {}", step_id.0));
+        .unwrap_or_else(|| t!("session.feature_n", id = step_id.0));
     let step_ops: Vec<_> = engine
         .operations
         .iter()
         .filter(|o| o.enabled && o.feature_id == step_id)
         .collect();
-    let blocked = |why: &str| {
-        Some(format!(
-            "{step_name} {why} — Bohren gesperrt (Eilgang würde in ungefrästes Senkmaterial fahren)"
-        ))
-    };
     if step_ops.is_empty() {
-        return blocked("ohne Fräsoperation");
+        return Some(t!("session.drill_blocked_no_op", step = step_name));
     }
     for so in step_ops {
         match so.toolpath_id {
-            None => return blocked("ohne gültige Bahn"),
+            None => return Some(t!("session.drill_blocked_no_path", step = step_name)),
             Some(t) if pocket_export_ok.get(&t).copied() != Some(true) => {
-                return blocked("nicht exportfreigegeben");
+                return Some(t!("session.drill_blocked_not_released", step = step_name));
             }
             Some(_) => {}
         }
@@ -8913,9 +8897,9 @@ fn engagement_guard_finding(
         operation: Some(op.kind),
         reason: format!("{}: {reason}", op.kind.label()),
         alternatives: vec![
-            crate::cam::machine_kinematics::MachineFinding::ALT_ENTRY.into(),
-            "Zustellung je Ebene einhalten (Ebenen von der aktuellen Materialoberkante aus)".into(),
-            "Vorher räumen / vorbohren, damit kein Vollmaterial unter dem Werkzeug liegt".into(),
+            crate::i18n::tr(crate::cam::machine_kinematics::MachineFinding::ALT_ENTRY_KEY).into(),
+            t!("session.alt_keep_stepdown").into(),
+            t!("session.alt_clear_first").into(),
         ],
         blocked: true,
         from_path: true,
@@ -8946,8 +8930,8 @@ fn counterbore_drill_finding(
         operation: Some(op.kind),
         reason: reason.to_string(),
         alternatives: vec![
-            crate::cam::machine_kinematics::MachineFinding::ALT_COUNTERBORE.into(),
-            "Senkstufe manuell mit Flachsenker vorfertigen, danach Bohrung freigeben".into(),
+            crate::i18n::tr(crate::cam::machine_kinematics::MachineFinding::ALT_COUNTERBORE_KEY).into(),
+            t!("session.alt_counterbore_manual").into(),
         ],
         blocked: true,
         from_path: true,
@@ -8980,7 +8964,8 @@ fn tip_envelope_for_assembly(env: &Aabb, tool: &CuttingToolSpec, axis: DVec3) ->
 }
 
 /// Refusal of a pocket / slot that is open at the stock underside.
-const NEEDS_PLATE: &str = "Opferplatte einlegen";
+/// Language key; match with [`crate::i18n::contains_key`].
+const NEEDS_PLATE: &str = "session.needs_plate";
 /// Note on a bore that is brought to size elsewhere.
 /// Per-body B-Rep temp files in the bodies' world pose (kept alive with
 /// this value): narrowphase, 3D finishing, open pocket sides, Auto-Plan.
@@ -9134,23 +9119,48 @@ fn open_side_entry_job(
     any.then_some(j)
 }
 
-pub const BORE_FINISH_NOTE: &str = "Bohrung separat auf Maß:";
+/// Language key of the note; match with [`crate::i18n::starts_with_key`].
+pub const BORE_FINISH_NOTE: &str = "session.bore_finish";
 /// Note on a contour that cuts the part out of the stock.
 /// Note of an operation whose generated path has no cutting move: it gets no
-/// path (nothing to play, nothing to export).
-pub const NOTHING_TO_CUT_NOTE: &str = "Nichts zu fräsen:";
+/// path (nothing to play, nothing to export). Language key; match with
+/// [`crate::i18n::starts_with_key`].
+pub const NOTHING_TO_CUT_NOTE: &str = "session.nothing_to_cut";
 
 /// Reason after [`NOTHING_TO_CUT_NOTE`], if the operation carries it.
 pub fn nothing_to_cut_note(op: &crate::cam::operations::CamOperation) -> Option<&str> {
     op.strategy_notes
         .iter()
-        .find_map(|n| n.strip_prefix(NOTHING_TO_CUT_NOTE))
-        .map(str::trim)
+        .find_map(|n| key_note_reason(n, NOTHING_TO_CUT_NOTE))
 }
 
+/// Note of an operation whose path was refused („Bahn verworfen: …“).
+/// Language key; match with [`crate::i18n::starts_with_key`].
+pub const PATH_REJECTED_NOTE: &str = "session.path_rejected";
+
+/// The reason in a [`PATH_REJECTED_NOTE`] note (made in any language).
+pub fn path_rejected_reason(note: &str) -> Option<&str> {
+    key_note_reason(note, PATH_REJECTED_NOTE)
+}
+
+/// The text after the „label: “ head of a note made from `key` (whose text
+/// is „label: {…}“), in any language.
+fn key_note_reason<'a>(note: &'a str, key: &str) -> Option<&'a str> {
+    crate::i18n::starts_with_key(note, key)
+        .then(|| note.split_once(':').map_or("", |(_, r)| r).trim())
+}
+
+/// Undersized bore / open counterbore steps (language keys).
+const UNDERSIZED_NOTE: &str = "session.undersized_bore";
+const OPEN_COUNTERSINK_NOTE: &str = "session.open_countersink";
+const OPEN_STEP_NOTE: &str = "session.open_step";
+
 /// Note of a chamfer path that meets material still standing beside its edge.
-pub(crate) const CHAMFER_NOT_FREE_NOTE: &str = "Fase: Rohteil an der Kante noch nicht freigefräst";
-const FREE_PART_NOTE: &str = "Teil wird freigeschnitten";
+/// Language key (text without placeholders): show with [`crate::i18n::tr`],
+/// match with [`crate::i18n::starts_with_key`].
+pub(crate) const CHAMFER_NOT_FREE_NOTE: &str = "session.chamfer_not_free";
+/// Language key (text without placeholders).
+const FREE_PART_NOTE: &str = "session.free_part";
 
 #[cfg(test)]
 mod entry_side_tests {

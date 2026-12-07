@@ -104,7 +104,7 @@ impl CanonicalHasher {
     /// Finite f64; canonicalizes −0.0 → +0.0 via bit pattern of +0.0.
     pub fn f64(&mut self, v: f64) -> Result<(), String> {
         if !v.is_finite() {
-            return Err("nicht endlicher Wert in Identität".into());
+            return Err(t!("job_identity.non_finite_value").into());
         }
         let bits = if v == 0.0 {
             0.0f64.to_bits()
@@ -117,11 +117,11 @@ impl CanonicalHasher {
 
     pub fn vec3(&mut self, v: DVec3, ctx: &str) -> Result<(), String> {
         self.f64(v.x)
-            .map_err(|_| format!("nicht endlich: {ctx}.x"))?;
+            .map_err(|_| t!("job_identity.non_finite_at", at = format!("{ctx}.x")))?;
         self.f64(v.y)
-            .map_err(|_| format!("nicht endlich: {ctx}.y"))?;
+            .map_err(|_| t!("job_identity.non_finite_at", at = format!("{ctx}.y")))?;
         self.f64(v.z)
-            .map_err(|_| format!("nicht endlich: {ctx}.z"))?;
+            .map_err(|_| t!("job_identity.non_finite_at", at = format!("{ctx}.z")))?;
         Ok(())
     }
 

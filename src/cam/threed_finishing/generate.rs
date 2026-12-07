@@ -29,17 +29,27 @@ pub struct ThreeDFinishingReport {
     pub notes: Vec<String>,
 }
 
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, Clone)]
 pub enum ThreeDFinishingError {
-    #[error("Werkzeug nicht unterstützt für 3D-Schlichten: {0}")]
     UnsupportedTool(String),
-    #[error("B-Rep fehlt oder ungültig: {0}")]
     InvalidBrep(String),
-    #[error("Klassifikation fehlgeschlagen: {0}")]
     Classification(String),
-    #[error("keine Bahn erzeugt: {0}")]
     Empty(String),
 }
+
+impl std::fmt::Display for ThreeDFinishingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::UnsupportedTool(r) => t!("finish3d.error.unsupported_tool", reason = r),
+            Self::InvalidBrep(r) => t!("finish3d.error.invalid_brep", reason = r),
+            Self::Classification(r) => t!("finish3d.error.classification", reason = r),
+            Self::Empty(r) => t!("finish3d.error.empty", reason = r),
+        };
+        f.write_str(&text)
+    }
+}
+
+impl std::error::Error for ThreeDFinishingError {}
 
 fn tool_ok(tool: &CuttingToolSpec) -> Result<(f64, RemovalProfile), ThreeDFinishingError> {
     let profile = RemovalProfile::from_tool(tool);
@@ -60,10 +70,10 @@ fn tool_ok(tool: &CuttingToolSpec) -> Result<(f64, RemovalProfile), ThreeDFinish
             Ok(((tool.diameter * 0.5).max(0.05), profile))
         }
         RemovalProfile::Unsupported => Err(ThreeDFinishingError::UnsupportedTool(
-            "RemovalProfile::Unsupported — kein stiller Fallback".into(),
+            t!("finish3d.generate.no_silent_fallback").into(),
         )),
         RemovalProfile::Cone { .. } => Err(ThreeDFinishingError::UnsupportedTool(
-            "Fasenfräser (Kegel) ist kein 3D-Schlichtwerkzeug".into(),
+            t!("finish3d.generate.chamfer_tool").into(),
         )),
     }
 }
@@ -107,7 +117,7 @@ pub fn generate_threed_finishing(
     let mut notes = Vec::new();
     let (radius, profile) = tool_ok(tool)?;
     if matches!(profile, RemovalProfile::FlatEnd) {
-        notes.push("FlatEnd: nur fachlich korrekte flache Bereiche; BallNose bevorzugt".into());
+        notes.push(t!("finish3d.generate.flat_end").into());
     }
 
     // Phase 14.4 — prefer B-Rep surface-domain planning when enabled.
@@ -130,11 +140,11 @@ pub fn generate_threed_finishing(
         )
         .map_err(ThreeDFinishingError::Classification)?;
         notes.extend(plan.notes.iter().cloned());
-        notes.push(format!(
-            "14.4 surface_domain: {} Faces · {} Regionen · erreichbar {}",
-            plan.analysis.n_faces,
-            plan.partition.regions.len(),
-            plan.partition.n_reachable
+        notes.push(t!(
+            "finish3d.generate.surface_domain",
+            faces = plan.analysis.n_faces,
+            regions = plan.partition.regions.len(),
+            reachable = plan.partition.n_reachable
         ));
         if plan
             .merged
@@ -144,7 +154,7 @@ pub fn generate_threed_finishing(
             .all(|p| p.motion != crate::cam::toolpath::MotionType::Feed)
         {
             return Err(ThreeDFinishingError::Empty(
-                plan.merged.notes.join("; ").if_empty("keine Feed-Punkte"),
+                plan.merged.notes.join("; ").if_empty(t!("finish3d.generate.no_feed_points")),
             ));
         }
         let incomplete = plan.incomplete;
@@ -171,15 +181,11 @@ pub fn generate_threed_finishing(
         .filter(|s| s.class == SlopeClass::Unclassified)
         .count();
     if unclass > 0 {
-        notes.push(format!(
-            "{unclass} Samples Unclassified — keine automatische Freigabe dieser Bereiche"
-        ));
+        notes.push(t!("finish3d.generate.unclassified", n = unclass));
     }
     let mixed = classification.faces.iter().filter(|f| f.mixed).count();
     if mixed > 0 {
-        notes.push(format!(
-            "{mixed} Flächen mit wechselnder Neigung — lokal klassifiziert / ggf. aufgeteilt"
-        ));
+        notes.push(t!("finish3d.generate.mixed_faces", n = mixed));
     }
 
     let (xmin, xmax, ymin, ymax, zmin, zmax) = bounds_from_classification(&classification, frame);
@@ -247,7 +253,7 @@ pub fn generate_threed_finishing(
         .all(|p| p.motion != crate::cam::toolpath::MotionType::Feed)
     {
         return Err(ThreeDFinishingError::Empty(
-            merged.notes.join("; ").if_empty("keine Feed-Punkte"),
+            merged.notes.join("; ").if_empty(t!("finish3d.generate.no_feed_points")),
         ));
     }
 

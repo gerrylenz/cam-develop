@@ -213,16 +213,45 @@ pub struct MachineSnapshot {
     pub clamping: std::collections::BTreeMap<u64, crate::cam::confirmation::ClampingConfirmation>,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum CamProjectError {
-    #[error("Datei lesen/schreiben: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("JSON: {0}")]
-    Json(#[from] serde_json::Error),
-    #[error("Nicht unterstützte Projektversion {0} (erwartet {CAM_PROJECT_VERSION})")]
+    Io(std::io::Error),
+    Json(serde_json::Error),
     Version(u32),
-    #[error("{0}")]
     Other(String),
+}
+
+impl std::fmt::Display for CamProjectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => f.write_str(&t!("cam_project.io", e = e)),
+            Self::Json(e) => write!(f, "JSON: {e}"),
+            Self::Version(v) => f.write_str(&t!("cam_project.version", v = v, expected = CAM_PROJECT_VERSION)),
+            Self::Other(s) => f.write_str(s),
+        }
+    }
+}
+
+impl std::error::Error for CamProjectError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            Self::Json(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for CamProjectError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<serde_json::Error> for CamProjectError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Json(e)
+    }
 }
 
 pub fn save_cam_project(path: &Path, project: &CamProjectFile) -> Result<(), CamProjectError> {

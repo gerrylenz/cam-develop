@@ -25,11 +25,11 @@ pub enum CollisionVerdict {
 impl CollisionVerdict {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Clear => "kollisionsfrei",
-            Self::AllowedCut => "zulässiger Materialeingriff (Schneide)",
-            Self::Collision => "Kollision",
-            Self::Uncertain => "unsicher (keine Freigabe)",
-            Self::Unsupported => "nicht unterstützt (keine Freigabe)",
+            Self::Clear => t!("collision.verdict.clear"),
+            Self::AllowedCut => t!("collision.verdict.allowed_cut"),
+            Self::Collision => t!("collision.verdict.collision"),
+            Self::Uncertain => t!("collision.verdict.uncertain"),
+            Self::Unsupported => t!("collision.verdict.unsupported"),
         }
     }
 
@@ -73,17 +73,17 @@ pub enum CollisionPartnerKind {
 impl CollisionPartnerKind {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Workpiece => "Werkstück",
-            Self::Stock => "Rohteil",
-            Self::RestMaterial => "Restmaterial",
-            Self::Boss => "Boss",
-            Self::MaterialIsland => "Materialinsel",
-            Self::Fixture => "Spannmittel",
-            Self::MachineTable => "Maschinentisch",
-            Self::MachineObstacle => "Maschinenhindernis",
-            Self::KeepOut => "Keep-Out",
-            Self::UncertainGeometry => "Unsichere Geometrie",
-            Self::Unknown => "unbekannt",
+            Self::Workpiece => t!("collision.partner.workpiece"),
+            Self::Stock => t!("collision.partner.stock"),
+            Self::RestMaterial => t!("collision.partner.rest_material"),
+            Self::Boss => t!("collision.partner.boss"),
+            Self::MaterialIsland => t!("collision.partner.material_island"),
+            Self::Fixture => t!("collision.partner.fixture"),
+            Self::MachineTable => t!("collision.partner.machine_table"),
+            Self::MachineObstacle => t!("collision.partner.machine_obstacle"),
+            Self::KeepOut => t!("collision.partner.keep_out"),
+            Self::UncertainGeometry => t!("collision.partner.uncertain_geometry"),
+            Self::Unknown => t!("collision.partner.unknown"),
         }
     }
 }

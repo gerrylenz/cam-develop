@@ -72,10 +72,10 @@ impl Default for OctreeLifecycle {
 impl OctreeLifecycle {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Missing => "nicht angefordert / fehlt",
-            Self::Building { .. } => "wird aufgebaut",
-            Self::Ready { .. } => "aktuell",
-            Self::Failed { .. } => "fehlgeschlagen",
+            Self::Missing => t!("octree_async.missing"),
+            Self::Building { .. } => t!("octree_async.building"),
+            Self::Ready { .. } => t!("octree_async.ready"),
+            Self::Failed { .. } => t!("octree_async.failed"),
         }
     }
 

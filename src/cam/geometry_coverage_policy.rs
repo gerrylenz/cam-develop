@@ -94,13 +94,13 @@ pub enum SafetyAssessment {
 impl SafetyAssessment {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::FullyCleared => "vollständig geprüft und Clear",
-            Self::ConservativelyCleared => "konservative Hülle geprüft und Clear",
-            Self::CollisionHit => "Kollision erkannt",
-            Self::Indeterminate => "Prüfung unbestimmt",
-            Self::IncompleteCoverage => "Geometrieabdeckung unvollständig",
-            Self::UnsupportedGeometry => "Geometrie nicht unterstützt",
-            Self::HeuristicallyCleared => "heuristisch Clear (kein vollständiger Nachweis)",
+            Self::FullyCleared => t!("coverage.fully_cleared"),
+            Self::ConservativelyCleared => t!("coverage.conservatively_cleared"),
+            Self::CollisionHit => t!("coverage.collision_hit"),
+            Self::Indeterminate => t!("coverage.indeterminate"),
+            Self::IncompleteCoverage => t!("coverage.incomplete"),
+            Self::UnsupportedGeometry => t!("coverage.unsupported"),
+            Self::HeuristicallyCleared => t!("coverage.heuristic"),
         }
     }
 
@@ -151,11 +151,9 @@ pub enum ReleaseClass {
 impl ReleaseClass {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Unrestricted => "Uneingeschränkt freigegeben",
-            Self::AcceptedLimitedCoverage => {
-                "Eingeschränkt freigegeben – Geometrieabdeckung nicht vollständig"
-            }
-            Self::Rejected => "Abgelehnt – Geometrieabdeckung unvollständig oder unbekannt",
+            Self::Unrestricted => t!("coverage.unrestricted"),
+            Self::AcceptedLimitedCoverage => t!("coverage.limited"),
+            Self::Rejected => t!("coverage.rejected"),
         }
     }
 
@@ -204,30 +202,30 @@ pub fn assert_gcode_export_permitted(
     let class = release_class_for(status, verdict);
     if !class.allows_gcode_export() {
         return Err(match class {
-            ReleaseClass::AcceptedLimitedCoverage => format!(
-                "G-Code-Export gesperrt: {} — eingeschränkte Coverage ist keine maschinelle Sicherheitsfreigabe",
-                class.label_de()
+            ReleaseClass::AcceptedLimitedCoverage => t!(
+                "coverage.export_blocked_limited",
+                class = class.label_de()
             ),
-            ReleaseClass::Rejected => format!(
-                "G-Code-Export gesperrt: {} ({})",
-                class.label_de(),
-                status.label_de()
+            ReleaseClass::Rejected => t!(
+                "coverage.export_blocked_rejected",
+                class = class.label_de(),
+                status = status.label_de()
             ),
             ReleaseClass::Unrestricted => unreachable!(),
         });
     }
     if let Some(v) = verdict {
         if v.assessment.blocks_accept() || !v.assessment.allows_unrestricted_accept() {
-            return Err(format!(
-                "G-Code-Export gesperrt: Coverage {}",
-                v.assessment.label_de()
+            return Err(t!(
+                "coverage.export_blocked_coverage",
+                assessment = v.assessment.label_de()
             ));
         }
         let live = CoverageVerdict::compute_digest(&v.entries, v.assessment, v.collision_status);
         if live != v.digest {
-            return Err(format!(
-                "G-Code-Export gesperrt: {}",
-                crate::cam::job_identity::StaleReason::GeometryChanged.label_de()
+            return Err(t!(
+                "coverage.export_blocked",
+                reason = crate::cam::job_identity::StaleReason::GeometryChanged.label_de()
             ));
         }
     }
@@ -241,26 +239,26 @@ pub fn assert_commit_permitted(
 ) -> Result<ReleaseClass, String> {
     let class = release_class_for(status, verdict);
     if !class.allows_commit() {
-        return Err(format!(
-            "Commit abgelehnt: {} ({})",
-            class.label_de(),
-            status.label_de()
+        return Err(t!(
+            "coverage.commit_rejected_status",
+            class = class.label_de(),
+            status = status.label_de()
         ));
     }
     if let Some(v) = verdict {
         if v.assessment.blocks_accept() {
-            return Err(format!(
-                "Commit abgelehnt: {} — {}",
-                crate::cam::rest_machining::preflight::RestMachiningPreflightStatus::RejectedIncompleteCoverage
+            return Err(t!(
+                "coverage.commit_rejected_assessment",
+                status = crate::cam::rest_machining::preflight::RestMachiningPreflightStatus::RejectedIncompleteCoverage
                     .label_de(),
-                v.assessment.label_de()
+                assessment = v.assessment.label_de()
             ));
         }
         let live = CoverageVerdict::compute_digest(&v.entries, v.assessment, v.collision_status);
         if live != v.digest {
-            return Err(format!(
-                "Commit abgelehnt: {}",
-                crate::cam::job_identity::StaleReason::GeometryChanged.label_de()
+            return Err(t!(
+                "coverage.commit_rejected",
+                reason = crate::cam::job_identity::StaleReason::GeometryChanged.label_de()
             ));
         }
     }
@@ -370,19 +368,19 @@ impl CoverageVerdict {
     pub fn diagnosis_lines_de(&self) -> Vec<String> {
         let class = self.release_class();
         let mut lines = vec![
-            format!("Freigabeklasse: {}", class.label_de()),
-            format!("Assessment: {}", self.assessment.label_de()),
-            format!(
-                "Konsequenz Commit: {} · G-Code: {}",
-                if class.allows_commit() {
-                    "erlaubt"
+            t!("coverage.release_class", class = class.label_de()),
+            t!("coverage.assessment", assessment = self.assessment.label_de()),
+            t!(
+                "coverage.consequence",
+                commit = if class.allows_commit() {
+                    t!("coverage.allowed")
                 } else {
-                    "gesperrt"
+                    t!("coverage.blocked")
                 },
-                if class.allows_gcode_export() {
-                    "erlaubt"
+                gcode = if class.allows_gcode_export() {
+                    t!("coverage.allowed")
                 } else {
-                    "gesperrt"
+                    t!("coverage.blocked")
                 }
             ),
         ];
@@ -403,9 +401,9 @@ impl CoverageVerdict {
                     .map(|r| format!(" — {r}"))
                     .unwrap_or_default(),
                 if !class.allows_gcode_export() && class.allows_commit() {
-                    " → eingeschränkte Freigabe"
+                    t!("coverage.to_limited")
                 } else if !class.allows_commit() {
-                    " → Ablehnung"
+                    t!("coverage.to_rejection")
                 } else {
                     ""
                 }
@@ -438,7 +436,7 @@ pub fn tool_assembly_coverage_entry(tool: &CuttingToolSpec) -> GeometryCoverageE
             CoveragePolicyClass::HeuristicApproximation => "heuristic_cylinder_stack",
         };
         return GeometryCoverageEntry {
-            object_label: format!("Werkzeug {}:{}", tool.id.0, tool.name),
+            object_label: t!("coverage.tool_label", id = tool.id.0, name = tool.name),
             geometry_class: "ToolAssembly".into(),
             coverage,
             policy_class: policy,
@@ -468,14 +466,14 @@ pub fn tool_assembly_coverage_entry(tool: &CuttingToolSpec) -> GeometryCoverageE
             .map(|r| !r.is_finite() || r <= 0.0)
             .unwrap_or(tool.mount.is_some())
     {
-        reason = Some("Halterradius/Länge unvollständig oder ungültig".into());
+        reason = Some(t!("coverage.holder_incomplete").into());
         GeometryCoverage::PartialCoverage
     } else {
         GeometryCoverage::HeuristicToolAssembly
     };
     let policy = CoveragePolicyClass::from_coverage(coverage, enclosure_proven, None);
     GeometryCoverageEntry {
-        object_label: format!("Werkzeug {}:{}", tool.id.0, tool.name),
+        object_label: t!("coverage.tool_label", id = tool.id.0, name = tool.name),
         geometry_class: "ToolAssembly".into(),
         coverage,
         policy_class: policy,
@@ -486,9 +484,9 @@ pub fn tool_assembly_coverage_entry(tool: &CuttingToolSpec) -> GeometryCoverageE
         restriction_reason: reason.or_else(|| {
             Some(
                 if tool.mount.is_some() {
-                    "Halter und Auskraglänge angegeben, aber nicht nachgewiesen".into()
+                    t!("coverage.holder_unproven").into()
                 } else {
-                    "Kein Halter angegeben — Halter wird nicht geprüft".to_string()
+                    t!("coverage.no_holder").to_string()
                 },
             )
         }),
@@ -515,13 +513,13 @@ pub fn aabb_obstacle_entry(
     let restriction = match policy {
         CoveragePolicyClass::ExactBRep => None,
         CoveragePolicyClass::ConservativeEnvelope => {
-            Some("Konservative Hülle — kein ExactBRep-Nachweis".into())
+            Some(t!("coverage.conservative_no_exact").into())
         }
         CoveragePolicyClass::PartialCoverage => {
-            Some("AABB/CAD-Abdeckung nicht als vollständige Einschließung nachgewiesen".into())
+            Some(t!("coverage.aabb_unproven").into())
         }
-        CoveragePolicyClass::Unknown => Some("Geometrieabdeckung unbekannt".into()),
-        CoveragePolicyClass::HeuristicApproximation => Some("Heuristische Näherung".into()),
+        CoveragePolicyClass::Unknown => Some(t!("coverage.coverage_unknown").into()),
+        CoveragePolicyClass::HeuristicApproximation => Some(t!("coverage.heuristic_approx").into()),
     };
     let mut ch = CanonicalHasher::new("aabb_obstacle_entry");
     ch.str(geometry_class);
@@ -564,7 +562,7 @@ pub fn workpiece_brep_entry(label: impl Into<String>, present: bool) -> Geometry
         restriction_reason: if present {
             None
         } else {
-            Some("Keine Soll-B-Rep für Diagnose".into())
+            Some(t!("coverage.no_target_brep").into())
         },
         content_digest: None,
     }
@@ -584,10 +582,10 @@ pub fn evaluate_coverage_policy(
     let relevant: Vec<_> = entries.iter().filter(|e| e.relevant).cloned().collect();
 
     let assessment = if collision.is_rejecting() {
-        notes.push("Kollisionsstatus ablehnend — Coverage ändert das Hit nicht".into());
+        notes.push(t!("coverage.collision_rejecting").into());
         SafetyAssessment::CollisionHit
     } else if matches!(collision, CollisionStatus::Unknown) {
-        notes.push("Kollisionsstatus Unknown — kein Clear-Nachweis".into());
+        notes.push(t!("coverage.collision_unknown").into());
         SafetyAssessment::Indeterminate
     } else {
         // Clear / CuttingContact — coverage decides the safety claim.
@@ -611,7 +609,7 @@ pub fn evaluate_coverage_policy(
             }
         }
         if relevant.is_empty() {
-            notes.push("Keine relevanten Coverage-Einträge — Unknown".into());
+            notes.push(t!("coverage.no_entries").into());
             SafetyAssessment::UnsupportedGeometry
         } else {
             worst

@@ -14,11 +14,11 @@ pub enum PocketMachiningVerdict {
 impl PocketMachiningVerdict {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::FullyMachined => "vollständig bearbeitet (exportierbar)",
-            Self::PartiallyMachined => "teilweise bearbeitet (nicht exportierbar)",
-            Self::Unmachined => "nicht bearbeitet",
-            Self::Uncertain => "unsicher (keine Freigabe)",
-            Self::Unsupported => "nicht unterstützt (keine Freigabe)",
+            Self::FullyMachined => t!("pocket.verdict.fully"),
+            Self::PartiallyMachined => t!("pocket.verdict.partially"),
+            Self::Unmachined => t!("pocket.verdict.unmachined"),
+            Self::Uncertain => t!("pocket.verdict.uncertain"),
+            Self::Unsupported => t!("pocket.verdict.unsupported"),
         }
     }
 

@@ -250,7 +250,7 @@ pub fn resolve_target_geometry(
     if let Some(ids) = explicit {
         if ids.is_empty() {
             return TargetGeometryResolve::Missing {
-                reason: "Explizite Sollgeometrie-Liste ist leer".into(),
+                reason: t!("rest.compare.explicit_empty").into(),
             };
         }
         let mut ok = Vec::new();
@@ -261,15 +261,15 @@ pub fn resolve_target_geometry(
                 }
                 Some(_) => {
                     return TargetGeometryResolve::Missing {
-                        reason: format!(
-                            "Körper {:?} hat keine nutzbare Solid-B-Rep als Sollgeometrie",
-                            id
+                        reason: t!(
+                            "rest.compare.body_no_solid",
+                            id = format!("{:?}", id)
                         ),
                     };
                 }
                 None => {
                     return TargetGeometryResolve::Missing {
-                        reason: format!("Körper {:?} nicht im CAD-Dokument", id),
+                        reason: t!("rest.compare.body_not_in_doc", id = format!("{:?}", id)),
                     };
                 }
             }
@@ -286,7 +286,7 @@ pub fn resolve_target_geometry(
 
     match candidates.len() {
         0 => TargetGeometryResolve::Missing {
-            reason: "Kein Solid mit B-Rep im CAD-Dokument (Sollgeometrie unbekannt)".into(),
+            reason: t!("rest.compare.no_solid").into(),
         },
         1 => TargetGeometryResolve::Ok {
             body_ids: candidates,
@@ -347,7 +347,7 @@ pub fn classify_world_points_vs_bodies(
     tol: f64,
 ) -> Result<Vec<BrepPointClass>, String> {
     if body_ids.is_empty() {
-        return Err("Keine Sollgeometrie-Körper".into());
+        return Err(t!("rest.compare.no_target_bodies").into());
     }
     let n = world_points.len();
     let mut merged = vec![BrepPointClass::Outside; n];
@@ -358,9 +358,9 @@ pub fn classify_world_points_vs_bodies(
             .bodies
             .iter()
             .find(|b| b.id == bid)
-            .ok_or_else(|| format!("Körper {:?} fehlt", bid))?;
+            .ok_or_else(|| t!("rest.compare.body_missing", id = format!("{:?}", bid)))?;
         if !body.occt_shape.is_present() {
-            return Err(format!("Körper {:?} ohne B-Rep", bid));
+            return Err(t!("rest.compare.body_no_brep", id = format!("{:?}", bid)));
         }
         let world = body_world_matrix(scene, bid);
         let inv = world.inverse();
@@ -371,7 +371,7 @@ pub fn classify_world_points_vs_bodies(
         let tmp = write_temp_brep(&body.occt_shape)?;
         let classes = classify_brep_points(tmp.path(), &local, tol);
         if classes.len() != n {
-            return Err("OCCT-Klassifikation lieferte falsche Anzahl".into());
+            return Err(t!("rest.compare.wrong_count").into());
         }
         any = true;
         for i in 0..n {
@@ -379,7 +379,7 @@ pub fn classify_world_points_vs_bodies(
         }
     }
     if !any {
-        return Err("Keine B-Rep klassifiziert".into());
+        return Err(t!("rest.compare.none_classified").into());
     }
     Ok(merged)
 }
@@ -485,9 +485,7 @@ pub fn compare_rest_to_target_reuse_prior(
     opts: CompareOptions,
 ) -> Result<RestMaterialComparison, String> {
     if !prior_diagnose_reusable(prior, rest, stock, body_ids, doc) {
-        return Err(
-            "Inkrementelle Diagnose: Prior passt nicht zu Grid/Stock/Soll — Fallback nötig".into(),
-        );
+        return Err(t!("rest.compare.prior_mismatch").into());
     }
     let t0 = Instant::now();
     let target_id = prior.target_geometry_id.clone();
@@ -511,7 +509,7 @@ pub fn compare_rest_to_target_reuse_prior(
                 let current = rest.is_occupied(ix, iy, iz);
                 let prior_u8 = prior.cell_classes[i];
                 let prior_class = StockDeviationClass::from_u8(prior_u8)
-                    .ok_or_else(|| format!("Ungültige Prior-Klasse {prior_u8} bei Zelle {i}"))?;
+                    .ok_or_else(|| t!("rest.compare.bad_prior_class", class = prior_u8, i = i))?;
                 let brep = brep_class_implied_by_deviation(prior_class);
                 let class = classify_cell(virgin, current, brep);
                 cell_classes[i] = class as u8;
@@ -608,7 +606,7 @@ pub fn compare_rest_to_target(
 ) -> Result<RestMaterialComparison, String> {
     let t0 = Instant::now();
     let target_id = target_geometry_id(doc, body_ids)
-        .ok_or_else(|| "Sollgeometrie-Identität konnte nicht gebildet werden".to_string())?;
+        .ok_or_else(|| t!("rest.compare.no_target_id").to_string())?;
 
     let cell = rest.cell_size();
     let cell_vol = rest.cell_volume_mm3();

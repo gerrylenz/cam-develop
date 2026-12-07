@@ -19,8 +19,9 @@ use crate::cam::stock::StockBox;
 use crate::cam::toolpath::{MotionType, Toolpath};
 use glam::DVec3;
 
-/// Prefix of the operation notes this measurement writes (replaced per run).
-pub const NOTE_PREFIX: &str = "Eingriff: ";
+/// Language key of the prefix of the operation notes this measurement writes
+/// (replaced per run); match notes with `crate::i18n::starts_with_key`.
+pub const NOTE_PREFIX_KEY: &str = "engagement.note_prefix";
 
 /// An accepted earlier path: its removal is material state.
 #[derive(Debug, Clone)]
@@ -95,38 +96,36 @@ impl EngagementReport {
         let d = self.tool_d;
         let p = self.first_over_at.unwrap_or(self.max_at);
         if self.over_len > 0.0 {
-            let mut s = format!(
-                "Eingriff bis φ {:.0}° (ae {:.2} mm, ap {:.2} mm) statt geplant φ {:.0}° (ae {:.2} mm) \
-             auf {:.0} mm Bahnlänge, zuerst bei ({:.1}, {:.1}, {:.1})",
-                angle_deg(self.max_ae, d),
-                self.max_ae,
-                self.max_ap,
-                angle_deg(self.planned_ae, d),
-                self.planned_ae,
-                self.over_len,
-                p.x,
-                p.y,
-                p.z
+            let mut s = t!(
+                "engagement.over",
+                phi = format!("{:.0}", angle_deg(self.max_ae, d)),
+                ae = format!("{:.2}", self.max_ae),
+                ap = format!("{:.2}", self.max_ap),
+                plan_phi = format!("{:.0}", angle_deg(self.planned_ae, d)),
+                plan_ae = format!("{:.2}", self.planned_ae),
+                len = format!("{:.0}", self.over_len),
+                x = format!("{:.1}", p.x),
+                y = format!("{:.1}", p.y),
+                z = format!("{:.1}", p.z)
             );
             if let Some(fz) = fz {
-                s.push_str(&format!(
-                    " — hex {:.4} mm statt {:.4} mm",
-                    hex_at(fz, self.max_ae, d),
-                    hex_at(fz, self.planned_ae, d)
+                s.push_str(&t!(
+                    "engagement.hex",
+                    hex = format!("{:.4}", hex_at(fz, self.max_ae, d)),
+                    plan = format!("{:.4}", hex_at(fz, self.planned_ae, d))
                 ));
             }
             out.push(s);
         }
         if self.slot_len > 0.0 {
-            out.push(format!(
-                "Vollnut (ae ≥ {:.0} % Ø, φ ≈ 180°) auf {:.0} mm Bahnlänge, ap bis {:.2} mm, zuerst bei ({:.1}, {:.1}, {:.1}) \
-                 — Q und hex der Schnittdaten gelten dort nicht",
-                SLOT_SHARE * 100.0,
-                self.slot_len,
-                self.max_ap,
-                p.x,
-                p.y,
-                p.z
+            out.push(t!(
+                "engagement.full_slot",
+                share = format!("{:.0}", SLOT_SHARE * 100.0),
+                len = format!("{:.0}", self.slot_len),
+                ap = format!("{:.2}", self.max_ap),
+                x = format!("{:.1}", p.x),
+                y = format!("{:.1}", p.y),
+                z = format!("{:.1}", p.z)
             ));
         }
         out

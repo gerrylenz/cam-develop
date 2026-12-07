@@ -23,16 +23,38 @@ use std::path::Path;
 /// Default chord tolerance for arc tessellation [model units].
 pub const ARC_CHORD_TOL: f64 = 0.1;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum ToolpathImportError {
-    #[error("Datei lesen: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("Keine Bahnpunkte in {0}")]
+    Io(std::io::Error),
     Empty(String),
-    #[error("Parse-Fehler in Zeile {line}: {msg}")]
     Parse { line: usize, msg: String },
-    #[error("{0}")]
     Other(String),
+}
+
+impl std::fmt::Display for ToolpathImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => f.write_str(&t!("path_import.err.io", e = e)),
+            Self::Empty(p) => f.write_str(&t!("path_import.err.empty", path = p)),
+            Self::Parse { line, msg } => f.write_str(&t!("path_import.err.parse", line = line, msg = msg)),
+            Self::Other(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for ToolpathImportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for ToolpathImportError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
 }
 
 pub fn load_toolpath_file(path: &Path, id: ToolpathId) -> Result<Toolpath, ToolpathImportError> {
@@ -44,7 +66,7 @@ pub fn load_toolpath_file(path: &Path, id: ToolpathId) -> Result<Toolpath, Toolp
     let name = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Werkzeugbahn".into());
+        .unwrap_or_else(|| t!("path_import.default_name").into());
     Ok(Toolpath::new(id, name, points).with_source(path.to_path_buf()))
 }
 
@@ -111,7 +133,7 @@ pub fn parse_toolpath_text_with_tol(
                         None => {
                             return Err(ToolpathImportError::Parse {
                                 line: line_no,
-                                msg: format!("ungültiges G-Wort: {token}"),
+                                msg: t!("path_import.bad_g_word", token = token),
                             });
                         }
                     }
@@ -164,7 +186,7 @@ pub fn parse_toolpath_text_with_tol(
                 if !have_pos {
                     return Err(ToolpathImportError::Parse {
                         line: line_no,
-                        msg: "G2/G3 ohne Startposition".into(),
+                        msg: t!("path_import.arc_no_start").into(),
                     });
                 }
                 let start = dvec3(x, y, z);
@@ -175,7 +197,7 @@ pub fn parse_toolpath_text_with_tol(
                     center_from_radius_xy(start, end, r, clockwise).ok_or(
                         ToolpathImportError::Parse {
                             line: line_no,
-                            msg: format!("ungültiger Bogen-Radius R={r}"),
+                            msg: t!("path_import.bad_arc_radius", r = r),
                         },
                     )?
                 } else if let Some(i) = i_off {
@@ -185,7 +207,7 @@ pub fn parse_toolpath_text_with_tol(
                 } else {
                     return Err(ToolpathImportError::Parse {
                         line: line_no,
-                        msg: "G2/G3 benötigt I/J oder R".into(),
+                        msg: t!("path_import.arc_needs_ijr").into(),
                     });
                 };
 
@@ -240,7 +262,7 @@ pub fn parse_toolpath_text_with_tol(
 
         return Err(ToolpathImportError::Parse {
             line: line_no,
-            msg: format!("nicht erkannt: {line}"),
+            msg: t!("path_import.not_recognized", line = line),
         });
     }
 

@@ -47,12 +47,12 @@ pub enum RepairStrategy {
 impl RepairStrategy {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Identity => "Identität (keine Änderung)",
-            Self::SafeRetractGoAround => "Sicherer Retract + Umfahren",
-            Self::AlternativeApproach => "Alternative Anfahrt",
-            Self::LocalLinkCorrection => "Lokale Link-/Luftkorrektur",
-            Self::PocketRegionSplit => "Pocket-/Bahn-Aufteilung",
-            Self::Reentry => "Neuansatz (Luft)",
+            Self::Identity => t!("repair.strategy.identity"),
+            Self::SafeRetractGoAround => t!("repair.strategy.go_around"),
+            Self::AlternativeApproach => t!("repair.strategy.alt_approach"),
+            Self::LocalLinkCorrection => t!("repair.strategy.link_correction"),
+            Self::PocketRegionSplit => t!("repair.strategy.split"),
+            Self::Reentry => t!("repair.strategy.reentry"),
         }
     }
 }

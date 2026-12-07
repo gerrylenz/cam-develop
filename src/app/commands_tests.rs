@@ -2398,7 +2398,7 @@ fn adaptive_takes_rest_wedges_at_an_island_in_steps() {
         .expect("adaptive operation");
     assert!(op.toolpath_id.is_some(), "no path: {:?}", op.strategy_notes);
     let over: Vec<_> =
-        op.strategy_notes.iter().filter(|n| n.starts_with(crate::cam::engagement_angle::NOTE_PREFIX)).collect();
+        op.strategy_notes.iter().filter(|n| crate::i18n::starts_with_key(n, crate::cam::engagement_angle::NOTE_PREFIX_KEY)).collect();
     assert!(over.is_empty(), "{over:?}");
 }
 
@@ -2448,7 +2448,7 @@ fn chamfer_in_standing_stock_is_said_at_generation() {
     s.cam_engine.select_feature_only(contour);
     assert_eq!(run(&mut s, "strat.chamfer").0, Dispatch::Ran);
     assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
-    let note = crate::cam::session::CHAMFER_NOT_FREE_NOTE;
+    let note = crate::i18n::tr(crate::cam::session::CHAMFER_NOT_FREE_NOTE);
     let chamfer_op = |s: &AppState| s.cam_engine.operations.iter().find(|o| o.kind == K::Chamfering).unwrap().clone();
     let op = chamfer_op(&s);
     assert!(op.toolpath_id.is_some(), "{} / {:?}", s.status, op.strategy_notes);
@@ -2511,7 +2511,7 @@ fn split_top_contour_then_chamfer() {
             .unwrap_or_else(|| panic!("{kind:?} missing: {ops:?}"));
         assert!(o.toolpath_id.is_some(), "{kind:?}: {} / {:?}", s.status, o.strategy_notes);
         assert!(
-            !o.strategy_notes.iter().any(|n| n.starts_with(crate::cam::session::CHAMFER_NOT_FREE_NOTE)),
+            !o.strategy_notes.iter().any(|n| n.starts_with(crate::i18n::tr(crate::cam::session::CHAMFER_NOT_FREE_NOTE))),
             "{:?}",
             o.strategy_notes
         );

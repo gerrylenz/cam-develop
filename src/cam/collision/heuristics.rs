@@ -36,16 +36,16 @@ pub enum CollisionKind {
 impl CollisionKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::RapidInsideStock => "Rapid im Rohteil",
-            Self::RapidGougeSurface => "Rapid unter Oberfläche",
-            Self::TipBelowStock => "Unter Rohteil-Boden",
-            Self::FeedOutsideStockXy => "Feed außerhalb XY",
-            Self::TipInMachineTable => "Kollision Maschinentisch",
-            Self::TipInFixture => "Kollision Spannmittel",
-            Self::HolderInMachineTable => "Halter ↔ Maschinentisch",
-            Self::HolderInFixture => "Halter ↔ Spannmittel",
-            Self::RapidBelowClearance => "Rapid unter Sicherheitsebene",
-            Self::TipOutsideWorkEnvelope => "Außerhalb Soft-Limits",
+            Self::RapidInsideStock => t!("path_check.kind.rapid_in_stock"),
+            Self::RapidGougeSurface => t!("path_check.kind.rapid_below_surface"),
+            Self::TipBelowStock => t!("path_check.kind.below_stock_bottom"),
+            Self::FeedOutsideStockXy => t!("path_check.kind.feed_outside_xy"),
+            Self::TipInMachineTable => t!("path_check.kind.tip_in_table"),
+            Self::TipInFixture => t!("path_check.kind.tip_in_fixture"),
+            Self::HolderInMachineTable => t!("path_check.kind.holder_in_table"),
+            Self::HolderInFixture => t!("path_check.kind.holder_in_fixture"),
+            Self::RapidBelowClearance => t!("path_check.kind.rapid_below_clearance"),
+            Self::TipOutsideWorkEnvelope => t!("path_check.kind.outside_soft_limits"),
         }
     }
 }

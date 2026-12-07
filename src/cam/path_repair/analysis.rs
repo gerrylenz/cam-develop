@@ -61,7 +61,7 @@ impl CollisionAnalysis {
                 segment_index: 0,
                 position_mm: None,
                 partner: crate::cam::collision::CollisionPartnerKind::Unknown,
-                partner_name: "Bahn".into(),
+                partner_name: t!("collision.partner_path").into(),
                 tool_part: crate::cam::collision::AssemblyPart::Unknown,
                 motion: result.motion,
                 original_verdict: result.verdict,

@@ -189,9 +189,11 @@ fn counterbore_parts(
 
     let mut step = CamFeature::pocket(
         FeatureId(ids.next()),
-        format!(
-            "Senkstufe Ø{:.1}×{:.1} (Flachsenkung über Ø{:.1})",
-            cb.sink_diameter, sink_len, cb.bore_diameter
+        t!(
+            "recognition.counterbore_step",
+            d = format!("{:.1}", cb.sink_diameter),
+            len = format!("{sink_len:.1}"),
+            bore = format!("{:.1}", cb.bore_diameter)
         ),
         g.body_id,
         floor.id,
@@ -208,12 +210,12 @@ fn counterbore_parts(
     step.note_imported_dimensions(crate::cam::feature::DimensionOrigin::Wire);
 
     let mut hole = g.clone();
-    hole.name = format!(
-        "Bohrung Ø{:.3} {} (unter Senkstufe Ø{:.1}×{:.1})",
-        cb.bore_diameter,
-        g.hole_kind.label(),
-        cb.sink_diameter,
-        sink_len
+    hole.name = t!(
+        "recognition.hole_under_step",
+        d = format!("{:.3}", cb.bore_diameter),
+        kind = g.hole_kind.label(),
+        step_d = format!("{:.1}", cb.sink_diameter),
+        step_len = format!("{sink_len:.1}")
     );
     hole.position = bore.center;
     hole.bounds = Some(bore_bb);
@@ -263,7 +265,7 @@ fn bottom_counterbore_hole(
         return None;
     }
     let mut hole = g.clone();
-    hole.name = format!("Bohrung Ø{:.3} {} (Senkstufe unten)", cb.bore_diameter, g.hole_kind.label());
+    hole.name = t!("recognition.hole_step_below", d = format!("{:.3}", cb.bore_diameter), kind = g.hole_kind.label());
     hole.position = bore.center;
     hole.orientation = up;
     hole.bounds = bore.bounding_box;
@@ -356,12 +358,12 @@ fn hole_from_face(
     // Drill point at the closed end (blind hole): named, its cone faces owned.
     let point = if hole_kind == HoleKind::Blind { point_lo.or(point_hi) } else { None };
     let id = FeatureId(ids.next());
-    let name = format!(
-        "Bohrung Ø{:.3} {}{} F{}",
-        diameter,
-        hole_kind.label(),
-        point.as_ref().map(|(a, _)| format!(" (Spitze {a:.0}°)")).unwrap_or_default(),
-        face.id.0
+    let name = t!(
+        "recognition.hole",
+        d = format!("{diameter:.3}"),
+        kind = hole_kind.label(),
+        point = point.as_ref().map(|(a, _)| t!("recognition.drill_point", a = format!("{a:.0}"))).unwrap_or_default(),
+        face = face.id.0
     );
     let mut feat = CamFeature::hole(
         id,
@@ -475,9 +477,13 @@ fn countersink_from_cone(
     let _face_n = face.normal;
 
     let id = FeatureId(ids.next());
-    let name = format!(
-        "Senkung Ø{:.3}/{:.3}×{:.3} ∠{:.1}° F{}",
-        open_d, bottom_d, depth, angle_deg, face.id.0
+    let name = t!(
+        "recognition.countersink",
+        open = format!("{open_d:.3}"),
+        bottom = format!("{bottom_d:.3}"),
+        depth = format!("{depth:.3}"),
+        angle = format!("{angle_deg:.1}"),
+        face = face.id.0
     );
     let mut feat = CamFeature::hole(
         id,
@@ -924,7 +930,10 @@ fn project_max_axis(bb: Aabb, axis: DVec3) -> f64 {
 /// Diameter = smallest (drill); depth = largest axial extent; steps retained.
 /// The „ (Spitze 118°)“ part of a hole name (drill point at its closed end).
 fn drill_point_suffix(name: &str) -> Option<String> {
-    let i = name.find(" (Spitze ")?;
+    let i = name
+        .char_indices()
+        .map(|(i, _)| i)
+        .find(|&i| crate::i18n::starts_with_key(&name[i..], "recognition.drill_point"))?;
     let j = name[i..].find(')')? + i + 1;
     Some(name[i..j].to_string())
 }
@@ -1050,28 +1059,28 @@ fn merge_coaxial_holes(raw: Vec<CamFeature>, ids: &mut IdGenerator) -> Vec<CamFe
                     None
                 };
                 g.name = if let Some((sink, bore)) = cyl_counterbore {
-                    format!(
-                        "Flachsenkung Ø{:.1}×{:.1} / Bohrung Ø{:.1} {}{}",
-                        sink.0,
-                        sink.1,
-                        bore,
-                        g.hole_kind.label(),
-                        pointed.clone().unwrap_or_default()
+                    t!(
+                        "recognition.counterbore",
+                        d = format!("{:.1}", sink.0),
+                        depth = format!("{:.1}", sink.1),
+                        bore = format!("{bore:.1}"),
+                        kind = g.hole_kind.label(),
+                        point = pointed.clone().unwrap_or_default()
                     )
                 } else if countersink || has_taper {
-                    format!(
-                        "Senkung Ø{:.1}/Ø{:.1} {}",
-                        g.dimensions.primary,
-                        g.dimensions.secondary,
-                        g.hole_kind.label()
+                    t!(
+                        "recognition.countersink_merged",
+                        open = format!("{:.1}", g.dimensions.primary),
+                        bottom = format!("{:.1}", g.dimensions.secondary),
+                        kind = g.hole_kind.label()
                     )
                 } else {
-                    format!(
-                        "Bohrung Ø{:.3} {}{}{}",
-                        g.dimensions.primary,
-                        g.hole_kind.label(),
-                        if stepped { " (Stufen)" } else { "" },
-                        pointed.clone().unwrap_or_default()
+                    t!(
+                        "recognition.hole_merged",
+                        d = format!("{:.3}", g.dimensions.primary),
+                        kind = g.hole_kind.label(),
+                        steps = if stepped { t!("recognition.stepped") } else { "" },
+                        point = pointed.clone().unwrap_or_default()
                     )
                 };
                 g.confidence = g.confidence.max(feat.confidence);

@@ -117,7 +117,7 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
         .islands
         .iter()
         // Inside an outer contour's outline: only its height counts (retract).
-        .filter(|isl| !isl.name.contains(crate::cam::validation::INSIDE_OUTER_CONTOUR_TAG))
+        .filter(|isl| !crate::cam::validation::has_inside_outer_contour_tag(&isl.name))
         .filter(|isl| {
             // Phase 14.33 — Face milling only: boss/island obstacles need real
             // protrusion above target_z. Fail-closed Innenkontur (height 0) stay.
@@ -125,7 +125,7 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
             if !matches!(job.operation_kind, OperationKind::FaceMilling) {
                 return true;
             }
-            let fail_closed_inner = isl.name.contains("Innenkontur");
+            let fail_closed_inner = crate::i18n::contains_key(&isl.name, crate::cam::validation::INNER_CONTOUR_KEY);
             if fail_closed_inner {
                 return true;
             }
@@ -133,7 +133,7 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
         })
         .map(|isl| {
             let d = isl.center_world - frame.origin;
-            let h = if isl.name.contains("Innenkontur") { f64::INFINITY } else { known_height(isl.height) };
+            let h = if crate::i18n::contains_key(&isl.name, crate::cam::validation::INNER_CONTOUR_KEY) { f64::INFINITY } else { known_height(isl.height) };
             (
                 KeepOut::Circle {
                     cx: d.dot(frame.x),
@@ -156,7 +156,7 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
             | OperationKind::PocketMilling
     ) {
         for poly in &job.facing_obstacle_polys {
-            if poly.height <= face_eps && !poly.name.contains("Innenkontur") {
+            if poly.height <= face_eps && !crate::i18n::contains_key(&poly.name, crate::cam::validation::INNER_CONTOUR_KEY) {
                 continue;
             }
             if poly.points_world.len() < 3 {
@@ -170,7 +170,7 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
                     (d.dot(frame.x), d.dot(frame.y))
                 })
                 .collect();
-            let h = if poly.name.contains("Innenkontur") { f64::INFINITY } else { known_height(poly.height) };
+            let h = if crate::i18n::contains_key(&poly.name, crate::cam::validation::INNER_CONTOUR_KEY) { f64::INFINITY } else { known_height(poly.height) };
             out.extend(polygon_keepouts_from_local(&local, grow).into_iter().map(|k| (k, h)));
         }
     }
@@ -352,9 +352,16 @@ pub(crate) fn validate_toolpath_keepouts_heights(
                     low < h - 1e-6 && segment_hits_keepout((x0, y0), (x1, y1), std::slice::from_ref(ko)).is_some()
                 });
                 if let Some(ki) = hit {
-                    return Err(format!(
-                        "Keep-out-Kollision: Segment {seg} (Feed) schneidet Keep-out #{ki} \
-                         von local ({x0:.3},{y0:.3},z={z0:.3}) nach ({x1:.3},{y1:.3},z={z1:.3})"
+                    return Err(t!(
+                        "toolpath_gen.keepout_feed",
+                        seg = seg,
+                        ki = ki,
+                        x0 = format!("{x0:.3}"),
+                        y0 = format!("{y0:.3}"),
+                        z0 = format!("{z0:.3}"),
+                        x1 = format!("{x1:.3}"),
+                        y1 = format!("{y1:.3}"),
+                        z1 = format!("{z1:.3}")
                     ));
                 }
             }
@@ -373,10 +380,19 @@ pub(crate) fn validate_toolpath_keepouts_heights(
                     let x = x0 + t * (x1 - x0);
                     let y = y0 + t * (y1 - y0);
                     if let Some(ki) = kh.iter().position(|(ko, h)| z < h - 1e-6 && point_in_keepout(x, y, ko)) {
-                        return Err(format!(
-                            "Keep-out-Kollision: Segment {seg} (Rapid) schneidet Keep-out #{ki} \
-                             bei local ({x:.3},{y:.3},z={z:.3}) \
-                             von ({x0:.3},{y0:.3},z={z0:.3}) nach ({x1:.3},{y1:.3},z={z1:.3})"
+                        return Err(t!(
+                            "toolpath_gen.keepout_rapid",
+                            seg = seg,
+                            ki = ki,
+                            x = format!("{x:.3}"),
+                            y = format!("{y:.3}"),
+                            z = format!("{z:.3}"),
+                            x0 = format!("{x0:.3}"),
+                            y0 = format!("{y0:.3}"),
+                            z0 = format!("{z0:.3}"),
+                            x1 = format!("{x1:.3}"),
+                            y1 = format!("{y1:.3}"),
+                            z1 = format!("{z1:.3}")
                         ));
                     }
                 }

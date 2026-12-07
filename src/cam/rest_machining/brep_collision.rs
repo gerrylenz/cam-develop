@@ -45,22 +45,22 @@ pub fn validate_shape(path: &Path) -> (BrepCollisionResult, String, GeometryQual
     match validate_brep(path) {
         BrepValidation::Ok { solids, faces } => (
             BrepCollisionResult::Clear,
-            format!("gültig: {solids} Solids, {faces} Faces"),
+            t!("rest.brep.valid", solids = solids, faces = faces),
             GeometryQuality::ExactKnown,
         ),
         BrepValidation::FacesOnly { faces } => (
             BrepCollisionResult::Unknown,
-            format!("nur Faces ({faces}) — kein prüfbares Solid"),
+            t!("rest.brep.faces_only", faces = faces),
             GeometryQuality::Incomplete,
         ),
         BrepValidation::NullOrEmpty => (
             BrepCollisionResult::InvalidGeometry,
-            "leerer/null Shape".into(),
+            t!("rest.brep.null_shape").into(),
             GeometryQuality::Unknown,
         ),
         BrepValidation::KernelError => (
             BrepCollisionResult::InvalidGeometry,
-            "Kernel-Fehler bei Validierung".into(),
+            t!("rest.brep.kernel_error").into(),
             GeometryQuality::Unknown,
         ),
     }
@@ -183,16 +183,14 @@ pub fn materialize_cylinder_brep(
 
 /// Convert STEP → BREP text file via existing `Shape::read_step` + write_brep.
 pub fn step_to_brep_file(step: &Path, out_brep: &Path) -> Result<(), String> {
-    let shape = crate::cad::step_io::read_step(step).map_err(|e| format!("STEP lesen: {e}"))?;
+    let shape = crate::cad::step_io::read_step(step).map_err(|e| t!("rest.brep.read_step", e = e))?;
     shape
         .write_brep_text(out_brep)
-        .map_err(|e| format!("BREP schreiben: {e}"))?;
+        .map_err(|e| t!("rest.brep.write_brep", e = e))?;
     match validate_brep(out_brep) {
         BrepValidation::Ok { .. } => Ok(()),
-        BrepValidation::FacesOnly { faces } => Err(format!(
-            "STEP ohne Solid ({faces} Faces) — keine ExactKnown-Kollision"
-        )),
-        other => Err(format!("BREP-Validierung fehlgeschlagen: {other:?}")),
+        BrepValidation::FacesOnly { faces } => Err(t!("rest.brep.step_no_solid", faces = faces)),
+        other => Err(t!("rest.brep.validation_failed", other = format!("{other:?}"))),
     }
 }
 

@@ -73,16 +73,13 @@ impl ToolAssembly {
             SupportedCutterFamily::from_tool_kind(tool.kind, tool.corner_radius, tool.diameter);
         let mut notes = profile.notes.clone();
         if family.is_none() {
-            notes.push(format!(
-                "Werkzeugfamilie {:?} nicht für Clear-Freigabe modelliert",
-                tool.kind
-            ));
+            notes.push(t!("collision.family_not_modelled", kind = format!("{:?}", tool.kind)));
         }
         if tool.diameter <= 0.0 || !tool.diameter.is_finite() {
-            notes.push("Durchmesser ungültig".into());
+            notes.push(t!("collision.diameter_invalid").into());
         }
         if tool.flute_length <= 0.0 || !tool.flute_length.is_finite() {
-            notes.push("Schneidenlänge ungültig".into());
+            notes.push(t!("collision.flute_invalid").into());
         }
         Self {
             family,

@@ -1,19 +1,26 @@
-use thiserror::Error;
-
 /// Errors from the CAD kernel / STEP import path.
-#[derive(Debug, Error)]
+#[derive(Debug)]
 pub enum CadError {
-    #[error("Datei nicht gefunden: {0}")]
     NotFound(String),
-    #[error("Kein STEP/STP-Dateiformat: {0}")]
     InvalidFormat(String),
-    #[error("STEP-Import fehlgeschlagen (OCCT): {0}")]
     StepRead(String),
-    #[error("Tessellierung fehlgeschlagen: {0}")]
     Tessellation(String),
-    #[error("{0}")]
     Other(String),
 }
+
+impl std::fmt::Display for CadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(p) => f.write_str(&t!("cad.err.not_found", path = p)),
+            Self::InvalidFormat(p) => f.write_str(&t!("cad.err.invalid_format", path = p)),
+            Self::StepRead(m) => f.write_str(&t!("cad.err.step_read", m = m)),
+            Self::Tessellation(m) => f.write_str(&t!("cad.err.tessellation", m = m)),
+            Self::Other(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for CadError {}
 
 /// Open CASCADE Technology kernel via `opencascade` / `occt-sys`.
 pub struct OcctKernel;

@@ -6,8 +6,9 @@ pub mod chamfers;
 pub mod contours;
 pub mod directional;
 
-/// Name prefix of the recognised outer contour of a part (outside it is only stock).
-pub const OUTER_CONTOUR_PREFIX: &str = "Außenkontur";
+/// Language key of the recognised outer contour's name (outside it is only
+/// stock); match names with `crate::i18n::starts_with_key`.
+pub const OUTER_CONTOUR_KEY: &str = "recognition.outer_contour";
 pub mod edge_chain;
 pub mod engravings;
 pub mod gallery_tests;

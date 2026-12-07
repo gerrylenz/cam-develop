@@ -88,7 +88,7 @@ fn filter_zlevel(
         }
     }
     if passes.is_empty() {
-        notes.push("Domain-Filter: keine Z-Level-Tips in erreichbaren Trim-Regionen".into());
+        notes.push(t!("finish3d.domain.no_zlevel_tips").into());
     }
     ZLevelResult {
         passes,
@@ -133,7 +133,7 @@ fn filter_parallel(
         }
     }
     if passes.is_empty() {
-        notes.push("Domain-Filter: keine Parallel-Tips in erreichbaren Trim-Regionen".into());
+        notes.push(t!("finish3d.domain.no_parallel_tips").into());
     }
     ParallelResult { passes, notes }
 }
@@ -181,7 +181,7 @@ pub fn plan_surface_domain(input: DomainPlanInput<'_>) -> Result<SurfaceDomainPl
     let mut notes = Vec::new();
     let profile = RemovalProfile::from_tool(input.tool);
     if matches!(profile, RemovalProfile::Unsupported) {
-        return Err("RemovalProfile::Unsupported — keine Flächenplanung".into());
+        return Err(t!("finish3d.domain.unsupported_profile").into());
     }
 
     let ta = Instant::now();
@@ -259,7 +259,7 @@ pub fn plan_surface_domain(input: DomainPlanInput<'_>) -> Result<SurfaceDomainPl
         ZLevelResult {
             passes: Vec::new(),
             rejected_empty_levels: 0,
-            notes: vec!["keine Z-Level-Regionen".into()],
+            notes: vec![t!("finish3d.domain.no_zlevel_regions").into()],
         }
     };
     let z_seed = zmax + input.params.retract_clearance_mm.max(1.0);
@@ -277,7 +277,7 @@ pub fn plan_surface_domain(input: DomainPlanInput<'_>) -> Result<SurfaceDomainPl
     } else {
         ParallelResult {
             passes: Vec::new(),
-            notes: vec!["keine Parallel-Regionen".into()],
+            notes: vec![t!("finish3d.domain.no_parallel_regions").into()],
         }
     };
 
@@ -383,10 +383,10 @@ pub fn plan_surface_domain(input: DomainPlanInput<'_>) -> Result<SurfaceDomainPl
                         radius * 2.0,
                     ));
                 }
-                notes.push(format!(
-                    "14.3 refine: {} (+{} Spuren)",
-                    rr.outcome.label(),
-                    rr.total_added_tracks
+                notes.push(t!(
+                    "finish3d.domain.refine_tracks",
+                    outcome = rr.outcome.label(),
+                    n = rr.total_added_tracks
                 ));
             } else {
                 notes.push(format!(

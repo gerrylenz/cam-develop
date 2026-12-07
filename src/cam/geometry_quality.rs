@@ -62,23 +62,23 @@ pub fn evaluate_geometry_for_operation(
         OperationKind::ThreeDFinishing => {
             // B-Rep finishing: require boundary or face set; no AABB substitute.
             if feature.face_ids.is_empty() && feature.boundary_polyline.len() < 3 {
-                uncertain.push("3D-Schlichten ohne Flächen/Wire — B-Rep-Anbindung unsicher".into());
+                uncertain.push(t!("geometry_quality.finish3d_no_faces").into());
             }
         }
         OperationKind::ThreadMilling => {
             if feature.dimensions.primary <= 0.0 {
-                uncertain.push("Gewinde ohne Bohrungs-/Zapfen-Ø — keine Bahn".into());
+                uncertain.push(t!("geometry_quality.thread_no_dia").into());
             }
         }
         OperationKind::Engraving => {
             if feature.inner_boundary_polylines.iter().all(|r| r.len() < 4) {
-                uncertain.push("Gravur ohne Strichumriss — keine Bahn".into());
+                uncertain.push(t!("geometry_quality.engrave_no_outline").into());
             }
         }
         OperationKind::Chamfering => {
             let need = if feature.chamfer.is_some_and(|g| g.open) { 2 } else { 3 };
             if feature.boundary_polyline.len() < need || feature.chamfer.is_none() {
-                uncertain.push("Fase ohne Kantenkette / Seite — keine Bahn".into());
+                uncertain.push(t!("geometry_quality.chamfer_no_chain").into());
             }
         }
     }
@@ -108,7 +108,7 @@ pub fn apply_geometry_quality(feature: &CamFeature, kind: OperationKind, d: &mut
             if reasons.is_empty() {
                 d.push(
                     StrategyVerdict::InsufficientlyChecked,
-                    "Geometrie für diese Operation nicht ausreichend geprüft",
+                    t!("geometry_quality.not_checked"),
                 );
             }
         }
@@ -120,23 +120,23 @@ pub fn pocket_without_wire_status(feature: &CamFeature) -> Result<(), &'static s
     use crate::cam::feature::{DimensionOrigin, explicit_dims_plausible};
 
     if feature.imported_dimension_origin == DimensionOrigin::AabbEstimate {
-        return Err("Tasche ohne Wire: unzuverlässige AABB-Ersatzgeometrie — Auto-Plan gesperrt");
+        return Err(t!("geometry_quality.pocket_aabb"));
     }
     if feature.imported_dimension_origin != DimensionOrigin::Unknown {
-        return Err("Tasche ohne Wire: Importdaten vorhanden — automatische Planung gesperrt");
+        return Err(t!("geometry_quality.pocket_import"));
     }
     if feature.geometry_uncertain {
-        return Err("Tasche ohne Wire: geometry_uncertain widerspricht einer Planung aus Maßen");
+        return Err(t!("geometry_quality.pocket_uncertain"));
     }
     if feature.dimension_origin != DimensionOrigin::ExplicitUser {
-        return Err("Tasche ohne Wire: Herkunft der Maße nicht eindeutig — Auto-Plan gesperrt");
+        return Err(t!("geometry_quality.pocket_origin"));
     }
     if !explicit_dims_plausible(
         feature.dimensions.primary,
         feature.dimensions.secondary,
         feature.dimensions.depth,
     ) {
-        return Err("Tasche ohne Wire: Maße unvollständig oder unplausibel");
+        return Err(t!("geometry_quality.pocket_dims"));
     }
     Ok(())
 }
@@ -165,27 +165,18 @@ fn eval_facing_geometry(
         }
     }
     if feature.orientation.length_squared() < 1e-12 {
-        uncertain.push(format!("{}: Feature-Normale fehlt", kind.label()));
+        uncertain.push(t!("geometry_quality.no_normal", op = kind.label()));
     }
     if !has_usable_boundary(feature)
         && feature.bounds.is_none()
         && !has_positive_lateral_dims(feature)
     {
-        uncertain.push(format!(
-            "{}: weder Kontur noch Abmessungen/Bounds zuverlässig",
-            kind.label()
-        ));
+        uncertain.push(t!("geometry_quality.no_contour_dims", op = kind.label()));
     } else if feature.geometry_uncertain && !has_usable_boundary(feature) {
         // Uncertain dims without wire — do not invent path region from AABB alone.
-        uncertain.push(format!(
-            "{}: geometry_uncertain ohne zuverlässige Wire-Kontur",
-            kind.label()
-        ));
+        uncertain.push(t!("geometry_quality.uncertain_no_wire", op = kind.label()));
     } else if feature.geometry_uncertain {
-        limited.push(format!(
-            "{}: Geometrie teilweise unsicher — Kontur vorhanden, Maße prüfen",
-            kind.label()
-        ));
+        limited.push(t!("geometry_quality.partly_uncertain", op = kind.label()));
     }
 }
 
@@ -198,7 +189,7 @@ fn eval_pocket_geometry(
         return;
     }
     if feature.dimensions.depth <= 1e-9 {
-        uncertain.push("Taschenfräsen: Tiefe fehlt oder unzuverlässig".into());
+        uncertain.push(t!("geometry_quality.pocket_depth").into());
     }
     if !has_usable_boundary(feature) {
         // Phase 7.1 exception, tightened in Phase 8: a missing wire is Limited
@@ -206,15 +197,12 @@ fn eval_pocket_geometry(
         // did not leave an AABB substitute or any other import measurement.
         match pocket_without_wire_status(feature) {
             Ok(()) => {
-                limited.push("Taschenfräsen: keine Wire-Kontur — explizite Maße, Limited".into())
+                limited.push(t!("geometry_quality.pocket_explicit").into())
             }
             Err(msg) => uncertain.push(msg.to_string()),
         }
     } else if feature.geometry_uncertain {
-        uncertain.push(
-            "Taschenfräsen: geometry_uncertain — Kontur/Maße nicht für Auto-Plan freigegeben"
-                .into(),
-        );
+        uncertain.push(t!("geometry_quality.pocket_uncertain_flag").into());
     }
 }
 
@@ -226,19 +214,19 @@ fn eval_contour_geometry(
     // A cylindrical boss has its exact circle.
     if !has_usable_boundary(feature) && feature.boss_outline().is_none() {
         if feature.geometry_uncertain || !has_positive_lateral_dims(feature) {
-            uncertain.push("Konturfräsen: keine zuverlässige Außenkontur".into());
+            uncertain.push(t!("geometry_quality.contour_no_outer").into());
         } else {
-            limited.push("Konturfräsen: Konturpolyline fehlt".into());
+            limited.push(t!("geometry_quality.contour_no_polyline").into());
         }
     } else if feature.geometry_uncertain {
-        uncertain.push("Konturfräsen: geometry_uncertain — Auto-Plan gesperrt".into());
+        uncertain.push(t!("geometry_quality.contour_uncertain").into());
     }
     // M38: a contour carried by a flat recessed face (floor outline) has its
     // material OUTSIDE the loop (the recess walls). The contour strategy offsets
     // outward only — it would cut into those walls. No automatic strategy.
     if is_inner_floor_contour(feature) {
         uncertain.push(
-            "Innenkontur (Bodenumriss einer Vertiefung): Material liegt außen — Konturfräsen versetzt nur nach außen; keine automatische Strategie".into(),
+            t!("geometry_quality.inner_floor").into(),
         );
     }
 }
@@ -279,16 +267,16 @@ fn eval_slot_geometry(
         return;
     }
     if feature.dimensions.depth <= 1e-9 {
-        uncertain.push("Nutfräsen: Tiefe fehlt".into());
+        uncertain.push(t!("geometry_quality.slot_depth").into());
     }
     if !has_usable_boundary(feature) {
         if feature.geometry_uncertain || !has_positive_lateral_dims(feature) {
-            uncertain.push("Nutfräsen: Kontur fehlt — keine AABB-Ersatzkontur".into());
+            uncertain.push(t!("geometry_quality.slot_no_contour").into());
         } else {
-            limited.push("Nutfräsen: keine Wire-Kontur".into());
+            limited.push(t!("geometry_quality.slot_no_wire").into());
         }
     } else if feature.geometry_uncertain {
-        uncertain.push("Nutfräsen: geometry_uncertain — Auto-Plan gesperrt".into());
+        uncertain.push(t!("geometry_quality.slot_uncertain").into());
     }
 }
 
@@ -301,21 +289,17 @@ fn eval_drill_geometry(
         return;
     }
     if feature.dimensions.primary <= 1e-9 {
-        uncertain.push("Bohren: Durchmesser fehlt — kein AABB-Fallback".into());
+        uncertain.push(t!("geometry_quality.drill_no_dia").into());
     }
     // Only conical countersinks require a taper angle — not plain stepped holes.
-    let is_countersink = feature.taper_angle_deg.is_some() || feature.name.contains("Senkung");
+    let is_countersink = feature.taper_angle_deg.is_some() || crate::i18n::contains_key(&feature.name, "recognition.countersink");
     // M32: cylindrical counterbore (B-Rep: coaxial cylinders, no cone) — a cone
     // angle does not apply. Still blocked: no flat-bottom counterbore strategy.
     let counterbore = crate::cam::finding_classification::Counterbore::from_feature(feature);
     if let Some(cb) = counterbore {
-        uncertain.push(format!(
-            "{}: zylindrische Senkstufe (B-Rep ohne Kegelfläche — kein Kegelwinkel erforderlich); \
-             Senkstufe mit Planboden: keine automatische Strategie (Flachsenker/Zirkularfräsen)",
-            cb.label_de()
-        ));
+        uncertain.push(t!("geometry_quality.counterbore", feature = cb.label_de()));
         if feature.geometry_uncertain {
-            uncertain.push("Flachsenkung: geometry_uncertain — Auto-Plan gesperrt".into());
+            uncertain.push(t!("geometry_quality.counterbore_uncertain").into());
         }
     } else if is_countersink {
         if feature
@@ -324,20 +308,20 @@ fn eval_drill_geometry(
             .is_none()
         {
             uncertain
-                .push("Senkung: Kegelwinkel fehlt — keine automatische Senkungsplanung".into());
+                .push(t!("geometry_quality.countersink_angle").into());
         }
         if feature.dimensions.depth <= 1e-9 {
-            uncertain.push("Senkung: Kegeltiefe fehlt".into());
+            uncertain.push(t!("geometry_quality.countersink_depth").into());
         }
         if feature.geometry_uncertain {
-            uncertain.push("Senkung: geometry_uncertain — Auto-Plan gesperrt".into());
+            uncertain.push(t!("geometry_quality.countersink_uncertain").into());
         }
     } else if feature.geometry_uncertain {
         // Plain hole with uncertain flag but known Ø from cylinder can still be Limited.
         if feature.dimensions.primary > 1e-9 {
-            limited.push("Bohrung: geometry_uncertain — Ø vorhanden, übrige Maße prüfen".into());
+            limited.push(t!("geometry_quality.hole_limited").into());
         } else {
-            uncertain.push("Bohrung: geometry_uncertain ohne Ø".into());
+            uncertain.push(t!("geometry_quality.hole_no_dia").into());
         }
     }
 }

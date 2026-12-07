@@ -41,7 +41,7 @@ pub fn plan_region_from_access(sub: &MachiningSubRegion, access: AccessClass) ->
         RegionSituation::UncertainGeometry => RegionPlan {
             region_id: sub.id,
             kind: RegionPlanKind::Uncertain,
-            reason: "Unsichere Geometrie".into(),
+            reason: t!("pocket.planner.uncertain_geometry").into(),
         },
         _ => match access {
             AccessClass::Uncertain => RegionPlan {
@@ -57,7 +57,7 @@ pub fn plan_region_from_access(sub: &MachiningSubRegion, access: AccessClass) ->
             AccessClass::Restricted | AccessClass::Accessible => RegionPlan {
                 region_id: sub.id,
                 kind: RegionPlanKind::Zigzag,
-                reason: format!("access={} — unabhängige Kandidaten", access.label_de()),
+                reason: t!("pocket.planner.independent", access = access.label_de()),
             },
         },
     }

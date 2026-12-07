@@ -81,15 +81,24 @@ pub fn quantize_toolpath(tp: &Toolpath, frame: &WcsFrame) -> Toolpath {
     out
 }
 
-#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeedContractError {
-    #[error("Feed-Wert 0 ist ungültig (nicht stillschweigend durch Default ersetzen)")]
     Zero,
-    #[error("negativer Feed-Wert ist ungültig")]
     Negative,
-    #[error("Feed-Wert ist nicht endlich (NaN/Inf)")]
     NonFinite,
 }
+
+impl std::fmt::Display for FeedContractError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Zero => t!("export.feed_zero"),
+            Self::Negative => t!("export.feed_negative"),
+            Self::NonFinite => t!("export.feed_non_finite"),
+        })
+    }
+}
+
+impl std::error::Error for FeedContractError {}
 
 /// Option A: inject [`DEFAULT_FEED_RATE`] where Feed lacks F; reject invalid Feed.
 /// Rapid stays outside material/feed semantics (field left unchanged except non-finite reject).
@@ -220,7 +229,7 @@ impl PreparedExport {
     pub fn prepare(world_cam: &Toolpath, frame: &WcsFrame) -> Result<Self, String> {
         frame.validate_rigid()?;
         if world_cam.points.is_empty() {
-            return Err("Bahn hat keine Punkte".into());
+            return Err(t!("export.err.empty").into());
         }
         let source_fingerprint = export_source_fingerprint(world_cam, frame);
         let mut work = world_cam.clone();
@@ -343,32 +352,26 @@ impl PreparedExport {
     pub fn validate_roundtrip(&mut self) -> Result<(), String> {
         let content = self.recompute_prepared_fingerprint()?;
         if content != self.prepared_export_fingerprint {
-            return Err("PreparedExport-Inhalt weicht vom erfassten Fingerprint ab".into());
+            return Err(t!("export.prepared_differs").into());
         }
         let text = self.format_gcode();
         let parsed = parse_cam_develop_export(&text).map_err(|e| e.to_string())?;
         if parsed.len() != self.wcs_points.len() {
-            return Err(format!(
-                "Parser-Punktzahl {} ≠ Export {}",
-                parsed.len(),
-                self.wcs_points.len()
-            ));
+            return Err(t!("export.parser_count", parsed = parsed.len(), export = self.wcs_points.len()));
         }
         let mut max_e = 0.0_f64;
         for (a, b) in self.wcs_points.iter().zip(parsed.iter()) {
             if a.motion != b.motion {
-                return Err("Parser-Bewegungsart weicht ab".into());
+                return Err(t!("export.parser_motion").into());
             }
             max_e = max_e.max((a.position - b.position).length());
         }
         if max_e > 1e-12 {
-            return Err(format!(
-                "Parser-WCS weicht um {max_e:.3e} mm von der vorbereiteten Exportbahn ab"
-            ));
+            return Err(t!("export.parser_wcs", e = format!("{max_e:.3e}")));
         }
         let bad = export_text_has_forbidden_motion(&text);
         if !bad.is_empty() {
-            return Err(format!("verbotene Modi: {bad:?}"));
+            return Err(t!("export.forbidden_modes", modes = format!("{bad:?}")));
         }
         self.seal_fingerprint = Some(content);
         self.validation_notes.push(format!(
@@ -403,7 +406,7 @@ impl PreparedExport {
         match self.cam_job_fingerprint {
             Some(j) if j == live_job => Ok(()),
             Some(_) => Err(crate::cam::job_identity::StaleReason::JobChanged.label_de()),
-            None => Err("PreparedExport ohne CAM-Auftragsbindung".into()),
+            None => Err(t!("export.no_job_binding").into()),
         }
     }
 }
@@ -451,15 +454,24 @@ pub struct ExportRoundtripReport {
     pub identical_count: bool,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum ExportParseError {
-    #[error("leerer G-Code")]
     Empty,
-    #[error("Zeile {line}: {msg}")]
     Parse { line: usize, msg: String },
-    #[error("Exportvertrag verletzt: {0}")]
     Contract(String),
 }
+
+impl std::fmt::Display for ExportParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => f.write_str(t!("export.parse.empty")),
+            Self::Parse { line, msg } => f.write_str(&t!("export.parse.line", line = line, msg = msg)),
+            Self::Contract(m) => f.write_str(&t!("export.parse.contract", m = m)),
+        }
+    }
+}
+
+impl std::error::Error for ExportParseError {}
 
 /// Independent reconstruction of a cam-develop export file.
 ///
@@ -497,7 +509,7 @@ pub fn parse_cam_develop_export(text: &str) -> Result<Vec<ToolpathPoint>, Export
                 let Some(g) = parse_int_word(token, 'G') else {
                     return Err(ExportParseError::Parse {
                         line: line_no,
-                        msg: format!("ungültiges G: {token}"),
+                        msg: t!("export.parse.bad_g", token = token),
                     });
                 };
                 match g {
@@ -506,27 +518,25 @@ pub fn parse_cam_develop_export(text: &str) -> Result<Vec<ToolpathPoint>, Export
                     17 => {}
                     20 => {
                         return Err(ExportParseError::Contract(
-                            "G20 (Zoll) — cam-develop exportiert nur G21".into(),
+                            t!("export.parse.g20").into(),
                         ));
                     }
                     21 => units_mm = true,
                     90 => absolute = true,
                     91 => {
                         return Err(ExportParseError::Contract(
-                            "G91 (inkrementell) — cam-develop exportiert nur G90".into(),
+                            t!("export.parse.g91").into(),
                         ));
                     }
                     94 => {}
                     2 | 3 => {
                         return Err(ExportParseError::Contract(
-                            "G2/G3 in der Exportausgabe — Arc-Rekonstruktion nicht zulässig".into(),
+                            t!("export.parse.arcs").into(),
                         ));
                     }
                     40 | 49 => {}
                     41 | 42 | 43 | 44 => {
-                        return Err(ExportParseError::Contract(format!(
-                            "Werkzeugkorrektur G{g} wird vom Export nicht ausgegeben"
-                        )));
+                        return Err(ExportParseError::Contract(t!("export.parse.cutter_comp", g = g)));
                     }
                     54 | 55 | 56 | 57 | 58 | 59 => {
                         // Coordinates are already in the chosen frame; a slot word
@@ -534,9 +544,7 @@ pub fn parse_cam_develop_export(text: &str) -> Result<Vec<ToolpathPoint>, Export
                         unsupported.push(format!("G{g}"));
                     }
                     61 | 64 => {
-                        return Err(ExportParseError::Contract(format!(
-                            "Bahnmodus G{g} — keine freigegebene Glättung/Exact-Stop-Garantie"
-                        )));
+                        return Err(ExportParseError::Contract(t!("export.parse.path_mode", g = g)));
                     }
                     _ => {
                         // Other G words do not move; record and continue.
@@ -570,21 +578,19 @@ pub fn parse_cam_develop_export(text: &str) -> Result<Vec<ToolpathPoint>, Export
                 || token.starts_with('K')
                 || token.starts_with('R')
             {
-                return Err(ExportParseError::Contract(format!(
-                    "Bogenparameter {token} — Export ist reine G0/G1-Polyline"
-                )));
+                return Err(ExportParseError::Contract(t!("export.parse.arc_word", token = token)));
             }
         }
 
         if xyz && have {
             if !units_mm {
                 return Err(ExportParseError::Contract(
-                    "Bewegung vor G21 — cam-develop verlangt Millimeter".into(),
+                    t!("export.parse.move_before_g21").into(),
                 ));
             }
             if !absolute {
                 return Err(ExportParseError::Contract(
-                    "Bewegung vor G90 — cam-develop verlangt Absolutmaß".into(),
+                    t!("export.parse.move_before_g90").into(),
                 ));
             }
             x = nx;

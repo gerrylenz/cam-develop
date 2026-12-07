@@ -418,14 +418,14 @@ fn face_emit_layers(
     // that lands in the rising stock — zig-zag rows keep an entry each.
     let tilted = b.frame.z.dot(DVec3::Z) < 1.0 - 1e-6;
     if job.face_pattern == crate::cam::operations::FacePattern::Spiral && tilted {
-        b.notes.push("Planfräsen: Spirale in geneigter Aufspannung nicht möglich — Zickzack".into());
+        b.notes.push(t!("toolpath_gen.face_spiral_tilted").into());
     } else if job.face_pattern == crate::cam::operations::FacePattern::Spiral {
         match face_spiral_levels(&region, &keepouts, so, tool_radius(job)) {
             Some(levels) => {
                 face_spiral_emit(job, b, &region, &keepouts, &levels, layers, z_prev0, retract, approach_z);
                 return Ok(());
             }
-            None => b.notes.push("Planfräsen: Spirale nicht möglich (kein Bereich nach dem Versatz) — Zickzack".into()),
+            None => b.notes.push(t!("toolpath_gen.face_spiral_no_region").into()),
         }
     }
 
@@ -1137,10 +1137,12 @@ fn uncut_error(cov: &super::adaptive::Coverage, r: f64) -> Result<(), ToolpathGe
         return Ok(());
     }
     let (x, y) = cov.uncut_at.unwrap_or((0.0, 0.0));
-    Err(ToolpathGenError::InvalidContour(format!(
-        "Adaptiv: der Kern räumt den Bereich nicht vollständig — {:.0} mm² von {:.0} mm² bleiben stehen \
-         (z. B. bei X {:.1} Y {:.1} in der Bearbeitungsebene)",
-        cov.uncut_area, cov.target_area, x, y
+    Err(ToolpathGenError::InvalidContour(t!(
+        "toolpath_gen.adaptive_uncut",
+        uncut = format!("{:.0}", cov.uncut_area),
+        target = format!("{:.0}", cov.target_area),
+        x = format!("{x:.1}"),
+        y = format!("{y:.1}")
     )))
 }
 
@@ -1526,10 +1528,11 @@ fn adaptive_clear_region(
     left_out = left_out.or(last.left_out.map(|p| (p, z_final)));
     if let Some(((x, y), z)) = left_out {
         let w = b.frame.world(DVec3::new(x, y, z));
-        b.notes.push(format!(
-            "Nur von außen: ein Teil ist nur von innen erreichbar und bleibt stehen (z. B. bei X {:.1} Y {:.1} Z {:.1}) \
-             — Einfahrt „Von außen, sonst Helix“ räumt ihn",
-            w.x, w.y, w.z
+        b.notes.push(t!(
+            "toolpath_gen.outside_only_left",
+            x = format!("{:.1}", w.x),
+            y = format!("{:.1}", w.y),
+            z = format!("{:.1}", w.z)
         ));
     }
     // Wall finishing next to material left standing would run into it:
@@ -1631,7 +1634,7 @@ fn emit_wall_finish(
     let gap = step.max(1.0);
     let clear = ad::offset(edge, -(r + aw + gap), true);
     let no_entry = || {
-        ToolpathGenError::InvalidContour("Wandschlichten: kein freier Einstieg im geräumten Bereich".into())
+        ToolpathGenError::InvalidContour(t!("toolpath_gen.wall_no_entry").into())
     };
     // Nearest point in the cleared area for `p` (lead-in / lead-out), within
     // the remaining wall material + gap.
@@ -1865,10 +1868,10 @@ pub(crate) fn adaptive_profile_engaged(
     // most of it standing. The contour pass cuts it (wider stock with its
     // outer rings) — with a note, never an incomplete adaptive path.
     if cov.incomplete(r) {
-        b.notes.push(format!(
-            "Adaptiv profilieren: der adaptive Kern lässt {:.0} mm² von {:.0} mm² stehen (schmales Materialband) \
-             — normale Konturbahn",
-            cov.uncut_area, cov.target_area
+        b.notes.push(t!(
+            "toolpath_gen.adaptive_profile_uncut",
+            uncut = format!("{:.0}", cov.uncut_area),
+            target = format!("{:.0}", cov.target_area)
         ));
         return contour_pass(job, b, rest);
     }
@@ -3449,9 +3452,7 @@ pub(crate) fn pocket_spiral_adaptive(
         return pocket_spiral(job, b);
     }
     if rest_pieces > 0 {
-        b.notes.push(format!(
-            "Restmaterial: {rest_pieces} kurze Bahnstück(e) an Inseln ohne Rampe und ohne seitlichen Einstieg ausgelassen"
-        ));
+        b.notes.push(t!("toolpath_gen.rest_pieces_skipped", n = rest_pieces));
     }
     linker.retract_out(b, job);
     Ok(())
@@ -3565,7 +3566,7 @@ pub(crate) fn pocket_clear(
 ) -> Result<(), ToolpathGenError> {
     if job.rough_finish == RoughFinish::Finish {
         if job.finish.wall_passes == 0 || job.finish.wall_step <= 1e-6 {
-            return Err(ToolpathGenError::InvalidContour("Wand schlichten ohne Wand-Schlichtgänge".into()));
+            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.wall_finish_no_passes").into()));
         }
         return pocket_wall_passes(job, b);
     }
@@ -3633,7 +3634,7 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
         return Ok(());
     }
     if job.feature.boundary_polyline.len() < 3 {
-        return Err(ToolpathGenError::InvalidContour("Wand-Schlichtgang ohne Taschenkontur".into()));
+        return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.wall_pass_no_contour").into()));
     }
     let local: Vec<(f64, f64)> = job
         .feature
@@ -3652,13 +3653,13 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
         let rem = (passes - k) as f64 * step;
         let comps = offset_closed_xy_inward_multi(&local, -(r + rem));
         let Some(mut ring) = comps.into_iter().max_by(|a, c| polygon_abs_area(a).total_cmp(&polygon_abs_area(c))) else {
-            return Err(ToolpathGenError::InvalidContour("Werkzeug passt nicht an die Taschenwand".into()));
+            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.tool_not_fit_wall").into()));
         };
         if ring.len() > 1 && ring.first() == ring.last() {
             ring.pop();
         }
         if ring.len() < 3 {
-            return Err(ToolpathGenError::InvalidContour("Werkzeug passt nicht an die Taschenwand".into()));
+            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.tool_not_fit_wall").into()));
         }
         if signed_area(&ring) < 0.0 {
             ring.reverse();
@@ -3707,7 +3708,7 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
         }
         b.push_local_role(DVec3::new(sx, sy, h0), MotionType::Feed, MoveRole::Plunge);
         if !ramp_into_chain(b, chain, z_prev, z) {
-            return Err(ToolpathGenError::InvalidContour("Wand-Schlichtgang ohne Länge".into()));
+            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.wall_pass_no_length").into()));
         }
         Ok(())
     };
@@ -3735,7 +3736,7 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
                     // layer above, then the ramp.
                     b.feed_local(DVec3::new(sx, sy, z_prev));
                     if !ramp_into_chain(b, &loop_xy, z_prev, z) {
-                        return Err(ToolpathGenError::InvalidContour("Wand-Schlichtgang ohne Länge".into()));
+                        return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.wall_pass_no_length").into()));
                     }
                 } else {
                     enter(b, &loop_xy, z_prev, z)?;
@@ -3793,7 +3794,7 @@ fn pocket_clear_area(
             // the spiral starts inside (helix) — not offered.
             if !outside_entries(job, b).is_empty() {
                 return Err(ToolpathGenError::InvalidContour(
-                    "offene Seite mit Einfahrt von außen: Zickzack statt Spirale".into(),
+                    t!("toolpath_gen.open_side_zigzag").into(),
                 ));
             }
             // Adaptive offset-ring spiral first; Archimedes only as fallback inside.
@@ -4107,21 +4108,15 @@ fn pocket_clear_area(
         return Err(ToolpathGenError::InvalidGeometry);
     }
     if rest_segments > 0 {
-        b.notes.push(format!(
-            "Restmaterial: {rest_segments} kurze Bahnstück(e) an Inseln ohne Rampe und ohne seitlichen Einstieg ausgelassen"
-        ));
+        b.notes.push(t!("toolpath_gen.rest_pieces_skipped", n = rest_segments));
     }
     if outside_layers > 0 {
-        b.notes.push(format!(
-            "{OUTSIDE_ENTRY_NOTE} {outside_layers} Ebene(n) beginnen neben der Tasche (senkrecht durch Luft, waagerecht hinein)"
-        ));
+        b.notes.push(t!("toolpath_gen.outside_entry_layers", n = outside_layers));
     }
     linker.retract_out(b, job);
     Ok(())
 }
 
-/// Note of a pocket path whose layers start from outside.
-pub(crate) const OUTSIDE_ENTRY_NOTE: &str = "Einfahrt von außen über die offene Seite:";
 
 /// An entry from outside in the cut frame (see `pocket_open_sides`).
 struct LocalEntry {
@@ -4682,10 +4677,7 @@ fn contour_outer_rings(
         o -= so;
     }
     let note = (blocked > 0.0).then(|| {
-        format!(
-            "Konturfräsen: an Sperrzonen bleibt Rohteil neben der Kontur stehen (bis {:.1} mm von der Kontur) — Stock-Räumen oder Adaptives Profilieren räumt es",
-            blocked + r
-        )
+        t!("toolpath_gen.contour_stock_left", d = format!("{:.1}", blocked + r))
     });
     Some(OuterRings { chains, note })
 }
@@ -4702,15 +4694,15 @@ fn tab_gaps(
     outward_sign: f64,
     z_final: f64,
 ) -> Result<(f64, Vec<(f64, f64)>), ToolpathGenError> {
-    let refuse = |why: &str| ToolpathGenError::KeepOutCollision(format!("Haltestege: {why}"));
+    let refuse = |why: &str| ToolpathGenError::KeepOutCollision(t!("toolpath_gen.tabs", why = why));
     let Some(stock) = job.stock_aabb else {
-        return Err(refuse("kein Rohteil"));
+        return Err(refuse(t!("toolpath_gen.tabs_no_stock")));
     };
     if b.frame.z.dot(DVec3::Z) < 0.999_999 {
-        return Err(refuse("nur mit senkrechter Werkzeugachse"));
+        return Err(refuse(t!("toolpath_gen.tabs_vertical_only")));
     }
     if !(tabs.count >= 2 && tabs.width >= 0.5 && tabs.height >= 0.2) {
-        return Err(refuse("mindestens 2 Stege, 0.5 mm breit, 0.2 mm hoch"));
+        return Err(refuse(t!("toolpath_gen.tabs_minimum")));
     }
     let under = stock.min.z - b.frame.origin.z;
     let top = under + tabs.height;
@@ -4719,7 +4711,7 @@ fn tab_gaps(
         return Ok((f64::NEG_INFINITY, Vec::new()));
     }
     if z_final > under + crate::cam::sacrificial_plate::REACH_TOL_MM {
-        return Err(refuse("Kontur trennt das Teil nicht ab"));
+        return Err(refuse(t!("toolpath_gen.tabs_not_through")));
     }
     let mut cum = vec![0.0_f64];
     for w in loop_xy.windows(2) {
@@ -4730,7 +4722,7 @@ fn tab_gaps(
     let pitch = total / tabs.count as f64;
     // At least one tool diameter of cut between two tabs.
     if pitch < gap + 2.0 * r {
-        return Err(refuse("zu viele oder zu breite Stege für diese Kontur"));
+        return Err(refuse(t!("toolpath_gen.tabs_too_many")));
     }
     let mut gaps: Vec<(f64, f64)> = Vec::new();
     for i in 0..tabs.count {
@@ -4744,7 +4736,7 @@ fn tab_gaps(
             want.clamp(gap * 0.5, total - gap * 0.5)
         };
         if gaps.last().is_some_and(|g| c - gap * 0.5 < g.1 + 2.0 * r) {
-            return Err(refuse("Stege liegen zu dicht beieinander"));
+            return Err(refuse(t!("toolpath_gen.tabs_too_close")));
         }
         // Stock beyond the kerf, over the whole width, holds the tab.
         for s in [c - tabs.width * 0.5, c, c + tabs.width * 0.5] {
@@ -4760,9 +4752,7 @@ fn tab_gaps(
                 0.0,
             ));
             if w.x < stock.min.x || w.x > stock.max.x || w.y < stock.min.y || w.y > stock.max.y {
-                return Err(refuse(&format!(
-                    "außerhalb der Fräsbahn fehlt Rohteil (mindestens {TAB_ANCHOR_MM:.0} mm nötig)"
-                )));
+                return Err(refuse(&t!("toolpath_gen.tabs_no_anchor", mm = format!("{TAB_ANCHOR_MM:.0}"))));
             }
         }
         gaps.push((c - gap * 0.5, c + gap * 0.5));
@@ -5070,9 +5060,9 @@ fn contour_loop_xy(job: &ToolpathJobSpec, b: &PathBuilder, offset: f64) -> Resul
     if !poly.is_empty() || !explicit_pocket_rect_allowed(job) {
         return Err(ToolpathGenError::InvalidContour(
             if poly.len() < 3 {
-                "Konturlinie fehlt (keine Ersatzkontur aus den Abmessungen)".into()
+                t!("toolpath_gen.contour_line_missing").into()
             } else {
-                "Werkzeug passt nicht um die Kontur".into()
+                t!("toolpath_gen.tool_not_fit_contour").into()
             },
         ));
     }
@@ -5352,15 +5342,16 @@ pub(crate) fn thread_mill(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<
         }
     }
     b.end_circle();
-    b.notes.push(format!(
-        "Gewinde {} {} {}, Länge {:.1} mm, Tiefe {:.3} mm, {} Durchgang/-gänge{}",
-        t.designation(),
-        if t.internal { "innen" } else { "außen" },
-        if t.right_hand { "rechts" } else { "links" },
-        t.length,
-        t.depth,
-        t.passes,
-        if t.starts > 1 { format!(", {}-gängig", t.starts) } else { String::new() }
+    let starts = if t.starts > 1 { t!("toolpath_gen.thread_starts", n = t.starts) } else { String::new() };
+    b.notes.push(t!(
+        "toolpath_gen.thread_note",
+        des = t.designation(),
+        side = if t.internal { t!("toolpath_gen.thread_internal") } else { t!("toolpath_gen.thread_external") },
+        hand = if t.right_hand { t!("toolpath_gen.thread_right") } else { t!("toolpath_gen.thread_left") },
+        len = format!("{:.1}", t.length),
+        depth = format!("{:.3}", t.depth),
+        passes = t.passes,
+        starts = starts
     ));
     if let Some(n) = thread::npt_crest_note(&t, &site) {
         b.notes.push(n);
@@ -5385,9 +5376,10 @@ pub(crate) fn drill_peck(
 
     for s in job.feature.hole_steps.iter().filter(|s| s.depth.abs() > 1e-6) {
         if s.diameter > 1e-6 && job.tool.diameter > s.diameter + 0.05 {
-            return Err(ToolpathGenError::KeepOutCollision(format!(
-                "Bohrer Ø{:.2} größer als Bohrungsstufe Ø{:.2}",
-                job.tool.diameter, s.diameter
+            return Err(ToolpathGenError::KeepOutCollision(t!(
+                "toolpath_gen.drill_wider_than_step",
+                d = format!("{:.2}", job.tool.diameter),
+                step = format!("{:.2}", s.diameter)
             )));
         }
     }

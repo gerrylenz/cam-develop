@@ -48,10 +48,7 @@ impl PathRepairResult {
             candidates_validated_clear: clear_n,
             chosen_score: Some(candidate.score),
             rejected_candidates: rejected,
-            message: format!(
-                "Repaired: {} · Revalidierung Clear/AllowedCut",
-                candidate.strategy.label_de()
-            ),
+            message: t!("repair.repaired", strategy = candidate.strategy.label_de()),
             analyze_ms: ms,
             preserved_original_reasons: preserved,
         }
@@ -96,7 +93,7 @@ impl PathRepairResult {
             candidates_validated_clear: 1,
             chosen_score: Some(CandidateScore::default()),
             rejected_candidates: Vec::new(),
-            message: "Repaired(Identity): Bahn bereits freigegeben — keine Änderung".into(),
+            message: t!("repair.identity").into(),
             analyze_ms: ms,
             preserved_original_reasons: Vec::new(),
         }

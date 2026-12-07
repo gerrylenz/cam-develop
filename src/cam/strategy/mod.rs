@@ -176,7 +176,7 @@ pub fn evaluate_strategy_with(
     let Some(align) = axis_align_cos(feature.orientation, tool_axis) else {
         d.push(
             StrategyVerdict::InsufficientlyChecked,
-            "Feature-Orientierung oder Werkzeugachse fehlt",
+            t!("strategy.no_axis"),
         );
         return d;
     };
@@ -193,7 +193,7 @@ pub fn evaluate_strategy_with(
                 // Phase 9: Adaptive must use a real contour — no AABB rectangle substitute.
                 d.push(
                     StrategyVerdict::Unsuitable,
-                    "Adaptives Räumen ohne Wire-Kontur — AABB-Ersatz verboten",
+                    t!("strategy.adaptive_no_wire"),
                 );
             }
         }
@@ -204,32 +204,32 @@ pub fn evaluate_strategy_with(
             if !matches!(feature.kind, FeatureKind::Hole | FeatureKind::Boss) {
                 d.push(
                     StrategyVerdict::Unsuitable,
-                    format!("Gewindefräsen nur an einer Bohrung oder einem Zapfen — Feature ist {}", feature.kind.label()),
+                    t!("strategy.thread.wrong_feature", kind = feature.kind.label()),
                 );
             } else if align.abs() < tol.axis_align_min {
-                d.push(StrategyVerdict::Unsuitable, "Gewindefräsen: Werkzeugachse nicht in der Gewindeachse".to_string());
+                d.push(StrategyVerdict::Unsuitable, t!("strategy.thread.axis").to_string());
                 d.indexed_setup_suggested = true;
             } else {
-                d.messages.push("Gewindefräsen: Helix in der Achse, Gewindefräser".into());
+                d.messages.push(t!("strategy.thread.ok").into());
             }
         }
         OperationKind::Chamfering => {
             if feature.kind != FeatureKind::Chamfer {
                 d.push(
                     StrategyVerdict::Unsuitable,
-                    format!("Fasen nur an einer Fase (Kachel Fasen) — Feature ist {}", feature.kind.label()),
+                    t!("strategy.chamfer.wrong_feature", kind = feature.kind.label()),
                 );
             } else if align.abs() < tol.axis_align_min {
                 d.push(
                     StrategyVerdict::Unsuitable,
-                    format!(
-                        "Fasen: Approach weicht {:.1}° von der Kantenachse ab (muss ≈ Achse sein)",
-                        d.tilt_to_axis_deg.unwrap_or(0.0)
+                    t!(
+                        "strategy.chamfer.tilt",
+                        tilt = format!("{:.1}", d.tilt_to_axis_deg.unwrap_or(0.0))
                     ),
                 );
                 d.indexed_setup_suggested = true;
             } else {
-                d.messages.push("Fasen: Kante quer zur Werkzeugachse, Fasenfräser".into());
+                d.messages.push(t!("strategy.chamfer.ok").into());
             }
         }
         OperationKind::ContourMilling => {
@@ -242,13 +242,13 @@ pub fn evaluate_strategy_with(
             if feature.kind != FeatureKind::Engraving {
                 d.push(
                     StrategyVerdict::Unsuitable,
-                    format!("Gravieren nur an einer Gravur — Feature ist {}", feature.kind.label()),
+                    t!("strategy.engrave.wrong_feature", kind = feature.kind.label()),
                 );
             } else if align.abs() < tol.axis_align_min {
-                d.push(StrategyVerdict::Unsuitable, "Gravieren: Werkzeugachse nicht senkrecht zum Gravurgrund".to_string());
+                d.push(StrategyVerdict::Unsuitable, t!("strategy.engrave.axis").to_string());
                 d.indexed_setup_suggested = true;
             } else {
-                d.messages.push("Gravieren: Mittellinie je Strich, Schaftfräser Ø ≤ Strichbreite".into());
+                d.messages.push(t!("strategy.engrave.ok").into());
             }
         }
         OperationKind::Drilling => {
@@ -259,18 +259,18 @@ pub fn evaluate_strategy_with(
             if align.abs() < tol.axis_align_soft {
                 d.push(
                     StrategyVerdict::Unsuitable,
-                    "3D-Schlichten: Setup-Achse nicht freigegeben (3+2/5-Achs außerhalb Umfang)",
+                    t!("strategy.threed.axis"),
                 );
                 d.indexed_setup_suggested = true;
             } else if feature.face_ids.is_empty() && feature.boundary_polyline.len() < 3 {
                 d.push(
                     StrategyVerdict::InsufficientlyChecked,
-                    "3D-Schlichten ohne Flächenreferenz",
+                    t!("strategy.threed.no_faces"),
                 );
             } else {
                 d.push(
                     StrategyVerdict::Suitable,
-                    "3D-Schlichten (Z-Level + Parallel) auf B-Rep",
+                    t!("strategy.threed.ok"),
                 );
             }
         }
@@ -294,10 +294,10 @@ fn eval_facing(
     if feature.kind != FeatureKind::PlanarFace {
         d.push(
             StrategyVerdict::Unsuitable,
-            format!(
-                "{} nur für Planflächen — Feature ist {}",
-                kind.label(),
-                feature.kind.label()
+            t!(
+                "strategy.face.wrong_feature",
+                op = kind.label(),
+                kind = feature.kind.label()
             ),
         );
         return;
@@ -311,11 +311,11 @@ fn eval_facing(
     if align.abs() < tol.axis_align_min {
         d.push(
             StrategyVerdict::Unsuitable,
-            format!(
-                "{}: Approach weicht {:.1}° von der Flächennormale ab (muss ≈ Normale sein, cos≥{:.2})",
-                kind.label(),
-                tilt,
-                tol.axis_align_min
+            t!(
+                "strategy.face.tilt",
+                op = kind.label(),
+                tilt = format!("{tilt:.1}"),
+                cos = format!("{:.2}", tol.axis_align_min)
             ),
         );
         return;
@@ -325,19 +325,12 @@ fn eval_facing(
     if align < tol.axis_align_min {
         d.push(
             StrategyVerdict::Unsuitable,
-            format!(
-                "{} nur von der freien Seite — Approach entgegen der Flächennormale (Umspannen)",
-                kind.label()
-            ),
+            t!("strategy.face.free_side", op = kind.label()),
         );
         return;
     }
 
-    d.messages.push(format!(
-        "{}: planar, Approach ≈ Flächennormale (Neigung zur Ref.-Achse {:.1}°)",
-        kind.label(),
-        tilt
-    ));
+    d.messages.push(t!("strategy.face.ok", op = kind.label(), tilt = format!("{tilt:.1}")));
 }
 
 /// 3-axis machine capability: can the spindle (`setup_axis`) execute `approach`?
@@ -378,7 +371,7 @@ pub fn evaluate_machine_capability_kin(
     let Some(align) = axis_align_cos(approach, setup_axis) else {
         d.push(
             StrategyVerdict::InsufficientlyChecked,
-            "Approach oder Setup-Achse fehlt (Maschinenfähigkeit)",
+            t!("strategy.machine.no_axis"),
         );
         return d;
     };
@@ -394,12 +387,12 @@ pub fn evaluate_machine_capability_kin(
                 crate::cam::machine_kinematics::OrientationReach::ThreeAxis { .. }
             )
         })
-        .map(|r| format!("Maschinenkinematik 3+1: {}", r.reason_de()));
+        .map(|r| t!("strategy.machine.kinematics", reason = r.reason_de()));
 
     if align < -tol.axis_align_min {
         d.push(
             StrategyVerdict::Unsuitable,
-            "Approach entgegengesetzt zur Setup-Spindel — Umspannen nötig (nicht 3-Achs-ausführbar)",
+            t!("strategy.machine.opposite"),
         );
         if let Some(n) = reach_note {
             d.messages.push(n);
@@ -413,10 +406,7 @@ pub fn evaluate_machine_capability_kin(
     if tilt_v > MACHINE_PARALLEL_MAX_DEG || align < tol.axis_align_min {
         d.push(
             StrategyVerdict::Limited,
-            format!(
-                "Geometrisch planbar entlang Feature-Normale, aber Setup-Spindel weicht {:.1}° ab — 3-Achs nicht ausführbar (3+2-Indexierung nötig, nicht freigeschaltet)",
-                tilt_v
-            ),
+            t!("strategy.machine.tilted", tilt = format!("{tilt_v:.1}")),
         );
         if let Some(n) = reach_note {
             d.messages.push(n);
@@ -425,10 +415,7 @@ pub fn evaluate_machine_capability_kin(
         return d;
     }
 
-    d.messages.push(format!(
-        "Maschinenfähigkeit: Approach ≈ Setup-Achse ({:.1}°)",
-        tilt_v
-    ));
+    d.messages.push(t!("strategy.machine.ok", tilt = format!("{tilt_v:.1}")));
     d
 }
 
@@ -441,10 +428,7 @@ fn eval_pocket(
     if feature.kind != FeatureKind::Pocket {
         d.push(
             StrategyVerdict::Unsuitable,
-            format!(
-                "Taschenfräsen nur für Taschen — Feature ist {}",
-                feature.kind.label()
-            ),
+            t!("strategy.pocket.wrong_feature", kind = feature.kind.label()),
         );
         return;
     }
@@ -455,37 +439,28 @@ fn eval_pocket(
     if abs_a < tol.axis_align_min {
         d.push(
             StrategyVerdict::Unsuitable,
-            format!(
-                "2,5D-Taschenfräsen ausgeschlossen: Boden/Approach weicht {:.1}° von der Werkzeugachse ab",
-                tilt
-            ),
+            t!("strategy.pocket.tilt", tilt = format!("{tilt:.1}")),
         );
         d.indexed_setup_suggested = true;
         d.messages.push(
-            "Geneigter Taschenboden: 3+2-Setup oder 3D-Strategie nötig (3D nicht verfügbar)".into(),
+            t!("strategy.pocket.tilted_floor").into(),
         );
         return;
     }
 
     if feature.face_ids.len() > 1 {
-        d.messages.push(format!(
-            "Hinweis: {} Flächen am Feature (ggf. Seitenwände/Draft)",
-            feature.face_ids.len()
-        ));
+        d.messages.push(t!("strategy.pocket.faces", n = feature.face_ids.len()));
     }
     if !feature.island_face_ids.is_empty() {
-        d.messages.push(format!(
-            "Inseln: {} Flächen — Insel-Clipping prüfen",
-            feature.island_face_ids.len()
-        ));
+        d.messages.push(t!("strategy.pocket.islands", n = feature.island_face_ids.len()));
         d.push(
             StrategyVerdict::Limited,
-            "Tasche mit Inseln — eingeschränkte Bahnstrategie",
+            t!("strategy.pocket.with_islands"),
         );
     }
 
     d.messages
-        .push(format!("Taschenfräsen: Approach zur Achse {:.1}°", tilt));
+        .push(t!("strategy.pocket.ok", tilt = format!("{tilt:.1}")));
 }
 
 fn eval_contour(
@@ -500,10 +475,7 @@ fn eval_contour(
     ) {
         d.push(
             StrategyVerdict::Limited,
-            format!(
-                "Konturfräsen auf {} — ungewöhnliche Zuordnung",
-                feature.kind.label()
-            ),
+            t!("strategy.contour.unusual", kind = feature.kind.label()),
         );
     }
     let abs_a = align.abs();
@@ -512,28 +484,19 @@ fn eval_contour(
     if abs_a < tol.axis_align_min {
         d.push(
             StrategyVerdict::Unsuitable,
-            format!(
-                "Kontur: Approach weicht {:.1}° von der Feature-Normale ab (muss ≈ Normale sein)",
-                d.tilt_to_axis_deg.unwrap_or(0.0)
-            ),
+            t!("strategy.contour.tilt", tilt = format!("{:.1}", d.tilt_to_axis_deg.unwrap_or(0.0))),
         );
         d.indexed_setup_suggested = true;
         return;
     }
-    d.messages.push(format!(
-        "Konturfräsen: Approach ≈ Feature-Normale ({:.1}°)",
-        d.tilt_to_axis_deg.unwrap_or(0.0)
-    ));
+    d.messages.push(t!("strategy.contour.ok", tilt = format!("{:.1}", d.tilt_to_axis_deg.unwrap_or(0.0))));
 }
 
 fn eval_slot(feature: &CamFeature, align: f64, tol: StrategyTolerances, d: &mut StrategyDecision) {
     if feature.kind != FeatureKind::Slot {
         d.push(
             StrategyVerdict::Unsuitable,
-            format!(
-                "Nutfräsen nur für Nuten — Feature ist {}",
-                feature.kind.label()
-            ),
+            t!("strategy.slot.wrong_feature", kind = feature.kind.label()),
         );
         return;
     }
@@ -543,7 +506,7 @@ fn eval_slot(feature: &CamFeature, align: f64, tol: StrategyTolerances, d: &mut 
     if abs_a < tol.axis_align_soft && abs_a > 0.15 {
         // Length nearly horizontal vs Z approach is OK for slots.
         d.messages
-            .push("Nut: Längsrichtung ≠ Toolachse (erwartet)".into());
+            .push(t!("strategy.slot.length_dir").into());
     }
     let _ = tol;
 }
@@ -552,10 +515,7 @@ fn eval_drill(feature: &CamFeature, align: f64, tol: StrategyTolerances, d: &mut
     if feature.kind != FeatureKind::Hole {
         d.push(
             StrategyVerdict::Unsuitable,
-            format!(
-                "Bohren nur für Bohrungen — Feature ist {}",
-                feature.kind.label()
-            ),
+            t!("strategy.drill.wrong_feature", kind = feature.kind.label()),
         );
         return;
     }
@@ -564,16 +524,13 @@ fn eval_drill(feature: &CamFeature, align: f64, tol: StrategyTolerances, d: &mut
     if abs_a < tol.axis_align_min {
         d.push(
             StrategyVerdict::Unsuitable,
-            format!(
-                "Bohren ausgeschlossen: Achse weicht {:.1}° von der Werkzeugachse ab",
-                tilt
-            ),
+            t!("strategy.drill.tilt", tilt = format!("{tilt:.1}")),
         );
         d.indexed_setup_suggested = true;
         return;
     }
     d.messages
-        .push(format!("Bohren: Achsausrichtung {:.1}°", tilt));
+        .push(t!("strategy.drill.ok", tilt = format!("{tilt:.1}")));
 }
 
 #[cfg(test)]

@@ -125,9 +125,17 @@ pub fn recognize_other_directions(
         let pose = DMat4::from_quat(turn) * pose0;
         let (mut tdoc, _) = crate::cad::step_importer::StepImporter::new(crate::cad::kernel::OcctKernel::new())
             .import_posed(&doc.source_path, 0.2, Some(pose))
-            .map_err(|e| format!("Erkennung aus Richtung ({:.2},{:.2},{:.2}): {e}", d.x, d.y, d.z))?;
+            .map_err(|e| {
+                t!(
+                    "recognition.direction_failed",
+                    x = format!("{:.2}", d.x),
+                    y = format!("{:.2}", d.y),
+                    z = format!("{:.2}", d.z),
+                    e = e
+                )
+            })?;
         if tdoc.bodies.len() != doc.bodies.len() {
-            return Err("Erkennung je Richtung: andere Körperzahl im gedrehten Import".into());
+            return Err(t!("recognition.direction_body_count").into());
         }
         let report = super::recognize_features(&mut tdoc, ids)?;
         out.directions += 1;

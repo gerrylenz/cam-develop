@@ -35,7 +35,7 @@ impl LinuxCncPost {
         if !self.safe_z.is_finite()
             || !(self.spindle_start_s.is_finite() && self.spindle_start_s >= 0.0)
         {
-            return Err("LinuxCNC: ungültige Anfahrhöhe oder Hochlaufzeit".into());
+            return Err(t!("post.bad_safe_z").into());
         }
         let mut out = String::with_capacity(text.len() + 512);
         let (mut header, mut tool_seen, mut moved) = (false, false, false);
@@ -48,7 +48,7 @@ impl LinuxCncPost {
             }
             if body.starts_with('T') && body.ends_with("M6") {
                 if tool_seen || moved {
-                    return Err("LinuxCNC: Werkzeugwechsel in der Bahn".into());
+                    return Err(t!("post.tool_change_in_path").into());
                 }
                 tool_seen = true;
                 continue;
@@ -57,10 +57,10 @@ impl LinuxCncPost {
                 moved = true;
                 let mut w = body.split_whitespace().skip(1);
                 let (Some(x), Some(y)) = (w.next(), w.next()) else {
-                    return Err("LinuxCNC: erster Satz ohne X/Y".into());
+                    return Err(t!("post.first_block_no_xy").into());
                 };
                 if !y.starts_with('Y') {
-                    return Err("LinuxCNC: erster Satz ohne X/Y".into());
+                    return Err(t!("post.first_block_no_xy").into());
                 }
                 let z = self.safe_z;
                 out.push_str(&format!(
@@ -73,12 +73,12 @@ impl LinuxCncPost {
                 out.push_str(&format!("G64 P{PATH_TOLERANCE_MM:.4} Q0\n"));
                 match self.tool_change {
                     crate::cam::tool_library::ToolChangeMode::ManualTouchOff => out.push_str(&format!(
-                        "(MSG, {}: eingespannt und Z angetastet? Weiter mit Resume)\nM0\n",
-                        comment_text(&self.tool_label)
+                        "(MSG, {})\nM0\n",
+                        t!("post.manual_change_msg", tool = comment_text(&self.tool_label))
                     )),
                     crate::cam::tool_library::ToolChangeMode::M6ToolTable => {
                         let Some(n) = self.tool_number else {
-                            return Err("LinuxCNC: Werkzeugwechsel mit M6 braucht eine T-Nummer".into());
+                            return Err(t!("post.m6_needs_t").into());
                         };
                         out.push_str(&format!("({})\nT{n} M6\nG43 H{n}\n", comment_text(&self.tool_label)));
                     }
@@ -89,7 +89,7 @@ impl LinuxCncPost {
             }
         }
         if !header || !moved {
-            return Err("LinuxCNC: Kopf oder erste Bewegung nicht gefunden".into());
+            return Err(t!("post.no_header").into());
         }
         Ok(out)
     }

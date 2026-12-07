@@ -90,7 +90,7 @@ pub fn defaults_for_kind(
 /// Gravieren: along the stroke centre lines, layers ≤ ap, pendulum ramp
 /// along the stroke (accepted 2026-12-06); cutting values by formula.
 pub fn engraving_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
-    let mut op = CamOperation::base(id, OperationKind::Engraving, "Gravieren", feature_id);
+    let mut op = CamOperation::base(id, OperationKind::Engraving, OperationKind::Engraving.label(), feature_id);
     op.stepdown = 0.2;
     op.stepover = 0.0;
     op.feed_rate = 300.0;
@@ -102,7 +102,7 @@ pub fn engraving_defaults(id: OperationId, feature_id: FeatureId) -> CamOperatio
 
 /// Gewindefräsen: one ride per radial pass; feed and speed from the tool.
 pub fn thread_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
-    let mut op = CamOperation::base(id, OperationKind::ThreadMilling, "Gewindefräsen", feature_id);
+    let mut op = CamOperation::base(id, OperationKind::ThreadMilling, OperationKind::ThreadMilling.label(), feature_id);
     op.stepdown = 0.0;
     op.stepover = 0.0;
     op.feed_rate = 300.0;

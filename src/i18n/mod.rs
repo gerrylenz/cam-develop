@@ -152,6 +152,28 @@ pub fn has(key: &str) -> bool {
     table(lang()).contains_key(key) || table(Lang::De).contains_key(key)
 }
 
+/// The fixed start of `key`'s text in every language (up to the first
+/// placeholder). For texts that code recognizes again later.
+fn prefixes(key: &str) -> impl Iterator<Item = &'static str> + '_ {
+    Lang::ALL.into_iter().filter_map(move |l| {
+        let text = table(l).get(key)?;
+        let head = &text[..text.find('{').unwrap_or(text.len())];
+        (!head.is_empty()).then_some(head)
+    })
+}
+
+/// `text` begins like `key`'s text in any language (up to its first
+/// placeholder), e.g. a note made before the language was switched.
+pub fn starts_with_key(text: &str, key: &str) -> bool {
+    prefixes(key).any(|p| text.starts_with(p))
+}
+
+/// `text` contains `key`'s text (up to its first placeholder) in any
+/// language.
+pub fn contains_key(text: &str, key: &str) -> bool {
+    prefixes(key).any(|p| text.contains(p))
+}
+
 #[cold]
 fn missing(key: &str) -> &'static str {
     static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());

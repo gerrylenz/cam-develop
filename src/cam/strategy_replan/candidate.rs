@@ -22,7 +22,7 @@ impl StrategyReplanCandidate {
             path,
             coverage,
             score: ReplanScore::default(),
-            notes: vec!["Unverändert — kollisionsfrei".into()],
+            notes: vec![t!("replan.note.unchanged").into()],
             residual_region_mm: 0.0,
         }
     }

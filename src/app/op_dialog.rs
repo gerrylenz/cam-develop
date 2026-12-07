@@ -313,8 +313,8 @@ impl AppState {
         // „Nichts zu fräsen“ is a result of the old inputs as well.
         let had_note = crate::cam::session::nothing_to_cut_note(op).is_some();
         op.strategy_notes.retain(|n| {
-            !n.starts_with(crate::cam::session::NOTHING_TO_CUT_NOTE)
-                && !n.starts_with(crate::cam::engagement_angle::NOTE_PREFIX)
+            !crate::i18n::starts_with_key(n, crate::cam::session::NOTHING_TO_CUT_NOTE)
+                && !crate::i18n::starts_with_key(n, crate::cam::engagement_angle::NOTE_PREFIX_KEY)
         });
         let tid = op.toolpath_id.take();
         self.cam.engagement_reports.remove(&id);

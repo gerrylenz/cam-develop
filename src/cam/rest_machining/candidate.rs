@@ -51,19 +51,19 @@ pub enum RestMachiningStatus {
 impl RestMachiningStatus {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Feasible => "Restbearbeitung möglich",
-            Self::Limited => "eingeschränkt möglich",
-            Self::NoSuitableTool => "Kein geeignetes Werkzeug",
-            Self::NoSupportedStrategy => "Keine unterstützte Strategie",
-            Self::MachineCapabilityLimited => "Maschinell nicht ausführbar",
-            Self::GeometryInsufficient => "Geometrie unzureichend",
-            Self::ToolTooLarge => "Werkzeug zu groß",
-            Self::InsufficientSafeRegion => "Sichere Bearbeitungsfläche unzureichend",
-            Self::ToolReachInsufficient => "Schneidenlänge unzureichend",
-            Self::PocketGeometryOpen => "Pocket-Kontur offen",
-            Self::PocketGeometrySelfIntersecting => "Pocket-Kontur selbstüberschneidend",
-            Self::PocketTopologyInvalid => "Pocket-Topologie ungültig",
-            Self::Rejected => "Abgelehnt",
+            Self::Feasible => t!("rest.candidate.st_feasible"),
+            Self::Limited => t!("rest.candidate.st_limited"),
+            Self::NoSuitableTool => t!("rest.candidate.no_tool"),
+            Self::NoSupportedStrategy => t!("rest.candidate.no_strategy"),
+            Self::MachineCapabilityLimited => t!("rest.candidate.st_machine"),
+            Self::GeometryInsufficient => t!("rest.candidate.st_geometry"),
+            Self::ToolTooLarge => t!("rest.candidate.st_too_large"),
+            Self::InsufficientSafeRegion => t!("rest.candidate.st_safe_region"),
+            Self::ToolReachInsufficient => t!("rest.candidate.st_reach"),
+            Self::PocketGeometryOpen => t!("rest.candidate.st_pocket_open"),
+            Self::PocketGeometrySelfIntersecting => t!("rest.candidate.st_pocket_self"),
+            Self::PocketTopologyInvalid => t!("rest.candidate.st_pocket_topo"),
+            Self::Rejected => t!("rest.candidate.st_rejected"),
         }
     }
 }
@@ -102,34 +102,34 @@ pub enum RestCandidateReject {
 impl RestCandidateReject {
     pub fn label_de(&self) -> String {
         match self {
-            Self::NoSuitableTool => "Kein geeignetes Werkzeug".into(),
-            Self::NoSupportedStrategy => "Keine unterstützte Strategie".into(),
+            Self::NoSuitableTool => t!("rest.candidate.no_tool").into(),
+            Self::NoSupportedStrategy => t!("rest.candidate.no_strategy").into(),
             Self::MachineCapabilityLimited { tilt_deg } => {
-                format!(
-                    "Maschinell nicht ausführbar (Neigung {tilt_deg:.1}° — 3+2 nicht freigegeben)"
-                )
+                t!("rest.candidate.rj_machine", tilt = format!("{tilt_deg:.1}"))
             }
-            Self::GeometryInsufficient { reason } => format!("Geometrie: {reason}"),
+            Self::GeometryInsufficient { reason } => t!("rest.candidate.rj_geometry", reason = reason),
             Self::UnsupportedToolProfile => {
-                "Werkzeugprofil Unsupported (BullMill / flute_length < R)".into()
+                t!("rest.candidate.rj_profile").into()
             }
-            Self::EmptyBoundary => "Keine Zell-Silhouette (Boundary < 3 Punkte)".into(),
+            Self::EmptyBoundary => t!("rest.candidate.rj_empty_boundary").into(),
             Self::ToolTooLarge {
                 diameter_mm,
                 safe_width_mm,
                 required_erode_mm,
-            } => format!(
-                "Werkzeug Ø{diameter_mm:.1} zu groß (sichere Breite {safe_width_mm:.1} mm, \
-                 Erosion {required_erode_mm:.1} mm)"
+            } => t!(
+                "rest.candidate.rj_too_large",
+                d = format!("{diameter_mm:.1}"),
+                width = format!("{safe_width_mm:.1}"),
+                erode = format!("{required_erode_mm:.1}")
             ),
             Self::InsufficientSafeRegion {
                 diameter_mm,
                 reason,
             } => {
-                format!("Ø{diameter_mm:.1}: unzureichende sichere Fläche — {reason}")
+                t!("rest.candidate.rj_safe_region", d = format!("{diameter_mm:.1}"), reason = reason)
             }
             Self::ToolReachInsufficient { flute_mm, depth_mm } => {
-                format!("Schneidenlänge {flute_mm:.1} < Tiefe {depth_mm:.1} mm")
+                t!("rest.candidate.rj_reach", flute = format!("{flute_mm:.1}"), depth = format!("{depth_mm:.1}"))
             }
             Self::PocketGeometry { status, reason } => {
                 format!("{} — {reason}", status.label_de())
@@ -383,11 +383,12 @@ fn evaluate_tool_strategies(
     // StockClearing: compact filled regions without islands.
     if !region.has_inners() && region.fill_factor >= 0.45 {
         let mut c = evaluate_stock_clear(comp, rest, tool, body_id, spindle_axis, region);
-        c.notes.push(format!(
-            "Klasse {} → StockClearing{}",
-            class.label_de(),
-            if class_prefers(OperationKind::StockClearing) {
-                " (bevorzugt)"
+        c.notes.push(t!(
+            "rest.candidate.class_to",
+            class = class.label_de(),
+            strategy = "StockClearing",
+            preferred = if class_prefers(OperationKind::StockClearing) {
+                t!("rest.candidate.preferred")
             } else {
                 ""
             }
@@ -404,11 +405,12 @@ fn evaluate_tool_strategies(
             || class_prefers(OperationKind::PocketMilling);
         if pocket_fit {
             let mut c = evaluate_pocket(comp, rest, tool, body_id, spindle_axis, region);
-            c.notes.push(format!(
-                "Klasse {} → Pocket{}",
-                class.label_de(),
-                if class_prefers(OperationKind::PocketMilling) {
-                    " (bevorzugt)"
+            c.notes.push(t!(
+                "rest.candidate.class_to",
+                class = class.label_de(),
+                strategy = "Pocket",
+                preferred = if class_prefers(OperationKind::PocketMilling) {
+                    t!("rest.candidate.preferred")
                 } else {
                     ""
                 }
@@ -425,13 +427,13 @@ fn evaluate_tool_strategies(
             || class_prefers(OperationKind::ContourMilling);
         if contour_fit {
             let prefer = if class_prefers(OperationKind::ContourMilling) {
-                " (bevorzugt)"
+                t!("rest.candidate.preferred")
             } else {
                 ""
             };
             for mut c in evaluate_contour_bands(comp, rest, tool, body_id, spindle_axis, region) {
                 c.notes
-                    .push(format!("Klasse {} → Contour{prefer}", class.label_de()));
+                    .push(t!("rest.candidate.class_to", class = class.label_de(), strategy = "Contour", preferred = prefer));
                 out.push(c);
             }
         }
@@ -446,13 +448,13 @@ fn evaluate_tool_strategies(
             || !narrow;
         if adaptive_fit {
             let prefer = if class_prefers(OperationKind::AdaptiveClearing) {
-                " (bevorzugt)"
+                t!("rest.candidate.preferred")
             } else {
                 ""
             };
             for mut c in evaluate_adaptive_bands(comp, rest, tool, body_id, spindle_axis, region) {
                 c.notes
-                    .push(format!("Klasse {} → Adaptive{prefer}", class.label_de()));
+                    .push(t!("rest.candidate.class_to", class = class.label_de(), strategy = "Adaptive", preferred = prefer));
                 out.push(c);
             }
         }
@@ -545,12 +547,12 @@ fn evaluate_pocket(
     region: &RestRegion2D,
 ) -> RestMachiningCandidate {
     let mut notes = region.notes.clone();
-    notes.push(format!(
-        "Pocket-Kontur: {} · fill={:.2} · concave={} · inners={}",
-        region.status.label_de(),
-        region.fill_factor,
-        region.concave,
-        region.inners.len()
+    notes.push(t!(
+        "rest.candidate.pocket_contour",
+        status = region.status.label_de(),
+        fill = format!("{:.2}", region.fill_factor),
+        concave = region.concave,
+        inners = region.inners.len()
     ));
     let approach = spindle_axis;
     let z_span = (comp.z_max - comp.z_min)
@@ -569,8 +571,10 @@ fn evaluate_pocket(
     let primary = comp.principal_extent.x.max(1.0);
     let secondary = comp.principal_extent.y.max(1.0);
     let safe_width = primary.min(secondary);
-    notes.push(format!(
-        "Pocket-Boden +{floor_pad:.2} mm über z_min (Tiefe {depth:.2} mm)"
+    notes.push(t!(
+        "rest.candidate.pocket_floor",
+        pad = format!("{floor_pad:.2}"),
+        depth = format!("{depth:.2}")
     ));
 
     if let Some(r) = tool_common_reject(tool, depth, region, approach, origin, comp) {
@@ -595,7 +599,7 @@ fn evaluate_pocket(
             status,
             Some(RestCandidateReject::PocketGeometry {
                 status: region.status,
-                reason: "Kontur für Pocket nicht verwendbar".into(),
+                reason: t!("rest.candidate.pocket_unusable").into(),
             }),
             Some(OperationKind::PocketMilling),
             Some(tool),
@@ -650,7 +654,7 @@ fn evaluate_pocket(
             RestMachiningStatus::InsufficientSafeRegion,
             Some(RestCandidateReject::InsufficientSafeRegion {
                 diameter_mm: tool.diameter,
-                reason: "Pocket-Außenkontur nach Pad-Erosion leer".into(),
+                reason: t!("rest.candidate.pocket_outer_empty").into(),
             }),
             Some(OperationKind::PocketMilling),
             Some(tool),
@@ -676,9 +680,10 @@ fn evaluate_pocket(
         })
         .filter(|p| p.len() >= 3)
         .collect();
-    notes.push(format!(
-        "Insel-Keepout +{island_grow:.2} mm · {} Innenkontur(en)",
-        inners.len()
+    notes.push(t!(
+        "rest.candidate.island_keepout",
+        grow = format!("{island_grow:.2}"),
+        n = inners.len()
     ));
     let feature = make_pocket_feature(
         comp,
@@ -750,9 +755,9 @@ fn evaluate_stock_clear(
 
     // Rings without reconstructed inners must not use StockClearing.
     if region.fill_factor < 0.45 {
-        notes.push(format!(
-            "Fill {:.2} < 0.45 — StockClearing würde Hohlraum überdecken",
-            region.fill_factor
+        notes.push(t!(
+            "rest.candidate.fill_low",
+            fill = format!("{:.2}", region.fill_factor)
         ));
         return base_cand(
             comp,
@@ -760,7 +765,7 @@ fn evaluate_stock_clear(
             origin,
             RestMachiningStatus::NoSupportedStrategy,
             Some(RestCandidateReject::GeometryInsufficient {
-                reason: "Ring/Hohlraum — StockClearing ungeeignet (Pocket prüfen)".into(),
+                reason: t!("rest.candidate.ring_cavity").into(),
             }),
             Some(OperationKind::StockClearing),
             Some(tool),
@@ -807,7 +812,7 @@ fn evaluate_stock_clear(
             RestMachiningStatus::InsufficientSafeRegion,
             Some(RestCandidateReject::InsufficientSafeRegion {
                 diameter_mm: tool.diameter,
-                reason: "Silhouette nach Erosion leer".into(),
+                reason: t!("rest.candidate.silhouette_empty").into(),
             }),
             Some(OperationKind::StockClearing),
             Some(tool),
@@ -992,10 +997,10 @@ fn evaluate_adaptive_bands(
     let depth_plan = plan_contour_depths(comp, rest, &frame, floor_skin);
     let mut shared = region.notes.clone();
     shared.extend(depth_plan.notes.iter().cloned());
-    shared.push(format!(
-        "Adaptive Mehrband-Z: {} Band/Bänder · extract={:.2} ms",
-        depth_plan.bands.len(),
-        depth_plan.extract_ms
+    shared.push(t!(
+        "rest.candidate.adaptive_multiband",
+        n = depth_plan.bands.len(),
+        ms = format!("{:.2}", depth_plan.extract_ms)
     ));
     if depth_plan.bands.is_empty() {
         let origin = DVec3::new(comp.centroid.x, comp.centroid.y, comp.z_min);
@@ -1006,7 +1011,7 @@ fn evaluate_adaptive_bands(
             RestMachiningStatus::GeometryInsufficient,
             Some(RestCandidateReject::PocketGeometry {
                 status: region.status,
-                reason: "Adaptive: keine Z-Bänder".into(),
+                reason: t!("rest.candidate.adaptive_no_bands").into(),
             }),
             Some(OperationKind::AdaptiveClearing),
             Some(tool),
@@ -1090,10 +1095,7 @@ fn evaluate_adaptive_one_band(
             status,
             Some(RestCandidateReject::PocketGeometry {
                 status: region.status,
-                reason: format!(
-                    "Adaptive-Band {}: unsichere Topologie — kein Nachbarband-Ersatz",
-                    band.band_id
-                ),
+                reason: t!("rest.candidate.adaptive_band_topology", band = band.band_id),
             }),
             Some(OperationKind::AdaptiveClearing),
             Some(tool),
@@ -1148,10 +1150,7 @@ fn evaluate_adaptive_one_band(
             RestMachiningStatus::InsufficientSafeRegion,
             Some(RestCandidateReject::InsufficientSafeRegion {
                 diameter_mm: tool.diameter,
-                reason: format!(
-                    "Adaptive-Band {}: Parallel-Inset fehlgeschlagen",
-                    band.band_id
-                ),
+                reason: t!("rest.candidate.adaptive_band_inset_failed", band = band.band_id),
             }),
             Some(OperationKind::AdaptiveClearing),
             Some(tool),
@@ -1162,9 +1161,11 @@ fn evaluate_adaptive_one_band(
             notes,
         ));
     };
-    notes.push(format!(
-        "Adaptive-Band {}: Parallel-Inset ok · Face-Origin z={:.3} · Tiefe {depth:.2}",
-        band.band_id, origin.z
+    notes.push(t!(
+        "rest.candidate.adaptive_band_inset_ok",
+        band = band.band_id,
+        z = format!("{:.3}", origin.z),
+        depth = format!("{depth:.2}")
     ));
     let outer: Vec<DVec3> = p;
 
@@ -1178,9 +1179,10 @@ fn evaluate_adaptive_one_band(
         match parallel_grow_inner_world(&lifted, &frame, origin.z, r_tool) {
             Some(g) if g.len() >= 3 => inners.push(g),
             _ => {
-                notes.push(format!(
-                    "Adaptive-Band {} Insel {i}: Grow fehlgeschlagen — Rohkontur Keep-out",
-                    band.band_id
+                notes.push(t!(
+                    "rest.candidate.adaptive_island_grow_failed",
+                    band = band.band_id,
+                    i = i
                 ));
                 inners.push(lifted);
             }
@@ -1237,16 +1239,16 @@ fn evaluate_contour_bands(
     let depth_plan = plan_contour_depths(comp, rest, &frame, floor_skin);
     let mut shared_notes = region.notes.clone();
     shared_notes.extend(depth_plan.notes.iter().cloned());
-    shared_notes.push(format!(
-        "Mehrband-Z: {} Band/Bänder · extract={:.2} ms",
-        depth_plan.bands.len(),
-        depth_plan.extract_ms
+    shared_notes.push(t!(
+        "rest.candidate.multiband",
+        n = depth_plan.bands.len(),
+        ms = format!("{:.2}", depth_plan.extract_ms)
     ));
 
     if depth_plan.bands.is_empty() {
         let origin = DVec3::new(comp.centroid.x, comp.centroid.y, comp.z_max);
         let mut notes = shared_notes;
-        notes.push(depth_plan.reject.unwrap_or("keine Z-Bänder").to_string());
+        notes.push(depth_plan.reject.unwrap_or(t!("rest.candidate.no_bands")).to_string());
         return vec![base_cand(
             comp,
             approach,
@@ -1254,7 +1256,7 @@ fn evaluate_contour_bands(
             RestMachiningStatus::GeometryInsufficient,
             Some(RestCandidateReject::PocketGeometry {
                 status: region.status,
-                reason: "Contour-Tiefenplanung: keine Z-Bänder".into(),
+                reason: t!("rest.candidate.contour_no_bands").into(),
             }),
             Some(OperationKind::ContourMilling),
             Some(tool),
@@ -1310,9 +1312,11 @@ fn evaluate_contour_one_band(
     let secondary = comp.principal_extent.y.max(1.0);
     let safe_width = primary.min(secondary);
     let frame = CutFrame::from_approach(origin, approach);
-    notes.push(format!(
-        "Band-Face z={:.3} · Tiefe {depth:.2} mm · floor={:.3}",
-        band.z_max_mm, band.z_min_mm
+    notes.push(t!(
+        "rest.candidate.band_face",
+        z = format!("{:.3}", band.z_max_mm),
+        depth = format!("{depth:.2}"),
+        floor = format!("{:.3}", band.z_min_mm)
     ));
 
     let tag = |mut c: RestMachiningCandidate| -> RestMachiningCandidate {
@@ -1340,10 +1344,7 @@ fn evaluate_contour_one_band(
             status,
             Some(RestCandidateReject::PocketGeometry {
                 status: region.status,
-                reason: format!(
-                    "Band {}: Kontur nicht verwendbar (kein Ersatz durch Nachbarband)",
-                    band.band_id
-                ),
+                reason: t!("rest.candidate.band_contour_unusable", band = band.band_id),
             }),
             Some(OperationKind::ContourMilling),
             Some(tool),
@@ -1394,7 +1395,7 @@ fn evaluate_contour_one_band(
     let outer_src = lift_z(&region.outer);
     let outer = match parallel_inset_outer_world(&outer_src, &frame, origin.z, erode) {
         Some(p) if p.len() >= 3 => {
-            notes.push(format!("Band {}: Parallel-Inset ok", band.band_id));
+            notes.push(t!("rest.candidate.band_inset_ok", band = band.band_id));
             p
         }
         _ => {
@@ -1405,10 +1406,7 @@ fn evaluate_contour_one_band(
                 RestMachiningStatus::InsufficientSafeRegion,
                 Some(RestCandidateReject::InsufficientSafeRegion {
                     diameter_mm: tool.diameter,
-                    reason: format!(
-                        "Band {}: Parallel-Inset fehlgeschlagen — kein Nachbarband-Ersatz",
-                        band.band_id
-                    ),
+                    reason: t!("rest.candidate.band_inset_failed", band = band.band_id),
                 }),
                 Some(OperationKind::ContourMilling),
                 Some(tool),
@@ -1431,19 +1429,20 @@ fn evaluate_contour_one_band(
         match parallel_grow_inner_world(&lifted, &frame, origin.z, r_tool) {
             Some(g) if g.len() >= 3 => inners.push(g),
             _ => {
-                notes.push(format!(
-                    "Band {} Innenkontur {i}: Grow fehlgeschlagen — Rohkontur Keep-out",
-                    band.band_id
+                notes.push(t!(
+                    "rest.candidate.band_inner_grow_failed",
+                    band = band.band_id,
+                    i = i
                 ));
                 inners.push(lifted);
             }
         }
     }
     if !inners.is_empty() {
-        notes.push(format!(
-            "Band {} Keep-outs: {} Innenkontur(en)",
-            band.band_id,
-            inners.len()
+        notes.push(t!(
+            "rest.candidate.band_keepouts",
+            band = band.band_id,
+            n = inners.len()
         ));
     }
 
@@ -1633,7 +1632,7 @@ fn make_pocket_feature(
         step_thread: None,
         id: FeatureId(comp.id.0.saturating_mul(1000).max(1)),
         kind: FeatureKind::Pocket,
-        name: format!("Rest-Pocket {}", comp.id.0),
+        name: t!("rest.candidate.feat_pocket", id = comp.id.0),
         body_id,
         face_ids: Vec::new(),
         edge_ids: Vec::new(),
@@ -1681,7 +1680,7 @@ fn make_face_feature(
         step_thread: None,
         id: FeatureId(comp.id.0.saturating_mul(1000).max(1)),
         kind: FeatureKind::PlanarFace,
-        name: format!("Restkomponente {}", comp.id.0),
+        name: t!("rest.candidate.feat_component", id = comp.id.0),
         body_id,
         face_ids: Vec::new(),
         edge_ids: Vec::new(),
@@ -1738,7 +1737,7 @@ fn make_adaptive_feature(
                 .max(1),
         ),
         kind: FeatureKind::PlanarFace,
-        name: format!("Rest-Adaptive {} Band {}", comp.id.0, band_id),
+        name: t!("rest.candidate.feat_adaptive", id = comp.id.0, band = band_id),
         body_id,
         face_ids: Vec::new(),
         edge_ids: Vec::new(),
@@ -1794,7 +1793,7 @@ fn make_contour_feature(
                 .max(1),
         ),
         kind: FeatureKind::Contour,
-        name: format!("Rest-Contour {} Band {}", comp.id.0, band_id),
+        name: t!("rest.candidate.feat_contour", id = comp.id.0, band = band_id),
         body_id,
         face_ids: Vec::new(),
         edge_ids: Vec::new(),

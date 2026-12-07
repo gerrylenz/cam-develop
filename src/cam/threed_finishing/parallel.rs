@@ -119,7 +119,7 @@ pub fn generate_parallel_ex(
         s_max = s_max.max(s);
     }
     if !(t_max > t_min && s_max > s_min) {
-        notes.push("Parallel: leerer XY-Bereich".into());
+        notes.push(t!("finish3d.parallel.empty_xy").into());
         return ParallelResult { passes, notes };
     }
 
@@ -245,7 +245,7 @@ pub fn generate_parallel_ex(
         ));
     }
     if passes.is_empty() {
-        notes.push("Parallel: keine belastbaren Projektionen".into());
+        notes.push(t!("finish3d.parallel.no_projections").into());
     }
     ParallelResult { passes, notes }
 }

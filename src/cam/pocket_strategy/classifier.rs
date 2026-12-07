@@ -24,11 +24,11 @@ pub enum RegionSituation {
 impl RegionSituation {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::OpenArea => "offene Fläche",
-            Self::CompactArea => "kompakter Bereich",
-            Self::NarrowChannel => "Engstelle/Kanal",
-            Self::AlreadyCleared => "bereits ausreichend bearbeitet",
-            Self::UncertainGeometry => "unsichere Geometrie",
+            Self::OpenArea => t!("pocket.situation.open_area"),
+            Self::CompactArea => t!("pocket.situation.compact_area"),
+            Self::NarrowChannel => t!("pocket.situation.narrow_channel"),
+            Self::AlreadyCleared => t!("pocket.situation.already_cleared"),
+            Self::UncertainGeometry => t!("pocket.situation.uncertain_geometry"),
         }
     }
 }
@@ -132,7 +132,7 @@ pub fn classify_subregions(
             aspect_ratio: 1.0,
             min_clearance_mm: tool_diameter_mm * 2.0,
             access: AccessClass::Accessible,
-            notes: vec!["Keine Occupancy-Restspalten in Pocket-XY".into()],
+            notes: vec![t!("pocket.classifier.no_rest_columns").into()],
         }];
     }
 
@@ -220,7 +220,7 @@ pub fn classify_subregions(
             )];
             notes.extend(clr.notes.iter().cloned());
             if !pocket.boundary_from_polyline {
-                notes.push("Boundary ohne Polyline — Broadphase-Hinweis".into());
+                notes.push(t!("pocket.classifier.no_polyline").into());
             }
             out.push(MachiningSubRegion {
                 id: region_id(pocket.geometry_epoch, stock.version, &bounds, cells.len()),

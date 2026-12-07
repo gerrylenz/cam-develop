@@ -181,7 +181,7 @@ pub fn assess_coverage_ex(
                 machinable_coverage_pct: 0.0,
                 ok: false,
                 samples: Vec::new(),
-                messages: vec![format!("Normalen-Samples fehlgeschlagen: {e:?}")],
+                messages: vec![t!("finish3d.quality.normal_samples_failed", e = format!("{e:?}"))],
                 resolution_mm: resolution,
                 min_gap_width_mm: 0.0,
                 max_gap_area_proxy: 0.0,
@@ -467,15 +467,14 @@ pub fn assess_coverage_ex(
         && !matches!(profile, RemovalProfile::Unsupported);
 
     if n_uncov > 0 {
-        messages.push(format!(
-            "{n_uncov} Samples bearbeitbar aber nicht abgedeckt ({:.1}% der erreichbaren)",
-            pct(n_uncov, mach.max(1))
+        messages.push(t!(
+            "finish3d.quality.uncovered",
+            n = n_uncov,
+            pct = format!("{:.1}", pct(n_uncov, mach.max(1)))
         ));
     }
     if n_tool > 0 {
-        messages.push(format!(
-            "{n_tool} Samples werkzeuggeometrisch nicht erreichbar — nicht als geschlichtet gezählt"
-        ));
+        messages.push(t!("finish3d.quality.tool_unreachable", n = n_tool));
     }
 
     CoverageSummary {

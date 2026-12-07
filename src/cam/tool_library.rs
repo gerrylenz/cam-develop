@@ -209,8 +209,8 @@ pub enum ToolChangeMode {
 impl ToolChangeMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::ManualTouchOff => "Manuell: anhalten, einspannen, Z antasten",
-            Self::M6ToolTable => "M6 mit Werkzeuglänge aus der Werkzeugtabelle (G43 H)",
+            Self::ManualTouchOff => t!("tool_library.change.manual"),
+            Self::M6ToolTable => t!("tool_library.change.m6"),
         }
     }
 }
@@ -458,13 +458,12 @@ impl MachineProfile {
             return None;
         }
         let t = mount.taper()?;
-        let what = if mount == crate::cam::holder_catalog::SpindleMount::Tts { "Bund" } else { "Flansch" };
-        Some(format!(
-            "{}-{what} Ø{} × {} angenommen — am Halter nachmessen (Setup → Maschine)",
-            mount.short(),
-            fmt_mm(t.flange_d),
-            fmt_mm(t.flange_t)
-        ))
+        let (m, d, t) = (mount.short(), fmt_mm(t.flange_d), fmt_mm(t.flange_t));
+        Some(if mount == crate::cam::holder_catalog::SpindleMount::Tts {
+            t!("tool_library.assumed_collar", mount = m, d = d, t = t)
+        } else {
+            t!("tool_library.assumed_flange", mount = m, d = d, t = t)
+        })
     }
 
     /// Share of the calculated stepdown a machine takes (frame stiffness).
@@ -617,14 +616,14 @@ impl LibraryTool {
     pub fn validate(&self) -> Result<(), String> {
         validate_number(self.number)?;
         if self.name.trim().is_empty() || self.name.len() > 128 {
-            return Err("Werkzeugname 1–128 Zeichen".into());
+            return Err(t!("tool_library.name_length").into());
         }
         validate_diameter(self.diameter)?;
         if self.flutes == 0 || self.flutes > 20 {
-            return Err("Zähne 1–20".into());
+            return Err(t!("tool_library.flutes_range").into());
         }
         if self.corner_radius < 0.0 || self.corner_radius > self.diameter * 0.5 + 1e-9 {
-            return Err("Eckenradius 0 … Ø/2".into());
+            return Err(t!("tool_library.corner_radius_range").into());
         }
         Ok(())
     }
@@ -799,7 +798,7 @@ impl ToolLibrary {
     pub fn upsert(&mut self, tool: LibraryTool) -> Result<(), String> {
         tool.validate()?;
         if self.tools.len() >= MAX_TOOLS && self.find(tool.number).is_none() {
-            return Err(format!("max. {MAX_TOOLS} Werkzeuge"));
+            return Err(t!("tool_library.max_tools", n = MAX_TOOLS));
         }
         match self.find_mut(tool.number) {
             Some(slot) => *slot = tool,
@@ -884,7 +883,7 @@ impl ToolLibrary {
         stickout: f64,
         shank_diameter: f64,
     ) -> Result<crate::cam::tool::ToolMount, String> {
-        let h = self.holder(holder).ok_or_else(|| format!("Halter „{holder}“ nicht in der Bibliothek"))?;
+        let h = self.holder(holder).ok_or_else(|| t!("tool_library.holder_not_in_library", holder = holder))?;
         if shank_diameter > 0.0 {
             if let Some(c) = crate::cam::holder_catalog::find(holder).filter(|_| !self.holders.iter().any(|o| o.name == holder)) {
                 c.fits_shank(shank_diameter)?;
@@ -917,16 +916,16 @@ impl ToolLibrary {
         }
         let (stickout, _) = self.auto_values(tool);
         if tool.stickout <= 0.0 && self.default_mount(tool).is_ok() {
-            return Some(format!(
-                "Auskraglänge nicht eingetragen — gespannt mit {:.0} mm (Auskragung {:.1} mm)",
-                Self::CLAMP_LENGTH_MM,
-                Self::clamped_stickout(tool).unwrap_or(stickout)
+            return Some(t!(
+                "tool_library.stickout_not_entered",
+                clamp = format!("{:.0}", Self::CLAMP_LENGTH_MM),
+                stickout = format!("{:.1}", Self::clamped_stickout(tool).unwrap_or(stickout))
             ));
         }
         if let Err(why) = self.default_mount(tool) {
             return Some(match self.auto_mount(tool) {
-                Ok(_) => format!("{why} — gerechnet mit Auskraglänge {stickout:.1} mm"),
-                Err(e) => format!("Halter nicht möglich: {e}"),
+                Ok(_) => t!("tool_library.calculated_with_stickout", why = why, stickout = format!("{stickout:.1}")),
+                Err(e) => t!("tool_library.holder_impossible", e = e),
             });
         }
         let _ = stickout;
@@ -936,13 +935,13 @@ impl ToolLibrary {
     /// Import Fusion holders (`type: holder`); an existing name is replaced.
     /// Returns (imported, skipped).
     pub fn import_fusion_holders_json(&mut self, path: &Path) -> Result<(usize, usize), String> {
-        let bytes = fs::read(path).map_err(|e| format!("lesen {}: {e}", path.display()))?;
+        let bytes = fs::read(path).map_err(|e| t!("tool_library.read_error", path = path.display(), e = e))?;
         let root: Value =
             serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))?;
         let data = root
             .get("data")
             .and_then(|v| v.as_array())
-            .ok_or_else(|| "data[] fehlt".to_string())?;
+            .ok_or_else(|| t!("tool_library.data_missing").to_string())?;
         let (mut added, mut skipped) = (0, 0);
         for item in data {
             if item.get("type").and_then(|v| v.as_str()) != Some("holder") {
@@ -965,7 +964,7 @@ impl ToolLibrary {
         let before = self.tools.len();
         self.tools.retain(|t| t.number != number);
         if self.tools.len() == before {
-            return Err(format!("kein T{number}"));
+            return Err(t!("tool_library.no_tool_number", number = number));
         }
         if self.tools.is_empty() {
             self.tools = default_catalog();
@@ -1046,9 +1045,9 @@ impl ToolLibrary {
     }
 
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
-        let bytes = fs::read(path).map_err(|e| format!("lesen {}: {e}", path.display()))?;
+        let bytes = fs::read(path).map_err(|e| t!("tool_library.read_error", path = path.display(), e = e))?;
         if bytes.len() > 4 * 1024 * 1024 {
-            return Err("Werkzeugdatei zu groß".into());
+            return Err(t!("tool_library.file_too_big").into());
         }
         let value: Value =
             serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))?;
@@ -1057,11 +1056,11 @@ impl ToolLibrary {
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Ordner {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|e| t!("tool_library.folder_error", path = parent.display(), e = e))?;
         }
         let json = serde_json::to_vec_pretty(self).map_err(|e| format!("encode: {e}"))?;
         let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, &json).map_err(|e| format!("schreiben {}: {e}", tmp.display()))?;
+        fs::write(&tmp, &json).map_err(|e| t!("tool_library.write_error", path = tmp.display(), e = e))?;
         fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", path.display()))?;
         Ok(())
     }
@@ -1094,7 +1093,7 @@ impl ToolLibrary {
         if cfg!(test) {
             return Ok(());
         }
-        let path = tools_path().ok_or_else(|| "Datenordner nicht auflösbar".to_string())?;
+        let path = tools_path().ok_or_else(|| t!("tool_library.no_data_dir").to_string())?;
         self.save_to_path(&path)
     }
 
@@ -1114,7 +1113,7 @@ impl ToolLibrary {
             }
         };
         if let Some(t) = self.tools.iter().find(|t| same(t)) {
-            return Some(format!("schon vorhanden als T{}", t.number));
+            return Some(t!("tool_library.already_present", number = t.number));
         }
         let mut probe = tool.clone();
         probe.number = 1;
@@ -1133,12 +1132,12 @@ impl ToolLibrary {
             let mut tool = tool.clone();
             let refused = self.import_conflict(&tool).or_else(|| {
                 if self.free_slots() == 0 {
-                    return Some(format!("Bibliothek voll ({MAX_TOOLS} Werkzeuge)"));
+                    return Some(t!("tool_library.library_full", n = MAX_TOOLS));
                 }
                 if self.find(tool.number).is_some() || validate_number(tool.number).is_err() {
                     match free_number(&self.tools, tool.kind) {
                         Some(n) => tool.number = n,
-                        None => return Some("keine freie T-Nummer".into()),
+                        None => return Some(t!("tool_library.no_free_number").into()),
                     }
                 }
                 None
@@ -1159,14 +1158,14 @@ impl ToolLibrary {
 
 pub fn validate_number(number: u32) -> Result<(), String> {
     if !(1..=MAX_TOOL_NUMBER).contains(&number) {
-        return Err("T-Nummer 1–199".into());
+        return Err(t!("tool_library.number_range").into());
     }
     Ok(())
 }
 
 pub fn validate_diameter(diameter: f64) -> Result<(), String> {
     if !(0.1..=200.0).contains(&diameter) {
-        return Err("Durchmesser 0.1–200 mm".into());
+        return Err(t!("tool_library.diameter_range").into());
     }
     Ok(())
 }
@@ -1202,27 +1201,27 @@ pub struct FusionFile {
 
 impl FusionFile {
     pub fn read(path: &Path) -> Result<Self, String> {
-        let bytes = fs::read(path).map_err(|e| format!("lesen {}: {e}", path.display()))?;
+        let bytes = fs::read(path).map_err(|e| t!("tool_library.read_error", path = path.display(), e = e))?;
         let root: Value =
             serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))?;
         let data = root
             .get("data")
             .and_then(|v| v.as_array())
-            .ok_or_else(|| "tools.json: data[] fehlt".to_string())?;
+            .ok_or_else(|| t!("tool_library.tools_json_data_missing").to_string())?;
         let mut out = Self::default();
         for item in data {
-            let typ = item.get("type").and_then(|v| v.as_str()).unwrap_or("ohne Art");
+            let typ = item.get("type").and_then(|v| v.as_str()).unwrap_or(t!("tool_library.no_type"));
             if typ == "holder" {
                 out.holders += 1;
             } else if let Some(t) = fusion_tool_from_json(item) {
                 out.tools.push(t);
             } else {
                 let why = if fusion_unit(item).is_none() {
-                    "unbekannte Einheit".to_string()
+                    t!("tool_library.unknown_unit").to_string()
                 } else if !FUSION_TYPES.contains(&typ.to_ascii_lowercase().as_str()) {
-                    format!("Art „{typ}“ nicht unterstützt")
+                    t!("tool_library.type_unsupported", typ = typ)
                 } else {
-                    format!("„{typ}“ ohne Maße")
+                    t!("tool_library.type_without_sizes", typ = typ)
                 };
                 *out.unreadable.entry(why).or_default() += 1;
             }
@@ -1660,7 +1659,7 @@ fn mill_tool(number: u32, diameter: f64) -> LibraryTool {
     let flute_length = diameter * (if diameter < 5.0 { 4.0 } else { 3.5 });
     LibraryTool {
         number,
-        name: format!("Schaftfräser Ø{}", trim_float(diameter)),
+        name: t!("tool_library.default_end_mill", d = trim_float(diameter)),
         kind: ToolKind::EndMill,
         diameter,
         corner_radius: 0.0,
@@ -1736,10 +1735,10 @@ fn default_catalog() -> Vec<LibraryTool> {
         mill_tool(9, 7.0),
         mill_tool(10, 8.0),
         mill_tool(11, 12.0),
-        drill_tool(2, "Bohrer Ø6", 6.0, ToolKind::Drill),
-        drill_tool(4, "Bohrer Ø8", 8.0, ToolKind::Drill),
-        drill_tool(5, "Bohrer Ø12", 12.0, ToolKind::Drill),
-        drill_tool(6, "Zentrier Ø3", 3.0, ToolKind::CenterDrill),
+        drill_tool(2, &t!("tool_library.default_drill", d = 6), 6.0, ToolKind::Drill),
+        drill_tool(4, &t!("tool_library.default_drill", d = 8), 8.0, ToolKind::Drill),
+        drill_tool(5, &t!("tool_library.default_drill", d = 12), 12.0, ToolKind::Drill),
+        drill_tool(6, &t!("tool_library.default_center_drill", d = 3), 3.0, ToolKind::CenterDrill),
     ]
 }
 

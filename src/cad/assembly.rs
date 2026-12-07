@@ -34,7 +34,7 @@ pub fn load_step_assembly_posed(path: &Path, pose: Option<glam::DMat4>) -> Resul
         let (a, b) = (dir.path().join("pose_in.brep"), dir.path().join("pose_out.brep"));
         root.write_brep_text(&a).map_err(|e| CadError::Other(e.to_string()))?;
         if !crate::cad::occt_cyl::write_transformed_brep(&a, &b, m) {
-            return Err(CadError::Other("Lage des Teils: Transformation fehlgeschlagen".into()));
+            return Err(CadError::Other(t!("cad.pose_transform_failed").into()));
         }
         root = Shape::read_brep_text(&b).map_err(|e| CadError::Other(e.to_string()))?;
         stage(path, "posed");
@@ -75,7 +75,7 @@ fn try_explode_solids_via_brep(root: &Shape) -> Result<Vec<Shape>, CadError> {
     let raw = ffi::b_rep_tools::read(brep_path.to_string_lossy().to_string());
     if raw.is_null() {
         return Err(CadError::Other(
-            "BREP-Read für Explode fehlgeschlagen".into(),
+            t!("cad.brep_read_explode").into(),
         ));
     }
     let solids = collect_solid_ptrs(raw.as_ref().expect("brep root"));
@@ -116,9 +116,7 @@ fn solid_to_shape(solid: &ffi::topo_ds::TopoDS_Shape, index: usize) -> Result<Sh
     let path = dir.path().join(format!("solid_{index}.brep"));
     let path_str = path.to_string_lossy().to_string();
     if !ffi::b_rep_tools::write(solid, path_str) {
-        return Err(CadError::Other(format!(
-            "BREP-Write für Solid {index} fehlgeschlagen"
-        )));
+        return Err(CadError::Other(t!("cad.brep_write_solid", index = index)));
     }
     Shape::read_brep_text(&path).map_err(|e| CadError::Other(e.to_string()))
 }

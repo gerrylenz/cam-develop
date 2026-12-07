@@ -149,18 +149,18 @@ pub fn classify_pair(
     let mut messages = Vec::new();
     let class = if support == 0 {
         if opposite > 0 {
-            messages.push("Kontaktkandidaten auf gegenüberliegenden Seiten".into());
+            messages.push(t!("finish3d.quality.opposite_sides").into());
             AdjacencyClass::NotAdjacent
         } else {
             AdjacencyClass::NotAdjacent
         }
     } else if opposite > support {
-        messages.push("Mehrdeutige / gegenläufige Kontaktseiten".into());
+        messages.push(t!("finish3d.quality.ambiguous_sides").into());
         AdjacencyClass::AmbiguousAdjacency
     } else if support >= 3 && mean_dot >= 0.55 && opposite == 0 {
         AdjacencyClass::VerifiedAdjacent
     } else if support >= 2 && mean_dot >= 0.35 {
-        messages.push("Nachbarschaft nur schwach gestützt".into());
+        messages.push(t!("finish3d.quality.weak_adjacency").into());
         AdjacencyClass::PossiblyAdjacent
     } else if support >= 1 {
         AdjacencyClass::AmbiguousAdjacency

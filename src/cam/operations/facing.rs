@@ -2,7 +2,7 @@ use super::operation::{CamOperation, LeadStrategy, OperationKind, RoughFinish};
 use crate::scene::object_id::{FeatureId, OperationId};
 
 pub fn facing_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
-    let mut op = CamOperation::base(id, OperationKind::FaceMilling, "Planfräsen", feature_id);
+    let mut op = CamOperation::base(id, OperationKind::FaceMilling, OperationKind::FaceMilling.label(), feature_id);
     op.depth = 0.5;
     op.stepdown = 0.5;
     op.stepover = 8.0;

@@ -13,7 +13,7 @@ pub fn check_stock(
 ) -> FeasibilityReport {
     let mut report = FeasibilityReport::ok();
     let Some(bounds) = feature.bounds.as_ref() else {
-        report.push(FeasibilityStatus::Unknown, "Feature-Bounding-Box fehlt");
+        report.push(FeasibilityStatus::Unknown, t!("validation.feature_bbox_missing"));
         return report;
     };
 
@@ -21,7 +21,7 @@ pub fn check_stock(
     let Some(stock_aabb) = stock_aabb else {
         report.push(
             FeasibilityStatus::Unknown,
-            "Kein Rohteil / Körper-AABB für Stock-Prüfung",
+            t!("validation.no_stock_for_check"),
         );
         return report;
     };
@@ -37,7 +37,7 @@ pub fn check_stock(
     if !inside {
         report.push(
             FeasibilityStatus::Limited,
-            "Feature-Bounds liegen teilweise außerhalb des Rohteils",
+            t!("validation.feature_outside_stock"),
         );
     }
 
@@ -71,14 +71,14 @@ pub fn check_material_above_face(
         let hi = aabb_max_along(&s.aabb, approach);
         if hi > material_hi {
             material_hi = hi;
-            source = "Rohteil";
+            source = t!("validation.source_stock");
         }
     }
     if let Some(bb) = body_bounds {
         let hi = aabb_max_along(bb, approach);
         if hi > material_hi {
             material_hi = hi;
-            source = "Körper";
+            source = t!("validation.source_body");
         }
     }
     if !material_hi.is_finite() {
@@ -97,8 +97,11 @@ pub fn check_material_above_face(
     }
     report.push(
         FeasibilityStatus::Limited,
-        format!(
-            "{source} ragt {overhang:.1} mm über die Planfläche — Zustellung reicht nicht (Schneidenlänge {flute:.1} mm); Schruppen oder längeres Werkzeug"
+        t!(
+            "validation.material_above_face",
+            source = source,
+            overhang = format!("{overhang:.1}"),
+            flute = format!("{flute:.1}")
         ),
     );
     report

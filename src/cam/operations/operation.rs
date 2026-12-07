@@ -30,17 +30,17 @@ pub enum OperationKind {
 impl OperationKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::FaceMilling => "Planfräsen",
-            Self::PocketMilling => "Taschenfräsen",
-            Self::ContourMilling => "Konturfräsen",
-            Self::SlotMilling => "Nutfräsen",
-            Self::Drilling => "Bohren",
-            Self::StockClearing => "Stock-Räumen",
-            Self::AdaptiveClearing => "Adaptives Räumen",
-            Self::ThreeDFinishing => "3D-Schlichten",
-            Self::Chamfering => "Fasen",
-            Self::ThreadMilling => "Gewindefräsen",
-            Self::Engraving => "Gravieren",
+            Self::FaceMilling => t!("operations.kind.face"),
+            Self::PocketMilling => t!("operations.kind.pocket"),
+            Self::ContourMilling => t!("operations.kind.contour"),
+            Self::SlotMilling => t!("operations.kind.slot"),
+            Self::Drilling => t!("operations.kind.drill"),
+            Self::StockClearing => t!("operations.kind.stock"),
+            Self::AdaptiveClearing => t!("operations.kind.adaptive"),
+            Self::ThreeDFinishing => t!("operations.kind.threed"),
+            Self::Chamfering => t!("operations.kind.chamfer"),
+            Self::ThreadMilling => t!("operations.kind.thread"),
+            Self::Engraving => t!("operations.kind.engrave"),
         }
     }
 }
@@ -84,8 +84,8 @@ pub enum BoreFinish {
 impl BoreFinish {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Reaming => "Reiben",
-            Self::Thread => "Gewinde",
+            Self::Reaming => t!("operations.bore_finish.reaming"),
+            Self::Thread => t!("operations.bore_finish.thread"),
         }
     }
 
@@ -94,7 +94,7 @@ impl BoreFinish {
         match self {
             // Usual reaming allowances stay below 0.5 mm on the diameter.
             Self::Reaming => (bore - drill > 0.5 + 1e-6).then(|| {
-                format!("Reibzugabe {:.2} mm ist ungewöhnlich groß (üblich bis 0.5 mm)", bore - drill)
+                t!("operations.bore_finish.ream_allowance", a = format!("{:.2}", bore - drill))
             }),
             // Core drill = nominal diameter − pitch (DIN 336), coarse pitch ISO 261.
             Self::Thread => {
@@ -114,12 +114,12 @@ impl BoreFinish {
                     (24.0, 3.0),
                 ];
                 match COARSE.iter().find(|(d, _)| (d - bore).abs() <= 0.05) {
-                    None => Some(format!("Ø{bore:.2} ist kein metrisches Regelgewinde der Tabelle")),
+                    None => Some(t!("operations.bore_finish.not_coarse", d = format!("{bore:.2}"))),
                     Some((d, p)) => {
                         // Tables round the core drill to 0.05 mm (M4: 3.3, M8: 6.8, M12: 10.2).
                         let core = d - p;
                         ((drill - core).abs() > 0.1 + 1e-6).then(|| {
-                            format!("Kernloch M{d:.1}×{p}: Ø{core:.2}, Bohrer ist Ø{drill:.2}")
+                            t!("operations.bore_finish.core_mismatch", d = format!("{d:.1}"), p = p, core = format!("{core:.2}"), drill = format!("{drill:.2}"))
                         })
                     }
                 }

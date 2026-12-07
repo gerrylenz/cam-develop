@@ -1,6 +1,5 @@
 //! Outer / inner contour features (Phase 51 / Prompt 8 §6.4).
 
-use super::OUTER_CONTOUR_PREFIX;
 use crate::cad::geometry::CadDocument;
 use crate::cad::occt_cyl::query_brep_faces_topo;
 use crate::cad::surface_query::classify_document_surfaces;
@@ -575,7 +574,7 @@ pub fn recognize_contours(
         // Inner wires of the carrier are openings (holes, pockets), no
         // islands — they are features of their own; the name stays plain
         // (accepted 2026-12-04).
-        let name = format!("{OUTER_CONTOUR_PREFIX} {length:.0}×{width:.0}");
+        let name = t!("recognition.outer_contour", length = format!("{length:.0}"), width = format!("{width:.0}"));
         let mut feat = CamFeature::contour(
             id,
             name,
@@ -635,7 +634,7 @@ pub fn recognize_contours(
                 let iid = FeatureId(ids.next());
                 let mut inner = CamFeature::contour(
                     iid,
-                    format!("Innenkontur {:.0}", other.area.sqrt()),
+                    t!("recognition.inner_contour", size = format!("{:.0}", other.area.sqrt())),
                     body.id,
                     vec![other.id],
                     other.center,

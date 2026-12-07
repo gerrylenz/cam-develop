@@ -18,7 +18,7 @@ pub fn check_geometry_with_body(
     let _ = body_bounds;
 
     if feature.dimensions.primary <= 0.0 && feature.dimensions.secondary <= 0.0 {
-        report.push(FeasibilityStatus::Unknown, "Feature-Abmessungen fehlen");
+        report.push(FeasibilityStatus::Unknown, t!("validation.dims_missing"));
         return report;
     }
 
@@ -38,22 +38,22 @@ pub fn check_geometry_with_body(
     match (feature.kind, op.kind) {
         (FeatureKind::Hole, OperationKind::Drilling) => {
             if feature.dimensions.primary <= 0.0 {
-                report.push(FeasibilityStatus::Unknown, "Bohrungsdurchmesser unbekannt");
+                report.push(FeasibilityStatus::Unknown, t!("validation.hole_diameter_unknown"));
             }
             if feature.dimensions.depth <= 0.0
                 && !matches!(feature.hole_kind, crate::cam::feature::HoleKind::Through)
             {
-                report.push(FeasibilityStatus::Unknown, "Bohrungstiefe unbekannt");
+                report.push(FeasibilityStatus::Unknown, t!("validation.hole_depth_unknown"));
             }
         }
         (FeatureKind::Pocket, OperationKind::PocketMilling)
         | (FeatureKind::Slot, OperationKind::SlotMilling) => {
             let width = feature.dimensions.secondary.min(feature.dimensions.primary);
             if width <= 0.0 {
-                report.push(FeasibilityStatus::Unknown, "Breite unbekannt");
+                report.push(FeasibilityStatus::Unknown, t!("validation.width_unknown"));
             }
             if feature.dimensions.depth <= 0.0 {
-                report.push(FeasibilityStatus::Unknown, "Tiefe unbekannt");
+                report.push(FeasibilityStatus::Unknown, t!("validation.depth_unknown"));
             }
         }
         (FeatureKind::PlanarFace, OperationKind::FaceMilling)
@@ -63,7 +63,7 @@ pub fn check_geometry_with_body(
         | (FeatureKind::Contour | FeatureKind::Boss, OperationKind::ContourMilling) => {}
         (FeatureKind::Engraving, OperationKind::Engraving) => {
             if feature.dimensions.secondary <= 0.0 || feature.dimensions.depth <= 0.0 {
-                report.push(FeasibilityStatus::Unknown, "Strichbreite oder Tiefe unbekannt");
+                report.push(FeasibilityStatus::Unknown, t!("validation.stroke_unknown"));
             }
         }
         _ => {
@@ -71,18 +71,14 @@ pub fn check_geometry_with_body(
             if matches!(report.status, FeasibilityStatus::Feasible) {
                 report.push(
                     FeasibilityStatus::Limited,
-                    format!(
-                        "Feature {} ↔ Operation {} ungewöhnlich",
-                        feature.kind.label(),
-                        op.kind.label()
-                    ),
+                    t!("validation.unusual_pair", feature = feature.kind.label(), op = op.kind.label()),
                 );
             }
         }
     }
 
     if op.approach.length_squared() < 1e-12 {
-        report.push(FeasibilityStatus::Unknown, "Bearbeitungsrichtung fehlt");
+        report.push(FeasibilityStatus::Unknown, t!("validation.direction_missing"));
     }
 
     report

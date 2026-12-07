@@ -132,23 +132,26 @@ fn power_stepdown(
             let share = machine.stiffness_share();
             let ap = floor05(ap_power * share);
             let note = if share < 1.0 - 1e-9 {
-                format!(
-                    "ap {ap_power:.2} mm aus {p:.2} kW (η {:.2}) → × {:.0} % Steifigkeit (Portal) = {ap:.2} mm",
-                    machine.eta(),
-                    share * 100.0
+                t!(
+                    "cutting.ap_from_power_share",
+                    ap_power = format!("{ap_power:.2}"),
+                    p = format!("{p:.2}"),
+                    eta = format!("{:.2}", machine.eta()),
+                    share = format!("{:.0}", share * 100.0),
+                    ap = format!("{ap:.2}")
                 )
             } else {
-                format!("ap aus Leistung {p:.2} kW an der Schneide (η {:.2})", machine.eta())
+                t!("cutting.ap_from_power", p = format!("{p:.2}"), eta = format!("{:.2}", machine.eta()))
             };
             (ap, note)
         }
         (None, _) => (
             floor05(table_ap.min(ap_max)),
-            "Spindelleistung im Maschinenprofil fehlt — ap bleibt beim Tabellenwert".to_string(),
+            t!("cutting.no_spindle_power").to_string(),
         ),
         (Some(_), None) => (
             floor05(table_ap.min(ap_max)),
-            "kein kc für diesen Werkstoff — ap bleibt beim Tabellenwert".to_string(),
+            t!("cutting.no_kc").to_string(),
         ),
     }
 }
@@ -159,20 +162,24 @@ fn power_stepdown(
 /// first ring after the entry, the first pass beside the stock, the slot).
 /// `None`: drilling and 3D finishing (no power stepdown).
 pub fn formula_ae(op: &CamOperation, d: f64) -> Option<(f64, &'static str)> {
-    let step = |why| Some(if op.stepover > 1e-6 { (op.stepover.min(d), why) } else { (d, "Vollnut") });
+    let step = |why| Some(if op.stepover > 1e-6 { (op.stepover.min(d), why) } else { (d, t!("cutting.ae.full_slot")) });
     match op.kind {
-        OperationKind::AdaptiveClearing => step("Schrittweite (HEM)"),
-        OperationKind::FaceMilling => step("Schrittweite"),
-        OperationKind::PocketMilling => Some((d, "Vollnut: erster Ring nach dem Eintauchen")),
-        OperationKind::ContourMilling => Some((d, "Vollnut: erster Gang neben dem Rohteil")),
-        OperationKind::SlotMilling => Some((d, "Vollnut")),
-        OperationKind::StockClearing => Some((d, "Vollnut: erster Gang")),
+        OperationKind::AdaptiveClearing => step(t!("cutting.ae.stepover_hem")),
+        OperationKind::FaceMilling => step(t!("cutting.ae.stepover")),
+        OperationKind::PocketMilling => Some((d, t!("cutting.ae.pocket"))),
+        OperationKind::ContourMilling => Some((d, t!("cutting.ae.contour"))),
+        OperationKind::SlotMilling => Some((d, t!("cutting.ae.full_slot"))),
+        OperationKind::StockClearing => Some((d, t!("cutting.ae.stock_clearing"))),
         _ => None,
     }
 }
 
-/// Note prefix of the formula stepdown (all milling kinds but adaptive).
-pub const FORMULA_NOTE_PREFIX: &str = "Schnittwerte (Formel)";
+/// Note prefix of the formula stepdown (all milling kinds but adaptive):
+/// language key, match with [`crate::i18n::starts_with_key`].
+pub const FORMULA_NOTE_KEY: &str = "cutting.prefix.formula";
+
+/// Note prefix of the HEM cutting values (language key).
+const HEM_NOTE_KEY: &str = "cutting.prefix.hem";
 
 /// Cutting values by formula for any operation: adaptive clearing its HEM
 /// values; the other milling kinds the stepdown from the spindle power at
@@ -204,9 +211,15 @@ pub fn apply_formula_cut(op: &mut CamOperation, tool: &CuttingToolSpec, machine:
     let table_ap = tool.stepdown.filter(|v| *v > 0.0).unwrap_or(op.stepdown);
     let (ap, note) = power_stepdown(ae, op.feed_rate, fz, tool, machine, material, table_ap, ap_max_d);
     op.stepdown = ap;
-    op.strategy_notes.retain(|n| !n.starts_with(FORMULA_NOTE_PREFIX));
-    op.strategy_notes.push(format!(
-        "{FORMULA_NOTE_PREFIX}: ae {ae:.2} mm ({why}), ap {ap:.2} mm (≤ {ap_max_d:.0} × Dc) — {note}"
+    op.strategy_notes.retain(|n| !crate::i18n::starts_with_key(n, FORMULA_NOTE_KEY));
+    op.strategy_notes.push(t!(
+        "cutting.formula_note",
+        prefix = crate::i18n::tr(FORMULA_NOTE_KEY),
+        ae = format!("{ae:.2}"),
+        why = why,
+        ap = format!("{ap:.2}"),
+        ap_max = format!("{ap_max_d:.0}"),
+        note = note
     ));
 }
 
@@ -246,9 +259,14 @@ pub fn adaptive_cut(
         ap,
         feed,
         power_kw,
-        note: format!(
-            "HEM-Schnittwerte: ae {ae:.2} mm ({:.0} % Dc), fz {fz:.4} mm (Spanausdünnung), ap {ap:.2} mm — {note}",
-            hem_ae_share(machine.class()) * 100.0
+        note: t!(
+            "cutting.hem_note",
+            prefix = crate::i18n::tr(HEM_NOTE_KEY),
+            ae = format!("{ae:.2}"),
+            share = format!("{:.0}", hem_ae_share(machine.class()) * 100.0),
+            fz = format!("{fz:.4}"),
+            ap = format!("{ap:.2}"),
+            note = note
         ),
     })
 }
@@ -266,7 +284,7 @@ pub fn apply_adaptive_cut(op: &mut CamOperation, tool: &CuttingToolSpec, machine
     op.feed_rate = c.feed;
     op.stepover = c.ae;
     op.stepdown = c.ap;
-    op.strategy_notes.retain(|n| !n.starts_with("HEM-Schnittwerte"));
+    op.strategy_notes.retain(|n| !crate::i18n::starts_with_key(n, HEM_NOTE_KEY));
     op.strategy_notes.push(c.note);
 }
 
@@ -284,8 +302,9 @@ pub const FACE_DC_PER_AE: f64 = 1.35;
 /// lower end.
 pub const FACE_FINISH_AP_MM: f64 = 0.5;
 
-/// Note prefix of the Planfräsen cutting values.
-pub const FACE_NOTE_PREFIX: &str = "Planfräsen-Schnittwerte";
+/// Note prefix of the Planfräsen cutting values: language key, match with
+/// [`crate::i18n::starts_with_key`].
+pub const FACE_NOTE_KEY: &str = "cutting.prefix.face";
 
 /// Taschenfräsen, wall finishing pass: radial depth of cut as a share of the
 /// cutter diameter. Harvey Performance, „How to Avoid Common Part Finish
@@ -330,18 +349,16 @@ pub fn pocket_finish_warnings(f: &crate::cam::operations::FinishPasses, d: f64) 
     if f.wall_passes > 0 && d > 1e-6 {
         let share = f.wall_step / d;
         if share < POCKET_WALL_AE_SHARE_MIN - 1e-9 || share > POCKET_WALL_AE_SHARE + 1e-9 {
-            out.push(format!(
-                "Wand-Schlichtgang ae {:.2} mm = {:.1} % Dc — empfohlen 2 … 5 % Dc",
-                f.wall_step,
-                share * 100.0
+            out.push(t!(
+                "cutting.wall_finish_ae",
+                ae = format!("{:.2}", f.wall_step),
+                share = format!("{:.1}", share * 100.0)
             ));
         }
         let (lo, hi) = POCKET_WALL_ALLOWANCE_MM;
         let total = f.wall_total();
         if total < lo - 1e-9 || total > hi + 1e-9 {
-            out.push(format!(
-                "Wandaufmaß {total:.2} mm außerhalb 0,2 … 1,0 mm (Schlichtaufmaß an Wänden)"
-            ));
+            out.push(t!("cutting.wall_allowance", total = format!("{total:.2}")));
         }
     }
     out
@@ -386,8 +403,8 @@ fn face_ap_max_d(ae: f64, d: f64) -> f64 {
 }
 
 fn set_face_note(op: &mut CamOperation, text: String) {
-    op.strategy_notes.retain(|n| !n.starts_with(FACE_NOTE_PREFIX));
-    op.strategy_notes.push(format!("{FACE_NOTE_PREFIX}: {text}"));
+    op.strategy_notes.retain(|n| !crate::i18n::starts_with_key(n, FACE_NOTE_KEY));
+    op.strategy_notes.push(t!("cutting.prefixed", prefix = crate::i18n::tr(FACE_NOTE_KEY), text = text));
 }
 
 /// Planfräsen values from the tool table by formula: n from the table, its
@@ -419,12 +436,17 @@ pub fn apply_face_cut(op: &mut CamOperation, tool: &CuttingToolSpec, machine: &M
     op.stepover = ae;
     op.stepdown = ap;
     let why = match op.face_pattern {
-        crate::cam::operations::FacePattern::Trochoidal => "HEM-Anteil",
-        _ => "Dc / 1,35 aus „Dc 20–50 % größer“ (abgeleitet)",
+        crate::cam::operations::FacePattern::Trochoidal => t!("cutting.face_why.hem"),
+        _ => t!("cutting.face_why.derived"),
     };
-    set_face_note(op, format!(
-        "ae {ae:.2} mm ({why}), hex {:.4} mm, fz {fz:.4} mm, ap {ap:.2} mm — {note}",
-        hex_of(fz, d, ae)
+    set_face_note(op, t!(
+        "cutting.face_note",
+        ae = format!("{ae:.2}"),
+        why = why,
+        hex = format!("{:.4}", hex_of(fz, d, ae)),
+        fz = format!("{fz:.4}"),
+        ap = format!("{ap:.2}"),
+        note = note
     ));
 }
 
@@ -458,7 +480,7 @@ pub fn face_cut_input(
     let mut clamp_n = |wanted: f64| {
         let n = machine.clamp_rpm(wanted).round();
         if (n - wanted).abs() > 1.0 {
-            note = Some(format!("Drehzahl {wanted:.0} auf {n:.0} 1/min begrenzt (Maschine)"));
+            note = Some(t!("cutting.rpm_limited_machine", wanted = format!("{wanted:.0}"), n = format!("{n:.0}")));
         }
         n
     };
@@ -494,8 +516,11 @@ pub fn face_cut_input(
                     feed = (feed * p / pc * 10.0).floor() / 10.0;
                 }
                 if feed < (fz * n * z * 10.0).round() / 10.0 - 0.05 {
-                    note = Some(format!(
-                        "Vorschub auf {feed:.0} mm/min gesenkt: bei ap {ap:.2} mm reicht die Spindelleistung {p:.2} kW sonst nicht"
+                    note = Some(t!(
+                        "cutting.feed_lowered",
+                        feed = format!("{feed:.0}"),
+                        ap = format!("{ap:.2}"),
+                        p = format!("{p:.2}")
                     ));
                 }
             }
@@ -508,16 +533,19 @@ pub fn face_cut_input(
     op.stepover = (ae * 1000.0).round() / 1000.0;
     op.stepdown = ap;
     let fz = feed / (n * z);
-    set_face_note(op, format!(
-        "ae {:.2} mm, hex {:.4} mm, fz {fz:.4} mm, ap {ap:.2} mm",
-        op.stepover,
-        hex_of(fz, d, op.stepover)
+    set_face_note(op, t!(
+        "cutting.face_values",
+        ae = format!("{:.2}", op.stepover),
+        hex = format!("{:.4}", hex_of(fz, d, op.stepover)),
+        fz = format!("{fz:.4}"),
+        ap = format!("{ap:.2}")
     ));
     note
 }
 
-/// Note prefix of the Fasen cutting values.
-pub const CHAMFER_NOTE_PREFIX: &str = "Fasen-Schnittwerte";
+/// Note prefix of the Fasen cutting values: language key, match with
+/// [`crate::i18n::starts_with_key`].
+pub const CHAMFER_NOTE_KEY: &str = "cutting.prefix.chamfer";
 
 /// Fasen: the cutting speed of the tool table (given for its nominal Ø D)
 /// is held at the effective diameter D_cap of the chamfer (Sandvik
@@ -531,11 +559,11 @@ pub fn apply_chamfer_cut(op: &mut CamOperation, tool: &CuttingToolSpec, machine:
     if op.kind != OperationKind::Chamfering || tool.default_rpm <= 1e-6 || tool.default_feed <= 1e-6 {
         return;
     }
-    op.strategy_notes.retain(|n| !n.starts_with(CHAMFER_NOTE_PREFIX));
+    op.strategy_notes.retain(|n| !crate::i18n::starts_with_key(n, CHAMFER_NOTE_KEY));
     let cut = match crate::cam::chamfer::chamfer_cut(tool, &op.chamfer, None) {
         Ok(c) => c,
         Err(e) => {
-            op.strategy_notes.push(format!("{CHAMFER_NOTE_PREFIX}: {e}"));
+            op.strategy_notes.push(t!("cutting.prefixed", prefix = crate::i18n::tr(CHAMFER_NOTE_KEY), text = e));
             return;
         }
     };
@@ -553,12 +581,20 @@ pub fn apply_chamfer_cut(op: &mut CamOperation, tool: &CuttingToolSpec, machine:
     // (accepted 2026-12-05); the radial thinning of a narrow chamfer is not
     // included.
     let hex = chamfer_hex(tool, fz)
-        .map(|(h, kr)| format!("; h_ex = fz · sin κr = {h:.4} mm (κr {kr:.0}°, ohne radiale Spanausdünnung)"))
+        .map(|(h, kr)| t!("cutting.chamfer_hex", h = format!("{h:.4}"), kr = format!("{kr:.0}")))
         .unwrap_or_default();
-    op.strategy_notes.push(format!(
-        "{CHAMFER_NOTE_PREFIX}: vc {vc:.0} m/min bei D_cap {:.2} mm → n {n:.0} 1/min, fz {fz:.4} mm{hex}; \
-         Tiefe {:.2} mm (Fase {:.2} + Spitze {:.2}), Achse {:.2} mm neben der Kante",
-        cut.dcap, cut.depth, cut.height, cut.tip_offset, cut.offset
+    op.strategy_notes.push(t!(
+        "cutting.chamfer_note",
+        prefix = crate::i18n::tr(CHAMFER_NOTE_KEY),
+        vc = format!("{vc:.0}"),
+        dcap = format!("{:.2}", cut.dcap),
+        n = format!("{n:.0}"),
+        fz = format!("{fz:.4}"),
+        hex = hex,
+        depth = format!("{:.2}", cut.depth),
+        height = format!("{:.2}", cut.height),
+        tip = format!("{:.2}", cut.tip_offset),
+        offset = format!("{:.2}", cut.offset)
     ));
 }
 
@@ -655,7 +691,7 @@ pub fn apply_cut_input(
         op.spindle_rpm = n;
         op.feed_rate = (before.fz * n * teeth(tool) * 10.0).round() / 10.0;
         ((n - wanted).abs() > 1.0)
-            .then(|| format!("Drehzahl {wanted:.0} auf {n:.0} 1/min begrenzt (Setup, Maschine)"))
+            .then(|| t!("cutting.rpm_limited_setup", wanted = format!("{wanted:.0}"), n = format!("{n:.0}")))
     };
     match input {
         CutInput::Vc(vc) => set_rpm(op, vc * 1000.0 / (std::f64::consts::PI * tool.diameter)),
@@ -731,18 +767,20 @@ pub fn cut_load(op: &CamOperation, tool: &CuttingToolSpec, machine: &MachineProf
 pub fn load_warnings(l: &CutLoad, machine: &MachineProfile) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(p) = machine.spindle_power().filter(|p| l.p_spindle > p * 1.01) {
-        out.push(format!(
-            "Leistung an der Spindel {:.2} kW (Pc {:.2} kW / η {:.2}) über der Spindelleistung {p:.2} kW",
-            l.p_spindle,
-            l.pc,
-            machine.eta()
+        out.push(t!(
+            "cutting.power_over",
+            p_spindle = format!("{:.2}", l.p_spindle),
+            pc = format!("{:.2}", l.pc),
+            eta = format!("{:.2}", machine.eta()),
+            p = format!("{p:.2}")
         ));
     }
     if let Some(m) = machine.spindle_torque().filter(|m| l.torque / machine.eta() > m * 1.01) {
-        out.push(format!(
-            "Drehmoment {:.1} Nm an der Spindel (Mc {:.1} Nm / η) über dem Spindelmoment {m:.1} Nm",
-            l.torque / machine.eta(),
-            l.torque
+        out.push(t!(
+            "cutting.torque_over",
+            torque = format!("{:.1}", l.torque / machine.eta()),
+            mc = format!("{:.1}", l.torque),
+            m = format!("{m:.1}")
         ));
     }
     out
@@ -827,13 +865,10 @@ pub fn cut_warnings(
         let d = tool.diameter;
         let share = op.stepover / d;
         if !(HEM_AE_MIN - 1e-9..=HEM_AE_MAX + 1e-9).contains(&share) {
-            out.push(format!(
-                "Schrittweite {:.0} % Dc außerhalb 7–30 % (adaptives Räumen)",
-                share * 100.0
-            ));
+            out.push(t!("cutting.adaptive_stepover", share = format!("{:.0}", share * 100.0)));
         }
         if op.stepdown > HEM_AP_MAX_D * d + 1e-9 {
-            out.push(format!("Zustellung {:.2} mm über 2 × Dc (adaptives Räumen)", op.stepdown));
+            out.push(t!("cutting.adaptive_stepdown", ap = format!("{:.2}", op.stepdown)));
         }
     }
     if op.kind == OperationKind::FaceMilling && !tool.kind.is_drill() && tool.diameter > 1e-6 {
@@ -842,24 +877,25 @@ pub fn cut_warnings(
             && op.stepover > 1e-6
             && !(d / 1.5 - 1e-6..=d / 1.2 + 1e-6).contains(&op.stepover)
         {
-            out.push(format!(
-                "Schrittweite {:.2} mm außerhalb Dc/1,5 … Dc/1,2 ({:.2} … {:.2} mm, aus „Dc 20–50 % größer“)",
-                op.stepover,
-                d / 1.5,
-                d / 1.2
+            out.push(t!(
+                "cutting.face_stepover",
+                ae = format!("{:.2}", op.stepover),
+                lo = format!("{:.2}", d / 1.5),
+                hi = format!("{:.2}", d / 1.2)
             ));
         }
         if tool.default_rpm > 1e-6 && tool.default_feed > 1e-6 {
             let hex_table = tool.default_feed / (tool.default_rpm * teeth(tool));
             if let Some(hex) = now.hex.filter(|h| *h > hex_table * 1.01) {
-                out.push(format!("hex {hex:.4} mm über dem Tabellenwert {hex_table:.4}"));
+                out.push(t!("cutting.hex_over", hex = format!("{hex:.4}"), table = format!("{hex_table:.4}")));
             }
         }
         let fin = op.finish;
         if fin.floor_passes > 0 && fin.floor_step > op.stepdown + 1e-9 {
-            out.push(format!(
-                "Schlicht-Zustellung {:.2} mm größer als die Zustellung {:.2} mm (Eingriffswächter lehnt ab)",
-                fin.floor_step, op.stepdown
+            out.push(t!(
+                "cutting.finish_step_over",
+                step = format!("{:.2}", fin.floor_step),
+                ap = format!("{:.2}", op.stepdown)
             ));
         }
     }
@@ -871,12 +907,14 @@ pub fn cut_warnings(
         // Wood, plastics and composites have no Kienzle values in the sources
         // (their stepdown comes from the tool table); a metal without them is
         // a gap in the catalog.
-        out.push("Keine Kienzle-Werte (kc1.1, mc) für diesen Werkstoff — Leistung ungeprüft".to_string());
+        out.push(t!("cutting.no_kienzle").to_string());
     }
     if (machine.clamp_rpm(op.spindle_rpm) - op.spindle_rpm).abs() > 1.0 {
-        out.push(format!(
-            "Drehzahl {:.0} 1/min liegt außerhalb der Maschine ({:.0}…{:.0})",
-            op.spindle_rpm, machine.spindle_rpm_min, machine.spindle_rpm_max
+        out.push(t!(
+            "cutting.rpm_outside",
+            n = format!("{:.0}", op.spindle_rpm),
+            min = format!("{:.0}", machine.spindle_rpm_min),
+            max = format!("{:.0}", machine.spindle_rpm_max)
         ));
     }
     let table = {
@@ -888,24 +926,26 @@ pub fn cut_warnings(
     if let Some(t) = table {
         // 1 % for the rounding of n and vf.
         if now.vc > t.vc * 1.01 {
-            out.push(format!("vc {:.0} m/min über dem Tabellenwert {:.0}", now.vc, t.vc));
+            out.push(t!("cutting.vc_over", vc = format!("{:.0}", now.vc), table = format!("{:.0}", t.vc)));
         }
         if now.fz > t.fz * 1.01 {
             let name = if tool.kind.is_drill() { "fn" } else { "fz" };
-            out.push(format!("{name} {:.4} mm über dem Tabellenwert {:.4}", now.fz, t.fz));
+            out.push(t!("cutting.fz_over", name = name, fz = format!("{:.4}", now.fz), table = format!("{:.4}", t.fz)));
         }
     }
     if !tool.kind.is_drill() {
         if tool.flute_length > 1e-6 && op.stepdown > tool.flute_length + 1e-9 {
-            out.push(format!(
-                "Zustellung {:.2} mm größer als die Schneidenlänge {:.2} mm",
-                op.stepdown, tool.flute_length
+            out.push(t!(
+                "cutting.stepdown_over_flute",
+                ap = format!("{:.2}", op.stepdown),
+                flute = format!("{:.2}", tool.flute_length)
             ));
         }
         if op.stepover > tool.diameter + 1e-9 {
-            out.push(format!(
-                "Schrittweite {:.2} mm größer als der Durchmesser {:.2} mm",
-                op.stepover, tool.diameter
+            out.push(t!(
+                "cutting.stepover_over_d",
+                ae = format!("{:.2}", op.stepover),
+                d = format!("{:.2}", tool.diameter)
             ));
         }
     }
@@ -1031,7 +1071,7 @@ mod tests {
         assert_eq!(op.stepover, 8.89);
         assert_eq!((op.spindle_rpm, op.feed_rate), (20_000.0, 6_000.0));
         assert!((op.stepdown - ap_of(8.89, 6_000.0, 0.1)).abs() < 1e-9, "ap {}", op.stepdown);
-        assert!(op.strategy_notes.iter().any(|n| n.starts_with(FACE_NOTE_PREFIX)));
+        assert!(op.strategy_notes.iter().any(|n| crate::i18n::starts_with_key(n, FACE_NOTE_KEY)));
         // vc → n; fz kept → vf halves; ap from the power again (deeper).
         let ap0 = op.stepdown;
         face_cut_input(&mut op, &t, &m, al, FaceInput::Vc(std::f64::consts::PI * 12.0 * 10_000.0 / 1000.0));
@@ -1115,7 +1155,7 @@ mod tests {
         let n = op.spindle_rpm;
         apply_chamfer_cut(&mut op, &t, &m);
         assert_eq!(op.spindle_rpm, n);
-        assert!(op.strategy_notes.iter().any(|x| x.starts_with(CHAMFER_NOTE_PREFIX) && x.contains("zu groß")));
+        assert!(op.strategy_notes.iter().any(|x| crate::i18n::starts_with_key(x, CHAMFER_NOTE_KEY) && x.contains("zu groß")));
     }
 
     /// Fasen (accepted 2026-12-05): h_ex = fz · sin κr, κr = 90° − half tip
@@ -1178,7 +1218,7 @@ mod tests {
         op.stepover = 0.0;
         apply_formula_cut(&mut op, &t, &m, Material::Aluminum);
         assert!((op.stepdown - ap_for(&op, 12.0, 1.0)).abs() < 1e-9, "contour ap {}", op.stepdown);
-        assert!(op.strategy_notes.iter().any(|n| n.starts_with(FORMULA_NOTE_PREFIX) && n.contains("Vollnut")));
+        assert!(op.strategy_notes.iter().any(|n| crate::i18n::starts_with_key(n, FORMULA_NOTE_KEY) && n.contains("Vollnut")));
         assert!(cut_data(&op, &t).unwrap().q.unwrap() > 0.0, "Q at the full slot, not 0");
         let pc = net_power_of(&op, &t, Material::Aluminum).unwrap();
         assert!(pc <= 0.8 * 0.8 + 1e-9, "stiffness share below the spindle power: {pc}");
@@ -1187,7 +1227,7 @@ mod tests {
         op.stepover = 4.8;
         apply_formula_cut(&mut op, &t, &m, Material::Aluminum);
         assert!((op.stepdown - ap_for(&op, 12.0, 1.0)).abs() < 1e-9);
-        assert_eq!(op.strategy_notes.iter().filter(|n| n.starts_with(FORMULA_NOTE_PREFIX)).count(), 1);
+        assert_eq!(op.strategy_notes.iter().filter(|n| crate::i18n::starts_with_key(n, FORMULA_NOTE_KEY)).count(), 1);
         // Facing: its own values (Sandvik): ae = Dc / 1.35 for rows, ap ≤ 1 × Dc.
         op.kind = OperationKind::FaceMilling;
         op.stepover = 3.0;

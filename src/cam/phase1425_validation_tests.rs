@@ -379,7 +379,7 @@ FaceMilling-Maske, Accept-Gate, quality.surface_norm.v2, Occupancy, Pocket fail-
             // 2026-12-03) — an island tagged as such, no keep-out.
             assert!(
                 cj.islands.iter().any(|i| i.height > 5.0
-                    && i.name.contains(crate::cam::validation::INSIDE_OUTER_CONTOUR_TAG)),
+                    && crate::cam::validation::has_inside_outer_contour_tag(&i.name)),
                 "hub: retract only, inside the outer contour"
             );
 

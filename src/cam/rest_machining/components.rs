@@ -162,20 +162,20 @@ pub fn extract_rest_components(
     let t0 = Instant::now();
     let n = rest.nx * rest.ny * rest.nz;
     if cmp.cell_classes.len() != n {
-        return Err(format!(
-            "Diagnose-Raster ({}) ≠ RestVolume3D ({}×{}×{}={})",
-            cmp.cell_classes.len(),
-            rest.nx,
-            rest.ny,
-            rest.nz,
-            n
+        return Err(t!(
+            "rest.components.grid_size",
+            cells = cmp.cell_classes.len(),
+            nx = rest.nx,
+            ny = rest.ny,
+            nz = rest.nz,
+            n = n
         ));
     }
     if cmp.grid != [rest.nx, rest.ny, rest.nz] {
-        return Err("Diagnose-Grid stimmt nicht mit RestVolume3D überein".into());
+        return Err(t!("rest.components.grid_dims").into());
     }
     if (cmp.cell_volume_mm3 - rest.cell_volume_mm3()).abs() > 1e-9 {
-        return Err("Zellvolumen Diagnose ≠ RestVolume3D".into());
+        return Err(t!("rest.components.cell_volume").into());
     }
 
     let fp = RestMaterialFingerprint::from_comparison(cmp);

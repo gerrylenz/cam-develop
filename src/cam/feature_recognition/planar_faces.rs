@@ -67,7 +67,7 @@ pub fn recognize_planar_faces(
                 continue;
             }
             let id = FeatureId(ids.next());
-            let name = format!("Planfläche F{}", face.id.0);
+            let name = t!("recognition.planar", face = face.id.0);
             let confidence = if face.plane_origin.is_some() {
                 0.95
             } else {

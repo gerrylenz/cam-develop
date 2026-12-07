@@ -25,10 +25,10 @@ pub enum RestMaterialDisplayKind {
 impl RestMaterialDisplayKind {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::StockPresent => "Restmaterial vorhanden",
-            Self::NearEmpty => "Restmaterial nahezu leer",
-            Self::Empty => "Restmaterial leer",
-            Self::Unsupported => "Restmaterial nicht verfügbar",
+            Self::StockPresent => t!("rest.display.present"),
+            Self::NearEmpty => t!("rest.display.near_empty"),
+            Self::Empty => t!("rest.display.empty"),
+            Self::Unsupported => t!("rest.display.unsupported"),
         }
     }
 }

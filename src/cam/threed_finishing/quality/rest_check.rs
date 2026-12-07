@@ -46,9 +46,10 @@ pub fn assess_rest_crosscheck(
     // Phase 14.2: cell cannot claim geometric exactness if coarser than the error of interest.
     let resolution_insufficient = cell > expected_scallop_mm.max(0.02) * 1.5;
     if resolution_insufficient {
-        messages.push(format!(
-            "Occupancy-Zelle {cell:.3} mm > relevantem Scallop-Fehler {:.3} mm — Zellen nicht geometrisch exakt",
-            expected_scallop_mm.max(0.02)
+        messages.push(t!(
+            "finish3d.quality.cell_too_coarse",
+            cell = format!("{cell:.3}"),
+            scallop = format!("{:.3}", expected_scallop_mm.max(0.02))
         ));
     }
     let mut vol = RestVolume3D::from_stock_ex(stock, cell, 96);
@@ -63,9 +64,7 @@ pub fn assess_rest_crosscheck(
     vol_rapid.apply_toolpath_append(&rapid_only, 1.0, radius, spindle, profile, flute_len);
     let rapid_removed = (virgin - vol_rapid.remaining_volume_mm3()).max(0.0);
     if rapid_removed > 1e-3 {
-        messages.push(format!(
-            "Rapid entfernte {rapid_removed:.3} mm³ — Invariant verletzt"
-        ));
+        messages.push(t!("finish3d.quality.rapid_removed", v = format!("{rapid_removed:.3}")));
     }
 
     vol.apply_toolpath_append(toolpath, 1.0, radius, spindle, profile, flute_len);
@@ -138,15 +137,13 @@ pub fn assess_rest_crosscheck(
     let ok = rapid_removed <= 1e-3 && gouge == 0;
 
     if unintended > 0 {
-        messages.push(format!(
-            "{unintended} Spalten mit Rest > scallop-Band (UnintendedRest — ausgewiesen, nicht als Coverage gezählt)"
-        ));
+        messages.push(t!("finish3d.quality.unintended_rest", n = unintended));
     }
     if gouge > 0 {
-        messages.push(format!("{gouge} Gouge-Verdächtige Zellen"));
+        messages.push(t!("finish3d.quality.gouge_cells", n = gouge));
     }
     if removed < 1e-6 && toolpath.points.iter().any(|p| p.motion == MotionType::Feed) {
-        messages.push("Feed-Bahn ohne messbaren RestVolume3D-Abtrag".into());
+        messages.push(t!("finish3d.quality.no_removal").into());
     }
 
     RestCrossCheck {

@@ -319,7 +319,7 @@ pub fn assess_scallop_continuous(
                 tolerance_mm,
                 samples: Vec::new(),
                 ok: false,
-                messages: vec!["UnsupportedGeometry — kein Scallop-Nachweis".into()],
+                messages: vec![t!("finish3d.quality.no_scallop_proof").into()],
                 n_tracks: tracks.tracks.len(),
                 n_verified_pairs: 0,
                 n_ambiguous_adjacency: 0,
@@ -330,10 +330,7 @@ pub fn assess_scallop_continuous(
         );
     }
     if matches!(profile, RemovalProfile::FlatEnd) {
-        messages.push(
-            "FlatEnd: Scallop-Kugelmodell nicht anwendbar — Limited / UnsupportedGeometry für Ball-Scallop"
-                .into(),
-        );
+        messages.push(t!("finish3d.quality.flat_end_scallop").into());
         return (
             ScallopSummary {
                 n_pairs: 0,
@@ -446,9 +443,9 @@ pub fn assess_scallop_continuous(
                     uncertainty_mm: tolerance_mm,
                     resolution_mm: res,
                 });
-                messages.push(format!(
-                    "Nachbarschaft {} — kein positiver Scallop-Nachweis",
-                    pair.class.label()
+                messages.push(t!(
+                    "finish3d.quality.adjacency_no_proof",
+                    class = pair.class.label()
                 ));
             }
             AdjacencyClass::NotAdjacent => {}
@@ -477,7 +474,7 @@ pub fn assess_scallop_continuous(
     }
     if samples.is_empty() {
         n_uncertain = 1;
-        messages.push("keine verifizierten Scallop-Paare".into());
+        messages.push(t!("finish3d.quality.no_pairs").into());
     }
     let ok = n_exceeded == 0
         && n_unsupported == 0
@@ -491,10 +488,7 @@ pub fn assess_scallop_continuous(
         ));
     }
     if stats.n_max_depth_aborts > 0 {
-        messages.push(format!(
-            "{} Intervalle MaxDepth → BoundaryUncertain",
-            stats.n_max_depth_aborts
-        ));
+        messages.push(t!("finish3d.quality.max_depth", n = stats.n_max_depth_aborts));
     }
 
     let summary = ScallopSummary {

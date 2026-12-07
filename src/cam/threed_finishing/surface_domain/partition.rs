@@ -181,10 +181,7 @@ pub fn partition_regions(
             .collect();
 
         if mixed && reach.status.is_machinable() {
-            messages.push(format!(
-                "Face {} gemischt — Slope-Teilregionen",
-                face.face_index
-            ));
+            messages.push(t!("finish3d.domain.face_mixed", face = face.face_index));
             if !steep_pts.is_empty() {
                 push_region(
                     &mut regions,
@@ -267,7 +264,7 @@ pub fn partition_regions(
             back_reach.status = ReachabilityStatus::UnreachableSetupAxis;
             back_reach
                 .notes
-                .push("Rückseite / spindelferne Teilregion".into());
+                .push(t!("finish3d.domain.back_side").into());
             regions.push(MachiningRegion {
                 id: RegionId(next_id),
                 face_index: face.face_index,
@@ -286,10 +283,7 @@ pub fn partition_regions(
                 uncertain: false,
             });
             next_id += 1;
-            messages.push(format!(
-                "Face {} — spindelferne Teilregion als Unmachinable",
-                face.face_index
-            ));
+            messages.push(t!("finish3d.domain.face_back_unmachinable", face = face.face_index));
         }
     }
 

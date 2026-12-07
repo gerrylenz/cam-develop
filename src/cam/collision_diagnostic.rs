@@ -30,9 +30,9 @@ pub enum CollisionSeverity {
 impl CollisionSeverity {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::ConfirmedCollision => "Bestätigte Kollision",
-            Self::NearMissClearance => "Clearance-/Abstands-Warnung",
-            Self::Uncertain => "Unsicher (keine Freigabe)",
+            Self::ConfirmedCollision => t!("collision.severity.confirmed"),
+            Self::NearMissClearance => t!("collision.severity.near_miss"),
+            Self::Uncertain => t!("collision.severity.uncertain"),
         }
     }
 }
@@ -52,9 +52,9 @@ pub enum CollisionCheckStatus {
 impl CollisionCheckStatus {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::NotChecked => "nicht geprüft",
-            Self::CheckedClear => "geprüft — kollisionsfrei",
-            Self::CheckedWithFindings => "geprüft — Befunde",
+            Self::NotChecked => t!("collision.check.not_checked"),
+            Self::CheckedClear => t!("collision.check.clear"),
+            Self::CheckedWithFindings => t!("collision.check.findings"),
         }
     }
 }
@@ -78,14 +78,14 @@ pub enum CollisionToolComponentRef {
 impl CollisionToolComponentRef {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Cutting => "Schneide",
-            Self::Neck => "Hals/Körper",
-            Self::Shaft => "Schaft",
-            Self::Holder => "Halter",
-            Self::ToolHolder => "Werkzeugaufnahme",
-            Self::CuttingAndHolder => "Schneide + Halter",
-            Self::FluteOrTip => "Schneide/Spitze (Zylinder)",
-            Self::WholeToolUndifferentiated => "Gesamtwerkzeug (nicht differenziert)",
+            Self::Cutting => t!("collision.component.cutting"),
+            Self::Neck => t!("collision.component.neck"),
+            Self::Shaft => t!("collision.component.shaft"),
+            Self::Holder => t!("collision.component.holder"),
+            Self::ToolHolder => t!("collision.component.tool_holder"),
+            Self::CuttingAndHolder => t!("collision.component.cutting_and_holder"),
+            Self::FluteOrTip => t!("collision.component.flute_or_tip"),
+            Self::WholeToolUndifferentiated => t!("collision.component.whole_tool"),
         }
     }
 
@@ -120,17 +120,17 @@ pub enum CollisionGeometryRole {
 impl CollisionGeometryRole {
     pub fn label_de(&self) -> String {
         match self {
-            Self::MachineTable => "Maschinentisch".into(),
-            Self::Fixture => "Spannmittel".into(),
-            Self::Stock => "Rohteil".into(),
-            Self::HeightFieldSurface => "Restoberfläche (HeightField)".into(),
-            Self::WorkEnvelope => "Arbeitsraum / Soft-Limits".into(),
-            Self::ClearancePlane => "Sicherheitsebene (Clearance-Z)".into(),
-            Self::RestMaterial => "Restmaterial".into(),
-            Self::Workpiece => "Werkstück".into(),
-            Self::KeepOutObstacle => "Keep-Out-Hindernis".into(),
+            Self::MachineTable => t!("collision.role.machine_table").into(),
+            Self::Fixture => t!("collision.role.fixture").into(),
+            Self::Stock => t!("collision.role.stock").into(),
+            Self::HeightFieldSurface => t!("collision.role.heightfield").into(),
+            Self::WorkEnvelope => t!("collision.role.work_envelope").into(),
+            Self::ClearancePlane => t!("collision.role.clearance_plane").into(),
+            Self::RestMaterial => t!("collision.role.rest_material").into(),
+            Self::Workpiece => t!("collision.role.workpiece").into(),
+            Self::KeepOutObstacle => t!("collision.role.keep_out").into(),
             Self::Other { label } => label.clone(),
-            Self::Unknown => "nicht verfügbar".into(),
+            Self::Unknown => t!("collision.role.unknown").into(),
         }
     }
 
@@ -186,10 +186,10 @@ pub enum CollisionSourceKind {
 impl CollisionSourceKind {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::PathScanHeuristic => "Bahnscan (Heuristik AABB/Zylinder)",
-            Self::LiveTipHeuristic => "Live-Pose (Heuristik AABB/Zylinder)",
-            Self::SweptAssembly => "Swept-Assembly (Occupancy/Maschine)",
-            Self::BrepNarrow => "B-Rep Narrow-Phase",
+            Self::PathScanHeuristic => t!("collision.source.path_scan"),
+            Self::LiveTipHeuristic => t!("collision.source.live_tip"),
+            Self::SweptAssembly => t!("collision.source.swept"),
+            Self::BrepNarrow => t!("collision.source.brep_narrow"),
         }
     }
 }
@@ -301,11 +301,11 @@ impl CamCollisionDiagnostic {
             tool_id,
             toolpath_point_count: Some(point_count),
             items,
-            source_summary: format!(
-                "Bahnscan: {} Samples · {} Treffer · {}",
-                report.samples,
-                report.hits.len(),
-                check_status.label_de()
+            source_summary: t!(
+                "collision.path_scan_summary",
+                samples = report.samples,
+                hits = report.hits.len(),
+                status = check_status.label_de()
             ),
         }
     }

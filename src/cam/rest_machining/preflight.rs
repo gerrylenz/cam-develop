@@ -63,23 +63,19 @@ pub enum RestMachiningPreflightStatus {
 impl RestMachiningPreflightStatus {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Accepted => "Freigegeben (vollständige/konservative Coverage)",
-            Self::AcceptedLimitedCoverage => {
-                "Eingeschränkt freigegeben (heuristische/limitierte Coverage — kein ExactBRep-Nachweis)"
-            }
-            Self::RejectedGougeIncrease => "Abgelehnt: Gouge steigt",
-            Self::RejectedNoMaterialReduction => "Abgelehnt: keine Restreduktion",
-            Self::RejectedInsufficientStock => "Abgelehnt: Rohteilunterdeckung verschlechtert",
-            Self::RejectedBoundaryUncertain => "Abgelehnt: BoundaryUncertain unsicher",
-            Self::RejectedStaleInput => "Abgelehnt: Eingaben veraltet",
-            Self::RejectedInvalidToolpath => "Abgelehnt: ungültige Werkzeugbahn",
-            Self::RejectedSimulation => "Abgelehnt: Simulation fehlgeschlagen",
-            Self::RejectedRasterUncertain => "Abgelehnt: Rasteraussage unzureichend",
-            Self::RejectedCollision => "Abgelehnt: Werkzeugbaugruppe kollidiert",
-            Self::RejectedInaccessible => "Abgelehnt: Zugänglichkeit nicht nachweisbar",
-            Self::RejectedIncompleteCoverage => {
-                "Abgelehnt: relevante Geometrieabdeckung unvollständig"
-            }
+            Self::Accepted => t!("rest.preflight.accepted"),
+            Self::AcceptedLimitedCoverage => t!("rest.preflight.accepted_limited"),
+            Self::RejectedGougeIncrease => t!("rest.preflight.rj_gouge"),
+            Self::RejectedNoMaterialReduction => t!("rest.preflight.rj_no_reduction"),
+            Self::RejectedInsufficientStock => t!("rest.preflight.rj_stock"),
+            Self::RejectedBoundaryUncertain => t!("rest.preflight.rj_boundary"),
+            Self::RejectedStaleInput => t!("rest.preflight.rj_stale"),
+            Self::RejectedInvalidToolpath => t!("rest.preflight.rj_toolpath"),
+            Self::RejectedSimulation => t!("rest.preflight.rj_simulation"),
+            Self::RejectedRasterUncertain => t!("rest.preflight.rj_raster"),
+            Self::RejectedCollision => t!("rest.preflight.rj_collision"),
+            Self::RejectedInaccessible => t!("rest.preflight.rj_inaccessible"),
+            Self::RejectedIncompleteCoverage => t!("rest.preflight.rj_coverage"),
         }
     }
 
@@ -380,22 +376,25 @@ pub fn evaluate_preflight_diagnosis(
     let cell_v = before.cell_volume_mm3.max(1e-12);
     let rem_delta = before.remaining_material_volume - after.remaining_material_volume;
     if rem_delta > 0.0 && rem_delta < 0.5 * cell_v && carved_cells == 0 {
-        notes.push("Entfernung unter halber Zellvolumen-Schwelle ohne Carve".into());
+        notes.push(t!("rest.preflight.below_half_cell").into());
         return (RestMachiningPreflightStatus::RejectedRasterUncertain, notes);
     }
     if after.gouge_volume > before.gouge_volume + 0.5 * cell_v
         || after.gouge_cells > before.gouge_cells
     {
-        notes.push(format!(
-            "Gouge {}→{} Zellen / {:.3}→{:.3} mm³",
-            before.gouge_cells, after.gouge_cells, before.gouge_volume, after.gouge_volume
+        notes.push(t!(
+            "rest.preflight.gouge",
+            cells_before = before.gouge_cells,
+            cells_after = after.gouge_cells,
+            vol_before = format!("{:.3}", before.gouge_volume),
+            vol_after = format!("{:.3}", after.gouge_volume)
         ));
         return (RestMachiningPreflightStatus::RejectedGougeIncrease, notes);
     }
     if after.insufficient_stock_volume > before.insufficient_stock_volume + 0.5 * cell_v
         || after.insufficient_stock_cells > before.insufficient_stock_cells
     {
-        notes.push("Rohteilunterdeckung verschlechtert".into());
+        notes.push(t!("rest.preflight.stock_worse").into());
         return (
             RestMachiningPreflightStatus::RejectedInsufficientStock,
             notes,
@@ -404,16 +403,17 @@ pub fn evaluate_preflight_diagnosis(
     // BoundaryUncertain must not silently pass when it grows into the cut region.
     if after.boundary_uncertain_cells > before.boundary_uncertain_cells && rem_delta <= 0.5 * cell_v
     {
-        notes.push("BoundaryUncertain gestiegen ohne klare Restreduktion".into());
+        notes.push(t!("rest.preflight.boundary_grew").into());
         return (
             RestMachiningPreflightStatus::RejectedBoundaryUncertain,
             notes,
         );
     }
     if rem_delta <= 0.5 * cell_v {
-        notes.push(format!(
-            "Restvolumen nicht reduziert ({:.3} → {:.3})",
-            before.remaining_material_volume, after.remaining_material_volume
+        notes.push(t!(
+            "rest.preflight.not_reduced",
+            before = format!("{:.3}", before.remaining_material_volume),
+            after = format!("{:.3}", after.remaining_material_volume)
         ));
         return (
             RestMachiningPreflightStatus::RejectedNoMaterialReduction,
@@ -421,10 +421,7 @@ pub fn evaluate_preflight_diagnosis(
         );
     }
     let _ = source_fingerprint;
-    notes.push(
-        "Freigabe nur rasterbasiert (CenterInside Occupancy) — kein kontinuierlicher B-Rep-Beweis"
-            .into(),
-    );
+    notes.push(t!("rest.preflight.raster_only").into());
     (RestMachiningPreflightStatus::Accepted, notes)
 }
 
@@ -559,7 +556,7 @@ pub fn run_rest_preflight_with_export_wcs(
                 total_ms: t_all.elapsed().as_secs_f64() * 1000.0,
                 cow_shared_after_clone: false,
                 isolated_storage_bytes: 0,
-                notes: vec!["Kandidat-Fingerprint ≠ aktuelle Diagnose".into()],
+                notes: vec![t!("rest.preflight.fingerprint_stale").into()],
                 collision_status: None,
                 accessibility_message: None,
                 accessibility_ms: 0.0,
@@ -590,9 +587,9 @@ pub fn run_rest_preflight_with_export_wcs(
         candidate.status,
         RestMachiningStatus::Feasible | RestMachiningStatus::Limited
     ) {
-        return Err(format!(
-            "Kandidat nicht ausführbar: {}",
-            candidate.status.label_de()
+        return Err(t!(
+            "rest.preflight.not_executable",
+            status = candidate.status.label_de()
         ));
     }
 
@@ -753,7 +750,7 @@ pub fn run_rest_preflight_with_export_wcs(
                             total_ms,
                             cow_shared_after_clone: false,
                             isolated_storage_bytes: 0,
-                            notes: vec![format!("Auftragsidentität: {e}")],
+                            notes: vec![t!("rest.preflight.job_identity", e = e)],
                             collision_status: None,
                             accessibility_message: None,
                             accessibility_ms: 0.0,
@@ -826,7 +823,7 @@ pub fn run_rest_preflight_with_export_wcs(
                     total_ms,
                     cow_shared_after_clone: false,
                     isolated_storage_bytes: 0,
-                    notes: vec![format!("Export-Validierung: {e}")],
+                    notes: vec![t!("rest.preflight.export_validation", e = e)],
                     collision_status: None,
                     accessibility_message: None,
                     accessibility_ms: 0.0,
@@ -888,7 +885,7 @@ pub fn run_rest_preflight_with_export_wcs(
                 total_ms,
                 cow_shared_after_clone: false,
                 isolated_storage_bytes: 0,
-                notes: vec![format!("Export-/Feed-Vertrag: {e}")],
+                notes: vec![t!("rest.preflight.feed_contract", e = e)],
                 collision_status: None,
                 accessibility_message: None,
                 accessibility_ms: 0.0,
@@ -1084,7 +1081,7 @@ pub fn run_rest_preflight_with_export_wcs(
             total_ms: t_all.elapsed().as_secs_f64() * 1000.0,
             cow_shared_after_clone: false,
             isolated_storage_bytes: 0,
-            notes: vec!["Keine Feed-Punkte".into()],
+            notes: vec![t!("rest.preflight.no_feed_points").into()],
             collision_status: None,
             accessibility_message: None,
             accessibility_ms: 0.0,
@@ -1153,7 +1150,7 @@ pub fn run_rest_preflight_with_export_wcs(
             total_ms: t_all.elapsed().as_secs_f64() * 1000.0,
             cow_shared_after_clone: false,
             isolated_storage_bytes: 0,
-            notes: vec!["Unzulässige Werkzeugorientierung (nicht +Z)".into()],
+            notes: vec![t!("rest.preflight.bad_orientation").into()],
             collision_status: None,
             accessibility_message: None,
             accessibility_ms: 0.0,
@@ -1338,7 +1335,7 @@ pub fn run_rest_preflight_with_export_wcs(
                 sample_exterior_insufficient: true,
             },
         )
-        .map_err(|e| format!("Preflight-Diagnose fehlgeschlagen: {e}"))?;
+        .map_err(|e| t!("rest.preflight.diagnosis_failed", e = e))?;
     let diagnose_ms = t_diag.elapsed().as_secs_f64() * 1000.0;
     let diagnose_classify_ms = after_cmp.classify_ms;
 
@@ -1352,27 +1349,32 @@ pub fn run_rest_preflight_with_export_wcs(
         "Feed={feed_points} Rapid={rapid_points} carved={carved} gen={generate_ms:.2}ms \
          HF q={hf_queries} skip={hf_skips} path_dup_rm={path_removed}"
     ));
-    notes.push(format!(
-        "Volumenbilanz Occupancy {:.1}→{:.1} (Δ{:.1}) · Remaining-Diagnose {:.1}→{:.1} (Δ{:.1}) · \
-         Occupancy−Remaining ΔΔ={:.1} mm³",
-        occ_before,
-        occ_after,
-        occ_before - occ_after,
-        before.remaining_material_volume,
-        after_cmp.remaining_material_volume,
-        before.remaining_material_volume - after_cmp.remaining_material_volume,
-        (occ_before - occ_after)
-            - (before.remaining_material_volume - after_cmp.remaining_material_volume)
+    notes.push(t!(
+        "rest.preflight.volume_balance",
+        occ_before = format!("{:.1}", occ_before),
+        occ_after = format!("{:.1}", occ_after),
+        occ_delta = format!("{:.1}", occ_before - occ_after),
+        rem_before = format!("{:.1}", before.remaining_material_volume),
+        rem_after = format!("{:.1}", after_cmp.remaining_material_volume),
+        rem_delta = format!(
+            "{:.1}",
+            before.remaining_material_volume - after_cmp.remaining_material_volume
+        ),
+        dd = format!(
+            "{:.1}",
+            (occ_before - occ_after)
+                - (before.remaining_material_volume - after_cmp.remaining_material_volume)
+        )
     ));
     let (feed_length_mm, rapid_length_mm, feed_time_s, rapid_time_s, cycle_defs) =
         measure_toolpath_economics(&tp);
-    notes.push(format!(
-        "Pfad Feed {:.1} mm / Rapid {:.1} mm · Zeit Feed {:.2}s / Rapid {:.2}s{}",
-        feed_length_mm.unwrap_or(0.0),
-        rapid_length_mm.unwrap_or(0.0),
-        feed_time_s.unwrap_or(0.0),
-        rapid_time_s.unwrap_or(0.0),
-        if cycle_defs { " (Defaults)" } else { "" }
+    notes.push(t!(
+        "rest.preflight.path_economics",
+        feed_len = format!("{:.1}", feed_length_mm.unwrap_or(0.0)),
+        rapid_len = format!("{:.1}", rapid_length_mm.unwrap_or(0.0)),
+        feed_s = format!("{:.2}", feed_time_s.unwrap_or(0.0)),
+        rapid_s = format!("{:.2}", rapid_time_s.unwrap_or(0.0)),
+        defaults = if cycle_defs { t!("rest.preflight.defaults") } else { "" }
     ));
     notes.push(access_note.clone());
     // Phase 13.27 — CoverageVerdict: collision status ≠ geometry coverage claim.
@@ -1384,13 +1386,13 @@ pub fn run_rest_preflight_with_export_wcs(
                 .iter()
                 .any(|b| b.id == *id && b.occt_shape.is_present())
         });
-    cov_entries.push(workpiece_brep_entry("Sollgeometrie", wp_present));
+    cov_entries.push(workpiece_brep_entry(t!("rest.preflight.target_geometry"), wp_present));
     if let Some(ctx) = access_ctx {
         if ctx.table.is_some() {
             let has_cad = ctx.table_cad.is_some();
             let q = ctx.table_cad.map(|c| c.geometry_quality);
             cov_entries.push(aabb_obstacle_entry(
-                "Maschinentisch",
+                t!("rest.preflight.machine_table"),
                 "MachineTable",
                 true,
                 has_cad,
@@ -1421,7 +1423,7 @@ pub fn run_rest_preflight_with_export_wcs(
     }
     let verdict = evaluate_coverage_policy(cov_entries, access_coll);
     for n in &verdict.notes {
-        notes.push(format!("Coverage: {n}"));
+        notes.push(t!("rest.preflight.coverage_note", note = n));
     }
     notes.push(verdict.summary_de());
     coverage_verdict = Some(verdict.clone());
@@ -1429,23 +1431,15 @@ pub fn run_rest_preflight_with_export_wcs(
     let status = if !status.is_accepted() {
         status
     } else if access_unknown {
-        notes.push(
-            "Zugänglichkeit Unknown — keine uneingeschränkte Freigabe (Halter/Daten unvollständig)"
-                .into(),
-        );
+        notes.push(t!("rest.preflight.access_unknown").into());
         RestMachiningPreflightStatus::RejectedInaccessible
     } else if verdict.assessment.blocks_accept() {
-        notes.push(
-            "Relevante Geometrieabdeckung unvollständig/unbekannt — Freigabe verweigert".into(),
-        );
+        notes.push(t!("rest.preflight.coverage_refused").into());
         RestMachiningPreflightStatus::RejectedIncompleteCoverage
     } else if verdict.assessment.allows_unrestricted_accept() {
         RestMachiningPreflightStatus::Accepted
     } else if verdict.assessment.allows_limited_accept() {
-        notes.push(
-            "Heuristische/limitierte Coverage — eingeschränkte Freigabe (kein ExactBRep-Sicherheitsnachweis)"
-                .into(),
-        );
+        notes.push(t!("rest.preflight.coverage_limited").into());
         RestMachiningPreflightStatus::AcceptedLimitedCoverage
     } else {
         RestMachiningPreflightStatus::RejectedIncompleteCoverage

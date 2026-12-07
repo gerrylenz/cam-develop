@@ -40,7 +40,7 @@ impl PocketStockModel {
             heightfield: hf,
             occupancy,
             virgin_occupied: virgin,
-            notes: vec!["Stock aus StockBox → HF → Occupancy".into()],
+            notes: vec![t!("pocket.stock.from_box").into()],
         }
     }
 
@@ -159,11 +159,11 @@ impl PocketStockModel {
         epoch: GeometryEpoch,
     ) -> Result<OccupancyCoverage, String> {
         if !self.geometry_epoch.is_compatible(epoch) {
-            return Err("GeometryEpoch mismatch — keine Stock-Mutation".into());
+            return Err(t!("pocket.stock.epoch_mismatch").into());
         }
         let profile = Self::removal_profile(tool);
         if matches!(profile, RemovalProfile::Unsupported) {
-            return Err("Unsupported RemovalProfile — keine Stock-Mutation".into());
+            return Err(t!("pocket.stock.unsupported_profile").into());
         }
         let before = self.occupied_in_region(region);
         let vol_before = self.pocket_volume_above_floor_reach(region, Some(tool.diameter * 0.5));
@@ -191,9 +191,13 @@ impl PocketStockModel {
         // measured; the AABB occupancy count (incl. material below the floor) is
         // only the fallback.
         if let (Some(vb), Some(va)) = (vol_before, vol_after) {
-            self.notes.push(format!(
-                "Volumen über Boden (erreichbar) {:.1} → {:.1} mm³, nicht erreichbar (Restmaterial) {:.1} mm³ (Stützpunkte {}, Raster {:.2} mm)",
-                vb.volume_mm3, va.volume_mm3, va.unreachable_mm3, vb.samples, vb.step_mm
+            self.notes.push(t!(
+                "pocket.stock.volume",
+                before = format!("{:.1}", vb.volume_mm3),
+                after = format!("{:.1}", va.volume_mm3),
+                rest = format!("{:.1}", va.unreachable_mm3),
+                samples = vb.samples,
+                step = format!("{:.2}", vb.step_mm)
             ));
             return Ok(OccupancyCoverage::from_volumes(
                 &vb,

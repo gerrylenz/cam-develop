@@ -395,7 +395,7 @@ fn from_exact(dist: f64, tol: f64, err: f64, reason: &'static str) -> AnalyticVe
     } else if dist - err > tol {
         AnalyticVerdict::clear(dist, true, reason)
     } else {
-        AnalyticVerdict::unknown("Abstand liegt in der numerischen Unsicherheit um die Toleranz")
+        AnalyticVerdict::unknown(t!("rest.prismatic.in_uncertainty"))
     }
 }
 
@@ -422,7 +422,7 @@ fn decide_general(
 ) -> AnalyticVerdict {
     let end = origin + axis * height;
     if segment_intersects_aabb(origin, end, bb) {
-        return AnalyticVerdict::hit(0.0, true, "Zylinderachse schneidet den Quader");
+        return AnalyticVerdict::hit(0.0, true, t!("rest.prismatic.axis_cuts_box"));
     }
     let d_seg = segment_aabb_distance(origin, end, bb);
     // Cylinder ⊂ capsule of radius R around the axis segment.
@@ -430,7 +430,7 @@ fn decide_general(
         return AnalyticVerdict::clear(
             d_seg - radius,
             false,
-            "Kapsel um die Achse liegt außerhalb der Toleranz",
+            t!("rest.prismatic.capsule_outside"),
         );
     }
     for corner in aabb_corners(bb) {
@@ -439,7 +439,7 @@ fn decide_general(
             return AnalyticVerdict::hit(
                 d,
                 true,
-                "Quaderecke liegt im Toleranzbereich des Zylinders",
+                t!("rest.prismatic.corner_in_tol"),
             );
         }
     }
@@ -463,7 +463,7 @@ fn decide_general(
             return AnalyticVerdict::hit(
                 d,
                 true,
-                "Punkt im Quader liegt im Toleranzbereich des Zylinders",
+                t!("rest.prismatic.point_in_tol"),
             );
         }
         let rho = half_diag(&cell.bb);
@@ -483,7 +483,7 @@ fn decide_general(
         }
         if rho <= err.max(1e-7) {
             return AnalyticVerdict::unknown(
-                "Teilquader unter der numerischen Auflösung, Entscheidung nicht eindeutig",
+                t!("rest.prismatic.below_resolution"),
             );
         }
         let size = cell.bb.max - cell.bb.min;
@@ -516,10 +516,10 @@ fn decide_general(
             kind: AnalyticKind::Clear,
             distance_mm: None,
             distance_exact: false,
-            reason: "alle Teilquader liegen bewiesen außerhalb der Toleranz",
+            reason: t!("rest.prismatic.all_outside"),
         }
     } else {
-        AnalyticVerdict::unknown("Branch-and-Bound-Budget ohne Beweis für Clear oder Hit")
+        AnalyticVerdict::unknown(t!("rest.prismatic.budget"))
     }
 }
 
@@ -550,20 +550,20 @@ pub fn cylinder_aabb_analytic(
     contact_tol_mm: f64,
 ) -> AnalyticVerdict {
     if !finite3(origin) || !finite3(axis) || !bounds_ok(bb) {
-        return AnalyticVerdict::unknown("nicht endliche Zylinder- oder Quaderkoordinaten");
+        return AnalyticVerdict::unknown(t!("rest.prismatic.non_finite_coords"));
     }
     if !height.is_finite() || !radius.is_finite() || !contact_tol_mm.is_finite() {
-        return AnalyticVerdict::unknown("nicht endliche Abmessung oder Toleranz");
+        return AnalyticVerdict::unknown(t!("rest.prismatic.non_finite_dims"));
     }
     if radius <= 1e-12 {
-        return AnalyticVerdict::unknown("Radius nicht positiv — kein Zylinderkörper");
+        return AnalyticVerdict::unknown(t!("rest.prismatic.radius_not_positive"));
     }
     if height <= 1e-12 {
-        return AnalyticVerdict::unknown("Höhe nicht positiv — kein Zylinderkörper");
+        return AnalyticVerdict::unknown(t!("rest.prismatic.height_not_positive"));
     }
     let n = axis.length();
     if !(n > 1e-15) {
-        return AnalyticVerdict::unknown("Werkzeugachse degeneriert");
+        return AnalyticVerdict::unknown(t!("rest.prismatic.axis_degenerate"));
     }
     let axis_u = axis / n;
     let tol = contact_tol_mm.max(0.0);
@@ -579,7 +579,7 @@ pub fn cylinder_aabb_analytic(
             dist,
             tol,
             err,
-            "geschlossene Form, Achse parallel zu einer Weltachse",
+            t!("rest.prismatic.closed_form"),
         );
     }
     decide_general(origin, axis_u, height, radius, bb, tol, err)
@@ -667,20 +667,20 @@ pub fn envelope_endpoint_containment(
     motion_is_linear_fixed_axis: bool,
 ) -> EnvelopeContainment {
     if !motion_is_linear_fixed_axis {
-        return EnvelopeContainment::Unknown("Bewegung ist kein lineares Segment mit fester Achse");
+        return EnvelopeContainment::Unknown(t!("rest.prismatic.not_linear"));
     }
     if !finite3(tip0) || !finite3(tip1) || !finite3(axis) || !bounds_ok(env) {
-        return EnvelopeContainment::Unknown("nicht endliche Pose oder Hülle");
+        return EnvelopeContainment::Unknown(t!("rest.prismatic.non_finite_pose"));
     }
     if !z0_mm.is_finite() || !z1_mm.is_finite() || !radius_mm.is_finite() || !tol_mm.is_finite() {
-        return EnvelopeContainment::Unknown("nicht endliche Segmentparameter");
+        return EnvelopeContainment::Unknown(t!("rest.prismatic.non_finite_segment"));
     }
     if radius_mm < 0.0 {
-        return EnvelopeContainment::Unknown("negativer Werkzeugradius");
+        return EnvelopeContainment::Unknown(t!("rest.prismatic.negative_radius"));
     }
     let n = axis.length();
     if !(n > 1e-15) {
-        return EnvelopeContainment::Unknown("Werkzeugachse degeneriert");
+        return EnvelopeContainment::Unknown(t!("rest.prismatic.axis_degenerate"));
     }
     let ax = axis / n;
     let shrink = tool_disk_shrink(ax, radius_mm);
@@ -689,7 +689,7 @@ pub fn envelope_endpoint_containment(
         max: env.max - shrink,
     };
     if shrunk.min.x > shrunk.max.x || shrunk.min.y > shrunk.max.y || shrunk.min.z > shrunk.max.z {
-        return EnvelopeContainment::Unknown("Arbeitsraum kleiner als Werkzeugquerschnitt");
+        return EnvelopeContainment::Unknown(t!("rest.prismatic.envelope_small"));
     }
     let tips = [tip0, tip1];
     let zs = [z0_mm, z1_mm];
@@ -697,7 +697,7 @@ pub fn envelope_endpoint_containment(
         for z in zs {
             let p = tip + ax * z;
             if !finite3(p) {
-                return EnvelopeContainment::Unknown("Centerline-Punkt nicht endlich");
+                return EnvelopeContainment::Unknown(t!("rest.prismatic.centerline_non_finite"));
             }
             if point_outside_envelope(p, &shrunk, tol_mm) {
                 return EnvelopeContainment::Outside { tip };

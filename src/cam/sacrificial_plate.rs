@@ -99,16 +99,22 @@ impl SacrificialPlate {
                         &zone,
                     ) {
                         let what = if !cutting {
-                            format!("{} in der Opferplatte", s.component.label_de())
+                            t!("plate.component_in_plate", component = s.component.label_de())
                         } else if rapid && sideways {
-                            "Eilgang quer in der Opferplatte".into()
+                            t!("plate.rapid_sideways").into()
                         } else {
-                            format!("Schneide tiefer als {allowed:.2} mm in der Opferplatte")
+                            t!("plate.cut_too_deep", allowed = format!("{allowed:.2}"))
                         };
                         return Some((
                             i,
                             tip,
-                            format!("{what} bei ({:.2}, {:.2}, {:.2})", tip.x, tip.y, tip.z),
+                            t!(
+                                "plate.at",
+                                what = what,
+                                x = format!("{:.2}", tip.x),
+                                y = format!("{:.2}", tip.y),
+                                z = format!("{:.2}", tip.z)
+                            ),
                         ));
                     }
                 }

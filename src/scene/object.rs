@@ -28,22 +28,22 @@ pub enum ObjectKind {
 impl ObjectKind {
     pub fn display_name(self) -> &'static str {
         match self {
-            Self::Assembly => "Baugruppe",
-            Self::Part => "Bauteil",
-            Self::Solid => "Körper",
-            Self::Workpiece => "Werkstück",
-            Self::Stock => "Rohmaterial",
-            Self::FinishedPart => "Fertigteil",
-            Self::CuttingTool => "Schneidwerkzeug",
-            Self::ToolHolder => "Werkzeughalter",
-            Self::Toolpath => "Werkzeugbahn",
-            Self::Fixture => "Spannmittel",
-            Self::MachineTable => "Tisch",
-            Self::MachineComponent => "Maschinenkomponente",
-            Self::Jig => "Vorrichtung",
-            Self::RemainingStock => "Restmaterial",
-            Self::MachiningResult => "Bearbeitungsergebnis",
-            Self::Other => "Sonstiges",
+            Self::Assembly => t!("scene.kind.assembly"),
+            Self::Part => t!("scene.kind.part"),
+            Self::Solid => t!("scene.kind.solid"),
+            Self::Workpiece => t!("scene.kind.workpiece"),
+            Self::Stock => t!("scene.kind.stock"),
+            Self::FinishedPart => t!("scene.kind.finished_part"),
+            Self::CuttingTool => t!("scene.kind.cutting_tool"),
+            Self::ToolHolder => t!("scene.kind.tool_holder"),
+            Self::Toolpath => t!("scene.kind.toolpath"),
+            Self::Fixture => t!("scene.kind.fixture"),
+            Self::MachineTable => t!("scene.kind.machine_table"),
+            Self::MachineComponent => t!("scene.kind.machine_component"),
+            Self::Jig => t!("scene.kind.jig"),
+            Self::RemainingStock => t!("scene.kind.remaining_stock"),
+            Self::MachiningResult => t!("scene.kind.machining_result"),
+            Self::Other => t!("scene.kind.other"),
         }
     }
 

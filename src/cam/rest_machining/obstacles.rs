@@ -24,11 +24,11 @@ impl ObstacleKind {
     pub fn label_de(self) -> &'static str {
         match self {
             Self::StockEnvelope => "Stock-Envelope",
-            Self::MachineTable => "Maschinentisch",
-            Self::Fixture => "Spannmittel/Fixture",
-            Self::MachineStructure => "Maschinenstruktur",
+            Self::MachineTable => t!("rest.obstacles.machine_table"),
+            Self::Fixture => t!("rest.obstacles.fixture"),
+            Self::MachineStructure => t!("rest.obstacles.machine_structure"),
             Self::KeepOut => "Keep-out",
-            Self::Workpiece => "Werkstück",
+            Self::Workpiece => t!("rest.obstacles.workpiece"),
         }
     }
 }
@@ -51,11 +51,11 @@ pub enum GeometryQuality {
 impl GeometryQuality {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::ExactKnown => "exakt bekannt",
-            Self::ConservativeBoundingVolume => "konservatives Bounding-Volume",
-            Self::SimplifiedCylinder => "vereinfachtes Zylinder-/Quader-Modell",
-            Self::Incomplete => "unvollständig",
-            Self::Unknown => "unbekannt",
+            Self::ExactKnown => t!("rest.obstacles.exact"),
+            Self::ConservativeBoundingVolume => t!("rest.obstacles.conservative"),
+            Self::SimplifiedCylinder => t!("rest.obstacles.simplified"),
+            Self::Incomplete => t!("rest.obstacles.incomplete"),
+            Self::Unknown => t!("rest.obstacles.unknown"),
         }
     }
 
@@ -128,7 +128,7 @@ impl Obstacle {
             kind: ObstacleKind::MachineTable,
             aabb,
             quality: GeometryQuality::ConservativeBoundingVolume,
-            name: "Maschinentisch".into(),
+            name: t!("rest.obstacles.machine_table").into(),
             tolerance_mm: tol,
             allow_cutting_contact: true,
             geometry: ObstacleGeometry::Aabb,
@@ -141,7 +141,7 @@ impl Obstacle {
             kind: ObstacleKind::MachineTable,
             aabb,
             quality: q,
-            name: "Maschinentisch (CAD)".into(),
+            name: t!("rest.obstacles.machine_table_cad").into(),
             tolerance_mm: tol,
             allow_cutting_contact: true,
             geometry: ObstacleGeometry::CadBRep(cad),
@@ -213,7 +213,7 @@ impl Obstacle {
             kind: ObstacleKind::MachineStructure,
             aabb,
             quality,
-            name: "Maschinen-Envelope".into(),
+            name: t!("rest.obstacles.machine_envelope").into(),
             tolerance_mm: tol,
             allow_cutting_contact: false,
             geometry: ObstacleGeometry::Aabb,

@@ -61,21 +61,11 @@ impl FaceOrientationClass {
 
     pub fn label_de(self) -> String {
         match self {
-            Self::Top { tilt_deg } => {
-                format!("Oberseite (Neigung {tilt_deg:.1}° zur Spindel)")
-            }
-            Self::Inclined { tilt_deg } => format!(
-                "geneigte Fläche (Neigung {tilt_deg:.1}° zur Spindel, der Spindelseite zugewandt)"
-            ),
-            Self::Side { tilt_deg } => {
-                format!("Seitenfläche (senkrechte Wand, Normale {tilt_deg:.1}° zur Spindel)")
-            }
-            Self::Overhang { tilt_deg } => format!(
-                "überhängende Fläche (Neigung {tilt_deg:.1}°, von der Spindel abgewandt / Hinterschnitt)"
-            ),
-            Self::Underside { tilt_deg } => {
-                format!("Unterseite (Tischseite, Normale {tilt_deg:.1}° zur Spindel)")
-            }
+            Self::Top { tilt_deg } => t!("finding.face.top", tilt = format!("{tilt_deg:.1}")),
+            Self::Inclined { tilt_deg } => t!("finding.face.inclined", tilt = format!("{tilt_deg:.1}")),
+            Self::Side { tilt_deg } => t!("finding.face.side", tilt = format!("{tilt_deg:.1}")),
+            Self::Overhang { tilt_deg } => t!("finding.face.overhang", tilt = format!("{tilt_deg:.1}")),
+            Self::Underside { tilt_deg } => t!("finding.face.underside", tilt = format!("{tilt_deg:.1}")),
         }
     }
 
@@ -83,20 +73,16 @@ impl FaceOrientationClass {
     pub fn alternatives_de(self) -> Vec<String> {
         match self {
             Self::Top { .. } => Vec::new(),
-            Self::Inclined { .. } => vec![
-                "Umspannen: manuelle Aufspannung mit Flächennormale als Spindelachse (3-Achs, ohne Rotationsachse)".into(),
-            ],
+            Self::Inclined { .. } => vec![t!("finding.alt.reclamp_normal").into()],
             Self::Side { .. } => vec![
-                "Umspannen auf die Seite (Flächennormale als Spindelachse)".into(),
-                "manuell prüfen: Seitenschlichten mit dem Werkzeugumfang (Konturfräsen, 3-Achs) — nicht automatisch geplant".into(),
+                t!("finding.alt.reclamp_side").into(),
+                t!("finding.alt.side_finish_manual").into(),
             ],
             Self::Overhang { .. } => vec![
-                "Umspannen/Wenden (Aufspannung von der abgewandten Seite)".into(),
-                "Hinterschnitt: 3-Achs von oben nicht erreichbar — Sonderwerkzeug nur nach manueller Prüfung".into(),
+                t!("finding.alt.reclamp_flip").into(),
+                t!("finding.alt.undercut").into(),
             ],
-            Self::Underside { .. } => {
-                vec!["Wenden: zweite Aufspannung von der Tischseite".into()]
-            }
+            Self::Underside { .. } => vec![t!("finding.alt.flip_second_setup").into()],
         }
     }
 }
@@ -142,9 +128,11 @@ impl Counterbore {
     }
 
     pub fn label_de(self) -> String {
-        format!(
-            "Flachsenkung Ø{:.1}×{:.1} über Bohrung Ø{:.1}",
-            self.sink_diameter, self.sink_depth, self.bore_diameter
+        t!(
+            "finding.counterbore",
+            d = format!("{:.1}", self.sink_diameter),
+            depth = format!("{:.1}", self.sink_depth),
+            bore = format!("{:.1}", self.bore_diameter)
         )
     }
 }

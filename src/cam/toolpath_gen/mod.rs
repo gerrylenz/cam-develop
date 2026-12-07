@@ -40,17 +40,26 @@ pub use strategies::{
 };
 pub(crate) use strategies::uses_floor_origin_axial as floor_origin_job;
 
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, Clone)]
 pub enum ToolpathGenError {
-    #[error("ungültige Geometrie (Abmessung/Tiefe)")]
     InvalidGeometry,
-    #[error("{0}")]
     InvalidContour(String),
-    #[error("keine Punkte erzeugt")]
     EmptyPath,
-    #[error("Keep-out-Kollision: {0}")]
     KeepOutCollision(String),
 }
+
+impl std::fmt::Display for ToolpathGenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidGeometry => f.write_str(t!("toolpath_gen.err.invalid_geometry")),
+            Self::InvalidContour(m) => f.write_str(m),
+            Self::EmptyPath => f.write_str(t!("toolpath_gen.err.empty")),
+            Self::KeepOutCollision(m) => f.write_str(&t!("toolpath_gen.err.keepout", m = m)),
+        }
+    }
+}
+
+impl std::error::Error for ToolpathGenError {}
 
 pub use crate::cam::cut_frame::CutFrame;
 
@@ -1183,7 +1192,7 @@ fn generate_with_rest_ex_mode(
             // the part for a contour); contour_pass ramps down on its own path.
             if job.adaptive_profile && job.tabs.is_some() {
                 return Err(ToolpathGenError::KeepOutCollision(
-                    "Haltestege: adaptives Profilieren räumt auch das Material, das sie hält".into(),
+                    t!("toolpath_gen.tabs_adaptive").into(),
                 ));
             }
             if job.adaptive_profile {

@@ -193,10 +193,10 @@ impl CamEngine {
                 &mut self.ids,
             )?;
             if !dir.added.is_empty() {
-                turned_note = Some(format!(
-                    "{} Features aus {} Drehlagen-Richtungen",
-                    dir.added.len(),
-                    dir.directions
+                turned_note = Some(t!(
+                    "engine.turned_features",
+                    n = dir.added.len(),
+                    dirs = dir.directions
                 ));
             }
             features.retain(|f| !dir.replaced.contains(&f.id));
@@ -356,28 +356,28 @@ impl CamEngine {
     ) -> Result<(), String> {
         let f = self
             .feature_mut(id)
-            .ok_or_else(|| "Feature nicht gefunden".to_string())?;
+            .ok_or_else(|| t!("engine.feature_not_found").to_string())?;
         if f.kind != FeatureKind::Pocket {
-            return Err("Explizite Maße ohne Wire gelten nur für Taschen".into());
+            return Err(t!("engine.explicit_dims_pocket_only").into());
         }
         f.set_explicit_dimensions(primary, secondary, depth)
     }
 
     pub fn merge_features(&mut self, keep: FeatureId, absorb: FeatureId) -> Result<(), String> {
         if keep == absorb {
-            return Err("Gleiche Feature-ID".into());
+            return Err(t!("engine.same_feature_id").into());
         }
         let other = self
             .features
             .iter()
             .find(|f| f.id == absorb)
             .cloned()
-            .ok_or_else(|| "Feature zum Zusammenfassen nicht gefunden".to_string())?;
+            .ok_or_else(|| t!("engine.merge_feature_not_found").to_string())?;
         let dest = self
             .feature_mut(keep)
-            .ok_or_else(|| "Ziel-Feature nicht gefunden".to_string())?;
+            .ok_or_else(|| t!("engine.target_feature_not_found").to_string())?;
         if dest.body_id != other.body_id {
-            return Err("Features gehören zu unterschiedlichen Körpern".into());
+            return Err(t!("engine.features_different_bodies").into());
         }
         for fid in other.face_ids {
             if !dest.face_ids.contains(&fid) {
@@ -407,11 +407,11 @@ impl CamEngine {
         move_faces: &[FaceId],
     ) -> Result<FeatureId, String> {
         if move_faces.is_empty() {
-            return Err("Keine Flächen zum Abspalten".into());
+            return Err(t!("engine.no_faces_to_split").into());
         }
         let src = self
             .feature_mut(id)
-            .ok_or_else(|| "Feature nicht gefunden".to_string())?;
+            .ok_or_else(|| t!("engine.feature_not_found").to_string())?;
         let remaining: Vec<FaceId> = src
             .face_ids
             .iter()
@@ -419,7 +419,7 @@ impl CamEngine {
             .filter(|f| !move_faces.contains(f))
             .collect();
         if remaining.is_empty() {
-            return Err("Split würde alle Flächen entfernen".into());
+            return Err(t!("engine.split_all_faces").into());
         }
         let moved: Vec<FaceId> = src
             .face_ids
@@ -428,7 +428,7 @@ impl CamEngine {
             .filter(|f| move_faces.contains(f))
             .collect();
         if moved.is_empty() {
-            return Err("Keine der angegebenen Flächen gehört zum Feature".into());
+            return Err(t!("engine.faces_not_in_feature").into());
         }
         let kind = src.kind;
         let body_id = src.body_id;
@@ -442,7 +442,7 @@ impl CamEngine {
             step_thread: None,
             id: new_id,
             kind,
-            name: format!("{} (Teil)", kind.label()),
+            name: t!("engine.split_part_name", kind = kind.label()),
             body_id,
             face_ids: moved,
             edge_ids: Vec::new(),
@@ -513,12 +513,12 @@ impl CamEngine {
                 FeatureKind::Contour => (true, 0.0),
                 FeatureKind::Pocket => (false, src.dimensions.depth.max(0.0)),
                 k => {
-                    refused.push(format!("{}: Fasen nur an Kontur oder Tasche ({})", src.name, k.label()));
+                    refused.push(t!("engine.chamfer_only_contour_pocket", name = src.name, kind = k.label()));
                     continue;
                 }
             };
             if src.boundary_polyline.len() < 3 {
-                refused.push(format!("{}: keine Kantenkette", src.name));
+                refused.push(t!("engine.no_edge_chain", name = src.name));
                 continue;
             }
             let key = format!("chamfer.{}", if src.stable_key.is_empty() { fid.0.to_string() } else { src.stable_key.clone() });
@@ -527,7 +527,7 @@ impl CamEngine {
                 let mut f = src.clone();
                 f.id = id;
                 f.kind = FeatureKind::Chamfer;
-                f.name = format!("Fase an {}", src.name);
+                f.name = t!("engine.chamfer_on", name = src.name);
                 f.stable_key = key.clone();
                 f.recognition = crate::cam::feature::RecognitionStatus::Manual;
                 f.machining = MachiningStatus::Pending;
@@ -564,7 +564,7 @@ impl CamEngine {
             step_thread: None,
             id,
             kind,
-            name: format!("Manuell — {}", kind.label()),
+            name: t!("engine.manual_name", kind = kind.label()),
             body_id,
             face_ids,
             edge_ids,
@@ -767,7 +767,7 @@ impl CamEngine {
         body_brep: Option<&std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
     ) -> String {
         if features.is_empty() {
-            return "Feature markieren".into();
+            return t!("engine.mark_feature").into();
         }
         // Replace: drop the existing operations of the scoped features (a
         // thread replaces only a thread: the core drilling stays).
@@ -798,8 +798,8 @@ impl CamEngine {
                 if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
                     op.rough_finish = crate::cam::operations::RoughFinish::Finish;
                     op.strategy_notes = vec![
-                        "3D Finishing: Z-Level (steil) + Parallel (flach) auf B-Rep".into(),
-                        "Schruppen davor wird nicht automatisch geplant".into(),
+                        t!("engine.finish3d_note").into(),
+                        t!("engine.finish3d_no_roughing").into(),
                     ];
                 }
                 created += 1;
@@ -843,15 +843,15 @@ impl CamEngine {
             }
         }
         self.recompute_order();
-        let mut msg = format!(
-            "{}: {} Operationen für {} ({} ersetzt)",
-            strategy.label(),
-            created,
-            names.join(", "),
-            removed.len()
+        let mut msg = t!(
+            "engine.scoped_plan_done",
+            strategy = strategy.label(),
+            n = created,
+            names = names.join(", "),
+            replaced = removed.len()
         );
         if !refused.is_empty() {
-            msg.push_str(&format!(" · abgelehnt: {}", refused.join(" · ")));
+            msg.push_str(&t!("engine.scoped_plan_refused", list = refused.join(" · ")));
         }
         msg
     }
@@ -922,11 +922,11 @@ impl CamEngine {
     /// order is the user's ([`Self::manual_order`]). Returns the first
     /// position whose operation changed (paths from there are outdated).
     pub fn move_operation(&mut self, id: OperationId, before: Option<OperationId>) -> Result<usize, String> {
-        let setup = self.operation(id).ok_or("Operation nicht gefunden")?.setup_id;
+        let setup = self.operation(id).ok_or(t!("engine.op_not_found"))?.setup_id;
         let old = self.operation_order.clone();
         let mut order: Vec<OperationId> = old.iter().copied().filter(|o| *o != id).collect();
         if !old.contains(&id) {
-            return Err("deaktivierte Operation — erst aktivieren".into());
+            return Err(t!("engine.op_disabled").into());
         }
         let at = match before {
             Some(b) => {
@@ -934,9 +934,9 @@ impl CamEngine {
                     return Ok(old.len());
                 }
                 if self.operation(b).map(|o| o.setup_id) != Some(setup) {
-                    return Err("nur innerhalb der eigenen Aufspannung verschiebbar".into());
+                    return Err(t!("engine.move_within_setup").into());
                 }
-                order.iter().position(|o| *o == b).ok_or("Ziel nicht in der Reihenfolge")?
+                order.iter().position(|o| *o == b).ok_or(t!("engine.target_not_in_order"))?
             }
             None => order
                 .iter()
@@ -953,7 +953,7 @@ impl CamEngine {
         for e in crate::cam::planning::build_edges_ex(&self.operations, &|o| outer.contains(&o.id), &drill_first) {
             if let (Some(a), Some(b)) = (pos(e.prerequisite), pos(e.dependent)) {
                 if a > b {
-                    return Err(format!("{} muss nach {} kommen ({})", name(e.dependent), name(e.prerequisite), e.reason));
+                    return Err(t!("engine.must_come_after", a = name(e.dependent), b = name(e.prerequisite), why = crate::i18n::tr(e.reason)));
                 }
             }
         }
@@ -1165,8 +1165,7 @@ impl CamEngine {
                 o.feasibility_before_paths = None;
                 // Why the check limited the status: one marked note each
                 // (replaced per run) — the status shows it (2026-12-05).
-                let limit_prefix = crate::cam::feasibility::LIMIT_NOTE_PREFIX;
-                o.strategy_notes.retain(|n| !n.starts_with(limit_prefix));
+                o.strategy_notes.retain(|n| crate::cam::feasibility::strip_limit_note(n).is_none());
                 let limits: Vec<&String> = if matches!(
                     report.status,
                     crate::cam::feasibility::FeasibilityStatus::Limited
@@ -1183,7 +1182,7 @@ impl CamEngine {
                     }
                 }
                 for m in &limits {
-                    let note = format!("{limit_prefix}{m}");
+                    let note = crate::cam::feasibility::limit_note(m);
                     o.strategy_notes.retain(|x| x != *m);
                     if !o.strategy_notes.contains(&note) {
                         o.strategy_notes.push(note);

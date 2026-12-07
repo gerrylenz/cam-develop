@@ -189,10 +189,7 @@ pub fn assess_finishing_quality(input: FinishingQualityInput<'_>) -> FinishingQu
 
     let flat_limited = matches!(input.profile, RemovalProfile::FlatEnd);
     if flat_limited {
-        messages.push(
-            "FlatEnd: Limited — Scallop-Kugelprüfung Unsupported; keine Unrestricted-Hochstufung"
-                .into(),
-        );
+        messages.push(t!("finish3d.quality.flat_end_limited").into());
     }
 
     let rest_ok = rest.as_ref().map(|r| r.ok).unwrap_or(true);
@@ -208,7 +205,7 @@ pub fn assess_finishing_quality(input: FinishingQualityInput<'_>) -> FinishingQu
     };
 
     if !ok {
-        messages.push("FinishingQuality: nicht bestanden (siehe Teilergebnisse)".into());
+        messages.push(t!("finish3d.quality.failed").into());
     }
 
     let continuous = ContinuousValidationStats {

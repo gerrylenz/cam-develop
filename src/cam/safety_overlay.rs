@@ -136,7 +136,7 @@ impl CamSafetyOverlay {
         for isl in job
             .islands
             .iter()
-            .filter(|i| !i.name.contains(crate::cam::validation::INSIDE_OUTER_CONTOUR_TAG))
+            .filter(|i| !crate::cam::validation::has_inside_outer_contour_tag(&i.name))
         {
             let kind = island_visibility_kind(isl);
             let class = class_from_island_name(isl);
@@ -185,7 +185,7 @@ impl CamSafetyOverlay {
                     points: inner.clone(),
                 },
                 kind: SafetyVisibilityKind::Uncertain,
-                label: format!("Innenkontur {} (Uncertain)", i + 1),
+                label: t!("validation.inner_contour", n = i + 1, class = "Uncertain"),
             });
         }
 

@@ -27,29 +27,29 @@ pub enum ToolKind {
 impl ToolKind {
     pub fn label(self) -> &'static str {
         match self.normalize(0.0) {
-            Self::FaceMill => "Planfräser",
-            Self::EndMill => "Schaftfräser",
-            Self::BullNose => "Schaft Radius",
-            Self::BallMill => "Kugelfräser",
-            Self::ChamferMill => "Fasenfräser",
-            Self::TaperMill => "Kegelfräser",
-            Self::Drill => "Bohrer",
-            Self::CenterDrill => "Zentrierbohrer",
-            Self::ThreadMill => "Gewindefräser",
+            Self::FaceMill => t!("tool.kind.face_mill"),
+            Self::EndMill => t!("tool.kind.end_mill"),
+            Self::BullNose => t!("tool.kind.bull_nose"),
+            Self::BallMill => t!("tool.kind.ball_mill"),
+            Self::ChamferMill => t!("tool.kind.chamfer_mill"),
+            Self::TaperMill => t!("tool.kind.taper_mill"),
+            Self::Drill => t!("tool.kind.drill"),
+            Self::CenterDrill => t!("tool.kind.center_drill"),
+            Self::ThreadMill => t!("tool.kind.thread_mill"),
         }
     }
 
     pub fn short_label(self) -> &'static str {
         match self.normalize(0.0) {
-            Self::FaceMill => "Plan",
-            Self::EndMill => "Schaft flach",
-            Self::BullNose => "Schaft Radius",
-            Self::BallMill => "Kugel",
-            Self::ChamferMill => "Fase",
-            Self::TaperMill => "Kegel",
-            Self::Drill => "Bohrer",
-            Self::CenterDrill => "Zentrier",
-            Self::ThreadMill => "Gewinde",
+            Self::FaceMill => t!("tool.kind_short.face_mill"),
+            Self::EndMill => t!("tool.kind_short.end_mill"),
+            Self::BullNose => t!("tool.kind_short.bull_nose"),
+            Self::BallMill => t!("tool.kind_short.ball_mill"),
+            Self::ChamferMill => t!("tool.kind_short.chamfer_mill"),
+            Self::TaperMill => t!("tool.kind_short.taper_mill"),
+            Self::Drill => t!("tool.kind_short.drill"),
+            Self::CenterDrill => t!("tool.kind_short.center_drill"),
+            Self::ThreadMill => t!("tool.kind_short.thread_mill"),
         }
     }
 
@@ -199,31 +199,33 @@ impl ToolMount {
         validate_holder_segments(&self.segments)?;
         let ok = |v: f64| v.is_finite() && v > 0.0;
         if !ok(self.shank_diameter) {
-            return Err("Schaft-Ø fehlt".into());
+            return Err(t!("tool.shank_missing").into());
         }
         if !ok(self.stickout) {
-            return Err("Auskraglänge fehlt".into());
+            return Err(t!("tool.stickout_missing").into());
         }
         // The shank sits inside the holder.
         let nose = self.segments[0].lower_diameter;
         if self.shank_diameter >= nose {
-            return Err(format!(
-                "Schaft-Ø {:.2} mm passt nicht in den Halter (unten Ø{nose:.2})",
-                self.shank_diameter
+            return Err(t!(
+                "tool.shank_not_in_holder",
+                shank = format!("{:.2}", self.shank_diameter),
+                nose = format!("{nose:.2}")
             ));
         }
         if self.holder_z0() < body_end - 1e-9 {
-            return Err(format!(
-                "Auskraglänge {:.2} mm zu kurz: Schneide/Hals reicht bis {body_end:.2} mm \
-                 (+{:.1} mm Zuschlag)",
-                self.stickout,
-                Self::STICKOUT_ALLOWANCE_MM
+            return Err(t!(
+                "tool.stickout_too_short",
+                stickout = format!("{:.2}", self.stickout),
+                body_end = format!("{body_end:.2}"),
+                allowance = format!("{:.1}", Self::STICKOUT_ALLOWANCE_MM)
             ));
         }
         if self.stickout >= overall {
-            return Err(format!(
-                "Auskraglänge {:.2} mm ≥ Gesamtlänge {overall:.2} mm",
-                self.stickout
+            return Err(t!(
+                "tool.stickout_over_length",
+                stickout = format!("{:.2}", self.stickout),
+                overall = format!("{overall:.2}")
             ));
         }
         Ok(())
@@ -237,7 +239,7 @@ pub fn validate_holder_segments(segments: &[HolderSegment]) -> Result<(), String
             .iter()
             .all(|s| ok(s.height) && ok(s.lower_diameter) && ok(s.upper_diameter))
     {
-        return Err("Halterkontur unvollständig".into());
+        return Err(t!("tool.holder_incomplete").into());
     }
     Ok(())
 }
@@ -272,9 +274,9 @@ impl ToolMaterial {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Carbide => "Hartmetall",
-            Self::Hss => "HSS",
-            Self::Ceramic => "Schneidkeramik",
+            Self::Carbide => t!("tool.material.carbide"),
+            Self::Hss => t!("tool.material.hss"),
+            Self::Ceramic => t!("tool.material.ceramic"),
         }
     }
 

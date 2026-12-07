@@ -77,3 +77,11 @@ fn i18n_language_codes_from_the_environment() {
     assert_eq!(Lang::from_code("EN"), Some(Lang::En));
     assert_eq!(Lang::from_code("fr_FR"), None);
 }
+
+#[test]
+fn i18n_text_recognized_in_every_language() {
+    assert!(starts_with_key("Sprache: English", "lang.changed"));
+    assert!(starts_with_key("Language: Deutsch", "lang.changed"));
+    assert!(!starts_with_key("Sprachen", "lang.changed"));
+    assert!(contains_key("x · Sprache nicht gespeichert: e", "lang.not_saved"));
+}

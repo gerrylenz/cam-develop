@@ -103,7 +103,7 @@ pub fn classify_brep_slopes(
     let raw =
         brep_face_normal_samples(brep, uv_frac).map_err(|e| format!("normal samples: {e:?}"))?;
     if raw.is_empty() {
-        return Err("keine Normalen-Samples von B-Rep".into());
+        return Err(t!("finish3d.classify.no_samples").into());
     }
     let samples: Vec<_> = raw
         .iter()

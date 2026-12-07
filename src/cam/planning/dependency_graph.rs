@@ -9,16 +9,17 @@ pub struct DependencyEdge {
     /// Must finish before `dependent`.
     pub prerequisite: OperationId,
     pub dependent: OperationId,
-    /// Why (shown when a manual reorder would break it).
+    /// Why (shown when a manual reorder would break it): a language key,
+    /// shown with `crate::i18n::tr`.
     pub reason: &'static str,
 }
 
-const R_ROUGH: &str = "Schruppen vor Schlichten am selben Feature";
-const R_STOCK: &str = "Rohteil räumen vor Planfräsen derselben Fläche";
-const R_FACE: &str = "Planfräsen vor Taschen, Konturen und Nuten — Material oben zuerst";
-const R_DRILL: &str = "Bohren auf der fertigen Oberfläche — Plan-, Räum-, Taschen- und Nutfräsen vorher";
-const R_OUTER: &str = "Außenkontur zuletzt — vorher bohren, solange das Teil fest gespannt ist";
-const R_WALL_BORE: &str = "Bohrung an der Taschenwand vor der Tasche — auf der ebenen Oberseite bohren, nicht auf der Stufe";
+const R_ROUGH: &str = "planning.dep.rough";
+const R_STOCK: &str = "planning.dep.stock";
+const R_FACE: &str = "planning.dep.face";
+const R_DRILL: &str = "planning.dep.drill";
+const R_OUTER: &str = "planning.dep.outer";
+const R_WALL_BORE: &str = "planning.dep.wall_bore";
 
 fn priority(op: &CamOperation) -> u32 {
     let kind_rank = match op.kind {

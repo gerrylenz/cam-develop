@@ -33,6 +33,16 @@ pub enum HoleKind {
 impl HoleKind {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Unknown => t!("feature.hole.unknown"),
+            Self::Through => t!("feature.hole.through"),
+            Self::Blind => t!("feature.hole.blind"),
+        }
+    }
+
+    /// Stable text hashed into the material-side identity (never translated:
+    /// the identity must not change with the language).
+    pub fn ident(self) -> &'static str {
+        match self {
             Self::Unknown => "unbekannt",
             Self::Through => "Durchgang",
             Self::Blind => "Sackloch",
@@ -42,6 +52,22 @@ impl HoleKind {
 
 impl FeatureKind {
     pub fn label(self) -> &'static str {
+        match self {
+            Self::PlanarFace => t!("feature.kind.planar_face"),
+            Self::Pocket => t!("feature.kind.pocket"),
+            Self::Hole => t!("feature.kind.hole"),
+            Self::Slot => t!("feature.kind.slot"),
+            Self::Boss => t!("feature.kind.boss"),
+            Self::Contour => t!("feature.kind.contour"),
+            Self::Chamfer => t!("feature.kind.chamfer"),
+            Self::Engraving => t!("feature.kind.engraving"),
+            Self::Other => t!("feature.kind.other"),
+        }
+    }
+
+    /// Stable text hashed into the material-side identity (never translated:
+    /// the identity must not change with the language).
+    pub fn ident(self) -> &'static str {
         match self {
             Self::PlanarFace => "Planfläche",
             Self::Pocket => "Tasche",
@@ -90,11 +116,11 @@ pub enum DimensionOrigin {
 impl DimensionOrigin {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Unknown => "unbekannt",
-            Self::Wire => "Wire",
-            Self::Analytical => "analytisch",
-            Self::AabbEstimate => "AABB-Schätzung",
-            Self::ExplicitUser => "explizite Eingabe",
+            Self::Unknown => t!("feature.origin.unknown"),
+            Self::Wire => t!("feature.origin.wire"),
+            Self::Analytical => t!("feature.origin.analytical"),
+            Self::AabbEstimate => t!("feature.origin.aabb"),
+            Self::ExplicitUser => t!("feature.origin.explicit"),
         }
     }
 }
@@ -259,7 +285,7 @@ impl CamFeature {
     /// have no faces: outside them is part).
     pub fn is_outer_part_contour(&self) -> bool {
         self.kind == FeatureKind::Contour
-            && (self.name.starts_with(crate::cam::feature_recognition::OUTER_CONTOUR_PREFIX)
+            && (crate::i18n::starts_with_key(&self.name, crate::cam::feature_recognition::OUTER_CONTOUR_KEY)
                 || (self.recognition == RecognitionStatus::Manual && !self.face_ids.is_empty()))
     }
 }
@@ -619,17 +645,17 @@ impl CamFeature {
     ) -> Result<(), String> {
         if self.boundary_polyline.len() >= 3 {
             return Err(
-                "Wire-Kontur vorhanden — Maße bleiben an der Kontur, keine zweite Quelle".into(),
+                t!("feature.explicit.wire_present").into(),
             );
         }
         if self.imported_dimension_origin == DimensionOrigin::AabbEstimate {
             return Err(
-                "AABB-Ersatzgeometrie ist keine Taschenkontur — manuelle Übernahme gesperrt".into(),
+                t!("feature.explicit.aabb_no_contour").into(),
             );
         }
         if self.imported_dimension_origin != DimensionOrigin::Unknown || self.geometry_uncertain {
             return Err(
-                "Importdaten sind vorhanden oder unzuverlässig — explizite Maße nicht übernommen"
+                t!("feature.explicit.import_present")
                     .into(),
             );
         }
@@ -638,11 +664,11 @@ impl CamFeature {
                 || (imp.secondary - secondary).abs() > 0.5
                 || (imp.depth - depth).abs() > 0.5;
             if clash {
-                return Err("Explizite Maße widersprechen den Importdaten".into());
+                return Err(t!("feature.explicit.contradict").into());
             }
         }
         if !explicit_dims_plausible(primary, secondary, depth) {
-            return Err("Maße unvollständig oder unplausibel".into());
+            return Err(t!("feature.explicit.implausible").into());
         }
         self.dimensions.primary = primary;
         self.dimensions.secondary = secondary;

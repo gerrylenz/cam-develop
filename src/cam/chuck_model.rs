@@ -36,7 +36,12 @@ pub struct ChuckDims {
 pub fn chuck_shape(c: &ChuckDims) -> Result<Shape, String> {
     let r = 0.5 * c.d;
     if !(c.d > BORE_D + 4.0 && c.body_len > BOLT_DEPTH + 1.0 && c.jaw_len > 0.0) {
-        return Err(format!("Futtermaße zu klein für ein Modell (Ø {:.1}, Länge {:.1}, Backen {:.1})", c.d, c.body_len, c.jaw_len));
+        return Err(t!(
+            "chuck.too_small",
+            d = format!("{:.1}", c.d),
+            len = format!("{:.1}", c.body_len),
+            jaw = format!("{:.1}", c.jaw_len)
+        ));
     }
     let mut body = Shape::cylinder(DVec3::new(-c.body_len, 0.0, 0.0), r, DVec3::X, c.body_len);
     // Centre bore through.
@@ -64,7 +69,7 @@ pub fn chuck_shape(c: &ChuckDims) -> Result<Shape, String> {
     // towards the outside.
     let r_out = r - 2.0;
     if r_out - r_in < 3.0 {
-        return Err(format!("Werkstück Ø {:.1} zu groß für die Backen (Futter Ø {:.1})", c.part_d, c.d));
+        return Err(t!("chuck.part_too_big", part = format!("{:.1}", c.part_d), d = format!("{:.1}", c.d)));
     }
     let s = (r_out - r_in) / 3.0;
     let mut out = body;

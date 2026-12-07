@@ -28,20 +28,20 @@ pub fn build_rest_toolpath_job(
         candidate.status,
         RestMachiningStatus::Feasible | RestMachiningStatus::Limited
     ) {
-        return Err(format!(
-            "Kandidat nicht ausführbar: {}",
-            candidate.status.label_de()
+        return Err(t!(
+            "rest.execute.not_executable",
+            status = candidate.status.label_de()
         ));
     }
     let feature = candidate
         .feature
         .as_ref()
-        .ok_or_else(|| "Kandidat ohne Feature".to_string())?;
+        .ok_or_else(|| t!("rest.execute.no_feature").to_string())?;
     let kind = candidate
         .operation_kind
         .unwrap_or(OperationKind::StockClearing);
     let mut op = operations::defaults_for_kind(op_id, feature.id, kind);
-    op.name = format!("Restbearbeitung {}", candidate.component_id.0);
+    op.name = t!("rest.execute.op_name", id = candidate.component_id.0);
     op.tool_id = candidate.tool_id;
     op.approach = candidate.approach;
     op.depth = feature.dimensions.depth;
@@ -79,7 +79,7 @@ pub fn build_rest_toolpath_job(
                     center_world: c,
                     radius: rad,
                     height: feature.dimensions.depth.max(1.0),
-                    name: format!("Rest-Insel {i}"),
+                    name: t!("rest.execute.rest_island", i = i),
                 });
             }
             islands
@@ -125,7 +125,7 @@ pub fn build_rest_toolpath_job(
                     center_world: c,
                     radius: rad,
                     height: feature.dimensions.depth.max(1.0),
-                    name: format!("Adaptive-Insel {i}"),
+                    name: t!("rest.execute.adaptive_island", i = i),
                 });
             }
             islands
@@ -142,7 +142,7 @@ pub fn build_rest_toolpath_job(
 
     let wcs = WcsFrame::from_origin_z(candidate.cut_frame_origin, candidate.approach);
     let job = ToolpathJobSpec::from_parts(&op, feature, tool, wcs, stock_aabb, islands)
-        .ok_or_else(|| "ToolpathJobSpec konnte nicht gebaut werden".to_string())?;
+        .ok_or_else(|| t!("rest.execute.job_failed").to_string())?;
     Ok((op, job))
 }
 

@@ -43,19 +43,18 @@ pub fn effective_entry_slope(op_slope: Option<f64>, tool: &CuttingToolSpec) -> (
     let max_tan = max_deg.to_radians().tan();
     let mut notes = Vec::new();
     if assumed {
-        notes.push(format!(
-            "Hinweis: max. Rampenwinkel von {} fehlt in der Werkzeugtabelle — Annahme {:.1}°",
-            tool.name,
-            ToolEntryLimits::ASSUMED_MAX_RAMP_DEG
+        notes.push(t!(
+            "entry.ramp_assumed",
+            tool = tool.name,
+            deg = format!("{:.1}", ToolEntryLimits::ASSUMED_MAX_RAMP_DEG)
         ));
     }
     let slope = match op_slope {
         Some(s) if s > max_tan + 1e-12 => {
-            notes.push(format!(
-                "Hinweis: eingestellte Einfahrsteigung {:.1}° > max. Rampenwinkel {:.1}° des Werkzeugs — auf {:.1}° begrenzt",
-                s.atan().to_degrees(),
-                max_deg,
-                max_deg
+            notes.push(t!(
+                "entry.slope_limited",
+                set = format!("{:.1}", s.atan().to_degrees()),
+                max = format!("{max_deg:.1}")
             ));
             max_tan
         }
@@ -66,7 +65,9 @@ pub fn effective_entry_slope(op_slope: Option<f64>, tool: &CuttingToolSpec) -> (
 }
 
 /// Prefix of the key-figure notes on an operation (reset on every run).
-pub const KEY_FIGURE_PREFIX: &str = "Kennzahl:";
+/// Language key of the prefix of key-figure notes; match notes with
+/// `crate::i18n::starts_with_key`.
+pub const KEY_FIGURE_PREFIX_KEY: &str = "entry.key_figure_prefix";
 
 /// M81 — key-figure notes of an operation (user rule: point out every
 /// exceeded or inconsistent figure and every assumed data sheet value).
@@ -82,32 +83,34 @@ pub fn key_figure_notes(
         let (_, notes) = effective_entry_slope(op_slope, tool);
         out.extend(notes);
         if tool.entry_limits.helix_min_ratio().1 {
-            out.push(format!(
-                "Hinweis: min. Helix-Ø von {} fehlt in der Werkzeugtabelle — Annahme {:.0} % von Dc",
-                tool.name,
-                ToolEntryLimits::ASSUMED_HELIX_MIN_PCT
+            out.push(t!(
+                "entry.helix_min_assumed",
+                tool = tool.name,
+                pct = format!("{:.0}", ToolEntryLimits::ASSUMED_HELIX_MIN_PCT)
             ));
         }
         if let Some(max) = tool.entry_limits.helix_max_pct {
             let (min, _) = tool.entry_limits.helix_min_ratio();
             if max / 100.0 < min {
-                out.push(format!(
-                    "Warnung: Helix-Bereich von {} unstimmig — max. {:.0} % < min. {:.0} % von Dc",
-                    tool.name,
-                    max,
-                    min * 100.0
+                out.push(t!(
+                    "entry.helix_range_bad",
+                    tool = tool.name,
+                    max = format!("{max:.0}"),
+                    min = format!("{:.0}", min * 100.0)
                 ));
             }
         }
     }
     let usable = tool.usable_depth();
     if usable > 0.0 && stepdown > usable + 1e-9 {
-        out.push(format!(
-            "Warnung: Zustellung {:.2} mm > nutzbare Schneidenlänge {:.2} mm von {}",
-            stepdown, usable, tool.name
+        out.push(t!(
+            "entry.stepdown_over_flute",
+            ap = format!("{stepdown:.2}"),
+            usable = format!("{usable:.2}"),
+            tool = tool.name
         ));
     }
-    out.into_iter().map(|n| format!("{KEY_FIGURE_PREFIX} {n}")).collect()
+    out.into_iter().map(|n| format!("{} {n}", crate::i18n::tr(KEY_FIGURE_PREFIX_KEY))).collect()
 }
 
 /// Smallest tool-centre helix radius allowed for `tool`: (Dh_min − Dc)/2

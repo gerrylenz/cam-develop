@@ -75,7 +75,7 @@ pub fn assess_face_reachability(
             notes: vec![
                 face.uncertainty_note
                     .clone()
-                    .unwrap_or_else(|| "Fläche unsicher".into()),
+                    .unwrap_or_else(|| t!("finish3d.domain.face_uncertain").into()),
             ],
         };
     }
@@ -115,13 +115,11 @@ pub fn assess_face_reachability(
             status: ReachabilityStatus::UnreachableSetupAxis,
             alpha_deg: alpha,
             min_concave_radius_mm: None,
-            notes: vec!["keine Sample-Normale zeigt zur Spindel (3-Achs)".into()],
+            notes: vec![t!("finish3d.domain.no_normal_to_spindle").into()],
         };
     }
     if n_back > 0 && n_facing > 0 {
-        notes.push(format!(
-            "teilweise spindelfern ({n_back}/{n_facing} back/face) — Restriction"
-        ));
+        notes.push(t!("finish3d.domain.partly_back", back = n_back, facing = n_facing));
     }
 
     // Flute length vs engagement depth proxy (sample span along spindle).
@@ -142,8 +140,10 @@ pub fn assess_face_reachability(
             };
         }
         if zspan > flute * 0.95 && matches!(profile, RemovalProfile::BallNose) {
-            notes.push(format!(
-                "Z-Spannweite {zspan:.2} nahe flute {flute:.2} — Restriction"
+            notes.push(t!(
+                "finish3d.domain.zspan_near_flute",
+                zspan = format!("{zspan:.2}"),
+                flute = format!("{flute:.2}")
             ));
         }
         // Holder / overall length crude: deep faces need overall clearance.
@@ -152,8 +152,10 @@ pub fn assess_face_reachability(
                 status: ReachabilityStatus::UnreachableHolderCollision,
                 alpha_deg: alpha,
                 min_concave_radius_mm: None,
-                notes: vec![format!(
-                    "Z-Spannweite {zspan:.2} vs overall_length {overall:.2}"
+                notes: vec![t!(
+                    "finish3d.domain.zspan_overall",
+                    zspan = format!("{zspan:.2}"),
+                    overall = format!("{overall:.2}")
                 )],
             };
         }
@@ -170,7 +172,11 @@ pub fn assess_face_reachability(
                     status: ReachabilityStatus::UnreachableToolRadius,
                     alpha_deg: alpha,
                     min_concave_radius_mm: Some(r),
-                    notes: vec![format!("Werkzeugradius {radius:.3} ≥ Flächenradius {r:.3}")],
+                    notes: vec![t!(
+                        "finish3d.domain.tool_radius",
+                        radius = format!("{radius:.3}"),
+                        r = format!("{r:.3}")
+                    )],
                 };
             }
         }
@@ -180,7 +186,7 @@ pub fn assess_face_reachability(
         let est_r = radius / (face.curvature_proxy_deg / 90.0).clamp(0.2, 1.0);
         min_concave = Some(est_r);
         if est_r < radius * 1.05 {
-            notes.push("enge Krümmung — ReachableWithRestriction".into());
+            notes.push(t!("finish3d.domain.tight_curvature").into());
         }
     }
 
@@ -204,7 +210,7 @@ pub fn assess_face_reachability(
             alpha_deg: alpha,
             min_concave_radius_mm: min_concave,
             notes: {
-                notes.push("FlatEnd Limited — nur flache Bereiche".into());
+                notes.push(t!("finish3d.domain.flat_end").into());
                 notes
             },
         };

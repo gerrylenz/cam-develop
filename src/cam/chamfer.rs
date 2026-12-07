@@ -54,12 +54,12 @@ pub fn chamfer_cut(
     geom: Option<&ChamferGeom>,
 ) -> Result<ChamferCut, String> {
     if tool.kind.normalize(tool.corner_radius) != ToolKind::ChamferMill {
-        return Err(format!("Fasen nur mit Fasenfräser (Werkzeug ist {})", tool.kind.label()));
+        return Err(t!("chamfer.needs_chamfer_mill", tool = tool.kind.label()));
     }
     let theta = tool
         .tip_angle_deg
         .filter(|t| *t > 1.0 && *t < 179.0)
-        .ok_or_else(|| "Spitzenwinkel des Fasenfräsers fehlt in der Werkzeugtabelle".to_string())?;
+        .ok_or_else(|| t!("chamfer.no_tip_angle").to_string())?;
     let alpha = theta * 0.5;
     let tan_half = alpha.to_radians().tan();
     // Model chamfer: its width and angle; the tool's half angle must match.
@@ -67,9 +67,11 @@ pub fn chamfer_cut(
         Some(w) => {
             if let Some(m) = geom.and_then(|g| g.model_half_angle_deg) {
                 if (m - alpha).abs() > ANGLE_TOL_DEG {
-                    return Err(format!(
-                        "Fasenwinkel {m:.1}° ≠ halber Spitzenwinkel {alpha:.1}° des Werkzeugs (Fasenfräser mit {:.0}° nötig)",
-                        2.0 * m
+                    return Err(t!(
+                        "chamfer.angle_mismatch",
+                        m = format!("{m:.1}"),
+                        alpha = format!("{alpha:.1}"),
+                        need = format!("{:.0}", 2.0 * m)
                     ));
                 }
             }
@@ -78,7 +80,7 @@ pub fn chamfer_cut(
         None => params.width,
     };
     if width <= 1e-6 {
-        return Err("Fasenbreite 0".into());
+        return Err(t!("chamfer.zero_width").into());
     }
     let e = params.tip_offset.max(0.0);
     let tip_r = (tool.tip_diameter * 0.5).max(0.0);
@@ -86,15 +88,17 @@ pub fn chamfer_cut(
     let depth = height + e;
     let dcap = 2.0 * tip_r + 2.0 * depth * tan_half;
     if tool.flute_length > 1e-6 && depth > tool.flute_length + 1e-9 {
-        return Err(format!(
-            "Fase zu groß: Spitze {depth:.2} mm unter der Kante, Schneidenlänge {:.2} mm",
-            tool.flute_length
+        return Err(t!(
+            "chamfer.too_deep",
+            depth = format!("{depth:.2}"),
+            flute = format!("{:.2}", tool.flute_length)
         ));
     }
     if dcap > tool.diameter + 1e-9 {
-        return Err(format!(
-            "Fase zu groß: wirksamer Ø {dcap:.2} mm > Werkzeug-Ø {:.2} mm",
-            tool.diameter
+        return Err(t!(
+            "chamfer.too_wide",
+            dcap = format!("{dcap:.2}"),
+            dia = format!("{:.2}", tool.diameter)
         ));
     }
     Ok(ChamferCut {

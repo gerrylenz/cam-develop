@@ -207,11 +207,11 @@ pub fn check_pose_assembly(
                         pose,
                         seg_i,
                         tol,
-                        format!(
-                            "{}: Schneide ↔ {} ({})",
-                            v.label_de(),
-                            solid.name,
-                            solid.kind.label_de()
+                        t!(
+                            "collision.cutting_hit",
+                            verdict = v.label_de(),
+                            name = solid.name,
+                            kind = solid.kind.label_de()
                         ),
                     )),
                     samples,
@@ -227,11 +227,7 @@ pub fn check_pose_assembly(
                     pose,
                     seg_i,
                     tol,
-                    format!(
-                        "AllowedCut: Schneide ↔ {} ({})",
-                        solid.name,
-                        solid.kind.label_de()
-                    ),
+                    t!("collision.allowed_cut_hit", name = solid.name, kind = solid.kind.label_de()),
                 ));
             }
         }
@@ -251,11 +247,7 @@ pub fn check_pose_assembly(
                             pose,
                             seg_i,
                             tol,
-                            format!(
-                                "Kollision: Werkzeugkörper ↔ {} ({})",
-                                solid.name,
-                                solid.kind.label_de()
-                            ),
+                            t!("collision.body_hit", name = solid.name, kind = solid.kind.label_de()),
                         )),
                         samples,
                         subdivisions: 0,
@@ -280,11 +272,7 @@ pub fn check_pose_assembly(
                             pose,
                             seg_i,
                             tol,
-                            format!(
-                                "Kollision: Schaft ↔ {} ({})",
-                                solid.name,
-                                solid.kind.label_de()
-                            ),
+                            t!("collision.shaft_hit", name = solid.name, kind = solid.kind.label_de()),
                         )),
                         samples,
                         subdivisions: 0,
@@ -320,11 +308,7 @@ pub fn check_pose_assembly(
                                 pose,
                                 seg_i,
                                 tol,
-                                format!(
-                                    "Kollision: Halter ↔ {} ({})",
-                                    solid.name,
-                                    solid.kind.label_de()
-                                ),
+                                t!("collision.holder_hit", name = solid.name, kind = solid.kind.label_de()),
                             )),
                             samples,
                             subdivisions: 0,
@@ -366,11 +350,7 @@ pub fn check_pose_assembly(
                         pose,
                         seg_i,
                         tol,
-                        format!(
-                            "Kollision: Spitze ↔ {} ({})",
-                            solid.name,
-                            solid.kind.label_de()
-                        ),
+                        t!("collision.tip_hit", name = solid.name, kind = solid.kind.label_de()),
                     )),
                     samples,
                     subdivisions: 0,
@@ -413,7 +393,7 @@ pub fn check_segment_continuous(
             hit: Some(CollisionHitDetail {
                 verdict: CollisionVerdict::Uncertain,
                 partner: CollisionPartnerKind::Unknown,
-                partner_name: "Orientierung".into(),
+                partner_name: t!("collision.partner_orientation").into(),
                 tool_part: AssemblyPart::Unknown,
                 position_mm: Some(start.tip_mm),
                 pose: Some(start),
@@ -421,7 +401,7 @@ pub fn check_segment_continuous(
                 min_distance_mm: None,
                 safety_clearance_mm: tol.safety_clearance_mm,
                 geometry_tol_mm: tol.contact_pad_mm(),
-                reason: "Uncertain: Werkzeugachsenänderung — Mid-only nicht anwendbar".into(),
+                reason: t!("collision.axis_change").into(),
             }),
             samples: 0,
             subdivisions: 0,
@@ -464,11 +444,11 @@ pub fn check_segment_continuous(
                     pose,
                     seg_i,
                     tol,
-                    format!(
-                        "Kollision während Bewegung (t={:.3}): Spitze ↔ {} ({})",
-                        t,
-                        solid.name,
-                        solid.kind.label_de()
+                    t!(
+                        "collision.tip_hit_motion",
+                        t = format!("{t:.3}"),
+                        name = solid.name,
+                        kind = solid.kind.label_de()
                     ),
                 )),
                 samples: 2,
@@ -492,7 +472,7 @@ pub fn check_segment_continuous(
             hit: Some(CollisionHitDetail {
                 verdict: CollisionVerdict::Uncertain,
                 partner: CollisionPartnerKind::Unknown,
-                partner_name: "Segmentierung".into(),
+                partner_name: t!("collision.partner_segmentation").into(),
                 tool_part: AssemblyPart::Unknown,
                 position_mm: Some(start.tip_mm),
                 pose: Some(start),
@@ -500,10 +480,10 @@ pub fn check_segment_continuous(
                 min_distance_mm: None,
                 safety_clearance_mm: tol.safety_clearance_mm,
                 geometry_tol_mm: tol.contact_pad_mm(),
-                reason: format!(
-                    "Uncertain: Segmentlänge {:.3} mm überschreitet Unterteilungsbudget \
-                     (max_step={:.3} mm)",
-                    travel, max_step
+                reason: t!(
+                    "collision.segment_too_long",
+                    len = format!("{travel:.3}"),
+                    max = format!("{max_step:.3}")
                 ),
             }),
             samples: 0,

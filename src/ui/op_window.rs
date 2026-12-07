@@ -538,7 +538,7 @@ fn cutting_data_page(
         let warn = crate::ui::theme::tokens().warning;
         ui.label(egui::RichText::new(t!("op_window.cutting.material_of_stock", material = m.label())).small().weak());
         for h in m.hints() {
-            ui.colored_label(warn, egui::RichText::new(*h).small());
+            ui.colored_label(warn, egui::RichText::new(h).small());
         }
     }
     if let Some(t) = &tool {

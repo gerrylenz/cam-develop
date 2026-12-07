@@ -35,7 +35,7 @@ fn role(p: CollisionPartnerKind) -> CollisionGeometryRole {
             }
         }
         CollisionPartnerKind::MachineObstacle => CollisionGeometryRole::Other {
-            label: "Maschinenhindernis".into(),
+            label: t!("collision.partner.machine_obstacle").into(),
         },
         CollisionPartnerKind::UncertainGeometry | CollisionPartnerKind::Unknown => {
             CollisionGeometryRole::Unknown
@@ -163,12 +163,12 @@ pub fn diagnostic_from_collision_result(
         tool_id,
         toolpath_point_count: Some(point_count),
         items,
-        source_summary: format!(
-            "3D-Assembly (14.28): {} · {} Samples · {} Unterteilungen · {:.2} ms",
-            result.verdict.label_de(),
-            result.checked_samples,
-            result.checked_subdivisions,
-            result.analyze_ms
+        source_summary: t!(
+            "collision.assembly_summary",
+            verdict = result.verdict.label_de(),
+            samples = result.checked_samples,
+            subs = result.checked_subdivisions,
+            ms = format!("{:.2}", result.analyze_ms)
         ),
     }
 }

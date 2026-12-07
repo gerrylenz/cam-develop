@@ -55,8 +55,8 @@ fn feature_sort_key(f: &CamFeature) -> String {
 fn hash_feature_geometry<H: Hasher>(h: &mut H, f: &CamFeature) {
     feature_sort_key(f).hash(h);
     f.id.0.hash(h);
-    f.kind.label().hash(h);
-    f.hole_kind.label().hash(h);
+    f.kind.ident().hash(h);
+    f.hole_kind.ident().hash(h);
     f.enabled.hash(h);
     f.geometry_uncertain.hash(h);
     f.body_id.0.hash(h);

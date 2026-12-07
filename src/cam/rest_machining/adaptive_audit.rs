@@ -854,16 +854,13 @@ pub fn filter_adaptive_candidates_heightfield(
             // HF empty + Occupancy confirms → skip (downgrade status, keep record).
             let c = &mut candidates[i];
             c.status = RestMachiningStatus::GeometryInsufficient;
-            c.notes.push(
-                "Adaptive Candidate-Eval-Filter: HF leer und Occupancy bestätigt kein Band-Material"
-                    .into(),
-            );
+            c.notes.push(t!("rest.audit.hf_empty_skip").into());
             stats.candidates_skipped_heightfield += 1;
         } else if all_hf_empty && !any_uncertain && occ_has {
             // HF would skip but Occupancy has material → KEEP
             candidates[i]
                 .notes
-                .push("HF leer suggeriert, Occupancy hat Material — Kandidat behalten".into());
+                .push(t!("rest.audit.hf_empty_keep").into());
             stats.candidates_kept_uncertain += 1;
         } else if any_uncertain {
             stats.candidates_kept_uncertain += 1;
@@ -871,9 +868,7 @@ pub fn filter_adaptive_candidates_heightfield(
             // Occupancy empty even if HF not fully empty → geometry skip (authoritative)
             let c = &mut candidates[i];
             c.status = RestMachiningStatus::GeometryInsufficient;
-            c.notes.push(
-                "Adaptive Candidate-Eval-Filter: Occupancy ohne Band-Material (Geometrie)".into(),
-            );
+            c.notes.push(t!("rest.audit.occ_no_material").into());
             stats.candidates_skipped_geometry += 1;
         }
     }

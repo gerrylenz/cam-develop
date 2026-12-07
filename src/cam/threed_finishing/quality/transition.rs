@@ -77,15 +77,12 @@ pub fn assess_transition_ex(
                     && tp.points[boundary.min(tp.points.len() - 1)].motion == MotionType::Feed
                 {
                     illegal += 1;
-                    messages.push(
-                        "Strategiewechsel ohne Rapid — unzulässige Feed-Verbindung verdächtig"
-                            .into(),
-                    );
+                    messages.push(t!("finish3d.quality.switch_without_rapid").into());
                 }
             }
         }
     } else {
-        messages.push("segment_origins leer — Provenance nicht prüfbar".into());
+        messages.push(t!("finish3d.quality.origins_empty").into());
         provenance_mismatch = 1;
     }
 
@@ -143,14 +140,9 @@ pub fn assess_transition_ex(
         }
         if n_z > 0 && n_p > 0 && n_cross_verified == 0 {
             gap_suspect += 1;
-            messages.push(
-                "Kein verifiziertes Z-Level/Parallel-Oberflächenpaar — Rapid ersetzt keinen Abdeckungsnachweis"
-                    .into(),
-            );
+            messages.push(t!("finish3d.quality.no_cross_pair").into());
         } else if n_cross_verified > 0 {
-            messages.push(format!(
-                "Übergang: {n_cross_verified} verifizierte Cross-Strategie-Nachbarschaften"
-            ));
+            messages.push(t!("finish3d.quality.cross_verified", n = n_cross_verified));
         }
     } else {
         // Fallback midpoint heuristic (14.1) when no B-Rep.
@@ -183,20 +175,16 @@ pub fn assess_transition_ex(
     }
 
     if n_z > 0 && n_p == 0 {
-        messages.push("nur Z-Level-Spuren — kein Parallel-Übergang zu prüfen".into());
+        messages.push(t!("finish3d.quality.only_zlevel").into());
     } else if n_p > 0 && n_z == 0 {
-        messages.push("nur Parallel-Spuren — kein Z-Level-Übergang zu prüfen".into());
+        messages.push(t!("finish3d.quality.only_parallel").into());
     }
 
     if illegal > 0 {
-        messages.push(format!(
-            "{illegal} unzulässige Feed-Weitsprünge/-Verbindungen"
-        ));
+        messages.push(t!("finish3d.quality.illegal_links", n = illegal));
     }
     if provenance_mismatch > 0 {
-        messages.push(format!(
-            "{provenance_mismatch} Feed-Punkte ohne segment_origins-Zuordnung"
-        ));
+        messages.push(t!("finish3d.quality.provenance_mismatch", n = provenance_mismatch));
     }
 
     let ok = illegal == 0 && provenance_mismatch == 0 && (n_z + n_p) > 0;

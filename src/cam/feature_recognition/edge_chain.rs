@@ -232,7 +232,7 @@ pub fn chamfer_from_chain(
             f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane
                 && f.normal.normalize_or_zero().dot(up) > 0.999
         })
-        .ok_or_else(|| "Kante ohne waagrechte Fläche oben — Fase nur an Oberkanten".to_string())?;
+        .ok_or_else(|| t!("recognition.edge_no_top_face").to_string())?;
     let mid = |f: &crate::cad::geometry::CadFace| f.bounding_box.map_or(f.center, |b| (b.min + b.max) * 0.5);
     // Walls: the other faces along the run (a single edge bounds both its
     // faces, so they are all carriers then).
@@ -244,14 +244,14 @@ pub fn chamfer_from_chain(
         .filter(|f| f.id != top.id)
         .collect();
     if walls.is_empty() || walls.iter().any(|f| mid(f).dot(up) > chain.height - PLANE_TOL_MM) {
-        return Err("Innenkante — Fase nur an Außenkanten (Fläche oben, Wand darunter)".into());
+        return Err(t!("recognition.edge_inner").into());
     }
     // Plane basis across `up`.
     let x_hat = if up.z.abs() < 0.9 { up.cross(DVec3::Z) } else { up.cross(DVec3::X) }.normalize_or_zero();
     let y_hat = up.cross(x_hat).normalize_or_zero();
     let xy = |p: DVec3| (p.dot(x_hat), p.dot(y_hat));
     let (outer, inners) = crate::cad::topology_query::face_wire_polylines(body, top.local_index, 0.01)
-        .map_err(|e| format!("Fläche über der Kante: {e}"))?;
+        .map_err(|e| t!("recognition.edge_face_above", e = e))?;
     let ring = |w: &[DVec3]| w.iter().map(|p| xy(*p)).collect::<Vec<_>>();
     let (outer, inners) = (ring(&outer), inners.iter().map(|w| ring(w)).collect::<Vec<_>>());
     let in_poly = |q: (f64, f64), r: &[(f64, f64)]| {
@@ -273,7 +273,7 @@ pub fn chamfer_from_chain(
             let l = |i: usize| pts[i].distance(pts[(i + 1) % pts.len()]);
             l(i).total_cmp(&l(j))
         })
-        .ok_or_else(|| "Kante ohne Länge".to_string())?;
+        .ok_or_else(|| t!("recognition.edge_no_length").to_string())?;
     let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
     let left = up.cross(b - a).normalize_or_zero();
     let m = (a + b) * 0.5;
@@ -281,7 +281,7 @@ pub fn chamfer_from_chain(
     let part_left = match (in_face(xy(m + left * PROBE_MM)), in_face(xy(m - left * PROBE_MM))) {
         (true, false) => true,
         (false, true) => false,
-        _ => return Err("Seite der Kante unklar".into()),
+        _ => return Err(t!("recognition.edge_side_unclear").into()),
     };
     let mut points = pts.clone();
     let part_inside = if chain.closed {
@@ -303,7 +303,7 @@ pub fn chamfer_from_chain(
     let centre = points.iter().fold(DVec3::ZERO, |s, p| s + *p / n);
     let mut feat = crate::cam::feature::CamFeature::contour(
         id,
-        format!("Kante {len:.1} mm"),
+        t!("recognition.edge", len = format!("{len:.1}")),
         body.id,
         walls.iter().map(|f| f.id).collect(),
         centre,
@@ -376,12 +376,12 @@ pub fn contour_from_chain(
         .filter(|f| f.normal.normalize_or_zero().dot(up).abs() < 0.5)
         .collect();
     if walls.is_empty() {
-        return Err("Kette ohne Seitenwand — keine Kontur".into());
+        return Err(t!("recognition.chain_no_wall").into());
     }
     let mid = |f: &crate::cad::geometry::CadFace| f.bounding_box.map_or(f.center, |b| (b.min + b.max) * 0.5);
     let above = walls.iter().filter(|f| mid(f).dot(up) > chain.height + PLANE_TOL_MM).count();
     let walls_above = above * 2 > walls.len();
-    let bb = body.bounding_box.ok_or_else(|| "Körper ohne Ausdehnung".to_string())?;
+    let bb = body.bounding_box.ok_or_else(|| t!("recognition.body_no_extent").to_string())?;
     let n = chain.points.len() as f64;
     let centroid = chain.points.iter().fold(DVec3::ZERO, |s, p| s + *p / n);
     let (top, depth, outline) = if walls_above {
@@ -407,7 +407,7 @@ pub fn contour_from_chain(
         (chain.height, d, chain.points.clone())
     };
     if depth <= 1e-6 {
-        return Err("Kette ohne Tiefe — keine Kontur".into());
+        return Err(t!("recognition.chain_no_depth").into());
     }
     let position = centroid + up * (top - centroid.dot(up));
     // Extents in the plane.
@@ -421,7 +421,7 @@ pub fn contour_from_chain(
     let (a, b) = (u1 - u0, v1 - v0);
     let mut feat = crate::cam::feature::CamFeature::contour(
         id,
-        format!("Kontur (Auswahl) {:.0}×{:.0}", a.max(b), a.min(b)),
+        t!("recognition.contour_selection", a = format!("{:.0}", a.max(b)), b = format!("{:.0}", a.min(b))),
         body.id,
         walls.iter().map(|f| f.id).collect(),
         position,

@@ -5,7 +5,7 @@ pub fn pocket_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
     let mut op = CamOperation::base(
         id,
         OperationKind::PocketMilling,
-        "Taschenfräsen",
+        OperationKind::PocketMilling.label(),
         feature_id,
     );
     op.stepdown = 1.5;

@@ -77,7 +77,7 @@ fn g4_status_only_green_when_proven() {
     // information notes after them never become the reason.
     let mut limited = slot.clone();
     limited.strategy_notes.push("Fase nicht frei (Test) — Export gesperrt".into());
-    limited.strategy_notes.push(format!("{} Hinweis (Test)", crate::cam::entry_calc::KEY_FIGURE_PREFIX));
+    limited.strategy_notes.push(format!("{} Hinweis (Test)", crate::i18n::tr(crate::cam::entry_calc::KEY_FIGURE_PREFIX_KEY)));
     match op_status(&cam, &limited) {
         OpStatus::Limited(r) => assert_eq!(r, "Fase nicht frei (Test) — Export gesperrt (+1 weitere, siehe Dialog)"),
         st => panic!("{st:?}"),
@@ -85,7 +85,7 @@ fn g4_status_only_green_when_proven() {
     let mut info_only = slot.clone();
     info_only.strategy_notes = vec![
         "Maschinenfähigkeit: Approach ≈ Setup-Achse (0.0°)".into(),
-        format!("{} Hinweis (Test)", crate::cam::entry_calc::KEY_FIGURE_PREFIX),
+        format!("{} Hinweis (Test)", crate::i18n::tr(crate::cam::entry_calc::KEY_FIGURE_PREFIX_KEY)),
     ];
     match op_status(&cam, &info_only) {
         OpStatus::Limited(r) => assert_eq!(r, "Maschinenfähigkeit: Approach ≈ Setup-Achse (0.0°)"),

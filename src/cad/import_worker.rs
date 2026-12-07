@@ -69,7 +69,7 @@ pub fn import_via_subprocess_posed(
         .stderr(Stdio::null())
         .env("CAM_IMPORT_WORKER", "1")
         .status()
-        .map_err(|e| CadError::Other(format!("Import-Worker starten fehlgeschlagen: {e}")))?;
+        .map_err(|e| CadError::Other(t!("cad.worker_start_failed", e = e)))?;
 
     // Always try to read the artifact — worker writes it even on logical errors
     // (exit 2). Only treat missing/unreadable output as hard crash.
@@ -95,10 +95,7 @@ pub fn import_via_subprocess_posed(
                     exe.display()
                 ),
             );
-            return Err(CadError::StepRead(format!(
-                "Import-Worker lieferte kein Ergebnis (exit {code}{signal}). \
-                 STEP-Datei oder OCCT-Fehler — Details: /tmp/cam-import-last-error.log"
-            )));
+            return Err(CadError::StepRead(t!("cad.worker_no_result", code = code, signal = signal)));
         }
     };
 
@@ -106,7 +103,7 @@ pub fn import_via_subprocess_posed(
     drop(out);
 
     let result: WorkerResult = bincode::deserialize(&bytes)
-        .map_err(|e| CadError::Other(format!("Import-Ergebnis lesen: {e}")))?;
+        .map_err(|e| CadError::Other(t!("cad.worker_read_result", e = e)))?;
 
     match result {
         WorkerResult::Ok(mut artifact) => {

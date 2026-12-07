@@ -203,7 +203,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
             iterations: Vec::new(),
             total_added_tracks: 0,
             total_added_feed_mm: 0.0,
-            abort_reason: "Verfeinerung deaktiviert".into(),
+            abort_reason: t!("finish3d.refine.disabled").into(),
             timings,
             initial_toolpath_fp: fp_tp.clone(),
             initial_quality_fp: fp_q.clone(),
@@ -255,7 +255,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
             final_toolpath_fp: fp_tp,
             final_quality_fp: String::new(),
             release_unchanged: true,
-            messages: vec!["Unsupported — keine Verfeinerung".into()],
+            messages: vec![t!("finish3d.refine.unsupported").into()],
             quality_map: None,
             uncertain_area_before_mm2: unc,
             uncertain_area_after_mm2: unc,
@@ -320,7 +320,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
             iterations: Vec::new(),
             total_added_tracks: 0,
             total_added_feed_mm: 0.0,
-            abort_reason: "IntegrationFailed — Refinement abgelehnt".into(),
+            abort_reason: t!("finish3d.refine.integration_failed").into(),
             timings,
             initial_toolpath_fp: fp_tp.clone(),
             initial_quality_fp: fp_q.clone(),
@@ -383,7 +383,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
             quality_map.regions.len()
         ));
         for r in plan.reject_reasons.iter().take(8) {
-            messages.push(format!("Plan-Filter: {r}"));
+            messages.push(t!("finish3d.refine.plan_filter", r = r));
         }
         last_plan = Some(plan);
     } else {
@@ -435,12 +435,12 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
 
     // FlatEnd: limited — only coverage densify, no ball claims.
     if matches!(input.profile, RemovalProfile::FlatEnd) {
-        messages.push("FlatEnd Limited — Verfeinerung ohne BallNose-Scallop-Freigabe".into());
+        messages.push(t!("finish3d.refine.flat_end").into());
     }
 
     if target_reached(&current_snap, target_scallop, target_cov) {
         outcome = RefineOutcome::TargetReached;
-        abort_reason = "Ausgangsqualität bereits im Ziel".into();
+        abort_reason = t!("finish3d.refine.already_on_target").into();
     } else if extraction.n_refinable == 0 {
         let only_unreach = extraction
             .targets
@@ -453,7 +453,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
         } else {
             RefineOutcome::NoImprovement
         };
-        abort_reason = "keine verfeinerbaren Ziele".into();
+        abort_reason = t!("finish3d.refine.no_targets").into();
     }
 
     let mut iter = 0u32;
@@ -463,7 +463,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
     {
         if t0.elapsed().as_secs_f64() * 1000.0 > input.limits.max_refinement_runtime_ms {
             outcome = RefineOutcome::ResourceLimitReached;
-            abort_reason = "max_refinement_runtime erreicht".into();
+            abort_reason = t!("finish3d.refine.max_runtime").into();
             break;
         }
         // Stale diagnosis guard
@@ -483,7 +483,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
                 RefineOutcome::TargetReached | RefineOutcome::ResourceLimitReached
             ) {
                 outcome = RefineOutcome::NoImprovement;
-                abort_reason = "keine weiteren verfeinerbaren Regionen".into();
+                abort_reason = t!("finish3d.refine.no_more_regions").into();
             }
             break;
         }
@@ -516,7 +516,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
             iterations.push(RefineIterationRecord {
                 iteration: iter,
                 accepted: false,
-                outcome_note: "kein gültiger Kandidat für Ziel".into(),
+                outcome_note: t!("finish3d.refine.no_candidate_target").into(),
                 before: current_snap.clone(),
                 after: None,
                 added_tracks: 0,
@@ -529,7 +529,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
             if remaining_targets.iter().all(|t| !t.class.refinable()) {
                 if !iterations.iter().any(|i| i.accepted) {
                     outcome = RefineOutcome::NoImprovement;
-                    abort_reason = "keine gültigen Kandidaten".into();
+                    abort_reason = t!("finish3d.refine.no_candidates").into();
                 }
                 break;
             }
@@ -553,7 +553,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
 
         if total_added_tracks + stats.added_tracks > input.limits.max_added_tracks {
             outcome = RefineOutcome::ResourceLimitReached;
-            abort_reason = "max_added_tracks würde überschritten".into();
+            abort_reason = t!("finish3d.refine.max_tracks_exceeded").into();
             iterations.push(RefineIterationRecord {
                 iteration: iter,
                 accepted: false,
@@ -587,18 +587,20 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
         let after_snap = snapshot(&candidate_q, &candidate_tp);
         // Phase 14.5: incomparable surface-norm → QualityUncertain (no positive claim).
         if !current_snap.surface_norm_comparable || !after_snap.surface_norm_comparable {
-            messages.push(format!(
-                "Iteration {iter}: SurfaceNorm nicht vergleichbar ({}/{}) — kein Verbesserungsnachweis",
-                current_snap.surface_norm_status, after_snap.surface_norm_status
+            messages.push(t!(
+                "finish3d.refine.norm_not_comparable",
+                iter = iter,
+                before = current_snap.surface_norm_status,
+                after = after_snap.surface_norm_status
             ));
             if !iterations.iter().any(|i| i.accepted) {
                 outcome = RefineOutcome::QualityUncertain;
-                abort_reason = "SurfaceNorm-Vergleich nicht belastbar".into();
+                abort_reason = t!("finish3d.refine.norm_unreliable").into();
             }
             iterations.push(RefineIterationRecord {
                 iteration: iter,
                 accepted: false,
-                outcome_note: "QualityUncertain — Referenz/Konvergenz".into(),
+                outcome_note: t!("finish3d.refine.quality_uncertain").into(),
                 before: current_snap.clone(),
                 after: Some(after_snap),
                 added_tracks: 0,
@@ -676,7 +678,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
             iterations.push(RefineIterationRecord {
                 iteration: iter,
                 accepted: true,
-                outcome_note: format!("akzeptiert: {regional_reason}"),
+                outcome_note: t!("finish3d.refine.accepted", reason = regional_reason),
                 before: before_snap,
                 after: Some(after_snap),
                 added_tracks: stats.added_tracks,
@@ -688,14 +690,16 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
 
             if target_reached(&current_snap, target_scallop, target_cov) {
                 outcome = RefineOutcome::TargetReached;
-                abort_reason = "Qualitätsziel erreicht".into();
+                abort_reason = t!("finish3d.refine.target_reached").into();
                 break;
             }
             outcome = RefineOutcome::ImprovedButIncomplete;
         } else {
             // Transactional reject — discard candidate; try next deficit.
-            messages.push(format!(
-                "Iteration {iter}: Kandidat verworfen — {regional_reason}"
+            messages.push(t!(
+                "finish3d.refine.candidate_discarded",
+                iter = iter,
+                reason = regional_reason
             ));
             if let Some(done) = batch_targets.first() {
                 remaining_targets.retain(|t| {
@@ -726,7 +730,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
         if iter >= input.limits.max_refinement_iterations {
             if matches!(outcome, RefineOutcome::ImprovedButIncomplete) {
                 outcome = RefineOutcome::ResourceLimitReached;
-                abort_reason = "max_refinement_iterations erreicht (nicht TargetReached)".into();
+                abort_reason = t!("finish3d.refine.max_iterations").into();
             }
             break;
         }
@@ -740,9 +744,7 @@ pub fn refine_finishing(input: RefineInput<'_>) -> RefinementReport {
             RefineOutcome::ImprovedButIncomplete | RefineOutcome::NoImprovement
         )
     {
-        messages.push(format!(
-            "{unresolved} ungelöste Regionen > max_unresolved_regions"
-        ));
+        messages.push(t!("finish3d.refine.unresolved", n = unresolved));
     }
 
     // Never claim TargetReached on no improvement abort.

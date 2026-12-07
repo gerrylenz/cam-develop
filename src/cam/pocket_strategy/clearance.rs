@@ -30,10 +30,10 @@ pub enum AccessClass {
 impl AccessClass {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Accessible => "zugänglich",
-            Self::Restricted => "eingeschränkt",
-            Self::Inaccessible => "unzugänglich",
-            Self::Uncertain => "unsicher",
+            Self::Accessible => t!("pocket.access.accessible"),
+            Self::Restricted => t!("pocket.access.restricted"),
+            Self::Inaccessible => t!("pocket.access.inaccessible"),
+            Self::Uncertain => t!("pocket.access.uncertain"),
         }
     }
 }
@@ -222,7 +222,7 @@ pub fn evaluate_cluster_clearance(
             required,
             tool_diameter_mm,
             margin,
-            vec!["Keine Outer-Polyline — fail-closed Uncertain".into()],
+            vec![t!("pocket.clearance.no_outer").into()],
         );
     }
     let Some(outer) = outer_poly_xy(pocket) else {
@@ -230,7 +230,7 @@ pub fn evaluate_cluster_clearance(
             required,
             tool_diameter_mm,
             margin,
-            vec!["Degenerierte/nicht-endliche Outer-Kontur".into()],
+            vec![t!("pocket.clearance.degenerate_outer").into()],
         );
     };
 
@@ -241,7 +241,7 @@ pub fn evaluate_cluster_clearance(
             let gap =
                 (a.center.x - b.center.x).hypot(a.center.y - b.center.y) - a.radius - b.radius;
             if gap < 0.0 {
-                notes.push(format!("Überlappende Inseln {}/{}", a.name, b.name));
+                notes.push(t!("pocket.clearance.islands_overlap", a = a.name, b = b.name));
             }
         }
     }
@@ -273,7 +273,7 @@ pub fn evaluate_cluster_clearance(
                     required,
                     tool_diameter_mm,
                     margin,
-                    vec!["Numerisch instabile Distanz".into()],
+                    vec![t!("pocket.clearance.unstable_distance").into()],
                 );
             }
             let cell = coarse_cell;
@@ -296,7 +296,7 @@ pub fn evaluate_cluster_clearance(
     }
 
     if free_n == 0 {
-        notes.push("Keine freien DT-Zellen".into());
+        notes.push(t!("pocket.clearance.no_free_cells").into());
         return uncertain_eval(required, tool_diameter_mm, margin, notes);
     }
 
@@ -324,7 +324,7 @@ pub fn evaluate_cluster_clearance(
                     required,
                     tool_diameter_mm,
                     margin,
-                    vec!["Refine: instabile Distanz".into()],
+                    vec![t!("pocket.clearance.refine_unstable").into()],
                 );
             }
             samples.push(Sample {
@@ -342,7 +342,7 @@ pub fn evaluate_cluster_clearance(
                 refine_q.push((x, y, half, level + 1));
             }
             if refine_samples >= MAX_REFINE_SAMPLES {
-                notes.push("Refine-Budget erreicht".into());
+                notes.push(t!("pocket.clearance.refine_budget").into());
                 break;
             }
         }
@@ -411,7 +411,7 @@ pub fn evaluate_cluster_clearance(
     // onto an existing area), so they no longer crush the bottleneck.
     let ridge_narrow_n = passages.len();
     let Some(sad) = saddle_analysis(cluster, &outer, &pocket.islands, required) else {
-        notes.push("Sattel-Analyse: keine freien Zellen".into());
+        notes.push(t!("pocket.clearance.saddle_no_cells").into());
         return uncertain_eval(required, tool_diameter_mm, margin, notes);
     };
     // Lipschitz bound of 2·dist between neighbouring cell centres + contour chord.
@@ -465,11 +465,14 @@ pub fn evaluate_cluster_clearance(
         lower
     ));
     if !passages.is_empty() {
-        notes.push(format!("Engstellen n={}", passages.len()));
+        notes.push(t!("pocket.clearance.passages", n = passages.len()));
         for p in passages.iter().take(4) {
-            notes.push(format!(
-                "Restmaterial: Durchfahrt bei ({:.2}, {:.2}) Breite {:.2} mm < benötigt {:.2} mm — nicht befahrbar",
-                p.x, p.y, p.free_width_mm, required
+            notes.push(t!(
+                "pocket.clearance.passage_blocked",
+                x = format!("{:.2}", p.x),
+                y = format!("{:.2}", p.y),
+                width = format!("{:.2}", p.free_width_mm),
+                required = format!("{:.2}", required)
             ));
         }
     }
@@ -477,7 +480,7 @@ pub fn evaluate_cluster_clearance(
     let near_gate = (lower - required).abs() < combined * 2.0;
     let access =
         if refine_samples >= MAX_REFINE_SAMPLES && near_gate && combined > tool_diameter_mm * 0.1 {
-            notes.push("Max-Refine, Fehlergrenze zu groß — Uncertain".into());
+            notes.push(t!("pocket.clearance.max_refine").into());
             AccessClass::Uncertain
         } else if lower_max + 1e-9 < tool_diameter_mm {
             // The tool fits nowhere.

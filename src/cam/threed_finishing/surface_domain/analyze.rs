@@ -131,7 +131,7 @@ pub fn analyze_brep_surfaces(brep: &Path, uv_frac: f64, wire_chord: f64) -> Surf
     let cones = query_brep_cones(brep);
     let wires = query_brep_face_wire_points(brep, wire_chord.max(0.05));
     let samples = brep_face_normal_samples(brep, uv_frac.clamp(0.05, 0.4)).unwrap_or_else(|e| {
-        messages.push(format!("Normalen-Samples: {e:?}"));
+        messages.push(t!("finish3d.domain.normal_samples", e = format!("{e:?}")));
         Vec::new()
     });
 
@@ -197,21 +197,21 @@ pub fn analyze_brep_surfaces(brep: &Path, uv_frac: f64, wire_chord: f64) -> Surf
             (
                 FaceSurfaceClass::DegenerateOrUnreliable,
                 true,
-                Some("degenerierte Fläche (Fläche ≈ 0)".into()),
+                Some(t!("finish3d.domain.degenerate_area").into()),
             )
         } else if face_samples.is_empty() && mean_n.length_squared() < 1e-12 {
             n_unc += 1;
             (
                 FaceSurfaceClass::DegenerateOrUnreliable,
                 true,
-                Some("degenerierte Fläche / fehlende Normale".into()),
+                Some(t!("finish3d.domain.degenerate_normal").into()),
             )
         } else if face_samples.is_empty() {
             n_unc += 1;
             (
                 FaceSurfaceClass::DegenerateOrUnreliable,
                 true,
-                Some("keine zuverlässigen UV-Samples".into()),
+                Some(t!("finish3d.domain.no_uv_samples").into()),
             )
         } else if matches!(
             kind,
@@ -221,7 +221,7 @@ pub fn analyze_brep_surfaces(brep: &Path, uv_frac: f64, wire_chord: f64) -> Surf
                 FaceSurfaceClass::BSplineOrNurbs,
                 curv > 80.0,
                 if curv > 80.0 {
-                    Some("hohe Normalenstreuung — Unsicherheit".into())
+                    Some(t!("finish3d.domain.normal_scatter").into())
                 } else {
                     None
                 },
@@ -235,7 +235,7 @@ pub fn analyze_brep_surfaces(brep: &Path, uv_frac: f64, wire_chord: f64) -> Surf
                     FaceSurfaceClass::BSplineOrNurbs
                 },
                 false,
-                Some("mittlere Normale ≈ 0 — geschlossene/opponierende Samples".into()),
+                Some(t!("finish3d.domain.mean_normal_zero").into()),
             )
         } else if analytical && trimmed {
             (FaceSurfaceClass::TrimmedAnalytical, false, None)
@@ -268,7 +268,7 @@ pub fn analyze_brep_surfaces(brep: &Path, uv_frac: f64, wire_chord: f64) -> Surf
     }
 
     if faces.is_empty() {
-        messages.push("keine Faces in B-Rep-Topologie".into());
+        messages.push(t!("finish3d.domain.no_faces").into());
     }
 
     SurfaceDomainAnalysis {

@@ -58,7 +58,7 @@ impl CollisionResult {
             tolerances: tol,
             partners_checked: partners,
             assembly_parts_checked: parts,
-            message: "Clear: vollständige 3D-Assembly-Prüfung ohne Treffer".into(),
+            message: t!("collision.clear_full").into(),
             analyze_ms: ms,
         }
     }

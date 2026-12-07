@@ -99,7 +99,7 @@ impl Material {
     pub fn machine_table(id: MaterialId) -> Self {
         Self {
             id,
-            name: "Tisch".into(),
+            name: t!("scene.material_table").into(),
             // Hellblau — matches `assets/tisch.step` COLOUR_RGB.
             albedo: [0.55, 0.72, 0.88, 1.0],
             metallic: 0.15,

@@ -35,8 +35,8 @@ pub enum PocketEngineMode {
 impl PocketEngineMode {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Regional => "Regional (14.32)",
-            Self::ClassicFallback => "Klassisch (Fallback)",
+            Self::Regional => t!("pocket.gui.mode_regional"),
+            Self::ClassicFallback => t!("pocket.gui.mode_classic"),
         }
     }
 }
@@ -78,47 +78,46 @@ pub struct PocketGuiDiagnosis {
 impl PocketGuiDiagnosis {
     pub fn lines_de(&self) -> Vec<String> {
         let mut lines = vec![
-            format!("Pocket-Engine: {}", self.engine_mode.label_de()),
-            format!("Strategie: {}", self.strategy_summary),
+            t!("pocket.gui.engine", mode = self.engine_mode.label_de()),
+            t!("pocket.gui.strategy", strategy = self.strategy_summary),
             format!("Verdict: {}", self.verdict.label_de()),
-            format!(
-                "Regionen: {} gesamt · {} geplant · {} voll · {} partiell · {} uncertain",
-                self.regions_total,
-                self.regions_planned,
-                self.regions_fully,
-                self.regions_partial,
-                self.regions_uncertain
+            t!(
+                "pocket.gui.regions",
+                total = self.regions_total,
+                planned = self.regions_planned,
+                fully = self.regions_fully,
+                partial = self.regions_partial,
+                uncertain = self.regions_uncertain
             ),
-            format!(
-                "Planungs-Abdeckung (Höhenfeld, keine Freigabe): {}",
-                self.coverage_ratio
+            t!(
+                "pocket.gui.planning_coverage",
+                coverage = self
+                    .coverage_ratio
                     .map(|c| format!("{:.1}%", c * 100.0))
                     .unwrap_or_else(|| "—".into())
             ),
-            format!(
-                "Stock-Version {} · Epoch {} · Kollision: {}",
-                self.stock_version, self.geometry_epoch, self.collision_status
+            t!(
+                "pocket.gui.stock_version",
+                version = self.stock_version,
+                epoch = self.geometry_epoch,
+                collision = self.collision_status
             ),
-            format!(
-                "Export: {}",
-                if self.exportable {
-                    "freigegeben (FullyMachined)"
-                } else {
-                    "gesperrt"
-                }
-            ),
+            if self.exportable {
+                t!("pocket.gui.export_released").to_string()
+            } else {
+                t!("pocket.gui.export_blocked").to_string()
+            },
             self.message.clone(),
         ];
         match &self.material_balance {
             Some(b) => lines.push(b.line_de()),
-            None if self.release_preconditions_ok => lines.push(
-                "Materialbilanz (RestVolume3D): nicht nachweisbar — Export gesperrt (fail-closed)"
-                    .into(),
-            ),
+            None if self.release_preconditions_ok => {
+                lines.push(t!("pocket.gui.balance_unproven").into())
+            }
             None => {}
         }
         if let Some(r) = &self.fallback_reason {
-            lines.push(format!("Fallback-Grund: {r}"));
+            lines.push(t!("pocket.gui.fallback_reason", r = r));
         }
         lines
     }
@@ -150,13 +149,13 @@ impl PocketGuiDiagnosis {
             .filter(|d| d.plan == RegionPlanKind::Uncertain)
             .count();
         let strategy = if zig > 0 && spi > 0 {
-            format!("gemischt (Zigzag {zig} / Spiral {spi})")
+            t!("pocket.gui.mixed", zig = zig, spi = spi)
         } else if spi > 0 {
             format!("Spiral ({spi})")
         } else if zig > 0 {
             format!("Zigzag ({zig})")
         } else {
-            "keine regionale Bahn".into()
+            t!("pocket.gui.no_regional_path").into()
         };
         let collision_status = result
             .revalidation
@@ -168,7 +167,7 @@ impl PocketGuiDiagnosis {
                     .last()
                     .map(|p| p.collision.label_de().to_string())
             })
-            .unwrap_or_else(|| "nicht geprüft".into());
+            .unwrap_or_else(|| t!("pocket.gui.not_checked").into());
         let collision_ok = result.passes.last().is_some_and(|p| {
             matches!(
                 p.collision,
@@ -283,7 +282,7 @@ fn stock_model_from_session(
             heightfield: hf.clone(),
             occupancy,
             virgin_occupied: virgin,
-            notes: vec!["GUI: Occupancy aus Session-Rest-HeightField".into()],
+            notes: vec![t!("pocket.gui.occupancy_from_session").into()],
         }
     } else {
         PocketStockModel::from_stock_box(stock_box, epoch, 64, budget.occupancy_resolution)
@@ -300,10 +299,10 @@ fn collision_geometry(
         g = g.with_stock(s);
     }
     if let Some(bb) = table {
-        g = g.with_table("Maschinentisch", *bb);
+        g = g.with_table(t!("pocket.gui.machine_table"), *bb);
     }
     for (i, bb) in fixtures.iter().enumerate() {
-        g = g.with_fixture(format!("Spannmittel {}", i + 1), *bb);
+        g = g.with_fixture(t!("pocket.gui.fixture", n = i + 1), *bb);
     }
     g
 }
@@ -583,7 +582,7 @@ fn classic_fallback_with_gates(
                     op_id,
                     PocketEngineMode::ClassicFallback,
                     PocketMachiningVerdict::Unmachined,
-                    format!("Classic Fallback: Generierung fehlgeschlagen — {e}"),
+                    t!("pocket.gui.classic_gen_failed", e = e),
                     Some(unsupported_msg),
                     &stock,
                     epoch,
@@ -615,9 +614,9 @@ fn classic_fallback_with_gates(
                     PocketMachiningVerdict::Unmachined
                 },
                 exportable: false,
-                message: format!("Classic Fallback: Kollision fail-closed — {}", col.message),
+                message: t!("pocket.gui.classic_collision", message = col.message),
                 fallback_reason: Some(unsupported_msg),
-                strategy_summary: "klassisch (Zigzag/Spiral Auto)".into(),
+                strategy_summary: t!("pocket.gui.classic_auto").into(),
                 regions_total: 1,
                 regions_planned: 0,
                 regions_fully: 0,
@@ -647,7 +646,7 @@ fn classic_fallback_with_gates(
                     op_id,
                     PocketEngineMode::ClassicFallback,
                     PocketMachiningVerdict::Uncertain,
-                    format!("Classic Fallback: Stock-Carve abgelehnt — {e}"),
+                    t!("pocket.gui.classic_carve_rejected", e = e),
                     Some(unsupported_msg),
                     &stock,
                     epoch,
@@ -660,23 +659,21 @@ fn classic_fallback_with_gates(
         Some(c) if c.meets_full_tolerance() => (
             PocketMachiningVerdict::FullyMachined,
             true,
-            format!(
-                "Classic Fallback FullyMachined: coverage={:.3} (nach Unsupported: {unsupported_msg})",
-                c.coverage_ratio
+            t!(
+                "pocket.gui.classic_fully",
+                coverage = format!("{:.3}", c.coverage_ratio),
+                msg = unsupported_msg
             ),
         ),
         Some(c) => (
             PocketMachiningVerdict::PartiallyMachined,
             false,
-            format!(
-                "Classic Fallback PartiallyMachined: coverage={:.3} — nicht exportierbar",
-                c.coverage_ratio
-            ),
+            t!("pocket.gui.classic_partial", coverage = format!("{:.3}", c.coverage_ratio)),
         ),
         None => (
             PocketMachiningVerdict::Unmachined,
             false,
-            "Classic Fallback: keine Coverage".into(),
+            t!("pocket.gui.classic_no_coverage").into(),
         ),
     };
 
@@ -690,7 +687,7 @@ fn classic_fallback_with_gates(
             exportable,
             message: msg,
             fallback_reason: Some(unsupported_msg),
-            strategy_summary: "klassisch (generate_with_rest Auto)".into(),
+            strategy_summary: t!("pocket.gui.classic_rest_auto").into(),
             regions_total: 1,
             regions_planned: 1,
             regions_fully: if exportable { 1 } else { 0 },

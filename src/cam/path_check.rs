@@ -44,23 +44,20 @@ impl PathCollisionReport {
     /// Neutral note on overrun, if any.
     pub fn overrun_note(&self) -> Option<String> {
         (self.beside_stock > 0).then(|| {
-            format!(
-                "Hinweis: Fräser fährt {}× neben dem Rohteil (Überlauf/Einfahrt)",
-                self.beside_stock
-            )
+            t!("path_check.beside_stock", n = self.beside_stock)
         })
     }
 
     pub fn summary(&self) -> String {
         if self.hits.is_empty() {
-            format!("Bahnprüfung: keine Kollision ({} Samples)", self.samples)
+            t!("path_check.clear", n = self.samples)
         } else {
             let first = &self.hits[0];
-            format!(
-                "Bahnprüfung: {} Treffer · erster bei {:.0}% — {}",
-                self.hits.len(),
-                first.progress * 100.0,
-                first.kind.label()
+            t!(
+                "path_check.hits",
+                n = self.hits.len(),
+                pct = format!("{:.0}", first.progress * 100.0),
+                kind = first.kind.label()
             )
         }
     }
@@ -68,26 +65,32 @@ impl PathCollisionReport {
     /// Human-readable report (Phase 29).
     pub fn to_text(&self, path_name: &str) -> String {
         let mut out = String::new();
-        out.push_str("# cam-develop Kollisionsbericht\n");
-        out.push_str(&format!("Bahn: {path_name}\n"));
-        out.push_str(&format!("Samples: {}\n", self.samples));
-        out.push_str(&format!("Treffer: {}\n", self.hits.len()));
+        out.push_str(t!("path_check.report_title"));
+        out.push('\n');
+        out.push_str(&t!("path_check.report_path", name = path_name));
+        out.push('\n');
+        out.push_str(&t!("path_check.report_samples", n = self.samples));
+        out.push('\n');
+        out.push_str(&t!("path_check.report_hits", n = self.hits.len()));
+        out.push('\n');
         out.push_str(&format!("{}\n\n", self.summary()));
         if self.hits.is_empty() {
-            out.push_str("(keine Kollisionen)\n");
+            out.push_str(t!("path_check.report_none"));
+            out.push('\n');
             if let Some(n) = self.overrun_note() {
                 out.push_str(&format!("{n}\n"));
             }
             return out;
         }
-        out.push_str("#\tProgress%\tArt\tHalter\tX\tY\tZ\n");
+        out.push_str(t!("path_check.report_header"));
+        out.push('\n');
         for (i, hit) in self.hits.iter().enumerate() {
             out.push_str(&format!(
                 "{}\t{:.2}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\n",
                 i + 1,
                 hit.progress * 100.0,
                 hit.kind.label(),
-                if hit.holder_involved { "ja" } else { "nein" },
+                if hit.holder_involved { t!("path_check.report_yes") } else { t!("path_check.report_no") },
                 hit.position.x,
                 hit.position.y,
                 hit.position.z,

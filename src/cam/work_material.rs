@@ -71,13 +71,13 @@ impl IsoGroup {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::P => "Stahl",
-            Self::M => "Rostfreier Stahl",
-            Self::K => "Gusseisen",
-            Self::N => "NE-Metalle",
-            Self::S => "Warmfeste Legierungen, Titan",
-            Self::H => "Gehärtete Werkstoffe",
-            Self::O => "Sonstige (Holz, Kunststoff, Verbund)",
+            Self::P => t!("material.iso.p"),
+            Self::M => t!("material.iso.m"),
+            Self::K => t!("material.iso.k"),
+            Self::N => t!("material.iso.n"),
+            Self::S => t!("material.iso.s"),
+            Self::H => t!("material.iso.h"),
+            Self::O => t!("material.iso.o"),
         }
     }
 
@@ -117,18 +117,18 @@ pub enum MaterialGroup {
 impl MaterialGroup {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Wood => "Holz",
-            Self::Plastic => "Kunststoff",
-            Self::AluWrought => "Aluminium Knetlegierung",
-            Self::AluCast => "Aluminium Guss",
-            Self::Copper => "Kupferwerkstoffe",
-            Self::Steel => "Stahl",
-            Self::Stainless => "Edelstahl",
-            Self::CastIron => "Gusseisen",
-            Self::Composite => "Faserverbund",
-            Self::Hrsa => "Warmfeste Legierung",
-            Self::Titanium => "Titan",
-            Self::Hardened => "Gehärteter Stahl",
+            Self::Wood => t!("material.group.wood"),
+            Self::Plastic => t!("material.group.plastic"),
+            Self::AluWrought => t!("material.group.alu_wrought"),
+            Self::AluCast => t!("material.group.alu_cast"),
+            Self::Copper => t!("material.group.copper"),
+            Self::Steel => t!("material.group.steel"),
+            Self::Stainless => t!("material.group.stainless"),
+            Self::CastIron => t!("material.group.cast_iron"),
+            Self::Composite => t!("material.group.composite"),
+            Self::Hrsa => t!("material.group.hrsa"),
+            Self::Titanium => t!("material.group.titanium"),
+            Self::Hardened => t!("material.group.hardened"),
         }
     }
 
@@ -245,6 +245,7 @@ pub enum Material {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MaterialData {
     pub id: &'static str,
+    /// Language key of the name (see [`Material::label`]).
     pub label: &'static str,
     pub group: MaterialGroup,
     /// Milling: cutting speed [m/min] and feed per tooth at Ø6 [mm].
@@ -258,15 +259,15 @@ pub struct MaterialData {
     /// Specific cutting force kc1 [N/mm²] and mc, with the Sandvik MC code.
     pub kc: Option<(f64, f64, &'static str)>,
     pub source: &'static str,
-    /// Hints shown with the material (safety, assumptions).
+    /// Hints shown with the material (safety, assumptions): language keys.
     pub hints: &'static [&'static str],
 }
 
-const H_WOOD_DRILL: &str = "Bohrwerte angenommen";
-const H_METAL: &str = "Portalmaschine: Minimalmengenschmierung (MMS) nötig";
-const H_FZ: &str = "fz ohne eigenen Wert — Stahlwert 0,038 mm angenommen";
-const H_DUST: &str = "Staub absaugen am Werkzeug, nicht mit Druckluft reinigen";
-const H_NO_DRILL: &str = "Bohrwerte angenommen wie Hartkunststoff";
+const H_WOOD_DRILL: &str = "material.hint.wood_drill";
+const H_METAL: &str = "material.hint.mql";
+const H_FZ: &str = "material.hint.fz_steel";
+const H_DUST: &str = "material.hint.dust";
+const H_NO_DRILL: &str = "material.hint.drill_like_hard_plastic";
 
 const S_WOOD: &str = "Herstellertabelle 2021; Bohren: ohne Quelle";
 const S_HARD_PLASTIC: &str = "Herstellertabelle 2021 „Hartkunststoff“; Bohren: MCG";
@@ -274,7 +275,7 @@ const S_SOFT_PLASTIC: &str = "Herstellertabelle 2021 „Weichkunststoff“; Bohr
 const S_ALU: &str = "Herstellertabelle 2021; Bohren: Horn; kc: Sandvik";
 const S_STEEL: &str = "Herstellertabelle 2021 „Stahl“; Bohren: Horn; kc: Sandvik";
 const S_GARANT: &str = "vc: Garant 201308; Bohren: Horn; kc: Sandvik";
-const H_DRILL_INOX: &str = "Bohrwerte wie Edelstahl 1.4301 angenommen — Herstellerwerte prüfen";
+const H_DRILL_INOX: &str = "material.hint.drill_like_inox";
 
 #[allow(clippy::too_many_arguments)]
 const fn m(
@@ -346,118 +347,118 @@ impl Material {
         const P25: Option<(f64, f64, &str)> = Some((2000.0, 0.25, "P2.5.Z.HT"));
         const M10: Option<(f64, f64, &str)> = Some((2000.0, 0.21, "M1.0.Z.AQ"));
         match self {
-            Self::Wood => m("wood", "Weichholz (Fichte/Kiefer)", G::Wood, 500.0, 0.090, 120.0, 0.12, false, None, S_WOOD, &[H_WOOD_DRILL]),
-            Self::Hardwood => m("hardwood", "Hartholz (Buche/Eiche)", G::Wood, 450.0, 0.085, 120.0, 0.12, false, None, S_WOOD, &[H_WOOD_DRILL]),
-            Self::Mdf => m("mdf", "MDF", G::Wood, 450.0, 0.30, 120.0, 0.12, false, None, S_WOOD, &[H_WOOD_DRILL]),
+            Self::Wood => m("wood", "material.name.wood", G::Wood, 500.0, 0.090, 120.0, 0.12, false, None, S_WOOD, &[H_WOOD_DRILL]),
+            Self::Hardwood => m("hardwood", "material.name.hardwood", G::Wood, 450.0, 0.085, 120.0, 0.12, false, None, S_WOOD, &[H_WOOD_DRILL]),
+            Self::Mdf => m("mdf", "material.name.mdf", G::Wood, 450.0, 0.30, 120.0, 0.12, false, None, S_WOOD, &[H_WOOD_DRILL]),
             Self::Plywood => m(
-                "plywood", "Multiplex / Sperrholz", G::Wood, 450.0, 0.15, 120.0, 0.12, false, None,
+                "plywood", "material.name.plywood", G::Wood, 450.0, 0.15, 120.0, 0.12, false, None,
                 "fz: Freud (Plywood); vc wie Hartholz (Annahme); Bohren: ohne Quelle",
-                &["vc wie Hartholz angenommen", H_WOOD_DRILL],
+                &["material.hint.vc_like_hardwood", H_WOOD_DRILL],
             ),
-            Self::Plastic => m("plastic", "PE-HD", G::Plastic, 600.0, 0.090, 50.0, 0.10, false, None, S_SOFT_PLASTIC, &[]),
-            Self::Pp => m("pp", "PP", G::Plastic, 600.0, 0.090, 30.0, 0.20, false, None, "Herstellertabelle 2021 „Weichkunststoff“; Bohren: Röchling", &[]),
+            Self::Plastic => m("plastic", "material.name.plastic", G::Plastic, 600.0, 0.090, 50.0, 0.10, false, None, S_SOFT_PLASTIC, &[]),
+            Self::Pp => m("pp", "material.name.pp", G::Plastic, 600.0, 0.090, 30.0, 0.20, false, None, "Herstellertabelle 2021 „Weichkunststoff“; Bohren: Röchling", &[]),
             Self::Ptfe => m(
-                "ptfe", "PTFE", G::Plastic, 600.0, 0.090, 50.0, 0.10, false, None, S_SOFT_PLASTIC,
-                &["Nicht überhitzen: Dämpfe ab ca. 260 °C (Polymerfieber)"],
+                "ptfe", "material.name.ptfe", G::Plastic, 600.0, 0.090, 50.0, 0.10, false, None, S_SOFT_PLASTIC,
+                &["material.hint.ptfe_overheat"],
             ),
-            Self::Pom => m("pom", "POM", G::Plastic, 550.0, 0.080, 50.0, 0.10, false, None, S_HARD_PLASTIC, &[]),
-            Self::Pa6 => m("pa6", "PA6", G::Plastic, 550.0, 0.080, 50.0, 0.10, false, None, S_HARD_PLASTIC, &[]),
+            Self::Pom => m("pom", "material.name.pom", G::Plastic, 550.0, 0.080, 50.0, 0.10, false, None, S_HARD_PLASTIC, &[]),
+            Self::Pa6 => m("pa6", "material.name.pa6", G::Plastic, 550.0, 0.080, 50.0, 0.10, false, None, S_HARD_PLASTIC, &[]),
             Self::Pmma => m(
-                "pmma", "PMMA (Acryl)", G::Plastic, 550.0, 0.080, 40.0, 0.10, false, None,
+                "pmma", "material.name.pmma", G::Plastic, 550.0, 0.080, 40.0, 0.10, false, None,
                 "Herstellertabelle 2021 „Hartkunststoff“; Bohren: Röhm",
-                &["Bohrungen tiefer als 5 mm kühlen"],
+                &["material.hint.pmma_cool"],
             ),
             Self::Pc => m(
-                "pc", "PC", G::Plastic, 550.0, 0.080, 50.0, 0.10, false, None, S_HARD_PLASTIC,
-                &["Nur mit Luft kühlen — Emulsion, Öl und Wasser schaden PC"],
+                "pc", "material.name.pc", G::Plastic, 550.0, 0.080, 50.0, 0.10, false, None, S_HARD_PLASTIC,
+                &["material.hint.pc_air_only"],
             ),
-            Self::Pvc => m("pvc", "PVC hart", G::Plastic, 550.0, 0.080, 50.0, 0.20, false, None, "Herstellertabelle 2021 „Hartkunststoff“; Bohren: Kömmerling", &[]),
-            Self::Abs => m("abs", "ABS", G::Plastic, 550.0, 0.080, 50.0, 0.10, false, None, S_HARD_PLASTIC, &[]),
+            Self::Pvc => m("pvc", "material.name.pvc", G::Plastic, 550.0, 0.080, 50.0, 0.20, false, None, "Herstellertabelle 2021 „Hartkunststoff“; Bohren: Kömmerling", &[]),
+            Self::Abs => m("abs", "material.name.abs", G::Plastic, 550.0, 0.080, 50.0, 0.10, false, None, S_HARD_PLASTIC, &[]),
             Self::ToolingBoard => m(
-                "tooling_board", "Hartschaum / Ureol", G::Plastic, 300.0, 0.20, 50.0, 0.10, false, None,
+                "tooling_board", "material.name.tooling_board", G::Plastic, 300.0, 0.20, 50.0, 0.10, false, None,
                 "Sika „SikaBlock Fräsparameter“ (M80); Bohren: wie Kunststoff (Annahme)",
-                &["Bohrwerte wie Kunststoff angenommen"],
+                &["material.hint.drill_like_plastic"],
             ),
-            Self::Aluminum => m("aluminum", "Alu EN AW-6061 / 6082 (AlMgSi1)", G::AluWrought, 500.0, 0.050, 250.0, 0.18, true, AL, S_ALU, &[]),
-            Self::Al6060 => m("al_6060", "Alu EN AW-6060", G::AluWrought, 500.0, 0.050, 250.0, 0.18, true, AL, S_ALU, &[]),
+            Self::Aluminum => m("aluminum", "material.name.aluminum", G::AluWrought, 500.0, 0.050, 250.0, 0.18, true, AL, S_ALU, &[]),
+            Self::Al6060 => m("al_6060", "material.name.al_6060", G::AluWrought, 500.0, 0.050, 250.0, 0.18, true, AL, S_ALU, &[]),
             Self::Al5083 => m(
-                "al_5083", "Alu EN AW-5083 (AlMg4,5Mn)", G::AluWrought, 500.0, 0.050, 250.0, 0.18, true, AL, S_ALU,
-                &["kc wie ausgehärtet (N1.2.Z.AG) statt unbehandelt — sicherer für die Leistung"],
+                "al_5083", "material.name.al_5083", G::AluWrought, 500.0, 0.050, 250.0, 0.18, true, AL, S_ALU,
+                &["material.hint.kc_aged"],
             ),
             Self::Al7075 => m(
-                "al_7075", "Alu EN AW-7075 (AlZnMgCu1,5)", G::AluWrought, 500.0, 0.050, 250.0, 0.18, true, AL, S_ALU,
-                &["Für hochfestes Alu gibt es keine eigene kc-Gruppe — kc 650 unterschätzt die Schnittkraft wahrscheinlich"],
+                "al_7075", "material.name.al_7075", G::AluWrought, 500.0, 0.050, 250.0, 0.18, true, AL, S_ALU,
+                &["material.hint.kc_7075"],
             ),
-            Self::Al2017a => m("al_2017a", "Alu EN AW-2017A / 2007 (Automaten)", G::AluWrought, 500.0, 0.050, 250.0, 0.18, true, AL, S_ALU, &[]),
-            Self::AluminumCast => m("aluminum_cast", "Alu Guss AlSi7Mg", G::AluCast, 200.0, 0.025, 200.0, 0.18, true, AL_CAST, S_ALU, &[]),
-            Self::AlSi10Mg => m("alsi10mg", "Alu Guss AlSi10Mg", G::AluCast, 200.0, 0.025, 200.0, 0.18, true, AL_CAST, S_ALU, &[]),
-            Self::AlSi12 => m("alsi12", "Alu Guss AlSi12", G::AluCast, 200.0, 0.025, 180.0, 0.15, true, AL_CAST, S_ALU, &[]),
+            Self::Al2017a => m("al_2017a", "material.name.al_2017a", G::AluWrought, 500.0, 0.050, 250.0, 0.18, true, AL, S_ALU, &[]),
+            Self::AluminumCast => m("aluminum_cast", "material.name.aluminum_cast", G::AluCast, 200.0, 0.025, 200.0, 0.18, true, AL_CAST, S_ALU, &[]),
+            Self::AlSi10Mg => m("alsi10mg", "material.name.alsi10mg", G::AluCast, 200.0, 0.025, 200.0, 0.18, true, AL_CAST, S_ALU, &[]),
+            Self::AlSi12 => m("alsi12", "material.name.alsi12", G::AluCast, 200.0, 0.025, 180.0, 0.15, true, AL_CAST, S_ALU, &[]),
             Self::Brass => m(
-                "brass", "Messing CuZn39Pb3", G::Copper, 365.0, 0.050, 140.0, 0.18, true,
+                "brass", "material.name.brass", G::Copper, 365.0, 0.050, 140.0, 0.18, true,
                 Some((550.0, 0.25, "N3.3.U.UT")), S_ALU, &[],
             ),
-            Self::Copper => m("copper", "Kupfer Cu-ETP", G::Copper, 365.0, 0.050, 160.0, 0.15, true, CU, S_ALU, &[]),
-            Self::Bronze => m("bronze", "Bronze CuSn8", G::Copper, 365.0, 0.050, 140.0, 0.18, true, CU, S_ALU, &[]),
+            Self::Copper => m("copper", "material.name.copper", G::Copper, 365.0, 0.050, 160.0, 0.15, true, CU, S_ALU, &[]),
+            Self::Bronze => m("bronze", "material.name.bronze", G::Copper, 365.0, 0.050, 140.0, 0.18, true, CU, S_ALU, &[]),
             Self::S235 => m(
-                "s235", "Baustahl S235JR", G::Steel, 75.0, 0.038, 100.0, 0.15, true,
+                "s235", "material.name.s235", G::Steel, 75.0, 0.038, 100.0, 0.15, true,
                 Some((1500.0, 0.25, "P1.1.Z.AN")), S_STEEL, &[H_METAL],
             ),
             Self::C45 => m(
-                "c45", "C45", G::Steel, 75.0, 0.038, 90.0, 0.15, true,
+                "c45", "material.name.c45", G::Steel, 75.0, 0.038, 90.0, 0.15, true,
                 Some((1700.0, 0.25, "P1.2.Z.AN")), S_STEEL, &[H_METAL],
             ),
             Self::FreeCuttingSteel => m(
-                "11smnpb30", "Automatenstahl 11SMnPb30", G::Steel, 75.0, 0.038, 90.0, 0.14, true,
+                "11smnpb30", "material.name.11smnpb30", G::Steel, 75.0, 0.038, 90.0, 0.14, true,
                 Some((1180.0, 0.25, "P1.4.Z.AN")), S_STEEL, &[H_METAL],
             ),
             Self::Steel16MnCr5 => m(
-                "16mncr5", "16MnCr5", G::Steel, 75.0, 0.038, 80.0, 0.12, true,
+                "16mncr5", "material.name.16mncr5", G::Steel, 75.0, 0.038, 80.0, 0.12, true,
                 Some((1700.0, 0.25, "P2.1.Z.AN")), S_STEEL, &[H_METAL],
             ),
-            Self::Steel42CrMo4 => m("42crmo4", "42CrMo4 vergütet", G::Steel, 70.0, 0.038, 65.0, 0.12, true, P25, S_GARANT, &[H_METAL, H_FZ]),
-            Self::Steel1_2312 => m("1.2312", "Werkzeugstahl 1.2312", G::Steel, 70.0, 0.038, 65.0, 0.12, true, P25, S_GARANT, &[H_METAL, H_FZ]),
-            Self::Inox1_4301 => m("1.4301", "Edelstahl 1.4301 (V2A)", G::Stainless, 70.0, 0.038, 30.0, 0.10, true, M10, S_GARANT, &[H_METAL, H_FZ]),
+            Self::Steel42CrMo4 => m("42crmo4", "material.name.42crmo4", G::Steel, 70.0, 0.038, 65.0, 0.12, true, P25, S_GARANT, &[H_METAL, H_FZ]),
+            Self::Steel1_2312 => m("1.2312", "material.name.1_2312", G::Steel, 70.0, 0.038, 65.0, 0.12, true, P25, S_GARANT, &[H_METAL, H_FZ]),
+            Self::Inox1_4301 => m("1.4301", "material.name.1_4301", G::Stainless, 70.0, 0.038, 30.0, 0.10, true, M10, S_GARANT, &[H_METAL, H_FZ]),
             Self::Inox1_4305 => m(
-                "1.4305", "Edelstahl 1.4305 (Automaten)", G::Stainless, 70.0, 0.038, 30.0, 0.10, true,
+                "1.4305", "material.name.1_4305", G::Stainless, 70.0, 0.038, 30.0, 0.10, true,
                 Some((1800.0, 0.21, "M1.x.Z.AQ Automaten")), S_GARANT, &[H_METAL, H_FZ],
             ),
-            Self::Inox1_4404 => m("1.4404", "Edelstahl 1.4404 (V4A)", G::Stainless, 70.0, 0.038, 30.0, 0.10, true, M10, S_GARANT, &[H_METAL, H_FZ]),
+            Self::Inox1_4404 => m("1.4404", "material.name.1_4404", G::Stainless, 70.0, 0.038, 30.0, 0.10, true, M10, S_GARANT, &[H_METAL, H_FZ]),
             Self::CastIron => m(
-                "gjl250", "Grauguss GJL-250", G::CastIron, 90.0, 0.038, 80.0, 0.20, true,
+                "gjl250", "material.name.gjl250", G::CastIron, 90.0, 0.038, 80.0, 0.20, true,
                 Some((1100.0, 0.28, "K2.2.C.UT")), S_GARANT, &[H_METAL, H_FZ],
             ),
             Self::Gfk => m(
-                "gfk", "GFK", G::Composite, 244.0, 0.076, 50.0, 0.10, false, None,
+                "gfk", "material.name.gfk", G::Composite, 244.0, 0.076, 50.0, 0.10, false, None,
                 "Amana Composite-Tabelle; Bohren: Annahme", &[H_DUST, H_NO_DRILL],
             ),
             Self::Cfk => m(
-                "cfk", "CFK", G::Composite, 183.0, 0.076, 50.0, 0.10, false, None,
+                "cfk", "material.name.cfk", G::Composite, 183.0, 0.076, 50.0, 0.10, false, None,
                 "Amana Composite-Tabelle; Bohren: Annahme",
-                &[H_DUST, "CFK-Staub ist elektrisch leitfähig — Elektronik schützen", H_NO_DRILL],
+                &[H_DUST, "material.hint.cfk_dust", H_NO_DRILL],
             ),
             Self::Gjs400 => m(
-                "gjs400", "Sphäroguss GJS-400-15", G::CastIron, 90.0, 0.038, 80.0, 0.20, true,
+                "gjs400", "material.name.gjs400", G::CastIron, 90.0, 0.038, 80.0, 0.20, true,
                 Some((880.0, 0.28, "CMC 09.1")),
                 "vc, fz, Bohren wie GJL-250 (Annahme); kc: Sandvik Technical Guide Fräsen D26 (aus K)",
-                &[H_METAL, "vc, fz und Bohrwerte wie GJL-250 angenommen — Herstellerwerte prüfen"],
+                &[H_METAL, "material.hint.like_gjl250"],
             ),
             Self::Ti6Al4V => m(
-                "ti6al4v", "Titan Ti-6Al-4V (Grade 5)", G::Titanium, 45.0, 0.034, 30.0, 0.10, true,
+                "ti6al4v", "material.name.ti6al4v", G::Titanium, 45.0, 0.034, 30.0, 0.10, true,
                 Some((1340.0, 0.25, "CMC 23.21")),
                 "vc, fz: Korloy Super Endmill Ti (Nuten); kc: Sandvik Technical Guide Fräsen D26 (aus K)",
-                &["Mit Kühlschmierung fräsen; Titanspäne sind brennbar", H_DRILL_INOX],
+                &["material.hint.titanium", H_DRILL_INOX],
             ),
             Self::Inconel718 => m(
-                "inconel718", "Inconel 718 (ausgehärtet)", G::Hrsa, 18.0, 0.008, 30.0, 0.10, true,
+                "inconel718", "material.name.inconel718", G::Hrsa, 18.0, 0.008, 30.0, 0.10, true,
                 Some((2920.0, 0.24, "CMC 20.22")),
                 "vc, fz: Harvey SF_824900 (Nickellegierungen); kc: Sandvik Technical Guide Fräsen D26 (aus K)",
-                &["Nur stabile Maschine mit Kühlschmierung", H_DRILL_INOX],
+                &["material.hint.inconel", H_DRILL_INOX],
             ),
             Self::Hardened50 => m(
-                "hardened50", "Gehärteter Stahl ~50 HRC", G::Hardened, 18.0, 0.008, 30.0, 0.10, true,
+                "hardened50", "material.name.hardened50", G::Hardened, 18.0, 0.008, 30.0, 0.10, true,
                 Some((4210.0, 0.25, "CMC 04.1")),
                 "vc, fz: Harvey SF_824900 (45–55 HRC); kc: Sandvik Technical Guide Fräsen D26 (aus K)",
-                &["Werkzeug für gehärteten Stahl nötig", H_DRILL_INOX],
+                &["material.hint.hardened_tool", H_DRILL_INOX],
             ),
         }
     }
@@ -483,11 +484,12 @@ impl Material {
     }
 
     pub fn label(self) -> &'static str {
-        self.data().label
+        crate::i18n::tr(self.data().label)
     }
 
-    pub fn hints(self) -> &'static [&'static str] {
-        self.data().hints
+    /// Hints in the current language.
+    pub fn hints(self) -> Vec<&'static str> {
+        self.data().hints.iter().map(|k| crate::i18n::tr(k)).collect()
     }
 
     pub fn parse(s: &str) -> Option<Self> {

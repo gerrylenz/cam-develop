@@ -15,11 +15,11 @@ pub enum ReplanVerdict {
 impl ReplanVerdict {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Replanned => "neu geplant (vollständig, exportierbar)",
-            Self::PartiallyReplanned => "teilweise neu geplant (nicht exportierbar)",
-            Self::Unreplanned => "nicht neu geplant",
-            Self::Uncertain => "unsicher (keine Freigabe)",
-            Self::Unsupported => "nicht unterstützt (keine Freigabe)",
+            Self::Replanned => t!("replan.verdict.replanned"),
+            Self::PartiallyReplanned => t!("replan.verdict.partial"),
+            Self::Unreplanned => t!("replan.verdict.unreplanned"),
+            Self::Uncertain => t!("replan.verdict.uncertain"),
+            Self::Unsupported => t!("replan.verdict.unsupported"),
         }
     }
 
@@ -51,11 +51,11 @@ pub enum ReplanStrategyKind {
 impl ReplanStrategyKind {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Identity => "Identität",
-            Self::ContourReverse => "Contour Richtungsumkehr",
-            Self::ContourSplitSkipFeed => "Contour Split (Lücke = Rest)",
-            Self::ContourFeedDetour => "Contour Feed-Umfahrung (außerhalb Hindernis)",
-            Self::PocketSplitPartial => "Pocket Split (Teilabdeckung)",
+            Self::Identity => t!("replan.kind.identity"),
+            Self::ContourReverse => t!("replan.kind.contour_reverse"),
+            Self::ContourSplitSkipFeed => t!("replan.kind.contour_split"),
+            Self::ContourFeedDetour => t!("replan.kind.contour_detour"),
+            Self::PocketSplitPartial => t!("replan.kind.pocket_split"),
         }
     }
 }

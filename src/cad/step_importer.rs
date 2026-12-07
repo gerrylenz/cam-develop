@@ -322,10 +322,7 @@ fn validate_step_path(path: &Path) -> Result<(), CadError> {
         .unwrap_or("")
         .to_ascii_lowercase();
     if ext != "step" && ext != "stp" {
-        return Err(CadError::InvalidFormat(format!(
-            "erwartet .step/.stp, gefunden: {}",
-            path.display()
-        )));
+        return Err(CadError::InvalidFormat(t!("cad.expected_step", path = path.display())));
     }
     if !path.exists() {
         return Err(CadError::NotFound(path.display().to_string()));

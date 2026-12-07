@@ -29,17 +29,17 @@ pub struct RecognitionReport {
 
 impl RecognitionReport {
     pub fn summary(&self) -> String {
-        format!(
-            "Features: {} (Plan {} · Bohrungen {} · Taschen {} · Nuten {} · Zapfen {} · Konturen {}) · Flächen {}/{}",
-            self.features.len(),
-            self.planar_count,
-            self.hole_count,
-            self.pocket_count,
-            self.slot_count,
-            self.boss_count,
-            self.contour_count,
-            self.classified_faces,
-            self.total_faces
+        t!(
+            "recognition.summary",
+            features = self.features.len(),
+            planar = self.planar_count,
+            holes = self.hole_count,
+            pockets = self.pocket_count,
+            slots = self.slot_count,
+            bosses = self.boss_count,
+            contours = self.contour_count,
+            classified = self.classified_faces,
+            total = self.total_faces
         )
     }
 }

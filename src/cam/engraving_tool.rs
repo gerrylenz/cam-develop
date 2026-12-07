@@ -35,28 +35,29 @@ pub fn engrave_plan(tool: &CuttingToolSpec, width: f64, depth: f64) -> Result<En
     if kind == ToolKind::EndMill {
         let r = 0.5 * tool.diameter;
         if tool.diameter > width + 1e-6 {
-            return Err(format!("Werkzeug-Ø {:.2} > Strichbreite {:.2}", tool.diameter, width));
+            return Err(t!("engraving_tool.tool_wider", d = format!("{:.2}", tool.diameter), width = format!("{width:.2}")));
         }
         return Ok(EngravePlan { kind: EngraveKind::Flat, depth, r_top: r, rings: r < 0.5 * width - 0.02, note: None });
     }
     let Some((tip_r, tan)) = tool.engraving_cone() else {
-        return Err(format!("{} ist kein Gravierwerkzeug (Schaftfräser, Stichel oder Kegelfräser mit Winkel)", tool.name));
+        return Err(t!("engraving_tool.not_engraving_tool", tool = &tool.name));
     };
     if 2.0 * tip_r > width + 1e-6 {
-        return Err(format!("Spitze Ø {:.2} > Strichbreite {:.2}", 2.0 * tip_r, width));
+        return Err(t!("engraving_tool.tip_wider", d = format!("{:.2}", 2.0 * tip_r), width = format!("{width:.2}")));
     }
     // Both pointed tools cut at most as deep as their groove stays within
     // the stroke (wider would cut into the finished walls).
     let fit = (width - 2.0 * tip_r) / (2.0 * tan);
     let d = depth.min(fit);
     if d < MIN_APPROX_DEPTH_MM {
-        return Err(format!(
-            "{}: nur {:.2} mm tief in der Strichbreite {width:.2} — zu flach",
-            tool.name,
-            d.max(0.0)
+        return Err(t!(
+            "engraving_tool.too_shallow",
+            tool = &tool.name,
+            d = format!("{:.2}", d.max(0.0)),
+            width = format!("{width:.2}")
         ));
     }
-    let shallow = if d < depth - 1e-6 { format!(", Tiefe {d:.2} statt {depth:.2} mm") } else { String::new() };
+    let shallow = if d < depth - 1e-6 { t!("engraving_tool.shallower", d = format!("{d:.2}"), depth = format!("{depth:.2}")) } else { String::new() };
     match kind {
         ToolKind::TaperMill => {
             let r_top = tip_r + d * tan;
@@ -65,10 +66,12 @@ pub fn engrave_plan(tool: &CuttingToolSpec, width: f64, depth: f64) -> Result<En
                 depth: d,
                 r_top,
                 rings: r_top < 0.5 * width - 0.02,
-                note: Some(format!(
-                    "{APPROX_NOTE}: Kegelfräser {} — Wände {:.1}° schräg{shallow}",
-                    tool.name,
-                    tan.atan().to_degrees()
+                note: Some(t!(
+                    "engraving_tool.taper_note",
+                    prefix = crate::i18n::tr(APPROX_NOTE_KEY),
+                    tool = &tool.name,
+                    angle = format!("{:.1}", tan.atan().to_degrees()),
+                    shallow = shallow
                 )),
             })
         }
@@ -77,9 +80,11 @@ pub fn engrave_plan(tool: &CuttingToolSpec, width: f64, depth: f64) -> Result<En
             depth: d,
             r_top: tip_r + d * tan,
             rings: false,
-            note: Some(format!(
-                "{APPROX_NOTE}: Stichel {} — V-Grund{shallow}",
-                tool.name
+            note: Some(t!(
+                "engraving_tool.point_note",
+                prefix = crate::i18n::tr(APPROX_NOTE_KEY),
+                tool = &tool.name,
+                shallow = shallow
             )),
         }),
     }
@@ -87,7 +92,8 @@ pub fn engrave_plan(tool: &CuttingToolSpec, width: f64, depth: f64) -> Result<En
 
 /// Start of the note of every engraving with a pointed tool (V floor or
 /// slanted walls, maybe shallower): the model is only approximated.
-pub const APPROX_NOTE: &str = "Gravur nur annähernd mit dem vorhandenen Werkzeug";
+/// Language key; match with [`crate::i18n::starts_with_key`].
+pub const APPROX_NOTE_KEY: &str = "engraving_tool.approx_note";
 
 /// A pointed tool that reaches less than this into the stroke is no
 /// engraving tool for it [mm].
@@ -142,7 +148,7 @@ mod tests {
         assert!((t.depth - 0.8).abs() < 1e-12 && (2.0 * t.r_top - 0.64).abs() < 0.01 && t.rings);
         assert!(engrave_plan(&CuttingToolSpec::end_mill(ToolId(3), "EM", 3.0), 1.0, 0.8).is_err());
         // Every pointed plan says it only approximates the model.
-        assert!(t.note.as_ref().unwrap().starts_with(APPROX_NOTE), "{:?}", t.note);
+        assert!(crate::i18n::starts_with_key(t.note.as_ref().unwrap(), APPROX_NOTE_KEY), "{:?}", t.note);
         // A taper too wide at full depth: shallower, not refused.
         taper.tip_angle_deg = Some(20.0);
         let w = engrave_plan(&taper, 1.0, 0.8).unwrap();

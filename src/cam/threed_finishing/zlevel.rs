@@ -115,7 +115,7 @@ pub fn generate_zlevel(
         .max(1.0);
 
     if z_max_local < z_min_local + 1e-9 {
-        notes.push("Z-Level: leerer Z-Bereich".into());
+        notes.push(t!("finish3d.zlevel.empty_z").into());
         return ZLevelResult {
             passes,
             rejected_empty_levels: 0,
@@ -172,7 +172,7 @@ pub fn generate_zlevel(
     }
 
     if passes.is_empty() {
-        notes.push("Z-Level: keine belastbaren Schnittkurven".into());
+        notes.push(t!("finish3d.zlevel.no_sections").into());
     }
     ZLevelResult {
         passes,

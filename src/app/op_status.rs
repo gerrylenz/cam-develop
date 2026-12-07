@@ -77,37 +77,39 @@ impl OpStatus {
 /// Notes that only inform (cutting values, key figures, tool weighing,
 /// engagement measurement) — never the reason of a status.
 fn info_note(n: &str) -> bool {
-    [
-        crate::cam::entry_calc::KEY_FIGURE_PREFIX,
-        crate::cam::cutting_data::FORMULA_NOTE_PREFIX,
-        crate::cam::cutting_data::FACE_NOTE_PREFIX,
-        crate::cam::cutting_data::CHAMFER_NOTE_PREFIX,
-        crate::cam::engagement_angle::NOTE_PREFIX,
-        "Werkzeugabwägung",
-        crate::cam::session::BORE_FINISH_NOTE,
-    ]
-    .iter()
-    .any(|p| n.starts_with(p))
+    crate::i18n::starts_with_key(n, crate::cam::session::BORE_FINISH_NOTE)
+        || crate::i18n::starts_with_key(n, "planning.tradeoff")
+        || [
+            crate::cam::cutting_data::FORMULA_NOTE_KEY,
+            crate::cam::cutting_data::FACE_NOTE_KEY,
+            crate::cam::cutting_data::CHAMFER_NOTE_KEY,
+            crate::cam::entry_calc::KEY_FIGURE_PREFIX_KEY,
+            crate::cam::engagement_angle::NOTE_PREFIX_KEY,
+        ]
+        .iter()
+        .any(|k| crate::i18n::starts_with_key(n, k))
 }
 
 /// Why the operation is limited / not machinable (2026-12-05), most
 /// concrete first: a note that locks the export; else what the check
-/// limited it for ([`LIMIT_NOTE_PREFIX`]); else the last note that is not
+/// limited it for ([`strip_limit_note`]); else the last note that is not
 /// only information. More such reasons: „(+n weitere, siehe Dialog)“.
 ///
-/// [`LIMIT_NOTE_PREFIX`]: crate::cam::feasibility::LIMIT_NOTE_PREFIX
+/// [`strip_limit_note`]: crate::cam::feasibility::strip_limit_note
 fn status_reason(op: &CamOperation) -> Option<String> {
-    let prefix = crate::cam::feasibility::LIMIT_NOTE_PREFIX;
     let mut causes: Vec<&str> = op
         .strategy_notes
         .iter()
-        .filter(|n| n.contains("Export gesperrt"))
+        .filter(|n| {
+            crate::i18n::contains_key(n, "commands.export.blocked")
+                || crate::i18n::contains_key(n, crate::cam::export_safety::EXPORT_LOCKED_KEY)
+        })
         .map(|n| n.as_str())
         .collect();
     causes.extend(
         op.strategy_notes
             .iter()
-            .filter_map(|n| n.strip_prefix(prefix)),
+            .filter_map(|n| crate::cam::feasibility::strip_limit_note(n)),
     );
     if let Some(first) = causes.first() {
         let more = causes.len() - 1;
@@ -130,7 +132,7 @@ fn status_reason(op: &CamOperation) -> Option<String> {
 fn flute_note(op: &CamOperation) -> Option<&str> {
     op.strategy_notes
         .iter()
-        .find(|n| n.starts_with("Kein Werkzeug mit Schneiden-/Halslänge"))
+        .find(|n| crate::i18n::starts_with_key(n, "planning.flute_too_short"))
         .map(|n| n.as_str())
 }
 
@@ -160,13 +162,13 @@ pub fn op_status(cam: &CamSession, op: &CamOperation) -> OpStatus {
     if let Some(n) = op
         .strategy_notes
         .iter()
-        .find(|n| n.starts_with("Bahn verworfen:"))
+        .find(|n| crate::i18n::starts_with_key(n, crate::cam::session::PATH_REJECTED_NOTE))
     {
         // A pocket without a tool long enough: that is the cause (2026-12-04).
         if let Some(f) = flute_note(op) {
             return OpStatus::Blocked(f.to_string());
         }
-        return OpStatus::Blocked(n.trim_start_matches("Bahn verworfen:").trim().to_string());
+        return OpStatus::Blocked(crate::cam::session::path_rejected_reason(n).unwrap_or_default().to_string());
     }
     if matches!(op.feasibility, FeasibilityStatus::Infeasible) {
         return OpStatus::Blocked(status_reason(op).unwrap_or_else(|| t!("op_status.not_machinable").to_string()));

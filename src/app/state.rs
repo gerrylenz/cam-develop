@@ -575,8 +575,8 @@ impl AppState {
                 .strategy_notes
                 .iter()
                 .find(|n| {
-                    n.starts_with("Bahn verworfen:")
-                        || n.starts_with(crate::cam::session::NOTHING_TO_CUT_NOTE)
+                    crate::i18n::starts_with_key(n, crate::cam::session::PATH_REJECTED_NOTE)
+                        || crate::i18n::starts_with_key(n, crate::cam::session::NOTHING_TO_CUT_NOTE)
                 })
                 .cloned();
             self.cam_engine.selected_feature = Some(fid);

@@ -111,35 +111,31 @@ impl WcsFrame {
     /// True when origin is finite and `R` is orthonormal with positive determinant.
     pub fn validate_rigid(&self) -> Result<(), String> {
         if !self.origin.x.is_finite() || !self.origin.y.is_finite() || !self.origin.z.is_finite() {
-            return Err("WCS-Ursprung nicht endlich".into());
+            return Err(t!("wcs.origin_not_finite").into());
         }
         if !self.orientation.is_finite() {
-            return Err("WCS-Rotation nicht endlich".into());
+            return Err(t!("wcs.rotation_not_finite").into());
         }
         let r = self.rotation_matrix();
         let cols = [r.x_axis, r.y_axis, r.z_axis];
         for (i, c) in cols.iter().enumerate() {
             if !c.x.is_finite() || !c.y.is_finite() || !c.z.is_finite() {
-                return Err(format!("WCS-Rotationsspalte {i} nicht endlich"));
+                return Err(t!("wcs.column_not_finite", i = i));
             }
             let len = c.length();
             if (len - 1.0).abs() > 1e-6 {
-                return Err(format!(
-                    "WCS-Rotation nicht orthonormal: Spalte {i} hat Länge {len}"
-                ));
+                return Err(t!("wcs.not_orthonormal", i = i, len = len));
             }
         }
         if cols[0].dot(cols[1]).abs() > 1e-6
             || cols[0].dot(cols[2]).abs() > 1e-6
             || cols[1].dot(cols[2]).abs() > 1e-6
         {
-            return Err("WCS-Rotation enthält Scherung (Spalten nicht orthogonal)".into());
+            return Err(t!("wcs.shear").into());
         }
         let det = r.determinant();
         if (det - 1.0).abs() > 1e-6 {
-            return Err(format!(
-                "WCS-Rotation ist keine eigentliche Drehung (det={det})"
-            ));
+            return Err(t!("wcs.not_proper_rotation", det = det));
         }
         Ok(())
     }
@@ -154,29 +150,25 @@ impl WcsFrame {
         let cols = [rotation.x_axis, rotation.y_axis, rotation.z_axis];
         for (i, c) in cols.iter().enumerate() {
             if !c.x.is_finite() || !c.y.is_finite() || !c.z.is_finite() {
-                return Err(format!("WCS-Rotationsspalte {i} nicht endlich"));
+                return Err(t!("wcs.column_not_finite", i = i));
             }
             let len = c.length();
             if (len - 1.0).abs() > 1e-6 {
-                return Err(format!(
-                    "WCS-Rotation nicht orthonormal: Spalte {i} hat Länge {len}"
-                ));
+                return Err(t!("wcs.not_orthonormal", i = i, len = len));
             }
         }
         if cols[0].dot(cols[1]).abs() > 1e-6
             || cols[0].dot(cols[2]).abs() > 1e-6
             || cols[1].dot(cols[2]).abs() > 1e-6
         {
-            return Err("WCS-Rotation enthält Scherung (Spalten nicht orthogonal)".into());
+            return Err(t!("wcs.shear").into());
         }
         let det = rotation.determinant();
         if (det - 1.0).abs() > 1e-6 {
-            return Err(format!(
-                "WCS-Rotation ist keine eigentliche Drehung (det={det})"
-            ));
+            return Err(t!("wcs.not_proper_rotation", det = det));
         }
         if !origin.x.is_finite() || !origin.y.is_finite() || !origin.z.is_finite() {
-            return Err("WCS-Ursprung nicht endlich".into());
+            return Err(t!("wcs.origin_not_finite").into());
         }
         probe.validate_rigid()?;
         Ok(probe)

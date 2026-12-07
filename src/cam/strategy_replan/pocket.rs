@@ -37,7 +37,7 @@ pub fn generate_pocket_candidates(
     if let Some(mut c) = candidate_contour_split_skip(req, region) {
         c.strategy = ReplanStrategyKind::PocketSplitPartial;
         c.notes.push(
-            "Pocket: Teilbahn mit Luftbrücke — übersprungener Feed = Rest, nicht abgedeckt".into(),
+            t!("replan.note.pocket_bridge").into(),
         );
         out.push(c);
     }
@@ -85,7 +85,7 @@ pub fn generate_pocket_candidates(
                 changed_segments: 1,
             },
             notes: vec![
-                "Pocket Prefix-only: Rest der Bahn bewusst nicht als bearbeitet ausgewiesen".into(),
+                t!("replan.note.pocket_prefix").into(),
             ],
             residual_region_mm: coverage.residual_feed_mm,
         });

@@ -45,9 +45,13 @@ pub struct GougeHit {
 
 impl GougeHit {
     pub fn message_de(&self) -> String {
-        format!(
-            "Bauteilverletzung: Werkzeug schneidet {:.2} mm ins Bauteil bei ({:.1}, {:.1}, {:.1}) — Segment {}",
-            self.depth, self.at.x, self.at.y, self.at.z, self.segment
+        t!(
+            "gouge.part",
+            depth = format!("{:.2}", self.depth),
+            x = format!("{:.1}", self.at.x),
+            y = format!("{:.1}", self.at.y),
+            z = format!("{:.1}", self.at.z),
+            seg = self.segment
         )
     }
 }

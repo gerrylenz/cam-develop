@@ -222,11 +222,11 @@ pub fn evaluate_region_strategies(
                 StrategyCandidate::rejected(CandidateKind::Spiral, access.label_de()),
             ],
             selected: None,
-            selection_reason: format!(
-                "Keine Kandidaten: access={} free={:.2} req={:.2}",
-                access.label_de(),
-                sub.min_clearance_mm,
-                required_hint(req.job.tool.diameter)
+            selection_reason: t!(
+                "pocket.cost.no_candidates",
+                access = access.label_de(),
+                free = format!("{:.2}", sub.min_clearance_mm),
+                req = format!("{:.2}", required_hint(req.job.tool.diameter))
             ),
         };
     }
@@ -246,7 +246,7 @@ pub fn evaluate_region_strategies(
     if center_blocked(sub, pocket) {
         candidates.push(StrategyCandidate::rejected(
             CandidateKind::Spiral,
-            "Zentrum durch Insel blockiert — Spiral nicht unterstützt",
+            t!("pocket.cost.center_blocked"),
         ));
     } else {
         candidates.push(build_candidate(
@@ -286,18 +286,21 @@ pub fn evaluate_region_strategies(
     let selected = if let Some(i) = best_i {
         candidates[i].selected = true;
         let kind = candidates[i].kind;
-        selection_reason = format!(
-            "Gewählt {}: coverage={:.3} cost={:.1} (Coverage vor Kosten)",
-            kind.label(),
-            candidates[i]
-                .coverage
-                .map(|c| c.coverage_ratio)
-                .unwrap_or(0.0),
-            candidates[i].cost.unwrap_or(0.0)
+        selection_reason = t!(
+            "pocket.cost.selected",
+            kind = kind.label(),
+            coverage = format!(
+                "{:.3}",
+                candidates[i]
+                    .coverage
+                    .map(|c| c.coverage_ratio)
+                    .unwrap_or(0.0)
+            ),
+            cost = format!("{:.1}", candidates[i].cost.unwrap_or(0.0))
         );
         Some(kind)
     } else {
-        selection_reason = "Kein gültiger Kandidat (Collision/Uncertain/Gen-Fail/Coverage)".into();
+        selection_reason = t!("pocket.cost.no_valid").into();
         None
     };
 
@@ -307,10 +310,10 @@ pub fn evaluate_region_strategies(
             continue;
         }
         if c.reject_reason.is_none() && c.is_selectable() {
-            c.reject_reason = Some(format!(
-                "Nicht gewählt: coverage={:.3} cost={:.1} — unterlegen ggü. Auswahl",
-                c.coverage.map(|x| x.coverage_ratio).unwrap_or(0.0),
-                c.cost.unwrap_or(0.0)
+            c.reject_reason = Some(t!(
+                "pocket.cost.not_selected",
+                coverage = format!("{:.3}", c.coverage.map(|x| x.coverage_ratio).unwrap_or(0.0)),
+                cost = format!("{:.1}", c.cost.unwrap_or(0.0))
             ));
         }
     }
@@ -339,7 +342,7 @@ fn build_candidate(
     weights: &StrategyCostWeights,
 ) -> StrategyCandidate {
     if *collision_checks_used >= MAX_CANDIDATE_COLLISION_CHECKS {
-        return StrategyCandidate::rejected(kind, "Budget: max Kandidaten-Kollisionschecks");
+        return StrategyCandidate::rejected(kind, t!("pocket.cost.budget_checks"));
     }
 
     let job = subjob_for_region(&req.job, pocket, sub);
@@ -374,9 +377,10 @@ fn build_candidate(
             coverage: None,
             metrics: Some(metrics),
             cost: Some(cost),
-            reject_reason: Some(format!(
-                "Kollision/Uncertain: {:?} — {}",
-                col.verdict, col.message
+            reject_reason: Some(t!(
+                "pocket.cost.collision",
+                verdict = format!("{:?}", col.verdict),
+                message = col.message
             )),
             selected: false,
         };

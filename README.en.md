@@ -13,8 +13,9 @@ CAM program for milling machines, written in Rust. It loads a STEP model,
 recognizes the machining features, plans the machining, generates toolpaths,
 checks and simulates them, and writes an NC program for LinuxCNC.
 
-The user interface is in German. Menu and button names below are given in
-German, with a translation where it helps.
+The user interface is available in German and English (Setup → Language;
+on first start the system language applies). The animation below shows the
+German interface.
 
 ![Workflow: load model, stock, Auto-Plan, toolpaths, simulation](docs/demo.gif)
 
@@ -76,7 +77,7 @@ be edited, excluded or added by hand in the browser.
     a fixed depth)
   - work envelope with soft limits
   - three-jaw chuck on the rotary axis; it can be aligned with a move tool
-- **Orient the part:** "Seite auf Tisch" (face on table) puts a face down;
+- **Orient the part:** "Face on table" puts a face down;
   the part can also be turned ±90° about Z or clamped in the chuck of the A
   axis.
 - **Tools:**
@@ -138,7 +139,7 @@ be edited, excluded or added by hand in the browser.
     that the engraving will only be approximate
 - **3D finishing:** Z levels in steep areas and parallel passes in flat ones;
   stepover can also come from the surface roughness.
-- **Bahnen berechnen** (compute toolpaths) runs in the background with a
+- **Calculate toolpaths** runs in the background with a
   progress display.
 
 ### Checks
@@ -198,6 +199,9 @@ be edited, excluded or added by hand in the browser.
   in the list, with the reason.
 - **Browser:** multiple selection of operations with Ctrl/Shift; enable,
   disable and delete by right-click.
+- **Languages:** German and English, chosen in Setup → Language or with
+  `CAM_DEVELOP_LANG=en`. The texts are in `lang/de.toml` and `lang/en.toml`;
+  another language is one more file.
 - Settings such as clamping length and window layout survive a restart.
 
 ---
@@ -240,12 +244,10 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 
 **Typical workflow** (ribbon tabs in capitals):
 
-1. **Projekt → STEP öffnen…** (Project → Open STEP): features are recognized
-   during import.
-2. **VORBEREITEN** (prepare): set stock, work offset, fixtures and tools.
-3. **PLANEN** (plan): Auto-Plan or single strategies, then **Bahnen**
-   (toolpaths).
-4. **PRÜFEN** (check): look at feasibility, findings and collisions.
+1. **Project → Open STEP…**: features are recognized during import.
+2. **PREPARE:** set stock, work offset, fixtures and tools.
+3. **PLAN:** Auto-Plan or single strategies, then **Toolpaths**.
+4. **CHECK:** look at feasibility, findings and collisions.
 5. **SIMULATION:** play the toolpaths with material removal.
 6. **EXPORT:** write the NC program, save the project.
 
@@ -342,7 +344,7 @@ Apache-2.0 (see [`assets/SOURCES.md`](assets/SOURCES.md)).
 | [Open CASCADE Technology](https://dev.opencascade.org/) 7.8.1 (through `occt-sys`, `opencascade`, `opencascade-sys`) | LGPL-2.1 with OCCT exception | linked **statically**, see below |
 | [Clipper2](https://github.com/AngusJohnson/Clipper2) (`clipper2-rust`) | BSL-1.0 | polygon offsets |
 | egui default fonts (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | embedded in the binary |
-| icons in `third_party/solidcraft_icon_tools` | MIT or Apache-2.0 | license texts in the folder |
+| tools and colour palette for drawing the icons (in `third_party/`) | MIT or Apache-2.0 | license texts in the folder; the icons themselves are original work |
 | other Rust crates (egui, wgpu, glam, serde, spade, …) | MIT, Apache-2.0, Zlib, BSD, ISC, Unicode-3.0, CC0 | full list via `Cargo.lock` |
 
 **Open CASCADE and the LGPL:** because OCCT is linked statically into the

@@ -618,7 +618,7 @@ pub fn assess_surface_normalized(
             SurfaceNormStatus::UnsupportedGeometry,
             IntegrationStatus::IntegrationFailed,
             resolution,
-            vec!["Unsupported/FlatEnd — keine Flächenintegration".into()],
+            vec![t!("finish3d.quality.no_integration").into()],
             t0.elapsed().as_secs_f64() * 1000.0,
         );
     }
@@ -647,7 +647,7 @@ pub fn assess_surface_normalized(
     let jacobian_ms = t_jac.elapsed().as_secs_f64() * 1000.0;
 
     let (Ok(set_c), Ok(set_m), Ok(set_f)) = (jac_c, jac_m, jac_f) else {
-        messages.push("Jacobian-Samples fehlgeschlagen — IntegrationFailed".into());
+        messages.push(t!("finish3d.quality.jacobian_failed").into());
         return empty_metrics(
             SurfaceNormStatus::BoundaryUncertain,
             IntegrationStatus::IntegrationFailed,
@@ -658,9 +658,7 @@ pub fn assess_surface_normalized(
     };
 
     if set_c.resource_limit_hit || set_m.resource_limit_hit || set_f.resource_limit_hit {
-        messages.push(
-            "Jacobian-Ressourcenlimit (max Samples/Depth) — IntegrationFailed (fail-closed)".into(),
-        );
+        messages.push(t!("finish3d.quality.jacobian_limit").into());
         return empty_metrics(
             SurfaceNormStatus::BoundaryUncertain,
             IntegrationStatus::IntegrationFailed,
@@ -683,7 +681,7 @@ pub fn assess_surface_normalized(
     let trim_uncertain = unc_f;
 
     if samp_m.len() < 3 {
-        messages.push("zu wenige getrimmte Jacobian-Zellen".into());
+        messages.push(t!("finish3d.quality.few_cells").into());
         return empty_metrics(
             SurfaceNormStatus::BoundaryUncertain,
             IntegrationStatus::IntegrationFailed,
@@ -762,22 +760,31 @@ pub fn assess_surface_normalized(
         0.0
     };
     let mut integration = if !occt_ok {
-        messages.push(format!(
-            "Face-weise ΣdA vs OCCT Δrel_max={occt_area_max_rel:.3} (cap {OCCT_AREA_REL_TOL})"
+        messages.push(t!(
+            "finish3d.quality.occt_area",
+            rel = format!("{occt_area_max_rel:.3}"),
+            cap = OCCT_AREA_REL_TOL
         ));
         IntegrationStatus::NotConverged
     } else if metrics_ok {
         if unc_frac > UNCERTAIN_AREA_FRAC_LIMIT {
-            messages.push(format!(
-                "Konvergiert mit Unsicherheitsanteil {unc_frac:.3} > {UNCERTAIN_AREA_FRAC_LIMIT}"
+            messages.push(t!(
+                "finish3d.quality.converged_uncertain",
+                frac = format!("{unc_frac:.3}"),
+                limit = UNCERTAIN_AREA_FRAC_LIMIT
             ));
             IntegrationStatus::ConvergedWithUncertainty
         } else {
             IntegrationStatus::Converged
         }
     } else {
-        messages.push(format!(
-            "Konvergenz mittel→fein: dA={d_tot:.3} dMean={d_mean:.3} dRms={d_rms:.3} dErr={d_area:.3} dReg={d_reg:.3}"
+        messages.push(t!(
+            "finish3d.quality.not_converged",
+            da = format!("{d_tot:.3}"),
+            dmean = format!("{d_mean:.3}"),
+            drms = format!("{d_rms:.3}"),
+            derr = format!("{d_area:.3}"),
+            dreg = format!("{d_reg:.3}")
         ));
         IntegrationStatus::NotConverged
     };
@@ -797,7 +804,7 @@ pub fn assess_surface_normalized(
     };
 
     if tracks.tracks.len() < 2 {
-        messages.push("weniger als 2 ToolTracks — Messung unsicher".into());
+        messages.push(t!("finish3d.quality.few_tracks").into());
         integration = IntegrationStatus::ConvergedWithUncertainty;
         uncertain_area = uncertain_area.max(primary_agg.sum_a * 0.1);
     }

@@ -181,7 +181,7 @@ struct SurfaceInfo {
 fn classify_shape_surfaces(handle: &OcctShapeHandle) -> Result<Vec<SurfaceInfo>, CadError> {
     if !handle.is_present() {
         return Err(CadError::Other(
-            "Kein B-Rep für Flächenklassifikation".into(),
+            t!("cad.no_brep_classify").into(),
         ));
     }
     let dir = tempfile::tempdir().map_err(|e| CadError::Other(e.to_string()))?;
@@ -190,7 +190,7 @@ fn classify_shape_surfaces(handle: &OcctShapeHandle) -> Result<Vec<SurfaceInfo>,
     let raw = ffi::b_rep_tools::read(path.to_string_lossy().to_string());
     if raw.is_null() {
         return Err(CadError::Other(
-            "BREP-Read für Flächenklassifikation fehlgeschlagen".into(),
+            t!("cad.brep_read_classify").into(),
         ));
     }
     let root = raw.as_ref().expect("brep root");

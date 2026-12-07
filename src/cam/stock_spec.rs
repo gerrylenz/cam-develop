@@ -32,7 +32,7 @@ pub enum RoundAxis {
 impl RoundAxis {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "automatisch",
+            Self::Auto => t!("stock_spec.auto"),
             Self::X => "X",
             Self::Y => "Y",
             Self::Z => "Z",
@@ -196,16 +196,16 @@ impl StockSpec {
             if v.is_finite() && v >= 0.0 {
                 Ok(v)
             } else {
-                Err(format!("{what} muss ≥ 0 sein"))
+                Err(t!("stock_spec.must_be_non_negative", what = crate::i18n::tr(what)))
             }
         };
-        let xn = pos(self.x_neg, "Aufmaß −X")?;
-        let xp = pos(self.x_pos, "Aufmaß +X")?;
-        let yn = pos(self.y_neg, "Aufmaß −Y")?;
-        let yp = pos(self.y_pos, "Aufmaß +Y")?;
-        let bottom = pos(self.z_neg, "Aufmaß −Z")?;
-        let top = pos(self.z_pos, "Aufmaß +Z")?;
-        let radial = pos(self.radial, "Aufmaß Radius")?;
+        let xn = pos(self.x_neg, "stock_spec.allowance.x_neg")?;
+        let xp = pos(self.x_pos, "stock_spec.allowance.x_pos")?;
+        let yn = pos(self.y_neg, "stock_spec.allowance.y_neg")?;
+        let yp = pos(self.y_pos, "stock_spec.allowance.y_pos")?;
+        let bottom = pos(self.z_neg, "stock_spec.allowance.z_neg")?;
+        let top = pos(self.z_pos, "stock_spec.allowance.z_pos")?;
+        let radial = pos(self.radial, "stock_spec.allowance.radial")?;
         let c = (part.min + part.max) * 0.5;
         let z_top = part.max.z + top;
         let (stock, z_bottom) = match (self.form, self.sizing) {
@@ -224,12 +224,12 @@ impl StockSpec {
                 // allowance on top follows from the height.
                 let (lx, ly, h) = (self.len_x, self.len_y, self.height);
                 if !(lx > 0.0 && ly > 0.0 && h > 0.0) {
-                    return Err("Länge, Breite und Höhe müssen > 0 sein".into());
+                    return Err(t!("stock_spec.box_sizes_positive").into());
                 }
                 let ps = part.size();
-                for (what, have, need) in [("Länge X", lx, ps.x), ("Breite Y", ly, ps.y), ("Höhe", h, ps.z)] {
+                for (what, have, need) in [(t!("stock_spec.dim.length_x"), lx, ps.x), (t!("stock_spec.dim.width_y"), ly, ps.y), (t!("stock_spec.dim.height"), h, ps.z)] {
                     if have + 1e-6 < need {
-                        return Err(format!("Rohteil kleiner als Werkstück: {what} {have:.2} mm < {need:.2} mm"));
+                        return Err(t!("stock_spec.smaller_than_part", what = what, have = format!("{have:.2}"), need = format!("{need:.2}")));
                     }
                 }
                 let aabb = Aabb {
@@ -245,13 +245,15 @@ impl StockSpec {
                     StockSizing::FromPart | StockSizing::PartOnly => (2.0 * (need + radial), part.min.z - bottom),
                     StockSizing::Exact => {
                         if !(self.diameter > 0.0 && self.height > 0.0) {
-                            return Err("Durchmesser und Höhe müssen > 0 sein".into());
+                            return Err(t!("stock_spec.round_sizes_positive").into());
                         }
                         let ph = part.size().z;
                         if self.height + 1e-6 < ph {
-                            return Err(format!(
-                                "Rohteil kleiner als Werkstück: Höhe {:.2} mm < {ph:.2} mm",
-                                self.height
+                            return Err(t!(
+                                "stock_spec.smaller_than_part",
+                                what = t!("stock_spec.dim.height"),
+                                have = format!("{:.2}", self.height),
+                                need = format!("{ph:.2}")
                             ));
                         }
                         // Underside flush with the workpiece (see the rectangle).
@@ -259,10 +261,7 @@ impl StockSpec {
                     }
                 };
                 if 0.5 * d + 1e-6 < need {
-                    return Err(format!(
-                        "Werkstück ragt aus dem runden Rohteil: benötigt Ø ≥ {:.2} mm",
-                        2.0 * need
-                    ));
+                    return Err(t!("stock_spec.part_sticks_out", d = format!("{:.2}", 2.0 * need)));
                 }
                 let z_top = if sizing == StockSizing::Exact { z_bottom + self.height } else { z_top };
                 let mut s = StockBox::cylinder(dvec3(c.x, c.y, z_bottom), d, z_top - z_bottom);
@@ -271,10 +270,7 @@ impl StockSpec {
             }
         };
         if z_bottom > part.min.z + 1e-6 {
-            return Err(format!(
-                "Rohteil zu niedrig: Unterseite {:.2} mm über der Werkstück-Unterseite",
-                z_bottom - part.min.z
-            ));
+            return Err(t!("stock_spec.too_low", dz = format!("{:.2}", z_bottom - part.min.z)));
         }
         let mut stock = stock;
         stock.bottom_flush = (z_bottom - part.min.z).abs() < 1e-6;
@@ -286,10 +282,10 @@ impl StockSpec {
     /// with the −/+ allowances (`z_neg` / `z_pos`, labelled along the axis);
     /// exact: Ø and length, starting at the part's − end.
     fn build_round_across(&self, part: &Aabb, vertices: &[DVec3], k: usize) -> Result<StockBox, String> {
-        let pos = |v: f64, what: &str| if v.is_finite() && v >= 0.0 { Ok(v) } else { Err(format!("{what} muss ≥ 0 sein")) };
-        let neg = pos(self.z_neg, "Aufmaß −")?;
-        let plus = pos(self.z_pos, "Aufmaß +")?;
-        let radial = pos(self.radial, "Aufmaß Radius")?;
+        let pos = |v: f64, what: &str| if v.is_finite() && v >= 0.0 { Ok(v) } else { Err(t!("stock_spec.must_be_non_negative", what = crate::i18n::tr(what))) };
+        let neg = pos(self.z_neg, "stock_spec.allowance.neg")?;
+        let plus = pos(self.z_pos, "stock_spec.allowance.pos")?;
+        let radial = pos(self.radial, "stock_spec.allowance.radial")?;
         let mut axis = DVec3::ZERO;
         axis[k] = 1.0;
         let c = (part.min + part.max) * 0.5;
@@ -308,18 +304,23 @@ impl StockSpec {
         let (d, lo, hi) = match self.sizing {
             StockSizing::Exact => {
                 if !(self.diameter > 0.0 && self.height > 0.0) {
-                    return Err("Durchmesser und Länge müssen > 0 sein".into());
+                    return Err(t!("stock_spec.bar_sizes_positive").into());
                 }
                 let pl = part.max[k] - part.min[k];
                 if self.height + 1e-6 < pl {
-                    return Err(format!("Rohteil kleiner als Werkstück: Länge {:.2} mm < {pl:.2} mm", self.height));
+                    return Err(t!(
+                        "stock_spec.smaller_than_part",
+                        what = t!("stock_spec.dim.length"),
+                        have = format!("{:.2}", self.height),
+                        need = format!("{pl:.2}")
+                    ));
                 }
                 (self.diameter, part.min[k], part.min[k] + self.height)
             }
             _ => (2.0 * (need + radial), part.min[k] - neg, part.max[k] + plus),
         };
         if 0.5 * d + 1e-6 < need {
-            return Err(format!("Werkstück ragt aus dem runden Rohteil: benötigt Ø ≥ {:.2} mm", 2.0 * need));
+            return Err(t!("stock_spec.part_sticks_out", d = format!("{:.2}", 2.0 * need)));
         }
         let mut centre = c;
         centre[k] = 0.5 * (lo + hi);

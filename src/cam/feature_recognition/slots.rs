@@ -174,7 +174,12 @@ fn slot_from_floor(
         slot_confidence(aspect, depth, width, end_cyls.len()) * 0.55
     };
     let id = FeatureId(ids.next());
-    let name = format!("Nut {length:.1}×{width:.1}×{depth:.1}");
+    let name = t!(
+        "recognition.slot",
+        length = format!("{length:.1}"),
+        width = format!("{width:.1}"),
+        depth = format!("{depth:.1}")
+    );
     let mut feat = CamFeature::slot(
         id,
         name,
@@ -289,9 +294,11 @@ fn extend_outline_with_end_caps(
     }
     feat.orientation = axis;
     feat.position = (c0 + c1) * 0.5;
-    feat.name = format!(
-        "Nut {:.1}×{:.1}×{:.1}",
-        feat.dimensions.primary, feat.dimensions.secondary, feat.dimensions.depth
+    feat.name = t!(
+        "recognition.slot",
+        length = format!("{:.1}", feat.dimensions.primary),
+        width = format!("{:.1}", feat.dimensions.secondary),
+        depth = format!("{:.1}", feat.dimensions.depth)
     );
 }
 

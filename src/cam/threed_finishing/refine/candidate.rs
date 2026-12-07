@@ -180,7 +180,7 @@ pub fn build_candidates(
 
     for t in targets.iter().filter(|t| t.class.refinable()) {
         if added >= limits.max_added_tracks {
-            messages.push("max_added_tracks erreicht — weitere Ziele übersprungen".into());
+            messages.push(t!("finish3d.refine.max_tracks_skip").into());
             break;
         }
         if matches!(t.action, RefineAction::NonePossible) {
@@ -191,9 +191,9 @@ pub fn build_candidates(
             .iter()
             .any(|(c, r)| (*c - t.position).length() <= *r)
         {
-            messages.push(format!(
-                "Ziel {:?} in Keep-out — übersprungen",
-                t.class.label()
+            messages.push(t!(
+                "finish3d.refine.target_in_keepout",
+                class = format!("{:?}", t.class.label())
             ));
             continue;
         }
@@ -290,10 +290,10 @@ pub fn build_candidates(
         };
 
         let Some(tips) = tips else {
-            messages.push(format!(
-                "kein gültiger Kandidat für {} @ {:?}",
-                t.class.label(),
-                t.position
+            messages.push(t!(
+                "finish3d.refine.no_candidate_for",
+                class = t.class.label(),
+                pos = format!("{:?}", t.position)
             ));
             continue;
         };
@@ -314,9 +314,10 @@ pub fn build_candidates(
             }) || redundant(&recon.tracks, &tips, red_tol)
         };
         if redundant_pass {
-            messages.push(format!(
-                "redundante Spur verworfen (tol={red_tol:.3}, prio={:?})",
-                t.plan_priority
+            messages.push(t!(
+                "finish3d.refine.redundant",
+                tol = format!("{red_tol:.3}"),
+                prio = format!("{:?}", t.plan_priority)
             ));
             continue;
         }
@@ -326,7 +327,7 @@ pub fn build_candidates(
                 .iter()
                 .any(|(c, r)| (*c - *tip).length() <= *r + tool_radius * 0.25)
         }) {
-            messages.push("Kandidat schneidet Keep-out — verworfen".into());
+            messages.push(t!("finish3d.refine.cuts_keepout").into());
             continue;
         }
         // Face identity: refuse feeding across clearly different faces when known.

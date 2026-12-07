@@ -77,13 +77,13 @@ pub enum RestPlanCandidateStage {
 impl RestPlanCandidateStage {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Recognized => "geometrisch erkannt",
-            Self::Planable => "geometrisch planbar",
-            Self::PathGenerated => "Bahn erzeugt",
-            Self::PreflightAccepted => "Preflight Accepted",
-            Self::Committed => "übernommen",
-            Self::ReDiagnosed => "nach Commit neu diagnostiziert",
-            Self::Rejected => "verworfen",
+            Self::Recognized => t!("rest.plan.recognized"),
+            Self::Planable => t!("rest.plan.planable"),
+            Self::PathGenerated => t!("rest.plan.path_generated"),
+            Self::PreflightAccepted => t!("rest.plan.preflight_accepted"),
+            Self::Committed => t!("rest.plan.committed"),
+            Self::ReDiagnosed => t!("rest.plan.rediagnosed"),
+            Self::Rejected => t!("rest.plan.rejected"),
         }
     }
 }
@@ -104,15 +104,15 @@ pub enum GlobalRestAbortReason {
 impl GlobalRestAbortReason {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::NoRestMaterial => "Kein Restmaterial",
-            Self::NoValidCandidates => "Keine gültigen Kandidaten",
-            Self::NoPreflightAccepted => "Kein Kandidat besteht Preflight",
-            Self::NoMeasurableProgress => "Kein messbarer Occupancy-Fortschritt",
-            Self::MaxIterations => "Maximale Iterationen erreicht",
-            Self::SafetyReject => "Geometrischer Sicherheitsfehler",
-            Self::SimulationError => "Interner Simulationsfehler",
-            Self::UserStopped => "Durch Benutzer gestoppt",
-            Self::Completed => "Planung abgeschlossen",
+            Self::NoRestMaterial => t!("rest.plan.no_rest"),
+            Self::NoValidCandidates => t!("rest.plan.no_candidates"),
+            Self::NoPreflightAccepted => t!("rest.plan.no_preflight"),
+            Self::NoMeasurableProgress => t!("rest.plan.no_progress"),
+            Self::MaxIterations => t!("rest.plan.max_iterations"),
+            Self::SafetyReject => t!("rest.plan.safety_reject"),
+            Self::SimulationError => t!("rest.plan.sim_error"),
+            Self::UserStopped => t!("rest.plan.user_stopped"),
+            Self::Completed => t!("rest.plan.completed"),
         }
     }
 }

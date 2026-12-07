@@ -9,7 +9,7 @@ pub fn check_tool(
     tool: Option<&CuttingToolSpec>,
 ) -> FeasibilityReport {
     let Some(tool) = tool else {
-        return FeasibilityReport::unknown("Kein Werkzeug zugewiesen");
+        return FeasibilityReport::unknown(t!("validation.no_tool"));
     };
 
     let mut report = FeasibilityReport::ok();
@@ -18,7 +18,7 @@ pub fn check_tool(
     match op.kind {
         OperationKind::ThreadMilling => {
             if tool.kind != crate::cam::tool::ToolKind::ThreadMill {
-                report.push(FeasibilityStatus::Infeasible, format!("{} ist kein Gewindefräser", tool.name));
+                report.push(FeasibilityStatus::Infeasible, t!("validation.not_thread_mill", name = tool.name));
             } else {
                 let site = crate::cam::thread::site_of(feature.kind, feature.dimensions.primary, depth, feature.hole_kind);
                 let t = op.thread.resolve(&site);
@@ -46,7 +46,7 @@ pub fn check_tool(
             if tool.kind.normalize(tool.corner_radius) == crate::cam::tool::ToolKind::EndMill && tool.diameter < 2.0 {
                 report.push(
                     FeasibilityStatus::Limited,
-                    "Schnittwerte für Kleinstfräser (Ø < 2) grob — prüfen".to_string(),
+                    t!("validation.micro_cutter").to_string(),
                 );
             }
         }
@@ -56,19 +56,16 @@ pub fn check_tool(
                 if tool.diameter > width + 1e-6 {
                     report.push(
                         FeasibilityStatus::Infeasible,
-                        format!("Werkzeug-Ø {:.2} > Breite {:.2}", tool.diameter, width),
+                        t!("validation.tool_wider", d = format!("{:.2}", tool.diameter), w = format!("{width:.2}")),
                     );
                 } else if tool.diameter > width * 0.95 {
                     report.push(
                         FeasibilityStatus::Limited,
-                        format!(
-                            "Werkzeug-Ø {:.2} fast so breit wie {:.2}",
-                            tool.diameter, width
-                        ),
+                        t!("validation.tool_nearly_wide", d = format!("{:.2}", tool.diameter), w = format!("{width:.2}")),
                     );
                 }
             } else {
-                report.push(FeasibilityStatus::Unknown, "Breite für Ø-Prüfung fehlt");
+                report.push(FeasibilityStatus::Unknown, t!("validation.width_for_check_missing"));
             }
         }
         OperationKind::Drilling if op.helix_bore => {
@@ -79,10 +76,10 @@ pub fn check_tool(
             if !matches!(tool.kind, ToolKind::EndMill | ToolKind::BallMill | ToolKind::BullNose) {
                 report.push(
                     FeasibilityStatus::Infeasible,
-                    format!("Helixbohren braucht einen Fräser ({} ungeeignet)", tool.kind.label()),
+                    t!("validation.helix_needs_mill", kind = tool.kind.label()),
                 );
             } else if d <= 0.0 {
-                report.push(FeasibilityStatus::Unknown, "Loch-Ø für Helixbohren fehlt");
+                report.push(FeasibilityStatus::Unknown, t!("validation.helix_hole_missing"));
             } else {
                 let ring = 0.5 * d - 0.5 * tool.diameter;
                 let min_ring = if tool.may_enter_axially() {
@@ -93,9 +90,12 @@ pub fn check_tool(
                 if ring < min_ring {
                     report.push(
                         FeasibilityStatus::Infeasible,
-                        format!(
-                            "Fräser-Ø {:.2} zu groß für Helixbohren Ø{:.2} (Helixkreis {:.2} < {:.2} mm)",
-                            tool.diameter, d, ring.max(0.0), min_ring
+                        t!(
+                            "validation.helix_tool_too_big",
+                            d = format!("{:.2}", tool.diameter),
+                            hole = format!("{d:.2}"),
+                            ring = format!("{:.2}", ring.max(0.0)),
+                            min = format!("{min_ring:.2}")
                         ),
                     );
                 }
@@ -109,27 +109,24 @@ pub fn check_tool(
                 if tool.diameter > d + 1e-6 {
                     report.push(
                         FeasibilityStatus::Infeasible,
-                        format!("Bohrer-Ø {:.2} > Loch-Ø {:.2}", tool.diameter, d),
+                        t!("validation.drill_too_big", d = format!("{:.2}", tool.diameter), hole = format!("{d:.2}")),
                     );
                 } else if diff > d * 0.05 + 0.05 {
                     report.push(
                         FeasibilityStatus::Limited,
-                        format!(
-                            "Bohrer-Ø {:.2} weicht von Loch-Ø {:.2} ab",
-                            tool.diameter, d
-                        ),
+                        t!("validation.drill_differs", d = format!("{:.2}", tool.diameter), hole = format!("{d:.2}")),
                     );
                 }
             }
             if !matches!(tool.kind, ToolKind::Drill | ToolKind::EndMill) {
                 report.push(
                     FeasibilityStatus::Limited,
-                    format!("Werkzeugtyp {} für Bohren unüblich", tool.kind.label()),
+                    t!("validation.unusual_drill_tool", kind = tool.kind.label()),
                 );
             } else if matches!(tool.kind, ToolKind::EndMill) {
                 report.push(
                     FeasibilityStatus::Limited,
-                    "Schaftfräser statt Bohrer für Bohrung",
+                    t!("validation.end_mill_for_hole"),
                 );
             }
         }
@@ -137,7 +134,7 @@ pub fn check_tool(
         | OperationKind::StockClearing
         | OperationKind::AdaptiveClearing => {
             if tool.diameter < 1.0 {
-                report.push(FeasibilityStatus::Limited, "Sehr kleiner Planfräser");
+                report.push(FeasibilityStatus::Limited, t!("validation.tiny_face_mill"));
             }
         }
         OperationKind::ContourMilling => {}
@@ -157,16 +154,13 @@ pub fn check_tool(
             ToolKind::EndMill | ToolKind::FaceMill => {
                 report.push(
                     FeasibilityStatus::Limited,
-                    "FlatEnd nur auf flachen Bereichen fachlich korrekt",
+                    t!("validation.flat_end_3d"),
                 );
             }
             other => {
                 report.push(
                     FeasibilityStatus::Infeasible,
-                    format!(
-                        "{} für 3D-Schlichten Unsupported — kein stiller Fallback",
-                        other.label()
-                    ),
+                    t!("validation.unsupported_3d", kind = other.label()),
                 );
             }
         },
@@ -177,7 +171,7 @@ pub fn check_tool(
         ToolKind::BullNose => {
             report.push(
                 FeasibilityStatus::Limited,
-                "BullMill: Corner-Radius-Schneidgeometrie nicht in RestVolume3D modelliert — kein FlatEnd/BallNose-Ersatz",
+                t!("validation.bull_mill_3d"),
             );
         }
         ToolKind::BallMill => {
@@ -185,10 +179,7 @@ pub fn check_tool(
             if tool.flute_length + 1e-9 < r {
                 report.push(
                     FeasibilityStatus::Infeasible,
-                    format!(
-                        "BallNose: Schneidlänge {:.3} < Kugelradius {:.3} — Halbkugel+Flute nicht definiert",
-                        tool.flute_length, r
-                    ),
+                    t!("validation.ball_flute_short", flute = format!("{:.3}", tool.flute_length), r = format!("{r:.3}")),
                 );
             }
         }
@@ -202,21 +193,21 @@ pub fn check_tool(
         let axial = tool.kind.is_drill() || (op.kind == OperationKind::Drilling && !op.helix_bore);
         let reach = if axial { tool.usable_depth() } else { tool.reach_depth() };
         let what = if axial {
-            if reach > tool.flute_length + 1e-9 { "Nutzlänge l3" } else { "Schneidlänge" }
+            if reach > tool.flute_length + 1e-9 { t!("validation.usable_l3") } else { t!("validation.flute_length") }
         } else {
-            "Auskraglänge"
+            t!("validation.stick_out")
         };
         if reach + 1e-6 < depth {
             report.push(
                 FeasibilityStatus::Infeasible,
-                format!("{what} {:.2} < Tiefe {:.2}", reach, depth),
+                t!("validation.reach_short", what = what, reach = format!("{reach:.2}"), depth = format!("{depth:.2}")),
             );
         }
     } else if matches!(
         op.kind,
         OperationKind::PocketMilling | OperationKind::SlotMilling | OperationKind::Drilling
     ) {
-        report.push(FeasibilityStatus::Unknown, "Tiefe für Längenprüfung fehlt");
+        report.push(FeasibilityStatus::Unknown, t!("validation.depth_for_reach_missing"));
     }
 
     report

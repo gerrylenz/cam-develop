@@ -79,11 +79,11 @@ impl StrategyReplanResult {
                 cand.coverage.ratio,
                 reval.verdict.label_de()
             ),
-            ReplanVerdict::PartiallyReplanned => format!(
-                "PartiallyReplanned: {} · coverage={:.3} · Rest={:.3} mm (nicht exportierbar)",
-                cand.strategy.label_de(),
-                cand.coverage.ratio,
-                cand.coverage.residual_feed_mm
+            ReplanVerdict::PartiallyReplanned => t!(
+                "replan.msg.partial",
+                strategy = cand.strategy.label_de(),
+                coverage = format!("{:.3}", cand.coverage.ratio),
+                rest = format!("{:.3}", cand.coverage.residual_feed_mm)
             ),
             other => format!("{}: {}", other.label_de(), cand.strategy.label_de()),
         };

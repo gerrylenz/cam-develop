@@ -145,24 +145,24 @@ impl CollisionGeometry {
     }
 
     pub fn with_stock(mut self, stock: &StockBox) -> Self {
-        self.push(CollisionSolid::stock_box("Rohteil", stock));
+        self.push(CollisionSolid::stock_box(t!("collision.stock"), stock));
         self
     }
 
     /// Fail-closed gate before claiming Clear for the full scene.
     pub fn clear_claim_blocked(&self) -> Option<&'static str> {
         if self.stock_required && !self.stock_present {
-            return Some("Stock erforderlich, aber nicht vorhanden");
+            return Some(t!("collision.stock_required"));
         }
         if self.table_required && !self.table_present {
-            return Some("Maschinentisch erforderlich, aber nicht definiert");
+            return Some(t!("collision.table_required"));
         }
         if self
             .solids
             .iter()
             .any(|s| matches!(s.kind, CollisionPartnerKind::UncertainGeometry) || !s.geometry_valid)
         {
-            return Some("Unsichere oder ungültige Kollisionsgeometrie vorhanden");
+            return Some(t!("collision.geometry_uncertain"));
         }
         None
     }

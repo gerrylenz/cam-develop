@@ -14,7 +14,7 @@ This page lists every limitation the code shows.
 - **Milling only.** No turning, no wire EDM, no sheet metal work.
 - Without a rotary axis set up, pockets, slots, bosses and chamfers are only
   recognized from the top (+Z). The part must then be turned over by hand
-  ("Seite auf Tisch", face on table).
+  ("Face on table").
 
 ## Import
 

@@ -255,7 +255,12 @@ fn group_features_opt(
         body.id.0,
         group.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join("-")
     );
-    let name = format!("Fase {b:.2}×{:.0}° F{}", 2.0 * alpha, group.iter().map(|f| f.0).min().unwrap_or(0));
+    let name = t!(
+        "recognition.chamfer",
+        b = format!("{b:.2}"),
+        angle = format!("{:.0}", 2.0 * alpha),
+        face = group.iter().map(|f| f.0).min().unwrap_or(0)
+    );
     let make = |edge: Vec<DVec3>, part_inside: bool, open: bool, key: String, ids: &mut IdGenerator| {
         let n = edge.len() as f64;
         let centre = edge.iter().fold(DVec3::ZERO, |s, p| s + *p / n);

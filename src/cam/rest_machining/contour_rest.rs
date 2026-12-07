@@ -223,7 +223,7 @@ pub fn partition_z_bands(
         let layer_cols = xy_columns(&layer_cells, rest);
         let iou = column_iou(&cur_cols, &layer_cols);
         if gap {
-            notes.push(format!("Z-Lücke iz {}→{} — neues Band", cur_hi, iz));
+            notes.push(t!("rest.contour.z_gap", from = cur_hi, to = iz));
             bands.push(finish_partition(
                 next_id,
                 cur_lo,
@@ -242,17 +242,23 @@ pub fn partition_z_bands(
             continue;
         }
         if iou + 1e-9 >= Z_BAND_MERGE_IOU {
-            notes.push(format!(
-                "Merge iz {iz} in Band (IoU={iou:.2} ≥ {Z_BAND_MERGE_IOU})"
+            notes.push(t!(
+                "rest.contour.merge",
+                iz = iz,
+                iou = format!("{iou:.2}"),
+                limit = Z_BAND_MERGE_IOU
             ));
             cur_hi = iz;
             cur_cells.extend(layer_cells);
             // Union columns for subsequent IoU (against growing footprint).
             cur_cols.extend(layer_cols);
         } else {
-            notes.push(format!(
-                "Footprint-Wechsel iz {}→{} IoU={iou:.2} < {Z_BAND_MERGE_IOU} — Split",
-                cur_hi, iz
+            notes.push(t!(
+                "rest.contour.split",
+                from = cur_hi,
+                to = iz,
+                iou = format!("{iou:.2}"),
+                limit = Z_BAND_MERGE_IOU
             ));
             bands.push(finish_partition(
                 next_id,
@@ -394,14 +400,15 @@ pub fn plan_contour_depths(
             machining_depth_mm: 0.0,
             stepdown_hint_mm: hz,
             extract_ms: t0.elapsed().as_secs_f64() * 1000.0,
-            notes: vec!["Keine Zellen für Tiefenplanung".into()],
-            reject: Some("leeres Restvolumen"),
+            notes: vec![t!("rest.contour.no_cells").into()],
+            reject: Some(t!("rest.contour.empty_rest")),
         };
     }
 
-    notes.push(format!(
-        "Z-Band-Partition: {} Band/Bänder (IoU-Merge ≥ {Z_BAND_MERGE_IOU})",
-        partitions.len()
+    notes.push(t!(
+        "rest.contour.partition",
+        n = partitions.len(),
+        limit = Z_BAND_MERGE_IOU
     ));
     let floor_skin = cell_z_floor_skin.max(0.0);
     let mut bands = Vec::new();
@@ -414,15 +421,15 @@ pub fn plan_contour_depths(
             frame.z,
         );
         let region = extract_rest_region(&slice, rest, &band_frame);
-        notes.push(format!(
-            "Band {} iz=[{}..{}] z=[{:.2},{:.2}] cells={} kontur={}",
-            p.band_id,
-            p.iz_lo,
-            p.iz_hi,
-            p.z_min_mm,
-            p.z_max_mm,
-            p.cell_count,
-            region.status.label_de()
+        notes.push(t!(
+            "rest.contour.band",
+            band = p.band_id,
+            lo = p.iz_lo,
+            hi = p.iz_hi,
+            zmin = format!("{:.2}", p.z_min_mm),
+            zmax = format!("{:.2}", p.z_max_mm),
+            cells = p.cell_count,
+            status = region.status.label_de()
         ));
         notes.extend(region.notes.iter().cloned());
         let floor_z = (p.z_min_mm + floor_skin).min(p.z_max_mm);
@@ -451,9 +458,9 @@ pub fn plan_contour_depths(
 
     let any_valid = bands.iter().any(|b| b.region.status.is_valid());
     let reject = if !any_valid {
-        Some("kein Z-Band mit gültiger Kontur")
+        Some(t!("rest.contour.no_valid_band"))
     } else if depth < 0.25 && bands.len() == 1 {
-        Some("Bearbeitungstiefe unzureichend")
+        Some(t!("rest.contour.depth_low"))
     } else {
         None
     };

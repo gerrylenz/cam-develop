@@ -5,7 +5,7 @@ pub fn contour_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation 
     let mut op = CamOperation::base(
         id,
         OperationKind::ContourMilling,
-        "Konturfräsen",
+        OperationKind::ContourMilling.label(),
         feature_id,
     );
     op.stepdown = 2.0;

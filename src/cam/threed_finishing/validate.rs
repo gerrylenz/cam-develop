@@ -149,9 +149,7 @@ pub fn validate_finishing(
         }
     }
     if inaccessible_n > 0 {
-        messages.push(format!(
-            "{inaccessible_n} Samples spindelfern/Rückseite — absichtlich nicht in Abdeckung"
-        ));
+        messages.push(t!("finish3d.validate.inaccessible", n = inaccessible_n));
     }
     let coverage_steep = if steep_tot > 0 {
         100.0 * steep_hit as f64 / steep_tot as f64
@@ -193,31 +191,33 @@ pub fn validate_finishing(
     let mut ok = true;
     if stepover_max > step_limit + 1e-6 && !parallel_mids.is_empty() {
         ok = false;
-        messages.push(format!(
-            "Bahnabstand {stepover_max:.3} > Limit {step_limit:.3}"
+        messages.push(t!(
+            "finish3d.validate.stepover",
+            stepover = format!("{stepover_max:.3}"),
+            limit = format!("{step_limit:.3}")
         ));
     }
     if chord_max > chord_limit + 1e-6 {
         ok = false;
-        messages.push(format!(
-            "Sehnenabweichung/Segment {chord_max:.3} > Limit {chord_limit:.3}"
+        messages.push(t!(
+            "finish3d.validate.chord",
+            chord = format!("{chord_max:.3}"),
+            limit = format!("{chord_limit:.3}")
         ));
     }
     // Discrete Z-steps / parallel pitch leave intentional gaps at UV sample sites;
     // require ≥60% of spindle-facing samples within the tool neighbourhood.
     if coverage_steep < 60.0 && steep_tot > 4 {
         ok = false;
-        messages.push(format!(
-            "Steep-Abdeckung {coverage_steep:.1}% < 60% (geometrisch erreichbar)"
-        ));
+        messages.push(t!("finish3d.validate.steep", pct = format!("{coverage_steep:.1}")));
     }
     if coverage_shallow < 60.0 && shallow_tot > 4 {
         ok = false;
-        messages.push(format!("Shallow-Abdeckung {coverage_shallow:.1}% < 60%"));
+        messages.push(t!("finish3d.validate.shallow", pct = format!("{coverage_shallow:.1}")));
     }
     if unlinked > 0 {
         ok = false;
-        messages.push(format!("{unlinked} unzulässige Feed-Weitsprünge"));
+        messages.push(t!("finish3d.validate.unlinked", n = unlinked));
     }
     if path
         .toolpath
@@ -226,7 +226,7 @@ pub fn validate_finishing(
         .all(|p| p.motion != MotionType::Feed)
     {
         ok = false;
-        messages.push("keine Feed-Segmente".into());
+        messages.push(t!("finish3d.validate.no_feed").into());
     }
 
     FinishingValidation {

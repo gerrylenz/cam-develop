@@ -379,10 +379,10 @@ pub fn compare_regional_quality(
 
     if !before_int.allows_improvement_claim() || !after_int.allows_improvement_claim() {
         summary.accept_ok = false;
-        summary.reject_reason = format!(
-            "Integration nicht vergleichbar ({}/{})",
-            before_int.label(),
-            after_int.label()
+        summary.reject_reason = t!(
+            "finish3d.regional.integration_not_comparable",
+            before = before_int.label(),
+            after = after_int.label()
         );
         summary.n_not_comparable = before_map.regions.len().max(after_map.regions.len());
         summary.match_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -391,7 +391,7 @@ pub fn compare_regional_quality(
 
     if before_map.surface_norm_version != after_map.surface_norm_version {
         summary.accept_ok = false;
-        summary.reject_reason = "surface_norm Version unterschiedlich".into();
+        summary.reject_reason = t!("finish3d.regional.version_differs").into();
         summary.n_not_comparable = 1;
         summary.match_ms = t0.elapsed().as_secs_f64() * 1000.0;
         return summary;
@@ -511,7 +511,7 @@ pub fn compare_regional_quality(
                 rms_after_mm: 0.0,
                 uncertain_before_mm2: if bid.trim_uncertain { br.area_mm2 } else { 0.0 },
                 uncertain_after_mm2: 0.0,
-                reason: "mehrdeutige Regionszuordnung — kein Verbesserungsclaim".into(),
+                reason: t!("finish3d.regional.ambiguous").into(),
             });
             continue;
         }
@@ -584,7 +584,7 @@ pub fn compare_regional_quality(
                         rms_after_mm: rms_a,
                         uncertain_before_mm2: unc_b,
                         uncertain_after_mm2: unc_a,
-                        reason: "Region unsicher — kein Verbesserungsclaim".into(),
+                        reason: t!("finish3d.regional.region_uncertain").into(),
                     });
                     continue;
                 }
@@ -630,22 +630,27 @@ pub fn compare_regional_quality(
                     summary.n_regressed += 1;
                     (
                         RegionalDeltaStatus::Regressed,
-                        format!(
-                            "regionale Regression area={} mean={} max={} rms={} unc={} strong_area={}",
-                            area_reg, mean_reg, max_reg, rms_reg, unc_reg, strong_area
+                        t!(
+                            "finish3d.regional.regression_detail",
+                            area = area_reg,
+                            mean = mean_reg,
+                            max = max_reg,
+                            rms = rms_reg,
+                            unc = unc_reg,
+                            strong = strong_area
                         ),
                     )
                 } else if improved {
                     summary.n_improved += 1;
                     (
                         RegionalDeltaStatus::Improved,
-                        "regionale geometrische Verbesserung".into(),
+                        t!("finish3d.regional.improved").into(),
                     )
                 } else {
                     summary.n_unchanged += 1;
                     (
                         RegionalDeltaStatus::WithinTolerance,
-                        "innerhalb regionaler Toleranz".into(),
+                        t!("finish3d.regional.within_tolerance").into(),
                     )
                 };
 
@@ -736,7 +741,7 @@ pub fn compare_regional_quality(
                     rms_after_mm: rms_proxy(ar.mean_error_mm, ar.max_error_mm),
                     uncertain_before_mm2: 0.0,
                     uncertain_after_mm2: 0.0,
-                    reason: "Split/Merge-Zuordnung mehrdeutig — kein Verbesserungsclaim".into(),
+                    reason: t!("finish3d.regional.split_ambiguous").into(),
                 });
                 inherited = true;
             } else {
@@ -798,7 +803,7 @@ pub fn compare_regional_quality(
                     rms_after_mm: rms_proxy(ar.mean_error_mm, ar.max_error_mm),
                     uncertain_before_mm2: 0.0,
                     uncertain_after_mm2: 0.0,
-                    reason: "Zuordnung über Split/Merge-Vererbung".into(),
+                    reason: t!("finish3d.regional.split_inherited").into(),
                 });
             }
         }
@@ -830,7 +835,7 @@ pub fn compare_regional_quality(
                 rms_after_mm: rms_proxy(ar.mean_error_mm, ar.max_error_mm),
                 uncertain_before_mm2: 0.0,
                 uncertain_after_mm2: 0.0,
-                reason: "Nachher-Region nahe Vorher-Cluster — Rematch, kein NewError".into(),
+                reason: t!("finish3d.regional.rematch").into(),
             });
             continue;
         }
@@ -867,9 +872,9 @@ pub fn compare_regional_quality(
             uncertain_before_mm2: 0.0,
             uncertain_after_mm2: if aid.trim_uncertain { ar.area_mm2 } else { 0.0 },
             reason: if same_face_prior {
-                "neue Fehlerregion räumlich getrennt auf bekannter Face — Regression".into()
+                t!("finish3d.regional.new_same_face").into()
             } else {
-                "neue relevante Fehlerregion ohne Vorher-Zuordnung".into()
+                t!("finish3d.regional.new_unmatched").into()
             },
         });
     }
@@ -899,7 +904,7 @@ pub fn compare_regional_quality(
                 rms_after_mm: 0.0,
                 uncertain_before_mm2: if bid.trim_uncertain { br.area_mm2 } else { 0.0 },
                 uncertain_after_mm2: 0.0,
-                reason: "Vorher-Region in Split/Merge aufgegangen — kein separates Improve".into(),
+                reason: t!("finish3d.regional.absorbed").into(),
             });
             continue;
         }
@@ -923,7 +928,7 @@ pub fn compare_regional_quality(
                 rms_after_mm: 0.0,
                 uncertain_before_mm2: 0.0,
                 uncertain_after_mm2: 0.0,
-                reason: "nicht refinierbare Region verschwunden".into(),
+                reason: t!("finish3d.regional.non_refinable_vanished").into(),
             });
             continue;
         }
@@ -949,9 +954,7 @@ pub fn compare_regional_quality(
                     rms_after_mm: 0.0,
                     uncertain_before_mm2: if bid.trim_uncertain { br.area_mm2 } else { 0.0 },
                     uncertain_after_mm2: 0.0,
-                    reason:
-                        "Region geometrisch beseitigt (lokale Nachher-Probe ohne relevanten Fehler)"
-                            .into(),
+                    reason: t!("finish3d.regional.eliminated").into(),
                 });
             }
             EliminationVerdict::StillPresent => {
@@ -974,8 +977,7 @@ pub fn compare_regional_quality(
                     rms_after_mm: 0.0,
                     uncertain_before_mm2: 0.0,
                     uncertain_after_mm2: 0.0,
-                    reason: "Region in Karte verschwunden, lokal aber noch Fehler nachweisbar — kein Improve"
-                        .into(),
+                    reason: t!("finish3d.regional.vanished_error_left").into(),
                 });
             }
             EliminationVerdict::Uncertain => {
@@ -998,7 +1000,7 @@ pub fn compare_regional_quality(
                     rms_after_mm: 0.0,
                     uncertain_before_mm2: br.area_mm2,
                     uncertain_after_mm2: 0.0,
-                    reason: "Verschwundene Region lokal unsicher — kein Improve".into(),
+                    reason: t!("finish3d.regional.vanished_uncertain").into(),
                 });
             }
             EliminationVerdict::NotComparable => {
@@ -1021,8 +1023,7 @@ pub fn compare_regional_quality(
                     rms_after_mm: 0.0,
                     uncertain_before_mm2: 0.0,
                     uncertain_after_mm2: 0.0,
-                    reason: "Verschwinden ohne lokale Beobachtung (Sampling/Segmentierung) — kein Improve"
-                        .into(),
+                    reason: t!("finish3d.regional.vanished_unobserved").into(),
                 });
             }
         }
@@ -1031,9 +1032,10 @@ pub fn compare_regional_quality(
     if !grow_ok(jac_unc_b, jac_unc_a, REG_UNC_ABS_MM2, REG_UNC_REL) {
         summary.n_uncertain += 1;
         if summary.reject_reason.is_empty() {
-            summary.reject_reason = format!(
-                "Unsicherheitsfläche gewachsen {:.2}→{:.2}",
-                jac_unc_b, jac_unc_a
+            summary.reject_reason = t!(
+                "finish3d.regional.uncertainty_grew",
+                before = format!("{:.2}", jac_unc_b),
+                after = format!("{:.2}", jac_unc_a)
             );
         }
     }
@@ -1047,9 +1049,10 @@ pub fn compare_regional_quality(
     if has_height_regress {
         summary.accept_ok = false;
         if summary.reject_reason.is_empty() {
-            summary.reject_reason = format!(
-                "regionale Regression (regressed={}, largest_reg={:.2})",
-                summary.n_regressed, summary.largest_regression_err_area_mm2
+            summary.reject_reason = t!(
+                "finish3d.regional.regression",
+                n = summary.n_regressed,
+                largest = format!("{:.2}", summary.largest_regression_err_area_mm2)
             );
         }
     } else if has_new {
@@ -1057,29 +1060,30 @@ pub fn compare_regional_quality(
         // (Split rematch is WithinTolerance; true NewError is never soft-accepted by face-id.)
         summary.accept_ok = false;
         if summary.reject_reason.is_empty() {
-            summary.reject_reason = format!(
-                "neue Fehlerregion (new_error={}, same_face_orphan={})",
-                summary.n_new_error, summary.n_same_face_orphan_new
+            summary.reject_reason = t!(
+                "finish3d.regional.new_error",
+                n = summary.n_new_error,
+                orphan = summary.n_same_face_orphan_new
             );
         }
     } else if has_improve && summary.reject_reason.is_empty() {
         summary.accept_ok = true;
         summary.reject_reason = if summary.n_ambiguous > 0 {
-            "regionale Bilanz ok; mehrdeutige Paare nicht als Improved gewertet".into()
+            t!("finish3d.regional.ok_ambiguous").into()
         } else if summary.n_eliminated > 0 && summary.n_improved == 0 {
-            "regionale Bilanz ok (geometrisch beseitigte Region nachgewiesen)".into()
+            t!("finish3d.regional.ok_eliminated").into()
         } else {
-            "regionale Bilanz ok (mindestens eine Region verbessert)".into()
+            t!("finish3d.regional.ok_improved").into()
         };
     } else if no_regional_conflict {
         summary.accept_ok = true;
-        summary.reject_reason = "keine regionale Regression; globale Prüfung maßgeblich".into();
+        summary.reject_reason = t!("finish3d.regional.no_regression").into();
     } else if !summary.reject_reason.is_empty() {
         summary.accept_ok = false;
     } else {
         summary.accept_ok = false;
         summary.reject_reason =
-            "keine regionale Verbesserung und kein klarer Global-Fallback".into();
+            t!("finish3d.regional.no_improvement").into();
     }
 
     // Ambiguous alone never creates accept_ok improvement claim — already excluded from n_improved.
@@ -1095,10 +1099,10 @@ pub fn accept_refinement_with_regional_balance(
     balance: &RegionalBalanceSummary,
 ) -> (bool, String) {
     if !global_ok {
-        return (false, "globale Qualitätsprüfung negativ".into());
+        return (false, t!("finish3d.regional.global_negative").into());
     }
     if !balance.accept_ok {
         return (false, balance.reject_reason.clone());
     }
-    (true, "global+regional akzeptiert".into())
+    (true, t!("finish3d.regional.accepted").into())
 }

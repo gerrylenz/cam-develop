@@ -11,7 +11,7 @@ mod tests;
 pub use geometry_validation::check_geometry_with_body;
 #[cfg(test)]
 pub use geometry_validation::check_geometry;
-pub use island_validation::{FacingInnerClass, INSIDE_OUTER_CONTOUR_TAG, check_islands, classify_facing_inners, face_clearing_has_islands, facing_islands, facing_obstacle_set_ex, max_facing_tool_diameter};
+pub use island_validation::{FacingInnerClass, INNER_CONTOUR_KEY, check_islands, has_inside_outer_contour_tag, classify_facing_inners, face_clearing_has_islands, facing_islands, facing_obstacle_set_ex, max_facing_tool_diameter};
 #[cfg(test)]
 pub use island_validation::{CONTOUR_VOID_RADIAL_MARGIN_MM, classify_facing_inner, contour_inner_void_mask, facing_inner_void_mask, facing_islands_ex, polygonal_inner_keepouts_ex};
 pub use stock_validation::{check_material_above_face, check_stock};

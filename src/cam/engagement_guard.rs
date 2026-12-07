@@ -63,29 +63,40 @@ pub struct EngagementViolation {
 impl EngagementViolation {
     pub fn message_de(&self) -> String {
         let p = self.at_world;
+        let (x, y, z) = (format!("{:.1}", p.x), format!("{:.1}", p.y), format!("{:.1}", p.z));
         match self.kind {
-            ViolationKind::PlungeIntoMaterial => format!(
-                "Eintauchen ohne Einfahrstrategie: {:.2} mm steiler als 1:4 ins Material bei ({:.1}, {:.1}, {:.1}) — Rampe/Helix oder Einfahrt von außen nötig",
-                self.depth_mm, p.x, p.y, p.z
-            ),
-            ViolationKind::OverStepdown => format!(
-                "Zustellung überschritten: {:.2} mm im Material (zulässig {:.2} mm) bei ({:.1}, {:.1}, {:.1})",
-                self.depth_mm, self.limit_mm, p.x, p.y, p.z
+            ViolationKind::PlungeIntoMaterial => {
+                t!("engagement.plunge", depth = format!("{:.2}", self.depth_mm), x = x, y = y, z = z)
+            }
+            ViolationKind::OverStepdown => t!(
+                "engagement.over_stepdown",
+                depth = format!("{:.2}", self.depth_mm),
+                limit = format!("{:.2}", self.limit_mm),
+                x = x,
+                y = y,
+                z = z
             ),
             // depth_mm = actual angle [°], limit_mm = tool maximum [°].
-            ViolationKind::HelixTooSteep => format!(
-                "Helix-Einfahrt zu steil: {:.2}° > max. Rampenwinkel {:.2}° des Werkzeugs bei ({:.1}, {:.1}, {:.1})",
-                self.depth_mm, self.limit_mm, p.x, p.y, p.z
+            ViolationKind::HelixTooSteep => t!(
+                "engagement.helix_steep",
+                angle = format!("{:.2}", self.depth_mm),
+                limit = format!("{:.2}", self.limit_mm),
+                x = x,
+                y = y,
+                z = z
             ),
             // limit_mm = safety distance tool edge → stock.
-            ViolationKind::OutsideTooClose => format!(
-                "Absenken neben dem Rohteil zu nah: Werkzeugkante weniger als {:.1} mm vom Rohteil (Sicherheitsabstand Einfahrt von außen) bei ({:.1}, {:.1}, {:.1})",
-                self.limit_mm, p.x, p.y, p.z
-            ),
+            ViolationKind::OutsideTooClose => {
+                t!("engagement.outside_close", limit = format!("{:.1}", self.limit_mm), x = x, y = y, z = z)
+            }
             // depth_mm = actual Dh/Dc [%], limit_mm = limit [%].
-            ViolationKind::HelixDiameter => format!(
-                "Helix-Ø außerhalb des Werkzeugbereichs: Dh = {:.0} % von Dc (Grenze {:.0} %) bei ({:.1}, {:.1}, {:.1})",
-                self.depth_mm, self.limit_mm, p.x, p.y, p.z
+            ViolationKind::HelixDiameter => t!(
+                "engagement.helix_diameter",
+                pct = format!("{:.0}", self.depth_mm),
+                limit = format!("{:.0}", self.limit_mm),
+                x = x,
+                y = y,
+                z = z
             ),
         }
     }

@@ -87,7 +87,7 @@ impl ProgramFrame {
 /// Join released sections into one program.
 pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Result<String, String> {
     if sections.is_empty() {
-        return Err("Programm ohne Operation".into());
+        return Err(t!("nc.no_operation").into());
     }
     let mut out = String::new();
     let _ = writeln!(out, "( cam-develop program: {} operations, LinuxCNC )", sections.len());
@@ -101,13 +101,18 @@ pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Res
         if let Some(theta) = s.rotary {
             if let Some((lo, hi)) = frame.limits_deg {
                 if theta < lo - 1e-9 || theta > hi + 1e-9 {
-                    return Err(format!("Drehlage {theta:.3}° außerhalb der Achsgrenzen {lo:.1}°…{hi:.1}°"));
+                    return Err(t!(
+                        "nc.rotary_outside_limits",
+                        theta = format!("{theta:.3}"),
+                        lo = format!("{lo:.1}"),
+                        hi = format!("{hi:.1}")
+                    ));
                 }
             } else {
-                return Err("Drehachse ohne bekannte Verfahrgrenzen — Programm gesperrt".into());
+                return Err(t!("nc.rotary_no_limits").into());
             }
             if a_now.is_none_or(|a| (a - theta).abs() > 1e-9) {
-                let word = frame.a_word(theta).ok_or("Drehlage ohne eingerichtete Drehachse")?;
+                let word = frame.a_word(theta).ok_or(t!("nc.rotary_no_axis"))?;
                 if i == 0 {
                     out.push_str("M5\nM9\n");
                     out.push_str(&frame.retract());
@@ -123,7 +128,7 @@ pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Res
             }
         }
         let body = s.text.trim_end();
-        let body = body.strip_suffix("M2").ok_or("Abschnitt endet nicht mit M2")?;
+        let body = body.strip_suffix("M2").ok_or(t!("nc.section_no_m2"))?;
         out.push_str(body.trim_end());
         out.push('\n');
     }
@@ -157,7 +162,7 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
     let a_letter = frame.rotary_axis.map(|n| n.label().chars().next().unwrap_or('A'));
     for (no, raw) in text.lines().enumerate() {
         let line_no = no + 1;
-        let err = |m: String| format!("Programm Zeile {line_no}: {m}");
+        let err = |m: String| t!("nc.line_error", line = line_no, m = m);
         if raw.trim_start().starts_with(SECTION_MARK) {
             parsed.push(Parsed::default());
             continue;
@@ -186,7 +191,7 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         if in_if {
             // The conditional first-approach lift: only `G0 Z…` above the work.
             if !(toks.len() == 2 && toks[0] == "G0" && toks[1].starts_with('Z')) {
-                return Err(err(format!("unerwartete Zeile im Anfahrblock: {}", raw.trim())));
+                return Err(err(t!("nc.unexpected_approach_line", line = raw.trim())));
             }
             continue;
         }
@@ -200,8 +205,8 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                     0 => motion = MotionType::Rapid,
                     1 => motion = MotionType::Feed,
                     53 => g53 = true,
-                    2 | 3 => return Err(err("G2/G3 im Programm".into())),
-                    20 | 91 | 61 | 41 | 42 => return Err(err(format!("G{} nicht erlaubt", g as u32))),
+                    2 | 3 => return Err(err(t!("nc.arcs").into())),
+                    20 | 91 | 61 | 41 | 42 => return Err(err(t!("nc.g_not_allowed", g = g as u32))),
                     54..=59 => slot = WcsSlot::from_index((g as usize) - 54),
                     _ => {}
                 }
@@ -226,38 +231,38 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                 }
             } else if let Some(c) = t.chars().next().filter(|c| matches!(c, 'A' | 'B' | 'C')) {
                 if Some(c) != a_letter {
-                    return Err(err(format!("Achse {c} ist nicht die Drehachse der Maschine")));
+                    return Err(err(t!("nc.not_rotary_axis", c = c)));
                 }
                 a_word = word(t, c);
             }
         }
         if let Some(h) = h_word {
             if Some(h) != tool {
-                return Err(err(format!("G43 H{h} passt nicht zum Werkzeug T{tool:?}")));
+                return Err(err(t!("nc.h_mismatch", h = h, tool = format!("{tool:?}"))));
             }
         }
         if g53 {
             // Machine coordinates: only the retract along Z.
             if motion != MotionType::Rapid || toks.iter().any(|t| t.starts_with('X') || t.starts_with('Y')) || a_word.is_some() {
-                return Err(err("G53 nur als Rückzug G0 Z".into()));
+                return Err(err(t!("nc.g53_only_retract").into()));
             }
             retracted = true;
             continue;
         }
         if let Some(a) = a_word {
             if xyz || motion != MotionType::Rapid || spindle_on || !retracted {
-                return Err(err("Drehachse bewegt sich nicht allein, bei laufender Spindel oder ohne Rückzug".into()));
+                return Err(err(t!("nc.rotary_move_unsafe").into()));
             }
             let theta = if frame.reversed { -a } else { a };
             match frame.limits_deg {
                 Some((lo, hi)) if theta >= lo - 1e-9 && theta <= hi + 1e-9 => {}
-                _ => return Err(err(format!("Drehlage {theta:.3}° außerhalb der Achsgrenzen"))),
+                _ => return Err(err(t!("nc.rotary_outside", theta = format!("{theta:.3}")))),
             }
             a_now = Some(theta);
             continue;
         }
         if xyz {
-            let cur = parsed.last_mut().ok_or_else(|| err("Bewegung vor dem ersten Abschnitt".into()))?;
+            let cur = parsed.last_mut().ok_or_else(|| err(t!("nc.move_before_section").into()))?;
             if cur.points.is_empty() {
                 cur.slot = slot;
                 cur.a = a_now;
@@ -269,7 +274,7 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         }
     }
     if parsed.len() != sections.len() {
-        return Err(format!("Programm hat {} Abschnitte, erwartet {}", parsed.len(), sections.len()));
+        return Err(t!("nc.section_count", n = parsed.len(), expected = sections.len()));
     }
     for (i, (p, s)) in parsed.iter().zip(sections).enumerate() {
         let n = i + 1;
@@ -280,23 +285,25 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                 (p.points[0].position.x - f.position.x).abs() < 1e-12 && (p.points[0].position.y - f.position.y).abs() < 1e-12
             });
         if !ok_approach {
-            return Err(format!("Abschnitt {n}: Bewegungen weichen von der freigegebenen Bahn ab (Anzahl/Anfahrt)"));
+            return Err(t!("nc.section_moves_differ", n = n));
         }
         for (a, b) in p.points[1..].iter().zip(&s.wcs_points) {
             if a.motion != b.motion || (a.position - b.position).length() > 1e-12 {
-                return Err(format!("Abschnitt {n}: Bewegung weicht von der freigegebenen Bahn ab"));
+                return Err(t!("nc.section_move_differs", n = n));
             }
         }
         if s.slot.is_some() && p.slot != s.slot {
-            return Err(format!("Abschnitt {n}: Nullpunkt {:?} statt {:?}", p.slot, s.slot));
+            return Err(t!("nc.section_offset", n = n, got = format!("{:?}", p.slot), want = format!("{:?}", s.slot)));
         }
         match (s.rotary, p.a) {
             (Some(t), Some(a)) if (t - a).abs() <= 1e-9 => {}
             (None, _) => {}
-            _ => return Err(format!("Abschnitt {n}: Drehlage {:?} statt {:?}", p.a, s.rotary)),
+            _ => {
+                return Err(t!("nc.section_rotary", n = n, got = format!("{:?}", p.a), want = format!("{:?}", s.rotary)))
+            }
         }
         if frame.m6 && s.tool.is_some() && p.tool != s.tool {
-            return Err(format!("Abschnitt {n}: Werkzeug T{:?} statt T{:?}", p.tool, s.tool));
+            return Err(t!("nc.section_tool", n = n, got = format!("{:?}", p.tool), want = format!("{:?}", s.tool)));
         }
     }
     Ok(())

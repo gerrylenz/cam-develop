@@ -34,10 +34,7 @@ impl PocketRegion {
         let poly = job.feature.boundary_polyline.clone();
         let boundary_from_polyline = poly.len() >= 3;
         if !boundary_from_polyline {
-            notes.push(
-                "Keine Outer-Polyline — Broadphase aus Feature-Bounds/Primary (nicht als exakte Kontur)"
-                    .into(),
-            );
+            notes.push(t!("pocket.region.no_outer").into());
         }
         let islands: Vec<_> = job
             .islands
@@ -50,9 +47,11 @@ impl PocketRegion {
             })
             .collect();
         for isl in &islands {
-            notes.push(format!(
-                "Insel/Boss '{}' r={:.2} h={:.2} — Keepout, kein Pocket-Material",
-                isl.name, isl.radius, isl.height
+            notes.push(t!(
+                "pocket.region.island",
+                name = isl.name,
+                r = format!("{:.2}", isl.radius),
+                h = format!("{:.2}", isl.height)
             ));
         }
         let broadphase_aabb = if let Some(bb) = job.feature.bounds {

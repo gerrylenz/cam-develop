@@ -82,7 +82,7 @@ pub fn candidate_contour_reverse(
             extra_retracts: 0,
             changed_segments: req.original.points.len().saturating_sub(1) as u32,
         },
-        notes: vec!["Contour Richtungsumkehr".into()],
+        notes: vec![t!("replan.kind.contour_reverse").into()],
         residual_region_mm: coverage.residual_feed_mm,
     })
 }
@@ -228,7 +228,7 @@ pub fn candidate_contour_split_skip(
             extra_retracts: 1,
             changed_segments: 1,
         },
-        notes: vec!["Split/Skip: kollidierender Feed entfernt — Restbereich ausgewiesen".into()],
+        notes: vec![t!("replan.note.split_skip").into()],
         residual_region_mm: coverage.residual_feed_mm,
     })
 }

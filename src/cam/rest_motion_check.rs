@@ -188,7 +188,7 @@ impl RestMotionState {
                 crate::cam::collision::result::CollisionHitDetail {
                     verdict,
                     partner: CollisionPartnerKind::RestMaterial,
-                    partner_name: "Restmaterial".into(),
+                    partner_name: t!("rest.motion_check.remaining_stock").into(),
                     tool_part: part,
                     position_mm: pos,
                     pose: pos.map(|p| ToolPose3d::new(p, axis)),
@@ -202,21 +202,21 @@ impl RestMotionState {
                 0,
                 motion,
                 tol,
-                vec!["Restmaterial".into()],
+                vec![t!("rest.motion_check.remaining_stock").into()],
                 parts.clone(),
                 t0.elapsed().as_secs_f64() * 1000.0,
             )
         };
         let why = if path.points.len() < 2 {
-            Some("Werkzeugbahn hat weniger als 2 Punkte")
+            Some(t!("rest.motion_check.few_points"))
         } else if axis == DVec3::ZERO {
-            Some("Werkzeugachse ungültig")
+            Some(t!("rest.motion_check.bad_axis"))
         } else if !path.points.iter().all(|p| p.position.is_finite()) {
-            Some("ungültige Koordinaten")
+            Some(t!("rest.motion_check.bad_coords"))
         } else if !RemovalProfile::from_tool(tool).is_supported_for_rest3d() {
-            Some("Werkzeugform für Restmaterial nicht unterstützt")
+            Some(t!("rest.motion_check.unsupported_shape"))
         } else if !asm.full_assembly_clear_supported() {
-            Some("Werkzeug-/Haltergeometrie unvollständig")
+            Some(t!("rest.motion_check.assembly_incomplete"))
         } else {
             None
         };
@@ -228,7 +228,7 @@ impl RestMotionState {
                 None,
                 MotionContext::Unknown,
                 0,
-                format!("Uncertain: Restmaterialprüfung nicht möglich — {why}"),
+                t!("rest.motion_check.uncertain", why = why),
             );
         }
 
@@ -256,7 +256,6 @@ impl RestMotionState {
                 }
                 if let Some(p) = self.hit(a, b, axis, s, cone, &mut samples) {
                     let part = part_of(s.component);
-                    let what = if rapid { "Eilgang" } else { "Vorschub" };
                     return reject(
                         CollisionVerdict::Collision,
                         part,
@@ -264,13 +263,23 @@ impl RestMotionState {
                         Some(i.saturating_sub(1)),
                         if rapid { MotionContext::Rapid } else { MotionContext::Feed },
                         samples,
-                        format!(
-                            "Kollision: {} im {what} im Restmaterial bei ({:.2}, {:.2}, {:.2})",
-                            s.component.label_de(),
-                            p.x,
-                            p.y,
-                            p.z
-                        ),
+                        if rapid {
+                            t!(
+                                "rest.motion_check.collision_rapid",
+                                part = s.component.label_de(),
+                                x = format!("{:.2}", p.x),
+                                y = format!("{:.2}", p.y),
+                                z = format!("{:.2}", p.z)
+                            )
+                        } else {
+                            t!(
+                                "rest.motion_check.collision_feed",
+                                part = s.component.label_de(),
+                                x = format!("{:.2}", p.x),
+                                y = format!("{:.2}", p.y),
+                                z = format!("{:.2}", p.z)
+                            )
+                        },
                     );
                 }
             }
@@ -280,7 +289,7 @@ impl RestMotionState {
             0,
             MotionContext::Unknown,
             tol,
-            vec!["Restmaterial".into()],
+            vec![t!("rest.motion_check.remaining_stock").into()],
             parts,
             t0.elapsed().as_secs_f64() * 1000.0,
         )
@@ -295,7 +304,7 @@ pub fn plate_finding(segment: usize, pos: DVec3, axis: DVec3, reason: String) ->
         crate::cam::collision::result::CollisionHitDetail {
             verdict: CollisionVerdict::Collision,
             partner: CollisionPartnerKind::Fixture,
-            partner_name: "Opferplatte".into(),
+            partner_name: t!("rest.motion_check.plate").into(),
             tool_part: AssemblyPart::Unknown,
             position_mm: Some(pos),
             pose: Some(ToolPose3d::new(pos, axis)),
@@ -309,7 +318,7 @@ pub fn plate_finding(segment: usize, pos: DVec3, axis: DVec3, reason: String) ->
         0,
         MotionContext::Unknown,
         tol,
-        vec!["Opferplatte".into()],
+        vec![t!("rest.motion_check.plate").into()],
         Vec::new(),
         0.0,
     )

@@ -28,7 +28,7 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
         return PathRepairResult::rejecting(
             RepairVerdict::Uncertain,
             analysis,
-            "Uncertain: GeometryEpoch veraltet — Reparatur verworfen",
+            t!("repair.epoch_stale"),
             0,
             vec!["epoch_mismatch".into()],
             t0.elapsed().as_secs_f64() * 1000.0,
@@ -55,7 +55,7 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
             return PathRepairResult::rejecting(
                 RepairVerdict::Unsupported,
                 analysis,
-                "Unsupported: Werkzeug-/Szenengeometrie — keine Reparatur",
+                t!("repair.unsupported"),
                 0,
                 Vec::new(),
                 t0.elapsed().as_secs_f64() * 1000.0,
@@ -65,7 +65,7 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
             return PathRepairResult::rejecting(
                 RepairVerdict::Uncertain,
                 analysis,
-                "Uncertain: Originalbahn unsicher — keine automatische Freigabe/Reparatur",
+                t!("repair.original_uncertain"),
                 0,
                 Vec::new(),
                 t0.elapsed().as_secs_f64() * 1000.0,
@@ -95,7 +95,7 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
         return PathRepairResult::rejecting(
             RepairVerdict::Unrepairable,
             analysis,
-            "Unrepairable: keine sicheren MVP-Kandidaten (Feed-Neuplanung/5-Achsen nicht freigegeben)",
+            t!("repair.no_candidates"),
             0,
             Vec::new(),
             t0.elapsed().as_secs_f64() * 1000.0,
@@ -124,11 +124,11 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
         // Check if any candidate introduced a *new* transition collision — still Unrepairable.
         let msg = if rejected
             .iter()
-            .any(|r| r.contains("Übergang") || r.contains("Kollision"))
+            .any(|r| r.contains(t!("repair.transition_word")) || r.contains(CollisionVerdict::Collision.label_de()))
         {
-            "Unrepairable: alle Kandidaten scheitern an vollständiger Revalidierung"
+            t!("repair.all_fail_revalidation")
         } else {
-            "Unrepairable: alle Reparaturkandidaten kollidieren oder sind unsicher"
+            t!("repair.all_collide")
         };
         return PathRepairResult::rejecting(
             RepairVerdict::Unrepairable,

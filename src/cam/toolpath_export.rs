@@ -20,21 +20,43 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum ToolpathExportError {
-    #[error("Datei schreiben: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("Bahn hat keine Punkte")]
+    Io(std::io::Error),
     Empty,
-    #[error("Nicht 3-Achs-ausführbar: {0}")]
     NotMachineExecutable(String),
-    #[error("Ungültiger WCS: {0}")]
     InvalidWcs(String),
-    #[error("Sicherheitsfreigabe: {0}")]
     Safety(String),
     /// Refusal of the export gates; the text says what is missing.
-    #[error("{0}")]
     Refused(String),
+}
+
+impl std::fmt::Display for ToolpathExportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => f.write_str(&t!("export.err.io", e = e)),
+            Self::Empty => f.write_str(t!("export.err.empty")),
+            Self::NotMachineExecutable(m) => f.write_str(&t!("export.err.not_3axis", m = m)),
+            Self::InvalidWcs(m) => f.write_str(&t!("export.err.invalid_wcs", m = m)),
+            Self::Safety(m) => f.write_str(&t!("export.err.safety", m = m)),
+            Self::Refused(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for ToolpathExportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for ToolpathExportError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
 }
 
 #[cfg(test)]
@@ -59,7 +81,7 @@ pub fn assert_machine_executable_for_export(
             m.messages
                 .first()
                 .cloned()
-                .unwrap_or_else(|| "Approach ≠ Setup-Spindel".into()),
+                .unwrap_or_else(|| t!("export.approach_not_spindle").into()),
         ))
     }
 }
@@ -77,10 +99,10 @@ pub fn assert_setup_rotary_exportable(
     if kin.postprocessor_rotary_output {
         return Ok(());
     }
-    Err(ToolpathExportError::NotMachineExecutable(format!(
-        "positionierte 3+1-Aufspannung {}={:.3}°: Postprozessor gibt keine Rotationsachse/Klemmung aus — Export gesperrt",
-        pos.axis.label(),
-        pos.angle_deg
+    Err(ToolpathExportError::NotMachineExecutable(t!(
+        "export.rotary_not_output",
+        axis = pos.axis.label(),
+        angle = format!("{:.3}", pos.angle_deg)
     )))
 }
 
@@ -171,7 +193,7 @@ pub fn checked_export_text(
         let new = text.replacen(ef::PLANE_LINE, &with, 1);
         if new == text {
             return Err(ToolpathExportError::Safety(
-                "Nullpunkt konnte nicht ausgegeben werden".into(),
+                t!("export.offset_not_written").into(),
             ));
         }
         text = new;
@@ -186,7 +208,7 @@ pub fn checked_export_text(
             .all(|(a, b)| a.motion == b.motion && (a.position - b.position).length() <= 1e-12);
     if !same || !ef::export_text_has_forbidden_motion(&text).is_empty() {
         return Err(ToolpathExportError::Safety(
-            "geschriebener Text weicht von der geprüften Bahn ab".into(),
+            t!("export.text_differs").into(),
         ));
     }
     // Program frame last: it only adds its own lines around the verified moves.

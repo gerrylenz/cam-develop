@@ -69,12 +69,14 @@ fn cylindrical_boss_from_face(
     let diameter = r * 2.0;
     let id = FeatureId(ids.next());
     let name = if let Some(ir) = inner_r {
-        format!(
-            "Zapfen Ø{diameter:.1}×{depth:.1} (Bohrung Ø{:.1})",
-            ir * 2.0
+        t!(
+            "recognition.boss_with_hole",
+            d = format!("{diameter:.1}"),
+            depth = format!("{depth:.1}"),
+            hole = format!("{:.1}", ir * 2.0)
         )
     } else {
-        format!("Zapfen Ø{diameter:.1}×{depth:.1}")
+        t!("recognition.boss", d = format!("{diameter:.1}"), depth = format!("{depth:.1}"))
     };
     let mut face_ids = vec![face.id, cap.id];
     face_ids.sort_by_key(|f| f.0);

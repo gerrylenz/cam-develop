@@ -237,9 +237,11 @@ pub fn generate_go_around_candidates(
                 extra_retracts: 1,
                 changed_segments: 1,
             },
-            notes: vec![format!(
-                "Umfahren offset={oi} clear_h={clear_h:.3} partner={}",
-                info.partner_name
+            notes: vec![t!(
+                "repair.go_around_note",
+                offset = oi,
+                clear_h = format!("{clear_h:.3}"),
+                partner = info.partner_name
             )],
             replaced_original_segments: vec![info.segment_index],
         });
@@ -312,10 +314,7 @@ pub fn generate_split_candidates(
             extra_retracts: 1,
             changed_segments: 1,
         },
-        notes: vec![format!(
-            "Split vor Segment {} · clear_h={clear_h:.3}",
-            info.segment_index
-        )],
+        notes: vec![t!("repair.split_note", seg = info.segment_index, clear_h = format!("{clear_h:.3}"))],
         replaced_original_segments: vec![info.segment_index],
     }]
 }
@@ -338,7 +337,7 @@ pub fn generate_alternative_approach(
     let mut cands = generate_go_around_candidates(req, analysis);
     for c in &mut cands {
         c.strategy = RepairStrategy::AlternativeApproach;
-        c.notes.push("Alternative Anfahrt (Luft)".into());
+        c.notes.push(t!("repair.alt_approach_note").into());
     }
     cands
 }

@@ -614,7 +614,7 @@ fn placed_sites(
     // One occurrence of the part placed in a way not read: the part is not
     // matched at all (fail-closed, no partial guess).
     if reps.iter().any(|&r| m.same_frame(r, edges).iter().any(|x| unreadable.contains(x))) {
-        return Err(format!("#{item}: Lage des Teils in der Baugruppe nicht bestimmbar (Platzierung nicht lesbar)"));
+        return Err(t!("cad.thread.placement_unreadable", item = item));
     }
     for rep in reps {
         for x in m.placements(rep, edges, &mut Vec::new(), &mut placed) {
@@ -624,7 +624,7 @@ fn placed_sites(
         }
     }
     if !placed {
-        return Err(format!("#{item}: Lage des Teils in der Baugruppe nicht bestimmbar"));
+        return Err(t!("cad.thread.placement_unknown", item = item));
     }
     Ok(ms
         .into_iter()
@@ -657,7 +657,7 @@ pub fn scan_text(text: &str) -> StepThreadScan {
         let Some(spec) = parse_designation(&raw) else { continue };
         let defs = m.definitions_of_text(id);
         if defs.is_empty() {
-            scan.skipped.push(format!("„{}“: keine Zuordnung zu Geometrie in der Datei", clean(&raw)));
+            scan.skipped.push(t!("cad.thread.no_geometry", text = clean(&raw)));
             continue;
         }
         if !seen_defs.insert(defs.clone()) {
@@ -677,13 +677,13 @@ pub fn scan_text(text: &str) -> StepThreadScan {
                 if let Some(s) = site {
                     match placed_sites(&m, item, s, &edges, scan.assembly) {
                         Ok(v) => v.into_iter().for_each(|s| push_site(&mut sites, s)),
-                        Err(e) => scan.skipped.push(format!("„{}“ {e}", clean(&raw))),
+                        Err(e) => scan.skipped.push(t!("cad.thread.skipped", text = clean(&raw), e = e)),
                     }
                 }
             }
         }
         if sites.is_empty() {
-            scan.skipped.push(format!("„{}“: keine zylindrische Fläche / kein Gewindezylinder", clean(&raw)));
+            scan.skipped.push(t!("cad.thread.no_cylinder", text = clean(&raw)));
             continue;
         }
         scan.threads.push(StepThread { spec, sites });
@@ -699,7 +699,7 @@ pub fn scan_text(text: &str) -> StepThreadScan {
             continue;
         }
         let Some(site) = m.curve_set_site(id) else {
-            scan.skipped.push(format!("„{name}“ #{id}: ohne Kreis"));
+            scan.skipped.push(t!("cad.thread.no_circle", text = name, id = id));
             continue;
         };
         let d = 2.0 * site.radius;
@@ -710,7 +710,7 @@ pub fn scan_text(text: &str) -> StepThreadScan {
             coarse_pitch((d * 1000.0).round() / 1000.0).map(|p| (ThreadSeries::Metric, p))
         };
         let Some((series, pitch)) = guess else {
-            scan.skipped.push(format!("Gewindezylinder Ø{d:.3} ohne Steigung und ohne Regelgewinde"));
+            scan.skipped.push(t!("cad.thread.no_pitch", d = format!("{d:.3}")));
             continue;
         };
         let spec = StepThreadSpec { series, nominal_d: d, pitch, pitch_assumed: true, count: 1, text: None, class: None };
@@ -718,7 +718,7 @@ pub fn scan_text(text: &str) -> StepThreadScan {
         let placed = match placed_sites(&m, id, site, &edges, scan.assembly) {
             Ok(v) => v,
             Err(e) => {
-                scan.skipped.push(format!("„{name}“ {e}"));
+                scan.skipped.push(t!("cad.thread.skipped", text = name, e = e));
                 continue;
             }
         };

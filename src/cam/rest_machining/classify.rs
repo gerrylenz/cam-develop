@@ -29,14 +29,14 @@ pub enum RestSurfaceClass {
 impl RestSurfaceClass {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Compact => "kompakt",
-            Self::Concave => "konkav",
-            Self::Elongated => "länglich",
-            Self::SmallIsland => "kleine Insel",
-            Self::Deep => "tief",
-            Self::NarrowStrip => "schmaler Streifen",
-            Self::Mixed => "gemischt",
-            Self::Unclassified => "unklassifiziert",
+            Self::Compact => t!("rest.classify.compact"),
+            Self::Concave => t!("rest.classify.concave"),
+            Self::Elongated => t!("rest.classify.elongated"),
+            Self::SmallIsland => t!("rest.classify.small_island"),
+            Self::Deep => t!("rest.classify.deep"),
+            Self::NarrowStrip => t!("rest.classify.narrow_strip"),
+            Self::Mixed => t!("rest.classify.mixed"),
+            Self::Unclassified => t!("rest.classify.unclassified"),
         }
     }
 
@@ -107,17 +107,17 @@ pub enum RestReachability {
 impl RestReachability {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Reachable => "erreichbar",
-            Self::PresentUnreachable => "vorhanden, nicht erreichbar",
-            Self::ToolTooLarge => "Werkzeug zu groß",
-            Self::DepthInaccessible => "Tiefe nicht zugänglich",
-            Self::GeometryBlocked => "Geometrie blockiert",
-            Self::BlockedByWorkpiece => "durch Werkstück blockiert",
-            Self::BlockedByRestMaterial => "durch Restmaterial blockiert",
-            Self::ShaftCollision => "Schaftkollision",
-            Self::HolderCollision => "Halterkollision",
-            Self::Unknown => "Zugänglichkeit unbekannt",
-            Self::None => "kein Restmaterial",
+            Self::Reachable => t!("rest.classify.reachable"),
+            Self::PresentUnreachable => t!("rest.classify.present_unreachable"),
+            Self::ToolTooLarge => t!("rest.classify.tool_too_large"),
+            Self::DepthInaccessible => t!("rest.classify.depth_inaccessible"),
+            Self::GeometryBlocked => t!("rest.classify.geometry_blocked"),
+            Self::BlockedByWorkpiece => t!("rest.classify.blocked_workpiece"),
+            Self::BlockedByRestMaterial => t!("rest.classify.blocked_rest"),
+            Self::ShaftCollision => t!("rest.classify.shaft_collision"),
+            Self::HolderCollision => t!("rest.classify.holder_collision"),
+            Self::Unknown => t!("rest.classify.access_unknown"),
+            Self::None => t!("rest.classify.no_rest"),
         }
     }
 

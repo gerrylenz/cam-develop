@@ -5,7 +5,7 @@ use crate::scene::object_id::{FeatureId, OperationId};
 /// chamfer depth is taken in levels ≤ the stepdown. Entry by ramp along the
 /// path. Width / tip offset from [`super::ChamferParams`] (0.5 / 0.5 mm).
 pub fn chamfer_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
-    let mut op = CamOperation::base(id, OperationKind::Chamfering, "Fasen", feature_id);
+    let mut op = CamOperation::base(id, OperationKind::Chamfering, OperationKind::Chamfering.label(), feature_id);
     op.depth = 0.0;
     op.stepdown = 1.0;
     op.stepover = 0.0;

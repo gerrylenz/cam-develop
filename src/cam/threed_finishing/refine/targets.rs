@@ -157,7 +157,7 @@ pub fn extract_refinement_targets(q: &FinishingQualityReport) -> TargetExtractio
                     action: RefineAction::NonePossible,
                     uncertain: true,
                     reason_if_blocked: Some(
-                        "BoundaryUncertain — keine positive Verfeinerungsfreigabe".into(),
+                        t!("finish3d.refine.boundary_uncertain").into(),
                     ),
                     quality_version: ver.clone(),
                     plan_priority: None,
@@ -249,7 +249,7 @@ pub fn extract_refinement_targets(q: &FinishingQualityReport) -> TargetExtractio
                     action: RefineAction::NonePossible,
                     uncertain: false,
                     reason_if_blocked: Some(
-                        "werkzeuggeometrisch / Keep-out nicht erreichbar — keine Scheinspur".into(),
+                        t!("finish3d.refine.unreachable_no_fake").into(),
                     ),
                     quality_version: ver.clone(),
                     plan_priority: None,
@@ -344,7 +344,7 @@ pub fn extract_refinement_targets(q: &FinishingQualityReport) -> TargetExtractio
                 action: RefineAction::NonePossible,
                 uncertain: true,
                 reason_if_blocked: Some(
-                    "RestVolume3D-Zellauflösung unzureichend — keine Occupancy-Freigabe".into(),
+                    t!("finish3d.refine.resolution_insufficient").into(),
                 ),
                 quality_version: ver.clone(),
                 plan_priority: None,
@@ -449,7 +449,7 @@ pub fn extract_refinement_targets(q: &FinishingQualityReport) -> TargetExtractio
     let n_refinable = targets.iter().filter(|t| t.class.refinable()).count();
     let n_blocked = targets.len() - n_refinable;
     if n_refinable == 0 {
-        messages.push("keine verfeinerbaren Ziele".into());
+        messages.push(t!("finish3d.refine.no_targets").into());
     }
     TargetExtraction {
         targets,

@@ -21,11 +21,11 @@ pub enum PocketContourStatus {
 impl PocketContourStatus {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::PocketGeometryValid => "Pocket-Kontur gültig",
-            Self::PocketGeometryOpen => "Pocket-Kontur offen",
-            Self::PocketGeometrySelfIntersecting => "Pocket-Kontur selbstüberschneidend",
-            Self::PocketTopologyInvalid => "Pocket-Topologie ungültig",
-            Self::PocketGeometryInsufficient => "Pocket-Geometrie unzureichend",
+            Self::PocketGeometryValid => t!("rest.silhouette.valid"),
+            Self::PocketGeometryOpen => t!("rest.silhouette.open"),
+            Self::PocketGeometrySelfIntersecting => t!("rest.silhouette.self_intersecting"),
+            Self::PocketTopologyInvalid => t!("rest.silhouette.topology"),
+            Self::PocketGeometryInsufficient => t!("rest.silhouette.insufficient"),
         }
     }
 
@@ -68,7 +68,7 @@ pub fn extract_rest_region(
             outer: Vec::new(),
             inners: Vec::new(),
             status: PocketContourStatus::PocketGeometryInsufficient,
-            notes: vec!["Leere Spaltenmaske".into()],
+            notes: vec![t!("rest.silhouette.empty_mask").into()],
             extract_ms: t0.elapsed().as_secs_f64() * 1000.0,
             outer_area_mm2: 0.0,
             concave: false,
@@ -91,7 +91,7 @@ pub fn extract_rest_region(
             outer: Vec::new(),
             inners: Vec::new(),
             status: PocketContourStatus::PocketGeometryInsufficient,
-            notes: vec!["Keine Konturschleifen".into()],
+            notes: vec![t!("rest.silhouette.no_loops").into()],
             extract_ms: t0.elapsed().as_secs_f64() * 1000.0,
             outer_area_mm2: 0.0,
             concave: false,
@@ -136,9 +136,7 @@ pub fn extract_rest_region(
         }
         let c = centroid_xy(loop_xy);
         if !point_in_poly(c.0, c.1, &outer_xy) {
-            notes.push(format!(
-                "Schleife {i} liegt nicht in Außenkontur — verworfen"
-            ));
+            notes.push(t!("rest.silhouette.loop_outside", i = i));
             continue;
         }
         let mut inner = loop_xy.clone();
@@ -195,32 +193,32 @@ fn validate_topology(
     let mut notes = Vec::new();
     if outer.len() < 4 {
         // closed loop needs ≥3 segments → ≥4 points with close
-        notes.push("Außenkontur < 3 Segmente".into());
+        notes.push(t!("rest.silhouette.outer_short").into());
         return (PocketContourStatus::PocketGeometryInsufficient, notes);
     }
     if !is_closed_xy(outer) {
-        notes.push("Außenkontur nicht geschlossen".into());
+        notes.push(t!("rest.silhouette.outer_open").into());
         return (PocketContourStatus::PocketGeometryOpen, notes);
     }
     if has_degenerate_segments(outer) {
-        notes.push("Außenkontur: degenerierte Segmente".into());
+        notes.push(t!("rest.silhouette.outer_degenerate").into());
         return (PocketContourStatus::PocketTopologyInvalid, notes);
     }
     if self_intersects_xy(outer) {
-        notes.push("Außenkontur selbstüberschneidend".into());
+        notes.push(t!("rest.silhouette.outer_self").into());
         return (PocketContourStatus::PocketGeometrySelfIntersecting, notes);
     }
     for (i, inner) in inners.iter().enumerate() {
         if inner.len() < 4 || !is_closed_xy(inner) {
-            notes.push(format!("Innenkontur {i} offen/zu kurz"));
+            notes.push(t!("rest.silhouette.inner_open", i = i));
             return (PocketContourStatus::PocketGeometryOpen, notes);
         }
         if has_degenerate_segments(inner) {
-            notes.push(format!("Innenkontur {i}: degenerierte Segmente"));
+            notes.push(t!("rest.silhouette.inner_degenerate", i = i));
             return (PocketContourStatus::PocketTopologyInvalid, notes);
         }
         if self_intersects_xy(inner) {
-            notes.push(format!("Innenkontur {i} selbstüberschneidend"));
+            notes.push(t!("rest.silhouette.inner_self", i = i));
             return (PocketContourStatus::PocketGeometrySelfIntersecting, notes);
         }
     }

@@ -59,9 +59,9 @@ fn unsupported_or_uncertain_preflight(
     let parts = parts_checked(assembly);
     if !assembly.cutting_geometry_supported() {
         let reason = if assembly.family.is_none() {
-            "Unsupported: Werkzeugfamilie nicht modelliert — keine Clear-Freigabe"
+            t!("collision.family_unsupported")
         } else {
-            "Unsupported: Schneidengeometrie unvollständig — keine Clear-Freigabe"
+            t!("collision.cutting_incomplete")
         };
         return Some(CollisionResult::rejecting(
             if assembly.family.is_none() {
@@ -72,7 +72,7 @@ fn unsupported_or_uncertain_preflight(
             CollisionHitDetail {
                 verdict: CollisionVerdict::Unsupported,
                 partner: CollisionPartnerKind::Unknown,
-                partner_name: "Werkzeug".into(),
+                partner_name: t!("collision.partner_tool").into(),
                 tool_part: AssemblyPart::Cutting,
                 position_mm: None,
                 pose: None,
@@ -97,7 +97,7 @@ fn unsupported_or_uncertain_preflight(
             CollisionHitDetail {
                 verdict: CollisionVerdict::Uncertain,
                 partner: CollisionPartnerKind::Unknown,
-                partner_name: "Szene".into(),
+                partner_name: t!("collision.partner_scene").into(),
                 tool_part: AssemblyPart::Unknown,
                 position_mm: None,
                 pose: None,
@@ -105,7 +105,7 @@ fn unsupported_or_uncertain_preflight(
                 min_distance_mm: None,
                 safety_clearance_mm: tol.safety_clearance_mm,
                 geometry_tol_mm: tol.contact_pad_mm(),
-                reason: format!("Uncertain: {msg}"),
+                reason: t!("collision.uncertain", msg = msg),
             },
             0,
             0,
@@ -123,7 +123,7 @@ fn unsupported_or_uncertain_preflight(
             CollisionHitDetail {
                 verdict: CollisionVerdict::Uncertain,
                 partner: CollisionPartnerKind::Unknown,
-                partner_name: "Halter/Schaft".into(),
+                partner_name: t!("collision.partner_holder_shaft").into(),
                 tool_part: AssemblyPart::Holder,
                 position_mm: None,
                 pose: None,
@@ -131,8 +131,7 @@ fn unsupported_or_uncertain_preflight(
                 min_distance_mm: None,
                 safety_clearance_mm: tol.safety_clearance_mm,
                 geometry_tol_mm: tol.contact_pad_mm(),
-                reason: "Uncertain: Halter-/Schaftgeometrie unvollständig — keine Clear-Freigabe"
-                    .into(),
+                reason: t!("collision.holder_incomplete").into(),
             },
             0,
             0,
@@ -207,7 +206,7 @@ pub fn check_query(query: &CollisionQuery<'_>) -> CollisionResult {
                 min_distance_mm: Some(0.0),
                 safety_clearance_mm: tol.safety_clearance_mm,
                 geometry_tol_mm: tol.contact_pad_mm(),
-                reason: "AllowedCut: Schneide im erlaubten Materialeingriff".into(),
+                reason: t!("collision.allowed_cut_reason").into(),
             });
             CollisionResult {
                 verdict: CollisionVerdict::AllowedCut,
@@ -218,7 +217,7 @@ pub fn check_query(query: &CollisionQuery<'_>) -> CollisionResult {
                 tolerances: tol,
                 partners_checked: partners,
                 assembly_parts_checked: parts,
-                message: "AllowedCut: zulässiger Schneiden-Eingriff".into(),
+                message: t!("collision.allowed_cut_message").into(),
                 analyze_ms: ms,
             }
         }
@@ -288,7 +287,7 @@ pub fn check_toolpath_3d(
             CollisionHitDetail {
                 verdict: CollisionVerdict::Uncertain,
                 partner: CollisionPartnerKind::Unknown,
-                partner_name: "Bahn".into(),
+                partner_name: t!("collision.partner_path").into(),
                 tool_part: AssemblyPart::Unknown,
                 position_mm: None,
                 pose: None,
@@ -296,7 +295,7 @@ pub fn check_toolpath_3d(
                 min_distance_mm: None,
                 safety_clearance_mm: tol.safety_clearance_mm,
                 geometry_tol_mm: tol.contact_pad_mm(),
-                reason: "Uncertain: Werkzeugbahn hat weniger als 2 Punkte".into(),
+                reason: t!("collision.path_too_short").into(),
             },
             0,
             0,
@@ -363,7 +362,7 @@ pub fn check_toolpath_3d(
                         worst.verdict = CollisionVerdict::AllowedCut;
                         if let Some(h) = out.hit {
                             worst.hits.push(h);
-                            worst.message = "AllowedCut entlang der Bahn".into();
+                            worst.message = t!("collision.allowed_cut_along").into();
                         }
                     }
                     continue;
@@ -409,11 +408,11 @@ pub fn check_toolpath_3d(
     worst.checked_subdivisions = total_subs;
     worst.analyze_ms = t0.elapsed().as_secs_f64() * 1000.0;
     if matches!(worst.verdict, CollisionVerdict::Clear) {
-        worst.message = format!(
-            "Clear: {} Segmente · {} Samples · {} Unterteilungen · 3D-Assembly",
-            path.points.len().saturating_sub(1),
-            total_samples,
-            total_subs
+        worst.message = t!(
+            "collision.clear_summary",
+            segments = path.points.len().saturating_sub(1),
+            samples = total_samples,
+            subs = total_subs
         );
     }
     worst

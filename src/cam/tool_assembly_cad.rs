@@ -67,11 +67,9 @@ impl CheckedCollisionGeometry {
 
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::ExactIdenticalCylinder => "ExactBRep – geometrisch identischer Zylinder",
-            Self::ConservativeEnclosingCylinder => {
-                "ConservativeEnvelope – vollständige B-Rep-Einschließung nachgewiesen"
-            }
-            Self::Unproven => "Unknown – vollständiger Einschließungsnachweis nicht möglich",
+            Self::ExactIdenticalCylinder => t!("tool_assembly.checked_exact"),
+            Self::ConservativeEnclosingCylinder => t!("tool_assembly.conservative_proven"),
+            Self::Unproven => t!("tool_assembly.unproven_full"),
         }
     }
 
@@ -111,10 +109,10 @@ impl GeometryProvenance {
 
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::CatalogueSynthetic => "Katalogsynthese",
-            Self::VerifiedCadSolid => "verifiziertes CAD-Solid",
-            Self::CertifiedConservativeCad => "zertifiziertes CAD (konservativ)",
-            Self::UnprovenSource => "Herkunft unbewiesen",
+            Self::CatalogueSynthetic => t!("tool_assembly.prov_catalogue"),
+            Self::VerifiedCadSolid => t!("tool_assembly.prov_verified"),
+            Self::CertifiedConservativeCad => t!("tool_assembly.prov_certified"),
+            Self::UnprovenSource => t!("tool_assembly.prov_unproven"),
         }
     }
 
@@ -137,10 +135,10 @@ pub enum ToolAssemblyCadKind {
 impl ToolAssemblyCadKind {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Cutting => "Schneide",
-            Self::Shaft => "Schaft",
-            Self::Holder => "Halter",
-            Self::ToolHolder => "Werkzeugaufnahme",
+            Self::Cutting => t!("tool_assembly.kind_cutting"),
+            Self::Shaft => t!("tool_assembly.kind_shaft"),
+            Self::Holder => t!("tool_assembly.kind_holder"),
+            Self::ToolHolder => t!("tool_assembly.kind_tool_holder"),
         }
     }
 
@@ -248,7 +246,7 @@ impl ToolAssemblyCad {
             return (
                 GeometryCoverage::Unsupported,
                 false,
-                "Keine CAD-Komponenten".into(),
+                t!("tool_assembly.no_components").into(),
             );
         }
         let missing = self.missing_required();
@@ -257,14 +255,14 @@ impl ToolAssemblyCad {
             return (
                 GeometryCoverage::PartialCoverage,
                 false,
-                format!("PartialCoverage – fehlt: {}", names.join(", ")),
+                t!("tool_assembly.partial_missing", names = names.join(", ")),
             );
         }
         if !self.notes.is_empty() {
             return (
                 GeometryCoverage::PartialCoverage,
                 false,
-                format!("PartialCoverage – {}", self.notes.join("; ")),
+                t!("tool_assembly.partial_notes", notes = self.notes.join("; ")),
             );
         }
         if self
@@ -275,7 +273,7 @@ impl ToolAssemblyCad {
             return (
                 GeometryCoverage::Unsupported,
                 false,
-                "Unknown – Einschließungsnachweis nicht möglich".into(),
+                t!("tool_assembly.unproven").into(),
             );
         }
         let all_exact_verified = self.components.iter().all(|c| {
@@ -287,7 +285,7 @@ impl ToolAssemblyCad {
             return (
                 GeometryCoverage::ExactBrepContent,
                 true,
-                "ExactBRep – verifiziertes CAD-Solid ≡ Zylinder".into(),
+                t!("tool_assembly.exact_verified").into(),
             );
         }
         let all_cons_proven = self
@@ -305,20 +303,20 @@ impl ToolAssemblyCad {
             return (
                 GeometryCoverage::HeuristicToolAssembly,
                 false,
-                "HeuristicApproximation – Katalogsynthese (keine ExactBRep-Freigabe)".into(),
+                t!("tool_assembly.heuristic_catalogue").into(),
             );
         }
         if all_cons_proven {
             return (
                 GeometryCoverage::AabbEnvelope,
                 true,
-                "ConservativeEnvelope – vollständige B-Rep-Einschließung nachgewiesen".into(),
+                t!("tool_assembly.conservative_proven").into(),
             );
         }
         (
             GeometryCoverage::Unsupported,
             false,
-            "Unknown – vollständiger Einschließungsnachweis nicht möglich".into(),
+            t!("tool_assembly.unproven_full").into(),
         )
     }
 
@@ -344,9 +342,12 @@ impl ToolAssemblyCad {
     /// GUI / diagnosis lines (same source as coverage / collision binding).
     pub fn gui_lines(&self) -> Vec<String> {
         let (cov, _, reason) = self.overall_coverage();
-        let mut lines = vec![format!(
-            "Werkzeugmontage: {reason} ({}) · OCCT {ENCLOSURE_OCCT_VERSION} · algo=v{ENCLOSURE_ALGO_VERSION}",
-            cov.label_de()
+        let mut lines = vec![t!(
+            "tool_assembly.gui_head",
+            reason = reason,
+            coverage = cov.label_de(),
+            occt = ENCLOSURE_OCCT_VERSION,
+            algo = ENCLOSURE_ALGO_VERSION
         )];
         let dig = self.assembly_digest.to_hex();
         let dig_short = if dig.len() >= 12 {
@@ -354,25 +355,25 @@ impl ToolAssemblyCad {
         } else {
             dig.as_str()
         };
-        lines.push(format!("  Zertifikat-Digest: {dig_short}…"));
+        lines.push(t!("tool_assembly.gui_digest", digest = dig_short));
         for c in &self.components {
-            lines.push(format!(
-                "  {} · {} · herkunft={} · z=[{:.3},{:.3}] r={:.3} · margin={:.4} · gap={:.4} · GetIncludesGap={} · tri={} · shapeTol={}",
-                c.kind.label_de(),
-                c.checked_geometry.label_de(),
-                c.geometry_provenance.label_de(),
-                c.enclosing_z0_mm,
-                c.enclosing_z1_mm,
-                c.enclosing_radius_mm,
-                c.enclosure_tol_mm,
-                c.enclosure_bnd_gap_mm,
-                ENCLOSURE_GAP_INCLUDED_IN_GET,
-                c.enclosure_used_triangulation,
-                c.enclosure_used_shape_tolerance
+            lines.push(t!(
+                "tool_assembly.gui_component",
+                kind = c.kind.label_de(),
+                checked = c.checked_geometry.label_de(),
+                origin = c.geometry_provenance.label_de(),
+                z0 = format!("{:.3}", c.enclosing_z0_mm),
+                z1 = format!("{:.3}", c.enclosing_z1_mm),
+                r = format!("{:.3}", c.enclosing_radius_mm),
+                margin = format!("{:.4}", c.enclosure_tol_mm),
+                gap = format!("{:.4}", c.enclosure_bnd_gap_mm),
+                gap_in_get = ENCLOSURE_GAP_INCLUDED_IN_GET,
+                tri = c.enclosure_used_triangulation,
+                shape_tol = c.enclosure_used_shape_tolerance
             ));
         }
         for k in self.missing_required() {
-            lines.push(format!("  PartialCoverage – fehlt: {}", k.label_de()));
+            lines.push(format!("  {}", t!("tool_assembly.partial_missing", names = k.label_de())));
         }
         lines
     }
@@ -1266,7 +1267,7 @@ pub fn profile_from_tool_with_cad(tool: &CuttingToolSpec) -> ToolAssemblyProfile
         }
         profile
             .notes
-            .push("Werkzeugaufnahme in Haltersegment einbezogen".into());
+            .push(t!("tool_assembly.tool_holder_in_holder").into());
     }
     let (cov, _, reason) = asm.overall_coverage();
     if matches!(

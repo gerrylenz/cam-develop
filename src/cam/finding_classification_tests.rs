@@ -441,7 +441,7 @@ mod tests {
         use crate::cam::machine_kinematics::MachineFinding;
         let f: MachineFinding = serde_json::from_value(serde_json::json!({
             "feature_id": FeatureId(1), "feature_name": "x", "operation": null,
-            "reason": "y", "alternatives": [MachineFinding::ALT_ENTRY], "blocked": true
+            "reason": "y", "alternatives": [crate::i18n::tr(MachineFinding::ALT_ENTRY_KEY)], "blocked": true
         }))
         .unwrap();
         assert!(!f.from_path && f.is_from_path());

@@ -144,7 +144,13 @@ pub fn through_openings(
         };
         let mut feat = CamFeature::pocket(
             FeatureId(ids.next()),
-            format!("Durchbruch {length:.1}×{width:.1}×{depth:.1} F{}", walls[0].id.0),
+            t!(
+                "recognition.through_opening",
+                length = format!("{length:.1}"),
+                width = format!("{width:.1}"),
+                depth = format!("{depth:.1}"),
+                face = walls[0].id.0
+            ),
             body.id,
             walls[0].id,
             centre + down,

@@ -69,7 +69,7 @@ pub fn fixture_aabbs(stock: &StockBox) -> [(Aabb, &'static str); 2] {
         min: dvec3(s.max.x, cy - jaw_d * 0.5, z0),
         max: dvec3(s.max.x + jaw_w, cy + jaw_d * 0.5, z1),
     };
-    [(left, "Spannbacke −X"), (right, "Spannbacke +X")]
+    [(left, t!("machine.jaw_neg_x")), (right, t!("machine.jaw_pos_x"))]
 }
 
 /// Resolve `tisch.step` next to the binary, then under `assets/`, then project `assets/`.
@@ -127,13 +127,13 @@ pub fn chuck_step_path(own: &str) -> Option<PathBuf> {
 /// Tessellated chuck STEP in its own coordinates, cached per file.
 pub fn chuck_mesh_template(path: &Path) -> Result<RenderMeshData, String> {
     static CACHE: std::sync::Mutex<Option<(PathBuf, RenderMeshData)>> = std::sync::Mutex::new(None);
-    let mut c = CACHE.lock().map_err(|_| "Futter-Cache gesperrt".to_string())?;
+    let mut c = CACHE.lock().map_err(|_| t!("machine.chuck_cache_locked").to_string())?;
     if let Some((p, m)) = c.as_ref() {
         if p == path {
             return Ok(m.clone());
         }
     }
-    let shape = crate::cad::step_io::read_step(path).map_err(|e| format!("Futter-STEP lesen {}: {e}", path.display()))?;
+    let shape = crate::cad::step_io::read_step(path).map_err(|e| t!("machine.chuck_step_read", path = path.display(), e = e))?;
     let mesh = mesh_shape(&shape, 0.2, MeshId(0), BodyId(0), None).map_err(|e| e.to_string())?;
     *c = Some((path.to_path_buf(), mesh.clone()));
     Ok(mesh)
@@ -148,7 +148,7 @@ pub fn chuck_dims_from_model(path: &Path) -> Result<(f64, f64, f64), String> {
         .iter()
         .fold((DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
     if m.vertices.is_empty() || lo.x >= -1e-6 {
-        return Err("Futter-STEP: Achse +X, Planfläche bei X 0 erwartet (nichts hinter X 0)".into());
+        return Err(t!("machine.chuck_step_axis").into());
     }
     let d = (hi.y - lo.y).max(hi.z - lo.z);
     Ok(((d * 10.0).round() / 10.0, (-lo.x * 10.0).round() / 10.0, (hi.x.max(0.0) * 10.0).round() / 10.0))
@@ -159,8 +159,7 @@ fn tisch_mesh_template() -> Result<&'static RenderMeshData, String> {
     static MESH: OnceLock<Result<RenderMeshData, String>> = OnceLock::new();
     let stored = MESH.get_or_init(|| {
         let path = tisch_step_path().ok_or_else(|| {
-            "tisch.step nicht gefunden (assets/tisch.step neben Binary oder CAM_TISCH_STEP)"
-                .to_string()
+            t!("machine.table_step_missing").to_string()
         })?;
         load_tisch_step(&path)
     });
@@ -172,7 +171,7 @@ fn tisch_mesh_template() -> Result<&'static RenderMeshData, String> {
 
 fn load_tisch_step(path: &Path) -> Result<RenderMeshData, String> {
     let shape =
-        crate::cad::step_io::read_step(path).map_err(|e| format!("STEP lesen {}: {e}", path.display()))?;
+        crate::cad::step_io::read_step(path).map_err(|e| t!("machine.step_read", path = path.display(), e = e))?;
     // Medium deflection is enough for a prismatic T-slot plate.
     mesh_shape(&shape, 0.25, MeshId(0), BodyId(0), None).map_err(|e| e.to_string())
 }

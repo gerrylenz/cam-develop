@@ -282,7 +282,10 @@ fn thread_in_core_hole(state: &mut AppState, f: &CamFeature, series: crate::cam:
         Some(t) => {
             op.tool_id = Some(t);
             // The planner looked for the default thread of the hole.
-            op.strategy_notes.retain(|n| !n.starts_with("Kein "));
+            op.strategy_notes.retain(|n| {
+                !crate::i18n::starts_with_key(n, "planning.no_thread_mill")
+                    && !crate::i18n::starts_with_key(n, "thread.no_thread_for_hole")
+            });
             state.status = t!("feature_branch.thread_created", des = &des);
         }
         None => {

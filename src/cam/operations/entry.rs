@@ -33,125 +33,108 @@ pub fn entry_options(kind: OperationKind, tool: Option<&CuttingToolSpec>) -> Vec
         K::PocketMilling => vec![
             EntryOption {
                 lead: L::Outside,
-                label: "Von außen über die offene Seite, sonst Helix",
-                detail: "Hat die Tasche eine offene Seite (Teilrand, tiefere Nachbartasche) mit freiem \
-                         Gang davor, beginnt jede Ebene neben der Tasche: senkrecht durch Luft (neben dem \
-                         Rohteil mit Sicherheitsabstand), waagerecht hinein. Sonst — oder wenn Spannmittel, \
-                         Rohteil oder Bauteil im Weg sind — wie „Helix in der Taschenmitte“.",
+                label: t!("operations.entry.outside_open"),
+                detail: t!("operations.entry.outside_open_detail"),
             },
             EntryOption {
                 lead: L::Helix,
-                label: "Helix in der Taschenmitte",
-                detail: "Erste Ebene per Helix in der Mitte, weitere Bahnstarts per Rampe/Helix. \
-                         Mit Insel in der Mitte oder bei Spiralbahn: automatisch.",
+                label: t!("operations.entry.helix_center"),
+                detail: t!("operations.entry.helix_center_detail"),
             },
             EntryOption {
                 lead: L::Ramp,
-                label: "Rampe in der Taschenmitte",
-                detail: "Erste Ebene per Rampe durch die Mitte, weitere Bahnstarts per Rampe/Helix. \
-                         Mit Insel in der Mitte oder bei Spiralbahn: automatisch.",
+                label: t!("operations.entry.ramp_center"),
+                detail: t!("operations.entry.ramp_center_detail"),
             },
             EntryOption {
                 lead: L::Plunge,
-                label: "Automatisch",
-                detail: "Jeder Bahnstart per Rampe entlang der Bahn oder Helix (≤ 1:10).",
+                label: t!("operations.entry.auto"),
+                detail: t!("operations.entry.auto_detail"),
             },
         ],
         K::ContourMilling => vec![
             EntryOption {
                 lead: L::Ramp,
-                label: "Rampe auf der Konturbahn",
-                detail: "Abstieg je Ebene entlang der eigenen Kontur, nie durch das Bauteil.",
+                label: t!("operations.entry.contour_ramp"),
+                detail: t!("operations.entry.contour_ramp_detail"),
             },
             EntryOption {
                 lead: L::Arc,
-                label: "Bogen von außen (tangential)",
-                detail: "Viertelkreis (Radius = Werkzeugradius) tangential auf die Kontur und \
-                         tangential wieder weg — keine Ansatzmarke. Abgesenkt wird neben dem \
-                         Rohteil mit Sicherheitsabstand: liegt der Bogenanfang näher, führt eine \
-                         gerade Zufahrt quer zur Kontur dorthin (auf jeder Ebene dieselbe). \
-                         Nur wo auch das nicht geht (Sperrzone im Weg): Rampe.",
+                label: t!("operations.entry.arc"),
+                detail: t!("operations.entry.arc_detail"),
             },
         ],
         K::SlotMilling => vec![
             EntryOption {
                 lead: L::Plunge,
-                label: "Pendelrampe in der Nut",
-                detail: "Je Ebene hin und her entlang der Nut, dann voller Durchgang.",
+                label: t!("operations.entry.slot_zigzag"),
+                detail: t!("operations.entry.slot_zigzag_detail"),
             },
             EntryOption {
                 lead: L::Ramp,
-                label: "Rampe über die ganze Länge",
-                detail: "Je Ebene eine Rampe über die ganze Nutlänge (flacher); ist die Nut \
-                         dafür zu kurz, Pendelrampe.",
+                label: t!("operations.entry.slot_ramp"),
+                detail: t!("operations.entry.slot_ramp_detail"),
             },
             EntryOption {
                 lead: L::Helix,
-                label: "Helix am Nutanfang",
-                detail: "Helix am Nutanfang — nur wenn die Nut deutlich breiter als das \
-                         Werkzeug ist, sonst Pendelrampe.",
+                label: t!("operations.entry.slot_helix"),
+                detail: t!("operations.entry.slot_helix_detail"),
             },
         ],
         K::FaceMilling | K::StockClearing => vec![
             EntryOption {
                 lead: L::Plunge,
-                label: "Rampe entlang der Zeile",
-                detail: "Je Ebene Rampe auf der Zeile, kurze Zeilen pendelnd.",
+                label: t!("operations.entry.row_ramp"),
+                detail: t!("operations.entry.row_ramp_detail"),
             },
             EntryOption {
                 lead: L::Outside,
-                label: "Von außen",
-                detail: "Zeile beginnt außerhalb des Rohteils: senkrecht durch Luft, dann \
-                         waagerecht ins Material. Liegt eine Sperrzone auf der Verlängerung: Rampe.",
+                label: t!("operations.entry.outside"),
+                detail: t!("operations.entry.outside_detail"),
             },
         ],
         K::AdaptiveClearing => vec![
             EntryOption {
                 lead: L::Plunge,
-                label: "Von außen, sonst Helix",
-                detail: "Außerhalb des Rohteils senkrecht, sonst Helix (Radius ≥ 2,2 × Zustellung).",
+                label: t!("operations.entry.outside_else_helix"),
+                detail: t!("operations.entry.outside_else_helix_detail"),
             },
             EntryOption {
                 lead: L::Helix,
-                label: "Nur Helix",
-                detail: "Jeder Bereich per Helix, auch am Rohteilrand.",
+                label: t!("operations.entry.helix_only"),
+                detail: t!("operations.entry.helix_only_detail"),
             },
             EntryOption {
                 lead: L::Outside,
-                label: "Nur von außen",
-                detail: "Einstieg und jeder Wiedereinstieg nur von außerhalb des Rohteils — \
-                         nie Helix oder Rampe im Material. Was nur von innen erreichbar ist, \
-                         bleibt stehen.",
+                label: t!("operations.entry.outside_only"),
+                detail: t!("operations.entry.outside_only_detail"),
             },
         ],
         K::ThreadMilling => one(
-            "Tangential auf der Gewinde-Helix",
-            "Absenken in der Kernbohrung (innen) bzw. neben dem Zapfen (außen), dann ein Bogen, \
-             der mit der Steigung tangential auf die Helix führt — nie radial ins Material.",
+            t!("operations.entry.thread"),
+            t!("operations.entry.thread_detail"),
         ),
         K::Engraving => one(
-            "Pendelrampe entlang des Strichs",
-            "Je Ebene hin und her entlang der Strich-Mittellinie (≤ Rampenwinkel des Werkzeugs), \
-             dann der ganze Zug — nie senkrecht.",
+            t!("operations.entry.engrave"),
+            t!("operations.entry.engrave_detail"),
         ),
         K::Chamfering => one(
-            "Rampe auf der Fasenbahn",
-            "Abstieg je Ebene entlang der eigenen Bahn (≤ Rampenwinkel des Werkzeugs), nie senkrecht.",
+            t!("operations.entry.chamfer"),
+            t!("operations.entry.chamfer_detail"),
         ),
         K::ThreeDFinishing => one(
-            "Rampe entlang der Bahn",
-            "Eilgang bis 2 mm über die Fläche, 1 mm Vorschub, Rampe 1:10 bis zum Bahnanfang; \
-             Nachbarbahnen auf der Fläche verbunden.",
+            t!("operations.entry.threed"),
+            t!("operations.entry.threed_detail"),
         ),
         K::Drilling => match tool {
             Some(t) if t.may_enter_axially() => one(
-                "Senkrecht (Bohrzyklus)",
-                "Axial mit Bohrer oder über Mitte schneidendem Fräser.",
+                t!("operations.entry.drill"),
+                t!("operations.entry.drill_detail"),
             ),
             Some(_) => Vec::new(),
             None => one(
-                "Senkrecht (Bohrzyklus)",
-                "Nur mit Bohrer oder über Mitte schneidendem Fräser (kein Werkzeug gewählt).",
+                t!("operations.entry.drill"),
+                t!("operations.entry.drill_no_tool_detail"),
             ),
         },
     }

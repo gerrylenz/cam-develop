@@ -35,14 +35,19 @@ pub enum ExportSafetySource {
 impl ExportSafetySource {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::RestPreflight => "Rest-Preflight",
-            Self::ClassicalAssessment => "Klassische CAM-Bewertung",
+            Self::RestPreflight => t!("export_safety.source_rest"),
+            Self::ClassicalAssessment => t!("export_safety.source_classical"),
         }
     }
 }
 
-/// Marks coverage notes that rest on a user confirmation; [`ExportSafetyPermit::confirmations`].
-pub const CONFIRMED_MARK: &str = "bestätigt am ";
+/// Language key of the mark of coverage notes that rest on a user
+/// confirmation („bestätigt am “, any language); [`ExportSafetyPermit::confirmations`].
+pub const CONFIRMED_MARK_KEY: &str = "export_safety.confirmed_mark";
+
+/// Language key of the words every note that locks the export contains
+/// („Export gesperrt“); match with `crate::i18n::contains_key`.
+pub const EXPORT_LOCKED_KEY: &str = "export_safety.locked_word";
 
 /// Binding token required before any productive G-Code file write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,16 +68,16 @@ impl ExportSafetyPermit {
         self.notes
             .iter()
             .map(String::as_str)
-            .filter(|n| n.contains(CONFIRMED_MARK))
+            .filter(|n| crate::i18n::contains_key(n, CONFIRMED_MARK_KEY))
     }
 
     pub fn require_gcode_export(&self) -> Result<(), String> {
         if !self.release.allows_gcode_export() {
-            return Err(format!(
-                "G-Code-Export gesperrt [{}]: {} ({})",
-                self.source.label_de(),
-                self.release.label_de(),
-                self.assessment.label_de()
+            return Err(t!(
+                "export_safety.locked",
+                source = self.source.label_de(),
+                release = self.release.label_de(),
+                assessment = self.assessment.label_de()
             ));
         }
         Ok(())
@@ -83,12 +88,12 @@ impl ExportSafetyPermit {
         self.require_gcode_export()?;
         if let Some(id) = self.toolpath_id {
             if prep.path_id() != id {
-                return Err("Export-Freigabe: Toolpath-ID weicht ab (Stale)".into());
+                return Err(t!("export_safety.stale_toolpath").into());
             }
         }
         if let Some(fp) = self.prepared_export_fp {
             if prep.prepared_export_fingerprint() != fp {
-                return Err("Export-Freigabe: PreparedExport-Fingerprint veraltet (Stale)".into());
+                return Err(t!("export_safety.stale_prepared").into());
             }
             prep.assert_sealed_integrity()?;
         }
@@ -105,11 +110,11 @@ fn permit_from_verdict(
     if let Some(st) = status {
         assert_gcode_export_permitted(st, Some(verdict))?;
     } else if !verdict.release_class().allows_gcode_export() {
-        return Err(format!(
-            "G-Code-Export gesperrt [{}]: {} ({})",
-            source.label_de(),
-            verdict.release_class().label_de(),
-            verdict.assessment.label_de()
+        return Err(t!(
+            "export_safety.locked",
+            source = source.label_de(),
+            release = verdict.release_class().label_de(),
+            assessment = verdict.assessment.label_de()
         ));
     }
     // Re-validate digest integrity.
@@ -119,7 +124,7 @@ fn permit_from_verdict(
         verdict.collision_status,
     );
     if live != verdict.digest {
-        return Err("Export-Freigabe: Coverage-Digest veraltet (Stale)".into());
+        return Err(t!("export_safety.stale_coverage").into());
     }
     Ok(ExportSafetyPermit {
         release: verdict.release_class(),
@@ -208,26 +213,26 @@ impl ClassicalExportDiagnosis {
     ) -> Self {
         let release = verdict.release_class();
         let gui_status = match (swept.map(|s| s.status), release) {
-            (None, _) => "Swept-Prüfung ausstehend / nicht ausgeführt".into(),
+            (None, _) => t!("export_safety.gui.swept_pending").into(),
             (Some(CollisionStatus::Clear), ReleaseClass::Unrestricted) => {
-                "Export uneingeschränkt freigegeben".into()
+                t!("export_safety.gui.released").into()
             }
             (Some(CollisionStatus::Clear), ReleaseClass::AcceptedLimitedCoverage) => {
-                "Swept-Prüfung erfolgreich — Coverage eingeschränkt · Export gesperrt".into()
+                t!("export_safety.gui.limited_coverage").into()
             }
             (Some(CollisionStatus::Clear), ReleaseClass::Rejected) => {
-                "Swept Clear — Geometrieabdeckung unvollständig · Export gesperrt".into()
+                t!("export_safety.gui.coverage_incomplete").into()
             }
             (Some(s), _) if s.is_rejecting() => {
-                format!("Kollision erkannt ({}) · Export gesperrt", s.label_de())
+                t!("export_safety.gui.collision", status = s.label_de())
             }
             (Some(CollisionStatus::Unknown), _) => {
-                "Kollisionsprüfung unbestimmt · Export gesperrt".into()
+                t!("export_safety.gui.undetermined").into()
             }
             (Some(CollisionStatus::CuttingContact), ReleaseClass::Unrestricted) => {
-                "Export uneingeschränkt freigegeben (CuttingContact)".into()
+                t!("export_safety.gui.released_cutting_contact").into()
             }
-            (Some(_), _) => format!("{} · Export gesperrt", release.label_de()),
+            (Some(_), _) => t!("export_safety.gui.release_locked", release = release.label_de()),
         };
         Self {
             gui_status,
@@ -259,7 +264,7 @@ pub fn evaluate_classical_export_safety(input: &ClassicalExportAssessment) -> Co
             e.coverage = GeometryCoverage::AabbEnvelope;
             e.policy_class = CoveragePolicyClass::ConservativeEnvelope;
             e.enclosure_proven = true;
-            e.restriction_reason = Some("Konservative Einschließung der Montage nachgewiesen".into());
+            e.restriction_reason = Some(t!("export_safety.enclosure_proven").into());
             e.representation = "proven_enclosing_envelope".into();
             entries.push(e);
         }
@@ -274,7 +279,7 @@ pub fn evaluate_classical_export_safety(input: &ClassicalExportAssessment) -> Co
         }
         (_, ClassicalToolCoverageKind::Missing) | (None, _) => {
             entries.push(GeometryCoverageEntry {
-                object_label: "Werkzeug".into(),
+                object_label: t!("export_safety.label_tool").into(),
                 geometry_class: "ToolAssembly".into(),
                 coverage: GeometryCoverage::Unsupported,
                 policy_class: CoveragePolicyClass::Unknown,
@@ -282,13 +287,13 @@ pub fn evaluate_classical_export_safety(input: &ClassicalExportAssessment) -> Co
                 enclosure_proven: false,
                 collision_status: None,
                 relevant: true,
-                restriction_reason: Some("Kein Werkzeug für Exportbewertung gebunden".into()),
+                restriction_reason: Some(t!("export_safety.no_tool_bound").into()),
                 content_digest: None,
             });
         }
     }
     entries.push(workpiece_brep_entry(
-        "Werkstück/Soll",
+        t!("export_safety.label_workpiece"),
         input.workpiece_brep_present,
     ));
     if let Some(t) = input.machine_table.as_ref() {
@@ -301,7 +306,7 @@ pub fn evaluate_classical_export_safety(input: &ClassicalExportAssessment) -> Co
         ));
     } else {
         entries.push(GeometryCoverageEntry {
-            object_label: "Maschinentisch".into(),
+            object_label: t!("export_safety.label_table").into(),
             geometry_class: "MachineTable".into(),
             coverage: GeometryCoverage::Unsupported,
             policy_class: crate::cam::geometry_coverage_policy::CoveragePolicyClass::Unknown,
@@ -310,14 +315,14 @@ pub fn evaluate_classical_export_safety(input: &ClassicalExportAssessment) -> Co
             collision_status: None,
             relevant: true,
             restriction_reason: Some(
-                "Maschinengeometrie im klassischen Export nicht geprüft — kein Clear".into(),
+                t!("export_safety.machine_not_checked").into(),
             ),
             content_digest: None,
         });
     }
     if input.fixtures.is_empty() {
         entries.push(GeometryCoverageEntry {
-            object_label: "Fixture-Kontext".into(),
+            object_label: t!("export_safety.label_fixture_context").into(),
             geometry_class: "Fixture".into(),
             coverage: GeometryCoverage::Unsupported,
             policy_class: crate::cam::geometry_coverage_policy::CoveragePolicyClass::Unknown,
@@ -326,7 +331,7 @@ pub fn evaluate_classical_export_safety(input: &ClassicalExportAssessment) -> Co
             collision_status: None,
             relevant: true,
             restriction_reason: Some(
-                "Keine Fixture-Geometrie im klassischen Export nachgewiesen".into(),
+                t!("export_safety.no_fixture_geometry").into(),
             ),
             content_digest: None,
         });
@@ -351,9 +356,9 @@ pub fn evaluate_classical_export_safety(input: &ClassicalExportAssessment) -> Co
             && input.tool_coverage != ClassicalToolCoverageKind::Missing;
         if unproven && (holder || e.geometry_class == "Fixture") {
             e.relevant = false;
-            e.restriction_reason = Some(format!(
-                "{} — nicht bestätigt, liegt beim Anwender",
-                e.restriction_reason.as_deref().unwrap_or("nicht nachgewiesen")
+            e.restriction_reason = Some(t!(
+                "export_safety.user_responsibility",
+                reason = e.restriction_reason.as_deref().unwrap_or(t!("export_safety.not_proven"))
             ));
         }
     }
@@ -366,17 +371,14 @@ pub fn evaluate_classical_export_safety(input: &ClassicalExportAssessment) -> Co
         verdict.assessment = SafetyAssessment::CollisionHit;
         verdict
             .notes
-            .push("3-Achs-Maschinenfähigkeit fehlgeschlagen — Export Rejected".into());
+            .push(t!("export_safety.machine_capability_failed").into());
         verdict.digest = CoverageVerdict::compute_digest(
             &verdict.entries,
             verdict.assessment,
             verdict.collision_status,
         );
     }
-    verdict.notes.push(format!(
-        "Quelle={}",
-        ExportSafetySource::ClassicalAssessment.label_de()
-    ));
+    verdict.notes.push(t!("export_safety.source_note", source = ExportSafetySource::ClassicalAssessment.label_de()));
     verdict
 }
 

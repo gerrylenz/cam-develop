@@ -165,8 +165,8 @@ impl RotaryChuck {
             crate::geometry::bounding_box::Aabb { min: lo - grow, max: hi + grow }
         };
         [
-            (cyl(c - u * self.body_len, c), "Futter"),
-            (cyl(c, c + u * self.jaw_len), "Spannbacken"),
+            (cyl(c - u * self.body_len, c), t!("kinematics.chuck_body")),
+            (cyl(c, c + u * self.jaw_len), t!("kinematics.chuck_jaws")),
         ]
     }
 }
@@ -231,29 +231,24 @@ impl MachineKinematics {
 
     pub fn summary_de(&self) -> String {
         let rot = match self.rotary {
-            RotaryConfig::NotPresent => "keine Rotationsachse".to_string(),
-            RotaryConfig::Unconfigured => {
-                "1 Rotationsachse (positionierend) — Lage/Richtung/Grenzen nicht konfiguriert"
-                    .into()
-            }
-            RotaryConfig::Configured(a) => format!(
-                "1 Rotationsachse {} um ({:.3},{:.3},{:.3}) positionierend, Grenzen {}",
-                a.name.label(),
-                a.axis_machine.x,
-                a.axis_machine.y,
-                a.axis_machine.z,
-                a.limits_deg
+            RotaryConfig::NotPresent => t!("kinematics.summary.no_rotary").to_string(),
+            RotaryConfig::Unconfigured => t!("kinematics.summary.rotary_unconfigured").into(),
+            RotaryConfig::Configured(a) => t!(
+                "kinematics.summary.rotary",
+                axis = a.name.label(),
+                x = format!("{:.3}", a.axis_machine.x),
+                y = format!("{:.3}", a.axis_machine.y),
+                z = format!("{:.3}", a.axis_machine.z),
+                limits = a
+                    .limits_deg
                     .map(|(l, h)| format!("{l:.1}°…{h:.1}°"))
-                    .unwrap_or_else(|| "unbekannt".into())
+                    .unwrap_or_else(|| t!("kinematics.summary.unknown").into())
             ),
         };
-        format!(
-            "Maschine: X/Y/Z simultan · {rot} · keine simultane Rotation · Postprozessor Rotationsausgabe: {}",
-            if self.postprocessor_rotary_output {
-                "ja"
-            } else {
-                "nein"
-            }
+        t!(
+            "kinematics.summary.machine",
+            rot = rot,
+            post = if self.postprocessor_rotary_output { t!("kinematics.summary.yes") } else { t!("kinematics.summary.no") }
         )
     }
 }
@@ -302,27 +297,24 @@ impl OperationKind {
 /// Pre-planning filter: can the machine run a strategy with this requirement?
 pub fn check_strategy_axes(req: AxisRequirement, kin: &MachineKinematics) -> Result<(), String> {
     if req.simultaneous_linear > MachineKinematics::SIMULTANEOUS_LINEAR_AXES {
-        return Err(format!(
-            "Strategie braucht {} simultane Linearachsen — Maschine hat {}",
-            req.simultaneous_linear,
-            MachineKinematics::SIMULTANEOUS_LINEAR_AXES
+        return Err(t!(
+            "kinematics.needs_linear_axes",
+            need = req.simultaneous_linear,
+            have = MachineKinematics::SIMULTANEOUS_LINEAR_AXES
         ));
     }
     if req.rotary_simultaneous {
-        return Err(
-            "Strategie braucht simultane Rotationsbewegung — Rotationsachse nur positionierend (keine 4/5-Achs-Simultanbearbeitung)"
-                .into(),
-        );
+        return Err(t!("kinematics.needs_simultaneous_rotary").into());
     }
     if req.rotary_axes > MachineKinematics::MAX_ROTARY_AXES {
-        return Err(format!(
-            "Strategie braucht {} Rotationsachsen — Maschine hat höchstens {}",
-            req.rotary_axes,
-            MachineKinematics::MAX_ROTARY_AXES
+        return Err(t!(
+            "kinematics.needs_rotary_axes",
+            need = req.rotary_axes,
+            have = MachineKinematics::MAX_ROTARY_AXES
         ));
     }
     if req.rotary_axes == 1 && matches!(kin.rotary, RotaryConfig::NotPresent) {
-        return Err("Strategie braucht eine Rotationsachse — keine vorhanden".into());
+        return Err(t!("kinematics.needs_rotary_axis").into());
     }
     Ok(())
 }
@@ -339,6 +331,7 @@ pub enum OrientationReach {
         tilt_deg: f64,
     },
     /// Rotary present but kinematics / machine frame / limits unknown.
+    /// `what`: language key of the missing piece.
     KinematicsMissing { tilt_deg: f64, what: &'static str },
     /// Pure 3-axis machine.
     NoRotaryAxis { tilt_deg: f64 },
@@ -361,37 +354,42 @@ impl OrientationReach {
     pub fn reason_de(&self) -> String {
         match *self {
             Self::ThreeAxis { tilt_deg } => {
-                format!("3-Achs ausführbar (Abweichung zur Spindel {tilt_deg:.1}°)")
+                t!("kinematics.reach.three_axis", tilt = format!("{tilt_deg:.1}"))
             }
             Self::Positioned {
                 axis,
                 angle_deg,
                 tilt_deg,
-            } => format!(
-                "positioniert 3+1 erreichbar: {}={angle_deg:.3}° (Neigung {tilt_deg:.1}°), danach Achse geklemmt",
-                axis.label()
+            } => t!(
+                "kinematics.reach.positioned",
+                axis = axis.label(),
+                angle = format!("{angle_deg:.3}"),
+                tilt = format!("{tilt_deg:.1}")
             ),
-            Self::KinematicsMissing { tilt_deg, what } => format!(
-                "3-Achs nicht ausführbar (Neigung {tilt_deg:.1}°); positionierte 3+1 nicht nachweisbar: {what}"
+            Self::KinematicsMissing { tilt_deg, what } => t!(
+                "kinematics.reach.kinematics_missing",
+                tilt = format!("{tilt_deg:.1}"),
+                what = crate::i18n::tr(what)
             ),
-            Self::NoRotaryAxis { tilt_deg } => format!(
-                "3-Achs nicht ausführbar (Neigung {tilt_deg:.1}°); Maschine ohne Rotationsachse"
-            ),
+            Self::NoRotaryAxis { tilt_deg } => t!("kinematics.reach.no_rotary", tilt = format!("{tilt_deg:.1}")),
             Self::NeedsSecondRotary {
                 tilt_deg,
                 residual_deg,
-            } => format!(
-                "Werkzeugorientierung nicht erreichbar (Neigung {tilt_deg:.1}°): mit einer Rotationsachse bleiben {residual_deg:.1}° — zweite Rotationsachse nötig, nicht vorhanden"
+            } => t!(
+                "kinematics.reach.needs_second_rotary",
+                tilt = format!("{tilt_deg:.1}"),
+                residual = format!("{residual_deg:.1}")
             ),
             Self::OutOfLimits {
                 axis,
                 angle_deg,
                 limits_deg,
-            } => format!(
-                "Werkzeugorientierung nicht erreichbar: {}={angle_deg:.1}° außerhalb der Grenzen {:.1}°…{:.1}°",
-                axis.label(),
-                limits_deg.0,
-                limits_deg.1
+            } => t!(
+                "kinematics.reach.out_of_limits",
+                axis = axis.label(),
+                angle = format!("{angle_deg:.1}"),
+                lo = format!("{:.1}", limits_deg.0),
+                hi = format!("{:.1}", limits_deg.1)
             ),
         }
     }
@@ -429,7 +427,7 @@ pub fn orientation_reach(
         RotaryConfig::Unconfigured => {
             return Some(OrientationReach::KinematicsMissing {
                 tilt_deg: tilt,
-                what: "Rotationsachsen-Kinematik (Lage, Richtung, Verfahrgrenzen) nicht konfiguriert",
+                what: "kinematics.missing.rotary_unconfigured",
             });
         }
         RotaryConfig::Configured(ax) => ax,
@@ -437,7 +435,7 @@ pub fn orientation_reach(
     let Some(m2w) = machine_to_world else {
         return Some(OrientationReach::KinematicsMissing {
             tilt_deg: tilt,
-            what: "Maschinen-Koordinatenrahmen der Aufspannung nicht eindeutig",
+            what: "kinematics.missing.machine_frame",
         });
     };
     let u = (m2w * axis.axis_machine).normalize_or_zero();
@@ -469,7 +467,7 @@ pub fn orientation_reach(
     let Some((lo, hi)) = axis.limits_deg else {
         return Some(OrientationReach::KinematicsMissing {
             tilt_deg: tilt,
-            what: "Verfahrgrenzen der Rotationsachse nicht konfiguriert",
+            what: "kinematics.missing.limits",
         });
     };
     // Accept the equivalent angle within the limits (±360°).
@@ -583,12 +581,11 @@ pub struct MachineFinding {
 }
 
 impl MachineFinding {
-    /// First alternative of entry / engagement guard findings.
-    pub const ALT_ENTRY: &'static str =
-        "Eintauchstrategie Rampe/Helix für jeden Einstich bzw. Einfahrt von außerhalb des Materials";
-    /// First alternative of "bore under an unreleased counterbore" findings.
-    pub const ALT_COUNTERBORE: &'static str =
-        "Senkstufe mit kleinerem Schaftfräser planen (Werkzeug der Senkstufe wählen)";
+    /// First alternative of entry / engagement guard findings (language key).
+    pub const ALT_ENTRY_KEY: &'static str = "kinematics.alt_entry";
+    /// First alternative of "bore under an unreleased counterbore" findings
+    /// (language key).
+    pub const ALT_COUNTERBORE_KEY: &'static str = "kinematics.alt_counterbore";
 
     /// Raised by path generation. Projects saved before `from_path` existed
     /// are recognised by the fixed first alternative.
@@ -597,7 +594,10 @@ impl MachineFinding {
             || self
                 .alternatives
                 .first()
-                .is_some_and(|a| a == Self::ALT_ENTRY || a == Self::ALT_COUNTERBORE)
+                .is_some_and(|a| {
+                    crate::i18n::starts_with_key(a, Self::ALT_ENTRY_KEY)
+                        || crate::i18n::starts_with_key(a, Self::ALT_COUNTERBORE_KEY)
+                })
     }
 }
 

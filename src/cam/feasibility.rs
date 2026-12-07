@@ -2,9 +2,19 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Prefix of the operation notes that say why the check limited its status
+/// The operation note that says why the check limited its status
 /// (replaced on every validation run).
-pub const LIMIT_NOTE_PREFIX: &str = "Eingeschränkt: ";
+pub fn limit_note(reason: &str) -> String {
+    t!("feasibility.limit_note", reason = reason)
+}
+
+/// The reason of a [`limit_note`] (made in any language), else `None`.
+pub fn strip_limit_note(note: &str) -> Option<&str> {
+    if !crate::i18n::starts_with_key(note, "feasibility.limit_note") {
+        return None;
+    }
+    note.split_once(": ").map(|(_, reason)| reason)
+}
 
 /// Result of a geometric / tool / stock feasibility check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -23,10 +33,10 @@ pub enum FeasibilityStatus {
 impl FeasibilityStatus {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Feasible => "bearbeitbar",
-            Self::Limited => "eingeschränkt",
-            Self::Infeasible => "nicht bearbeitbar",
-            Self::Unknown => "Prüfung nicht möglich",
+            Self::Feasible => t!("feasibility.feasible"),
+            Self::Limited => t!("feasibility.limited"),
+            Self::Infeasible => t!("feasibility.infeasible"),
+            Self::Unknown => t!("feasibility.unknown"),
         }
     }
 

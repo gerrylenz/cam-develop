@@ -166,12 +166,22 @@ pub fn facing_islands_ex(
 pub fn face_clearing_has_islands(feature: &CamFeature, approach: DVec3, all: &[CamFeature]) -> bool {
     let (circles, polys) = facing_obstacle_set_ex(feature, approach, all, 10.0, None).path_keepouts();
     let eps = crate::cam::material_side::FACE_HEIGHT_EPS_MM;
-    !circles.is_empty() || polys.iter().any(|p| p.height > eps || p.name.contains("Innenkontur"))
+    !circles.is_empty() || polys.iter().any(|p| p.height > eps || crate::i18n::contains_key(&p.name, INNER_CONTOUR_KEY))
 }
 
-/// Name tag of an island inside an outer contour's outline: it only lifts the
-/// retract height (see [`facing_obstacle_set_ex`]).
-pub const INSIDE_OUTER_CONTOUR_TAG: &str = "[innerhalb Außenkontur]";
+/// Language key of the name tag of an island inside an outer contour's
+/// outline: it only lifts the retract height (see [`facing_obstacle_set_ex`]).
+/// Test names with [`has_inside_outer_contour_tag`].
+pub const INSIDE_OUTER_CONTOUR_TAG_KEY: &str = "validation.inside_outer_contour";
+
+/// `name` carries the tag of [`INSIDE_OUTER_CONTOUR_TAG_KEY`] (any language).
+pub fn has_inside_outer_contour_tag(name: &str) -> bool {
+    crate::i18n::contains_key(name, INSIDE_OUTER_CONTOUR_TAG_KEY)
+}
+
+/// Language key of an inner contour's island name („Innenkontur 2 (…)“);
+/// match names with `crate::i18n::contains_key`.
+pub const INNER_CONTOUR_KEY: &str = "validation.inner_contour";
 
 /// The footprint of `solid` (its outline, else its bounds) lies inside the
 /// outline of the outer contour `contour`, projected along `approach`
@@ -241,7 +251,7 @@ pub fn facing_obstacle_set_ex(
             .collect();
         for isl in out.islands.iter_mut() {
             if inside.contains(&isl.name) {
-                isl.name = format!("{} {INSIDE_OUTER_CONTOUR_TAG}", isl.name);
+                isl.name = format!("{} {}", isl.name, crate::i18n::tr(INSIDE_OUTER_CONTOUR_TAG_KEY));
             }
         }
     }
@@ -276,10 +286,10 @@ pub fn facing_obstacle_set_ex(
                 center_world: c,
                 radius: r,
                 height: 0.0,
-                name: format!(
-                    "Innenkontur {} ({})",
-                    i + 1,
-                    facing_class_from_kind(entry.kind).label()
+                name: t!(
+                    "validation.inner_contour",
+                    n = i + 1,
+                    class = facing_class_from_kind(entry.kind).label()
                 ),
             });
             // Inner contour lies inside the face outline: central.
@@ -312,7 +322,7 @@ pub fn polygonal_inner_keepouts_ex(
             {
                 continue;
             }
-            out.push((format!("Innenkontur {} (Uncertain)", i + 1), inner.clone()));
+            out.push((t!("validation.inner_contour", n = i + 1, class = "Uncertain"), inner.clone()));
         }
         return out;
     }
@@ -346,7 +356,7 @@ pub fn polygonal_inner_keepouts_ex(
         if let crate::cam::material_side::FacingKeepoutShape::Polygon { points } = &d.keepout {
             if points.len() >= 3 {
                 out.push((
-                    format!("Innenkontur {} ({})", i + 1, d.class.label()),
+                    t!("validation.inner_contour", n = i + 1, class = d.class.label()),
                     points.clone(),
                 ));
                 continue;
@@ -354,7 +364,7 @@ pub fn polygonal_inner_keepouts_ex(
         }
         if d.emit_keepout || !d.void_skip {
             out.push((
-                format!("Innenkontur {} ({})", i + 1, d.class.label()),
+                t!("validation.inner_contour", n = i + 1, class = d.class.label()),
                 inner.clone(),
             ));
         }
@@ -390,29 +400,19 @@ pub fn check_islands(
 
     for isl in facing_islands(feature, op.approach, all)
         .into_iter()
-        .filter(|i| !i.name.contains(INSIDE_OUTER_CONTOUR_TAG))
+        .filter(|i| !has_inside_outer_contour_tag(&i.name))
     {
         let msg = if isl.height > 1e-3 {
-            format!(
-                "Zapfen „{}“ ragt {:.1} mm über die Planfläche — Insel-Bahn + erhöhter Retract nötig (nicht frei planbar)",
-                isl.name, isl.height
-            )
+            t!("validation.boss_above_face", name = isl.name, h = format!("{:.1}", isl.height))
         } else {
-            format!(
-                "Kreisförmige „{}“ — Keep-out mit Werkzeugradius (nicht frei planbar)",
-                isl.name
-            )
+            t!("validation.circular_keepout", name = isl.name)
         };
         report.push(FeasibilityStatus::Limited, msg);
     }
     for (name, poly) in polygonal_inner_keepouts_ex(feature, op.approach, all) {
         report.push(
             FeasibilityStatus::Limited,
-            format!(
-                "Polygonale „{}“ ({} Punkte) — Keep-out mit Werkzeugradius-Offset (nicht frei planbar)",
-                name,
-                poly.len()
-            ),
+            t!("validation.polygon_keepout", name = name, n = poly.len()),
         );
     }
     // Diagnose voids (holes) — Limited only for info, not as material islands.
@@ -423,11 +423,7 @@ pub fn check_islands(
         if class.is_void() && !matches!(class, FacingInnerClass::BossFootprint) {
             report.push(
                 FeasibilityStatus::Feasible,
-                format!(
-                    "Innenkontur {} klassifiziert als {} — kein Materialinsel-Keep-out",
-                    i + 1,
-                    class.label()
-                ),
+                t!("validation.inner_void", n = i + 1, class = class.label()),
             );
         }
     }

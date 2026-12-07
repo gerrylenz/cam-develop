@@ -76,7 +76,7 @@ impl ThreadSeries {
     pub const ALL: [Self; 4] = [Self::Metric, Self::Unc, Self::Unf, Self::Npt];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Metric => "metrisch (ISO)",
+            Self::Metric => t!("thread.series_metric"),
             Self::Unc => "UNC",
             Self::Unf => "UNF",
             Self::Npt => "NPT",
@@ -337,21 +337,21 @@ impl ThreadSpec {
             (true, true) => (self.nominal_d, self.pitch),
             (true, false) => (
                 self.nominal_d,
-                series_pitch(se, self.nominal_d).ok_or_else(|| format!("{} ist kein Tabellengewinde — Steigung angeben", name(self.nominal_d)))?,
+                series_pitch(se, self.nominal_d).ok_or_else(|| t!("thread.not_in_table", name = name(self.nominal_d)))?,
             ),
             (false, _) if self.internal => {
                 let (d, p) = suggest_internal_in(se, wall_d)
-                    .ok_or_else(|| format!("Kein {}-Gewinde mit Kernloch Ø{wall_d:.2} — Gewinde angeben", se.label()))?;
+                    .ok_or_else(|| t!("thread.no_thread_for_hole", series = se.label(), d = format!("{wall_d:.2}")))?;
                 (d, if self.pitch > 0.0 { self.pitch } else { p })
             }
             (false, _) => {
                 let d = series_table(se).into_iter().map(|(_, n, _)| n).find(|n| (n - wall_d).abs() <= 0.1).unwrap_or(wall_d);
-                (d, if self.pitch > 0.0 { self.pitch } else { series_pitch(se, d).ok_or_else(|| format!("Zapfen Ø{wall_d:.2} ist kein {}-Gewinde — Gewinde angeben", se.label()))? })
+                (d, if self.pitch > 0.0 { self.pitch } else { series_pitch(se, d).ok_or_else(|| t!("thread.boss_not_thread", series = se.label(), d = format!("{wall_d:.2}")))? })
             }
         };
         let des = designation(se, d, pitch);
         if !(d.is_finite() && pitch.is_finite() && d > 0.0 && pitch > 0.0 && pitch < 0.5 * d) {
-            return Err(format!("Gewinde {des} ungültig"));
+            return Err(t!("thread.invalid", des = des));
         }
         if se == ThreadSeries::Npt {
             return self.resolve_npt(site, d, pitch, des);
@@ -361,14 +361,14 @@ impl ThreadSpec {
             // The core hole lies inside the thread: wall between minor and major.
             let minor = d - 2.0 * depth;
             if wall_d < minor - 0.05 || wall_d > d - 0.01 {
-                return Err(format!("Bohrung Ø{wall_d:.2} passt nicht zu {des} (Kernloch Ø{minor:.2}…{:.2})", d - pitch));
+                return Err(t!("thread.hole_mismatch", d = format!("{wall_d:.2}"), des = des, lo = format!("{minor:.2}"), hi = format!("{:.2}", d - pitch)));
             }
         } else if (wall_d - d).abs() > 0.1 * d.max(1.0) {
-            return Err(format!("Zapfen Ø{wall_d:.2} passt nicht zu {des}"));
+            return Err(t!("thread.boss_mismatch", d = format!("{wall_d:.2}"), des = des));
         }
         let length = if self.length > 0.0 { self.length } else { site.depth };
         if !(length > 0.0 && length <= site.depth + 1e-6) {
-            return Err(format!("Gewindelänge {length:.2} mm größer als die Tiefe {:.2} mm", site.depth));
+            return Err(t!("thread.longer_than_depth", len = format!("{length:.2}"), depth = format!("{:.2}", site.depth)));
         }
         Ok(ResolvedThread {
             series: se,
@@ -391,12 +391,12 @@ impl ThreadSpec {
     /// down), length L2 unless given, a straight core hole within the
     /// thread at its deepest point.
     fn resolve_npt(&self, site: &ThreadSite, od: f64, pitch: f64, des: String) -> Result<ResolvedThread, String> {
-        let g = npt_geometry(od).filter(|g| (g.pitch - pitch).abs() < 1e-4).ok_or_else(|| format!("{des} ist keine NPT-Größe nach ASME B1.20.1"))?;
+        let g = npt_geometry(od).filter(|g| (g.pitch - pitch).abs() < 1e-4).ok_or_else(|| t!("thread.not_npt", des = des))?;
         let depth = NPT_DEPTH_PER_PITCH * pitch;
         let wall_d = 2.0 * site.wall_r;
         let length = if self.length > 0.0 { self.length } else { g.l2.min(site.depth) };
         if !(length > 0.0 && length <= site.depth + 1e-6) {
-            return Err(format!("Gewindelänge {length:.2} mm größer als die Tiefe {:.2} mm", site.depth));
+            return Err(t!("thread.longer_than_depth", len = format!("{length:.2}"), depth = format!("{:.2}", site.depth)));
         }
         let taper_r = 0.5 * NPT_TAPER;
         let (d, taper) = if self.internal {
@@ -406,12 +406,12 @@ impl ThreadSpec {
             let (minor_b, major_b) = (d - 2.0 * depth - NPT_TAPER * length, d - NPT_TAPER * length);
             if wall_d < minor_b - 0.05 || wall_d > major_b - 0.01 {
                 let (lo, hi) = npt_core_range(&g);
-                return Err(format!("Bohrung Ø{wall_d:.2} passt nicht zu {des} (Kernloch gerade Ø{lo:.2}…{hi:.2})"));
+                return Err(t!("thread.npt_hole_mismatch", d = format!("{wall_d:.2}"), des = des, lo = format!("{lo:.2}"), hi = format!("{hi:.2}")));
             }
             (d, taper_r)
         } else {
             if (wall_d - g.od).abs() > 0.02 * g.od.max(1.0) + 0.1 {
-                return Err(format!("Zapfen Ø{wall_d:.2} passt nicht zu {des} (Rohr-Außen-Ø {:.2})", g.od));
+                return Err(t!("thread.npt_boss_mismatch", d = format!("{wall_d:.2}"), des = des, od = format!("{:.2}", g.od)));
             }
             (g.e0 + depth, -taper_r)
         };
@@ -565,9 +565,11 @@ pub fn npt_crest_note(t: &ResolvedThread, site: &ThreadSite) -> Option<String> {
     let wall_d = 2.0 * site.wall_r;
     (wall_d < minor_face - 0.01).then(|| {
         let s = (minor_face - wall_d) / NPT_TAPER;
-        format!(
-            "Kernloch Ø{wall_d:.2} gerade: bis {:.1} mm Tiefe stehen die Gewindespitzen über dem Grundprofil (Kern-Ø an der Stirn {minor_face:.2}) — Kegelreibahle oder Kernloch Ø{minor_face:.2}",
-            s.min(t.length)
+        t!(
+            "thread.npt_crest_note",
+            d = format!("{wall_d:.2}"),
+            depth = format!("{:.1}", s.min(t.length)),
+            minor = format!("{minor_face:.2}")
         )
     })
 }
@@ -683,7 +685,7 @@ pub fn assign_step_threads(features: &mut [crate::cam::feature::CamFeature], sca
                 let core = core_drill_d(sp.series, sp.nominal_d, sp.pitch);
                 modeled_d = Some(f.dimensions.primary);
                 f.dimensions.primary = core;
-                f.name = format!("{} → Kernloch Ø{core:.2} für {des}", f.name);
+                f.name = t!("thread.feature_core_name", name = f.name, core = format!("{core:.2}"), des = des);
             }
             f.step_thread = Some(FeatureThread {
                 series: sp.series,
@@ -702,15 +704,15 @@ pub fn assign_step_threads(features: &mut [crate::cam::feature::CamFeature], sca
             }
         }
     }
-    let mut line = format!("Gewinde aus STEP: {matched} zugeordnet");
+    let mut line = t!("thread.step_summary", n = matched);
     if !names.is_empty() {
         line.push_str(&format!(" ({})", names.join(", ")));
     }
     if open > 0 {
-        line.push_str(&format!(", {open} ohne passende Bohrung / Zapfen"));
+        line.push_str(&t!("thread.step_unmatched", n = open));
     }
     if !scan.skipped.is_empty() {
-        line.push_str(&format!(", {} nicht gelesen: {}", scan.skipped.len(), scan.skipped.join("; ")));
+        line.push_str(&t!("thread.step_skipped", n = scan.skipped.len(), list = scan.skipped.join("; ")));
     }
     Some(line)
 }
@@ -757,28 +759,28 @@ pub fn pass_radii(t: &ResolvedThread, site: &ThreadSite, tool_r: f64) -> Vec<f64
 pub fn ride(t: &ResolvedThread, site: &ThreadSite, tool: &ThreadTool, clear: f64) -> Result<Vec<RidePoint>, String> {
     let rt = 0.5 * tool.diameter;
     if !(rt > 0.0) {
-        return Err("Gewindefräser ohne Durchmesser".into());
+        return Err(t!("thread.tool_no_diameter").into());
     }
     if tool.rows > 1 && tool.pitch > 0.0 && (tool.pitch - t.pitch).abs() > 1e-3 {
-        return Err(format!("Mehrzahn-Gewindefräser mit Steigung {} passt nicht zu P{}", tool.pitch, t.pitch));
+        return Err(t!("thread.multi_pitch_mismatch", tool = tool.pitch, p = t.pitch));
     }
     if tool.rows > 1 && t.taper != 0.0 {
-        return Err(format!("{}: Kegelgewinde nur mit Einzahn-Gewindefräser (gerade Zahnreihen verfälschen den Kegel)", t.designation()));
+        return Err(t!("thread.taper_single_tooth", des = t.designation()));
     }
     let radii = pass_radii(t, site, rt);
     let r_final = *radii.last().unwrap();
     if t.internal {
         if tool.diameter >= 2.0 * site.wall_r - 0.05 {
-            return Err(format!("Gewindefräser Ø{:.2} zu groß für das Kernloch Ø{:.2}", tool.diameter, 2.0 * site.wall_r));
+            return Err(t!("thread.tool_too_big_hole", d = format!("{:.2}", tool.diameter), hole = format!("{:.2}", 2.0 * site.wall_r)));
         }
         // A taper thread is narrowest at its deepest point.
         if r_final - t.taper.abs() * (t.length + t.pitch * t.starts as f64) <= 0.05 {
-            return Err(format!("Gewindefräser Ø{:.2} zu groß für {}", tool.diameter, t.designation()));
+            return Err(t!("thread.tool_too_big", d = format!("{:.2}", tool.diameter), des = t.designation()));
         }
         // The neck must stay off the thread crests (minor Ø) on the final pass.
         let neck = if tool.neck_d > 0.0 { tool.neck_d } else { tool.diameter };
         if tool.neck_d > 0.0 && r_final + 0.5 * neck > site.wall_r - 0.05 {
-            return Err(format!("Hals Ø{neck:.2} streift die Gewindespitzen (Kernloch Ø{:.2})", 2.0 * site.wall_r));
+            return Err(t!("thread.neck_hits", neck = format!("{neck:.2}"), hole = format!("{:.2}", 2.0 * site.wall_r)));
         }
     }
     let lead = t.pitch * t.starts as f64;
@@ -788,7 +790,7 @@ pub fn ride(t: &ResolvedThread, site: &ThreadSite, tool: &ThreadTool, clear: f64
     let z_end = -t.length - if site.through { lead } else { 0.0 };
     let floor = if site.through { f64::NEG_INFINITY } else { -site.depth + FLOOR_CLEARANCE_MM };
     if tool.reach > 0.0 && t.length + if site.through { lead } else { 0.0 } > tool.reach + 1e-6 {
-        return Err(format!("Gewindelänge {:.1} mm über der Reichweite {:.1} mm des Fräsers", t.length, tool.reach));
+        return Err(t!("thread.beyond_reach", len = format!("{:.1}", t.length), reach = format!("{:.1}", tool.reach)));
     }
     // Ccw internal, cw external (climb with M3); right hand rises ccw.
     let ccw = t.internal;

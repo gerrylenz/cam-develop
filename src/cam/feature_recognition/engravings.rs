@@ -290,7 +290,12 @@ pub fn recognize_engravings(doc: &CadDocument, ids: &mut IdGenerator, graphs: &[
             );
             f.kind = FeatureKind::Engraving;
             f.dimensions = FeatureDimensions { primary: (x1 - x0).max(y1 - y0), secondary: width, depth };
-            f.name = format!("Gravur {} Zeichen, Strich {:.1} × {:.1}", cs.len(), width, depth);
+            f.name = t!(
+                "recognition.engraving",
+                n = cs.len(),
+                width = format!("{width:.1}"),
+                depth = format!("{depth:.1}")
+            );
             f.face_ids = cs.iter().flat_map(|c| c.floors.iter().copied().chain(c.walls.iter().copied())).collect();
             f.face_ids.sort_by_key(|x| x.0);
             f.face_ids.dedup();

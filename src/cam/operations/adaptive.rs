@@ -5,7 +5,7 @@ pub fn adaptive_clearing_defaults(id: OperationId, feature_id: FeatureId) -> Cam
     let mut op = CamOperation::base(
         id,
         OperationKind::AdaptiveClearing,
-        "Adaptives Räumen",
+        OperationKind::AdaptiveClearing.label(),
         feature_id,
     );
     op.depth = 0.0;

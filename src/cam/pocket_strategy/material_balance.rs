@@ -161,22 +161,22 @@ impl PocketMaterialBalance {
 
     pub fn line_de(&self) -> String {
         let c = &self.coverage;
-        format!(
-            "Materialbilanz (RestVolume3D, Zelle {:.2}×{:.2}×{:.2} mm): vorher {:.1} mm³ · nachher {:.1} mm³ · Abdeckung {:.1}% (Soll ≥ {:.0}%){} · Restmaterial (nicht erreichbar) {:.1} mm³ · {:?}",
-            self.cell_mm[0],
-            self.cell_mm[1],
-            self.cell_mm[2],
-            self.before.volume_mm3,
-            self.after.volume_mm3,
-            c.coverage_ratio * 100.0,
-            c.tolerance * 100.0,
-            if c.already_cleared {
-                " · bereits geräumt"
+        t!(
+            "pocket.balance.line",
+            cx = format!("{:.2}", self.cell_mm[0]),
+            cy = format!("{:.2}", self.cell_mm[1]),
+            cz = format!("{:.2}", self.cell_mm[2]),
+            before = format!("{:.1}", self.before.volume_mm3),
+            after = format!("{:.1}", self.after.volume_mm3),
+            coverage = format!("{:.1}", c.coverage_ratio * 100.0),
+            target = format!("{:.0}", c.tolerance * 100.0),
+            cleared = if c.already_cleared {
+                t!("pocket.balance.already_cleared")
             } else {
                 ""
             },
-            c.rest_unreachable_mm3,
-            c.basis,
+            rest = format!("{:.1}", c.rest_unreachable_mm3),
+            basis = format!("{:?}", c.basis),
         )
     }
 }

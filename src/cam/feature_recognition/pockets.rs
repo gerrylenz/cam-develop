@@ -396,9 +396,12 @@ fn pocket_from_face(
         pocket_confidence(depth, length, width, area, rect) * 0.55
     };
     let id = FeatureId(ids.next());
-    let name = format!(
-        "Tasche {:.1}×{:.1}×{:.1} F{}",
-        length, width, depth, face.id.0
+    let name = t!(
+        "recognition.pocket",
+        length = format!("{length:.1}"),
+        width = format!("{width:.1}"),
+        depth = format!("{depth:.1}"),
+        face = face.id.0
     );
     let mut feat = CamFeature::pocket(
         id,
@@ -523,7 +526,7 @@ fn circular_pocket_from_cylinder(
         return None;
     }
     let id = FeatureId(ids.next());
-    let name = format!("Rundtasche Ø{diameter:.1}×{depth:.1}");
+    let name = t!("recognition.round_pocket", d = format!("{diameter:.1}"), depth = format!("{depth:.1}"));
     let mut feat = CamFeature::pocket(
         id,
         name,
@@ -839,7 +842,12 @@ fn through_pocket_from_body(
     let face_id = seed_face.unwrap();
     let confidence = 0.72;
     let id = FeatureId(ids.next());
-    let name = format!("Tasche (offen) {length:.1}×{width:.1}×{depth:.1}");
+    let name = t!(
+        "recognition.open_pocket",
+        length = format!("{length:.1}"),
+        width = format!("{width:.1}"),
+        depth = format!("{depth:.1}")
+    );
     Some(CamFeature::pocket(
         id,
         name,
