@@ -614,6 +614,27 @@ pub(crate) fn tool_engages_material(
     if matches!(kind, ToolKind::BallMill) {
         return engages_ball(tip, radius, stock, rest);
     }
+    // Bull nose: its corner (the cylinder would touch with the corner's
+    // empty edge — air counted as contact).
+    if kind == ToolKind::BullNose && tool.corner_radius > 1e-6 {
+        let rc = tool.corner_radius.min(radius);
+        if let Some(hf) = rest {
+            return remaining_stock_vs_profile(tip, radius, hf, crate::cam::heightfield::RemovalProfile::torus(rc));
+        }
+        let Some(bb) = stock else {
+            return true;
+        };
+        let n = segment_sample_count(flute, radius);
+        return (0..=n).any(|i| {
+            let station = tip + axis * (i as f64 / n as f64) * flute;
+            let q = DVec3::new(
+                station.x.clamp(bb.min.x, bb.max.x),
+                station.y.clamp(bb.min.y, bb.max.y),
+                station.z.clamp(bb.min.z, bb.max.z),
+            );
+            point_in_bull_nose(q, tip, axis, radius, rc, flute)
+        });
+    }
 
     // Cylindrical cutting volume (flat / face / approx for others).
     engages_cylinder(tip, axis, radius, flute, stock, rest)
@@ -758,6 +779,18 @@ fn point_in_finite_cylinder(p: DVec3, tip: DVec3, axis: DVec3, radius: f64, leng
     }
     let radial = (d - axis * t).length();
     radial <= radius + ENGAGE_EPS_MM
+}
+
+/// `p` inside a bull nose (radius `radius`, corner `rc`, cutting length
+/// `length`) standing on `tip` along `axis`.
+fn point_in_bull_nose(p: DVec3, tip: DVec3, axis: DVec3, radius: f64, rc: f64, length: f64) -> bool {
+    let d = p - tip;
+    let t = d.dot(axis);
+    let radial = (d - axis * t).length();
+    if t > length + ENGAGE_EPS_MM || radial > radius + ENGAGE_EPS_MM {
+        return false;
+    }
+    t + ENGAGE_EPS_MM >= crate::cam::threed_finishing::top_map::profile_height(radial, radius, rc)
 }
 
 fn point_in_aabb(p: DVec3, bb: &crate::geometry::bounding_box::Aabb) -> bool {
@@ -2143,6 +2176,30 @@ mod tests {
                 .filter(|p| p.motion == MotionType::Feed)
                 .all(|p| tool_engages_material(p.position, DVec3::Z, &tool, Some(&stock), None))
         );
+    }
+
+    /// A bull nose Ø10 r2 whose corner overhangs the stock edge diagonally
+    /// above the top: the cylinder would touch, the corner does not.
+    #[test]
+    fn bull_nose_corner_is_no_contact() {
+        let stock = Aabb {
+            min: dvec3(0.0, 0.0, 0.0),
+            max: dvec3(10.0, 10.0, 5.0),
+        };
+        let mut tool = CuttingToolSpec::end_mill(ToolId(1), "Torus", 10.0);
+        tool.kind = crate::cam::tool::ToolKind::BullNose;
+        tool.corner_radius = 2.0;
+        tool.flute_length = 20.0;
+        // Axis 4.8 beside the edge, tip 0.5 below the top: only the corner
+        // (from 3 to 5 off the axis, rising 2) reaches over the stock.
+        let tip = dvec3(-4.8, 5.0, 4.5);
+        let flat = CuttingToolSpec::end_mill(ToolId(2), "EM10", 10.0);
+        assert!(tool_engages_material(tip, DVec3::Z, &flat, Some(&stock), None), "the cylinder touches");
+        assert!(!tool_engages_material(tip, DVec3::Z, &tool, Some(&stock), None), "the corner stays clear");
+        // Deeper the corner cuts.
+        assert!(tool_engages_material(dvec3(-4.8, 5.0, 3.0), DVec3::Z, &tool, Some(&stock), None));
+        // Over the stock, tip below the top: contact.
+        assert!(tool_engages_material(dvec3(5.0, 5.0, 4.0), DVec3::Z, &tool, Some(&stock), None));
     }
 
     #[test]

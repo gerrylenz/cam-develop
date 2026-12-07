@@ -63,10 +63,6 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - nach einem 3D-Schruppen wird angenommen, dass höchstens eine Zustellung
     plus Aufmaß (und 0,3 mm) über dem Teil stehen geblieben ist; die
     Einfahrten beginnen darüber
-- **Torusfräser:** Materialabtrag, Restbearbeitung, Eingriffs- und
-  Bauteilprüfung rechnen mit dem Eckenradius. Der Materialkontakt beim
-  Planfräsen rechnet ihn noch als flachen Zylinder; er meldet damit eher zu
-  viel Eingriff als zu wenig.
 - Bohrer, Zentrierbohrer und Gewindefräser werden im Materialabtrag nur als
   flache Scheibe angenähert.
 - **Kein Gewindebohren** (kein G84/G33); Gewinde werden nur gefräst.

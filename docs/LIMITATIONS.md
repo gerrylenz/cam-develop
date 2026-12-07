@@ -61,10 +61,6 @@ This page lists every limitation the code shows.
   - undercuts count as unreachable and are left out
   - after a 3D roughing, at most one stepdown plus the allowance (and
     0.3 mm) is assumed to be left on the part; the entries start above it
-- **Bull nose mills:** material removal, rest machining, the engagement
-  guard and the part check use the corner radius. The material contact of
-  facing still treats it as a flat cylinder; it reports too much engagement
-  rather than too little.
 - Drills, spot drills and thread mills are approximated as a flat disc in the
   material removal.
 - **No tapping** (no G84/G33); threads are milled only.
