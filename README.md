@@ -1,5 +1,15 @@
 # cam-develop
 
+**Deutsch** · [English](README.en.md)
+
+> [!WARNING]
+> **Benutzung auf eigene Gefahr.** cam-develop ist in Entwicklung. Jedes
+> erzeugte NC-Programm muss vor dem Einsatz an einer echten Maschine geprüft
+> werden: in der Simulation, mit einem Probelauf über dem Werkstück und mit
+> reduziertem Vorschub. Für Schäden an Maschine, Werkzeug, Werkstück oder
+> Personen wird keine Haftung übernommen (Abschnitte 7 und 8 der
+> [Lizenz](LICENSE)).
+
 CAM-Programm für Fräsmaschinen, geschrieben in Rust. Es lädt ein STEP-Modell,
 erkennt die Bearbeitungsfeatures, plant die Bearbeitung, erzeugt
 Werkzeugbahnen, prüft und simuliert sie und schreibt ein NC-Programm für

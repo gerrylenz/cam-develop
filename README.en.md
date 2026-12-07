@@ -1,0 +1,353 @@
+# cam-develop
+
+[Deutsch](README.md) · **English**
+
+> [!WARNING]
+> **Use at your own risk.** cam-develop is under development. Every NC
+> program it produces must be checked before it runs on a real machine: in
+> the simulation, with a dry run above the workpiece and with reduced feed.
+> No liability is accepted for damage to machine, tool, workpiece or persons
+> (sections 7 and 8 of the [license](LICENSE)).
+
+CAM program for milling machines, written in Rust. It loads a STEP model,
+recognizes the machining features, plans the machining, generates toolpaths,
+checks and simulates them, and writes an NC program for LinuxCNC.
+
+The user interface is in German. Menu and button names below are given in
+German, with a translation where it helps.
+
+![Workflow: load model, stock, Auto-Plan, toolpaths, simulation](docs/demo.gif)
+
+*Load model → stock from the model → Auto-Plan → compute toolpaths
+(time-lapse) → simulation with material removal. Record it again with
+`bash scripts/record-demo.sh`.*
+
+One principle runs through the whole program: if a check cannot say for
+certain that a toolpath is fine, the toolpath is blocked. The program then
+states the reason instead of silently choosing a fallback.
+
+---
+
+## What the program can do
+
+### Import
+
+- **STEP** (`.step`, `.stp`). Assemblies are split into their bodies. The
+  import runs in a separate process; if the CAD kernel crashes, the user
+  interface stays open.
+- **Thread callouts from STEP:** AP242 PMI such as `4X M12x1.75-6H`, and
+  cosmetic threads without text. For the latter the program assumes a coarse
+  thread and says so.
+- **Toolpaths and G-code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …) to
+  view and check toolpaths from elsewhere. Supported: G0/G1, G2/G3 in the XY
+  plane, F, S, T, M3–M5, M7–M9, M0/M1 and plain XYZ tables.
+- **Tool library from Fusion 360** (`tools.json`, with holders).
+- **Projects** (`.camproj`).
+
+### Feature recognition
+
+The program recognizes features from the exact B-rep of the model:
+
+- **Planar faces**
+- **Pockets:** closed, open and through (cut-outs)
+- **Holes:** through and blind holes, counterbores, countersinks, hole
+  chamfers, drill point of blind holes
+- **Threads** from STEP: ISO metric, UNC, UNF, NPT. If the hole is modelled at
+  nominal size, the core hole is drilled.
+- **Slots:** straight and D-shaped
+- **Bosses:** cylindrical, including flange hubs
+- **Contours:** outside and inside
+- **Chamfers:** from the model or by picking edges in the viewport
+- **Engravings:** flat grooves up to 3 mm wide and 2 mm deep, grouped into
+  characters and words
+
+With a rotary axis set up, it also recognizes features on the sides of the
+part, from every direction the axis can reach (3+1). Recognized features can
+be edited, excluded or added by hand in the browser.
+
+### Preparation
+
+- **Stock:** box or round, from the model with allowance, with fixed
+  dimensions or from a selection.
+- **Work offsets** G54–G59: from a selection, a stock corner or the stock
+  center.
+- **Machine:**
+  - T-slot table, vise jaws and spoilboard (toolpaths may only cut into it by
+    a fixed depth)
+  - work envelope with soft limits
+  - three-jaw chuck on the rotary axis; it can be aligned with a move tool
+- **Orient the part:** "Seite auf Tisch" (face on table) puts a face down;
+  the part can also be turned ±90° about Z or clamped in the chuck of the A
+  axis.
+- **Tools:**
+  - table with up to 199 tools
+  - types: face mill, flat end mill, bull nose, ball end mill, chamfer mill,
+    tapered mill, drill, spot drill, thread mill
+  - cutting materials carbide, HSS and ceramic
+  - holder catalogue with 29 spindle interfaces (ER, ISO, SK, BT, CAT, HSK,
+    TTS) and clamping types (collet, Weldon, shrink fit)
+- **Setups:** each with its own work offset and, optionally, a rotary axis
+  position.
+- **Machine profile:** hobby or industrial, spindle power and torque, tool
+  change manual (M0) or by M6.
+
+### Planning
+
+- **Auto-Plan:**
+  - assigns a machining operation to each feature and picks suitable tools
+  - creates setups where needed
+  - runs in the background with a progress display
+  - if no tool fits, a finding with alternatives appears instead of a
+    makeshift solution
+- **Strategies** (applied to selected features): facing, stock clearing,
+  adaptive clearing (trochoidal), pocketing, contouring, slotting, drilling,
+  thread milling, chamfering, engraving, 3D finishing.
+- **Options per operation:**
+  - roughing and finishing, allowance, finishing passes on floor and wall
+  - plunge straight, by ramp or by helix; lead-in and lead-out on an arc or
+    from outside
+  - tabs, dogbones
+  - facing patterns: zigzag, spiral or trochoidal
+- **Cutting data:**
+  - from formulas (vc, fz, ae, ap, material removal rate, chip thickness)
+  - cutting force after Kienzle; power and torque are checked against the
+    spindle
+  - about 40 materials in the ISO groups P, M, K, N, S, H and O, from wood
+    and plastics through aluminium and steel to titanium and Inconel
+- **Rest machining:** its own window with a pre-check.
+
+### Toolpaths
+
+- **Facing:** zigzag, spiral or adaptive roughing, entry from outside or by
+  ramp.
+- **Clearing and pockets:**
+  - adaptive clearing with its own core, around islands
+  - spiral or zigzag pockets, chosen by comparing cost
+  - wall finishing passes
+- **Contour:** arc lead-in, ramp, tabs, optional adaptive profiling.
+- **Drilling:**
+  - peck drilling with chip breaking
+  - helical boring with an end mill when no suitable drill is available
+- **Thread milling:** internal and external, helical with tangential lead-in
+  and lead-out, several radial steps and a spring pass.
+- **Chamfering:** closed and open edge chains.
+- **Engraving:**
+  - along the centre line of the lettering, with a zigzag ramp per level
+  - with an end mill, tapered mill or engraving bit
+  - if no tool fits exactly, the next best pointed tool is used, with a note
+    that the engraving will only be approximate
+- **3D finishing:** Z levels in steep areas and parallel passes in flat ones;
+  stepover can also come from the surface roughness.
+- **Bahnen berechnen** (compute toolpaths) runs in the background with a
+  progress display.
+
+### Checks
+
+- **Feasibility** per operation: the tool fits, its length is enough,
+  material, power.
+- **Fixed rules on every toolpath:**
+  - never cut deeper than the step-down, never plunge into material
+  - part gouging on a ray grid of about 0.5 mm
+- **Collision:** cutting edge, neck, shank, holder and spindle nose against
+  table, fixtures, stock, part, rest material and work envelope.
+  - hits can be visited one after another
+  - report as `.txt` or `.csv`
+- **Rest material:** tracked for every move (height field, 3D voxels,
+  Z-dexels).
+- **Engagement angle** as a warning.
+- **Export lock:** a file is written only with unrestricted release. The
+  written file is read back and compared with the toolpaths.
+- **Confirmations:** the user confirms tool installation and clamping; the
+  date is written into the NC program.
+
+### Simulation
+
+- Playback with material removal, step by step forwards and backwards.
+- Jump to program stop, tool change, or the previous or next operation.
+- Tool and holder to scale.
+- Colour display of feed, progress and collision zones.
+- Rest material coarse or fine.
+- **3+1 view:** the part sits in the position of the rotary axis, the spindle
+  stays vertical.
+- **Rotary axis by hand:**
+  - click on the chuck turns +90°, Shift+click −90°
+  - dragging turns in 5° steps, double-click returns to 0°
+  - the view turns automatically with the selected operation, setup or
+    feature
+
+### NC export (LinuxCNC)
+
+- A single toolpath in world or work coordinates, the whole program, or one
+  setup.
+- **Program structure:**
+  - G21, G90, G17, G64
+  - dwell after spindle start, safe first approach
+  - between operations spindle and coolant off, retract with G53
+- **Tool change:** manual with M0 and a message, or `T… M6` with `G43 H…`.
+- **3+1:** `G0 A…` with unclamping and clamping. The axis turns only with the
+  spindle stopped and the tool retracted.
+
+### Project and user interface
+
+- **Project** save and load (`.camproj`): plan, toolpaths, tools, stock,
+  material and view. The STEP file is read again in the saved position; if it
+  has changed, the program asks.
+- **Setup window** with machine, axes, work envelope, safety, fixtures, work
+  offset, display and checks.
+- **Command search** (S or Ctrl+K): commands that are not available stay grey
+  in the list, with the reason.
+- **Browser:** multiple selection of operations with Ctrl/Shift; enable,
+  disable and delete by right-click.
+- Settings such as clamping length and window layout survive a restart.
+
+---
+
+## Build and run
+
+**Requirements:**
+
+- Rust stable (edition 2024)
+- CMake ≥ 3.16 and a C++ compiler
+- a GPU driver with Vulkan or OpenGL support for wgpu
+
+Open CASCADE 7.8.1 is built and linked statically through `occt-sys`. The
+first build takes a long time accordingly.
+
+```bash
+bash scripts/build.sh                    # release build → ~/.cache/cam-develop/dist/cam-develop
+bash scripts/run.sh                      # start
+bash scripts/run.sh --open part.step     # start with a file
+```
+
+The title bar shows the version: major and minor version from `Cargo.toml`,
+followed by the running build number (e.g. `0.2.1163`). Build artifacts
+always go to `~/.cache/cam-develop/`, even if the source code is on a network
+drive. Another location only on purpose with `CARGO_TARGET_DIR`.
+
+**Command-line options** (a selection, all in [`src/main.rs`](src/main.rs)):
+
+| Option | Effect |
+|---|---|
+| `--open <file>` | open a file at startup |
+| `--auto-plan` | after loading, create stock, plan and toolpaths |
+| `--self-test-import <step>` | check the import without a user interface |
+| `--self-test-plan <step>` | import, recognition, plan and toolpaths without a user interface |
+| `--camera-view <view>` | initial view |
+| `--auto-exit-ms <n>` | quit after n ms |
+| `--record-demo <dir>` | play the workflow by itself and write frames for an animation (`scripts/record-demo.sh`) |
+
+## Usage
+
+**Typical workflow** (ribbon tabs in capitals):
+
+1. **Projekt → STEP öffnen…** (Project → Open STEP): features are recognized
+   during import.
+2. **VORBEREITEN** (prepare): set stock, work offset, fixtures and tools.
+3. **PLANEN** (plan): Auto-Plan or single strategies, then **Bahnen**
+   (toolpaths).
+4. **PRÜFEN** (check): look at feasibility, findings and collisions.
+5. **SIMULATION:** play the toolpaths with material removal.
+6. **EXPORT:** write the NC program, save the project.
+
+**Mouse in the viewport:**
+
+| Input | Effect |
+|---|---|
+| right-drag | rotate the view |
+| middle-drag | pan |
+| mouse wheel | zoom |
+| click | select face/feature; Ctrl or Shift extends the selection |
+| click on an edge | select an edge chain (with Alt single edges, for chamfers) |
+| left-drag | move the workpiece on the table |
+| click / drag on the chuck | turn the rotary axis (see Simulation) |
+
+**Keyboard** (only when no input field is active):
+
+| Key | Effect |
+|---|---|
+| S, Ctrl+K | command search |
+| Space | play / pause |
+| Home / End | start / end of toolpath |
+| ← / → | segment back / forward |
+| `[` / `]` | previous / next program stop |
+| `,` / `.` | previous / next tool change |
+| Ctrl+F | search in the operation and setup windows |
+| Esc | finish aligning the chuck |
+
+## Data
+
+- **Tool table and settings:** `~/.config/cam-develop/`
+- **Cache:** `~/.cache/cam-develop/`
+
+`bash scripts/userdata.sh save` and `restore` back up tools and settings to
+`userdata/` in the repository and restore them from there.
+
+## Development
+
+| Path | Contents |
+|---|---|
+| `src/cad` | Open CASCADE binding, STEP import (separate process), tessellation |
+| `src/cam` | features, planning, strategies, toolpaths, material removal, checks, export |
+| `src/scene` | scene graph, independent of CAD kernel and graphics |
+| `src/renderer`, `src/viewport` | wgpu rendering, camera, picking |
+| `src/ui`, `src/app` | user interface (egui), state, commands |
+
+**Tests:** Open CASCADE is process-global, so every test runs in its own
+process:
+
+```bash
+bash scripts/test.sh                  # one after another
+bash scripts/test-parallel.sh -j 8    # in parallel, one process per test
+```
+
+Both scripts take filters like `cargo test`. Test data and the test models the
+tests need are in [`testdata/`](testdata/); where they come from is described
+in [`testdata/SOURCES.md`](testdata/SOURCES.md).
+
+---
+
+## What the program cannot do
+
+| Area | Limit |
+|---|---|
+| Axes | at most 3+1: X, Y, Z simultaneous, one rotary axis for positioning only; no simultaneous 4/5-axis machining |
+| Processes | milling only; no turning, EDM, sheet metal |
+| Import | STEP is the only CAD format |
+| Toolpaths | 2.5D plus 3D finishing (3-axis, with a ball end mill); no 3D roughing of freeform surfaces |
+| Drilling | threads are milled only, no tapping; reaming creates no toolpath |
+| NC export | LinuxCNC only, only G0/G1 in mm; no arcs, cutter compensation or drilling cycles |
+| Collision | approximate (bounding shapes, sampled moves), no exact B-rep collision |
+| Platform | developed and tested on Linux; Windows untested, macOS not supported |
+
+The program blocks uncertain toolpaths on purpose instead of writing them out.
+All limits in detail are in [`docs/GRENZEN.md`](docs/GRENZEN.md) (in German).
+
+---
+
+## License
+
+The project's own code is licensed under the **Apache License 2.0**, see
+[`LICENSE`](LICENSE). Anyone who distributes the program or works based on
+it must include the [`NOTICE`](NOTICE) file with the attribution
+("Copyright 2026 Gernot Lenz") and make it visible (section 4 d of the
+license). Modified files must be marked as modified.
+
+The models in `assets/` are original geometry and are also licensed under
+Apache-2.0 (see [`assets/SOURCES.md`](assets/SOURCES.md)).
+
+### Third-party components
+
+| Component | License | Note |
+|---|---|---|
+| [Open CASCADE Technology](https://dev.opencascade.org/) 7.8.1 (through `occt-sys`, `opencascade`, `opencascade-sys`) | LGPL-2.1 with OCCT exception | linked **statically**, see below |
+| [Clipper2](https://github.com/AngusJohnson/Clipper2) (`clipper2-rust`) | BSL-1.0 | polygon offsets |
+| egui default fonts (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | embedded in the binary |
+| icons in `third_party/solidcraft_icon_tools` | MIT or Apache-2.0 | license texts in the folder |
+| other Rust crates (egui, wgpu, glam, serde, spade, …) | MIT, Apache-2.0, Zlib, BSD, ISC, Unicode-3.0, CC0 | full list via `Cargo.lock` |
+
+**Open CASCADE and the LGPL:** because OCCT is linked statically into the
+binary, anyone who distributes a finished binary must allow the recipients to
+relink it against a modified OCCT version. The open source code makes this
+possible here. The LGPL-2.1 license text and the OCCT copyright notice must
+also accompany the distribution. Plain use and the source code carry no
+additional obligation.
