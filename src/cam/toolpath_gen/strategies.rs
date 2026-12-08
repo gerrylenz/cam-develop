@@ -5364,6 +5364,10 @@ pub(crate) fn thread_mill(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<
 /// One operation = one tool: the whole depth is drilled with the operation's
 /// tool. Wider steps (`hole_steps`) are separate operations; a step narrower
 /// than the drill is refused, the drill would cut into the part.
+/// Rapid back into the hole between pecks: this far above the depth
+/// reached [mm].
+pub(crate) const PECK_BACK_MM: f64 = 0.2;
+
 pub(crate) fn drill_peck(
     job: &ToolpathJobSpec,
     b: &mut PathBuilder,
@@ -5398,19 +5402,23 @@ pub(crate) fn drill_peck(
         .map(|t| t.min(clear - 0.5).max(floor + 0.05))
         .unwrap_or(0.0);
 
+    // As LinuxCNC's G83 (see `drill_cycle`): pecks counted from the R
+    // plane 0.5 mm above the material, each the previous less the peck;
+    // between them rapid out to R and back to 0.2 mm above the depth
+    // reached; the export can write it as one cycle.
+    let r = z0 + 0.5;
     b.rapid_local(DVec3::new(0.0, 0.0, clear));
-    b.rapid_local(DVec3::new(0.0, 0.0, z0 + 0.5));
-
-    let mut z = z0;
-    while z > floor + 1e-9 {
-        let next = next_layer(z, peck, floor);
-        b.feed_local(DVec3::new(0.0, 0.0, next));
-        if next > floor + 1e-9 {
-            b.rapid_local(DVec3::new(0.0, 0.0, clear * 0.5));
-            b.rapid_local(DVec3::new(0.0, 0.0, next + 0.2));
-        }
-        z = next;
+    b.rapid_local(DVec3::new(0.0, 0.0, r));
+    let mut d = r - peck;
+    while d > floor + 1e-9 {
+        b.feed_local(DVec3::new(0.0, 0.0, d));
+        b.rapid_local(DVec3::new(0.0, 0.0, r));
+        b.rapid_local(DVec3::new(0.0, 0.0, d + PECK_BACK_MM));
+        d -= peck;
     }
+    b.feed_local(DVec3::new(0.0, 0.0, floor));
+    // Back to the start height (the cycle's G98 retract).
+    b.rapid_local(DVec3::new(0.0, 0.0, clear));
     Ok(())
 }
 

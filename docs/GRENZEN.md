@@ -117,10 +117,19 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 - **Nur LinuxCNC.** Kein Postprozessor für Fanuc, Heidenhain, Siemens, GRBL
   oder andere Steuerungen.
-- **Nur G0/G1** (und `G33.1` beim Gewindebohren mit Spindelgeber). Keine
-  Kreisbögen (G2/G3) im Programm, keine
-  Fräserradiuskorrektur (G41/G42), keine Bohrzyklen (G81–G83). Tieflochbohren
-  wird als einzelne Bewegungen ausgeschrieben.
+- **Nur G0/G1**, dazu `G33.1` beim Gewindebohren mit Spindelgeber und
+  `G81`/`G83` als Bohrzyklen, wenn das im Maschinenprofil eingeschaltet
+  ist. Keine Kreisbögen (G2/G3) im Programm, keine Fräserradiuskorrektur
+  (G41/G42).
+- **Bohrzyklen nur G81 und G83**, immer mit G98 (zurück auf die
+  Starthöhe) und danach G80; kein G73 (Spanbruch), keine Zyklen beim Reiben
+  oder Helixbohren. Wie weit G83 nach dem Ausspanen im Eilgang wieder in die
+  Bohrung fährt, legt `G83_PECK_CLEARANCE` in der INI der Maschine fest. Das
+  Programm kennt den Wert nicht und prüft nur, dass dieser Eilgang in der
+  schon gebohrten Strecke bleibt; der Wert muss positiv und kleiner als die
+  Zustellung sein. Die Zwischentiefen rechnet die Steuerung aus R und Q; sie
+  weichen höchstens 0,001 mm von der geprüften Bahn ab. Passt eine Bohrung
+  nicht genau in einen Zyklus, bleibt sie als einzelne Bewegungen stehen.
 - **Nur Millimeter** (G21) und absolut (G90). Kein Zoll-Programm, kein G91.
 - Das Vorausschauen (Look-ahead) der Steuerung wird nicht nachgebildet.
 - Ein 3+1-Programm lässt sich nur exportieren, wenn die Drehachsausgabe im

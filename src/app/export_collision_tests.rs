@@ -1775,6 +1775,48 @@ fn reaming_after_undersized_drilling() {
     assert!(r.toolpath_id.is_none(), "reaming without pre-drilling released: {:?}", r.strategy_notes);
 }
 
+/// Bohrzyklen (accepted 2026-12-08): with the machine set to drilling
+/// cycles, the gallery's drillings leave the NC program as `G98 G81` /
+/// `G98 G83 … R Q` each closed by `G80`; the program check expands them as
+/// LinuxCNC does and finds the released moves. Without the setting no cycle.
+#[test]
+fn drilling_cycles_in_the_program() {
+    let mut s = gallery_state();
+    let doc = s.document.as_mut().unwrap();
+    s.cam_engine.run_recognition(doc).unwrap();
+    let bounds = doc.bounding_box;
+    s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
+    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let drills: Vec<_> = s
+        .cam_engine
+        .operations
+        .iter()
+        .filter(|o| o.kind == OperationKind::Drilling && !o.helix_bore && o.toolpath_id.is_some())
+        .map(|o| o.id)
+        .collect();
+    assert!(drills.len() >= 2, "{drills:?}");
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = drills.contains(&o.id);
+    }
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+    let dir = tempfile::tempdir().unwrap();
+    let export = |s: &mut AppState, on: bool, name: &str| -> String {
+        s.cam.tool_library.machine.drill_cycles = on;
+        let out = dir.path().join(name);
+        let mut d = SaveTo(out.clone());
+        commands::run("export.program", s, &mut CommandCtx::new(&mut d, false));
+        std::fs::read_to_string(&out).unwrap_or_else(|_| panic!("{}", s.status))
+    };
+    let prog = export(&mut s, true, "zyklen.nc");
+    let cycles = prog.lines().filter(|l| l.starts_with("G98 G81 ") || l.starts_with("G98 G83 ")).count();
+    assert!(cycles >= drills.len(), "{prog}");
+    assert_eq!(prog.lines().filter(|l| *l == "G80").count(), cycles, "{prog}");
+    assert!(prog.lines().filter(|l| l.starts_with("G98 G83 ")).all(|l| l.contains(" R") && l.contains(" Q")), "{prog}");
+    let plain = export(&mut s, false, "einzeln.nc");
+    assert!(!plain.contains("G81") && !plain.contains("G83"), "{plain}");
+    assert!(plain.lines().count() > prog.lines().count());
+}
+
 /// Gewindebohren (accepted 2026-12-08): the gallery Ø8 hole carries an
 /// M9×1 thread from the STEP file and a M9×1 tap is in the table → the
 /// auto plan drills the core hole and taps it after. The path runs on the

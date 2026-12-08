@@ -187,6 +187,9 @@ pub struct MachineProfile {
     /// set (tapping refused).
     #[serde(default)]
     pub tapping: crate::cam::tapping::TappingMode,
+    /// NC program: drilling written as G81 / G83 cycles (else G0/G1).
+    #[serde(default)]
+    pub drill_cycles: bool,
 }
 
 /// Flange / collar of a holder as measured [mm] (mounts without a source).
@@ -289,6 +292,8 @@ struct MachineProfileFile {
     rotary_unclamp: String,
     #[serde(default)]
     tapping: crate::cam::tapping::TappingMode,
+    #[serde(default)]
+    drill_cycles: bool,
 }
 
 impl From<MachineProfileFile> for MachineProfile {
@@ -320,6 +325,7 @@ impl From<MachineProfileFile> for MachineProfile {
             rotary_clamp: f.rotary_clamp,
             rotary_unclamp: f.rotary_unclamp,
             tapping: f.tapping,
+            drill_cycles: f.drill_cycles,
         }
     }
 }
@@ -400,6 +406,7 @@ impl Default for MachineProfile {
             rotary_clamp: String::new(),
             rotary_unclamp: String::new(),
             tapping: Default::default(),
+            drill_cycles: false,
         }
     }
 }

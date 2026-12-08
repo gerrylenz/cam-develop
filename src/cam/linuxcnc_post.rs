@@ -15,7 +15,11 @@
 //!   spindle, reversal and return to the start height included); with a
 //!   floating tap holder the moves stay, overrides off (`M49` … `M48`) and
 //!   no dwell at the reversal (the holder would stretch while the feed
-//!   stands).
+//!   stands);
+//! - drilling cycles (machine setting): a drill's rapid to R, pecks with
+//!   rapids to R and back, feed to the bottom and rapid back to the start
+//!   height become `G98 G81` / `G98 G83 … R… Q…` and `G80`, when they are
+//!   exactly the cycle (see `drill_cycle`); otherwise the moves stay.
 
 use crate::cam::export_fidelity::{PLANE_LINE, comment_text};
 
@@ -35,6 +39,59 @@ pub struct LinuxCncPost {
     pub tool_number: Option<u32>,
     /// A tap: how the machine taps, and the tap's pitch [mm].
     pub tapping: Option<(crate::cam::tapping::TappingMode, f64)>,
+    /// A drill on a machine set to drilling cycles: write G81 / G83.
+    pub drill_cycles: bool,
+}
+
+/// A `G0` / `G1` line `X Y Z [F]`: motion, position, F word.
+fn move_of(body: &str) -> Option<(crate::cam::toolpath::MotionType, glam::DVec3, Option<&str>)> {
+    use crate::cam::toolpath::MotionType;
+    let mut w = body.split_whitespace();
+    let m = match w.next()? {
+        "G0" => MotionType::Rapid,
+        "G1" => MotionType::Feed,
+        _ => return None,
+    };
+    let num = |t: Option<&str>, c: char| t?.strip_prefix(c)?.parse::<f64>().ok();
+    let (x, y, z) = (num(w.next(), 'X')?, num(w.next(), 'Y')?, num(w.next(), 'Z')?);
+    let f = match w.next() {
+        None => None,
+        Some(t) if t.starts_with('F') && m == MotionType::Feed => Some(t),
+        Some(_) => return None,
+    };
+    w.next().is_none().then_some((m, glam::DVec3::new(x, y, z), f))
+}
+
+/// The drilling cycle starting at line `i` (the rapid to R) from `start`:
+/// the cycle, the lines it takes, its F word.
+fn cycle_at<'a>(lines: &[&'a str], i: usize, start: glam::DVec3) -> Option<(crate::cam::drill_cycle::DrillCycle, usize, Option<&'a str>)> {
+    use crate::cam::toolpath::MotionType;
+    let mut moves = Vec::new();
+    let mut f = None;
+    for (k, line) in lines[i..].iter().enumerate() {
+        let (m, p, fw) = move_of(line.trim())?;
+        if (p.x - start.x).abs() > 1e-9 || (p.y - start.y).abs() > 1e-9 {
+            return None;
+        }
+        if let Some(fw) = fw {
+            // One feed for the whole cycle: on its first feed only.
+            if f.is_some() || moves.iter().any(|(_, m)| *m == MotionType::Feed) {
+                return None;
+            }
+            f = Some(fw);
+        }
+        moves.push((p, m));
+        if k > 0 && m == MotionType::Rapid && (p.z - start.z).abs() <= 1e-9 {
+            let c = crate::cam::drill_cycle::DrillCycle::recognize(start.x, start.y, start.z, &moves)?;
+            return Some((c, k + 1, f));
+        }
+    }
+    None
+}
+
+/// The word of `letter` in a line, as written.
+fn word_of<'a>(body: &'a str, letter: char) -> Option<&'a str> {
+    body.split_whitespace().find_map(|w| w.strip_prefix(letter))
 }
 
 /// Z word of a `G0`/`G1` line.
@@ -68,6 +125,7 @@ impl LinuxCncPost {
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         let mut skip = 0usize;
         let mut last_z: Option<f64> = None;
+        let mut last_pos: Option<glam::DVec3> = None;
         let (mut last_s, mut last_f): (Option<f64>, Option<f64>) = (None, None);
         let mut last_spindle = "";
         for (i, line) in lines.iter().copied().enumerate() {
@@ -143,9 +201,35 @@ impl LinuxCncPost {
                     continue;
                 }
             }
+            // Drilling cycle: from the start point above R on the hole axis.
+            if self.drill_cycles && moved && body.starts_with("G0 ") {
+                if let Some((c, n, f)) = last_pos.and_then(|s| cycle_at(&lines, i, s).map(|r| (r, s))).map(|(r, _)| r) {
+                    let first = lines[i].trim();
+                    let bottom = lines[i..i + n]
+                        .iter()
+                        .rev()
+                        .find(|l| l.trim().starts_with("G1"))
+                        .and_then(|l| word_of(l.trim(), 'Z'))
+                        .unwrap_or("");
+                    let (xw, yw, rw) = (word_of(first, 'X').unwrap_or(""), word_of(first, 'Y').unwrap_or(""), word_of(first, 'Z').unwrap_or(""));
+                    if let Some(f) = f {
+                        out.push_str(&format!("{f}\n"));
+                    }
+                    match c.q {
+                        None => out.push_str(&format!("G98 G81 X{xw} Y{yw} Z{bottom} R{rw}\n")),
+                        Some(q) => out.push_str(&format!("G98 G83 X{xw} Y{yw} Z{bottom} R{rw} Q{q:.4}\n")),
+                    }
+                    out.push_str("G80\n");
+                    skip = n - 1;
+                    continue;
+                }
+            }
             if body.starts_with("G0") || body.starts_with("G1") {
                 if let Some(z) = z_of(body) {
                     last_z = Some(z);
+                }
+                if let Some((_, p, _)) = move_of(body) {
+                    last_pos = Some(p);
                 }
             }
             // True for the checked text, not for the program frame.
@@ -218,6 +302,7 @@ mod tests {
             tool_change: crate::cam::tool_library::ToolChangeMode::ManualTouchOff,
             tool_number: Some(162),
             tapping: Some((mode, pitch)),
+            drill_cycles: false,
         }
     }
 
@@ -259,4 +344,35 @@ mod tests {
         let plain = LinuxCncPost { tapping: None, ..post(TappingMode::Rigid, 1.25) };
         assert!(plain.apply(&text(400.0)).unwrap().contains("\nM4\nG4 P2.0\nG1 X10.0000 Y5.0000 Z2.0000\n"));
     }
+
+    fn drill_text(moves: &str) -> String {
+        format!("( cam-develop export: d )\nG21 (mm)\nG90 (absolute)\n{PLANE_LINE}G94 G40 G80\nS3000\nM3\nG0 X10.0000 Y5.0000 Z10.0000\n{moves}M5\nM2\n")
+    }
+
+    fn driller() -> LinuxCncPost {
+        LinuxCncPost { tapping: None, drill_cycles: true, ..post(TappingMode::Rigid, 1.0) }
+    }
+
+    #[test]
+    fn drilling_becomes_g81_or_g83() {
+        let g81 = drill_text("G0 X10.0000 Y5.0000 Z0.5000\nG1 X10.0000 Y5.0000 Z-8.0000 F120.000\nG0 X10.0000 Y5.0000 Z10.0000\n");
+        let out = driller().apply(&g81).unwrap();
+        assert!(out.contains("F120.000\nG98 G81 X10.0000 Y5.0000 Z-8.0000 R0.5000\nG80\nM5\n"), "{out}");
+        // Pecks of 3 from R 0.5: −2.5, −5.5, then −8.
+        let g83 = drill_text(
+            "G0 X10.0000 Y5.0000 Z0.5000\nG1 X10.0000 Y5.0000 Z-2.5000 F120.000\nG0 X10.0000 Y5.0000 Z0.5000\nG0 X10.0000 Y5.0000 Z-2.3000\n\
+             G1 X10.0000 Y5.0000 Z-5.5000\nG0 X10.0000 Y5.0000 Z0.5000\nG0 X10.0000 Y5.0000 Z-5.3000\nG1 X10.0000 Y5.0000 Z-8.0000\nG0 X10.0000 Y5.0000 Z10.0000\n",
+        );
+        let out = driller().apply(&g83).unwrap();
+        assert!(out.contains("G98 G83 X10.0000 Y5.0000 Z-8.0000 R0.5000 Q3.0000\nG80\n"), "{out}");
+        assert!(!out.contains("G1 "), "{out}");
+        // Setting off: the moves stay.
+        let off = LinuxCncPost { drill_cycles: false, ..driller() }.apply(&g83).unwrap();
+        assert!(!off.contains("G83") && off.contains("G1 X10.0000 Y5.0000 Z-5.5000\n"), "{off}");
+        // Not exactly a cycle (retract only to Z0.3): the moves stay.
+        let odd = g83.replacen("G0 X10.0000 Y5.0000 Z0.5000\nG0 X10.0000 Y5.0000 Z-2.3000", "G0 X10.0000 Y5.0000 Z0.3000\nG0 X10.0000 Y5.0000 Z-2.3000", 1);
+        let out = driller().apply(&odd).unwrap();
+        assert!(!out.contains("G83") && out.contains("Z0.3000"), "{out}");
+    }
 }
+

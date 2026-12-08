@@ -2059,6 +2059,9 @@ rest_panel_hint = "Separate panel: tree, detail, filter, actions (no CAM recalcu
 rest_panel_opened = "Rest machining: panel opened (no CAM recalculation)"
 tapping = "Tapping"
 tapping_note = "With a spindle encoder (index): G33.1. Without: floating tap holder, G1 in, M4, G1 out. Not set: no tapping."
+drill_cycles = "Drilling cycles"
+drill_cycles_on = "Write drilling as G81 / G83"
+drill_cycles_note = "Otherwise single G0/G1. G83 retracts to R between pecks and rapids back to G83_PECK_CLEARANCE (INI) above the depth reached — the value must be positive and smaller than the peck."
 
 [setup.page]
 machine = "Machine and axes"
@@ -4020,6 +4023,7 @@ section_offset = "Section {n}: work offset {got} instead of {want}"
 section_rotary = "Section {n}: rotary position {got} instead of {want}"
 section_tool = "Section {n}: tool T{got} instead of T{want}"
 bad_rigid_tap = "G33.1 not straight down or without the spindle running"
+bad_drill_cycle = "Drilling cycle not as expected (G98 G81/G83 with R and Q on the hole axis, then G80)"
 
 [post]
 bad_safe_z = "LinuxCNC: invalid approach height or spin-up time"

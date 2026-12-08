@@ -112,10 +112,18 @@ This page lists every limitation the code shows.
 
 - **LinuxCNC only.** No post processor for Fanuc, Heidenhain, Siemens, GRBL
   or other controls.
-- **G0/G1 only** (plus `G33.1` for tapping with a spindle encoder). No
-  arcs (G2/G3) in the program, no cutter radius
-  compensation (G41/G42), no drilling cycles (G81–G83). Peck drilling is
-  written out as single moves.
+- **G0/G1 only**, plus `G33.1` for tapping with a spindle encoder and
+  `G81`/`G83` drilling cycles when switched on in the machine profile. No
+  arcs (G2/G3) in the program, no cutter radius compensation (G41/G42).
+- **Drilling cycles G81 and G83 only**, always with G98 (back to the start
+  height) and G80 after; no G73 (chip breaking), no cycles for reaming or
+  helix boring. How far G83 rapids back into the hole after clearing the
+  chips is set by `G83_PECK_CLEARANCE` in the machine's INI. The program does
+  not know the value and only checks that this rapid stays in the part
+  already drilled; the value must be positive and smaller than the peck. The
+  control computes the intermediate depths from R and Q; they differ by at
+  most 0.001 mm from the checked path. A hole that does not fit a cycle
+  exactly stays as single moves.
 - **Millimetres only** (G21) and absolute (G90). No inch programs, no G91.
 - The control's look-ahead is not modelled.
 - A 3+1 program can only be exported if rotary axis output is switched on in

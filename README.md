@@ -128,7 +128,8 @@ anlegen.
 - **Kontur:** Bogen-Anfahrt, Rampe, Haltestege, optional adaptives
   Profilieren.
 - **Bohren:**
-  - Tieflochbohren mit Spanbruch
+  - Tieflochbohren mit Ausspanen (Rückzug über die Bohrung); auf Wunsch als
+    Bohrzyklus G81/G83 im Programm
   - Helixbohren mit einem Fräser, wenn kein passender Bohrer da ist
 - **Reiben:** mit einer Reibahle in die vorgebohrte Bohrung, mit Vorschub
   hinein und heraus. Fehlt ein Bohrer im Bohrungsmaß, aber eine Reibahle ist
@@ -340,7 +341,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Import | nur STEP als CAD-Format |
 | Bahnen | 2,5D plus 3D-Schruppen in Ebenen und 3D-Schlichten (3-achsig, nur senkrechte Werkzeugachse) |
 | Bohren | Gewindebohren nur rechtsgängig und zylindrisch; Passungen (H7) werden nicht aus STEP gelesen |
-| NC-Export | nur LinuxCNC, nur G0/G1 in mm (G33.1 beim Gewindebohren); keine Kreisbögen, Radiuskorrektur oder Bohrzyklen |
+| NC-Export | nur LinuxCNC, G0/G1 in mm (dazu G33.1 beim Gewindebohren, G81/G83 als Bohrzyklen); keine Kreisbögen oder Radiuskorrektur |
 | Plattform | entwickelt und getestet unter Linux; Windows ungetestet, macOS nicht unterstützt |
 
 Unsichere Bahnen sperrt das Programm absichtlich, statt sie auszugeben. Alle

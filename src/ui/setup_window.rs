@@ -366,6 +366,12 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
         ui.end_row();
+        ui.label(t!("setup.drill_cycles"));
+        ui.vertical(|ui| {
+            commit |= ui.checkbox(&mut m.drill_cycles, t!("setup.drill_cycles_on")).changed();
+            note(ui, t!("setup.drill_cycles_note"));
+        });
+        ui.end_row();
         ui.label(t!("setup.tapping"));
         ui.vertical(|ui| {
             use crate::cam::tapping::TappingMode;

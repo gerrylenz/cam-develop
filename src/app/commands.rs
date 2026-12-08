@@ -2044,6 +2044,7 @@ fn linuxcnc_post_for(
         tool_change: state.cam.tool_library.machine.tool_change,
         tool_number: tool.pocket,
         tapping: tap,
+        drill_cycles: state.cam.tool_library.machine.drill_cycles && tool.kind.is_drill(),
     })
 }
 

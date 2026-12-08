@@ -2059,6 +2059,9 @@ rest_panel_hint = "Eigenständiges Panel: Baum, Detail, Filter, Aktionen (keine 
 rest_panel_opened = "Restbearbeitung: Panel geöffnet (keine CAM-Neuberechnung)"
 tapping = "Gewindebohren"
 tapping_note = "Mit Spindelgeber (Index): G33.1. Ohne: Ausgleichsfutter, G1 hinein, M4, G1 heraus. Nicht eingestellt: kein Gewindebohren."
+drill_cycles = "Bohrzyklen"
+drill_cycles_on = "Bohren als G81 / G83 ausgeben"
+drill_cycles_note = "Sonst einzelne G0/G1. G83 fährt zwischen den Zustellungen auf R und im Eilgang zurück bis G83_PECK_CLEARANCE (INI) über die erreichte Tiefe — der Wert muss positiv und kleiner als die Zustellung sein."
 
 [setup.page]
 machine = "Maschine und Achsen"
@@ -4020,6 +4023,7 @@ section_offset = "Abschnitt {n}: Nullpunkt {got} statt {want}"
 section_rotary = "Abschnitt {n}: Drehlage {got} statt {want}"
 section_tool = "Abschnitt {n}: Werkzeug T{got} statt T{want}"
 bad_rigid_tap = "G33.1 nicht senkrecht nach unten oder ohne laufende Spindel"
+bad_drill_cycle = "Bohrzyklus nicht wie erwartet (G98 G81/G83 mit R und Q auf der Bohrungsachse, danach G80)"
 
 [post]
 bad_safe_z = "LinuxCNC: ungültige Anfahrhöhe oder Hochlaufzeit"

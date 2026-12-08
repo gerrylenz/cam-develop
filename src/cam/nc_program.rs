@@ -141,6 +141,10 @@ pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Res
 #[derive(Default)]
 struct Parsed {
     points: Vec<ToolpathPoint>,
+    /// Per point: `Some((lo, hi))` for a move of a drilling cycle (lo = hi: its depth
+    /// within `drill_cycle::DEPTH_TOL_MM`, or — the control's rapid back
+    /// into the hole — anywhere in the range); `None`: exact.
+    cycle: Vec<Option<(f64, f64)>>,
     slot: Option<WcsSlot>,
     a: Option<f64>,
     tool: Option<u32>,
@@ -159,6 +163,9 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
     let mut a_now: Option<f64> = None;
     let mut slot: Option<WcsSlot> = None;
     let mut tool: Option<u32> = None;
+    // A drilling cycle stays modal until G80 / G0 / G1: a bare XYZ line
+    // would drill again.
+    let mut cycle_on = false;
     let a_letter = frame.rotary_axis.map(|n| n.label().chars().next().unwrap_or('A'));
     for (no, raw) in text.lines().enumerate() {
         let line_no = no + 1;
@@ -198,6 +205,9 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         let mut g53 = false;
         // G33.1 rigid tapping: in, and back to the start height.
         let mut tap = false;
+        // G81 / G83 drilling cycle (G98 only), its R and Q words.
+        let mut cycle: Option<u32> = None;
+        let (mut r_word, mut q_word) = (None, None);
         let (mut nx, mut ny, mut nz, mut xyz) = (x, y, z, false);
         let mut a_word = None;
         let mut h_word = None;
@@ -208,8 +218,17 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                     continue;
                 }
                 match g as u32 {
-                    0 => motion = MotionType::Rapid,
-                    1 => motion = MotionType::Feed,
+                    0 => {
+                        motion = MotionType::Rapid;
+                        cycle_on = false;
+                    }
+                    1 => {
+                        motion = MotionType::Feed;
+                        cycle_on = false;
+                    }
+                    80 => cycle_on = false,
+                    81 | 83 => cycle = Some(g as u32),
+                    99 => return Err(err(t!("nc.g_not_allowed", g = 99))),
                     53 => g53 = true,
                     2 | 3 => return Err(err(t!("nc.arcs").into())),
                     20 | 91 | 61 | 41 | 42 => return Err(err(t!("nc.g_not_allowed", g = g as u32))),
@@ -225,6 +244,10 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
             } else if let Some(v) = word(t, 'Z') {
                 nz = v;
                 xyz = true;
+            } else if let Some(v) = word(t, 'R') {
+                r_word = Some(v);
+            } else if let Some(v) = word(t, 'Q') {
+                q_word = Some(v);
             } else if let Some(v) = word(t, 'T') {
                 tool = Some(v as u32);
             } else if let Some(v) = word(t, 'H') {
@@ -274,6 +297,24 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                 cur.a = a_now;
                 cur.tool = tool;
             }
+            if let Some(g) = cycle {
+                // At the start point on the hole axis, the expanded moves.
+                let r = r_word.ok_or_else(|| err(t!("nc.bad_drill_cycle").into()))?;
+                let q = if g == 83 { Some(q_word.ok_or_else(|| err(t!("nc.bad_drill_cycle").into()))?) } else { None };
+                let c = crate::cam::drill_cycle::DrillCycle { x: nx, y: ny, r, bottom: nz, q };
+                let moves = c.expand(z).filter(|_| (nx - x).abs() <= 1e-9 && (ny - y).abs() <= 1e-9 && spindle_on);
+                let moves = moves.ok_or_else(|| err(t!("nc.bad_drill_cycle").into()))?;
+                for m in moves {
+                    cur.points.push(ToolpathPoint::xyz(m.p, m.motion));
+                    cur.cycle.push(Some(m.free.unwrap_or((m.p.z, m.p.z))));
+                }
+                cycle_on = true;
+                retracted = false;
+                continue;
+            }
+            if cycle_on && !toks.iter().any(|t| matches!(*t, "G0" | "G1")) {
+                return Err(err(t!("nc.bad_drill_cycle").into()));
+            }
             if tap {
                 // Feed in along Z only, from above, and back.
                 if (nx - x).abs() > 1e-9 || (ny - y).abs() > 1e-9 || nz >= z || !spindle_on {
@@ -281,12 +322,14 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                 }
                 cur.points.push(ToolpathPoint::xyz(DVec3::new(nx, ny, nz), MotionType::Feed));
                 cur.points.push(ToolpathPoint::xyz(DVec3::new(x, y, z), MotionType::Feed));
+                cur.cycle.extend([None, None]);
                 retracted = false;
                 continue;
             }
             (x, y, z) = (nx, ny, nz);
             retracted = false;
             cur.points.push(ToolpathPoint::xyz(DVec3::new(x, y, z), motion));
+            cur.cycle.push(None);
         }
     }
     if parsed.len() != sections.len() {
@@ -303,8 +346,23 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         if !ok_approach {
             return Err(t!("nc.section_moves_differ", n = n));
         }
-        for (a, b) in p.points[1..].iter().zip(&s.wcs_points) {
-            if a.motion != b.motion || (a.position - b.position).length() > 1e-12 {
+        for ((a, c), b) in p.points[1..].iter().zip(&p.cycle[1..]).zip(&s.wcs_points) {
+            let same = match c {
+                None => (a.position - b.position).length() <= 1e-12,
+                // Drilling cycle: on the axis exactly, the depth as the
+                // control computes it, the rapid back within the drilled part.
+                Some((lo, hi)) => {
+                    let tol = crate::cam::drill_cycle::DEPTH_TOL_MM;
+                    (a.position.x - b.position.x).abs() <= 1e-12
+                        && (a.position.y - b.position.y).abs() <= 1e-12
+                        && if hi > lo {
+                            b.position.z > lo + 1e-9 && b.position.z <= hi + 1e-9
+                        } else {
+                            (b.position.z - lo).abs() <= tol
+                        }
+                }
+            };
+            if a.motion != b.motion || !same {
                 return Err(t!("nc.section_move_differs", n = n));
             }
         }
