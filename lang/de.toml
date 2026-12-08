@@ -1265,7 +1265,7 @@ label = "Bohren"
 short = "Bohren"
 
 [cmd."strat.rough3d"]
-label = "3D-Schruppen (Freiform: Rohteil in Ebenen um das Teil räumen, Aufmaß bleibt)"
+label = "3D-Schruppen (Freiform: Rohteil in Ebenen um das Teil und in offenen Taschen räumen, Aufmaß bleibt)"
 short = "3D-Schrupp"
 
 [cmd."strat.3d"]
@@ -2603,7 +2603,7 @@ axis = "Gewindefräsen: Werkzeugachse nicht in der Gewindeachse"
 ok = "Gewindefräsen: Helix in der Achse, Gewindefräser"
 
 [strategy.rough3d]
-ok = "3D-Schruppen: Ebenen um die Teilsilhouette (B-Rep-Schnitte), adaptiv"
+ok = "3D-Schruppen: Ebenen um die Teilsilhouette und in offenen Taschen (B-Rep-Schnitte), adaptiv"
 no_bounds = "3D-Schruppen: Ausdehnung des Features unbekannt"
 
 [strategy.threed]

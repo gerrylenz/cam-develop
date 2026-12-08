@@ -1265,7 +1265,7 @@ label = "Drilling"
 short = "Drill"
 
 [cmd."strat.rough3d"]
-label = "3D roughing (freeform: clear the stock in levels around the part, allowance stays)"
+label = "3D roughing (freeform: clear the stock in levels around the part and in open pockets, allowance stays)"
 short = "3D rough"
 
 [cmd."strat.3d"]
@@ -2603,7 +2603,7 @@ axis = "Thread milling: tool axis not along the thread axis"
 ok = "Thread milling: helix along the axis, thread mill"
 
 [strategy.rough3d]
-ok = "3D roughing: levels around the part silhouette (B-rep sections), adaptive"
+ok = "3D roughing: levels around the part silhouette and in open pockets (B-rep sections), adaptive"
 no_bounds = "3D roughing: extent of the feature unknown"
 
 [strategy.threed]

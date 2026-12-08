@@ -286,7 +286,15 @@ mod tests {
             let c_true = cj.inner_void_mask.iter().filter(|v| **v).count();
             let c_kos = keepouts_xy_frame(cj, &cut_frame_for_job(cj));
             assert_eq!(c_true, 1, "Contour Ø10 voids");
-            assert_eq!(c_kos.len(), 7, "Contour Ø10 keepouts");
+            // The six bolt holes stay side keep-outs; the hub lies inside the
+            // outer contour's outline and only lifts the retract height.
+            assert_eq!(c_kos.len(), 6, "Contour Ø10 keepouts");
+            let hub = cj
+                .islands
+                .iter()
+                .find(|i| crate::cam::validation::has_inside_outer_contour_tag(&i.name))
+                .expect("hub island inside the outer contour");
+            assert!((hub.radius - 22.0).abs() < 0.5 && hub.height > 15.0, "hub r={} h={}", hub.radius, hub.height);
         } else {
             // Fall back: build mask via authority like 14.25
             let mask = crate::cam::material_side::contour_inner_void_mask(
