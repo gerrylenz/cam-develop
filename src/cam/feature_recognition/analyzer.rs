@@ -148,6 +148,11 @@ pub fn recognize_features(
         features.push(feat);
     }
 
+    // Runner channels: lying cylinders no feature took (accepted 2026-12-08).
+    for feat in super::slots::recognize_round_slots(doc, ids, &owned) {
+        owned.extend(feat.face_ids.iter().copied());
+        features.push(feat);
+    }
     // Free-form faces no feature took (accepted 2026-12-08).
     features.extend(super::freeform::recognize_freeform(doc, ids, &graphs, &owned));
 

@@ -440,6 +440,7 @@ impl CamEngine {
         let new_id = FeatureId(self.ids.next());
         let mut neu = CamFeature {
             step_thread: None,
+            round_bottom_radius: None,
             id: new_id,
             kind,
             name: t!("engine.split_part_name", kind = kind.label()),
@@ -562,6 +563,7 @@ impl CamEngine {
         let id = FeatureId(self.ids.next());
         let mut f = CamFeature {
             step_thread: None,
+            round_bottom_radius: None,
             id,
             kind,
             name: t!("engine.manual_name", kind = kind.label()),

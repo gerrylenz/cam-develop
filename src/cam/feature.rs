@@ -239,6 +239,11 @@ pub struct CamFeature {
     /// cylinder), see [`crate::cad::step_threads`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_thread: Option<FeatureThread>,
+    /// Nut mit rundem Grund (accepted 2026-12-08): a lying cylinder of this
+    /// radius is the slot (a runner channel); cut by a ball mill of at most
+    /// twice the radius along its bottom line (`position`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_bottom_radius: Option<f64>,
 }
 
 /// A thread read from the STEP file and assigned to this hole / boss.
@@ -311,6 +316,7 @@ impl CamFeature {
         let extent = area.sqrt();
         Self {
             step_thread: None,
+            round_bottom_radius: None,
             id,
             kind: FeatureKind::PlanarFace,
             name: name.into(),
@@ -362,6 +368,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             step_thread: None,
+            round_bottom_radius: None,
             id,
             kind: FeatureKind::Hole,
             name: name.into(),
@@ -413,6 +420,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             step_thread: None,
+            round_bottom_radius: None,
             id,
             kind: FeatureKind::Pocket,
             name: name.into(),
@@ -466,6 +474,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             step_thread: None,
+            round_bottom_radius: None,
             id,
             kind: FeatureKind::Slot,
             name: name.into(),
@@ -548,6 +557,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             step_thread: None,
+            round_bottom_radius: None,
             id,
             kind: FeatureKind::Boss,
             name: name.into(),
@@ -599,6 +609,7 @@ impl CamFeature {
         let _ = closed;
         Self {
             step_thread: None,
+            round_bottom_radius: None,
             id,
             kind: FeatureKind::Contour,
             name: name.into(),

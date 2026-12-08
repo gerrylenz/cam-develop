@@ -66,6 +66,25 @@ pub fn check_tool(
                 );
             }
         }
+        // Nut mit rundem Grund (accepted 2026-12-08): the ball forms it — a
+        // ball of the groove's Ø is the right tool; a smaller one leaves the
+        // walls, any other cutter cuts into them.
+        OperationKind::SlotMilling if feature.round_bottom_radius.is_some() => {
+            let w = 2.0 * feature.round_bottom_radius.unwrap_or(0.0);
+            if tool.kind.normalize(tool.corner_radius) != crate::cam::tool::ToolKind::BallMill {
+                report.push(FeasibilityStatus::Infeasible, t!("validation.round_slot_needs_ball", w = format!("{w:.2}")));
+            } else if tool.diameter > w + 1e-6 {
+                report.push(
+                    FeasibilityStatus::Infeasible,
+                    t!("validation.tool_wider", d = format!("{:.2}", tool.diameter), w = format!("{w:.2}")),
+                );
+            } else if tool.diameter < w - 0.05 {
+                report.push(
+                    FeasibilityStatus::Limited,
+                    t!("validation.round_slot_small_ball", d = format!("{:.2}", tool.diameter), w = format!("{w:.2}")),
+                );
+            }
+        }
         OperationKind::PocketMilling | OperationKind::SlotMilling => {
             let width = feature.dimensions.secondary.min(feature.dimensions.primary);
             if width > 0.0 {

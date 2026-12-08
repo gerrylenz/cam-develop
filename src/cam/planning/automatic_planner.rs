@@ -147,6 +147,8 @@ fn pick_tool(
         | OperationKind::StockClearing
         | OperationKind::AdaptiveClearing => ToolKind::FaceMill,
         OperationKind::ThreeDFinishing => ToolKind::BallMill,
+        // Nut mit rundem Grund: the ball forms the bottom (≤ its Ø).
+        OperationKind::SlotMilling if feature.round_bottom_radius.is_some() => ToolKind::BallMill,
         _ => ToolKind::EndMill,
     };
     let width = match feature.kind {

@@ -653,3 +653,90 @@ mod tests {
         );
     }
 }
+
+/// Lowest a lying cylinder's face must reach, as a share of its radius below
+/// the axis (the groove's bottom line is part of the face).
+const ROUND_BOTTOM_REACH: f64 = 0.9;
+/// A round-bottom slot at least this many diameters long.
+const ROUND_SLOT_MIN_ASPECT: f64 = 1.5;
+
+/// Nut mit rundem Grund (accepted 2026-12-08): a lying (horizontal) concave
+/// cylinder no feature took — a runner channel in a mould half. Its bottom
+/// line is the ball mill's path; an end at the part's side is open (the
+/// path runs out past it).
+pub fn recognize_round_slots(
+    doc: &CadDocument,
+    ids: &mut IdGenerator,
+    owned: &std::collections::HashSet<FaceId>,
+) -> Vec<CamFeature> {
+    let mut out = Vec::new();
+    for body in &doc.bodies {
+        let Some(body_bb) = body.bounding_box else {
+            continue;
+        };
+        for face in &body.faces {
+            if face.surface_kind != crate::cad::geometry::CadSurfaceKind::Cylinder || owned.contains(&face.id) {
+                continue;
+            }
+            let (Some(r), Some(axis), Some(len), Some(bb)) =
+                (face.cylinder_radius, face.cylinder_axis, face.cylinder_depth, face.bounding_box)
+            else {
+                continue;
+            };
+            let axis = axis.normalize_or_zero();
+            if r <= 0.1 || axis.z.abs() > 0.05 || len < ROUND_SLOT_MIN_ASPECT * 2.0 * r {
+                continue;
+            }
+            // `center` lies on the axis (mid-span). The face reaches the
+            // circle's bottom and its outward normal points up, toward the
+            // axis: a groove, not a rod lying on the part.
+            let c = face.center;
+            if bb.min.z > c.z - ROUND_BOTTOM_REACH * r || face.normal.z < 0.3 {
+                continue;
+            }
+            let bottom = DVec3::new(c.x, c.y, c.z - r);
+            let half = axis * (len * 0.5);
+            // Ends at the part's side are open: the path runs out past them.
+            let open = |p: DVec3| {
+                let lo = project_min(body_bb, axis);
+                let hi = project_max(body_bb, axis);
+                let t = p.dot(axis);
+                t <= lo + 0.2 || t >= hi - 0.2
+            };
+            let (mut a, mut b) = (bottom - half, bottom + half);
+            if open(a) {
+                a -= axis * (r + 1.0);
+            }
+            if open(b) {
+                b += axis * (r + 1.0);
+            }
+            let length = (b - a).length();
+            let side = DVec3::Z.cross(axis).normalize_or_zero() * r;
+            let outline = vec![a - side, b - side, b + side, a + side, a - side];
+            let id = FeatureId(ids.next());
+            let name = t!(
+                "recognition.round_slot",
+                length = format!("{len:.1}"),
+                r = format!("{r:.1}")
+            );
+            let mut feat = CamFeature::slot(
+                id,
+                name,
+                body.id,
+                vec![face.id],
+                (a + b) * 0.5,
+                axis,
+                length,
+                2.0 * r,
+                r,
+                Some(bb),
+                0.8,
+            );
+            feat.boundary_polyline = outline;
+            feat.round_bottom_radius = Some(r);
+            feat.stable_key = crate::cam::feature::feature_stable_key(body.id, &[face.local_index]);
+            out.push(feat);
+        }
+    }
+    out
+}

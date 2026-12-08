@@ -2502,10 +2502,14 @@ impl CamSession {
                     }
                     // Phase 14.1 — central quality for GUI (display only; no release/export).
                     // Must run before add_toolpath moves `tp`.
+                    // Not for the faces of a free-form feature (accepted
+                    // 2026-12-08): quality and refinement judge the whole
+                    // part — every other face would count as unfinished.
                     if matches!(
                         job.operation_kind,
                         crate::cam::operations::OperationKind::ThreeDFinishing
-                    ) {
+                    ) && job.threed_finish.as_ref().is_none_or(|p| p.region_faces.is_empty())
+                    {
                         if let Some(brep) = job.brep_path.as_ref() {
                             let params = job.threed_finish.clone().unwrap_or_else(|| {
                                 let mut p =

@@ -206,6 +206,9 @@ pub fn generate_zlevel_in(
     // a coarse normal would shift it sideways.
     let seeds: Vec<DVec3> = pieces_all.iter().flat_map(|(_, c)| c.iter().copied()).collect();
     let exact_all = exact_surface_points(brep, &seeds);
+    // Height map of the part: a tip from its contact alone may put the
+    // cutter into another face (a channel beside a fillet's foot).
+    let top = super::top_map::TopMap::from_brep(brep, frame);
     let mut level_has_pass = vec![false; levels.len()];
     let mut offset = 0usize;
     for (level, contact) in pieces_all {
@@ -234,8 +237,13 @@ pub fn generate_zlevel_in(
                     }
                     _ => (*p, est),
                 };
-                (n.normalize_or_zero().dot(spindle) > -UNDERCUT_COS)
-                    .then(|| (q, cutter_tip_from_contact(q, n, spindle, tool_radius, params.corner(tool_radius))))
+                let tip = cutter_tip_from_contact(q, n, spindle, tool_radius, params.corner(tool_radius));
+                let l = frame.local(tip);
+                let into_part = top
+                    .as_ref()
+                    .and_then(|m| m.drop_cutter(l.x, l.y, tool_radius, params.corner(tool_radius)))
+                    .is_some_and(|z| z > l.z + GOUGE_SPLIT_TOL_MM);
+                (n.normalize_or_zero().dot(spindle) > -UNDERCUT_COS && !into_part).then_some((q, tip))
             })
             .collect();
         let whole = points.iter().all(|p| p.is_some());
@@ -265,6 +273,11 @@ pub fn generate_zlevel_in(
         notes,
     }
 }
+
+/// A Z-level tip this far below the cutter dropped on the part cuts into
+/// another face: the pass is split there [mm] (the map stands proud of steep
+/// walls by tenths).
+const GOUGE_SPLIT_TOL_MM: f64 = 0.5;
 
 /// Probed points per face for its material side.
 const SIDE_PROBES_PER_FACE: usize = 3;
