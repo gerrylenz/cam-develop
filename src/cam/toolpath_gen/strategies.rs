@@ -5440,7 +5440,10 @@ pub(crate) fn ream_pass(
             )));
         }
     }
-    let floor = -job.feature.hole_steps.iter().map(|s| s.depth.abs()).fold(total, f64::max);
+    let steps = job.feature.hole_steps.iter().map(|s| s.depth.abs()).fold(total, f64::max);
+    // A set depth limits the steps too (a blind hole: down to where the
+    // drilled bore has its full Ø, see `blind_full_bore_depth`).
+    let floor = -if job.depth > 1e-6 { steps.min(job.depth) } else { steps };
     // Start just above the material left over the bore (as the drill).
     let z0 = rest
         .and_then(|hf| rest_top_under(b, hf, &[(0.0, 0.0)], (job.tool.diameter * 0.5).max(0.05)))

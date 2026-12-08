@@ -53,7 +53,8 @@ This page lists every limitation the code shows.
     allowance, the engagement guard rejects the finishing path
   - an undercut between two sections (every 0.5 mm) may be approached closer
     than the allowance; the part check verifies the path afterwards
-  - not planned automatically, only through the tile
+  - auto plan adds it only for free-form features (with 3D finishing);
+    otherwise through the tile
 - **3D finishing is 3-axis only:**
   - ball and bull nose mills follow the surface; a flat end mill does too,
     but leaves steps between the passes on slopes
@@ -61,8 +62,16 @@ This page lists every limitation the code shows.
   - undercuts count as unreachable and are left out
   - after a 3D roughing, at most one stepdown plus the allowance (and
     0.3 mm) is assumed to be left on the part; the entries start above it
-- Drills, spot drills and thread mills are approximated as a flat disc in the
-  material removal.
+- **Drill point:**
+  - drills and spot drills remove as a cone (tip angle from the tool table,
+    else 118° / 90°); thread mills only as a flat disc.
+  - Through holes are drilled deeper by the point length plus 0.5 mm, at
+    most down to the stock underside. A hole ending at the underside goes
+    deeper only with a sacrificial plate; without one a cone ring stays at
+    the bottom, shown by the rest material check.
+  - A blind hole with a flat bottom does not get a flat bottom: the drill
+    point leaves a cone. Reaming and thread milling go only as deep as the
+    bore has its full diameter.
 - **No tapping** (no G84/G33); threads are milled only.
 - **Reaming kept simple:**
   - one pass in and out at feed, no dwell

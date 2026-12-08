@@ -1320,9 +1320,41 @@ impl CamEngine {
                     job.face_rough_job = Some(Box::new(rough));
                 }
             }
+            if let Some(d) = self.blind_full_bore_depth(op, feature, tools) {
+                if job.depth <= 1e-6 || job.depth > d {
+                    job.depth = d;
+                }
+            }
             jobs.push(job);
         }
         jobs
+    }
+
+    /// Reiben / Gewindefräsen in a blind hole that is drilled: the depth down
+    /// to which the bore has its full Ø — the hole's depth less the point of
+    /// the deepest-reaching drill of that hole (its tip stands on the bottom,
+    /// the cone above stays). `None`: no such limit (other operation, a
+    /// through hole, no drilling).
+    fn blind_full_bore_depth(
+        &self,
+        op: &crate::cam::operations::CamOperation,
+        feature: &CamFeature,
+        tools: &[CuttingToolSpec],
+    ) -> Option<f64> {
+        if !matches!(op.kind, OperationKind::Reaming | OperationKind::ThreadMilling)
+            || feature.kind != crate::cam::feature::FeatureKind::Hole
+            || feature.hole_kind != crate::cam::feature::HoleKind::Blind
+        {
+            return None;
+        }
+        let point = self
+            .operations
+            .iter()
+            .filter(|o| o.enabled && o.kind == OperationKind::Drilling && o.feature_id == feature.id)
+            .filter_map(|o| o.tool_id.and_then(|t| tools.iter().find(|x| x.id == t)))
+            .map(crate::cam::sacrificial_plate::drill_point_length)
+            .fold(None::<f64>, |m, p| Some(m.map_or(p, |m: f64| m.min(p))))?;
+        Some((feature.dimensions.depth - point).max(0.1))
     }
 
     /// The path job of one operation (tool, setup frame, obstacles, void

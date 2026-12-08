@@ -40,7 +40,8 @@ pub fn drill_point_length(tool: &CuttingToolSpec) -> f64 {
     if !tool.kind.is_drill() {
         return 0.0;
     }
-    let angle = tool.tip_angle_deg.unwrap_or(118.0).clamp(30.0, 180.0);
+    let default = if tool.kind == crate::cam::tool::ToolKind::CenterDrill { 90.0 } else { 118.0 };
+    let angle = tool.tip_angle_deg.unwrap_or(default).clamp(30.0, 180.0);
     tool.diameter * 0.5 / (angle.to_radians() * 0.5).tan()
 }
 

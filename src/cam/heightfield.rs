@@ -144,6 +144,15 @@ impl RemovalProfile {
                 return Self::cone(tan.atan().to_degrees(), tip_r);
             }
         }
+        // Drill / centre drill: its point, a cone from a sharp tip (118° /
+        // 90° when the table has no angle) — a disk of the full Ø at the tip
+        // cut a flat floor and opened every through hole drilled only to its
+        // bottom face.
+        if tool.kind.is_drill() {
+            let default = if tool.kind == ToolKind::CenterDrill { 90.0 } else { 118.0 };
+            let theta = tool.tip_angle_deg.filter(|t| *t > 1.0 && *t < 179.0).unwrap_or(default);
+            return Self::cone(theta * 0.5, 0.0);
+        }
         Self::from_tool_kind_and_corner(tool.kind, tool.corner_radius)
     }
 
@@ -1360,6 +1369,26 @@ mod tests {
     use crate::cam::geometry_prep::SpatialVolume;
     use crate::cam::toolpath::{Toolpath, ToolpathPoint};
     use crate::scene::object_id::ToolpathId;
+
+    /// Drills remove as their point (a cone from a sharp tip, 118° / 90°
+    /// without an angle in the table, else the table's), not as a disk.
+    #[test]
+    fn drill_point_is_a_cone() {
+        use crate::cam::tool::{CuttingToolSpec, ToolKind};
+        use crate::scene::object_id::ToolId;
+        let mut d = CuttingToolSpec::drill(ToolId(1), "D9", 9.0);
+        d.tip_angle_deg = None;
+        let c = RemovalProfile::from_tool(&d).cone_shape().expect("cone");
+        assert!(c.tip_r.abs() < 1e-9);
+        assert!((c.tan_half - 59f64.to_radians().tan()).abs() < 1e-6, "{}", c.tan_half);
+        d.tip_angle_deg = Some(140.0);
+        let c = RemovalProfile::from_tool(&d).cone_shape().unwrap();
+        assert!((c.tan_half - 70f64.to_radians().tan()).abs() < 1e-6);
+        d.kind = ToolKind::CenterDrill;
+        d.tip_angle_deg = None;
+        let c = RemovalProfile::from_tool(&d).cone_shape().unwrap();
+        assert!((c.tan_half - 1.0).abs() < 1e-6, "90° centre drill");
+    }
 
     #[test]
     fn mills_pocket() {

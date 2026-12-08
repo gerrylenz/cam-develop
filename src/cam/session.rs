@@ -5118,6 +5118,36 @@ impl CamSession {
             job.depth = depth;
             return Ok(());
         }
+        // A through hole ending above the underside (stock below the part):
+        // the drill's point and a break-through below its bottom face, so the
+        // full Ø comes out (its tip on the face left a cone ring), at most
+        // down to the underside. At the underside itself only a plate allows
+        // more (below).
+        if job.operation_kind == K::Drilling
+            && !job.helix_bore
+            && job.feature.kind == FeatureKind::Hole
+            && job.feature.hole_kind == crate::cam::feature::HoleKind::Through
+        {
+            let frame = crate::cam::toolpath_gen::cut_frame_for_job(job);
+            if frame.z.dot(DVec3::Z) > 0.999_999 {
+                let depth = job
+                    .feature
+                    .hole_steps
+                    .iter()
+                    .map(|s| s.depth.abs())
+                    .fold(if job.depth > 1e-6 { job.depth } else { job.feature.depth }, f64::max);
+                let room = frame.origin.z - depth - stock.aabb.min.z;
+                if room > sp::REACH_TOL_MM {
+                    // As far as the drill reaches (a short drill keeps the
+                    // depth it had; the rest check shows the ring then).
+                    let extra = sp::allowed_depth(&job.tool).min(room).min(job.tool.usable_depth() - depth);
+                    if extra > 0.0 {
+                        job.depth = depth + extra;
+                    }
+                    return Ok(());
+                }
+            }
+        }
         if self.plate.is_none() {
             return Ok(());
         }

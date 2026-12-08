@@ -344,14 +344,19 @@ mod tests {
                 assert!(step_ops.iter().all(|o| o.toolpath_id.is_some()));
                 let pos = |id| order.iter().position(|o| *o == id).unwrap();
                 assert!(step_ops.iter().all(|o| pos(o.id) < pos(drill.id)));
-                // Drill starts at the milled step floor and goes through to z=0.
+                // Drill starts at the milled step floor and goes through z=0
+                // (the part's underside) by its point and break-through, at
+                // most down to the stock's underside.
                 let tp = cam.toolpaths.get(&drill.toolpath_id.unwrap()).unwrap();
                 let zmin = tp
                     .points
                     .iter()
                     .map(|p| p.position.z)
                     .fold(f64::INFINITY, f64::min);
-                assert!(zmin.abs() < 1e-6, "zmin={zmin}");
+                let stock_min = cam.stock.as_ref().unwrap().aabb.min.z;
+                let tool = &cam.tools[&drill.tool_id.unwrap()];
+                let want = (-crate::cam::sacrificial_plate::allowed_depth(tool)).max(stock_min);
+                assert!((zmin - want).abs() < 1e-6, "zmin={zmin}, want {want}");
             } else {
                 assert!(step_ops.iter().all(|o| o.toolpath_id.is_none()));
                 assert!(

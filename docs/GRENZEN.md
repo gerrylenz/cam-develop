@@ -54,7 +54,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     plus Aufmaß, lehnt die Eingriffsprüfung die Schlichtbahn ab
   - ein Hinterschnitt zwischen zwei Schnitten (alle 0,5 mm) kann um weniger
     als das Aufmaß angefahren werden; die Bauteilprüfung prüft das danach
-  - wird nicht automatisch geplant, nur über die Kachel
+  - Auto-Plan legt es nur für Freiform-Features an (mit 3D-Schlichten);
+    sonst über die Kachel
 - **3D-Schlichten nur 3-achsig:**
   - Kugel- und Torusfräser folgen der Fläche; ein Schaftfräser auch, lässt
     aber auf Schrägen Stufen zwischen den Bahnen stehen
@@ -63,8 +64,17 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - nach einem 3D-Schruppen wird angenommen, dass höchstens eine Zustellung
     plus Aufmaß (und 0,3 mm) über dem Teil stehen geblieben ist; die
     Einfahrten beginnen darüber
-- Bohrer, Zentrierbohrer und Gewindefräser werden im Materialabtrag nur als
-  flache Scheibe angenähert.
+- **Bohrerspitze:**
+  - Bohrer und Zentrierbohrer tragen als Kegel ab (Spitzenwinkel aus der
+    Werkzeugtabelle, sonst 118° bzw. 90°); Gewindefräser nur als flache
+    Scheibe.
+  - Durchgangsbohrungen werden um Spitzenlänge plus 0,5 mm tiefer gebohrt,
+    höchstens bis zur Rohteilunterseite. Endet die Bohrung an der
+    Unterseite, geht es nur mit Opferplatte tiefer; ohne bleibt unten ein
+    Kegelring stehen, den die Restmaterialprüfung zeigt.
+  - Ein Sackloch mit flachem Boden bekommt keinen flachen Boden: die
+    Bohrerspitze lässt einen Kegel stehen. Reiben und Gewindefräsen gehen
+    dort nur so tief, wie die Bohrung den vollen Durchmesser hat.
 - **Kein Gewindebohren** (kein G84/G33); Gewinde werden nur gefräst.
 - **Reiben nur einfach:**
   - ein Zug mit Vorschub hinein und heraus, ohne Verweilzeit
