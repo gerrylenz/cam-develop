@@ -53,6 +53,7 @@ fn scoped_hint(kind: FeatureKind) -> String {
         FeatureKind::Hole => t!("planning.tile.drill"),
         FeatureKind::Chamfer => t!("planning.tile.chamfer"),
         FeatureKind::Engraving => t!("planning.tile.engrave"),
+        FeatureKind::Freeform => t!("planning.tile.threed"),
         FeatureKind::Other => return t!("planning.no_tile_for_feature").into(),
     };
     t!("planning.choose_tile", tile = tile)
@@ -78,6 +79,7 @@ pub fn scoped_base_kind(
         (FeatureKind::Hole, K::Reaming) => Some(K::Reaming),
         (FeatureKind::Chamfer, K::Chamfering) => Some(K::Chamfering),
         (FeatureKind::Engraving, K::Engraving) => Some(K::Engraving),
+        (FeatureKind::Freeform, K::ThreeDRoughing | K::ThreeDFinishing) => Some(strategy),
         _ => None,
     };
     ok.ok_or_else(|| {
@@ -90,6 +92,7 @@ pub fn scoped_base_kind(
             FeatureKind::Boss => t!("planning.fits.boss"),
             FeatureKind::Chamfer => t!("planning.fits.chamfer"),
             FeatureKind::Engraving => t!("planning.fits.engrave"),
+            FeatureKind::Freeform => t!("planning.fits.freeform"),
             FeatureKind::Other => t!("planning.fits.other"),
         };
         t!(
@@ -1284,6 +1287,8 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             FeatureKind::Boss => OperationKind::ContourMilling,
             FeatureKind::Chamfer => OperationKind::Chamfering,
             FeatureKind::Engraving => OperationKind::Engraving,
+            // 3D roughing here, the 3D finishing is added after it.
+            FeatureKind::Freeform => OperationKind::ThreeDRoughing,
             FeatureKind::Other => continue,
             },
         };
@@ -1510,6 +1515,14 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             let site = crate::cam::thread::site_of(feat.kind, feat.dimensions.primary, feat.dimensions.depth, feat.hole_kind);
             let spec = crate::cam::thread::ThreadSpec { internal: feat.kind != crate::cam::feature::FeatureKind::Boss, ..Default::default() };
             crate::cam::thread::pick_tool(&spec, &site, input.tools)
+        } else if kind == OperationKind::ThreeDRoughing {
+            // 3D-Schruppen: the roughing cutter that reaches from the stock
+            // top to the surface's lowest point (as the 3D roughing tile).
+            let depth = match (stock_top, feat.bounds) {
+                (Some(top), Some(b)) => (top - b.min.z).max(0.0),
+                _ => feat.dimensions.depth,
+            };
+            crate::cam::toolpath_gen::rough3d::pick_tool(input.tools, depth).map(|t| t.id)
         } else if kind == OperationKind::Reaming {
             // Reiben: a reamer of the bore's size, long enough; none → a finding.
             crate::cam::reaming::pick_reamer(input.tools, feat.dimensions.primary, feat.dimensions.depth).map(|t| t.id)
@@ -1823,6 +1836,50 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 s.operation_ids.push(finish.id);
             }
             operations.push(finish);
+            continue;
+        }
+
+        // Freiform (accepted 2026-12-08): 3D roughing of the surface, then
+        // 3D finishing with a ball mill, both limited to its faces.
+        if kind == OperationKind::ThreeDRoughing && feat.kind == FeatureKind::Freeform {
+            op.name = t!("planning.op_name", op = OperationKind::ThreeDRoughing.label(), feature = feat.name);
+            // (No roughing cutter: the reach finding above says why.)
+            op.strategy_notes.push(t!("engine.rough3d_note").into());
+            op.sequence = seq;
+            seq += 1;
+            if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                s.operation_ids.push(op.id);
+            }
+            operations.push(op);
+            let ball = pick_tool(input.tools, OperationKind::ThreeDFinishing, feat, None);
+            let mut fin = operations::defaults_for_feature_as(
+                OperationId(ids.next()),
+                feat,
+                OperationKind::ThreeDFinishing,
+                ball,
+                Some(setup_id),
+            );
+            fin.approach = cut_approach;
+            fin.name = t!("planning.op_name", op = OperationKind::ThreeDFinishing.label(), feature = feat.name);
+            fin.rough_finish = RoughFinish::Finish;
+            fin.strategy_notes = vec![t!("engine.finish3d_note").into()];
+            match ball.and_then(|tid| input.tools.iter().find(|t| t.id == tid)) {
+                Some(tool) => apply_tool_defaults(&mut fin, tool),
+                None => {
+                    let reason: String = t!("planning.no_ball_mill", depth = format!("{:.1}", feat.dimensions.depth));
+                    fin.strategy_notes.push(reason.clone());
+                    findings.push(crate::cam::machine_kinematics::MachineFinding {
+                        operation: Some(OperationKind::ThreeDFinishing),
+                        ..finding(reason, vec![t!("planning.alt.add_ball_mill").into()], true)
+                    });
+                }
+            }
+            fin.sequence = seq;
+            seq += 1;
+            if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                s.operation_ids.push(fin.id);
+            }
+            operations.push(fin);
             continue;
         }
 

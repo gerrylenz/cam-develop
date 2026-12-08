@@ -10,6 +10,7 @@ pub(crate) mod merge;
 pub(crate) mod top_map;
 mod parallel;
 mod params;
+pub mod region;
 pub mod quality;
 pub mod refine;
 pub mod surface_domain;

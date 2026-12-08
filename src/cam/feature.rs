@@ -18,6 +18,10 @@ pub enum FeatureKind {
     /// Engraving: narrow flat-bottomed grooves (≤ 3 mm wide, ≤ 2 mm deep)
     /// grouped into characters and words; outlines in `engraving_outlines`.
     Engraving,
+    /// Free-form surface (B-spline, sphere, torus …) no other feature takes:
+    /// adjacent such faces form one feature, machined by 3D roughing and
+    /// 3D finishing limited to these faces (accepted 2026-12-08).
+    Freeform,
     Other,
 }
 
@@ -61,6 +65,7 @@ impl FeatureKind {
             Self::Contour => t!("feature.kind.contour"),
             Self::Chamfer => t!("feature.kind.chamfer"),
             Self::Engraving => t!("feature.kind.engraving"),
+            Self::Freeform => t!("feature.kind.freeform"),
             Self::Other => t!("feature.kind.other"),
         }
     }
@@ -77,6 +82,7 @@ impl FeatureKind {
             Self::Contour => "Kontur",
             Self::Chamfer => "Fase",
             Self::Engraving => "Gravur",
+            Self::Freeform => "Freiform",
             Self::Other => "Sonstiges",
         }
     }

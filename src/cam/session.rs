@@ -1773,6 +1773,35 @@ impl CamSession {
                 }
             }
         }
+        // 3D finishing of a free-form feature: only its faces (accepted
+        // 2026-12-08). Face order of the B-Rep = the body's face order.
+        if let Some(doc) = doc {
+            for job in jobs.iter_mut().filter(|j| {
+                j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
+                    && j.feature.kind == crate::cam::feature::FeatureKind::Freeform
+            }) {
+                let locals: Vec<i32> = doc
+                    .bodies
+                    .iter()
+                    .find(|b| b.id == job.feature.body_id)
+                    .map(|b| {
+                        b.faces
+                            .iter()
+                            .filter(|f| job.feature.face_ids.contains(&f.id))
+                            .map(|f| f.local_index as i32)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !locals.is_empty() {
+                    let mut p = job
+                        .threed_finish
+                        .clone()
+                        .unwrap_or_else(|| crate::cam::toolpath_gen::threed_params_for_job(job));
+                    p.region_faces = locals;
+                    job.threed_finish = Some(p);
+                }
+            }
+        }
         // Free-form part material above a cleared planar face (no feature of
         // its own): polygonal obstacles like a boss's.
         for job in jobs.iter_mut().filter(|j| clears_over_planar_face(j)) {
@@ -1795,6 +1824,10 @@ impl CamSession {
                 let mut p = job.threed_finish.clone().unwrap_or_else(|| crate::cam::toolpath_gen::threed_params_for_job(job));
                 p.rest_above_part_mm = Some(rough3d_left + 0.3);
                 job.threed_finish = Some(p);
+                // The finishing takes those steps and the allowance: that is
+                // its engagement (the guard's stepdown), not its Z-level
+                // step, which stays in the parameters above (2026-12-08).
+                job.stepdown = job.stepdown.max(rough3d_left + crate::cam::engagement_guard::DEPTH_TOL_MM);
             }
         }
         if jobs.is_empty() {

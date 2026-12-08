@@ -42,6 +42,7 @@ pub fn defaults_for_feature(
         FeatureKind::Hole => OperationKind::Drilling,
         FeatureKind::Chamfer => OperationKind::Chamfering,
         FeatureKind::Engraving => OperationKind::Engraving,
+        FeatureKind::Freeform => OperationKind::ThreeDFinishing,
         FeatureKind::Boss | FeatureKind::Other => OperationKind::ContourMilling,
     };
     defaults_for_feature_as(id, feature, kind, tool_id, setup_id)

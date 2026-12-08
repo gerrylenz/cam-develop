@@ -131,6 +131,7 @@ pub fn for_feature(kind: crate::cam::feature::FeatureKind) -> &'static str {
         K::Contour => "feat_contour",
         K::Chamfer => "feat_chamfer",
         K::Engraving => "feat_slot",
+        K::Freeform => "strat_3d",
         K::Other => "feat_other",
     }
 }

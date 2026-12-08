@@ -65,6 +65,11 @@ pub struct ThreeDFinishingParams {
     /// plus its steps): entry ramps start above it. `None`: none.
     #[serde(default)]
     pub rest_above_part_mm: Option<f64>,
+    /// Only these faces of the B-Rep (index in face order) are finished —
+    /// the faces of a free-form feature; empty: the whole part (accepted
+    /// 2026-12-08). Set per job from the feature, never stored.
+    #[serde(skip)]
+    pub region_faces: Vec<i32>,
 }
 
 fn default_true() -> bool {
@@ -77,6 +82,7 @@ impl Default for ThreeDFinishingParams {
             entry_ramp_slope: None,
             corner_radius_mm: None,
             rest_above_part_mm: None,
+            region_faces: Vec::new(),
             thresholds: SlopeThresholds::default(),
             parallel_dir_local: DVec3::X,
             stepover_mm: Some(0.5),

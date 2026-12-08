@@ -126,9 +126,24 @@ pub fn generate_zlevel(
     z_min_local: f64,
     z_max_local: f64,
 ) -> ZLevelResult {
+    generate_zlevel_in(brep, frame, classification, params, tool_radius, z_min_local, z_max_local, None)
+}
+
+/// [`generate_zlevel`] on a region only (free-form feature, accepted
+/// 2026-12-08): each section is cut to the region (with `overlap`) before
+/// its points are refined — the refinement is the expensive part.
+pub fn generate_zlevel_in(
+    brep: &Path,
+    frame: &CutFrame,
+    classification: &SlopeClassification,
+    params: &ThreeDFinishingParams,
+    tool_radius: f64,
+    z_min_local: f64,
+    z_max_local: f64,
+    region: Option<(&super::region::RegionFilter, f64)>,
+) -> ZLevelResult {
     let mut notes = Vec::new();
     let mut passes = Vec::new();
-    let mut rejected = 0usize;
     let spindle = frame.z;
     let step = params.z_step_mm.max(0.05);
     let chord = params.chord_tol_mm.max(1e-4);
@@ -145,12 +160,17 @@ pub fn generate_zlevel(
         };
     }
 
+    // Sections of every level first, then one exact refinement for all
+    // their points: each refinement call loads the B-Rep again.
+    let mut levels: Vec<f64> = Vec::new();
+    let mut pieces_all: Vec<(usize, Vec<DVec3>)> = Vec::new();
     let mut z = z_max_local;
     loop {
         let origin = frame.world(DVec3::new(0.0, 0.0, z));
+        let level = levels.len();
+        levels.push(z);
         match brep_plane_section(brep, origin, spindle, chord) {
             Ok(polys) => {
-                let mut any = false;
                 for poly in polys {
                     let contact = filter_and_resample(
                         &poly.points,
@@ -159,61 +179,18 @@ pub fn generate_zlevel(
                         params.max_segment_mm,
                         near_r,
                     );
-                    if contact.len() < 2 {
-                        continue;
-                    }
-                    // Exact surface point and normal nearest each contact: the
-                    // section's points between its vertices lie on chords
-                    // (inside a convex wall); the classification sample
-                    // nearest to it only orients the normal. Bull nose and flat
-                    // end mill shift their axis along the normal's horizontal
-                    // part — a coarse normal would shift it sideways.
-                    let (exact, _) = super::refine::analyze_curvature_at(brep, &contact);
-                    // `None` under an overhang: the outward normal points away
-                    // from the spindle (a fillet at the bottom edge) — no cutter
-                    // from above reaches it; the pass is split there.
-                    let points: Vec<Option<(DVec3, DVec3)>> = contact
-                        .iter()
-                        .enumerate()
-                        .map(|(i, p)| {
-                            let est = estimate_normal(classification, *p, spindle);
-                            // Out of the material by probing the solid; the
-                            // nearest classification sample only where that is
-                            // ambiguous (its faces are not always outward).
-                            let (q, n) = match exact.get(i) {
-                                Some(e) if e.normal.length_squared() > 1e-12 && (e.point - *p).length() < 1.0 => {
-                                    let n = if e.material_side.unambiguous() || e.normal.dot(est) >= 0.0 { e.normal } else { -e.normal };
-                                    (e.point, n)
-                                }
-                                _ => (*p, est),
-                            };
-                            (n.normalize_or_zero().dot(spindle) > -UNDERCUT_COS)
-                                .then(|| (q, cutter_tip_from_contact(q, n, spindle, tool_radius, params.corner(tool_radius))))
-                        })
-                        .collect();
-                    let whole = points.iter().all(|p| p.is_some());
-                    for run in points.split(|p| p.is_none()) {
-                        if run.len() < 2 {
-                            continue;
+                    let pieces: Vec<Vec<DVec3>> = match region {
+                        None => vec![contact],
+                        Some((r, overlap)) => {
+                            let closed = polyline_closed(&contact, chord * 2.0);
+                            r.split(&contact, &contact, closed, overlap).into_iter().map(|(c, _, _)| c).collect()
                         }
-                        let (contact, tip): (Vec<DVec3>, Vec<DVec3>) = run.iter().map(|p| p.unwrap()).unzip();
-                        let closed = whole && polyline_closed(&contact, chord * 2.0);
-                        passes.push(ZLevelPass {
-                            z_local: z,
-                            closed,
-                            contact,
-                            tip,
-                        });
-                        any = true;
-                    }
-                }
-                if !any {
-                    rejected += 1;
+                    };
+                    pieces_all.extend(pieces.into_iter().filter(|c| c.len() >= 2).map(|c| (level, c)));
                 }
             }
             Err(e) => {
                 notes.push(format!("Z-Level z={z:.3}: Section {e:?}"));
-                rejected += 1;
             }
         }
         if z <= z_min_local + 1e-9 {
@@ -221,6 +198,59 @@ pub fn generate_zlevel(
         }
         z = (z - step).max(z_min_local);
     }
+
+    // Exact surface point and normal nearest each contact: the section's
+    // points between its vertices lie on chords (inside a convex wall); the
+    // classification sample nearest to it only orients the normal. Bull nose
+    // and flat end mill shift their axis along the normal's horizontal part —
+    // a coarse normal would shift it sideways.
+    let seeds: Vec<DVec3> = pieces_all.iter().flat_map(|(_, c)| c.iter().copied()).collect();
+    let exact_all = exact_surface_points(brep, &seeds);
+    let mut level_has_pass = vec![false; levels.len()];
+    let mut offset = 0usize;
+    for (level, contact) in pieces_all {
+        let z = levels[level];
+        let exact = exact_all.get(offset..offset + contact.len()).unwrap_or(&[]);
+        offset += contact.len();
+        // `None` under an overhang: the outward normal points away from the
+        // spindle (a fillet at the bottom edge) — no cutter from above
+        // reaches it; the pass is split there.
+        let points: Vec<Option<(DVec3, DVec3)>> = contact
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let est = estimate_normal(classification, *p, spindle);
+                // Out of the material by probing the solid; the nearest
+                // classification sample only where that is ambiguous (its
+                // faces are not always outward).
+                let (q, n) = match exact.get(i) {
+                    Some(&(q, n, oriented)) if n.length_squared() > 1e-12 && (q - *p).length() < 1.0 => {
+                        let n = if oriented || n.dot(est) >= 0.0 { n } else { -n };
+                        (q, n)
+                    }
+                    _ => (*p, est),
+                };
+                (n.normalize_or_zero().dot(spindle) > -UNDERCUT_COS)
+                    .then(|| (q, cutter_tip_from_contact(q, n, spindle, tool_radius, params.corner(tool_radius))))
+            })
+            .collect();
+        let whole = points.iter().all(|p| p.is_some());
+        for run in points.split(|p| p.is_none()) {
+            if run.len() < 2 {
+                continue;
+            }
+            let (contact, tip): (Vec<DVec3>, Vec<DVec3>) = run.iter().map(|p| p.unwrap()).unzip();
+            let closed = whole && polyline_closed(&contact, chord * 2.0);
+            passes.push(ZLevelPass {
+                z_local: z,
+                closed,
+                contact,
+                tip,
+            });
+            level_has_pass[level] = true;
+        }
+    }
+    let rejected = level_has_pass.iter().filter(|h| !**h).count();
 
     if passes.is_empty() {
         notes.push(t!("finish3d.zlevel.no_sections").into());
@@ -230,6 +260,72 @@ pub fn generate_zlevel(
         rejected_empty_levels: rejected,
         notes,
     }
+}
+
+/// Probed points per face for its material side.
+const SIDE_PROBES_PER_FACE: usize = 3;
+
+/// Exact surface point and normal nearest each seed; `true`: the normal
+/// points out of the material for sure.
+///
+/// The material side holds for a whole face of a solid, and probing it —
+/// classifying points beside the surface — is slow on free-form faces
+/// (tens of ms a point): only a few points per face are probed, their
+/// verdict turns the normals of all points on that face. With more than
+/// one solid every point is probed (a point may lie inside another solid).
+fn exact_surface_points(brep: &Path, seeds: &[DVec3]) -> Vec<(DVec3, DVec3, bool)> {
+    use super::refine::SolidAssignment;
+    use std::collections::HashMap;
+    let full = |s: &[super::refine::LocalCurvatureSample]| -> Vec<(DVec3, DVec3, bool)> {
+        s.iter().map(|e| (e.point, e.normal, e.material_side.unambiguous())).collect()
+    };
+    let (raw, _) = super::refine::analyze_curvature_at_ex(brep, seeds, false);
+    let mut solids: Vec<i32> = raw.iter().filter(|e| e.solid_assignment == SolidAssignment::Unique).map(|e| e.solid_index).collect();
+    solids.sort_unstable();
+    solids.dedup();
+    if solids.len() > 1 || raw.len() != seeds.len() {
+        return full(&super::refine::analyze_curvature_at(brep, seeds).0);
+    }
+    let mut by_face: HashMap<i32, Vec<usize>> = HashMap::new();
+    for (i, e) in raw.iter().enumerate() {
+        if e.face_index >= 0 && e.solid_assignment == SolidAssignment::Unique && e.normal.length_squared() > 1e-12 {
+            by_face.entry(e.face_index).or_default().push(i);
+        }
+    }
+    // A few points spread over each face's samples.
+    let mut probe: Vec<usize> = Vec::new();
+    for idx in by_face.values() {
+        let k = SIDE_PROBES_PER_FACE.min(idx.len());
+        for j in 0..k {
+            let at = if k == 1 { 0 } else { j * (idx.len() - 1) / (k - 1) };
+            probe.push(idx[at]);
+        }
+    }
+    probe.sort_unstable();
+    probe.dedup();
+    let pts: Vec<DVec3> = probe.iter().map(|&i| raw[i].point).collect();
+    let (oriented, _) = super::refine::analyze_curvature_at(brep, &pts);
+    // Per face: +1 keep the raw normal, −1 turn it; mixed or no verdict: none.
+    let mut votes: HashMap<i32, (usize, usize)> = HashMap::new();
+    for (k, &i) in probe.iter().enumerate() {
+        let Some(o) = oriented.get(k) else { continue };
+        if o.face_index != raw[i].face_index || !o.material_side.unambiguous() {
+            continue;
+        }
+        let v = votes.entry(raw[i].face_index).or_default();
+        if o.normal.dot(raw[i].normal) >= 0.0 {
+            v.0 += 1;
+        } else {
+            v.1 += 1;
+        }
+    }
+    raw.iter()
+        .map(|e| match votes.get(&e.face_index) {
+            Some(&(keep, 0)) if keep > 0 => (e.point, e.normal, true),
+            Some(&(0, turn)) if turn > 0 => (e.point, -e.normal, true),
+            _ => (e.point, e.normal, false),
+        })
+        .collect()
 }
 
 #[cfg(test)]

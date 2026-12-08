@@ -5,7 +5,6 @@ use super::merge::{MergedFinishingPath, merge_finishing_passes_ex};
 use super::parallel::generate_parallel;
 use super::params::ThreeDFinishingParams;
 use super::validate::{FinishingValidation, validate_finishing};
-use super::zlevel::generate_zlevel;
 use crate::cam::cut_frame::CutFrame;
 use crate::cam::heightfield::RemovalProfile;
 use crate::cam::tool::CuttingToolSpec;
@@ -105,6 +104,22 @@ fn bounds_from_classification(
     (xmin, xmax, ymin, ymax, zmin, zmax)
 }
 
+/// Local bounds of a region filter's samples (corners of its world box).
+fn region_bounds(r: &super::region::RegionFilter, frame: &CutFrame) -> (f64, f64, f64, f64, f64, f64) {
+    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+    for i in 0..8 {
+        let c = DVec3::new(
+            if i & 1 == 0 { r.min.x } else { r.max.x },
+            if i & 2 == 0 { r.min.y } else { r.max.y },
+            if i & 4 == 0 { r.min.z } else { r.max.z },
+        );
+        let l = frame.local(c);
+        lo = lo.min(l);
+        hi = hi.max(l);
+    }
+    (lo.x, hi.x, lo.y, hi.y, lo.z, hi.z)
+}
+
 /// Generate combined Z-Level + Parallel finishing on a B-Rep file.
 pub fn generate_threed_finishing(
     brep: &Path,
@@ -131,7 +146,7 @@ pub fn generate_threed_finishing(
     }
 
     // Phase 14.4 — prefer B-Rep surface-domain planning when enabled.
-    if params.enable_surface_domain {
+    if params.enable_surface_domain && params.region_faces.is_empty() {
         let plan = crate::cam::threed_finishing::surface_domain::plan_surface_domain(
             crate::cam::threed_finishing::surface_domain::DomainPlanInput {
                 brep,
@@ -198,9 +213,23 @@ pub fn generate_threed_finishing(
         notes.push(t!("finish3d.generate.mixed_faces", n = mixed));
     }
 
-    let (xmin, xmax, ymin, ymax, zmin, zmax) = bounds_from_classification(&classification, frame);
+    // Only the faces of a free-form feature (accepted 2026-12-08): passes
+    // over the region's bounds, cut to its faces below.
+    let region = if params.region_faces.is_empty() {
+        None
+    } else {
+        Some(
+            super::region::RegionFilter::from_brep(brep, &params.region_faces)
+                .ok_or_else(|| ThreeDFinishingError::Empty(t!("finish3d.generate.region_empty").into()))?,
+        )
+    };
+    let (xmin, xmax, ymin, ymax, zmin, zmax) = match &region {
+        Some(r) => region_bounds(r, frame),
+        None => bounds_from_classification(&classification, frame),
+    };
     let pad = radius + params.transition_overlap_mm;
-    let zlevel = generate_zlevel(
+    let overlap = params.transition_overlap_mm.max(0.3);
+    let zlevel = super::zlevel::generate_zlevel_in(
         brep,
         frame,
         &classification,
@@ -208,9 +237,10 @@ pub fn generate_threed_finishing(
         radius,
         zmin - pad * 0.1,
         zmax + pad * 0.1,
+        region.as_ref().map(|r| (r, overlap)),
     );
     let z_seed = zmax + params.retract_clearance_mm.max(1.0);
-    let parallel = generate_parallel(
+    let mut parallel = generate_parallel(
         brep,
         frame,
         &classification,
@@ -221,6 +251,17 @@ pub fn generate_threed_finishing(
         z_seed,
     );
 
+    if let Some(r) = &region {
+        // (Z-level sections were cut to the region before refining.)
+        let mut kept = Vec::new();
+        for p in parallel.passes.drain(..) {
+            for (contact, tip, _) in r.split(&p.contact, &p.tip, false, overlap) {
+                kept.push(super::parallel::ParallelPass { line_index: p.line_index, contact, tip });
+            }
+        }
+        parallel.passes = kept;
+        notes.push(t!("finish3d.generate.region", n = params.region_faces.len()));
+    }
     let retract = zmax + params.retract_clearance_mm.max(1.0);
     let merged = merge_finishing_passes_ex(
         id,

@@ -60,7 +60,8 @@ pub fn check_geometry_with_body(
         | (FeatureKind::PlanarFace, OperationKind::StockClearing)
         | (FeatureKind::PlanarFace, OperationKind::AdaptiveClearing)
         | (FeatureKind::Pocket, OperationKind::AdaptiveClearing)
-        | (FeatureKind::Contour | FeatureKind::Boss, OperationKind::ContourMilling) => {}
+        | (FeatureKind::Contour | FeatureKind::Boss, OperationKind::ContourMilling)
+        | (FeatureKind::Freeform, OperationKind::ThreeDRoughing | OperationKind::ThreeDFinishing) => {}
         (FeatureKind::Engraving, OperationKind::Engraving) => {
             if feature.dimensions.secondary <= 0.0 || feature.dimensions.depth <= 0.0 {
                 report.push(FeasibilityStatus::Unknown, t!("validation.stroke_unknown"));

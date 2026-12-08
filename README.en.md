@@ -357,7 +357,7 @@ Apache-2.0 (see [`assets/SOURCES.md`](assets/SOURCES.md)).
 | Component | License | Note |
 |---|---|---|
 | [Open CASCADE Technology](https://dev.opencascade.org/) 7.8.1 (through `occt-sys`, `opencascade`, `opencascade-sys`) | LGPL-2.1 with OCCT exception | linked **statically**, see below |
-| [Clipper2](https://github.com/AngusJohnson/Clipper2) (`clipper2-rust`) | BSL-1.0 | polygon offsets |
+| [`clipper2-rust`](https://github.com/larsbrubaker/clipper2-rust) (Rust port of [Clipper2](https://github.com/PolyClipping/Clipper2)) | BSL-1.0 | polygon offsets |
 | egui default fonts (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | embedded in the binary |
 | tools and colour palette for drawing the icons (in `third_party/`) | MIT or Apache-2.0 | license texts in the folder; the icons themselves are original work |
 | other Rust crates (egui, wgpu, glam, serde, spade, …) | MIT, Apache-2.0, Zlib, BSD, ISC, Unicode-3.0, CC0 | full list via `Cargo.lock` |

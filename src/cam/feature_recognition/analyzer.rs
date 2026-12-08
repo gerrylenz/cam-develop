@@ -148,6 +148,9 @@ pub fn recognize_features(
         features.push(feat);
     }
 
+    // Free-form faces no feature took (accepted 2026-12-08).
+    features.extend(super::freeform::recognize_freeform(doc, ids, &graphs, &owned));
+
     // A bore on a pocket wall: its notch in the floor outline is bridged
     // (accepted 2026-12-06).
     super::pockets::bridge_hole_notches(&mut features);
@@ -161,7 +164,8 @@ pub fn recognize_features(
         FeatureKind::PlanarFace => 5,
         FeatureKind::Chamfer => 6,
         FeatureKind::Engraving => 7,
-        FeatureKind::Other => 8,
+        FeatureKind::Freeform => 8,
+        FeatureKind::Other => 9,
     });
 
     let classified_faces = doc

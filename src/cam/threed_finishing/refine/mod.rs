@@ -22,8 +22,9 @@ mod targets;
 #[cfg(test)]
 pub use adaptive_path::{ADAPTIVE_PATH_VERSION, AdaptivePathMode, AdaptivePathResult, plan_adaptive_ballnose_path};
 pub use curvature::{CurvatureReliability, analyze_curvature_at, curvature_adaptive_stepover, summarize_region_curvature};
+pub(crate) use curvature::{LocalCurvatureSample, SolidAssignment, analyze_curvature_at_ex};
 #[cfg(test)]
-pub use curvature::{CurvatureClass, LocalCurvatureSample, MaterialSideStatus, RegionCurvatureSummary, SolidAssignment, analyze_curvature_at_ex, analyze_curvature_at_ex2, classify_curvature, material_probe_eps_ladder, material_side_consensus, material_side_from_probes, orient_sample_to_material, relative_ballnose_radius, theoretical_scallop_stepover, tool_view_kappa};
+pub use curvature::{CurvatureClass, MaterialSideStatus, RegionCurvatureSummary, analyze_curvature_at_ex2, classify_curvature, material_probe_eps_ladder, material_side_consensus, material_side_from_probes, orient_sample_to_material, relative_ballnose_radius, theoretical_scallop_stepover, tool_view_kappa};
 #[cfg(test)]
 pub use error_breakdown::{ErrorAreaBreakdown, ParetoMetricStatus, breakdown_with_map, compare_metric_pareto, evaluate_candidate_multidim};
 #[cfg(test)]

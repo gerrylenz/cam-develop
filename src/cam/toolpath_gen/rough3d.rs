@@ -59,8 +59,11 @@ pub(crate) fn pick_tool(tools: &[crate::cam::tool::CuttingToolSpec], depth: f64)
             .iter()
             .copied()
             .filter(|t| t.reach_depth() + 1e-6 >= depth)
-            .max_by(|a, b| a.diameter.total_cmp(&b.diameter));
-        if let Some(t) = reaching.or_else(|| pool.iter().copied().max_by(|a, b| a.reach_depth().total_cmp(&b.reach_depth()))) {
+            .max_by(|a, b| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0)));
+        // Equal tools: the lowest id, whatever order the list has.
+        if let Some(t) = reaching.or_else(|| {
+            pool.iter().copied().max_by(|a, b| a.reach_depth().total_cmp(&b.reach_depth()).then(b.id.0.cmp(&a.id.0)))
+        }) {
             return Some(t);
         }
     }
@@ -271,7 +274,20 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<ToolpathJobSpec, Toolpath
     let polys = terraces(&lv, floor_z, a, &section, stock.max.z);
 
     let mut j = job.clone();
-    let (x0, y0, x1, y1) = (stock.min.x, stock.min.y, stock.max.x, stock.max.y);
+    let (mut x0, mut y0, mut x1, mut y1) = (stock.min.x, stock.min.y, stock.max.x, stock.max.y);
+    // A free-form feature: only above it, one tool radius beyond its
+    // outline (accepted 2026-12-08); the rest of the stock is other
+    // features' (facing, contour).
+    if job.feature.kind == crate::cam::feature::FeatureKind::Freeform {
+        let r = job.tool.diameter * 0.5;
+        x0 = x0.max(fb.min.x - r);
+        y0 = y0.max(fb.min.y - r);
+        x1 = x1.min(fb.max.x + r);
+        y1 = y1.min(fb.max.y + r);
+        if x1 - x0 < 1e-3 || y1 - y0 < 1e-3 {
+            return Err(ToolpathGenError::EmptyPath);
+        }
+    }
     j.feature.boundary_polyline = vec![
         DVec3::new(x0, y0, floor_z),
         DVec3::new(x1, y0, floor_z),
