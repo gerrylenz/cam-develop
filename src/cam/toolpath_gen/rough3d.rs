@@ -10,9 +10,13 @@
 //! part gouge) see the same islands.
 //!
 //! The silhouette is the union of horizontal B-Rep sections from the top
-//! down (sampled at the levels and at most [`SAMPLE_STEP_MM`] apart); only
-//! outer rings count, so pockets inside the part are left for later
-//! operations (conservative).
+//! down (sampled at the levels and at most [`SAMPLE_STEP_MM`] apart). A
+//! pocket open from above stays a hole in it down to its floor (a cavity
+//! under a roof is filled by the roof's section): the clearing reaches it
+//! as an enclosed region (helix entry inside). The keep-outs are simple
+//! polygons, so a terrace with holes is cut into pieces along a line through
+//! each hole ([`split_holes`]) — their union is the terrace, the holes stay
+//! free.
 
 use super::ToolpathGenError;
 use super::adaptive as ad;
@@ -138,8 +142,45 @@ fn outers(rings: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
     rings.iter().filter(|r| super::poly_offset::signed_area(r) > 0.0).cloned().collect()
 }
 
+/// A region (outer rings CCW, holes CW) as simple polygons without holes
+/// whose union is the region: cut into horizontal slabs along a line through
+/// the middle of each hole (it crosses the hole's inside, so no hole lies
+/// whole in a slab). Without holes the outer rings as they are.
+fn split_holes(region: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
+    let holes: Vec<&Vec<(f64, f64)>> = region.iter().filter(|r| super::poly_offset::signed_area(r) < 0.0).collect();
+    if holes.is_empty() {
+        return outers(region);
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for &(x, y) in region.iter().flatten() {
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    let mut cuts: Vec<f64> = holes
+        .iter()
+        .map(|h| {
+            let (lo, hi) = h.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
+            0.5 * (lo + hi)
+        })
+        .collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let mut edges = vec![y0 - 1.0];
+    edges.extend(cuts);
+    edges.push(y1 + 1.0);
+    let mut out = Vec::new();
+    for w in edges.windows(2) {
+        let slab = vec![(x0 - 1.0, w[0]), (x1 + 1.0, w[0]), (x1 + 1.0, w[1]), (x0 - 1.0, w[1])];
+        // A hole left whole in a piece (cannot happen, see above) is filled:
+        // the safe side.
+        out.extend(outers(&ad::intersect(region, &[slab])));
+    }
+    out
+}
+
 /// Silhouettes of the part above each of the world heights `at` (sampled
-/// just below them): cumulative union of sections from the top down. The
+/// 0.01 above them, so a flat face exactly there — a pocket floor at a
+/// level less the allowance — does not close the pocket): cumulative union
+/// of sections from the top down. The
 /// result is parallel to `at`; heights above the body give empty regions.
 fn silhouettes(
     at: &[f64],
@@ -150,7 +191,7 @@ fn silhouettes(
     // Sample heights: the requested ones plus a grid between them.
     let mut samples: Vec<(f64, Option<usize>)> = Vec::new();
     for (i, &s) in at.iter().enumerate() {
-        samples.push(((s - 0.01).max(z_lo + 0.01), Some(i)));
+        samples.push(((s + 0.01).max(z_lo + 0.01), Some(i)));
     }
     let mut z = z_body_top - 0.01;
     while z > z_lo + 0.01 {
@@ -163,7 +204,7 @@ fn silhouettes(
     let mut last_z = f64::INFINITY;
     for (z, idx) in samples {
         if z < z_body_top && (last_z - z).abs() > 1e-4 {
-            acc = outers(&union(&acc, &section(z)));
+            acc = union(&acc, &section(z));
             last_z = z;
         }
         if let Some(i) = idx {
@@ -193,9 +234,9 @@ fn terraces(
         if s.is_empty() {
             continue;
         }
-        let grown = outers(&ad::offset(s, a, true));
-        let simple = clipper2_rust::simplify_paths(&ad::to_paths64(&grown), SIMPLIFY_MM * 10_000.0, true);
-        for ring in ad::from_paths64(&simple) {
+        let grown = ad::offset(s, a, true);
+        let simple = ad::from_paths64(&clipper2_rust::simplify_paths(&ad::to_paths64(&grown), SIMPLIFY_MM * 10_000.0, true));
+        for ring in split_holes(&simple) {
             out.push(FacingObstaclePoly {
                 name: t!("rough3d.terrace").into(),
                 height: lv[k],
@@ -281,7 +322,7 @@ mod tests {
         assert_eq!(t.len(), lv.len() - 1);
         for (k, p) in t.iter().enumerate() {
             assert!((p.height - lv[k]).abs() < 1e-9);
-            let s = (lv[k + 1] - 0.5 - 0.01).max(0.01);
+            let s = (lv[k + 1] - 0.5 + 0.01).max(0.01);
             let want = 10.0 - s + 0.5;
             let half = p.points_world.iter().map(|q| q.x.abs().max(q.y.abs())).fold(0.0, f64::max);
             assert!((half - want).abs() < 0.05, "terrace {k}: half width {half}, want {want}");
@@ -303,9 +344,10 @@ mod tests {
         }
     }
 
-    /// A ring section (pocket inside the part) is kept filled.
+    /// A ring section (pocket open from above) stays a hole; a roof over it
+    /// fills it.
     #[test]
-    fn inner_pockets_are_filled() {
+    fn open_pockets_stay_holes() {
         let section = |z: f64| {
             if (0.0..5.0).contains(&z) {
                 let mut inner = square((0.0, 0.0), 3.0);
@@ -317,29 +359,45 @@ mod tests {
         };
         let sil = silhouettes(&[2.0], 0.0, &section, 5.0);
         let a: f64 = sil[0].iter().map(|r| super::super::poly_offset::signed_area(r)).sum();
+        assert!((a - (144.0 - 36.0)).abs() < 1.0, "area {a}");
+        // The same with a solid roof from 5 to 6: filled.
+        let roofed = |z: f64| if (5.0..6.0).contains(&z) { vec![square((0.0, 0.0), 6.0)] } else { section(z) };
+        let sil = silhouettes(&[2.0], 0.0, &roofed, 6.0);
+        let a: f64 = sil[0].iter().map(|r| super::super::poly_offset::signed_area(r)).sum();
         assert!((a - 144.0).abs() < 1.0, "area {a}");
     }
 
-    /// A sphere R20 about the origin, its upper half marked: roughed from the
-    /// stock top down to the equator plus the allowance, never closer to the
-    /// sphere than the allowance, and close to it on the last level.
+    /// A square with two holes: simple pieces (no holes) whose union has the
+    /// area of the region, none of them reaching into a hole.
     #[test]
-    fn sphere_roughed_in_terraces() {
+    fn terrace_with_holes_splits_into_simple_pieces() {
+        let mut h1 = square((-5.0, 3.0), 2.0);
+        h1.reverse();
+        let mut h2 = square((4.0, -4.0), 1.5);
+        h2.reverse();
+        let region = vec![square((0.0, 0.0), 10.0), h1, h2];
+        let pieces = split_holes(&region);
+        assert!(pieces.len() >= 3, "{}", pieces.len());
+        let area: f64 = pieces.iter().map(|r| super::super::poly_offset::signed_area(r)).sum();
+        assert!((area - (400.0 - 16.0 - 9.0)).abs() < 1e-6, "area {area}");
+        assert!(pieces.iter().all(|r| super::super::poly_offset::signed_area(r) > 0.0));
+        let inside = |p: (f64, f64)| pieces.iter().any(|r| super::super::region::point_in_poly(p.0, p.1, r));
+        assert!(!inside((-5.0, 3.0)) && !inside((4.0, -4.0)) && inside((0.0, 0.0)) && inside((8.0, 8.0)));
+    }
+
+    /// A 3D roughing job with an Ø10 end mill on the body in `brep`
+    /// (`bounds`) out of `stock`.
+    fn job_for(brep: &std::path::Path, bounds: crate::geometry::bounding_box::Aabb, stock: crate::geometry::bounding_box::Aabb) -> ToolpathJobSpec {
         use crate::cam::feature::{DimensionOrigin, FeatureKind};
         use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
         use crate::cam::tool::{CuttingToolSpec, ToolKind};
-        use crate::cam::toolpath::MotionType;
         use crate::cam::toolpath_job::FeatureJobSnapshot;
-        use crate::geometry::bounding_box::Aabb;
-        use crate::scene::object_id::{BodyId, FeatureId, OperationId, ToolId, ToolpathId};
-        let dir = tempfile::tempdir().unwrap();
-        let brep = dir.path().join("sphere.brep");
-        assert!(crate::cad::occt_cyl::write_sphere_solid_brep(&brep, DVec3::ZERO, 20.0));
+        use crate::scene::object_id::{BodyId, FeatureId, OperationId, ToolId};
         let mut tool = CuttingToolSpec::end_mill(ToolId(1), "EM10", 10.0);
         tool.kind = ToolKind::EndMill;
         tool.flute_length = 30.0;
         tool.overall_length = 80.0;
-        let job = ToolpathJobSpec {
+        ToolpathJobSpec {
             adaptive_profile: false,
             helix_bore: false,
             dogbone: false,
@@ -354,7 +412,7 @@ mod tests {
                 body_id: BodyId(1),
                 face_ids: vec![],
                 edge_ids: vec![],
-                bounds: Some(Aabb { min: DVec3::new(-20.0, -20.0, 0.0), max: DVec3::new(20.0, 20.0, 20.0) }),
+                bounds: Some(bounds),
                 position: DVec3::new(0.0, 0.0, 20.0),
                 orientation: DVec3::Z,
                 primary: 40.0,
@@ -378,7 +436,7 @@ mod tests {
             stock_round: None,
             floor_allowance: DEFAULT_ALLOWANCE_MM,
             finish: Default::default(),
-            stock_aabb: Some(Aabb { min: DVec3::new(-30.0, -30.0, -20.0), max: DVec3::new(30.0, 30.0, 22.0) }),
+            stock_aabb: Some(stock),
             depth: 0.0,
             clearance: 5.0,
             stepdown: 3.0,
@@ -392,7 +450,7 @@ mod tests {
             inner_void_mask: vec![],
             feature_bound_region: false,
             facing_obstacle_polys: vec![],
-            brep_path: Some(brep.clone()),
+            brep_path: Some(brep.to_path_buf()),
             threed_finish: None,
             face_floor_at_plane: false,
             geometry_snapshot: None,
@@ -400,7 +458,25 @@ mod tests {
             face_rough_job: None,
             chamfer: Default::default(),
             thread: Default::default(),
-        };
+        }
+    }
+
+    /// A sphere R20 about the origin, its upper half marked: roughed from the
+    /// stock top down to the equator plus the allowance, never closer to the
+    /// sphere than the allowance, and close to it on the last level.
+    #[test]
+    fn sphere_roughed_in_terraces() {
+        use crate::cam::toolpath::MotionType;
+        use crate::geometry::bounding_box::Aabb;
+        use crate::scene::object_id::ToolpathId;
+        let dir = tempfile::tempdir().unwrap();
+        let brep = dir.path().join("sphere.brep");
+        assert!(crate::cad::occt_cyl::write_sphere_solid_brep(&brep, DVec3::ZERO, 20.0));
+        let job = job_for(
+            &brep,
+            Aabb { min: DVec3::new(-20.0, -20.0, 0.0), max: DVec3::new(20.0, 20.0, 20.0) },
+            Aabb { min: DVec3::new(-30.0, -30.0, -20.0), max: DVec3::new(30.0, 30.0, 22.0) },
+        );
         let tp = super::super::generate(&job, ToolpathId(1)).expect("3D roughing path");
         let feeds: Vec<DVec3> = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
         assert!(feeds.len() > 50, "{} feed points", feeds.len());
@@ -424,6 +500,49 @@ mod tests {
         zs.dedup();
         for want in [19.0, 16.0, 13.0, 10.0, 7.0, 4.0, 1.0] {
             assert!(zs.contains(&((want * 100.0) as i64)), "level {want} missing: {zs:?}");
+        }
+    }
+
+    /// A block 60 × 60 × 20 with a pocket open from above (30 × 30, 12 deep):
+    /// the pocket is roughed (from inside — no way in from outside) down to
+    /// its floor plus the allowance, never closer to its walls or floor than
+    /// the allowance; outside the block is roughed as before.
+    #[test]
+    fn open_pocket_is_roughed_from_inside() {
+        use crate::cam::toolpath::MotionType;
+        use crate::geometry::bounding_box::Aabb;
+        use crate::scene::object_id::ToolpathId;
+        use opencascade::primitives::Shape;
+        let dir = tempfile::tempdir().unwrap();
+        let brep = dir.path().join("pocket.brep");
+        let block = Shape::box_from_corners(DVec3::new(-30.0, -30.0, 0.0), DVec3::new(30.0, 30.0, 20.0));
+        let pocket = Shape::box_from_corners(DVec3::new(-15.0, -15.0, 8.0), DVec3::new(15.0, 15.0, 21.0));
+        let part: Shape = block.subtract(&pocket).into();
+        part.write_brep_text(&brep).unwrap();
+        let job = job_for(
+            &brep,
+            Aabb { min: DVec3::new(-30.0, -30.0, 0.0), max: DVec3::new(30.0, 30.0, 20.0) },
+            Aabb { min: DVec3::new(-40.0, -40.0, 0.0), max: DVec3::new(40.0, 40.0, 22.0) },
+        );
+        let tp = super::super::generate(&job, ToolpathId(1)).expect("3D roughing path");
+        let (r, a) = (5.0, DEFAULT_ALLOWANCE_MM);
+        let feeds: Vec<DVec3> = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+        let in_pocket: Vec<DVec3> = feeds.iter().copied().filter(|p| p.x.abs() < 15.0 && p.y.abs() < 15.0).collect();
+        assert!(in_pocket.len() > 20, "pocket not roughed: {} feed points inside", in_pocket.len());
+        let z_min = in_pocket.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        assert!((z_min - (8.0 + a)).abs() < 0.05, "pocket floor level {z_min}");
+        for p in &feeds {
+            // Inside the pocket's outline (as seen from above) the tool keeps
+            // the allowance off the walls; elsewhere it stays above or
+            // outside the block.
+            let wall_gap = 15.0 - p.x.abs().max(p.y.abs()) - r;
+            let outside_gap = DVec3::new((p.x.abs() - 30.0).max(0.0), (p.y.abs() - 30.0).max(0.0), 0.0).length() - r;
+            let above = p.z >= 20.0 + a - 0.02;
+            if p.x.abs().max(p.y.abs()) < 15.0 && p.z < 20.0 + a {
+                assert!(wall_gap >= a - 0.15 && p.z >= 8.0 + a - 0.02, "in the pocket at {p:?}: wall gap {wall_gap:.3}");
+            } else {
+                assert!(above || outside_gap >= a - 0.15, "tool at {p:?} cuts the block");
+            }
         }
     }
 }

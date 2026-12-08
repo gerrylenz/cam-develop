@@ -47,8 +47,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - nur mit senkrechter Werkzeugachse und auf einem Rohteil
   - Schaft- oder Torusfräser; ein Kugelfräser geht, lässt aber zwischen den
     Ebenen mehr stehen
-  - Taschen und Hohlräume im Teil werden nicht geräumt: je Ebene zählt nur
-    die äußere Silhouette des Teils darüber
+  - von oben offene Taschen im Teil werden mitgeräumt (Einstieg von innen,
+    Helix); Hohlräume unter einem Dach (Hinterschnitte) bleiben stehen
   - zwischen den Ebenen bleiben Stufen bis zu einer Zustellung stehen; die
     nimmt das 3D-Schlichten. Ist dessen Zustellung kleiner als die Stufen
     plus Aufmaß, lehnt die Eingriffsprüfung die Schlichtbahn ab

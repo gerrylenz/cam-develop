@@ -143,7 +143,8 @@ anlegen.
     mit dem Hinweis, dass die Gravur nur annähernd wird
 - **3D-Schruppen:** räumt das Rohteil in Ebenen bis zum tiefsten Punkt der
   markierten Fläche, adaptiv wie das Räumen. Je Ebene bleibt die Silhouette
-  des Teils darüber plus Aufmaß (0,5 mm) als Insel stehen.
+  des Teils darüber plus Aufmaß (0,5 mm) als Insel stehen; von oben offene
+  Taschen darin werden mit Helix von innen mitgeräumt.
 - **3D-Schlichten:** Z-Ebenen in steilen und parallele Bahnen in flachen
   Bereichen; Zustellung auch aus der Rauhtiefe. Mit Kugel-, Torus- oder
   Schaftfräser. Nach einem 3D-Schruppen fährt es über dem Material ein, das

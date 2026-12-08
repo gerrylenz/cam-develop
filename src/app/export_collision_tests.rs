@@ -3810,6 +3810,70 @@ fn rough3d_on_rounded_block_is_checked_and_exported() {
     assert!(prog.lines().filter(|l| l.starts_with("G1")).count() > 20, "{prog}");
 }
 
+/// 3D-Schruppen of a part with a pocket open from above, through the app
+/// (accepted 2026-12-08): the pocket is roughed from inside down to its
+/// floor plus the allowance, the path passes the guard, the part check and
+/// the collision check and is exported.
+#[test]
+fn rough3d_clears_an_open_pocket_through_the_app() {
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("pocket_block.step");
+    let block = Shape::box_from_corners(glam::DVec3::new(0.0, 0.0, 0.0), glam::DVec3::new(80.0, 60.0, 25.0));
+    let pocket = Shape::box_from_corners(glam::DVec3::new(20.0, 15.0, 10.0), glam::DVec3::new(60.0, 45.0, 26.0)).fillet(4.0);
+    let shape: Shape = block.subtract(&pocket).into();
+    crate::cad::step_io::write_step(&shape, &step).unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).expect("import");
+    let mut s = AppState::new();
+    s.cam.tool_library = ToolLibrary::default();
+    s.scene = scene;
+    s.document = Some(doc);
+    let mut d = SaveTo(dir.path().join("rough3d_pocket.nc"));
+    let mut run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut d, false));
+    run(&mut s, "feature.recognize");
+    run(&mut s, "stock.from_model");
+    let body = s.document.as_ref().unwrap().bounding_box.unwrap();
+    let f = s
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| f.bounds.is_some())
+        .min_by(|a, b| a.bounds.unwrap().min.z.total_cmp(&b.bounds.unwrap().min.z))
+        .cloned()
+        .expect("a feature");
+    s.cam_engine.operations.clear();
+    s.cam_engine.select_feature_only(f.id);
+    run(&mut s, "strat.rough3d");
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::ThreeDRoughing).cloned();
+    let op = op.unwrap_or_else(|| panic!("no 3D roughing: {}", s.status));
+    let tool = s.cam.tools[&op.tool_id.unwrap()].clone();
+    run(&mut s, "plan.toolpaths");
+    let op = s.cam_engine.operation(op.id).unwrap().clone();
+    let tid = op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?} / {} / {:?}", op.strategy_notes, s.status, s.cam_engine.machine_findings.iter().map(|m| m.reason.clone()).collect::<Vec<_>>()));
+    let feeds: Vec<_> =
+        s.cam.toolpaths[&tid].points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+    let (r, a) = (tool.diameter * 0.5, op.floor_allowance.max(0.3));
+    // Pocket (body coordinates): 20…60 × 15…45 from z 10 up.
+    let o = body.min;
+    let in_pocket: Vec<_> = feeds
+        .iter()
+        .filter(|p| p.x > o.x + 20.0 && p.x < o.x + 60.0 && p.y > o.y + 15.0 && p.y < o.y + 45.0 && p.z < o.z + 25.0)
+        .collect();
+    assert!(!in_pocket.is_empty(), "pocket not roughed (tool Ø{})", tool.diameter);
+    let z_min = in_pocket.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    assert!(z_min < o.z + 10.0 + a + 0.05 && z_min > o.z + 10.0 + a - 0.05, "pocket floor level {z_min}");
+    for p in &in_pocket {
+        let gap = (p.x - o.x - 20.0).min(o.x + 60.0 - p.x).min(p.y - o.y - 15.0).min(o.y + 45.0 - p.y) - r;
+        assert!(gap >= a - 0.15, "tool at {p:?} {gap:.3} mm off the pocket wall");
+    }
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = o.id == op.id;
+    }
+    run(&mut s, "export.program");
+    let prog = std::fs::read_to_string(dir.path().join("rough3d_pocket.nc")).unwrap_or_else(|_| panic!("{}", s.status));
+    assert!(prog.lines().filter(|l| l.starts_with("G1")).count() > 20, "{prog}");
+}
+
 /// 3D-Schlichten after 3D-Schruppen through the app: the rounded block
 /// roughed (stepdown 1), then finished with a bull nose Ø10 r2, a ball nose
 /// and an end mill Ø10 (tile, own tool); each path accepted by the guard

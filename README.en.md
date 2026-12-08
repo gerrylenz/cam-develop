@@ -142,7 +142,9 @@ be edited, excluded or added by hand in the browser.
     that the engraving will only be approximate
 - **3D roughing:** clears the stock in levels down to the lowest point of
   the marked surface, adaptively like the clearing. On each level the part's
-  silhouette above it plus the allowance (0.5 mm) stays as an island.
+  silhouette above it plus the allowance (0.5 mm) stays as an island;
+  pockets in it that are open from above are cleared too, with a helix
+  from inside.
 - **3D finishing:** Z levels in steep areas and parallel passes in flat ones;
   stepover can also come from the surface roughness. With a ball nose, bull
   nose or flat end mill. After a 3D roughing it enters above the material

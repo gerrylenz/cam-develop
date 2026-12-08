@@ -46,8 +46,8 @@ This page lists every limitation the code shows.
   - vertical tool axis and a stock only
   - end mill or bull nose; a ball nose works but leaves more between the
     levels
-  - pockets and cavities in the part are not cleared: each level uses only
-    the outer silhouette of the part above it
+  - pockets open from above are cleared too (entry from inside, helix);
+    cavities under a roof (undercuts) are left standing
   - steps of up to one stepdown remain between the levels; the 3D finishing
     takes them. If its stepdown is smaller than the steps plus the
     allowance, the engagement guard rejects the finishing path
