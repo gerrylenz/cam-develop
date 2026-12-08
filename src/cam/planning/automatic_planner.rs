@@ -1850,8 +1850,43 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
                 s.operation_ids.push(op.id);
             }
+            let rough_d = op.tool_id.and_then(|tid| input.tools.iter().find(|t| t.id == tid)).map(|t| t.diameter);
             operations.push(op);
             let ball = pick_tool(input.tools, OperationKind::ThreeDFinishing, feat, None);
+            // 3D-Restschruppen (accepted 2026-12-08): a roughing cutter wider
+            // than the ball leaves hollows and steps the ball would take in
+            // one go — a smaller cutter (at most the ball's Ø) roughs them
+            // first.
+            let ball_d = ball.and_then(|tid| input.tools.iter().find(|t| t.id == tid)).map(|t| t.diameter);
+            if let (Some(rd), Some(bd)) = (rough_d, ball_d) {
+                if rd > bd + 1e-6 {
+                    let depth = match (stock_top, feat.bounds) {
+                        (Some(top), Some(b)) => (top - b.min.z).max(0.0),
+                        _ => feat.dimensions.depth,
+                    };
+                    let small: Vec<crate::cam::tool::CuttingToolSpec> =
+                        input.tools.iter().filter(|t| t.diameter <= bd + 1e-6).cloned().collect();
+                    if let Some(tool) = crate::cam::toolpath_gen::rough3d::pick_tool(&small, depth) {
+                        let mut rest = operations::defaults_for_feature_as(
+                            OperationId(ids.next()),
+                            feat,
+                            OperationKind::ThreeDRoughing,
+                            Some(tool.id),
+                            Some(setup_id),
+                        );
+                        rest.approach = cut_approach;
+                        rest.name = t!("planning.op_name", op = t!("planning.rest3d_op"), feature = feat.name);
+                        rest.strategy_notes = vec![t!("engine.rough3d_note").into(), t!("planning.rest3d_note", d = format!("{rd:.0}")).into()];
+                        apply_tool_defaults(&mut rest, tool);
+                        rest.sequence = seq;
+                        seq += 1;
+                        if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                            s.operation_ids.push(rest.id);
+                        }
+                        operations.push(rest);
+                    }
+                }
+            }
             let mut fin = operations::defaults_for_feature_as(
                 OperationId(ids.next()),
                 feat,

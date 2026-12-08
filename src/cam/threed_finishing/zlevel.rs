@@ -226,7 +226,11 @@ pub fn generate_zlevel_in(
                 let (q, n) = match exact.get(i) {
                     Some(&(q, n, oriented)) if n.length_squared() > 1e-12 && (q - *p).length() < 1.0 => {
                         let n = if oriented || n.dot(est) >= 0.0 { n } else { -n };
-                        (q, n)
+                        // On the level: the nearest surface point lies a
+                        // little above or below it — a pass that wavers
+                        // by hundredths counts as plunging into the
+                        // allowance.
+                        (q + spindle * (*p - q).dot(spindle), n)
                     }
                     _ => (*p, est),
                 };

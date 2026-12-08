@@ -272,6 +272,34 @@ pub fn check_toolpath_engagement(
     before: &HeightField,
     p: &GuardParams,
 ) -> Option<EngagementViolation> {
+    check_toolpath_engagement_rules(tp, before, p, GuardRules::ALL)
+}
+
+/// Which rules a guard run judges (all for [`check_toolpath_engagement`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuardRules {
+    /// Rule 1: axial engagement ≤ stepdown along every move.
+    pub stepdown: bool,
+    /// Rules 2 and 3: entries into the material (plunge, ramp, helix,
+    /// descent beside the stock).
+    pub entry: bool,
+}
+
+impl GuardRules {
+    pub const ALL: Self = Self { stepdown: true, entry: true };
+    pub const STEPDOWN: Self = Self { stepdown: true, entry: false };
+    pub const ENTRY: Self = Self { stepdown: false, entry: true };
+}
+
+/// [`check_toolpath_engagement`] judging only `rules` (accepted
+/// 2026-12-08: a 3D finishing measures its stepdown on a fine field around
+/// the feature, its entries on the shared one).
+pub fn check_toolpath_engagement_rules(
+    tp: &Toolpath,
+    before: &HeightField,
+    p: &GuardParams,
+    rules: GuardRules,
+) -> Option<EngagementViolation> {
     let mut hf = before.clone();
     let r = p.tool_radius.max(0.01);
     let cone = Bottom::of(p.profile, r);
@@ -359,7 +387,7 @@ pub fn check_toolpath_engagement(
         let steep = -dz > MAX_ENTRY_SLOPE * lateral;
         // Once the tool stands over the stock, rule 2 judges the descent
         // (a ramp from beside the stock onto a finishing pass).
-        if !p.allow_plunge && steep && run_off_field && p.outside_clearance > 1e-6
+        if rules.entry && !p.allow_plunge && steep && run_off_field && p.outside_clearance > 1e-6
             && material_top(&hf, b.x, b.y, r, cone, ring).is_none()
         {
             if let Some(top) = material_top(&hf, b.x, b.y, r + p.outside_clearance, None, ring) {
@@ -378,7 +406,7 @@ pub fn check_toolpath_engagement(
         }
 
         // Rule 2 — entry into material without a real ramp / helix.
-        if !p.allow_plunge && dz < -1e-6 {
+        if rules.entry && !p.allow_plunge && dz < -1e-6 {
             // Depth below the material that stood under the tool here when
             // the descent began (the run's own removals must not hide a
             // plunge).
@@ -442,7 +470,7 @@ pub fn check_toolpath_engagement(
         }
 
         // Rule 1 — axial engagement ≤ stepdown along the whole move.
-        let n = (lateral.max(dz.abs()) / SAMPLE_PITCH_MM).ceil().max(1.0) as usize;
+        let n = if rules.stepdown { (lateral.max(dz.abs()) / SAMPLE_PITCH_MM).ceil().max(1.0) as usize } else { 0 };
         for s in 1..=n {
             let t = s as f64 / n as f64;
             let q = a + (b - a) * t;

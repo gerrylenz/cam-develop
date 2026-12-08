@@ -231,6 +231,8 @@ fn rest3d_top_field(
 
 /// M44c — comparison tolerance [mm]: rest within this of the part is "done".
 pub const REST_COMPARE_TOL_MM: f64 = 0.05;
+/// Cell of the fine guard field of a 3D finishing [mm].
+const FINE_GUARD_CELL_MM: f64 = 0.4;
 
 /// M44c — identity of a part-dexel cache entry (part meshes + ray grid).
 #[derive(Debug, Clone, PartialEq)]
@@ -1822,7 +1824,7 @@ impl CamSession {
         if rough3d_left > 0.0 {
             for job in jobs.iter_mut().filter(|j| j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing) {
                 let mut p = job.threed_finish.clone().unwrap_or_else(|| crate::cam::toolpath_gen::threed_params_for_job(job));
-                p.rest_above_part_mm = Some(rough3d_left + 0.3);
+                p.rest_above_part_mm = Some(rough3d_left + 0.6);
                 job.threed_finish = Some(p);
                 // The finishing takes those steps and the allowance: that is
                 // its engagement (the guard's stepdown), not its Z-level
@@ -1923,6 +1925,9 @@ impl CamSession {
         let mut rest_kept: Vec<HeightField> = Vec::new();
         // Accepted paths in plan order: material state of the engagement measurement.
         let mut engagement_priors: Vec<crate::cam::engagement_angle::PriorCut> = Vec::new();
+        // Accepted paths with their removal profile: replayed on the fine
+        // guard field of a 3D finishing (accepted 2026-12-08).
+        let mut guard_priors: Vec<(Toolpath, f64, RemovalProfile, DVec3)> = Vec::new();
         let mut engagement_warned = 0usize;
         // The plate is material for planning and guard: floors below the stock
         // underside exist, and the stepdown limit holds in it too.
@@ -2334,6 +2339,59 @@ impl CamSession {
                             crate::cam::engagement_guard::check_toolpath_engagement(&tp, &fine, &params)
                                 .map(|v| v.message_de())
                         }
+                        // 3D-Schlichten (accepted 2026-12-08): the shared
+                        // field's cells (~1.3 mm) on a steep free-form wall
+                        // stand for material up to a millimetre higher than
+                        // the steps the roughing left — the stepdown is
+                        // measured on a fine field around the feature, every
+                        // accepted path replayed on it. Paths from another
+                        // tool axis cannot be replayed: the shared field then.
+                        Some(ghf) if job.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
+                            && plan_stock.is_some()
+                            && job.feature.bounds.is_some()
+                            && guard_priors.iter().all(|(_, _, _, a)| a.dot(job_frame.z) > 1.0 - 1e-9) =>
+                        {
+                            let stock = plan_stock.as_ref().unwrap();
+                            let fb = job.feature.bounds.unwrap();
+                            let m = job.tool.diameter + 2.0;
+                            let axis = job_frame.z;
+                            let mut sub = stock.aabb;
+                            for k in 0..3 {
+                                if axis[k].abs() > 0.5 {
+                                    continue;
+                                }
+                                sub.min[k] = sub.min[k].max(fb.min[k] - m);
+                                sub.max[k] = sub.max[k].min(fb.max[k] + m);
+                            }
+                            let extent = sub.size().max_element();
+                            let cells = ((extent / FINE_GUARD_CELL_MM).ceil() as usize).clamp(64, 320);
+                            let step = (extent / cells as f64).max(0.02);
+                            let mut local = stock.clone();
+                            local.aabb = sub;
+                            local.shape = crate::cam::stock::StockShape::Aabb;
+                            let mut fine = HeightField::from_stock_in_frame(&local, cells, &job_frame);
+                            for (path, r, profile, a) in &guard_priors {
+                                fine.apply_toolpath_append_with_profile_ex(path, 1.0, *r, step, *profile, Some(*a));
+                            }
+                            let mut params = self.guard_params(job, drilling);
+                            params.removal_step = step;
+                            // Entries on the shared field (as every path);
+                            // the stepdown on the fine one, beyond it on
+                            // the shared one.
+                            use crate::cam::engagement_guard::{GuardRules, check_toolpath_engagement_rules};
+                            let shared = self.guard_params(job, drilling);
+                            check_toolpath_engagement_rules(&tp, ghf, &shared, GuardRules::ENTRY)
+                                .or_else(|| check_toolpath_engagement_rules(&tp, &fine, &params, GuardRules::STEPDOWN))
+                                .or_else(|| {
+                                    check_toolpath_engagement_rules(&tp, ghf, &shared, GuardRules::STEPDOWN).filter(|v| {
+                                        let l = job_frame.local(v.at_world);
+                                        let (lo, hi) = (job_frame.local(sub.min), job_frame.local(sub.max));
+                                        let inside = |k: usize| l[k] >= lo[k].min(hi[k]) && l[k] <= lo[k].max(hi[k]);
+                                        !(inside(0) && inside(1))
+                                    })
+                                })
+                                .map(|v| v.message_de())
+                        }
                         Some(ghf) => {
                             let params = self.guard_params(job, drilling);
                             crate::cam::engagement_guard::check_toolpath_engagement(
@@ -2720,6 +2778,12 @@ impl CamSession {
                         radius: removal_r,
                         axis,
                     });
+                    guard_priors.push((
+                        guard_tp.clone(),
+                        removal_r,
+                        RemovalProfile::from_tool(&job.tool),
+                        crate::cam::toolpath_gen::cut_approach_for_job(job),
+                    ));
                     // M36 — accepted: its removal becomes material state for the guard.
                     if let Some(ghf) = guard_hf.as_mut() {
                         ghf.apply_toolpath_append_with_profile_ex(

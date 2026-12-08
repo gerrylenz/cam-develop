@@ -21,6 +21,10 @@ pub enum ParallelStepMode {
     CurvatureLocal,
 }
 
+/// A ball's tip is lifted onto the dropped cutter above this [mm] (the
+/// height map stands proud of steep faces by its cells).
+const BALL_LIFT_TOL_MM: f64 = 0.3;
+
 #[derive(Debug, Clone)]
 pub struct ParallelPass {
     pub line_index: i32,
@@ -92,11 +96,15 @@ pub fn generate_parallel_ex(
     let mut passes = Vec::new();
     let base_step = params.effective_stepover(params.scallop_radius(tool_radius)).max(0.05);
     let corner = params.corner(tool_radius);
-    // Height map of the part for dropping a non-ball cutter.
-    let top = if corner < tool_radius - 1e-9 { super::top_map::TopMap::from_brep(brep, frame) } else { None };
-    if corner < tool_radius - 1e-9 && top.is_none() {
+    // Height map of the part for dropping the cutter: a non-ball cutter
+    // stands on it; a ball's tip from its contact is lifted to it where
+    // another face reaches into the ball (floor beside a fillet).
+    let ball = corner >= tool_radius - 1e-9;
+    let top_all = super::top_map::TopMap::from_brep(brep, frame);
+    if !ball && top_all.is_none() {
         notes.push(t!("finish3d.parallel.no_top_map").into());
     }
+    let (top, ball_top) = if ball { (None, top_all) } else { (top_all, None) };
     let (dir, perp) = dir_basis(params.parallel_dir_local);
     let spindle = frame.z;
     let near_r = (tool_radius * 2.0)
@@ -203,7 +211,14 @@ pub fn generate_parallel_ex(
                         }
                     }
                     let tip = match &dropped {
-                        None => cutter_tip_from_contact(h.point, h.normal, spindle, tool_radius, corner),
+                        None => {
+                            let t = cutter_tip_from_contact(h.point, h.normal, spindle, tool_radius, corner);
+                            let l = frame.local(t);
+                            match ball_top.as_ref().and_then(|m| m.drop_cutter(l.x, l.y, tool_radius, corner)) {
+                                Some(z) if z > l.z + BALL_LIFT_TOL_MM => frame.world(DVec3::new(l.x, l.y, z)),
+                                _ => t,
+                            }
+                        }
                         Some(d) => match d.get(hi).copied().flatten() {
                             Some(t) => t,
                             None => {
