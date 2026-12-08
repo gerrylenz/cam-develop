@@ -2137,8 +2137,41 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 Some((spec, tap_for(input.tools, feat, &spec)?))
             })
             .flatten();
+        // Bohrungsgrund planen: a blind hole with a flat floor, drilled with
+        // a drill (its point stays at the bottom) → helix boring with a flat
+        // end mill from where the bore has its full Ø (after the drilling).
+        let mut floor_after: Option<&CuttingToolSpec> = None;
+        if op.kind == OperationKind::Drilling && !op.helix_bore && feat.flat_floor && feat.hole_kind == crate::cam::feature::HoleKind::Blind {
+            if let Some(drill) = op.tool_id.and_then(|t| input.tools.iter().find(|x| x.id == t)).filter(|t| t.kind.is_drill()) {
+                floor_after = pick_bore_floor_tool(input.tools, feat, drill.diameter);
+                if floor_after.is_none() {
+                    op.strategy_notes.push(t!("planning.bore_floor_no_tool", hole = format!("{:.2}", feat.dimensions.primary)).into());
+                }
+            }
+        }
         let drill_notes = op.strategy_notes.clone();
         operations.push(op);
+        if let Some(mill) = floor_after {
+            let mut r = operations::defaults_for_feature_as(
+                OperationId(ids.next()),
+                feat,
+                OperationKind::Drilling,
+                Some(mill.id),
+                Some(setup_id),
+            );
+            r.approach = cut_approach;
+            r.helix_bore = true;
+            r.bore_floor = true;
+            apply_tool_defaults(&mut r, mill);
+            r.name = t!("planning.bore_floor_name", feature = feat.name).into();
+            r.strategy_notes.push(t!("planning.bore_floor_note", tool = mill.name, d = format!("{:.1}", mill.diameter)).into());
+            r.sequence = seq;
+            seq += 1;
+            if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                s.operation_ids.push(r.id);
+            }
+            operations.push(r);
+        }
         if let Some((spec, tap)) = tap_after {
             let mut r = operations::defaults_for_feature_as(
                 OperationId(ids.next()),
@@ -2236,6 +2269,23 @@ pub(crate) fn pick_helix_bore_tool<'a>(
             t.diameter > 0.5 && ring >= min_ring
         })
         .max_by(|a, b| a.diameter.partial_cmp(&b.diameter).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// Bohrungsgrund planen: the largest flat end mill (no corner radius) that
+/// helix-bores the hole (see [`pick_helix_bore_tool`]) and goes down the
+/// middle of the drilled bore (Ø ≤ drill Ø − 0.1 mm).
+pub(crate) fn pick_bore_floor_tool<'a>(
+    tools: &'a [CuttingToolSpec],
+    feat: &CamFeature,
+    drill_d: f64,
+) -> Option<&'a CuttingToolSpec> {
+    let fits: Vec<CuttingToolSpec> = tools
+        .iter()
+        .filter(|t| t.kind == ToolKind::EndMill && t.corner_radius <= 1e-6 && t.diameter <= drill_d - 0.1)
+        .cloned()
+        .collect();
+    let id = pick_helix_bore_tool(&fits, feat)?.id;
+    tools.iter().find(|t| t.id == id)
 }
 
 /// M65 — the auto plan tries trochoidal clearing (Adaptives Räumen) before

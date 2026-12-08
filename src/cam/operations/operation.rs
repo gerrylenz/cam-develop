@@ -217,6 +217,11 @@ pub struct CamOperation {
     /// interpolation, levels ≤ the entry rule) instead of an axial drill cycle.
     #[serde(default)]
     pub helix_bore: bool,
+    /// Bohrungsgrund planen (accepted 2026-12-08): helix boring only of the
+    /// drill point left at the bottom of a drilled blind hole with a flat
+    /// floor, from where the bore has its full Ø (after the drilling).
+    #[serde(default)]
+    pub bore_floor: bool,
     /// M72 — PocketMilling: dogbone reliefs in sharp inner corners (cut past
     /// the CAD corner on purpose; the part check exempts exactly these zones).
     #[serde(default)]
@@ -515,6 +520,7 @@ impl CamOperation {
             feature_bound_region: false,
             adaptive_profile: false,
             helix_bore: false,
+            bore_floor: false,
             dogbone: false,
             tabs: None,
             steps_elsewhere: false,

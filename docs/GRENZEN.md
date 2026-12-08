@@ -49,9 +49,14 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     Ebenen mehr stehen
   - von oben offene Taschen im Teil werden mitgeräumt (Einstieg von innen,
     Helix); Hohlräume unter einem Dach (Hinterschnitte) bleiben stehen
-  - zwischen den Ebenen bleiben Stufen bis zu einer Zustellung stehen; die
-    nimmt das 3D-Schlichten. Ist dessen Zustellung kleiner als die Stufen
-    plus Aufmaß, lehnt die Eingriffsprüfung die Schlichtbahn ab
+  - die Stufen zwischen den Ebenen werden danach auf Zwischenebenen (⅓
+    Zustellung Abstand) mit Ringen um das Teil nachgeräumt; es bleiben Stufen
+    bis zu ⅓ Zustellung stehen, die das 3D-Schlichten nimmt. Wo der
+    Nachräumgang keine Einfahrt findet (frei von oben, neben dem Rohteil mit
+    dem Sicherheitsabstand) oder die Ebenen mehr als eine Zustellung haben
+    stehen lassen, bleibt die volle Stufe stehen (mit Hinweis). Ist die
+    Zustellung des Schlichtens kleiner als die Stufen plus Aufmaß, lehnt die
+    Eingriffsprüfung die Schlichtbahn ab
   - ein Hinterschnitt zwischen zwei Schnitten (alle 0,5 mm) kann um weniger
     als das Aufmaß angefahren werden; die Bauteilprüfung prüft das danach
   - Auto-Plan legt es nur für Freiform-Features an (mit 3D-Schlichten);
@@ -72,10 +77,13 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     höchstens bis zur Rohteilunterseite. Endet die Bohrung an der
     Unterseite, geht es nur mit Opferplatte tiefer; ohne bleibt unten ein
     Kegelring stehen, den die Restmaterialprüfung zeigt.
-  - Ein Sackloch mit flachem Boden bekommt keinen flachen Boden: die
-    Bohrerspitze lässt einen Kegel stehen. Reiben, Gewindefräsen und
-    Gewindebohren gehen dort nur so tief, wie die Bohrung den vollen
-    Durchmesser hat.
+  - Ein Sackloch mit flachem Boden wird nach dem Bohren mit einem
+    Schaftfräser ohne Eckenradius plan gefräst („Bohrungsgrund planen“:
+    Helix ab der Tiefe, bis zu der die Bohrung den vollen Ø hat). Der Fräser
+    muss mindestens 0,1 mm kleiner als der Bohrer sein und die Helix fahren
+    können; fehlt ein solcher, bleibt der Kegel der Bohrerspitze stehen (mit
+    Hinweis). Reiben, Gewindefräsen und Gewindebohren gehen auch dann nur so
+    tief, wie die Bohrung vom Bohrer her den vollen Durchmesser hat.
 - **Gewindebohren nur einfach:**
   - nur Innengewinde, rechtsgängig und zylindrisch (kein NPT), ein Zug ohne
     Spanbruch

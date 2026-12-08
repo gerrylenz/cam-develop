@@ -165,6 +165,11 @@ pub struct ToolpathJobSpec {
     pub adaptive_profile: bool,
     /// M70 — Drilling: helix boring with a milling cutter.
     pub helix_bore: bool,
+    /// Depth below the feature top where cutting starts [mm]: above it the
+    /// hole is already open (Bohrungsgrund planen: the drilled bore down to
+    /// its drill point). `None`: from the top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_depth: Option<f64>,
     /// M72 — pocket dogbone reliefs.
     pub dogbone: bool,
     /// Holding tabs of a contour that cuts the part free.
@@ -254,6 +259,7 @@ impl ToolpathJobSpec {
             feature_bound_region: op.feature_bound_region,
             adaptive_profile: op.adaptive_profile,
             helix_bore: op.helix_bore,
+            start_depth: None,
             dogbone: op.dogbone,
             tabs: op.tabs,
             entry: op.entry,

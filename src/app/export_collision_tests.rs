@@ -1823,6 +1823,48 @@ fn arcs_in_the_program() {
     assert!(a * 4 < b, "{a} vs {b}");
 }
 
+/// Bohrungsgrund planen (accepted 2026-12-08): the gallery's Ø8 blind hole
+/// has a flat floor. After the drilling the plan mills the drill point out
+/// with a flat end mill (helix from the depth where the bore has its full Ø
+/// down to the floor); the path is released.
+#[test]
+fn flat_floor_of_a_blind_hole_milled_after_drilling() {
+    use crate::cam::feasibility::FeasibilityStatus;
+    let mut s = gallery_state();
+    let doc = s.document.as_mut().unwrap();
+    s.cam_engine.run_recognition(doc).unwrap();
+    let bounds = doc.bounding_box;
+    let f = s.cam_engine.features.iter().find(|f| f.name.contains("Ø8.000")).cloned().expect("Ø8 hole");
+    assert!(f.flat_floor && f.hole_kind == crate::cam::feature::HoleKind::Blind, "{}", f.name);
+    s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
+    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == f.id).cloned().collect();
+    let drill = ops.iter().find(|o| o.kind == OperationKind::Drilling && !o.helix_bore).unwrap_or_else(|| panic!("{ops:?}"));
+    let floor = ops.iter().find(|o| o.bore_floor).unwrap_or_else(|| panic!("no floor milling: {:?}", drill.strategy_notes));
+    let tool_of = |o: &crate::cam::operations::CamOperation| o.tool_id.and_then(|t| s.cam.tools.get(&t)).cloned().unwrap();
+    let (dt, mt) = (tool_of(drill), tool_of(floor));
+    assert!(floor.helix_bore && mt.kind == crate::cam::tool::ToolKind::EndMill && mt.diameter <= dt.diameter - 0.1, "{mt:?}");
+    let pos = |id| s.cam_engine.operation_order.iter().position(|o| *o == id);
+    assert!(pos(drill.id) < pos(floor.id));
+    assert_ne!(floor.feasibility, FeasibilityStatus::Infeasible, "{:?}", floor.strategy_notes);
+    let tid = floor.toolpath_id.unwrap_or_else(|| panic!("no floor path: {:?}", floor.strategy_notes));
+    let tp = &s.cam.toolpaths[&tid];
+    let feeds: Vec<_> = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+    // From just above the drill point down to the floor, inside the bore.
+    let point = crate::cam::sacrificial_plate::drill_point_length(&dt);
+    let top_z = feeds.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+    let low_z = feeds.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    let axis = f.orientation.normalize();
+    assert!(axis.z > 0.999, "{axis}");
+    let hole_top = tp.points.iter().map(|p| p.position.z).fold(f64::NEG_INFINITY, f64::max);
+    eprintln!("floor: drill Ø{} point {point:.3}, mill Ø{}, feeds z {top_z:.3}..{low_z:.3}, top {hole_top:.3}, depth {}", dt.diameter, mt.diameter, f.dimensions.depth);
+    for p in &feeds {
+        assert!((p.x - f.position.x).hypot(p.y - f.position.y) + 0.5 * mt.diameter <= 4.0 + 1e-6, "outside the bore {p}");
+    }
+    assert!(top_z - low_z < point + 0.5, "starts {top_z} … {low_z}, point {point}");
+    assert!(top_z - low_z > point, "starts below the point top");
+}
+
 /// Bohrzyklen (accepted 2026-12-08): with the machine set to drilling
 /// cycles, the gallery's drillings leave the NC program as `G98 G81` /
 /// `G98 G83 … R Q` each closed by `G80`; the program check expands them as

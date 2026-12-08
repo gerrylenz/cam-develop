@@ -130,6 +130,8 @@ be edited, excluded or added by hand in the browser.
   - peck drilling with chip clearing (retract above the hole); optionally as
     drilling cycle G81/G83 in the program
   - helical boring with an end mill when no suitable drill is available
+  - blind holes with a flat bottom: the drill point milled flat with an end
+    mill after drilling
 - **Reaming:** with a reamer into the pre-drilled hole, in and out at feed.
   If there is no drill of the hole size but a reamer, the planner pre-drills
   with a reaming allowance and reams afterwards.

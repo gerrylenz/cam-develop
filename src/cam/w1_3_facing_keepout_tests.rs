@@ -440,6 +440,7 @@ mod tests {
         // Planfräsen roughs its overhang itself: no Stock-Räumen ahead of
         // F5 and F37 (the two with a path) — 23.
         // Taschenfräsen in one operation: 7 finishing paths fewer — 16.
-        assert_eq!(report.toolpaths, 16, "{}", report.status_line());
+        // Bohrungsgrund planen of the Ø8 blind hole (2026-12-08) — 17.
+        assert_eq!(report.toolpaths, 17, "{}", report.status_line());
     }
 }

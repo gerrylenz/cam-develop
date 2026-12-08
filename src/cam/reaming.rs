@@ -102,7 +102,8 @@ pub fn predrill_problem(
     let depth = op.depth.max(feature.dimensions.depth).max(0.0);
     let drills: Vec<(&CamOperation, f64)> = ops
         .iter()
-        .filter(|o| o.kind == OperationKind::Drilling && o.feature_id == op.feature_id && o.id != op.id)
+        // Bohrungsgrund planen mills only the drill point: no pre-drilling.
+        .filter(|o| o.kind == OperationKind::Drilling && !o.bore_floor && o.feature_id == op.feature_id && o.id != op.id)
         .filter(|o| match (pos(o.id), me) {
             (Some(a), Some(b)) => a < b,
             _ => true,

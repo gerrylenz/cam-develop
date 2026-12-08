@@ -131,6 +131,8 @@ anlegen.
   - Tieflochbohren mit Ausspanen (Rückzug über die Bohrung); auf Wunsch als
     Bohrzyklus G81/G83 im Programm
   - Helixbohren mit einem Fräser, wenn kein passender Bohrer da ist
+  - Sacklöcher mit flachem Boden: nach dem Bohren die Bohrerspitze mit einem
+    Schaftfräser plan gefräst
 - **Reiben:** mit einer Reibahle in die vorgebohrte Bohrung, mit Vorschub
   hinein und heraus. Fehlt ein Bohrer im Bohrungsmaß, aber eine Reibahle ist
   da, bohrt der Planer mit Reibzugabe vor und reibt danach.

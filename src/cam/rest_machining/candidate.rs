@@ -1631,6 +1631,7 @@ fn make_pocket_feature(
     CamFeature {
         step_thread: None,
         round_bottom_radius: None,
+        flat_floor: false,
         id: FeatureId(comp.id.0.saturating_mul(1000).max(1)),
         kind: FeatureKind::Pocket,
         name: t!("rest.candidate.feat_pocket", id = comp.id.0),
@@ -1680,6 +1681,7 @@ fn make_face_feature(
     CamFeature {
         step_thread: None,
         round_bottom_radius: None,
+        flat_floor: false,
         id: FeatureId(comp.id.0.saturating_mul(1000).max(1)),
         kind: FeatureKind::PlanarFace,
         name: t!("rest.candidate.feat_component", id = comp.id.0),
@@ -1732,6 +1734,7 @@ fn make_adaptive_feature(
     CamFeature {
         step_thread: None,
         round_bottom_radius: None,
+        flat_floor: false,
         id: FeatureId(
             comp.id
                 .0
@@ -1789,6 +1792,7 @@ fn make_contour_feature(
     CamFeature {
         step_thread: None,
         round_bottom_radius: None,
+        flat_floor: false,
         id: FeatureId(
             comp.id
                 .0

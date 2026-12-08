@@ -8225,7 +8225,7 @@ impl CamSession {
                 && o.toolpath_id.is_some_and(|t| self.toolpaths.contains_key(&t))
                 && match o.kind {
                     K::Drilling => {
-                        o.helix_bore || drill(o).is_some_and(|d| (d - bore).abs() <= TOL_MM)
+                        (o.helix_bore && !o.bore_floor) || drill(o).is_some_and(|d| (d - bore).abs() <= TOL_MM)
                     }
                     K::PocketMilling | K::ContourMilling => true,
                     // Reiben with a reamer of the bore's size.

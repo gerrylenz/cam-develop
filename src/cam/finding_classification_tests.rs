@@ -151,7 +151,8 @@ mod tests {
         // the gallery's corner is one inclined face F12 (no undercut): 24.
         // Taschenfräsen in one operation (no separate finishing): 17.
         // The Ø8 blind hole owns its floor (2026-12-05): no Planfräsen for it — 16.
-        assert_eq!(engine.operations.len(), 16);
+        // Its flat floor is milled after the drilling (2026-12-08) — 17.
+        assert_eq!(engine.operations.len(), 17);
         // M36: Innenkontur 26 rejected by the engagement guard — 22 → 21 paths.
         // M57: the Ø6 bore under the Ø14 step no longer plunges an end mill
         // that is not marked centre cutting (closest drill Ø8 → Infeasible) — 20.
@@ -163,7 +164,8 @@ mod tests {
         // No Stock-Räumen ahead of Planfräsen; the outer contour is cut to the
         // bottom (its path is no longer refused); Planfräsen F5, F12 — 23.
         // Taschenfräsen in one operation: 7 finishing paths fewer — 16.
-        assert_eq!(cam.toolpaths.len(), 16);
+        // Bohrungsgrund planen of the Ø8 blind hole (2026-12-08) — 17.
+        assert_eq!(cam.toolpaths.len(), 17);
         let fs = &engine.machine_findings;
         // M38: the duplicate Innenkontur and its guard finding are gone (M36: 12).
         // M57: 10 — the Ø12-step bore is Infeasible already (closest axially

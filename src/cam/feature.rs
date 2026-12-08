@@ -244,6 +244,11 @@ pub struct CamFeature {
     /// twice the radius along its bottom line (`position`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_bottom_radius: Option<f64>,
+    /// Blind hole whose closed end is a flat floor (no drill point in the
+    /// model): a drill leaves its point there, so the floor is milled flat
+    /// after drilling (accepted 2026-12-08).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flat_floor: bool,
 }
 
 /// A thread read from the STEP file and assigned to this hole / boss.
@@ -317,6 +322,7 @@ impl CamFeature {
         Self {
             step_thread: None,
             round_bottom_radius: None,
+            flat_floor: false,
             id,
             kind: FeatureKind::PlanarFace,
             name: name.into(),
@@ -369,6 +375,7 @@ impl CamFeature {
         Self {
             step_thread: None,
             round_bottom_radius: None,
+            flat_floor: false,
             id,
             kind: FeatureKind::Hole,
             name: name.into(),
@@ -421,6 +428,7 @@ impl CamFeature {
         Self {
             step_thread: None,
             round_bottom_radius: None,
+            flat_floor: false,
             id,
             kind: FeatureKind::Pocket,
             name: name.into(),
@@ -475,6 +483,7 @@ impl CamFeature {
         Self {
             step_thread: None,
             round_bottom_radius: None,
+            flat_floor: false,
             id,
             kind: FeatureKind::Slot,
             name: name.into(),
@@ -558,6 +567,7 @@ impl CamFeature {
         Self {
             step_thread: None,
             round_bottom_radius: None,
+            flat_floor: false,
             id,
             kind: FeatureKind::Boss,
             name: name.into(),
@@ -610,6 +620,7 @@ impl CamFeature {
         Self {
             step_thread: None,
             round_bottom_radius: None,
+            flat_floor: false,
             id,
             kind: FeatureKind::Contour,
             name: name.into(),

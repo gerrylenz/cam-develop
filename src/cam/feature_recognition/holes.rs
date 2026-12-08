@@ -48,6 +48,7 @@ pub fn recognize_holes_skipping(
                 if !f.face_ids.contains(&floor) {
                     f.face_ids.push(floor);
                 }
+                f.flat_floor = true;
             }
         }
         features.extend(split);

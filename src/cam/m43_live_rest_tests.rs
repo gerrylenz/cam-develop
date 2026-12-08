@@ -363,7 +363,8 @@ fn m47_gallery_plan_has_no_gouge_refusals() {
         .filter(|o| crate::cam::session::nothing_to_cut_note(o).is_some())
         .count();
     // Taschenfräsen in one operation: the 7 finishing operations are gone — 16.
-    assert_eq!((paths, nothing), (16, 0), "gallery paths");
+    // Bohrungsgrund planen of the Ø8 blind hole (2026-12-08) — 17.
+    assert_eq!((paths, nothing), (17, 0), "gallery paths");
     let f5 = engine.features.iter().find(|f| f.name.ends_with("F5")).unwrap().id;
     assert!(
         engine.operations.iter().any(|o| o.feature_id == f5
@@ -775,7 +776,7 @@ fn m70_gallery_bores_without_drill_get_helix_boring() {
     let helix: Vec<_> = engine
         .operations
         .iter()
-        .filter(|o| o.kind == K::Drilling && o.helix_bore)
+        .filter(|o| o.kind == K::Drilling && o.helix_bore && !o.bore_floor)
         .collect();
     for o in &helix {
         eprintln!(

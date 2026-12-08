@@ -2457,6 +2457,9 @@ strategy_not_applicable = "Strategie nicht anwendbar: {why}"
 positioned_chosen = "Alternative gewählt: positionierte 3+1-Aufspannung {axis}={angle}° (Rotationsachse positioniert und geklemmt, Fräsen nur X/Y/Z)"
 drill_mismatch = "Bohrer {drill} (Ø{d}) passt nicht zu Ø{hole}"
 helix_bore_name = "Helixbohren — {feature}"
+bore_floor_name = "Bohrungsgrund planen — {feature}"
+bore_floor_note = "Flacher Boden: die Bohrerspitze wird mit {tool} (Ø{d}) helikal ausgefräst, ab der Tiefe, bis zu der die Bohrung den vollen Ø hat"
+bore_floor_no_tool = "Sackloch Ø{hole} mit flachem Boden: kein Schaftfräser ohne Eckenradius, der in die Bohrung passt — die Bohrerspitze bleibt als Kegel stehen"
 helix_bore_note = "Kein Bohrer für Ø{hole} — Helixbohren mit {tool} (Ø{d}, Helix ebenenweise, keine axiale Einfahrt)"
 no_drill_tool = "Kein Bohrwerkzeug für Ø{hole}: kein Bohrer mit nutzbarer Länge ≥ {depth} mm; Fräser nur, wenn als „über Mitte schneidend“ markiert"
 core_hole_note = "Kernloch Ø{core} für {des} (Bohrung auf Nenn-Ø {nominal} modelliert; {rule})"
@@ -4186,6 +4189,7 @@ no_tool = "kein Schaft-, Torus- oder Kugelfräser in der Werkzeugtabelle"
 allowance_title = "Aufmaß auf dem Teil"
 allowance = "Aufmaß"
 allowance_hint = "Bleibt seitlich und nach unten auf dem Teil stehen, für das 3D-Schlichten (mindestens 0,3 mm)"
+steps_left = "Stufen zwischen den Ebenen: {n} Ringstücke ohne Einfahrt in Reichweite ausgelassen, dort bleibt die volle Stufe stehen"
 
 
 [tapping.mode]

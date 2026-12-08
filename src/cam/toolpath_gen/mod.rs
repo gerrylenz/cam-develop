@@ -1219,9 +1219,10 @@ fn generate_with_rest_ex_mode(
     // the floor, the part's terraces as obstacles with their heights).
     let prepared;
     let job = if job.operation_kind == OperationKind::ThreeDRoughing {
-        prepared = rough3d::prepare(job)?;
-        &prepared
+        prepared = Some(rough3d::prepare(job)?);
+        &prepared.as_ref().expect("prepared").job
     } else {
+        prepared = None;
         job
     };
     let frame = wcs_start_frame(job, cut_frame_for_job(job));
@@ -1289,8 +1290,17 @@ fn generate_with_rest_ex_mode(
         OperationKind::ThreadMilling => thread_mill(job, &mut b)?,
         OperationKind::Engraving => engraving::engraving(job, &mut b)?,
         OperationKind::ThreeDRoughing => {
-            stock_clear_islands_adaptive(job, &mut b).unwrap_or(Err(ToolpathGenError::EmptyPath))?;
+            let p = prepared.as_ref().ok_or(ToolpathGenError::InvalidGeometry)?;
+            // The levels: the adaptive clearing with their terraces only.
+            let mut levels = job.clone();
+            levels.facing_obstacle_polys = p.coarse.clone();
+            stock_clear_islands_adaptive(&levels, &mut b).unwrap_or(Err(ToolpathGenError::EmptyPath))?;
             adaptive_stock = true;
+            // The steps between them: intermediate levels.
+            let left = rough3d::clear_steps(p, &mut b);
+            if left > 0 {
+                b.notes.push(t!("rough3d.steps_left", n = left).into());
+            }
         }
         OperationKind::ThreeDFinishing => {
             // Handled below via dedicated generator (needs B-Rep path).
@@ -1653,6 +1663,7 @@ mod tests {
         ToolpathJobSpec {
             adaptive_profile: false,
             helix_bore: false,
+            start_depth: None,
             dogbone: false,
             tabs: None,
             entry: Default::default(),

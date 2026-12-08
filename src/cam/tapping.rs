@@ -182,7 +182,8 @@ pub fn predrill_problem(
     let me = pos(op.id);
     let drilled = ops
         .iter()
-        .filter(|o| o.enabled && o.kind == OperationKind::Drilling && o.feature_id == op.feature_id && o.id != op.id)
+        // Bohrungsgrund planen mills only the drill point: no pre-drilling.
+        .filter(|o| o.enabled && o.kind == OperationKind::Drilling && !o.bore_floor && o.feature_id == op.feature_id && o.id != op.id)
         .filter(|o| match (pos(o.id), me) {
             (Some(a), Some(b)) => a < b,
             _ => true,

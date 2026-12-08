@@ -5244,6 +5244,10 @@ pub const HELIX_BORE_MIN_RING_SHARE: f64 = 0.25;
 /// the descent), then flat rings outwards (radial step ≤ stepover) up to the
 /// hole wall (tool centre at hole radius − R). Ends in the hole centre and
 /// retracts. Hole Ø from the feature; no axial plunge anywhere.
+/// Bohrungsgrund planen: the helix starts this far above the depth from
+/// which the drilled bore is no longer full Ø [mm].
+pub(crate) const BORE_FLOOR_START_MM: f64 = 0.3;
+
 pub(crate) fn helix_bore(
     job: &ToolpathJobSpec,
     b: &mut PathBuilder,
@@ -5272,10 +5276,16 @@ pub(crate) fn helix_bore(
     }
     let clear = clearance(job);
     let total = cut_depth(job).max(0.5);
-    let z0 = rest
-        .and_then(|hf| rest_top_under(b, hf, &[(0.0, 0.0)], hole_r))
-        .map(|t| t.min(clear - 0.5).max(-total + 0.05))
-        .unwrap_or(0.0);
+    // Bohrungsgrund planen: the bore is open down to `start_depth` (drilled);
+    // the tool goes down its middle and starts the helix just above.
+    let opened = job.start_depth.filter(|s| *s > 0.0 && *s < total).map(|s| -(s - BORE_FLOOR_START_MM).max(0.0));
+    let z0 = match opened {
+        Some(z) => z,
+        None => rest
+            .and_then(|hf| rest_top_under(b, hf, &[(0.0, 0.0)], hole_r))
+            .map(|t| t.min(clear - 0.5).max(-total + 0.05))
+            .unwrap_or(0.0),
+    };
     // M81: per level ≤ stepdown (the helix is judged by ramping angle and Ø).
     let dz_max = stepdown(job).max(0.05);
     let circle = |b: &mut PathBuilder, rr: f64, z: f64| {
@@ -5288,9 +5298,15 @@ pub(crate) fn helix_bore(
         }
         b.end_circle();
     };
-    b.rapid_local(DVec3::new(r1, 0.0, clear));
-    b.rapid_local(DVec3::new(r1, 0.0, z0 + 0.5));
-    b.feed_local(DVec3::new(r1, 0.0, z0));
+    if opened.is_some() {
+        b.rapid_local(DVec3::new(0.0, 0.0, clear));
+        b.rapid_local(DVec3::new(0.0, 0.0, z0));
+        b.feed_local(DVec3::new(r1, 0.0, z0));
+    } else {
+        b.rapid_local(DVec3::new(r1, 0.0, clear));
+        b.rapid_local(DVec3::new(r1, 0.0, z0 + 0.5));
+        b.feed_local(DVec3::new(r1, 0.0, z0));
+    }
     let mut z = z0;
     let z_end = -total;
     while z > z_end + 1e-9 {

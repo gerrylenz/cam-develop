@@ -48,9 +48,13 @@ This page lists every limitation the code shows.
     levels
   - pockets open from above are cleared too (entry from inside, helix);
     cavities under a roof (undercuts) are left standing
-  - steps of up to one stepdown remain between the levels; the 3D finishing
-    takes them. If its stepdown is smaller than the steps plus the
-    allowance, the engagement guard rejects the finishing path
+  - the steps between the levels are then cleared at intermediate levels
+    (⅓ stepdown apart) with rings around the part; steps of up to ⅓ stepdown
+    remain for the 3D finishing. Where the clearing finds no entry (free from
+    above, beside the stock with the safety distance) or the levels left more
+    than one stepdown, the full step stays (with a note). If the stepdown
+    of the finishing is smaller than the steps plus the allowance, the
+    engagement guard rejects the finishing path
   - an undercut between two sections (every 0.5 mm) may be approached closer
     than the allowance; the part check verifies the path afterwards
   - auto plan adds it only for free-form features (with 3D finishing);
@@ -69,9 +73,12 @@ This page lists every limitation the code shows.
     most down to the stock underside. A hole ending at the underside goes
     deeper only with a sacrificial plate; without one a cone ring stays at
     the bottom, shown by the rest material check.
-  - A blind hole with a flat bottom does not get a flat bottom: the drill
-    point leaves a cone. Reaming, thread milling and tapping go only as deep
-    as the bore has its full diameter.
+  - A blind hole with a flat bottom is milled flat after drilling, with an
+    end mill without corner radius ("Flatten hole bottom": a helix from the
+    depth down to which the bore has its full Ø). The mill must be at least
+    0.1 mm smaller than the drill and able to run the helix; without one the
+    cone of the drill point stays (with a note). Reaming, thread milling and
+    tapping still go only as deep as the drilled bore has its full diameter.
 - **Tapping kept simple:**
   - internal, right-hand, straight threads only (no NPT), one pass without
     chip breaking

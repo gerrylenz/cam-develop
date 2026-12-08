@@ -441,6 +441,7 @@ impl CamEngine {
         let mut neu = CamFeature {
             step_thread: None,
             round_bottom_radius: None,
+            flat_floor: false,
             id: new_id,
             kind,
             name: t!("engine.split_part_name", kind = kind.label()),
@@ -564,6 +565,7 @@ impl CamEngine {
         let mut f = CamFeature {
             step_thread: None,
             round_bottom_radius: None,
+            flat_floor: false,
             id,
             kind,
             name: t!("engine.manual_name", kind = kind.label()),
@@ -1325,7 +1327,9 @@ impl CamEngine {
                 }
             }
             if let Some(d) = self.blind_full_bore_depth(op, feature, tools) {
-                if job.depth <= 1e-6 || job.depth > d {
+                if op.bore_floor {
+                    job.start_depth = Some(d);
+                } else if job.depth <= 1e-6 || job.depth > d {
                     job.depth = d;
                 }
             }
@@ -1338,14 +1342,15 @@ impl CamEngine {
     /// to which the bore has its full Ø — the hole's depth less the point of
     /// the deepest-reaching drill of that hole (its tip stands on the bottom,
     /// the cone above stays). `None`: no such limit (other operation, a
-    /// through hole, no drilling).
+    /// through hole, no drilling). Bohrungsgrund planen starts there.
     fn blind_full_bore_depth(
         &self,
         op: &crate::cam::operations::CamOperation,
         feature: &CamFeature,
         tools: &[CuttingToolSpec],
     ) -> Option<f64> {
-        if !matches!(op.kind, OperationKind::Reaming | OperationKind::ThreadMilling | OperationKind::Tapping)
+        let floor = op.kind == OperationKind::Drilling && op.helix_bore && op.bore_floor;
+        if !(floor || matches!(op.kind, OperationKind::Reaming | OperationKind::ThreadMilling | OperationKind::Tapping))
             || feature.kind != crate::cam::feature::FeatureKind::Hole
             || feature.hole_kind != crate::cam::feature::HoleKind::Blind
         {
@@ -1354,10 +1359,12 @@ impl CamEngine {
         let point = self
             .operations
             .iter()
-            .filter(|o| o.enabled && o.kind == OperationKind::Drilling && o.feature_id == feature.id)
+            .filter(|o| o.enabled && o.kind == OperationKind::Drilling && !o.helix_bore && o.feature_id == feature.id)
             .filter_map(|o| o.tool_id.and_then(|t| tools.iter().find(|x| x.id == t)))
             .map(crate::cam::sacrificial_plate::drill_point_length)
-            .fold(None::<f64>, |m, p| Some(m.map_or(p, |m: f64| m.min(p))))?;
+            // The floor starts above the longest point (else its first ring
+            // cuts sideways into a cone); the others stay above the shortest.
+            .fold(None::<f64>, |m, p| Some(m.map_or(p, |m: f64| if floor { m.max(p) } else { m.min(p) })))?;
         Some((feature.dimensions.depth - point).max(0.1))
     }
 

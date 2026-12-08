@@ -17,6 +17,17 @@
 //! polygons, so a terrace with holes is cut into pieces along a line through
 //! each hole ([`split_holes`]) — their union is the terrace, the holes stay
 //! free.
+//!
+//! Steps (accepted 2026-12-08): on a slope a level leaves a step of up to
+//! one stepdown up to the level above. After the levels, intermediate levels
+//! at most [`STEP_LEVEL_SHARE`] of the stepdown apart clear them: rings
+//! around the terrace of the intermediate level (at the tool radius and
+//! whole stepovers beyond it), outermost first, each only where it touches
+//! what the level below left (its terrace less this one). A ring piece
+//! starts beside the material (its column is open down to the level below)
+//! or, a closed ring in the material, from the ring outside it already cut.
+//! The keep-out check sees the terraces of every level, the intermediate
+//! ones included.
 
 use super::ToolpathGenError;
 use super::adaptive as ad;
@@ -34,6 +45,22 @@ const CHORD_TOL_MM: f64 = 0.02;
 
 /// Simplification of the terrace rings [mm] (inside the allowance).
 const SIMPLIFY_MM: f64 = 0.01;
+
+/// Intermediate levels clear the steps between two levels at most this
+/// share of the stepdown apart.
+pub(crate) const STEP_LEVEL_SHARE: f64 = 1.0 / 3.0;
+
+/// Smallest distance between two intermediate levels [mm].
+const MIN_STEP_LEVEL_MM: f64 = 0.1;
+
+/// Step material below this area is left [mm²].
+const MIN_STEP_AREA_MM2: f64 = 0.05;
+
+/// Rings keep this much more than the tool radius off a terrace (its
+/// keep-out is the terrace grown by the radius) [mm].
+const STEP_RING_PAD_MM: f64 = 0.05;
+
+type Ring = Vec<(f64, f64)>;
 
 /// Allowance the roughing keeps off the part [mm]: the operation's allowance,
 /// never below the island minimum of the adaptive core.
@@ -217,9 +244,45 @@ fn silhouettes(
     out
 }
 
+/// The terrace regions of the levels `at` (local above `floor_z`): the
+/// silhouette above each level less the allowance `a`, grown by `a`
+/// (simplified; empty above the body).
+fn terrace_regions(
+    at: &[f64],
+    floor_z: f64,
+    a: f64,
+    section: &dyn Fn(f64) -> Vec<Vec<(f64, f64)>>,
+    z_body_top: f64,
+) -> Vec<Vec<Ring>> {
+    let world: Vec<f64> = at.iter().map(|l| floor_z + l - a).collect();
+    silhouettes(&world, floor_z, section, z_body_top)
+        .iter()
+        .map(|s| {
+            if s.is_empty() {
+                return Vec::new();
+            }
+            let grown = ad::offset(s, a, true);
+            ad::from_paths64(&clipper2_rust::simplify_paths(&ad::to_paths64(&grown), SIMPLIFY_MM * 10_000.0, true))
+        })
+        .collect()
+}
+
+/// A terrace region as obstacles (simple polygons) up to `height` (local).
+fn terrace_obstacles(region: &[Ring], height: f64, floor_z: f64) -> Vec<FacingObstaclePoly> {
+    split_holes(region)
+        .into_iter()
+        .map(|ring| FacingObstaclePoly {
+            name: t!("rough3d.terrace").into(),
+            height,
+            points_world: ring.iter().map(|&(x, y)| DVec3::new(x, y, floor_z)).collect(),
+        })
+        .collect()
+}
+
 /// Terrace obstacles for the levels `lv` (local, from the stock top down;
 /// `floor_z`: world height of local 0): obstacle k keeps the silhouette above
 /// `lv[k+1] − a`, grown by `a`, off every level below `lv[k]`.
+#[cfg(test)]
 fn terraces(
     lv: &[f64],
     floor_z: f64,
@@ -230,30 +293,56 @@ fn terraces(
     if lv.len() < 2 {
         return Vec::new();
     }
-    let at: Vec<f64> = lv[1..].iter().map(|l| floor_z + l - a).collect();
-    let sil = silhouettes(&at, floor_z, section, z_body_top);
-    let mut out = Vec::new();
-    for (k, s) in sil.iter().enumerate() {
-        if s.is_empty() {
-            continue;
+    let regions = terrace_regions(&lv[1..], floor_z, a, section, z_body_top);
+    regions.iter().enumerate().flat_map(|(k, s)| terrace_obstacles(s, lv[k], floor_z)).collect()
+}
+
+/// The levels `lv` (from the stock top down) with intermediate levels
+/// between each two, at most `fine` apart; `true`: a level of `lv`.
+fn with_intermediate(lv: &[f64], fine: f64) -> Vec<(f64, bool)> {
+    let Some(&first) = lv.first() else {
+        return Vec::new();
+    };
+    let mut out = vec![(first, true)];
+    for w in lv.windows(2) {
+        let gap = w[0] - w[1];
+        let n = ((gap / fine) - 1e-6).ceil().max(1.0) as usize;
+        for i in 1..n {
+            out.push((w[0] - gap * i as f64 / n as f64, false));
         }
-        let grown = ad::offset(s, a, true);
-        let simple = ad::from_paths64(&clipper2_rust::simplify_paths(&ad::to_paths64(&grown), SIMPLIFY_MM * 10_000.0, true));
-        for ring in split_holes(&simple) {
-            out.push(FacingObstaclePoly {
-                name: t!("rough3d.terrace").into(),
-                height: lv[k],
-                points_world: ring.iter().map(|&(x, y)| DVec3::new(x, y, floor_z)).collect(),
-            });
-        }
+        out.push((w[1], true));
     }
     out
+}
+
+/// One intermediate level: world height, its terrace and the terrace of
+/// the level below it (what that level left standing is the difference).
+#[derive(Debug, Clone)]
+pub(crate) struct StepLevel {
+    pub z: f64,
+    pub terrace: Vec<Ring>,
+    pub below: Vec<Ring>,
+}
+
+/// A 3D roughing ready to generate.
+pub(crate) struct Prepared {
+    /// The clearing job; its obstacles are the terraces of every level,
+    /// the intermediate ones included (the keep-out check of the whole path).
+    pub job: ToolpathJobSpec,
+    /// The terraces of the levels only (the adaptive clearing).
+    pub coarse: Vec<FacingObstaclePoly>,
+    /// Intermediate levels from the top down.
+    pub steps: Vec<StepLevel>,
+    /// World height of the stock top.
+    pub stock_top: f64,
+    /// Tool-centre region (world XY) of a free-form feature's roughing.
+    pub centre_region: Option<Ring>,
 }
 
 /// The job the adaptive stock clearing runs for a 3D roughing: the stock
 /// outline at the floor (lowest point of the marked surface) as boundary,
 /// the terraces as obstacles, no other islands.
-pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<ToolpathJobSpec, ToolpathGenError> {
+pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenError> {
     if job.approach.normalize_or_zero().dot(DVec3::Z) < 0.999 {
         return Err(ToolpathGenError::InvalidContour(t!("rough3d.vertical_only").into()));
     }
@@ -269,11 +358,38 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<ToolpathJobSpec, Toolpath
     }
     let a = allowance(job);
     let extra: Vec<f64> = flat_heights(&brep).iter().map(|z| z - floor_z + a).collect();
-    let lv = levels(stock.max.z - floor_z, a, super::stepdown(job).max(0.2), &extra);
+    let sd = super::stepdown(job).max(0.2);
+    let lv = levels(stock.max.z - floor_z, a, sd, &extra);
     let section = |z: f64| section_region(&brep, z);
-    let polys = terraces(&lv, floor_z, a, &section, stock.max.z);
+    let lf = with_intermediate(&lv, (sd * STEP_LEVEL_SHARE).max(MIN_STEP_LEVEL_MM));
+    let locals: Vec<f64> = lf.iter().skip(1).map(|l| l.0).collect();
+    // regions[j − 1]: the terrace of level lf[j].
+    let regions = terrace_regions(&locals, floor_z, a, &section, stock.max.z);
+    let mut polys = Vec::new();
+    for j in 1..lf.len() {
+        polys.extend(terrace_obstacles(&regions[j - 1], lf[j - 1].0, floor_z));
+    }
+    let main: Vec<usize> = (0..lf.len()).filter(|&j| lf[j].1).collect();
+    let mut coarse = Vec::new();
+    for w in main.windows(2) {
+        coarse.extend(terrace_obstacles(&regions[w[1] - 1], lf[w[0]].0, floor_z));
+    }
+    let mut steps = Vec::new();
+    for j in 1..lf.len() {
+        if lf[j].1 {
+            continue;
+        }
+        let Some(low) = (j + 1..lf.len()).find(|&k| lf[k].1) else {
+            continue;
+        };
+        if regions[low - 1].is_empty() {
+            continue;
+        }
+        steps.push(StepLevel { z: floor_z + lf[j].0, terrace: regions[j - 1].clone(), below: regions[low - 1].clone() });
+    }
 
     let mut j = job.clone();
+    let mut centre_region = None;
     let (mut x0, mut y0, mut x1, mut y1) = (stock.min.x, stock.min.y, stock.max.x, stock.max.y);
     // A free-form feature: only above it, one tool radius beyond its
     // outline (accepted 2026-12-08); the rest of the stock is other
@@ -287,6 +403,7 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<ToolpathJobSpec, Toolpath
         if x1 - x0 < 1e-3 || y1 - y0 < 1e-3 {
             return Err(ToolpathGenError::EmptyPath);
         }
+        centre_region = Some(vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
     }
     j.feature.boundary_polyline = vec![
         DVec3::new(x0, y0, floor_z),
@@ -305,7 +422,255 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<ToolpathJobSpec, Toolpath
     j.feature_bound_region = false;
     j.approach = DVec3::Z;
     j.facing_obstacle_polys = polys;
-    Ok(j)
+    Ok(Prepared { job: j, coarse, steps, stock_top: stock.max.z, centre_region })
+}
+
+/// Total area of a region (outer rings CCW, holes CW) [mm²].
+fn area(region: &[Ring]) -> f64 {
+    region.iter().map(|r| super::poly_offset::signed_area(r)).sum()
+}
+
+/// Is `p` inside the region (even-odd over its rings)?
+fn inside(region: &[Ring], p: (f64, f64)) -> bool {
+    region.iter().filter(|r| super::region::point_in_poly(p.0, p.1, r)).count() % 2 == 1
+}
+
+/// Nearest point to `p` on the rings (closed).
+fn nearest(rings: &[Ring], p: (f64, f64)) -> Option<(f64, f64)> {
+    let mut best: Option<((f64, f64), f64)> = None;
+    for r in rings {
+        for i in 0..r.len() {
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let l2 = dx * dx + dy * dy;
+            let t = if l2 > 1e-18 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            let q = (a.0 + t * dx, a.1 + t * dy);
+            let d = (q.0 - p.0).hypot(q.1 - p.1);
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((q, d));
+            }
+        }
+    }
+    best.map(|(q, _)| q)
+}
+
+/// Tool-centre rings of one intermediate level, outermost first; the first
+/// set touches nothing (the start beside the material). Around the terrace
+/// at the radius (+ pad) and whole stepovers beyond it, out to where the
+/// terrace below is covered; without a terrace of its own, inward from the
+/// terrace below.
+fn step_rings(terrace: &[Ring], below: &[Ring], r: f64, so: f64) -> Vec<Vec<Ring>> {
+    const MAX_RINGS: usize = 400;
+    let mut sets = Vec::new();
+    if terrace.is_empty() {
+        for k in 0..MAX_RINGS {
+            let set = ad::offset(below, r + STEP_RING_PAD_MM - k as f64 * so, true);
+            if set.is_empty() {
+                break;
+            }
+            sets.push(set);
+        }
+        return sets;
+    }
+    let Some(k_out) = (1..MAX_RINGS).find(|&k| area(&ad::difference(below, &ad::offset(terrace, k as f64 * so, true))) < MIN_STEP_AREA_MM2)
+    else {
+        return sets;
+    };
+    for k in (0..=k_out).rev() {
+        sets.push(ad::offset(terrace, r + STEP_RING_PAD_MM + k as f64 * so, true));
+    }
+    sets
+}
+
+/// Highest material of `hf` under a flat tool of radius `r` at world XY
+/// `q` (centre and two rings of 16, as the engagement guard samples), or
+/// `None` beside the field.
+fn material_top(hf: &crate::cam::heightfield::HeightField, q: (f64, f64), r: f64) -> Option<f64> {
+    let f = hf.world_tip_to_field(DVec3::new(q.0, q.1, 0.0));
+    let mut top = hf.sample_z(f.x, f.y);
+    for rr in [0.5 * r, r] {
+        for k in 0..16 {
+            let a = k as f64 * std::f64::consts::TAU / 16.0;
+            if let Some(z) = hf.sample_z(f.x + rr * a.cos(), f.y + rr * a.sin()) {
+                top = Some(top.map_or(z, |t: f64| t.max(z)));
+            }
+        }
+    }
+    top
+}
+
+/// Clears the steps of the levels (see the module notes): after the
+/// adaptive clearing of the levels, on the same path. What stands is
+/// followed in a height field of the stock (the path so far removed): a
+/// ring point is cut where material stands above its level under the tool
+/// (at most one stepdown — more, the levels left it, it stays); a piece is
+/// entered by a straight descent where nothing stands under the tool (or
+/// beside the stock with the entry clearance), from there horizontally.
+/// Returns the number of ring pieces left out (no such entry close by).
+pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
+    use crate::cam::heightfield::{HeightField, RemovalProfile};
+    let job = &p.job;
+    let Some(stock) = job.stock_aabb else {
+        return 0;
+    };
+    if p.steps.is_empty() {
+        return 0;
+    }
+    let r = super::tool_radius(job);
+    let so = super::stepover(job).max(0.05).min(r);
+    let sd = super::stepdown(job).max(0.2);
+    let clearance = job.entry.outside_clearance_mm(job.tool.diameter);
+    let retract = p.stock_top + super::clearance(job);
+    let allowed = |q: (f64, f64)| p.centre_region.as_ref().is_none_or(|c| super::region::point_in_poly(q.0, q.1, c));
+    let profile = RemovalProfile::from_tool(&job.tool);
+    let mut hf = HeightField::from_stock(&crate::cam::stock::StockBox::from_aabb(stock, 0.0), 128);
+    let (cx, cy) = hf.cell_size_xy();
+    let cell = cx.max(cy);
+    let removal = |hf: &mut HeightField, pts: &[crate::cam::toolpath::ToolpathPoint]| {
+        if pts.len() >= 2 {
+            let tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(0), "", pts.to_vec());
+            hf.apply_toolpath_append_with_profile_ex(&tp, 1.0, r, (0.5 * cell).max(0.05), profile, Some(DVec3::Z));
+        }
+    };
+    removal(&mut hf, &b.points);
+    // Footprint for "material to cut" and "free": the guard's (one cell
+    // diagonal in from the rim) and the full disk.
+    let shrink = (cx * cx + cy * cy).sqrt();
+    let mut left_out = 0;
+    for st in &p.steps {
+        let material = if st.terrace.is_empty() { st.below.clone() } else { ad::difference(&st.below, &st.terrace) };
+        if area(&material) < MIN_STEP_AREA_MM2 {
+            continue;
+        }
+        let z = st.z;
+        let sets = step_rings(&st.terrace, &st.below, r, so);
+        for set in sets.iter().skip(1) {
+            for ring in set {
+                if ring.len() < 3 {
+                    continue;
+                }
+                // Climb milling: clockwise about the material inside.
+                let mut ring: Ring = ring.iter().rev().copied().collect();
+                ring.push(ring[0]);
+                // Per point: 0 free, 1 to cut, 2 blocked (too much, or
+                // outside the region).
+                let state = |hf: &HeightField, q: (f64, f64)| -> u8 {
+                    if !allowed(q) {
+                        return 2;
+                    }
+                    match material_top(hf, q, (r - shrink).max(0.0)) {
+                        Some(t) if t > z + sd + 1e-3 => 2,
+                        Some(t) if t > z + 0.02 => 1,
+                        _ => 0,
+                    }
+                };
+                let st_pts: Vec<u8> = ring.iter().map(|q| state(&hf, *q)).collect();
+                if !st_pts.contains(&1) {
+                    continue;
+                }
+                // Pieces: maximal runs without a blocked point that cut
+                // something; free points at their ends are kept (the entry
+                // and exit beside the material).
+                let mut pieces: Vec<Ring> = Vec::new();
+                let mut cur: Ring = Vec::new();
+                let mut cuts = false;
+                for (q, s) in ring.iter().zip(&st_pts) {
+                    if *s == 2 {
+                        if cuts {
+                            pieces.push(std::mem::take(&mut cur));
+                        }
+                        cur.clear();
+                        cuts = false;
+                        continue;
+                    }
+                    if *s == 0 && !cuts {
+                        // Leading free points: only the last one stays.
+                        cur.clear();
+                    }
+                    cur.push(*q);
+                    if *s == 1 {
+                        cuts = true;
+                    } else if cuts {
+                        pieces.push(std::mem::take(&mut cur));
+                        cur.push(*q);
+                        cuts = false;
+                    }
+                }
+                if cuts {
+                    pieces.push(cur);
+                }
+                for piece in pieces {
+                    let q0 = piece[0];
+                    // Entry: a straight descent where nothing stands (on
+                    // the stock) or nothing within the entry clearance
+                    // (beside it), then horizontally to the piece over
+                    // cleared ground (at most one stepdown of material).
+                    // A disk not wholly on the field may count as beside
+                    // the stock for the guard (its coarser field): then the
+                    // entry clearance holds too.
+                    let on_field = |hf: &HeightField, e: (f64, f64)| {
+                        let f = hf.world_tip_to_field(DVec3::new(e.0, e.1, 0.0));
+                        (0..32).all(|k| {
+                            let a = k as f64 * std::f64::consts::TAU / 32.0;
+                            hf.sample_z(f.x + r * a.cos(), f.y + r * a.sin()).is_some()
+                        })
+                    };
+                    let descent_ok = |hf: &HeightField, e: (f64, f64)| {
+                        allowed(e)
+                            && material_top(hf, e, r).is_none_or(|t| t <= z + 1e-3)
+                            && crate::cam::engagement_guard::straight_descent_free(hf, DVec3::new(e.0, e.1, z), r, clearance)
+                            && (on_field(hf, e) || material_top(hf, e, r + clearance).is_none_or(|t| t <= z + 1e-3))
+                    };
+                    let path_ok = |hf: &HeightField, e: (f64, f64)| {
+                        let l = (q0.0 - e.0).hypot(q0.1 - e.1);
+                        let n = (l / (0.5 * cell).max(0.1)).ceil().max(1.0) as usize;
+                        (0..=n).all(|i| {
+                            let t = i as f64 / n as f64;
+                            let q = (e.0 + (q0.0 - e.0) * t, e.1 + (q0.1 - e.1) * t);
+                            allowed(q) && material_top(hf, q, (r - shrink).max(0.0)).is_none_or(|top| top <= z + sd)
+                        })
+                    };
+                    let entry = if descent_ok(&hf, q0) {
+                        Some(q0)
+                    } else {
+                        let reach = r + clearance + 2.0 * r;
+                        let mut found = None;
+                        let mut d = so;
+                        'search: while d <= reach + 1e-9 {
+                            for k in 0..24 {
+                                let a = k as f64 * std::f64::consts::TAU / 24.0;
+                                let e = (q0.0 + d * a.cos(), q0.1 + d * a.sin());
+                                if descent_ok(&hf, e) && path_ok(&hf, e) {
+                                    found = Some(e);
+                                    break 'search;
+                                }
+                            }
+                            d += so;
+                        }
+                        found
+                    };
+                    let Some(e) = entry else {
+                        left_out += 1;
+                        continue;
+                    };
+                    let frame = b.frame.clone();
+                    let at = |q: (f64, f64), h: f64| frame.local(DVec3::new(q.0, q.1, h));
+                    let start = b.points.len();
+                    b.rapid_local(at(e, retract));
+                    b.rapid_local(at(e, (z + 1.0).min(retract)));
+                    b.feed_local(at(e, z));
+                    for q in &piece {
+                        b.feed_local(at(*q, z));
+                    }
+                    let last = *piece.last().unwrap_or(&e);
+                    b.rapid_local(at(last, retract));
+                    let emitted: Vec<_> = b.points[start..].to_vec();
+                    removal(&mut hf, &emitted);
+                }
+            }
+        }
+    }
+    left_out
 }
 
 /// Smallest free-form obstacle kept [mm²]: below it a remnant of the
@@ -488,6 +853,7 @@ mod tests {
         ToolpathJobSpec {
             adaptive_profile: false,
             helix_bore: false,
+            start_depth: None,
             dogbone: false,
             tabs: None,
             entry: Default::default(),
@@ -576,6 +942,9 @@ mod tests {
         let mut closest = f64::INFINITY;
         for p in &feeds {
             let gap = p.truncate().length() - r - rs(p.z);
+            // Above the sphere top (the steps there): the flat end mill's
+            // distance in space, horizontal beside the sphere.
+            let gap = if p.z >= 20.0 { (p.truncate().length() - r).max(0.0).hypot(p.z) - 20.0 } else { gap };
             assert!(gap >= a - 0.15, "tool at {p:?} {gap:.3} mm off the sphere");
             if p.z < a + 0.01 {
                 closest = closest.min(gap);
@@ -589,6 +958,43 @@ mod tests {
         for want in [19.0, 16.0, 13.0, 10.0, 7.0, 4.0, 1.0] {
             assert!(zs.contains(&((want * 100.0) as i64)), "level {want} missing: {zs:?}");
         }
+    }
+
+    /// Steps (accepted 2026-12-08): on the sphere (stepdown 3) the levels
+    /// alone leave steps of up to 3 mm; the intermediate levels (1 mm apart)
+    /// clear them. Simulated on a height field: where the sphere is at most
+    /// 45° steep, at most one intermediate step plus the allowance stands
+    /// above it.
+    #[test]
+    fn sphere_steps_cleared_between_the_levels() {
+        use crate::cam::heightfield::{HeightField, RemovalProfile};
+        use crate::geometry::bounding_box::Aabb;
+        use crate::scene::object_id::ToolpathId;
+        let dir = tempfile::tempdir().unwrap();
+        let brep = dir.path().join("sphere.brep");
+        assert!(crate::cad::occt_cyl::write_sphere_solid_brep(&brep, DVec3::ZERO, 20.0));
+        let stock = Aabb { min: DVec3::new(-30.0, -30.0, -20.0), max: DVec3::new(30.0, 30.0, 22.0) };
+        let job = job_for(&brep, Aabb { min: DVec3::new(-20.0, -20.0, 0.0), max: DVec3::new(20.0, 20.0, 20.0) }, stock);
+        assert!((super::super::stepdown(&job) - 3.0).abs() < 1e-9);
+        let tp = super::super::generate(&job, ToolpathId(1)).expect("3D roughing path");
+        let mut hf = HeightField::from_stock(&crate::cam::stock::StockBox::from_aabb(stock, 0.0), 128);
+        hf.apply_toolpath_append_with_profile_ex(&tp, 1.0, 5.0, 0.2, RemovalProfile::FlatEnd, Some(DVec3::Z));
+        let mut worst: f64 = 0.0;
+        for i in -14..=14 {
+            for j in -14..=14 {
+                let (x, y) = (i as f64, j as f64);
+                let rho = x.hypot(y);
+                if rho > 14.0 {
+                    continue;
+                }
+                let f = hf.world_tip_to_field(DVec3::new(x, y, 0.0));
+                let top = hf.sample_z(f.x, f.y).unwrap();
+                worst = worst.max(top - (400.0 - rho * rho).sqrt());
+            }
+        }
+        // 1 mm step + 0.5 allowance (at 45° the allowance stands 0.7 high)
+        // + one cell of the field.
+        assert!(worst < 2.2, "{worst:.2} mm above the sphere");
     }
 
     /// A block 60 × 60 × 20 with a pocket open from above (30 × 30, 12 deep):
@@ -634,3 +1040,4 @@ mod tests {
         }
     }
 }
+

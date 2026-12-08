@@ -449,6 +449,7 @@ mod phase1421 {
         let base = ToolpathJobSpec {
             adaptive_profile: false,
             helix_bore: false,
+            start_depth: None,
             dogbone: false,
             tabs: None,
             entry: Default::default(),

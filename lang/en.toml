@@ -2457,6 +2457,9 @@ strategy_not_applicable = "Strategy not applicable: {why}"
 positioned_chosen = "Alternative chosen: positioned 3+1 setup {axis}={angle}° (rotary axis positioned and clamped, milling X/Y/Z only)"
 drill_mismatch = "Drill {drill} (Ø{d}) does not fit Ø{hole}"
 helix_bore_name = "Helical boring — {feature}"
+bore_floor_name = "Flatten hole bottom — {feature}"
+bore_floor_note = "Flat floor: the drill point is milled out helically with {tool} (Ø{d}), from the depth down to which the bore has its full Ø"
+bore_floor_no_tool = "Blind hole Ø{hole} with a flat floor: no end mill without corner radius fits into the bore — the drill point stays as a cone"
 helix_bore_note = "No drill for Ø{hole} — helical boring with {tool} (Ø{d}, helix level by level, no axial entry)"
 no_drill_tool = "No drilling tool for Ø{hole}: no drill with usable length ≥ {depth} mm; end mills only if marked “center cutting”"
 core_hole_note = "Tap hole Ø{core} for {des} (hole modelled at nominal Ø {nominal}; {rule})"
@@ -4186,6 +4189,7 @@ no_tool = "no end mill, bull nose or ball nose in the tool table"
 allowance_title = "Allowance on the part"
 allowance = "Allowance"
 allowance_hint = "Stays on the part sideways and downwards, for the 3D finishing (at least 0.3 mm)"
+steps_left = "Steps between the levels: {n} ring pieces without an entry within reach left out; the full step stays there"
 
 
 [tapping.mode]
