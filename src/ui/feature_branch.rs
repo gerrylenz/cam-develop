@@ -247,11 +247,15 @@ pub fn apply(state: &mut AppState, id: FeatureId, edit: FeatureEdit) {
     }
 }
 
-/// „Kernloch M10?“ accepted: a Gewindefräsen operation on the hole with
-/// that thread and the largest thread mill that fits it.
+/// „Kernloch M10?“ accepted: a Gewindebohren operation when a tap of that
+/// thread is in the table, else a Gewindefräsen operation with the largest
+/// thread mill that fits it.
 fn thread_in_core_hole(state: &mut AppState, f: &CamFeature, series: crate::cam::thread::ThreadSeries, d: f64, p: f64) {
     use crate::cam::OperationKind;
     let before: Vec<_> = state.cam_engine.operations.iter().map(|o| o.id).collect();
+    if tap_in_core_hole(state, f, series, d, p, &before) {
+        return;
+    }
     state.cam_engine.select_feature_only(f.id);
     state.cam_engine.selected_operation = None;
     crate::app::commands::add_strategy_op(state, OperationKind::ThreadMilling);
@@ -293,4 +297,59 @@ fn thread_in_core_hole(state: &mut AppState, f: &CamFeature, series: crate::cam:
             state.status = t!("feature_branch.thread_created_no_tool", des = &des);
         }
     }
+}
+
+/// Gewindebohren of an internal thread when a tap for it (size, pitch,
+/// length) is in the table: the operation after the core drilling. False:
+/// no such tap (the thread is milled).
+fn tap_in_core_hole(
+    state: &mut AppState,
+    f: &CamFeature,
+    series: crate::cam::thread::ThreadSeries,
+    d: f64,
+    p: f64,
+    before: &[crate::scene::object_id::OperationId],
+) -> bool {
+    use crate::cam::OperationKind;
+    use crate::cam::planning::automatic_planner as ap;
+    let step = f.step_thread.as_ref().filter(|t| t.series == series && t.nominal_d == d && t.pitch == p);
+    if f.kind != crate::cam::feature::FeatureKind::Hole || series == crate::cam::thread::ThreadSeries::Npt || step.is_some_and(|t| !t.internal) {
+        return false;
+    }
+    let spec = crate::cam::thread::ThreadSpec {
+        series,
+        nominal_d: d,
+        pitch: p,
+        internal: true,
+        length: step.map_or(0.0, |t| t.length.min(f.dimensions.depth.max(0.0))),
+        ..Default::default()
+    };
+    let tools: Vec<_> = state.cam.tools.values().cloned().collect();
+    let Some(tap) = ap::tap_for(&tools, f, &spec).cloned() else {
+        return false;
+    };
+    state.cam_engine.select_feature_only(f.id);
+    state.cam_engine.selected_operation = None;
+    crate::app::commands::add_strategy_op(state, OperationKind::Tapping);
+    let Some(op) = state
+        .cam_engine
+        .operations
+        .iter_mut()
+        .find(|o| o.kind == OperationKind::Tapping && o.feature_id == f.id && !before.contains(&o.id))
+    else {
+        return true; // add_strategy_op said why (status)
+    };
+    op.thread = spec;
+    op.tool_id = Some(tap.id);
+    ap::tap_defaults(op, &tap);
+    op.strategy_notes.retain(|n| {
+        !crate::i18n::starts_with_key(n, "planning.no_tap") && !crate::i18n::starts_with_key(n, "planning.no_thread_for_tap")
+    });
+    state
+        .cam_engine
+        .machine_findings
+        .retain(|m| !(m.feature_id == f.id && m.operation == Some(OperationKind::Tapping)));
+    let des = crate::cam::thread::designation(series, d, p);
+    state.status = t!("feature_branch.tap_created", des = &des, tool = &tap.name);
+    true
 }

@@ -301,11 +301,11 @@ callout = "Thread callout in STEP: “{text}”"
 pitch_assumed = "\nPitch {pitch} ASSUMED (coarse thread) — not in the file"
 length = "\nThread length {len} mm"
 modeled_nominal = "\nHole modeled at nominal Ø {m}: the core hole Ø{core} is drilled"
-click_creates = "\nClick creates a thread milling operation."
+click_creates = "\nClick creates a tapping operation when a matching tap is in the table, else a thread milling operation."
 button_assumed = "Thread {des}? (STEP, P assumed)"
 button = "Thread {des} (STEP)"
 core_hole = "Core hole {des}?"
-core_hole_tip = "Ø{d} matches the tap drill of {des} (D − P = Ø{core}). Click creates a thread milling operation. Only a hint: the same Ø can also be a clearance hole."
+core_hole_tip = "Ø{d} matches the tap drill of {des} (D − P = Ø{core}). Click creates a tapping operation (matching tap in the table), else a thread milling operation. Only a hint: the same Ø can also be a clearance hole."
 
 [feature_branch]
 dims_origin_value = "{origin} · import: {import}"
@@ -329,6 +329,7 @@ split_done = "Feature split off ({id})"
 manual_created = "Manual feature ({id})"
 thread_created = "Thread {des} created · Plan → Toolpaths to generate toolpaths"
 thread_created_no_tool = "Thread {des} created — no suitable thread mill in the tool table"
+tap_created = "Tapping {des} with {tool} created · Plan → Toolpaths to generate toolpaths"
 
 [feature_branch.row]
 type = "Type"
@@ -1284,6 +1285,10 @@ short = "Thread"
 label = "Reaming (pre-drilled hole to size)"
 short = "Ream"
 
+[cmd."strat.tap"]
+label = "Tapping (core hole with a tap, G33.1 or floating holder)"
+short = "Tap"
+
 [cmd."strat.engrave"]
 label = "Engrave (engraving feature: centreline, end mill / taper mill or V-bit)"
 short = "Engrave"
@@ -1540,6 +1545,7 @@ rotary_envelope_unchecked = "Work envelope across the rotary axis and table not 
 plate_not_rotary = "Spoilboard does not apply in rotary position"
 fixtures_rotate = "Fixtures are assumed to rotate with the part (chuck/tailstock)"
 no_op_with_path = "no operation with a toolpath"
+tapping_unset = "Tapping refused: set „Tapping“ under „Machine and axes“ — spindle encoder (G33.1) or floating tap holder"
 [state]
 ready = "Ready — open a STEP (Project → Open STEP)"
 no_step = "No STEP loaded"
@@ -1771,6 +1777,7 @@ number_taken = "T{n} is already in use"
 saved_holder_inactive = "T{n} saved, holder NOT active: {why}"
 applied_holder_active = "T{n} applied, holder {holder} active{note}"
 applied = "T{n} applied"
+tap_pitch_hint = "Tap: thread pitch (M8: 1.25). Ø = nominal Ø. Feed = speed × pitch."
 
 [setup]
 not_saved = "Setup not saved: {error}"
@@ -2050,6 +2057,8 @@ overlay_components_hint = "Rest material components and pocket contours (outer/i
 rest_panel = "Rest machining…"
 rest_panel_hint = "Separate panel: tree, detail, filter, actions (no CAM recalculation on opening)"
 rest_panel_opened = "Rest machining: panel opened (no CAM recalculation)"
+tapping = "Tapping"
+tapping_note = "With a spindle encoder (index): G33.1. Without: floating tap holder, G1 in, M4, G1 out. Not set: no tapping."
 
 [setup.page]
 machine = "Machine and axes"
@@ -2395,6 +2404,8 @@ threed_detail = "Rapid to 2 mm above the surface, 1 mm at feed, ramp 1:10 to the
 drill = "Straight down (drilling cycle)"
 drill_detail = "Axial with a drill or a center-cutting end mill."
 drill_no_tool_detail = "Only with a drill or a center-cutting end mill (no tool chosen)."
+tap = "At pitch feed into the core hole"
+tap_detail = "Rapid above the hole, in at rpm × pitch to depth, spindle reversed and out at the same feed — G33.1 with a spindle encoder, otherwise in a floating tap holder. The core hole must be pre-drilled."
 
 [operations.kind]
 face = "Facing"
@@ -2410,6 +2421,7 @@ chamfer = "Chamfer"
 thread = "Thread milling"
 ream = "Reaming"
 engrave = "Engrave"
+tap = "Tapping"
 
 [planning]
 no_tile_for_feature = "there is no strategy tile for this feature"
@@ -2465,6 +2477,8 @@ no_islands = "No islands in the region: straight to final size"
 too_little_stock = "{op}: only {have} mm stock above the face (needed: more than {min} mm)"
 no_stock = "{op}: no stock"
 summary = "Plan: {ops} operations · {excluded} excluded · {assigned} with tool · {setups} new setups · {features} features · {tools} tools"
+no_tap = "No tap {des} long enough in the tool table"
+no_thread_for_tap = "Hole Ø{d} is no core hole of a table thread — enter the thread in the operation"
 
 [planning.alt]
 counterbore = "Drill hole Ø{bore}, create the counterbore Ø{sink}×{depth} manually with a counterbore tool Ø{sink} or as a circular pocket"
@@ -2492,6 +2506,7 @@ longer_tool = "add a longer tool to the tool table"
 from_back = "mill from the back in a second setup"
 choose_facing = "Choose facing"
 create_stock = "Create stock"
+add_tap = "Add a tap of the nominal Ø and pitch to the tool table (or mill the thread)"
 
 [planning.dep]
 rough = "Roughing before finishing on the same feature"
@@ -2848,6 +2863,7 @@ drill = "Drill"
 center_drill = "Center drill"
 thread_mill = "Thread mill"
 reamer = "Reamer"
+tap = "Tap"
 
 [tool.kind_short]
 face_mill = "Face"
@@ -2860,6 +2876,7 @@ drill = "Drill"
 center_drill = "Center"
 thread_mill = "Thread"
 reamer = "Reamer"
+tap = "Tap"
 
 [tool.material]
 carbide = "Carbide"
@@ -4002,6 +4019,7 @@ section_move_differs = "Section {n}: motion differs from the released toolpath"
 section_offset = "Section {n}: work offset {got} instead of {want}"
 section_rotary = "Section {n}: rotary position {got} instead of {want}"
 section_tool = "Section {n}: tool T{got} instead of T{want}"
+bad_rigid_tap = "G33.1 not straight down or without the spindle running"
 
 [post]
 bad_safe_z = "LinuxCNC: invalid approach height or spin-up time"
@@ -4010,6 +4028,9 @@ first_block_no_xy = "LinuxCNC: first block without X/Y"
 manual_change_msg = "{tool}: clamped and Z touched off? Continue with Resume"
 m6_needs_t = "LinuxCNC: tool change with M6 needs a T number"
 no_header = "LinuxCNC: header or first motion not found"
+tap_pattern = "LinuxCNC: tapping path not as expected (in, M4, back to the start height, M3)"
+tapping_unset = "Tapping: the machine profile does not say whether the spindle has an encoder"
+tap_feed = "LinuxCNC: tapping at F {f} with S {s} does not match the tap's pitch {p} mm — regenerate the path"
 
 [toolpath_gen.err]
 invalid_geometry = "invalid geometry (dimension/depth)"
@@ -4058,6 +4079,7 @@ thread_left = "left-hand"
 thread_starts = ", {n}-start"
 drill_wider_than_step = "Drill Ø{d} larger than hole step Ø{step}"
 ream_needs_reamer = "Reaming only with a reamer — the tool is {kind}"
+tap_needs_tap = "Tapping only with a tap — the tool is {kind}"
 
 [tool_assembly]
 checked_exact = "ExactBRep – geometrically identical cylinder"
@@ -4157,3 +4179,24 @@ no_tool = "no end mill, bull nose or ball nose in the tool table"
 allowance_title = "Allowance on the part"
 allowance = "Allowance"
 allowance_hint = "Stays on the part sideways and downwards, for the 3D finishing (at least 0.3 mm)"
+
+
+[tapping.mode]
+unset = "Not set (no tapping)"
+rigid = "Spindle encoder (G33.1)"
+floating = "No encoder, floating tap holder (G1 / M4)"
+
+[tapping]
+not_hole = "Tapping only in a hole"
+no_taper = "Taper thread (NPT): no tapping — thread milling"
+left_hand = "Left-hand thread: no tapping — thread milling"
+not_tap = "{name} is not a tap"
+tap_size = "{tool} (Ø{d}, pitch {p}) does not cut {des}"
+core_mismatch = "Hole Ø{d} is no core hole for {des} (core hole Ø{core})"
+tap_short = "Tap too short: {need} mm needed (thread + lead), usable {usable} mm"
+not_predrilled = "Core hole Ø{d} is not drilled before tapping"
+core_drill_mismatch = "Core drill Ø{drill} does not fit the hole Ø{hole}"
+too_fast = "Speed {n}/min is too fast for tapping (vc {vc} m/min, at most {max})"
+no_rpm = "Tapping without a spindle speed"
+no_full_thread = "Core hole too short: the tap goes only {depth} mm deep, its lead is {lead} mm long"
+thread_shortened = "Full thread only {full} mm instead of {len} mm: the lead ({lead} mm) needs room below the thread"

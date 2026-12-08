@@ -722,7 +722,8 @@ pub fn drill_power_kw(fn_: f64, vc: f64, d: f64, tip_angle_deg: f64, k: &Kienzle
 pub fn net_power_of(op: &CamOperation, tool: &CuttingToolSpec, material: Material) -> Option<f64> {
     // Reiben: the thin allowance ring needs little power; the drilling
     // formula (full Ø) does not apply — none shown.
-    if tool.kind == crate::cam::tool::ToolKind::Reamer {
+    // Tap: the thread ring, no drilling formula either.
+    if matches!(tool.kind, crate::cam::tool::ToolKind::Reamer | crate::cam::tool::ToolKind::Tap) {
         return None;
     }
     let now = cut_data(op, tool)?;
@@ -906,7 +907,9 @@ pub fn cut_warnings(
     }
     if let Some(l) = cut_load(op, tool, machine, material) {
         out.extend(load_warnings(&l, machine));
-    } else if op.kind == OperationKind::ThreadMilling || tool.kind == crate::cam::tool::ToolKind::Reamer {
+    } else if op.kind == OperationKind::ThreadMilling
+        || matches!(tool.kind, crate::cam::tool::ToolKind::Reamer | crate::cam::tool::ToolKind::Tap)
+    {
         // Thread: its load needs the feature (core hole), [`thread_cut_load`];
         // reamer: no load model (thin allowance ring).
     } else if material.kc1_mc().is_none() && material.iso() != crate::cam::work_material::IsoGroup::O {

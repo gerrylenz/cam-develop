@@ -301,11 +301,11 @@ callout = "Gewindeangabe im STEP: „{text}“"
 pitch_assumed = "\nSteigung {pitch} ANGENOMMEN (Regelgewinde) — steht nicht in der Datei"
 length = "\nGewindelänge {len} mm"
 modeled_nominal = "\nBohrung auf Nenn-Ø {m} modelliert: gebohrt wird das Kernloch Ø{core}"
-click_creates = "\nKlick legt eine Gewindefräs-Operation an."
+click_creates = "\nKlick legt eine Gewindebohr-Operation an, wenn ein passender Gewindebohrer in der Tabelle ist, sonst eine Gewindefräs-Operation."
 button_assumed = "Gewinde {des}? (STEP, P angenommen)"
 button = "Gewinde {des} (STEP)"
 core_hole = "Kernloch {des}?"
-core_hole_tip = "Ø{d} passt zum Kernlochbohrer von {des} (D − P = Ø{core}). Klick legt eine Gewindefräs-Operation an. Nur ein Hinweis: derselbe Ø kann auch eine Durchgangsbohrung sein."
+core_hole_tip = "Ø{d} passt zum Kernlochbohrer von {des} (D − P = Ø{core}). Klick legt eine Gewindebohr-Operation an (passender Gewindebohrer in der Tabelle), sonst eine Gewindefräs-Operation. Nur ein Hinweis: derselbe Ø kann auch eine Durchgangsbohrung sein."
 
 [feature_branch]
 dims_origin_value = "{origin} · Import: {import}"
@@ -329,6 +329,7 @@ split_done = "Feature abgespaltet ({id})"
 manual_created = "Manuelles Feature ({id})"
 thread_created = "Gewinde {des} angelegt · Planen → Bahnen für Werkzeugwege"
 thread_created_no_tool = "Gewinde {des} angelegt — kein passender Gewindefräser in der Werkzeugtabelle"
+tap_created = "Gewindebohren {des} mit {tool} angelegt · Planen → Bahnen für Werkzeugwege"
 
 [feature_branch.row]
 type = "Typ"
@@ -1284,6 +1285,10 @@ short = "Gewinde"
 label = "Reiben (vorgebohrte Bohrung auf Maß)"
 short = "Reiben"
 
+[cmd."strat.tap"]
+label = "Gewindebohren (Kernloch mit Gewindebohrer, G33.1 oder Ausgleichsfutter)"
+short = "Gew.-Bohren"
+
 [cmd."strat.engrave"]
 label = "Gravieren (Gravur-Feature: Mittellinie, Schaft-/Kegelfräser oder Stichel)"
 short = "Gravieren"
@@ -1540,6 +1545,7 @@ rotary_envelope_unchecked = "Arbeitsraum quer zur Drehachse und Tisch nicht gepr
 plate_not_rotary = "Opferplatte gilt nicht in Drehlage"
 fixtures_rotate = "Spannmittel gelten als mitdrehend (Futter/Reitstock)"
 no_op_with_path = "keine Operation mit Bahn"
+tapping_unset = "Gewindebohren abgelehnt: unter „Maschine und Achsen“ → „Gewindebohren“ einstellen — Spindelgeber (G33.1) oder Ausgleichsfutter"
 [state]
 ready = "Bereit — STEP öffnen (Projekt → STEP öffnen)"
 no_step = "Kein STEP geladen"
@@ -1771,6 +1777,7 @@ number_taken = "T{n} ist schon vergeben"
 saved_holder_inactive = "T{n} gespeichert, Halter NICHT aktiv: {why}"
 applied_holder_active = "T{n} übernommen, Halter {holder} aktiv{note}"
 applied = "T{n} übernommen"
+tap_pitch_hint = "Gewindebohrer: Steigung des Gewindes (M8: 1,25). Ø = Nenn-Ø. Vorschub = Drehzahl × Steigung."
 
 [setup]
 not_saved = "Setup nicht gespeichert: {error}"
@@ -2050,6 +2057,8 @@ overlay_components_hint = "Restmaterial-Komponenten und Pocket-Konturen (Außen/
 rest_panel = "Restbearbeitung…"
 rest_panel_hint = "Eigenständiges Panel: Baum, Detail, Filter, Aktionen (keine CAM-Neuberechnung beim Öffnen)"
 rest_panel_opened = "Restbearbeitung: Panel geöffnet (keine CAM-Neuberechnung)"
+tapping = "Gewindebohren"
+tapping_note = "Mit Spindelgeber (Index): G33.1. Ohne: Ausgleichsfutter, G1 hinein, M4, G1 heraus. Nicht eingestellt: kein Gewindebohren."
 
 [setup.page]
 machine = "Maschine und Achsen"
@@ -2395,6 +2404,8 @@ threed_detail = "Eilgang bis 2 mm über die Fläche, 1 mm Vorschub, Rampe 1:10 b
 drill = "Senkrecht (Bohrzyklus)"
 drill_detail = "Axial mit Bohrer oder über Mitte schneidendem Fräser."
 drill_no_tool_detail = "Nur mit Bohrer oder über Mitte schneidendem Fräser (kein Werkzeug gewählt)."
+tap = "Mit Steigungsvorschub in die Kernbohrung"
+tap_detail = "Eilgang über die Bohrung, mit Drehzahl × Steigung auf Tiefe, Spindel umkehren und mit demselben Vorschub heraus — mit Spindelgeber als G33.1, sonst im Ausgleichsfutter. Die Kernbohrung muss vorgebohrt sein."
 
 [operations.kind]
 face = "Planfräsen"
@@ -2410,6 +2421,7 @@ chamfer = "Fasen"
 thread = "Gewindefräsen"
 ream = "Reiben"
 engrave = "Gravieren"
+tap = "Gewindebohren"
 
 [planning]
 no_tile_for_feature = "für dieses Feature gibt es keine Strategie-Kachel"
@@ -2465,6 +2477,8 @@ no_islands = "Keine Inseln im Bereich: direkt auf Endmaß"
 too_little_stock = "{op}: nur {have} mm Aufmaß über der Fläche (nötig: mehr als {min} mm)"
 no_stock = "{op}: kein Rohteil"
 summary = "Plan: {ops} Operationen · {excluded} ausgeschlossen · {assigned} mit Werkzeug · {setups} Setups neu · {features} Features · {tools} Werkzeuge"
+no_tap = "Kein Gewindebohrer {des} mit ausreichender Länge in der Werkzeugtabelle"
+no_thread_for_tap = "Bohrung Ø{d} ist kein Kernloch eines Tabellengewindes — Gewinde in der Operation angeben"
 
 [planning.alt]
 counterbore = "Bohrung Ø{bore} bohren, Senkstufe Ø{sink}×{depth} manuell mit Flachsenker Ø{sink} oder als Zirkular-/Kreistasche anlegen"
@@ -2492,6 +2506,7 @@ longer_tool = "längeres Werkzeug in die Werkzeugtabelle aufnehmen"
 from_back = "von der Rückseite in einer zweiten Aufspannung fräsen"
 choose_facing = "Planfräsen wählen"
 create_stock = "Rohteil anlegen"
+add_tap = "Gewindebohrer mit Nenn-Ø und Steigung in die Werkzeugtabelle aufnehmen (oder Gewinde fräsen)"
 
 [planning.dep]
 rough = "Schruppen vor Schlichten am selben Feature"
@@ -2848,6 +2863,7 @@ drill = "Bohrer"
 center_drill = "Zentrierbohrer"
 thread_mill = "Gewindefräser"
 reamer = "Reibahle"
+tap = "Gewindebohrer"
 
 [tool.kind_short]
 face_mill = "Plan"
@@ -2860,6 +2876,7 @@ drill = "Bohrer"
 center_drill = "Zentrier"
 thread_mill = "Gewinde"
 reamer = "Reibahle"
+tap = "Gew.-Bohrer"
 
 [tool.material]
 carbide = "Hartmetall"
@@ -4002,6 +4019,7 @@ section_move_differs = "Abschnitt {n}: Bewegung weicht von der freigegebenen Bah
 section_offset = "Abschnitt {n}: Nullpunkt {got} statt {want}"
 section_rotary = "Abschnitt {n}: Drehlage {got} statt {want}"
 section_tool = "Abschnitt {n}: Werkzeug T{got} statt T{want}"
+bad_rigid_tap = "G33.1 nicht senkrecht nach unten oder ohne laufende Spindel"
 
 [post]
 bad_safe_z = "LinuxCNC: ungültige Anfahrhöhe oder Hochlaufzeit"
@@ -4010,6 +4028,9 @@ first_block_no_xy = "LinuxCNC: erster Satz ohne X/Y"
 manual_change_msg = "{tool}: eingespannt und Z angetastet? Weiter mit Resume"
 m6_needs_t = "LinuxCNC: Werkzeugwechsel mit M6 braucht eine T-Nummer"
 no_header = "LinuxCNC: Kopf oder erste Bewegung nicht gefunden"
+tap_pattern = "LinuxCNC: Gewindebohr-Bahn nicht wie erwartet (hinein, M4, zurück zur Starthöhe, M3)"
+tapping_unset = "Gewindebohren: im Maschinenprofil ist nicht eingestellt, ob die Spindel einen Geber hat"
+tap_feed = "LinuxCNC: Gewindebohren mit F {f} bei S {s} passt nicht zur Steigung {p} mm des Gewindebohrers — Bahn neu berechnen"
 
 [toolpath_gen.err]
 invalid_geometry = "ungültige Geometrie (Abmessung/Tiefe)"
@@ -4058,6 +4079,7 @@ thread_left = "links"
 thread_starts = ", {n}-gängig"
 drill_wider_than_step = "Bohrer Ø{d} größer als Bohrungsstufe Ø{step}"
 ream_needs_reamer = "Reiben nur mit einer Reibahle — Werkzeug ist {kind}"
+tap_needs_tap = "Gewindebohren nur mit einem Gewindebohrer — Werkzeug ist {kind}"
 
 [tool_assembly]
 checked_exact = "ExactBRep – geometrisch identischer Zylinder"
@@ -4157,3 +4179,24 @@ no_tool = "kein Schaft-, Torus- oder Kugelfräser in der Werkzeugtabelle"
 allowance_title = "Aufmaß auf dem Teil"
 allowance = "Aufmaß"
 allowance_hint = "Bleibt seitlich und nach unten auf dem Teil stehen, für das 3D-Schlichten (mindestens 0,3 mm)"
+
+
+[tapping.mode]
+unset = "Nicht eingestellt (kein Gewindebohren)"
+rigid = "Spindelgeber vorhanden (G33.1)"
+floating = "Kein Geber, Ausgleichsfutter (G1 / M4)"
+
+[tapping]
+not_hole = "Gewindebohren nur in einer Bohrung"
+no_taper = "Kegeliges Gewinde (NPT): kein Gewindebohren — Gewindefräsen"
+left_hand = "Linksgewinde: kein Gewindebohren — Gewindefräsen"
+not_tap = "{name} ist kein Gewindebohrer"
+tap_size = "{tool} (Ø{d}, Steigung {p}) schneidet kein {des}"
+core_mismatch = "Bohrung Ø{d} ist kein Kernloch für {des} (Kernloch Ø{core})"
+tap_short = "Gewindebohrer zu kurz: {need} mm nötig (Gewinde + Anschnitt), nutzbar {usable} mm"
+not_predrilled = "Kernloch Ø{d} wird vor dem Gewindebohren nicht gebohrt"
+core_drill_mismatch = "Kernloch-Bohrer Ø{drill} passt nicht zur Bohrung Ø{hole}"
+too_fast = "Drehzahl {n}/min ist zu schnell zum Gewindebohren (vc {vc} m/min, höchstens {max})"
+no_rpm = "Gewindebohren ohne Drehzahl"
+no_full_thread = "Kernloch zu kurz: Gewindebohrer kommt nur {depth} mm tief, sein Anschnitt ist {lead} mm lang"
+thread_shortened = "Volles Gewinde nur {full} mm statt {len} mm: der Anschnitt ({lead} mm) braucht Platz unter dem Gewinde"

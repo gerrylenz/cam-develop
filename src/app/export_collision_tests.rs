@@ -1775,6 +1775,107 @@ fn reaming_after_undersized_drilling() {
     assert!(r.toolpath_id.is_none(), "reaming without pre-drilling released: {:?}", r.strategy_notes);
 }
 
+/// Gewindebohren (accepted 2026-12-08): the gallery Ø8 hole carries an
+/// M9×1 thread from the STEP file and a M9×1 tap is in the table → the
+/// auto plan drills the core hole and taps it after. The path runs on the
+/// axis: in at S × P, spindle reversed, out at the same feed. Export:
+/// refused without the profile setting, `G33.1 … K1` with a spindle
+/// encoder, G1 / M4 / G1 / M3 between M49 and M48 (no dwell at the
+/// reversal) with a floating holder. Without the drilling: not executable.
+#[test]
+fn tapping_after_core_drilling() {
+    use crate::cam::feasibility::FeasibilityStatus;
+    use crate::cam::tapping::TappingMode;
+    use crate::cam::tool::ToolKind;
+    use crate::cam::toolpath::SpindleState;
+    let mut s = gallery_state();
+    s.cam.tool_library.machine.spindle_rpm_min = 100.0;
+    s.cam.tool_library.machine.spindle_start_s = 2.0;
+    let t: crate::cam::tool_library::LibraryTool = serde_json::from_value(serde_json::json!({
+        "number": 162, "name": "GB M9x1", "kind": "tap", "diameter": 9.0, "thread_pitch": 1.0,
+        "flutes": 3, "flute_length": 40.0, "overall_length": 90.0
+    }))
+    .unwrap();
+    s.cam.tool_library.tools.push(t);
+    let doc = s.document.as_mut().unwrap();
+    s.cam_engine.run_recognition(doc).unwrap();
+    let bounds = doc.bounding_box;
+    let f = s.cam_engine.features.iter().find(|f| f.name.contains("Ø8.000")).cloned().expect("Ø8 hole");
+    s.cam_engine.features.iter_mut().find(|x| x.id == f.id).unwrap().step_thread = Some(crate::cam::feature::FeatureThread {
+        series: crate::cam::thread::ThreadSeries::Metric,
+        nominal_d: 9.0,
+        pitch: 1.0,
+        pitch_assumed: false,
+        internal: true,
+        length: 0.0,
+        text: "M9x1".into(),
+        class: String::new(),
+        modeled_d: None,
+    });
+    s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
+    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == f.id).cloned().collect();
+    let drill = ops.iter().find(|o| o.kind == OperationKind::Drilling).unwrap_or_else(|| panic!("{ops:?}"));
+    let tap = ops.iter().find(|o| o.kind == OperationKind::Tapping).unwrap_or_else(|| panic!("no tapping: {ops:?}"));
+    let tap_tool = s.cam.tools.get(&tap.tool_id.unwrap()).cloned().unwrap();
+    assert_eq!(tap_tool.kind, ToolKind::Tap);
+    let pos = |id| s.cam_engine.operation_order.iter().position(|o| *o == id);
+    assert!(pos(drill.id) < pos(tap.id), "{:?}", s.cam_engine.operation_order);
+    assert_ne!(tap.feasibility, FeasibilityStatus::Infeasible, "{:?}", tap.strategy_notes);
+    let tid = tap.toolpath_id.unwrap_or_else(|| panic!("no tapping path: {:?}", tap.strategy_notes));
+    let tp = &s.cam.toolpaths[&tid];
+    let feeds: Vec<_> = tp.points.iter().filter(|p| p.motion == MotionType::Feed).cloned().collect();
+    assert_eq!(feeds.len(), 2, "{:?}", tp.points);
+    for p in &feeds {
+        assert!((p.position.x - f.position.x).hypot(p.position.y - f.position.y) < 1e-6, "off axis {:?}", p.position);
+        assert!((p.feed_rate.unwrap() - tap.spindle_rpm * 1.0).abs() < 1e-9, "F = S × P: {p:?}");
+    }
+    assert_eq!((feeds[0].spindle, feeds[1].spindle), (SpindleState::Cw, SpindleState::Ccw));
+    assert!(feeds[1].position.z > feeds[0].position.z);
+    assert!(tp.points.last().unwrap().spindle == SpindleState::Cw);
+    // The material model keeps the thread ring: removal inside the core.
+    assert!((s.cam.toolpath_radius(tid).unwrap() - 4.0).abs() < 1e-9);
+    // Export of drilling and tapping.
+    let keep = [drill.id, tap.id];
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = keep.contains(&o.id);
+    }
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+    let dir = tempfile::tempdir().unwrap();
+    let export = |s: &mut AppState, mode: TappingMode, name: &str| -> Option<String> {
+        s.cam.tool_library.machine.tapping = mode;
+        let out = dir.path().join(name);
+        let mut d = SaveTo(out.clone());
+        commands::run("export.program", s, &mut CommandCtx::new(&mut d, false));
+        std::fs::read_to_string(&out).ok()
+    };
+    assert!(export(&mut s, TappingMode::Unset, "unset.nc").is_none(), "exported without the setting");
+    assert!(s.status.contains("Gewindebohren"), "{}", s.status);
+    let rigid = export(&mut s, TappingMode::Rigid, "rigid.nc").unwrap_or_else(|| panic!("{}", s.status));
+    let part = &rigid[rigid.find("T162 M6").unwrap_or_else(|| panic!("{rigid}"))..];
+    assert_eq!(part.lines().filter(|l| l.starts_with("G33.1 ") && l.ends_with(" K1.0000")).count(), 1, "{part}");
+    assert!(!part.lines().any(|l| l == "M4" || l.starts_with("G1")), "{part}");
+    let floating = export(&mut s, TappingMode::Floating, "floating.nc").unwrap_or_else(|| panic!("{}", s.status));
+    let part = &floating[floating.find("T162 M6").unwrap()..];
+    let lines: Vec<&str> = part.lines().collect();
+    let m4 = lines.iter().position(|l| *l == "M4").unwrap_or_else(|| panic!("{part}"));
+    assert_eq!(lines[m4 - 2], "M49", "{part}");
+    assert!(lines[m4 - 1].starts_with("G1 ") && lines[m4 + 1].starts_with("G1 "), "{part}");
+    assert_eq!(lines[m4 + 2], "M3", "{part}");
+    assert_eq!(lines[m4 + 3], "M48", "{part}");
+    assert!(!part.contains("G33.1"));
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = true;
+    }
+    // Without the core drilling: not executable.
+    s.delete_operation(drill.id);
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), bounds.as_ref());
+    let r = s.cam_engine.operation(tap.id).unwrap().clone();
+    assert_eq!(r.feasibility, FeasibilityStatus::Infeasible);
+    assert!(r.strategy_notes.iter().any(|n| n.contains("Kernloch")), "{:?}", r.strategy_notes);
+}
+
 /// „Kernloch …?“ in the feature tree: the gallery Ø8 hole is no metric core
 /// hole but the one of 3/8-16 UNC (9.525 − 1.5875 = 7.94); accepting the
 /// hint makes a Gewindefräsen operation with that thread and the thread

@@ -183,6 +183,10 @@ pub struct MachineProfile {
     pub rotary_clamp: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rotary_unclamp: String,
+    /// Gewindebohren: spindle encoder (G33.1), floating tap holder, or not
+    /// set (tapping refused).
+    #[serde(default)]
+    pub tapping: crate::cam::tapping::TappingMode,
 }
 
 /// Flange / collar of a holder as measured [mm] (mounts without a source).
@@ -283,6 +287,8 @@ struct MachineProfileFile {
     rotary_clamp: String,
     #[serde(default)]
     rotary_unclamp: String,
+    #[serde(default)]
+    tapping: crate::cam::tapping::TappingMode,
 }
 
 impl From<MachineProfileFile> for MachineProfile {
@@ -313,6 +319,7 @@ impl From<MachineProfileFile> for MachineProfile {
             retract_g53_z: f.retract_g53_z,
             rotary_clamp: f.rotary_clamp,
             rotary_unclamp: f.rotary_unclamp,
+            tapping: f.tapping,
         }
     }
 }
@@ -392,6 +399,7 @@ impl Default for MachineProfile {
             retract_g53_z: 0.0,
             rotary_clamp: String::new(),
             rotary_unclamp: String::new(),
+            tapping: Default::default(),
         }
     }
 }
@@ -709,7 +717,7 @@ impl LibraryTool {
             entry_limits: self.entry_limits,
             mount: None,
             tool_material: crate::cam::tool::ToolMaterial::parse(&self.tool_material),
-            thread_pitch: if kind == ToolKind::ThreadMill { self.thread_pitch.max(0.0) } else { 0.0 },
+            thread_pitch: if matches!(kind, ToolKind::ThreadMill | ToolKind::Tap) { self.thread_pitch.max(0.0) } else { 0.0 },
             thread_rows: if kind == ToolKind::ThreadMill { self.thread_rows.max(1) } else { 1 },
         }
     }
@@ -984,6 +992,8 @@ impl ToolLibrary {
         }
         if tool.kind == ToolKind::Reamer {
             reamer_cuts(tool, &profile, &self.material_profile(material))
+        } else if tool.kind == ToolKind::Tap {
+            tap_cuts(tool, &profile)
         } else if tool.kind.is_mill() {
             mill_cuts(tool, &profile, &self.material_profile(material))
         } else {
@@ -1391,6 +1401,7 @@ fn fusion_tool_from_json(item: &Value) -> Option<LibraryTool> {
         ),
         "thread mill" => (ToolKind::ThreadMill, 0.0),
         "reamer" => (ToolKind::Reamer, 0.0),
+        "tap right hand" | "tap" => (ToolKind::Tap, 0.0),
         _ => return None,
     };
 
@@ -1646,6 +1657,13 @@ fn reamer_cuts(tool: &LibraryTool, machine: &MachineProfile, mat: &MaterialProfi
     let rpm = machine.clamp_rpm(fixed_rpm(tool).unwrap_or(rpm_from_vc(vc, d)));
     let f_rev = (mat.f_rev * crate::cam::reaming::F_REV_FACTOR * (d / 6.0).powf(0.2).clamp(0.6, 1.3)).clamp(0.03, 0.8);
     let feed = feed_from_f_rev(f_rev, rpm);
+    cut_values(0.0, 0.0, feed, feed, rpm, 0.0)
+}
+
+/// Gewindebohren: speed from the tap's cutting speed, feed = rpm × pitch.
+fn tap_cuts(tool: &LibraryTool, machine: &MachineProfile) -> CutValues {
+    let rpm = machine.clamp_rpm(fixed_rpm(tool).unwrap_or(crate::cam::tapping::start_rpm(tool.diameter, 0.0, 0.0)));
+    let feed = rpm * tool.thread_pitch.max(0.0);
     cut_values(0.0, 0.0, feed, feed, rpm, 0.0)
 }
 

@@ -1105,6 +1105,7 @@ impl CamSession {
                 OperationKind::Engraving => 10,
                 OperationKind::Reaming => 11,
                 OperationKind::ThreeDRoughing => 12,
+                OperationKind::Tapping => 13,
             }
         };
         engine
@@ -2416,7 +2417,7 @@ impl CamSession {
                                 })
                             })
                         }
-                        (crate::cam::operations::OperationKind::ThreadMilling, _) => crate::cam::thread::ring_of(job)
+                        (crate::cam::operations::OperationKind::ThreadMilling | crate::cam::operations::OperationKind::Tapping, _) => crate::cam::thread::ring_of(job)
                             .and_then(|z| gouge_checker.as_ref().map(|g| g.without_ring(&z))),
                         _ => dogbone_checker,
                     };
@@ -6802,6 +6803,7 @@ impl CamSession {
                         Some(crate::cam::operations::OperationKind::Engraving) => 11,
                         Some(crate::cam::operations::OperationKind::Reaming) => 12,
                         Some(crate::cam::operations::OperationKind::ThreeDRoughing) => 13,
+                        Some(crate::cam::operations::OperationKind::Tapping) => 14,
                         None => 0,
                     };
                     (c.approach, axis, tag)

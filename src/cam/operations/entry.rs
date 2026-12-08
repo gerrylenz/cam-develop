@@ -131,6 +131,10 @@ pub fn entry_options(kind: OperationKind, tool: Option<&CuttingToolSpec>) -> Vec
             t!("operations.entry.ream"),
             t!("operations.entry.ream_detail"),
         ),
+        K::Tapping => one(
+            t!("operations.entry.tap"),
+            t!("operations.entry.tap_detail"),
+        ),
         K::Drilling => match tool {
             Some(t) if t.may_enter_axially() => one(
                 t!("operations.entry.drill"),

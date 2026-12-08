@@ -880,6 +880,10 @@ fn r_strat_thread(s: &mut AppState, _: &mut CommandCtx) {
 fn r_strat_ream(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::Reaming);
 }
+/// Gewindebohren: a tap of the hole's thread after its core drilling.
+fn r_strat_tap(s: &mut AppState, _: &mut CommandCtx) {
+    add_strategy_op(s, crate::cam::OperationKind::Tapping);
+}
 fn r_strat_chamfer(s: &mut AppState, _: &mut CommandCtx) {
     let marked = s.cam_engine.marked_features();
     if marked.is_empty() {
@@ -1619,6 +1623,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.chamfer", StratContour, None, feature_selected, r_strat_chamfer),
     cmd!("strat.thread", StratDrill, None, feature_selected, r_strat_thread),
     cmd!("strat.ream", StratDrill, None, feature_selected, r_strat_ream),
+    cmd!("strat.tap", StratDrill, None, feature_selected, r_strat_tap),
     cmd!("strat.engrave", StratSlot, None, feature_selected, r_strat_engrave),
     cmd!(
         "op.add",
@@ -2022,6 +2027,12 @@ fn linuxcnc_post_for(
             max = format!("{max:.0}")
         ));
     }
+    // Gewindebohren: only when the machine profile says how (encoder or
+    // floating holder).
+    let tap = (tool.kind == crate::cam::tool::ToolKind::Tap).then_some((state.cam.tool_library.machine.tapping, tool.thread_pitch));
+    if tap.is_some_and(|(m, _)| m == crate::cam::tapping::TappingMode::Unset) {
+        return Err(t!("commands.export.tapping_unset").into());
+    }
     let number = tool.pocket.map_or(String::new(), |n| format!("T{n} "));
     let mount = tool.mount.as_ref().map_or(String::new(), |m| {
         t!("commands.export.tool_mount", holder = &m.holder, stickout = format!("{:.1}", m.stickout))
@@ -2032,6 +2043,7 @@ fn linuxcnc_post_for(
         spindle_start_s: state.cam.tool_library.machine.spindle_start_s,
         tool_change: state.cam.tool_library.machine.tool_change,
         tool_number: tool.pocket,
+        tapping: tap,
     })
 }
 

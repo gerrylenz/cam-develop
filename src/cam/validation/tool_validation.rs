@@ -43,6 +43,11 @@ pub fn check_tool(
                 );
             }
         }
+        OperationKind::Tapping => {
+            if let Some(e) = crate::cam::tapping::tool_problem(op, feature, tool) {
+                report.push(FeasibilityStatus::Infeasible, e);
+            }
+        }
         OperationKind::Chamfering => {
             if let Err(e) = crate::cam::chamfer::chamfer_cut(tool, &op.chamfer, feature.chamfer.as_ref()) {
                 report.push(FeasibilityStatus::Infeasible, e);
@@ -243,7 +248,10 @@ pub fn check_tool(
         _ => {}
     }
 
-    if depth > 0.0 {
+    // Gewindebohren: the tap reaches the thread and its lead, not the hole
+    // depth (`tapping::tool_problem`).
+    if op.kind == OperationKind::Tapping {
+    } else if depth > 0.0 {
         // Reach: milling cutters up to the holder (stick-out; without a holder
         // no limit) — shank and holder are the collision check's call; drills:
         // the flute length (l3 for a relieved neck).

@@ -1218,7 +1218,7 @@ fn feature_row(
                 .cam_engine
                 .operations
                 .iter()
-                .any(|o| o.feature_id == f.id && o.kind == crate::cam::OperationKind::ThreadMilling);
+                .any(|o| o.feature_id == f.id && matches!(o.kind, crate::cam::OperationKind::ThreadMilling | crate::cam::OperationKind::Tapping));
             // The STEP file names the thread: that first.
             if let Some(t) = f.step_thread.as_ref().filter(|_| !has_thread_op) {
                 let des = crate::cam::thread::designation(t.series, t.nominal_d, t.pitch);

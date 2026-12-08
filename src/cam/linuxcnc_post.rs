@@ -9,7 +9,13 @@
 //!   (without P LinuxCNC may round corners without limit);
 //! - dwell after the spindle start;
 //! - first approach: up to `safe_z` if the tool is lower (`#5422` = current Z in
-//!   the active offset), then XY, then Z.
+//!   the active offset), then XY, then Z;
+//! - tapping (a tap's in / `M4` / out / `M3`): with a spindle encoder one
+//!   `G33.1 … K pitch` (LinuxCNC rigid tapping: in synchronised with the
+//!   spindle, reversal and return to the start height included); with a
+//!   floating tap holder the moves stay, overrides off (`M49` … `M48`) and
+//!   no dwell at the reversal (the holder would stretch while the feed
+//!   stands).
 
 use crate::cam::export_fidelity::{PLANE_LINE, comment_text};
 
@@ -27,6 +33,26 @@ pub struct LinuxCncPost {
     pub tool_change: crate::cam::tool_library::ToolChangeMode,
     /// T number of the tool (needed for M6).
     pub tool_number: Option<u32>,
+    /// A tap: how the machine taps, and the tap's pitch [mm].
+    pub tapping: Option<(crate::cam::tapping::TappingMode, f64)>,
+}
+
+/// Z word of a `G0`/`G1` line.
+fn z_of(body: &str) -> Option<f64> {
+    body.split_whitespace().find_map(|w| w.strip_prefix('Z')?.parse().ok())
+}
+
+/// The Z word's value text of a line, as written.
+fn z_of_word(body: &str) -> String {
+    body.split_whitespace().find_map(|w| w.strip_prefix('Z')).unwrap_or("").to_string()
+}
+
+/// X and Y words of a `G1` line.
+fn xy_of(body: &str) -> Option<(&str, &str)> {
+    let mut w = body.split_whitespace();
+    (w.next()? == "G1").then_some(())?;
+    let (x, y) = (w.next()?, w.next()?);
+    (x.starts_with('X') && y.starts_with('Y')).then_some((x, y))
 }
 
 impl LinuxCncPost {
@@ -39,8 +65,89 @@ impl LinuxCncPost {
         }
         let mut out = String::with_capacity(text.len() + 512);
         let (mut header, mut tool_seen, mut moved) = (false, false, false);
-        for line in text.split_inclusive('\n') {
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let mut skip = 0usize;
+        let mut last_z: Option<f64> = None;
+        let (mut last_s, mut last_f): (Option<f64>, Option<f64>) = (None, None);
+        let mut last_spindle = "";
+        for (i, line) in lines.iter().copied().enumerate() {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
             let body = line.trim();
+            // Modal S and F as written (a tap's feed must be S × pitch).
+            if !body.starts_with('(') {
+                for w in body.split_whitespace() {
+                    if let Some(v) = w.strip_prefix('S').and_then(|v| v.parse().ok()) {
+                        last_s = Some(v);
+                    } else if let Some(v) = w.strip_prefix('F').and_then(|v| v.parse().ok()) {
+                        last_f = Some(v);
+                    }
+                }
+            }
+            if let Some((mode, pitch)) = self.tapping.filter(|_| moved) {
+                use crate::cam::tapping::TappingMode;
+                let at = |k: usize| lines.get(i + k).map_or("", |l| l.trim());
+                if body == "M4" {
+                    return Err(t!("post.tap_pattern").into());
+                }
+                if at(1) == "M4" {
+                    // in / M4 / out to the start height / M3, on one axis.
+                    let (Some(xy), Some(zb), Some(z_start)) = (xy_of(body), z_of(body), last_z) else {
+                        return Err(t!("post.tap_pattern").into());
+                    };
+                    let back = at(2);
+                    if xy_of(back) != Some(xy)
+                        || z_of(back).is_none_or(|z| (z - z_start).abs() > 1e-9)
+                        || at(3) != "M3"
+                        || z_start <= zb
+                    {
+                        return Err(t!("post.tap_pattern").into());
+                    }
+                    // Feed per revolution = the tap's pitch.
+                    match (last_s, last_f) {
+                        (Some(s), Some(f)) if s > 0.0 && (f / s - pitch).abs() <= 1e-3 => {}
+                        _ => {
+                            return Err(t!(
+                                "post.tap_feed",
+                                f = last_f.map_or("–".into(), |f| format!("{f:.1}")),
+                                s = last_s.map_or("–".into(), |s| format!("{s:.0}")),
+                                p = format!("{pitch:.4}")
+                            ))
+                        }
+                    }
+                    let f = body.split_whitespace().find(|w| w.starts_with('F'));
+                    match mode {
+                        TappingMode::Unset => return Err(t!("post.tapping_unset").into()),
+                        TappingMode::Rigid => {
+                            if let Some(f) = f {
+                                out.push_str(&format!("{f}\n"));
+                            }
+                            out.push_str(&format!("G33.1 {} {} Z{} K{pitch:.4}\n", xy.0, xy.1, &z_of_word(body)));
+                        }
+                        TappingMode::Floating => {
+                            out.push_str("M49\n");
+                            out.push_str(line);
+                            out.push_str(lines[i + 1]);
+                            out.push_str(lines[i + 2]);
+                            out.push_str(lines[i + 3]);
+                            out.push_str("M48\n");
+                            if self.spindle_start_s > 0.0 {
+                                out.push_str(&format!("G4 P{:.1}\n", self.spindle_start_s));
+                            }
+                        }
+                    }
+                    last_spindle = "M3";
+                    skip = 3;
+                    continue;
+                }
+            }
+            if body.starts_with("G0") || body.starts_with("G1") {
+                if let Some(z) = z_of(body) {
+                    last_z = Some(z);
+                }
+            }
             // True for the checked text, not for the program frame.
             if body.starts_with("( no G2/G3, no G64") {
                 out.push_str("( no G2/G3; path blending limited by G64 P )\n");
@@ -84,13 +191,72 @@ impl LinuxCncPost {
                     }
                 }
             }
-            if matches!(body, "M3" | "M4") && self.spindle_start_s > 0.0 {
+            if matches!(body, "M3" | "M4") && self.spindle_start_s > 0.0 && last_spindle != body {
                 out.push_str(&format!("G4 P{:.1}\n", self.spindle_start_s));
+            }
+            if matches!(body, "M3" | "M4" | "M5") {
+                last_spindle = if body == "M5" { "" } else { body };
             }
         }
         if !header || !moved {
             return Err(t!("post.no_header").into());
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cam::tapping::TappingMode;
+
+    fn post(mode: TappingMode, pitch: f64) -> LinuxCncPost {
+        LinuxCncPost {
+            tool_label: "GB M8".into(),
+            safe_z: 20.0,
+            spindle_start_s: 2.0,
+            tool_change: crate::cam::tool_library::ToolChangeMode::ManualTouchOff,
+            tool_number: Some(162),
+            tapping: Some((mode, pitch)),
+        }
+    }
+
+    /// One tapping move as `format_prepared_export` writes it.
+    fn text(f: f64) -> String {
+        format!(
+            "( cam-develop export: t )\nG21 (mm)\nG90 (absolute)\n{PLANE_LINE}G94 G40 G80\nS320\nM3\nG0 X10.0000 Y5.0000 Z10.0000\nG0 X10.0000 Y5.0000 Z2.0000\nG1 X10.0000 Y5.0000 Z-15.0000 F{f:.3}\nM4\nG1 X10.0000 Y5.0000 Z2.0000\nM3\nG0 X10.0000 Y5.0000 Z10.0000\nM5\nM2\n"
+        )
+    }
+
+    #[test]
+    fn rigid_tapping_is_one_g33_1() {
+        let out = post(TappingMode::Rigid, 1.25).apply(&text(400.0)).unwrap();
+        assert!(out.contains("F400.000\nG33.1 X10.0000 Y5.0000 Z-15.0000 K1.2500\nG0 X10.0000 Y5.0000 Z10.0000\n"), "{out}");
+        assert!(!out.lines().any(|l| l == "M4"), "{out}");
+        // Only the spindle start dwells.
+        assert_eq!(out.matches("G4 P2.0").count(), 1, "{out}");
+    }
+
+    #[test]
+    fn floating_tapping_keeps_the_moves_without_dwell_at_the_reversal() {
+        let out = post(TappingMode::Floating, 1.25).apply(&text(400.0)).unwrap();
+        assert!(
+            out.contains("M49\nG1 X10.0000 Y5.0000 Z-15.0000 F400.000\nM4\nG1 X10.0000 Y5.0000 Z2.0000\nM3\nM48\nG4 P2.0\n"),
+            "{out}"
+        );
+        assert_eq!(out.matches("G4 P2.0").count(), 2, "{out}");
+    }
+
+    #[test]
+    fn tapping_refused_when_feed_pitch_or_setting_do_not_fit() {
+        // F/S = 1.0 for a 1.25 tap: the path is not for this tap.
+        assert!(post(TappingMode::Rigid, 1.25).apply(&text(320.0)).is_err());
+        assert!(post(TappingMode::Unset, 1.25).apply(&text(400.0)).is_err());
+        // An M4 that is no tapping reversal.
+        let odd = text(400.0).replace("M3\nG0 X10.0000 Y5.0000 Z10.0000\nM5", "M3\nG0 X10.0000 Y5.0000 Z10.0000\nM4\nM5");
+        assert!(post(TappingMode::Floating, 1.25).apply(&odd).is_err());
+        // Not a tap: the moves stay, every spindle start dwells (as before).
+        let plain = LinuxCncPost { tapping: None, ..post(TappingMode::Rigid, 1.25) };
+        assert!(plain.apply(&text(400.0)).unwrap().contains("\nM4\nG4 P2.0\nG1 X10.0000 Y5.0000 Z2.0000\n"));
     }
 }

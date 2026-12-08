@@ -252,7 +252,7 @@ pub fn evaluate_strategy_with(
             }
         }
         // Reiben: a bore along the spindle, as drilling.
-        OperationKind::Drilling | OperationKind::Reaming => {
+        OperationKind::Drilling | OperationKind::Reaming | OperationKind::Tapping => {
             eval_drill(feature, align, tol, &mut d);
         }
         // 3D-Schruppen: levels along the spindle axis, as the finishing.

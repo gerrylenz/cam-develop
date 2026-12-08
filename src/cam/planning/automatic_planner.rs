@@ -77,6 +77,7 @@ pub fn scoped_base_kind(
         (FeatureKind::Hole, K::Drilling) => Some(K::Drilling),
         (FeatureKind::Hole | FeatureKind::Boss, K::ThreadMilling) => Some(K::ThreadMilling),
         (FeatureKind::Hole, K::Reaming) => Some(K::Reaming),
+        (FeatureKind::Hole, K::Tapping) => Some(K::Tapping),
         (FeatureKind::Chamfer, K::Chamfering) => Some(K::Chamfering),
         (FeatureKind::Engraving, K::Engraving) => Some(K::Engraving),
         (FeatureKind::Freeform, K::ThreeDRoughing | K::ThreeDFinishing) => Some(strategy),
@@ -999,6 +1000,52 @@ fn reweigh_pocket_tools(
     }
 }
 
+/// The thread a tapping operation cuts in `feat`: from the STEP file, else
+/// the table thread whose core drill the hole is (metric first). `None`
+/// for a taper or external thread, or a hole of no table core Ø.
+pub fn tap_thread_of(feat: &CamFeature) -> Option<crate::cam::thread::ThreadSpec> {
+    use crate::cam::thread::{ThreadSeries, ThreadSpec};
+    let (series, d, p, length) = match feat.step_thread.as_ref() {
+        Some(t) => (t.internal.then_some(t.series)?, t.nominal_d, t.pitch, t.length),
+        None => {
+            let (s, d, p) = crate::cam::thread::core_hole_hint(feat)?;
+            (s, d, p, 0.0)
+        }
+    };
+    (series != ThreadSeries::Npt && d > 0.0 && p > 0.0).then_some(ThreadSpec {
+        series,
+        nominal_d: d,
+        pitch: p,
+        internal: true,
+        length: length.min(feat.dimensions.depth.max(0.0)),
+        ..ThreadSpec::default()
+    })
+}
+
+/// The tap for thread `spec` in `feat` (its length, else the hole depth,
+/// plus the lead).
+pub fn tap_for<'a>(tools: &'a [CuttingToolSpec], feat: &CamFeature, spec: &crate::cam::thread::ThreadSpec) -> Option<&'a CuttingToolSpec> {
+    let len = if spec.length > 0.0 { spec.length } else { feat.dimensions.depth };
+    // A blind hole: the tap goes at most to its bottom anyway.
+    let len = if feat.hole_kind == crate::cam::feature::HoleKind::Blind {
+        len.min((feat.dimensions.depth - crate::cam::tapping::LEAD_PITCHES * spec.pitch).max(0.0))
+    } else {
+        len
+    };
+    crate::cam::tapping::pick_tap(tools, spec.nominal_d, spec.pitch, len)
+}
+
+/// Gewindebohren: one pass, the tap's speed, feed = speed × pitch.
+pub fn tap_defaults(op: &mut CamOperation, tap: &CuttingToolSpec) {
+    apply_tool_defaults(op, tap);
+    op.stepdown = 0.0;
+    op.stepover = 0.0;
+    if op.spindle_rpm <= 0.0 {
+        op.spindle_rpm = crate::cam::tapping::start_rpm(tap.diameter, 0.0, 0.0);
+    }
+    op.feed_rate = op.spindle_rpm * tap.thread_pitch;
+}
+
 /// Tool table values → operation (F, S, stepdown, stepover).
 pub fn apply_tool_defaults(op: &mut CamOperation, tool: &CuttingToolSpec) {
     op.feed_rate = tool.default_feed;
@@ -1528,6 +1575,9 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         } else if kind == OperationKind::Reaming {
             // Reiben: a reamer of the bore's size, long enough; none → a finding.
             crate::cam::reaming::pick_reamer(input.tools, feat.dimensions.primary, feat.dimensions.depth).map(|t| t.id)
+        } else if kind == OperationKind::Tapping {
+            // Gewindebohren: a tap of the hole's thread; none → a finding.
+            tap_thread_of(feat).and_then(|s| tap_for(input.tools, feat, &s)).map(|t| t.id)
         } else if kind == OperationKind::Chamfering {
             // Fasen: the smallest chamfer mill that cuts this chamfer (angle,
             // flute, effective Ø); none → a finding, no substitute tool.
@@ -1686,6 +1736,24 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 findings.push(finding(reason, vec![t!("planning.alt.add_thread_mill").into()], true));
             }
         }
+        // Gewindebohren: the thread of the hole; without a fitting tap say
+        // which one is needed.
+        if kind == OperationKind::Tapping {
+            match tap_thread_of(feat) {
+                Some(s) => op.thread = s,
+                None => {
+                    let reason = t!("planning.no_thread_for_tap", d = format!("{:.2}", feat.dimensions.primary));
+                    op.strategy_notes.push(reason.clone());
+                    findings.push(finding(reason, vec![t!("planning.alt.add_tap").into()], true));
+                }
+            }
+            if op.tool_id.is_none() && tap_thread_of(feat).is_some() {
+                let des = crate::cam::thread::designation(op.thread.series, op.thread.nominal_d, op.thread.pitch);
+                let reason = t!("planning.no_tap", des = des);
+                op.strategy_notes.push(reason.clone());
+                findings.push(finding(reason, vec![t!("planning.alt.add_tap").into()], true));
+            }
+        }
         // Reiben without a reamer of the bore's size: say which one is needed.
         if kind == OperationKind::Reaming && op.tool_id.is_none() {
             let reason = t!(
@@ -1720,6 +1788,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             && kind != OperationKind::Chamfering
             && kind != OperationKind::ThreadMilling
             && kind != OperationKind::Reaming
+            && kind != OperationKind::Tapping
             && op.tool_id.is_none()
             && feat.dimensions.depth > 0.0
         {
@@ -1765,6 +1834,12 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         }
         if let Some(tool) = helix_tool.or(ream.map(|(pre, _)| pre)).or(picked) {
             apply_tool_defaults(&mut op, tool);
+        }
+        // Gewindebohren: the tap's speed (feed = speed × pitch).
+        if kind == OperationKind::Tapping {
+            if let Some(t) = picked {
+                tap_defaults(&mut op, t);
+            }
         }
         // Reiben: one pass; no stepdown lets material in the core pass the
         // engagement guard.
@@ -2052,8 +2127,38 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             s.operation_ids.push(op.id);
         }
         let ream_after = (op.kind == OperationKind::Drilling).then_some(ream).flatten();
+        // Gewindebohren after the core hole: the STEP file names the
+        // thread and a tap for it is in the table (otherwise the thread is
+        // milled on request, as before).
+        let tap_after = (op.kind == OperationKind::Drilling && !op.helix_bore && input.scope.is_none())
+            .then(|| {
+                feat.step_thread.as_ref().filter(|t| t.internal)?;
+                let spec = tap_thread_of(feat)?;
+                Some((spec, tap_for(input.tools, feat, &spec)?))
+            })
+            .flatten();
         let drill_notes = op.strategy_notes.clone();
         operations.push(op);
+        if let Some((spec, tap)) = tap_after {
+            let mut r = operations::defaults_for_feature_as(
+                OperationId(ids.next()),
+                feat,
+                OperationKind::Tapping,
+                Some(tap.id),
+                Some(setup_id),
+            );
+            r.approach = cut_approach;
+            r.thread = spec;
+            r.strategy_notes = drill_notes.iter().filter(|n| decision.messages.contains(n)).cloned().collect();
+            tap_defaults(&mut r, tap);
+            r.name = t!("planning.op_name", op = OperationKind::Tapping.label(), feature = feat.name);
+            r.sequence = seq;
+            seq += 1;
+            if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                s.operation_ids.push(r.id);
+            }
+            operations.push(r);
+        }
         // Reiben after the undersized drilling, same setup and approach.
         if let Some((_, reamer)) = ream_after {
             let mut r = operations::defaults_for_feature_as(

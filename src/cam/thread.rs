@@ -477,7 +477,8 @@ pub fn emuge_start(material: crate::cam::work_material::Material, d: f64) -> Opt
 /// outer radius, world z range. Only with a vertical tool axis (`None`
 /// otherwise: the full checks apply and refuse).
 pub fn ring_of(job: &crate::cam::toolpath_job::ToolpathJobSpec) -> Option<ThreadRingZone> {
-    if job.operation_kind != crate::cam::operations::OperationKind::ThreadMilling {
+    use crate::cam::operations::OperationKind as K;
+    if !matches!(job.operation_kind, K::ThreadMilling | K::Tapping) {
         return None;
     }
     let axis = crate::cam::toolpath_gen::cut_approach_for_job(job).normalize_or_zero();
@@ -486,7 +487,11 @@ pub fn ring_of(job: &crate::cam::toolpath_job::ToolpathJobSpec) -> Option<Thread
     }
     let depth = job.depth.max(job.feature.depth).max(0.0);
     let site = site_of(job.feature.kind, job.feature.primary, depth, job.feature.hole_kind);
-    let t = job.thread.resolve(&site).ok()?;
+    let t = if job.operation_kind == K::Tapping {
+        crate::cam::tapping::resolve(&job.thread, job.feature.kind, job.feature.primary, depth, job.feature.hole_kind).ok()?.0
+    } else {
+        job.thread.resolve(&site).ok()?
+    };
     // The ride's local origin: the axis at the top (the cut frame of the
     // job; the feature's position is its centroid).
     let c = crate::cam::toolpath_gen::cut_frame_for_job(job).world(DVec3::ZERO);
@@ -498,7 +503,9 @@ pub fn ring_of(job: &crate::cam::toolpath_job::ToolpathJobSpec) -> Option<Thread
         (0.5 * t.d - t.depth - 0.05, site.wall_r, t.taper, 0.0)
     };
     let lead = t.pitch * t.starts as f64;
-    Some(ThreadRingZone { c, r_in, r_out, taper_in, taper_out, z_lo: c.z - t.length - 2.0 * lead, z_hi: c.z + 0.5, internal: t.internal })
+    // A tap's lead chamfer goes below the last full thread.
+    let below = if job.operation_kind == K::Tapping { crate::cam::tapping::LEAD_PITCHES * t.pitch + 0.5 } else { 2.0 * lead };
+    Some(ThreadRingZone { c, r_in, r_out, taper_in, taper_out, z_lo: c.z - t.length - below, z_hi: c.z + 0.5, internal: t.internal })
 }
 
 /// The zone a thread operation is meant to cut (world): about the vertical
@@ -580,6 +587,10 @@ pub fn npt_crest_note(t: &ResolvedThread, site: &ThreadSite) -> Option<String> {
 /// ring stays material for every later operation (the safe side).
 /// `None` for other operations or a thread that does not resolve.
 pub fn removal_radius(job: &crate::cam::toolpath_job::ToolpathJobSpec) -> Option<f64> {
+    // A tap cuts the thread about its own axis: only the core hole.
+    if job.operation_kind == crate::cam::operations::OperationKind::Tapping {
+        return Some((0.5 * job.feature.primary).min(0.5 * job.tool.diameter).max(0.01));
+    }
     if job.operation_kind != crate::cam::operations::OperationKind::ThreadMilling {
         return None;
     }

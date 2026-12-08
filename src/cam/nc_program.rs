@@ -196,11 +196,17 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
             continue;
         }
         let mut g53 = false;
+        // G33.1 rigid tapping: in, and back to the start height.
+        let mut tap = false;
         let (mut nx, mut ny, mut nz, mut xyz) = (x, y, z, false);
         let mut a_word = None;
         let mut h_word = None;
         for t in &toks {
             if let Some(g) = word(t, 'G') {
+                if (g - 33.1).abs() < 1e-9 {
+                    tap = true;
+                    continue;
+                }
                 match g as u32 {
                     0 => motion = MotionType::Rapid,
                     1 => motion = MotionType::Feed,
@@ -267,6 +273,16 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                 cur.slot = slot;
                 cur.a = a_now;
                 cur.tool = tool;
+            }
+            if tap {
+                // Feed in along Z only, from above, and back.
+                if (nx - x).abs() > 1e-9 || (ny - y).abs() > 1e-9 || nz >= z || !spindle_on {
+                    return Err(err(t!("nc.bad_rigid_tap").into()));
+                }
+                cur.points.push(ToolpathPoint::xyz(DVec3::new(nx, ny, nz), MotionType::Feed));
+                cur.points.push(ToolpathPoint::xyz(DVec3::new(x, y, z), MotionType::Feed));
+                retracted = false;
+                continue;
             }
             (x, y, z) = (nx, ny, nz);
             retracted = false;

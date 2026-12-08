@@ -86,6 +86,7 @@ pub fn defaults_for_kind(
         OperationKind::ThreadMilling => thread_defaults(id, feature_id),
         OperationKind::Engraving => engraving_defaults(id, feature_id),
         OperationKind::Reaming => reaming_defaults(id, feature_id),
+        OperationKind::Tapping => tapping_defaults(id, feature_id),
         OperationKind::ThreeDRoughing => threed_roughing_defaults(id, feature_id),
     }
 }
@@ -114,6 +115,19 @@ pub fn reaming_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation 
     op.stepover = 0.0;
     op.feed_rate = 150.0;
     op.spindle_rpm = 600.0;
+    op.lead_in = LeadStrategy::Plunge;
+    op.rough_finish = RoughFinish::Finish;
+    op
+}
+
+/// Gewindebohren: one pass in at rpm × pitch, spindle reversed, out; the
+/// feed follows from the tap's pitch (the operation's feed is not used).
+pub fn tapping_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = CamOperation::base(id, OperationKind::Tapping, OperationKind::Tapping.label(), feature_id);
+    op.stepdown = 0.0;
+    op.stepover = 0.0;
+    op.feed_rate = 300.0;
+    op.spindle_rpm = 300.0;
     op.lead_in = LeadStrategy::Plunge;
     op.rough_finish = RoughFinish::Finish;
     op

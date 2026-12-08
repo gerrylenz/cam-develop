@@ -30,7 +30,7 @@ use crate::scene::object_id::ToolpathId;
 use glam::DVec3;
 use strategies::{
     AdaptiveHfMode, adaptive_clear_engaged, adaptive_clear_trochoid_ex, adaptive_profile_engaged,
-    helix_bore, center_blocked_by_island, contour_pass, drill_peck, ream_pass, thread_mill,
+    helix_bore, center_blocked_by_island, contour_pass, drill_peck, ream_pass, tap_pass, thread_mill,
     chamfer_pass, face_milling, floor_origin_axial_range, helix_entry, pocket_clear, ramp_entry,
     slot_pass, stock_clear_islands_adaptive, stock_clear_zigzag, uses_floor_origin_axial,
 };
@@ -182,6 +182,8 @@ pub(crate) struct PathBuilder {
     feed_scale: f64,
     /// Notes for the operation (see [`Toolpath::notes`]).
     pub(crate) notes: Vec<String>,
+    /// Spindle direction of the following points (tapping reverses it).
+    spindle_dir: SpindleState,
 }
 
 impl PathBuilder {
@@ -199,7 +201,23 @@ impl PathBuilder {
             tool_r: (job.tool.diameter * 0.5).max(0.0),
             feed_scale: 1.0,
             notes: Vec::new(),
+            spindle_dir: SpindleState::Cw,
         }
+    }
+
+    /// Spindle direction of the following points.
+    pub(crate) fn set_spindle_dir(&mut self, dir: SpindleState) {
+        self.spindle_dir = dir;
+    }
+
+    /// Feed of the following feed moves [mm/min] (tapping: rpm × pitch).
+    pub(crate) fn set_feed(&mut self, feed: f64) {
+        self.feed = feed;
+    }
+
+    /// Spindle speed of the path [1/min].
+    pub(crate) fn spindle_rpm(&self) -> f64 {
+        self.spindle
     }
 
     /// M73 — ramp / helix slope: the operation's own value, else `default`.
@@ -253,7 +271,7 @@ impl PathBuilder {
             role
         };
         let mut pt = ToolpathPoint::xyz(pos, motion)
-            .with_spindle(SpindleState::Cw)
+            .with_spindle(self.spindle_dir)
             .with_tool(self.tool_number)
             .with_role(role);
         if motion == MotionType::Feed {
@@ -1253,6 +1271,7 @@ fn generate_with_rest_ex_mode(
         OperationKind::Drilling if job.helix_bore => helix_bore(job, &mut b, rest)?,
         OperationKind::Drilling => drill_peck(job, &mut b, rest)?,
         OperationKind::Reaming => ream_pass(job, &mut b, rest)?,
+        OperationKind::Tapping => tap_pass(job, &mut b, rest)?,
         OperationKind::Chamfering => chamfer_pass(job, &mut b)?,
         OperationKind::ThreadMilling => thread_mill(job, &mut b)?,
         OperationKind::Engraving => engraving::engraving(job, &mut b)?,

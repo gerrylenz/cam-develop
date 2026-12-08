@@ -832,6 +832,16 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                         .suffix(" mm"),
                                 ).on_hover_text(tip);
                             }
+                            if ToolKind::ALL.get(state.tool_table.edit_kind) == Some(&ToolKind::Tap) {
+                                let tip = t!("tool_table.tap_pitch_hint");
+                                ui.label(t!("tool_table.pitch")).on_hover_text(tip);
+                                ui.add(
+                                    egui::DragValue::new(&mut state.tool_table.edit_thread_pitch)
+                                        .speed(0.01)
+                                        .range(0.0..=6.0)
+                                        .suffix(" mm"),
+                                ).on_hover_text(tip);
+                            }
                             if ToolKind::ALL.get(state.tool_table.edit_kind) == Some(&ToolKind::ThreadMill) {
                                 let tip = t!("tool_table.thread_hint");
                                 ui.label(t!("tool_table.pitch")).on_hover_text(tip);
@@ -1130,7 +1140,7 @@ fn build_preview_tool(tt: &ToolTableState) -> Result<LibraryTool, String> {
         helix_angle_deg: tt.edit_helix,
         tip_angle_deg: tt.edit_tip,
         tip_diameter: if ToolKind::ALL.get(tt.edit_kind) == Some(&ToolKind::ChamferMill) { tt.edit_tip_dia.max(0.0) } else { 0.0 },
-        thread_pitch: if ToolKind::ALL.get(tt.edit_kind) == Some(&ToolKind::ThreadMill) { tt.edit_thread_pitch.max(0.0) } else { 0.0 },
+        thread_pitch: if matches!(ToolKind::ALL.get(tt.edit_kind), Some(&ToolKind::ThreadMill | &ToolKind::Tap)) { tt.edit_thread_pitch.max(0.0) } else { 0.0 },
         thread_rows: if ToolKind::ALL.get(tt.edit_kind) == Some(&ToolKind::ThreadMill) { tt.edit_thread_rows.max(1) } else { 1 },
         tool_material: text(|b| &b.tool_material),
         vendor: text(|b| &b.vendor),

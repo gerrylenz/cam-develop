@@ -73,9 +73,30 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     Unterseite, geht es nur mit Opferplatte tiefer; ohne bleibt unten ein
     Kegelring stehen, den die Restmaterialprüfung zeigt.
   - Ein Sackloch mit flachem Boden bekommt keinen flachen Boden: die
-    Bohrerspitze lässt einen Kegel stehen. Reiben und Gewindefräsen gehen
-    dort nur so tief, wie die Bohrung den vollen Durchmesser hat.
-- **Kein Gewindebohren** (kein G84/G33); Gewinde werden nur gefräst.
+    Bohrerspitze lässt einen Kegel stehen. Reiben, Gewindefräsen und
+    Gewindebohren gehen dort nur so tief, wie die Bohrung den vollen
+    Durchmesser hat.
+- **Gewindebohren nur einfach:**
+  - nur Innengewinde, rechtsgängig und zylindrisch (kein NPT), ein Zug ohne
+    Spanbruch
+  - Das Maschinenprofil sagt, wie die Maschine gewindebohrt („Maschine und
+    Achsen“ → „Gewindebohren“). Mit Spindelgeber schreibt der Export
+    `G33.1`. Ohne Geber fährt er im Ausgleichsfutter: G1 hinein, M4, G1
+    heraus, M3, dazwischen Override aus (M49/M48). Ist nichts eingestellt,
+    wird der Export abgelehnt.
+  - Der Planer bohrt ein Gewinde nur, wenn die STEP-Datei es nennt und ein
+    passender Gewindebohrer (Nenn-Ø, Steigung, Länge) in der Tabelle ist.
+    Sonst bohrt er nur das Kernloch; das Gewinde legt man von Hand an. Der
+    Knopf „Kernloch …?“ im Featurebaum legt Gewindebohren an, wenn ein
+    passender Gewindebohrer da ist, sonst Gewindefräsen.
+  - Der Anschnitt gilt immer als Form C (3 Gänge). Im Sackloch endet das
+    volle Gewinde 3 Steigungen über der Tiefe, bis zu der die Bohrung den
+    vollen Ø hat. In einer Durchgangsbohrung ohne Platz darunter bleiben die
+    letzten Gänge unvollständig; das steht als Hinweis an der Bahn.
+  - Die Drehzahl ist eine Annahme (vc 8 m/min); über 30 m/min wird
+    abgelehnt. Kraft und Leistung werden nicht geprüft.
+  - Der Materialabtrag nimmt nur das Kernloch weg; der Gewindering bleibt
+    für spätere Operationen stehen.
 - **Reiben nur einfach:**
   - ein Zug mit Vorschub hinein und heraus, ohne Verweilzeit
   - Passungen (H7 usw.) werden nicht aus STEP gelesen. Der Planer reibt nur,
@@ -96,7 +117,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 - **Nur LinuxCNC.** Kein Postprozessor für Fanuc, Heidenhain, Siemens, GRBL
   oder andere Steuerungen.
-- **Nur G0/G1.** Keine Kreisbögen (G2/G3) im Programm, keine
+- **Nur G0/G1** (und `G33.1` beim Gewindebohren mit Spindelgeber). Keine
+  Kreisbögen (G2/G3) im Programm, keine
   Fräserradiuskorrektur (G41/G42), keine Bohrzyklen (G81–G83). Tieflochbohren
   wird als einzelne Bewegungen ausgeschrieben.
 - **Nur Millimeter** (G21) und absolut (G90). Kein Zoll-Programm, kein G91.

@@ -54,6 +54,8 @@ impl ToolSketch {
             ToolKind::CenterDrill => ToolSketch { tip_deg: 90.0, ..base(6.0, 4.0, 40.0, 10.0, 24.0) },
             ToolKind::ThreadMill => neck(base(4.8, 2.0, 58.0, 6.0, 40.0)),
             ToolKind::Reamer => base(10.0, 40.0, 100.0, 10.0, 60.0),
+            // DIN 371 M8: thread part 20 mm, overall 90 mm.
+            ToolKind::Tap => base(8.0, 20.0, 90.0, 8.0, 50.0),
         }
     }
 

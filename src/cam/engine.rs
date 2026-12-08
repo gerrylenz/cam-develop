@@ -782,7 +782,7 @@ impl CamEngine {
             .filter(|o| {
                 !matches!(
                     strategy,
-                    OperationKind::ThreadMilling | OperationKind::Reaming | OperationKind::ThreeDRoughing
+                    OperationKind::ThreadMilling | OperationKind::Reaming | OperationKind::ThreeDRoughing | OperationKind::Tapping
                 ) || o.kind == strategy
             })
             // The 3D finishing follows a 3D roughing of the same surface.
@@ -1197,6 +1197,10 @@ impl CamEngine {
             if let Some(why) = crate::cam::reaming::predrill_problem(&op, feature, &ops, &self.operation_order, &tools_map) {
                 report.push(crate::cam::feasibility::FeasibilityStatus::Infeasible, why);
             }
+            // Gewindebohren: the core hole is drilled before it (fail-closed).
+            if let Some(why) = crate::cam::tapping::predrill_problem(&op, feature, &ops, &self.operation_order, &tools_map) {
+                report.push(crate::cam::feasibility::FeasibilityStatus::Infeasible, why);
+            }
             if let Some(o) = self.operation_mut(op.id) {
                 o.feasibility = report.status;
                 o.feasibility_before_paths = None;
@@ -1341,7 +1345,7 @@ impl CamEngine {
         feature: &CamFeature,
         tools: &[CuttingToolSpec],
     ) -> Option<f64> {
-        if !matches!(op.kind, OperationKind::Reaming | OperationKind::ThreadMilling)
+        if !matches!(op.kind, OperationKind::Reaming | OperationKind::ThreadMilling | OperationKind::Tapping)
             || feature.kind != crate::cam::feature::FeatureKind::Hole
             || feature.hole_kind != crate::cam::feature::HoleKind::Blind
         {

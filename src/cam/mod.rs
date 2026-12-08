@@ -55,6 +55,7 @@ pub mod path_check;
 pub mod pocket_open_sides;
 pub mod path_repair;
 pub mod reaming;
+pub mod tapping;
 #[cfg(test)]
 mod phase10_1_sweep_tests;
 #[cfg(test)]

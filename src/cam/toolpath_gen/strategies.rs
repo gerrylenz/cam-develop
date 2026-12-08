@@ -5458,6 +5458,78 @@ pub(crate) fn ream_pass(
     Ok(())
 }
 
+/// Gewindebohren: rapid above the core hole, in at rpm × pitch to the tip
+/// depth (full thread + lead chamfer, see `tapping`), spindle reversed,
+/// out at the same feed to the start, spindle forward again. One path for
+/// both machines: the export writes it as `G33.1` (spindle encoder) or as
+/// it stands (floating tap holder).
+pub(crate) fn tap_pass(
+    job: &ToolpathJobSpec,
+    b: &mut PathBuilder,
+    rest: Option<&HeightField>,
+) -> Result<(), ToolpathGenError> {
+    use crate::cam::tapping as tp;
+    use crate::cam::toolpath::{MoveRole, SpindleState};
+    if job.tool.kind != crate::cam::tool::ToolKind::Tap {
+        return Err(ToolpathGenError::KeepOutCollision(t!(
+            "toolpath_gen.tap_needs_tap",
+            kind = job.tool.kind.label()
+        )));
+    }
+    let clear = clearance(job);
+    let hole = job.feature.hole_steps.iter().map(|s| s.depth.abs()).fold(job.feature.depth.max(0.0), f64::max);
+    let (t, _) = tp::resolve(&job.thread, job.feature.kind, job.feature.primary, hole, job.feature.hole_kind)
+        .map_err(ToolpathGenError::KeepOutCollision)?;
+    if !tp::tap_fits(&job.tool, t.nominal, t.pitch) {
+        return Err(ToolpathGenError::KeepOutCollision(t!(
+            "tapping.tap_size",
+            tool = job.tool.name,
+            d = format!("{:.2}", job.tool.diameter),
+            p = format!("{:.3}", job.tool.thread_pitch),
+            des = t.designation()
+        )));
+    }
+    let rpm = b.spindle_rpm();
+    if rpm <= 0.0 {
+        return Err(ToolpathGenError::KeepOutCollision(t!("tapping.no_rpm").into()));
+    }
+    // A blind hole: down to where the drilled core has its full Ø (set
+    // depth, see `blind_full_bore_depth`); a through hole: its depth.
+    let limit = if job.depth > 1e-6 { job.depth.min(hole) } else { hole };
+    let tip = tp::tip_depth(t.length, t.pitch).min(limit).min(job.tool.usable_depth());
+    let full = tip - tp::LEAD_PITCHES * t.pitch;
+    if full <= 0.0 {
+        return Err(ToolpathGenError::KeepOutCollision(t!(
+            "tapping.no_full_thread",
+            depth = format!("{tip:.2}"),
+            lead = format!("{:.2}", tp::LEAD_PITCHES * t.pitch)
+        )));
+    }
+    if full + 0.01 < t.length {
+        b.notes.push(t!(
+            "tapping.thread_shortened",
+            full = format!("{full:.2}"),
+            len = format!("{:.2}", t.length),
+            lead = format!("{:.2}", tp::LEAD_PITCHES * t.pitch)
+        ));
+    }
+    // Start the R plane above the material left over the hole.
+    let z0 = rest
+        .and_then(|hf| rest_top_under(b, hf, &[(0.0, 0.0)], (job.tool.diameter * 0.5).max(0.05)))
+        .map(|z| z.min(clear - tp::START_ABOVE_MM).max(-tip + 0.05))
+        .unwrap_or(0.0);
+    let start = (z0 + tp::START_ABOVE_MM).min(clear);
+    b.set_feed(rpm * t.pitch);
+    b.rapid_local(DVec3::new(0.0, 0.0, clear));
+    b.rapid_local(DVec3::new(0.0, 0.0, start));
+    b.push_local_role(DVec3::new(0.0, 0.0, -tip), MotionType::Feed, MoveRole::Cut);
+    b.set_spindle_dir(SpindleState::Ccw);
+    b.push_local_role(DVec3::new(0.0, 0.0, start), MotionType::Feed, MoveRole::Retract);
+    b.set_spindle_dir(SpindleState::Cw);
+    b.rapid_local(DVec3::new(0.0, 0.0, clear));
+    Ok(())
+}
+
 /// Helix entry into pocket center down to `z_target`.
 pub(crate) fn helix_entry(
     job: &ToolpathJobSpec,

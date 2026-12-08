@@ -36,7 +36,7 @@ pub fn check_geometry_with_body(
     report.status = report.status.merge(strat.status);
 
     match (feature.kind, op.kind) {
-        (FeatureKind::Hole, OperationKind::Drilling | OperationKind::Reaming) => {
+        (FeatureKind::Hole, OperationKind::Drilling | OperationKind::Reaming | OperationKind::Tapping) => {
             if feature.dimensions.primary <= 0.0 {
                 report.push(FeasibilityStatus::Unknown, t!("validation.hole_diameter_unknown"));
             }

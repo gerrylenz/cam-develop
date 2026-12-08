@@ -39,6 +39,8 @@ fn priority(op: &CamOperation) -> u32 {
         OperationKind::Engraving => 5,
         // After drilling its bore (same rank, finish after rough/single).
         OperationKind::Reaming => 4,
+        // After drilling the core hole, as thread milling.
+        OperationKind::Tapping => 5,
     };
     let rf = match op.rough_finish {
         RoughFinish::Rough => 0,

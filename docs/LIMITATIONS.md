@@ -70,9 +70,29 @@ This page lists every limitation the code shows.
     deeper only with a sacrificial plate; without one a cone ring stays at
     the bottom, shown by the rest material check.
   - A blind hole with a flat bottom does not get a flat bottom: the drill
-    point leaves a cone. Reaming and thread milling go only as deep as the
-    bore has its full diameter.
-- **No tapping** (no G84/G33); threads are milled only.
+    point leaves a cone. Reaming, thread milling and tapping go only as deep
+    as the bore has its full diameter.
+- **Tapping kept simple:**
+  - internal, right-hand, straight threads only (no NPT), one pass without
+    chip breaking
+  - The machine profile says how the machine taps ("Machine and axes" →
+    "Tapping"). With a spindle encoder the export writes `G33.1`. Without
+    one it uses a floating tap holder: G1 in, M4, G1 out, M3, with the
+    overrides off in between (M49/M48). If nothing is set, the export is
+    refused.
+  - The planner taps a thread only when the STEP file names it and a
+    matching tap (nominal Ø, pitch, length) is in the table. Otherwise it
+    drills only the core hole; the thread is added by hand. The "core hole
+    …?" button in the feature tree adds tapping when a matching tap is
+    there, else thread milling.
+  - The lead is always taken as form C (3 threads). In a blind hole the full
+    thread ends 3 pitches above the depth where the bore has its full Ø. In
+    a through hole with no room below, the last threads stay incomplete;
+    the path carries a note.
+  - The spindle speed is an assumption (vc 8 m/min); above 30 m/min it is
+    refused. Force and power are not checked.
+  - The material model removes only the core hole; the thread ring stays
+    material for later operations.
 - **Reaming kept simple:**
   - one pass in and out at feed, no dwell
   - fits (H7 etc.) are not read from STEP. The planner reams only when there
@@ -92,7 +112,8 @@ This page lists every limitation the code shows.
 
 - **LinuxCNC only.** No post processor for Fanuc, Heidenhain, Siemens, GRBL
   or other controls.
-- **G0/G1 only.** No arcs (G2/G3) in the program, no cutter radius
+- **G0/G1 only** (plus `G33.1` for tapping with a spindle encoder). No
+  arcs (G2/G3) in the program, no cutter radius
   compensation (G41/G42), no drilling cycles (G81–G83). Peck drilling is
   written out as single moves.
 - **Millimetres only** (G21) and absolute (G90). No inch programs, no G91.

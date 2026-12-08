@@ -101,7 +101,7 @@ anlegen.
     einer Notlösung
 - **Strategien** (einzeln auf markierte Features): Planfräsen, Stock-Räumen,
   Adaptives Räumen (trochoidal), Taschenfräsen, Konturfräsen, Nutfräsen,
-  Bohren, Reiben, Gewindefräsen, Fasen, Gravieren, 3D-Schruppen,
+  Bohren, Reiben, Gewindefräsen, Gewindebohren, Fasen, Gravieren, 3D-Schruppen,
   3D-Schlichten.
 - **Optionen je Operation:**
   - Schruppen und Schlichten, Aufmaß, Schlichtgänge an Boden und Wand
@@ -135,6 +135,11 @@ anlegen.
   da, bohrt der Planer mit Reibzugabe vor und reibt danach.
 - **Gewindefräsen:** innen und außen, helikal mit tangentialem An- und
   Abfahren, mehrere radiale Zustellungen und ein Leerschnitt.
+- **Gewindebohren:** mit einem Gewindebohrer ins gebohrte Kernloch, Vorschub
+  = Drehzahl × Steigung. Mit Spindelgeber als `G33.1`, sonst im
+  Ausgleichsfutter (G1, M4, G1); das wird im Maschinenprofil eingestellt.
+  Nennt die STEP-Datei das Gewinde und ist ein passender Gewindebohrer da,
+  bohrt der Planer das Kernloch und danach das Gewinde.
 - **Fasen:** geschlossene und offene Kantenzüge.
 - **Gravieren:**
   - auf der Mittellinie der Schrift, mit Pendelrampe je Lage
@@ -334,8 +339,8 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Verfahren | nur Fräsen; kein Drehen, Erodieren, Blech |
 | Import | nur STEP als CAD-Format |
 | Bahnen | 2,5D plus 3D-Schruppen in Ebenen und 3D-Schlichten (3-achsig, nur senkrechte Werkzeugachse) |
-| Bohren | Gewinde nur gefräst, kein Gewindebohren; Passungen (H7) werden nicht aus STEP gelesen |
-| NC-Export | nur LinuxCNC, nur G0/G1 in mm; keine Kreisbögen, Radiuskorrektur oder Bohrzyklen |
+| Bohren | Gewindebohren nur rechtsgängig und zylindrisch; Passungen (H7) werden nicht aus STEP gelesen |
+| NC-Export | nur LinuxCNC, nur G0/G1 in mm (G33.1 beim Gewindebohren); keine Kreisbögen, Radiuskorrektur oder Bohrzyklen |
 | Plattform | entwickelt und getestet unter Linux; Windows ungetestet, macOS nicht unterstützt |
 
 Unsichere Bahnen sperrt das Programm absichtlich, statt sie auszugeben. Alle

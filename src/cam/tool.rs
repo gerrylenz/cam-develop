@@ -25,6 +25,9 @@ pub enum ToolKind {
     /// Machine reamer: brings a pre-drilled bore to size; cuts only at its
     /// lead chamfer, never into solid material.
     Reamer,
+    /// Machine tap: cuts an internal thread into a drilled core hole; its Ø
+    /// is the nominal Ø, its pitch `thread_pitch`. Feed = rpm × pitch.
+    Tap,
 }
 
 impl ToolKind {
@@ -40,6 +43,7 @@ impl ToolKind {
             Self::CenterDrill => t!("tool.kind.center_drill"),
             Self::ThreadMill => t!("tool.kind.thread_mill"),
             Self::Reamer => t!("tool.kind.reamer"),
+            Self::Tap => t!("tool.kind.tap"),
         }
     }
 
@@ -55,6 +59,7 @@ impl ToolKind {
             Self::CenterDrill => t!("tool.kind_short.center_drill"),
             Self::ThreadMill => t!("tool.kind_short.thread_mill"),
             Self::Reamer => t!("tool.kind_short.reamer"),
+            Self::Tap => t!("tool.kind_short.tap"),
         }
     }
 
@@ -70,6 +75,7 @@ impl ToolKind {
             "center_drill" | "centerdrill" | "centre_drill" | "spot" => Some(Self::CenterDrill),
             "thread_mill" | "threadmill" | "thread mill" | "thread" => Some(Self::ThreadMill),
             "reamer" | "reibahle" | "ream" => Some(Self::Reamer),
+            "tap" | "gewindebohrer" | "tapping" => Some(Self::Tap),
             _ => None,
         }
     }
@@ -83,10 +89,10 @@ impl ToolKind {
         matches!(self, Self::Drill | Self::CenterDrill)
     }
 
-    /// Cuts only along its axis, feed given per revolution: drills and the
-    /// reamer (which needs a pre-drilled bore).
+    /// Cuts only along its axis, feed given per revolution: drills, the
+    /// reamer and the tap (both need a pre-drilled bore).
     pub fn is_axial(self) -> bool {
-        self.is_drill() || self == Self::Reamer
+        self.is_drill() || matches!(self, Self::Reamer | Self::Tap)
     }
 
     pub fn normalize(self, corner_radius: f64) -> Self {
@@ -109,10 +115,12 @@ impl ToolKind {
             Self::CenterDrill => (141, 160),
             Self::ThreadMill => (161, 180),
             Self::Reamer => (181, 200),
+            // Thread tools share the block (tool numbers end at 199).
+            Self::Tap => (161, 180),
         }
     }
 
-    pub const ALL: [ToolKind; 10] = [
+    pub const ALL: [ToolKind; 11] = [
         ToolKind::FaceMill,
         ToolKind::EndMill,
         ToolKind::BullNose,
@@ -123,6 +131,7 @@ impl ToolKind {
         ToolKind::CenterDrill,
         ToolKind::ThreadMill,
         ToolKind::Reamer,
+        ToolKind::Tap,
     ];
 }
 

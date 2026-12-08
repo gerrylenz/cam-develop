@@ -366,6 +366,18 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
         ui.end_row();
+        ui.label(t!("setup.tapping"));
+        ui.vertical(|ui| {
+            use crate::cam::tapping::TappingMode;
+            for mode in TappingMode::ALL {
+                if ui.radio(m.tapping == mode, mode.label()).clicked() && m.tapping != mode {
+                    m.tapping = mode;
+                    commit = true;
+                }
+            }
+            note(ui, t!("setup.tapping_note"));
+        });
+        ui.end_row();
         ui.label(t!("setup.retract"));
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.retract_g53_z, -2000.0, 2000.0, " mm", 0.5);

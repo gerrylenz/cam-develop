@@ -32,6 +32,10 @@ pub enum OperationKind {
     /// the adaptive core, the part silhouette above each level plus the
     /// allowance kept as an island (terraces).
     ThreeDRoughing,
+    /// Tapping a drilled core hole with a machine tap: in at rpm × pitch,
+    /// spindle reversed, out (rigid G33.1 or a floating tap holder, by the
+    /// machine profile).
+    Tapping,
 }
 
 impl OperationKind {
@@ -50,6 +54,7 @@ impl OperationKind {
             Self::Engraving => t!("operations.kind.engrave"),
             Self::Reaming => t!("operations.kind.ream"),
             Self::ThreeDRoughing => t!("operations.kind.rough3d"),
+            Self::Tapping => t!("operations.kind.tap"),
         }
     }
 }
