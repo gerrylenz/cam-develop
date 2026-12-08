@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Packs the installed build (scripts/build.sh) into an AppImage:
+#   ~/.cache/cam-develop/dist/cam-develop-<version>-x86_64.AppImage
+#
+#   bash scripts/build-appimage.sh [--build]
+#
+# --build runs scripts/build.sh first. Needs appimagetool: on PATH, in
+# $APPIMAGETOOL, or as ~/.cache/cam-develop/tools/appimagetool-x86_64.AppImage
+# (https://github.com/AppImage/appimagetool/releases).
+#
+# The AppImage holds the binary, the table and chuck STEP models, the Open
+# CASCADE resource files, LICENSE, NOTICE and the icon. It runs on systems
+# with at least the glibc of the build machine.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/cam-develop"
+DIST="$CACHE/dist"
+
+if [[ "${1:-}" == "--build" ]]; then
+  bash "$ROOT/scripts/build.sh"
+fi
+
+BIN="$DIST/cam-develop"
+[[ -x "$BIN" ]] || { echo "Kein Build unter $BIN — zuerst bash scripts/build.sh" >&2; exit 1; }
+
+TOOL="${APPIMAGETOOL:-}"
+if [[ -z "$TOOL" ]]; then
+  if command -v appimagetool >/dev/null; then
+    TOOL="$(command -v appimagetool)"
+  elif [[ -x "$CACHE/tools/appimagetool-x86_64.AppImage" ]]; then
+    TOOL="$CACHE/tools/appimagetool-x86_64.AppImage"
+  fi
+fi
+if [[ -z "$TOOL" ]]; then
+  cat >&2 <<EOF
+appimagetool fehlt. Einmal herunterladen:
+  mkdir -p $CACHE/tools
+  curl -L -o $CACHE/tools/appimagetool-x86_64.AppImage \\
+    https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+  chmod +x $CACHE/tools/appimagetool-x86_64.AppImage
+EOF
+  exit 1
+fi
+
+# Version as in the title bar: major.minor from Cargo.toml, build number.
+VERSION_MM="$(sed -n 's/^version = "\([0-9]*\)\.\([0-9]*\)\..*/\1.\2/p' "$ROOT/Cargo.toml" | head -1)"
+BUILD="$(tr -cd '0-9' <"$CACHE/build_number" 2>/dev/null || echo 0)"
+VERSION="$VERSION_MM.$BUILD"
+
+OCCT_SRC="${OCCT_SRC:-$HOME/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/occt-sys-7.8.1/OCCT}"
+
+APPDIR="$CACHE/appimage/cam-develop.AppDir"
+rm -rf "$APPDIR"
+mkdir -p "$APPDIR/usr/bin/assets" "$APPDIR/usr/share/occt" "$APPDIR/usr/share/doc/cam-develop"
+
+cp "$BIN" "$APPDIR/usr/bin/cam-develop"
+cp "$ROOT/assets/tisch.step" "$ROOT/assets/futter_k11_100.step" "$APPDIR/usr/bin/assets/"
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APPDIR/usr/share/doc/cam-develop/"
+if [[ -d "$OCCT_SRC/src" ]]; then
+  for d in StdResource XSTEPResource XCAFResource SHMessage UnitsAPI XmlOcafResource Shaders; do
+    [[ -d "$OCCT_SRC/src/$d" ]] && cp -r "$OCCT_SRC/src/$d" "$APPDIR/usr/share/occt/"
+  done
+  [[ -f "$OCCT_SRC/LICENSE_LGPL_21.txt" ]] && cp "$OCCT_SRC/LICENSE_LGPL_21.txt" "$APPDIR/usr/share/doc/cam-develop/OCCT-LICENSE_LGPL_21.txt"
+  [[ -f "$OCCT_SRC/OCCT_LGPL_EXCEPTION.txt" ]] && cp "$OCCT_SRC/OCCT_LGPL_EXCEPTION.txt" "$APPDIR/usr/share/doc/cam-develop/"
+else
+  echo "Warnung: OCCT-Ressourcen nicht gefunden ($OCCT_SRC)" >&2
+fi
+
+convert -background none -density 384 "$ROOT/assets/icons/ribbon/strat_pocket.svg" \
+  -resize 256x256 "$APPDIR/cam-develop.png"
+ln -s cam-develop.png "$APPDIR/.DirIcon"
+
+cat >"$APPDIR/cam-develop.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=cam-develop
+Comment=CAM for milling machines (STEP → LinuxCNC)
+Comment[de]=CAM für Fräsmaschinen (STEP → LinuxCNC)
+Exec=cam-develop %f
+Icon=cam-develop
+Categories=Graphics;Engineering;
+MimeType=model/step;application/step;
+Terminal=false
+EOF
+
+cat >"$APPDIR/AppRun" <<'EOF'
+#!/usr/bin/env bash
+HERE="$(dirname "$(readlink -f "$0")")"
+OCCT="$HERE/usr/share/occt"
+export CSF_OCCTResourcePath="$OCCT"
+export CSF_StandardDefaults="$OCCT/StdResource"
+export CSF_PluginDefaults="$OCCT/StdResource"
+export CSF_XCAFDefaults="$OCCT/XCAFResource"
+export CSF_STEPDefaults="$OCCT/XSTEPResource"
+export CSF_SHMessage="$OCCT/SHMessage"
+export CSF_UnitsDefinition="$OCCT/UnitsAPI/Units.dat"
+export CSF_XmlOcafResource="$OCCT/XmlOcafResource"
+export CSF_ShadersDirectory="$OCCT/Shaders"
+exec "$HERE/usr/bin/cam-develop" "$@"
+EOF
+chmod +x "$APPDIR/AppRun"
+
+OUT="$DIST/cam-develop-$VERSION-x86_64.AppImage"
+rm -f "$OUT"
+ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream "$APPDIR" "$OUT"
+ls -lh "$OUT"
