@@ -241,8 +241,8 @@ pub fn generate_zlevel_in(
                 let l = frame.local(tip);
                 let into_part = top
                     .as_ref()
-                    .and_then(|m| m.drop_cutter(l.x, l.y, tool_radius, params.corner(tool_radius)))
-                    .is_some_and(|z| z > l.z + GOUGE_SPLIT_TOL_MM);
+                    .and_then(|m| m.penetration(l.x, l.y, l.z, tool_radius, params.corner(tool_radius), GOUGE_LATERAL_TOL_MM))
+                    .is_some_and(|d| d > GOUGE_SPLIT_TOL_MM);
                 (n.normalize_or_zero().dot(spindle) > -UNDERCUT_COS && !into_part).then_some((q, tip))
             })
             .collect();
@@ -274,10 +274,15 @@ pub fn generate_zlevel_in(
     }
 }
 
-/// A Z-level tip this far below the cutter dropped on the part cuts into
-/// another face: the pass is split there [mm] (the map stands proud of steep
-/// walls by tenths).
+/// The part reaching this far into the cutter at a Z-level tip (along the
+/// axis) cuts into another face: the pass is split there [mm] (the map
+/// stands proud of steep walls by tenths).
 const GOUGE_SPLIT_TOL_MM: f64 = 0.5;
+
+/// Outer ring of the cutter the split check leaves out [mm]: the face the
+/// pass runs along (a wall touched by the side of the ball) lies there, and
+/// the map's cells reach into it by their size.
+const GOUGE_LATERAL_TOL_MM: f64 = 0.3;
 
 /// Probed points per face for its material side.
 const SIDE_PROBES_PER_FACE: usize = 3;

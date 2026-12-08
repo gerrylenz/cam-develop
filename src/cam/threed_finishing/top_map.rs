@@ -127,6 +127,40 @@ impl TopMap {
         }
         best.is_finite().then_some(best)
     }
+
+    /// How far the part reaches into a cutter (radius `r`, corner `rc`)
+    /// whose tip stands at the local point (`x`, `y`, `tip_z`) [mm] along the
+    /// axis; `None` where nothing reaches into it. Cells count at their
+    /// centre and only within `r − lateral_tol`: beside a steep wall the
+    /// profile rises almost vertically, so a cell a tenth too near
+    /// ([`Self::drop_cutter`]'s safe side) would read as millimetres deep.
+    pub fn penetration(&self, x: f64, y: f64, tip_z: f64, r: f64, rc: f64, lateral_tol: f64) -> Option<f64> {
+        let reach = (r - lateral_tol).max(0.0);
+        let i0 = (((x - reach - self.x0) / self.cell).floor().max(0.0)) as usize;
+        let j0 = (((y - reach - self.y0) / self.cell).floor().max(0.0)) as usize;
+        let i1 = (((x + reach - self.x0) / self.cell).ceil() as isize).clamp(-1, self.nx as isize - 1);
+        let j1 = (((y + reach - self.y0) / self.cell).ceil() as isize).clamp(-1, self.ny as isize - 1);
+        if i1 < 0 || j1 < 0 {
+            return None;
+        }
+        let mut best = f64::NEG_INFINITY;
+        for j in j0..=j1 as usize {
+            let cy = self.y0 + (j as f64 + 0.5) * self.cell;
+            for i in i0..=i1 as usize {
+                let z = self.z[j * self.nx + i];
+                if z == f64::NEG_INFINITY {
+                    continue;
+                }
+                let cx = self.x0 + (i as f64 + 0.5) * self.cell;
+                let d = (cx - x).hypot(cy - y);
+                if d > reach {
+                    continue;
+                }
+                best = best.max(z - (tip_z + profile_height(d, r, rc)));
+            }
+        }
+        (best > 0.0).then_some(best)
+    }
 }
 
 #[cfg(test)]
@@ -135,6 +169,26 @@ mod tests {
 
     /// A square plate 10×10 at z 5: a flat cutter beside it stands on it as
     /// soon as it overlaps, not beyond (the plane does not continue).
+    /// A block 10×10×6: a ball Ø6 touching its wall low down is not in the
+    /// part (the drop from above stands far higher there); 1 mm into the
+    /// wall it is.
+    #[test]
+    fn ball_beside_a_wall_does_not_penetrate() {
+        let (lo, hi) = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(10.0, 10.0, 6.0));
+        let c = |x: f64, y: f64, z: f64| DVec3::new(x, y, z);
+        let quad = |a: DVec3, b: DVec3, cc: DVec3, d: DVec3| [[a, b, cc], [a, cc, d]];
+        let mut tris = Vec::new();
+        tris.extend(quad(c(lo.x, lo.y, hi.z), c(hi.x, lo.y, hi.z), c(hi.x, hi.y, hi.z), c(lo.x, hi.y, hi.z)));
+        tris.extend(quad(c(hi.x, lo.y, lo.z), c(hi.x, hi.y, lo.z), c(hi.x, hi.y, hi.z), c(hi.x, lo.y, hi.z)));
+        let m = TopMap::from_triangles(&tris).unwrap();
+        // Ball centre 3 off the wall x 10, tip at z 1.
+        let drop = m.drop_cutter(13.0, 5.0, 3.0, 3.0).unwrap();
+        assert!(drop > 1.5, "the drop stands high beside the wall: {drop}");
+        assert_eq!(m.penetration(13.0, 5.0, 1.0, 3.0, 3.0, 0.3), None);
+        let p = m.penetration(12.0, 5.0, 1.0, 3.0, 3.0, 0.3).expect("1 mm into the wall");
+        assert!(p > 1.0, "{p}");
+    }
+
     #[test]
     fn drop_on_a_plate_stops_at_its_edge() {
         let (a, b, c, d) =
