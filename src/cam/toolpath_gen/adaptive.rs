@@ -69,7 +69,8 @@ pub(crate) fn from_paths64(p: &clipper2_rust::Paths64) -> Vec<Vec<(f64, f64)>> {
 }
 
 /// Robust polygon offset (Clipper2, pure Rust): closed rings grown
-/// (`delta` > 0) or shrunk (< 0); round joins (arc tolerance 0.01 mm) or
+/// (`delta` > 0) or shrunk (< 0); round joins (arc tolerance
+/// `CIRCLE_SAGITTA_MM`, fine enough for G2/G3 output) or
 /// mitred (limit 2). Several rings may result.
 pub fn offset(rings: &[Vec<(f64, f64)>], delta: f64, round_joins: bool) -> Vec<Vec<(f64, f64)>> {
     use clipper2_rust::{EndType, JoinType};
@@ -94,7 +95,7 @@ pub fn offset(rings: &[Vec<(f64, f64)>], delta: f64, round_joins: bool) -> Vec<V
         }
         return from_paths64(&clipper2_rust::union_subjects_64(&p, clipper2_rust::FillRule::Positive));
     }
-    let out = clipper2_rust::inflate_paths_64(&to_paths64(rings), delta * POLY_SCALE, jt, EndType::Polygon, 2.0, 0.01 * POLY_SCALE);
+    let out = clipper2_rust::inflate_paths_64(&to_paths64(rings), delta * POLY_SCALE, jt, EndType::Polygon, 2.0, super::CIRCLE_SAGITTA_MM * POLY_SCALE);
     from_paths64(&out)
 }
 

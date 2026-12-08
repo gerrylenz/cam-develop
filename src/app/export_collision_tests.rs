@@ -1775,6 +1775,54 @@ fn reaming_after_undersized_drilling() {
     assert!(r.toolpath_id.is_none(), "reaming without pre-drilling released: {:?}", r.strategy_notes);
 }
 
+/// Kreisbögen (accepted 2026-12-08): with the machine set to arcs, the
+/// gallery program writes its circles and helices as G2 / G3; the program
+/// check reads them back against the released moves, and the program is
+/// much shorter. Without the setting no arc.
+#[test]
+fn arcs_in_the_program() {
+    let mut s = gallery_state();
+    let doc = s.document.as_mut().unwrap();
+    s.cam_engine.run_recognition(doc).unwrap();
+    let bounds = doc.bounding_box;
+    s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
+    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    // Pockets, slots, contours and drillings from above (the tilted
+    // face of the gallery needs 3+2 and is not exported).
+    let with_path: Vec<_> = s
+        .cam_engine
+        .operations
+        .iter()
+        .filter(|o| o.toolpath_id.is_some() && o.approach.z > 0.999)
+        .filter(|o| matches!(o.kind, OperationKind::PocketMilling | OperationKind::SlotMilling | OperationKind::ContourMilling | OperationKind::Drilling))
+        .map(|o| o.id)
+        .collect();
+    assert!(with_path.len() >= 5, "{with_path:?}");
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = with_path.contains(&o.id);
+    }
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+    let dir = tempfile::tempdir().unwrap();
+    let export = |s: &mut AppState, on: bool, name: &str| -> String {
+        s.cam.tool_library.machine.arcs = on;
+        let out = dir.path().join(name);
+        let mut d = SaveTo(out.clone());
+        commands::run("export.program", s, &mut CommandCtx::new(&mut d, false));
+        std::fs::read_to_string(&out).unwrap_or_else(|_| panic!("{}", s.status))
+    };
+    let plain = export(&mut s, false, "g1.nc");
+    let arcs = export(&mut s, true, "bogen.nc");
+    let n_arc = arcs.lines().filter(|l| l.starts_with("G2 ") || l.starts_with("G3 ")).count();
+    assert!(!plain.lines().any(|l| l.starts_with("G2 ") || l.starts_with("G3 ")));
+    assert!(n_arc > 10, "{n_arc}");
+    assert!(arcs.lines().filter(|l| l.starts_with("G2 ") || l.starts_with("G3 ")).all(|l| l.contains(" I") && l.contains(" J")));
+    let (a, b) = (arcs.lines().count(), plain.lines().count());
+    eprintln!("arcs: {n_arc}, lines {a} instead of {b}");
+    // Circles, helices and round outlines tessellated finely enough: most
+    // of the program becomes arcs (measured: 5752 of 37588 lines).
+    assert!(a * 4 < b, "{a} vs {b}");
+}
+
 /// Bohrzyklen (accepted 2026-12-08): with the machine set to drilling
 /// cycles, the gallery's drillings leave the NC program as `G98 G81` /
 /// `G98 G83 … R Q` each closed by `G80`; the program check expands them as

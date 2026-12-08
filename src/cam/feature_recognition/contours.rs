@@ -287,7 +287,7 @@ fn notched_top_silhouette(
         .iter()
         .filter(|f| f.surface_kind.is_planar() && f.normal.normalize_or_zero().dot(n) < -0.999)
         .max_by(|a, b| a.area.total_cmp(&b.area))?;
-    let (outer, _) = face_wire_polylines(body, bottom.local_index, 0.05).ok()?;
+    let (outer, _) = face_wire_polylines(body, bottom.local_index, super::wire_poly::DEFAULT_CHORD_TOL_MM).ok()?;
     if outer.len() < 3 {
         return None;
     }
@@ -444,7 +444,7 @@ pub fn recognize_contours(
         let edge_ids = face.edge_ids.clone();
         let mut outer_poly = Vec::new();
         let mut inner_polys = Vec::new();
-        if let Ok((outer, inners)) = face_wire_polylines(body, face.local_index, 0.05) {
+        if let Ok((outer, inners)) = face_wire_polylines(body, face.local_index, super::wire_poly::DEFAULT_CHORD_TOL_MM) {
             if outer.len() >= 3 {
                 outer_poly = outer;
                 inner_polys = inners;
@@ -653,7 +653,7 @@ pub fn recognize_contours(
                         .unwrap_or_else(|| {
                             (face.center.dot(face_n) - other.center.dot(face_n)).max(0.0)
                         });
-                if let Ok((outer, inners)) = face_wire_polylines(body, other.local_index, 0.05) {
+                if let Ok((outer, inners)) = face_wire_polylines(body, other.local_index, super::wire_poly::DEFAULT_CHORD_TOL_MM) {
                     if outer.len() >= 3 {
                         inner.boundary_polyline = outer;
                         inner.inner_boundary_polylines = inners;

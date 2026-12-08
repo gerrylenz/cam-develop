@@ -209,6 +209,9 @@ anlegen.
 - **Werkzeugwechsel:** manuell mit M0 und Meldung, oder `T… M6` mit `G43 H…`.
 - **3+1:** `G0 A…` mit Lösen und Klemmen. Die Achse dreht nur bei stehender
   Spindel und zurückgezogenem Werkzeug.
+- **Kreisbögen** (im Maschinenprofil einschaltbar): Kreise, Helices und runde
+  Konturen gehen als `G2`/`G3` mit `I J` ins Programm, höchstens 0,007 mm
+  neben der geprüften Bahn. Das Programm wird damit deutlich kürzer.
 
 ### Projekt und Bedienung
 
@@ -341,7 +344,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Import | nur STEP als CAD-Format |
 | Bahnen | 2,5D plus 3D-Schruppen in Ebenen und 3D-Schlichten (3-achsig, nur senkrechte Werkzeugachse) |
 | Bohren | Gewindebohren nur rechtsgängig und zylindrisch; Passungen (H7) werden nicht aus STEP gelesen |
-| NC-Export | nur LinuxCNC, G0/G1 in mm (dazu G33.1 beim Gewindebohren, G81/G83 als Bohrzyklen); keine Kreisbögen oder Radiuskorrektur |
+| NC-Export | nur LinuxCNC, in mm; G0/G1, auf Wunsch G2/G3 und G81/G83, G33.1 beim Gewindebohren; keine Radiuskorrektur |
 | Plattform | entwickelt und getestet unter Linux; Windows ungetestet, macOS nicht unterstützt |
 
 Unsichere Bahnen sperrt das Programm absichtlich, statt sie auszugeben. Alle

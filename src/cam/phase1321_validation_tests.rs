@@ -69,7 +69,7 @@ mod tests {
     fn phase1321_sagitta_formula_and_trochoid_lock() {
         let src = include_str!("toolpath_gen/strategies.rs");
         assert!(
-            src.contains("let n_arc = 12usize"),
+            src.contains("let n_arc = super::circle_steps("),
             "adaptive trochoid chord count changed; update ADAPTIVE_TROCHOID_CHORD_COUNT"
         );
         let arc_src = include_str!("toolpath_arc.rs");

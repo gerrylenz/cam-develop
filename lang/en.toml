@@ -2062,6 +2062,9 @@ tapping_note = "With a spindle encoder (index): G33.1. Without: floating tap hol
 drill_cycles = "Drilling cycles"
 drill_cycles_on = "Write drilling as G81 / G83"
 drill_cycles_note = "Otherwise single G0/G1. G83 retracts to R between pecks and rapids back to G83_PECK_CLEARANCE (INI) above the depth reached — the value must be positive and smaller than the peck."
+arcs = "Arcs"
+arcs_on = "Write circles and helices as G2 / G3"
+arcs_note = "Otherwise single G1. An arc replaces only moves it stays within 0.007 mm of (less than the path blending G64 P0.01)."
 
 [setup.page]
 machine = "Machine and axes"

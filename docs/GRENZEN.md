@@ -117,10 +117,17 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 - **Nur LinuxCNC.** Kein Postprozessor für Fanuc, Heidenhain, Siemens, GRBL
   oder andere Steuerungen.
-- **Nur G0/G1**, dazu `G33.1` beim Gewindebohren mit Spindelgeber und
-  `G81`/`G83` als Bohrzyklen, wenn das im Maschinenprofil eingeschaltet
-  ist. Keine Kreisbögen (G2/G3) im Programm, keine Fräserradiuskorrektur
-  (G41/G42).
+- **G0/G1**, dazu `G33.1` beim Gewindebohren mit Spindelgeber; `G2`/`G3`
+  und `G81`/`G83`, wenn das im Maschinenprofil eingeschaltet ist. Keine
+  Fräserradiuskorrektur (G41/G42).
+- **Kreisbögen nur in XY** (G17), mit Mittelpunkt `I J`, auf Wunsch
+  helikal. Kein `R`, kein voller Kreis (`P`), kein Bogen über 350°. Die
+  Bahnen bleiben intern Polygone. Ein Bogen ersetzt eine Folge von
+  Vorschüben nur, wenn jeder Punkt höchstens 0,002 mm und jede Sehne
+  höchstens 0,005 mm vom Bogen entfernt liegt. Dafür werden Kreise feiner
+  zerlegt (0,004 mm Sehnenfehler), auch die Konturen aus der STEP-Datei (außer an Fasen); das
+  macht Bahnen ohne Bögen länger. Ellipsen, Splines und Freiformbahnen
+  bleiben Geraden.
 - **Bohrzyklen nur G81 und G83**, immer mit G98 (zurück auf die
   Starthöhe) und danach G80; kein G73 (Spanbruch), keine Zyklen beim Reiben
   oder Helixbohren. Wie weit G83 nach dem Ausspanen im Eilgang wieder in die

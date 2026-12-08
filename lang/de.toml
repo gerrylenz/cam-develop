@@ -2062,6 +2062,9 @@ tapping_note = "Mit Spindelgeber (Index): G33.1. Ohne: Ausgleichsfutter, G1 hine
 drill_cycles = "Bohrzyklen"
 drill_cycles_on = "Bohren als G81 / G83 ausgeben"
 drill_cycles_note = "Sonst einzelne G0/G1. G83 fährt zwischen den Zustellungen auf R und im Eilgang zurück bis G83_PECK_CLEARANCE (INI) über die erreichte Tiefe — der Wert muss positiv und kleiner als die Zustellung sein."
+arcs = "Kreisbögen"
+arcs_on = "Kreise und Helixe als G2 / G3 ausgeben"
+arcs_note = "Sonst einzelne G1. Ein Bogen ersetzt nur Bewegungen, von denen er höchstens 0,007 mm abweicht (weniger als die Bahnglättung G64 P0.01)."
 
 [setup.page]
 machine = "Maschine und Achsen"

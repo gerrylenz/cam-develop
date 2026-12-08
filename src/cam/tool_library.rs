@@ -190,6 +190,9 @@ pub struct MachineProfile {
     /// NC program: drilling written as G81 / G83 cycles (else G0/G1).
     #[serde(default)]
     pub drill_cycles: bool,
+    /// NC program: runs on a circle or helix written as G2 / G3.
+    #[serde(default)]
+    pub arcs: bool,
 }
 
 /// Flange / collar of a holder as measured [mm] (mounts without a source).
@@ -294,6 +297,8 @@ struct MachineProfileFile {
     tapping: crate::cam::tapping::TappingMode,
     #[serde(default)]
     drill_cycles: bool,
+    #[serde(default)]
+    arcs: bool,
 }
 
 impl From<MachineProfileFile> for MachineProfile {
@@ -326,6 +331,7 @@ impl From<MachineProfileFile> for MachineProfile {
             rotary_unclamp: f.rotary_unclamp,
             tapping: f.tapping,
             drill_cycles: f.drill_cycles,
+            arcs: f.arcs,
         }
     }
 }
@@ -407,6 +413,7 @@ impl Default for MachineProfile {
             rotary_unclamp: String::new(),
             tapping: Default::default(),
             drill_cycles: false,
+            arcs: false,
         }
     }
 }

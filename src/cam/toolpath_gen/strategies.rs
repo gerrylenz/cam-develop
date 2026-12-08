@@ -985,7 +985,8 @@ pub(crate) fn adaptive_clear_trochoid_ex(
     let mut z = if z_top > 1e-6 { z_top } else { sd };
     let mut any = false;
     let mut last_xy = (x0, y0);
-    let n_arc = 12usize;
+    // Loops and the helix circles about them: chords fine enough for arcs.
+    let n_arc = super::circle_steps(loop_r.max(0.5 * crate::cam::entry_calc::preferred_helix_path_d(&job.tool)), 2.0 * PI, 12);
     loop {
         // M65: material top at the loops before this level (stock top, then
         // the previous level the same loops cleared).
@@ -2700,7 +2701,7 @@ fn stepped_helix_down(
     to_z: f64,
     keepouts: &[KeepOut],
 ) {
-    let per_turn = 24usize;
+    let per_turn = super::circle_steps(hr, 2.0 * PI, 24);
     let slope = b.slope_or(super::links::RAMP_SLOPE);
     // M81: the guard judges a helix by the accepted criteria (ramping angle,
     // helix Ø), so it goes down to the level in one run (≤ stepdown).
@@ -2916,7 +2917,7 @@ fn helix_down_about_inner(b: &mut PathBuilder, cx: f64, cy: f64, rh: f64, z_from
     let drop = (z_from - z_to).max(0.0);
     let circ = 2.0 * PI * rh;
     let turns = (drop / b.slope_or(super::links::RAMP_SLOPE) / circ).ceil().max(1.0);
-    let per_turn = 24usize;
+    let per_turn = super::circle_steps(rh, 2.0 * PI, 24);
     let steps = (turns as usize) * per_turn;
     for i in 1..=steps {
         let t = i as f64 / steps as f64;
@@ -3161,7 +3162,7 @@ pub(crate) fn pocket_spiral(
         return Err(ToolpathGenError::InvalidGeometry);
     }
     let turns = (r_outer / so).ceil().max(1.0);
-    let steps = ((turns * 24.0) as usize).clamp(24, 360);
+    let steps = super::circle_steps(r_outer, turns * 2.0 * PI, 24);
     let mut linker = PocketLinker::new(job, retract, z_top, keepouts_xy(job, b));
     // M36: entry helix around the centre stays inside the spiral's own area.
     // M81: at least the tool's minimum helix Ø where the region allows it.
@@ -3179,8 +3180,9 @@ pub(crate) fn pocket_spiral(
             linker.cut_to(b, rad * ang.cos(), rad * ang.sin());
         }
         // Finish ring at outer radius.
-        for i in 0..=24 {
-            let ang = 2.0 * PI * (i as f64) / 24.0;
+        let ring = super::circle_steps(r_outer, 2.0 * PI, 24);
+        for i in 0..=ring {
+            let ang = 2.0 * PI * (i as f64) / (ring as f64);
             linker.cut_to(b, r_outer * ang.cos(), r_outer * ang.sin());
         }
     }
@@ -4067,7 +4069,8 @@ fn pocket_clear_area(
                 KeepOut::Circle { cx, cy, r: rk } => {
                     let rc = rk + ISLAND_CONTOUR_EPS_MM;
                     let n = ((std::f64::consts::TAU * rc / (so * 0.5).max(0.5)).ceil() as usize)
-                        .clamp(24, 720);
+                        .clamp(24, 720)
+                        .max(super::circle_steps(rc, std::f64::consts::TAU, 24));
                     vec![(0..=n)
                         .map(|i| {
                             let a = std::f64::consts::TAU * i as f64 / n as f64;
@@ -5276,7 +5279,7 @@ pub(crate) fn helix_bore(
     // M81: per level ≤ stepdown (the helix is judged by ramping angle and Ø).
     let dz_max = stepdown(job).max(0.05);
     let circle = |b: &mut PathBuilder, rr: f64, z: f64| {
-        let n = ((2.0 * PI * rr / 0.5).ceil() as usize).clamp(24, 360);
+        let n = super::circle_steps(rr, 2.0 * PI, 24);
         // M81: tool-centre feed of the internal circle.
         b.begin_circle(rr);
         for i in 1..=n {
@@ -5295,7 +5298,7 @@ pub(crate) fn helix_bore(
         // Helix on r1: slope ≤ RAMP_SLOPE, whole turns ending at angle 0.
         let drop = z - next;
         let turns = (drop / b.slope_or(super::links::RAMP_SLOPE) / (2.0 * PI * r1)).ceil().max(1.0);
-        let per_turn = ((2.0 * PI * r1 / 0.5).ceil() as usize).clamp(24, 360);
+        let per_turn = super::circle_steps(r1, 2.0 * PI, 24);
         let steps = turns as usize * per_turn;
         b.begin_entry();
         b.begin_circle(r1);
@@ -5563,7 +5566,7 @@ fn helix_entry_inner(
     // ramping angle.
     let slope = b.slope_or(super::links::RAMP_SLOPE);
     let turns = 2.0_f64.max(((z_start - z_target) / (slope * 2.0 * PI * r)).ceil());
-    let steps = ((turns * 16.0) as usize).clamp(16, 20_000);
+    let steps = (turns as usize * super::circle_steps(r, 2.0 * PI, 16)).clamp(16, 200_000);
 
     let role = entry_role(job);
     entry_approach(job, b, r, 0.0, z_start, clear);

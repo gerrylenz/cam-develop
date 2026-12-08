@@ -112,9 +112,16 @@ This page lists every limitation the code shows.
 
 - **LinuxCNC only.** No post processor for Fanuc, Heidenhain, Siemens, GRBL
   or other controls.
-- **G0/G1 only**, plus `G33.1` for tapping with a spindle encoder and
-  `G81`/`G83` drilling cycles when switched on in the machine profile. No
-  arcs (G2/G3) in the program, no cutter radius compensation (G41/G42).
+- **G0/G1**, plus `G33.1` for tapping with a spindle encoder; `G2`/`G3`
+  and `G81`/`G83` when switched on in the machine profile. No cutter radius
+  compensation (G41/G42).
+- **Arcs only in XY** (G17), with the centre as `I J`, optionally helical.
+  No `R`, no full circle (`P`), no arc over 350°. Internally the toolpaths
+  stay polygons. An arc replaces a run of feed moves only when every point
+  is within 0.002 mm and every chord within 0.005 mm of the arc. For this,
+  circles are split more finely (0.004 mm chord error), the outlines from
+  the STEP file too (except at chamfers); that makes toolpaths without arcs longer. Ellipses,
+  splines and freeform toolpaths stay lines.
 - **Drilling cycles G81 and G83 only**, always with G98 (back to the start
   height) and G80 after; no G73 (chip breaking), no cycles for reaming or
   helix boring. How far G83 rapids back into the hole after clearing the

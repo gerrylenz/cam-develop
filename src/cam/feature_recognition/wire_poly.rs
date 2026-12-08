@@ -5,8 +5,10 @@ use crate::scene::object_id::EdgeId;
 use glam::DVec3;
 use std::f64::consts::PI;
 
-/// Default max chordal deviation [mm] for circle/arc tessellation.
-pub const DEFAULT_CHORD_TOL_MM: f64 = 0.05;
+/// Default max chordal deviation [mm] for circle/arc tessellation: as fine
+/// as the toolpaths' own circles, so the export can write the paths along
+/// these outlines as arcs (G2/G3).
+pub const DEFAULT_CHORD_TOL_MM: f64 = crate::cam::toolpath_gen::CIRCLE_SAGITTA_MM;
 
 /// All closed boundary loops from the given edges (outer + inners), each closed
 /// (first≈last). Sorted largest-first by approximate XY area.

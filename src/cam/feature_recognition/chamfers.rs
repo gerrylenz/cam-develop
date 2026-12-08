@@ -21,7 +21,11 @@ use crate::cad::geometry::{CadBody, CadDocument, CadFace, CadSurfaceKind};
 use crate::cad::topology_query::face_wire_polylines;
 use crate::cam::feature::{CamFeature, ChamferGeom, FeatureKind, RecognitionStatus};
 use crate::cam::feature_recognition::graph::{Convexity, FaceGraph};
-use crate::cam::feature_recognition::wire_poly::DEFAULT_CHORD_TOL_MM;
+/// Chord tolerance of the wires a chamfer is found on [mm]: coarser than
+/// [`crate::cam::feature_recognition::wire_poly::DEFAULT_CHORD_TOL_MM`]. Finer
+/// wire points fall between the mesh boxes of free-form transition faces
+/// and would split a closed chamfer into open runs.
+const CHAMFER_CHORD_TOL_MM: f64 = 0.05;
 use crate::scene::object_id::{FaceId, FeatureId, IdGenerator};
 use glam::DVec3;
 use std::collections::{HashMap, HashSet};
@@ -226,7 +230,7 @@ fn group_features_opt(
     tops.dedup_by_key(|f| f.id.0);
     let top = tops.iter().copied().max_by(|a, b| a.area.total_cmp(&b.area))?;
     let (outer, inners) = if tops.len() == 1 {
-        face_wire_polylines(body, top.local_index, DEFAULT_CHORD_TOL_MM).ok()?
+        face_wire_polylines(body, top.local_index, CHAMFER_CHORD_TOL_MM).ok()?
     } else {
         top_union_wires(body, &tops, z_hi)?
     };
@@ -372,7 +376,7 @@ pub(crate) fn top_union_wires(body: &CadBody, tops: &[&CadFace], z: f64) -> Opti
     let mut outers = Vec::new();
     let mut holes = Vec::new();
     for f in tops {
-        let (o, ins) = face_wire_polylines(body, f.local_index, DEFAULT_CHORD_TOL_MM).ok()?;
+        let (o, ins) = face_wire_polylines(body, f.local_index, CHAMFER_CHORD_TOL_MM).ok()?;
         let mut o = xy(&o);
         if signed_area(&o) < 0.0 {
             o.reverse();

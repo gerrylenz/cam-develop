@@ -127,7 +127,8 @@ be edited, excluded or added by hand in the browser.
   - wall finishing passes
 - **Contour:** arc lead-in, ramp, tabs, optional adaptive profiling.
 - **Drilling:**
-  - peck drilling with chip breaking
+  - peck drilling with chip clearing (retract above the hole); optionally as
+    drilling cycle G81/G83 in the program
   - helical boring with an end mill when no suitable drill is available
 - **Reaming:** with a reamer into the pre-drilled hole, in and out at feed.
   If there is no drill of the hole size but a reamer, the planner pre-drills
@@ -203,6 +204,9 @@ be edited, excluded or added by hand in the browser.
 - **Tool change:** manual with M0 and a message, or `T… M6` with `G43 H…`.
 - **3+1:** `G0 A…` with unclamping and clamping. The axis turns only with the
   spindle stopped and the tool retracted.
+- **Arcs** (switched on in the machine profile): circles, helices and round
+  outlines go into the program as `G2`/`G3` with `I J`, at most 0.007 mm off
+  the checked path. The program gets much shorter.
 
 ### Project and user interface
 
@@ -333,7 +337,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Import | STEP is the only CAD format |
 | Toolpaths | 2.5D plus 3D roughing in levels and 3D finishing (3-axis, vertical tool axis only) |
 | Drilling | threads are milled only, no tapping; fits (H7) are not read from STEP |
-| NC export | LinuxCNC only, only G0/G1 in mm; no arcs, cutter compensation or drilling cycles |
+| NC export | LinuxCNC only, in mm; G0/G1, optionally G2/G3 and G81/G83, G33.1 for tapping; no cutter compensation |
 | Platform | developed and tested on Linux; Windows untested, macOS not supported |
 
 The program blocks uncertain toolpaths on purpose instead of writing them out.

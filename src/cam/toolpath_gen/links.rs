@@ -393,8 +393,8 @@ impl PocketLinker {
     /// Helix of radius `rh` around `(cx, cy)` from `h0` down to the layer
     /// (slope [`RAMP_SLOPE`]), one full circle at layer height, back to centre.
     fn helix_down(&mut self, b: &mut PathBuilder, cx: f64, cy: f64, h0: f64, rh: f64) {
-        const SEG: usize = 24;
-        let dh = 2.0 * std::f64::consts::PI * rh / SEG as f64 * b.slope_or(RAMP_SLOPE);
+        let seg = super::circle_steps(rh, std::f64::consts::TAU, 24);
+        let dh = 2.0 * std::f64::consts::PI * rh / seg as f64 * b.slope_or(RAMP_SLOPE);
         b.push_local_role(
             DVec3::new(cx + rh, cy, h0),
             MotionType::Feed,
@@ -407,15 +407,15 @@ impl PocketLinker {
         while h > self.z + 1e-9 && k < 100_000 {
             k += 1;
             h = (h - dh).max(self.z);
-            let a = 2.0 * std::f64::consts::PI * (k % SEG) as f64 / SEG as f64;
+            let a = 2.0 * std::f64::consts::PI * (k % seg) as f64 / seg as f64;
             b.push_local_role(
                 DVec3::new(cx + rh * a.cos(), cy + rh * a.sin(), h),
                 MotionType::Feed,
                 MoveRole::Plunge,
             );
         }
-        for i in 1..=SEG {
-            let a = 2.0 * std::f64::consts::PI * ((k + i) % SEG) as f64 / SEG as f64;
+        for i in 1..=seg {
+            let a = 2.0 * std::f64::consts::PI * ((k + i) % seg) as f64 / seg as f64;
             b.push_local_role(
                 DVec3::new(cx + rh * a.cos(), cy + rh * a.sin(), self.z),
                 MotionType::Feed,

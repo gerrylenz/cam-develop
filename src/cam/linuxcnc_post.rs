@@ -19,7 +19,9 @@
 //! - drilling cycles (machine setting): a drill's rapid to R, pecks with
 //!   rapids to R and back, feed to the bottom and rapid back to the start
 //!   height become `G98 G81` / `G98 G83 … R… Q…` and `G80`, when they are
-//!   exactly the cycle (see `drill_cycle`); otherwise the moves stay.
+//!   exactly the cycle (see `drill_cycle`); otherwise the moves stay;
+//! - arcs (machine setting): runs of feed moves on a circle or helix
+//!   become `G2` / `G3 … I J` within the tolerances of `arc_fit`.
 
 use crate::cam::export_fidelity::{PLANE_LINE, comment_text};
 
@@ -41,6 +43,44 @@ pub struct LinuxCncPost {
     pub tapping: Option<(crate::cam::tapping::TappingMode, f64)>,
     /// A drill on a machine set to drilling cycles: write G81 / G83.
     pub drill_cycles: bool,
+    /// Write runs on a circle or helix as G2 / G3.
+    pub arcs: bool,
+}
+
+/// Largest number of moves one arc replaces (bounds the search).
+const ARC_MAX_MOVES: usize = 2000;
+
+/// The longest arc from `start` over the feed lines from `i` on: the arc,
+/// the lines it takes, the F word of its first line.
+fn arc_at<'a>(lines: &[&'a str], i: usize, start: glam::DVec3) -> Option<(crate::cam::arc_fit::Arc, usize, Option<&'a str>)> {
+    use crate::cam::toolpath::MotionType;
+    let mut pts = vec![start];
+    let mut f = None;
+    let mut best = None;
+    for (k, line) in lines[i..].iter().enumerate().take(ARC_MAX_MOVES) {
+        let Some((MotionType::Feed, p, fw)) = move_of(line.trim()) else {
+            break;
+        };
+        if fw.is_some() {
+            if k > 0 {
+                break;
+            }
+            f = fw;
+        }
+        pts.push(p);
+        if pts.len() > crate::cam::arc_fit::MIN_MOVES {
+            match crate::cam::arc_fit::Arc::fit(&pts) {
+                Some(a) => best = Some((a, k + 1)),
+                // Longer runs of it would cover these points too.
+                None if best.is_some() => break,
+                None => {}
+            }
+        }
+        if best.is_none() && pts.len() > crate::cam::arc_fit::MIN_MOVES + 1 {
+            break;
+        }
+    }
+    best.map(|(a, n)| (a, n, f))
 }
 
 /// A `G0` / `G1` line `X Y Z [F]`: motion, position, F word.
@@ -201,6 +241,25 @@ impl LinuxCncPost {
                     continue;
                 }
             }
+            // Arc: a run of feeds on a circle / helix from the current point.
+            if self.arcs && moved && body.starts_with("G1 ") {
+                if let Some((a, n, f)) = last_pos.and_then(|s| arc_at(&lines, i, s)) {
+                    let end = lines[i + n - 1].trim();
+                    let (xw, yw, zw) = (word_of(end, 'X').unwrap_or(""), word_of(end, 'Y').unwrap_or(""), word_of(end, 'Z').unwrap_or(""));
+                    let (ci, cj) = (a.center.0 - a.start.x, a.center.1 - a.start.y);
+                    out.push_str(&format!(
+                        "{} X{xw} Y{yw} Z{zw} I{:.4} J{:.4}{}\n",
+                        if a.ccw { "G3" } else { "G2" },
+                        ci + 0.0,
+                        cj + 0.0,
+                        f.map_or(String::new(), |f| format!(" {f}"))
+                    ));
+                    last_pos = Some(a.end);
+                    last_z = Some(a.end.z);
+                    skip = n - 1;
+                    continue;
+                }
+            }
             // Drilling cycle: from the start point above R on the hole axis.
             if self.drill_cycles && moved && body.starts_with("G0 ") {
                 if let Some((c, n, f)) = last_pos.and_then(|s| cycle_at(&lines, i, s).map(|r| (r, s))).map(|(r, _)| r) {
@@ -234,7 +293,11 @@ impl LinuxCncPost {
             }
             // True for the checked text, not for the program frame.
             if body.starts_with("( no G2/G3, no G64") {
-                out.push_str("( no G2/G3; path blending limited by G64 P )\n");
+                if self.arcs {
+                    out.push_str("( arcs G2/G3 within 0.007 mm of the checked path; path blending limited by G64 P )\n");
+                } else {
+                    out.push_str("( no G2/G3; path blending limited by G64 P )\n");
+                }
                 continue;
             }
             if body.starts_with('T') && body.ends_with("M6") {
@@ -303,6 +366,7 @@ mod tests {
             tool_number: Some(162),
             tapping: Some((mode, pitch)),
             drill_cycles: false,
+            arcs: false,
         }
     }
 
@@ -373,6 +437,36 @@ mod tests {
         let odd = g83.replacen("G0 X10.0000 Y5.0000 Z0.5000\nG0 X10.0000 Y5.0000 Z-2.3000", "G0 X10.0000 Y5.0000 Z0.3000\nG0 X10.0000 Y5.0000 Z-2.3000", 1);
         let out = driller().apply(&odd).unwrap();
         assert!(!out.contains("G83") && out.contains("Z0.3000"), "{out}");
+    }
+
+    /// Moves on a circle (centre (10, 5), r 4) from the current position.
+    fn circle_moves(a0: f64, a1: f64, n: usize, z0: f64, z1: f64) -> String {
+        (1..=n)
+            .map(|i| {
+                let t = i as f64 / n as f64;
+                let a = a0 + (a1 - a0) * t;
+                let f = if i == 1 { " F300.000" } else { "" };
+                format!("G1 X{:.4} Y{:.4} Z{:.4}{f}\n", 10.0 + 4.0 * a.cos(), 5.0 + 4.0 * a.sin(), z0 + (z1 - z0) * t)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn circles_become_g2_g3() {
+        let arcer = LinuxCncPost { tapping: None, arcs: true, ..post(TappingMode::Rigid, 1.0) };
+        // Half a helix turn CCW from (14, 5, -1) down to -2, 120 moves.
+        let pre = "G0 X14.0000 Y5.0000 Z10.0000\nG0 X14.0000 Y5.0000 Z-1.0000\n";
+        let ccw = drill_text(&format!("{pre}{}G0 X6.0000 Y5.0000 Z10.0000\n", circle_moves(0.0, std::f64::consts::PI, 120, -1.0, -2.0)));
+        let out = arcer.apply(&ccw).unwrap();
+        assert!(out.contains("G3 X6.0000 Y5.0000 Z-2.0000 I-4.0000 J0.0000 F300.000\n"), "{out}");
+        assert!(!out.contains("G1 "), "{out}");
+        // The other way round: G2.
+        let cw = drill_text(&format!("{pre}{}", circle_moves(0.0, -std::f64::consts::PI, 120, -1.0, -1.0)));
+        assert!(arcer.apply(&cw).unwrap().contains("G2 X6.0000 Y5.0000 Z-1.0000 I-4.0000 J0.0000 F300.000\n"));
+        // Setting off, or chords too coarse for an arc (sagitta 0.15 mm): lines.
+        assert!(!LinuxCncPost { arcs: false, ..arcer.clone() }.apply(&ccw).unwrap().contains("G3"));
+        let coarse = drill_text(&format!("{pre}{}", circle_moves(0.0, std::f64::consts::PI, 6, -1.0, -1.0)));
+        assert!(!arcer.apply(&coarse).unwrap().contains("G3"));
     }
 }
 

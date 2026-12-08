@@ -145,6 +145,8 @@ struct Parsed {
     /// within `drill_cycle::DEPTH_TOL_MM`, or — the control's rapid back
     /// into the hole — anywhere in the range); `None`: exact.
     cycle: Vec<Option<(f64, f64)>>,
+    /// Per point: the arc that ends there (`G2` / `G3`).
+    arcs: Vec<Option<crate::cam::arc_fit::Arc>>,
     slot: Option<WcsSlot>,
     a: Option<f64>,
     tool: Option<u32>,
@@ -205,6 +207,9 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         let mut g53 = false;
         // G33.1 rigid tapping: in, and back to the start height.
         let mut tap = false;
+        // G2 (false) / G3 (true) with I J; modal arcs are not written.
+        let mut arc: Option<bool> = None;
+        let (mut i_word, mut j_word) = (None, None);
         // G81 / G83 drilling cycle (G98 only), its R and Q words.
         let mut cycle: Option<u32> = None;
         let (mut r_word, mut q_word) = (None, None);
@@ -230,7 +235,11 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                     81 | 83 => cycle = Some(g as u32),
                     99 => return Err(err(t!("nc.g_not_allowed", g = 99))),
                     53 => g53 = true,
-                    2 | 3 => return Err(err(t!("nc.arcs").into())),
+                    2 | 3 => {
+                        motion = MotionType::Feed;
+                        cycle_on = false;
+                        arc = Some(g as u32 == 3);
+                    }
                     20 | 91 | 61 | 41 | 42 => return Err(err(t!("nc.g_not_allowed", g = g as u32))),
                     54..=59 => slot = WcsSlot::from_index((g as usize) - 54),
                     _ => {}
@@ -244,6 +253,10 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
             } else if let Some(v) = word(t, 'Z') {
                 nz = v;
                 xyz = true;
+            } else if let Some(v) = word(t, 'I') {
+                i_word = Some(v);
+            } else if let Some(v) = word(t, 'J') {
+                j_word = Some(v);
             } else if let Some(v) = word(t, 'R') {
                 r_word = Some(v);
             } else if let Some(v) = word(t, 'Q') {
@@ -297,6 +310,23 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                 cur.a = a_now;
                 cur.tool = tool;
             }
+            if let Some(ccw) = arc {
+                let (Some(i), Some(j)) = (i_word, j_word) else {
+                    return Err(err(t!("nc.arcs").into()));
+                };
+                let a = crate::cam::arc_fit::Arc {
+                    start: DVec3::new(x, y, z),
+                    end: DVec3::new(nx, ny, nz),
+                    center: (x + i, y + j),
+                    ccw,
+                };
+                (x, y, z) = (nx, ny, nz);
+                retracted = false;
+                cur.points.push(ToolpathPoint::xyz(a.end, MotionType::Feed));
+                cur.cycle.push(None);
+                cur.arcs.push(Some(a));
+                continue;
+            }
             if let Some(g) = cycle {
                 // At the start point on the hole axis, the expanded moves.
                 let r = r_word.ok_or_else(|| err(t!("nc.bad_drill_cycle").into()))?;
@@ -307,6 +337,7 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                 for m in moves {
                     cur.points.push(ToolpathPoint::xyz(m.p, m.motion));
                     cur.cycle.push(Some(m.free.unwrap_or((m.p.z, m.p.z))));
+                    cur.arcs.push(None);
                 }
                 cycle_on = true;
                 retracted = false;
@@ -323,6 +354,7 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                 cur.points.push(ToolpathPoint::xyz(DVec3::new(nx, ny, nz), MotionType::Feed));
                 cur.points.push(ToolpathPoint::xyz(DVec3::new(x, y, z), MotionType::Feed));
                 cur.cycle.extend([None, None]);
+                cur.arcs.extend([None, None]);
                 retracted = false;
                 continue;
             }
@@ -330,6 +362,7 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
             retracted = false;
             cur.points.push(ToolpathPoint::xyz(DVec3::new(x, y, z), motion));
             cur.cycle.push(None);
+            cur.arcs.push(None);
         }
     }
     if parsed.len() != sections.len() {
@@ -338,7 +371,7 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
     for (i, (p, s)) in parsed.iter().zip(sections).enumerate() {
         let n = i + 1;
         // The frame's first approach (XY at the approach height) comes first.
-        let ok_approach = p.points.len() == s.wcs_points.len() + 1
+        let ok_approach = !p.points.is_empty()
             && p.points[0].motion == MotionType::Rapid
             && s.wcs_points.first().is_some_and(|f| {
                 (p.points[0].position.x - f.position.x).abs() < 1e-12 && (p.points[0].position.y - f.position.y).abs() < 1e-12
@@ -346,7 +379,30 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         if !ok_approach {
             return Err(t!("nc.section_moves_differ", n = n));
         }
-        for ((a, c), b) in p.points[1..].iter().zip(&p.cycle[1..]).zip(&s.wcs_points) {
+        // Released moves taken so far (an arc takes several).
+        let mut j = 0usize;
+        for k in 1..p.points.len() {
+            let (a, c) = (&p.points[k], &p.cycle[k]);
+            if let Some(arc) = p.arcs[k] {
+                // The run of feeds up to the arc's end point, from the
+                // point before it.
+                let Some(len) = s.wcs_points[j..].iter().position(|b| (b.position - arc.end).length() <= 1e-12) else {
+                    return Err(t!("nc.section_move_differs", n = n));
+                };
+                let run = &s.wcs_points[j..=j + len];
+                let mut pts = vec![arc.start];
+                pts.extend(run.iter().map(|b| b.position));
+                let from_prev = j > 0 && (s.wcs_points[j - 1].position - arc.start).length() <= 1e-12;
+                if !from_prev || run.iter().any(|b| b.motion != MotionType::Feed) || !arc.covers(&pts) {
+                    return Err(t!("nc.section_move_differs", n = n));
+                }
+                j += len + 1;
+                continue;
+            }
+            let Some(b) = s.wcs_points.get(j) else {
+                return Err(t!("nc.section_moves_differ", n = n));
+            };
+            j += 1;
             let same = match c {
                 None => (a.position - b.position).length() <= 1e-12,
                 // Drilling cycle: on the axis exactly, the depth as the
@@ -365,6 +421,9 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
             if a.motion != b.motion || !same {
                 return Err(t!("nc.section_move_differs", n = n));
             }
+        }
+        if j != s.wcs_points.len() {
+            return Err(t!("nc.section_moves_differ", n = n));
         }
         if s.slot.is_some() && p.slot != s.slot {
             return Err(t!("nc.section_offset", n = n, got = format!("{:?}", p.slot), want = format!("{:?}", s.slot)));
@@ -455,6 +514,41 @@ mod tests {
         let mut far = secs.clone();
         far[1].rotary = Some(150.0);
         assert!(compose_program(&far, &f).unwrap_err().contains("Achsgrenzen"));
+    }
+
+    #[test]
+    fn arcs_are_read_back_against_the_released_moves() {
+        // Half a circle about (10, 0), r 4, CCW from (14, 0) at Z −1 in 60 moves.
+        let mut pts = vec![
+            ToolpathPoint::xyz(DVec3::new(14.0, 0.0, 5.0), MotionType::Rapid),
+            ToolpathPoint::xyz(DVec3::new(14.0, 0.0, -1.0), MotionType::Feed),
+        ];
+        for i in 1..=60 {
+            let a = std::f64::consts::PI * i as f64 / 60.0;
+            let r4 = |v: f64| (v * 1e4).round() / 1e4;
+            pts.push(ToolpathPoint::xyz(DVec3::new(r4(10.0 + 4.0 * a.cos()), r4(4.0 * a.sin()), -1.0), MotionType::Feed));
+        }
+        let mut sec = section("Kreis", 0.0, WcsSlot::G54, Some(0.0), 1, true);
+        sec.text = sec.text.replace(
+            "G0 X0.0000 Y0.0000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z5.0000\nG1 X0.0000 Y0.0000 Z-1.0000 F500.000\nG1 X10.0000 Y0.0000 Z-1.0000\n",
+            "G0 X14.0000 Y0.0000\nS10000\nM3\nG0 X14.0000 Y0.0000 Z5.0000\nG1 X14.0000 Y0.0000 Z-1.0000 F500.000\nG3 X6.0000 Y0.0000 Z-1.0000 I-4.0000 J0.0000\n",
+        );
+        assert!(sec.text.contains("G3 X6"), "{}", sec.text);
+        sec.wcs_points = pts;
+        let secs = [sec];
+        let f = frame(true);
+        let text = compose_program(&secs, &f).unwrap();
+        verify_program(&text, &secs, &f).unwrap();
+        // The other direction, another centre, a helix instead of the
+        // plane arc: no longer the released moves.
+        for bad in [
+            text.replacen("G3 X6", "G2 X6", 1),
+            text.replacen("I-4.0000 J0.0000", "I-4.0000 J0.5000", 1),
+            text.replacen("G3 X6.0000 Y0.0000 Z-1.0000", "G3 X6.0000 Y0.0000 Z-1.5000", 1),
+        ] {
+            assert_ne!(bad, text);
+            assert!(verify_program(&bad, &secs, &f).is_err(), "{bad}");
+        }
     }
 
     #[test]

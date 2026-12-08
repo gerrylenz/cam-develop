@@ -30,7 +30,7 @@ pub const INTERNAL_DEPTH_PER_PITCH: f64 = 0.541_265_877_365;
 /// External thread depth per pitch (ISO 965-1 / DIN 13: h3 = 17/24 H).
 pub const EXTERNAL_DEPTH_PER_PITCH: f64 = 0.613_434_661_014;
 /// Chord tolerance of the helix polyline [mm].
-pub const CHORD_TOL_MM: f64 = 0.005;
+pub const CHORD_TOL_MM: f64 = 0.004;
 /// Clearance of the tool tip above a blind hole's floor [mm].
 pub const FLOOR_CLEARANCE_MM: f64 = 0.2;
 

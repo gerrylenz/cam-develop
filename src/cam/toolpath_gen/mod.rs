@@ -164,6 +164,19 @@ fn contour_origin(job: &ToolpathJobSpec, z: DVec3) -> DVec3 {
     job.feature.position
 }
 
+/// Chord error of the circles and helices in the paths [mm]: the arc
+/// output (`arc_fit`) writes them as G2 / G3 only within its sagitta
+/// tolerance (0.005 mm), so they are tessellated finer than that.
+pub(crate) const CIRCLE_SAGITTA_MM: f64 = 0.004;
+
+/// Chords for `sweep` [rad] on radius `r` with at most
+/// [`CIRCLE_SAGITTA_MM`] chord error; at least `min`.
+pub(crate) fn circle_steps(r: f64, sweep: f64, min: usize) -> usize {
+    let r = r.abs();
+    let step = if r <= 0.5 * CIRCLE_SAGITTA_MM { std::f64::consts::PI } else { 2.0 * (1.0 - CIRCLE_SAGITTA_MM / r).acos() };
+    ((sweep.abs() / step).ceil() as usize).clamp(min.max(1), 200_000)
+}
+
 #[derive(Debug)]
 pub(crate) struct PathBuilder {
     pub(crate) points: Vec<ToolpathPoint>,

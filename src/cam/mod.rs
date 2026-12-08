@@ -57,6 +57,7 @@ pub mod path_repair;
 pub mod reaming;
 pub mod tapping;
 pub mod drill_cycle;
+pub mod arc_fit;
 #[cfg(test)]
 mod phase10_1_sweep_tests;
 #[cfg(test)]
