@@ -4135,6 +4135,7 @@ predrill_short = "Reaming: pre-drilled only {drilled} mm deep, {depth} mm are re
 
 [rough3d]
 terrace = "3D roughing: part above the level"
+free_form = "free-form part above the face"
 vertical_only = "3D roughing only with a vertical tool axis (Z)"
 no_brep = "3D roughing needs the part's B-rep"
 no_stock = "3D roughing needs a stock"

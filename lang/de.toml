@@ -4135,6 +4135,7 @@ predrill_short = "Reiben: nur {drilled} mm tief vorgebohrt, gerieben werden {dep
 
 [rough3d]
 terrace = "3D-Schruppen: Teil über der Ebene"
+free_form = "Freiform-Teil über der Fläche"
 vertical_only = "3D-Schruppen nur mit senkrechter Werkzeugachse (Z)"
 no_brep = "3D-Schruppen braucht das B-Rep des Teils"
 no_stock = "3D-Schruppen braucht ein Rohteil"

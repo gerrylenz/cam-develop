@@ -292,6 +292,78 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<ToolpathJobSpec, Toolpath
     Ok(j)
 }
 
+/// Smallest free-form obstacle kept [mm²]: below it a remnant of the
+/// subtraction (tessellation, rounding) rather than part material.
+const FREE_FORM_MIN_AREA_MM2: f64 = 1.0;
+
+/// Part material above a planar face that none of the job's obstacles
+/// covers (a free-form dome, a pin on its top: no recognized feature), as
+/// polygonal obstacles over the face's plane. Facing, stock clearing and
+/// adaptive clearing of the face keep off it like off a boss; without it
+/// they cleared every level straight through it (refused by the part
+/// check). The footprint is the silhouette of everything above the plane
+/// (sections from the stock top down), less the islands and obstacle
+/// polygons the job already has; slivers narrower than 1 mm and pieces
+/// under [`FREE_FORM_MIN_AREA_MM2`] are dropped. Height: up to the stock
+/// top (the tool never passes over it). Vertical approach only.
+pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePoly> {
+    if job.approach.normalize_or_zero().dot(DVec3::Z) < 0.999 {
+        return Vec::new();
+    }
+    let (Some(brep), Some(stock), Some(fb)) = (job.brep_path.as_ref(), job.stock_aabb, job.feature.bounds) else {
+        return Vec::new();
+    };
+    if !brep.is_file() {
+        return Vec::new();
+    }
+    let floor_z = fb.max.z;
+    if stock.max.z <= floor_z + 0.05 {
+        return Vec::new();
+    }
+    let section = |z: f64| section_region(brep, z);
+    let sil = silhouettes(&[floor_z], floor_z, &section, stock.max.z).pop().unwrap_or_default();
+    if sil.is_empty() {
+        return Vec::new();
+    }
+    let mut known: Vec<Vec<(f64, f64)>> = job
+        .islands
+        .iter()
+        .filter(|i| i.radius > 0.0)
+        .map(|i| {
+            (0..72)
+                .map(|k| {
+                    let t = k as f64 * std::f64::consts::TAU / 72.0;
+                    // Circumscribed: the polygon covers the whole circle.
+                    let r = i.radius / (std::f64::consts::PI / 72.0).cos();
+                    (i.center_world.x + r * t.cos(), i.center_world.y + r * t.sin())
+                })
+                .collect()
+        })
+        .collect();
+    known.extend(
+        job.facing_obstacle_polys
+            .iter()
+            .filter(|p| p.points_world.len() >= 3)
+            .map(|p| p.points_world.iter().map(|q| (q.x, q.y)).collect::<Vec<_>>()),
+    );
+    let known = ad::offset(&known, 0.05, true);
+    let rest = if known.is_empty() { sil } else { ad::difference(&sil, &known) };
+    // Opening: slivers along an obstacle's edge are no material of their own.
+    let rest = ad::offset(&ad::offset(&rest, -0.5, true), 0.5, true);
+    let mut out = Vec::new();
+    for ring in split_holes(&rest) {
+        if super::poly_offset::signed_area(&ring).abs() < FREE_FORM_MIN_AREA_MM2 {
+            continue;
+        }
+        out.push(FacingObstaclePoly {
+            name: t!("rough3d.free_form").into(),
+            height: stock.max.z - floor_z,
+            points_world: ring.iter().map(|&(x, y)| DVec3::new(x, y, floor_z)).collect(),
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3953,3 +3953,65 @@ fn finish_after_rough3d(kind: &str, corner: f64) {
     let prog = std::fs::read_to_string(dir.path().join("finish3d.nc")).unwrap_or_else(|_| panic!("{kind}: {}", s.status));
     assert!(prog.contains("T77"), "{kind}: tool not in the program");
 }
+
+/// Adaptiv and Planfräsen of a top face carrying free-form material that
+/// is no feature (a spherical dome, a pin lying on the face): the part
+/// material above the face is an obstacle, so both clear the face down to
+/// its plane around dome and pin; before, every level ran through the dome
+/// and the part check refused the path.
+#[test]
+fn face_clearing_keeps_off_a_free_form_dome() {
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("dome_block.step");
+    // Dome: spherical cap Ø40 × 12 on the top face z 18.
+    let (base_r, cap_h) = (20.0_f64, 12.0_f64);
+    let r = (base_r * base_r + cap_h * cap_h) / (2.0 * cap_h);
+    let sphere = Shape::sphere(r).at(glam::DVec3::new(0.0, 0.0, 18.0 + cap_h - r)).build();
+    let above = Shape::box_from_corners(glam::DVec3::new(-30.0, -30.0, 18.0), glam::DVec3::new(30.0, 30.0, 40.0));
+    let dome: Shape = sphere.intersect(&above).into();
+    let block = Shape::box_from_corners(glam::DVec3::new(-40.0, -30.0, 0.0), glam::DVec3::new(40.0, 30.0, 18.0));
+    let pin = Shape::cylinder_from_points(glam::DVec3::new(0.0, 0.0, 18.0), glam::DVec3::new(30.0, 0.0, 18.0), 3.0);
+    let shape: Shape = Shape::from(block.union(&dome)).union(&pin).into();
+    crate::cad::step_io::write_step(&shape, &step).unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).expect("import");
+    let mut s = AppState::new();
+    s.cam.tool_library = ToolLibrary::default();
+    s.scene = scene;
+    s.document = Some(doc);
+    let mut d = SaveTo(dir.path().join("dome.nc"));
+    let mut run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut d, false));
+    run(&mut s, "feature.recognize");
+    run(&mut s, "stock.from_model");
+    let top = s
+        .cam_engine
+        .features
+        .iter()
+        .find(|f| f.kind == crate::cam::feature::FeatureKind::PlanarFace && f.bounds.is_some_and(|b| (b.max.z - 18.0).abs() < 1e-3 && b.size().x > 70.0))
+        .map(|f| f.id)
+        .expect("top face");
+    for (tile, kind) in [("strat.adaptive", OperationKind::AdaptiveClearing), ("strat.face", OperationKind::FaceMilling)] {
+        s.cam_engine.operations.clear();
+        s.cam_engine.select_feature_only(top);
+        run(&mut s, tile);
+        let op = s.cam_engine.operations.iter().find(|o| o.kind == kind).cloned().unwrap_or_else(|| panic!("{tile}: {}", s.status));
+        let tool_r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operation(op.id).unwrap().clone();
+        let tid = op.toolpath_id.unwrap_or_else(|| panic!("{tile}: no path: {:?}", op.strategy_notes));
+        let feeds: Vec<_> =
+            s.cam.toolpaths[&tid].points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+        let z_min = feeds.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        assert!((z_min - 18.0).abs() < 0.05, "{tile}: floor {z_min}");
+        assert!(feeds.iter().any(|p| p.z < 18.05 && p.y < -base_r && p.x.abs() < 5.0), "{tile}: face beside the dome not cleared");
+        for p in feeds.iter().filter(|p| p.z < 30.0) {
+            // Dome radius at the tool tip height (the cap narrows upward).
+            let h = (p.z - (18.0 + cap_h - r)).max(0.0);
+            let dome_r = if h < r { (r * r - h * h).sqrt().min(base_r) } else { 0.0 };
+            assert!(p.x.hypot(p.y) >= dome_r + tool_r - 0.3, "{tile}: tool at {p:?} in the dome");
+            if p.z < 21.0 && p.x > -tool_r && p.x < 30.0 + tool_r {
+                assert!(p.y.abs() >= 3.0 + tool_r - 0.3 || p.x > 30.0 + tool_r - 0.3, "{tile}: tool at {p:?} on the pin");
+            }
+        }
+    }
+}

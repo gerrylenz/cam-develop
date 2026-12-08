@@ -1748,7 +1748,8 @@ impl CamSession {
                     job.operation_kind,
                     crate::cam::operations::OperationKind::ThreeDFinishing
                         | crate::cam::operations::OperationKind::ThreeDRoughing
-                ) {
+                ) && !clears_over_planar_face(job)
+                {
                     continue;
                 }
                 if job.brep_path.is_some() {
@@ -1771,6 +1772,16 @@ impl CamSession {
                     }
                 }
             }
+        }
+        // Free-form part material above a cleared planar face (no feature of
+        // its own): polygonal obstacles like a boss's.
+        for job in jobs.iter_mut().filter(|j| clears_over_planar_face(j)) {
+            let extra = crate::cam::toolpath_gen::rough3d::free_form_obstacles(job);
+            // Planfräsen roughs with its own job: the same obstacles.
+            if let Some(rj) = job.face_rough_job.as_mut() {
+                rj.facing_obstacle_polys.extend(extra.iter().cloned());
+            }
+            job.facing_obstacle_polys.extend(extra);
         }
         // 3D finishing after a 3D roughing: its steps (up to a stepdown) and
         // allowance stand on the part — the entry ramps start above them.
@@ -9314,4 +9325,12 @@ impl GenProgress {
         let f = if total == 0 { 1.0 } else { done.min(total) as f32 / total as f32 };
         1.0 - 0.5f32.powi(pass as i32 - 1) * (1.0 - f)
     }
+}
+
+/// Facing, stock clearing or adaptive clearing of a planar face: the jobs
+/// that clear the stock above a face and keep off the part material on it.
+fn clears_over_planar_face(job: &crate::cam::toolpath_job::ToolpathJobSpec) -> bool {
+    use crate::cam::operations::OperationKind as K;
+    matches!(job.operation_kind, K::FaceMilling | K::StockClearing | K::AdaptiveClearing)
+        && job.feature.kind == crate::cam::feature::FeatureKind::PlanarFace
 }
