@@ -851,6 +851,20 @@ impl RestVolume3D {
         row_x: impl Fn(f64) -> Option<(f64, f64)>,
         body: impl Fn(f64, f64) -> [Option<(f64, f64)>; 2],
     ) {
+        self.dexel_carve_rows_floor(min, max, |_, _| z_floor, row_x, body)
+    }
+
+    /// As [`Self::dexel_carve_rows`] with the floor per ray: `ray_floor(x, y)`
+    /// is at or below the body's lowest point on that ray (a ray whose
+    /// material ends there is skipped before `body` is evaluated).
+    fn dexel_carve_rows_floor(
+        &mut self,
+        min: DVec3,
+        max: DVec3,
+        ray_floor: impl Fn(f64, f64) -> f64,
+        row_x: impl Fn(f64) -> Option<(f64, f64)>,
+        body: impl Fn(f64, f64) -> [Option<(f64, f64)>; 2],
+    ) {
         let c = self.cell_size();
         let k = self.dexel_k;
         let (nx, ny, nz) = (self.nx, self.ny, self.nz);
@@ -883,10 +897,10 @@ impl RestVolume3D {
             }
             let fx1 = (fx1f as usize).min(fnx - 1);
             for fx in fx0..=fx1 {
-                if tops[fx + fy * fnx] <= z_floor {
+                let x = bmin.x + (fx as f64 + 0.5) * dx;
+                if tops[fx + fy * fnx] <= ray_floor(x, y) {
                     continue;
                 }
-                let x = bmin.x + (fx as f64 + 0.5) * dx;
                 let centre = fx % k == mid && fy % k == mid;
                 for iv in body(x, y).into_iter().flatten() {
                     let (z0, z1) = (iv.0.max(zmin - c.z), iv.1.min(zmax + c.z));
@@ -976,6 +990,103 @@ impl RestVolume3D {
         let a = tip;
         let b = tip + axis * flute_len;
         self.carve_finite_cylinder_segment(a, b, radius)
+    }
+
+    /// Clear the volume a flat-end cutting body sweeps while its tip moves
+    /// straight from `ta` to `tb` (axis fixed): every cell whose centre the
+    /// cylinder (radius, `flute_len` along `axis` from the tip) covers at
+    /// some point of the motion. Exact per cell, instead of stamping the
+    /// cylinder every half cell (a tilted cylinder's box re-tested dozens of
+    /// times). The motion is taken in pieces of about one tool radius, so
+    /// each piece's box stays close to the swept body.
+    pub fn carve_flat_cylinder_sweep(
+        &mut self,
+        ta: DVec3,
+        tb: DVec3,
+        axis: DVec3,
+        radius: f64,
+        flute_len: f64,
+    ) -> usize {
+        let axis = axis.normalize_or_zero();
+        if axis.length_squared() < 1e-12 || radius <= 0.0 || flute_len <= 0.0 {
+            return 0;
+        }
+        let len = (tb - ta).length();
+        let pieces = ((len / radius.max(0.5)).ceil() as usize).max(1);
+        let er = self.effective_radius(radius);
+        let er2 = er * er;
+        let c = self.cell_size();
+        let bmin = self.bounds.min;
+        let (nx, ny) = (self.nx, self.ny);
+        // Box of the cylinder around its axis segment: per world axis the
+        // disc's extent r·√(1 − a_i²), plus a float margin.
+        let ext = DVec3::new(
+            er * (1.0 - axis.x * axis.x).max(0.0).sqrt(),
+            er * (1.0 - axis.y * axis.y).max(0.0).sqrt(),
+            er * (1.0 - axis.z * axis.z).max(0.0).sqrt(),
+        ) + DVec3::splat(1e-9);
+        let mut hits: Vec<usize> = Vec::new();
+        let mut n = 0usize;
+        for k in 0..pieces {
+            let pa = ta + (tb - ta) * (k as f64 / pieces as f64);
+            let pb = ta + (tb - ta) * ((k + 1) as f64 / pieces as f64);
+            let top_a = pa + axis * flute_len;
+            let top_b = pb + axis * flute_len;
+            let min = pa.min(pb).min(top_a).min(top_b) - ext;
+            let max = pa.max(pb).max(top_a).max(top_b) + ext;
+            let Some((ix0, iy0, iz0, ix1, iy1, iz1)) = self.cell_range_for_aabb(min, max) else {
+                continue;
+            };
+            let s = pb - pa;
+            let sa = s.dot(axis);
+            let v = s - axis * sa;
+            let vv = v.length_squared();
+            hits.clear();
+            for iz in iz0..=iz1 {
+                for iy in iy0..=iy1 {
+                    for ix in ix0..=ix1 {
+                        let i = Self::index(nx, ny, ix, iy, iz);
+                        if !self.occupied[i] {
+                            continue;
+                        }
+                        let q = cell_center_at(bmin, c, ix, iy, iz) - pa;
+                        if point_in_cylinder_sweep(q, axis, sa, v, vv, er2, flute_len) {
+                            hits.push(i);
+                        }
+                    }
+                }
+            }
+            if !hits.is_empty() {
+                let occ = Arc::make_mut(&mut self.occupied);
+                for &i in &hits {
+                    if occ[i] {
+                        occ[i] = false;
+                        n += 1;
+                    }
+                }
+            }
+            // M42: the display rays, each cut once per piece by the exact
+            // interval of the swept body.
+            if !self.dexel_defer {
+                // Every point of the body lies above the plane of the end
+                // face (⊥ axis through the tip); over the motion the lower of
+                // the two planes bounds the body from below on each ray (a
+                // floor milled square to the axis is skipped there).
+                let floor = |x: f64, y: f64| {
+                    if axis.z < 0.05 {
+                        return min.z;
+                    }
+                    let plane = |t: DVec3| t.z - ((x - t.x) * axis.x + (y - t.y) * axis.y) / axis.z;
+                    plane(pa).min(plane(pb)).max(min.z) - 1e-6
+                };
+                let sweep = crate::cam::rest_dexel::SweptCylinder::new(pa, s, axis, flute_len, er2);
+                self.dexel_carve_rows_floor(min, max, floor, |y| footprint_row_x(y, &[pa, pb, top_a, top_b], er), |x, y| {
+                    [sweep.interval(x, y), None]
+                });
+            }
+        }
+        self.note_cells_cleared(n);
+        n
     }
 
     #[cfg(test)]
@@ -1569,6 +1680,13 @@ impl RestVolume3D {
                             );
                         }
                     }
+                    RemovalProfile::FlatEnd if !vertical => {
+                        // Tilted axis: the exact sweep of the segment (stamps
+                        // re-tested the tilted cylinder's box every half cell).
+                        if flute_len > 0.0 {
+                            carved += self.carve_flat_cylinder_sweep(tip_a, tip_b, axis, tool_radius, flute_len);
+                        }
+                    }
                     RemovalProfile::FlatEnd => {
                         if flute_len > 0.0 {
                             let mut t = t0;
@@ -2091,6 +2209,77 @@ pub struct MeshTopologyStats {
 }
 
 /// Flat-ended finite cylinder: axial slab `[0,L]` × disk radius (no hemispherical caps).
+/// x-range on the row `y` of the xy hull of `pts` grown by `r` (a
+/// conservative footprint of a body around them): the hull's points within
+/// `r` of the row, widened by `r`. `None` when the row misses it.
+fn footprint_row_x(y: f64, pts: &[DVec3], r: f64) -> Option<(f64, f64)> {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    // Every hull edge (all pairs of the few points) clipped to the band.
+    for i in 0..pts.len() {
+        for j in i..pts.len() {
+            let (a, b) = (pts[i], pts[j]);
+            let (ya, yb) = (a.y, b.y);
+            let (t0, t1) = if (yb - ya).abs() < 1e-12 {
+                if (ya - y).abs() > r {
+                    continue;
+                }
+                (0.0, 1.0)
+            } else {
+                let (u0, u1) = ((y - r - ya) / (yb - ya), (y + r - ya) / (yb - ya));
+                let (u0, u1) = (u0.min(u1).max(0.0), u0.max(u1).min(1.0));
+                if u0 > u1 {
+                    continue;
+                }
+                (u0, u1)
+            };
+            for t in [t0, t1] {
+                let x = a.x + (b.x - a.x) * t;
+                lo = lo.min(x);
+                hi = hi.max(x);
+            }
+        }
+    }
+    (lo <= hi).then_some((lo - r, hi + r))
+}
+
+/// `q` (relative to the tip's start) lies in the cylinder (radius² `r2`,
+/// height 0…`len` along the unit `axis` from the tip) for some t ∈ [0, 1] of
+/// the tip's motion `s` (`sa` = s·axis, `v` = s's part across the axis,
+/// `vv` = |v|²): the t where the radial distance fits (a quadratic) meets
+/// the t where the height fits (linear).
+#[inline]
+fn point_in_cylinder_sweep(q: DVec3, axis: DVec3, sa: f64, v: DVec3, vv: f64, r2: f64, len: f64) -> bool {
+    let qa = q.dot(axis);
+    let u = q - axis * qa;
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    // Height: 0 ≤ qa − t·sa ≤ len.
+    if sa.abs() < 1e-12 {
+        if qa < 0.0 || qa > len {
+            return false;
+        }
+    } else {
+        let (t1, t2) = ((qa - len) / sa, qa / sa);
+        lo = lo.max(t1.min(t2));
+        hi = hi.min(t1.max(t2));
+        if lo > hi {
+            return false;
+        }
+    }
+    // Radial: |u − t·v|² ≤ r2.
+    let uu = u.length_squared();
+    if vv < 1e-18 {
+        return uu <= r2;
+    }
+    let uv = u.dot(v);
+    let disc = uv * uv - vv * (uu - r2);
+    if disc < 0.0 {
+        return false;
+    }
+    let sq = disc.sqrt();
+    let (t1, t2) = ((uv - sq) / vv, (uv + sq) / vv);
+    lo.max(t1) <= hi.min(t2)
+}
+
 fn point_in_finite_cylinder(p: DVec3, a: DVec3, b: DVec3, radius_sq: f64) -> bool {
     let ab = b - a;
     let len2 = ab.length_squared();
@@ -2230,6 +2419,41 @@ mod tests {
             },
             0.0,
         )
+    }
+
+    /// The swept tilted cylinder clears the cells the same cylinder stamped
+    /// every 0.01 mm clears (the stamps a hair short of the true sweep), on
+    /// motions across, along and against a 20° tilted axis.
+    #[test]
+    fn tilted_cylinder_sweep_matches_dense_stamps() {
+        let stock = box_stock();
+        let axis = dvec3(20f64.to_radians().sin(), 0.0, 20f64.to_radians().cos());
+        let moves = [
+            (dvec3(8.0, 10.0, 12.0), dvec3(32.0, 14.0, 12.0)),
+            (dvec3(20.0, 6.0, 15.0), dvec3(20.0, 34.0, 9.0)),
+            (dvec3(10.0, 20.0, 8.0), dvec3(10.0 + 6.0 * axis.x, 20.0, 8.0 + 6.0 * axis.z)),
+            (dvec3(30.0, 30.0, 10.0), dvec3(12.0, 18.0, 16.0)),
+        ];
+        for (a, b) in moves {
+            let mut swept = RestVolume3D::from_stock(&stock, 0.5);
+            let mut dense = swept.clone();
+            let n_s = swept.carve_flat_cylinder_sweep(a, b, axis, 4.0, 15.0);
+            let steps = ((b - a).length() / 0.01).ceil() as usize;
+            for k in 0..=steps {
+                dense.carve_flat_cylinder(a + (b - a) * (k as f64 / steps as f64), axis, 4.0, 15.0);
+            }
+            let (mut only_dense, mut only_swept) = (0, 0);
+            for (s, d) in swept.occupied.iter().zip(dense.occupied.iter()) {
+                match (*s, *d) {
+                    (true, false) => only_dense += 1,
+                    (false, true) => only_swept += 1,
+                    _ => {}
+                }
+            }
+            assert!(n_s > 1000, "{a:?}→{b:?}: {n_s} cells");
+            assert_eq!(only_dense, 0, "{a:?}→{b:?}: sweep left cells the stamps cleared");
+            assert!(only_swept <= n_s / 1000 + 2, "{a:?}→{b:?}: {only_swept} extra cells of {n_s}");
+        }
     }
 
     #[test]

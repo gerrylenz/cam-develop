@@ -106,6 +106,199 @@ fn half_line(k0: f64, k1: f64) -> Option<(f64, f64)> {
     }
 }
 
+/// The point (px, py) lies within √r2 of the parallelogram spanned by `e1`
+/// and `e2` from the origin (xy): the footprint of a swept cylinder's axis
+/// grown by its radius holds its whole footprint (the disc projects inside).
+#[inline]
+fn near_parallelogram_xy(px: f64, py: f64, e1: (f64, f64), e2: (f64, f64), r2: f64) -> bool {
+    let det = e1.0 * e2.1 - e1.1 * e2.0;
+    if det.abs() > 1e-12 {
+        let u = (px * e2.1 - py * e2.0) / det;
+        let v = (e1.0 * py - e1.1 * px) / det;
+        if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
+            return true;
+        }
+    }
+    let seg = |ax: f64, ay: f64, dx: f64, dy: f64| {
+        let (qx, qy) = (px - ax, py - ay);
+        let dd = dx * dx + dy * dy;
+        let t = if dd > 1e-24 { ((qx * dx + qy * dy) / dd).clamp(0.0, 1.0) } else { 0.0 };
+        let (ex, ey) = (qx - t * dx, qy - t * dy);
+        ex * ex + ey * ey
+    };
+    let r2 = r2 * (1.0 + 1e-9) + 1e-12;
+    seg(0.0, 0.0, e1.0, e1.1) <= r2
+        || seg(0.0, 0.0, e2.0, e2.1) <= r2
+        || seg(e1.0, e1.1, e2.0, e2.1) <= r2
+        || seg(e2.0, e2.1, e1.0, e1.1) <= r2
+}
+
+/// The volume a finite cylinder (radius √r2, from its tip `pa` `len` along
+/// the unit `axis`) sweeps while the tip moves by `s`, prepared for many
+/// vertical rays ([`SweptCylinder::interval`]).
+///
+/// On a ray (cx, cy, z) the points are (z, t), t ∈ [0, 1] the motion: the
+/// radial distance R(z, t) = a + z·b − t·v (a from the ray, b and v fixed)
+/// within √r2, the height h(z, t) within [0, len]. The set is convex (a
+/// cylinder swept along a segment), so its z-range is the interval; its
+/// extremes lie on the radial ellipse's own extremes, where the ellipse
+/// meets a bounding line (t = 0, t = 1, h = 0, h = len) or where two lines
+/// meet. Everything but a and h's offset is fixed per motion.
+pub struct SweptCylinder {
+    pa: DVec3,
+    s: DVec3,
+    axis: DVec3,
+    len: f64,
+    r2: f64,
+    e1: (f64, f64),
+    e2: (f64, f64),
+    ea: f64,
+    sa: f64,
+    b: DVec3,
+    v: DVec3,
+    /// Ellipse extremes: ∂f/∂t = 0 ⇒ t = (a·v + z·b·v)/|v|² (vv > 0).
+    vv: f64,
+    bb: f64,
+    bv: f64,
+}
+
+impl SweptCylinder {
+    pub fn new(pa: DVec3, s: DVec3, axis: DVec3, len: f64, r2: f64) -> Self {
+        let perp = |w: DVec3| w - axis * w.dot(axis);
+        let (b, v) = (perp(DVec3::Z), perp(s));
+        Self {
+            pa,
+            s,
+            axis,
+            len,
+            r2,
+            e1: (s.x, s.y),
+            e2: (axis.x * len, axis.y * len),
+            ea: axis.z,
+            sa: s.dot(axis),
+            b,
+            v,
+            vv: v.dot(v),
+            bb: b.dot(b),
+            bv: b.dot(v),
+        }
+    }
+
+    /// The z-interval of the vertical ray at (cx, cy) in the swept volume.
+    pub fn interval(&self, cx: f64, cy: f64) -> Option<(f64, f64)> {
+        const EPS: f64 = 1e-9;
+        let (px, py) = (cx - self.pa.x, cy - self.pa.y);
+        if !near_parallelogram_xy(px, py, self.e1, self.e2, self.r2) {
+            return None;
+        }
+        let (axis, len, r2, ea, sa, b, v) = (self.axis, self.len, self.r2, self.ea, self.sa, self.b, self.v);
+        let d0 = DVec3::new(px, py, -self.pa.z);
+        let d0a = d0.dot(axis);
+        let a = d0 - axis * d0a;
+        let f = |z: f64, t: f64| (a + b * z - v * t).length_squared();
+        let tol = EPS * (1.0 + len);
+        let r2t = r2 * (1.0 + 1e-9) + 1e-12;
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        let ok = |z: f64, t: f64| {
+            if !(z.is_finite() && t.is_finite()) || t < -EPS || t > 1.0 + EPS {
+                return false;
+            }
+            let h = d0a + z * ea - t * sa;
+            h >= -tol && h <= len + tol && f(z, t) <= r2t
+        };
+        macro_rules! take {
+            ($z:expr, $t:expr) => {{
+                let (z, t) = ($z, $t);
+                if ok(z, t) {
+                    lo = lo.min(z);
+                    hi = hi.max(z);
+                }
+            }};
+        }
+        // Boundary pieces t = 0 and t = 1: the plain cylinder there (its
+        // whole slice, so also every corner on those lines).
+        for t in [0.0, 1.0] {
+            let tip = self.pa + self.s * t;
+            if let Some((l, h)) = cylinder_interval(cx, cy, tip, tip + axis * len, r2) {
+                lo = lo.min(l);
+                hi = hi.max(h);
+            }
+        }
+        // Cap lines h = 0 and h = len: z is linear in t along them, so their
+        // extremes lie at their ends — t = 0 / 1 (above) or where they meet
+        // the radial ellipse.
+        for hv in [0.0, len] {
+            let ((pz, pt), (dz, dt)) = if ea.abs() > EPS {
+                (((hv - d0a) / ea, 0.0), (sa / ea, 1.0))
+            } else if sa.abs() > EPS {
+                // Horizontal axis: the cap is a slice at one t.
+                let t = (d0a - hv) / sa;
+                if (0.0..=1.0).contains(&t) {
+                    let tip = self.pa + self.s * t;
+                    if let Some((l, h)) = cylinder_interval(cx, cy, tip, tip + axis * len, r2) {
+                        lo = lo.min(l);
+                        hi = hi.max(h);
+                    }
+                }
+                continue;
+            } else {
+                continue;
+            };
+            let w0 = a + b * pz - v * pt;
+            let w1 = b * dz - v * dt;
+            let (qa, qb, qc) = (w1.length_squared(), 2.0 * w0.dot(w1), w0.length_squared() - r2);
+            if qa < 1e-18 {
+                continue;
+            }
+            let d = qb * qb - 4.0 * qa * qc;
+            if d < 0.0 {
+                continue;
+            }
+            let sq = d.sqrt();
+            for l in [(-qb - sq) / (2.0 * qa), (-qb + sq) / (2.0 * qa)] {
+                take!(pz + l * dz, pt + l * dt);
+            }
+        }
+        // The ellipse's own extremes in z.
+        let (bb, vv, bv) = (self.bb, self.vv, self.bv);
+        let (aa, ab, av) = (a.dot(a), a.dot(b), a.dot(v));
+        if vv > 1e-18 {
+            // f(z, t(z)) = |a + z b|² − (a·v + z b·v)²/|v|² = r2.
+            let (qa, qb, qc) = (bb - bv * bv / vv, 2.0 * (ab - av * bv / vv), aa - av * av / vv - r2);
+            if qa > 1e-18 {
+                let d = qb * qb - 4.0 * qa * qc;
+                if d >= 0.0 {
+                    let sq = d.sqrt();
+                    for z in [(-qb - sq) / (2.0 * qa), (-qb + sq) / (2.0 * qa)] {
+                        take!(z, (av + z * bv) / vv);
+                    }
+                }
+            }
+        } else if bb > 1e-18 {
+            // No motion across the axis: f depends on z alone.
+            let d = ab * ab - bb * (aa - r2);
+            if d >= 0.0 {
+                let sq = d.sqrt();
+                for z in [(-ab - sq) / bb, (-ab + sq) / bb] {
+                    take!(z, 0.0);
+                    take!(z, 1.0);
+                    if sa.abs() > EPS {
+                        take!(z, (d0a + z * ea) / sa);
+                        take!(z, (d0a + z * ea - len) / sa);
+                    }
+                }
+            }
+        }
+        (lo <= hi).then_some((lo, hi))
+    }
+}
+
+/// One-off [`SweptCylinder::interval`] (tests, single rays).
+pub fn swept_cylinder_interval(cx: f64, cy: f64, pa: DVec3, s: DVec3, axis: DVec3, len: f64, r2: f64) -> Option<(f64, f64)> {
+    SweptCylinder::new(pa, s, axis, len, r2).interval(cx, cy)
+}
+
 /// Vertical ray (cx, cy, z) ∩ ball(centre, √r2).
 pub fn sphere_interval(cx: f64, cy: f64, centre: DVec3, r2: f64) -> Option<(f64, f64)> {
     let h2 = (cx - centre.x).powi(2) + (cy - centre.y).powi(2);
@@ -332,6 +525,60 @@ pub fn subtract_keeping(col: &mut Column, z0: f64, z1: f64, kept: &[f64]) -> f64
 
 #[cfg(test)]
 mod tests {
+
+    /// The swept interval equals the hull of the cylinder's intervals over
+    /// densely sampled tip positions (convex sweep), and with no motion the
+    /// plain cylinder interval.
+    #[test]
+    fn swept_cylinder_interval_matches_dense_samples() {
+        use glam::DVec3 as V;
+        let tilt = |deg: f64, az: f64| {
+            let (t, a) = (deg.to_radians(), az.to_radians());
+            V::new(t.sin() * a.cos(), t.sin() * a.sin(), t.cos())
+        };
+        let cases = [
+            (V::new(0.0, 0.0, 0.0), V::new(10.0, 2.0, 0.0), tilt(20.0, 0.0)),
+            (V::new(0.0, 0.0, 0.0), V::new(0.0, 8.0, -3.0), tilt(20.0, 0.0)),
+            (V::new(0.0, 0.0, 0.0), tilt(20.0, 0.0) * 6.0, tilt(20.0, 0.0)),
+            (V::new(1.0, -2.0, 3.0), V::new(-7.0, -4.0, 5.0), tilt(35.0, 120.0)),
+            (V::new(0.0, 0.0, 0.0), V::new(6.0, 0.0, 0.0), tilt(90.0, 0.0)),
+            (V::new(0.0, 0.0, 0.0), V::new(0.0, 0.0, 0.0), tilt(20.0, 45.0)),
+        ];
+        let (len, r) = (15.0, 4.0);
+        let mut checked = 0;
+        for (pa, s, axis) in cases {
+            for ix in -24..=24 {
+                for iy in -24..=24 {
+                    let (x, y) = (ix as f64 * 0.5, iy as f64 * 0.5);
+                    let got = swept_cylinder_interval(x, y, pa, s, axis, len, r * r);
+                    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                    for k in 0..=4000 {
+                        let a = pa + s * (k as f64 / 4000.0);
+                        if let Some((l, h)) = cylinder_interval(x, y, a, a + axis * len, r * r) {
+                            lo = lo.min(l);
+                            hi = hi.max(h);
+                        }
+                    }
+                    match got {
+                        // A grazing touch (zero length) may fall either way.
+                        None => assert!(lo > hi || hi - lo < 1e-4, "({x},{y}) {pa:?} {s:?}: missed [{lo}, {hi}]"),
+                        Some((gl, gh)) => {
+                            checked += 1;
+                            // Samples sit inside the true sweep (a hair short);
+                            // a grazing touch between two samples is missed.
+                            if lo > hi {
+                                assert!(gh - gl < 0.05, "({x},{y}) {pa:?} {s:?}: spurious [{gl}, {gh}]");
+                                continue;
+                            }
+                            assert!(gl <= lo + 1e-6 && gh >= hi - 1e-6, "({x},{y}): [{gl}, {gh}] vs [{lo}, {hi}]");
+                            assert!(lo - gl < 0.02 && gh - hi < 0.02, "({x},{y}) {pa:?} {s:?}: [{gl}, {gh}] vs [{lo}, {hi}]");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 1000, "{checked}");
+    }
     use super::*;
     use glam::dvec3;
 

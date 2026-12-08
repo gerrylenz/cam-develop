@@ -220,7 +220,15 @@ mod tests {
             ),
         );
         if fp_mid != fp0 {
-            assert!(p3b.octree_cache_miss && p3b.octree_built);
+            // Phase 12.5: a demanded seek builds asynchronously — a miss
+            // starts the build (or finds it done), the tree follows.
+            assert!(p3b.octree_cache_miss);
+            assert!(
+                cam.octree_lifecycle().is_building() || cam.octree_is_current(),
+                "changed content must start an async build"
+            );
+            assert!(cam.ensure_octree_blocking());
+            assert!(cam.octree_is_current());
         }
 
         // Depth change → miss (same occupancy content, different cache key).
