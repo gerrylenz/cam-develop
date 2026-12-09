@@ -27,6 +27,12 @@ One principle runs through the whole program: if a check cannot say for
 certain that a toolpath is fine, the toolpath is blocked. The program then
 states the reason instead of silently choosing a fallback.
 
+**Download:** [cam-develop-x86_64.AppImage](https://github.com/gerrylenz/cam-develop/releases/latest/download/cam-develop-x86_64.AppImage) – the newest version for
+Linux x86_64 (glibc ≥ 2.39, e.g. Debian 13, Ubuntu 24.04, Fedora 40). Start:
+`chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
+Older versions and checksums are under
+[Releases](https://github.com/gerrylenz/cam-develop/releases).
+
 ---
 
 ## What the program can do

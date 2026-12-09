@@ -181,10 +181,11 @@ pub fn pick_newest(releases: &serde_json::Value, current: Version) -> Option<Rel
                     .collect()
             })
             .unwrap_or_default();
-        let appimage = assets
-            .iter()
-            .find(|a| a.name.starts_with("cam-develop-") && a.name.ends_with("-x86_64.AppImage"))
-            .cloned();
+        // The versioned file only: a release also carries a copy under a fixed
+        // name for the README's download link.
+        let tag = r["tag_name"].as_str().unwrap_or_default();
+        let want = format!("cam-develop-{}-x86_64.AppImage", tag.trim_start_matches('v'));
+        let appimage = assets.iter().find(|a| a.name == want).cloned();
         let sha256 = appimage.as_ref().and_then(|ai| {
             let want = format!("{}.sha256", ai.name);
             assets.iter().find(|a| a.name == want).cloned()
@@ -551,6 +552,17 @@ mod tests {
         assert_eq!(r.appimage.as_ref().unwrap().digest.as_deref(), Some("ab".repeat(32).as_str()));
         assert!(pick_newest(&list, v("0.2.5500")).is_none(), "same version is no update");
         assert!(pick_newest(&serde_json::json!({"message": "rate limit"}), v("0.2.1")).is_none());
+    }
+
+    #[test]
+    fn fixed_name_copy_is_not_taken_for_the_update() {
+        let mut r = release("v0.3.1700", false, false);
+        let copy = serde_json::json!({"name": "cam-develop-x86_64.AppImage",
+            "browser_download_url": "https://x/cam-develop-x86_64.AppImage", "size": 100});
+        r["assets"].as_array_mut().unwrap().insert(0, copy);
+        let got = pick_newest(&serde_json::json!([r]), v("0.3.1")).unwrap();
+        assert_eq!(got.appimage.as_ref().unwrap().name, "cam-develop-0.3.1700-x86_64.AppImage");
+        assert_eq!(got.sha256.as_ref().unwrap().name, "cam-develop-0.3.1700-x86_64.AppImage.sha256");
     }
 
     #[test]

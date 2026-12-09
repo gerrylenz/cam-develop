@@ -24,6 +24,12 @@ Ein Grundsatz zieht sich durch das ganze Programm: Wenn eine Prüfung nicht
 sicher sagen kann, dass eine Bahn in Ordnung ist, wird sie gesperrt. Das
 Programm gibt dann den Grund an, statt still eine Ersatzlösung zu wählen.
 
+**Download:** [cam-develop-x86_64.AppImage](https://github.com/gerrylenz/cam-develop/releases/latest/download/cam-develop-x86_64.AppImage) – die neueste Version für
+Linux x86_64 (glibc ≥ 2.39, z. B. Debian 13, Ubuntu 24.04, Fedora 40). Start:
+`chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
+Ältere Versionen und Prüfsummen stehen unter
+[Releases](https://github.com/gerrylenz/cam-develop/releases).
+
 ---
 
 ## Was das Programm kann
