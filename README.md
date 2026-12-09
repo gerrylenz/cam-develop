@@ -344,7 +344,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 
 ---
 
-## Was das Programm nicht kann
+## Programm-Einschränkungen
 
 | Bereich | Grenze |
 |---|---|
