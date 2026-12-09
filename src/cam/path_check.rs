@@ -156,8 +156,7 @@ pub fn scan_toolpath_collisions<F: crate::cam::collision::Obstacle>(
     fixtures: &[F],
     flute_radius: f64,
     flute_length: f64,
-    holder_radius: f64,
-    holder_length: f64,
+    holder: &[crate::cam::collision::HolderStep],
     safe_z: Option<crate::cam::collision::heuristics::SafeZ>,
     work_envelope: Option<&Aabb>,
     sample_count: usize,
@@ -170,11 +169,11 @@ pub fn scan_toolpath_collisions<F: crate::cam::collision::Obstacle>(
         fixtures,
         flute_radius,
         flute_length,
-        holder_radius,
-        holder_length,
+        holder,
         safe_z,
         work_envelope,
         sample_count,
+        None,
         None,
     )
 }
@@ -188,12 +187,12 @@ pub fn scan_toolpath_collisions_carved<F: crate::cam::collision::Obstacle>(
     fixtures: &[F],
     flute_radius: f64,
     flute_length: f64,
-    holder_radius: f64,
-    holder_length: f64,
+    holder: &[crate::cam::collision::HolderStep],
     safe_z: Option<crate::cam::collision::heuristics::SafeZ>,
     work_envelope: Option<&Aabb>,
     sample_count: usize,
     carve: Option<ScanCarve>,
+    tool_axis: Option<DVec3>,
 ) -> PathCollisionReport {
     let n = sample_count.clamp(16, 512);
     // Material at the moment of each sample (see `ScanCarve`).
@@ -212,9 +211,14 @@ pub fn scan_toolpath_collisions_carved<F: crate::cam::collision::Obstacle>(
         } else {
             i as f64 / (n - 1) as f64
         };
-        let Some(pose) = sample_at_progress(path, progress) else {
+        let Some(mut pose) = sample_at_progress(path, progress) else {
             continue;
         };
+        // The path lies in the part frame: in a turned setup the tool comes
+        // along the setup's approach there, not along +Z.
+        if let Some(a) = tool_axis.and_then(|a| a.try_normalize()) {
+            pose.axis = a;
+        }
         let travel = path.segment_travel(pose.segment_index);
         // Carve every move before this sample's segment (feeds only remove).
         if let (Some(hf), Some(c)) = (live.as_mut(), carve) {
@@ -233,8 +237,7 @@ pub fn scan_toolpath_collisions_carved<F: crate::cam::collision::Obstacle>(
             fixtures,
             flute_radius,
             flute_length,
-            holder_radius,
-            holder_length,
+            holder,
             safe_z,
             travel,
             work_envelope,
@@ -298,8 +301,7 @@ mod tests {
             &[fixture],
             2.0,
             10.0,
-            0.0,
-            0.0,
+            &[],
             None,
             None,
             64,
@@ -330,7 +332,7 @@ mod tests {
         );
         let scan = |carve: Option<ScanCarve>| {
             scan_toolpath_collisions_carved(
-                &path, Some(&stock), Some(&field), None, &[] as &[crate::geometry::bounding_box::Aabb], 3.0, 20.0, 0.0, 0.0, None, None, 512, carve,
+                &path, Some(&stock), Some(&field), None, &[] as &[crate::geometry::bounding_box::Aabb], 3.0, 20.0, &[], None, None, 512, carve, None,
             )
             .hits
             .iter()
@@ -345,8 +347,9 @@ mod tests {
         bad.points.push(ToolpathPoint::xyz(dvec3(35.0, 35.0, 30.0), MotionType::Rapid));
         bad.points.push(ToolpathPoint::xyz(dvec3(35.0, 35.0, 2.0), MotionType::Rapid));
         let hit = scan_toolpath_collisions_carved(
-            &bad, Some(&stock), Some(&field), None, &[] as &[crate::geometry::bounding_box::Aabb], 3.0, 20.0, 0.0, 0.0, None, None, 512,
+            &bad, Some(&stock), Some(&field), None, &[] as &[crate::geometry::bounding_box::Aabb], 3.0, 20.0, &[], None, None, 512,
             Some(ScanCarve { radius: 3.0, step: 0.5, profile: RemovalProfile::FlatEnd, axis: None }),
+            None,
         );
         assert!(hit.hits.iter().any(|h| h.kind == CollisionKind::RapidGougeSurface));
     }
@@ -376,8 +379,7 @@ mod tests {
             &[] as &[crate::geometry::bounding_box::Aabb],
             5.0,
             20.0,
-            0.0,
-            0.0,
+            &[],
             None,
             None,
             32,

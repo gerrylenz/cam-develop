@@ -24,7 +24,7 @@ pub mod types;
 
 // ── Legacy heuristic API (unchanged paths for existing callers) ─────────────
 pub use heuristics::{
-    CollisionHit, CollisionKind, check_tip_full_with_tool_ex, cylinder_hits_aabb,
+    CollisionHit, CollisionKind, HolderStep, check_tip_full_with_tool_ex, cylinder_hits_aabb,
 };
 
 // ── Phase 14.28 façade ──────────────────────────────────────────────────────

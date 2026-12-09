@@ -46,6 +46,28 @@ fn cad_holder(tool: &CuttingToolSpec) -> Option<(f64, f64, f64)> {
     Some((r, (z1 - z0).max(0.0), z0))
 }
 
+/// The holder for collision checks, step by step from the tip: a mounted
+/// tool's holder steps (each its widest diameter plus allowance, the first
+/// from the stickout less its allowance), else the one enclosing cylinder of
+/// [`holder_dims`].
+pub fn holder_steps(tool: &CuttingToolSpec) -> Vec<crate::cam::collision::HolderStep> {
+    use crate::cam::collision::HolderStep;
+    use crate::cam::tool::ToolMount;
+    if let Some(m) = tool.mount.as_ref().filter(|m| !m.segments.is_empty()) {
+        let mut z = m.holder_z0();
+        let mut out = Vec::new();
+        for (i, s) in m.segments.iter().enumerate() {
+            let length = s.height + if i == 0 { ToolMount::STICKOUT_ALLOWANCE_MM } else { 0.0 };
+            let radius = s.lower_diameter.max(s.upper_diameter) * 0.5 + ToolMount::RADIAL_ALLOWANCE_MM;
+            out.extend(HolderStep::single(z, length, radius));
+            z += length;
+        }
+        return out;
+    }
+    let (r, h, z0) = holder_dims(tool);
+    HolderStep::single(z0, h, r)
+}
+
 /// Holder radius / length and flute height (holder from z=`flute_h` to `flute_h+holder_h`).
 pub fn holder_dims(tool: &CuttingToolSpec) -> (f64, f64, f64) {
     // M45: a measured relieved neck (thinner than Ø) reaches to l3 — the
@@ -248,6 +270,27 @@ mod tests {
                 .any(|v| (v.z - tool.flute_length).abs() < 1e-9
                     || (v.z - tool.diameter.max(tool.flute_length)).abs() < 1e-6)
         );
+    }
+
+    /// A mounted tool's holder for collisions: one cylinder per holder step,
+    /// stacked from the stickout (less its allowance), each its widest Ø
+    /// plus the radial allowance; without a mount the one cylinder as before.
+    #[test]
+    fn holder_steps_follow_the_holder_segments() {
+        use crate::cam::tool::{HolderSegment, ToolMount};
+        let seg = |height: f64, d: f64| HolderSegment { height, lower_diameter: d, upper_diameter: d };
+        let mut t = CuttingToolSpec::end_mill(ToolId(1), "t", 4.0);
+        t.flute_length = 6.0;
+        t.overall_length = 50.0;
+        t.mount = Some(ToolMount { holder: "ER20".into(), stickout: 7.0, shank_diameter: 4.0, segments: vec![seg(19.5, 35.0), seg(15.5, 35.0), seg(200.0, 80.0)] });
+        let st = holder_steps(&t);
+        assert_eq!(st.len(), 3);
+        assert!((st[0].z0 - 6.0).abs() < 1e-9 && (st[0].length - 20.5).abs() < 1e-9 && (st[0].radius - 18.0).abs() < 1e-9, "{st:?}");
+        assert!((st[1].z0 - 26.5).abs() < 1e-9 && (st[1].radius - 18.0).abs() < 1e-9, "{st:?}");
+        assert!((st[2].z0 - 42.0).abs() < 1e-9 && (st[2].length - 200.0).abs() < 1e-9 && (st[2].radius - 40.5).abs() < 1e-9, "{st:?}");
+        t.mount = None;
+        let (r, h, z0) = holder_dims(&t);
+        assert_eq!(holder_steps(&t), crate::cam::collision::HolderStep::single(z0, h, r));
     }
 
     #[test]

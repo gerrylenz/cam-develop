@@ -2227,3 +2227,73 @@ fn bar_clamped_on_an_axis_along_minus_y() {
     assert!(bb.max.y >= 150.0 - 30.0 - 1e-6, "held in the jaws: {bb:?}");
     assert!(bb.min.y < 150.0 - 30.0 - 20.0, "sticks out towards −Y: {bb:?}");
 }
+
+/// 2026-12-09: the engraved bar in the chuck of a B axis about −Y without
+/// travel limits (endless), tools in an ER20 collet straight in the spindle
+/// (nut Ø35, housing Ø80). All four engravings are planned; neither the path
+/// check nor the live check of the simulation finds a collision: the holder
+/// is checked step by step along the tool axis of each setup (not as one
+/// Ø81 cylinder standing on +Z in the part frame), table and work envelope
+/// are turned back into the part frame, "below the stock" is along the axis.
+#[test]
+fn engraved_bar_in_b_chuck_er20_no_false_collisions() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let chuck = RotaryChuck { axis_height: 50.0, axis_cross: 0.0, face_pos: -395.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
+    let mut s = load_with(&p, None, |s| {
+        let lib = &mut s.cam.tool_library;
+        lib.machine.spindle_mount = crate::cam::holder_catalog::SpindleMount::DirectEr20;
+        lib.machine.spindle_housing_d = 80.0;
+        lib.machine.spindle_nose_len = 35.0;
+        lib.machine.spindle_housing_len = 200.0;
+        lib.default_holder = "Spindel ER20 (Spannmutter)".into();
+        let mut t = lib.tools.iter().find(|t| t.kind == crate::cam::tool::ToolKind::EndMill).expect("end mill").clone();
+        t.number = 99;
+        t.name = "VHM Ø1".into();
+        t.diameter = 1.0;
+        t.corner_radius = 0.0;
+        t.flute_length = 3.0;
+        t.overall_length = 40.0;
+        lib.tools.push(t);
+        lib.machine.kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::B,
+            axis_machine: -DVec3::Y,
+            limits_deg: None,
+            center_wcs: Some(DVec3::ZERO),
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        lib.machine.kinematics.postprocessor_rotary_output = true;
+        s.cam_engine.machine_kinematics = lib.machine.kinematics;
+    })
+    .unwrap();
+    let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+    assert!(s.request_repose(change, |_| true));
+    s.pending_mount = Some(mount);
+    let (path, pose, _) = s.pending_reimport.take().unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+    s.apply_import(doc, scene, Some(pose));
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    }
+    let engr: Vec<_> = s
+        .cam_engine
+        .operations
+        .iter()
+        .filter(|o| o.kind == crate::cam::OperationKind::Engraving)
+        .filter_map(|o| o.toolpath_id)
+        .collect();
+    assert_eq!(engr.len(), 4, "{}", s.status);
+    for tid in engr {
+        s.cam.active_toolpath = Some(tid);
+        s.cam.sync_tool_from_pose_t(&mut s.scene);
+        let rep = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
+        assert!(rep.hits.is_empty(), "path check: {}", rep.summary());
+        for k in 0..=200 {
+            s.cam.playback.progress = k as f64 / 200.0;
+            s.cam.sync_tool_pose_in(&mut s.scene, Some(&s.cam_engine));
+            assert_eq!(s.cam.collision, None, "live check at {k}/200");
+        }
+    }
+}

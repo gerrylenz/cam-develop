@@ -44,7 +44,7 @@ use crate::cam::safety_overlay::CamSafetyOverlay;
 use crate::cam::stock::{OccupancyBuildReport, OccupancyBuildRequest, StockBox};
 use crate::cam::tool::CuttingToolSpec;
 use crate::cam::tool_library::{Material, ToolLibrary};
-use crate::cam::tool_mesh::{end_mill_mesh, flute_dims, holder_dims, holder_mesh, scan_dims, pose_transform};
+use crate::cam::tool_mesh::{end_mill_mesh, flute_dims, holder_dims, holder_mesh, holder_steps, scan_dims, pose_transform};
 use crate::cam::toolpath::Toolpath;
 use crate::cam::toolpath_gen::ToolpathGenError;
 use crate::cam::toolpath_import::{ToolpathImportError, load_toolpath_file};
@@ -3406,26 +3406,44 @@ impl CamSession {
     }
 
     /// Evaluate collisions + place tool / holder meshes.
+    #[cfg(test)]
     pub fn sync_tool_pose(&mut self, scene: &mut Scene) {
+        self.sync_tool_pose_in(scene, None);
+    }
+
+    /// [`Self::sync_tool_pose`]; with `engine` the active path's setup puts
+    /// table and work envelope where they stand on the machine (3+1).
+    pub fn sync_tool_pose_in(&mut self, scene: &mut Scene, engine: Option<&CamEngine>) {
         let pose = self.current_pose();
+        // The machine check takes the tool along the path's real axis (part
+        // frame); the drawn tool stands on the spindle anyway.
+        let check_pose = pose.map(|mut p| {
+            if let Some(id) = self.active_toolpath {
+                p.axis = self.axis_of_path(engine, id);
+            }
+            p
+        });
+        let placement = match (engine, self.active_toolpath) {
+            (Some(e), Some(id)) => self.machine_placement(e, id),
+            _ => crate::cam::machine_kinematics::MachinePlacement::Upright,
+        };
         let tool_spec = self.active_tool_spec().cloned();
         let (radius, flute) = tool_spec.as_ref().map(scan_dims).unwrap_or((0.0, 0.0));
-        let (holder_r, holder_h, _flute_h) = tool_spec
-            .as_ref()
-            .map(holder_dims)
-            .unwrap_or((0.0, 0.0, 0.0));
+        let holder = tool_spec.as_ref().map(holder_steps).unwrap_or_default();
 
         // World-space AABBs so moved table/fixtures still collide.
         let table_bb = self
             .machine_table_object
-            .and_then(|id| world_aabb_of(scene, id));
+            .and_then(|id| world_aabb_of(scene, id))
+            .and_then(|bb| machine_box_in_part(&placement, bb));
+        let envelope = self.work_envelope_active().copied().and_then(|bb| machine_box_in_part(&placement, bb));
         let fixture_bbs = self.fixture_shapes(scene);
 
         let travel = pose.as_ref().and_then(|p| {
             self.active_path()
                 .map(|path| path.segment_travel(p.segment_index))
         });
-        let hit: Option<CollisionHit> = pose.as_ref().and_then(|p| {
+        let hit: Option<CollisionHit> = check_pose.as_ref().and_then(|p| {
             check_tip_full_with_tool_ex(
                 p,
                 self.stock.as_ref(),
@@ -3434,11 +3452,10 @@ impl CamSession {
                 &fixture_bbs,
                 radius,
                 flute,
-                holder_r,
-                holder_h,
+                &holder,
                 self.active_path().and_then(|path| self.safe_z_for(path.id)),
                 travel.unwrap_or(glam::DVec3::ZERO),
-                self.work_envelope_active(),
+                envelope.as_ref(),
             )
         });
         // Allowed break-through into the plate is no finding.
@@ -4148,14 +4165,18 @@ impl CamSession {
 
         let tool_spec = self.active_tool_spec().cloned();
         let (radius, flute) = tool_spec.as_ref().map(scan_dims).unwrap_or((5.0, 20.0));
-        let (holder_r, holder_h, _) = tool_spec
-            .as_ref()
-            .map(holder_dims)
-            .unwrap_or((0.0, 0.0, 0.0));
+        let holder = tool_spec.as_ref().map(holder_steps).unwrap_or_default();
 
+        // Table and work envelope stay on the machine: in a turned setup they
+        // are turned back into the part frame of the path.
+        let placement = engine
+            .map(|e| self.machine_placement(e, path.id))
+            .unwrap_or(crate::cam::machine_kinematics::MachinePlacement::Upright);
         let table_bb = self
             .machine_table_object
-            .and_then(|id| world_aabb_of(scene, id));
+            .and_then(|id| world_aabb_of(scene, id))
+            .and_then(|bb| machine_box_in_part(&placement, bb));
+        let envelope = self.work_envelope_active().copied().and_then(|bb| machine_box_in_part(&placement, bb));
         let fixture_bbs = self.fixture_shapes(scene);
 
         // The material before this path (prior paths of the plan carved), the
@@ -4185,12 +4206,12 @@ impl CamSession {
             &fixture_bbs,
             radius,
             flute,
-            holder_r,
-            holder_h,
+            &holder,
             self.safe_z_for(path.id),
-            self.work_envelope_active(),
+            envelope.as_ref(),
             128,
             carve,
+            Some(self.axis_of_path(engine, path.id)),
         );
 
         if let (Some(_), Some(stock), Some(t)) =
@@ -8986,6 +9007,32 @@ pub(crate) fn free_entry_side(stock: &Aabb, fixtures: &[Aabb]) -> crate::cam::op
         .into_iter()
         .find(|s| !taken(*s))
         .unwrap_or(S::Auto)
+}
+
+/// A box fixed to the machine (table, work envelope) in the part frame of a
+/// setup: unchanged upright; turned back about the rotary axis when its
+/// centre is known (the bounding box of the turned box, exact at multiples
+/// of 90°); `None` about an unknown centre — where it stands is not known,
+/// as in the export check.
+fn machine_box_in_part(placement: &crate::cam::machine_kinematics::MachinePlacement, bb: Aabb) -> Option<Aabb> {
+    use crate::cam::machine_kinematics::MachinePlacement;
+    match *placement {
+        MachinePlacement::Upright => Some(bb),
+        MachinePlacement::Turned { centre: None, .. } => None,
+        MachinePlacement::Turned { q, centre: Some(c), .. } => {
+            let inv = q.inverse();
+            let pts = (0..8).map(|i| {
+                let m = dvec3(
+                    if i & 1 == 0 { bb.min.x } else { bb.max.x },
+                    if i & 2 == 0 { bb.min.y } else { bb.max.y },
+                    if i & 4 == 0 { bb.min.z } else { bb.max.z },
+                );
+                c + inv * (m - c)
+            });
+            let (min, max) = pts.fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(a, b), p| (a.min(p), b.max(p)));
+            Some(Aabb { min, max })
+        }
+    }
 }
 
 fn world_aabb_of(scene: &Scene, id: CadObjectId) -> Option<Aabb> {

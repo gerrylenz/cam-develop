@@ -1938,7 +1938,7 @@ impl CamApplication {
                 self.state.status = t!("app.tool_change", tool = t, dia = format!("{:.1}", spec.diameter));
             }
         }
-        self.state.cam.sync_tool_pose(&mut self.state.scene);
+        self.state.cam.sync_tool_pose_in(&mut self.state.scene, Some(&self.state.cam_engine));
         if self.state.cam.sync_heightfield(&mut self.state.scene) {
             self.state.meshes_dirty = true;
         }

@@ -10,6 +10,27 @@ use crate::geometry::spatial_query::aabb_contains;
 use super::fixture_body::Obstacle;
 use glam::{DQuat, DVec3, dvec3};
 
+/// One cylinder of the tool holder along the tool axis, measured from the
+/// tip [mm]. A stepped holder (collet nut, spindle nose, housing) is checked
+/// step by step: the wide housing high up does not count down at the nut.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HolderStep {
+    pub z0: f64,
+    pub length: f64,
+    pub radius: f64,
+}
+
+impl HolderStep {
+    /// A holder of one cylinder; none when it has no size.
+    pub fn single(z0: f64, length: f64, radius: f64) -> Vec<Self> {
+        if radius > 1e-6 && length > 1e-6 {
+            vec![Self { z0, length, radius }]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollisionKind {
     /// Rapid move while tip is inside the stock AABB.
@@ -84,7 +105,20 @@ pub fn check_tip(
     let p = pose.position;
     let bb = stock.aabb;
 
-    if p.z < bb.min.z - 1e-6 {
+    // Below the stock along the tool axis: in a turned setup (part frame) the
+    // tool comes along its approach, "below" is the far side of the stock.
+    let a = pose.axis.try_normalize().unwrap_or(DVec3::Z);
+    let floor = (0..8)
+        .map(|i| {
+            dvec3(
+                if i & 1 == 0 { bb.min.x } else { bb.max.x },
+                if i & 2 == 0 { bb.min.y } else { bb.max.y },
+                if i & 4 == 0 { bb.min.z } else { bb.max.z },
+            )
+            .dot(a)
+        })
+        .fold(f64::INFINITY, f64::min);
+    if p.dot(a) < floor - 1e-6 {
         return Some(CollisionHit::new(CollisionKind::TipBelowStock, bb));
     }
 
@@ -196,10 +230,11 @@ pub fn check_tool_vs_machine<F: Obstacle>(
     table: Option<&Aabb>,
     fixtures: &[F],
 ) -> Option<CollisionHit> {
-    check_tool_vs_machine_ex(pose, radius, flute_length, 0.0, 0.0, table, fixtures)
+    check_tool_vs_machine_ex(pose, radius, flute_length, &[], table, fixtures)
 }
 
-/// Like [`check_tool_vs_machine`], plus holder cylinder above the flute (Phase 23).
+/// Like [`check_tool_vs_machine`], plus the holder above the flute (Phase 23),
+/// one cylinder per holder step.
 ///
 /// Flute and holder are evaluated independently so simultaneous hits keep
 /// `holder_involved` set (holder stays highlighted).
@@ -207,8 +242,7 @@ pub fn check_tool_vs_machine_ex<F: Obstacle>(
     pose: &ToolPose,
     flute_radius: f64,
     flute_length: f64,
-    holder_radius: f64,
-    holder_length: f64,
+    holder: &[HolderStep],
     table: Option<&Aabb>,
     fixtures: &[F],
 ) -> Option<CollisionHit> {
@@ -231,33 +265,30 @@ pub fn check_tool_vs_machine_ex<F: Obstacle>(
         }
     }
 
-    let mut holder: Option<CollisionHit> = None;
-    if holder_radius > 1e-6 && holder_length > 1e-6 {
-        let holder_origin = pose.position + axis * flute_len;
+    let mut holder_hit: Option<CollisionHit> = None;
+    for step in holder.iter().filter(|s| s.radius > 1e-6 && s.length > 1e-6) {
+        let origin = pose.position + axis * step.z0;
         if let Some(bb) = table {
-            if cylinder_hits_aabb(holder_origin, axis, holder_length, holder_radius, bb) {
-                holder = Some(CollisionHit {
+            if cylinder_hits_aabb(origin, axis, step.length, step.radius, bb) {
+                holder_hit = Some(CollisionHit {
                     kind: CollisionKind::HolderInMachineTable,
                     zone: *bb,
                     holder_involved: true,
                 });
+                break;
             }
         }
-        if holder.is_none() {
-            for f in fixtures {
-                if let Some(zone) = f.cylinder_contact(holder_origin, axis, holder_length, holder_radius) {
-                    holder = Some(CollisionHit {
-                        kind: CollisionKind::HolderInFixture,
-                        zone,
-                        holder_involved: true,
-                    });
-                    break;
-                }
-            }
+        if let Some(zone) = fixtures.iter().find_map(|f| f.cylinder_contact(origin, axis, step.length, step.radius)) {
+            holder_hit = Some(CollisionHit {
+                kind: CollisionKind::HolderInFixture,
+                zone,
+                holder_involved: true,
+            });
+            break;
         }
     }
 
-    match (flute, holder) {
+    match (flute, holder_hit) {
         (Some(mut f), Some(_)) => {
             f.holder_involved = true;
             Some(f)
@@ -320,8 +351,7 @@ pub fn check_tip_full_with_tool<F: Obstacle>(
         fixtures,
         tool_radius,
         flute_length,
-        0.0,
-        0.0,
+        &[],
         None,
         DVec3::ZERO,
         None,
@@ -414,8 +444,7 @@ pub fn check_tip_full_with_tool_ex<F: Obstacle>(
     fixtures: &[F],
     flute_radius: f64,
     flute_length: f64,
-    holder_radius: f64,
-    holder_length: f64,
+    holder: &[HolderStep],
     safe_z: Option<SafeZ>,
     // Current segment direction (end − start). Vertical Rapids skip clearance.
     travel: DVec3,
@@ -425,8 +454,7 @@ pub fn check_tip_full_with_tool_ex<F: Obstacle>(
         pose,
         flute_radius,
         flute_length,
-        holder_radius,
-        holder_length,
+        holder,
         table,
         fixtures,
     ) {
@@ -620,8 +648,7 @@ mod tests {
             &[] as &[crate::geometry::bounding_box::Aabb],
             0.0,
             0.0,
-            0.0,
-            0.0,
+            &[],
             Some(SafeZ::upright(15.0)),
             dvec3(10.0, 0.0, 0.0),
             None,
@@ -656,8 +683,7 @@ mod tests {
             &[] as &[crate::geometry::bounding_box::Aabb],
             0.0,
             0.0,
-            0.0,
-            0.0,
+            &[],
             None,
             DVec3::ZERO,
             Some(&env),
@@ -694,8 +720,7 @@ mod tests {
             &[] as &[crate::geometry::bounding_box::Aabb],
             0.0,
             0.0,
-            0.0,
-            0.0,
+            &[],
             Some(SafeZ::upright(15.0)),
             dvec3(0.0, 0.0, 20.0),
             None,
@@ -782,6 +807,68 @@ mod tests {
         assert_eq!(hit.kind, CollisionKind::TipInFixture);
     }
 
+    fn pose_at(position: DVec3, axis: DVec3) -> ToolPose {
+        ToolPose {
+            position,
+            axis,
+            motion: MotionType::Feed,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        }
+    }
+
+    /// 2026-12-09: a stepped holder (ER20 nut Ø35 from 7 mm, housing Ø80 from
+    /// 42 mm) beside a chuck jaw 30 mm off the tool axis, 6–25 mm above the
+    /// tip: the nut passes, only the one enclosing Ø81 cylinder would hit.
+    /// The jaw within the nut's reach is still found.
+    #[test]
+    fn stepped_holder_checks_each_step_at_its_height() {
+        let steps = [
+            HolderStep { z0: 6.0, length: 20.5, radius: 18.0 },
+            HolderStep { z0: 26.5, length: 15.5, radius: 18.0 },
+            HolderStep { z0: 42.0, length: 200.0, radius: 40.5 },
+        ];
+        let tip = pose_at(DVec3::ZERO, DVec3::Z);
+        let jaw = |x: f64| Aabb { min: dvec3(x, -10.0, 6.0), max: dvec3(x + 20.0, 10.0, 25.0) };
+        assert!(check_tool_vs_machine_ex(&tip, 2.0, 6.0, &steps, None, &[jaw(30.0)]).is_none());
+        assert!(check_tool_vs_machine_ex(&tip, 2.0, 6.0, &HolderStep::single(6.0, 236.0, 40.5), None, &[jaw(30.0)]).is_some());
+        let near = check_tool_vs_machine_ex(&tip, 2.0, 6.0, &steps, None, &[jaw(15.0)]).unwrap();
+        assert_eq!(near.kind, CollisionKind::HolderInFixture);
+        assert!(near.holder_involved);
+    }
+
+    /// The holder lies along the pose's axis: a tool coming from below (part
+    /// frame of a setup turned 180°) meets a box below the tip, not above.
+    #[test]
+    fn holder_follows_the_tool_axis() {
+        let steps = HolderStep::single(10.0, 50.0, 15.0);
+        let above = Aabb { min: dvec3(-5.0, -5.0, 20.0), max: dvec3(5.0, 5.0, 30.0) };
+        let below = Aabb { min: dvec3(-5.0, -5.0, -30.0), max: dvec3(5.0, 5.0, -20.0) };
+        let up = pose_at(DVec3::ZERO, DVec3::Z);
+        let down = pose_at(DVec3::ZERO, -DVec3::Z);
+        assert!(check_tool_vs_machine_ex(&up, 2.0, 6.0, &steps, None, &[above]).is_some());
+        assert!(check_tool_vs_machine_ex(&up, 2.0, 6.0, &steps, None, &[below]).is_none());
+        assert!(check_tool_vs_machine_ex(&down, 2.0, 6.0, &steps, None, &[below]).is_some());
+        assert!(check_tool_vs_machine_ex(&down, 2.0, 6.0, &steps, None, &[above]).is_none());
+    }
+
+    /// "Below the stock" is along the tool axis: approaching the underside
+    /// from below (axis −Z) a point under the stock is outside, not below it.
+    #[test]
+    fn below_stock_along_the_tool_axis() {
+        let s = stock(); // 0..10 each way
+        let under = dvec3(5.0, 5.0, -4.0);
+        assert_eq!(check_tip(&pose_at(under, DVec3::Z), &s, None).map(|h| h.kind), Some(CollisionKind::TipBelowStock));
+        assert!(check_tip(&pose_at(under, -DVec3::Z), &s, None).is_none());
+        let over = dvec3(5.0, 5.0, 14.0);
+        assert_eq!(check_tip(&pose_at(over, -DVec3::Z), &s, None).map(|h| h.kind), Some(CollisionKind::TipBelowStock));
+    }
+
     #[test]
     fn holder_hits_fixture_above_flute() {
         // Flute ends at z=25 (clear); holder z=25..55 hits fixture at z=40..50.
@@ -801,8 +888,8 @@ mod tests {
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
         };
-        assert!(check_tool_vs_machine_ex(&pose, 5.0, 25.0, 0.0, 0.0, None, &[fixture]).is_none());
-        let hit = check_tool_vs_machine_ex(&pose, 5.0, 25.0, 8.0, 30.0, None, &[fixture]).unwrap();
+        assert!(check_tool_vs_machine_ex(&pose, 5.0, 25.0, &[], None, &[fixture]).is_none());
+        let hit = check_tool_vs_machine_ex(&pose, 5.0, 25.0, &HolderStep::single(25.0, 30.0, 8.0), None, &[fixture]).unwrap();
         assert_eq!(hit.kind, CollisionKind::HolderInFixture);
         assert!(hit.holder_involved);
     }
@@ -826,7 +913,7 @@ mod tests {
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
         };
-        let hit = check_tool_vs_machine_ex(&pose, 5.0, 25.0, 8.0, 30.0, None, &[obstacle]).unwrap();
+        let hit = check_tool_vs_machine_ex(&pose, 5.0, 25.0, &HolderStep::single(25.0, 30.0, 8.0), None, &[obstacle]).unwrap();
         assert_eq!(hit.kind, CollisionKind::TipInFixture);
         assert!(hit.holder_involved);
     }
