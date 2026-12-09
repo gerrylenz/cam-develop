@@ -75,6 +75,78 @@ pub struct ReleaseInfo {
     pub page_url: String,
     pub appimage: Option<Asset>,
     pub sha256: Option<Asset>,
+    /// Notes of every release above the running one, newest first (this
+    /// release included): what changes with the update.
+    pub changes: Vec<ReleaseNotes>,
+}
+
+/// Title and text of one release.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReleaseNotes {
+    pub version: Version,
+    pub name: String,
+    pub notes: String,
+}
+
+/// What changed since the last release when no newer one exists: the
+/// commits from that release's tag to the running build.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SinceRelease {
+    /// The newest release at or below the running version (its tag).
+    pub tag: Option<String>,
+    /// First lines of the commit messages, newest first; `Err`: why they
+    /// could not be fetched.
+    pub commits: Result<Vec<String>, String>,
+}
+
+/// Releases of a GitHub `/releases` answer that are no drafts and carry a
+/// version tag: (version, tag, release JSON).
+fn versioned(releases: &serde_json::Value) -> Vec<(Version, String, &serde_json::Value)> {
+    releases
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|r| !r["draft"].as_bool().unwrap_or(false))
+                .filter_map(|r| {
+                    let tag = r["tag_name"].as_str()?;
+                    Some((Version::parse(tag)?, tag.to_string(), r))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Notes of the releases above `current`, newest first.
+pub fn notes_since(releases: &serde_json::Value, current: Version) -> Vec<ReleaseNotes> {
+    let mut v: Vec<ReleaseNotes> = versioned(releases)
+        .into_iter()
+        .filter(|(ver, ..)| *ver > current)
+        .map(|(version, _, r)| ReleaseNotes {
+            version,
+            name: r["name"].as_str().unwrap_or_default().to_string(),
+            notes: r["body"].as_str().unwrap_or_default().to_string(),
+        })
+        .collect();
+    v.sort_by(|a, b| b.version.cmp(&a.version));
+    v
+}
+
+/// Tag of the newest release at or below `current`.
+pub fn last_release_tag(releases: &serde_json::Value, current: Version) -> Option<String> {
+    versioned(releases).into_iter().filter(|(v, ..)| *v <= current).max_by_key(|(v, ..)| *v).map(|(_, t, _)| t)
+}
+
+/// First lines of the commits of a GitHub `/compare` answer, newest first.
+pub fn compare_commits(compare: &serde_json::Value) -> Option<Vec<String>> {
+    let mut v: Vec<String> = compare["commits"]
+        .as_array()?
+        .iter()
+        .filter_map(|c| c["commit"]["message"].as_str())
+        .map(|m| m.lines().next().unwrap_or_default().trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+    v.reverse();
+    Some(v)
 }
 
 /// Newest release above `current` in a GitHub `/releases` answer. Drafts and
@@ -118,6 +190,7 @@ pub fn pick_newest(releases: &serde_json::Value, current: Version) -> Option<Rel
             assets.iter().find(|a| a.name == want).cloned()
         });
         best = Some(ReleaseInfo {
+            changes: Vec::new(),
             version,
             name: r["name"].as_str().unwrap_or_default().to_string(),
             notes: r["body"].as_str().unwrap_or_default().to_string(),
@@ -128,6 +201,9 @@ pub fn pick_newest(releases: &serde_json::Value, current: Version) -> Option<Rel
             appimage,
             sha256,
         });
+    }
+    if let Some(b) = best.as_mut() {
+        b.changes = notes_since(releases, current);
     }
     best
 }
@@ -150,7 +226,7 @@ pub fn parse_sha256_line(text: &str) -> Option<String> {
 pub enum UpdateStatus {
     Idle,
     Checking,
-    UpToDate,
+    UpToDate(SinceRelease),
     Available(ReleaseInfo),
     Downloading { release: ReleaseInfo, done: u64, total: u64 },
     /// The new AppImage replaced the file at this path.
@@ -218,8 +294,14 @@ impl Updater {
         std::thread::spawn(move || {
             let result = fetch_newest();
             me.set(match result {
-                Ok(Some(r)) => UpdateStatus::Available(r),
-                Ok(None) => UpdateStatus::UpToDate,
+                Ok((Some(r), _)) => UpdateStatus::Available(r),
+                Ok((None, tag)) => {
+                    let commits = match &tag {
+                        Some(t) => fetch_commits_since(t),
+                        None => Err(t!("update.no_release_yet").to_string()),
+                    };
+                    UpdateStatus::UpToDate(SinceRelease { tag, commits })
+                }
                 Err(e) => UpdateStatus::Failed(e),
             });
             ctx.request_repaint();
@@ -286,7 +368,9 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-fn fetch_newest() -> Result<Option<ReleaseInfo>, String> {
+/// Newest release above the running one, and the tag of the newest release
+/// at or below it.
+fn fetch_newest() -> Result<(Option<ReleaseInfo>, Option<String>), String> {
     let current = Version::current().ok_or_else(|| t!("update.no_version").to_string())?;
     let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=30");
     let text = agent()
@@ -299,7 +383,31 @@ fn fetch_newest() -> Result<Option<ReleaseInfo>, String> {
         .map_err(|e| t!("update.check_failed", error = e))?;
     let json: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| t!("update.check_failed", error = e))?;
-    Ok(pick_newest(&json, current))
+    Ok((pick_newest(&json, current), last_release_tag(&json, current)))
+}
+
+/// Commits from `tag` to the running build (its commit, if GitHub knows it;
+/// else to the newest commit on main).
+fn fetch_commits_since(tag: &str) -> Result<Vec<String>, String> {
+    let commit = crate::app::build_info::GIT_COMMIT;
+    let heads: Vec<&str> = if commit.len() >= 7 && commit != "unknown" { vec![commit, "main"] } else { vec!["main"] };
+    let mut last_err = String::new();
+    for head in heads {
+        let url = format!("https://api.github.com/repos/{REPO}/compare/{tag}...{head}");
+        let got = agent()
+            .get(&url)
+            .header("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|e| e.to_string())
+            .and_then(|mut r| r.body_mut().read_to_string().map_err(|e| e.to_string()))
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|e| e.to_string()));
+        match got.map(|j| compare_commits(&j)) {
+            Ok(Some(c)) => return Ok(c),
+            Ok(None) => last_err = "no commits".into(),
+            Err(e) => last_err = e,
+        }
+    }
+    Err(t!("update.commits_failed", error = last_err))
 }
 
 fn get_text(url: &str) -> Result<String, String> {
@@ -474,6 +582,12 @@ mod tests {
         )
         .unwrap();
         let r = pick_newest(&json, v("0.2.0")).expect("a release above 0.2.0");
+        assert!(!r.changes.is_empty());
+        // Commits since the last release, from GitHub's compare.
+        let tag = last_release_tag(&json, v("99.0.0")).expect("a release");
+        let commits = fetch_commits_since(&tag).unwrap();
+        assert!(!commits.is_empty(), "commits since {tag}");
+        assert!(commits.iter().all(|c| !c.contains('\n')));
         assert!(r.installable(), "{r:?}");
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("cam-develop.AppImage");
@@ -491,6 +605,35 @@ mod tests {
         assert!(download_and_replace(&bad, &target, |_, _| {}).is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn changes_since_the_running_version_newest_first() {
+        let list = serde_json::json!([
+            release("v0.2.1244", false, true),
+            release("v0.3.20", false, true),
+            release("v0.3.5", false, true),
+            release("v0.3.9", true, false),
+            release("v0.2.5395", false, true),
+        ]);
+        let r = pick_newest(&list, v("0.2.5395")).unwrap();
+        assert_eq!(r.version, v("0.3.20"));
+        let vs: Vec<Version> = r.changes.iter().map(|c| c.version).collect();
+        assert_eq!(vs, vec![v("0.3.20"), v("0.3.5")], "every newer release, no draft, newest first");
+        assert_eq!(r.changes[0].notes, "notes");
+        assert_eq!(last_release_tag(&list, v("0.3.12")).as_deref(), Some("v0.3.5"));
+        assert_eq!(last_release_tag(&list, v("0.3.1")).as_deref(), Some("v0.2.5395"));
+        assert_eq!(last_release_tag(&list, v("0.1.1")), None);
+    }
+
+    #[test]
+    fn compare_answer_gives_first_lines_newest_first() {
+        let j = serde_json::json!({"commits": [
+            {"commit": {"message": "older change\n\nbody"}},
+            {"commit": {"message": "newer change\n\nCo-Authored-By: x"}},
+        ]});
+        assert_eq!(compare_commits(&j).unwrap(), vec!["newer change", "older change"]);
+        assert!(compare_commits(&serde_json::json!({"message": "Not Found"})).is_none());
     }
 
     #[test]

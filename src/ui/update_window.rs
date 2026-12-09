@@ -31,13 +31,24 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                         ui.label(t!("update.checking"));
                     });
                 }
-                UpdateStatus::UpToDate => {
+                UpdateStatus::UpToDate(since) => {
                     ui.label(t!("update.up_to_date"));
+                    ui.add_space(4.0);
+                    match &since.tag {
+                        Some(tag) => ui.label(egui::RichText::new(t!("update.since_release", tag = tag)).strong()),
+                        None => ui.label(egui::RichText::new(t!("update.since_start")).strong()),
+                    };
+                    match &since.commits {
+                        Ok(c) if c.is_empty() => small(ui, t!("update.no_changes")),
+                        Ok(c) => commit_list(ui, c),
+                        Err(e) => small(ui, e),
+                    }
                     recheck = ui.button(t!("update.check_again")).clicked();
                 }
                 UpdateStatus::Available(r) => {
                     ui.heading(t!("update.available", version = r.version));
-                    notes(ui, &r.notes);
+                    ui.label(egui::RichText::new(t!("update.changes_since", version = crate::app::build_info::version())).strong());
+                    changes(ui, r);
                     let appimage = Updater::appimage_path();
                     ui.horizontal(|ui| {
                         if appimage.is_some() && r.installable() {
@@ -94,12 +105,27 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     state.updater.open = open;
 }
 
-fn notes(ui: &mut egui::Ui, text: &str) {
-    if text.trim().is_empty() {
-        return;
-    }
-    egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-        ui.label(text);
+/// Notes of every newer release, newest first.
+fn changes(ui: &mut egui::Ui, r: &crate::app::updater::ReleaseInfo) {
+    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+        for c in &r.changes {
+            let title = if c.name.trim().is_empty() { c.version.to_string() } else { c.name.clone() };
+            ui.label(egui::RichText::new(title).strong());
+            if c.notes.trim().is_empty() {
+                small(ui, t!("update.no_notes"));
+            } else {
+                ui.label(c.notes.trim());
+            }
+            ui.add_space(6.0);
+        }
+    });
+}
+
+fn commit_list(ui: &mut egui::Ui, commits: &[String]) {
+    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+        for c in commits {
+            ui.label(format!("• {c}"));
+        }
     });
 }
 
