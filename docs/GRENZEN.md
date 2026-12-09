@@ -2,7 +2,7 @@
 
 **Deutsch** · [English](LIMITATIONS.md)
 
-Die Kurzfassung steht in der [README](../README.md#was-das-programm-nicht-kann).
+Die Kurzfassung steht in der [README](../README.md#programm-einschränkungen).
 Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 ## Maschine und Achsen
