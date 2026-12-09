@@ -484,17 +484,19 @@ fn m54_strategy_tiles_create_operations() {
         // Last: it marks the chamfer feature it makes.
         ("strat.chamfer", K::Chamfering),
     ];
-    let section = ribbon_layout(RibbonTab::Planen)
+    // The strategy tiles: 2D, 3D, holes and edges sections.
+    let strat: Vec<&str> = ribbon_layout(RibbonTab::Planen)
         .iter()
-        .find(|(t, _)| *t == "toolbar.section.strategies")
-        .expect("Strategien section");
-    assert_eq!(section.1.len(), tiles.len());
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .filter(|id| id.starts_with("strat."))
+        .collect();
+    assert_eq!(strat.len(), tiles.len());
     let mut s = headless_state();
     load_gallery(&mut s);
     assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
     s.cam_engine.selected_feature = None;
     for (id, _) in tiles {
-        assert!(section.1.contains(&id), "{id} not on the ribbon");
+        assert!(strat.contains(&id), "{id} not on the ribbon");
         assert!(matches!(run(&mut s, id).0, Dispatch::Refused(_)), "{id} without feature");
     }
     assert!(s.cam_engine.operations.is_empty());
