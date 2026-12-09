@@ -496,6 +496,7 @@ pub fn facing_obstacles_from_geometry(
                                 name: format!("{} [W1.3 poly]", solid.name),
                                 height,
                                 points_world,
+                                bottom: None,
                             }),
                             // Not robustly projectable: keep the conservative circle.
                             PlanarFootprint::Unknown => IslandKeepout::Circle,
@@ -526,6 +527,7 @@ pub fn facing_obstacles_from_geometry(
                     name: format!("{} [14.33.2 poly]", solid.name),
                     height: h,
                     points_world: points,
+                    bottom: None,
                 });
             }
             FacingKeepoutShape::None => continue,

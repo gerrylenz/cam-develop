@@ -113,9 +113,32 @@ fn known_height(h: f64) -> f64 {
 }
 
 pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame) -> Vec<(KeepOut, f64)> {
+    keepouts_xy_frame_bands(job, frame).into_iter().map(|(k, top, _)| (k, top)).collect()
+}
+
+/// A keep-out with the height band of its obstacle (cut-local Z): it holds
+/// for a tool tip at or above `bottom` and below `top`.
+pub(crate) type KeepBand = (KeepOut, f64, f64);
+
+/// Does the band of a keep-out hold at tool tip height `z`?
+pub(crate) fn band_holds(top: f64, bottom: f64, z: f64) -> bool {
+    z < top - 1e-6 && z >= bottom - 1e-6
+}
+
+/// As [`keepouts_xy_frame_heights`], with the bottom of each band: an
+/// obstacle with a lower bound ([`FacingObstaclePoly::bottom`], the terraces
+/// of the 3D roughing) holds only from there up; every other one down to
+/// minus infinity.
+///
+/// [`FacingObstaclePoly::bottom`]: crate::cam::toolpath_job::FacingObstaclePoly::bottom
+pub(crate) fn keepouts_xy_bands(job: &ToolpathJobSpec, b: &PathBuilder) -> Vec<KeepBand> {
+    keepouts_xy_frame_bands(job, &b.frame)
+}
+
+pub(crate) fn keepouts_xy_frame_bands(job: &ToolpathJobSpec, frame: &CutFrame) -> Vec<KeepBand> {
     let grow = keepout_clearance_mm(job);
     let face_eps = crate::cam::material_side::FACE_HEIGHT_EPS_MM;
-    let mut out: Vec<(KeepOut, f64)> = job
+    let mut out: Vec<KeepBand> = job
         .islands
         .iter()
         // Inside an outer contour's outline: only its height counts (retract).
@@ -143,6 +166,7 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
                     r: isl.radius + grow,
                 },
                 h,
+                f64::NEG_INFINITY,
             )
         })
         .collect();
@@ -174,7 +198,18 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
                 })
                 .collect();
             let h = if crate::i18n::contains_key(&poly.name, crate::cam::validation::INNER_CONTOUR_KEY) { f64::INFINITY } else { known_height(poly.height) };
-            out.extend(polygon_keepouts_from_local(&local, grow).into_iter().map(|k| (k, h)));
+            let bottom = poly.bottom.unwrap_or(f64::NEG_INFINITY);
+            // 3D-Schruppen: the terraces grown round (exactly terrace ⊕ R).
+            // Mitred, the acute corners where a terrace is cut at a hole
+            // ([`super::rough3d`]) and its narrow notches ran out in spikes and
+            // self-crossing loops past it, which the clearing could not get
+            // around (2026-12-09).
+            let kos = if job.operation_kind == OperationKind::ThreeDRoughing {
+                polygon_keepouts_round(&local, grow)
+            } else {
+                polygon_keepouts_from_local(&local, grow)
+            };
+            out.extend(kos.into_iter().map(|k| (k, h, bottom)));
         }
     }
 
@@ -192,7 +227,7 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
             let d = c - frame.origin;
             let cx = d.dot(frame.x);
             let cy = d.dot(frame.y);
-            let already = out.iter().any(|(ko, _)| match ko {
+            let already = out.iter().any(|(ko, _, _)| match ko {
                 KeepOut::Circle {
                     cx: ox,
                     cy: oy,
@@ -208,6 +243,7 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
                         r: rad + grow,
                     },
                     f64::INFINITY,
+                    f64::NEG_INFINITY,
                 ));
             }
             continue;
@@ -219,7 +255,7 @@ pub(crate) fn keepouts_xy_frame_heights(job: &ToolpathJobSpec, frame: &CutFrame)
                 (d.dot(frame.x), d.dot(frame.y))
             })
             .collect();
-        out.extend(polygon_keepouts_from_local(&local, grow).into_iter().map(|k| (k, f64::INFINITY)));
+        out.extend(polygon_keepouts_from_local(&local, grow).into_iter().map(|k| (k, f64::INFINITY, f64::NEG_INFINITY)));
     }
     out
 }
@@ -246,6 +282,29 @@ pub(crate) fn polygon_keepouts_from_local(local: &[(f64, f64)], grow: f64) -> Ve
         }
     }
     out
+}
+
+/// Grow a local-XY closed polyline by `grow` with round joins (Clipper):
+/// the tool-centre keep-out of a disk of that radius, no mitre spikes.
+pub(crate) fn polygon_keepouts_round(local: &[(f64, f64)], grow: f64) -> Vec<KeepOut> {
+    if local.len() < 3 || grow < 0.0 {
+        return Vec::new();
+    }
+    let mut ring = local.to_vec();
+    if ring.len() > 1 && ring.first() == ring.last() {
+        ring.pop();
+    }
+    if super::poly_offset::signed_area(&ring) < 0.0 {
+        ring.reverse();
+    }
+    let rings = super::adaptive::offset(&[ring], grow, true);
+    // Outer rings only: a hole closed by the growth is part of the keep-out.
+    let out: Vec<KeepOut> = rings
+        .into_iter()
+        .filter(|r| r.len() >= 3 && super::poly_offset::signed_area(r) > 0.0)
+        .map(|pts| KeepOut::Polygon { pts })
+        .collect();
+    if out.is_empty() { polygon_keepouts_from_local(local, grow) } else { out }
 }
 
 #[cfg(test)]
@@ -333,6 +392,18 @@ pub(crate) fn validate_toolpath_keepouts_heights(
     kh: &[(KeepOut, f64)],
     safe_z_local: f64,
 ) -> Result<(), String> {
+    let kb: Vec<KeepBand> = kh.iter().map(|(k, h)| (k.clone(), *h, f64::NEG_INFINITY)).collect();
+    validate_toolpath_keepouts_bands(points, frame, &kb, safe_z_local)
+}
+
+/// As [`validate_toolpath_keepouts_heights`], with the height band of each
+/// keep-out: a move checks the keep-outs whose band it passes through.
+pub(crate) fn validate_toolpath_keepouts_bands(
+    points: &[ToolpathPoint],
+    frame: &CutFrame,
+    kh: &[KeepBand],
+    safe_z_local: f64,
+) -> Result<(), String> {
     if kh.is_empty() || points.len() < 2 {
         return Ok(());
     }
@@ -350,9 +421,9 @@ pub(crate) fn validate_toolpath_keepouts_heights(
         }
         match motion {
             MotionType::Feed => {
-                let low = z0.min(z1);
-                let hit = kh.iter().position(|(ko, h)| {
-                    low < h - 1e-6 && segment_hits_keepout((x0, y0), (x1, y1), std::slice::from_ref(ko)).is_some()
+                let (low, high) = (z0.min(z1), z0.max(z1));
+                let hit = kh.iter().position(|(ko, h, bottom)| {
+                    low < h - 1e-6 && high >= bottom - 1e-6 && segment_hits_keepout((x0, y0), (x1, y1), std::slice::from_ref(ko)).is_some()
                 });
                 if let Some(ki) = hit {
                     return Err(t!(
@@ -382,7 +453,7 @@ pub(crate) fn validate_toolpath_keepouts_heights(
                     }
                     let x = x0 + t * (x1 - x0);
                     let y = y0 + t * (y1 - y0);
-                    if let Some(ki) = kh.iter().position(|(ko, h)| z < h - 1e-6 && point_in_keepout(x, y, ko)) {
+                    if let Some(ki) = kh.iter().position(|(ko, h, bottom)| band_holds(*h, *bottom, z) && point_in_keepout(x, y, ko)) {
                         return Err(t!(
                             "toolpath_gen.keepout_rapid",
                             seg = seg,

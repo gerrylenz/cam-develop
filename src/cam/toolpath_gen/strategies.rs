@@ -1494,22 +1494,29 @@ fn adaptive_clear_region(
     // not apply, the stock on the island is cleared down to its top (the
     // band ends exactly there). An island top is a part surface without
     // anything standing beside it in its band: it is cut to size directly.
-    let mut tops: Vec<f64> =
-        kh.iter().map(|(_, h)| *h).filter(|h| h.is_finite() && *h > z_rough + 1e-3 && *h < z_top - 1e-3).collect();
+    // An obstacle holding only from a height up (the terraces of the 3D
+    // roughing) starts a band there too.
+    let kb = super::keepout::keepouts_xy_bands(job, b);
+    let mut tops: Vec<f64> = kb
+        .iter()
+        .flat_map(|(_, h, bottom)| [*h, *bottom])
+        .filter(|h| h.is_finite() && *h > z_rough + 1e-3 && *h < z_top - 1e-3)
+        .collect();
     tops.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
     tops.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
     let mut hi = z_top;
     // „Nur von außen“: a point of material left standing and its level.
     let mut left_out: Option<((f64, f64), f64)> = None;
     for &h in &tops {
-        let active: Vec<KeepOut> = kh.iter().filter(|(_, kh)| *kh > h + 1e-3).map(|(k, _)| k.clone()).collect();
+        let active: Vec<KeepOut> =
+            kb.iter().filter(|(_, top, bottom)| *top > h + 1e-3 && *bottom <= h + 1e-3).map(|(k, _, _)| k.clone()).collect();
         let air = air_at(b, h);
         let (_, regions) = plan(&active, &air)?;
         let e = emit_adaptive_levels(b, &regions, levels(hi, h, sd), &air, &active);
         left_out = left_out.or(e.left_out.map(|p| (p, h)));
         hi = h;
     }
-    let keepouts_now: Vec<KeepOut> = kh.iter().map(|(k, _)| k.clone()).collect();
+    let keepouts_now: Vec<KeepOut> = kb.iter().filter(|(_, _, bottom)| *bottom < hi - 1e-3).map(|(k, _, _)| k.clone()).collect();
     // The last plan serves the floor finishing too: material down to the floor.
     let air = air_at(b, z_final);
     let (paths, regions) = plan(&keepouts_now, &air)?;

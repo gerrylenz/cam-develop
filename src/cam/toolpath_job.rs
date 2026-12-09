@@ -109,6 +109,12 @@ pub struct FacingObstaclePoly {
     pub height: f64,
     /// Closed outline in CAD world [mm] (material footprint, tool grow applied later).
     pub points_world: Vec<DVec3>,
+    /// Lower end of the obstacle's band [mm, same reference as `height`]:
+    /// below it the obstacle does not hold (another one, standing there,
+    /// does). `None`: down to the floor. The 3D roughing's terraces: each
+    /// from its level up to the level above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<f64>,
 }
 
 /// Neutral job description consumed by Phase-9 path generation.

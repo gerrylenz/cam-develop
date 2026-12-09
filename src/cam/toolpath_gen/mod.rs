@@ -1387,15 +1387,16 @@ fn generate_with_rest_ex_mode(
         let pocket = job.operation_kind == OperationKind::PocketMilling;
         // 3D-Schruppen: each terrace blocks only the levels below its height.
         let rough3d = job.operation_kind == OperationKind::ThreeDRoughing;
-        let kos: Vec<(keepout::KeepOut, f64)> = if keepout::clears_over_island_tops(job) || face_roughing || pocket || rough3d {
-            keepout::keepouts_xy_frame_heights(job, &frame)
+        // (Bands: an obstacle with a bottom holds only from there up.)
+        let kos: Vec<keepout::KeepBand> = if keepout::clears_over_island_tops(job) || face_roughing || pocket || rough3d {
+            keepout::keepouts_xy_frame_bands(job, &frame)
         } else {
-            keepout::keepouts_xy_frame(job, &frame).into_iter().map(|k| (k, f64::INFINITY)).collect()
+            keepout::keepouts_xy_frame(job, &frame).into_iter().map(|k| (k, f64::INFINITY, f64::NEG_INFINITY)).collect()
         };
         if !kos.is_empty() {
             // Rapids at/above clearance (+ boss) are treated as safe XY transit.
             let safe_z = clearance(job) + boss_h.max(0.0) - 0.25;
-            if let Err(msg) = keepout::validate_toolpath_keepouts_heights(&b.points, &frame, &kos, safe_z) {
+            if let Err(msg) = keepout::validate_toolpath_keepouts_bands(&b.points, &frame, &kos, safe_z) {
                 return Err(ToolpathGenError::KeepOutCollision(msg));
             }
         }

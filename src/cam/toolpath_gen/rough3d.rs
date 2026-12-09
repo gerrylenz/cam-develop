@@ -27,7 +27,8 @@
 //! starts beside the material (its column is open down to the level below)
 //! or, a closed ring in the material, from the ring outside it already cut.
 //! The keep-out check sees the terraces of every level, the intermediate
-//! ones included.
+//! ones included; each terrace holds from its level up to the level above
+//! (below it the larger terrace of the next level stands in).
 
 use super::ToolpathGenError;
 use super::adaptive as ad;
@@ -59,6 +60,10 @@ const MIN_STEP_AREA_MM2: f64 = 0.05;
 /// Rings keep this much more than the tool radius off a terrace (its
 /// keep-out is the terrace grown by the radius) [mm].
 const STEP_RING_PAD_MM: f64 = 0.05;
+
+/// Terraces are closed by the tool radius plus this [mm]: a concave arc
+/// of exactly the radius grown by the radius would end in a point.
+const TERRACE_CLOSE_PAD_MM: f64 = 0.1;
 
 type Ring = Vec<(f64, f64)>;
 
@@ -282,16 +287,24 @@ fn terrace_regions(
         .collect()
 }
 
-/// A terrace region as obstacles (simple polygons) up to `height` (local).
-fn terrace_obstacles(region: &[Ring], height: f64, floor_z: f64) -> Vec<FacingObstaclePoly> {
+/// A terrace region as obstacles (simple polygons) from `bottom` up to
+/// `height` (local; `None`: from the floor).
+fn terrace_obstacles(region: &[Ring], height: f64, bottom: Option<f64>, floor_z: f64) -> Vec<FacingObstaclePoly> {
     split_holes(region)
         .into_iter()
         .map(|ring| FacingObstaclePoly {
             name: t!("rough3d.terrace").into(),
             height,
             points_world: ring.iter().map(|&(x, y)| DVec3::new(x, y, floor_z)).collect(),
+            bottom,
         })
         .collect()
+}
+
+/// Bottom of the band of the terrace of level `j` of `lv` (local, from the
+/// top down): the level itself; the lowest one holds down to the floor.
+fn band_bottom(lv: &[f64], j: usize) -> Option<f64> {
+    (j + 1 < lv.len()).then(|| lv[j])
 }
 
 /// Terrace obstacles for the levels `lv` (local, from the stock top down;
@@ -309,7 +322,7 @@ fn terraces(
         return Vec::new();
     }
     let regions = terrace_regions(&lv[1..], floor_z, a, section, z_body_top);
-    regions.iter().enumerate().flat_map(|(k, s)| terrace_obstacles(s, lv[k], floor_z)).collect()
+    regions.iter().enumerate().flat_map(|(k, s)| terrace_obstacles(s, lv[k], band_bottom(lv, k + 1), floor_z)).collect()
 }
 
 /// The levels `lv` (from the stock top down) with intermediate levels
@@ -380,14 +393,31 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
     let locals: Vec<f64> = lf.iter().skip(1).map(|l| l.0).collect();
     // regions[j − 1]: the terrace of level lf[j].
     let regions = terrace_regions(&locals, floor_z, a, &section, stock.max.z);
+    // Closed by a bit more than the tool radius: a notch the tool cannot
+    // enter is filled. The keep-out (terrace grown by the radius, mitred)
+    // stays as it was, without the self-crossing loop the notch left in it
+    // (a seam of the B-Rep sections: the clearing could not get around it).
+    let close = super::tool_radius(job) + TERRACE_CLOSE_PAD_MM;
+    let regions: Vec<Vec<Ring>> = regions
+        .into_iter()
+        .map(|t| if t.is_empty() { t } else { ad::offset(&ad::offset(&t, close, true), -close, true) })
+        .collect();
+    // Each terrace holds from its level up to the level above (a band):
+    // below its level the larger terrace of the level below stands in. As
+    // obstacles down to the floor the terraces of a steep wall stood almost
+    // on top of each other, each grown on its own: their keep-outs crossed
+    // by hundredths, the level cut pushed out of one stood in the next and
+    // was refused (2026-12-09).
+    let heights: Vec<f64> = lf.iter().map(|l| l.0).collect();
     let mut polys = Vec::new();
     for j in 1..lf.len() {
-        polys.extend(terrace_obstacles(&regions[j - 1], lf[j - 1].0, floor_z));
+        polys.extend(terrace_obstacles(&regions[j - 1], lf[j - 1].0, band_bottom(&heights, j), floor_z));
     }
     let main: Vec<usize> = (0..lf.len()).filter(|&j| lf[j].1).collect();
+    let main_heights: Vec<f64> = main.iter().map(|&j| heights[j]).collect();
     let mut coarse = Vec::new();
-    for w in main.windows(2) {
-        coarse.extend(terrace_obstacles(&regions[w[1] - 1], lf[w[0]].0, floor_z));
+    for (i, w) in main.windows(2).enumerate() {
+        coarse.extend(terrace_obstacles(&regions[w[1] - 1], lf[w[0]].0, band_bottom(&main_heights, i + 1), floor_z));
     }
     let mut steps = Vec::new();
     for j in 1..lf.len() {
@@ -755,6 +785,7 @@ pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePo
             name: t!("rough3d.free_form").into(),
             height: stock.max.z - floor_z,
             points_world: ring.iter().map(|&(x, y)| DVec3::new(x, y, floor_z)).collect(),
+            bottom: None,
         });
     }
     out
