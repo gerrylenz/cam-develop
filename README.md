@@ -77,7 +77,7 @@ anlegen.
   - Dreibackenfutter auf der Drehachse; es lässt sich mit einem
     Verschiebe-Werkzeug ausrichten
 - **Teil ausrichten:** „Seite auf Tisch“ legt eine Fläche nach unten,
-  außerdem ±90° um Z drehen oder ins Futter der A-Achse spannen.
+  außerdem ±90° um Z drehen oder ins Futter der 4. Achse spannen.
 - **Werkzeuge:**
   - Tabelle mit bis zu 199 Werkzeugen
   - Typen: Planfräser, Schaftfräser, Torusfräser, Kugelfräser, Fasfräser,

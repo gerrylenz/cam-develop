@@ -550,14 +550,17 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             if let RotaryConfig::Configured(a) = &mut m.kinematics.rotary {
                 ui.label(t!("setup.travel_limits"));
                 ui.horizontal(|ui| {
-                    let mut known = a.limits_deg.is_some();
-                    if ui.checkbox(&mut known, t!("setup.known")).changed() {
-                        a.limits_deg = known.then_some((-90.0, 90.0));
+                    // Without limits the axis turns endlessly.
+                    let mut limited = a.limits_deg.is_some();
+                    if ui.checkbox(&mut limited, t!("setup.limited")).changed() {
+                        a.limits_deg = limited.then_some((-90.0, 90.0));
                     }
                     if let Some((lo, hi)) = &mut a.limits_deg {
                         ui.add(egui::DragValue::new(lo).range(-36_000.0..=*hi).suffix(" °"));
                         ui.label(t!("setup.to"));
                         ui.add(egui::DragValue::new(hi).range(*lo..=36_000.0).suffix(" °"));
+                    } else {
+                        ui.label(t!("setup.endless"));
                     }
                 });
                 ui.end_row();
@@ -589,7 +592,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                 });
                 ui.end_row();
                 // Three-jaw chuck and where the axis stands (accepted
-                // 2026-12-06): needed for „Auf A-Achse spannen“.
+                // 2026-12-06): needed for „Auf 4. Achse spannen“.
                 ui.label(t!("setup.chuck_axis"));
                 ui.vertical(|ui| {
                     let mut known = a.chuck.is_some();

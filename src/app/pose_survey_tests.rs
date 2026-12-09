@@ -1409,6 +1409,29 @@ fn three_plus_one_gallery_turned_like_upright() {
     assert!(prog.contains("G0 A-90.000"), "no turned section");
 }
 
+/// A rotary axis without travel limits turns endlessly: `engraved_cylinder`
+/// on B about −Y (limits not set, bar turned along the axis) shows all four
+/// engravings, as on a limited A axis.
+#[test]
+fn engraved_cylinder_endless_b_axis_finds_all_four() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryConfig};
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
+    let s = load_with(&p, Some(DMat4::from_rotation_z(90f64.to_radians())), |s| {
+        s.test_part_on_axis = true;
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::B,
+            axis_machine: -DVec3::Y,
+            limits_deg: None,
+            center_wcs: None,
+            reversed: false,
+            chuck: None,
+        });
+    })
+    .unwrap();
+    let n = s.cam_engine.features.iter().filter(|f| f.kind == crate::cam::feature::FeatureKind::Engraving).count();
+    assert_eq!(n, 4, "{}", s.status);
+}
+
 /// Accepted 2026-12-06 (plan 2): `engraved_cylinder` on A about X — four
 /// engravings, one per rotary position (3, 3, 4 and 4 characters, stroke
 /// 1.0 × 0.8), none of their faces left as planar faces; with a Ø1 end
@@ -1482,7 +1505,7 @@ fn engraving_survey() {
     }
 }
 
-/// Accepted 2026-12-06: „Auf A-Achse spannen“ — the part's axis on the
+/// Accepted 2026-12-06: „Auf 4. Achse spannen“ — the part's axis on the
 /// rotary axis at the entered height, `clamp_len` in the jaws, G54 on the
 /// axis at the free end face, the axis centre known (no „Achsmitte
 /// unbekannt“ note), the chuck as fixtures, the table at Z 0 under the axis

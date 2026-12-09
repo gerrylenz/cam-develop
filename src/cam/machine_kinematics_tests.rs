@@ -146,10 +146,10 @@ mod tests {
         .unwrap();
         assert!(matches!(r, OrientationReach::KinematicsMissing { .. }));
         assert!(!r.is_executable());
-        // Limits unknown → not provable.
+        // No limits: endless axis, the position is reachable.
         let r = orientation_reach(a, DVec3::Z, Some(DQuat::IDENTITY), &kin_a(None, true)).unwrap();
         assert!(
-            matches!(r, OrientationReach::KinematicsMissing { .. }),
+            matches!(r, OrientationReach::Positioned { angle_deg, .. } if angle_deg.abs() <= 180.0),
             "{r:?}"
         );
         // Machine frame unknown → not provable.

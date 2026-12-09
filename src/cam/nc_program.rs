@@ -296,9 +296,11 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                 return Err(err(t!("nc.rotary_move_unsafe").into()));
             }
             let theta = if frame.reversed { -a } else { a };
-            match frame.limits_deg {
-                Some((lo, hi)) if theta >= lo - 1e-9 && theta <= hi + 1e-9 => {}
-                _ => return Err(err(t!("nc.rotary_outside", theta = format!("{theta:.3}")))),
+            // No limits: endless axis, every angle allowed.
+            if let Some((lo, hi)) = frame.limits_deg {
+                if theta < lo - 1e-9 || theta > hi + 1e-9 {
+                    return Err(err(t!("nc.rotary_outside", theta = format!("{theta:.3}"))));
+                }
             }
             a_now = Some(theta);
             continue;

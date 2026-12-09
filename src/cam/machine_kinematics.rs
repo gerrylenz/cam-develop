@@ -47,7 +47,8 @@ pub struct RotaryAxis {
     pub name: RotaryAxisName,
     /// Rotation axis direction in machine coordinates (unit).
     pub axis_machine: DVec3,
-    /// Travel limits [deg] (min, max). `None` = unknown → positions not provable.
+    /// Travel limits [deg] (min, max). `None` = no limits: the axis turns
+    /// endlessly, every rotary position is reachable.
     pub limits_deg: Option<(f64, f64)>,
     /// A point on the rotary axis in the coordinates of the base work
     /// offset (G54 of the setup without rotation). Known: one work offset
@@ -284,7 +285,7 @@ impl MachineKinematics {
                 limits = a
                     .limits_deg
                     .map(|(l, h)| format!("{l:.1}°…{h:.1}°"))
-                    .unwrap_or_else(|| t!("kinematics.summary.unknown").into())
+                    .unwrap_or_else(|| t!("kinematics.summary.endless").into())
             ),
         };
         t!(
@@ -515,10 +516,12 @@ pub fn orientation_reach(
     let sp = sp.normalize();
     // Workpiece rotation R(u, θ) with R·a = s.
     let ang = ap.cross(sp).dot(u).atan2(ap.dot(sp)).to_degrees();
+    // No limits: an endless axis reaches every angle (shortest way, ±180°).
     let Some((lo, hi)) = axis.limits_deg else {
-        return Some(OrientationReach::KinematicsMissing {
+        return Some(OrientationReach::Positioned {
+            axis: axis.name,
+            angle_deg: ang,
             tilt_deg: tilt,
-            what: "kinematics.missing.limits",
         });
     };
     // Accept the equivalent angle within the limits (±360°).
