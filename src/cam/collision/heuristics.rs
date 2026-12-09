@@ -124,11 +124,14 @@ pub fn check_tip(
 
     // With a height field, remaining material is the source of truth — not the
     // original stock AABB (air above a milled surface is still inside that box).
+    // A framed field (turned setup) has its Z along the tool axis: the tip is
+    // looked up in the field's own coordinates.
     if let Some(hf) = field {
+        let f = hf.world_tip_to_field(p);
         match pose.motion {
             MotionType::Rapid => {
-                if let Some(surf_z) = hf.sample_z(p.x, p.y) {
-                    if p.z < surf_z - 0.05 {
+                if let Some(surf_z) = hf.sample_z(f.x, f.y) {
+                    if f.z < surf_z - 0.05 {
                         return Some(CollisionHit::new(CollisionKind::RapidGougeSurface, bb));
                     }
                 }
@@ -136,8 +139,12 @@ pub fn check_tip(
                 return None;
             }
             MotionType::Feed => {
-                let in_xy =
-                    p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y;
+                let in_xy = if hf.frame.is_some() {
+                    let fb = hf.aabb;
+                    f.x >= fb.min.x - 1e-6 && f.x <= fb.max.x + 1e-6 && f.y >= fb.min.y - 1e-6 && f.y <= fb.max.y + 1e-6
+                } else {
+                    in_footprint(&bb, p, a)
+                };
                 if !in_xy {
                     return Some(CollisionHit::new(CollisionKind::FeedOutsideStockXy, bb));
                 }
@@ -151,8 +158,7 @@ pub fn check_tip(
     match pose.motion {
         MotionType::Rapid if inside => Some(CollisionHit::new(CollisionKind::RapidInsideStock, bb)),
         MotionType::Feed => {
-            let in_xy = p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y;
-            if !in_xy {
+            if !in_footprint(&bb, p, a) {
                 Some(CollisionHit::new(CollisionKind::FeedOutsideStockXy, bb))
             } else {
                 None
@@ -160,6 +166,31 @@ pub fn check_tip(
         }
         _ => None,
     }
+}
+
+/// `p` inside the footprint of `bb` seen along the tool axis `a` (the box
+/// projected onto the plane across `a`); along +Z the XY footprint.
+fn in_footprint(bb: &Aabb, p: DVec3, a: DVec3) -> bool {
+    if (a - DVec3::Z).length() < 1e-9 {
+        return p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y;
+    }
+    let reference = if a.x.abs() < 0.9 { DVec3::X } else { DVec3::Y };
+    let u = a.cross(reference).normalize();
+    let v = a.cross(u);
+    let corners: Vec<DVec3> = (0..8)
+        .map(|i| {
+            dvec3(
+                if i & 1 == 0 { bb.min.x } else { bb.max.x },
+                if i & 2 == 0 { bb.min.y } else { bb.max.y },
+                if i & 4 == 0 { bb.min.z } else { bb.max.z },
+            )
+        })
+        .collect();
+    [u, v].iter().all(|d| {
+        let (lo, hi) = corners.iter().map(|c| c.dot(*d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)));
+        let t = p.dot(*d);
+        t >= lo - 1e-6 && t <= hi + 1e-6
+    })
 }
 
 /// True if a finite cylinder (flat caps) hits the AABB.
@@ -867,6 +898,28 @@ mod tests {
         assert!(check_tip(&pose_at(under, -DVec3::Z), &s, None).is_none());
         let over = dvec3(5.0, 5.0, 14.0);
         assert_eq!(check_tip(&pose_at(over, -DVec3::Z), &s, None).map(|h| h.kind), Some(CollisionKind::TipBelowStock));
+    }
+
+    /// Turned setup (tool from below, axis −Z in the part frame): the stock
+    /// checks look along the tool axis. A rapid 4 mm under the stock is above
+    /// it for the tool (clear), one inside the stock still gouges; a feed is
+    /// beside the stock only off its footprint across the axis.
+    #[test]
+    fn stock_checks_along_the_tool_axis_in_a_turned_setup() {
+        let s = stock(); // 0..10 each way
+        let frame = crate::cam::cut_frame::CutFrame::from_approach(dvec3(5.0, 5.0, 0.0), -DVec3::Z);
+        let hf = HeightField::from_stock_in_frame(&s, 40, &frame);
+        let rapid = |p: DVec3| ToolPose { motion: MotionType::Rapid, ..pose_at(p, -DVec3::Z) };
+        let feed = |p: DVec3| pose_at(p, -DVec3::Z);
+        assert!(check_tip(&rapid(dvec3(5.0, 5.0, -4.0)), &s, Some(&hf)).is_none(), "approach from below");
+        assert_eq!(check_tip(&rapid(dvec3(5.0, 5.0, 3.0)), &s, Some(&hf)).map(|h| h.kind), Some(CollisionKind::RapidGougeSurface));
+        assert!(check_tip(&feed(dvec3(5.0, 5.0, -0.5)), &s, Some(&hf)).is_none(), "cut on the underside");
+        assert_eq!(check_tip(&feed(dvec3(15.0, 5.0, -0.5)), &s, Some(&hf)).map(|h| h.kind), Some(CollisionKind::FeedOutsideStockXy));
+        // Tool from the side (+X): the footprint is Y × Z, X does not count.
+        assert!(check_tip(&pose_at(dvec3(12.0, 5.0, 5.0), DVec3::X), &s, None).is_none());
+        assert_eq!(check_tip(&pose_at(dvec3(12.0, 5.0, 14.0), DVec3::X), &s, None).map(|h| h.kind), Some(CollisionKind::FeedOutsideStockXy));
+        // Upright as before.
+        assert_eq!(check_tip(&pose_at(dvec3(12.0, 5.0, 5.0), DVec3::Z), &s, None).map(|h| h.kind), Some(CollisionKind::FeedOutsideStockXy));
     }
 
     #[test]

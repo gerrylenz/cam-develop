@@ -164,6 +164,13 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   und wird gesperrt.
 - Die Maschine wird nur als Tisch, Spindelnase und Arbeitsraum
   berücksichtigt, nicht als vollständiges Maschinenmodell.
+- In gedrehten 3+1-Setups prüft die Simulation entlang der Werkzeugachse
+  des Setups. Tisch und Arbeitsraum drehen dabei nicht mit. Ist die Achsmitte
+  nicht bekannt, entfällt dort die Prüfung gegen Tisch und Arbeitsraum (wie
+  beim Export).
+- Ein Rundstab gilt für die Simulation als sein umschließender Quader:
+  Eilgänge knapp neben dem runden Rohteil können als „im Rohteil“ gemeldet
+  werden, solange noch kein Restmaterial-Höhenfeld vorliegt.
 
 ## Plattform
 
