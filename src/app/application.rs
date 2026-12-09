@@ -2419,7 +2419,7 @@ fn build_overlay_opts<'a>(
             && cam.clearance_enabled
             && cam.stock.is_some(),
         clearance_z: cam.clearance_z_active(),
-        clearance_xy: cam.stock.as_ref().map(|s| s.aabb),
+        clearance_stock: cam.stock.as_ref(),
         show_work_envelope: cam.show_work_envelope
             && cam.work_envelope_enabled
             && cam.work_envelope.is_some(),

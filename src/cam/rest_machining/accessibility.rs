@@ -484,7 +484,7 @@ pub struct AccessibilityContext<'a> {
     pub fixture_names: &'a [&'a str],
     /// Explicit keep-out AABBs in world coordinates (may be empty).
     pub keepouts: &'a [Aabb],
-    pub clearance_z: Option<f64>,
+    pub clearance_z: Option<crate::cam::collision::heuristics::SafeZ>,
     pub work_envelope: Option<&'a Aabb>,
     pub envelope_quality: GeometryQuality,
     /// If true and `table` is None → Unknown (machine config requires table check).

@@ -138,6 +138,25 @@ pub struct StockBox {
 }
 
 impl StockBox {
+    /// Furthest reach of the material along `n` (unit): max of `s · n` over
+    /// its solid — exact for box, oriented box and cylinder.
+    pub fn extent_along(&self, n: DVec3) -> f64 {
+        match self.shape {
+            StockShape::OrientedBox { center, x, y, z, half_extents: h } => {
+                center.dot(n) + h.x.abs() * x.dot(n).abs() + h.y.abs() * y.dot(n).abs() + h.z.abs() * z.dot(n).abs()
+            }
+            StockShape::Cylinder { center, radius, half_len, axis } => {
+                let a = if axis.length_squared() < 1e-12 { DVec3::Z } else { axis.normalize() };
+                let along = a.dot(n);
+                center.dot(n) + half_len * along.abs() + radius * (1.0 - along * along).max(0.0).sqrt()
+            }
+            _ => {
+                let (lo, hi) = (self.aabb.min, self.aabb.max);
+                (lo.x * n.x).max(hi.x * n.x) + (lo.y * n.y).max(hi.y * n.y) + (lo.z * n.z).max(hi.z * n.z)
+            }
+        }
+    }
+
     pub fn from_aabb(aabb: Aabb, margin: f64) -> Self {
         let m = DVec3::splat(margin.max(0.0));
         Self {

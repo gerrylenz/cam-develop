@@ -51,7 +51,9 @@ pub struct CamOverlayOpts<'a> {
     pub show_feed_colors: bool,
     pub show_clearance_plane: bool,
     pub clearance_z: Option<f64>,
-    pub clearance_xy: Option<Aabb>,
+    /// The stock under the Safe-Z plane (its footprint, and its top in a
+    /// turned view).
+    pub clearance_stock: Option<&'a crate::cam::stock::StockBox>,
     pub show_work_envelope: bool,
     pub work_envelope: Option<Aabb>,
     pub show_wcs: bool,
@@ -219,8 +221,14 @@ pub fn draw(
         }
     }
     if opts.show_clearance_plane {
-        if let (Some(z), Some(xy)) = (opts.clearance_z, opts.clearance_xy) {
-            draw_clearance_plane(&painter, rect, vp, xy, z);
+        if let (Some(z), Some(stock)) = (opts.clearance_z, opts.clearance_stock) {
+            // Safe-Z is a machine height (normal to the spindle): machine-fixed
+            // as the table, over the turned stock at its top + the entered
+            // distance — as the checks take it (`SafeZ`).
+            let (_, turn, shift) = camera.machine_pose.to_scale_rotation_translation();
+            let pl = crate::cam::collision::heuristics::SafeZ { z, turn }.plane(stock);
+            let xy = Aabb { min: pl.min + shift, max: pl.max + shift };
+            draw_clearance_plane(&painter, rect, fixed_vp, xy, xy.max.z);
         }
     }
     if opts.show_work_envelope {

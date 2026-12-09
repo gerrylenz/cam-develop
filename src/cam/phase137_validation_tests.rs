@@ -655,7 +655,7 @@ mod tests {
             fixtures: &[],
             fixture_names: &[],
             keepouts: &[],
-            clearance_z: Some(50.0),
+            clearance_z: Some(crate::cam::collision::heuristics::SafeZ::upright(50.0)),
             work_envelope: None,
             envelope_quality: crate::cam::rest_machining::GeometryQuality::Unknown,
             table_required: false,

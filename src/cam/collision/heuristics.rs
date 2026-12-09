@@ -8,7 +8,7 @@ use crate::cam::toolpath::MotionType;
 use crate::geometry::bounding_box::Aabb;
 use crate::geometry::spatial_query::aabb_contains;
 use super::fixture_body::Obstacle;
-use glam::{DVec3, dvec3};
+use glam::{DQuat, DVec3, dvec3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollisionKind {
@@ -323,6 +323,76 @@ pub fn check_tip_full_with_tool<F: Obstacle>(
     )
 }
 
+/// Safe-Z of a setup (2026-12-09): `z` is the safe height as entered — machine
+/// Z with the part upright, i.e. a distance above the stock top — and `turn`
+/// the setup's rotation model → machine (its tool axis onto the spindle). In
+/// a turned setup the height is the top of the turned stock plus the same
+/// distance, over the footprint of the turned stock. Only the rotation counts:
+/// part and stock turn about the same point, so its place cancels out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SafeZ {
+    pub z: f64,
+    pub turn: DQuat,
+}
+
+impl SafeZ {
+    /// Upright part (3-axis, or the rotary axis at 0°).
+    pub fn upright(z: f64) -> Self {
+        Self { z, turn: DQuat::IDENTITY }
+    }
+
+    /// The setup whose tool axis (model, pointing to the spindle) is `axis`:
+    /// turned about the rotary axis `rotary` (model) when that is across the
+    /// tool axis, else by the shortest turn onto +Z.
+    pub fn for_tool_axis(z: f64, axis: DVec3, rotary: Option<DVec3>) -> Self {
+        let a = axis.normalize_or_zero();
+        if a.length_squared() < 0.5 || (a - DVec3::Z).length() < 1e-9 {
+            return Self::upright(z);
+        }
+        let turn = match rotary.map(|u| u.normalize_or_zero()).filter(|u| u.length_squared() > 0.5 && u.dot(a).abs() < 1e-6) {
+            Some(u) => DQuat::from_axis_angle(u, u.dot(a.cross(DVec3::Z)).atan2(a.dot(DVec3::Z))),
+            None => DQuat::from_rotation_arc(a, DVec3::Z),
+        };
+        Self { z, turn }
+    }
+
+    /// The plane in turned coordinates (`turn · p`, no translation): the
+    /// stock footprint in X / Y and the height (`min.z == max.z`).
+    pub fn plane(&self, stock: &StockBox) -> Aabb {
+        let bb = stock.aabb;
+        if self.turn.abs_diff_eq(DQuat::IDENTITY, 1e-12) {
+            return Aabb { min: dvec3(bb.min.x, bb.min.y, self.z), max: dvec3(bb.max.x, bb.max.y, self.z) };
+        }
+        let inv = self.turn.inverse();
+        let reach = |d: DVec3| stock.extent_along(inv * d);
+        let z = reach(DVec3::Z) + (self.z - bb.max.z);
+        Aabb { min: dvec3(-reach(-DVec3::X), -reach(-DVec3::Y), z), max: dvec3(reach(DVec3::X), reach(DVec3::Y), z) }
+    }
+
+    /// A rapid at `p` moving along `travel` (model) below the safe height over
+    /// the stock: the zone (model box around the plane) for the finding.
+    pub fn rapid_below(&self, stock: &StockBox, p: DVec3, travel: DVec3) -> Option<Aabb> {
+        if !rapid_clearance_applies(self.turn * travel) {
+            return None;
+        }
+        let pl = self.plane(stock);
+        let m = self.turn * p;
+        let in_xy = m.x >= pl.min.x && m.x <= pl.max.x && m.y >= pl.min.y && m.y <= pl.max.y;
+        if !in_xy || m.z >= pl.max.z - 0.05 {
+            return None;
+        }
+        let inv = self.turn.inverse();
+        let (lo, hi) = (dvec3(pl.min.x, pl.min.y, pl.min.z - 0.1), dvec3(pl.max.x, pl.max.y, pl.max.z + 0.1));
+        let pts: Vec<DVec3> = (0..8)
+            .map(|i| inv * dvec3(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z }))
+            .collect();
+        Some(Aabb {
+            min: pts.iter().fold(DVec3::INFINITY, |a, q| a.min(*q)),
+            max: pts.iter().fold(DVec3::NEG_INFINITY, |a, q| a.max(*q)),
+        })
+    }
+}
+
 /// Clearance-Z applies only to Rapids with meaningful **XY** travel.
 /// Vertical retract / plunge must not warn (Phase 28 fix).
 pub fn rapid_clearance_applies(travel: DVec3) -> bool {
@@ -341,7 +411,7 @@ pub fn check_tip_full_with_tool_ex<F: Obstacle>(
     flute_length: f64,
     holder_radius: f64,
     holder_length: f64,
-    clearance_z: Option<f64>,
+    safe_z: Option<SafeZ>,
     // Current segment direction (end − start). Vertical Rapids skip clearance.
     travel: DVec3,
     work_envelope: Option<&Aabb>,
@@ -368,18 +438,9 @@ pub fn check_tip_full_with_tool_ex<F: Obstacle>(
     if let Some(hit) = stock.and_then(|s| check_tip(pose, s, field)) {
         return Some(hit);
     }
-    if let (Some(z_clear), Some(s), MotionType::Rapid) = (clearance_z, stock, pose.motion) {
-        if rapid_clearance_applies(travel) {
-            let p = pose.position;
-            let bb = s.aabb;
-            let in_xy = p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y;
-            if in_xy && p.z < z_clear - 0.05 {
-                let zone = Aabb {
-                    min: dvec3(bb.min.x, bb.min.y, z_clear - 0.1),
-                    max: dvec3(bb.max.x, bb.max.y, z_clear + 0.1),
-                };
-                return Some(CollisionHit::new(CollisionKind::RapidBelowClearance, zone));
-            }
+    if let (Some(sz), Some(s), MotionType::Rapid) = (safe_z, stock, pose.motion) {
+        if let Some(zone) = sz.rapid_below(s, pose.position, travel) {
+            return Some(CollisionHit::new(CollisionKind::RapidBelowClearance, zone));
         }
     }
     None
@@ -389,6 +450,46 @@ pub fn check_tip_full_with_tool_ex<F: Obstacle>(
 mod tests {
     use super::*;
     use glam::dvec3;
+
+    /// Safe-Z in a turned setup (2026-12-09): the side +Y machined from
+    /// above (tool axis +Y, turned −90° about X). The height is the stock's
+    /// +Y face + the entered distance; a rapid over the stock below it is a
+    /// finding, above it or beside the stock not; upright stays as before.
+    #[test]
+    fn safe_z_in_a_turned_setup() {
+        let s = stock(); // 0..10 each way
+        let sz = SafeZ::for_tool_axis(20.0, DVec3::Y, Some(DVec3::X)); // 10 above the top
+        assert!((sz.turn * DVec3::Y - DVec3::Z).length() < 1e-12);
+        let pl = sz.plane(&s);
+        assert!((pl.max.z - 20.0).abs() < 1e-9, "{pl:?}"); // +Y face 10 + 10
+        let along_x = DVec3::new(5.0, 0.0, 0.0);
+        assert!(sz.rapid_below(&s, dvec3(5.0, 15.0, 5.0), along_x).is_some());
+        assert!(sz.rapid_below(&s, dvec3(5.0, 25.0, 5.0), along_x).is_none());
+        assert!(sz.rapid_below(&s, dvec3(5.0, 15.0, 30.0), along_x).is_none(), "beside the stock");
+        // A rapid along the tool axis (+Y) is the retract itself.
+        assert!(sz.rapid_below(&s, dvec3(5.0, 15.0, 5.0), DVec3::Y * 5.0).is_none());
+        // Upright: the entered height over the stock box, as before.
+        let up = SafeZ::for_tool_axis(15.0, DVec3::Z, Some(DVec3::X));
+        assert_eq!(up, SafeZ::upright(15.0));
+        assert!(up.rapid_below(&s, dvec3(5.0, 5.0, 12.0), along_x).is_some());
+        assert!(up.rapid_below(&s, dvec3(5.0, 5.0, 16.0), along_x).is_none());
+    }
+
+    /// A round bar on the rotary axis keeps its height in every position:
+    /// axis X through z 20, radius 10, entered 35 (5 above the top).
+    #[test]
+    fn safe_z_round_bar_same_height_turned() {
+        let bar = StockBox::cylinder_along(dvec3(0.0, 0.0, 20.0), DVec3::X, 20.0, 60.0);
+        for deg in [0.0_f64, 90.0, 135.0, 180.0, -90.0] {
+            let turn = glam::DQuat::from_axis_angle(DVec3::X, deg.to_radians());
+            let pl = SafeZ { z: 35.0, turn }.plane(&bar);
+            // In turned coordinates the axis sits at turn·(0,0,20).
+            let axis_z = (turn * dvec3(0.0, 0.0, 20.0)).z;
+            assert!((pl.max.z - (axis_z + 15.0)).abs() < 1e-9, "{deg}: {pl:?}");
+        }
+        assert!((bar.extent_along(DVec3::Z) - 30.0).abs() < 1e-9);
+        assert!((bar.extent_along(-DVec3::X) - 30.0).abs() < 1e-9);
+    }
 
     fn stock() -> StockBox {
         StockBox::from_aabb(
@@ -516,7 +617,7 @@ mod tests {
             0.0,
             0.0,
             0.0,
-            Some(15.0),
+            Some(SafeZ::upright(15.0)),
             dvec3(10.0, 0.0, 0.0),
             None,
         )
@@ -590,7 +691,7 @@ mod tests {
             0.0,
             0.0,
             0.0,
-            Some(15.0),
+            Some(SafeZ::upright(15.0)),
             dvec3(0.0, 0.0, 20.0),
             None,
         );

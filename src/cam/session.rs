@@ -3443,7 +3443,7 @@ impl CamSession {
                 flute,
                 holder_r,
                 holder_h,
-                self.clearance_z_active(),
+                self.active_path().and_then(|path| self.safe_z_for(path.id)),
                 travel.unwrap_or(glam::DVec3::ZERO),
                 self.work_envelope_active(),
             )
@@ -3606,6 +3606,22 @@ impl CamSession {
     /// Active clearance Z for collision checks, if enabled.
     pub fn clearance_z_active(&self) -> Option<f64> {
         self.clearance_enabled.then_some(self.clearance_z)
+    }
+
+    /// Safe-Z for the checks of a path (2026-12-09): the entered height in the
+    /// machine position of its setup — turned by its tool axis (about the
+    /// rotary axis of the machine data) onto the spindle.
+    pub fn safe_z_for(&self, id: ToolpathId) -> Option<crate::cam::collision::heuristics::SafeZ> {
+        use crate::cam::collision::heuristics::SafeZ;
+        let z = self.clearance_z_active()?;
+        let rotary = match self.tool_library.machine.kinematics.rotary {
+            crate::cam::machine_kinematics::RotaryConfig::Configured(a) => Some(a.axis_machine),
+            _ => None,
+        };
+        Some(match self.toolpath_frames.get(&id) {
+            Some(f) => SafeZ::for_tool_axis(z, f.z, rotary),
+            None => SafeZ::upright(z),
+        })
     }
 
     /// Set clearance to stock top + offset (Phase 28).
@@ -4178,7 +4194,7 @@ impl CamSession {
             flute,
             holder_r,
             holder_h,
-            self.clearance_z_active(),
+            self.safe_z_for(path.id),
             self.work_envelope_active(),
             128,
             carve,
