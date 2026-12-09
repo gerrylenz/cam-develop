@@ -837,6 +837,8 @@ impl CadGpuRenderer {
             let mut model = scene.world_matrix(obj.id).unwrap_or(DMat4::IDENTITY);
             if matches!(obj.kind, ObjectKind::MachineTable) {
                 model = fixed_inv * model;
+            } else if matches!(obj.kind, ObjectKind::MachineComponent) {
+                model = camera.chuck_pose * model;
             } else if spindle_moved && matches!(obj.kind, ObjectKind::CuttingTool | ObjectKind::ToolHolder) {
                 // The spindle does not turn with the part: the tool follows
                 // its tip (part frame) but stands vertical on the machine.

@@ -110,6 +110,47 @@ pub struct RotaryMount {
     pub part_d: f64,
 }
 
+/// Rotary axis direction on the table turned by `steps` × 90° about Z (the
+/// chuck's mounting direction). Lying in the table plane, snapped to ±X/±Y.
+pub fn axis_turned_90(u: DVec3, steps: i32) -> DVec3 {
+    let a = u.y.atan2(u.x) + steps as f64 * std::f64::consts::FRAC_PI_2;
+    let v = DVec3::new(a.cos(), a.sin(), 0.0);
+    if v.x.abs() >= v.y.abs() { DVec3::X * v.x.signum() } else { DVec3::Y * v.y.signum() }
+}
+
+/// Name of the rotary axis along `u`: A about X, B about Y, C about Z.
+pub fn axis_name_for(u: DVec3) -> RotaryAxisName {
+    let a = u.abs();
+    if a.x >= a.y && a.x >= a.z {
+        RotaryAxisName::A
+    } else if a.y >= a.z {
+        RotaryAxisName::B
+    } else {
+        RotaryAxisName::C
+    }
+}
+
+/// Shown direction of an axis, e.g. `+X`, `−Y`.
+pub fn axis_dir_label(u: DVec3) -> String {
+    let n = axis_name_for(u);
+    let c = match n {
+        RotaryAxisName::A => u.x,
+        RotaryAxisName::B => u.y,
+        RotaryAxisName::C => u.z,
+    };
+    format!("{}{}", if c < 0.0 { "−" } else { "+" }, ["X", "Y", "Z"][n as usize])
+}
+
+/// Turn of the chuck model (built along +X) onto the axis `u`: in the table
+/// plane about Z (−X is +X turned half round about Z, not tipped over).
+pub fn chuck_model_turn(u: DVec3) -> DQuat {
+    if u.z.abs() < 1e-9 {
+        DQuat::from_rotation_z(u.y.atan2(u.x))
+    } else {
+        DQuat::from_rotation_arc(DVec3::X, u.normalize())
+    }
+}
+
 impl RotaryChuck {
     /// A chuck with the measures of its model (Ø, body length, jaw
     /// overhang) at the start position: lying on the table at the −axis

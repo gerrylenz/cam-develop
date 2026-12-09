@@ -36,6 +36,32 @@ fn set_chuck(state: &mut AppState, c: Option<RotaryChuck>) {
     crate::ui::setup_window::library_changed(state);
 }
 
+/// Turn the rotary axis by `steps` × 90° about Z: new direction and name
+/// (A along X, B along Y) in library and engine; the chuck goes to the start
+/// position at the table edge (measures and axis height kept), not aligned;
+/// a known axis centre no longer holds.
+fn turn_axis(state: &mut AppState, axis: crate::cam::machine_kinematics::RotaryAxis, c: RotaryChuck, steps: i32) {
+    use crate::cam::machine_kinematics::{axis_name_for, axis_turned_90};
+    let u = axis_turned_90(axis.axis_machine, steps);
+    let mut nc = RotaryChuck::at_start((c.chuck_d, c.body_len, c.jaw_len), u);
+    (nc.axis_height, nc.on_table) = (c.axis_height, c.on_table);
+    for kin in [&mut state.cam.tool_library.machine.kinematics, &mut state.cam_engine.machine_kinematics] {
+        if let RotaryConfig::Configured(a) = &mut kin.rotary {
+            a.axis_machine = u;
+            a.name = axis_name_for(u);
+            a.center_wcs = None;
+            a.chuck = Some(nc);
+        }
+    }
+    state.view_a_deg = 0.0;
+    set_chuck(state, Some(nc));
+    state.status = t!(
+        "chuck_menu.axis_turned",
+        dir = crate::cam::machine_kinematics::axis_dir_label(u),
+        axis = axis_name_for(u).label()
+    );
+}
+
 fn dims_for(own: &str) -> Result<(f64, f64, f64), String> {
     let path = crate::cam::machine::chuck_step_path(own).ok_or(t!("chuck_menu.step_not_found"))?;
     crate::cam::machine::chuck_dims_from_model(&path)
@@ -159,6 +185,23 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
     ui.separator();
     // Position.
     ui.label(egui::RichText::new(t!("chuck_menu.position")).strong());
+    let mut turn = 0;
+    ui.horizontal(|ui| {
+        let free = state.cam.rotary_mount.is_none();
+        ui.label(t!("chuck_menu.axis_dir")).on_hover_text(t!("chuck_menu.axis_dir_tip"));
+        let tip = if free { t!("chuck_menu.axis_dir_tip") } else { t!("chuck_menu.axis_dir_clamped") };
+        if ui.add_enabled(free, egui::Button::new("⟲ 90°")).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+            turn = 1;
+        }
+        ui.label(egui::RichText::new(crate::cam::machine_kinematics::axis_dir_label(axis.axis_machine)).strong());
+        if ui.add_enabled(free, egui::Button::new("⟳ 90°")).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+            turn = -1;
+        }
+    });
+    if turn != 0 {
+        turn_axis(state, axis, c, turn);
+        return;
+    }
     let mut placed = false;
     placed |= num(ui, t!("chuck_menu.axis_height"), &mut c.axis_height, t!("chuck_menu.axis_height_tip"));
     placed |= num(ui, t!("chuck_menu.axis_cross"), &mut c.axis_cross, t!("chuck_menu.axis_cross_tip"));

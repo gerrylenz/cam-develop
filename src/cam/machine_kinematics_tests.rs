@@ -425,3 +425,29 @@ mod tests {
         ));
     }
 }
+
+
+#[cfg(test)]
+mod axis_turn_tests {
+    use crate::cam::machine_kinematics::RotaryAxisName;
+    use glam::DVec3;
+    /// The chuck's mounting direction turns in 90° steps about Z: ±X is A,
+    /// ±Y is B; the model is turned in the table plane (−X not tipped over).
+    #[test]
+    fn rotary_axis_turns_in_90_degree_steps_on_the_table() {
+        use crate::cam::machine_kinematics::{axis_dir_label, axis_name_for, axis_turned_90, chuck_model_turn};
+        let seq: Vec<DVec3> = (0..5).map(|k| axis_turned_90(DVec3::X, k)).collect();
+        assert_eq!(seq, vec![DVec3::X, DVec3::Y, -DVec3::X, -DVec3::Y, DVec3::X]);
+        assert_eq!(axis_turned_90(DVec3::X, -1), -DVec3::Y);
+        let labels: Vec<String> = seq.iter().map(|u| axis_dir_label(*u)).collect();
+        assert_eq!(labels, ["+X", "+Y", "−X", "−Y", "+X"]);
+        assert_eq!(axis_name_for(DVec3::X), RotaryAxisName::A);
+        assert_eq!(axis_name_for(-DVec3::Y), RotaryAxisName::B);
+        assert_eq!(axis_name_for(DVec3::Z), RotaryAxisName::C);
+        for u in &seq[..4] {
+            let q = chuck_model_turn(*u);
+            assert!((q * DVec3::X).abs_diff_eq(*u, 1e-12), "model axis onto {u}");
+            assert!((q * DVec3::Z).abs_diff_eq(DVec3::Z, 1e-12), "upright, not tipped: {u}");
+        }
+    }
+}

@@ -1964,11 +1964,15 @@ fn unclamped_chuck_turns_about_its_own_axis() {
     let (u, pivot, guessed) = smp::view_axis(&s).expect("rotary axis");
     assert!(u.abs_diff_eq(DVec3::X, 1e-12) && !guessed);
     assert!(pivot.abs_diff_eq(face, 1e-9), "{pivot} vs {face}");
-    // Turned 90°: every point of the chuck axis stays put.
-    s.view_a_deg = 90.0;
+    // Turned 90°: only the chuck turns, about its own axis (every point of
+    // the axis stays put); the part on the table, stock, paths and WCS stay.
     smp::frame(&mut s, 0.0);
-    smp::frame(&mut s, smp::TURN_SECS + 0.1);
-    let m = s.viewport.camera.machine_pose;
+    s.view_a_deg = 90.0;
+    smp::frame(&mut s, 0.1);
+    smp::frame(&mut s, smp::TURN_SECS + 0.2);
+    assert_eq!(s.viewport.camera.machine_pose, DMat4::IDENTITY, "the view does not turn");
+    let m = s.viewport.camera.chuck_pose;
+    assert!(m.transform_vector3(DVec3::Y).abs_diff_eq(DVec3::Z, 1e-9), "the chuck turns: {m:?}");
     for x in [-50.0, 0.0, 80.0] {
         let q = face + DVec3::X * x;
         assert!(m.transform_point3(q).abs_diff_eq(q, 1e-6), "axis point moved: {q}");
@@ -2151,4 +2155,52 @@ fn fig8_rotary_axis_part_on_table_and_turned_setup() {
     for k in [K::Drilling, K::ContourMilling] {
         assert!(path_of(&s, k), "{k:?} after the turned setup: {:?}", findings(&s));
     }
+}
+
+/// The rotary axis turned on the table (chuck menu, 90° steps): along −Y it
+/// is a B axis; the bar is clamped along it and gets its round stock on it.
+#[test]
+fn bar_clamped_on_an_axis_along_minus_y() {
+    use crate::cam::machine_kinematics::{axis_name_for, RotaryAxis, RotaryChuck, RotaryConfig};
+    let u = -DVec3::Y;
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -150.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
+    let mut s = load_with(&p, None, |s| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: axis_name_for(u),
+            axis_machine: u,
+            limits_deg: Some((-180.0, 180.0)),
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        s.stock_spec = crate::cam::stock_spec::StockSpec {
+            form: crate::cam::stock_spec::StockForm::Round,
+            radial: 1.0,
+            z_neg: 0.0,
+            z_pos: 2.0,
+            ..Default::default()
+        };
+    })
+    .unwrap();
+    let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+    assert!(s.request_repose(change, |_| true));
+    s.pending_mount = Some(mount);
+    let (path, pose, _) = s.pending_reimport.take().unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+    s.apply_import(doc, scene, Some(pose));
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let st = s.cam.stock.clone().unwrap();
+    let crate::cam::stock::StockShape::Cylinder { center, radius, axis, .. } = st.shape else { panic!("{:?}", st.shape) };
+    assert!(axis.abs().abs_diff_eq(DVec3::Y, 1e-9), "stock along the B axis: {axis}");
+    assert!((radius - 26.0).abs() < 0.05, "Ø50 bar + 1 mm: r {radius}");
+    assert!(center.x.abs() < 1e-6 && (center.z - 80.0).abs() < 1e-6, "on the rotary axis: {center:?}");
+    // The chuck face lies at y = +150 (face_pos along −Y); the part sits
+    // 10 mm deep in the 30 mm jaws and sticks out towards −Y.
+    let bb = s.cam.stock_aabb().unwrap();
+    assert!(bb.max.y <= 150.0 + 1e-6, "not into the chuck body: {bb:?}");
+    assert!(bb.max.y >= 150.0 - 30.0 - 1e-6, "held in the jaws: {bb:?}");
+    assert!(bb.min.y < 150.0 - 30.0 - 20.0, "sticks out towards −Y: {bb:?}");
 }

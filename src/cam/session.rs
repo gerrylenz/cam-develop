@@ -713,7 +713,7 @@ impl CamSession {
         }
         let mesh_id = *self.chuck_mesh_id.get_or_insert_with(|| MeshId(9_300_000 + self.ids.next()));
         mesh.id = mesh_id;
-        let q = glam::DQuat::from_rotation_arc(DVec3::X, u);
+        let q = crate::cam::machine_kinematics::chuck_model_turn(u);
         for v in &mut mesh.vertices {
             *v = face + q * *v;
         }

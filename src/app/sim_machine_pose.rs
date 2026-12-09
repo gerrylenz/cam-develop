@@ -12,6 +12,8 @@
 //! position it needs, [`orientation_reach`]) — and the chuck turns it by hand:
 //! click +90°, Shift+click −90°, drag (5° raster, snaps to the setups'
 //! positions), double-click back to 0°. Without a rotary axis nothing turns.
+//! With nothing clamped in the chuck only the chuck turns
+//! (`Camera::chuck_pose`): a part on the table, stock, paths and WCS stay.
 
 use glam::{DMat4, DQuat, DVec3};
 
@@ -156,6 +158,15 @@ pub fn wrapped(a: f64) -> f64 {
     if w <= -180.0 { w + 360.0 } else { w }
 }
 
+/// Nothing clamped and a chuck on the table: a turn by hand turns the chuck
+/// alone, about its own axis line.
+pub fn chuck_turns_alone(state: &AppState) -> bool {
+    let RotaryConfig::Configured(ax) = state.cam_engine.machine_kinematics.rotary else {
+        return false;
+    };
+    state.cam.rotary_mount.is_none() && ax.chuck.is_some_and(|c| c.is_valid() && c.on_table)
+}
+
 /// Rotary axis of the view: (axis world, pivot, pivot guessed); `None`
 /// without a configured rotary axis.
 pub fn view_axis(state: &AppState) -> Option<(DVec3, DVec3, bool)> {
@@ -164,8 +175,8 @@ pub fn view_axis(state: &AppState) -> Option<(DVec3, DVec3, bool)> {
     };
     // Nothing clamped, chuck on the table: the chuck turns about its own axis
     // line (machine data), not about a stock centre or a stale G54.
-    if state.cam.rotary_mount.is_none() {
-        if let Some(c) = ax.chuck.filter(|c| c.is_valid() && c.on_table) {
+    if chuck_turns_alone(state) {
+        if let Some(c) = ax.chuck {
             let u = ax.axis_machine.normalize();
             let t = crate::cam::machine::default_machine_table_aabb();
             let top = DVec3::new(0.5 * (t.min.x + t.max.x), 0.5 * (t.min.y + t.max.y), t.max.z);
@@ -292,7 +303,16 @@ pub fn frame(state: &mut AppState, now: f64) -> bool {
         }
     }
     let t = state.sim_turn;
-    state.viewport.camera.machine_pose = pose_matrix(t.axis, t.pivot, t.shown);
+    let pose = pose_matrix(t.axis, t.pivot, t.shown);
+    // Nothing clamped: only the chuck turns; the part (if any lies on the
+    // table), stock, paths and WCS are not in it and stay put.
+    let chuck_only = chuck_turns_alone(state);
+    let cam = &mut state.viewport.camera;
+    if chuck_only {
+        (cam.machine_pose, cam.chuck_pose) = (DMat4::IDENTITY, pose);
+    } else {
+        (cam.machine_pose, cam.chuck_pose) = (pose, DMat4::IDENTITY);
+    }
     state.viewport.camera.tool_pose = tool_pose(state);
     moving
 }

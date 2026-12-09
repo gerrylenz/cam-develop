@@ -30,6 +30,10 @@ pub struct Camera {
     /// placed with it, not with the view turn: turning the view by hand turns
     /// part and chuck under a spindle that stays put.
     pub tool_pose: DMat4,
+    /// Turn of the chuck alone (rotary axis, `T(c)·R(u, θ)·T(−c)`): with
+    /// nothing clamped the chuck turns by hand while the view — part on the
+    /// table, stock, paths, WCS — stays put. Identity otherwise.
+    pub chuck_pose: DMat4,
 }
 
 /// World up for CAM / machine table (XY floor, Z vertical).
@@ -51,6 +55,7 @@ impl Default for Camera {
             ortho_height: 10.0,
             machine_pose: DMat4::IDENTITY,
             tool_pose: DMat4::IDENTITY,
+            chuck_pose: DMat4::IDENTITY,
         }
     }
 }
