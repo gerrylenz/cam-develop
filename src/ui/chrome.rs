@@ -533,23 +533,23 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
             );
         }
         IconKind::Open => {
-            // Folder with an upward arrow (open file) — distinct from the search lens.
-            let tab = Rect::from_min_max(
-                Pos2::new(c.x - r, c.y - r * 0.45),
-                Pos2::new(c.x - r * 0.2, c.y - r * 0.15),
-            );
-            painter.rect_stroke(tab, CornerRadius::same(1), stroke, StrokeKind::Outside);
-            painter.rect_stroke(
-                Rect::from_center_size(Pos2::new(c.x, c.y + r * 0.2), Vec2::new(r * 1.9, r * 1.1)),
-                CornerRadius::same(2),
+            // Open folder: back panel with tab, front flap tilted open (one outline each).
+            let p = |x: f32, y: f32| Pos2::new(c.x + x * r, c.y + y * r);
+            painter.add(egui::Shape::line(
+                vec![
+                    p(-0.95, 0.72),
+                    p(-0.95, -0.68),
+                    p(-0.38, -0.68),
+                    p(-0.2, -0.48),
+                    p(0.72, -0.48),
+                    p(0.72, -0.12),
+                ],
                 stroke,
-                StrokeKind::Outside,
-            );
-            let a = Pos2::new(c.x, c.y + r * 0.55);
-            let b = Pos2::new(c.x, c.y - r * 0.05);
-            painter.line_segment([a, b], stroke);
-            painter.line_segment([b, Pos2::new(c.x - r * 0.3, c.y + r * 0.25)], stroke);
-            painter.line_segment([b, Pos2::new(c.x + r * 0.3, c.y + r * 0.25)], stroke);
+            ));
+            painter.add(egui::Shape::closed_line(
+                vec![p(-0.95, 0.72), p(-0.6, -0.12), p(1.0, -0.12), p(0.65, 0.72)],
+                stroke,
+            ));
         }
         IconKind::Help => {
             painter.circle_stroke(c, r, stroke);
