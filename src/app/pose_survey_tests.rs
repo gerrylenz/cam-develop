@@ -1492,7 +1492,7 @@ fn part_clamped_on_the_rotary_axis() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
     // The measures of the bundled chuck model (K11-100): the jaws shown are
     // the jaws checked.
-    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
     for rel in ["testdata/bar_cross_holes.step", "testdata/engraved_cylinder.step"] {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
         let mut s = load_with(&p, None, |s| {
@@ -1589,7 +1589,7 @@ fn chuck_from_own_step_and_moved_by_its_data() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
     let mut s = AppState::new();
     s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
-    let chuck = RotaryChuck { axis_height: 70.0, axis_cross: 10.0, face_pos: -50.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    let chuck = RotaryChuck { axis_height: 70.0, axis_cross: 10.0, face_pos: -50.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
     s.cam.tool_library.machine.kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
         name: RotaryAxisName::A,
         axis_machine: DVec3::X,
@@ -1629,7 +1629,7 @@ fn chuck_from_own_step_and_moved_by_its_data() {
 #[test]
 fn chuck_stays_when_a_part_is_loaded() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
-    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -200.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -200.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
     let mut s = load_with(&p, None, |s| {
         s.cam.tool_library.machine.kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
@@ -1655,18 +1655,19 @@ fn chuck_stays_when_a_part_is_loaded() {
 
 /// Accepted 2026-12-06: „Dreibackenfutter eingetragen“ takes Ø / length /
 /// jaw overhang from the chuck model and puts the chuck at the start
-/// position (on the table at the −X edge, not aligned); clamping is
-/// refused until it is aligned (gizmo or typed position); another file
-/// changes only the measures; data saved without the flag count as aligned.
+/// position (on the table at the −X edge); since 2026-12-09 the part may be
+/// clamped there at once (no alignment gate, no `aligned` flag); a gizmo
+/// move shifts the chuck; another file changes only the measures; data
+/// saved with the old `aligned` flag still load.
 #[test]
-fn chuck_measures_from_model_start_position_and_alignment_gate() {
+fn chuck_measures_from_model_start_position_and_alignment() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
     let asset = crate::cam::machine::chuck_step_path("").expect("asset");
     let (d, l, j) = crate::cam::machine::chuck_dims_from_model(&asset).unwrap();
     assert!((d - 100.0).abs() < 0.3 && (l - 55.0).abs() < 1e-6 && (j - 30.0).abs() < 1e-6, "{d} {l} {j}");
     let start = RotaryChuck::at_start((d, l, j), DVec3::X);
     let t = crate::cam::machine::default_machine_table_aabb();
-    assert!(!start.aligned && (start.axis_height - 0.5 * d).abs() < 1e-9);
+    assert!((start.axis_height - 0.5 * d).abs() < 1e-9);
     // Body on the table, its back at the −X edge.
     assert!((start.face_pos - l - (t.min.x - t.center().x)).abs() < 1e-9);
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bar_cross_holes.step");
@@ -1684,12 +1685,11 @@ fn chuck_measures_from_model_start_position_and_alignment_gate() {
     .unwrap();
     // Shown at once (start position) …
     assert!(s.scene.objects.iter().any(|o| o.kind == crate::scene::ObjectKind::MachineComponent), "chuck shown at the start position");
-    // … but no clamping before it is aligned.
-    let e = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap_err();
-    assert!(e.contains("nicht ausgerichtet"), "{e}");
-    // A gizmo move aligns it.
+    // … and clamping works there at once (2026-12-09: no alignment gate).
+    assert!(crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).is_ok());
+    // A gizmo move shifts it.
     let aligned = crate::app::chuck_align::moved(start, DVec3::X, DVec3::new(0.0, 0.0, 15.0));
-    assert!(aligned.aligned && (aligned.axis_height - (0.5 * d + 15.0)).abs() < 1e-9);
+    assert!((aligned.axis_height - (0.5 * d + 15.0)).abs() < 1e-9);
     for kin in [&mut s.cam_engine.machine_kinematics, &mut s.cam.tool_library.machine.kinematics] {
         if let RotaryConfig::Configured(a) = &mut kin.rotary {
             a.chuck = Some(aligned);
@@ -1703,11 +1703,11 @@ fn chuck_measures_from_model_start_position_and_alignment_gate() {
     crate::cad::step_io::write_step(&shape, &own).unwrap();
     let (d2, l2, j2) = crate::cam::machine::chuck_dims_from_model(&own).unwrap();
     assert!((d2 - 160.0).abs() < 0.3 && (l2 - 80.0).abs() < 1e-6 && (j2 - 40.0).abs() < 1e-6);
-    // Old machine data (no flag): aligned.
+    // Old machine data with the `aligned` flag still load (field ignored).
     let mut v = serde_json::to_value(aligned).unwrap();
-    v.as_object_mut().unwrap().remove("aligned");
+    v.as_object_mut().unwrap().insert("aligned".into(), serde_json::Value::Bool(false));
     let old: RotaryChuck = serde_json::from_value(v).unwrap();
-    assert!(old.aligned);
+    assert_eq!(old, aligned);
 }
 
 /// Accepted 2026-12-06: engraving with a taper mill (T101-like: 5° half
@@ -1786,7 +1786,7 @@ fn engraved_cylinder_with_taper_mill_and_engraving_point() {
 #[test]
 fn chuck_off_the_table_is_not_shown_and_not_used() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
-    let mut chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: false };
+    let mut chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: false };
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bar_cross_holes.step");
     let set = |s: &mut AppState, c: RotaryChuck| {
         let kin = crate::cam::machine_kinematics::MachineKinematics {
@@ -1820,7 +1820,7 @@ fn chuck_off_the_table_is_not_shown_and_not_used() {
 #[test]
 fn clamped_bar_gets_round_stock_along_the_axis() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
-    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -150.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -150.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
     let mut s = load_with(&p, None, |s| {
         s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
@@ -1943,7 +1943,7 @@ fn chuck_and_selection_turn_the_view() {
 fn unclamped_chuck_turns_about_its_own_axis() {
     use crate::app::sim_machine_pose as smp;
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
-    let chuck = RotaryChuck { axis_height: 65.0, axis_cross: 12.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    let chuck = RotaryChuck { axis_height: 65.0, axis_cross: 12.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bar_cross_holes.step");
     let mut s = load_with(&p, None, |s| {
         s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
@@ -2163,7 +2163,7 @@ fn fig8_rotary_axis_part_on_table_and_turned_setup() {
 fn bar_clamped_on_an_axis_along_minus_y() {
     use crate::cam::machine_kinematics::{axis_name_for, RotaryAxis, RotaryChuck, RotaryConfig};
     let u = -DVec3::Y;
-    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -150.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, aligned: true, on_table: true };
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -150.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
     let mut s = load_with(&p, None, |s| {
         s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {

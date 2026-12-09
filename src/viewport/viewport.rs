@@ -44,7 +44,10 @@ pub struct Viewport {
     pub pending_chain_pick: Option<(HoverChain, bool)>,
     /// Move gizmo (3 axes) at this world point; `None`: no gizmo.
     pub gizmo_origin: Option<DVec3>,
-    /// Running gizmo drag: axis, ray parameter and gizmo origin at its start.
+    /// The gizmo also has the ring (turn about world Z).
+    pub gizmo_ring: bool,
+    /// Running gizmo drag: axis (or ring), ray parameter (ring: angle) and
+    /// gizmo origin at its start.
     pub gizmo_drag: Option<(usize, f64, DVec3)>,
     /// Gizmo result of this frame: axis, offset since the drag start, drag
     /// finished. Taken by the application.
@@ -163,6 +166,7 @@ impl Default for Viewport {
             hover_face: None,
             pending_chain_pick: None,
             gizmo_origin: None,
+            gizmo_ring: false,
             gizmo_drag: None,
             gizmo_output: None,
             chuck_object: None,
@@ -351,8 +355,13 @@ pub fn show(
             use crate::viewport::move_gizmo as mg;
             if response.drag_started_by(egui::PointerButton::Primary) && viewport.gizmo_drag.is_none() {
                 if let Some(pos) = response.interact_pointer_pos() {
-                    if let Some(ax) = mg::axis_at(vp_gizmo, rect, origin, pos) {
-                        if let Some(t) = mg::line_param(&make_ray(pos), origin, mg::AXES[ax]) {
+                    if let Some(ax) = mg::axis_at(vp_gizmo, rect, origin, pos, viewport.gizmo_ring) {
+                        let t = if ax == mg::RING {
+                            mg::ring_angle(&make_ray(pos), origin)
+                        } else {
+                            mg::line_param(&make_ray(pos), origin, mg::AXES[ax])
+                        };
+                        if let Some(t) = t {
                             viewport.gizmo_drag = Some((ax, t, origin));
                         }
                     }
@@ -363,8 +372,13 @@ pub fn show(
                 let offset = response
                     .interact_pointer_pos()
                     .or_else(|| response.hover_pos())
-                    .and_then(|pos| mg::line_param(&make_ray(pos), o0, mg::AXES[ax]))
-                    .map(|t| t - t0);
+                    .and_then(|pos| {
+                        if ax == mg::RING {
+                            mg::ring_angle(&make_ray(pos), o0).map(|a| mg::wrap_angle(a - t0))
+                        } else {
+                            mg::line_param(&make_ray(pos), o0, mg::AXES[ax]).map(|t| t - t0)
+                        }
+                    });
                 if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
                     viewport.gizmo_output = Some((ax, offset.or(viewport.gizmo_output.map(|g| g.1)).unwrap_or(0.0), true));
                     viewport.gizmo_drag = None;
@@ -630,9 +644,9 @@ pub fn show(
         let hot = viewport.gizmo_drag.map(|d| d.0).or_else(|| {
             ui.input(|i| i.pointer.hover_pos())
                 .filter(|p| rect.contains(*p))
-                .and_then(|p| crate::viewport::move_gizmo::axis_at(vp, rect, origin, p))
+                .and_then(|p| crate::viewport::move_gizmo::axis_at(vp, rect, origin, p, viewport.gizmo_ring))
         });
-        crate::viewport::move_gizmo::draw(&ui.painter_at(rect), vp, rect, origin, hot);
+        crate::viewport::move_gizmo::draw(&ui.painter_at(rect), vp, rect, origin, hot, viewport.gizmo_ring);
     }
     selection_changed
 }

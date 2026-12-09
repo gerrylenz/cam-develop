@@ -2,7 +2,9 @@
 //! point, drawn over the view; dragging an arrow moves along that world
 //! axis only. The offset follows the pointer ray exactly (closest point of
 //! the ray to the axis line), not the screen distance, so a slanted view
-//! does not distort it. Used by „Futter ausrichten“.
+//! does not distort it. Optionally a horizontal ring about the point: a drag
+//! on it turns about world Z (the angle in the table plane). Used by
+//! „Futter ausrichten“ (ring 2026-12-09: turn the chuck in 90° steps).
 
 use eframe::egui;
 use glam::{DMat4, DVec3};
@@ -10,8 +12,13 @@ use glam::{DMat4, DVec3};
 use crate::geometry::spatial_query::Ray;
 
 /// Arrow length on screen [px] and pick distance to an arrow [px].
-pub const ARROW_PX: f32 = 90.0;
-pub const PICK_PX: f32 = 9.0;
+pub const ARROW_PX: f32 = 140.0;
+pub const PICK_PX: f32 = 12.0;
+/// Ring radius as a share of the arrow length.
+const RING_SHARE: f64 = 0.7;
+/// Index of the ring in [`axis_at`] / the drag (after the three arrows).
+pub const RING: usize = 3;
+const RING_COLOR: egui::Color32 = egui::Color32::from_rgb(235, 170, 40);
 
 pub const AXES: [DVec3; 3] = [DVec3::X, DVec3::Y, DVec3::Z];
 const COLORS: [egui::Color32; 3] = [
@@ -43,15 +50,50 @@ fn seg_dist(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
     p.distance(a + ab * t)
 }
 
-/// The arrow under `pos` (0 = X, 1 = Y, 2 = Z).
-pub fn axis_at(vp: DMat4, rect: egui::Rect, origin: DVec3, pos: egui::Pos2) -> Option<usize> {
+/// The ring on screen: a closed polyline of the horizontal circle.
+fn ring_points(vp: DMat4, rect: egui::Rect, origin: DVec3, len: f64) -> Vec<egui::Pos2> {
+    let r = len * RING_SHARE;
+    (0..=72)
+        .filter_map(|k| {
+            let a = k as f64 * std::f64::consts::TAU / 72.0;
+            super::overlays::project(vp, origin + DVec3::new(a.cos() * r, a.sin() * r, 0.0), rect)
+        })
+        .collect()
+}
+
+/// The arrow under `pos` (0 = X, 1 = Y, 2 = Z) or, with `ring`, the ring
+/// ([`RING`]).
+pub fn axis_at(vp: DMat4, rect: egui::Rect, origin: DVec3, pos: egui::Pos2, ring: bool) -> Option<usize> {
     let len = arrow_len(vp, rect, origin)?;
     let o = super::overlays::project(vp, origin, rect)?;
-    (0..3)
-        .filter_map(|i| super::overlays::project(vp, origin + AXES[i] * len, rect).map(|e| (i, seg_dist(pos, o, e))))
+    let arrows = (0..3).filter_map(|i| super::overlays::project(vp, origin + AXES[i] * len, rect).map(|e| (i, seg_dist(pos, o, e))));
+    let ring_d = ring
+        .then(|| ring_points(vp, rect, origin, len).windows(2).map(|w| seg_dist(pos, w[0], w[1])).fold(f32::INFINITY, f32::min))
+        .map(|d| (RING, d));
+    arrows
+        .chain(ring_d)
         .filter(|(_, d)| *d <= PICK_PX)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
+}
+
+/// Angle about world Z [rad] of the point where the ray meets the horizontal
+/// plane through `origin`; `None` when the ray runs along the plane.
+pub fn ring_angle(ray: &Ray, origin: DVec3) -> Option<f64> {
+    let d = ray.direction;
+    if d.z.abs() < 1e-9 {
+        return None;
+    }
+    let t = (origin.z - ray.origin.z) / d.z;
+    let h = ray.origin + d * t - origin;
+    (h.x.hypot(h.y) > 1e-9).then(|| h.y.atan2(h.x))
+}
+
+/// `a` wrapped into (−π, π].
+pub fn wrap_angle(a: f64) -> f64 {
+    let tau = std::f64::consts::TAU;
+    let w = a.rem_euclid(tau);
+    if w > std::f64::consts::PI { w - tau } else { w }
 }
 
 /// Parameter along the line `p + t·a` (unit `a`) of its point closest to the
@@ -72,23 +114,27 @@ pub fn snap(v: f64, step: f64) -> f64 {
     (v / step).round() * step
 }
 
-pub fn draw(painter: &egui::Painter, vp: DMat4, rect: egui::Rect, origin: DVec3, hot: Option<usize>) {
+pub fn draw(painter: &egui::Painter, vp: DMat4, rect: egui::Rect, origin: DVec3, hot: Option<usize>, ring: bool) {
     let Some(len) = arrow_len(vp, rect, origin) else { return };
     let Some(o) = super::overlays::project(vp, origin, rect) else { return };
+    if ring {
+        let w = if hot == Some(RING) { 6.0 } else { 3.5 };
+        painter.add(egui::Shape::line(ring_points(vp, rect, origin, len), egui::Stroke::new(w, RING_COLOR)));
+    }
     for i in 0..3 {
         let Some(e) = super::overlays::project(vp, origin + AXES[i] * len, rect) else { continue };
-        let w = if hot == Some(i) { 4.5 } else { 3.0 };
+        let w = if hot == Some(i) { 6.0 } else { 4.0 };
         painter.line_segment([o, e], egui::Stroke::new(w, COLORS[i]));
         let dir = (e - o).normalized();
-        let side = egui::vec2(-dir.y, dir.x) * 6.0;
+        let side = egui::vec2(-dir.y, dir.x) * 9.0;
         painter.add(egui::Shape::convex_polygon(
-            vec![e + dir * 12.0, e + side, e - side],
+            vec![e + dir * 18.0, e + side, e - side],
             COLORS[i],
             egui::Stroke::NONE,
         ));
-        painter.text(e + dir * 20.0, egui::Align2::CENTER_CENTER, ["X", "Y", "Z"][i], egui::FontId::proportional(13.0), COLORS[i]);
+        painter.text(e + dir * 30.0, egui::Align2::CENTER_CENTER, ["X", "Y", "Z"][i], egui::FontId::proportional(17.0), COLORS[i]);
     }
-    painter.circle_filled(o, 4.0, egui::Color32::WHITE);
+    painter.circle_filled(o, 6.0, egui::Color32::WHITE);
 }
 
 #[cfg(test)]
@@ -109,5 +155,21 @@ mod tests {
         }
         assert!((snap(1.26, 0.1) - 1.3).abs() < 1e-9);
         assert!((snap(1.6, 1.0) - 2.0).abs() < 1e-9);
+    }
+
+    /// The ring angle is the direction of the hit point in the table plane,
+    /// from above or from a slanted view alike.
+    #[test]
+    fn ring_angle_is_exact() {
+        let o = DVec3::new(10.0, -5.0, 40.0);
+        for deg in [0.0_f64, 30.0, 90.0, 135.0, -100.0] {
+            let a = deg.to_radians();
+            let target = o + DVec3::new(a.cos(), a.sin(), 0.0) * 25.0;
+            for from in [DVec3::new(0.0, 0.0, 300.0), DVec3::new(-200.0, 150.0, 120.0)] {
+                let ray = Ray { origin: from, direction: (target - from).normalize() };
+                assert!((wrap_angle(ring_angle(&ray, o).unwrap() - a)).abs() < 1e-9, "{deg}");
+            }
+        }
+        assert!((wrap_angle(3.5 * std::f64::consts::PI) + 0.5 * std::f64::consts::PI).abs() < 1e-12);
     }
 }

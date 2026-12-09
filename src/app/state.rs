@@ -115,7 +115,7 @@ pub struct AppState {
     /// „Bahnen berechnen“ asked for; the app starts the worker.
     pub paths_requested: bool,
     /// Chuck data at the start of a gizmo drag (offset applied to them).
-    pub chuck_drag_start: Option<crate::cam::machine_kinematics::RotaryChuck>,
+    pub chuck_drag_start: Option<(crate::cam::machine_kinematics::RotaryChuck, glam::DVec3)>,
     /// A loaded project waiting for its STEP re-import (`app::project_io`).
     pub pending_project: Option<crate::app::project_io::PendingProject>,
     pub status: String,

@@ -2192,6 +2192,7 @@ impl CamApplication {
                     self.state.chuck_align = false;
                 }
                 self.state.viewport.gizmo_origin = crate::app::chuck_align::gizmo_origin(&self.state);
+                self.state.viewport.gizmo_ring = crate::app::chuck_align::can_turn(&self.state);
                 // Rotary view: the chuck takes clicks and drags (not while aligning it).
                 self.state.viewport.chuck_object = (!self.state.chuck_align
                     && crate::app::sim_machine_pose::view_axis(&self.state).is_some())
@@ -2225,27 +2226,6 @@ impl CamApplication {
                 if let Some(g) = self.state.viewport.chuck_gesture.take() {
                     crate::app::sim_machine_pose::chuck_gesture(&mut self.state, g);
                     ctx.request_repaint();
-                }
-                // Rotary view: angle and the way back to 0°, on top of the view
-                // (below the „Futter ausrichten“ bar while that is open).
-                if let Some(text) = crate::app::sim_machine_pose::label(&self.state) {
-                    let y = if self.state.chuck_align { 200.0 } else { 150.0 };
-                    egui::Area::new(egui::Id::new("rotary_view_hud"))
-                        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, y))
-                        .order(egui::Order::Foreground)
-                        .show(ctx, |ui| {
-                            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(text).strong().monospace());
-                                    if ui.small_button("↺ 0°").on_hover_text(t!("app.rotary_view_reset")).clicked() {
-                                        crate::app::sim_machine_pose::chuck_gesture(
-                                            &mut self.state,
-                                            crate::app::sim_machine_pose::ChuckGesture::Reset,
-                                        );
-                                    }
-                                });
-                            });
-                        });
                 }
                 if let Some(out) = self.state.viewport.gizmo_output.take() {
                     let fine = ctx.input(|i| i.modifiers.shift);

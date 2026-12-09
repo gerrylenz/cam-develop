@@ -81,19 +81,13 @@ pub struct RotaryChuck {
     pub body_len: f64,
     /// How far the jaws stand out in front of the face [mm].
     pub jaw_len: f64,
-    /// The position (height, across, along) was aligned — by the gizmo or
-    /// entered by hand; `false`: the start position on the table edge from
-    /// „Dreibackenfutter eingetragen“ (no clamping until aligned). Data
-    /// saved before 2026-12-06 were entered by hand: aligned.
-    #[serde(default = "aligned_default")]
-    pub aligned: bool,
     /// The chuck stands on the table (ribbon Vorbereiten → Maschine →
     /// Futter); off: not shown, not checked, no clamping. Default: on.
-    #[serde(default = "aligned_default")]
+    #[serde(default = "on_table_default")]
     pub on_table: bool,
 }
 
-fn aligned_default() -> bool {
+fn on_table_default() -> bool {
     true
 }
 
@@ -154,7 +148,7 @@ pub fn chuck_model_turn(u: DVec3) -> DQuat {
 impl RotaryChuck {
     /// A chuck with the measures of its model (Ø, body length, jaw
     /// overhang) at the start position: lying on the table at the −axis
-    /// edge (body on the table), axis across in the middle; not aligned.
+    /// edge (body on the table), axis across in the middle.
     pub fn at_start(dims: (f64, f64, f64), u: DVec3) -> Self {
         let t = crate::cam::machine::default_machine_table_aabb();
         let half = (t.size() * 0.5).dot(u.abs());
@@ -166,7 +160,6 @@ impl RotaryChuck {
             chuck_d: d,
             body_len,
             jaw_len,
-            aligned: false,
             on_table: true,
         }
     }

@@ -171,9 +171,6 @@ pub fn mount_on_rotary_pose(
     if !chuck.on_table {
         return Err(t!("part_pose.chuck_not_on_table").into());
     }
-    if !chuck.aligned {
-        return Err(t!("part_pose.chuck_not_aligned").into());
-    }
     let u = axis.axis_machine.normalize();
     if u.z.abs() > 0.5 {
         return Err(t!("part_pose.horizontal_axis_only").into());

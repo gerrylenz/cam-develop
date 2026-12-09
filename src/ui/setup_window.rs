@@ -595,7 +595,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                     let mut known = a.chuck.is_some();
                     if ui.checkbox(&mut known, t!("setup.chuck_entered")).changed() {
                         // Measures from the chuck model, start position on the
-                        // table at the −axis edge, not aligned (2026-12-06).
+                        // table at the −axis edge (2026-12-06).
                         a.chuck = if known {
                             match chuck_dims_for(&m.chuck_step) {
                                 Ok(dims) => Some(crate::cam::machine_kinematics::RotaryChuck::at_start(dims, a.axis_machine.normalize())),
@@ -609,7 +609,6 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                         };
                     }
                     if let Some(c) = &mut a.chuck {
-                        let place_before = (c.axis_height, c.axis_cross, c.face_pos);
                         for (label, v, tip) in [
                             (t!("setup.axis_height"), &mut c.axis_height, t!("setup.axis_height_hint")),
                             (t!("setup.axis_cross"), &mut c.axis_cross, t!("setup.axis_cross_hint")),
@@ -623,16 +622,8 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                                 ui.add(egui::DragValue::new(v).speed(0.5).suffix(" mm")).on_hover_text(tip);
                             });
                         }
-                        // A position typed in counts as aligned.
-                        if (c.axis_height, c.axis_cross, c.face_pos) != place_before {
-                            c.aligned = true;
-                        }
                         if !c.is_valid() {
                             note(ui, t!("setup.chuck_incomplete"));
-                        } else if c.aligned {
-                            note(ui, t!("setup.chuck_aligned"));
-                        } else {
-                            note(ui, t!("setup.chuck_not_aligned"));
                         }
                         let (d, l, j) = crate::cam::chuck_model::K11_100;
                         note(ui, &t!("setup.chuck_typical", d = format!("{d:.0}"), l = format!("{l:.0}"), j = format!("{j:.0}")));

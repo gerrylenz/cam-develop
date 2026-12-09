@@ -38,7 +38,7 @@ fn set_chuck(state: &mut AppState, c: Option<RotaryChuck>) {
 
 /// Turn the rotary axis by `steps` × 90° about Z: new direction and name
 /// (A along X, B along Y) in library and engine; the chuck goes to the start
-/// position at the table edge (measures and axis height kept), not aligned;
+/// position at the table edge (measures and axis height kept);
 /// a known axis centre no longer holds.
 fn turn_axis(state: &mut AppState, axis: crate::cam::machine_kinematics::RotaryAxis, c: RotaryChuck, steps: i32) {
     use crate::cam::machine_kinematics::{axis_name_for, axis_turned_90};
@@ -202,13 +202,9 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
         turn_axis(state, axis, c, turn);
         return;
     }
-    let mut placed = false;
-    placed |= num(ui, t!("chuck_menu.axis_height"), &mut c.axis_height, t!("chuck_menu.axis_height_tip"));
-    placed |= num(ui, t!("chuck_menu.axis_cross"), &mut c.axis_cross, t!("chuck_menu.axis_cross_tip"));
-    placed |= num(ui, t!("chuck_menu.face_pos"), &mut c.face_pos, t!("chuck_menu.face_pos_tip"));
-    if placed {
-        c.aligned = true;
-    }
+    num(ui, t!("chuck_menu.axis_height"), &mut c.axis_height, t!("chuck_menu.axis_height_tip"));
+    num(ui, t!("chuck_menu.axis_cross"), &mut c.axis_cross, t!("chuck_menu.axis_cross_tip"));
+    num(ui, t!("chuck_menu.face_pos"), &mut c.face_pos, t!("chuck_menu.face_pos_tip"));
     ui.horizontal(|ui| {
         let on = state.chuck_align;
         if ui.button(if on { t!("chuck_menu.align_stop") } else { t!("chuck_menu.align_gizmo") }).clicked() {
@@ -218,11 +214,6 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
                 state.meshes_dirty = true;
             }
         }
-        ui.label(
-            egui::RichText::new(if c.aligned { t!("chuck_menu.aligned") } else { t!("chuck_menu.not_aligned") })
-                .small()
-                .weak(),
-        );
     });
     ui.separator();
     // Clamping.
