@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release build for cam-develop (static OCCT via occt-sys).
+# Release build for cam-develop (static OCCT 8, see build-occt.sh).
 # Uses the RustChrome sysroot toolchain when system gcc/cmake are incomplete.
 #
 # Source stays in the project tree (may be NFS). Cargo/OCCT artifacts AND the

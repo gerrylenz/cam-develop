@@ -27,6 +27,9 @@ fn main() {
         .include(&include_dir)
         .include("native")
         .flag_if_supported("-Wno-unused-parameter")
+        // OCCT 8 marks the TopTools_*/TColStd_* collection headers deprecated.
+        .define("OCCT_NO_DEPRECATED", None)
+        .flag_if_supported("-Wno-deprecated-declarations")
         .compile("cam_occt_cyl");
 
     println!("cargo:rustc-link-search=native={}", library_dir.display());

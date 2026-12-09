@@ -22,7 +22,7 @@ impl std::fmt::Display for CadError {
 
 impl std::error::Error for CadError {}
 
-/// Open CASCADE Technology kernel via `opencascade` / `occt-sys`.
+/// Open CASCADE Technology kernel via `opencascade` / `opencascade-sys` (OCCT 8).
 pub struct OcctKernel;
 
 impl OcctKernel {

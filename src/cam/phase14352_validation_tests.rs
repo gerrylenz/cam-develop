@@ -198,7 +198,10 @@ mod phase14352 {
         assert_eq!(e.angle_interior, 1.0);
         assert!(!e.in_parallel && !e.clean_model && !e.allow_quality_decrease);
         assert!(e.clean_applied && e.is_done && e.fully_controlled());
-        assert_eq!(e.occt_version, (7, 8, 1));
+        assert_eq!(
+            e.occt_version,
+            crate::cam::face_mapped_mesh::TessellatorIdentity::current().occt_version
+        );
         assert_eq!(m.geometry.vertices.len(), leg.vertices.len());
         assert_eq!(m.geometry.indices.len(), leg.indices.len());
         rows.push(serde_json::json!({"case": "legacy_mesh_shape_medium", "vertices": leg.vertices.len(), "triangles": leg.indices.len()/3}));

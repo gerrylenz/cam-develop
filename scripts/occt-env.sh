@@ -54,14 +54,15 @@ _force_local_target() {
 _force_local_target
 unset -f _force_local_target
 
-# Prebuilt / previously built OCCT on local disk (cam-develop build.rs + link).
-if [[ -d "$CARGO_TARGET_DIR/OCCT/include" && -d "$CARGO_TARGET_DIR/OCCT/lib" ]]; then
-  export OCCT_ROOT="${OCCT_ROOT:-$CARGO_TARGET_DIR/OCCT}"
+# OCCT 8, built once into the local cache by build-occt.sh (static libs).
+export OCCT_TAG="${OCCT_TAG:-V8_0_2}"
+if [[ -z "${OCCT_ROOT:-}" ]]; then
+  export OCCT_ROOT="$LOCAL_CACHE/occt-$OCCT_TAG"
+  OCCT_PREFIX="$OCCT_ROOT" bash "$ROOT/scripts/build-occt.sh" || return 1 2>/dev/null || exit 1
 fi
+# opencascade-sys finds OCCT through CMake (find_package) under this root.
+export DEP_OCCT_ROOT="$OCCT_ROOT"
 mkdir -p "$CARGO_TARGET_DIR/release"
-if [[ -d "$CARGO_TARGET_DIR/OCCT" && ! -e "$CARGO_TARGET_DIR/release/OCCT" ]]; then
-  ln -sfn ../OCCT "$CARGO_TARGET_DIR/release/OCCT"
-fi
 
 # Ensure machine-local cargo config so plain `cargo build` (ohne Script) nicht
 # wieder ins NFS-target schreibt. Datei ist gitignored.
@@ -77,15 +78,3 @@ EOF
   echo "cam-develop: wrote $_cargo_cfg → target-dir=$LOCAL_TARGET" >&2
 fi
 unset _cargo_cfg
-
-# occt-sys configures OCCT with USE_TCL/TK/FREETYPE=FALSE and Draw=OFF.
-# A poisoned CMakeCache (e.g. from a mismatched CC/CXX reconfigure) forces
-# those products ON and then fails looking for headers. Drop the cache only.
-OCCT_CACHE="$CARGO_TARGET_DIR/release/OCCT/build/CMakeCache.txt"
-if [[ -f "$OCCT_CACHE" ]]; then
-  if grep -qE '^BUILD_MODULE_Draw:BOOL=TRUE|^USE_FREETYPE:BOOL=ON|^USE_TK:BOOL=ON' "$OCCT_CACHE"; then
-    echo "cam-develop: clearing poisoned OCCT CMakeCache ($OCCT_CACHE)"
-    rm -rf "$CARGO_TARGET_DIR/release/OCCT/build/CMakeCache.txt" \
-           "$CARGO_TARGET_DIR/release/OCCT/build/CMakeFiles"
-  fi
-fi

@@ -52,7 +52,9 @@ VERSION_MM="$(sed -n 's/^version = "\([0-9]*\)\.\([0-9]*\)\..*/\1.\2/p' "$ROOT/C
 BUILD="$(tr -cd '0-9' <"$CACHE/build_number" 2>/dev/null || echo 0)"
 VERSION="$VERSION_MM.$BUILD"
 
-OCCT_SRC="${OCCT_SRC:-$HOME/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/occt-sys-7.8.1/OCCT}"
+OCCT_INST="${OCCT_INST:-$CACHE/occt-V8_0_2}"
+OCCT_RES="$OCCT_INST/share/opencascade/resources"
+OCCT_DOC="$OCCT_INST/share/doc/opencascade"
 
 APPDIR="$CACHE/appimage/cam-develop.AppDir"
 rm -rf "$APPDIR"
@@ -61,14 +63,14 @@ mkdir -p "$APPDIR/usr/bin/assets" "$APPDIR/usr/share/occt" "$APPDIR/usr/share/do
 cp "$BIN" "$APPDIR/usr/bin/cam-develop"
 cp "$ROOT/assets/tisch.step" "$ROOT/assets/futter_k11_100.step" "$APPDIR/usr/bin/assets/"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APPDIR/usr/share/doc/cam-develop/"
-if [[ -d "$OCCT_SRC/src" ]]; then
+if [[ -d "$OCCT_RES" ]]; then
   for d in StdResource XSTEPResource XCAFResource SHMessage UnitsAPI XmlOcafResource Shaders; do
-    [[ -d "$OCCT_SRC/src/$d" ]] && cp -r "$OCCT_SRC/src/$d" "$APPDIR/usr/share/occt/"
+    [[ -d "$OCCT_RES/$d" ]] && cp -r "$OCCT_RES/$d" "$APPDIR/usr/share/occt/"
   done
-  [[ -f "$OCCT_SRC/LICENSE_LGPL_21.txt" ]] && cp "$OCCT_SRC/LICENSE_LGPL_21.txt" "$APPDIR/usr/share/doc/cam-develop/OCCT-LICENSE_LGPL_21.txt"
-  [[ -f "$OCCT_SRC/OCCT_LGPL_EXCEPTION.txt" ]] && cp "$OCCT_SRC/OCCT_LGPL_EXCEPTION.txt" "$APPDIR/usr/share/doc/cam-develop/"
+  [[ -f "$OCCT_DOC/LICENSE_LGPL_21.txt" ]] && cp "$OCCT_DOC/LICENSE_LGPL_21.txt" "$APPDIR/usr/share/doc/cam-develop/OCCT-LICENSE_LGPL_21.txt"
+  [[ -f "$OCCT_DOC/OCCT_LGPL_EXCEPTION.txt" ]] && cp "$OCCT_DOC/OCCT_LGPL_EXCEPTION.txt" "$APPDIR/usr/share/doc/cam-develop/"
 else
-  echo "Warnung: OCCT-Ressourcen nicht gefunden ($OCCT_SRC)" >&2
+  echo "Warnung: OCCT-Ressourcen nicht gefunden ($OCCT_RES)" >&2
 fi
 
 convert -background none -density 384 "$ROOT/assets/icons/ribbon/strat_pocket.svg" \

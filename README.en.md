@@ -243,8 +243,9 @@ be edited, excluded or added by hand in the browser.
 - CMake ≥ 3.16 and a C++ compiler
 - a GPU driver with Vulkan or OpenGL support for wgpu
 
-Open CASCADE 7.8.1 is built and linked statically through `occt-sys`. The
-first build takes a long time accordingly.
+On the first build `scripts/build-occt.sh` fetches Open CASCADE 8.0.2 and
+builds it statically into `~/.cache/cam-develop/occt-V8_0_2` (this needs
+`git`). The first build takes a long time accordingly.
 
 ```bash
 bash scripts/build.sh                    # release build → ~/.cache/cam-develop/dist/cam-develop
@@ -369,7 +370,7 @@ Apache-2.0 (see [`assets/SOURCES.md`](assets/SOURCES.md)).
 
 | Component | License | Note |
 |---|---|---|
-| [Open CASCADE Technology](https://dev.opencascade.org/) 7.8.1 (through `occt-sys`, `opencascade`, `opencascade-sys`) | LGPL-2.1 with OCCT exception | linked **statically**, see below |
+| [Open CASCADE Technology](https://dev.opencascade.org/) 8.0.2 (through `opencascade` and `opencascade-sys` from the fork [gerrylenz/opencascade-rs](https://github.com/gerrylenz/opencascade-rs/tree/occt-8), branch `occt-8`) | LGPL-2.1 with OCCT exception | linked **statically**, see below |
 | [`clipper2-rust`](https://github.com/larsbrubaker/clipper2-rust) (Rust port of [Clipper2](https://github.com/PolyClipping/Clipper2)) | BSL-1.0 | polygon offsets |
 | egui default fonts (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | embedded in the binary |
 | tools and colour palette for drawing the icons (in `third_party/`) | MIT or Apache-2.0 | license texts in the folder; the icons themselves are original work |

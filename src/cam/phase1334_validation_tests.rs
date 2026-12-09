@@ -77,7 +77,7 @@ mod tests {
         let _g = occt_guard();
         assert!(ENCLOSURE_GAP_INCLUDED_IN_GET);
         assert_eq!(ENCLOSURE_ALGO_VERSION, 4);
-        assert_eq!(ENCLOSURE_OCCT_VERSION, "7.8.1");
+        assert_eq!(ENCLOSURE_OCCT_VERSION, env!("CAM_OCCT_VERSION"));
 
         // Gap not re-added: application margin == app tol only.
         assert_eq!(application_enclosure_margin(1e-3, 0.5).unwrap(), 1e-3);

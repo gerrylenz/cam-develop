@@ -2610,15 +2610,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "occt-sys"
-version = "7.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d2199ccf5331d261cf293abbc6b6b6ca1eb7187ef2113c181c49f9365cd9ae"
-dependencies = [
- "cmake",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2627,8 +2618,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "opencascade"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6e9b350ed6cc9b368519c3a745ef6e834cf2fd1c84c863fd483e59b1d87cbdc"
+source = "git+https://github.com/gerrylenz/opencascade-rs?branch=occt-8#ea76f5639ac31cfe8219d451544e17936a95de35"
 dependencies = [
  "cxx",
  "glam",
@@ -2640,8 +2630,7 @@ dependencies = [
 [[package]]
 name = "opencascade-kicad-parser"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb38fde1353688465e08c898d24a0aebdad52c1cbc7c1585250da0015465c16c"
+source = "git+https://github.com/gerrylenz/opencascade-rs?branch=occt-8#ea76f5639ac31cfe8219d451544e17936a95de35"
 dependencies = [
  "sexp",
  "thiserror 1.0.69",
@@ -2650,13 +2639,11 @@ dependencies = [
 [[package]]
 name = "opencascade-sys"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f29448a0152b2b23812c4887c3fe9ee79ecb6ba8a72dfecb40b155769b168acc"
+source = "git+https://github.com/gerrylenz/opencascade-rs?branch=occt-8#ea76f5639ac31cfe8219d451544e17936a95de35"
 dependencies = [
  "cmake",
  "cxx",
  "cxx-build",
- "occt-sys",
 ]
 
 [[package]]

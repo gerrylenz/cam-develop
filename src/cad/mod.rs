@@ -4,7 +4,7 @@
 //!
 //! - Crate: `opencascade` 0.3 (`opencascade-rs` / bschwind) with feature `builtin`.
 //! - CXX-Bindings: `opencascade-sys` 0.3.
-//! - Static OCCT: `occt-sys` 7.8.1 via CMake.
+//! - Static OCCT 8 (scripts/build-occt.sh, `OCCT_ROOT`).
 //! - STEP: high-level `Shape::read_step` (stable). Solid-explode via `TopExp` is
 //!   deferred — uncaught `Standard_OutOfRange` on many AP214/AP242 files.
 //! - Exact B-Rep is stored as BREP text in [`geometry::OcctShapeHandle`] so the

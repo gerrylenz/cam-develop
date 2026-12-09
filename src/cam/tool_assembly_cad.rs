@@ -33,13 +33,13 @@ pub const TRANSFORM_ALGO_VERSION: u64 = 1;
 #[cfg(test)]
 /// Application safety margin [mm]. Added **once** on top of `Bnd_Box::Get()` bounds.
 ///
-/// OCCT 7.8.1: `Bnd_Box::Get()` already includes `Gap` on both sides — do **not** add
+/// OCCT (7.8 and 8.0): `Bnd_Box::Get()` already includes `Gap` on both sides — do **not** add
 /// `GetGap()` again into the geometric margin (Phase 13.34).
 pub const ENCLOSURE_TOL_MM: f64 = 1e-3;
-/// Documented: Get() bounds already include Gap (OCCT 7.8.1).
+/// Documented: Get() bounds already include Gap (OCCT 7.8 and 8.0).
 pub const ENCLOSURE_GAP_INCLUDED_IN_GET: bool = true;
-/// OCCT version string bound into GUI / digests (project uses occt-sys 7.8.1).
-pub const ENCLOSURE_OCCT_VERSION: &str = "7.8.1";
+/// OCCT version string bound into GUI / digests (the linked OCCT, from build.rs).
+pub const ENCLOSURE_OCCT_VERSION: &str = env!("CAM_OCCT_VERSION");
 #[cfg(test)]
 /// OCCT mode tags bound into digests (1 = AddOptimal, no tri, shape-tol on).
 pub const ENCLOSURE_OCCT_MODE: u8 = 1;
@@ -527,7 +527,7 @@ pub fn cylinder_from_certified_aabb(bb: &Aabb, margin_mm: f64) -> (f64, f64, f64
 }
 
 #[cfg(test)]
-/// Application margin only — Gap is already inside `Bnd_Box::Get()` (OCCT 7.8.1).
+/// Application margin only — Gap is already inside `Bnd_Box::Get()` (OCCT 7.8 and 8.0).
 pub fn application_enclosure_margin(app_tol_mm: f64, reported_gap: f64) -> Result<f64, String> {
     if !app_tol_mm.is_finite() || app_tol_mm < 0.0 {
         return Err("ungültige Anwendungstoleranz".into());

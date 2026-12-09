@@ -18,8 +18,7 @@ LinuxCNC.
 ![Ablauf: Modell laden, Rohteil, Auto-Plan, Bahnen, Simulation](docs/demo.gif)
 
 *Modell laden → Rohteil aus dem Modell → Auto-Plan → Bahnen berechnen
-(Zeitraffer) → Simulation mit Materialabtrag. Neu aufnehmen mit
-`bash scripts/record-demo.sh`.*
+(Zeitraffer) → Simulation mit Materialabtrag.*
 
 Ein Grundsatz zieht sich durch das ganze Programm: Wenn eine Prüfung nicht
 sicher sagen kann, dass eine Bahn in Ordnung ist, wird sie gesperrt. Das
@@ -249,8 +248,9 @@ anlegen.
 - CMake ≥ 3.16 und ein C++-Compiler
 - ein GPU-Treiber mit Vulkan- oder OpenGL-Unterstützung für wgpu
 
-Open CASCADE 7.8.1 wird über `occt-sys` statisch mitgebaut. Der erste Build
-dauert entsprechend lange.
+Open CASCADE 8.0.2 holt und baut `scripts/build-occt.sh` beim ersten Build
+statisch nach `~/.cache/cam-develop/occt-V8_0_2` (dafür braucht es `git`).
+Der erste Build dauert entsprechend lange.
 
 ```bash
 bash scripts/build.sh                    # Release-Build → ~/.cache/cam-develop/dist/cam-develop
@@ -376,7 +376,7 @@ Apache-2.0 (siehe [`assets/SOURCES.md`](assets/SOURCES.md)).
 
 | Komponente | Lizenz | Hinweis |
 |---|---|---|
-| [Open CASCADE Technology](https://dev.opencascade.org/) 7.8.1 (über `occt-sys`, `opencascade`, `opencascade-sys`) | LGPL-2.1 mit OCCT-Ausnahme | wird **statisch** gelinkt, siehe unten |
+| [Open CASCADE Technology](https://dev.opencascade.org/) 8.0.2 (über `opencascade` und `opencascade-sys` aus dem Fork [gerrylenz/opencascade-rs](https://github.com/gerrylenz/opencascade-rs/tree/occt-8), Branch `occt-8`) | LGPL-2.1 mit OCCT-Ausnahme | wird **statisch** gelinkt, siehe unten |
 | [`clipper2-rust`](https://github.com/larsbrubaker/clipper2-rust) (Rust-Port von [Clipper2](https://github.com/PolyClipping/Clipper2)) | BSL-1.0 | Polygon-Offsets |
 | egui-Standardschriften (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | in die Binary eingebettet |
 | Werkzeuge und Farbpalette zum Zeichnen der Icons (in `third_party/`) | MIT oder Apache-2.0 | Lizenztexte im Ordner; die Icons selbst sind eigene Arbeit |

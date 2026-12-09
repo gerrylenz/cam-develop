@@ -1116,7 +1116,10 @@ mod unit_tests {
         let leg = TessellationProfileV2::legacy_equivalent(TessellationQuality::Medium).unwrap();
         assert_eq!(leg.params, params(0.1, 0.5, false));
         assert!(!leg.fresh_triangulation);
-        assert_eq!(TessellatorIdentity::current().occt_version, (7, 8, 1));
+        assert_eq!(
+            TessellatorIdentity::current().occt_version,
+            parse_occt_version(env!("CAM_OCCT_VERSION"))
+        );
     }
 
     #[test]

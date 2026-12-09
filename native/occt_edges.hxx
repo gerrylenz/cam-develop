@@ -16,7 +16,7 @@
 #include <TopLoc_Location.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
-#include <TopTools_ListIteratorOfListOfShape.hxx>
+#include <TColStd_Array1OfInteger.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
@@ -133,7 +133,7 @@ inline std::vector<double> cam_query_brep_edge_lines(const std::string &path, do
       out.push_back(static_cast<double>(i - 1));
       out.push_back(static_cast<double>(kind));
       std::vector<double> fids;
-      for (TopTools_ListIteratorOfListOfShape it(faces); it.More(); it.Next()) {
+      for (TopTools_ListOfShape::Iterator it(faces); it.More(); it.Next()) {
         const int fi = face_map.FindIndex(it.Value());
         if (fi > 0) {
           fids.push_back(static_cast<double>(fi - 1));

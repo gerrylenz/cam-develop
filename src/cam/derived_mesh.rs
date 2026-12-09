@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-/// OCCT 7.8.1 default `theAngDeflection` of `BRepMesh_IncrementalMesh` (radians).
+/// OCCT default `theAngDeflection` (0.5 in 7.8 and 8.0) of `BRepMesh_IncrementalMesh` (radians).
 ///
 /// Informational only (Phase 14.35.1 audit): implicitly in effect for every
 /// mesh produced through `opencascade-sys` 0.3. Not a project-controlled
