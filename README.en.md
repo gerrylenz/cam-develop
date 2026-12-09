@@ -253,7 +253,7 @@ bash scripts/run.sh --open part.step     # start with a file
 ```
 
 The title bar shows the version: major and minor version from `Cargo.toml`,
-followed by the running build number (e.g. `0.2.1163`). Build artifacts
+followed by the running build number (e.g. `0.3.5442`). Build artifacts
 always go to `~/.cache/cam-develop/`, even if the source code is on a network
 drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 

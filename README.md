@@ -259,7 +259,7 @@ bash scripts/run.sh --open teil.step     # mit Datei starten
 ```
 
 In der Titelleiste steht die Version: Haupt- und Nebenversion aus
-`Cargo.toml`, dahinter die fortlaufende Build-Nummer (z. B. `0.2.1163`).
+`Cargo.toml`, dahinter die fortlaufende Build-Nummer (z. B. `0.3.5442`).
 Build-Artefakte liegen immer unter `~/.cache/cam-develop/`, auch wenn der
 Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 `CARGO_TARGET_DIR`.
