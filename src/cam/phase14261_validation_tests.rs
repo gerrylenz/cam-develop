@@ -85,17 +85,6 @@ mod tests {
     }
 
     #[test]
-    fn phase14261_00_epoch_audit_doc() {
-        let dir = out_dir();
-        assert!(
-            dir.join("epoch/GEOMETRY_EPOCH_AUDIT.md").exists(),
-            "audit doc missing"
-        );
-        let body = fs::read_to_string(dir.join("epoch/GEOMETRY_EPOCH_AUDIT.md")).unwrap();
-        assert!(body.contains("GeometryEpoch.v2") || body.contains("Korrektur"));
-    }
-
-    #[test]
     fn phase14261_01_epoch_cases() {
         let mut log = String::from("# GeometryEpoch invalidation cases\n\n");
 

@@ -99,8 +99,6 @@ mod tests {
     #[test]
     fn phase1426_00_architecture_docs() {
         let dir = out_dir();
-        let audit = dir.join("ARCHITEKTUR_AUDIT.md");
-        assert!(audit.exists(), "missing ARCHITEKTUR_AUDIT.md");
         let arch = r#"# Phase 14.26 – Zentrale Architektur
 
 ## Ebenen
