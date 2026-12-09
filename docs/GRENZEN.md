@@ -66,9 +66,10 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     aber auf Schrägen Stufen zwischen den Bahnen stehen
   - andere Werkzeuge werden abgelehnt
   - Hinterschnitte gelten als unerreichbar und werden ausgelassen
-  - nach einem 3D-Schruppen wird angenommen, dass höchstens eine Zustellung
-    plus Aufmaß (und 0,3 mm) über dem Teil stehen geblieben ist; die
-    Einfahrten beginnen darüber
+  - nach einem 3D-Schruppen wird angenommen, dass höchstens eine
+    Zwischenstufe (⅓ Zustellung) plus Aufmaß (und 0,6 mm) über dem Teil
+    stehen geblieben ist; die Einfahrten beginnen darüber. Hat der
+    Nachräumgang Stücke ausgelassen, gilt eine ganze Zustellung
 - **Bohrerspitze:**
   - Bohrer und Zentrierbohrer tragen als Kegel ab (Spitzenwinkel aus der
     Werkzeugtabelle, sonst 118° bzw. 90°); Gewindefräser nur als flache
@@ -82,8 +83,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     Helix ab der Tiefe, bis zu der die Bohrung den vollen Ø hat). Der Fräser
     muss mindestens 0,1 mm kleiner als der Bohrer sein und die Helix fahren
     können; fehlt ein solcher, bleibt der Kegel der Bohrerspitze stehen (mit
-    Hinweis). Reiben, Gewindefräsen und Gewindebohren gehen auch dann nur so
-    tief, wie die Bohrung vom Bohrer her den vollen Durchmesser hat.
+    Hinweis). Reiben, Gewindefräsen und Gewindebohren gehen danach bis auf
+    den Boden; ohne Bodenfräsen (oder wenn dessen Bahn verworfen wurde) nur
+    so tief, wie die Bohrung vom Bohrer her den vollen Durchmesser hat.
 - **Gewindebohren nur einfach:**
   - nur Innengewinde, rechtsgängig und zylindrisch (kein NPT), ein Zug ohne
     Spanbruch

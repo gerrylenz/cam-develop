@@ -1820,7 +1820,7 @@ impl CamSession {
         let rough3d_left = jobs
             .iter()
             .filter(|j| j.operation_kind == crate::cam::operations::OperationKind::ThreeDRoughing)
-            .map(|j| crate::cam::toolpath_gen::stepdown(j).max(0.2) + crate::cam::toolpath_gen::rough3d::allowance(j))
+            .map(|j| crate::cam::toolpath_gen::rough3d::left_on_part_mm(j, false))
             .fold(0.0_f64, f64::max);
         if rough3d_left > 0.0 {
             for job in jobs.iter_mut().filter(|j| j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing) {
@@ -1963,7 +1963,53 @@ impl CamSession {
                 plate_refusals.insert(job.operation_id, why);
             }
         }
+        // 3D roughing paths accepted so far: what each left on the part.
+        let mut rough3d_left_done: Vec<f64> = Vec::new();
+        let mut finish_job;
+        // Blind holes whose floor was milled flat (Bohrungsgrund planen,
+        // path accepted) earlier in this run.
+        let mut floored: std::collections::HashSet<crate::scene::object_id::FeatureId> = std::collections::HashSet::new();
+        let mut bore_job;
         for (job_i, job) in jobs.iter().enumerate() {
+            // 3D finishing after 3D roughing whose paths all came before it:
+            // the steps they really left (cleared → one intermediate level)
+            // instead of a whole stepdown — entries start lower, the guard
+            // allows only that engagement.
+            let job = {
+                use crate::cam::operations::OperationKind as K;
+                let before = jobs[..job_i].iter().filter(|j| j.operation_kind == K::ThreeDRoughing).count();
+                if job.operation_kind == K::ThreeDFinishing && before > 0 && rough3d_left_done.len() == before {
+                    let left = rough3d_left_done.iter().copied().fold(0.0_f64, f64::max);
+                    finish_job = job.clone();
+                    let mut p = finish_job.threed_finish.clone().unwrap_or_else(|| crate::cam::toolpath_gen::threed_params_for_job(&finish_job));
+                    p.rest_above_part_mm = Some(left + 0.6);
+                    finish_job.threed_finish = Some(p);
+                    let own = engine.operation(job.operation_id).map_or(finish_job.stepdown, |o| o.stepdown);
+                    finish_job.stepdown = own.max(left + crate::cam::engagement_guard::DEPTH_TOL_MM);
+                    &finish_job
+                } else {
+                    job
+                }
+            };
+            // Reiben / Gewindefräsen / Gewindebohren in a blind hole whose
+            // drill point was milled out before: down to the floor (the
+            // engine stopped them where the drilled bore has its full Ø).
+            let job = {
+                use crate::cam::operations::OperationKind as K;
+                let full = job.feature.depth.max(0.0);
+                if matches!(job.operation_kind, K::Reaming | K::ThreadMilling | K::Tapping)
+                    && floored.contains(&job.feature.feature_id)
+                    && job.depth > 1e-6
+                    && job.depth < full - 1e-6
+                {
+                    let own = engine.operation(job.operation_id).map_or(0.0, |o| o.depth);
+                    bore_job = job.clone();
+                    bore_job.depth = if own > 1e-6 { own.min(full) } else { full };
+                    &bore_job
+                } else {
+                    job
+                }
+            };
             if let Some(p) = &self.gen_progress {
                 let name = engine.operation(job.operation_id).map_or_else(String::new, |o| o.name.clone());
                 p.at(job_i, name);
@@ -2776,6 +2822,15 @@ impl CamSession {
                                 self.engagement_reports.insert(job.operation_id, r);
                             }
                         }
+                    }
+                    if job.operation_kind == crate::cam::operations::OperationKind::Drilling && job.helix_bore && job.start_depth.is_some() {
+                        floored.insert(job.feature.feature_id);
+                    }
+                    if job.operation_kind == crate::cam::operations::OperationKind::ThreeDRoughing {
+                        rough3d_left_done.push(crate::cam::toolpath_gen::rough3d::left_on_part_mm(
+                            job,
+                            crate::cam::toolpath_gen::rough3d::steps_cleared(&guard_tp),
+                        ));
                     }
                     let removal_r = crate::cam::thread::removal_radius(job).unwrap_or(job.tool.diameter * 0.5);
                     engagement_priors.push(crate::cam::engagement_angle::PriorCut {

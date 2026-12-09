@@ -64,8 +64,10 @@ This page lists every limitation the code shows.
     but leaves steps between the passes on slopes
   - other tools are rejected
   - undercuts count as unreachable and are left out
-  - after a 3D roughing, at most one stepdown plus the allowance (and
-    0.3 mm) is assumed to be left on the part; the entries start above it
+  - after a 3D roughing, at most one intermediate step (⅓ stepdown) plus
+    the allowance (and 0.6 mm) is assumed to be left on the part; the
+    entries start above it. If the step clearing left pieces out, a whole
+    stepdown counts
 - **Drill point:**
   - drills and spot drills remove as a cone (tip angle from the tool table,
     else 118° / 90°); thread mills only as a flat disc.
@@ -78,7 +80,8 @@ This page lists every limitation the code shows.
     depth down to which the bore has its full Ø). The mill must be at least
     0.1 mm smaller than the drill and able to run the helix; without one the
     cone of the drill point stays (with a note). Reaming, thread milling and
-    tapping still go only as deep as the drilled bore has its full diameter.
+    tapping then go down to the floor; without the floor milling (or when its
+    path was refused) only as deep as the drilled bore has its full diameter.
 - **Tapping kept simple:**
   - internal, right-hand, straight threads only (no NPT), one pass without
     chip breaking

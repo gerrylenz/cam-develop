@@ -68,6 +68,21 @@ pub(crate) fn allowance(job: &ToolpathJobSpec) -> f64 {
     job.floor_allowance.max(crate::cam::operations::FinishPasses::ISLAND_MIN_MM)
 }
 
+/// What a 3D roughing leaves on the part at most [mm]: its steps and the
+/// allowance. `cleared`: the intermediate levels cleared every step (no
+/// ring piece left out) — steps of one intermediate level; else up to one
+/// stepdown.
+pub(crate) fn left_on_part_mm(job: &ToolpathJobSpec, cleared: bool) -> f64 {
+    let sd = super::stepdown(job).max(0.2);
+    let step = if cleared { (sd * STEP_LEVEL_SHARE).max(MIN_STEP_LEVEL_MM).min(sd) } else { sd };
+    step + allowance(job)
+}
+
+/// Did the 3D roughing path clear every step (no note about pieces left)?
+pub(crate) fn steps_cleared(tp: &crate::cam::toolpath::Toolpath) -> bool {
+    !tp.notes.iter().any(|n| crate::i18n::starts_with_key(n, "rough3d.steps_left"))
+}
+
 /// Roughing cutter for a 3D roughing `depth` deep (stock top to the lowest
 /// point): flat end mills and bull noses, the largest that reaches the depth;
 /// without one the one that reaches deepest. Ball noses only when nothing

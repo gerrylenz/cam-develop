@@ -1745,6 +1745,13 @@ fn reaming_after_undersized_drilling() {
     let top = tp.points.iter().map(|p| p.position.z).fold(f64::NEG_INFINITY, f64::max);
     assert!(feeds[1].z > feeds[0].z, "out at feed");
     assert!(top - z_low >= f.dimensions.depth, "{top} {z_low}");
+    // The blind hole's flat floor is milled before the reaming (2026-12-08):
+    // the reamer goes down to it, not only to where the drill's bore ends.
+    let floor = ops.iter().find(|o| o.bore_floor).unwrap_or_else(|| panic!("no floor milling: {ops:?}"));
+    assert!(pos(floor.id) < pos(ream.id));
+    let floor_tp = &s.cam.toolpaths[&floor.toolpath_id.expect("floor path")];
+    let floor_z = floor_tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position.z).fold(f64::INFINITY, f64::min);
+    assert!((z_low - floor_z).abs() < 1e-3, "reaming to {z_low}, floor {floor_z}");
     // NC program: drilling and reaming, the reamer's section with G1 down
     // and G1 up.
     let keep = [drill.id, ream.id];
