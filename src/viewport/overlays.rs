@@ -1467,26 +1467,65 @@ fn draw_wcs_nodes(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect, vp: 
     }
 }
 
+/// Stock outline colours: edges in front of the part and hidden ones (on the
+/// far side of the stock, behind the part it encloses).
+const STOCK_FRONT: egui::Color32 = egui::Color32::from_rgba_premultiplied(168, 144, 48, 200);
+const STOCK_HIDDEN: egui::Color32 = egui::Color32::from_rgba_premultiplied(44, 38, 13, 55);
+
+/// A planar polygon of the stock (corners counter-clockwise seen from
+/// outside) faces the camera. The stock is convex and encloses the part, so
+/// an edge between two faces turned away lies behind the part.
+fn faces_camera(vp: DMat4, pts: &[DVec3]) -> bool {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 1000.0));
+    let q: Vec<egui::Pos2> = pts.iter().filter_map(|p| project(vp, *p, rect)).collect();
+    if q.len() < 3 {
+        return true;
+    }
+    // Screen y points down: counter-clockwise in the world shows clockwise.
+    let area: f32 = (0..q.len()).map(|i| {
+        let (a, b) = (q[i], q[(i + 1) % q.len()]);
+        a.x * b.y - b.x * a.y
+    }).sum();
+    area < 0.0
+}
+
+/// A stock edge: solid when one of its faces turns to the camera, else faint
+/// and dashed (it runs behind the part).
+fn stock_edge(painter: &egui::Painter, rect: egui::Rect, vp: DMat4, a: DVec3, b: DVec3, seen: bool) {
+    let (Some(pa), Some(pb)) = (project(vp, a, rect), project(vp, b, rect)) else { return };
+    if seen {
+        painter.line_segment([pa, pb], egui::Stroke::new(2.0, STOCK_FRONT));
+    } else {
+        painter.add(egui::Shape::dashed_line(&[pa, pb], egui::Stroke::new(1.0, STOCK_HIDDEN), 5.0, 4.0));
+    }
+}
+
 fn draw_stock_cylinder(painter: &egui::Painter, rect: egui::Rect, vp: DMat4, base: DVec3, r: f64, h: f64, axis: DVec3) {
-    let color = egui::Color32::from_rgba_unmultiplied(210, 180, 60, 200);
     let n = 64;
     let (e1, e2) = crate::cam::stock::cylinder_basis(axis);
     let at = |k: usize, z: f64| {
         let a = 2.0 * std::f64::consts::PI * k as f64 / n as f64;
         base + e1 * (r * a.cos()) + e2 * (r * a.sin()) + axis * z
     };
+    // Side strip k..k+1 (counter-clockwise about the axis seen from outside).
+    let side: Vec<bool> = (0..n).map(|k| faces_camera(vp, &[at(k, 0.0), at(k + 1, 0.0), at(k + 1, h), at(k, h)])).collect();
+    let top_ring: Vec<DVec3> = (0..n).map(|k| at(k, h)).collect();
+    let bottom_ring: Vec<DVec3> = (0..n).rev().map(|k| at(k, 0.0)).collect();
+    let (top, bottom) = (faces_camera(vp, &top_ring), faces_camera(vp, &bottom_ring));
     for k in 0..n {
-        for z in [0.0, h] {
-            line(painter, rect, vp, at(k, z), at(k + 1, z), color, 2.0);
-        }
+        stock_edge(painter, rect, vp, at(k, 0.0), at(k + 1, 0.0), side[k] || bottom);
+        stock_edge(painter, rect, vp, at(k, h), at(k + 1, h), side[k] || top);
         if k % 8 == 0 {
-            line(painter, rect, vp, at(k, 0.0), at(k, h), color, 2.0);
+            stock_edge(painter, rect, vp, at(k, 0.0), at(k, h), side[k] && side[(k + n - 1) % n]);
         }
     }
 }
 
+/// Box faces over the corners of [`draw_stock_aabb`], counter-clockwise seen
+/// from outside: −Z, +Z, −Y, +X, +Y, −X.
+const FACES: [[usize; 4]; 6] = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+
 fn draw_stock_aabb(painter: &egui::Painter, rect: egui::Rect, vp: DMat4, bb: &Aabb) {
-    let color = egui::Color32::from_rgba_unmultiplied(210, 180, 60, 200);
     let corners = [
         dvec3(bb.min.x, bb.min.y, bb.min.z),
         dvec3(bb.max.x, bb.min.y, bb.min.z),
@@ -1497,22 +1536,16 @@ fn draw_stock_aabb(painter: &egui::Painter, rect: egui::Rect, vp: DMat4, bb: &Aa
         dvec3(bb.max.x, bb.max.y, bb.max.z),
         dvec3(bb.min.x, bb.max.y, bb.max.z),
     ];
-    let edges = [
-        (0, 1),
-        (1, 2),
-        (2, 3),
-        (3, 0),
-        (4, 5),
-        (5, 6),
-        (6, 7),
-        (7, 4),
-        (0, 4),
-        (1, 5),
-        (2, 6),
-        (3, 7),
-    ];
+    let front: Vec<bool> = FACES.iter().map(|f| faces_camera(vp, &f.map(|i| corners[i]))).collect();
+    let edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)];
     for (i, j) in edges {
-        line(painter, rect, vp, corners[i], corners[j], color, 2.0);
+        // The edge is seen when one of the two faces that share it is.
+        let seen = FACES
+            .iter()
+            .zip(&front)
+            .filter(|(f, _)| f.contains(&i) && f.contains(&j))
+            .any(|(_, &fr)| fr);
+        stock_edge(painter, rect, vp, corners[i], corners[j], seen);
     }
 }
 
@@ -1831,4 +1864,29 @@ fn fill_screen_tri(
         color,
         egui::Stroke::NONE,
     ));
+}
+
+#[cfg(test)]
+mod stock_edge_tests {
+    use super::*;
+
+    /// Seen from +X+Y+Z the faces +X, +Y, +Z face the camera and −X, −Y, −Z
+    /// do not — with a perspective and an orthographic camera.
+    #[test]
+    fn box_faces_turned_to_the_camera() {
+        let lo = DVec3::new(-10.0, -20.0, 0.0);
+        let hi = DVec3::new(30.0, 15.0, 25.0);
+        let c = [
+            dvec3(lo.x, lo.y, lo.z), dvec3(hi.x, lo.y, lo.z), dvec3(hi.x, hi.y, lo.z), dvec3(lo.x, hi.y, lo.z),
+            dvec3(lo.x, lo.y, hi.z), dvec3(hi.x, lo.y, hi.z), dvec3(hi.x, hi.y, hi.z), dvec3(lo.x, hi.y, hi.z),
+        ];
+        let eye = DVec3::new(200.0, 150.0, 120.0);
+        let view = DMat4::look_at_rh(eye, (lo + hi) * 0.5, DVec3::Z);
+        for proj in [DMat4::perspective_rh_gl(0.8, 1.5, 1.0, 2000.0), DMat4::orthographic_rh_gl(-100.0, 100.0, -70.0, 70.0, 1.0, 2000.0)] {
+            let vp = proj * view;
+            let front: Vec<bool> = FACES.iter().map(|f| faces_camera(vp, &f.map(|i| c[i]))).collect();
+            // −Z, +Z, −Y, +X, +Y, −X
+            assert_eq!(front, vec![false, true, false, true, true, false]);
+        }
+    }
 }
