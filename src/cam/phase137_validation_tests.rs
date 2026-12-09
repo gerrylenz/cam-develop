@@ -131,16 +131,9 @@ mod tests {
             outside_original_stock_cells: 0,
             remaining_material_volume: 1.0,
             gouge_volume: 0.0,
-            correct_material_volume: 1.0,
-            correctly_removed_volume: 0.0,
             insufficient_stock_volume: 0.0,
             boundary_uncertain_volume: 0.0,
-            outside_original_stock_volume: 0.0,
             cell_volume_mm3: rest.cell_volume_mm3(),
-            actual_cell_mm: {
-                let c = rest.cell_size();
-                [c.x, c.y, c.z]
-            },
             grid: [rest.nx, rest.ny, rest.nz],
             e_max_mm: 0.0,
             classified_cells: classes.len(),
@@ -560,8 +553,6 @@ mod tests {
             notes: vec![],
             erode_mm: None,
             pocket_contour_status: None,
-            concave: false,
-            fill_factor: 0.5,
             surface_class: None,
             features: None,
             reachability: RestReachability::Reachable,

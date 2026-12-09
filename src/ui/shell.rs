@@ -26,7 +26,6 @@ pub struct CardOffsets {
 /// Planned card rectangles for one frame.
 #[derive(Clone, Debug)]
 pub struct Layout {
-    pub full: Rect,
     /// Window title bar = app bar (full width, top edge).
     pub title_bar: Rect,
     /// Combined app-bar + ribbon card.
@@ -134,7 +133,6 @@ impl Layout {
         });
 
         Self {
-            full: available,
             title_bar,
             top_chrome: place_card(top_docked, offsets.top_chrome, drag_bounds),
             browser: place_card(browser_docked, offsets.browser, drag_bounds),

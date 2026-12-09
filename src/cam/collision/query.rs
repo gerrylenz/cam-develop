@@ -6,6 +6,7 @@ use super::types::{CollisionTolerances, MotionContext, ToolPose3d};
 
 /// Single-pose or swept-segment collision query.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct CollisionQuery<'a> {
     pub assembly: &'a ToolAssembly,
     pub geometry: &'a CollisionGeometry,
@@ -22,6 +23,7 @@ pub struct CollisionQuery<'a> {
 }
 
 impl<'a> CollisionQuery<'a> {
+    #[cfg(test)]
     pub fn pose(
         assembly: &'a ToolAssembly,
         geometry: &'a CollisionGeometry,

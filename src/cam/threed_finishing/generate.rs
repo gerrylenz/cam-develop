@@ -13,6 +13,7 @@ use glam::DVec3;
 use std::path::Path;
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ThreeDFinishingReport {
     pub classification: SlopeClassification,
     pub merged: MergedFinishingPath,
@@ -23,7 +24,6 @@ pub struct ThreeDFinishingReport {
     pub refinement: Option<crate::cam::threed_finishing::refine::RefinementReport>,
     /// Phase 14.4 — surface-domain plan (faces/regions/reachability).
     pub domain: Option<crate::cam::threed_finishing::surface_domain::SurfaceDomainPlan>,
-    pub tool_supported: bool,
     pub incomplete: bool,
     pub notes: Vec<String>,
 }
@@ -31,7 +31,6 @@ pub struct ThreeDFinishingReport {
 #[derive(Debug, Clone)]
 pub enum ThreeDFinishingError {
     UnsupportedTool(String),
-    InvalidBrep(String),
     Classification(String),
     Empty(String),
 }
@@ -40,7 +39,6 @@ impl std::fmt::Display for ThreeDFinishingError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let text = match self {
             Self::UnsupportedTool(r) => t!("finish3d.error.unsupported_tool", reason = r),
-            Self::InvalidBrep(r) => t!("finish3d.error.invalid_brep", reason = r),
             Self::Classification(r) => t!("finish3d.error.classification", reason = r),
             Self::Empty(r) => t!("finish3d.error.empty", reason = r),
         };
@@ -190,7 +188,6 @@ pub fn generate_threed_finishing(
             quality: None,
             refinement: None,
             domain: Some(plan),
-            tool_supported: true,
             incomplete,
             notes,
         });
@@ -328,7 +325,6 @@ pub fn generate_threed_finishing(
         quality: None,
         refinement: None,
         domain: None,
-        tool_supported: true,
         incomplete,
         notes: all_notes,
     })

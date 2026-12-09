@@ -1555,7 +1555,6 @@ fn adaptive_clearing_from_outside_only_has_room_beside_the_stock() {
 
 #[test]
 fn stock_clearing_around_islands_enters_beside_the_stock() {
-    use crate::cam::operations::OperationKind as K;
     use crate::cam::toolpath::MotionType;
     let mut s = headless_state();
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
@@ -1679,7 +1678,6 @@ fn chain_selection_makes_a_contour_the_kontur_tile_plans() {
     let pick = |s: &mut AppState, line: usize, additive: bool| {
         let chain = crate::cam::feature_recognition::edge_chain::chain_from_edge(&lines, line, glam::DVec3::Z).expect("chain");
         let hc = HoverChain {
-            object_id: obj.id,
             body_id: obj.cad_body_id.unwrap(),
             mesh_id: mesh,
             world: s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY),
@@ -2272,7 +2270,6 @@ fn alt_picked_edges_are_chamfered_as_an_open_chain() {
     let pick = |s: &mut AppState, line: usize, additive: bool| {
         let chain = crate::cam::feature_recognition::edge_chain::edge_run(&lines, line, glam::DVec3::Z, true, None).expect("run");
         let hc = HoverChain {
-            object_id: obj.id,
             body_id: obj.cad_body_id.unwrap(),
             mesh_id: mesh,
             world: s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY),

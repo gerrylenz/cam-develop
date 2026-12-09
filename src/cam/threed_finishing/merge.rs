@@ -22,6 +22,7 @@ pub const ENTRY_FEED_GAP_MM: f64 = 1.0;
 pub const ENTRY_RAMP_SLOPE: f64 = 0.1;
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct MergedFinishingPath {
     pub toolpath: Toolpath,
     pub origins: Vec<SegmentOrigin>,
@@ -538,6 +539,7 @@ fn near_duplicate(a: &[DVec3], b: &[DVec3], tol: f64) -> bool {
     (len_a - len_b).abs() < tol * 4.0 && len_a > 1e-6
 }
 
+#[cfg(test)]
 pub fn merge_finishing_passes(
     id: ToolpathId,
     name: &str,

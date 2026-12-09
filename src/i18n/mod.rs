@@ -148,6 +148,7 @@ pub fn tr(key: &str) -> &'static str {
 }
 
 /// Whether the current language (or German) has a text for `key`.
+#[cfg(test)]
 pub fn has(key: &str) -> bool {
     table(lang()).contains_key(key) || table(Lang::De).contains_key(key)
 }

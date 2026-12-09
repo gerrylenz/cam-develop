@@ -11,14 +11,17 @@ use crate::cam::stock::StockBox;
 use crate::cam::toolpath::{MotionType, Toolpath, ToolpathPoint};
 #[cfg(test)]
 use crate::scene::object_id::ToolpathId;
+#[cfg(test)]
 use glam::DVec3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(test)]
 pub enum ToolSolidKind {
     FlatEnd,
     BallNose,
 }
 
+#[cfg(test)]
 impl ToolSolidKind {
     #[cfg(test)]
     pub fn from_profile(p: RemovalProfile) -> Option<Self> {
@@ -207,8 +210,6 @@ pub fn sweep_removed_volume_highres_ex(
     let hy = size.y / ny as f64;
     let hz = size.z / nz as f64;
     let cell_v = hx * hy * hz;
-    let mut virgin = 0usize;
-    let mut remain = 0usize;
     let mut carved = 0usize;
     let mut used_path_step = path_step_mm.unwrap_or(0.0);
 
@@ -223,7 +224,6 @@ pub fn sweep_removed_volume_highres_ex(
                 if !stock.contains_world(p) {
                     continue;
                 }
-                virgin += 1;
                 let mut hit = false;
                 for (path, progress, radius, axis, profile, flute) in paths {
                     let kind = match ToolSolidKind::from_profile(*profile) {
@@ -280,7 +280,6 @@ pub fn sweep_removed_volume_highres_ex(
                 if hit {
                     carved += 1;
                 } else {
-                    remain += 1;
                 }
             }
         }
@@ -290,13 +289,8 @@ pub fn sweep_removed_volume_highres_ex(
         sample_cell_mm: [hx, hy, hz],
         path_step_mm: used_path_step,
         grid: [nx, ny, nz],
-        virgin_cells: virgin,
-        remain_cells: remain,
         carved_cells: carved,
-        virgin_mm3: virgin as f64 * cell_v,
-        remain_mm3: remain as f64 * cell_v,
         removed_mm3: carved as f64 * cell_v,
-        cell_volume_mm3: cell_v,
         e_max_mm: 0.5 * (hx * hx + hy * hy + hz * hz).sqrt(),
     }
 }
@@ -439,6 +433,7 @@ pub fn per_segment_flat_end_volumes(
 }
 
 #[derive(Debug, Clone)]
+#[cfg(test)]
 pub struct SegmentVolumeRow {
     pub segment_id: usize,
     pub start: DVec3,
@@ -451,17 +446,13 @@ pub struct SegmentVolumeRow {
 }
 
 #[derive(Debug, Clone)]
+#[cfg(test)]
 pub struct HighResResult {
     pub sample_cell_mm: [f64; 3],
     pub path_step_mm: f64,
     pub grid: [usize; 3],
-    pub virgin_cells: usize,
-    pub remain_cells: usize,
     pub carved_cells: usize,
-    pub virgin_mm3: f64,
-    pub remain_mm3: f64,
     pub removed_mm3: f64,
-    pub cell_volume_mm3: f64,
     pub e_max_mm: f64,
 }
 
@@ -472,6 +463,7 @@ pub struct HighResResult {
 /// - `ref_only` / `false_occupied_mm3`: reference carved but sim still occupied
 ///   (under-removal / false occupied remaining).
 #[derive(Debug, Clone, Default)]
+#[cfg(test)]
 pub struct SpatialDisagreement {
     pub sample_count: usize,
     pub both_carved: usize,
@@ -480,9 +472,9 @@ pub struct SpatialDisagreement {
     pub ref_only: usize,
     pub false_empty_mm3: f64,
     pub false_occupied_mm3: f64,
-    pub cell_volume_mm3: f64,
 }
 
+#[cfg(test)]
 impl SpatialDisagreement {
     #[cfg(test)]
     pub fn agree(&self) -> bool {
@@ -504,7 +496,6 @@ pub fn spatial_disagreement_flat_end_at_points(
     cell_volume_mm3: f64,
 ) -> SpatialDisagreement {
     let mut out = SpatialDisagreement {
-        cell_volume_mm3,
         ..Default::default()
     };
     for &(p, sim_carved) in points {
@@ -553,7 +544,6 @@ pub fn spatial_disagreement_vs_highres(
     let hz = size.z / nz as f64;
     let cell_v = hx * hy * hz;
     let mut out = SpatialDisagreement {
-        cell_volume_mm3: cell_v,
         ..Default::default()
     };
 

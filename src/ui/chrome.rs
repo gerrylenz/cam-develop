@@ -37,7 +37,6 @@ pub enum IconKind {
     StratSlot,
     StratDrill,
     Strat3D,
-    Generic,
 }
 
 /// M56 — strategy icon of an operation kind (ribbon tiles, browser, dialog).
@@ -895,9 +894,6 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
                     .collect();
                 painter.add(egui::Shape::line(pts, stroke));
             }
-        }
-        IconKind::Generic => {
-            painter.circle_filled(c, r * 0.35, color);
         }
     }
 }

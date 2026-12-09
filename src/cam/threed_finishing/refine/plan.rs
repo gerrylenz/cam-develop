@@ -340,6 +340,7 @@ fn to_target(r: &QualityErrorRegion, p: &PlannedRegion) -> RefinementTarget {
 
 /// Options for Phase 14.13 stepover mode inside planning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum StepoverPlanMode {
     /// Phase 14.12 proxy heuristic only.
     ProxyV12,

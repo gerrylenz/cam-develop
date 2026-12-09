@@ -36,7 +36,6 @@ pub struct AdaptiveRegion {
     pub helix_y: f64,
     pub start_x: f64,
     pub start_y: f64,
-    pub return_motion: i32,
     pub paths: Vec<AdaptivePath>,
 }
 
@@ -44,8 +43,6 @@ pub struct AdaptiveRegion {
 pub const MT_CUTTING: i32 = 0;
 pub const MT_LINK_CLEAR: i32 = 1;
 pub const MT_LINK_NOT_CLEAR: i32 = 2;
-#[cfg(test)]
-pub const MT_LINK_CLEAR_AT_PREV_PASS: i32 = 3;
 
 /// Fixed-point scale of the polygon operations (0.1 µm).
 const POLY_SCALE: f64 = 10_000.0;

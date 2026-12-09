@@ -14,6 +14,7 @@ pub mod types;
 pub mod validator;
 
 pub use analysis::CollisionAnalysis;
+pub use request::RepairStrategyKind;
 pub use engine::repair_toolpath;
-pub use request::{PathRepairRequest, RepairStrategyKind};
+pub use request::PathRepairRequest;
 pub use types::{RepairStrategy, RepairVerdict};

@@ -42,6 +42,7 @@ impl CollisionSolid {
         }
     }
 
+    #[cfg(test)]
     pub fn boss(name: impl Into<String>, aabb: Aabb) -> Self {
         Self {
             kind: CollisionPartnerKind::Boss,
@@ -52,6 +53,7 @@ impl CollisionSolid {
         }
     }
 
+    #[cfg(test)]
     pub fn island(name: impl Into<String>, aabb: Aabb) -> Self {
         Self {
             kind: CollisionPartnerKind::MaterialIsland,
@@ -62,6 +64,7 @@ impl CollisionSolid {
         }
     }
 
+    #[cfg(test)]
     pub fn workpiece(name: impl Into<String>, aabb: Aabb) -> Self {
         Self {
             kind: CollisionPartnerKind::Workpiece,
@@ -82,6 +85,7 @@ impl CollisionSolid {
         }
     }
 
+    #[cfg(test)]
     pub fn uncertain(name: impl Into<String>, aabb: Aabb) -> Self {
         Self {
             kind: CollisionPartnerKind::UncertainGeometry,
@@ -133,8 +137,6 @@ pub struct CollisionGeometry {
     /// Machine table required (e.g. fixture setup on table).
     pub table_required: bool,
     pub table_present: bool,
-    /// Notes about missing / skipped partners (diagnostics).
-    pub missing_notes: Vec<String>,
 }
 
 impl CollisionGeometry {
@@ -171,16 +173,19 @@ impl CollisionGeometry {
         self
     }
 
+    #[cfg(test)]
     pub fn with_boss(mut self, name: impl Into<String>, aabb: Aabb) -> Self {
         self.push(CollisionSolid::boss(name, aabb));
         self
     }
 
+    #[cfg(test)]
     pub fn with_island(mut self, name: impl Into<String>, aabb: Aabb) -> Self {
         self.push(CollisionSolid::island(name, aabb));
         self
     }
 
+    #[cfg(test)]
     pub fn with_workpiece(mut self, name: impl Into<String>, aabb: Aabb) -> Self {
         self.push(CollisionSolid::workpiece(name, aabb));
         self

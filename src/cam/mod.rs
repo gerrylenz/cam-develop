@@ -5,7 +5,9 @@
 //!
 //! Prompt 8: [`engine`] + [`feature_recognition`] + planning / setups / validation.
 
+#[cfg(test)]
 pub mod adaptive_mesh_validate;
+#[cfg(test)]
 pub mod adaptive_rest_mesh;
 pub mod chamfer;
 pub mod chuck_model;
@@ -21,6 +23,7 @@ pub mod entry_calc;
 pub mod engine;
 pub mod export_fidelity;
 pub mod export_safety;
+#[cfg(test)]
 pub mod face_deviation;
 pub mod face_mapped_mesh;
 pub mod feasibility;
@@ -45,14 +48,17 @@ pub mod machine_kinematics;
 #[cfg(test)]
 mod machine_kinematics_tests;
 pub mod material_side;
+#[cfg(test)]
 pub mod mesh_deviation;
 pub mod occupancy;
+#[cfg(test)]
 pub mod occupancy_leaf_index;
 pub mod octree;
 pub mod octree_async;
 pub mod operations;
 pub mod path_check;
 pub mod pocket_open_sides;
+#[cfg(test)]
 pub mod path_repair;
 pub mod reaming;
 pub mod tapping;
@@ -334,6 +340,7 @@ pub mod holder_catalog;
 pub mod nc_program;
 pub mod thread;
 pub mod strategy;
+#[cfg(test)]
 pub mod strategy_replan;
 pub mod threed_finishing;
 pub mod tolerance;
@@ -362,7 +369,6 @@ pub use collision::CollisionKind;
 pub use collision_diagnostic::CollisionCheckStatus;
 pub use engine::CamEngine;
 pub use export_fidelity::parse_cam_develop_export;
-pub use export_safety::issue_rest_export_permit;
 pub use feasibility::FeasibilityStatus;
 pub use feature::FeatureKind;
 pub use operations::OperationKind;
@@ -371,7 +377,6 @@ pub use project::{load_cam_project, save_cam_project};
 pub use rest_material_display::RestMaterialDisplayKind;
 pub use session::CamSession;
 pub use toolpath::{DEFAULT_RAPID_RATE, Toolpath, format_cycle_time};
-pub use toolpath_export::save_prepared_export;
 pub use wcs::WcsFrame;
 
 /// The program's cache folder (`$XDG_CACHE_HOME/cam-develop`, else

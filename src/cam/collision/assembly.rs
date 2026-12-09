@@ -6,7 +6,6 @@
 
 use crate::cam::rest_machining::accessibility::{AssemblySegment, ToolAssemblyProfile};
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
-use crate::cam::tool_assembly_cad::ToolAssemblyCad;
 
 
 /// Supported cutter families for Phase 14.28 Clear claims.
@@ -52,7 +51,6 @@ pub struct ToolAssembly {
     pub flute_radius_mm: f64,
     pub flute_length_mm: f64,
     pub overall_length_mm: f64,
-    pub corner_radius_mm: f64,
     pub shaft_radius_mm: Option<f64>,
     pub shaft_length_mm: Option<f64>,
     pub holder_radius_mm: Option<f64>,
@@ -60,12 +58,8 @@ pub struct ToolAssembly {
     pub holder_geometry_known: bool,
     pub body_radius_mm: Option<f64>,
     pub body_length_mm: Option<f64>,
-    pub tip_angle_deg: Option<f64>,
     /// Axial segments tip → spindle (catalogue / CAD).
     pub segments: Vec<AssemblySegment>,
-    pub profile: ToolAssemblyProfile,
-    pub cad: Option<ToolAssemblyCad>,
-    pub notes: Vec<String>,
 }
 
 impl ToolAssembly {
@@ -91,7 +85,6 @@ impl ToolAssembly {
             flute_radius_mm: profile.flute_radius_mm,
             flute_length_mm: profile.flute_length_mm,
             overall_length_mm: tool.overall_length,
-            corner_radius_mm: tool.corner_radius,
             shaft_radius_mm: profile.shaft_radius_mm,
             shaft_length_mm: profile.shaft_length_mm,
             holder_radius_mm: profile.holder_radius_mm,
@@ -99,11 +92,7 @@ impl ToolAssembly {
             holder_geometry_known: profile.holder_geometry_known,
             body_radius_mm: profile.neck_radius_mm,
             body_length_mm: profile.neck_length_mm,
-            tip_angle_deg: tool.tip_angle_deg,
             segments: profile.segments(),
-            profile,
-            cad: tool.assembly_cad.clone(),
-            notes,
         }
     }
 

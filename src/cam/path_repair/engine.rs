@@ -1,6 +1,5 @@
 //! Phase 14.29 — path repair orchestration.
 
-use std::time::Instant;
 
 use crate::cam::collision::{CollisionVerdict, ToolpathCollisionOptions, check_toolpath_3d};
 
@@ -15,7 +14,6 @@ use super::validator::{revalidate_full_path, revalidation_accepts};
 
 /// Run collision analysis + candidate generation + full revalidation.
 pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
-    let t0 = Instant::now();
 
     if !req.epoch_is_fresh() {
         let opts = ToolpathCollisionOptions {
@@ -29,9 +27,6 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
             RepairVerdict::Uncertain,
             analysis,
             t!("repair.epoch_stale"),
-            0,
-            vec!["epoch_mismatch".into()],
-            t0.elapsed().as_secs_f64() * 1000.0,
         );
     }
 
@@ -46,9 +41,7 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
     match original_col.verdict {
         CollisionVerdict::Clear | CollisionVerdict::AllowedCut => {
             return PathRepairResult::identity_clear(
-                analysis,
                 req.original.clone(),
-                t0.elapsed().as_secs_f64() * 1000.0,
             );
         }
         CollisionVerdict::Unsupported => {
@@ -56,9 +49,6 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
                 RepairVerdict::Unsupported,
                 analysis,
                 t!("repair.unsupported"),
-                0,
-                Vec::new(),
-                t0.elapsed().as_secs_f64() * 1000.0,
             );
         }
         CollisionVerdict::Uncertain => {
@@ -66,9 +56,6 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
                 RepairVerdict::Uncertain,
                 analysis,
                 t!("repair.original_uncertain"),
-                0,
-                Vec::new(),
-                t0.elapsed().as_secs_f64() * 1000.0,
             );
         }
         CollisionVerdict::Collision => {}
@@ -96,9 +83,6 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
             RepairVerdict::Unrepairable,
             analysis,
             t!("repair.no_candidates"),
-            0,
-            Vec::new(),
-            t0.elapsed().as_secs_f64() * 1000.0,
         );
     }
 
@@ -119,7 +103,6 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
         }
     }
 
-    let tried = validated.len() + rejected.len();
     if validated.is_empty() {
         // Check if any candidate introduced a *new* transition collision — still Unrepairable.
         let msg = if rejected
@@ -134,9 +117,6 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
             RepairVerdict::Unrepairable,
             analysis,
             msg,
-            tried,
-            rejected,
-            t0.elapsed().as_secs_f64() * 1000.0,
         );
     }
 
@@ -149,9 +129,6 @@ pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
         analysis,
         best,
         reval,
-        tried,
         clear_n,
-        rejected,
-        t0.elapsed().as_secs_f64() * 1000.0,
     )
 }

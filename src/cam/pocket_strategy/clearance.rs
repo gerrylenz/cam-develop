@@ -60,6 +60,7 @@ pub struct NarrowPassage {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ClearanceErrorBound {
     pub cell_diag_mm: f64,
     pub contour_chord_mm: f64,
@@ -67,20 +68,17 @@ pub struct ClearanceErrorBound {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ClearanceEval {
     pub access: AccessClass,
     pub min_free_width_mm: f64,
     pub max_free_width_mm: f64,
     /// Conservative lower bound used for Accessible gate.
     pub clearance_lower_bound_mm: f64,
-    pub required_free_width_mm: f64,
-    pub tool_diameter_mm: f64,
-    pub safety_margin_mm: f64,
     pub method: ClearanceMethod,
     pub grid_cell_mm: f64,
     pub finest_cell_mm: f64,
     pub error_bound: ClearanceErrorBound,
-    pub ridge_samples: usize,
     pub free_samples: usize,
     pub refine_samples: usize,
     pub refine_levels_used: u32,
@@ -171,22 +169,16 @@ fn inside_island(p: (f64, f64), islands: &[PocketIsland]) -> bool {
 
 #[derive(Clone)]
 struct Sample {
-    x: f64,
-    y: f64,
     dist: f64,
     cell: f64,
-    level: u32,
 }
 
-fn uncertain_eval(required: f64, tool_d: f64, margin: f64, notes: Vec<String>) -> ClearanceEval {
+fn uncertain_eval( notes: Vec<String>) -> ClearanceEval {
     ClearanceEval {
         access: AccessClass::Uncertain,
         min_free_width_mm: 0.0,
         max_free_width_mm: 0.0,
         clearance_lower_bound_mm: 0.0,
-        required_free_width_mm: required,
-        tool_diameter_mm: tool_d,
-        safety_margin_mm: margin,
         method: ClearanceMethod::AdaptiveDistanceTransformRidge,
         grid_cell_mm: 0.0,
         finest_cell_mm: 0.0,
@@ -195,7 +187,6 @@ fn uncertain_eval(required: f64, tool_d: f64, margin: f64, notes: Vec<String>) -
             contour_chord_mm: CONTOUR_CHORD_ERR_MM,
             combined_mm: CONTOUR_CHORD_ERR_MM,
         },
-        ridge_samples: 0,
         free_samples: 0,
         refine_samples: 0,
         refine_levels_used: 0,
@@ -210,7 +201,6 @@ pub fn evaluate_cluster_clearance(
     cluster: &Aabb,
     tool_diameter_mm: f64,
 ) -> ClearanceEval {
-    let margin = VOID_RADIAL_MARGIN_MM;
     let required = required_free_width_mm(tool_diameter_mm);
     let mut notes = vec![format!(
         "method={}",
@@ -219,17 +209,11 @@ pub fn evaluate_cluster_clearance(
 
     if !pocket.boundary_from_polyline {
         return uncertain_eval(
-            required,
-            tool_diameter_mm,
-            margin,
             vec![t!("pocket.clearance.no_outer").into()],
         );
     }
     let Some(outer) = outer_poly_xy(pocket) else {
         return uncertain_eval(
-            required,
-            tool_diameter_mm,
-            margin,
             vec![t!("pocket.clearance.degenerate_outer").into()],
         );
     };
@@ -270,19 +254,13 @@ pub fn evaluate_cluster_clearance(
             let r = clearance_radius_at(p, &outer, &pocket.islands);
             if !r.is_finite() {
                 return uncertain_eval(
-                    required,
-                    tool_diameter_mm,
-                    margin,
                     vec![t!("pocket.clearance.unstable_distance").into()],
                 );
             }
             let cell = coarse_cell;
             samples.push(Sample {
-                x,
-                y,
                 dist: r.max(0.0),
                 cell,
-                level: 0,
             });
             free_n += 1;
             let w = 2.0 * r.max(0.0);
@@ -297,7 +275,7 @@ pub fn evaluate_cluster_clearance(
 
     if free_n == 0 {
         notes.push(t!("pocket.clearance.no_free_cells").into());
-        return uncertain_eval(required, tool_diameter_mm, margin, notes);
+        return uncertain_eval( notes);
     }
 
     let mut refine_samples = 0usize;
@@ -321,18 +299,12 @@ pub fn evaluate_cluster_clearance(
             let r = clearance_radius_at(p, &outer, &pocket.islands);
             if !r.is_finite() {
                 return uncertain_eval(
-                    required,
-                    tool_diameter_mm,
-                    margin,
                     vec![t!("pocket.clearance.refine_unstable").into()],
                 );
             }
             samples.push(Sample {
-                x,
-                y,
                 dist: r.max(0.0),
                 cell: half,
-                level: level + 1,
             });
             refine_samples += 1;
             let w = 2.0 * r.max(0.0);
@@ -412,7 +384,7 @@ pub fn evaluate_cluster_clearance(
     let ridge_narrow_n = passages.len();
     let Some(sad) = saddle_analysis(cluster, &outer, &pocket.islands, required) else {
         notes.push(t!("pocket.clearance.saddle_no_cells").into());
-        return uncertain_eval(required, tool_diameter_mm, margin, notes);
+        return uncertain_eval( notes);
     };
     // Lipschitz bound of 2·dist between neighbouring cell centres + contour chord.
     let combined = sad.cell_diag_mm + CONTOUR_CHORD_ERR_MM;
@@ -509,9 +481,6 @@ pub fn evaluate_cluster_clearance(
         min_free_width_mm: measured_min,
         max_free_width_mm: lower_max.max(measured_max - combined).max(0.0),
         clearance_lower_bound_mm: lower,
-        required_free_width_mm: required,
-        tool_diameter_mm,
-        safety_margin_mm: margin,
         method: ClearanceMethod::AdaptiveDistanceTransformRidge,
         grid_cell_mm: coarse_cell,
         finest_cell_mm: finest,
@@ -520,7 +489,6 @@ pub fn evaluate_cluster_clearance(
             contour_chord_mm: CONTOUR_CHORD_ERR_MM,
             combined_mm: combined,
         },
-        ridge_samples: ridge_n,
         free_samples: samples.len(),
         refine_samples,
         refine_levels_used: max_level,

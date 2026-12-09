@@ -12,22 +12,29 @@
 //! B-Rep identified by `BrepContentId`. They are **not** stable FaceIds across
 //! edits; a mapping is never valid for another `BrepContentId`.
 
+#[cfg(test)]
 use crate::cad::geometry::{OcctShapeHandle, RenderMeshData};
+#[cfg(test)]
 use crate::cad::occt_cyl::mesh_brep_faces_raw;
 #[cfg(test)]
 use crate::cad::tessellation::TessellationQuality;
+#[cfg(test)]
 use crate::cam::derived_mesh::MeshQualityReport;
 #[cfg(test)]
 use crate::cam::derived_mesh::{MeshValidity, OCCT_IMPLICIT_ANGULAR_DEFLECTION_RAD};
+#[cfg(test)]
 use crate::cam::geometry_snapshot::{BrepContentId, FeatureEpoch, SessionDerivationSeq, ToleranceProfileId};
 #[cfg(test)]
 use crate::cam::geometry_snapshot::GeometrySnapshot;
+#[cfg(test)]
 use crate::cam::identity_hash::IdentityDigest;
 #[cfg(test)]
 use crate::cam::identity_hash::CanonicalHasher;
+#[cfg(test)]
 use crate::scene::object_id::{BodyId, MeshId};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::path::Path;
 
 #[cfg(test)]
@@ -37,10 +44,13 @@ pub const TESSELLATION_PROFILE_V2_VERSION: u32 = 2;
 /// Must equal `CAM_MESH_BRIDGE_VERSION` in `native/occt_mesh.hxx`.
 pub const FACE_MESH_BRIDGE_VERSION: u32 = 1;
 /// OCCT `Precision::Confusion()` — BRepMesh rejects smaller linear deflections.
+#[cfg(test)]
 pub const OCCT_MIN_LINEAR_DEFLECTION: f64 = 1e-7;
 /// OCCT `Precision::Angular()` — BRepMesh rejects smaller angular deflections.
+#[cfg(test)]
 pub const OCCT_MIN_ANGULAR_DEFLECTION: f64 = 1e-12;
 /// Project validation rule (not an OCCT limit): angular deflection ≤ π.
+#[cfg(test)]
 pub const PROJECT_MAX_ANGULAR_DEFLECTION: f64 = std::f64::consts::PI;
 
 const HEADER_LEN: usize = 23;
@@ -51,6 +61,7 @@ const HEADER_LEN: usize = 23;
 
 /// Explicit tessellation request parameters (passed 1:1 to `BRepMesh_IncrementalMesh`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct TessellationParams {
     /// `theLinDeflection`. Absolute [mm] if `relative == false`; otherwise a
     /// factor OCCT scales per edge/face by its bounding box (see audit).
@@ -75,8 +86,10 @@ impl std::fmt::Display for TessellationParamError {
     }
 }
 
+#[cfg(test)]
 impl TessellationParams {
     /// Strict validation — never corrects values silently.
+    #[cfg(test)]
     pub fn validate(&self) -> Result<(), TessellationParamError> {
         let l = self.linear_deflection;
         if !l.is_finite() {
@@ -138,6 +151,7 @@ fn parse_occt_version(s: &str) -> (u32, u32, u32) {
 
 /// Deterministic, version-stable (blake3) identity of a [`TessellationProfileV2`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct TessellationProfileV2Id(pub IdentityDigest);
 
 /// Version 2 tessellation profile: all parameters explicit and effective.
@@ -146,6 +160,7 @@ pub struct TessellationProfileV2Id(pub IdentityDigest);
 /// OCCT version and bridge version. Independent of [`TessellationProfile`] v1
 /// (v1 ids/semantics unchanged).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct TessellationProfileV2 {
     pub profile_id: TessellationProfileV2Id,
     pub profile_version: u32,
@@ -157,6 +172,7 @@ pub struct TessellationProfileV2 {
     pub tessellator: TessellatorIdentity,
 }
 
+#[cfg(test)]
 impl TessellationProfileV2 {
     #[cfg(test)]
     pub fn new(
@@ -421,6 +437,7 @@ pub fn decode_bridge_mesh(flat: &[f64]) -> Result<BridgeMeshRaw, FaceMeshError> 
 }
 
 /// Run the bridge on a BREP file (raw output). `strip_face` is a test hook.
+#[cfg(test)]
 pub fn tessellate_brep_file_raw(
     path: &Path,
     profile: &TessellationProfileV2,
@@ -460,6 +477,7 @@ pub fn tessellate_brep_file_raw(
 }
 
 /// Raw tessellation of a handle (writes a temporary BREP file).
+#[cfg(test)]
 pub fn tessellate_handle_raw(
     handle: &OcctShapeHandle,
     profile: &TessellationProfileV2,
@@ -481,6 +499,7 @@ pub fn tessellate_handle_raw(
 
 /// Per-face slice of the shared vertex/index buffers (no per-face copies).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct FaceMeshData {
     /// Explorer index in the B-Rep identified by the mesh's `BrepContentId`.
     pub face_index: u32,
@@ -500,6 +519,7 @@ pub struct FaceMeshData {
 
 /// Normal convention of [`FaceMappedDerivedMesh::geometry`] normals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg(test)]
 pub enum NormalConvention {
     /// Rotated by the face location, negated for `Reversed` faces → outward for
     /// a correctly oriented solid; consistent with the corrected winding.
@@ -508,6 +528,7 @@ pub enum NormalConvention {
 
 /// Validation of the triangle→face mapping.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg(test)]
 pub struct FaceMappingReport {
     pub brep_face_count: usize,
     pub triangulated_faces: usize,
@@ -598,6 +619,7 @@ pub fn validate_face_mapping(
 
 /// Face-mapped derived mesh (Phase 14.35.2). Shared buffers + per-face slices.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct FaceMappedDerivedMesh {
     pub mesh_id: MeshId,
     pub source_body_id: BodyId,
@@ -615,6 +637,7 @@ pub struct FaceMappedDerivedMesh {
     pub quality: MeshQualityReport,
 }
 
+#[cfg(test)]
 impl FaceMappedDerivedMesh {
     #[cfg(test)]
     /// Face (explorer index) of triangle `t`, via the contiguous slices.
@@ -876,6 +899,7 @@ pub(crate) fn derive_face_mapped_mesh_impl(
 
 /// Comparison of the bridge against the legacy `mesh_shape` output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct LegacyEquivalence {
     pub legacy_vertices: usize,
     pub bridge_vertices: usize,

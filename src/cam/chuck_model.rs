@@ -7,14 +7,21 @@
 //! Local coordinates: the axis is +X, the chuck face at X 0, the body
 //! behind it (X < 0), the jaws in front (0 … `jaw_len`).
 
+#[cfg(test)]
 use glam::DVec3;
+#[cfg(test)]
 use opencascade::primitives::Shape;
 
 /// Fixed details without an input field (assumptions, K11-100 style).
+#[cfg(test)]
 pub const BORE_D: f64 = 22.0;
+#[cfg(test)]
 pub const BOLT_CIRCLE_D: f64 = 84.0;
+#[cfg(test)]
 pub const BOLT_D: f64 = 8.5;
+#[cfg(test)]
 pub const BOLT_DEPTH: f64 = 12.0;
+#[cfg(test)]
 pub const JAW_W: f64 = 14.0;
 pub const GUIDE_DEPTH: f64 = 3.0;
 
@@ -24,6 +31,7 @@ pub const K11_100: (f64, f64, f64) = (100.0, 55.0, 30.0);
 
 /// Chuck measures for the model [mm].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg(test)]
 pub struct ChuckDims {
     pub d: f64,
     pub body_len: f64,
@@ -33,6 +41,7 @@ pub struct ChuckDims {
 }
 
 /// The chuck in local coordinates (see module doc).
+#[cfg(test)]
 pub fn chuck_shape(c: &ChuckDims) -> Result<Shape, String> {
     let r = 0.5 * c.d;
     if !(c.d > BORE_D + 4.0 && c.body_len > BOLT_DEPTH + 1.0 && c.jaw_len > 0.0) {

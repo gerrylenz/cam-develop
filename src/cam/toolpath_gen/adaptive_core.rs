@@ -1077,7 +1077,6 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
                         helix_y: ctr.1,
                         start_x: ctr.0 + hr,
                         start_y: ctr.1,
-                        return_motion: MT_LINK_NOT_CLEAR,
                         paths: Vec::new(),
                     });
                     cur = Some((ctr.0 + hr, ctr.1));
@@ -1196,7 +1195,6 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
                     helix_y: start.1,
                     start_x: start.0,
                     start_y: start.1,
-                    return_motion: MT_LINK_NOT_CLEAR,
                     paths: Vec::new(),
                 });
             }

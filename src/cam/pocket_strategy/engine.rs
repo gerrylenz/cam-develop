@@ -37,7 +37,6 @@ fn early(
     region: PocketRegion,
     req: PocketStrategyRequest,
     message: impl Into<String>,
-    ms: f64,
 ) -> PocketStrategyResult {
     PocketStrategyResult {
         verdict,
@@ -47,7 +46,6 @@ fn early(
         stock: req.stock,
         revalidation: None,
         message: message.into(),
-        analyze_ms: ms,
         exportable: false,
         region_decisions: Vec::new(),
         strategy_protocols: Vec::new(),
@@ -76,7 +74,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             region,
             req,
             t!("pocket.engine.epoch_outdated"),
-            ms(),
         );
     }
     if !req.stock_fresh() {
@@ -85,7 +82,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             region,
             req,
             t!("pocket.engine.stock_outdated"),
-            ms(),
         );
     }
     if req.assembly.family.is_none() || !req.assembly.cutting_geometry_supported() {
@@ -94,7 +90,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             region,
             req,
             t!("pocket.engine.tool_geometry"),
-            ms(),
         );
     }
     // Subregion classification, sub-jobs (world-XY rectangles at a world Z) and
@@ -108,7 +103,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             region,
             req,
             t!("pocket.engine.tilted_axis"),
-            ms(),
         );
     }
 
@@ -132,7 +126,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                 region,
                 req,
                 t!("pocket.engine.plan_timeout"),
-                ms(),
             );
         }
 
@@ -141,7 +134,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
         let mut dec = RegionDecisionRecord::from_sub_and_plan(sub, &coarse);
 
         if ledger.should_skip(sub.id, stock_ver) {
-            ledger.mark_skip(sub.id, stock_ver, "Skip: Regions-ID+StockVersion+Coverage");
+            ledger.mark_skip(sub.id, stock_ver);
             dec.plan = RegionPlanKind::Skip;
             dec.reason = "Residual skip".into();
             decisions.push(dec);
@@ -149,7 +142,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
         }
 
         if matches!(coarse.kind, RegionPlanKind::Skip) {
-            ledger.mark_skip(sub.id, stock_ver, coarse.reason.clone());
+            ledger.mark_skip(sub.id, stock_ver);
             decisions.push(dec);
             continue;
         }
@@ -218,7 +211,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                 region,
                 req,
                 t!("pocket.engine.collision_budget"),
-                ms(),
             );
         }
     }
@@ -244,7 +236,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                         region,
                         req,
                         t!("pocket.engine.wall_passes", e = e),
-                        ms(),
                     );
                 }
             }
@@ -273,7 +264,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             stock: req.stock,
             revalidation: None,
             message,
-            analyze_ms: ms(),
             exportable: false,
             region_decisions: decisions,
             strategy_protocols: protocols,
@@ -295,7 +285,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                 stock: req.stock,
                 revalidation: None,
                 message: format!("Unmachined: {e}"),
-                analyze_ms: ms(),
                 exportable: false,
                 region_decisions: decisions,
                 strategy_protocols: protocols,
@@ -310,7 +299,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             region,
             req,
             t!("pocket.engine.outdated_before_commit"),
-            ms(),
         );
     }
 
@@ -327,10 +315,8 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
         CollisionVerdict::Uncertain | CollisionVerdict::Unsupported
     ) {
         passes.push(PocketPassRecord {
-            tool_name: req.job.tool.name.clone(),
             path: path1,
             collision: col1.verdict,
-            coverage: None,
             stock_version_after: None,
         });
         return PocketStrategyResult {
@@ -345,7 +331,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             stock: req.stock,
             revalidation: last_reval,
             message: format!("Fail-closed: {}", col1.message),
-            analyze_ms: ms(),
             exportable: false,
             region_decisions: decisions,
             strategy_protocols: protocols,
@@ -383,23 +368,19 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                 coverage = Some(cov);
                 for d in &decisions {
                     if matches!(d.plan, RegionPlanKind::Zigzag | RegionPlanKind::Spiral) {
-                        ledger.record_cleared(d.region_id, ver, cov, d.reason.clone());
+                        ledger.record_cleared(d.region_id, ver, cov);
                     }
                 }
                 passes.push(PocketPassRecord {
-                    tool_name: req.job.tool.name.clone(),
                     path: path1,
                     collision: col1.verdict,
-                    coverage: Some(cov),
                     stock_version_after: Some(ver),
                 });
             }
             Err(e) => {
                 passes.push(PocketPassRecord {
-                    tool_name: req.job.tool.name.clone(),
                     path: path1,
                     collision: col1.verdict,
-                    coverage: None,
                     stock_version_after: None,
                 });
                 return PocketStrategyResult {
@@ -410,7 +391,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                     stock: req.stock,
                     revalidation: last_reval,
                     message: t!("pocket.engine.carve_rejected", e = e),
-                    analyze_ms: ms(),
                     exportable: false,
                     region_decisions: decisions,
                     strategy_protocols: protocols,
@@ -419,10 +399,8 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
         }
     } else {
         passes.push(PocketPassRecord {
-            tool_name: req.job.tool.name.clone(),
             path: path1,
             collision: col1.verdict,
-            coverage: None,
             stock_version_after: None,
         });
         return PocketStrategyResult {
@@ -433,7 +411,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             stock: req.stock,
             revalidation: last_reval,
             message: t!("pocket.engine.collision", message = col1.message),
-            analyze_ms: ms(),
             exportable: false,
             region_decisions: decisions,
             strategy_protocols: protocols,
@@ -466,19 +443,15 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                         let ver = req.stock.version;
                         coverage = Some(cov);
                         passes.push(PocketPassRecord {
-                            tool_name: fjob.tool.name.clone(),
                             path: path2,
                             collision: col2.verdict,
-                            coverage: Some(cov),
                             stock_version_after: Some(ver),
                         });
                     }
                 } else {
                     passes.push(PocketPassRecord {
-                        tool_name: fjob.tool.name.clone(),
                         path: path2,
                         collision: col2.verdict,
-                        coverage: None,
                         stock_version_after: None,
                     });
                 }
@@ -567,7 +540,6 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
         stock: req.stock,
         revalidation: last_reval,
         message,
-        analyze_ms: ms(),
         exportable,
         region_decisions: decisions,
         strategy_protocols: protocols,

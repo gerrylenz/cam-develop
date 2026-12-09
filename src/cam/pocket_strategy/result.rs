@@ -12,15 +12,15 @@ use super::stock::{PocketStockModel, StockVersion};
 use super::types::{OccupancyCoverage, PocketMachiningVerdict};
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct PocketPassRecord {
-    pub tool_name: String,
     pub path: Toolpath,
     pub collision: CollisionVerdict,
-    pub coverage: Option<OccupancyCoverage>,
     pub stock_version_after: Option<StockVersion>,
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct RegionDecisionRecord {
     pub region_id: u64,
     pub situation: RegionSituation,
@@ -28,7 +28,6 @@ pub struct RegionDecisionRecord {
     pub reason: String,
     pub aspect_ratio: f64,
     pub min_clearance_mm: f64,
-    pub occupied_cells: usize,
     pub access: AccessClass,
 }
 
@@ -41,13 +40,13 @@ impl RegionDecisionRecord {
             reason: plan.reason.clone(),
             aspect_ratio: sub.aspect_ratio,
             min_clearance_mm: sub.min_clearance_mm,
-            occupied_cells: sub.occupied_cells,
             access: sub.access,
         }
     }
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct PocketStrategyResult {
     pub verdict: PocketMachiningVerdict,
     pub region: PocketRegion,
@@ -56,7 +55,6 @@ pub struct PocketStrategyResult {
     pub stock: PocketStockModel,
     pub revalidation: Option<CollisionResult>,
     pub message: String,
-    pub analyze_ms: f64,
     pub exportable: bool,
     pub region_decisions: Vec<RegionDecisionRecord>,
     /// Phase 14.32.1 — per-region Zigzag/Spiral cost protocols.

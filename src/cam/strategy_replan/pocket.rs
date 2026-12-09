@@ -87,7 +87,6 @@ pub fn generate_pocket_candidates(
             notes: vec![
                 t!("replan.note.pocket_prefix").into(),
             ],
-            residual_region_mm: coverage.residual_feed_mm,
         });
     }
     out.truncate(req.budget.max_candidates);

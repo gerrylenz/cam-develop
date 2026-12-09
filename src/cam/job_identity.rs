@@ -63,12 +63,14 @@ impl GeometryCoverage {
 
 /// Strategy provenance (generation settings) — separate from execution identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(test)]
 pub struct StrategyProvenance {
     pub operation_kind_tag: u64,
     /// Optional free-form tag from candidate notes / name (not execution-critical alone).
     pub label: String,
 }
 
+#[cfg(test)]
 impl StrategyProvenance {
     #[cfg(test)]
     pub fn digest(&self) -> IdentityDigest {
@@ -507,39 +509,23 @@ impl PreflightFingerprint {
 /// Why a transactional check failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StaleReason {
-    ToolpathChanged,
-    ToolChanged,
-    WcsChanged,
     OccupancyChanged,
     MaterialDiagnosisChanged,
-    MachineObstaclesChanged,
     GeometryChanged,
-    ExportModeChanged,
     PreparedExportTampered,
     PreparedExportNotSealed,
     JobChanged,
-    PreflightChanged,
-    UnsupportedGeometry(String),
-    Other(String),
 }
 
 impl StaleReason {
     pub fn label_de(&self) -> String {
         match self {
-            Self::ToolpathChanged => t!("job_identity.toolpath_changed").into(),
-            Self::ToolChanged => t!("job_identity.tool_changed").into(),
-            Self::WcsChanged => t!("job_identity.wcs_changed").into(),
             Self::OccupancyChanged => t!("job_identity.occupancy_changed").into(),
             Self::MaterialDiagnosisChanged => t!("job_identity.diagnosis_changed").into(),
-            Self::MachineObstaclesChanged => t!("job_identity.obstacles_changed").into(),
             Self::GeometryChanged => t!("job_identity.geometry_changed").into(),
-            Self::ExportModeChanged => t!("job_identity.export_mode_changed").into(),
             Self::PreparedExportTampered => t!("job_identity.export_tampered").into(),
             Self::PreparedExportNotSealed => t!("job_identity.export_not_sealed").into(),
             Self::JobChanged => t!("job_identity.job_changed").into(),
-            Self::PreflightChanged => t!("job_identity.preflight_changed").into(),
-            Self::UnsupportedGeometry(s) => t!("job_identity.unsupported_geometry", s = s),
-            Self::Other(s) => s.clone(),
         }
     }
 }

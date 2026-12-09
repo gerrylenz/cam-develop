@@ -1459,7 +1459,7 @@ fn draw_wcs_nodes(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect, vp: 
             s,
             r,
             if hot { t.accent } else { egui::Color32::from_rgb(210, 225, 240) },
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(35, 110, 173)),
+            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(35, 110, 173)),
         );
     }
     if let Some(p) = hover {
@@ -1502,9 +1502,9 @@ fn faces_camera(vp: DMat4, pts: &[DVec3]) -> bool {
 fn stock_edge(painter: &egui::Painter, rect: egui::Rect, vp: DMat4, a: DVec3, b: DVec3, seen: bool) {
     let (Some(pa), Some(pb)) = (project(vp, a, rect), project(vp, b, rect)) else { return };
     if seen {
-        painter.line_segment([pa, pb], egui::Stroke::new(2.0, STOCK_FRONT));
+        painter.line_segment([pa, pb], egui::Stroke::new(2.0_f32, STOCK_FRONT));
     } else {
-        painter.add(egui::Shape::dashed_line(&[pa, pb], egui::Stroke::new(1.0, STOCK_HIDDEN), 5.0, 4.0));
+        painter.add(egui::Shape::dashed_line(&[pa, pb], egui::Stroke::new(1.0_f32, STOCK_HIDDEN), 5.0, 4.0));
     }
 }
 

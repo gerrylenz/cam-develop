@@ -11,17 +11,25 @@
 //! Reuses [`crate::cad::tessellation::mesh_shape`] / [`TessellationQuality`].
 //! No second OCCT tessellation path.
 
+#[cfg(test)]
 use crate::cad::geometry::{OcctShapeHandle, RenderMeshData};
+#[cfg(test)]
 use crate::cad::kernel::CadError;
+#[cfg(test)]
 use crate::cad::tessellation::{TessellationQuality, mesh_shape};
-use crate::cam::geometry_snapshot::{
-    BrepContentId, FeatureEpoch, GeometrySnapshot, SessionDerivationSeq, ToleranceProfileId,
-};
+#[cfg(test)]
+use crate::cam::geometry_snapshot::{BrepContentId, FeatureEpoch, GeometrySnapshot, SessionDerivationSeq, ToleranceProfileId};
+#[cfg(test)]
 use crate::scene::object_id::{BodyId, MeshId};
+#[cfg(test)]
 use glam::DVec3;
+#[cfg(test)]
 use opencascade::primitives::Shape;
+#[cfg(test)]
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::hash_map::DefaultHasher;
+#[cfg(test)]
 use std::hash::{Hash, Hasher};
 
 /// OCCT default `theAngDeflection` (0.5 in 7.8 and 8.0) of `BRepMesh_IncrementalMesh` (radians).
@@ -29,13 +37,16 @@ use std::hash::{Hash, Hasher};
 /// Informational only (Phase 14.35.1 audit): implicitly in effect for every
 /// mesh produced through `opencascade-sys` 0.3. Not a project-controlled
 /// parameter and not part of [`TessellationProfileId`].
+#[cfg(test)]
 pub const OCCT_IMPLICIT_ANGULAR_DEFLECTION_RAD: f64 = 0.5;
 
 /// Profile schema version — bump when parameter semantics change.
+#[cfg(test)]
 pub const TESSELLATION_PROFILE_VERSION: u32 = 1;
 
 /// Deterministic id for a [`TessellationProfile`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct TessellationProfileId(pub u64);
 
 /// Documented tessellation parameters actually used for mesh derivation.
@@ -56,6 +67,7 @@ pub struct TessellationProfileId(pub u64);
 /// criterion"*. It is deliberately not folded into `profile_id` (would change
 /// 14.35.0 identities without changing any tessellation).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct TessellationProfile {
     pub profile_id: TessellationProfileId,
     pub quality: TessellationQuality,
@@ -67,8 +79,10 @@ pub struct TessellationProfile {
     pub profile_version: u32,
 }
 
+#[cfg(test)]
 impl TessellationProfile {
     /// From an existing quality preset / custom linear deflection.
+    #[cfg(test)]
     pub fn from_quality(quality: TessellationQuality) -> Self {
         let linear_deflection = quality.linear_deflection();
         let angular_deflection = None;
@@ -92,18 +106,22 @@ impl TessellationProfile {
     }
 
     /// Convenience: Medium productive default (same as import default path).
+    #[cfg(test)]
     pub fn medium() -> Self {
         Self::from_quality(TessellationQuality::Medium)
     }
 
+    #[cfg(test)]
     pub fn coarse() -> Self {
         Self::from_quality(TessellationQuality::Coarse)
     }
 
+    #[cfg(test)]
     pub fn fine() -> Self {
         Self::from_quality(TessellationQuality::Fine)
     }
 
+    #[cfg(test)]
     fn id_for(
         quality: TessellationQuality,
         linear: f64,
@@ -128,6 +146,7 @@ impl TessellationProfile {
     }
 }
 
+#[cfg(test)]
 fn quality_tag(q: TessellationQuality) -> u8 {
     match q {
         TessellationQuality::Coarse => 1,
@@ -139,6 +158,7 @@ fn quality_tag(q: TessellationQuality) -> u8 {
 
 /// How deviation was obtained — never invent Measured from requested deflection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg(test)]
 pub enum DeviationStatus {
     /// A clearly defined geometric quantity was actually determined (not a sample max).
     Measured,
@@ -154,6 +174,7 @@ pub enum DeviationStatus {
 
 /// Which procedure filled the sampled deviation fields (Phase 14.35.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg(test)]
 pub enum DeviationMethod {
     /// No deviation evaluation run (`inspect` only).
     #[default]
@@ -174,6 +195,7 @@ pub enum DeviationMethod {
 /// Sampled fields (`max_sampled_deviation`, …) are **estimates**, never a
 /// guaranteed Hausdorff / max triangle deviation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct MeshQualityReport {
     pub vertex_count: usize,
     pub triangle_count: usize,
@@ -211,7 +233,9 @@ pub struct MeshQualityReport {
     pub empty: bool,
 }
 
+#[cfg(test)]
 impl MeshQualityReport {
+    #[cfg(test)]
     pub fn inspect(mesh: &RenderMeshData) -> Self {
         let vertex_count = mesh.vertices.len();
         let triangle_count = mesh.indices.len() / 3;
@@ -279,6 +303,7 @@ impl MeshQualityReport {
         }
     }
 
+    #[cfg(test)]
     pub fn is_structurally_ok(&self) -> bool {
         !self.empty
             && self.invalid_index_count == 0
@@ -287,6 +312,7 @@ impl MeshQualityReport {
     }
 }
 
+#[cfg(test)]
 fn edge_topology_counts(mesh: &RenderMeshData) -> (usize, usize) {
     use std::collections::HashMap;
     let n = mesh.vertices.len();
@@ -314,6 +340,7 @@ fn edge_topology_counts(mesh: &RenderMeshData) -> (usize, usize) {
 
 /// Validity of a derived mesh against a current snapshot / requested profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg(test)]
 pub enum MeshValidity {
     /// Geometry provenance matches; profile matches request.
     Current,
@@ -330,11 +357,14 @@ pub enum MeshValidity {
     Unknown,
 }
 
+#[cfg(test)]
 impl MeshValidity {
+    #[cfg(test)]
     pub fn is_geometrically_current(self) -> bool {
         matches!(self, Self::Current | Self::StaleTessellationProfile)
     }
 
+    #[cfg(test)]
     pub fn is_usable_for_requested_profile(self) -> bool {
         matches!(self, Self::Current)
     }
@@ -342,6 +372,7 @@ impl MeshValidity {
 
 /// Errors from [`derive_mesh`] — fail-closed on missing provenance.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(test)]
 pub enum MeshDerivationError {
     MissingBrepIdentity,
     BodyMismatch { snapshot: BodyId, mesh_body: BodyId },
@@ -349,6 +380,7 @@ pub enum MeshDerivationError {
     EmptyOrInvalidMesh(String),
 }
 
+#[cfg(test)]
 impl std::fmt::Display for MeshDerivationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -373,12 +405,14 @@ impl std::fmt::Display for MeshDerivationError {
     }
 }
 
+#[cfg(test)]
 impl std::error::Error for MeshDerivationError {}
 
 /// Derived working mesh with full provenance (Phase 14.35.0).
 ///
 /// Does not replace B-Rep. Not used by productive CAM strategies in this phase.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct DerivedMesh {
     pub mesh_id: MeshId,
     pub source_body_id: BodyId,
@@ -391,7 +425,9 @@ pub struct DerivedMesh {
     pub geometry: RenderMeshData,
 }
 
+#[cfg(test)]
 impl DerivedMesh {
+    #[cfg(test)]
     pub fn aabb(&self) -> Option<(DVec3, DVec3)> {
         let vs = &self.geometry.vertices;
         if vs.is_empty() {
@@ -409,6 +445,7 @@ impl DerivedMesh {
     /// Assess against a current snapshot and the profile the caller wants.
     ///
     /// `SessionDerivationSeq` alone never decides geometric validity.
+    #[cfg(test)]
     pub fn assess_validity(
         &self,
         current: &GeometrySnapshot,
@@ -442,6 +479,7 @@ impl DerivedMesh {
 /// Central façade: tessellate via existing [`mesh_shape`], attach provenance + quality.
 ///
 /// Requires a valid [`GeometrySnapshot::brep_content_id`]. Does not invent fallbacks.
+#[cfg(test)]
 pub fn derive_mesh(
     source: &GeometrySnapshot,
     shape: &Shape,
@@ -496,6 +534,7 @@ pub fn derive_mesh(
 }
 
 /// Convenience: reload shape from [`OcctShapeHandle`] then [`derive_mesh`].
+#[cfg(test)]
 pub fn derive_mesh_from_handle(
     source: &GeometrySnapshot,
     handle: &OcctShapeHandle,

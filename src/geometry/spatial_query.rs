@@ -11,6 +11,7 @@ pub struct Ray {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct RayHit {
     pub t: f64,
     pub point: DVec3,

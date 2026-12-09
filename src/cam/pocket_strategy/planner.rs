@@ -26,7 +26,6 @@ pub enum RegionPlanKind {
 
 #[derive(Debug, Clone)]
 pub struct RegionPlan {
-    pub region_id: u64,
     pub kind: RegionPlanKind,
     pub reason: String,
 }
@@ -34,28 +33,23 @@ pub struct RegionPlan {
 pub fn plan_region_from_access(sub: &MachiningSubRegion, access: AccessClass) -> RegionPlan {
     match sub.situation {
         RegionSituation::AlreadyCleared => RegionPlan {
-            region_id: sub.id,
             kind: RegionPlanKind::Skip,
             reason: "AlreadyCleared".into(),
         },
         RegionSituation::UncertainGeometry => RegionPlan {
-            region_id: sub.id,
             kind: RegionPlanKind::Uncertain,
             reason: t!("pocket.planner.uncertain_geometry").into(),
         },
         _ => match access {
             AccessClass::Uncertain => RegionPlan {
-                region_id: sub.id,
                 kind: RegionPlanKind::Uncertain,
                 reason: "Clearance Uncertain".into(),
             },
             AccessClass::Inaccessible => RegionPlan {
-                region_id: sub.id,
                 kind: RegionPlanKind::Uncertain,
                 reason: format!("Inaccessible free_width={:.2}", sub.min_clearance_mm),
             },
             AccessClass::Restricted | AccessClass::Accessible => RegionPlan {
-                region_id: sub.id,
                 kind: RegionPlanKind::Zigzag,
                 reason: t!("pocket.planner.independent", access = access.label_de()),
             },

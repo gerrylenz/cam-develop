@@ -79,6 +79,7 @@ impl RestSurfaceClass {
 
 /// Reachability of remaining material relative to available tooling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum RestReachability {
     /// Present in Occupancy and at least one planable candidate exists.
     Reachable,
@@ -100,8 +101,6 @@ pub enum RestReachability {
     HolderCollision,
     /// Phase 13.7 — incomplete assembly data; not Clear.
     Unknown,
-    /// No remaining material in authoritative model.
-    None,
 }
 
 impl RestReachability {
@@ -117,12 +116,11 @@ impl RestReachability {
             Self::ShaftCollision => t!("rest.classify.shaft_collision"),
             Self::HolderCollision => t!("rest.classify.holder_collision"),
             Self::Unknown => t!("rest.classify.access_unknown"),
-            Self::None => t!("rest.classify.no_rest"),
         }
     }
 
     pub fn is_unsafe_or_blocked(self) -> bool {
-        !matches!(self, Self::Reachable | Self::None)
+        !matches!(self, Self::Reachable)
     }
 }
 
@@ -131,52 +129,21 @@ impl RestReachability {
 /// All values are derived from Occupancy cells and/or extracted silhouettes.
 /// Optional fields stay `None` when not measured — never invented.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct RestComponentFeatures3D {
     pub component_id: RestComponentId,
     pub volume_mm3: f64,
     pub cell_count: usize,
     pub extent_xyz_mm: DVec3,
-    pub projected_area_mm2: f64,
-    pub contour_length_mm: Option<f64>,
-    pub compactness: f64,
     pub aspect_ratio: f64,
     pub concave: bool,
-    pub concavity_hint: f64,
     pub inner_contour_count: usize,
-    pub island_count: usize,
     pub min_width_mm: f64,
     pub max_width_mm: f64,
-    pub min_depth_mm: f64,
     pub max_depth_mm: f64,
-    /// Fraction of Z-columns that contain at least one occupied cell in the component.
-    pub height_fill_factor: f64,
-    /// Mean occupied fraction along Z for columns that have any rest.
-    pub local_density: f64,
-    pub centroid: DVec3,
     pub fill_factor_2d: f64,
     pub class: RestSurfaceClass,
     pub classify_ms: f64,
-}
-
-/// Polyline length in XY (world); `None` if fewer than 2 points.
-pub fn polyline_length_mm(poly: &[DVec3]) -> Option<f64> {
-    if poly.len() < 2 {
-        return None;
-    }
-    let mut len = 0.0;
-    for w in poly.windows(2) {
-        let d = w[1] - w[0];
-        len += (d.x * d.x + d.y * d.y).sqrt();
-    }
-    // Close if nearly closed.
-    if let (Some(a), Some(b)) = (poly.first(), poly.last()) {
-        let d = *a - *b;
-        let gap = (d.x * d.x + d.y * d.y).sqrt();
-        if gap > 1e-6 && gap < 0.5 {
-            len += gap;
-        }
-    }
-    Some(len)
 }
 
 /// Extract features from authoritative component cells + optional silhouette.
@@ -197,63 +164,23 @@ pub fn extract_component_features(
     let cell = rest.cell_size();
 
     // Height distribution from actual cell indices.
-    let mut z_cols: std::collections::HashMap<(usize, usize), (usize, usize)> =
-        std::collections::HashMap::new();
     let mut z_min_i = usize::MAX;
     let mut z_max_i = 0usize;
     for &lin in &comp.cell_indices {
         let plane = rest.nx * rest.ny;
         let iz = lin / plane;
-        let rem = lin % plane;
-        let iy = rem / rest.nx;
-        let ix = rem % rest.nx;
         z_min_i = z_min_i.min(iz);
         z_max_i = z_max_i.max(iz);
-        let e = z_cols.entry((ix, iy)).or_insert((usize::MAX, 0usize));
-        e.0 = e.0.min(iz);
-        e.1 = e.1.max(iz);
     }
-    let n_cols = z_cols.len().max(1) as f64;
-    let mut dens_sum = 0.0;
-    for (_xy, (z0, z1)) in &z_cols {
-        let span = (z1 - z0 + 1) as f64;
-        dens_sum += span / (ez / cell.z).max(1.0);
-    }
-    let local_density = (dens_sum / n_cols).clamp(0.0, 1.0);
-    let footprint_cols = ((ex / cell.x).ceil() * (ey / cell.y).ceil()).max(1.0);
-    let height_fill = (n_cols / footprint_cols).clamp(0.0, 1.0);
-
-    let (concave, fill_2d, inners, contour_len, area) = if let Some(r) = region {
-        (
-            r.concave,
-            r.fill_factor,
-            r.inners.len(),
-            polyline_length_mm(&r.outer),
-            r.outer_area_mm2.abs().max(projected * 0.01),
-        )
+    let (concave, fill_2d, inners) = if let Some(r) = region {
+        (r.concave, r.fill_factor, r.inners.len())
     } else {
         let fill = (comp.cell_count as f64 * cell.x * cell.y) / projected;
-        (false, fill.clamp(0.0, 1.5), 0, None, projected)
+        (false, fill.clamp(0.0, 1.5), 0)
     };
 
     // Compactness: 4πA / P² when contour known; else fill_factor proxy.
-    let compactness = if let Some(p) = contour_len {
-        if p > 1e-6 {
-            (std::f64::consts::TAU * 2.0 * area / (p * p)).clamp(0.0, 1.5)
-        } else {
-            fill_2d.clamp(0.0, 1.5)
-        }
-    } else {
-        fill_2d.clamp(0.0, 1.5)
-    };
 
-    let concavity_hint = if concave {
-        1.0
-    } else if fill_2d < 0.45 {
-        0.5
-    } else {
-        0.0
-    };
 
     let min_depth = ez; // single solid depth from extent of occupied cells
     let max_depth = if z_max_i >= z_min_i {
@@ -267,21 +194,12 @@ pub fn extract_component_features(
         volume_mm3: comp.volume_mm3,
         cell_count: comp.cell_count,
         extent_xyz_mm: ext,
-        projected_area_mm2: projected,
-        contour_length_mm: contour_len,
-        compactness,
         aspect_ratio: aspect,
         concave,
-        concavity_hint,
         inner_contour_count: inners,
-        island_count: inners,
         min_width_mm: min_w,
         max_width_mm: max_w,
-        min_depth_mm: min_depth.min(max_depth),
         max_depth_mm: max_depth.max(min_depth),
-        height_fill_factor: height_fill,
-        local_density,
-        centroid: comp.centroid,
         fill_factor_2d: fill_2d,
         class: RestSurfaceClass::Unclassified,
         classify_ms: 0.0,

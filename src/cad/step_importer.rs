@@ -24,6 +24,7 @@ impl StepImporter {
         Self { _kernel: kernel }
     }
 
+    #[cfg(test)]
     pub fn import(
         &self,
         path: &Path,

@@ -83,7 +83,6 @@ pub fn candidate_contour_reverse(
             changed_segments: req.original.points.len().saturating_sub(1) as u32,
         },
         notes: vec![t!("replan.kind.contour_reverse").into()],
-        residual_region_mm: coverage.residual_feed_mm,
     })
 }
 
@@ -160,7 +159,6 @@ pub fn candidate_contour_feed_detour(
                     changed_segments: 1,
                 },
                 notes: vec![format!("Feed-Detour offset k={k} sign={sign}")],
-                residual_region_mm: 0.0,
             };
             if best
                 .as_ref()
@@ -229,7 +227,6 @@ pub fn candidate_contour_split_skip(
             changed_segments: 1,
         },
         notes: vec![t!("replan.note.split_skip").into()],
-        residual_region_mm: coverage.residual_feed_mm,
     })
 }
 

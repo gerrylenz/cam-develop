@@ -19,6 +19,7 @@ pub struct StepAssemblyShapes {
     pub bodies: Vec<Shape>,
 }
 
+#[cfg(test)]
 pub fn load_step_assembly(path: &Path) -> Result<StepAssemblyShapes, CadError> {
     load_step_assembly_posed(path, None)
 }

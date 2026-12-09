@@ -33,12 +33,7 @@ pub struct ClassifiedSample {
 #[derive(Debug, Clone)]
 pub struct FaceSlopeSummary {
     pub face_index: i32,
-    pub n_samples: usize,
-    pub dominant: SlopeClass,
     pub mixed: bool,
-    pub alpha_min_deg: f64,
-    pub alpha_max_deg: f64,
-    pub classes: HashMap<SlopeClass, usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -126,12 +121,6 @@ pub fn classify_brep_slopes(
                 a_max = a_max.max(s.alpha_deg);
             }
         }
-        let dominant = classes
-            .iter()
-            .filter(|(c, _)| **c != SlopeClass::Unclassified)
-            .max_by_key(|(_, n)| *n)
-            .map(|(c, _)| *c)
-            .unwrap_or(SlopeClass::Unclassified);
         let distinct = classes
             .keys()
             .filter(|c| **c != SlopeClass::Unclassified)
@@ -140,12 +129,7 @@ pub fn classify_brep_slopes(
             distinct > 1 || (a_max - a_min) > (th.steep_min_deg - th.shallow_max_deg).abs() + 5.0;
         faces.push(FaceSlopeSummary {
             face_index,
-            n_samples: list.len(),
-            dominant,
             mixed,
-            alpha_min_deg: if a_min.is_finite() { a_min } else { f64::NAN },
-            alpha_max_deg: if a_max.is_finite() { a_max } else { f64::NAN },
-            classes,
         });
     }
     faces.sort_by_key(|f| f.face_index);

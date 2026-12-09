@@ -3,7 +3,7 @@
 use crate::geometry::spatial_query::{self, RayHit};
 use crate::scene::object_id::CadObjectId;
 use crate::scene::scene::Scene;
-use glam::{DMat4, DVec2, DVec3};
+use glam::{DMat4, DVec2};
 
 pub use crate::geometry::spatial_query::Ray;
 
@@ -11,7 +11,6 @@ pub use crate::geometry::spatial_query::Ray;
 pub struct PickResult {
     pub object_id: CadObjectId,
     pub distance: f64,
-    pub point: DVec3,
 }
 
 /// Build a world-space ray from normalized device coords in [-1,1] (x right, y up).
@@ -49,7 +48,6 @@ pub struct FacePickResult {
     pub face_id: crate::scene::object_id::FaceId,
     pub body_id: crate::scene::object_id::BodyId,
     pub distance: f64,
-    pub point: DVec3,
 }
 
 /// Pick a CAD face via per-face render meshes (`cad_face_id` set).
@@ -80,13 +78,12 @@ pub fn pick_face(
             let a = model.transform_point3(mesh.vertices[tri[0] as usize]);
             let b = model.transform_point3(mesh.vertices[tri[1] as usize]);
             let c = model.transform_point3(mesh.vertices[tri[2] as usize]);
-            if let Some(RayHit { t, point }) = spatial_query::ray_triangle(ray, a, b, c) {
+            if let Some(RayHit { t, .. }) = spatial_query::ray_triangle(ray, a, b, c) {
                 if best.map(|b| t < b.distance).unwrap_or(true) {
                     best = Some(FacePickResult {
                         face_id,
                         body_id: mesh.cad_body_id,
                         distance: t,
-                        point,
                     });
                 }
             }
@@ -121,12 +118,11 @@ pub fn pick_scene(
             let a = model.transform_point3(mesh.vertices[tri[0] as usize]);
             let b = model.transform_point3(mesh.vertices[tri[1] as usize]);
             let c = model.transform_point3(mesh.vertices[tri[2] as usize]);
-            if let Some(RayHit { t, point }) = spatial_query::ray_triangle(ray, a, b, c) {
+            if let Some(RayHit { t, .. }) = spatial_query::ray_triangle(ray, a, b, c) {
                 if best.map(|b| t < b.distance).unwrap_or(true) {
                     best = Some(PickResult {
                         object_id: obj.id,
                         distance: t,
-                        point,
                     });
                 }
             }
@@ -149,9 +145,9 @@ pub fn pick_object(
     let mut best: Option<PickResult> = None;
     for tri in mesh.indices.chunks_exact(3) {
         let [a, b, c] = [0, 1, 2].map(|k| model.transform_point3(mesh.vertices[tri[k] as usize]));
-        if let Some(RayHit { t, point }) = spatial_query::ray_triangle(ray, a, b, c) {
+        if let Some(RayHit { t, .. }) = spatial_query::ray_triangle(ray, a, b, c) {
             if best.is_none_or(|b| t < b.distance) {
-                best = Some(PickResult { object_id: id, distance: t, point });
+                best = Some(PickResult { object_id: id, distance: t });
             }
         }
     }

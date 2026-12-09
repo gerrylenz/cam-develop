@@ -62,6 +62,7 @@ impl OpenSideEntry {
 /// The open pocket sides for a path: outline over the open sides and the
 /// entry corridors.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct OpenSides {
     /// Outline with the open sides moved outward (closed ring).
     pub outline: Vec<DVec3>,
@@ -301,6 +302,7 @@ pub fn pocket_open_sides(
 }
 
 /// [`pocket_open_sides`] without entry corridors: (outline, open sides).
+#[cfg(test)]
 pub fn pocket_outline_over_open_sides(
     outline: &[DVec3],
     depth: f64,

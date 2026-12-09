@@ -200,7 +200,6 @@ pub struct SurfaceNormTimings {
 struct RefCell {
     face_index: i32,
     point: DVec3,
-    normal: DVec3,
     area_mm2: f64,
     measured_mm: f64,
     status: ScallopStatus,
@@ -380,7 +379,6 @@ fn evaluate_weighted(
         cells.push(RefCell {
             face_index: *fi,
             point: *p,
-            normal: nn,
             area_mm2: (*w).max(0.0),
             measured_mm: m,
             status,
@@ -402,9 +400,6 @@ struct Agg {
     n_regions: usize,
     largest: f64,
     pair_count: usize,
-    n_ex: usize,
-    n_in: usize,
-    n_un: usize,
 }
 
 fn aggregate(cells: &[RefCell], link_mm: f64) -> Agg {
@@ -415,9 +410,6 @@ fn aggregate(cells: &[RefCell], link_mm: f64) -> Agg {
     let mut uncertain_a = 0.0;
     let mut integrated = 0.0;
     let mut max_h = 0.0_f64;
-    let mut n_ex = 0usize;
-    let mut n_in = 0usize;
-    let mut n_un = 0usize;
     let mut pair_set = std::collections::BTreeSet::new();
     for c in cells {
         let h = if c.measured_mm.is_finite() {
@@ -427,7 +419,6 @@ fn aggregate(cells: &[RefCell], link_mm: f64) -> Agg {
         };
         match c.status {
             ScallopStatus::ScallopExceeded => {
-                n_ex += 1;
                 exceeded_a += c.area_mm2;
                 integrated += h * c.area_mm2;
                 sum_a += c.area_mm2;
@@ -440,14 +431,12 @@ fn aggregate(cells: &[RefCell], link_mm: f64) -> Agg {
                 }
             }
             ScallopStatus::ScallopWithinTolerance => {
-                n_in += 1;
                 sum_a += c.area_mm2;
                 sum_h_a += h * c.area_mm2;
                 sum_h2_a += h * h * c.area_mm2;
                 max_h = max_h.max(h);
             }
             ScallopStatus::BoundaryUncertain | ScallopStatus::UnsupportedGeometry => {
-                n_un += 1;
                 uncertain_a += c.area_mm2;
             }
         }
@@ -470,9 +459,6 @@ fn aggregate(cells: &[RefCell], link_mm: f64) -> Agg {
         n_regions,
         largest,
         pair_count: pair_set.len(),
-        n_ex,
-        n_in,
-        n_un,
     }
 }
 

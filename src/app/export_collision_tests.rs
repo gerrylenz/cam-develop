@@ -974,7 +974,7 @@ fn nc_header_comment_and_offset() {
     let mut s = state_with_path(HARMLESS);
     s.cam.toolpaths.get_mut(&ToolpathId(9_100)).unwrap().name =
         "Senkstufe Ø14×3 (Flachsenkung (innen) über Ø6); #1\nG0 Z-99".into();
-    let mut run = |s: &mut AppState, cmd: &str| {
+    let run = |s: &mut AppState, cmd: &str| {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("o.nc");
         let mut d = SaveTo(out.clone());
@@ -1111,7 +1111,7 @@ fn approach_through_a_fixture_is_refused() {
 /// Program Z must be the tool axis.
 #[test]
 fn tilted_program_frame_is_refused() {
-    let mut s = state_with_path(HARMLESS);
+    let s = state_with_path(HARMLESS);
     let tp = s.cam.toolpaths[&ToolpathId(9_100)].clone();
     let frame = crate::cam::wcs::WcsFrame {
         origin: glam::DVec3::ZERO,
@@ -1633,7 +1633,7 @@ fn thread_milling_in_a_drilled_hole() {
         op.feed_rate = 300.0;
         op.spindle_rpm = 6000.0;
     }
-    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     let op = s.cam_engine.operation(id).unwrap().clone();
     let tid = op.toolpath_id.unwrap_or_else(|| panic!("no thread path: {:?}", op.strategy_notes));
     assert!(op.strategy_notes.iter().any(|n| n.contains("Gewinde M9×1")), "{:?}", op.strategy_notes);
@@ -1687,7 +1687,7 @@ fn thread_milling_in_a_drilled_hole() {
     for (o, _) in others {
         s.delete_operation(o);
     }
-    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     let op = s.cam_engine.operation(id).unwrap().clone();
     assert!(op.toolpath_id.is_none(), "thread without core hole released");
 }
@@ -1777,7 +1777,7 @@ fn reaming_after_undersized_drilling() {
     let r = s.cam_engine.operation(ream.id).unwrap().clone();
     assert_eq!(r.feasibility, FeasibilityStatus::Infeasible);
     assert!(r.strategy_notes.iter().any(|n| n.contains("nicht vorgebohrt")), "{:?}", r.strategy_notes);
-    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     let r = s.cam_engine.operation(ream.id).unwrap().clone();
     assert!(r.toolpath_id.is_none(), "reaming without pre-drilling released: {:?}", r.strategy_notes);
 }
@@ -1793,7 +1793,7 @@ fn arcs_in_the_program() {
     s.cam_engine.run_recognition(doc).unwrap();
     let bounds = doc.bounding_box;
     s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
-    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     // Pockets, slots, contours and drillings from above (the tilted
     // face of the gallery needs 3+2 and is not exported).
     let with_path: Vec<_> = s
@@ -1844,7 +1844,7 @@ fn flat_floor_of_a_blind_hole_milled_after_drilling() {
     let f = s.cam_engine.features.iter().find(|f| f.name.contains("Ø8.000")).cloned().expect("Ø8 hole");
     assert!(f.flat_floor && f.hole_kind == crate::cam::feature::HoleKind::Blind, "{}", f.name);
     s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
-    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == f.id).cloned().collect();
     let drill = ops.iter().find(|o| o.kind == OperationKind::Drilling && !o.helix_bore).unwrap_or_else(|| panic!("{ops:?}"));
     let floor = ops.iter().find(|o| o.bore_floor).unwrap_or_else(|| panic!("no floor milling: {:?}", drill.strategy_notes));
@@ -1883,7 +1883,7 @@ fn drilling_cycles_in_the_program() {
     s.cam_engine.run_recognition(doc).unwrap();
     let bounds = doc.bounding_box;
     s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
-    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     let drills: Vec<_> = s
         .cam_engine
         .operations
@@ -1952,7 +1952,7 @@ fn tapping_after_core_drilling() {
         modeled_d: None,
     });
     s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
-    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == f.id).cloned().collect();
     let drill = ops.iter().find(|o| o.kind == OperationKind::Drilling).unwrap_or_else(|| panic!("{ops:?}"));
     let tap = ops.iter().find(|o| o.kind == OperationKind::Tapping).unwrap_or_else(|| panic!("no tapping: {ops:?}"));
@@ -3722,7 +3722,7 @@ fn npt_thread_milling_exports_a_tapered_helix() {
         op.feed_rate = 300.0;
         op.spindle_rpm = 6000.0;
     }
-    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     let op = s.cam_engine.operation(id).unwrap().clone();
     let tid = op.toolpath_id.unwrap_or_else(|| panic!("no NPT path: {:?}", op.strategy_notes));
     assert!(op.strategy_notes.iter().any(|n| n.contains("1/4-18 NPT")), "{:?}", op.strategy_notes);
@@ -3830,7 +3830,7 @@ fn npt_thread_milling_exports_a_tapered_helix() {
     for o in others {
         s.delete_operation(o);
     }
-    s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     let op = s.cam_engine.operation(id).unwrap().clone();
     assert!(op.toolpath_id.is_none(), "NPT without core hole released");
 }

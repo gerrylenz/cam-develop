@@ -50,21 +50,11 @@ fn priority(op: &CamOperation) -> u32 {
     kind_rank * 10 + rf
 }
 
-/// Build edges: same-feature rough→finish; facing before pocket/contour/slot on same setup;
-/// milling before drilling when sharing a setup.
-pub fn build_edges(ops: &[CamOperation]) -> Vec<DependencyEdge> {
-    build_edges_with(ops, &|_| false)
-}
-
-/// Drilling comes after the operations that change the surface it starts
-/// on (facing, clearing, pockets, slots, 3D finishing) — not after contours,
-/// which mill beside it. `outer`: operations on the part's outer contour —
-/// they come after drilling (the part is still held fully).
-pub fn build_edges_with(ops: &[CamOperation], outer: &dyn Fn(&CamOperation) -> bool) -> Vec<DependencyEdge> {
-    build_edges_ex(ops, outer, &|_, _| false)
-}
-
-/// [`build_edges_with`]; `drill_first(drill, pocket)`: a bore on that
+/// Dependency edges: same-feature rough→finish; facing before pocket/contour/slot on
+/// the same setup; drilling after the operations that change the surface it starts on
+/// (facing, clearing, pockets, slots, 3D finishing), not after contours. `outer`:
+/// operations on the part's outer contour — they come after drilling (the part is
+/// still held fully). `drill_first(drill, pocket)`: a bore on that
 /// pocket's wall (accepted 2026-12-06) — drilled before the pocket, the
 /// usual „pocket before drilling“ is reversed for that pair only.
 pub fn build_edges_ex(
@@ -180,12 +170,14 @@ pub fn build_edges_ex(
 }
 
 /// Topological order; tie-break by kind priority then sequence then id.
+#[cfg(test)]
 pub fn order_operations(ops: &[CamOperation]) -> Vec<OperationId> {
     order_operations_with(ops, false, &|_| false)
 }
 
 /// [`order_operations`]; `manual`: the user's order (`sequence`) breaks the
 /// ties instead of the kind priority — the dependencies still hold.
+#[cfg(test)]
 pub fn order_operations_with(
     ops: &[CamOperation],
     manual: bool,

@@ -109,6 +109,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
 }
 
 #[derive(Debug)]
+#[allow(dead_code)] // fields are only reported via {:?}
 struct PathAudit {
     n_points: usize,
     n_feed: usize,

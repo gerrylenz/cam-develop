@@ -38,8 +38,6 @@ pub struct CamFaceTopo {
     pub face_index: i32,
     pub normal: DVec3,
     pub area: f64,
-    pub reversed: bool,
-    pub outer_edge_count: i32,
     pub inner_wire_count: i32,
 }
 
@@ -69,6 +67,10 @@ pub struct CamFaceEdge {
     pub edge_index: i32,
 }
 
+// Several writers here only build test fixtures (cones, spheres, tori, …).
+// cxx refuses `cfg(test)` inside a bridge (the build script runs once for
+// release and test builds), so their dead code is allowed for the whole block.
+#[allow(dead_code)]
 #[cxx::bridge(namespace = "cam_occt")]
 mod ffi {
     unsafe extern "C++" {
@@ -335,8 +337,6 @@ pub fn query_brep_faces_topo(path: &std::path::Path) -> Vec<CamFaceTopo> {
             face_index: flat[i] as i32,
             normal: DVec3::new(flat[i + 1], flat[i + 2], flat[i + 3]),
             area: flat[i + 4],
-            reversed: flat[i + 5] >= 0.5,
-            outer_edge_count: flat[i + 6] as i32,
             inner_wire_count: flat[i + 7] as i32,
         });
         i += 8;
@@ -555,6 +555,7 @@ pub fn classify_brep_point(path: &std::path::Path, point: DVec3, tol: f64) -> Br
 ///
 /// `solid_of_face[i]`: ≥0 owning solid; −1 no solid (open shell); −2 conflict.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct BrepFaceSolidMap {
     pub n_faces: i32,
     pub n_solids: i32,
@@ -643,8 +644,6 @@ impl BrepDistStatus {
 pub struct BrepDistance {
     pub status: BrepDistStatus,
     pub distance_mm: f64,
-    pub point_on_a: DVec3,
-    pub point_on_b: DVec3,
 }
 
 fn parse_dist_flat(flat: &[f64]) -> BrepDistance {
@@ -652,15 +651,11 @@ fn parse_dist_flat(flat: &[f64]) -> BrepDistance {
         return BrepDistance {
             status: BrepDistStatus::KernelError,
             distance_mm: f64::NAN,
-            point_on_a: DVec3::ZERO,
-            point_on_b: DVec3::ZERO,
         };
     }
     BrepDistance {
         status: BrepDistStatus::from_code(flat[0]),
         distance_mm: flat[1],
-        point_on_a: DVec3::new(flat[2], flat[3], flat[4]),
-        point_on_b: DVec3::new(flat[5], flat[6], flat[7]),
     }
 }
 
@@ -694,6 +689,7 @@ pub fn validate_brep(path: &std::path::Path) -> BrepValidation {
 
 /// Result of `BRepBndLib::AddOptimal` (Phase 13.33).
 #[derive(Debug, Clone, Copy)]
+#[cfg(test)]
 pub struct BrepOptimalAabb {
     pub ok: bool,
     pub min: DVec3,
@@ -707,6 +703,7 @@ pub struct BrepOptimalAabb {
 /// Certified AABB: AddOptimal with triangulation **off**, shape tolerance **on**.
 ///
 /// `tip_origin` translates BREP local → tip frame before boxing.
+#[cfg(test)]
 pub fn brep_optimal_aabb_tip(
     path: &std::path::Path,
     tip_origin: DVec3,
@@ -801,6 +798,7 @@ pub fn write_compound_two_brep(
     )
 }
 
+#[cfg(test)]
 pub fn write_cylinder_solid_brep(
     path: &std::path::Path,
     origin: DVec3,
@@ -823,6 +821,7 @@ pub fn write_cylinder_solid_brep(
 }
 
 /// `BRepExtrema_DistShapeShape` between two BREP files (same coordinate frame).
+#[cfg(test)]
 pub fn dist_brep_brep(
     path_a: &std::path::Path,
     path_b: &std::path::Path,
@@ -864,6 +863,7 @@ pub fn dist_cylinder_brep(
 
 /// Phase 13.11 — BREP shape-cache controls (must hold process OCCT lock semantics).
 #[derive(Debug, Clone, Copy, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct BrepShapeCacheStats {
     pub hits: u64,
     pub misses: u64,
@@ -1066,12 +1066,12 @@ pub fn brep_face_normal_samples(
 
 /// Per-face Jacobian quadrature summary (Phase 14.6).
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct BrepJacFaceSummary {
     pub face_index: i32,
     pub occt_area: f64,
     #[allow(non_snake_case)] // mirrors native/occt_finish.hxx (dA = area element)
     pub sum_dA: f64,
-    pub n_in: i32,
     pub n_out: i32,
     pub n_singular: i32,
     pub u_periodic: bool,
@@ -1087,7 +1087,6 @@ pub struct BrepJacSample {
     pub face_index: i32,
     pub normal: DVec3,
     pub point: DVec3,
-    pub jacobian: f64,
     /// Cell area weight dA = |Su×Sv|·Δu·Δv [mm²].
     #[allow(non_snake_case)] // mirrors native/occt_finish.hxx
     pub dA: f64,
@@ -1129,7 +1128,6 @@ pub fn brep_face_jacobian_samples(
             face_index: flat[i] as i32,
             occt_area: flat[i + 1],
             sum_dA: flat[i + 2],
-            n_in: flat[i + 3] as i32,
             n_out: flat[i + 4] as i32,
             n_singular: flat[i + 5] as i32,
             u_periodic: flat[i + 6] >= 0.5,
@@ -1148,7 +1146,6 @@ pub fn brep_face_jacobian_samples(
             face_index: flat[i] as i32,
             normal: DVec3::new(flat[i + 1], flat[i + 2], flat[i + 3]),
             point: DVec3::new(flat[i + 4], flat[i + 5], flat[i + 6]),
-            jacobian: flat[i + 7],
             dA: flat[i + 8],
             flags: flat[i + 9] as i32,
         });
@@ -1400,6 +1397,7 @@ pub fn mesh_local_refine_experiment_raw(
 
 /// Distance of each point to one specific B-Rep face (explorer index), honouring trims.
 /// Returns `None` on kernel failure; per point `Some((dist, foot))` or `None`.
+#[cfg(test)]
 pub fn dist_points_to_faces(
     path: &std::path::Path,
     points: &[DVec3],

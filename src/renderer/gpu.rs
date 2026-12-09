@@ -796,7 +796,6 @@ impl CadGpuRenderer {
         // 3+1 simulation: the grid lies in machine coordinates (built with the
         // unturned camera, drawn with the inverse machine pose).
         let fixed_inv = camera.machine_pose.inverse();
-        let turned = camera.machine_turned();
         let spindle_moved = camera.spindle_moved();
         if show_grid {
             let mut machine_cam = camera.clone();

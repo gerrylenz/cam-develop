@@ -12,7 +12,6 @@ use crate::cam::rest_machining::accessibility::CollisionStatus;
 use crate::cam::rest_machining::accessibility::{SweptCollisionReport, ToolComponent};
 #[cfg(test)]
 use crate::cam::rest_machining::obstacles::ObstacleKind;
-use crate::geometry::bounding_box::Aabb;
 use crate::scene::object_id::{OperationId, ToolId, ToolpathId};
 use glam::DVec3;
 
@@ -66,7 +65,6 @@ pub enum CollisionToolComponentRef {
     Neck,
     Shaft,
     Holder,
-    ToolHolder,
     /// Flute/tip hit; holder also overlapped (same event).
     CuttingAndHolder,
     /// Source only distinguishes tip/flute cylinder vs holder cylinder.
@@ -82,7 +80,6 @@ impl CollisionToolComponentRef {
             Self::Neck => t!("collision.component.neck"),
             Self::Shaft => t!("collision.component.shaft"),
             Self::Holder => t!("collision.component.holder"),
-            Self::ToolHolder => t!("collision.component.tool_holder"),
             Self::CuttingAndHolder => t!("collision.component.cutting_and_holder"),
             Self::FluteOrTip => t!("collision.component.flute_or_tip"),
             Self::WholeToolUndifferentiated => t!("collision.component.whole_tool"),
@@ -96,7 +93,6 @@ impl CollisionToolComponentRef {
             ToolComponent::Neck => Self::Neck,
             ToolComponent::Shaft => Self::Shaft,
             ToolComponent::Holder => Self::Holder,
-            ToolComponent::ToolHolder => Self::ToolHolder,
         }
     }
 }
@@ -112,6 +108,7 @@ pub enum CollisionGeometryRole {
     ClearancePlane,
     RestMaterial,
     Workpiece,
+    #[cfg_attr(not(test), allow(dead_code))]
     KeepOutObstacle,
     Other { label: String },
     Unknown,
@@ -153,8 +150,6 @@ impl CollisionGeometryRole {
 pub struct CollisionGeometryReference {
     pub role: CollisionGeometryRole,
     pub name: Option<String>,
-    /// Obstacle AABB from the check when provided (world mm).
-    pub zone_aabb: Option<Aabb>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -175,21 +170,15 @@ pub struct CollisionSegmentReference {
 pub enum CollisionSourceKind {
     /// Offline path scan (`path_check` → same heuristics as live playback).
     PathScanHeuristic,
-    /// Live tip/flute/holder check during playback (`collision::check_tip_full_with_tool_ex`).
-    LiveTipHeuristic,
     /// Swept assembly + Occupancy / machine obstacles (Phase 13.7–13.10).
     SweptAssembly,
-    /// B-Rep narrow phase result folded into swept/accessibility.
-    BrepNarrow,
 }
 
 impl CollisionSourceKind {
     pub fn label_de(self) -> &'static str {
         match self {
             Self::PathScanHeuristic => t!("collision.source.path_scan"),
-            Self::LiveTipHeuristic => t!("collision.source.live_tip"),
             Self::SweptAssembly => t!("collision.source.swept"),
-            Self::BrepNarrow => t!("collision.source.brep_narrow"),
         }
     }
 }
@@ -197,11 +186,8 @@ impl CollisionSourceKind {
 #[derive(Debug, Clone)]
 pub struct CollisionSourceReference {
     pub kind: CollisionSourceKind,
-    pub toolpath_id: Option<ToolpathId>,
     pub operation_id: Option<OperationId>,
     pub tool_id: Option<ToolId>,
-    /// Cheap stale stamp: number of toolpath points at capture time.
-    pub toolpath_point_count: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,7 +222,6 @@ pub struct CollisionDiagnosticItem {
     pub penetration_mm: Option<f64>,
     pub uncertainty_reason: Option<String>,
     pub message: String,
-    pub holder_involved: bool,
 }
 
 /// Snapshot of collision diagnostics for one toolpath / operation binding.
@@ -245,7 +230,6 @@ pub struct CamCollisionDiagnostic {
     pub check_status: CollisionCheckStatus,
     pub operation_id: Option<OperationId>,
     pub toolpath_id: Option<ToolpathId>,
-    pub tool_id: Option<ToolId>,
     pub toolpath_point_count: Option<usize>,
     pub items: Vec<CollisionDiagnosticItem>,
     pub source_summary: String,
@@ -278,10 +262,8 @@ impl CamCollisionDiagnostic {
     ) -> Self {
         let source = CollisionSourceReference {
             kind: CollisionSourceKind::PathScanHeuristic,
-            toolpath_id: Some(toolpath_id),
             operation_id,
             tool_id,
-            toolpath_point_count: Some(point_count),
         };
         let mut items = Vec::with_capacity(report.hits.len());
         for hit in &report.hits {
@@ -298,7 +280,6 @@ impl CamCollisionDiagnostic {
             check_status,
             operation_id,
             toolpath_id: Some(toolpath_id),
-            tool_id,
             toolpath_point_count: Some(point_count),
             items,
             source_summary: t!(
@@ -321,10 +302,8 @@ impl CamCollisionDiagnostic {
     ) -> Self {
         let source = CollisionSourceReference {
             kind: CollisionSourceKind::SweptAssembly,
-            toolpath_id,
             operation_id,
             tool_id,
-            toolpath_point_count: point_count,
         };
         let (check_status, items) = match report.status {
             CollisionStatus::Clear | CollisionStatus::CuttingContact => {
@@ -350,7 +329,6 @@ impl CamCollisionDiagnostic {
                             .map(CollisionGeometryRole::from_obstacle_kind)
                             .unwrap_or(CollisionGeometryRole::Unknown),
                         name: report.obstacle_name.clone(),
-                        zone_aabb: None,
                     },
                     source: source.clone(),
                     // Never invent clearance; only copy if source set a value for Unknown.
@@ -358,10 +336,6 @@ impl CamCollisionDiagnostic {
                     penetration_mm: None,
                     uncertainty_reason: report.uncertainty_reason.clone(),
                     message: report.message.clone(),
-                    holder_involved: matches!(
-                        report.collision_component,
-                        Some(ToolComponent::Holder | ToolComponent::ToolHolder)
-                    ),
                 };
                 (CollisionCheckStatus::CheckedWithFindings, vec![item])
             }
@@ -389,17 +363,12 @@ impl CamCollisionDiagnostic {
                             .map(CollisionGeometryRole::from_obstacle_kind)
                             .unwrap_or(CollisionGeometryRole::Unknown),
                         name: report.obstacle_name.clone(),
-                        zone_aabb: None,
                     },
                     source: source.clone(),
                     distance_mm: distance,
                     penetration_mm: None,
                     uncertainty_reason: report.uncertainty_reason.clone(),
                     message: report.message.clone(),
-                    holder_involved: matches!(
-                        report.collision_component,
-                        Some(ToolComponent::Holder | ToolComponent::ToolHolder)
-                    ),
                 };
                 (CollisionCheckStatus::CheckedWithFindings, vec![item])
             }
@@ -408,7 +377,6 @@ impl CamCollisionDiagnostic {
             check_status,
             operation_id,
             toolpath_id,
-            tool_id,
             toolpath_point_count: point_count,
             items,
             source_summary: report.message.clone(),
@@ -426,7 +394,6 @@ fn item_from_path_event(
         Some(hit.position),
         hit.segment_index,
         Some(hit.progress),
-        None,
         source,
         None,
         None,
@@ -439,7 +406,6 @@ fn item_from_collision_kind(
     position: Option<DVec3>,
     segment_index: Option<usize>,
     progress: Option<f64>,
-    zone: Option<Aabb>,
     source: CollisionSourceReference,
     distance_mm: Option<f64>,
     penetration_mm: Option<f64>,
@@ -458,14 +424,12 @@ fn item_from_collision_kind(
         geometry: CollisionGeometryReference {
             role,
             name: None,
-            zone_aabb: zone,
         },
         source,
         distance_mm,
         penetration_mm,
         uncertainty_reason: None,
         message: kind.label().to_string(),
-        holder_involved,
     }
 }
 
@@ -543,13 +507,10 @@ mod tests {
             Some(dvec3(1.0, 2.0, 3.0)),
             Some(4),
             Some(0.5),
-            None,
             CollisionSourceReference {
                 kind: CollisionSourceKind::PathScanHeuristic,
-                toolpath_id: Some(ToolpathId(1)),
                 operation_id: None,
                 tool_id: None,
-                toolpath_point_count: Some(3),
             },
             None,
             None,
@@ -610,7 +571,6 @@ mod tests {
             collision_position: None,
             minimum_clearance_mm: None,
             uncertainty_reason: Some("Haltergeometrie unvollständig".into()),
-            tolerance_mm: 0.5,
             analyze_ms: 1.0,
             message: "Unknown".into(),
             obstacle_kind: None,

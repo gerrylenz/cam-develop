@@ -4,10 +4,13 @@
 //! Phase 14.8 adds a geometric quality map for local targeting.
 //! Does not mutate Occupancy / ExportSafetyPermit / ReleaseClass.
 
+#[cfg(test)]
 mod adaptive_path;
 mod candidate;
 mod curvature;
+#[cfg(test)]
 mod error_breakdown;
+#[cfg(test)]
 mod error_region_guide;
 mod evaluate;
 mod limits;

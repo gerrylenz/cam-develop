@@ -139,6 +139,7 @@ impl RestCandidateReject {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct RestMachiningCandidate {
     pub component_id: RestComponentId,
     pub status: RestMachiningStatus,
@@ -156,8 +157,6 @@ pub struct RestMachiningCandidate {
     pub notes: Vec<String>,
     pub erode_mm: Option<f64>,
     pub pocket_contour_status: Option<PocketContourStatus>,
-    pub concave: bool,
-    pub fill_factor: f64,
     /// Phase 13.6 — adaptive surface class (recommendation).
     pub surface_class: Option<RestSurfaceClass>,
     /// Phase 13.6 — measured features snapshot (shared per component eval).
@@ -182,6 +181,7 @@ pub struct RestMachiningCandidate {
 }
 
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct CandidateEvalReport {
     pub candidates: Vec<RestMachiningCandidate>,
     pub eval_ms: f64,
@@ -343,8 +343,6 @@ fn reject_shell(
         notes: region.notes,
         erode_mm: None,
         pocket_contour_status: Some(region.status),
-        concave: region.concave,
-        fill_factor: region.fill_factor,
         surface_class: None,
         features: None,
         reachability: RestReachability::PresentUnreachable,
@@ -1556,8 +1554,6 @@ fn finalize_candidate(
         notes,
         erode_mm: erode,
         pocket_contour_status: Some(region.status),
-        concave: region.concave,
-        fill_factor: region.fill_factor,
         surface_class: None,
         features: None,
         reachability: RestReachability::PresentUnreachable,
@@ -1602,8 +1598,6 @@ fn base_cand(
         notes,
         erode_mm: erode,
         pocket_contour_status: Some(region.status),
-        concave: region.concave,
-        fill_factor: region.fill_factor,
         surface_class: None,
         features: None,
         reachability: RestReachability::PresentUnreachable,

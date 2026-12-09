@@ -1,7 +1,6 @@
 //! Phase 14.29 — repair verdicts and strategy labels (fail-closed).
 
 use crate::cam::collision::{AssemblyPart, CollisionPartnerKind, CollisionVerdict, MotionContext};
-use glam::DVec3;
 
 /// Outcome of a path-repair attempt.
 ///
@@ -30,8 +29,6 @@ impl RepairVerdict {
 /// Which repair strategy produced a candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RepairStrategy {
-    /// Path already Clear / AllowedCut — identity.
-    Identity,
     /// Raise → lateral → descend around an obstacle (air move).
     SafeRetractGoAround,
     /// Alternative approach: retract, relocate, re-plunge as Rapid then Feed.
@@ -40,19 +37,15 @@ pub enum RepairStrategy {
     LocalLinkCorrection,
     /// Split path at collision into two validated sub-paths joined by air moves.
     PocketRegionSplit,
-    /// Exit, relocate, re-enter remaining work (air only in MVP).
-    Reentry,
 }
 
 impl RepairStrategy {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Identity => t!("repair.strategy.identity"),
             Self::SafeRetractGoAround => t!("repair.strategy.go_around"),
             Self::AlternativeApproach => t!("repair.strategy.alt_approach"),
             Self::LocalLinkCorrection => t!("repair.strategy.link_correction"),
             Self::PocketRegionSplit => t!("repair.strategy.split"),
-            Self::Reentry => t!("repair.strategy.reentry"),
         }
     }
 }
@@ -61,7 +54,6 @@ impl RepairStrategy {
 #[derive(Debug, Clone)]
 pub struct CollisionSegmentInfo {
     pub segment_index: usize,
-    pub position_mm: Option<DVec3>,
     pub partner: CollisionPartnerKind,
     pub partner_name: String,
     pub tool_part: AssemblyPart,

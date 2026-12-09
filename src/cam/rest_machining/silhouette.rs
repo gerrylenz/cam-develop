@@ -43,6 +43,7 @@ pub struct RestRegion2D {
     pub notes: Vec<String>,
     pub extract_ms: f64,
     /// Signed area of outer loop in cut-XY (mm²); sign encodes orientation.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub outer_area_mm2: f64,
     pub concave: bool,
     pub fill_factor: f64,

@@ -64,7 +64,6 @@ pub struct Viewport {
 /// An edge chain of a body under the pointer (body-local geometry).
 #[derive(Debug, Clone)]
 pub struct HoverChain {
-    pub object_id: CadObjectId,
     pub body_id: crate::scene::object_id::BodyId,
     pub mesh_id: crate::scene::object_id::MeshId,
     /// Body-local → world.
@@ -142,7 +141,7 @@ fn chain_at(scene: &Scene, vp: DMat4, rect: egui::Rect, pos: egui::Pos2, ray: Ra
     } else {
         crate::cam::feature_recognition::edge_chain::chain_from_edge(lines, line, up_local)?
     };
-    Some(HoverChain { object_id: oid, body_id, mesh_id, world, up_local, chain, edge_run })
+    Some(HoverChain { body_id, mesh_id, world, up_local, chain, edge_run })
 }
 
 impl Default for Viewport {
@@ -635,7 +634,7 @@ pub fn show(
             .filter_map(|p| crate::viewport::overlays::project(vp, hc.world.transform_point3(*p), rect))
             .collect();
         let color = egui::Color32::from_rgb(255, 150, 30);
-        ui.painter_at(rect).add(egui::Shape::line(pts, egui::Stroke::new(3.0, color)));
+        ui.painter_at(rect).add(egui::Shape::line(pts, egui::Stroke::new(3.0_f32, color)));
     }
 
     // Move gizmo on top of the scene.

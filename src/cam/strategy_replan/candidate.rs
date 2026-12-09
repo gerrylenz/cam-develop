@@ -11,8 +11,6 @@ pub struct StrategyReplanCandidate {
     pub coverage: CoverageReport,
     pub score: ReplanScore,
     pub notes: Vec<String>,
-    /// Feed length [mm] that was intentionally left uncut (residual).
-    pub residual_region_mm: f64,
 }
 
 impl StrategyReplanCandidate {
@@ -23,7 +21,6 @@ impl StrategyReplanCandidate {
             coverage,
             score: ReplanScore::default(),
             notes: vec![t!("replan.note.unchanged").into()],
-            residual_region_mm: 0.0,
         }
     }
 }

@@ -2045,7 +2045,6 @@ impl CamApplication {
 
     /// Floating shell layout; `blocked` = pointer over chrome (viewport input off).
     fn frame_layout(&mut self, ctx: &egui::Context, full: egui::Rect) -> (shell::Layout, bool) {
-        let full = ctx.screen_rect();
         let rest_size = self
             .state
             .rest_window

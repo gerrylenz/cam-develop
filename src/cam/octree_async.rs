@@ -79,10 +79,12 @@ impl OctreeLifecycle {
         }
     }
 
+    #[cfg(test)]
     pub fn is_building(&self) -> bool {
         matches!(self, Self::Building { .. })
     }
 
+    #[cfg(test)]
     pub fn is_ready(&self) -> bool {
         matches!(self, Self::Ready { .. })
     }

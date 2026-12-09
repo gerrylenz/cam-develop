@@ -551,7 +551,7 @@ fn build_inner(
             // Pending merged wall: (start, end, lo, hi, normal at start, at end).
             let mut run: Option<(usize, usize, f64, f64, DVec3, DVec3)> = None;
             let ray_at = |i: usize| if along_y { o + i * fnx } else { i + o * fnx };
-            let mut flush = |run: &mut Option<(usize, usize, f64, f64, DVec3, DVec3)>,
+            let flush = |run: &mut Option<(usize, usize, f64, f64, DVec3, DVec3)>,
                              b: &mut Builder| {
                 if let Some((s, e, lo, hi, na, nb)) = run.take() {
                     wall(b, ddx, ddy, o, s, e, lo, hi, [na, nb, nb, na], ray_at(s), xs, ys);

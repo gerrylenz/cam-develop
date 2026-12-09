@@ -30,8 +30,6 @@ impl PocketMachiningVerdict {
 /// Occupancy-cell coverage inside the pocket region (authoritative for MVP).
 #[derive(Debug, Clone, Copy)]
 pub struct OccupancyCoverage {
-    pub cells_before: usize,
-    pub cells_after: usize,
     pub cells_removed: usize,
     pub cells_residual: usize,
     /// removed / before (0 if before==0).
@@ -77,8 +75,6 @@ impl OccupancyCoverage {
             1.0 - (residual as f64 / before as f64)
         };
         Self {
-            cells_before: before,
-            cells_after: after,
             cells_removed: removed,
             cells_residual: residual,
             removal_ratio,
@@ -110,8 +106,6 @@ impl OccupancyCoverage {
             (r, r)
         };
         Self {
-            cells_before: before.occupied_samples,
-            cells_after: after.occupied_samples,
             cells_removed: before
                 .occupied_samples
                 .saturating_sub(after.occupied_samples),

@@ -905,7 +905,7 @@ fn show_operation_rows(
             };
             let x = row_rects.first().map(|(_, r)| (r.left(), r.right()));
             if let (Some(y), Some((x0, x1))) = (y, x) {
-                ui.painter().hline(x0..=x1, y, egui::Stroke::new(2.0, tokens.accent));
+                ui.painter().hline(x0..=x1, y, egui::Stroke::new(2.0_f32, tokens.accent));
             }
             if ui.input(|i| i.pointer.any_released()) {
                 ui.ctx().memory_mut(|m| m.data.remove::<Option<crate::scene::object_id::OperationId>>(dragged_op_key()));

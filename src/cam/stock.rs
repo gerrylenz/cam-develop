@@ -61,13 +61,12 @@ pub enum OccupancyBuildRequest {
 
 /// Actual grid produced by an occupancy build (for accuracy reporting).
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct OccupancyBuildReport {
     pub nx: usize,
-    pub ny: usize,
     pub nz: usize,
     /// Cell edge lengths [mm] along world X/Y/Z of the envelope.
     pub cell_mm: DVec3,
-    pub requested_max_cell_mm: Option<f64>,
     /// True if the cell-cap forced a larger cell than requested.
     pub capped: bool,
 }
@@ -395,7 +394,7 @@ impl StockBox {
         if total_vol < aabb_vol * 1e-6 {
             return Err(StockMeshReject::DegenerateVolume);
         }
-        let (nx, ny, nz, cell_mm, capped, requested) = match request {
+        let (nx, ny, nz, cell_mm, capped, _) = match request {
             OccupancyBuildRequest::Fixed(n) => {
                 let n = n.clamp(4, 128);
                 let s = bounds.size();
@@ -432,10 +431,8 @@ impl StockBox {
         }
         let report = OccupancyBuildReport {
             nx,
-            ny,
             nz,
             cell_mm,
-            requested_max_cell_mm: requested,
             capped,
         };
         Ok((Self { margin: m, ..stock }, report))

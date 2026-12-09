@@ -28,17 +28,6 @@ impl ReplanVerdict {
     }
 }
 
-/// How precisely the feed collision region was localized.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RegionPrecision {
-    /// Hit + segment indices from 14.28 diagnostics.
-    Exact,
-    /// Expanded / inferred span — must not claim higher accuracy.
-    Conservative,
-}
-
-impl RegionPrecision {}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReplanStrategyKind {
     Identity,
@@ -66,8 +55,6 @@ impl ReplanStrategyKind {
 /// Air that replaced former feed does **not** count toward coverage.
 #[derive(Debug, Clone, Copy)]
 pub struct CoverageReport {
-    pub original_feed_mm: f64,
-    pub covered_feed_mm: f64,
     pub residual_feed_mm: f64,
     pub ratio: f64,
 }
@@ -83,8 +70,6 @@ impl CoverageReport {
             covered_feed_mm / original_feed_mm
         };
         Self {
-            original_feed_mm,
-            covered_feed_mm,
             residual_feed_mm: residual,
             ratio,
         }

@@ -1,6 +1,5 @@
 //! Phase 14.30 — strategy replan orchestration.
 
-use std::time::Instant;
 
 use crate::cam::collision::{CollisionVerdict, ToolpathCollisionOptions, check_toolpath_3d};
 use crate::cam::path_repair::RepairStrategyKind;
@@ -23,8 +22,6 @@ fn collision_opts(req: &StrategyReplanRequest) -> ToolpathCollisionOptions {
 
 /// Main entry: localize feed collision → candidates → 14.28 full revalidation → verdict.
 pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
-    let t0 = Instant::now();
-    let ms = || t0.elapsed().as_secs_f64() * 1000.0;
 
     if !req.epoch_fresh() {
         let col = check_toolpath_3d(
@@ -36,13 +33,9 @@ pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
         let analysis = CollisionAnalysis::from_collision_result(&col, &req.original);
         return StrategyReplanResult::rejecting(
             ReplanVerdict::Uncertain,
-            col.verdict,
             FeedCollisionRegion::from_analysis(&analysis, &req.original),
             analysis.segments.iter().map(|s| s.reason.clone()).collect(),
             t!("replan.msg.epoch_stale"),
-            0,
-            vec!["epoch_mismatch".into()],
-            ms(),
         );
     }
 
@@ -67,39 +60,26 @@ pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
                 super::candidate::StrategyReplanCandidate::identity(req.original.clone(), cov);
             return StrategyReplanResult::from_candidate(
                 ReplanVerdict::Replanned,
-                col.verdict,
                 None,
                 cand,
                 col,
                 Vec::new(),
-                1,
-                1,
-                Vec::new(),
-                ms(),
             );
         }
         CollisionVerdict::Unsupported => {
             return StrategyReplanResult::rejecting(
                 ReplanVerdict::Unsupported,
-                col.verdict,
                 FeedCollisionRegion::from_analysis(&analysis, &req.original),
                 reasons,
                 t!("replan.msg.unsupported"),
-                0,
-                Vec::new(),
-                ms(),
             );
         }
         CollisionVerdict::Uncertain => {
             return StrategyReplanResult::rejecting(
                 ReplanVerdict::Uncertain,
-                col.verdict,
                 FeedCollisionRegion::from_analysis(&analysis, &req.original),
                 reasons,
                 t!("replan.msg.original_uncertain"),
-                0,
-                Vec::new(),
-                ms(),
             );
         }
         CollisionVerdict::Collision => {}
@@ -108,13 +88,9 @@ pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
     let Some(region) = FeedCollisionRegion::from_analysis(&analysis, &req.original) else {
         return StrategyReplanResult::rejecting(
             ReplanVerdict::Uncertain,
-            col.verdict,
             None,
             reasons,
             t!("replan.msg.no_region"),
-            0,
-            Vec::new(),
-            ms(),
         );
     };
 
@@ -122,13 +98,9 @@ pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
         // Rapid-only → defer to 14.29 path_repair; not a strategy replan.
         return StrategyReplanResult::rejecting(
             ReplanVerdict::Unreplanned,
-            col.verdict,
             Some(region),
             reasons,
             t!("replan.msg.no_feed_collision"),
-            0,
-            Vec::new(),
-            ms(),
         );
     }
 
@@ -139,13 +111,9 @@ pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
     ) {
         return StrategyReplanResult::rejecting(
             ReplanVerdict::Uncertain,
-            col.verdict,
             Some(region),
             reasons,
             t!("replan.msg.partner_uncertain"),
-            0,
-            Vec::new(),
-            ms(),
         );
     }
 
@@ -153,7 +121,7 @@ pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
     match req.strategy {
         RepairStrategyKind::Contour
         | RepairStrategyKind::Unknown
-        | RepairStrategyKind::FaceMilling => {
+ => {
             candidates.extend(generate_contour_candidates(req, &region));
         }
         RepairStrategyKind::Pocket => {
@@ -167,13 +135,9 @@ pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
     if candidates.is_empty() {
         return StrategyReplanResult::rejecting(
             ReplanVerdict::Unreplanned,
-            col.verdict,
             Some(region),
             reasons,
             t!("replan.msg.no_candidates"),
-            0,
-            Vec::new(),
-            ms(),
         );
     }
 
@@ -196,17 +160,12 @@ pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
         }
     }
 
-    let tried = validated.len() + rejected.len();
     if validated.is_empty() {
         return StrategyReplanResult::rejecting(
             ReplanVerdict::Unreplanned,
-            col.verdict,
             Some(region),
             reasons,
             t!("replan.msg.all_failed"),
-            tried,
-            rejected,
-            ms(),
         );
     }
 
@@ -217,7 +176,6 @@ pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
         bc.cmp(&ac)
             .then_with(|| a.0.score.rank_key().cmp(&b.0.score.rank_key()))
     });
-    let validated_n = validated.len();
     let (best, reval) = validated.into_iter().next().unwrap();
 
     let verdict = if best.coverage.is_complete(req.budget.coverage_eps) {
@@ -228,14 +186,9 @@ pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
 
     StrategyReplanResult::from_candidate(
         verdict,
-        col.verdict,
         Some(region),
         best,
         reval,
         reasons,
-        tried,
-        validated_n,
-        rejected,
-        ms(),
     )
 }

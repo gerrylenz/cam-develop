@@ -10,7 +10,7 @@ use crate::cam::geometry_coverage_policy::{
 };
 use crate::cam::job_identity::{
     CamJobFingerprint, CamJobIdentityCapture, CamJobIdentityInputs, GeometryCoverage,
-    PreflightFingerprint, ToolpathFingerprint, digest_cad_obstacle,
+    PreflightFingerprint, digest_cad_obstacle,
 };
 use crate::cam::rest_machining::accessibility::{
     AccessibilityContext, CollisionStatus, assess_assembly_motion,
@@ -50,7 +50,6 @@ pub enum RestMachiningPreflightStatus {
     RejectedBoundaryUncertain,
     RejectedStaleInput,
     RejectedInvalidToolpath,
-    RejectedSimulation,
     RejectedRasterUncertain,
     /// Phase 13.7 — shaft/holder/machine collision on the toolpath.
     RejectedCollision,
@@ -71,7 +70,6 @@ impl RestMachiningPreflightStatus {
             Self::RejectedBoundaryUncertain => t!("rest.preflight.rj_boundary"),
             Self::RejectedStaleInput => t!("rest.preflight.rj_stale"),
             Self::RejectedInvalidToolpath => t!("rest.preflight.rj_toolpath"),
-            Self::RejectedSimulation => t!("rest.preflight.rj_simulation"),
             Self::RejectedRasterUncertain => t!("rest.preflight.rj_raster"),
             Self::RejectedCollision => t!("rest.preflight.rj_collision"),
             Self::RejectedInaccessible => t!("rest.preflight.rj_inaccessible"),
@@ -91,6 +89,7 @@ impl RestMachiningPreflightStatus {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct RestMachiningPreflight {
     pub status: RestMachiningPreflightStatus,
     pub remaining_before_mm3: f64,
@@ -99,7 +98,6 @@ pub struct RestMachiningPreflight {
     pub gouge_after_mm3: f64,
     pub insufficient_before_mm3: f64,
     pub insufficient_after_mm3: f64,
-    pub boundary_before_mm3: f64,
     pub boundary_after_mm3: f64,
     pub removed_remaining_mm3: f64,
     pub source_fingerprint: RestMaterialFingerprint,
@@ -111,8 +109,6 @@ pub struct RestMachiningPreflight {
     /// Seconds from real path rates; `None` if no path.
     pub feed_time_s: Option<f64>,
     pub rapid_time_s: Option<f64>,
-    /// True when cycle time used default F/rapid rates.
-    pub cycle_time_used_defaults: Option<bool>,
     pub carved_cells: usize,
     pub generate_ms: f64,
     pub validate_ms: f64,
@@ -130,17 +126,13 @@ pub struct RestMachiningPreflight {
     /// Phase 13.8 — swept diagnostics.
     pub swept_segments: Option<usize>,
     pub swept_subdivisions: Option<usize>,
-    pub swept_component: Option<String>,
-    pub swept_uncertainty: Option<String>,
-    /// Phase 13.9 — machine-space obstacle diagnostics.
-    pub obstacle_name: Option<String>,
-    pub geometry_quality: Option<String>,
     /// Phase 13.14.1 — Occupancy vs Remaining-Diagnose (getrennte Messgrößen).
     pub volume_metrics: RestPreflightVolumeMetrics,
 }
 
 /// Phase 13.14.1 — Occupancy-Raster vs RemainingMaterial-Klasse und HF-Filter-Zähler.
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct RestPreflightVolumeMetrics {
     /// `RestVolume3D.remaining_volume_mm3()` = occupied×cell_vol (alle belegten Zellen).
     pub occupancy_before_mm3: f64,
@@ -152,11 +144,9 @@ pub struct RestPreflightVolumeMetrics {
     pub occupancy_minus_remaining_delta_mm3: f64,
     pub hf_filter_queries: usize,
     pub hf_filter_skips: usize,
-    pub path_segments_removed: usize,
     /// Phase 13.14.2 — candidate-eval filter (copied from eval when available).
     pub candidates_before_filter: usize,
     pub candidates_after_filter: usize,
-    pub candidates_skipped_hf: usize,
     pub engage_audit_mm: Option<f64>,
     pub engage_limit_mm: Option<f64>,
     pub engage_accepted: Option<bool>,
@@ -354,8 +344,6 @@ pub struct RestPreflightPackage {
     pub export_wcs: WcsFrame,
     /// Phase 13.24 — single prepared export shared with Toolbar (None if prep failed early).
     pub prepared_export: Option<std::sync::Arc<PreparedExport>>,
-    /// Phase 13.25 — separated identities captured at successful prepare.
-    pub toolpath_fingerprint: Option<ToolpathFingerprint>,
     pub cam_job_fingerprint: Option<CamJobFingerprint>,
     pub preflight_fingerprint: Option<PreflightFingerprint>,
     /// Phase 13.25 — stock/axis/fixtures as hashed at Preflight (Commit without full session).
@@ -536,7 +524,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 gouge_after_mm3: before.gouge_volume,
                 insufficient_before_mm3: before.insufficient_stock_volume,
                 insufficient_after_mm3: before.insufficient_stock_volume,
-                boundary_before_mm3: before.boundary_uncertain_volume,
                 boundary_after_mm3: before.boundary_uncertain_volume,
                 removed_remaining_mm3: 0.0,
                 source_fingerprint: fp,
@@ -546,7 +533,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 rapid_length_mm: None,
                 feed_time_s: None,
                 rapid_time_s: None,
-                cycle_time_used_defaults: None,
                 carved_cells: 0,
                 generate_ms: 0.0,
                 validate_ms: 0.0,
@@ -562,10 +548,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 accessibility_ms: 0.0,
                 swept_segments: None,
                 swept_subdivisions: None,
-                swept_component: None,
-                swept_uncertainty: None,
-                obstacle_name: None,
-                geometry_quality: None,
                 volume_metrics: Default::default(),
             },
             toolpath: None,
@@ -576,7 +558,6 @@ pub fn run_rest_preflight_with_export_wcs(
             after_volume: None,
             export_wcs,
             prepared_export: None,
-            toolpath_fingerprint: None,
             cam_job_fingerprint: None,
             preflight_fingerprint: None,
             identity_capture: None,
@@ -620,7 +601,7 @@ pub fn run_rest_preflight_with_export_wcs(
     let mut coverage_verdict: Option<CoverageVerdict> = None;
     let (
         prepared_export,
-        toolpath_fingerprint,
+        _,
         cam_job_fingerprint,
         preflight_fingerprint,
         identity_capture,
@@ -733,7 +714,6 @@ pub fn run_rest_preflight_with_export_wcs(
                             gouge_after_mm3: before.gouge_volume,
                             insufficient_before_mm3: before.insufficient_stock_volume,
                             insufficient_after_mm3: before.insufficient_stock_volume,
-                            boundary_before_mm3: before.boundary_uncertain_volume,
                             boundary_after_mm3: before.boundary_uncertain_volume,
                             removed_remaining_mm3: 0.0,
                             source_fingerprint: fp,
@@ -743,7 +723,6 @@ pub fn run_rest_preflight_with_export_wcs(
                             rapid_length_mm: None,
                             feed_time_s: None,
                             rapid_time_s: None,
-                            cycle_time_used_defaults: None,
                             carved_cells: 0,
                             generate_ms: t_gen.elapsed().as_secs_f64() * 1000.0,
                             validate_ms: 0.0,
@@ -759,10 +738,6 @@ pub fn run_rest_preflight_with_export_wcs(
                             accessibility_ms: 0.0,
                             swept_segments: None,
                             swept_subdivisions: None,
-                            swept_component: None,
-                            swept_uncertainty: None,
-                            obstacle_name: None,
-                            geometry_quality: None,
                             volume_metrics: Default::default(),
                         };
                         return Ok(RestPreflightPackage {
@@ -775,7 +750,6 @@ pub fn run_rest_preflight_with_export_wcs(
                             after_volume: None,
                             export_wcs,
                             prepared_export: None,
-                            toolpath_fingerprint: None,
                             cam_job_fingerprint: None,
                             preflight_fingerprint: None,
                             identity_capture: None,
@@ -806,7 +780,6 @@ pub fn run_rest_preflight_with_export_wcs(
                     gouge_after_mm3: before.gouge_volume,
                     insufficient_before_mm3: before.insufficient_stock_volume,
                     insufficient_after_mm3: before.insufficient_stock_volume,
-                    boundary_before_mm3: before.boundary_uncertain_volume,
                     boundary_after_mm3: before.boundary_uncertain_volume,
                     removed_remaining_mm3: 0.0,
                     source_fingerprint: fp,
@@ -816,7 +789,6 @@ pub fn run_rest_preflight_with_export_wcs(
                     rapid_length_mm: None,
                     feed_time_s: None,
                     rapid_time_s: None,
-                    cycle_time_used_defaults: None,
                     carved_cells: 0,
                     generate_ms: t_gen.elapsed().as_secs_f64() * 1000.0,
                     validate_ms: 0.0,
@@ -832,10 +804,6 @@ pub fn run_rest_preflight_with_export_wcs(
                     accessibility_ms: 0.0,
                     swept_segments: None,
                     swept_subdivisions: None,
-                    swept_component: None,
-                    swept_uncertainty: None,
-                    obstacle_name: None,
-                    geometry_quality: None,
                     volume_metrics: Default::default(),
                 };
                 return Ok(RestPreflightPackage {
@@ -848,7 +816,6 @@ pub fn run_rest_preflight_with_export_wcs(
                     after_volume: None,
                     export_wcs,
                     prepared_export: None,
-                    toolpath_fingerprint: None,
                     cam_job_fingerprint: None,
                     preflight_fingerprint: None,
                     identity_capture: None,
@@ -868,7 +835,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 gouge_after_mm3: before.gouge_volume,
                 insufficient_before_mm3: before.insufficient_stock_volume,
                 insufficient_after_mm3: before.insufficient_stock_volume,
-                boundary_before_mm3: before.boundary_uncertain_volume,
                 boundary_after_mm3: before.boundary_uncertain_volume,
                 removed_remaining_mm3: 0.0,
                 source_fingerprint: fp,
@@ -878,7 +844,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 rapid_length_mm: None,
                 feed_time_s: None,
                 rapid_time_s: None,
-                cycle_time_used_defaults: None,
                 carved_cells: 0,
                 generate_ms: t_gen.elapsed().as_secs_f64() * 1000.0,
                 validate_ms: 0.0,
@@ -894,10 +859,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 accessibility_ms: 0.0,
                 swept_segments: None,
                 swept_subdivisions: None,
-                swept_component: None,
-                swept_uncertainty: None,
-                obstacle_name: None,
-                geometry_quality: None,
                 volume_metrics: Default::default(),
             };
             return Ok(RestPreflightPackage {
@@ -910,7 +871,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 after_volume: None,
                 export_wcs,
                 prepared_export: None,
-                toolpath_fingerprint: None,
                 cam_job_fingerprint: None,
                 preflight_fingerprint: None,
                 identity_capture: None,
@@ -985,7 +945,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 engage_ref_ms,
                 hf_filter_queries: hf_queries,
                 hf_filter_skips: hf_skips,
-                path_segments_removed: path_removed,
                 stage_generate_ms: generate_ms,
                 stage_engage_gate_ms: engage_gate_ms,
                 ..Default::default()
@@ -999,7 +958,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 gouge_after_mm3: before.gouge_volume,
                 insufficient_before_mm3: before.insufficient_stock_volume,
                 insufficient_after_mm3: before.insufficient_stock_volume,
-                boundary_before_mm3: before.boundary_uncertain_volume,
                 boundary_after_mm3: before.boundary_uncertain_volume,
                 removed_remaining_mm3: 0.0,
                 source_fingerprint: fp,
@@ -1009,7 +967,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 rapid_length_mm: None,
                 feed_time_s: None,
                 rapid_time_s: None,
-                cycle_time_used_defaults: None,
                 carved_cells: 0,
                 generate_ms,
                 validate_ms: 0.0,
@@ -1025,10 +982,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 accessibility_ms: 0.0,
                 swept_segments: None,
                 swept_subdivisions: None,
-                swept_component: None,
-                swept_uncertainty: None,
-                obstacle_name: None,
-                geometry_quality: None,
                 volume_metrics,
             };
             return Ok(RestPreflightPackage {
@@ -1041,7 +994,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 after_volume: None,
                 export_wcs,
                 prepared_export: Some(prepared_export.clone()),
-                toolpath_fingerprint,
                 cam_job_fingerprint,
                 preflight_fingerprint,
                 identity_capture,
@@ -1064,7 +1016,6 @@ pub fn run_rest_preflight_with_export_wcs(
             gouge_after_mm3: before.gouge_volume,
             insufficient_before_mm3: before.insufficient_stock_volume,
             insufficient_after_mm3: before.insufficient_stock_volume,
-            boundary_before_mm3: before.boundary_uncertain_volume,
             boundary_after_mm3: before.boundary_uncertain_volume,
             removed_remaining_mm3: 0.0,
             source_fingerprint: fp,
@@ -1074,7 +1025,6 @@ pub fn run_rest_preflight_with_export_wcs(
             rapid_length_mm: None,
             feed_time_s: None,
             rapid_time_s: None,
-            cycle_time_used_defaults: None,
             carved_cells: 0,
             generate_ms,
             validate_ms,
@@ -1090,10 +1040,6 @@ pub fn run_rest_preflight_with_export_wcs(
             accessibility_ms: 0.0,
             swept_segments: None,
             swept_subdivisions: None,
-            swept_component: None,
-            swept_uncertainty: None,
-            obstacle_name: None,
-            geometry_quality: None,
             volume_metrics: RestPreflightVolumeMetrics {
                 occupancy_before_mm3: occ_before,
                 occupancy_after_sim_mm3: occ_before,
@@ -1101,7 +1047,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 occupancy_minus_remaining_delta_mm3: 0.0,
                 hf_filter_queries: hf_queries,
                 hf_filter_skips: hf_skips,
-                path_segments_removed: path_removed,
                 ..Default::default()
             },
         };
@@ -1115,7 +1060,6 @@ pub fn run_rest_preflight_with_export_wcs(
             after_volume: None,
             export_wcs,
             prepared_export: Some(prepared_export.clone()),
-            toolpath_fingerprint,
             cam_job_fingerprint,
             preflight_fingerprint,
             identity_capture,
@@ -1133,7 +1077,6 @@ pub fn run_rest_preflight_with_export_wcs(
             gouge_after_mm3: before.gouge_volume,
             insufficient_before_mm3: before.insufficient_stock_volume,
             insufficient_after_mm3: before.insufficient_stock_volume,
-            boundary_before_mm3: before.boundary_uncertain_volume,
             boundary_after_mm3: before.boundary_uncertain_volume,
             removed_remaining_mm3: 0.0,
             source_fingerprint: fp,
@@ -1143,7 +1086,6 @@ pub fn run_rest_preflight_with_export_wcs(
             rapid_length_mm: None,
             feed_time_s: None,
             rapid_time_s: None,
-            cycle_time_used_defaults: None,
             carved_cells: 0,
             generate_ms,
             validate_ms,
@@ -1159,10 +1101,6 @@ pub fn run_rest_preflight_with_export_wcs(
             accessibility_ms: 0.0,
             swept_segments: None,
             swept_subdivisions: None,
-            swept_component: None,
-            swept_uncertainty: None,
-            obstacle_name: None,
-            geometry_quality: None,
             volume_metrics: RestPreflightVolumeMetrics {
                 occupancy_before_mm3: occ_before,
                 occupancy_after_sim_mm3: occ_before,
@@ -1170,7 +1108,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 occupancy_minus_remaining_delta_mm3: 0.0,
                 hf_filter_queries: hf_queries,
                 hf_filter_skips: hf_skips,
-                path_segments_removed: path_removed,
                 ..Default::default()
             },
         };
@@ -1184,7 +1121,6 @@ pub fn run_rest_preflight_with_export_wcs(
             after_volume: None,
             export_wcs,
             prepared_export: Some(prepared_export.clone()),
-            toolpath_fingerprint,
             cam_job_fingerprint,
             preflight_fingerprint,
             identity_capture,
@@ -1217,7 +1153,6 @@ pub fn run_rest_preflight_with_export_wcs(
             gouge_after_mm3: before.gouge_volume,
             insufficient_before_mm3: before.insufficient_stock_volume,
             insufficient_after_mm3: before.insufficient_stock_volume,
-            boundary_before_mm3: before.boundary_uncertain_volume,
             boundary_after_mm3: before.boundary_uncertain_volume,
             removed_remaining_mm3: 0.0,
             source_fingerprint: fp,
@@ -1227,7 +1162,6 @@ pub fn run_rest_preflight_with_export_wcs(
             rapid_length_mm: None,
             feed_time_s: None,
             rapid_time_s: None,
-            cycle_time_used_defaults: None,
             carved_cells: 0,
             generate_ms,
             validate_ms,
@@ -1243,19 +1177,6 @@ pub fn run_rest_preflight_with_export_wcs(
             accessibility_ms: access.analyze_ms,
             swept_segments: access.swept.as_ref().map(|s| s.checked_segments),
             swept_subdivisions: access.swept.as_ref().map(|s| s.checked_subdivisions),
-            swept_component: access
-                .swept
-                .as_ref()
-                .and_then(|s| s.collision_component.map(|c| c.label_de().to_string())),
-            swept_uncertainty: access
-                .swept
-                .as_ref()
-                .and_then(|s| s.uncertainty_reason.clone()),
-            obstacle_name: access.swept.as_ref().and_then(|s| s.obstacle_name.clone()),
-            geometry_quality: access
-                .swept
-                .as_ref()
-                .and_then(|s| s.geometry_quality.map(|q| q.label_de().to_string())),
             volume_metrics: RestPreflightVolumeMetrics {
                 occupancy_before_mm3: occ_before,
                 occupancy_after_sim_mm3: occ_before,
@@ -1263,7 +1184,6 @@ pub fn run_rest_preflight_with_export_wcs(
                 occupancy_minus_remaining_delta_mm3: 0.0,
                 hf_filter_queries: hf_queries,
                 hf_filter_skips: hf_skips,
-                path_segments_removed: path_removed,
                 ..Default::default()
             },
         };
@@ -1278,7 +1198,6 @@ pub fn run_rest_preflight_with_export_wcs(
             after_volume: None,
             export_wcs,
             prepared_export: Some(prepared_export.clone()),
-            toolpath_fingerprint,
             cam_job_fingerprint,
             preflight_fingerprint,
             identity_capture,
@@ -1293,19 +1212,6 @@ pub fn run_rest_preflight_with_export_wcs(
     let access_unknown = matches!(access.collision, CollisionStatus::Unknown);
     let swept_segments = access.swept.as_ref().map(|s| s.checked_segments);
     let swept_subdivisions = access.swept.as_ref().map(|s| s.checked_subdivisions);
-    let swept_component = access
-        .swept
-        .as_ref()
-        .and_then(|s| s.collision_component.map(|c| c.label_de().to_string()));
-    let swept_uncertainty = access
-        .swept
-        .as_ref()
-        .and_then(|s| s.uncertainty_reason.clone());
-    let obstacle_name = access.swept.as_ref().and_then(|s| s.obstacle_name.clone());
-    let geometry_quality = access
-        .swept
-        .as_ref()
-        .and_then(|s| s.geometry_quality.map(|q| q.label_de().to_string()));
 
     let t_cow = Instant::now();
     // Arc clone — shares storage until first write (COW).
@@ -1504,7 +1410,6 @@ pub fn run_rest_preflight_with_export_wcs(
             - (before.remaining_material_volume - after_cmp.remaining_material_volume),
         hf_filter_queries: hf_queries,
         hf_filter_skips: hf_skips,
-        path_segments_removed: path_removed,
         engage_audit_mm,
         engage_limit_mm,
         engage_accepted,
@@ -1559,7 +1464,6 @@ pub fn run_rest_preflight_with_export_wcs(
         gouge_after_mm3: after_cmp.gouge_volume,
         insufficient_before_mm3: before.insufficient_stock_volume,
         insufficient_after_mm3: after_cmp.insufficient_stock_volume,
-        boundary_before_mm3: before.boundary_uncertain_volume,
         boundary_after_mm3: after_cmp.boundary_uncertain_volume,
         removed_remaining_mm3: before.remaining_material_volume
             - after_cmp.remaining_material_volume,
@@ -1570,7 +1474,6 @@ pub fn run_rest_preflight_with_export_wcs(
         rapid_length_mm,
         feed_time_s,
         rapid_time_s,
-        cycle_time_used_defaults: Some(cycle_defs),
         carved_cells: carved,
         generate_ms,
         validate_ms,
@@ -1586,10 +1489,6 @@ pub fn run_rest_preflight_with_export_wcs(
         accessibility_ms: access_ms,
         swept_segments,
         swept_subdivisions,
-        swept_component,
-        swept_uncertainty,
-        obstacle_name,
-        geometry_quality,
         volume_metrics,
     };
 
@@ -1608,7 +1507,6 @@ pub fn run_rest_preflight_with_export_wcs(
         after_volume,
         export_wcs,
         prepared_export: Some(prepared_export.clone()),
-        toolpath_fingerprint,
         cam_job_fingerprint,
         preflight_fingerprint,
         identity_capture,
@@ -1640,7 +1538,6 @@ pub fn preflight_existing_toolpath(
             gouge_after_mm3: before.gouge_volume,
             insufficient_before_mm3: before.insufficient_stock_volume,
             insufficient_after_mm3: before.insufficient_stock_volume,
-            boundary_before_mm3: before.boundary_uncertain_volume,
             boundary_after_mm3: before.boundary_uncertain_volume,
             removed_remaining_mm3: 0.0,
             source_fingerprint: fp,
@@ -1650,7 +1547,6 @@ pub fn preflight_existing_toolpath(
             rapid_length_mm: None,
             feed_time_s: None,
             rapid_time_s: None,
-            cycle_time_used_defaults: None,
             carved_cells: 0,
             generate_ms: 0.0,
             validate_ms: 0.0,
@@ -1666,10 +1562,6 @@ pub fn preflight_existing_toolpath(
             accessibility_ms: 0.0,
             swept_segments: None,
             swept_subdivisions: None,
-            swept_component: None,
-            swept_uncertainty: None,
-            obstacle_name: None,
-            geometry_quality: None,
             volume_metrics: Default::default(),
         });
     }
@@ -1699,7 +1591,7 @@ pub fn preflight_existing_toolpath(
     )];
     let (status, mut notes) = evaluate_preflight_diagnosis(before, &after_cmp, carved, fp.clone());
     notes.append(&mut notes_diag);
-    let (feed_length_mm, rapid_length_mm, feed_time_s, rapid_time_s, cycle_defs) =
+    let (feed_length_mm, rapid_length_mm, feed_time_s, rapid_time_s, _) =
         measure_toolpath_economics(tp);
     Ok(RestMachiningPreflight {
         status,
@@ -1709,7 +1601,6 @@ pub fn preflight_existing_toolpath(
         gouge_after_mm3: after_cmp.gouge_volume,
         insufficient_before_mm3: before.insufficient_stock_volume,
         insufficient_after_mm3: after_cmp.insufficient_stock_volume,
-        boundary_before_mm3: before.boundary_uncertain_volume,
         boundary_after_mm3: after_cmp.boundary_uncertain_volume,
         removed_remaining_mm3: before.remaining_material_volume
             - after_cmp.remaining_material_volume,
@@ -1720,7 +1611,6 @@ pub fn preflight_existing_toolpath(
         rapid_length_mm,
         feed_time_s,
         rapid_time_s,
-        cycle_time_used_defaults: Some(cycle_defs),
         carved_cells: carved,
         generate_ms: 0.0,
         validate_ms: 0.0,
@@ -1736,10 +1626,6 @@ pub fn preflight_existing_toolpath(
         accessibility_ms: 0.0,
         swept_segments: None,
         swept_subdivisions: None,
-        swept_component: None,
-        swept_uncertainty: None,
-        obstacle_name: None,
-        geometry_quality: None,
         volume_metrics: Default::default(),
     })
 }

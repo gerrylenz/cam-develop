@@ -65,9 +65,7 @@ impl Default for RestPlanScoreWeights {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestPlanCandidateStage {
-    Recognized,
     Planable,
-    PathGenerated,
     PreflightAccepted,
     Committed,
     ReDiagnosed,
@@ -77,9 +75,7 @@ pub enum RestPlanCandidateStage {
 impl RestPlanCandidateStage {
     pub fn label_de(self) -> &'static str {
         match self {
-            Self::Recognized => t!("rest.plan.recognized"),
             Self::Planable => t!("rest.plan.planable"),
-            Self::PathGenerated => t!("rest.plan.path_generated"),
             Self::PreflightAccepted => t!("rest.plan.preflight_accepted"),
             Self::Committed => t!("rest.plan.committed"),
             Self::ReDiagnosed => t!("rest.plan.rediagnosed"),
@@ -89,15 +85,13 @@ impl RestPlanCandidateStage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum GlobalRestAbortReason {
     NoRestMaterial,
     NoValidCandidates,
     NoPreflightAccepted,
     NoMeasurableProgress,
     MaxIterations,
-    SafetyReject,
-    SimulationError,
-    UserStopped,
     Completed,
 }
 
@@ -109,24 +103,19 @@ impl GlobalRestAbortReason {
             Self::NoPreflightAccepted => t!("rest.plan.no_preflight"),
             Self::NoMeasurableProgress => t!("rest.plan.no_progress"),
             Self::MaxIterations => t!("rest.plan.max_iterations"),
-            Self::SafetyReject => t!("rest.plan.safety_reject"),
-            Self::SimulationError => t!("rest.plan.sim_error"),
-            Self::UserStopped => t!("rest.plan.user_stopped"),
             Self::Completed => t!("rest.plan.completed"),
         }
     }
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ScoredRestCandidate {
     pub candidate_index: usize,
     pub component_id: RestComponentId,
     pub tool_id: Option<ToolId>,
-    pub tool_name: Option<String>,
     pub strategy: Option<OperationKind>,
     pub status: RestMachiningStatus,
-    pub component_volume_mm3: f64,
-    pub tool_diameter_mm: Option<f64>,
     pub score: f64,
     pub stage: RestPlanCandidateStage,
     /// Only set after a real preflight — never invented.
@@ -142,23 +131,12 @@ pub struct ScoredRestCandidate {
     pub preflight_status: Option<RestMachiningPreflightStatus>,
     pub reject_note: Option<String>,
     pub tool_change_from_previous: bool,
-    pub surface_class: Option<crate::cam::rest_machining::classify::RestSurfaceClass>,
 }
 
 #[derive(Debug, Clone)]
 pub struct GlobalRestPlanStepAudit {
     pub iteration: u32,
     pub candidate_index: usize,
-    pub component_id: RestComponentId,
-    pub strategy: Option<OperationKind>,
-    pub tool_id: Option<ToolId>,
-    pub tool_name: Option<String>,
-    pub remaining_before_mm3: f64,
-    pub remaining_after_mm3: Option<f64>,
-    pub removed_mm3: Option<f64>,
-    pub gouge_before_mm3: Option<f64>,
-    pub gouge_after_mm3: Option<f64>,
-    pub preflight_status: Option<RestMachiningPreflightStatus>,
     pub committed: bool,
     pub notes: String,
 }
@@ -337,11 +315,8 @@ pub fn rank_and_sequence(
             candidate_index: i,
             component_id: c.component_id,
             tool_id: c.tool_id,
-            tool_name: c.tool_name.clone(),
             strategy: c.operation_kind,
             status: c.status,
-            component_volume_mm3: vol,
-            tool_diameter_mm: c.tool_diameter_mm,
             score,
             stage: RestPlanCandidateStage::Planable,
             measured_removal_mm3: None,
@@ -356,7 +331,6 @@ pub fn rank_and_sequence(
             preflight_status: None,
             reject_note: c.reject.as_ref().map(|r| r.label_de()),
             tool_change_from_previous: tool_change,
-            surface_class: c.surface_class,
         });
     }
     scored.sort_by(|a, b| {

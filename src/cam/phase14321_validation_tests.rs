@@ -366,7 +366,7 @@ fn phase14321_16_coverage_beats_shorter_path() {
             ToolpathPoint::xyz(dvec3(10.0, 0.0, 0.0), MotionType::Feed),
         ],
     );
-    let m = measure_path_metrics(&tp, 1.0);
+    let m = measure_path_metrics(&tp);
     let c = m.strategy_cost(&w);
     assert!(c > 0.0);
     let high = OccupancyCoverage::from_counts(100, 5, 0.85);
@@ -438,8 +438,8 @@ fn phase14321_19_cost_components_reproducible() {
             ToolpathPoint::xyz(dvec3(20.0, 0.0, 5.0), MotionType::Rapid),
         ],
     );
-    let a = measure_path_metrics(&tp, 2.0);
-    let b = measure_path_metrics(&tp, 2.0);
+    let a = measure_path_metrics(&tp);
+    let b = measure_path_metrics(&tp);
     assert!((a.feed_length_mm - b.feed_length_mm).abs() < 1e-12);
     assert!((a.rapid_length_mm - b.rapid_length_mm).abs() < 1e-12);
     assert_eq!(a.retracts, b.retracts);
@@ -479,7 +479,7 @@ fn phase14321_21_residual_visible_after_partial() {
 fn phase14321_22_skip_same_region_stock() {
     let mut ledger = ResidualLedger::new();
     let cov = OccupancyCoverage::from_counts(100, 5, 0.85);
-    ledger.record_cleared(7, StockVersion(1), cov, "ok");
+    ledger.record_cleared(7, StockVersion(1), cov);
     assert!(ledger.should_skip(7, StockVersion(1)));
     assert!(!ledger.should_skip(7, StockVersion(2)));
 }

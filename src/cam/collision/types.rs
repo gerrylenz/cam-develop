@@ -38,6 +38,7 @@ impl CollisionVerdict {
         matches!(self, Self::Collision | Self::Uncertain | Self::Unsupported)
     }
 
+    #[cfg(test)]
     pub fn allows_motion(self) -> bool {
         matches!(self, Self::Clear | Self::AllowedCut)
     }
@@ -50,12 +51,12 @@ pub enum AssemblyPart {
     ToolBody,
     Shaft,
     Holder,
-    ToolHolder,
     Unknown,
 }
 
 /// Collision partner role (does not reclassify material-side kinds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum CollisionPartnerKind {
     Workpiece,
     Stock,
@@ -64,8 +65,6 @@ pub enum CollisionPartnerKind {
     MaterialIsland,
     Fixture,
     MachineTable,
-    MachineObstacle,
-    KeepOut,
     UncertainGeometry,
     Unknown,
 }
@@ -80,8 +79,6 @@ impl CollisionPartnerKind {
             Self::MaterialIsland => t!("collision.partner.material_island"),
             Self::Fixture => t!("collision.partner.fixture"),
             Self::MachineTable => t!("collision.partner.machine_table"),
-            Self::MachineObstacle => t!("collision.partner.machine_obstacle"),
-            Self::KeepOut => t!("collision.partner.keep_out"),
             Self::UncertainGeometry => t!("collision.partner.uncertain_geometry"),
             Self::Unknown => t!("collision.partner.unknown"),
         }
@@ -97,10 +94,6 @@ pub struct CollisionTolerances {
     pub collision_tol_mm: f64,
     /// Tool geometry uncertainty [mm].
     pub tool_geom_tol_mm: f64,
-    /// General safety clearance [mm] (not stacked with material_side 0.75).
-    pub safety_clearance_mm: f64,
-    /// Fixture / clamp preferred clearance [mm].
-    pub fixture_clearance_mm: f64,
 }
 
 impl Default for CollisionTolerances {
@@ -109,11 +102,6 @@ impl Default for CollisionTolerances {
             model_tol_mm: 1e-3,
             collision_tol_mm: 1e-4,
             tool_geom_tol_mm: 1e-3,
-            // Deliberately 0: material_side VOID_RADIAL_MARGIN_MM (0.75) stays
-            // the sole keepout/clearance margin for void masks; this engine does
-            // not re-apply it.
-            safety_clearance_mm: 0.0,
-            fixture_clearance_mm: 0.0,
         }
     }
 }
@@ -151,19 +139,16 @@ impl ToolPose3d {
 
 /// Motion kind for AllowedCut vs Collision discrimination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum MotionContext {
     Feed,
     Rapid,
     Plunge,
-    Ramp,
-    Helix,
-    Retract,
-    Link,
     Unknown,
 }
 
 impl MotionContext {
     pub fn allows_cutting_engagement(self) -> bool {
-        matches!(self, Self::Feed | Self::Plunge | Self::Ramp | Self::Helix)
+        matches!(self, Self::Feed | Self::Plunge)
     }
 }

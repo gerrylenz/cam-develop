@@ -3,6 +3,7 @@ use crate::viewport::navigation::StandardView;
 use glam::{DMat4, DVec2, DVec3, DVec4};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum Projection {
     Perspective,
     Orthographic,

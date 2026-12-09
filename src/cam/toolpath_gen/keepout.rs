@@ -373,6 +373,7 @@ pub(crate) fn segment_hits_keepout(
 /// - **Rapid**: checked when either endpoint is below `safe_z_local` (not cleared above bosses/stock).
 ///
 /// Keep-outs already include tool radius + margin — no second radius is applied.
+#[cfg(test)]
 pub(crate) fn validate_toolpath_keepouts(
     points: &[ToolpathPoint],
     frame: &CutFrame,
@@ -386,6 +387,7 @@ pub(crate) fn validate_toolpath_keepouts(
 /// As [`validate_toolpath_keepouts`], with the obstacle top of each keep-out
 /// (cut-local Z): a move whose tool tip stays at or above it passes over the
 /// obstacle.
+#[cfg(test)]
 pub(crate) fn validate_toolpath_keepouts_heights(
     points: &[ToolpathPoint],
     frame: &CutFrame,

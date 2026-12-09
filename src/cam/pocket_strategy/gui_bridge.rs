@@ -44,7 +44,6 @@ impl PocketEngineMode {
 /// Per-operation diagnosis sourced from the real engine result (not estimated).
 #[derive(Debug, Clone)]
 pub struct PocketGuiDiagnosis {
-    pub operation_id: OperationId,
     pub toolpath_id: Option<ToolpathId>,
     pub engine_mode: PocketEngineMode,
     pub verdict: PocketMachiningVerdict,
@@ -61,7 +60,6 @@ pub struct PocketGuiDiagnosis {
     pub stock_version: u64,
     pub geometry_epoch: u64,
     pub collision_status: String,
-    pub analyze_ms: f64,
     /// Verdict of the pocket engine on its planning HeightField (planning aid;
     /// never the release authority since W1.2).
     pub engine_verdict: PocketMachiningVerdict,
@@ -123,7 +121,6 @@ impl PocketGuiDiagnosis {
     }
 
     fn from_regional(
-        op: OperationId,
         tid: ToolpathId,
         result: &PocketStrategyResult,
         reach_r: f64,
@@ -182,7 +179,6 @@ impl PocketGuiDiagnosis {
                 PocketMachiningVerdict::Uncertain | PocketMachiningVerdict::Unsupported
             );
         Self {
-            operation_id: op,
             toolpath_id: Some(tid),
             engine_mode: PocketEngineMode::Regional,
             verdict: result.verdict,
@@ -207,7 +203,6 @@ impl PocketGuiDiagnosis {
             stock_version: result.stock.version.0,
             geometry_epoch: result.region.geometry_epoch.0,
             collision_status,
-            analyze_ms: result.analyze_ms,
             engine_verdict: result.verdict,
             release_preconditions_ok: preconditions_ok,
             material_region: Some(result.region.clone()),
@@ -275,13 +270,11 @@ fn stock_model_from_session(
 ) -> PocketStockModel {
     if let Some(hf) = rest_hf {
         let occupancy = OccupancyGrid::from_heightfield(hf, budget.occupancy_resolution);
-        let virgin = occupancy.occupied_count();
         PocketStockModel {
             version: StockVersion(1),
             geometry_epoch: epoch,
             heightfield: hf.clone(),
             occupancy,
-            virgin_occupied: virgin,
             notes: vec![t!("pocket.gui.occupancy_from_session").into()],
         }
     } else {
@@ -317,7 +310,6 @@ fn axis_from_job(job: &ToolpathJobSpec) -> DVec3 {
 }
 
 fn diagnosis_rejected(
-    op: OperationId,
     mode: PocketEngineMode,
     verdict: PocketMachiningVerdict,
     message: impl Into<String>,
@@ -326,7 +318,6 @@ fn diagnosis_rejected(
     epoch: GeometryEpoch,
 ) -> PocketGuiDiagnosis {
     PocketGuiDiagnosis {
-        operation_id: op,
         toolpath_id: None,
         engine_mode: mode,
         verdict,
@@ -343,7 +334,6 @@ fn diagnosis_rejected(
         stock_version: stock.version.0,
         geometry_epoch: epoch.0,
         collision_status: "—".into(),
-        analyze_ms: 0.0,
         engine_verdict: verdict,
         release_preconditions_ok: false,
         material_region: None,
@@ -527,7 +517,7 @@ pub fn generate_pocket_for_gui(
     // carve, accept it into the session (export still gated by FullyMachined).
     let Some(pass) = result.passes.last() else {
         let mut diagnosis =
-            PocketGuiDiagnosis::from_regional(op_id, id, &result, job.tool.diameter * 0.5);
+            PocketGuiDiagnosis::from_regional(id, &result, job.tool.diameter * 0.5);
         diagnosis.toolpath_id = None;
         eprintln!(
             "POCKET_ENGINE_MODE=Regional op={} verdict={:?} exportable=false (no path)",
@@ -542,7 +532,7 @@ pub fn generate_pocket_for_gui(
         CollisionVerdict::Collision | CollisionVerdict::Uncertain | CollisionVerdict::Unsupported
     ) {
         let diagnosis =
-            PocketGuiDiagnosis::from_regional(op_id, id, &result, job.tool.diameter * 0.5);
+            PocketGuiDiagnosis::from_regional(id, &result, job.tool.diameter * 0.5);
         eprintln!(
             "POCKET_ENGINE_MODE=Regional op={} verdict={:?} collision={:?} rejected",
             op_id.0, result.verdict, pass.collision
@@ -552,7 +542,7 @@ pub fn generate_pocket_for_gui(
 
     let mut tp = pass.path.clone();
     tp.id = id;
-    let diagnosis = PocketGuiDiagnosis::from_regional(op_id, id, &result, job.tool.diameter * 0.5);
+    let diagnosis = PocketGuiDiagnosis::from_regional(id, &result, job.tool.diameter * 0.5);
     eprintln!(
         "POCKET_ENGINE_MODE=Regional op={} verdict={:?} exportable={} strategy={}",
         op_id.0, result.verdict, diagnosis.exportable, diagnosis.strategy_summary
@@ -588,7 +578,6 @@ fn classic_fallback_with_gates(
         Err(e) => {
             return PocketPathOutcome::Rejected {
                 diagnosis: diagnosis_rejected(
-                    op_id,
                     PocketEngineMode::ClassicFallback,
                     PocketMachiningVerdict::Unmachined,
                     t!("pocket.gui.classic_gen_failed", e = e),
@@ -612,7 +601,6 @@ fn classic_fallback_with_gates(
     ) {
         return PocketPathOutcome::Rejected {
             diagnosis: PocketGuiDiagnosis {
-                operation_id: op_id,
                 toolpath_id: Some(id),
                 engine_mode: PocketEngineMode::ClassicFallback,
                 verdict: if col.verdict == CollisionVerdict::Unsupported {
@@ -635,7 +623,6 @@ fn classic_fallback_with_gates(
                 stock_version: stock.version.0,
                 geometry_epoch: epoch.0,
                 collision_status: col.verdict.label_de().to_string(),
-                analyze_ms: 0.0,
                 engine_verdict: PocketMachiningVerdict::Unmachined,
                 release_preconditions_ok: false,
                 material_region: None,
@@ -652,7 +639,6 @@ fn classic_fallback_with_gates(
         Err(e) => {
             return PocketPathOutcome::Rejected {
                 diagnosis: diagnosis_rejected(
-                    op_id,
                     PocketEngineMode::ClassicFallback,
                     PocketMachiningVerdict::Uncertain,
                     t!("pocket.gui.classic_carve_rejected", e = e),
@@ -689,7 +675,6 @@ fn classic_fallback_with_gates(
     PocketPathOutcome::ClassicFallback {
         toolpath: tp,
         diagnosis: PocketGuiDiagnosis {
-            operation_id: op_id,
             toolpath_id: Some(id),
             engine_mode: PocketEngineMode::ClassicFallback,
             verdict,
@@ -710,7 +695,6 @@ fn classic_fallback_with_gates(
             stock_version: stock.version.0,
             geometry_epoch: epoch.0,
             collision_status: col.verdict.label_de().to_string(),
-            analyze_ms: 0.0,
             engine_verdict: verdict,
             release_preconditions_ok: coverage.is_some(),
             material_region: Some(region.clone()),

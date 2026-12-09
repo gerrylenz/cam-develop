@@ -17,7 +17,7 @@
 use super::candidate::CandidatePass;
 #[cfg(test)]
 use super::curvature::CurvatureReliability;
-use super::error_breakdown::{ErrorAreaBreakdown, MetricParetoReport};
+use super::error_breakdown::ErrorAreaBreakdown;
 #[cfg(test)]
 use super::error_breakdown::{breakdown_with_map, candidate_error_score, evaluate_candidate_multidim};
 use super::error_region_guide::{CandidateImpactPrognosis, ErrorRegionAnalysisReport};
@@ -150,14 +150,11 @@ pub struct AdaptivePathMetrics {
 
 #[derive(Debug, Clone)]
 pub struct AdaptivePathResult {
-    pub mode: AdaptivePathMode,
     pub toolpath: Toolpath,
-    pub classification: SlopeClassification,
     pub metrics: AdaptivePathMetrics,
     pub quality: FinishingQualityReport,
     pub envelope: EnvelopeReport,
     pub breakdown: ErrorAreaBreakdown,
-    pub last_pareto: Option<MetricParetoReport>,
     /// Phase 14.20 — diagnostic region analysis (Mode D2).
     pub error_region_analysis: Option<ErrorRegionAnalysisReport>,
     /// Phase 14.20 — diagnostic prognoses (never Accept).
@@ -380,7 +377,6 @@ pub fn plan_adaptive_ballnose_path(
     let mut candidates_rejected = 0usize;
     let mut candidates_proposed = 0usize;
     let mut pareto_notes: Vec<String> = Vec::new();
-    let mut last_pareto: Option<MetricParetoReport> = None;
     let mut error_region_analysis: Option<ErrorRegionAnalysisReport> = None;
     let mut candidate_prognoses: Vec<CandidateImpactPrognosis> = Vec::new();
 
@@ -501,7 +497,6 @@ pub fn plan_adaptive_ballnose_path(
             );
             let (_bd_b, _bd_a, pareto, regional) =
                 evaluate_candidate_multidim(&current_q, &q_try, Some(&current_env), Some(&env_try));
-            last_pareto = Some(pareto.clone());
             // Accept gate identical to Mode D (14.19) — prognosis never grants Accept.
             if pareto.accept_candidate && regional.accept_ok {
                 current_tp = tp_try;
@@ -684,7 +679,6 @@ pub fn plan_adaptive_ballnose_path(
                     Some(&current_env),
                     Some(&env_try),
                 );
-                last_pareto = Some(pareto.clone());
                 if pareto.accept_candidate && regional.accept_ok {
                     current_tp = tp_try;
                     current_q = q_try;
@@ -825,14 +819,11 @@ pub fn plan_adaptive_ballnose_path(
     let _ = CurvatureReliability::Reliable;
 
     Ok(AdaptivePathResult {
-        mode,
         toolpath,
-        classification,
         metrics,
         quality,
         envelope,
         breakdown,
-        last_pareto,
         error_region_analysis,
         candidate_prognoses,
     })

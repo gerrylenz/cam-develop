@@ -269,7 +269,7 @@ fn phase1432_10_residual_skip_same_id_version() {
     let mut ledger = ResidualLedger::new();
     let cov = OccupancyCoverage::from_counts(100, 5, 0.85);
     assert!(cov.meets_full_tolerance());
-    ledger.record_cleared(42, StockVersion(1), cov, "done");
+    ledger.record_cleared(42, StockVersion(1), cov);
     assert!(ledger.should_skip(42, StockVersion(1)));
     assert!(!ledger.should_skip(42, StockVersion(2)));
     assert!(!ledger.should_skip(99, StockVersion(1)));

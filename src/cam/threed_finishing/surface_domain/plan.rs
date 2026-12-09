@@ -1,6 +1,6 @@
 //! Surface-domain planning orchestration (Phase 14.4).
 
-use super::analyze::{SURFACE_DOMAIN_VERSION, SurfaceDomainAnalysis, analyze_brep_surfaces};
+use super::analyze::{SurfaceDomainAnalysis, analyze_brep_surfaces};
 use super::partition::{
     MachiningRegion, RegionPartition, partition_regions, region_xy_bounds, tip_allowed_in_regions,
 };
@@ -41,8 +41,8 @@ pub struct DomainTimingsMs {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct SurfaceDomainPlan {
-    pub version: String,
     pub analysis: SurfaceDomainAnalysis,
     pub partition: RegionPartition,
     pub classification: SlopeClassification,
@@ -413,7 +413,6 @@ pub fn plan_surface_domain(input: DomainPlanInput<'_>) -> Result<SurfaceDomainPl
     merged.toolpath = toolpath;
 
     Ok(SurfaceDomainPlan {
-        version: SURFACE_DOMAIN_VERSION.into(),
         analysis,
         partition,
         classification,

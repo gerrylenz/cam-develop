@@ -243,6 +243,7 @@ pub fn rest_simulation_flute_mm(_rest: &RestVolume3D, tool: &CuttingToolSpec) ->
     tool.flute_length.max(0.0)
 }
 
+#[cfg(test)]
 pub fn simulate_rest_toolpath(
     rest: &RestVolume3D,
     tp: &Toolpath,

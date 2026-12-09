@@ -87,7 +87,7 @@ pub fn section(ui: &mut egui::Ui, group: Rect, x: &mut f32, title: &str, state: 
         ui.painter().rect_stroke(
             tile.shrink(1.0),
             egui::CornerRadius::same(4),
-            egui::Stroke::new(1.5, crate::ui::theme::tokens().accent),
+            egui::Stroke::new(1.5_f32, crate::ui::theme::tokens().accent),
             egui::StrokeKind::Inside,
         );
     }

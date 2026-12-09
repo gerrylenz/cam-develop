@@ -30,7 +30,9 @@
 
 use crate::cad::geometry::RenderMeshData;
 use crate::cam::cut_frame::CutFrame;
-use crate::cam::geometry_prep::{SignedDistanceField, SpatialVolume};
+use crate::cam::geometry_prep::{SignedDistanceField};
+#[cfg(test)]
+use crate::cam::geometry_prep::{SpatialVolume};
 use crate::cam::stock::StockBox;
 use crate::cam::tool::ToolKind;
 use crate::cam::toolpath::{MotionType, Toolpath};
@@ -197,6 +199,7 @@ impl RemovalProfile {
 ///
 /// Coordinates are always **field coordinates**: CutFrame local UV/height when
 /// the backing [`HeightField`] has a frame, otherwise world XY / world Z.
+#[cfg(test)]
 pub trait RestStockQuery {
     /// Remaining top height at field (x, y), if inside the field.
     fn sample_height_xy(&self, x: f64, y: f64) -> Option<f64>;
@@ -204,16 +207,14 @@ pub trait RestStockQuery {
 
 /// Per-cell removal snapshot (Phase 9.4 cell-wise metric / diagnosis).
 #[derive(Debug, Clone, Copy)]
+#[cfg(test)]
 pub struct CellRemovalRecord {
     pub index: usize,
     pub ix: usize,
     pub iy: usize,
-    pub field_uv: (f64, f64),
     pub initial_field_z: f64,
     pub remaining_field_z: f64,
     pub drop_field_z: f64,
-    pub world_virgin: DVec3,
-    pub world_remaining: DVec3,
     pub world_z_drop: f64,
 }
 
@@ -491,6 +492,7 @@ impl HeightField {
     /// Accuracy goal (single remap): height error ≲ `0.5·min(old_cell_xy) + z_step`
     /// plus new-grid quantization. Multi-hop error grows roughly linearly with hops
     /// unless resolution is raised.
+    #[cfg(test)]
     pub fn remap_remaining_to_frame(
         &self,
         stock: &StockBox,
@@ -984,12 +986,9 @@ impl HeightField {
                         index: i,
                         ix,
                         iy,
-                        field_uv: (u, v),
                         initial_field_z: init,
                         remaining_field_z: h,
                         drop_field_z: drop,
-                        world_virgin: w_init,
-                        world_remaining: w_rem,
                         world_z_drop: (w_init.z - w_rem.z).abs(),
                     });
                 }
@@ -1035,12 +1034,9 @@ impl HeightField {
                         index: i,
                         ix,
                         iy,
-                        field_uv: (u, v),
                         initial_field_z: init,
                         remaining_field_z: h,
                         drop_field_z: (init - h).max(0.0),
-                        world_virgin: w_init,
-                        world_remaining: w_rem,
                         world_z_drop: (w_init.z - w_rem.z).abs(),
                     });
                 }
@@ -1345,6 +1341,7 @@ impl HeightField {
     }
 }
 
+#[cfg(test)]
 impl RestStockQuery for HeightField {
     fn sample_height_xy(&self, x: f64, y: f64) -> Option<f64> {
         self.sample_z(x, y)
@@ -1357,6 +1354,7 @@ impl SignedDistanceField for HeightField {
     }
 }
 
+#[cfg(test)]
 impl SpatialVolume for HeightField {
     fn contains(&self, point: DVec3) -> bool {
         self.signed_distance(point) <= 0.0

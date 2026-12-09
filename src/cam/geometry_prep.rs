@@ -104,6 +104,7 @@ pub trait SignedDistanceField: Send + Sync {
 /// Exact material queries must use
 /// [`crate::cam::octree::AdaptiveOctree::query_material_exact`] against
 /// [`crate::cam::rest_volume3d::RestVolume3D`].
+#[cfg(test)]
 pub trait SpatialVolume: Send + Sync {
     fn contains(&self, point: DVec3) -> bool;
 }

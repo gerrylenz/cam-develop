@@ -13,6 +13,7 @@ use std::path::Path;
 
 /// Phase 14.18 — lateral step policy for Parallel passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum ParallelStepMode {
     /// Global `effective_stepover` (baseline A).
     #[default]

@@ -13,7 +13,6 @@ use std::collections::HashSet;
 
 use glam::DVec3;
 
-use crate::cam::collision::types::CollisionTolerances;
 use crate::cam::collision::{
     AssemblyPart, CollisionPartnerKind, CollisionResult, CollisionVerdict, MotionContext,
     ToolAssembly, ToolPose3d,
@@ -176,12 +175,10 @@ impl RestMotionState {
         axis: DVec3,
     ) -> CollisionResult {
         let t0 = std::time::Instant::now();
-        let tol = CollisionTolerances::default();
         let mut samples = 0usize;
         let asm = ToolAssembly::from_tool(tool);
         let cone = RemovalProfile::from_tool(tool).cone_shape();
         let axis = axis.normalize_or_zero();
-        let parts: Vec<_> = asm.segments.iter().map(|s| part_of(s.component)).collect();
         let reject = |verdict, part, pos: Option<DVec3>, idx, motion, samples, reason: String| {
             CollisionResult::rejecting(
                 verdict,
@@ -194,16 +191,11 @@ impl RestMotionState {
                     pose: pos.map(|p| ToolPose3d::new(p, axis)),
                     segment_index: idx,
                     min_distance_mm: None,
-                    safety_clearance_mm: tol.safety_clearance_mm,
-                    geometry_tol_mm: tol.contact_pad_mm(),
                     reason,
                 },
                 samples,
                 0,
                 motion,
-                tol,
-                vec![t!("rest.motion_check.remaining_stock").into()],
-                parts.clone(),
                 t0.elapsed().as_secs_f64() * 1000.0,
             )
         };
@@ -288,9 +280,6 @@ impl RestMotionState {
             samples,
             0,
             MotionContext::Unknown,
-            tol,
-            vec![t!("rest.motion_check.remaining_stock").into()],
-            parts,
             t0.elapsed().as_secs_f64() * 1000.0,
         )
     }
@@ -298,7 +287,6 @@ impl RestMotionState {
 
 /// Finding of the sacrificial-plate check in the form of a collision result.
 pub fn plate_finding(segment: usize, pos: DVec3, axis: DVec3, reason: String) -> CollisionResult {
-    let tol = CollisionTolerances::default();
     CollisionResult::rejecting(
         CollisionVerdict::Collision,
         crate::cam::collision::result::CollisionHitDetail {
@@ -310,16 +298,11 @@ pub fn plate_finding(segment: usize, pos: DVec3, axis: DVec3, reason: String) ->
             pose: Some(ToolPose3d::new(pos, axis)),
             segment_index: Some(segment),
             min_distance_mm: None,
-            safety_clearance_mm: tol.safety_clearance_mm,
-            geometry_tol_mm: tol.contact_pad_mm(),
             reason,
         },
         1,
         0,
         MotionContext::Unknown,
-        tol,
-        vec![t!("rest.motion_check.plate").into()],
-        Vec::new(),
         0.0,
     )
 }

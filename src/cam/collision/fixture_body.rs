@@ -31,6 +31,7 @@ const EPS: f64 = 1e-4;
 /// Something a tool cylinder can hit.
 pub trait Obstacle {
     /// Box around the obstacle (world).
+    #[cfg(test)]
     fn bounds(&self) -> Aabb;
     /// Where a finite cylinder (flat caps; `origin` its bottom, `axis` up,
     /// `length`, `radius`) touches the obstacle: the box around the contact,
@@ -39,6 +40,7 @@ pub trait Obstacle {
 }
 
 impl Obstacle for Aabb {
+    #[cfg(test)]
     fn bounds(&self) -> Aabb {
         *self
     }
@@ -57,6 +59,7 @@ pub enum FixtureShape {
 }
 
 impl Obstacle for FixtureShape {
+    #[cfg(test)]
     fn bounds(&self) -> Aabb {
         match self {
             Self::Box(b) => *b,

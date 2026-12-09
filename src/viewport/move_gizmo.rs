@@ -118,12 +118,12 @@ pub fn draw(painter: &egui::Painter, vp: DMat4, rect: egui::Rect, origin: DVec3,
     let Some(len) = arrow_len(vp, rect, origin) else { return };
     let Some(o) = super::overlays::project(vp, origin, rect) else { return };
     if ring {
-        let w = if hot == Some(RING) { 6.0 } else { 3.5 };
+        let w = if hot == Some(RING) { 6.0 } else { 3.5_f32 };
         painter.add(egui::Shape::line(ring_points(vp, rect, origin, len), egui::Stroke::new(w, RING_COLOR)));
     }
     for i in 0..3 {
         let Some(e) = super::overlays::project(vp, origin + AXES[i] * len, rect) else { continue };
-        let w = if hot == Some(i) { 6.0 } else { 4.0 };
+        let w = if hot == Some(i) { 6.0 } else { 4.0_f32 };
         painter.line_segment([o, e], egui::Stroke::new(w, COLORS[i]));
         let dir = (e - o).normalized();
         let side = egui::vec2(-dir.y, dir.x) * 9.0;

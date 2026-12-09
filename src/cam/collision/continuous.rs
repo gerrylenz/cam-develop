@@ -162,7 +162,6 @@ fn hit_detail(
     pos: DVec3,
     pose: ToolPose3d,
     seg_i: Option<usize>,
-    tol: CollisionTolerances,
     reason: impl Into<String>,
 ) -> CollisionHitDetail {
     CollisionHitDetail {
@@ -174,8 +173,6 @@ fn hit_detail(
         pose: Some(pose),
         segment_index: seg_i,
         min_distance_mm: Some(0.0),
-        safety_clearance_mm: tol.safety_clearance_mm,
-        geometry_tol_mm: tol.contact_pad_mm(),
         reason: reason.into(),
     }
 }
@@ -204,10 +201,8 @@ pub fn check_pose_assembly(
                 solid.kind,
                 CollisionPartnerKind::Fixture
                     | CollisionPartnerKind::MachineTable
-                    | CollisionPartnerKind::MachineObstacle
                     | CollisionPartnerKind::Boss
                     | CollisionPartnerKind::MaterialIsland
-                    | CollisionPartnerKind::KeepOut
             ) {
                 CollisionVerdict::Collision
             } else {
@@ -223,7 +218,6 @@ pub fn check_pose_assembly(
                         pose.tip_mm,
                         pose,
                         seg_i,
-                        tol,
                         t!(
                             "collision.cutting_hit",
                             verdict = v.label_de(),
@@ -243,7 +237,6 @@ pub fn check_pose_assembly(
                     pose.tip_mm,
                     pose,
                     seg_i,
-                    tol,
                     t!("collision.allowed_cut_hit", name = solid.name, kind = solid.kind.label_de()),
                 ));
             }
@@ -263,7 +256,6 @@ pub fn check_pose_assembly(
                             origin,
                             pose,
                             seg_i,
-                            tol,
                             t!("collision.body_hit", name = solid.name, kind = solid.kind.label_de()),
                         )),
                         samples,
@@ -288,7 +280,6 @@ pub fn check_pose_assembly(
                             origin,
                             pose,
                             seg_i,
-                            tol,
                             t!("collision.shaft_hit", name = solid.name, kind = solid.kind.label_de()),
                         )),
                         samples,
@@ -324,7 +315,6 @@ pub fn check_pose_assembly(
                                 origin,
                                 pose,
                                 seg_i,
-                                tol,
                                 t!("collision.holder_hit", name = solid.name, kind = solid.kind.label_de()),
                             )),
                             samples,
@@ -342,10 +332,8 @@ pub fn check_pose_assembly(
             solid.kind,
             CollisionPartnerKind::Fixture
                 | CollisionPartnerKind::MachineTable
-                | CollisionPartnerKind::MachineObstacle
                 | CollisionPartnerKind::Boss
                 | CollisionPartnerKind::MaterialIsland
-                | CollisionPartnerKind::KeepOut
         ) {
             if solid_tip_path_hit(
                 solid,
@@ -366,7 +354,6 @@ pub fn check_pose_assembly(
                         pose.tip_mm,
                         pose,
                         seg_i,
-                        tol,
                         t!("collision.tip_hit", name = solid.name, kind = solid.kind.label_de()),
                     )),
                     samples,
@@ -416,8 +403,6 @@ pub fn check_segment_continuous(
                 pose: Some(start),
                 segment_index: seg_i,
                 min_distance_mm: None,
-                safety_clearance_mm: tol.safety_clearance_mm,
-                geometry_tol_mm: tol.contact_pad_mm(),
                 reason: t!("collision.axis_change").into(),
             }),
             samples: 0,
@@ -435,10 +420,8 @@ pub fn check_segment_continuous(
             solid.kind,
             CollisionPartnerKind::Fixture
                 | CollisionPartnerKind::MachineTable
-                | CollisionPartnerKind::MachineObstacle
                 | CollisionPartnerKind::Boss
                 | CollisionPartnerKind::MaterialIsland
-                | CollisionPartnerKind::KeepOut
         ) {
             continue;
         }
@@ -460,7 +443,6 @@ pub fn check_segment_continuous(
                     pos,
                     pose,
                     seg_i,
-                    tol,
                     t!(
                         "collision.tip_hit_motion",
                         t = format!("{t:.3}"),
@@ -495,8 +477,6 @@ pub fn check_segment_continuous(
                 pose: Some(start),
                 segment_index: seg_i,
                 min_distance_mm: None,
-                safety_clearance_mm: tol.safety_clearance_mm,
-                geometry_tol_mm: tol.contact_pad_mm(),
                 reason: t!(
                     "collision.segment_too_long",
                     len = format!("{travel:.3}"),

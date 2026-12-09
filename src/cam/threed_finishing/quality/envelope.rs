@@ -7,26 +7,37 @@
 //!   d_min = min_t ‖P − C(t)‖ over continuous center polylines
 //!   residual = d_min − R   (≈ scallop leftover; >0 uncovered, ≈0 contact)
 
+#[cfg(test)]
 use super::scallop::theory_scallop_mm;
 #[cfg(test)]
 use super::scallop::ball_center_from_tip;
-use super::tracks::{
-    ToolTrack, TrackReconstruction, count_feed_segments, min_dist_to_all_ball_centers,
-    reconstruct_tracks,
-};
+#[cfg(test)]
+use super::tracks::{ToolTrack, TrackReconstruction, reconstruct_tracks};
+#[cfg(test)]
+use super::tracks::{count_feed_segments, min_dist_to_all_ball_centers};
+#[cfg(test)]
 use crate::cad::occt_cyl::{brep_face_normal_samples, brep_face_solid_map};
+#[cfg(test)]
 use crate::cam::cut_frame::CutFrame;
+#[cfg(test)]
 use crate::cam::heightfield::RemovalProfile;
+#[cfg(test)]
 use crate::cam::toolpath::Toolpath;
+#[cfg(test)]
 use glam::DVec3;
+#[cfg(test)]
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::path::Path;
+#[cfg(test)]
 use std::time::Instant;
 
 /// Algorithm tag for provenance (not a quality authority).
+#[cfg(test)]
 pub const ENVELOPE_DIAGNOSTIC_VERSION: &str = "finishing.envelope.v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg(test)]
 pub enum EnvelopeCoverageClass {
     Covered,
     BoundaryCovered,
@@ -38,9 +49,11 @@ pub enum EnvelopeCoverageClass {
     ResourceLimitReached,
 }
 
+#[cfg(test)]
 impl EnvelopeCoverageClass {}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct EnvelopeLimits {
     pub max_samples_total: usize,
     pub max_samples_per_face: usize,
@@ -52,6 +65,7 @@ pub struct EnvelopeLimits {
     pub boundary_tol_mm: f64,
 }
 
+#[cfg(test)]
 impl Default for EnvelopeLimits {
     fn default() -> Self {
         Self {
@@ -66,6 +80,7 @@ impl Default for EnvelopeLimits {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg(test)]
 pub struct EnvelopeSample {
     pub point: DVec3,
     pub normal: DVec3,
@@ -81,6 +96,7 @@ pub struct EnvelopeSample {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[cfg(test)]
 pub struct EnvelopeReport {
     pub version: String,
     pub n_tracks: usize,
@@ -107,6 +123,7 @@ pub struct EnvelopeReport {
 }
 
 /// Continuous geometric residual: d_min − R.
+#[cfg(test)]
 pub fn geometric_residual_mm(d_min: f64, radius: f64) -> f64 {
     if !(d_min.is_finite() && radius.is_finite()) {
         return f64::NAN;
@@ -115,6 +132,7 @@ pub fn geometric_residual_mm(d_min: f64, radius: f64) -> f64 {
 }
 
 /// Validate BallNose profile for envelope analysis.
+#[cfg(test)]
 pub fn ballnose_envelope_supported(
     profile: RemovalProfile,
     radius: f64,
@@ -132,6 +150,7 @@ pub fn ballnose_envelope_supported(
     Ok(())
 }
 
+#[cfg(test)]
 fn classify_residual(
     residual: f64,
     limits: &EnvelopeLimits,
@@ -157,6 +176,7 @@ fn classify_residual(
 }
 
 /// Min distance / residual for one surface point against all feed-track center paths.
+#[cfg(test)]
 pub fn residual_at_point(
     tracks: &[ToolTrack],
     point: DVec3,
@@ -174,6 +194,7 @@ pub fn residual_at_point(
 /// Continuous envelope coverage on B-Rep face normal samples.
 ///
 /// `stepover_nominal` only seeds the theoretical comparison value — not Accept.
+#[cfg(test)]
 pub fn assess_ballnose_envelope(
     brep: &Path,
     toolpath: &Toolpath,

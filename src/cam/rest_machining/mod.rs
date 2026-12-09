@@ -13,6 +13,7 @@ pub mod components;
 pub mod contour_rest;
 pub mod execute;
 pub mod global_plan;
+#[cfg(test)]
 pub mod motion_coverage;
 pub mod obstacles;
 pub mod preflight;
@@ -36,7 +37,9 @@ pub use classify::{RestSurfaceClass, classify_from_features, extract_component_f
 pub use collision_accel::{begin_collision_profile, end_collision_profile, reset_shape_cache, set_shape_cache_enabled};
 #[cfg(test)]
 pub use collision_accel::{analytic_point_to_swept_cylinder_separation, axes_orientation_compatible, bump_collision_session_epoch, conservative_swept_broad_aabb, conservative_swept_cylinder_params, conservative_swept_radius_mm, cylinder_world_aabb, fixed_axis_precondition, may_skip_brep_narrow, mid_cylinder_contains_swept_sample, reset_bounding_cache, resolve_cad_bounds_world, set_envelope_endpoint_check, set_force_cutting_narrow, set_legacy_narrow_phase, set_prismatic_analytic_narrow, set_swept_lazy_subdivide, set_tight_swept_broad_phase};
-pub use components::{Connectivity, RestComponentId, RestMaterialComponent, extract_rest_components};
+pub use components::{Connectivity, RestMaterialComponent, extract_rest_components};
+#[cfg(test)]
+pub use components::RestComponentId;
 #[cfg(test)]
 pub use components::RestMaterialFingerprint;
 #[cfg(test)]

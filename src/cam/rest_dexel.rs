@@ -295,6 +295,7 @@ impl SweptCylinder {
 }
 
 /// One-off [`SweptCylinder::interval`] (tests, single rays).
+#[cfg(test)]
 pub fn swept_cylinder_interval(cx: f64, cy: f64, pa: DVec3, s: DVec3, axis: DVec3, len: f64, r2: f64) -> Option<(f64, f64)> {
     SweptCylinder::new(pa, s, axis, len, r2).interval(cx, cy)
 }

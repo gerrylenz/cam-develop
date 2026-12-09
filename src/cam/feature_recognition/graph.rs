@@ -20,7 +20,6 @@ pub struct FaceAdj {
     pub a: FaceId,
     pub b: FaceId,
     pub convexity: Convexity,
-    pub edge_mid: DVec3,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -102,7 +101,6 @@ pub fn build_face_graph(body: &CadBody) -> FaceGraph {
                     a: fa,
                     b: fb,
                     convexity,
-                    edge_mid: mid,
                 });
                 neighbors.entry(fa).or_default().push(fb);
                 neighbors.entry(fb).or_default().push(fa);

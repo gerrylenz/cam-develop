@@ -4,9 +4,8 @@
 use crate::cam::stock::StockBox;
 #[cfg(test)]
 use crate::geometry::bounding_box::Aabb;
-#[cfg(test)]
-use glam::DVec3;
 
+#[cfg(test)]
 use super::tool_sweep_reference::HighResResult;
 
 /// Max distance from cell centre to a corner (CenterInside classification uncertainty).
@@ -18,9 +17,8 @@ pub fn center_inside_e_max(hx: f64, hy: f64, hz: f64) -> f64 {
 
 /// Documented actual raster vs requested cell (Phase 12.7).
 #[derive(Debug, Clone)]
+#[cfg(test)]
 pub struct RasterResolutionInfo {
-    pub requested_cell_mm: f64,
-    pub max_cells_per_axis: usize,
     pub actual_hx_mm: f64,
     pub actual_hy_mm: f64,
     pub actual_hz_mm: f64,
@@ -35,6 +33,7 @@ pub struct RasterResolutionInfo {
     pub capped: bool,
 }
 
+#[cfg(test)]
 impl RasterResolutionInfo {
     #[cfg(test)]
     pub fn from_plan(
@@ -47,8 +46,6 @@ impl RasterResolutionInfo {
             StockBox::plan_occupancy_dims(bounds, requested_cell_mm.max(0.25), max_cells_per_axis);
         let cell_count = nx * ny * nz;
         Self {
-            requested_cell_mm,
-            max_cells_per_axis,
             actual_hx_mm: cell.x,
             actual_hy_mm: cell.y,
             actual_hz_mm: cell.z,
@@ -66,19 +63,19 @@ impl RasterResolutionInfo {
 }
 
 #[derive(Debug, Clone)]
+#[cfg(test)]
 pub struct AnalyticRefReport {
     pub label: &'static str,
     pub analytic_removed_mm3: f64,
     pub sim_removed_mm3: f64,
     pub abs_err: f64,
     pub rel_err: f64,
-    pub cell_mm: f64,
-    pub method: &'static str,
 }
 
+#[cfg(test)]
 impl AnalyticRefReport {
     #[cfg(test)]
-    pub fn flat_end_cylinder(analytic: f64, sim_removed: f64, cell_mm: f64) -> Self {
+    pub fn flat_end_cylinder(analytic: f64, sim_removed: f64) -> Self {
         let abs_err = (sim_removed - analytic).abs();
         let rel_err = if analytic > 1e-12 {
             abs_err / analytic
@@ -91,13 +88,11 @@ impl AnalyticRefReport {
             sim_removed_mm3: sim_removed,
             abs_err,
             rel_err,
-            cell_mm,
-            method: "analytic_pi_r2_flute",
         }
     }
 
     #[cfg(test)]
-    pub fn ball_nose_solid(analytic: f64, sim_removed: f64, cell_mm: f64) -> Self {
+    pub fn ball_nose_solid(analytic: f64, sim_removed: f64) -> Self {
         let abs_err = (sim_removed - analytic).abs();
         let rel_err = if analytic > 1e-12 {
             abs_err / analytic
@@ -110,33 +105,25 @@ impl AnalyticRefReport {
             sim_removed_mm3: sim_removed,
             abs_err,
             rel_err,
-            cell_mm,
-            method: "analytic_hemi_plus_flute_cylinder",
         }
     }
 }
 
 #[derive(Debug, Clone)]
+#[cfg(test)]
 pub struct HighResSweepRefReport {
-    pub label: String,
     pub reference: HighResResult,
     pub sim_removed_mm3: f64,
     pub abs_err: f64,
     pub rel_err: f64,
-    pub sim_cell_mm: [f64; 3],
-    pub sim_grid: [usize; 3],
-    pub notes: String,
 }
 
+#[cfg(test)]
 impl HighResSweepRefReport {
     #[cfg(test)]
     pub fn compare(
-        label: impl Into<String>,
         reference: HighResResult,
         sim_removed: f64,
-        sim_cell: DVec3,
-        sim_grid: [usize; 3],
-        notes: impl Into<String>,
     ) -> Self {
         let abs_err = (sim_removed - reference.removed_mm3).abs();
         let rel_err = if reference.removed_mm3 > 1e-9 {
@@ -147,20 +134,17 @@ impl HighResSweepRefReport {
             1.0
         };
         Self {
-            label: label.into(),
             reference,
             sim_removed_mm3: sim_removed,
             abs_err,
             rel_err,
-            sim_cell_mm: [sim_cell.x, sim_cell.y, sim_cell.z],
-            sim_grid,
-            notes: notes.into(),
         }
     }
 }
 
 /// Documented OCCT sweep / boolean readiness for this codebase.
 #[derive(Debug, Clone)]
+#[cfg(test)]
 pub struct OcctFeasibility {
     pub has_brep_import: bool,
     pub has_prim_cylinder_cone: bool,
@@ -171,6 +155,7 @@ pub struct OcctFeasibility {
     pub summary: &'static str,
 }
 
+#[cfg(test)]
 impl OcctFeasibility {
     #[cfg(test)]
     /// Current cam-develop native bridge inventory (Phase 12.2).

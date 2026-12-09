@@ -10,7 +10,9 @@
 //! - Midplane convention: `point >= center` selects the high child on each axis.
 //! - Root AABB containment is inclusive on all faces.
 
-use crate::cam::geometry_prep::{SignedDistanceField, SpatialVolume};
+use crate::cam::geometry_prep::{SignedDistanceField};
+#[cfg(test)]
+use crate::cam::geometry_prep::{SpatialVolume};
 use crate::cam::heightfield::HeightField;
 use crate::cam::rest_volume3d::RestVolume3D;
 use crate::geometry::bounding_box::Aabb;
@@ -34,6 +36,7 @@ pub enum NodeState {
 
 /// Exact material answer (Phase 11.3). Always mirrors [`RestVolume3D`] authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(test)]
 pub enum MaterialOccupancy {
     Occupied,
     Empty,
@@ -41,6 +44,7 @@ pub enum MaterialOccupancy {
 
 /// How an exact query was resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(test)]
 pub enum MaterialQuerySource {
     /// Leaf classified Full — safe abbreviation.
     OctreeFull,
@@ -54,13 +58,16 @@ pub enum MaterialQuerySource {
 
 /// Result of [`AdaptiveOctree::query_material_exact`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(test)]
 pub struct MaterialQueryResult {
     pub material: MaterialOccupancy,
     pub source: MaterialQuerySource,
     pub leaf: Option<NodeId>,
 }
 
+#[cfg(test)]
 impl MaterialQueryResult {
+    #[cfg(test)]
     pub fn is_occupied(&self) -> bool {
         self.material == MaterialOccupancy::Occupied
     }
@@ -68,6 +75,7 @@ impl MaterialQueryResult {
 
 /// Counters for exact-query performance (Phase 11.3).
 #[derive(Debug, Clone, Default)]
+#[cfg(test)]
 pub struct ExactQueryStats {
     pub total: usize,
     pub full_shortcuts: usize,
@@ -80,7 +88,9 @@ pub struct ExactQueryStats {
     samples_ns: Vec<u64>,
 }
 
+#[cfg(test)]
 impl ExactQueryStats {
+    #[cfg(test)]
     pub fn record(&mut self, ns: u128, source: MaterialQuerySource) {
         self.total += 1;
         self.total_ns = self.total_ns.saturating_add(ns);
@@ -96,6 +106,7 @@ impl ExactQueryStats {
         }
     }
 
+    #[cfg(test)]
     pub fn mean_ns(&self) -> f64 {
         if self.total == 0 {
             return 0.0;
@@ -103,6 +114,7 @@ impl ExactQueryStats {
         self.total_ns as f64 / self.total as f64
     }
 
+    #[cfg(test)]
     pub fn p95_ns(&self) -> u64 {
         if self.samples_ns.is_empty() {
             return 0;
@@ -116,13 +128,13 @@ impl ExactQueryStats {
 
 /// Arena node (Phase 11.1 / 11.2).
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct AdaptiveNode {
     pub bounds: Aabb,
     pub depth: u8,
     pub state: NodeState,
     pub children: Option<[NodeId; 8]>,
     pub parent: Option<NodeId>,
-    pub generation: u64,
     /// Display / legacy-query hint only.
     ///
     /// - `Full` → true, `Empty` → false
@@ -170,7 +182,6 @@ pub struct OctreeBuildMetrics {
     pub build_ms: f64,
     pub balance_ms: f64,
     pub link_ms: f64,
-    pub query_ms: f64,
     pub node_count: usize,
     pub leaf_count: usize,
     pub occupied_leaves: usize,
@@ -201,6 +212,7 @@ pub struct OctreeBuildMetrics {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct AdaptiveOctree {
     pub aabb: Aabb,
     pub max_depth: u8,
@@ -230,7 +242,6 @@ impl AdaptiveOctree {
             state: NodeState::Mixed,
             children: None,
             parent: None,
-            generation: 1,
             occupied: false,
             face_neighbors: empty_face_neighbors(),
         });
@@ -267,7 +278,6 @@ impl AdaptiveOctree {
             state: NodeState::Mixed,
             children: None,
             parent: None,
-            generation: 1,
             occupied: false,
             face_neighbors: empty_face_neighbors(),
         });
@@ -332,6 +342,7 @@ impl AdaptiveOctree {
         id
     }
 
+    #[cfg(test)]
     pub fn node(&self, id: NodeId) -> &AdaptiveNode {
         &self.nodes[id as usize]
     }
@@ -340,14 +351,17 @@ impl AdaptiveOctree {
         self.nodes.len()
     }
 
+    #[cfg(test)]
     pub fn root_id(&self) -> NodeId {
         self.root
     }
 
+    #[cfg(test)]
     pub fn nodes(&self) -> &[AdaptiveNode] {
         &self.nodes
     }
 
+    #[cfg(test)]
     pub fn is_balance_validated(&self) -> bool {
         self.metrics.balanced_2to1 && self.balance_error.is_none()
     }
@@ -387,7 +401,6 @@ impl AdaptiveOctree {
                         state: NodeState::Mixed,
                         children: None,
                         parent: Some(id),
-                        generation: self.generation,
                         occupied: false,
                         face_neighbors: empty_face_neighbors(),
                     });
@@ -443,7 +456,6 @@ impl AdaptiveOctree {
                         state: NodeState::Mixed,
                         children: None,
                         parent: Some(id),
-                        generation: self.generation,
                         occupied: false,
                         face_neighbors: empty_face_neighbors(),
                     });
@@ -660,7 +672,6 @@ impl AdaptiveOctree {
                 state,
                 children: None,
                 parent: Some(id),
-                generation: self.generation,
                 occupied,
                 face_neighbors: empty_face_neighbors(),
             });
@@ -870,6 +881,7 @@ impl AdaptiveOctree {
     ///
     /// Must not be used as exact material truth. Prefer
     /// [`Self::query_material_exact`] with a [`RestVolume3D`] reference.
+    #[cfg(test)]
     pub fn may_contain_material(&self, world_point: DVec3) -> bool {
         match self.find_leaf_id(world_point) {
             None => false,
@@ -884,6 +896,7 @@ impl AdaptiveOctree {
     ///
     /// `Full`/`Empty` leaves short-circuit; `Mixed` falls back to
     /// [`RestVolume3D::contains_world`]. Never treats `occupied` hint as Full.
+    #[cfg(test)]
     pub fn query_material_exact(
         &self,
         rest_volume: &RestVolume3D,
@@ -893,6 +906,7 @@ impl AdaptiveOctree {
     }
 
     /// Like [`Self::query_material_exact`] while accumulating [`ExactQueryStats`].
+    #[cfg(test)]
     pub fn query_material_exact_stats(
         &self,
         rest_volume: &RestVolume3D,
@@ -907,6 +921,7 @@ impl AdaptiveOctree {
         result
     }
 
+    #[cfg(test)]
     fn query_material_exact_inner(
         &self,
         rest_volume: &RestVolume3D,
@@ -976,6 +991,7 @@ impl AdaptiveOctree {
     }
 
     /// Determinism fingerprint: leaf count + sorted leaf center/state hash.
+    #[cfg(test)]
     pub fn structure_fingerprint(&self) -> u64 {
         let mut leaves: Vec<(u8, i64, i64, i64, u8, u8)> = Vec::new();
         for n in &self.nodes {
@@ -1021,6 +1037,7 @@ impl AdaptiveOctree {
     ///
     /// This does **not** require the leaf to be `Full` — Mixed leaves with
     /// `occupied=true` are acceptable.
+    #[cfg(test)]
     pub fn occupancy_understate_count(&self, vol: &RestVolume3D) -> usize {
         let mut bad = 0usize;
         for iz in 0..vol.nz {
@@ -1041,6 +1058,7 @@ impl AdaptiveOctree {
     }
 
     /// Count leaves wrongly stored as Full when occupancy reference is Mixed.
+    #[cfg(test)]
     pub fn false_full_leaf_count(&self, vol: &RestVolume3D) -> usize {
         let mut bad = 0usize;
         for n in &self.nodes {
@@ -1058,6 +1076,7 @@ impl AdaptiveOctree {
     }
 
     /// Child AABBs of `id` cover parent without gaps/overlaps (interior).
+    #[cfg(test)]
     pub fn children_cover_parent(&self, id: NodeId) -> bool {
         let n = &self.nodes[id as usize];
         let Some(ch) = n.children else {
@@ -1092,6 +1111,7 @@ impl AdaptiveOctree {
         true
     }
 
+    #[cfg(test)]
     pub fn validate_partitions(&self) -> bool {
         for (i, n) in self.nodes.iter().enumerate() {
             if n.children.is_some() && !self.children_cover_parent(i as NodeId) {
@@ -1102,6 +1122,7 @@ impl AdaptiveOctree {
     }
 
     /// Parent/child consistency, no orphans relative to root, no cycles.
+    #[cfg(test)]
     pub fn validate_parent_child_graph(&self) -> bool {
         if self.nodes.is_empty() {
             return false;
@@ -1144,6 +1165,7 @@ impl AdaptiveOctree {
     }
 
     /// Face-neighbor lists are symmetric and IDs valid.
+    #[cfg(test)]
     pub fn validate_face_neighbor_symmetry(&self) -> bool {
         let opp = [1u8, 0, 3, 2, 5, 4];
         for (i, n) in self.nodes.iter().enumerate() {
@@ -1175,6 +1197,7 @@ impl AdaptiveOctree {
 ///
 /// `eps = max(ABS_FLOOR, REL * scale)` where `scale` covers extents and
 /// absolute coordinates. Compensates rounding only.
+#[cfg(test)]
 pub fn face_contact_eps(a: &Aabb, b: &Aabb) -> f64 {
     face_contact_eps_for_bounds(a, b)
 }
@@ -1290,6 +1313,7 @@ fn aabb_contains_inclusive(bb: &Aabb, p: DVec3) -> bool {
         && p.z <= bb.max.z
 }
 
+#[cfg(test)]
 fn point_on_aabb_boundary(p: DVec3, bb: &Aabb) -> bool {
     let eps = face_contact_eps_for_bounds(bb, bb);
     let dx = (p.x - bb.min.x).abs().min((bb.max.x - p.x).abs());
@@ -1419,6 +1443,7 @@ fn dist_inside_aabb(p: DVec3, bb: &Aabb) -> f64 {
         .min(bb.max.z - p.z)
 }
 
+#[cfg(test)]
 impl SpatialVolume for AdaptiveOctree {
     /// **Conservative** broadphase query — delegates to
     /// [`AdaptiveOctree::may_contain_material`].

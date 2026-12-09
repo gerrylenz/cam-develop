@@ -19,12 +19,14 @@ pub(crate) use region::{
 };
 
 /// Phase 13.13 — Contour rest prep reuses planner parallel offset (no centroid shrink).
-pub use poly_offset::{offset_closed_xy_inward_multi, offset_closed_xy_inward_multi_miter, offset_closed_xy_multi};
+pub use poly_offset::{offset_closed_xy_inward_multi_miter, offset_closed_xy_multi};
+#[cfg(test)]
+pub use poly_offset::offset_closed_xy_inward_multi;
 
 use crate::cam::feature::FeatureKind;
 use crate::cam::heightfield::HeightField;
 use crate::cam::operations::{LeadStrategy, OperationKind};
-use crate::cam::toolpath::{MotionType, ProgramStop, SpindleState, Toolpath, ToolpathPoint};
+use crate::cam::toolpath::{MotionType, SpindleState, Toolpath, ToolpathPoint};
 use crate::cam::toolpath_job::ToolpathJobSpec;
 use crate::scene::object_id::ToolpathId;
 use glam::DVec3;
@@ -866,6 +868,7 @@ pub(crate) fn face_zigzag_unfiltered_with_rest(
 ///
 /// Retracts and Rapid links are computed in [`CutFrame`] (local Z = tool axis),
 /// then converted to world — never by mutating world-Z alone.
+#[cfg(test)]
 pub(crate) fn filter_path_material_engagement(
     points: &mut Vec<ToolpathPoint>,
     frame: &CutFrame,

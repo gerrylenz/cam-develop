@@ -1169,7 +1169,6 @@ pub struct RefinementPass {
 #[derive(Debug, Clone)]
 pub struct GlobalRetessellationOutcome {
     pub kind: RefinementKind,
-    pub source_mesh_id: MeshId,
     pub passes: Vec<RefinementPass>,
     /// Last accepted new mesh (`None` if no pass was accepted).
     pub result: Option<DerivedMesh>,
@@ -1258,7 +1257,6 @@ pub fn run_bounded_global_retessellation(
     };
     Ok(GlobalRetessellationOutcome {
         kind: RefinementKind::GlobalRetessellation,
-        source_mesh_id: source.mesh_id,
         passes,
         result: current,
         stop,

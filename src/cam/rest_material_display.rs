@@ -65,6 +65,7 @@ pub fn remaining_fraction(r3: &RestVolume3D) -> f64 {
 /// Legacy aliases: `virgin_ms` ≡ `rest3d_virgin_ms`, `carve_ms` ≡ `rest3d_carve_ms`,
 /// `heightfield_ms` ≡ `hf_reset_ms + hf_carve_ms`.
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct SeekRebuildProfile {
     /// RestVolume3D::from_stock (same-pass).
     pub rest3d_virgin_ms: f64,
@@ -97,11 +98,6 @@ pub struct SeekRebuildProfile {
     pub mesh_ms: f64,
     /// GPU upload wall time when measured in-process; else not measured (`None` → 0 + flag).
     pub gpu_upload_ms: f64,
-    pub gpu_upload_measured: bool,
-    pub scene_sync_ms: f64,
-    pub scene_sync_measured: bool,
-    pub ui_update_ms: f64,
-    pub ui_update_measured: bool,
     /// Sum of exclusive instrumented sections (must ≈ total within slack).
     pub accounted_ms: f64,
     /// total − accounted (must be explained or near zero).
@@ -116,12 +112,7 @@ pub struct SeekRebuildProfile {
     pub occupied: usize,
     pub virgin_occupied: usize,
     pub remaining_mm3: f64,
-    pub removed_mm3: f64,
-    pub mesh_verts: usize,
-    pub mesh_indices: usize,
     pub display: RestMaterialDisplayKind,
-    pub cell_capped: bool,
     pub actual_cell_mm: [f64; 3],
     pub grid: [usize; 3],
-    pub wanted_cell_mm: f64,
 }

@@ -1,22 +1,17 @@
 //! Phase 14.30 — FeedCollisionRegion from 14.28 collision analysis.
 
-use crate::cam::collision::{AssemblyPart, CollisionPartnerKind, CollisionVerdict};
+use crate::cam::collision::{CollisionPartnerKind, CollisionVerdict};
 use crate::cam::path_repair::CollisionAnalysis;
 use crate::cam::toolpath::{MotionType, Toolpath};
 
-use super::types::{RegionEndpoints, RegionPrecision};
+use super::types::RegionEndpoints;
 
 #[derive(Debug, Clone)]
 pub struct FeedCollisionRegion {
     pub segment_index: usize,
-    pub segment_index_end: usize,
     pub endpoints: RegionEndpoints,
     pub partner: CollisionPartnerKind,
-    pub partner_name: String,
-    pub tool_part: AssemblyPart,
     pub original_verdict: CollisionVerdict,
-    pub precision: RegionPrecision,
-    pub reason: String,
     /// Feed length [mm] of original path inside this region (coverage denominator).
     pub original_feed_mm: f64,
 }
@@ -38,24 +33,14 @@ impl FeedCollisionRegion {
             0.0
         };
         // Exact if we have a positional hit on this segment; else conservative.
-        let precision = if hit.position_mm.is_some() {
-            RegionPrecision::Exact
-        } else {
-            RegionPrecision::Conservative
-        };
         Some(Self {
             segment_index: seg,
-            segment_index_end: seg,
             endpoints: RegionEndpoints {
                 entry_mm: entry,
                 exit_mm: exit,
             },
             partner: hit.partner,
-            partner_name: hit.partner_name.clone(),
-            tool_part: hit.tool_part,
             original_verdict: hit.original_verdict,
-            precision,
-            reason: hit.reason.clone(),
             original_feed_mm: feed_mm,
         })
     }

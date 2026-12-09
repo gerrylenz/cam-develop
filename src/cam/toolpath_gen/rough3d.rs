@@ -475,30 +475,6 @@ fn area(region: &[Ring]) -> f64 {
     region.iter().map(|r| super::poly_offset::signed_area(r)).sum()
 }
 
-/// Is `p` inside the region (even-odd over its rings)?
-fn inside(region: &[Ring], p: (f64, f64)) -> bool {
-    region.iter().filter(|r| super::region::point_in_poly(p.0, p.1, r)).count() % 2 == 1
-}
-
-/// Nearest point to `p` on the rings (closed).
-fn nearest(rings: &[Ring], p: (f64, f64)) -> Option<(f64, f64)> {
-    let mut best: Option<((f64, f64), f64)> = None;
-    for r in rings {
-        for i in 0..r.len() {
-            let (a, b) = (r[i], r[(i + 1) % r.len()]);
-            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            let l2 = dx * dx + dy * dy;
-            let t = if l2 > 1e-18 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            let q = (a.0 + t * dx, a.1 + t * dy);
-            let d = (q.0 - p.0).hypot(q.1 - p.1);
-            if best.is_none_or(|(_, bd)| d < bd) {
-                best = Some((q, d));
-            }
-        }
-    }
-    best.map(|(q, _)| q)
-}
-
 /// Tool-centre rings of one intermediate level, outermost first; the first
 /// set touches nothing (the start beside the material). Around the terrace
 /// at the radius (+ pad) and whole stepovers beyond it, out to where the

@@ -47,12 +47,16 @@
 //! large radii cannot open gaps larger than the voxel grid.
 
 use crate::cad::geometry::RenderMeshData;
-use crate::cam::geometry_prep::{SignedDistanceField, SpatialVolume};
+use crate::cam::geometry_prep::{SignedDistanceField};
+#[cfg(test)]
+use crate::cam::geometry_prep::{SpatialVolume};
 use crate::cam::heightfield::RemovalProfile;
 use crate::cam::stock::StockBox;
 use crate::cam::toolpath::{MotionType, Toolpath};
 use crate::geometry::bounding_box::Aabb;
-use crate::scene::object_id::{BodyId, MeshId};
+use crate::scene::object_id::MeshId;
+#[cfg(test)]
+use crate::scene::object_id::BodyId;
 use glam::{DVec3, dvec3};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -220,6 +224,7 @@ fn quantize_dvec3(p: DVec3) -> [i64; 3] {
 
 /// How a voxel is classified against the analytic tool volume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum VoxelCarveClass {
     /// Remove when cell **center** is inside the tool (default).
     #[default]
@@ -1975,6 +1980,7 @@ impl RestVolume3D {
 
     /// Voxel boundary mesh of `occupied[]` (cell faces only) — the pre-M42
     /// display, kept for occupancy diagnostics.
+    #[cfg(test)]
     pub fn to_voxel_render_mesh(&self, mesh_id: MeshId) -> RenderMeshData {
         let mut vertices: Vec<DVec3> = Vec::new();
         let mut normals: Vec<DVec3> = Vec::new();
@@ -2084,6 +2090,7 @@ impl RestVolume3D {
     }
 
     /// Topology / quality stats for the greedy boundary mesh (Phase 10.2).
+    #[cfg(test)]
     pub fn mesh_topology_stats(&self, mesh: &RenderMeshData) -> MeshTopologyStats {
         let n_verts = mesh.vertices.len();
         let n_tris = mesh.indices.len() / 3;
@@ -2158,7 +2165,6 @@ impl RestVolume3D {
             degenerate_tris: degenerate,
             boundary_edges: boundary,
             non_manifold_edges: non_manifold,
-            index_count: mesh.indices.len(),
             indices_valid: mesh.indices.iter().all(|&i| (i as usize) < n_verts)
                 && mesh.indices.len() % 3 == 0,
         }
@@ -2197,6 +2203,7 @@ impl RestVolume3D {
 
 /// Greedy occupancy boundary mesh statistics (Phase 10.2).
 #[derive(Debug, Clone, Copy)]
+#[cfg(test)]
 pub struct MeshTopologyStats {
     pub vertices: usize,
     pub triangles: usize,
@@ -2204,7 +2211,6 @@ pub struct MeshTopologyStats {
     pub degenerate_tris: usize,
     pub boundary_edges: usize,
     pub non_manifold_edges: usize,
-    pub index_count: usize,
     pub indices_valid: bool,
 }
 
@@ -2363,6 +2369,7 @@ pub fn point_in_ball_nose(
     point_in_finite_cylinder(p, centre, far, radius_hit_sq)
 }
 
+#[cfg(test)]
 impl SpatialVolume for RestVolume3D {
     fn contains(&self, point: DVec3) -> bool {
         self.contains_world(point)

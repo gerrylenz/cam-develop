@@ -2,7 +2,7 @@
 //! tool choice and the tool assembly profile.
 
 use crate::cam::rest_machining::accessibility::ToolAssemblyProfile;
-use crate::cam::tool::{CuttingToolSpec, ToolKind};
+use crate::cam::tool::CuttingToolSpec;
 use crate::scene::object_id::ToolId;
 
 fn necked(d: f64, l2: f64, l3: f64, neck: Option<f64>) -> CuttingToolSpec {

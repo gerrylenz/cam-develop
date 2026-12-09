@@ -49,10 +49,6 @@ pub enum Connectivity {
     /// Face-adjacent only (production default for Phase 13.1).
     #[default]
     Faces6,
-    /// Prepared for later validation — not production default.
-    Edges18,
-    /// Prepared for later validation — not production default.
-    Corners26,
 }
 
 impl Connectivity {
@@ -67,54 +63,6 @@ impl Connectivity {
                 (0, 0, -1),
             ],
             // Prepared only — must not change production without separate validation.
-            Self::Edges18 => &[
-                (1, 0, 0),
-                (-1, 0, 0),
-                (0, 1, 0),
-                (0, -1, 0),
-                (0, 0, 1),
-                (0, 0, -1),
-                (1, 1, 0),
-                (1, -1, 0),
-                (-1, 1, 0),
-                (-1, -1, 0),
-                (1, 0, 1),
-                (1, 0, -1),
-                (-1, 0, 1),
-                (-1, 0, -1),
-                (0, 1, 1),
-                (0, 1, -1),
-                (0, -1, 1),
-                (0, -1, -1),
-            ],
-            Self::Corners26 => &[
-                (1, 0, 0),
-                (-1, 0, 0),
-                (0, 1, 0),
-                (0, -1, 0),
-                (0, 0, 1),
-                (0, 0, -1),
-                (1, 1, 0),
-                (1, -1, 0),
-                (-1, 1, 0),
-                (-1, -1, 0),
-                (1, 0, 1),
-                (1, 0, -1),
-                (-1, 0, 1),
-                (-1, 0, -1),
-                (0, 1, 1),
-                (0, 1, -1),
-                (0, -1, 1),
-                (0, -1, -1),
-                (1, 1, 1),
-                (1, 1, -1),
-                (1, -1, 1),
-                (1, -1, -1),
-                (-1, 1, 1),
-                (-1, 1, -1),
-                (-1, -1, 1),
-                (-1, -1, -1),
-            ],
         }
     }
 }
@@ -141,12 +89,10 @@ pub struct RestMaterialComponent {
 }
 
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ComponentExtractReport {
     pub components: Vec<RestMaterialComponent>,
     pub extract_ms: f64,
-    pub remaining_seed_cells: usize,
-    pub skipped_non_remaining: usize,
-    pub boundary_uncertain_touched: usize,
     pub cell_list_bytes: usize,
 }
 
@@ -181,8 +127,6 @@ pub fn extract_rest_components(
     let fp = RestMaterialFingerprint::from_comparison(cmp);
     let mut visited = vec![false; n];
     let mut components = Vec::new();
-    let mut skipped = 0usize;
-    let mut boundary_touched = 0usize;
     let offsets = connectivity.offsets();
     let cell = rest.cell_size();
     let cell_vol = rest.cell_volume_mm3();
@@ -191,7 +135,6 @@ pub fn extract_rest_components(
         let class = StockDeviationClass::from_u8(cmp.cell_classes[linear])
             .unwrap_or(StockDeviationClass::BoundaryUncertain);
         if !class.is_rest_machining_source() {
-            skipped += 1;
             continue;
         }
         if visited[linear] {
@@ -224,7 +167,6 @@ pub fn extract_rest_components(
                 let jc = StockDeviationClass::from_u8(cmp.cell_classes[j])
                     .unwrap_or(StockDeviationClass::BoundaryUncertain);
                 if jc == StockDeviationClass::BoundaryUncertain {
-                    boundary_touched += 1;
                     // Do not absorb uncertain cells into Rest components.
                     continue;
                 }
@@ -250,9 +192,6 @@ pub fn extract_rest_components(
 
     let cell_list_bytes: usize = components.iter().map(|c| c.cell_indices.len() * 8).sum();
     Ok(ComponentExtractReport {
-        remaining_seed_cells: cmp.remaining_material_cells,
-        skipped_non_remaining: skipped,
-        boundary_uncertain_touched: boundary_touched,
         cell_list_bytes,
         extract_ms: t0.elapsed().as_secs_f64() * 1000.0,
         components,
@@ -316,7 +255,6 @@ mod tests {
     use glam::dvec3;
 
     fn dummy_cmp(rest: &RestVolume3D, classes: Vec<u8>) -> RestMaterialComparison {
-        let cell = rest.cell_size();
         let n_rem = classes
             .iter()
             .filter(|&&c| c == StockDeviationClass::RemainingMaterial as u8)
@@ -342,13 +280,9 @@ mod tests {
             outside_original_stock_cells: 0,
             remaining_material_volume: n_rem as f64 * rest.cell_volume_mm3(),
             gouge_volume: 0.0,
-            correct_material_volume: 0.0,
-            correctly_removed_volume: 0.0,
             insufficient_stock_volume: 0.0,
             boundary_uncertain_volume: 0.0,
-            outside_original_stock_volume: 0.0,
             cell_volume_mm3: rest.cell_volume_mm3(),
-            actual_cell_mm: [cell.x, cell.y, cell.z],
             grid: [rest.nx, rest.ny, rest.nz],
             e_max_mm: 0.0,
             classified_cells: classes.len(),

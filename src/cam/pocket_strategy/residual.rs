@@ -15,7 +15,6 @@ pub struct ResidualKey {
 pub struct ResidualEntry {
     pub coverage: OccupancyCoverage,
     pub skipped: bool,
-    pub note: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -45,7 +44,6 @@ impl ResidualLedger {
         region_id: u64,
         stock_version: StockVersion,
         coverage: OccupancyCoverage,
-        note: impl Into<String>,
     ) {
         let key = ResidualKey {
             region_id,
@@ -57,7 +55,6 @@ impl ResidualLedger {
             ResidualEntry {
                 coverage,
                 skipped,
-                note: note.into(),
             },
         );
     }
@@ -66,7 +63,6 @@ impl ResidualLedger {
         &mut self,
         region_id: u64,
         stock_version: StockVersion,
-        note: impl Into<String>,
     ) {
         let key = ResidualKey {
             region_id,
@@ -77,7 +73,6 @@ impl ResidualLedger {
             ResidualEntry {
                 coverage: OccupancyCoverage::from_counts(0, 0, 0.85),
                 skipped: true,
-                note: note.into(),
             },
         );
     }

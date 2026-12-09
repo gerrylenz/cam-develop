@@ -1383,7 +1383,7 @@ mod tests {
             .unwrap();
         let n = op.tool_id.unwrap().0 as u32;
         let holder = s.cam.tool_library.holders[0].name.clone();
-        let mut apply = |s: &mut AppState, stick: f64, shank: f64| {
+        let apply = |s: &mut AppState, stick: f64, shank: f64| {
             s.tool_table.pick = s
                 .cam
                 .tool_library

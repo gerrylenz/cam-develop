@@ -47,8 +47,8 @@ impl IndependentEngageReference {
 
 /// Configured vs geometric engage quantities — never treated as synonyms.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct EngageTerms {
-    pub tool_diameter_mm: f64,
     pub tool_radius_mm: f64,
     pub configured_max_engage_mm: f64,
     pub job_stepover_mm: f64,
@@ -58,12 +58,10 @@ pub struct EngageTerms {
 
 /// Result of an independent engage assessment.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct EngageAuditResult {
-    pub terms: EngageTerms,
     /// Measured or conservative-upper radial material engagement [mm].
     pub radial_engage_mm: f64,
-    /// True when `radial_engage_mm` is a conservative upper bound, not exact.
-    pub is_conservative_upper_bound: bool,
     pub ref_kind: EngageRefKind,
     pub error_bound_mm: f64,
     pub limit_mm: f64,
@@ -86,9 +84,6 @@ pub struct AdaptiveCandidateFilterStats {
     pub candidates_rejected_invalid: usize,
     pub z_bands_before: usize,
     pub z_bands_after: usize,
-    pub components_touched: usize,
-    pub guides_before: usize,
-    pub guides_after: usize,
 }
 
 /// Planner loop/step relations **without** calling `adaptive_max_engage_mm`.
@@ -113,7 +108,6 @@ pub fn engage_terms_from_configured(
     let loop_r = geometric_loop_radius_from_engage_mm(engage);
     let so = geometric_guide_stepover_from_engage_mm(engage);
     EngageTerms {
-        tool_diameter_mm,
         tool_radius_mm: r,
         configured_max_engage_mm: engage,
         job_stepover_mm: engage,
@@ -126,6 +120,7 @@ pub fn engage_terms_from_configured(
 ///
 /// Returns a **conservative upper bound**: max extent of occupied material from the
 /// tool axis within the tool radius (angular samples). Does not call planner helpers.
+#[cfg(test)]
 pub fn independent_disk_radial_engage_upper_mm(
     rest: &RestVolume3D,
     tip: DVec3,
@@ -163,6 +158,7 @@ pub fn independent_disk_radial_engage_upper_mm(
 ///
 /// Conservative: radial engagement ≤ min(R, distance between consecutive guide centers)
 /// when the prior pass left a wall; exact chip thickness is not claimed.
+#[cfg(test)]
 pub fn independent_trochoid_guide_engage_upper_mm(
     guide_centers_xy: &[(f64, f64)],
     tool_radius_mm: f64,
@@ -179,6 +175,7 @@ pub fn independent_trochoid_guide_engage_upper_mm(
     (max_d.min(tool_radius_mm * 2.0).min(tool_radius_mm), true)
 }
 
+#[cfg(test)]
 pub fn audit_engage(
     terms: EngageTerms,
     radial_engage_mm: f64,
@@ -203,7 +200,6 @@ pub fn audit_engage_with_ref(
     let limit = terms.configured_max_engage_mm;
     let delta = radial_engage_mm - limit;
     let mut notes = Vec::new();
-    let is_conservative_upper_bound = matches!(kind, EngageRefKind::ConservativeUpperBound);
     match kind {
         EngageRefKind::ExactReference => {
             notes.push("radial_engage ExactReference".into());
@@ -240,9 +236,7 @@ pub fn audit_engage_with_ref(
         EngageRefKind::ExactReference => upper <= limit + tolerance_mm,
     };
     EngageAuditResult {
-        terms,
         radial_engage_mm,
-        is_conservative_upper_bound,
         ref_kind: kind,
         error_bound_mm,
         limit_mm: limit,
@@ -431,6 +425,7 @@ fn wall_distance_ae_at_tip(
 /// Exact closed-form radial engage for a vertical planar wall (synthetic tests).
 ///
 /// Wall at `wall_x`, tool axis at `tip_x`, cutting in +X. `ae = clamp(R − (wall_x − tip_x), 0, 2R)`.
+#[cfg(test)]
 pub fn exact_planar_wall_engage_mm(tip_x: f64, wall_x: f64, tool_radius_mm: f64) -> f64 {
     let gap = wall_x - tip_x;
     (tool_radius_mm - gap).clamp(0.0, 2.0 * tool_radius_mm)
@@ -913,6 +908,7 @@ pub fn feed_tips(tp: &Toolpath) -> Vec<DVec3> {
 /// Loops = runs of ≥8 consecutive Feed points; centre = mean XY.
 /// Only spacings in `(0.15, max_local_mm]` count — larger jumps are row/Z retracts, not engage.
 /// Returns `None` when no local pair is found.
+#[cfg(test)]
 pub fn estimate_trochoid_guide_spacing_mm(tp: &Toolpath) -> Option<f64> {
     estimate_trochoid_guide_spacing_capped_mm(tp, 5.0)
 }
@@ -1043,6 +1039,7 @@ pub fn preflight_adaptive_engage_gate(
 }
 
 /// Count trochoid loops (= Feed runs with ≥8 points).
+#[cfg(test)]
 pub fn count_trochoid_loops(tp: &Toolpath) -> usize {
     let mut n = 0usize;
     let mut run = 0usize;

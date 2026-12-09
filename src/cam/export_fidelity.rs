@@ -197,6 +197,7 @@ pub fn wcs_frames_equivalent(a: &WcsFrame, b: &WcsFrame) -> bool {
 /// is emitted from WCS points only (no second `world_to_wcs`). Validation seals
 /// the object; fields are not mutated afterward.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct PreparedExport {
     name: String,
     path_id: ToolpathId,
@@ -317,6 +318,7 @@ impl PreparedExport {
     pub fn cam_job_fingerprint(&self) -> Option<CamJobFingerprint> {
         self.cam_job_fingerprint
     }
+    #[cfg(test)]
     pub fn is_validated(&self) -> bool {
         self.validated
     }
@@ -442,6 +444,7 @@ pub fn back_transform_parsed_to_world(
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg(test)]
 pub struct ExportRoundtripReport {
     pub point_count: usize,
     pub rapid_count: usize,

@@ -647,6 +647,7 @@ impl CamEngine {
         self.run_automatic_plan_with_stock(tools, origin_hint, None)
     }
 
+    #[cfg(test)]
     pub fn run_automatic_plan_with_stock(
         &mut self,
         tools: &[CuttingToolSpec],
@@ -748,6 +749,7 @@ impl CamEngine {
     /// Operations of these features are replaced; all others stay. Strategies
     /// that do not fit a feature are refused with a reason (findings).
     /// 3D-Schlichten has no automatic roughing: one finishing operation each.
+    #[cfg(test)]
     pub fn run_scoped_plan(
         &mut self,
         tools: &[CuttingToolSpec],

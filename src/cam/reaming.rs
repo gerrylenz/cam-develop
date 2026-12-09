@@ -15,7 +15,7 @@
 //! (usual values of the reamer makers; above 0.5 mm the reamer is
 //! overloaded, below 0.05 mm it rubs instead of cutting.)
 
-use crate::cam::feature::{CamFeature, FeatureKind};
+use crate::cam::feature::CamFeature;
 use crate::cam::operations::{CamOperation, OperationKind};
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
 use crate::scene::object_id::OperationId;
@@ -159,11 +159,6 @@ pub fn ring_of(job: &crate::cam::toolpath_job::ToolpathJobSpec) -> Option<crate:
         r_in: (r - 0.5 * MAX_ALLOWANCE_MM).max(0.0),
         r_out: r,
     })
-}
-
-/// A reaming operation suits this feature: a bore (not a boss).
-pub fn suits(feature: &CamFeature) -> bool {
-    feature.kind == FeatureKind::Hole
 }
 
 #[cfg(test)]

@@ -10,7 +10,6 @@ use glam::DVec3;
 #[derive(Debug, Clone)]
 pub struct AppendStats {
     pub added_tracks: usize,
-    pub added_feed_segments: usize,
     pub added_feed_length_mm: f64,
 }
 
@@ -147,7 +146,6 @@ pub fn append_candidate_passes(
         tp,
         AppendStats {
             added_tracks,
-            added_feed_segments: added_segs,
             added_feed_length_mm: added_len,
         },
     )

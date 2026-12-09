@@ -10,8 +10,6 @@ pub struct PathRepairCandidate {
     pub path: Toolpath,
     pub score: CandidateScore,
     pub notes: Vec<String>,
-    /// Segment indices in the *original* path that were replaced.
-    pub replaced_original_segments: Vec<usize>,
 }
 
 impl PathRepairCandidate {}

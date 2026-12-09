@@ -27,14 +27,10 @@ pub mod metrics {
     /// SVG ribbon icons (SolidCraft style): a little larger than the painted glyphs.
     pub const ICON_SVG: f32 = 30.0;
     pub const RADIUS_SM: u8 = 3;
-    #[cfg(test)]
-    pub const RADIUS_MD: u8 = 5;
     /// Card corner radius for floating shell panels.
     pub const RADIUS_LG: u8 = 10;
     /// Gap from window edge to floating cards and between cards.
     pub const SHELL_GAP: f32 = 8.0;
-    /// Side cards keep at least this many pixels clear above the status bar.
-    pub const CARD_BOTTOM_MARGIN: f32 = 10.0;
     /// Minimum content height for browser / properties cards.
     pub const CARD_MIN_HEIGHT: f32 = 120.0;
     pub const FONT_CAPTION: f32 = 11.5;
@@ -45,6 +41,7 @@ pub mod metrics {
 
 /// UI-Farbtokens „Werkstatt“.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ThemeTokens {
     pub app_bar: Color32,
     pub app_bar_text: Color32,

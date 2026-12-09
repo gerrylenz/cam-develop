@@ -191,13 +191,12 @@ pub struct ClassicalExportAssessment {
 
 /// GUI / report snapshot after classical Swept + Coverage (Phase 13.30).
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ClassicalExportDiagnosis {
     pub gui_status: String,
     pub release: ReleaseClass,
     pub collision: CollisionStatus,
-    pub assessment: SafetyAssessment,
     pub swept_segments: Option<usize>,
-    pub swept_subdivisions: Option<usize>,
     pub obstacle_name: Option<String>,
     pub collision_component: Option<String>,
     pub uncertainty: Option<String>,
@@ -238,9 +237,7 @@ impl ClassicalExportDiagnosis {
             gui_status,
             release,
             collision: verdict.collision_status,
-            assessment: verdict.assessment,
             swept_segments: swept.map(|s| s.checked_segments),
-            swept_subdivisions: swept.map(|s| s.checked_subdivisions),
             obstacle_name: swept.and_then(|s| s.obstacle_name.clone()),
             collision_component: swept
                 .and_then(|s| s.collision_component.map(|c| format!("{c:?}"))),

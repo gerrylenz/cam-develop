@@ -562,11 +562,4 @@ impl CuttingToolSpec {
         (self.diameter * 0.5 * 1.8).max(self.diameter * 0.5 + 1.0)
     }
 
-    pub fn holder_length(&self) -> f64 {
-        if let Some(m) = &self.mount {
-            return m.holder_length();
-        }
-        // No holder given: none is assumed (nothing to check).
-        0.0
-    }
 }

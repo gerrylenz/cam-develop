@@ -251,7 +251,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             // Lying round stock: its values as a list (the sketch shows Z).
             let name = ["X", "Y", "Z"][axis_k];
             egui::Grid::new("round_across").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                let mut row = |ui: &mut egui::Ui, label: &str, v: &mut f64, tip: &str| {
+                let row = |ui: &mut egui::Ui, label: &str, v: &mut f64, tip: &str| {
                     ui.label(label).on_hover_text(tip);
                     ui.add(egui::DragValue::new(v).range(0.0..=1000.0).speed(0.1).suffix(" mm")).on_hover_text(tip);
                     ui.end_row();

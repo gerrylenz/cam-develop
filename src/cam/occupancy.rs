@@ -5,6 +5,7 @@
 //! a cell is occupied when its center lies inside remaining stock
 //! (`HeightField` SDF ≤ 0). Discardable — rebuild from the height field anytime.
 
+#[cfg(test)]
 use crate::cam::geometry_prep::SpatialVolume;
 use crate::cam::heightfield::HeightField;
 use crate::cam::rest_volume3d::RestVolume3D;
@@ -202,6 +203,7 @@ fn push_aabb_edges(segs: &mut Vec<(DVec3, DVec3)>, bb: &Aabb) {
     }
 }
 
+#[cfg(test)]
 impl SpatialVolume for OccupancyGrid {
     fn contains(&self, point: DVec3) -> bool {
         let size = self.aabb.size();

@@ -4061,7 +4061,6 @@ fn pocket_clear_area(
             };
             linker.enter_sideways(b, job, p, a, sy);
             linker.cut_to(b, c, sy);
-            layer_feed = true;
             any_feed = true;
         }
 

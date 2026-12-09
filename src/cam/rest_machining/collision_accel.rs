@@ -107,6 +107,7 @@ pub fn reset_shape_cache() {
 
 /// Aggregate preflight collision timing / counters (Phase 13.11 / 13.12).
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct CollisionProfile {
     pub total_preflight_ms: f64,
     pub planner_gate_ms: f64,
@@ -499,6 +500,7 @@ pub fn resolve_cad_bounds_world(
 /// Productive OCCT cylinder that must contain `C ⊕ Segment(tip0,tip1)`.
 /// Matches `BRepPrimAPI_MakeCylinder(origin, axis, radius, height)`.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ConservativeSweptCylinder {
     pub tip_mid: DVec3,
     pub origin: DVec3,
@@ -695,9 +697,6 @@ fn classify_probes(
                 return Some(BrepDistanceResult {
                     result: BrepCollisionResult::Collision,
                     distance_mm: Some(0.0),
-                    point_on_tool: Some(p),
-                    point_on_obstacle: Some(p),
-                    reason: t!("rest.accel.point_in_on").into(),
                 });
             }
             BrepPointClass::Unknown => unknown = true,
@@ -736,9 +735,6 @@ pub fn classify_cylinder_vs_brep_accel(
         return BrepDistanceResult {
             result: BrepCollisionResult::InvalidGeometry,
             distance_mm: None,
-            point_on_tool: None,
-            point_on_obstacle: None,
-            reason: t!("rest.accel.bad_cylinder").into(),
         };
     }
 
@@ -849,32 +845,15 @@ fn dist_only(
                     BrepCollisionResult::Clear
                 },
                 distance_mm: Some(d.distance_mm),
-                point_on_tool: Some(d.point_on_a),
-                point_on_obstacle: Some(d.point_on_b),
-                reason: if hit {
-                    t!(
-                        "rest.accel.dist_hit",
-                        d = format!("{:.4}", d.distance_mm),
-                        tol = format!("{:.4}", contact_tol_mm)
-                    )
-                } else {
-                    t!("rest.accel.dist", d = format!("{:.4}", d.distance_mm))
-                },
             }
         }
         BrepDistStatus::NullShape => BrepDistanceResult {
             result: BrepCollisionResult::InvalidGeometry,
             distance_mm: None,
-            point_on_tool: None,
-            point_on_obstacle: None,
-            reason: t!("rest.accel.obstacle_null").into(),
         },
         BrepDistStatus::NoSolution | BrepDistStatus::KernelError => BrepDistanceResult {
             result: BrepCollisionResult::Unknown,
             distance_mm: None,
-            point_on_tool: None,
-            point_on_obstacle: None,
-            reason: t!("rest.accel.dist_unknown").into(),
         },
     }
 }

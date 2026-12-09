@@ -21,6 +21,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum ToolpathExportError {
     Io(std::io::Error),
     Empty,
@@ -149,6 +150,7 @@ pub fn format_prepared_export(prep: &PreparedExport) -> Result<String, ToolpathE
 /// Productive G-Code write — requires Unrestricted [`ExportSafetyPermit`].
 ///
 /// Gate runs **before** any file create; on rejection no file is written.
+#[cfg(test)]
 pub fn save_prepared_export(
     path: &Path,
     prep: &PreparedExport,

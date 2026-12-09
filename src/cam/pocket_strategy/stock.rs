@@ -20,7 +20,6 @@ pub struct PocketStockModel {
     pub geometry_epoch: GeometryEpoch,
     pub heightfield: HeightField,
     pub occupancy: OccupancyGrid,
-    pub virgin_occupied: usize,
     pub notes: Vec<String>,
 }
 
@@ -33,13 +32,11 @@ impl PocketStockModel {
     ) -> Self {
         let hf = HeightField::from_stock(stock, hf_res);
         let occupancy = OccupancyGrid::from_heightfield(&hf, occ_res);
-        let virgin = occupancy.occupied_count();
         Self {
             version: StockVersion(1),
             geometry_epoch: epoch,
             heightfield: hf,
             occupancy,
-            virgin_occupied: virgin,
             notes: vec![t!("pocket.stock.from_box").into()],
         }
     }

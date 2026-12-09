@@ -1,7 +1,11 @@
 //! Level-D helpers: void-skip masks and classify+clearance pairing (Phase 14.26).
 
 use super::classify::classify_face_inners;
-use super::clearance::{CONTOUR_VOID_RADIAL_MARGIN_MM, ClearancePolicy, VOID_RADIAL_MARGIN_MM, void_skip_mask};
+use super::clearance::{ClearancePolicy, void_skip_mask};
+#[cfg(test)]
+use super::clearance::VOID_RADIAL_MARGIN_MM;
+#[cfg(test)]
+use super::clearance::{CONTOUR_VOID_RADIAL_MARGIN_MM};
 #[cfg(test)]
 use super::clearance::ToolClearanceDecision;
 #[cfg(test)]
@@ -12,6 +16,7 @@ use crate::cam::operations::OperationKind;
 use glam::DVec3;
 
 /// FaceMilling void-skip mask via central clearance (Facing policy).
+#[cfg(test)]
 pub fn facing_inner_void_mask(
     feature: &CamFeature,
     approach: DVec3,
@@ -23,6 +28,7 @@ pub fn facing_inner_void_mask(
 }
 
 /// Contour void-skip mask via central clearance (Contour policy + 0.75 mm margin).
+#[cfg(test)]
 pub fn contour_inner_void_mask(
     feature: &CamFeature,
     approach: DVec3,

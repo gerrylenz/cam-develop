@@ -142,6 +142,7 @@ impl StockSpec {
 
     /// The stock for workpiece `part` (world envelope) with its mesh
     /// `vertices` (world; empty → envelope corners).
+    #[cfg(test)]
     pub fn build(&self, part: &Aabb, vertices: &[DVec3]) -> Result<StockBox, String> {
         self.build_ex(part, vertices, None)
     }

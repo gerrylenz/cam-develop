@@ -28,15 +28,11 @@ fn role(p: CollisionPartnerKind) -> CollisionGeometryRole {
         CollisionPartnerKind::Stock => CollisionGeometryRole::Stock,
         CollisionPartnerKind::RestMaterial => CollisionGeometryRole::RestMaterial,
         CollisionPartnerKind::Workpiece => CollisionGeometryRole::Workpiece,
-        CollisionPartnerKind::KeepOut => CollisionGeometryRole::KeepOutObstacle,
         CollisionPartnerKind::Boss | CollisionPartnerKind::MaterialIsland => {
             CollisionGeometryRole::Other {
                 label: p.label_de().into(),
             }
         }
-        CollisionPartnerKind::MachineObstacle => CollisionGeometryRole::Other {
-            label: t!("collision.partner.machine_obstacle").into(),
-        },
         CollisionPartnerKind::UncertainGeometry | CollisionPartnerKind::Unknown => {
             CollisionGeometryRole::Unknown
         }
@@ -49,7 +45,6 @@ fn tool_comp(p: AssemblyPart) -> CollisionToolComponentRef {
         AssemblyPart::ToolBody => CollisionToolComponentRef::Neck,
         AssemblyPart::Shaft => CollisionToolComponentRef::Shaft,
         AssemblyPart::Holder => CollisionToolComponentRef::Holder,
-        AssemblyPart::ToolHolder => CollisionToolComponentRef::ToolHolder,
         AssemblyPart::Unknown => CollisionToolComponentRef::WholeToolUndifferentiated,
     }
 }
@@ -73,10 +68,8 @@ pub fn diagnostic_from_collision_result(
 ) -> CamCollisionDiagnostic {
     let source = CollisionSourceReference {
         kind: CollisionSourceKind::SweptAssembly,
-        toolpath_id: Some(toolpath_id),
         operation_id,
         tool_id,
-        toolpath_point_count: Some(point_count),
     };
     let mut items = Vec::new();
     for hit in &result.hits {
@@ -99,7 +92,6 @@ pub fn diagnostic_from_collision_result(
             geometry: CollisionGeometryReference {
                 role: role(hit.partner),
                 name: Some(hit.partner_name.clone()),
-                zone_aabb: None,
             },
             source: source.clone(),
             distance_mm: hit.min_distance_mm,
@@ -112,10 +104,6 @@ pub fn diagnostic_from_collision_result(
                 None
             },
             message: hit.reason.clone(),
-            holder_involved: matches!(
-                hit.tool_part,
-                AssemblyPart::Holder | AssemblyPart::ToolHolder
-            ),
         });
     }
 
@@ -142,14 +130,12 @@ pub fn diagnostic_from_collision_result(
             geometry: CollisionGeometryReference {
                 role: CollisionGeometryRole::Unknown,
                 name: None,
-                zone_aabb: None,
             },
             source: source.clone(),
             distance_mm: None,
             penetration_mm: None,
             uncertainty_reason: Some(result.message.clone()),
             message: result.message.clone(),
-            holder_involved: false,
         });
         CollisionCheckStatus::CheckedWithFindings
     } else {
@@ -160,7 +146,6 @@ pub fn diagnostic_from_collision_result(
         check_status,
         operation_id,
         toolpath_id: Some(toolpath_id),
-        tool_id,
         toolpath_point_count: Some(point_count),
         items,
         source_summary: t!(

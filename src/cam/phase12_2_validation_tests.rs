@@ -111,7 +111,7 @@ mod tests {
                 let before = v.remaining_volume_mm3();
                 v.carve_flat_cylinder(tip, DVec3::Z, r, flute);
                 let removed = before - v.remaining_volume_mm3();
-                let rep = AnalyticRefReport::flat_end_cylinder(analytic, removed, cell);
+                let rep = AnalyticRefReport::flat_end_cylinder(analytic, removed);
                 write_line(
                     "refs_analytic.txt",
                     &format!(
@@ -161,12 +161,8 @@ mod tests {
             let mut sim = RestVolume3D::from_stock(&stock, 1.25);
             sim.apply_toolpath_append(&tp, 1.0, 4.0, DVec3::Z, RemovalProfile::FlatEnd, 8.0);
             let rep = HighResSweepRefReport::compare(
-                "flatend_multi_seg",
                 href,
                 sim.removed_volume_mm3(),
-                sim.cell_size(),
-                [sim.nx, sim.ny, sim.nz],
-                "highres_0.5mm_union_feed_only",
             );
             write_line(
                 "refs_cases.txt",
@@ -192,7 +188,7 @@ mod tests {
             let before = v.remaining_volume_mm3();
             v.carve_ball_nose(tip, DVec3::Z, r, flute);
             let removed = before - v.remaining_volume_mm3();
-            let rep = AnalyticRefReport::ball_nose_solid(analytic, removed, 1.25);
+            let rep = AnalyticRefReport::ball_nose_solid(analytic, removed);
             write_line(
                 "refs_analytic.txt",
                 &format!(
@@ -243,12 +239,8 @@ mod tests {
             let mut sim = RestVolume3D::from_stock(&stock, 1.25);
             sim.apply_toolpath_append(&tp, 1.0, 5.0, DVec3::Z, RemovalProfile::BallNose, 12.0);
             let rep = HighResSweepRefReport::compare(
-                "ballnose_feed",
                 href,
                 sim.removed_volume_mm3(),
-                sim.cell_size(),
-                [sim.nx, sim.ny, sim.nz],
-                "highres_vs_sim",
             );
             write_line(
                 "refs_cases.txt",

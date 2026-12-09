@@ -14,11 +14,11 @@ pub struct PocketIsland {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct PocketRegion {
     /// Outer boundary in world mm (closed preferred). Empty → bounds fallback flagged.
     pub outer_polyline: Vec<DVec3>,
     pub islands: Vec<PocketIsland>,
-    pub depth_mm: f64,
     pub approach: DVec3,
     /// Broadphase only — never sole geometric authority.
     pub broadphase_aabb: Aabb,
@@ -71,7 +71,6 @@ impl PocketRegion {
         Self {
             outer_polyline: poly,
             islands,
-            depth_mm: job.depth.max(job.feature.depth).max(0.2),
             approach: job.approach.normalize_or_zero(),
             broadphase_aabb,
             geometry_epoch: epoch,
@@ -113,7 +112,6 @@ impl PocketRegion {
                     name: i.name.clone(),
                 })
                 .collect(),
-            depth_mm: feature.dimensions.depth.max(0.2),
             approach: approach.normalize_or_zero(),
             broadphase_aabb,
             geometry_epoch: GeometryEpoch(0),

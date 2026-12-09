@@ -30,11 +30,15 @@ pub use heuristics::{
 // ── Phase 14.28 façade ──────────────────────────────────────────────────────
 pub use assembly::ToolAssembly;
 pub use bridge::diagnostic_from_collision_result;
+pub use engine::{ToolpathCollisionOptions, check_toolpath_3d};
+#[cfg(test)]
 pub use continuous::tip_segment_hits_expanded_aabb;
-pub use engine::{ToolpathCollisionOptions, check_query, check_toolpath_3d};
+#[cfg(test)]
+pub use engine::check_query;
+#[cfg(test)]
+pub use query::CollisionQuery;
 pub use fixture_body::{FixtureBody, FixtureShape, Obstacle};
 pub use geometry::{CollisionGeometry, CollisionSolid};
-pub use query::CollisionQuery;
 pub use result::CollisionResult;
 pub use types::{
     AssemblyPart, CollisionPartnerKind, CollisionTolerances, CollisionVerdict, MotionContext,

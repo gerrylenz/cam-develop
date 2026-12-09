@@ -71,6 +71,7 @@ impl CollisionHit {
     }
 }
 
+#[cfg(test)]
 pub fn check_tip_vs_stock(pose: &ToolPose, stock: &StockBox) -> Option<CollisionKind> {
     check_tip(pose, stock, None).map(|h| h.kind)
 }
@@ -187,6 +188,7 @@ pub fn cylinder_hits_aabb(origin: DVec3, axis: DVec3, length: f64, radius: f64, 
 }
 
 /// Flute + optional holder cylinders vs table / fixtures (world AABBs).
+#[cfg(test)]
 pub fn check_tool_vs_machine<F: Obstacle>(
     pose: &ToolPose,
     radius: f64,
@@ -267,6 +269,7 @@ pub fn check_tool_vs_machine_ex<F: Obstacle>(
 }
 
 /// Backward-compatible tip-only check.
+#[cfg(test)]
 pub fn check_tip_vs_machine<F: Obstacle>(
     tip: DVec3,
     table: Option<&Aabb>,
@@ -288,6 +291,7 @@ pub fn check_tip_vs_machine<F: Obstacle>(
 }
 
 /// Machine obstacles first (tool cylinder), then stock / height-field heuristics.
+#[cfg(test)]
 pub fn check_tip_full<F: Obstacle>(
     pose: &ToolPose,
     stock: Option<&StockBox>,
@@ -298,6 +302,7 @@ pub fn check_tip_full<F: Obstacle>(
     check_tip_full_with_tool(pose, stock, field, table, fixtures, 0.0, 0.0)
 }
 
+#[cfg(test)]
 pub fn check_tip_full_with_tool<F: Obstacle>(
     pose: &ToolPose,
     stock: Option<&StockBox>,

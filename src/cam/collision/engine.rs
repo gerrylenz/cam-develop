@@ -10,7 +10,9 @@ use crate::cam::toolpath::{MotionType, Toolpath};
 use glam::DVec3;
 
 use super::assembly::ToolAssembly;
-use super::continuous::{check_pose_assembly, check_segment_continuous};
+use super::continuous::check_segment_continuous;
+#[cfg(test)]
+use super::continuous::check_pose_assembly;
 use super::geometry::CollisionGeometry;
 use super::query::CollisionQuery;
 use super::result::{CollisionHitDetail, CollisionResult};
@@ -27,36 +29,11 @@ pub fn motion_context_from_toolpath(m: MotionType) -> MotionContext {
     }
 }
 
-fn parts_checked(assembly: &ToolAssembly) -> Vec<AssemblyPart> {
-    let mut p = vec![AssemblyPart::Cutting];
-    if assembly.body_radius_mm.is_some() {
-        p.push(AssemblyPart::ToolBody);
-    }
-    if assembly.shaft_radius_mm.is_some() {
-        p.push(AssemblyPart::Shaft);
-    }
-    if assembly.holder_geometry_known {
-        p.push(AssemblyPart::Holder);
-    }
-    p
-}
-
-fn partners_checked(geometry: &CollisionGeometry) -> Vec<String> {
-    geometry
-        .solids
-        .iter()
-        .map(|s| format!("{} ({})", s.name, s.kind.label_de()))
-        .collect()
-}
-
 fn unsupported_or_uncertain_preflight(
     assembly: &ToolAssembly,
     geometry: &CollisionGeometry,
-    tol: CollisionTolerances,
     motion: MotionContext,
 ) -> Option<CollisionResult> {
-    let partners = partners_checked(geometry);
-    let parts = parts_checked(assembly);
     if !assembly.cutting_geometry_supported() {
         let reason = if assembly.family.is_none() {
             t!("collision.family_unsupported")
@@ -78,16 +55,11 @@ fn unsupported_or_uncertain_preflight(
                 pose: None,
                 segment_index: None,
                 min_distance_mm: None,
-                safety_clearance_mm: tol.safety_clearance_mm,
-                geometry_tol_mm: tol.contact_pad_mm(),
                 reason: reason.into(),
             },
             0,
             0,
             motion,
-            tol,
-            partners,
-            parts,
             0.0,
         ));
     }
@@ -103,16 +75,11 @@ fn unsupported_or_uncertain_preflight(
                 pose: None,
                 segment_index: None,
                 min_distance_mm: None,
-                safety_clearance_mm: tol.safety_clearance_mm,
-                geometry_tol_mm: tol.contact_pad_mm(),
                 reason: t!("collision.uncertain", msg = msg),
             },
             0,
             0,
             motion,
-            tol,
-            partners,
-            parts,
             0.0,
         ));
     }
@@ -129,16 +96,11 @@ fn unsupported_or_uncertain_preflight(
                 pose: None,
                 segment_index: None,
                 min_distance_mm: None,
-                safety_clearance_mm: tol.safety_clearance_mm,
-                geometry_tol_mm: tol.contact_pad_mm(),
                 reason: t!("collision.holder_incomplete").into(),
             },
             0,
             0,
             motion,
-            tol,
-            partners,
-            parts,
             0.0,
         ));
     }
@@ -146,15 +108,14 @@ fn unsupported_or_uncertain_preflight(
 }
 
 /// Evaluate a single CollisionQuery (pose or linear segment).
+#[cfg(test)]
 pub fn check_query(query: &CollisionQuery<'_>) -> CollisionResult {
     let t0 = Instant::now();
     let tol = query.tolerances;
     let motion = query.motion;
-    let partners = partners_checked(query.geometry);
-    let parts = parts_checked(query.assembly);
 
     if let Some(mut pre) =
-        unsupported_or_uncertain_preflight(query.assembly, query.geometry, tol, motion)
+        unsupported_or_uncertain_preflight(query.assembly, query.geometry, motion)
     {
         pre.analyze_ms = t0.elapsed().as_secs_f64() * 1000.0;
         return pre;
@@ -189,9 +150,6 @@ pub fn check_query(query: &CollisionQuery<'_>) -> CollisionResult {
             out.samples,
             out.subdivisions,
             motion,
-            tol,
-            partners,
-            parts,
             ms,
         ),
         CollisionVerdict::AllowedCut => {
@@ -204,8 +162,6 @@ pub fn check_query(query: &CollisionQuery<'_>) -> CollisionResult {
                 pose: Some(query.start),
                 segment_index: query.segment_index,
                 min_distance_mm: Some(0.0),
-                safety_clearance_mm: tol.safety_clearance_mm,
-                geometry_tol_mm: tol.contact_pad_mm(),
                 reason: t!("collision.allowed_cut_reason").into(),
             });
             CollisionResult {
@@ -214,9 +170,6 @@ pub fn check_query(query: &CollisionQuery<'_>) -> CollisionResult {
                 checked_samples: out.samples,
                 checked_subdivisions: out.subdivisions,
                 motion,
-                tolerances: tol,
-                partners_checked: partners,
-                assembly_parts_checked: parts,
                 message: t!("collision.allowed_cut_message").into(),
                 analyze_ms: ms,
             }
@@ -231,8 +184,6 @@ pub fn check_query(query: &CollisionQuery<'_>) -> CollisionResult {
                 pose: Some(query.start),
                 segment_index: query.segment_index,
                 min_distance_mm: None,
-                safety_clearance_mm: tol.safety_clearance_mm,
-                geometry_tol_mm: tol.contact_pad_mm(),
                 reason: v.label_de().into(),
             });
             CollisionResult::rejecting(
@@ -241,9 +192,6 @@ pub fn check_query(query: &CollisionQuery<'_>) -> CollisionResult {
                 out.samples,
                 out.subdivisions,
                 motion,
-                tol,
-                partners,
-                parts,
                 ms,
             )
         }
@@ -278,8 +226,6 @@ pub fn check_toolpath_3d(
 ) -> CollisionResult {
     let t0 = Instant::now();
     let tol = opts.tolerances;
-    let partners = partners_checked(geometry);
-    let parts = parts_checked(assembly);
 
     if path.points.len() < 2 {
         return CollisionResult::rejecting(
@@ -293,22 +239,17 @@ pub fn check_toolpath_3d(
                 pose: None,
                 segment_index: None,
                 min_distance_mm: None,
-                safety_clearance_mm: tol.safety_clearance_mm,
-                geometry_tol_mm: tol.contact_pad_mm(),
                 reason: t!("collision.path_too_short").into(),
             },
             0,
             0,
             MotionContext::Unknown,
-            tol,
-            partners,
-            parts,
             t0.elapsed().as_secs_f64() * 1000.0,
         );
     }
 
     if let Some(mut pre) =
-        unsupported_or_uncertain_preflight(assembly, geometry, tol, MotionContext::Unknown)
+        unsupported_or_uncertain_preflight(assembly, geometry, MotionContext::Unknown)
     {
         pre.analyze_ms = t0.elapsed().as_secs_f64() * 1000.0;
         return pre;
@@ -320,9 +261,6 @@ pub fn check_toolpath_3d(
         0,
         0,
         MotionContext::Unknown,
-        tol,
-        partners.clone(),
-        parts.clone(),
         0.0,
     );
 
@@ -377,8 +315,6 @@ pub fn check_toolpath_3d(
                         pose: Some(start),
                         segment_index: Some(i),
                         min_distance_mm: None,
-                        safety_clearance_mm: tol.safety_clearance_mm,
-                        geometry_tol_mm: tol.contact_pad_mm(),
                         reason: v.label_de().into(),
                     });
                     let mut rej = CollisionResult::rejecting(
@@ -387,9 +323,6 @@ pub fn check_toolpath_3d(
                         total_samples,
                         total_subs,
                         motion,
-                        tol,
-                        partners.clone(),
-                        parts.clone(),
                         t0.elapsed().as_secs_f64() * 1000.0,
                     );
                     // Merge with any AllowedCut notes

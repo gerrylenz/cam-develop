@@ -7,10 +7,7 @@ use super::types::CollisionSegmentInfo;
 
 #[derive(Debug, Clone)]
 pub struct CollisionAnalysis {
-    pub original_verdict: CollisionVerdict,
     pub segments: Vec<CollisionSegmentInfo>,
-    pub message: String,
-    pub checked_samples: usize,
 }
 
 impl CollisionAnalysis {
@@ -46,7 +43,6 @@ impl CollisionAnalysis {
             };
             segments.push(CollisionSegmentInfo {
                 segment_index: seg_i,
-                position_mm: hit.position_mm,
                 partner: hit.partner,
                 partner_name: hit.partner_name.clone(),
                 tool_part: hit.tool_part,
@@ -59,7 +55,6 @@ impl CollisionAnalysis {
         if segments.is_empty() && result.verdict.is_rejecting() {
             segments.push(CollisionSegmentInfo {
                 segment_index: 0,
-                position_mm: None,
                 partner: crate::cam::collision::CollisionPartnerKind::Unknown,
                 partner_name: t!("collision.partner_path").into(),
                 tool_part: crate::cam::collision::AssemblyPart::Unknown,
@@ -69,10 +64,7 @@ impl CollisionAnalysis {
             });
         }
         Self {
-            original_verdict: result.verdict,
             segments,
-            message: result.message.clone(),
-            checked_samples: result.checked_samples,
         }
     }
 

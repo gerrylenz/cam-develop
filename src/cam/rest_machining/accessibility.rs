@@ -88,12 +88,11 @@ impl CollisionStatus {
 
 /// Geometric accessibility for a concrete tool assembly + approach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum RestAccessStatus {
     Reachable,
-    PartiallyReachable,
     BlockedByWorkpiece,
     BlockedByRestMaterial,
-    ToolTooLarge,
     InsufficientFluteLength,
     ShaftCollision,
     HolderCollision,
@@ -104,10 +103,8 @@ impl RestAccessStatus {
     pub fn label_de(self) -> &'static str {
         match self {
             Self::Reachable => t!("rest.access.acc_reachable"),
-            Self::PartiallyReachable => t!("rest.access.acc_partial"),
             Self::BlockedByWorkpiece => t!("rest.access.acc_blocked_wp"),
             Self::BlockedByRestMaterial => t!("rest.access.acc_blocked_rest"),
-            Self::ToolTooLarge => t!("rest.access.acc_too_large"),
             Self::InsufficientFluteLength => t!("rest.access.acc_flute"),
             Self::ShaftCollision => t!("rest.access.acc_shaft"),
             Self::HolderCollision => t!("rest.access.acc_holder"),
@@ -118,10 +115,9 @@ impl RestAccessStatus {
     #[cfg(test)]
     pub fn to_reachability(self) -> RestReachability {
         match self {
-            Self::Reachable | Self::PartiallyReachable => RestReachability::Reachable,
+            Self::Reachable => RestReachability::Reachable,
             Self::BlockedByWorkpiece => RestReachability::BlockedByWorkpiece,
             Self::BlockedByRestMaterial => RestReachability::BlockedByRestMaterial,
-            Self::ToolTooLarge => RestReachability::ToolTooLarge,
             Self::InsufficientFluteLength => RestReachability::DepthInaccessible,
             Self::ShaftCollision => RestReachability::ShaftCollision,
             Self::HolderCollision => RestReachability::HolderCollision,
@@ -138,8 +134,6 @@ pub enum ToolComponent {
     Neck = 1,
     Shaft = 2,
     Holder = 3,
-    /// Spindle-side adapter (Phase 13.31 — non-cutting).
-    ToolHolder = 4,
 }
 
 impl ToolComponent {
@@ -149,7 +143,6 @@ impl ToolComponent {
             Self::Neck => t!("rest.access.comp_neck"),
             Self::Shaft => t!("rest.access.comp_shaft"),
             Self::Holder => t!("rest.access.comp_holder"),
-            Self::ToolHolder => t!("rest.access.comp_tool_holder"),
         }
     }
 
@@ -356,6 +349,7 @@ impl ToolAssemblyProfile {
 
 /// Phase 13.8/13.9 — conservative swept-volume report.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct SweptCollisionReport {
     pub status: CollisionStatus,
     pub checked_segments: usize,
@@ -364,7 +358,6 @@ pub struct SweptCollisionReport {
     pub collision_position: Option<DVec3>,
     pub minimum_clearance_mm: Option<f64>,
     pub uncertainty_reason: Option<String>,
-    pub tolerance_mm: f64,
     pub analyze_ms: f64,
     pub message: String,
     /// Phase 13.9 — which obstacle kind hit (if any).
@@ -385,7 +378,6 @@ impl SweptCollisionReport {
             collision_position: None,
             minimum_clearance_mm: Some(tol),
             uncertainty_reason: None,
-            tolerance_mm: tol,
             analyze_ms: ms,
             message: t!("rest.access.swept_clear", segments = segments, subs = subs),
             obstacle_kind: None,
@@ -398,14 +390,11 @@ impl SweptCollisionReport {
 
 /// Detailed finding for diagnostics / GUI.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct AccessibilityFinding {
     pub access: RestAccessStatus,
     pub collision: CollisionStatus,
-    pub component: &'static str,
-    pub world_position: Option<DVec3>,
     pub axis_distance_mm: Option<f64>,
-    pub min_clearance_mm: Option<f64>,
-    pub tolerance_mm: f64,
     pub data_complete: bool,
     pub message: String,
     pub path_report: Option<PathCollisionReport>,
@@ -419,11 +408,7 @@ impl AccessibilityFinding {
         Self {
             access: RestAccessStatus::Reachable,
             collision: CollisionStatus::Clear,
-            component: "assembly",
-            world_position: None,
             axis_distance_mm: None,
-            min_clearance_mm: None,
-            tolerance_mm: 0.05,
             data_complete: true,
             message: t!("rest.access.reachable_assembly").into(),
             path_report: None,
@@ -433,37 +418,19 @@ impl AccessibilityFinding {
     }
 
     pub fn from_swept(s: SweptCollisionReport) -> Self {
-        let (access, component) = match s.status {
-            CollisionStatus::Clear => (RestAccessStatus::Reachable, "assembly"),
-            CollisionStatus::CuttingContact => (RestAccessStatus::Reachable, "cutting"),
-            CollisionStatus::ShaftCollision => (RestAccessStatus::ShaftCollision, "shaft"),
-            CollisionStatus::HolderCollision => (RestAccessStatus::HolderCollision, "holder"),
-            CollisionStatus::ToolBodyCollision => {
-                (RestAccessStatus::BlockedByWorkpiece, "tool_body")
+        let access = match s.status {
+            CollisionStatus::Clear | CollisionStatus::CuttingContact => RestAccessStatus::Reachable,
+            CollisionStatus::ShaftCollision => RestAccessStatus::ShaftCollision,
+            CollisionStatus::HolderCollision => RestAccessStatus::HolderCollision,
+            CollisionStatus::ToolBodyCollision | CollisionStatus::WorkpieceCollision => {
+                RestAccessStatus::BlockedByWorkpiece
             }
-            CollisionStatus::WorkpieceCollision => {
-                (RestAccessStatus::BlockedByWorkpiece, "workpiece")
-            }
-            CollisionStatus::Unknown => (RestAccessStatus::Unknown, "unknown"),
+            CollisionStatus::Unknown => RestAccessStatus::Unknown,
         };
-        let component = s
-            .collision_component
-            .map(|c| match c {
-                ToolComponent::Cutting => "cutting",
-                ToolComponent::Neck => "neck",
-                ToolComponent::Shaft => "shaft",
-                ToolComponent::Holder => "holder",
-                ToolComponent::ToolHolder => "tool_holder",
-            })
-            .unwrap_or(component);
         Self {
             access,
             collision: s.status,
-            component,
-            world_position: s.collision_position,
             axis_distance_mm: None,
-            min_clearance_mm: s.minimum_clearance_mm,
-            tolerance_mm: s.tolerance_mm,
             data_complete: !matches!(s.status, CollisionStatus::Unknown),
             message: s.message.clone(),
             path_report: None,
@@ -771,11 +738,7 @@ pub fn assess_toolpath_accessibility(
         return AccessibilityFinding {
             access: RestAccessStatus::Unknown,
             collision: CollisionStatus::Unknown,
-            component: "tool",
-            world_position: None,
             axis_distance_mm: None,
-            min_clearance_mm: None,
-            tolerance_mm: 0.05,
             data_complete: false,
             message: t!("rest.access.bad_tool_dims").into(),
             path_report: None,
@@ -805,19 +768,10 @@ pub fn assess_toolpath_accessibility(
         .find(|h| path_hit_is_assembly_reject(h.kind, h.holder_involved))
     {
         let (coll, access) = map_path_kind(first.kind, first.holder_involved);
-        let component = if first.holder_involved {
-            "holder"
-        } else {
-            "tool_body"
-        };
         return AccessibilityFinding {
             access,
             collision: coll,
-            component,
-            world_position: Some(first.position),
             axis_distance_mm: None,
-            min_clearance_mm: None,
-            tolerance_mm: 0.05,
             data_complete: profile.holder_geometry_known,
             message: t!(
                 "rest.access.path_hit",
@@ -838,11 +792,7 @@ pub fn assess_toolpath_accessibility(
         return AccessibilityFinding {
             access: RestAccessStatus::Unknown,
             collision: CollisionStatus::Unknown,
-            component: "holder",
-            world_position: None,
             axis_distance_mm: None,
-            min_clearance_mm: None,
-            tolerance_mm: 0.05,
             data_complete: false,
             message: t!("rest.access.no_holder_geom_path").into(),
             path_report: Some(report),
@@ -876,11 +826,7 @@ pub fn assess_axis_occupancy_clearance(
         return AccessibilityFinding {
             access: RestAccessStatus::Unknown,
             collision: CollisionStatus::Unknown,
-            component: "pose",
-            world_position: None,
             axis_distance_mm: None,
-            min_clearance_mm: None,
-            tolerance_mm: 0.05,
             data_complete: false,
             message: "Unknown: ungültige Werkzeugpose.".into(),
             path_report: None,
@@ -902,11 +848,7 @@ pub fn assess_axis_occupancy_clearance(
         return AccessibilityFinding {
             access: RestAccessStatus::Unknown,
             collision: CollisionStatus::Unknown,
-            component: "occupancy",
-            world_position: Some(tip),
             axis_distance_mm: None,
-            min_clearance_mm: None,
-            tolerance_mm: tol,
             data_complete: false,
             message: "Unknown: keine Soll/Ist-Diagnose für Occupancy-Achsenprüfung.".into(),
             path_report: None,
@@ -919,11 +861,7 @@ pub fn assess_axis_occupancy_clearance(
         return AccessibilityFinding {
             access: RestAccessStatus::Unknown,
             collision: CollisionStatus::Unknown,
-            component: "occupancy",
-            world_position: Some(tip),
             axis_distance_mm: None,
-            min_clearance_mm: None,
-            tolerance_mm: tol,
             data_complete: false,
             message: "Unknown: Diagnose-Raster ≠ RestVolume3D.".into(),
             path_report: None,
@@ -937,11 +875,7 @@ pub fn assess_axis_occupancy_clearance(
             return AccessibilityFinding {
                 access: RestAccessStatus::Unknown,
                 collision: CollisionStatus::Unknown,
-                component: seg.component.label_de(),
-                world_position: Some(tip),
                 axis_distance_mm: None,
-                min_clearance_mm: None,
-                tolerance_mm: tol,
                 data_complete: false,
                 message: format!(
                     "Unknown: {}-Geometrie unvollständig — kein Clear.",
@@ -1043,17 +977,7 @@ pub fn assess_axis_occupancy_clearance(
             return AccessibilityFinding {
                 access,
                 collision: coll,
-                component: match seg.component {
-                    ToolComponent::Neck => "neck",
-                    ToolComponent::Shaft => "shaft",
-                    ToolComponent::Holder => "holder",
-                    ToolComponent::ToolHolder => "tool_holder",
-                    ToolComponent::Cutting => "cutting",
-                },
-                world_position: Some(p),
                 axis_distance_mm: Some(z),
-                min_clearance_mm: Some(0.0),
-                tolerance_mm: tol,
                 data_complete: profile.holder_geometry_known,
                 message: msg,
                 path_report: None,
@@ -1067,11 +991,7 @@ pub fn assess_axis_occupancy_clearance(
         return AccessibilityFinding {
             access: RestAccessStatus::Unknown,
             collision: CollisionStatus::Unknown,
-            component: "holder",
-            world_position: Some(tip),
             axis_distance_mm: None,
-            min_clearance_mm: None,
-            tolerance_mm: tol,
             data_complete: false,
             message: "Unknown: Haltergeometrie nicht vorhanden; Achsenprüfung ohne Halter-Clear."
                 .into(),
@@ -1084,11 +1004,7 @@ pub fn assess_axis_occupancy_clearance(
     AccessibilityFinding {
         access: RestAccessStatus::Reachable,
         collision: CollisionStatus::Clear,
-        component: "assembly",
-        world_position: Some(tip),
         axis_distance_mm: None,
-        min_clearance_mm: Some(tol),
-        tolerance_mm: tol,
         data_complete: true,
         message: format!(
             "Reachable: Occupancy-Achse Clear für Ø{:.1} mm (Schneide {:.1} mm).",
@@ -1210,7 +1126,7 @@ fn cutting_penetrates_table(
 
 fn status_for_obstacle(comp: ToolComponent, kind: ObstacleKind) -> CollisionStatus {
     match (comp, kind) {
-        (ToolComponent::Holder | ToolComponent::ToolHolder, _) => CollisionStatus::HolderCollision,
+        (ToolComponent::Holder, _) => CollisionStatus::HolderCollision,
         (ToolComponent::Shaft, _) => CollisionStatus::ShaftCollision,
         (ToolComponent::Neck, _) => CollisionStatus::ToolBodyCollision,
         (ToolComponent::Cutting, ObstacleKind::StockEnvelope | ObstacleKind::MachineTable) => {
@@ -1872,7 +1788,6 @@ pub fn assess_swept_assembly_collision(
                 uncertainty_reason: Some(
                     t!("rest.access.axis_change").into(),
                 ),
-                tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
                 message: t!("rest.access.axis_change_msg").into(),
                 obstacle_kind: None,
@@ -1907,7 +1822,6 @@ pub fn assess_swept_assembly_collision(
                 collision_position: None,
                 minimum_clearance_mm: None,
                 uncertainty_reason: Some(t!("rest.access.grid_mismatch_reason").into()),
-                tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
                 message: t!("rest.access.grid_mismatch").into(),
                 obstacle_kind: None,
@@ -1930,7 +1844,6 @@ pub fn assess_swept_assembly_collision(
                 uncertainty_reason: Some(
                     t!("rest.access.table_required").into(),
                 ),
-                tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
                 message: t!("rest.access.table_missing_msg").into(),
                 obstacle_kind: Some(ObstacleKind::MachineTable),
@@ -1954,7 +1867,6 @@ pub fn assess_swept_assembly_collision(
                 uncertainty_reason: Some(
                     t!("rest.access.stock_missing").into(),
                 ),
-                tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
                 message: t!("rest.access.stock_missing_msg").into(),
                 obstacle_kind: Some(ObstacleKind::StockEnvelope),
@@ -1975,7 +1887,6 @@ pub fn assess_swept_assembly_collision(
                 collision_position: None,
                 minimum_clearance_mm: None,
                 uncertainty_reason: Some(t!("rest.access.holder_incomplete").into()),
-                tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
                 message: t!("rest.access.no_holder_geom_swept").into(),
                 obstacle_kind: None,
@@ -1998,7 +1909,6 @@ pub fn assess_swept_assembly_collision(
                 collision_position: None,
                 minimum_clearance_mm: None,
                 uncertainty_reason: Some(t!("rest.access.no_profile").into()),
-                tolerance_mm: tol,
                 analyze_ms: t0.elapsed().as_secs_f64() * 1000.0,
                 message: t!("rest.access.no_profile_msg").into(),
                 obstacle_kind: None,
@@ -2041,7 +1951,6 @@ pub fn assess_swept_assembly_collision(
                     collision_position: Some(tip),
                     minimum_clearance_mm: Some(0.0),
                     uncertainty_reason: None,
-                    tolerance_mm: tol,
                     analyze_ms: ms,
                     message: t!(
                         "rest.access.flutes_into",
@@ -2114,7 +2023,6 @@ pub fn assess_swept_assembly_collision(
                     collision_position: Some(p),
                     minimum_clearance_mm: if st.is_rejecting() { Some(0.0) } else { None },
                     uncertainty_reason: reason,
-                    tolerance_mm: tol,
                     analyze_ms: ms,
                     message: msg,
                     obstacle_kind: obst.as_ref().map(|o| o.kind),

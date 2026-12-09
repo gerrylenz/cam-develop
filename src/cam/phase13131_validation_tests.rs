@@ -53,7 +53,6 @@ mod tests {
     }
 
     fn dummy_cmp(rest: &RestVolume3D, classes: Vec<u8>) -> RestMaterialComparison {
-        let cell = rest.cell_size();
         let n_rem = classes
             .iter()
             .filter(|&&c| c == StockDeviationClass::RemainingMaterial as u8)
@@ -79,13 +78,9 @@ mod tests {
             outside_original_stock_cells: 0,
             remaining_material_volume: n_rem as f64 * rest.cell_volume_mm3(),
             gouge_volume: 0.0,
-            correct_material_volume: 0.0,
-            correctly_removed_volume: 0.0,
             insufficient_stock_volume: 0.0,
             boundary_uncertain_volume: 0.0,
-            outside_original_stock_volume: 0.0,
             cell_volume_mm3: rest.cell_volume_mm3(),
-            actual_cell_mm: [cell.x, cell.y, cell.z],
             grid: [rest.nx, rest.ny, rest.nz],
             e_max_mm: 0.0,
             classified_cells: classes.len(),

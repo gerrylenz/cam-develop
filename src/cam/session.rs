@@ -65,6 +65,7 @@ use std::time::Instant;
 
 /// Actual vs wanted RestVolume3D raster (Phase 12.2).
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct Rest3dRasterInfo {
     pub wanted_cell_mm: f64,
     pub actual_cell_mm: [f64; 3],
@@ -88,7 +89,6 @@ pub struct GuiPlanReport {
     /// Jobs that failed keep-out / generation (not counted in `toolpaths`).
     pub paths_failed: usize,
     pub stock_present: bool,
-    pub stock_created: bool,
     pub plan_summary: String,
     pub paths_summary: String,
 }
@@ -142,9 +142,6 @@ impl FrameSyncSnapshot {
 
 #[derive(Debug, Clone)]
 pub struct FrameSwitchRecord {
-    pub before: FrameSyncSnapshot,
-    pub after: FrameSyncSnapshot,
-    pub elapsed_ms: f64,
 }
 
 impl GuiPlanReport {
@@ -1018,9 +1015,6 @@ impl CamSession {
         eprintln!("cam-develop: {}", before.to_log_line());
         eprintln!("cam-develop: {}", after.to_log_line());
         self.frame_switch_log.push(FrameSwitchRecord {
-            before,
-            after,
-            elapsed_ms,
         });
     }
 
@@ -1328,6 +1322,7 @@ impl CamSession {
     ///
     /// Does not invent operations. Unsupported / Unsuitable features stay excluded by
     /// the existing planner. Limited ops remain Limited and still emit paths.
+    #[cfg(test)]
     pub fn run_gui_plan_pipeline(
         &mut self,
         engine: &mut CamEngine,
@@ -1355,12 +1350,10 @@ impl CamSession {
             return Err(t!("session.no_tools_in_table").into());
         }
 
-        let mut stock_created = false;
         if create_stock_if_missing && self.stock.is_none() {
             if let Some(bb) = body_aabb {
                 self.set_stock_from_aabb(scene, bb, 2.0)
                     .map_err(|e| t!("session.stock_error", e = e))?;
-                stock_created = true;
             }
         }
 
@@ -1408,7 +1401,6 @@ impl CamSession {
             toolpaths: self.toolpaths.len(),
             paths_failed: self.last_toolpath_gen_failed,
             stock_present: self.stock.is_some(),
-            stock_created,
             plan_summary,
             paths_summary,
         })
@@ -1417,6 +1409,7 @@ impl CamSession {
     /// Generate 2.5D toolpaths from the planned CAM engine jobs and add them to the session.
     /// Links each successful path back to `CamOperation::toolpath_id`.
     /// Names follow Bearbeitungsreihenfolge (`N. Op-Name`).
+    #[cfg(test)]
     pub fn generate_planned_toolpaths(
         &mut self,
         engine: &mut CamEngine,
@@ -7153,7 +7146,6 @@ impl CamSession {
             let pf_ms = t_pf.elapsed().as_secs_f64() * 1000.0;
             last_msg = msg.clone();
 
-            let cand = self.rest_candidates.get(idx).cloned();
             let pkg = self.last_rest_preflight.clone();
             let accepted = pkg
                 .as_ref()
@@ -7185,28 +7177,13 @@ impl CamSession {
                     }
                 }
                 if let Some(ref pkg) = pkg {
-                    let rem_before = pkg.preflight.remaining_before_mm3;
                     let safety = matches!(
                         pkg.preflight.status,
                         RestMachiningPreflightStatus::RejectedGougeIncrease
-                            | RestMachiningPreflightStatus::RejectedSimulation
                     );
                     p.audit.steps.push(GlobalRestPlanStepAudit {
                         iteration: p.audit.iterations,
                         candidate_index: idx,
-                        component_id: cand
-                            .as_ref()
-                            .map(|c| c.component_id)
-                            .unwrap_or(crate::cam::rest_machining::RestComponentId(0)),
-                        strategy: cand.as_ref().and_then(|c| c.operation_kind),
-                        tool_id: cand.as_ref().and_then(|c| c.tool_id),
-                        tool_name: cand.as_ref().and_then(|c| c.tool_name.clone()),
-                        remaining_before_mm3: rem_before,
-                        remaining_after_mm3: Some(pkg.preflight.remaining_after_mm3),
-                        removed_mm3: Some(pkg.preflight.removed_remaining_mm3),
-                        gouge_before_mm3: Some(pkg.preflight.gouge_before_mm3),
-                        gouge_after_mm3: Some(pkg.preflight.gouge_after_mm3),
-                        preflight_status: Some(pkg.preflight.status),
                         committed: false,
                         notes: if accepted {
                             t!("session.preflight_accepted_waiting").into()
@@ -7245,35 +7222,7 @@ impl CamSession {
                 .and_then(|i| self.rest_candidates.get(i))
                 .and_then(|c| c.tool_id)
         });
-        let rem_before = self
-            .last_rest_preflight
-            .as_ref()
-            .map(|p| p.preflight.remaining_before_mm3)
-            .unwrap_or(0.0);
-        let removed = self
-            .last_rest_preflight
-            .as_ref()
-            .map(|p| p.preflight.removed_remaining_mm3)
-            .unwrap_or(0.0);
-        let gouge_b = self
-            .last_rest_preflight
-            .as_ref()
-            .map(|p| p.preflight.gouge_before_mm3);
-        let gouge_a = self
-            .last_rest_preflight
-            .as_ref()
-            .map(|p| p.preflight.gouge_after_mm3);
         let cand_idx = self.selected_rest_candidate;
-        let strat =
-            cand_idx.and_then(|i| self.rest_candidates.get(i).and_then(|c| c.operation_kind));
-        let tool_name = cand_idx.and_then(|i| {
-            self.rest_candidates
-                .get(i)
-                .and_then(|c| c.tool_name.clone())
-        });
-        let comp_id = cand_idx
-            .and_then(|i| self.rest_candidates.get(i).map(|c| c.component_id))
-            .unwrap_or(crate::cam::rest_machining::RestComponentId(0));
 
         let t_c = Instant::now();
         let commit_msg = self.commit_rest_preflight(scene)?;
@@ -7320,16 +7269,6 @@ impl CamSession {
         prev_audit.steps.push(GlobalRestPlanStepAudit {
             iteration: prev_audit.iterations,
             candidate_index: cand_idx.unwrap_or(0),
-            component_id: comp_id,
-            strategy: strat,
-            tool_id: before_tool,
-            tool_name,
-            remaining_before_mm3: rem_before,
-            remaining_after_mm3: Some(rem_after),
-            removed_mm3: Some(removed),
-            gouge_before_mm3: gouge_b,
-            gouge_after_mm3: gouge_a,
-            preflight_status: Some(RestMachiningPreflightStatus::Accepted),
             committed: true,
             notes: t!("session.commit_rediagnose", diag = diag),
         });
@@ -7452,39 +7391,17 @@ impl CamSession {
             occupied,
             virgin_occupied,
             remaining_mm3,
-            removed_mm3,
-            mesh_verts,
-            mesh_indices,
             grid,
             cell,
         ) = match self.rest3d.as_ref() {
-            Some(r3) => {
-                let mesh = self
-                    .remaining_mesh_id
-                    .and_then(|id| scene.render_meshes.get(&id));
-                (
-                    r3.occupied_count(),
-                    r3.virgin_occupied_count(),
-                    r3.remaining_volume_mm3(),
-                    r3.removed_volume_mm3(),
-                    mesh.map(|m| m.vertices.len()).unwrap_or(0),
-                    mesh.map(|m| m.indices.len()).unwrap_or(0),
-                    [r3.nx, r3.ny, r3.nz],
-                    [r3.cell_size().x, r3.cell_size().y, r3.cell_size().z],
-                )
-            }
-            None => (0, 0, 0.0, 0.0, 0, 0, [0; 3], [0.0; 3]),
-        };
-        let (_, _, _, _, capped) = if let Some(stock) = self.stock.as_ref() {
-            let (nx, ny, nz, c, cap) = StockBox::plan_occupancy_dims(
-                &stock.aabb,
-                self.rest3d_max_cell_mm.max(0.25),
-                self.rest3d_max_cells_per_axis.max(8),
-            );
-            let _ = (nx, ny, nz, c);
-            (0, 0, 0, 0, cap)
-        } else {
-            (0, 0, 0, 0, false)
+            Some(r3) => (
+                r3.occupied_count(),
+                r3.virgin_occupied_count(),
+                r3.remaining_volume_mm3(),
+                [r3.nx, r3.ny, r3.nz],
+                [r3.cell_size().x, r3.cell_size().y, r3.cell_size().z],
+            ),
+            None => (0, 0, 0.0, [0; 3], [0.0; 3]),
         };
         self.rest_material_stale = false;
         // The mesh was pushed while still stale (hidden): show the rebuilt
@@ -7501,10 +7418,6 @@ impl CamSession {
             occupied,
             virgin_occupied,
             remaining_mm3,
-            removed_mm3,
-            mesh_verts,
-            mesh_indices,
-            capped,
             cell,
             grid,
         ));
@@ -7520,10 +7433,6 @@ impl CamSession {
         occupied: usize,
         virgin_occupied: usize,
         remaining_mm3: f64,
-        removed_mm3: f64,
-        mesh_verts: usize,
-        mesh_indices: usize,
-        cell_capped: bool,
         actual_cell: [f64; 3],
         grid: [usize; 3],
     ) -> SeekRebuildProfile {
@@ -7556,11 +7465,6 @@ impl CamSession {
             dispatch_ms: disp,
             mesh_ms,
             gpu_upload_ms,
-            gpu_upload_measured: false,
-            scene_sync_ms: 0.0,
-            scene_sync_measured: false,
-            ui_update_ms: 0.0,
-            ui_update_measured: false,
             accounted_ms: accounted,
             unaccounted_ms: (total_ms - accounted).max(0.0),
             total_ms,
@@ -7571,14 +7475,9 @@ impl CamSession {
             occupied,
             virgin_occupied,
             remaining_mm3,
-            removed_mm3,
-            mesh_verts,
-            mesh_indices,
             display: self.rest_material_display(),
-            cell_capped,
             actual_cell_mm: actual_cell,
             grid,
-            wanted_cell_mm: self.rest3d_max_cell_mm,
         }
     }
 
@@ -7598,7 +7497,6 @@ impl CamSession {
         let _ = self.toolpath_playback_order.len();
         self.last_direct_dispatch_ms = t_disp.elapsed().as_secs_f64() * 1000.0;
         self.rebuild_heightfield(force_new_grid);
-        let capped = self.last_direct_cell_capped;
         let actual_cell = self.last_direct_actual_cell;
         let grid = self.last_direct_grid;
 
@@ -7609,22 +7507,15 @@ impl CamSession {
         let mesh_ms = t_m.elapsed().as_secs_f64() * 1000.0;
         let total_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
-        let (occupied, virgin_occupied, remaining_mm3, removed_mm3, mesh_verts, mesh_indices) =
-            if let Some(r3) = self.rest3d.as_ref() {
-                let mesh = self
-                    .remaining_mesh_id
-                    .and_then(|id| scene.render_meshes.get(&id));
-                (
-                    r3.occupied_count(),
-                    r3.virgin_occupied_count(),
-                    r3.remaining_volume_mm3(),
-                    r3.removed_volume_mm3(),
-                    mesh.map(|m| m.vertices.len()).unwrap_or(0),
-                    mesh.map(|m| m.indices.len()).unwrap_or(0),
-                )
-            } else {
-                (0, 0, 0.0, 0.0, 0, 0)
-            };
+        let (occupied, virgin_occupied, remaining_mm3) = if let Some(r3) = self.rest3d.as_ref() {
+            (
+                r3.occupied_count(),
+                r3.virgin_occupied_count(),
+                r3.remaining_volume_mm3(),
+            )
+        } else {
+            (0, 0, 0.0)
+        };
 
         let profile = self.make_seek_profile(
             total_ms,
@@ -7633,10 +7524,6 @@ impl CamSession {
             occupied,
             virgin_occupied,
             remaining_mm3,
-            removed_mm3,
-            mesh_verts,
-            mesh_indices,
-            capped,
             actual_cell,
             grid,
         );
@@ -9064,16 +8951,9 @@ fn classical_stub_cmp(
         outside_original_stock_cells: 0,
         remaining_material_volume: 0.0,
         gouge_volume: 0.0,
-        correct_material_volume: 0.0,
-        correctly_removed_volume: 0.0,
         insufficient_stock_volume: 0.0,
         boundary_uncertain_volume: 0.0,
-        outside_original_stock_volume: 0.0,
         cell_volume_mm3: rest.cell_volume_mm3(),
-        actual_cell_mm: {
-            let c = rest.cell_size();
-            [c.x, c.y, c.z]
-        },
         grid: [rest.nx, rest.ny, rest.nz],
         e_max_mm: 0.0,
         classified_cells: classes.len(),

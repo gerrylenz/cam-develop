@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 pub const VOID_RADIAL_MARGIN_MM: f64 = 0.75;
 
 /// Alias retained for Phase 14.25 call sites.
+#[cfg(test)]
 pub const CONTOUR_VOID_RADIAL_MARGIN_MM: f64 = VOID_RADIAL_MARGIN_MM;
 
 /// Strategy-specific clearance policy — does **not** mutate geometry class.

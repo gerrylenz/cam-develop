@@ -9,7 +9,6 @@ use super::types::RepairBudget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepairStrategyKind {
-    FaceMilling,
     Contour,
     Pocket,
     Unknown,

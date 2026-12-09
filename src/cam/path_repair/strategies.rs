@@ -143,7 +143,6 @@ pub fn generate_go_around_candidates(
                 crate::cam::collision::AssemblyPart::Shaft
                     | crate::cam::collision::AssemblyPart::Holder
                     | crate::cam::collision::AssemblyPart::ToolBody
-                    | crate::cam::collision::AssemblyPart::ToolHolder
             );
 
     if !allow {
@@ -243,7 +242,6 @@ pub fn generate_go_around_candidates(
                 clear_h = format!("{clear_h:.3}"),
                 partner = info.partner_name
             )],
-            replaced_original_segments: vec![info.segment_index],
         });
     }
     cands
@@ -315,7 +313,6 @@ pub fn generate_split_candidates(
             changed_segments: 1,
         },
         notes: vec![t!("repair.split_note", seg = info.segment_index, clear_h = format!("{clear_h:.3}"))],
-        replaced_original_segments: vec![info.segment_index],
     }]
 }
 

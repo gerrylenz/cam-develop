@@ -113,7 +113,6 @@ pub enum RestUiStatusKind {
     PrefightFailed,
     Committed,
     Stale,
-    Other,
 }
 
 impl RestUiStatusKind {
@@ -131,7 +130,6 @@ impl RestUiStatusKind {
             Self::PrefightFailed => "Vorabprüfung fehlgeschlagen",
             Self::Committed => "Übernommen",
             Self::Stale => "Veraltet",
-            Self::Other => "Sonstiger Status",
         }
     }
 
@@ -147,7 +145,6 @@ impl RestUiStatusKind {
             | Self::FluteInsufficient
             | Self::ToolUnsuitable
             | Self::KeepoutConflict => Color32::from_rgb(180, 80, 60),
-            Self::Other => Color32::from_rgb(120, 120, 140),
         }
     }
 }

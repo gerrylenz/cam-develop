@@ -23,6 +23,7 @@ pub use adaptive::AdaptiveParams;
 pub use adjacency::AdjacencyClass;
 pub use assess::{FinishingQualityInput, FinishingQualityReport, assess_finishing_quality};
 pub use coverage::{CoverageClass, CoverageSample};
+#[cfg(test)]
 pub use envelope::EnvelopeReport;
 #[cfg(test)]
 pub use envelope::{EnvelopeLimits, assess_ballnose_envelope};

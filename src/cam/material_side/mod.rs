@@ -16,15 +16,20 @@ pub mod height_relation;
 pub mod identity;
 pub mod kinds;
 
+#[cfg(test)]
 mod index;
 
-pub use adapters::{contour_inner_void_mask, facing_inner_void_mask, void_skip_mask_for_operation};
+pub use adapters::{void_skip_mask_for_operation};
+#[cfg(test)]
+pub use adapters::{contour_inner_void_mask, facing_inner_void_mask};
 #[cfg(test)]
 pub use adapters::{classify_and_clearance, pocket_inner_void_mask};
 pub use classify::classify_face_inners;
 #[cfg(test)]
 pub use classify::classify_inner;
-pub use clearance::{CONTOUR_VOID_RADIAL_MARGIN_MM, VOID_RADIAL_MARGIN_MM};
+pub use clearance::{VOID_RADIAL_MARGIN_MM};
+#[cfg(test)]
+pub use clearance::{CONTOUR_VOID_RADIAL_MARGIN_MM};
 #[cfg(test)]
 pub use clearance::{ClearancePolicy, ClearanceVerdict, evaluate_tool_clearance, evaluate_tool_clearance_with_face};
 #[cfg(test)]

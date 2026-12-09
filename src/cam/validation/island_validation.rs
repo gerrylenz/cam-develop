@@ -107,6 +107,7 @@ fn facing_class_from_kind(kind: crate::cam::material_side::MaterialSideKind) -> 
 
 /// True for each inner that must not become a facing keep-out (void / boss foot).
 /// Phase 14.26: Facing clearance policy on central classification.
+#[cfg(test)]
 pub fn facing_inner_void_mask(
     feature: &CamFeature,
     approach: DVec3,
@@ -116,10 +117,12 @@ pub fn facing_inner_void_mask(
 }
 
 /// Radial safety margin — single source with keep-out [`VOID_RADIAL_MARGIN_MM`].
+#[cfg(test)]
 pub const CONTOUR_VOID_RADIAL_MARGIN_MM: f64 =
     crate::cam::material_side::CONTOUR_VOID_RADIAL_MARGIN_MM;
 
 /// Phase 14.25/14.26 — Contour void mask via central clearance (tool radius + depth).
+#[cfg(test)]
 pub fn contour_inner_void_mask(
     feature: &CamFeature,
     approach: DVec3,

@@ -265,6 +265,7 @@ pub fn min_dist_to_ball_center_path(
 }
 
 /// Phase 14.17 — min center distance across all feed tracks (Rapids never present).
+#[cfg(test)]
 pub fn min_dist_to_all_ball_centers(
     tracks: &[ToolTrack],
     p: DVec3,
@@ -286,6 +287,7 @@ pub fn min_dist_to_all_ball_centers(
 }
 
 /// Count continuous feed segments (tip windows with length > ε).
+#[cfg(test)]
 pub fn count_feed_segments(tracks: &[ToolTrack]) -> usize {
     let mut n = 0usize;
     for t in tracks {

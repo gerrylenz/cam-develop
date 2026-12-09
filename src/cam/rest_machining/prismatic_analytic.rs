@@ -27,6 +27,7 @@ pub enum AnalyticKind {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct AnalyticVerdict {
     pub kind: AnalyticKind,
     /// Separation when it was computed. Lower bounds are marked `distance_exact = false`.

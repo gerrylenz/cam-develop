@@ -8,7 +8,7 @@
 use super::candidate::{CandidateBatch, CandidatePass, build_candidates};
 use super::curvature::{CurvatureReliability, analyze_curvature_at_ex, summarize_region_curvature};
 use super::limits::RefinementLimits;
-use super::plan::{CandidatePlanReport, StepoverPlanMode, plan_refinement_targets_ex};
+use super::plan::{StepoverPlanMode, plan_refinement_targets_ex};
 use super::quality_map::{QualityErrorClass, QualityErrorRegion, QualityMap, ReachabilityStatus};
 use super::targets::{DeficitClass, RefineAction, RefinementTarget, TargetExtraction};
 use crate::cam::cut_frame::CutFrame;
@@ -88,7 +88,6 @@ pub struct GuidedCandidateBatch {
     pub region_ids: Vec<i32>,
     pub prognoses: Vec<CandidateImpactPrognosis>,
     pub analysis: ErrorRegionAnalysisReport,
-    pub plan: CandidatePlanReport,
     pub messages: Vec<String>,
 }
 
@@ -650,7 +649,6 @@ pub fn build_error_region_guided_candidates(
         region_ids,
         prognoses,
         analysis,
-        plan,
         messages,
     }
 }

@@ -31,6 +31,7 @@ pub struct ContourZBandPartition {
 
 /// One Contour machining level derived from occupancy at a Z band.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ContourDepthBand {
     pub band_id: u32,
     pub z_min_mm: f64,
@@ -45,13 +46,12 @@ pub struct ContourDepthBand {
 
 /// Planned Contour depths from actual remaining material (not a global AABB).
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ContourDepthPlan {
     pub bands: Vec<ContourDepthBand>,
-    pub partitions: Vec<ContourZBandPartition>,
     pub face_z_mm: f64,
     pub floor_z_mm: f64,
     pub machining_depth_mm: f64,
-    pub stepdown_hint_mm: f64,
     pub extract_ms: f64,
     pub notes: Vec<String>,
     pub reject: Option<&'static str>,
@@ -388,17 +388,13 @@ pub fn plan_contour_depths(
 ) -> ContourDepthPlan {
     let t0 = Instant::now();
     let mut notes = Vec::new();
-    let cell = rest.cell_size();
-    let hz = cell.z.max(1e-9);
     let partitions = partition_z_bands(comp, rest);
     if partitions.is_empty() {
         return ContourDepthPlan {
             bands: Vec::new(),
-            partitions,
             face_z_mm: comp.z_max,
             floor_z_mm: comp.z_min,
             machining_depth_mm: 0.0,
-            stepdown_hint_mm: hz,
             extract_ms: t0.elapsed().as_secs_f64() * 1000.0,
             notes: vec![t!("rest.contour.no_cells").into()],
             reject: Some(t!("rest.contour.empty_rest")),
@@ -467,11 +463,9 @@ pub fn plan_contour_depths(
 
     ContourDepthPlan {
         bands,
-        partitions: partitions.clone(),
         face_z_mm: face_z,
         floor_z_mm: floor_z,
         machining_depth_mm: depth,
-        stepdown_hint_mm: hz.max(0.5),
         extract_ms: t0.elapsed().as_secs_f64() * 1000.0,
         notes,
         reject,

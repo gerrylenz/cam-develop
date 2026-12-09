@@ -51,6 +51,7 @@ pub const ENCLOSURE_USES_SHAPE_TOLERANCE: bool = true;
 /// What the productive Swept path actually checks for this component (Phase 13.32).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum CheckedCollisionGeometry {
     /// CAD solid ≡ swept cylinder (same r, z0, z1, axis) — ExactBRep eligible.
     ExactIdenticalCylinder = 1,
@@ -91,6 +92,7 @@ impl CheckedCollisionGeometry {
 /// claim, but they do **not** prove real-world holder/tool CAD → never ExactBRep coverage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum GeometryProvenance {
     /// Generated from catalogue dimensions (heuristic of reality).
     CatalogueSynthetic = 1,
@@ -158,6 +160,7 @@ impl ToolAssemblyCadKind {
 /// - +Z = tool axis toward spindle
 /// - BREP local coords + `tip_origin` → tip frame
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct ToolAssemblyCadComponent {
     pub kind: ToolAssemblyCadKind,
     pub brep_path: PathBuf,

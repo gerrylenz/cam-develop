@@ -105,9 +105,9 @@ pub fn scoped_base_kind(
     })
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct AutoPlanResult {
     pub operations: Vec<CamOperation>,
-    pub created_setup_ids: Vec<SetupId>,
     pub summary: String,
     /// Features skipped because no geometrically suitable auto strategy.
     pub excluded: usize,
@@ -588,6 +588,7 @@ fn rough_time_s(tool: &CuttingToolSpec, volume_mm3: f64) -> f64 {
 pub(crate) type OutsideEntryCheck<'a> = &'a dyn Fn(&CamFeature, &CuttingToolSpec) -> bool;
 
 /// No pocket is known to be enterable from outside.
+#[cfg(test)]
 pub(crate) fn no_outside_entry(_: &CamFeature, _: &CuttingToolSpec) -> bool {
     false
 }
@@ -2233,7 +2234,6 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
     );
     AutoPlanResult {
         operations,
-        created_setup_ids,
         summary,
         excluded,
         findings,

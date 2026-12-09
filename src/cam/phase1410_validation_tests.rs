@@ -73,8 +73,6 @@ mod phase1410 {
             notes: vec!["synth note for long rejection text test".into()],
             erode_mm: Some(3.0),
             pocket_contour_status: None,
-            concave: false,
-            fill_factor: 0.5,
             surface_class: None,
             features: None,
             reachability: match status {

@@ -44,7 +44,6 @@ pub struct MachiningSubRegion {
     /// Geometric min free width [mm] (wall-to-wall); not Bounds−island.
     pub min_clearance_mm: f64,
     pub access: AccessClass,
-    pub notes: Vec<String>,
 }
 
 fn quantize(v: f64) -> i64 {
@@ -132,7 +131,6 @@ pub fn classify_subregions(
             aspect_ratio: 1.0,
             min_clearance_mm: tool_diameter_mm * 2.0,
             access: AccessClass::Accessible,
-            notes: vec![t!("pocket.classifier.no_rest_columns").into()],
         }];
     }
 
@@ -230,7 +228,6 @@ pub fn classify_subregions(
                 aspect_ratio: aspect,
                 min_clearance_mm: min_clear,
                 access: clr.access,
-                notes,
             });
         }
     }

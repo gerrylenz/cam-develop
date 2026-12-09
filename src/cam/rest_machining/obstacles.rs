@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 /// Kind of machine / stock environment obstacle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum ObstacleKind {
     StockEnvelope,
     MachineTable,
@@ -49,6 +50,7 @@ pub enum GeometryQuality {
 }
 
 impl GeometryQuality {
+    #[cfg(test)]
     pub fn label_de(self) -> &'static str {
         match self {
             Self::ExactKnown => t!("rest.obstacles.exact"),
@@ -92,8 +94,6 @@ pub enum ObstacleGeometry {
     Aabb,
     /// Exact or prismatic CAD solid (BREP file).
     CadBRep(CadObstacleGeometry),
-    /// Multiple solids — all must be checked; worst result wins.
-    Composite(Vec<CadObstacleGeometry>),
 }
 
 /// World-space obstacle used by swept machine-space checks.
@@ -224,7 +224,6 @@ impl Obstacle {
         match &self.geometry {
             ObstacleGeometry::Aabb => Vec::new(),
             ObstacleGeometry::CadBRep(c) => vec![c],
-            ObstacleGeometry::Composite(v) => v.iter().collect(),
         }
     }
 }

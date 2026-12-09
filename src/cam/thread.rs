@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, TAU};
 
 /// ISO 68-1 fundamental triangle height per pitch.
+#[cfg(test)]
 pub const H_PER_PITCH: f64 = 0.866_025_403_784;
 /// Internal thread depth per pitch (ISO 724: H1 = 5/8 H).
 pub const INTERNAL_DEPTH_PER_PITCH: f64 = 0.541_265_877_365;
@@ -241,6 +242,7 @@ pub fn series_pitch(series: ThreadSeries, d: f64) -> Option<f64> {
 
 /// Coarse thread whose core drill (nominal − pitch, DIN 336 / ISO 2306)
 /// matches a hole of Ø `hole_d` within 0.15 mm.
+#[cfg(test)]
 pub fn suggest_internal(hole_d: f64) -> Option<(f64, f64)> {
     suggest_internal_in(ThreadSeries::Metric, hole_d)
 }

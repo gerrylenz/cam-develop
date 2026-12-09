@@ -1,6 +1,5 @@
 //! Phase 14.32.1 — measurable Zigzag/Spiral candidate costs + selection.
 
-use std::time::Instant;
 
 use crate::cam::collision::{CollisionVerdict, ToolpathCollisionOptions, check_toolpath_3d};
 use crate::cam::toolpath::{MotionType, Toolpath};
@@ -71,15 +70,12 @@ pub struct PathMetrics {
     pub direction_changes: usize,
     pub entry_exits: usize,
     pub retracts: usize,
-    pub segments: usize,
-    pub plan_ms: f64,
 }
 
 impl PathMetrics {
-    pub fn from_toolpath(tp: &Toolpath, plan_ms: f64) -> Self {
+    pub fn from_toolpath(tp: &Toolpath) -> Self {
         let feed = tp.length_of(MotionType::Feed);
         let rapid = tp.length_of(MotionType::Rapid);
-        let segments = tp.segment_count();
         let mut direction_changes = 0usize;
         let mut retracts = 0usize;
         let mut entry_exits = 0usize;
@@ -118,8 +114,6 @@ impl PathMetrics {
             direction_changes,
             entry_exits,
             retracts,
-            segments,
-            plan_ms,
         }
     }
 
@@ -138,7 +132,6 @@ pub struct StrategyCandidate {
     pub path: Option<Toolpath>,
     pub collision: Option<CollisionVerdict>,
     pub coverage: Option<OccupancyCoverage>,
-    pub metrics: Option<PathMetrics>,
     pub cost: Option<f64>,
     pub reject_reason: Option<String>,
     pub selected: bool,
@@ -151,7 +144,6 @@ impl StrategyCandidate {
             path: None,
             collision: None,
             coverage: None,
-            metrics: None,
             cost: None,
             reject_reason: Some(reason.into()),
             selected: false,
@@ -170,6 +162,7 @@ impl StrategyCandidate {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct RegionStrategyProtocol {
     pub region_id: u64,
     pub access: AccessClass,
@@ -348,15 +341,13 @@ fn build_candidate(
     let job = subjob_for_region(&req.job, pocket, sub);
     let mode = kind.to_pocket_mode();
 
-    let t0 = Instant::now();
     let path = match generate_with_pocket_mode(&job, ToolpathId(path_id), mode) {
         Ok(p) => p,
         Err(e) => {
             return StrategyCandidate::rejected(kind, format!("Generator: {e}"));
         }
     };
-    let plan_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let metrics = PathMetrics::from_toolpath(&path, plan_ms);
+    let metrics = PathMetrics::from_toolpath(&path);
     let cost = metrics.strategy_cost(weights);
 
     *collision_checks_used += 1;
@@ -375,7 +366,6 @@ fn build_candidate(
             path: Some(path),
             collision: Some(col.verdict),
             coverage: None,
-            metrics: Some(metrics),
             cost: Some(cost),
             reject_reason: Some(t!(
                 "pocket.cost.collision",
@@ -403,7 +393,6 @@ fn build_candidate(
                 path: Some(path),
                 collision: Some(col.verdict),
                 coverage: None,
-                metrics: Some(metrics),
                 cost: Some(cost),
                 reject_reason: Some(format!("Shadow-Carve: {e}")),
                 selected: false,
@@ -416,7 +405,6 @@ fn build_candidate(
         path: Some(path),
         collision: Some(col.verdict),
         coverage: Some(coverage),
-        metrics: Some(metrics),
         cost: Some(cost),
         reject_reason: None,
         selected: false,
@@ -425,6 +413,6 @@ fn build_candidate(
 
 #[cfg(test)]
 /// Helper used by tests / diagnostics.
-pub fn measure_path_metrics(tp: &Toolpath, plan_ms: f64) -> PathMetrics {
-    PathMetrics::from_toolpath(tp, plan_ms)
+pub fn measure_path_metrics(tp: &Toolpath) -> PathMetrics {
+    PathMetrics::from_toolpath(tp)
 }

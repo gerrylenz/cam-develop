@@ -3,9 +3,12 @@
 //! Uses existing OCCT bindings (`classify_brep_points`, `BRepExtrema_DistShapeShape`).
 //! Does **not** touch `RestVolume3D.occupied[]`. Kernel errors → Unknown, never Clear.
 
-use crate::cad::occt_cyl::{BrepValidation, brep_cache_invalidate_path, validate_brep, write_box_solid_brep, write_cylinder_solid_brep};
+use crate::cad::occt_cyl::{BrepValidation, brep_cache_invalidate_path, validate_brep, write_box_solid_brep};
+#[cfg(test)]
+use crate::cad::occt_cyl::{write_cylinder_solid_brep};
 #[cfg(test)]
 use crate::cad::occt_cyl::{BrepDistStatus, dist_brep_brep};
+#[cfg(test)]
 use crate::cam::rest_machining::obstacles::GeometryQuality;
 use glam::DVec3;
 use std::path::{Path, PathBuf};
@@ -32,15 +35,14 @@ impl BrepCollisionResult {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct BrepDistanceResult {
     pub result: BrepCollisionResult,
     pub distance_mm: Option<f64>,
-    pub point_on_tool: Option<DVec3>,
-    pub point_on_obstacle: Option<DVec3>,
-    pub reason: String,
 }
 
 /// Validate shape for solid collision use.
+#[cfg(test)]
 pub fn validate_shape(path: &Path) -> (BrepCollisionResult, String, GeometryQuality) {
     match validate_brep(path) {
         BrepValidation::Ok { solids, faces } => (
@@ -84,31 +86,15 @@ pub fn distance_between_shapes(
                     BrepCollisionResult::Clear
                 },
                 distance_mm: Some(d.distance_mm),
-                point_on_tool: Some(d.point_on_a),
-                point_on_obstacle: Some(d.point_on_b),
-                reason: if hit {
-                    format!(
-                        "Abstand {:.4} mm ≤ Toleranz {:.4} mm",
-                        d.distance_mm, contact_tol_mm
-                    )
-                } else {
-                    format!("Abstand {:.4} mm", d.distance_mm)
-                },
             }
         }
         BrepDistStatus::NullShape => BrepDistanceResult {
             result: BrepCollisionResult::InvalidGeometry,
             distance_mm: None,
-            point_on_tool: None,
-            point_on_obstacle: None,
-            reason: "BREP null/leer".into(),
         },
         BrepDistStatus::NoSolution | BrepDistStatus::KernelError => BrepDistanceResult {
             result: BrepCollisionResult::Unknown,
             distance_mm: None,
-            point_on_tool: None,
-            point_on_obstacle: None,
-            reason: "DistShapeShape ohne zuverlässige Lösung".into(),
         },
     }
 }
@@ -165,6 +151,7 @@ pub fn materialize_aabb_box_brep(
 }
 
 /// Write a tool-component cylinder BREP at a pose (for CAD↔CAD distance tests).
+#[cfg(test)]
 pub fn materialize_cylinder_brep(
     dir: &Path,
     name: &str,
