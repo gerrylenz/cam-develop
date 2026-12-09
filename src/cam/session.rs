@@ -3447,7 +3447,8 @@ impl CamSession {
             check_tip_full_with_tool_ex(
                 p,
                 self.stock.as_ref(),
-                self.heightfield.as_ref(),
+                // Only the field of this path (its frame, its material).
+                self.heightfield.as_ref().filter(|_| self.heightfield_path_cached == self.active_toolpath),
                 table_bb.as_ref(),
                 &fixture_bbs,
                 radius,

@@ -499,7 +499,15 @@ pub fn check_tip_full_with_tool_ex<F: Obstacle>(
             ));
         }
     }
-    if let Some(hit) = stock.and_then(|s| check_tip(pose, s, field)) {
+    // A rapid straight back along the tool axis (retract) only passes where
+    // the tool itself just stood: no new material, however coarse the field.
+    let retract = pose.motion == MotionType::Rapid
+        && travel.length() > 1e-9
+        && travel.normalize().dot(pose.axis.try_normalize().unwrap_or(DVec3::Z)) > 0.9999;
+    if let Some(hit) = stock
+        .and_then(|s| check_tip(pose, s, field))
+        .filter(|h| !(retract && matches!(h.kind, CollisionKind::RapidGougeSurface | CollisionKind::RapidInsideStock)))
+    {
         return Some(hit);
     }
     if let (Some(sz), Some(s), MotionType::Rapid) = (safe_z, stock, pose.motion) {
@@ -920,6 +928,25 @@ mod tests {
         assert_eq!(check_tip(&pose_at(dvec3(12.0, 5.0, 14.0), DVec3::X), &s, None).map(|h| h.kind), Some(CollisionKind::FeedOutsideStockXy));
         // Upright as before.
         assert_eq!(check_tip(&pose_at(dvec3(12.0, 5.0, 5.0), DVec3::Z), &s, None).map(|h| h.kind), Some(CollisionKind::FeedOutsideStockXy));
+    }
+
+    /// A rapid straight back along the tool axis out of its own cut is no
+    /// rapid into material, even where the field is too coarse to show the
+    /// cut (Ø1 engraving in 0.8 mm cells); sideways or down it still is.
+    #[test]
+    fn retract_along_the_axis_is_no_rapid_into_material() {
+        let s = stock(); // 0..10 each way
+        let hf = HeightField::from_stock(&s, 16);
+        let p = dvec3(5.0, 5.0, 9.5);
+        let rapid = ToolPose { motion: MotionType::Rapid, ..pose_at(p, DVec3::Z) };
+        let hit = |travel: DVec3| check_tip_full_with_tool_ex(&rapid, Some(&s), Some(&hf), None, &[] as &[Aabb], 0.5, 3.0, &[], None, travel, None).map(|h| h.kind);
+        assert_eq!(hit(DVec3::Z * 5.0), None);
+        assert_eq!(hit(DVec3::X * 5.0), Some(CollisionKind::RapidGougeSurface));
+        assert_eq!(hit(-DVec3::Z * 5.0), Some(CollisionKind::RapidGougeSurface));
+        // Turned (tool from below): back along −Z.
+        let below = ToolPose { motion: MotionType::Rapid, ..pose_at(dvec3(5.0, 5.0, 0.5), -DVec3::Z) };
+        assert_eq!(check_tip_full_with_tool_ex(&below, Some(&s), None, None, &[] as &[Aabb], 0.5, 3.0, &[], None, -DVec3::Z, None).map(|h| h.kind), None);
+        assert_eq!(check_tip_full_with_tool_ex(&below, Some(&s), None, None, &[] as &[Aabb], 0.5, 3.0, &[], None, DVec3::X, None).map(|h| h.kind), Some(CollisionKind::RapidInsideStock));
     }
 
     #[test]

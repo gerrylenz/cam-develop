@@ -320,14 +320,16 @@ mod tests {
             0.0,
         );
         let field = HeightField::from_stock(&stock, 80);
-        // A slot from outside to the middle at Z 5, then straight up.
+        // A slot from outside to the middle at Z 5, a rapid back along it,
+        // then straight up.
         let path = Toolpath::new(
             ToolpathId(1),
             "slot",
             vec![
                 ToolpathPoint::xyz(dvec3(20.0, -10.0, 5.0), MotionType::Rapid),
                 ToolpathPoint::xyz(dvec3(20.0, 20.0, 5.0), MotionType::Feed),
-                ToolpathPoint::xyz(dvec3(20.0, 20.0, 30.0), MotionType::Rapid),
+                ToolpathPoint::xyz(dvec3(20.0, 8.0, 5.0), MotionType::Rapid),
+                ToolpathPoint::xyz(dvec3(20.0, 8.0, 30.0), MotionType::Rapid),
             ],
         );
         let scan = |carve: Option<ScanCarve>| {
@@ -338,9 +340,9 @@ mod tests {
             .iter()
             .any(|h| h.kind == CollisionKind::RapidGougeSurface)
         };
-        // Against the uncut field the retract looks like a rapid into material …
+        // Against the uncut field the rapid back looks like one into material …
         assert!(scan(None));
-        // … the slot it leaves is cut by the path itself first.
+        // … the slot it runs in is cut by the path itself first.
         assert!(!scan(Some(ScanCarve { radius: 3.0, step: 0.5, profile: RemovalProfile::FlatEnd, axis: None })));
         // A rapid into material the path did not cut is still found.
         let mut bad = path.clone();

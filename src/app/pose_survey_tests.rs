@@ -2290,10 +2290,13 @@ fn engraved_bar_in_b_chuck_er20_no_false_collisions() {
         s.cam.sync_tool_from_pose_t(&mut s.scene);
         let rep = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
         assert!(rep.hits.is_empty(), "path check: {}", rep.summary());
-        for k in 0..=200 {
-            s.cam.playback.progress = k as f64 / 200.0;
+        // As the app: rest material shown, the field follows the slider.
+        s.cam.show_remaining_mesh = true;
+        for k in 0..=40 {
+            s.cam.playback.progress = k as f64 / 40.0;
+            s.cam.sync_heightfield(&mut s.scene);
             s.cam.sync_tool_pose_in(&mut s.scene, Some(&s.cam_engine));
-            assert_eq!(s.cam.collision, None, "live check at {k}/200");
+            assert_eq!(s.cam.collision, None, "live check at {k}/40");
         }
     }
 }

@@ -1938,10 +1938,11 @@ impl CamApplication {
                 self.state.status = t!("app.tool_change", tool = t, dia = format!("{:.1}", spec.diameter));
             }
         }
-        self.state.cam.sync_tool_pose_in(&mut self.state.scene, Some(&self.state.cam_engine));
+        // Rest material first: the collision check reads the current field.
         if self.state.cam.sync_heightfield(&mut self.state.scene) {
             self.state.meshes_dirty = true;
         }
+        self.state.cam.sync_tool_pose_in(&mut self.state.scene, Some(&self.state.cam_engine));
         // 3+1: the Simulation view turns into the active setup's machine position.
         if crate::app::sim_machine_pose::frame(&mut self.state, ctx.input(|i| i.time)) {
             ctx.request_repaint();
