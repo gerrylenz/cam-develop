@@ -316,7 +316,7 @@ fn run_gui(
         viewport,
         renderer: eframe::Renderer::Wgpu,
         persist_window: true,
-        persistence_path: crate::cam::tool_library::data_dir(),
+        persistence_path: crate::cam::tool_library::settings_file(),
         centered: false,
         event_loop_builder: force_x11.then(|| {
             Box::new(

@@ -48,6 +48,13 @@ fn old_data_dir() -> Option<PathBuf> {
 /// Takes the files of the earlier data folder over into [`data_dir`] once
 /// (only those not there yet); the old folder stays as it is. Returns the
 /// files copied.
+/// The app settings file (window, panels, display, clamping length …).
+/// eframe's `persistence_path` is this file, not the folder: given the
+/// folder, eframe neither loads nor saves and reports nothing.
+pub fn settings_file() -> Option<PathBuf> {
+    Some(data_dir()?.join("app.ron"))
+}
+
 pub fn migrate_data_dir() -> Vec<PathBuf> {
     let (Some(old), Some(new)) = (old_data_dir(), data_dir()) else {
         return Vec::new();
@@ -1792,6 +1799,14 @@ fn default_catalog() -> Vec<LibraryTool> {
 #[cfg(test)]
 mod data_dir_tests {
     use super::*;
+
+    /// eframe needs the settings file, not the folder: with the folder it
+    /// silently neither loads nor saves (settings were lost that way).
+    #[test]
+    fn settings_file_is_app_ron_in_the_data_folder() {
+        let (Some(dir), Some(file)) = (data_dir(), settings_file()) else { return };
+        assert_eq!(file, dir.join("app.ron"));
+    }
 
     /// App data in ~/.config/cam-develop; the earlier ~/.local/share folder
     /// is taken over once, files already there are kept.
