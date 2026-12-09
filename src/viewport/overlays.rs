@@ -123,8 +123,10 @@ pub fn draw(
     if opts.show_grid {
         draw_grid(&painter, rect, vp * camera.machine_pose.inverse(), camera);
     }
+    // Machine-fixed (as table and grid): counter-turned in a turned view.
+    let fixed_vp = vp * camera.machine_pose.inverse();
     if opts.show_axes {
-        draw_axes(&painter, rect, vp);
+        draw_axes(&painter, rect, fixed_vp);
     }
     if opts.show_bboxes {
         for obj in &scene.objects {
@@ -133,7 +135,8 @@ pub fn draw(
             }
             if let Some(bb) = obj.bounding_box {
                 let world = scene.world_matrix(obj.id).unwrap_or(DMat4::IDENTITY);
-                draw_aabb(&painter, rect, vp, &bb, world, obj.selected);
+                let ovp = if matches!(obj.kind, ObjectKind::MachineTable) { fixed_vp } else { vp };
+                draw_aabb(&painter, rect, ovp, &bb, world, obj.selected);
             }
         }
     }
