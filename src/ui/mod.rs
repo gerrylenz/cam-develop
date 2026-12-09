@@ -24,4 +24,5 @@ pub mod view_gizmo;
 pub mod tool_sketch;
 pub mod tool_table;
 pub mod toolbar;
+pub mod update_window;
 pub mod window_prefs;

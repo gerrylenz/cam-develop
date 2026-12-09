@@ -225,6 +225,13 @@ be edited, excluded or added by hand in the browser.
   `CAM_DEVELOP_LANG=en`. The texts are in `lang/de.toml` and `lang/en.toml`;
   another language is one more file.
 - Settings such as clamping length and window layout survive a restart.
+- **Updates:** Help → "Check for updates…" asks GitHub for the releases.
+  Started as an AppImage, the program downloads the new version, checks its
+  SHA-256 and replaces itself; otherwise it points to the release page. The
+  check at start can be switched on in Setup → Updates (off by default:
+  without being asked the program makes no outside contact). The AppImage
+  also carries update information for
+  [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate).
 
 ---
 
@@ -366,6 +373,7 @@ Apache-2.0 (see [`assets/SOURCES.md`](assets/SOURCES.md)).
 | [`clipper2-rust`](https://github.com/larsbrubaker/clipper2-rust) (Rust port of [Clipper2](https://github.com/PolyClipping/Clipper2)) | BSL-1.0 | polygon offsets |
 | egui default fonts (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | embedded in the binary |
 | tools and colour palette for drawing the icons (in `third_party/`) | MIT or Apache-2.0 | license texts in the folder; the icons themselves are original work |
+| Mozilla root certificates ([`webpki-roots`](https://github.com/rustls/webpki-roots), for the update check) | CDLA-Permissive-2.0 | embedded in the binary |
 | other Rust crates (egui, wgpu, glam, serde, spade, …) | MIT, Apache-2.0, Zlib, BSD, ISC, Unicode-3.0, CC0 | full list via `Cargo.lock` |
 
 **Open CASCADE and the LGPL:** because OCCT is linked statically into the

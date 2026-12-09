@@ -231,6 +231,13 @@ anlegen.
   `lang/en.toml`; eine weitere Sprache ist eine weitere Datei.
 - Einstellungen wie Einspannlänge und Fensteraufteilung bleiben über einen
   Neustart erhalten.
+- **Updates:** Hilfe → „Nach Updates suchen…“ fragt die Releases auf GitHub
+  ab. Als AppImage gestartet lädt das Programm die neue Version, prüft ihre
+  SHA-256 und ersetzt sich selbst; sonst verweist es auf die Release-Seite.
+  Die Suche beim Start ist unter Setup → Updates einschaltbar (aus
+  Werkseinstellung: ohne Auftrag nimmt das Programm keinen Kontakt nach außen
+  auf). Das AppImage trägt außerdem Update-Informationen für
+  [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate).
 
 ---
 
@@ -373,6 +380,7 @@ Apache-2.0 (siehe [`assets/SOURCES.md`](assets/SOURCES.md)).
 | [`clipper2-rust`](https://github.com/larsbrubaker/clipper2-rust) (Rust-Port von [Clipper2](https://github.com/PolyClipping/Clipper2)) | BSL-1.0 | Polygon-Offsets |
 | egui-Standardschriften (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | in die Binary eingebettet |
 | Werkzeuge und Farbpalette zum Zeichnen der Icons (in `third_party/`) | MIT oder Apache-2.0 | Lizenztexte im Ordner; die Icons selbst sind eigene Arbeit |
+| Mozilla-Stammzertifikate ([`webpki-roots`](https://github.com/rustls/webpki-roots), für die Update-Suche) | CDLA-Permissive-2.0 | in die Binary eingebettet |
 | übrige Rust-Crates (egui, wgpu, glam, serde, spade, …) | MIT, Apache-2.0, Zlib, BSD, ISC, Unicode-3.0, CC0 | vollständige Liste über `Cargo.lock` |
 
 **Open CASCADE und die LGPL:** Weil OCCT statisch in die Binary gelinkt wird,

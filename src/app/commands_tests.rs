@@ -207,6 +207,7 @@ fn g1_ui_requests_from_commands() {
         vec![UiRequest::OpenStep(PathBuf::from(GALLERY))]
     );
     assert_eq!(run(&mut s, "help.about").1, vec![UiRequest::ShowAbout]);
+    assert_eq!(run(&mut s, "help.update").1, vec![UiRequest::CheckUpdate]);
     assert_eq!(
         run(&mut s, "help.shortcuts").1,
         vec![UiRequest::ShowShortcuts]

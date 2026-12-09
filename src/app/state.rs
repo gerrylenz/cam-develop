@@ -161,6 +161,8 @@ pub struct AppState {
     /// Restbearbeitung panel width / height (shell card).
     pub rest_panel_width: f32,
     pub rest_panel_height: f32,
+    /// Update check and self-update (Hilfe → Nach Updates suchen).
+    pub updater: crate::app::updater::Updater,
 }
 
 impl Default for AppState {
@@ -223,6 +225,7 @@ impl AppState {
             rest_window: crate::ui::rest_machining_window::RestMachiningWindowState::default(),
             rest_panel_width: 860.0,
             rest_panel_height: 560.0,
+            updater: Default::default(),
         }
     }
 

@@ -288,6 +288,7 @@ pub fn show(
                 UiRequest::ShowAbout => {
                     ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("about_open"), true))
                 }
+                UiRequest::CheckUpdate => state.updater.check(ctx, false),
                 UiRequest::ShowShortcuts => {
                     ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("shortcuts_open"), true))
                 }
@@ -297,6 +298,7 @@ pub fn show(
     }
     show_about_window(ctx);
     show_shortcuts_window(ctx);
+    crate::ui::update_window::show(ctx, state);
 
     open_path
 }
@@ -312,7 +314,7 @@ pub const PROJECT_MENU: &[&str] = &[
 ];
 
 /// Title-bar help menu (command ids).
-pub const HELP_MENU: &[&str] = &["app.search", "help.shortcuts", "help.about"];
+pub const HELP_MENU: &[&str] = &["app.search", "help.shortcuts", "help.update", "help.about"];
 
 /// M52 — commands deliberately reachable only via the command search
 /// (S / Strg+K), not from the ribbon.

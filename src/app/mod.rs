@@ -22,3 +22,4 @@ mod export_collision_tests;
 #[cfg(test)]
 mod commands_tests;
 pub mod state;
+pub mod updater;

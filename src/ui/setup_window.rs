@@ -46,6 +46,7 @@ const GROUPS: &[(&str, &[Page])] = &[
             Page { title: "setup.page.diagnosis", subtitle: "setup.page.diagnosis_sub", icon: IconKind::Scan, body: diagnosis },
             Page { title: "setup.page.rest", subtitle: "setup.page.rest_sub", icon: IconKind::Export, body: rest_material },
             Page { title: "setup.page.language", subtitle: "setup.page.language_sub", icon: IconKind::Help, body: language },
+            Page { title: "setup.page.update", subtitle: "setup.page.update_sub", icon: IconKind::Export, body: updates },
         ],
     ),
 ];
@@ -312,6 +313,22 @@ fn language(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
         ui.label("");
         note(ui, t!("lang.note"));
+        ui.end_row();
+    });
+}
+
+fn updates(ui: &mut egui::Ui, state: &mut AppState) {
+    machine_block(ui, t!("update.setup_title"), "setup_update_grid", |ui| {
+        ui.label(t!("update.setup_auto"));
+        ui.checkbox(&mut state.updater.auto_check, t!("update.setup_auto_check"));
+        ui.end_row();
+        ui.label("");
+        note(ui, t!("update.setup_note"));
+        ui.end_row();
+        ui.label("");
+        if ui.button(crate::i18n::tr("cmd.help.update.label")).clicked() {
+            state.updater.check(ui.ctx(), false);
+        }
         ui.end_row();
     });
 }
@@ -687,6 +704,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             ui.end_row();
             ui.label("");
             note(ui, t!("setup.setups_rotary_note"));
+            ui.end_row();
             ui.label("");
             note(ui, t!("setup.fixtures_rotate_note"));
             ui.end_row();

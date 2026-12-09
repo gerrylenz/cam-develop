@@ -8,6 +8,11 @@
 # $APPIMAGETOOL, or as ~/.cache/cam-develop/tools/appimagetool-x86_64.AppImage
 # (https://github.com/AppImage/appimagetool/releases).
 #
+# Next to the AppImage it writes <AppImage>.zsync (delta updates with
+# AppImageUpdate, via the update information embedded in the AppImage) and
+# <AppImage>.sha256 (checked by the program's own update). Upload all three
+# files to the GitHub release.
+#
 # The AppImage holds the binary, the table and chuck STEP models, the Open
 # CASCADE resource files, LICENSE, NOTICE and the icon. It runs on systems
 # with at least the glibc of the build machine.
@@ -101,6 +106,10 @@ EOF
 chmod +x "$APPDIR/AppRun"
 
 OUT="$DIST/cam-develop-$VERSION-x86_64.AppImage"
-rm -f "$OUT"
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream "$APPDIR" "$OUT"
-ls -lh "$OUT"
+rm -f "$OUT" "$OUT.zsync" "$OUT.sha256"
+# latest-all: the newest release, pre-releases included (AppImageUpdate).
+UPDATE_INFO="gh-releases-zsync|gerrylenz|cam-develop|latest-all|cam-develop-*-x86_64.AppImage.zsync"
+( cd "$DIST" && ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream -u "$UPDATE_INFO" "$APPDIR" "$OUT" )
+[[ -f "$OUT.zsync" ]] || echo "Warnung: keine .zsync-Datei erzeugt ($OUT.zsync)" >&2
+( cd "$DIST" && sha256sum "$(basename "$OUT")" >"$OUT.sha256" )
+ls -lh "$OUT" "$OUT.sha256" "$OUT.zsync" 2>/dev/null

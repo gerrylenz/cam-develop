@@ -32,6 +32,9 @@ clipper2-rust = "1.3"
 spade = "2.15"
 # Language files (lang/*.toml).
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+# Update check and download from the GitHub releases (rustls, no OpenSSL).
+ureq = "3"
+sha2 = "0.10"
 
 [build-dependencies]
 cxx-build = "1"

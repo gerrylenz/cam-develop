@@ -70,6 +70,7 @@ pub enum UiRequest {
     OpenStep(PathBuf),
     OpenCommandSearch,
     ShowAbout,
+    CheckUpdate,
     ShowShortcuts,
     Quit,
 }
@@ -407,6 +408,9 @@ fn r_save_project(state: &mut AppState, ctx: &mut CommandCtx) {
 }
 fn r_about(_: &mut AppState, ctx: &mut CommandCtx) {
     ctx.requests.push(UiRequest::ShowAbout);
+}
+fn r_update(_: &mut AppState, ctx: &mut CommandCtx) {
+    ctx.requests.push(UiRequest::CheckUpdate);
 }
 fn r_shortcuts(_: &mut AppState, ctx: &mut CommandCtx) {
     ctx.requests.push(UiRequest::ShowShortcuts);
@@ -1213,6 +1217,13 @@ static REGISTRY: &[CommandSpec] = &[
         None,
         always,
         r_about
+    ),
+    cmd!(
+        "help.update",
+        Export,
+        None,
+        always,
+        r_update
     ),
     cmd!(
         "help.shortcuts",

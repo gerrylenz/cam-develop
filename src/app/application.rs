@@ -94,6 +94,8 @@ pub struct CamApplication {
     sync_log_path: Option<std::path::PathBuf>,
     /// Phase 14.25: run path collision scan once toolpaths are ready.
     pending_auto_path_scan: bool,
+    /// The automatic update check at start was considered.
+    update_check_done: bool,
 }
 
 impl CamApplication {
@@ -151,6 +153,9 @@ impl CamApplication {
             }
             if let Some(wp) = eframe::get_value(storage, WindowPrefs::STORAGE_KEY) {
                 window_prefs = wp;
+            }
+            if let Some(v) = eframe::get_value::<bool>(storage, crate::app::updater::AUTO_CHECK_KEY) {
+                state.updater.auto_check = v;
             }
         }
 
@@ -228,6 +233,7 @@ impl CamApplication {
             display_forced: false,
             sync_log_path: None,
             pending_auto_path_scan: false,
+            update_check_done: false,
         }
     }
 
@@ -1659,6 +1665,7 @@ impl eframe::App for CamApplication {
         eframe::set_value(storage, "ui.mount_clamp_len", &self.state.mount_clamp_len);
         eframe::set_value(storage, "ui.mount_flip", &self.state.mount_flip);
         eframe::set_value(storage, WindowPrefs::STORAGE_KEY, &self.window_prefs);
+        eframe::set_value(storage, crate::app::updater::AUTO_CHECK_KEY, &self.state.updater.auto_check);
     }
 
     fn auto_save_interval(&self) -> Duration {
@@ -1670,6 +1677,14 @@ impl eframe::App for CamApplication {
         // G6: one call per frame step; each step keeps its previous order.
         self.frame_window_prefs(ctx);
         self.frame_gui_screenshot(ctx);
+        // Automatic update check (setting, off by default); never in
+        // automation or demo recordings.
+        if !self.update_check_done {
+            self.update_check_done = true;
+            if self.state.updater.auto_check && self.auto_exit_at.is_none() && !self.recording {
+                self.state.updater.check(ctx, true);
+            }
+        }
         // Paths on the worker: it holds session, engine and document — only
         // the view (a copy of the scene) and the card until it hands back.
         if let Some(run) = self.paths_run.as_mut() {
