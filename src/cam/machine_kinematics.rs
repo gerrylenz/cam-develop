@@ -335,7 +335,8 @@ impl OperationKind {
             | OperationKind::Engraving
             | OperationKind::Reaming
             | OperationKind::Tapping
-            | OperationKind::ThreeDRoughing => AxisRequirement::THREE_AXIS,
+            | OperationKind::ThreeDRoughing
+            | OperationKind::SideFacing => AxisRequirement::THREE_AXIS,
         }
     }
 }

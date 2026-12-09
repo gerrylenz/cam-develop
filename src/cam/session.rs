@@ -1100,6 +1100,7 @@ impl CamSession {
                 OperationKind::Reaming => 11,
                 OperationKind::ThreeDRoughing => 12,
                 OperationKind::Tapping => 13,
+                OperationKind::SideFacing => 14,
             }
         };
         engine
@@ -6890,6 +6891,7 @@ impl CamSession {
                         Some(crate::cam::operations::OperationKind::Reaming) => 12,
                         Some(crate::cam::operations::OperationKind::ThreeDRoughing) => 13,
                         Some(crate::cam::operations::OperationKind::Tapping) => 14,
+                        Some(crate::cam::operations::OperationKind::SideFacing) => 15,
                         None => 0,
                     };
                     (c.approach, axis, tag)

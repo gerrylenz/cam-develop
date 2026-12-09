@@ -212,6 +212,10 @@ pub struct ToolpathJobSpec {
     /// Does not affect path generation; missing ≠ B-Rep validated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geometry_snapshot: Option<crate::cam::geometry_snapshot::GeometrySnapshot>,
+    /// Seitenplanen: the stock solid (its extent beyond the face, a round
+    /// section). Set by the engine for that strategy only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_solid: Option<crate::cam::stock::StockBox>,
 }
 
 impl ToolpathJobSpec {
@@ -277,6 +281,7 @@ impl ToolpathJobSpec {
             chamfer: op.chamfer,
             thread: op.thread,
             geometry_snapshot: None,
+            stock_solid: None,
         })
     }
 }

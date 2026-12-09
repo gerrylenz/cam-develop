@@ -127,6 +127,9 @@ be edited, excluded or added by hand in the browser.
 
 - **Facing:** zigzag, spiral or adaptive roughing, entry from outside or by
   ramp.
+- **Side facing:** a face parallel to the tool axis (the end face of a shaft
+  on the rotary axis, a side wall) with the cutter's periphery, level by
+  level, descending beside the stock.
 - **Clearing and pockets:**
   - adaptive clearing with its own core, around islands
   - spiral or zigzag pockets, chosen by comparing cost

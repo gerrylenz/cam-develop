@@ -253,6 +253,7 @@ mod tests {
             face_rough_job: None,
             chamfer: Default::default(),
             thread: Default::default(),
+            stock_solid: None,
         };
         let frame = CutFrame::from_approach(job.feature.position, job.approach);
         let region = face_region_polygon(&job, &frame);

@@ -205,6 +205,7 @@ mod phase1422 {
             face_rough_job: None,
             chamfer: Default::default(),
             thread: Default::default(),
+            stock_solid: None,
         }
     }
 

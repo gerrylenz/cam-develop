@@ -154,6 +154,25 @@ pub fn axis_align_cos(feature_dir: DVec3, tool_axis: DVec3) -> Option<f64> {
     Some(n.dot(a))
 }
 
+/// Seitenplanen: the face normal stands within 1° of square to the tool axis
+/// (else the flank leaves a step on the face).
+pub const SIDE_FACE_MAX_COS: f64 = 0.0175;
+
+/// 3D strategies: the marked surface faces away from the spindle. A face
+/// square to it (end face, side wall) gets the hint to Seitenplanen.
+fn away_from_spindle(rough: bool, tilt: Option<f64>, align: f64) -> String {
+    let deg = format!("{:.0}", tilt.unwrap_or(90.0));
+    let mut m = if rough {
+        t!("strategy.rough3d.axis", tilt = deg)
+    } else {
+        t!("strategy.threed.axis", tilt = deg)
+    };
+    if align.abs() <= SIDE_FACE_MAX_COS {
+        m.push_str(t!("strategy.side_face.hint"));
+    }
+    m
+}
+
 /// Evaluate whether `kind` is geometrically valid for `feature` under `tool_axis`.
 pub fn evaluate_strategy(
     feature: &CamFeature,
@@ -258,7 +277,7 @@ pub fn evaluate_strategy_with(
         // 3D-Schruppen: levels along the spindle axis, as the finishing.
         OperationKind::ThreeDRoughing => {
             if align.abs() < tol.axis_align_soft {
-                d.push(StrategyVerdict::Unsuitable, t!("strategy.threed.axis"));
+                d.push(StrategyVerdict::Unsuitable, away_from_spindle(true, tilt, align));
                 d.indexed_setup_suggested = true;
             } else if feature.bounds.is_none() {
                 d.push(StrategyVerdict::InsufficientlyChecked, t!("strategy.rough3d.no_bounds"));
@@ -266,13 +285,23 @@ pub fn evaluate_strategy_with(
                 d.push(StrategyVerdict::Suitable, t!("strategy.rough3d.ok"));
             }
         }
+        // Seitenplanen: a plane parallel to the tool axis, cut with the flank.
+        OperationKind::SideFacing => {
+            if feature.kind != FeatureKind::PlanarFace {
+                d.push(StrategyVerdict::Unsuitable, t!("strategy.side_face.not_planar", kind = feature.kind.label()));
+            } else if align.abs() > SIDE_FACE_MAX_COS {
+                d.push(
+                    StrategyVerdict::Unsuitable,
+                    t!("strategy.side_face.not_parallel", tilt = format!("{:.1}", tilt.unwrap_or(0.0))),
+                );
+            } else {
+                d.push(StrategyVerdict::Suitable, t!("strategy.side_face.ok"));
+            }
+        }
         OperationKind::ThreeDFinishing => {
             // 3-axis finishing: require spindle-aligned setup; steep walls OK.
             if align.abs() < tol.axis_align_soft {
-                d.push(
-                    StrategyVerdict::Unsuitable,
-                    t!("strategy.threed.axis"),
-                );
+                d.push(StrategyVerdict::Unsuitable, away_from_spindle(false, tilt, align));
                 d.indexed_setup_suggested = true;
             } else if feature.face_ids.is_empty() && feature.boundary_polyline.len() < 3 {
                 d.push(
@@ -564,6 +593,29 @@ mod tests {
             None,
             0.95,
         )
+    }
+
+    /// Accepted 2026-12-09: an end face square to the spindle is side
+    /// facing's; a tilted face is not (facing is), and the 3D strategies
+    /// name the face's angle instead of a setup axis that is "not released".
+    #[test]
+    fn end_face_square_to_the_spindle_is_side_facing() {
+        let end = planar(DVec3::X);
+        let d = evaluate_strategy(&end, OperationKind::SideFacing, DVec3::Z);
+        assert!(matches!(d.verdict, StrategyVerdict::Suitable), "{:?}", d.messages);
+        let tilted = planar(dvec3((80f64).to_radians().sin(), 0.0, (80f64).to_radians().cos()));
+        let d = evaluate_strategy(&tilted, OperationKind::SideFacing, DVec3::Z);
+        assert!(matches!(d.verdict, StrategyVerdict::Unsuitable), "{:?}", d.messages);
+        for kind in [OperationKind::ThreeDRoughing, OperationKind::ThreeDFinishing] {
+            let d = evaluate_strategy(&end, kind, DVec3::Z);
+            assert!(matches!(d.verdict, StrategyVerdict::Unsuitable));
+            let m = d.messages.join(" ");
+            assert!(m.contains("90"), "{kind:?}: {m}");
+            assert!(crate::i18n::contains_key(&m, "strategy.side_face.hint"), "{kind:?}: {m}");
+            assert!(!m.contains("3+2"), "{kind:?}: {m}");
+        }
+        let d = evaluate_strategy(&tilted, OperationKind::ThreeDFinishing, DVec3::Z);
+        assert!(!crate::i18n::contains_key(&d.messages.join(" "), "strategy.side_face.hint"));
     }
 
     #[test]

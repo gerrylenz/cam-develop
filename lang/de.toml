@@ -1249,6 +1249,10 @@ short = "Bahnen"
 label = "Planfräsen"
 short = "Planfräsen"
 
+[cmd."strat.side_face"]
+label = "Seitenplanen: Fläche parallel zur Werkzeugachse (Stirnseite, Seitenwand) mit dem Umfang des Fräsers planen"
+short = "Seitenplanen"
+
 [cmd."strat.stock"]
 label = "Stock-Räumen"
 short = "Räumen"
@@ -2422,6 +2426,8 @@ drill_detail = "Axial mit Bohrer oder über Mitte schneidendem Fräser."
 drill_no_tool_detail = "Nur mit Bohrer oder über Mitte schneidendem Fräser (kein Werkzeug gewählt)."
 tap = "Mit Steigungsvorschub in die Kernbohrung"
 tap_detail = "Eilgang über die Bohrung, mit Drehzahl × Steigung auf Tiefe, Spindel umkehren und mit demselben Vorschub heraus — mit Spindelgeber als G33.1, sonst im Ausgleichsfutter. Die Kernbohrung muss vorgebohrt sein."
+side_face = "Neben dem Rohteil absenken"
+side_face_detail = "Jede Ebene beginnt neben dem Rohteil (Werkzeugradius plus Abstand beim Einfahren von außen) und fährt im Vorschub hinein; der Fräser schneidet nur mit dem Umfang, nie mit der Stirn ins Volle."
 
 [operations.kind]
 face = "Planfräsen"
@@ -2438,6 +2444,7 @@ thread = "Gewindefräsen"
 ream = "Reiben"
 engrave = "Gravieren"
 tap = "Gewindebohren"
+side_face = "Seitenplanen"
 
 [planning]
 no_tile_for_feature = "für dieses Feature gibt es keine Strategie-Kachel"
@@ -2536,7 +2543,7 @@ outer = "Außenkontur zuletzt — vorher bohren, solange das Teil fest gespannt 
 wall_bore = "Bohrung an der Taschenwand vor der Tasche — auf der ebenen Oberseite bohren, nicht auf der Stufe"
 
 [planning.fits]
-face = "Planfräsen, Stock-Räumen, Adaptives Räumen"
+face = "Planfräsen, Stock-Räumen, Adaptives Räumen, Seitenplanen"
 pocket = "Taschenfräsen"
 contour = "Konturfräsen"
 slot = "Nutfräsen"
@@ -2646,9 +2653,23 @@ ok = "Gewindefräsen: Helix in der Achse, Gewindefräser"
 [strategy.rough3d]
 ok = "3D-Schruppen: Ebenen um die Teilsilhouette und in offenen Taschen (B-Rep-Schnitte), adaptiv"
 no_bounds = "3D-Schruppen: Ausdehnung des Features unbekannt"
+axis = "3D-Schruppen: das Feature zeigt nicht zur Spindel (Normale {tilt}° zur Werkzeugachse) — Aufspannung mit passender Werkzeugachse wählen"
+
+[strategy.side_face]
+ok = "Seitenplanen: Fläche parallel zur Werkzeugachse, mit dem Umfang des Fräsers"
+not_planar = "Seitenplanen nur an einer ebenen Fläche — Feature ist {kind}"
+not_parallel = "Seitenplanen: Fläche nicht parallel zur Werkzeugachse (Normale {tilt}° geneigt) — Planfräsen verwenden"
+hint = " · Fläche steht parallel zur Werkzeugachse: Kachel Seitenplanen"
+
+[side_face]
+no_tool = "kein Schaft- oder Torusfräser in der Werkzeugtabelle"
+no_stock = "Seitenplanen braucht ein Rohteil"
+no_overhang = "Kein Rohteil über der Fläche (kein Überstand)"
+not_outermost = "Seitenplanen: hinter der Fläche liegt noch Teil (sie ist nicht die äußerste in ihrer Richtung)"
+note = "Seitenplanen: {over} mm Überstand in {levels} Ebenen × {rows} Bahnen, {depth} mm entlang der Werkzeugachse"
 
 [strategy.threed]
-axis = "3D-Schlichten: Setup-Achse nicht freigegeben (3+2/5-Achs außerhalb Umfang)"
+axis = "3D-Schlichten: das Feature zeigt nicht zur Spindel (Normale {tilt}° zur Werkzeugachse) — Aufspannung mit passender Werkzeugachse wählen"
 no_faces = "3D-Schlichten ohne Flächenreferenz"
 ok = "3D-Schlichten (Z-Level + Parallel) auf B-Rep"
 
@@ -3761,6 +3782,8 @@ tiny_face_mill = "Sehr kleiner Planfräser"
 flat_end_3d = "Schaftfräser: auf Schrägen bleiben Stufen zwischen den Bahnen stehen; Kugel- oder Torusfräser besser"
 unsupported_3d = "{kind} für 3D-Schlichten Unsupported — kein stiller Fallback"
 rough3d_ball = "Kugelfräser zum 3D-Schruppen: geht, lässt aber zwischen den Ebenen mehr stehen — Schaft- oder Torusfräser besser"
+side_face_tool = "{kind} zum Seitenplanen nicht geeignet (Schaft- oder Torusfräser)"
+side_face_reach = "Werkzeug reicht nicht: Ausspannlänge {reach} mm, das Rohteil ist entlang der Werkzeugachse {depth} mm hoch"
 unsupported_rough3d = "{kind} zum 3D-Schruppen nicht geeignet (Schaft-, Torus- oder Planfräser)"
 bull_corner_too_big = "Torusfräser: Eckenradius {r} größer als der Werkzeugradius {big_r}"
 ball_flute_short = "BallNose: Schneidlänge {flute} < Kugelradius {r} — Halbkugel+Flute nicht definiert"
@@ -4136,7 +4159,7 @@ underside = "Unterseite (Tischseite, Normale {tilt}° zur Spindel)"
 [finding.alt]
 reclamp_normal = "Umspannen: manuelle Aufspannung mit Flächennormale als Spindelachse (3-Achs, ohne Rotationsachse)"
 reclamp_side = "Umspannen auf die Seite (Flächennormale als Spindelachse)"
-side_finish_manual = "manuell prüfen: Seitenschlichten mit dem Werkzeugumfang (Konturfräsen, 3-Achs) — nicht automatisch geplant"
+side_finish_manual = "Seitenplanen mit dem Werkzeugumfang (Kachel Seitenplanen, 3-Achs) — nicht automatisch geplant"
 reclamp_flip = "Umspannen/Wenden (Aufspannung von der abgewandten Seite)"
 undercut = "Hinterschnitt: 3-Achs von oben nicht erreichbar — Sonderwerkzeug nur nach manueller Prüfung"
 flip_second_setup = "Wenden: zweite Aufspannung von der Tischseite"

@@ -33,7 +33,7 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         // Planen
         "plan.auto" | "plan.dialog" => "plan_auto",
         "setup.add" => "setup_add",
-        "strat.face" => "strat_face",
+        "strat.face" | "strat.side_face" => "strat_face",
         "strat.stock" => "strat_stock",
         "strat.pocket" => "strat_pocket",
         "strat.adaptive" => "strat_adaptive",
@@ -155,6 +155,7 @@ pub fn for_operation(kind: crate::cam::OperationKind) -> &'static str {
         K::Reaming => "strat_drill",
         K::Tapping => "strat_drill",
         K::ThreeDRoughing => "strat_3d",
+        K::SideFacing => "strat_face",
     }
 }
 

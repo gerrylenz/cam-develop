@@ -88,7 +88,22 @@ pub fn defaults_for_kind(
         OperationKind::Reaming => reaming_defaults(id, feature_id),
         OperationKind::Tapping => tapping_defaults(id, feature_id),
         OperationKind::ThreeDRoughing => threed_roughing_defaults(id, feature_id),
+        OperationKind::SideFacing => side_facing_defaults(id, feature_id),
     }
+}
+
+/// Seitenplanen: levels of 2 mm along the tool axis, the stock beyond the
+/// face taken off in radial steps from outside, the last on the face.
+pub fn side_facing_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = CamOperation::base(id, OperationKind::SideFacing, OperationKind::SideFacing.label(), feature_id);
+    op.depth = 0.0;
+    op.stepdown = 2.0;
+    op.stepover = 2.0;
+    op.feed_rate = 800.0;
+    op.spindle_rpm = 5000.0;
+    op.lead_in = LeadStrategy::None;
+    op.rough_finish = RoughFinish::Single;
+    op
 }
 
 /// 3D-Schruppen: adaptive levels down to the lowest point of the marked

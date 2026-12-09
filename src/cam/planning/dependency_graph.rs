@@ -41,6 +41,8 @@ fn priority(op: &CamOperation) -> u32 {
         OperationKind::Reaming => 4,
         // After drilling the core hole, as thread milling.
         OperationKind::Tapping => 5,
+        // The stock beyond an end face: with the facing, before the features on it.
+        OperationKind::SideFacing => 1,
     };
     let rf = match op.rough_finish {
         RoughFinish::Rough => 0,

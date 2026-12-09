@@ -59,6 +59,8 @@ pub fn evaluate_geometry_for_operation(
         OperationKind::Drilling | OperationKind::Reaming | OperationKind::Tapping => {
             eval_drill_geometry(feature, &mut limited, &mut uncertain);
         }
+        // Seitenplanen: the plane and the stock are all it needs.
+        OperationKind::SideFacing => {}
         OperationKind::ThreeDFinishing | OperationKind::ThreeDRoughing => {
             // B-Rep finishing / roughing: require boundary or face set; no AABB substitute.
             if feature.face_ids.is_empty() && feature.boundary_polyline.len() < 3 {

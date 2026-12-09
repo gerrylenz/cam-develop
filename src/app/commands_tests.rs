@@ -469,6 +469,7 @@ fn m54_strategy_tiles_create_operations() {
     use crate::cam::OperationKind as K;
     let tiles = [
         ("strat.face", K::FaceMilling),
+        ("strat.side_face", K::SideFacing),
         ("strat.stock", K::StockClearing),
         ("strat.pocket", K::PocketMilling),
         ("strat.adaptive", K::AdaptiveClearing),

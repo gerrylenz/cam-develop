@@ -845,6 +845,10 @@ pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind)
 fn r_strat_face(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::FaceMilling);
 }
+/// Seitenplanen: a face parallel to the tool axis, with the flank.
+fn r_strat_side_face(s: &mut AppState, _: &mut CommandCtx) {
+    add_strategy_op(s, crate::cam::OperationKind::SideFacing);
+}
 fn r_strat_stock(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::StockClearing);
 }
@@ -1623,6 +1627,7 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     // M54 — Planen → Strategien (operation on the marked feature)
     cmd!("strat.face", StratFace, None, feature_selected, r_strat_face),
+    cmd!("strat.side_face", StratFace, None, feature_selected, r_strat_side_face),
     cmd!("strat.stock", Stock, None, feature_selected, r_strat_stock),
     cmd!("strat.pocket", StratPocket, None, feature_selected, r_strat_pocket),
     cmd!("strat.adaptive", StratAdaptive, None, feature_selected, r_strat_adaptive),

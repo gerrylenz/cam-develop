@@ -178,6 +178,26 @@ pub fn check_tool(
             }
         }
         OperationKind::ContourMilling => {}
+        // Seitenplanen cuts with the flank down the whole stock height: an
+        // end mill (or bull nose) whose reach covers it.
+        OperationKind::SideFacing => match tool.kind.normalize(tool.corner_radius) {
+            ToolKind::EndMill | ToolKind::BullNose => {
+                if op.depth > 1e-6 && tool.reach_depth() + 1e-6 < op.depth {
+                    report.push(
+                        FeasibilityStatus::Infeasible,
+                        t!(
+                            "validation.side_face_reach",
+                            reach = format!("{:.1}", tool.reach_depth()),
+                            depth = format!("{:.1}", op.depth)
+                        ),
+                    );
+                }
+            }
+            other => report.push(
+                FeasibilityStatus::Infeasible,
+                t!("validation.side_face_tool", kind = other.label()),
+            ),
+        },
         // 3D-Schruppen: flat levels — end mill, face mill or bull nose; a
         // ball nose works but leaves the levels' scallops.
         OperationKind::ThreeDRoughing => match tool.kind.normalize(tool.corner_radius) {

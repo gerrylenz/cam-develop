@@ -827,6 +827,60 @@ impl CamEngine {
                 }
                 created += 1;
             }
+        } else if strategy == OperationKind::SideFacing {
+            // Seitenplanen: in the selected setup (its tool axis lies in the
+            // face), with the end mill that reaches down the stock height.
+            let setup = self.selected_setup;
+            let axis = setup.and_then(|s| self.setup(s)).map(|s| s.tool_axis()).unwrap_or(DVec3::Z);
+            let mills: Vec<CuttingToolSpec> = tools
+                .iter()
+                .filter(|t| {
+                    matches!(
+                        t.kind.normalize(t.corner_radius),
+                        crate::cam::tool::ToolKind::EndMill | crate::cam::tool::ToolKind::BullNose
+                    )
+                })
+                .cloned()
+                .collect();
+            for &fid in features {
+                let Some(feat) = self.feature(fid) else { continue };
+                // A planar face, parallel to the tool axis: else refused
+                // (never an operation that cannot run).
+                let fit = crate::cam::planning::automatic_planner::scoped_base_kind(feat.kind, strategy).and_then(|_| {
+                    let d = crate::cam::strategy::evaluate_strategy(feat, strategy, axis);
+                    if matches!(d.verdict, crate::cam::strategy::StrategyVerdict::Unsuitable) {
+                        Err(d.messages.join(" · "))
+                    } else {
+                        Ok(())
+                    }
+                });
+                if let Err(e) = fit {
+                    refused.push(format!("{}: {e}", feat.name));
+                    continue;
+                }
+                let depth = stock
+                    .map(|s| crate::cam::toolpath_gen::side_facing::stock_height(s, feat.position, axis))
+                    .unwrap_or(0.0);
+                let Some(tool) = crate::cam::toolpath_gen::rough3d::pick_tool(&mills, depth) else {
+                    let name = self.feature(fid).map(|f| f.name.clone()).unwrap_or_default();
+                    refused.push(format!("{name}: {}", t!("side_face.no_tool")));
+                    continue;
+                };
+                // The flank must not run into the part beyond the face plane.
+                let outermost = self.feature(fid).is_some_and(|f| {
+                    let n = f.orientation - axis * f.orientation.dot(axis);
+                    face_is_outermost_with_stock(f, n, &self.features, stock.map(|s| &s.aabb))
+                });
+                let oid = self.add_operation(fid, strategy, Some(tool.id), setup);
+                if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                    op.depth = depth;
+                    if !outermost && op.feasibility != FeasibilityStatus::Infeasible {
+                        op.feasibility = FeasibilityStatus::Infeasible;
+                        op.strategy_notes.push(t!("side_face.not_outermost").into());
+                    }
+                }
+                created += 1;
+            }
         } else if strategy == OperationKind::ThreeDFinishing {
             let setup = self.selected_setup;
             for &fid in features {
@@ -1447,6 +1501,9 @@ impl CamEngine {
             void_mask,
         ) {
             job.facing_obstacle_polys = facing_polys;
+            if op.kind == OperationKind::SideFacing {
+                job.stock_solid = stock.cloned();
+            }
             // Round stock: the generators clear / filter on its circle.
             job.stock_round = stock.and_then(|s| match s.shape {
                 // Only a round stock along Z bounds facing from above by its

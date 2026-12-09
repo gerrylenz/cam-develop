@@ -36,6 +36,11 @@ pub enum OperationKind {
     /// spindle reversed, out (rigid G33.1 or a floating tap holder, by the
     /// machine profile).
     Tapping,
+    /// Facing a part face that stands parallel to the tool axis (an end face
+    /// along a rotary axis, a side wall) with the cutter's periphery: the
+    /// stock beyond the face cleared in levels along the tool axis, the last
+    /// pass with the flank on the face.
+    SideFacing,
 }
 
 impl OperationKind {
@@ -55,6 +60,7 @@ impl OperationKind {
             Self::Reaming => t!("operations.kind.ream"),
             Self::ThreeDRoughing => t!("operations.kind.rough3d"),
             Self::Tapping => t!("operations.kind.tap"),
+            Self::SideFacing => t!("operations.kind.side_face"),
         }
     }
 }

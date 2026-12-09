@@ -1249,6 +1249,10 @@ short = "Toolpaths"
 label = "Facing"
 short = "Facing"
 
+[cmd."strat.side_face"]
+label = "Side facing: face a face parallel to the tool axis (end face, side wall) with the cutter's periphery"
+short = "Side facing"
+
 [cmd."strat.stock"]
 label = "Stock clearing"
 short = "Clearing"
@@ -2422,6 +2426,8 @@ drill_detail = "Axial with a drill or a center-cutting end mill."
 drill_no_tool_detail = "Only with a drill or a center-cutting end mill (no tool chosen)."
 tap = "At pitch feed into the core hole"
 tap_detail = "Rapid above the hole, in at rpm × pitch to depth, spindle reversed and out at the same feed — G33.1 with a spindle encoder, otherwise in a floating tap holder. The core hole must be pre-drilled."
+side_face = "Descend beside the stock"
+side_face_detail = "Every level starts beside the stock (tool radius plus the clearance for entries from outside) and feeds in; the cutter cuts with its periphery only, never with its end into solid material."
 
 [operations.kind]
 face = "Facing"
@@ -2438,6 +2444,7 @@ thread = "Thread milling"
 ream = "Reaming"
 engrave = "Engrave"
 tap = "Tapping"
+side_face = "Side facing"
 
 [planning]
 no_tile_for_feature = "there is no strategy tile for this feature"
@@ -2536,7 +2543,7 @@ outer = "Outer contour last — drill first, while the part is still held firmly
 wall_bore = "Hole at the pocket wall before the pocket — drill on the flat top, not on the step"
 
 [planning.fits]
-face = "Facing, Stock clearing, Adaptive clearing"
+face = "Facing, Stock clearing, Adaptive clearing, Side facing"
 pocket = "Pocket milling"
 contour = "Contour milling"
 slot = "Slot milling"
@@ -2646,9 +2653,23 @@ ok = "Thread milling: helix along the axis, thread mill"
 [strategy.rough3d]
 ok = "3D roughing: levels around the part silhouette and in open pockets (B-rep sections), adaptive"
 no_bounds = "3D roughing: extent of the feature unknown"
+axis = "3D roughing: the feature does not face the spindle (normal {tilt}° to the tool axis) — choose a setup with a matching tool axis"
+
+[strategy.side_face]
+ok = "Side facing: face parallel to the tool axis, with the cutter's periphery"
+not_planar = "Side facing only on a planar face — feature is {kind}"
+not_parallel = "Side facing: face not parallel to the tool axis (normal tilted {tilt}°) — use facing"
+hint = " · the face is parallel to the tool axis: tile Side facing"
+
+[side_face]
+no_tool = "no end mill or bull nose in the tool table"
+no_stock = "Side facing needs a stock"
+no_overhang = "No stock beyond the face (no overhang)"
+not_outermost = "Side facing: part material lies beyond the face (it is not the outermost in its direction)"
+note = "Side facing: {over} mm overhang in {levels} levels × {rows} rows, {depth} mm along the tool axis"
 
 [strategy.threed]
-axis = "3D finishing: setup axis not released (3+2/5-axis out of scope)"
+axis = "3D finishing: the feature does not face the spindle (normal {tilt}° to the tool axis) — choose a setup with a matching tool axis"
 no_faces = "3D finishing without a face reference"
 ok = "3D finishing (Z-level + parallel) on B-Rep"
 
@@ -3761,6 +3782,8 @@ tiny_face_mill = "Very small face mill"
 flat_end_3d = "Flat end mill: steps between the passes remain on slopes; a ball nose or bull nose is better"
 unsupported_3d = "{kind} Unsupported for 3D finishing — no silent fallback"
 rough3d_ball = "Ball nose for 3D roughing: works, but leaves more between the levels — an end mill or bull nose is better"
+side_face_tool = "{kind} unsuitable for side facing (end mill or bull nose)"
+side_face_reach = "Tool does not reach: stick-out {reach} mm, the stock is {depth} mm high along the tool axis"
 unsupported_rough3d = "{kind} unsuitable for 3D roughing (end mill, bull nose or face mill)"
 bull_corner_too_big = "Bull nose mill: corner radius {r} larger than the tool radius {big_r}"
 ball_flute_short = "BallNose: flute length {flute} < ball radius {r} — hemisphere + flute not defined"
@@ -4136,7 +4159,7 @@ underside = "Underside (table side, normal {tilt}° to the spindle)"
 [finding.alt]
 reclamp_normal = "Re-clamp: manual setup with the face normal as spindle axis (3-axis, without rotary axis)"
 reclamp_side = "Re-clamp onto the side (face normal as spindle axis)"
-side_finish_manual = "check manually: side finishing with the tool periphery (contour milling, 3-axis) — not planned automatically"
+side_finish_manual = "side facing with the tool periphery (tile Side facing, 3-axis) — not planned automatically"
 reclamp_flip = "Re-clamp/flip (setup from the opposite side)"
 undercut = "Undercut: not reachable from above on 3 axes — special tool only after manual check"
 flip_second_setup = "Flip: second setup from the table side"

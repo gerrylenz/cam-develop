@@ -2300,3 +2300,67 @@ fn engraved_bar_in_b_chuck_er20_no_false_collisions() {
         }
     }
 }
+
+/// Accepted 2026-12-09: the end face of a bar on the rotary axis (normal
+/// along the axis, square to the spindle) is faced in its clamping with the
+/// flank — Seitenplanen from above: levels down the whole stock height, the
+/// rows beside the stock at both ends, the last row with the flank on the
+/// face; it never cuts into the part and exports.
+#[test]
+fn end_face_of_a_bar_on_the_axis_is_side_faced() {
+    use crate::cam::toolpath::MotionType;
+    let mut s = part_on_rotary_with("testdata/engraved_cylinder.step", 0.0, Some(DVec3::ZERO), |s| {
+        // Round stock 3 mm longer at the free end (+X).
+        s.stock_spec = crate::cam::stock_spec::StockSpec {
+            form: crate::cam::stock_spec::StockForm::Round,
+            radial: 0.0,
+            z_neg: 0.0,
+            z_pos: 3.0,
+            ..Default::default()
+        };
+    });
+    let stock = s.cam.stock.clone().expect("stock");
+    assert!((stock.aabb.max.x - 53.0).abs() < 1e-3, "{:?}", stock.aabb);
+    let top = s.cam_engine.setups.iter().find(|x| x.tool_axis().z > 0.99).map(|x| x.id).expect("setup from above");
+    let end = s
+        .cam_engine
+        .features
+        .iter()
+        .find(|f| f.kind == FeatureKind::PlanarFace && f.orientation.x > 0.99)
+        .map(|f| f.id)
+        .expect("end face +X");
+    s.cam_engine.operations.clear();
+    for x in &mut s.cam_engine.setups {
+        x.operation_ids.clear();
+    }
+    s.cam_engine.select_feature_only(end);
+    s.cam_engine.selected_setup = Some(top);
+    let mut d = NoDialogs;
+    crate::app::commands::run("strat.side_face", &mut s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::SideFacing).expect("side facing op");
+    assert_ne!(op.feasibility, crate::cam::feasibility::FeasibilityStatus::Infeasible, "{:?}", op.strategy_notes);
+    assert!((op.approach - DVec3::Z).length() < 1e-9);
+    let tool = s.cam.tools.get(&op.tool_id.expect("tool")).expect("tool spec").clone();
+    let r = tool.diameter * 0.5;
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes))).expect("path");
+    let feeds: Vec<DVec3> = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+    assert!(!feeds.is_empty());
+    // Never into the part: the flank at most on the face plane x = 50.
+    let min_x = feeds.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+    assert!((min_x - (50.0 + r)).abs() < 1e-6, "last row flank on the face: {min_x} (r {r})");
+    // Down the whole stock height, and every row starts and ends beside it.
+    let min_z = feeds.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    assert!((min_z + 25.0).abs() < 1e-3, "{min_z}");
+    let y_ends = feeds.iter().map(|p| p.y.abs()).fold(0.0, f64::max);
+    assert!(y_ends >= 25.0 + r + tool.diameter - 1e-6, "{y_ends}");
+    // Every descent runs beside the stock.
+    for w in tp.points.windows(2) {
+        let (a, b) = (w[0].position, w[1].position);
+        if b.z < a.z - 1e-9 && b.z < 25.0 {
+            assert!(b.y.abs() > 25.0 + r, "descent at {b:?}");
+        }
+    }
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
+    assert!(prog.contains("G1"), "{prog}");
+}

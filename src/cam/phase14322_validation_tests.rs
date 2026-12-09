@@ -109,6 +109,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
         face_rough_job: None,
         chamfer: Default::default(),
         thread: Default::default(),
+        stock_solid: None,
     }
 }
 

@@ -126,6 +126,9 @@ anlegen.
 
 - **Planfräsen:** Zickzack, Spirale oder adaptive Schruppbahnen, Einfahrt
   von außen oder per Rampe.
+- **Seitenplanen:** eine Fläche parallel zur Werkzeugachse (Stirnseite einer
+  Welle auf der Drehachse, Seitenwand) mit dem Umfang des Fräsers, Ebene für
+  Ebene, abgesenkt neben dem Rohteil.
 - **Räumen und Taschen:**
   - adaptives Räumen mit eigenem Kern, um Inseln herum
   - Spiral- oder Zickzack-Taschen nach Kostenvergleich

@@ -71,6 +71,7 @@ pub fn scoped_base_kind(
         (FeatureKind::PlanarFace, K::FaceMilling | K::StockClearing | K::AdaptiveClearing) => {
             Some(K::FaceMilling)
         }
+        (FeatureKind::PlanarFace, K::SideFacing) => Some(K::SideFacing),
         (FeatureKind::Pocket, K::PocketMilling) => Some(K::PocketMilling),
         (FeatureKind::Contour | FeatureKind::Boss, K::ContourMilling) => Some(K::ContourMilling),
         (FeatureKind::Slot, K::SlotMilling) => Some(K::SlotMilling),
