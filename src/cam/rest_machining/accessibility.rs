@@ -179,6 +179,9 @@ pub struct ToolAssemblyProfile {
     /// Holder cylinder from display/collision heuristics. `None` if not trustworthy.
     pub holder_radius_mm: Option<f64>,
     pub holder_length_mm: Option<f64>,
+    /// A mounted holder step by step (nut, spindle nose, housing), from the
+    /// tip; the cylinder above encloses them. Empty: that cylinder is the holder.
+    pub holder_steps: Vec<crate::cam::collision::HolderStep>,
     /// Explicit flag: holder geometry is heuristic / incomplete — never claim Clear for holder.
     pub holder_geometry_known: bool,
     pub tip_to_flute_end_mm: f64,
@@ -191,8 +194,8 @@ impl ToolAssemblyProfile {
         let (fr, fl) = flute_dims(tool);
         let (hr, hh, flute_h) = holder_dims(tool);
         let mut notes = Vec::new();
-        // Mounted tool: flutes, measured neck, shank up to the holder, holder as
-        // one enclosing cylinder — contiguous, no guessed dimension.
+        // Mounted tool: flutes, measured neck, shank up to the holder, holder
+        // step by step — contiguous, no guessed dimension.
         if let Some(m) = &tool.mount {
             let neck_end = tool.usable_depth();
             let neck = match tool.neck_diameter {
@@ -216,6 +219,7 @@ impl ToolAssemblyProfile {
                 shaft_length_mm: Some((m.holder_z0() - shaft_z0).max(0.0)),
                 holder_radius_mm: Some(hr),
                 holder_length_mm: Some(hh),
+                holder_steps: crate::cam::tool_mesh::holder_steps(tool),
                 holder_geometry_known: known,
                 tip_to_flute_end_mm: flute_h,
                 notes,
@@ -245,6 +249,7 @@ impl ToolAssemblyProfile {
             shaft_length_mm: (shaft_l > 1e-9).then_some(shaft_l),
             holder_radius_mm: None,
             holder_length_mm: None,
+            holder_steps: Vec::new(),
             // Complete when the lengths are (there is no holder to know).
             holder_geometry_known: tool.overall_length > tool.flute_length + 1e-6
                 && tool.diameter.is_finite()
@@ -323,7 +328,23 @@ impl ToolAssemblyProfile {
                 z += l;
             }
         }
-        if let (Some(l), Some(r)) = (self.holder_length_mm, self.holder_radius_mm) {
+        if !self.holder_steps.is_empty() {
+            for h in &self.holder_steps {
+                match out.last_mut() {
+                    // Steps of the same Ø are one cylinder.
+                    Some(p) if p.component == ToolComponent::Holder && (p.radius_mm - h.radius).abs() < 1e-9 => {
+                        p.z1_mm = h.z0 + h.length;
+                    }
+                    _ => out.push(AssemblySegment {
+                        component: ToolComponent::Holder,
+                        z0_mm: h.z0,
+                        z1_mm: h.z0 + h.length,
+                        radius_mm: h.radius,
+                        geometry_known: self.holder_geometry_known,
+                    }),
+                }
+            }
+        } else if let (Some(l), Some(r)) = (self.holder_length_mm, self.holder_radius_mm) {
             if l > 1e-9 && r.is_finite() && r > 0.0 {
                 out.push(AssemblySegment {
                     component: ToolComponent::Holder,

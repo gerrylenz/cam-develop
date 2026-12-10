@@ -190,6 +190,7 @@ pub fn check_pose_assembly(
     let pad = tol.contact_pad_mm();
     let samples = 1usize;
     let mut allowed: Option<CollisionHitDetail> = None;
+    let holder = assembly.holder_cylinders();
 
     for solid in &geometry.solids {
         // Cutting flute cylinder
@@ -289,38 +290,25 @@ pub fn check_pose_assembly(
             }
         }
 
-        // Holder
+        // Holder, step by step: a wide housing high up does not count at the nut.
         if assembly.holder_geometry_known {
-            if let (Some(hr), Some(hl)) = (assembly.holder_radius_mm, assembly.holder_length_mm) {
-                if hl > 1e-9 && hr > 1e-9 {
-                    let z0 = assembly.flute_length_mm
-                        + assembly.body_length_mm.unwrap_or(0.0)
-                        + assembly.shaft_length_mm.unwrap_or(0.0);
-                    let origin = pose.tip_mm + pose.axis * z0.max(assembly.flute_length_mm);
-                    // Catalogue holder often starts at flute end when shaft unknown
-                    let origin = if assembly.shaft_length_mm.is_none()
-                        && assembly.body_length_mm.is_none()
-                    {
-                        pose.tip_mm + pose.axis * assembly.flute_length_mm
-                    } else {
-                        origin
+            for h in &holder {
+                let origin = pose.tip_mm + pose.axis * h.z0;
+                if solid.cylinder_hits(origin, pose.axis, h.length, h.radius + pad) {
+                    return SegmentCheckOutcome {
+                        verdict: CollisionVerdict::Collision,
+                        hit: Some(hit_detail(
+                            CollisionVerdict::Collision,
+                            solid,
+                            AssemblyPart::Holder,
+                            origin,
+                            pose,
+                            seg_i,
+                            t!("collision.holder_hit", name = solid.name, kind = solid.kind.label_de()),
+                        )),
+                        samples,
+                        subdivisions: 0,
                     };
-                    if solid.cylinder_hits(origin, pose.axis, hl, hr + pad) {
-                        return SegmentCheckOutcome {
-                            verdict: CollisionVerdict::Collision,
-                            hit: Some(hit_detail(
-                                CollisionVerdict::Collision,
-                                solid,
-                                AssemblyPart::Holder,
-                                origin,
-                                pose,
-                                seg_i,
-                                t!("collision.holder_hit", name = solid.name, kind = solid.kind.label_de()),
-                            )),
-                            samples,
-                            subdivisions: 0,
-                        };
-                    }
                 }
             }
         }
@@ -556,5 +544,46 @@ mod cutter_tip_tests {
         // Tilted axis: conservative as before.
         let tilted = dvec3(0.0, 0.6, 0.8);
         assert!(tip_segment_hits_cutter(dvec3(-6.0, 0.0, 0.0), dvec3(-6.0, 20.0, 0.0), &table, r, pad, tilted).is_some());
+    }
+}
+
+#[cfg(test)]
+mod stepped_holder_tests {
+    use super::*;
+    use crate::cam::tool::{CuttingToolSpec, HolderSegment, ToolMount};
+    use glam::dvec3;
+
+    /// 2026-12-10: ER20 nut Ø35 from 19 mm, spindle housing Ø80 from 55 mm
+    /// above the tip. Each step counts at its own height: a jaw beside the
+    /// nut is clear, a jaw in reach of the nut or of the housing is not.
+    #[test]
+    fn each_holder_step_counts_at_its_height() {
+        let seg = |height: f64, d: f64| HolderSegment { height, lower_diameter: d, upper_diameter: d };
+        let mut t = CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "t", 5.0);
+        t.flute_length = 12.0;
+        t.overall_length = 50.0;
+        t.mount = Some(ToolMount { holder: "ER20".into(), stickout: 20.0, shank_diameter: 5.0, segments: vec![seg(19.5, 35.0), seg(15.5, 35.0), seg(200.0, 80.0)] });
+        let a = ToolAssembly::from_tool(&t);
+        assert!(a.holder_geometry_known);
+        // Nut (its two steps have the same Ø) and housing.
+        let holder: Vec<_> = a.segments.iter().filter(|s| s.z0_mm > 18.0).map(|s| (s.z0_mm, s.z1_mm, s.radius_mm)).collect();
+        assert_eq!(holder, [(19.0, 55.0, 18.0), (55.0, 255.0, 40.5)]);
+        let hit = |x: f64, top: f64| {
+            let jaw = Aabb { min: dvec3(x, -10.0, -5.0), max: dvec3(x + 30.0, 10.0, top) };
+            let out = check_segment_continuous(
+                &a,
+                &CollisionGeometry::new().with_fixture("jaw", jaw),
+                ToolPose3d::new(DVec3::ZERO, DVec3::Z),
+                ToolPose3d::new(dvec3(0.0, 5.0, 0.0), DVec3::Z),
+                MotionContext::Feed,
+                true,
+                CollisionTolerances::default(),
+                None,
+            );
+            out.verdict.is_rejecting().then(|| out.hit.unwrap().tool_part)
+        };
+        assert_eq!(hit(25.0, 50.0), None, "beside the nut, below the housing");
+        assert_eq!(hit(15.0, 50.0), Some(AssemblyPart::Holder), "in the nut");
+        assert_eq!(hit(25.0, 60.0), Some(AssemblyPart::Holder), "up into the housing");
     }
 }

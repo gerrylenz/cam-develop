@@ -160,10 +160,13 @@ fn holder_mount_feeds_the_collision_profile() {
     near(by(C::Shaft).radius_mm, 3.0);
     near(by(C::Shaft).z0_mm, fl);
     near(by(C::Shaft).z1_mm, fl + 9.0);
-    near(by(C::Holder).radius_mm, 18.5);
-    near(by(C::Holder).z0_mm, fl + 9.0);
-    near(by(C::Holder).z1_mm, fl + 10.0 + 35.0);
-    assert!(by(C::Holder).geometry_known);
+    // The holder step by step, without a gap, up to its widest Ø.
+    let holder: Vec<_> = segs.iter().filter(|s| s.component == C::Holder).collect();
+    assert!(holder.len() > 1 && holder.iter().all(|h| h.geometry_known), "{holder:?}");
+    near(holder[0].z0_mm, fl + 9.0);
+    near(holder[holder.len() - 1].z1_mm, fl + 10.0 + 35.0);
+    holder.windows(2).for_each(|w| near(w[0].z1_mm, w[1].z0_mm));
+    near(holder.iter().map(|h| h.radius_mm).fold(0.0, f64::max), 18.5);
     // A mount alone releases nothing.
     let e = crate::cam::geometry_coverage_policy::tool_assembly_coverage_entry(&spec);
     assert!(!e.enclosure_proven);

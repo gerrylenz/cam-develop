@@ -2936,3 +2936,66 @@ fn mantle_in_the_chuck_keeps_off_the_jaws() {
     let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
     assert!(prog.contains("G93"), "{prog}");
 }
+
+/// 2026-12-10: ER20 collet straight in the spindle (nut Ø35, housing Ø80),
+/// the shaft in the chuck of a B axis, clamped at either end: Mantel abtragen
+/// and all three Abwickeln operations get a path and the export is not
+/// refused for the housing, which stands above the chuck. A nut that does
+/// reach into the jaws is refused.
+#[test]
+fn wrapping_beside_the_chuck_exports_with_a_wide_spindle_housing() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    let chuck = RotaryChuck { axis_height: 50.0, axis_cross: 0.0, face_pos: -395.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/wrap_cylinder.step");
+    for flip in [false, true] {
+        let mut s = load_with(&p, None, |s| {
+            let lib = &mut s.cam.tool_library;
+            lib.machine.spindle_mount = crate::cam::holder_catalog::SpindleMount::DirectEr20;
+            lib.machine.spindle_housing_d = 80.0;
+            lib.machine.spindle_nose_len = 35.0;
+            lib.machine.spindle_housing_len = 200.0;
+            lib.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+            lib.default_holder = "Spindel ER20 (Spannmutter)".into();
+            lib.machine.kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+                name: RotaryAxisName::B,
+                axis_machine: -DVec3::Y,
+                limits_deg: None,
+                center_wcs: Some(DVec3::ZERO),
+                reversed: false,
+                chuck: Some(chuck),
+            });
+            lib.machine.kinematics.postprocessor_rotary_output = true;
+            s.cam_engine.machine_kinematics = lib.machine.kinematics;
+            s.stock_spec = StockSpec { form: StockForm::Round, radial: 2.0, z_neg: 2.0, z_pos: 20.0, ..Default::default() };
+        })
+        .unwrap();
+        let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, flip).unwrap();
+        assert!(s.request_repose(change, |_| true));
+        s.pending_mount = Some(mount);
+        let (path, pose, _) = s.pending_reimport.take().unwrap();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+        s.apply_import(doc, scene, Some(pose));
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        for cmd in ["plan.auto", "plan.toolpaths"] {
+            crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        }
+        let ops = s.cam_engine.operations.clone();
+        assert_eq!(ops.len(), 4, "flip {flip}: {}", s.status);
+        for o in &ops {
+            assert!(o.toolpath_id.is_some(), "flip {flip}: {} {:?}", o.name, o.strategy_notes);
+            let m = s.cam.tools[&o.tool_id.unwrap()].mount.as_ref().expect("mounted");
+            assert!(m.segments.iter().any(|g| g.lower_diameter == 80.0), "{m:?}");
+        }
+        let prog = export_program(&mut s).unwrap_or_else(|| panic!("flip {flip}: export refused: {}", s.status));
+        assert!(prog.contains("G93"), "{prog}");
+        // The same tools in a nut Ø80: down at the jaws it is in the way.
+        for t in s.cam.tools.values_mut() {
+            if let Some(m) = t.mount.as_mut() {
+                m.segments.iter_mut().for_each(|g| (g.lower_diameter, g.upper_diameter) = (80.0, 80.0));
+            }
+        }
+        assert!(export_program(&mut s).is_none(), "flip {flip}: {}", s.status);
+        assert!(s.status.contains("Halter"), "{}", s.status);
+    }
+}

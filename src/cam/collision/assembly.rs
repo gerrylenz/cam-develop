@@ -55,6 +55,8 @@ pub struct ToolAssembly {
     pub shaft_length_mm: Option<f64>,
     pub holder_radius_mm: Option<f64>,
     pub holder_length_mm: Option<f64>,
+    /// A mounted holder step by step, from the tip; empty: the one cylinder above.
+    pub holder_steps: Vec<super::HolderStep>,
     pub holder_geometry_known: bool,
     pub body_radius_mm: Option<f64>,
     pub body_length_mm: Option<f64>,
@@ -89,6 +91,7 @@ impl ToolAssembly {
             shaft_length_mm: profile.shaft_length_mm,
             holder_radius_mm: profile.holder_radius_mm,
             holder_length_mm: profile.holder_length_mm,
+            holder_steps: profile.holder_steps.clone(),
             holder_geometry_known: profile.holder_geometry_known,
             body_radius_mm: profile.neck_radius_mm,
             body_length_mm: profile.neck_length_mm,
@@ -119,6 +122,21 @@ impl ToolAssembly {
             return false;
         }
         true
+    }
+
+    /// The holder's cylinders from the tip (z0, length, radius): its steps, else
+    /// the one enclosing cylinder above flutes, body and shaft.
+    pub fn holder_cylinders(&self) -> Vec<super::HolderStep> {
+        if !self.holder_steps.is_empty() {
+            return self.holder_steps.clone();
+        }
+        let (Some(r), Some(l)) = (self.holder_radius_mm, self.holder_length_mm) else {
+            return Vec::new();
+        };
+        let z0 = self.flute_length_mm
+            + self.body_length_mm.unwrap_or(0.0)
+            + self.shaft_length_mm.unwrap_or(0.0);
+        super::HolderStep::single(z0.max(self.flute_length_mm), l, r)
     }
 
     /// Conservative max axial step for adaptive subdivision [mm].

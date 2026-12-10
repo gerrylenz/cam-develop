@@ -373,7 +373,8 @@ fn ring_area(r: &[P]) -> f64 {
 }
 
 /// The feature's unrolled rings in the rotary axis' (u, φ): same line, the
-/// axis direction possibly reversed (a mirror: rings re-oriented).
+/// axis direction possibly reversed (u and φ both change sign: half a turn
+/// in the plane, the rings keep their orientation).
 fn rings_on_axis(geom: &crate::cam::feature::WrapGeom, w: &WrapAxis) -> Result<Vec<Vec<P>>, WrapError> {
     let s = geom.axis_dir.dot(w.dir);
     let off = geom.axis_point - w.point;
@@ -386,13 +387,7 @@ fn rings_on_axis(geom: &crate::cam::feature::WrapGeom, w: &WrapAxis) -> Result<V
     Ok(geom
         .rings
         .iter()
-        .map(|r| {
-            let mut out: Vec<P> = r.iter().map(|&(u, phi)| (u0 + s * u, delta + s * phi)).collect();
-            if s < 0.0 {
-                out.reverse();
-            }
-            out
-        })
+        .map(|r| r.iter().map(|&(u, phi)| (u0 + s * u, delta + s * phi)).collect())
         .collect())
 }
 
@@ -937,6 +932,27 @@ mod tests {
             chord_tol: 0.002,
             phi_window: None,
         }
+    }
+
+    /// 2026-12-10: the part clamped at its other end, i.e. the rotary axis
+    /// against the recognized axis: the same pocket is cut at the same place
+    /// (it was refused as too narrow: its outline counted as a hole).
+    #[test]
+    fn pocket_is_cut_on_a_reversed_axis() {
+        let g = pocket_geom();
+        let back = WrapAxis::new(g.axis_point, -DVec3::X, DVec3::Z).unwrap();
+        let floor = |w: &WrapAxis| {
+            let pts = wrap_toolpath(&g, w, &cut(), None).unwrap_or_else(|e| panic!("{e:?}"));
+            pts.iter()
+                .map(|p| axis().cylindrical(p.position))
+                .filter(|c| (c.2 - g.floor_radius).abs() < 1e-6)
+                .fold([f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY], |a, (u, phi, _)| {
+                    [a[0].min(u), a[1].max(u), a[2].min(phi), a[3].max(phi)]
+                })
+        };
+        let (a, b) = (floor(&axis()), floor(&back));
+        assert!((a[0] + 7.0).abs() < 0.01 && (a[1] - 7.0).abs() < 0.01, "{a:?}");
+        assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-3), "{a:?} / {b:?}");
     }
 
     /// Every point: tool axis radial, tip inside the cylinder ring between

@@ -1252,6 +1252,7 @@ pub fn profile_from_tool_with_cad(tool: &CuttingToolSpec) -> ToolAssemblyProfile
         profile.neck_length_mm = None;
     }
     if let Some(c) = asm.component(ToolAssemblyCadKind::Holder) {
+        profile.holder_steps.clear(); // the CAD holder counts, not the mount's steps
         profile.holder_radius_mm = Some(c.enclosing_radius_mm);
         profile.holder_length_mm = Some((c.enclosing_z1_mm - c.enclosing_z0_mm).max(0.0));
         profile.holder_geometry_known =
@@ -1263,6 +1264,7 @@ pub fn profile_from_tool_with_cad(tool: &CuttingToolSpec) -> ToolAssemblyProfile
         // Append Aufnahme length onto holder stack for swept (non-cutting).
         let extra = (c.enclosing_z1_mm - c.enclosing_z0_mm).max(0.0);
         let r = c.enclosing_radius_mm;
+        profile.holder_steps.clear();
         profile.holder_length_mm = Some(profile.holder_length_mm.unwrap_or(0.0) + extra);
         profile.holder_radius_mm = Some(profile.holder_radius_mm.unwrap_or(0.0).max(r));
         if !(c.checked_geometry.allows_conservative() && c.enclosure_proven) {
