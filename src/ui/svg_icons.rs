@@ -47,6 +47,7 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "strat.drill" => "strat_drill",
         "strat.3d" => "strat_3d",
         "strat.rough3d" => "strat_3d",
+        "strat.wrap" => "strat_wrap",
         "op.add" => "op_add",
         "op.remove" => "op_remove",
         "plan.toolpaths" => "paths",

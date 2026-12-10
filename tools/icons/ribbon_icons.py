@@ -328,6 +328,29 @@ ic.fill(ell(cx, cy, rx, ry), A2); ic.stroke(ell(cx, cy, rx, ry), INK, OW)
 arrow(ic, (cx, cy - 26), (cx, cy - 4), A3, length=9, width=11)
 add('strat_drill', svg_of(ic))
 
+# Abwickeln (4-axis wrapping): a shaft with a groove running round its mantle
+# (blue band on the front) and the turn of the rotary axis above it.
+ic = Icon('strat_wrap', 'Abwickeln')
+from lib import cylinder, arcto, arcpts, R3  # noqa: E402
+WX, WY, WR, WH = 32, 18, 13, 32
+wry = WR / R3
+cylinder(ic, WX, WY, WR, WH, (P1, P2, P3))
+g0, g1 = WY + 13, WY + 20
+band = 'M%s %s%sL%s %s%sZ' % (f(WX - WR), f(g0), arcto(WR, wry, WX + WR, g0, 0, 0),
+                               f(WX + WR), f(g1), arcto(WR, wry, WX - WR, g1, 0, 1))
+ic.fill(band, A2)
+ic.stroke(band, INK, OW)
+# Turn arrow round the top: an arc behind the top face with its head on the right.
+tr, trr = WR + 7, (WR + 7) / R3
+ic.stroke(arcpts(WX, WY, tr, trr, 200, 335), A3, AW)
+a = math.radians(335)
+hx, hy = WX + tr * math.cos(a), WY + trr * math.sin(a)
+tx, ty = -math.sin(a) * tr, math.cos(a) * trr          # tangent (direction of travel)
+tl = math.hypot(tx, ty); tx, ty = tx / tl, ty / tl
+tip = (hx + tx * 6, hy + ty * 6)
+ic.fill(poly([tip, (hx - ty * 5, hy + tx * 5), (hx + ty * 5, hy - tx * 5)]), A3)
+add('strat_wrap', svg_of(ic))
+
 ic = Icon('strat_3d', '3D-Schlichten'); pr = box(30, 30, 14)
 
 
