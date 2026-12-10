@@ -165,6 +165,9 @@ pub struct AppState {
     /// How the current stock was made (`None`: not by a command, e.g. from a
     /// project file) — to make it again around the part in a new pose.
     pub stock_origin: Option<StockOrigin>,
+    /// Envelope of a stock removed by hand and `workpiece_xy` then: a zero
+    /// on it follows when the stock is made again.
+    pub removed_stock: Option<(crate::geometry::bounding_box::Aabb, glam::DVec2)>,
     /// The stock to make again once the queued re-import (new pose) is done.
     pub pending_restock: Option<StockOrigin>,
     /// Phase 14.10 — Restbearbeitung panel state (UI only; shell card, not Window).
@@ -236,6 +239,7 @@ impl AppState {
             stock_spec: crate::cam::stock_spec::StockSpec::default(),
             stock_dialog: None,
             stock_origin: None,
+            removed_stock: None,
             pending_restock: None,
             rest_window: crate::ui::rest_machining_window::RestMachiningWindowState::default(),
             rest_panel_width: 860.0,
@@ -738,19 +742,102 @@ impl AppState {
         if let Some(origin) = self.pending_restock.take() {
             let msg = self.restock(origin);
             out.push_str(&format!(" · {msg}"));
-            if let Some(msg) = self.seat_in_chuck() {
+            if let Some(msg) = self.after_stock_change(None) {
                 out.push_str(&format!(" · {msg}"));
             }
         }
         out
     }
 
+    /// After the stock was made or removed (`old`: the one before): the chuck
+    /// holds it ([`Self::seat_in_chuck`]) and the work zeros on it follow.
+    /// In the chuck a zero at the free end (of the old stock or of the part)
+    /// goes to the free end of the new stock, on the axis; on the table a zero
+    /// on a corner, face centre or the middle of the old stock goes to the
+    /// same place of the new one. Every other zero stays with the part.
+    /// Returns the status addition.
+    pub fn after_stock_change(&mut self, old: Option<crate::geometry::bounding_box::Aabb>) -> Option<String> {
+        const NEAR: f64 = 0.01;
+        let part = |s: &Self| crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids());
+        // Removed and made again: the zero still stands on the one before.
+        let old = old.or_else(|| {
+            let (bb, at) = self.removed_stock.take()?;
+            let d = (self.cam_engine.workpiece_xy - at).extend(0.0);
+            Some(crate::geometry::bounding_box::Aabb { min: bb.min + d, max: bb.max + d })
+        });
+        self.removed_stock = None;
+        let (part0, xy0) = (part(self), self.cam_engine.workpiece_xy);
+        let mut out: Vec<String> = self.seat_in_chuck().into_iter().collect();
+        let moved = (self.cam_engine.workpiece_xy - xy0).extend(0.0);
+        let new = self.cam.stock.as_ref().map(|s| s.aabb);
+        if let (None, Some(o)) = (new, old) {
+            let o = crate::geometry::bounding_box::Aabb { min: o.min + moved, max: o.max + moved };
+            self.removed_stock = Some((o, self.cam_engine.workpiece_xy));
+        }
+        let to: Box<dyn Fn(glam::DVec3) -> Option<glam::DVec3>> = match self.cam.rotary_mount {
+            Some(m) => {
+                let free = move |b: crate::geometry::bounding_box::Aabb| b.min.dot(m.axis).max(b.max.dot(m.axis));
+                let target = free(new.or_else(|| part(self))?);
+                let from: Vec<f64> = [old, part0].into_iter().flatten().map(|b| free(b) + moved.dot(m.axis)).collect();
+                // Along the axis only: the zero stays on it.
+                Box::new(move |p| {
+                    let at = p.dot(m.axis);
+                    from.iter().any(|f| (f - at).abs() < NEAR).then(|| p + m.axis * (target - at))
+                })
+            }
+            None => match (old, new) {
+                (Some(a), Some(b)) => Box::new(move |p| {
+                    let mut q = p;
+                    for i in 0..3 {
+                        let places = [(a.min[i], b.min[i]), (0.5 * (a.min[i] + a.max[i]), 0.5 * (b.min[i] + b.max[i])), (a.max[i], b.max[i])];
+                        q[i] = places.iter().find(|x| (x.0 - p[i]).abs() < NEAR)?.1;
+                    }
+                    Some(q)
+                }),
+                _ => return (!out.is_empty()).then(|| out.join(" · ")),
+            },
+        };
+        let mut changed = false;
+        let mut put = |o: &mut glam::DVec3| {
+            if let Some(q) = to(*o).filter(|q| (*q - *o).length() > 1e-6) {
+                *o = q;
+                changed = true;
+            }
+        };
+        put(&mut self.cam.wcs_origin);
+        self.cam_engine.setups.iter_mut().for_each(|s| put(&mut s.frame.origin));
+        self.cam_engine.wcs.frames.iter_mut().for_each(|f| put(&mut f.origin));
+        if changed {
+            self.cam_engine.recompute_order();
+            let o = self.cam.wcs_origin;
+            out.push(t!("state.wcs_follows_stock", x = format!("{:.1}", o.x), y = format!("{:.1}", o.y), z = format!("{:.1}", o.z)));
+            if self.drop_paths() {
+                out.push(t!("state.seated_paths_dropped").into());
+            }
+            self.meshes_dirty = true;
+        }
+        (!out.is_empty()).then(|| out.join(" · "))
+    }
+
+    /// Remove every path (it belongs to another place or zero); `false`:
+    /// there was none.
+    fn drop_paths(&mut self) -> bool {
+        if self.cam.toolpaths.is_empty() {
+            return false;
+        }
+        self.cam.clear_toolpaths(&mut self.scene);
+        for op in &mut self.cam_engine.operations {
+            op.toolpath_id = None;
+        }
+        true
+    }
+
     /// Part on the rotary axis: the chuck holds the stock (without one, the
     /// part). Its end stands the clamp length inside the jaws: where it does
-    /// not, part, features, work offsets and stock move along the axis. Call
-    /// after the stock was made or removed (the jaws' opening follows by
-    /// itself, `CamSession::sync_chuck_object`). Returns the status addition.
-    pub fn seat_in_chuck(&mut self) -> Option<String> {
+    /// not, part, features, work offsets and stock move along the axis (the
+    /// jaws' opening follows by itself, `CamSession::sync_chuck_object`).
+    /// Returns the status addition.
+    fn seat_in_chuck(&mut self) -> Option<String> {
         let m = self.cam.rotary_mount?;
         let u = m.axis;
         if u.z.abs() > 1e-9 {
@@ -766,14 +853,8 @@ impl AppState {
         let mut out: Vec<String> = Vec::new();
         if by.abs() > 1e-6 {
             let d = u * by;
-            let had_paths = !self.cam.toolpaths.is_empty();
-            if had_paths {
-                // They lie where the part was.
-                self.cam.clear_toolpaths(&mut self.scene);
-                for op in &mut self.cam_engine.operations {
-                    op.toolpath_id = None;
-                }
-            }
+            // They lie where the part was.
+            let had_paths = self.drop_paths();
             let roots = model_root_ids(&self.scene);
             translate_workpiece_xy(&mut self.scene, &mut self.cam_engine, &roots, d.x, d.y);
             self.cam.translate_wcs_origin_xy(d.x, d.y);
@@ -939,6 +1020,7 @@ impl AppState {
     pub fn replace_model(&mut self, document: CadDocument, scene: Scene) {
         self.document = None;
         self.scene = Scene::new();
+        self.removed_stock = None;
         // Another part: a confirmed clamping no longer holds.
         self.cam.clamping.clear();
         self.document = Some(document);

@@ -1610,6 +1610,7 @@ restocked_from_model = "Stock made again round the whole part in its new positio
 restock_failed = "Could not make the stock again: {err}"
 stock_seated = "Stock clamped in the chuck ({len} mm in the chuck, part moved {by} mm along the axis)"
 part_seated = "Part clamped in the chuck ({len} mm in the chuck, moved {by} mm along the axis)"
+wcs_follows_stock = "Work zero realigned (X {x}, Y {y}, Z {z})"
 seated_paths_dropped = "calculate the toolpaths again"
 stock_too_big_for_chuck = "Warning: stock Ø{d} mm is larger than the chuck Ø{chuck} mm"
 stock_not_round_in_chuck = "Warning: the stock is not round about the rotary axis, the three-jaw chuck does not grip it with every jaw"

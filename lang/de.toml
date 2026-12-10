@@ -1610,6 +1610,7 @@ restocked_from_model = "Rohteil um das ganze Teil in der neuen Lage neu angelegt
 restock_failed = "Rohteil konnte nicht neu angelegt werden: {err}"
 stock_seated = "Rohteil im Futter gespannt ({len} mm im Futter, Teil um {by} mm entlang der Achse verschoben)"
 part_seated = "Teil im Futter gespannt ({len} mm im Futter, um {by} mm entlang der Achse verschoben)"
+wcs_follows_stock = "Nullpunkt neu ausgerichtet (X {x}, Y {y}, Z {z})"
 seated_paths_dropped = "Bahnen neu berechnen"
 stock_too_big_for_chuck = "Achtung: Rohteil Ø{d} mm ist größer als das Futter Ø{chuck} mm"
 stock_not_round_in_chuck = "Achtung: Rohteil ist nicht rund um die Drehachse, das Dreibackenfutter greift es nicht an allen Backen"

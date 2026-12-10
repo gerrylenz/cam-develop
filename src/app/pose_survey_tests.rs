@@ -2006,7 +2006,13 @@ fn chuck_holds_the_stock_not_the_part() {
             assert!(!touched(&s, 27.0) && touched(&s, 33.0), "{what}: the check sees the jaws on the stock");
             let crate::cam::stock::StockShape::Cylinder { center, .. } = st.shape else { panic!() };
             assert!((center.dot(u) - 0.5 * (lo + hi)).abs() < 1e-6, "{what}: {center:?}");
-            assert!((g54(&s).dot(u) - b).abs() < 1e-6 && (g54(&s).z - 80.0).abs() < 1e-6, "{what}: G54 {:?}", g54(&s));
+            // G54 at the free end of the stock, on the axis.
+            let on_axis = |s: &AppState, at: f64| {
+                let c = s.cam.rotary_mount.unwrap().jaw_end();
+                let want = c + u * (at - c.dot(u));
+                assert!((g54(s) - want).length() < 1e-6 && (s.cam.wcs_origin - want).length() < 1e-6, "{what}: G54 {:?}, want {want:?}", g54(s));
+            };
+            on_axis(&s, hi);
             // The wrapped features lie on the moved part.
             for f in s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Wrapped) {
                 let w = f.wrap.as_ref().unwrap();
@@ -2021,12 +2027,21 @@ fn chuck_holds_the_stock_not_the_part() {
             crate::app::commands::run("stock.clear", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
             assert!((ends(model(&s)).0 - (jaw_end - 12.0)).abs() < 1e-6 && (25.0..26.5).contains(&jaw_r(&s)), "{what}: {}", s.status);
             assert_eq!(s.cam.fixture_object_ids().len(), 2, "{what}");
+            on_axis(&s, ends(model(&s)).1);
             // A block: no jaw inside it, said that it is not gripped all round.
             s.stock_spec = StockSpec { z_neg: 2.0, ..Default::default() };
             crate::app::commands::create_stock_from_spec(&mut s).unwrap();
             let half = 0.5 * s.cam.stock.as_ref().unwrap().aabb.size().z;
             assert!(jaw_r(&s) >= half - 1e-6, "{what}: {} in a block of {half}", jaw_r(&s));
             assert!(s.status.contains("nicht rund um die Drehachse"), "{what}: {}", s.status);
+            on_axis(&s, ends(s.cam.stock.as_ref().unwrap().aabb).1);
+            // A zero put elsewhere stays at its place of the part.
+            let inside = g54(&s) - u * 20.0;
+            s.cam.set_wcs_origin_everywhere(&mut s.cam_engine, inside);
+            let from_part = inside.dot(u) - ends(model(&s)).1;
+            s.stock_spec = StockSpec { form: StockForm::Round, radial: 5.0, z_neg: 9.0, z_pos: 9.0, ..Default::default() };
+            crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+            on_axis(&s, ends(model(&s)).1 + from_part);
         }
     }
 }

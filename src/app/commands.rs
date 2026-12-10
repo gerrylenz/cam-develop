@@ -1010,12 +1010,13 @@ fn stock_status(s: &AppState, prefix: &str, fallback: &str) -> String {
     }
 }
 fn r_stock_selection(s: &mut AppState, _: &mut CommandCtx) {
+    let old = s.cam.stock_aabb();
     match s.cam.set_stock_from_selection(&mut s.scene, 2.0) {
         Ok(_) => {
             s.stock_origin = Some(crate::app::state::StockOrigin::Selection { margin: 2.0 });
             s.meshes_dirty = true;
             s.status = stock_status(s, t!("commands.stock_from_selection"), t!("commands.stock_from_selection_done"));
-            seat_in_chuck(s);
+            stock_changed(s, old);
         }
         Err(err) => s.status = t!("commands.stock_error", err = err),
     }
@@ -1025,12 +1026,13 @@ fn r_stock_model(s: &mut AppState, _: &mut CommandCtx) {
         s.status = t!("commands.no_model_aabb").into();
         return;
     };
+    let old = s.cam.stock_aabb();
     match s.cam.set_stock_from_aabb(&mut s.scene, bb, 2.0) {
         Ok(_) => {
             s.stock_origin = Some(crate::app::state::StockOrigin::Model { margin: 2.0 });
             s.meshes_dirty = true;
             s.status = stock_status(s, t!("commands.stock_created"), t!("commands.stock_created"));
-            seat_in_chuck(s);
+            stock_changed(s, old);
         }
         Err(err) => s.status = t!("commands.stock_error", err = err),
     }
@@ -1046,24 +1048,26 @@ fn r_stock_dialog(s: &mut AppState, _: &mut CommandCtx) {
 pub(crate) fn create_stock_from_spec(s: &mut AppState) -> Result<(), String> {
     let bb = stock_aabb_from_model(s).ok_or(t!("commands.no_model_aabb"))?;
     let spec = s.stock_spec.clone();
+    let old = s.cam.stock_aabb();
     s.cam.set_stock_from_spec(&mut s.scene, bb, &spec)?;
     s.stock_origin = Some(crate::app::state::StockOrigin::Dialog(spec));
     s.meshes_dirty = true;
     s.status = stock_status(s, t!("commands.stock_created"), t!("commands.stock_created"));
-    seat_in_chuck(s);
+    stock_changed(s, old);
     Ok(())
 }
-/// The chuck of the rotary axis holds the new stock (none: the part again).
-fn seat_in_chuck(s: &mut AppState) {
-    if let Some(msg) = s.seat_in_chuck() {
+/// Chuck and work zeros follow the new stock (`old`: the one before).
+fn stock_changed(s: &mut AppState, old: Option<Aabb>) {
+    if let Some(msg) = s.after_stock_change(old) {
         s.status = format!("{} · {msg}", s.status);
     }
 }
 fn r_stock_clear(s: &mut AppState, _: &mut CommandCtx) {
+    let old = s.cam.stock_aabb();
     s.cam.clear_stock(&mut s.scene);
     s.stock_origin = None;
     s.status = t!("commands.stock_removed").into();
-    seat_in_chuck(s);
+    stock_changed(s, old);
     s.meshes_dirty = true;
 }
 fn r_setup_window(s: &mut AppState, _: &mut CommandCtx) {

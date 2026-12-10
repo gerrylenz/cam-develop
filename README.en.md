@@ -80,6 +80,8 @@ be edited, excluded or added by hand in the browser.
   dimensions or from a selection.
 - **Work offsets** G54–G59: from a selection, a stock corner or the stock
   center.
+  A zero on the stock follows when the stock is made again; in the chuck of
+  the 4th axis it lies on the axis at the stock's free end face.
 - **Machine:**
   - T-slot table, vise jaws and spoilboard (toolpaths may only cut into it by
     a fixed depth)

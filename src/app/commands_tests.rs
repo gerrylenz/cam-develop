@@ -1183,6 +1183,40 @@ fn stock_dialog_asymmetric_allowances_reach_every_consumer() {
     assert!(max_x > part.max.x + 4.0, "feeds above the part reach x = {max_x:.2} (part to {:.2}, stock to {:.2})", part.max.x, want_max.x);
 }
 
+/// 2026-12-10 (reported: „nach Anlegen des Rohteils wird der WCS nicht neu
+/// ausgerichtet“): a zero on a corner, face centre or the middle of the stock
+/// goes to the same place of a new stock, also when the old one was removed
+/// first; any other zero stays.
+#[test]
+fn wcs_follows_a_new_stock() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let at = |b: crate::geometry::bounding_box::Aabb, k: [f64; 3]| b.min + (b.max - b.min) * glam::DVec3::from_array(k);
+    for (i, k) in [[0.0, 0.0, 0.0], [0.5, 0.5, 1.0], [1.0, 0.0, 1.0], [0.5, 0.5, 0.5]].into_iter().enumerate() {
+        for remove in [false, true] {
+            let o = at(s.cam.stock.as_ref().unwrap().aabb, k);
+            s.cam.set_wcs_origin_everywhere(&mut s.cam_engine, o);
+            if remove {
+                assert_eq!(run(&mut s, "stock.clear").0, Dispatch::Ran);
+            }
+            s.stock_spec.x_neg += 3.0;
+            s.stock_spec.y_pos += 1.0;
+            s.stock_spec.z_pos += 2.0;
+            commands::create_stock_from_spec(&mut s).unwrap();
+            let want = at(s.cam.stock.as_ref().unwrap().aabb, k);
+            assert!((s.cam.wcs_origin - want).length() < 1e-9, "{i} {remove}: {:?}, want {want:?}", s.cam.wcs_origin);
+            assert_eq!(s.cam_engine.wcs.active_frame().origin, s.cam.wcs_origin);
+            assert!((want - o).length() < 1e-9 || s.status.contains("Nullpunkt neu ausgerichtet"), "{}", s.status);
+        }
+    }
+    let o = s.cam.stock.as_ref().unwrap().aabb.min + glam::DVec3::new(7.3, 4.1, 2.2);
+    s.cam.set_wcs_origin_everywhere(&mut s.cam_engine, o);
+    s.stock_spec.x_neg += 3.0;
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(s.cam.wcs_origin, o);
+}
+
 /// Vorbereiten: the Rohteil nodes (8 corners + 6 face centres) set the WCS —
 /// in the session and in the active setup (the export's zero), and the
 /// origin survives generating paths.
