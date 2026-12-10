@@ -919,7 +919,8 @@ impl CamEngine {
                     .iter()
                     .filter(|t| t.kind.normalize(t.corner_radius) == crate::cam::tool::ToolKind::EndMill)
                     .filter(|t| t.diameter <= width + 1e-6 && t.reach_depth() + 1e-6 >= depth)
-                    .max_by(|a, b| a.diameter.partial_cmp(&b.diameter).unwrap_or(std::cmp::Ordering::Equal));
+                    // Same Ø: the lowest T number.
+                    .max_by(|a, b| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0)));
                 let Some(tool) = tool else {
                     refused.push(format!(
                         "{}: {}",

@@ -3037,3 +3037,51 @@ fn export_names_operations_without_a_path() {
     op.strategy_notes = vec![nothing];
     complete(&mut s);
 }
+
+/// 2026-12-10: tools of the same Ø (T11 / T43) were chosen at random by
+/// Mantel abtragen, Abwickeln and Helixbohren: the lowest T number, whatever
+/// the order the tools come in.
+#[test]
+fn equal_tools_the_lowest_number_is_planned() {
+    use crate::cam::{OperationKind as K, feature::FeatureKind};
+    let mut s = part_on_rotary("testdata/wrap_cylinder.step", 0.0, Some(DVec3::ZERO));
+    // Every tool twice, the copy with a higher number.
+    let mut tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    assert!(tools.windows(2).all(|w| w[0].id < w[1].id));
+    let top = tools.last().unwrap().id.0;
+    let copies: Vec<_> = tools
+        .iter()
+        .cloned()
+        .map(|mut t| {
+            t.id.0 += top;
+            t
+        })
+        .collect();
+    tools.extend(copies);
+    let stock = s.cam.stock.clone();
+    let mut hole = s.cam_engine.features[0].clone();
+    hole.dimensions.primary = 20.0;
+    hole.dimensions.depth = 5.0;
+    let mut picks = Vec::new();
+    for _ in 0..2 {
+        let mut ids = Vec::new();
+        for (fk, kind) in [(FeatureKind::Wrapped, K::Wrapping), (FeatureKind::Mantle, K::MantleClearing)] {
+            let f: Vec<_> = s.cam_engine.features.iter().filter(|f| f.kind == fk).map(|f| f.id).collect();
+            assert!(!f.is_empty(), "{fk:?}");
+            let msg = s.cam_engine.run_scoped_plan(&tools, DVec3::ZERO, stock.as_ref(), &f, kind);
+            let got: Vec<_> = f
+                .iter()
+                .map(|f| s.cam_engine.operations.iter().find(|o| o.feature_id == *f && o.kind == kind).and_then(|o| o.tool_id).unwrap_or_else(|| panic!("{msg}")))
+                .collect();
+            ids.extend(got);
+        }
+        ids.push(crate::cam::planning::automatic_planner::pick_helix_bore_tool(&tools, &hole).expect("helix tool").id);
+        for id in &ids {
+            let d = tools.iter().find(|t| t.id == *id).unwrap().diameter;
+            assert!(id.0 <= top, "T{} Ø{d}: the copy was chosen", id.0);
+        }
+        picks.push(ids);
+        tools.reverse();
+    }
+    assert_eq!(picks[0], picks[1]);
+}

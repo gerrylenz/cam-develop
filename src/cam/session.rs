@@ -347,7 +347,9 @@ pub struct CamSession {
     /// (operation, tool, setup, stock, chained over the machining order).
     pub path_inputs: HashMap<crate::scene::object_id::OperationId, u64>,
     pub toolpaths: HashMap<ToolpathId, Toolpath>,
-    pub tools: HashMap<ToolId, CuttingToolSpec>,
+    /// Sorted by id (T number): the planner and every fallback see the tools
+    /// in the same order in each run.
+    pub tools: std::collections::BTreeMap<ToolId, CuttingToolSpec>,
     /// Persistent tool table (cam_tools.json).
     pub tool_library: ToolLibrary,
     /// The tool table was „übernommen“ (in memory) but not written to its

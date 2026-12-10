@@ -238,8 +238,8 @@ fn pick_tool(
             };
             t.diameter + kind_bonus
         };
-        // Higher score wins; equal scores → lowest ToolId (deterministic: the
-        // session passes tools in HashMap order).
+        // Higher score wins; equal scores → lowest ToolId (deterministic,
+        // whatever the order of `tools`).
         let better = match best {
             None => true,
             Some((bid, s)) => score > s || (score == s && t.id.0 < bid.0),
@@ -394,8 +394,8 @@ fn pick_pocket_tool_by_clearance_any(
             .partial_cmp(&x.diameter)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then(kind_rank(x.kind).cmp(&kind_rank(y.kind)))
-            // Deterministic tie-break: the session hands tools over in HashMap
-            // order; equal Ø/kind tools must not be chosen at random.
+            // Deterministic tie-break: equal Ø/kind tools → lowest ToolId,
+            // whatever the order of `tools`.
             .then(x.id.0.cmp(&y.id.0))
     });
     // Restricted tools with their reachable share (accepted 2026-12-05).
@@ -677,7 +677,7 @@ fn pocket_tool_plan_any(
                     && t.diameter >= 0.75 * finish_choice.diameter - 1e-9
                     && t.id != finish_choice.tool_id
             })
-            .max_by(|x, y| x.0.diameter.partial_cmp(&y.0.diameter).unwrap_or(std::cmp::Ordering::Equal))
+            .max_by(|x, y| x.0.diameter.total_cmp(&y.0.diameter).then(y.0.id.0.cmp(&x.0.id.0)))
         {
             if !used.contains(&finish_choice.tool_id) {
                 finish = PocketToolChoice {
@@ -1805,7 +1805,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 .tools
                 .iter()
                 .filter(|t| !t.kind.is_axial() && t.reach_depth().is_finite())
-                .max_by(|a, b| a.reach_depth().partial_cmp(&b.reach_depth()).unwrap_or(std::cmp::Ordering::Equal));
+                .max_by(|a, b| a.reach_depth().total_cmp(&b.reach_depth()).then(b.id.0.cmp(&a.id.0)));
             let reason = match longest {
                 Some(t) => t!(
                     "planning.no_reach",
@@ -2275,7 +2275,8 @@ pub(crate) fn pick_helix_bore_tool<'a>(
             .max(crate::cam::entry_calc::min_helix_path_r(t));
             t.diameter > 0.5 && ring >= min_ring
         })
-        .max_by(|a, b| a.diameter.partial_cmp(&b.diameter).unwrap_or(std::cmp::Ordering::Equal))
+        // Same Ø: the lowest T number.
+        .max_by(|a, b| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0)))
 }
 
 /// Bohrungsgrund planen: the largest flat end mill (no corner radius) that
