@@ -738,8 +738,71 @@ impl AppState {
         if let Some(origin) = self.pending_restock.take() {
             let msg = self.restock(origin);
             out.push_str(&format!(" · {msg}"));
+            if let Some(msg) = self.seat_in_chuck() {
+                out.push_str(&format!(" · {msg}"));
+            }
         }
         out
+    }
+
+    /// Part on the rotary axis: the chuck holds the stock (without one, the
+    /// part). Its end stands the clamp length inside the jaws: where it does
+    /// not, part, features, work offsets and stock move along the axis. Call
+    /// after the stock was made or removed (the jaws' opening follows by
+    /// itself, `CamSession::sync_chuck_object`). Returns the status addition.
+    pub fn seat_in_chuck(&mut self) -> Option<String> {
+        let m = self.cam.rotary_mount?;
+        let u = m.axis;
+        if u.z.abs() > 1e-9 {
+            return None;
+        }
+        let stock = self.cam.stock.clone();
+        let held = match &stock {
+            Some(s) => s.aabb,
+            None => crate::cam::CamSession::union_cad_aabb(&self.scene, &self.model_object_ids())?,
+        };
+        let end = ((held.min + held.max) * 0.5).dot(u) - 0.5 * (held.max - held.min).dot(u.abs());
+        let by = m.jaw_end().dot(u) - m.clamp_len - end;
+        let mut out: Vec<String> = Vec::new();
+        if by.abs() > 1e-6 {
+            let d = u * by;
+            let had_paths = !self.cam.toolpaths.is_empty();
+            if had_paths {
+                // They lie where the part was.
+                self.cam.clear_toolpaths(&mut self.scene);
+                for op in &mut self.cam_engine.operations {
+                    op.toolpath_id = None;
+                }
+            }
+            let roots = model_root_ids(&self.scene);
+            translate_workpiece_xy(&mut self.scene, &mut self.cam_engine, &roots, d.x, d.y);
+            self.cam.translate_wcs_origin_xy(d.x, d.y);
+            if let Some(s) = stock.clone() {
+                if let Err(e) = self.cam.set_stock_box(&mut self.scene, s.translated(d)) {
+                    return Some(t!("state.restock_failed", err = e));
+                }
+            }
+            let (by, len) = (format!("{by:+.1}"), format!("{:.1}", m.clamp_len));
+            out.push(if stock.is_some() { t!("state.stock_seated", len = len, by = by) } else { t!("state.part_seated", len = len, by = by) });
+            if had_paths {
+                out.push(t!("state.seated_paths_dropped").into());
+            }
+        }
+        // Removing the stock dropped them.
+        if self.cam.fixture_object_ids().is_empty() {
+            let _ = self.cam.add_fixtures(&mut self.scene);
+        }
+        if let Some(s) = &stock {
+            let d = 2.0 * self.cam.chuck_jaw_r;
+            if d > m.chuck.chuck_d {
+                out.push(t!("state.stock_too_big_for_chuck", d = format!("{d:.1}"), chuck = format!("{:.1}", m.chuck.chuck_d)));
+            }
+            if !s.is_bar_along(u) {
+                out.push(t!("state.stock_not_round_in_chuck").into());
+            }
+        }
+        self.meshes_dirty = true;
+        (!out.is_empty()).then(|| out.join(" · "))
     }
 
     /// After the re-import of a part clamped on the rotary axis: mount state,

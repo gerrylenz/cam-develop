@@ -190,6 +190,65 @@ impl StockBox {
         }
     }
 
+    /// The same blank moved by `delta`.
+    pub fn translated(mut self, delta: DVec3) -> Self {
+        self.aabb.min += delta;
+        self.aabb.max += delta;
+        match &mut self.shape {
+            StockShape::Aabb => {}
+            StockShape::OrientedBox { center, .. } | StockShape::Cylinder { center, .. } => *center += delta,
+            StockShape::Occupancy { bounds, .. } => {
+                bounds.min += delta;
+                bounds.max += delta;
+            }
+        }
+        self
+    }
+
+    /// Round about a line along `u`.
+    pub fn is_bar_along(&self, u: DVec3) -> bool {
+        matches!(self.shape, StockShape::Cylinder { axis, .. } if axis.cross(u).length() < 1e-6)
+    }
+
+    /// How far the blank (a bar, else its envelope box) stands out from
+    /// `origin` in the direction `d`, within `w` to either side along `p`
+    /// (both across the axis the chuck turns about): where a jaw meets it.
+    pub fn reach_at_jaw(&self, origin: DVec3, d: DVec3, p: DVec3, w: f64) -> f64 {
+        if let StockShape::Cylinder { center, radius, .. } = self.shape {
+            if self.is_bar_along(d.cross(p)) {
+                return (center - origin).dot(d) + radius;
+            }
+        }
+        let c: Vec<(f64, f64)> = (0..8)
+            .map(|i| {
+                let (a, b) = (self.aabb.min, self.aabb.max);
+                let q = dvec3(
+                    if i & 1 == 0 { a.x } else { b.x },
+                    if i & 2 == 0 { a.y } else { b.y },
+                    if i & 4 == 0 { a.z } else { b.z },
+                ) - origin;
+                (q.dot(p), q.dot(d))
+            })
+            .collect();
+        // The outline's highest place within the strip lies on a line
+        // between two corners.
+        let mut best = 0.0f64;
+        for a in &c {
+            for b in &c {
+                let at = |x: f64| a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0);
+                if a.0.abs() <= w {
+                    best = best.max(a.1);
+                }
+                for x in [-w, w] {
+                    if (a.0 < x) != (b.0 < x) {
+                        best = best.max(at(x));
+                    }
+                }
+            }
+        }
+        best
+    }
+
     /// Round blank along `axis` (world X, Y or Z): centre `center`,
     /// diameter `d`, length `len` (2026-12-06).
     pub fn cylinder_along(center: DVec3, axis: DVec3, d: f64, len: f64) -> Self {

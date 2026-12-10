@@ -143,14 +143,21 @@ pub fn chuck_mesh_template(path: &Path) -> Result<RenderMeshData, String> {
     Ok(mesh)
 }
 
+/// [`open_chuck_jaws_onto`] a round part of radius `part_r`.
+pub fn open_chuck_jaws(mesh: &mut RenderMeshData, part_r: f64) -> usize {
+    open_chuck_jaws_onto(mesh, |_, _, _| part_r).0
+}
+
 /// Opens the jaws of a chuck model (local coordinates: axis +X, face at
-/// X 0, jaws in front of it) onto a part of radius `part_r`: each jaw —
+/// X 0, jaws in front of it) onto what it holds: `reach(d, p, w)` is how far
+/// that stands out in the jaw's direction `d` within `w` to either side
+/// (along `p`); the jaws move together, so the furthest counts. Each jaw —
 /// the vertices in front of the face, grouped by their direction about the
 /// axis — slides out along its direction until its inner end meets the
 /// part, together with its foot in the guide behind the face (down to
 /// `GUIDE_DEPTH` + 0.5). Jaws already further out stay. Returns the number
-/// of jaws found.
-pub fn open_chuck_jaws(mesh: &mut RenderMeshData, part_r: f64) -> usize {
+/// of jaws found and the radius they were opened to.
+pub fn open_chuck_jaws_onto(mesh: &mut RenderMeshData, reach: impl Fn(DVec3, DVec3, f64) -> f64) -> (usize, f64) {
     let foot = -(crate::cam::chuck_model::GUIDE_DEPTH + 0.5);
     // Directions about the axis of the vertices in front of the face.
     let mut front: Vec<(f64, DVec3)> = mesh
@@ -159,8 +166,8 @@ pub fn open_chuck_jaws(mesh: &mut RenderMeshData, part_r: f64) -> usize {
         .filter(|v| v.x > 1e-3 && v.y.hypot(v.z) > 1e-6)
         .map(|v| (v.z.atan2(v.y), *v))
         .collect();
-    if front.is_empty() || !(part_r > 0.0) {
-        return 0;
+    if front.is_empty() {
+        return (0, 0.0);
     }
     front.sort_by(|a, b| a.0.total_cmp(&b.0));
     // Groups: a gap of more than 20° between neighbouring directions
@@ -190,6 +197,7 @@ pub fn open_chuck_jaws(mesh: &mut RenderMeshData, part_r: f64) -> usize {
             Some((d, p, w, r))
         })
         .collect();
+    let part_r = jaws.iter().map(|(d, p, w, _)| reach(*d, *p, *w)).fold(0.0, f64::max);
     for v in mesh.vertices.iter_mut() {
         if v.x < foot {
             continue;
@@ -201,7 +209,7 @@ pub fn open_chuck_jaws(mesh: &mut RenderMeshData, part_r: f64) -> usize {
             }
         }
     }
-    jaws.len()
+    (jaws.len(), part_r)
 }
 
 /// Chuck measures from its model (axis +X, face at X 0): Ø across the axis,

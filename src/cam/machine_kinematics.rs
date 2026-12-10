@@ -98,11 +98,21 @@ fn on_table_default() -> bool {
 pub struct RotaryMount {
     pub chuck: RotaryChuck,
     pub axis: DVec3,
-    /// Length of the part inside the jaws [mm].
+    /// Length of the stock (without one: of the part) inside the jaws [mm].
     pub clamp_len: f64,
-    /// Ø of the part across the axis (its box) — the jaws close onto it.
+    /// Ø of the part across the axis (its box) — the jaws close onto it when
+    /// there is no stock.
     #[serde(default)]
     pub part_d: f64,
+}
+
+impl RotaryMount {
+    /// Where the jaws end, on the axis (world).
+    pub fn jaw_end(&self) -> DVec3 {
+        let t = crate::cam::machine::default_machine_table_aabb();
+        let top = DVec3::new(0.5 * (t.min.x + t.max.x), 0.5 * (t.min.y + t.max.y), t.max.z);
+        self.chuck.face_centre(top, self.axis) + self.axis * self.chuck.jaw_len
+    }
 }
 
 /// Rotary axis direction on the table turned by `steps` × 90° about Z (the

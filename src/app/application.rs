@@ -1454,6 +1454,14 @@ impl CamApplication {
         }
         self.pending_auto_plan = false;
         let body_bb = stock_aabb_from_scene(&self.state);
+        // Clamped on the rotary axis: the stock the plan would make is made
+        // here, so that the chuck holds it before anything is planned.
+        if let Some(bb) = body_bb.filter(|_| self.state.cam.rotary_mount.is_some() && self.state.cam.stock.is_none()) {
+            if self.state.cam.set_stock_from_aabb(&mut self.state.scene, bb, 2.0).is_ok() {
+                self.state.stock_origin = Some(crate::app::state::StockOrigin::Model { margin: 2.0 });
+                let _ = self.state.seat_in_chuck();
+            }
+        }
         match self.state.cam.run_gui_plan_pipeline_ex(
             &mut self.state.cam_engine,
             &mut self.state.scene,

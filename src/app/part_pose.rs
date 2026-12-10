@@ -290,22 +290,21 @@ pub fn plan_mantles(state: &mut AppState, tools: &[crate::cam::tool::CuttingTool
             }
         }
     }
-    // The jaws hold the part at its lower end along the mounting axis.
-    let part = tris.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
     let (_, _, _, cell, _) = crate::cam::stock::StockBox::plan_occupancy_dims(
         &stock.aabb,
         state.cam.rest3d_max_cell_mm.max(0.25),
         state.cam.rest3d_max_cells_per_axis.max(8),
     );
     let gap = JAW_GAP + cell.max_element();
-    let jaws = state.cam.rotary_mount.map(|m| (m.axis.dot(axis.dir) >= 0.0, m.clamp_len + gap));
-    let mirror = jaws.is_some_and(|j| !j.0);
+    // The jaws hold the lower end along the mounting axis.
+    let mount = state.cam.rotary_mount;
+    let mirror = mount.is_some_and(|m| m.axis.dot(axis.dir) < 0.0);
+    let jaws = mount.map(|m| seen(m.jaw_end()).0 * if mirror { -1.0 } else { 1.0 } + gap);
     if mirror {
         tris.iter_mut().flatten().for_each(|p| p.0 = -p.0);
         cyl.iter_mut().for_each(|c| c.at = -c.at);
     }
-    let start = if mirror { -part.1 } else { part.0 };
-    let mut found = spans(&cyl, &tris, jaws.map(|j| start + j.1));
+    let mut found = spans(&cyl, &tris, jaws);
     if mirror {
         for s in &mut found {
             (s.from, s.to, s.free) = (-s.to, -s.from, (s.free.1, s.free.0));

@@ -300,6 +300,10 @@ impl CamEngine {
                     *p += delta;
                 }
             }
+            // A wrapped outline is measured from this point along the axis.
+            if let Some(w) = f.wrap.as_mut() {
+                w.axis_point += delta;
+            }
         }
     }
 

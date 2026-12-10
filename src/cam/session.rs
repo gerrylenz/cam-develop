@@ -546,6 +546,8 @@ pub struct CamSession {
     /// 2026-12-06): the table stays at Z 0 (it does not follow the stock),
     /// the chuck replaces the jaws on the table as fixtures.
     pub rotary_mount: Option<crate::cam::machine_kinematics::RotaryMount>,
+    /// Radius the shown chuck's jaws are opened to [mm] (0: closed).
+    pub chuck_jaw_r: f64,
     /// The three-jaw chuck as a machine part (like the table): loaded from
     /// its STEP, placed by the machine data, not draggable.
     chuck_object: Option<CadObjectId>,
@@ -704,13 +706,21 @@ impl CamSession {
                 return None;
             }
         };
-        // The jaws closed onto the clamped part (as they stand on the machine).
-        if let Some(m) = self.rotary_mount.filter(|m| m.part_d > 0.0) {
-            crate::cam::machine::open_chuck_jaws(&mut mesh, 0.5 * m.part_d);
-        }
         let mesh_id = *self.chuck_mesh_id.get_or_insert_with(|| MeshId(9_300_000 + self.ids.next()));
         mesh.id = mesh_id;
         let q = crate::cam::machine_kinematics::chuck_model_turn(u);
+        // The jaws closed onto what is clamped (as they stand on the
+        // machine): the stock, without one the part.
+        self.chuck_jaw_r = match (self.rotary_mount, self.stock.as_ref()) {
+            (Some(_), Some(st)) => {
+                crate::cam::machine::open_chuck_jaws_onto(&mut mesh, |d, p, w| st.reach_at_jaw(face, q * d, q * p, w)).1
+            }
+            (Some(m), None) if m.part_d > 0.0 => {
+                crate::cam::machine::open_chuck_jaws(&mut mesh, 0.5 * m.part_d);
+                0.5 * m.part_d
+            }
+            _ => 0.0,
+        };
         for v in &mut mesh.vertices {
             *v = face + q * *v;
         }
@@ -822,6 +832,7 @@ impl CamSession {
             wcs_place_offset: None,
             auto_place_on_wcs: false,
             rotary_mount: None,
+            chuck_jaw_r: 0.0,
             chuck_object: None,
             fixture_shape_cache: Default::default(),
             gen_progress: None,
@@ -5713,6 +5724,8 @@ impl CamSession {
             None => sources.extend(self.fixture_objects.iter().map(|oid| (*oid, scene.get(*oid).and_then(|o| o.mesh_id)))),
         }
         let mut h = std::collections::hash_map::DefaultHasher::new();
+        // The jaws move, the chuck's first and last vertex do not.
+        self.chuck_jaw_r.to_bits().hash(&mut h);
         for (oid, m) in &sources {
             oid.0.hash(&mut h);
             if let Some(mesh) = m.and_then(|m| scene.render_meshes.get(&m)) {

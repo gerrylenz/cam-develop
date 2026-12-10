@@ -29,7 +29,8 @@ pub struct Span {
 
 /// Spans of the cylinders `cyl` (radius, position of the face along the
 /// axis) of a part given by its triangles, largest radius first. `jaws`: the
-/// tool stays above this position (the part is clamped at its lower end).
+/// tool stays above this position (the stock is clamped at its lower end and
+/// goes on into them, also where the part begins further out).
 pub fn spans(cyl: &[AxisCylinder], tris: &[[AxisPoint; 3]], jaws: Option<f64>) -> Vec<Span> {
     let (lo, hi) = tris.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
     if !(lo.is_finite() && hi > lo) {
@@ -58,8 +59,8 @@ pub fn spans(cyl: &[AxisCylinder], tris: &[[AxisPoint; 3]], jaws: Option<f64>) -
             continue;
         }
         let mut free = (from <= lo + 1e-9, to >= hi - 1e-9);
-        if let Some(j) = jaws.filter(|j| *j > from) {
-            (from, free.0) = (j, false);
+        if let Some(j) = jaws {
+            (from, free.0) = (from.max(j), false);
         }
         if to - from < MIN_LEN {
             continue;
@@ -120,6 +121,8 @@ mod tests {
         let s = spans(&cyl, &tris, Some(26.0));
         assert_eq!(s[0], Span { radius: 25.0, from: 26.0, to: 100.0, free: (false, true) });
         assert_eq!(s[1].from, 60.0);
+        // The part begins beside the jaws, its stock goes on into them.
+        assert_eq!(spans(&cyl, &tris, Some(-3.0))[0], Span { radius: 25.0, from: 0.0, to: 100.0, free: (false, true) });
         // Nothing left beside the jaws.
         assert!(spans(&cyl[1..2], &tris, Some(79.9)).is_empty());
     }

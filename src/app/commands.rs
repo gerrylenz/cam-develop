@@ -1015,6 +1015,7 @@ fn r_stock_selection(s: &mut AppState, _: &mut CommandCtx) {
             s.stock_origin = Some(crate::app::state::StockOrigin::Selection { margin: 2.0 });
             s.meshes_dirty = true;
             s.status = stock_status(s, t!("commands.stock_from_selection"), t!("commands.stock_from_selection_done"));
+            seat_in_chuck(s);
         }
         Err(err) => s.status = t!("commands.stock_error", err = err),
     }
@@ -1029,6 +1030,7 @@ fn r_stock_model(s: &mut AppState, _: &mut CommandCtx) {
             s.stock_origin = Some(crate::app::state::StockOrigin::Model { margin: 2.0 });
             s.meshes_dirty = true;
             s.status = stock_status(s, t!("commands.stock_created"), t!("commands.stock_created"));
+            seat_in_chuck(s);
         }
         Err(err) => s.status = t!("commands.stock_error", err = err),
     }
@@ -1048,12 +1050,20 @@ pub(crate) fn create_stock_from_spec(s: &mut AppState) -> Result<(), String> {
     s.stock_origin = Some(crate::app::state::StockOrigin::Dialog(spec));
     s.meshes_dirty = true;
     s.status = stock_status(s, t!("commands.stock_created"), t!("commands.stock_created"));
+    seat_in_chuck(s);
     Ok(())
+}
+/// The chuck of the rotary axis holds the new stock (none: the part again).
+fn seat_in_chuck(s: &mut AppState) {
+    if let Some(msg) = s.seat_in_chuck() {
+        s.status = format!("{} · {msg}", s.status);
+    }
 }
 fn r_stock_clear(s: &mut AppState, _: &mut CommandCtx) {
     s.cam.clear_stock(&mut s.scene);
     s.stock_origin = None;
     s.status = t!("commands.stock_removed").into();
+    seat_in_chuck(s);
     s.meshes_dirty = true;
 }
 fn r_setup_window(s: &mut AppState, _: &mut CommandCtx) {

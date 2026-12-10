@@ -88,7 +88,9 @@ be edited, excluded or added by hand in the browser.
 - **Orient the part:** "Face on table" puts a face down;
   the part can also be turned ±90° about Z or clamped in the chuck of the A
   axis. If the program recognizes a shaft on import and a chuck stands on the
-  table, it asks whether to clamp it on the rotary axis.
+  table, it asks whether to clamp it on the rotary axis. The chuck holds the
+  stock: the jaws open to its size and the clamping length counts from its end
+  (without stock, both apply to the part).
 - **Tools:**
   - table with up to 199 tools
   - types: face mill, flat end mill, bull nose, ball end mill, chamfer mill,

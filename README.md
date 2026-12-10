@@ -87,7 +87,9 @@ anlegen.
 - **Teil ausrichten:** „Seite auf Tisch“ legt eine Fläche nach unten,
   außerdem ±90° um Z drehen oder ins Futter der 4. Achse spannen. Erkennt das
   Programm beim Import eine Welle und steht ein Futter auf dem Tisch, fragt
-  es, ob sie auf die 4. Achse soll.
+  es, ob sie auf die 4. Achse soll. Das Futter hält das Rohteil: Die Backen
+  öffnen auf dessen Maß, die Einspannlänge zählt ab dessen Ende (ohne Rohteil
+  gilt beides für das Teil).
 - **Werkzeuge:**
   - Tabelle mit bis zu 199 Werkzeugen
   - Typen: Planfräser, Schaftfräser, Torusfräser, Kugelfräser, Fasfräser,

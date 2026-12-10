@@ -1926,6 +1926,117 @@ fn clamped_bar_gets_round_stock_along_the_axis() {
     assert!(center.y.abs() < 1e-6 && (center.z - 80.0).abs() < 1e-6, "on the rotary axis: {center:?}");
 }
 
+/// 2026-12-10 (reported: „nicht das Rohteil wird gespannt, sondern das
+/// Modell“): the chuck holds the stock — its end the clamp length inside the
+/// jaws, the jaws open onto its Ø, in the picture and in the collision check;
+/// part, features and G54 move along together; without stock the part is held
+/// again. Whether the stock is made before or after clamping, on every axis
+/// direction.
+#[test]
+fn chuck_holds_the_stock_not_the_part() {
+    use crate::cam::collision::Obstacle;
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/wrap_cylinder.step");
+    for (name, u) in [(RotaryAxisName::A, DVec3::X), (RotaryAxisName::A, -DVec3::X), (RotaryAxisName::B, -DVec3::Y)] {
+        for stock_first in [false, true] {
+            let what = format!("{u:?}, stock first {stock_first}");
+            let mut s = load_with(&p, None, |s| {
+                s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+                    name,
+                    axis_machine: u,
+                    limits_deg: Some((-180.0, 180.0)),
+                    center_wcs: None,
+                    reversed: false,
+                    chuck: Some(chuck),
+                });
+                s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+                // Ø50 → Ø60, 15 mm more at either end.
+                s.stock_spec = StockSpec { form: StockForm::Round, radial: 5.0, z_neg: 15.0, z_pos: 15.0, ..Default::default() };
+            })
+            .unwrap();
+            if stock_first {
+                crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+            }
+            let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 12.0, false).unwrap();
+            assert!(s.request_repose(change, |_| true));
+            s.pending_mount = Some(mount);
+            let (path, pose, _) = s.pending_reimport.take().unwrap();
+            let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+            s.apply_import(doc, scene, Some(pose));
+            let jaw_end = mount_end(&s);
+            let model = |s: &AppState| crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+            // Ends of a box along the axis, the chuck's side first.
+            let ends = |b: crate::geometry::bounding_box::Aabb| {
+                let (a, b) = (b.min.dot(u), b.max.dot(u));
+                (a.min(b), a.max(b))
+            };
+            // Inner end of the jaws as shown.
+            let jaw_r = |s: &AppState| {
+                let o = s.scene.get(s.cam.chuck_object_id().unwrap()).unwrap();
+                let m = &s.scene.render_meshes[&o.mesh_id.unwrap()];
+                let c = s.cam.rotary_mount.unwrap().jaw_end();
+                m.vertices
+                    .iter()
+                    .filter(|v| (**v - c).dot(u) > -29.9)
+                    .map(|v| (*v - c - u * (*v - c).dot(u)).length())
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let g54 = |s: &AppState| s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54).origin;
+            // A cutter Ø2 beside the stock over the jaw standing up: at
+            // `r` from the axis it touches the jaw or not.
+            let touched = |s: &AppState, r: f64| {
+                let at = s.cam.rotary_mount.unwrap().jaw_end() - u * 10.0 + DVec3::Z * r;
+                s.cam.fixture_shapes(&s.scene).iter().any(|f| f.cylinder_contact(at, DVec3::Z, 0.5, 1.0).is_some())
+            };
+            if !stock_first {
+                assert!((ends(model(&s)).0 - (jaw_end - 12.0)).abs() < 1e-6, "{what}: part held");
+                assert!((25.0..26.5).contains(&jaw_r(&s)), "{what}: jaws at {}", jaw_r(&s));
+                assert!(touched(&s, 27.0), "{what}: jaw on the part");
+                crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+                assert!(s.status.contains("Rohteil im Futter gespannt"), "{what}: {}", s.status);
+            }
+            let st = s.cam.stock.clone().unwrap();
+            let (lo, hi) = ends(st.aabb);
+            assert!((lo - (jaw_end - 12.0)).abs() < 1e-6, "{what}: stock from {lo}, jaws to {jaw_end}");
+            let (a, b) = ends(model(&s));
+            assert!((a - lo - 15.0).abs() < 1e-6 && (hi - b - 15.0).abs() < 1e-6, "{what}: part {a}…{b} in stock {lo}…{hi}");
+            assert!((30.0..31.5).contains(&jaw_r(&s)), "{what}: jaws at {}", jaw_r(&s));
+            assert!(!touched(&s, 27.0) && touched(&s, 33.0), "{what}: the check sees the jaws on the stock");
+            let crate::cam::stock::StockShape::Cylinder { center, .. } = st.shape else { panic!() };
+            assert!((center.dot(u) - 0.5 * (lo + hi)).abs() < 1e-6, "{what}: {center:?}");
+            assert!((g54(&s).dot(u) - b).abs() < 1e-6 && (g54(&s).z - 80.0).abs() < 1e-6, "{what}: G54 {:?}", g54(&s));
+            // The wrapped features lie on the moved part.
+            for f in s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Wrapped) {
+                let w = f.wrap.as_ref().unwrap();
+                let at: Vec<f64> = w.rings.iter().flatten().map(|q| (w.axis_point + w.axis_dir * q.0).dot(u)).collect();
+                let mid = 0.5 * (at.iter().copied().fold(f64::INFINITY, f64::min) + at.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+                assert!((mid - f.position.dot(u)).abs() < 1e-3, "{what} {}: outline at {mid}, feature at {:?}", f.name, f.position);
+            }
+            // Making it again moves nothing.
+            crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+            assert!((ends(s.cam.stock.as_ref().unwrap().aabb).0 - lo).abs() < 1e-6 && (ends(model(&s)).0 - a).abs() < 1e-6, "{what}");
+            // Without stock the chuck holds the part.
+            crate::app::commands::run("stock.clear", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+            assert!((ends(model(&s)).0 - (jaw_end - 12.0)).abs() < 1e-6 && (25.0..26.5).contains(&jaw_r(&s)), "{what}: {}", s.status);
+            assert_eq!(s.cam.fixture_object_ids().len(), 2, "{what}");
+            // A block: no jaw inside it, said that it is not gripped all round.
+            s.stock_spec = StockSpec { z_neg: 2.0, ..Default::default() };
+            crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+            let half = 0.5 * s.cam.stock.as_ref().unwrap().aabb.size().z;
+            assert!(jaw_r(&s) >= half - 1e-6, "{what}: {} in a block of {half}", jaw_r(&s));
+            assert!(s.status.contains("nicht rund um die Drehachse"), "{what}: {}", s.status);
+        }
+    }
+}
+
+/// End of the chuck's jaws along the mounting axis.
+fn mount_end(s: &AppState) -> f64 {
+    let m = s.cam.rotary_mount.unwrap();
+    m.jaw_end().dot(m.axis)
+}
+
 /// 2026-12-10: a stock made before clamping is not lost — after the re-import
 /// on the A axis it is made again the same way round the part in its new
 /// pose (the dialog's round stock now along the axis); a stock round the
@@ -2749,9 +2860,11 @@ fn mantle_in_the_chuck_keeps_off_the_jaws() {
     assert_eq!((ops.len(), s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Mantle).count()), (1, 1), "{}", s.status);
     let tp = s.cam.toolpaths[&ops[0].toolpath_id.unwrap_or_else(|| panic!("{:?} {}", ops[0].strategy_notes, s.status))].clone();
     let r = s.cam.tools[&ops[0].tool_id.unwrap()].diameter * 0.5;
-    let bb = s.document.as_ref().unwrap().bounding_box.unwrap();
+    // Jaws up to x −70; the bar in them, the part 2 mm further out.
+    let jaws = s.cam.rotary_mount.unwrap().jaw_end().x;
+    assert!((jaws + 70.0).abs() < 1e-9);
     let low = tp.points.iter().map(|p| p.position.x).fold(f64::INFINITY, f64::min) - r;
-    assert!(low >= bb.min.x + 12.0 + 2.0 - 1e-6 && low < bb.min.x + 12.0 + 4.1, "tool down to x {low}, part from {}", bb.min.x);
+    assert!(low >= jaws + 2.0 - 1e-6 && low < jaws + 4.1, "tool down to x {low}, jaws to {jaws}");
     let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
     assert!(report.hits.is_empty(), "{:?}", report.hits);
     let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
