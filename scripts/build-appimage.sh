@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Packs the installed build (scripts/build.sh) into an AppImage:
+# Builds the program (scripts/build.sh) and packs it into an AppImage:
 #   ~/.cache/cam-develop/dist/cam-develop-<version>-x86_64.AppImage
 #
-#   bash scripts/build-appimage.sh [--build]
+#   bash scripts/build-appimage.sh
 #
-# --build runs scripts/build.sh first. Needs appimagetool: on PATH, in
+# It always builds first, so the AppImage holds the checked-out commit and the
+# build number in its name is the program's own. (--build is still accepted
+# and changes nothing.) After the build it checks that the program carries the
+# commit of HEAD and stops otherwise. Needs appimagetool: on PATH, in
 # $APPIMAGETOOL, or as ~/.cache/cam-develop/tools/appimagetool-x86_64.AppImage
 # (https://github.com/AppImage/appimagetool/releases).
 #
@@ -21,12 +24,20 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/cam-develop"
 DIST="$CACHE/dist"
 
-if [[ "${1:-}" == "--build" ]]; then
-  bash "$ROOT/scripts/build.sh"
-fi
+# Always build: packing an older build under the current build number once
+# shipped releases without the changes their notes announced.
+bash "$ROOT/scripts/build.sh"
 
 BIN="$DIST/cam-develop"
-[[ -x "$BIN" ]] || { echo "Kein Build unter $BIN — zuerst bash scripts/build.sh" >&2; exit 1; }
+[[ -x "$BIN" ]] || { echo "Kein Build unter $BIN" >&2; exit 1; }
+HEAD_SHA="$(git -C "$ROOT" rev-parse HEAD)"
+if ! grep -aqF "$HEAD_SHA" "$BIN"; then
+  echo "Das Programm unter $BIN stammt nicht von HEAD ($HEAD_SHA) — kein AppImage gebaut." >&2
+  exit 1
+fi
+if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]]; then
+  echo "Hinweis: nicht committete Änderungen sind im Programm enthalten." >&2
+fi
 
 TOOL="${APPIMAGETOOL:-}"
 if [[ -z "$TOOL" ]]; then
