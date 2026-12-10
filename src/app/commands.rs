@@ -2553,8 +2553,7 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                 // axis: simultaneous paths only in the NC program.
                 if tp.is_simultaneous() {
                     let msg = t!("commands.export.wrap_single").to_string();
-                    state.error = Some(msg.clone());
-                    state.show_error_modal = true;
+                    state.show_notice(t!("commands.export.blocked"), msg.clone());
                     state.status = msg;
                     return;
                 }
@@ -2568,8 +2567,7 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                             axis = pos.axis.label(),
                             angle = format!("{:.3}", pos.angle_deg)
                         );
-                        state.error = Some(msg.clone());
-                        state.show_error_modal = true;
+                        state.show_notice(t!("commands.export.blocked"), msg.clone());
                         state.status = msg;
                         return;
                     }
@@ -2614,8 +2612,7 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                                 slot = slot.label(),
                                 name = &s.name
                             );
-                            state.error = Some(msg.clone());
-                            state.show_error_modal = true;
+                            state.show_notice(t!("commands.export.blocked"), msg.clone());
                             state.status = msg;
                             return;
                         }
@@ -2662,8 +2659,7 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                         }
                     }
                     Err(err) => {
-                        state.error = Some(err.to_string());
-                        state.show_error_modal = true;
+                        state.show_notice(t!("commands.export.blocked"), err.to_string());
                         let text = one_line(&err.to_string());
                         state.status = if text.starts_with(t!("commands.export.blocked")) {
                             text
@@ -2700,17 +2696,59 @@ fn export_program(state: &mut AppState, ctx: &mut CommandCtx, only_setup: bool) 
     match result {
         Ok(()) => {
             state.status = t!("commands.export.program_done", path = out.display());
+            // An earlier export message no longer holds.
+            state.error = None;
+            state.error_title = None;
+            state.show_error_modal = false;
+            let (missing, total) = ops_missing_in_program(state, only_setup);
+            if !missing.is_empty() {
+                let head = t!("commands.export.missing_ops", n = missing.len(), total = total);
+                state.status = format!("{head} · {}", state.status);
+                let list: String = missing.iter().map(|(name, why)| format!("• {name}: {why}\n")).collect();
+                let msg = format!("{head}\n\n{list}\n{}", t!("commands.export.missing_ops_hint", path = out.display()));
+                state.show_notice(t!("commands.export.missing_ops_title"), msg);
+            }
             if let Some(n) = envelope_unchecked_note(state) {
                 state.status.push_str(&format!(" · {n}"));
             }
         }
         Err(e) => {
             let msg = if e.starts_with("Export") { e } else { t!("commands.export.refused", e = e) };
-            state.error = Some(msg.clone());
-            state.show_error_modal = true;
+            state.show_notice(t!("commands.export.blocked"), msg.clone());
             state.status = one_line(&msg);
         }
     }
+}
+
+/// Enabled operations the NC program leaves out because they have no path
+/// (name, why), and how many it should hold. Switched off, or nothing left
+/// to cut: not missing.
+fn ops_missing_in_program(state: &AppState, only_setup: bool) -> (Vec<(String, String)>, usize) {
+    use crate::app::op_status::{OpStatus, op_status};
+    let selected = state.cam_engine.selected_setup;
+    let mut missing = Vec::new();
+    let mut total = 0;
+    for op in state.cam_engine.operation_order.iter().filter_map(|o| state.cam_engine.operation(*o)) {
+        if !op.enabled || (only_setup && op.setup_id != selected) {
+            continue;
+        }
+        let has_path = op.toolpath_id.is_some_and(|t| state.cam.toolpaths.contains_key(&t));
+        if !has_path {
+            let status = op_status(&state.cam, op);
+            if matches!(status, OpStatus::NothingToCut(_)) {
+                continue;
+            }
+            let why = match status.reason().filter(|r| !r.is_empty()) {
+                Some(r) => one_line(r),
+                // A path that is gone although the status still counts it.
+                None if op.toolpath_id.is_some() => OpStatus::NoPath.label().to_string(),
+                None => status.label().to_string(),
+            };
+            missing.push((op.name.clone(), why));
+        }
+        total += 1;
+    }
+    (missing, total)
 }
 
 /// The export checks the work envelope only when it is entered (Setup →
@@ -2843,6 +2881,10 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
     verify_program(&text, &sections, &frame)?;
     if let Some(n) = envelope_unchecked_note(state) {
         confirmations.insert(0, n.to_string());
+    }
+    let (missing, _) = ops_missing_in_program(state, only_setup);
+    for (name, _) in missing.iter().rev() {
+        confirmations.insert(0, t!("commands.export.missing_op_comment", name = name));
     }
     let mut head = String::new();
     for c in &confirmations {

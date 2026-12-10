@@ -2999,3 +2999,41 @@ fn wrapping_beside_the_chuck_exports_with_a_wide_spindle_housing() {
         assert!(s.status.contains("Halter"), "{}", s.status);
     }
 }
+
+/// 2026-12-10: an operation without a path is named when the NC program is
+/// written without it (window, status, program head); switched off or with
+/// nothing left to cut it is not missing, and the message goes away.
+#[test]
+fn export_names_operations_without_a_path() {
+    let mut s = bar_on_rotary(90.0, None);
+    let keep = s.cam_engine.operations.iter().find(|o| o.name.starts_with("Helixbohren")).expect("hole op").id;
+    let gone = s.cam_engine.operations.iter().find(|o| o.id != keep).expect("second op").id;
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = o.id == keep || o.id == gone;
+    }
+    let rejected: String = t!("session.path_rejected", reason = "Testgrund");
+    let op = s.cam_engine.operation_mut(gone).unwrap();
+    op.name = "Tasche Test".into();
+    op.toolpath_id = None;
+    op.strategy_notes = vec![rejected];
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("{}", s.status));
+    assert!(prog.contains("(FEHLT im Programm, ohne Bahn: Tasche Test)\n"), "{prog}");
+    assert!(s.status.starts_with("1 von 2 Operationen fehlen"), "{}", s.status);
+    assert!(s.show_error_modal && s.error_title.as_deref() == Some("NC-Programm unvollständig"), "{:?}", s.error_title);
+    let msg = s.error.clone().unwrap();
+    assert!(msg.contains("• Tasche Test: ") && msg.contains("Testgrund"), "{msg}");
+
+    let complete = |s: &mut AppState| {
+        let prog = export_program(s).unwrap_or_else(|| panic!("{}", s.status));
+        assert!(!prog.contains("FEHLT") && !s.status.contains("fehlen"), "{}", s.status);
+        assert!(!s.show_error_modal && s.error.is_none(), "{:?}", s.error);
+    };
+    s.cam_engine.operation_mut(gone).unwrap().enabled = false;
+    complete(&mut s);
+    let nothing: String = t!("session.nothing_to_cut", reason = "schon gefräst");
+    let op = s.cam_engine.operation_mut(gone).unwrap();
+    op.enabled = true;
+    op.feasibility = crate::cam::FeasibilityStatus::Feasible;
+    op.strategy_notes = vec![nothing];
+    complete(&mut s);
+}

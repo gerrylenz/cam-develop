@@ -175,6 +175,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   gespannt ist. Ein Teil, das auf dem Tisch liegt, bekommt für seine
   Unterseite einen Befund (Umspannen nötig).
 - Unsichere oder nicht prüfbare Bahnen werden nicht exportiert.
+- Operationen ohne Bahn fehlen im NC-Programm. Es wird trotzdem geschrieben;
+  ein Fenster und der Programmkopf nennen die fehlenden Operationen.
 
 ## Kollision und Simulation
 
