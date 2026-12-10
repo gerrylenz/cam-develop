@@ -1517,7 +1517,13 @@ impl CamEngine {
         };
         // Program angle = −θ on a reversed axis: the travel in θ.
         let limits_deg = a.limits_deg.map(|(lo, hi)| if a.reversed { (-hi, -lo) } else { (lo, hi) });
-        Ok(crate::cam::wrap::WrapJob { geom, axis, stock_radius, limits_deg })
+        // Where a block (not a bar round about the axis) really stands.
+        let material = stock.and_then(|s| match &s.shape {
+            crate::cam::stock::StockShape::Occupancy { .. } => None,
+            crate::cam::stock::StockShape::Cylinder { axis: sa, center, .. } if sa.cross(dir).length() < 1e-6 && dist(*center) < 1e-6 => None,
+            _ => crate::cam::wrap::MaterialMap::for_feature(&geom, &axis, 30.0, |o, d| s.ray_solid_interval(o, d).map(|(_, t1)| t1)),
+        });
+        Ok(crate::cam::wrap::WrapJob { geom, axis, stock_radius, limits_deg, material })
     }
 
     fn job_for_op(

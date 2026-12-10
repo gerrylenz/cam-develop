@@ -111,6 +111,195 @@ pub struct WrapJob {
     /// `reversed`); `None`: endless.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits_deg: Option<(f64, f64)>,
+    /// Where the stock really is about the axis (a block's faces lie
+    /// closer than its corners): layers start at the material over the
+    /// feature, chains run only where material stands over the layer.
+    /// `None`: the stock round about the axis or unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<MaterialMap>,
+}
+
+impl WrapJob {
+    /// Rapids run outside this radius [mm]: the whole stock, the mantle.
+    pub fn clear_radius(&self) -> f64 {
+        self.stock_radius.max(self.geom.outer_radius)
+    }
+
+    /// The first layer starts at this radius [mm]: the highest material
+    /// within the tool's reach of the feature (all round for a full-round
+    /// feature), at least the mantle, at most [`Self::clear_radius`].
+    pub fn layer_top(&self, tool_radius: f64) -> f64 {
+        let (outer, top) = (self.geom.outer_radius, self.clear_radius());
+        let Some(m) = self.material.as_ref() else { return top };
+        let Ok(rings) = rings_on_axis(&self.geom, &self.axis) else { return top };
+        let pts = || rings.iter().flatten();
+        let (u0, u1) = pts().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        let (p0, p1) = pts().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+        if !(u0.is_finite() && p0.is_finite()) {
+            return top;
+        }
+        let reach = tool_radius + MATERIAL_MARGIN;
+        let dphi = reach / self.geom.floor_radius.max(1.0);
+        let (pa, pb) = if self.geom.full_round { (0.0, std::f64::consts::TAU) } else { (p0 - dphi, p1 + dphi) };
+        m.max_in(u0 - reach, u1 + reach, pa, pb).clamp(outer, top)
+    }
+}
+
+/// Extra reach [mm] about the tool when looking for material (the map's
+/// cells are 1 mm × 1°).
+const MATERIAL_MARGIN: f64 = 0.5;
+
+/// The stock's reach from the rotary axis over a band along it: on a grid
+/// of u (axis position) × φ (angle), the radius at which a ray from the
+/// axis straight out leaves the stock (0: no stock there).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MaterialMap {
+    /// u of the first row [mm].
+    pub u0: f64,
+    /// Row spacing [mm].
+    pub du: f64,
+    pub nu: usize,
+    /// Cells around (φ = j · 2π / nphi).
+    pub nphi: usize,
+    /// Radius per cell, row by row [mm].
+    pub r: Vec<f32>,
+}
+
+impl MaterialMap {
+    /// Map over the feature's axial extent ± `margin` [mm]; `exit(origin,
+    /// dir)` the distance at which a ray leaves the stock (`None`: misses).
+    pub fn for_feature(
+        geom: &crate::cam::feature::WrapGeom,
+        w: &WrapAxis,
+        margin: f64,
+        exit: impl Fn(DVec3, DVec3) -> Option<f64>,
+    ) -> Option<Self> {
+        let rings = rings_on_axis(geom, w).ok()?;
+        let (lo, hi) = rings.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        if !(lo.is_finite() && hi >= lo) {
+            return None;
+        }
+        let (du, nphi) = (1.0, 360usize);
+        let u0 = lo - margin;
+        let nu = ((hi + margin - u0) / du).ceil() as usize + 1;
+        let mut r = Vec::with_capacity(nu * nphi);
+        for i in 0..nu {
+            let u = u0 + i as f64 * du;
+            for j in 0..nphi {
+                let phi = j as f64 * std::f64::consts::TAU / nphi as f64;
+                r.push(exit(w.point_at(u, phi, 0.0), w.radial(phi)).unwrap_or(0.0).max(0.0) as f32);
+            }
+        }
+        Some(Self { u0, du, nu, nphi, r })
+    }
+
+    /// Highest stock radius over u ∈ [ua, ub], φ ∈ [pa, pb] [rad, any
+    /// turn] (cells touching the range count; u beyond the map: its edge).
+    pub fn max_in(&self, ua: f64, ub: f64, pa: f64, pb: f64) -> f64 {
+        if self.nu == 0 || self.nphi == 0 {
+            return 0.0;
+        }
+        let last = self.nu as i64 - 1;
+        let i0 = (((ua - self.u0) / self.du).floor() as i64).clamp(0, last) as usize;
+        let i1 = (((ub - self.u0) / self.du).ceil() as i64).clamp(0, last) as usize;
+        let step = std::f64::consts::TAU / self.nphi as f64;
+        let (j0, j1) = ((pa / step).floor() as i64, (pb / step).ceil() as i64);
+        let n = self.nphi as i64;
+        let js: Vec<usize> = if j1 - j0 + 1 >= n { (0..self.nphi).collect() } else { (j0..=j1).map(|j| j.rem_euclid(n) as usize).collect() };
+        let mut best = 0.0f32;
+        for i in i0..=i1 {
+            let row = &self.r[i * self.nphi..(i + 1) * self.nphi];
+            for &j in &js {
+                best = best.max(row[j]);
+            }
+        }
+        best as f64
+    }
+}
+
+/// The parts of a layer's chains (in (u, v = ρ·φ)) under which material
+/// stands above `rho`, each run longer by `pad` [mm] at both ends; a
+/// closed ring is opened at a gap. Chains with material all along stay
+/// as they are.
+fn chains_over_material(chains: Vec<Vec<P>>, m: &MaterialMap, rho: f64, reach: f64, pad: f64) -> Vec<Vec<P>> {
+    let mut out = Vec::new();
+    for c in chains {
+        // Points at most 1 mm apart (a straight run in (u, v) is the same
+        // helix however finely it is split).
+        let mut pts: Vec<P> = vec![c[0]];
+        for s in c.windows(2) {
+            let l = (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1);
+            let k = l.ceil().max(1.0) as usize;
+            for t in 1..=k {
+                let t = t as f64 / k as f64;
+                pts.push((s[0].0 + t * (s[1].0 - s[0].0), s[0].1 + t * (s[1].1 - s[0].1)));
+            }
+        }
+        let has = |p: &P| m.max_in(p.0 - reach, p.0 + reach, (p.1 - reach) / rho, (p.1 + reach) / rho) > rho;
+        let mut keep: Vec<bool> = pts.iter().map(has).collect();
+        if keep.iter().all(|k| *k) {
+            out.push(c);
+            continue;
+        }
+        if !keep.iter().any(|k| *k) {
+            continue;
+        }
+        let first = pts[0];
+        let last = *pts.last().unwrap();
+        let closed = (first.0 - last.0).hypot(first.1 - last.1) < 1e-6 && pts.len() > 2;
+        if closed {
+            pts.pop();
+            keep.pop();
+        }
+        let n = pts.len();
+        let dist = |a: usize, b: usize| (pts[a].0 - pts[b].0).hypot(pts[a].1 - pts[b].1);
+        // Widen each kept point by `pad` along the chain (around for a ring).
+        let mut wide = keep.clone();
+        for i in (0..n).filter(|&i| keep[i]) {
+            for dir in [1i64, -1] {
+                let (mut j, mut acc) = (i, 0.0);
+                loop {
+                    let nj = j as i64 + dir;
+                    let nj = if closed { nj.rem_euclid(n as i64) as usize } else if nj < 0 || nj >= n as i64 { break } else { nj as usize };
+                    if nj == i {
+                        break;
+                    }
+                    acc += dist(j, nj);
+                    if acc > pad {
+                        break;
+                    }
+                    wide[nj] = true;
+                    j = nj;
+                }
+            }
+        }
+        if wide.iter().all(|k| *k) {
+            out.push(c);
+            continue;
+        }
+        // A ring starts at a gap and closes on itself.
+        let order: Vec<usize> = if closed {
+            let g = wide.iter().position(|k| !*k).unwrap();
+            (0..=n).map(|k| (g + k) % n).collect()
+        } else {
+            (0..n).collect()
+        };
+        let mut run: Vec<P> = Vec::new();
+        for &i in &order {
+            if wide[i] {
+                run.push(pts[i]);
+            } else if !run.is_empty() {
+                if run.len() >= 2 {
+                    out.push(std::mem::take(&mut run));
+                }
+                run.clear();
+            }
+        }
+        if run.len() >= 2 {
+            out.push(run);
+        }
+    }
+    out
 }
 
 /// Cutting data of a wrapped path.
@@ -119,10 +308,14 @@ pub struct WrapCut {
     pub tool_radius: f64,
     pub stepover: f64,
     pub stepdown: f64,
-    /// Material reaches up to this radius [mm] (the mantle, or a round bar
-    /// over it): the first layer starts there.
+    /// Material over the feature reaches up to this radius [mm] (the
+    /// mantle, or the stock over it, [`WrapJob::layer_top`]): the first
+    /// layer starts there.
     pub top_radius: f64,
-    /// Rapids run this far outside `top_radius` [mm].
+    /// The stock reaches up to this radius [mm] ([`WrapJob::clear_radius`];
+    /// below `top_radius`: that).
+    pub clear_radius: f64,
+    /// Rapids run this far outside `clear_radius` [mm].
     pub safe: f64,
     pub feed: f64,
     pub plunge_feed: f64,
@@ -301,11 +494,14 @@ impl Emit<'_> {
 /// tool radius (a radial wall stays clear: the tool axis is radial, its
 /// distance from a plane through the axis grows above the tip); each chain
 /// entered by a pendulum ramp; rapids at `outer + safe` turning about the
-/// axis. Points in the part frame, each with its rotary angle.
+/// axis. With a `material` map a chain is cut only where stock stands over
+/// its layer (a block about a shaft: its corners first, then deeper).
+/// Points in the part frame, each with its rotary angle.
 pub fn wrap_toolpath(
     geom: &crate::cam::feature::WrapGeom,
     w: &WrapAxis,
     cut: &WrapCut,
+    material: Option<&MaterialMap>,
 ) -> Result<Vec<crate::cam::toolpath::ToolpathPoint>, WrapError> {
     use crate::cam::toolpath::MoveRole;
     let tau = std::f64::consts::TAU;
@@ -316,7 +512,7 @@ pub fn wrap_toolpath(
     }
     let top = cut.top_radius.max(outer);
     let n = ((top - floor) / cut.stepdown - 1e-6).ceil().max(1.0) as usize;
-    let safe_r = top + cut.safe.max(1.0);
+    let safe_r = top.max(cut.clear_radius) + cut.safe.max(1.0);
     let slope = cut.ramp_slope.clamp(0.01, 1.0);
     let mut e = Emit { w, cut, out: Vec::new(), at: None };
     let mut any = false;
@@ -330,6 +526,14 @@ pub fn wrap_toolpath(
         let mut chains = layer_chains(&outline, cut.tool_radius, cut.stepover);
         if chains.is_empty() {
             continue;
+        }
+        if let Some(m) = material {
+            let over = chains_over_material(chains.clone(), m, rho, cut.tool_radius + MATERIAL_MARGIN, cut.tool_radius);
+            // A layer without material keeps its chains (no layer deeper
+            // than a stepdown below the last).
+            if !over.is_empty() {
+                chains = over;
+            }
         }
         any = true;
         // Nearest next chain (either end), from where the tool is.
@@ -421,12 +625,14 @@ pub fn wrap_toolpath(
 /// every point carries an angle whose tool axis is radial; no feed below
 /// `floor`; layers no deeper than `stepdown` below the deepest cut before;
 /// a feed goes deeper only as an entry ramp no steeper than `slope`; a
-/// rapid moves sideways only outside `top` and descends only into what
-/// earlier layers cleared (down to 0.5 mm above it). `None`: passed.
+/// rapid moves sideways only outside `clear` (the stock; `top` where
+/// higher) and descends only into what earlier layers cleared (down to
+/// 0.5 mm above it), the first layer starting at `top`. `None`: passed.
 pub fn check_wrapped_path(
     tp: &crate::cam::toolpath::Toolpath,
     floor: f64,
     top: f64,
+    clear: f64,
     stepdown: f64,
     slope: f64,
 ) -> Option<String> {
@@ -454,7 +660,8 @@ pub fn check_wrapped_path(
                 // Released points are rounded (0.0001 mm, 0.001°): a radial
                 // move keeps a sideways rest of that size.
                 MotionType::Rapid => {
-                    if lateral > Q && (rho < top + 0.5 - Q || r0 < top + 0.5 - Q) {
+                    let outside = top.max(clear) + 0.5 - Q;
+                    if lateral > Q && (rho < outside || r0 < outside) {
                         return Some(t!("wrap.check.rapid_in_stock", at = at(p.position)));
                     }
                     if rho < deepest + 0.5 - Q {
@@ -556,6 +763,7 @@ mod tests {
             stepover: 2.5,
             stepdown: 1.0,
             top_radius: 0.0,
+            clear_radius: 0.0,
             safe: 5.0,
             feed: 600.0,
             plunge_feed: 200.0,
@@ -573,17 +781,17 @@ mod tests {
         let w = axis();
         let g = pocket_geom();
         let c = cut();
-        let pts = wrap_toolpath(&g, &w, &c).unwrap();
+        let pts = wrap_toolpath(&g, &w, &c, None).unwrap();
         assert!(pts.iter().all(|p| p.rotary_deg.is_some()));
         let mut tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(1), "w", pts.clone());
         tp.rotary = Some(w);
-        assert_eq!(check_wrapped_path(&tp, 23.5, 25.0, 1.0, 0.1), None);
+        assert_eq!(check_wrapped_path(&tp, 23.5, 25.0, 25.0, 1.0, 0.1), None);
         // A plunge straight down is caught.
         let mut bad = tp.clone();
         let k = bad.points.iter().position(|p| p.role == crate::cam::toolpath::MoveRole::Plunge).unwrap();
         bad.points[k].position = bad.points[k - 1].position - w.radial(w.cylindrical(bad.points[k - 1].position).1) * 1.0;
         bad.points[k].rotary_deg = bad.points[k - 1].rotary_deg;
-        assert!(check_wrapped_path(&bad, 23.5, 25.0, 1.0, 0.1).is_some());
+        assert!(check_wrapped_path(&bad, 23.5, 25.0, 25.0, 1.0, 0.1).is_some());
         let (a, b) = (30f64.to_radians(), 150f64.to_radians());
         let mut floor_segs: Vec<((f64, f64), (f64, f64))> = Vec::new();
         let mut last: Option<(f64, f64)> = None;
@@ -639,17 +847,17 @@ mod tests {
             ..pocket_geom()
         };
         let c = WrapCut { tool_radius: 2.0, stepover: 1.5, top_radius: 26.0, ..cut() };
-        let pts = wrap_toolpath(&g, &w, &c).unwrap();
+        let pts = wrap_toolpath(&g, &w, &c, None).unwrap();
         let mut tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(1), "w", pts.clone());
         tp.rotary = Some(w);
-        assert_eq!(check_wrapped_path(&tp, 23.0, 26.0, 1.0, 0.1), None);
+        assert_eq!(check_wrapped_path(&tp, 23.0, 26.0, 26.0, 1.0, 0.1), None);
         // Axis limits ±180°: every angle inside them.
         let lim = WrapCut { phi_window: phi_window_of_limits(Some((-180.0, 180.0))), ..c };
-        let pts = wrap_toolpath(&g, &w, &lim).unwrap();
+        let pts = wrap_toolpath(&g, &w, &lim, None).unwrap();
         assert!(pts.iter().all(|p| p.rotary_deg.unwrap().abs() <= 180.0 + 1e-9));
         // ±90°: a ring groove cannot be turned round.
         let short = WrapCut { phi_window: phi_window_of_limits(Some((-90.0, 90.0))), ..c };
-        assert!(matches!(wrap_toolpath(&g, &w, &short), Err(WrapError::AxisTravel(_))));
+        assert!(matches!(wrap_toolpath(&g, &w, &short, None), Err(WrapError::AxisTravel(_))));
         // Over a round bar of Ø52: the first layer starts at its radius.
         let first = pts.iter().find(|p| p.role == crate::cam::toolpath::MoveRole::Cut).unwrap();
         let r1 = w.cylindrical(first.position).2;
@@ -671,6 +879,89 @@ mod tests {
         assert!(gap < seam + 0.5, "floor gap {gap}° (seam {seam}°)");
     }
 
+    /// A ring groove in a shaft in a square block (faces 27 mm from the
+    /// axis, corners 38.2 mm): layers start at the corners, every cut runs
+    /// under stock (no cutting in the air beside the faces), the path keeps
+    /// its rules and the floor is cut all round.
+    #[test]
+    fn ring_groove_in_a_block_cuts_only_where_the_block_is() {
+        let w = axis();
+        let tau = std::f64::consts::TAU;
+        let g = crate::cam::feature::WrapGeom {
+            rings: vec![vec![(-35.0, 0.0), (-30.0, 0.0), (-30.0, tau), (-35.0, tau)]],
+            floor_radius: 23.0,
+            full_round: true,
+            ..pocket_geom()
+        };
+        let half = 27.0;
+        // Ray out of the block |y|, |z − 80| ≤ 27 (axis X through z = 80).
+        let exit = |o: DVec3, d: DVec3| {
+            let t = |oc: f64, dc: f64| if dc.abs() < 1e-12 { f64::INFINITY } else { (half * dc.signum() - oc) / dc };
+            Some(t(o.y, d.y).min(t(o.z - 80.0, d.z)))
+        };
+        let map = MaterialMap::for_feature(&g, &w, 30.0, exit).unwrap();
+        let job = WrapJob { geom: g.clone(), axis: w, stock_radius: half * 2f64.sqrt(), limits_deg: None, material: Some(map.clone()) };
+        let r = 2.0;
+        let top = job.layer_top(r);
+        assert!((top - half * 2f64.sqrt()).abs() < 0.05, "top {top}");
+        let c = WrapCut { tool_radius: r, stepover: 1.5, top_radius: top, clear_radius: job.clear_radius(), ..cut() };
+        let pts = wrap_toolpath(&g, &w, &c, Some(&map)).unwrap();
+        let mut tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(1), "w", pts.clone());
+        tp.rotary = Some(w);
+        assert_eq!(check_wrapped_path(&tp, 23.0, top, job.clear_radius(), 1.0, 0.1), None);
+        // Block radius at φ (part frame: e1 = +Z, e2 = X × Z = −Y).
+        let block = |phi: f64| half / phi.cos().abs().max(phi.sin().abs());
+        let cut_len = |pts: &[crate::cam::toolpath::ToolpathPoint]| {
+            pts.windows(2).filter(|x| x[1].role == crate::cam::toolpath::MoveRole::Cut).map(|x| (x[1].position - x[0].position).length()).sum::<f64>()
+        };
+        for p in pts.iter().filter(|p| p.role == crate::cam::toolpath::MoveRole::Cut) {
+            let (_, phi, rho) = w.cylindrical(p.position);
+            // Stock within reach of the tool (the run is widened by r at its
+            // ends, one more mm for the map's cells).
+            let reach = (2.0 * r + 1.5) / rho + 2f64.to_radians();
+            let near = (0..=40).map(|k| block(phi - reach + 2.0 * reach * k as f64 / 40.0)).fold(0.0, f64::max);
+            assert!(near > rho - 1e-6, "cut in the air at φ {:.1}°, ρ {rho:.2} (block {near:.2})", phi.to_degrees());
+        }
+        // Without the map every layer runs all round.
+        let full = wrap_toolpath(&g, &w, &c, None).unwrap();
+        let (a, b) = (cut_len(&pts), cut_len(&full));
+        assert!(a < 0.6 * b, "cut {a:.0} mm of {b:.0} mm");
+        // The floor all round.
+        let mut floor_phi: Vec<f64> = pts
+            .iter()
+            .filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed)
+            .map(|p| w.cylindrical(p.position))
+            .filter(|q| (q.2 - 23.0).abs() < 1e-9)
+            .map(|q| q.1.rem_euclid(tau).to_degrees())
+            .collect();
+        floor_phi.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let gap = floor_phi.windows(2).map(|x| x[1] - x[0]).fold(floor_phi[0] + 360.0 - floor_phi[floor_phi.len() - 1], f64::max);
+        assert!(gap < (r / 23.0).to_degrees() + 0.5, "floor gap {gap}°");
+    }
+
+    /// A ring of a layer touching stock on part of its way is opened at a
+    /// gap: one run over the stock, across the ring's start.
+    #[test]
+    fn a_ring_is_cut_only_under_material() {
+        // Stock up to 30 mm for φ in [0°, 45°), else 20 mm; layer at 25.
+        let nphi = 360;
+        let rr: Vec<f32> = (0..9).flat_map(|_| (0..nphi).map(|j| if j < 45 { 30.0 } else { 20.0 })).collect();
+        let m = MaterialMap { u0: -4.0, du: 1.0, nu: 9, nphi, r: rr };
+        let rho = 25.0;
+        let v1 = rho * std::f64::consts::PI;
+        // Closed rectangle u ∈ [−2, 2], v ∈ [0, ρπ], starting at (−2, 0).
+        let ring: Vec<P> = vec![(-2.0, 0.0), (2.0, 0.0), (2.0, v1), (-2.0, v1), (-2.0, 0.0)];
+        let out = chains_over_material(vec![ring], &m, rho, 1.0, 2.0);
+        assert_eq!(out.len(), 1, "{out:?}");
+        // One run: up one long side, across v = 0, up the other, each to
+        // about 45° (+ reach and pad).
+        let deg = |p: &P| (p.1 / rho).to_degrees();
+        let run = &out[0];
+        let (a, b) = (deg(&run[0]), deg(run.last().unwrap()));
+        assert!(a > 45.0 && a < 55.0 && b > 45.0 && b < 55.0, "{a}° … {b}°");
+        assert!(out.iter().any(|run| run.iter().any(|p| p.0 > 1.9) && run.iter().any(|p| p.0 < -1.9)), "{out:?}");
+    }
+
     #[test]
     fn too_wide_a_tool_is_refused() {
         let w = axis();
@@ -678,6 +969,6 @@ mod tests {
             rings: vec![vec![(25.0, 0.0), (28.0, 0.0), (28.0, 3.0), (25.0, 3.0)]],
             ..pocket_geom()
         };
-        assert_eq!(wrap_toolpath(&g, &w, &cut()).unwrap_err(), WrapError::ToolTooWide);
+        assert_eq!(wrap_toolpath(&g, &w, &cut(), None).unwrap_err(), WrapError::ToolTooWide);
     }
 }

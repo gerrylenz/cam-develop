@@ -713,6 +713,40 @@ pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
     Some(AutoPlanPrep { job, before, tools, breps })
 }
 
+/// Wrapped features (grooves and pockets in a shaft's mantle) the auto plan
+/// left out: planned with Abwickeln when the part is clamped on the rotary
+/// axis, else a hint to clamp it first. `None` when there are none.
+fn plan_wrapped_features(s: &mut AppState, tools: &[crate::cam::tool::CuttingToolSpec]) -> Option<String> {
+    use crate::cam::machine_kinematics::RotaryConfig;
+    let eng = &s.cam_engine;
+    let wrapped: Vec<_> = eng
+        .features
+        .iter()
+        .filter(|f| f.kind == crate::cam::FeatureKind::Wrapped)
+        .filter(|f| !eng.operations.iter().any(|o| o.feature_id == f.id))
+        .map(|f| f.id)
+        .collect();
+    if wrapped.is_empty() {
+        return None;
+    }
+    let kin = &eng.machine_kinematics;
+    if !matches!(kin.rotary, RotaryConfig::Configured(_)) {
+        return Some(t!("commands.wrap_needs_rotary", n = wrapped.len()).into());
+    }
+    if kin.part_off_axis {
+        return Some(t!("commands.wrap_clamp_first", n = wrapped.len()).into());
+    }
+    let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
+    Some(s.cam_engine.run_scoped_plan_ex(
+        tools,
+        s.cam.wcs_origin,
+        s.cam.stock.as_ref(),
+        &wrapped,
+        crate::cam::OperationKind::Wrapping,
+        (!breps.map.is_empty()).then_some(&breps.map),
+    ))
+}
+
 /// Take the plan: cutting values of the new operations, feasibility, status.
 pub(crate) fn auto_plan_finish(
     s: &mut AppState,
@@ -720,7 +754,10 @@ pub(crate) fn auto_plan_finish(
     tools: &[crate::cam::tool::CuttingToolSpec],
     done: crate::cam::engine::AutoPlanDone,
 ) {
-    let msg = s.cam_engine.apply_auto_plan(done);
+    let mut msg = s.cam_engine.apply_auto_plan(done);
+    if let Some(m) = plan_wrapped_features(s, tools) {
+        msg = format!("{msg} · {m}");
+    }
     apply_formula_cuts_to_new(s, &before);
     let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
     s.cam_engine.validate_all(tools, s.cam.stock.as_ref(), body_bb.as_ref());
@@ -840,6 +877,10 @@ pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind)
     let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
     s.cam_engine
         .validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+    // Nothing planned: the reason in a window, not only the status line.
+    if op_ids(s).iter().all(|id| before.contains(id)) {
+        s.show_notice(t!("commands.strategy_refused_title", strategy = kind.label()), msg.clone());
+    }
     s.status = t!("commands.strategy_planned", msg = msg);
 }
 fn r_strat_face(s: &mut AppState, _: &mut CommandCtx) {
@@ -2399,7 +2440,8 @@ fn resolve_simultaneous_export(
     if let Some(why) = crate::cam::wrap::check_wrapped_path(
         prep.world_toolpath(),
         job.geom.floor_radius,
-        job.stock_radius.max(job.geom.outer_radius),
+        job.layer_top((tool.diameter * 0.5).max(0.1)),
+        job.clear_radius(),
         stepdown,
         slope,
     ) {

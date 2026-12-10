@@ -13,7 +13,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
 
     let mut open = true;
     let mut close_clicked = false;
-    egui::Window::new(t!("error_modal.import_error"))
+    let notice = state.error_title.clone();
+    egui::Window::new(notice.clone().unwrap_or_else(|| t!("error_modal.import_error").into()))
         .id(egui::Id::new("import_error_modal"))
         .collapsible(false)
         .resizable(true)
@@ -21,18 +22,22 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         .open(&mut open)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.colored_label(
-                egui::Color32::from_rgb(220, 80, 80),
-                t!("error_modal.step_import_failed"),
-            );
-            ui.separator();
-            ui.label(&message);
-            ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new(t!("error_modal.model_kept"))
-                    .weak()
-                    .italics(),
-            );
+            if notice.is_some() {
+                ui.label(&message);
+            } else {
+                ui.colored_label(
+                    egui::Color32::from_rgb(220, 80, 80),
+                    t!("error_modal.step_import_failed"),
+                );
+                ui.separator();
+                ui.label(&message);
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(t!("error_modal.model_kept"))
+                        .weak()
+                        .italics(),
+                );
+            }
             ui.add_space(8.0);
             if crate::ui::chrome::icon_button(ui, "close", t!("common.close")).clicked() {
                 close_clicked = true;
@@ -41,6 +46,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
 
     if !open || close_clicked {
         state.show_error_modal = false;
+        state.error_title = None;
     }
 }
 

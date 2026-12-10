@@ -2434,6 +2434,69 @@ fn end_face_of_a_bar_on_the_axis_is_side_faced() {
     assert!(prog.contains("G1"), "{prog}");
 }
 
+/// Abwickeln in a block (2026-12-10): the Auto-Plan plans the three mantle
+/// features of the shaft with Abwickeln; in a rectangular block each cut
+/// runs where block stands over its layer (not in the air beside its
+/// faces); no 3-axis engagement note on the turning path; the program goes
+/// out. Not clamped: the Auto-Plan says to clamp first, the tile refuses
+/// in a window.
+#[test]
+fn auto_plan_wraps_the_mantle_features_in_a_block() {
+    use crate::cam::toolpath::MoveRole;
+    let mut s = part_on_rotary_with("testdata/wrap_cylinder.step", 0.0, Some(DVec3::ZERO), |s| {
+        s.stock_spec = crate::cam::stock_spec::StockSpec { z_neg: 2.0, ..Default::default() };
+    });
+    let stock = s.cam.stock.clone().expect("stock");
+    assert!(!matches!(stock.shape, crate::cam::stock::StockShape::Cylinder { .. }), "{:?}", stock.shape);
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::Wrapping).cloned().collect();
+    assert_eq!(ops.len(), 3, "{}", s.status);
+    let prefix = crate::i18n::tr(crate::cam::engagement_angle::NOTE_PREFIX_KEY);
+    for op in &ops {
+        assert!(!op.strategy_notes.iter().any(|n| n.starts_with(&prefix)), "{}: {:?}", op.name, op.strategy_notes);
+        let feat = s.cam_engine.feature(op.feature_id).unwrap().clone();
+        let job = s.cam_engine.wrap_job(&feat, Some(&stock)).expect("wrap job");
+        assert!(job.material.is_some(), "{}", feat.name);
+        let r = s.cam.tools.get(&op.tool_id.unwrap()).unwrap().diameter * 0.5;
+        let tp = s.cam.toolpaths.get(&op.toolpath_id.unwrap_or_else(|| panic!("{}: no path: {:?}", feat.name, op.strategy_notes))).expect("path");
+        let w = job.axis;
+        let mut air = 0;
+        let cuts: Vec<_> = tp.points.iter().filter(|p| p.role == MoveRole::Cut).collect();
+        for p in &cuts {
+            let (u, phi, rho) = w.cylindrical(p.position);
+            if rho <= job.geom.outer_radius + 1e-6 {
+                continue;
+            }
+            // Block within reach (the run widened by r, the map's cells).
+            let reach = 2.0 * r + 1.5;
+            let near = (-4..=4).any(|i| {
+                (-20..=20).any(|k| {
+                    let q = w.point_at(u + reach * i as f64 / 4.0, phi + reach / rho * k as f64 / 20.0, rho + 0.01);
+                    stock.contains_world(q)
+                })
+            });
+            if !near {
+                air += 1;
+            }
+        }
+        assert_eq!(air, 0, "{}: {air} of {} cuts in the air", feat.name, cuts.len());
+    }
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
+    assert!(prog.lines().any(|l| l.starts_with("G1 ") && l.contains(" A")), "{prog}");
+    // Not clamped on the axis.
+    s.cam_engine.machine_kinematics.part_off_axis = true;
+    let mut d = NoDialogs;
+    crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    assert!(!s.cam_engine.operations.iter().any(|o| o.kind == crate::cam::OperationKind::Wrapping));
+    let hint: String = t!("commands.wrap_clamp_first", n = 3).into();
+    assert!(s.status.contains(&hint), "{}", s.status);
+    let f = s.cam_engine.features.iter().find(|f| f.kind == FeatureKind::Wrapped).map(|f| f.id).unwrap();
+    s.cam_engine.select_feature_only(f);
+    crate::app::commands::run("strat.wrap", &mut s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    assert!(s.show_error_modal && s.error_title.is_some(), "{}", s.status);
+    let why: String = t!("wrap.part_off_axis").into();
+    assert!(s.error.as_deref().is_some_and(|e| e.contains(&why)), "{:?}", s.error);
+}
+
 /// Abwickeln (accepted 2026-12-09): the three features in the mantle of
 /// the shaft on the A axis are planned with the tile, each path turns the
 /// axis (every point an angle) with the tool radial, inside the feature.

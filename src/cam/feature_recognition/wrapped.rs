@@ -486,6 +486,7 @@ mod tests {
             stepover: 0.8,
             stepdown: 0.5,
             top_radius: 0.0,
+            clear_radius: 0.0,
             safe: 5.0,
             feed: 600.0,
             plunge_feed: 200.0,
@@ -497,7 +498,7 @@ mod tests {
         for f in report.features.iter().filter(|f| f.kind == FeatureKind::Wrapped) {
             let g = f.wrap.as_ref().unwrap();
             let w = WrapAxis::new(g.axis_point, g.axis_dir, glam::DVec3::Z).unwrap();
-            let mut pts = wrap_toolpath(g, &w, &cut).unwrap_or_else(|e| panic!("{}: {e:?}", f.name));
+            let mut pts = wrap_toolpath(g, &w, &cut, None).unwrap_or_else(|e| panic!("{}: {e:?}", f.name));
             for p in pts.iter_mut().filter(|p| p.motion == MotionType::Feed) {
                 p.spindle_rpm = Some(10000.0);
             }

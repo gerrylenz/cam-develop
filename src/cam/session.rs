@@ -2350,7 +2350,8 @@ impl CamSession {
                             Some(w) => crate::cam::wrap::check_wrapped_path(
                                 &tp,
                                 w.geom.floor_radius,
-                                w.stock_radius.max(w.geom.outer_radius),
+                                w.layer_top(crate::cam::toolpath_gen::tool_radius(job)),
+                                w.clear_radius(),
                                 crate::cam::toolpath_gen::stepdown(job),
                                 crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0,
                             ),
@@ -2780,7 +2781,11 @@ impl CamSession {
                     // Radial engagement along the path (flat end mills, milling only):
                     // a warning for the cutting data, never a refusal.
                     let axis = crate::cam::toolpath_gen::cut_approach_for_job(job);
+                    // A turning tool axis (4-axis simultaneous) is no case
+                    // for this one-axis measure (it read the mantle's far
+                    // side as depth): `check_wrapped_path` guards it.
                     if !drilling
+                        && !guard_tp.is_simultaneous()
                         && job.operation_kind != crate::cam::operations::OperationKind::ThreeDFinishing
                         && RemovalProfile::from_tool(&job.tool) == RemovalProfile::FlatEnd
                     {

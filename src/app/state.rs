@@ -123,6 +123,9 @@ pub struct AppState {
     pub error: Option<String>,
     /// Show a modal when `error` is set after a failed import.
     pub show_error_modal: bool,
+    /// Title of the modal for a planning notice (not an import error):
+    /// `None` shows the import wording.
+    pub error_title: Option<String>,
     /// M52 — „Features neu erkennen“ waits for confirmation because it
     /// discards the existing plan (operations would point to old features).
     pub confirm_rerecognize: bool,
@@ -208,6 +211,7 @@ impl AppState {
             import_duration: None,
             error: None,
             show_error_modal: false,
+            error_title: None,
             confirm_rerecognize: false,
             op_dialog: None,
             tessellation_quality: quality,
@@ -880,6 +884,14 @@ impl AppState {
         self.meshes_dirty = true;
         self.error = None;
         self.show_error_modal = false;
+        self.error_title = None;
+    }
+
+    /// A planning notice in the modal (titled, without the import wording).
+    pub fn show_notice(&mut self, title: impl Into<String>, msg: impl Into<String>) {
+        self.error = Some(msg.into());
+        self.error_title = Some(title.into());
+        self.show_error_modal = true;
     }
 }
 

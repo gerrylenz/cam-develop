@@ -158,8 +158,9 @@ fn power_stepdown(
 
 /// Radial engagement [mm] an operation's cutting values are calculated
 /// for, with the reason: adaptive clearing its stepover (HEM), facing its
-/// stepover, pocket / contour / slot / stock clearing a full slot (the
-/// first ring after the entry, the first pass beside the stock, the slot).
+/// stepover, pocket / contour / slot / stock clearing / wrapping a full slot
+/// (the first ring after the entry, the first pass beside the stock, the
+/// slot, the centre line of a wrapped groove).
 /// `None`: drilling and 3D finishing (no power stepdown).
 pub fn formula_ae(op: &CamOperation, d: f64) -> Option<(f64, &'static str)> {
     let step = |why| Some(if op.stepover > 1e-6 { (op.stepover.min(d), why) } else { (d, t!("cutting.ae.full_slot")) });
@@ -169,6 +170,8 @@ pub fn formula_ae(op: &CamOperation, d: f64) -> Option<(f64, &'static str)> {
         OperationKind::PocketMilling => Some((d, t!("cutting.ae.pocket"))),
         OperationKind::ContourMilling => Some((d, t!("cutting.ae.contour"))),
         OperationKind::SlotMilling => Some((d, t!("cutting.ae.full_slot"))),
+        // Abwickeln: each layer's centre line is a full slot.
+        OperationKind::Wrapping => Some((d, t!("cutting.ae.full_slot"))),
         OperationKind::StockClearing => Some((d, t!("cutting.ae.stock_clearing"))),
         _ => None,
     }

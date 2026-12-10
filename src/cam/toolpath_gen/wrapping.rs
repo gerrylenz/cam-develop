@@ -13,11 +13,12 @@ const CHORD_TOL_MM: f64 = 0.002;
 pub(super) fn wrapping(job: &ToolpathJobSpec, id: crate::scene::object_id::ToolpathId) -> Result<Toolpath, ToolpathGenError> {
     let w = job.wrap.as_ref().ok_or_else(|| ToolpathGenError::InvalidContour(t!("wrap.no_axis").into()))?;
     let r = tool_radius(job);
-    // Layers from the stock down (a round bar may stand over the part),
-    // rapids outside it.
+    // Layers from the stock over the feature down (a round bar or a block
+    // may stand over the part), rapids outside the whole stock.
     let safe = clearance(job);
     let cut = WrapCut {
-        top_radius: w.stock_radius.max(w.geom.outer_radius),
+        top_radius: w.layer_top(r),
+        clear_radius: w.clear_radius(),
         tool_radius: r,
         stepover: stepover(job).min(1.6 * r),
         stepdown: stepdown(job),
@@ -28,7 +29,7 @@ pub(super) fn wrapping(job: &ToolpathJobSpec, id: crate::scene::object_id::Toolp
         chord_tol: CHORD_TOL_MM,
         phi_window: crate::cam::wrap::phi_window_of_limits(w.limits_deg),
     };
-    let mut pts = wrap_toolpath(&w.geom, &w.axis, &cut).map_err(|e| {
+    let mut pts = wrap_toolpath(&w.geom, &w.axis, &cut, w.material.as_ref()).map_err(|e| {
         ToolpathGenError::InvalidContour(
             match e {
                 WrapError::OtherAxis => t!("wrap.other_axis").to_string(),
