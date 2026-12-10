@@ -61,6 +61,10 @@ name = "gen_wrap_cylinder_step"
 path = "scripts/gen_wrap_cylinder_step.rs"
 
 [[bin]]
+name = "gen_baluster_step"
+path = "scripts/gen_baluster_step.rs"
+
+[[bin]]
 name = "gen_island_facing_step"
 path = "scripts/gen_island_facing_step.rs"
 

@@ -67,6 +67,11 @@ pub fn evaluate_geometry_for_operation(
                 uncertain.push(t!("strategy.wrap.no_outline").into());
             }
         }
+        OperationKind::ProfileTurning => {
+            if feature.wrap.as_ref().is_none_or(|w| w.profile.as_ref().is_none_or(|p| p.pts.len() < 2)) {
+                uncertain.push(t!("strategy.turning.no_profile").into());
+            }
+        }
         OperationKind::ThreeDFinishing | OperationKind::ThreeDRoughing => {
             // B-Rep finishing / roughing: require boundary or face set; no AABB substitute.
             if feature.face_ids.is_empty() && feature.boundary_polyline.len() < 3 {

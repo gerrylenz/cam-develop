@@ -937,6 +937,49 @@ impl CamEngine {
                 }
                 created += 1;
             }
+        } else if strategy == OperationKind::ProfileTurning {
+            // Profil drehfräsen: roughing with the largest end mill up to
+            // Ø16 that reaches, finishing with the largest ball mill that
+            // leaves little on the profile.
+            let setup = self.selected_setup;
+            let up = self.wcs.frame(crate::cam::wcs::WcsSlot::G54).orientation * DVec3::Z;
+            for &fid in features {
+                let Some(feat) = self.feature(fid) else { continue };
+                let job = crate::cam::planning::automatic_planner::scoped_base_kind(feat.kind, strategy).and_then(|_| {
+                    let d = crate::cam::strategy::evaluate_strategy(feat, strategy, up);
+                    if matches!(d.verdict, crate::cam::strategy::StrategyVerdict::Unsuitable) {
+                        return Err(d.messages.join(" · "));
+                    }
+                    self.wrap_job(feat, stock)
+                });
+                let field = job.and_then(|j| crate::cam::turning::Field::new(&j).map_err(|_| t!("strategy.turning.no_profile").to_string()));
+                let field = match field {
+                    Ok(f) => f,
+                    Err(e) => {
+                        refused.push(format!("{}: {e}", feat.name));
+                        continue;
+                    }
+                };
+                let name = feat.name.clone();
+                let (rough, finish) = crate::cam::turning::pick_tools(&field, tools);
+                let Some(rough) = rough else {
+                    refused.push(format!("{name}: {}", t!("turning.no_rough_tool")));
+                    continue;
+                };
+                for (tool, rf) in [(Some(rough), crate::cam::operations::RoughFinish::Rough), (finish, crate::cam::operations::RoughFinish::Finish)] {
+                    let Some(tool) = tool else {
+                        refused.push(format!("{name}: {}", t!("turning.no_finish_tool")));
+                        continue;
+                    };
+                    let oid = self.add_operation(fid, strategy, Some(tool.id), setup);
+                    if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                        let d = crate::cam::operations::turning_defaults(op.id, fid, rf);
+                        (op.name, op.rough_finish, op.stepdown, op.stepover, op.floor_allowance) = (d.name, d.rough_finish, d.stepdown, d.stepover, d.floor_allowance);
+                        op.approach = up.normalize();
+                    }
+                    created += 1;
+                }
+            }
         } else if strategy == OperationKind::ThreeDFinishing {
             let setup = self.selected_setup;
             for &fid in features {
@@ -1539,7 +1582,7 @@ impl CamEngine {
             let (a, b) = (at(s.aabb.min), at(s.aabb.max));
             (a.min(b), a.max(b))
         });
-        Ok(crate::cam::wrap::WrapJob { geom, axis, stock_radius, limits_deg, material, stock_span, cleared })
+        Ok(crate::cam::wrap::WrapJob { geom, axis, stock_radius, limits_deg, material, stock_span, cleared, turned: None })
     }
 
     /// The tightest mantle an operation before the one on `feature` cuts over
@@ -1599,6 +1642,7 @@ impl CamEngine {
                 full_round: true,
                 rings: vec![vec![(s.from, 0.0), (s.to, 0.0), (s.to, tau), (s.from, tau)]],
                 mantle: Some(s.free),
+                profile: None,
             };
             let at = |u: f64| axis.point + axis.dir * u;
             let (a, b) = (at(s.from), at(s.to));
@@ -1645,6 +1689,82 @@ impl CamEngine {
         let unused: Vec<FeatureId> = fids.iter().copied().filter(|f| !self.operations.iter().any(|o| o.feature_id == *f)).collect();
         self.features.retain(|f| !unused.contains(&f.id));
         if unused.len() == fids.len() { Err(msg) } else { Ok(msg) }
+    }
+
+    /// Profil drehfräsen: one turned feature for the part's outside about
+    /// `axis` (u from `axis.point`), the tool allowed over `band`; roughing
+    /// and finishing planned on it. Turned features planned before are
+    /// replaced.
+    #[allow(clippy::too_many_arguments)]
+    pub fn plan_turned(
+        &mut self,
+        tools: &[CuttingToolSpec],
+        stock: &StockBox,
+        profile: &crate::cam::turning::TurnProfile,
+        band: (f64, f64),
+        free: (bool, bool),
+        axis: &crate::cam::wrap::WrapAxis,
+        body: crate::scene::object_id::BodyId,
+        face: FaceId,
+    ) -> Result<String, String> {
+        let old: Vec<FeatureId> = self.features.iter().filter(|f| f.kind == FeatureKind::Turned).map(|f| f.id).collect();
+        let gone: Vec<OperationId> = self.operations.iter().filter(|o| old.contains(&o.feature_id)).map(|o| o.id).collect();
+        self.operations.retain(|o| !gone.contains(&o.id));
+        for s in &mut self.setups {
+            s.operation_ids.retain(|id| !gone.contains(id));
+        }
+        self.features.retain(|f| !old.contains(&f.id));
+        self.recompute_order();
+        let tau = std::f64::consts::TAU;
+        let (lo, hi) = profile.min_max();
+        let geom = crate::cam::feature::WrapGeom {
+            axis_point: axis.point,
+            axis_dir: axis.dir,
+            e1: axis.e1,
+            floor_radius: lo,
+            outer_radius: hi,
+            full_round: true,
+            rings: vec![vec![(band.0, 0.0), (band.1, 0.0), (band.1, tau), (band.0, tau)]],
+            mantle: Some(free),
+            profile: Some(profile.clone()),
+        };
+        let at = |u: f64| axis.point + axis.dir * u;
+        let (a, b) = (at(band.0), at(band.1));
+        let side = DVec3::new(
+            (1.0 - axis.dir.x * axis.dir.x).max(0.0).sqrt(),
+            (1.0 - axis.dir.y * axis.dir.y).max(0.0).sqrt(),
+            (1.0 - axis.dir.z * axis.dir.z).max(0.0).sqrt(),
+        ) * hi;
+        let bounds = crate::geometry::bounding_box::Aabb { min: a.min(b) - side, max: a.max(b) + side };
+        let length = band.1 - band.0;
+        let mut f = CamFeature::pocket(
+            FeatureId(self.ids.next()),
+            t!("turning.name", from = format!("{:.1}", 2.0 * lo), to = format!("{:.1}", 2.0 * hi), length = format!("{length:.1}")),
+            body,
+            face,
+            at(0.5 * (band.0 + band.1)) + axis.up * hi,
+            axis.up,
+            length,
+            tau * hi,
+            0.0,
+            Some(bounds),
+            1.0,
+        );
+        f.kind = FeatureKind::Turned;
+        f.wrap = Some(geom);
+        let top = self.wrap_job(&f, Some(stock))?.layer_top(0.0);
+        if top <= lo + 0.05 {
+            return Err(t!("mantle.no_stock").into());
+        }
+        f.dimensions = crate::cam::feature::FeatureDimensions { primary: length, secondary: tau * hi, depth: top - lo };
+        let fid = f.id;
+        self.features.push(f);
+        let msg = self.run_scoped_plan_ex(tools, DVec3::ZERO, Some(stock), &[fid], OperationKind::ProfileTurning, None);
+        if !self.operations.iter().any(|o| o.feature_id == fid) {
+            self.features.retain(|f| f.id != fid);
+            return Err(msg);
+        }
+        Ok(msg)
     }
 
     fn job_for_op(
@@ -1725,7 +1845,7 @@ impl CamEngine {
             if op.kind == OperationKind::SideFacing {
                 job.stock_solid = stock.cloned();
             }
-            if matches!(op.kind, OperationKind::Wrapping | OperationKind::MantleClearing) {
+            if matches!(op.kind, OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::ProfileTurning) {
                 job.wrap = self.wrap_job(feature, stock).ok();
             }
             // Round stock: the generators clear / filter on its circle.
@@ -2152,6 +2272,13 @@ pub struct AutoPlanJob {
     stock: Option<StockBox>,
     body_brep: Option<std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
     ids: IdGenerator,
+}
+
+impl AutoPlanJob {
+    /// Leave these features out of the plan (another strategy takes them).
+    pub fn leave_out(&mut self, out: impl Fn(&CamFeature) -> bool) {
+        self.features.retain(|f| !out(f));
+    }
 }
 
 /// A finished auto plan for [`CamEngine::apply_auto_plan`].

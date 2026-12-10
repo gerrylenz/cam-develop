@@ -1314,6 +1314,10 @@ short = "Abwickeln"
 label = "Mantel abtragen: das Übermaß rund um eine Welle auf der 4. Achse abfräsen, Lage für Lage bis auf den Fertigdurchmesser — die Drehachse dreht, der Bereich der Futterbacken bleibt frei"
 short = "Mantel"
 
+[cmd."strat.turning"]
+label = "Profil drehfräsen: ein gedrehtes Teil (Baluster, Spindel, Knauf) auf der 4. Achse — das Teil dreht sich, der Fräser folgt dem Profil; erst Schruppen mit dem Schaftfräser, dann Schlichten mit dem Kugelfräser. Ebene Flächen bleiben den anderen Strategien"
+short = "Profil"
+
 [cmd."strat.engrave"]
 label = "Gravieren (Gravur-Feature: Mittellinie, Schaft-/Kegelfräser oder Stichel)"
 short = "Gravieren"
@@ -2388,6 +2392,7 @@ through = "Durchgang"
 blind = "Sackloch"
 
 [feature.kind]
+turned = "Drehprofil"
 planar_face = "Planfläche"
 pocket = "Tasche"
 hole = "Bohrung"
@@ -2468,6 +2473,7 @@ wrap = "Pendelrampe entlang der Bahn"
 wrap_detail = "Eilgang radial außerhalb des Rohteils, dann je Ebene hin und her entlang der abgewickelten Bahn (≤ Rampenwinkel des Werkzeugs) bis auf die Ebene — nie radial ins Volle."
 
 [operations.kind]
+turning = "Profil drehfräsen"
 face = "Planfräsen"
 pocket = "Taschenfräsen"
 contour = "Konturfräsen"
@@ -2582,8 +2588,10 @@ drill = "Bohren auf der fertigen Oberfläche — Plan-, Räum-, Taschen- und Nut
 outer = "Außenkontur zuletzt — vorher bohren, solange das Teil fest gespannt ist"
 wall_bore = "Bohrung an der Taschenwand vor der Tasche — auf der ebenen Oberseite bohren, nicht auf der Stufe"
 mantle = "Das Übermaß auf dem Mantel muss vor den Nuten und Taschen darin weg"
+turned = "Erst das gedrehte Profil, dann was hineingefräst wird"
 
 [planning.fits]
+turned = "Profil drehfräsen"
 face = "Planfräsen, Stock-Räumen, Adaptives Räumen, Seitenplanen"
 pocket = "Taschenfräsen"
 contour = "Konturfräsen"
@@ -2598,6 +2606,7 @@ mantle = "Mantel abtragen"
 other = "keine Strategie-Kachel"
 
 [planning.tile]
+turning = "Profil drehfräsen"
 face_tiles = "Planfräsen, Räumen oder Adaptiv"
 pocket = "Tasche"
 contour = "Kontur"
@@ -2704,6 +2713,26 @@ axis = "3D-Schruppen: das Feature zeigt nicht zur Spindel (Normale {tilt}° zur 
 ok = "Mantel abtragen: Übermaß rund um die Drehachse in Lagen bis auf den Fertigdurchmesser"
 wrong_feature = "Mantel abtragen nur an einem Mantel — Feature ist {kind}"
 
+[strategy.turning]
+ok = "Profil drehfräsen: Werkzeug radial, das Teil dreht sich, der Fräser folgt dem Profil"
+wrong_feature = "Profil drehfräsen nur an einem Drehprofil — Feature ist {kind}"
+no_profile = "Profil drehfräsen: Profil des Teils um die Drehachse fehlt"
+
+[turning]
+name = "Drehprofil Ø{from}–{to} × {length}"
+rough = "Schruppen"
+finish = "Schlichten"
+tool = "Profil drehfräsen braucht einen Schaft-, Torus- oder Kugelfräser — {kind} passt nicht"
+too_wide = "Profil drehfräsen: der Fräser passt nirgends zwischen die Backen und das Profil"
+axis_travel = "Profil drehfräsen braucht eine endlos drehende Achse oder mindestens 360° Verfahrweg"
+note_rough = "Profil drehfräsen: {levels} Ebenen, {allowance} mm Aufmaß, Profil Ø{from}–{to}, Drehachse dreht simultan"
+note_finish = "Profil drehfräsen: Schlichten mit Kugel Ø{d} Ring für Ring entlang des Profils ({levels} Ebenen vorher, wo viel stehen blieb)"
+no_rough_tool = "kein Schaft- oder Torusfräser bis Ø16 mm, der das Profil erreicht"
+no_finish_tool = "kein Kugelfräser zum Schlichten, der das Profil erreicht"
+not_clamped = "Profil drehfräsen: das Teil ist nicht auf der Drehachse gespannt"
+no_mesh = "Profil drehfräsen: das CAD-Modell lässt sich nicht fein vernetzen"
+in_jaws = "Profil drehfräsen: neben den Futterbacken bleibt nichts vom Teil frei"
+
 [mantle]
 name = "Mantel Ø{d} × {length}"
 no_stock = "kein Übermaß auf dem Mantel (Rohteil nicht größer als das Fertigteil)"
@@ -2737,6 +2766,9 @@ rapid_in_stock = "Eilgang im Rohteil bei {at}"
 below_floor = "unter den Grund bei {at}"
 over_stepdown = "Zustellung überschritten: {depth} mm (zulässig {limit} mm) bei {at}"
 plunge = "radial ins Material ohne Rampe bei {at}"
+
+[turning.check]
+part = "{depth} mm ins Teil bei {at}"
 
 [strategy.side_face]
 ok = "Seitenplanen: Fläche parallel zur Werkzeugachse, mit dem Umfang des Fräsers"
@@ -2898,6 +2930,7 @@ unknown_unit = "unbekannte Einheit"
 type_unsupported = "Art „{typ}“ nicht unterstützt"
 type_without_sizes = "„{typ}“ ohne Maße"
 default_end_mill = "Schaftfräser Ø{d}"
+default_ball_mill = "Kugelfräser Ø{d}"
 default_drill = "Bohrer Ø{d}"
 default_center_drill = "Zentrier Ø{d}"
 

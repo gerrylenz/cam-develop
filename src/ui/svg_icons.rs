@@ -47,7 +47,7 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "strat.drill" => "strat_drill",
         "strat.3d" => "strat_3d",
         "strat.rough3d" => "strat_3d",
-        "strat.wrap" | "strat.mantle" => "strat_wrap",
+        "strat.wrap" | "strat.mantle" | "strat.turning" => "strat_wrap",
         "op.add" => "op_add",
         "op.remove" => "op_remove",
         "plan.toolpaths" => "paths",
@@ -135,6 +135,7 @@ pub fn for_feature(kind: crate::cam::feature::FeatureKind) -> &'static str {
         K::Engraving => "feat_slot",
         K::Freeform => "strat_3d",
         K::Wrapped | K::Mantle => "feat_slot",
+        K::Turned => "strat_3d",
         K::Other => "feat_other",
     }
 }
@@ -159,6 +160,7 @@ pub fn for_operation(kind: crate::cam::OperationKind) -> &'static str {
         K::ThreeDRoughing => "strat_3d",
         K::SideFacing => "strat_face",
         K::Wrapping | K::MantleClearing => "strat_slot",
+        K::ProfileTurning => "strat_3d",
     }
 }
 

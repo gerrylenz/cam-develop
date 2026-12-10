@@ -1314,6 +1314,10 @@ short = "Wrapping"
 label = "Mantle clearing: mill off the excess stock around a shaft on the rotary axis, level by level down to the finished diameter — the rotary axis turns, the stretch in the chuck jaws is left out"
 short = "Mantle"
 
+[cmd."strat.turning"]
+label = "Profile turning: a turned part (baluster, spindle, knob) on the rotary axis — the part turns, the cutter follows the profile; roughing with an end mill first, then finishing with a ball mill. Flat faces are left to the other strategies"
+short = "Profile"
+
 [cmd."strat.engrave"]
 label = "Engrave (engraving feature: centreline, end mill / taper mill or V-bit)"
 short = "Engrave"
@@ -2388,6 +2392,7 @@ through = "through"
 blind = "blind"
 
 [feature.kind]
+turned = "Turned profile"
 planar_face = "Planar face"
 pocket = "Pocket"
 hole = "Hole"
@@ -2468,6 +2473,7 @@ wrap = "Pendulum ramp along the path"
 wrap_detail = "Rapid radially outside the stock, then per level back and forth along the wrapped path (≤ the tool's ramp angle) down to the level — never radially into solid material."
 
 [operations.kind]
+turning = "Profile turning"
 face = "Facing"
 pocket = "Pocket milling"
 contour = "Contour milling"
@@ -2582,8 +2588,10 @@ drill = "Drill on the finished surface — facing, clearing, pocket and slot mil
 outer = "Outer contour last — drill first, while the part is still held firmly"
 wall_bore = "Hole at the pocket wall before the pocket — drill on the flat top, not on the step"
 mantle = "The excess on the mantle must go before the grooves and pockets in it"
+turned = "The turned profile first, then what is milled into it"
 
 [planning.fits]
+turned = "Profile turning"
 face = "Facing, Stock clearing, Adaptive clearing, Side facing"
 pocket = "Pocket milling"
 contour = "Contour milling"
@@ -2598,6 +2606,7 @@ mantle = "Mantle clearing"
 other = "no strategy tile"
 
 [planning.tile]
+turning = "Profile turning"
 face_tiles = "Facing, Clearing or Adaptive"
 pocket = "Pocket"
 contour = "Contour"
@@ -2704,6 +2713,26 @@ axis = "3D roughing: the feature does not face the spindle (normal {tilt}° to t
 ok = "Mantle clearing: excess stock around the rotary axis in levels down to the finished diameter"
 wrong_feature = "Mantle clearing only on a mantle — the feature is {kind}"
 
+[strategy.turning]
+ok = "Profile turning: the tool radial, the part turning, the cutter following the profile"
+wrong_feature = "Profile turning only on a turned profile — the feature is {kind}"
+no_profile = "Profile turning: the part's profile about the rotary axis is missing"
+
+[turning]
+name = "Turned profile Ø{from}–{to} × {length}"
+rough = "roughing"
+finish = "finishing"
+tool = "Profile turning needs an end mill, bull nose or ball mill — {kind} does not fit"
+too_wide = "Profile turning: the cutter fits nowhere between the jaws and the profile"
+axis_travel = "Profile turning needs an endless rotary axis or at least 360° of travel"
+note_rough = "Profile turning: {levels} levels, {allowance} mm allowance, profile Ø{from}–{to}, rotary axis turning simultaneously"
+note_finish = "Profile turning: finishing with ball Ø{d} ring by ring along the profile ({levels} levels before, where much was left)"
+no_rough_tool = "no end mill or bull nose up to Ø16 mm that reaches the profile"
+no_finish_tool = "no ball mill for finishing that reaches the profile"
+not_clamped = "Profile turning: the part is not clamped on the rotary axis"
+no_mesh = "Profile turning: the CAD model cannot be meshed finely"
+in_jaws = "Profile turning: nothing of the part is free beside the chuck jaws"
+
 [mantle]
 name = "Mantle Ø{d} × {length}"
 no_stock = "no excess on the mantle (stock not larger than the finished part)"
@@ -2737,6 +2766,9 @@ rapid_in_stock = "Rapid inside the stock at {at}"
 below_floor = "below the floor at {at}"
 over_stepdown = "Stepdown exceeded: {depth} mm (allowed {limit} mm) at {at}"
 plunge = "radially into material without a ramp at {at}"
+
+[turning.check]
+part = "{depth} mm into the part at {at}"
 
 [strategy.side_face]
 ok = "Side facing: face parallel to the tool axis, with the cutter's periphery"
@@ -2898,6 +2930,7 @@ unknown_unit = "unknown unit"
 type_unsupported = "Type “{typ}” not supported"
 type_without_sizes = "“{typ}” without dimensions"
 default_end_mill = "Flat end mill Ø{d}"
+default_ball_mill = "Ball end mill Ø{d}"
 default_drill = "Drill Ø{d}"
 default_center_drill = "Center drill Ø{d}"
 

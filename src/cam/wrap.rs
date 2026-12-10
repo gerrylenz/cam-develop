@@ -125,6 +125,9 @@ pub struct WrapJob {
     /// this radius [mm]: the layers start there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared: Option<ClearedMantle>,
+    /// Profil drehfräsen: the material the profile operations before left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turned: Option<crate::cam::turning::TurnedStock>,
 }
 
 /// The mantle an earlier operation cut over a feature.
@@ -462,16 +465,16 @@ fn layer_chains(outline: &[Vec<P>], r: f64, ae: f64) -> Vec<Vec<P>> {
     chains
 }
 
-struct Emit<'a> {
-    w: &'a WrapAxis,
-    cut: &'a WrapCut,
-    out: Vec<crate::cam::toolpath::ToolpathPoint>,
+pub(crate) struct Emit<'a> {
+    pub(crate) w: &'a WrapAxis,
+    pub(crate) cut: &'a WrapCut,
+    pub(crate) out: Vec<crate::cam::toolpath::ToolpathPoint>,
     /// Last point: (u, φ, ρ).
-    at: Option<(f64, f64, f64)>,
+    pub(crate) at: Option<(f64, f64, f64)>,
 }
 
 impl Emit<'_> {
-    fn push(&mut self, u: f64, phi: f64, rho: f64, rapid: bool, role: crate::cam::toolpath::MoveRole, feed: f64) {
+    pub(crate) fn push(&mut self, u: f64, phi: f64, rho: f64, rapid: bool, role: crate::cam::toolpath::MoveRole, feed: f64) {
         use crate::cam::toolpath::{MotionType, ToolpathPoint};
         let motion = if rapid { MotionType::Rapid } else { MotionType::Feed };
         let mut p = ToolpathPoint::xyz(self.w.point_at(u, phi, rho), motion)
@@ -485,7 +488,7 @@ impl Emit<'_> {
     }
 
     /// A move to (u, φ, ρ), densified so every chord stays on the helix.
-    fn move_to(&mut self, u: f64, phi: f64, rho: f64, rapid: bool, role: crate::cam::toolpath::MoveRole, feed: f64) {
+    pub(crate) fn move_to(&mut self, u: f64, phi: f64, rho: f64, rapid: bool, role: crate::cam::toolpath::MoveRole, feed: f64) {
         let Some((u0, p0, r0)) = self.at else {
             self.push(u, phi, rho, rapid, role, feed);
             return;
@@ -500,7 +503,7 @@ impl Emit<'_> {
     }
 
     /// Up to the safe radius (along the tool axis), over to φ, u.
-    fn traverse(&mut self, u: f64, phi: f64, safe_r: f64) {
+    pub(crate) fn traverse(&mut self, u: f64, phi: f64, safe_r: f64) {
         use crate::cam::toolpath::MoveRole;
         if let Some((u0, p0, r0)) = self.at {
             if r0 < safe_r - 1e-9 {
@@ -915,6 +918,7 @@ mod tests {
             full_round: false,
             rings: vec![vec![(-10.0, a), (10.0, a), (10.0, b), (-10.0, b)]],
             mantle: None,
+            profile: None,
         }
     }
 
@@ -1117,7 +1121,7 @@ mod tests {
             Some(t(o.y, d.y).min(t(o.z - 80.0, d.z)))
         };
         let map = MaterialMap::for_feature(&g, &w, 30.0, exit).unwrap();
-        let job = WrapJob { geom: g.clone(), axis: w, stock_radius: half * 2f64.sqrt(), limits_deg: None, material: Some(map.clone()), stock_span: None, cleared: None };
+        let job = WrapJob { geom: g.clone(), axis: w, stock_radius: half * 2f64.sqrt(), limits_deg: None, material: Some(map.clone()), stock_span: None, cleared: None, turned: None };
         let r = 2.0;
         let top = job.layer_top(r);
         assert!((top - half * 2f64.sqrt()).abs() < 0.05, "top {top}");
@@ -1214,6 +1218,7 @@ mod tests {
                 outer_radius: 25.0,
                 full_round: true,
                 rings: vec![if flip > 0.0 { vec![(-20.0, 0.0), (50.0, 0.0), (50.0, tau), (-20.0, tau)] } else { vec![(-50.0, 0.0), (20.0, 0.0), (20.0, tau), (-50.0, tau)] }],
+                profile: None,
                 mantle: Some(if flip > 0.0 { (false, true) } else { (true, false) }),
                 ..pocket_geom()
             };
@@ -1228,6 +1233,7 @@ mod tests {
                     material,
                     stock_span: Some((-52.0, 52.0)),
                     cleared: None,
+                    turned: None,
                 };
                 let top = job.layer_top(r);
                 let c = WrapCut { tool_radius: r, stepover: 4.8, top_radius: top, clear_radius: job.clear_radius(), phi_window: phi_window_of_limits(job.limits_deg), ..cut() };

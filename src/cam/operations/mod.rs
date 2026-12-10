@@ -45,6 +45,7 @@ pub fn defaults_for_feature(
         FeatureKind::Freeform => OperationKind::ThreeDFinishing,
         FeatureKind::Wrapped => OperationKind::Wrapping,
         FeatureKind::Mantle => OperationKind::MantleClearing,
+        FeatureKind::Turned => OperationKind::ProfileTurning,
         FeatureKind::Boss | FeatureKind::Other => OperationKind::ContourMilling,
     };
     defaults_for_feature_as(id, feature, kind, tool_id, setup_id)
@@ -93,6 +94,7 @@ pub fn defaults_for_kind(
         OperationKind::SideFacing => side_facing_defaults(id, feature_id),
         OperationKind::Wrapping => wrapping_defaults(id, feature_id),
         OperationKind::MantleClearing => mantle_defaults(id, feature_id),
+        OperationKind::ProfileTurning => turning_defaults(id, feature_id, RoughFinish::Rough),
     }
 }
 
@@ -115,6 +117,32 @@ pub fn mantle_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
     let mut op = wrapping_defaults(id, feature_id);
     op.kind = OperationKind::MantleClearing;
     op.name = OperationKind::MantleClearing.label().into();
+    op
+}
+
+/// Profil drehfräsen: roughing in levels of 2 mm with
+/// [`crate::cam::turning::DEFAULT_ALLOWANCE_MM`] left, stations 60 % of the
+/// tool diameter apart; finishing (`RoughFinish::Finish`) with rings spaced
+/// by a scallop of 0.02 mm (`stepover` 0) and levels of 1 mm where much is
+/// left.
+pub fn turning_defaults(id: OperationId, feature_id: FeatureId, rf: RoughFinish) -> CamOperation {
+    let mut op = CamOperation::base(id, OperationKind::ProfileTurning, OperationKind::ProfileTurning.label(), feature_id);
+    op.depth = 0.0;
+    op.feed_rate = 1200.0;
+    op.spindle_rpm = 12000.0;
+    op.lead_in = LeadStrategy::Ramp;
+    op.rough_finish = rf;
+    if rf == RoughFinish::Finish {
+        op.stepdown = 1.0;
+        op.stepover = 0.0;
+        op.floor_allowance = 0.0;
+        op.name = format!("{} ({})", OperationKind::ProfileTurning.label(), t!("turning.finish"));
+    } else {
+        op.stepdown = 2.0;
+        op.stepover = 0.0;
+        op.floor_allowance = crate::cam::turning::DEFAULT_ALLOWANCE_MM;
+        op.name = format!("{} ({})", OperationKind::ProfileTurning.label(), t!("turning.rough"));
+    }
     op
 }
 

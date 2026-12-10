@@ -14,6 +14,7 @@ pub(crate) mod region;
 pub(crate) mod rough3d;
 pub(crate) mod side_facing;
 mod wrapping;
+pub mod profile_turning;
 mod strategies;
 
 pub(crate) use region::{
@@ -1319,6 +1320,7 @@ fn generate_with_rest_ex_mode(
         }
         // About the rotary axis, own links (rapids round the axis).
         OperationKind::Wrapping | OperationKind::MantleClearing => return wrapping::wrapping(job, id),
+        OperationKind::ProfileTurning => return profile_turning::profile_turning(job, id),
     }
 
     // Highest obstacle above the cut plane: bosses; for the 3D roughing its

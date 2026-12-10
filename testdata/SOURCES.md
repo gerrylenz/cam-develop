@@ -7,6 +7,10 @@ stehen unter derselben Lizenz wie das Repository (Apache-2.0). Bestätigt am
 trägt (`Milling-test.step`: ST-Developer; `bar_cross_holes.step`,
 `hole_on_pocket_wall.step`).
 
+- `baluster.step` — gedrechselte Säule 50 × 50 × 300 entlang X mit Vierkant
+  an beiden Enden, Wülsten, Kehlen, Taille und Kugel. Erzeugt von
+  `scripts/gen_baluster_step.rs`; Testteil für Profil drehfräsen (4-Achs-
+  simultan).
 - `bar_cross_holes.step` — Rundstab mit Querbohrungen, Testteil für die
   Drehachse (3+1).
 - `engraved_cylinder.step` — Rundstab Ø50 × 100 entlang X mit vier

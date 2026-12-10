@@ -9,8 +9,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 - **In der Regel 3+1 Achsen.** Beim Schneiden bewegen sich nur X, Y und Z. Die
   eine Drehachse (A, B oder C) positioniert nur und wird dann geklemmt.
-- **4-Achs-simultan nur auf dem Mantel einer Welle**, mit Mantel abtragen und
-  Abwickeln.
+- **4-Achs-simultan nur um die Drehachse**, mit Mantel abtragen, Profil
+  drehfräsen und Abwickeln.
 - **Mantel abtragen:**
   - nur Zylinder um die Drehachse; Kegel und freie Formen bleiben stehen
   - an den Futterbacken bleiben rund 4 mm Abstand; was dort und in den Backen
@@ -19,6 +19,24 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - der Auto-Plan setzt es nur ein, wenn die Welle Abwickel-Features hat;
     sonst über die Kachel
   - ein Rohr gilt als voller Stab
+- **Profil drehfräsen:**
+  - nur die Außenseite um die Drehachse, das Werkzeug steht immer radial;
+    Hohlkehlen, die schmaler als der Fräser sind, werden nur so weit
+    geschlichtet, wie der Kugelfräser hineinreicht
+  - Schruppen mit Schaft- oder Torusfräser bis Ø16, Schlichten nur mit einem
+    Kugelfräser aus der Werkzeugtabelle; ohne Kugelfräser wird nur geschruppt
+  - stehen bleiben Kämme von rund 0,02 mm, an scharfen Profilwechseln bis
+    etwa 0,08 mm
+  - ebene und nicht runde Flächen (Vierkante) dreht es nur auf ihren
+    Umkreis ab; die Flächen selbst brauchen eine 3+1-Strategie
+  - braucht eine endlos drehende Achse oder mindestens 360° Weg und ein
+    Teil, das auf der Drehachse gespannt ist
+  - das Material wird rotationssymmetrisch nachgebildet: ein Quader als
+    Rohteil zählt an jeder Stelle mit seinem größten Radius
+  - lange Programme: ein Baluster von 300 mm hat rund 150 000 Zeilen, bei
+    1200 mm/min rund 2 h Schruppen und gut 1 h Schlichten
+  - der Auto-Plan setzt es nur ein, wenn mehr als ein Viertel der Länge
+    gekrümmte Drehflächen sind; sonst über die Kachel
 - **Abwickeln:**
   - Nuten, Taschen und Ringnuten auf dem Mantel einer Welle, höchstens 10 mm
     tief, mit einem Boden konzentrisch zur Achse

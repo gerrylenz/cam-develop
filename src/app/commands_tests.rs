@@ -491,7 +491,7 @@ fn m54_strategy_tiles_create_operations() {
         .iter()
         .flat_map(|(_, ids)| ids.iter().copied())
         // Mantel abtragen finds its cylinders itself (no marked feature).
-        .filter(|id| id.starts_with("strat.") && *id != "strat.mantle")
+        .filter(|id| id.starts_with("strat.") && *id != "strat.mantle" && *id != "strat.turning")
         .collect();
     assert_eq!(strat.len(), tiles.len());
     let mut s = headless_state();

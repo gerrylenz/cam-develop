@@ -32,6 +32,10 @@ pub enum FeatureKind {
     /// (made by Mantel abtragen, not by the recognition); geometry in
     /// [`CamFeature::wrap`].
     Mantle,
+    /// The outside of a turned part on the rotary axis (baluster, spindle):
+    /// made by the auto-plan or the tile Profil drehfräsen, not by the
+    /// recognition; its envelope in [`WrapGeom::profile`].
+    Turned,
     Other,
 }
 
@@ -78,6 +82,7 @@ impl FeatureKind {
             Self::Freeform => t!("feature.kind.freeform"),
             Self::Wrapped => t!("feature.kind.wrapped"),
             Self::Mantle => t!("feature.kind.mantle"),
+            Self::Turned => t!("feature.kind.turned"),
             Self::Other => t!("feature.kind.other"),
         }
     }
@@ -97,6 +102,7 @@ impl FeatureKind {
             Self::Freeform => "Freiform",
             Self::Wrapped => "Abgewickelt",
             Self::Mantle => "Mantel",
+            Self::Turned => "Drehprofil",
             Self::Other => "Sonstiges",
         }
     }
@@ -293,6 +299,10 @@ pub struct WrapGeom {
     /// (the tool may run over it); else a shoulder or the jaws stand there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mantle: Option<(bool, bool)>,
+    /// [`FeatureKind::Turned`]: the part's outer envelope about the axis
+    /// (u along `axis_dir` from `axis_point`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::cam::turning::TurnProfile>,
 }
 
 /// A thread read from the STEP file and assigned to this hole / boss.

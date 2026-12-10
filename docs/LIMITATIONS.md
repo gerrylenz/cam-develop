@@ -9,8 +9,8 @@ This page lists every limitation the code shows.
 
 - **3+1 axes as a rule.** While cutting, only X, Y and Z move. The single
   rotary axis (A, B or C) only positions and is then clamped.
-- **Simultaneous 4-axis only on the surface of a shaft**, with mantle clearing
-  and wrapping.
+- **Simultaneous 4-axis only about the rotary axis**, with mantle clearing,
+  profile turning and wrapping.
 - **Mantle clearing:**
   - only cylinders about the rotary axis; cones and free shapes are left
   - about 4 mm distance is kept from the chuck jaws; what stands there and in
@@ -19,6 +19,24 @@ This page lists every limitation the code shows.
   - the auto plan uses it only if the shaft has wrapped features; otherwise use
     the tile
   - a tube counts as a solid bar
+- **Profile turning:**
+  - only the outside about the rotary axis, the tool always radial; coves
+    narrower than the cutter are finished only as far as the ball mill
+    reaches into them
+  - roughing with an end mill or bull nose up to Ø16, finishing only with a
+    ball mill from the tool table; without one there is roughing only
+  - ridges of about 0.02 mm are left, up to about 0.08 mm at sharp turns of
+    the profile
+  - flat and non-round faces (square ends) are only turned down to their
+    circumscribed circle; the faces themselves need a 3+1 strategy
+  - needs an endless rotary axis or at least 360° of travel, and the part
+    clamped on the rotary axis
+  - the material is modelled rotationally symmetric: box-shaped stock counts
+    at each place with its largest radius
+  - long programs: a 300 mm baluster has about 150,000 lines, at 1200 mm/min
+    about 2 h of roughing and over 1 h of finishing
+  - the auto plan uses it only when more than a quarter of the length is
+    curved turned faces; otherwise use the tile
 - **Wrapping:**
   - slots, pockets and ring grooves on the surface of a shaft, at most 10 mm
     deep, with a floor concentric with the axis

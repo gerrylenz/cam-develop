@@ -339,6 +339,150 @@ pub fn plan_mantles(state: &mut AppState, tools: &[crate::cam::tool::CuttingTool
     state.cam_engine.plan_mantles(tools, &stock, &found, &axis)
 }
 
+/// A turned part on the rotary axis, seen from it.
+pub struct TurnedPart {
+    pub axis: crate::cam::wrap::WrapAxis,
+    pub profile: crate::cam::turning::TurnProfile,
+    /// Where the tool may go along the axis (u): from the jaws (with air)
+    /// to the free end.
+    pub band: (f64, f64),
+    /// Free lower / upper end.
+    pub free: (bool, bool),
+    /// Share of the part's length whose outside is curved and turned (no
+    /// cylinder, no plane).
+    pub curved: f64,
+    pub body: crate::scene::object_id::BodyId,
+    pub face: crate::scene::object_id::FaceId,
+    /// Faces lying on the envelope all over.
+    pub on_envelope: Vec<crate::scene::object_id::FaceId>,
+    /// Plane faces square to the axis (shoulders, end faces).
+    pub square: Vec<crate::scene::object_id::FaceId>,
+}
+
+/// The outside of the part about the rotary axis, from a fine mesh of its
+/// B-Rep (the display mesh lies off curved faces by its sag).
+pub fn turned_part(state: &AppState) -> Result<TurnedPart, String> {
+    use crate::cam::machine_kinematics::RotaryConfig;
+    use crate::cad::geometry::CadSurfaceKind as S;
+    const JAW_GAP: f64 = 2.0;
+    /// Beyond the part's end on the jaw side the tool goes at most this far.
+    const BEYOND: f64 = 10.0;
+    let eng = &state.cam_engine;
+    let kin = &eng.machine_kinematics;
+    let RotaryConfig::Configured(a) = kin.rotary else {
+        return Err(t!("wrap.no_rotary").into());
+    };
+    let c = a.center_wcs.ok_or(t!("wrap.no_centre"))?;
+    if kin.part_off_axis {
+        return Err(t!("wrap.part_off_axis").into());
+    }
+    let mount = state.cam.rotary_mount.ok_or(t!("turning.not_clamped"))?;
+    let base = *eng.wcs.frame(crate::cam::wcs::WcsSlot::G54);
+    let axis = crate::cam::wrap::WrapAxis::new(base.wcs_to_world(c), base.orientation * a.axis_machine, base.orientation * DVec3::Z)
+        .ok_or(t!("wrap.axis_not_square"))?;
+    let seen = |p: DVec3| {
+        let d = p - axis.point;
+        let u = d.dot(axis.dir);
+        (u, (d - axis.dir * u).length())
+    };
+    let doc = state.document.as_ref().ok_or(t!("part_pose.no_model"))?;
+    let breps = crate::cam::session::body_breps(Some(doc), &state.scene);
+    let mut tris = Vec::new();
+    // Per face: its points seen from the axis.
+    let mut faces: Vec<(crate::scene::object_id::BodyId, crate::scene::object_id::FaceId, S, Vec<(f64, f64)>)> = Vec::new();
+    for b in &doc.bodies {
+        let Some(path) = breps.map.get(&b.id) else { continue };
+        let flat = crate::cad::occt_cyl::mesh_brep_faces_raw(path, 0.01, 0.1, false, true, -1);
+        let Ok(mesh) = crate::cam::face_mapped_mesh::decode_bridge_mesh(&flat) else { continue };
+        for (k, f) in mesh.faces.iter().enumerate() {
+            // Corners, and the middles of the triangles and their edges (a
+            // plane's mesh has its corners only).
+            let mut pts: Vec<(f64, f64)> = f.nodes.iter().map(|p| seen(*p)).collect();
+            for t in &f.raw_triangles {
+                let get = |i: i64| pts.get((i - 1) as usize).copied();
+                if let (Some(a), Some(b), Some(c)) = (get(t[0]), get(t[1]), get(t[2])) {
+                    tris.push([a, b, c]);
+                }
+            }
+            for t in &f.raw_triangles {
+                let get = |i: i64| f.nodes.get((i - 1) as usize).copied();
+                if let (Some(a), Some(b), Some(c)) = (get(t[0]), get(t[1]), get(t[2])) {
+                    pts.extend([(a + b + c) / 3.0, 0.5 * (a + b), 0.5 * (b + c), 0.5 * (c + a)].map(seen));
+                }
+            }
+            if let Some(cf) = b.faces.get(k) {
+                faces.push((b.id, cf.id, cf.surface_kind, pts));
+            }
+        }
+    }
+    let mut profile = crate::cam::turning::TurnProfile::from_triangles(&tris).ok_or(t!("turning.no_mesh"))?;
+    let (lo, hi) = profile.range();
+    // Stretches where a face lies on the envelope all over: really round.
+    const BIN: f64 = 0.1;
+    let n = ((hi - lo) / BIN).ceil() as usize + 1;
+    let (mut round, mut curved) = (vec![false; n], vec![false; n]);
+    let mut on_envelope = Vec::new();
+    let mut square = Vec::new();
+    for (_, id, _, pts) in &faces {
+        // A few points at the edges may lie off it (where a step meets the face).
+        let (a, b) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |x, p| (x.0.min(p.0), x.1.max(p.0)));
+        let w = if b - a < 0.05 { 0.5 } else { 0.06 };
+        let off = pts.iter().filter(|p| !profile.on_within(p.0, p.1, 0.03, w)).count();
+        if !pts.is_empty() && b - a < 0.05 {
+            square.push(*id);
+        }
+        if pts.is_empty() || off * 100 > pts.len() {
+            continue;
+        }
+        on_envelope.push(*id);
+        let (a, b) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |x, p| (x.0.min(p.0), x.1.max(p.0)));
+        let (r0, r1) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |x, p| (x.0.min(p.1), x.1.max(p.1)));
+        let varies = b - a > 0.05 && r1 - r0 > 0.05;
+        let bins = (((a - lo) / BIN).round() as usize).min(n - 1)..=(((b - lo) / BIN).round() as usize).min(n - 1);
+        for i in bins {
+            round[i] = true;
+            // Its radius changes along the axis: no cylinder, no plane square
+            // to it (the file's surface type is not to be trusted here).
+            curved[i] |= varies;
+        }
+    }
+    profile.round = Vec::new();
+    for (i, r) in round.iter().enumerate() {
+        let u = lo + i as f64 * BIN;
+        match profile.round.last_mut() {
+            Some(s) if *r && u - s.1 <= BIN + 1e-9 => s.1 = (u + 0.5 * BIN).min(hi),
+            _ if *r => profile.round.push(((u - 0.5 * BIN).max(lo), (u + 0.5 * BIN).min(hi))),
+            _ => {}
+        }
+    }
+    // The jaws hold one end; the tool stays off them by the air and one
+    // cell of the rest volume (as Mantel abtragen).
+    let cell = state.cam.stock.as_ref().map_or(1.0, |s| {
+        crate::cam::stock::StockBox::plan_occupancy_dims(&s.aabb, state.cam.rest3d_max_cell_mm.max(0.25), state.cam.rest3d_max_cells_per_axis.max(8)).3.max_element()
+    });
+    let jaw = seen(mount.jaw_end()).0;
+    let up = mount.axis.dot(axis.dir) > 0.0;
+    let (band, free) = if up {
+        (((jaw + JAW_GAP + cell).max(lo - BEYOND), hi), (false, true))
+    } else {
+        ((lo, (jaw - JAW_GAP - cell).min(hi + BEYOND)), (true, false))
+    };
+    if band.1 - band.0 < 1.0 {
+        return Err(t!("turning.in_jaws").into());
+    }
+    let (body, face) = faces.iter().max_by(|x, y| x.3.len().cmp(&y.3.len())).map(|f| (f.0, f.1)).ok_or(t!("turning.no_mesh"))?;
+    let curved = curved.iter().filter(|c| **c).count() as f64 / n as f64;
+    Ok(TurnedPart { axis, profile, band, free, curved, body, face, on_envelope, square })
+}
+
+/// Profil drehfräsen: the outside of the part on the rotary axis, roughed
+/// and finished (the operations planned before for it are replaced).
+pub fn plan_turning(state: &mut AppState, tools: &[crate::cam::tool::CuttingToolSpec]) -> Result<String, String> {
+    let stock = state.cam.stock.clone().ok_or(t!("commands.why.no_stock"))?;
+    let part = turned_part(state)?;
+    state.cam_engine.plan_turned(tools, &stock, &part.profile, part.band, part.free, &part.axis, part.body, part.face)
+}
+
 /// After a fresh import (2026-12-10): a shaft — wrapped features in its
 /// mantle, or its largest face a cylinder — with a rotary axis whose chuck
 /// stands on the table and the part not yet clamped: the clamp length it

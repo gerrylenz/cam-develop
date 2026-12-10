@@ -329,6 +329,7 @@ pub mod rest_volume3d;
 pub mod rest_motion_check;
 pub mod confirmation;
 pub mod sacrificial_plate;
+pub mod turning;
 pub mod wrap;
 pub mod linuxcnc_post;
 pub mod safety_overlay;

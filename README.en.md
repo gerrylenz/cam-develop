@@ -121,7 +121,7 @@ be edited, excluded or added by hand in the browser.
 - **Strategies** (applied to selected features): facing, stock clearing,
   adaptive clearing (trochoidal), pocketing, contouring, slotting, drilling,
   reaming, thread milling, chamfering, engraving, 3D roughing, 3D finishing,
-  mantle clearing and wrapping (simultaneous 4-axis).
+  mantle clearing, profile turning and wrapping (simultaneous 4-axis).
 - **Options per operation:**
   - roughing and finishing, allowance, finishing passes on floor and wall
   - plunge straight, by ramp or by helix; lead-in and lead-out on an arc or
@@ -180,6 +180,14 @@ be edited, excluded or added by hand in the browser.
   last level runs all round. The stretch at the chuck jaws is left standing.
   The auto plan puts it before wrapping; the grooves then start at the finished
   surface.
+- **Profile turning (simultaneous 4-axis):** for turned parts such as
+  balusters, spindles and knobs. The part turns, the cutter stands radial and
+  follows the profile ring by ring: roughing in levels with an end mill
+  (0.5 mm allowance) first, then finishing with a ball mill that takes only
+  the material the roughing path really left. The profile comes from the CAD
+  model; flat faces (such as the square ends of a baluster) are left to the
+  other strategies. The auto plan uses it when a part on the rotary axis has
+  mostly curved turned faces; otherwise use the "Profile" tile.
 - **Wrapping (simultaneous 4-axis):** slots, pockets and ring grooves on the
   surface of a shaft. The rotary axis turns while cutting, the end mill always
   stands perpendicular to the surface. Level by level with a zigzag ramp,
@@ -379,7 +387,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 
 | Area | Limit |
 |---|---|
-| Axes | 3+1 with one rotary axis; simultaneous 4-axis only on the surface of a shaft (mantle clearing, wrapping); no 5-axis machining |
+| Axes | 3+1 with one rotary axis; simultaneous 4-axis only about the rotary axis (mantle clearing, profile turning, wrapping); no 5-axis machining |
 | Processes | milling only; no turning, EDM, sheet metal |
 | Import | STEP is the only CAD format |
 | Toolpaths | 2.5D plus 3D roughing in levels and 3D finishing (3-axis, vertical tool axis only) |

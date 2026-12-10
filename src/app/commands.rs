@@ -704,25 +704,56 @@ pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
     }
     let before = op_ids(s);
     let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
-    let job = s.cam_engine.auto_plan_job(
+    let mut job = s.cam_engine.auto_plan_job(
         &tools,
         s.cam.wcs_origin,
         s.cam.stock.as_ref(),
         (!breps.map.is_empty()).then_some(&breps.map),
     );
+    // A turned part on the rotary axis: what lies on its profile is cut by
+    // Profil drehfräsen, not as pockets, grooves or free forms.
+    if let Some(t) = turned_for_auto_plan(s) {
+        job.leave_out(|f| on_profile(f, &t));
+    }
     Some(AutoPlanPrep { job, before, tools, breps })
+}
+
+/// Share of the part's length with curved turned faces from which the auto
+/// plan turns its profile (Profil drehfräsen) instead of clearing a mantle.
+const TURNED_SHARE: f64 = 0.25;
+
+/// The part clamped on the rotary axis whose outside is mostly a curved
+/// turned profile (a baluster, not a shaft of cylinders).
+fn turned_for_auto_plan(s: &AppState) -> Option<crate::app::part_pose::TurnedPart> {
+    use crate::cam::machine_kinematics::RotaryConfig;
+    let kin = &s.cam_engine.machine_kinematics;
+    if !matches!(kin.rotary, RotaryConfig::Configured(_)) || kin.part_off_axis || s.cam.rotary_mount.is_none() || s.cam.stock.is_none() {
+        return None;
+    }
+    crate::app::part_pose::turned_part(s).ok().filter(|t| t.curved > TURNED_SHARE)
+}
+
+/// The feature lies on the turned profile: faces on it, and else only
+/// shoulders square to the axis (a ring groove's walls).
+fn on_profile(f: &crate::cam::feature::CamFeature, t: &crate::app::part_pose::TurnedPart) -> bool {
+    f.face_ids.iter().any(|id| t.on_envelope.contains(id)) && f.face_ids.iter().all(|id| t.on_envelope.contains(id) || t.square.contains(id))
 }
 
 /// Wrapped features (grooves and pockets in a shaft's mantle) the auto plan
 /// left out: planned with Abwickeln when the part is clamped on the rotary
 /// axis, else a hint to clamp it first. `None` when there are none.
-fn plan_wrapped_features(s: &mut AppState, tools: &[crate::cam::tool::CuttingToolSpec]) -> Option<String> {
+fn plan_wrapped_features(
+    s: &mut AppState,
+    tools: &[crate::cam::tool::CuttingToolSpec],
+    turned: Option<&crate::app::part_pose::TurnedPart>,
+) -> Option<String> {
     use crate::cam::machine_kinematics::RotaryConfig;
     let eng = &s.cam_engine;
     let wrapped: Vec<_> = eng
         .features
         .iter()
         .filter(|f| f.kind == crate::cam::FeatureKind::Wrapped)
+        .filter(|f| turned.is_none_or(|t| !on_profile(f, t)))
         .filter(|f| !eng.operations.iter().any(|o| o.feature_id == f.id))
         .map(|f| f.id)
         .collect();
@@ -736,11 +767,16 @@ fn plan_wrapped_features(s: &mut AppState, tools: &[crate::cam::tool::CuttingToo
     if kin.part_off_axis {
         return Some(t!("commands.wrap_clamp_first", n = wrapped.len()).into());
     }
-    // The stock over the shaft first (none there: nothing to say).
-    let mantle = match crate::app::part_pose::plan_mantles(s, tools) {
-        Ok(m) => Some(m),
-        Err(e) if e == t!("mantle.no_stock") => None,
-        Err(e) => Some(format!("{}: {e}", crate::cam::OperationKind::MantleClearing.label())),
+    // The stock over the shaft first (none there: nothing to say); a turned
+    // profile has taken it off.
+    let mantle = if turned.is_some() {
+        None
+    } else {
+        match crate::app::part_pose::plan_mantles(s, tools) {
+            Ok(m) => Some(m),
+            Err(e) if e == t!("mantle.no_stock") => None,
+            Err(e) => Some(format!("{}: {e}", crate::cam::OperationKind::MantleClearing.label())),
+        }
     };
     let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
     let msg = s.cam_engine.run_scoped_plan_ex(
@@ -765,7 +801,14 @@ pub(crate) fn auto_plan_finish(
     done: crate::cam::engine::AutoPlanDone,
 ) {
     let mut msg = s.cam_engine.apply_auto_plan(done);
-    if let Some(m) = plan_wrapped_features(s, tools) {
+    let turned = turned_for_auto_plan(s);
+    if turned.is_some() {
+        msg = match crate::app::part_pose::plan_turning(s, tools) {
+            Ok(m) => format!("{msg} · {m}"),
+            Err(e) => format!("{msg} · {}: {e}", crate::cam::OperationKind::ProfileTurning.label()),
+        };
+    }
+    if let Some(m) = plan_wrapped_features(s, tools, turned.as_ref()) {
         msg = format!("{msg} · {m}");
     }
     apply_formula_cuts_to_new(s, &before);
@@ -923,6 +966,30 @@ fn r_strat_mantle(s: &mut AppState, _: &mut CommandCtx) {
         }
         Err(e) => {
             let name = crate::cam::OperationKind::MantleClearing.label();
+            s.show_notice(t!("commands.strategy_refused_title", strategy = name), e.clone());
+            s.status = format!("{name}: {e}");
+        }
+    }
+}
+/// Profil drehfräsen: the outside of a turned part on the rotary axis,
+/// roughed and finished; needs no marked feature.
+fn r_strat_turning(s: &mut AppState, _: &mut CommandCtx) {
+    if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
+        s.status = t!("commands.tool_table_error", e = e);
+        return;
+    }
+    s.meshes_dirty = true;
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let before = op_ids(s);
+    match crate::app::part_pose::plan_turning(s, &tools) {
+        Ok(msg) => {
+            apply_formula_cuts_to_new(s, &before);
+            let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
+            s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+            s.status = t!("commands.strategy_planned", msg = msg);
+        }
+        Err(e) => {
+            let name = crate::cam::OperationKind::ProfileTurning.label();
             s.show_notice(t!("commands.strategy_refused_title", strategy = name), e.clone());
             s.status = format!("{name}: {e}");
         }
@@ -1740,6 +1807,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.engrave", StratSlot, None, feature_selected, r_strat_engrave),
     cmd!("strat.wrap", StratSlot, None, feature_selected, r_strat_wrap),
     cmd!("strat.mantle", StratSlot, None, has_stock, r_strat_mantle),
+    cmd!("strat.turning", Strat3D, None, has_stock, r_strat_turning),
     cmd!(
         "op.add",
         Tool,
@@ -2462,7 +2530,11 @@ fn resolve_simultaneous_export(
         .cloned()
         .ok_or_else(|| t!("commands.export.no_op_with_path").to_string())?;
     let feature = state.cam_engine.feature(op.feature_id).cloned().ok_or_else(|| t!("wrap.no_outline").to_string())?;
-    let job = state.cam_engine.wrap_job(&feature, state.cam.stock.as_ref())?;
+    let mut job = state.cam_engine.wrap_job(&feature, state.cam.stock.as_ref())?;
+    let turned = op.kind == crate::cam::OperationKind::ProfileTurning;
+    if turned {
+        job.turned = state.cam.turned_stock_before(&state.cam_engine, op.id, &job);
+    }
     let same = tp.rotary.as_ref().is_some_and(|r| {
         (r.point - job.axis.point).length() < 1e-6 && (r.dir - job.axis.dir).length() < 1e-9 && (r.up - job.axis.up).length() < 1e-9
     });
@@ -2497,18 +2569,33 @@ fn resolve_simultaneous_export(
     // The wrapped path's rules on the points as released.
     let stepdown = if op.stepdown > 1e-6 { op.stepdown } else { 1.0 };
     let slope = crate::cam::entry_calc::effective_entry_slope(op.entry.slope, tool).0;
-    if let Some(why) = crate::cam::wrap::check_wrapped_path(
-        prep.world_toolpath(),
-        job.geom.floor_radius,
-        job.layer_top((tool.diameter * 0.5).max(0.1)),
-        job.clear_radius(),
-        stepdown,
-        slope,
-    ) {
+    let why = if turned {
+        // Profil drehfräsen: against the part's envelope from the B-Rep and
+        // the material the roughing before left (the display mesh lies off a
+        // cove by its sag: no mesh check).
+        crate::cam::toolpath_gen::profile_turning::check(
+            &job,
+            tool,
+            op.rough_finish == crate::cam::operations::RoughFinish::Finish,
+            stepdown,
+            slope,
+            prep.world_toolpath(),
+        )
+    } else {
+        crate::cam::wrap::check_wrapped_path(
+            prep.world_toolpath(),
+            job.geom.floor_radius,
+            job.layer_top((tool.diameter * 0.5).max(0.1)),
+            job.clear_radius(),
+            stepdown,
+            slope,
+        )
+    };
+    if let Some(why) = why {
         return Err(t!("session.export_blocked", why = why));
     }
     // The finished part, the tool axis of every segment.
-    if let Some(stock) = state.cam.stock.as_ref() {
+    if let Some(stock) = state.cam.stock.as_ref().filter(|_| !turned) {
         if let Some(g) = crate::cam::part_gouge::PartGougeChecker::from_scene(&state.scene, &stock.aabb, 2.0) {
             if let Some(h) = g.check(
                 prep.world_toolpath(),

@@ -206,6 +206,13 @@ pub fn check_tool(
             }
             other => report.push(FeasibilityStatus::Infeasible, t!("validation.wrap_tool", kind = other.label())),
         },
+        // Profil drehfräsen: a cutter of revolution with a flat, round or
+        // corner-radius end (the reach is the planner's: it depends on the
+        // profile beside the tool).
+        OperationKind::ProfileTurning => match tool.kind.normalize(tool.corner_radius) {
+            ToolKind::EndMill | ToolKind::BullNose | ToolKind::BallMill => {}
+            other => report.push(FeasibilityStatus::Infeasible, t!("turning.tool", kind = other.label())),
+        },
         OperationKind::SideFacing => match tool.kind.normalize(tool.corner_radius) {
             ToolKind::EndMill | ToolKind::BullNose => {
                 if op.depth > 1e-6 && tool.reach_depth() + 1e-6 < op.depth {

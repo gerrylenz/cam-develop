@@ -1743,6 +1743,19 @@ fn mill_tool(number: u32, diameter: f64) -> LibraryTool {
     }
 }
 
+/// Ball mill of the default table (finishing of 3D surfaces and turned
+/// profiles): as the end mill of its Ø, the corner radius half of it.
+fn ball_tool(number: u32, diameter: f64) -> LibraryTool {
+    LibraryTool {
+        name: t!("tool_library.default_ball_mill", d = trim_float(diameter)),
+        kind: ToolKind::BallMill,
+        corner_radius: 0.5 * diameter,
+        flutes: 2,
+        center_cutting: true,
+        ..mill_tool(number, diameter)
+    }
+}
+
 fn drill_tool(number: u32, name: &str, diameter: f64, kind: ToolKind) -> LibraryTool {
     LibraryTool {
         number,
@@ -1789,6 +1802,7 @@ fn default_catalog() -> Vec<LibraryTool> {
         mill_tool(9, 7.0),
         mill_tool(10, 8.0),
         mill_tool(11, 12.0),
+        ball_tool(12, 6.0),
         drill_tool(2, &t!("tool_library.default_drill", d = 6), 6.0, ToolKind::Drill),
         drill_tool(4, &t!("tool_library.default_drill", d = 8), 8.0, ToolKind::Drill),
         drill_tool(5, &t!("tool_library.default_drill", d = 12), 12.0, ToolKind::Drill),

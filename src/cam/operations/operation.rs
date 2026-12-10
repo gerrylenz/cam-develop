@@ -49,6 +49,11 @@ pub enum OperationKind {
     /// Mantel abtragen: the stock over a shaft's outer cylinder, the rotary
     /// axis turning (accepted 2026-12-10).
     MantleClearing,
+    /// Profil drehfräsen (4-axis simultaneous, accepted 2026-12-10): the
+    /// outside of a turned part, the rotary axis turning under a radial
+    /// tool that follows the profile ring by ring — roughed in levels with
+    /// an end mill (`floor_allowance` left), finished with a ball mill.
+    ProfileTurning,
 }
 
 impl OperationKind {
@@ -71,6 +76,7 @@ impl OperationKind {
             Self::SideFacing => t!("operations.kind.side_face"),
             Self::Wrapping => t!("operations.kind.wrap"),
             Self::MantleClearing => t!("operations.kind.mantle"),
+            Self::ProfileTurning => t!("operations.kind.turning"),
         }
     }
 }

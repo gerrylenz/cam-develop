@@ -119,7 +119,8 @@ anlegen.
 - **Strategien** (einzeln auf markierte Features): Planfräsen, Stock-Räumen,
   Adaptives Räumen (trochoidal), Taschenfräsen, Konturfräsen, Nutfräsen,
   Bohren, Reiben, Gewindefräsen, Gewindebohren, Fasen, Gravieren, 3D-Schruppen,
-  3D-Schlichten, Mantel abtragen und Abwickeln (4-Achs-simultan).
+  3D-Schlichten, Mantel abtragen, Profil drehfräsen und Abwickeln
+  (4-Achs-simultan).
 - **Optionen je Operation:**
   - Schruppen und Schlichten, Aufmaß, Schlichtgänge an Boden und Wand
   - Eintauchen senkrecht, per Rampe oder Helix; An- und Abfahren auf Bogen
@@ -183,6 +184,15 @@ anlegen.
   letzte Lage geht rundum. Der Bereich an den Futterbacken bleibt stehen. Der
   Auto-Plan setzt es vor das Abwickeln; die Nuten beginnen dann am fertigen
   Mantel.
+- **Profil drehfräsen (4-Achs-simultan):** für gedrehte Teile wie Baluster,
+  Spindeln und Knäufe. Das Teil dreht sich, der Fräser steht radial und folgt
+  dem Profil Ring für Ring: erst Schruppen in Lagen mit einem Schaftfräser
+  (0,5 mm Aufmaß), dann Schlichten mit einem Kugelfräser, das nur noch das
+  Material nimmt, das die Schruppbahn wirklich stehen ließ. Das Profil kommt
+  aus dem CAD-Modell; ebene Flächen (etwa die Vierkante eines Balusters)
+  bleiben den anderen Strategien. Der Auto-Plan setzt es ein, wenn ein Teil
+  auf der 4. Achse überwiegend gekrümmte Drehflächen hat, sonst über die
+  Kachel „Profil“.
 - **Abwickeln (4-Achs-simultan):** Nuten, Taschen und Ringnuten auf dem Mantel
   einer Welle. Die Drehachse dreht beim Schneiden mit, der Schaftfräser steht
   immer senkrecht auf dem Mantel. Lage für Lage mit Pendelrampe, innerhalb der
@@ -383,7 +393,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 
 | Bereich | Grenze |
 |---|---|
-| Achsen | 3+1 mit einer Drehachse; 4-Achs-simultan nur auf dem Mantel einer Welle (Mantel abtragen, Abwickeln); keine 5 Achsen |
+| Achsen | 3+1 mit einer Drehachse; 4-Achs-simultan nur um die Drehachse (Mantel abtragen, Profil drehfräsen, Abwickeln); keine 5 Achsen |
 | Verfahren | nur Fräsen; kein Drehen, Erodieren, Blech |
 | Import | nur STEP als CAD-Format |
 | Bahnen | 2,5D plus 3D-Schruppen in Ebenen und 3D-Schlichten (3-achsig, nur senkrechte Werkzeugachse) |

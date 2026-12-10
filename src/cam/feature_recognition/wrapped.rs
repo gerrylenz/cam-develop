@@ -421,6 +421,7 @@ fn feature(
         full_round,
         rings: merged,
         mantle: None,
+        profile: None,
     });
     Some(f)
 }

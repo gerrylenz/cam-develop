@@ -1116,6 +1116,7 @@ impl CamSession {
                 OperationKind::SideFacing => 14,
                 OperationKind::Wrapping => 15,
                 OperationKind::MantleClearing => 16,
+                OperationKind::ProfileTurning => 17,
             }
         };
         engine
@@ -1979,6 +1980,7 @@ impl CamSession {
         // path accepted) earlier in this run.
         let mut floored: std::collections::HashSet<crate::scene::object_id::FeatureId> = std::collections::HashSet::new();
         let mut bore_job;
+        let mut turn_job;
         for (job_i, job) in jobs.iter().enumerate() {
             // 3D finishing after 3D roughing whose paths all came before it:
             // the steps they really left (cleared → one intermediate level)
@@ -2018,6 +2020,23 @@ impl CamSession {
                 } else {
                     job
                 }
+            };
+            // Profil drehfräsen after the roughing of the same profile: the
+            // material its path really left.
+            let job = match job.wrap.as_ref() {
+                Some(w) if job.operation_kind == crate::cam::operations::OperationKind::ProfileTurning => {
+                    match self.turned_stock_before(engine, job.operation_id, w) {
+                        Some(t) => {
+                            turn_job = job.clone();
+                            if let Some(w) = turn_job.wrap.as_mut() {
+                                w.turned = Some(t);
+                            }
+                            &turn_job
+                        }
+                        None => job,
+                    }
+                }
+                _ => job,
             };
             if let Some(p) = &self.gen_progress {
                 let name = engine.operation(job.operation_id).map_or_else(String::new, |o| o.name.clone());
@@ -2360,6 +2379,19 @@ impl CamSession {
                         // 4-axis simultaneous (Abwickeln): the height field
                         // cannot follow the turning axis — the wrapped path's
                         // own check (layers, ramps, rapids outside the stock).
+                        // Profil drehfräsen: its own check on the profile and
+                        // the material the roughing left.
+                        _ if job.operation_kind == crate::cam::operations::OperationKind::ProfileTurning => match job.wrap.as_ref() {
+                            Some(w) => crate::cam::toolpath_gen::profile_turning::check(
+                                w,
+                                &job.tool,
+                                job.rough_finish == crate::cam::operations::RoughFinish::Finish,
+                                crate::cam::toolpath_gen::stepdown(job),
+                                crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0,
+                                &tp,
+                            ),
+                            None => Some(t!("wrap.no_axis").to_string()),
+                        },
                         _ if tp.is_simultaneous() => match job.wrap.as_ref() {
                             Some(w) => crate::cam::wrap::check_wrapped_path(
                                 &tp,
@@ -2490,8 +2522,11 @@ impl CamSession {
                             .and_then(|z| gouge_checker.as_ref().map(|g| g.without_ring(&z))),
                         _ => dogbone_checker,
                     };
+                    // Profil drehfräsen: its check holds the part's envelope from
+                    // the B-Rep; the display mesh lies off a cove by its sag.
+                    let turned = job.operation_kind == crate::cam::operations::OperationKind::ProfileTurning;
                     let verdict = verdict.or_else(|| {
-                        dogbone_checker.as_ref().or(gouge_checker.as_ref()).and_then(|c| {
+                        dogbone_checker.as_ref().or(gouge_checker.as_ref()).filter(|_| !turned).and_then(|c| {
                             c.check(
                                 &tp,
                                 job.tool.diameter * 0.5,
@@ -3244,6 +3279,32 @@ impl CamSession {
             z = format!("{:.2}", self.wcs_origin.z),
             msg = msg
         )))
+    }
+
+    /// Profil drehfräsen: the material the profile operations before `op`
+    /// on its feature left (those with a current path); `None`: none.
+    pub fn turned_stock_before(
+        &self,
+        engine: &CamEngine,
+        op: crate::scene::object_id::OperationId,
+        w: &crate::cam::wrap::WrapJob,
+    ) -> Option<crate::cam::turning::TurnedStock> {
+        use crate::cam::operations::OperationKind as K;
+        let me = engine.operation(op)?;
+        let end = engine.operation_order.iter().position(|id| *id == op)?;
+        let earlier: Vec<(&Toolpath, crate::cam::turning::Cutter)> = engine.operation_order[..end]
+            .iter()
+            .filter_map(|id| engine.operation(*id))
+            .filter(|o| o.enabled && o.kind == K::ProfileTurning && o.feature_id == me.feature_id && !self.outdated_ops.contains(&o.id))
+            .filter_map(|o| {
+                let tp = self.toolpaths.get(&o.toolpath_id?)?;
+                Some((tp, crate::cam::turning::Cutter::of(self.tools.get(&o.tool_id?)?)?))
+            })
+            .collect();
+        if earlier.is_empty() {
+            return None;
+        }
+        crate::cam::turning::stock_after(w, &earlier).ok()
     }
 
     pub fn add_toolpath(
@@ -7095,6 +7156,7 @@ impl CamSession {
                         Some(crate::cam::operations::OperationKind::SideFacing) => 15,
                         Some(crate::cam::operations::OperationKind::Wrapping) => 16,
                         Some(crate::cam::operations::OperationKind::MantleClearing) => 17,
+                        Some(crate::cam::operations::OperationKind::ProfileTurning) => 18,
                         None => 0,
                     };
                     (c.approach, axis, tag)

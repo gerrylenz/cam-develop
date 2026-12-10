@@ -21,6 +21,7 @@ const R_DRILL: &str = "planning.dep.drill";
 const R_OUTER: &str = "planning.dep.outer";
 const R_WALL_BORE: &str = "planning.dep.wall_bore";
 const R_MANTLE: &str = "planning.dep.mantle";
+const R_TURNED: &str = "planning.dep.turned";
 
 fn priority(op: &CamOperation) -> u32 {
     let kind_rank = match op.kind {
@@ -46,6 +47,8 @@ fn priority(op: &CamOperation) -> u32 {
         OperationKind::SideFacing => 1,
         // The stock over the shaft first, all else on the finished mantle.
         OperationKind::MantleClearing => 0,
+        // The turned profile first: everything else is cut into it.
+        OperationKind::ProfileTurning => 0,
         // In the finished mantle, as engraving.
         OperationKind::Wrapping => 5,
     };
@@ -103,6 +106,12 @@ pub fn build_edges_ex(
             for (m, w) in [(a, b), (b, a)] {
                 if m.kind == OperationKind::MantleClearing && w.kind == OperationKind::Wrapping {
                     edges.push(DependencyEdge { prerequisite: m.id, dependent: w.id, reason: R_MANTLE });
+                }
+            }
+            // The turned profile before everything cut into it.
+            for (p, o) in [(a, b), (b, a)] {
+                if p.kind == OperationKind::ProfileTurning && o.kind != OperationKind::ProfileTurning {
+                    edges.push(DependencyEdge { prerequisite: p.id, dependent: o.id, reason: R_TURNED });
                 }
             }
             // Stock clear before facing; facing before other milling on same setup.

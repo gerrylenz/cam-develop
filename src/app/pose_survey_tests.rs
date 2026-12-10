@@ -498,7 +498,16 @@ fn inner_contour_depth_matches_pocket_of_same_floor() {
 /// Auto plan of `path` (default library + `extra` tools, stock from spec,
 /// paths computed); returns the state.
 fn plan_with(path: &Path, extra: &[serde_json::Value]) -> AppState {
+    plan_with_ex(path, extra, false)
+}
+
+/// [`plan_with`]; `no_balls`: without the ball mill of the default table (a
+/// large part's 3D finishing with it takes long, the test is about else).
+fn plan_with_ex(path: &Path, extra: &[serde_json::Value], no_balls: bool) -> AppState {
     let mut s = load(path, None).unwrap();
+    if no_balls {
+        s.cam.tool_library.tools.retain(|t| t.kind != crate::cam::tool::ToolKind::BallMill);
+    }
     for t in extra {
         let t: crate::cam::tool_library::LibraryTool = serde_json::from_value(t.clone()).unwrap();
         s.cam.tool_library.tools.push(t);
@@ -572,7 +581,7 @@ fn blocked_pocket_status_names_the_cause() {
     use crate::app::op_status::{OpStatus, op_status};
     use crate::cam::operations::OperationKind as K;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
-    let s = plan_with(&root.join("nist/nist_ctc_04_asme1_ap242-e1.stp"), &[]);
+    let s = plan_with_ex(&root.join("nist/nist_ctc_04_asme1_ap242-e1.stp"), &[], true);
     let deep = s
         .cam_engine
         .operations
@@ -3084,4 +3093,96 @@ fn equal_tools_the_lowest_number_is_planned() {
         tools.reverse();
     }
     assert_eq!(picks[0], picks[1]);
+}
+
+/// The baluster on the rotary axis beside the chuck (as the CNC6090: axis B
+/// along −Y, chuck Ø100, jaws 30 mm, ER20 in a Ø80 spindle), round stock,
+/// the default tool table.
+fn baluster_mounted() -> AppState {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    let chuck = RotaryChuck { axis_height: 50.0, axis_cross: 0.0, face_pos: -395.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/baluster.step");
+    let mut s = load_with(&p, None, |s| {
+        let lib = &mut s.cam.tool_library;
+        lib.machine.spindle_mount = crate::cam::holder_catalog::SpindleMount::DirectEr20;
+        lib.machine.spindle_housing_d = 80.0;
+        lib.machine.spindle_nose_len = 35.0;
+        lib.machine.spindle_housing_len = 200.0;
+        lib.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+        lib.default_holder = "Spindel ER20 (Spannmutter)".into();
+        lib.machine.kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::B,
+            axis_machine: -DVec3::Y,
+            limits_deg: None,
+            center_wcs: Some(DVec3::ZERO),
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        lib.machine.kinematics.postprocessor_rotary_output = true;
+        s.cam_engine.machine_kinematics = lib.machine.kinematics;
+        s.stock_spec = StockSpec { form: StockForm::Round, radial: 2.0, z_neg: 2.0, z_pos: 20.0, ..Default::default() };
+    })
+    .unwrap();
+    let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+    assert!(s.request_repose(change, |_| true));
+    s.pending_mount = Some(mount);
+    let (path, pose, _) = s.pending_reimport.take().unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+    s.apply_import(doc, scene, Some(pose));
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    s
+}
+
+/// 2026-12-10: Profil drehfräsen on the baluster clamped beside the chuck:
+/// roughing with an end mill, finishing with a ball mill, both paths pass
+/// their check; the program is written.
+#[test]
+fn baluster_is_turned_on_the_rotary_axis() {
+    let mut s = baluster_mounted();
+    let t0 = std::time::Instant::now();
+    crate::app::commands::run("strat.turning", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let planned = t0.elapsed();
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::ProfileTurning).cloned().collect();
+    assert_eq!(ops.len(), 2, "{}", s.status);
+    let f = s.cam_engine.features.iter().find(|f| f.kind == crate::cam::FeatureKind::Turned).unwrap();
+    eprintln!("feature {} · round {:?}", f.name, f.wrap.as_ref().unwrap().profile.as_ref().unwrap().round);
+    for o in &ops {
+        let t = &s.cam.tools[&o.tool_id.unwrap()];
+        eprintln!("{} · {} Ø{} {:?}", o.name, t.name, t.diameter, o.feasibility);
+    }
+    let t0 = std::time::Instant::now();
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let generated = t0.elapsed();
+    for o in s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::ProfileTurning) {
+        let tp = o.toolpath_id.and_then(|id| s.cam.toolpaths.get(&id));
+        eprintln!("{}: {:?} points, {:.0} mm · {:?}", o.name, tp.map(|t| t.points.len()), tp.map_or(0.0, |t| t.total_length()), o.strategy_notes);
+        assert!(tp.is_some(), "{}: {:?}", o.name, o.strategy_notes);
+    }
+    eprintln!("plan {planned:?}, paths {generated:?}");
+    let t0 = std::time::Instant::now();
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
+    eprintln!("export {:?}, {} lines", t0.elapsed(), prog.lines().count());
+    assert!(prog.contains("G93"));
+}
+
+/// 2026-12-10: the auto plan turns the baluster's profile (no mantle, none
+/// of the faces on the profile as pockets or grooves); the flats of its
+/// square ends stay with the other strategies.
+#[test]
+fn auto_plan_turns_a_baluster() {
+    let mut s = baluster_mounted();
+    crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    use crate::cam::OperationKind as K;
+    let kinds: Vec<K> = s.cam_engine.operations.iter().map(|o| o.kind).collect();
+    assert_eq!(kinds.iter().filter(|k| **k == K::ProfileTurning).count(), 2, "{kinds:?} · {}", s.status);
+    assert!(!kinds.contains(&K::MantleClearing) && !kinds.contains(&K::Wrapping), "{kinds:?}");
+    let turned = s.cam_engine.features.iter().find(|f| f.kind == crate::cam::FeatureKind::Turned).unwrap().id;
+    // Profile first.
+    let first: Vec<_> = s.cam_engine.operation_order.iter().take(2).filter_map(|id| s.cam_engine.operation(*id)).map(|o| o.feature_id).collect();
+    assert_eq!(first, [turned, turned]);
+    for o in s.cam_engine.operations.iter().filter(|o| o.feature_id != turned) {
+        let f = s.cam_engine.feature(o.feature_id).unwrap();
+        eprintln!("{} on {} ({:?})", o.name, f.name, f.kind);
+    }
 }
