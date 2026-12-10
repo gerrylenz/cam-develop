@@ -14,8 +14,8 @@ This page lists every limitation the code shows.
     deep, with a floor concentric with the axis
   - end mills only; the tool axis always points through the rotary axis
   - the shaft must be clamped on the rotary axis and the axis centre known
-  - the levels start at the largest radius of the stock; with box-shaped stock
-    the cutter therefore runs many levels in the air
+  - if the shaft is not clamped, the auto plan leaves these features out and
+    says so
 - **No 5-axis machining** and no second rotary axis.
   Orientations that only a second rotary axis could reach are rejected.
 - **Milling only.** No turning, no wire EDM, no sheet metal work.

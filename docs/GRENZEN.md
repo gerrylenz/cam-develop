@@ -14,11 +14,10 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     tief, mit einem Boden konzentrisch zur Achse
   - nur mit Schaftfräser, die Werkzeugachse zeigt immer durch die Drehachse
   - die Welle muss auf der Drehachse gespannt und die Achsmitte bekannt sein
-  - die Lagen beginnen am größten Radius des Rohteils; bei einem Quader als
-    Rohteil fährt der Fräser deshalb viele Lagen in der Luft
-- **Keine 5-Achs-Bearbeitung** und keine zweite
-  Drehachse. Lagen, die nur mit einer zweiten Drehachse erreichbar wären,
-  werden abgelehnt.
+  - ist die Welle nicht gespannt, plant der Auto-Plan diese Features nicht und
+    weist darauf hin
+- **Keine 5-Achs-Bearbeitung** und keine zweite Drehachse. Lagen, die nur mit
+  einer zweiten Drehachse erreichbar wären, werden abgelehnt.
 - **Nur Fräsen.** Kein Drehen, kein Drahterodieren, keine Blechbearbeitung.
 - Ohne eingerichtete Drehachse werden Taschen, Nuten, Zapfen und Fasen nur
   von oben (+Z) erkannt. Das Teil muss dann von Hand umgelegt werden („Seite

@@ -85,7 +85,9 @@ anlegen.
   - Dreibackenfutter auf der Drehachse; es lässt sich mit einem
     Verschiebe-Werkzeug ausrichten
 - **Teil ausrichten:** „Seite auf Tisch“ legt eine Fläche nach unten,
-  außerdem ±90° um Z drehen oder ins Futter der 4. Achse spannen.
+  außerdem ±90° um Z drehen oder ins Futter der 4. Achse spannen. Erkennt das
+  Programm beim Import eine Welle und steht ein Futter auf dem Tisch, fragt
+  es, ob sie auf die 4. Achse soll.
 - **Werkzeuge:**
   - Tabelle mit bis zu 199 Werkzeugen
   - Typen: Planfräser, Schaftfräser, Torusfräser, Kugelfräser, Fasfräser,
@@ -170,8 +172,9 @@ anlegen.
 - **Abwickeln (4-Achs-simultan):** Nuten, Taschen und Ringnuten auf dem Mantel
   einer Welle. Die Drehachse dreht beim Schneiden mit, der Schaftfräser steht
   immer senkrecht auf dem Mantel. Lage für Lage mit Pendelrampe, innerhalb der
-  Grenzen der Drehachse. Die Strategie wird von Hand auf das Feature gelegt,
-  der Auto-Plan setzt sie nicht ein.
+  Grenzen der Drehachse; bei einem Quader als Rohteil nur dort, wo noch
+  Material steht. Der Auto-Plan setzt das Abwickeln ein, sobald die Welle auf
+  der 4. Achse gespannt ist.
 - **Bahnen berechnen** läuft im Hintergrund mit Fortschrittsanzeige.
 
 ### Prüfungen

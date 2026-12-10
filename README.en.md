@@ -87,7 +87,8 @@ be edited, excluded or added by hand in the browser.
   - three-jaw chuck on the rotary axis; it can be aligned with a move tool
 - **Orient the part:** "Face on table" puts a face down;
   the part can also be turned ±90° about Z or clamped in the chuck of the A
-  axis.
+  axis. If the program recognizes a shaft on import and a chuck stands on the
+  table, it asks whether to clamp it on the rotary axis.
 - **Tools:**
   - table with up to 199 tools
   - types: face mill, flat end mill, bull nose, ball end mill, chamfer mill,
@@ -167,8 +168,9 @@ be edited, excluded or added by hand in the browser.
 - **Wrapping (simultaneous 4-axis):** slots, pockets and ring grooves on the
   surface of a shaft. The rotary axis turns while cutting, the end mill always
   stands perpendicular to the surface. Level by level with a zigzag ramp,
-  within the limits of the rotary axis. The strategy is applied to the feature
-  by hand; the auto plan does not use it.
+  within the limits of the rotary axis; with box-shaped stock only where
+  material is left. The auto plan uses wrapping once the shaft is clamped on
+  the rotary axis.
 - **Calculate toolpaths** runs in the background with a
   progress display.
 
