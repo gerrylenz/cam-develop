@@ -3,7 +3,7 @@
 
 use crate::cam::heightfield::HeightField;
 use crate::cam::playback::ToolPose;
-use crate::cam::stock::StockBox;
+use crate::cam::stock::{StockBox, StockShape};
 use crate::cam::toolpath::MotionType;
 use crate::geometry::bounding_box::Aabb;
 use crate::geometry::spatial_query::aabb_contains;
@@ -153,8 +153,14 @@ pub fn check_tip(
         }
     }
 
-    // No height field yet: fall back to the stock AABB.
-    let inside = aabb_contains(&bb, p);
+    // No height field yet: the stock solid itself — a round bar or a turned
+    // block is not its bounding box (air beside the bar is no material). A
+    // voxel stock stays its box: its cells are coarser than a rapid's
+    // clearance.
+    let inside = match stock.shape {
+        StockShape::Cylinder { .. } | StockShape::OrientedBox { .. } => stock.contains_world(p),
+        _ => aabb_contains(&bb, p),
+    };
     match pose.motion {
         MotionType::Rapid if inside => Some(CollisionHit::new(CollisionKind::RapidInsideStock, bb)),
         MotionType::Feed => {
@@ -561,6 +567,41 @@ mod tests {
         }
         assert!((bar.extent_along(DVec3::Z) - 30.0).abs() < 1e-9);
         assert!((bar.extent_along(-DVec3::X) - 30.0).abs() < 1e-9);
+    }
+
+    /// Before a height field exists the round bar is its solid, not its box:
+    /// a rapid in the box corner beside the bar is air, one in the bar is not.
+    #[test]
+    fn rapid_beside_a_round_bar_is_no_rapid_into_material() {
+        // Axis X through z 20, Ø20: the box reaches y ±10, z 10..30.
+        let bar = StockBox::cylinder_along(dvec3(0.0, 0.0, 20.0), DVec3::X, 20.0, 60.0);
+        let rapid = |p: DVec3| ToolPose {
+            position: p,
+            axis: DVec3::Z,
+            motion: MotionType::Rapid,
+            segment_index: 0,
+            feed_rate: None,
+            spindle_rpm: None,
+            tool_number: None,
+            spindle: crate::cam::toolpath::SpindleState::Off,
+            coolant: crate::cam::toolpath::CoolantState::Off,
+            program_stop: crate::cam::toolpath::ProgramStop::None,
+        };
+        // Corner of the box: 9 mm off the axis in y and z → 12.7 mm > r 10.
+        assert_eq!(check_tip_vs_stock(&rapid(dvec3(5.0, 9.0, 29.0)), &bar), None);
+        assert_eq!(check_tip_vs_stock(&rapid(dvec3(5.0, 6.0, 27.0)), &bar), Some(CollisionKind::RapidInsideStock));
+        // A turned block likewise: its box corner is air.
+        let turned = StockBox::from_oriented_box(
+            dvec3(0.0, 0.0, 0.0),
+            DVec3::X,
+            dvec3(0.0, 1.0, 1.0).normalize(),
+            dvec3(0.0, -1.0, 1.0).normalize(),
+            dvec3(10.0, 10.0, 10.0),
+        );
+        let corner = turned.aabb.max - DVec3::splat(0.5);
+        assert!(crate::geometry::spatial_query::aabb_contains(&turned.aabb, corner));
+        assert_eq!(check_tip_vs_stock(&rapid(corner), &turned), None);
+        assert_eq!(check_tip_vs_stock(&rapid(DVec3::ZERO), &turned), Some(CollisionKind::RapidInsideStock));
     }
 
     fn stock() -> StockBox {

@@ -157,6 +157,10 @@ This page lists every limitation the code shows.
   and is blocked.
 - The machine is only taken into account as table, spindle nose and work
   envelope, not as a complete machine model.
+- In turned 3+1 setups the simulation checks along the setup's tool axis.
+  Table and work envelope do not turn with it. If the axis centre is not
+  known, the check against table and work envelope is skipped there (as in
+  the export).
 
 ## Platform
 

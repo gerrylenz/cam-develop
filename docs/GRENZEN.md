@@ -168,9 +168,6 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   des Setups. Tisch und Arbeitsraum drehen dabei nicht mit. Ist die Achsmitte
   nicht bekannt, entfällt dort die Prüfung gegen Tisch und Arbeitsraum (wie
   beim Export).
-- Ein Rundstab gilt für die Simulation als sein umschließender Quader:
-  Eilgänge knapp neben dem runden Rohteil können als „im Rohteil“ gemeldet
-  werden, solange noch kein Restmaterial-Höhenfeld vorliegt.
 
 ## Plattform
 
