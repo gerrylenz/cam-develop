@@ -1597,6 +1597,8 @@ impl CamApplication {
                 self.state.last_path = Some(path);
                 let pose = self.import_pose.take();
                 let note = self.import_note.take();
+                // A fresh import (not a re-pose: those carry their note).
+                let fresh = note.is_none();
                 let msg = self.state.apply_import(document, scene, pose);
                 self.state.viewport.fit_scene(&self.state.scene, 1.0);
                 self.state.status = match note {
@@ -1606,8 +1608,16 @@ impl CamApplication {
                 if self.state.pending_project.is_some() {
                     // Project load: part back to its place, then the stored plan.
                     self.state.finish_project_load();
-                } else if self.auto_plan_after_import && !msg.starts_with(&t!("state.recognition_error", err = "")) {
-                    self.pending_auto_plan = true;
+                } else {
+                    let plan = self.auto_plan_after_import && !msg.starts_with(&t!("state.recognition_error", err = ""));
+                    // A shaft: first the question whether it goes on the
+                    // rotary axis (the plan then follows its new pose).
+                    match fresh.then(|| crate::app::part_pose::shaft_mount_offer(&self.state)).flatten() {
+                        Some(clamp_len) => {
+                            self.state.mount_offer = Some(crate::app::state::MountOffer { clamp_len, auto_plan: plan });
+                        }
+                        None => self.pending_auto_plan |= plan,
+                    }
                 }
                 self.importing = false;
                 self.import_rx = None;
@@ -2371,6 +2381,19 @@ impl CamApplication {
         );
         error_modal::show(ctx, &mut self.state);
         error_modal::show_rerecognize_confirm(ctx, &mut self.state);
+        if let Some(yes) = error_modal::show_mount_offer(ctx, &mut self.state) {
+            let offer = self.state.mount_offer.take();
+            if yes {
+                if let Some(o) = offer {
+                    self.state.mount_clamp_len = o.clamp_len;
+                }
+                let mut dialogs = crate::app::commands::NativeDialogs;
+                let mut cctx = crate::app::commands::CommandCtx::new(&mut dialogs, self.importing);
+                crate::app::commands::run("part.mount_rotary", &mut self.state, &mut cctx);
+            } else if offer.is_some_and(|o| o.auto_plan) {
+                self.pending_auto_plan = true;
+            }
+        }
         crate::ui::op_window::show(ctx, &mut self.state);
         crate::ui::tool_table::show(ctx, &mut self.state);
         crate::ui::setup_window::show(ctx, &mut self.state);

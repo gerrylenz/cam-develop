@@ -96,6 +96,9 @@ pub struct AppState {
     pub test_part_on_axis: bool,
     /// Setup → Achsen: length of the part inside the jaws and which end.
     pub mount_clamp_len: f64,
+    /// After an import: a shaft found, „auf die 4. Achse spannen?“ is asked
+    /// (`ui::error_modal::show_mount_offer`).
+    pub mount_offer: Option<MountOffer>,
     pub mount_flip: bool,
     /// „Futter ausrichten“: the chuck is moved with the 3-axis gizmo.
     pub chuck_align: bool,
@@ -196,6 +199,7 @@ impl AppState {
             #[cfg(test)]
             test_part_on_axis: false,
             mount_clamp_len: 0.0,
+            mount_offer: None,
             mount_flip: false,
             chuck_align: false,
             sim_turn: Default::default(),
@@ -885,6 +889,7 @@ impl AppState {
         self.error = None;
         self.show_error_modal = false;
         self.error_title = None;
+        self.mount_offer = None;
     }
 
     /// A planning notice in the modal (titled, without the import wording).
@@ -952,6 +957,15 @@ pub fn translate_workpiece_xy(
     cam_engine.workpiece_xy += glam::DVec2::new(dx, dy);
 }
 
+
+/// The question after importing a shaft: clamp it on the rotary axis?
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MountOffer {
+    /// Clamp length it would go in with [mm].
+    pub clamp_len: f64,
+    /// The Auto-Plan after the import waits for the answer.
+    pub auto_plan: bool,
+}
 
 /// How a stock was made: by the Rohteil dialog (its values then), around the
 /// whole model, or around the selection — each with its allowance [mm].

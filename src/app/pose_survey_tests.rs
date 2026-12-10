@@ -1505,6 +1505,53 @@ fn engraving_survey() {
     }
 }
 
+/// 2026-12-10: after the import a shaft (wrapped features, or the largest
+/// face a cylinder) is offered for the rotary axis when its chuck stands on
+/// the table — a block is not, nor without a rotary axis; the clamp length
+/// one that fits (none entered: the jaws' length). Taken: clamped, G54 on
+/// the axis, no offer any more.
+#[test]
+fn a_shaft_is_offered_for_the_rotary_axis_after_import() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let with_axis = |rel: &str, axis: bool| {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
+        load_with(&p, None, |s| {
+            if axis {
+                s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+                    name: RotaryAxisName::A,
+                    axis_machine: DVec3::X,
+                    limits_deg: Some((-180.0, 180.0)),
+                    center_wcs: None,
+                    reversed: false,
+                    chuck: Some(chuck),
+                });
+                s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+            }
+        })
+        .unwrap()
+    };
+    for rel in ["testdata/wrap_cylinder.step", "testdata/engraved_cylinder.step"] {
+        let s = with_axis(rel, true);
+        assert_eq!(crate::app::part_pose::shaft_mount_offer(&s), Some(30.0), "{rel}");
+        assert!(with_axis(rel, false).cam_engine.machine_kinematics.part_off_axis);
+        assert_eq!(crate::app::part_pose::shaft_mount_offer(&with_axis(rel, false)), None, "{rel} without an axis");
+    }
+    assert_eq!(crate::app::part_pose::shaft_mount_offer(&with_axis("testdata/box.step", true)), None);
+    // Taken: the command clamps it (as the window's „Ja“ does).
+    let mut s = with_axis("testdata/wrap_cylinder.step", true);
+    s.mount_clamp_len = crate::app::part_pose::shaft_mount_offer(&s).unwrap();
+    let mut d = NoDialogs;
+    crate::app::commands::run("part.mount_rotary", &mut s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    let (path, pose, _) = s.pending_reimport.take().expect("re-pose queued");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+    s.apply_import(doc, scene, Some(pose));
+    assert!(!s.cam_engine.machine_kinematics.part_off_axis);
+    let g54 = s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54).origin;
+    assert!(g54.y.abs() < 1e-6 && (g54.z - 80.0).abs() < 1e-6, "G54 {g54:?}");
+    assert_eq!(crate::app::part_pose::shaft_mount_offer(&s), None);
+}
+
 /// Accepted 2026-12-06: „Auf 4. Achse spannen“ — the part's axis on the
 /// rotary axis at the entered height, `clamp_len` in the jaws, G54 on the
 /// axis at the free end face, the axis centre known (no „Achsmitte

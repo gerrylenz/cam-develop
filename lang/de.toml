@@ -710,6 +710,10 @@ model_kept = "Das zuvor geladene Modell bleibt erhalten."
 rerecognize_title = "Features neu erkennen?"
 rerecognize_body = "Der vorhandene Plan ({n_ops} Operationen, {n_paths} Bahnen) wird verworfen,\nweil die Operationen auf die bisherigen Features verweisen."
 rerecognize_confirm = "Neu erkennen und Plan verwerfen"
+mount_offer_title = "Welle erkannt"
+mount_offer_body = "Das Teil sieht aus wie eine Welle. Auf die 4. Achse spannen?\nEs kommt ins Futter ({clamp_len} mm eingespannt), der Nullpunkt G54 auf die Achsmitte an der freien Stirnseite.\nEinspannlänge und Seite lassen sich unter Setup → Achsen ändern."
+mount_offer_yes = "Auf 4. Achse spannen"
+mount_offer_no = "Auf dem Tisch lassen"
 
 [status_bar]
 importing = "Import…"

@@ -82,3 +82,28 @@ pub fn show_rerecognize_confirm(ctx: &egui::Context, state: &mut AppState) {
         state.rerecognize_features(false);
     }
 }
+
+/// After importing a shaft: clamp it on the rotary axis? `Some(answer)`
+/// once answered (the caller takes `state.mount_offer`).
+pub fn show_mount_offer(ctx: &egui::Context, state: &mut AppState) -> Option<bool> {
+    let offer = state.mount_offer?;
+    let mut answer = None;
+    egui::Window::new(t!("error_modal.mount_offer_title"))
+        .id(egui::Id::new("mount_offer"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(t!("error_modal.mount_offer_body", clamp_len = format!("{:.1}", offer.clamp_len)));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(t!("error_modal.mount_offer_yes")).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button(t!("error_modal.mount_offer_no")).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+    answer
+}

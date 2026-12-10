@@ -710,6 +710,10 @@ model_kept = "The previously loaded model is kept."
 rerecognize_title = "Recognize features again?"
 rerecognize_body = "The existing plan ({n_ops} operations, {n_paths} toolpaths) will be discarded,\nbecause the operations refer to the previous features."
 rerecognize_confirm = "Recognize again and discard plan"
+mount_offer_title = "Shaft found"
+mount_offer_body = "The part looks like a shaft. Clamp it on the 4th axis?\nIt goes into the chuck ({clamp_len} mm clamped), the zero G54 onto the axis centre at the free end face.\nClamp length and end can be changed under Setup → Axes."
+mount_offer_yes = "Clamp on 4th axis"
+mount_offer_no = "Leave on the table"
 
 [status_bar]
 importing = "Importing…"

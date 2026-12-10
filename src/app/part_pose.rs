@@ -235,6 +235,36 @@ pub fn mount_on_rotary_pose(
     ))
 }
 
+/// After a fresh import (2026-12-10): a shaft — wrapped features in its
+/// mantle, or its largest face a cylinder — with a rotary axis whose chuck
+/// stands on the table and the part not yet clamped: the clamp length it
+/// would go in with (the one entered, else the jaws' length, else half of
+/// it). `None`: nothing to offer.
+pub fn shaft_mount_offer(state: &AppState) -> Option<f64> {
+    use crate::cam::machine_kinematics::RotaryConfig;
+    let RotaryConfig::Configured(axis) = state.cam_engine.machine_kinematics.rotary else {
+        return None;
+    };
+    if state.cam.rotary_mount.is_some() {
+        return None;
+    }
+    let chuck = axis.chuck.filter(|c| c.is_valid() && c.on_table)?;
+    let doc = state.document.as_ref()?;
+    let wrapped = state.cam_engine.features.iter().any(|f| f.kind == crate::cam::FeatureKind::Wrapped);
+    let round = doc
+        .bodies
+        .iter()
+        .flat_map(|b| b.faces.iter())
+        .max_by(|a, b| a.area.partial_cmp(&b.area).unwrap_or(std::cmp::Ordering::Equal))
+        .is_some_and(|f| f.cylinder_axis.is_some_and(|a| a.length_squared() > 0.5));
+    if !(wrapped || round) {
+        return None;
+    }
+    [state.mount_clamp_len, chuck.jaw_len, 0.5 * chuck.jaw_len]
+        .into_iter()
+        .find(|&l| mount_on_rotary_pose(state, l, state.mount_flip).is_ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
