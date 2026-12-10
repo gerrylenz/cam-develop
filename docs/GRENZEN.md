@@ -23,6 +23,10 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - Nuten, Taschen und Ringnuten auf dem Mantel einer Welle, höchstens 10 mm
     tief, mit einem Boden konzentrisch zur Achse
   - nur mit Schaftfräser, die Werkzeugachse zeigt immer durch die Drehachse
+  - an den Seitenwänden (längs der Achse) bleibt etwas Material stehen: in der
+    Ecke am Boden bei einer Welle Ø50 rund 0,75 mm hoch mit Fräser Ø12, 0,2 mm
+    mit Ø6 und 0,05 mm mit Ø3, darüber ein schmaler Keil, der nach außen
+    breiter wird; für genaue Seitenwände einen kleinen Fräser nehmen
   - die Welle muss auf der Drehachse gespannt und die Achsmitte bekannt sein
   - ist die Welle nicht gespannt, plant der Auto-Plan diese Features nicht und
     weist darauf hin

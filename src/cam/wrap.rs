@@ -1000,6 +1000,41 @@ mod tests {
         assert!(worst <= 3.0, "floor left uncut: {worst}");
     }
 
+    /// The tool's body (a flat end mill, its axis radial) against the radial
+    /// side walls: no wall point from the floor up comes inside it. The arc
+    /// r/ρ is on the safe side: at the tip's height the wall stands
+    /// ρ·tan(r/ρ) ≥ r beside the tool axis.
+    #[test]
+    fn tool_body_stays_off_the_radial_walls() {
+        let w = axis();
+        let g = pocket_geom();
+        for r in [1.5, 3.0, 6.0] {
+            let pts = wrap_toolpath(&g, &w, &WrapCut { tool_radius: r, ..cut() }, None).unwrap();
+            let mut gap = f64::INFINITY;
+            for s in pts.windows(2).filter(|s| s[1].motion == crate::cam::toolpath::MotionType::Feed) {
+                for t in [0.5, 1.0] {
+                    let tip = s[0].position.lerp(s[1].position, t);
+                    let (a0, a1) = (s[0].rotary_deg.unwrap(), s[1].rotary_deg.unwrap());
+                    let dir = w.tool_axis_at(a0 + (a1 - a0) * t);
+                    let u = w.cylindrical(tip).0;
+                    for wall in [30f64, 150.0] {
+                        for k in 0..=400 {
+                            let d = w.point_at(u, wall.to_radians(), 23.5 + 0.01 * k as f64) - tip;
+                            let h = d.dot(dir);
+                            if h >= 0.0 {
+                                gap = gap.min((d - dir * h).length() - r);
+                            }
+                        }
+                    }
+                }
+            }
+            let expect = 23.5 * (r / 23.5f64).tan() - r;
+            println!("r {r}: gap {gap:.4} mm, calculated {expect:.4}");
+            assert!(gap > -0.003, "r {r}: {gap} mm into the wall");
+            assert!((gap - expect).abs() < 0.01, "r {r}: gap {gap}, calculated {expect}");
+        }
+    }
+
     /// A ring groove all round: one turn plus overlap, the angle continuous
     /// (no unwinding), and the groove cleared across the seam.
     #[test]

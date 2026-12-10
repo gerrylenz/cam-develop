@@ -23,6 +23,10 @@ This page lists every limitation the code shows.
   - slots, pockets and ring grooves on the surface of a shaft, at most 10 mm
     deep, with a floor concentric with the axis
   - end mills only; the tool axis always points through the rotary axis
+  - some material is left at the side walls (along the axis): in the corner at
+    the floor, on a Ø50 shaft, about 0.75 mm high with a Ø12 cutter, 0.2 mm
+    with Ø6 and 0.05 mm with Ø3, and above it a thin wedge that widens
+    outwards; use a small cutter for accurate side walls
   - the shaft must be clamped on the rotary axis and the axis centre known
   - if the shaft is not clamped, the auto plan leaves these features out and
     says so
