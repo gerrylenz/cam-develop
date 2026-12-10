@@ -1879,6 +1879,75 @@ fn clamped_bar_gets_round_stock_along_the_axis() {
     assert!(center.y.abs() < 1e-6 && (center.z - 80.0).abs() < 1e-6, "on the rotary axis: {center:?}");
 }
 
+/// 2026-12-10: a stock made before clamping is not lost — after the re-import
+/// on the A axis it is made again the same way round the part in its new
+/// pose (the dialog's round stock now along the axis); a stock round the
+/// whole model likewise.
+#[test]
+fn stock_made_before_clamping_is_made_again_on_the_axis() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use crate::cam::stock::StockShape;
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -150.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
+    let setup = |s: &mut AppState| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: Some((-180.0, 180.0)),
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+    };
+    let clamp = |s: &mut AppState| -> String {
+        let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(s, 10.0, false).unwrap();
+        assert!(s.request_repose(change, |_| true));
+        s.pending_mount = Some(mount);
+        let (path, pose, _) = s.pending_reimport.take().unwrap();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+        s.apply_import(doc, scene, Some(pose))
+    };
+
+    // Rohteil dialog, round, before clamping.
+    let mut s = load_with(&p, None, |s| {
+        setup(s);
+        s.stock_spec = crate::cam::stock_spec::StockSpec {
+            form: crate::cam::stock_spec::StockForm::Round,
+            radial: 1.0,
+            z_neg: 0.0,
+            z_pos: 2.0,
+            ..Default::default()
+        };
+    })
+    .unwrap();
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    assert!(s.cam.stock.is_some());
+    let msg = clamp(&mut s);
+    let st = s.cam.stock.clone().unwrap_or_else(|| panic!("stock lost on clamping: {msg}"));
+    let StockShape::Cylinder { center, radius, axis, .. } = st.shape else { panic!("{:?}", st.shape) };
+    assert_eq!(axis, DVec3::X, "round stock along the rotary axis");
+    assert!((radius - 26.0).abs() < 0.05, "Ø50 bar + 1 mm: r {radius}");
+    assert!(center.y.abs() < 1e-6 && (center.z - 80.0).abs() < 1e-6, "on the rotary axis: {center:?}");
+    assert!(msg.contains(&t!("state.restocked").to_string()), "{msg}");
+
+    // Stock round the whole model (2 mm), before clamping.
+    let mut s = load_with(&p, None, setup).unwrap();
+    crate::app::commands::run("stock.from_model", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    assert!(s.cam.stock.is_some(), "{}", s.status);
+    let msg = clamp(&mut s);
+    let st = s.cam.stock.clone().unwrap_or_else(|| panic!("stock lost on clamping: {msg}"));
+    let part = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+    assert!((st.aabb.min - (part.min - DVec3::splat(2.0))).abs().max_element() < 0.05, "{:?} vs {part:?}", st.aabb);
+    assert!((st.aabb.max - (part.max + DVec3::splat(2.0))).abs().max_element() < 0.05, "{:?} vs {part:?}", st.aabb);
+
+    // No stock before: none after.
+    let mut s = load_with(&p, None, setup).unwrap();
+    clamp(&mut s);
+    assert!(s.cam.stock.is_none());
+}
+
 /// Rotary view (accepted 2026-12-07): the chuck turns the view by hand in
 /// every tab; selecting an operation, setup or feature turns it to their A
 /// position; without a rotary axis nothing turns.

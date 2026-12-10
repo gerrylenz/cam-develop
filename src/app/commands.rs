@@ -937,6 +937,7 @@ fn stock_status(s: &AppState, prefix: &str, fallback: &str) -> String {
 fn r_stock_selection(s: &mut AppState, _: &mut CommandCtx) {
     match s.cam.set_stock_from_selection(&mut s.scene, 2.0) {
         Ok(_) => {
+            s.stock_origin = Some(crate::app::state::StockOrigin::Selection { margin: 2.0 });
             s.meshes_dirty = true;
             s.status = stock_status(s, t!("commands.stock_from_selection"), t!("commands.stock_from_selection_done"));
         }
@@ -950,6 +951,7 @@ fn r_stock_model(s: &mut AppState, _: &mut CommandCtx) {
     };
     match s.cam.set_stock_from_aabb(&mut s.scene, bb, 2.0) {
         Ok(_) => {
+            s.stock_origin = Some(crate::app::state::StockOrigin::Model { margin: 2.0 });
             s.meshes_dirty = true;
             s.status = stock_status(s, t!("commands.stock_created"), t!("commands.stock_created"));
         }
@@ -968,12 +970,14 @@ pub(crate) fn create_stock_from_spec(s: &mut AppState) -> Result<(), String> {
     let bb = stock_aabb_from_model(s).ok_or(t!("commands.no_model_aabb"))?;
     let spec = s.stock_spec.clone();
     s.cam.set_stock_from_spec(&mut s.scene, bb, &spec)?;
+    s.stock_origin = Some(crate::app::state::StockOrigin::Dialog(spec));
     s.meshes_dirty = true;
     s.status = stock_status(s, t!("commands.stock_created"), t!("commands.stock_created"));
     Ok(())
 }
 fn r_stock_clear(s: &mut AppState, _: &mut CommandCtx) {
     s.cam.clear_stock(&mut s.scene);
+    s.stock_origin = None;
     s.status = t!("commands.stock_removed").into();
     s.meshes_dirty = true;
 }

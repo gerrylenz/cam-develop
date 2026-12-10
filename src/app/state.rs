@@ -156,6 +156,11 @@ pub struct AppState {
     /// Rohteil-Dialog: last values (kept over a restart) and the open dialog.
     pub stock_spec: crate::cam::stock_spec::StockSpec,
     pub stock_dialog: Option<crate::ui::stock_dialog::StockDialog>,
+    /// How the current stock was made (`None`: not by a command, e.g. from a
+    /// project file) — to make it again around the part in a new pose.
+    pub stock_origin: Option<StockOrigin>,
+    /// The stock to make again once the queued re-import (new pose) is done.
+    pub pending_restock: Option<StockOrigin>,
     /// Phase 14.10 — Restbearbeitung panel state (UI only; shell card, not Window).
     pub rest_window: crate::ui::rest_machining_window::RestMachiningWindowState,
     /// Restbearbeitung panel width / height (shell card).
@@ -222,6 +227,8 @@ impl AppState {
             show_setup_window: false,
             stock_spec: crate::cam::stock_spec::StockSpec::default(),
             stock_dialog: None,
+            stock_origin: None,
+            pending_restock: None,
             rest_window: crate::ui::rest_machining_window::RestMachiningWindowState::default(),
             rest_panel_width: 860.0,
             rest_panel_height: 560.0,
@@ -718,6 +725,12 @@ impl AppState {
                 }
             }
         }
+        // Re-posed part (clamped, laid down, turned): its stock again, now
+        // that the part sits where it goes.
+        if let Some(origin) = self.pending_restock.take() {
+            let msg = self.restock(origin);
+            out.push_str(&format!(" · {msg}"));
+        }
         out
     }
 
@@ -763,7 +776,44 @@ impl AppState {
         }
         self.status = format!("{} …", change.note);
         self.pending_reimport = Some((path, change.pose, change.note));
+        // The stock goes with the old pose; it is made again the same way
+        // round the part in the new one (round stock then on the rotary axis).
+        self.pending_restock = self
+            .cam
+            .stock
+            .as_ref()
+            .map(|_| self.stock_origin.clone().unwrap_or_else(|| StockOrigin::Dialog(self.stock_spec.clone())));
         true
+    }
+
+    /// Make the stock of `origin` again round the part as it lies now.
+    /// Returns the status addition.
+    fn restock(&mut self, origin: StockOrigin) -> String {
+        let Some(bb) = crate::app::commands::stock_aabb_from_model(self) else {
+            return t!("state.restock_failed", err = t!("commands.no_model_aabb"));
+        };
+        let made = match &origin {
+            StockOrigin::Dialog(spec) => self.cam.set_stock_from_spec(&mut self.scene, bb, spec).map(|_| ()),
+            // The selection belonged to the old model: the whole part instead.
+            StockOrigin::Model { margin } | StockOrigin::Selection { margin } => {
+                self.cam.set_stock_from_aabb(&mut self.scene, bb, *margin).map(|_| ()).map_err(|e| e.to_string())
+            }
+        };
+        match made {
+            Ok(()) => {
+                self.meshes_dirty = true;
+                let msg = match origin {
+                    StockOrigin::Selection { .. } => t!("state.restocked_from_model"),
+                    _ => t!("state.restocked"),
+                };
+                self.stock_origin = Some(match origin {
+                    StockOrigin::Selection { margin } => StockOrigin::Model { margin },
+                    o => o,
+                });
+                msg.into()
+            }
+            Err(e) => t!("state.restock_failed", err = e),
+        }
     }
 
     /// After a STEP import (recognition done, in file coordinates): the
@@ -823,6 +873,7 @@ impl AppState {
         self.document = Some(document);
         self.scene = scene;
         let _ = self.cam.reset_for_new_document(&mut self.scene);
+        self.stock_origin = None;
         self.cam_engine.clear();
         self.cam_engine.workpiece_xy = glam::DVec2::ZERO;
         self.viewport.fitted_once = false;
@@ -889,3 +940,12 @@ pub fn translate_workpiece_xy(
     cam_engine.workpiece_xy += glam::DVec2::new(dx, dy);
 }
 
+
+/// How a stock was made: by the Rohteil dialog (its values then), around the
+/// whole model, or around the selection — each with its allowance [mm].
+#[derive(Debug, Clone, PartialEq)]
+pub enum StockOrigin {
+    Dialog(crate::cam::stock_spec::StockSpec),
+    Model { margin: f64 },
+    Selection { margin: f64 },
+}

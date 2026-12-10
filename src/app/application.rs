@@ -1617,6 +1617,7 @@ impl CamApplication {
                 self.state.show_error_modal = true;
                 self.state.status = t!("app.import_failed", message = &message);
                 self.state.pending_project = None;
+                self.state.pending_restock = None;
                 self.importing = false;
                 self.import_rx = None;
                 eprintln!("cam-develop: Import fehlgeschlagen: {message}");
