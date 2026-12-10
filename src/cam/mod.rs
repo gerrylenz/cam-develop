@@ -44,6 +44,7 @@ pub mod heightfield;
 pub mod identity_hash;
 pub mod job_identity;
 pub mod machine;
+pub mod mantle;
 pub mod machine_kinematics;
 #[cfg(test)]
 mod machine_kinematics_tests;

@@ -1310,6 +1310,10 @@ short = "Gew.-Bohren"
 label = "Abwickeln: Nut, Tasche oder Gravur im Mantel einer Welle 4-achsig simultan fräsen — die Drehachse dreht, das Werkzeug steht radial"
 short = "Abwickeln"
 
+[cmd."strat.mantle"]
+label = "Mantel abtragen: das Übermaß rund um eine Welle auf der 4. Achse abfräsen, Lage für Lage bis auf den Fertigdurchmesser — die Drehachse dreht, der Bereich der Futterbacken bleibt frei"
+short = "Mantel abtragen"
+
 [cmd."strat.engrave"]
 label = "Gravieren (Gravur-Feature: Mittellinie, Schaft-/Kegelfräser oder Stichel)"
 short = "Gravieren"
@@ -1543,6 +1547,7 @@ blocked_list = "Export gesperrt{clear}:\n• {list}"
 wrap_no_post = "4-Achs-simultan: der Postprozessor gibt die Drehachse nicht aus (Maschine → Drehachse)"
 wrap_frame = "4-Achs-simultan: die Bahn wird im Grundnullpunkt G54 ausgegeben, nicht in einem anderen"
 wrap_single = "Export gesperrt: Eine 4-Achs-Simultanbahn geht nur über „NC-Programm exportieren“. Nur dort wird die Drehachse gelöst und positioniert."
+mantle_missing = "Export gesperrt: Die Bahn beginnt am fertigen Mantel, aber „Mantel abtragen“ davor hat keine gültige Bahn. Bahnen neu berechnen."
 wrap_limits = "4-Achs-simultan: {axis}{angle} außerhalb der Achsgrenzen {lo}…{hi}°"
 no_tool_bound = "Export: kein Werkzeug gebunden"
 rpm_over_max = "Export gesperrt: {s} U/min über der Höchstdrehzahl {max} der Maschine"
@@ -2383,6 +2388,7 @@ chamfer = "Fase"
 engraving = "Gravur"
 freeform = "Freiform"
 wrapped = "Abgewickelt"
+mantle = "Mantel"
 other = "Sonstiges"
 
 [feature.origin]
@@ -2468,6 +2474,7 @@ engrave = "Gravieren"
 tap = "Gewindebohren"
 side_face = "Seitenplanen"
 wrap = "Abwickeln"
+mantle = "Mantel abtragen"
 
 [planning]
 no_tile_for_feature = "für dieses Feature gibt es keine Strategie-Kachel"
@@ -2564,6 +2571,7 @@ face = "Planfräsen vor Taschen, Konturen und Nuten — Material oben zuerst"
 drill = "Bohren auf der fertigen Oberfläche — Plan-, Räum-, Taschen- und Nutfräsen vorher"
 outer = "Außenkontur zuletzt — vorher bohren, solange das Teil fest gespannt ist"
 wall_bore = "Bohrung an der Taschenwand vor der Tasche — auf der ebenen Oberseite bohren, nicht auf der Stufe"
+mantle = "Das Übermaß auf dem Mantel muss vor den Nuten und Taschen darin weg"
 
 [planning.fits]
 face = "Planfräsen, Stock-Räumen, Adaptives Räumen, Seitenplanen"
@@ -2576,6 +2584,7 @@ chamfer = "Fasen"
 engrave = "Gravieren"
 freeform = "3D-Schruppen, 3D-Schlichten"
 wrapped = "Abwickeln"
+mantle = "Mantel abtragen"
 other = "keine Strategie-Kachel"
 
 [planning.tile]
@@ -2588,6 +2597,7 @@ chamfer = "Fasen"
 engrave = "Gravieren"
 threed = "3D-Schruppen oder 3D-Schlichten"
 wrap = "Abwickeln"
+mantle = "Mantel abtragen"
 
 [replan.kind]
 identity = "Identität"
@@ -2679,6 +2689,16 @@ ok = "Gewindefräsen: Helix in der Achse, Gewindefräser"
 ok = "3D-Schruppen: Ebenen um die Teilsilhouette und in offenen Taschen (B-Rep-Schnitte), adaptiv"
 no_bounds = "3D-Schruppen: Ausdehnung des Features unbekannt"
 axis = "3D-Schruppen: das Feature zeigt nicht zur Spindel (Normale {tilt}° zur Werkzeugachse) — Aufspannung mit passender Werkzeugachse wählen"
+
+[strategy.mantle]
+ok = "Mantel abtragen: Übermaß rund um die Drehachse in Lagen bis auf den Fertigdurchmesser"
+wrong_feature = "Mantel abtragen nur an einem Mantel — Feature ist {kind}"
+
+[mantle]
+name = "Mantel Ø{d} × {length}"
+no_stock = "kein Übermaß auf dem Mantel (Rohteil nicht größer als das Fertigteil)"
+no_cylinder = "keine Zylinderfläche um die Drehachse außerhalb der Futterbacken"
+note = "Mantel abtragen: {levels} Ebenen, {depth} mm Übermaß bis Ø{d}, Drehachse dreht simultan"
 
 [strategy.wrap]
 ok = "Abwickeln: Umriss um die Drehachse abgewickelt, Werkzeug radial, Drehachse dreht beim Schneiden"

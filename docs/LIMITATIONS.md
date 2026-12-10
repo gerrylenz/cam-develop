@@ -9,7 +9,17 @@ This page lists every limitation the code shows.
 
 - **3+1 axes as a rule.** While cutting, only X, Y and Z move. The single
   rotary axis (A, B or C) only positions and is then clamped.
-- **Simultaneous 4-axis only for wrapping:**
+- **Simultaneous 4-axis only on the surface of a shaft**, with mantle clearing
+  and wrapping.
+- **Mantle clearing:**
+  - only cylinders about the rotary axis; cones and free shapes are left
+  - about 4 mm distance is kept from the chuck jaws; what stands there and in
+    the jaws is not removed
+  - end mills only, no finishing pass
+  - the auto plan uses it only if the shaft has wrapped features; otherwise use
+    the tile
+  - a tube counts as a solid bar
+- **Wrapping:**
   - slots, pockets and ring grooves on the surface of a shaft, at most 10 mm
     deep, with a floor concentric with the axis
   - end mills only; the tool axis always points through the rotary axis

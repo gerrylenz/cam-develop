@@ -420,6 +420,7 @@ fn feature(
         outer_radius: outer,
         full_round,
         rings: merged,
+        mantle: None,
     });
     Some(f)
 }

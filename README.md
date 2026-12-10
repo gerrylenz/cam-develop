@@ -111,7 +111,7 @@ anlegen.
 - **Strategien** (einzeln auf markierte Features): Planfräsen, Stock-Räumen,
   Adaptives Räumen (trochoidal), Taschenfräsen, Konturfräsen, Nutfräsen,
   Bohren, Reiben, Gewindefräsen, Gewindebohren, Fasen, Gravieren, 3D-Schruppen,
-  3D-Schlichten, Abwickeln (4-Achs-simultan).
+  3D-Schlichten, Mantel abtragen und Abwickeln (4-Achs-simultan).
 - **Optionen je Operation:**
   - Schruppen und Schlichten, Aufmaß, Schlichtgänge an Boden und Wand
   - Eintauchen senkrecht, per Rampe oder Helix; An- und Abfahren auf Bogen
@@ -169,6 +169,12 @@ anlegen.
   Bereichen; Zustellung auch aus der Rauhtiefe. Mit Kugel-, Torus- oder
   Schaftfräser. Nach einem 3D-Schruppen fährt es über dem Material ein, das
   das Schruppen stehen gelassen hat.
+- **Mantel abtragen (4-Achs-simultan):** fräst das Übermaß rund um eine Welle
+  auf der 4. Achse ab, Lage für Lage bis auf den Fertigdurchmesser, bei
+  abgesetzten Wellen je Absatz. Bei einem Quader fallen zuerst die Ecken, die
+  letzte Lage geht rundum. Der Bereich an den Futterbacken bleibt stehen. Der
+  Auto-Plan setzt es vor das Abwickeln; die Nuten beginnen dann am fertigen
+  Mantel.
 - **Abwickeln (4-Achs-simultan):** Nuten, Taschen und Ringnuten auf dem Mantel
   einer Welle. Die Drehachse dreht beim Schneiden mit, der Schaftfräser steht
   immer senkrecht auf dem Mantel. Lage für Lage mit Pendelrampe, innerhalb der
@@ -369,7 +375,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 
 | Bereich | Grenze |
 |---|---|
-| Achsen | 3+1 mit einer Drehachse; 4-Achs-simultan nur beim Abwickeln auf dem Mantel einer Welle; keine 5 Achsen |
+| Achsen | 3+1 mit einer Drehachse; 4-Achs-simultan nur auf dem Mantel einer Welle (Mantel abtragen, Abwickeln); keine 5 Achsen |
 | Verfahren | nur Fräsen; kein Drehen, Erodieren, Blech |
 | Import | nur STEP als CAD-Format |
 | Bahnen | 2,5D plus 3D-Schruppen in Ebenen und 3D-Schlichten (3-achsig, nur senkrechte Werkzeugachse) |

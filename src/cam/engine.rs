@@ -883,7 +883,7 @@ impl CamEngine {
                 }
                 created += 1;
             }
-        } else if strategy == OperationKind::Wrapping {
+        } else if matches!(strategy, OperationKind::Wrapping | OperationKind::MantleClearing) {
             // Abwickeln: about the machine's rotary axis, with the largest
             // end mill that fits the narrowest width and reaches the depth.
             let setup = self.selected_setup;
@@ -904,7 +904,12 @@ impl CamEngine {
                     refused.push(format!("{}: {e}", feat.name));
                     continue;
                 }
-                let width = feat.dimensions.primary.min(feat.dimensions.secondary);
+                // A mantle open at an end: the tool may be wider than it is long,
+                // not wider than the shaft.
+                let width = match feat.wrap.as_ref() {
+                    Some(g) if g.mantle.is_some_and(|m| m.0 || m.1) => 1.8 * g.floor_radius,
+                    _ => feat.dimensions.primary.min(feat.dimensions.secondary),
+                };
                 let depth = feat.dimensions.depth;
                 let tool = tools
                     .iter()
@@ -1523,7 +1528,118 @@ impl CamEngine {
             crate::cam::stock::StockShape::Cylinder { axis: sa, center, .. } if sa.cross(dir).length() < 1e-6 && dist(*center) < 1e-6 => None,
             _ => crate::cam::wrap::MaterialMap::for_feature(&geom, &axis, 30.0, |o, d| s.ray_solid_interval(o, d).map(|(_, t1)| t1)),
         });
-        Ok(crate::cam::wrap::WrapJob { geom, axis, stock_radius, limits_deg, material })
+        let cleared = self.mantle_cut_before(feature);
+        let stock_span = geom.mantle.and(stock).map(|s| {
+            let at = |p: DVec3| (p - point).dot(dir);
+            let (a, b) = (at(s.aabb.min), at(s.aabb.max));
+            (a.min(b), a.max(b))
+        });
+        Ok(crate::cam::wrap::WrapJob { geom, axis, stock_radius, limits_deg, material, stock_span, cleared })
+    }
+
+    /// The tightest mantle an operation before the one on `feature` cuts over
+    /// the feature's whole length.
+    fn mantle_cut_before(&self, feature: &CamFeature) -> Option<crate::cam::wrap::ClearedMantle> {
+        let g = feature.wrap.as_ref()?;
+        let own = self.operations.iter().find(|o| o.enabled && o.feature_id == feature.id)?.id;
+        let end = self.operation_order.iter().position(|id| *id == own)?;
+        let range = |g: &crate::cam::feature::WrapGeom, o: &crate::cam::feature::WrapGeom| {
+            g.rings.iter().flatten().map(|p| (g.axis_point + g.axis_dir * p.0 - o.axis_point).dot(o.axis_dir)).fold(
+                (f64::INFINITY, f64::NEG_INFINITY),
+                |a, u| (a.0.min(u), a.1.max(u)),
+            )
+        };
+        self.operation_order[..end]
+            .iter()
+            .filter_map(|id| self.operation(*id))
+            .filter(|o| o.enabled && o.kind == OperationKind::MantleClearing && o.feasibility != FeasibilityStatus::Infeasible)
+            .filter_map(|o| {
+                let m = self.feature(o.feature_id)?.wrap.as_ref()?;
+                let (a, b) = range(g, m);
+                let (ma, mb) = range(m, m);
+                let over = a >= ma - 1e-3 && b <= mb + 1e-3 && m.floor_radius >= g.outer_radius - 1e-3;
+                over.then_some(crate::cam::wrap::ClearedMantle { radius: m.floor_radius, op: o.id })
+            })
+            .min_by(|a, b| a.radius.total_cmp(&b.radius))
+    }
+
+    /// Mantel abtragen: one operation for each cylinder of the shaft with
+    /// stock over it, the largest first; those planned before are replaced.
+    /// Returns what was planned or why nothing was.
+    pub fn plan_mantles(
+        &mut self,
+        tools: &[CuttingToolSpec],
+        stock: &StockBox,
+        spans: &[(crate::cam::mantle::Span, crate::scene::object_id::BodyId, FaceId)],
+        axis: &crate::cam::wrap::WrapAxis,
+    ) -> Result<String, String> {
+        let old: Vec<FeatureId> = self.features.iter().filter(|f| f.kind == crate::cam::feature::FeatureKind::Mantle).map(|f| f.id).collect();
+        let gone: Vec<OperationId> = self.operations.iter().filter(|o| old.contains(&o.feature_id)).map(|o| o.id).collect();
+        self.operations.retain(|o| !gone.contains(&o.id));
+        for s in &mut self.setups {
+            s.operation_ids.retain(|id| !gone.contains(id));
+        }
+        self.features.retain(|f| !old.contains(&f.id));
+        self.recompute_order();
+        let tau = std::f64::consts::TAU;
+        let mut fids = Vec::new();
+        let mut done: Vec<crate::cam::mantle::Span> = Vec::new();
+        for (s, body, face) in spans {
+            let geom = crate::cam::feature::WrapGeom {
+                axis_point: axis.point,
+                axis_dir: axis.dir,
+                e1: axis.e1,
+                floor_radius: s.radius,
+                outer_radius: s.radius,
+                full_round: true,
+                rings: vec![vec![(s.from, 0.0), (s.to, 0.0), (s.to, tau), (s.from, tau)]],
+                mantle: Some(s.free),
+            };
+            let at = |u: f64| axis.point + axis.dir * u;
+            let (a, b) = (at(s.from), at(s.to));
+            let side = DVec3::new(
+                (1.0 - axis.dir.x * axis.dir.x).max(0.0).sqrt(),
+                (1.0 - axis.dir.y * axis.dir.y).max(0.0).sqrt(),
+                (1.0 - axis.dir.z * axis.dir.z).max(0.0).sqrt(),
+            ) * s.radius;
+            let bounds = crate::geometry::bounding_box::Aabb { min: a.min(b) - side, max: a.max(b) + side };
+            let mut f = CamFeature::pocket(
+                FeatureId(self.ids.next()),
+                t!("mantle.name", d = format!("{:.1}", 2.0 * s.radius), length = format!("{:.1}", s.to - s.from)),
+                *body,
+                *face,
+                at(0.5 * (s.from + s.to)) + axis.up * s.radius,
+                axis.up,
+                s.to - s.from,
+                tau * s.radius,
+                0.0,
+                Some(bounds),
+                1.0,
+            );
+            f.kind = crate::cam::feature::FeatureKind::Mantle;
+            f.wrap = Some(geom);
+            // Stock over it, after the larger ones planned before.
+            let top = match done.iter().filter(|o| o.from <= s.from + 1e-6 && o.to >= s.to - 1e-6).map(|o| o.radius).reduce(f64::min) {
+                Some(r) => r,
+                None => self.wrap_job(&f, Some(stock))?.layer_top(0.0),
+            };
+            let depth = top - s.radius;
+            if depth < 0.05 {
+                continue;
+            }
+            f.dimensions = crate::cam::feature::FeatureDimensions { primary: s.to - s.from, secondary: tau * s.radius, depth };
+            fids.push(f.id);
+            self.features.push(f);
+            done.push(*s);
+        }
+        if fids.is_empty() {
+            return Err(t!("mantle.no_stock").into());
+        }
+        let msg = self.run_scoped_plan_ex(tools, DVec3::ZERO, Some(stock), &fids, OperationKind::MantleClearing, None);
+        // Without an operation (no tool) a mantle is no use in the list.
+        let unused: Vec<FeatureId> = fids.iter().copied().filter(|f| !self.operations.iter().any(|o| o.feature_id == *f)).collect();
+        self.features.retain(|f| !unused.contains(&f.id));
+        if unused.len() == fids.len() { Err(msg) } else { Ok(msg) }
     }
 
     fn job_for_op(
@@ -1604,7 +1720,7 @@ impl CamEngine {
             if op.kind == OperationKind::SideFacing {
                 job.stock_solid = stock.cloned();
             }
-            if op.kind == OperationKind::Wrapping {
+            if matches!(op.kind, OperationKind::Wrapping | OperationKind::MantleClearing) {
                 job.wrap = self.wrap_job(feature, stock).ok();
             }
             // Round stock: the generators clear / filter on its circle.

@@ -171,7 +171,7 @@ pub fn formula_ae(op: &CamOperation, d: f64) -> Option<(f64, &'static str)> {
         OperationKind::ContourMilling => Some((d, t!("cutting.ae.contour"))),
         OperationKind::SlotMilling => Some((d, t!("cutting.ae.full_slot"))),
         // Abwickeln: each layer's centre line is a full slot.
-        OperationKind::Wrapping => Some((d, t!("cutting.ae.full_slot"))),
+        OperationKind::Wrapping | OperationKind::MantleClearing => Some((d, t!("cutting.ae.full_slot"))),
         OperationKind::StockClearing => Some((d, t!("cutting.ae.stock_clearing"))),
         _ => None,
     }

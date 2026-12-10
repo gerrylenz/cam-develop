@@ -1102,6 +1102,7 @@ impl CamSession {
                 OperationKind::Tapping => 13,
                 OperationKind::SideFacing => 14,
                 OperationKind::Wrapping => 15,
+                OperationKind::MantleClearing => 16,
             }
         };
         engine
@@ -7067,6 +7068,7 @@ impl CamSession {
                         Some(crate::cam::operations::OperationKind::Tapping) => 14,
                         Some(crate::cam::operations::OperationKind::SideFacing) => 15,
                         Some(crate::cam::operations::OperationKind::Wrapping) => 16,
+                        Some(crate::cam::operations::OperationKind::MantleClearing) => 17,
                         None => 0,
                     };
                     (c.approach, axis, tag)

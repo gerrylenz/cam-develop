@@ -44,6 +44,7 @@ pub fn defaults_for_feature(
         FeatureKind::Engraving => OperationKind::Engraving,
         FeatureKind::Freeform => OperationKind::ThreeDFinishing,
         FeatureKind::Wrapped => OperationKind::Wrapping,
+        FeatureKind::Mantle => OperationKind::MantleClearing,
         FeatureKind::Boss | FeatureKind::Other => OperationKind::ContourMilling,
     };
     defaults_for_feature_as(id, feature, kind, tool_id, setup_id)
@@ -91,6 +92,7 @@ pub fn defaults_for_kind(
         OperationKind::ThreeDRoughing => threed_roughing_defaults(id, feature_id),
         OperationKind::SideFacing => side_facing_defaults(id, feature_id),
         OperationKind::Wrapping => wrapping_defaults(id, feature_id),
+        OperationKind::MantleClearing => mantle_defaults(id, feature_id),
     }
 }
 
@@ -104,6 +106,15 @@ pub fn wrapping_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation
     op.spindle_rpm = 8000.0;
     op.lead_in = LeadStrategy::Ramp;
     op.rough_finish = RoughFinish::Single;
+    op
+}
+
+/// Mantel abtragen: layers of 0.5 mm down to the cylinder, passes 40 % of
+/// the tool diameter apart, ramped in along the passes.
+pub fn mantle_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = wrapping_defaults(id, feature_id);
+    op.kind = OperationKind::MantleClearing;
+    op.name = OperationKind::MantleClearing.label().into();
     op
 }
 

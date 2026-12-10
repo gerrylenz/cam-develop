@@ -62,7 +62,7 @@ pub fn evaluate_geometry_for_operation(
         // Seitenplanen: the plane and the stock are all it needs.
         OperationKind::SideFacing => {}
         // Abwickeln: the unrolled outline from the recognition.
-        OperationKind::Wrapping => {
+        OperationKind::Wrapping | OperationKind::MantleClearing => {
             if feature.wrap.as_ref().is_none_or(|w| w.rings.is_empty()) {
                 uncertain.push(t!("strategy.wrap.no_outline").into());
             }

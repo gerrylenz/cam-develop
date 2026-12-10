@@ -2495,6 +2495,13 @@ fn auto_plan_wraps_the_mantle_features_in_a_block() {
     });
     let stock = s.cam.stock.clone().expect("stock");
     assert!(!matches!(stock.shape, crate::cam::stock::StockShape::Cylinder { .. }), "{:?}", stock.shape);
+    // Without the mantle cut before them (its own test below).
+    for o in s.cam_engine.operations.iter_mut().filter(|o| o.kind == crate::cam::OperationKind::MantleClearing) {
+        o.enabled = false;
+    }
+    s.cam_engine.recompute_order();
+    let mut d = NoDialogs;
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
     let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::Wrapping).cloned().collect();
     assert_eq!(ops.len(), 3, "{}", s.status);
     let prefix = crate::i18n::tr(crate::cam::engagement_angle::NOTE_PREFIX_KEY);
@@ -2526,6 +2533,17 @@ fn auto_plan_wraps_the_mantle_features_in_a_block() {
             }
         }
         assert_eq!(air, 0, "{}: {air} of {} cuts in the air", feat.name, cuts.len());
+        // The floor over the feature's whole angle (the ring groove was cut
+        // on half its round only).
+        if job.geom.full_round {
+            let sectors: std::collections::BTreeSet<i64> = cuts
+                .iter()
+                .map(|p| w.cylindrical(p.position))
+                .filter(|q| (q.2 - job.geom.floor_radius).abs() < 1e-6)
+                .map(|q| (q.1.to_degrees().rem_euclid(360.0) / 20.0) as i64)
+                .collect();
+            assert_eq!(sectors.len(), 18, "{}: floor only at {sectors:?} × 20°", feat.name);
+        }
     }
     let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
     assert!(prog.lines().any(|l| l.starts_with("G1 ") && l.contains(" A")), "{prog}");
@@ -2617,4 +2635,125 @@ fn shaft_mantle_features_are_wrapped_on_the_rotary_axis() {
     let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
     assert!(prog.contains("G93\n") && prog.contains("G94\n"), "{prog}");
     assert!(prog.lines().any(|l| l.starts_with("G1 ") && l.contains(" A") && l.contains(" F")), "{prog}");
+}
+
+/// Highest rest material [mm from the axis] at `u` along it after every
+/// path of the plan, in 5° steps.
+fn rest_radius_after_plan(s: &mut AppState, w: &crate::cam::wrap::WrapAxis, us: &[f64]) -> Vec<f64> {
+    let last = s.cam_engine.operation_order.iter().rev().filter_map(|i| s.cam_engine.operation(*i)).find_map(|o| o.toolpath_id);
+    s.cam.active_toolpath = last;
+    s.cam.playback_cumulative = true;
+    s.cam.playback.progress = 1.0;
+    s.cam.rebuild_heightfield(true);
+    let v = s.cam.rest3d.as_ref().unwrap();
+    us.iter()
+        .map(|u| {
+            (0..72)
+                .map(|k| {
+                    let phi = (k as f64 * 5.0).to_radians();
+                    (0..500).map(|i| 50.0 - i as f64 * 0.1).find(|r| v.contains_world(w.point_at(*u, phi, *r))).unwrap_or(0.0)
+                })
+                .fold(0.0, f64::max)
+        })
+        .collect()
+}
+
+/// Mantel abtragen (accepted 2026-12-10): the Auto-Plan takes the stock over
+/// the shaft off first — a block and a thicker bar —, the grooves then start
+/// at the finished mantle (Ø50) instead of the stock; all goes out as one
+/// program. Without the mantle's path the grooves are not exported; a bar of
+/// the finished diameter needs no mantle.
+#[test]
+fn auto_plan_clears_the_mantle_before_the_grooves() {
+    use crate::cam::OperationKind as K;
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    use crate::cam::toolpath::MotionType;
+    for (name, spec) in [
+        ("block", StockSpec { z_neg: 2.0, ..Default::default() }),
+        ("bar", StockSpec { form: StockForm::Round, ..Default::default() }),
+    ] {
+        let mut s = part_on_rotary_with("testdata/wrap_cylinder.step", 0.0, Some(DVec3::ZERO), |s| s.stock_spec = spec.clone());
+        let order: Vec<_> = s.cam_engine.operation_order.iter().filter_map(|i| s.cam_engine.operation(*i)).cloned().collect();
+        let kinds: Vec<_> = order.iter().map(|o| o.kind).collect();
+        assert_eq!(kinds, [K::MantleClearing, K::Wrapping, K::Wrapping, K::Wrapping], "{name}: {}", s.status);
+        let mut w = None;
+        for o in &order {
+            let tp = &s.cam.toolpaths[&o.toolpath_id.unwrap_or_else(|| panic!("{name} {}: no path {:?}", o.name, o.strategy_notes))];
+            let axis = tp.rotary.unwrap();
+            w = Some(axis);
+            let top = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| axis.cylindrical(p.position).2).fold(0.0, f64::max);
+            let low = tp.points.iter().map(|p| axis.cylindrical(p.position).2).fold(f64::INFINITY, f64::min);
+            if o.kind == K::MantleClearing {
+                assert!((low - 25.0).abs() < 1e-6, "{name}: mantle down to {low}");
+            } else {
+                assert!(top <= 25.5 + 1e-6, "{name} {}: cuts from {top}", o.name);
+            }
+        }
+        let cell = 2.0;
+        let rest = rest_radius_after_plan(&mut s, &w.unwrap(), &[-48.0, -20.0, 18.0, 35.0, 48.0]);
+        assert!(rest.iter().all(|r| *r < 25.0 + cell), "{name}: rest {rest:?}");
+        let prog = export_program(&mut s).unwrap_or_else(|| panic!("{name}: export refused: {}", s.status));
+        assert!(prog.lines().any(|l| l.starts_with("G1 ") && l.contains(" A")), "{prog}");
+        // The mantle's path gone: the grooves stay in.
+        let m = order[0].id;
+        s.cam.outdated_ops.insert(m);
+        assert!(export_program(&mut s).is_none(), "{name}");
+    }
+    let s = part_on_rotary_with("testdata/wrap_cylinder.step", 0.0, Some(DVec3::ZERO), |s| {
+        s.stock_spec = StockSpec { form: StockForm::Round, radial: 0.0, ..Default::default() };
+    });
+    assert!(!s.cam_engine.operations.iter().any(|o| o.kind == K::MantleClearing), "{}", s.status);
+    assert!(!s.cam_engine.features.iter().any(|f| f.kind == FeatureKind::Mantle));
+}
+
+/// Mantel abtragen in the chuck: the tile needs no marked feature, the
+/// stretch in the jaws stays, the path clears them and goes out; a second
+/// click replaces the operation.
+#[test]
+fn mantle_in_the_chuck_keeps_off_the_jaws() {
+    use crate::cam::OperationKind as K;
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/wrap_cylinder.step");
+    let mut s = load_with(&p, None, |s| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: Some((-180.0, 180.0)),
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+    })
+    .unwrap();
+    s.mount_clamp_len = 12.0;
+    let mut d = NoDialogs;
+    let mut run = |c: &str, s: &mut AppState| crate::app::commands::run(c, s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    // Not clamped yet: refused in a window.
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    run("strat.mantle", &mut s);
+    assert!(s.show_error_modal && s.cam_engine.operations.is_empty(), "{}", s.status);
+    run("part.mount_rotary", &mut s);
+    let (path, pose, _) = s.pending_reimport.take().expect("re-pose queued");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+    s.apply_import(doc, scene, Some(pose));
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+    s.stock_spec = crate::cam::stock_spec::StockSpec { form: crate::cam::stock_spec::StockForm::Round, ..Default::default() };
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    run("strat.mantle", &mut s);
+    run("strat.mantle", &mut s);
+    run("plan.toolpaths", &mut s);
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == K::MantleClearing).cloned().collect();
+    assert_eq!((ops.len(), s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Mantle).count()), (1, 1), "{}", s.status);
+    let tp = s.cam.toolpaths[&ops[0].toolpath_id.unwrap_or_else(|| panic!("{:?} {}", ops[0].strategy_notes, s.status))].clone();
+    let r = s.cam.tools[&ops[0].tool_id.unwrap()].diameter * 0.5;
+    let bb = s.document.as_ref().unwrap().bounding_box.unwrap();
+    let low = tp.points.iter().map(|p| p.position.x).fold(f64::INFINITY, f64::min) - r;
+    assert!(low >= bb.min.x + 12.0 + 2.0 - 1e-6 && low < bb.min.x + 12.0 + 4.1, "tool down to x {low}, part from {}", bb.min.x);
+    let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
+    assert!(report.hits.is_empty(), "{:?}", report.hits);
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
+    assert!(prog.contains("G93"), "{prog}");
 }

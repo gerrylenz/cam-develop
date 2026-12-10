@@ -102,6 +102,23 @@ impl RestMotionState {
         }
     }
 
+    /// The tool where a turning feed (4-axis simultaneous) ends: the segment
+    /// is carved with its mean axis, the tool stands at its end axis before
+    /// the retract.
+    fn carve_turned_end(&mut self, path: &Toolpath, k: usize, tool: &CuttingToolSpec, axis: DVec3) {
+        let (a0, a1) = path.segment_axes(k, axis);
+        let end = &path.points[k + 1];
+        let last = path.points.get(k + 2).is_none_or(|p| p.motion != MotionType::Feed);
+        if end.motion == MotionType::Feed
+            && last
+            && (a0 - a1).length_squared() > 1e-24
+            && RemovalProfile::from_tool(tool) == RemovalProfile::FlatEnd
+            && tool.flute_length > 0.0
+        {
+            self.vol.carve_flat_cylinder(end.position, a1, tool.diameter * 0.5, tool.flute_length);
+        }
+    }
+
     /// Carve a whole earlier path.
     pub fn carve_path(&mut self, path: &Toolpath, tool: &CuttingToolSpec, axis: DVec3) {
         for (k, w) in path.points.windows(2).enumerate() {
@@ -109,6 +126,7 @@ impl RestMotionState {
             // 4-axis simultaneous: the segment's own (mean) tool axis.
             let (a0, a1) = path.segment_axes(k, axis);
             self.carve_segment(&seg, tool, (a0 + a1).try_normalize().unwrap_or(axis));
+            self.carve_turned_end(path, k, tool, axis);
         }
     }
 
@@ -246,6 +264,7 @@ impl RestMotionState {
             if let Some(w) = w {
                 let seg = Toolpath::new(ToolpathId(0), "", w.to_vec());
                 self.carve_segment(&seg, tool, (ax0 + ax1).try_normalize().unwrap_or(axis));
+                self.carve_turned_end(path, i - 1, tool, axis);
             }
             let axes: &[DVec3] = if (ax0 - ax1).length_squared() < 1e-24 { &[ax0] } else { &[ax0, ax1] };
             for s in &asm.segments {

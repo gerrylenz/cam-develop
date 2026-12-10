@@ -310,6 +310,17 @@ pub fn evaluate_strategy_with(
             }
             _ => d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.wrong_feature", kind = feature.kind.label())),
         },
+        // Mantel abtragen: as Abwickeln, on a mantle.
+        OperationKind::MantleClearing => match feature.wrap.as_ref() {
+            Some(w) if feature.kind == FeatureKind::Mantle => {
+                if w.axis_dir.dot(tool_axis.normalize_or_zero()).abs() > SIDE_FACE_MAX_COS {
+                    d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.axis"));
+                } else {
+                    d.push(StrategyVerdict::Suitable, t!("strategy.mantle.ok"));
+                }
+            }
+            _ => d.push(StrategyVerdict::Unsuitable, t!("strategy.mantle.wrong_feature", kind = feature.kind.label())),
+        },
         OperationKind::ThreeDFinishing => {
             // 3-axis finishing: require spindle-aligned setup; steep walls OK.
             if align.abs() < tol.axis_align_soft {

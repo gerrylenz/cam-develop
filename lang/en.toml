@@ -1310,6 +1310,10 @@ short = "Tap"
 label = "Wrapping: mill a groove, pocket or engraving in a shaft's mantle 4-axis simultaneous — the rotary axis turns, the tool stands radial"
 short = "Wrapping"
 
+[cmd."strat.mantle"]
+label = "Mantle clearing: mill off the excess stock around a shaft on the rotary axis, level by level down to the finished diameter — the rotary axis turns, the stretch in the chuck jaws is left out"
+short = "Mantle clearing"
+
 [cmd."strat.engrave"]
 label = "Engrave (engraving feature: centreline, end mill / taper mill or V-bit)"
 short = "Engrave"
@@ -1543,6 +1547,7 @@ blocked_list = "Export blocked{clear}:\n• {list}"
 wrap_no_post = "4-axis simultaneous: the postprocessor does not output the rotary axis (Machine → rotary axis)"
 wrap_frame = "4-axis simultaneous: the path is released in the base offset G54, not another one"
 wrap_single = "Export blocked: a simultaneous 4-axis path can only be output via “Export NC program”. Only there is the rotary axis released and positioned."
+mantle_missing = "Export blocked: the path starts at the finished mantle, but “Mantle clearing” before it has no valid path. Calculate the toolpaths again."
 wrap_limits = "4-axis simultaneous: {axis}{angle} outside the axis limits {lo}…{hi}°"
 no_tool_bound = "Export: no tool bound"
 rpm_over_max = "Export blocked: {s} rpm exceeds the machine's maximum spindle speed {max}"
@@ -2383,6 +2388,7 @@ chamfer = "Chamfer"
 engraving = "Engraving"
 freeform = "Free-form"
 wrapped = "Wrapped"
+mantle = "Mantle"
 other = "Other"
 
 [feature.origin]
@@ -2468,6 +2474,7 @@ engrave = "Engrave"
 tap = "Tapping"
 side_face = "Side facing"
 wrap = "Wrapping"
+mantle = "Mantle clearing"
 
 [planning]
 no_tile_for_feature = "there is no strategy tile for this feature"
@@ -2564,6 +2571,7 @@ face = "Facing before pockets, contours and slots — top material first"
 drill = "Drill on the finished surface — facing, clearing, pocket and slot milling first"
 outer = "Outer contour last — drill first, while the part is still held firmly"
 wall_bore = "Hole at the pocket wall before the pocket — drill on the flat top, not on the step"
+mantle = "The excess on the mantle must go before the grooves and pockets in it"
 
 [planning.fits]
 face = "Facing, Stock clearing, Adaptive clearing, Side facing"
@@ -2576,6 +2584,7 @@ chamfer = "Chamfer"
 engrave = "Engrave"
 freeform = "3D roughing, 3D finishing"
 wrapped = "Wrapping"
+mantle = "Mantle clearing"
 other = "no strategy tile"
 
 [planning.tile]
@@ -2588,6 +2597,7 @@ chamfer = "Chamfer"
 engrave = "Engrave"
 threed = "3D roughing or 3D finishing"
 wrap = "Wrapping"
+mantle = "Mantle clearing"
 
 [replan.kind]
 identity = "Identity"
@@ -2679,6 +2689,16 @@ ok = "Thread milling: helix along the axis, thread mill"
 ok = "3D roughing: levels around the part silhouette and in open pockets (B-rep sections), adaptive"
 no_bounds = "3D roughing: extent of the feature unknown"
 axis = "3D roughing: the feature does not face the spindle (normal {tilt}° to the tool axis) — choose a setup with a matching tool axis"
+
+[strategy.mantle]
+ok = "Mantle clearing: excess stock around the rotary axis in levels down to the finished diameter"
+wrong_feature = "Mantle clearing only on a mantle — the feature is {kind}"
+
+[mantle]
+name = "Mantle Ø{d} × {length}"
+no_stock = "no excess on the mantle (stock not larger than the finished part)"
+no_cylinder = "no cylindrical face about the rotary axis outside the chuck jaws"
+note = "Mantle clearing: {levels} levels, {depth} mm excess down to Ø{d}, rotary axis turns simultaneously"
 
 [strategy.wrap]
 ok = "Wrapping: outline unrolled about the rotary axis, tool radial, the rotary axis turns while cutting"

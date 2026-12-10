@@ -736,15 +736,25 @@ fn plan_wrapped_features(s: &mut AppState, tools: &[crate::cam::tool::CuttingToo
     if kin.part_off_axis {
         return Some(t!("commands.wrap_clamp_first", n = wrapped.len()).into());
     }
+    // The stock over the shaft first (none there: nothing to say).
+    let mantle = match crate::app::part_pose::plan_mantles(s, tools) {
+        Ok(m) => Some(m),
+        Err(e) if e == t!("mantle.no_stock") => None,
+        Err(e) => Some(format!("{}: {e}", crate::cam::OperationKind::MantleClearing.label())),
+    };
     let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
-    Some(s.cam_engine.run_scoped_plan_ex(
+    let msg = s.cam_engine.run_scoped_plan_ex(
         tools,
         s.cam.wcs_origin,
         s.cam.stock.as_ref(),
         &wrapped,
         crate::cam::OperationKind::Wrapping,
         (!breps.map.is_empty()).then_some(&breps.map),
-    ))
+    );
+    Some(match mantle {
+        Some(m) => format!("{m} · {msg}"),
+        None => msg,
+    })
 }
 
 /// Take the plan: cutting values of the new operations, feasibility, status.
@@ -893,6 +903,30 @@ fn r_strat_side_face(s: &mut AppState, _: &mut CommandCtx) {
 /// Abwickeln: a wrapped feature, 4-axis simultaneous about the rotary axis.
 fn r_strat_wrap(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::Wrapping);
+}
+/// Mantel abtragen: the stock over the shaft on the rotary axis; needs no
+/// marked feature.
+fn r_strat_mantle(s: &mut AppState, _: &mut CommandCtx) {
+    if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
+        s.status = t!("commands.tool_table_error", e = e);
+        return;
+    }
+    s.meshes_dirty = true;
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let before = op_ids(s);
+    match crate::app::part_pose::plan_mantles(s, &tools) {
+        Ok(msg) => {
+            apply_formula_cuts_to_new(s, &before);
+            let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
+            s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+            s.status = t!("commands.strategy_planned", msg = msg);
+        }
+        Err(e) => {
+            let name = crate::cam::OperationKind::MantleClearing.label();
+            s.show_notice(t!("commands.strategy_refused_title", strategy = name), e.clone());
+            s.status = format!("{name}: {e}");
+        }
+    }
 }
 fn r_strat_stock(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::StockClearing);
@@ -1691,6 +1725,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.tap", StratDrill, None, feature_selected, r_strat_tap),
     cmd!("strat.engrave", StratSlot, None, feature_selected, r_strat_engrave),
     cmd!("strat.wrap", StratSlot, None, feature_selected, r_strat_wrap),
+    cmd!("strat.mantle", StratSlot, None, has_stock, r_strat_mantle),
     cmd!(
         "op.add",
         Tool,
@@ -2432,6 +2467,17 @@ fn resolve_simultaneous_export(
                 lo = format!("{lo:.1}"),
                 hi = format!("{hi:.1}")
             ));
+        }
+    }
+    // Layers that start at a cut mantle need that cut in the program.
+    if let Some(c) = job.cleared {
+        let cut = state
+            .cam_engine
+            .operation(c.op)
+            .and_then(|o| o.toolpath_id)
+            .is_some_and(|t| state.cam.toolpaths.contains_key(&t) && !state.cam.outdated_ops.contains(&c.op));
+        if !cut {
+            return Err(t!("commands.export.mantle_missing").into());
         }
     }
     // The wrapped path's rules on the points as released.

@@ -235,6 +235,92 @@ pub fn mount_on_rotary_pose(
     ))
 }
 
+/// Mantel abtragen: the outer cylinders of the part about the rotary axis
+/// (not the floors of wrapped features), planned where stock stands over
+/// them; the stretch in the jaws is left out.
+pub fn plan_mantles(state: &mut AppState, tools: &[crate::cam::tool::CuttingToolSpec]) -> Result<String, String> {
+    use crate::cam::machine_kinematics::RotaryConfig;
+    use crate::cam::mantle::{AxisCylinder, spans};
+    /// Air between the jaws and the tool [mm], on top of one cell of the rest
+    /// volume (the export check widens tool and jaws by half a cell each).
+    const JAW_GAP: f64 = 2.0;
+    let stock = state.cam.stock.clone().ok_or(t!("commands.why.no_stock"))?;
+    let eng = &state.cam_engine;
+    let kin = &eng.machine_kinematics;
+    let RotaryConfig::Configured(a) = kin.rotary else {
+        return Err(t!("wrap.no_rotary").into());
+    };
+    let c = a.center_wcs.ok_or(t!("wrap.no_centre"))?;
+    if kin.part_off_axis {
+        return Err(t!("wrap.part_off_axis").into());
+    }
+    let base = *eng.wcs.frame(crate::cam::wcs::WcsSlot::G54);
+    let axis = crate::cam::wrap::WrapAxis::new(base.wcs_to_world(c), base.orientation * a.axis_machine, base.orientation * DVec3::Z)
+        .ok_or(t!("wrap.axis_not_square"))?;
+    let seen = |p: DVec3| {
+        let d = p - axis.point;
+        let u = d.dot(axis.dir);
+        (u, (d - axis.dir * u).length())
+    };
+    let floors: std::collections::HashSet<_> =
+        eng.features.iter().filter(|f| f.kind == crate::cam::FeatureKind::Wrapped).flat_map(|f| f.face_ids.iter().copied()).collect();
+    let doc = state.document.as_ref().ok_or(t!("part_pose.no_model"))?;
+    let mut tris = Vec::new();
+    let mut cyl = Vec::new();
+    let mut faces = Vec::new();
+    for b in &doc.bodies {
+        let w = world_of_body(state, b.id);
+        for f in &b.faces {
+            let Some(m) = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id)) else {
+                continue;
+            };
+            let pts: Vec<(f64, f64)> = m.vertices.iter().map(|v| seen(w.transform_point3(*v))).collect();
+            tris.extend(m.indices.chunks_exact(3).map(|t| [pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]]));
+            let (Some(r), Some(d)) = (f.cylinder_radius, f.cylinder_axis) else {
+                continue;
+            };
+            // About the axis: every corner of the face at the same distance.
+            let round = w.transform_vector3(d).normalize_or_zero().cross(axis.dir).length() < 1e-6
+                && !pts.is_empty()
+                && pts.iter().all(|p| (p.1 - r).abs() < 1e-3);
+            if round && !floors.contains(&f.id) {
+                let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+                cyl.push(AxisCylinder { radius: r, at: 0.5 * (lo + hi) });
+                faces.push((r, b.id, f.id));
+            }
+        }
+    }
+    // The jaws hold the part at its lower end along the mounting axis.
+    let part = tris.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+    let (_, _, _, cell, _) = crate::cam::stock::StockBox::plan_occupancy_dims(
+        &stock.aabb,
+        state.cam.rest3d_max_cell_mm.max(0.25),
+        state.cam.rest3d_max_cells_per_axis.max(8),
+    );
+    let gap = JAW_GAP + cell.max_element();
+    let jaws = state.cam.rotary_mount.map(|m| (m.axis.dot(axis.dir) >= 0.0, m.clamp_len + gap));
+    let mirror = jaws.is_some_and(|j| !j.0);
+    if mirror {
+        tris.iter_mut().flatten().for_each(|p| p.0 = -p.0);
+        cyl.iter_mut().for_each(|c| c.at = -c.at);
+    }
+    let start = if mirror { -part.1 } else { part.0 };
+    let mut found = spans(&cyl, &tris, jaws.map(|j| start + j.1));
+    if mirror {
+        for s in &mut found {
+            (s.from, s.to, s.free) = (-s.to, -s.from, (s.free.1, s.free.0));
+        }
+    }
+    if found.is_empty() {
+        return Err(t!("mantle.no_cylinder").into());
+    }
+    let found: Vec<_> = found
+        .into_iter()
+        .filter_map(|s| faces.iter().find(|f| (f.0 - s.radius).abs() < 1e-3).map(|f| (s, f.1, f.2)))
+        .collect();
+    state.cam_engine.plan_mantles(tools, &stock, &found, &axis)
+}
+
 /// After a fresh import (2026-12-10): a shaft — wrapped features in its
 /// mantle, or its largest face a cylinder — with a rotary axis whose chuck
 /// stands on the table and the part not yet clamped: the clamp length it

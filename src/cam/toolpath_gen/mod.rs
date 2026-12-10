@@ -1318,7 +1318,7 @@ fn generate_with_rest_ex_mode(
             return Ok(tp);
         }
         // About the rotary axis, own links (rapids round the axis).
-        OperationKind::Wrapping => return wrapping::wrapping(job, id),
+        OperationKind::Wrapping | OperationKind::MantleClearing => return wrapping::wrapping(job, id),
     }
 
     // Highest obstacle above the cut plane: bosses; for the 3D roughing its

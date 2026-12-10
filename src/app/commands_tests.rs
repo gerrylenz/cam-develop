@@ -490,7 +490,8 @@ fn m54_strategy_tiles_create_operations() {
     let strat: Vec<&str> = ribbon_layout(RibbonTab::Planen)
         .iter()
         .flat_map(|(_, ids)| ids.iter().copied())
-        .filter(|id| id.starts_with("strat."))
+        // Mantel abtragen finds its cylinders itself (no marked feature).
+        .filter(|id| id.starts_with("strat.") && *id != "strat.mantle")
         .collect();
     assert_eq!(strat.len(), tiles.len());
     let mut s = headless_state();

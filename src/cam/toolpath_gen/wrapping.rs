@@ -4,7 +4,7 @@
 use super::{ToolpathGenError, apply_entry_feed, clearance, stepdown, stepover, tool_radius};
 use crate::cam::toolpath::{MotionType, SpindleState, Toolpath};
 use crate::cam::toolpath_job::ToolpathJobSpec;
-use crate::cam::wrap::{WrapCut, WrapError, wrap_toolpath};
+use crate::cam::wrap::{WrapCut, WrapError, mantle_toolpath, wrap_toolpath};
 
 /// Sag of a chord against the true helix [mm] (well inside the export
 /// path tolerance).
@@ -29,7 +29,12 @@ pub(super) fn wrapping(job: &ToolpathJobSpec, id: crate::scene::object_id::Toolp
         chord_tol: CHORD_TOL_MM,
         phi_window: crate::cam::wrap::phi_window_of_limits(w.limits_deg),
     };
-    let mut pts = wrap_toolpath(&w.geom, &w.axis, &cut, w.material.as_ref()).map_err(|e| {
+    let mantle = job.operation_kind == crate::cam::operations::OperationKind::MantleClearing;
+    if mantle && cut.top_radius <= w.geom.floor_radius + 1e-6 {
+        return Err(ToolpathGenError::InvalidContour(t!("mantle.no_stock").into()));
+    }
+    let path = if mantle { mantle_toolpath(w, &cut) } else { wrap_toolpath(&w.geom, &w.axis, &cut, w.material.as_ref()) };
+    let mut pts = path.map_err(|e| {
         ToolpathGenError::InvalidContour(
             match e {
                 WrapError::OtherAxis => t!("wrap.other_axis").to_string(),
@@ -57,6 +62,15 @@ pub(super) fn wrapping(job: &ToolpathJobSpec, id: crate::scene::object_id::Toolp
     tp.rotary = Some(w.axis);
     let top = cut.top_radius;
     let n = ((top - w.geom.floor_radius) / cut.stepdown - 1e-6).ceil().max(1.0) as usize;
+    if mantle {
+        tp.notes.push(t!(
+            "mantle.note",
+            levels = n,
+            d = format!("{:.1}", 2.0 * w.geom.floor_radius),
+            depth = format!("{:.2}", top - w.geom.floor_radius)
+        ));
+        return Ok(tp);
+    }
     tp.notes.push(t!(
         "wrap.note",
         levels = n,

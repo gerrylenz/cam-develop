@@ -9,7 +9,17 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 - **In der Regel 3+1 Achsen.** Beim Schneiden bewegen sich nur X, Y und Z. Die
   eine Drehachse (A, B oder C) positioniert nur und wird dann geklemmt.
-- **4-Achs-simultan nur beim Abwickeln:**
+- **4-Achs-simultan nur auf dem Mantel einer Welle**, mit Mantel abtragen und
+  Abwickeln.
+- **Mantel abtragen:**
+  - nur Zylinder um die Drehachse; Kegel und freie Formen bleiben stehen
+  - an den Futterbacken bleiben rund 4 mm Abstand; was dort und in den Backen
+    steht, wird nicht abgetragen
+  - nur mit Schaftfräser, ohne Schlichtgang
+  - der Auto-Plan setzt es nur ein, wenn die Welle Abwickel-Features hat;
+    sonst über die Kachel
+  - ein Rohr gilt als voller Stab
+- **Abwickeln:**
   - Nuten, Taschen und Ringnuten auf dem Mantel einer Welle, höchstens 10 mm
     tief, mit einem Boden konzentrisch zur Achse
   - nur mit Schaftfräser, die Werkzeugachse zeigt immer durch die Drehachse

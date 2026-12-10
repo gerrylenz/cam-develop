@@ -20,6 +20,7 @@ const R_FACE: &str = "planning.dep.face";
 const R_DRILL: &str = "planning.dep.drill";
 const R_OUTER: &str = "planning.dep.outer";
 const R_WALL_BORE: &str = "planning.dep.wall_bore";
+const R_MANTLE: &str = "planning.dep.mantle";
 
 fn priority(op: &CamOperation) -> u32 {
     let kind_rank = match op.kind {
@@ -43,6 +44,8 @@ fn priority(op: &CamOperation) -> u32 {
         OperationKind::Tapping => 5,
         // The stock beyond an end face: with the facing, before the features on it.
         OperationKind::SideFacing => 1,
+        // The stock over the shaft first, all else on the finished mantle.
+        OperationKind::MantleClearing => 0,
         // In the finished mantle, as engraving.
         OperationKind::Wrapping => 5,
     };
@@ -93,6 +96,13 @@ pub fn build_edges_ex(
                         });
                     }
                     _ => {}
+                }
+            }
+            // The stock over the mantle before the grooves in it (they start
+            // at the finished mantle).
+            for (m, w) in [(a, b), (b, a)] {
+                if m.kind == OperationKind::MantleClearing && w.kind == OperationKind::Wrapping {
+                    edges.push(DependencyEdge { prerequisite: m.id, dependent: w.id, reason: R_MANTLE });
                 }
             }
             // Stock clear before facing; facing before other milling on same setup.

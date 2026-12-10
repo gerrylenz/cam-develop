@@ -46,6 +46,9 @@ pub enum OperationKind {
     /// turning, the tool radial; the outline unrolled about the axis, cut
     /// along centre lines and rings in layers down to the floor.
     Wrapping,
+    /// Mantel abtragen: the stock over a shaft's outer cylinder, the rotary
+    /// axis turning (accepted 2026-12-10).
+    MantleClearing,
 }
 
 impl OperationKind {
@@ -67,6 +70,7 @@ impl OperationKind {
             Self::Tapping => t!("operations.kind.tap"),
             Self::SideFacing => t!("operations.kind.side_face"),
             Self::Wrapping => t!("operations.kind.wrap"),
+            Self::MantleClearing => t!("operations.kind.mantle"),
         }
     }
 }

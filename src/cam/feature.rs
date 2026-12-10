@@ -28,6 +28,10 @@ pub enum FeatureKind {
     /// axis turning (4-axis simultaneous, wrapped); geometry in
     /// [`CamFeature::wrap`].
     Wrapped,
+    /// An outer cylinder of a shaft on the rotary axis with stock over it
+    /// (made by Mantel abtragen, not by the recognition); geometry in
+    /// [`CamFeature::wrap`].
+    Mantle,
     Other,
 }
 
@@ -73,6 +77,7 @@ impl FeatureKind {
             Self::Engraving => t!("feature.kind.engraving"),
             Self::Freeform => t!("feature.kind.freeform"),
             Self::Wrapped => t!("feature.kind.wrapped"),
+            Self::Mantle => t!("feature.kind.mantle"),
             Self::Other => t!("feature.kind.other"),
         }
     }
@@ -91,6 +96,7 @@ impl FeatureKind {
             Self::Engraving => "Gravur",
             Self::Freeform => "Freiform",
             Self::Wrapped => "Abgewickelt",
+            Self::Mantle => "Mantel",
             Self::Other => "Sonstiges",
         }
     }
@@ -283,6 +289,10 @@ pub struct WrapGeom {
     /// φ [rad] from `e1` towards `axis_dir × e1`); outer rings counter-
     /// clockwise, holes clockwise.
     pub rings: Vec<Vec<(f64, f64)>>,
+    /// [`FeatureKind::Mantle`]: whether the part ends at the lower / upper u
+    /// (the tool may run over it); else a shoulder or the jaws stand there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mantle: Option<(bool, bool)>,
 }
 
 /// A thread read from the STEP file and assigned to this hole / boss.

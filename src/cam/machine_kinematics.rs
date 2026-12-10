@@ -344,7 +344,7 @@ impl OperationKind {
             | OperationKind::ThreeDRoughing
             | OperationKind::SideFacing => AxisRequirement::THREE_AXIS,
             // Abwickeln: the rotary axis turns while cutting.
-            OperationKind::Wrapping => AxisRequirement::WRAPPED,
+            OperationKind::Wrapping | OperationKind::MantleClearing => AxisRequirement::WRAPPED,
         }
     }
 }
