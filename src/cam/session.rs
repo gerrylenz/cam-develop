@@ -5111,7 +5111,18 @@ impl CamSession {
         spec: &crate::cam::stock_spec::StockSpec,
     ) -> Result<CadObjectId, String> {
         let verts = Self::workpiece_vertices_world(scene);
-        // Round stock along the rotary axis when the part is clamped on it.
+        // Round stock along the rotary axis when the part is clamped on it,
+        // and centred on that axis (not on the box of the part's mesh).
+        let mut part = part;
+        if let Some(m) = self.rotary_mount.filter(|_| spec.form == crate::cam::stock_spec::StockForm::Round) {
+            let (k, c) = (spec.resolved_axis(&part, Some(m.axis)), m.jaw_end());
+            if m.axis[k].abs() > 1.0 - 1e-9 {
+                for i in (0..3).filter(|i| *i != k) {
+                    let half = (part.max[i] - c[i]).max(c[i] - part.min[i]);
+                    (part.min[i], part.max[i]) = (c[i] - half, c[i] + half);
+                }
+            }
+        }
         let stock = spec.build_ex(&part, &verts, self.rotary_mount.map(|m| m.axis))?;
         let id = self.set_stock_box(scene, stock).map_err(|e| e.to_string())?;
         // Built as asked, not a fallback.

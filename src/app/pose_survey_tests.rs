@@ -2046,6 +2046,57 @@ fn chuck_holds_the_stock_not_the_part() {
     }
 }
 
+/// 2026-12-10 (reported: nothing planned until the zero was put on the
+/// stock's centre by hand): the shaft's own axis lies on the rotary axis,
+/// however the facets of its display mesh lie; the Auto-Plan plans mantle and
+/// grooves at once.
+#[test]
+fn clamped_shaft_lies_exactly_on_the_rotary_axis() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    let chuck = RotaryChuck { axis_height: 50.0, axis_cross: 0.0, face_pos: -395.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/wrap_cylinder.step");
+    // Turned about its axis (X) and tessellated so that the mesh's box is off.
+    for (turn, tol) in [(17.0f64, 1.0), (33.0, 0.05)] {
+        let turned = DMat4::from_rotation_x(turn.to_radians());
+        let mut s = load_with(&p, None, |s| {
+            s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+                name: RotaryAxisName::B,
+                axis_machine: -DVec3::Y,
+                limits_deg: None,
+                center_wcs: None,
+                reversed: false,
+                chuck: Some(chuck),
+            });
+            s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+            s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+            s.stock_spec = StockSpec { form: StockForm::Round, radial: 2.0, z_neg: 2.0, z_pos: 20.0, ..Default::default() };
+        })
+        .unwrap();
+        let import = |s: &mut AppState, pose: DMat4| {
+            let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&p, tol, Some(pose)).unwrap();
+            s.apply_import(doc, scene, Some(pose));
+        };
+        import(&mut s, turned);
+        let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+        assert!(s.request_repose(change, |_| true));
+        s.pending_mount = Some(mount);
+        let pose = s.pending_reimport.take().unwrap().1;
+        import(&mut s, pose);
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        let off = |q: DVec3| q.x.hypot(q.z - 50.0);
+        for f in s.cam_engine.features.iter().filter_map(|f| f.wrap.as_ref()) {
+            assert!(off(f.axis_point) < 1e-6, "{turn}° / {tol}: shaft {} mm off the axis", off(f.axis_point));
+        }
+        let crate::cam::stock::StockShape::Cylinder { center, .. } = s.cam.stock.as_ref().unwrap().shape else { panic!() };
+        assert!(off(center) < 1e-9 && off(s.cam.wcs_origin) < 1e-9, "stock {center:?}, zero {:?}", s.cam.wcs_origin);
+        crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        let wrapped = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::Wrapping).count();
+        let mantle = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::MantleClearing).count();
+        assert_eq!((mantle, wrapped), (1, 3), "{turn}° / {tol}: {}", s.status);
+    }
+}
+
 /// End of the chuck's jaws along the mounting axis.
 fn mount_end(s: &AppState) -> f64 {
     let m = s.cam.rotary_mount.unwrap();

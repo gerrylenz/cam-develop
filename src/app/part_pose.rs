@@ -219,11 +219,30 @@ pub fn mount_on_rotary_pose(
     if clamp_len >= s1 - s0 {
         return Err(t!("part_pose.clamp_len_too_long", clamp_len = format!("{clamp_len:.1}"), part_len = format!("{:.1}", s1 - s0)));
     }
+    // Centre across the axis: the line of the shaft's outer cylinder itself
+    // (or of one in the middle of the part). The box of the display mesh is
+    // some µm off it, depending on how the facets lie — too much for the
+    // strategies that turn the part (reported 2026-12-10: nothing planned).
+    let (mid_v, mid_z) = (0.5 * (v0 + v1), 0.5 * (z0 + z1));
+    let across = (v1 - v0).max(z1 - z0);
+    let (cv, cz) = doc
+        .bodies
+        .iter()
+        .flat_map(|b| b.faces.iter().map(move |f| (b.id, f)))
+        .filter(|(_, f)| cyl(f).is_some_and(|d| d.normalize().cross(a).length() < 1e-6))
+        .filter_map(|(b, f)| {
+            let c = r * world_of_body(state, b).transform_point3(f.center);
+            Some((f.cylinder_radius?, c.dot(v), c.z))
+        })
+        .filter(|(rad, cv, cz)| 2.0 * rad >= 0.98 * across || (cv - mid_v).hypot(cz - mid_z) < 0.1)
+        .max_by(|x, y| x.0.total_cmp(&y.0))
+        .map_or((mid_v, mid_z), |c| (c.1, c.2));
+    let part_d = 2.0 * [v1 - cv, cv - v0, z1 - cz, cz - z0].into_iter().fold(0.0, f64::max);
     let t = crate::cam::machine::default_machine_table_aabb();
     let top = DVec3::new(0.5 * (t.min.x + t.max.x), 0.5 * (t.min.y + t.max.y), t.max.z);
     let face = chuck.face_centre(top, u);
     let target = face.dot(u) + chuck.jaw_len - clamp_len;
-    let shift = u * (target - s0) + v * (face.dot(v) - 0.5 * (v0 + v1)) + DVec3::Z * (face.z - 0.5 * (z0 + z1));
+    let shift = u * (target - s0) + v * (face.dot(v) - cv) + DVec3::Z * (face.z - cz);
     let pose = DMat4::from_translation(shift) * DMat4::from_quat(r) * current_pose(state, body.id);
     let g54_origin = face + u * (target + (s1 - s0) - face.dot(u));
     Ok((
@@ -231,7 +250,7 @@ pub fn mount_on_rotary_pose(
             pose,
             note: t!("part_pose.mounted", rotation = rotation_text(r), clamp_len = format!("{clamp_len:.1}")),
         },
-        MountRequest { mount: RotaryMount { chuck, axis: u, clamp_len, part_d: (v1 - v0).max(z1 - z0) }, g54_origin },
+        MountRequest { mount: RotaryMount { chuck, axis: u, clamp_len, part_d }, g54_origin },
     ))
 }
 
