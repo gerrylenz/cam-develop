@@ -2,11 +2,14 @@
 //! workflow by itself — model loaded → stock from the model → Auto-Plan →
 //! Bahnen → simulation — and writes a frame every 1/[`FPS`] s as a PPM
 //! (half size) into `<dir>`. `scripts/record-demo.sh` makes a GIF of them.
+//! A shaft is clamped on the rotary axis first and gets a round stock.
 //! Nothing is saved: settings stay as they are.
 
 use std::path::PathBuf;
 
 use crate::app::state::{AppState, RibbonTab};
+use crate::scene::object_id::ToolpathId;
+use crate::cam::stock_spec::{StockForm, StockSpec};
 
 /// Frames per second of the recording.
 pub const FPS: f64 = 10.0;
@@ -14,6 +17,9 @@ pub const FPS: f64 = 10.0;
 const HOLD_SECS: f64 = 1.6;
 /// The whole simulation plays in about this long [s].
 const SIM_SECS: f64 = 14.0;
+/// With 4-axis paths: the simulation in all [s], half of it shared equally —
+/// by length alone the small wrapped features would flash past.
+const SIM_SECS_ROTARY: f64 = 44.0;
 /// Give up waiting for a step after this long [s].
 const STEP_TIMEOUT_SECS: f64 = 120.0;
 
@@ -21,6 +27,8 @@ const STEP_TIMEOUT_SECS: f64 = 120.0;
 enum Stage {
     WaitImport,
     Model,
+    /// A shaft: on its way into the chuck (read again in its new pose).
+    Mount,
     Stock,
     Plan,
     Paths,
@@ -36,6 +44,9 @@ pub struct DemoRecorder {
     last_shot: f64,
     shot_pending: bool,
     frame: usize,
+    /// Playback speed of each path [mm/s].
+    speeds: Vec<(ToolpathId, f64)>,
+    sim_secs: f64,
 }
 
 /// What the recorder needs from the app this frame.
@@ -49,7 +60,7 @@ pub struct AppView {
 impl DemoRecorder {
     pub fn new(dir: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
-        Self { dir, stage: Stage::WaitImport, t0: 0.0, last_shot: f64::NEG_INFINITY, shot_pending: false, frame: 0 }
+        Self { dir, stage: Stage::WaitImport, t0: 0.0, last_shot: f64::NEG_INFINITY, shot_pending: false, frame: 0, speeds: Vec::new(), sim_secs: SIM_SECS }
     }
 
     /// The recording has ended (the app may close).
@@ -76,14 +87,44 @@ impl DemoRecorder {
         // The findings dialog would cover the part the whole time.
         if self.stage != Stage::WaitImport {
             state.show_findings = false;
+            // No feature marked over the part before the simulation.
+            if matches!(self.stage, Stage::Model | Stage::Mount | Stage::Stock) {
+                state.cam_engine.selected_feature = None;
+                state.cam_engine.selected_features.clear();
+            }
         }
-        self.capture(ctx, now);
+        // From the loaded model on: the status shows the local path until then.
+        if self.stage != Stage::WaitImport {
+            self.capture(ctx, now);
+        }
         let held = now - self.t0 > HOLD_SECS;
         let timed_out = now - self.t0 > STEP_TIMEOUT_SECS;
         match self.stage {
             Stage::WaitImport => {
                 if !app.importing && state.document.is_some() {
                     self.next(Stage::Model, now);
+                }
+            }
+            Stage::Model if held && state.mount_offer.is_some() => {
+                // „Welle erkannt“ answered with yes.
+                if let Some(o) = state.mount_offer.take() {
+                    state.mount_clamp_len = o.clamp_len;
+                }
+                Self::run(state, "part.mount_rotary");
+                self.next(Stage::Mount, now);
+            }
+            Stage::Mount => {
+                if app.importing || state.pending_reimport.is_some() {
+                    if timed_out {
+                        self.next(Stage::Done, now);
+                    }
+                } else if held {
+                    // Longer than the part, so the jaws hold the stock.
+                    state.stock_spec = StockSpec { form: StockForm::Round, radial: 2.0, z_neg: 2.0, z_pos: 20.0, ..Default::default() };
+                    if let Err(e) = crate::app::commands::create_stock_from_spec(state) {
+                        eprintln!("cam-develop: record-demo: {e}");
+                    }
+                    self.next(Stage::Stock, now);
                 }
             }
             Stage::Model if held => {
@@ -100,14 +141,18 @@ impl DemoRecorder {
                 self.next(Stage::Paths, now);
             }
             Stage::Paths if (now - self.t0 > 0.5 && !app.paths_busy && !state.paths_requested && held) || timed_out => {
+                eprintln!("cam-develop: record-demo: {}", state.status);
                 self.start_simulation(state);
                 self.next(Stage::Sim, now);
             }
             Stage::Sim => {
                 let order = state.cam.toolpath_playback_order().to_vec();
                 let last = order.last().copied();
+                if let Some(&(_, v)) = self.speeds.iter().find(|(t, _)| state.cam.active_toolpath == Some(*t)) {
+                    state.cam.playback.speed = v;
+                }
                 let at_end = !state.cam.playback.playing && state.cam.active_toolpath == last && state.cam.playback.progress > 0.999;
-                if at_end || now - self.t0 > SIM_SECS * 2.5 || order.is_empty() {
+                if at_end || now - self.t0 > self.sim_secs * 2.5 || order.is_empty() {
                     self.next(Stage::Tail, now);
                 }
             }
@@ -116,15 +161,27 @@ impl DemoRecorder {
         }
     }
 
-    /// Simulation tab, first path, played so the whole plan takes [`SIM_SECS`].
+    /// Simulation tab, first path, played so the whole plan takes
+    /// [`SIM_SECS`] ([`SIM_SECS_ROTARY`] with 4-axis paths).
     fn start_simulation(&mut self, state: &mut AppState) {
         state.ribbon_tab = RibbonTab::Simulation;
         let order = state.cam.toolpath_playback_order().to_vec();
-        let length: f64 = order
+        let lengths: Vec<(ToolpathId, f64)> = order
             .iter()
-            .filter_map(|t| state.cam.toolpaths.get(t))
-            .map(|tp| tp.points.windows(2).map(|w| (w[1].position - w[0].position).length()).sum::<f64>())
-            .sum();
+            .filter_map(|t| state.cam.toolpaths.get(t).map(|tp| (*t, tp)))
+            .map(|(t, tp)| (t, tp.points.windows(2).map(|w| (w[1].position - w[0].position).length()).sum::<f64>()))
+            .collect();
+        let length: f64 = lengths.iter().map(|(_, l)| l).sum();
+        let rotary = order.iter().filter_map(|t| state.cam.toolpaths.get(t)).any(|tp| tp.is_simultaneous());
+        self.sim_secs = if rotary { SIM_SECS_ROTARY } else { SIM_SECS };
+        let n = lengths.len() as f64;
+        self.speeds = lengths
+            .iter()
+            .map(|&(t, l)| {
+                let share = if rotary { 0.5 / n + 0.5 * l / length.max(1e-9) } else { l / length.max(1e-9) };
+                (t, if l > 0.0 { (l / (share * self.sim_secs)).max(1.0) } else { 1.0 })
+            })
+            .collect();
         if let Some(&first) = order.first() {
             let _ = state.select_toolpath_gui(first);
         }
@@ -133,7 +190,7 @@ impl DemoRecorder {
         pb.loop_playback = false;
         pb.pause_on_m0 = false;
         pb.pause_on_m1 = false;
-        pb.speed = (length / SIM_SECS).max(1.0);
+        pb.speed = self.speeds.first().map_or(1.0, |s| s.1);
         pb.progress = 0.0;
         pb.playing = true;
     }

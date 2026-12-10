@@ -1654,6 +1654,18 @@ impl CamApplication {
 }
 
 impl eframe::App for CamApplication {
+    /// A demo recording leaves the stored window layout as it is.
+    fn persist_egui_memory(&self) -> bool {
+        !self.recording
+    }
+
+    /// A demo recording is not disturbed by the mouse (hover, tooltips).
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.recording {
+            raw.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. } | egui::Event::MouseMoved(_) | egui::Event::MouseWheel { .. }));
+        }
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         // The session is on the paths worker: its stand-in must not be saved.
         // A demo recording leaves the settings as they are.

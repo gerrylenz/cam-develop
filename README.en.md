@@ -14,7 +14,7 @@ recognizes the machining features, plans the machining, generates toolpaths,
 checks and simulates them, and writes an NC program for LinuxCNC.
 
 The user interface is available in German and English (Setup → Language;
-on first start the system language applies). The animation below shows the
+on first start the system language applies). The animations below show the
 German interface.
 
 ![Workflow: load model, stock, Auto-Plan, toolpaths, simulation](docs/demo.gif)
@@ -22,6 +22,11 @@ German interface.
 *Load model → stock from the model → Auto-Plan → compute toolpaths
 (time-lapse) → simulation with material removal. Record it again with
 `bash scripts/record-demo.sh`.*
+
+![Shaft on the 4th axis: clamping, stock, Auto-Plan, toolpaths, simulation](docs/demo_wrap.gif)
+
+*4th axis: clamp the shaft in the chuck → round stock → Auto-Plan → clear the
+mantle and mill the wrapped grooves and pocket, simulated with the axis turning.*
 
 One principle runs through the whole program: if a check cannot say for
 certain that a toolpath is fine, the toolpath is blocked. The program then

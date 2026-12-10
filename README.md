@@ -20,6 +20,11 @@ LinuxCNC.
 *Modell laden → Rohteil aus dem Modell → Auto-Plan → Bahnen berechnen
 (Zeitraffer) → Simulation mit Materialabtrag.*
 
+![Welle auf der 4. Achse: einspannen, Rohteil, Auto-Plan, Bahnen, Simulation](docs/demo_wrap.gif)
+
+*4. Achse: Welle ins Futter spannen → rundes Rohteil → Auto-Plan → Mantel
+abtragen und Nuten und Tasche abwickeln, Simulation mit drehender Achse.*
+
 Ein Grundsatz zieht sich durch das ganze Programm: Wenn eine Prüfung nicht
 sicher sagen kann, dass eine Bahn in Ordnung ist, wird sie gesperrt. Das
 Programm gibt dann den Grund an, statt still eine Ersatzlösung zu wählen.
