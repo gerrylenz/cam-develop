@@ -863,7 +863,7 @@ plan = "Plan"
 strategies = "Strategies"
 milling_2d = "2D milling"
 milling_3d = "3D milling"
-milling_4axis = "4-axis simultaneous"
+milling_4axis = "4th axis"
 holes = "Holes"
 edges = "Edges"
 operation = "Operation"
@@ -1087,7 +1087,7 @@ short = "Axes"
 
 [cmd."show.feature_outlines"]
 label = "Feature Box"
-short = "Feature Box"
+short = "Features"
 
 [cmd."show.bbox"]
 label = "Bounding boxes on/off"
@@ -1312,7 +1312,7 @@ short = "Wrapping"
 
 [cmd."strat.mantle"]
 label = "Mantle clearing: mill off the excess stock around a shaft on the rotary axis, level by level down to the finished diameter — the rotary axis turns, the stretch in the chuck jaws is left out"
-short = "Mantle clearing"
+short = "Mantle"
 
 [cmd."strat.engrave"]
 label = "Engrave (engraving feature: centreline, end mill / taper mill or V-bit)"
@@ -1340,7 +1340,7 @@ short = "Close"
 
 [cmd."part.lay_face"]
 label = "Face on table (selected planar face down)"
-short = "Face on table"
+short = "On table"
 
 [cmd."part.rot_z_ccw"]
 label = "Rotate part about Z, 90° counter-clockwise"

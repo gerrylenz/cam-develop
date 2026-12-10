@@ -383,10 +383,10 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
             ("toolbar.section.plan", &["plan.dialog"]),
             (
                 "toolbar.section.milling_2d",
-                &["strat.face", "strat.side_face", "strat.stock", "strat.adaptive", "strat.pocket", "strat.slot", "strat.contour"],
+                &["strat.face", "strat.stock", "strat.adaptive", "strat.pocket", "strat.slot", "strat.contour"],
             ),
             ("toolbar.section.milling_3d", &["strat.rough3d", "strat.3d"]),
-            ("toolbar.section.milling_4axis", &["strat.mantle", "strat.wrap"]),
+            ("toolbar.section.milling_4axis", &["strat.side_face", "strat.mantle", "strat.wrap"]),
             ("toolbar.section.holes", &["strat.drill", "strat.ream", "strat.thread", "strat.tap"]),
             ("toolbar.section.edges", &["strat.chamfer", "strat.engrave"]),
         ],
@@ -835,5 +835,47 @@ fn show_shortcuts_window(ctx: &egui::Context) {
             m.data
                 .insert_temp(egui::Id::new("shortcuts_open"), shortcuts_open)
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every tile caption fits its tile with a margin to the next one, every
+    /// section title its section, in every language.
+    #[test]
+    fn ribbon_captions_fit_their_tiles() {
+        const MARGIN: f32 = 3.0;
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let width = |text: &str| {
+            ctx.fonts(|f| f.layout_no_wrap(text.to_string(), FontId::proportional(metrics::FONT_CAPTION), egui::Color32::WHITE).size().x)
+        };
+        let mut tabs = RibbonTab::ALL.to_vec();
+        tabs.push(RibbonTab::Operation);
+        let mut wide = Vec::new();
+        for lang in [crate::i18n::Lang::De, crate::i18n::Lang::En] {
+            let texts = crate::i18n::table(lang);
+            let mut check = |key: &str, room: f32| {
+                let text = texts.get(key).unwrap_or_else(|| panic!("{key} missing"));
+                let w = width(text);
+                if w > room {
+                    wide.push(format!("{} {key} {text:?}: {w:.1} of {room:.1}", lang.code()));
+                }
+            };
+            for tab in &tabs {
+                for (title, ids) in ribbon_layout(*tab) {
+                    let one_tile = [ORIENTATION_SECTION, TESS_SECTION, CHUCK_SECTION].contains(title);
+                    let n = if one_tile { 1.0 } else { ids.len() as f32 };
+                    check(title, (metrics::TILE_W + metrics::TILE_GAP) * n - metrics::TILE_GAP + 8.0);
+                    for id in *ids {
+                        check(&format!("cmd.{id}.short"), metrics::TILE_W - 2.0 * MARGIN);
+                    }
+                }
+            }
+        }
+        assert!(wide.is_empty(), "too wide:\n{}", wide.join("\n"));
     }
 }

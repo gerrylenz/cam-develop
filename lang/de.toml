@@ -863,7 +863,7 @@ plan = "Plan"
 strategies = "Strategien"
 milling_2d = "2D-Fräsen"
 milling_3d = "3D-Fräsen"
-milling_4axis = "4-Achs-simultan"
+milling_4axis = "4. Achse"
 holes = "Bohrungen"
 edges = "Kanten"
 operation = "Operation"
@@ -1002,7 +1002,7 @@ short = "CAM laden"
 
 [cmd."file.save_project"]
 label = "CAM-Projekt speichern…"
-short = "CAM speichern"
+short = "Speichern"
 
 [cmd."help.about"]
 label = "Über cam-develop"
@@ -1087,7 +1087,7 @@ short = "Achsen"
 
 [cmd."show.feature_outlines"]
 label = "Feature Box"
-short = "Feature Box"
+short = "Features"
 
 [cmd."show.bbox"]
 label = "Begrenzungsboxen ein/aus"
@@ -1224,7 +1224,7 @@ short = "Programm"
 
 [cmd."export.program_setup"]
 label = "NC-Programm exportieren (Aufspannung)…"
-short = "Aufspannung"
+short = "Aufspann."
 
 [cmd."feature.recognize"]
 label = "Features neu erkennen"
@@ -1256,7 +1256,7 @@ short = "Planfräsen"
 
 [cmd."strat.side_face"]
 label = "Seitenplanen: Fläche parallel zur Werkzeugachse (Stirnseite, Seitenwand) mit dem Umfang des Fräsers planen"
-short = "Seitenplanen"
+short = "Seite"
 
 [cmd."strat.stock"]
 label = "Stock-Räumen"
@@ -1284,11 +1284,11 @@ short = "Bohren"
 
 [cmd."strat.rough3d"]
 label = "3D-Schruppen (Freiform: Rohteil in Ebenen um das Teil und in offenen Taschen räumen, Aufmaß bleibt)"
-short = "3D-Schrupp"
+short = "Schruppen"
 
 [cmd."strat.3d"]
 label = "3D-Schlichten"
-short = "3D-Schlicht"
+short = "Schlichten"
 
 [cmd."strat.chamfer"]
 label = "Fasen (Kante brechen / Modellfase)"
@@ -1304,7 +1304,7 @@ short = "Reiben"
 
 [cmd."strat.tap"]
 label = "Gewindebohren (Kernloch mit Gewindebohrer, G33.1 oder Ausgleichsfutter)"
-short = "Gew.-Bohren"
+short = "Gew.-Bohr."
 
 [cmd."strat.wrap"]
 label = "Abwickeln: Nut, Tasche oder Gravur im Mantel einer Welle 4-achsig simultan fräsen — die Drehachse dreht, das Werkzeug steht radial"
@@ -1312,7 +1312,7 @@ short = "Abwickeln"
 
 [cmd."strat.mantle"]
 label = "Mantel abtragen: das Übermaß rund um eine Welle auf der 4. Achse abfräsen, Lage für Lage bis auf den Fertigdurchmesser — die Drehachse dreht, der Bereich der Futterbacken bleibt frei"
-short = "Mantel abtragen"
+short = "Mantel"
 
 [cmd."strat.engrave"]
 label = "Gravieren (Gravur-Feature: Mittellinie, Schaft-/Kegelfräser oder Stichel)"
@@ -1340,15 +1340,15 @@ short = "Schließen"
 
 [cmd."part.lay_face"]
 label = "Seite auf Tisch (gewählte ebene Fläche nach unten)"
-short = "Seite auf Tisch"
+short = "Auf Tisch"
 
 [cmd."part.rot_z_ccw"]
 label = "Teil um Z drehen, 90° links herum"
 short = "Z +90°"
 
 [cmd."part.mount_rotary"]
-label = "Teil im Dreibackenfutter der Drehachse spannen (Achse auf die Drehachse, Einspannlänge aus Setup → Achsen)"
-short = "Auf 4. Achse"
+label = "Auf 4. Achse spannen: Teil im Dreibackenfutter der Drehachse spannen (Achse auf die Drehachse, Einspannlänge aus Setup → Achsen)"
+short = "4. Achse"
 
 [cmd."part.rot_z_cw"]
 label = "Teil um Z drehen, 90° rechts herum"
@@ -1416,11 +1416,11 @@ short = "Futter"
 
 [cmd."machine.plate"]
 label = "Opferplatte einlegen / entfernen"
-short = "Opferplatte"
+short = "Platte"
 
 [cmd."machine.clear"]
 label = "Maschine/Spannmittel entfernen"
-short = "Spannmittel"
+short = "Entfernen"
 
 [cmd."opt.auto_wcs"]
 label = "Bahnen automatisch an WCS legen (an/aus)"
@@ -1947,7 +1947,7 @@ output_rotary = "NC-Programm gibt die Drehachse aus"
 clamp_part = "Werkstück spannen"
 clamp_len = "Einspannlänge"
 other_end = "anderes Ende ins Futter"
-mount_a_note = "Vorbereiten → Lage → „Auf 4. Achse“: Teilachse auf die Drehachse, G54 an der freien Stirnfläche."
+mount_a_note = "Vorbereiten → Lage → „4. Achse“: Teilachse auf die Drehachse, G54 an der freien Stirnfläche."
 setups_rotary_note = "Aufspannungen mit Drehlage: Export → NC-Programm (Rückzug G53, Drehachse, Klemmung)."
 fixtures_rotate_note = "Spannmittel gelten als mitdrehend (Futter/Reitstock); Tisch, Arbeitsraum und Opferplatte drehen nicht mit."
 axes_changed = "Achsen geändert — Plan neu berechnen (Planen → Auto-Plan)"
@@ -2732,7 +2732,7 @@ plunge = "radial ins Material ohne Rampe bei {at}"
 ok = "Seitenplanen: Fläche parallel zur Werkzeugachse, mit dem Umfang des Fräsers"
 not_planar = "Seitenplanen nur an einer ebenen Fläche — Feature ist {kind}"
 not_parallel = "Seitenplanen: Fläche nicht parallel zur Werkzeugachse (Normale {tilt}° geneigt) — Planfräsen verwenden"
-hint = " · Fläche steht parallel zur Werkzeugachse: Kachel Seitenplanen"
+hint = " · Fläche steht parallel zur Werkzeugachse: Kachel „Seite“ (Seitenplanen)"
 
 [side_face]
 no_tool = "kein Schaft- oder Torusfräser in der Werkzeugtabelle"
@@ -4242,7 +4242,7 @@ underside = "Unterseite (Tischseite, Normale {tilt}° zur Spindel)"
 [finding.alt]
 reclamp_normal = "Umspannen: manuelle Aufspannung mit Flächennormale als Spindelachse (3-Achs, ohne Rotationsachse)"
 reclamp_side = "Umspannen auf die Seite (Flächennormale als Spindelachse)"
-side_finish_manual = "Seitenplanen mit dem Werkzeugumfang (Kachel Seitenplanen, 3-Achs) — nicht automatisch geplant"
+side_finish_manual = "Seitenplanen mit dem Werkzeugumfang (Kachel „Seite“, 3-Achs) — nicht automatisch geplant"
 reclamp_flip = "Umspannen/Wenden (Aufspannung von der abgewandten Seite)"
 undercut = "Hinterschnitt: 3-Achs von oben nicht erreichbar — Sonderwerkzeug nur nach manueller Prüfung"
 flip_second_setup = "Wenden: zweite Aufspannung von der Tischseite"

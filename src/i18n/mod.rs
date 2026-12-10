@@ -105,10 +105,10 @@ pub fn save(lang: Lang) -> std::io::Result<()> {
     std::fs::write(path, format!("{}\n", lang.code()))
 }
 
-type Table = HashMap<String, &'static str>;
+pub(crate) type Table = HashMap<String, &'static str>;
 
 /// All texts of a language, keys flattened (`[a.b] c = ".."` → `a.b.c`).
-fn table(lang: Lang) -> &'static Table {
+pub(crate) fn table(lang: Lang) -> &'static Table {
     static TABLES: OnceLock<Vec<Table>> = OnceLock::new();
     let tables = TABLES.get_or_init(|| Lang::ALL.iter().map(|l| parse(l.source(), l.code())).collect());
     &tables[Lang::ALL.iter().position(|l| *l == lang).unwrap_or(0)]
