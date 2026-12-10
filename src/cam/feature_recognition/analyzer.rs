@@ -110,6 +110,10 @@ pub fn recognize_features(
     // Engravings (accepted 2026-12-06): narrow shallow grooves, before slots
     // and pockets (a real slot / pocket is wider or deeper).
     let engravings = super::engravings::recognize_engravings(doc, ids, &graphs);
+    // Wrapped features (4-axis, accepted 2026-12-09): grooves and pockets in
+    // a shaft's mantle — before slots and pockets, which would read their
+    // planar walls as floors.
+    let wrapped = super::wrapped::recognize_wrapped(doc, ids, &graphs);
 
     let mut owned: HashSet<FaceId> = HashSet::new();
     let mut features = Vec::new();
@@ -120,6 +124,7 @@ pub fn recognize_features(
     // disappears behind "Außenkontur".
     for feat in holes
         .into_iter()
+        .chain(wrapped)
         .chain(engravings)
         .chain(slots)
         .chain(pockets)
@@ -170,7 +175,8 @@ pub fn recognize_features(
         FeatureKind::Chamfer => 6,
         FeatureKind::Engraving => 7,
         FeatureKind::Freeform => 8,
-        FeatureKind::Other => 9,
+        FeatureKind::Wrapped => 9,
+        FeatureKind::Other => 10,
     });
 
     let classified_faces = doc

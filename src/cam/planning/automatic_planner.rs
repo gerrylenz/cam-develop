@@ -54,6 +54,7 @@ fn scoped_hint(kind: FeatureKind) -> String {
         FeatureKind::Chamfer => t!("planning.tile.chamfer"),
         FeatureKind::Engraving => t!("planning.tile.engrave"),
         FeatureKind::Freeform => t!("planning.tile.threed"),
+        FeatureKind::Wrapped => t!("planning.tile.wrap"),
         FeatureKind::Other => return t!("planning.no_tile_for_feature").into(),
     };
     t!("planning.choose_tile", tile = tile)
@@ -72,6 +73,7 @@ pub fn scoped_base_kind(
             Some(K::FaceMilling)
         }
         (FeatureKind::PlanarFace, K::SideFacing) => Some(K::SideFacing),
+        (FeatureKind::Wrapped, K::Wrapping) => Some(K::Wrapping),
         (FeatureKind::Pocket, K::PocketMilling) => Some(K::PocketMilling),
         (FeatureKind::Contour | FeatureKind::Boss, K::ContourMilling) => Some(K::ContourMilling),
         (FeatureKind::Slot, K::SlotMilling) => Some(K::SlotMilling),
@@ -95,6 +97,7 @@ pub fn scoped_base_kind(
             FeatureKind::Chamfer => t!("planning.fits.chamfer"),
             FeatureKind::Engraving => t!("planning.fits.engrave"),
             FeatureKind::Freeform => t!("planning.fits.freeform"),
+            FeatureKind::Wrapped => t!("planning.fits.wrapped"),
             FeatureKind::Other => t!("planning.fits.other"),
         };
         t!(
@@ -1340,7 +1343,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             FeatureKind::Engraving => OperationKind::Engraving,
             // 3D roughing here, the 3D finishing is added after it.
             FeatureKind::Freeform => OperationKind::ThreeDRoughing,
-            FeatureKind::Other => continue,
+            FeatureKind::Wrapped | FeatureKind::Other => continue,
             },
         };
         let finding = |reason: String, alternatives: Vec<String>, blocked: bool| {

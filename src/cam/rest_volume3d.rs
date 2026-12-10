@@ -1635,7 +1635,8 @@ impl RestVolume3D {
         let mut carved = 0usize;
         let t_carve = Instant::now();
 
-        for w in path.points.windows(2) {
+        let fixed_axis = axis;
+        for (k, w) in path.points.windows(2).enumerate() {
             let a = w[0].position;
             let b = w[1].position;
             let seg = (b - a).length();
@@ -1643,6 +1644,11 @@ impl RestVolume3D {
                 walked += seg;
                 continue;
             }
+            // 4-axis simultaneous: each segment with its own tool axis.
+            let axis = match (path.tool_axis_at(k), path.tool_axis_at(k + 1)) {
+                (Some(p), Some(q)) => (p + q).try_normalize().unwrap_or(fixed_axis),
+                _ => fixed_axis,
+            };
             let end = (walked + seg).min(cut_len);
             if walked >= cut_len {
                 break;

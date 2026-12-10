@@ -268,8 +268,13 @@ pub fn check_toolpath_3d(
         let a = &path.points[i];
         let b = &path.points[i + 1];
         let motion = motion_context_from_toolpath(b.motion);
-        let start = ToolPose3d::new(a.position, opts.default_axis);
-        let end = ToolPose3d::new(b.position, opts.default_axis);
+        // 4-axis simultaneous: the segment with the tool axis of each of its
+        // ends (segments turn by a degree or two; both bound the sweep).
+        let (ax0, ax1) = path.segment_axes(i, opts.default_axis);
+        let axes: &[DVec3] = if (ax0 - ax1).length_squared() < 1e-24 { &[ax0] } else { &[ax0, ax1] };
+        for &ax in axes {
+        let start = ToolPose3d::new(a.position, ax);
+        let end = ToolPose3d::new(b.position, ax);
         let q = CollisionQuery::segment(assembly, geometry, start, end, motion)
             .with_tolerances(tol)
             .with_segment_index(i)
@@ -334,6 +339,7 @@ pub fn check_toolpath_3d(
                     return rej;
                 }
             }
+        }
         }
     }
 

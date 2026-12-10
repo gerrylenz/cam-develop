@@ -442,6 +442,7 @@ impl CamEngine {
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
+            wrap: None,
             id: new_id,
             kind,
             name: t!("engine.split_part_name", kind = kind.label()),
@@ -566,6 +567,7 @@ impl CamEngine {
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
+            wrap: None,
             id,
             kind,
             name: t!("engine.manual_name", kind = kind.label()),
@@ -878,6 +880,50 @@ impl CamEngine {
                         op.feasibility = FeasibilityStatus::Infeasible;
                         op.strategy_notes.push(t!("side_face.not_outermost").into());
                     }
+                }
+                created += 1;
+            }
+        } else if strategy == OperationKind::Wrapping {
+            // Abwickeln: about the machine's rotary axis, with the largest
+            // end mill that fits the narrowest width and reaches the depth.
+            let setup = self.selected_setup;
+            let up = self.wcs.frame(crate::cam::wcs::WcsSlot::G54).orientation * DVec3::Z;
+            for &fid in features {
+                let Some(feat) = self.feature(fid) else { continue };
+                let fit = crate::cam::planning::automatic_planner::scoped_base_kind(feat.kind, strategy)
+                    .and_then(|_| {
+                        let d = crate::cam::strategy::evaluate_strategy(feat, strategy, up);
+                        if matches!(d.verdict, crate::cam::strategy::StrategyVerdict::Unsuitable) {
+                            Err(d.messages.join(" · "))
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .and_then(|_| self.wrap_job(feat, stock).map(|_| ()));
+                if let Err(e) = fit {
+                    refused.push(format!("{}: {e}", feat.name));
+                    continue;
+                }
+                let width = feat.dimensions.primary.min(feat.dimensions.secondary);
+                let depth = feat.dimensions.depth;
+                let tool = tools
+                    .iter()
+                    .filter(|t| t.kind.normalize(t.corner_radius) == crate::cam::tool::ToolKind::EndMill)
+                    .filter(|t| t.diameter <= width + 1e-6 && t.reach_depth() + 1e-6 >= depth)
+                    .max_by(|a, b| a.diameter.partial_cmp(&b.diameter).unwrap_or(std::cmp::Ordering::Equal));
+                let Some(tool) = tool else {
+                    refused.push(format!(
+                        "{}: {}",
+                        feat.name,
+                        t!("wrap.no_tool", w = format!("{width:.1}"), depth = format!("{depth:.1}"))
+                    ));
+                    continue;
+                };
+                let tid = tool.id;
+                let oid = self.add_operation(fid, strategy, Some(tid), setup);
+                // The spindle axis: the rotary axis turns each point under it.
+                if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                    op.approach = up.normalize();
                 }
                 created += 1;
             }
@@ -1426,6 +1472,54 @@ impl CamEngine {
 
     /// The path job of one operation (tool, setup frame, obstacles, void
     /// mask, region rules). `None` when the operation gives no job.
+    /// The machine's rotary axis in the part frame (the part as modelled in
+    /// the base offset G54, the axis at 0°): needs a configured axis whose
+    /// centre in G54 is known, the part clamped on it. With the wrapped
+    /// feature and the stock's reach from the axis.
+    pub fn wrap_job(&self, feature: &CamFeature, stock: Option<&StockBox>) -> Result<crate::cam::wrap::WrapJob, String> {
+        use crate::cam::machine_kinematics::RotaryConfig;
+        let geom = feature.wrap.clone().ok_or_else(|| t!("wrap.no_outline").to_string())?;
+        let kin = &self.machine_kinematics;
+        let RotaryConfig::Configured(a) = kin.rotary else {
+            return Err(t!("wrap.no_rotary").into());
+        };
+        let c = a.center_wcs.ok_or_else(|| t!("wrap.no_centre").to_string())?;
+        if kin.part_off_axis {
+            return Err(t!("wrap.part_off_axis").into());
+        }
+        let base = *self.wcs.frame(crate::cam::wcs::WcsSlot::G54);
+        let point = base.wcs_to_world(c);
+        let dir = (base.orientation * a.axis_machine).normalize();
+        let up = (base.orientation * DVec3::Z).normalize();
+        let axis = crate::cam::wrap::WrapAxis::new(point, dir, up).ok_or_else(|| t!("wrap.axis_not_square").to_string())?;
+        let off = geom.axis_point - point;
+        if geom.axis_dir.cross(dir).length() > 1e-6 || (off - dir * off.dot(dir)).length() > 1e-3 {
+            return Err(t!("wrap.other_axis").into());
+        }
+        let dist = |p: DVec3| {
+            let d = p - point;
+            (d - dir * d.dot(dir)).length()
+        };
+        let stock_radius = match stock.map(|s| (&s.shape, s.aabb)) {
+            Some((crate::cam::stock::StockShape::Cylinder { center, radius, axis: sa, .. }, _)) if sa.cross(dir).length() < 1e-6 => {
+                dist(*center) + radius
+            }
+            Some((_, b)) => (0..8)
+                .map(|i| {
+                    dist(DVec3::new(
+                        if i & 1 == 0 { b.min.x } else { b.max.x },
+                        if i & 2 == 0 { b.min.y } else { b.max.y },
+                        if i & 4 == 0 { b.min.z } else { b.max.z },
+                    ))
+                })
+                .fold(0.0, f64::max),
+            None => 0.0,
+        };
+        // Program angle = −θ on a reversed axis: the travel in θ.
+        let limits_deg = a.limits_deg.map(|(lo, hi)| if a.reversed { (-hi, -lo) } else { (lo, hi) });
+        Ok(crate::cam::wrap::WrapJob { geom, axis, stock_radius, limits_deg })
+    }
+
     fn job_for_op(
         &self,
         op: &CamOperation,
@@ -1503,6 +1597,9 @@ impl CamEngine {
             job.facing_obstacle_polys = facing_polys;
             if op.kind == OperationKind::SideFacing {
                 job.stock_solid = stock.cloned();
+            }
+            if op.kind == OperationKind::Wrapping {
+                job.wrap = self.wrap_job(feature, stock).ok();
             }
             // Round stock: the generators clear / filter on its circle.
             job.stock_round = stock.and_then(|s| match s.shape {

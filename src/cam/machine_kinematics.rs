@@ -313,6 +313,12 @@ impl AxisRequirement {
         rotary_axes: 0,
         rotary_simultaneous: false,
     };
+    /// 4-axis simultaneous about the one rotary axis (Abwickeln).
+    pub const WRAPPED: Self = Self {
+        simultaneous_linear: 3,
+        rotary_axes: 1,
+        rotary_simultaneous: true,
+    };
 }
 
 impl OperationKind {
@@ -337,6 +343,8 @@ impl OperationKind {
             | OperationKind::Tapping
             | OperationKind::ThreeDRoughing
             | OperationKind::SideFacing => AxisRequirement::THREE_AXIS,
+            // Abwickeln: the rotary axis turns while cutting.
+            OperationKind::Wrapping => AxisRequirement::WRAPPED,
         }
     }
 }

@@ -866,7 +866,10 @@ impl HeightField {
         tool_axis_world: Option<DVec3>,
     ) {
         self.ball_axis_rejected = false;
-        if path.segment_count() == 0 || tool_radius <= 0.0 {
+        // A height field along one axis cannot follow a turning tool axis
+        // (4-axis simultaneous): nothing is taken off (material stays — the
+        // safe side for every check reading the field).
+        if path.segment_count() == 0 || tool_radius <= 0.0 || path.is_simultaneous() {
             return;
         }
         if profile == RemovalProfile::BallNose {

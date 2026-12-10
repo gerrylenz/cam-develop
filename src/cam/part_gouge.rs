@@ -376,9 +376,19 @@ impl PartGougeChecker {
             return None;
         }
         let r2 = r * r;
-        let lift = axis * PART_AXIAL_TOL_MM;
-        let vertical = (axis - DVec3::Z).length_squared() < 1e-18;
+        let fixed_axis = axis;
         for (i, w) in path.points.windows(2).enumerate() {
+            // 4-axis simultaneous: the tool axis of the segment from the
+            // angles at its ends (segments turn ≤ a few degrees).
+            let axis = match (path.tool_axis_at(i), path.tool_axis_at(i + 1)) {
+                (Some(p), Some(q)) => (p + q).normalize_or_zero(),
+                _ => fixed_axis,
+            };
+            if axis.length_squared() < 1e-12 {
+                continue;
+            }
+            let lift = axis * PART_AXIAL_TOL_MM;
+            let vertical = (axis - DVec3::Z).length_squared() < 1e-18;
             let a = w[0].position + lift;
             let b = w[1].position + lift;
             // Chamfer / taper mill: sampled cone stamps; a tilted cone (3+1,

@@ -354,6 +354,7 @@ pub fn check_tip_vs_machine<F: Obstacle>(
         spindle: crate::cam::toolpath::SpindleState::Off,
         coolant: crate::cam::toolpath::CoolantState::Off,
         program_stop: crate::cam::toolpath::ProgramStop::None,
+        rotary_deg: None,
     };
     check_tool_vs_machine(&pose, 0.0, 0.0, table, fixtures)
 }
@@ -586,6 +587,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         // Corner of the box: 9 mm off the axis in y and z → 12.7 mm > r 10.
         assert_eq!(check_tip_vs_stock(&rapid(dvec3(5.0, 9.0, 29.0)), &bar), None);
@@ -627,6 +629,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         assert_eq!(
             check_tip_vs_stock(&pose, &stock()),
@@ -647,6 +650,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         assert_eq!(check_tip_vs_stock(&pose, &stock()), None);
     }
@@ -666,6 +670,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         assert_eq!(
             check_tip(&pose, &s, Some(&hf)).map(|h| h.kind),
@@ -692,6 +697,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         assert_eq!(
             check_tip(&pose, &s, Some(&hf)).map(|h| h.kind),
@@ -718,6 +724,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         // Lateral Rapid below clearance Z=15.
         let hit = check_tip_full_with_tool_ex(
@@ -754,6 +761,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         let hit = check_tip_full_with_tool_ex(
             &pose,
@@ -790,6 +798,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         // Vertical retract (+Z) must not warn.
         let hit = check_tip_full_with_tool_ex(
@@ -831,6 +840,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         let table = Aabb {
             min: dvec3(-5.0, -5.0, -20.0),
@@ -858,6 +868,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         assert!(check_tool_vs_machine(&pose, 0.0, 10.0, None, &[fixture]).is_none());
         let hit = check_tool_vs_machine(&pose, 5.0, 10.0, None, &[fixture]).unwrap();
@@ -882,6 +893,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         let hit = check_tool_vs_machine(&pose, 5.0, 20.0, None, &[world]).unwrap();
         assert_eq!(hit.kind, CollisionKind::TipInFixture);
@@ -899,6 +911,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         }
     }
 
@@ -1008,6 +1021,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         assert!(check_tool_vs_machine_ex(&pose, 5.0, 25.0, &[], None, &[fixture]).is_none());
         let hit = check_tool_vs_machine_ex(&pose, 5.0, 25.0, &HolderStep::single(25.0, 30.0, 8.0), None, &[fixture]).unwrap();
@@ -1033,6 +1047,7 @@ mod tests {
             spindle: crate::cam::toolpath::SpindleState::Off,
             coolant: crate::cam::toolpath::CoolantState::Off,
             program_stop: crate::cam::toolpath::ProgramStop::None,
+            rotary_deg: None,
         };
         let hit = check_tool_vs_machine_ex(&pose, 5.0, 25.0, &HolderStep::single(25.0, 30.0, 8.0), None, &[obstacle]).unwrap();
         assert_eq!(hit.kind, CollisionKind::TipInFixture);

@@ -470,6 +470,7 @@ fn m54_strategy_tiles_create_operations() {
     let tiles = [
         ("strat.face", K::FaceMilling),
         ("strat.side_face", K::SideFacing),
+        ("strat.wrap", K::Wrapping),
         ("strat.stock", K::StockClearing),
         ("strat.pocket", K::PocketMilling),
         ("strat.adaptive", K::AdaptiveClearing),

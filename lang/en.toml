@@ -859,6 +859,7 @@ plan = "Plan"
 strategies = "Strategies"
 milling_2d = "2D milling"
 milling_3d = "3D milling"
+milling_4axis = "4-axis simultaneous"
 holes = "Holes"
 edges = "Edges"
 operation = "Operation"
@@ -1301,6 +1302,10 @@ short = "Ream"
 label = "Tapping (core hole with a tap, G33.1 or floating holder)"
 short = "Tap"
 
+[cmd."strat.wrap"]
+label = "Wrapping: mill a groove, pocket or engraving in a shaft's mantle 4-axis simultaneous — the rotary axis turns, the tool stands radial"
+short = "Wrapping"
+
 [cmd."strat.engrave"]
 label = "Engrave (engraving feature: centreline, end mill / taper mill or V-bit)"
 short = "Engrave"
@@ -1528,6 +1533,10 @@ no_collision_found = " (no collision found)"
 blocked_list = "Export blocked{clear}:\n• {list}"
 
 [commands.export]
+wrap_no_post = "4-axis simultaneous: the postprocessor does not output the rotary axis (Machine → rotary axis)"
+wrap_frame = "4-axis simultaneous: the path is released in the base offset G54, not another one"
+wrap_single = "Export blocked: a simultaneous 4-axis path can only be output via “Export NC program”. Only there is the rotary axis released and positioned."
+wrap_limits = "4-axis simultaneous: {axis}{angle} outside the axis limits {lo}…{hi}°"
 no_tool_bound = "Export: no tool bound"
 rpm_over_max = "Export blocked: {s} rpm exceeds the machine's maximum spindle speed {max}"
 tool_mount = ", {holder} stickout {stickout} mm"
@@ -2363,6 +2372,7 @@ contour = "Contour"
 chamfer = "Chamfer"
 engraving = "Engraving"
 freeform = "Free-form"
+wrapped = "Wrapped"
 other = "Other"
 
 [feature.origin]
@@ -2428,6 +2438,8 @@ tap = "At pitch feed into the core hole"
 tap_detail = "Rapid above the hole, in at rpm × pitch to depth, spindle reversed and out at the same feed — G33.1 with a spindle encoder, otherwise in a floating tap holder. The core hole must be pre-drilled."
 side_face = "Descend beside the stock"
 side_face_detail = "Every level starts beside the stock (tool radius plus the clearance for entries from outside) and feeds in; the cutter cuts with its periphery only, never with its end into solid material."
+wrap = "Pendulum ramp along the path"
+wrap_detail = "Rapid radially outside the stock, then per level back and forth along the wrapped path (≤ the tool's ramp angle) down to the level — never radially into solid material."
 
 [operations.kind]
 face = "Facing"
@@ -2445,6 +2457,7 @@ ream = "Reaming"
 engrave = "Engrave"
 tap = "Tapping"
 side_face = "Side facing"
+wrap = "Wrapping"
 
 [planning]
 no_tile_for_feature = "there is no strategy tile for this feature"
@@ -2552,6 +2565,7 @@ boss = "Contour milling, Thread milling"
 chamfer = "Chamfer"
 engrave = "Engrave"
 freeform = "3D roughing, 3D finishing"
+wrapped = "Wrapping"
 other = "no strategy tile"
 
 [planning.tile]
@@ -2563,6 +2577,7 @@ drill = "Drill"
 chamfer = "Chamfer"
 engrave = "Engrave"
 threed = "3D roughing or 3D finishing"
+wrap = "Wrapping"
 
 [replan.kind]
 identity = "Identity"
@@ -2654,6 +2669,34 @@ ok = "Thread milling: helix along the axis, thread mill"
 ok = "3D roughing: levels around the part silhouette and in open pockets (B-rep sections), adaptive"
 no_bounds = "3D roughing: extent of the feature unknown"
 axis = "3D roughing: the feature does not face the spindle (normal {tilt}° to the tool axis) — choose a setup with a matching tool axis"
+
+[strategy.wrap]
+ok = "Wrapping: outline unrolled about the rotary axis, tool radial, the rotary axis turns while cutting"
+axis = "Wrapping: the shaft axis is not square to the spindle"
+wrong_feature = "Wrapping only on a wrapped feature (groove/pocket in a shaft mantle) — feature is {kind}"
+no_outline = "Wrapping: unrolled outline missing"
+
+[wrap]
+axis_travel = "Wrapping: the path needs {need}° of turn, more than the rotary axis travels"
+no_axis = "Wrapping: no rotary axis for the path (needs a machine with a rotary axis whose centre is known)"
+no_rotary = "Wrapping needs a configured rotary axis"
+no_centre = "Wrapping: centre of the rotary axis in G54 not entered"
+part_off_axis = "Wrapping: the part is not clamped on the rotary axis"
+axis_not_square = "Wrapping: rotary axis not square to the spindle"
+other_axis = "Wrapping: the shaft does not lie on the machine's rotary axis"
+tool_too_wide = "Wrapping: tool too wide for the outline"
+no_outline = "Wrapping: unrolled outline missing"
+no_tool = "no end mill up to Ø {w} mm with {depth} mm flute length in the tool table"
+note = "Wrapping: {levels} levels down to {depth} mm into the mantle Ø{d}, rotary axis turning simultaneously"
+
+[wrap.check]
+no_axis = "Simultaneous path without a rotary axis"
+no_angle = "Point without a rotary angle at {at}"
+not_radial = "Tool not radial at {at}"
+rapid_in_stock = "Rapid inside the stock at {at}"
+below_floor = "below the floor at {at}"
+over_stepdown = "Stepdown exceeded: {depth} mm (allowed {limit} mm) at {at}"
+plunge = "radially into material without a ramp at {at}"
 
 [strategy.side_face]
 ok = "Side facing: face parallel to the tool axis, with the cutter's periphery"
@@ -3733,6 +3776,8 @@ planar = "Face F{face}"
 round_slot = "Round slot R{r} ({length} long)"
 freeform_one = "Free-form {n} (F{face})"
 freeform_many = "Free-form {n} ({count} faces)"
+wrapped = "Wrapped {length} × {arc}° × {depth} on Ø{d}"
+wrapped_ring = "Ring groove wrapped {length} × {depth} on Ø{d}, all round"
 pocket = "Pocket {length}×{width}×{depth} F{face}"
 round_pocket = "Round pocket Ø{d}×{depth}"
 open_pocket = "Pocket (open) {length}×{width}×{depth}"
@@ -3784,6 +3829,9 @@ unsupported_3d = "{kind} Unsupported for 3D finishing — no silent fallback"
 rough3d_ball = "Ball nose for 3D roughing: works, but leaves more between the levels — an end mill or bull nose is better"
 side_face_tool = "{kind} unsuitable for side facing (end mill or bull nose)"
 side_face_reach = "Tool does not reach: stick-out {reach} mm, the stock is {depth} mm high along the tool axis"
+wrap_tool = "{kind} not suited for wrapping (end mill)"
+wrap_reach = "Tool does not reach: stick-out {reach} mm, depth into the mantle {depth} mm"
+wrap_width = "Cutter Ø{d} wider than the outline"
 unsupported_rough3d = "{kind} unsuitable for 3D roughing (end mill, bull nose or face mill)"
 bull_corner_too_big = "Bull nose mill: corner radius {r} larger than the tool radius {big_r}"
 ball_flute_short = "BallNose: flute length {flute} < ball radius {r} — hemisphere + flute not defined"
@@ -4001,6 +4049,9 @@ prepared_differs = "PreparedExport content differs from the recorded fingerprint
 parser_count = "Parser point count {parsed} ≠ export {export}"
 parser_motion = "Parser motion type differs"
 parser_wcs = "Parser WCS differs by {e} mm from the prepared export toolpath"
+parser_rotary = "Parser: rotary word in block {n} differs from the prepared path"
+parser_inverse_time = "Parser: inverse-time feed (G93) in block {n} differs"
+simultaneous_no_axis = "Path with a rotary angle per point (4-axis simultaneous), but no rotary axis given for the export"
 forbidden_modes = "forbidden modes: {modes}"
 no_job_binding = "PreparedExport without CAM job binding"
 
@@ -4012,6 +4063,8 @@ invalid_wcs = "Invalid WCS: {m}"
 safety = "Safety release: {m}"
 
 [export.parse]
+two_rotary = "more than one rotary axis in the program"
+g93_no_f = "G1 in inverse time (G93) without F in line {line}"
 empty = "empty G-code"
 line = "Line {line}: {msg}"
 contract = "Export contract violated: {m}"

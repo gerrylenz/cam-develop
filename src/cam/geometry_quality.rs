@@ -61,6 +61,12 @@ pub fn evaluate_geometry_for_operation(
         }
         // Seitenplanen: the plane and the stock are all it needs.
         OperationKind::SideFacing => {}
+        // Abwickeln: the unrolled outline from the recognition.
+        OperationKind::Wrapping => {
+            if feature.wrap.as_ref().is_none_or(|w| w.rings.is_empty()) {
+                uncertain.push(t!("strategy.wrap.no_outline").into());
+            }
+        }
         OperationKind::ThreeDFinishing | OperationKind::ThreeDRoughing => {
             // B-Rep finishing / roughing: require boundary or face set; no AABB substitute.
             if feature.face_ids.is_empty() && feature.boundary_polyline.len() < 3 {

@@ -22,6 +22,12 @@ pub enum FeatureKind {
     /// adjacent such faces form one feature, machined by 3D roughing and
     /// 3D finishing limited to these faces (accepted 2026-12-08).
     Freeform,
+    /// Groove, pocket or stroke in the mantle of a shaft: its floor is a
+    /// cylinder coaxial with the part's axis (below the mantle), its walls
+    /// planes through the axis or square to it — machined with the rotary
+    /// axis turning (4-axis simultaneous, wrapped); geometry in
+    /// [`CamFeature::wrap`].
+    Wrapped,
     Other,
 }
 
@@ -66,6 +72,7 @@ impl FeatureKind {
             Self::Chamfer => t!("feature.kind.chamfer"),
             Self::Engraving => t!("feature.kind.engraving"),
             Self::Freeform => t!("feature.kind.freeform"),
+            Self::Wrapped => t!("feature.kind.wrapped"),
             Self::Other => t!("feature.kind.other"),
         }
     }
@@ -83,6 +90,7 @@ impl FeatureKind {
             Self::Chamfer => "Fase",
             Self::Engraving => "Gravur",
             Self::Freeform => "Freiform",
+            Self::Wrapped => "Abgewickelt",
             Self::Other => "Sonstiges",
         }
     }
@@ -249,6 +257,32 @@ pub struct CamFeature {
     /// after drilling (accepted 2026-12-08).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flat_floor: bool,
+    /// [`FeatureKind::Wrapped`]: the shaft axis and the floor unrolled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<WrapGeom>,
+}
+
+/// A feature in the mantle of a shaft, unrolled about the shaft's axis
+/// (part frame, as modelled).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WrapGeom {
+    /// A point on the shaft axis.
+    pub axis_point: DVec3,
+    /// Unit axis direction.
+    pub axis_dir: DVec3,
+    /// Unit, square to the axis: φ = 0 of [`Self::rings`].
+    pub e1: DVec3,
+    /// Radius of the floor (cylinder) [mm].
+    pub floor_radius: f64,
+    /// Radius of the mantle the feature is cut into [mm].
+    pub outer_radius: f64,
+    /// The floor goes all round (a ring groove): the rings repeat every 2π
+    /// and their φ = 0 / 2π edges are no walls.
+    pub full_round: bool,
+    /// Floor outline unrolled: (u along `axis_dir` from `axis_point`,
+    /// φ [rad] from `e1` towards `axis_dir × e1`); outer rings counter-
+    /// clockwise, holes clockwise.
+    pub rings: Vec<Vec<(f64, f64)>>,
 }
 
 /// A thread read from the STEP file and assigned to this hole / boss.
@@ -323,6 +357,7 @@ impl CamFeature {
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
+            wrap: None,
             id,
             kind: FeatureKind::PlanarFace,
             name: name.into(),
@@ -376,6 +411,7 @@ impl CamFeature {
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
+            wrap: None,
             id,
             kind: FeatureKind::Hole,
             name: name.into(),
@@ -429,6 +465,7 @@ impl CamFeature {
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
+            wrap: None,
             id,
             kind: FeatureKind::Pocket,
             name: name.into(),
@@ -484,6 +521,7 @@ impl CamFeature {
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
+            wrap: None,
             id,
             kind: FeatureKind::Slot,
             name: name.into(),
@@ -568,6 +606,7 @@ impl CamFeature {
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
+            wrap: None,
             id,
             kind: FeatureKind::Boss,
             name: name.into(),
@@ -621,6 +660,7 @@ impl CamFeature {
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
+            wrap: None,
             id,
             kind: FeatureKind::Contour,
             name: name.into(),

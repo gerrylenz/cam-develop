@@ -7,9 +7,16 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 ## Maschine und Achsen
 
-- **Höchstens 3+1 Achsen.** Beim Schneiden bewegen sich nur X, Y und Z. Die
+- **In der Regel 3+1 Achsen.** Beim Schneiden bewegen sich nur X, Y und Z. Die
   eine Drehachse (A, B oder C) positioniert nur und wird dann geklemmt.
-- **Keine Simultanbearbeitung mit 4 oder 5 Achsen** und keine zweite
+- **4-Achs-simultan nur beim Abwickeln:**
+  - Nuten, Taschen und Ringnuten auf dem Mantel einer Welle, höchstens 10 mm
+    tief, mit einem Boden konzentrisch zur Achse
+  - nur mit Schaftfräser, die Werkzeugachse zeigt immer durch die Drehachse
+  - die Welle muss auf der Drehachse gespannt und die Achsmitte bekannt sein
+  - die Lagen beginnen am größten Radius des Rohteils; bei einem Quader als
+    Rohteil fährt der Fräser deshalb viele Lagen in der Luft
+- **Keine 5-Achs-Bearbeitung** und keine zweite
   Drehachse. Lagen, die nur mit einer zweiten Drehachse erreichbar wären,
   werden abgelehnt.
 - **Nur Fräsen.** Kein Drehen, kein Drahterodieren, keine Blechbearbeitung.
@@ -168,6 +175,11 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   des Setups. Tisch und Arbeitsraum drehen dabei nicht mit. Ist die Achsmitte
   nicht bekannt, entfällt dort die Prüfung gegen Tisch und Arbeitsraum (wie
   beim Export).
+- Beim Abwickeln prüft die Simulation an jeder Stelle Spannmittel, Tisch und
+  Arbeitsraum. Eilgänge im Material werden beim Berechnen der Bahn und beim
+  Export geprüft, nicht beim Abspielen.
+- Für die Zustellungsprüfung späterer Operationen gilt das beim Abwickeln
+  entfernte Material als noch vorhanden (sichere Seite).
 
 ## Plattform
 

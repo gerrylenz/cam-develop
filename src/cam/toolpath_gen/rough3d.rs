@@ -935,6 +935,7 @@ mod tests {
             chamfer: Default::default(),
             thread: Default::default(),
             stock_solid: None,
+            wrap: None,
         }
     }
 

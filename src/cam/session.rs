@@ -647,7 +647,7 @@ pub struct CamSession {
     machine_table_mesh_id: Option<MeshId>,
     /// Fixture jaws flanking stock (Phase 18).
     pub show_fixtures: bool,
-    fixture_objects: Vec<CadObjectId>,
+    pub(crate) fixture_objects: Vec<CadObjectId>,
     /// Sacrificial plate under the stock; change with [`Self::set_plate`].
     plate: Option<crate::cam::sacrificial_plate::SacrificialPlate>,
     plate_object: Option<CadObjectId>,
@@ -1101,6 +1101,7 @@ impl CamSession {
                 OperationKind::ThreeDRoughing => 12,
                 OperationKind::Tapping => 13,
                 OperationKind::SideFacing => 14,
+                OperationKind::Wrapping => 15,
             }
         };
         engine
@@ -2342,6 +2343,19 @@ impl CamSession {
                         crate::cam::operations::OperationKind::Drilling
                     ) && !job.helix_bore;
                     let verdict = match guard_hf.as_ref() {
+                        // 4-axis simultaneous (Abwickeln): the height field
+                        // cannot follow the turning axis — the wrapped path's
+                        // own check (layers, ramps, rapids outside the stock).
+                        _ if tp.is_simultaneous() => match job.wrap.as_ref() {
+                            Some(w) => crate::cam::wrap::check_wrapped_path(
+                                &tp,
+                                w.geom.floor_radius,
+                                w.stock_radius.max(w.geom.outer_radius),
+                                crate::cam::toolpath_gen::stepdown(job),
+                                crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0,
+                            ),
+                            None => Some(t!("wrap.no_axis").to_string()),
+                        },
                         None => Some(
                             t!("session.engagement_no_stock").to_string(),
                         ),
@@ -2827,6 +2841,9 @@ impl CamSession {
                         ));
                     }
                     let removal_r = crate::cam::thread::removal_radius(job).unwrap_or(job.tool.diameter * 0.5);
+                    // A turning tool axis (4-axis simultaneous) is no prior
+                    // cut of one axis: its material stays for these (safe side).
+                    if !guard_tp.is_simultaneous() {
                     engagement_priors.push(crate::cam::engagement_angle::PriorCut {
                         path: guard_tp.clone(),
                         radius: removal_r,
@@ -2838,6 +2855,7 @@ impl CamSession {
                         RemovalProfile::from_tool(&job.tool),
                         crate::cam::toolpath_gen::cut_approach_for_job(job),
                     ));
+                    }
                     // M36 — accepted: its removal becomes material state for the guard.
                     if let Some(ghf) = guard_hf.as_mut() {
                         ghf.apply_toolpath_append_with_profile_ex(
@@ -3419,7 +3437,7 @@ impl CamSession {
         // The machine check takes the tool along the path's real axis (part
         // frame); the drawn tool stands on the spindle anyway.
         let check_pose = pose.map(|mut p| {
-            if let Some(id) = self.active_toolpath {
+            if let Some(id) = self.active_toolpath.filter(|_| p.rotary_deg.is_none()) {
                 p.axis = self.axis_of_path(engine, id);
             }
             p
@@ -3445,6 +3463,9 @@ impl CamSession {
                 .map(|path| path.segment_travel(p.segment_index))
         });
         let hit: Option<CollisionHit> = check_pose.as_ref().and_then(|p| {
+            if p.rotary_deg.is_some() {
+                return self.simultaneous_hit(engine, scene, p, &fixture_bbs, radius, flute, &holder);
+            }
             check_tip_full_with_tool_ex(
                 p,
                 self.stock.as_ref(),
@@ -3479,7 +3500,8 @@ impl CamSession {
         self.holder_colliding = hit.map(|h| h.holder_involved).unwrap_or(false);
         self.collision_zone = hit.map(|h| h.zone);
         self.tip_clearance = match (&pose, &self.heightfield) {
-            (Some(pose), Some(hf)) => Some(hf.signed_distance(pose.position)),
+            // The height field does not carry simultaneous paths.
+            (Some(pose), Some(hf)) if pose.rotary_deg.is_none() => Some(hf.signed_distance(pose.position)),
             _ => None,
         };
         // Phase 12.4: never sample a stale / non-current derived octree.
@@ -3873,6 +3895,140 @@ impl CamSession {
         axis.normalize_or_zero()
     }
 
+    /// Live check of one position of a 4-axis simultaneous path: fixtures in
+    /// the part frame (they turn with the part), table and work envelope on
+    /// the machine, the part turned by the angle of this position. Rapids in
+    /// the material are checked on the whole path (`wrap::check_wrapped_path`)
+    /// and at export against the rest volume; the height field cannot hold
+    /// this material.
+    #[allow(clippy::too_many_arguments)]
+    fn simultaneous_hit(
+        &self,
+        engine: Option<&CamEngine>,
+        scene: &Scene,
+        pose: &ToolPose,
+        fixtures: &[crate::cam::collision::FixtureShape],
+        radius: f64,
+        flute: f64,
+        holder: &[crate::cam::collision::HolderStep],
+    ) -> Option<CollisionHit> {
+        use crate::cam::machine_kinematics::{MachinePlacement, RotaryConfig, RotaryPosition};
+        let check = |p: &ToolPose, table: Option<&Aabb>, fix: &[crate::cam::collision::FixtureShape], env: Option<&Aabb>| {
+            check_tip_full_with_tool_ex(p, None, None, table, fix, radius, flute, holder, None, DVec3::ZERO, env)
+        };
+        if let Some(hit) = check(pose, None, fixtures, None) {
+            return Some(hit);
+        }
+        let engine = engine?;
+        let RotaryConfig::Configured(a) = engine.machine_kinematics.rotary else {
+            return None;
+        };
+        let base = engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
+        let turn = pose.rotary_deg.map(|angle_deg| RotaryPosition { axis: a.name, angle_deg });
+        let placement = MachinePlacement::of(turn, &engine.machine_kinematics, base);
+        let mut on_machine = *pose;
+        on_machine.position = placement.to_machine(pose.position)?;
+        on_machine.axis = (base.orientation * DVec3::Z).normalize();
+        let table = self.machine_table_object.and_then(|id| world_aabb_of(scene, id));
+        let mut hit = check(&on_machine, table.as_ref(), &[], self.work_envelope_active())?;
+        // Drawn with the part.
+        hit.zone = machine_box_in_part(&placement, hit.zone)?;
+        Some(hit)
+    }
+
+    /// [`Self::simultaneous_hit`] along the whole path.
+    #[allow(clippy::too_many_arguments)]
+    fn scan_simultaneous(
+        &self,
+        engine: Option<&CamEngine>,
+        scene: &Scene,
+        path: &Toolpath,
+        fixtures: &[crate::cam::collision::FixtureShape],
+        radius: f64,
+        flute: f64,
+        holder: &[crate::cam::collision::HolderStep],
+    ) -> PathCollisionReport {
+        const SAMPLES: usize = 512;
+        let mut hits = Vec::new();
+        let mut last = None;
+        for i in 0..SAMPLES {
+            let progress = i as f64 / (SAMPLES - 1) as f64;
+            let Some(pose) = crate::cam::playback::sample_at_progress(path, progress) else {
+                continue;
+            };
+            let hit = self.simultaneous_hit(engine, scene, &pose, fixtures, radius, flute, holder);
+            let kind = hit.map(|h| h.kind);
+            if let Some(h) = hit.filter(|_| kind != last) {
+                hits.push(crate::cam::path_check::PathCollisionEvent {
+                    progress,
+                    kind: h.kind,
+                    holder_involved: h.holder_involved,
+                    position: pose.position,
+                    segment_index: Some(pose.segment_index),
+                });
+            }
+            last = kind;
+        }
+        PathCollisionReport { samples: SAMPLES, hits, beside_stock: 0 }
+    }
+
+    /// Work envelope and table for a 4-axis simultaneous path: each point
+    /// turned by its angle about the rotary axis (centre known), the tool
+    /// vertical there. The plate does not apply (the part turns over it).
+    fn simultaneous_machine_checks(&self, engine: &CamEngine, path: &Toolpath, tool: &CuttingToolSpec) -> Result<(), String> {
+        use crate::cam::collision as c;
+        use crate::cam::machine_kinematics::{MachinePlacement, RotaryConfig, RotaryPosition};
+        let kin = &engine.machine_kinematics;
+        let RotaryConfig::Configured(a) = kin.rotary else {
+            return Err(t!("wrap.no_rotary").into());
+        };
+        if a.center_wcs.is_none() {
+            return Err(t!("wrap.no_centre").into());
+        }
+        let base = engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
+        let up = (base.orientation * DVec3::Z).normalize();
+        let mut turned = path.clone();
+        turned.rotary = None;
+        for p in &mut turned.points {
+            let pos = p.rotary_deg.map(|deg| RotaryPosition { axis: a.name, angle_deg: deg });
+            p.position = MachinePlacement::of(pos, kin, base)
+                .to_machine(p.position)
+                .ok_or_else(|| t!("wrap.no_centre").to_string())?;
+            p.rotary_deg = None;
+        }
+        if let Some(env) = self.work_envelope_active() {
+            const EPS: f64 = 0.01;
+            if let Some(p) = turned.points.iter().map(|p| p.position).find(|p| {
+                p.x < env.min.x - EPS || p.y < env.min.y - EPS || p.x > env.max.x + EPS || p.y > env.max.y + EPS || p.z > env.max.z + EPS
+            }) {
+                return Err(t!(
+                    "session.export_outside_envelope",
+                    x = format!("{:.2}", p.x),
+                    y = format!("{:.2}", p.y),
+                    z = format!("{:.2}", p.z)
+                ));
+            }
+        }
+        let r = c::check_toolpath_3d(
+            &turned,
+            &c::ToolAssembly::from_tool(tool),
+            &c::CollisionGeometry::new().with_table(t!("session.machine_table"), self.table_aabb()),
+            &c::ToolpathCollisionOptions {
+                default_axis: up,
+                tolerances: c::CollisionTolerances {
+                    collision_tol_mm: crate::cam::linuxcnc_post::PATH_TOLERANCE_MM + 1e-3,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        if r.is_rejecting() {
+            return Err(t!("session.export_blocked_turned", why = r.message));
+        }
+        Ok(())
+    }
+
+
     /// Check `path` against the rest material left by the operations before it
     /// in `engine.operation_order`. Fail-closed: a path outside the plan meets
     /// the full stock; an outdated path is refused; an outdated earlier path,
@@ -3962,89 +4118,96 @@ impl CamSession {
     ) -> Result<(), String> {
         use crate::cam::collision as c;
         use crate::cam::machine_kinematics::MachinePlacement;
-        // Where the part stands on the machine (3+1: turned by the rotary
-        // position). Table, envelope and plate do not turn with it.
-        let placement = self.machine_placement(engine, path.id);
-        // Tip inside the work envelope sideways and above (a box is convex: the
-        // path points decide). The floor stays with the swept check.
-        if let Some(env) = self.work_envelope_active() {
-            const EPS: f64 = 0.01;
-            let outside = |p: &DVec3| {
-                p.x < env.min.x - EPS
-                    || p.y < env.min.y - EPS
-                    || p.x > env.max.x + EPS
-                    || p.y > env.max.y + EPS
-                    || p.z > env.max.z + EPS
-            };
-            let hit = match placement {
-                MachinePlacement::Turned { u, centre: None, .. } => {
-                    // Centre unknown: only along the axis (a turn keeps p·u).
-                    let (lo, hi) = (0..8)
-                        .map(|i| {
-                            DVec3::new(
-                                if i & 1 == 0 { env.min.x } else { env.max.x },
-                                if i & 2 == 0 { env.min.y } else { env.max.y },
-                                if i & 4 == 0 { env.min.z } else { env.max.z },
-                            )
-                            .dot(u)
+        // 4-axis simultaneous: every point stands in the machine as turned by
+        // its own angle — there the tool is vertical (radial in the part,
+        // turned to the spindle). Envelope and table in that pose.
+        if path.is_simultaneous() {
+            self.simultaneous_machine_checks(engine, path, tool)?;
+        } else {
+            // Where the part stands on the machine (3+1: turned by the rotary
+            // position). Table, envelope and plate do not turn with it.
+            let placement = self.machine_placement(engine, path.id);
+            // Tip inside the work envelope sideways and above (a box is convex: the
+            // path points decide). The floor stays with the swept check.
+            if let Some(env) = self.work_envelope_active() {
+                const EPS: f64 = 0.01;
+                let outside = |p: &DVec3| {
+                    p.x < env.min.x - EPS
+                        || p.y < env.min.y - EPS
+                        || p.x > env.max.x + EPS
+                        || p.y > env.max.y + EPS
+                        || p.z > env.max.z + EPS
+                };
+                let hit = match placement {
+                    MachinePlacement::Turned { u, centre: None, .. } => {
+                        // Centre unknown: only along the axis (a turn keeps p·u).
+                        let (lo, hi) = (0..8)
+                            .map(|i| {
+                                DVec3::new(
+                                    if i & 1 == 0 { env.min.x } else { env.max.x },
+                                    if i & 2 == 0 { env.min.y } else { env.max.y },
+                                    if i & 4 == 0 { env.min.z } else { env.max.z },
+                                )
+                                .dot(u)
+                            })
+                            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+                        path.points.iter().map(|p| p.position).find(|p| {
+                            let t = p.dot(u);
+                            t < lo - EPS || t > hi + EPS
                         })
-                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
-                    path.points.iter().map(|p| p.position).find(|p| {
-                        let t = p.dot(u);
-                        t < lo - EPS || t > hi + EPS
-                    })
+                    }
+                    _ => path
+                        .points
+                        .iter()
+                        .map(|p| p.position)
+                        .find(|p| placement.to_machine(*p).is_some_and(|m| outside(&m))),
+                };
+                if let Some(p) = hit {
+                    return Err(t!(
+                        "session.export_outside_envelope",
+                        x = format!("{:.2}", p.x),
+                        y = format!("{:.2}", p.y),
+                        z = format!("{:.2}", p.z)
+                    ));
                 }
-                _ => path
-                    .points
-                    .iter()
-                    .map(|p| p.position)
-                    .find(|p| placement.to_machine(*p).is_some_and(|m| outside(&m))),
-            };
-            if let Some(p) = hit {
-                return Err(t!(
-                    "session.export_outside_envelope",
-                    x = format!("{:.2}", p.x),
-                    y = format!("{:.2}", p.y),
-                    z = format!("{:.2}", p.z)
-                ));
             }
-        }
-        // The plate lies on the table: only for parts standing upright.
-        if !placement.is_turned() {
-            if let Some(why) = self.plate_fixture_conflict(scene) {
-                return Err(t!("session.export_blocked", why = why));
-            }
-            if let (Some(plate), Some(stock)) = (self.plate, self.stock.as_ref()) {
-                if let Some((_, _, why)) = plate.violation(stock, path, tool, axis) {
+            // The plate lies on the table: only for parts standing upright.
+            if !placement.is_turned() {
+                if let Some(why) = self.plate_fixture_conflict(scene) {
                     return Err(t!("session.export_blocked", why = why));
                 }
+                if let (Some(plate), Some(stock)) = (self.plate, self.stock.as_ref()) {
+                    if let Some((_, _, why)) = plate.violation(stock, path, tool, axis) {
+                        return Err(t!("session.export_blocked", why = why));
+                    }
+                }
             }
-        }
-        // Turned about a known centre: the path in machine coordinates
-        // against the table (the swept assessment leaves the table out then).
-        // Same table as the upright swept check (its CAD box follows the
-        // stock and the plate, with or without the scene object).
-        if let MachinePlacement::Turned { q, centre: Some(_), .. } = placement {
-            let table = self.table_aabb();
-            let mut turned = path.clone();
-            for p in &mut turned.points {
-                p.position = placement.to_machine(p.position).unwrap_or(p.position);
-            }
-            let r = c::check_toolpath_3d(
-                &turned,
-                &c::ToolAssembly::from_tool(tool),
-                &c::CollisionGeometry::new().with_table(t!("session.machine_table"), table),
-                &c::ToolpathCollisionOptions {
-                    default_axis: (q * axis).normalize(),
-                    tolerances: c::CollisionTolerances {
-                        collision_tol_mm: crate::cam::linuxcnc_post::PATH_TOLERANCE_MM + 1e-3,
+            // Turned about a known centre: the path in machine coordinates
+            // against the table (the swept assessment leaves the table out then).
+            // Same table as the upright swept check (its CAD box follows the
+            // stock and the plate, with or without the scene object).
+            if let MachinePlacement::Turned { q, centre: Some(_), .. } = placement {
+                let table = self.table_aabb();
+                let mut turned = path.clone();
+                for p in &mut turned.points {
+                    p.position = placement.to_machine(p.position).unwrap_or(p.position);
+                }
+                let r = c::check_toolpath_3d(
+                    &turned,
+                    &c::ToolAssembly::from_tool(tool),
+                    &c::CollisionGeometry::new().with_table(t!("session.machine_table"), table),
+                    &c::ToolpathCollisionOptions {
+                        default_axis: (q * axis).normalize(),
+                        tolerances: c::CollisionTolerances {
+                            collision_tol_mm: crate::cam::linuxcnc_post::PATH_TOLERANCE_MM + 1e-3,
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
-                    ..Default::default()
-                },
-            );
-            if r.is_rejecting() {
-                return Err(t!("session.export_blocked_turned", why = r.message));
+                );
+                if r.is_rejecting() {
+                    return Err(t!("session.export_blocked_turned", why = r.message));
+                }
             }
         }
         let rest = self.check_path_against_rest(Some(engine), path, tool, axis)?;
@@ -4200,21 +4363,25 @@ impl CamSession {
         });
         let field = before.as_ref();
 
-        let mut report = crate::cam::path_check::scan_toolpath_collisions_carved(
-            &path,
-            self.stock.as_ref(),
-            field,
-            table_bb.as_ref(),
-            &fixture_bbs,
-            radius,
-            flute,
-            &holder,
-            self.safe_z_for(path.id),
-            envelope.as_ref(),
-            128,
-            carve,
-            Some(self.axis_of_path(engine, path.id)),
-        );
+        let mut report = if path.is_simultaneous() {
+            self.scan_simultaneous(engine, scene, &path, &fixture_bbs, radius, flute, &holder)
+        } else {
+            crate::cam::path_check::scan_toolpath_collisions_carved(
+                &path,
+                self.stock.as_ref(),
+                field,
+                table_bb.as_ref(),
+                &fixture_bbs,
+                radius,
+                flute,
+                &holder,
+                self.safe_z_for(path.id),
+                envelope.as_ref(),
+                128,
+                carve,
+                Some(self.axis_of_path(engine, path.id)),
+            )
+        };
 
         if let (Some(_), Some(stock), Some(t)) =
             (self.plate, self.stock.as_ref(), tool_spec.as_ref())
@@ -6637,9 +6804,11 @@ impl CamSession {
         // 3+1 in a rotary position: table and work envelope stand in machine
         // coordinates, the paths in the turned part's — both are checked by
         // `assert_export_motion_safe` in the machine pose, not here.
-        let turned = setup
-            .and_then(|s| s.rotary_position)
-            .is_some_and(|p| p.angle_deg.abs() >= 1e-9);
+        // 4-axis simultaneous: every point turned (checked the same way).
+        let turned = prep.world_toolpath().is_simultaneous()
+            || setup
+                .and_then(|s| s.rotary_position)
+                .is_some_and(|p| p.angle_deg.abs() >= 1e-9);
         let table_bb = self
             .machine_table_object
             .filter(|_| !turned)
@@ -6892,6 +7061,7 @@ impl CamSession {
                         Some(crate::cam::operations::OperationKind::ThreeDRoughing) => 13,
                         Some(crate::cam::operations::OperationKind::Tapping) => 14,
                         Some(crate::cam::operations::OperationKind::SideFacing) => 15,
+                        Some(crate::cam::operations::OperationKind::Wrapping) => 16,
                         None => 0,
                     };
                     (c.approach, axis, tag)
@@ -9038,7 +9208,7 @@ fn machine_box_in_part(placement: &crate::cam::machine_kinematics::MachinePlacem
     }
 }
 
-fn world_aabb_of(scene: &Scene, id: CadObjectId) -> Option<Aabb> {
+pub(crate) fn world_aabb_of(scene: &Scene, id: CadObjectId) -> Option<Aabb> {
     let obj = scene.get(id)?;
     let bb = obj.bounding_box?;
     let world = scene.world_matrix(id).unwrap_or(glam::DMat4::IDENTITY);

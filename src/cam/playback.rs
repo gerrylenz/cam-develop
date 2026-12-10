@@ -4,7 +4,7 @@ use crate::cam::toolpath::{
     CoolantState, DEFAULT_FEED_RATE, DEFAULT_RAPID_RATE, MotionType, ProgramStop, SpindleState,
     Toolpath, ToolpathPoint,
 };
-use glam::{DVec3, dvec3};
+use glam::DVec3;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToolPose {
@@ -26,13 +26,24 @@ pub struct ToolPose {
     pub coolant: CoolantState,
     /// Program stop at this segment end (Phase 42).
     pub program_stop: ProgramStop,
+    /// Angle of the rotary axis [deg] on a 4-axis simultaneous path.
+    pub rotary_deg: Option<f64>,
+}
+
+/// Tool axis at `angle` of a simultaneous path; +Z on every other path.
+fn axis_at(path: &Toolpath, angle: Option<f64>) -> DVec3 {
+    match (angle, path.rotary.as_ref()) {
+        (Some(a), Some(w)) => w.tool_axis_at(a),
+        _ => DVec3::Z,
+    }
 }
 
 impl ToolPose {
-    fn from_point(pt: &ToolpathPoint, segment_index: usize) -> Self {
+    fn from_point(path: &Toolpath, pt: &ToolpathPoint, segment_index: usize) -> Self {
         Self {
             position: pt.position,
-            axis: dvec3(0.0, 0.0, 1.0),
+            axis: axis_at(path, pt.rotary_deg),
+            rotary_deg: pt.rotary_deg,
             motion: pt.motion,
             segment_index,
             feed_rate: pt.feed_rate,
@@ -172,13 +183,13 @@ pub fn sample_at_progress(path: &Toolpath, progress: f64) -> Option<ToolPose> {
         return None;
     }
     if pts.len() == 1 {
-        return Some(ToolPose::from_point(&pts[0], 0));
+        return Some(ToolPose::from_point(path, &pts[0], 0));
     }
 
     let total = path.total_length();
     if total < 1e-12 {
         let last = pts.last()?;
-        return Some(ToolPose::from_point(last, pts.len() - 1));
+        return Some(ToolPose::from_point(path, last, pts.len() - 1));
     }
 
     let target = progress.clamp(0.0, 1.0) * total;
@@ -194,9 +205,14 @@ pub fn sample_at_progress(path: &Toolpath, progress: f64) -> Option<ToolPose> {
                 ((target - walked) / seg).clamp(0.0, 1.0)
             };
             let position = a.position + (b.position - a.position) * t;
+            let rotary_deg = match (a.rotary_deg, b.rotary_deg) {
+                (Some(p), Some(q)) => Some(p + (q - p) * t),
+                (p, q) => q.or(p),
+            };
             return Some(ToolPose {
                 position,
-                axis: dvec3(0.0, 0.0, 1.0),
+                axis: axis_at(path, rotary_deg),
+                rotary_deg,
                 motion: b.motion,
                 segment_index: i + 1,
                 feed_rate: b.feed_rate,
@@ -211,12 +227,13 @@ pub fn sample_at_progress(path: &Toolpath, progress: f64) -> Option<ToolPose> {
     }
 
     let last: &ToolpathPoint = pts.last()?;
-    Some(ToolPose::from_point(last, pts.len() - 1))
+    Some(ToolPose::from_point(path, last, pts.len() - 1))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::dvec3;
     use crate::cam::toolpath::Toolpath;
     use crate::scene::object_id::ToolpathId;
 
@@ -232,6 +249,22 @@ mod tests {
                     .with_rates(Some(300.0), Some(2000.0)),
             ],
         )
+    }
+
+    /// 4-axis simultaneous: angle and tool axis turn between the points.
+    #[test]
+    fn samples_the_rotary_angle() {
+        let w = crate::cam::wrap::WrapAxis::new(DVec3::ZERO, DVec3::X, DVec3::Z).unwrap();
+        let mut p = path_l();
+        p.points.truncate(2);
+        p.points[0].rotary_deg = Some(0.0);
+        p.points[1].rotary_deg = Some(90.0);
+        p.rotary = Some(w.clone());
+        let pose = sample_at_progress(&p, 0.5).unwrap();
+        assert_eq!(pose.rotary_deg, Some(45.0));
+        assert!(pose.axis.abs_diff_eq(w.tool_axis_at(45.0), 1e-12));
+        assert!((pose.axis.z - 0.5_f64.sqrt()).abs() < 1e-12);
+        assert_eq!(sample_at_progress(&path_l(), 0.5).unwrap().rotary_deg, None);
     }
 
     #[test]

@@ -287,8 +287,13 @@ impl LinuxCncPost {
                 if let Some(z) = z_of(body) {
                     last_z = Some(z);
                 }
-                if let Some((_, p, _)) = move_of(body) {
-                    last_pos = Some(p);
+                match move_of(body) {
+                    Some((_, p, _)) => last_pos = Some(p),
+                    // A move with a rotary word (4-axis simultaneous): its
+                    // tip relative to the program frame is not this XYZ
+                    // alone — no arc or cycle starts from it.
+                    None if ['A', 'B', 'C'].iter().any(|c| word_of(body, *c).is_some()) => last_pos = None,
+                    None => {}
                 }
             }
             // True for the checked text, not for the program frame.
@@ -316,9 +321,16 @@ impl LinuxCncPost {
                 if !y.starts_with('Y') {
                     return Err(t!("post.first_block_no_xy").into());
                 }
+                // 4-axis simultaneous: the first block's angle is taken up
+                // at the safe height with the XY approach.
+                let a = body
+                    .split_whitespace()
+                    .find(|t| t.starts_with('A') || t.starts_with('B'))
+                    .map(|t| format!(" {t}"))
+                    .unwrap_or_default();
                 let z = self.safe_z;
                 out.push_str(&format!(
-                    "o100 if [#5422 LT {z:.4}]\n  G0 Z{z:.4}\no100 endif\nG0 {x} {y}\n"
+                    "o100 if [#5422 LT {z:.4}]\n  G0 Z{z:.4}\no100 endif\nG0 {x} {y}{a}\n"
                 ));
             }
             out.push_str(line);

@@ -43,6 +43,7 @@ pub fn defaults_for_feature(
         FeatureKind::Chamfer => OperationKind::Chamfering,
         FeatureKind::Engraving => OperationKind::Engraving,
         FeatureKind::Freeform => OperationKind::ThreeDFinishing,
+        FeatureKind::Wrapped => OperationKind::Wrapping,
         FeatureKind::Boss | FeatureKind::Other => OperationKind::ContourMilling,
     };
     defaults_for_feature_as(id, feature, kind, tool_id, setup_id)
@@ -89,7 +90,21 @@ pub fn defaults_for_kind(
         OperationKind::Tapping => tapping_defaults(id, feature_id),
         OperationKind::ThreeDRoughing => threed_roughing_defaults(id, feature_id),
         OperationKind::SideFacing => side_facing_defaults(id, feature_id),
+        OperationKind::Wrapping => wrapping_defaults(id, feature_id),
     }
+}
+
+/// Abwickeln: layers of 0.5 mm into the mantle, rings 40 % of the tool
+/// diameter apart, ramped in along the chains.
+pub fn wrapping_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = CamOperation::base(id, OperationKind::Wrapping, OperationKind::Wrapping.label(), feature_id);
+    op.stepdown = 0.5;
+    op.stepover = 0.0;
+    op.feed_rate = 600.0;
+    op.spindle_rpm = 8000.0;
+    op.lead_in = LeadStrategy::Ramp;
+    op.rough_finish = RoughFinish::Single;
+    op
 }
 
 /// Seitenplanen: levels of 2 mm along the tool axis, the stock beyond the

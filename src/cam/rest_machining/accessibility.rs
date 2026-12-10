@@ -1933,10 +1933,15 @@ pub fn assess_swept_assembly_collision(
         subdivisions: 0,
     };
 
-    for w in tp.points.windows(2) {
+    let fixed_axis = axis;
+    for (k, w) in tp.points.windows(2).enumerate() {
         let tip0 = w[0].position;
         let tip1 = w[1].position;
         ctr.segments += 1;
+        // 4-axis simultaneous: the tool axis at each end of the segment.
+        let (ax0, ax1) = tp.segment_axes(k, fixed_axis);
+        let axes: &[DVec3] = if (ax0 - ax1).length_squared() < 1e-24 { &[ax0] } else { &[ax0, ax1] };
+        for &axis in axes {
         // The padded swept test below allows the cutting edge to touch the table
         // top (cut-through at stock bottom); real penetration is a collision.
         if let Some((tip, o)) = cutting_penetrates_table(tip0, tip1, axis, &segs, &obstacles) {
@@ -2031,6 +2036,7 @@ pub fn assess_swept_assembly_collision(
                 },
                 ms,
             );
+        }
         }
     }
 

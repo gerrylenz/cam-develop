@@ -5,7 +5,7 @@
 
 pub(crate) mod adaptive_core;
 pub(crate) mod adaptive;
-mod engraving;
+pub(crate) mod engraving;
 pub(crate) use engraving::axis_distances as engraving_axis_distances;
 pub(crate) mod keepout;
 pub(crate) mod links;
@@ -13,6 +13,7 @@ pub(crate) mod poly_offset;
 pub(crate) mod region;
 pub(crate) mod rough3d;
 pub(crate) mod side_facing;
+mod wrapping;
 mod strategies;
 
 pub(crate) use region::{
@@ -1316,6 +1317,8 @@ fn generate_with_rest_ex_mode(
             apply_entry_feed(&mut tp.points, job);
             return Ok(tp);
         }
+        // About the rotary axis, own links (rapids round the axis).
+        OperationKind::Wrapping => return wrapping::wrapping(job, id),
     }
 
     // Highest obstacle above the cut plane: bosses; for the 3D roughing its
@@ -1744,6 +1747,7 @@ mod tests {
             chamfer: Default::default(),
             thread: Default::default(),
             stock_solid: None,
+            wrap: None,
         }
     }
 

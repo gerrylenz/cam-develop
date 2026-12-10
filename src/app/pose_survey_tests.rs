@@ -2364,3 +2364,78 @@ fn end_face_of_a_bar_on_the_axis_is_side_faced() {
     let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
     assert!(prog.contains("G1"), "{prog}");
 }
+
+/// Abwickeln (accepted 2026-12-09): the three features in the mantle of
+/// the shaft on the A axis are planned with the tile, each path turns the
+/// axis (every point an angle) with the tool radial, inside the feature.
+#[test]
+fn shaft_mantle_features_are_wrapped_on_the_rotary_axis() {
+    use crate::cam::toolpath::MotionType;
+    let mut s = part_on_rotary_with("testdata/wrap_cylinder.step", 0.0, Some(DVec3::ZERO), |_| {});
+    let wrapped: Vec<_> = s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Wrapped).map(|f| f.id).collect();
+    assert_eq!(wrapped.len(), 3, "{:?}", s.cam_engine.features.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+    s.cam_engine.operations.clear();
+    for x in &mut s.cam_engine.setups {
+        x.operation_ids.clear();
+    }
+    let mut d = NoDialogs;
+    for f in &wrapped {
+        s.cam_engine.select_feature_only(*f);
+        crate::app::commands::run("strat.wrap", &mut s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    }
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::Wrapping).cloned().collect();
+    assert_eq!(ops.len(), 3, "{}", s.status);
+    for op in &ops {
+        let feat = s.cam_engine.feature(op.feature_id).unwrap().clone();
+        let g = feat.wrap.clone().unwrap();
+        let job = s.cam_engine.wrap_job(&feat, s.cam.stock.as_ref()).expect("wrap job");
+        let top = job.stock_radius.max(g.outer_radius);
+        let tp = s.cam.toolpaths.get(&op.toolpath_id.unwrap_or_else(|| panic!("{}: no path: {:?} {}", feat.name, op.strategy_notes, s.status))).expect("path");
+        assert!(tp.points.iter().all(|p| p.rotary_deg.is_some()), "{}", feat.name);
+        for p in tp.points.iter().filter(|p| p.motion == MotionType::Feed) {
+            let d = p.position - g.axis_point;
+            let rho = (d - g.axis_dir * d.dot(g.axis_dir)).length();
+            assert!(rho >= g.floor_radius - 1e-6 && rho <= top + 0.5 + 1e-6, "{}: ρ {rho} (top {top})", feat.name);
+        }
+    }
+    // Simulation: the part turns with the playback position, the tool stands
+    // vertical on the machine, its material is gone, and nothing is reported.
+    s.ribbon_tab = crate::app::state::RibbonTab::Simulation;
+    for op in &ops {
+        s.cam.active_toolpath = op.toolpath_id;
+        s.cam.active_tool = op.tool_id.or(s.cam.active_tool);
+        s.cam.playback_cumulative = false;
+        s.cam.playback.progress = 0.0;
+        s.cam.rebuild_heightfield(true);
+        let full = s.cam.rest3d.as_ref().unwrap().removed_volume_mm3();
+        let mut angles = Vec::new();
+        for (k, progress) in [0.0, 0.3, 0.6, 0.61, 1.0].into_iter().enumerate() {
+            s.cam.playback.progress = progress;
+            // The path change turns softly: let it finish.
+            let now = 10.0 * k as f64;
+            crate::app::sim_machine_pose::frame(&mut s, now);
+            if k == 0 {
+                crate::app::sim_machine_pose::frame(&mut s, now + 5.0);
+                crate::app::sim_machine_pose::frame(&mut s, now + 6.0);
+            }
+            let pose = s.cam.current_pose().unwrap();
+            let a = pose.rotary_deg.expect("angle");
+            let cam = &s.viewport.camera;
+            let up = cam.machine_pose.transform_vector3(pose.axis);
+            assert!(up.abs_diff_eq(DVec3::Z, 1e-6), "{} at {progress}: A {a}, tool {up:?}", op.name);
+            assert!(cam.tool_pose.abs_diff_eq(cam.machine_pose, 1e-6), "{} at {progress}", op.name);
+            angles.push(a);
+        }
+        assert!(angles.iter().any(|a| (a - angles[0]).abs() > 1.0), "{angles:?}");
+        s.cam.rebuild_heightfield(false);
+        let cut = s.cam.rest3d.as_ref().unwrap().removed_volume_mm3();
+        assert!(cut > full + 1.0, "{}: removed {full} → {cut}", op.name);
+        let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
+        assert!(report.hits.is_empty(), "{}: {:?}", op.name, report.hits);
+    }
+    // The program: the axis released (not clamped), A words, inverse time.
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
+    assert!(prog.contains("G93\n") && prog.contains("G94\n"), "{prog}");
+    assert!(prog.lines().any(|l| l.starts_with("G1 ") && l.contains(" A") && l.contains(" F")), "{prog}");
+}

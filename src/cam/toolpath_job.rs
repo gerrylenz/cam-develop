@@ -216,6 +216,10 @@ pub struct ToolpathJobSpec {
     /// section). Set by the engine for that strategy only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stock_solid: Option<crate::cam::stock::StockBox>,
+    /// Abwickeln: feature unrolled and the rotary axis (set by the engine for
+    /// that strategy only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<crate::cam::wrap::WrapJob>,
 }
 
 impl ToolpathJobSpec {
@@ -282,6 +286,7 @@ impl ToolpathJobSpec {
             thread: op.thread,
             geometry_snapshot: None,
             stock_solid: None,
+            wrap: None,
         })
     }
 }

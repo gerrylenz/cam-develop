@@ -41,6 +41,11 @@ pub enum OperationKind {
     /// stock beyond the face cleared in levels along the tool axis, the last
     /// pass with the flank on the face.
     SideFacing,
+    /// Abwickeln (4-axis simultaneous, accepted 2026-12-09): a groove,
+    /// pocket or stroke in a shaft's mantle cut with the rotary axis
+    /// turning, the tool radial; the outline unrolled about the axis, cut
+    /// along centre lines and rings in layers down to the floor.
+    Wrapping,
 }
 
 impl OperationKind {
@@ -61,6 +66,7 @@ impl OperationKind {
             Self::ThreeDRoughing => t!("operations.kind.rough3d"),
             Self::Tapping => t!("operations.kind.tap"),
             Self::SideFacing => t!("operations.kind.side_face"),
+            Self::Wrapping => t!("operations.kind.wrap"),
         }
     }
 }

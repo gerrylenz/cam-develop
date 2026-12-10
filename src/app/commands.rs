@@ -849,6 +849,10 @@ fn r_strat_face(s: &mut AppState, _: &mut CommandCtx) {
 fn r_strat_side_face(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::SideFacing);
 }
+/// Abwickeln: a wrapped feature, 4-axis simultaneous about the rotary axis.
+fn r_strat_wrap(s: &mut AppState, _: &mut CommandCtx) {
+    add_strategy_op(s, crate::cam::OperationKind::Wrapping);
+}
 fn r_strat_stock(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::StockClearing);
 }
@@ -1641,6 +1645,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.ream", StratDrill, None, feature_selected, r_strat_ream),
     cmd!("strat.tap", StratDrill, None, feature_selected, r_strat_tap),
     cmd!("strat.engrave", StratSlot, None, feature_selected, r_strat_engrave),
+    cmd!("strat.wrap", StratSlot, None, feature_selected, r_strat_wrap),
     cmd!(
         "op.add",
         Tool,
@@ -2021,14 +2026,18 @@ fn linuxcnc_post_for(
         .iter()
         .find(|o| o.toolpath_id == Some(id))
         .map_or(glam::DVec3::Z, |o| o.approach.normalize_or_zero());
-    let safe_z = state.cam.checked_approach_height(
-        &state.cam_engine,
-        prep.world_toolpath(),
-        frame,
-        tool,
-        axis,
-        &state.scene,
-    )?;
+    let safe_z = if prep.world_toolpath().is_simultaneous() {
+        simultaneous_safe_z(state, prep)?
+    } else {
+        state.cam.checked_approach_height(
+            &state.cam_engine,
+            prep.world_toolpath(),
+            frame,
+            tool,
+            axis,
+            &state.scene,
+        )?
+    };
     let max = state.cam.tool_library.machine.spindle_rpm_max;
     if let Some(s) = prep
         .world_toolpath()
@@ -2063,6 +2072,39 @@ fn linuxcnc_post_for(
         drill_cycles: state.cam.tool_library.machine.drill_cycles && tool.kind.is_drill(),
         arcs: state.cam.tool_library.machine.arcs,
     })
+}
+
+/// First approach height of a 4-axis simultaneous path (program Z in the
+/// base offset): above everything that turns with the part — stock and
+/// fixtures, at their largest distance from the axis — and the first point.
+fn simultaneous_safe_z(state: &AppState, prep: &crate::cam::export_fidelity::PreparedExport) -> Result<f64, String> {
+    let w = prep.world_toolpath().rotary.ok_or_else(|| t!("wrap.no_axis").to_string())?;
+    let base = *state.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
+    let dist = |p: glam::DVec3| {
+        let d = p - w.point;
+        (d - w.dir * d.dot(w.dir)).length()
+    };
+    let mut boxes = vec![state.cam.stock.as_ref().ok_or(t!("session.export_no_stock"))?.aabb];
+    for (i, oid) in state.cam.fixture_objects.iter().enumerate() {
+        boxes.push(
+            crate::cam::session::world_aabb_of(&state.scene, *oid)
+                .ok_or_else(|| t!("session.export_fixture_no_geometry", n = i + 1))?,
+        );
+    }
+    let mut reach: f64 = 0.0;
+    for b in &boxes {
+        for i in 0..8 {
+            reach = reach.max(dist(glam::DVec3::new(
+                if i & 1 == 0 { b.min.x } else { b.max.x },
+                if i & 2 == 0 { b.min.y } else { b.max.y },
+                if i & 4 == 0 { b.min.z } else { b.max.z },
+            )));
+        }
+    }
+    let axis_z = base.world_to_wcs(w.point).z;
+    let first = prep.wcs_points().first().ok_or(t!("session.export_empty_path"))?.position.z;
+    let top = (axis_z + reach).max(first);
+    Ok(((top + crate::cam::linuxcnc_post::APPROACH_CLEARANCE_MM) * 1e4).ceil() / 1e4)
 }
 
 /// The checks cover one tool: every T word of the path must belong
@@ -2148,6 +2190,11 @@ fn resolve_toolbar_prepared_export(
     state
         .cam
         .assert_hole_export_allowed(active_id, &state.cam_engine)?;
+    // 4-axis simultaneous (Abwickeln): its own checks, each point in the
+    // pose of its angle.
+    if tp.is_simultaneous() {
+        return resolve_simultaneous_export(state, active_id, tp, requested, bound_tool);
+    }
     if let Some(pkg) = state.cam.last_rest_preflight.as_ref() {
         let same_path = pkg
             .toolpath
@@ -2278,6 +2325,107 @@ fn resolve_toolbar_prepared_export(
     Ok((std::sync::Arc::new(prep), permit))
 }
 
+/// Abwickeln (accepted 2026-12-09): export of a 4-axis simultaneous path.
+/// Needs the configured rotary axis with its centre in G54 (the program
+/// turns the coordinates about it) and a postprocessor that writes it; the
+/// path is released in the base offset G54 with an angle per block. Checks:
+/// the wrapped path's own rules on the released points, the finished part,
+/// work envelope and table with each point turned by its angle (the tool
+/// vertical there), rest material and fixtures (they turn with the part)
+/// with the tool axis of every segment, then the classical coverage.
+fn resolve_simultaneous_export(
+    state: &mut AppState,
+    active_id: crate::scene::object_id::ToolpathId,
+    tp: &crate::cam::toolpath::Toolpath,
+    requested: &crate::cam::wcs::WcsFrame,
+    bound_tool: Option<&crate::cam::tool::CuttingToolSpec>,
+) -> Result<
+    (
+        std::sync::Arc<crate::cam::export_fidelity::PreparedExport>,
+        crate::cam::export_safety::ExportSafetyPermit,
+    ),
+    String,
+> {
+    use crate::cam::machine_kinematics::RotaryConfig;
+    let kin = state.cam_engine.machine_kinematics;
+    let RotaryConfig::Configured(a) = kin.rotary else {
+        return Err(t!("wrap.no_rotary").into());
+    };
+    if !kin.postprocessor_rotary_output {
+        return Err(t!("commands.export.wrap_no_post").into());
+    }
+    let c = a.center_wcs.ok_or_else(|| t!("wrap.no_centre").to_string())?;
+    let base = *state.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
+    if (requested.origin - base.origin).length() > 1e-9 || requested.orientation.dot(base.orientation).abs() < 1.0 - 1e-12 {
+        return Err(t!("commands.export.wrap_frame").into());
+    }
+    let tool = bound_tool.ok_or_else(|| t!("commands.export.classical_no_tool").to_string())?;
+    let op = state
+        .cam_engine
+        .operations
+        .iter()
+        .find(|o| o.toolpath_id == Some(active_id))
+        .cloned()
+        .ok_or_else(|| t!("commands.export.no_op_with_path").to_string())?;
+    let feature = state.cam_engine.feature(op.feature_id).cloned().ok_or_else(|| t!("wrap.no_outline").to_string())?;
+    let job = state.cam_engine.wrap_job(&feature, state.cam.stock.as_ref())?;
+    let same = tp.rotary.as_ref().is_some_and(|r| {
+        (r.point - job.axis.point).length() < 1e-6 && (r.dir - job.axis.dir).length() < 1e-9 && (r.up - job.axis.up).length() < 1e-9
+    });
+    if !same {
+        return Err(t!("wrap.other_axis").into());
+    }
+    let rot = crate::cam::export_fidelity::RotaryExport { name: a.name, axis_machine: a.axis_machine, center_wcs: c, reversed: a.reversed };
+    let mut prep = crate::cam::export_fidelity::PreparedExport::prepare_ex(tp, &base, Some(rot))?;
+    prep.validate_roundtrip()?;
+    if let Some((lo, hi)) = a.limits_deg {
+        if let Some(th) = prep.wcs_points().iter().filter_map(|p| p.rotary_deg).map(|th| rot.program_angle(th)).find(|th| *th < lo - 1e-9 || *th > hi + 1e-9) {
+            return Err(t!(
+                "commands.export.wrap_limits",
+                axis = a.name.label(),
+                angle = format!("{th:.3}"),
+                lo = format!("{lo:.1}"),
+                hi = format!("{hi:.1}")
+            ));
+        }
+    }
+    // The wrapped path's rules on the points as released.
+    let stepdown = if op.stepdown > 1e-6 { op.stepdown } else { 1.0 };
+    let slope = crate::cam::entry_calc::effective_entry_slope(op.entry.slope, tool).0;
+    if let Some(why) = crate::cam::wrap::check_wrapped_path(
+        prep.world_toolpath(),
+        job.geom.floor_radius,
+        job.stock_radius.max(job.geom.outer_radius),
+        stepdown,
+        slope,
+    ) {
+        return Err(t!("session.export_blocked", why = why));
+    }
+    // The finished part, the tool axis of every segment.
+    if let Some(stock) = state.cam.stock.as_ref() {
+        if let Some(g) = crate::cam::part_gouge::PartGougeChecker::from_scene(&state.scene, &stock.aabb, 2.0) {
+            if let Some(h) = g.check(
+                prep.world_toolpath(),
+                tool.diameter * 0.5,
+                job.axis.up,
+                crate::cam::heightfield::RemovalProfile::from_tool(tool),
+                tool.flute_length,
+            ) {
+                return Err(t!("session.export_blocked", why = h.message_de()));
+            }
+        }
+    }
+    state.cam.assert_export_motion_safe(&state.cam_engine, prep.world_toolpath(), tool, job.axis.up, &state.scene)?;
+    let setup = op.setup_id.and_then(|id| state.cam_engine.setup(id)).cloned();
+    let brep = state.document.as_ref().map(|d| d.bodies.iter().any(|b| b.occt_shape.is_present())).unwrap_or(false);
+    let diagnosis = state
+        .cam
+        .assess_classical_export_prepared(&prep, tool, job.axis.up, true, &state.scene, brep, setup.as_ref())?;
+    let permit = crate::cam::export_safety::issue_classical_export_permit_from_diagnosis(&diagnosis, &prep)
+        .map_err(|e| export_refusal_text(&diagnosis, tool, &e))?;
+    Ok((std::sync::Arc::new(prep), permit))
+}
+
 fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
     if let Some(out) = ctx.dialogs.save_toolpath() {
         let id = state
@@ -2295,6 +2443,15 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                     .operations
                     .iter()
                     .find(|o| o.toolpath_id == Some(id));
+                // A single path file neither releases nor positions the rotary
+                // axis: simultaneous paths only in the NC program.
+                if tp.is_simultaneous() {
+                    let msg = t!("commands.export.wrap_single").to_string();
+                    state.error = Some(msg.clone());
+                    state.show_error_modal = true;
+                    state.status = msg;
+                    return;
+                }
                 let machine_axis_ok = true;
                 let mut bound_tool: Option<crate::cam::tool::CuttingToolSpec> = None;
                 if let Some(op) = linked_op {
@@ -2483,9 +2640,12 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
         // Axis, rotary, profile, ball mill: in `export_prechecks` (W1.4).
         export_prechecks(state, id, Some(&tool)).map_err(named)?;
         let pos = setup.as_ref().and_then(|s| s.rotary_position);
+        let simultaneous = tp.is_simultaneous();
         // Frame and offset: one offset on the axis (centre known) or the
-        // setup's own.
+        // setup's own; 4-axis simultaneous: the base offset (each block
+        // turned by its angle).
         let (frame, slot) = match (pos, rotary.and_then(|a| a.center_wcs.map(|c| (a, c)))) {
+            _ if simultaneous => (*state.cam_engine.wcs.frame(WcsSlot::G54), WcsSlot::G54),
             (Some(p), Some((a, c))) => {
                 let base = *state.cam_engine.wcs.frame(WcsSlot::G54);
                 let f = offset_frame_on_axis(&base, a.axis_machine, c, p.angle_deg);
@@ -2507,7 +2667,7 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
                 }
             },
         };
-        if rotary.is_none_or(|a| a.center_wcs.is_none() || pos.is_none()) {
+        if !simultaneous && rotary.is_none_or(|a| a.center_wcs.is_none() || pos.is_none()) {
             // One offset word cannot stand for two different zero points.
             if let Some(o) = state.cam_engine.setups.iter().find(|s| {
                 s.wcs_slot == slot
@@ -2526,7 +2686,12 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
             }
         }
         // 3+1: what the checks in the rotary position could not cover.
-        if let crate::cam::machine_kinematics::MachinePlacement::Turned { centre, .. } =
+        if simultaneous {
+            let note = t!("commands.export.fixtures_rotate");
+            if !confirmations.iter().any(|x| x == note) {
+                confirmations.push(note.to_string());
+            }
+        } else if let crate::cam::machine_kinematics::MachinePlacement::Turned { centre, .. } =
             state.cam.machine_placement(&state.cam_engine, id)
         {
             let mut add = |n: &str| {
@@ -2547,7 +2712,12 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
             text,
             wcs_points: prep.wcs_points().to_vec(),
             slot: Some(slot),
-            rotary: rotary.map(|_| pos.map_or(0.0, |p| p.angle_deg)),
+            rotary: if simultaneous {
+                prep.wcs_points().iter().find_map(|p| p.rotary_deg)
+            } else {
+                rotary.map(|_| pos.map_or(0.0, |p| p.angle_deg))
+            },
+            simultaneous,
             tool: tool.pocket,
         });
     }

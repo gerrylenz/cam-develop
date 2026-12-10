@@ -12,6 +12,8 @@
 //! position it needs, [`orientation_reach`]) — and the chuck turns it by hand:
 //! click +90°, Shift+click −90°, drag (5° raster, snaps to the setups'
 //! positions), double-click back to 0°. Without a rotary axis nothing turns.
+//! On a 4-axis simultaneous path it follows the angle of the playback position
+//! at once (no soft turn: the angle changes every frame).
 //! With nothing clamped in the chuck only the chuck turns
 //! (`Camera::chuck_pose`): a part on the table, stock, paths and WCS stay.
 
@@ -84,16 +86,25 @@ pub struct FollowKeys {
     pub op: Option<OperationId>,
     pub feature: Option<FeatureId>,
     pub setup: Option<SetupId>,
+    /// Angle at the playback position of a simultaneous path [deg].
+    pub rotary: Option<f64>,
 }
 
 fn follow_keys(state: &AppState) -> FollowKeys {
     let e = &state.cam_engine;
     FollowKeys {
+        rotary: (state.ribbon_tab == RibbonTab::Simulation).then(|| playback_angle(state)).flatten(),
         path: (state.ribbon_tab == RibbonTab::Simulation).then(|| state.cam.active_path().map(|p| p.id)).flatten(),
         op: e.selected_operation,
         feature: e.selected_feature,
         setup: e.selected_setup,
     }
+}
+
+/// Rotary angle at the playback position of the active path; `None` unless
+/// it is a 4-axis simultaneous path.
+fn playback_angle(state: &AppState) -> Option<f64> {
+    state.cam.current_pose()?.rotary_deg
 }
 
 fn setup_angle(state: &AppState, sid: Option<SetupId>) -> f64 {
@@ -103,6 +114,9 @@ fn setup_angle(state: &AppState, sid: Option<SetupId>) -> f64 {
 /// A position of the latest changed selection; `None` keeps the view.
 fn follow_angle(state: &AppState, old: FollowKeys, new: FollowKeys) -> Option<f64> {
     let e = &state.cam_engine;
+    if new.rotary != old.rotary && new.rotary.is_some() {
+        return new.rotary;
+    }
     if new.path != old.path {
         if let Some(pid) = new.path {
             let op = e.operations.iter().find(|o| o.toolpath_id == Some(pid));
@@ -206,6 +220,16 @@ pub fn follow(state: &mut AppState) {
     }
     if let Some(a) = follow_angle(state, state.view_follow, keys) {
         state.view_a_deg = nearest_turn(a, state.view_a_deg);
+        // Playback of a simultaneous path: the part turns with the tool. The
+        // soft turn is only for the change to another path.
+        if keys.rotary.is_some() && keys.path == state.view_follow.path && keys.rotary != state.view_follow.rotary {
+            if let Some((u, pivot, _)) = view_axis(state) {
+                let t = &mut state.sim_turn;
+                if u.abs_diff_eq(t.axis, 1e-9) && pivot.abs_diff_eq(t.pivot, 1e-6) {
+                    (t.from, t.shown, t.to) = (state.view_a_deg, state.view_a_deg, state.view_a_deg);
+                }
+            }
+        }
     }
     state.view_follow = keys;
 }
@@ -318,7 +342,8 @@ pub fn frame(state: &mut AppState, now: f64) -> bool {
 }
 
 /// Machine position of the setup the shown tool works in (the active
-/// path's); identity without a path or rotary axis.
+/// path's; on a simultaneous path its angle at the playback position);
+/// identity without a path or rotary axis.
 pub fn tool_pose(state: &AppState) -> DMat4 {
     let Some((u, pivot, _)) = view_axis(state) else {
         return DMat4::IDENTITY;
@@ -326,6 +351,9 @@ pub fn tool_pose(state: &AppState) -> DMat4 {
     let Some(pid) = state.cam.active_path().map(|p| p.id) else {
         return DMat4::IDENTITY;
     };
+    if let Some(a) = playback_angle(state) {
+        return pose_matrix(u, pivot, a);
+    }
     let op = state.cam_engine.operations.iter().find(|o| o.toolpath_id == Some(pid));
     pose_matrix(u, pivot, setup_angle(state, op.and_then(|o| o.setup_id)))
 }

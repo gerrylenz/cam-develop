@@ -133,6 +133,7 @@ pub fn for_feature(kind: crate::cam::feature::FeatureKind) -> &'static str {
         K::Chamfer => "feat_chamfer",
         K::Engraving => "feat_slot",
         K::Freeform => "strat_3d",
+        K::Wrapped => "feat_slot",
         K::Other => "feat_other",
     }
 }
@@ -156,6 +157,7 @@ pub fn for_operation(kind: crate::cam::OperationKind) -> &'static str {
         K::Tapping => "strat_drill",
         K::ThreeDRoughing => "strat_3d",
         K::SideFacing => "strat_face",
+        K::Wrapping => "strat_slot",
     }
 }
 

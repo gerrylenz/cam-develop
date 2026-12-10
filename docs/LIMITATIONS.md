@@ -7,9 +7,16 @@ This page lists every limitation the code shows.
 
 ## Machine and axes
 
-- **At most 3+1 axes.** While cutting, only X, Y and Z move. The single
+- **3+1 axes as a rule.** While cutting, only X, Y and Z move. The single
   rotary axis (A, B or C) only positions and is then clamped.
-- **No simultaneous 4- or 5-axis machining** and no second rotary axis.
+- **Simultaneous 4-axis only for wrapping:**
+  - slots, pockets and ring grooves on the surface of a shaft, at most 10 mm
+    deep, with a floor concentric with the axis
+  - end mills only; the tool axis always points through the rotary axis
+  - the shaft must be clamped on the rotary axis and the axis centre known
+  - the levels start at the largest radius of the stock; with box-shaped stock
+    the cutter therefore runs many levels in the air
+- **No 5-axis machining** and no second rotary axis.
   Orientations that only a second rotary axis could reach are rejected.
 - **Milling only.** No turning, no wire EDM, no sheet metal work.
 - Without a rotary axis set up, pockets, slots, bosses and chamfers are only
@@ -161,6 +168,11 @@ This page lists every limitation the code shows.
   Table and work envelope do not turn with it. If the axis centre is not
   known, the check against table and work envelope is skipped there (as in
   the export).
+- With wrapping the simulation checks fixtures, table and work envelope at
+  every position. Rapids in the material are checked when the path is
+  calculated and at export, not during playback.
+- For the stepdown check of later operations the material removed by wrapping
+  counts as still present (the safe side).
 
 ## Platform
 

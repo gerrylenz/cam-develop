@@ -487,6 +487,7 @@ mod phase1421 {
             chamfer: Default::default(),
             thread: Default::default(),
             stock_solid: None,
+            wrap: None,
         };
         // Legacy: empty mask → holes become keep-outs → many Safe-Z.
         let legacy = base.clone();

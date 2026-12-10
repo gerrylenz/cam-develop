@@ -90,6 +90,7 @@ mod phase142 {
             points,
             source_path: None,
             notes: Vec::new(),
+            rotary: None,
             segment_origins: vec![
                 SegmentOrigin {
                     start_index: 0,
@@ -226,6 +227,7 @@ mod phase142 {
             points,
             source_path: None,
             notes: Vec::new(),
+            rotary: None,
             segment_origins: vec![
                 SegmentOrigin {
                     start_index: 0,
@@ -587,6 +589,7 @@ mod phase142 {
             points,
             source_path: None,
             notes: Vec::new(),
+            rotary: None,
             segment_origins: vec![SegmentOrigin {
                 start_index: 0,
                 end_index: n,

@@ -106,6 +106,11 @@ fn hash_point(h: &mut CanonicalHasher, p: &ToolpathPoint) -> Result<(), String> 
         }
     }
     h.u64(p.tool_number.map(|t| t as u64 + 1).unwrap_or(0));
+    // 4-axis simultaneous only: points without an angle hash as before.
+    if let Some(a) = p.rotary_deg {
+        h.tag_u8(2);
+        h.f64(a)?;
+    }
     Ok(())
 }
 

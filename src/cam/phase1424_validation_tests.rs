@@ -297,6 +297,7 @@ Occupancy, RestVolume3D, Accept-Gate, Klassifikation, Keepout-Berechnung, Void-M
             chamfer: Default::default(),
             thread: Default::default(),
             stock_solid: None,
+            wrap: None,
         };
         let ov = CamSafetyOverlay::from_job(&job, &[]);
         let u: Vec<_> = ov.items_for_kind(SafetyVisibilityKind::Uncertain).collect();

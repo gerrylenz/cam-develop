@@ -67,6 +67,8 @@ The program recognizes features from the exact B-rep of the model:
 - **Chamfers:** from the model or by picking edges in the viewport
 - **Engravings:** flat grooves up to 3 mm wide and 2 mm deep, grouped into
   characters and words
+- **On the surface of a shaft:** slots, pockets and ring grooves up to 10 mm
+  deep whose floor is concentric with the axis
 
 With a rotary axis set up, it also recognizes features on the sides of the
 part, from every direction the axis can reach (3+1). Recognized features can
@@ -108,7 +110,8 @@ be edited, excluded or added by hand in the browser.
     makeshift solution
 - **Strategies** (applied to selected features): facing, stock clearing,
   adaptive clearing (trochoidal), pocketing, contouring, slotting, drilling,
-  reaming, thread milling, chamfering, engraving, 3D roughing, 3D finishing.
+  reaming, thread milling, chamfering, engraving, 3D roughing, 3D finishing,
+  wrapping (simultaneous 4-axis).
 - **Options per operation:**
   - roughing and finishing, allowance, finishing passes on floor and wall
   - plunge straight, by ramp or by helix; lead-in and lead-out on an arc or
@@ -161,6 +164,11 @@ be edited, excluded or added by hand in the browser.
   stepover can also come from the surface roughness. With a ball nose, bull
   nose or flat end mill. After a 3D roughing it enters above the material
   the roughing left.
+- **Wrapping (simultaneous 4-axis):** slots, pockets and ring grooves on the
+  surface of a shaft. The rotary axis turns while cutting, the end mill always
+  stands perpendicular to the surface. Level by level with a zigzag ramp,
+  within the limits of the rotary axis. The strategy is applied to the feature
+  by hand; the auto plan does not use it.
 - **Calculate toolpaths** runs in the background with a
   progress display.
 
@@ -197,7 +205,7 @@ be edited, excluded or added by hand in the browser.
 - Colour display of feed, progress and collision zones.
 - Rest material coarse or fine.
 - **3+1 view:** the part sits in the position of the rotary axis, the spindle
-  stays vertical.
+  stays vertical. With wrapping the part turns during playback.
 - **Rotary axis by hand:**
   - click on the chuck turns +90°, Shift+click −90°
   - dragging turns in 5° steps, double-click returns to 0°
@@ -215,6 +223,9 @@ be edited, excluded or added by hand in the browser.
 - **Tool change:** manual with M0 and a message, or `T… M6` with `G43 H…`.
 - **3+1:** `G0 A…` with unclamping and clamping. The axis turns only with the
   spindle stopped and the tool retracted.
+- **Simultaneous 4-axis:** `G1 X… Y… Z… A…` with the axis unclamped and the
+  feed in inverse time (`G93`), only as an NC program, not as a single
+  toolpath.
 - **Arcs** (switched on in the machine profile): circles, helices and round
   outlines go into the program as `G2`/`G3` with `I J`, at most 0.007 mm off
   the checked path. The program gets much shorter.
@@ -351,7 +362,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 
 | Area | Limit |
 |---|---|
-| Axes | at most 3+1: X, Y, Z simultaneous, one rotary axis for positioning only; no simultaneous 4/5-axis machining |
+| Axes | 3+1 with one rotary axis; simultaneous 4-axis only for wrapping on the surface of a shaft; no 5-axis machining |
 | Processes | milling only; no turning, EDM, sheet metal |
 | Import | STEP is the only CAD format |
 | Toolpaths | 2.5D plus 3D roughing in levels and 3D finishing (3-axis, vertical tool axis only) |

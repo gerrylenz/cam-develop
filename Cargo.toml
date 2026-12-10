@@ -57,6 +57,10 @@ name = "gen_t_slot_table_step"
 path = "scripts/gen_t_slot_table_step.rs"
 
 [[bin]]
+name = "gen_wrap_cylinder_step"
+path = "scripts/gen_wrap_cylinder_step.rs"
+
+[[bin]]
 name = "gen_island_facing_step"
 path = "scripts/gen_island_facing_step.rs"
 

@@ -40,8 +40,13 @@ pub struct ProgramSection {
     /// The released moves in program coordinates.
     pub wcs_points: Vec<ToolpathPoint>,
     pub slot: Option<WcsSlot>,
-    /// Rotary position the section runs in (machine with a rotary axis).
+    /// Rotary position the section runs in (machine with a rotary axis);
+    /// a simultaneous section: its first angle.
     pub rotary: Option<f64>,
+    /// 4-axis simultaneous: the axis turns while cutting (its angles are on
+    /// `wcs_points`); it is taken to the first angle at the retract and not
+    /// clamped.
+    pub simultaneous: bool,
     /// T number (checked with M6).
     pub tool: Option<u32>,
 }
@@ -92,6 +97,21 @@ pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Res
     let mut out = String::new();
     let _ = writeln!(out, "( cam-develop program: {} operations, LinuxCNC )", sections.len());
     let mut a_now: Option<f64> = None;
+    // The axis is clamped (after a positioned move); unknown at the start.
+    let mut clamped = false;
+    let outside = |theta: f64| -> Result<(), String> {
+        if let Some((lo, hi)) = frame.limits_deg {
+            if theta < lo - 1e-9 || theta > hi + 1e-9 {
+                return Err(t!(
+                    "nc.rotary_outside_limits",
+                    theta = format!("{theta:.3}"),
+                    lo = format!("{lo:.1}"),
+                    hi = format!("{hi:.1}")
+                ));
+            }
+        }
+        Ok(())
+    };
     for (i, s) in sections.iter().enumerate() {
         let _ = writeln!(out, "{SECTION_MARK}{}: {} )", i + 1, crate::cam::export_fidelity::comment_text(&s.title));
         if i > 0 {
@@ -99,19 +119,19 @@ pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Res
             out.push_str(&frame.retract());
         }
         if let Some(theta) = s.rotary {
-            if let Some((lo, hi)) = frame.limits_deg {
-                if theta < lo - 1e-9 || theta > hi + 1e-9 {
-                    return Err(t!(
-                        "nc.rotary_outside_limits",
-                        theta = format!("{theta:.3}"),
-                        lo = format!("{lo:.1}"),
-                        hi = format!("{hi:.1}")
-                    ));
+            // Positioned: limits must be set up (a clamped position);
+            // simultaneous: every angle of the section inside them.
+            if s.simultaneous {
+                for a in s.wcs_points.iter().filter_map(|p| p.rotary_deg) {
+                    outside(a)?;
                 }
-            } else {
+            } else if frame.limits_deg.is_none() {
                 return Err(t!("nc.rotary_no_limits").into());
             }
-            if a_now.is_none_or(|a| (a - theta).abs() > 1e-9) {
+            outside(theta)?;
+            let moves = a_now.is_none_or(|a| (a - theta).abs() > 1e-9);
+            // A simultaneous section needs the axis released.
+            if moves || (s.simultaneous && clamped) || (!s.simultaneous && !clamped) {
                 let word = frame.a_word(theta).ok_or(t!("nc.rotary_no_axis"))?;
                 if i == 0 {
                     out.push_str("M5\nM9\n");
@@ -121,11 +141,17 @@ pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Res
                     let _ = writeln!(out, "{}", frame.unclamp.trim());
                 }
                 let _ = writeln!(out, "G0 {word}");
-                if !frame.clamp.trim().is_empty() {
+                if !s.simultaneous && !frame.clamp.trim().is_empty() {
                     let _ = writeln!(out, "{}", frame.clamp.trim());
                 }
-                a_now = Some(theta);
+                clamped = !s.simultaneous;
             }
+            // After a simultaneous section the axis stands at its last angle.
+            a_now = if s.simultaneous {
+                s.wcs_points.iter().rev().find_map(|p| p.rotary_deg).or(Some(theta))
+            } else {
+                Some(theta)
+            };
         }
         let body = s.text.trim_end();
         let body = body.strip_suffix("M2").ok_or(t!("nc.section_no_m2"))?;
@@ -291,7 +317,23 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
             retracted = true;
             continue;
         }
-        if let Some(a) = a_word {
+        // 4-axis simultaneous: A with the linear axes, in a simultaneous
+        // section only (checked against its released angles below).
+        let sim_section = parsed.len().checked_sub(1).and_then(|k| sections.get(k)).is_some_and(|s| s.simultaneous);
+        let mut point_a: Option<f64> = None;
+        if let (Some(a), true) = (a_word, xyz) {
+            if !sim_section || g53 || arc.is_some() || cycle.is_some() || tap {
+                return Err(err(t!("nc.rotary_move_unsafe").into()));
+            }
+            let theta = if frame.reversed { -a } else { a };
+            if let Some((lo, hi)) = frame.limits_deg {
+                if theta < lo - 1e-9 || theta > hi + 1e-9 {
+                    return Err(err(t!("nc.rotary_outside", theta = format!("{theta:.3}"))));
+                }
+            }
+            a_now = Some(theta);
+            point_a = Some(theta);
+        } else if let Some(a) = a_word {
             if xyz || motion != MotionType::Rapid || spindle_on || !retracted {
                 return Err(err(t!("nc.rotary_move_unsafe").into()));
             }
@@ -362,7 +404,7 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
             }
             (x, y, z) = (nx, ny, nz);
             retracted = false;
-            cur.points.push(ToolpathPoint::xyz(DVec3::new(x, y, z), motion));
+            cur.points.push(ToolpathPoint::xyz(DVec3::new(x, y, z), motion).with_rotary(point_a));
             cur.cycle.push(None);
             cur.arcs.push(None);
         }
@@ -420,7 +462,13 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                         }
                 }
             };
-            if a.motion != b.motion || !same {
+            // The angle of a simultaneous move as released; none elsewhere.
+            let same_a = match (a.rotary_deg, b.rotary_deg) {
+                (None, None) => true,
+                (Some(x), Some(y)) => (x - y).abs() <= 1e-9,
+                _ => false,
+            };
+            if a.motion != b.motion || !same || !same_a {
                 return Err(t!("nc.section_move_differs", n = n));
             }
         }
@@ -460,7 +508,7 @@ mod tests {
             slot.label(),
             x0 + 10.0
         );
-        ProgramSection { title: title.into(), text, wcs_points: pts, slot: Some(slot), rotary, tool: Some(tool) }
+        ProgramSection { title: title.into(), text, wcs_points: pts, slot: Some(slot), rotary, simultaneous: false, tool: Some(tool) }
     }
 
     fn frame(m6: bool) -> ProgramFrame {
@@ -493,6 +541,47 @@ mod tests {
                 assert!(text.contains("T2 M6\nG43 H2\n"));
             }
         }
+    }
+
+    /// 4-axis simultaneous section between positioned ones (accepted
+    /// 2026-12-09): turned to its first angle at the retract and released
+    /// (not clamped), A on its moves as released; the next positioned
+    /// section clamps again. A on a move of a positioned section, or an
+    /// angle differing from the released one, is refused.
+    #[test]
+    fn simultaneous_section_runs_released_between_positioned_ones() {
+        let f = frame(true);
+        let a = section("Planen", 0.0, WcsSlot::G54, Some(90.0), 1, true);
+        let pts = vec![
+            ToolpathPoint::xyz(DVec3::new(0.0, 0.0, 30.0), MotionType::Rapid).with_rotary(Some(0.0)),
+            ToolpathPoint::xyz(DVec3::new(0.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(0.0)),
+            ToolpathPoint::xyz(DVec3::new(1.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(30.0)),
+            ToolpathPoint::xyz(DVec3::new(2.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(60.0)),
+        ];
+        let text = "( cam-develop export: Wickeln )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A30.000 F38.1\nG1 X2.0000 Y0.0000 Z25.0000 A60.000 F38.1\nG94\nM5\nM2\n".to_string();
+        let b = ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2) };
+        let c = section("Fase", 5.0, WcsSlot::G54, Some(60.0), 3, true);
+        let secs = [a, b, c];
+        let prog = compose_program(&secs, &f).unwrap();
+        verify_program(&prog, &secs, &f).unwrap_or_else(|e| panic!("{e}\n{prog}"));
+        // Before the simultaneous section: released, turned, not clamped.
+        let i = prog.find("G0 A0.000\n").unwrap();
+        assert!(prog[..i].ends_with("M65 P0\n"), "{prog}");
+        assert!(!prog[i..].starts_with("G0 A0.000\nM64"), "{prog}");
+        // After it: the positioned section clamps at 60°.
+        let k = prog.find("G0 A60.000\nM64 P0\n").expect("clamped again");
+        assert!(k > i);
+        // An angle that differs from the released one.
+        let bad = prog.replacen("A30.000 F38.1", "A31.000 F38.1", 1);
+        assert!(verify_program(&bad, &secs, &f).is_err());
+        // A on a move of a positioned section.
+        let bad = prog.replacen("G1 X15.0000 Y0.0000 Z-1.0000", "G1 X15.0000 Y0.0000 Z-1.0000 A60", 1);
+        assert_ne!(bad, prog);
+        assert!(verify_program(&bad, &secs, &f).is_err());
+        // An angle of the section outside the limits.
+        let mut far = secs.clone();
+        far[1].wcs_points[3].rotary_deg = Some(130.0);
+        assert!(compose_program(&far, &f).is_err());
     }
 
     #[test]

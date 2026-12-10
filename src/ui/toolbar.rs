@@ -386,6 +386,7 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
                 &["strat.face", "strat.side_face", "strat.stock", "strat.adaptive", "strat.pocket", "strat.slot", "strat.contour"],
             ),
             ("toolbar.section.milling_3d", &["strat.rough3d", "strat.3d"]),
+            ("toolbar.section.milling_4axis", &["strat.wrap"]),
             ("toolbar.section.holes", &["strat.drill", "strat.ream", "strat.thread", "strat.tap"]),
             ("toolbar.section.edges", &["strat.chamfer", "strat.engrave"]),
         ],

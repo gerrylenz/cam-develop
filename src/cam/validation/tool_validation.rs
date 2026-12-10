@@ -180,6 +180,30 @@ pub fn check_tool(
         OperationKind::ContourMilling => {}
         // Seitenplanen cuts with the flank down the whole stock height: an
         // end mill (or bull nose) whose reach covers it.
+        // Abwickeln: an end mill whose flutes reach the depth into the mantle
+        // (the width is checked by the path: no chain → too wide).
+        OperationKind::Wrapping => match tool.kind.normalize(tool.corner_radius) {
+            ToolKind::EndMill => {
+                let depth = feature.dimensions.depth;
+                if depth > 1e-6 && tool.reach_depth() + 1e-6 < depth {
+                    report.push(
+                        FeasibilityStatus::Infeasible,
+                        t!(
+                            "validation.wrap_reach",
+                            reach = format!("{:.1}", tool.reach_depth()),
+                            depth = format!("{depth:.1}")
+                        ),
+                    );
+                }
+                if tool.diameter > feature.dimensions.secondary.min(feature.dimensions.primary) + 1e-6 {
+                    report.push(
+                        FeasibilityStatus::Infeasible,
+                        t!("validation.wrap_width", d = format!("{:.1}", tool.diameter)),
+                    );
+                }
+            }
+            other => report.push(FeasibilityStatus::Infeasible, t!("validation.wrap_tool", kind = other.label())),
+        },
         OperationKind::SideFacing => match tool.kind.normalize(tool.corner_radius) {
             ToolKind::EndMill | ToolKind::BullNose => {
                 if op.depth > 1e-6 && tool.reach_depth() + 1e-6 < op.depth {

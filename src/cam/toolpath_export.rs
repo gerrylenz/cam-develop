@@ -201,13 +201,27 @@ pub fn checked_export_text(
         text = new;
     }
     // The written text (header additions included) still is the checked path.
-    let parsed = ef::parse_cam_develop_export(&text)
+    let (parsed, inv) = ef::parse_cam_develop_export_ex(&text)
         .map_err(|e| ToolpathExportError::Safety(e.to_string()))?;
+    // 4-axis simultaneous: the rotary word as written and the inverse-time
+    // feed of every turning block, too.
+    let same_opt = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => (x - y).abs() <= 1e-9,
+        _ => false,
+    };
+    let rot = prep.rotary();
     let same = parsed.len() == prep.wcs_points().len()
         && parsed
             .iter()
             .zip(prep.wcs_points())
-            .all(|(a, b)| a.motion == b.motion && (a.position - b.position).length() <= 1e-12);
+            .zip(inv.iter().zip(prep.inverse_time()))
+            .all(|((a, b), (ia, ib))| {
+                a.motion == b.motion
+                    && (a.position - b.position).length() <= 1e-12
+                    && same_opt(a.rotary_deg, b.rotary_deg.zip(rot).map(|(t, r)| r.program_angle(t)))
+                    && same_opt(*ia, *ib)
+            });
     if !same || !ef::export_text_has_forbidden_motion(&text).is_empty() {
         return Err(ToolpathExportError::Safety(
             t!("export.text_differs").into(),

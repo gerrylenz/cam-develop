@@ -104,9 +104,11 @@ impl RestMotionState {
 
     /// Carve a whole earlier path.
     pub fn carve_path(&mut self, path: &Toolpath, tool: &CuttingToolSpec, axis: DVec3) {
-        for w in path.points.windows(2) {
+        for (k, w) in path.points.windows(2).enumerate() {
             let seg = Toolpath::new(ToolpathId(0), "", w.to_vec());
-            self.carve_segment(&seg, tool, axis);
+            // 4-axis simultaneous: the segment's own (mean) tool axis.
+            let (a0, a1) = path.segment_axes(k, axis);
+            self.carve_segment(&seg, tool, (a0 + a1).try_normalize().unwrap_or(axis));
         }
     }
 
@@ -238,15 +240,19 @@ impl RestMotionState {
                     w[1].motion != MotionType::Feed,
                 ),
             };
+            // 4-axis simultaneous: the tool axes at the segment's ends.
+            let (ax0, ax1) = if i == 0 { path.segment_axes(0, axis) } else { path.segment_axes(i - 1, axis) };
+            let (ax0, ax1) = if i == 0 { (ax0, ax0) } else { (ax0, ax1) };
             if let Some(w) = w {
                 let seg = Toolpath::new(ToolpathId(0), "", w.to_vec());
-                self.carve_segment(&seg, tool, axis);
+                self.carve_segment(&seg, tool, (ax0 + ax1).try_normalize().unwrap_or(axis));
             }
+            let axes: &[DVec3] = if (ax0 - ax1).length_squared() < 1e-24 { &[ax0] } else { &[ax0, ax1] };
             for s in &asm.segments {
                 if !rapid && s.component.is_cutting() {
                     continue;
                 }
-                if let Some(p) = self.hit(a, b, axis, s, cone, &mut samples) {
+                if let Some(p) = axes.iter().find_map(|ax| self.hit(a, b, *ax, s, cone, &mut samples)) {
                     let part = part_of(s.component);
                     return reject(
                         CollisionVerdict::Collision,

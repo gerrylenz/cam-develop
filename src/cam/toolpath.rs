@@ -157,6 +157,13 @@ pub struct ToolpathPoint {
     /// Semantic move role (not serialized when unspecified).
     #[serde(default, skip_serializing_if = "MoveRole::is_unspecified")]
     pub role: MoveRole,
+    /// 4-axis simultaneous: the rotary axis angle at this point [deg], in
+    /// the axis' own convention (before `reversed`). The tip `position`
+    /// stays in the part frame; the tool axis there is the spindle turned
+    /// back by this angle. `None`: the setup's fixed angle (3-axis, 3+1) —
+    /// such paths are written, hashed and checked exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotary_deg: Option<f64>,
 }
 
 impl ToolpathPoint {
@@ -171,7 +178,14 @@ impl ToolpathPoint {
             coolant: CoolantState::Off,
             program_stop: ProgramStop::None,
             role: MoveRole::Unspecified,
+            rotary_deg: None,
         }
+    }
+
+    /// 4-axis simultaneous: the rotary angle of this point.
+    pub fn with_rotary(mut self, deg: Option<f64>) -> Self {
+        self.rotary_deg = deg;
+        self
     }
 
     pub fn with_role(mut self, role: MoveRole) -> Self {
@@ -243,6 +257,10 @@ pub struct Toolpath {
     /// leaves standing); taken over into the operation's notes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// 4-axis simultaneous: the rotary axis the points' angles turn about
+    /// (part frame); the tool axis at a point is [`Self::tool_axis_at`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotary: Option<crate::cam::wrap::WrapAxis>,
 }
 
 /// Default rapid rate [units/min] when estimating cycle time without F on G0.
@@ -267,7 +285,29 @@ impl Toolpath {
             source_path: None,
             segment_origins: Vec::new(),
             notes: Vec::new(),
+            rotary: None,
         }
+    }
+
+    /// Tool axis (out of the material) at point `i`: from its rotary angle
+    /// for a 4-axis simultaneous path, else `None` (the setup's axis).
+    pub fn tool_axis_at(&self, i: usize) -> Option<DVec3> {
+        let a = self.points.get(i)?.rotary_deg?;
+        Some(self.rotary.as_ref()?.tool_axis_at(a))
+    }
+
+    /// Tool axes at the two ends of segment `k` (point k → k + 1): from the
+    /// angles of a 4-axis simultaneous path, else `fixed` at both.
+    pub fn segment_axes(&self, k: usize, fixed: DVec3) -> (DVec3, DVec3) {
+        match (self.tool_axis_at(k), self.tool_axis_at(k + 1)) {
+            (Some(a), Some(b)) => (a, b),
+            _ => (fixed, fixed),
+        }
+    }
+
+    /// The path turns the rotary axis while cutting (4-axis simultaneous).
+    pub fn is_simultaneous(&self) -> bool {
+        self.points.iter().any(|p| p.rotary_deg.is_some())
     }
 
     pub fn with_source(mut self, path: PathBuf) -> Self {

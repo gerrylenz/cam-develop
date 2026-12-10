@@ -165,6 +165,7 @@ mod phase143 {
             points,
             source_path: None,
             notes: Vec::new(),
+            rotary: None,
             segment_origins: vec![
                 SegmentOrigin {
                     start_index: 0,

@@ -417,6 +417,7 @@ mod phase1418 {
             points,
             source_path: None,
             notes: Vec::new(),
+            rotary: None,
             segment_origins: origins,
         };
         let frame = CutFrame::from_approach(DVec3::ZERO, DVec3::Z);

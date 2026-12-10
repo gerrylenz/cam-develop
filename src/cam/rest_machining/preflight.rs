@@ -632,6 +632,7 @@ pub fn run_rest_preflight_with_export_wcs(
                     Some(crate::cam::operations::OperationKind::ThreeDRoughing) => 13,
                     Some(crate::cam::operations::OperationKind::Tapping) => 14,
                     Some(crate::cam::operations::OperationKind::SideFacing) => 15,
+                    Some(crate::cam::operations::OperationKind::Wrapping) => 16,
                     None => 0,
                 };
                 let mut obstacle_cad_digests = Vec::new();

@@ -135,6 +135,10 @@ pub fn entry_options(kind: OperationKind, tool: Option<&CuttingToolSpec>) -> Vec
             t!("operations.entry.tap"),
             t!("operations.entry.tap_detail"),
         ),
+        K::Wrapping => one(
+            t!("operations.entry.wrap"),
+            t!("operations.entry.wrap_detail"),
+        ),
         K::SideFacing => one(
             t!("operations.entry.side_face"),
             t!("operations.entry.side_face_detail"),

@@ -298,6 +298,18 @@ pub fn evaluate_strategy_with(
                 d.push(StrategyVerdict::Suitable, t!("strategy.side_face.ok"));
             }
         }
+        // Abwickeln: a wrapped feature whose shaft lies square to the spindle
+        // (the rotary axis turns it under the tool).
+        OperationKind::Wrapping => match feature.wrap.as_ref() {
+            Some(w) if feature.kind == FeatureKind::Wrapped => {
+                if w.axis_dir.dot(tool_axis.normalize_or_zero()).abs() > SIDE_FACE_MAX_COS {
+                    d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.axis"));
+                } else {
+                    d.push(StrategyVerdict::Suitable, t!("strategy.wrap.ok"));
+                }
+            }
+            _ => d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.wrong_feature", kind = feature.kind.label())),
+        },
         OperationKind::ThreeDFinishing => {
             // 3-axis finishing: require spindle-aligned setup; steep walls OK.
             if align.abs() < tol.axis_align_soft {

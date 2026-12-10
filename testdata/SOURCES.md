@@ -17,6 +17,9 @@ trägt (`Milling-test.step`: ST-Developer; `bar_cross_holes.step`,
 - `fig8.step` — Platte 85 × 196 × 20 mit Bohrungen Ø30 und Ø60.
 - `hole_on_pocket_wall.step` — Bohrung in einer Taschenwand.
 - `Milling-test.step` — kleines Frästeil für Plan und Bahnen.
+- `wrap_cylinder.step` — Welle entlang X mit einer Ringnut, einer Tasche und
+  einer schmalen Nut auf dem Mantel, Testteil für das Abwickeln. Erzeugt von
+  `scripts/gen_wrap_cylinder_step.rs`.
 
 Weitere Testmodelle unter `testdata/models/` liegen nur lokal und gehören
 nicht ins Repository.

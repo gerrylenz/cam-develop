@@ -26,6 +26,31 @@ use std::fmt::Write as _;
 pub const EXPORT_XYZ_DECIMALS: u32 = 4;
 /// Decimal places for exported F (`{:.3}`).
 pub const EXPORT_FEED_DECIMALS: u32 = 3;
+/// Decimals of a rotary angle word (deg) — as the positioned `G0 A…`.
+pub const EXPORT_A_DECIMALS: u32 = 3;
+/// Shortest tip travel (part frame) a G93 block is timed by [mm]: a block
+/// that only turns the part takes at least this long at the feed.
+pub const INVERSE_TIME_MIN_LEN_MM: f64 = 0.01;
+
+/// 4-axis simultaneous export: the rotary axis the angles of the points
+/// refer to (machine data of the base offset the program is written in).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RotaryExport {
+    pub name: crate::cam::machine_kinematics::RotaryAxisName,
+    /// Axis direction in the base offset.
+    pub axis_machine: DVec3,
+    /// A point on the axis in base-offset coordinates.
+    pub center_wcs: DVec3,
+    /// Program angle = −θ.
+    pub reversed: bool,
+}
+
+impl RotaryExport {
+    /// The angle as written (sign of the axis convention applied).
+    pub fn program_angle(&self, theta: f64) -> f64 {
+        (if self.reversed { -theta } else { theta }) + 0.0
+    }
+}
 
 /// Half-unit of the last decimal place [mm].
 pub fn export_half_unit_mm(decimals: u32) -> f64 {
@@ -165,6 +190,10 @@ pub fn export_source_fingerprint(tp: &Toolpath, frame: &WcsFrame) -> u64 {
             },
         );
         h = mix_u64(h, p.feed_rate.map(|f| f.to_bits()).unwrap_or(0));
+        // 4-axis simultaneous only: paths without angles hash as before.
+        if let Some(a) = p.rotary_deg {
+            h = hash_f64(mix_u64(h, 0xa4), a);
+        }
     }
     h = hash_f64(h, frame.origin.x);
     h = hash_f64(h, frame.origin.y);
@@ -218,6 +247,12 @@ pub struct PreparedExport {
     seal_fingerprint: Option<PreparedExportFingerprint>,
     /// B — optional full job binding (set by Preflight).
     cam_job_fingerprint: Option<CamJobFingerprint>,
+    /// 4-axis simultaneous: the axis of the points' angles (`None`: no
+    /// point has one).
+    rotary: Option<RotaryExport>,
+    /// Per point: inverse-time feed (G93, 1/min) of a feed block that turns
+    /// the rotary axis; `None`: feed per minute (G94).
+    inverse_time: Vec<Option<f64>>,
     validated: bool,
     validation_notes: Vec<String>,
 }
@@ -228,7 +263,22 @@ impl PreparedExport {
     /// `world_cam` must be the original CAM world polyline (or an already prepared
     /// world tip list for **this** frame — then preparation is idempotent).
     pub fn prepare(world_cam: &Toolpath, frame: &WcsFrame) -> Result<Self, String> {
+        Self::prepare_ex(world_cam, frame, None)
+    }
+
+    /// [`Self::prepare`] for a path whose points carry rotary angles (4-axis
+    /// simultaneous): each such point is written as the part stands at its
+    /// angle, in the base offset `frame` (rigid frame per angle, see
+    /// [`crate::cam::nc_program::offset_frame_on_axis`]); feed blocks that
+    /// turn the axis get an inverse-time feed. A path with angles but no
+    /// `rotary` is refused.
+    pub fn prepare_ex(world_cam: &Toolpath, frame: &WcsFrame, rotary: Option<RotaryExport>) -> Result<Self, String> {
         frame.validate_rigid()?;
+        let simultaneous = world_cam.points.iter().any(|p| p.rotary_deg.is_some());
+        if simultaneous && rotary.is_none() {
+            return Err(t!("export.simultaneous_no_axis").into());
+        }
+        let rotary = rotary.filter(|_| simultaneous);
         if world_cam.points.is_empty() {
             return Err(t!("export.err.empty").into());
         }
@@ -238,22 +288,60 @@ impl PreparedExport {
         let toolpath_fingerprint = ToolpathFingerprint::compute(&work)?;
 
         let mut wcs_points = Vec::with_capacity(work.points.len());
-        let mut world_points = Vec::with_capacity(work.points.len());
+        let mut world_points: Vec<ToolpathPoint> = Vec::with_capacity(work.points.len());
+        let mut inverse_time: Vec<Option<f64>> = Vec::with_capacity(work.points.len());
+        let mut last_feed = DEFAULT_FEED_RATE;
         for p in &work.points {
-            let local = frame.world_to_wcs(p.position);
+            // The frame of the point's angle (quantised as written).
+            let theta = p.rotary_deg.map(|a| quantize_mm(a, EXPORT_A_DECIMALS));
+            let f = match (theta, rotary) {
+                (Some(a), Some(r)) => crate::cam::nc_program::offset_frame_on_axis(frame, r.axis_machine, r.center_wcs, a),
+                _ => *frame,
+            };
+            let local = f.world_to_wcs(p.position);
             let q_local = quantize_point_xyz(local);
             let mut wcs_pt = p.clone();
             wcs_pt.position = q_local;
+            wcs_pt.rotary_deg = theta;
             if let Some(f) = wcs_pt.feed_rate {
                 wcs_pt.feed_rate = Some(quantize_mm(f, EXPORT_FEED_DECIMALS));
             }
             let mut world_pt = wcs_pt.clone();
-            world_pt.position = frame.wcs_to_world(q_local);
+            world_pt.position = f.wcs_to_world(q_local);
+            // Inverse time: a feed block whose angle differs from the last
+            // point's, timed by the tip travel relative to the part — the
+            // control moves the axes linearly, so relative to the part the
+            // tip runs a helix about the axis: the straight program move and
+            // the turn at the tips' mean distance from the axis.
+            if p.motion == MotionType::Feed {
+                last_feed = wcs_pt.feed_rate.unwrap_or(last_feed);
+            }
+            let prev = wcs_points.last().map(|w: &ToolpathPoint| (w.position, w.rotary_deg));
+            let turn = match (prev, theta) {
+                (Some((_, Some(b))), Some(a)) if (a - b).abs() > 1e-9 => Some((a - b).abs()),
+                (Some((_, None)), Some(_)) => Some(0.0),
+                _ => None,
+            };
+            inverse_time.push(match (p.motion, turn, prev, rotary) {
+                (MotionType::Feed, Some(dth), Some((p0, _)), Some(r)) => {
+                    let u = r.axis_machine.normalize_or_zero();
+                    let dist = |q: DVec3| {
+                        let d = q - r.center_wcs;
+                        (d - u * d.dot(u)).length()
+                    };
+                    let rm = 0.5 * (dist(p0) + dist(q_local));
+                    let len = (q_local - p0).length().hypot(rm * dth.to_radians()).max(INVERSE_TIME_MIN_LEN_MM);
+                    Some(quantize_mm(last_feed / len, EXPORT_FEED_DECIMALS))
+                }
+                _ => None,
+            });
             wcs_points.push(wcs_pt);
             world_points.push(world_pt);
         }
         let mut world_toolpath = Toolpath::new(work.id, &work.name, world_points);
         world_toolpath.source_path = work.source_path.clone();
+        // The tool axis of each released point follows its (quantised) angle.
+        world_toolpath.rotary = work.rotary;
         let prepared_export_fingerprint = PreparedExportFingerprint::compute_from_parts(
             &wcs_points,
             frame,
@@ -275,6 +363,8 @@ impl PreparedExport {
             prepared_export_fingerprint,
             seal_fingerprint: None,
             cam_job_fingerprint: None,
+            rotary,
+            inverse_time,
             validated: false,
             validation_notes: Vec::new(),
         })
@@ -300,6 +390,14 @@ impl PreparedExport {
     }
     pub fn world_toolpath(&self) -> &Toolpath {
         &self.world_toolpath
+    }
+    /// 4-axis simultaneous: the rotary axis of the points' angles.
+    pub fn rotary(&self) -> Option<RotaryExport> {
+        self.rotary
+    }
+    /// Per point: inverse-time feed of a block that turns the axis.
+    pub fn inverse_time(&self) -> &[Option<f64>] {
+        &self.inverse_time
     }
     #[cfg(test)]
     pub fn source_fingerprint(&self) -> u64 {
@@ -357,16 +455,37 @@ impl PreparedExport {
             return Err(t!("export.prepared_differs").into());
         }
         let text = self.format_gcode();
-        let parsed = parse_cam_develop_export(&text).map_err(|e| e.to_string())?;
+        let (parsed, inv) = parse_cam_develop_export_ex(&text).map_err(|e| e.to_string())?;
         if parsed.len() != self.wcs_points.len() {
             return Err(t!("export.parser_count", parsed = parsed.len(), export = self.wcs_points.len()));
         }
         let mut max_e = 0.0_f64;
-        for (a, b) in self.wcs_points.iter().zip(parsed.iter()) {
+        for (i, (a, b)) in self.wcs_points.iter().zip(parsed.iter()).enumerate() {
             if a.motion != b.motion {
                 return Err(t!("export.parser_motion").into());
             }
             max_e = max_e.max((a.position - b.position).length());
+            // Rotary word and inverse-time feed exactly as prepared.
+            let want = match (a.rotary_deg, self.rotary) {
+                (Some(t), Some(r)) => Some(r.program_angle(t)),
+                _ => None,
+            };
+            let same_a = match (want, b.rotary_deg) {
+                (None, None) => true,
+                (Some(w), Some(g)) => (w - g).abs() <= 1e-9,
+                _ => false,
+            };
+            if !same_a {
+                return Err(t!("export.parser_rotary", n = i + 1));
+            }
+            let same_t = match (self.inverse_time[i], inv[i]) {
+                (None, None) => true,
+                (Some(w), Some(g)) => (w - g).abs() <= 1e-9,
+                _ => false,
+            };
+            if !same_t {
+                return Err(t!("export.parser_inverse_time", n = i + 1));
+            }
         }
         if max_e > 1e-12 {
             return Err(t!("export.parser_wcs", e = format!("{max_e:.3e}")));
@@ -482,7 +601,18 @@ impl std::error::Error for ExportParseError {}
 /// Rejects G2/G3, G20, G91, G64/G61, G43 and other path-changing modes so a
 /// reconstructed Clear cannot hide an unexported circle or a smoothed path.
 pub fn parse_cam_develop_export(text: &str) -> Result<Vec<ToolpathPoint>, ExportParseError> {
+    parse_cam_develop_export_ex(text).map(|(p, _)| p)
+}
+
+/// [`parse_cam_develop_export`] with the rotary words (`A`/`B`, the angle as
+/// written, in `rotary_deg`) and, per point, the inverse-time feed of a G93
+/// block (`None`: feed per minute). In G93 every feed block must carry F.
+pub fn parse_cam_develop_export_ex(text: &str) -> Result<(Vec<ToolpathPoint>, Vec<Option<f64>>), ExportParseError> {
     let mut points = Vec::new();
+    let mut inv_time: Vec<Option<f64>> = Vec::new();
+    let mut inverse_mode = false;
+    let mut rot: Option<f64> = None;
+    let mut rot_letter: Option<char> = None;
     let mut x = 0.0_f64;
     let mut y = 0.0_f64;
     let mut z = 0.0_f64;
@@ -503,6 +633,7 @@ pub fn parse_cam_develop_export(text: &str) -> Result<Vec<ToolpathPoint>, Export
         }
         let upper = line.to_ascii_uppercase();
         let mut xyz = false;
+        let mut block_f: Option<f64> = None;
         let mut nx = x;
         let mut ny = y;
         let mut nz = z;
@@ -531,7 +662,8 @@ pub fn parse_cam_develop_export(text: &str) -> Result<Vec<ToolpathPoint>, Export
                             t!("export.parse.g91").into(),
                         ));
                     }
-                    94 => {}
+                    93 => inverse_mode = true,
+                    94 => inverse_mode = false,
                     2 | 3 => {
                         return Err(ExportParseError::Contract(
                             t!("export.parse.arcs").into(),
@@ -567,7 +699,21 @@ pub fn parse_cam_develop_export(text: &str) -> Result<Vec<ToolpathPoint>, Export
                 xyz = true;
                 have = true;
             } else if let Some(v) = parse_float_word(token, 'F') {
-                feed = Some(v);
+                block_f = Some(v);
+                if !inverse_mode {
+                    feed = Some(v);
+                }
+            } else if let Some(letter) = ['A', 'B', 'C'].into_iter().find(|c| token.starts_with(*c)) {
+                // One rotary axis per program, absolute angle.
+                let Some(v) = parse_float_word(token, letter) else {
+                    return Err(ExportParseError::Parse { line: line_no, msg: token.to_string() });
+                };
+                if rot_letter.is_some_and(|l| l != letter) {
+                    return Err(ExportParseError::Contract(t!("export.parse.two_rotary").into()));
+                }
+                rot_letter = Some(letter);
+                rot = Some(v);
+                xyz = true;
             } else if let Some(v) = parse_float_word(token, 'S') {
                 spindle_rpm = Some(v);
             } else if let Some(v) = parse_float_word(token, 'T') {
@@ -602,7 +748,18 @@ pub fn parse_cam_develop_export(text: &str) -> Result<Vec<ToolpathPoint>, Export
             let mut pt = ToolpathPoint::xyz(DVec3::new(x, y, z), motion).with_tool(tool);
             pt.feed_rate = feed;
             pt.spindle_rpm = spindle_rpm;
+            pt.rotary_deg = rot;
+            let inv = if inverse_mode && motion == MotionType::Feed {
+                // LinuxCNC: a G1 in G93 without F is an error.
+                let Some(f) = block_f else {
+                    return Err(ExportParseError::Contract(t!("export.parse.g93_no_f", line = line_no)));
+                };
+                Some(f)
+            } else {
+                None
+            };
             points.push(pt);
+            inv_time.push(inv);
         }
     }
 
@@ -610,7 +767,7 @@ pub fn parse_cam_develop_export(text: &str) -> Result<Vec<ToolpathPoint>, Export
         return Err(ExportParseError::Empty);
     }
     let _ = unsupported;
-    Ok(points)
+    Ok((points, inv_time))
 }
 
 #[cfg(test)]
@@ -795,8 +952,18 @@ pub fn format_prepared_export_gcode(prep: &PreparedExport) -> String {
     let mut last_coolant: Option<CoolantState> = None;
     let prec = prep.xyz_decimals() as usize;
     let fprec = prep.feed_decimals() as usize;
+    let rotary = prep.rotary();
+    if let Some(r) = rotary {
+        let _ = writeln!(
+            out,
+            "( 4-axis simultaneous: {} turns while cutting; G93 inverse time on blocks that turn it )",
+            r.name.label()
+        );
+    }
+    // Feed mode of the blocks: inverse time only on blocks that turn.
+    let mut inverse_mode = false;
 
-    for pt in prep.wcs_points() {
+    for (i, pt) in prep.wcs_points().iter().enumerate() {
         if let Some(t) = pt.tool_number {
             if last_t != Some(t) {
                 let _ = writeln!(out, "T{t} M6");
@@ -833,6 +1000,18 @@ pub fn format_prepared_export_gcode(prep: &PreparedExport) -> String {
             MotionType::Rapid => "G0",
             MotionType::Feed => "G1",
         };
+        let inv = prep.inverse_time().get(i).copied().flatten();
+        if pt.motion == MotionType::Feed {
+            if inv.is_some() && !inverse_mode {
+                out.push_str("G93\n");
+                inverse_mode = true;
+            } else if inv.is_none() && inverse_mode {
+                out.push_str("G94\n");
+                inverse_mode = false;
+                // Feed per minute again: its F is written anew.
+                last_f = None;
+            }
+        }
         // Verbatim quantized WCS coordinates — single quantization at prepare.
         let p = pt.position;
         out.push_str(g);
@@ -843,11 +1022,20 @@ pub fn format_prepared_export_gcode(prep: &PreparedExport) -> String {
             y = p.y,
             z = p.z,
         );
+        if let (Some(t), Some(r)) = (pt.rotary_deg, rotary) {
+            let _ = write!(out, " {}{:.3}", r.name.label(), r.program_angle(t));
+        }
         if let Some(s) = pt.spindle_rpm {
             if last_s != Some(s) {
                 let _ = write!(out, " S{s:.0}");
                 last_s = Some(s);
             }
+        }
+        if let Some(f) = inv {
+            // G93: every block carries its own F (1/min).
+            let _ = write!(out, " F{f:.fprec$}");
+            out.push('\n');
+            continue;
         }
         if let Some(f) = pt.feed_rate {
             if last_f != Some(f) {
@@ -859,6 +1047,9 @@ pub fn format_prepared_export_gcode(prep: &PreparedExport) -> String {
             last_f = Some(DEFAULT_FEED_RATE);
         }
         out.push('\n');
+    }
+    if inverse_mode {
+        out.push_str("G94\n");
     }
     out.push_str("M2\n");
     out
@@ -892,6 +1083,76 @@ pub fn export_contract_comment() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 4-axis simultaneous (accepted 2026-12-09): a groove round a shaft on
+    /// an A axis along X — the angle per point brings each tip to the top of
+    /// the axis; blocks that turn get G93 with their own F, the rest stay
+    /// G94; the roundtrip reads A and the inverse time back.
+    #[test]
+    fn simultaneous_points_are_written_turned_with_inverse_time() {
+        use crate::cam::machine_kinematics::RotaryAxisName;
+        let r = 25.0;
+        let mut pts = vec![ToolpathPoint::xyz(DVec3::new(0.0, 0.0, r + 5.0), MotionType::Rapid).with_rotary(Some(0.0))];
+        for k in 0..=36 {
+            let phi = (k as f64 * 5.0).to_radians();
+            let p = DVec3::new(0.1 * k as f64, -r * phi.sin(), r * phi.cos());
+            pts.push(
+                ToolpathPoint::xyz(p, MotionType::Feed)
+                    .with_rates(Some(600.0), Some(10000.0))
+                    .with_rotary(Some(-phi.to_degrees())),
+            );
+        }
+        // A last straight block without turning: back to G94.
+        let last = pts.last().unwrap().clone();
+        let mut straight = last.clone();
+        straight.position.x += 5.0;
+        pts.push(straight);
+        let tp = Toolpath::new(ToolpathId(7), "wrap", pts);
+        let frame = WcsFrame::default();
+        assert!(PreparedExport::prepare(&tp, &frame).is_err(), "angles without an axis are refused");
+        let rot = RotaryExport { name: RotaryAxisName::A, axis_machine: DVec3::X, center_wcs: DVec3::ZERO, reversed: false };
+        let mut prep = PreparedExport::prepare_ex(&tp, &frame, Some(rot)).unwrap();
+        for p in &prep.wcs_points()[1..] {
+            assert!(p.position.y.abs() < 1e-3 && (p.position.z - r).abs() < 1e-3, "tip on top of the axis: {:?}", p.position);
+        }
+        prep.validate_roundtrip().unwrap();
+        let text = prep.format_gcode();
+        assert!(text.contains("G93\n") && text.contains("G94\n"), "{text}");
+        assert!(text.contains(" A-180.000 F"), "{text}");
+        let inv: Vec<_> = prep.inverse_time().iter().flatten().collect();
+        assert_eq!(inv.len(), 36, "every turning feed block: {inv:?}");
+        // 5° on r 25 plus 0.1 mm along (helix): F = 600 / length.
+        let len = (25.0 * 5f64.to_radians()).hypot(0.1);
+        assert!((inv[1] - 600.0 / len).abs() < 0.01, "{} vs {}", inv[1], 600.0 / len);
+        // Reversed axis: the written angle changes sign, the points not.
+        let rev = RotaryExport { reversed: true, ..rot };
+        let mut prep2 = PreparedExport::prepare_ex(&tp, &frame, Some(rev)).unwrap();
+        prep2.validate_roundtrip().unwrap();
+        assert!(prep2.format_gcode().contains(" A180.000 F"));
+        // A G93 feed block without F is refused when re-read.
+        let bad = "G21\nG90\nG93\nG1 X0 Y0 Z1 A10\n";
+        assert!(parse_cam_develop_export_ex(bad).is_err());
+    }
+
+    /// Paths without angles: text and fingerprints exactly as before the
+    /// 4-axis field (no A word, no G93).
+    #[test]
+    fn paths_without_angles_export_as_before() {
+        let pts = vec![
+            ToolpathPoint::xyz(DVec3::new(0.0, 0.0, 5.0), MotionType::Rapid),
+            ToolpathPoint::xyz(DVec3::new(10.0, 0.0, -1.0), MotionType::Feed).with_rates(Some(500.0), Some(8000.0)),
+        ];
+        let tp = Toolpath::new(ToolpathId(3), "plain", pts);
+        let frame = WcsFrame::default();
+        let mut a = PreparedExport::prepare(&tp, &frame).unwrap();
+        let b = PreparedExport::prepare_ex(&tp, &frame, None).unwrap();
+        assert_eq!(a.format_gcode(), b.format_gcode());
+        assert_eq!(a.prepared_export_fingerprint(), b.prepared_export_fingerprint());
+        a.validate_roundtrip().unwrap();
+        let text = a.format_gcode();
+        assert!(!text.contains("G93") && !text.contains(" A"), "{text}");
+        assert!(a.inverse_time().iter().all(|x| x.is_none()));
+    }
 
     #[test]
     fn contract_comment_lines_have_no_nested_parentheses() {

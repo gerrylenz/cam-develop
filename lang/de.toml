@@ -859,6 +859,7 @@ plan = "Plan"
 strategies = "Strategien"
 milling_2d = "2D-Fräsen"
 milling_3d = "3D-Fräsen"
+milling_4axis = "4-Achs-simultan"
 holes = "Bohrungen"
 edges = "Kanten"
 operation = "Operation"
@@ -1301,6 +1302,10 @@ short = "Reiben"
 label = "Gewindebohren (Kernloch mit Gewindebohrer, G33.1 oder Ausgleichsfutter)"
 short = "Gew.-Bohren"
 
+[cmd."strat.wrap"]
+label = "Abwickeln: Nut, Tasche oder Gravur im Mantel einer Welle 4-achsig simultan fräsen — die Drehachse dreht, das Werkzeug steht radial"
+short = "Abwickeln"
+
 [cmd."strat.engrave"]
 label = "Gravieren (Gravur-Feature: Mittellinie, Schaft-/Kegelfräser oder Stichel)"
 short = "Gravieren"
@@ -1528,6 +1533,10 @@ no_collision_found = " (keine Kollision gefunden)"
 blocked_list = "Export gesperrt{clear}:\n• {list}"
 
 [commands.export]
+wrap_no_post = "4-Achs-simultan: der Postprozessor gibt die Drehachse nicht aus (Maschine → Drehachse)"
+wrap_frame = "4-Achs-simultan: die Bahn wird im Grundnullpunkt G54 ausgegeben, nicht in einem anderen"
+wrap_single = "Export gesperrt: Eine 4-Achs-Simultanbahn geht nur über „NC-Programm exportieren“. Nur dort wird die Drehachse gelöst und positioniert."
+wrap_limits = "4-Achs-simultan: {axis}{angle} außerhalb der Achsgrenzen {lo}…{hi}°"
 no_tool_bound = "Export: kein Werkzeug gebunden"
 rpm_over_max = "Export gesperrt: {s} U/min über der Höchstdrehzahl {max} der Maschine"
 tool_mount = ", {holder} Auskragung {stickout} mm"
@@ -2363,6 +2372,7 @@ contour = "Kontur"
 chamfer = "Fase"
 engraving = "Gravur"
 freeform = "Freiform"
+wrapped = "Abgewickelt"
 other = "Sonstiges"
 
 [feature.origin]
@@ -2428,6 +2438,8 @@ tap = "Mit Steigungsvorschub in die Kernbohrung"
 tap_detail = "Eilgang über die Bohrung, mit Drehzahl × Steigung auf Tiefe, Spindel umkehren und mit demselben Vorschub heraus — mit Spindelgeber als G33.1, sonst im Ausgleichsfutter. Die Kernbohrung muss vorgebohrt sein."
 side_face = "Neben dem Rohteil absenken"
 side_face_detail = "Jede Ebene beginnt neben dem Rohteil (Werkzeugradius plus Abstand beim Einfahren von außen) und fährt im Vorschub hinein; der Fräser schneidet nur mit dem Umfang, nie mit der Stirn ins Volle."
+wrap = "Pendelrampe entlang der Bahn"
+wrap_detail = "Eilgang radial außerhalb des Rohteils, dann je Ebene hin und her entlang der abgewickelten Bahn (≤ Rampenwinkel des Werkzeugs) bis auf die Ebene — nie radial ins Volle."
 
 [operations.kind]
 face = "Planfräsen"
@@ -2445,6 +2457,7 @@ ream = "Reiben"
 engrave = "Gravieren"
 tap = "Gewindebohren"
 side_face = "Seitenplanen"
+wrap = "Abwickeln"
 
 [planning]
 no_tile_for_feature = "für dieses Feature gibt es keine Strategie-Kachel"
@@ -2552,6 +2565,7 @@ boss = "Konturfräsen, Gewindefräsen"
 chamfer = "Fasen"
 engrave = "Gravieren"
 freeform = "3D-Schruppen, 3D-Schlichten"
+wrapped = "Abwickeln"
 other = "keine Strategie-Kachel"
 
 [planning.tile]
@@ -2563,6 +2577,7 @@ drill = "Bohren"
 chamfer = "Fasen"
 engrave = "Gravieren"
 threed = "3D-Schruppen oder 3D-Schlichten"
+wrap = "Abwickeln"
 
 [replan.kind]
 identity = "Identität"
@@ -2654,6 +2669,34 @@ ok = "Gewindefräsen: Helix in der Achse, Gewindefräser"
 ok = "3D-Schruppen: Ebenen um die Teilsilhouette und in offenen Taschen (B-Rep-Schnitte), adaptiv"
 no_bounds = "3D-Schruppen: Ausdehnung des Features unbekannt"
 axis = "3D-Schruppen: das Feature zeigt nicht zur Spindel (Normale {tilt}° zur Werkzeugachse) — Aufspannung mit passender Werkzeugachse wählen"
+
+[strategy.wrap]
+ok = "Abwickeln: Umriss um die Drehachse abgewickelt, Werkzeug radial, Drehachse dreht beim Schneiden"
+axis = "Abwickeln: die Wellenachse steht nicht quer zur Spindel"
+wrong_feature = "Abwickeln nur an einem abgewickelten Feature (Nut/Tasche im Wellenmantel) — Feature ist {kind}"
+no_outline = "Abwickeln: abgewickelter Umriss fehlt"
+
+[wrap]
+axis_travel = "Abwickeln: die Bahn braucht {need}° Drehung, mehr als der Weg der Drehachse"
+no_axis = "Abwickeln: keine Drehachse für die Bahn (Maschine mit Drehachse und bekanntem Achsmittelpunkt nötig)"
+no_rotary = "Abwickeln braucht eine konfigurierte Drehachse"
+no_centre = "Abwickeln: Mittelpunkt der Drehachse im G54 nicht eingetragen"
+part_off_axis = "Abwickeln: das Teil ist nicht auf der Drehachse gespannt"
+axis_not_square = "Abwickeln: Drehachse steht nicht quer zur Spindel"
+other_axis = "Abwickeln: die Welle liegt nicht auf der Drehachse der Maschine"
+tool_too_wide = "Abwickeln: Werkzeug zu breit für den Umriss"
+no_outline = "Abwickeln: abgewickelter Umriss fehlt"
+no_tool = "kein Schaftfräser bis Ø {w} mm mit {depth} mm Schneidenlänge in der Werkzeugtabelle"
+note = "Abwickeln: {levels} Ebenen bis {depth} mm in den Mantel Ø{d}, Drehachse dreht simultan"
+
+[wrap.check]
+no_axis = "Simultanbahn ohne Drehachse"
+no_angle = "Punkt ohne Drehwinkel bei {at}"
+not_radial = "Werkzeug steht nicht radial bei {at}"
+rapid_in_stock = "Eilgang im Rohteil bei {at}"
+below_floor = "unter den Grund bei {at}"
+over_stepdown = "Zustellung überschritten: {depth} mm (zulässig {limit} mm) bei {at}"
+plunge = "radial ins Material ohne Rampe bei {at}"
 
 [strategy.side_face]
 ok = "Seitenplanen: Fläche parallel zur Werkzeugachse, mit dem Umfang des Fräsers"
@@ -3733,6 +3776,8 @@ planar = "Planfläche F{face}"
 round_slot = "Nut rund R{r} ({length} lang)"
 freeform_one = "Freiform {n} (F{face})"
 freeform_many = "Freiform {n} ({count} Flächen)"
+wrapped = "Abgewickelt {length} × {arc}° × {depth} auf Ø{d}"
+wrapped_ring = "Ringnut abgewickelt {length} × {depth} auf Ø{d}, umlaufend"
 pocket = "Tasche {length}×{width}×{depth} F{face}"
 round_pocket = "Rundtasche Ø{d}×{depth}"
 open_pocket = "Tasche (offen) {length}×{width}×{depth}"
@@ -3784,6 +3829,9 @@ unsupported_3d = "{kind} für 3D-Schlichten Unsupported — kein stiller Fallbac
 rough3d_ball = "Kugelfräser zum 3D-Schruppen: geht, lässt aber zwischen den Ebenen mehr stehen — Schaft- oder Torusfräser besser"
 side_face_tool = "{kind} zum Seitenplanen nicht geeignet (Schaft- oder Torusfräser)"
 side_face_reach = "Werkzeug reicht nicht: Ausspannlänge {reach} mm, das Rohteil ist entlang der Werkzeugachse {depth} mm hoch"
+wrap_tool = "{kind} zum Abwickeln nicht geeignet (Schaftfräser)"
+wrap_reach = "Werkzeug reicht nicht: Ausspannlänge {reach} mm, Tiefe im Mantel {depth} mm"
+wrap_width = "Fräser Ø{d} breiter als der Umriss"
 unsupported_rough3d = "{kind} zum 3D-Schruppen nicht geeignet (Schaft-, Torus- oder Planfräser)"
 bull_corner_too_big = "Torusfräser: Eckenradius {r} größer als der Werkzeugradius {big_r}"
 ball_flute_short = "BallNose: Schneidlänge {flute} < Kugelradius {r} — Halbkugel+Flute nicht definiert"
@@ -4001,6 +4049,9 @@ prepared_differs = "PreparedExport-Inhalt weicht vom erfassten Fingerprint ab"
 parser_count = "Parser-Punktzahl {parsed} ≠ Export {export}"
 parser_motion = "Parser-Bewegungsart weicht ab"
 parser_wcs = "Parser-WCS weicht um {e} mm von der vorbereiteten Exportbahn ab"
+parser_rotary = "Parser: Drehachsenwort in Satz {n} weicht von der vorbereiteten Bahn ab"
+parser_inverse_time = "Parser: Vorschub in inverser Zeit (G93) in Satz {n} weicht ab"
+simultaneous_no_axis = "Bahn mit Drehwinkel pro Punkt (4-Achs simultan), aber keine Drehachse für den Export angegeben"
 forbidden_modes = "verbotene Modi: {modes}"
 no_job_binding = "PreparedExport ohne CAM-Auftragsbindung"
 
@@ -4012,6 +4063,8 @@ invalid_wcs = "Ungültiger WCS: {m}"
 safety = "Sicherheitsfreigabe: {m}"
 
 [export.parse]
+two_rotary = "mehr als eine Drehachse im Programm"
+g93_no_f = "G1 in inverser Zeit (G93) ohne F in Zeile {line}"
 empty = "leerer G-Code"
 line = "Zeile {line}: {msg}"
 contract = "Exportvertrag verletzt: {m}"

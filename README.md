@@ -64,6 +64,8 @@ Das Programm erkennt die Features aus der exakten B-Rep des Modells:
 - **Fasen:** aus dem Modell oder über eine Kantenwahl im Viewport
 - **Gravuren:** flache Rillen bis 3 mm breit und 2 mm tief, zu Zeichen und
   Wörtern zusammengefasst
+- **Auf dem Mantel einer Welle:** Nuten, Taschen und Ringnuten bis 10 mm tief,
+  deren Boden konzentrisch zur Achse liegt
 
 Mit eingerichteter Drehachse erkennt es Features auch auf den Seiten des
 Teils, also aus jeder Richtung, die die Achse erreicht (3+1). Erkannte
@@ -107,7 +109,7 @@ anlegen.
 - **Strategien** (einzeln auf markierte Features): Planfräsen, Stock-Räumen,
   Adaptives Räumen (trochoidal), Taschenfräsen, Konturfräsen, Nutfräsen,
   Bohren, Reiben, Gewindefräsen, Gewindebohren, Fasen, Gravieren, 3D-Schruppen,
-  3D-Schlichten.
+  3D-Schlichten, Abwickeln (4-Achs-simultan).
 - **Optionen je Operation:**
   - Schruppen und Schlichten, Aufmaß, Schlichtgänge an Boden und Wand
   - Eintauchen senkrecht, per Rampe oder Helix; An- und Abfahren auf Bogen
@@ -165,6 +167,11 @@ anlegen.
   Bereichen; Zustellung auch aus der Rauhtiefe. Mit Kugel-, Torus- oder
   Schaftfräser. Nach einem 3D-Schruppen fährt es über dem Material ein, das
   das Schruppen stehen gelassen hat.
+- **Abwickeln (4-Achs-simultan):** Nuten, Taschen und Ringnuten auf dem Mantel
+  einer Welle. Die Drehachse dreht beim Schneiden mit, der Schaftfräser steht
+  immer senkrecht auf dem Mantel. Lage für Lage mit Pendelrampe, innerhalb der
+  Grenzen der Drehachse. Die Strategie wird von Hand auf das Feature gelegt,
+  der Auto-Plan setzt sie nicht ein.
 - **Bahnen berechnen** läuft im Hintergrund mit Fortschrittsanzeige.
 
 ### Prüfungen
@@ -201,7 +208,7 @@ anlegen.
 - Farbige Anzeige von Vorschub, Fortschritt und Kollisionszonen.
 - Restmaterial grob oder fein.
 - **3+1-Ansicht:** Das Teil steht in der Lage der Drehachse, die Spindel
-  bleibt senkrecht.
+  bleibt senkrecht. Beim Abwickeln dreht das Teil beim Abspielen mit.
 - **Drehachse von Hand:**
   - Klick aufs Futter dreht +90°, Shift+Klick −90°
   - Ziehen dreht im 5°-Raster, Doppelklick zurück auf 0°
@@ -219,6 +226,8 @@ anlegen.
 - **Werkzeugwechsel:** manuell mit M0 und Meldung, oder `T… M6` mit `G43 H…`.
 - **3+1:** `G0 A…` mit Lösen und Klemmen. Die Achse dreht nur bei stehender
   Spindel und zurückgezogenem Werkzeug.
+- **4-Achs-simultan:** `G1 X… Y… Z… A…` mit gelöster Achse und Vorschub in
+  inverser Zeit (`G93`), nur als NC-Programm, nicht als Einzelbahn.
 - **Kreisbögen** (im Maschinenprofil einschaltbar): Kreise, Helices und runde
   Konturen gehen als `G2`/`G3` mit `I J` ins Programm, höchstens 0,007 mm
   neben der geprüften Bahn. Das Programm wird damit deutlich kürzer.
@@ -357,7 +366,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 
 | Bereich | Grenze |
 |---|---|
-| Achsen | höchstens 3+1: X, Y, Z simultan, eine Drehachse nur positionierend; keine 4/5-Achs-Simultanbearbeitung |
+| Achsen | 3+1 mit einer Drehachse; 4-Achs-simultan nur beim Abwickeln auf dem Mantel einer Welle; keine 5 Achsen |
 | Verfahren | nur Fräsen; kein Drehen, Erodieren, Blech |
 | Import | nur STEP als CAD-Format |
 | Bahnen | 2,5D plus 3D-Schruppen in Ebenen und 3D-Schlichten (3-achsig, nur senkrechte Werkzeugachse) |

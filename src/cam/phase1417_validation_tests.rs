@@ -78,6 +78,7 @@ mod phase1417 {
             points,
             source_path: None,
             notes: Vec::new(),
+            rotary: None,
             segment_origins: origins,
         }
     }

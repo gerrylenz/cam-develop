@@ -11,6 +11,7 @@ pub mod directional;
 pub const OUTER_CONTOUR_KEY: &str = "recognition.outer_contour";
 pub mod edge_chain;
 pub mod engravings;
+pub mod wrapped;
 pub mod freeform;
 pub mod gallery_tests;
 pub mod graph;
