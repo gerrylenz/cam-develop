@@ -724,23 +724,31 @@ impl RestVolume3D {
         out
     }
 
-    /// A copy with `k` display rays per cell and axis: its rays are the
-    /// current ones at the same centres (`k` divides the current count by an
-    /// odd factor), so the display is coarser and its mesh a fraction of the
-    /// size — live removal while playing. Otherwise an unchanged copy.
+    /// Display rays per cell and axis.
+    pub fn display_rays_per_cell(&self) -> usize {
+        self.dexel_k
+    }
+
+    /// A copy with `k` (< the current count) display rays per cell and
+    /// axis: each new ray is the current one nearest to its centre (the same
+    /// centre when `k` divides the current count by an odd factor), so the
+    /// display is coarser and its mesh a fraction of the size — live removal
+    /// while playing. Otherwise an unchanged copy.
     pub fn with_display_rays(&self, k: usize) -> Self {
         let k0 = self.dexel_k;
-        if k == 0 || k >= k0 || k0 % k != 0 || (k0 / k) % 2 == 0 {
+        if k == 0 || k >= k0 {
             return self.clone();
         }
-        let (step, fnx0) = (k0 / k, self.nx * k0);
-        let off = step / 2;
+        let fnx0 = self.nx * k0;
         let (fnx, fny) = (self.nx * k, self.ny * k);
+        // Sub-ray of the current grid whose centre is nearest to sub-ray j.
+        let sub = |j: usize| (((j as f64 + 0.5) * k0 as f64 / k as f64).floor() as usize).min(k0 - 1);
+        let map = |f: usize| (f / k) * k0 + sub(f % k);
         let mut dexels = Vec::with_capacity(fnx * fny);
         let mut tops = Vec::with_capacity(fnx * fny);
         for fy in 0..fny {
             for fx in 0..fnx {
-                let i0 = (fx * step + off) + (fy * step + off) * fnx0;
+                let i0 = map(fx) + map(fy) * fnx0;
                 dexels.push(self.dexels[i0].clone());
                 tops.push(self.dexel_top[i0]);
             }
@@ -2479,8 +2487,9 @@ mod tests {
                 assert_eq!(c.dexel_top_at(x, y), v.dexel_top_at(x, y), "ray ({fx}, {fy})");
             }
         }
-        // Not a coarser odd divisor: unchanged.
-        assert_eq!(v.with_display_rays(2).dexel_dims(), v.dexel_dims());
+        // Any coarser count (nearest rays); not coarser: unchanged.
+        assert_eq!(v.with_display_rays(5).dexel_dims(), (v.nx * 5, v.ny * 5));
+        assert_eq!(v.with_display_rays(9).dexel_dims(), v.dexel_dims());
     }
 
     /// The swept tilted cylinder clears the cells the same cylinder stamped

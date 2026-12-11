@@ -793,6 +793,11 @@ mount_a_status = "On 4th axis: {e}"
 mount_a_failed = "Cannot clamp on 4th axis: {e}"
 
 [cam_panel]
+live_raster = "Rest material while playing"
+live_raster_tip = "Raster of the rest material display during playback. Finer looks better but stutters on large parts; paused it is always fine."
+live_raster_coarse = "Coarse (smooth)"
+live_raster_medium = "Medium"
+live_raster_fine = "Fine (as paused)"
 plus_holder = " + holder"
 pause = "Pause"
 play = "Play"

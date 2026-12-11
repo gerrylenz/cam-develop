@@ -246,6 +246,16 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                                 ui.checkbox(&mut pb.use_feed_time, t!("cam_panel.feed_time"));
                                 ui.checkbox(&mut pb.pause_on_m0, t!("cam_panel.pause_m0"));
                                 ui.checkbox(&mut pb.pause_on_m1, t!("cam_panel.pause_m1"));
+                                ui.separator();
+                                ui.label(t!("cam_panel.live_raster")).on_hover_text(t!("cam_panel.live_raster_tip"));
+                                let rays = &mut state.cam.live_rest_rays;
+                                for (k, name) in [
+                                    (crate::cam::rest_volume3d::DEXEL_RAYS_PER_CELL_COARSE, t!("cam_panel.live_raster_coarse")),
+                                    (5, t!("cam_panel.live_raster_medium")),
+                                    (crate::cam::rest_volume3d::DEXEL_RAYS_PER_CELL, t!("cam_panel.live_raster_fine")),
+                                ] {
+                                    ui.radio_value(rays, k, name);
+                                }
                             });
                             // Speed, always visible.
                             ui.spacing_mut().slider_width = 110.0;

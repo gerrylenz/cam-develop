@@ -592,6 +592,9 @@ pub struct CamSession {
     /// Fine rest material display (display rays per cell, see
     /// [`crate::cam::rest_volume3d::set_fine_display`]).
     pub rest_fine_display: bool,
+    /// Display rays per cell of the rest material while playing (Wiedergabe-
+    /// Optionen): fewer than at rest keep the cutter moving on large parts.
+    pub live_rest_rays: usize,
     pub heightfield_resolution: usize,
     /// Target HeightField cell edge [mm] (drives resolution from stock size when > 0).
     pub heightfield_max_cell_mm: f64,
@@ -871,6 +874,7 @@ impl CamSession {
             chuck_mesh_id: None,
             show_remaining_mesh: true,
             rest_fine_display: true,
+            live_rest_rays: crate::cam::rest_volume3d::DEXEL_RAYS_PER_CELL_COARSE,
             heightfield_resolution: 64,
             heightfield_max_cell_mm: 1.0,
             stock_occupancy_resolution: 96,
@@ -6003,12 +6007,22 @@ impl CamSession {
             return false;
         };
         let progress = self.playback.progress.clamp(0.0, 1.0);
+        // The raster chosen for playback (never finer than at rest).
+        let rays = self.live_rest_rays.max(1).min(self.rest3d.as_ref().map_or(usize::MAX, |v| v.display_rays_per_cell()));
+        if let Some(l) = self.live_rest.as_mut() {
+            // Coarser now: thinned in place; finer: built again below.
+            if rays < l.vol.display_rays_per_cell() {
+                l.vol = l.vol.with_display_rays(rays);
+                l.dirty = true;
+            }
+        }
         let restart = match self.live_rest.as_ref() {
             None => true,
             Some(l) => {
                 l.path != active
                     || l.cumulative != self.playback_cumulative
                     || progress + 1e-9 < l.progress
+                    || l.vol.display_rays_per_cell() != rays
             }
         };
         if restart {
@@ -6021,10 +6035,10 @@ impl CamSession {
             if !base_ok {
                 self.rebuild_heightfield(false);
             }
-            // Coarse rays while playing: the fine mesh (millions of
-            // vertices) cannot be rebuilt and uploaded several times a second;
-            // the pause shows the exact, fine one again.
-            let Some(vol) = self.rest3d.as_ref().map(|v| v.with_display_rays(crate::cam::rest_volume3d::DEXEL_RAYS_PER_CELL_COARSE)) else {
+            // Coarse rays while playing (as chosen): the fine mesh (millions
+            // of vertices) cannot be rebuilt and uploaded several times a
+            // second; the pause shows the exact, fine one again.
+            let Some(vol) = self.rest3d.as_ref().map(|v| v.with_display_rays(rays)) else {
                 self.live_rest = None;
                 return false;
             };

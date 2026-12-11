@@ -3305,6 +3305,12 @@ fn playback_carries_the_live_material_into_the_next_operation() {
     assert_eq!(s.cam.live_rest_progress(), Some(0.0), "the live copy goes on");
     s.cam.playback.progress = 0.6;
     let _ = s.cam.sync_heightfield(&mut s.scene);
+    // The raster chosen for playback; coarser on the fly, without a rebuild.
+    assert_eq!(s.cam.live_rest_volume().unwrap().display_rays_per_cell(), s.cam.live_rest_rays);
+    s.cam.live_rest_rays = 1;
+    let _ = s.cam.sync_heightfield(&mut s.scene);
+    assert_eq!(s.cam.live_rest_volume().unwrap().display_rays_per_cell(), 1);
+    assert_eq!(s.cam.live_rest_progress(), Some(0.6), "thinned, not built again");
     let live = s.cam.live_rest_volume().unwrap().removed_volume_mm3();
     s.cam.playback.playing = false;
     let _ = s.cam.sync_heightfield(&mut s.scene);

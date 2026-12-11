@@ -793,6 +793,11 @@ mount_a_status = "Auf 4. Achse: {e}"
 mount_a_failed = "Auf 4. Achse spannen nicht möglich: {e}"
 
 [cam_panel]
+live_raster = "Restmaterial beim Abspielen"
+live_raster_tip = "Raster der Restmaterial-Anzeige während der Wiedergabe. Feiner sieht besser aus, ruckelt aber bei großen Teilen; angehalten ist es immer fein."
+live_raster_coarse = "Grob (flüssig)"
+live_raster_medium = "Mittel"
+live_raster_fine = "Fein (wie angehalten)"
 plus_holder = " + Halter"
 pause = "Pause"
 play = "Abspielen"

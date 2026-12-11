@@ -12,15 +12,18 @@ macro_rules! display_settings {
         #[serde(default)]
         pub struct DisplaySettings {
             $(pub $name: Option<bool>,)*
+            /// Rest material raster while playing (rays per cell).
+            pub live_rest_rays: Option<usize>,
         }
 
         impl DisplaySettings {
             pub fn of(cam: &CamSession) -> Self {
-                Self { $($name: Some(cam.$name),)* }
+                Self { $($name: Some(cam.$name),)* live_rest_rays: Some(cam.live_rest_rays) }
             }
 
             pub fn apply(&self, cam: &mut CamSession) {
                 $(if let Some(v) = self.$name { cam.$name = v; })*
+                if let Some(v) = self.live_rest_rays { cam.live_rest_rays = v.clamp(1, 9); }
             }
         }
     };
