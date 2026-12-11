@@ -95,6 +95,7 @@ pub fn defaults_for_kind(
         OperationKind::Wrapping => wrapping_defaults(id, feature_id),
         OperationKind::MantleClearing => mantle_defaults(id, feature_id),
         OperationKind::ProfileTurning => turning_defaults(id, feature_id, RoughFinish::Rough),
+        OperationKind::PlasmaCutting => plasma_defaults(id, feature_id, None),
     }
 }
 
@@ -117,6 +118,20 @@ pub fn mantle_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
     let mut op = wrapping_defaults(id, feature_id);
     op.kind = OperationKind::MantleClearing;
     op.name = OperationKind::MantleClearing.label().into();
+    op
+}
+
+/// Plasmaschneiden: one pass through the plate, the feed of the cut chart
+/// (`None`: the example material's), no spindle.
+pub fn plasma_defaults(id: OperationId, feature_id: FeatureId, m: Option<&crate::cam::plasma::PlasmaMaterial>) -> CamOperation {
+    let mut op = CamOperation::base(id, OperationKind::PlasmaCutting, OperationKind::PlasmaCutting.label(), feature_id);
+    op.depth = 0.0;
+    op.stepdown = 0.0;
+    op.stepover = 0.0;
+    op.feed_rate = m.map(|m| m.feed).unwrap_or_else(|| crate::cam::plasma::PlasmaMaterial::example().feed);
+    op.spindle_rpm = 0.0;
+    op.lead_in = LeadStrategy::None;
+    op.rough_finish = RoughFinish::Single;
     op
 }
 

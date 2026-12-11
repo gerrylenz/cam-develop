@@ -164,6 +164,8 @@ pub struct AppState {
     /// Floating tool-library window.
     pub tool_table: crate::ui::tool_table::ToolTableState,
     pub show_setup_window: bool,
+    /// Page the settings window jumps to on its next frame.
+    pub setup_open_page: Option<&'static str>,
     /// Rohteil-Dialog: last values (kept over a restart) and the open dialog.
     pub stock_spec: crate::cam::stock_spec::StockSpec,
     pub stock_dialog: Option<crate::ui::stock_dialog::StockDialog>,
@@ -243,6 +245,7 @@ impl AppState {
             props_card_height: 0.0,
             tool_table: crate::ui::tool_table::ToolTableState::default(),
             show_setup_window: false,
+            setup_open_page: None,
             stock_spec: crate::cam::stock_spec::StockSpec::default(),
             stock_dialog: None,
             stock_origin: None,

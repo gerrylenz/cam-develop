@@ -64,7 +64,9 @@ pub fn check_geometry_with_body(
         | (FeatureKind::Mantle, OperationKind::MantleClearing)
         | (FeatureKind::Pocket, OperationKind::AdaptiveClearing)
         | (FeatureKind::Contour | FeatureKind::Boss, OperationKind::ContourMilling)
-        | (FeatureKind::Freeform, OperationKind::ThreeDRoughing | OperationKind::ThreeDFinishing) => {}
+        | (FeatureKind::Freeform, OperationKind::ThreeDRoughing | OperationKind::ThreeDFinishing)
+        // Plasma: the operation cuts the whole plate, whichever feature holds it.
+        | (_, OperationKind::PlasmaCutting) => {}
         (FeatureKind::Engraving, OperationKind::Engraving) => {
             if feature.dimensions.secondary <= 0.0 || feature.dimensions.depth <= 0.0 {
                 report.push(FeasibilityStatus::Unknown, t!("validation.stroke_unknown"));

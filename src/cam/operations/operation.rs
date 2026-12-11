@@ -54,6 +54,10 @@ pub enum OperationKind {
     /// tool that follows the profile ring by ring — roughed in levels with
     /// an end mill (`floor_allowance` left), finished with a ball mill.
     ProfileTurning,
+    /// Plasma cutting (accepted 2026-12-11): every contour of a plate cut
+    /// through with the torch — holes first, kerf on the scrap side, lead-in
+    /// arcs; see [`crate::cam::plasma`].
+    PlasmaCutting,
 }
 
 impl OperationKind {
@@ -77,6 +81,7 @@ impl OperationKind {
             Self::Wrapping => t!("operations.kind.wrap"),
             Self::MantleClearing => t!("operations.kind.mantle"),
             Self::ProfileTurning => t!("operations.kind.turning"),
+            Self::PlasmaCutting => t!("operations.kind.plasma"),
         }
     }
 }

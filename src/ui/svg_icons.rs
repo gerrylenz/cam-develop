@@ -31,7 +31,9 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "tools.table" => "tool",
         "app.setup" => "settings",
         // Planen
-        "plan.auto" | "plan.dialog" => "plan_auto",
+        "plan.auto" | "plan.dialog" | "plasma.plan" => "plan_auto",
+        "process.milling" => "strat_pocket",
+        "process.plasma" | "plasma.chart" => "strat_contour",
         "setup.add" => "setup_add",
         "strat.face" | "strat.side_face" => "strat_face",
         "strat.stock" => "strat_stock",
@@ -161,6 +163,7 @@ pub fn for_operation(kind: crate::cam::OperationKind) -> &'static str {
         K::SideFacing => "strat_face",
         K::Wrapping | K::MantleClearing => "strat_slot",
         K::ProfileTurning => "strat_3d",
+        K::PlasmaCutting => "strat_contour",
     }
 }
 
@@ -237,13 +240,14 @@ mod tests {
         let mut tabs = RibbonTab::ALL.to_vec();
         tabs.push(RibbonTab::Operation);
         for tab in tabs {
-            for (title, sec) in crate::ui::toolbar::ribbon_layout(tab) {
-                if *title == crate::ui::toolbar::ORIENTATION_SECTION || *title == crate::ui::toolbar::TESS_SECTION {
+            for (title, sec) in [crate::ui::toolbar::ribbon_layout(tab), crate::ui::toolbar::plasma_ribbon_layout(tab)].concat() {
+                if title == crate::ui::toolbar::ORIENTATION_SECTION || title == crate::ui::toolbar::TESS_SECTION {
                     continue;
                 }
                 ids.extend(sec.iter().copied());
             }
         }
+        ids.extend(crate::ui::toolbar::PROCESS_TILE);
         let mut names: Vec<&str> = ids.iter().map(|id| for_command(id).unwrap_or_else(|| panic!("no icon for {id}"))).collect();
         names.extend([VIEW_ORIENT, TESSELLATION, "origin"]);
         use crate::cam::feature::FeatureKind as F;

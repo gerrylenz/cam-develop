@@ -28,6 +28,8 @@ pub enum ToolKind {
     /// Machine tap: cuts an internal thread into a drilled core hole; its Ø
     /// is the nominal Ø, its pitch `thread_pitch`. Feed = rpm × pitch.
     Tap,
+    /// Plasma torch: its Ø is the kerf; it cuts through the plate.
+    PlasmaTorch,
 }
 
 impl ToolKind {
@@ -44,6 +46,7 @@ impl ToolKind {
             Self::ThreadMill => t!("tool.kind.thread_mill"),
             Self::Reamer => t!("tool.kind.reamer"),
             Self::Tap => t!("tool.kind.tap"),
+            Self::PlasmaTorch => t!("tool.kind.plasma_torch"),
         }
     }
 
@@ -60,6 +63,7 @@ impl ToolKind {
             Self::ThreadMill => t!("tool.kind_short.thread_mill"),
             Self::Reamer => t!("tool.kind_short.reamer"),
             Self::Tap => t!("tool.kind_short.tap"),
+            Self::PlasmaTorch => t!("tool.kind_short.plasma_torch"),
         }
     }
 
@@ -76,6 +80,7 @@ impl ToolKind {
             "thread_mill" | "threadmill" | "thread mill" | "thread" => Some(Self::ThreadMill),
             "reamer" | "reibahle" | "ream" => Some(Self::Reamer),
             "tap" | "gewindebohrer" | "tapping" => Some(Self::Tap),
+            "plasma_torch" | "plasma" | "plasmabrenner" => Some(Self::PlasmaTorch),
             _ => None,
         }
     }
@@ -117,6 +122,7 @@ impl ToolKind {
             Self::Reamer => (181, 200),
             // Thread tools share the block (tool numbers end at 199).
             Self::Tap => (161, 180),
+            Self::PlasmaTorch => (181, 200),
         }
     }
 

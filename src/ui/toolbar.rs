@@ -127,15 +127,22 @@ pub fn show(
             }
         });
 
+    // —— Process card (its own card left of the ribbon): Fräsen / Plasma ——
+    let process_card = Rect::from_min_size(card.min, Vec2::new(MODE_W, card.height()));
+    if let Some(id) = process_card_ui(ctx, process_card, state) {
+        clicked = Some(id);
+    }
+
     // —— Ribbon card (floating, below the title bar) ——
+    let ribbon_card = Rect::from_min_max(Pos2::new(card.left() + MODE_W + MODE_GAP, card.top()), card.max);
     egui::Area::new(egui::Id::new("top_chrome_card"))
-        .fixed_pos(card.min)
+        .fixed_pos(ribbon_card.min)
         .order(egui::Order::Middle)
         .interactable(true)
         .show(ctx, |ui| {
             shell::top_chrome_frame().show(ui, |ui| {
-                ui.set_min_size(card.size());
-                ui.set_max_size(card.size());
+                ui.set_min_size(ribbon_card.size());
+                ui.set_max_size(ribbon_card.size());
                 let inner = ui.max_rect();
                 // Own clicks on blank chrome so they don't fall through to the viewport.
                 ui.interact(inner, ui.id().with("top_chrome_bg"), Sense::click());
@@ -212,7 +219,7 @@ pub fn show(
 
                 let mut x = group.left();
                 let mut tess_tol: Option<f64> = None;
-                for (key, ids) in ribbon_layout(state.ribbon_tab) {
+                for (key, ids) in ribbon_layout_for(state.ribbon_tab, state.cam.tool_library.machine.process) {
                     // The table holds text keys; shown in the current language.
                     let title = crate::i18n::tr(key);
                     let hit = if *key == ORIENTATION_SECTION {
@@ -346,6 +353,149 @@ pub const CHUCK_SECTION: &str = "toolbar.section.chuck";
 pub const TESS_IDS: &[&str] = &["tess.coarse", "tess.medium", "tess.fine"];
 
 /// G3 ribbon layout: tabs in workflow order, sections of command ids.
+/// Width of the process tile left of the ribbon.
+pub const MODE_W: f32 = 74.0;
+/// Gap between the process card and the ribbon card.
+pub const MODE_GAP: f32 = 8.0;
+/// The commands of the process tile left of the ribbon.
+pub const PROCESS_TILE: [&str; 2] = ["process.milling", "process.plasma"];
+
+/// The process card: one tile with the active process (Fräsen or Plasma).
+/// A click opens the two choices right below it; the one picked becomes
+/// active and the ribbon follows.
+fn process_card_ui(ctx: &egui::Context, card: Rect, state: &AppState) -> Option<&'static str> {
+    use crate::cam::plasma::MachineProcess as P;
+    let t = theme::tokens();
+    let now = state.cam.tool_library.machine.process;
+    let open_key = egui::Id::new("process_card_open");
+    let mut open = ctx.memory(|m| m.data.get_temp::<bool>(open_key)).unwrap_or(false);
+    let icon_of = |p: P| if p == P::Plasma { "strat_contour" } else { "strat_pocket" };
+    let id_of = |p: P| if p == P::Plasma { PROCESS_TILE[1] } else { PROCESS_TILE[0] };
+    // One tile: icon, short name, a small chevron for the choice.
+    let tile = |ui: &mut egui::Ui, r: Rect, p: P, active: bool, salt: &str| -> egui::Response {
+        let resp = ui.interact(r, ui.id().with((salt, id_of(p))), Sense::click());
+        let fill = if active {
+            t.accent_soft
+        } else if resp.hovered() {
+            t.hover
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(r, egui::CornerRadius::same(metrics::RADIUS_SM), fill);
+        if active {
+            ui.painter().rect_stroke(r, egui::CornerRadius::same(metrics::RADIUS_SM), egui::Stroke::new(1.0_f32, t.accent), egui::StrokeKind::Inside);
+        }
+        let ir = Rect::from_center_size(Pos2::new(r.center().x, r.center().y - 9.0), Vec2::splat(26.0));
+        crate::ui::svg_icons::paint(ui.painter(), ir, icon_of(p), 1.0);
+        ui.painter().text(
+            Pos2::new(r.center().x, r.center().y + 16.0),
+            Align2::CENTER_CENTER,
+            p.label_short(),
+            FontId::proportional(metrics::FONT_CAPTION),
+            if active { t.accent_ink } else { t.text },
+        );
+        resp.on_hover_text(crate::i18n::tr(&format!("cmd.{}.label", id_of(p))))
+    };
+    let mut toggled = false;
+    egui::Area::new(egui::Id::new("process_card"))
+        .fixed_pos(card.min)
+        .order(egui::Order::Middle)
+        .interactable(true)
+        .show(ctx, |ui| {
+            shell::top_chrome_frame().show(ui, |ui| {
+                ui.set_min_size(card.size());
+                ui.set_max_size(card.size());
+                let r = ui.max_rect().shrink(5.0);
+                let resp = tile(ui, r, now, false, "process_now");
+                // Chevron: the tile opens a choice.
+                let c = Pos2::new(r.right() - 8.0, r.bottom() - 8.0);
+                ui.painter().add(egui::Shape::convex_polygon(
+                    vec![c + Vec2::new(-4.0, -2.0), c + Vec2::new(4.0, -2.0), c + Vec2::new(0.0, 3.0)],
+                    t.text_dim,
+                    egui::Stroke::NONE,
+                ));
+                if resp.clicked() {
+                    open = !open;
+                    toggled = true;
+                }
+            });
+        });
+    let mut chosen = None;
+    if open {
+        let h = card.height() - 10.0;
+        let area = egui::Area::new(egui::Id::new("process_card_choice"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(card.left_bottom() + Vec2::new(0.0, 4.0))
+            .show(ctx, |ui| {
+                shell::top_chrome_frame().show(ui, |ui| {
+                    let size = Vec2::new(card.width(), 2.0 * h + 14.0);
+                    ui.set_min_size(size);
+                    ui.set_max_size(size);
+                    let inner = ui.max_rect();
+                    for (i, p) in [P::Milling, P::Plasma].into_iter().enumerate() {
+                        let r = Rect::from_min_size(
+                            Pos2::new(inner.left() + 5.0, inner.top() + 5.0 + i as f32 * (h + 4.0)),
+                            Vec2::new(inner.width() - 10.0, h),
+                        );
+                        if tile(ui, r, p, p == now, "process_choice").clicked() {
+                            chosen = Some(p);
+                        }
+                    }
+                });
+            });
+        let outside = ctx.input(|i| i.pointer.any_click()) && !area.response.contains_pointer() && !toggled;
+        if chosen.is_some() || outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            open = false;
+        }
+    }
+    ctx.memory_mut(|m| m.data.insert_temp(open_key, open));
+    chosen.filter(|p| *p != now).map(id_of)
+}
+
+/// The ribbon of the machine's process: milling, or the plasma set (only
+/// what plasma cutting needs).
+pub fn ribbon_layout_for(tab: RibbonTab, process: crate::cam::plasma::MachineProcess) -> &'static [(&'static str, &'static [&'static str])] {
+    match process {
+        crate::cam::plasma::MachineProcess::Milling => ribbon_layout(tab),
+        crate::cam::plasma::MachineProcess::Plasma => plasma_ribbon_layout(tab),
+    }
+}
+
+/// Plasma ribbon: stock and zero point, the cut chart, one plan for the
+/// plate, its paths, playback and the QtPlasmaC program.
+pub fn plasma_ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'static str])] {
+    match tab {
+        RibbonTab::Vorbereiten => &[
+            ("toolbar.section.stock", &["stock.dialog", "stock.from_selection", "stock.clear"]),
+            ("toolbar.section.wcs", &["wcs.from_selection", "wcs.stock_min", "wcs.stock_center", "wcs.reset"]),
+            ("toolbar.section.placement", &["part.lay_face", "part.rot_z_ccw", "part.rot_z_cw"]),
+            ("toolbar.section.plasma", &["plasma.chart"]),
+            ("toolbar.section.setup", &["app.setup"]),
+        ],
+        RibbonTab::Planen => &[
+            ("toolbar.section.operation", &["op.remove"]),
+            ("toolbar.section.plan", &["plasma.plan"]),
+            ("toolbar.section.toolpaths", &["plan.toolpaths"]),
+            ("toolbar.section.plasma", &["plasma.chart"]),
+        ],
+        RibbonTab::Pruefen => &[("toolbar.section.feasibility", &["plan.validate", "findings.toggle"])],
+        RibbonTab::Simulation => &[
+            ("toolbar.section.playback", &["sim.play_pause", "sim.start", "sim.step_back", "sim.step_fwd", "sim.end"]),
+            ("toolbar.section.sequence", &["flow.prev_op", "flow.next_op"]),
+        ],
+        RibbonTab::Export => &[
+            ("toolbar.section.nc_export", &["export.program"]),
+            ("toolbar.section.project", &["file.save_project"]),
+        ],
+        RibbonTab::Ansicht => ribbon_layout(RibbonTab::Ansicht),
+        RibbonTab::Operation => &[
+            ("toolbar.section.operation", &["op.focus", "op.toggle_enabled", "op.remove"]),
+            ("toolbar.section.toolpaths", &["plan.toolpaths"]),
+            ("toolbar.section.selection", &["op.deselect"]),
+        ],
+    }
+}
+
 pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'static str])] {
     match tab {
         RibbonTab::Vorbereiten => &[
@@ -866,14 +1016,17 @@ mod tests {
                 }
             };
             for tab in &tabs {
-                for (title, ids) in ribbon_layout(*tab) {
-                    let one_tile = [ORIENTATION_SECTION, TESS_SECTION, CHUCK_SECTION].contains(title);
+                for (title, ids) in [ribbon_layout(*tab), plasma_ribbon_layout(*tab)].concat() {
+                    let one_tile = [ORIENTATION_SECTION, TESS_SECTION, CHUCK_SECTION].contains(&title);
                     let n = if one_tile { 1.0 } else { ids.len() as f32 };
                     check(title, (metrics::TILE_W + metrics::TILE_GAP) * n - metrics::TILE_GAP + 8.0);
-                    for id in *ids {
+                    for id in ids {
                         check(&format!("cmd.{id}.short"), metrics::TILE_W - 2.0 * MARGIN);
                     }
                 }
+            }
+            for key in ["plasma.short_milling", "plasma.short_plasma"] {
+                check(key, MODE_W - 14.0);
             }
         }
         assert!(wide.is_empty(), "too wide:\n{}", wide.join("\n"));

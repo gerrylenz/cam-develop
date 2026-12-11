@@ -56,6 +56,7 @@ impl ToolSketch {
             ToolKind::Reamer => base(10.0, 40.0, 100.0, 10.0, 60.0),
             // DIN 371 M8: thread part 20 mm, overall 90 mm.
             ToolKind::Tap => base(8.0, 20.0, 90.0, 8.0, 50.0),
+            ToolKind::PlasmaTorch => base(1.0, 40.0, 120.0, 30.0, 80.0),
         }
     }
 

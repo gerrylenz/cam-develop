@@ -102,6 +102,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
         feature_bound_region: true,
         facing_obstacle_polys: vec![],
         brep_path: None,
+        plasma: None,
         threed_finish: None,
         face_floor_at_plane: false,
         geometry_snapshot: None,

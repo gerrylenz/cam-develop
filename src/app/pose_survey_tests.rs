@@ -3354,6 +3354,51 @@ fn turned_baluster_shows_no_false_gouge() {
     assert!(fine * 100 < coarse, "fine {fine} vs display {coarse}");
 }
 
+/// The plate of `testdata/dxf/platte.dxf` (120 × 80, R5 corners, Ø10 hole,
+/// 30 × 30 cut-out) at `thickness`, made as the app does and loaded.
+fn dxf_plate_state(thickness: f64) -> (AppState, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let dxf = dir.path().join("platte.dxf");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/dxf/platte.dxf"), &dxf).unwrap();
+    let drawing = crate::cad::dxf::read_dxf(&dxf).unwrap();
+    let step = crate::cad::dxf::plate_step_path(&dxf, thickness);
+    opencascade::primitives::Shape::write_all_step(&crate::cad::dxf::plate_shapes(&drawing, thickness).unwrap(), &step).unwrap();
+    (load(&step, None).unwrap(), dir)
+}
+
+/// 2026-12-11: plasma cutting — on a plasma machine the auto plan is one
+/// plasma cutting with the torch (Ø = kerf); its path pierces in the scrap,
+/// cuts the holes first and the outline last, through the plate; the
+/// QtPlasmaC program has no Z and one torch start per contour.
+#[test]
+fn plasma_plate_is_planned_cut_and_written() {
+    let (mut s, _dir) = dxf_plate_state(5.0);
+    s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        eprintln!("{cmd}: {}", s.status);
+    }
+    assert_eq!(s.cam_engine.operations.len(), 1, "{}", s.status);
+    let op = &s.cam_engine.operations[0];
+    assert_eq!(op.kind, crate::cam::OperationKind::PlasmaCutting);
+    let torch = s.cam.tools.get(&op.tool_id.unwrap()).unwrap();
+    assert_eq!(torch.kind, crate::cam::tool::ToolKind::PlasmaTorch);
+    assert!((torch.diameter - 1.0).abs() < 1e-9);
+    let tid = op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes));
+    let tp = &s.cam.toolpaths[&tid];
+    use crate::cam::toolpath::MoveRole;
+    let pierces: Vec<_> = tp.points.iter().filter(|p| p.role == MoveRole::Plunge).collect();
+    assert_eq!(pierces.len(), 3, "three contours");
+    let bottom = s.cam.stock.as_ref().unwrap().aabb.min.z;
+    assert!(tp.points.iter().filter(|p| p.role == MoveRole::Cut).all(|p| p.position.z < bottom + 1e-6), "through the plate");
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    eprintln!("{}", g.lines().take(12).collect::<Vec<_>>().join("\n"));
+    assert!(!g.contains('Z'), "no Z");
+    assert_eq!(g.matches("M3 $0 S1").count(), 3);
+    assert!(g.contains("(o=0, nu=1000000"));
+}
+
 /// 2026-12-11: a DXF drawing becomes a plate — an outline with round
 /// corners (polyline bulges), a Ø10 circle and a rectangular cut-out give a
 /// 12 mm plate whose outline is the outer contour, the circle a hole, and

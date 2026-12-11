@@ -209,6 +209,11 @@ pub fn check_tool(
         // Profil drehfräsen: a cutter of revolution with a flat, round or
         // corner-radius end (the reach is the planner's: it depends on the
         // profile beside the tool).
+        OperationKind::PlasmaCutting => {
+            if tool.kind != ToolKind::PlasmaTorch {
+                report.push(FeasibilityStatus::Infeasible, t!("plasma.not_torch", name = tool.name));
+            }
+        }
         OperationKind::ProfileTurning => match tool.kind.normalize(tool.corner_radius) {
             ToolKind::EndMill | ToolKind::BullNose | ToolKind::BallMill => {}
             other => report.push(FeasibilityStatus::Infeasible, t!("turning.tool", kind = other.label())),

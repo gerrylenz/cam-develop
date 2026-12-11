@@ -1321,6 +1321,9 @@ fn generate_with_rest_ex_mode(
         // About the rotary axis, own links (rapids round the axis).
         OperationKind::Wrapping | OperationKind::MantleClearing => return wrapping::wrapping(job, id),
         OperationKind::ProfileTurning => return profile_turning::profile_turning(job, id),
+        OperationKind::PlasmaCutting => {
+            return crate::cam::plasma::job_toolpath(job, id).map_err(ToolpathGenError::InvalidContour);
+        }
     }
 
     // Highest obstacle above the cut plane: bosses; for the 3D roughing its
@@ -1741,6 +1744,7 @@ mod tests {
             feature_bound_region: false,
             facing_obstacle_polys: vec![],
             brep_path: None,
+            plasma: None,
             threed_finish: None,
             face_floor_at_plane: false,
             geometry_snapshot: None,

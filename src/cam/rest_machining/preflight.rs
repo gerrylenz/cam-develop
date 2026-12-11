@@ -635,6 +635,7 @@ pub fn run_rest_preflight_with_export_wcs(
                     Some(crate::cam::operations::OperationKind::Wrapping) => 16,
                     Some(crate::cam::operations::OperationKind::MantleClearing) => 17,
                     Some(crate::cam::operations::OperationKind::ProfileTurning) => 18,
+                    Some(crate::cam::operations::OperationKind::PlasmaCutting) => 19,
                     None => 0,
                 };
                 let mut obstacle_cad_digests = Vec::new();

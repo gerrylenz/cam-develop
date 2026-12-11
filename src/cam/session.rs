@@ -1210,6 +1210,7 @@ impl CamSession {
                 OperationKind::Wrapping => 15,
                 OperationKind::MantleClearing => 16,
                 OperationKind::ProfileTurning => 17,
+                OperationKind::PlasmaCutting => 18,
             }
         };
         engine
@@ -1850,10 +1851,14 @@ impl CamSession {
         // ThreeDFinishing / ThreeDRoughing: ensure brep_path even if Face path already set it.
         if let Some(doc) = doc {
             for job in &mut jobs {
+                if job.operation_kind == crate::cam::operations::OperationKind::PlasmaCutting {
+                    job.plasma = Some(self.tool_library.machine.plasma.clone());
+                }
                 if !matches!(
                     job.operation_kind,
                     crate::cam::operations::OperationKind::ThreeDFinishing
                         | crate::cam::operations::OperationKind::ThreeDRoughing
+                        | crate::cam::operations::OperationKind::PlasmaCutting
                 ) && !clears_over_planar_face(job)
                 {
                     continue;
@@ -2150,7 +2155,8 @@ impl CamSession {
             }
             // M81 — key figures of the operation (assumed data sheet values,
             // capped entry slope, inconsistent limits, stepdown vs. flutes).
-            {
+            // Not for the plasma torch (no flutes, no ramps).
+            if job.operation_kind != crate::cam::operations::OperationKind::PlasmaCutting {
                 let entries = !(matches!(
                     job.operation_kind,
                     crate::cam::operations::OperationKind::Drilling
@@ -2474,6 +2480,10 @@ impl CamSession {
                         // own check (layers, ramps, rapids outside the stock).
                         // Profil drehfräsen: its own check on the profile and
                         // the material the roughing left.
+                        // Plasma: the torch pierces and cuts the kerf — no
+                        // milling engagement (its path runs half the kerf
+                        // beside every contour by construction).
+                        _ if job.operation_kind == crate::cam::operations::OperationKind::PlasmaCutting => None,
                         _ if job.operation_kind == crate::cam::operations::OperationKind::ProfileTurning => match job.wrap.as_ref() {
                             Some(w) => crate::cam::toolpath_gen::profile_turning::check(
                                 w,
@@ -2617,7 +2627,10 @@ impl CamSession {
                     };
                     // Profil drehfräsen: its check holds the part's envelope from
                     // the B-Rep; the display mesh lies off a cove by its sag.
-                    let turned = job.operation_kind == crate::cam::operations::OperationKind::ProfileTurning;
+                    let turned = matches!(
+                        job.operation_kind,
+                        crate::cam::operations::OperationKind::ProfileTurning | crate::cam::operations::OperationKind::PlasmaCutting
+                    );
                     let verdict = verdict.or_else(|| {
                         dogbone_checker.as_ref().or(gouge_checker.as_ref()).filter(|_| !turned).and_then(|c| {
                             c.check(
@@ -2937,6 +2950,7 @@ impl CamSession {
                     if !drilling
                         && !guard_tp.is_simultaneous()
                         && job.operation_kind != crate::cam::operations::OperationKind::ThreeDFinishing
+                        && job.operation_kind != crate::cam::operations::OperationKind::PlasmaCutting
                         && RemovalProfile::from_tool(&job.tool) == RemovalProfile::FlatEnd
                     {
                         if let Some(stock) = plan_stock.as_ref() {
@@ -7344,6 +7358,7 @@ impl CamSession {
                         Some(crate::cam::operations::OperationKind::Wrapping) => 16,
                         Some(crate::cam::operations::OperationKind::MantleClearing) => 17,
                         Some(crate::cam::operations::OperationKind::ProfileTurning) => 18,
+                        Some(crate::cam::operations::OperationKind::PlasmaCutting) => 19,
                         None => 0,
                     };
                     (c.approach, axis, tag)

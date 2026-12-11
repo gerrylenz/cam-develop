@@ -25,6 +25,7 @@ const GROUPS: &[(&str, &[Page])] = &[
         "setup.group.machine",
         &[
             Page { title: "setup.page.machine", subtitle: "setup.page.machine_sub", icon: IconKind::Machine, body: machine },
+            Page { title: "setup.page.plasma", subtitle: "setup.page.plasma_sub", icon: IconKind::StratContour, body: plasma },
             Page { title: "setup.page.holder", subtitle: "setup.page.holder_sub", icon: IconKind::Tool, body: holder },
             Page { title: "setup.page.soft_limits", subtitle: "setup.page.soft_limits_sub", icon: IconKind::Grid, body: soft_limits },
             Page { title: "setup.page.safety", subtitle: "setup.page.safety_sub", icon: IconKind::View, body: safety },
@@ -99,6 +100,9 @@ fn page_head(ui: &mut egui::Ui, p: &Page) {
 pub fn show(ctx: &egui::Context, state: &mut AppState) {
     if !state.show_setup_window {
         return;
+    }
+    if let Some(key) = state.setup_open_page.take() {
+        open_section(ctx, key);
     }
     let t = crate::ui::theme::tokens();
     let mut current: String = ctx
@@ -255,7 +259,6 @@ pub(crate) fn contents(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 /// Shows the page with the text key `key` (e.g. `"setup.page.holder"`).
-#[allow(dead_code)]
 pub fn open_section(ctx: &egui::Context, key: &str) {
     if let Some(p) = pages().find(|p| p.title == key) {
         ctx.data_mut(|d| d.insert_temp(page_key(), p.title.to_string()));
@@ -718,6 +721,112 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
     // The chuck (machine part) follows its data and file.
     if changed_kin || chuck_file {
         state.cam.sync_chuck_object(&mut state.scene);
+    }
+}
+
+/// Plasma: the machine's process, the cut chart and the cut rules.
+fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
+    use crate::cam::plasma::PlasmaMaterial;
+    let before = state.cam.tool_library.machine.clone();
+    let m = &mut state.cam.tool_library.machine;
+    let mut edited = false;
+    let num = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64, suffix: &str, speed: f64, w: f32| -> bool {
+        let r = ui.add_sized([w, 20.0], egui::DragValue::new(v).range(lo..=hi).suffix(suffix).speed(speed));
+        r.drag_stopped() || r.lost_focus()
+    };
+    let s = &mut m.plasma;
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(egui::RichText::new(t!("setup.plasma.chart")).strong());
+        note(ui, t!("setup.plasma.chart_note"));
+        ui.add_space(4.0);
+        let mut remove = None;
+        egui::Grid::new("setup_plasma_chart").num_columns(10).spacing([6.0, 4.0]).show(ui, |ui| {
+            for h in ["", "name", "thickness", "kerf", "feed", "pierce_height", "pierce_delay", "cut_height", "amps", ""] {
+                if h.is_empty() {
+                    ui.label("");
+                } else {
+                    ui.label(egui::RichText::new(crate::i18n::tr(&format!("setup.plasma.col_{h}"))).small().strong());
+                }
+            }
+            ui.end_row();
+            let n = s.materials.len();
+            for (i, mat) in s.materials.iter_mut().enumerate() {
+                if ui.radio(s.active == i, "").on_hover_text(t!("setup.plasma.active")).clicked() {
+                    s.active = i;
+                }
+                edited |= ui.add(egui::TextEdit::singleline(&mut mat.name).desired_width(170.0)).lost_focus();
+                edited |= num(ui, &mut mat.thickness, 0.1, 100.0, " mm", 0.1, 70.0);
+                edited |= num(ui, &mut mat.kerf, 0.1, 10.0, " mm", 0.01, 70.0);
+                edited |= num(ui, &mut mat.feed, 10.0, 30_000.0, "", 10.0, 70.0);
+                edited |= num(ui, &mut mat.pierce_height, 0.0, 20.0, " mm", 0.05, 70.0);
+                edited |= num(ui, &mut mat.pierce_delay, 0.0, 10.0, " s", 0.01, 60.0);
+                edited |= num(ui, &mut mat.cut_height, 0.0, 20.0, " mm", 0.05, 70.0);
+                edited |= num(ui, &mut mat.amps, 0.0, 400.0, " A", 1.0, 60.0);
+                if n > 1 && ui.small_button("✕").on_hover_text(t!("setup.plasma.remove")).clicked() {
+                    remove = Some(i);
+                } else if n <= 1 {
+                    ui.label("");
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(i) = remove {
+            s.materials.remove(i);
+            if s.active >= s.materials.len() {
+                s.active = s.materials.len().saturating_sub(1);
+            }
+        }
+        if ui.button(t!("setup.plasma.add")).clicked() {
+            let copy = s.material().cloned().unwrap_or_else(PlasmaMaterial::example);
+            s.materials.push(copy);
+            s.active = s.materials.len() - 1;
+        }
+        note(ui, t!("setup.plasma.feed_note"));
+    });
+    ui.add_space(4.0);
+    machine_block(ui, t!("setup.plasma.leads"), "setup_plasma_leads", |ui| {
+        ui.label(t!("setup.plasma.lead_in"));
+        ui.horizontal(|ui| {
+            edited |= num(ui, &mut s.lead_in, 0.0, 50.0, " mm", 0.1, 70.0);
+            note(ui, t!("setup.plasma.lead_in_note"));
+        });
+        ui.end_row();
+        ui.label(t!("setup.plasma.lead_out"));
+        ui.horizontal(|ui| {
+            edited |= num(ui, &mut s.lead_out, 0.0, 50.0, " mm", 0.1, 70.0);
+            note(ui, t!("setup.plasma.lead_out_note"));
+        });
+        ui.end_row();
+    });
+    machine_block(ui, t!("setup.plasma.holes"), "setup_plasma_holes", |ui| {
+        ui.label(t!("setup.plasma.hole_diameter"));
+        ui.horizontal(|ui| {
+            edited |= num(ui, &mut s.hole_diameter, 0.0, 500.0, " mm", 0.5, 70.0);
+            note(ui, t!("setup.plasma.hole_diameter_note"));
+        });
+        ui.end_row();
+        ui.label(t!("setup.plasma.hole_speed"));
+        ui.horizontal(|ui| {
+            edited |= num(ui, &mut s.hole_speed_pct, 10.0, 100.0, " %", 1.0, 70.0);
+            note(ui, t!("setup.plasma.hole_speed_note"));
+        });
+        ui.end_row();
+        ui.label(t!("setup.plasma.overcut"));
+        ui.horizontal(|ui| {
+            edited |= num(ui, &mut s.overcut, 0.0, 50.0, " mm", 0.1, 70.0);
+            note(ui, t!("setup.plasma.overcut_note"));
+        });
+        ui.end_row();
+    });
+    let now = &state.cam.tool_library.machine;
+    // Structural changes (process, active line, rows) at once; values when
+    // the edit ends.
+    let structural = now.plasma.active != before.plasma.active
+        || now.plasma.materials.len() != before.plasma.materials.len();
+    if (edited && *now != before) || structural {
+        library_changed(state);
+        state.status = t!("setup.plasma.changed").into();
     }
 }
 

@@ -198,6 +198,7 @@ mod phase1422 {
             feature_bound_region: false,
             facing_obstacle_polys: vec![],
             brep_path: None,
+            plasma: None,
             threed_finish: None,
             face_floor_at_plane: false,
             geometry_snapshot: None,

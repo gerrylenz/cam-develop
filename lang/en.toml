@@ -705,6 +705,26 @@ cam_project = "CAM project"
 save_project = "Save CAM project"
 load_project = "Load CAM project"
 
+[plasma]
+short_milling = "Milling"
+short_plasma = "Plasma"
+switched = "Process: {process} — the ribbon shows its commands"
+switched_other_plan = "Process: {process} — the plan holds operations of the other process; plan again"
+frame_tilted = "Plasma: the G54 offset is tilted — the plate must be cut from above"
+milling_ops = "Plasma machine: milling operations in the plan ({list}) — plan again with “Auto plan”"
+nothing_to_cut = "Plasma: no cut path — calculate “Paths” first"
+no_material = "Plasma: no line in the cut chart (Setup → Plasma)"
+no_part = "Plasma: no part loaded"
+planned = "Plasma cutting planned: {n} plate(s), {material}, kerf {kerf} mm — “Paths” calculates the cuts"
+no_brep = "Plasma: no part geometry (B-Rep) for the section"
+no_contour = "Plasma: no closed contour in the section through the plate"
+thickness_differs = "Plasma: part {part} mm thick, material “{name}” is for {mat} mm — check the cut chart"
+not_torch = "Tool “{name}” is not a plasma torch"
+process_milling = "Milling"
+process_plasma = "Plasma cutting"
+example_material = "Mild steel 5 mm 40 A – example values"
+hole_too_small = "Hole Ø{d} mm is too small for the kerf {kerf} mm, not cut"
+
 [dxf]
 unreadable = "DXF file not readable: {e}"
 binary = "Binary DXF files are not supported. Please save as ASCII DXF in the CAD program."
@@ -882,6 +902,7 @@ key_stops = "[ / ]        previous / next stop"
 key_tools = ", / .        previous / next tool change"
 
 [toolbar.section]
+plasma = "Plasma"
 stock = "Stock"
 wcs = "WCS"
 placement = "Placement"
@@ -1402,6 +1423,22 @@ short = "Model"
 [cmd."stock.clear"]
 label = "Remove stock"
 short = "Stock"
+
+[cmd."process.milling"]
+label = "Milling — ribbon and planning for the milling machine"
+short = "Milling"
+
+[cmd."process.plasma"]
+label = "Plasma — ribbon and planning for the plasma cutter"
+short = "Plasma"
+
+[cmd."plasma.chart"]
+label = "Cut chart (material, current, feed, kerf, lead-in)"
+short = "Chart"
+
+[cmd."plasma.plan"]
+label = "Plan the plate (cut contours, holes first)"
+short = "Plan"
 
 [cmd."app.setup"]
 label = "Setup (machine, holders, work envelope, display)"
@@ -2145,7 +2182,38 @@ arcs = "Arcs"
 arcs_on = "Write circles and helices as G2 / G3"
 arcs_note = "Otherwise single G1. An arc replaces only moves it stays within 0.007 mm of (less than the path blending G64 P0.01)."
 
+[setup.plasma]
+chart = "Cut chart"
+chart_note = "Values from the torch's cut chart. The dot on the left picks the material the plan uses."
+col_name = "Material"
+col_thickness = "Thickness"
+col_kerf = "Kerf"
+col_feed = "Feed mm/min"
+col_pierce_height = "Pierce height"
+col_pierce_delay = "Pierce delay"
+col_cut_height = "Cut height"
+col_amps = "Current"
+active = "Plan with this material"
+remove = "Delete line"
+add = "Add line"
+feed_note = "Pierce height, pierce delay and cut height go into the program as the material; QtPlasmaC controls height and THC."
+leads = "Lead-in and lead-out"
+lead_in = "Lead-in arc"
+lead_in_note = "Radius of the quarter arc from the pierce in the scrap onto the contour (smaller in holes until it fits)"
+lead_out = "Lead-out arc"
+lead_out_note = "Outlines and non-round holes; 0 = none"
+holes = "Small round holes"
+hole_diameter = "Up to Ø"
+hole_diameter_note = "Round holes up to this diameter (QtPlasmaC: 32 mm)"
+hole_speed = "Velocity"
+hole_speed_note = "Share of the cut feed, THC off (QtPlasmaC: 60 %)"
+overcut = "Over cut"
+overcut_note = "Torch off where the circle closes, it moves on this far (QtPlasmaC: 4 mm)"
+changed = "Plasma settings changed — recalculate the paths"
+
 [setup.page]
+plasma = "Plasma"
+plasma_sub = "Machine type, cut chart, leads and holes"
 machine = "Machine and axes"
 machine_sub = "Machine class, spindle and rotary axes"
 holder = "Default holder"
@@ -2498,11 +2566,14 @@ tap = "At pitch feed into the core hole"
 tap_detail = "Rapid above the hole, in at rpm × pitch to depth, spindle reversed and out at the same feed — G33.1 with a spindle encoder, otherwise in a floating tap holder. The core hole must be pre-drilled."
 side_face = "Descend beside the stock"
 side_face_detail = "Every level starts beside the stock (tool radius plus the clearance for entries from outside) and feeds in; the cutter cuts with its periphery only, never with its end into solid material."
+plasma = "Pierce in the scrap, quarter arc onto the contour"
+plasma_detail = "The torch pierces beside the contour in the scrap (inside holes, outside outlines) and runs on tangentially on a quarter arc."
 wrap = "Pendulum ramp along the path"
 wrap_detail = "Rapid radially outside the stock, then per level back and forth along the wrapped path (≤ the tool's ramp angle) down to the level — never radially into solid material."
 
 [operations.kind]
 turning = "Profile turning"
+plasma = "Plasma cutting"
 face = "Facing"
 pocket = "Pocket milling"
 contour = "Contour milling"
@@ -2741,6 +2812,9 @@ axis = "3D roughing: the feature does not face the spindle (normal {tilt}° to t
 [strategy.mantle]
 ok = "Mantle clearing: excess stock around the rotary axis in levels down to the finished diameter"
 wrong_feature = "Mantle clearing only on a mantle — the feature is {kind}"
+
+[strategy.plasma]
+ok = "Plasma cutting: plate from above, every contour through"
 
 [strategy.turning]
 ok = "Profile turning: the tool radial, the part turning, the cutter following the profile"
@@ -3049,6 +3123,7 @@ center_drill = "Center drill"
 thread_mill = "Thread mill"
 reamer = "Reamer"
 tap = "Tap"
+plasma_torch = "Plasma torch"
 
 [tool.kind_short]
 face_mill = "Face"
@@ -3062,6 +3137,7 @@ center_drill = "Center"
 thread_mill = "Thread"
 reamer = "Reamer"
 tap = "Tap"
+plasma_torch = "Torch"
 
 [tool.material]
 carbide = "Carbide"

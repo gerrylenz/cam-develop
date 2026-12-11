@@ -139,6 +139,10 @@ pub fn entry_options(kind: OperationKind, tool: Option<&CuttingToolSpec>) -> Vec
             t!("operations.entry.wrap"),
             t!("operations.entry.wrap_detail"),
         ),
+        K::PlasmaCutting => one(
+            t!("operations.entry.plasma"),
+            t!("operations.entry.plasma_detail"),
+        ),
         K::SideFacing => one(
             t!("operations.entry.side_face"),
             t!("operations.entry.side_face_detail"),

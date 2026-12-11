@@ -1453,6 +1453,20 @@ impl CamApplication {
             return;
         }
         self.pending_auto_plan = false;
+        // Plasma machine: the plasma plan and its paths (stock = the plate).
+        if self.state.cam.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma {
+            if self.state.cam.stock.is_none() {
+                let _ = crate::app::commands::create_stock_from_spec(&mut self.state);
+            }
+            let mut dialogs = crate::app::commands::NativeDialogs;
+            for cmd in ["plan.auto", "plan.toolpaths"] {
+                let mut cctx = crate::app::commands::CommandCtx::new(&mut dialogs, self.importing);
+                crate::app::commands::run(cmd, &mut self.state, &mut cctx);
+            }
+            self.state.meshes_dirty = true;
+            self.state.viewport.show_toolpaths = true;
+            return;
+        }
         let body_bb = stock_aabb_from_scene(&self.state);
         // Clamped on the rotary axis: the stock the plan would make is made
         // here, so that the chuck holds it before anything is planned.

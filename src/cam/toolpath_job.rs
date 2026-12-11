@@ -186,6 +186,9 @@ pub struct ToolpathJobSpec {
     /// Phase 14.0 — B-Rep path for ThreeDFinishing / FaceMilling narrowphase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brep_path: Option<std::path::PathBuf>,
+    /// Plasma cutting: the machine's plasma settings (set by the session).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plasma: Option<crate::cam::plasma::PlasmaSettings>,
     /// Phase 14.0 — finishing parameters (defaults when None).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threed_finish: Option<crate::cam::threed_finishing::ThreeDFinishingParams>,
@@ -278,6 +281,7 @@ impl ToolpathJobSpec {
             tabs: op.tabs,
             entry: op.entry,
             brep_path: None,
+            plasma: None,
             threed_finish: None,
             face_floor_at_plane: false,
             face_pattern: op.face_pattern,

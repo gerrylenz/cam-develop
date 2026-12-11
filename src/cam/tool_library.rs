@@ -200,6 +200,12 @@ pub struct MachineProfile {
     /// NC program: runs on a circle or helix written as G2 / G3.
     #[serde(default)]
     pub arcs: bool,
+    /// Milling or plasma cutting (accepted 2026-12-11).
+    #[serde(default)]
+    pub process: crate::cam::plasma::MachineProcess,
+    /// Plasma: cut chart, leads, small holes.
+    #[serde(default)]
+    pub plasma: crate::cam::plasma::PlasmaSettings,
 }
 
 /// Flange / collar of a holder as measured [mm] (mounts without a source).
@@ -306,6 +312,10 @@ struct MachineProfileFile {
     drill_cycles: bool,
     #[serde(default)]
     arcs: bool,
+    #[serde(default)]
+    process: crate::cam::plasma::MachineProcess,
+    #[serde(default)]
+    plasma: crate::cam::plasma::PlasmaSettings,
 }
 
 impl From<MachineProfileFile> for MachineProfile {
@@ -339,6 +349,8 @@ impl From<MachineProfileFile> for MachineProfile {
             tapping: f.tapping,
             drill_cycles: f.drill_cycles,
             arcs: f.arcs,
+            process: f.process,
+            plasma: f.plasma,
         }
     }
 }
@@ -421,6 +433,8 @@ impl Default for MachineProfile {
             tapping: Default::default(),
             drill_cycles: false,
             arcs: false,
+            process: Default::default(),
+            plasma: Default::default(),
         }
     }
 }
@@ -1706,6 +1720,20 @@ fn default_material(m: Material) -> MaterialProfile {
 
 fn default_materials() -> Vec<MaterialProfile> {
     Material::ALL.iter().map(|m| default_material(*m)).collect()
+}
+
+/// The plasma torch of a plasma machine: Ø = kerf, long enough for any
+/// plate (it only stands for the arc).
+pub fn plasma_torch(number: u32, kerf: f64) -> LibraryTool {
+    LibraryTool {
+        name: t!("tool.kind.plasma_torch").into(),
+        kind: ToolKind::PlasmaTorch,
+        flutes: 1,
+        flute_length: 80.0,
+        overall_length: 150.0,
+        tool_material: String::new(),
+        ..mill_tool(number, kerf)
+    }
 }
 
 fn mill_tool(number: u32, diameter: f64) -> LibraryTool {

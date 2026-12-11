@@ -321,6 +321,14 @@ pub fn evaluate_strategy_with(
             }
             _ => d.push(StrategyVerdict::Unsuitable, t!("strategy.mantle.wrong_feature", kind = feature.kind.label())),
         },
+        // Plasma: the plate seen from above.
+        OperationKind::PlasmaCutting => {
+            if align.abs() < tol.axis_align_soft {
+                d.push(StrategyVerdict::Unsuitable, away_from_spindle(false, tilt, align));
+            } else {
+                d.push(StrategyVerdict::Suitable, t!("strategy.plasma.ok"));
+            }
+        }
         // Profil drehfräsen: a turned profile on the rotary axis.
         OperationKind::ProfileTurning => match feature.wrap.as_ref() {
             Some(w) if feature.kind == FeatureKind::Turned && w.profile.is_some() => {

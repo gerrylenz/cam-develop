@@ -676,6 +676,10 @@ fn r_plan_auto(s: &mut AppState, _: &mut CommandCtx) {
 /// the app it runs on a worker thread with a progress card
 /// (`app::plan_progress`); headless at once.
 pub(crate) fn run_auto_plan(s: &mut AppState) {
+    if s.cam.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma {
+        s.status = plan_plasma(s);
+        return;
+    }
     if s.async_plan {
         s.plan_requested = true;
         return;
@@ -684,6 +688,68 @@ pub(crate) fn run_auto_plan(s: &mut AppState) {
         let done = prep.job.run(None);
         auto_plan_finish(s, prep.before, &prep.tools, done);
     }
+}
+
+/// Plasma machine (accepted 2026-12-11): the plan is one plasma cutting per
+/// plate, with the torch of the tool table (made or set to the kerf of the
+/// active cut chart line).
+fn plan_plasma(s: &mut AppState) -> String {
+    use crate::cam::tool::ToolKind;
+    let settings = s.cam.tool_library.machine.plasma.clone();
+    let Some(m) = settings.material().cloned() else {
+        return t!("plasma.no_material").into();
+    };
+    let lib = &mut s.cam.tool_library;
+    let existing = lib.tools.iter().find(|t| t.kind == ToolKind::PlasmaTorch).cloned();
+    let number = existing
+        .as_ref()
+        .map(|t| t.number)
+        .or_else(|| (181..=199).find(|n| lib.find(*n).is_none()))
+        .unwrap_or(199);
+    let mut torch = existing.unwrap_or_else(|| crate::cam::tool_library::plasma_torch(number, m.kerf));
+    if (torch.diameter - m.kerf).abs() > 1e-9 || lib.find(number).is_none() {
+        torch.diameter = m.kerf;
+        if let Err(e) = lib.upsert(torch) {
+            return e;
+        }
+        let _ = s.cam.save_tool_library();
+    }
+    if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
+        return t!("commands.tool_table_error", e = e);
+    }
+    s.meshes_dirty = true;
+    // One plasma cutting per body: on its outer contour, else any feature.
+    let mut bodies: Vec<crate::scene::object_id::BodyId> = Vec::new();
+    for f in &s.cam_engine.features {
+        if !bodies.contains(&f.body_id) {
+            bodies.push(f.body_id);
+        }
+    }
+    let targets: Vec<crate::scene::object_id::FeatureId> = bodies
+        .iter()
+        .filter_map(|b| {
+            let of_body = || s.cam_engine.features.iter().filter(|f| f.body_id == *b);
+            of_body().find(|f| f.is_outer_part_contour()).or_else(|| of_body().next()).map(|f| f.id)
+        })
+        .collect();
+    if targets.is_empty() {
+        return t!("plasma.no_part").into();
+    }
+    s.cam_engine.clear_plan();
+    let frame = *s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
+    let setup = s.cam_engine.add_setup(crate::cam::OperationKind::PlasmaCutting.label(), frame);
+    let tool = crate::scene::object_id::ToolId(number as u64);
+    for fid in &targets {
+        let id = s.cam_engine.add_operation(*fid, crate::cam::OperationKind::PlasmaCutting, Some(tool), Some(setup));
+        if let Some(op) = s.cam_engine.operation_mut(id) {
+            op.feed_rate = m.feed;
+            op.spindle_rpm = 0.0;
+        }
+    }
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
+    s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+    t!("plasma.planned", n = targets.len(), material = m.name.clone(), kerf = format!("{:.2}", m.kerf)).into()
 }
 
 /// An auto plan made ready on the main thread: the job for the worker, the
@@ -1146,6 +1212,35 @@ fn r_stock_clear(s: &mut AppState, _: &mut CommandCtx) {
 }
 fn r_setup_window(s: &mut AppState, _: &mut CommandCtx) {
     s.show_setup_window = !s.show_setup_window;
+}
+/// Switches the machine between milling and plasma: the ribbon follows.
+fn set_process(s: &mut AppState, p: crate::cam::plasma::MachineProcess) {
+    use crate::cam::operations::OperationKind as K;
+    s.cam.tool_library.machine.process = p;
+    crate::ui::setup_window::library_changed(s);
+    let plasma = p == crate::cam::plasma::MachineProcess::Plasma;
+    let other = s
+        .cam_engine
+        .operation_order
+        .iter()
+        .filter_map(|id| s.cam_engine.operation(*id))
+        .any(|o| (o.kind == K::PlasmaCutting) != plasma);
+    s.status = if other {
+        t!("plasma.switched_other_plan", process = p.label())
+    } else {
+        t!("plasma.switched", process = p.label())
+    };
+}
+fn r_process_milling(s: &mut AppState, _: &mut CommandCtx) {
+    set_process(s, crate::cam::plasma::MachineProcess::Milling);
+}
+fn r_process_plasma(s: &mut AppState, _: &mut CommandCtx) {
+    set_process(s, crate::cam::plasma::MachineProcess::Plasma);
+}
+/// Opens the settings at the plasma cut chart.
+fn r_plasma_chart(s: &mut AppState, _: &mut CommandCtx) {
+    s.show_setup_window = true;
+    s.setup_open_page = Some("setup.page.plasma");
 }
 fn r_tools_table(s: &mut AppState, _: &mut CommandCtx) {
     s.tool_table.open = true;
@@ -1903,6 +1998,10 @@ static REGISTRY: &[CommandSpec] = &[
         always,
         r_setup_window
     ),
+    cmd!("process.milling", StratPocket, None, always, r_process_milling),
+    cmd!("process.plasma", StratContour, None, always, r_process_plasma),
+    cmd!("plasma.chart", StratContour, None, always, r_plasma_chart),
+    cmd!("plasma.plan", Path, None, has_features, r_plan_auto),
     cmd!(
         "tools.table",
         Tool,
@@ -2627,6 +2726,10 @@ fn resolve_simultaneous_export(
 }
 
 fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
+    // Plasma: always the whole QtPlasmaC program.
+    if state.cam.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma {
+        return export_program(state, ctx, false);
+    }
     if let Some(out) = ctx.dialogs.save_toolpath() {
         let id = state
             .cam
@@ -2814,6 +2917,42 @@ fn export_program(state: &mut AppState, ctx: &mut CommandCtx, only_setup: bool) 
     }
 }
 
+/// Plasma machine: one QtPlasmaC program of the plasma cuttings in plan
+/// order, in the base offset G54 (the plate seen from above).
+fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String, String> {
+    use crate::cam::OperationKind;
+    let m = state.cam.tool_library.machine.plasma.material().cloned().ok_or_else(|| t!("plasma.no_material").to_string())?;
+    let frame = *state.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
+    if (frame.orientation * glam::DVec3::Z).dot(glam::DVec3::Z) < 1.0 - 1e-9 {
+        return Err(t!("plasma.frame_tilted").into());
+    }
+    let selected = state.cam_engine.selected_setup;
+    let mut paths = Vec::new();
+    let mut other = Vec::new();
+    for oid in state.cam_engine.operation_order.clone() {
+        let Some(op) = state.cam_engine.operation(oid) else { continue };
+        if !op.enabled || (only_setup && op.setup_id != selected) {
+            continue;
+        }
+        if op.kind != OperationKind::PlasmaCutting {
+            other.push(op.name.clone());
+            continue;
+        }
+        if let Some(tp) = op.toolpath_id.and_then(|t| state.cam.toolpaths.get(&t)) {
+            paths.push(tp.clone());
+        }
+    }
+    if !other.is_empty() {
+        return Err(t!("plasma.milling_ops", list = other.join(", ")).into());
+    }
+    if paths.is_empty() {
+        return Err(t!("plasma.nothing_to_cut").into());
+    }
+    let title = state.last_path.as_ref().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+    let refs: Vec<&crate::cam::toolpath::Toolpath> = paths.iter().collect();
+    Ok(crate::cam::plasma::qtplasmac_program(&refs, &m, |p| frame.world_to_wcs(p), &title))
+}
+
 /// Enabled operations the NC program leaves out because they have no path
 /// (name, why), and how many it should hold. Switched off, or nothing left
 /// to cut: not missing.
@@ -2851,7 +2990,10 @@ fn envelope_unchecked_note(state: &AppState) -> Option<&'static str> {
     (state.cam.work_envelope_enabled && state.cam.work_envelope.is_none()).then(|| t!("commands.export.envelope_unchecked"))
 }
 
-fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, String> {
+pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, String> {
+    if state.cam.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma {
+        return build_plasma_program(state, only_setup);
+    }
     use crate::cam::machine_kinematics::RotaryConfig;
     use crate::cam::nc_program::{ProgramFrame, ProgramSection, compose_program, offset_frame_on_axis, verify_program};
     use crate::cam::wcs::WcsSlot;

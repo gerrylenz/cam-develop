@@ -705,6 +705,26 @@ cam_project = "CAM-Projekt"
 save_project = "CAM-Projekt speichern"
 load_project = "CAM-Projekt laden"
 
+[plasma]
+short_milling = "Fräsen"
+short_plasma = "Plasma"
+switched = "Prozess: {process} — das Ribbon zeigt die passenden Befehle"
+switched_other_plan = "Prozess: {process} — der Plan enthält Operationen des anderen Prozesses; neu planen"
+frame_tilted = "Plasma: der Nullpunkt G54 ist gekippt — die Platte muss von oben geschnitten werden"
+milling_ops = "Plasma-Maschine: Fräsoperationen im Plan ({list}) — mit „Plan automatisch“ neu planen"
+nothing_to_cut = "Plasma: keine Schnittbahn — erst „Bahnen“ berechnen"
+no_material = "Plasma: keine Zeile in der Schneidtabelle (Setup → Plasma)"
+no_part = "Plasma: kein Bauteil geladen"
+planned = "Plasmaschneiden geplant: {n} Platte(n), {material}, Schnittspalt {kerf} mm — „Bahnen“ berechnet die Schnitte"
+no_brep = "Plasma: keine Bauteilgeometrie (B-Rep) für den Schnitt"
+no_contour = "Plasma: keine geschlossene Kontur im Schnitt durch die Platte"
+thickness_differs = "Plasma: Bauteil {part} mm dick, Material „{name}“ ist für {mat} mm — Schneidtabelle prüfen"
+not_torch = "Werkzeug „{name}“ ist kein Plasmabrenner"
+process_milling = "Fräsen"
+process_plasma = "Plasmaschneiden"
+example_material = "Baustahl 5 mm 40 A – Beispielwerte"
+hole_too_small = "Loch Ø{d} mm ist für den Schnittspalt {kerf} mm zu klein, nicht geschnitten"
+
 [dxf]
 unreadable = "DXF-Datei nicht lesbar: {e}"
 binary = "Binäre DXF-Dateien werden nicht unterstützt. Bitte im CAD-Programm als ASCII-DXF speichern."
@@ -882,6 +902,7 @@ key_stops = "[ / ]        voriger / nächster Halt"
 key_tools = ", / .        voriger / nächster T-Wechsel"
 
 [toolbar.section]
+plasma = "Plasma"
 stock = "Rohteil"
 wcs = "WCS"
 placement = "Lage"
@@ -1402,6 +1423,22 @@ short = "Modell"
 [cmd."stock.clear"]
 label = "Rohteil entfernen"
 short = "Rohteil"
+
+[cmd."process.milling"]
+label = "Fräsen — Ribbon und Planung für die Fräsmaschine"
+short = "Fräsen"
+
+[cmd."process.plasma"]
+label = "Plasma — Ribbon und Planung für den Plasmaschneider"
+short = "Plasma"
+
+[cmd."plasma.chart"]
+label = "Schneidtabelle (Material, Strom, Vorschub, Fugenbreite, Anfahren)"
+short = "Tabelle"
+
+[cmd."plasma.plan"]
+label = "Platte planen (Konturen schneiden, Löcher zuerst)"
+short = "Planen"
 
 [cmd."app.setup"]
 label = "Setup (Maschine, Halter, Arbeitsraum, Anzeige)"
@@ -2145,7 +2182,38 @@ arcs = "Kreisbögen"
 arcs_on = "Kreise und Helixe als G2 / G3 ausgeben"
 arcs_note = "Sonst einzelne G1. Ein Bogen ersetzt nur Bewegungen, von denen er höchstens 0,007 mm abweicht (weniger als die Bahnglättung G64 P0.01)."
 
+[setup.plasma]
+chart = "Schneidtabelle"
+chart_note = "Werte aus der Schneidtabelle des Brenners. Der Punkt links wählt das Material, mit dem geplant wird."
+col_name = "Material"
+col_thickness = "Dicke"
+col_kerf = "Schnittspalt"
+col_feed = "Vorschub mm/min"
+col_pierce_height = "Einstechhöhe"
+col_pierce_delay = "Einstechzeit"
+col_cut_height = "Schnitthöhe"
+col_amps = "Strom"
+active = "Mit diesem Material planen"
+remove = "Zeile löschen"
+add = "Zeile hinzufügen"
+feed_note = "Einstechhöhe, Einstechzeit und Schnitthöhe gehen als Material ins Programm; Höhe und THC regelt QtPlasmaC."
+leads = "Anfahren und Wegfahren"
+lead_in = "Anfahrbogen"
+lead_in_note = "Radius des Viertelkreises vom Einstich im Abfall auf die Kontur (in Löchern kleiner, bis er passt)"
+lead_out = "Wegfahrbogen"
+lead_out_note = "Außenkonturen und eckige Löcher; 0 = keiner"
+holes = "Kleine runde Löcher"
+hole_diameter = "Bis Ø"
+hole_diameter_note = "Runde Löcher bis zu diesem Durchmesser (QtPlasmaC: 32 mm)"
+hole_speed = "Geschwindigkeit"
+hole_speed_note = "Anteil des Schnittvorschubs, THC aus (QtPlasmaC: 60 %)"
+overcut = "Überbrennen"
+overcut_note = "Brenner aus am Kreisende, so weit fährt er weiter (QtPlasmaC: 4 mm)"
+changed = "Plasma-Einstellungen geändert — Bahnen neu berechnen"
+
 [setup.page]
+plasma = "Plasma"
+plasma_sub = "Maschinentyp, Schneidtabelle, Anfahren und Löcher"
 machine = "Maschine und Achsen"
 machine_sub = "Maschinenklasse, Spindel und Rotationsachsen"
 holder = "Standard-Halter"
@@ -2498,11 +2566,14 @@ tap = "Mit Steigungsvorschub in die Kernbohrung"
 tap_detail = "Eilgang über die Bohrung, mit Drehzahl × Steigung auf Tiefe, Spindel umkehren und mit demselben Vorschub heraus — mit Spindelgeber als G33.1, sonst im Ausgleichsfutter. Die Kernbohrung muss vorgebohrt sein."
 side_face = "Neben dem Rohteil absenken"
 side_face_detail = "Jede Ebene beginnt neben dem Rohteil (Werkzeugradius plus Abstand beim Einfahren von außen) und fährt im Vorschub hinein; der Fräser schneidet nur mit dem Umfang, nie mit der Stirn ins Volle."
+plasma = "Einstechen im Abfall, Viertelkreis auf die Kontur"
+plasma_detail = "Der Brenner sticht neben der Kontur im Abfall ein (bei Löchern innen, bei Außenkonturen außen) und fährt auf einem Viertelkreis tangential an."
 wrap = "Pendelrampe entlang der Bahn"
 wrap_detail = "Eilgang radial außerhalb des Rohteils, dann je Ebene hin und her entlang der abgewickelten Bahn (≤ Rampenwinkel des Werkzeugs) bis auf die Ebene — nie radial ins Volle."
 
 [operations.kind]
 turning = "Profil drehfräsen"
+plasma = "Plasmaschneiden"
 face = "Planfräsen"
 pocket = "Taschenfräsen"
 contour = "Konturfräsen"
@@ -2741,6 +2812,9 @@ axis = "3D-Schruppen: das Feature zeigt nicht zur Spindel (Normale {tilt}° zur 
 [strategy.mantle]
 ok = "Mantel abtragen: Übermaß rund um die Drehachse in Lagen bis auf den Fertigdurchmesser"
 wrong_feature = "Mantel abtragen nur an einem Mantel — Feature ist {kind}"
+
+[strategy.plasma]
+ok = "Plasmaschneiden: Platte von oben, alle Konturen durch"
 
 [strategy.turning]
 ok = "Profil drehfräsen: Werkzeug radial, das Teil dreht sich, der Fräser folgt dem Profil"
@@ -3049,6 +3123,7 @@ center_drill = "Zentrierbohrer"
 thread_mill = "Gewindefräser"
 reamer = "Reibahle"
 tap = "Gewindebohrer"
+plasma_torch = "Plasmabrenner"
 
 [tool.kind_short]
 face_mill = "Plan"
@@ -3062,6 +3137,7 @@ center_drill = "Zentrier"
 thread_mill = "Gewinde"
 reamer = "Reibahle"
 tap = "Gew.-Bohrer"
+plasma_torch = "Brenner"
 
 [tool.material]
 carbide = "Hartmetall"

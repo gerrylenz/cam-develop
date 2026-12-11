@@ -35,6 +35,8 @@ impl SupportedCutterFamily {
             ToolKind::Reamer => Some(Self::FlatEndMill),
             // The thread teeth: the cylinder of the nominal Ø encloses them.
             ToolKind::Tap => Some(Self::FlatEndMill),
+            // The kerf as a flat cylinder.
+            ToolKind::PlasmaTorch => Some(Self::FlatEndMill),
             ToolKind::TaperMill => {
                 let _ = diameter;
                 None // not fully modelled for Clear claims
