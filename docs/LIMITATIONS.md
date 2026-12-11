@@ -81,8 +81,12 @@ This page lists every limitation the code shows.
 - Chamfers from the model only between 10° and 80° to the spindle axis.
 - Engravings only as flat grooves with straight walls (up to 3 mm wide, 2 mm
   deep).
-- Freeform surfaces are not recognized as features; there is only 3D
-  roughing and 3D finishing for them.
+- Freeform surfaces (B-spline, sphere, torus) are only recognized as
+  connected "free-form" features; there is only 3D roughing and 3D finishing
+  for them.
+- Faces no recognition takes (such as the outer cylinders of a turned part)
+  are grouped as "Face …" features: selectable, but without a strategy; the
+  automatic plan leaves them out.
 
 ## Toolpaths and tools
 

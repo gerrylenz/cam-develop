@@ -66,6 +66,7 @@ pub fn classify_body_surfaces(body: &mut CadBody) -> Result<usize, CadError> {
         face.cone_depth = None;
         face.cone_r_min = None;
         face.cone_r_max = None;
+        face.cylinder_convex = None;
 
         if let Some(c) = cone {
             face.cone_semi_angle = Some(c.semi_angle);
@@ -95,6 +96,7 @@ pub fn classify_body_surfaces(body: &mut CadBody) -> Result<usize, CadError> {
             let axis = dvec3(c.ax, c.ay, c.az).normalize_or_zero();
             face.cylinder_axis = Some(axis);
             face.cylinder_depth = Some(c.depth.max(0.0));
+            face.cylinder_convex = (c.side != 0.0).then_some(c.side > 0.0);
             // Axis point is more stable than mesh centroid for hole features.
             face.center = dvec3(c.ox, c.oy, c.oz) + axis * (c.depth * 0.5);
         }
@@ -323,6 +325,7 @@ mod tests {
                 cone_depth: None,
                 cone_r_min: None,
                 cone_r_max: None,
+                cylinder_convex: None,
             })
             .collect();
         let mut body = CadBody {

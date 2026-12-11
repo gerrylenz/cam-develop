@@ -14,6 +14,9 @@ pub struct CamCylFace {
     pub oy: f64,
     pub oz: f64,
     pub depth: f64,
+    /// +1 the face's outward normal points away from the axis (outer wall),
+    /// −1 towards it (bore), 0 unknown.
+    pub side: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -283,9 +286,9 @@ mod ffi {
 /// Query every face of a BREP file for cylindrical surface parameters.
 pub fn query_brep_cylinders(path: &std::path::Path) -> Vec<CamCylFace> {
     let flat = ffi::query_brep_cylinders_flat(&path.to_string_lossy());
-    let mut out = Vec::with_capacity(flat.len() / 10);
+    let mut out = Vec::with_capacity(flat.len() / 11);
     let mut i = 0;
-    while i + 9 < flat.len() {
+    while i + 10 < flat.len() {
         out.push(CamCylFace {
             face_index: flat[i] as i32,
             is_cylinder: flat[i + 1] >= 0.5,
@@ -297,8 +300,9 @@ pub fn query_brep_cylinders(path: &std::path::Path) -> Vec<CamCylFace> {
             oy: flat[i + 7],
             oz: flat[i + 8],
             depth: flat[i + 9],
+            side: flat[i + 10],
         });
-        i += 10;
+        i += 11;
     }
     out
 }

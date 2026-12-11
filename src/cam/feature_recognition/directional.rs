@@ -60,6 +60,9 @@ pub fn candidate_directions(doc: &CadDocument, kin: &MachineKinematics) -> Vec<D
 pub struct Directional {
     pub added: Vec<CamFeature>,
     pub replaced: HashSet<FeatureId>,
+    /// Leftover groups („Fläche …“) of the base, trimmed to the faces no
+    /// turned feature took (they stand for replaced ones, not new finds).
+    pub trimmed: Vec<CamFeature>,
     pub directions: usize,
 }
 
@@ -97,7 +100,7 @@ pub fn recognize_other_directions(
     step_pose: Option<DMat4>,
     ids: &mut IdGenerator,
 ) -> Result<Directional, String> {
-    let mut out = Directional { added: Vec::new(), replaced: HashSet::new(), directions: 0 };
+    let mut out = Directional { added: Vec::new(), replaced: HashSet::new(), trimmed: Vec::new(), directions: 0 };
     let RotaryConfig::Configured(axis) = kin.rotary else {
         return Ok(out);
     };
@@ -213,7 +216,10 @@ pub fn recognize_other_directions(
     };
     let mut owned: HashSet<FaceId> = base
         .iter()
-        .filter(|f| !pool_kind(f) && !matches!(f.kind, FeatureKind::PlanarFace | FeatureKind::Hole | FeatureKind::Boss))
+        // The leftover faces („Fläche …“) are free for the other directions.
+        .filter(|f| {
+            !pool_kind(f) && !matches!(f.kind, FeatureKind::PlanarFace | FeatureKind::Hole | FeatureKind::Boss | FeatureKind::Other)
+        })
         .flat_map(|f| faces_of(f).copied())
         .collect();
 
@@ -333,6 +339,21 @@ pub fn recognize_other_directions(
     for f in base.iter().filter(|f| f.kind == FeatureKind::PlanarFace) {
         if f.face_ids.iter().all(|id| now_owned.contains(id)) {
             out.replaced.insert(f.id);
+        }
+    }
+    // Leftover groups give up the faces a turned feature took; the rest
+    // stays selectable.
+    for f in base.iter().filter(|f| f.kind == FeatureKind::Other) {
+        if !f.face_ids.iter().any(|id| now_owned.contains(id)) {
+            continue;
+        }
+        out.replaced.insert(f.id);
+        let rest: Vec<FaceId> = f.face_ids.iter().copied().filter(|id| !now_owned.contains(id)).collect();
+        if !rest.is_empty() {
+            let mut g = f.clone();
+            g.id = FeatureId(ids.next());
+            g.face_ids = rest;
+            out.trimmed.push(g);
         }
     }
     Ok(out)

@@ -675,7 +675,10 @@ pub fn recognize_round_slots(
             continue;
         };
         for face in &body.faces {
-            if face.surface_kind != crate::cad::geometry::CadSurfaceKind::Cylinder || owned.contains(&face.id) {
+            if face.surface_kind != crate::cad::geometry::CadSurfaceKind::Cylinder
+                || owned.contains(&face.id)
+                || face.cylinder_convex == Some(true)
+            {
                 continue;
             }
             let (Some(r), Some(axis), Some(len), Some(bb)) =

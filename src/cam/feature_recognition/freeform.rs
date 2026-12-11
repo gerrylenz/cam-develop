@@ -3,6 +3,10 @@
 //! non-analytic surface — are grouped by adjacency; each group is one
 //! [`FeatureKind::Freeform`] feature. Without it such faces could not be
 //! selected (no feature owns them) and the auto plan passed them by.
+//!
+//! Faces still left after that (a turned part's outer cylinders, say) are
+//! grouped the same way into [`FeatureKind::Other`] features (accepted
+//! 2026-12-11): selectable, not planned by the auto plan.
 
 use crate::cad::geometry::{CadDocument, CadSurfaceKind};
 use crate::cam::feature::{CamFeature, FeatureDimensions, FeatureKind, feature_stable_key};
@@ -25,13 +29,34 @@ pub fn recognize_freeform(
     graphs: &[FaceGraph],
     owned: &HashSet<FaceId>,
 ) -> Vec<CamFeature> {
+    group_faces(doc, ids, graphs, owned, FeatureKind::Freeform)
+}
+
+/// One [`FeatureKind::Other`] feature per connected group of the faces in
+/// no feature of `owned` (any surface): every face can be selected.
+pub fn recognize_leftover(
+    doc: &CadDocument,
+    ids: &mut IdGenerator,
+    graphs: &[FaceGraph],
+    owned: &HashSet<FaceId>,
+) -> Vec<CamFeature> {
+    group_faces(doc, ids, graphs, owned, FeatureKind::Other)
+}
+
+fn group_faces(
+    doc: &CadDocument,
+    ids: &mut IdGenerator,
+    graphs: &[FaceGraph],
+    owned: &HashSet<FaceId>,
+    kind: FeatureKind,
+) -> Vec<CamFeature> {
     let mut out = Vec::new();
     let mut n = 0usize;
     for (bi, body) in doc.bodies.iter().enumerate() {
         let faces: HashMap<FaceId, &crate::cad::geometry::CadFace> = body
             .faces
             .iter()
-            .filter(|f| is_free_form_surface(f.surface_kind) && !owned.contains(&f.id))
+            .filter(|f| (kind != FeatureKind::Freeform || is_free_form_surface(f.surface_kind)) && !owned.contains(&f.id))
             .map(|f| (f.id, f))
             .collect();
         if faces.is_empty() {
@@ -58,7 +83,7 @@ pub fn recognize_freeform(
             }
             group.sort_by_key(|id| faces[id].local_index);
             n += 1;
-            out.push(feature(FeatureId(ids.next()), n, body.id, &group, &faces));
+            out.push(feature(FeatureId(ids.next()), n, body.id, &group, &faces, kind));
         }
     }
     out
@@ -70,6 +95,7 @@ fn feature(
     body_id: crate::scene::object_id::BodyId,
     group: &[FaceId],
     faces: &HashMap<FaceId, &crate::cad::geometry::CadFace>,
+    kind: FeatureKind,
 ) -> CamFeature {
     let mut bounds: Option<Aabb> = None;
     let mut normal = DVec3::ZERO;
@@ -91,13 +117,14 @@ fn feature(
     let size = bounds.map(|b| b.size()).unwrap_or(DVec3::ZERO);
     let center = bounds.map(|b| b.center()).unwrap_or(DVec3::ZERO);
     let first = faces[&group[0]];
-    let name = if group.len() == 1 {
-        t!("recognition.freeform_one", n = n, face = first.id.0)
-    } else {
-        t!("recognition.freeform_many", n = n, count = group.len())
+    let name = match (kind, group.len()) {
+        (FeatureKind::Freeform, 1) => t!("recognition.freeform_one", n = n, face = first.id.0),
+        (FeatureKind::Freeform, _) => t!("recognition.freeform_many", n = n, count = group.len()),
+        (_, 1) => t!("recognition.leftover_one", face = first.id.0),
+        _ => t!("recognition.leftover_many", n = n, count = group.len()),
     };
     let mut feat = CamFeature::planar_face(id, name, body_id, first.id, center, up, area, bounds, 0.9);
-    feat.kind = FeatureKind::Freeform;
+    feat.kind = kind;
     feat.face_ids = group.to_vec();
     feat.dimensions = FeatureDimensions { primary: size.x, secondary: size.y, depth: size.z };
     let locals: Vec<u32> = group.iter().map(|id| faces[id].local_index).collect();

@@ -159,7 +159,11 @@ pub fn recognize_features(
         features.push(feat);
     }
     // Free-form faces no feature took (accepted 2026-12-08).
-    features.extend(super::freeform::recognize_freeform(doc, ids, &graphs, &owned));
+    let freeform = super::freeform::recognize_freeform(doc, ids, &graphs, &owned);
+    owned.extend(freeform.iter().flat_map(|f| f.face_ids.iter().copied()));
+    features.extend(freeform);
+    // Every face left: selectable, not planned (accepted 2026-12-11).
+    features.extend(super::freeform::recognize_leftover(doc, ids, &graphs, &owned));
 
     // A bore on a pocket wall: its notch in the floor outline is bridged
     // (accepted 2026-12-06).

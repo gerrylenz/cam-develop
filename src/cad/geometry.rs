@@ -183,6 +183,11 @@ pub struct CadFace {
     /// Largest radius on the conical face extent [mm].
     #[serde(skip)]
     pub cone_r_max: Option<f64>,
+    /// Cylinder faces only: whether the face's outward normal points away
+    /// from the axis (an outer wall, convex) or towards it (a bore, concave);
+    /// None when OCCT gave no exact cylinder.
+    #[serde(skip)]
+    pub cylinder_convex: Option<bool>,
 }
 
 /// M39 — how a B-Rep edge is drawn in the viewport (display only).

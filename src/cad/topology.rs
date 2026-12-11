@@ -77,6 +77,7 @@ pub fn extract_faces(shape: &Shape, body_id: BodyId, ids: &mut IdGenerator) -> V
             cone_depth: None,
             cone_r_min: None,
             cone_r_max: None,
+            cylinder_convex: None,
         });
     }
     faces

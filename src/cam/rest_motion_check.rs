@@ -27,6 +27,9 @@ use crate::scene::object_id::ToolpathId;
 
 type Cell = (usize, usize, usize);
 
+/// Margin [mm] inside the tool's rim for a hit (float noise, far below a cell).
+const RIM_EPS: f64 = 1e-3;
+
 /// Rest material plus the cells the axis of a thin cutter has passed (a cutter
 /// thinner than a cell may never contain a cell centre, so it carves nothing).
 #[derive(Clone)]
@@ -166,7 +169,11 @@ impl RestMotionState {
                     Some(c) if seg.component.is_cutting() => c.radius_at(t, r),
                     _ => r,
                 };
-                hit = t > seg.z0_mm && t < seg.z1_mm && (d - axis * t).length() < r_at;
+                // A cell centre on the tool's rim is the carving's (it
+                // carves the closed body): 1 µm keeps float noise from
+                // turning it into a hit (2026-12-11: the gallery turned to
+                // A−90°, a drill's retract met a cell 3.000 mm off its axis).
+                hit = t > seg.z0_mm && t < seg.z1_mm && (d - axis * t).length() < r_at - RIM_EPS;
             });
             // Thin cutter: the cells its axis runs through count as well.
             if !hit && seg.component.is_cutting() && self.is_thin(r) {

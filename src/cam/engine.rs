@@ -201,6 +201,7 @@ impl CamEngine {
             }
             features.retain(|f| !dir.replaced.contains(&f.id));
             features.extend(dir.added);
+            features.extend(dir.trimmed);
         }
         for feat in &mut features {
             let locals: Vec<u32> = doc

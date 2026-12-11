@@ -12,12 +12,12 @@
 
 namespace cam_occt {
 
-/// Packed records: 10 f64 per face —
-/// [face_index, is_cylinder(0/1), radius, ax, ay, az, ox, oy, oz, depth]
+/// Packed records: 11 f64 per face —
+/// [face_index, is_cylinder(0/1), radius, ax, ay, az, ox, oy, oz, depth, side]
 inline rust::Vec<double> query_brep_cylinders_flat(rust::Str path) {
   const auto raw = cam_query_brep_cylinders(std::string(path));
   rust::Vec<double> out;
-  out.reserve(raw.size() * 10);
+  out.reserve(raw.size() * 11);
   for (const CamCylFaceRaw &r : raw) {
     out.push_back(static_cast<double>(r.face_index));
     out.push_back(r.is_cylinder ? 1.0 : 0.0);
@@ -29,6 +29,7 @@ inline rust::Vec<double> query_brep_cylinders_flat(rust::Str path) {
     out.push_back(r.oy);
     out.push_back(r.oz);
     out.push_back(r.depth);
+    out.push_back(static_cast<double>(r.side));
   }
   return out;
 }

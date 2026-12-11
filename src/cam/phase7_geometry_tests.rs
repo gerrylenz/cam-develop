@@ -320,6 +320,7 @@ mod tests {
             cone_depth: None,
             cone_r_min: None,
             cone_r_max: None,
+            cylinder_convex: None,
         };
         let handle =
             OcctShapeHandle::from_shape(&Shape::box_with_dimensions(1.0, 1.0, 1.0)).unwrap();

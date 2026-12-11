@@ -12,6 +12,7 @@
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepGProp_Face.hxx>
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
 #include <GeomAbs_SurfaceType.hxx>
@@ -55,6 +56,9 @@ struct CamCylFaceRaw {
   double ax, ay, az;
   double ox, oy, oz;
   double depth;
+  // +1 outward normal away from the axis (outer wall), -1 towards it (bore),
+  // 0 unknown.
+  std::int32_t side;
 };
 
 /// Phase 13.11 — process-local BREP shape cache (path → TopoDS_Shape).
@@ -263,6 +267,26 @@ inline bool cam_radius_from_circular_edges(const TopoDS_Face &face, double &radi
   return true;
 }
 
+/// Which way the face looks at its middle: +1 its outward normal (face
+/// orientation included) points away from the axis, -1 towards it, 0 unknown.
+inline std::int32_t cam_cyl_face_side(const TopoDS_Face &face, const gp_Pnt &loc, const gp_Dir &dir,
+                                      double min_cos = 0.5) {
+  double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+  BRepTools::UVBounds(face, u0, u1, v0, v1);
+  BRepGProp_Face gf(face);
+  gp_Pnt p;
+  gp_Vec n;
+  gf.Normal(0.5 * (u0 + u1), 0.5 * (v0 + v1), p, n);
+  const gp_Vec d(loc, p);
+  const gp_Vec a(dir);
+  const gp_Vec radial = d - a * d.Dot(a);
+  if (radial.Magnitude() < 1e-9 || n.Magnitude() < 1e-12) {
+    return 0;
+  }
+  const double c = radial.Dot(n) / (radial.Magnitude() * n.Magnitude());
+  return c > min_cos ? 1 : (c < -min_cos ? -1 : 0);
+}
+
 inline CamCylFaceRaw cam_classify_cyl_face(const TopoDS_Face &face, std::int32_t index) {
   CamCylFaceRaw out{};
   out.face_index = index;
@@ -273,6 +297,7 @@ inline CamCylFaceRaw cam_classify_cyl_face(const TopoDS_Face &face, std::int32_t
   out.az = 1.0;
   out.ox = out.oy = out.oz = 0.0;
   out.depth = 0.0;
+  out.side = 0;
 
   // 1) Exact cylindrical surface (preferred).
   Handle(Geom_Surface) surf = BRep_Tool::Surface(face);
@@ -296,6 +321,7 @@ inline CamCylFaceRaw cam_classify_cyl_face(const TopoDS_Face &face, std::int32_t
       // the axis): the face centre is then origin + axis · depth/2.
       double t0 = 0.0;
       out.depth = cam_face_depth_along_axis(face, loc, dir, &t0);
+      out.side = cam_cyl_face_side(face, loc, dir);
       out.ox = loc.X() + dir.X() * t0;
       out.oy = loc.Y() + dir.Y() * t0;
       out.oz = loc.Z() + dir.Z() * t0;
@@ -323,6 +349,7 @@ inline CamCylFaceRaw cam_classify_cyl_face(const TopoDS_Face &face, std::int32_t
       // the axis): the face centre is then origin + axis · depth/2.
       double t0 = 0.0;
       out.depth = cam_face_depth_along_axis(face, loc, dir, &t0);
+      out.side = cam_cyl_face_side(face, loc, dir);
       out.ox = loc.X() + dir.X() * t0;
       out.oy = loc.Y() + dir.Y() * t0;
       out.oz = loc.Z() + dir.Z() * t0;
@@ -351,6 +378,9 @@ inline CamCylFaceRaw cam_classify_cyl_face(const TopoDS_Face &face, std::int32_t
         out.oy = loc.Y() + dir.Y() * t0;
         out.oz = loc.Z() + dir.Z() * t0;
         out.depth = depth;
+        // A wall of revolution (B-spline, torus …): its normal leans along
+        // the axis, the side is still where it points across it.
+        out.side = cam_cyl_face_side(face, loc, dir, 0.1);
       }
     }
   }

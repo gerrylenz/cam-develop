@@ -81,8 +81,12 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Fasen aus dem Modell nur zwischen 10° und 80° zur Spindelachse.
 - Gravuren nur als flache Rillen mit geraden Wänden (bis 3 mm breit, 2 mm
   tief).
-- Freiformflächen werden nicht als Feature erkannt; dafür gibt es nur das
-  3D-Schruppen und das 3D-Schlichten.
+- Freiformflächen (B-Spline, Kugel, Torus) werden nur als zusammenhängende
+  „Freiform“-Features erkannt; dafür gibt es nur das 3D-Schruppen und das
+  3D-Schlichten.
+- Flächen, die keine Erkennung nimmt (etwa die Außenzylinder eines
+  Drehteils), werden als „Fläche …“ zusammengefasst: auswählbar, aber ohne
+  Strategie; die automatische Planung lässt sie aus.
 
 ## Bahnen und Werkzeuge
 

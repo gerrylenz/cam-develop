@@ -3220,6 +3220,26 @@ fn baluster_square_sides_are_planar_faces() {
     assert_eq!(faced, 8, "{}", s.status);
 }
 
+/// 2026-12-11: every face of the baluster belongs to a feature (it can be
+/// selected); its turned outer cylinders are no bore and no round slot —
+/// the faces no recognition takes are grouped as „Fläche …“ features the
+/// auto plan leaves to the turning.
+#[test]
+fn baluster_every_face_is_in_a_feature() {
+    use crate::cam::FeatureKind as K;
+    let s = baluster_mounted();
+    let body = &s.document.as_ref().unwrap().bodies[0];
+    let kinds: Vec<_> = s.cam_engine.features.iter().map(|f| (f.name.clone(), f.kind)).collect();
+    for f in &body.faces {
+        assert!(s.cam_engine.features.iter().any(|x| x.face_ids.contains(&f.id)), "F{} in no feature: {kinds:?}", f.id.0);
+        if f.surface_kind == crate::cad::geometry::CadSurfaceKind::Cylinder {
+            assert_eq!(f.cylinder_convex, Some(true), "F{}", f.id.0);
+        }
+    }
+    assert!(!kinds.iter().any(|(_, k)| matches!(k, K::Hole | K::Slot)), "{kinds:?}");
+    assert!(kinds.iter().any(|(_, k)| *k == K::Other), "{kinds:?}");
+}
+
 /// 2026-12-11: the flats of the square ends are faced after the profile is
 /// turned — also from above, in the setup without rotation. The turning's
 /// material stays for the planning as for the guard (its tool axis turns),

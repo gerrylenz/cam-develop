@@ -295,6 +295,7 @@ fn extract_topology_light(
             cone_depth: None,
             cone_r_min: None,
             cone_r_max: None,
+            cylinder_convex: None,
         });
     }
     let mut edges = Vec::new();

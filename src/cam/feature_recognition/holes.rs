@@ -288,6 +288,11 @@ fn hole_from_face(
     if !face.surface_kind.is_cylinder() {
         return None;
     }
+    // An outer wall (its normal points away from the axis) is never a bore
+    // (2026-12-11: a baluster's turned cylinders were read as a counterbore).
+    if face.cylinder_convex == Some(true) {
+        return None;
+    }
     let bb = face.bounding_box?;
     let body_bb = body.bounding_box?;
     let (radius, axis) = match (face.cylinder_radius, face.cylinder_axis) {
@@ -1677,6 +1682,7 @@ mod tests {
                 cone_depth: None,
                 cone_r_min: None,
                 cone_r_max: None,
+                cylinder_convex: None,
             });
         }
         let body = CadBody {
@@ -1750,6 +1756,7 @@ mod tests {
             cone_depth: Some(4.0),
             cone_r_min: Some(3.0),
             cone_r_max: Some(7.0),
+            cylinder_convex: None,
         };
         let mk_body = |faces: Vec<CadFace>| CadBody {
             id: BodyId(1),
@@ -1838,6 +1845,7 @@ mod tests {
             cone_depth: None,
             cone_r_min: None,
             cone_r_max: None,
+            cylinder_convex: None,
         };
         let half_bb = |y0: f64, y1: f64, z0: f64, z1: f64| Aabb { min: dvec3(cx - r, y0, z0), max: dvec3(cx + r, y1, z1) };
         let mut faces = Vec::new();
@@ -1944,6 +1952,7 @@ mod tests {
             cone_depth: None,
             cone_r_min: None,
             cone_r_max: None,
+            cylinder_convex: None,
         };
         let body = CadBody {
             id: BodyId(1),
