@@ -44,6 +44,9 @@ Linux x86_64 (glibc ≥ 2.39, e.g. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 Older versions and checksums are under
 [Releases](https://github.com/gerrylenz/cam-develop/releases).
 
+⭐ **Like cam-develop?** A star at the top right of this page helps others
+find the project and tells me the work on it is worth continuing.
+
 ---
 
 ## What the program can do
