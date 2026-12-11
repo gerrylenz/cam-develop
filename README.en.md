@@ -184,9 +184,11 @@ be edited, excluded or added by hand in the browser.
   balusters, spindles and knobs. The part turns, the cutter stands radial and
   follows the profile ring by ring: roughing in levels with an end mill
   (0.5 mm allowance) first, then finishing with a ball mill that takes only
-  the material the roughing path really left. The profile comes from the CAD
-  model; flat faces (such as the square ends of a baluster) are left to the
-  other strategies. The auto plan uses it when a part on the rotary axis has
+  the material the roughing path really left. If the rotary axis has no
+  limits it turns one way only, as on a lathe, and the finishing is one helix
+  along the profile; with limits each ring goes there and back. The profile
+  comes from the CAD model; flat faces (such as the square ends of a
+  baluster) are left to the other strategies. The auto plan uses it when a part on the rotary axis has
   mostly curved turned faces; otherwise use the "Profile" tile.
 - **Wrapping (simultaneous 4-axis):** slots, pockets and ring grooves on the
   surface of a shaft. The rotary axis turns while cutting, the end mill always

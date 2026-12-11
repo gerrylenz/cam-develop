@@ -305,10 +305,73 @@ impl Field {
         }
     }
 
-    /// The material after a path: every whole turn at one place counts.
+    /// The material after a path: every stretch of feeds that goes a whole
+    /// turn about the axis (a ring at one place, a turn of a helix) cuts
+    /// each place down to the highest the cutter stood over it within that
+    /// stretch — every angle met the cutter at one of its positions, and
+    /// between two points the height over a place is at most that at the
+    /// ends (the cutter's end is convex).
     pub fn carve(&mut self, tp: &Toolpath, c: Cutter) {
-        for (u, rho) in whole_turns(tp) {
-            self.turn(c, u, rho);
+        let Some(w) = tp.rotary.as_ref() else { return };
+        let mut s = Stretch::default();
+        for p in &tp.points {
+            if let Some(run) = s.add(w, p) {
+                self.sweep(&run, c);
+            }
+        }
+        self.sweep(&s.run, c);
+    }
+
+    /// The cuts of the whole turns within one stretch of feeds (u, rho,
+    /// angle in degrees).
+    fn sweep(&mut self, run: &[(f64, f64, f64)], c: Cutter) {
+        // A window starts every 1/48 turn of the way the axis went.
+        const START: f64 = 360.0 / 48.0;
+        let n = run.len();
+        let same = |a: &(f64, f64, f64), b: &(f64, f64, f64)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        let mut way = f64::INFINITY;
+        for s in 0..n {
+            if s > 0 {
+                way += (run[s].2 - run[s - 1].2).abs();
+            }
+            // Also where a ring at one place begins (its own window).
+            let ring = s + 1 < n && same(&run[s], &run[s + 1]) && (s == 0 || !same(&run[s - 1], &run[s]));
+            if way < START && !ring {
+                continue;
+            }
+            way = 0.0;
+            // The shortest window from s that covers a whole turn.
+            let (mut lo, mut hi) = (run[s].2, run[s].2);
+            let mut k = s;
+            while k < n && hi - lo < 360.0 - 1e-6 {
+                (lo, hi) = (lo.min(run[k].2), hi.max(run[k].2));
+                k += 1;
+            }
+            if hi - lo < 360.0 - 1e-6 {
+                break;
+            }
+            // Places with the highest tip there (u to the grid).
+            let mut at: Vec<(usize, f64, f64)> = Vec::new();
+            for q in &run[s..k] {
+                let j = self.near(q.0).round().max(0.0) as usize;
+                match at.iter_mut().find(|a| a.0 == j) {
+                    Some(a) if q.1 > a.2 => (a.1, a.2) = (q.0, q.1),
+                    Some(_) => {}
+                    None => at.push((j, q.0, q.1)),
+                }
+            }
+            let (umin, umax) = at.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+            // Only where every position reaches.
+            if umax - umin > 2.0 * c.r {
+                continue;
+            }
+            let both = self.footprint(0.5 * (umin + umax), c.r - 0.5 * (umax - umin));
+            for j in both {
+                let uj = self.u(j);
+                let high = at.iter().map(|p| p.2 + profile_height((uj - p.1).abs().min(c.r), c.r, c.rc)).fold(f64::NEG_INFINITY, f64::max);
+                let st = &mut self.stock[j];
+                *st = st.min(high);
+            }
         }
     }
 
@@ -366,29 +429,35 @@ pub fn pick_tools<'a>(f: &Field, tools: &'a [crate::cam::tool::CuttingToolSpec])
     (rough, finish)
 }
 
-/// (u, rho) of every whole turn a path makes at one place.
-fn whole_turns(tp: &Toolpath) -> Vec<(f64, f64)> {
-    let Some(w) = tp.rotary.as_ref() else { return Vec::new() };
-    let mut out = Vec::new();
-    let mut run: Option<(f64, f64, f64, f64)> = None; // u, rho, lowest and highest angle
-    for p in &tp.points {
-        let (u, _, rho) = w.cylindrical(p.position);
+/// The feeds of a path between rapids, as (u, rho, angle in degrees) with
+/// the point they start from: what [`Field::sweep`] cuts, the same for the
+/// path, its check and its maker.
+#[derive(Default)]
+struct Stretch {
+    run: Vec<(f64, f64, f64)>,
+    last: Option<(f64, f64, f64)>,
+}
+
+impl Stretch {
+    /// Takes the next point; a stretch it ends is returned.
+    fn add(&mut self, w: &crate::cam::wrap::WrapAxis, p: &ToolpathPoint) -> Option<Vec<(f64, f64, f64)>> {
         let Some(th) = p.rotary_deg else {
-            run = None;
-            continue;
+            self.last = None;
+            return Some(std::mem::take(&mut self.run));
         };
-        run = match run {
-            Some((u0, r0, lo, hi)) if p.motion == MotionType::Feed && (u - u0).abs() < 1e-3 && (rho - r0).abs() < 1e-3 => {
-                let (lo2, hi2) = (lo.min(th), hi.max(th));
-                if hi - lo < 359.99 && hi2 - lo2 >= 359.99 {
-                    out.push((u0, r0));
-                }
-                Some((u0, r0, lo2, hi2))
+        let (u, _, rho) = w.cylindrical(p.position);
+        let ended = if p.motion == MotionType::Feed {
+            if self.run.is_empty() {
+                self.run.extend(self.last);
             }
-            _ => Some((u, rho, th, th)),
+            self.run.push((u, rho, th));
+            None
+        } else {
+            Some(std::mem::take(&mut self.run))
         };
+        self.last = Some((u, rho, th));
+        ended.filter(|r| !r.is_empty())
     }
-    out
 }
 
 /// What a path is made with.
@@ -411,6 +480,7 @@ pub fn turning_toolpath(job: &WrapJob, cut: &TurnCut, field: &mut Field) -> Resu
         heights: cut.cutter.heights(0.0),
         cutter: cut.cutter,
         start: cut.wrap.phi_window.map_or(0.0, |x| x.0),
+        endless: cut.wrap.phi_window.is_none(),
         safe_r,
         follows: 0,
     };
@@ -449,6 +519,10 @@ struct Turner<'a> {
     cutter: Cutter,
     /// Angle of the seam [rad]; every ring goes one turn from or back to it.
     start: f64,
+    /// The axis has no limits (accepted 2026-12-11): it turns one way only,
+    /// as on a lathe — rings on from where it stands, ramps as a helix,
+    /// the finishing one helix along the profile; no seam.
+    endless: bool,
     safe_r: f64,
     /// Points pushed by [`Turner::follow`] since the last ring.
     follows: usize,
@@ -470,6 +544,9 @@ impl Turner<'_> {
     /// Angle at the end of a turn begun at the current one.
     fn other_side(&self) -> f64 {
         let at = self.e.at.map_or(self.start, |p| p.1);
+        if self.endless {
+            return at + TAU;
+        }
         if (at - self.start).abs() < 1.0 { self.start + TAU } else { self.start }
     }
 
@@ -491,6 +568,12 @@ impl Turner<'_> {
             return;
         }
         let slope = self.e.cut.ramp_slope.clamp(0.01, 1.0);
+        if self.endless {
+            // On as the axis turns: a helix down, on the smaller circle.
+            let feed = self.e.cut.plunge_feed;
+            self.e.move_to(u, phi + drop / slope / rho.max(0.1), rho, false, MoveRole::Plunge, feed);
+            return;
+        }
         let side = if self.other_side() > phi { 1.0 } else { -1.0 };
         // On the smaller circle, so never steeper than asked.
         let arc = (drop / slope).clamp(2.0, 20.0).min(0.5 * TAU * rho);
@@ -518,6 +601,8 @@ impl Turner<'_> {
     /// the cutter's radius there.
     fn approach(&mut self, f: &Field, i: usize, rho: f64) {
         let phi = match self.e.at {
+            // Endless: where the axis stands (no turn back to a seam).
+            Some((_, p, _)) if self.endless => p,
             Some((_, p, _)) if (p - self.start).abs() > 1.0 => self.start + TAU,
             _ => self.start,
         };
@@ -687,6 +772,10 @@ impl Turner<'_> {
             self.approach(f, first, tips[first]);
             self.ramp(tips[first]);
             self.ring(f);
+            if self.endless {
+                self.helix(f, &order, &st, tips);
+                continue;
+            }
             let mut phi = self.e.at.map_or(self.start, |p| p.1);
             let mut next = 1;
             for (w, s) in order.windows(2).enumerate() {
@@ -702,6 +791,43 @@ impl Turner<'_> {
                 }
             }
         }
+    }
+
+    /// Endless axis: from the ring at the first station one helix along the
+    /// tip curve, a turn from each station to the next (the axis never
+    /// stands), and a ring at the last. `st`: (place in `order`, u, rho).
+    fn helix(&mut self, f: &mut Field, order: &[usize], st: &[(f64, f64, f64)], tips: &[f64]) {
+        let Some((_, mut phi, _)) = self.e.at else { return };
+        let feed = self.e.cut.feed;
+        for k in 1..st.len() {
+            let (a, b) = (st[k - 1], st[k]);
+            let span = (b.0 - a.0).max(1e-9);
+            let base = phi;
+            // Through the tip curve's points between the two stations.
+            let first = (a.0.floor() as usize + 1).min(order.len());
+            for (w, &i) in order.iter().enumerate().skip(first) {
+                if w as f64 >= b.0 - 1e-9 {
+                    break;
+                }
+                self.e.move_to(f.u(i), base + TAU * (w as f64 - a.0) / span, tips[i], false, MoveRole::Cut, feed);
+            }
+            phi = base + TAU;
+            self.e.move_to(b.1, phi, b.2, false, MoveRole::Cut, feed);
+        }
+        self.ring(f);
+        // The material as the check sees it: the whole stretch of feeds.
+        let from = self.e.out.iter().rposition(|p| p.motion != MotionType::Feed).unwrap_or(0);
+        let mut s = Stretch::default();
+        let mut run = Vec::new();
+        for p in &self.e.out[from..] {
+            if let Some(r) = s.add(self.e.w, p) {
+                run = r;
+            }
+        }
+        if s.run.len() > run.len() {
+            run = s.run;
+        }
+        f.sweep(&run, self.cutter);
     }
 
     /// Along the profile at a standing part; straight stretches in one move.
@@ -741,7 +867,13 @@ pub fn check_turned_path(tp: &Toolpath, c: Cutter, stepdown: f64, slope: f64, fi
     let mut turns: Option<(f64, f64, f64, f64)> = None;
     let mut prev: Option<(f64, f64, f64)> = None;
     let mut depth_at: Option<(f64, f64, f64)> = None;
+    let mut stretch = Stretch::default();
     for (i, p) in tp.points.iter().enumerate() {
+        // A stretch of feeds ended: its whole turns (a helix) cut.
+        if let Some(run) = stretch.add(w, p) {
+            field.sweep(&run, c);
+            depth_at = None;
+        }
         let (Some(axis), Some(th)) = (tp.tool_axis_at(i), p.rotary_deg) else {
             return Some(t!("wrap.check.no_angle", at = at(p.position)));
         };
@@ -900,16 +1032,29 @@ mod tests {
 
     /// Roughing leaves the allowance and no more than a stair, finishing
     /// takes the rest; both pass the check; neither touches the part or
-    /// goes over the jaws; the same from the other end of the axis.
+    /// goes over the jaws; the same from the other end of the axis, and
+    /// with the axis endless (one way only, the finishing a helix) or
+    /// within limits (to and fro).
     #[test]
     fn baluster_profile_is_roughed_and_finished() {
-        for flip in [1.0, -1.0] {
+        for (flip, window) in [(1.0, None), (-1.0, None), (1.0, Some((-std::f64::consts::PI, std::f64::consts::PI)))] {
             let job = job(flip);
             let mut f = Field::new(&job).unwrap();
+            let cut = |r: f64, finish: bool| {
+                let mut c = cut(r, finish);
+                c.wrap.phi_window = window;
+                c
+            };
+            let one_way = |tp: &Toolpath| {
+                let th: Vec<f64> = tp.points.iter().filter_map(|p| p.rotary_deg).collect();
+                let (up, down) = th.windows(2).fold((false, false), |a, w| (a.0 || w[1] > w[0] + 1e-9, a.1 || w[1] < w[0] - 1e-9));
+                !(up && down)
+            };
             let rough = cut(5.0, false);
             let (pts, levels) = turning_toolpath(&job, &rough, &mut f.clone()).unwrap();
             assert!(levels >= 4, "{levels}");
             let tp = path(&job, pts);
+            assert_eq!(one_way(&tp), window.is_none(), "flip {flip} window {window:?}");
             let mut check = f.clone();
             assert_eq!(check_turned_path(&tp, rough.cutter, 2.0, 0.1, false, &mut check), None);
             // Lowest surface the cutter reaches at each place.
@@ -938,6 +1083,7 @@ mod tests {
             let fin = cut(3.0, true);
             let (pts, _) = turning_toolpath(&job, &fin, &mut f.clone()).unwrap();
             let tp = path(&job, pts);
+            assert_eq!(one_way(&tp), window.is_none(), "flip {flip} window {window:?}");
             assert_eq!(check_turned_path(&tp, fin.cutter, 1.0, 0.1, true, &mut f.clone()), None);
             let low = reach(&f, fin.cutter, 0.0);
             f.carve(&tp, fin.cutter);

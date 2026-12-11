@@ -31,6 +31,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     Umkreis ab; die Flächen selbst brauchen eine 3+1-Strategie
   - braucht eine endlos drehende Achse oder mindestens 360° Weg und ein
     Teil, das auf der Drehachse gespannt ist
+  - nur ohne Achsgrenzen dreht die Achse immer in eine Richtung (Schlichten
+    als Schraubenlinie); sonst wechselt sie mit jedem Ring die Richtung.
+    Gleichlauf oder Gegenlauf wird dabei nicht gewählt
   - das Material wird rotationssymmetrisch nachgebildet: ein Quader als
     Rohteil zählt an jeder Stelle mit seinem größten Radius
   - lange Programme: ein Baluster von 300 mm hat rund 150 000 Zeilen, bei

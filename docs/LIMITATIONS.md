@@ -31,6 +31,9 @@ This page lists every limitation the code shows.
     circumscribed circle; the faces themselves need a 3+1 strategy
   - needs an endless rotary axis or at least 360° of travel, and the part
     clamped on the rotary axis
+  - only without axis limits does the axis turn one way only (finishing as
+    a helix); otherwise it changes direction with every ring. Climb or
+    conventional milling is not chosen
   - the material is modelled rotationally symmetric: box-shaped stock counts
     at each place with its largest radius
   - long programs: a 300 mm baluster has about 150,000 lines, at 1200 mm/min

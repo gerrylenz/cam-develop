@@ -188,9 +188,12 @@ anlegen.
   Spindeln und Knäufe. Das Teil dreht sich, der Fräser steht radial und folgt
   dem Profil Ring für Ring: erst Schruppen in Lagen mit einem Schaftfräser
   (0,5 mm Aufmaß), dann Schlichten mit einem Kugelfräser, das nur noch das
-  Material nimmt, das die Schruppbahn wirklich stehen ließ. Das Profil kommt
-  aus dem CAD-Modell; ebene Flächen (etwa die Vierkante eines Balusters)
-  bleiben den anderen Strategien. Der Auto-Plan setzt es ein, wenn ein Teil
+  Material nimmt, das die Schruppbahn wirklich stehen ließ. Hat die Drehachse
+  keine Grenzen, dreht sie wie an einer Drehbank immer in eine Richtung, und
+  das Schlichten läuft als eine Schraubenlinie am Profil entlang; mit Grenzen
+  geht jeder Ring hin und zurück. Das Profil kommt aus dem CAD-Modell; ebene
+  Flächen (etwa die Vierkante eines Balusters) bleiben den anderen
+  Strategien. Der Auto-Plan setzt es ein, wenn ein Teil
   auf der 4. Achse überwiegend gekrümmte Drehflächen hat, sonst über die
   Kachel „Profil“.
 - **Abwickeln (4-Achs-simultan):** Nuten, Taschen und Ringnuten auf dem Mantel
