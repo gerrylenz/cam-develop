@@ -8,6 +8,8 @@
 # Defaults: testdata/fig8.step → docs/demo.gif, 960 px wide, 10/100 s per frame.
 # Shaft on the 4th axis:
 #   bash scripts/record-demo.sh testdata/wrap_cylinder.step docs/demo_wrap.gif 960 16
+# Stock allowance on the chuck side [mm] (default 20), e.g. the baluster:
+#   CAM_DEMO_CHUCK_STOCK=40 bash scripts/record-demo.sh testdata/baluster.step docs/demo_baluster.gif 960 16
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL="${1:-$ROOT/testdata/fig8.step}"

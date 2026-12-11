@@ -119,8 +119,11 @@ impl DemoRecorder {
                         self.next(Stage::Done, now);
                     }
                 } else if held {
-                    // Longer than the part, so the jaws hold the stock.
-                    state.stock_spec = StockSpec { form: StockForm::Round, radial: 2.0, z_neg: 2.0, z_pos: 20.0, ..Default::default() };
+                    // Longer than the part, so the jaws hold the stock; the
+                    // allowance on the chuck side from `CAM_DEMO_CHUCK_STOCK`
+                    // [mm] (default 20: a square end beside the jaws needs more).
+                    let chuck = std::env::var("CAM_DEMO_CHUCK_STOCK").ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v >= 0.0).unwrap_or(20.0);
+                    state.stock_spec = StockSpec { form: StockForm::Round, radial: 2.0, z_neg: 2.0, z_pos: chuck, ..Default::default() };
                     if let Err(e) = crate::app::commands::create_stock_from_spec(state) {
                         eprintln!("cam-develop: record-demo: {e}");
                     }
