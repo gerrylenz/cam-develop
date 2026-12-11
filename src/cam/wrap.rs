@@ -560,7 +560,7 @@ pub fn wrap_toolpath(
             }
         }
         any = true;
-        cut_layer(&mut e, chains, rho, rho_prev, safe_r)?;
+        cut_layer(&mut e, chains, rho, rho_prev, safe_r, false)?;
     }
     if !any {
         return Err(WrapError::ToolTooWide);
@@ -573,7 +573,10 @@ pub fn wrap_toolpath(
 
 /// One layer at `rho` (the one above at `rho_prev`): its chains in (u,
 /// v = ρ·φ), each reached outside the stock and entered by a ramp.
-fn cut_layer(e: &mut Emit, mut chains: Vec<Vec<P>>, rho: f64, rho_prev: f64, safe_r: f64) -> Result<(), WrapError> {
+/// `one_way` (an endless axis): the chains run as given (v rising), start
+/// the turn after the current angle and are entered by a helix down before
+/// their start — the axis never turns back.
+fn cut_layer(e: &mut Emit, mut chains: Vec<Vec<P>>, rho: f64, rho_prev: f64, safe_r: f64, one_way: bool) -> Result<(), WrapError> {
     use crate::cam::toolpath::MoveRole;
     let tau = std::f64::consts::TAU;
     let cut = e.cut;
@@ -585,6 +588,7 @@ fn cut_layer(e: &mut Emit, mut chains: Vec<Vec<P>>, rho: f64, rho_prev: f64, saf
             .iter()
             .enumerate()
             .flat_map(|(i, c)| [(i, false, c[0]), (i, true, *c.last().unwrap())])
+            .filter(|x| !(one_way && x.1))
             .map(|(i, rev, p)| ((i, rev), (p.0 - cur.0).hypot(p.1 - cur.1)))
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
             .map(|x| x.0)
@@ -603,6 +607,13 @@ fn cut_layer(e: &mut Emit, mut chains: Vec<Vec<P>>, rho: f64, rho_prev: f64, saf
             .or(cut.phi_window.map(|(a, b)| 0.5 * (a + b) - 0.5 * (hi - lo)))
             .unwrap_or(lo);
         let mut k = ((want - c[0].1 / rho) / tau).round();
+        // Down along a helix before the start, as far as the slope asks.
+        let lead = (rho_prev + 0.5 - rho) / slope;
+        if one_way {
+            if let Some((_, phi, _)) = e.at {
+                k = ((phi - (c[0].1 - lead) / rho) / tau - 1e-9).ceil();
+            }
+        }
         if let Some((wa, wb)) = cut.phi_window {
             let (k_min, k_max) = (((wa - lo) / tau - 1e-9).ceil(), ((wb - hi) / tau + 1e-9).floor());
             if k_min > k_max {
@@ -613,6 +624,16 @@ fn cut_layer(e: &mut Emit, mut chains: Vec<Vec<P>>, rho: f64, rho_prev: f64, saf
         let shift = k * tau * rho;
         let c: Vec<P> = c.iter().map(|&(u, v)| (u, v + shift)).collect();
         let (u0, v0) = c[0];
+        if one_way {
+            let from = v0 - lead;
+            e.traverse(u0, from / rho, safe_r);
+            e.move_to(u0, from / rho, rho_prev + 0.5, true, MoveRole::Approach, 0.0);
+            e.move_to(u0, v0 / rho, rho, false, MoveRole::Plunge, cut.plunge_feed);
+            for q in c.iter().skip(1) {
+                e.move_to(q.0, q.1 / rho, rho, false, MoveRole::Cut, cut.feed);
+            }
+            continue;
+        }
         e.traverse(u0, v0 / rho, safe_r);
         e.move_to(u0, v0 / rho, rho_prev + 0.5, true, MoveRole::Approach, 0.0);
         // Pendulum ramp along the first ≤ 10 mm of the chain, out and
@@ -677,6 +698,21 @@ pub fn mantle_toolpath(job: &WrapJob, cut: &WrapCut) -> Result<Vec<crate::cam::t
         let rho = if k == n { floor } else { top - k as f64 * (top - floor) / n as f64 };
         let rho_prev = top - (k - 1) as f64 * (top - floor) / n as f64;
         let sectors = job.material.as_ref().filter(|_| k < n).and_then(|m| standing_sectors(m, &us, r, rho, start, cut.stepover));
+        // Endless axis, all round (accepted 2026-12-11): one way only, as on
+        // a lathe — a ring at the first station, a helix of one turn from
+        // each station to the next, a ring at the last; from the end nearer
+        // the tool.
+        let one_way = cut.phi_window.is_none() && sectors.is_none();
+        if one_way {
+            let back = e.at.is_some_and(|(u, _, _)| (u - us[us.len() - 1]).abs() < (u - us[0]).abs());
+            let order: Vec<f64> = if back { us.iter().rev().copied().collect() } else { us.clone() };
+            let turn = tau * rho;
+            let mut c: Vec<P> = vec![(order[0], 0.0)];
+            c.extend(order.iter().enumerate().map(|(i, u)| (*u, (i + 1) as f64 * turn)));
+            c.push((order[order.len() - 1], (order.len() + 1) as f64 * turn));
+            cut_layer(&mut e, vec![c], rho, rho_prev, safe_r, true)?;
+            continue;
+        }
         let chains = match sectors {
             Some(s) => s
                 .iter()
@@ -702,7 +738,7 @@ pub fn mantle_toolpath(job: &WrapJob, cut: &WrapCut) -> Result<Vec<crate::cam::t
                     .collect::<Vec<P>>(),
             ],
         };
-        cut_layer(&mut e, chains, rho, rho_prev, safe_r)?;
+        cut_layer(&mut e, chains, rho, rho_prev, safe_r, false)?;
     }
     if let Some((u, phi, _)) = e.at {
         e.push(u, phi, safe_r, true, MoveRole::RapidTraverse, 0.0);
@@ -1198,7 +1234,8 @@ mod tests {
     /// Mantel abtragen: the stock over the cylinder gone all round and over
     /// its whole length, nothing cut below it, the shoulder not touched, the
     /// path's rules kept, inside the axis travel. A block: its corners first,
-    /// far less cutting than all round.
+    /// far less cutting than all round. An endless axis (no limits) turns
+    /// one way only on a bar.
     #[test]
     fn mantle_is_cut_all_round_down_to_the_cylinder() {
         use crate::cam::toolpath::MotionType;
@@ -1223,50 +1260,60 @@ mod tests {
                 ..pocket_geom()
             };
             let map = MaterialMap::for_feature(&geom, &w, 30.0, exit).unwrap();
-            let mut len = Vec::new();
-            for material in [Some(map.clone()), None] {
-                let job = WrapJob {
-                    geom: geom.clone(),
-                    axis: w,
-                    stock_radius: half * 2f64.sqrt(),
-                    limits_deg: Some((-180.0, 180.0)),
-                    material,
-                    stock_span: Some((-52.0, 52.0)),
-                    cleared: None,
-                    turned: None,
-                };
-                let top = job.layer_top(r);
-                let c = WrapCut { tool_radius: r, stepover: 4.8, top_radius: top, clear_radius: job.clear_radius(), phi_window: phi_window_of_limits(job.limits_deg), ..cut() };
-                let pts = mantle_toolpath(&job, &c).unwrap();
-                let mut tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(1), "m", pts.clone());
-                tp.rotary = Some(w);
-                assert_eq!(check_wrapped_path(&tp, 25.0, top, job.clear_radius(), c.stepdown, c.ramp_slope), None);
-                for p in &pts {
-                    assert!(p.rotary_deg.is_some_and(|a| a.abs() <= 180.0 + 1e-6), "{:?}", p.rotary_deg);
-                    let (u, _, rho) = w.cylindrical(p.position);
-                    assert!(u >= -20.0 + r - 1e-6 && rho >= 25.0 - 1e-6, "u {u}, rho {rho}");
-                }
-                // Last layer: every place of the cylinder under the tool.
-                let last: Vec<(f64, f64)> = pts
-                    .iter()
-                    .filter(|p| p.motion == MotionType::Feed)
-                    .map(|p| w.cylindrical(p.position))
-                    .filter(|q| (q.2 - 25.0).abs() < 1e-9)
-                    .map(|q| (q.0, q.1.rem_euclid(tau)))
-                    .collect();
-                for i in 0..=72 {
-                    for j in 0..72 {
-                        let (u, phi) = (-20.0 + i as f64, j as f64 * tau / 72.0);
-                        let hit = last.iter().any(|q| {
-                            let d = (q.1 - phi + 0.5 * tau).rem_euclid(tau) - 0.5 * tau;
-                            (q.0 - u).hypot(25.0 * d) <= r + 0.05
-                        });
-                        assert!(hit, "x {u}, {:.0}° left standing", phi.to_degrees());
+            for limits in [Some((-180.0, 180.0)), None] {
+                let mut len = Vec::new();
+                for material in [Some(map.clone()), None] {
+                    let bar = material.is_none();
+                    let job = WrapJob {
+                        geom: geom.clone(),
+                        axis: w,
+                        stock_radius: half * 2f64.sqrt(),
+                        limits_deg: limits,
+                        material,
+                        stock_span: Some((-52.0, 52.0)),
+                        cleared: None,
+                        turned: None,
+                    };
+                    let top = job.layer_top(r);
+                    let c = WrapCut { tool_radius: r, stepover: 4.8, top_radius: top, clear_radius: job.clear_radius(), phi_window: phi_window_of_limits(job.limits_deg), ..cut() };
+                    let pts = mantle_toolpath(&job, &c).unwrap();
+                    let mut tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(1), "m", pts.clone());
+                    tp.rotary = Some(w);
+                    assert_eq!(check_wrapped_path(&tp, 25.0, top, job.clear_radius(), c.stepdown, c.ramp_slope), None);
+                    let th: Vec<f64> = pts.iter().filter_map(|p| p.rotary_deg).collect();
+                    let (up, down) = th.windows(2).fold((false, false), |a, w| (a.0 || w[1] > w[0] + 1e-9, a.1 || w[1] < w[0] - 1e-9));
+                    if limits.is_none() && bar {
+                        assert!(!(up && down), "flip {flip}: turns back");
+                    } else {
+                        assert!(up && down, "flip {flip} limits {limits:?}");
                     }
+                    for p in &pts {
+                        assert!(limits.is_none() || p.rotary_deg.is_some_and(|a| a.abs() <= 180.0 + 1e-6), "{:?}", p.rotary_deg);
+                        let (u, _, rho) = w.cylindrical(p.position);
+                        assert!(u >= -20.0 + r - 1e-6 && rho >= 25.0 - 1e-6, "u {u}, rho {rho}");
+                    }
+                    // Last layer: every place of the cylinder under the tool.
+                    let last: Vec<(f64, f64)> = pts
+                        .iter()
+                        .filter(|p| p.motion == MotionType::Feed)
+                        .map(|p| w.cylindrical(p.position))
+                        .filter(|q| (q.2 - 25.0).abs() < 1e-9)
+                        .map(|q| (q.0, q.1.rem_euclid(tau)))
+                        .collect();
+                    for i in 0..=72 {
+                        for j in 0..72 {
+                            let (u, phi) = (-20.0 + i as f64, j as f64 * tau / 72.0);
+                            let hit = last.iter().any(|q| {
+                                let d = (q.1 - phi + 0.5 * tau).rem_euclid(tau) - 0.5 * tau;
+                                (q.0 - u).hypot(25.0 * d) <= r + 0.05
+                            });
+                            assert!(hit, "x {u}, {:.0}° left standing", phi.to_degrees());
+                        }
+                    }
+                    len.push(tp.total_length());
                 }
-                len.push(tp.total_length());
+                assert!(len[0] < 0.6 * len[1], "block {:.0} mm, all round {:.0} mm", len[0], len[1]);
             }
-            assert!(len[0] < 0.6 * len[1], "block {:.0} mm, all round {:.0} mm", len[0], len[1]);
         }
     }
 

@@ -19,6 +19,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - der Auto-Plan setzt es nur ein, wenn die Welle Abwickel-Features hat;
     sonst über die Kachel
   - ein Rohr gilt als voller Stab
+  - nur ohne Achsgrenzen dreht die Achse immer in eine Richtung, und nur in
+    den Lagen, die rundum gehen; die Lagen über den Ecken eines Quaders
+    laufen längs der Achse in festen Winkeln
 - **Profil drehfräsen:**
   - nur die Außenseite um die Drehachse, das Werkzeug steht immer radial;
     Hohlkehlen, die schmaler als der Fräser sind, werden nur so weit

@@ -181,9 +181,10 @@ anlegen.
 - **Mantel abtragen (4-Achs-simultan):** fräst das Übermaß rund um eine Welle
   auf der 4. Achse ab, Lage für Lage bis auf den Fertigdurchmesser, bei
   abgesetzten Wellen je Absatz. Bei einem Quader fallen zuerst die Ecken, die
-  letzte Lage geht rundum. Der Bereich an den Futterbacken bleibt stehen. Der
-  Auto-Plan setzt es vor das Abwickeln; die Nuten beginnen dann am fertigen
-  Mantel.
+  letzte Lage geht rundum. Ohne Achsgrenzen läuft jede Lage, die rundum geht,
+  als eine Schraubenlinie, und die Achse dreht immer in eine Richtung. Der
+  Bereich an den Futterbacken bleibt stehen. Der Auto-Plan setzt es vor das
+  Abwickeln; die Nuten beginnen dann am fertigen Mantel.
 - **Profil drehfräsen (4-Achs-simultan):** für gedrehte Teile wie Baluster,
   Spindeln und Knäufe. Das Teil dreht sich, der Fräser steht radial und folgt
   dem Profil Ring für Ring: erst Schruppen in Lagen mit einem Schaftfräser

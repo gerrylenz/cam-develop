@@ -19,6 +19,9 @@ This page lists every limitation the code shows.
   - the auto plan uses it only if the shaft has wrapped features; otherwise use
     the tile
   - a tube counts as a solid bar
+  - only without axis limits does the axis turn one way only, and only in the
+    levels that run all round; the levels over the corners of a box run along
+    the axis at fixed angles
 - **Profile turning:**
   - only the outside about the rotary axis, the tool always radial; coves
     narrower than the cutter are finished only as far as the ball mill
