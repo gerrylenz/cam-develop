@@ -29,6 +29,7 @@ type Cell = (usize, usize, usize);
 
 /// Rest material plus the cells the axis of a thin cutter has passed (a cutter
 /// thinner than a cell may never contain a cell centre, so it carves nothing).
+#[derive(Clone)]
 pub struct RestMotionState {
     vol: RestVolume3D,
     passed: HashSet<Cell>,

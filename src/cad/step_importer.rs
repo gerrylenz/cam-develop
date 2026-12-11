@@ -105,6 +105,10 @@ impl StepImporter {
                 body_id,
                 None,
             )?;
+            // OCCT's quick box of surfaces of revolution trimmed by planes
+            // reaches to their full radius (a turned square, ±25 mm:
+            // ±35.4 mm): use the certified tight box of the exact geometry.
+            let body_bb = certified_box(&occt_shape).or(body_bb);
             let tri_count = body_mesh.indices.len() / 3;
             let vertex_count = body_mesh.vertices.len();
             let surface_area = triangle_surface_area(&body_mesh.vertices, &body_mesh.indices);
@@ -329,6 +333,15 @@ fn validate_step_path(path: &Path) -> Result<(), CadError> {
         return Err(CadError::NotFound(path.display().to_string()));
     }
     Ok(())
+}
+
+/// `AddOptimal` box of the body's exact geometry (`None` when OCCT has none).
+fn certified_box(shape: &OcctShapeHandle) -> Option<crate::geometry::bounding_box::Aabb> {
+    let dir = tempfile::tempdir().ok()?;
+    let path = dir.path().join("body.brep");
+    std::fs::write(&path, shape.brep_bytes()).ok()?;
+    let (min, max) = crate::cad::occt_cyl::brep_certified_aabb(&path)?;
+    min.cmple(max).all().then_some(crate::geometry::bounding_box::Aabb { min, max })
 }
 
 #[cfg(test)]

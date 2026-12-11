@@ -327,9 +327,9 @@ pub(crate) fn pick_pocket_tool_by_clearance(
     feature: &CamFeature,
     approach: DVec3,
     all: &[CamFeature],
-    stock_top: Option<f64>,
+    stock: Option<&crate::cam::stock::StockBox>,
 ) -> Option<PocketToolChoice> {
-    let deep = pocket_tools_reaching(tools, feature, pocket_wall_depth(feature, stock_top));
+    let deep = pocket_tools_reaching(tools, feature, pocket_wall_depth(feature, approach, stock));
     if !deep.is_empty() {
         if let Some(c) = pick_pocket_tool_by_clearance_any(&deep, feature, approach, all) {
             return Some(c);
@@ -338,13 +338,30 @@ pub(crate) fn pick_pocket_tool_by_clearance(
     pick_pocket_tool_by_clearance_any(tools, feature, approach, all)
 }
 
-/// Depth of a pocket's walls from the stock top [mm]: stock top − floor
-/// (lowest point of the feature), at least the feature depth (a pocket in
-/// the floor of another one counts the upper one too).
-pub(crate) fn pocket_wall_depth(feature: &CamFeature, stock_top: Option<f64>) -> f64 {
+/// Depth of a pocket's walls from the stock [mm]: the stock's reach along
+/// the tool axis `approach` − floor (lowest point of the feature along it),
+/// at least the feature depth (a pocket in the floor of another one counts
+/// the upper one too).
+pub(crate) fn pocket_wall_depth(feature: &CamFeature, approach: DVec3, stock: Option<&crate::cam::stock::StockBox>) -> f64 {
     let d = feature.dimensions.depth.max(0.0);
-    match (stock_top, feature.bounds) {
-        (Some(top), Some(b)) => d.max(top - b.min.z),
+    // Along the tool axis (a pocket in a side of a part on the rotary axis
+    // is cut turned: its walls reach to the stock on that side, not to the
+    // stock top in world Z).
+    let n = approach.try_normalize().unwrap_or(DVec3::Z);
+    match (stock, feature.bounds) {
+        (Some(s), Some(b)) => {
+            let floor = (0..8)
+                .map(|i| {
+                    DVec3::new(
+                        if i & 1 == 0 { b.min.x } else { b.max.x },
+                        if i & 2 == 0 { b.min.y } else { b.max.y },
+                        if i & 4 == 0 { b.min.z } else { b.max.z },
+                    )
+                    .dot(n)
+                })
+                .fold(f64::INFINITY, f64::min);
+            d.max(s.extent_along(n) - floor)
+        }
         _ => d,
     }
 }
@@ -618,10 +635,10 @@ pub(crate) fn pocket_tool_plan(
     approach: DVec3,
     all: &[CamFeature],
     used: &[ToolId],
-    stock_top: Option<f64>,
+    stock: Option<&crate::cam::stock::StockBox>,
     outside: OutsideEntryCheck<'_>,
 ) -> Option<PocketToolPlan> {
-    let deep = pocket_tools_reaching(tools, feature, pocket_wall_depth(feature, stock_top));
+    let deep = pocket_tools_reaching(tools, feature, pocket_wall_depth(feature, approach, stock));
     if !deep.is_empty() {
         if let Some(p) = pocket_tool_plan_any(&deep, feature, approach, all, used, outside) {
             return Some(p);
@@ -874,7 +891,7 @@ fn pocket_flute_findings(
     operations: &mut [CamOperation],
     features: &[CamFeature],
     tools: &[CuttingToolSpec],
-    stock_top: Option<f64>,
+    stock: Option<&crate::cam::stock::StockBox>,
     findings: &mut Vec<crate::cam::machine_kinematics::MachineFinding>,
 ) {
     for op in operations.iter_mut().filter(|o| o.kind == OperationKind::PocketMilling) {
@@ -884,7 +901,7 @@ fn pocket_flute_findings(
         let Some(t) = op.tool_id.and_then(|id| tools.iter().find(|t| t.id == id)) else {
             continue;
         };
-        let wall = pocket_wall_depth(feat, stock_top);
+        let wall = pocket_wall_depth(feat, op.approach, stock);
         if wall <= 0.0 || t.usable_depth() + 1e-6 >= wall {
             continue;
         }
@@ -926,7 +943,7 @@ fn reweigh_pocket_tools(
     operations: &mut [CamOperation],
     features: &[CamFeature],
     tools: &[CuttingToolSpec],
-    stock_top: Option<f64>,
+    stock: Option<&crate::cam::stock::StockBox>,
     outside: OutsideEntryCheck<'_>,
 ) {
     let pockets: Vec<usize> = operations
@@ -951,7 +968,7 @@ fn reweigh_pocket_tools(
             .filter(|o| o.feature_id != fid)
             .filter_map(|o| o.tool_id)
             .collect();
-        let Some(plan) = pocket_tool_plan(tools, feat, approach, features, &used, stock_top, outside) else {
+        let Some(plan) = pocket_tool_plan(tools, feat, approach, features, &used, stock, outside) else {
             continue;
         };
         for op in operations.iter_mut().filter(|o| {
@@ -1263,7 +1280,8 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
     // Machine axes in world: known only for a world-Z base spindle.
     let base_frame = crate::cam::machine_kinematics::machine_frame_for_spindle(primary);
     let mut findings: Vec<crate::cam::machine_kinematics::MachineFinding> = Vec::new();
-    // Pocket tool choice: wall depth counted from the stock top.
+    // 3D roughing: depth counted from the stock top (pockets: along their
+    // tool axis, `pocket_wall_depth`).
     let stock_top = input.stock.map(|s| s.aabb.max.z);
     // Entry from outside, certain at planning time (accepted 2026-12-05):
     // an open side whose corridor (part air) reaches beside the stock box
@@ -1610,13 +1628,13 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         if kind == OperationKind::PocketMilling {
             let used: Vec<ToolId> = operations.iter().filter_map(|o: &CamOperation| o.tool_id).collect();
             if let Some(plan) =
-                pocket_tool_plan(input.tools, feat, cut_approach, input.features, &used, stock_top, &outside)
+                pocket_tool_plan(input.tools, feat, cut_approach, input.features, &used, input.stock, &outside)
             {
                 tool_id = Some(plan.rough.tool_id);
                 clearance_note = Some(format!("{} · {}", plan.rough.note, plan.note));
                 finish_tool = Some((plan.finish.tool_id, plan.finish.note));
             } else if let Some(choice) =
-                pick_pocket_tool_by_clearance(input.tools, feat, cut_approach, input.features, stock_top)
+                pick_pocket_tool_by_clearance(input.tools, feat, cut_approach, input.features, input.stock)
             {
                 tool_id = Some(choice.tool_id);
                 clearance_note = Some(choice.note);
@@ -2229,8 +2247,8 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
 
     // M49 — second pass: weigh every pocket again knowing all tools the rest of
     // the plan uses (the first pass sees only features planned before it).
-    reweigh_pocket_tools(&mut operations, input.features, input.tools, stock_top, &outside);
-    pocket_flute_findings(&mut operations, input.features, input.tools, stock_top, &mut findings);
+    reweigh_pocket_tools(&mut operations, input.features, input.tools, input.stock, &outside);
+    pocket_flute_findings(&mut operations, input.features, input.tools, input.stock, &mut findings);
 
     let assigned = operations.iter().filter(|o| o.tool_id.is_some()).count();
     let summary = t!(

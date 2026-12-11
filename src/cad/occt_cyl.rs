@@ -742,6 +742,17 @@ pub fn brep_optimal_aabb_tip(
     }
 }
 
+/// Certified tight box of the B-Rep at `path` (`AddOptimal`, exact
+/// geometry, without the shape tolerances); `None` when OCCT gives none.
+pub fn brep_certified_aabb(path: &std::path::Path) -> Option<(DVec3, DVec3)> {
+    let _guard = occt_lock();
+    let flat = ffi::brep_optimal_aabb_flat(&path.to_string_lossy(), 0.0, 0.0, 0.0, 0.0, 0.0);
+    if flat.len() < 10 || flat[0] as i32 != 0 || flat[1..7].iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    Some((DVec3::new(flat[1], flat[2], flat[3]), DVec3::new(flat[4], flat[5], flat[6])))
+}
+
 pub fn write_box_solid_brep(path: &std::path::Path, min: DVec3, max: DVec3) -> bool {
     let _guard = occt_lock();
     ffi::write_box_solid_brep(
@@ -1471,5 +1482,28 @@ mod transformed_brep_tests {
         assert_eq!(c[1], BrepPointClass::Outside, "{c:?}");
         // Not a similarity (non-uniform scale): refused.
         assert!(!write_transformed_brep(&a, &b, glam::DMat4::from_scale(DVec3::new(2.0, 1.0, 1.0))));
+    }
+
+    /// Classified points are remembered by the file's content (planning
+    /// writes the same body to a fresh file each run): the same answers
+    /// under another name; a path written anew with another solid answers
+    /// for that one, not from memory.
+    #[test]
+    fn classified_points_follow_the_file_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.brep"), dir.path().join("b.brep"));
+        assert!(write_box_solid_brep(&a, DVec3::ZERO, DVec3::new(10.0, 10.0, 10.0)));
+        let pts = [DVec3::new(5.0, 5.0, 5.0), DVec3::new(15.0, 5.0, 5.0), DVec3::new(10.0, 5.0, 5.0), DVec3::new(500.0, 0.0, 0.0)];
+        let first = classify_brep_points(&a, &pts, 1e-6);
+        assert_eq!(first, [BrepPointClass::Inside, BrepPointClass::Outside, BrepPointClass::OnBoundary, BrepPointClass::Outside]);
+        std::fs::copy(&a, &b).unwrap();
+        assert_eq!(classify_brep_points(&b, &pts, 1e-6), first);
+        assert_eq!(classify_brep_points(&a, &pts, 1e-6), first);
+        // The same path, now a box from 10 to 20 in X.
+        brep_cache_invalidate_path(&a);
+        assert!(write_box_solid_brep(&a, DVec3::new(10.0, 0.0, 0.0), DVec3::new(20.0, 10.0, 10.0)));
+        brep_cache_invalidate_path(&a);
+        let moved = classify_brep_points(&a, &pts, 1e-6);
+        assert_eq!(moved, [BrepPointClass::Outside, BrepPointClass::Inside, BrepPointClass::OnBoundary, BrepPointClass::Outside]);
     }
 }

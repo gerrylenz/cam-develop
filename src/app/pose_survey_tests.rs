@@ -3186,3 +3186,47 @@ fn auto_plan_turns_a_baluster() {
         eprintln!("{} on {} ({:?})", o.name, f.name, f.kind);
     }
 }
+
+/// 2026-12-11: the sides of the baluster's square ends are planar faces
+/// (every edge convex, nothing rises over them), not pockets: the body's
+/// box is the square (±25 mm across the axis), not the reach of its turned
+/// faces' surfaces (±35.4 mm); the auto plan faces them.
+#[test]
+fn baluster_square_sides_are_planar_faces() {
+    let mut s = baluster_mounted();
+    let body = &s.document.as_ref().unwrap().bodies[0];
+    let bb = body.bounding_box.unwrap();
+    let c = bb.center();
+    // Axis along Y: across it X and Z.
+    let (hx, hz) = (0.5 * (bb.max.x - bb.min.x), 0.5 * (bb.max.z - bb.min.z));
+    assert!((hx - 25.0).abs() < 0.3 && (hz - 25.0).abs() < 0.3, "box {bb:?} (centre {c:?})");
+    let kinds: Vec<_> = s.cam_engine.features.iter().map(|f| (f.name.clone(), f.kind)).collect();
+    assert!(!kinds.iter().any(|(_, k)| *k == crate::cam::FeatureKind::Pocket), "{kinds:?}");
+    let sides = s
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| f.kind == crate::cam::FeatureKind::PlanarFace && f.orientation.y.abs() < 1e-6)
+        .count();
+    assert_eq!(sides, 8, "{kinds:?}");
+    crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let faced = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::FaceMilling).count();
+    assert_eq!(faced, 8, "{}", s.status);
+}
+
+/// 2026-12-11: the flats of the square ends are faced after the profile is
+/// turned — also from above, in the setup without rotation. The turning's
+/// material stays for the planning as for the guard (its tool axis turns),
+/// so the faces start at the material the guard counts (was: the plan's 3D
+/// rest read the bar as turned, the first layer took 1.7 mm at the chuck).
+#[test]
+fn baluster_flats_are_faced_after_turning() {
+    let mut s = baluster_mounted();
+    crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let faces: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::FaceMilling).collect();
+    assert_eq!(faces.len(), 8, "{}", s.status);
+    for o in faces {
+        assert!(o.toolpath_id.is_some_and(|id| s.cam.toolpaths.contains_key(&id)), "{}: {:?}", o.name, o.strategy_notes);
+    }
+}

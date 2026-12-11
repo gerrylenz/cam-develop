@@ -461,6 +461,9 @@ pub struct CamSession {
     pub rest_compare_colors: bool,
     /// M44c — part material along the display rays (cached per part + grid).
     part_dexels: Option<(PartDexelKey, std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>)>,
+    /// Rest material after the paths before one in the order, for the
+    /// motion check (collision scan, export): see [`RestPrefixCache`].
+    rest_prefix: RestPrefixCache,
     /// Max cell edge [mm] for RestVolume3D.
     pub rest3d_max_cell_mm: f64,
     /// Max cells per axis for RestVolume3D (Phase 12.8 profiles).
@@ -862,6 +865,7 @@ impl CamSession {
             live_rest: None,
             rest_compare_colors: true,
             part_dexels: None,
+            rest_prefix: RestPrefixCache::default(),
             rest3d_max_cell_mm: 2.0,
             rest3d_max_cells_per_axis: 128,
             rest3d: None,
@@ -2588,7 +2592,11 @@ impl CamSession {
                         .as_ref()
                         .map(|s| (s.size().x / self.heightfield_resolution as f64).max(0.2))
                         .unwrap_or(1.0);
-                    if use_rest && !pocket_rest_already_applied {
+                    // A turning tool axis (4-axis simultaneous) is no cut of
+                    // the field's one axis: its material stays, as for the
+                    // guard's prior cuts (else the next layers start below
+                    // material the guard still counts).
+                    if use_rest && !pocket_rest_already_applied && !tp.is_simultaneous() {
                         if let Some(hf) = rest_hf.as_mut() {
                             let profile =
                                 crate::cam::heightfield::RemovalProfile::from_tool(&job.tool);
@@ -2744,7 +2752,11 @@ impl CamSession {
                                 }
                             };
                             let before = footprint.as_ref().and_then(|(r, reach)| sample(vol, r, *reach));
-                            if let Some(path) = self.toolpaths.get(&id) {
+                            // A turning tool axis (4-axis simultaneous): its
+                            // material stays, as for the guard's prior cuts —
+                            // the faces after it start at the material the
+                            // guard counts.
+                            if let Some(path) = self.toolpaths.get(&id).filter(|p| !p.is_simultaneous()) {
                                 vol.apply_toolpath_append(
                                     path,
                                     1.0,
@@ -4125,11 +4137,8 @@ impl CamSession {
             .stock
             .as_ref()
             .ok_or_else(|| t!("session.rest_check_no_stock").to_string())?;
-        let mut state = RestMotionState::new(RestVolume3D::from_stock_ex(
-            stock,
-            self.rest3d_max_cell_mm,
-            self.rest3d_max_cells_per_axis.max(8),
-        ));
+        let cells = self.rest3d_max_cells_per_axis.max(8);
+        let fresh = || RestMotionState::new(RestVolume3D::from_stock_ex(stock, self.rest3d_max_cell_mm, cells));
         let current = engine.and_then(|e| {
             e.operations
                 .iter()
@@ -4147,6 +4156,7 @@ impl CamSession {
                 .position(|id| *id == current)
                 .map(|n| &engine.operation_order[..n])
                 .unwrap_or(&[]);
+            let mut carve: Vec<(&Toolpath, &CuttingToolSpec, DVec3)> = Vec::new();
             for id in before {
                 if self.outdated_ops.contains(id) {
                     continue;
@@ -4160,10 +4170,15 @@ impl CamSession {
                 ) else {
                     continue;
                 };
-                state.carve_path(tp, tool, op.approach.normalize_or_zero());
+                carve.push((tp, tool, op.approach.normalize_or_zero()));
             }
+            // The same paths before: the rest material carved once (the
+            // scan and the export check every path after the long ones).
+            let base = rest_base_key(stock, self.rest3d_max_cell_mm, cells);
+            let mut state = self.rest_prefix.after(base, &carve, fresh);
+            return Ok(state.check_path(path, tool, axis));
         }
-        Ok(state.check_path(path, tool, axis))
+        Ok(fresh().check_path(path, tool, axis))
     }
 
     /// Placement on the machine of the setup that runs `path_id`.
@@ -9471,6 +9486,99 @@ pub(crate) struct BodyBreps {
     /// Bodies moved in the scene whose B-Rep cannot be placed there.
     pub unplaced: std::collections::HashSet<crate::scene::object_id::BodyId>,
     _temps: Vec<tempfile::NamedTempFile>,
+}
+
+/// Rest material for the motion check after a run of earlier paths, kept
+/// by a fingerprint of the stock, the grid and every path carved (points,
+/// tool, axis): a check finds the longest run it knows and carves only the
+/// rest. A few states (the grid is at most 128³ cells).
+#[derive(Default)]
+pub(crate) struct RestPrefixCache {
+    states: std::sync::Mutex<Vec<(u64, crate::cam::rest_motion_check::RestMotionState)>>,
+}
+
+impl std::fmt::Debug for RestPrefixCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let n = self.states.lock().map(|s| s.len()).unwrap_or(0);
+        write!(f, "RestPrefixCache({n})")
+    }
+}
+
+/// States kept at most.
+const REST_PREFIX_MAX: usize = 12;
+
+impl RestPrefixCache {
+    /// The rest material after carving `paths` in order from `fresh()`.
+    fn after(
+        &self,
+        base: u64,
+        paths: &[(&Toolpath, &CuttingToolSpec, DVec3)],
+        fresh: impl FnOnce() -> crate::cam::rest_motion_check::RestMotionState,
+    ) -> crate::cam::rest_motion_check::RestMotionState {
+        use std::hash::{Hash, Hasher};
+        let mut keys = Vec::with_capacity(paths.len() + 1);
+        keys.push(base);
+        for (tp, tool, axis) in paths {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            keys.last().unwrap().hash(&mut h);
+            toolpath_fingerprint(tp).hash(&mut h);
+            format!("{tool:?}").hash(&mut h);
+            [axis.x.to_bits(), axis.y.to_bits(), axis.z.to_bits()].hash(&mut h);
+            keys.push(h.finish());
+        }
+        // Longest known run.
+        let found = {
+            let states = self.states.lock().unwrap_or_else(|e| e.into_inner());
+            (0..keys.len()).rev().find_map(|k| states.iter().find(|(key, _)| *key == keys[k]).map(|(_, st)| (k, st.clone())))
+        };
+        let (start, mut state) = found.unwrap_or_else(|| (0, fresh()));
+        if start == paths.len() {
+            return state;
+        }
+        for (k, (tp, tool, axis)) in paths.iter().enumerate().skip(start) {
+            state.carve_path(tp, tool, *axis);
+            // Each run's end is kept: the next path's check starts there.
+            let mut states = self.states.lock().unwrap_or_else(|e| e.into_inner());
+            if !states.iter().any(|(key, _)| *key == keys[k + 1]) {
+                if states.len() >= REST_PREFIX_MAX {
+                    states.remove(0);
+                }
+                states.push((keys[k + 1], state.clone()));
+            }
+        }
+        state
+    }
+}
+
+/// Hash of what carving a path depends on: every point's position, angle
+/// and motion.
+fn toolpath_fingerprint(tp: &Toolpath) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    tp.points.len().hash(&mut h);
+    for p in &tp.points {
+        [p.position.x.to_bits(), p.position.y.to_bits(), p.position.z.to_bits(), p.rotary_deg.map_or(u64::MAX, f64::to_bits)].hash(&mut h);
+        (p.motion == crate::cam::toolpath::MotionType::Feed).hash(&mut h);
+    }
+    tp.rotary.map(|w| format!("{w:?}")).hash(&mut h);
+    h.finish()
+}
+
+/// Hash of the stock and the grid the rest material starts from.
+fn rest_base_key(stock: &StockBox, cell_mm: f64, cells: usize) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (cell_mm.to_bits(), cells).hash(&mut h);
+    match &stock.shape {
+        crate::cam::stock::StockShape::Occupancy { bounds, nx, ny, nz, occupied } => {
+            format!("{bounds:?}").hash(&mut h);
+            (nx, ny, nz).hash(&mut h);
+            occupied.hash(&mut h);
+            format!("{:?} {} {}", stock.aabb, stock.margin, stock.bottom_flush).hash(&mut h);
+        }
+        _ => format!("{stock:?}").hash(&mut h),
+    }
+    h.finish()
 }
 
 /// Write the B-Rep of every body of `doc` in its scene pose (see [`BodyBreps`]).
