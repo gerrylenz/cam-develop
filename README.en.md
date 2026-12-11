@@ -28,6 +28,12 @@ German interface.
 *4th axis: clamp the shaft in the chuck → round stock → Auto-Plan → clear the
 mantle and mill the wrapped grooves and pocket, simulated with the axis turning.*
 
+![Baluster on the 4th axis: clamping, stock, Auto-Plan, profile turning, facing the square ends](docs/demo_baluster.gif)
+
+*Turned part on the 4th axis: clamp the baluster in the chuck → round stock →
+Auto-Plan → profile turning (roughing and finishing, the axis turning one way
+throughout) → facing the sides of the square ends.*
+
 One principle runs through the whole program: if a check cannot say for
 certain that a toolpath is fine, the toolpath is blocked. The program then
 states the reason instead of silently choosing a fallback.

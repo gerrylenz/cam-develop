@@ -25,6 +25,12 @@ LinuxCNC.
 *4. Achse: Welle ins Futter spannen → rundes Rohteil → Auto-Plan → Mantel
 abtragen und Nuten und Tasche abwickeln, Simulation mit drehender Achse.*
 
+![Baluster auf der 4. Achse: einspannen, Rohteil, Auto-Plan, Profil drehfräsen, Vierkante planfräsen](docs/demo_baluster.gif)
+
+*Drehteil auf der 4. Achse: Baluster ins Futter spannen → rundes Rohteil →
+Auto-Plan → Profil drehfräsen (schruppen und schlichten, die Achse dreht
+durchgehend in eine Richtung) → Seiten der Vierkante planfräsen.*
+
 Ein Grundsatz zieht sich durch das ganze Programm: Wenn eine Prüfung nicht
 sicher sagen kann, dass eine Bahn in Ordnung ist, wird sie gesperrt. Das
 Programm gibt dann den Grund an, statt still eine Ersatzlösung zu wählen.
