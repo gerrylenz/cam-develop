@@ -247,8 +247,9 @@ fn rest_display_mesh(
     mesh_id: MeshId,
     compare: bool,
     cache: &mut Option<(PartDexelKey, std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>)>,
+    part_compare: &mut PartCompareMeshes,
 ) -> (crate::cad::geometry::RenderMeshData, Option<Vec<[f32; 4]>>) {
-    let part = if compare { rest_part_dexels(rv, scene, cache) } else { None };
+    let part = if compare { rest_part_dexels(rv, scene, cache, part_compare) } else { None };
     build_rest_display_mesh(rv, mesh_id, part.as_deref())
 }
 
@@ -266,12 +267,56 @@ fn build_rest_display_mesh(
     }
 }
 
+/// Linear deflection [mm] of the part as the comparison sees it: well below
+/// [`REST_COMPARE_TOL_MM`], whatever the display tessellation (its chords lie
+/// up to its deflection off the surface and read as gouges).
+pub const COMPARE_DEFLECTION_MM: f64 = 0.01;
+
+/// M44c — the part for the target/actual comparison: each body tessellated
+/// from its B-Rep at [`COMPARE_DEFLECTION_MM`] (once, when first compared),
+/// in the body's coordinates like its display mesh.
+#[derive(Debug, Default)]
+pub struct PartCompareMeshes {
+    shapes: Vec<(crate::scene::object_id::BodyId, crate::cad::geometry::OcctShapeHandle)>,
+    fine: HashMap<crate::scene::object_id::BodyId, std::sync::Arc<Vec<[DVec3; 3]>>>,
+}
+
+impl PartCompareMeshes {
+    /// The bodies of a new model (the fine meshes are made when needed).
+    pub fn set_bodies(&mut self, doc: Option<&CadDocument>) {
+        self.shapes = doc.map(|d| d.bodies.iter().map(|b| (b.id, b.occt_shape.clone())).collect()).unwrap_or_default();
+        self.fine.clear();
+    }
+
+    /// The fine triangles of `body`; `None` without its B-Rep or when OCCT
+    /// cannot mesh it (then the display mesh stands in).
+    fn triangles(&mut self, body: crate::scene::object_id::BodyId) -> Option<std::sync::Arc<Vec<[DVec3; 3]>>> {
+        if let Some(t) = self.fine.get(&body) {
+            return Some(t.clone());
+        }
+        let handle = self.shapes.iter().find(|(b, _)| *b == body).map(|(_, h)| h).filter(|h| h.is_present())?;
+        let mesh = handle.to_shape().ok()?.mesh_with_tolerance(COMPARE_DEFLECTION_MM).ok()?;
+        let tris: Vec<[DVec3; 3]> = mesh
+            .indices
+            .chunks_exact(3)
+            .filter_map(|t| Some([*mesh.vertices.get(t[0])?, *mesh.vertices.get(t[1])?, *mesh.vertices.get(t[2])?]))
+            .collect();
+        if tris.is_empty() {
+            return None;
+        }
+        let tris = std::sync::Arc::new(tris);
+        self.fine.insert(body, tris.clone());
+        Some(tris)
+    }
+}
+
 /// M44c — the part's dexels on the ray grid of `rv` (cached); `None`
 /// without a workpiece.
 fn rest_part_dexels(
     rv: &RestVolume3D,
     scene: &Scene,
     cache: &mut Option<(PartDexelKey, std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>)>,
+    compare: &mut PartCompareMeshes,
 ) -> Option<std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>> {
     use crate::cam::rest_dexel_mesh as rm;
     let parts: Vec<_> = scene
@@ -281,7 +326,9 @@ fn rest_part_dexels(
         .filter_map(|o| {
             let mid = o.mesh_id?;
             let m = scene.render_meshes.get(&mid)?;
-            Some((o.id, mid, m))
+            // The fine mesh of its body; the display mesh without one.
+            let fine = o.cad_body_id.and_then(|b| compare.triangles(b));
+            Some((o.id, mid, m, fine))
         })
         .collect();
     if parts.is_empty() {
@@ -291,7 +338,10 @@ fn rest_part_dexels(
     let key = PartDexelKey {
         meshes: parts
             .iter()
-            .map(|(_, mid, m)| (*mid, m.vertices.len(), m.indices.len()))
+            .map(|(_, mid, m, fine)| match fine {
+                Some(t) => (*mid, t.len(), usize::MAX),
+                None => (*mid, m.vertices.len(), m.indices.len()),
+            })
             .collect(),
         dims: rv.dexel_dims(),
         bounds: [
@@ -307,11 +357,16 @@ fn rest_part_dexels(
         Some((k, p)) if *k == key => p.clone(),
         _ => {
             let mut tris = Vec::new();
-            for (oid, _, m) in &parts {
+            for (oid, _, m, fine) in &parts {
                 let w = scene.world_matrix(*oid).unwrap_or(glam::DMat4::IDENTITY);
-                for t in m.indices.chunks_exact(3) {
-                    let v = |i: u32| w.transform_point3(m.vertices[i as usize]);
-                    tris.push([v(t[0]), v(t[1]), v(t[2])]);
+                match fine {
+                    Some(t) => tris.extend(t.iter().map(|t| t.map(|p| w.transform_point3(p)))),
+                    None => {
+                        for t in m.indices.chunks_exact(3) {
+                            let v = |i: u32| w.transform_point3(m.vertices[i as usize]);
+                            tris.push([v(t[0]), v(t[1]), v(t[2])]);
+                        }
+                    }
                 }
             }
             let p = std::sync::Arc::new(rm::part_dexels(rv, &tris));
@@ -488,6 +543,8 @@ pub struct CamSession {
     pub rest_compare_colors: bool,
     /// M44c — part material along the display rays (cached per part + grid).
     part_dexels: Option<(PartDexelKey, std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>)>,
+    /// M44c — the part tessellated finely for the comparison.
+    pub part_compare: PartCompareMeshes,
     /// Rest material after the paths before one in the order, for the
     /// motion check (collision scan, export): see [`RestPrefixCache`].
     rest_prefix: RestPrefixCache,
@@ -896,6 +953,7 @@ impl CamSession {
             live_rest: None,
             rest_compare_colors: true,
             part_dexels: None,
+            part_compare: PartCompareMeshes::default(),
             rest_prefix: RestPrefixCache::default(),
             rest3d_max_cell_mm: 2.0,
             rest3d_max_cells_per_axis: 128,
@@ -6108,7 +6166,7 @@ impl CamSession {
             // The volume shares its storage (`Arc`): the copy is cheap, the
             // carving goes on in `live.vol`.
             let vol = live.vol.clone();
-            let part = if self.rest_compare_colors { rest_part_dexels(&vol, scene, &mut self.part_dexels) } else { None };
+            let part = if self.rest_compare_colors { rest_part_dexels(&vol, scene, &mut self.part_dexels, &mut self.part_compare) } else { None };
             let (tx, rx) = std::sync::mpsc::channel();
             let spawned = std::thread::Builder::new().name("rest-mesh".into()).spawn(move || {
                 let _ = tx.send(build_rest_display_mesh(&vol, mesh_id, part.as_deref()));
@@ -8375,6 +8433,7 @@ impl CamSession {
                     mesh_id,
                     self.rest_compare_colors,
                     &mut self.part_dexels,
+                    &mut self.part_compare,
                 );
                 colors = c;
                 (m, Some(r3.bounds), occ)

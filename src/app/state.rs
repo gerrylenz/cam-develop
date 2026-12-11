@@ -1046,6 +1046,8 @@ impl AppState {
         self.document = Some(document);
         self.scene = scene;
         let _ = self.cam.reset_for_new_document(&mut self.scene);
+        // The comparison colours measure against the B-Rep, finely meshed.
+        self.cam.part_compare.set_bodies(self.document.as_ref());
         self.stock_origin = None;
         self.cam_engine.clear();
         self.cam_engine.workpiece_xy = glam::DVec2::ZERO;

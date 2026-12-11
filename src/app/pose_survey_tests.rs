@@ -3319,3 +3319,37 @@ fn playback_carries_the_live_material_into_the_next_operation() {
     eprintln!("removed: live {live:.1} exact {exact:.1}");
     assert!(exact > 1.0 && (exact - live).abs() <= 0.02 * exact, "live {live:.1} exact {exact:.1}");
 }
+
+/// 2026-12-11: the comparison colours measure against the part meshed from
+/// its B-Rep at 0.01 mm, not against the display mesh (0.2 mm here, whose
+/// chords off the curved profile read as gouges up to 0.16 mm): the finished
+/// baluster profile shows no gouge (it showed ~2 % of its rays red).
+#[test]
+fn turned_baluster_shows_no_false_gouge() {
+    let mut s = baluster_mounted_with(2.0, 40.0);
+    crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    s.cam.show_remaining_mesh = true;
+    s.cam.rest_compare_colors = true;
+    let order: Vec<_> = s.cam.toolpaths_for_playback(&s.cam_engine).into_iter().map(|(id, _)| id).collect();
+    // After the finishing (the second turning path).
+    s.select_toolpath_gui(order[1]);
+    s.cam.playback.progress = 1.0;
+    s.cam.playback.playing = false;
+    let _ = s.cam.sync_heightfield(&mut s.scene);
+    let _ = s.cam.push_remaining_mesh(&mut s.scene);
+    let red = |s: &AppState| {
+        let mid = s.cam.remaining_mesh_id_public().unwrap();
+        let c = &s.scene.mesh_colors[&mid];
+        let gouge = crate::cam::rest_dexel_mesh::class_color(crate::cam::rest_dexel_mesh::class::GOUGE);
+        (c.iter().filter(|x| **x == gouge).count(), c.len())
+    };
+    let (fine, n) = red(&s);
+    // The old way for comparison: the display mesh.
+    s.cam.part_compare.set_bodies(None);
+    let _ = s.cam.push_remaining_mesh(&mut s.scene);
+    let (coarse, _) = red(&s);
+    eprintln!("red vertices: fine B-Rep mesh {fine}, display mesh {coarse} of {n}");
+    assert!(coarse > 1000, "the display mesh shows the false gouges ({coarse})");
+    assert!(fine * 100 < coarse, "fine {fine} vs display {coarse}");
+}
