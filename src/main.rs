@@ -17,6 +17,9 @@ use std::path::PathBuf;
 fn main() {
     i18n::init();
     // Child process: OCCT import isolated from the GUI.
+    if let Some((dxf, out, thickness)) = parse_dxf_worker_args() {
+        cad::dxf::run_worker(dxf, out, thickness);
+    }
     if let Some((step, out, tol, pose)) = parse_import_worker_args() {
         cad::import_worker::run_worker(step, out, tol, pose);
     }
@@ -428,6 +431,18 @@ fn parse_import_worker_args() -> Option<(PathBuf, PathBuf, f64, Option<glam::DMa
     let tol: f64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(0.1);
     let pose = args.next().and_then(|s| crate::cad::import_worker::parse_pose_arg(&s));
     Some((step, out, tol, pose))
+}
+
+/// `--dxf-worker <in.dxf> <out.step> <thickness>`: DXF plate child process.
+fn parse_dxf_worker_args() -> Option<(PathBuf, PathBuf, f64)> {
+    let mut args = std::env::args().skip(1);
+    if args.next()? != "--dxf-worker" {
+        return None;
+    }
+    let dxf = PathBuf::from(args.next()?);
+    let out = PathBuf::from(args.next()?);
+    let thickness = args.next()?.parse().ok()?;
+    Some((dxf, out, thickness))
 }
 
 fn parse_self_test_import() -> Option<PathBuf> {

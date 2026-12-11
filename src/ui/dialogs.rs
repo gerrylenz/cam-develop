@@ -12,6 +12,17 @@ pub fn pick_step_file() -> Option<PathBuf> {
         .pick_file()
 }
 
+/// Native file picker for a model: STEP or a DXF drawing (becomes a plate).
+pub fn pick_model_file() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .add_filter(t!("dialogs.cad_files"), &["step", "stp", "dxf", "STEP", "STP", "DXF"])
+        .add_filter("STEP", &["step", "stp", "STEP", "STP"])
+        .add_filter("DXF", &["dxf", "DXF"])
+        .add_filter(t!("dialogs.all_files"), &["*"])
+        .set_title(t!("dialogs.open_model"))
+        .pick_file()
+}
+
 /// Native file picker for toolpaths (G-code / XYZ tables).
 pub fn pick_toolpath_file() -> Option<PathBuf> {
     rfd::FileDialog::new()

@@ -3353,3 +3353,49 @@ fn turned_baluster_shows_no_false_gouge() {
     assert!(coarse > 1000, "the display mesh shows the false gouges ({coarse})");
     assert!(fine * 100 < coarse, "fine {fine} vs display {coarse}");
 }
+
+/// 2026-12-11: a DXF drawing becomes a plate — an outline with round
+/// corners (polyline bulges), a Ø10 circle and a rectangular cut-out give a
+/// 12 mm plate whose outline is the outer contour, the circle a hole, and
+/// the plan makes paths for them (the through cut-out waits for a
+/// sacrificial plate, as on any part).
+#[test]
+fn dxf_plate_is_recognised_and_planned() {
+    // 120 × 80 with R5 corners as one closed LWPOLYLINE.
+    let b = (std::f64::consts::PI / 8.0).tan();
+    let v = [
+        (5.0, 0.0, 0.0), (115.0, 0.0, b), (120.0, 5.0, 0.0), (120.0, 75.0, b),
+        (115.0, 80.0, 0.0), (5.0, 80.0, b), (0.0, 75.0, 0.0), (0.0, 5.0, b),
+    ];
+    let mut e = String::from("0\nLWPOLYLINE\n8\n0\n90\n8\n70\n1\n");
+    for (x, y, bulge) in v {
+        e += &format!("10\n{x}\n20\n{y}\n42\n{bulge}\n");
+    }
+    e += "0\nCIRCLE\n8\n0\n10\n30\n20\n40\n40\n5\n";
+    for (a, c) in [((70.0, 25.0), (100.0, 25.0)), ((100.0, 25.0), (100.0, 55.0)), ((100.0, 55.0), (70.0, 55.0)), ((70.0, 55.0), (70.0, 25.0))] {
+        e += &format!("0\nLINE\n8\n0\n10\n{}\n20\n{}\n11\n{}\n21\n{}\n", a.0, a.1, c.0, c.1);
+    }
+    let text = format!("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{e}0\nENDSEC\n0\nEOF\n");
+    let dir = tempfile::tempdir().unwrap();
+    let dxf = dir.path().join("platte.dxf");
+    std::fs::write(&dxf, text).unwrap();
+    let drawing = crate::cad::dxf::read_dxf(&dxf).unwrap();
+    assert_eq!((drawing.regions.len(), drawing.hole_count()), (1, 2));
+    let step = crate::cad::dxf::plate_step_path(&dxf, 12.0);
+    opencascade::primitives::Shape::write_all_step(&crate::cad::dxf::plate_shapes(&drawing, 12.0).unwrap(), &step).unwrap();
+    let mut s = load(&step, None).unwrap();
+    let kinds: Vec<_> = s.cam_engine.features.iter().map(label).collect();
+    let outer = s.cam_engine.features.iter().find(|f| f.is_outer_part_contour()).unwrap_or_else(|| panic!("no outer contour: {kinds:?}"));
+    assert!((outer.dimensions.depth - 12.0).abs() < 0.05, "{}", outer.dimensions.depth);
+    assert!(
+        s.cam_engine.features.iter().any(|f| f.kind == FeatureKind::Hole && (f.dimensions.primary - 10.0).abs() < 0.05),
+        "no Ø10 hole: {kinds:?}"
+    );
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    }
+    let made = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).count();
+    eprintln!("features {kinds:?}, ops with paths {made}/{}", s.cam_engine.operations.len());
+    assert!(made >= 2, "ops {:?}", s.cam_engine.operations.iter().map(|o| (&o.name, &o.strategy_notes)).collect::<Vec<_>>());
+}

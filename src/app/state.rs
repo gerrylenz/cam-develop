@@ -99,6 +99,11 @@ pub struct AppState {
     /// After an import: a shaft found, „auf die 4. Achse spannen?“ is asked
     /// (`ui::error_modal::show_mount_offer`).
     pub mount_offer: Option<MountOffer>,
+    /// A DXF drawing was opened: the plate dialog asks for the thickness
+    /// (`ui::error_modal::show_dxf_import`).
+    pub dxf_import: Option<DxfImport>,
+    /// Plate thickness last used for a DXF [mm].
+    pub dxf_thickness: f64,
     pub mount_flip: bool,
     /// „Futter ausrichten“: the chuck is moved with the 3-axis gizmo.
     pub chuck_align: bool,
@@ -203,6 +208,8 @@ impl AppState {
             test_part_on_axis: false,
             mount_clamp_len: 0.0,
             mount_offer: None,
+            dxf_import: None,
+            dxf_thickness: 10.0,
             mount_flip: false,
             chuck_align: false,
             sim_turn: Default::default(),
@@ -1124,6 +1131,15 @@ pub fn translate_workpiece_xy(
     cam_engine.workpiece_xy += glam::DVec2::new(dx, dy);
 }
 
+
+/// A DXF drawing waiting for its plate thickness.
+#[derive(Debug, Clone)]
+pub struct DxfImport {
+    pub path: std::path::PathBuf,
+    pub drawing: crate::cad::dxf::DxfDrawing,
+    /// Where the plate STEP goes ([`crate::cad::dxf::plate_dir`]).
+    pub target_dir: std::path::PathBuf,
+}
 
 /// The question after importing a shaft: clamp it on the rotary axis?
 #[derive(Debug, Clone, Copy, PartialEq)]

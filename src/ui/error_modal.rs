@@ -83,6 +83,57 @@ pub fn show_rerecognize_confirm(ctx: &egui::Context, state: &mut AppState) {
     }
 }
 
+/// The DXF plate dialog: drawing summary and thickness. `Some(Some(t))` =
+/// load with thickness `t`, `Some(None)` = cancelled, `None` = still open.
+pub fn show_dxf_import(ctx: &egui::Context, state: &mut AppState) -> Option<Option<f64>> {
+    let d = state.dxf_import.as_ref()?;
+    let mut answer = None;
+    let mut thickness = state.dxf_thickness;
+    let target = d.target_dir.join(crate::cad::dxf::plate_file_name(&d.path, thickness));
+    egui::Window::new(t!("dxf.title"))
+        .id(egui::Id::new("dxf_import"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            let name = d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            ui.label(t!("dxf.file", name = name));
+            if let Some((lo, hi)) = d.drawing.extent {
+                ui.label(t!("dxf.size", w = format!("{:.2}", hi.x - lo.x), h = format!("{:.2}", hi.y - lo.y)));
+            }
+            ui.label(match d.drawing.unit {
+                Some(u) => t!("dxf.unit", unit = u),
+                None => t!("dxf.unit_missing").to_string(),
+            });
+            ui.label(t!("dxf.pieces", n = d.drawing.regions.len(), holes = d.drawing.hole_count()));
+            if d.drawing.open_chains > 0 {
+                ui.colored_label(egui::Color32::from_rgb(220, 160, 40), t!("dxf.open_chains", n = d.drawing.open_chains));
+            }
+            if !d.drawing.skipped.is_empty() {
+                let list: Vec<String> = d.drawing.skipped.iter().map(|(k, n)| format!("{k} ×{n}")).collect();
+                ui.label(t!("dxf.skipped", list = list.join(", ")));
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(t!("dxf.thickness"));
+                ui.add(egui::DragValue::new(&mut thickness).range(0.1..=500.0).speed(0.1).suffix(" mm"));
+            });
+            ui.label(egui::RichText::new(t!("dxf.explain")).small());
+            ui.label(egui::RichText::new(t!("dxf.target", path = target.display())).small());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(t!("dxf.import")).clicked() {
+                    answer = Some(Some(thickness));
+                }
+                if ui.button(t!("dxf.cancel")).clicked() {
+                    answer = Some(None);
+                }
+            });
+        });
+    state.dxf_thickness = thickness;
+    answer
+}
+
 /// After importing a shaft: clamp it on the rotary axis? `Some(answer)`
 /// once answered (the caller takes `state.mount_offer`).
 pub fn show_mount_offer(ctx: &egui::Context, state: &mut AppState) -> Option<bool> {

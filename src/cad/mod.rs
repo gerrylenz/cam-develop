@@ -15,6 +15,7 @@
 //! - Kernel trait: [`kernel::CadKernel`] (austauschbar).
 
 pub mod assembly;
+pub mod dxf;
 #[cfg(test)]
 mod edge_lines_tests;
 pub mod geometry;

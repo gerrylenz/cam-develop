@@ -1538,6 +1538,47 @@ impl CamApplication {
         }
     }
 
+    /// A DXF drawing: read it and ask for the plate thickness.
+    fn open_dxf(&mut self, path: std::path::PathBuf) {
+        match crate::cad::dxf::read_dxf(&path) {
+            Ok(drawing) => {
+                let target_dir = crate::cad::dxf::plate_dir(&path);
+                self.state.dxf_import = Some(crate::app::state::DxfImport { path, drawing, target_dir });
+            }
+            Err(e) => {
+                self.state.status = t!("app.import_failed", message = &e);
+                self.state.error = Some(e);
+                self.state.show_error_modal = true;
+            }
+        }
+    }
+
+    /// DXF → plate STEP (child process) → the usual import of that STEP.
+    fn start_dxf_import(&mut self, dxf: std::path::PathBuf, thickness: f64) {
+        if self.importing {
+            return;
+        }
+        self.import_pose = None;
+        self.import_note = None;
+        self.importing = true;
+        self.state.error = None;
+        self.state.show_error_modal = false;
+        self.state.status = t!("dxf.making", path = dxf.display());
+        let tolerance = self.state.tessellation_tolerance;
+        let (tx, rx) = mpsc::channel();
+        self.import_rx = Some(rx);
+        thread::spawn(move || {
+            let msg = match crate::cad::dxf::plate_via_subprocess(&dxf, thickness) {
+                Ok(path) => match import_worker::import_via_subprocess_posed(&path, tolerance, None) {
+                    Ok((document, scene, duration)) => ImportMsg::Done { document, scene, duration, path },
+                    Err(err) => ImportMsg::Failed { message: err.to_string() },
+                },
+                Err(message) => ImportMsg::Failed { message },
+            };
+            let _ = tx.send(msg);
+        });
+    }
+
     /// Waiter thread only — OCCT runs exclusively in the child process.
     fn start_import(&mut self, path: std::path::PathBuf) {
         self.start_import_posed(path, None, None);
@@ -1858,7 +1899,11 @@ impl CamApplication {
     /// Imports, auto-plan, demos and auto-exit queued from the command line / UI.
     fn frame_pending_jobs(&mut self, ctx: &egui::Context) {
         if let Some(path) = self.pending_open.take() {
-            self.start_import(path);
+            if is_dxf(&path) {
+                self.open_dxf(path);
+            } else {
+                self.start_import(path);
+            }
         }
         if !self.importing {
             if let Some((path, pose, note)) = self.state.pending_reimport.take() {
@@ -2401,6 +2446,14 @@ impl CamApplication {
         );
         error_modal::show(ctx, &mut self.state);
         error_modal::show_rerecognize_confirm(ctx, &mut self.state);
+        if let Some(thickness) = error_modal::show_dxf_import(ctx, &mut self.state) {
+            if let Some(d) = self.state.dxf_import.take() {
+                if let Some(t) = thickness {
+                    self.state.dxf_thickness = t;
+                    self.start_dxf_import(d.path, t);
+                }
+            }
+        }
         if let Some(yes) = error_modal::show_mount_offer(ctx, &mut self.state) {
             let offer = self.state.mount_offer.take();
             if yes {
@@ -2638,4 +2691,9 @@ fn save_color_image_ppm(
         out.push(px.b());
     }
     std::fs::write(path, out)
+}
+
+/// A DXF drawing (by extension).
+fn is_dxf(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dxf"))
 }

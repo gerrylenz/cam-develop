@@ -21,6 +21,10 @@ use std::path::PathBuf;
 /// File dialogs a command may open. The app uses [`NativeDialogs`].
 pub trait FileDialogs {
     fn pick_step(&mut self) -> Option<PathBuf>;
+    /// A model to open: STEP or DXF.
+    fn pick_model(&mut self) -> Option<PathBuf> {
+        self.pick_step()
+    }
     fn pick_toolpath(&mut self) -> Option<PathBuf>;
     fn save_toolpath(&mut self) -> Option<PathBuf>;
     fn save_collision_report(&mut self) -> Option<PathBuf>;
@@ -38,6 +42,9 @@ pub struct NativeDialogs;
 impl FileDialogs for NativeDialogs {
     fn pick_step(&mut self) -> Option<PathBuf> {
         crate::ui::dialogs::pick_step_file()
+    }
+    fn pick_model(&mut self) -> Option<PathBuf> {
+        crate::ui::dialogs::pick_model_file()
     }
     fn confirm(&mut self, question: &str) -> bool {
         rfd::MessageDialog::new()
@@ -358,7 +365,7 @@ fn zoom_to(state: &mut AppState, bb: Aabb, msg: &str) {
 
 fn r_open_step(state: &mut AppState, ctx: &mut CommandCtx) {
     let _ = state;
-    if let Some(path) = ctx.dialogs.pick_step() {
+    if let Some(path) = ctx.dialogs.pick_model() {
         ctx.requests.push(UiRequest::OpenStep(path));
     }
 }
