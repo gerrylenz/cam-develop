@@ -535,8 +535,9 @@ impl CadGpuRenderer {
             let Some(mesh) = scene.render_meshes.get(&id) else {
                 continue;
             };
-            let lines = triangle_edge_lines(&mesh.indices);
-            let plan = plan_mesh_gpu_upload(mesh.vertices.len(), mesh.indices.len(), lines.len());
+            // Line count = 2 per triangle edge; the lines themselves only for
+            // a mesh being uploaded (not for every mesh at every sync).
+            let plan = plan_mesh_gpu_upload(mesh.vertices.len(), mesh.indices.len(), mesh.indices.len() * 2);
             match plan {
                 MeshGpuUploadPlan::SkipEmpty => {
                     // Valid empty state: drop any stale GPU resource; never create size-0 buffers.
@@ -552,6 +553,7 @@ impl CadGpuRenderer {
                     }
                 }
             }
+            let lines = triangle_edge_lines(&mesh.indices);
             let verts = to_gpu_vertices_colored(
                 &mesh.vertices,
                 &mesh.normals,

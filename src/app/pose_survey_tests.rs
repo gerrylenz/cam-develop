@@ -3279,3 +3279,37 @@ fn baluster_program_with_endless_axis() {
     assert!(angles.len() >= 3, "{turns:?}");
     assert!(angles.windows(2).all(|w| (w[1] - w[0]).abs() <= 180.0 + 1e-6), "{turns:?}");
 }
+
+/// 2026-12-11: playback running on into the next operation keeps the
+/// material carved so far (no rebuild of every path before it — 9–19 s per
+/// switch on the baluster); paused, the exact rebuild agrees with it.
+#[test]
+fn playback_carries_the_live_material_into_the_next_operation() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let mut s = load(&p, None).unwrap();
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    s.cam.show_remaining_mesh = true;
+    let order: Vec<_> = s.cam.toolpaths_for_playback(&s.cam_engine).into_iter().map(|(id, _)| id).collect();
+    assert!(order.len() >= 3, "{}", s.status);
+    s.select_toolpath_gui(order[1]);
+    s.cam.playback.playing = true;
+    s.cam.playback.progress = 0.5;
+    let _ = s.cam.sync_heightfield(&mut s.scene);
+    s.cam.playback.progress = 1.0;
+    let _ = s.cam.sync_heightfield(&mut s.scene);
+    s.play_next_operation();
+    assert_eq!(s.cam.active_toolpath, Some(order[2]));
+    assert!(s.cam.playback.playing);
+    assert_eq!(s.cam.live_rest_progress(), Some(0.0), "the live copy goes on");
+    s.cam.playback.progress = 0.6;
+    let _ = s.cam.sync_heightfield(&mut s.scene);
+    let live = s.cam.live_rest_volume().unwrap().removed_volume_mm3();
+    s.cam.playback.playing = false;
+    let _ = s.cam.sync_heightfield(&mut s.scene);
+    assert!(s.cam.live_rest_progress().is_none());
+    let exact = s.cam.rest3d.as_ref().unwrap().removed_volume_mm3();
+    eprintln!("removed: live {live:.1} exact {exact:.1}");
+    assert!(exact > 1.0 && (exact - live).abs() <= 0.02 * exact, "live {live:.1} exact {exact:.1}");
+}

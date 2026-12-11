@@ -724,6 +724,34 @@ impl RestVolume3D {
         out
     }
 
+    /// A copy with `k` display rays per cell and axis: its rays are the
+    /// current ones at the same centres (`k` divides the current count by an
+    /// odd factor), so the display is coarser and its mesh a fraction of the
+    /// size — live removal while playing. Otherwise an unchanged copy.
+    pub fn with_display_rays(&self, k: usize) -> Self {
+        let k0 = self.dexel_k;
+        if k == 0 || k >= k0 || k0 % k != 0 || (k0 / k) % 2 == 0 {
+            return self.clone();
+        }
+        let (step, fnx0) = (k0 / k, self.nx * k0);
+        let off = step / 2;
+        let (fnx, fny) = (self.nx * k, self.ny * k);
+        let mut dexels = Vec::with_capacity(fnx * fny);
+        let mut tops = Vec::with_capacity(fnx * fny);
+        for fy in 0..fny {
+            for fx in 0..fnx {
+                let i0 = (fx * step + off) + (fy * step + off) * fnx0;
+                dexels.push(self.dexels[i0].clone());
+                tops.push(self.dexel_top[i0]);
+            }
+        }
+        let mut v = self.clone();
+        v.dexels = Arc::new(dexels);
+        v.dexel_top = Arc::new(tops);
+        v.dexel_k = k;
+        v
+    }
+
     /// M44: display ray grid size (`nx·k`, `ny·k`).
     pub fn dexel_dims(&self) -> (usize, usize) {
         (self.nx * self.dexel_k, self.ny * self.dexel_k)
@@ -2432,6 +2460,27 @@ mod tests {
             },
             0.0,
         )
+    }
+
+    /// 2026-12-11: the coarse copy for live playback keeps the fine rays at
+    /// the same centres (every third of 9 per cell), so its tops agree.
+    #[test]
+    fn coarse_display_rays_are_the_fine_ones_at_their_centres() {
+        let mut v = RestVolume3D::from_stock_ex(&box_stock(), 2.0, 48);
+        assert_eq!(v.dexel_k, DEXEL_RAYS_PER_CELL);
+        v.carve_flat_cylinder(dvec3(13.3, 21.7, 12.0), DVec3::Z, 6.2, 20.0);
+        let c = v.with_display_rays(DEXEL_RAYS_PER_CELL_COARSE);
+        assert_eq!(c.dexel_dims(), (v.nx * 3, v.ny * 3));
+        let (dx, dy) = c.dexel_cell_size();
+        let (fnx, fny) = c.dexel_dims();
+        for fy in 0..fny {
+            for fx in 0..fnx {
+                let (x, y) = (v.bounds.min.x + (fx as f64 + 0.5) * dx, v.bounds.min.y + (fy as f64 + 0.5) * dy);
+                assert_eq!(c.dexel_top_at(x, y), v.dexel_top_at(x, y), "ray ({fx}, {fy})");
+            }
+        }
+        // Not a coarser odd divisor: unchanged.
+        assert_eq!(v.with_display_rays(2).dexel_dims(), v.dexel_dims());
     }
 
     /// The swept tilted cylinder clears the cells the same cylinder stamped

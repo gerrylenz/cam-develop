@@ -248,10 +248,32 @@ fn rest_display_mesh(
     compare: bool,
     cache: &mut Option<(PartDexelKey, std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>)>,
 ) -> (crate::cad::geometry::RenderMeshData, Option<Vec<[f32; 4]>>) {
+    let part = if compare { rest_part_dexels(rv, scene, cache) } else { None };
+    build_rest_display_mesh(rv, mesh_id, part.as_deref())
+}
+
+/// The display mesh of `rv`, coloured by the comparison with the part when
+/// `part` is given (no scene access: also built off the UI thread).
+fn build_rest_display_mesh(
+    rv: &RestVolume3D,
+    mesh_id: MeshId,
+    part: Option<&crate::cam::rest_dexel_mesh::PartDexels>,
+) -> (crate::cad::geometry::RenderMeshData, Option<Vec<[f32; 4]>>) {
     use crate::cam::rest_dexel_mesh as rm;
-    if !compare {
-        return (rv.to_render_mesh(mesh_id), None);
+    match part {
+        None => (rv.to_render_mesh(mesh_id), None),
+        Some(part) => rm::build_compared(rv, mesh_id, rm::ray_classes(rv, part, REST_COMPARE_TOL_MM)),
     }
+}
+
+/// M44c — the part's dexels on the ray grid of `rv` (cached); `None`
+/// without a workpiece.
+fn rest_part_dexels(
+    rv: &RestVolume3D,
+    scene: &Scene,
+    cache: &mut Option<(PartDexelKey, std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>)>,
+) -> Option<std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>> {
+    use crate::cam::rest_dexel_mesh as rm;
     let parts: Vec<_> = scene
         .objects
         .iter()
@@ -263,7 +285,7 @@ fn rest_display_mesh(
         })
         .collect();
     if parts.is_empty() {
-        return (rv.to_render_mesh(mesh_id), None);
+        return None;
     }
     let b = rv.bounds;
     let key = PartDexelKey {
@@ -297,9 +319,11 @@ fn rest_display_mesh(
             p
         }
     };
-    let classes = rm::ray_classes(rv, &part, REST_COMPARE_TOL_MM);
-    rm::build_compared(rv, mesh_id, classes)
+    Some(part)
 }
+
+/// A display mesh being built off the UI thread (live removal while playing).
+type PendingRestMesh = std::sync::mpsc::Receiver<(crate::cad::geometry::RenderMeshData, Option<Vec<[f32; 4]>>)>;
 
 /// M44c — material of the rest object: neutral white under comparison colours.
 fn set_rest_colors(scene: &mut Scene, oid: Option<CadObjectId>, mesh_id: MeshId, colors: Option<Vec<[f32; 4]>>) {
@@ -322,7 +346,7 @@ fn set_rest_colors(scene: &mut Scene, oid: Option<CadObjectId>, mesh_id: MeshId,
 }
 
 /// M43c — display-only rest volume carved along during playback.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct LiveRest {
     vol: RestVolume3D,
     path: ToolpathId,
@@ -331,6 +355,9 @@ struct LiveRest {
     progress: f64,
     dirty: bool,
     last_mesh: Option<Instant>,
+    /// The display mesh being built in the background: the tool keeps
+    /// moving while a large rest mesh (millions of vertices) is made.
+    pending: Option<PendingRestMesh>,
 }
 
 #[derive(Debug, Default)]
@@ -4816,7 +4843,7 @@ impl CamSession {
             return;
         };
         self.active_toolpath = Some(id);
-        let Some(path) = self.toolpaths.get(&id).cloned() else {
+        let Some(path) = self.toolpaths.get(&id) else {
             self.playback.playing = false;
             return;
         };
@@ -4824,7 +4851,7 @@ impl CamSession {
             self.playback.playing = false;
             return;
         }
-        self.playback.tick(&path, dt);
+        self.playback.tick(path, dt);
     }
 
     /// Switch active tool when pose T matches a tool pocket (Phase 35).
@@ -5994,7 +6021,10 @@ impl CamSession {
             if !base_ok {
                 self.rebuild_heightfield(false);
             }
-            let Some(vol) = self.rest3d.clone() else {
+            // Coarse rays while playing: the fine mesh (millions of
+            // vertices) cannot be rebuilt and uploaded several times a second;
+            // the pause shows the exact, fine one again.
+            let Some(vol) = self.rest3d.as_ref().map(|v| v.with_display_rays(crate::cam::rest_volume3d::DEXEL_RAYS_PER_CELL_COARSE)) else {
                 self.live_rest = None;
                 return false;
             };
@@ -6005,9 +6035,10 @@ impl CamSession {
                 progress: self.heightfield_progress_cached.min(progress),
                 dirty: true,
                 last_mesh: None,
+                pending: None,
             });
         }
-        let Some(path) = self.toolpaths.get(&active).cloned() else {
+        let Some(path) = self.toolpaths.get(&active) else {
             return false;
         };
         let radius = self.toolpath_tool_radius.get(&active).copied().unwrap_or(5.0);
@@ -6031,28 +6062,55 @@ impl CamSession {
         };
         if progress > live.progress {
             live.vol
-                .apply_toolpath_range(&path, live.progress, progress, radius, axis, profile, flute);
+                .apply_toolpath_range(path, live.progress, progress, radius, axis, profile, flute);
             live.progress = progress;
             live.dirty = true;
         }
-        let due = live
-            .last_mesh
-            .is_none_or(|t| t.elapsed().as_secs_f64() * 1000.0 >= LIVE_REST_MESH_INTERVAL_MS);
-        if !(live.dirty || restart) || !due {
-            return false;
-        }
-        live.dirty = false;
-        live.last_mesh = Some(Instant::now());
         let (Some(mesh_id), Some(oid)) = (self.remaining_mesh_id, self.remaining_object) else {
             return false;
         };
-        let (mesh, colors) = rest_display_mesh(
-            &live.vol,
-            scene,
-            mesh_id,
-            self.rest_compare_colors,
-            &mut self.part_dexels,
-        );
+        // A mesh built in the background: shown when ready; until then the
+        // tool moves on over the last one.
+        let mut built = None;
+        if let Some(rx) = live.pending.as_ref() {
+            match rx.try_recv() {
+                Ok(m) => {
+                    live.pending = None;
+                    built = Some(m);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => live.pending = None,
+            }
+        }
+        if built.is_none() {
+            let due = live
+                .last_mesh
+                .is_none_or(|t| t.elapsed().as_secs_f64() * 1000.0 >= LIVE_REST_MESH_INTERVAL_MS);
+            if !(live.dirty || restart) || !due {
+                return false;
+            }
+            live.dirty = false;
+            live.last_mesh = Some(Instant::now());
+            // The volume shares its storage (`Arc`): the copy is cheap, the
+            // carving goes on in `live.vol`.
+            let vol = live.vol.clone();
+            let part = if self.rest_compare_colors { rest_part_dexels(&vol, scene, &mut self.part_dexels) } else { None };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let spawned = std::thread::Builder::new().name("rest-mesh".into()).spawn(move || {
+                let _ = tx.send(build_rest_display_mesh(&vol, mesh_id, part.as_deref()));
+            });
+            match spawned {
+                Ok(_) => {
+                    live.pending = Some(rx);
+                    return false;
+                }
+                // No thread: build here.
+                Err(_) => built = Some(build_rest_display_mesh(&live.vol, mesh_id, None)),
+            }
+        }
+        let Some((mesh, colors)) = built else {
+            return false;
+        };
         scene.render_meshes.insert(mesh_id, mesh);
         set_rest_colors(scene, Some(oid), mesh_id, colors);
         if let Some(obj) = scene.get_mut(oid) {
@@ -6060,6 +6118,48 @@ impl CamSession {
         }
         self.remaining_mesh_gpu_dirty = true;
         true
+    }
+
+    /// Playback runs on from the end of the active path: the live display
+    /// copy, carved to the path's end, stays as the material the next path
+    /// of the plan starts from — no exact rebuild of every path before it
+    /// (seconds per switch on a turned part). False when there is no such
+    /// copy (then the next path is built as usual).
+    pub fn finish_live_rest(&mut self) -> bool {
+        let Some(active) = self.active_toolpath else {
+            return false;
+        };
+        let ok = self.playback_cumulative
+            && self.live_rest.as_ref().is_some_and(|l| l.path == active && l.cumulative);
+        let Some(path) = self.toolpaths.get(&active).filter(|_| ok) else {
+            return false;
+        };
+        let radius = self.toolpath_tool_radius.get(&active).copied().unwrap_or(5.0);
+        let profile = self.toolpath_removal_profile.get(&active).copied().unwrap_or(RemovalProfile::FlatEnd);
+        let axis = self.toolpath_frames.get(&active).map(|f| f.z).unwrap_or(DVec3::Z);
+        let flute = self.toolpath_flute_length.get(&active).copied().unwrap_or_else(|| (radius * 4.0).max(8.0));
+        let Some(live) = self.live_rest.as_mut() else {
+            return false;
+        };
+        if live.progress < 1.0 {
+            live.vol.apply_toolpath_range(path, live.progress, 1.0, radius, axis, profile, flute);
+            live.progress = 1.0;
+            live.dirty = true;
+        }
+        true
+    }
+
+    /// After [`Self::finish_live_rest`] and the switch to the next path
+    /// (active now): the live copy goes on from its start.
+    pub fn continue_live_rest(&mut self) {
+        let Some(active) = self.active_toolpath else {
+            return;
+        };
+        if let Some(live) = self.live_rest.as_mut() {
+            live.path = active;
+            live.progress = 0.0;
+            live.dirty = true;
+        }
     }
 
     #[cfg(test)]

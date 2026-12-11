@@ -122,6 +122,14 @@ fn m43_live_rest_while_playing_then_exact_on_pause() {
         }
         worst_ms = worst_ms.max(t.elapsed().as_secs_f64() * 1000.0);
     }
+    // The mesh is built in the background: it comes within a few frames.
+    let t_wait = Instant::now();
+    while updates == 0 && t_wait.elapsed().as_secs_f64() < 30.0 {
+        if cam.sync_heightfield(&mut scene) {
+            updates += 1;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     eprintln!("M43c worst frame {worst_ms:.1} ms, mesh updates {updates}");
     assert!(updates >= 1, "live display must update while playing");
     assert_eq!(cam.live_rest_progress(), Some(0.7));

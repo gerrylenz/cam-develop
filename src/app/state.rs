@@ -575,6 +575,12 @@ impl AppState {
     /// Restmesh and marks GPU dirty. Tests must call this (not only session APIs)
     /// to prove interactive GUI frame switching.
     pub fn select_operation_gui(&mut self, op_id: OperationId) -> Option<FrameSyncSnapshot> {
+        self.select_operation_gui_ex(op_id, true)
+    }
+
+    /// [`Self::select_operation_gui`]; `rebuild` false keeps the material as
+    /// it is (playback carries it on into the next operation).
+    fn select_operation_gui_ex(&mut self, op_id: OperationId, rebuild: bool) -> Option<FrameSyncSnapshot> {
         let t0 = std::time::Instant::now();
         let before = self.cam.capture_frame_sync_with_scene(
             &self.cam_engine,
@@ -588,6 +594,8 @@ impl AppState {
             .activate_operation_toolpath(&self.cam_engine, op_id);
         if activated {
             self.cam.set_only_active_toolpath_visible(&mut self.scene);
+        }
+        if activated && rebuild {
             self.cam.rebuild_heightfield(true);
             if self.cam.show_remaining_mesh {
                 let _ = self.cam.push_remaining_mesh(&mut self.scene);
@@ -658,7 +666,19 @@ impl AppState {
             self.status = t!("state.playback_done").into();
             return;
         };
-        let _ = self.select_toolpath_gui(next);
+        // On to a later path: the material carved so far is where it starts
+        // (no rebuild of all paths before it — seconds on a turned part).
+        let later = order.iter().position(|t| *t == next) > order.iter().position(|t| *t == cur);
+        let op = self.cam_engine.operations.iter().find(|o| o.toolpath_id == Some(next)).map(|o| o.id);
+        match op {
+            Some(op) if later && self.cam.finish_live_rest() => {
+                let _ = self.select_operation_gui_ex(op, false);
+                self.cam.continue_live_rest();
+            }
+            _ => {
+                let _ = self.select_toolpath_gui(next);
+            }
+        }
         self.cam.playback.progress = 0.0;
         self.cam.playback.playing = true;
         let name = self
