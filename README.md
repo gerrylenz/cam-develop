@@ -252,7 +252,8 @@ anlegen.
   - zwischen den Operationen Spindel und Kühlung aus, Rückzug mit G53
 - **Werkzeugwechsel:** manuell mit M0 und Meldung, oder `T… M6` mit `G43 H…`.
 - **3+1:** `G0 A…` mit Lösen und Klemmen. Die Achse dreht nur bei stehender
-  Spindel und zurückgezogenem Werkzeug.
+  Spindel und zurückgezogenem Werkzeug. Eine Achse ohne eingetragene
+  Grenzen gilt als endlos und dreht auf dem kürzesten Weg in die nächste Lage.
 - **4-Achs-simultan:** `G1 X… Y… Z… A…` mit gelöster Achse und Vorschub in
   inverser Zeit (`G93`), nur als NC-Programm, nicht als Einzelbahn.
 - **Kreisbögen** (im Maschinenprofil einschaltbar): Kreise, Helices und runde

@@ -184,6 +184,8 @@ This page lists every limitation the code shows.
 - The control's look-ahead is not modelled.
 - A 3+1 program can only be exported if rotary axis output is switched on in
   the setup.
+- A rotary axis without entered limits counts as endless. Whether the
+  machine can do that (cables, hoses at the chuck) is not checked.
 - Rotary positions are only planned for a part clamped in the chuck of the
   rotary axis. A part lying on the table gets a finding for its underside
   (re-clamping needed).

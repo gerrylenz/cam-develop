@@ -189,6 +189,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Das Vorausschauen (Look-ahead) der Steuerung wird nicht nachgebildet.
 - Ein 3+1-Programm lässt sich nur exportieren, wenn die Drehachsausgabe im
   Setup eingeschaltet ist.
+- Eine Drehachse ohne eingetragene Grenzen gilt als endlos drehend. Ob die
+  Maschine das kann (Kabel, Schläuche am Futter), prüft das Programm nicht.
 - Drehlagen werden nur geplant, wenn das Teil im Futter der Drehachse
   gespannt ist. Ein Teil, das auf dem Tisch liegt, bekommt für seine
   Unterseite einen Befund (Umspannen nötig).

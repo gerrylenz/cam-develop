@@ -247,7 +247,8 @@ be edited, excluded or added by hand in the browser.
   - between operations spindle and coolant off, retract with G53
 - **Tool change:** manual with M0 and a message, or `T… M6` with `G43 H…`.
 - **3+1:** `G0 A…` with unclamping and clamping. The axis turns only with the
-  spindle stopped and the tool retracted.
+  spindle stopped and the tool retracted. An axis without entered limits
+  counts as endless and turns to the next position the shortest way.
 - **Simultaneous 4-axis:** `G1 X… Y… Z… A…` with the axis unclamped and the
   feed in inverse time (`G93`), only as an NC program, not as a single
   toolpath.

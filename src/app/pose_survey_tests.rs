@@ -3099,6 +3099,12 @@ fn equal_tools_the_lowest_number_is_planned() {
 /// along −Y, chuck Ø100, jaws 30 mm, ER20 in a Ø80 spindle), round stock,
 /// the default tool table.
 fn baluster_mounted() -> AppState {
+    baluster_mounted_with(2.0, 20.0)
+}
+
+/// [`baluster_mounted`] with the stock's allowances at the ends (`z_neg`,
+/// `z_pos` of the round stock).
+fn baluster_mounted_with(z_neg: f64, z_pos: f64) -> AppState {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
     use crate::cam::stock_spec::{StockForm, StockSpec};
     let chuck = RotaryChuck { axis_height: 50.0, axis_cross: 0.0, face_pos: -395.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
@@ -3121,7 +3127,7 @@ fn baluster_mounted() -> AppState {
         });
         lib.machine.kinematics.postprocessor_rotary_output = true;
         s.cam_engine.machine_kinematics = lib.machine.kinematics;
-        s.stock_spec = StockSpec { form: StockForm::Round, radial: 2.0, z_neg: 2.0, z_pos: 20.0, ..Default::default() };
+        s.stock_spec = StockSpec { form: StockForm::Round, radial: 2.0, z_neg, z_pos, ..Default::default() };
     })
     .unwrap();
     let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
@@ -3229,4 +3235,27 @@ fn baluster_flats_are_faced_after_turning() {
     for o in faces {
         assert!(o.toolpath_id.is_some_and(|id| s.cam.toolpaths.contains_key(&id)), "{}: {:?}", o.name, o.strategy_notes);
     }
+}
+
+/// 2026-12-11: an axis without limits is endless; with 40 mm of stock on
+/// the chuck side (`z_pos`; the square end 30 mm clear of the jaws) the
+/// whole baluster program — turned simultaneously, the flats positioned,
+/// each turn the shortest way — is released. (With 20 mm there the flats
+/// beside the jaws run into them and the export is refused: clamping the
+/// part differently is the user's to do.)
+#[test]
+fn baluster_program_with_endless_axis() {
+    let mut s = baluster_mounted_with(2.0, 40.0);
+    crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
+    assert!(prog.contains("G93"), "turning missing");
+    let turns: Vec<&str> = prog.lines().filter(|l| l.starts_with("G0 B")).collect();
+    assert!(turns.len() >= 3, "{turns:?}");
+    // The turning runs first (the axis turns on in it); from the flats on,
+    // every positioned turn is the shortest way: at most half a turn.
+    let after = prog[prog.rfind("G93").expect("turning")..].lines().filter(|l| l.starts_with("G0 B"));
+    let angles: Vec<f64> = after.filter_map(|l| l[4..].parse().ok()).collect();
+    assert!(angles.len() >= 3, "{turns:?}");
+    assert!(angles.windows(2).all(|w| (w[1] - w[0]).abs() <= 180.0 + 1e-6), "{turns:?}");
 }

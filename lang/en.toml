@@ -4167,7 +4167,6 @@ parse = "Parse error in line {line}: {msg}"
 [nc]
 no_operation = "Program without operation"
 rotary_outside_limits = "Rotary position {theta}° outside the axis limits {lo}°…{hi}°"
-rotary_no_limits = "Rotary axis without known travel limits — program blocked"
 rotary_no_axis = "Rotary position without a configured rotary axis"
 section_no_m2 = "Section does not end with M2"
 line_error = "Program line {line}: {m}"

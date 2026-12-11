@@ -2856,19 +2856,6 @@ fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, Strin
     };
     let selected = state.cam_engine.selected_setup;
     let order: Vec<_> = state.cam_engine.operation_order.clone();
-    // A positioned section (every one that does not turn while cutting)
-    // needs the axis travel: said before the motion checks of every path
-    // (they take long on a long turning path), not after them.
-    if rotary.is_some_and(|a| a.limits_deg.is_none()) {
-        let positioned = order.iter().filter_map(|o| state.cam_engine.operation(*o)).any(|op| {
-            op.enabled
-                && !(only_setup && op.setup_id != selected)
-                && op.toolpath_id.and_then(|t| state.cam.toolpaths.get(&t)).is_some_and(|tp| !tp.is_simultaneous())
-        });
-        if positioned {
-            return Err(t!("nc.rotary_no_limits").into());
-        }
-    }
     let mut sections = Vec::new();
     let mut confirmations: Vec<String> = Vec::new();
     for oid in order {

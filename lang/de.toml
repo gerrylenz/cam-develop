@@ -4167,7 +4167,6 @@ parse = "Parse-Fehler in Zeile {line}: {msg}"
 [nc]
 no_operation = "Programm ohne Operation"
 rotary_outside_limits = "Drehlage {theta}° außerhalb der Achsgrenzen {lo}°…{hi}°"
-rotary_no_limits = "Drehachse ohne bekannte Verfahrgrenzen — Programm gesperrt"
 rotary_no_axis = "Drehlage ohne eingerichtete Drehachse"
 section_no_m2 = "Abschnitt endet nicht mit M2"
 line_error = "Programm Zeile {line}: {m}"

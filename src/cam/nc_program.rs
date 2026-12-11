@@ -89,6 +89,22 @@ impl ProgramFrame {
     }
 }
 
+/// Angle a section is taken to: on an endless axis (no limits) a positioned
+/// section's angle plus the whole turns that bring it nearest to `a_now`
+/// (the same orientation, the shortest way); otherwise `theta` itself.
+fn endless_target(frame: &ProgramFrame, s: &ProgramSection, theta: f64, a_now: Option<f64>) -> f64 {
+    match a_now {
+        Some(a) if frame.limits_deg.is_none() && !s.simultaneous => theta + 360.0 * ((a - theta) / 360.0).round(),
+        _ => theta,
+    }
+}
+
+/// `a` and `b` name the same orientation (whole turns apart).
+fn same_turn(a: f64, b: f64) -> bool {
+    let d = (a - b) / 360.0;
+    (d - d.round()).abs() * 360.0 <= 1e-6
+}
+
 /// Join released sections into one program.
 pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Result<String, String> {
     if sections.is_empty() {
@@ -119,16 +135,16 @@ pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Res
             out.push_str(&frame.retract());
         }
         if let Some(theta) = s.rotary {
-            // Positioned: limits must be set up (a clamped position);
-            // simultaneous: every angle of the section inside them.
+            // Simultaneous: every angle of the section inside the limits.
             if s.simultaneous {
                 for a in s.wcs_points.iter().filter_map(|p| p.rotary_deg) {
                     outside(a)?;
                 }
-            } else if frame.limits_deg.is_none() {
-                return Err(t!("nc.rotary_no_limits").into());
             }
             outside(theta)?;
+            // An endless axis (no limits) takes a positioned angle the
+            // shortest way: the equivalent angle nearest to where it stands.
+            let theta = endless_target(frame, s, theta, a_now);
             let moves = a_now.is_none_or(|a| (a - theta).abs() > 1e-9);
             // A simultaneous section needs the axis released.
             if moves || (s.simultaneous && clamped) || (!s.simultaneous && !clamped) {
@@ -478,8 +494,11 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         if s.slot.is_some() && p.slot != s.slot {
             return Err(t!("nc.section_offset", n = n, got = format!("{:?}", p.slot), want = format!("{:?}", s.slot)));
         }
+        let endless = frame.limits_deg.is_none() && !s.simultaneous;
         match (s.rotary, p.a) {
             (Some(t), Some(a)) if (t - a).abs() <= 1e-9 => {}
+            // Endless axis: a positioned angle may stand whole turns away.
+            (Some(t), Some(a)) if endless && same_turn(t, a) => {}
             (None, _) => {}
             _ => {
                 return Err(t!("nc.section_rotary", n = n, got = format!("{:?}", p.a), want = format!("{:?}", s.rotary)))
@@ -582,6 +601,35 @@ mod tests {
         let mut far = secs.clone();
         far[1].wcs_points[3].rotary_deg = Some(130.0);
         assert!(compose_program(&far, &f).is_err());
+    }
+
+    /// An axis without limits is endless (accepted 2026-12-11): a positioned
+    /// section runs without travel limits and is taken there the shortest
+    /// way, whole turns from its released angle; the read-back accepts that.
+    #[test]
+    fn endless_axis_positions_the_shortest_way() {
+        let f = ProgramFrame { limits_deg: None, ..frame(true) };
+        let a = section("Planen", 0.0, WcsSlot::G54, Some(-170.0), 1, true);
+        let pts = vec![
+            ToolpathPoint::xyz(DVec3::new(0.0, 0.0, 30.0), MotionType::Rapid).with_rotary(Some(0.0)),
+            ToolpathPoint::xyz(DVec3::new(0.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(0.0)),
+            ToolpathPoint::xyz(DVec3::new(1.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(200.0)),
+            ToolpathPoint::xyz(DVec3::new(2.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(400.0)),
+        ];
+        let text = "( cam-develop export: Drehen )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A200.000 F38.1\nG1 X2.0000 Y0.0000 Z25.0000 A400.000 F38.1\nG94\nM5\nM2\n".to_string();
+        let b = ProgramSection { title: "Drehen".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2) };
+        let c = section("Fase", 5.0, WcsSlot::G54, Some(60.0), 3, true);
+        let secs = [a, b, c];
+        let prog = compose_program(&secs, &f).unwrap_or_else(|e| panic!("{e}"));
+        verify_program(&prog, &secs, &f).unwrap_or_else(|e| panic!("{e}\n{prog}"));
+        // The first position as released; after 400° the axis goes on to
+        // 420° (= 60°) instead of turning back.
+        assert!(prog.contains("G0 A-170.000\nM64 P0\n"), "{prog}");
+        assert!(prog.contains("G0 A420.000\nM64 P0\n"), "{prog}");
+        assert!(!prog.contains("G0 A60.000"), "{prog}");
+        // Not whole turns away: refused.
+        let bad = prog.replacen("G0 A420.000", "G0 A421.000", 1);
+        assert!(verify_program(&bad, &secs, &f).is_err());
     }
 
     #[test]
