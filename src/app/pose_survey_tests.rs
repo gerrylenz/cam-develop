@@ -1974,6 +1974,16 @@ fn chuck_holds_the_stock_not_the_part() {
             let (path, pose, _) = s.pending_reimport.take().unwrap();
             let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
             s.apply_import(doc, scene, Some(pose));
+            // The table plate hidden: the chuck stays shown (2026-12-12).
+            s.cam.show_machine_table = false;
+            s.cam.sync_machine_visibility(&mut s.scene);
+            assert!(s.scene.get(s.cam.chuck_object_id().unwrap()).unwrap().visible, "chuck without the table plate");
+            s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+            s.cam.sync_machine_visibility(&mut s.scene);
+            assert!(s.scene.get(s.cam.chuck_object_id().unwrap()).unwrap().visible, "chuck under the plasma");
+            s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Milling;
+            s.cam.show_machine_table = true;
+            s.cam.sync_machine_visibility(&mut s.scene);
             let jaw_end = mount_end(&s);
             let model = |s: &AppState| crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
             // Ends of a box along the axis, the chuck's side first.
@@ -3574,4 +3584,29 @@ fn dxf_plate_is_recognised_and_planned() {
     let made = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).count();
     eprintln!("features {kinds:?}, ops with paths {made}/{}", s.cam_engine.operations.len());
     assert!(made >= 2, "ops {:?}", s.cam_engine.operations.iter().map(|o| (&o.name, &o.strategy_notes)).collect::<Vec<_>>());
+}
+
+/// 2026-12-12: under the plasma the simulation bar shows the nozzle, not
+/// the end of the arc: a 3 mm plate (material 3 mm), the zero on its top —
+/// while cutting the nozzle stands at the cut height above the zero, not
+/// 3.2 mm below it. The milling planner never runs on the plasma cutter.
+#[test]
+fn plasma_bar_shows_the_nozzle_height() {
+    let (mut s, _dir) = dxf_plate_state(3.0);
+    s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+    let m = &mut s.cam.tool_library.machine.plasma;
+    let i = m.active.min(m.materials.len() - 1);
+    m.materials[i].thickness = 3.0;
+    let cut_height = m.materials[i].cut_height;
+    assert!(crate::app::commands::auto_plan_prepare(&mut s).is_none(), "no milling plan");
+    assert!(s.cam_engine.operations.iter().all(|o| o.kind == crate::cam::OperationKind::PlasmaCutting), "{}", s.status);
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let top = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap().max.z;
+    s.cam.set_wcs(glam::DVec3::new(0.0, 0.0, top));
+    s.cam.show_wcs = true;
+    let tp = s.cam.toolpaths.values().next().expect("plasma path");
+    let tip = tp.points.iter().filter(|p| p.role == crate::cam::toolpath::MoveRole::Cut).map(|p| p.position).next().unwrap();
+    assert!((s.cam.to_wcs(tip).z + 3.2).abs() < 1e-6, "the arc ends 0.2 under the sheet");
+    let shown = s.cam.shown_tool_position(tip).z;
+    assert!((shown - cut_height).abs() < 1e-6, "nozzle at the cut height: {shown}");
 }

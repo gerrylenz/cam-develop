@@ -304,8 +304,19 @@ fn chuck_dims_for(own: &str) -> Result<(f64, f64, f64), String> {
 }
 
 fn note(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).small().weak());
+    // Wrapped to the value column: a grid cell does not wrap by itself,
+    // a long note would widen the window.
+    let w = NOTE_W.min(ui.available_width().max(120.0));
+    ui.scope(|ui| {
+        ui.set_max_width(w);
+        ui.add(egui::Label::new(egui::RichText::new(text).small().weak()).wrap());
+    });
 }
+
+/// Width of the value column of a page's grid: the content beside the
+/// navigation, less the frame, the label column (`machine_block`) and the
+/// spacing.
+const NOTE_W: f32 = WIN_W - NAV_W - 24.0 - 16.0 - 16.0 - 130.0 - 16.0 - 8.0;
 
 fn language(ui: &mut egui::Ui, state: &mut AppState) {
     use crate::i18n::{self, Lang};

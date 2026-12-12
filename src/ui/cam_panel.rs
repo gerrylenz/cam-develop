@@ -183,7 +183,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                             MotionType::Feed => "Feed",
                             MotionType::Rapid => "Rapid",
                         };
-                        let p = if state.cam.show_wcs { state.cam.to_wcs(pose.position) } else { pose.position };
+                        let p = state.cam.shown_tool_position(pose.position);
                         let mut line = format!("{mode:<5} X {:>8.2}  Y {:>8.2}  Z {:>7.2}", p.x, p.y, p.z);
                         if let Some(f) = pose.feed_rate {
                             line.push_str(&format!("  F {f:.0}"));

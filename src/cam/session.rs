@@ -842,7 +842,7 @@ impl CamSession {
             if let Some(obj) = scene.get_mut(oid) {
                 obj.bounding_box = bb;
                 obj.mesh_id = Some(mesh_id);
-                obj.visible = self.show_machine_table;
+                obj.visible = self.chuck_shown();
             }
         } else {
             let oid = Self::alloc_scene_id(scene);
@@ -852,7 +852,7 @@ impl CamSession {
                 .with_material(Scene::default_material_for(ObjectKind::Fixture));
             if scene.add(obj).is_ok() {
                 if let Some(o) = scene.get_mut(oid) {
-                    o.visible = self.show_machine_table;
+                    o.visible = self.chuck_shown();
                 }
                 self.chuck_object = Some(oid);
             }
@@ -3952,6 +3952,19 @@ impl CamSession {
         world - self.wcs_origin
     }
 
+    /// The tool position the simulation bar shows for the path point `tip`:
+    /// under the plasma the nozzle — the path runs the end of the arc, a
+    /// torch's arc length (flute length) below it — else the tool tip; in
+    /// work coordinates when the zero is shown.
+    pub fn shown_tool_position(&self, tip: glam::DVec3) -> glam::DVec3 {
+        let nozzle = self
+            .active_tool_spec()
+            .filter(|t| self.is_plasma() && t.kind == crate::cam::tool::ToolKind::PlasmaTorch)
+            .map_or(0.0, |t| t.flute_length);
+        let p = tip + glam::DVec3::Z * nozzle;
+        if self.show_wcs { self.to_wcs(p) } else { p }
+    }
+
     #[cfg(test)]
     pub fn set_wcs(&mut self, origin: glam::DVec3) {
         self.wcs_origin = origin;
@@ -5892,6 +5905,13 @@ impl CamSession {
         self.show_machine_table && !self.is_plasma()
     }
 
+    /// The chuck of the rotary axis is shown whenever the machine data have
+    /// one — milling or plasma, with the table plate hidden too (it is not
+    /// part of the plate).
+    pub(crate) fn chuck_shown(&self) -> bool {
+        true
+    }
+
     /// Redraw the machine table when it is in the scene (process changed:
     /// shown or hidden).
     pub fn refresh_machine_table(&mut self, scene: &mut Scene) {
@@ -6223,7 +6243,7 @@ impl CamSession {
             let _ = scene.set_visible(oid, self.table_shown());
         }
         if let Some(oid) = self.chuck_object {
-            let _ = scene.set_visible(oid, self.show_machine_table);
+            let _ = scene.set_visible(oid, self.chuck_shown());
         }
         for &oid in &self.fixture_objects {
             let _ = scene.set_visible(oid, self.show_fixtures);
@@ -9101,30 +9121,20 @@ impl CamSession {
             scene.render_meshes.remove(&mid);
         }
 
-        // Recreate library tool meshes on the fresh scene.
-        let tools: Vec<CuttingToolSpec> = self.tools.values().cloned().collect();
-        for tool in tools {
-            let id = tool.id;
-            let mesh_id = MeshId(9_100_000 + self.ids.next());
-            self.tool_mesh_id = Some(mesh_id);
-            let mesh = end_mill_mesh(mesh_id, &tool, 48);
-            let h = tool.flute_length.max(tool.diameter);
-            let r = tool.diameter * 0.5;
-            let bb = Aabb {
-                min: dvec3(-r, -r, 0.0),
-                max: dvec3(r, r, h),
-            };
-            scene.render_meshes.insert(mesh_id, mesh);
-            let scene_id = Self::alloc_scene_id(scene);
-            scene.add(
-                SceneObject::new(scene_id, tool.name.clone(), ObjectKind::CuttingTool)
-                    .with_mesh(mesh_id)
-                    .with_material(Scene::default_material_for(ObjectKind::CuttingTool))
-                    .with_bounds(Some(bb)),
-            )?;
-            self.tool_objects.insert(id, scene_id);
-            self.tool_mesh_gpu_dirty = true;
-            self.ensure_holder(scene, &tool)?;
+        // Only the shown tool goes onto the fresh scene (with its holder) —
+        // the one shown before if it fits the process, else the lowest
+        // fitting one: plasma keeps the torch, never a spindle.
+        let shown = self.active_tool.filter(|id| self.tools.get(id).is_some_and(|t| self.tool_fits_process(t)));
+        let id = shown.or_else(|| {
+            self.tools
+                .iter()
+                .filter(|(_, t)| self.tool_fits_process(t))
+                .map(|(id, _)| *id)
+                .min_by_key(|id| id.0)
+        });
+        let id = id.or(self.active_tool.filter(|id| self.tools.contains_key(id)));
+        if let Some(id) = id {
+            self.ensure_tool_scene(scene, id)?;
         }
 
         self.machine_table_object = None;
@@ -9498,6 +9508,29 @@ mod project_tests {
         cam.tool_library.machine.process = MachineProcess::Milling;
         assert!(cam.fit_tool_to_process(&mut scene));
         assert_eq!(cam.active_tool, Some(mill));
+    }
+
+    /// A new part (a DXF plate) under the plasma: the torch stays shown with
+    /// its own holder, no cutter of the table brings its spindle back.
+    #[test]
+    fn a_new_part_keeps_the_torch_under_plasma() {
+        use crate::cam::plasma::MachineProcess;
+        let mut scene = Scene::new();
+        let mut cam = CamSession::new();
+        cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        cam.tool_library.upsert(crate::cam::tool_library::plasma_torch(181, 1.5)).unwrap();
+        cam.tool_library.machine.process = MachineProcess::Plasma;
+        for d in [6.0, 10.0, 12.0] {
+            cam.add_default_end_mill(&mut scene, d).unwrap();
+        }
+        assert!(cam.fit_tool_to_process(&mut scene));
+        let torch = cam.active_tool.unwrap();
+        let mut fresh = Scene::new();
+        cam.reset_for_new_document(&mut fresh).unwrap();
+        assert_eq!(cam.active_tool, Some(torch));
+        assert_eq!(cam.tool_objects.keys().copied().collect::<Vec<_>>(), vec![torch]);
+        let cutters = fresh.objects.iter().filter(|o| o.kind == ObjectKind::CuttingTool).count();
+        assert_eq!(cutters, 1, "only the torch is on the scene");
     }
 
     #[test]

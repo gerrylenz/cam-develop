@@ -812,6 +812,11 @@ pub(crate) struct AutoPlanPrep {
 
 /// Tool table and B-Rep for the planner; `None` with the reason in the status.
 pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
+    // A plasma cutter is planned by `plan_plasma`, never by the milling planner.
+    if s.cam.is_plasma() {
+        s.status = plan_plasma(s);
+        return None;
+    }
     // Auto-Plan selects from the persistent tool table (library).
     if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
         s.status = t!("commands.tool_table_error", e = e);
