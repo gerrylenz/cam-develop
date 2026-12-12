@@ -59,6 +59,17 @@ pub struct Viewport {
     pub chuck_drag: Option<(f32, f64)>,
     /// Chuck gesture of this frame, taken by the application.
     pub chuck_gesture: Option<crate::app::sim_machine_pose::ChuckGesture>,
+    /// Viewport rect and the part of it not covered by the floating cards
+    /// (set by the application each frame): framing centres there.
+    pub framing: Option<Framing>,
+}
+
+/// Where framing puts the model: `free` inside the full-bleed `full`
+/// (screen points).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Framing {
+    pub full: egui::Rect,
+    pub free: egui::Rect,
 }
 
 /// An edge chain of a body under the pointer (body-local geometry).
@@ -172,23 +183,48 @@ impl Default for Viewport {
             chuck_drag: None,
             chuck_gesture: None,
             prev_camera: None,
+            framing: None,
         }
     }
 }
 
 impl Viewport {
     /// Frame the scene centered in an isometric view (default / first view).
-    pub fn fit_scene(&mut self, scene: &Scene, aspect: f64) {
+    pub fn fit_scene(&mut self, scene: &Scene) {
         if let Some(bb) = workpiece_bounds(scene).or_else(|| scene_bounds(scene)) {
             // Iso direction first so fit_aabb sizes along that ray, then re-apply
             // Iso so a previous Front/Top/… view cannot stick after framing.
             self.camera
                 .set_standard_view(StandardView::Isometric, self.camera.distance().max(1.0));
-            self.camera.fit_aabb(&bb, aspect);
+            self.fit_bounds(&bb);
             let dist = self.camera.distance().max(1.0);
             self.camera.set_standard_view(StandardView::Isometric, dist);
             self.fitted_once = true;
         }
+    }
+
+    /// Frame `bb` in the free area (see [`Framing`]): sized to fit it and
+    /// drawn in its middle; without a framing the whole viewport.
+    pub fn fit_bounds(&mut self, bb: &crate::geometry::bounding_box::Aabb) {
+        self.camera.fit_aabb(bb, 1.0);
+        self.camera.view_offset = DVec2::ZERO;
+        let Some(f) = self.framing else { return };
+        let free = f.free.intersect(f.full);
+        let (w, h) = (f.full.width() as f64, f.full.height() as f64);
+        let (fw, fh) = (free.width() as f64, free.height() as f64);
+        if h < 1.0 || fw < 50.0 || fh < 50.0 {
+            return;
+        }
+        // fit_aabb sizes for a square of the viewport height; the free
+        // area's smaller side is what the model has to fit in.
+        let k = h / fw.min(fh);
+        let c = &mut self.camera;
+        c.ortho_height *= k;
+        c.eye = c.target + (c.eye - c.target) * k;
+        c.near *= k;
+        c.far *= k;
+        let d = free.center() - f.full.center();
+        c.view_offset = DVec2::new(2.0 * d.x as f64 / w, -2.0 * d.y as f64 / h);
     }
 
     pub fn apply_standard_view(&mut self, view: StandardView) {
@@ -331,7 +367,7 @@ pub fn show(
     let aspect = (rect.width() / rect.height().max(1.0)) as f64;
 
     if !viewport.fitted_once && !scene.objects.is_empty() {
-        viewport.fit_scene(scene, aspect);
+        viewport.fit_scene(scene);
     }
 
     if allow_input {
@@ -687,5 +723,45 @@ mod zoom_model_tests {
             .unwrap();
         assert!(workpiece_bounds(&only_table).is_none());
         assert!(scene_bounds(&only_table).is_some());
+    }
+
+    /// The view runs under the browser and the ribbon: „Zoom auf Modell“
+    /// puts the part in the middle of what is left and fits it in there,
+    /// the orbit pivot staying the part's centre.
+    #[test]
+    fn zoom_on_model_centres_in_the_free_area() {
+        let mut scene = Scene::new();
+        let (lo, hi) = (DVec3::new(0.0, 0.0, 0.0), DVec3::new(120.0, 80.0, 6.5));
+        scene.add(obj(1, ObjectKind::Part, lo, hi)).unwrap();
+        let full = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1156.0));
+        let free = egui::Rect::from_min_max(egui::pos2(390.0, 165.0), egui::pos2(1920.0, 1130.0));
+        for projection in [Projection::Orthographic, Projection::Perspective] {
+            let mut vp = Viewport::default();
+            vp.camera.projection = projection;
+            vp.framing = Some(Framing { full, free });
+            vp.fit_scene(&scene);
+            let m = vp.camera.view_proj((full.width() / full.height()) as f64);
+            let at = |p: DVec3| crate::viewport::overlays::project(m, p, full).unwrap();
+            let c = at((lo + hi) * 0.5);
+            assert!((c - free.center()).length() < 1.0, "{projection:?}: centre at {c:?}, free {:?}", free.center());
+            for i in 0..8 {
+                let p = DVec3::new(
+                    if i & 1 == 0 { lo.x } else { hi.x },
+                    if i & 2 == 0 { lo.y } else { hi.y },
+                    if i & 4 == 0 { lo.z } else { hi.z },
+                );
+                assert!(free.contains(at(p)), "{projection:?}: corner {p} at {:?} outside {free:?}", at(p));
+            }
+            assert!((vp.camera.target - (lo + hi) * 0.5).length() < 1e-9);
+            // Orbiting keeps the part's centre where it is on screen.
+            vp.camera.orbit(glam::DVec2::new(0.4, 0.1));
+            let m = vp.camera.view_proj((full.width() / full.height()) as f64);
+            let c2 = crate::viewport::overlays::project(m, (lo + hi) * 0.5, full).unwrap();
+            assert!((c2 - free.center()).length() < 1.0);
+        }
+        // Without a framing: the viewport centre as before.
+        let mut vp = Viewport::default();
+        vp.fit_scene(&scene);
+        assert_eq!(vp.camera.view_offset, glam::DVec2::ZERO);
     }
 }

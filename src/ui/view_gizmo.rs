@@ -147,7 +147,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, top_right: Pos2) {
                         "gizmo_home" => {
                             state.viewport.prev_camera = Some(state.viewport.camera.clone());
                             state.viewport.apply_standard_view(StandardView::Isometric);
-                            state.viewport.fit_scene(&state.scene, 1.0);
+                            state.viewport.fit_scene(&state.scene);
                         }
                         _ => {
                             if let Some(prev) = state.viewport.prev_camera.take() {

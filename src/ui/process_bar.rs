@@ -129,7 +129,7 @@ pub fn show_findings_window(ctx: &egui::Context, state: &mut AppState) {
         state.cam_engine.selected_operation = None;
         state.cam_engine.selected_feature = Some(fid);
         if let Some(bb) = state.cam_engine.feature(fid).and_then(|f| f.bounds) {
-            state.viewport.camera.fit_aabb(&bb, 1.6);
+            state.viewport.fit_bounds(&bb);
             state.viewport.camera.set_pivot(bb.center());
         }
         if let Some(f) = state.cam_engine.feature(fid) {

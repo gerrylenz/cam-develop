@@ -358,7 +358,7 @@ fn refresh_after_jump(state: &mut AppState) {
 }
 
 fn zoom_to(state: &mut AppState, bb: Aabb, msg: &str) {
-    state.viewport.camera.fit_aabb(&bb, 1.0);
+    state.viewport.fit_bounds(&bb);
     state.viewport.camera.set_pivot(bb.center());
     state.status = msg.into();
 }
@@ -452,7 +452,7 @@ fn r_view_reset(s: &mut AppState, _: &mut CommandCtx) {
     s.viewport.fitted_once = false;
 }
 fn r_zoom_model(s: &mut AppState, _: &mut CommandCtx) {
-    s.viewport.fit_scene(&s.scene, 1.0);
+    s.viewport.fit_scene(&s.scene);
 }
 fn r_zoom_selection(s: &mut AppState, _: &mut CommandCtx) {
     if let Some(bb) = crate::cam::CamSession::selection_world_aabb(&s.scene) {
@@ -482,7 +482,7 @@ fn r_zoom_wcs(s: &mut AppState, _: &mut CommandCtx) {
         .unwrap_or(25.0)
         .clamp(5.0, 100.0);
     let bb = s.cam.wcs_focus_aabb(extent);
-    s.viewport.camera.fit_aabb(&bb, 1.0);
+    s.viewport.fit_bounds(&bb);
     s.viewport.camera.set_pivot(s.cam.wcs_origin);
     s.status = t!("commands.zoom_wcs").into();
 }
@@ -1450,7 +1450,7 @@ fn r_op_focus(s: &mut AppState, _: &mut CommandCtx) {
     if let Some(id) = s.cam_engine.selected_operation {
         s.select_operation_gui(id);
         if let Some(bb) = s.cam.active_toolpath_aabb() {
-            s.viewport.camera.fit_aabb(&bb, 1.0);
+            s.viewport.fit_bounds(&bb);
             s.viewport.camera.set_pivot(bb.center());
         }
     }
@@ -2217,11 +2217,11 @@ fn import_toolpath(state: &mut AppState, ctx: &mut CommandCtx, on_wcs: bool) {
                     state.scene.set_selection(Some(sid));
                     if on_wcs {
                         if let Some(bb) = state.cam.active_toolpath_aabb() {
-                            state.viewport.camera.fit_aabb(&bb, 1.0);
+                            state.viewport.fit_bounds(&bb);
                             state.viewport.camera.set_pivot(bb.center());
                         }
                     } else if let Some(bb) = state.scene.get(sid).and_then(|o| o.bounding_box) {
-                        state.viewport.camera.fit_aabb(&bb, 1.0);
+                        state.viewport.fit_bounds(&bb);
                     }
                 }
             }

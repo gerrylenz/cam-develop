@@ -35,6 +35,12 @@ pub struct Camera {
     /// nothing clamped the chuck turns by hand while the view — part on the
     /// table, stock, paths, WCS — stays put. Identity otherwise.
     pub chuck_pose: DMat4,
+    /// Shift of the whole picture in NDC (x right, y up): the target is
+    /// drawn here instead of the viewport centre. The view runs full-bleed
+    /// under the floating cards, so framing puts the model in the middle of
+    /// the free area with it — the target (orbit pivot) stays the model's
+    /// centre.
+    pub view_offset: DVec2,
 }
 
 /// World up for CAM / machine table (XY floor, Z vertical).
@@ -57,6 +63,7 @@ impl Default for Camera {
             machine_pose: DMat4::IDENTITY,
             tool_pose: DMat4::IDENTITY,
             chuck_pose: DMat4::IDENTITY,
+            view_offset: DVec2::ZERO,
         }
     }
 }
@@ -99,6 +106,11 @@ impl Camera {
     }
 
     pub fn projection_matrix(&self, aspect: f64) -> DMat4 {
+        let shift = DMat4::from_translation(DVec3::new(self.view_offset.x, self.view_offset.y, 0.0));
+        shift * self.base_projection(aspect)
+    }
+
+    fn base_projection(&self, aspect: f64) -> DMat4 {
         match self.projection {
             Projection::Perspective => {
                 DMat4::perspective_rh(self.fov_y_radians, aspect.max(0.01), self.near, self.far)

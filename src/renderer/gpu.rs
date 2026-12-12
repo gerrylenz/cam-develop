@@ -414,7 +414,8 @@ impl CadGpuRenderer {
             meshes: HashMap::new(),
             grid: None,
             target_format,
-            background: [0.12, 0.13, 0.15, 1.0],
+            // Linear (sRGB ≈ 62/66/74): dark grey behind the grid.
+            background: [0.048, 0.054, 0.068, 1.0],
             line_scale: 1.0,
             mesh_wireframe: std::env::var("CAM_DEVELOP_MESH_WIREFRAME").is_ok_and(|v| v == "1"),
             empty_uploads_skipped: 0,

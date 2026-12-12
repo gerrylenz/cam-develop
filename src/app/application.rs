@@ -148,9 +148,6 @@ impl CamApplication {
             if let Some(v) = eframe::get_value::<Option<f64>>(storage, "ui.outside_clearance") {
                 state.cam.entry_outside_clearance = v.map(|x| x.max(0.0));
             }
-            if let Some(tab) = eframe::get_value(storage, "ui.ribbon_tab") {
-                state.ribbon_tab = tab;
-            }
             if let Some(wp) = eframe::get_value(storage, WindowPrefs::STORAGE_KEY) {
                 window_prefs = wp;
             }
@@ -1673,7 +1670,7 @@ impl CamApplication {
                 // A fresh import (not a re-pose: those carry their note).
                 let fresh = note.is_none();
                 let msg = self.state.apply_import(document, scene, pose);
-                self.state.viewport.fit_scene(&self.state.scene, 1.0);
+                self.state.viewport.fit_scene(&self.state.scene);
                 self.state.status = match note {
                     Some(n) => format!("{n} · {msg}"),
                     None => format!("{} · {msg}", self.state.status),
@@ -1746,7 +1743,6 @@ impl eframe::App for CamApplication {
             &self.state.browser_card_height,
         );
         eframe::set_value(storage, "ui.props_height", &self.state.props_card_height);
-        eframe::set_value(storage, "ui.ribbon_tab", &self.state.ribbon_tab);
         // Automation and demos switch displays off: not the user's choice.
         if self.auto_exit_at.is_none() && !self.display_forced {
             eframe::set_value(
@@ -2075,6 +2071,12 @@ impl CamApplication {
 
     /// Upload changed meshes to the GPU (unchanged Phase 10.4 logic).
     fn frame_gpu_sync(&mut self) {
+        // The tool shown fits the machine's process — a loaded project or a
+        // played path may bring a milling cutter under the plasma (or the
+        // torch on the mill).
+        if self.state.cam.fit_tool_to_process(&mut self.state.scene) {
+            self.state.meshes_dirty = true;
+        }
         if self.state.meshes_dirty
             || self.state.cam.remaining_mesh_gpu_dirty
             || self.state.cam.tool_mesh_gpu_dirty
@@ -2163,6 +2165,20 @@ impl CamApplication {
             rest_size,
             &self.state.card_offsets,
         );
+        // The view runs under the cards: framing centres in what is left.
+        let right = if properties::panel_visible(&self.state) {
+            layout.properties.left()
+        } else {
+            full.right()
+        };
+        let bottom = layout.playback.map_or(layout.status.top(), |p| p.top());
+        self.state.viewport.framing = Some(crate::viewport::viewport::Framing {
+            full,
+            free: egui::Rect::from_min_max(
+                egui::pos2(layout.browser.right(), layout.top_chrome.bottom()),
+                egui::pos2(right, bottom),
+            ),
+        });
         let mut chrome = layout.chrome_rects();
         // The view selector takes its clicks (no pick in the viewport below).
         chrome.push(self.view_gizmo_rect(&layout));

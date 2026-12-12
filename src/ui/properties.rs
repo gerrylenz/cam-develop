@@ -480,7 +480,7 @@ pub(crate) fn show_object_props(ui: &mut egui::Ui, state: &mut AppState, id: cra
     ui.separator();
     if ui.button(t!("properties.obj.zoom_to_object")).clicked() {
         if let Some(bb) = snapshot.bounding_box {
-            state.viewport.camera.fit_aabb(&bb, 1.0);
+            state.viewport.fit_bounds(&bb);
             state.viewport.camera.set_pivot(bb.center());
         }
     }
@@ -529,7 +529,7 @@ pub(crate) fn show_multi_selection(ui: &mut egui::Ui, state: &mut AppState) {
             xyz = format!("{:.3}, {:.3}, {:.3}", bb.center().x, bb.center().y, bb.center().z)
         ));
         if ui.button(t!("properties.multi.zoom_to_selection")).clicked() {
-            state.viewport.camera.fit_aabb(&bb, 1.0);
+            state.viewport.fit_bounds(&bb);
             state.viewport.camera.set_pivot(bb.center());
         }
     }

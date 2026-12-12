@@ -4945,6 +4945,44 @@ impl CamSession {
 
     /// Switch active tool when pose T matches a tool pocket (Phase 35).
     /// Returns true if the active tool changed (meshes need refresh).
+    /// The torch is the tool of the plasma cutter, and only of it.
+    pub fn tool_fits_process(&self, tool: &CuttingToolSpec) -> bool {
+        (tool.kind == crate::cam::tool::ToolKind::PlasmaTorch) == self.is_plasma()
+    }
+
+    /// Show a tool of the machine's process when the shown one is not
+    /// (a project or a path brought a milling cutter under the plasma, or
+    /// the torch onto the mill): the lowest fitting session tool, under the
+    /// plasma else the library's torch. True when the tool changed.
+    pub fn fit_tool_to_process(&mut self, scene: &mut Scene) -> bool {
+        match self.active_tool_spec() {
+            None => return false,
+            Some(t) if self.tool_fits_process(t) => return false,
+            Some(_) => {}
+        }
+        let fitting = self
+            .tools
+            .iter()
+            .filter(|(_, t)| self.tool_fits_process(t))
+            .map(|(id, _)| *id)
+            .min_by_key(|id| id.0);
+        let id = fitting.or_else(|| {
+            if !self.is_plasma() {
+                return None;
+            }
+            let torch = self
+                .tool_library
+                .to_session_tools(self.library_material)
+                .into_iter()
+                .find(|t| t.kind == crate::cam::tool::ToolKind::PlasmaTorch)?;
+            let id = torch.id;
+            self.tools.insert(id, torch);
+            Some(id)
+        });
+        let Some(id) = id else { return false };
+        self.ensure_tool_scene(scene, id).is_ok()
+    }
+
     pub fn sync_tool_from_pose_t(&mut self, scene: &mut Scene) -> bool {
         let Some(pose) = self.current_pose() else {
             return false;
@@ -4952,10 +4990,11 @@ impl CamSession {
         let Some(t) = pose.tool_number else {
             return false;
         };
+        // Only a tool of the machine's process (no cutter under the plasma).
         let Some((tool_id, _)) = self
             .tools
             .iter()
-            .find(|(_, spec)| spec.pocket == Some(t))
+            .find(|(_, spec)| spec.pocket == Some(t) && self.tool_fits_process(spec))
             .map(|(id, _)| (*id, ()))
         else {
             return false;
@@ -9292,6 +9331,28 @@ mod project_tests {
         assert!(cam2.machine_table_object_id().is_some());
         assert!(!cam2.tools.is_empty());
         let _ = ToolId(0);
+    }
+
+    /// A milling project loaded on the plasma cutter: the torch is shown,
+    /// not its cutter; back on the mill a cutter, not the torch.
+    #[test]
+    fn the_shown_tool_follows_the_process() {
+        use crate::cam::plasma::MachineProcess;
+        let mut scene = Scene::new();
+        let mut cam = CamSession::new();
+        cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        cam.tool_library.upsert(crate::cam::tool_library::plasma_torch(181, 1.5)).unwrap();
+        cam.tool_library.machine.process = MachineProcess::Plasma;
+        let mill = cam.add_default_end_mill(&mut scene, 10.0).unwrap();
+        assert_eq!(cam.active_tool, Some(mill));
+        assert!(cam.fit_tool_to_process(&mut scene));
+        let torch = cam.active_tool_spec().unwrap();
+        assert_eq!(torch.kind, crate::cam::tool::ToolKind::PlasmaTorch);
+        assert!(cam.tool_objects.contains_key(&cam.active_tool.unwrap()));
+        assert!(!cam.fit_tool_to_process(&mut scene), "fits now: nothing to do");
+        cam.tool_library.machine.process = MachineProcess::Milling;
+        assert!(cam.fit_tool_to_process(&mut scene));
+        assert_eq!(cam.active_tool, Some(mill));
     }
 
     #[test]

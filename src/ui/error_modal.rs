@@ -90,12 +90,20 @@ pub fn show_dxf_import(ctx: &egui::Context, state: &mut AppState) -> Option<Opti
     let mut answer = None;
     let mut thickness = state.dxf_thickness;
     let target = d.target_dir.join(crate::cad::dxf::plate_file_name(&d.path, thickness));
+    // Fixed width and pinned by its top edge: dragging the thickness changes
+    // the number's and the file name's length, and a centred auto-sized
+    // window would jump with every step.
+    const W: f32 = 420.0;
+    let top = (ctx.screen_rect().height() * 0.22).max(40.0);
     egui::Window::new(t!("dxf.title"))
         .id(egui::Id::new("dxf_import"))
         .collapsible(false)
         .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .min_width(W)
+        .max_width(W)
+        .anchor(egui::Align2::CENTER_TOP, [0.0, top])
         .show(ctx, |ui| {
+            ui.set_width(W);
             let name = d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             ui.label(t!("dxf.file", name = name));
             if let Some((lo, hi)) = d.drawing.extent {
@@ -116,7 +124,7 @@ pub fn show_dxf_import(ctx: &egui::Context, state: &mut AppState) -> Option<Opti
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(t!("dxf.thickness"));
-                ui.add(egui::DragValue::new(&mut thickness).range(0.1..=500.0).speed(0.1).suffix(" mm"));
+                ui.add_sized([90.0, 20.0], egui::DragValue::new(&mut thickness).range(0.1..=500.0).speed(0.1).max_decimals(2).suffix(" mm"));
             });
             ui.label(egui::RichText::new(t!("dxf.explain")).small());
             ui.label(egui::RichText::new(t!("dxf.target", path = target.display())).small());

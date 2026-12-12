@@ -186,7 +186,7 @@ pub fn show(
                 }
                 if let Some(id) = fit_id {
                     if let Some(bb) = state.scene.get(id).and_then(|o| o.bounding_box) {
-                        state.viewport.camera.fit_aabb(&bb, 1.0);
+                        state.viewport.fit_bounds(&bb);
                         state.viewport.camera.set_pivot(bb.center());
                         state.status = t!("tree.zoom_to_selection").into();
                     }
