@@ -1114,6 +1114,8 @@ impl AppState {
         self.cam_engine.clear();
         self.cam_engine.workpiece_xy = glam::DVec2::ZERO;
         self.cam_engine.workpiece_z = 0.0;
+        // Copies belong to the part they were made for.
+        self.cam.tool_library.machine.plasma.copies = 1;
         self.viewport.fitted_once = false;
         self.meshes_dirty = true;
         self.error = None;

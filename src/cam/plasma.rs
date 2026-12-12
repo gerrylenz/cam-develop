@@ -106,8 +106,9 @@ pub struct PlasmaSettings {
     pub hole_speed_pct: f64,
     /// Over cut of small holes with the torch off [mm] (QtPlasmaC default 4).
     pub overcut: f64,
-    /// Copies of the part on the sheet (1 = the part alone).
-    #[serde(default = "default_copies")]
+    /// Copies of the part on the sheet (1 = the part alone). Not saved:
+    /// every start and every new part begin with the part alone.
+    #[serde(skip, default = "default_copies")]
     pub copies: u32,
     /// Web between the copies [mm] (without common cuts).
     #[serde(default = "default_web")]
