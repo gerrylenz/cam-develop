@@ -106,6 +106,16 @@ pub struct PlasmaSettings {
     pub hole_speed_pct: f64,
     /// Over cut of small holes with the torch off [mm] (QtPlasmaC default 4).
     pub overcut: f64,
+    /// Copies of the part on the sheet (1 = the part alone).
+    #[serde(default = "default_copies")]
+    pub copies: u32,
+    /// Web between the copies [mm] (without common cuts).
+    #[serde(default = "default_web")]
+    pub web: f64,
+    /// Copies share their straight edges: one cut between two parts
+    /// (rectangular parts; others keep the web).
+    #[serde(default)]
+    pub common_cut: bool,
     /// Torch body Ø and length (shield cap to the holder) [mm].
     #[serde(default = "default_torch_d")]
     pub torch_d: f64,
@@ -113,6 +123,12 @@ pub struct PlasmaSettings {
     pub torch_len: f64,
 }
 
+fn default_copies() -> u32 {
+    1
+}
+fn default_web() -> f64 {
+    5.0
+}
 fn default_torch_d() -> f64 {
     32.0
 }
@@ -130,6 +146,9 @@ impl Default for PlasmaSettings {
             hole_diameter: 32.0,
             hole_speed_pct: 60.0,
             overcut: 4.0,
+            copies: default_copies(),
+            web: default_web(),
+            common_cut: false,
             torch_d: default_torch_d(),
             torch_len: default_torch_len(),
         }
@@ -185,6 +204,163 @@ impl PlateContour {
         let (lo, hi) = bounds(&self.points);
         (hi - lo).max_element()
     }
+}
+
+/// Copies of the part in a grid: columns and rows, the pitch between them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NestGrid {
+    pub cols: usize,
+    pub rows: usize,
+    pub pitch: DVec2,
+}
+
+impl NestGrid {
+    /// `n` copies of a part `size` with `gap` between them, as compact as
+    /// possible: the shortest longer side of the block (no long strips),
+    /// then the smallest area.
+    pub fn for_copies(n: usize, size: DVec2, gap: f64) -> Self {
+        let n = n.max(1);
+        let pitch = size + DVec2::splat(gap);
+        let (cols, rows) = (1..=n)
+            .map(|c| (c, n.div_ceil(c)))
+            .min_by(|a, b| {
+                let ext = |(c, r): (usize, usize)| DVec2::new(c as f64 * pitch.x - gap, r as f64 * pitch.y - gap);
+                let (ea, eb) = (ext(*a), ext(*b));
+                ea.max_element().total_cmp(&eb.max_element()).then((ea.x * ea.y).total_cmp(&(eb.x * eb.y)))
+            })
+            .unwrap();
+        Self { cols, rows, pitch }
+    }
+
+    /// Offset of copy `i` (row by row from the original).
+    pub fn offset(&self, i: usize) -> DVec2 {
+        DVec2::new((i % self.cols) as f64 * self.pitch.x, (i / self.cols) as f64 * self.pitch.y)
+    }
+}
+
+/// Where the copies of a part go: the grid from the part's outline corner
+/// `lo`; `common` when they share their cuts (a kerf apart, rectangular
+/// parts with common cuts asked for), else a web apart.
+#[derive(Debug, Clone, Copy)]
+pub struct NestLayout {
+    pub grid: NestGrid,
+    pub lo: DVec2,
+    pub common: bool,
+}
+
+impl NestLayout {
+    pub fn of(contours: &[PlateContour], s: &PlasmaSettings, kerf: f64) -> Self {
+        let n = s.copies.max(1) as usize;
+        let rect = if s.common_cut { rectangular_outline(contours) } else { None };
+        let (lo, hi) = rect.unwrap_or_else(|| {
+            contours.iter().filter(|c| !c.is_hole()).fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(a, b), c| {
+                let (l, h) = bounds(&c.points);
+                (a.min(l), b.max(h))
+            })
+        });
+        let gap = if rect.is_some() { kerf } else { s.web.max(kerf) };
+        Self { grid: NestGrid::for_copies(n, hi - lo, gap), lo, common: rect.is_some() }
+    }
+
+    /// Offsets of the copies after the part itself.
+    pub fn copy_offsets(&self, n: usize) -> Vec<DVec2> {
+        (1..n).map(|i| self.grid.offset(i)).collect()
+    }
+}
+
+/// Offsets of the copies of the part in `brep` (none for one part): the
+/// same layout the cuts use.
+pub fn copy_offsets(brep: &std::path::Path, s: &PlasmaSettings, kerf: f64) -> Vec<DVec2> {
+    let n = s.copies.max(1) as usize;
+    if n == 1 {
+        return Vec::new();
+    }
+    let Some((lo, hi)) = crate::cad::occt_cyl::brep_certified_aabb(brep) else { return Vec::new() };
+    let Ok(polys) = section_polylines(brep, (lo.z + hi.z) * 0.5) else { return Vec::new() };
+    let contours = plate_contours(&polys);
+    if contours.is_empty() {
+        return Vec::new();
+    }
+    NestLayout::of(&contours, s, kerf).copy_offsets(n)
+}
+
+/// The part's outline is an axis-parallel rectangle (one outline, its area
+/// the bounding box's): copies can share their edges.
+fn rectangular_outline(contours: &[PlateContour]) -> Option<(DVec2, DVec2)> {
+    let mut outlines = contours.iter().filter(|c| !c.is_hole());
+    let o = outlines.next()?;
+    if outlines.next().is_some() {
+        return None;
+    }
+    let (lo, hi) = bounds(&o.points);
+    let a = (hi - lo).x * (hi - lo).y;
+    (a > 0.0 && (signed_area(&o.points).abs() - a).abs() <= a * 1e-3).then_some((lo, hi))
+}
+
+/// The cuts for `s.copies` copies of the part: without common cuts every
+/// copy on its own, `s.web` apart; with them (rectangular parts) the copies
+/// a kerf apart, the holes first, then the lines between the parts from
+/// edge to edge (pierced in the scrap outside), the frame round the block
+/// last.
+pub fn nest_cuts(contours: &[PlateContour], s: &PlasmaSettings, m: &PlasmaMaterial) -> (Vec<PlasmaCut>, Vec<String>) {
+    let n = s.copies.max(1) as usize;
+    if n == 1 {
+        return plan_cuts(contours, s, m);
+    }
+    let mut notes = Vec::new();
+    let layout = NestLayout::of(contours, s, m.kerf);
+    if s.common_cut && !layout.common {
+        notes.push(t!("plasma.common_needs_rect").to_string());
+    }
+    let shifted = |c: &PlateContour, d: DVec2| PlateContour { points: c.points.iter().map(|p| *p + d).collect(), depth: c.depth };
+    let (lo, grid) = (layout.lo, layout.grid);
+    if !layout.common {
+        let all: Vec<PlateContour> = (0..n).flat_map(|i| contours.iter().map(move |c| shifted(c, grid.offset(i)))).collect();
+        let (cuts, more) = plan_cuts(&all, s, m);
+        notes.extend(more);
+        return (cuts, notes);
+    };
+    let k = m.kerf;
+    // Holes of every copy first.
+    let holes: Vec<PlateContour> =
+        (0..n).flat_map(|i| contours.iter().filter(|c| c.is_hole()).map(move |c| shifted(c, grid.offset(i)))).collect();
+    let (mut cuts, more) = plan_cuts(&holes, s, m);
+    notes.extend(more);
+    let (cols, full, rest) = (grid.cols, n / grid.cols, n % grid.cols);
+    let rows = grid.rows;
+    let p = grid.pitch;
+    let lead = s.lead_in.max(k);
+    let line = |a: DVec2, b: DVec2| {
+        let dir = (b - a).normalize_or_zero();
+        let pierce = a - dir * lead;
+        PlasmaCut { pierce, cut: vec![pierce, a, b], overcut: Vec::new(), feed: m.feed, hole: false, small_hole: false }
+    };
+    // Lines between the columns (from below), then between the rows (from the left).
+    for c in 1..cols {
+        let x = lo.x + c as f64 * p.x - k * 0.5;
+        let rows_c = full + usize::from(c < rest);
+        cuts.push(line(DVec2::new(x, lo.y - k * 0.5), DVec2::new(x, lo.y + rows_c as f64 * p.y - k * 0.5)));
+    }
+    for r in 1..rows {
+        let y = lo.y + r as f64 * p.y - k * 0.5;
+        let cols_r = if r < full { cols } else { rest };
+        cuts.push(line(DVec2::new(lo.x - k * 0.5, y), DVec2::new(lo.x + cols_r as f64 * p.x - k * 0.5, y)));
+    }
+    // The frame: the outline of the block (a step where the last row is short).
+    let (w, hf) = (cols as f64 * p.x - k, full as f64 * p.y - k);
+    let mut frame = vec![lo, DVec2::new(lo.x + w, lo.y), DVec2::new(lo.x + w, lo.y + hf)];
+    if rest > 0 {
+        let (wm, h) = (rest as f64 * p.x - k, rows as f64 * p.y - k);
+        frame.extend([DVec2::new(lo.x + wm, lo.y + hf), DVec2::new(lo.x + wm, lo.y + h), DVec2::new(lo.x, lo.y + h)]);
+    } else {
+        frame.push(DVec2::new(lo.x, lo.y + hf));
+    }
+    frame.push(lo);
+    match plan_one(&PlateContour { points: frame, depth: 0 }, s, m, k * 0.5) {
+        Ok(c) => cuts.push(c),
+        Err(e) => notes.push(e),
+    }
+    (cuts, notes)
 }
 
 /// One cut: pierce, then the torch on along `cut`, then off along `overcut`.
@@ -587,7 +763,7 @@ pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::
     if contours.is_empty() {
         return Err(t!("plasma.no_contour").into());
     }
-    let (cuts, notes) = plan_cuts(&contours, &s, &m);
+    let (cuts, notes) = nest_cuts(&contours, &s, &m);
     if cuts.is_empty() {
         return Err(notes.first().cloned().unwrap_or_else(|| t!("plasma.no_contour").into()));
     }
@@ -624,6 +800,78 @@ mod tests {
         let o = rect(0.0, 0.0, 120.0, 80.0);
         let polys = vec![o[..3].to_vec(), o[2..].to_vec(), circle(DVec2::new(30.0, 40.0), 5.0), rect(70.0, 25.0, 100.0, 55.0)];
         plate_contours(&polys)
+    }
+
+    fn cut_length(cuts: &[PlasmaCut]) -> f64 {
+        cuts.iter().map(|c| c.cut.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>()).sum()
+    }
+
+    #[test]
+    fn copies_are_laid_out_compactly() {
+        assert_eq!(NestGrid::for_copies(4, DVec2::new(50.0, 50.0), 5.0), NestGrid { cols: 2, rows: 2, pitch: DVec2::splat(55.0) });
+        let g = NestGrid::for_copies(5, DVec2::new(120.0, 80.0), 1.0);
+        assert_eq!((g.cols, g.rows), (2, 3));
+        assert_eq!(g.offset(4), DVec2::new(0.0, 162.0));
+    }
+
+    /// With a web every copy is cut on its own, holes of all copies first.
+    #[test]
+    fn copies_with_a_web_cut_every_part() {
+        let s = PlasmaSettings { copies: 4, web: 5.0, ..PlasmaSettings::default() };
+        let m = PlasmaMaterial::example();
+        let (cuts, notes) = nest_cuts(&plate(), &s, &m);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(cuts.len(), 12);
+        let first_outline = cuts.iter().position(|c| !c.hole).unwrap();
+        assert_eq!(first_outline, 8, "all holes before the outlines");
+        // 2 × 2, 125 apart in X: an outline path on the far copy.
+        assert!(cuts.iter().any(|c| !c.hole && c.cut.iter().any(|p| p.x > 125.0 + 120.0)));
+    }
+
+    /// Rectangles share their cuts: 5 copies (2 × 3, the top row short):
+    /// the holes, one line between the columns, two between the rows, the
+    /// stepped frame last — on the kerf's centre between the parts, and
+    /// shorter than cutting every part.
+    #[test]
+    fn rectangles_share_their_cuts() {
+        let polys = vec![rect(0.0, 0.0, 120.0, 80.0), circle(DVec2::new(30.0, 40.0), 5.0)];
+        let part = plate_contours(&polys);
+        let m = PlasmaMaterial::example();
+        let common = PlasmaSettings { copies: 5, common_cut: true, ..PlasmaSettings::default() };
+        let (cuts, notes) = nest_cuts(&part, &common, &m);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(cuts.len(), 5 + 1 + 2 + 1);
+        assert!(cuts[..5].iter().all(|c| c.small_hole));
+        // Column line at x = 120.5 through the two full rows (no part right
+        // of the short top row).
+        let v = &cuts[5];
+        assert!(v.cut[1..].iter().all(|p| (p.x - 120.5).abs() < 1e-9));
+        assert!((v.cut.last().unwrap().y - (2.0 * 81.0 - 0.5)).abs() < 1e-9);
+        assert!(v.pierce.y < -0.5, "pierced in the scrap below");
+        // Row lines at y = 80.5 (both parts) and 161.5 (the one on top).
+        let (h1, h2) = (&cuts[6], &cuts[7]);
+        assert!(h1.cut[1..].iter().all(|p| (p.y - 80.5).abs() < 1e-9));
+        assert!((h1.cut.last().unwrap().x - (2.0 * 121.0 - 0.5)).abs() < 1e-9);
+        assert!((h2.cut.last().unwrap().x - 120.5).abs() < 1e-9);
+        assert!(h1.pierce.x < -0.5, "pierced in the scrap left");
+        // The frame: half a kerf outside the block, its step included.
+        let frame = cuts.last().unwrap();
+        let (lo, hi) = bounds(&frame.cut);
+        assert!(lo.x < -0.5 && (hi.x - (2.0 * 121.0 - 0.5)).abs() < 0.02, "{lo:?} {hi:?}");
+        assert!(frame.cut.iter().any(|p| (p.x - 120.5).abs() < 0.02 && p.y > 200.0), "step at the short row");
+        let web = PlasmaSettings { copies: 5, ..PlasmaSettings::default() };
+        let (single, _) = nest_cuts(&part, &web, &m);
+        assert!(cut_length(&cuts) < cut_length(&single) * 0.8, "{} vs {}", cut_length(&cuts), cut_length(&single));
+    }
+
+    /// A part that is no rectangle keeps the web, with a note.
+    #[test]
+    fn common_cuts_need_a_rectangle() {
+        let s = PlasmaSettings { copies: 2, common_cut: true, ..PlasmaSettings::default() };
+        let round = plate_contours(&[circle(DVec2::ZERO, 20.0)]);
+        let (cuts, notes) = nest_cuts(&round, &s, &PlasmaMaterial::example());
+        assert_eq!(cuts.len(), 2);
+        assert_eq!(notes.len(), 1);
     }
 
     #[test]

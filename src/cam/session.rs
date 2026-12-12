@@ -738,6 +738,8 @@ pub struct CamSession {
     /// Machine table under stock (Phase 18).
     pub show_machine_table: bool,
     machine_table_object: Option<CadObjectId>,
+    /// Plasma: the copies of the part drawn on the sheet.
+    part_copy_objects: Vec<CadObjectId>,
     machine_table_mesh_id: Option<MeshId>,
     /// Fixture jaws flanking stock (Phase 18).
     pub show_fixtures: bool,
@@ -1946,6 +1948,14 @@ impl CamSession {
                 job.stepdown = job.stepdown.max(rough3d_left + crate::cam::engagement_guard::DEPTH_TOL_MM);
             }
         }
+        // Plasma copies: drawn where they are cut (none without a plasma job).
+        let copies = jobs
+            .iter()
+            .find(|j| j.operation_kind == crate::cam::operations::OperationKind::PlasmaCutting)
+            .and_then(|j| Some((j.brep_path.clone()?, j.plasma.clone()?, j.tool.diameter)))
+            .map(|(brep, s, kerf)| crate::cam::plasma::copy_offsets(&brep, &s, kerf))
+            .unwrap_or_default();
+        self.sync_part_copies(scene, &copies);
         if jobs.is_empty() {
             return Ok(t!("session.no_jobs").into());
         }
@@ -5687,6 +5697,41 @@ impl CamSession {
             return Some(crate::cam::plasma::THROUGH_MM);
         }
         self.plate.map(|_| crate::cam::sacrificial_plate::allowed_depth(tool))
+    }
+
+    /// The copies of the part on the plasma sheet: the part's bodies drawn
+    /// again at `offsets` (display only — no body of the CAM, no feature).
+    pub fn sync_part_copies(&mut self, scene: &mut Scene, offsets: &[glam::DVec2]) {
+        for oid in std::mem::take(&mut self.part_copy_objects) {
+            let _ = scene.remove(oid);
+        }
+        let parts: Vec<(CadObjectId, MeshId, Option<Aabb>, Option<crate::scene::object_id::MaterialId>, String)> = scene
+            .objects
+            .iter()
+            .filter(|o| matches!(o.kind, ObjectKind::Solid | ObjectKind::Part | ObjectKind::Workpiece) && o.cad_body_id.is_some())
+            .filter_map(|o| Some((o.id, o.mesh_id?, o.bounding_box, o.material_id, o.name.clone())))
+            .collect();
+        for (i, d) in offsets.iter().enumerate() {
+            for (pid, mesh, bb, material, name) in &parts {
+                let Some(world) = scene.world_transform(*pid) else { continue };
+                let shift = crate::scene::transform::Transform3::from_trs(
+                    dvec3(d.x, d.y, 0.0),
+                    glam::DQuat::IDENTITY,
+                    glam::DVec3::ONE,
+                );
+                let oid = Self::alloc_scene_id(scene);
+                let mut obj = SceneObject::new(oid, t!("session.part_copy", name = name.clone(), n = i + 2), ObjectKind::MachiningResult)
+                    .with_mesh(*mesh)
+                    .with_bounds(*bb);
+                if let Some(m) = material {
+                    obj = obj.with_material(*m);
+                }
+                obj.transform = shift.mul(&world);
+                if scene.add(obj).is_ok() {
+                    self.part_copy_objects.push(oid);
+                }
+            }
+        }
     }
 
     /// The machine is a plasma cutter (torch, no table shown).

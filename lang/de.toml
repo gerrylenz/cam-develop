@@ -706,6 +706,7 @@ save_project = "CAM-Projekt speichern"
 load_project = "CAM-Projekt laden"
 
 [plasma]
+common_needs_rect = "Gemeinsamer Schnitt nur bei rechteckigen Teilen — angeordnet mit Steg"
 short_milling = "Fräsen"
 short_plasma = "Plasma"
 switched = "Prozess: {process} — das Ribbon zeigt die passenden Befehle"
@@ -1439,6 +1440,10 @@ short = "Tabelle"
 [cmd."plasma.plan"]
 label = "Platte planen (Konturen schneiden, Löcher zuerst)"
 short = "Planen"
+
+[cmd."plasma.copies"]
+label = "Vervielfältigen (Stückzahl auf der Tafel, Steg oder gemeinsamer Schnitt)"
+short = "Kopien"
 
 [cmd."app.setup"]
 label = "Setup (Maschine, Halter, Arbeitsraum, Anzeige)"
@@ -2182,6 +2187,19 @@ arcs = "Kreisbögen"
 arcs_on = "Kreise und Helixe als G2 / G3 ausgeben"
 arcs_note = "Sonst einzelne G1. Ein Bogen ersetzt nur Bewegungen, von denen er höchstens 0,007 mm abweicht (weniger als die Bahnglättung G64 P0.01)."
 
+[plasma.copies]
+title = "Vervielfältigen"
+count = "Stückzahl"
+mode = "Zwischen den Teilen"
+web_mode = "Steg — jedes Teil für sich geschnitten"
+common_mode = "Gemeinsamer Schnitt — eine Schnittlinie für zwei Teile"
+web = "Steg"
+web_note = "Abstand zwischen den Teilen, mindestens der Schnittspalt. Jedes Teil wird ganz umfahren."
+common_note = "Nur bei rechteckigen Teilen: sie liegen einen Schnittspalt auseinander, erst die Löcher, dann die Trennlinien, zum Schluss der Rahmen."
+layout = "Anordnung {cols} × {rows}, Block ca. {w} × {h} mm"
+apply = "Übernehmen und planen"
+close = "Schließen"
+
 [setup.plasma]
 machine = "Brenner"
 torch = "Brenner"
@@ -2307,6 +2325,7 @@ io = "Datei lesen/schreiben: {e}"
 version = "Nicht unterstützte Projektversion {v} (erwartet {expected})"
 
 [session]
+part_copy = "{name} – Kopie {n}"
 not_plannable = "nicht planbar"
 fully_planned = "vollständig geplant"
 partially_planned = "teilweise geplant"

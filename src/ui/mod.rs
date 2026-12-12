@@ -7,6 +7,7 @@ pub mod error_modal;
 pub mod feature_branch;
 pub mod model_tree;
 pub mod op_window;
+pub mod plasma_copies;
 pub mod process_bar;
 #[cfg(test)]
 mod process_bar_tests;

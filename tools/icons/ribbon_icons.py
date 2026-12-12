@@ -452,6 +452,13 @@ ic = Icon('plate', 'Opferplatte'); pr = box(32, 32, 14)
 pr.box(ic, -16, -16, 0, 16, 16, 4, ACTIVE, ink=A3)
 pr.box(ic, -10, -10, 4, 10, 10, 13)
 add('plate', svg_of(ic))
+
+# Copies of a part on the sheet: four parts in a grid on a plate.
+ic = Icon('nest', 'Vervielfältigen'); pr = box(36, 36, 10)
+pr.box(ic, -18, -18, 0, 18, 18, 3, ACTIVE, ink=A3)
+for x0, y0 in ((1, 1), (-15, 1), (1, -15), (-15, -15)):
+    pr.box(ic, x0, y0, 3, x0 + 14, y0 + 14, 8)
+add('nest', svg_of(ic))
 add('fixtures_clear', badge(FIXT, TRASH, 'Spannmittel entfernen'))
 
 TOOL = tool_icon()

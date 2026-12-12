@@ -166,6 +166,10 @@ pub struct AppState {
     pub show_setup_window: bool,
     /// Page the settings window jumps to on its next frame.
     pub setup_open_page: Option<&'static str>,
+    /// Plasma: the copies window is open.
+    pub plasma_copies_open: bool,
+    /// Plasma: plan the sheet again with its paths (copies changed).
+    pub plasma_replan: bool,
     /// Rohteil-Dialog: last values (kept over a restart) and the open dialog.
     pub stock_spec: crate::cam::stock_spec::StockSpec,
     pub stock_dialog: Option<crate::ui::stock_dialog::StockDialog>,
@@ -246,6 +250,8 @@ impl AppState {
             tool_table: crate::ui::tool_table::ToolTableState::default(),
             show_setup_window: false,
             setup_open_page: None,
+            plasma_copies_open: false,
+            plasma_replan: false,
             stock_spec: crate::cam::stock_spec::StockSpec::default(),
             stock_dialog: None,
             stock_origin: None,

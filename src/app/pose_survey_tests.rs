@@ -3421,6 +3421,47 @@ fn plasma_plate_is_planned_cut_and_written() {
     assert_eq!(kind(&s), Some(crate::cam::tool::ToolKind::PlasmaTorch));
 }
 
+/// 2026-12-12: three copies of the plate with a web: the stock (the sheet)
+/// grows over all of them, the path pierces every contour of every copy,
+/// the program cuts them all.
+#[test]
+fn plasma_copies_are_planned_on_one_sheet() {
+    let (mut s, _dir) = dxf_plate_state(5.0);
+    s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+    s.cam.tool_library.machine.plasma.copies = 3;
+    s.cam.tool_library.machine.plasma.web = 6.0;
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let part = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    }
+    let op = &s.cam_engine.operations[0];
+    let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("no path: {}", s.status))];
+    use crate::cam::toolpath::MoveRole;
+    assert_eq!(tp.points.iter().filter(|p| p.role == MoveRole::Plunge).count(), 9, "3 contours × 3 copies");
+    let sheet = s.cam.stock.as_ref().unwrap().aabb;
+    let area = |b: &crate::geometry::bounding_box::Aabb| b.size().x * b.size().y;
+    assert!(area(&sheet) > 3.0 * area(&part), "the sheet holds three parts: {sheet:?}");
+    assert!(
+        tp.points.iter().all(|p| p.position.x <= sheet.max.x + 1e-6 && p.position.y <= sheet.max.y + 1e-6),
+        "every cut on the sheet: {sheet:?}"
+    );
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    assert_eq!(g.matches("M3 $0 S1").count(), 9);
+    // The two copies are drawn on the sheet, shifted as they are cut.
+    let copies: Vec<_> = s.scene.objects.iter().filter(|o| o.kind == crate::scene::ObjectKind::MachiningResult).collect();
+    assert_eq!(copies.len(), 2);
+    let shift = |o: &crate::scene::object::SceneObject| s.scene.world_matrix(o.id).unwrap().transform_point3(glam::DVec3::ZERO);
+    let part_obj = s.scene.objects.iter().find(|o| matches!(o.kind, crate::scene::ObjectKind::Solid | crate::scene::ObjectKind::Part | crate::scene::ObjectKind::Workpiece) && o.cad_body_id.is_some()).unwrap();
+    let base = shift(part_obj);
+    let d: Vec<_> = copies.iter().map(|o| shift(o) - base).collect();
+    assert!(d.iter().all(|v| v.z.abs() < 1e-9 && v.length() > part.size().x.min(part.size().y)), "{d:?}");
+    assert!(copies.iter().all(|o| o.mesh_id == part_obj.mesh_id));
+    // Milling: the copies are gone.
+    crate::app::commands::run("process.milling", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    assert!(!s.scene.objects.iter().any(|o| o.kind == crate::scene::ObjectKind::MachiningResult));
+}
+
 /// 2026-12-11: a DXF drawing becomes a plate — an outline with round
 /// corners (polyline bulges), a Ø10 circle and a rectangular cut-out give a
 /// 12 mm plate whose outline is the outer contour, the circle a hole, and

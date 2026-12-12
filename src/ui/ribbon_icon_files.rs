@@ -30,6 +30,7 @@ pub(crate) static FILES: &[(&str, &str)] = &[
     ("interference", include_str!("../../assets/icons/ribbon/interference.svg")),
     ("list", include_str!("../../assets/icons/ribbon/list.svg")),
     ("mesh", include_str!("../../assets/icons/ribbon/mesh.svg")),
+    ("nest", include_str!("../../assets/icons/ribbon/nest.svg")),
     ("obj_assembly", include_str!("../../assets/icons/ribbon/obj_assembly.svg")),
     ("obj_fixture", include_str!("../../assets/icons/ribbon/obj_fixture.svg")),
     ("obj_holder", include_str!("../../assets/icons/ribbon/obj_holder.svg")),

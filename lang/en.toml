@@ -706,6 +706,7 @@ save_project = "Save CAM project"
 load_project = "Load CAM project"
 
 [plasma]
+common_needs_rect = "Common cuts only for rectangular parts — laid out with a web"
 short_milling = "Milling"
 short_plasma = "Plasma"
 switched = "Process: {process} — the ribbon shows its commands"
@@ -1439,6 +1440,10 @@ short = "Chart"
 [cmd."plasma.plan"]
 label = "Plan the plate (cut contours, holes first)"
 short = "Plan"
+
+[cmd."plasma.copies"]
+label = "Copies (number on the sheet, web or common cuts)"
+short = "Copies"
 
 [cmd."app.setup"]
 label = "Setup (machine, holders, work envelope, display)"
@@ -2182,6 +2187,19 @@ arcs = "Arcs"
 arcs_on = "Write circles and helices as G2 / G3"
 arcs_note = "Otherwise single G1. An arc replaces only moves it stays within 0.007 mm of (less than the path blending G64 P0.01)."
 
+[plasma.copies]
+title = "Copies"
+count = "Number"
+mode = "Between the parts"
+web_mode = "Web — every part cut on its own"
+common_mode = "Common cut — one cut line for two parts"
+web = "Web"
+web_note = "Space between the parts, at least the kerf. Every part is cut all round."
+common_note = "Rectangular parts only: a kerf apart, the holes first, then the dividing lines, the frame last."
+layout = "Layout {cols} × {rows}, block approx. {w} × {h} mm"
+apply = "Apply and plan"
+close = "Close"
+
 [setup.plasma]
 machine = "Torch"
 torch = "Torch"
@@ -2307,6 +2325,7 @@ io = "File read/write: {e}"
 version = "Unsupported project version {v} (expected {expected})"
 
 [session]
+part_copy = "{name} – copy {n}"
 not_plannable = "not plannable"
 fully_planned = "fully planned"
 partially_planned = "partially planned"

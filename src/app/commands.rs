@@ -749,6 +749,25 @@ fn plan_plasma(s: &mut AppState) -> String {
     if targets.is_empty() {
         return t!("plasma.no_part").into();
     }
+    // Copies: the stock (the sheet) covers them all, with room for the leads.
+    if settings.copies > 1 {
+        if let Some(part) = stock_aabb_from_model(s) {
+            let size = glam::DVec2::new(part.size().x, part.size().y);
+            let gap = if settings.common_cut { m.kerf } else { settings.web.max(m.kerf) };
+            let g = crate::cam::plasma::NestGrid::for_copies(settings.copies as usize, size, gap);
+            let extent = glam::DVec2::new(g.cols as f64 * g.pitch.x - gap, g.rows as f64 * g.pitch.y - gap);
+            let margin = settings.lead_in.max(0.0) + m.kerf + 5.0;
+            let sheet = Aabb {
+                min: part.min - glam::DVec3::new(margin, margin, 0.0),
+                max: glam::DVec3::new(part.min.x + extent.x + margin, part.min.y + extent.y + margin, part.max.z),
+            };
+            let old = s.cam.stock_aabb();
+            if s.cam.set_stock_from_aabb(&mut s.scene, sheet, 0.0).is_ok() {
+                s.stock_origin = None;
+                stock_changed(s, old);
+            }
+        }
+    }
     s.cam_engine.clear_plan();
     let frame = *s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
     let setup = s.cam_engine.add_setup(crate::cam::OperationKind::PlasmaCutting.label(), frame);
@@ -1237,6 +1256,9 @@ fn set_process(s: &mut AppState, p: crate::cam::plasma::MachineProcess) {
             s.status = e;
             return;
         }
+    } else {
+        // Milling: no plasma copies on the table.
+        s.cam.sync_part_copies(&mut s.scene, &[]);
     }
     let plasma = p == crate::cam::plasma::MachineProcess::Plasma;
     let other = s
@@ -1256,6 +1278,10 @@ fn r_process_milling(s: &mut AppState, _: &mut CommandCtx) {
 }
 fn r_process_plasma(s: &mut AppState, _: &mut CommandCtx) {
     set_process(s, crate::cam::plasma::MachineProcess::Plasma);
+}
+/// Opens the copies window (how many parts on the sheet, web or common cuts).
+fn r_plasma_copies(s: &mut AppState, _: &mut CommandCtx) {
+    s.plasma_copies_open = true;
 }
 /// Opens the settings at the plasma cut chart.
 fn r_plasma_chart(s: &mut AppState, _: &mut CommandCtx) {
@@ -2022,6 +2048,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("process.plasma", StratContour, None, always, r_process_plasma),
     cmd!("plasma.chart", StratContour, None, always, r_plasma_chart),
     cmd!("plasma.plan", Path, None, has_features, r_plan_auto),
+    cmd!("plasma.copies", Path, None, has_features, r_plasma_copies),
     cmd!(
         "tools.table",
         Tool,

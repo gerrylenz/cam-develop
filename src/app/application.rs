@@ -187,6 +187,12 @@ impl CamApplication {
                 eprintln!("cam-develop: Werkzeugtabelle: {err}");
             }
         }
+        // Started as a plasma cutter: the torch, not the spindle.
+        if state.cam.is_plasma() {
+            if let Err(err) = crate::app::commands::ensure_torch(&mut state) {
+                eprintln!("cam-develop: Plasmabrenner: {err}");
+            }
+        }
 
         // Auto-Plan from the ribbon: worker thread with a progress card.
         state.async_plan = true;
@@ -1449,6 +1455,10 @@ impl CamApplication {
     }
 
     fn run_pending_auto_plan(&mut self) {
+        // Plasma copies changed: the sheet is planned again.
+        if std::mem::take(&mut self.state.plasma_replan) {
+            self.pending_auto_plan = true;
+        }
         if !self.pending_auto_plan {
             return;
         }
@@ -2484,6 +2494,7 @@ impl CamApplication {
         crate::ui::op_window::show(ctx, &mut self.state);
         crate::ui::tool_table::show(ctx, &mut self.state);
         crate::ui::setup_window::show(ctx, &mut self.state);
+        crate::ui::plasma_copies::show(ctx, &mut self.state);
         crate::ui::stock_dialog::show(ctx, &mut self.state);
         if let Some(rest) = layout.rest {
             crate::ui::rest_machining_window::show(
