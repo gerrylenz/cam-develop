@@ -863,6 +863,9 @@ impl ToolLibrary {
         &self,
         tool: &LibraryTool,
     ) -> Result<Option<crate::cam::tool::ToolMount>, String> {
+        if tool.kind == ToolKind::PlasmaTorch {
+            return Ok(Some(self.torch_mount()));
+        }
         if self.default_holder.is_empty() {
             if tool.holder.is_empty() {
                 return Ok(None);
@@ -872,6 +875,20 @@ impl ToolLibrary {
                 .map(Some);
         }
         self.default_mount(tool).or_else(|_| self.auto_mount(tool)).map(Some)
+    }
+
+    /// The plasma torch instead of holder and spindle: its nozzle at the cut
+    /// height of the active material, the arc (the tool) down through the
+    /// sheet.
+    pub fn torch_mount(&self) -> crate::cam::tool::ToolMount {
+        let p = &self.machine.plasma;
+        crate::cam::tool::ToolMount {
+            holder: t!("tool.kind.plasma_torch").into(),
+            // The holder check keeps STICKOUT_ALLOWANCE_MM off the nozzle.
+            stickout: p.arc_length() + crate::cam::tool::ToolMount::STICKOUT_ALLOWANCE_MM,
+            shank_diameter: 0.0,
+            segments: p.torch_segments(),
+        }
     }
 
     /// Shank length held in the default holder when no stickout is entered

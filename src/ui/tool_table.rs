@@ -1172,7 +1172,13 @@ pub(crate) fn sync_tools(state: &mut AppState) {
             .find(|o| o.toolpath_id == Some(tid))
             .and_then(|o| o.tool_id)
     });
-    if let Some(id) = tool {
+    // Only a tool of the machine's process (no torch on the mill, no mill
+    // under the plasma).
+    let plasma = state.cam.is_plasma();
+    let fits = |id| {
+        state.cam.tools.get(&id).is_some_and(|t| (t.kind == crate::cam::tool::ToolKind::PlasmaTorch) == plasma)
+    };
+    if let Some(id) = tool.filter(|id| fits(*id)) {
         let _ = state.cam.ensure_tool_scene(&mut state.scene, id);
     }
 }

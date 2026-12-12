@@ -1286,8 +1286,13 @@ impl CamSession {
         }
         // The tool shown before stays shown; else the lowest number (never an
         // arbitrary one).
+        // Plasma shows the torch, milling never does.
+        let torch = |t: &CuttingToolSpec| t.kind == crate::cam::tool::ToolKind::PlasmaTorch;
+        let plasma = self.is_plasma();
+        let fits = |t: &CuttingToolSpec| torch(t) == plasma;
         let id = shown
-            .filter(|id| self.tools.contains_key(id))
+            .filter(|id| self.tools.get(id).is_some_and(fits))
+            .or_else(|| self.tools.iter().filter(|(_, t)| fits(t)).map(|(id, _)| *id).min_by_key(|id| id.0))
             .or_else(|| self.tools.keys().copied().min_by_key(|id| id.0));
         if let Some(id) = id {
             self.ensure_tool_scene(scene, id)?;
@@ -2311,7 +2316,7 @@ impl CamSession {
                     )),
                     Some(stock_box) => {
                         let table_bb = self
-                            .machine_table_object
+                            .checked_table_object()
                             .and_then(|oid| world_aabb_of(scene, oid));
                         let fixture_bbs = self.fixture_shapes(scene);
                         let epoch = self.geometry_epoch;
@@ -3647,7 +3652,7 @@ impl CamSession {
 
         // World-space AABBs so moved table/fixtures still collide.
         let table_bb = self
-            .machine_table_object
+            .checked_table_object()
             .and_then(|id| world_aabb_of(scene, id))
             .and_then(|bb| machine_box_in_part(&placement, bb));
         let envelope = self.work_envelope_active().copied().and_then(|bb| machine_box_in_part(&placement, bb));
@@ -3678,16 +3683,14 @@ impl CamSession {
         });
         // Allowed break-through into the plate is no finding.
         let hit = hit.filter(|h| {
-            let (Some(_), Some(stock), Some(p), Some(t)) =
-                (self.plate, self.stock.as_ref(), pose.as_ref(), tool_spec.as_ref())
-            else {
+            let (Some(stock), Some(p), Some(depth)) = (
+                self.stock.as_ref(),
+                pose.as_ref(),
+                tool_spec.as_ref().and_then(|t| self.allowed_through(t)),
+            ) else {
                 return true;
             };
-            h.kind != crate::cam::CollisionKind::TipBelowStock
-                || p.position.z
-                    < stock.aabb.min.z
-                        - crate::cam::sacrificial_plate::allowed_depth(t)
-                        - 1e-6
+            h.kind != crate::cam::CollisionKind::TipBelowStock || p.position.z < stock.aabb.min.z - depth - 1e-6
         });
         // Feeding beside the stock is overrun, no collision.
         let hit = hit.filter(|h| h.kind != crate::cam::CollisionKind::FeedOutsideStockXy);
@@ -4124,7 +4127,7 @@ impl CamSession {
         let mut on_machine = *pose;
         on_machine.position = placement.to_machine(pose.position)?;
         on_machine.axis = (base.orientation * DVec3::Z).normalize();
-        let table = self.machine_table_object.and_then(|id| world_aabb_of(scene, id));
+        let table = self.checked_table_object().and_then(|id| world_aabb_of(scene, id));
         let mut hit = check(&on_machine, table.as_ref(), &[], self.work_envelope_active())?;
         // Drawn with the part.
         hit.zone = machine_box_in_part(&placement, hit.zone)?;
@@ -4536,7 +4539,7 @@ impl CamSession {
             .map(|e| self.machine_placement(e, path.id))
             .unwrap_or(crate::cam::machine_kinematics::MachinePlacement::Upright);
         let table_bb = self
-            .machine_table_object
+            .checked_table_object()
             .and_then(|id| world_aabb_of(scene, id))
             .and_then(|bb| machine_box_in_part(&placement, bb));
         let envelope = self.work_envelope_active().copied().and_then(|bb| machine_box_in_part(&placement, bb));
@@ -4581,11 +4584,11 @@ impl CamSession {
             )
         };
 
-        if let (Some(_), Some(stock), Some(t)) =
-            (self.plate, self.stock.as_ref(), tool_spec.as_ref())
+        if let (Some(stock), Some(depth)) =
+            (self.stock.as_ref(), tool_spec.as_ref().and_then(|t| self.allowed_through(t)))
         {
-            // Allowed break-through into the plate is no finding.
-            let low = stock.aabb.min.z - crate::cam::sacrificial_plate::allowed_depth(t) - 1e-6;
+            // Allowed break-through (into the plate, the plasma arc) is no finding.
+            let low = stock.aabb.min.z - depth - 1e-6;
             report.hits.retain(|h| {
                 h.kind != crate::cam::CollisionKind::TipBelowStock || h.position.z < low
             });
@@ -5676,6 +5679,42 @@ impl CamSession {
         bb
     }
 
+    /// How far `tool` may cut below the stock without a finding [mm]: the
+    /// plasma arc through the sheet, a mill into the sacrificial plate;
+    /// `None` = not at all.
+    fn allowed_through(&self, tool: &CuttingToolSpec) -> Option<f64> {
+        if tool.kind == crate::cam::tool::ToolKind::PlasmaTorch {
+            return Some(crate::cam::plasma::THROUGH_MM);
+        }
+        self.plate.map(|_| crate::cam::sacrificial_plate::allowed_depth(tool))
+    }
+
+    /// The machine is a plasma cutter (torch, no table shown).
+    pub fn is_plasma(&self) -> bool {
+        self.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma
+    }
+
+    /// The table the collision checks see: none on a plasma cutter (it has
+    /// no table here; the arc leaves the sheet downwards), else the machine
+    /// table, shown or not (visibility never changes a check).
+    fn checked_table_object(&self) -> Option<CadObjectId> {
+        self.machine_table_object.filter(|_| !self.is_plasma())
+    }
+
+    /// The T-slot table is shown: switched on, and the machine mills (a
+    /// plasma cutter shows no table — it only made the view restless).
+    fn table_shown(&self) -> bool {
+        self.show_machine_table && !self.is_plasma()
+    }
+
+    /// Redraw the machine table when it is in the scene (process changed:
+    /// shown or hidden).
+    pub fn refresh_machine_table(&mut self, scene: &mut Scene) {
+        if self.machine_table_object.is_some_and(|oid| scene.get(oid).is_some()) {
+            let _ = self.add_machine_table(scene);
+        }
+    }
+
     /// Plate object in the scene follows the stock.
     fn sync_plate(&mut self, scene: &mut Scene) {
         if let Some(oid) = self.plate_object.take() {
@@ -5739,7 +5778,7 @@ impl CamSession {
                 obj.name = t!("session.table").into();
                 obj.mesh_id = Some(mesh_id);
                 obj.bounding_box = Some(bb);
-                obj.visible = self.show_machine_table;
+                obj.visible = self.table_shown();
                 obj.material_id = Some(Scene::default_material_for(ObjectKind::MachineTable));
                 return Ok(oid);
             }
@@ -5756,7 +5795,7 @@ impl CamSession {
             )
             .map_err(|e| e.to_string())?;
         if let Some(obj) = scene.get_mut(oid) {
-            obj.visible = self.show_machine_table;
+            obj.visible = self.table_shown();
         }
         self.machine_table_object = Some(oid);
         Ok(oid)
@@ -5974,8 +6013,12 @@ impl CamSession {
         self.machine_table_object
     }
 
-    /// Phase 13.10: ExactKnown table BREP (visibility never changes a check).
+    /// Phase 13.10: ExactKnown table BREP (visibility never changes a check);
+    /// none on a plasma cutter.
     pub fn machine_table_cad_geometry(&self) -> Option<CadObstacleGeometry> {
+        if self.is_plasma() {
+            return None;
+        }
         machine_table_cad(&self.table_aabb())
     }
 
@@ -5990,7 +6033,7 @@ impl CamSession {
 
     pub fn sync_machine_visibility(&mut self, scene: &mut Scene) {
         if let Some(oid) = self.machine_table_object {
-            let _ = scene.set_visible(oid, self.show_machine_table);
+            let _ = scene.set_visible(oid, self.table_shown());
         }
         if let Some(oid) = self.chuck_object {
             let _ = scene.set_visible(oid, self.show_machine_table);
@@ -6953,7 +6996,7 @@ impl CamSession {
         let op_id = crate::scene::object_id::OperationId(self.ids.next());
         let path_id = ToolpathId(self.ids.next());
         let table_bb = self
-            .machine_table_object
+            .checked_table_object()
             .and_then(|id| world_aabb_of(scene, id));
         let fixture_bbs: Vec<_> = self
             .fixture_objects
@@ -7104,7 +7147,7 @@ impl CamSession {
                 .and_then(|s| s.rotary_position)
                 .is_some_and(|p| p.angle_deg.abs() >= 1e-9);
         let table_bb = self
-            .machine_table_object
+            .checked_table_object()
             .filter(|_| !turned)
             .and_then(|id| world_aabb_of(scene, id));
         let fixture_bbs: Vec<_> = self
@@ -7134,7 +7177,7 @@ impl CamSession {
             sample_count: 96,
             table_cad: table_cad.as_ref(),
             fixture_cads: &fixture_cads,
-            table_required: self.machine_table_object.is_some() && !turned,
+            table_required: self.checked_table_object().is_some() && !turned,
             stock_required: true,
             // The export runs the rest material check (shaft / holder against
             // the material left in plan order) before this assessment.
@@ -7313,10 +7356,10 @@ impl CamSession {
                 .map(|s| s.aabb)
                 .unwrap_or(cap.stock_aabb);
             let using_session_machine =
-                self.machine_table_object.is_some() || !self.fixture_objects.is_empty();
+                self.checked_table_object().is_some() || !self.fixture_objects.is_empty();
             let (table_bb, fixture_bbs, work_envelope) = if using_session_machine {
                 (
-                    self.machine_table_object
+                    self.checked_table_object()
                         .and_then(|id| world_aabb_of(scene, id)),
                     self.fixture_objects
                         .iter()

@@ -2183,6 +2183,10 @@ arcs_on = "Write circles and helices as G2 / G3"
 arcs_note = "Otherwise single G1. An arc replaces only moves it stays within 0.007 mm of (less than the path blending G64 P0.01)."
 
 [setup.plasma]
+machine = "Torch"
+torch = "Torch"
+torch_len = "Length"
+torch_note = "Body up to the holder; nozzle and shield sit below at cut height"
 chart = "Cut chart"
 chart_note = "Values from the torch's cut chart. The dot on the left picks the material the plan uses."
 col_name = "Material"

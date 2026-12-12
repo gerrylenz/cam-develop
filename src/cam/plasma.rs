@@ -106,6 +106,18 @@ pub struct PlasmaSettings {
     pub hole_speed_pct: f64,
     /// Over cut of small holes with the torch off [mm] (QtPlasmaC default 4).
     pub overcut: f64,
+    /// Torch body Ø and length (shield cap to the holder) [mm].
+    #[serde(default = "default_torch_d")]
+    pub torch_d: f64,
+    #[serde(default = "default_torch_len")]
+    pub torch_len: f64,
+}
+
+fn default_torch_d() -> f64 {
+    32.0
+}
+fn default_torch_len() -> f64 {
+    180.0
 }
 
 impl Default for PlasmaSettings {
@@ -118,6 +130,8 @@ impl Default for PlasmaSettings {
             hole_diameter: 32.0,
             hole_speed_pct: 60.0,
             overcut: 4.0,
+            torch_d: default_torch_d(),
+            torch_len: default_torch_len(),
         }
     }
 }
@@ -125,6 +139,32 @@ impl Default for PlasmaSettings {
 impl PlasmaSettings {
     pub fn material(&self) -> Option<&PlasmaMaterial> {
         self.materials.get(self.active).or(self.materials.first())
+    }
+
+    /// Tip of the torch path → nozzle: the arc through the sheet of the
+    /// active material plus its cut height [mm].
+    pub fn arc_length(&self) -> f64 {
+        self.material().map_or(6.0, |m| m.thickness + m.cut_height) + THROUGH_MM
+    }
+
+    /// The torch as holder steps from the nozzle upwards: nozzle and shield
+    /// cap (cones), the body, the clamp and the lifter of the height
+    /// control above it.
+    pub fn torch_segments(&self) -> Vec<crate::cam::tool::HolderSegment> {
+        let seg = |height: f64, lower_diameter: f64, upper_diameter: f64| crate::cam::tool::HolderSegment {
+            height,
+            lower_diameter,
+            upper_diameter,
+        };
+        let d = if self.torch_d.is_finite() && self.torch_d > 5.0 { self.torch_d } else { default_torch_d() };
+        let len = if self.torch_len.is_finite() && self.torch_len > 40.0 { self.torch_len } else { default_torch_len() };
+        vec![
+            seg(8.0, d * 0.3, d * 0.6),
+            seg(16.0, d * 0.6, d * 0.85),
+            seg(len - 24.0, d, d),
+            seg(50.0, d + 30.0, d + 30.0),
+            seg(160.0, d + 14.0, d + 14.0),
+        ]
     }
 }
 

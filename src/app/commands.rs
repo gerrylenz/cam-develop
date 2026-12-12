@@ -693,12 +693,13 @@ pub(crate) fn run_auto_plan(s: &mut AppState) {
 /// Plasma machine (accepted 2026-12-11): the plan is one plasma cutting per
 /// plate, with the torch of the tool table (made or set to the kerf of the
 /// active cut chart line).
-fn plan_plasma(s: &mut AppState) -> String {
+/// The plasma torch in the library, sized to the active material (kerf,
+/// arc through the sheet), and the session's tools refreshed — the torch is
+/// shown.
+pub(crate) fn ensure_torch(s: &mut AppState) -> Result<u32, String> {
     use crate::cam::tool::ToolKind;
     let settings = s.cam.tool_library.machine.plasma.clone();
-    let Some(m) = settings.material().cloned() else {
-        return t!("plasma.no_material").into();
-    };
+    let kerf = settings.material().map_or(1.0, |m| m.kerf);
     let lib = &mut s.cam.tool_library;
     let existing = lib.tools.iter().find(|t| t.kind == ToolKind::PlasmaTorch).cloned();
     let number = existing
@@ -706,18 +707,31 @@ fn plan_plasma(s: &mut AppState) -> String {
         .map(|t| t.number)
         .or_else(|| (181..=199).find(|n| lib.find(*n).is_none()))
         .unwrap_or(199);
-    let mut torch = existing.unwrap_or_else(|| crate::cam::tool_library::plasma_torch(number, m.kerf));
-    if (torch.diameter - m.kerf).abs() > 1e-9 || lib.find(number).is_none() {
-        torch.diameter = m.kerf;
-        if let Err(e) = lib.upsert(torch) {
-            return e;
-        }
+    let mut torch = existing.unwrap_or_else(|| crate::cam::tool_library::plasma_torch(number, kerf));
+    // The tool is the arc: as wide as the kerf, from the nozzle through the sheet.
+    let arc = settings.arc_length();
+    let stale = (torch.diameter - kerf).abs() > 1e-9 || (torch.flute_length - arc).abs() > 1e-9;
+    if stale || lib.find(number).is_none() {
+        torch.diameter = kerf;
+        torch.flute_length = arc;
+        torch.overall_length = arc;
+        lib.upsert(torch)?;
         let _ = s.cam.save_tool_library();
     }
-    if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
-        return t!("commands.tool_table_error", e = e);
-    }
+    s.cam.sync_tools_from_library(&mut s.scene).map_err(|e| t!("commands.tool_table_error", e = e))?;
     s.meshes_dirty = true;
+    Ok(number)
+}
+
+fn plan_plasma(s: &mut AppState) -> String {
+    let settings = s.cam.tool_library.machine.plasma.clone();
+    let Some(m) = settings.material().cloned() else {
+        return t!("plasma.no_material").into();
+    };
+    let number = match ensure_torch(s) {
+        Ok(n) => n,
+        Err(e) => return e,
+    };
     // One plasma cutting per body: on its outer contour, else any feature.
     let mut bodies: Vec<crate::scene::object_id::BodyId> = Vec::new();
     for f in &s.cam_engine.features {
@@ -1218,6 +1232,12 @@ fn set_process(s: &mut AppState, p: crate::cam::plasma::MachineProcess) {
     use crate::cam::operations::OperationKind as K;
     s.cam.tool_library.machine.process = p;
     crate::ui::setup_window::library_changed(s);
+    if s.cam.is_plasma() {
+        if let Err(e) = ensure_torch(s) {
+            s.status = e;
+            return;
+        }
+    }
     let plasma = p == crate::cam::plasma::MachineProcess::Plasma;
     let other = s
         .cam_engine

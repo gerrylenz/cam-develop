@@ -3382,7 +3382,7 @@ fn plasma_plate_is_planned_cut_and_written() {
     assert_eq!(s.cam_engine.operations.len(), 1, "{}", s.status);
     let op = &s.cam_engine.operations[0];
     assert_eq!(op.kind, crate::cam::OperationKind::PlasmaCutting);
-    let torch = s.cam.tools.get(&op.tool_id.unwrap()).unwrap();
+    let torch = s.cam.tools.get(&op.tool_id.unwrap()).unwrap().clone();
     assert_eq!(torch.kind, crate::cam::tool::ToolKind::PlasmaTorch);
     assert!((torch.diameter - 1.0).abs() < 1e-9);
     let tid = op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes));
@@ -3397,6 +3397,28 @@ fn plasma_plate_is_planned_cut_and_written() {
     assert!(!g.contains('Z'), "no Z");
     assert_eq!(g.matches("M3 $0 S1").count(), 3);
     assert!(g.contains("(o=0, nu=1000000"));
+    // The torch instead of holder and spindle: its nozzle at the cut
+    // height above the sheet (5 mm + 0.75 cut height + 0.2 through).
+    let mount = torch.mount.as_ref().expect("torch mount");
+    assert_eq!(mount.segments.len(), 5);
+    assert!((mount.holder_z0() - 5.95).abs() < 1e-9, "{}", mount.holder_z0());
+    assert!((torch.flute_length - 5.95).abs() < 1e-9, "the arc: {}", torch.flute_length);
+    // A plasma cutter shows no table (it made the view restless); milling
+    // the T-slot table again.
+    crate::app::commands::run("machine.table", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let oid = s.cam.machine_table_object_id().expect("table");
+    assert!(!s.scene.get(oid).unwrap().visible, "no table under the plasma");
+    // The arc leaves the sheet downwards (0.2 mm through): no finding — not
+    // below the stock, and no table in the checks (a plasma cutter has none).
+    let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+    assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
+    crate::app::commands::run("process.milling", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    assert!(s.scene.get(oid).unwrap().visible, "the T-slot table when milling");
+    // The tool shown follows the process: a mill, then the torch again.
+    let kind = |s: &AppState| s.cam.active_tool_spec().map(|t| t.kind);
+    assert_ne!(kind(&s), Some(crate::cam::tool::ToolKind::PlasmaTorch));
+    crate::app::commands::run("process.plasma", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    assert_eq!(kind(&s), Some(crate::cam::tool::ToolKind::PlasmaTorch));
 }
 
 /// 2026-12-11: a DXF drawing becomes a plate — an outline with round

@@ -271,6 +271,13 @@ pub(crate) fn library_changed(state: &mut AppState) {
         state.status = t!("setup.not_saved", error = e);
     }
     crate::ui::tool_table::sync_tools(state);
+    // Plasma: the torch follows the active material (kerf, arc).
+    if state.cam.is_plasma() {
+        if let Err(e) = crate::app::commands::ensure_torch(state) {
+            state.status = e;
+        }
+    }
+    state.cam.refresh_machine_table(&mut state.scene);
     state.meshes_dirty = true;
 }
 
@@ -816,6 +823,17 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         ui.horizontal(|ui| {
             edited |= num(ui, &mut s.overcut, 0.0, 50.0, " mm", 0.1, 70.0);
             note(ui, t!("setup.plasma.overcut_note"));
+        });
+        ui.end_row();
+    });
+    machine_block(ui, t!("setup.plasma.machine"), "setup_plasma_machine", |ui| {
+        ui.label(t!("setup.plasma.torch"));
+        ui.horizontal(|ui| {
+            ui.label("Ø");
+            edited |= num(ui, &mut s.torch_d, 10.0, 100.0, " mm", 0.5, 70.0);
+            ui.label(t!("setup.plasma.torch_len"));
+            edited |= num(ui, &mut s.torch_len, 60.0, 600.0, " mm", 1.0, 70.0);
+            note(ui, t!("setup.plasma.torch_note"));
         });
         ui.end_row();
     });

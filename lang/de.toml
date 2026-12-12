@@ -2183,6 +2183,10 @@ arcs_on = "Kreise und Helixe als G2 / G3 ausgeben"
 arcs_note = "Sonst einzelne G1. Ein Bogen ersetzt nur Bewegungen, von denen er höchstens 0,007 mm abweicht (weniger als die Bahnglättung G64 P0.01)."
 
 [setup.plasma]
+machine = "Brenner"
+torch = "Brenner"
+torch_len = "Länge"
+torch_note = "Schaft bis zur Halterung; Düse und Schutzkappe sitzen darunter auf Schneidhöhe"
 chart = "Schneidtabelle"
 chart_note = "Werte aus der Schneidtabelle des Brenners. Der Punkt links wählt das Material, mit dem geplant wird."
 col_name = "Material"
