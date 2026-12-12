@@ -3366,6 +3366,54 @@ fn dxf_plate_state(thickness: f64) -> (AppState, tempfile::TempDir) {
     (load(&step, None).unwrap(), dir)
 }
 
+/// 2026-12-12: the table stands fixed with its top at Z 0; the stock is
+/// laid onto it, never the table moved to the stock. A stock with 2 mm
+/// below the part lifts the whole workpiece (part, features, zero, stock)
+/// by 2 mm at once; with a sacrificial plate the stock lies on its top; the
+/// move survives a project; the auto plan's own stock is laid on too.
+#[test]
+fn the_stock_is_laid_onto_the_fixed_table() {
+    let (mut s, _dir) = dxf_plate_state(5.0);
+    let run = |s: &mut AppState, id: &str| crate::app::commands::run(id, s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let part = |s: &AppState| crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+    let z0 = part(&s).min.z;
+    let feat_z = |s: &AppState| s.cam_engine.features.iter().map(|f| f.position.z).fold(f64::NEG_INFINITY, f64::max);
+    let f0 = feat_z(&s);
+    run(&mut s, "stock.from_model");
+    let stock = s.cam.stock.as_ref().unwrap().aabb;
+    assert!(stock.min.z.abs() < 1e-6, "stock on the table top: {stock:?}");
+    assert_eq!(s.cam.table_aabb().max.z, 0.0, "the table does not follow the stock");
+    assert!((part(&s).min.z - z0 - 2.0).abs() < 1e-6, "part 2 mm up");
+    assert!((feat_z(&s) - f0 - 2.0).abs() < 1e-6, "features with it");
+    assert!(s.seat_on_table().is_none(), "lies on it now");
+    // A 10 mm sacrificial plate on the table: the stock onto its top.
+    run(&mut s, "machine.plate");
+    assert_eq!(s.cam.table_aabb().max.z, 0.0);
+    let plate_t = s.cam.plate().unwrap().thickness;
+    assert!((s.cam.stock.as_ref().unwrap().aabb.min.z - plate_t).abs() < 1e-6, "{}", s.status);
+    let plate = s.cam.plate().unwrap().aabb(s.cam.stock.as_ref().unwrap());
+    assert!(plate.min.z.abs() < 1e-6, "the plate lies on the table: {plate:?}");
+    // Saved and loaded: the part where it was.
+    let dir = tempfile::tempdir().unwrap();
+    let pp = dir.path().join("p.camproj");
+    crate::cam::save_cam_project(&pp, &s.project_for_save(&pp)).unwrap();
+    let mut s2 = AppState::new();
+    s2.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    let mut d = NoDialogs;
+    s2.begin_project_load(&pp, crate::cam::load_cam_project(&pp).unwrap(), &mut d);
+    let (path, pose, _) = s2.pending_reimport.take().expect("model queued");
+    let pose = (pose != DMat4::IDENTITY).then_some(pose);
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, pose).unwrap();
+    s2.apply_import(doc, scene, pose);
+    s2.finish_project_load().expect("applied");
+    assert!((part(&s2).min.z - part(&s).min.z).abs() < 1e-6, "{} vs {}", part(&s2).min.z, part(&s).min.z);
+    // The auto plan's own stock (none made before) is laid on as well.
+    let (mut s3, _dir3) = dxf_plate_state(5.0);
+    let bb = Some(part(&s3));
+    s3.cam.run_gui_plan_pipeline(&mut s3.cam_engine, &mut s3.scene, bb, true).unwrap();
+    assert!(s3.cam.stock.as_ref().unwrap().aabb.min.z.abs() < 1e-6);
+}
+
 /// 2026-12-11: plasma cutting — on a plasma machine the auto plan is one
 /// plasma cutting with the torch (Ø = kerf); its path pierces in the scrap,
 /// cuts the holes first and the outline last, through the plate; the
@@ -3448,6 +3496,26 @@ fn plasma_copies_are_planned_on_one_sheet() {
     );
     let g = crate::app::commands::build_program(&mut s, false).unwrap();
     assert_eq!(g.matches("M3 $0 S1").count(), 9);
+    // The travel from Setup → Arbeitsraum (machine zero, no table): the
+    // sheet inside passes, a machine too small for it blocks the export.
+    let ext = sheet.min.abs().max(sheet.max.abs()).max_element() + 50.0;
+    s.cam.work_envelope_enabled = true;
+    s.cam.tool_library.machine.work_envelope =
+        Some(crate::cam::tool_library::WorkEnvelope { x_min: -ext, x_max: ext, y_min: -ext, y_max: ext, z_max: 200.0 });
+    s.cam.sync_work_envelope();
+    assert_eq!(s.cam.work_envelope.unwrap().min.z, 0.0, "from Z 0, not from a table");
+    assert!(crate::app::commands::build_program(&mut s, false).is_ok());
+    s.cam.tool_library.machine.work_envelope = Some(crate::cam::tool_library::WorkEnvelope {
+        x_min: -ext,
+        x_max: sheet.min.x + 0.5 * sheet.size().x,
+        y_min: -ext,
+        y_max: ext,
+        z_max: 200.0,
+    });
+    s.cam.sync_work_envelope();
+    let e = crate::app::commands::build_program(&mut s, false).unwrap_err();
+    assert!(e.contains("Arbeitsraum") || e.contains("envelope"), "{e}");
+    s.cam.work_envelope_enabled = false;
     // The two copies are drawn on the sheet, shifted as they are cut.
     let copies: Vec<_> = s.scene.objects.iter().filter(|o| o.kind == crate::scene::ObjectKind::MachiningResult).collect();
     assert_eq!(copies.len(), 2);

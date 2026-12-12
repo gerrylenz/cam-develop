@@ -1434,6 +1434,9 @@ fn outer_contour_reaches_the_part_bottom() {
     assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
     assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
     let part = s.document.as_ref().unwrap().bounding_box.unwrap();
+    // Laid onto the table with the 2 mm below: the part stands that high.
+    let lz = glam::DVec3::Z * s.cam_engine.workpiece_z;
+    let part = crate::geometry::bounding_box::Aabb { min: part.min + lz, max: part.max + lz };
     let op = s.cam_engine.operations.iter().find(|o| o.kind == K::ContourMilling).expect("contour planned");
     let tp = s.cam.toolpaths.get(&op.toolpath_id.expect("contour path")).unwrap();
     let low = tp

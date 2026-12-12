@@ -126,6 +126,9 @@ pub struct CadGpuRenderer {
     pub background: [f32; 4],
     /// M39: physical pixels per logical point (edge widths are logical px).
     pub line_scale: f32,
+    /// Height of the ground grid in machine Z (see [`GRID_Z_UNDER_TABLE`],
+    /// [`GRID_Z_ON_FLOOR`]).
+    pub grid_z: f64,
     /// M39 debug: draw the triangle wireframe instead of B-Rep edges
     /// (`CAM_DEVELOP_MESH_WIREFRAME=1`).
     pub mesh_wireframe: bool,
@@ -417,6 +420,7 @@ impl CadGpuRenderer {
             // Linear (sRGB ≈ 62/66/74): dark grey behind the grid.
             background: [0.048, 0.054, 0.068, 1.0],
             line_scale: 1.0,
+            grid_z: GRID_Z_UNDER_TABLE,
             mesh_wireframe: std::env::var("CAM_DEVELOP_MESH_WIREFRAME").is_ok_and(|v| v == "1"),
             empty_uploads_skipped: 0,
             mesh_buffer_creates: 0,
@@ -427,9 +431,7 @@ impl CadGpuRenderer {
     /// Rebuild the XY ground grid (slightly below Z=0 so the table top wins depth).
     fn sync_ground_grid(&mut self, camera: &Camera, aspect: f64) {
         let origin = camera.target;
-        // Below the machine-table underside (top Z=0, thickness 20 mm) so the
-        // table / workpiece / tool sit above the grid and occlude it.
-        let z = -(crate::cam::machine::T_SLOT_TABLE_Z + 0.5);
+        let z = self.grid_z;
         // Fixed mesh size on screen (logical px); zoom-dependent steps only
         // when the grid centre is off screen.
         let scale = (self.line_scale as f64).max(1e-3);
@@ -1286,6 +1288,14 @@ pub fn edge_colors(wireframe: bool, albedo: [f32; 4]) -> ([f32; 4], [f32; 4]) {
 fn mat4_f32(m: DMat4) -> [[f32; 4]; 4] {
     m.as_mat4().to_cols_array_2d()
 }
+
+/// Grid height with the machine table shown: below its underside (top Z=0,
+/// 20 mm thick), so table, workpiece and tool sit above it and occlude it.
+pub const GRID_Z_UNDER_TABLE: f64 = -(crate::cam::machine::T_SLOT_TABLE_Z + 0.5);
+/// Grid height without a table (plasma, table switched off): the machine's
+/// Z 0 plane the part stands on (0.1 mm under it, so the part's underside
+/// covers the grid instead of flickering with it).
+pub const GRID_Z_MACHINE_ZERO: f64 = -0.1;
 
 fn nice_grid_step(raw: f64) -> f64 {
     let exp = raw.log10().floor();

@@ -38,6 +38,9 @@ pub fn default_machine_table_aabb() -> Aabb {
 /// table top always sits at the Rohteil underside — the Rohteil lies on the
 /// table, it never floats above it or sinks into it. The same pose feeds the
 /// render mesh and the collision geometry.
+/// Since 2026-12-12 the app keeps the table fixed at Z 0 (the stock is laid
+/// onto it); this pose remains for the older test set-ups only.
+#[cfg(test)]
 pub fn machine_table_aabb(stock: Option<&StockBox>) -> Aabb {
     let d = default_machine_table_aabb();
     match stock {

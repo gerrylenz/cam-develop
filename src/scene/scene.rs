@@ -60,6 +60,31 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// The part's bodies (not stock, tools, machine).
+    pub fn model_object_ids(&self) -> Vec<CadObjectId> {
+        use crate::scene::object::ObjectKind as K;
+        self.objects
+            .iter()
+            .filter(|o| matches!(o.kind, K::Solid | K::Part | K::Workpiece | K::FinishedPart | K::Assembly | K::Other) && o.cad_body_id.is_some())
+            .map(|o| o.id)
+            .collect()
+    }
+
+    /// The top-level objects of the model (each once): the whole workpiece.
+    pub fn model_root_ids(&self) -> Vec<CadObjectId> {
+        let mut roots: Vec<_> = Vec::new();
+        for id in self.model_object_ids() {
+            let mut r = id;
+            while let Some(p) = self.get(r).and_then(|o| o.parent) {
+                r = p;
+            }
+            if !roots.contains(&r) {
+                roots.push(r);
+            }
+        }
+        roots
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

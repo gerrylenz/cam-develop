@@ -59,6 +59,9 @@ pub struct WorkpiecePlacement {
     /// Column-major 4×4 pose matrix (glam `DMat4::to_cols_array`).
     pub pose: [f64; 16],
     pub offset_xy: [f64; 2],
+    /// Its move in Z: the stock laid onto the fixed table.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offset_z: f64,
     /// blake3 of the STEP file at save time (hex) and its size in bytes.
     pub step_blake3: String,
     pub step_size: u64,
@@ -267,4 +270,8 @@ pub fn load_cam_project(path: &Path) -> Result<CamProjectFile, CamProjectError> 
         return Err(CamProjectError::Version(project.version));
     }
     Ok(project)
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }

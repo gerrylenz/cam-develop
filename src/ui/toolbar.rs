@@ -619,7 +619,7 @@ pub fn command_tooltip(id: &str, state: &AppState, importing: bool) -> String {
     let Some(c) = commands::find(id) else {
         return id.to_string();
     };
-    let mut tip = c.label().to_string();
+    let mut tip = c.label_in(state).to_string();
     if let Some(k) = c.key() {
         tip.push_str(&format!("  [{k}]"));
     }
@@ -651,7 +651,7 @@ fn command_section(
             (
                 c.icon,
                 crate::ui::svg_icons::for_command(c.id),
-                c.short(),
+                c.short_in(state),
                 (c.available)(state, importing).is_ok(),
                 tip.as_str(),
             )

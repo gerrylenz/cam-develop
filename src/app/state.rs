@@ -181,6 +181,8 @@ pub struct AppState {
     pub removed_stock: Option<(crate::geometry::bounding_box::Aabb, glam::DVec2)>,
     /// The stock to make again once the queued re-import (new pose) is done.
     pub pending_restock: Option<StockOrigin>,
+    /// The sacrificial plate of a re-posed part: laid under its new stock.
+    pub pending_plate: Option<crate::cam::sacrificial_plate::SacrificialPlate>,
     /// Phase 14.10 — Restbearbeitung panel state (UI only; shell card, not Window).
     pub rest_window: crate::ui::rest_machining_window::RestMachiningWindowState,
     /// Restbearbeitung panel width / height (shell card).
@@ -257,6 +259,7 @@ impl AppState {
             stock_origin: None,
             removed_stock: None,
             pending_restock: None,
+            pending_plate: None,
             rest_window: crate::ui::rest_machining_window::RestMachiningWindowState::default(),
             rest_panel_width: 860.0,
             rest_panel_height: 560.0,
@@ -323,9 +326,10 @@ impl AppState {
                 // The document stays in file coordinates; the part was moved
                 // onto the table (`workpiece_xy`): the new features follow it.
                 let xy = self.cam_engine.workpiece_xy;
-                if xy.length_squared() > 0.0 {
+                let at = xy.extend(self.cam_engine.workpiece_z);
+                if at.length_squared() > 0.0 {
                     let moved: Vec<_> = self.cam_engine.features.iter().filter(|f| kept.contains(&f.id)).map(|f| (f.id, f.clone())).collect();
-                    self.cam_engine.translate_features_xy(&bodies, xy.x, xy.y);
+                    self.cam_engine.translate_features(&bodies, at);
                     // Undo the shift on the kept ones (they were placed already).
                     for (id, f) in moved {
                         if let Some(slot) = self.cam_engine.feature_mut(id) {
@@ -746,6 +750,7 @@ impl AppState {
         #[cfg(test)]
         if self.test_part_on_axis {
             self.cam_engine.machine_kinematics.part_off_axis = false;
+            self.cam.test_table_under_stock = true;
         }
         let mut out = String::new();
         if let Some(doc) = self.document.as_mut() {
@@ -778,6 +783,12 @@ impl AppState {
         if let Some(origin) = self.pending_restock.take() {
             let msg = self.restock(origin);
             out.push_str(&format!(" · {msg}"));
+            // The plate stays: it lies on the table under the new stock.
+            if let Some(p) = self.pending_plate.take() {
+                if let Err(e) = self.cam.set_plate(&mut self.scene, Some(p)) {
+                    out.push_str(&format!(" · {e}"));
+                }
+            }
             if let Some(msg) = self.after_stock_change(None) {
                 out.push_str(&format!(" · {msg}"));
             }
@@ -793,6 +804,14 @@ impl AppState {
     /// same place of the new one. Every other zero stays with the part.
     /// Returns the status addition.
     pub fn after_stock_change(&mut self, old: Option<crate::geometry::bounding_box::Aabb>) -> Option<String> {
+        let mut out: Vec<String> = self.zeros_follow_stock(old).into_iter().collect();
+        // The table stands fixed at Z 0: the stock is laid onto it.
+        out.extend(self.seat_on_table());
+        (!out.is_empty()).then(|| out.join(" · "))
+    }
+
+    /// [`Self::after_stock_change`] without laying the stock onto the table.
+    fn zeros_follow_stock(&mut self, old: Option<crate::geometry::bounding_box::Aabb>) -> Option<String> {
         const NEAR: f64 = 0.01;
         let part = |s: &Self| crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids());
         // Removed and made again: the zero still stands on the one before.
@@ -866,6 +885,17 @@ impl AppState {
             op.toolpath_id = None;
         }
         true
+    }
+
+    /// The table stands fixed at Z 0 (the plasma cutter's floor likewise);
+    /// the stock lies on it — on the sacrificial plate when there is one:
+    /// the workpiece moves in Z where it does not (`CamSession::seat_on_table`).
+    /// Returns the status line.
+    pub fn seat_on_table(&mut self) -> Option<String> {
+        let dz = self.cam.seat_on_table(&mut self.cam_engine, &mut self.scene)?;
+        self.cam_engine.recompute_order();
+        self.meshes_dirty = true;
+        Some(t!("state.table_seated", dz = format!("{dz:+.2}")))
     }
 
     /// Part on the rotary axis: the chuck holds the stock (without one, the
@@ -971,6 +1001,7 @@ impl AppState {
             .stock
             .as_ref()
             .map(|_| self.stock_origin.clone().unwrap_or_else(|| StockOrigin::Dialog(self.stock_spec.clone())));
+        self.pending_plate = self.cam.plate();
         true
     }
 
@@ -1015,7 +1046,7 @@ impl AppState {
         let model = self.model_object_ids();
         let bb = crate::cam::CamSession::union_cad_aabb(&self.scene, &model)?;
         let table = crate::cam::machine::default_machine_table_aabb();
-        let (c, t) = ((bb.min + bb.max) * 0.5, (table.min + table.max) * 0.5);
+        let (c, t) = ((bb.min + bb.max) * 0.5, self.cam.placement_centre());
         let (dx, dy) = (t.x - c.x, t.y - c.y);
         if dx.abs() < 1e-6 && dy.abs() < 1e-6 {
             return None;
@@ -1023,6 +1054,10 @@ impl AppState {
         self.move_model_xy(dx, dy);
         let (sx, sy) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
         let (tx, ty) = (table.max.x - table.min.x, table.max.y - table.min.y);
+        // The plasma cutter has no table: the part goes onto the machine zero.
+        if self.cam.is_plasma() {
+            return Some(t!("state.placed_zero", dx = format!("{dx:+.1}"), dy = format!("{dy:+.1}")));
+        }
         let mut msg = t!("state.placed_center", dx = format!("{dx:+.1}"), dy = format!("{dy:+.1}"));
         if sx > tx + 1e-6 || sy > ty + 1e-6 {
             msg.push_str(&t!(
@@ -1051,6 +1086,17 @@ impl AppState {
         self.meshes_dirty = true;
     }
 
+    /// Move the model (part, features, work offsets, stock) by `delta`; the
+    /// Z part counts in `workpiece_z` (a project puts it back there).
+    pub fn move_model(&mut self, delta: glam::DVec3) {
+        self.move_model_xy(delta.x, delta.y);
+        if delta.z.abs() < 1e-15 {
+            return;
+        }
+        self.cam.translate_workpiece_z(&mut self.cam_engine, &mut self.scene, delta.z);
+        self.meshes_dirty = true;
+    }
+
     /// Drop previous document/scene so GPU + CAD memory can be reclaimed.
     /// Clears model-derived CAM (stock, bahnen, plan/features); keeps tool library.
     pub fn replace_model(&mut self, document: CadDocument, scene: Scene) {
@@ -1067,6 +1113,7 @@ impl AppState {
         self.stock_origin = None;
         self.cam_engine.clear();
         self.cam_engine.workpiece_xy = glam::DVec2::ZERO;
+        self.cam_engine.workpiece_z = 0.0;
         self.viewport.fitted_once = false;
         self.meshes_dirty = true;
         self.error = None;
@@ -1085,30 +1132,14 @@ impl AppState {
 
 /// The model objects of a scene (CAD bodies, not stock / machine).
 pub fn model_object_ids(scene: &Scene) -> Vec<crate::scene::object_id::CadObjectId> {
-    use crate::scene::object::ObjectKind as K;
-    scene
-        .objects
-        .iter()
-        .filter(|o| matches!(o.kind, K::Solid | K::Part | K::Workpiece | K::FinishedPart | K::Assembly | K::Other) && o.cad_body_id.is_some())
-        .map(|o| o.id)
-        .collect()
+    scene.model_object_ids()
 }
 
 /// The top-level objects of the model (each once): the whole workpiece. A
 /// drag on any of its parts moves these (accepted 2026-12-04) — the
 /// assembly is one workpiece in one clamping, one stored offset.
 pub fn model_root_ids(scene: &Scene) -> Vec<crate::scene::object_id::CadObjectId> {
-    let mut roots: Vec<_> = Vec::new();
-    for id in model_object_ids(scene) {
-        let mut r = id;
-        while let Some(p) = scene.get(r).and_then(|o| o.parent) {
-            r = p;
-        }
-        if !roots.contains(&r) {
-            roots.push(r);
-        }
-    }
-    roots
+    scene.model_root_ids()
 }
 
 /// Move the workpiece on the table in XY: the objects (with their

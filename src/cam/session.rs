@@ -8,7 +8,7 @@ use crate::cam::engine::CamEngine;
 use crate::cam::geometry_prep::{tip_axis_hit_remaining, tip_distance_to_cad};
 use crate::cam::heightfield::{HeightField, RemovalProfile};
 use crate::cam::machine::{
-    box_mesh, fixture_aabbs, fixture_cad_from_aabb, machine_table_aabb, machine_table_cad,
+    box_mesh, fixture_aabbs, fixture_cad_from_aabb, machine_table_cad,
     tisch_mesh_at,
 };
 use crate::cam::occupancy::OccupancyGrid;
@@ -737,6 +737,10 @@ pub struct CamSession {
     pub frame_switch_log: Vec<FrameSwitchRecord>,
     /// Machine table under stock (Phase 18).
     pub show_machine_table: bool,
+    /// Tests: a part held on the rotary axis without a chuck (axis at Z 0,
+    /// as before 2026-12-08) — the table lies under its stock.
+    #[cfg(test)]
+    pub test_table_under_stock: bool,
     machine_table_object: Option<CadObjectId>,
     /// Plasma: the copies of the part drawn on the sheet.
     part_copy_objects: Vec<CadObjectId>,
@@ -989,6 +993,8 @@ impl CamSession {
             last_direct_actual_cell: [0.0; 3],
             last_direct_grid: [0; 3],
             show_machine_table: true,
+            #[cfg(test)]
+            test_table_under_stock: false,
             show_fixtures: true,
             plate: None,
             plate_object: None,
@@ -1458,7 +1464,7 @@ impl CamSession {
         engine: &mut CamEngine,
         scene: &mut Scene,
         doc: Option<&CadDocument>,
-        body_aabb: Option<Aabb>,
+        mut body_aabb: Option<Aabb>,
         create_stock_if_missing: bool,
     ) -> Result<GuiPlanReport, String> {
         self.sync_tools_from_library(scene)
@@ -1472,6 +1478,10 @@ impl CamSession {
             if let Some(bb) = body_aabb {
                 self.set_stock_from_aabb(scene, bb, 2.0)
                     .map_err(|e| t!("session.stock_error", e = e))?;
+                // Onto the fixed table before anything is planned on it.
+                if let Some(dz) = self.seat_on_table(engine, scene) {
+                    body_aabb = body_aabb.map(|b| Aabb { min: b.min + DVec3::Z * dz, max: b.max + DVec3::Z * dz });
+                }
             }
         }
 
@@ -3246,13 +3256,62 @@ impl CamSession {
 
     /// Shift Rohteil + derived CAM geometry in XY with the workpiece (table stays fixed).
     pub fn translate_stock_xy(&mut self, scene: &mut Scene, dx: f64, dy: f64) {
-        if dx.abs() < 1e-15 && dy.abs() < 1e-15 {
+        self.translate_stock(scene, glam::dvec3(dx, dy, 0.0));
+    }
+
+    /// The table stands fixed, its top at Z 0; the stock lies on it — on
+    /// the sacrificial plate when there is one. A stock that does not: the
+    /// whole workpiece (part, features, work offsets, stock) moves by the
+    /// difference in Z, its paths are dropped (they were made for the old
+    /// place). Not on the rotary axis (the chuck holds it). Returns the move.
+    pub fn seat_on_table(&mut self, engine: &mut CamEngine, scene: &mut Scene) -> Option<f64> {
+        // Held on the rotary axis: the axis carries it, not the table.
+        let on_axis = matches!(engine.machine_kinematics.rotary, crate::cam::machine_kinematics::RotaryConfig::Configured(_))
+            && !engine.machine_kinematics.part_off_axis;
+        if self.rotary_mount.is_some() || on_axis {
+            return None;
+        }
+        let dz = self.stock_floor_z() - self.stock.as_ref()?.aabb.min.z;
+        if dz.abs() < 1e-9 {
+            return None;
+        }
+        self.translate_workpiece_z(engine, scene, dz);
+        if !self.toolpaths.is_empty() {
+            self.clear_toolpaths(scene);
+            for op in &mut engine.operations {
+                op.toolpath_id = None;
+            }
+        }
+        Some(dz)
+    }
+
+    /// Move the whole workpiece in Z: the model's objects, the features of
+    /// its bodies, work offsets and stock (`engine.workpiece_z` counts it).
+    pub fn translate_workpiece_z(&mut self, engine: &mut CamEngine, scene: &mut Scene, dz: f64) {
+        let delta = DVec3::Z * dz;
+        // Every feature belongs to the workpiece: all move.
+        let mut bodies: Vec<_> = engine.features.iter().map(|f| f.body_id).collect();
+        bodies.dedup();
+        for root in scene.model_root_ids() {
+            if let Some(t) = scene.get(root).map(|o| o.transform) {
+                let _ = scene.set_transform(root, Transform3::from_trs(t.translation() + delta, t.rotation(), t.scale()));
+            }
+        }
+        engine.translate_features(&bodies, delta);
+        engine.translate_wcs(delta);
+        engine.workpiece_z += dz;
+        self.wcs_origin += delta;
+        self.translate_stock(scene, delta);
+    }
+
+    /// Shift Rohteil + derived CAM geometry with the workpiece (table stays fixed).
+    pub fn translate_stock(&mut self, scene: &mut Scene, delta: DVec3) {
+        if delta.length_squared() < 1e-30 {
             return;
         }
         let Some(stock) = self.stock.as_mut() else {
             return;
         };
-        let delta = glam::dvec3(dx, dy, 0.0);
         stock.aabb.min += delta;
         stock.aabb.max += delta;
 
@@ -3275,15 +3334,21 @@ impl CamSession {
                 oid,
                 Transform3::from_trs(p + delta, t.rotation(), t.scale()),
             );
+            // Its cached world box goes along.
+            if let Some(bb) = scene.get_mut(oid).and_then(|o| o.bounding_box.as_mut()) {
+                bb.min += delta;
+                bb.max += delta;
+            }
         }
 
-        // The table follows the stock bottom, not its X/Y.
+        // The envelope is the machine's; the table stays.
         self.sync_work_envelope();
 
         if let Some(hf) = self.heightfield.as_mut() {
-            hf.aabb.min += delta;
-            hf.aabb.max += delta;
+            hf.translate(delta);
         }
+        // The safe plane stands above the stock: it moves with it.
+        self.clearance_z += delta.z;
         self.sync_plate(scene);
         self.rebuild_occupancy();
         // Bounds translated → content fingerprint (quantized bounds) changes → miss.
@@ -4089,7 +4154,26 @@ impl CamSession {
             .machine
             .work_envelope
             .filter(|w| w.is_valid())
-            .map(|w| w.on_table(&self.table_aabb()));
+            .map(|w| w.in_machine(self.shown_table_height()));
+        // Tests: the table under a stock on the axis carries the envelope.
+        #[cfg(test)]
+        if self.test_table_under_stock {
+            let z = DVec3::Z * self.table_aabb().max.z;
+            if let Some(e) = self.work_envelope.as_mut() {
+                e.min += z;
+                e.max += z;
+            }
+        }
+    }
+
+    /// Height of the table that is shown (it takes that much of the
+    /// envelope's Z); 0 without one — plasma, or switched off.
+    pub fn shown_table_height(&self) -> f64 {
+        if self.table_shown() {
+            crate::cam::machine::T_SLOT_TABLE_Z
+        } else {
+            0.0
+        }
     }
 
     /// Real tool axis of a path: its operation, else the frame it was generated
@@ -5714,18 +5798,25 @@ impl CamSession {
         Ok(())
     }
 
-    /// Table pose: under the stock, or under the plate.
+    /// Table pose: fixed, its top at Z 0 (the machine zero). The stock is
+    /// laid onto it (onto the plate when there is one), never the table
+    /// moved to the stock — see `AppState::seat_on_table`.
     pub fn table_aabb(&self) -> Aabb {
-        // Part on the rotary axis: the table stays at Z 0 under the axis.
-        if self.rotary_mount.is_some() {
-            return crate::cam::machine::default_machine_table_aabb();
+        #[cfg(test)]
+        if self.test_table_under_stock && self.rotary_mount.is_none() {
+            let mut bb = crate::cam::machine::machine_table_aabb(self.stock.as_ref());
+            let t = self.plate.map_or(0.0, |p| p.thickness);
+            bb.min.z -= t;
+            bb.max.z -= t;
+            return bb;
         }
-        let mut bb = machine_table_aabb(self.stock.as_ref());
-        if let Some(p) = self.plate {
-            bb.min.z -= p.thickness;
-            bb.max.z -= p.thickness;
-        }
-        bb
+        crate::cam::machine::default_machine_table_aabb()
+    }
+
+    /// Where the stock's underside belongs: the table top (Z 0), or the top
+    /// of the sacrificial plate lying on it.
+    pub fn stock_floor_z(&self) -> f64 {
+        self.plate.map_or(0.0, |p| p.thickness)
     }
 
     /// How far `tool` may cut below the stock without a finding [mm]: the
@@ -5787,7 +5878,17 @@ impl CamSession {
 
     /// The T-slot table is shown: switched on, and the machine mills (a
     /// plasma cutter shows no table — it only made the view restless).
-    fn table_shown(&self) -> bool {
+    /// Where a part is centred in XY: the table middle, or the machine zero
+    /// on the plasma cutter (it has no table).
+    pub fn placement_centre(&self) -> DVec3 {
+        if self.is_plasma() {
+            DVec3::ZERO
+        } else {
+            crate::cam::machine::default_machine_table_aabb().center()
+        }
+    }
+
+    pub(crate) fn table_shown(&self) -> bool {
         self.show_machine_table && !self.is_plasma()
     }
 
@@ -6116,6 +6217,8 @@ impl CamSession {
     }
 
     pub fn sync_machine_visibility(&mut self, scene: &mut Scene) {
+        // Table shown or not: the envelope's Z follows.
+        self.sync_work_envelope();
         if let Some(oid) = self.machine_table_object {
             let _ = scene.set_visible(oid, self.table_shown());
         }
@@ -9331,6 +9434,48 @@ mod project_tests {
         assert!(cam2.machine_table_object_id().is_some());
         assert!(!cam2.tools.is_empty());
         let _ = ToolId(0);
+    }
+
+    /// No table on the plasma cutter: the work envelope stands on the
+    /// machine zero (XY 0, Z 0), not on a table under the stock; parts are
+    /// centred on the machine zero. On the mill it follows the table.
+    #[test]
+    fn without_a_table_nothing_stands_on_one() {
+        use crate::cam::plasma::MachineProcess;
+        let mut scene = Scene::new();
+        let mut cam = CamSession::new();
+        cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        cam.tool_library.machine.work_envelope = Some(crate::cam::tool_library::WorkEnvelope {
+            x_min: -300.0,
+            x_max: 300.0,
+            y_min: -200.0,
+            y_max: 200.0,
+            z_max: 150.0,
+        });
+        let lifted = Aabb { min: dvec3(10.0, 10.0, 7.0), max: dvec3(130.0, 90.0, 9.0) };
+        cam.set_stock_from_aabb(&mut scene, lifted, 0.0).unwrap();
+        // Mill with the table shown: the table takes its 20 mm of the travel,
+        // Z 0 is its top — wherever the stock lies.
+        cam.tool_library.machine.process = MachineProcess::Milling;
+        cam.show_machine_table = true;
+        cam.sync_work_envelope();
+        let env = cam.work_envelope.unwrap();
+        assert_eq!(env.min, dvec3(-300.0, -200.0, 0.0));
+        assert_eq!(env.max, dvec3(300.0, 200.0, 130.0));
+        // Table switched off: the whole travel from Z 0.
+        cam.show_machine_table = false;
+        cam.sync_work_envelope();
+        assert_eq!(cam.work_envelope.unwrap().min.z, 0.0);
+        assert_eq!(cam.work_envelope.unwrap().max.z, 150.0);
+        cam.show_machine_table = true;
+        cam.tool_library.machine.process = MachineProcess::Plasma;
+        cam.sync_work_envelope();
+        let env = cam.work_envelope.unwrap();
+        assert_eq!(env.min, dvec3(-300.0, -200.0, 0.0));
+        assert_eq!(env.max, dvec3(300.0, 200.0, 150.0));
+        assert_eq!(cam.placement_centre(), DVec3::ZERO);
+        assert!(!cam.table_shown());
+        assert!(cam.checked_table_object().is_none());
     }
 
     /// A milling project loaded on the plasma cutter: the torch is shown,

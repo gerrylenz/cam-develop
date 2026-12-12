@@ -2165,6 +2165,13 @@ impl CamApplication {
             rest_size,
             &self.state.card_offsets,
         );
+        // The grid lies under the table; without one in the machine's Z 0
+        // plane (the plasma cutter has none — the part floated above the grid).
+        self.state.viewport.grid_z = if self.state.cam.table_shown() {
+            crate::renderer::gpu::GRID_Z_UNDER_TABLE
+        } else {
+            crate::renderer::gpu::GRID_Z_MACHINE_ZERO
+        };
         // The view runs under the cards: framing centres in what is left.
         let right = if properties::panel_visible(&self.state) {
             layout.properties.left()

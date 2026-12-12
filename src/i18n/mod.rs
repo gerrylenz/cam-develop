@@ -147,6 +147,11 @@ pub fn tr(key: &str) -> &'static str {
     missing(key)
 }
 
+/// `key`'s text, or `None` when no language has one (an optional variant).
+pub fn tr_opt(key: &str) -> Option<&'static str> {
+    table(lang()).get(key).or_else(|| table(Lang::De).get(key)).map(|s| &**s)
+}
+
 /// Whether the current language (or German) has a text for `key`.
 #[cfg(test)]
 pub fn has(key: &str) -> bool {

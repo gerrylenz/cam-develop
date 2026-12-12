@@ -62,6 +62,9 @@ pub struct Viewport {
     /// Viewport rect and the part of it not covered by the floating cards
     /// (set by the application each frame): framing centres there.
     pub framing: Option<Framing>,
+    /// Height of the ground grid (set by the application each frame: under
+    /// the table, or in the machine's Z 0 plane when no table is shown).
+    pub grid_z: f64,
 }
 
 /// Where framing puts the model: `free` inside the full-bleed `full`
@@ -184,6 +187,7 @@ impl Default for Viewport {
             chuck_gesture: None,
             prev_camera: None,
             framing: None,
+            grid_z: crate::renderer::gpu::GRID_Z_UNDER_TABLE,
         }
     }
 }
@@ -601,6 +605,7 @@ pub fn show(
         if let Some(rs) = frame.wgpu_render_state() {
             let mut renderer = rs.renderer.write();
             gpu.line_scale = pixels_per_point;
+            gpu.grid_z = viewport.grid_z;
             // M41: toolpaths go into the depth-tested 3D pass.
             gpu.begin_toolpaths();
             for (tp, spec) in

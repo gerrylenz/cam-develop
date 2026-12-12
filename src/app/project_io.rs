@@ -62,6 +62,7 @@ impl AppState {
             step_path: step,
             pose: self.model_pose.to_cols_array(),
             offset_xy: [xy.x, xy.y],
+            offset_z: self.cam_engine.workpiece_z,
             step_blake3,
             step_size,
         })
@@ -143,6 +144,10 @@ impl AppState {
         let d = DVec2::new(w.offset_xy[0], w.offset_xy[1]) - self.cam_engine.workpiece_xy;
         if d.x.abs() > 1e-12 || d.y.abs() > 1e-12 {
             self.move_model_xy(d.x, d.y);
+        }
+        let dz = w.offset_z - self.cam_engine.workpiece_z;
+        if dz.abs() > 1e-12 {
+            self.move_model(glam::DVec3::Z * dz);
         }
     }
 

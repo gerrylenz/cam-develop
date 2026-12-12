@@ -52,16 +52,16 @@ fn current_pose(state: &AppState, body: crate::scene::object_id::BodyId) -> DMat
     world_of_body(state, body) * state.model_pose
 }
 
-/// The part's XY centre onto the table middle, plus `dz`.
-fn onto_table(points: &[DVec3], r: DQuat, dz: f64) -> DMat4 {
+/// The part's XY centre onto `centre` (table middle, plasma: machine zero),
+/// plus `dz`.
+fn onto_table(centre: DVec3, points: &[DVec3], r: DQuat, dz: f64) -> DMat4 {
     let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
     for p in points {
         let q = r * *p;
         lo = lo.min(q);
         hi = hi.max(q);
     }
-    let table = crate::cam::machine::default_machine_table_aabb();
-    let t = (table.min + table.max) * 0.5;
+    let t = centre;
     let c = (lo + hi) * 0.5;
     DMat4::from_translation(DVec3::new(t.x - c.x, t.y - c.y, dz))
 }
@@ -125,9 +125,14 @@ pub fn lay_face_pose(state: &AppState, face: FaceId) -> Result<PoseChange, Strin
     if z_min < z_face - PLANE_TOL {
         return Err(t!("part_pose.not_support", below = format!("{:.2}", z_face - z_min)));
     }
-    let place = onto_table(&model.points, r, -z_face);
+    let place = onto_table(state.cam.placement_centre(), &model.points, r, -z_face);
     let pose = place * DMat4::from_quat(r) * current_pose(state, body.id);
-    Ok(PoseChange { pose, note: t!("part_pose.face_on_table", rotation = rotation_text(r)) })
+    let note = if state.cam.is_plasma() {
+        t!("part_pose.face_down", rotation = rotation_text(r))
+    } else {
+        t!("part_pose.face_on_table", rotation = rotation_text(r))
+    };
+    Ok(PoseChange { pose, note })
 }
 
 /// Turn the part by `quarter_turns` × 90° about Z (counter-clockwise seen
@@ -137,7 +142,7 @@ pub fn rotate_z_pose(state: &AppState, quarter_turns: i32) -> Result<PoseChange,
     let body = doc.bodies.first().ok_or(t!("part_pose.model_no_body"))?;
     let model = model_points(state).ok_or(t!("part_pose.model_no_mesh"))?;
     let r = DQuat::from_rotation_z(f64::from(quarter_turns) * std::f64::consts::FRAC_PI_2);
-    let place = onto_table(&model.points, r, 0.0);
+    let place = onto_table(state.cam.placement_centre(), &model.points, r, 0.0);
     let pose = place * DMat4::from_quat(r) * current_pose(state, body.id);
     Ok(PoseChange { pose, note: t!("part_pose.rotated", rotation = rotation_text(r)) })
 }

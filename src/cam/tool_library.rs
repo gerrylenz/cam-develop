@@ -389,12 +389,15 @@ pub struct WorkEnvelope {
 
 impl WorkEnvelope {
     /// Box in the scene: about the centre of `table`, from its top up.
-    pub fn on_table(&self, table: &crate::geometry::bounding_box::Aabb) -> crate::geometry::bounding_box::Aabb {
-        let c = table.center();
-        let top = table.max.z;
+    /// The envelope in the scene. It is the measure of the machine: X/Y
+    /// around the machine zero, Z from the machine floor. A table shown
+    /// takes its height `table_h` from it — Z 0 is then the table top, and
+    /// the envelope reaches from 0 to `z_max − table_h`; without a table
+    /// (plasma, table hidden) from 0 to `z_max`. The stock plays no part.
+    pub fn in_machine(&self, table_h: f64) -> crate::geometry::bounding_box::Aabb {
         crate::geometry::bounding_box::Aabb {
-            min: glam::dvec3(c.x + self.x_min, c.y + self.y_min, top),
-            max: glam::dvec3(c.x + self.x_max, c.y + self.y_max, top + self.z_max),
+            min: glam::dvec3(self.x_min, self.y_min, 0.0),
+            max: glam::dvec3(self.x_max, self.y_max, self.z_max - table_h),
         }
     }
 

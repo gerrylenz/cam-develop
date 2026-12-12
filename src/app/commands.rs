@@ -125,6 +125,21 @@ impl CommandSpec {
         crate::i18n::tr(&format!("cmd.{}.short", self.id))
     }
 
+    /// [`Self::label`] / [`Self::short`] for the machine: on the plasma
+    /// cutter `cmd.<id>.label_plasma` / `short_plasma` where there is one
+    /// (it has no table).
+    pub fn label_in(&self, state: &AppState) -> &'static str {
+        self.variant(state, "label").unwrap_or_else(|| self.label())
+    }
+
+    pub fn short_in(&self, state: &AppState) -> &'static str {
+        self.variant(state, "short").unwrap_or_else(|| self.short())
+    }
+
+    fn variant(&self, state: &AppState, what: &str) -> Option<&'static str> {
+        state.cam.is_plasma().then(|| crate::i18n::tr_opt(&format!("cmd.{}.{what}_plasma", self.id))).flatten()
+    }
+
     /// Keyboard hint shown in tooltips (handled by `ui::shortcuts`):
     /// `cmd.<id>.key`.
     pub fn key(&self) -> Option<&'static str> {
@@ -1419,6 +1434,9 @@ fn r_machine_plate(s: &mut AppState, _: &mut CommandCtx) {
                 Some(_) => t!("commands.plate_inserted").into(),
                 None => t!("commands.plate_removed").into(),
             };
+            if let Some(m) = s.seat_on_table() {
+                s.status = format!("{} · {m}", s.status);
+            }
             s.meshes_dirty = true;
         }
         Err(err) => s.status = err,
@@ -2994,6 +3012,23 @@ fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String
     }
     if paths.is_empty() {
         return Err(t!("plasma.nothing_to_cut").into());
+    }
+    // The travel from Setup → Arbeitsraum: no point of a cut outside it
+    // (X/Y and the top; the arc goes through the sheet below Z 0).
+    if let Some(env) = state.cam.work_envelope_active().copied() {
+        const EPS: f64 = 1e-6;
+        let outside = |p: glam::DVec3| {
+            p.x < env.min.x - EPS || p.y < env.min.y - EPS || p.x > env.max.x + EPS || p.y > env.max.y + EPS || p.z > env.max.z + EPS
+        };
+        if let Some(p) = paths.iter().flat_map(|tp| tp.points.iter()).map(|p| p.position).find(|p| outside(*p)) {
+            return Err(t!(
+                "session.export_outside_envelope",
+                x = format!("{:.2}", p.x),
+                y = format!("{:.2}", p.y),
+                z = format!("{:.2}", p.z)
+            )
+            .into());
+        }
     }
     let title = state.last_path.as_ref().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
     let refs: Vec<&crate::cam::toolpath::Toolpath> = paths.iter().collect();

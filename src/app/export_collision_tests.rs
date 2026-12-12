@@ -1143,7 +1143,11 @@ fn sacrificial_plate_limits() {
         ]
     };
     let with = |pts: &[(MotionType, f64, f64, f64)], plate: bool| {
-        let mut s = state_with_path(pts);
+        // On the plate the stock lies 10 mm higher (the table stays at Z 0):
+        // the path is made for that place.
+        let up = if plate { 10.0 } else { 0.0 };
+        let pts: Vec<_> = pts.iter().map(|&(m, x, y, z)| (m, x, y, z + up)).collect();
+        let mut s = state_with_path(&pts);
         if plate {
             s.cam
                 .set_plate(
@@ -1154,11 +1158,14 @@ fn sacrificial_plate_limits() {
                     }),
                 )
                 .unwrap();
-            // The envelope sits on the table, which the plate lowers.
-            let top = s.cam.table_aabb().max.z;
-            assert!((top - (s.cam.stock.as_ref().unwrap().aabb.min.z - 10.0)).abs() < 1e-9);
-            assert_eq!(s.cam.work_envelope.unwrap().min.z, top);
-            assert_eq!(s.cam.work_envelope.unwrap().max.z, top + 1000.0);
+            // The table stays at Z 0, the plate lies on it, the stock on the
+            // plate; the envelope is the machine's and stays (the shown
+            // table takes its 20 mm, Z 0 its top).
+            s.cam.translate_stock(&mut s.scene, dvec3(0.0, 0.0, up));
+            assert_eq!(s.cam.table_aabb().max.z, 0.0);
+            assert!((s.cam.stock.as_ref().unwrap().aabb.min.z - 10.0).abs() < 1e-9);
+            assert_eq!(s.cam.work_envelope.unwrap().min.z, 0.0);
+            assert_eq!(s.cam.work_envelope.unwrap().max.z, 1000.0 - 20.0);
             assert!(s.cam.confirmed_clamping(None, &s.scene).is_none(), "clamping changed, confirmation must be void");
             s.cam.confirm_clamping(None, &s.scene).unwrap();
         }
@@ -1201,8 +1208,10 @@ fn sacrificial_plate_through_hole() {
         .run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true)
         .unwrap();
     let mut bb = s.cam.stock.as_ref().unwrap().aabb;
-    bb.min.z = bounds.unwrap().min.z;
+    bb.min.z = lifted(&s, bounds.unwrap()).min.z;
     s.cam.set_stock_box(&mut s.scene, StockBox::from_aabb(bb, 0.0)).unwrap();
+    s.seat_on_table();
+    let bb = s.cam.stock.as_ref().unwrap().aabb;
     s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene).unwrap();
     let table = s.cam.table_aabb();
     assert!((table.max.z - bb.min.z).abs() < 1e-9);
@@ -1218,13 +1227,15 @@ fn sacrificial_plate_through_hole() {
                 let z = s.cam.toolpaths[&o.toolpath_id.unwrap()].aabb().unwrap().min.z;
                 let t = &s.cam.tools[&o.tool_id.unwrap()];
                 let f = s.cam_engine.features.iter().find(|f| f.id == o.feature_id).unwrap();
-                (f.name.clone(), z - bb.min.z, sp::allowed_depth(t))
+                (f.name.clone(), z - s.cam.stock.as_ref().unwrap().aabb.min.z, sp::allowed_depth(t))
             })
             .collect()
     };
     let before = low(&s);
-    s.cam.set_plate(&mut s.scene, Some(Default::default())).unwrap();
-    assert!((s.cam.table_aabb().max.z - (bb.min.z - 10.0)).abs() < 1e-9);
+    put_plate(&mut s, Some(Default::default()));
+    // The table stays at Z 0; the stock lies on the plate.
+    let on_plate = |s: &AppState| s.cam.table_aabb().max.z == 0.0 && (s.cam.stock.as_ref().unwrap().aabb.min.z - 10.0).abs() < 1e-9;
+    assert!(on_plate(&s));
     s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene).unwrap();
     let after = low(&s);
     eprintln!("PLATE before {before:?}\nPLATE after {after:?}");
@@ -1260,12 +1271,26 @@ fn sacrificial_plate_through_hole() {
     let project = serde_json::from_str(&json).unwrap();
     s.cam.apply_project(&mut s.scene, &project).unwrap();
     assert_eq!(s.cam.plate(), Some(Default::default()));
-    assert!((s.cam.table_aabb().max.z - (bb.min.z - 10.0)).abs() < 1e-9);
-    s.cam.set_plate(&mut s.scene, None).unwrap();
-    assert!((s.cam.table_aabb().max.z - bb.min.z).abs() < 1e-9);
+    assert!(on_plate(&s));
+    put_plate(&mut s, None);
+    assert!(s.cam.table_aabb().max.z == 0.0 && s.cam.stock.as_ref().unwrap().aabb.min.z.abs() < 1e-9);
 }
 
 /// Block (box.step) with one contour operation that cuts it out; stock `margin`
+/// The plate as the app sets it: the table stays, the workpiece is laid
+/// onto the plate (or back onto the table without one).
+fn put_plate(s: &mut AppState, plate: Option<crate::cam::sacrificial_plate::SacrificialPlate>) {
+    s.cam.set_plate(&mut s.scene, plate).unwrap();
+    s.seat_on_table();
+}
+
+/// `bb` (import coordinates) where the part stands now: laying the stock
+/// onto the fixed table moves the whole workpiece in Z.
+fn lifted(s: &AppState, bb: Aabb) -> Aabb {
+    let d = dvec3(0.0, 0.0, s.cam_engine.workpiece_z);
+    Aabb { min: bb.min + d, max: bb.max + d }
+}
+
 /// beside, flush above and below.
 fn contour_state(
     margin: f64,
@@ -1284,6 +1309,8 @@ fn contour_state(
     s.cam
         .run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, Some(bb), true)
         .unwrap();
+    // The plan laid its stock onto the table: the part moved with it.
+    let bb = lifted(&s, bb);
     // None above and below.
     let stock = StockBox::from_aabb(
         Aabb {
@@ -1293,6 +1320,8 @@ fn contour_state(
         0.0,
     );
     s.cam.set_stock_box(&mut s.scene, stock).unwrap();
+    s.seat_on_table();
+    let bb = lifted(&s, s.document.as_ref().unwrap().bounding_box.unwrap());
     let top = s
         .cam_engine
         .features
@@ -1347,6 +1376,8 @@ fn sacrificial_plate_contour() {
     for adaptive in [false, true] {
         let (mut s, id, tool, bb) = contour_state(3.0, adaptive);
         let run = |s: &mut AppState| -> f64 {
+            // Where the part stands now (the plate lifts it).
+            let bb = lifted(s, s.document.as_ref().unwrap().bounding_box.unwrap());
             let r = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
             let op = s.cam_engine.operation(id).unwrap().clone();
             let tid = op
@@ -1402,7 +1433,7 @@ fn sacrificial_plate_contour() {
         };
         assert!(run(&mut s).abs() < 1e-6);
         assert_eq!(s.cam.ops_reaching_underside(&s.cam_engine).len(), 1);
-        s.cam.set_plate(&mut s.scene, Some(Default::default())).unwrap();
+        put_plate(&mut s, Some(Default::default()));
         assert!((run(&mut s) + sp::BREAK_THROUGH_MM).abs() < 1e-6);
         // No jaws in the way: clamped from above the plate, confirmed.
         s.cam.confirm_clamping(None, &s.scene).unwrap();
@@ -1465,10 +1496,11 @@ fn holding_tabs() {
             .any(|n| n.contains("ohne Haltestege"))
     };
     for plate in [false, true] {
-        let (mut s, id, tool, bb) = contour_state(14.0, false);
+        let (mut s, id, tool, _) = contour_state(14.0, false);
         if plate {
-            s.cam.set_plate(&mut s.scene, Some(Default::default())).unwrap();
+            put_plate(&mut s, Some(Default::default()));
         }
+        let bb = lifted(&s, s.document.as_ref().unwrap().bounding_box.unwrap());
         gen_path(&mut s, id, None).unwrap();
         assert!(note(&s, id));
         let tabs = HoldingTabs { count: 4, width: 5.0, height: 1.5 };
@@ -2338,20 +2370,26 @@ fn stock_allowance_below_is_reported_and_removed() {
     });
     s.cam.sync_work_envelope();
     let env = s.cam.work_envelope.unwrap();
+    // Flush below, then (as the app does) laid back onto the table: the
+    // part loses the lift the 2 mm below had given it.
+    let lift = s.cam_engine.workpiece_z;
     s.cam.flush_stock_bottom(&mut s.scene).unwrap();
+    s.seat_on_table();
+    assert!(s.cam_engine.workpiece_z.abs() < 1e-6, "{lift} → {}", s.cam_engine.workpiece_z);
     let st = s.cam.stock.clone().unwrap();
     assert!((st.aabb.min.z - bb.min.z).abs() < 1e-6);
-    assert_eq!((st.aabb.max, st.aabb.min.x), (before.max, before.min.x));
+    assert!((st.aabb.max - (before.max - glam::DVec3::Z * lift)).length() < 1e-6 && st.aabb.min.x == before.min.x);
     assert!((s.cam.table_aabb().max.z - bb.min.z).abs() < 1e-6);
-    // The envelope stands on the table: X/Y stay, its floor and top follow
-    // the table top.
+    // The envelope is the machine's: the stock moving its table does not
+    // move it (the shown table takes its 20 mm, Z 0 its top).
     let e = s.cam.work_envelope.unwrap();
-    assert_eq!((e.min.x, e.min.y, e.max.x, e.max.y), (env.min.x, env.min.y, env.max.x, env.max.y));
-    assert!((e.min.z - bb.min.z).abs() < 1e-6 && (e.max.z - (bb.min.z + 150.0)).abs() < 1e-6);
+    assert_eq!(e, env);
+    assert_eq!((e.min.z, e.max.z), (0.0, 130.0));
     let jaw = s.cam.fixture_object_ids()[0];
     let foot = s.scene.get(jaw).unwrap().bounding_box.unwrap().min.z;
-    assert!((foot - bb.min.z).abs() < 1e-6);
-    assert!(s.check_path_inputs() > 0, "paths must become outdated");
+    assert!((foot - bb.min.z).abs() < 1e-6, "jaw foot {foot}");
+    // Laid onto the table again: the paths made for the old place are gone.
+    assert!(s.cam.toolpaths.is_empty(), "paths of the old place must go");
     let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     assert!(s.cam.ops_stopped_by_bottom_stock(&s.cam_engine, &s.scene).is_none());
     // Through-openings (one operation each) and the outer contour reach the underside.
@@ -2544,9 +2582,9 @@ fn measure_finishing_residuals() {
             let bb = d.bounding_box.unwrap();
             s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, Some(bb), true).unwrap();
             let mut sb = s.cam.stock.as_ref().unwrap().aabb;
-            sb.min.z = bb.min.z;
+            sb.min.z = lifted(&s, bb).min.z;
             s.cam.set_stock_box(&mut s.scene, StockBox::from_aabb(sb, 0.0)).unwrap();
-            s.cam.set_plate(&mut s.scene, Some(Default::default())).unwrap();
+            put_plate(&mut s, Some(Default::default()));
             let tool = s.cam.tools.values().find(|t| t.diameter == dia && t.kind == crate::cam::tool::ToolKind::EndMill).unwrap().id;
             for o in &mut s.cam_engine.operations {
                 if o.kind == OperationKind::PocketMilling {
@@ -2610,8 +2648,9 @@ fn through_openings_are_planned_and_cut() {
         .run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, Some(bb), true)
         .unwrap();
     let mut sb = s.cam.stock.as_ref().unwrap().aabb;
-    sb.min.z = bb.min.z;
+    sb.min.z = lifted(&s, bb).min.z;
     s.cam.set_stock_box(&mut s.scene, StockBox::from_aabb(sb, 0.0)).unwrap();
+    s.seat_on_table();
     s.cam.add_machine_table(&mut s.scene).unwrap();
     // Smaller than the corner radius (R6) and the slot (10).
     let tool = s
@@ -2646,7 +2685,8 @@ fn through_openings_are_planned_and_cut() {
     // The two through-pockets (one operation each) and the outer contour
     // reach the underside.
     assert_eq!(s.cam.ops_reaching_underside(&s.cam_engine).len(), 3);
-    s.cam.set_plate(&mut s.scene, Some(Default::default())).unwrap();
+    put_plate(&mut s, Some(Default::default()));
+    let bb = lifted(&s, bb);
     let r = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
     eprintln!("OPEN {r:?}");
     let stock = s.cam.stock.clone().unwrap();
@@ -2681,7 +2721,7 @@ fn through_openings_are_planned_and_cut() {
         vol.for_each_overlapping_cell(&Aabb { min: p - e, max: p + e }, |_, _, _, o| occ |= o);
         !occ
     };
-    for z in [0.5, 5.0, 9.5] {
+    for z in [0.5, 5.0, 9.5].map(|z| z + s.cam_engine.workpiece_z) {
         for (x0, x1, y0, y1) in [(11.0, 49.0, 32.0, 48.0), (17.0, 43.0, 26.0, 54.0), (70.0, 100.0, 36.0, 44.0)] {
             for i in 0..=20 {
                 for k in 0..=20 {
@@ -3086,7 +3126,7 @@ fn nothing_to_cut_is_reported() {
         .filter(|p| p.motion == F)
         .map(|p| p.position.z)
         .fold(f64::INFINITY, f64::min);
-    assert!((low - 15.0).abs() < 0.02, "clearing ends on the face: {low}");
+    assert!((low - 15.0 - s.cam_engine.workpiece_z).abs() < 0.02, "clearing ends on the face: {low}");
     // The first facing cleans the margin around the boss (Ø30 at 50/40) only.
     let fp = s
         .cam_engine
@@ -3325,6 +3365,8 @@ fn boss_is_contour_milled_on_its_circle() {
         let tool_r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
         // At the foot: whole moves, also between the points, outside the boss.
         let c = glam::dvec2(50.0, 40.0);
+        // The foot as imported, lifted with the workpiece onto the table.
+        let foot_z = 15.0 + s.cam_engine.workpiece_z;
         let mut foot = 0.0;
         let mut zmin = f64::INFINITY;
         for w in tp.points.windows(2).filter(|w| w[1].motion == F) {
@@ -3338,12 +3380,12 @@ fn boss_is_contour_milled_on_its_circle() {
             let near = (p + (q - p) * t).length() - tool_r;
             assert!(near >= 15.0 - 1e-6, "cuts into the boss: {near}");
             zmin = zmin.min(b.z);
-            if (a.z - 15.0).abs() < 1e-6 && (b.z - 15.0).abs() < 1e-6 {
+            if (a.z - foot_z).abs() < 1e-6 && (b.z - foot_z).abs() < 1e-6 {
                 assert!(near <= 15.02, "stays off the wall: {near}");
                 foot += (q - p).length();
             }
         }
-        assert!((zmin - 15.0).abs() < 1e-6, "ends at the foot: {zmin}");
+        assert!((zmin - foot_z).abs() < 1e-6, "ends at the foot: {zmin}");
         assert!(foot > std::f64::consts::TAU * (15.0 + tool_r) * 0.999, "full circle: {foot}");
         // No outline → refused, also with extents.
         let jobs = s.cam_engine.toolpath_jobs_ex(&tools, stock.as_ref(), None);
@@ -3783,6 +3825,7 @@ fn npt_thread_milling_exports_a_tapered_helix() {
     assert_eq!(prog.matches(crate::cam::nc_program::SECTION_MARK).count(), 2, "{prog}");
     assert!(prog.contains("T162 M6\nG43 H162\n"), "{prog}");
     let part = &prog[prog.find("T162 M6").unwrap()..];
+    let lz = s.cam_engine.workpiece_z;
     let word = |l: &str, k: char| l.split_whitespace().find_map(|w| w.strip_prefix(k)).and_then(|v| v.parse::<f64>().ok());
     // Centre feed 300·(D − d)/D with D the major Ø of the height: at most
     // the value at the face, at least the one at the lowest point of the
@@ -3802,14 +3845,15 @@ fn npt_thread_milling_exports_a_tapered_helix() {
     let pts: Vec<(f64, f64, f64)> = part
         .lines()
         .filter(|l| l.starts_with("G1"))
-        .filter_map(|l| Some((word(l, 'X')?, word(l, 'Y')?, word(l, 'Z')?)))
+        .filter_map(|l| Some((word(l, 'X')?, word(l, 'Y')?, word(l, 'Z')? + lz)))
         .collect();
     let zs: std::collections::BTreeSet<i64> = pts.iter().map(|p| (p.2 * 1000.0).round() as i64).collect();
     assert!(zs.len() > 10, "{zs:?}");
     // The taper in the G-code: the first feed move runs down the axis (in
     // the hole's air); about it the XY radius follows the cone.
     let (cx, cy) = (pts[0].0, pts[0].1);
-    // G-code and world share the origin here (the axis is X30 Y20 in both).
+    // G-code and world share the origin in XY (the axis is X30 Y20 in
+    // both); in Z the zero stands as high as the part was laid onto the table.
     assert!((cx - c.x).abs() < 0.01 && (cy - c.y).abs() < 0.01, "centre {cx} {cy}");
     let on_thread: Vec<(f64, f64)> = pts
         .iter()
@@ -4074,6 +4118,9 @@ fn rough3d_clears_an_open_pocket_through_the_app() {
     run(&mut s, "feature.recognize");
     run(&mut s, "stock.from_model");
     let body = s.document.as_ref().unwrap().bounding_box.unwrap();
+    // Where the part stands now (laid onto the table with its stock).
+    let lz = glam::DVec3::Z * s.cam_engine.workpiece_z;
+    let body = Aabb { min: body.min + lz, max: body.max + lz };
     let f = s
         .cam_engine
         .features
@@ -4224,11 +4271,13 @@ fn face_clearing_keeps_off_a_free_form_dome() {
     let mut run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut d, false));
     run(&mut s, "feature.recognize");
     run(&mut s, "stock.from_model");
+    // Laid onto the table the block stands higher: measured as built.
+    let lz = s.cam_engine.workpiece_z;
     let top = s
         .cam_engine
         .features
         .iter()
-        .find(|f| f.kind == crate::cam::feature::FeatureKind::PlanarFace && f.bounds.is_some_and(|b| (b.max.z - 18.0).abs() < 1e-3 && b.size().x > 70.0))
+        .find(|f| f.kind == crate::cam::feature::FeatureKind::PlanarFace && f.bounds.is_some_and(|b| (b.max.z - lz - 18.0).abs() < 1e-3 && b.size().x > 70.0))
         .map(|f| f.id)
         .expect("top face");
     for (tile, kind) in [("strat.adaptive", OperationKind::AdaptiveClearing), ("strat.face", OperationKind::FaceMilling)] {
@@ -4241,7 +4290,7 @@ fn face_clearing_keeps_off_a_free_form_dome() {
         let op = s.cam_engine.operation(op.id).unwrap().clone();
         let tid = op.toolpath_id.unwrap_or_else(|| panic!("{tile}: no path: {:?}", op.strategy_notes));
         let feeds: Vec<_> =
-            s.cam.toolpaths[&tid].points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+            s.cam.toolpaths[&tid].points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position - glam::DVec3::Z * lz).collect();
         let z_min = feeds.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
         assert!((z_min - 18.0).abs() < 0.05, "{tile}: floor {z_min}");
         assert!(feeds.iter().any(|p| p.z < 18.05 && p.y < -base_r && p.x.abs() < 5.0), "{tile}: face beside the dome not cleared");

@@ -271,6 +271,8 @@ pub(crate) fn library_changed(state: &mut AppState) {
         state.status = t!("setup.not_saved", error = e);
     }
     crate::ui::tool_table::sync_tools(state);
+    // Process or table changed: the envelope's Z follows.
+    state.cam.sync_work_envelope();
     // Plasma: the torch follows the active material (kerf, arc).
     if state.cam.is_plasma() {
         if let Err(e) = crate::app::commands::ensure_torch(state) {
@@ -982,9 +984,9 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
         ui.horizontal(|ui| {
             if ui.checkbox(&mut entered, t!("setup.entered")).changed() {
                 // Start from the table model (X/Y); Z has no source: 0 =
-                // to be entered (invalid until then).
-                let t = state.cam.table_aabb();
-                let h = t.size() * 0.5;
+                // to be entered (invalid until then). The plasma cutter has
+                // no table: everything to be entered.
+                let h = if state.cam.is_plasma() { glam::DVec3::ZERO } else { state.cam.table_aabb().size() * 0.5 };
                 state.cam.tool_library.machine.work_envelope = entered.then_some(
                     crate::cam::tool_library::WorkEnvelope { x_min: -h.x, x_max: h.x, y_min: -h.y, y_max: h.y, z_max: 0.0 },
                 );
@@ -1007,12 +1009,12 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(t!("setup.z_to"));
             ui.horizontal(|ui| {
                 field(ui, &mut w.z_max);
-                ui.label(t!("setup.above_table"));
+                ui.label(t!("setup.above_floor"));
             });
             ui.end_row();
         }
         ui.label("");
-        note(ui, t!("setup.envelope_note"));
+        note(ui, &t!("setup.envelope_note", table = format!("{:.0}", crate::cam::machine::T_SLOT_TABLE_Z)));
         ui.end_row();
         if state.cam.tool_library.machine.work_envelope != before {
             library_changed(state);
@@ -1129,6 +1131,9 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
                         Ok(()) => t!("setup.flushed").into(),
                         Err(e) => t!("setup.stock_error", error = e),
                     };
+                    if let Some(m) = state.seat_on_table() {
+                    state.status = format!("{} · {m}", state.status);
+                }
                     state.meshes_dirty = true;
                 }
             });
@@ -1158,6 +1163,9 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
                     Ok(()) => t!("setup.plate_added").into(),
                     Err(e) => e,
                 };
+                if let Some(m) = state.seat_on_table() {
+                    state.status = format!("{} · {m}", state.status);
+                }
                 state.meshes_dirty = true;
             }
             ui.end_row();
@@ -1190,6 +1198,9 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
             if let Some(new) = new {
                 if let Err(e) = state.cam.set_plate(&mut state.scene, new) {
                     state.status = e;
+                }
+                if let Some(m) = state.seat_on_table() {
+                    state.status = format!("{} · {m}", state.status);
                 }
                 state.meshes_dirty = true;
             }

@@ -63,6 +63,10 @@ pub struct CamEngine {
     /// drags) — stored in a project so loading puts the part back there.
     #[serde(skip)]
     pub workpiece_xy: glam::DVec2,
+    /// The workpiece's move in Z since the import: its stock laid onto the
+    /// fixed table (`CamSession::seat_on_table`) — stored with `workpiece_xy`.
+    #[serde(skip)]
+    pub workpiece_z: f64,
     /// Central machine capability (max 3+1, rotary positioning only). Default:
     /// rotary kinematics not configured (nothing needing the rotary is provable).
     #[serde(default)]
@@ -278,10 +282,15 @@ impl CamEngine {
         dx: f64,
         dy: f64,
     ) {
-        if dx.abs() < 1e-15 && dy.abs() < 1e-15 {
+        self.translate_features(body_ids, glam::dvec3(dx, dy, 0.0));
+    }
+
+    /// Shift feature positions, bounds and outlines with the workpiece (all
+    /// absolute; depths and widths are relative and stay).
+    pub fn translate_features(&mut self, body_ids: &[crate::scene::object_id::BodyId], delta: glam::DVec3) {
+        if delta.length_squared() < 1e-30 {
             return;
         }
-        let delta = glam::dvec3(dx, dy, 0.0);
         for f in &mut self.features {
             if !body_ids.contains(&f.body_id) {
                 continue;
@@ -310,10 +319,14 @@ impl CamEngine {
 
     /// Shift setup frames and WCS table origins in XY (same delta as the workpiece move).
     pub fn translate_wcs_xy(&mut self, dx: f64, dy: f64) {
-        if dx.abs() < 1e-15 && dy.abs() < 1e-15 {
+        self.translate_wcs(glam::dvec3(dx, dy, 0.0));
+    }
+
+    /// Shift setup frames and work offsets with the workpiece.
+    pub fn translate_wcs(&mut self, delta: glam::DVec3) {
+        if delta.length_squared() < 1e-30 {
             return;
         }
-        let delta = glam::dvec3(dx, dy, 0.0);
         for setup in &mut self.setups {
             setup.frame.origin += delta;
         }

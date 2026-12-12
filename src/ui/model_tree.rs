@@ -1348,6 +1348,10 @@ fn show_node(
     if matches!(obj.kind, ObjectKind::CuttingTool | ObjectKind::ToolHolder) {
         return;
     }
+    // The plasma cutter has no table: no row for it either.
+    if obj.kind == ObjectKind::MachineTable && state.cam.is_plasma() {
+        return;
+    }
     let children = obj.children.clone();
     let name = obj.name.clone();
     let kind = obj.kind;

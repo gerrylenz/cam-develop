@@ -14,6 +14,10 @@ use crate::geometry::bounding_box::Aabb;
 use glam::DVec3;
 use std::path::Path;
 
+/// The auto plan's stock reaches 2 mm below the gallery: laid onto the fixed
+/// table, the whole workpiece stands that much higher than imported.
+const LIFT: f64 = 2.0;
+
 fn gallery() -> (CamEngine, CamSession) {
     let p = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/feature_gallery.step"));
     let (mut doc, mut scene) = StepImporter::new(OcctKernel::new()).import(p, 0.2).unwrap();
@@ -22,6 +26,7 @@ fn gallery() -> (CamEngine, CamSession) {
     let mut cam = CamSession::new();
     cam.run_gui_plan_pipeline(&mut engine, &mut scene, doc.bounding_box, true)
         .unwrap();
+    assert!((engine.workpiece_z - LIFT).abs() < 1e-3, "{}", engine.workpiece_z);
     for op in engine.operations.iter_mut().filter(|o| o.kind == OperationKind::FaceMilling) {
         op.face_pattern = crate::cam::operations::FacePattern::Zigzag;
     }
@@ -85,9 +90,9 @@ fn m34_face_roughing_crosses_void_openings_below_target_z() {
     let tp = path(&cam, sc);
     let (zmin, rows) = floor_rows(tp);
     // Roughing down to the finished plane (no finishing stepdowns set).
-    assert!((zmin - 25.0).abs() < 1e-6, "floor = F5 plane, got {zmin}");
+    assert!((zmin - (25.0 + LIFT)).abs() < 1e-6, "floor = F5 plane, got {zmin}");
     assert!(
-        tp.points.iter().all(|p| p.position.z >= 25.0 - 1e-6),
+        tp.points.iter().all(|p| p.position.z >= (25.0 + LIFT) - 1e-6),
         "never below target Z"
     );
     let classes = classify_facing_inners(f5, sc.approach, &engine.features);
@@ -181,7 +186,7 @@ fn m34_top_face_milling_ends_on_plane() {
     }
     let tp = path(&cam, fm);
     assert!(
-        tp.points.iter().all(|p| p.position.z >= 25.0 - 1e-6),
+        tp.points.iter().all(|p| p.position.z >= (25.0 + LIFT) - 1e-6),
         "F5 facing below Z=25"
     );
     // Roughing layers from the stock top: equal, none thicker than the stepdown,
@@ -196,7 +201,7 @@ fn m34_top_face_milling_ends_on_plane() {
         }
     }
     levels.sort_by(|a, b| b.total_cmp(a));
-    assert!((levels.last().unwrap() - 25.0).abs() < 1e-6, "{levels:?}");
+    assert!((levels.last().unwrap() - (25.0 + LIFT)).abs() < 1e-6, "{levels:?}");
     let top = cam.stock.as_ref().unwrap().aabb.max.z;
     let mut prev = top;
     for &z in &levels {
@@ -212,7 +217,7 @@ fn m34_floor_at_plane_only_for_outermost_face_with_stock() {
     let f5 = feat(&engine, "Planfläche F5");
     let stock = Aabb {
         min: DVec3::new(-5.0, -5.0, 0.0),
-        max: DVec3::new(225.0, 145.0, 26.4),
+        max: DVec3::new(225.0, 145.0, 26.4 + LIFT),
     };
     assert!(face_is_outermost_with_stock(
         f5,
@@ -228,7 +233,7 @@ fn m34_floor_at_plane_only_for_outermost_face_with_stock() {
         None
     ));
     let flush = Aabb {
-        max: DVec3::new(225.0, 145.0, 25.0),
+        max: DVec3::new(225.0, 145.0, 25.0 + LIFT),
         ..stock
     };
     assert!(!face_is_outermost_with_stock(
@@ -269,8 +274,8 @@ fn m35_face_roughing_covers_outline_notches_below_target_z() {
     let tp = path(&cam, sc);
     let (zmin, rows) = floor_rows(tp);
     // Floor: the plane (roughing goes to the finished size).
-    assert!((zmin - 25.0).abs() < 1e-6);
-    assert!(tp.points.iter().all(|p| p.position.z >= 25.0 - 1e-6));
+    assert!((zmin - (25.0 + LIFT)).abs() < 1e-6);
+    assert!(tp.points.iter().all(|p| p.position.z >= (25.0 + LIFT) - 1e-6));
     // (name, x range, y range): the open pocket F10, pockets F48/F49 and the
     // inclined corner F12.
     let notches = [
@@ -341,7 +346,7 @@ fn m35_hull_only_for_outermost_stock_clearing() {
             if f.id == f5.id {
                 // Body footprint 220×140 → rectangle hull (4 corners + closing point).
                 assert_eq!(poly.len(), 5, "{poly:?}");
-                assert!(poly.iter().all(|p| (p.z - 25.0).abs() < 1e-9), "hull must lie on the F5 plane");
+                assert!(poly.iter().all(|p| (p.z - (25.0 + LIFT)).abs() < 1e-6), "hull must lie on the F5 plane");
             } else {
                 assert_eq!(poly, &f.boundary_polyline, "{} roughing must keep its outline", f.name);
             }
@@ -353,7 +358,7 @@ fn m35_hull_only_for_outermost_stock_clearing() {
             let st = cam.stock.as_ref().unwrap().aabb;
             let poly = &j.feature.boundary_polyline;
             assert_eq!(poly.len(), 5, "stock-top rectangle: {poly:?}");
-            assert!(poly.iter().all(|p| (p.z - 25.0).abs() < 1e-9));
+            assert!(poly.iter().all(|p| (p.z - (25.0 + LIFT)).abs() < 1e-6));
             let (lo, hi) = poly.iter().fold((DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
             assert!((lo.x - st.min.x).abs() < 1e-6 && (lo.y - st.min.y).abs() < 1e-6, "{lo:?} vs {:?}", st.min);
             assert!((hi.x - st.max.x).abs() < 1e-6 && (hi.y - st.max.y).abs() < 1e-6, "{hi:?} vs {:?}", st.max);

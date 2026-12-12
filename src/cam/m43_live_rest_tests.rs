@@ -252,8 +252,11 @@ fn m44_gallery_comparison_classes() {
     let mut tris = Vec::new();
     for o in scene.objects.iter().filter(|o| matches!(o.kind, crate::scene::object::ObjectKind::Workpiece)) {
         let m = &scene.render_meshes[&o.mesh_id.unwrap()];
+        // The mesh in its body's frame; the part stands where it was laid.
+        let w = scene.world_matrix(o.id).unwrap_or(glam::DMat4::IDENTITY);
+        let v = |i: u32| w.transform_point3(m.vertices[i as usize]);
         for t in m.indices.chunks_exact(3) {
-            tris.push([m.vertices[t[0] as usize], m.vertices[t[1] as usize], m.vertices[t[2] as usize]]);
+            tris.push([v(t[0]), v(t[1]), v(t[2])]);
         }
     }
     let pd = crate::cam::rest_dexel_mesh::part_dexels(rv, &tris);
@@ -318,6 +321,8 @@ fn m46_auto_plan_starts_at_remaining_material() {
         // (top 25.3, only the face and its tool margin are faced to 25) —
         // its rings ramp from 0.2 above that.
         let limit = if kind == crate::cam::operations::OperationKind::ContourMilling { 25.5 } else { 25.3 };
+        // Laid onto the table the gallery stands higher than imported.
+        let limit = limit + engine.workpiece_z;
         assert!(max_feed <= limit + 1e-6, "{} feeds at z {max_feed}", op.name);
         checked += 1;
     }
@@ -612,26 +617,36 @@ fn m55_scoped_pocket_starts_at_stock_top() {
 }
 
 /// M59: the Rohteil lies on the table (table top = Rohteil underside, also for
-/// the collision geometry) and the workpiece lies inside the Rohteil.
+/// the collision geometry) and the workpiece lies inside the Rohteil. Since
+/// 2026-12-12 the table stands fixed with its top at Z 0: the workpiece is
+/// laid onto it, the table never moves to the stock.
 #[test]
 fn m59_stock_lies_on_table_and_encloses_part() {
-    let (doc, mut scene, _engine, mut cam, _tools) = m55_gallery();
+    let (doc, mut scene, mut engine, mut cam, _tools) = m55_gallery();
+    let table_of = |scene: &crate::scene::scene::Scene| {
+        scene
+            .objects
+            .iter()
+            .find(|o| o.kind == crate::scene::ObjectKind::MachineTable)
+            .and_then(|o| o.bounding_box)
+            .expect("table")
+    };
+    // 2 mm below the part: the workpiece is lifted by 2 mm onto the table.
+    let dz = cam.seat_on_table(&mut engine, &mut scene).expect("lifted");
+    assert!((dz - 2.0).abs() < 1e-3, "{dz}");
     let stock = cam.stock.as_ref().unwrap().aabb;
-    let table = scene
-        .objects
-        .iter()
-        .find(|o| o.kind == crate::scene::ObjectKind::MachineTable)
-        .and_then(|o| o.bounding_box)
-        .expect("table");
-    assert!((table.max.z - stock.min.z).abs() < 1e-9, "table top {} vs stock bottom {}", table.max.z, stock.min.z);
+    let table = table_of(&scene);
+    assert!(table.max.z.abs() < 1e-9 && stock.min.z.abs() < 1e-9, "table top {} vs stock bottom {}", table.max.z, stock.min.z);
     let cad = cam.machine_table_cad_geometry().expect("table geometry");
-    assert!((cad.bounds_world.max.z - stock.min.z).abs() < 1e-9, "collision table follows");
+    assert!(cad.bounds_world.max.z.abs() < 1e-9, "collision table at Z 0");
     // XY pose of the table stays fixed.
     let d = crate::cam::machine::default_machine_table_aabb();
     assert!((table.min.x - d.min.x).abs() < 1e-9 && (table.max.y - d.max.y).abs() < 1e-9);
 
     // A Rohteil that cuts off the part top is refused; the old one stays.
+    let lift = glam::dvec3(0.0, 0.0, engine.workpiece_z);
     let part = doc.bounding_box.unwrap();
+    let part = crate::geometry::bounding_box::Aabb { min: part.min + lift, max: part.max + lift };
     let low = crate::geometry::bounding_box::Aabb {
         min: part.min,
         max: glam::dvec3(part.max.x, part.max.y, part.max.z - 3.0),
@@ -640,19 +655,17 @@ fn m59_stock_lies_on_table_and_encloses_part() {
     assert!(err.contains("nicht im Rohteil") && err.contains("Z+ 3.00"), "{err}");
     assert_eq!(cam.stock.as_ref().unwrap().aabb.max.z, stock.max.z, "previous Rohteil kept");
 
-    // A taller Rohteil is accepted and the table moves to its new underside.
+    // A taller Rohteil is accepted and laid onto the table: the table stays.
     let tall = crate::geometry::bounding_box::Aabb {
         min: part.min - glam::dvec3(1.0, 1.0, 5.0),
         max: part.max + glam::dvec3(1.0, 1.0, 1.0),
     };
     cam.set_stock_from_aabb(&mut scene, tall, 0.0).unwrap();
-    let table = scene
-        .objects
-        .iter()
-        .find(|o| o.kind == crate::scene::ObjectKind::MachineTable)
-        .and_then(|o| o.bounding_box)
-        .unwrap();
-    assert!((table.max.z - (part.min.z - 5.0)).abs() < 1e-6, "table top {}", table.max.z);
+    let dz = cam.seat_on_table(&mut engine, &mut scene).expect("moved");
+    // Its underside 5 mm below the part, which stood 2 mm above the table.
+    assert!((dz - 3.0).abs() < 1e-6, "{dz}");
+    assert!(table_of(&scene).max.z.abs() < 1e-9);
+    assert!(cam.stock.as_ref().unwrap().aabb.min.z.abs() < 1e-9);
 }
 
 /// M65/M68: the trochoid preference of the auto plan is switched off — over

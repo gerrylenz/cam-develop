@@ -239,6 +239,27 @@ pub struct HeightField {
 }
 
 impl HeightField {
+    /// Move the field with its stock by `delta` (world). Framed: the frame
+    /// moves, the field coordinates stay; otherwise the grid domain and
+    /// every height (absolute field Z) move.
+    pub fn translate(&mut self, delta: DVec3) {
+        self.stock_world_aabb.min += delta;
+        self.stock_world_aabb.max += delta;
+        if let Some(f) = self.frame.as_mut() {
+            f.origin += delta;
+            return;
+        }
+        self.aabb.min += delta;
+        self.aabb.max += delta;
+        if delta.z != 0.0 {
+            for h in self.heights.iter_mut().chain(self.initial_heights.iter_mut()) {
+                *h += delta.z;
+            }
+            self.z_bottom += delta.z;
+            self.z_top += delta.z;
+        }
+    }
+
     pub fn from_stock(stock: &StockBox, resolution: usize) -> Self {
         let nx = resolution.clamp(8, 128);
         let ny = resolution.clamp(8, 128);
