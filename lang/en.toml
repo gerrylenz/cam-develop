@@ -1481,7 +1481,7 @@ label = "Release toolpath from WCS"
 short = "Release"
 
 [cmd."machine.table"]
-label = "Load machine table"
+label = "Show / hide the machine table"
 short = "Table"
 
 [cmd."machine.fixtures"]
@@ -1558,6 +1558,8 @@ place_wcs_error = "Place on WCS: {err}"
 path_unplaced = "Toolpath released from WCS"
 unplace_wcs_error = "Release from WCS: {err}"
 table_loaded = "Table (tisch.step) loaded"
+table_shown = "Table shown"
+table_hidden = "Table hidden (collision check stays)"
 machine_table_error = "Machine table: {err}"
 chuck_align_on = "Align chuck: drag an arrow (1 mm grid, Shift 0.1 mm), the ring turns in 90° steps, Esc ends"
 chuck_align_off = "Chuck alignment ended"
@@ -1606,6 +1608,8 @@ not_on_wcs = "toolpath is not placed on WCS"
 no_op_selected = "no operation selected"
 op_without_path = "selected operation has no toolpath"
 no_chuck = "no chuck entered (Setup → Axes)"
+plasma_no_table = "plasma: no machine table"
+no_machine_parts = "no table, jaws or spoilboard"
 no_ops = "no operations"
 
 [commands.refusal]

@@ -1392,13 +1392,47 @@ fn r_path_unplace_wcs(s: &mut AppState, _: &mut CommandCtx) {
         Err(err) => s.status = t!("commands.unplace_wcs_error", err = err),
     }
 }
+/// The table on / off: it is loaded with every part, so the button shows
+/// or hides it (loads it again after „Entfernen“).
 fn r_machine_table(s: &mut AppState, _: &mut CommandCtx) {
+    let present = s.cam.machine_table_object_id().is_some_and(|id| s.scene.get(id).is_some());
+    if present && s.cam.show_machine_table {
+        s.cam.show_machine_table = false;
+        s.cam.sync_machine_visibility(&mut s.scene);
+        s.status = t!("commands.table_hidden").into();
+        s.meshes_dirty = true;
+        return;
+    }
+    s.cam.show_machine_table = true;
     match s.cam.add_machine_table(&mut s.scene) {
         Ok(_) => {
-            s.status = t!("commands.table_loaded").into();
+            s.cam.sync_machine_visibility(&mut s.scene);
+            s.status = t!("commands.table_shown").into();
             s.meshes_dirty = true;
         }
         Err(err) => s.status = t!("commands.machine_table_error", err = err),
+    }
+}
+/// The plasma cutter has no machine table (nor a sacrificial plate on it).
+fn not_plasma(s: &AppState, _: bool) -> Availability {
+    if s.cam.is_plasma() { Err(t!("commands.why.plasma_no_table")) } else { Ok(()) }
+}
+/// Jaws are placed beside the stock (on the rotary axis: the chuck's).
+fn can_clamp(s: &AppState, i: bool) -> Availability {
+    if s.cam.rotary_mount.is_some() { Ok(()) } else { has_stock(s, i) }
+}
+/// The sacrificial plate lies under the stock on the milling table.
+fn can_plate(s: &AppState, i: bool) -> Availability {
+    not_plasma(s, i)?;
+    has_stock(s, i)
+}
+/// Something to remove: a shown table, jaws or the plate.
+fn has_machine_parts(s: &AppState, _: bool) -> Availability {
+    let table = s.cam.table_shown() && s.cam.machine_table_object_id().is_some_and(|id| s.scene.get(id).is_some());
+    if table || !s.cam.fixture_object_ids().is_empty() || s.cam.plate().is_some() {
+        Ok(())
+    } else {
+        Err(t!("commands.why.no_machine_parts"))
     }
 }
 /// „Futter ausrichten“ on / off (accepted 2026-12-06): table and chuck
@@ -1422,6 +1456,9 @@ fn chuck_entered(s: &AppState, _: bool) -> Availability {
 fn r_machine_fixtures(s: &mut AppState, _: &mut CommandCtx) {
     match s.cam.add_fixtures(&mut s.scene) {
         Ok(()) => {
+            // Placed to be seen: the jaws' switch goes on.
+            s.cam.show_fixtures = true;
+            s.cam.sync_machine_visibility(&mut s.scene);
             s.status = t!("commands.jaws_added").into();
             s.meshes_dirty = true;
         }
@@ -2125,14 +2162,14 @@ static REGISTRY: &[CommandSpec] = &[
         "machine.table",
         Machine,
         None,
-        always,
+        not_plasma,
         r_machine_table
     ),
     cmd!(
         "machine.fixtures",
         Machine,
         None,
-        always,
+        can_clamp,
         r_machine_fixtures
     ),
     cmd!(
@@ -2146,14 +2183,14 @@ static REGISTRY: &[CommandSpec] = &[
         "machine.plate",
         Machine,
         None,
-        always,
+        can_plate,
         r_machine_plate
     ),
     cmd!(
         "machine.clear",
         Trash,
         None,
-        always,
+        has_machine_parts,
         r_machine_clear
     ),
     cmd!(

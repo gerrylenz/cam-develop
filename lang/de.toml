@@ -1481,7 +1481,7 @@ label = "Bahn von WCS lösen"
 short = "Lösen"
 
 [cmd."machine.table"]
-label = "Maschinentisch laden"
+label = "Maschinentisch ein-/ausblenden"
 short = "Tisch"
 
 [cmd."machine.fixtures"]
@@ -1558,6 +1558,8 @@ place_wcs_error = "WCS legen: {err}"
 path_unplaced = "Bahn von WCS gelöst"
 unplace_wcs_error = "WCS lösen: {err}"
 table_loaded = "Tisch (tisch.step) geladen"
+table_shown = "Tisch eingeblendet"
+table_hidden = "Tisch ausgeblendet (Kollisionsprüfung bleibt)"
 machine_table_error = "Maschinentisch: {err}"
 chuck_align_on = "Futter ausrichten: Pfeil ziehen (Raster 1 mm, Shift 0,1 mm), Ring dreht in 90°-Schritten, Esc beendet"
 chuck_align_off = "Futter ausrichten beendet"
@@ -1606,6 +1608,8 @@ not_on_wcs = "Bahn liegt nicht an WCS"
 no_op_selected = "keine Operation ausgewählt"
 op_without_path = "ausgewählte Operation hat keine Bahn"
 no_chuck = "kein Futter eingetragen (Setup → Achsen)"
+plasma_no_table = "Plasma: kein Maschinentisch"
+no_machine_parts = "kein Tisch, keine Spannbacken, keine Opferplatte"
 no_ops = "keine Operationen"
 
 [commands.refusal]

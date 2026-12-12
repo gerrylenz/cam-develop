@@ -6213,7 +6213,6 @@ impl CamSession {
         &self.fixture_objects
     }
 
-    #[cfg(test)]
     pub fn machine_table_object_id(&self) -> Option<CadObjectId> {
         self.machine_table_object
     }
