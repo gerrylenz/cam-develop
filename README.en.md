@@ -459,14 +459,14 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 
 | Area | Limit |
 |---|---|
-| Axes | 3+1 with one rotary axis; simultaneous 4-axis only about the rotary axis (mantle clearing, profile turning, wrapping); no 5-axis machining |
-| Processes | milling and plasma cutting; no turning, EDM, bending |
-| Plasma | flat plates only, cut vertically from above; no bevels; copies of one part in a grid only, no free nesting of different parts; program for QtPlasmaC only |
-| Import | STEP; DXF only as a 2D drawing for a plate |
-| Toolpaths | 2.5D plus 3D roughing in levels and 3D finishing (3-axis, vertical tool axis only) |
-| Drilling | threads are milled only, no tapping; fits (H7) are not read from STEP |
-| NC export | LinuxCNC only, in mm; G0/G1, optionally G2/G3 and G81/G83, G33.1 for tapping; no cutter compensation |
-| Platform | developed and tested on Linux; Windows untested, macOS not supported |
+| Axes | no 5-axis machining, no second rotary axis; simultaneous 4-axis only about the rotary axis (mantle clearing, profile turning, wrapping) |
+| Processes | no turning, EDM, bending |
+| Plasma | no bevels or angled cuts, flat plates from above only; no free nesting of different parts; no program for controls other than QtPlasmaC |
+| Import | no IGES, STL, OBJ or native CAD format; DXF not as a 3D model, only as the drawing of a plate |
+| Toolpaths | no 3D finishing with a tilted tool axis, no simultaneous 5-axis milling |
+| Drilling | no left-hand and no tapered tapping; fits (H7) are not read from STEP |
+| NC export | no control other than LinuxCNC, no inch programs, no cutter compensation |
+| Platform | Windows untested, macOS not supported |
 
 The program blocks uncertain toolpaths on purpose instead of writing them out.
 All limits in detail are in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).

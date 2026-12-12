@@ -56,14 +56,14 @@ This page lists every limitation the code shows.
     says so
 - **No 5-axis machining** and no second rotary axis.
   Orientations that only a second rotary axis could reach are rejected.
-- **Milling and plasma cutting.** No turning, no wire EDM, no bending.
+- **No turning, no wire EDM, no bending.**
 - Without a rotary axis set up, pockets, slots, bosses and chamfers are only
   recognized from the top (+Z). The part must then be turned over by hand
   ("Face on table").
 
 ## Import
 
-- **STEP and DXF.** No IGES, STL, OBJ, Parasolid and no native CAD format.
+- **No IGES, STL, OBJ, Parasolid** and no native CAD format.
 - DXF only as an ASCII file and only as a 2D drawing that becomes a plate.
   Open chains are ignored; text, dimensions and hatches are not read.
 - G-code import is a simplified subset only:

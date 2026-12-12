@@ -56,16 +56,14 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     weist darauf hin
 - **Keine 5-Achs-Bearbeitung** und keine zweite Drehachse. Lagen, die nur mit
   einer zweiten Drehachse erreichbar wären, werden abgelehnt.
-- **Fräsen und Plasmaschneiden.** Kein Drehen, kein Drahterodieren, kein
-  Biegen.
+- **Kein Drehen, kein Drahterodieren, kein Biegen.**
 - Ohne eingerichtete Drehachse werden Taschen, Nuten, Zapfen und Fasen nur
   von oben (+Z) erkannt. Das Teil muss dann von Hand umgelegt werden („Seite
   auf Tisch“).
 
 ## Import
 
-- **STEP und DXF.** Kein IGES, STL, OBJ, Parasolid und kein natives
-  CAD-Format.
+- **Kein IGES, STL, OBJ, Parasolid** und kein natives CAD-Format.
 - DXF nur als ASCII-Datei und nur als 2D-Zeichnung, aus der eine Platte
   wird. Offene Linienzüge werden ignoriert, Text, Maße und Schraffuren nicht
   gelesen.

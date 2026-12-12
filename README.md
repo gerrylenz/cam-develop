@@ -468,14 +468,14 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 
 | Bereich | Grenze |
 |---|---|
-| Achsen | 3+1 mit einer Drehachse; 4-Achs-simultan nur um die Drehachse (Mantel abtragen, Profil drehfräsen, Abwickeln); keine 5 Achsen |
-| Verfahren | Fräsen und Plasmaschneiden; kein Drehen, Erodieren, Biegen |
-| Plasma | nur ebene Platten, senkrecht von oben geschnitten; keine Fasen; Vervielfältigen nur gleicher Teile im Raster, kein freies Verschachteln verschiedener Teile; Programm nur für QtPlasmaC |
-| Import | STEP; DXF nur als 2D-Zeichnung für eine Platte |
-| Bahnen | 2,5D plus 3D-Schruppen in Ebenen und 3D-Schlichten (3-achsig, nur senkrechte Werkzeugachse) |
-| Bohren | Gewindebohren nur rechtsgängig und zylindrisch; Passungen (H7) werden nicht aus STEP gelesen |
-| NC-Export | nur LinuxCNC, in mm; G0/G1, auf Wunsch G2/G3 und G81/G83, G33.1 beim Gewindebohren; keine Radiuskorrektur |
-| Plattform | entwickelt und getestet unter Linux; Windows ungetestet, macOS nicht unterstützt |
+| Achsen | keine 5 Achsen, keine zweite Drehachse; 4-Achs-simultan nur um die Drehachse (Mantel abtragen, Profil drehfräsen, Abwickeln) |
+| Verfahren | kein Drehen, Erodieren, Biegen |
+| Plasma | keine Fasen und schrägen Schnitte, nur ebene Platten von oben; kein freies Verschachteln verschiedener Teile; kein Programm für andere Steuerungen als QtPlasmaC |
+| Import | kein IGES, STL, OBJ oder natives CAD-Format; DXF nicht als 3D-Modell, nur als Zeichnung einer Platte |
+| Bahnen | kein 3D-Schlichten mit geneigter Werkzeugachse, kein simultanes 5-Achs-Fräsen |
+| Bohren | kein linksgängiges und kein kegeliges Gewindebohren; Passungen (H7) werden nicht aus STEP gelesen |
+| NC-Export | keine Steuerung außer LinuxCNC, keine Zoll-Programme, keine Radiuskorrektur |
+| Plattform | Windows ungetestet, macOS nicht unterstützt |
 
 Unsichere Bahnen sperrt das Programm absichtlich, statt sie auszugeben. Alle
 Grenzen im Einzelnen stehen in [`docs/GRENZEN.md`](docs/GRENZEN.md).
