@@ -77,16 +77,29 @@ fn emit_build_number() {
     let stamp_path = cache.join("build_number.stamp");
     println!("cargo:rerun-if-changed={}", stamp_path.display());
 
+    // Counts up per build and starts again at 0 when major.minor changes
+    // (0.3.x → 0.4.0) — like scripts/build.sh.
+    let series_path = cache.join("build_number.series");
+    let series = format!(
+        "{}.{}",
+        env::var("CARGO_PKG_VERSION_MAJOR").unwrap_or_default(),
+        env::var("CARGO_PKG_VERSION_MINOR").unwrap_or_default()
+    );
     let num = match env::var("CAM_BUILD_NUMBER") {
         Ok(s) => s.trim().parse::<u64>().unwrap_or(0),
         Err(_) => {
+            let same_series = std::fs::read_to_string(&series_path).is_ok_and(|s| s.trim() == series);
             let cur = std::fs::read_to_string(&counter_path)
                 .ok()
-                .and_then(|s| s.trim().parse::<u64>().ok())
-                .unwrap_or(0);
-            cur.saturating_add(1)
+                .and_then(|s| s.trim().parse::<u64>().ok());
+            match cur {
+                Some(n) if same_series => n.saturating_add(1),
+                _ => 0,
+            }
         }
     };
+    let _ = std::fs::create_dir_all(&cache);
+    let _ = std::fs::write(&series_path, format!("{series}\n"));
 
     let time = env::var("CAM_BUILD_TIME")
         .ok()

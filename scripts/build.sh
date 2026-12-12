@@ -12,17 +12,25 @@ source "$SCRIPT_DIR/occt-env.sh"
 
 cd "$ROOT"
 
-# Monotonic build number (local cache only — never the NFS source tree).
+# Build number (local cache only — never the NFS source tree): counts up with
+# every build and starts again at 0 when major.minor in Cargo.toml changes
+# (0.3.x → 0.4.0). build.rs counts the same way.
 BUILD_COUNTER_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cam-develop"
 mkdir -p "$BUILD_COUNTER_DIR"
 BUILD_COUNTER_FILE="$BUILD_COUNTER_DIR/build_number"
 BUILD_STAMP_FILE="$BUILD_COUNTER_DIR/build_number.stamp"
-PREV=0
+BUILD_SERIES_FILE="$BUILD_COUNTER_DIR/build_number.series"
+SERIES="$(sed -n 's/^version = "\([0-9]*\.[0-9]*\)\..*/\1/p' "$ROOT/Cargo.toml" | head -1)"
+PREV=""
 if [[ -f "$BUILD_COUNTER_FILE" ]]; then
   PREV="$(tr -cd '0-9' <"$BUILD_COUNTER_FILE" || true)"
-  PREV="${PREV:-0}"
 fi
-CAM_BUILD_NUMBER=$((PREV + 1))
+if [[ -z "$PREV" || "$(cat "$BUILD_SERIES_FILE" 2>/dev/null)" != "$SERIES" ]]; then
+  CAM_BUILD_NUMBER=0
+else
+  CAM_BUILD_NUMBER=$((PREV + 1))
+fi
+printf '%s\n' "$SERIES" >"$BUILD_SERIES_FILE"
 CAM_BUILD_TIME="$(date '+%d.%m.%Y %H:%M')"
 export CAM_BUILD_NUMBER
 export CAM_BUILD_TIME
