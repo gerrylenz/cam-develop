@@ -469,6 +469,10 @@ pub fn plasma_ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static
             ("toolbar.section.stock", &["stock.dialog", "stock.from_selection", "stock.clear"]),
             ("toolbar.section.wcs", &["wcs.from_selection", "wcs.stock_min", "wcs.stock_center", "wcs.reset"]),
             ("toolbar.section.placement", &["part.lay_face", "part.rot_z_ccw", "part.rot_z_cw"]),
+            // No table and no sacrificial plate on the plasma cutter: jaws
+            // and the chuck of the rotary axis.
+            ("toolbar.section.machine", &["machine.fixtures", "machine.clear"]),
+            (CHUCK_SECTION, &[]),
             ("toolbar.section.plasma", &["plasma.chart"]),
             ("toolbar.section.setup", &["app.setup"]),
         ],
