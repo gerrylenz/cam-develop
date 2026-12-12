@@ -10,10 +10,11 @@
 > Personen wird keine Haftung übernommen (Abschnitte 7 und 8 der
 > [Lizenz](LICENSE)).
 
-CAM-Programm für Fräsmaschinen, geschrieben in Rust. Es lädt ein STEP-Modell,
-erkennt die Bearbeitungsfeatures, plant die Bearbeitung, erzeugt
-Werkzeugbahnen, prüft und simuliert sie und schreibt ein NC-Programm für
-LinuxCNC.
+CAM-Programm für Fräsmaschinen und Plasmaschneider, geschrieben in Rust. Es
+lädt ein STEP-Modell, erkennt die Bearbeitungsfeatures, plant die
+Bearbeitung, erzeugt Werkzeugbahnen, prüft und simuliert sie und schreibt ein
+NC-Programm für LinuxCNC. Für den Plasmaschneider plant es Platten aus STEP
+oder DXF und schreibt ein Programm für QtPlasmaC.
 
 ![Ablauf: Modell laden, Rohteil, Auto-Plan, Bahnen, Simulation](docs/demo.gif)
 
@@ -57,6 +58,15 @@ lohnt.
 - **Gewindeangaben aus STEP:** AP242-PMI wie `4X M12x1.75-6H` und
   kosmetische Gewinde ohne Text. Bei Letzteren nimmt das Programm
   Regelgewinde an und weist darauf hin.
+- **DXF** (ASCII, R12 bis aktuell): Eine 2D-Zeichnung wird zur Platte.
+  - Gelesen werden Linien, Bögen, Kreise, Polylinien mit Bögen, Ellipsen und
+    Splines, auch in Blöcken.
+  - Die Elemente werden zu geschlossenen Konturen verkettet; Lücken bis
+    0,01 mm schließt das Programm.
+  - Äußere Konturen werden Material, innere Durchbrüche. Ein Fenster zeigt
+    Größe, Teile und Durchbrüche und fragt nach der Dicke.
+  - Die Platte wird als STEP neben der DXF gespeichert und dann wie jedes
+    STEP-Modell geladen.
 - **Werkzeugbahnen und G-Code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …)
   zum Anzeigen und Prüfen fremder Bahnen. Unterstützt werden G0/G1, G2/G3 in
   der XY-Ebene, F, S, T, M3–M5, M7–M9, M0/M1 und reine XYZ-Tabellen.
@@ -274,6 +284,46 @@ anlegen.
   Konturen gehen als `G2`/`G3` mit `I J` ins Programm, höchstens 0,007 mm
   neben der geprüften Bahn. Das Programm wird damit deutlich kürzer.
 
+### Plasmaschneiden
+
+- **Prozess wählen:** Die Karte links neben dem Ribbon zeigt den aktiven
+  Prozess. Ein Klick klappt **Fräsen** und **Plasma** darunter auf. Mit
+  Plasma zeigt das Ribbon nur die Befehle für den Plasmaschneider.
+- **Schneidtabelle** (Setup → Plasma): je Material Dicke, Schnittspalt,
+  Vorschub, Einstechhöhe, Einstechzeit, Schnitthöhe und Strom. Geplant wird
+  mit der markierten Zeile.
+- **Plattenplanung:** Ein Querschnitt in halber Plattenhöhe liefert die
+  Außenkonturen und Löcher.
+  - Die Bahn wird um den halben Schnittspalt versetzt, sodass das Teil maßhaltig
+    bleibt.
+  - Anfahrbogen vom Einstich im Abfall, Wegfahrbogen an Außenkonturen und
+    eckigen Löchern.
+  - Löcher werden vor der Außenkontur geschnitten.
+  - Kleine runde Löcher werden langsamer und ohne Höhenregelung geschnitten,
+    mit Überbrennen am Kreisende.
+  - Löcher, die kleiner als der Schnittspalt sind, werden nicht geschnitten;
+    das Programm weist darauf hin.
+- **Vervielfältigen:** Eine Anzahl gleicher Teile wird möglichst quadratisch
+  auf einer Tafel angeordnet. Die Tafel bekommt die Größe des Blocks, und die
+  Kopien werden in der Ansicht dort gezeigt, wo sie geschnitten werden.
+  - **Mit Steg:** Zwischen den Teilen bleibt ein einstellbarer Steg; jedes
+    Teil wird für sich geschnitten.
+  - **Gemeinsamer Schnitt** (nur rechteckige Teile): Nachbarn teilen sich
+    eine Schnittlinie. Erst die Löcher, dann die Trennlinien, zuletzt der
+    Rahmen; das spart Schnittweg und Einstiche.
+- **Brenner statt Spindel:** Der Brenner wird mit Düse auf Schnitthöhe
+  gezeichnet, der Lichtbogen ist das Werkzeug. Ø und Länge des Brenners
+  stehen im Setup.
+- **Prüfung:** Mit Plasma gibt es keinen Maschinentisch, weder in der Ansicht
+  noch in den Prüfungen. Der Lichtbogen darf 0,2 mm durch die Platte gehen.
+- **Programm für QtPlasmaC:**
+  - ohne Z; die Höhe regelt QtPlasmaC
+  - Material als Kommentar im Programmkopf (Einstechhöhe, Einstechzeit,
+    Schnitthöhe, Vorschub, Schnittspalt, Strom)
+  - `M3 $0 S1` / `M5 $0` je Schnitt
+  - kleine Löcher mit verringerter Geschwindigkeit (`M67 E3`) und
+    abgeschalteter Höhenregelung (`M62 P2`)
+
 ### Projekt und Bedienung
 
 - **Projekt** speichern und laden (`.camproj`): Plan, Bahnen, Werkzeuge,
@@ -338,7 +388,7 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 
 ## Bedienung
 
-**Typischer Ablauf:**
+**Typischer Ablauf beim Fräsen:**
 
 1. **Projekt → STEP öffnen…**: Die Features werden beim Import erkannt.
 2. **VORBEREITEN:** Rohteil, Nullpunkt, Spannmittel und Werkzeuge festlegen.
@@ -346,6 +396,16 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 4. **PRÜFEN:** Machbarkeit, Befunde und Kollision ansehen.
 5. **SIMULATION:** Bahnen mit Materialabtrag abspielen.
 6. **EXPORT:** NC-Programm schreiben, Projekt speichern.
+
+**Typischer Ablauf beim Plasmaschneiden:**
+
+1. Prozesskarte links neben dem Ribbon → **Plasma**.
+2. **Setup → Plasma:** Schneidtabelle prüfen und das Material wählen.
+3. **Projekt → STEP / DXF öffnen…**: Bei einer DXF die Dicke angeben.
+4. **PLANEN:** **Vervielfältigen** (falls mehrere Teile), dann **Platte
+   planen** und **Bahnen**.
+5. **SIMULATION** ansehen, dann **EXPORT:** Programm für QtPlasmaC
+   schreiben.
 
 **Maus im Viewport:**
 
@@ -409,8 +469,9 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Bereich | Grenze |
 |---|---|
 | Achsen | 3+1 mit einer Drehachse; 4-Achs-simultan nur um die Drehachse (Mantel abtragen, Profil drehfräsen, Abwickeln); keine 5 Achsen |
-| Verfahren | nur Fräsen; kein Drehen, Erodieren, Blech |
-| Import | nur STEP als CAD-Format |
+| Verfahren | Fräsen und Plasmaschneiden; kein Drehen, Erodieren, Biegen |
+| Plasma | nur ebene Platten, senkrecht von oben geschnitten; keine Fasen; Vervielfältigen nur gleicher Teile im Raster, kein freies Verschachteln verschiedener Teile; Programm nur für QtPlasmaC |
+| Import | STEP; DXF nur als 2D-Zeichnung für eine Platte |
 | Bahnen | 2,5D plus 3D-Schruppen in Ebenen und 3D-Schlichten (3-achsig, nur senkrechte Werkzeugachse) |
 | Bohren | Gewindebohren nur rechtsgängig und zylindrisch; Passungen (H7) werden nicht aus STEP gelesen |
 | NC-Export | nur LinuxCNC, in mm; G0/G1, auf Wunsch G2/G3 und G81/G83, G33.1 beim Gewindebohren; keine Radiuskorrektur |

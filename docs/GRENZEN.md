@@ -56,15 +56,19 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     weist darauf hin
 - **Keine 5-Achs-Bearbeitung** und keine zweite Drehachse. Lagen, die nur mit
   einer zweiten Drehachse erreichbar wären, werden abgelehnt.
-- **Nur Fräsen.** Kein Drehen, kein Drahterodieren, keine Blechbearbeitung.
+- **Fräsen und Plasmaschneiden.** Kein Drehen, kein Drahterodieren, kein
+  Biegen.
 - Ohne eingerichtete Drehachse werden Taschen, Nuten, Zapfen und Fasen nur
   von oben (+Z) erkannt. Das Teil muss dann von Hand umgelegt werden („Seite
   auf Tisch“).
 
 ## Import
 
-- **Nur STEP** als CAD-Format. Kein IGES, STL, OBJ, Parasolid und kein
-  natives CAD-Format.
+- **STEP und DXF.** Kein IGES, STL, OBJ, Parasolid und kein natives
+  CAD-Format.
+- DXF nur als ASCII-Datei und nur als 2D-Zeichnung, aus der eine Platte
+  wird. Offene Linienzüge werden ignoriert, Text, Maße und Schraffuren nicht
+  gelesen.
 - G-Code-Import nur als vereinfachte Teilmenge:
   - Bögen nur in XY, sie werden in kurze Geraden zerlegt
   - M6 wird ignoriert
@@ -207,6 +211,20 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Unsichere oder nicht prüfbare Bahnen werden nicht exportiert.
 - Operationen ohne Bahn fehlen im NC-Programm. Es wird trotzdem geschrieben;
   ein Fenster und der Programmkopf nennen die fehlenden Operationen.
+
+## Plasmaschneiden
+
+- Nur ebene Platten mit senkrechten Wänden: Die Konturen kommen aus einem
+  Schnitt in halber Plattenhöhe. Fasen und schräge Schnitte gibt es nicht.
+- Geschnitten wird nur von oben; ein gekippter Nullpunkt wird abgelehnt.
+- Vervielfältigen nur für gleiche Teile im Raster. Verschiedene Teile frei
+  auf einer Tafel zu verschachteln geht nicht.
+- Gemeinsamer Schnitt nur bei rechteckigen Teilen; sonst wird mit Steg
+  angeordnet.
+- Löcher, die kleiner als der Schnittspalt sind, werden nicht geschnitten.
+- Das Programm ist nur für QtPlasmaC (LinuxCNC). Höhe und THC regelt
+  QtPlasmaC; das Programm enthält kein Z.
+- Mit Plasma wird kein Maschinentisch dargestellt oder geprüft.
 
 ## Kollision und Simulation
 

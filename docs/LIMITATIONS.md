@@ -56,15 +56,16 @@ This page lists every limitation the code shows.
     says so
 - **No 5-axis machining** and no second rotary axis.
   Orientations that only a second rotary axis could reach are rejected.
-- **Milling only.** No turning, no wire EDM, no sheet metal work.
+- **Milling and plasma cutting.** No turning, no wire EDM, no bending.
 - Without a rotary axis set up, pockets, slots, bosses and chamfers are only
   recognized from the top (+Z). The part must then be turned over by hand
   ("Face on table").
 
 ## Import
 
-- **STEP is the only** CAD format. No IGES, STL, OBJ, Parasolid and no native
-  CAD format.
+- **STEP and DXF.** No IGES, STL, OBJ, Parasolid and no native CAD format.
+- DXF only as an ASCII file and only as a 2D drawing that becomes a plate.
+  Open chains are ignored; text, dimensions and hatches are not read.
 - G-code import is a simplified subset only:
   - arcs only in XY; they are split into short lines
   - M6 is ignored
@@ -200,6 +201,20 @@ This page lists every limitation the code shows.
   rotary axis. A part lying on the table gets a finding for its underside
   (re-clamping needed).
 - Unsafe toolpaths, or toolpaths that cannot be checked, are not exported.
+
+## Plasma cutting
+
+- Flat plates with vertical walls only: the contours come from a section at
+  half the plate height. No bevels or angled cuts.
+- Cutting is from above only; a tilted work offset is refused.
+- Copies only of one part in a grid. Different parts cannot be nested freely
+  on one sheet.
+- Common cut only for rectangular parts; otherwise the copies are laid out
+  with a web.
+- Holes smaller than the kerf are not cut.
+- The program is for QtPlasmaC (LinuxCNC) only. QtPlasmaC controls height
+  and THC; the program has no Z.
+- With Plasma no machine table is shown or checked.
 
 ## Collision and simulation
 

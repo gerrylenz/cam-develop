@@ -9,9 +9,11 @@
 > No liability is accepted for damage to machine, tool, workpiece or persons
 > (sections 7 and 8 of the [license](LICENSE)).
 
-CAM program for milling machines, written in Rust. It loads a STEP model,
-recognizes the machining features, plans the machining, generates toolpaths,
-checks and simulates them, and writes an NC program for LinuxCNC.
+CAM program for milling machines and plasma cutters, written in Rust. It
+loads a STEP model, recognizes the machining features, plans the machining,
+generates toolpaths, checks and simulates them, and writes an NC program for
+LinuxCNC. For the plasma cutter it plans plates from STEP or DXF and writes a
+program for QtPlasmaC.
 
 The user interface is available in German and English (Setup → Language;
 on first start the system language applies). The animations below show the
@@ -59,6 +61,15 @@ find the project and tells me the work on it is worth continuing.
 - **Thread callouts from STEP:** AP242 PMI such as `4X M12x1.75-6H`, and
   cosmetic threads without text. For the latter the program assumes a coarse
   thread and says so.
+- **DXF** (ASCII, R12 to current): a 2D drawing becomes a plate.
+  - Read: lines, arcs, circles, polylines with bulges, ellipses and splines,
+    also inside blocks.
+  - The elements are chained into closed contours; gaps up to 0.01 mm are
+    closed.
+  - Outer contours become material, inner ones openings. A window shows the
+    size, pieces and openings and asks for the thickness.
+  - The plate is saved as STEP next to the DXF and then loaded like any STEP
+    model.
 - **Toolpaths and G-code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …) to
   view and check toolpaths from elsewhere. Supported: G0/G1, G2/G3 in the XY
   plane, F, S, T, M3–M5, M7–M9, M0/M1 and plain XYZ tables.
@@ -268,6 +279,44 @@ be edited, excluded or added by hand in the browser.
   outlines go into the program as `G2`/`G3` with `I J`, at most 0.007 mm off
   the checked path. The program gets much shorter.
 
+### Plasma cutting
+
+- **Choosing the process:** the card left of the ribbon shows the active
+  process. A click drops **Milling** and **Plasma** below it. With Plasma
+  the ribbon shows only the commands for the plasma cutter.
+- **Cut chart** (Setup → Plasma): per material the thickness, kerf, feed,
+  pierce height, pierce delay, cut height and current. Planning uses the
+  marked row.
+- **Plate planning:** the program sections the plate at half its height and
+  so finds outlines and holes.
+  - The path is offset by half the kerf, so the part keeps its size.
+  - Lead-in arc from a pierce in the scrap, lead-out arc on outlines and
+    angular holes.
+  - Holes are cut before the outline.
+  - Small round holes are cut slower and without height control, with an
+    overcut at the end of the circle.
+  - Holes smaller than the kerf are not cut; the program says so.
+- **Copies:** a number of identical parts is laid out as squarely as
+  possible on one sheet. The sheet is sized to the block, and the copies are
+  shown in the view where they are cut.
+  - **With a web:** an adjustable web stays between the parts; each part is
+    cut on its own.
+  - **Common cut** (rectangular parts only): neighbours share one cut line.
+    First the holes, then the dividing lines, last the frame; this saves cut
+    length and pierces.
+- **Torch instead of spindle:** the torch is drawn with its nozzle at cut
+  height, and the arc is the tool. The torch's Ø and length are set in
+  Setup.
+- **Checks:** with Plasma there is no machine table, neither in the view nor
+  in the checks. The arc may go 0.2 mm through the plate.
+- **Program for QtPlasmaC:**
+  - no Z; QtPlasmaC controls the height
+  - the material as a comment in the program header (pierce height, pierce
+    delay, cut height, feed, kerf, current)
+  - `M3 $0 S1` / `M5 $0` for each cut
+  - small holes at reduced velocity (`M67 E3`) with height control off
+    (`M62 P2`)
+
 ### Project and user interface
 
 - **Project** save and load (`.camproj`): plan, toolpaths, tools, stock,
@@ -330,7 +379,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 
 ## Usage
 
-**Typical workflow** (ribbon tabs in capitals):
+**Typical milling workflow** (ribbon tabs in capitals):
 
 1. **Project → Open STEP…**: features are recognized during import.
 2. **PREPARE:** set stock, work offset, fixtures and tools.
@@ -338,6 +387,16 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 4. **CHECK:** look at feasibility, findings and collisions.
 5. **SIMULATION:** play the toolpaths with material removal.
 6. **EXPORT:** write the NC program, save the project.
+
+**Typical plasma workflow:**
+
+1. Process card left of the ribbon → **Plasma**.
+2. **Setup → Plasma:** check the cut chart and choose the material.
+3. **Project → Open STEP / DXF…**: for a DXF enter the thickness.
+4. **PLAN:** **Copies** (for several parts), then **Plan the plate** and
+   **Toolpaths**.
+5. Watch the **SIMULATION**, then **EXPORT:** write the program for
+   QtPlasmaC.
 
 **Mouse in the viewport:**
 
@@ -401,8 +460,9 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Area | Limit |
 |---|---|
 | Axes | 3+1 with one rotary axis; simultaneous 4-axis only about the rotary axis (mantle clearing, profile turning, wrapping); no 5-axis machining |
-| Processes | milling only; no turning, EDM, sheet metal |
-| Import | STEP is the only CAD format |
+| Processes | milling and plasma cutting; no turning, EDM, bending |
+| Plasma | flat plates only, cut vertically from above; no bevels; copies of one part in a grid only, no free nesting of different parts; program for QtPlasmaC only |
+| Import | STEP; DXF only as a 2D drawing for a plate |
 | Toolpaths | 2.5D plus 3D roughing in levels and 3D finishing (3-axis, vertical tool axis only) |
 | Drilling | threads are milled only, no tapping; fits (H7) are not read from STEP |
 | NC export | LinuxCNC only, in mm; G0/G1, optionally G2/G3 and G81/G83, G33.1 for tapping; no cutter compensation |
