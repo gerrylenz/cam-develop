@@ -269,12 +269,34 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                                 ui.label(t!("cam_panel.speed"));
                             }
                         }
+                        // The warning itself is shown on the viewport
+                        // (`collision_overlay`).
                         if let Some(msg) = collision_message(state) {
-                            state.status = msg.clone();
-                            ui.colored_label(egui::Color32::from_rgb(255, 70, 50), format!("⚠ {msg}"));
+                            state.status = msg;
                         }
                     });
                 });
             });
+        });
+}
+
+/// The collision warning on top of the viewport, below the ribbon: white
+/// bold text on red, readable over any model (red text in the playback
+/// card was hard to read and ran into its buttons).
+pub fn collision_overlay(ctx: &egui::Context, state: &AppState) {
+    let Some(msg) = collision_message(state) else { return };
+    egui::Area::new(egui::Id::new("collision_overlay"))
+        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 150.0))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(200, 40, 30))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(14, 6))
+                .shadow(egui::epaint::Shadow { offset: [0, 2], blur: 8, spread: 0, color: egui::Color32::from_black_alpha(120) })
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(format!("⚠ {msg}")).size(16.0).strong().color(egui::Color32::WHITE));
+                });
         });
 }

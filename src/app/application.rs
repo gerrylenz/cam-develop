@@ -2357,6 +2357,10 @@ impl CamApplication {
                     });
                     ctx.request_repaint();
                 }
+                // A collision of the simulated tool: on top of the view.
+                if !self.state.chuck_align {
+                    crate::ui::cam_panel::collision_overlay(ctx, &self.state);
+                }
                 // „Futter ausrichten“: what to do and how to finish, on top
                 // of the view.
                 if self.state.chuck_align {
