@@ -46,23 +46,61 @@ fn cad_holder(tool: &CuttingToolSpec) -> Option<(f64, f64, f64)> {
     Some((r, (z1 - z0).max(0.0), z0))
 }
 
+/// Slice height of a tapered holder step for collision checks [mm].
+const TAPER_SLICE_MM: f64 = 1.0;
+
 /// The holder for collision checks, step by step from the tip: a mounted
 /// tool's holder steps (each its widest diameter plus allowance, the first
-/// from the stickout less its allowance), else the one enclosing cylinder of
-/// [`holder_dims`].
+/// from the stickout less its allowance; a tapered step — a cone, as the
+/// plasma torch's nozzle — in slices of [`TAPER_SLICE_MM`], each as wide as
+/// its upper end), else the one enclosing cylinder of [`holder_dims`].
 pub fn holder_steps(tool: &CuttingToolSpec) -> Vec<crate::cam::collision::HolderStep> {
     use crate::cam::collision::HolderStep;
     use crate::cam::tool::ToolMount;
     if let Some(m) = tool.mount.as_ref().filter(|m| !m.segments.is_empty()) {
         let mut z = m.holder_z0();
         let mut out = Vec::new();
+        let r_of = |d: f64| d * 0.5 + ToolMount::RADIAL_ALLOWANCE_MM;
         for (i, s) in m.segments.iter().enumerate() {
-            let length = s.height + if i == 0 { ToolMount::STICKOUT_ALLOWANCE_MM } else { 0.0 };
-            let radius = s.lower_diameter.max(s.upper_diameter) * 0.5 + ToolMount::RADIAL_ALLOWANCE_MM;
-            out.extend(HolderStep::single(z, length, radius));
-            z += length;
+            if i == 0 {
+                // The allowance below the first step: as wide as its lower end.
+                let a = ToolMount::STICKOUT_ALLOWANCE_MM;
+                let d = if (s.lower_diameter - s.upper_diameter).abs() < 1e-9 { s.lower_diameter.max(s.upper_diameter) } else { s.lower_diameter };
+                out.extend(HolderStep::single(z, a, r_of(d)));
+                z += a;
+            }
+            let n = if (s.lower_diameter - s.upper_diameter).abs() < 1e-9 || s.height <= 0.0 {
+                1
+            } else {
+                (s.height / TAPER_SLICE_MM).ceil().max(1.0) as usize
+            };
+            let h = s.height / n as f64;
+            let at = |t: f64| s.lower_diameter + (s.upper_diameter - s.lower_diameter) * t;
+            if n == 1 {
+                out.extend(HolderStep::single(z, s.height, r_of(s.lower_diameter.max(s.upper_diameter))));
+            } else if s.upper_diameter > s.lower_diameter {
+                // Widening upwards: nested cylinders from the step's foot up
+                // to each slice's top, as wide as there (long enough for the
+                // coarse checks that sample the material on a grid).
+                for k in 1..=n {
+                    out.extend(HolderStep::single(z, h * k as f64, r_of(at(k as f64 / n as f64))));
+                }
+            } else {
+                for k in 0..n {
+                    out.extend(HolderStep::single(z + h * k as f64, h * (n - k) as f64, r_of(at(k as f64 / n as f64))));
+                }
+            }
+            z += s.height;
         }
-        return out;
+        // Equal neighbours one on the other as one cylinder.
+        let mut merged: Vec<HolderStep> = Vec::new();
+        for st in out {
+            match merged.last_mut() {
+                Some(l) if (l.radius - st.radius).abs() < 1e-9 && (l.z0 + l.length - st.z0).abs() < 1e-9 => l.length += st.length,
+                _ => merged.push(st),
+            }
+        }
+        return merged;
     }
     let (r, h, z0) = holder_dims(tool);
     HolderStep::single(z0, h, r)
@@ -284,10 +322,21 @@ mod tests {
         t.overall_length = 50.0;
         t.mount = Some(ToolMount { holder: "ER20".into(), stickout: 7.0, shank_diameter: 4.0, segments: vec![seg(19.5, 35.0), seg(15.5, 35.0), seg(200.0, 80.0)] });
         let st = holder_steps(&t);
-        assert_eq!(st.len(), 3);
-        assert!((st[0].z0 - 6.0).abs() < 1e-9 && (st[0].length - 20.5).abs() < 1e-9 && (st[0].radius - 18.0).abs() < 1e-9, "{st:?}");
-        assert!((st[1].z0 - 26.5).abs() < 1e-9 && (st[1].radius - 18.0).abs() < 1e-9, "{st:?}");
-        assert!((st[2].z0 - 42.0).abs() < 1e-9 && (st[2].length - 200.0).abs() < 1e-9 && (st[2].radius - 40.5).abs() < 1e-9, "{st:?}");
+        // The two steps of Ø35 as one cylinder.
+        assert_eq!(st.len(), 2);
+        assert!((st[0].z0 - 6.0).abs() < 1e-9 && (st[0].length - 36.0).abs() < 1e-9 && (st[0].radius - 18.0).abs() < 1e-9, "{st:?}");
+        assert!((st[1].z0 - 42.0).abs() < 1e-9 && (st[1].length - 200.0).abs() < 1e-9 && (st[1].radius - 40.5).abs() < 1e-9, "{st:?}");
+        // A cone (the plasma torch's nozzle) in 1 mm slices, nested from its
+        // foot: narrow at the tip, never narrower than the cone.
+        t.mount = Some(ToolMount { holder: "torch".into(), stickout: 7.0, shank_diameter: 0.0, segments: vec![HolderSegment { height: 8.0, lower_diameter: 10.0, upper_diameter: 18.0 }, seg(50.0, 32.0)] });
+        let st = holder_steps(&t);
+        assert!((st[0].z0 - 6.0).abs() < 1e-9 && (st[0].radius - 5.5).abs() < 1e-9, "{st:?}");
+        assert_eq!(st.len(), 1 + 8 + 1, "{st:?}");
+        for (k, c) in st[1..9].iter().enumerate() {
+            assert!((c.z0 - 7.0).abs() < 1e-9 && (c.length - (k + 1) as f64).abs() < 1e-9, "{st:?}");
+            assert!((c.radius - (0.5 * (10.0 + (k + 1) as f64)) - 0.5).abs() < 1e-9, "{st:?}");
+        }
+        assert!((st[9].z0 - 15.0).abs() < 1e-9 && (st[9].radius - 16.5).abs() < 1e-9, "{st:?}");
         t.mount = None;
         let (r, h, z0) = holder_dims(&t);
         assert_eq!(holder_steps(&t), crate::cam::collision::HolderStep::single(z0, h, r));

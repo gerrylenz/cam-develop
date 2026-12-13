@@ -3742,11 +3742,137 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
             assert!(q.y.abs() < 6.0, "the side hole turned up over the axis: {q:?}");
         }
     }
+    // Turned only from above the circle the tube's edges swing through
+    // (60 × 40: √(30² + 20²) from the axis).
+    let swing = (30.0f64 * 30.0 + 20.0 * 20.0).sqrt();
+    let axis_at = s.cam.rotary_mount.unwrap().jaw_end();
+    let from_axis = |p: &crate::cam::toolpath::ToolpathPoint| {
+        let d = crate::cam::plasma::machine_position(&tp, p) - axis_at;
+        (d - DVec3::X * d.x).length()
+    };
+    // The torch stands still on the machine while the tube turns (in 5°
+    // steps from 0° to 90°).
+    let mut turns = 0;
+    for w in tp.points.windows(2) {
+        if w[0].rotary_deg != w[1].rotary_deg {
+            turns += 1;
+            assert!(from_axis(&w[0]) > swing + 0.9 && from_axis(&w[1]) > swing + 0.9, "turned at {} / {}", from_axis(&w[0]), from_axis(&w[1]));
+            let (a, b) = (crate::cam::plasma::machine_position(&tp, &w[0]), crate::cam::plasma::machine_position(&tp, &w[1]));
+            assert!(a.distance(b) < 1e-6, "the torch moved while turning: {a:?} → {b:?}");
+        }
+    }
+    assert_eq!(turns, 18);
     let g = crate::app::commands::build_program(&mut s, false).unwrap();
     eprintln!("{}", g.lines().filter(|l| l.contains('A')).collect::<Vec<_>>().join("\n"));
+    assert!(g.contains("Safe Height mindestens"), "{g}");
     assert!(!g.contains('Z'), "no Z");
     assert_eq!(g.matches("M3 $0 S1").count(), 3);
     assert_eq!(g.lines().filter(|l| l.starts_with("G0 A")).count(), 2, "A turned to each side");
     let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
     assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
+    // Turned without lifting out of the swing (as before 2026-12-13): the
+    // check finds the torch in the tube.
+    let mut low = tp.clone();
+    low.points.retain(|p| from_axis(p) < swing);
+    s.cam.toolpaths.insert(tid, low);
+    let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+    assert!(report.hits.iter().any(|h| h.kind == crate::cam::CollisionKind::RapidInsideStock), "{}: {:?}", report.summary(), report.hits);
+}
+
+/// A tube with an opening near its clamped end: clamping it warns and names
+/// the clamping length that leaves the torch room; clamped that short, the
+/// cut finds no jaw. An opening right at the end: no length helps.
+#[test]
+fn an_opening_at_the_jaws_warns_with_the_clamp_length() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let make = |name: &str, hole_x: f64| {
+        let step = dir.path().join(name);
+        // 120 × 30 × 30, wall 2, Ø10 on top `hole_x` from the end at X 0.
+        let outer = Shape::box_from_corners(DVec3::new(0.0, -15.0, -15.0), DVec3::new(120.0, 15.0, 15.0));
+        let inner = Shape::box_from_corners(DVec3::new(-1.0, -13.0, -13.0), DVec3::new(121.0, 13.0, 13.0));
+        let tube: Shape = outer.subtract(&inner).into();
+        let tube: Shape = tube.subtract(&Shape::cylinder(DVec3::new(hole_x, 0.0, 5.0), 5.0, DVec3::Z, 20.0)).into();
+        Shape::write_all_step(&[tube], &step).unwrap();
+        step
+    };
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let clamp = |step: &std::path::Path, len: f64| {
+        let mut s = load_with(step, None, |s| {
+            s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+                name: RotaryAxisName::A,
+                axis_machine: DVec3::X,
+                limits_deg: None,
+                center_wcs: None,
+                reversed: false,
+                chuck: Some(chuck),
+            });
+            s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+            s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+            s.cam.tool_library.machine.plasma.materials[0].thickness = 2.0;
+        })
+        .unwrap();
+        let end = s
+            .document
+            .as_ref()
+            .unwrap()
+            .bodies
+            .iter()
+            .flat_map(|b| b.faces.iter())
+            .find(|f| f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane && f.normal.dot(DVec3::X).abs() > 0.99 && f.center.x < 1.0)
+            .unwrap()
+            .id;
+        s.cam_engine.selected_face_ids = vec![end];
+        let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, len, false).unwrap();
+        assert!(s.request_repose(change, |_| true));
+        s.pending_mount = Some(mount);
+        let (path, pose, _) = s.pending_reimport.take().unwrap();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+        let out = s.apply_import(doc, scene, Some(pose));
+        (s, out)
+    };
+    // The hole's edge 25 mm from the end: 15 mm out of 10 mm of jaws, the
+    // torch (Ø32) needs more.
+    let near = make("near.step", 30.0);
+    let (s, out) = clamp(&near, 10.0);
+    assert!(out.contains('⚠'), "{out}");
+    let w = s.error.clone().expect("a notice");
+    assert_eq!(s.error_title.as_deref(), Some(t!("plasma.tube_jaws_title").as_ref()));
+    let max: f64 = w.split("höchstens ").nth(1).and_then(|r| r.split(' ').next()).and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("{w}"));
+    assert!((3.0..10.0).contains(&max), "{w}");
+    // Clamped as told: no warning, and the cut keeps clear of the jaws.
+    let (mut s, out) = clamp(&near, max);
+    assert!(!out.contains('⚠') && s.error.is_none(), "{out}");
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    }
+    let tid = s.cam_engine.operations[0].toolpath_id.expect("a path");
+    assert!(s.cam.toolpaths[&tid].notes.iter().all(|n| !n.contains("Spannbacken")), "{:?}", s.cam.toolpaths[&tid].notes);
+    let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+    assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
+    // The hole right at the end: no clamping length frees it.
+    let end = make("end.step", 8.0);
+    let (mut s, _) = clamp(&end, 10.0);
+    let w = s.error.clone().expect("a notice");
+    assert!(w.contains("andere Rohrende"), "{w}");
+    // The stock 20 mm longer at the clamped end: the stock goes into the
+    // jaws, the tube 10 mm out of them — now a shorter clamp frees it.
+    let at_jaws = |s: &AppState| {
+        let m = s.cam.rotary_mount.unwrap();
+        let part = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+        part.min.dot(m.axis) - m.jaw_end().dot(m.axis)
+    };
+    assert!((at_jaws(&s) + 10.0).abs() < 1e-6, "the tube 10 mm in the jaws");
+    s.error = None;
+    let part = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+    let longer = Aabb { min: part.min - DVec3::X * 20.0, max: part.max };
+    s.cam.set_stock_from_aabb(&mut s.scene, longer, 0.0).unwrap();
+    let out = s.after_stock_change(None).unwrap_or_default();
+    assert!((at_jaws(&s) - 10.0).abs() < 1e-6, "the tube 10 mm out of the jaws: {out}");
+    let w = s.error.clone().unwrap_or_else(|| panic!("a notice: {out}"));
+    assert!(w.contains("höchstens") && w.contains("12.5 mm vor"), "{w}");
+    // Without the allowance at the clamped end: as before.
+    let (s, _) = clamp(&near, 10.0);
+    assert!(s.error.is_some());
 }

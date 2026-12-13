@@ -3970,7 +3970,54 @@ impl CamSession {
             }
         }
         let sides = crate::cam::plasma::tube_sides(&axis, &faces);
-        (!sides.is_empty()).then_some(crate::cam::plasma::PlasmaTube { axis, sides })
+        (!sides.is_empty()).then_some(crate::cam::plasma::PlasmaTube { axis, sides, clamp_len: m.clamp_len, jaw_r: self.jaw_reach(scene, &m) })
+    }
+
+    /// How far the jaws reach out from the rotary axis [mm], in front of the
+    /// chuck's face: from the chuck model as shown (closed onto what is
+    /// clamped), else the chuck's Ø.
+    fn jaw_reach(&self, scene: &Scene, m: &crate::cam::machine_kinematics::RotaryMount) -> f64 {
+        let end = m.jaw_end();
+        let u = m.axis.normalize_or_zero();
+        let len = m.chuck.jaw_len;
+        self.chuck_mesh_id
+            .and_then(|id| scene.render_meshes.get(&id))
+            .and_then(|mesh| {
+                mesh.vertices
+                    .iter()
+                    .filter(|v| {
+                        let a = (**v - end).dot(u);
+                        a > -len + 0.5 && a <= 1e-6
+                    })
+                    .map(|v| {
+                        let d = *v - end;
+                        (d - u * d.dot(u)).length()
+                    })
+                    .reduce(f64::max)
+            })
+            .unwrap_or(0.5 * m.chuck.chuck_d)
+    }
+
+    /// Under the plasma, a tube clamped so that an opening lies in (or too
+    /// close to) the jaws: the warning with the clamping length to use.
+    pub fn tube_jaw_warning(&self, scene: &Scene, doc: &CadDocument) -> Option<String> {
+        if !self.is_plasma() {
+            return None;
+        }
+        let tube = self.plasma_tube(scene, doc)?;
+        let settings = &self.tool_library.machine.plasma;
+        let m = settings.material()?;
+        let mut worst: Option<crate::cam::plasma::TubeJawConflict> = None;
+        // Where the bodies are now: seated in the chuck with the stock.
+        let breps = body_breps(Some(doc), scene);
+        for path in breps.map.values() {
+            if let Ok(Some(c)) = crate::cam::plasma::tube_jaw_conflict(path, &tube, settings, m) {
+                if worst.is_none_or(|w| c.max_clamp < w.max_clamp) {
+                    worst = Some(c);
+                }
+            }
+        }
+        worst.map(|c| crate::cam::plasma::tube_jaw_note(&c, tube.clamp_len))
     }
 
     pub fn to_wcs(&self, world: glam::DVec3) -> glam::DVec3 {
@@ -4277,6 +4324,7 @@ impl CamSession {
         radius: f64,
         flute: f64,
         holder: &[crate::cam::collision::HolderStep],
+        part_box: Option<&Aabb>,
     ) -> PathCollisionReport {
         const SAMPLES: usize = 512;
         let mut hits = Vec::new();
@@ -4286,7 +4334,9 @@ impl CamSession {
             let Some(pose) = crate::cam::playback::sample_at_progress(path, progress) else {
                 continue;
             };
-            let hit = self.simultaneous_hit(engine, scene, &pose, fixtures, radius, flute, holder);
+            let hit = self
+                .simultaneous_hit(engine, scene, &pose, fixtures, radius, flute, holder)
+                .or_else(|| part_box.and_then(|bb| rapid_into_part(path, &pose, bb, radius, flute, holder)));
             let kind = hit.map(|h| h.kind);
             if let Some(h) = hit.filter(|_| kind != last) {
                 hits.push(crate::cam::path_check::PathCollisionEvent {
@@ -4697,7 +4747,20 @@ impl CamSession {
         let field = before.as_ref();
 
         let mut report = if path.is_simultaneous() {
-            self.scan_simultaneous(engine, scene, &path, &fixture_bbs, radius, flute, &holder)
+            // A plasma tube turns between its sides: the torch, off, must
+            // keep out of the part and its stock (they turn with it).
+            let part_box = tool_spec
+                .as_ref()
+                .filter(|t| t.kind == crate::cam::tool::ToolKind::PlasmaTorch)
+                .and_then(|_| {
+                    let ids: Vec<CadObjectId> = scene.objects.iter().filter(|o| o.cad_body_id.is_some()).map(|o| o.id).collect();
+                    let part = Self::union_cad_aabb(scene, &ids);
+                    match (part, self.stock.as_ref().map(|s| s.aabb)) {
+                        (Some(a), Some(b)) => Some(Aabb { min: a.min.min(b.min), max: a.max.max(b.max) }),
+                        (a, b) => a.or(b),
+                    }
+                });
+            self.scan_simultaneous(engine, scene, &path, &fixture_bbs, radius, flute, &holder, part_box.as_ref())
         } else {
             crate::cam::path_check::scan_toolpath_collisions_carved(
                 &path,
@@ -9855,6 +9918,30 @@ fn machine_box_in_part(placement: &crate::cam::machine_kinematics::MachinePlacem
             Some(Aabb { min, max })
         }
     }
+}
+
+/// A rapid of a turning path (part frame, the tool tilted by the angle)
+/// into the part's box: the tool or its holder in the material. Retracts
+/// leave a cut along the tool axis and are not checked.
+fn rapid_into_part(
+    path: &Toolpath,
+    pose: &ToolPose,
+    bb: &Aabb,
+    radius: f64,
+    flute: f64,
+    holder: &[crate::cam::collision::HolderStep],
+) -> Option<CollisionHit> {
+    use crate::cam::collision::heuristics::cylinder_hits_aabb;
+    use crate::cam::toolpath::MoveRole;
+    if pose.motion != crate::cam::toolpath::MotionType::Rapid
+        || path.points.get(pose.segment_index).is_some_and(|p| p.role == MoveRole::Retract)
+    {
+        return None;
+    }
+    let axis = pose.axis.try_normalize().unwrap_or(DVec3::Z);
+    let in_holder = holder.iter().any(|h| cylinder_hits_aabb(pose.position + axis * h.z0, axis, h.length, h.radius, bb));
+    let in_tool = cylinder_hits_aabb(pose.position, axis, flute.max(0.0), radius, bb);
+    (in_tool || in_holder).then(|| CollisionHit { kind: crate::cam::CollisionKind::RapidInsideStock, zone: *bb, holder_involved: in_holder })
 }
 
 pub(crate) fn world_aabb_of(scene: &Scene, id: CadObjectId) -> Option<Aabb> {

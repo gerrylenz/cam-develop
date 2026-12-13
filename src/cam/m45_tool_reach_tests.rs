@@ -164,8 +164,10 @@ fn holder_mount_feeds_the_collision_profile() {
     let holder: Vec<_> = segs.iter().filter(|s| s.component == C::Holder).collect();
     assert!(holder.len() > 1 && holder.iter().all(|h| h.geometry_known), "{holder:?}");
     near(holder[0].z0_mm, fl + 9.0);
-    near(holder[holder.len() - 1].z1_mm, fl + 10.0 + 35.0);
-    holder.windows(2).for_each(|w| near(w[0].z1_mm, w[1].z0_mm));
+    near(holder.iter().map(|h| h.z1_mm).fold(0.0, f64::max), fl + 10.0 + 35.0);
+    // No gap: each step starts at or below where the ones before it end
+    // (the slices of a cone overlap).
+    holder.windows(2).for_each(|w| assert!(w[1].z0_mm <= w[0].z1_mm + 1e-9 && w[1].z0_mm >= w[0].z0_mm - 1e-9, "{holder:?}"));
     near(holder.iter().map(|h| h.radius_mm).fold(0.0, f64::max), 18.5);
     // A mount alone releases nothing.
     let e = crate::cam::geometry_coverage_policy::tool_assembly_coverage_entry(&spec);

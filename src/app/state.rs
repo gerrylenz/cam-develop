@@ -793,6 +793,13 @@ impl AppState {
                 out.push_str(&format!(" · {msg}"));
             }
         }
+        // A tube clamped under the plasma without a stock (with one, seating
+        // it checked): openings at the jaws.
+        if self.cam.rotary_mount.is_some() && self.cam.stock.is_none() {
+            if let Some(w) = self.tube_jaw_notice() {
+                out.push_str(&format!(" · {w}"));
+            }
+        }
         out
     }
 
@@ -948,8 +955,21 @@ impl AppState {
                 out.push(t!("state.stock_not_round_in_chuck").into());
             }
         }
+        // Under the plasma: openings of the tube at the jaws, now that the
+        // stock sits in them.
+        if let Some(w) = self.tube_jaw_notice() {
+            out.push(w);
+        }
         self.meshes_dirty = true;
         (!out.is_empty()).then(|| out.join(" · "))
+    }
+
+    /// The warning of [`crate::cam::CamSession::tube_jaw_warning`], also in
+    /// the notice modal; the status addition.
+    fn tube_jaw_notice(&mut self) -> Option<String> {
+        let w = self.document.as_ref().and_then(|d| self.cam.tube_jaw_warning(&self.scene, d))?;
+        self.show_notice(t!("plasma.tube_jaws_title"), w.clone());
+        Some(format!("⚠ {w}"))
     }
 
     /// After the re-import of a part clamped on the rotary axis: mount state,

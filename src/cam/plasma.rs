@@ -138,7 +138,28 @@ pub struct PlasmaTube {
     /// The rotary axis in the part frame (the part as clamped, A = 0).
     pub axis: crate::cam::wrap::WrapAxis,
     pub sides: Vec<TubeSide>,
+    /// How far the tube reaches into the jaws, behind `axis.point` [mm].
+    #[serde(default)]
+    pub clamp_len: f64,
+    /// Radius of the jaws' envelope about the axis [mm] (0: no chuck known).
+    #[serde(default)]
+    pub jaw_r: f64,
 }
+
+/// Openings too close to the chuck: the torch would reach the jaws there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TubeJawConflict {
+    /// Distance of the nearest opening's edge from the jaws [mm] (negative:
+    /// inside them).
+    pub reach: f64,
+    /// Distance the torch needs from the jaws there [mm].
+    pub needed: f64,
+    /// Clamping length that leaves that distance [mm] (≤ 0: none does).
+    pub max_clamp: f64,
+}
+
+/// The shortest clamping length that still holds a tube [mm].
+pub const MIN_TUBE_CLAMP_MM: f64 = 3.0;
 
 /// A flat side of the tube: outward normal (square to the axis), distance of
 /// its outer face from the axis and the wall thickness [mm].
@@ -272,6 +293,24 @@ impl PlasmaSettings {
             seg(50.0, d + 30.0, d + 30.0),
             seg(160.0, d + 14.0, d + 14.0),
         ]
+    }
+
+    /// Widest radius of the torch between `from` and `to` above the nozzle
+    /// [mm] (its steps taper linearly).
+    pub fn torch_radius_between(&self, from: f64, to: f64) -> f64 {
+        let mut z = 0.0;
+        let mut r: f64 = 0.0;
+        for seg in self.torch_segments() {
+            let (lo, hi) = (z, z + seg.height);
+            z = hi;
+            let (a, b) = (from.max(lo), to.min(hi));
+            if a > b || seg.height <= 0.0 {
+                continue;
+            }
+            let at = |h: f64| seg.lower_diameter + (seg.upper_diameter - seg.lower_diameter) * (h - lo) / seg.height;
+            r = r.max(0.5 * at(a).max(at(b)));
+        }
+        r
     }
 }
 
@@ -785,14 +824,43 @@ pub fn qtplasmac_program(
         f(m.kerf),
         if m.amps > 0.0 { format!(", ca={}", f(m.amps)) } else { String::new() }
     );
+    // A tube: QtPlasmaC turns it at its Safe Height (the program has no Z),
+    // which must clear the edges swinging round the axis.
+    if let Some(need) = paths
+        .iter()
+        .filter_map(|tp| {
+            let ax = tp.rotary?;
+            let dist = |p: &ToolpathPoint| {
+                let d = p.position - ax.point;
+                (d - ax.dir * d.dot(ax.dir)).length()
+            };
+            let top = tp.points.iter().filter(|p| p.role == MoveRole::Cut).map(dist).reduce(f64::min)?;
+            let high = tp.points.iter().map(dist).reduce(f64::max)?;
+            Some(high - top)
+        })
+        .reduce(f64::max)
+    {
+        o += &format!("({})\n", sanitize(&t!("plasma.nc_tube_safe_height", h = f(need.ceil()))));
+    }
     o += "G21 G40 G49 G64 P0.1 G80 G90 G92.1 G94 G97\n";
     o += "M68 E3 Q0\n";
     o += "F#<_hal[plasmac.cut-feed-rate]>\n";
     let mut torch = false;
     let mut slow = false;
-    let pts: Vec<(ToolpathPoint, Option<f64>)> = paths
+    let all: Vec<(ToolpathPoint, Option<f64>)> = paths
         .iter()
         .flat_map(|tp| tp.points.iter().map(move |p| (ToolpathPoint { position: machine_position(tp, p), ..p.clone() }, p.rotary_deg)))
+        .collect();
+    // A turn of a tube path (torch standing still, the axis in steps): only
+    // its end — one G0 of the rotary axis.
+    let pts: Vec<(ToolpathPoint, Option<f64>)> = all
+        .iter()
+        .enumerate()
+        .filter(|(i, (p, _))| {
+            let still = |q: &ToolpathPoint| q.role == MoveRole::RapidTraverse && q.position.distance(p.position) < 1e-6;
+            !(still(p) && all.get(i + 1).is_some_and(|(n, _)| still(n)))
+        })
+        .map(|(_, x)| x.clone())
         .collect();
     let mut a_now: Option<f64> = None;
     for (i, (p, a)) in pts.iter().enumerate() {
@@ -913,19 +981,22 @@ fn tube_toolpath(
     let ax = tube.axis;
     let mut sides: Vec<(f64, TubeSide)> = tube.sides.iter().map(|t| (side_angle(&ax, t.normal), *t)).collect();
     sides.sort_by(|a, b| a.0.rem_euclid(360.0).total_cmp(&b.0.rem_euclid(360.0)));
-    let mut pts = Vec::new();
+    // The tube's edges swing round the axis while it turns: the torch turns
+    // it from above that circle.
+    let turn = tube_swing_radius(brep, &ax).unwrap_or_else(|| tube.sides.iter().map(|t| t.outer).fold(0.0, f64::max) * std::f64::consts::SQRT_2)
+        + job.clearance.max(1.0);
+    let lift = |p: &ToolpathPoint, o: DVec3| {
+        let q = p.position + o * (turn - (p.position - ax.point).dot(o));
+        ToolpathPoint::xyz(q, MotionType::Rapid).with_role(MoveRole::RapidTraverse).with_rotary(p.rotary_deg)
+    };
+    let mut pts: Vec<ToolpathPoint> = Vec::new();
     let mut notes = Vec::new();
     let mut walls = Vec::new();
+    let mut prev_o: Option<DVec3> = None;
     for (theta, side) in sides {
         let o = side.normal;
         let y = o.cross(ax.dir);
-        let mid = ax.point + o * (side.outer - side.wall * 0.5);
-        let polys = crate::cad::occt_cyl::brep_plane_section(brep, mid, o, 0.01).map_err(|e| format!("{e:?}"))?;
-        let local: Vec<Vec<DVec2>> = polys
-            .into_iter()
-            .map(|p| p.points.iter().map(|q| DVec2::new((*q - ax.point).dot(ax.dir), (*q - ax.point).dot(y))).collect())
-            .collect();
-        let holes: Vec<PlateContour> = plate_contours(&local).into_iter().filter(|c| c.is_hole()).collect();
+        let holes = side_openings(brep, &ax, &side)?;
         if holes.is_empty() {
             continue;
         }
@@ -933,19 +1004,123 @@ fn tube_toolpath(
         notes.extend(more);
         let h = PlasmaHeights { top: side.outer, cut_z: side.outer - side.wall - THROUGH_MM, clearance: side.outer + job.clearance.max(1.0) };
         let at = |p: DVec2, z: f64| ax.point + ax.dir * p.x + y * p.y + o * z;
-        pts.extend(cuts_points(&cuts, h, at).into_iter().map(|p| p.with_rotary(Some(theta))));
+        let side_pts: Vec<ToolpathPoint> = cuts_points(&cuts, h, at).into_iter().map(|p| p.with_rotary(Some(theta))).collect();
+        // Up out of the swing before turning; turned with the torch standing
+        // still on the machine (in steps, so that the path between them
+        // keeps it there); over to the side and down.
+        if let (Some(last), Some(po)) = (pts.last().cloned(), prev_o) {
+            let up = lift(&last, po);
+            let from = up.rotary_deg.unwrap_or(0.0);
+            let on_machine = ax.point + glam::DQuat::from_axis_angle(ax.dir, from.to_radians()) * (up.position - ax.point);
+            pts.push(up);
+            let n = ((theta - from).abs() / TURN_STEP_DEG).ceil().max(1.0) as usize;
+            for k in 1..=n {
+                let a = from + (theta - from) * k as f64 / n as f64;
+                let q = ax.point + glam::DQuat::from_axis_angle(ax.dir, -a.to_radians()) * (on_machine - ax.point);
+                pts.push(ToolpathPoint::xyz(q, MotionType::Rapid).with_role(MoveRole::RapidTraverse).with_rotary(Some(a)));
+            }
+        }
+        if let Some(first) = side_pts.first() {
+            pts.push(lift(first, o));
+        }
+        pts.extend(side_pts);
+        prev_o = Some(o);
         walls.push(side.wall);
     }
     if pts.is_empty() {
         return Err(notes.first().cloned().unwrap_or_else(|| t!("plasma.tube_no_openings").into()));
     }
+    if let (Some(last), Some(po)) = (pts.last().cloned(), prev_o) {
+        pts.push(lift(&last, po));
+    }
+    // QtPlasmaC drops Z from the program: it rapids at its Safe Height above
+    // the side's top, which must clear the swing.
+    let lowest_top = tube.sides.iter().map(|t| t.outer).fold(f64::INFINITY, f64::min);
+    notes.push(t!("plasma.tube_safe_height", h = format!("{:.1}", turn - lowest_top), r = format!("{:.1}", turn - job.clearance.max(1.0))).into());
     let mut tp = Toolpath::new(id, &format!("{} · {} · {}", t!("operations.kind.plasma"), t!("plasma.tube"), m.name), pts);
     tp.rotary = Some(ax);
+    if let Some(c) = tube_jaw_conflict(brep, tube, s, m)? {
+        notes.insert(0, tube_jaw_note(&c, tube.clamp_len));
+    }
     tp.notes = notes;
     if let Some(w) = walls.iter().copied().find(|w| (w - m.thickness).abs() > 0.3) {
         tp.notes.push(t!("plasma.thickness_differs", part = format!("{w:.2}"), mat = format!("{:.2}", m.thickness), name = m.name.clone()).into());
     }
     Ok(tp)
+}
+
+/// Step of the rotary axis in a tube path's turn between two sides [deg].
+const TURN_STEP_DEG: f64 = 5.0;
+
+/// How far the part in `brep` reaches out from the rotary axis [mm]: the
+/// corners of its box, measured across the axis.
+fn tube_swing_radius(brep: &std::path::Path, ax: &crate::cam::wrap::WrapAxis) -> Option<f64> {
+    let (lo, hi) = crate::cad::occt_cyl::brep_certified_aabb(brep)?;
+    let mut r: f64 = 0.0;
+    for i in 0..8 {
+        let c = DVec3::new(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z });
+        let d = c - ax.point;
+        r = r.max((d - ax.dir * d.dot(ax.dir)).length());
+    }
+    Some(r)
+}
+
+/// The openings in the wall of `side` (local 2D: x along the axis from
+/// `ax.point`, y = normal × axis): the holes of a section through the middle
+/// of the wall.
+fn side_openings(brep: &std::path::Path, ax: &crate::cam::wrap::WrapAxis, side: &TubeSide) -> Result<Vec<PlateContour>, String> {
+    let o = side.normal;
+    let y = o.cross(ax.dir);
+    let mid = ax.point + o * (side.outer - side.wall * 0.5);
+    let polys = crate::cad::occt_cyl::brep_plane_section(brep, mid, o, 0.01).map_err(|e| format!("{e:?}"))?;
+    let local: Vec<Vec<DVec2>> = polys
+        .into_iter()
+        .map(|p| p.points.iter().map(|q| DVec2::new((*q - ax.point).dot(ax.dir), (*q - ax.point).dot(y))).collect())
+        .collect();
+    Ok(plate_contours(&local).into_iter().filter(|c| c.is_hole()).collect())
+}
+
+/// Openings of a clamped tube so close to the jaws that the torch, cutting
+/// them, reaches into the jaws' envelope; `None` when every opening is
+/// clear (or no chuck is known). The torch needs half the kerf plus its
+/// widest radius between the nozzle and the top of the jaws.
+pub fn tube_jaw_conflict(
+    brep: &std::path::Path,
+    tube: &PlasmaTube,
+    s: &PlasmaSettings,
+    m: &PlasmaMaterial,
+) -> Result<Option<TubeJawConflict>, String> {
+    if tube.jaw_r <= 0.0 {
+        return Ok(None);
+    }
+    let mut worst: Option<TubeJawConflict> = None;
+    for side in &tube.sides {
+        let holes = side_openings(brep, &tube.axis, side)?;
+        let Some(reach) = holes.iter().flat_map(|h| h.points.iter().map(|p| p.x)).reduce(f64::min) else { continue };
+        let reach = reach - 0.5 * m.kerf;
+        // The nozzle above the axis: the arc ends THROUGH_MM below the wall.
+        let nozzle = side.outer - side.wall - THROUGH_MM + s.arc_length();
+        let above = (tube.jaw_r - nozzle).max(0.0);
+        let needed = s.torch_radius_between(0.0, above) + crate::cam::tool::ToolMount::RADIAL_ALLOWANCE_MM;
+        if reach >= needed {
+            continue;
+        }
+        let c = TubeJawConflict { reach, needed, max_clamp: tube.clamp_len - (needed - reach) };
+        if worst.is_none_or(|w| c.max_clamp < w.max_clamp) {
+            worst = Some(c);
+        }
+    }
+    Ok(worst)
+}
+
+/// The warning for [`tube_jaw_conflict`], with the clamping length to use.
+pub fn tube_jaw_note(c: &TubeJawConflict, clamp_len: f64) -> String {
+    let (reach, needed, now) = (format!("{:.1}", c.reach), format!("{:.1}", c.needed), format!("{clamp_len:.1}"));
+    if c.max_clamp >= MIN_TUBE_CLAMP_MM {
+        t!("plasma.tube_jaws", reach = reach, needed = needed, now = now, max = format!("{:.1}", c.max_clamp.floor().max(MIN_TUBE_CLAMP_MM))).into()
+    } else {
+        t!("plasma.tube_jaws_none", reach = reach, needed = needed, now = now).into()
+    }
 }
 
 /// The section polylines of a B-Rep at height `z` (XY).
