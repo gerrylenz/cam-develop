@@ -791,7 +791,12 @@ impl AppState {
                     out.push_str(&msg);
                     match self.pending_mount.take() {
                         // Clamped on the rotary axis: the pose put it there.
-                        Some(m) => out.push_str(&format!(" · {}", self.apply_mount(m))),
+                        // The face clicked for the clamping axis is done with
+                        // (picked, it would limit the plan to its contours).
+                        Some(m) => {
+                            self.cam_engine.clear_picks();
+                            out.push_str(&format!(" · {}", self.apply_mount(m)));
+                        }
                         None => {
                             self.cam.rotary_mount = None;
                             // The chuck's jaws close again.

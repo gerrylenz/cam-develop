@@ -2442,6 +2442,9 @@ impl CamApplication {
                 } else if let Some(obj) = self.state.scene.selected_object() {
                     t!("app.selected", name = &obj.name)
                 } else {
+                    // A click beside the part: nothing picked any more (the
+                    // plan then takes every contour again).
+                    self.state.cam_engine.clear_picks();
                     t!("app.selection_cleared").into()
                 };
             }

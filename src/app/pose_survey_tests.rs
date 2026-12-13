@@ -3511,6 +3511,17 @@ fn plasma_plans_the_picked_contours() {
     let top = face(&s, &|f| f.surface_kind == K::Plane && f.normal.z > 0.9);
     assert_eq!(plan(&mut s, vec![top]), [true, true, false], "{}", s.status);
     assert!(s.status.contains("keine Kontur"), "{}", s.status);
+    // Nothing picked: every contour — also with a stale mark list left
+    // without its primary (the tree's „Auswahl aufheben“ cleared only that).
+    let any = s.cam_engine.features[0].id;
+    s.cam_engine.selected_features = vec![any];
+    s.cam_engine.selected_feature = None;
+    assert_eq!(plan(&mut s, vec![]).len(), 3, "{}", s.status);
+    s.cam_engine.select_feature_only(any);
+    s.cam_engine.selected_face_ids = vec![bore];
+    s.cam_engine.clear_picks();
+    assert!(s.cam_engine.marked_features().is_empty() && s.cam_engine.selected_face_ids.is_empty());
+    assert_eq!(plan(&mut s, vec![]).len(), 3, "{}", s.status);
     // A cutting switched off makes no path.
     let first = s.cam_engine.operations[0].id;
     s.cam_engine.operation_mut(first).unwrap().enabled = false;
@@ -3758,6 +3769,7 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
     let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
     s.apply_import(doc, scene, Some(pose));
     assert!(s.cam.rotary_mount.is_some());
+    assert!(s.cam_engine.selected_face_ids.is_empty(), "the end face clicked for the axis is no pick for the plan");
     let tube = s.cam.plasma_tube(&s.scene, s.document.as_ref().unwrap()).expect("a tube");
     assert_eq!(tube.sides.len(), 4, "{:?}", tube.sides);
     assert!(tube.sides.iter().all(|t| (t.wall - 3.0).abs() < 1e-6), "{:?}", tube.sides);

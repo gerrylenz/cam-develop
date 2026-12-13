@@ -207,14 +207,15 @@ pub fn show(
                     if ui
                         .add_enabled(
                             !state.scene.selection.is_empty()
-                                || state.cam_engine.selected_feature.is_some(),
+                                || state.cam_engine.selected_feature.is_some()
+                                || !state.cam_engine.selected_face_ids.is_empty()
+                                || state.cam_engine.selected_operation.is_some(),
                             egui::Button::new(t!("tree.clear_selection")),
                         )
                         .clicked()
                     {
                         state.scene.set_selection(None);
-                        state.cam_engine.selected_feature = None;
-                        state.cam_engine.selected_operation = None;
+                        state.cam_engine.clear_picks();
                         state.status = t!("tree.selection_cleared").into();
                     }
                 });

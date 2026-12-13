@@ -862,7 +862,12 @@ fn picked_faces_world(s: &AppState) -> Vec<(glam::DVec3, glam::DVec3)> {
     let mut ids = s.cam_engine.selected_face_ids.clone();
     // A marked feature with faces of its own picked (the rubber band's side
     // of a hole through both walls of a tube): those only.
-    for fid in &s.cam_engine.selected_features {
+    // The marked features: the multi selection while it holds the primary
+    // (left behind without it, it is no pick any more).
+    let e = &s.cam_engine;
+    let marked: &[crate::scene::object_id::FeatureId] =
+        if e.selected_feature.is_some_and(|p| e.selected_features.contains(&p)) { &e.selected_features } else { &[] };
+    for fid in marked {
         if let Some(f) = s.cam_engine.feature(*fid) {
             if !f.face_ids.iter().any(|id| s.cam_engine.selected_face_ids.contains(id)) {
                 ids.extend(f.face_ids.iter().copied());

@@ -734,6 +734,14 @@ impl CamEngine {
         result.summary
     }
 
+    /// Nothing picked: no feature marked, no face, no operation.
+    pub fn clear_picks(&mut self) {
+        self.selected_feature = None;
+        self.selected_features.clear();
+        self.selected_face_ids.clear();
+        self.selected_operation = None;
+    }
+
     /// M55 — the marked features: the multi selection when it contains the
     /// primary `selected_feature`, else just the primary (a plain selection
     /// set anywhere else collapses a stale multi selection).
