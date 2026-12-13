@@ -3610,3 +3610,143 @@ fn plasma_bar_shows_the_nozzle_height() {
     let shown = s.cam.shown_tool_position(tip).z;
     assert!((shown - cut_height).abs() < 1e-6, "nozzle at the cut height: {shown}");
 }
+
+/// 2026-12-13: the clamping axis is chosen by a click on the part — a plane
+/// face: its normal is the axis and that face goes into the jaws; a
+/// cylinder face: its axis. The viewport shows the axis.
+#[test]
+fn the_clicked_face_chooses_the_clamping_axis() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let (mut s, _dir) = dxf_plate_state(20.0);
+    s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+        name: RotaryAxisName::A,
+        axis_machine: DVec3::X,
+        limits_deg: Some((-180.0, 180.0)),
+        center_wcs: None,
+        reversed: false,
+        chuck: Some(chuck),
+    });
+    s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+    let face = |s: &AppState, pick: &dyn Fn(&crate::cad::geometry::CadFace) -> bool| {
+        s.document.as_ref().unwrap().bodies.iter().flat_map(|b| b.faces.iter()).find(|f| pick(f)).unwrap().id
+    };
+    // Nothing clicked: no axis shown.
+    assert!(crate::app::part_pose::clamp_axis_segment(&s).is_none());
+    // The side face at +Y: its normal is the axis, the face into the jaws.
+    let side = face(&s, &|f| f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane && f.normal.dot(DVec3::Y) > 0.99);
+    s.cam_engine.selected_face_ids = vec![side];
+    let c = crate::app::part_pose::selected_clamp_axis(&s).unwrap();
+    assert!(c.clamped_face && (c.dir - DVec3::Y).length() < 1e-6, "{c:?}");
+    let (a, b, clamped) = crate::app::part_pose::clamp_axis_segment(&s).unwrap();
+    assert!(clamped && a.y > b.y, "drawn from the clamped face: {a:?} → {b:?}");
+    // „Andere Seite“ does not apply: the clicked face is the clamped end.
+    for flip in [false, true] {
+        let (change, _) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, flip).unwrap();
+        let n = change.pose.transform_vector3(DVec3::Y).normalize();
+        assert!((n + DVec3::X).length() < 1e-6, "the face looks into the chuck (−X): {n:?}");
+    }
+    // A hole's cylinder: its axis (Z of the plate) onto the rotary axis.
+    let hole = face(&s, &|f| f.cylinder_axis.is_some_and(|a| a.length_squared() > 0.5));
+    s.cam_engine.selected_face_ids = vec![hole];
+    let c = crate::app::part_pose::selected_clamp_axis(&s).unwrap();
+    assert!(!c.clamped_face && c.dir.cross(DVec3::Z).length() < 1e-6, "{c:?}");
+    let (change, _) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+    assert!(change.pose.transform_vector3(DVec3::Z).normalize().cross(DVec3::X).length() < 1e-6);
+}
+
+/// 2026-12-13: indexed tube cutting — a rectangular tube clamped on the
+/// rotary axis by a click on its end face; the plasma plan cuts the
+/// openings of each flat side with that side turned up: two openings on
+/// top (A 0), a hole in the +Y side (turned up by A); the program turns A
+/// between the sides, has no Z, one torch start per opening.
+#[test]
+fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("rohr.step");
+    // 200 × 60 × 40, wall 3: Ø20 and a 30 × 15 window on top, Ø10 in +Y.
+    let outer = Shape::box_from_corners(DVec3::new(0.0, -30.0, -20.0), DVec3::new(200.0, 30.0, 20.0));
+    let inner = Shape::box_from_corners(DVec3::new(-1.0, -27.0, -17.0), DVec3::new(201.0, 27.0, 17.0));
+    let mut tube: Shape = outer.subtract(&inner).into();
+    for cutter in [
+        Shape::cylinder(DVec3::new(50.0, 0.0, 10.0), 10.0, DVec3::Z, 20.0),
+        Shape::box_from_corners(DVec3::new(105.0, -7.5, 10.0), DVec3::new(135.0, 7.5, 30.0)),
+        Shape::cylinder(DVec3::new(160.0, 20.0, 0.0), 5.0, DVec3::Y, 20.0),
+    ] {
+        tube = tube.subtract(&cutter).into();
+    }
+    Shape::write_all_step(&[tube], &step).unwrap();
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let mut s = load_with(&step, None, |s| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: None,
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+        let m = &mut s.cam.tool_library.machine.plasma;
+        m.materials[0].thickness = 3.0;
+    })
+    .unwrap();
+    // The end face at X 0 into the jaws.
+    let end = s
+        .document
+        .as_ref()
+        .unwrap()
+        .bodies
+        .iter()
+        .flat_map(|b| b.faces.iter())
+        .find(|f| f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane && f.normal.dot(DVec3::X).abs() > 0.99 && f.center.x < 1.0)
+        .unwrap()
+        .id;
+    s.cam_engine.selected_face_ids = vec![end];
+    let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+    assert!(s.request_repose(change, |_| true));
+    s.pending_mount = Some(mount);
+    let (path, pose, _) = s.pending_reimport.take().unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+    s.apply_import(doc, scene, Some(pose));
+    assert!(s.cam.rotary_mount.is_some());
+    let tube = s.cam.plasma_tube(&s.scene, s.document.as_ref().unwrap()).expect("a tube");
+    assert_eq!(tube.sides.len(), 4, "{:?}", tube.sides);
+    assert!(tube.sides.iter().all(|t| (t.wall - 3.0).abs() < 1e-6), "{:?}", tube.sides);
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        eprintln!("{cmd}: {}", s.status);
+    }
+    let op = &s.cam_engine.operations[0];
+    let tid = op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes));
+    let tp = s.cam.toolpaths[&tid].clone();
+    assert!(tp.rotary.is_some() && tp.points.iter().all(|p| p.rotary_deg.is_some()));
+    use crate::cam::toolpath::MoveRole;
+    let pierces: Vec<_> = tp.points.iter().filter(|p| p.role == MoveRole::Plunge).collect();
+    assert_eq!(pierces.len(), 3, "three openings");
+    let mut angles: Vec<f64> = pierces.iter().map(|p| p.rotary_deg.unwrap()).collect();
+    angles.dedup();
+    assert_eq!(angles.len(), 2, "two sides: {angles:?}");
+    // On the machine every cut lies under the side turned up: the top wall
+    // (outer 20 above the axis), the +Y wall (outer 30), 3 mm + 0.2 through;
+    // the hole of the +Y side straight over the axis.
+    let axis_z = s.cam.rotary_mount.unwrap().jaw_end().z;
+    for p in tp.points.iter().filter(|p| p.role == MoveRole::Cut) {
+        let q = crate::cam::plasma::machine_position(&tp, p);
+        let dz = q.z - axis_z;
+        assert!((dz - 16.8).abs() < 1e-6 || (dz - 26.8).abs() < 1e-6, "cut at {dz} above the axis");
+        if (dz - 26.8).abs() < 1e-6 {
+            assert!(q.y.abs() < 6.0, "the side hole turned up over the axis: {q:?}");
+        }
+    }
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    eprintln!("{}", g.lines().filter(|l| l.contains('A')).collect::<Vec<_>>().join("\n"));
+    assert!(!g.contains('Z'), "no Z");
+    assert_eq!(g.matches("M3 $0 S1").count(), 3);
+    assert_eq!(g.lines().filter(|l| l.starts_with("G0 A")).count(), 2, "A turned to each side");
+    let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+    assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
+}

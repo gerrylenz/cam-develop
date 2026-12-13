@@ -122,6 +122,92 @@ pub struct PlasmaSettings {
     pub torch_d: f64,
     #[serde(default = "default_torch_len")]
     pub torch_len: f64,
+    /// Indexed tube cutting: the tube clamped on the rotary axis and its
+    /// flat sides (set by the session on the job's copy only; never part of
+    /// the machine data).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tube: Option<PlasmaTube>,
+}
+
+/// A tube with flat sides clamped on the rotary axis (indexed tube cutting,
+/// accepted 2026-12-13): each side is turned up (A) and the openings in its
+/// wall are cut like holes in a plate. No cuts across the tube's edges
+/// (cutting to length, mitres).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlasmaTube {
+    /// The rotary axis in the part frame (the part as clamped, A = 0).
+    pub axis: crate::cam::wrap::WrapAxis,
+    pub sides: Vec<TubeSide>,
+}
+
+/// A flat side of the tube: outward normal (square to the axis), distance of
+/// its outer face from the axis and the wall thickness [mm].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TubeSide {
+    pub normal: DVec3,
+    pub outer: f64,
+    pub wall: f64,
+}
+
+/// The flat sides of a tube from its plane faces (world: centre, normal,
+/// area): faces square to the axis are grouped by the side they look out
+/// of; the outermost is the side's outer face, the largest one inside it
+/// the inner face — the wall between them. A side without an inner face
+/// (a solid bar) is no tube side.
+pub fn tube_sides(axis: &crate::cam::wrap::WrapAxis, faces: &[(DVec3, DVec3, f64)]) -> Vec<TubeSide> {
+    const ANG: f64 = 1e-4;
+    // (outward direction, offset from the axis, area)
+    let mut seen: Vec<(DVec3, f64, f64)> = Vec::new();
+    for &(c, n, area) in faces {
+        let n = n.normalize_or_zero();
+        if n == DVec3::ZERO || n.dot(axis.dir).abs() > ANG {
+            continue;
+        }
+        let off = (c - axis.point).dot(n);
+        if off.abs() < 1e-6 {
+            continue;
+        }
+        let o = if off > 0.0 { n } else { -n };
+        seen.push((o, off.abs(), area));
+    }
+    let mut groups: Vec<(DVec3, Vec<(f64, f64)>)> = Vec::new();
+    for (o, off, area) in seen {
+        match groups.iter_mut().find(|g| g.0.dot(o) > 1.0 - ANG) {
+            Some(g) => g.1.push((off, area)),
+            None => groups.push((o, vec![(off, area)])),
+        }
+    }
+    let mut sides = Vec::new();
+    for (o, faces) in groups {
+        let outer = faces.iter().map(|f| f.0).fold(f64::NEG_INFINITY, f64::max);
+        let inner = faces
+            .iter()
+            .filter(|f| f.0 < outer - 1e-4)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|f| f.0);
+        if let Some(inner) = inner {
+            sides.push(TubeSide { normal: o, outer, wall: outer - inner });
+        }
+    }
+    sides
+}
+
+/// Rotary angle [deg, −180…180] that turns the side with outward normal `n`
+/// up to the torch.
+pub fn side_angle(axis: &crate::cam::wrap::WrapAxis, n: DVec3) -> f64 {
+    let phi = n.dot(axis.e2).atan2(n.dot(axis.e1));
+    let a = axis.angle_for(phi);
+    let w = (a + 180.0).rem_euclid(360.0) - 180.0;
+    if w <= -180.0 + 1e-9 { 180.0 } else { w }
+}
+
+/// Where a path point is on the machine: a point of a tube path (part
+/// frame, A = 0) turned about the rotary axis by its angle; else as it is.
+pub fn machine_position(tp: &Toolpath, p: &ToolpathPoint) -> DVec3 {
+    match (tp.rotary.as_ref(), p.rotary_deg) {
+        (Some(ax), Some(a)) => ax.point + glam::DQuat::from_axis_angle(ax.dir, a.to_radians()) * (p.position - ax.point),
+        _ => p.position,
+    }
 }
 
 fn default_copies() -> u32 {
@@ -152,6 +238,7 @@ impl Default for PlasmaSettings {
             common_cut: false,
             torch_d: default_torch_d(),
             torch_len: default_torch_len(),
+            tube: None,
         }
     }
 }
@@ -643,8 +730,13 @@ pub struct PlasmaHeights {
 /// Roles: `Plunge` = pierce (torch on at its end), `Cut` = torch on,
 /// `Link` = over cut with the torch off, `Retract` = up (torch off).
 pub fn cuts_toolpath(id: crate::scene::object_id::ToolpathId, name: &str, cuts: &[PlasmaCut], h: PlasmaHeights) -> Toolpath {
+    Toolpath::new(id, name, cuts_points(cuts, h, |p, z| DVec3::new(p.x, p.y, z)))
+}
+
+/// The path points of `cuts`: `at(point, height)` places a plane point at
+/// a height of `h` (a plate: XY and Z; a tube side: its own frame).
+fn cuts_points(cuts: &[PlasmaCut], h: PlasmaHeights, at: impl Fn(DVec2, f64) -> DVec3) -> Vec<ToolpathPoint> {
     let mut pts = Vec::new();
-    let at = |p: DVec2, z: f64| DVec3::new(p.x, p.y, z);
     for c in cuts {
         pts.push(ToolpathPoint::xyz(at(c.pierce, h.clearance), MotionType::Rapid).with_role(MoveRole::RapidTraverse));
         pts.push(ToolpathPoint::xyz(at(c.pierce, h.cut_z), MotionType::Feed).with_role(MoveRole::Plunge).with_rates(Some(c.feed), None));
@@ -657,14 +749,24 @@ pub fn cuts_toolpath(id: crate::scene::object_id::ToolpathId, name: &str, cuts: 
         let last = c.overcut.last().or(c.cut.last()).copied().unwrap_or(c.pierce);
         pts.push(ToolpathPoint::xyz(at(last, h.clearance), MotionType::Rapid).with_role(MoveRole::Retract));
     }
-    Toolpath::new(id, name, pts)
+    pts
 }
 
 /// The program for QtPlasmaC from plasma toolpaths (world points, written
 /// in the program frame by `to_program`): no Z, torch on at each pierce,
 /// small holes with reduced velocity and THC off, the material as a magic
 /// comment.
-pub fn qtplasmac_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: impl Fn(DVec3) -> DVec3, title: &str) -> String {
+/// A tube path turns the rotary axis between its sides: `rotary` names the
+/// axis letter and whether the control turns against the right-hand rule
+/// (the program angle negated); the points are written where they are on
+/// the machine ([`machine_position`]).
+pub fn qtplasmac_program(
+    paths: &[&Toolpath],
+    m: &PlasmaMaterial,
+    to_program: impl Fn(DVec3) -> DVec3,
+    title: &str,
+    rotary: Option<(&str, bool)>,
+) -> String {
     let mut o = String::new();
     let f = |v: f64| format!("{v:.3}");
     let xy = |p: DVec3| {
@@ -688,8 +790,21 @@ pub fn qtplasmac_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: im
     o += "F#<_hal[plasmac.cut-feed-rate]>\n";
     let mut torch = false;
     let mut slow = false;
-    let pts: Vec<&ToolpathPoint> = paths.iter().flat_map(|tp| tp.points.iter()).collect();
-    for (i, p) in pts.iter().enumerate() {
+    let pts: Vec<(ToolpathPoint, Option<f64>)> = paths
+        .iter()
+        .flat_map(|tp| tp.points.iter().map(move |p| (ToolpathPoint { position: machine_position(tp, p), ..p.clone() }, p.rotary_deg)))
+        .collect();
+    let mut a_now: Option<f64> = None;
+    for (i, (p, a)) in pts.iter().enumerate() {
+        // A side of a tube: turned up before the travel to its first cut
+        // (the torch is off there).
+        if let (Some(a), Some((letter, reversed))) = (*a, rotary) {
+            if a_now.is_none_or(|n| (n - a).abs() > 1e-9) && !torch {
+                let w = if reversed { -a } else { a } + 0.0;
+                o += &format!("G0 {letter}{}\n", f(w));
+                a_now = Some(a);
+            }
+        }
         match p.role {
             MoveRole::Plunge => {
                 // Pierce here: velocity of the cut that follows.
@@ -720,7 +835,7 @@ pub fn qtplasmac_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: im
                 }
             }
             _ if p.motion == MotionType::Rapid => {
-                let same = i > 0 && pts[i - 1].position.truncate().distance(p.position.truncate()) < 1e-9;
+                let same = i > 0 && pts[i - 1].0.position.truncate().distance(p.position.truncate()) < 1e-9;
                 if !same {
                     o += &format!("G0 {}\n", xy(p.position));
                 }
@@ -758,6 +873,9 @@ pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::
         m.feed = job.feed_rate;
     }
     let brep = job.brep_path.as_ref().ok_or_else(|| t!("plasma.no_brep").to_string())?;
+    if let Some(tube) = s.tube.clone() {
+        return tube_toolpath(job, id, brep, &s, &m, &tube);
+    }
     let (lo, hi) = crate::cad::occt_cyl::brep_certified_aabb(brep).ok_or_else(|| t!("plasma.no_brep").to_string())?;
     let polys = section_polylines(brep, (lo.z + hi.z) * 0.5)?;
     let contours = plate_contours(&polys);
@@ -775,6 +893,57 @@ pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::
     let thick = hi.z - lo.z;
     if (thick - m.thickness).abs() > 0.3 {
         tp.notes.push(t!("plasma.thickness_differs", part = format!("{thick:.2}"), mat = format!("{:.2}", m.thickness), name = m.name.clone()).into());
+    }
+    Ok(tp)
+}
+
+/// Indexed tube cutting: per flat side, the openings of its wall (the
+/// B-Rep cut in the middle of the wall) planned like holes in a plate, in
+/// the side's own frame (x along the axis, y = normal × x, seen from
+/// outside); the points in the part frame at A = 0, each with the angle
+/// that turns its side up. Sides one after the other, from A = 0 on.
+fn tube_toolpath(
+    job: &crate::cam::toolpath_job::ToolpathJobSpec,
+    id: crate::scene::object_id::ToolpathId,
+    brep: &std::path::Path,
+    s: &PlasmaSettings,
+    m: &PlasmaMaterial,
+    tube: &PlasmaTube,
+) -> Result<Toolpath, String> {
+    let ax = tube.axis;
+    let mut sides: Vec<(f64, TubeSide)> = tube.sides.iter().map(|t| (side_angle(&ax, t.normal), *t)).collect();
+    sides.sort_by(|a, b| a.0.rem_euclid(360.0).total_cmp(&b.0.rem_euclid(360.0)));
+    let mut pts = Vec::new();
+    let mut notes = Vec::new();
+    let mut walls = Vec::new();
+    for (theta, side) in sides {
+        let o = side.normal;
+        let y = o.cross(ax.dir);
+        let mid = ax.point + o * (side.outer - side.wall * 0.5);
+        let polys = crate::cad::occt_cyl::brep_plane_section(brep, mid, o, 0.01).map_err(|e| format!("{e:?}"))?;
+        let local: Vec<Vec<DVec2>> = polys
+            .into_iter()
+            .map(|p| p.points.iter().map(|q| DVec2::new((*q - ax.point).dot(ax.dir), (*q - ax.point).dot(y))).collect())
+            .collect();
+        let holes: Vec<PlateContour> = plate_contours(&local).into_iter().filter(|c| c.is_hole()).collect();
+        if holes.is_empty() {
+            continue;
+        }
+        let (cuts, more) = plan_cuts(&holes, s, m);
+        notes.extend(more);
+        let h = PlasmaHeights { top: side.outer, cut_z: side.outer - side.wall - THROUGH_MM, clearance: side.outer + job.clearance.max(1.0) };
+        let at = |p: DVec2, z: f64| ax.point + ax.dir * p.x + y * p.y + o * z;
+        pts.extend(cuts_points(&cuts, h, at).into_iter().map(|p| p.with_rotary(Some(theta))));
+        walls.push(side.wall);
+    }
+    if pts.is_empty() {
+        return Err(notes.first().cloned().unwrap_or_else(|| t!("plasma.tube_no_openings").into()));
+    }
+    let mut tp = Toolpath::new(id, &format!("{} · {} · {}", t!("operations.kind.plasma"), t!("plasma.tube"), m.name), pts);
+    tp.rotary = Some(ax);
+    tp.notes = notes;
+    if let Some(w) = walls.iter().copied().find(|w| (w - m.thickness).abs() > 0.3) {
+        tp.notes.push(t!("plasma.thickness_differs", part = format!("{w:.2}"), mat = format!("{:.2}", m.thickness), name = m.name.clone()).into());
     }
     Ok(tp)
 }
@@ -921,7 +1090,7 @@ mod tests {
         let m = PlasmaMaterial::example();
         let (cuts, _) = plan_cuts(&plate(), &s, &m);
         let tp = cuts_toolpath(crate::scene::object_id::ToolpathId(1), "Plasma", &cuts, PlasmaHeights { top: 5.0, cut_z: -0.5, clearance: 15.0 });
-        let g = qtplasmac_program(&[&tp], &m, |p| p, "Test");
+        let g = qtplasmac_program(&[&tp], &m, |p| p, "Test", None);
         assert!(!g.contains('Z'), "{g}");
         assert_eq!(g.matches("M3 $0 S1").count(), 3);
         assert_eq!(g.matches("M5 $0\n").count(), 3);

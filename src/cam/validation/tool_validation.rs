@@ -309,6 +309,9 @@ pub fn check_tool(
     // Gewindebohren: the tap reaches the thread and its lead, not the hole
     // depth (`tapping::tool_problem`).
     if op.kind == OperationKind::Tapping {
+    } else if op.kind == OperationKind::PlasmaCutting {
+        // Plasma: the arc goes through whatever is under the torch (a plate,
+        // the wall of a tube); no reach to the feature's depth.
     } else if depth > 0.0 {
         // Reach: milling cutters up to the holder (stick-out; without a holder
         // no limit) — shank and holder are the collision check's call; drills:

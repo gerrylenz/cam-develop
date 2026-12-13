@@ -797,6 +797,9 @@ fn plan_plasma(s: &mut AppState) -> String {
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
     s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+    if s.cam.rotary_mount.is_some() {
+        return t!("plasma.planned_tube", material = m.name.clone(), kerf = format!("{:.2}", m.kerf)).into();
+    }
     t!("plasma.planned", n = targets.len(), material = m.name.clone(), kerf = format!("{:.2}", m.kerf)).into()
 }
 
@@ -1446,6 +1449,10 @@ fn r_machine_chuck_align(s: &mut AppState, _: &mut CommandCtx) {
     } else {
         s.status = t!("commands.chuck_align_off").into();
     }
+}
+/// The machine data have a valid chuck on the rotary axis.
+pub(crate) fn chuck_entered_ok(s: &AppState) -> bool {
+    chuck_entered(s, false).is_ok()
 }
 fn chuck_entered(s: &AppState, _: bool) -> Availability {
     match s.cam.tool_library.machine.kinematics.rotary {
@@ -3062,7 +3069,11 @@ fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String
         let outside = |p: glam::DVec3| {
             p.x < env.min.x - EPS || p.y < env.min.y - EPS || p.x > env.max.x + EPS || p.y > env.max.y + EPS || p.z > env.max.z + EPS
         };
-        if let Some(p) = paths.iter().flat_map(|tp| tp.points.iter()).map(|p| p.position).find(|p| outside(*p)) {
+        if let Some(p) = paths
+            .iter()
+            .flat_map(|tp| tp.points.iter().map(move |p| crate::cam::plasma::machine_position(tp, p)))
+            .find(|p| outside(*p))
+        {
             return Err(t!(
                 "session.export_outside_envelope",
                 x = format!("{:.2}", p.x),
@@ -3074,7 +3085,15 @@ fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String
     }
     let title = state.last_path.as_ref().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
     let refs: Vec<&crate::cam::toolpath::Toolpath> = paths.iter().collect();
-    Ok(crate::cam::plasma::qtplasmac_program(&refs, &m, |p| frame.world_to_wcs(p), &title))
+    // A tube turns the rotary axis between its sides.
+    let rotary = match state.cam_engine.machine_kinematics.rotary {
+        crate::cam::machine_kinematics::RotaryConfig::Configured(a) => Some((a.name.label(), a.reversed)),
+        _ => None,
+    };
+    if rotary.is_none() && paths.iter().any(|tp| tp.is_simultaneous()) {
+        return Err(t!("nc.rotary_no_axis").into());
+    }
+    Ok(crate::cam::plasma::qtplasmac_program(&refs, &m, |p| frame.world_to_wcs(p), &title, rotary))
 }
 
 /// Enabled operations the NC program leaves out because they have no path

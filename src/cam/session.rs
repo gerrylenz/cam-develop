@@ -1869,7 +1869,10 @@ impl CamSession {
         if let Some(doc) = doc {
             for job in &mut jobs {
                 if job.operation_kind == crate::cam::operations::OperationKind::PlasmaCutting {
-                    job.plasma = Some(self.tool_library.machine.plasma.clone());
+                    let mut settings = self.tool_library.machine.plasma.clone();
+                    // Clamped on the rotary axis: a tube, cut side by side.
+                    settings.tube = self.plasma_tube(scene, doc);
+                    job.plasma = Some(settings);
                 }
                 if !matches!(
                     job.operation_kind,
@@ -3948,6 +3951,28 @@ impl CamSession {
     }
 
     /// Tip / pose position relative to the WCS origin.
+    /// The part clamped on the rotary axis as a tube with flat sides: the
+    /// axis (part frame, A = 0) and the sides from the plane faces of the
+    /// model. `None`: not clamped, or no flat tube side.
+    pub fn plasma_tube(&self, scene: &Scene, doc: &CadDocument) -> Option<crate::cam::plasma::PlasmaTube> {
+        let m = self.rotary_mount?;
+        let axis = crate::cam::wrap::WrapAxis::new(m.jaw_end(), m.axis, DVec3::Z)?;
+        let mut faces = Vec::new();
+        for b in &doc.bodies {
+            let w = scene
+                .objects
+                .iter()
+                .find(|o| o.cad_body_id == Some(b.id))
+                .and_then(|o| scene.world_matrix(o.id))
+                .unwrap_or(glam::DMat4::IDENTITY);
+            for f in b.faces.iter().filter(|f| f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane) {
+                faces.push((w.transform_point3(f.center), w.transform_vector3(f.normal), f.area));
+            }
+        }
+        let sides = crate::cam::plasma::tube_sides(&axis, &faces);
+        (!sides.is_empty()).then_some(crate::cam::plasma::PlasmaTube { axis, sides })
+    }
+
     pub fn to_wcs(&self, world: glam::DVec3) -> glam::DVec3 {
         world - self.wcs_origin
     }

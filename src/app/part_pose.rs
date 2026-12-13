@@ -88,6 +88,79 @@ fn rotation_text(r: DQuat) -> String {
     t!("part_pose.rotation", deg = format!("{deg:.1}"), axis = name)
 }
 
+/// Outward normal of a face in the world: area-weighted over its
+/// triangles (their winding is the face's outward orientation).
+fn face_normal_world(state: &AppState, f: &crate::cad::geometry::CadFace, w: DMat4) -> Option<(Vec<DVec3>, DVec3)> {
+    let mesh = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id))?;
+    let v: Vec<DVec3> = mesh.vertices.iter().map(|p| w.transform_point3(*p)).collect();
+    let mut n = DVec3::ZERO;
+    for t in mesh.indices.chunks_exact(3) {
+        let (a, b, c) = (v[t[0] as usize], v[t[1] as usize], v[t[2] as usize]);
+        n += (b - a).cross(c - a);
+    }
+    let n = n.normalize_or_zero();
+    (n != DVec3::ZERO && !v.is_empty()).then_some((v, n))
+}
+
+/// The clamping axis a clicked face gives for „4. Achse“ (accepted
+/// 2026-12-13), in the world: a cylinder face its axis; a plane face its
+/// outward normal — that face is the end that goes into the jaws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClampAxis {
+    /// A point on the axis (cylinder: its centre; plane: the face centre).
+    pub point: DVec3,
+    /// Unit direction; for a plane face its outward normal.
+    pub dir: DVec3,
+    /// A plane face: it is the clamped end (the other end with `dir`).
+    pub clamped_face: bool,
+}
+
+/// The clamping axis of the first selected face, if it gives one.
+pub fn selected_clamp_axis(state: &AppState) -> Option<ClampAxis> {
+    let id = *state.cam_engine.selected_face_ids.first()?;
+    let doc = state.document.as_ref()?;
+    let (body, f) = doc.bodies.iter().find_map(|b| b.faces.iter().find(|f| f.id == id).map(|f| (b, f)))?;
+    let w = world_of_body(state, body.id);
+    if let Some(a) = f.cylinder_axis.filter(|a| a.length_squared() > 0.5) {
+        let dir = w.transform_vector3(a).normalize_or_zero();
+        return (dir != DVec3::ZERO).then_some(ClampAxis { point: w.transform_point3(f.center), dir, clamped_face: false });
+    }
+    if f.surface_kind != crate::cad::geometry::CadSurfaceKind::Plane {
+        return None;
+    }
+    let (v, n) = face_normal_world(state, f, w)?;
+    let point = v.iter().copied().sum::<DVec3>() / v.len() as f64;
+    Some(ClampAxis { point, dir: n, clamped_face: true })
+}
+
+/// The clamping axis to show in the viewport: a segment through the part
+/// along the axis (a little beyond it) and whether its first end is the
+/// clamped one. A plane face: the line through the middle of the part's
+/// cross-section (where the chuck centres it).
+pub fn clamp_axis_segment(state: &AppState) -> Option<(DVec3, DVec3, bool)> {
+    let c = selected_clamp_axis(state)?;
+    let bb = crate::cam::CamSession::union_cad_aabb(&state.scene, &state.model_object_ids())?;
+    let corners: Vec<DVec3> =
+        (0..8).map(|i| DVec3::new([bb.min.x, bb.max.x][i & 1], [bb.min.y, bb.max.y][(i >> 1) & 1], [bb.min.z, bb.max.z][(i >> 2) & 1])).collect();
+    let along = |p: &DVec3| (*p - c.point).dot(c.dir);
+    let (lo, hi) = corners.iter().map(along).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x), b.max(x)));
+    let point = if c.clamped_face {
+        // Middle of the box across the axis.
+        let mid = (bb.min + bb.max) * 0.5;
+        mid - c.dir * (mid - c.point).dot(c.dir)
+    } else {
+        c.point
+    };
+    let margin = 0.15 * (hi - lo).max(10.0);
+    // A plane face: the clamped end is the face itself (lowest along −dir,
+    // i.e. at the face), drawn first.
+    if c.clamped_face {
+        Some((point + c.dir * margin, point + c.dir * (lo - margin), true))
+    } else {
+        Some((point + c.dir * (lo - margin), point + c.dir * (hi + margin), false))
+    }
+}
+
 /// Lay the plane face `face` on the table: its outward normal onto −Z (the
 /// shortest turn), the face at Z 0, the part's XY centre on the table
 /// middle. Refused for a face that is not plane or not a support (part
@@ -192,12 +265,11 @@ pub fn mount_on_rotary_pose(
     let model = model_points(state).ok_or(t!("part_pose.model_no_mesh"))?;
     // The part's axis: chosen cylinder, largest cylinder, longest extent.
     let cyl = |f: &crate::cad::geometry::CadFace| f.cylinder_axis.filter(|a| a.length_squared() > 0.5);
-    let chosen = state
-        .cam_engine
-        .selected_face_ids
-        .first()
-        .and_then(|id| doc.bodies.iter().flat_map(|b| b.faces.iter()).find(|f| f.id == *id))
-        .and_then(cyl);
+    // A clicked face: a cylinder its axis; a plane face its normal, that
+    // face into the jaws (the „other end“ switch does not apply then).
+    let picked = selected_clamp_axis(state);
+    let flip = if picked.is_some_and(|c| c.clamped_face) { false } else { flip };
+    let chosen = picked.map(|c| if c.clamped_face { -c.dir } else { c.dir });
     let largest = doc
         .bodies
         .iter()

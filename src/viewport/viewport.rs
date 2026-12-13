@@ -44,6 +44,9 @@ pub struct Viewport {
     pub pending_chain_pick: Option<(HoverChain, bool)>,
     /// Move gizmo (3 axes) at this world point; `None`: no gizmo.
     pub gizmo_origin: Option<DVec3>,
+    /// The clamping axis „4. Achse“ would use (set by the application each
+    /// frame): segment and whether its first end goes into the jaws.
+    pub clamp_axis: Option<(DVec3, DVec3, bool)>,
     /// The gizmo also has the ring (turn about world Z).
     pub gizmo_ring: bool,
     /// Running gizmo drag: axis (or ring), ray parameter (ring: angle) and
@@ -183,6 +186,7 @@ impl Default for Viewport {
             gizmo_drag: None,
             gizmo_output: None,
             chuck_object: None,
+            clamp_axis: None,
             chuck_drag: None,
             chuck_gesture: None,
             prev_camera: None,
@@ -676,6 +680,29 @@ pub fn show(
             .collect();
         let color = egui::Color32::from_rgb(255, 150, 30);
         ui.painter_at(rect).add(egui::Shape::line(pts, egui::Stroke::new(3.0_f32, color)));
+    }
+
+    // The clamping axis of the clicked face, on top of the scene.
+    if let Some((a, b, clamped)) = viewport.clamp_axis {
+        let vp = viewport.camera.view_proj(aspect);
+        if let (Some(pa), Some(pb)) = (crate::viewport::overlays::project(vp, a, rect), crate::viewport::overlays::project(vp, b, rect)) {
+            let painter = ui.painter_at(rect);
+            let color = egui::Color32::from_rgb(40, 200, 255);
+            painter.add(egui::Shape::dashed_line(&[pa, pb], egui::Stroke::new(3.0_f32, color), 12.0, 6.0));
+            let font = egui::FontId::proportional(15.0);
+            let label = |p: egui::Pos2, text: &str| {
+                let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::WHITE);
+                let r = egui::Rect::from_center_size(p + egui::vec2(0.0, -18.0), galley.size() + egui::vec2(10.0, 4.0));
+                painter.rect_filled(r, 4.0, egui::Color32::from_black_alpha(170));
+                painter.galley(r.min + egui::vec2(5.0, 2.0), galley, egui::Color32::WHITE);
+            };
+            if clamped {
+                painter.circle_filled(pa, 7.0, color);
+                label(pa, &t!("part_pose.clamp_end"));
+            } else {
+                label(pb, &t!("part_pose.clamp_axis"));
+            }
+        }
     }
 
     // Move gizmo on top of the scene.
