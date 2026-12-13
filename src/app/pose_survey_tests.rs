@@ -3722,7 +3722,8 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
     use opencascade::primitives::Shape;
     let dir = tempfile::tempdir().unwrap();
     let step = dir.path().join("rohr.step");
-    // 200 × 60 × 40, wall 3: Ø20 and a 30 × 15 window on top, Ø10 in +Y.
+    // 200 × 60 × 40, wall 3: Ø20 and a 30 × 15 window on top, Ø10 and Ø8
+    // in +Y.
     let outer = Shape::box_from_corners(DVec3::new(0.0, -30.0, -20.0), DVec3::new(200.0, 30.0, 20.0));
     let inner = Shape::box_from_corners(DVec3::new(-1.0, -27.0, -17.0), DVec3::new(201.0, 27.0, 17.0));
     let mut tube: Shape = outer.subtract(&inner).into();
@@ -3730,6 +3731,7 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
         Shape::cylinder(DVec3::new(50.0, 0.0, 10.0), 10.0, DVec3::Z, 20.0),
         Shape::box_from_corners(DVec3::new(105.0, -7.5, 10.0), DVec3::new(135.0, 7.5, 30.0)),
         Shape::cylinder(DVec3::new(160.0, 20.0, 0.0), 5.0, DVec3::Y, 20.0),
+        Shape::cylinder(DVec3::new(180.0, 20.0, 0.0), 4.0, DVec3::Y, 20.0),
     ] {
         tube = tube.subtract(&cutter).into();
     }
@@ -3778,7 +3780,7 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
         eprintln!("{cmd}: {}", s.status);
     }
     // One plasma cutting per opening, side by side.
-    assert_eq!(s.cam_engine.operations.len(), 3, "{}", s.status);
+    assert_eq!(s.cam_engine.operations.len(), 4, "{}", s.status);
     let mut tp: Option<crate::cam::Toolpath> = None;
     for op in &s.cam_engine.operations {
         assert!(op.plasma_contour.is_some_and(|c| c.hole) && op.name.contains("Seite"), "{}", op.name);
@@ -3796,7 +3798,7 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
     assert!(tp.rotary.is_some() && tp.points.iter().all(|p| p.rotary_deg.is_some()));
     use crate::cam::toolpath::MoveRole;
     let pierces: Vec<_> = tp.points.iter().filter(|p| p.role == MoveRole::Plunge).collect();
-    assert_eq!(pierces.len(), 3, "three openings");
+    assert_eq!(pierces.len(), 4, "four openings");
     let mut angles: Vec<f64> = pierces.iter().map(|p| p.rotary_deg.unwrap()).collect();
     angles.dedup();
     assert_eq!(angles.len(), 2, "two sides: {angles:?}");
@@ -3834,13 +3836,31 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
     eprintln!("{}", g.lines().filter(|l| l.contains('A')).collect::<Vec<_>>().join("\n"));
     assert!(g.contains("Safe Height mindestens"), "{g}");
     assert!(!g.contains('Z'), "no Z");
-    assert_eq!(g.matches("M3 $0 S1").count(), 3);
+    assert_eq!(g.matches("M3 $0 S1").count(), 4);
     assert_eq!(g.lines().filter(|l| l.starts_with("G0 A")).count(), 2, "A turned to each side");
     for tid in s.cam_engine.operations.iter().filter_map(|o| o.toolpath_id).collect::<Vec<_>>() {
         s.cam.active_toolpath = Some(tid);
         let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
         assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
     }
+    // Played path by path in the simulation: the view keeps every path's
+    // side up, also the second path on the turned side (it had turned back
+    // to the setup's 0°), the torch over it.
+    s.ribbon_tab = crate::app::state::RibbonTab::Simulation;
+    let ops = s.cam_engine.operations.clone();
+    for (k, op) in ops.iter().enumerate() {
+        s.cam.active_toolpath = op.toolpath_id;
+        s.cam.playback.progress = 0.5;
+        let now = 10.0 * k as f64;
+        crate::app::sim_machine_pose::frame(&mut s, now);
+        crate::app::sim_machine_pose::frame(&mut s, now + 5.0);
+        let cam = &s.viewport.camera;
+        let n = op.plasma_contour.unwrap().normal;
+        let up = cam.machine_pose.transform_vector3(n);
+        assert!(up.abs_diff_eq(DVec3::Z, 1e-6), "{}: its side shown {up:?}", op.name);
+        assert!(cam.tool_pose.abs_diff_eq(cam.machine_pose, 1e-6), "{}: the torch over it", op.name);
+    }
+    s.ribbon_tab = crate::app::state::RibbonTab::Vorbereiten;
     // One cutting of every opening (the others off): within its path the
     // torch stands still on the machine while the tube turns, in 5° steps.
     let ids: Vec<_> = s.cam_engine.operations.iter().map(|o| o.id).collect();
@@ -3856,7 +3876,7 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
         let d = crate::cam::plasma::machine_position(&tp, p) - axis_at;
         (d - DVec3::X * d.x).length()
     };
-    assert_eq!(tp.points.iter().filter(|p| p.role == MoveRole::Plunge).count(), 3);
+    assert_eq!(tp.points.iter().filter(|p| p.role == MoveRole::Plunge).count(), 4);
     let mut turns = 0;
     for w in tp.points.windows(2) {
         if w[0].rotary_deg != w[1].rotary_deg {

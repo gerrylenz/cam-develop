@@ -1036,7 +1036,8 @@ pub fn qtplasmac_program(
         })
         .reduce(f64::max)
     {
-        o += &format!("({})\n", sanitize(&t!("plasma.nc_tube_safe_height", h = f(need.ceil()))));
+        let axis = rotary.map_or("A".to_string(), |(letter, _)| letter.to_string());
+        o += &format!("({})\n", sanitize(&t!("plasma.nc_tube_safe_height", h = f(need.ceil()), axis = axis)));
     }
     o += "G21 G40 G49 G64 P0.1 G80 G90 G92.1 G94 G97\n";
     o += "M68 E3 Q0\n";

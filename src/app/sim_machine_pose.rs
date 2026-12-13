@@ -111,6 +111,20 @@ fn setup_angle(state: &AppState, sid: Option<SetupId>) -> f64 {
     sid.and_then(|s| state.cam_engine.setup(s)).and_then(|s| s.rotary_position).map_or(0.0, |p| p.angle_deg)
 }
 
+/// Rotary position of an operation: its setup's, else the angle its path
+/// starts at (a plasma tube's side: one setup, each side's path at its own
+/// angle).
+fn op_angle(state: &AppState, op: &crate::cam::operations::CamOperation) -> f64 {
+    let e = &state.cam_engine;
+    if let Some(p) = op.setup_id.and_then(|s| e.setup(s)).and_then(|s| s.rotary_position) {
+        return p.angle_deg;
+    }
+    op.toolpath_id
+        .and_then(|t| state.cam.toolpaths.get(&t))
+        .and_then(|tp| tp.points.iter().find_map(|q| q.rotary_deg))
+        .unwrap_or(0.0)
+}
+
 /// A position of the latest changed selection; `None` keeps the view.
 fn follow_angle(state: &AppState, old: FollowKeys, new: FollowKeys) -> Option<f64> {
     let e = &state.cam_engine;
@@ -118,21 +132,25 @@ fn follow_angle(state: &AppState, old: FollowKeys, new: FollowKeys) -> Option<f6
         return new.rotary;
     }
     if new.path != old.path {
+        // The angle at the playback position (the next path at the same
+        // angle as the one before must not turn the view back).
+        if new.rotary.is_some() {
+            return new.rotary;
+        }
         if let Some(pid) = new.path {
-            let op = e.operations.iter().find(|o| o.toolpath_id == Some(pid));
-            return Some(setup_angle(state, op.and_then(|o| o.setup_id)));
+            return Some(e.operations.iter().find(|o| o.toolpath_id == Some(pid)).map_or(0.0, |o| op_angle(state, o)));
         }
     }
     if new.op != old.op {
         if let Some(op) = new.op.and_then(|id| e.operation(id)) {
-            return Some(setup_angle(state, op.setup_id));
+            return Some(op_angle(state, op));
         }
     }
     if new.feature != old.feature {
         if let Some(f) = new.feature.and_then(|id| e.feature(id)) {
             // Planned: its operation's setup; else the position it needs.
             if let Some(op) = e.operations.iter().find(|o| o.feature_id == f.id && o.setup_id.is_some()) {
-                return Some(setup_angle(state, op.setup_id));
+                return Some(op_angle(state, op));
             }
             return feature_angle(state, f);
         }
@@ -355,7 +373,7 @@ pub fn tool_pose(state: &AppState) -> DMat4 {
         return pose_matrix(u, pivot, a);
     }
     let op = state.cam_engine.operations.iter().find(|o| o.toolpath_id == Some(pid));
-    pose_matrix(u, pivot, setup_angle(state, op.and_then(|o| o.setup_id)))
+    pose_matrix(u, pivot, op.map_or(0.0, |o| op_angle(state, o)))
 }
 
 /// Label („A 90°“), `None` when upright.
