@@ -457,6 +457,7 @@ impl CamEngine {
 
         let new_id = FeatureId(self.ids.next());
         let mut neu = CamFeature {
+            inner_contour: false,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -505,8 +506,17 @@ impl CamEngine {
         stable_key: &str,
         make: impl FnOnce(FeatureId) -> Result<CamFeature, String>,
     ) -> Result<FeatureId, String> {
-        if let Some(f) = self.features.iter().find(|f| f.stable_key == stable_key) {
-            return Ok(f.id);
+        if let Some(i) = self.features.iter().position(|f| f.stable_key == stable_key) {
+            // Saved before openings were told apart: the chain built again
+            // on the other side replaces it (same id, its operations stay).
+            let old = &self.features[i];
+            if let Ok(mut neu) = make(old.id) {
+                if neu.inner_contour != old.inner_contour {
+                    neu.enabled = old.enabled;
+                    self.features[i] = neu;
+                }
+            }
+            return Ok(self.features[i].id);
         }
         let feat = make(FeatureId(self.ids.next()))?;
         let id = feat.id;
@@ -582,6 +592,7 @@ impl CamEngine {
     ) -> FeatureId {
         let id = FeatureId(self.ids.next());
         let mut f = CamFeature {
+            inner_contour: false,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,

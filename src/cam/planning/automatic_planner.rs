@@ -146,6 +146,72 @@ fn tool_kind_ok(want: ToolKind, tool_kind: ToolKind, feature: &CamFeature) -> bo
     }
 }
 
+/// Free room beside the cutter inside an opening, each side [mm].
+const INNER_CONTOUR_CLEARANCE_MM: f64 = 0.75;
+
+/// Largest cutter Ø for Konturfräsen inside an opening: the widest circle
+/// that still runs round inside its outline, less the room on both sides
+/// (a slanted slot is as narrow as it is across, not as its box).
+fn inner_contour_max_tool_d(feat: &CamFeature) -> f64 {
+    inner_contour_width(feat) - 2.0 * INNER_CONTOUR_CLEARANCE_MM
+}
+
+/// Narrowest width of an opening: twice the largest inward offset of its
+/// outline that leaves a ring; without an outline its smaller size.
+fn inner_contour_width(feat: &CamFeature) -> f64 {
+    let boxed = feat.dimensions.primary.min(feat.dimensions.secondary);
+    let up = feat.orientation.normalize_or_zero();
+    let x_hat = if up.z.abs() < 0.9 { up.cross(DVec3::Z) } else { up.cross(DVec3::X) }.normalize_or_zero();
+    let y_hat = up.cross(x_hat).normalize_or_zero();
+    let ring: Vec<(f64, f64)> = feat.boundary_polyline.iter().map(|p| (p.dot(x_hat), p.dot(y_hat))).collect();
+    if ring.len() < 3 {
+        return boxed;
+    }
+    let fits = |r: f64| !crate::cam::toolpath_gen::poly_offset::offset_closed_xy_inward_multi(&ring, -r).is_empty();
+    let (mut lo, mut hi) = (0.0, boxed * 0.5);
+    for _ in 0..30 {
+        let mid = 0.5 * (lo + hi);
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    2.0 * lo
+}
+
+/// Corners of an opening's outline the cutter cannot reach (turning by more
+/// than 30° with the material on their outside): it leaves its radius there.
+fn inner_corner_count(poly: &[DVec3], axis: DVec3) -> usize {
+    let up = axis.normalize_or_zero();
+    let x_hat = if up.z.abs() < 0.9 { up.cross(DVec3::Z) } else { up.cross(DVec3::X) }.normalize_or_zero();
+    let y_hat = up.cross(x_hat).normalize_or_zero();
+    let mut ring: Vec<(f64, f64)> = poly.iter().map(|p| (p.dot(x_hat), p.dot(y_hat))).collect();
+    if ring.len() > 1 && ring.first() == ring.last() {
+        ring.pop();
+    }
+    let n = ring.len();
+    if n < 3 {
+        return 0;
+    }
+    let area: f64 = (0..n).map(|i| ring[i].0 * ring[(i + 1) % n].1 - ring[(i + 1) % n].0 * ring[i].1).sum();
+    (0..n)
+        .filter(|&i| {
+            let (a, p, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+            let (e1, e2) = ((p.0 - a.0, p.1 - a.1), (c.0 - p.0, c.1 - p.1));
+            let (l1, l2) = (e1.0.hypot(e1.1), e2.0.hypot(e2.1));
+            if l1 < 1e-9 || l2 < 1e-9 {
+                return false;
+            }
+            let cross = e1.0 * e2.1 - e1.1 * e2.0;
+            let cos_t = ((e1.0 * e2.0 + e1.1 * e2.1) / (l1 * l2)).clamp(-1.0, 1.0);
+            // A convex corner of the outline is a corner of the material
+            // round the opening.
+            cross * area > 0.0 && cos_t.acos() > 30f64.to_radians()
+        })
+        .count()
+}
+
 fn pick_tool(
     tools: &[CuttingToolSpec],
     kind: OperationKind,
@@ -1584,6 +1650,9 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         // Island-aware facing: Ø must fit the ring outside the boss keep-out.
         let max_d = if kind == OperationKind::FaceMilling {
             max_facing_tool_diameter(feat, cut_approach, input.features)
+        } else if kind == OperationKind::ContourMilling && feat.inner_contour {
+            // Inside an opening: the cutter must fit its narrowest width.
+            Some(inner_contour_max_tool_d(feat))
         } else {
             None
         };
@@ -1811,9 +1880,35 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             op.strategy_notes.push(reason.clone());
             findings.push(finding(reason, vec![t!("planning.alt.add_chamfer_mill").into()], true));
         }
+        // Inside an opening: no cutter fits → which one is needed; else the
+        // radius its corners keep.
+        let inner_contour = kind == OperationKind::ContourMilling && feat.inner_contour;
+        if inner_contour {
+            match picked {
+                None => {
+                    let width = inner_contour_width(feat);
+                    let reason = t!(
+                        "planning.inner_contour_no_tool",
+                        w = format!("{width:.1}"),
+                        d = format!("{:.1}", inner_contour_max_tool_d(feat).max(0.0))
+                    );
+                    op.strategy_notes.push(reason.clone());
+                    findings.push(finding(reason, vec![t!("planning.alt.smaller_mill").into()], true));
+                }
+                Some(t) if inner_corner_count(&feat.boundary_polyline, feat.orientation) > 0 => {
+                    op.strategy_notes.push(t!(
+                        "planning.inner_contour_corners",
+                        r = format!("{:.1}", t.diameter * 0.5),
+                        d = format!("{:.1}", t.diameter)
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
         // No milling cutter reaches the depth: say why instead of leaving the
         // operation silently without a tool.
-        if kind != OperationKind::Drilling
+        if !inner_contour
+            && kind != OperationKind::Drilling
             && kind != OperationKind::Chamfering
             && kind != OperationKind::ThreadMilling
             && kind != OperationKind::Reaming
@@ -2389,6 +2484,23 @@ mod tests {
     use crate::cam::tool::CuttingToolSpec;
     use crate::cam::tool_library::{Material, ToolLibrary};
     use crate::scene::object_id::{BodyId, FaceId, FeatureId, ToolId};
+
+    /// A slanted slot is as narrow as it is across, not as its box: the
+    /// cutter for its inside fits that width.
+    #[test]
+    fn an_opening_is_as_wide_as_its_outline_across() {
+        let (c, s) = (40f64.to_radians().cos(), 40f64.to_radians().sin());
+        let rot = |x: f64, y: f64| DVec3::new(x * c - y * s, x * s + y * c, 20.0);
+        let mut f = CamFeature::contour(FeatureId(7), "slot", crate::scene::object_id::BodyId(1), Vec::new(), DVec3::new(0.0, 0.0, 20.0), DVec3::Z, 13.0, true, None, 1.0);
+        f.inner_contour = true;
+        f.boundary_polyline = vec![rot(-6.5, -0.85), rot(6.5, -0.85), rot(6.5, 0.85), rot(-6.5, 0.85)];
+        f.dimensions.primary = 10.5;
+        f.dimensions.secondary = 9.0;
+        let w = inner_contour_width(&f);
+        assert!((w - 1.7).abs() < 0.01, "width {w}");
+        assert!(inner_contour_max_tool_d(&f) < 0.3);
+        assert_eq!(inner_corner_count(&f.boundary_polyline, DVec3::Z), 4);
+    }
 
     fn pocket_with(outline: &[(f64, f64)]) -> CamFeature {
         let mut f = CamFeature::pocket(

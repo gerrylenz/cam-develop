@@ -384,7 +384,26 @@ pub fn contour_from_chain(
     let bb = body.bounding_box.ok_or_else(|| t!("recognition.body_no_extent").to_string())?;
     let n = chain.points.len() as f64;
     let centroid = chain.points.iter().fold(DVec3::ZERO, |s, p| s + *p / n);
-    let (top, depth, outline) = if walls_above {
+    // An opening (window, cut-out, pocket rim): the part lies outside the
+    // chain. The flat face along the chain lies inside it for an outer
+    // contour seen from above and outside it for an opening; a floor (walls
+    // above the chain) the other way round.
+    let opening = chain.closed && carrier_inside(body, chain, up).is_some_and(|inside| inside == walls_above);
+    let lowest = |f: &crate::cad::geometry::CadFace| {
+        f.bounding_box.map_or(f.center.dot(up), |b| {
+            (0..8)
+                .map(|i| {
+                    let pick = |bit: usize, lo: f64, hi: f64| if i & bit == 0 { lo } else { hi };
+                    DVec3::new(pick(1, b.min.x, b.max.x), pick(2, b.min.y, b.max.y), pick(4, b.min.z, b.max.z)).dot(up)
+                })
+                .fold(f64::INFINITY, f64::min)
+        })
+    };
+    let (top, depth, outline) = if opening && !walls_above {
+        // Down the opening's walls (through a wall: to its other side).
+        let bottom = walls.iter().map(|f| lowest(f)).fold(f64::INFINITY, f64::min);
+        (chain.height, chain.height - bottom, chain.points.clone())
+    } else if walls_above {
         let top = walls
             .iter()
             .map(|f| {
@@ -419,9 +438,15 @@ pub fn contour_from_chain(
         (u0, u1, v0, v1) = (u0.min(u), u1.max(u), v0.min(v), v1.max(v));
     }
     let (a, b) = (u1 - u0, v1 - v0);
+    let (big, small) = (format!("{:.0}", a.max(b)), format!("{:.0}", a.min(b)));
+    let name = if opening {
+        t!("recognition.inner_contour_selection", a = big, b = small)
+    } else {
+        t!("recognition.contour_selection", a = big, b = small)
+    };
     let mut feat = crate::cam::feature::CamFeature::contour(
         id,
-        t!("recognition.contour_selection", a = format!("{:.0}", a.max(b)), b = format!("{:.0}", a.min(b))),
+        name,
         body.id,
         walls.iter().map(|f| f.id).collect(),
         position,
@@ -437,7 +462,58 @@ pub fn contour_from_chain(
     feat.boundary_polyline = outline;
     feat.recognition = crate::cam::feature::RecognitionStatus::Manual;
     feat.stable_key = chain_key(body.id, lines, chain);
+    feat.inner_contour = opening;
     Ok(feat)
+}
+
+/// Whether the flat face along a closed chain (across `up`) lies inside the
+/// chain: probed just beside its longest segment on both sides. `None`: no
+/// such face or no clear side.
+fn carrier_inside(body: &crate::cad::geometry::CadBody, chain: &EdgeChain, up: DVec3) -> Option<bool> {
+    let carrier = chain
+        .carrier_faces
+        .iter()
+        .chain(chain.wall_faces.iter())
+        .filter_map(|&l| body.faces.iter().find(|f| f.local_index == l))
+        .find(|f| f.surface_kind.is_planar() && f.normal.normalize_or_zero().dot(up).abs() > 0.999)?;
+    let x_hat = if up.z.abs() < 0.9 { up.cross(DVec3::Z) } else { up.cross(DVec3::X) }.normalize_or_zero();
+    let y_hat = up.cross(x_hat).normalize_or_zero();
+    let xy = |p: DVec3| (p.dot(x_hat), p.dot(y_hat));
+    let (outer, inners) = crate::cad::topology_query::face_wire_polylines(body, carrier.local_index, 0.01).ok()?;
+    let ring = |w: &[DVec3]| w.iter().map(|p| xy(*p)).collect::<Vec<_>>();
+    let (outer, inners) = (ring(&outer), inners.iter().map(|w| ring(w)).collect::<Vec<_>>());
+    let in_poly = |q: (f64, f64), r: &[(f64, f64)]| {
+        let mut ins = false;
+        for i in 0..r.len() {
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            if (a.1 > q.1) != (b.1 > q.1) && q.0 < a.0 + (q.1 - a.1) * (b.0 - a.0) / (b.1 - a.1) {
+                ins = !ins;
+            }
+        }
+        ins
+    };
+    let in_face = |q: (f64, f64)| in_poly(q, &outer) && !inners.iter().any(|r| in_poly(q, r));
+    let pts = &chain.points;
+    if pts.len() < 3 {
+        return None;
+    }
+    let k = (0..pts.len()).max_by(|&i, &j| {
+        let l = |i: usize| pts[i].distance(pts[(i + 1) % pts.len()]);
+        l(i).total_cmp(&l(j))
+    })?;
+    let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+    // Counter-clockwise about `up`: the inside lies left of the chain.
+    let r: Vec<(f64, f64)> = pts.iter().map(|p| xy(*p)).collect();
+    let area: f64 = (0..r.len()).map(|i| r[i].0 * r[(i + 1) % r.len()].1 - r[(i + 1) % r.len()].0 * r[i].1).sum();
+    let left = up.cross(b - a).normalize_or_zero();
+    let inward = if area > 0.0 { left } else { -left };
+    let m = (a + b) * 0.5;
+    const PROBE_MM: f64 = 0.1;
+    match (in_face(xy(m + inward * PROBE_MM)), in_face(xy(m - inward * PROBE_MM))) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
 }
 
 /// Stable key of a chain: body and its sorted edge indices.

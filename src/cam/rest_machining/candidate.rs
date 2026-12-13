@@ -1623,6 +1623,7 @@ fn make_pocket_feature(
     inners: Vec<Vec<DVec3>>,
 ) -> CamFeature {
     CamFeature {
+        inner_contour: false,
         step_thread: None,
         round_bottom_radius: None,
         flat_floor: false,
@@ -1674,6 +1675,7 @@ fn make_face_feature(
     boundary: Vec<DVec3>,
 ) -> CamFeature {
     CamFeature {
+        inner_contour: false,
         step_thread: None,
         round_bottom_radius: None,
         flat_floor: false,
@@ -1728,6 +1730,7 @@ fn make_adaptive_feature(
     band_id: u32,
 ) -> CamFeature {
     CamFeature {
+        inner_contour: false,
         step_thread: None,
         round_bottom_radius: None,
         flat_floor: false,
@@ -1787,6 +1790,7 @@ fn make_contour_feature(
     band_id: u32,
 ) -> CamFeature {
     CamFeature {
+        inner_contour: false,
         step_thread: None,
         round_bottom_radius: None,
         flat_floor: false,

@@ -272,6 +272,11 @@ pub struct CamFeature {
     /// [`FeatureKind::Wrapped`]: the shaft axis and the floor unrolled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrap: Option<WrapGeom>,
+    /// [`FeatureKind::Contour`] of an opening (a window or cut-out picked as
+    /// an edge chain): the part lies outside the outline, Konturfräsen runs
+    /// inside it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inner_contour: bool,
 }
 
 /// A feature in the mantle of a shaft, unrolled about the shaft's axis
@@ -357,6 +362,7 @@ impl CamFeature {
         self.kind == FeatureKind::Contour
             && (crate::i18n::starts_with_key(&self.name, crate::cam::feature_recognition::OUTER_CONTOUR_KEY)
                 || (self.recognition == RecognitionStatus::Manual && !self.face_ids.is_empty()))
+            && !self.inner_contour
     }
 }
 
@@ -374,6 +380,7 @@ impl CamFeature {
     ) -> Self {
         let extent = area.sqrt();
         Self {
+            inner_contour: false,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -428,6 +435,7 @@ impl CamFeature {
         confidence: f64,
     ) -> Self {
         Self {
+            inner_contour: false,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -482,6 +490,7 @@ impl CamFeature {
         confidence: f64,
     ) -> Self {
         Self {
+            inner_contour: false,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -538,6 +547,7 @@ impl CamFeature {
         confidence: f64,
     ) -> Self {
         Self {
+            inner_contour: false,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -623,6 +633,7 @@ impl CamFeature {
         confidence: f64,
     ) -> Self {
         Self {
+            inner_contour: false,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -677,6 +688,7 @@ impl CamFeature {
     ) -> Self {
         let _ = closed;
         Self {
+            inner_contour: false,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,

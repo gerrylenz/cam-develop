@@ -4298,14 +4298,19 @@ pub(crate) fn contour_pass(
     let loop_xy = start_loop_near(&loop_xy, (w.x, w.y));
     let (sx0, sy0) = loop_xy[0];
     // M71: arc leads (outward = away from the part: the ring encloses it).
-    let arc_leads = job.lead_in == crate::cam::operations::LeadStrategy::Arc;
+    // Inside an opening the material lies all round until it is cut out:
+    // no arc into it, the ramp along the path.
+    let inner = job.feature.inner_contour;
+    let arc_leads = job.lead_in == crate::cam::operations::LeadStrategy::Arc && !inner;
     let outward_sign = if super::poly_offset::signed_area(&loop_xy) >= 0.0 { 1.0 } else { -1.0 };
+    // Away from the part: inward for an opening.
+    let outward_sign = if inner { -outward_sign } else { outward_sign };
     let stock_poly = super::stock_region_polygon(job, &b.frame);
     // M46: layers start at the highest remaining material along the loop
     // (earlier operations already removed the rest); unknown → unchanged.
     // The loop runs outside an outer contour or a boss: samples beside the
     // stock are air there.
-    let outer = matches!(job.feature.kind, FeatureKind::Contour | FeatureKind::Boss);
+    let outer = matches!(job.feature.kind, FeatureKind::Contour | FeatureKind::Boss) && !inner;
     let (z_top, approach_z) = match rest
         .and_then(|hf| rest_top_under_ex(b, hf, &sample_polyline(&loop_xy, (r * 0.5).max(0.5)), r, outer))
     {
@@ -5053,6 +5058,17 @@ fn contour_loop_xy(job: &ToolpathJobSpec, b: &PathBuilder, offset: f64) -> Resul
                 (d.dot(b.frame.x), d.dot(b.frame.y))
             })
             .collect();
+        // The contour of an opening: the tool centre runs inside it (the
+        // chords of a curved outline lie inside the curve, away from the
+        // wall). Too narrow for the tool: nothing left.
+        if job.feature.inner_contour {
+            let off = largest_ring(super::poly_offset::offset_closed_xy_inward_multi(&local, -offset));
+            return if off.len() >= 3 {
+                Ok(off)
+            } else {
+                Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.tool_not_fit_opening").into()))
+            };
+        }
         // M69: the outline is a polygon with its vertices on the true curve;
         // between two vertices the curve bulges out by the chord sagitta.
         // Keep the tool that much further away (never into the part).

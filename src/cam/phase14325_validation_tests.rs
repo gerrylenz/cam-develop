@@ -49,6 +49,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
         operation_kind: OperationKind::PocketMilling,
         rough_finish: RoughFinish::Rough,
         feature: FeatureJobSnapshot {
+            inner_contour: false,
             feature_id: FeatureId(1),
             kind: FeatureKind::Pocket,
             body_id: BodyId(1),

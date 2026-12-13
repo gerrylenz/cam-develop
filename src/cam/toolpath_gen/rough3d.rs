@@ -883,6 +883,7 @@ mod tests {
             operation_kind: OperationKind::ThreeDRoughing,
             rough_finish: RoughFinish::Rough,
             feature: FeatureJobSnapshot {
+                inner_contour: false,
                 feature_id: FeatureId(1),
                 kind: FeatureKind::Other,
                 body_id: BodyId(1),

@@ -1768,6 +1768,88 @@ fn chain_selection_makes_a_contour_the_kontur_tile_plans() {
     assert!(s.cam_engine.features.iter().any(|f| f.stable_key == plate.stable_key));
 }
 
+/// A chain round a window in a tube's top wall is the contour of an opening:
+/// Konturfräsen runs inside it with a cutter that fits its width, says the
+/// radius its corners keep, and the path is not refused for cutting into the
+/// wall round it.
+#[test]
+fn a_chain_round_a_window_is_cut_inside() {
+    use crate::cam::operations::OperationKind as K;
+    use crate::viewport::viewport::HoverChain;
+    use glam::DVec3;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("rohr.step");
+    // 90 × 20 × 20, wall 1, a 20 × 10 window on top at x 36…56.
+    let outer = Shape::box_from_corners(DVec3::new(-30.0, -10.0, 0.0), DVec3::new(60.0, 10.0, 20.0));
+    let inner = Shape::box_from_corners(DVec3::new(-31.0, -9.0, 1.0), DVec3::new(61.0, 9.0, 19.0));
+    let mut tube: Shape = outer.subtract(&inner).into();
+    tube = tube.subtract(&Shape::box_from_corners(DVec3::new(36.0, -5.0, 15.0), DVec3::new(56.0, 5.0, 25.0))).into();
+    Shape::write_all_step(&[tube], &step).unwrap();
+    let mut s = headless_state();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    s.stock_spec = Default::default();
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let obj = s.scene.objects.iter().find(|o| o.cad_body_id.is_some() && o.mesh_id.is_some()).unwrap().clone();
+    let mesh = obj.mesh_id.unwrap();
+    let lines = s.scene.edge_lines.get(&mesh).unwrap().clone();
+    let line = lines
+        .iter()
+        .position(|l| l.points.iter().all(|p| (p.z - 20.0).abs() < 1e-3 && (p.x - 56.0).abs() < 1e-3))
+        .expect("window edge at x 56 on top");
+    let chain = crate::cam::feature_recognition::edge_chain::chain_from_edge(&lines, line, DVec3::Z).expect("chain");
+    let hc = HoverChain {
+        body_id: obj.cad_body_id.unwrap(),
+        mesh_id: mesh,
+        world: s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY),
+        up_local: DVec3::Z,
+        chain,
+        edge_run: false,
+    };
+    s.apply_chain_pick(&hc, false);
+    let f = s.cam_engine.feature(s.cam_engine.marked_features()[0]).unwrap().clone();
+    assert!(f.inner_contour && !f.is_outer_part_contour(), "{}", f.name);
+    assert!(f.name.starts_with("Innenkontur (Auswahl) 20×10"), "{}", f.name);
+    assert!((f.dimensions.depth - 1.0).abs() < 0.05, "depth {}", f.dimensions.depth);
+    // Saved as an outer contour before: picked again, it is the opening.
+    s.cam_engine.features.iter_mut().find(|g| g.id == f.id).unwrap().inner_contour = false;
+    s.apply_chain_pick(&hc, false);
+    assert!(s.cam_engine.feature(f.id).unwrap().inner_contour, "picked again");
+    assert_eq!(s.cam_engine.marked_features(), vec![f.id]);
+    commands::add_strategy_op(&mut s, K::ContourMilling);
+    let op = s
+        .cam_engine
+        .operations
+        .iter()
+        .find(|o| o.feature_id == f.id && o.kind == K::ContourMilling)
+        .unwrap_or_else(|| panic!("no contour op: {}", s.status))
+        .clone();
+    let tool = s.cam.tools.values().find(|t| Some(t.id) == op.tool_id).expect("a tool").clone();
+    assert!(tool.diameter <= 8.5 + 1e-6, "Ø{} does not fit 10 mm", tool.diameter);
+    assert!(op.strategy_notes.iter().any(|n| n.contains("Innenecken")), "{:?}", op.strategy_notes);
+    let _ = s.cam.generate_planned_toolpaths_ex(&mut s.cam_engine, &mut s.scene, s.document.as_ref());
+    let op = s.cam_engine.operations.iter().find(|o| o.id == op.id).unwrap();
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.unwrap_or_else(|| panic!("path: {:?}", op.strategy_notes))).unwrap();
+    let r = tool.diameter * 0.5;
+    let cut: Vec<DVec3> = tp
+        .points
+        .iter()
+        .filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed && p.position.z < 20.0 - 1e-6)
+        .map(|p| p.position)
+        .collect();
+    assert!(!cut.is_empty(), "the path cuts into the wall");
+    for p in &cut {
+        assert!(
+            p.x >= 36.0 + r - 0.01 && p.x <= 56.0 - r + 0.01 && p.y.abs() <= 5.0 - r + 0.01,
+            "tool centre outside the window less its radius: {p:?}"
+        );
+    }
+    // Down through the wall.
+    assert!(cut.iter().any(|p| p.z <= 19.0 + 1e-3), "not through the wall");
+}
+
 /// „Von außen, sonst Helix“ on the Sample Plate: after a link over material
 /// the core's next pass is entered straight down in the area already
 /// cleared, not by a ramp or helix in the material.

@@ -245,6 +245,7 @@ Occupancy, RestVolume3D, Accept-Gate, Klassifikation, Keepout-Berechnung, Void-M
             operation_kind: OperationKind::FaceMilling,
             rough_finish: RoughFinish::Single,
             feature: FeatureJobSnapshot {
+                inner_contour: false,
                 feature_id: FeatureId(1),
                 kind: crate::cam::feature::FeatureKind::PlanarFace,
                 body_id: BodyId(1),

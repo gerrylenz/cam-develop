@@ -1274,12 +1274,12 @@ fn generate_with_rest_ex_mode(
         OperationKind::ContourMilling => {
             // M45: no pocket-style entry through the feature centre (that lies in
             // the part for a contour); contour_pass ramps down on its own path.
-            if job.adaptive_profile && job.tabs.is_some() {
+            if job.adaptive_profile && !job.feature.inner_contour && job.tabs.is_some() {
                 return Err(ToolpathGenError::KeepOutCollision(
                     t!("toolpath_gen.tabs_adaptive").into(),
                 ));
             }
-            if job.adaptive_profile {
+            if job.adaptive_profile && !job.feature.inner_contour {
                 // M69: engagement-controlled profiling outside the contour.
                 adaptive_profile_engaged(job, &mut b, rest)?;
             } else {
@@ -1690,6 +1690,7 @@ mod tests {
             operation_kind: kind,
             rough_finish: RoughFinish::Rough,
             feature: FeatureJobSnapshot {
+                inner_contour: false,
                 feature_id: FeatureId(1),
                 kind: feature,
                 body_id: BodyId(1),
