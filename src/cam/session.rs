@@ -1872,6 +1872,8 @@ impl CamSession {
                     let mut settings = self.tool_library.machine.plasma.clone();
                     // Clamped on the rotary axis: a tube, cut side by side.
                     settings.tube = self.plasma_tube(scene, doc);
+                    // One operation per contour (none: the whole part).
+                    settings.contour = engine.operation(job.operation_id).and_then(|o| o.plasma_contour);
                     job.plasma = Some(settings);
                 }
                 if !matches!(

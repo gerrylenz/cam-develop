@@ -287,6 +287,10 @@ pub struct CamOperation {
     /// Gewindefräsen: the thread.
     #[serde(default)]
     pub thread: crate::cam::thread::ThreadSpec,
+    /// Plasma cutting: the one contour it cuts (`None`: every contour of the
+    /// part).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plasma_contour: Option<crate::cam::plasma::PlasmaContour>,
 }
 
 /// Fasen: width of the chamfer (horizontal leg, sharp edge broken) and how
@@ -559,6 +563,7 @@ impl CamOperation {
             finish: Default::default(),
             chamfer: Default::default(),
             thread: Default::default(),
+            plasma_contour: None,
         }
     }
 }

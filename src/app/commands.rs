@@ -754,15 +754,57 @@ fn plan_plasma(s: &mut AppState) -> String {
             bodies.push(f.body_id);
         }
     }
-    let targets: Vec<crate::scene::object_id::FeatureId> = bodies
+    let targets: Vec<(crate::scene::object_id::BodyId, crate::scene::object_id::FeatureId)> = bodies
         .iter()
         .filter_map(|b| {
             let of_body = || s.cam_engine.features.iter().filter(|f| f.body_id == *b);
-            of_body().find(|f| f.is_outer_part_contour()).or_else(|| of_body().next()).map(|f| f.id)
+            of_body().find(|f| f.is_outer_part_contour()).or_else(|| of_body().next()).map(|f| (*b, f.id))
         })
         .collect();
     if targets.is_empty() {
         return t!("plasma.no_part").into();
+    }
+    // One plasma cutting per contour (accepted 2026-12-13), in cutting
+    // order, each to switch off on its own; a body whose contours cannot be
+    // read: one cutting of all of them.
+    let tube = match (s.cam.rotary_mount, s.document.as_ref()) {
+        (Some(_), Some(d)) => s.cam.plasma_tube(&s.scene, d),
+        _ => None,
+    };
+    let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
+    let mut planned: Vec<(crate::scene::object_id::FeatureId, Option<crate::cam::plasma::ContourItem>)> = Vec::new();
+    for (b, fid) in &targets {
+        match breps.map.get(b).map(|p| crate::cam::plasma::contour_items(p, tube.as_ref())) {
+            Some(Ok(items)) if !items.is_empty() => planned.extend(items.into_iter().map(|i| (*fid, Some(i)))),
+            _ => planned.push((*fid, None)),
+        }
+    }
+    drop(breps);
+    // Faces picked: only the contours they bound (the nearest one each).
+    let mut note: Option<String> = None;
+    let faces = picked_faces_world(s);
+    if !faces.is_empty() {
+        const TOL: f64 = 1.0;
+        let all = planned.iter().filter(|p| p.1.is_some()).count();
+        let mut keep = vec![false; planned.len()];
+        for (c, n) in &faces {
+            let best = planned
+                .iter()
+                .enumerate()
+                .filter_map(|(k, (_, it))| it.as_ref()?.face_distance(*c, *n).filter(|d| *d <= TOL).map(|d| (k, d)))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((k, _)) = best {
+                keep[k] = true;
+            }
+        }
+        let n = keep.iter().filter(|k| **k).count();
+        if n == 0 {
+            note = Some(t!("plasma.selection_no_contour").into());
+        } else {
+            let mut k = keep.into_iter();
+            planned.retain(|_| k.next().unwrap_or(false));
+            note = Some(t!("plasma.selection_planned", n = n, all = all).into());
+        }
     }
     // Copies: the stock (the sheet) covers them all, with room for the leads.
     if settings.copies > 1 {
@@ -787,20 +829,65 @@ fn plan_plasma(s: &mut AppState) -> String {
     let frame = *s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
     let setup = s.cam_engine.add_setup(crate::cam::OperationKind::PlasmaCutting.label(), frame);
     let tool = crate::scene::object_id::ToolId(number as u64);
-    for fid in &targets {
+    for (fid, item) in &planned {
         let id = s.cam_engine.add_operation(*fid, crate::cam::OperationKind::PlasmaCutting, Some(tool), Some(setup));
         if let Some(op) = s.cam_engine.operation_mut(id) {
             op.feed_rate = m.feed;
             op.spindle_rpm = 0.0;
+            if let Some(it) = item {
+                op.name = t!("plasma.op_name", what = it.label.clone()).into();
+                op.plasma_contour = Some(it.key);
+            }
         }
     }
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
     s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
-    if s.cam.rotary_mount.is_some() {
-        return t!("plasma.planned_tube", material = m.name.clone(), kerf = format!("{:.2}", m.kerf)).into();
+    let mut msg: String = if s.cam.rotary_mount.is_some() {
+        t!("plasma.planned_tube", material = m.name.clone(), kerf = format!("{:.2}", m.kerf)).into()
+    } else {
+        t!("plasma.planned", n = targets.len(), material = m.name.clone(), kerf = format!("{:.2}", m.kerf)).into()
+    };
+    msg.push_str(&format!(" · {}", t!("plasma.cuts_planned", n = planned.len())));
+    if let Some(n) = note {
+        msg.push_str(&format!(" · {n}"));
     }
-    t!("plasma.planned", n = targets.len(), material = m.name.clone(), kerf = format!("{:.2}", m.kerf)).into()
+    msg
+}
+
+/// The picked faces (clicked, or of the picked features) in the world:
+/// centre and normal.
+fn picked_faces_world(s: &AppState) -> Vec<(glam::DVec3, glam::DVec3)> {
+    let Some(doc) = s.document.as_ref() else { return Vec::new() };
+    let mut ids = s.cam_engine.selected_face_ids.clone();
+    for fid in &s.cam_engine.selected_features {
+        if let Some(f) = s.cam_engine.feature(*fid) {
+            ids.extend(f.face_ids.iter().copied());
+        }
+    }
+    let mut out = Vec::new();
+    for b in &doc.bodies {
+        let w = s
+            .scene
+            .objects
+            .iter()
+            .find(|o| o.cad_body_id == Some(b.id))
+            .and_then(|o| s.scene.world_matrix(o.id))
+            .unwrap_or(glam::DMat4::IDENTITY);
+        for f in b.faces.iter().filter(|f| ids.contains(&f.id)) {
+            // A cylinder's centre is on its axis: a point on the face instead.
+            let at = match (f.cylinder_axis, f.cylinder_radius) {
+                (Some(a), Some(r)) => {
+                    let a = a.normalize_or_zero();
+                    let radial = (f.normal - a * f.normal.dot(a)).normalize_or_zero();
+                    f.center + radial * r
+                }
+                _ => f.center,
+            };
+            out.push((w.transform_point3(at), w.transform_vector3(f.normal)));
+        }
+    }
+    out
 }
 
 /// An auto plan made ready on the main thread: the job for the worker, the

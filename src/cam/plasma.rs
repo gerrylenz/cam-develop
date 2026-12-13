@@ -127,6 +127,9 @@ pub struct PlasmaSettings {
     /// the machine data).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tube: Option<PlasmaTube>,
+    /// The one contour to cut (set per operation by the session; not saved).
+    #[serde(skip)]
+    pub contour: Option<PlasmaContour>,
 }
 
 /// A tube with flat sides clamped on the rotary axis (indexed tube cutting,
@@ -260,6 +263,7 @@ impl Default for PlasmaSettings {
             torch_d: default_torch_d(),
             torch_len: default_torch_len(),
             tube: None,
+            contour: None,
         }
     }
 }
@@ -331,6 +335,148 @@ impl PlateContour {
         let (lo, hi) = bounds(&self.points);
         (hi - lo).max_element()
     }
+}
+
+impl PlateContour {
+    /// Middle of its box.
+    pub fn centre(&self) -> DVec2 {
+        let (lo, hi) = bounds(&self.points);
+        (lo + hi) * 0.5
+    }
+}
+
+/// The one contour a plasma operation cuts (accepted 2026-12-13: one
+/// operation per contour, each to switch off on its own): where it is and
+/// in which plane.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PlasmaContour {
+    /// Middle of the contour's box (world), in the plane it is cut in.
+    pub at: DVec3,
+    /// Normal of that plane: the plate's Z, a tube side's outward normal.
+    pub normal: DVec3,
+    /// A hole / opening (else an outline).
+    pub hole: bool,
+}
+
+/// How far a planned contour may move and still be the same [mm].
+const CONTOUR_MATCH_MM: f64 = 0.5;
+
+/// A contour of the part to plan: its key, a name for the plan, and its
+/// plane (origin, in-plane axes) with the outline there, to find the faces
+/// that bound it.
+#[derive(Debug, Clone)]
+pub struct ContourItem {
+    pub key: PlasmaContour,
+    pub label: String,
+    origin: DVec3,
+    ux: DVec3,
+    uy: DVec3,
+    /// Half the thickness cut through (plate, tube wall) [mm].
+    half_depth: f64,
+    points: Vec<DVec2>,
+}
+
+impl ContourItem {
+    fn new(c: &PlateContour, origin: DVec3, ux: DVec3, uy: DVec3, half_depth: f64, side: Option<f64>) -> Self {
+        let m = c.centre();
+        let (lo, hi) = bounds(&c.points);
+        let (w, h) = (format!("{:.1}", hi.x - lo.x), format!("{:.1}", hi.y - lo.y));
+        let mut label: String = if !c.is_hole() {
+            t!("plasma.contour_outline", w = w, h = h).into()
+        } else if is_round(&c.points) {
+            t!("plasma.contour_hole", d = format!("{:.1}", c.size())).into()
+        } else {
+            t!("plasma.contour_opening", w = w, h = h).into()
+        };
+        if let Some(a) = side {
+            label = t!("plasma.contour_side", what = label, a = format!("{a:.0}")).into();
+        }
+        Self {
+            key: PlasmaContour { at: origin + ux * m.x + uy * m.y, normal: ux.cross(uy), hole: c.is_hole() },
+            label,
+            origin,
+            ux,
+            uy,
+            half_depth,
+            points: c.points.clone(),
+        }
+    }
+
+    /// How far a face (world centre `c`, normal `n`) lies from this contour
+    /// when it is one of its walls: across the cut plane, within the
+    /// thickness; 0 inside a hole (a bore's centre lies on its axis).
+    pub fn face_distance(&self, c: DVec3, n: DVec3) -> Option<f64> {
+        let normal = self.key.normal;
+        if n.normalize_or_zero().dot(normal).abs() > 0.5 {
+            return None;
+        }
+        let d = c - self.origin;
+        if d.dot(normal).abs() > self.half_depth + 1.0 {
+            return None;
+        }
+        let q = DVec2::new(d.dot(self.ux), d.dot(self.uy));
+        if self.key.hole && contains(&self.points, q) {
+            return Some(0.0);
+        }
+        Some(dist_to(&self.points, q))
+    }
+}
+
+/// `c` (local, plane of `origin`, `ux`, `uy`) is the contour `key` names.
+fn is_contour(c: &PlateContour, key: &PlasmaContour, origin: DVec3, ux: DVec3, uy: DVec3) -> bool {
+    let n = ux.cross(uy);
+    if c.is_hole() != key.hole || n.dot(key.normal) < 0.99 {
+        return false;
+    }
+    let m = c.centre();
+    (origin + ux * m.x + uy * m.y - key.at).length() < CONTOUR_MATCH_MM
+}
+
+/// Contours in cutting order: deepest (holes) first, the next one nearest to
+/// the last.
+fn cutting_order(mut list: Vec<PlateContour>) -> Vec<PlateContour> {
+    list.sort_by(|a, b| b.depth.cmp(&a.depth));
+    let mut out = Vec::new();
+    let mut here = DVec2::ZERO;
+    while !list.is_empty() {
+        let d = list[0].depth;
+        let k = (0..list.len())
+            .filter(|&i| list[i].depth == d)
+            .min_by(|&a, &b| list[a].centre().distance(here).total_cmp(&list[b].centre().distance(here)))
+            .unwrap();
+        let c = list.remove(k);
+        here = c.centre();
+        out.push(c);
+    }
+    out
+}
+
+/// Every contour of the part in `brep` the plasma cuts, in cutting order:
+/// a plate's holes and outlines, a tube's openings side by side.
+pub fn contour_items(brep: &std::path::Path, tube: Option<&PlasmaTube>) -> Result<Vec<ContourItem>, String> {
+    let mut out = Vec::new();
+    match tube {
+        Some(tube) => {
+            let ax = tube.axis;
+            let mut sides: Vec<(f64, TubeSide)> = tube.sides.iter().map(|t| (side_angle(&ax, t.normal), *t)).collect();
+            sides.sort_by(|a, b| a.0.rem_euclid(360.0).total_cmp(&b.0.rem_euclid(360.0)));
+            for (theta, side) in sides {
+                let o = side.normal;
+                let origin = ax.point + o * (side.outer - side.wall * 0.5);
+                for c in cutting_order(side_openings(brep, &ax, &side)?) {
+                    out.push(ContourItem::new(&c, origin, ax.dir, o.cross(ax.dir), side.wall * 0.5, Some(theta)));
+                }
+            }
+        }
+        None => {
+            let (lo, hi) = crate::cad::occt_cyl::brep_certified_aabb(brep).ok_or_else(|| t!("plasma.no_brep").to_string())?;
+            let zm = (lo.z + hi.z) * 0.5;
+            for c in cutting_order(plate_contours(&section_polylines(brep, zm)?)) {
+                out.push(ContourItem::new(&c, DVec3::new(0.0, 0.0, zm), DVec3::X, DVec3::Y, (hi.z - lo.z) * 0.5, None));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Copies of the part in a grid: columns and rows, the pitch between them.
@@ -430,12 +576,20 @@ fn rectangular_outline(contours: &[PlateContour]) -> Option<(DVec2, DVec2)> {
 /// edge to edge (pierced in the scrap outside), the frame round the block
 /// last.
 pub fn nest_cuts(contours: &[PlateContour], s: &PlasmaSettings, m: &PlasmaMaterial) -> (Vec<PlasmaCut>, Vec<String>) {
+    nest_cuts_of(contours, &|_| true, s, m)
+}
+
+/// [`nest_cuts`] of the contours `keep` takes (the layout of the copies
+/// from all of them — the whole part).
+pub fn nest_cuts_of(all_contours: &[PlateContour], keep: &dyn Fn(&PlateContour) -> bool, s: &PlasmaSettings, m: &PlasmaMaterial) -> (Vec<PlasmaCut>, Vec<String>) {
+    let contours: Vec<PlateContour> = all_contours.iter().filter(|c| keep(c)).cloned().collect();
+    let contours = contours.as_slice();
     let n = s.copies.max(1) as usize;
     if n == 1 {
         return plan_cuts(contours, s, m);
     }
     let mut notes = Vec::new();
-    let layout = NestLayout::of(contours, s, m.kerf);
+    let layout = NestLayout::of(all_contours, s, m.kerf);
     if s.common_cut && !layout.common {
         notes.push(t!("plasma.common_needs_rect").to_string());
     }
@@ -453,6 +607,10 @@ pub fn nest_cuts(contours: &[PlateContour], s: &PlasmaSettings, m: &PlasmaMateri
         (0..n).flat_map(|i| contours.iter().filter(|c| c.is_hole()).map(move |c| shifted(c, grid.offset(i)))).collect();
     let (mut cuts, more) = plan_cuts(&holes, s, m);
     notes.extend(more);
+    // The outline (lines between the copies and the frame) only when it is cut.
+    if !contours.iter().any(|c| !c.is_hole()) {
+        return (cuts, notes);
+    }
     let (cols, full, rest) = (grid.cols, n / grid.cols, n % grid.cols);
     let rows = grid.rows;
     let p = grid.pitch;
@@ -643,7 +801,21 @@ fn plan_one(c: &PlateContour, s: &PlasmaSettings, m: &PlasmaMaterial, half: f64)
             r = 0.0;
         }
     }
-    let lead_in = if r > 0.0 { quarter_arc_in(start, tangent, r) } else { vec![start] };
+    let lead_in = if r > 0.0 {
+        quarter_arc_in(start, tangent, r)
+    } else if hole && is_round(&c.points) {
+        // A small round hole: pierced in its middle, a half circle onto the
+        // contour (it meets it along the cut).
+        let mid = c.points[..c.points.len() - 1].iter().copied().sum::<DVec2>() / (c.points.len() - 1) as f64;
+        let arc = half_circle_in(mid, start, tangent);
+        if contains(poly, arc[0]) && dist_to(poly, arc[0]) >= m.kerf && arc[..arc.len() - 1].iter().all(|q| contains(poly, *q)) {
+            arc
+        } else {
+            vec![start]
+        }
+    } else {
+        vec![start]
+    };
     let pierce = lead_in[0];
     let mut cut: Vec<DVec2> = lead_in;
     cut.extend(contour.iter().skip(1));
@@ -700,6 +872,16 @@ fn quarter_arc_in(start: DVec2, t: DVec2, r: f64) -> Vec<DVec2> {
             c + DVec2::from_angle(-a).rotate(v0)
         })
         .collect()
+}
+
+/// Half circle from `from` to `start` (its diameter), arriving at `start`
+/// heading along `t`.
+fn half_circle_in(from: DVec2, start: DVec2, t: DVec2) -> Vec<DVec2> {
+    let c = (from + start) * 0.5;
+    let v0 = from - c;
+    // Turning which way it arrives along `t`.
+    let sign = if (start - c).perp().dot(t) >= 0.0 { 1.0 } else { -1.0 };
+    (0..=12).map(|i| c + DVec2::from_angle(sign * std::f64::consts::PI * i as f64 / 12.0).rotate(v0)).collect()
 }
 
 /// Quarter arc leaving `start` along `t`, turning to the left (into the scrap).
@@ -959,12 +1141,18 @@ pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::
         return tube_toolpath(job, id, brep, &s, &m, &tube);
     }
     let (lo, hi) = crate::cad::occt_cyl::brep_certified_aabb(brep).ok_or_else(|| t!("plasma.no_brep").to_string())?;
-    let polys = section_polylines(brep, (lo.z + hi.z) * 0.5)?;
+    let zm = (lo.z + hi.z) * 0.5;
+    let polys = section_polylines(brep, zm)?;
     let contours = plate_contours(&polys);
     if contours.is_empty() {
         return Err(t!("plasma.no_contour").into());
     }
-    let (cuts, notes) = nest_cuts(&contours, &s, &m);
+    // One operation, one contour (the copies laid out by the whole part).
+    let keep = |c: &PlateContour| s.contour.is_none_or(|key| is_contour(c, &key, DVec3::new(0.0, 0.0, zm), DVec3::X, DVec3::Y));
+    if !contours.iter().any(keep) {
+        return Err(t!("plasma.contour_missing").into());
+    }
+    let (cuts, notes) = nest_cuts_of(&contours, &keep, &s, &m);
     if cuts.is_empty() {
         return Err(notes.first().cloned().unwrap_or_else(|| t!("plasma.no_contour").into()));
     }
@@ -1010,7 +1198,11 @@ fn tube_toolpath(
     for (theta, side) in sides {
         let o = side.normal;
         let y = o.cross(ax.dir);
-        let holes = side_openings(brep, &ax, &side)?;
+        let mut holes = side_openings(brep, &ax, &side)?;
+        if let Some(key) = s.contour {
+            let origin = ax.point + o * (side.outer - side.wall * 0.5);
+            holes.retain(|c| is_contour(c, &key, origin, ax.dir, y));
+        }
         if holes.is_empty() {
             continue;
         }
@@ -1042,6 +1234,9 @@ fn tube_toolpath(
         walls.push(side.wall);
     }
     if pts.is_empty() {
+        if s.contour.is_some() && notes.is_empty() {
+            return Err(t!("plasma.contour_missing").into());
+        }
         return Err(notes.first().cloned().unwrap_or_else(|| t!("plasma.tube_no_openings").into()));
     }
     if let (Some(last), Some(po)) = (pts.last().cloned(), prev_o) {
@@ -1109,7 +1304,11 @@ pub fn tube_jaw_conflict(
     }
     let mut worst: Option<TubeJawConflict> = None;
     for side in &tube.sides {
-        let holes = side_openings(brep, &tube.axis, side)?;
+        let mut holes = side_openings(brep, &tube.axis, side)?;
+        if let Some(key) = s.contour {
+            let origin = tube.axis.point + side.normal * (side.outer - side.wall * 0.5);
+            holes.retain(|c| is_contour(c, &key, origin, tube.axis.dir, side.normal.cross(tube.axis.dir)));
+        }
         let Some(reach) = holes.iter().flat_map(|h| h.points.iter().map(|p| p.x)).reduce(f64::min) else { continue };
         let reach = reach - 0.5 * m.kerf;
         // The nozzle above the axis: the arc ends THROUGH_MM below the wall.
@@ -1195,6 +1394,46 @@ mod tests {
         let c = &cuts[0];
         assert_eq!(c.pierce, c.cut[0]);
         assert!(c.cut.first().unwrap().distance(*c.cut.last().unwrap()) < 1e-9, "ends where it began: {:?}", c.cut.last());
+    }
+
+    /// One contour of copies cut with a common cut: a hole in every copy
+    /// (laid out by the whole part), or the outline as the lines and the frame.
+    #[test]
+    fn one_contour_of_common_cut_copies() {
+        let s = PlasmaSettings { copies: 4, common_cut: true, ..PlasmaSettings::default() };
+        let m = PlasmaMaterial::example();
+        let all = plate();
+        let (whole, _) = nest_cuts(&all, &s, &m);
+        let round = |c: &PlateContour| c.is_hole() && is_round(&c.points);
+        let (holes, notes) = nest_cuts_of(&all, &round, &s, &m);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(holes.len(), 4, "the round hole of each copy");
+        assert!(holes.iter().all(|c| c.hole && whole.iter().any(|w| w.pierce.distance(c.pierce) < 1e-9)), "where the whole part has them");
+        let (outline, _) = nest_cuts_of(&all, &|c: &PlateContour| !c.is_hole(), &s, &m);
+        assert!(!outline.is_empty() && outline.iter().all(|c| !c.hole));
+        assert_eq!(holes.len() + outline.len() + 4, whole.len(), "with the other holes the whole part");
+    }
+
+    /// A Ø8 hole (kerf 1): no quarter arc fits (its pierce would come within
+    /// the kerf of the cut) — pierced in the middle, a half circle onto the
+    /// contour, arriving along it, all inside the hole.
+    #[test]
+    fn a_small_hole_is_pierced_in_its_middle() {
+        let s = PlasmaSettings::default();
+        let m = PlasmaMaterial::example();
+        let mid = DVec2::new(30.0, 40.0);
+        let ring = circle(mid, 4.0);
+        let holes: Vec<PlateContour> = plate_contours(&[rect(0.0, 0.0, 120.0, 80.0), ring.clone()]).into_iter().filter(|c| c.is_hole()).collect();
+        let (cuts, notes) = plan_cuts(&holes, &s, &m);
+        assert!(notes.is_empty() && cuts.len() == 1, "{notes:?}");
+        let c = &cuts[0];
+        assert!(c.pierce.distance(mid) < 0.05, "pierced in the middle: {:?}", c.pierce);
+        assert!(c.cut.iter().all(|p| p.distance(mid) <= 3.5 + 1e-6), "inside the cut");
+        // It arrives along the contour: the step onto it and the first step
+        // of the contour point the same way.
+        let k = c.cut.iter().position(|p| (p.distance(mid) - 3.5).abs() < 1e-3).unwrap();
+        let (a, b) = ((c.cut[k] - c.cut[k - 1]).normalize(), (c.cut[k + 1] - c.cut[k]).normalize());
+        assert!(a.dot(b) > 0.9, "tangent: {a:?} {b:?}");
     }
 
     #[test]

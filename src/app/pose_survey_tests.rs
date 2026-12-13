@@ -3437,19 +3437,24 @@ fn plasma_plate_is_planned_cut_and_written() {
         crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
         eprintln!("{cmd}: {}", s.status);
     }
-    assert_eq!(s.cam_engine.operations.len(), 1, "{}", s.status);
+    // One plasma cutting per contour: the two holes, the outline last.
+    assert_eq!(s.cam_engine.operations.len(), 3, "{}", s.status);
+    let holes: Vec<bool> = s.cam_engine.operations.iter().map(|o| o.plasma_contour.expect("its contour").hole).collect();
+    assert_eq!(holes, [true, true, false]);
+    assert!(s.cam_engine.operations[2].name.contains("Außenkontur"), "{}", s.cam_engine.operations[2].name);
     let op = &s.cam_engine.operations[0];
     assert_eq!(op.kind, crate::cam::OperationKind::PlasmaCutting);
     let torch = s.cam.tools.get(&op.tool_id.unwrap()).unwrap().clone();
     assert_eq!(torch.kind, crate::cam::tool::ToolKind::PlasmaTorch);
     assert!((torch.diameter - 1.0).abs() < 1e-9);
-    let tid = op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes));
-    let tp = &s.cam.toolpaths[&tid];
     use crate::cam::toolpath::MoveRole;
-    let pierces: Vec<_> = tp.points.iter().filter(|p| p.role == MoveRole::Plunge).collect();
-    assert_eq!(pierces.len(), 3, "three contours");
     let bottom = s.cam.stock.as_ref().unwrap().aabb.min.z;
-    assert!(tp.points.iter().filter(|p| p.role == MoveRole::Cut).all(|p| p.position.z < bottom + 1e-6), "through the plate");
+    for op in &s.cam_engine.operations {
+        let tid = op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes));
+        let tp = &s.cam.toolpaths[&tid];
+        assert_eq!(tp.points.iter().filter(|p| p.role == MoveRole::Plunge).count(), 1, "one contour each");
+        assert!(tp.points.iter().filter(|p| p.role == MoveRole::Cut).all(|p| p.position.z < bottom + 1e-6), "through the plate");
+    }
     let g = crate::app::commands::build_program(&mut s, false).unwrap();
     eprintln!("{}", g.lines().take(12).collect::<Vec<_>>().join("\n"));
     assert!(!g.contains('Z'), "no Z");
@@ -3479,6 +3484,41 @@ fn plasma_plate_is_planned_cut_and_written() {
     assert_eq!(kind(&s), Some(crate::cam::tool::ToolKind::PlasmaTorch));
 }
 
+/// 2026-12-13: faces picked before „Planen“ under the plasma plan only the
+/// contours they bound — a bore's wall its hole, a side wall the outline;
+/// a face that bounds none (the top) plans every contour, and says so.
+#[test]
+fn plasma_plans_the_picked_contours() {
+    use crate::cad::geometry::CadSurfaceKind as K;
+    let (mut s, _dir) = dxf_plate_state(5.0);
+    s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let face = |s: &AppState, pick: &dyn Fn(&crate::cad::geometry::CadFace) -> bool| {
+        s.document.as_ref().unwrap().bodies.iter().flat_map(|b| b.faces.iter()).find(|f| pick(f)).unwrap().id
+    };
+    let plan = |s: &mut AppState, faces: Vec<crate::scene::object_id::FaceId>| {
+        s.cam_engine.selected_face_ids = faces;
+        crate::app::commands::run("plan.auto", s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        s.cam_engine.operations.iter().map(|o| o.plasma_contour.expect("its contour").hole).collect::<Vec<bool>>()
+    };
+    // The Ø10 bore (the rounded corners are cylinders of the outline).
+    let bore = face(&s, &|f| f.surface_kind == K::Cylinder && (f.center.x - 30.0).abs() < 1e-6);
+    assert_eq!(plan(&mut s, vec![bore]), [true], "{}", s.status);
+    assert!(s.status.contains("1 von 3"), "{}", s.status);
+    let wall = face(&s, &|f| f.surface_kind == K::Plane && f.normal.z.abs() < 0.1);
+    assert_eq!(plan(&mut s, vec![wall]), [false], "{}", s.status);
+    assert_eq!(plan(&mut s, vec![bore, wall]), [true, false], "{}", s.status);
+    let top = face(&s, &|f| f.surface_kind == K::Plane && f.normal.z > 0.9);
+    assert_eq!(plan(&mut s, vec![top]), [true, true, false], "{}", s.status);
+    assert!(s.status.contains("keine Kontur"), "{}", s.status);
+    // A cutting switched off makes no path.
+    let first = s.cam_engine.operations[0].id;
+    s.cam_engine.operation_mut(first).unwrap().enabled = false;
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let ops = &s.cam_engine.operations;
+    assert!(ops[0].toolpath_id.is_none() && ops[1].toolpath_id.is_some() && ops[2].toolpath_id.is_some(), "{}", s.status);
+}
+
 /// 2026-12-12: three copies of the plate with a web: the stock (the sheet)
 /// grows over all of them, the path pierces every contour of every copy,
 /// the program cuts them all.
@@ -3493,17 +3533,20 @@ fn plasma_copies_are_planned_on_one_sheet() {
     for cmd in ["plan.auto", "plan.toolpaths"] {
         crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
     }
-    let op = &s.cam_engine.operations[0];
-    let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("no path: {}", s.status))];
     use crate::cam::toolpath::MoveRole;
-    assert_eq!(tp.points.iter().filter(|p| p.role == MoveRole::Plunge).count(), 9, "3 contours × 3 copies");
+    // One cutting per contour, each in every copy.
+    assert_eq!(s.cam_engine.operations.len(), 3, "{}", s.status);
     let sheet = s.cam.stock.as_ref().unwrap().aabb;
     let area = |b: &crate::geometry::bounding_box::Aabb| b.size().x * b.size().y;
     assert!(area(&sheet) > 3.0 * area(&part), "the sheet holds three parts: {sheet:?}");
-    assert!(
-        tp.points.iter().all(|p| p.position.x <= sheet.max.x + 1e-6 && p.position.y <= sheet.max.y + 1e-6),
-        "every cut on the sheet: {sheet:?}"
-    );
+    for op in &s.cam_engine.operations {
+        let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("no path: {}", s.status))];
+        assert_eq!(tp.points.iter().filter(|p| p.role == MoveRole::Plunge).count(), 3, "a contour × 3 copies");
+        assert!(
+            tp.points.iter().all(|p| p.position.x <= sheet.max.x + 1e-6 && p.position.y <= sheet.max.y + 1e-6),
+            "every cut on the sheet: {sheet:?}"
+        );
+    }
     let g = crate::app::commands::build_program(&mut s, false).unwrap();
     assert_eq!(g.matches("M3 $0 S1").count(), 9);
     // The travel from Setup → Arbeitsraum (machine zero, no table): the
@@ -3514,7 +3557,9 @@ fn plasma_copies_are_planned_on_one_sheet() {
         Some(crate::cam::tool_library::WorkEnvelope { x_min: -ext, x_max: ext, y_min: -ext, y_max: ext, z_max: 200.0 });
     s.cam.sync_work_envelope();
     assert_eq!(s.cam.work_envelope.unwrap().min.z, 0.0, "from Z 0, not from a table");
-    assert!(crate::app::commands::build_program(&mut s, false).is_ok());
+    if let Err(e) = crate::app::commands::build_program(&mut s, false) {
+        panic!("{e}");
+    }
     s.cam.tool_library.machine.work_envelope = Some(crate::cam::tool_library::WorkEnvelope {
         x_min: -ext,
         x_max: sheet.min.x + 0.5 * sheet.size().x,
@@ -3720,9 +3765,22 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
         crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
         eprintln!("{cmd}: {}", s.status);
     }
-    let op = &s.cam_engine.operations[0];
-    let tid = op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes));
-    let tp = s.cam.toolpaths[&tid].clone();
+    // One plasma cutting per opening, side by side.
+    assert_eq!(s.cam_engine.operations.len(), 3, "{}", s.status);
+    let mut tp: Option<crate::cam::Toolpath> = None;
+    for op in &s.cam_engine.operations {
+        assert!(op.plasma_contour.is_some_and(|c| c.hole) && op.name.contains("Seite"), "{}", op.name);
+        let tid = op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?}", op.strategy_notes));
+        let p = &s.cam.toolpaths[&tid];
+        let mut a: Vec<f64> = p.points.iter().filter_map(|q| q.rotary_deg).collect();
+        a.dedup();
+        assert_eq!(a.len(), 1, "one opening, one side: {a:?}");
+        match tp.as_mut() {
+            None => tp = Some(p.clone()),
+            Some(t) => t.points.extend(p.points.iter().cloned()),
+        }
+    }
+    let tp = tp.unwrap();
     assert!(tp.rotary.is_some() && tp.points.iter().all(|p| p.rotary_deg.is_some()));
     use crate::cam::toolpath::MoveRole;
     let pierces: Vec<_> = tp.points.iter().filter(|p| p.role == MoveRole::Plunge).collect();
@@ -3750,8 +3808,43 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
         let d = crate::cam::plasma::machine_position(&tp, p) - axis_at;
         (d - DVec3::X * d.x).length()
     };
-    // The torch stands still on the machine while the tube turns (in 5°
-    // steps from 0° to 90°).
+    // From one cutting to the next the tube turns with the torch outside
+    // that circle.
+    let mut turns = 0;
+    for w in tp.points.windows(2) {
+        if w[0].rotary_deg != w[1].rotary_deg {
+            turns += 1;
+            assert!(from_axis(&w[0]) > swing + 0.9 && from_axis(&w[1]) > swing + 0.9, "turned at {} / {}", from_axis(&w[0]), from_axis(&w[1]));
+        }
+    }
+    assert_eq!(turns, 1);
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    eprintln!("{}", g.lines().filter(|l| l.contains('A')).collect::<Vec<_>>().join("\n"));
+    assert!(g.contains("Safe Height mindestens"), "{g}");
+    assert!(!g.contains('Z'), "no Z");
+    assert_eq!(g.matches("M3 $0 S1").count(), 3);
+    assert_eq!(g.lines().filter(|l| l.starts_with("G0 A")).count(), 2, "A turned to each side");
+    for tid in s.cam_engine.operations.iter().filter_map(|o| o.toolpath_id).collect::<Vec<_>>() {
+        s.cam.active_toolpath = Some(tid);
+        let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+        assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
+    }
+    // One cutting of every opening (the others off): within its path the
+    // torch stands still on the machine while the tube turns, in 5° steps.
+    let ids: Vec<_> = s.cam_engine.operations.iter().map(|o| o.id).collect();
+    for (k, id) in ids.iter().enumerate() {
+        let op = s.cam_engine.operation_mut(*id).unwrap();
+        op.enabled = k == 0;
+        op.plasma_contour = None;
+    }
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let tid = s.cam_engine.operations[0].toolpath_id.unwrap_or_else(|| panic!("{}", s.status));
+    let tp = s.cam.toolpaths[&tid].clone();
+    let from_axis = |p: &crate::cam::toolpath::ToolpathPoint| {
+        let d = crate::cam::plasma::machine_position(&tp, p) - axis_at;
+        (d - DVec3::X * d.x).length()
+    };
+    assert_eq!(tp.points.iter().filter(|p| p.role == MoveRole::Plunge).count(), 3);
     let mut turns = 0;
     for w in tp.points.windows(2) {
         if w[0].rotary_deg != w[1].rotary_deg {
@@ -3762,12 +3855,7 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
         }
     }
     assert_eq!(turns, 18);
-    let g = crate::app::commands::build_program(&mut s, false).unwrap();
-    eprintln!("{}", g.lines().filter(|l| l.contains('A')).collect::<Vec<_>>().join("\n"));
-    assert!(g.contains("Safe Height mindestens"), "{g}");
-    assert!(!g.contains('Z'), "no Z");
-    assert_eq!(g.matches("M3 $0 S1").count(), 3);
-    assert_eq!(g.lines().filter(|l| l.starts_with("G0 A")).count(), 2, "A turned to each side");
+    s.cam.active_toolpath = Some(tid);
     let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
     assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
     // Turned without lifting out of the swing (as before 2026-12-13): the
