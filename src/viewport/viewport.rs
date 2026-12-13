@@ -49,9 +49,10 @@ pub struct Viewport {
     pub clamp_axis: Option<(DVec3, DVec3, bool)>,
     /// Rubber band of a primary drag begun beside the part (screen corners).
     pub box_drag: Option<(egui::Pos2, egui::Pos2)>,
-    /// The features the band closed round (wholly inside it), and whether
-    /// they join the marked ones (Strg/Shift); the application applies them.
-    pub pending_box_pick: Option<(Vec<crate::scene::object_id::FeatureId>, bool)>,
+    /// The features the band closed round, each with its faces on the side
+    /// taken, and whether they join the marked ones (Strg/Shift); the
+    /// application applies them.
+    pub pending_box_pick: Option<(Vec<(crate::scene::object_id::FeatureId, Vec<crate::scene::object_id::FaceId>)>, bool)>,
     /// The gizmo also has the ring (turn about world Z).
     pub gizmo_ring: bool,
     /// Running gizmo drag: axis (or ring), ray parameter (ring: angle) and
@@ -858,7 +859,7 @@ pub fn features_in_band(
     up: DVec3,
     rect: egui::Rect,
     band: egui::Rect,
-) -> Vec<crate::scene::object_id::FeatureId> {
+) -> Vec<(crate::scene::object_id::FeatureId, Vec<crate::scene::object_id::FaceId>)> {
     use crate::scene::object_id::FaceId;
     let corners = |bb: crate::geometry::bounding_box::Aabb| {
         (0..8).map(move |i| {
@@ -905,7 +906,11 @@ pub fn features_in_band(
         }
     }
     if tris.is_empty() {
-        return in_band.iter().filter(|f| f.bounds.as_ref().map_or(inside(f.position), box_inside)).map(|f| f.id).collect();
+        return in_band
+            .iter()
+            .filter(|f| f.bounds.as_ref().map_or(inside(f.position), box_inside))
+            .map(|f| (f.id, f.face_ids.clone()))
+            .collect();
     }
     // The box of each face.
     let mut face_box: std::collections::HashMap<FaceId, crate::geometry::bounding_box::Aabb> = Default::default();
@@ -988,25 +993,28 @@ pub fn features_in_band(
             })
             .or_insert(Some(n));
     }
-    // The sides a feature lies on: the faces it is an opening in (a hole,
-    // a cut-out's walls), else its flat faces seen; curved only: the mean
-    // of what is seen.
-    let sides_of = |f: &crate::cam::feature::CamFeature, seen_faces: &[FaceId], seen_n: DVec3| -> Vec<DVec3> {
-        let mut v: Vec<DVec3> = caps
+    // The sides a feature lies on: the faces its walls seen are an opening
+    // in (a hole, a cut-out's walls), else its flat faces seen; curved only:
+    // the mean of what is seen.
+    // Each side with the feature's faces on it.
+    let sides_of = |f: &crate::cam::feature::CamFeature, seen_faces: &[FaceId], seen_n: DVec3| -> Vec<(DVec3, Vec<FaceId>)> {
+        let mut v: Vec<(DVec3, Vec<FaceId>)> = caps
             .iter()
-            .filter(|cap| cap.rim_faces.iter().any(|(id, _)| f.face_ids.contains(id)))
-            .map(|cap| cap.normal)
+            .filter_map(|cap| {
+                let rim: Vec<FaceId> = cap.rim_faces.iter().map(|(id, _)| *id).filter(|id| f.face_ids.contains(id) && seen_faces.contains(id)).collect();
+                (!rim.is_empty()).then_some((cap.normal, rim))
+            })
             .collect();
         if v.is_empty() {
-            v = seen_faces.iter().filter_map(|id| face_normal.get(id).copied().flatten()).collect();
+            v = seen_faces.iter().filter_map(|id| face_normal.get(id).copied().flatten().map(|n| (n, vec![*id]))).collect();
         }
         if v.is_empty() && seen_n != DVec3::ZERO {
-            v.push(seen_n.normalize());
+            v.push((seen_n.normalize(), seen_faces.to_vec()));
         }
         v
     };
     const SAMPLES: usize = 24;
-    let shown: Vec<(crate::scene::object_id::FeatureId, Vec<DVec3>)> = in_band
+    let shown: Vec<(&crate::cam::feature::CamFeature, Vec<(DVec3, Vec<FaceId>)>)> = in_band
         .into_iter()
         .filter_map(|f| {
             use crate::cam::feature::FeatureKind as K;
@@ -1025,7 +1033,7 @@ pub fn features_in_band(
                 // No mesh of its own: its position, on every side.
                 let ok = f.bounds.as_ref().map_or(inside(f.position), box_inside)
                     && first_face(f.position, &f.face_ids, true).is_none_or(|(_, d, at)| d >= at - 0.05);
-                return ok.then(|| (f.id, Vec::new()));
+                return ok.then(|| (f, Vec::new()));
             }
             let step = own.len().div_ceil(SAMPLES).max(1);
             // The triangles seen must lie in the band (not the hidden rest
@@ -1044,7 +1052,7 @@ pub fn features_in_band(
                 }
             }
             if !seen_pts.is_empty() {
-                return seen_pts.iter().all(|p| inside(*p)).then(|| (f.id, sides_of(f, &seen_faces, seen_n)));
+                return seen_pts.iter().all(|p| inside(*p)).then(|| (f, sides_of(f, &seen_faces, seen_n)));
             }
             // A hole or slot seen along its axis shows only edge-on walls:
             // its middle open to the eye shows it, by its face nearest the eye.
@@ -1063,17 +1071,17 @@ pub fn features_in_band(
             face_box
                 .get(near)
                 .is_some_and(box_inside)
-                .then(|| (f.id, sides_of(f, std::slice::from_ref(near), DVec3::ZERO)))
+                .then(|| (f, sides_of(f, std::slice::from_ref(near), DVec3::ZERO)))
         })
         .collect();
     // One side only: the one most of them lie on; on a tie the one turned
     // most to the eye, then the one looking up.
-    let on = |sides: &[DVec3], side: DVec3| sides.iter().any(|n| n.dot(side) > 0.98);
+    let on = |sides: &[(DVec3, Vec<FaceId>)], side: DVec3| sides.iter().any(|(n, _)| n.dot(side) > 0.98);
     let probe = cam_engine.features.first().map_or(DVec3::ZERO, |f| f.position);
     let toward_eye = -look(probe);
     let side = shown
         .iter()
-        .flat_map(|(_, sides)| sides.iter().copied())
+        .flat_map(|(_, sides)| sides.iter().map(|(n, _)| *n))
         .map(|side| {
             let count = shown.iter().filter(|(_, sides)| on(sides, side)).count();
             (side, count)
@@ -1084,10 +1092,23 @@ pub fn features_in_band(
                 .then(a.dot(up).total_cmp(&b.dot(up)))
         })
         .map(|(side, _)| side);
+    // With each feature its faces on that side (a hole through both walls
+    // of a tube: its top half only).
     shown
         .into_iter()
         .filter(|(_, sides)| sides.is_empty() || side.is_none_or(|side| on(sides, side)))
-        .map(|(id, _)| id)
+        .map(|(f, sides)| {
+            let mut faces: Vec<FaceId> = Vec::new();
+            for (n, fs) in &sides {
+                if side.is_none_or(|side| n.dot(side) > 0.98) {
+                    faces.extend(fs.iter().filter(|id| !faces.contains(id)).copied().collect::<Vec<_>>());
+                }
+            }
+            if faces.is_empty() {
+                faces = f.face_ids.clone();
+            }
+            (f.id, faces)
+        })
         .collect()
 }
 

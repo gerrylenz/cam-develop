@@ -860,9 +860,13 @@ fn plan_plasma(s: &mut AppState) -> String {
 fn picked_faces_world(s: &AppState) -> Vec<(glam::DVec3, glam::DVec3)> {
     let Some(doc) = s.document.as_ref() else { return Vec::new() };
     let mut ids = s.cam_engine.selected_face_ids.clone();
+    // A marked feature with faces of its own picked (the rubber band's side
+    // of a hole through both walls of a tube): those only.
     for fid in &s.cam_engine.selected_features {
         if let Some(f) = s.cam_engine.feature(*fid) {
-            ids.extend(f.face_ids.iter().copied());
+            if !f.face_ids.iter().any(|id| s.cam_engine.selected_face_ids.contains(id)) {
+                ids.extend(f.face_ids.iter().copied());
+            }
         }
     }
     let mut out = Vec::new();

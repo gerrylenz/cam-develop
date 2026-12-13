@@ -2628,7 +2628,9 @@ fn a_rubber_band_marks_the_features_inside_it() {
     s.viewport.fit_scene(&scene);
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 800.0));
     let persp = matches!(s.viewport.camera.projection, crate::renderer::camera::Projection::Perspective);
-    let band = |s: &AppState, b: egui::Rect| features_in_band(&s.scene, &s.cam_engine, s.viewport.camera.view_proj(1.0), persp, glam::DVec3::Z, rect, b);
+    let band = |s: &AppState, b: egui::Rect| -> Vec<crate::scene::object_id::FeatureId> {
+        features_in_band(&s.scene, &s.cam_engine, s.viewport.camera.view_proj(1.0), persp, glam::DVec3::Z, rect, b).into_iter().map(|(id, _)| id).collect()
+    };
     let all = band(&s, rect);
     let names = |ids: &[crate::scene::object_id::FeatureId]| {
         ids.iter().map(|id| s.cam_engine.feature(*id).unwrap().name.clone()).collect::<Vec<_>>()
@@ -2657,12 +2659,17 @@ fn a_rubber_band_marks_the_features_inside_it() {
         assert!(!has(&below, key), "{key} hidden from below: {below:?}");
     }
 
-    s.apply_box_pick(&all[..2], false);
+    let picks = |s: &AppState, ids: &[crate::scene::object_id::FeatureId]| -> Vec<_> {
+        ids.iter().map(|id| (*id, s.cam_engine.feature(*id).unwrap().face_ids.clone())).collect()
+    };
+    let p = picks(&s, &all[..2]);
+    s.apply_box_pick(&p, false);
     assert_eq!(s.cam_engine.marked_features().len(), 2);
     assert!(!s.cam_engine.selected_face_ids.is_empty(), "their faces are picked");
-    s.apply_box_pick(&all[2..3], true);
+    let p = picks(&s, &all[2..3]);
+    s.apply_box_pick(&p, true);
     assert_eq!(s.cam_engine.marked_features().len(), 3, "Strg/Shift adds");
-    s.apply_box_pick(&all[2..3], false);
+    s.apply_box_pick(&p, false);
     assert_eq!(s.cam_engine.marked_features(), vec![all[2]], "a new band replaces");
 }
 
@@ -2699,7 +2706,7 @@ fn a_rubber_band_on_a_tube_takes_the_near_side() {
     s.viewport.fit_scene(&scene);
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 800.0));
     let persp = matches!(s.viewport.camera.projection, crate::renderer::camera::Projection::Perspective);
-    let ids = features_in_band(&s.scene, &s.cam_engine, s.viewport.camera.view_proj(1.0), persp, DVec3::Z, rect, rect);
+    let ids: Vec<_> = features_in_band(&s.scene, &s.cam_engine, s.viewport.camera.view_proj(1.0), persp, DVec3::Z, rect, rect).into_iter().map(|(id, _)| id).collect();
     let marked: Vec<&crate::cam::feature::CamFeature> = ids.iter().map(|id| s.cam_engine.feature(*id).unwrap()).collect();
     let list: Vec<String> = marked.iter().map(|f| format!("{} @ {:.1?}", f.name, f.position)).collect();
     // Nothing of the bottom wall (z ≤ -17) nor inside faces.
@@ -2729,20 +2736,25 @@ fn a_rubber_band_on_a_tube_takes_the_near_side() {
     let b = egui::Rect::from_points(&rim);
     let below = crate::viewport::overlays::project(vp, DVec3::new(50.0, -10.0, -20.0), rect).unwrap();
     assert!(!b.contains(below), "the bottom half lies outside the band");
-    let ids = features_in_band(&s.scene, &s.cam_engine, vp, persp, DVec3::Z, rect, b);
-    let names: Vec<&str> = ids.iter().map(|id| s.cam_engine.feature(*id).unwrap().name.as_str()).collect();
-    assert!(
-        ids.iter().any(|id| s.cam_engine.feature(*id).is_some_and(|f| f.kind == crate::cam::feature::FeatureKind::Hole && (f.position.x - 50.0).abs() < 1e-3)),
-        "the Ø20 by its top rim: {names:?}"
-    );
+    let picked = features_in_band(&s.scene, &s.cam_engine, vp, persp, DVec3::Z, rect, b);
+    let names: Vec<&str> = picked.iter().map(|(id, _)| s.cam_engine.feature(*id).unwrap().name.as_str()).collect();
+    let (_, hole_faces) = picked
+        .iter()
+        .find(|(id, _)| s.cam_engine.feature(*id).is_some_and(|f| f.kind == crate::cam::feature::FeatureKind::Hole && (f.position.x - 50.0).abs() < 1e-3))
+        .unwrap_or_else(|| panic!("the Ø20 by its top rim: {names:?}"));
+    // Only its top half's faces: planning them cuts the top hole, not the
+    // one in the bottom wall too.
+    let doc = s.document.as_ref().unwrap();
+    let z_of = |id: &crate::scene::object_id::FaceId| doc.bodies.iter().flat_map(|b| b.faces.iter()).find(|f| f.id == *id).unwrap().center.z;
+    assert!(!hole_faces.is_empty() && hole_faces.iter().all(|id| z_of(id) > 0.0), "top half only: {:?}", hole_faces.iter().map(z_of).collect::<Vec<_>>());
     // A band round the −Y side alone: its hole and the side wall, nothing
     // of the top.
     let side: Vec<egui::Pos2> = [(140.0, -20.0), (200.0, -20.0), (140.0, 20.0), (200.0, 20.0)]
         .iter()
         .filter_map(|(x, z)| crate::viewport::overlays::project(vp, DVec3::new(*x, -30.0, *z), rect))
         .collect();
-    let ids = features_in_band(&s.scene, &s.cam_engine, vp, persp, DVec3::Z, rect, egui::Rect::from_points(&side).expand(4.0));
-    let fs: Vec<&crate::cam::feature::CamFeature> = ids.iter().map(|id| s.cam_engine.feature(*id).unwrap()).collect();
+    let picked = features_in_band(&s.scene, &s.cam_engine, vp, persp, DVec3::Z, rect, egui::Rect::from_points(&side).expand(4.0));
+    let fs: Vec<&crate::cam::feature::CamFeature> = picked.iter().map(|(id, _)| s.cam_engine.feature(*id).unwrap()).collect();
     let names: Vec<String> = fs.iter().map(|f| format!("{} @ {:.1?}", f.name, f.position)).collect();
     assert!(fs.iter().any(|f| f.kind == crate::cam::feature::FeatureKind::Hole && (f.position.x - 170.0).abs() < 1e-3), "the side's hole: {names:?}");
     assert!(fs.iter().all(|f| f.position.z < 19.0), "nothing of the top: {names:?}");

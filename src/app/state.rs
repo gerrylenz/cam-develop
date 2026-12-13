@@ -532,8 +532,12 @@ impl AppState {
     }
 
     /// The features a rubber band closed round are marked (with Strg/Shift
-    /// added to the marked ones), their faces picked.
-    pub fn apply_box_pick(&mut self, ids: &[crate::scene::object_id::FeatureId], additive: bool) {
+    /// added to the marked ones), their faces on the band's side picked.
+    pub fn apply_box_pick(
+        &mut self,
+        picks: &[(crate::scene::object_id::FeatureId, Vec<crate::scene::object_id::FaceId>)],
+        additive: bool,
+    ) {
         self.cam_engine.selected_operation = None;
         self.scene.set_selection(None);
         if !additive {
@@ -541,17 +545,17 @@ impl AppState {
             self.cam_engine.selected_features.clear();
             self.cam_engine.selected_face_ids.clear();
         }
-        for id in ids {
+        for (id, faces) in picks {
             if !self.cam_engine.marked_features().contains(id) {
                 self.cam_engine.toggle_feature_mark(*id);
             }
-            let faces = self.cam_engine.feature(*id).map(|f| f.face_ids.clone()).unwrap_or_default();
             for face in faces {
-                if !self.cam_engine.selected_face_ids.contains(&face) {
-                    self.cam_engine.selected_face_ids.push(face);
+                if !self.cam_engine.selected_face_ids.contains(face) {
+                    self.cam_engine.selected_face_ids.push(*face);
                 }
             }
         }
+        let ids = picks;
         self.status = if ids.is_empty() && !additive {
             t!("state.band_empty").into()
         } else {
