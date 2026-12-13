@@ -2677,13 +2677,13 @@ fn a_rubber_band_on_a_tube_takes_the_near_side() {
     use opencascade::primitives::Shape;
     let dir = tempfile::tempdir().unwrap();
     let step = dir.path().join("rohr.step");
-    // 200 × 60 × 40, wall 3: Ø20 and a 30 × 15 window on top, Ø10 in the
-    // bottom wall under the window.
+    // 200 × 60 × 40, wall 3: Ø20 through both walls, a 30 × 15 window on
+    // top, Ø10 in the bottom wall under the window.
     let outer = Shape::box_from_corners(DVec3::new(0.0, -30.0, -20.0), DVec3::new(200.0, 30.0, 20.0));
     let inner = Shape::box_from_corners(DVec3::new(-1.0, -27.0, -17.0), DVec3::new(201.0, 27.0, 17.0));
     let mut tube: Shape = outer.subtract(&inner).into();
     for cutter in [
-        Shape::cylinder(DVec3::new(50.0, 0.0, 10.0), 10.0, DVec3::Z, 20.0),
+        Shape::cylinder(DVec3::new(50.0, 0.0, -30.0), 10.0, DVec3::Z, 60.0),
         Shape::box_from_corners(DVec3::new(105.0, -7.5, 10.0), DVec3::new(135.0, 7.5, 30.0)),
         Shape::cylinder(DVec3::new(120.0, 0.0, -30.0), 5.0, DVec3::Z, 20.0),
     ] {
@@ -2713,4 +2713,20 @@ fn a_rubber_band_on_a_tube_takes_the_near_side() {
     // The top hole and the window's walls.
     assert!(marked.iter().any(|f| (f.position.x - 50.0).abs() < 1e-3 && f.position.z > 15.0), "top hole: {list:?}");
     assert!(marked.iter().filter(|f| f.position.z > 17.0 && (105.0 - 1e-3..=135.0 + 1e-3).contains(&f.position.x)).count() >= 2, "window walls: {list:?}");
+    // A band round the top rim of the Ø20 alone takes the hole, though its
+    // half in the bottom wall lies outside the band on the screen.
+    let vp = s.viewport.camera.view_proj(1.0);
+    let rim: Vec<egui::Pos2> = [(39.0, -11.0), (61.0, -11.0), (39.0, 11.0), (61.0, 11.0)]
+        .iter()
+        .filter_map(|(x, y)| crate::viewport::overlays::project(vp, DVec3::new(*x, *y, 20.0), rect))
+        .collect();
+    let b = egui::Rect::from_points(&rim);
+    let below = crate::viewport::overlays::project(vp, DVec3::new(50.0, -10.0, -20.0), rect).unwrap();
+    assert!(!b.contains(below), "the bottom half lies outside the band");
+    let ids = features_in_band(&s.scene, &s.cam_engine, vp, persp, rect, b);
+    let names: Vec<&str> = ids.iter().map(|id| s.cam_engine.feature(*id).unwrap().name.as_str()).collect();
+    assert!(
+        ids.iter().any(|id| s.cam_engine.feature(*id).is_some_and(|f| f.kind == crate::cam::feature::FeatureKind::Hole && (f.position.x - 50.0).abs() < 1e-3)),
+        "the Ø20 by its top rim: {names:?}"
+    );
 }

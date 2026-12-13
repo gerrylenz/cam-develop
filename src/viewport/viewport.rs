@@ -840,9 +840,10 @@ mod zoom_model_tests {
     }
 }
 
-/// The features wholly inside `band` on the screen (their box, else their
-/// position) that the view shows: one of their faces is the first the eye
-/// meets at one of its sample points. Those on the far side of the part
+/// The features the view shows wholly inside `band` on the screen: one of
+/// their faces is the first the eye meets at one of its sample points, and
+/// the faces seen (not those hidden, such as the far wall's half of a hole
+/// through a tube) lie inside the band. Those on the far side of the part
 /// (under it, behind a wall) are left out.
 pub fn features_in_band(
     scene: &Scene,
@@ -853,18 +854,28 @@ pub fn features_in_band(
     band: egui::Rect,
 ) -> Vec<crate::scene::object_id::FeatureId> {
     use crate::scene::object_id::FaceId;
-    let inside = |p: DVec3| crate::viewport::overlays::project(vp, p, rect).is_some_and(|q| band.contains(q));
+    let corners = |bb: crate::geometry::bounding_box::Aabb| {
+        (0..8).map(move |i| {
+            DVec3::new(
+                if i & 1 == 0 { bb.min.x } else { bb.max.x },
+                if i & 2 == 0 { bb.min.y } else { bb.max.y },
+                if i & 4 == 0 { bb.min.z } else { bb.max.z },
+            )
+        })
+    };
+    let screen = |p: DVec3| crate::viewport::overlays::project(vp, p, rect);
+    let grown = band.expand(2.0);
+    let inside = |p: DVec3| screen(p).is_some_and(|q| grown.contains(q));
+    let box_inside = |bb: &crate::geometry::bounding_box::Aabb| corners(*bb).all(|p| inside(p));
+    // Candidates: the feature's box reaches into the band on the screen.
     let in_band: Vec<&crate::cam::feature::CamFeature> = cam_engine
         .features
         .iter()
         .filter(|f| match f.bounds {
-            Some(bb) => (0..8).all(|i| {
-                inside(DVec3::new(
-                    if i & 1 == 0 { bb.min.x } else { bb.max.x },
-                    if i & 2 == 0 { bb.min.y } else { bb.max.y },
-                    if i & 4 == 0 { bb.min.z } else { bb.max.z },
-                ))
-            }),
+            Some(bb) => {
+                let pts: Vec<egui::Pos2> = corners(bb).filter_map(|p| screen(p)).collect();
+                !pts.is_empty() && egui::Rect::from_points(&pts).intersects(band)
+            }
             None => inside(f.position),
         })
         .collect();
@@ -888,7 +899,16 @@ pub fn features_in_band(
         }
     }
     if tris.is_empty() {
-        return in_band.iter().map(|f| f.id).collect();
+        return in_band.iter().filter(|f| f.bounds.as_ref().map_or(inside(f.position), box_inside)).map(|f| f.id).collect();
+    }
+    // The box of each face.
+    let mut face_box: std::collections::HashMap<FaceId, crate::geometry::bounding_box::Aabb> = Default::default();
+    for (t, face) in &tris {
+        let b = face_box.entry(*face).or_insert(crate::geometry::bounding_box::Aabb { min: t[0], max: t[0] });
+        for p in t {
+            b.min = b.min.min(*p);
+            b.max = b.max.max(*p);
+        }
     }
     let caps = opening_caps(scene);
     // An opening in a flat face is seen as closed: only the faces at its rim
@@ -951,25 +971,51 @@ pub fn features_in_band(
         .filter(|f| {
             use crate::cam::feature::FeatureKind as K;
             // Faces turned to the eye (not seen edge-on), one sample each
-            // triangle up to SAMPLES: one the eye meets first shows the feature.
-            let own: Vec<(DVec3, FaceId)> = tris
+            // triangle up to SAMPLES: those the eye meets first are seen.
+            let own: Vec<(&[DVec3; 3], FaceId)> = tris
                 .iter()
                 .filter(|(_, face)| f.face_ids.contains(face))
                 .filter_map(|(t, face)| {
                     let centre = (t[0] + t[1] + t[2]) / 3.0;
                     let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
-                    (n.dot(look(centre)).abs() > 0.1).then_some((centre, *face))
+                    (n.dot(look(centre)).abs() > 0.1).then_some((t, *face))
                 })
                 .collect();
+            if own.is_empty() && !f.face_ids.iter().any(|id| face_box.contains_key(id)) {
+                // No mesh of its own: its position, as before.
+                return f.bounds.as_ref().map_or(inside(f.position), box_inside)
+                    && first_face(f.position, &f.face_ids, true).is_none_or(|(_, d, at)| d >= at - 0.05);
+            }
             let step = own.len().div_ceil(SAMPLES).max(1);
-            let shown = own.iter().step_by(step).any(|(centre, face)| {
-                first_face(*centre, &f.face_ids, false).is_none_or(|(hit, d, at)| hit == *face || d >= at - 0.05)
-            });
+            // The triangles seen must lie in the band (not the hidden rest
+            // of their face, such as a hole's far half).
+            let mut seen_pts: Vec<DVec3> = Vec::new();
+            for (t, face) in own.iter().step_by(step) {
+                let centre = (t[0] + t[1] + t[2]) / 3.0;
+                if first_face(centre, std::slice::from_ref(face), false).is_none_or(|(hit, d, at)| hit == *face || d >= at - 0.05) {
+                    seen_pts.extend_from_slice(&t[..]);
+                }
+            }
+            if !seen_pts.is_empty() {
+                return seen_pts.iter().all(|p| inside(*p));
+            }
+            let mut seen: Vec<FaceId> = Vec::new();
             // A hole or slot seen along its axis shows only edge-on walls:
-            // its middle open to the eye shows it.
-            shown
-                || (matches!(f.kind, K::Hole | K::Slot)
-                    && first_face(f.position, &f.face_ids, true).is_none_or(|(hit, d, at)| f.face_ids.contains(&hit) || d >= at - 0.05))
+            // its middle open to the eye shows it, by its face nearest the eye.
+            if seen.is_empty()
+                && matches!(f.kind, K::Hole | K::Slot)
+                && first_face(f.position, &f.face_ids, true).is_none_or(|(hit, d, at)| f.face_ids.contains(&hit) || d >= at - 0.05)
+            {
+                let depth = |id: &FaceId| face_box.get(id).map_or(f64::MAX, |b| {
+                    let c = (b.min + b.max) * 0.5;
+                    let c4 = vp * c.extend(1.0);
+                    c4.z / c4.w
+                });
+                if let Some(near) = f.face_ids.iter().filter(|id| face_box.contains_key(id)).min_by(|a, b| depth(a).total_cmp(&depth(b))) {
+                    seen.push(*near);
+                }
+            }
+            !seen.is_empty() && seen.iter().all(|id| face_box.get(id).is_some_and(box_inside))
         })
         .map(|f| f.id)
         .collect()
