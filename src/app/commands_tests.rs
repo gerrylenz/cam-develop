@@ -2610,9 +2610,10 @@ fn delete_several_operations_at_once() {
     assert!(s.status.starts_with("2 Operationen gelöscht"), "{}", s.status);
 }
 
-/// Rubber band: a frame round the whole view takes every feature, one in a
-/// corner beside the part none; the band's features are marked with their
-/// faces, Strg/Shift adds them to the marked ones, without it they replace them.
+/// Rubber band: a frame round the whole view takes the features the view
+/// shows (not those on the far side), one in a corner beside the part none;
+/// the band's features are marked with their faces, Strg/Shift adds them to
+/// the marked ones, without it they replace them.
 #[test]
 fn a_rubber_band_marks_the_features_inside_it() {
     use crate::viewport::viewport::features_in_band;
@@ -2626,11 +2627,35 @@ fn a_rubber_band_marks_the_features_inside_it() {
     let scene = s.scene.clone();
     s.viewport.fit_scene(&scene);
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 800.0));
-    let vp = s.viewport.camera.view_proj(1.0);
-    let all = features_in_band(&s.cam_engine, vp, rect, rect);
-    assert_eq!(all.len(), n, "the whole view closes round every feature");
+    let persp = matches!(s.viewport.camera.projection, crate::renderer::camera::Projection::Perspective);
+    let band = |s: &AppState, b: egui::Rect| features_in_band(&s.scene, &s.cam_engine, s.viewport.camera.view_proj(1.0), persp, rect, b);
+    let all = band(&s, rect);
+    let names = |ids: &[crate::scene::object_id::FeatureId]| {
+        ids.iter().map(|id| s.cam_engine.feature(*id).unwrap().name.clone()).collect::<Vec<_>>()
+    };
+    assert!(all.len() >= 3 && all.len() < n, "the iso view leaves out the underside: {:?}", names(&all));
     let corner = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(20.0, 20.0));
-    assert!(features_in_band(&s.cam_engine, vp, rect, corner).is_empty(), "nothing in the corner");
+    assert!(band(&s, corner).is_empty(), "nothing in the corner");
+    // Seen from above: holes, boss, outline and top face — not the underside,
+    // nor walls seen edge-on; from below the underside and the through holes.
+    let dist = s.viewport.camera.distance();
+    s.viewport.camera.set_standard_view(crate::viewport::navigation::StandardView::Top, dist);
+    let above = names(&band(&s, rect));
+    s.viewport.camera.set_standard_view(crate::viewport::navigation::StandardView::Bottom, dist);
+    let below = names(&band(&s, rect));
+    let has = |v: &[String], key: &str| v.iter().any(|n| n.contains(key));
+    for key in ["F13", "F14", "F17", "Zapfen", "Außenkontur", "F6"] {
+        assert!(has(&above, key), "{key} seen from above: {above:?}");
+    }
+    for key in ["F4", "F8", "F10", "F7"] {
+        assert!(!has(&above, key), "{key} not seen from above: {above:?}");
+    }
+    for key in ["F13", "F14", "F17", "F4"] {
+        assert!(has(&below, key), "{key} seen from below: {below:?}");
+    }
+    for key in ["Zapfen", "F6"] {
+        assert!(!has(&below, key), "{key} hidden from below: {below:?}");
+    }
 
     s.apply_box_pick(&all[..2], false);
     assert_eq!(s.cam_engine.marked_features().len(), 2);

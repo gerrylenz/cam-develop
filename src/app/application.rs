@@ -2186,12 +2186,13 @@ impl CamApplication {
                 egui::pos2(right, bottom),
             ),
         });
-        let mut chrome = layout.chrome_rects();
+        let mut chrome = layout.input_rects(properties::panel_visible(&self.state));
         // The view selector takes its clicks (no pick in the viewport below).
         chrome.push(self.view_gizmo_rect(&layout));
-        // Keep orbit (RMB) / pan (MMB) alive when the pointer crosses floating chrome.
+        // Keep orbit (RMB) / pan (MMB), a rubber band or a move on the table
+        // (LMB) alive when the pointer crosses floating chrome.
         let continuing_navigation = ctx.input(|i| {
-            (i.pointer.middle_down() || i.pointer.secondary_down())
+            i.pointer.any_down()
                 && i.pointer
                     .press_origin()
                     .is_some_and(|p| full.contains(p) && !shell::covered(&chrome, p))

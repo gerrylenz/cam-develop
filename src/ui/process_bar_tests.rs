@@ -123,6 +123,10 @@ fn g5_cards_end_above_the_status_bar() {
     assert!(l.properties.bottom() < l.status.top());
     assert!(l.title_bar.bottom() <= l.top_chrome.top());
     assert!(l.chrome_rects().contains(&l.status));
+    // The properties card is not drawn: its place gives the pointer to the viewport.
+    assert!(!l.input_rects(false).contains(&l.properties));
+    assert!(l.input_rects(true).contains(&l.properties));
+    assert!(l.input_rects(false).contains(&l.browser));
 }
 
 /// The findings window opens by itself on new findings; closed, it stays

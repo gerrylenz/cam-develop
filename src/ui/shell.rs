@@ -146,6 +146,17 @@ impl Layout {
     }
 
     /// Rects that block viewport input when the pointer is over them.
+    /// The cards that take the pointer: [`Self::chrome_rects`] without the
+    /// properties card when it is not drawn (its empty place on the right
+    /// had kept clicks and drags from the viewport).
+    pub fn input_rects(&self, properties_shown: bool) -> Vec<Rect> {
+        let mut v = self.chrome_rects();
+        if !properties_shown {
+            v.retain(|r| *r != self.properties);
+        }
+        v
+    }
+
     pub fn chrome_rects(&self) -> Vec<Rect> {
         let mut v = vec![
             self.title_bar,

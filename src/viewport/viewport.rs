@@ -540,7 +540,7 @@ pub fn show(
                 let band = egui::Rect::from_two_pos(a, b);
                 if band.width() > 4.0 && band.height() > 4.0 {
                     let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
-                    let ids = features_in_band(cam_engine, viewport.camera.view_proj(aspect), rect, band);
+                    let ids = features_in_band(scene, cam_engine, viewport.camera.view_proj(aspect), perspective, rect, band);
                     viewport.pending_box_pick = Some((ids, additive));
                     viewport.last_face_pick = None;
                     selection_changed = true;
@@ -841,15 +841,20 @@ mod zoom_model_tests {
 }
 
 /// The features wholly inside `band` on the screen (their box, else their
-/// position), as the view shows them.
+/// position) that the view shows: one of their faces is the first the eye
+/// meets at one of its sample points. Those on the far side of the part
+/// (under it, behind a wall) are left out.
 pub fn features_in_band(
+    scene: &Scene,
     cam_engine: &crate::cam::engine::CamEngine,
     vp: DMat4,
+    perspective: bool,
     rect: egui::Rect,
     band: egui::Rect,
 ) -> Vec<crate::scene::object_id::FeatureId> {
+    use crate::scene::object_id::FaceId;
     let inside = |p: DVec3| crate::viewport::overlays::project(vp, p, rect).is_some_and(|q| band.contains(q));
-    cam_engine
+    let in_band: Vec<&crate::cam::feature::CamFeature> = cam_engine
         .features
         .iter()
         .filter(|f| match f.bounds {
@@ -861,6 +866,81 @@ pub fn features_in_band(
                 ))
             }),
             None => inside(f.position),
+        })
+        .collect();
+    if in_band.is_empty() {
+        return Vec::new();
+    }
+    // Every visible face triangle in world space, with its face.
+    let mut tris: Vec<([DVec3; 3], FaceId)> = Vec::new();
+    for mesh in scene.render_meshes.values() {
+        let Some(face_id) = mesh.cad_face_id else { continue };
+        let Some(obj) = scene.objects.iter().find(|o| o.cad_body_id == Some(mesh.cad_body_id) && o.mesh_id.is_some()) else {
+            continue;
+        };
+        if !scene.is_effectively_visible(obj.id) {
+            continue;
+        }
+        let m = scene.world_matrix(obj.id).unwrap_or(DMat4::IDENTITY);
+        for t in mesh.indices.chunks_exact(3) {
+            let v = |k: usize| m.transform_point3(mesh.vertices[t[k] as usize]);
+            tris.push(([v(0), v(1), v(2)], face_id));
+        }
+    }
+    if tris.is_empty() {
+        return in_band.iter().map(|f| f.id).collect();
+    }
+    let inv = vp.inverse();
+    let first_face = |p: DVec3| -> Option<(FaceId, f64, f64)> {
+        let c = vp * p.extend(1.0);
+        if c.w.abs() < 1e-12 {
+            return None;
+        }
+        let ray = ray_from_ndc(inv, DVec2::new(c.x / c.w, c.y / c.w), perspective);
+        let at = (p - ray.origin).dot(ray.direction);
+        let mut best: Option<(FaceId, f64)> = None;
+        for (t, face) in &tris {
+            if let Some(hit) = crate::geometry::spatial_query::ray_triangle(ray, t[0], t[1], t[2]) {
+                if best.is_none_or(|b| hit.t < b.1) {
+                    best = Some((*face, hit.t));
+                }
+            }
+        }
+        best.map(|(f, t)| (f, t, at))
+    };
+    // The direction the eye looks at `p` along.
+    let look = |p: DVec3| -> DVec3 {
+        let c = vp * p.extend(1.0);
+        if c.w.abs() < 1e-12 {
+            return DVec3::NEG_Z;
+        }
+        ray_from_ndc(inv, DVec2::new(c.x / c.w, c.y / c.w), perspective).direction
+    };
+    const SAMPLES: usize = 24;
+    in_band
+        .into_iter()
+        .filter(|f| {
+            use crate::cam::feature::FeatureKind as K;
+            // Faces turned to the eye (not seen edge-on), one sample each
+            // triangle up to SAMPLES: one the eye meets first shows the feature.
+            let own: Vec<(DVec3, FaceId)> = tris
+                .iter()
+                .filter(|(_, face)| f.face_ids.contains(face))
+                .filter_map(|(t, face)| {
+                    let centre = (t[0] + t[1] + t[2]) / 3.0;
+                    let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                    (n.dot(look(centre)).abs() > 0.1).then_some((centre, *face))
+                })
+                .collect();
+            let step = own.len().div_ceil(SAMPLES).max(1);
+            let shown = own.iter().step_by(step).any(|(centre, face)| {
+                first_face(*centre).is_none_or(|(hit, d, at)| hit == *face || d >= at - 0.05)
+            });
+            // A hole or slot seen along its axis shows only edge-on walls:
+            // its middle open to the eye shows it.
+            shown
+                || (matches!(f.kind, K::Hole | K::Slot)
+                    && first_face(f.position).is_none_or(|(hit, d, at)| f.face_ids.contains(&hit) || d >= at - 0.05))
         })
         .map(|f| f.id)
         .collect()
