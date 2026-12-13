@@ -1850,6 +1850,83 @@ fn a_chain_round_a_window_is_cut_inside() {
     assert!(cut.iter().any(|p| p.z <= 19.0 + 1e-3), "not through the wall");
 }
 
+/// An STL of a plate (Ø20 bore, a pocket, a Ø16 boss) becomes a solid with
+/// real planes and cylinders: the bore is recognised as a hole, the pocket
+/// as a pocket.
+#[test]
+fn an_stl_plate_is_recognised_like_step() {
+    use glam::DVec3;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let stl = dir.path().join("platte.stl");
+    let mut part: Shape = Shape::box_from_corners(DVec3::new(0.0, 0.0, 0.0), DVec3::new(100.0, 60.0, 10.0));
+    part = part.subtract(&Shape::cylinder(DVec3::new(25.0, 30.0, -1.0), 10.0, DVec3::Z, 12.0)).into();
+    part = part.subtract(&Shape::box_from_corners(DVec3::new(50.0, 15.0, 5.0), DVec3::new(80.0, 45.0, 11.0))).into();
+    part = part.union(&Shape::cylinder(DVec3::new(90.0, 50.0, 10.0), 4.0, DVec3::Z, 6.0)).into();
+    part.write_stl_with_tolerance(&stl, 0.01).unwrap();
+    let step = crate::cad::stl::step_path(&stl);
+    let summary = crate::cad::stl::stl_to_step(&stl, &step).unwrap();
+    assert_eq!(summary.solids, 1, "{summary:?}");
+    assert_eq!(summary.cylinders, 2, "{summary:?}");
+    let mut s = headless_state();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    let body = &mut s.document.as_mut().unwrap().bodies[0];
+    crate::cad::surface_query::classify_body_surfaces(body).unwrap();
+    let cyl = body.faces.iter().filter(|f| f.surface_kind == crate::cad::geometry::CadSurfaceKind::Cylinder).count();
+    assert_eq!(cyl, 2, "faces {:?}", body.faces.iter().map(|f| f.surface_kind).collect::<Vec<_>>());
+    assert_eq!(body.faces.len(), summary.planes + summary.cylinders, "{summary:?}");
+    let bb = s.document.as_ref().unwrap().bounding_box.unwrap();
+    assert!((bb.max - DVec3::new(100.0, 60.0, 16.0)).length() < 0.01 && bb.min.length() < 0.01, "{bb:?}");
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let list: Vec<String> = s.cam_engine.features.iter().map(|f| format!("{} {:?}", f.name, f.kind)).collect();
+    let hole = s
+        .cam_engine
+        .features
+        .iter()
+        .find(|f| f.kind == crate::cam::feature::FeatureKind::Hole)
+        .unwrap_or_else(|| panic!("no hole: {list:?}"));
+    assert!((hole.dimensions.primary - 20.0).abs() < 0.05, "{list:?}");
+    assert!(
+        s.cam_engine.features.iter().any(|f| f.kind == crate::cam::feature::FeatureKind::Pocket
+            && (f.dimensions.primary - 30.0).abs() < 0.1
+            && (f.dimensions.secondary - 30.0).abs() < 0.1),
+        "pocket: {list:?}"
+    );
+}
+
+/// Two bores meeting in an STL block: both stay cylinders (their meeting
+/// curve runs along the mesh corners) and both are recognised as holes.
+#[test]
+fn an_stl_cross_bore_keeps_both_bores() {
+    use glam::DVec3;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let stl = dir.path().join("kreuz.stl");
+    let mut part: Shape = Shape::box_from_corners(DVec3::ZERO, DVec3::new(40.0, 40.0, 40.0));
+    part = part.subtract(&Shape::cylinder(DVec3::new(20.0, 20.0, -1.0), 8.0, DVec3::Z, 42.0)).into();
+    part = part.subtract(&Shape::cylinder(DVec3::new(-1.0, 20.0, 20.0), 4.0, DVec3::X, 42.0)).into();
+    part.write_stl_with_tolerance(&stl, 0.01).unwrap();
+    let step = crate::cad::stl::step_path(&stl);
+    let summary = crate::cad::stl::stl_to_step(&stl, &step).unwrap();
+    // The Ø8 is cut in two by the Ø16.
+    assert_eq!((summary.planes, summary.cylinders), (6, 3), "{summary:?}");
+    let mut s = headless_state();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let holes: Vec<f64> = s
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| f.kind == crate::cam::feature::FeatureKind::Hole)
+        .map(|f| f.dimensions.primary)
+        .collect();
+    for d in [16.0, 8.0] {
+        assert!(holes.iter().any(|h| (h - d).abs() < 0.05), "Ø{d}: {holes:?}");
+    }
+}
+
 /// „Von außen, sonst Helix“ on the Sample Plate: after a link over material
 /// the core's next pass is entered straight down in the area already
 /// cleared, not by a ramp or helix in the material.

@@ -21,6 +21,8 @@ enum ImportMsg {
         scene: Scene,
         duration: Duration,
         path: std::path::PathBuf,
+        /// What the file was turned into first (STL → solid), for the status.
+        info: Option<String>,
     },
     Failed {
         message: String,
@@ -1591,10 +1593,46 @@ impl CamApplication {
         thread::spawn(move || {
             let msg = match crate::cad::dxf::plate_via_subprocess(&dxf, thickness) {
                 Ok(path) => match import_worker::import_via_subprocess_posed(&path, tolerance, None) {
-                    Ok((document, scene, duration)) => ImportMsg::Done { document, scene, duration, path },
+                    Ok((document, scene, duration)) => ImportMsg::Done { document, scene, duration, path, info: None },
                     Err(err) => ImportMsg::Failed { message: err.to_string() },
                 },
                 Err(message) => ImportMsg::Failed { message },
+            };
+            let _ = tx.send(msg);
+        });
+    }
+
+    /// STL → solid STEP beside it (planes, cylinders, facets; in a worker
+    /// thread) → the usual import of that STEP.
+    fn start_stl_import(&mut self, stl: std::path::PathBuf) {
+        if self.importing {
+            return;
+        }
+        self.import_pose = None;
+        self.import_note = None;
+        self.importing = true;
+        self.state.error = None;
+        self.state.show_error_modal = false;
+        self.state.status = t!("stl.making", path = stl.display());
+        let tolerance = self.state.tessellation_tolerance;
+        let (tx, rx) = mpsc::channel();
+        self.import_rx = Some(rx);
+        thread::spawn(move || {
+            let step = crate::cad::stl::step_path(&stl);
+            let msg = match crate::cad::stl::stl_to_step(&stl, &step) {
+                Ok(sum) => match import_worker::import_via_subprocess_posed(&step, tolerance, None) {
+                    Ok((document, scene, duration)) => {
+                        let info = t!(
+                            "stl.summary",
+                            triangles = sum.triangles,
+                            planes = sum.planes,
+                            cylinders = sum.cylinders
+                        );
+                        ImportMsg::Done { document, scene, duration, path: step, info: Some(info) }
+                    }
+                    Err(err) => ImportMsg::Failed { message: err.to_string() },
+                },
+                Err(e) => ImportMsg::Failed { message: t!("stl.failed", e = e) },
             };
             let _ = tx.send(msg);
         });
@@ -1629,6 +1667,7 @@ impl CamApplication {
                         scene,
                         duration,
                         path,
+                        info: None,
                     });
                 }
                 Err(err) => {
@@ -1650,6 +1689,7 @@ impl CamApplication {
                 scene,
                 duration,
                 path,
+                info,
             }) => {
                 // Free previous GPU buffers before swapping models.
                 if let Some(gpu) = self.gpu.as_mut() {
@@ -1663,6 +1703,9 @@ impl CamApplication {
                     tris = document.triangle_count(),
                     secs = format!("{:.2}", duration.as_secs_f64())
                 );
+                if let Some(info) = info {
+                    self.state.status = format!("{info} · {}", self.state.status);
+                }
                 self.state.import_duration = Some(duration);
                 self.state.last_path = Some(path);
                 let pose = self.import_pose.take();
@@ -1921,6 +1964,8 @@ impl CamApplication {
         if let Some(path) = self.pending_open.take() {
             if is_dxf(&path) {
                 self.open_dxf(path);
+            } else if is_stl(&path) {
+                self.start_stl_import(path);
             } else {
                 self.start_import(path);
             }
@@ -2760,6 +2805,10 @@ fn save_color_image_ppm(
 }
 
 /// A DXF drawing (by extension).
+fn is_stl(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("stl"))
+}
+
 fn is_dxf(path: &std::path::Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dxf"))
 }

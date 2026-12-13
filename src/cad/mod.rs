@@ -25,6 +25,7 @@ pub mod occt_cyl;
 pub mod step_importer;
 pub mod step_io;
 pub mod step_threads;
+pub mod stl;
 pub mod surface_query;
 pub mod tessellation;
 pub mod topology;
