@@ -652,7 +652,19 @@ fn plan_one(c: &PlateContour, s: &PlasmaSettings, m: &PlasmaMaterial, half: f64)
         overcut = along(&contour, s.overcut.max(0.0).min(perimeter(&contour) * 0.5));
     } else if s.lead_out > 0.0 {
         let end_t = (start - contour[contour.len() - 2]).normalize_or_zero();
-        cut.extend(quarter_arc_out(start, end_t, if hole { s.lead_out.min(size * 0.25) } else { s.lead_out }).into_iter().skip(1));
+        let mut r = if hole { s.lead_out.min(size * 0.25) } else { s.lead_out };
+        // In a hole the lead-out stays in it (into the scrap), else none.
+        if hole {
+            while r > 0.2 && !quarter_arc_out(start, end_t, r).iter().skip(1).all(|p| contains(poly, *p)) {
+                r *= 0.7;
+            }
+            if r <= 0.2 {
+                r = 0.0;
+            }
+        }
+        if r > 0.0 {
+            cut.extend(quarter_arc_out(start, end_t, r).into_iter().skip(1));
+        }
     }
     let feed = if small { m.feed * s.hole_speed_pct.clamp(10.0, 100.0) / 100.0 } else { m.feed };
     Ok(PlasmaCut { pierce, cut, overcut, feed, hole, small_hole: small })
@@ -668,8 +680,10 @@ fn is_round(p: &[DVec2]) -> bool {
 
 /// The pierce point of a lead-in arc lies inside the hole, kerf clear of its edge.
 fn lead_in_fits(poly: &[DVec2], start: DVec2, t: DVec2, r: f64, kerf: f64) -> bool {
-    let p = quarter_arc_in(start, t, r)[0];
-    contains(poly, p) && dist_to(poly, p) >= kerf
+    let arc = quarter_arc_in(start, t, r);
+    let p = arc[0];
+    // The whole arc in the hole (not only its pierce point).
+    contains(poly, p) && dist_to(poly, p) >= kerf && arc[..arc.len() - 1].iter().all(|q| contains(poly, *q))
 }
 
 /// Quarter arc of radius `r` on the left of the travel, ending at `start`
@@ -1149,6 +1163,38 @@ mod tests {
 
     fn cut_length(cuts: &[PlasmaCut]) -> f64 {
         cuts.iter().map(|c| c.cut.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>()).sum()
+    }
+
+    /// Leads stay in the hole; a slot hardly wider than the kerf is cut
+    /// without them (reported 2026-12-13: a 1.1 mm slant slot, the lead-out
+    /// burnt into the tube beside it).
+    #[test]
+    fn leads_stay_in_the_hole_a_narrow_slot_is_cut_without_them() {
+        let s = PlasmaSettings::default();
+        let m = PlasmaMaterial::example();
+        let slot = |w: f64| {
+            // 20 mm long, slanted 45°, `w` wide.
+            let (u, v) = (DVec2::new(1.0, 1.0).normalize(), DVec2::new(-1.0, 1.0).normalize());
+            let c = DVec2::new(50.0, 40.0);
+            let p = [c - u * 10.0 - v * 0.5 * w, c + u * 10.0 - v * 0.5 * w, c + u * 10.0 + v * 0.5 * w, c - u * 10.0 + v * 0.5 * w];
+            let mut ring = p.to_vec();
+            ring.push(p[0]);
+            plate_contours(&[rect(0.0, 0.0, 120.0, 80.0), ring.clone()]).into_iter().find(|c| c.is_hole()).map(|c| (c, ring)).unwrap()
+        };
+        for w in [1.1, 3.0] {
+            let (hole, ring) = slot(w);
+            let (cuts, notes) = plan_cuts(&[hole], &s, &m);
+            assert!(notes.is_empty() && cuts.len() == 1, "{w}: {notes:?}");
+            for p in cuts[0].cut.iter().chain(&cuts[0].overcut) {
+                assert!(contains(&ring, *p) && dist_to(&ring, *p) >= 0.5 * m.kerf - 1e-6, "{w}: {p:?} out of the slot");
+            }
+        }
+        // The narrow one: pierced on its cut, no arc in or out.
+        let (hole, _) = slot(1.1);
+        let (cuts, _) = plan_cuts(&[hole], &s, &m);
+        let c = &cuts[0];
+        assert_eq!(c.pierce, c.cut[0]);
+        assert!(c.cut.first().unwrap().distance(*c.cut.last().unwrap()) < 1e-9, "ends where it began: {:?}", c.cut.last());
     }
 
     #[test]
