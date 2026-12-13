@@ -3,7 +3,7 @@ use crate::renderer::camera::Projection;
 use crate::ui::shell;
 use crate::ui::theme::{self, metrics};
 use crate::viewport::navigation::DisplayMode;
-use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 pub fn show(ctx: &egui::Context, state: &AppState, importing: bool, card: Rect) {
     let tokens = theme::tokens();
@@ -85,42 +85,67 @@ pub fn show(ctx: &egui::Context, state: &AppState, importing: bool, card: Rect) 
                     left.push_str(&format!("  ·  {:.2}s", d.as_secs_f64()));
                 }
 
-                ui.painter().text(
-                    Pos2::new(rect.left() + 10.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    left,
-                    FontId::proportional(metrics::FONT_CAPTION),
-                    status_color,
-                );
+                let font = FontId::proportional(metrics::FONT_CAPTION);
+                let left_g = ui.painter().layout_no_wrap(left, font.clone(), status_color);
+                let left_end = rect.left() + 10.0 + left_g.size().x;
+                ui.painter().galley(Pos2::new(rect.left() + 10.0, rect.center().y - 0.5 * left_g.size().y), left_g, status_color);
 
-                let hint = if let Some(err) = &state.error {
-                    truncate(err, 48)
-                } else {
-                    truncate(&state.status, 56)
-                };
+                let full = state.error.as_deref().unwrap_or(&state.status);
                 let hint_color = if state.error.is_some() {
                     tokens.error
                 } else {
                     tokens.text_dim
                 };
-                ui.painter().text(
-                    Pos2::new(rect.right() - 10.0, rect.center().y),
-                    Align2::RIGHT_CENTER,
-                    hint,
-                    FontId::proportional(metrics::FONT_CAPTION),
-                    hint_color,
-                );
+                // The message takes the room right of the summary; cut to it
+                // (the whole text in the tooltip).
+                let room = (rect.right() - 10.0 - (left_end + 24.0)).max(0.0);
+                let fits = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font.clone(), hint_color).size().x <= room;
+                let one_line = full.replace('\n', " · ");
+                let hint = fit_to(&one_line, fits);
+                let cut = hint != one_line;
+                let hint_g = ui.painter().layout_no_wrap(hint, font.clone(), hint_color);
+                let at = Pos2::new(rect.right() - 10.0 - hint_g.size().x, rect.center().y - 0.5 * hint_g.size().y);
+                let hint_rect = Rect::from_min_size(at, hint_g.size());
+                ui.painter().galley(at, hint_g, hint_color);
+                if cut && !full.is_empty() {
+                    ui.interact(hint_rect, ui.id().with("status_hint"), Sense::hover()).on_hover_ui(|ui| {
+                        ui.set_max_width(640.0);
+                        ui.label(full);
+                    });
+                }
             });
         });
 }
 
-fn truncate(s: &str, max_chars: usize) -> String {
-    let count = s.chars().count();
-    if count <= max_chars {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+/// The longest start of `s` (with „…“ when cut) for which `fits` holds.
+fn fit_to(s: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(s) {
+        return s.to_string();
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let cut = |n: usize| {
+        let mut out: String = chars[..n].iter().collect();
         out.push('…');
         out
+    };
+    // Binary search on the number of characters kept.
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(&cut(mid)) { lo = mid } else { hi = mid - 1 }
+    }
+    if lo == 0 && !fits(&cut(0)) { String::new() } else { cut(lo) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_to;
+
+    #[test]
+    fn the_status_message_is_cut_to_the_room_it_has() {
+        let fits = |n: usize| move |t: &str| t.chars().count() <= n;
+        assert_eq!(fit_to("kurz", fits(10)), "kurz");
+        assert_eq!(fit_to("eine lange Meldung", fits(8)), "eine la…");
+        assert_eq!(fit_to("abc", fits(0)), "");
     }
 }

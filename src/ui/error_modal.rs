@@ -46,7 +46,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
 
     if !open || close_clicked {
         state.show_error_modal = false;
-        state.error_title = None;
+        // A notice (warning) is read once closed; an import error stays in
+        // the status bar.
+        if state.error_title.take().is_some() {
+            state.error = None;
+        }
     }
 }
 
