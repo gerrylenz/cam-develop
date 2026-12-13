@@ -2665,3 +2665,52 @@ fn a_rubber_band_marks_the_features_inside_it() {
     s.apply_box_pick(&all[2..3], false);
     assert_eq!(s.cam_engine.marked_features(), vec![all[2]], "a new band replaces");
 }
+
+/// Rubber band on a tube: only the side the eye looks at — a hole in the
+/// bottom wall seen through the window on top, the inside of the bottom
+/// wall seen through the window or the open end are left out; the top
+/// side's hole and the window's walls are marked.
+#[test]
+fn a_rubber_band_on_a_tube_takes_the_near_side() {
+    use glam::DVec3;
+    use crate::viewport::viewport::features_in_band;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("rohr.step");
+    // 200 × 60 × 40, wall 3: Ø20 and a 30 × 15 window on top, Ø10 in the
+    // bottom wall under the window.
+    let outer = Shape::box_from_corners(DVec3::new(0.0, -30.0, -20.0), DVec3::new(200.0, 30.0, 20.0));
+    let inner = Shape::box_from_corners(DVec3::new(-1.0, -27.0, -17.0), DVec3::new(201.0, 27.0, 17.0));
+    let mut tube: Shape = outer.subtract(&inner).into();
+    for cutter in [
+        Shape::cylinder(DVec3::new(50.0, 0.0, 10.0), 10.0, DVec3::Z, 20.0),
+        Shape::box_from_corners(DVec3::new(105.0, -7.5, 10.0), DVec3::new(135.0, 7.5, 30.0)),
+        Shape::cylinder(DVec3::new(120.0, 0.0, -30.0), 5.0, DVec3::Z, 20.0),
+    ] {
+        tube = tube.subtract(&cutter).into();
+    }
+    Shape::write_all_step(&[tube], &step).unwrap();
+    let mut s = headless_state();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let scene = s.scene.clone();
+    s.viewport.fit_scene(&scene);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 800.0));
+    let persp = matches!(s.viewport.camera.projection, crate::renderer::camera::Projection::Perspective);
+    let ids = features_in_band(&s.scene, &s.cam_engine, s.viewport.camera.view_proj(1.0), persp, rect, rect);
+    let marked: Vec<&crate::cam::feature::CamFeature> = ids.iter().map(|id| s.cam_engine.feature(*id).unwrap()).collect();
+    let list: Vec<String> = marked.iter().map(|f| format!("{} @ {:.1?}", f.name, f.position)).collect();
+    // Nothing of the bottom wall (z ≤ -17) nor inside faces.
+    for f in &marked {
+        let bb = f.bounds.unwrap();
+        assert!(bb.max.z > -17.0 + 1e-6, "bottom wall: {list:?}");
+        let inside = bb.max.x - bb.min.x > 100.0
+            && ((bb.max.z - bb.min.z).abs() < 1e-6 && bb.max.z.abs() < 17.0 + 1e-6
+                || (bb.max.y - bb.min.y).abs() < 1e-6 && bb.max.y.abs() < 27.0 + 1e-6);
+        assert!(!inside, "inside face {} : {list:?}", f.name);
+    }
+    // The top hole and the window's walls.
+    assert!(marked.iter().any(|f| (f.position.x - 50.0).abs() < 1e-3 && f.position.z > 15.0), "top hole: {list:?}");
+    assert!(marked.iter().filter(|f| f.position.z > 17.0 && (105.0 - 1e-3..=135.0 + 1e-3).contains(&f.position.x)).count() >= 2, "window walls: {list:?}");
+}

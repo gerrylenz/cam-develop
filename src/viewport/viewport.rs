@@ -890,14 +890,43 @@ pub fn features_in_band(
     if tris.is_empty() {
         return in_band.iter().map(|f| f.id).collect();
     }
+    let caps = opening_caps(scene);
+    // An opening in a flat face is seen as closed: only the faces at its rim
+    // (its own walls) are seen through it, not the far side of the part.
+    // A face at the rim is seen through it when it reaches no deeper than half
+    // the opening's width (the wall of a cut-out, not the inside of a tube
+    // through its open end); a hole's or slot's middle (`deep`) always.
+    let through_cap = |ray: Ray, at: f64, faces: &[FaceId], deep: bool| {
+        caps.iter().any(|cap| {
+            let denom = cap.normal.dot(ray.direction);
+            if denom.abs() < 1e-9 {
+                return false;
+            }
+            let t = (cap.origin - ray.origin).dot(cap.normal) / denom;
+            if t <= 0.0 || t >= at - 0.05 {
+                return false;
+            }
+            if cap.rim_faces.iter().any(|(f, d)| faces.contains(f) && (deep || *d <= cap.reach)) {
+                return false;
+            }
+            let q = ray.origin + ray.direction * t - cap.origin;
+            let hit = point_in_polygon(DVec2::new(q.dot(cap.u), q.dot(cap.v)), &cap.loop2d);
+            hit
+        })
+    };
     let inv = vp.inverse();
-    let first_face = |p: DVec3| -> Option<(FaceId, f64, f64)> {
+    // The first face the eye meets on its way to `p` (with its distance and
+    // that of `p`); `Some((own, 0, at))` when a closed opening hides `p`.
+    let first_face = |p: DVec3, own: &[FaceId], deep: bool| -> Option<(FaceId, f64, f64)> {
         let c = vp * p.extend(1.0);
         if c.w.abs() < 1e-12 {
             return None;
         }
         let ray = ray_from_ndc(inv, DVec2::new(c.x / c.w, c.y / c.w), perspective);
         let at = (p - ray.origin).dot(ray.direction);
+        if through_cap(ray, at, own, deep) {
+            return Some((FaceId(u64::MAX), 0.0, at));
+        }
         let mut best: Option<(FaceId, f64)> = None;
         for (t, face) in &tris {
             if let Some(hit) = crate::geometry::spatial_query::ray_triangle(ray, t[0], t[1], t[2]) {
@@ -934,14 +963,192 @@ pub fn features_in_band(
                 .collect();
             let step = own.len().div_ceil(SAMPLES).max(1);
             let shown = own.iter().step_by(step).any(|(centre, face)| {
-                first_face(*centre).is_none_or(|(hit, d, at)| hit == *face || d >= at - 0.05)
+                first_face(*centre, &f.face_ids, false).is_none_or(|(hit, d, at)| hit == *face || d >= at - 0.05)
             });
             // A hole or slot seen along its axis shows only edge-on walls:
             // its middle open to the eye shows it.
             shown
                 || (matches!(f.kind, K::Hole | K::Slot)
-                    && first_face(f.position).is_none_or(|(hit, d, at)| f.face_ids.contains(&hit) || d >= at - 0.05))
+                    && first_face(f.position, &f.face_ids, true).is_none_or(|(hit, d, at)| f.face_ids.contains(&hit) || d >= at - 0.05))
         })
         .map(|f| f.id)
         .collect()
+}
+
+/// An inner loop of a flat face (a hole or opening in it), seen as closed by
+/// the rubber band: its plane, the loop in the plane's (u, v) and the faces
+/// that meet the loop (the opening's walls).
+struct OpeningCap {
+    origin: DVec3,
+    normal: DVec3,
+    u: DVec3,
+    v: DVec3,
+    loop2d: Vec<DVec2>,
+    /// Half the opening's smaller width: how deep a rim face may reach to be
+    /// seen through it.
+    reach: f64,
+    /// The faces at the rim, with how deep they reach behind the face.
+    rim_faces: Vec<(crate::scene::object_id::FaceId, f64)>,
+}
+
+/// The openings of every flat face of the visible bodies, in world space.
+fn opening_caps(scene: &Scene) -> Vec<OpeningCap> {
+    use std::collections::HashMap;
+    let key = |p: DVec3| ((p.x * 1e3).round() as i64, (p.y * 1e3).round() as i64, (p.z * 1e3).round() as i64);
+    // World vertices of each face mesh.
+    let mut faces: Vec<(crate::scene::object_id::FaceId, Vec<DVec3>, &[u32])> = Vec::new();
+    for mesh in scene.render_meshes.values() {
+        let Some(face_id) = mesh.cad_face_id else { continue };
+        let Some(obj) = scene.objects.iter().find(|o| o.cad_body_id == Some(mesh.cad_body_id) && o.mesh_id.is_some()) else {
+            continue;
+        };
+        if !scene.is_effectively_visible(obj.id) {
+            continue;
+        }
+        let m = scene.world_matrix(obj.id).unwrap_or(DMat4::IDENTITY);
+        faces.push((face_id, mesh.vertices.iter().map(|v| m.transform_point3(*v)).collect(), &mesh.indices));
+    }
+    // Which faces have a vertex at a point.
+    let mut at_point: HashMap<(i64, i64, i64), Vec<crate::scene::object_id::FaceId>> = HashMap::new();
+    for (id, verts, _) in &faces {
+        for v in verts {
+            let e = at_point.entry(key(*v)).or_default();
+            if !e.contains(id) {
+                e.push(*id);
+            }
+        }
+    }
+    let mut caps = Vec::new();
+    for (id, verts, idx) in &faces {
+        if idx.len() < 3 {
+            continue;
+        }
+        // Flat: every triangle along one normal.
+        let tri_n = |t: &[u32]| {
+            let (a, b, c) = (verts[t[0] as usize], verts[t[1] as usize], verts[t[2] as usize]);
+            (b - a).cross(c - a)
+        };
+        let normal = idx.chunks_exact(3).map(tri_n).fold(DVec3::ZERO, |a, n| a + n).normalize_or_zero();
+        let flat = normal != DVec3::ZERO
+            && idx.chunks_exact(3).all(|t| {
+                let n = tri_n(t);
+                n.length() < 1e-9 || n.normalize().dot(normal) > 0.999
+            });
+        if !flat {
+            continue;
+        }
+        // Boundary edges (used by one triangle), by welded position.
+        let mut count: HashMap<((i64, i64, i64), (i64, i64, i64)), i32> = HashMap::new();
+        let mut pos: HashMap<(i64, i64, i64), DVec3> = HashMap::new();
+        for t in idx.chunks_exact(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (pa, pb) = (verts[a as usize], verts[b as usize]);
+                let (ka, kb) = (key(pa), key(pb));
+                if ka == kb {
+                    continue;
+                }
+                pos.insert(ka, pa);
+                pos.insert(kb, pb);
+                *count.entry(if ka < kb { (ka, kb) } else { (kb, ka) }).or_insert(0) += 1;
+            }
+        }
+        let mut next: HashMap<(i64, i64, i64), Vec<(i64, i64, i64)>> = HashMap::new();
+        for ((ka, kb), n) in &count {
+            if *n == 1 {
+                next.entry(*ka).or_default().push(*kb);
+                next.entry(*kb).or_default().push(*ka);
+            }
+        }
+        // Chain the boundary into loops.
+        let mut loops: Vec<Vec<(i64, i64, i64)>> = Vec::new();
+        let mut used: std::collections::HashSet<(i64, i64, i64)> = Default::default();
+        let mut starts: Vec<_> = next.keys().copied().collect();
+        starts.sort();
+        for start in starts {
+            if used.contains(&start) {
+                continue;
+            }
+            let mut lp = vec![start];
+            used.insert(start);
+            let mut cur = start;
+            while let Some(n) = next.get(&cur).and_then(|ns| ns.iter().find(|n| !used.contains(n))) {
+                used.insert(*n);
+                lp.push(*n);
+                cur = *n;
+            }
+            if lp.len() >= 3 {
+                loops.push(lp);
+            }
+        }
+        if loops.len() < 2 {
+            continue;
+        }
+        let origin = verts[idx[0] as usize];
+        let u = normal.any_orthonormal_vector();
+        let v = normal.cross(u);
+        let to2d = |lp: &[(i64, i64, i64)]| -> Vec<DVec2> {
+            lp.iter().map(|k| {
+                let q = pos[k] - origin;
+                DVec2::new(q.dot(u), q.dot(v))
+            }).collect()
+        };
+        let area = |p: &[DVec2]| {
+            (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum::<f64>().abs() * 0.5
+        };
+        let outer = (0..loops.len())
+            .max_by(|a, b| area(&to2d(&loops[*a])).total_cmp(&area(&to2d(&loops[*b]))))
+            .unwrap_or(0);
+        for (i, lp) in loops.iter().enumerate() {
+            if i == outer {
+                continue;
+            }
+            let mut rim_faces: Vec<crate::scene::object_id::FaceId> = Vec::new();
+            for k in lp {
+                for f in at_point.get(k).into_iter().flatten() {
+                    if f != id && !rim_faces.contains(f) {
+                        rim_faces.push(*f);
+                    }
+                }
+            }
+            // An opening: its walls go into the material behind the face. A
+            // boss standing on the face (walls in front) is no opening.
+            let behind = |f: &crate::scene::object_id::FaceId| {
+                faces.iter().find(|(g, _, _)| g == f).is_some_and(|(_, vs, _)| {
+                    let d: Vec<f64> = vs.iter().map(|p| (*p - origin).dot(normal)).collect();
+                    d.iter().any(|x| *x < -1e-3) && d.iter().all(|x| *x < 1e-3)
+                })
+            };
+            if !rim_faces.iter().any(behind) {
+                continue;
+            }
+            let rim_faces: Vec<_> = rim_faces
+                .into_iter()
+                .map(|f| {
+                    let d = faces
+                        .iter()
+                        .find(|(g, _, _)| *g == f)
+                        .map_or(0.0, |(_, vs, _)| vs.iter().map(|p| -(*p - origin).dot(normal)).fold(0.0, f64::max));
+                    (f, d)
+                })
+                .collect();
+            let loop2d = to2d(lp);
+            let (lo, hi) = loop2d.iter().fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+            let reach = 0.5 * (hi - lo).min_element();
+            caps.push(OpeningCap { origin, normal, u, v, loop2d, reach, rim_faces });
+        }
+    }
+    caps
+}
+
+fn point_in_polygon(p: DVec2, poly: &[DVec2]) -> bool {
+    let mut inside = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
 }
