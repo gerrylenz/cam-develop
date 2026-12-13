@@ -1685,6 +1685,8 @@ fixtures_rotate = "Spannmittel gelten als mitdrehend (Futter/Reitstock)"
 no_op_with_path = "keine Operation mit Bahn"
 tapping_unset = "Gewindebohren abgelehnt: unter „Maschine und Achsen“ → „Gewindebohren“ einstellen — Spindelgeber (G33.1) oder Ausgleichsfutter"
 [state]
+band_marked = "Mausband: {n} Merkmal(e) markiert, {all} insgesamt"
+band_empty = "Mausband: kein Merkmal liegt ganz im Rahmen"
 ready = "Bereit — STEP öffnen (Projekt → STEP öffnen)"
 no_step = "Kein STEP geladen"
 rerecognize_aborted = "Neu erkennen abgebrochen: vorhandener Plan bleibt erhalten"

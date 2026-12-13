@@ -2609,3 +2609,34 @@ fn delete_several_operations_at_once() {
     assert!(paths.iter().all(|t| !s.cam.toolpaths.contains_key(t)), "paths of the deleted operations stay");
     assert!(s.status.starts_with("2 Operationen gelöscht"), "{}", s.status);
 }
+
+/// Rubber band: a frame round the whole view takes every feature, one in a
+/// corner beside the part none; the band's features are marked with their
+/// faces, Strg/Shift adds them to the marked ones, without it they replace them.
+#[test]
+fn a_rubber_band_marks_the_features_inside_it() {
+    use crate::viewport::viewport::features_in_band;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let n = s.cam_engine.features.len();
+    assert!(n >= 3, "Sample Plate has features");
+    let scene = s.scene.clone();
+    s.viewport.fit_scene(&scene);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 800.0));
+    let vp = s.viewport.camera.view_proj(1.0);
+    let all = features_in_band(&s.cam_engine, vp, rect, rect);
+    assert_eq!(all.len(), n, "the whole view closes round every feature");
+    let corner = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(20.0, 20.0));
+    assert!(features_in_band(&s.cam_engine, vp, rect, corner).is_empty(), "nothing in the corner");
+
+    s.apply_box_pick(&all[..2], false);
+    assert_eq!(s.cam_engine.marked_features().len(), 2);
+    assert!(!s.cam_engine.selected_face_ids.is_empty(), "their faces are picked");
+    s.apply_box_pick(&all[2..3], true);
+    assert_eq!(s.cam_engine.marked_features().len(), 3, "Strg/Shift adds");
+    s.apply_box_pick(&all[2..3], false);
+    assert_eq!(s.cam_engine.marked_features(), vec![all[2]], "a new band replaces");
+}

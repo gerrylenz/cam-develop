@@ -47,6 +47,11 @@ pub struct Viewport {
     /// The clamping axis „4. Achse“ would use (set by the application each
     /// frame): segment and whether its first end goes into the jaws.
     pub clamp_axis: Option<(DVec3, DVec3, bool)>,
+    /// Rubber band of a primary drag begun beside the part (screen corners).
+    pub box_drag: Option<(egui::Pos2, egui::Pos2)>,
+    /// The features the band closed round (wholly inside it), and whether
+    /// they join the marked ones (Strg/Shift); the application applies them.
+    pub pending_box_pick: Option<(Vec<crate::scene::object_id::FeatureId>, bool)>,
     /// The gizmo also has the ring (turn about world Z).
     pub gizmo_ring: bool,
     /// Running gizmo drag: axis (or ring), ray parameter (ring: angle) and
@@ -187,6 +192,8 @@ impl Default for Viewport {
             gizmo_output: None,
             chuck_object: None,
             clamp_axis: None,
+            box_drag: None,
+            pending_box_pick: None,
             chuck_drag: None,
             chuck_gesture: None,
             prev_camera: None,
@@ -473,8 +480,24 @@ pub fn show(
                 DVec2::new(rect.width() as f64, rect.height() as f64),
             );
         } else if response.dragged_by(egui::PointerButton::Primary) {
+            // Begun beside the part (not on something that moves on the
+            // table): a rubber band that marks the features it closes round.
+            if response.drag_started() && viewport.box_drag.is_none() && viewport.orbit.drag != DragMode::MoveOnTable {
+                if let Some(origin) = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos()) {
+                    let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
+                    let on_movable = pick_scene(scene, make_ray(origin), &world_of)
+                        .is_some_and(|hit| scene.get(hit.object_id).is_some_and(|o| o.kind.movable_on_table()));
+                    if !on_movable {
+                        viewport.box_drag = Some((origin, origin));
+                    }
+                }
+            }
             let table_z = table_top_z(scene);
-            if let Some(pos) = response.interact_pointer_pos() {
+            if let Some((a, _)) = viewport.box_drag {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    viewport.box_drag = Some((a, pos));
+                }
+            } else if let Some(pos) = response.interact_pointer_pos() {
                 let ray = make_ray(pos);
                 let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
                 if viewport.orbit.drag != DragMode::MoveOnTable {
@@ -513,6 +536,16 @@ pub fn show(
                 }
             }
         } else if response.drag_stopped() {
+            if let Some((a, b)) = viewport.box_drag.take() {
+                let band = egui::Rect::from_two_pos(a, b);
+                if band.width() > 4.0 && band.height() > 4.0 {
+                    let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+                    let ids = features_in_band(cam_engine, viewport.camera.view_proj(aspect), rect, band);
+                    viewport.pending_box_pick = Some((ids, additive));
+                    viewport.last_face_pick = None;
+                    selection_changed = true;
+                }
+            }
             if viewport.orbit.drag == DragMode::MoveOnTable {
                 viewport.move_end_object = viewport.orbit.table_move.map(|m| m.object_id);
             }
@@ -705,6 +738,15 @@ pub fn show(
         }
     }
 
+    // The rubber band.
+    if let Some((a, b)) = viewport.box_drag {
+        let band = egui::Rect::from_two_pos(a, b);
+        let painter = ui.painter_at(rect);
+        let c = egui::Color32::from_rgb(80, 170, 255);
+        painter.rect_filled(band, 0.0, egui::Color32::from_rgba_unmultiplied(80, 170, 255, 40));
+        painter.rect_stroke(band, 0.0, egui::Stroke::new(1.0_f32, c), egui::StrokeKind::Inside);
+    }
+
     // Move gizmo on top of the scene.
     if let Some(origin) = viewport.gizmo_origin {
         let vp = viewport.camera.view_proj(aspect);
@@ -796,4 +838,30 @@ mod zoom_model_tests {
         vp.fit_scene(&scene);
         assert_eq!(vp.camera.view_offset, glam::DVec2::ZERO);
     }
+}
+
+/// The features wholly inside `band` on the screen (their box, else their
+/// position), as the view shows them.
+pub fn features_in_band(
+    cam_engine: &crate::cam::engine::CamEngine,
+    vp: DMat4,
+    rect: egui::Rect,
+    band: egui::Rect,
+) -> Vec<crate::scene::object_id::FeatureId> {
+    let inside = |p: DVec3| crate::viewport::overlays::project(vp, p, rect).is_some_and(|q| band.contains(q));
+    cam_engine
+        .features
+        .iter()
+        .filter(|f| match f.bounds {
+            Some(bb) => (0..8).all(|i| {
+                inside(DVec3::new(
+                    if i & 1 == 0 { bb.min.x } else { bb.max.x },
+                    if i & 2 == 0 { bb.min.y } else { bb.max.y },
+                    if i & 4 == 0 { bb.min.z } else { bb.max.z },
+                ))
+            }),
+            None => inside(f.position),
+        })
+        .map(|f| f.id)
+        .collect()
 }

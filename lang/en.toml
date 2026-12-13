@@ -1685,6 +1685,8 @@ fixtures_rotate = "Fixtures are assumed to rotate with the part (chuck/tailstock
 no_op_with_path = "no operation with a toolpath"
 tapping_unset = "Tapping refused: set „Tapping“ under „Machine and axes“ — spindle encoder (G33.1) or floating tap holder"
 [state]
+band_marked = "Rubber band: {n} feature(s) marked, {all} in all"
+band_empty = "Rubber band: no feature lies wholly inside the frame"
 ready = "Ready — open a STEP (Project → Open STEP)"
 no_step = "No STEP loaded"
 rerecognize_aborted = "Re-recognition cancelled: existing plan kept"

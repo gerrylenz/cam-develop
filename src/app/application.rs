@@ -2427,7 +2427,9 @@ impl CamApplication {
             }
         }
         if changed {
-            if let Some((hc, additive)) = self.state.viewport.pending_chain_pick.take() {
+            if let Some((ids, additive)) = self.state.viewport.pending_box_pick.take() {
+                self.state.apply_box_pick(&ids, additive);
+            } else if let Some((hc, additive)) = self.state.viewport.pending_chain_pick.take() {
                 self.state.apply_chain_pick(&hc, additive);
             } else if let Some(fp) = self.state.viewport.last_face_pick.take() {
                 let additive = std::mem::take(&mut self.state.viewport.last_face_pick_additive);
