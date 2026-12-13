@@ -540,7 +540,8 @@ pub fn show(
                 let band = egui::Rect::from_two_pos(a, b);
                 if band.width() > 4.0 && band.height() > 4.0 {
                     let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
-                    let ids = features_in_band(scene, cam_engine, viewport.camera.view_proj(aspect), perspective, rect, band);
+                    let up = viewport.camera.machine_pose.inverse().transform_vector3(DVec3::Z).normalize_or_zero();
+                    let ids = features_in_band(scene, cam_engine, viewport.camera.view_proj(aspect), perspective, up, rect, band);
                     viewport.pending_box_pick = Some((ids, additive));
                     viewport.last_face_pick = None;
                     selection_changed = true;
@@ -840,16 +841,21 @@ mod zoom_model_tests {
     }
 }
 
-/// The features the view shows wholly inside `band` on the screen: one of
-/// their faces is the first the eye meets at one of its sample points, and
-/// the faces seen (not those hidden, such as the far wall's half of a hole
-/// through a tube) lie inside the band. Those on the far side of the part
-/// (under it, behind a wall) are left out.
+/// The features of one side the view shows wholly inside `band` on the
+/// screen: one of their faces is the first the eye meets at one of its
+/// sample points, and the faces seen (not those hidden, such as the far
+/// wall's half of a hole through a tube) lie inside the band. A feature lies
+/// on the side it is an opening in (a hole, a cut-out's walls), else on that
+/// of its flat faces seen; of the sides in the band the one most features
+/// lie on is taken (a tie: the one turned most to the eye, then the one
+/// looking `up`, the machine's Z in the part's frame). The far side of the
+/// part (under it, behind a wall) is left out.
 pub fn features_in_band(
     scene: &Scene,
     cam_engine: &crate::cam::engine::CamEngine,
     vp: DMat4,
     perspective: bool,
+    up: DVec3,
     rect: egui::Rect,
     band: egui::Rect,
 ) -> Vec<crate::scene::object_id::FeatureId> {
@@ -965,10 +971,44 @@ pub fn features_in_band(
         }
         ray_from_ndc(inv, DVec2::new(c.x / c.w, c.y / c.w), perspective).direction
     };
+    // Flat faces and the way they look (outward, by the winding).
+    let mut face_normal: std::collections::HashMap<FaceId, Option<DVec3>> = Default::default();
+    for (t, face) in &tris {
+        let n = (t[1] - t[0]).cross(t[2] - t[0]);
+        if n.length() < 1e-9 {
+            continue;
+        }
+        let n = n.normalize();
+        face_normal
+            .entry(*face)
+            .and_modify(|e| {
+                if e.is_some_and(|m| m.dot(n) < 0.999) {
+                    *e = None;
+                }
+            })
+            .or_insert(Some(n));
+    }
+    // The sides a feature lies on: the faces it is an opening in (a hole,
+    // a cut-out's walls), else its flat faces seen; curved only: the mean
+    // of what is seen.
+    let sides_of = |f: &crate::cam::feature::CamFeature, seen_faces: &[FaceId], seen_n: DVec3| -> Vec<DVec3> {
+        let mut v: Vec<DVec3> = caps
+            .iter()
+            .filter(|cap| cap.rim_faces.iter().any(|(id, _)| f.face_ids.contains(id)))
+            .map(|cap| cap.normal)
+            .collect();
+        if v.is_empty() {
+            v = seen_faces.iter().filter_map(|id| face_normal.get(id).copied().flatten()).collect();
+        }
+        if v.is_empty() && seen_n != DVec3::ZERO {
+            v.push(seen_n.normalize());
+        }
+        v
+    };
     const SAMPLES: usize = 24;
-    in_band
+    let shown: Vec<(crate::scene::object_id::FeatureId, Vec<DVec3>)> = in_band
         .into_iter()
-        .filter(|f| {
+        .filter_map(|f| {
             use crate::cam::feature::FeatureKind as K;
             // Faces turned to the eye (not seen edge-on), one sample each
             // triangle up to SAMPLES: those the eye meets first are seen.
@@ -982,42 +1022,72 @@ pub fn features_in_band(
                 })
                 .collect();
             if own.is_empty() && !f.face_ids.iter().any(|id| face_box.contains_key(id)) {
-                // No mesh of its own: its position, as before.
-                return f.bounds.as_ref().map_or(inside(f.position), box_inside)
+                // No mesh of its own: its position, on every side.
+                let ok = f.bounds.as_ref().map_or(inside(f.position), box_inside)
                     && first_face(f.position, &f.face_ids, true).is_none_or(|(_, d, at)| d >= at - 0.05);
+                return ok.then(|| (f.id, Vec::new()));
             }
             let step = own.len().div_ceil(SAMPLES).max(1);
             // The triangles seen must lie in the band (not the hidden rest
             // of their face, such as a hole's far half).
             let mut seen_pts: Vec<DVec3> = Vec::new();
+            let mut seen_faces: Vec<FaceId> = Vec::new();
+            let mut seen_n = DVec3::ZERO;
             for (t, face) in own.iter().step_by(step) {
                 let centre = (t[0] + t[1] + t[2]) / 3.0;
                 if first_face(centre, std::slice::from_ref(face), false).is_none_or(|(hit, d, at)| hit == *face || d >= at - 0.05) {
                     seen_pts.extend_from_slice(&t[..]);
+                    seen_n += (t[1] - t[0]).cross(t[2] - t[0]);
+                    if !seen_faces.contains(face) {
+                        seen_faces.push(*face);
+                    }
                 }
             }
             if !seen_pts.is_empty() {
-                return seen_pts.iter().all(|p| inside(*p));
+                return seen_pts.iter().all(|p| inside(*p)).then(|| (f.id, sides_of(f, &seen_faces, seen_n)));
             }
-            let mut seen: Vec<FaceId> = Vec::new();
             // A hole or slot seen along its axis shows only edge-on walls:
             // its middle open to the eye shows it, by its face nearest the eye.
-            if seen.is_empty()
-                && matches!(f.kind, K::Hole | K::Slot)
-                && first_face(f.position, &f.face_ids, true).is_none_or(|(hit, d, at)| f.face_ids.contains(&hit) || d >= at - 0.05)
+            if !(matches!(f.kind, K::Hole | K::Slot)
+                && first_face(f.position, &f.face_ids, true).is_none_or(|(hit, d, at)| f.face_ids.contains(&hit) || d >= at - 0.05))
             {
-                let depth = |id: &FaceId| face_box.get(id).map_or(f64::MAX, |b| {
-                    let c = (b.min + b.max) * 0.5;
-                    let c4 = vp * c.extend(1.0);
-                    c4.z / c4.w
-                });
-                if let Some(near) = f.face_ids.iter().filter(|id| face_box.contains_key(id)).min_by(|a, b| depth(a).total_cmp(&depth(b))) {
-                    seen.push(*near);
-                }
+                return None;
             }
-            !seen.is_empty() && seen.iter().all(|id| face_box.get(id).is_some_and(box_inside))
+            let depth = |id: &FaceId| {
+                face_box.get(id).map_or(f64::MAX, |b| {
+                    let c4 = vp * ((b.min + b.max) * 0.5).extend(1.0);
+                    c4.z / c4.w
+                })
+            };
+            let near = f.face_ids.iter().filter(|id| face_box.contains_key(id)).min_by(|a, b| depth(a).total_cmp(&depth(b)))?;
+            face_box
+                .get(near)
+                .is_some_and(box_inside)
+                .then(|| (f.id, sides_of(f, std::slice::from_ref(near), DVec3::ZERO)))
         })
-        .map(|f| f.id)
+        .collect();
+    // One side only: the one most of them lie on; on a tie the one turned
+    // most to the eye, then the one looking up.
+    let on = |sides: &[DVec3], side: DVec3| sides.iter().any(|n| n.dot(side) > 0.98);
+    let probe = cam_engine.features.first().map_or(DVec3::ZERO, |f| f.position);
+    let toward_eye = -look(probe);
+    let side = shown
+        .iter()
+        .flat_map(|(_, sides)| sides.iter().copied())
+        .map(|side| {
+            let count = shown.iter().filter(|(_, sides)| on(sides, side)).count();
+            (side, count)
+        })
+        .max_by(|(a, ca), (b, cb)| {
+            ca.cmp(cb)
+                .then(a.dot(toward_eye).total_cmp(&b.dot(toward_eye)))
+                .then(a.dot(up).total_cmp(&b.dot(up)))
+        })
+        .map(|(side, _)| side);
+    shown
+        .into_iter()
+        .filter(|(_, sides)| sides.is_empty() || side.is_none_or(|side| on(sides, side)))
+        .map(|(id, _)| id)
         .collect()
 }
 
