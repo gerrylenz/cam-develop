@@ -72,15 +72,6 @@ impl WrapAxis {
     pub fn tool_axis_at(&self, theta_deg: f64) -> DVec3 {
         DQuat::from_axis_angle(self.dir, -theta_deg.to_radians()) * self.up
     }
-
-    /// Unroll at `r_ref`: (u, v = r_ref · φ) with φ continued from
-    /// `phi_near` (no jump at ±π along a run of points).
-    pub fn unroll_near(&self, p: DVec3, r_ref: f64, phi_near: f64) -> (f64, f64) {
-        let (u, phi, _) = self.cylindrical(p);
-        let tau = std::f64::consts::TAU;
-        let k = ((phi_near - phi) / tau).round();
-        (u, r_ref * (phi + k * tau))
-    }
 }
 
 /// Points of the segment from `a` to `b` in unrolled (u, v) so that the
@@ -910,10 +901,6 @@ mod tests {
         let p = w.point_at(12.0, 1.0, 25.0);
         let (u, phi, rho) = w.cylindrical(p);
         assert!((u - 12.0).abs() < 1e-12 && (phi - 1.0).abs() < 1e-12 && (rho - 25.0).abs() < 1e-12);
-        // Continued across ±π.
-        let q = w.point_at(0.0, 3.1, 25.0);
-        let (_, v) = w.unroll_near(q, 25.0, -3.1);
-        assert!((v - 25.0 * (3.1 - std::f64::consts::TAU)).abs() < 1e-9, "{v}");
     }
 
     /// The angle of a point turns its radial direction to the spindle, and

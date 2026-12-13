@@ -570,17 +570,12 @@ fn rectangular_outline(contours: &[PlateContour]) -> Option<(DVec2, DVec2)> {
     (a > 0.0 && (signed_area(&o.points).abs() - a).abs() <= a * 1e-3).then_some((lo, hi))
 }
 
-/// The cuts for `s.copies` copies of the part: without common cuts every
-/// copy on its own, `s.web` apart; with them (rectangular parts) the copies
-/// a kerf apart, the holes first, then the lines between the parts from
-/// edge to edge (pierced in the scrap outside), the frame round the block
-/// last.
-pub fn nest_cuts(contours: &[PlateContour], s: &PlasmaSettings, m: &PlasmaMaterial) -> (Vec<PlasmaCut>, Vec<String>) {
-    nest_cuts_of(contours, &|_| true, s, m)
-}
-
-/// [`nest_cuts`] of the contours `keep` takes (the layout of the copies
-/// from all of them — the whole part).
+/// The cuts for `s.copies` copies of the part, of the contours `keep` takes
+/// (the layout of the copies from all of them — the whole part): without
+/// common cuts every copy on its own, `s.web` apart; with them (rectangular
+/// parts) the copies a kerf apart, the holes first, then the lines between
+/// the parts from edge to edge (pierced in the scrap outside), the frame
+/// round the block last.
 pub fn nest_cuts_of(all_contours: &[PlateContour], keep: &dyn Fn(&PlateContour) -> bool, s: &PlasmaSettings, m: &PlasmaMaterial) -> (Vec<PlasmaCut>, Vec<String>) {
     let contours: Vec<PlateContour> = all_contours.iter().filter(|c| keep(c)).cloned().collect();
     let contours = contours.as_slice();
@@ -1404,7 +1399,7 @@ mod tests {
         let s = PlasmaSettings { copies: 4, common_cut: true, ..PlasmaSettings::default() };
         let m = PlasmaMaterial::example();
         let all = plate();
-        let (whole, _) = nest_cuts(&all, &s, &m);
+        let (whole, _) = nest_cuts_of(&all, &|_| true, &s, &m);
         let round = |c: &PlateContour| c.is_hole() && is_round(&c.points);
         let (holes, notes) = nest_cuts_of(&all, &round, &s, &m);
         assert!(notes.is_empty(), "{notes:?}");
@@ -1450,7 +1445,7 @@ mod tests {
     fn copies_with_a_web_cut_every_part() {
         let s = PlasmaSettings { copies: 4, web: 5.0, ..PlasmaSettings::default() };
         let m = PlasmaMaterial::example();
-        let (cuts, notes) = nest_cuts(&plate(), &s, &m);
+        let (cuts, notes) = nest_cuts_of(&plate(), &|_| true, &s, &m);
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(cuts.len(), 12);
         let first_outline = cuts.iter().position(|c| !c.hole).unwrap();
@@ -1469,7 +1464,7 @@ mod tests {
         let part = plate_contours(&polys);
         let m = PlasmaMaterial::example();
         let common = PlasmaSettings { copies: 5, common_cut: true, ..PlasmaSettings::default() };
-        let (cuts, notes) = nest_cuts(&part, &common, &m);
+        let (cuts, notes) = nest_cuts_of(&part, &|_| true, &common, &m);
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(cuts.len(), 5 + 1 + 2 + 1);
         assert!(cuts[..5].iter().all(|c| c.small_hole));
@@ -1491,7 +1486,7 @@ mod tests {
         assert!(lo.x < -0.5 && (hi.x - (2.0 * 121.0 - 0.5)).abs() < 0.02, "{lo:?} {hi:?}");
         assert!(frame.cut.iter().any(|p| (p.x - 120.5).abs() < 0.02 && p.y > 200.0), "step at the short row");
         let web = PlasmaSettings { copies: 5, ..PlasmaSettings::default() };
-        let (single, _) = nest_cuts(&part, &web, &m);
+        let (single, _) = nest_cuts_of(&part, &|_| true, &web, &m);
         assert!(cut_length(&cuts) < cut_length(&single) * 0.8, "{} vs {}", cut_length(&cuts), cut_length(&single));
     }
 
@@ -1500,7 +1495,7 @@ mod tests {
     fn common_cuts_need_a_rectangle() {
         let s = PlasmaSettings { copies: 2, common_cut: true, ..PlasmaSettings::default() };
         let round = plate_contours(&[circle(DVec2::ZERO, 20.0)]);
-        let (cuts, notes) = nest_cuts(&round, &s, &PlasmaMaterial::example());
+        let (cuts, notes) = nest_cuts_of(&round, &|_| true, &s, &PlasmaMaterial::example());
         assert_eq!(cuts.len(), 2);
         assert_eq!(notes.len(), 1);
     }
