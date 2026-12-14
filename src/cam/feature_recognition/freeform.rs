@@ -43,6 +43,44 @@ pub fn recognize_leftover(
     group_faces(doc, ids, graphs, owned, FeatureKind::Other)
 }
 
+/// Is `f` the free-form feature of a relief body (named by
+/// [`relief_feature`], in any language)?
+pub fn is_relief(f: &CamFeature) -> bool {
+    f.kind == crate::cam::feature::FeatureKind::Freeform && crate::i18n::starts_with_key(&f.name, "recognition.relief")
+}
+
+/// The free-form feature of a relief body: its mesh from above, the whole
+/// box outline (accepted 2026-12-14). Named after the top face of the box.
+pub fn relief_feature(ids: &mut IdGenerator, body: &crate::cad::geometry::CadBody) -> Option<CamFeature> {
+    let mesh = body.relief.as_ref()?;
+    let (lo, hi) = mesh.bounds();
+    let top = body
+        .faces
+        .iter()
+        .max_by(|a, b| {
+            let z = |f: &crate::cad::geometry::CadFace| f.bounding_box.map_or(f.center.z, |b| b.min.z);
+            z(a).total_cmp(&z(b))
+        })?;
+    let bounds = Aabb { min: lo, max: hi };
+    let size = hi - lo;
+    let mut feat = CamFeature::planar_face(
+        FeatureId(ids.next()),
+        t!("recognition.relief", n = mesh.tris.len()),
+        body.id,
+        top.id,
+        bounds.center(),
+        DVec3::Z,
+        size.x * size.y,
+        Some(bounds),
+        0.9,
+    );
+    feat.kind = FeatureKind::Freeform;
+    feat.face_ids = vec![top.id];
+    feat.dimensions = FeatureDimensions { primary: size.x, secondary: size.y, depth: size.z };
+    feat.stable_key = feature_stable_key(body.id, &[top.local_index]);
+    Some(feat)
+}
+
 fn group_faces(
     doc: &CadDocument,
     ids: &mut IdGenerator,

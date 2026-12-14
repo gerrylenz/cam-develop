@@ -755,6 +755,7 @@ bad_border = "Der Rand einer Fläche im Netz ist nicht geschlossen."
 write_failed = "STEP aus der STL-Datei nicht geschrieben: {e}"
 making = "STL wird in einen Volumenkörper umgewandelt: {path}"
 summary = "STL: {triangles} Dreiecke → {planes} Ebenen, {cylinders} Zylinder"
+relief_summary = "STL als Relief geladen ({why}): {triangles} Dreiecke, {x} × {y} × {z} mm — 3D-Schruppen und 3D-Schlichten von oben auf dem Netz"
 failed = "STL nicht importiert: {e}"
 
 [dxf]
@@ -1237,6 +1238,7 @@ short = "Bericht"
 [cmd."sim.play_pause"]
 label = "Wiedergabe / Pause"
 short = "Play"
+short_pause = "Pause"
 key = "Leertaste"
 
 [cmd."sim.start"]
@@ -2331,6 +2333,7 @@ chamfer_on = "Fase an {name}"
 manual_name = "Manuell — {kind}"
 mark_feature = "Feature markieren"
 finish3d_note = "3D Finishing: Z-Level (steil) + Parallel (flach) auf B-Rep"
+finish3d_relief_note = "3D-Schlichten: parallele Zeilen über dem Netz des Reliefs, Werkzeug auf das Netz abgesenkt"
 finish3d_no_roughing = "Schruppen davor wird nicht automatisch geplant"
 rough3d_note = "3D-Schruppen: Ebenen bis zum tiefsten Punkt der Fläche, Aufmaß für das 3D-Schlichten bleibt stehen"
 scoped_plan_done = "{strategy}: {n} Operationen für {names} ({replaced} ersetzt)"
@@ -2876,6 +2879,7 @@ ok = "Gewindefräsen: Helix in der Achse, Gewindefräser"
 
 [strategy.rough3d]
 ok = "3D-Schruppen: Ebenen um die Teilsilhouette und in offenen Taschen (B-Rep-Schnitte), adaptiv"
+relief_ok = "3D-Schruppen: Ebenen in Zeilen über dem Netz des Reliefs, Rampen auf der Zeile"
 no_bounds = "3D-Schruppen: Ausdehnung des Features unbekannt"
 axis = "3D-Schruppen: das Feature zeigt nicht zur Spindel (Normale {tilt}° zur Werkzeugachse) — Aufspannung mit passender Werkzeugachse wählen"
 
@@ -2960,6 +2964,7 @@ note = "Seitenplanen: {over} mm Überstand in {levels} Ebenen × {rows} Bahnen, 
 axis = "3D-Schlichten: das Feature zeigt nicht zur Spindel (Normale {tilt}° zur Werkzeugachse) — Aufspannung mit passender Werkzeugachse wählen"
 no_faces = "3D-Schlichten ohne Flächenreferenz"
 ok = "3D-Schlichten (Z-Level + Parallel) auf B-Rep"
+relief_ok = "3D-Schlichten: parallele Zeilen über dem Netz des Reliefs"
 
 [thread]
 series_metric = "metrisch (ISO)"
@@ -4023,6 +4028,7 @@ hole_merged = "Bohrung Ø{d} {kind}{steps}{point}"
 stepped = " (Stufen)"
 planar = "Planfläche F{face}"
 round_slot = "Nut rund R{r} ({length} lang)"
+relief = "Relief ({n} Dreiecke)"
 freeform_one = "Freiform {n} (F{face})"
 freeform_many = "Freiform {n} ({count} Flächen)"
 leftover_one = "Fläche F{face}"

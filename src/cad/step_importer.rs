@@ -218,6 +218,7 @@ impl StepImporter {
                 surface_area,
                 volume,
                 occt_shape,
+                relief: None,
             });
         }
 

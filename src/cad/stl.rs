@@ -51,7 +51,7 @@ pub fn read_stl(path: &Path) -> Result<Mesh, String> {
 /// A binary STL: 80 byte header, count, 50 bytes a triangle. An ASCII file
 /// starts with `solid` and has `facet` in it (some binary headers start
 /// with `solid` too — the size decides then).
-fn is_binary(b: &[u8]) -> bool {
+pub(crate) fn is_binary(b: &[u8]) -> bool {
     if b.len() >= 84 {
         let n = u32::from_le_bytes([b[80], b[81], b[82], b[83]]) as usize;
         if 84 + n * 50 == b.len() {
@@ -64,7 +64,7 @@ fn is_binary(b: &[u8]) -> bool {
     !ascii
 }
 
-fn parse_binary(b: &[u8]) -> Result<Vec<[DVec3; 3]>, String> {
+pub(crate) fn parse_binary(b: &[u8]) -> Result<Vec<[DVec3; 3]>, String> {
     if b.len() < 84 {
         return Err(t!("stl.truncated").into());
     }
@@ -82,7 +82,7 @@ fn parse_binary(b: &[u8]) -> Result<Vec<[DVec3; 3]>, String> {
     Ok(out)
 }
 
-fn parse_ascii(b: &[u8]) -> Result<Vec<[DVec3; 3]>, String> {
+pub(crate) fn parse_ascii(b: &[u8]) -> Result<Vec<[DVec3; 3]>, String> {
     let text = String::from_utf8_lossy(b);
     let mut words = text.split_ascii_whitespace();
     let mut out = Vec::new();
@@ -109,7 +109,7 @@ fn parse_ascii(b: &[u8]) -> Result<Vec<[DVec3; 3]>, String> {
 
 /// Joins corners at the same place (STL stores every triangle on its own)
 /// and drops triangles with a repeated corner.
-fn weld(raw: &[[DVec3; 3]]) -> Mesh {
+pub(crate) fn weld(raw: &[[DVec3; 3]]) -> Mesh {
     const GRID_MM: f64 = 1e-6;
     let key = |p: DVec3| ((p.x / GRID_MM).round() as i64, (p.y / GRID_MM).round() as i64, (p.z / GRID_MM).round() as i64);
     let mut index: HashMap<(i64, i64, i64), u32> = HashMap::new();
@@ -132,7 +132,7 @@ fn weld(raw: &[[DVec3; 3]]) -> Mesh {
 /// Every edge between exactly two triangles, which run along it in opposite
 /// directions (turned so where needed); each closed piece outward (positive
 /// volume).
-fn orient(mesh: &mut Mesh) -> Result<(), String> {
+pub(crate) fn orient(mesh: &mut Mesh) -> Result<(), String> {
     let mut by_edge: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
     for (i, t) in mesh.tris.iter().enumerate() {
         for k in 0..3 {

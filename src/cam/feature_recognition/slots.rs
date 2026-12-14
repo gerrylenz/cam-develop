@@ -628,6 +628,7 @@ mod tests {
             surface_area: 0.0,
             volume: None,
             occt_shape: handle.clone(),
+            relief: None,
         };
         let mut doc = CadDocument {
             source_path: std::path::PathBuf::from("test"),

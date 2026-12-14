@@ -193,6 +193,7 @@ mod tests {
             surface_area: 0.0,
             volume: None,
             occt_shape: handle,
+            relief: None,
         };
         classify_body_surfaces(&mut body).unwrap();
         let g = build_face_graph(&body);

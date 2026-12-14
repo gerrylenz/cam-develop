@@ -1471,6 +1471,7 @@ mod tests {
             surface_area: 0.0,
             volume: None,
             occt_shape: handle,
+            relief: None,
         }
     }
 
@@ -1700,6 +1701,7 @@ mod tests {
             surface_area: 0.0,
             volume: None,
             occt_shape: handle.clone(),
+            relief: None,
         };
         let mut doc = CadDocument {
             source_path: std::path::PathBuf::from("test"),
@@ -1774,6 +1776,7 @@ mod tests {
             volume: None,
             occt_shape: OcctShapeHandle::from_shape(&Shape::box_with_dimensions(1.0, 1.0, 1.0))
                 .unwrap(),
+            relief: None,
         };
         let body = mk_body(vec![face.clone()]);
         let mut ids = IdGenerator::new();
@@ -1887,6 +1890,7 @@ mod tests {
             surface_area: 0.0,
             volume: None,
             occt_shape: OcctShapeHandle::from_shape(&Shape::box_with_dimensions(1.0, 1.0, 1.0)).unwrap(),
+            relief: None,
         };
         let mut ids = IdGenerator::new();
         let mut raw = Vec::new();
@@ -1970,6 +1974,7 @@ mod tests {
             volume: None,
             occt_shape: OcctShapeHandle::from_shape(&Shape::box_with_dimensions(1.0, 1.0, 1.0))
                 .unwrap(),
+            relief: None,
         };
         let mut ids = IdGenerator::new();
         assert!(

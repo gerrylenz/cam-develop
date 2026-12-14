@@ -282,7 +282,8 @@ pub fn evaluate_strategy_with(
             } else if feature.bounds.is_none() {
                 d.push(StrategyVerdict::InsufficientlyChecked, t!("strategy.rough3d.no_bounds"));
             } else {
-                d.push(StrategyVerdict::Suitable, t!("strategy.rough3d.ok"));
+                let ok = if crate::cam::feature_recognition::freeform::is_relief(feature) { t!("strategy.rough3d.relief_ok") } else { t!("strategy.rough3d.ok") };
+                d.push(StrategyVerdict::Suitable, ok);
             }
         }
         // Seitenplanen: a plane parallel to the tool axis, cut with the flank.
@@ -351,10 +352,8 @@ pub fn evaluate_strategy_with(
                     t!("strategy.threed.no_faces"),
                 );
             } else {
-                d.push(
-                    StrategyVerdict::Suitable,
-                    t!("strategy.threed.ok"),
-                );
+                let ok = if crate::cam::feature_recognition::freeform::is_relief(feature) { t!("strategy.threed.relief_ok") } else { t!("strategy.threed.ok") };
+                d.push(StrategyVerdict::Suitable, ok);
             }
         }
     }

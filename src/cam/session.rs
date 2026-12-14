@@ -230,6 +230,52 @@ fn rest3d_top_field(
 pub const REST_COMPARE_TOL_MM: f64 = 0.05;
 /// Cell of the fine guard field of a 3D finishing [mm].
 const FINE_GUARD_CELL_MM: f64 = 0.4;
+/// Cells per axis of a relief's fine guard field at most (a 400 mm relief:
+/// 0.4 mm).
+const RELIEF_GUARD_MAX_CELLS: usize = 1024;
+/// Cell of the field a relief's 3D finishing entries are judged on [mm]
+/// (as the shared field's on a part of some 60 mm: a ball running down
+/// over a crest through its allowance is no plunge there).
+const RELIEF_ENTRY_CELL_MM: f64 = 1.0;
+
+/// Fine field of the stock over a relief job's feature (a cutter and two mm
+/// beyond it), every accepted path replayed on it; `None` for other jobs or
+/// paths from another tool axis. The shared field's cells (the stock over
+/// 64: 6 mm on a 400 mm relief) are wider than the cutters: a cell a pass
+/// ran beside stayed as it was (2026-12-14).
+fn relief_fine_field(
+    job: &crate::cam::toolpath_job::ToolpathJobSpec,
+    stock: &crate::cam::stock::StockBox,
+    frame: &crate::cam::cut_frame::CutFrame,
+    priors: &[(Toolpath, f64, RemovalProfile, DVec3)],
+    cell_mm: f64,
+) -> Option<(HeightField, f64)> {
+    job.relief.as_ref()?;
+    let fb = job.feature.bounds?;
+    if !priors.iter().all(|(_, _, _, a)| a.dot(frame.z) > 1.0 - 1e-9) {
+        return None;
+    }
+    let m = job.tool.diameter + 2.0;
+    let mut sub = stock.aabb;
+    for k in 0..3 {
+        if frame.z[k].abs() > 0.5 {
+            continue;
+        }
+        sub.min[k] = sub.min[k].max(fb.min[k] - m);
+        sub.max[k] = sub.max[k].min(fb.max[k] + m);
+    }
+    let extent = sub.size().max_element();
+    let cells = ((extent / cell_mm).ceil() as usize).clamp(64, RELIEF_GUARD_MAX_CELLS);
+    let step = (extent / cells as f64).max(0.02);
+    let mut local = stock.clone();
+    local.aabb = sub;
+    local.shape = crate::cam::stock::StockShape::Aabb;
+    let mut fine = HeightField::from_stock_in_frame(&local, cells, frame);
+    for (path, r, profile, a) in priors {
+        fine.apply_toolpath_append_with_profile_ex(path, 1.0, *r, step, *profile, Some(*a));
+    }
+    Some((fine, step))
+}
 
 /// M44c — identity of a part-dexel cache entry (part meshes + ray grid).
 #[derive(Debug, Clone, PartialEq)]
@@ -1867,6 +1913,29 @@ impl CamSession {
         );
         // ThreeDFinishing / ThreeDRoughing: ensure brep_path even if Face path already set it.
         if let Some(doc) = doc {
+            // Relief: the mesh where the body stands (scene placement).
+            let mut relief_world: std::collections::HashMap<crate::scene::object_id::BodyId, std::sync::Arc<Vec<[DVec3; 3]>>> =
+                std::collections::HashMap::new();
+            for job in jobs.iter_mut().filter(|j| {
+                matches!(
+                    j.operation_kind,
+                    crate::cam::operations::OperationKind::ThreeDFinishing | crate::cam::operations::OperationKind::ThreeDRoughing
+                )
+            }) {
+                let Some(mesh) = doc.bodies.iter().find(|b| b.id == job.feature.body_id).and_then(|b| b.relief.as_ref()) else {
+                    continue;
+                };
+                let tris = relief_world.entry(job.feature.body_id).or_insert_with(|| {
+                    let world = scene
+                        .objects
+                        .iter()
+                        .find(|o| o.cad_body_id == Some(job.feature.body_id))
+                        .and_then(|o| scene.world_matrix(o.id))
+                        .unwrap_or(glam::DMat4::IDENTITY);
+                    std::sync::Arc::new(mesh.world_triangles(world))
+                });
+                job.relief = Some(tris.clone());
+            }
             for job in &mut jobs {
                 if job.operation_kind == crate::cam::operations::OperationKind::PlasmaCutting {
                     let mut settings = self.tool_library.machine.plasma.clone();
@@ -2323,8 +2392,10 @@ impl CamSession {
             } else {
                 None
             };
+            // A relief: its fine field (generation and guard alike).
+            let relief_fine = plan_stock.as_ref().and_then(|st| relief_fine_field(job, st, &job_frame, &guard_priors, FINE_GUARD_CELL_MM));
             let rest_arg = if use_rest {
-                rest3d_field.as_ref().or(rest_hf.as_ref())
+                relief_fine.as_ref().map(|f| &f.0).or(rest3d_field.as_ref()).or(rest_hf.as_ref())
             } else {
                 None
             };
@@ -2574,6 +2645,18 @@ impl CamSession {
                             crate::cam::engagement_guard::check_toolpath_engagement(&tp, &fine, &params)
                                 .map(|v| v.message_de())
                         }
+                        // Relief (2026-12-14): the shared field's cells (the
+                        // stock over 64, 6 mm on a 400 mm relief) are wider than
+                        // the cutters — a cell a pass ran beside stayed as it was
+                        // and the next ramp there counted as a plunge. Every rule
+                        // on a fine field over the relief, every accepted path
+                        // replayed on it.
+                        Some(_) if relief_fine.is_some() && job.operation_kind == crate::cam::operations::OperationKind::ThreeDRoughing => {
+                            let (fine, step) = relief_fine.as_ref().unwrap();
+                            let mut params = self.guard_params(job, drilling);
+                            params.removal_step = *step;
+                            crate::cam::engagement_guard::check_toolpath_engagement(&tp, fine, &params).map(|v| v.message_de())
+                        }
                         // 3D-Schlichten (accepted 2026-12-08): the shared
                         // field's cells (~1.3 mm) on a steep free-form wall
                         // stand for material up to a millimetre higher than
@@ -2615,7 +2698,15 @@ impl CamSession {
                             // the shared one.
                             use crate::cam::engagement_guard::{GuardRules, check_toolpath_engagement_rules};
                             let shared = self.guard_params(job, drilling);
-                            check_toolpath_engagement_rules(&tp, ghf, &shared, GuardRules::ENTRY)
+                            // A relief: entries on a field of the cells the
+                            // shared one has on a small part (its own cells
+                            // grow with the stock: 6 mm on a 400 mm relief).
+                            let relief_entry = relief_fine_field(job, stock, &job_frame, &guard_priors, RELIEF_ENTRY_CELL_MM);
+                            let mut entry_params = self.guard_params(job, drilling);
+                            if let Some((_, st)) = relief_entry.as_ref() {
+                                entry_params.removal_step = *st;
+                            }
+                            check_toolpath_engagement_rules(&tp, relief_entry.as_ref().map_or(ghf, |f| &f.0), &entry_params, GuardRules::ENTRY)
                                 .or_else(|| check_toolpath_engagement_rules(&tp, &fine, &params, GuardRules::STEPDOWN))
                                 .or_else(|| {
                                     check_toolpath_engagement_rules(&tp, ghf, &shared, GuardRules::STEPDOWN).filter(|v| {

@@ -185,6 +185,14 @@ impl CamEngine {
         let report = recognize_features(doc, &mut self.ids)?;
         // Fill stable keys from face local indices.
         let mut features = report.features.clone();
+        // Relief: one free-form feature of the mesh instead of the faces of
+        // the box round it.
+        for body in doc.bodies.iter().filter(|b| b.relief.is_some()) {
+            features.retain(|f| f.body_id != body.id);
+            if let Some(f) = crate::cam::feature_recognition::freeform::relief_feature(&mut self.ids, body) {
+                features.push(f);
+            }
+        }
         // 3+1: pockets, slots, bosses and chamfers from the other directions
         // the rotary axis turns up (accepted 2026-12-06); 3-axis: nothing.
         let mut turned_note = None;
@@ -1016,11 +1024,12 @@ impl CamEngine {
         } else if strategy == OperationKind::ThreeDFinishing {
             let setup = self.selected_setup;
             for &fid in features {
+                let relief = self.features.iter().any(|f| f.id == fid && crate::cam::feature_recognition::freeform::is_relief(f));
                 let oid = self.add_operation(fid, strategy, None, setup);
                 if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
                     op.rough_finish = crate::cam::operations::RoughFinish::Finish;
                     op.strategy_notes = vec![
-                        t!("engine.finish3d_note").into(),
+                        if relief { t!("engine.finish3d_relief_note") } else { t!("engine.finish3d_note") }.into(),
                         t!("engine.finish3d_no_roughing").into(),
                     ];
                 }

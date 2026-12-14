@@ -2552,6 +2552,31 @@ fn playback_continues_with_the_next_operation() {
     assert!(s.cam.playback.playing);
 }
 
+/// 2026-12-14: Play (Space) from another tab opens the Simulation tab;
+/// leaving it stops a running playback where it is.
+#[test]
+fn playback_stops_when_the_simulation_tab_is_left() {
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    s.ribbon_tab = RibbonTab::Planen;
+    assert_eq!(run(&mut s, "sim.play_pause").0, Dispatch::Ran);
+    assert!(s.cam.playback.playing);
+    assert_eq!(s.ribbon_tab, RibbonTab::Simulation);
+    commands::stop_playback_off_simulation(&mut s);
+    assert!(s.cam.playback.playing, "stays on in its tab");
+    s.cam.playback.progress = 0.4;
+    s.ribbon_tab = RibbonTab::Export;
+    commands::stop_playback_off_simulation(&mut s);
+    assert!(!s.cam.playback.playing);
+    assert!((s.cam.playback.progress - 0.4).abs() < 1e-9, "stops where it is");
+}
+
 /// After a pause (seek rebuild) the rest material is shown again: what was
 /// removed stays visible.
 #[test]
@@ -2917,4 +2942,74 @@ fn a_rubber_band_on_a_tube_takes_the_near_side() {
     let names: Vec<String> = fs.iter().map(|f| format!("{} @ {:.1?}", f.name, f.position)).collect();
     assert!(fs.iter().any(|f| f.kind == crate::cam::feature::FeatureKind::Hole && (f.position.x - 170.0).abs() < 1e-3), "the side's hole: {names:?}");
     assert!(fs.iter().all(|f| f.position.z < 19.0), "nothing of the top: {names:?}");
+}
+
+/// 2026-12-14: an open free-form STL (a dome of facets without underside)
+/// loads as a relief: one free-form feature, roughed and finished from
+/// above on its mesh; the finishing never cuts below the surface.
+#[test]
+fn an_open_stl_relief_is_roughed_and_finished_on_its_mesh() {
+    use glam::DVec3;
+    let dir = tempfile::tempdir().unwrap();
+    let stl = dir.path().join("kuppel.stl");
+    let h = |x: f64, y: f64| 2.0 + 8.0 * (1.0 - (x * x + y * y) / 900.0).max(0.0);
+    let (n, half) = (40usize, 30.0);
+    let mut raw = Vec::new();
+    let p = |x: f64, y: f64| DVec3::new(x, y, h(x, y));
+    for i in 0..n {
+        for j in 0..n {
+            let d = 2.0 * half / n as f64;
+            let (x0, y0) = (-half + d * i as f64, -half + d * j as f64);
+            raw.push([p(x0, y0), p(x0 + d, y0), p(x0 + d, y0 + d)]);
+            raw.push([p(x0, y0), p(x0 + d, y0 + d), p(x0, y0 + d)]);
+        }
+    }
+    crate::cad::relief::write_binary_stl(&stl, &crate::cad::stl::weld(&raw)).unwrap();
+    assert!(crate::cad::stl::stl_to_step(&stl, &crate::cad::stl::step_path(&stl)).is_err(), "open: no solid");
+    let step = crate::cad::relief::step_path(&stl);
+    crate::cad::relief::stl_to_relief(&stl, &step).unwrap();
+    let mut s = headless_state();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+    s.apply_import(doc, scene, None);
+    let feats: Vec<_> = s.cam_engine.features.iter().map(|f| (f.name.clone(), f.kind)).collect();
+    assert_eq!(feats.len(), 1, "{feats:?}");
+    assert_eq!(feats[0].1, crate::cam::feature::FeatureKind::Freeform, "{feats:?}");
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    use crate::cam::OperationKind as K;
+    let kinds: Vec<K> = s.cam_engine.operations.iter().map(|o| o.kind).collect();
+    assert!(kinds.contains(&K::ThreeDRoughing) && kinds.contains(&K::ThreeDFinishing), "{kinds:?} · {}", s.status);
+    // Their notes name the mesh, not B-Rep sections.
+    for o in &s.cam_engine.operations {
+        assert!(o.strategy_notes.iter().all(|n| !n.contains("B-Rep") && !n.contains("B-rep")), "{}: {:?}", o.name, o.strategy_notes);
+    }
+    let t0 = std::time::Instant::now();
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    eprintln!("paths {:?}", t0.elapsed());
+    // The part where it stands now (placed on the table).
+    let world = {
+        let doc = s.document.as_ref().unwrap();
+        let body = &doc.bodies[0];
+        let m = s
+            .scene
+            .objects
+            .iter()
+            .find(|o| o.cad_body_id == Some(body.id))
+            .and_then(|o| s.scene.world_matrix(o.id))
+            .unwrap_or(glam::DMat4::IDENTITY);
+        body.relief.as_ref().unwrap().world_triangles(m)
+    };
+    let map = crate::cam::threed_finishing::top_map::TopMap::from_triangles(&world).unwrap();
+    for o in &s.cam_engine.operations {
+        let tp = o.toolpath_id.and_then(|id| s.cam.toolpaths.get(&id));
+        eprintln!("{} {:?}: {:?} points · {:?}", o.name, o.kind, tp.map(|t| t.points.len()), o.strategy_notes);
+        let tp = tp.unwrap_or_else(|| panic!("{}: {:?}", o.name, o.strategy_notes));
+        let tool = &s.cam.tools[&o.tool_id.unwrap()];
+        let (r, rc) = (tool.diameter * 0.5, if tool.kind == crate::cam::tool::ToolKind::BallMill { tool.diameter * 0.5 } else { tool.corner_radius });
+        for p in &tp.points {
+            if let Some(z) = map.drop_cutter(p.position.x, p.position.y, r, rc) {
+                assert!(p.position.z >= z - 0.02, "{}: below the surface at {:?} (surface {z})", o.name, p.position);
+            }
+        }
+    }
 }

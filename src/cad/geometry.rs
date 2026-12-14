@@ -100,6 +100,10 @@ pub struct CadBody {
     pub volume: Option<f64>,
     /// Exact B-Rep for this body (solid / shell) — not replaced by meshes.
     pub(crate) occt_shape: OcctShapeHandle,
+    /// Relief (an STL machined on its height map): the mesh; the B-Rep is
+    /// then only a box round it. See [`crate::cad::relief`].
+    #[serde(skip)]
+    pub relief: Option<std::sync::Arc<crate::cad::relief::ReliefMesh>>,
 }
 
 /// Exact B-Rep surface class from OCCT `DynamicType` (Prompt 8 / Phase 47).

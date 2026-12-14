@@ -97,7 +97,7 @@ fn retract_z(job: &ToolpathJobSpec) -> f64 {
 }
 
 /// Retract clears islands and stock top above the face plane.
-fn retract_z_with_stock(job: &ToolpathJobSpec, z_top: f64) -> f64 {
+pub(crate) fn retract_z_with_stock(job: &ToolpathJobSpec, z_top: f64) -> f64 {
     retract_z(job).max(z_top + clearance(job))
 }
 

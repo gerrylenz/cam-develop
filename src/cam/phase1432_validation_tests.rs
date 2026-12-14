@@ -110,6 +110,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
         face_floor_at_plane: false,
         geometry_snapshot: None,
         face_pattern: Default::default(),
+        relief: None,
         face_rough_job: None,
         chamfer: Default::default(),
         thread: Default::default(),

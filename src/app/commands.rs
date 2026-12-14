@@ -590,15 +590,29 @@ fn r_export_program_setup(s: &mut AppState, ctx: &mut CommandCtx) {
 }
 
 // Playback / transport (ribbon + keyboard; `refresh_after_jump` as before).
+/// Stop a running playback where it is (the remaining-stock mesh catches
+/// up, it is skipped while playing).
+pub(crate) fn pause_playback(s: &mut AppState) {
+    s.cam.playback.playing = false;
+    s.cam.rebuild_heightfield(false);
+    refresh_after_jump(s);
+    s.status = t!("commands.pause").into();
+}
+
+/// A running playback stops when the Simulation tab is left.
+pub(crate) fn stop_playback_off_simulation(s: &mut AppState) {
+    if s.cam.playback.playing && s.ribbon_tab != crate::app::state::RibbonTab::Simulation {
+        pause_playback(s);
+    }
+}
+
 fn r_sim_play_pause(s: &mut AppState, _: &mut CommandCtx) {
     if s.cam.playback.playing {
-        s.cam.playback.playing = false;
-        // Catch up remaining-stock mesh after play (skipped while playing).
-        s.cam.rebuild_heightfield(false);
-        refresh_after_jump(s);
-        s.status = t!("commands.pause").into();
+        pause_playback(s);
     } else {
         s.cam.playback.play();
+        // Played (Space) from another tab: the simulation shows it.
+        s.ribbon_tab = crate::app::state::RibbonTab::Simulation;
         s.status = t!("commands.play").into();
     }
 }

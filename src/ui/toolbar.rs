@@ -652,10 +652,12 @@ fn command_section(
         .iter()
         .zip(tips.iter())
         .map(|(c, tip)| {
+            // Play turns into Pause while the simulation runs.
+            let pause = c.id == "sim.play_pause" && state.cam.playback.playing;
             (
                 c.icon,
-                crate::ui::svg_icons::for_command(c.id),
-                c.short_in(state),
+                if pause { Some("pause") } else { crate::ui::svg_icons::for_command(c.id) },
+                if pause { crate::i18n::tr("cmd.sim.play_pause.short_pause") } else { c.short_in(state) },
                 (c.available)(state, importing).is_ok(),
                 tip.as_str(),
             )

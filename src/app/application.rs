@@ -1439,6 +1439,7 @@ impl CamApplication {
                 // M43c screenshot automation: play on from the seek position.
                 if std::env::var("CAM_DEVELOP_AUTOPLAY").is_ok_and(|v| v == "1") {
                     self.state.cam.playback.playing = true;
+                    self.state.ribbon_tab = crate::app::state::RibbonTab::Simulation;
                     eprintln!("cam-develop: autoplay from {p:.2}");
                 }
             }
@@ -1619,15 +1620,35 @@ impl CamApplication {
         self.import_rx = Some(rx);
         thread::spawn(move || {
             let step = crate::cad::stl::step_path(&stl);
-            let msg = match crate::cad::stl::stl_to_step(&stl, &step) {
-                Ok(sum) => match import_worker::import_via_subprocess_posed(&step, tolerance, None) {
+            // No solid of a few faces (open, or free-form with thousands of
+            // facets): a relief, machined from above on its mesh.
+            let made = match crate::cad::stl::stl_to_step(&stl, &step) {
+                Ok(sum) => Ok((
+                    step,
+                    t!("stl.summary", triangles = sum.triangles, planes = sum.planes, cylinders = sum.cylinders).to_string(),
+                )),
+                Err(e) => {
+                    let relief = crate::cad::relief::step_path(&stl);
+                    match crate::cad::relief::stl_to_relief(&stl, &relief) {
+                        Ok(sum) => Ok((
+                            relief,
+                            t!(
+                                "stl.relief_summary",
+                                triangles = sum.triangles,
+                                x = format!("{:.1}", sum.size.x),
+                                y = format!("{:.1}", sum.size.y),
+                                z = format!("{:.1}", sum.size.z),
+                                why = e
+                            )
+                            .to_string(),
+                        )),
+                        Err(_) => Err(e),
+                    }
+                }
+            };
+            let msg = match made {
+                Ok((step, info)) => match import_worker::import_via_subprocess_posed(&step, tolerance, None) {
                     Ok((document, scene, duration)) => {
-                        let info = t!(
-                            "stl.summary",
-                            triangles = sum.triangles,
-                            planes = sum.planes,
-                            cylinders = sum.cylinders
-                        );
                         ImportMsg::Done { document, scene, duration, path: step, info: Some(info) }
                     }
                     Err(err) => ImportMsg::Failed { message: err.to_string() },
@@ -2053,6 +2074,8 @@ impl CamApplication {
     }
 
     fn frame_playback(&mut self, ctx: &egui::Context) {
+        // Leaving the Simulation tab stops a running playback.
+        crate::app::commands::stop_playback_off_simulation(&mut self.state);
         // Playback dt from wall clock — egui stable_dt is often 0 when we only
         // `request_repaint()` (tool then never advances; scrub still works).
         let now = Instant::now();

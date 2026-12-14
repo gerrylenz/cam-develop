@@ -200,6 +200,7 @@ mod tests {
             surface_area: 0.0,
             volume: None,
             occt_shape: OcctShapeHandle::from_shape(&shape).unwrap(),
+            relief: None,
         };
         enrich_body_topology(&mut body).unwrap();
         let circ = body
@@ -339,6 +340,7 @@ mod tests {
             surface_area: 0.0,
             volume: None,
             occt_shape: handle.clone(),
+            relief: None,
         };
         let mut doc = CadDocument {
             source_path: "t".into(),
@@ -432,6 +434,7 @@ mod tests {
             surface_area: 0.0,
             volume: None,
             occt_shape: OcctShapeHandle::from_shape(&shape).unwrap(),
+            relief: None,
         };
         classify_body_surfaces(&mut body).unwrap();
         enrich_body_topology(&mut body).unwrap();
@@ -492,6 +495,7 @@ mod tests {
             surface_area: 0.0,
             volume: None,
             occt_shape: OcctShapeHandle::from_shape(&shape).unwrap(),
+            relief: None,
         };
         enrich_body_topology(&mut body).unwrap();
         let e = body

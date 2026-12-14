@@ -52,7 +52,7 @@ const SIMPLIFY_MM: f64 = 0.01;
 pub(crate) const STEP_LEVEL_SHARE: f64 = 1.0 / 3.0;
 
 /// Smallest distance between two intermediate levels [mm].
-const MIN_STEP_LEVEL_MM: f64 = 0.1;
+pub(crate) const MIN_STEP_LEVEL_MM: f64 = 0.1;
 
 /// Step material below this area is left [mm²].
 const MIN_STEP_AREA_MM2: f64 = 0.05;
@@ -60,6 +60,8 @@ const MIN_STEP_AREA_MM2: f64 = 0.05;
 /// Rings keep this much more than the tool radius off a terrace (its
 /// keep-out is the terrace grown by the radius) [mm].
 const STEP_RING_PAD_MM: f64 = 0.05;
+/// Run of an entry ramp per mm of descent (flatter than the guard's 1:4).
+const ENTRY_RAMP_RUN: f64 = 4.2;
 
 /// Terraces are closed by the tool radius plus this [mm]: a concave arc
 /// of exactly the radius grown by the radius would end in a point.
@@ -122,7 +124,7 @@ pub(crate) fn pick_tool(tools: &[crate::cam::tool::CuttingToolSpec], depth: f64)
 /// heights of flat faces plus the allowance — a level each, so no stock
 /// thicker than the allowance stays on a flat (the levels below them follow
 /// one stepdown apart again).
-fn levels(z_top: f64, z_final: f64, sd: f64, extra: &[f64]) -> Vec<f64> {
+pub(crate) fn levels(z_top: f64, z_final: f64, sd: f64, extra: &[f64]) -> Vec<f64> {
     let mut stops: Vec<f64> =
         extra.iter().copied().filter(|e| *e > z_final + 1e-3 && *e < z_top - 1e-3).collect();
     stops.push(z_final);
@@ -327,7 +329,7 @@ fn terraces(
 
 /// The levels `lv` (from the stock top down) with intermediate levels
 /// between each two, at most `fine` apart; `true`: a level of `lv`.
-fn with_intermediate(lv: &[f64], fine: f64) -> Vec<(f64, bool)> {
+pub(crate) fn with_intermediate(lv: &[f64], fine: f64) -> Vec<(f64, bool)> {
     let Some(&first) = lv.first() else {
         return Vec::new();
     };
@@ -564,6 +566,10 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
             continue;
         }
         let z = st.z;
+        // The part at this level: no tool centre within a radius of its
+        // terrace (an entry run to a piece went straight through it).
+        let part = if st.terrace.is_empty() { Vec::new() } else { ad::offset(&st.terrace, r + 0.02, true) };
+        let off_part = |q: (f64, f64)| part.iter().filter(|ring| super::region::point_in_poly(q.0, q.1, ring)).count() % 2 == 0;
         let sets = step_rings(&st.terrace, &st.below, r, so);
         for set in sets.iter().skip(1) {
             for ring in set {
@@ -638,7 +644,10 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
                     };
                     let descent_ok = |hf: &HeightField, e: (f64, f64)| {
                         allowed(e)
-                            && material_top(hf, e, r).is_none_or(|t| t <= z + 1e-3)
+                            && off_part(e)
+                            // A cell wider than the disk: the guard's field
+                            // resolves the edge of a cut differently.
+                            && material_top(hf, e, r + cell).is_none_or(|t| t <= z + 1e-3)
                             && crate::cam::engagement_guard::straight_descent_free(hf, DVec3::new(e.0, e.1, z), r, clearance)
                             && (on_field(hf, e) || material_top(hf, e, r + clearance).is_none_or(|t| t <= z + 1e-3))
                     };
@@ -648,7 +657,9 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
                         (0..=n).all(|i| {
                             let t = i as f64 / n as f64;
                             let q = (e.0 + (q0.0 - e.0) * t, e.1 + (q0.1 - e.1) * t);
-                            allowed(q) && material_top(hf, q, (r - shrink).max(0.0)).is_none_or(|top| top <= z + sd)
+                            allowed(q)
+                                && off_part(q)
+                                && material_top(hf, q, (r - shrink).max(0.0)).is_none_or(|top| top <= z + sd)
                         })
                     };
                     let entry = if descent_ok(&hf, q0) {
@@ -679,7 +690,18 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
                     let start = b.points.len();
                     b.rapid_local(at(e, retract));
                     b.rapid_local(at(e, (z + 1.0).min(retract)));
-                    b.feed_local(at(e, z));
+                    // Beside the piece: down along the checked way to it
+                    // (at most 1:4 where it is long enough) — the guard's
+                    // field may still see a little material at the entry.
+                    let (dx, dy) = (q0.0 - e.0, q0.1 - e.1);
+                    let run = dx.hypot(dy);
+                    if run > 1e-6 {
+                        let h = (z + 1.0).min(retract) - z;
+                        let l = (ENTRY_RAMP_RUN * h).min(run);
+                        b.feed_local(at((e.0 + dx * l / run, e.1 + dy * l / run), z));
+                    } else {
+                        b.feed_local(at(e, z));
+                    }
                     for q in &piece {
                         b.feed_local(at(*q, z));
                     }
@@ -933,6 +955,7 @@ mod tests {
             face_floor_at_plane: false,
             geometry_snapshot: None,
             face_pattern: Default::default(),
+            relief: None,
             face_rough_job: None,
             chamfer: Default::default(),
             thread: Default::default(),

@@ -16,6 +16,7 @@ pub(crate) mod side_facing;
 mod wrapping;
 pub mod profile_turning;
 mod strategies;
+mod relief;
 
 pub(crate) use region::{
     feature_silhouette_cut_xy, offset_region, polygon_aabb, stock_silhouette_cut_xy,
@@ -1224,7 +1225,7 @@ fn generate_with_rest_ex_mode(
     // 3D-Schruppen: the stock clearing of a prepared job (stock outline at
     // the floor, the part's terraces as obstacles with their heights).
     let prepared;
-    let job = if job.operation_kind == OperationKind::ThreeDRoughing {
+    let job = if job.operation_kind == OperationKind::ThreeDRoughing && job.relief.is_none() {
         prepared = Some(rough3d::prepare(job)?);
         &prepared.as_ref().expect("prepared").job
     } else {
@@ -1295,6 +1296,8 @@ fn generate_with_rest_ex_mode(
         OperationKind::Chamfering => chamfer_pass(job, &mut b)?,
         OperationKind::ThreadMilling => thread_mill(job, &mut b)?,
         OperationKind::Engraving => engraving::engraving(job, &mut b)?,
+        // Relief: levels of rows over its mesh (no B-Rep sections).
+        OperationKind::ThreeDRoughing if job.relief.is_some() => relief::rough(job, &mut b, rest)?,
         OperationKind::ThreeDRoughing => {
             let p = prepared.as_ref().ok_or(ToolpathGenError::InvalidGeometry)?;
             // The levels: the adaptive clearing with their terraces only.
@@ -1308,6 +1311,8 @@ fn generate_with_rest_ex_mode(
                 b.notes.push(t!("rough3d.steps_left", n = left).into());
             }
         }
+        // Relief: rows over its mesh's height map (the B-Rep is a box).
+        OperationKind::ThreeDFinishing if job.relief.is_some() => relief::finish(job, &mut b, rest)?,
         OperationKind::ThreeDFinishing => {
             // Handled below via dedicated generator (needs B-Rep path).
             return generate_threed_finishing_job(job, id);
@@ -1750,6 +1755,7 @@ mod tests {
             face_floor_at_plane: false,
             geometry_snapshot: None,
             face_pattern: Default::default(),
+            relief: None,
             face_rough_job: None,
             chamfer: Default::default(),
             thread: Default::default(),

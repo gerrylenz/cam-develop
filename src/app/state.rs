@@ -772,7 +772,9 @@ impl AppState {
     /// Finish an import (GUI worker or in-process): new model, pose,
     /// feature recognition (STEP threads in file coordinates through the
     /// pose), then onto the table middle. Returns the status additions.
-    pub fn apply_import(&mut self, document: CadDocument, scene: Scene, pose: Option<glam::DMat4>) -> String {
+    pub fn apply_import(&mut self, mut document: CadDocument, mut scene: Scene, pose: Option<glam::DMat4>) -> String {
+        // A relief STEP: its mesh, placed like the box.
+        crate::cad::relief::attach(&mut document, &mut scene, pose.unwrap_or(glam::DMat4::IDENTITY));
         self.replace_model(document, scene);
         self.model_pose = pose.unwrap_or(glam::DMat4::IDENTITY);
         self.cam_engine.step_pose = pose;
@@ -1156,7 +1158,8 @@ impl AppState {
 
     /// Drop previous document/scene so GPU + CAD memory can be reclaimed.
     /// Clears model-derived CAM (stock, bahnen, plan/features); keeps tool library.
-    pub fn replace_model(&mut self, document: CadDocument, scene: Scene) {
+    pub fn replace_model(&mut self, mut document: CadDocument, mut scene: Scene) {
+        crate::cad::relief::attach(&mut document, &mut scene, glam::DMat4::IDENTITY);
         self.document = None;
         self.scene = Scene::new();
         self.removed_stock = None;

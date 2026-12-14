@@ -2098,7 +2098,8 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             fin.approach = cut_approach;
             fin.name = t!("planning.op_name", op = OperationKind::ThreeDFinishing.label(), feature = feat.name);
             fin.rough_finish = RoughFinish::Finish;
-            fin.strategy_notes = vec![t!("engine.finish3d_note").into()];
+            let note = if crate::cam::feature_recognition::freeform::is_relief(feat) { t!("engine.finish3d_relief_note") } else { t!("engine.finish3d_note") };
+            fin.strategy_notes = vec![note.into()];
             match ball.and_then(|tid| input.tools.iter().find(|t| t.id == tid)) {
                 Some(tool) => apply_tool_defaults(&mut fin, tool),
                 None => {

@@ -82,6 +82,17 @@ impl TopMap {
         Some(m)
     }
 
+    /// Local XY extent of the map (x0, y0, x1, y1) and its cell size.
+    pub fn extent(&self) -> (f64, f64, f64, f64, f64) {
+        (self.x0, self.y0, self.x0 + self.nx as f64 * self.cell, self.y0 + self.ny as f64 * self.cell, self.cell)
+    }
+
+    /// Highest point of the part (local Z), `None` for an empty map.
+    pub fn top(&self) -> Option<f64> {
+        let t = self.z.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        t.is_finite().then_some(t)
+    }
+
     fn index(&self, x: f64, y: f64) -> Option<usize> {
         let i = ((x - self.x0) / self.cell).floor();
         let j = ((y - self.y0) / self.cell).floor();

@@ -1043,6 +1043,7 @@ mod tests {
             surface_area: 0.0,
             volume: None,
             occt_shape: handle,
+            relief: None,
         }
     }
 

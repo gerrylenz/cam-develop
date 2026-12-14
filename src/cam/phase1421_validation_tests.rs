@@ -484,6 +484,7 @@ mod phase1421 {
             face_floor_at_plane: false,
             geometry_snapshot: None,
             face_pattern: Default::default(),
+            relief: None,
             face_rough_job: None,
             chamfer: Default::default(),
             thread: Default::default(),

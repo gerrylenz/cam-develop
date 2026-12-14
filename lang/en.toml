@@ -755,6 +755,7 @@ bad_border = "The border of a face in the mesh is not closed."
 write_failed = "STEP from the STL file not written: {e}"
 making = "Turning the STL into a solid: {path}"
 summary = "STL: {triangles} triangles → {planes} planes, {cylinders} cylinders"
+relief_summary = "STL loaded as a relief ({why}): {triangles} triangles, {x} × {y} × {z} mm — 3D roughing and 3D finishing from above on the mesh"
 failed = "STL not imported: {e}"
 
 [dxf]
@@ -1237,6 +1238,7 @@ short = "Report"
 [cmd."sim.play_pause"]
 label = "Play / pause"
 short = "Play"
+short_pause = "Pause"
 key = "Space"
 
 [cmd."sim.start"]
@@ -2331,6 +2333,7 @@ chamfer_on = "Chamfer on {name}"
 manual_name = "Manual — {kind}"
 mark_feature = "Select a feature"
 finish3d_note = "3D finishing: Z-level (steep) + parallel (flat) on the B-rep"
+finish3d_relief_note = "3D finishing: parallel rows over the relief's mesh, the cutter dropped onto it"
 finish3d_no_roughing = "Roughing before it is not planned automatically"
 rough3d_note = "3D roughing: levels down to the lowest point of the surface, the allowance for the 3D finishing stays"
 scoped_plan_done = "{strategy}: {n} operations for {names} ({replaced} replaced)"
@@ -2876,6 +2879,7 @@ ok = "Thread milling: helix along the axis, thread mill"
 
 [strategy.rough3d]
 ok = "3D roughing: levels around the part silhouette and in open pockets (B-rep sections), adaptive"
+relief_ok = "3D roughing: levels in rows over the relief's mesh, ramps on the row"
 no_bounds = "3D roughing: extent of the feature unknown"
 axis = "3D roughing: the feature does not face the spindle (normal {tilt}° to the tool axis) — choose a setup with a matching tool axis"
 
@@ -2960,6 +2964,7 @@ note = "Side facing: {over} mm overhang in {levels} levels × {rows} rows, {dept
 axis = "3D finishing: the feature does not face the spindle (normal {tilt}° to the tool axis) — choose a setup with a matching tool axis"
 no_faces = "3D finishing without a face reference"
 ok = "3D finishing (Z-level + parallel) on B-Rep"
+relief_ok = "3D finishing: parallel rows over the relief's mesh"
 
 [thread]
 series_metric = "metric (ISO)"
@@ -4023,6 +4028,7 @@ hole_merged = "Hole Ø{d} {kind}{steps}{point}"
 stepped = " (stepped)"
 planar = "Face F{face}"
 round_slot = "Round slot R{r} ({length} long)"
+relief = "Relief ({n} triangles)"
 freeform_one = "Free-form {n} (F{face})"
 freeform_many = "Free-form {n} ({count} faces)"
 leftover_one = "Face F{face}"

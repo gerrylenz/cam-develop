@@ -204,6 +204,11 @@ pub struct ToolpathJobSpec {
     /// Planfräsen: path pattern.
     #[serde(default)]
     pub face_pattern: crate::cam::operations::FacePattern,
+    /// Relief (3D roughing / finishing): the part's triangles in world
+    /// coordinates — the height map is built from them, not from the B-Rep
+    /// (a box round the mesh). Set by the session.
+    #[serde(skip)]
+    pub relief: Option<std::sync::Arc<Vec<[glam::DVec3; 3]>>>,
     /// Planfräsen: the job of its roughing layers — this job with the region
     /// Stock-Räumen bound to the face would clear (M35: hull of the body
     /// footprint on the outermost face) and kind Stock-Räumen (low islands
@@ -289,6 +294,7 @@ impl ToolpathJobSpec {
             threed_finish: None,
             face_floor_at_plane: false,
             face_pattern: op.face_pattern,
+            relief: None,
             face_rough_job: None,
             chamfer: op.chamfer,
             thread: op.thread,
