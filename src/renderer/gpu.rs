@@ -42,6 +42,9 @@ struct GpuMesh {
     /// M39: B-Rep edge segments (instances of `pipeline_edges`); `None` → triangle wireframe.
     edge_instances: Option<wgpu::Buffer>,
     edge_instance_count: u32,
+    /// Further parts of a mesh larger than one buffer may be (vertex,
+    /// index, index count), drawn shaded after the first.
+    parts: Vec<(wgpu::Buffer, wgpu::Buffer, u32)>,
 }
 
 /// CPU→GPU upload decision for a scene mesh (Phase 10.4).
@@ -56,6 +59,37 @@ pub enum MeshGpuUploadPlan {
 }
 
 /// Decide whether a CPU mesh may be uploaded. Independent of wgpu device.
+/// The mesh in parts whose vertex and index buffers each stay within
+/// `max_bytes` (triangles in order, each part's vertices renumbered);
+/// `None` when it fits as it is.
+fn split_for_buffers(verts: &[GpuVertex], indices: &[u32], max_bytes: u64) -> Option<Vec<(Vec<GpuVertex>, Vec<u32>)>> {
+    let vb = std::mem::size_of::<GpuVertex>() as u64;
+    if (verts.len() as u64) * vb <= max_bytes && (indices.len() as u64) * 4 <= max_bytes {
+        return None;
+    }
+    // Three new vertices a triangle at most: a part of this many triangles
+    // fits either way.
+    let per = ((max_bytes / (3 * vb)).min(max_bytes / 12) as usize).max(1);
+    let mut map = vec![u32::MAX; verts.len()];
+    let mut out = Vec::new();
+    for tris in indices.chunks(per * 3) {
+        let (mut v, mut i) = (Vec::new(), Vec::with_capacity(tris.len()));
+        for &k in tris {
+            let slot = &mut map[k as usize];
+            if *slot == u32::MAX {
+                *slot = v.len() as u32;
+                v.push(verts[k as usize]);
+            }
+            i.push(*slot);
+        }
+        for &k in tris {
+            map[k as usize] = u32::MAX;
+        }
+        out.push((v, i));
+    }
+    Some(out)
+}
+
 pub fn plan_mesh_gpu_upload(
     vertex_count: usize,
     index_count: usize,
@@ -556,27 +590,37 @@ impl CadGpuRenderer {
                     }
                 }
             }
-            let lines = triangle_edge_lines(&mesh.indices);
             let verts = to_gpu_vertices_colored(
                 &mesh.vertices,
                 &mesh.normals,
                 scene.mesh_colors.get(&id).map(|c| c.as_slice()),
             );
             use wgpu::util::DeviceExt;
-            let vertex = self
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            // A mesh larger than one buffer may be (the live rest of a
+            // 400 mm relief: 300 MB of vertices, the device takes 256 MB and
+            // wgpu aborts the app) goes up in parts; no triangle wireframe.
+            let max_bytes = self.device.limits().max_buffer_size;
+            let chunks = split_for_buffers(&verts, &mesh.indices, max_bytes);
+            let lines = if chunks.is_some() { Vec::new() } else { triangle_edge_lines(&mesh.indices) };
+            let lines = if (lines.len() * 4) as u64 > max_bytes { Vec::new() } else { lines };
+            let mut buffers: Vec<(wgpu::Buffer, wgpu::Buffer, u32)> = Vec::new();
+            let whole = [(verts, mesh.indices.clone())];
+            for (v, i) in chunks.as_deref().unwrap_or(&whole) {
+                let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("mesh-v"),
-                    contents: bytemuck::cast_slice(&verts),
+                    contents: bytemuck::cast_slice(v),
                     usage: wgpu::BufferUsages::VERTEX,
                 });
-            let index = self
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                let ib = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("mesh-i"),
-                    contents: bytemuck::cast_slice(&mesh.indices),
+                    contents: bytemuck::cast_slice(i),
                     usage: wgpu::BufferUsages::INDEX,
                 });
+                buffers.push((vb, ib, i.len() as u32));
+            }
+            let mut buffers = buffers.into_iter();
+            let (vertex, index, first_count) = buffers.next().expect("one part at least");
+            let parts: Vec<_> = buffers.collect();
             let line_index = if lines.is_empty() {
                 None
             } else {
@@ -612,10 +656,11 @@ impl CadGpuRenderer {
                     vertex,
                     index,
                     line_index,
-                    index_count: mesh.indices.len() as u32,
+                    index_count: first_count,
                     line_count: lines.len() as u32,
                     edge_instances,
                     edge_instance_count: edges.len() as u32,
+                    parts,
                 },
             );
             self.mesh_buffer_creates += 1;
@@ -1002,6 +1047,15 @@ impl CadGpuRenderer {
                     pass.set_pipeline(&self.pipeline_shaded);
                     pass.set_index_buffer(gpu.index.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..gpu.index_count, 0, 0..1);
+                    for (v, i, n) in &gpu.parts {
+                        pass.set_vertex_buffer(0, v.slice(..));
+                        pass.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..*n, 0, 0..1);
+                        draw_calls += 1;
+                    }
+                    if !gpu.parts.is_empty() {
+                        pass.set_vertex_buffer(0, gpu.vertex.slice(..));
+                    }
                     slot += 1;
                     draw_calls += 1;
                 }
@@ -1311,4 +1365,36 @@ fn nice_grid_step(raw: f64) -> f64 {
         10.0
     };
     nice * base
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    #[test]
+    fn a_mesh_over_the_buffer_limit_goes_up_in_parts_that_fit() {
+        // A strip of 1000 triangles; a "device" taking 40 vertices a buffer.
+        let n = 1000usize;
+        let verts: Vec<GpuVertex> = (0..n + 2)
+            .map(|k| GpuVertex { position: [k as f32, (k % 2) as f32, 0.0], normal: [0.0, 0.0, 1.0], color: [1.0; 4] })
+            .collect();
+        let indices: Vec<u32> = (0..n as u32).flat_map(|k| [k, k + 1, k + 2]).collect();
+        let max = 40 * std::mem::size_of::<GpuVertex>() as u64;
+        let parts = split_for_buffers(&verts, &indices, max).expect("split");
+        assert!(parts.len() > 1);
+        let mut tris = 0;
+        for (v, i) in &parts {
+            assert!((v.len() * std::mem::size_of::<GpuVertex>()) as u64 <= max);
+            assert!((i.len() * 4) as u64 <= max);
+            assert!(i.iter().all(|&k| (k as usize) < v.len()));
+            tris += i.len() / 3;
+        }
+        assert_eq!(tris, n);
+        // Each triangle keeps its corners.
+        let (v, i) = &parts[1];
+        let k0 = (parts[0].1.len() / 3) as f32;
+        assert_eq!(v[i[0] as usize].position[0], k0);
+        // Small enough: as it is.
+        assert!(split_for_buffers(&verts, &indices, u64::MAX).is_none());
+    }
 }
