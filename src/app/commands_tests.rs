@@ -2974,6 +2974,12 @@ fn an_open_stl_relief_is_roughed_and_finished_on_its_mesh() {
     let feats: Vec<_> = s.cam_engine.features.iter().map(|f| (f.name.clone(), f.kind)).collect();
     assert_eq!(feats.len(), 1, "{feats:?}");
     assert_eq!(feats[0].1, crate::cam::feature::FeatureKind::Freeform, "{feats:?}");
+    // Marked, the mesh lights up — not the box's top face over it.
+    let face = s.cam_engine.features[0].face_ids[0];
+    let marking = s.scene.render_meshes.values().find(|m| m.cad_face_id == Some(face)).expect("marking mesh");
+    let relief = s.document.as_ref().unwrap().bodies[0].relief.clone().unwrap();
+    assert_eq!(marking.vertices.len(), relief.verts.len());
+    assert_eq!(marking.indices.len(), relief.tris.len() * 3);
     commands::create_stock_from_spec(&mut s).unwrap();
     assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
     use crate::cam::OperationKind as K;

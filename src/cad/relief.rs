@@ -98,6 +98,17 @@ pub fn attach(doc: &mut crate::cad::geometry::CadDocument, scene: &mut crate::sc
                 set_render_mesh(rm, &mesh);
             }
         }
+        // The marking of the relief's feature (the box's top face) is the
+        // mesh itself, not a plate floating over it at its highest point.
+        let top = scene
+            .render_meshes
+            .values()
+            .filter(|m| m.cad_body_id == body.id && m.cad_face_id.is_some() && !m.vertices.is_empty())
+            .max_by(|a, b| min_z(&a.vertices).total_cmp(&min_z(&b.vertices)))
+            .map(|m| m.id);
+        if let Some(rm) = top.and_then(|id| scene.render_meshes.get_mut(&id)) {
+            set_marking_mesh(rm, &mesh);
+        }
         body.triangle_count = mesh.tris.len();
         body.vertex_count = mesh.verts.len();
         body.relief = Some(mesh.clone());
@@ -121,6 +132,27 @@ fn set_render_mesh(rm: &mut crate::cad::geometry::RenderMeshData, mesh: &ReliefM
     rm.indices = (0..verts.len() as u32).collect();
     rm.vertices = verts;
     rm.normals = normals;
+}
+
+fn min_z(v: &[DVec3]) -> f64 {
+    v.iter().map(|p| p.z).fold(f64::INFINITY, f64::min)
+}
+
+/// The mesh with its corners shared (half the memory of the shaded one),
+/// normals averaged and seen from above: the orange marking over it.
+fn set_marking_mesh(rm: &mut crate::cad::geometry::RenderMeshData, mesh: &ReliefMesh) {
+    let mut normals = vec![DVec3::ZERO; mesh.verts.len()];
+    for t in &mesh.tris {
+        let (a, b, c) = (mesh.verts[t[0] as usize], mesh.verts[t[1] as usize], mesh.verts[t[2] as usize]);
+        let n = (b - a).cross(c - a);
+        let n = if n.z < 0.0 { -n } else { n };
+        for &i in t {
+            normals[i as usize] += n;
+        }
+    }
+    rm.vertices = mesh.verts.clone();
+    rm.normals = normals.into_iter().map(|n| n.try_normalize().unwrap_or(DVec3::Z)).collect();
+    rm.indices = mesh.tris.iter().flatten().copied().collect();
 }
 
 fn read_mesh(path: &Path) -> Result<Mesh, String> {
