@@ -3010,6 +3010,14 @@ fn an_open_stl_relief_is_roughed_and_finished_on_its_mesh() {
         let tp = o.toolpath_id.and_then(|id| s.cam.toolpaths.get(&id));
         eprintln!("{} {:?}: {:?} points · {:?}", o.name, o.kind, tp.map(|t| t.points.len()), o.strategy_notes);
         let tp = tp.unwrap_or_else(|| panic!("{}: {:?}", o.name, o.strategy_notes));
+        let rapids = tp.points.iter().filter(|p| matches!(p.motion, crate::cam::toolpath::MotionType::Rapid)).count();
+        eprintln!("{}: {rapids} rapids", o.name);
+        // The finishing rows run back and forth, the step to the next row
+        // stays down: rapids only to start and end (2026-12-14: one at
+        // nearly every row end before).
+        if o.kind == K::ThreeDFinishing {
+            assert!(rapids <= 10, "{}: {rapids} rapids", o.name);
+        }
         let tool = &s.cam.tools[&o.tool_id.unwrap()];
         let (r, rc) = (tool.diameter * 0.5, if tool.kind == crate::cam::tool::ToolKind::BallMill { tool.diameter * 0.5 } else { tool.corner_radius });
         for p in &tp.points {
@@ -3019,3 +3027,4 @@ fn an_open_stl_relief_is_roughed_and_finished_on_its_mesh() {
         }
     }
 }
+

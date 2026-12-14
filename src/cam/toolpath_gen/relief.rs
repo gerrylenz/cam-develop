@@ -2,8 +2,9 @@
 //! height map of its mesh, the cutter dropped onto it at every sample — a
 //! ball, bull nose or flat end mill along the frame's X, rows `stepover`
 //! apart. Where nothing of the part is under the cutter a row breaks; each
-//! piece is entered by a ramp along the row (at the tool's ramping angle,
-//! never below the surface), short steps to the next row stay on the part.
+//! piece is entered by a short ramp along the row (1:4.2, never below the
+//! surface); rows run back and forth, the step to the next row stays down
+//! (over what stands between), the safe height only for far jumps.
 
 use super::{PathBuilder, ToolpathGenError};
 use crate::cam::threed_finishing::top_map::TopMap;
@@ -12,9 +13,13 @@ use glam::DVec3;
 
 /// Distance between samples along a row [mm] (at least the map's cell).
 const SAMPLE_MM: f64 = 0.4;
-/// Height of a ramp entry above the surface [mm] (over the allowance a
-/// roughing leaves).
-const RAMP_HEIGHT_MM: f64 = 1.5;
+/// Run of a finishing ramp per mm of descent (flatter than the guard's 1:4).
+const ENTRY_RUN_PER_DEPTH: f64 = 4.2;
+/// A ramp entry begins this far above the material left there [mm].
+const RAMP_CLEAR_MM: f64 = 0.2;
+/// A piece whose ramp begins at most this far away is reached over what
+/// stands between, not over the safe height [mm].
+const LOCAL_LINK_MM: f64 = 30.0;
 /// Longest entry ramp [mm].
 const MAX_RAMP_MM: f64 = 150.0;
 /// Points on a straight stretch closer than this to it are left out [mm].
@@ -69,7 +74,10 @@ pub(crate) fn finish(
 
     let top = map.top().ok_or(ToolpathGenError::EmptyPath)? + allow;
     let safe = super::strategies::retract_z_with_stock(job, top.max(super::stock_overhang_local(job, &frame)));
-    let slope = crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0.max(0.02);
+    // Ramps onto a row through the allowance: as steep as an entry may be
+    // (the rows themselves run steeper over the relief than a tool's ramp
+    // angle; at 2° each step to the next row rode some 15 mm above it).
+    let slope = (1.0 / ENTRY_RUN_PER_DEPTH).max(crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0);
     // Highest material left under the cutter at a local point (the rest the
     // paths before left; without it the stock top).
     let stock_top = super::stock_overhang_local(job, &frame);
@@ -116,27 +124,52 @@ pub(crate) fn finish(
                 _ => {
                     // Ramp along the row onto the start, from behind it:
                     // long enough that it begins above the material left
-                    // there (at least RAMP_HEIGHT_MM up), never below the
-                    // surface.
+                    // there, never below the surface.
+                    // Its top above all the material along it: no point
+                    // of it lies deeper in material than a quarter of its
+                    // run from the top (the guard's 1:4).
                     let mut ramp: Vec<DVec3> = vec![start];
                     let mut d = 0.0;
+                    let mut stands = material(start.x, start.y);
                     loop {
                         d += dx;
                         let x = start.x - dir * d;
                         let z = start.z + slope * d;
                         let q = DVec3::new(x, y, drop(x, y).map_or(z, |h| h.max(z)));
                         ramp.push(q);
-                        let up = slope * d >= RAMP_HEIGHT_MM;
-                        if (up && q.z >= material(x, y) + 0.2) || d > MAX_RAMP_MM {
+                        stands = stands.max(material(x, y));
+                        if q.z >= stands + RAMP_CLEAR_MM || d > MAX_RAMP_MM {
                             break;
                         }
                     }
                     ramp.reverse();
-                    if let Some(p) = last {
-                        b.rapid_local(DVec3::new(p.x, p.y, safe));
+                    let r0 = ramp[0];
+                    match last {
+                        // Close by (the next row): over at the height of what
+                        // stands between, not up to the safe height.
+                        Some(p) if (r0 - p).truncate().length() <= LOCAL_LINK_MM => {
+                            let n = (((r0 - p).truncate().length()) / dx).ceil().max(1.0) as usize;
+                            let mut h = p.z.max(r0.z);
+                            for s in 0..=n {
+                                let q = p.lerp(r0, s as f64 / n as f64);
+                                let top = material(q.x, q.y).max(drop(q.x, q.y).unwrap_or(f64::NEG_INFINITY));
+                                h = h.max(top + RAMP_CLEAR_MM);
+                            }
+                            let h = h.min(safe);
+                            b.feed_local(DVec3::new(p.x, p.y, h));
+                            b.feed_local(DVec3::new(r0.x, r0.y, h));
+                            b.feed_local(r0);
+                        }
+                        Some(p) => {
+                            b.rapid_local(DVec3::new(p.x, p.y, safe));
+                            b.rapid_local(DVec3::new(r0.x, y, safe));
+                            b.rapid_local(r0);
+                        }
+                        None => {
+                            b.rapid_local(DVec3::new(r0.x, y, safe));
+                            b.rapid_local(r0);
+                        }
                     }
-                    b.rapid_local(DVec3::new(ramp[0].x, y, safe));
-                    b.rapid_local(ramp[0]);
                     for q in &ramp[1..ramp.len() - 1] {
                         b.feed_local(*q);
                     }
@@ -194,6 +227,8 @@ const MIN_PIECE_MM: f64 = 0.5;
 const RAMP_START_MM: f64 = 0.5;
 /// Run of a ramp per mm of depth (flatter than the guard's 1:4).
 const RAMP_RUN_PER_DEPTH: f64 = 4.2;
+/// Nearest pieces tried for a feed from where the cutter stands.
+const LINK_CANDIDATES: usize = 8;
 /// Moves over the part keep this far above what may stand there [mm].
 const HOP_CLEARANCE_MM: f64 = 1.0;
 
@@ -301,8 +336,10 @@ pub(crate) fn rough(
     // Highest that may stand under the cutter moved from p to q: what the
     // samples within reach of the way last cut to, the part with its
     // allowance under them.
-    let stands = |done: &Vec<Vec<f64>>, p: DVec3, q: DVec3| -> f64 {
-        let reach = r + dx.max(so);
+    // Highest that the samples within `reach` of the way p → q last cut to,
+    // with `at`: only those where the cutter may stand at that level; without,
+    // the part (with its allowance) under them too.
+    let stands_near = |done: &Vec<Vec<f64>>, p: DVec3, q: DVec3, reach: f64, at: Option<f64>| -> f64 {
         let (lx, hx) = (p.x.min(q.x) - reach, p.x.max(q.x) + reach);
         let (ly, hy) = (p.y.min(q.y) - reach, p.y.max(q.y) + reach);
         let i0 = (((lx - x0) / dx).floor().max(0.0)) as usize;
@@ -315,13 +352,24 @@ pub(crate) fn rough(
             for i in i0..=i1 {
                 let c = glam::DVec2::new(xs[i], ys[k]);
                 let t = if l2 > 1e-18 { ((c - p.truncate()).dot(d) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                if (p.truncate() + d * t - c).length() <= reach {
-                    h = h.max(done[k][i]).max(grid[k][i].0);
+                if (p.truncate() + d * t - c).length() > reach {
+                    continue;
+                }
+                match at {
+                    Some(z) if grid[k][i].0 > z + 1e-9 => {}
+                    Some(_) => h = h.max(done[k][i]),
+                    None => h = h.max(done[k][i]).max(grid[k][i].0),
                 }
             }
         }
         h
     };
+    let stands = |done: &Vec<Vec<f64>>, p: DVec3, q: DVec3| -> f64 { stands_near(done, p, q, r + dx.max(so), None) };
+    // Material on a feed from p to q at level `z`: what the samples within a
+    // radius of the way, where the cutter may stand at `z`, last cut to (the
+    // part beside the way is `way_free`'s; a sample at the part stood for
+    // its slope and refused nearly every feed along it).
+    let material_on = |done: &Vec<Vec<f64>>, p: DVec3, q: DVec3, z: f64| -> f64 { stands_near(done, p, q, r, Some(z)) };
     // Free for the cutter at level z all along p → q (samples dx apart).
     let way_free = |p: DVec3, q: DVec3, z: f64| {
         let n = (((q - p).truncate().length()) / dx).ceil().max(1.0) as usize;
@@ -333,21 +381,19 @@ pub(crate) fn rough(
 
     let mut last: Option<DVec3> = None;
     let mut any = false;
-    let mut flip = false;
     for (j, &(l, main)) in lf.iter().enumerate().skip(1) {
         let z = floor + l;
         // An intermediate level: only where the next level of the stepdown
         // stays off (the flanks' steps).
         let below = if main { None } else { lf[j + 1..].iter().find(|v| v.1).map(|v| floor + v.0) };
         let cut = |c: (f64, f64)| c.0 <= z + 1e-9 && below.is_none_or(|zb| c.0 > zb + 1e-9) && c.1 > z + 0.02;
+        // The pieces of this level: per row, the runs of samples it cuts.
+        let mut left: Vec<(usize, usize, usize)> = Vec::new();
         for k in 0..nrows {
-            let y = ys[k];
             let row = &grid[k];
-            let forward = !flip;
-            let mut runs: Vec<(usize, usize)> = Vec::new();
+            let takes = |i: usize| cut(row[i]) && done[k][i] > z + 0.02;
             let mut i = 0;
             while i < nxs {
-                let takes = |i: usize| cut(row[i]) && done[k][i] > z + 0.02;
                 if !takes(i) {
                     i += 1;
                     continue;
@@ -356,84 +402,112 @@ pub(crate) fn rough(
                 while i < nxs && takes(i) {
                     i += 1;
                 }
-                runs.push((s0, i - 1));
-            }
-            runs.retain(|&(s0, e0)| xs[e0] - xs[s0] >= MIN_PIECE_MM);
-            if runs.is_empty() {
-                continue;
-            }
-            flip = !flip;
-            if !forward {
-                runs.reverse();
-            }
-            for (s0, e0) in runs {
-                let (sx, ex) = if forward { (xs[s0], xs[e0]) } else { (xs[e0], xs[s0]) };
-                // Highest under the cutter along the piece (the slab it takes).
-                let slab_top = done[k][s0..=e0].iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                // At most a stepdown deep, and a ramp at most a quarter of
-                // its run: a piece too short for its slab (or a spot left
-                // standing) is taken down that far now, the rest at the
-                // levels below.
-                let span = (ex - sx).abs();
-                let z = z.max(slab_top - sd).max(slab_top - span / RAMP_RUN_PER_DEPTH);
-                if z > slab_top - 0.05 {
-                    continue;
+                if xs[i - 1] - xs[s0] >= MIN_PIECE_MM {
+                    left.push((k, s0, i - 1));
                 }
-                let (ps, pe) = (DVec3::new(sx, y, z), DVec3::new(ex, y, z));
-                let close = last.is_some_and(|p| {
-                    (p.z - z).abs() < 1e-9
-                        && (ps - p).truncate().length() <= 3.0 * so
-                        && way_free(p, ps, z)
-                        && stands(&done, p, ps) <= slab_top.max(z + sd) + 1e-6
-                });
-                if close {
-                    b.feed_local(ps);
-                } else {
-                    // Ramp on the piece, from its start forward and back,
-                    // reversed: from above what stands there down to the start.
-                    let span = (pe.x - ps.x).abs();
-                    let dir = (pe.x - ps.x).signum();
-                    // Back and forth in whole strokes: the ramp begins at an
-                    // end of the piece (its run counts from there).
-                    let mut top_z = slab_top + RAMP_START_MM;
-                    let need = (top_z - z) / slope;
-                    if need > span && span > 1e-6 {
-                        top_z = z + (need / span).ceil() * span * slope;
-                    }
-                    let mut ramp = vec![ps];
-                    let (mut pos, mut zc, mut fwd) = (0.0_f64, z, true);
-                    while zc < top_z - 1e-9 {
-                        let room = if fwd { span - pos } else { pos };
-                        let run = room.min((top_z - zc) / slope);
-                        pos += if fwd { run } else { -run };
-                        zc += run * slope;
-                        ramp.push(DVec3::new(ps.x + dir * pos, y, zc.min(top_z)));
-                        if run >= room - 1e-9 {
-                            fwd = !fwd;
-                        }
-                    }
-                    ramp.reverse();
-                    let r0 = ramp[0];
-                    match last {
-                        Some(p) => {
-                            let h = (stands(&done, p, r0) + HOP_CLEARANCE_MM).max(p.z).max(r0.z).min(safe);
-                            b.rapid_local(DVec3::new(p.x, p.y, h));
-                            b.rapid_local(DVec3::new(r0.x, r0.y, h));
-                        }
-                        None => b.rapid_local(DVec3::new(r0.x, r0.y, safe)),
-                    }
-                    b.rapid_local(r0);
-                    for q in &ramp[1..] {
-                        b.feed_local(*q);
-                    }
-                }
-                b.feed_local(pe);
-                for v in &mut done[k][s0..=e0] {
-                    *v = v.min(z);
-                }
-                any = true;
-                last = Some(pe);
             }
+        }
+        // A piece cut from one end: its ends at the height it is taken to
+        // (at most a stepdown deep, and a ramp at most a quarter of its run:
+        // a piece too short for its slab, or a spot left standing, is taken
+        // down that far now, the rest at the levels below) and the top of
+        // its slab; `None` where nothing is left to take.
+        let plan = |done: &Vec<Vec<f64>>, (k, s0, e0): (usize, usize, usize), forward: bool| {
+            let (sx, ex) = if forward { (xs[s0], xs[e0]) } else { (xs[e0], xs[s0]) };
+            let slab_top = done[k][s0..=e0].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let zp = z.max(slab_top - sd).max(slab_top - (ex - sx).abs() / RAMP_RUN_PER_DEPTH);
+            (zp <= slab_top - 0.05).then(|| (DVec3::new(sx, ys[k], zp), DVec3::new(ex, ys[k], zp), slab_top))
+        };
+        // Reached from `p` by a feed at its level: the way free of the part
+        // and of material deeper than the slab.
+        let linked = |done: &Vec<Vec<f64>>, p: DVec3, ps: DVec3, slab_top: f64| {
+            (p.z - ps.z).abs() < 1e-9
+                && (ps - p).truncate().length() <= LOCAL_LINK_MM
+                && way_free(p, ps, ps.z)
+                && material_on(done, p, ps, ps.z) <= slab_top.max(ps.z + sd) + 1e-6
+        };
+        // Nearest first (either end): a region is cleared back and forth
+        // before the cutter moves on, not row by row across the whole relief.
+        while !left.is_empty() {
+            let pick = match last {
+                None => Some((0, true)),
+                Some(p) => {
+                    let mut cand: Vec<(f64, usize, bool)> = left
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(n, &(k, s0, e0))| {
+                            let d = |i: usize| (xs[i] - p.x).hypot(ys[k] - p.y);
+                            [(d(s0), n, true), (d(e0), n, false)]
+                        })
+                        .collect();
+                    // The nearest few in order (a full sort per piece was
+                    // quadratic-log over thousands of pieces a level).
+                    let m = LINK_CANDIDATES.min(cand.len());
+                    if cand.len() > m {
+                        cand.select_nth_unstable_by(m - 1, |a, b| a.0.total_cmp(&b.0));
+                        cand.truncate(m);
+                    }
+                    cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    cand.iter()
+                        .take(LINK_CANDIDATES)
+                        .find(|&&(_, n, f)| plan(&done, left[n], f).is_some_and(|(ps, _, st)| linked(&done, p, ps, st)))
+                        .or(cand.first())
+                        .map(|&(_, n, f)| (n, f))
+                }
+            };
+            let Some((n, forward)) = pick else { break };
+            let piece = left.swap_remove(n);
+            let (k, s0, e0) = piece;
+            let y = ys[k];
+            let Some((ps, pe, slab_top)) = plan(&done, piece, forward) else { continue };
+            let z = ps.z;
+            if last.is_some_and(|p| linked(&done, p, ps, slab_top)) {
+                b.feed_local(ps);
+            } else {
+                // Ramp on the piece, from its start forward and back,
+                // reversed: from above what stands there down to the start.
+                let span = (pe.x - ps.x).abs();
+                let dir = (pe.x - ps.x).signum();
+                // Back and forth in whole strokes: the ramp begins at an
+                // end of the piece (its run counts from there).
+                let mut top_z = slab_top + RAMP_START_MM;
+                let need = (top_z - z) / slope;
+                if need > span && span > 1e-6 {
+                    top_z = z + (need / span).ceil() * span * slope;
+                }
+                let mut ramp = vec![ps];
+                let (mut pos, mut zc, mut fwd) = (0.0_f64, z, true);
+                while zc < top_z - 1e-9 {
+                    let room = if fwd { span - pos } else { pos };
+                    let run = room.min((top_z - zc) / slope);
+                    pos += if fwd { run } else { -run };
+                    zc += run * slope;
+                    ramp.push(DVec3::new(ps.x + dir * pos, y, zc.min(top_z)));
+                    if run >= room - 1e-9 {
+                        fwd = !fwd;
+                    }
+                }
+                ramp.reverse();
+                let r0 = ramp[0];
+                match last {
+                    Some(p) => {
+                        let h = (stands(&done, p, r0) + HOP_CLEARANCE_MM).max(p.z).max(r0.z).min(safe);
+                        b.rapid_local(DVec3::new(p.x, p.y, h));
+                        b.rapid_local(DVec3::new(r0.x, r0.y, h));
+                    }
+                    None => b.rapid_local(DVec3::new(r0.x, r0.y, safe)),
+                }
+                b.rapid_local(r0);
+                for q in &ramp[1..] {
+                    b.feed_local(*q);
+                }
+            }
+            b.feed_local(pe);
+            for v in &mut done[k][s0..=e0] {
+                *v = v.min(z);
+            }
+            any = true;
+            last = Some(pe);
         }
     }
     if !any {
