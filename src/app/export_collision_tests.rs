@@ -4305,3 +4305,51 @@ fn face_clearing_keeps_off_a_free_form_dome() {
         }
     }
 }
+
+/// 3D finishing after a 3D roughing that left steps out (its note says so,
+/// 2026-12-15): the finishing counts on a whole stepdown there, not on one
+/// intermediate level — its ramps start above it, the guard allows it.
+#[test]
+fn finishing_counts_on_the_steps_the_roughing_left_out() {
+    use opencascade::primitives::Shape;
+    let v = glam::DVec3::new;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("bowl.step");
+    // A shallow bowl: its narrow rings have no way in from beside.
+    let block = Shape::box_from_corners(v(-30.0, -25.0, 0.0), v(30.0, 25.0, 20.0));
+    let bowl = Shape::sphere(30.0).at(v(0.0, 0.0, 42.0)).build();
+    let shape: Shape = block.subtract(&bowl).into();
+    crate::cad::step_io::write_step(&shape, &step).unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).expect("import");
+    let mut s = AppState::new();
+    s.cam.tool_library = ToolLibrary::default();
+    s.scene = scene;
+    s.document = Some(doc);
+    let mut d = SaveTo(dir.path().join("bowl.nc"));
+    let mut run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut d, false));
+    run(&mut s, "feature.recognize");
+    run(&mut s, "stock.from_model");
+    run(&mut s, "plan.auto");
+    // The smaller roughing cutter alone, then the finishing.
+    let fine = s
+        .cam_engine
+        .operations
+        .iter()
+        .filter(|o| o.kind == OperationKind::ThreeDRoughing)
+        .min_by(|a, b| a.stepdown.total_cmp(&b.stepdown))
+        .map(|o| o.id)
+        .expect("3D roughing");
+    s.cam_engine.operations.retain(|o| o.id == fine || o.kind == OperationKind::ThreeDFinishing);
+    run(&mut s, "plan.toolpaths");
+    let rough = s.cam_engine.operation(fine).unwrap();
+    assert!(rough.toolpath_id.is_some(), "{:?}", rough.strategy_notes);
+    assert!(
+        rough.strategy_notes.iter().any(|n| crate::i18n::starts_with_key(n, "rough3d.steps_left")),
+        "no step left out: {:?}",
+        rough.strategy_notes
+    );
+    let (left, allowed) = s.cam.last_finish_rest.expect("finishing after the roughing");
+    let want = rough.stepdown + crate::cam::toolpath_gen::rough3d::DEFAULT_ALLOWANCE_MM;
+    assert!((left - want).abs() < 1e-6, "{left} mm left, want {want}");
+    assert!(allowed >= want, "{allowed}");
+}

@@ -753,6 +753,10 @@ pub struct CamSession {
     pub playback_cumulative: bool,
     /// Jobs that failed generation / keep-out in the last `generate_planned_toolpaths`.
     pub last_toolpath_gen_failed: usize,
+    /// What the 3D roughing left for the last 3D finishing, and the
+    /// engagement allowed there [mm].
+    #[cfg(test)]
+    pub last_finish_rest: Option<(f64, f64)>,
     /// Last progress used to rebuild the field (dirty tracking).
     heightfield_progress_cached: f64,
     /// Active toolpath id last used for HF rebuild (dirty when selection changes).
@@ -1005,6 +1009,8 @@ impl CamSession {
             heightfield_path_cached: None,
             heightfield_cumulative_cached: true,
             last_toolpath_gen_failed: 0,
+            #[cfg(test)]
+            last_finish_rest: None,
             last_finishing_quality: None,
             last_finishing_refinement: None,
             last_surface_domain_faces: None,
@@ -2204,6 +2210,10 @@ impl CamSession {
                     finish_job.threed_finish = Some(p);
                     let own = engine.operation(job.operation_id).map_or(finish_job.stepdown, |o| o.stepdown);
                     finish_job.stepdown = own.max(left + crate::cam::engagement_guard::DEPTH_TOL_MM);
+                    #[cfg(test)]
+                    {
+                        self.last_finish_rest = Some((left, finish_job.stepdown));
+                    }
                     &finish_job
                 } else {
                     job
@@ -2570,6 +2580,9 @@ impl CamSession {
                     }
                 }
                 Ok(mut tp) => {
+                    // Read before the notes move to the operation (after it
+                    // every 3D roughing counted as cleared, 2026-12-15).
+                    let steps_cleared = crate::cam::toolpath_gen::rough3d::steps_cleared(&tp);
                     // Notes of the generator (material left standing, …).
                     if !tp.notes.is_empty() {
                         if let Some(op) = engine.operation_mut(job.operation_id) {
@@ -3131,10 +3144,7 @@ impl CamSession {
                         floored.insert(job.feature.feature_id);
                     }
                     if job.operation_kind == crate::cam::operations::OperationKind::ThreeDRoughing {
-                        rough3d_left_done.push(crate::cam::toolpath_gen::rough3d::left_on_part_mm(
-                            job,
-                            crate::cam::toolpath_gen::rough3d::steps_cleared(&guard_tp),
-                        ));
+                        rough3d_left_done.push(crate::cam::toolpath_gen::rough3d::left_on_part_mm(job, steps_cleared));
                     }
                     let removal_r = crate::cam::thread::removal_radius(job).unwrap_or(job.tool.diameter * 0.5);
                     // A turning tool axis (4-axis simultaneous) is no prior
