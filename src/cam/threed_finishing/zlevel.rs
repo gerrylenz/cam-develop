@@ -239,10 +239,20 @@ pub fn generate_zlevel_in(
                 };
                 let tip = cutter_tip_from_contact(q, n, spindle, tool_radius, params.corner(tool_radius));
                 let l = frame.local(tip);
+                let corner = params.corner(tool_radius);
                 let into_part = top
                     .as_ref()
-                    .and_then(|m| m.penetration(l.x, l.y, l.z, tool_radius, params.corner(tool_radius), GOUGE_LATERAL_TOL_MM))
+                    .and_then(|m| m.penetration(l.x, l.y, l.z, tool_radius, corner, GOUGE_LATERAL_TOL_MM))
                     .is_some_and(|d| d > GOUGE_SPLIT_TOL_MM);
+                // Less deep: lifted onto the other face (a wall's slanted
+                // foot on a flat floor, 2026-12-15: 0.46 mm into the floor).
+                let lift = top
+                    .as_ref()
+                    .filter(|_| !into_part)
+                    .and_then(|m| m.reach_in(l.x, l.y, l.z, tool_radius, corner, GOUGE_LATERAL_TOL_MM))
+                    .filter(|d| *d > LIFT_TOL_MM)
+                    .unwrap_or(0.0);
+                let tip = tip + spindle * lift;
                 (n.normalize_or_zero().dot(spindle) > -UNDERCUT_COS && !into_part).then_some((q, tip))
             })
             .collect();
@@ -278,6 +288,9 @@ pub fn generate_zlevel_in(
 /// axis) cuts into another face: the pass is split there [mm] (the map
 /// stands proud of steep walls by tenths).
 const GOUGE_SPLIT_TOL_MM: f64 = 0.5;
+
+/// A Z-level tip is lifted out of another face from this depth on [mm].
+const LIFT_TOL_MM: f64 = 0.04;
 
 /// Outer ring of the cutter the split check leaves out [mm]: the face the
 /// pass runs along (a wall touched by the side of the ball) lies there, and

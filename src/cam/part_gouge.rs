@@ -11,14 +11,12 @@
 //! circle) and the tip raised by [`PART_AXIAL_TOL_MM`]. Lateral gouges below
 //! the lateral tolerance and features finer than the ray grid are not seen.
 //!
-//! Vertical tool axis: exact analytic sweep per segment. Tilted axis: stamps
-//! every ≤ 0.5 mm along the segment (finite cylinder / ball-nose pieces).
+//! Flat tool, vertical axis: exact analytic sweep per segment. Profiled ends
+//! (cone, bull nose, ball) and tilted axes: stamps every ≤ 0.5 mm along the
+//! segment.
 
 use crate::cam::heightfield::RemovalProfile;
-use crate::cam::rest_dexel::{
-    Column, ball_nose_intervals, ball_sweep_interval, cylinder_interval, flat_sweep_interval,
-    stadium_row_x,
-};
+use crate::cam::rest_dexel::{Column, cylinder_interval, flat_sweep_interval, stadium_row_x};
 use crate::cam::toolpath::Toolpath;
 use crate::geometry::bounding_box::Aabb;
 use crate::scene::object::ObjectKind;
@@ -32,12 +30,13 @@ pub const PART_AXIAL_TOL_MM: f64 = 0.05;
 /// Ray grid spacing [mm].
 pub const PART_RAY_SPACING_MM: f64 = 0.5;
 
-/// First place where a toolpath cuts into the part.
+/// Deepest place where a toolpath cuts into the part.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GougeHit {
     /// Ray position (world XY) and the top of the overlap (world Z).
     pub at: DVec3,
-    /// Overlap length along the ray [mm].
+    /// Overlap length along the ray [mm], of the tool itself (the check's
+    /// tolerances only decide whether it counts).
     pub depth: f64,
     /// Index of the motion segment (end point index − 1).
     pub segment: usize,
@@ -56,12 +55,32 @@ impl GougeHit {
     }
 }
 
+/// The deeper of two hits (the earlier one when equal).
+fn deeper(a: Option<GougeHit>, b: Option<GougeHit>) -> Option<GougeHit> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(if b.depth > a.depth + 1e-9 { b } else { a }),
+        (a, b) => a.or(b),
+    }
+}
+
 /// A tool body of revolution with a profiled end (cone of a chamfer mill,
-/// corner of a bull nose): height of its surface above the tip at radial
+/// corner of a bull nose, ball): height of its surface above the tip at radial
 /// distance `d`, and its radius at height `h`.
 trait RevolvedBody {
     fn surface_h(&self, d: f64) -> f64;
     fn radius_at(&self, h: f64) -> f64;
+    /// The end up to the height `t_full` as cylinders `(t0, t1, radius)` for a
+    /// tilted axis: at most 40, each with the radius of its upper end.
+    fn slices(&self, t_full: f64) -> Vec<(f64, f64, f64)> {
+        let n = ((t_full / 0.1).ceil() as usize).clamp(1, 40);
+        let step = t_full / n as f64;
+        (0..n)
+            .map(|k| {
+                let t1 = (k + 1) as f64 * step;
+                (k as f64 * step, t1, self.radius_at(t1))
+            })
+            .collect()
+    }
 }
 
 impl RevolvedBody for crate::cam::heightfield::ConeShape {
@@ -85,6 +104,35 @@ impl RevolvedBody for TorusBody {
     }
     fn radius_at(&self, h: f64) -> f64 {
         self.t.radius_at(h, self.radius)
+    }
+}
+
+/// Ball of radius `radius`.
+struct BallBody {
+    radius: f64,
+}
+
+impl RevolvedBody for BallBody {
+    fn surface_h(&self, d: f64) -> f64 {
+        self.radius - (self.radius * self.radius - d * d).max(0.0).sqrt()
+    }
+    fn radius_at(&self, h: f64) -> f64 {
+        let u = (self.radius - h).clamp(0.0, self.radius);
+        (self.radius * self.radius - u * u).max(0.0).sqrt()
+    }
+    /// Equal steps along the arc (≤ 0.2 mm), each with the radius at its
+    /// middle: within 0.05 mm of the ball. Slices of equal height would be a
+    /// flat disk at the tip, up to 0.2 mm below the ball.
+    fn slices(&self, t_full: f64) -> Vec<(f64, f64, f64)> {
+        let end = (1.0 - t_full / self.radius).clamp(0.0, 1.0).acos();
+        let n = ((end * self.radius / 0.2).ceil() as usize).clamp(4, 120);
+        let h = |w: f64| self.radius * (1.0 - w.cos());
+        (0..n)
+            .map(|k| {
+                let w = |k: f64| end * k / n as f64;
+                (h(w(k as f64)), h(w((k + 1) as f64)), self.radius * w(k as f64 + 0.5).sin())
+            })
+            .collect()
     }
 }
 
@@ -317,7 +365,7 @@ impl PartGougeChecker {
     }
 
     /// Visit rays with x in `row(y)` for rows y in [y_lo, y_hi]; `body(x, y)`
-    /// gives the swept body's interval(s); first overlap wins.
+    /// gives the swept body's interval(s); the deepest overlap wins.
     fn scan(
         &self,
         y_lo: f64,
@@ -332,6 +380,7 @@ impl PartGougeChecker {
             return None;
         }
         let iy1 = (iy1f as usize).min(self.ny - 1);
+        let mut worst = None;
         for iy in iy0..=iy1 {
             let y = self.y0 + (iy as f64 + 0.5) * self.d;
             let Some((xa, xb)) = row(y) else {
@@ -347,21 +396,17 @@ impl PartGougeChecker {
                 let (x, y) = self.ray_xy(ix, iy);
                 for iv in body(x, y).into_iter().flatten() {
                     if let Some((len, top)) = self.overlap(ix, iy, iv.0, iv.1) {
-                        return Some(GougeHit {
-                            at: DVec3::new(x, y, top),
-                            depth: len,
-                            segment,
-                        });
+                        worst = deeper(worst, Some(GougeHit { at: DVec3::new(x, y, top), depth: len, segment }));
                     }
                 }
             }
         }
-        None
+        worst
     }
 
-    /// First place where `path` (all motions) cuts into the part, or `None`.
-    /// Cone and bull nose: their surface (stamps); ball: its sweep; other
-    /// tools: the flat cylinder.
+    /// The deepest place where `path` (all motions) cuts into the part beyond
+    /// the tolerances, or `None` (until 2026-12-15 the first one: where an
+    /// entry ramp begins to cut in, "0.00 mm"). Its depth is the tool's own.
     pub fn check(
         &self,
         path: &Toolpath,
@@ -370,14 +415,50 @@ impl PartGougeChecker {
         profile: RemovalProfile,
         flute_len: f64,
     ) -> Option<GougeHit> {
+        let all = 0..path.points.len().saturating_sub(1);
+        let mut hit = self.sweep(path, all, radius, axis, profile, flute_len, PART_LATERAL_TOL_MM, PART_AXIAL_TOL_MM)?;
+        // The same ray and segment without tolerances.
+        let (ix, iy) = (((hit.at.x - self.x0) / self.d) as usize, ((hit.at.y - self.y0) / self.d) as usize);
+        let ray = Self {
+            x0: self.x0 + ix as f64 * self.d,
+            y0: self.y0 + iy as f64 * self.d,
+            d: self.d,
+            nx: 1,
+            ny: 1,
+            rays: vec![self.rays[ix + iy * self.nx].clone()],
+        };
+        let seg = hit.segment..hit.segment + 1;
+        if let Some(h) = ray.sweep(path, seg, radius, axis, profile, flute_len, 0.0, 0.0) {
+            hit.depth = hit.depth.max(h.depth);
+        }
+        Some(hit)
+    }
+
+    /// The deepest overlap of the segments `segments` of `path` with the part,
+    /// the radius less `lateral`, the tip raised by `axial`. Cone, bull nose
+    /// and ball: their surface (stamps); other tools: the flat cylinder.
+    #[allow(clippy::too_many_arguments)]
+    fn sweep(
+        &self,
+        path: &Toolpath,
+        segments: std::ops::Range<usize>,
+        radius: f64,
+        axis: DVec3,
+        profile: RemovalProfile,
+        flute_len: f64,
+        lateral: f64,
+        axial: f64,
+    ) -> Option<GougeHit> {
         let axis = axis.normalize_or_zero();
-        let r = radius - PART_LATERAL_TOL_MM;
+        let r = radius - lateral;
         if r <= 0.0 || axis.length_squared() < 1e-12 || flute_len <= 0.0 {
             return None;
         }
         let r2 = r * r;
         let fixed_axis = axis;
-        for (i, w) in path.points.windows(2).enumerate() {
+        let mut worst: Option<GougeHit> = None;
+        for i in segments {
+            let w = &path.points[i..i + 2];
             // 4-axis simultaneous: the tool axis of the segment from the
             // angles at its ends (segments turn ≤ a few degrees).
             let axis = match (path.tool_axis_at(i), path.tool_axis_at(i + 1)) {
@@ -387,17 +468,21 @@ impl PartGougeChecker {
             if axis.length_squared() < 1e-12 {
                 continue;
             }
-            let lift = axis * PART_AXIAL_TOL_MM;
+            let lift = axis * axial;
             let vertical = (axis - DVec3::Z).length_squared() < 1e-18;
             let a = w[0].position + lift;
             let b = w[1].position + lift;
             // Chamfer / taper mill: sampled cone stamps; a tilted cone (3+1,
             // 2026-12-06) as a stack of short cylinders, each with the radius
             // of its upper end (encloses the cone).
-            // Bull nose: the same stamps with the corner's surface.
+            // Bull nose: the same stamps with the corner's surface. Ball too
+            // (until 2026-12-15 a ball with the radius less the tolerance about
+            // the same centre: its tip 0.25 mm higher, so that it could cut
+            // 0.30 mm into a floor unseen).
             let body: Option<Box<dyn RevolvedBody>> = match (profile.cone_shape(), profile.torus_shape()) {
                 (Some(c), _) => Some(Box::new(c)),
                 (None, Some(t)) => Some(Box::new(TorusBody { t, radius })),
+                _ if matches!(profile, RemovalProfile::BallNose) => Some(Box::new(BallBody { radius })),
                 _ => None,
             };
             if let Some(body) = body {
@@ -406,48 +491,19 @@ impl PartGougeChecker {
                 } else {
                     self.tilted_cone_stamps(a, b, axis, radius, r, body.as_ref(), flute_len, i)
                 };
-                if hit.is_some() {
-                    return hit;
-                }
+                worst = deeper(worst, hit);
                 continue;
             }
             let hit = if vertical {
                 let rows = |y: f64| stadium_row_x(y, a, b, r);
                 let (y_lo, y_hi) = (a.y.min(b.y) - r, a.y.max(b.y) + r);
-                match profile {
-                    RemovalProfile::BallNose if flute_len + 1e-12 >= 2.0 * radius => self.scan(
-                        y_lo,
-                        y_hi,
-                        rows,
-                        |x, y| [ball_sweep_interval(x, y, a, b, radius, r2, flute_len), None],
-                        i,
-                    ),
-                    RemovalProfile::BallNose => self.stamps(a, b, axis, radius, r, flute_len, true, i),
-                    _ => self.scan(
-                        y_lo,
-                        y_hi,
-                        rows,
-                        |x, y| [flat_sweep_interval(x, y, a, b, r2, flute_len), None],
-                        i,
-                    ),
-                }
+                self.scan(y_lo, y_hi, rows, |x, y| [flat_sweep_interval(x, y, a, b, r2, flute_len), None], i)
             } else {
-                self.stamps(
-                    a,
-                    b,
-                    axis,
-                    radius,
-                    r,
-                    flute_len,
-                    matches!(profile, RemovalProfile::BallNose),
-                    i,
-                )
+                self.stamps(a, b, axis, radius, r, flute_len, i)
             };
-            if hit.is_some() {
-                return hit;
-            }
+            worst = deeper(worst, hit);
         }
-        None
+        worst
     }
 
     /// Sampled cone stamps along a → b (vertical axis): at each XY ray the
@@ -468,6 +524,7 @@ impl PartGougeChecker {
         let len = (b - a).length();
         let n = ((len / 0.5_f64.min(r * 0.5).max(0.05)).ceil() as usize).max(1);
         let tol = radius - r;
+        let mut worst = None;
         for k in 0..=n {
             let tip = a + (b - a) * (k as f64 / n as f64);
             let hit = self.scan(
@@ -483,16 +540,14 @@ impl PartGougeChecker {
                 },
                 segment,
             );
-            if hit.is_some() {
-                return hit;
-            }
+            worst = deeper(worst, hit);
         }
-        None
+        worst
     }
 
     /// Cone stamps along a → b for a tilted axis: the cone as slices from
-    /// the tip to where it reaches the full radius (≤ 40 slices, each the
-    /// radius of its upper end), the cylinder above up to the flute end;
+    /// the tip to where it reaches the full radius ([`RevolvedBody::slices`]),
+    /// the cylinder above up to the flute end;
     /// the intervals of a vertical ray through them merged (the body is
     /// convex: one interval).
     #[allow(clippy::too_many_arguments)]
@@ -509,15 +564,11 @@ impl PartGougeChecker {
     ) -> Option<GougeHit> {
         let tol = radius - r;
         let t_full = cone.surface_h(radius).min(flute_len);
-        let n = ((t_full / 0.1).ceil() as usize).clamp(1, 40);
-        let step = t_full / n as f64;
         // (t0, t1, radius² less the tolerance) of every slice.
-        let mut slices: Vec<(f64, f64, f64)> = (0..n)
-            .map(|k| {
-                let t1 = (k + 1) as f64 * step;
-                let rr = cone.radius_at(t1).min(radius) - tol;
-                (k as f64 * step, t1, rr.max(0.0).powi(2))
-            })
+        let mut slices: Vec<(f64, f64, f64)> = cone
+            .slices(t_full)
+            .into_iter()
+            .map(|(t0, t1, rr)| (t0, t1, (rr.min(radius) - tol).max(0.0).powi(2)))
             .filter(|s| s.2 > 0.0)
             .collect();
         if flute_len > t_full + 1e-9 {
@@ -526,6 +577,7 @@ impl PartGougeChecker {
         let len = (b - a).length();
         let ns = ((len / 0.5_f64.min(r * 0.5).max(0.05)).ceil() as usize).max(1);
         let far = axis * flute_len;
+        let mut worst = None;
         for k in 0..=ns {
             let tip = a + (b - a) * (k as f64 / ns as f64);
             let (lo, hi) = (tip.min(tip + far), tip.max(tip + far));
@@ -548,14 +600,12 @@ impl PartGougeChecker {
                 },
                 segment,
             );
-            if hit.is_some() {
-                return hit;
-            }
+            worst = deeper(worst, hit);
         }
-        None
+        worst
     }
 
-    /// Sampled stamps along a → b (tilted axis or short ball-nose flute).
+    /// Sampled stamps along a → b of a flat tool (tilted axis).
     #[allow(clippy::too_many_arguments)]
     fn stamps(
         &self,
@@ -565,13 +615,13 @@ impl PartGougeChecker {
         radius: f64,
         r: f64,
         flute_len: f64,
-        ball: bool,
         segment: usize,
     ) -> Option<GougeHit> {
         let len = (b - a).length();
         let n = ((len / 0.5_f64.min(r * 0.5).max(0.05)).ceil() as usize).max(1);
         let r2 = r * r;
         let far = axis * flute_len;
+        let mut worst = None;
         for k in 0..=n {
             let tip = a + (b - a) * (k as f64 / n as f64);
             let (lo, hi) = (tip.min(tip + far), tip.max(tip + far));
@@ -580,20 +630,12 @@ impl PartGougeChecker {
                 lo.y - pad,
                 hi.y + pad,
                 |_| Some((lo.x - pad, hi.x + pad)),
-                |x, y| {
-                    if ball {
-                        ball_nose_intervals(x, y, tip, axis, radius, r2, flute_len)
-                    } else {
-                        [cylinder_interval(x, y, tip, tip + far, r2), None]
-                    }
-                },
+                |x, y| [cylinder_interval(x, y, tip, tip + far, r2), None],
                 segment,
             );
-            if hit.is_some() {
-                return hit;
-            }
+            worst = deeper(worst, hit);
         }
-        None
+        worst
     }
 }
 
@@ -713,6 +755,54 @@ mod tests {
         assert!(c.check(&line(dvec3(-4.5, -5.0, 2.0), dvec3(-4.5, 35.0, 2.0)), 5.0, DVec3::Z, flat, 20.0).is_some());
         // Ball nose 1 mm into the top: gouge.
         assert!(c.check(&line(dvec3(-10.0, 15.0, 19.0), dvec3(50.0, 15.0, 19.0)), 3.0, DVec3::Z, RemovalProfile::BallNose, 12.0).is_some());
+    }
+
+    /// A ball running down into the top (2026-12-15): the deepest place with
+    /// the tool's own depth, not where the ramp begins to count.
+    #[test]
+    fn the_deepest_place_is_reported() {
+        let c = checker(&box_tris(dvec3(0.0, 0.0, 0.0), dvec3(40.0, 30.0, 20.0)));
+        let p = Toolpath::new(
+            ToolpathId(1),
+            "t",
+            [dvec3(5.0, 15.0, 20.5), dvec3(20.0, 15.0, 19.69), dvec3(30.0, 15.0, 19.54), dvec3(30.0, 15.0, 25.0)]
+                .iter()
+                .map(|p| ToolpathPoint::xyz(*p, MotionType::Feed))
+                .collect(),
+        );
+        let h = c.check(&p, 5.0, DVec3::Z, RemovalProfile::BallNose, 20.0).expect("cuts in");
+        assert!((h.depth - 0.46).abs() < 0.02, "{h:?}");
+        assert!((h.at.x - 30.0).abs() < 0.6, "{h:?}");
+    }
+
+    /// The ball's tip gets the axial tolerance only, upright and tilted
+    /// (2026-12-15: 0.16 mm into a floor went unseen); its flank keeps the
+    /// lateral one, on the surface it is clear.
+    #[test]
+    fn a_ball_is_judged_at_its_tip_like_the_other_tools() {
+        let c = checker(&box_tris(dvec3(0.0, 0.0, 0.0), dvec3(40.0, 30.0, 20.0)));
+        let ball = RemovalProfile::BallNose;
+        for r in [1.5, 5.0, 10.0] {
+            for deg in [0.0_f64, 10.0, 30.0, 60.0] {
+                let axis = dvec3(deg.to_radians().sin(), 0.0, deg.to_radians().cos());
+                // Lowest point of the ball `z` above the top.
+                let at = |z: f64| {
+                    let tip = |x: f64| dvec3(x, 15.0, 20.0 + z + r) - axis * r;
+                    c.check(&line(tip(15.0), tip(25.0)), r, axis, ball, 4.0 * r)
+                };
+                assert!(at(0.0).is_none(), "R{r} {deg} deg on the top: {:?}", at(0.0));
+                // The lateral tolerance counts with its share: by the tilt,
+                // and by the curve of a small ball (the nearest ray ≤ 0.36 mm
+                // beside the tip, plus the tolerance).
+                let deep = 0.07 + 0.61 * 0.61 / (2.0 * r) + 0.25 * deg.to_radians().sin();
+                assert!(at(-deep).is_some(), "R{r} {deg} deg, {deep:.2} mm deep");
+            }
+            // Flank along the +X wall, 0.2 and 0.6 mm into it (the nearest
+            // ray is 0.25 mm inside, on top of the tolerance).
+            let wall = |e: f64| line(dvec3(40.0 + r - e, 5.0, 2.0), dvec3(40.0 + r - e, 25.0, 2.0));
+            assert!(c.check(&wall(0.2), r, DVec3::Z, ball, 4.0 * r).is_none());
+            assert!(c.check(&wall(0.6), r, DVec3::Z, ball, 4.0 * r).is_some());
+        }
     }
 
     #[test]

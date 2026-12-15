@@ -139,6 +139,27 @@ impl TopMap {
         best.is_finite().then_some(best)
     }
 
+    /// [`Self::penetration`] without the map's own height on slopes: a cell
+    /// holds the highest point in it, half a cell uphill of its centre. The
+    /// smaller of the two one-sided slopes counts, so a floor beside a wall
+    /// keeps its height. Exact to hundredths on smooth faces.
+    pub fn reach_in(&self, x: f64, y: f64, tip_z: f64, r: f64, rc: f64, lateral_tol: f64) -> Option<f64> {
+        let height = |i: usize, j: usize| {
+            let z = self.z[j * self.nx + i];
+            let side = |di: isize, dj: isize| {
+                let (a, b) = (i as isize + di, j as isize + dj);
+                if a < 0 || b < 0 || a >= self.nx as isize || b >= self.ny as isize {
+                    return 0.0;
+                }
+                let n = self.z[b as usize * self.nx + a as usize];
+                if n.is_finite() { (n - z).abs() } else { 0.0 }
+            };
+            let slope = side(-1, 0).min(side(1, 0)) + side(0, -1).min(side(0, 1));
+            z - 0.5 * slope - 0.25 * self.cell
+        };
+        self.penetration_by(x, y, tip_z, r, rc, lateral_tol, height)
+    }
+
     /// How far the part reaches into a cutter (radius `r`, corner `rc`)
     /// whose tip stands at the local point (`x`, `y`, `tip_z`) [mm] along the
     /// axis; `None` where nothing reaches into it. Cells count at their
@@ -146,6 +167,20 @@ impl TopMap {
     /// profile rises almost vertically, so a cell a tenth too near
     /// ([`Self::drop_cutter`]'s safe side) would read as millimetres deep.
     pub fn penetration(&self, x: f64, y: f64, tip_z: f64, r: f64, rc: f64, lateral_tol: f64) -> Option<f64> {
+        self.penetration_by(x, y, tip_z, r, rc, lateral_tol, |i, j| self.z[j * self.nx + i])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn penetration_by(
+        &self,
+        x: f64,
+        y: f64,
+        tip_z: f64,
+        r: f64,
+        rc: f64,
+        lateral_tol: f64,
+        height: impl Fn(usize, usize) -> f64,
+    ) -> Option<f64> {
         let reach = (r - lateral_tol).max(0.0);
         let i0 = (((x - reach - self.x0) / self.cell).floor().max(0.0)) as usize;
         let j0 = (((y - reach - self.y0) / self.cell).floor().max(0.0)) as usize;
@@ -167,7 +202,10 @@ impl TopMap {
                 if d > reach {
                     continue;
                 }
-                best = best.max(z - (tip_z + profile_height(d, r, rc)));
+                let foot = tip_z + profile_height(d, r, rc);
+                if z > foot {
+                    best = best.max(height(i, j) - foot);
+                }
             }
         }
         (best > 0.0).then_some(best)
@@ -213,5 +251,27 @@ mod tests {
         let t = m.drop_cutter(12.5, 5.0, 3.0, 1.0).unwrap();
         let want = 5.0 - profile_height(2.5, 3.0, 1.0);
         assert!((t - want).abs() < 0.1, "{t} vs {want}");
+    }
+
+    /// A 25° slope meeting a floor (2026-12-15): a ball touching the slope at
+    /// its foot stands R·(1 − cos) below the floor; up the slope, where it
+    /// touches nothing but the slope, the map's cells do not read as depth.
+    #[test]
+    fn the_floor_at_the_foot_of_a_slope_reaches_into_the_ball() {
+        let (w, t) = (20.0, 25.0_f64.to_radians());
+        let quad = |a: DVec3, b: DVec3, c: DVec3, d: DVec3| [[a, b, c], [a, c, d]];
+        let p = DVec3::new;
+        let h = w * t.tan();
+        let tris: Vec<_> = quad(p(0.0, -w, 0.0), p(w, -w, 0.0), p(w, w, 0.0), p(0.0, w, 0.0))
+            .into_iter()
+            .chain(quad(p(-w, -w, h), p(0.0, -w, 0.0), p(0.0, w, 0.0), p(-w, w, h)))
+            .collect();
+        let m = TopMap::from_triangles(&tris).unwrap();
+        let r = 5.0;
+        // Contact (−s, 0, s·tan t), normal (sin t, 0, cos t).
+        let at = |s: f64| m.reach_in(-s + r * t.sin(), 0.0, s * t.tan() + r * t.cos() - r, r, r, 0.3).unwrap_or(0.0);
+        let want = r * (1.0 - t.cos());
+        assert!((at(0.0) - want).abs() < 0.03, "{} at the foot, want {want}", at(0.0));
+        assert!(at(8.0) < 0.03, "{} up the slope", at(8.0));
     }
 }
