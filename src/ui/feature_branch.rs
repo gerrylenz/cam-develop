@@ -284,7 +284,14 @@ fn thread_in_core_hole(state: &mut AppState, f: &CamFeature, series: crate::cam:
     let des = crate::cam::thread::designation(series, d, p);
     match crate::cam::thread::pick_tool(&op.thread, &site, &tools) {
         Some(t) => {
-            op.tool_id = Some(t);
+            if let Some(tool) = state.cam.tools.get(&t) {
+                crate::cam::cutting_data::change_tool(
+                    op,
+                    tool,
+                    &state.cam.tool_library.machine,
+                    state.cam.library_material,
+                );
+            }
             // The planner looked for the default thread of the hole.
             op.strategy_notes.retain(|n| {
                 !crate::i18n::starts_with_key(n, "planning.no_thread_mill")

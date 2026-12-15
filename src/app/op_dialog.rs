@@ -293,8 +293,7 @@ impl AppState {
         let Some(tool) = d.draft.tool_id.and_then(|t| self.cam.tools.get(&t)) else {
             return false;
         };
-        crate::cam::planning::apply_tool_defaults(&mut d.draft, tool);
-        crate::cam::cutting_data::apply_formula_cut(
+        crate::cam::cutting_data::apply_tool_values(
             &mut d.draft,
             tool,
             &self.cam.tool_library.machine,

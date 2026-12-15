@@ -1172,28 +1172,19 @@ fn page_content(
                         }
                     },
                 );
-                // Fasen: another tool — cutting values at its D_cap anew.
-                if op.tool_id != tool_before && op.kind == crate::cam::OperationKind::Chamfering {
+                // Another tool: all cutting values anew (draft only).
+                if op.tool_id != tool_before {
                     if let Some(t) = op.tool_id.and_then(|t| state.cam.tools.get(&t)) {
-                        crate::cam::cutting_data::apply_chamfer_cut(op, t, &state.cam.tool_library.machine);
-                    }
-                }
-                // Taschenfräsen: another tool — wall pass ae 5 % of its Dc.
-                if op.tool_id != tool_before && op.kind == crate::cam::OperationKind::PocketMilling {
-                    if let Some(t) = op.tool_id.and_then(|t| state.cam.tools.get(&t)) {
-                        op.finish.wall_step = crate::cam::cutting_data::pocket_finish_defaults(t.diameter).wall_step;
-                    }
-                }
-                // Planfräsen: another tool — all cutting values by formula anew.
-                if op.tool_id != tool_before && op.kind == crate::cam::OperationKind::FaceMilling {
-                    if let Some(t) = op.tool_id.and_then(|t| state.cam.tools.get(&t)) {
-                        crate::cam::cutting_data::face_cut_input(
+                        crate::cam::cutting_data::change_tool(
                             op,
                             t,
                             &state.cam.tool_library.machine,
                             state.cam.library_material,
-                            crate::cam::cutting_data::FaceInput::Tool,
                         );
+                        // Plasma keeps the values of its cut chart.
+                        if op.kind != crate::cam::OperationKind::PlasmaCutting {
+                            state.status = t!("op_window.tool.values_taken", tool = t.name);
+                        }
                     }
                 }
             });

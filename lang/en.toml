@@ -688,6 +688,7 @@ plunge = "Axial plunge"
 plunge_yes = "yes (drill / center cutting)"
 plunge_no = "no — only ramp / helix / from outside"
 edit_hint = "Edit tool data: tool table."
+values_taken = "Cutting data of “{tool}” taken over: spindle speed, feed, stepdown, stepover — effective on Apply / OK"
 
 
 [dialogs]

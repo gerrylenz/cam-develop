@@ -688,6 +688,7 @@ plunge = "Axial eintauchen"
 plunge_yes = "ja (Bohrer / über Mitte schneidend)"
 plunge_no = "nein — nur Rampe / Helix / von außen"
 edit_hint = "Werkzeugdaten ändern: Werkzeugtabelle."
+values_taken = "Schnittdaten von „{tool}“ übernommen: Drehzahl, Vorschub, Zustellung, Schrittweite — gilt ab Anwenden / OK"
 
 
 [dialogs]

@@ -226,6 +226,41 @@ pub fn apply_formula_cut(op: &mut CamOperation, tool: &CuttingToolSpec, machine:
     ));
 }
 
+/// All cutting values of an operation from its tool: the tool table's F, S,
+/// stepdown and stepover, then the formula. Nothing of another tool's values
+/// stays: without a table stepdown it starts at 0.5 × Dc. Reaming and tapping
+/// are one pass (tapping: feed = speed × pitch); plasma cutting keeps the
+/// values of its cut chart.
+pub fn apply_tool_values(op: &mut CamOperation, tool: &CuttingToolSpec, machine: &MachineProfile, material: Material) {
+    use crate::cam::planning::automatic_planner::{apply_tool_defaults, tap_defaults};
+    if op.kind == OperationKind::PlasmaCutting {
+        return;
+    }
+    if op.kind == OperationKind::Tapping && tool.kind == crate::cam::tool::ToolKind::Tap {
+        tap_defaults(op, tool);
+        return;
+    }
+    if op.stepdown > 0.0 && tool.diameter > 1e-6 {
+        op.stepdown = (tool.diameter * 0.5).max(0.05);
+    }
+    apply_tool_defaults(op, tool);
+    if matches!(op.kind, OperationKind::Reaming | OperationKind::Tapping) {
+        op.stepdown = 0.0;
+        op.stepover = 0.0;
+    }
+    apply_formula_cut(op, tool, machine, material);
+}
+
+/// Another tool for the operation: its cutting values ([`apply_tool_values`])
+/// and, for a pocket, the wall pass (ae 5 % of its Dc).
+pub fn change_tool(op: &mut CamOperation, tool: &CuttingToolSpec, machine: &MachineProfile, material: Material) {
+    op.tool_id = Some(tool.id);
+    apply_tool_values(op, tool, machine, material);
+    if op.kind == OperationKind::PocketMilling {
+        op.finish.wall_step = pocket_finish_defaults(tool.diameter).wall_step;
+    }
+}
+
 /// Cutting values of an adaptive clearing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdaptiveCut {
@@ -1211,6 +1246,57 @@ mod tests {
         assert!((d.fz - 0.1).abs() < 1e-9 && d.q.is_none() && d.hex.is_none());
         t.diameter = 0.0;
         assert!(cut_data(&op, &t).is_none());
+    }
+
+    /// Another tool: F, S, ap and ae depend on the new tool only, for every
+    /// kind, with and without spindle power and a table stepdown.
+    #[test]
+    fn another_tool_leaves_no_cutting_value_of_the_old_one() {
+        use OperationKind as K;
+        let (_, _, m0) = setup();
+        let mut small = CuttingToolSpec::end_mill(ToolId(7), "Ø3", 3.0);
+        (small.default_rpm, small.default_feed) = (10_000.0, 500.0);
+        for power in [0.0, 0.8] {
+            for table_ap in [None, Some(0.4)] {
+                let mut m = m0.clone();
+                m.spindle_power_kw = power;
+                small.stepdown = table_ap;
+                small.stepover = None;
+                for kind in [
+                    K::FaceMilling, K::PocketMilling, K::ContourMilling, K::SlotMilling, K::AdaptiveClearing,
+                    K::StockClearing, K::ThreeDRoughing, K::ThreeDFinishing, K::SideFacing, K::Engraving, K::Wrapping,
+                ] {
+                    let values = |old: f64| {
+                        let mut op = crate::cam::operations::defaults_for_kind(OperationId(1), FeatureId(1), kind);
+                        op.tool_id = Some(ToolId(1));
+                        (op.spindle_rpm, op.feed_rate, op.stepdown) = (1234.0 * old, 4321.0 * old, 9.0 * old);
+                        if op.stepover > 0.0 {
+                            op.stepover = 8.0 * old;
+                        }
+                        change_tool(&mut op, &small, &m, Material::Aluminum);
+                        assert_eq!(op.tool_id, Some(ToolId(7)));
+                        assert!(op.stepdown > 0.0 && op.stepdown <= 6.0 && op.stepover <= 3.0, "{kind:?}: {} {}", op.stepdown, op.stepover);
+                        (op.spindle_rpm, op.feed_rate, op.stepdown, op.stepover, op.finish.wall_step)
+                    };
+                    let v = values(1.0);
+                    assert_eq!(v, values(2.0), "{kind:?}, {power} kW, table ap {table_ap:?}");
+                    if kind == K::PocketMilling {
+                        assert!((v.4 - 0.15).abs() < 1e-9, "wall pass 5 % of 3 mm: {}", v.4);
+                    }
+                }
+            }
+        }
+        // Gewindebohren: feed = speed × pitch, one pass. Plasma: cut chart.
+        let mut tap = small.clone();
+        tap.kind = ToolKind::Tap;
+        (tap.default_rpm, tap.thread_pitch, tap.stepdown) = (400.0, 0.5, Some(1.0));
+        let mut op = crate::cam::operations::defaults_for_kind(OperationId(1), FeatureId(1), K::Tapping);
+        change_tool(&mut op, &tap, &m0, Material::Aluminum);
+        assert_eq!((op.spindle_rpm, op.feed_rate, op.stepdown, op.stepover), (400.0, 200.0, 0.0, 0.0));
+        let mut op = crate::cam::operations::plasma_defaults(OperationId(1), FeatureId(1), None);
+        let feed = op.feed_rate;
+        change_tool(&mut op, &small, &m0, Material::Aluminum);
+        assert_eq!((op.spindle_rpm, op.feed_rate), (0.0, feed));
     }
 
     #[test]
