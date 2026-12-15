@@ -1185,6 +1185,10 @@ fn page_content(
                         if op.kind != crate::cam::OperationKind::PlasmaCutting {
                             state.status = t!("op_window.tool.values_taken", tool = t.name);
                         }
+                        // „Wand schlichten“: the passes for this tool.
+                        if let Some(n) = state.match_wall_passes(op) {
+                            state.status = format!("{} · {}", state.status, t!("op_window.tool.wall_passes", n = n));
+                        }
                     }
                 }
             });

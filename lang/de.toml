@@ -356,6 +356,7 @@ note_3d_finish = "3D Finishing: Z-Level (steil) + Parallel (flach) auf B-Rep"
 note_3d_finish_params = "Winkelgrenzen / Parallelrichtung / Sehne über Zustellung·Schrittwärts·Safe-Z"
 applied_outdated = "{name} übernommen · {n} Bahnen veraltet und entfernt — Planen → Bahnen"
 applied = "{name} übernommen"
+wall_passes = "{name}: jetzt {n} Wanddurchgänge"
 moved_outdated = "{name} verschoben · {n} Bahnen veraltet und entfernt — Planen → Bahnen"
 moved = "{name} verschoben"
 not_moved = "Nicht verschoben: {error}"
@@ -689,6 +690,7 @@ plunge_yes = "ja (Bohrer / über Mitte schneidend)"
 plunge_no = "nein — nur Rampe / Helix / von außen"
 edit_hint = "Werkzeugdaten ändern: Werkzeugtabelle."
 values_taken = "Schnittdaten von „{tool}“ übernommen: Drehzahl, Vorschub, Zustellung, Schrittweite — gilt ab Anwenden / OK"
+wall_passes = "{n} Wanddurchgänge"
 
 
 [dialogs]

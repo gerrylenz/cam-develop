@@ -356,6 +356,7 @@ note_3d_finish = "3D finishing: Z-level (steep) + parallel (flat) on B-rep"
 note_3d_finish_params = "Angle limits / parallel direction / chord via stepdown·stepover·safe Z"
 applied_outdated = "{name} applied · {n} toolpaths outdated and removed — Plan → Toolpaths"
 applied = "{name} applied"
+wall_passes = "{name}: now {n} wall passes"
 moved_outdated = "{name} moved · {n} toolpaths outdated and removed — Plan → Toolpaths"
 moved = "{name} moved"
 not_moved = "Not moved: {error}"
@@ -689,6 +690,7 @@ plunge_yes = "yes (drill / center cutting)"
 plunge_no = "no — only ramp / helix / from outside"
 edit_hint = "Edit tool data: tool table."
 values_taken = "Cutting data of “{tool}” taken over: spindle speed, feed, stepdown, stepover — effective on Apply / OK"
+wall_passes = "{n} wall passes"
 
 
 [dialogs]

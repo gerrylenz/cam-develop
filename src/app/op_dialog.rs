@@ -164,6 +164,19 @@ impl AppState {
         }
     }
 
+    /// „Wand schlichten“ `fin`: wall passes for its tool and what the pocket's
+    /// roughing leaves. `None`: no such operation, roughing or tool.
+    pub fn match_wall_passes(&self, fin: &mut CamOperation) -> Option<u32> {
+        let d_of = |o: &CamOperation| o.tool_id.and_then(|t| self.cam.tools.get(&t)).map(|t| t.diameter);
+        let rough = self.cam_engine.operations.iter().find(|o| {
+            o.feature_id == fin.feature_id
+                && o.kind == OperationKind::PocketMilling
+                && o.rough_finish == crate::cam::operations::RoughFinish::Rough
+        })?;
+        let (finish_d, rough_d) = (d_of(fin)?, d_of(rough)?);
+        crate::cam::cutting_data::match_wall_finish(fin, finish_d, rough, rough_d)
+    }
+
     /// Write the draft into the plan (Übernehmen). Marks this and all later
     /// operations outdated when they have a path. Returns false when nothing
     /// changed or the operation no longer exists.
@@ -177,7 +190,26 @@ impl AppState {
         let Some(dst) = self.cam_engine.operation_mut(d.op_id) else {
             return false;
         };
+        let other_tool = dst.tool_id != d.draft.tool_id;
         *dst = d.draft.clone();
+        // Another roughing tool of a pocket: its „Wand schlichten“ gets the
+        // passes for the allowance and corners this one leaves.
+        let mut wall_note = None;
+        if other_tool {
+            for i in 0..self.cam_engine.operations.len() {
+                let mut fin = self.cam_engine.operations[i].clone();
+                if fin.id == d.op_id || fin.feature_id != d.draft.feature_id {
+                    continue;
+                }
+                let before = fin.finish.wall_passes;
+                if let Some(n) = self.match_wall_passes(&mut fin) {
+                    if n != before {
+                        wall_note = Some(t!("op_dialog.wall_passes", name = fin.name, n = n));
+                    }
+                    self.cam_engine.operations[i] = fin;
+                }
+            }
+        }
         // M77: add / remove the facing pass after an adaptive face clearing.
         if let Some(want) = d.face_after {
             self.set_face_after(d.op_id, want);
@@ -204,6 +236,9 @@ impl AppState {
         } else {
             t!("op_dialog.applied", name = d.draft.name)
         };
+        if let Some(w) = wall_note {
+            self.status = format!("{} · {w}", self.status);
+        }
         true
     }
 

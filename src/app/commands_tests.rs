@@ -747,6 +747,58 @@ fn m58_op_window_search_and_tool_defaults() {
     assert_eq!(s.cam_engine.operation(op.id).unwrap().feed_rate, op.feed_rate, "plan untouched");
 }
 
+/// „Wand schlichten“: another finishing or roughing tool brings the number of
+/// wall passes that covers the allowance and the corners left.
+#[test]
+fn op_window_wall_finish_passes_follow_the_tools() {
+    use crate::cam::operations::{OperationKind as K, RoughFinish, defaults_for_kind};
+    use crate::cam::tool::CuttingToolSpec;
+    use crate::scene::object_id::{FeatureId, OperationId, ToolId};
+    let mut s = headless_state();
+    s.cam.tools.clear();
+    for (id, d) in [(1, 10.0), (2, 6.0), (3, 3.0), (4, 20.0)] {
+        let mut t = CuttingToolSpec::end_mill(ToolId(id), format!("Ø{d}"), d);
+        (t.default_rpm, t.default_feed) = (8000.0, 600.0);
+        s.cam.tools.insert(ToolId(id), t);
+    }
+    let (machine, material) = (s.cam.tool_library.machine.clone(), s.cam.library_material);
+    let mut add = |id: u64, tool: u64, rf| {
+        let mut o = defaults_for_kind(OperationId(id), FeatureId(900), K::PocketMilling);
+        o.rough_finish = rf;
+        crate::cam::cutting_data::change_tool(&mut o, &s.cam.tools[&ToolId(tool)], &machine, material);
+        o.finish.wall_passes = 1;
+        s.cam_engine.operations.push(o);
+    };
+    add(901, 1, RoughFinish::Rough);
+    add(902, 2, RoughFinish::Finish);
+    let fin = |s: &AppState| s.cam_engine.operation(OperationId(902)).unwrap().clone();
+    // Ø3 after Ø10: 0.5 + 3.5 · 0.4142 = 1.95 mm in steps of 0.15 → 13.
+    let mut o = fin(&s);
+    crate::cam::cutting_data::change_tool(&mut o, &s.cam.tools[&ToolId(3)], &machine, material);
+    assert_eq!(s.match_wall_passes(&mut o), Some(13));
+    assert_eq!(s.match_wall_passes(&mut o), Some(13));
+    let key = "planning.wall_finish_note";
+    assert_eq!(o.strategy_notes.iter().filter(|n| crate::i18n::starts_with_key(n, key)).count(), 1, "one note");
+    s.open_op_dialog(OperationId(902));
+    s.op_dialog.as_mut().unwrap().draft = o;
+    assert!(s.apply_op_dialog());
+    s.close_op_dialog(false);
+    assert_eq!(fin(&s).finish.wall_passes, 13);
+    // Roughing Ø20 instead: 1.0 + 8.5 · 0.4142 = 4.52 mm → 31.
+    s.open_op_dialog(OperationId(901));
+    let t = s.cam.tools[&ToolId(4)].clone();
+    crate::cam::cutting_data::change_tool(&mut s.op_dialog.as_mut().unwrap().draft, &t, &machine, material);
+    assert_eq!(fin(&s).finish.wall_passes, 13, "draft only");
+    assert!(s.apply_op_dialog());
+    assert_eq!(fin(&s).finish.wall_passes, 31);
+    assert!(s.status.contains("31"), "{}", s.status);
+    // Other edits of the roughing leave a hand-set number alone.
+    s.cam_engine.operation_mut(OperationId(902)).unwrap().finish.wall_passes = 5;
+    s.op_dialog.as_mut().unwrap().draft.feed_rate += 1.0;
+    assert!(s.apply_op_dialog());
+    assert_eq!(fin(&s).finish.wall_passes, 5);
+}
+
 /// M60: tessellation is one drop-down section of the „Ansicht“ tab (presets
 /// there; the browser panel no longer carries it); presets still apply.
 #[test]
