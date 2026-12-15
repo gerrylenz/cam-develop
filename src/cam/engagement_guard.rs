@@ -16,7 +16,7 @@
 //! rejected with its location and depth — nothing is clamped or repaired here.
 
 use crate::cam::heightfield::{HeightField, RemovalProfile};
-use crate::cam::toolpath::{MotionType, Toolpath};
+use crate::cam::toolpath::{MotionType, MoveRole, Toolpath};
 use glam::DVec3;
 
 /// Height tolerance [mm] (numerical slack of the continuous field height).
@@ -124,6 +124,11 @@ pub struct GuardParams {
     /// [mm]) — material there is the thread the tool is meant to cut; the
     /// rest (the core hole above all) is judged as always.
     pub thread_ring: Option<ThreadRing>,
+    /// Ball finishing of a relief (accepted 2026-12-15): material its rows
+    /// ([`MoveRole::Cut`]) may go down through while they follow the surface
+    /// — what the roughing left, allowance plus one level [mm]. Ramps and
+    /// links stay entries. `None`: every descent is judged as an entry.
+    pub row_depth: Option<f64>,
 }
 
 /// The ring a thread mill cuts: between `r_in` and `r_out` about the
@@ -311,6 +316,8 @@ pub fn check_toolpath_engagement_rules(
     // run removed anything) and lateral extent of the current descending run.
     let mut run_start: Option<(f64, f64)> = None;
     let mut run_top: Option<f64> = None;
+    // Height (field) the tool stood at when the run began.
+    let mut run_z0 = f64::INFINITY;
     let mut run_extent = 0.0_f64;
     // M81 — helix recognition of the run: XY path length, signed turning,
     // last XY direction, reversal seen.
@@ -327,7 +334,20 @@ pub fn check_toolpath_engagement_rules(
     // down a slope is not measured against the material at its start.
     let mut base = hf.clone();
     let mut pending: Vec<Toolpath> = Vec::new();
+    let mut was_row = false;
     for w in tp.points.windows(2) {
+        // A row is no run-up for the link or ramp after it.
+        let row = p.row_depth.filter(|_| w[1].role == MoveRole::Cut);
+        if was_row && row.is_none() {
+            run_start = None;
+            run_top = None;
+            run_extent = 0.0;
+            run_len = 0.0;
+            run_turn = 0.0;
+            run_dir = None;
+            run_kinked = false;
+        }
+        was_row = row.is_some();
         if !matches!(w[1].motion, MotionType::Feed) {
             run_start = None;
             run_top = None;
@@ -348,6 +368,7 @@ pub fn check_toolpath_engagement_rules(
                     base.apply_toolpath_append_with_profile_ex(&seg, 1.0, r, p.removal_step, p.profile, Some(p.tool_axis_world));
                 }
                 run_start = Some((a.x, a.y));
+                run_z0 = a.z;
                 run_top = material_top(&hf, a.x, a.y, r, cone, ring);
                 run_off_field = run_top.is_none();
             }
@@ -418,7 +439,18 @@ pub fn check_toolpath_engagement_rules(
             // back-and-forth strokes keep the proxy. Stepdown (rule 1) applies
             // to both.
             let helix = !run_kinked && run_turn.abs() >= HELIX_MIN_TURN_RAD - 1e-3;
-            if let (Some(top), true) = (top, helix) {
+            if let Some(limit) = row {
+                // A row following the surface down: by its depth alone.
+                let d = top.map_or(0.0, |t| t - b.z);
+                if d > limit + DEPTH_TOL_MM {
+                    return Some(EngagementViolation {
+                        kind: ViolationKind::OverStepdown,
+                        at_world: w[1].position,
+                        depth_mm: d,
+                        limit_mm: limit,
+                    });
+                }
+            } else if let (Some(top), true) = (top, helix) {
                 let d = top - b.z;
                 // Binding rule: one helical descent goes at most one stepdown
                 // into the material (the per-turn engagement is only the pitch,
@@ -457,7 +489,12 @@ pub fn check_toolpath_engagement_rules(
                     }
                 }
             } else if let Some(top) = top {
-                let d = top - b.z;
+                // Only what the run descended counts: material ahead that
+                // stands above the height the run began at is met sideways
+                // (a finishing row cutting through its allowance, 3 µm down
+                // over 1.6 mm, was a 0.41 mm "plunge"); the stepdown rule
+                // judges that engagement.
+                let d = top.min(run_z0) - b.z;
                 if d > DEPTH_TOL_MM && d > MAX_ENTRY_SLOPE * run_extent {
                     return Some(EngagementViolation {
                         kind: ViolationKind::PlungeIntoMaterial,
@@ -470,19 +507,20 @@ pub fn check_toolpath_engagement_rules(
         }
 
         // Rule 1 — axial engagement ≤ stepdown along the whole move.
+        let limit = row.map_or(p.stepdown, |m| m.max(p.stepdown));
         let n = if rules.stepdown { (lateral.max(dz.abs()) / SAMPLE_PITCH_MM).ceil().max(1.0) as usize } else { 0 };
         for s in 1..=n {
             let t = s as f64 / n as f64;
             let q = a + (b - a) * t;
             if let Some(top) = material_top(&hf, q.x, q.y, r, cone, ring) {
                 let d = top - q.z;
-                if d > p.stepdown + DEPTH_TOL_MM {
+                if d > limit + DEPTH_TOL_MM {
                     let world = w[0].position + (w[1].position - w[0].position) * t;
                     return Some(EngagementViolation {
                         kind: ViolationKind::OverStepdown,
                         at_world: world,
                         depth_mm: d,
-                        limit_mm: p.stepdown,
+                        limit_mm: limit,
                     });
                 }
             }

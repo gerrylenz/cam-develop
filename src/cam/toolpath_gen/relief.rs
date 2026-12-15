@@ -8,6 +8,7 @@
 
 use super::{PathBuilder, ToolpathGenError};
 use crate::cam::threed_finishing::top_map::TopMap;
+use crate::cam::toolpath::{MotionType, MoveRole};
 use crate::cam::toolpath_job::ToolpathJobSpec;
 use glam::DVec3;
 
@@ -175,8 +176,10 @@ pub(crate) fn finish(
                     }
                 }
             }
-            for q in &piece {
-                b.feed_local(*q);
+            // The way onto its first point is the entry, the rest the row.
+            b.feed_local(piece[0]);
+            for q in &piece[1..] {
+                b.push_local_role(*q, MotionType::Feed, MoveRole::Cut);
             }
             any = true;
             last = piece.last().copied();

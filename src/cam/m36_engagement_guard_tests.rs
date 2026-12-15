@@ -39,6 +39,7 @@ fn params(stepdown: f64, allow_plunge: bool) -> GuardParams {
         helix_max_ratio: None,
         outside_clearance: 0.0,
         thread_ring: None,
+        row_depth: None,
     }
 }
 
@@ -458,4 +459,39 @@ fn reaming_passes_only_a_predrilled_bore() {
         let v = check_toolpath_engagement(&ream, &hf, &p);
         assert_eq!(v.is_none(), ok, "pre-drilled {drilled} mm deep: {v:?}");
     }
+}
+
+/// 2026-12-15: a pass cutting sideways through the allowance, 3 µm down
+/// over 1.6 mm, is no plunge of the allowance's height; a real drop from
+/// the same pass still is one.
+#[test]
+fn a_pass_sinking_slightly_in_material_is_no_plunge() {
+    let hf = stock_field();
+    let to = |x: f64, z: f64| path(&[(R, -10.0, 50.0, 30.0), (F, -10.0, 50.0, 19.5), (F, 30.0, 50.0, 19.5), (F, x, 50.0, z)]);
+    assert_eq!(check_toolpath_engagement(&to(31.6, 19.497), &hf, &params(2.0, false)), None);
+    let v = check_toolpath_engagement(&to(31.6, 18.5), &hf, &params(2.0, false)).expect("drop");
+    assert_eq!(v.kind, ViolationKind::PlungeIntoMaterial);
+    assert!((v.depth_mm - 1.0).abs() < 0.05, "what it went down: {v:?}");
+}
+
+/// 2026-12-15: the rows of a relief's ball finishing go down flanks steeper
+/// than 1:4, as deep as the roughing left material; links and ramps stay
+/// entries, also right after a row.
+#[test]
+fn a_finishing_row_follows_a_flank_down_a_link_does_not() {
+    use crate::cam::toolpath::MoveRole;
+    let hf = stock_field();
+    // Down 0.9 over 3.6 mm at the end: 1.4 mm below the stock's top.
+    let mut tp = path(&[(R, -10.0, 50.0, 30.0), (F, -10.0, 50.0, 19.5), (F, 30.0, 50.0, 19.5), (F, 33.5, 50.0, 18.6)]);
+    let with = |d: f64| GuardParams { row_depth: Some(d), ..params(1.0, false) };
+    let kind = |tp: &Toolpath, p: &GuardParams| check_toolpath_engagement(tp, &hf, p).map(|v| v.kind);
+    assert_eq!(kind(&tp, &with(1.5)), Some(ViolationKind::PlungeIntoMaterial), "not a row");
+    tp.points[3].role = MoveRole::Cut;
+    assert_eq!(kind(&tp, &with(1.5)), None);
+    assert_eq!(kind(&tp, &with(1.2)), Some(ViolationKind::OverStepdown), "deeper than the roughing left");
+    assert_eq!(kind(&tp, &params(2.0, false)), Some(ViolationKind::PlungeIntoMaterial), "other operations");
+    // A long row slightly down is no run-up for the drop after it.
+    let mut tp = path(&[(R, -10.0, 50.0, 30.0), (F, -10.0, 50.0, 19.5), (F, 30.0, 50.0, 19.4), (F, 30.0, 50.0, 18.6)]);
+    tp.points[2].role = MoveRole::Cut;
+    assert_eq!(kind(&tp, &with(1.5)), Some(ViolationKind::PlungeIntoMaterial), "drop after a row");
 }
