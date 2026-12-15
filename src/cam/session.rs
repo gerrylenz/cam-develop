@@ -230,34 +230,42 @@ fn rest3d_top_field(
 pub const REST_COMPARE_TOL_MM: f64 = 0.05;
 /// Cell of the fine guard field of a 3D finishing [mm].
 const FINE_GUARD_CELL_MM: f64 = 0.4;
-/// Cells per axis of a relief's fine guard field at most (a 400 mm relief:
-/// 0.2 mm).
-const RELIEF_GUARD_MAX_CELLS: usize = 2048;
+/// Cells per axis of a fine guard field at most (a 400 mm relief: 0.2 mm).
+const FINE_GUARD_MAX_CELLS: usize = 2048;
 
-/// Cell of a relief's field for a cutter of Ø `d` [mm]: a tenth of it,
+/// Cell of the fine guard field for a cutter of Ø `d` [mm]: a tenth of it,
 /// 0.2 … 0.4 mm (coarser, only the middle of a small cutter is judged).
-fn relief_cell_mm(d: f64) -> f64 {
+fn fine_cell_mm(d: f64) -> f64 {
     (d * 0.1).clamp(0.2, FINE_GUARD_CELL_MM)
 }
 
-/// Fine field of the stock over a relief job's feature (a cutter and two mm
-/// beyond it), every accepted path replayed on it; `None` for other jobs or
-/// paths from another tool axis. The shared field's cells (the stock over
-/// 64: 6 mm on a 400 mm relief) are wider than the cutters: a cell a pass
-/// ran beside stayed as it was (2026-12-14).
-fn relief_fine_field(
-    job: &crate::cam::toolpath_job::ToolpathJobSpec,
+/// A 3D job's material around its feature, finely (see [`fine_guard_field`]).
+struct FineGuardField {
+    field: HeightField,
+    /// Removal stamp step [mm].
+    step: f64,
+    /// What the field covers (world).
+    covers: Aabb,
+}
+
+/// Fine field of the stock over a 3D job's feature (`bounds`, a cutter of
+/// Ø `tool_d` and two mm beyond it), every accepted path replayed on it; `None` without
+/// bounds or with paths from another tool axis. The shared field's cells (the
+/// stock over 64: 6 mm on a 400 mm relief) are wider than the cutters: a
+/// cell a pass ran beside stayed as it was (2026-12-14), and on a large part
+/// the rest a small cutter meets stayed hidden (2026-12-15).
+fn fine_guard_field(
+    bounds: Option<Aabb>,
+    tool_d: f64,
     stock: &crate::cam::stock::StockBox,
     frame: &crate::cam::cut_frame::CutFrame,
     priors: &[(Toolpath, f64, RemovalProfile, DVec3)],
-    cell_mm: f64,
-) -> Option<(HeightField, f64)> {
-    job.relief.as_ref()?;
-    let fb = job.feature.bounds?;
+) -> Option<FineGuardField> {
+    let fb = bounds?;
     if !priors.iter().all(|(_, _, _, a)| a.dot(frame.z) > 1.0 - 1e-9) {
         return None;
     }
-    let m = job.tool.diameter + 2.0;
+    let m = tool_d + 2.0;
     let mut sub = stock.aabb;
     for k in 0..3 {
         if frame.z[k].abs() > 0.5 {
@@ -267,7 +275,7 @@ fn relief_fine_field(
         sub.max[k] = sub.max[k].min(fb.max[k] + m);
     }
     let extent = sub.size().max_element();
-    let cells = ((extent / cell_mm).ceil() as usize).clamp(64, RELIEF_GUARD_MAX_CELLS);
+    let cells = ((extent / fine_cell_mm(tool_d)).ceil() as usize).clamp(64, FINE_GUARD_MAX_CELLS);
     let step = (extent / cells as f64).max(0.02);
     let mut local = stock.clone();
     local.aabb = sub;
@@ -276,7 +284,7 @@ fn relief_fine_field(
     for (path, r, profile, a) in priors {
         fine.apply_toolpath_append_with_profile_ex(path, 1.0, *r, step, *profile, Some(*a));
     }
-    Some((fine, step))
+    Some(FineGuardField { field: fine, step, covers: sub })
 }
 
 /// M44c — identity of a part-dexel cache entry (part meshes + ray grid).
@@ -2395,9 +2403,12 @@ impl CamSession {
                 None
             };
             // A relief: its fine field (generation and guard alike).
-            let relief_fine = plan_stock.as_ref().and_then(|st| relief_fine_field(job, st, &job_frame, &guard_priors, relief_cell_mm(job.tool.diameter)));
+            let relief_fine = plan_stock
+                .as_ref()
+                .filter(|_| job.relief.is_some())
+                .and_then(|st| fine_guard_field(job.feature.bounds, job.tool.diameter, st, &job_frame, &guard_priors));
             let rest_arg = if use_rest {
-                relief_fine.as_ref().map(|f| &f.0).or(rest3d_field.as_ref()).or(rest_hf.as_ref())
+                relief_fine.as_ref().map(|f| &f.field).or(rest3d_field.as_ref()).or(rest_hf.as_ref())
             } else {
                 None
             };
@@ -2660,7 +2671,7 @@ impl CamSession {
                                     | crate::cam::operations::OperationKind::ThreeDFinishing
                             ) =>
                         {
-                            let (fine, step) = relief_fine.as_ref().unwrap();
+                            let FineGuardField { field: fine, step, .. } = relief_fine.as_ref().unwrap();
                             let mut params = self.guard_params(job, drilling);
                             params.removal_step = *step;
                             params.strip_depth = Some(crate::cam::engagement_guard::strip_depth_mm(&job.tool));
@@ -2688,29 +2699,14 @@ impl CamSession {
                             && guard_priors.iter().all(|(_, _, _, a)| a.dot(job_frame.z) > 1.0 - 1e-9) =>
                         {
                             let stock = plan_stock.as_ref().unwrap();
-                            let fb = job.feature.bounds.unwrap();
-                            let m = job.tool.diameter + 2.0;
-                            let axis = job_frame.z;
-                            let mut sub = stock.aabb;
-                            for k in 0..3 {
-                                if axis[k].abs() > 0.5 {
-                                    continue;
-                                }
-                                sub.min[k] = sub.min[k].max(fb.min[k] - m);
-                                sub.max[k] = sub.max[k].min(fb.max[k] + m);
-                            }
-                            let extent = sub.size().max_element();
-                            let cells = ((extent / FINE_GUARD_CELL_MM).ceil() as usize).clamp(64, 320);
-                            let step = (extent / cells as f64).max(0.02);
-                            let mut local = stock.clone();
-                            local.aabb = sub;
-                            local.shape = crate::cam::stock::StockShape::Aabb;
-                            let mut fine = HeightField::from_stock_in_frame(&local, cells, &job_frame);
-                            for (path, r, profile, a) in &guard_priors {
-                                fine.apply_toolpath_append_with_profile_ex(path, 1.0, *r, step, *profile, Some(*a));
-                            }
+                            let FineGuardField { field: fine, step, covers: sub } =
+                                fine_guard_field(job.feature.bounds, job.tool.diameter, stock, &job_frame, &guard_priors)
+                                    .expect("bounds and axis checked above");
                             let mut params = self.guard_params(job, drilling);
                             params.removal_step = step;
+                            // The field shows the narrow rest at the rim of
+                            // the cutter too: judged as on a relief.
+                            params.strip_depth = Some(crate::cam::engagement_guard::strip_depth_mm(&job.tool));
                             // Entries on the shared field (as every path);
                             // the stepdown on the fine one, beyond it on
                             // the shared one.
@@ -10497,6 +10493,60 @@ const OPEN_STEP_NOTE: &str = "session.open_step";
 pub(crate) const CHAMFER_NOT_FREE_NOTE: &str = "session.chamfer_not_free";
 /// Language key (text without placeholders).
 const FREE_PART_NOTE: &str = "session.free_part";
+
+#[cfg(test)]
+mod fine_guard_tests {
+    use super::*;
+    use crate::cam::cut_frame::CutFrame;
+    use crate::cam::engagement_guard::{GuardParams, GuardRules, check_toolpath_engagement_rules, strip_depth_mm};
+    use glam::dvec3;
+
+    /// 3D finishing on a 200 mm part (2026-12-15): the guard's field stays
+    /// fine (the height field silently stopped at 128 cells, 1.6 mm), so a
+    /// 2 mm wide step that stands higher than the stepdown is seen; a strip
+    /// narrower than a tenth of the cutter at its rim is side milling.
+    #[test]
+    fn the_guard_field_of_a_large_part_stays_fine() {
+        let bb = Aabb { min: dvec3(0.0, 0.0, 0.0), max: dvec3(200.0, 100.0, 30.0) };
+        let stock = crate::cam::stock::StockBox::from_aabb(bb, 0.0);
+        let frame = CutFrame::from_approach(dvec3(0.0, 0.0, 30.0), DVec3::Z);
+        let tool = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "EM3", 3.0);
+        let line = |a: DVec3, b: DVec3| {
+            Toolpath::new(
+                crate::scene::object_id::ToolpathId(1),
+                "",
+                [a, b].iter().map(|p| crate::cam::toolpath::ToolpathPoint::xyz(*p, crate::cam::toolpath::MotionType::Feed)).collect(),
+            )
+        };
+        // Roughed 3 mm deep beside x = 100: a step stands from there on.
+        let prior = |x: f64| (line(dvec3(x - 6.0, -10.0, 27.0), dvec3(x - 6.0, 110.0, 27.0)), 6.0, RemovalProfile::FlatEnd, DVec3::Z);
+        // The finishing cutter runs `ae` into the step.
+        let verdict = |ae: f64| {
+            let f = fine_guard_field(Some(bb), 3.0, &stock, &frame, &[prior(100.0)]).unwrap();
+            assert!(f.field.aabb.size().x / f.field.nx as f64 <= 0.3 + 1e-9, "{} cells", f.field.nx);
+            let x = 100.0 - 1.5 + ae;
+            let p = GuardParams {
+                tool_radius: 1.5,
+                stepdown: 1.0,
+                profile: RemovalProfile::FlatEnd,
+                tool_axis_world: DVec3::Z,
+                removal_step: f.step,
+                allow_plunge: false,
+                max_ramp_tan: 0.05,
+                helix_min_ratio: 0.0,
+                helix_max_ratio: None,
+                outside_clearance: 1.0,
+                thread_ring: None,
+                row_depth: None,
+                strip_depth: Some(strip_depth_mm(&tool)),
+            };
+            check_toolpath_engagement_rules(&line(dvec3(x, 20.0, 27.0), dvec3(x, 80.0, 27.0)), &f.field, &p, GuardRules::STEPDOWN)
+        };
+        let v = verdict(1.5).expect("3 mm in one go");
+        assert!((v.depth_mm - 3.0).abs() < 0.05, "{v:?}");
+        assert!(verdict(0.1).is_none(), "{:?}", verdict(0.1));
+    }
+}
 
 #[cfg(test)]
 mod entry_side_tests {

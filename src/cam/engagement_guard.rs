@@ -134,7 +134,7 @@ pub struct GuardParams {
     /// [mm]; what stands higher is taken in layers before. Ramps and
     /// links stay entries. `None`: every descent is judged as an entry.
     pub row_depth: Option<f64>,
-    /// Relief (accepted 2026-12-15): a strip of material at the rim of the
+    /// Relief, 3D finishing (accepted 2026-12-15): a strip of material at the rim of the
     /// cutter no wider than [`STRIP_AE_SHARE`] of its diameter may stand this
     /// high [mm] instead of one stepdown (side milling with a small radial
     /// engagement). `None`: the stepdown holds for every material.
@@ -207,7 +207,7 @@ fn material_top(
     material_top_inside(hf, x, y, r, 0.0, cone, ring)
 }
 
-/// Highest strip at the rim of a relief's cutter ([`GuardParams::strip_depth`])
+/// Highest strip at the rim of a 3D job's cutter ([`GuardParams::strip_depth`])
 /// [mm]: 2 × Dc, at most its flute length.
 pub(crate) fn strip_depth_mm(tool: &crate::cam::tool::CuttingToolSpec) -> f64 {
     let d = crate::cam::cutting_data::HEM_AP_MAX_D * tool.diameter;

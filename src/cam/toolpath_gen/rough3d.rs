@@ -60,6 +60,12 @@ const MIN_STEP_AREA_MM2: f64 = 0.05;
 /// Rings keep this much more than the tool radius off a terrace (its
 /// keep-out is the terrace grown by the radius) [mm].
 const STEP_RING_PAD_MM: f64 = 0.05;
+/// Cell of the field the steps are looked for in [mm]; a strip narrower than
+/// its diagonal at the cutter's rim is not seen.
+const STEP_FIELD_CELL_MM: f64 = 0.2;
+/// Cells per axis of that field at most.
+const STEP_FIELD_MAX_CELLS: usize = 2048;
+
 /// Run of an entry ramp per mm of descent (flatter than the guard's 1:4).
 const ENTRY_RAMP_RUN: f64 = 4.2;
 
@@ -529,6 +535,10 @@ fn material_top(hf: &crate::cam::heightfield::HeightField, q: (f64, f64), r: f64
 /// (at most one stepdown — more, the levels left it, it stays); a piece is
 /// entered by a straight descent where nothing stands under the tool (or
 /// beside the stock with the entry clearance), from there horizontally.
+/// The steps are looked for in a fine field (2026-12-15: 128 cells over a
+/// 120 mm block hid every step narrower than 1.4 mm, silently — up to a
+/// stepdown stood where the finishing counted on one intermediate level);
+/// the entries must be free in the coarse one too, as the guard sees them.
 /// Returns the number of ring pieces left out (no such entry close by).
 pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
     use crate::cam::heightfield::{HeightField, RemovalProfile};
@@ -549,16 +559,26 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
     let mut hf = HeightField::from_stock(&crate::cam::stock::StockBox::from_aabb(stock, 0.0), 128);
     let (cx, cy) = hf.cell_size_xy();
     let cell = cx.max(cy);
+    let size = stock.max - stock.min;
+    let cells = ((size.x.max(size.y) / STEP_FIELD_CELL_MM).ceil() as usize).clamp(128, STEP_FIELD_MAX_CELLS);
+    let mut fine = HeightField::from_stock_in_frame_cells(
+        &crate::cam::stock::StockBox::from_aabb(stock, 0.0),
+        cells,
+        &crate::cam::cut_frame::CutFrame::from_approach(DVec3::ZERO, DVec3::Z),
+    );
     let removal = |hf: &mut HeightField, pts: &[crate::cam::toolpath::ToolpathPoint]| {
         if pts.len() >= 2 {
+            let (cx, cy) = hf.cell_size_xy();
             let tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(0), "", pts.to_vec());
-            hf.apply_toolpath_append_with_profile_ex(&tp, 1.0, r, (0.5 * cell).max(0.05), profile, Some(DVec3::Z));
+            hf.apply_toolpath_append_with_profile_ex(&tp, 1.0, r, (0.5 * cx.max(cy)).max(0.1), profile, Some(DVec3::Z));
         }
     };
     removal(&mut hf, &b.points);
+    removal(&mut fine, &b.points);
     // Footprint for "material to cut" and "free": the guard's (one cell
     // diagonal in from the rim) and the full disk.
-    let shrink = (cx * cx + cy * cy).sqrt();
+    let (fx, fy) = fine.cell_size_xy();
+    let shrink = fx.hypot(fy);
     let mut left_out = 0;
     for st in &p.steps {
         let material = if st.terrace.is_empty() { st.below.clone() } else { ad::difference(&st.below, &st.terrace) };
@@ -591,7 +611,7 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
                         _ => 0,
                     }
                 };
-                let st_pts: Vec<u8> = ring.iter().map(|q| state(&hf, *q)).collect();
+                let st_pts: Vec<u8> = ring.iter().map(|q| state(&fine, *q)).collect();
                 if !st_pts.contains(&1) {
                     continue;
                 }
@@ -662,7 +682,8 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
                                 && material_top(hf, q, (r - shrink).max(0.0)).is_none_or(|top| top <= z + sd)
                         })
                     };
-                    let entry = if descent_ok(&hf, q0) {
+                    let free_at = |e: (f64, f64)| descent_ok(&hf, e) && descent_ok(&fine, e);
+                    let entry = if free_at(q0) {
                         Some(q0)
                     } else {
                         let reach = r + clearance + 2.0 * r;
@@ -672,7 +693,7 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
                             for k in 0..24 {
                                 let a = k as f64 * std::f64::consts::TAU / 24.0;
                                 let e = (q0.0 + d * a.cos(), q0.1 + d * a.sin());
-                                if descent_ok(&hf, e) && path_ok(&hf, e) {
+                                if free_at(e) && path_ok(&fine, e) {
                                     found = Some(e);
                                     break 'search;
                                 }
@@ -709,6 +730,7 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
                     b.rapid_local(at(last, retract));
                     let emitted: Vec<_> = b.points[start..].to_vec();
                     removal(&mut hf, &emitted);
+                    removal(&mut fine, &emitted);
                 }
             }
         }
@@ -1044,6 +1066,42 @@ mod tests {
         // 1 mm step + 0.5 allowance (at 45° the allowance stands 0.7 high)
         // + one cell of the field.
         assert!(worst < 2.2, "{worst:.2} mm above the sphere");
+    }
+
+    /// A large block with rounded edges (2026-12-15): the narrow steps at the
+    /// rim of the top are cleared too (a field of 128 cells over the stock
+    /// hid them — up to a whole stepdown stayed, without a note).
+    #[test]
+    fn narrow_steps_of_a_large_part_are_cleared() {
+        use crate::cam::heightfield::{HeightField, RemovalProfile};
+        use crate::geometry::bounding_box::Aabb;
+        use crate::scene::object_id::ToolpathId;
+        let dir = tempfile::tempdir().unwrap();
+        let brep = dir.path().join("block.brep");
+        opencascade::primitives::Shape::box_with_dimensions(160.0, 60.0, 30.0).fillet(10.0).write_brep_text(&brep).unwrap();
+        let stock = Aabb { min: DVec3::new(-2.0, -2.0, 0.0), max: DVec3::new(162.0, 62.0, 32.0) };
+        let job = job_for(&brep, Aabb { min: DVec3::new(0.0, 0.0, 0.0), max: DVec3::new(160.0, 60.0, 30.0) }, stock);
+        let (sd, r) = (super::super::stepdown(&job), super::super::tool_radius(&job));
+        let tp = super::super::generate(&job, ToolpathId(1)).expect("3D roughing path");
+        assert!(steps_cleared(&tp), "{:?}", tp.notes);
+        let frame = crate::cam::cut_frame::CutFrame::from_approach(DVec3::ZERO, DVec3::Z);
+        let mut hf = HeightField::from_stock_in_frame_cells(&crate::cam::stock::StockBox::from_aabb(stock, 0.0), 820, &frame);
+        hf.apply_toolpath_append_with_profile_ex(&tp, 1.0, r, 0.1, RemovalProfile::FlatEnd, Some(DVec3::Z));
+        // Across the rounding of the long edges, at most 45° steep.
+        let mut worst: f64 = 0.0;
+        for x in [40.0, 80.0, 120.0] {
+            for i in 0..=40 {
+                let d = 3.0 + i as f64 * 0.2;
+                let z = 20.0 + (100.0 - (10.0_f64 - d).max(0.0).powi(2)).sqrt();
+                for y in [d, 60.0 - d] {
+                    let f = hf.world_tip_to_field(DVec3::new(x, y, 0.0));
+                    worst = worst.max(hf.sample_z(f.x, f.y).unwrap() - z);
+                }
+            }
+        }
+        // One intermediate step, the allowance (0.7 high at 45°) and a cell.
+        let most = sd * STEP_LEVEL_SHARE + 0.71 + 0.3;
+        assert!(worst < most, "{worst:.2} mm above the rounding, at most {most:.2}");
     }
 
     /// A block 60 × 60 × 20 with a pocket open from above (30 × 30, 12 deep):
