@@ -3062,6 +3062,7 @@ mod tests {
             outside_clearance: job.entry.outside_clearance_mm(job.tool.diameter),
             thread_ring: None,
             row_depth: None,
+            strip_depth: None,
         };
         let v = check_toolpath_engagement(&tp, &before, &p);
         assert!(v.is_none(), "{}", v.unwrap().message_de());
@@ -3193,6 +3194,7 @@ mod tests {
             outside_clearance: job.entry.outside_clearance_mm(job.tool.diameter),
             thread_ring: None,
             row_depth: None,
+            strip_depth: None,
         };
         let v = check_toolpath_engagement(&tp, &before, &p);
         assert!(v.is_none(), "{}", v.unwrap().message_de());

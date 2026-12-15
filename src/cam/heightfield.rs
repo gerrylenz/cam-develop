@@ -306,8 +306,15 @@ impl HeightField {
     /// Sampling: analytical ray–solid for AABB/OBB; for occupancy, column marching with
     /// `steps = max(64, 2*resolution)` between projected z extents (tolerance ≈ Δz/steps).
     pub fn from_stock_in_frame(stock: &StockBox, resolution: usize, frame: &CutFrame) -> Self {
-        let nx = resolution.clamp(8, 128);
-        let ny = resolution.clamp(8, 128);
+        Self::from_stock_in_frame_cells(stock, resolution.clamp(8, 128), frame)
+    }
+
+    /// [`Self::from_stock_in_frame`] with really `cells` per axis (that one
+    /// stops at 128, silently: the „fine“ field of a 400 mm relief had cells
+    /// of 3.2 mm instead of 0.4 mm until 2026-12-15).
+    pub fn from_stock_in_frame_cells(stock: &StockBox, cells: usize, frame: &CutFrame) -> Self {
+        let resolution = cells.clamp(8, 4096);
+        let (nx, ny) = (resolution, resolution);
         let bb = stock.aabb;
 
         let corners = stock.solid_corners();
@@ -667,6 +674,20 @@ impl HeightField {
         (x, y)
     }
 
+    /// Cells (columns, rows) whose centres lie within `margin` of the field
+    /// point in X and in Y, and at most one more around them.
+    fn cells_near(&self, x: f64, y: f64, margin: f64) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let range = |v: f64, min: f64, size: f64, n: usize| {
+            let cell = size / n as f64;
+            let at = |v: f64| ((v - min) / cell - 0.5).clamp(-2.0, n as f64 + 2.0);
+            let lo = (at(v - margin).floor() - 1.0).max(0.0) as usize;
+            let hi = ((at(v + margin).ceil() + 2.0).max(0.0) as usize).min(n);
+            lo.min(hi)..hi
+        };
+        let size = self.aabb.size();
+        (range(x, self.aabb.min.x, size.x, self.nx), range(y, self.aabb.min.y, size.y, self.ny))
+    }
+
     /// Top-surface point in **world** coordinates.
     pub fn point_at(&self, ix: usize, iy: usize) -> DVec3 {
         let (x, y) = self.cell_center(ix, iy);
@@ -681,8 +702,9 @@ impl HeightField {
         let sx = self.aabb.size().x / self.nx as f64;
         let sy = self.aabb.size().y / self.ny as f64;
         let margin = radius + sx.max(sy);
-        for iy in 0..self.ny {
-            for ix in 0..self.nx {
+        let (xs, ys) = self.cells_near(x, y, margin);
+        for iy in ys {
+            for ix in xs.clone() {
                 let (cx, cy) = self.cell_center(ix, iy);
                 if (cx - x).abs() > margin || (cy - y).abs() > margin {
                     continue;
@@ -710,8 +732,9 @@ impl HeightField {
         let sx = self.aabb.size().x / self.nx as f64;
         let sy = self.aabb.size().y / self.ny as f64;
         let margin = r + sx.max(sy);
-        for iy in 0..self.ny {
-            for ix in 0..self.nx {
+        let (xs, ys) = self.cells_near(x, y, margin);
+        for iy in ys {
+            for ix in xs.clone() {
                 let (cx, cy) = self.cell_center(ix, iy);
                 if (cx - x).abs() > margin || (cy - y).abs() > margin {
                     continue;
@@ -740,8 +763,9 @@ impl HeightField {
         let sx = self.aabb.size().x / self.nx as f64;
         let sy = self.aabb.size().y / self.ny as f64;
         let margin = r + sx.max(sy);
-        for iy in 0..self.ny {
-            for ix in 0..self.nx {
+        let (xs, ys) = self.cells_near(x, y, margin);
+        for iy in ys {
+            for ix in xs.clone() {
                 let (cx, cy) = self.cell_center(ix, iy);
                 if (cx - x).abs() > margin || (cy - y).abs() > margin {
                     continue;
@@ -766,8 +790,9 @@ impl HeightField {
         let sx = self.aabb.size().x / self.nx as f64;
         let sy = self.aabb.size().y / self.ny as f64;
         let margin = r + sx.max(sy);
-        for iy in 0..self.ny {
-            for ix in 0..self.nx {
+        let (xs, ys) = self.cells_near(x, y, margin);
+        for iy in ys {
+            for ix in xs.clone() {
                 let (cx, cy) = self.cell_center(ix, iy);
                 if (cx - x).abs() > margin || (cy - y).abs() > margin {
                     continue;

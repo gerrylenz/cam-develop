@@ -102,6 +102,11 @@ impl EngagementViolation {
     }
 }
 
+/// Widest strip of material at the cutter's rim judged as side milling, as a
+/// share of its diameter: well inside the HEM range (ae 7–30 % of Dc with ap
+/// up to 2 × Dc, see `cutting_data`).
+pub const STRIP_AE_SHARE: f64 = 0.10;
+
 /// Engagement guard parameters for one path.
 #[derive(Debug, Clone, Copy)]
 pub struct GuardParams {
@@ -126,9 +131,14 @@ pub struct GuardParams {
     pub thread_ring: Option<ThreadRing>,
     /// Ball finishing of a relief (accepted 2026-12-15): material its rows
     /// ([`MoveRole::Cut`]) may go down through while they follow the surface
-    /// — what the roughing left, allowance plus one level [mm]. Ramps and
+    /// [mm]; what stands higher is taken in layers before. Ramps and
     /// links stay entries. `None`: every descent is judged as an entry.
     pub row_depth: Option<f64>,
+    /// Relief (accepted 2026-12-15): a strip of material at the rim of the
+    /// cutter no wider than [`STRIP_AE_SHARE`] of its diameter may stand this
+    /// high [mm] instead of one stepdown (side milling with a small radial
+    /// engagement). `None`: the stepdown holds for every material.
+    pub strip_depth: Option<f64>,
 }
 
 /// The ring a thread mill cuts: between `r_in` and `r_out` about the
@@ -194,6 +204,47 @@ fn material_top(
     cone: Option<Bottom>,
     ring: Option<(f64, f64, f64, f64)>,
 ) -> Option<f64> {
+    material_top_inside(hf, x, y, r, 0.0, cone, ring)
+}
+
+/// Highest strip at the rim of a relief's cutter ([`GuardParams::strip_depth`])
+/// [mm]: 2 × Dc, at most its flute length.
+pub(crate) fn strip_depth_mm(tool: &crate::cam::tool::CuttingToolSpec) -> f64 {
+    let d = crate::cam::cutting_data::HEM_AP_MAX_D * tool.diameter;
+    if tool.flute_length > 1e-6 { d.min(tool.flute_length) } else { d }
+}
+
+/// Height (field) of the tip of a cutter (`profile`, radius `r`) at which it
+/// just touches the material at the field point (`x`, `y`) — as the guard
+/// measures it.
+pub(crate) fn touch_height(hf: &HeightField, x: f64, y: f64, r: f64, profile: RemovalProfile) -> Option<f64> {
+    material_top(hf, x, y, r, Bottom::of(profile, r), None)
+}
+
+/// Material [mm] above the tip `f` (field) of a cutter (`profile`, radius
+/// `r`), as the guard measures it: a strip at the rim up to `strip` high
+/// counts as `limit` — half as wide as the guard's at most (between two
+/// points of the path it must still pass there).
+pub(crate) fn deep_material(hf: &HeightField, f: DVec3, r: f64, profile: RemovalProfile, limit: f64, strip: f64) -> f64 {
+    let cone = Bottom::of(profile, r);
+    let d = material_top(hf, f.x, f.y, r, cone, None).map_or(0.0, |t| t - f.z);
+    if d > limit && d <= strip {
+        let inner = material_top_inside(hf, f.x, f.y, r, r * STRIP_AE_SHARE, cone, None).map_or(0.0, |t| t - f.z);
+        return inner.max(limit);
+    }
+    d
+}
+
+/// [`material_top`] without the outer `rim` [mm] of the cutter.
+fn material_top_inside(
+    hf: &HeightField,
+    x: f64,
+    y: f64,
+    r: f64,
+    rim: f64,
+    cone: Option<Bottom>,
+    ring: Option<(f64, f64, f64, f64)>,
+) -> Option<f64> {
     // Footprint rings shrunk by one cell diagonal: a finished wall that only
     // touches the tool rim must not count as cut material (grid quantisation).
     // A tool within one cell of its centre is judged by the centre alone (a
@@ -201,7 +252,7 @@ fn material_top(
     // material under a Ø4 helix — every level after the first a "plunge").
     let (cx, cy) = hf.cell_size_xy();
     let shrink = (cx * cx + cy * cy).sqrt();
-    let r_out = (r - shrink).max(0.0);
+    let r_out = (r - shrink - rim).max(0.0);
     let mut top: Option<f64> = None;
     // The thread ring (field coords: centre, inner, outer radius): its
     // material is the thread being cut. No cell slack inwards — the core
@@ -335,9 +386,11 @@ pub fn check_toolpath_engagement_rules(
     let mut base = hf.clone();
     let mut pending: Vec<Toolpath> = Vec::new();
     let mut was_row = false;
+    let mut row_dir: Option<(f64, f64)> = None;
     for w in tp.points.windows(2) {
         // A row is no run-up for the link or ramp after it.
         let row = p.row_depth.filter(|_| w[1].role == MoveRole::Cut);
+        let row_begins = !was_row;
         if was_row && row.is_none() {
             run_start = None;
             run_top = None;
@@ -362,7 +415,19 @@ pub fn check_toolpath_engagement_rules(
         let b = hf.world_tip_to_field(w[1].position);
         let dz = b.z - a.z;
         let lateral = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
-        if dz < -1e-6 {
+        if row.is_some() {
+            // A row is judged against the material that stood when it began
+            // (its own short steps take away what is ahead of the next one);
+            // where it turns back, a new one begins.
+            let dir = (lateral > 1e-6).then(|| ((b.x - a.x) / lateral, (b.y - a.y) / lateral));
+            let turned = matches!((row_dir, dir), (Some(p), Some(d)) if p.0 * d.0 + p.1 * d.1 < 0.0);
+            if row_begins || turned {
+                for seg in pending.drain(..) {
+                    base.apply_toolpath_append_with_profile_ex(&seg, 1.0, r, p.removal_step, p.profile, Some(p.tool_axis_world));
+                }
+            }
+            row_dir = if row_begins { dir } else { dir.or(row_dir) };
+        } else if dz < -1e-6 {
             if run_start.is_none() {
                 for seg in pending.drain(..) {
                     base.apply_toolpath_append_with_profile_ex(&seg, 1.0, r, p.removal_step, p.profile, Some(p.tool_axis_world));
@@ -408,7 +473,7 @@ pub fn check_toolpath_engagement_rules(
         let steep = -dz > MAX_ENTRY_SLOPE * lateral;
         // Once the tool stands over the stock, rule 2 judges the descent
         // (a ramp from beside the stock onto a finishing pass).
-        if rules.entry && !p.allow_plunge && steep && run_off_field && p.outside_clearance > 1e-6
+        if rules.entry && row.is_none() && !p.allow_plunge && steep && run_off_field && p.outside_clearance > 1e-6
             && material_top(&hf, b.x, b.y, r, cone, ring).is_none()
         {
             if let Some(top) = material_top(&hf, b.x, b.y, r + p.outside_clearance, None, ring) {
@@ -427,7 +492,8 @@ pub fn check_toolpath_engagement_rules(
         }
 
         // Rule 2 — entry into material without a real ramp / helix.
-        if rules.entry && !p.allow_plunge && dz < -1e-6 {
+        // A row follows the surface: rule 1 judges its depth.
+        if rules.entry && !p.allow_plunge && dz < -1e-6 && row.is_none() {
             // Depth below the material that stood under the tool here when
             // the descent began (the run's own removals must not hide a
             // plunge).
@@ -439,18 +505,7 @@ pub fn check_toolpath_engagement_rules(
             // back-and-forth strokes keep the proxy. Stepdown (rule 1) applies
             // to both.
             let helix = !run_kinked && run_turn.abs() >= HELIX_MIN_TURN_RAD - 1e-3;
-            if let Some(limit) = row {
-                // A row following the surface down: by its depth alone.
-                let d = top.map_or(0.0, |t| t - b.z);
-                if d > limit + DEPTH_TOL_MM {
-                    return Some(EngagementViolation {
-                        kind: ViolationKind::OverStepdown,
-                        at_world: w[1].position,
-                        depth_mm: d,
-                        limit_mm: limit,
-                    });
-                }
-            } else if let (Some(top), true) = (top, helix) {
+            if let (Some(top), true) = (top, helix) {
                 let d = top - b.z;
                 // Binding rule: one helical descent goes at most one stepdown
                 // into the material (the per-turn engagement is only the pitch,
@@ -512,9 +567,18 @@ pub fn check_toolpath_engagement_rules(
         for s in 1..=n {
             let t = s as f64 / n as f64;
             let q = a + (b - a) * t;
-            if let Some(top) = material_top(&hf, q.x, q.y, r, cone, ring) {
+            let field = if row.is_some() { &base } else { &hf };
+            if let Some(top) = material_top(field, q.x, q.y, r, cone, ring) {
                 let d = top - q.z;
-                if d > limit + DEPTH_TOL_MM {
+                // A narrow strip at the rim: side milling, judged by its height.
+                let strip = || {
+                    p.strip_depth.is_some_and(|m| {
+                        d <= m
+                            && material_top_inside(field, q.x, q.y, r, 2.0 * r * STRIP_AE_SHARE, cone, ring)
+                                .is_none_or(|t| t - q.z <= limit + DEPTH_TOL_MM)
+                    })
+                };
+                if d > limit + DEPTH_TOL_MM && !strip() {
                     let world = w[0].position + (w[1].position - w[0].position) * t;
                     return Some(EngagementViolation {
                         kind: ViolationKind::OverStepdown,

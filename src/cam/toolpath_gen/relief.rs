@@ -2,9 +2,11 @@
 //! height map of its mesh, the cutter dropped onto it at every sample — a
 //! ball, bull nose or flat end mill along the frame's X, rows `stepover`
 //! apart. Where nothing of the part is under the cutter a row breaks; each
-//! piece is entered by a short ramp along the row (1:4.2, never below the
+//! piece is entered by ramps on the row itself (1:4.2, never below the
 //! surface); rows run back and forth, the step to the next row stays down
-//! (over what stands between), the safe height only for far jumps.
+//! (over what stands between), the safe height only for far jumps. Where
+//! the roughing left more than the finishing may take (a groove its cutters
+//! did not reach), the row first goes back and forth there ([`row_legs`]).
 
 use super::{PathBuilder, ToolpathGenError};
 use crate::cam::threed_finishing::top_map::TopMap;
@@ -16,15 +18,95 @@ use glam::DVec3;
 const SAMPLE_MM: f64 = 0.4;
 /// Run of a finishing ramp per mm of descent (flatter than the guard's 1:4).
 const ENTRY_RUN_PER_DEPTH: f64 = 4.2;
-/// A ramp entry begins this far above the material left there [mm].
+/// Feeds onto a row begin this far above the material left there [mm].
 const RAMP_CLEAR_MM: f64 = 0.2;
 /// A piece whose ramp begins at most this far away is reached over what
 /// stands between, not over the safe height [mm].
 const LOCAL_LINK_MM: f64 = 30.0;
-/// Longest entry ramp [mm].
-const MAX_RAMP_MM: f64 = 150.0;
 /// Points on a straight stretch closer than this to it are left out [mm].
 const SIMPLIFY_MM: f64 = 0.005;
+
+/// Of the finishing's axial limit the layers of [`row_legs`] take this share
+/// (room for the points between the samples).
+const LAYER_SHARE: f64 = 0.9;
+/// The way back and forth reaches this far beyond the deep material [mm].
+const LAYER_PAD_MM: f64 = 3.0;
+/// Back and forth in one row at most this often.
+const MAX_LAYER_PAIRS: usize = 5000;
+/// A row begins on its first sample from above when at most this stands there
+/// [mm]; with more it ramps down on the row, back and forth.
+const START_LEFT_MM: f64 = 0.01;
+/// More samples of layers than this: none (the roughing is missing; the
+/// guard says so).
+const MAX_LAYER_SAMPLES: f64 = 6.0e6;
+
+/// A row over the part heights `z` (samples `dx` apart) where the tip touches
+/// the material at `c`, as legs (sample, height) in alternating directions.
+/// Where more than `limit` stands, the row goes back and forth over that
+/// stretch, `limit` deeper at most each time and entered into the material
+/// with `slope` (so is its first sample wherever something stands there), until the rest is within the limit; then it goes on. No
+/// lift: each leg begins where the one before ended.
+fn row_legs(z: &[f64], c: &mut [f64], dx: f64, limit: f64, slope: f64) -> Vec<Vec<(usize, f64)>> {
+    let n = z.len();
+    let pad = (LAYER_PAD_MM / dx).ceil().max(1.0) as usize;
+    let deep = |c: &[f64], k: usize| c[k] - z[k] > if k == 0 { START_LEFT_MM } else { limit + 1e-6 };
+    let mut pairs = 0;
+    let mut legs: Vec<Vec<(usize, f64)>> = Vec::new();
+    let mut leg: Vec<(usize, f64)> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let Some(first) = (i..n).find(|&k| deep(c, k)) else {
+            leg.extend((i..n).map(|k| (k, z[k])));
+            break;
+        };
+        let s = first.saturating_sub(pad).max(i);
+        let mut last = first;
+        while let Some(k) = (last + 1..n.min(last + 2 * pad + 1)).rev().find(|&k| deep(c, k)) {
+            last = k;
+        }
+        let e = (last + pad).min(n - 1);
+        // At the final height up to the stretch (its first sample only when
+        // that is not deep itself).
+        for k in i..=s {
+            if !deep(c, k) {
+                leg.push((k, z[k]));
+                c[k] = z[k];
+            }
+        }
+        if !leg.is_empty() {
+            legs.push(std::mem::take(&mut leg));
+        }
+        // There and back; then what is still deep is looked at anew (the
+        // stretch gets shorter from both ends).
+        for forward in [true, false] {
+            let order: Vec<usize> = if forward { (s..=e).collect() } else { (s..=e).rev().collect() };
+            // Depth below the touching height: from 0 at the turn.
+            let mut u = 0.0_f64;
+            let mut pass = Vec::with_capacity(order.len());
+            for (j, &k) in order.iter().enumerate() {
+                if j > 0 {
+                    u += slope * dx;
+                }
+                u = u.min(limit).min(c[k] - z[k]).max(0.0);
+                c[k] -= u;
+                pass.push((k, c[k]));
+            }
+            legs.push(pass);
+        }
+        pairs += 1;
+        if pairs >= MAX_LAYER_PAIRS {
+            // Given up: the guard judges what is left.
+            for k in i..n {
+                c[k] = z[k];
+            }
+        }
+        i = s;
+    }
+    if !leg.is_empty() {
+        legs.push(leg);
+    }
+    legs
+}
 
 pub(crate) fn finish(
     job: &ToolpathJobSpec,
@@ -83,6 +165,60 @@ pub(crate) fn finish(
     // paths before left; without it the stock top).
     let stock_top = super::stock_overhang_local(job, &frame);
     let material = |x: f64, y: f64| material_under(rest, &frame, stock_top, r, x, y);
+    // Axial limit of the finishing: what the guard allows, at most Dc.
+    let limit = LAYER_SHARE * job.stepdown.min(job.tool.diameter).max(0.05);
+    // Per sample what stands above the tip on the row there and half way to
+    // its neighbours (the steps between two samples included).
+    let profile = crate::cam::heightfield::RemovalProfile::from_tool(&job.tool);
+    let strip = crate::cam::engagement_guard::strip_depth_mm(&job.tool);
+    let touches = |q: DVec3| match rest {
+        Some(hf) => {
+            let f = hf.world_tip_to_field(frame.world(q));
+            crate::cam::engagement_guard::touch_height(hf, f.x, f.y, r, profile).map_or(q.z, |t| q.z + t - f.z)
+        }
+        None => stock_top,
+    };
+    let mut over: Vec<Vec<f64>> = match rest {
+        Some(_) => rows.iter().map(|r| vec![0.0; r.len()]).collect(),
+        None => rows.iter().map(|r| r.iter().map(|z| z.map_or(0.0, |z| stock_top - z)).collect()).collect(),
+    };
+    if let Some(hf) = rest {
+        let sub = (2.0 * dx / hf.cell_size_xy().0.max(1e-3)).ceil().clamp(2.0, 8.0) as usize;
+        let per = nrows.div_ceil(threads).max(1);
+        std::thread::scope(|s| {
+            for (ci, chunk) in over.chunks_mut(per).enumerate() {
+                let (rows, ys, frame) = (&rows, &ys, &frame);
+                s.spawn(move || {
+                    // Material above the tip at a local point.
+                    let above = |x: f64, y: f64, z: f64| {
+                        let f = hf.world_tip_to_field(frame.world(DVec3::new(x, y, z)));
+                        crate::cam::engagement_guard::deep_material(hf, f, r, profile, limit, strip)
+                    };
+                    for (k, o) in chunk.iter_mut().enumerate() {
+                        let (row, y) = (&rows[ci * per + k], ys[ci * per + k]);
+                        for i in 0..row.len() {
+                            let Some(z) = row[i] else { continue };
+                            let x = x0 + i as f64 * dx;
+                            o[i] = o[i].max(above(x, y, z));
+                            let Some(z1) = row.get(i + 1).copied().flatten() else { continue };
+                            for j in 1..sub {
+                                let t = j as f64 / sub as f64;
+                                let a = above(x + t * dx, y, z + (z1 - z) * t);
+                                o[i] = o[i].max(a);
+                                o[i + 1] = o[i + 1].max(a);
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+    {
+        let samples: f64 = over.iter().flatten().filter(|o| **o > limit).map(|o| o / limit).sum();
+        if samples > MAX_LAYER_SAMPLES {
+            over.iter_mut().flatten().for_each(|o| *o = 0.0);
+        }
+    }
     let mut last: Option<DVec3> = None;
     let mut any = false;
     for (k, row) in rows.iter().enumerate() {
@@ -90,22 +226,38 @@ pub(crate) fn finish(
         let forward = k % 2 == 0;
         let order: Vec<usize> = if forward { (0..nxs).collect() } else { (0..nxs).rev().collect() };
         // Pieces of the row with part under the cutter.
-        let mut pieces: Vec<Vec<DVec3>> = Vec::new();
-        let mut cur: Vec<DVec3> = Vec::new();
+        let mut pieces: Vec<(Vec<DVec3>, Vec<f64>)> = Vec::new();
+        let mut cur: (Vec<DVec3>, Vec<f64>) = Default::default();
         for &i in &order {
             match row[i] {
-                Some(z) => cur.push(DVec3::new(x0 + i as f64 * dx, y, z)),
-                None if !cur.is_empty() => pieces.push(std::mem::take(&mut cur)),
+                Some(z) => {
+                    cur.0.push(DVec3::new(x0 + i as f64 * dx, y, z));
+                    cur.1.push(z + over[k][i].max(0.0));
+                }
+                None if !cur.0.is_empty() => pieces.push(std::mem::take(&mut cur)),
                 None => {}
             }
         }
-        if !cur.is_empty() {
+        if !cur.0.is_empty() {
             pieces.push(cur);
         }
-        for piece in pieces {
-            let piece = simplify(&steady_descents(piece), SIMPLIFY_MM);
+        for (piece, mut touch) in pieces {
+            let piece = steady_descents(piece);
+            let zs: Vec<f64> = piece.iter().map(|p| p.z).collect();
+            // It begins where the tip touches what stands there, strips too.
+            touch[0] = touch[0].max(touches(piece[0]));
+            // The legs end to end, each simplified on its own (a turn stays).
+            let mut way: Vec<DVec3> = Vec::new();
+            for leg in row_legs(&zs, &mut touch, dx, limit, slope) {
+                let pts: Vec<DVec3> = leg.iter().map(|&(i, z)| DVec3::new(piece[i].x, y, z)).collect();
+                for q in simplify(&pts, SIMPLIFY_MM) {
+                    if way.last().is_none_or(|w| w.distance(q) > 1e-9) {
+                        way.push(q);
+                    }
+                }
+            }
+            let piece = way;
             let start = piece[0];
-            let dir = if forward { 1.0 } else { -1.0 };
             match last {
                 // Short step on the part to the next row: feed over it.
                 // Short step on the part to the next row where nothing is
@@ -123,28 +275,9 @@ pub(crate) fn finish(
                     }
                 }
                 _ => {
-                    // Ramp along the row onto the start, from behind it:
-                    // long enough that it begins above the material left
-                    // there, never below the surface.
-                    // Its top above all the material along it: no point
-                    // of it lies deeper in material than a quarter of its
-                    // run from the top (the guard's 1:4).
-                    let mut ramp: Vec<DVec3> = vec![start];
-                    let mut d = 0.0;
-                    let mut stands = material(start.x, start.y);
-                    loop {
-                        d += dx;
-                        let x = start.x - dir * d;
-                        let z = start.z + slope * d;
-                        let q = DVec3::new(x, y, drop(x, y).map_or(z, |h| h.max(z)));
-                        ramp.push(q);
-                        stands = stands.max(material(x, y));
-                        if q.z >= stands + RAMP_CLEAR_MM || d > MAX_RAMP_MM {
-                            break;
-                        }
-                    }
-                    ramp.reverse();
-                    let r0 = ramp[0];
+                    // Down to the start from above what stands there: it
+                    // touches the material, the row ramps down by itself.
+                    let r0 = DVec3::new(start.x, start.y, start.z.max(material(start.x, start.y)) + RAMP_CLEAR_MM);
                     match last {
                         // Close by (the next row): over at the height of what
                         // stands between, not up to the safe height.
@@ -163,16 +296,13 @@ pub(crate) fn finish(
                         }
                         Some(p) => {
                             b.rapid_local(DVec3::new(p.x, p.y, safe));
-                            b.rapid_local(DVec3::new(r0.x, y, safe));
+                            b.rapid_local(DVec3::new(r0.x, r0.y, safe));
                             b.rapid_local(r0);
                         }
                         None => {
-                            b.rapid_local(DVec3::new(r0.x, y, safe));
+                            b.rapid_local(DVec3::new(r0.x, r0.y, safe));
                             b.rapid_local(r0);
                         }
-                    }
-                    for q in &ramp[1..ramp.len() - 1] {
-                        b.feed_local(*q);
                     }
                 }
             }
@@ -594,6 +724,37 @@ fn simplify(pts: &[DVec3], tol: f64) -> Vec<DVec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_takes_deep_material_back_and_forth() {
+        // 20 mm of row, 0.2 above it everywhere, 6 mm in a groove of 4 mm.
+        let dx = 0.4;
+        let z: Vec<f64> = (0..=50).map(|i| if (20..=30).contains(&i) { -6.0 } else { 0.0 }).collect();
+        let c0: Vec<f64> = z.iter().map(|z| if *z < -1.0 { 0.0 } else { 0.2 }).collect();
+        let mut c = c0.clone();
+        let legs = row_legs(&z, &mut c, dx, 1.0, 0.24);
+        assert!(legs.len() > 6, "{}", legs.len());
+        let mut left = c0;
+        let mut at: Option<(usize, f64)> = None;
+        for leg in &legs {
+            if let Some(p) = at {
+                assert!(p.0.abs_diff(leg[0].0) <= 1 && (p.0 != leg[0].0 || (p.1 - leg[0].1).abs() < 1.0 + 1e-9), "no jump {p:?} {:?}", leg[0]);
+            }
+            for &(i, h) in leg {
+                assert!(h >= z[i] - 1e-9, "never below the surface");
+                assert!(left[i] - h <= 1.0 + 1e-6, "{} deep at {i}", left[i] - h);
+                left[i] = left[i].min(h);
+            }
+            at = leg.last().copied();
+        }
+        assert!(left.iter().zip(&z).all(|(l, z)| (l - z).abs() < 1e-9), "all taken");
+        assert_eq!(at.unwrap().0, 50);
+        // Nothing deep: the plain row.
+        let mut c: Vec<f64> = z.iter().enumerate().map(|(i, z)| if i == 0 { *z } else { z + 0.5 }).collect();
+        let legs = row_legs(&z, &mut c, dx, 1.0, 0.24);
+        assert_eq!(legs.len(), 1);
+        assert_eq!(legs[0], z.iter().copied().enumerate().collect::<Vec<_>>());
+    }
 
     #[test]
     fn steady_descents_lift_small_rises_only() {

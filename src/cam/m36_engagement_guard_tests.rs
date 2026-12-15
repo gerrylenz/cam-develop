@@ -40,6 +40,7 @@ fn params(stepdown: f64, allow_plunge: bool) -> GuardParams {
         outside_clearance: 0.0,
         thread_ring: None,
         row_depth: None,
+        strip_depth: None,
     }
 }
 
@@ -494,4 +495,42 @@ fn a_finishing_row_follows_a_flank_down_a_link_does_not() {
     let mut tp = path(&[(R, -10.0, 50.0, 30.0), (F, -10.0, 50.0, 19.5), (F, 30.0, 50.0, 19.4), (F, 30.0, 50.0, 18.6)]);
     tp.points[2].role = MoveRole::Cut;
     assert_eq!(kind(&tp, &with(1.5)), Some(ViolationKind::PlungeIntoMaterial), "drop after a row");
+}
+
+/// 2026-12-15: a row that turns back begins anew (two layers are not one), a
+/// row is judged uphill too, and for a relief a narrow strip at the rim may
+/// stand higher than one stepdown — wide material may not.
+#[test]
+fn relief_rows_by_layer_and_narrow_strips() {
+    use crate::cam::toolpath::MoveRole;
+    let hf = stock_field();
+    let rows = |pts: &[(MotionType, f64, f64, f64)]| {
+        let mut tp = path(pts);
+        for p in tp.points.iter_mut().skip(2) {
+            p.role = MoveRole::Cut;
+        }
+        tp
+    };
+    let p = GuardParams { row_depth: Some(1.0), ..params(1.0, false) };
+    // 0.5 down on the way out over the stock, as much again on the way back.
+    let two = rows(&[(R, -10.0, 50.0, 30.0), (F, -10.0, 50.0, 20.0), (F, 50.0, 50.0, 19.4), (F, -10.0, 50.0, 18.85)]);
+    assert_eq!(check_toolpath_engagement(&two, &hf, &p), None);
+    // In short steps 2 mm deep: seen although each step clears the next.
+    let mut pts = vec![(R, -10.0, 50.0, 30.0), (F, -10.0, 50.0, 18.0)];
+    pts.extend((1..200).map(|i| (F, -10.0 + 0.3 * i as f64, 50.0, 18.0 + 0.0001 * i as f64)));
+    let v = check_toolpath_engagement(&rows(&pts), &hf, &p).expect("2 mm deep");
+    assert_eq!(v.kind, ViolationKind::OverStepdown);
+    // Cleared to z 10 along y 50 (Ø10): beside it the cutter meets a strip
+    // as wide as it steps over, 10 mm high.
+    let mut cut = stock_field();
+    let along = |y: f64| path(&[(R, -20.0, y, 30.0), (F, -20.0, y, 10.0), (F, 120.0, y, 10.0)]);
+    cut.apply_toolpath_append_with_profile_ex(&along(50.0), 1.0, 5.0, 0.5, RemovalProfile::FlatEnd, Some(DVec3::Z));
+    let kind = |gap: f64, strip: Option<f64>| {
+        let p = GuardParams { strip_depth: strip, ..params(1.0, false) };
+        check_toolpath_engagement(&along(50.0 + gap), &cut, &p).map(|v| v.kind)
+    };
+    assert_eq!(kind(1.3, Some(10.0)), None, "narrow");
+    assert_eq!(kind(1.3, None), Some(ViolationKind::OverStepdown), "other operations");
+    assert_eq!(kind(1.3, Some(8.0)), Some(ViolationKind::OverStepdown), "too high");
+    assert_eq!(kind(4.0, Some(10.0)), Some(ViolationKind::OverStepdown), "too wide");
 }

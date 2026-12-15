@@ -231,12 +231,14 @@ pub const REST_COMPARE_TOL_MM: f64 = 0.05;
 /// Cell of the fine guard field of a 3D finishing [mm].
 const FINE_GUARD_CELL_MM: f64 = 0.4;
 /// Cells per axis of a relief's fine guard field at most (a 400 mm relief:
-/// 0.4 mm).
-const RELIEF_GUARD_MAX_CELLS: usize = 1024;
-/// Cell of the field a relief's 3D finishing entries are judged on [mm]
-/// (as the shared field's on a part of some 60 mm: a ball running down
-/// over a crest through its allowance is no plunge there).
-const RELIEF_ENTRY_CELL_MM: f64 = 1.0;
+/// 0.2 mm).
+const RELIEF_GUARD_MAX_CELLS: usize = 2048;
+
+/// Cell of a relief's field for a cutter of Ø `d` [mm]: a tenth of it,
+/// 0.2 … 0.4 mm (coarser, only the middle of a small cutter is judged).
+fn relief_cell_mm(d: f64) -> f64 {
+    (d * 0.1).clamp(0.2, FINE_GUARD_CELL_MM)
+}
 
 /// Fine field of the stock over a relief job's feature (a cutter and two mm
 /// beyond it), every accepted path replayed on it; `None` for other jobs or
@@ -270,7 +272,7 @@ fn relief_fine_field(
     let mut local = stock.clone();
     local.aabb = sub;
     local.shape = crate::cam::stock::StockShape::Aabb;
-    let mut fine = HeightField::from_stock_in_frame(&local, cells, frame);
+    let mut fine = HeightField::from_stock_in_frame_cells(&local, cells, frame);
     for (path, r, profile, a) in priors {
         fine.apply_toolpath_append_with_profile_ex(path, 1.0, *r, step, *profile, Some(*a));
     }
@@ -2136,9 +2138,6 @@ impl CamSession {
         // Accepted paths with their removal profile: replayed on the fine
         // guard field of a 3D finishing (accepted 2026-12-08).
         let mut guard_priors: Vec<(Toolpath, f64, RemovalProfile, DVec3)> = Vec::new();
-        // What the accepted roughing of a relief may leave on it: allowance
-        // plus one level, the deepest of its passes [mm].
-        let mut relief_left: HashMap<crate::scene::object_id::FeatureId, f64> = HashMap::new();
         let mut engagement_warned = 0usize;
         // The plate is material for planning and guard: floors below the stock
         // underside exist, and the stepdown limit holds in it too.
@@ -2396,7 +2395,7 @@ impl CamSession {
                 None
             };
             // A relief: its fine field (generation and guard alike).
-            let relief_fine = plan_stock.as_ref().and_then(|st| relief_fine_field(job, st, &job_frame, &guard_priors, FINE_GUARD_CELL_MM));
+            let relief_fine = plan_stock.as_ref().and_then(|st| relief_fine_field(job, st, &job_frame, &guard_priors, relief_cell_mm(job.tool.diameter)));
             let rest_arg = if use_rest {
                 relief_fine.as_ref().map(|f| &f.0).or(rest3d_field.as_ref()).or(rest_hf.as_ref())
             } else {
@@ -2654,10 +2653,26 @@ impl CamSession {
                         // and the next ramp there counted as a plunge. Every rule
                         // on a fine field over the relief, every accepted path
                         // replayed on it.
-                        Some(_) if relief_fine.is_some() && job.operation_kind == crate::cam::operations::OperationKind::ThreeDRoughing => {
+                        Some(_) if relief_fine.is_some()
+                            && matches!(
+                                job.operation_kind,
+                                crate::cam::operations::OperationKind::ThreeDRoughing
+                                    | crate::cam::operations::OperationKind::ThreeDFinishing
+                            ) =>
+                        {
                             let (fine, step) = relief_fine.as_ref().unwrap();
                             let mut params = self.guard_params(job, drilling);
                             params.removal_step = *step;
+                            params.strip_depth = Some(crate::cam::engagement_guard::strip_depth_mm(&job.tool));
+                            // The rows of a ball follow the surface down
+                            // steeper than an entry may, never deeper than
+                            // the finishing's limit (what stands higher they
+                            // take back and forth, 2026-12-15).
+                            if job.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
+                                && job.tool.kind == crate::cam::tool::ToolKind::BallMill
+                            {
+                                params.row_depth = Some(params.stepdown);
+                            }
                             crate::cam::engagement_guard::check_toolpath_engagement(&tp, fine, &params).map(|v| v.message_de())
                         }
                         // 3D-Schlichten (accepted 2026-12-08): the shared
@@ -2694,29 +2709,14 @@ impl CamSession {
                             for (path, r, profile, a) in &guard_priors {
                                 fine.apply_toolpath_append_with_profile_ex(path, 1.0, *r, step, *profile, Some(*a));
                             }
-                            // Relief: the rows of a ball follow the surface
-                            // down through what the roughing left.
-                            let row_depth = relief_left
-                                .get(&job.feature.feature_id)
-                                .copied()
-                                .filter(|_| job.relief.is_some() && job.tool.kind == crate::cam::tool::ToolKind::BallMill);
-                            let finishing = crate::cam::engagement_guard::GuardParams { row_depth, ..self.guard_params(job, drilling) };
-                            let mut params = finishing;
+                            let mut params = self.guard_params(job, drilling);
                             params.removal_step = step;
                             // Entries on the shared field (as every path);
                             // the stepdown on the fine one, beyond it on
                             // the shared one.
                             use crate::cam::engagement_guard::{GuardRules, check_toolpath_engagement_rules};
-                            let shared = finishing;
-                            // A relief: entries on a field of the cells the
-                            // shared one has on a small part (its own cells
-                            // grow with the stock: 6 mm on a 400 mm relief).
-                            let relief_entry = relief_fine_field(job, stock, &job_frame, &guard_priors, RELIEF_ENTRY_CELL_MM);
-                            let mut entry_params = finishing;
-                            if let Some((_, st)) = relief_entry.as_ref() {
-                                entry_params.removal_step = *st;
-                            }
-                            check_toolpath_engagement_rules(&tp, relief_entry.as_ref().map_or(ghf, |f| &f.0), &entry_params, GuardRules::ENTRY)
+                            let shared = self.guard_params(job, drilling);
+                            check_toolpath_engagement_rules(&tp, ghf, &shared, GuardRules::ENTRY)
                                 .or_else(|| check_toolpath_engagement_rules(&tp, &fine, &params, GuardRules::STEPDOWN))
                                 .or_else(|| {
                                     check_toolpath_engagement_rules(&tp, ghf, &shared, GuardRules::STEPDOWN).filter(|v| {
@@ -3149,10 +3149,6 @@ impl CamSession {
                         radius: removal_r,
                         axis,
                     });
-                    if job.relief.is_some() && job.operation_kind == crate::cam::operations::OperationKind::ThreeDRoughing {
-                        let left = relief_left.entry(job.feature.feature_id).or_insert(0.0);
-                        *left = left.max(job.floor_allowance.max(0.0) + crate::cam::toolpath_gen::stepdown(job));
-                    }
                     guard_priors.push((
                         guard_tp.clone(),
                         removal_r,
@@ -9057,6 +9053,7 @@ impl CamSession {
                 // Reiben: the allowance ring is the cut, the core is judged.
                 .or_else(|| crate::cam::reaming::ring_of(job)),
             row_depth: None,
+            strip_depth: None,
         }
         .with_tool_limits(&job.tool)
     }
