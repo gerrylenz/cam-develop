@@ -178,8 +178,12 @@ mod tests {
             .filter(|p| p.motion == MotionType::Feed)
             .map(|p| p.position.z)
             .fold(f64::INFINITY, f64::min);
-        assert!((floor - 12.8).abs() < 1e-6, "slot floor {floor}");
+        // The stock (2 mm allowance all round) is laid onto the table at Z 0:
+        // the part stands that much higher than in the file (2026-12-12).
+        let dz = engine.workpiece_z;
         let stock = cam.stock.clone().unwrap();
+        assert!((dz - 2.0).abs() < 1e-6 && stock.aabb.min.z.abs() < 1e-9, "part moved by {dz}");
+        assert!((floor - (12.8 + dz)).abs() < 1e-6, "slot floor {floor}");
         let mut v = RestVolume3D::from_stock(&stock, 1.0);
         v.apply_toolpath_append(&path, 1.0, r, axis, RemovalProfile::FlatEnd, flute);
         let (mut below_kept, mut above_cut) = (0usize, 0usize);
@@ -197,7 +201,7 @@ mod tests {
                             "cut below slot floor at ({x},{y},{z})"
                         );
                         below_kept += 1;
-                    } else if z > floor + 0.5 && z < 18.0 {
+                    } else if z > floor + 0.5 && z < 18.0 + dz {
                         assert!(!v.is_occupied(ix, iy, iz), "slot not cut at ({x},{y},{z})");
                         above_cut += 1;
                     }
