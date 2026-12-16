@@ -748,6 +748,7 @@ hole_too_small = "Hole Ø{d} mm is too small for the kerf {kerf} mm, not cut"
 
 [stl]
 too_many_faces = "Even thinned out, the mesh gives {n} faces (at most {max}). Please export it coarser or load it as a STEP file."
+too_many_faces_estimated = "Even thinned out, the mesh would give about {n} faces (estimated, at most {max}). Please export it coarser or load it as a STEP file."
 unreadable = "STL file not readable: {e}"
 no_triangles = "The STL file holds no triangles."
 truncated = "The STL file is incomplete."

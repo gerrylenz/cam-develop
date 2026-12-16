@@ -748,6 +748,7 @@ hole_too_small = "Loch Ø{d} mm ist für den Schnittspalt {kerf} mm zu klein, ni
 
 [stl]
 too_many_faces = "Das Netz ergibt auch ausgedünnt noch {n} Flächen (höchstens {max}). Bitte gröber exportieren oder als STEP-Datei laden."
+too_many_faces_estimated = "Das Netz ergäbe auch ausgedünnt noch etwa {n} Flächen (geschätzt, höchstens {max}). Bitte gröber exportieren oder als STEP-Datei laden."
 unreadable = "STL-Datei nicht lesbar: {e}"
 no_triangles = "Die STL-Datei enthält keine Dreiecke."
 truncated = "Die STL-Datei ist unvollständig."

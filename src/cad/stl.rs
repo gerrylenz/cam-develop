@@ -15,7 +15,7 @@
 //! recognition finds pockets, contours and holes as in any STEP file.
 
 use glam::{DMat3, DVec2, DVec3};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -509,6 +509,90 @@ const FACET_MAX_TRIS: usize = 2;
 /// count, measured 2026-12-13) — refused with a note.
 pub const MAX_FACES: usize = 400;
 
+/// From this many free-form triangles on, samples tell first whether thinning
+/// out can get below [`MAX_FACES`] (below it takes about 2 s at most).
+const SAMPLE_FROM_TRIS: usize = 40_000;
+const SAMPLES: usize = 12;
+const SAMPLE_TRIS: usize = 4_000;
+/// Refused only when the samples promise this many times [`MAX_FACES`]: in
+/// doubt the whole mesh is thinned out and counted.
+const SAMPLE_MARGIN: usize = 10;
+
+/// About how many triangles [`decimate`] leaves of the free ones: patches
+/// spread over the mesh are thinned out on their own (2026-12-16: a closed
+/// relief of 760 000 triangles took 38 s only to be refused with 99 000
+/// faces). The rim of a patch is held fast, so only the corners of its inner
+/// half count.
+fn estimate_thinned(topo: &Topo, free: &[bool]) -> usize {
+    let mesh = topo.mesh;
+    let all: Vec<usize> = (0..mesh.tris.len()).filter(|&i| free[i]).collect();
+    if all.is_empty() {
+        return 0;
+    }
+    // (corners left, triangles) of the inner half of the patch round `seed`.
+    let sample = |seed: usize| -> (usize, usize) {
+        let mut patch = vec![seed];
+        let mut within: HashSet<usize> = HashSet::from([seed]);
+        let mut next = 0;
+        while next < patch.len() && patch.len() < SAMPLE_TRIS {
+            let t = mesh.tris[patch[next]];
+            next += 1;
+            for k in 0..3 {
+                if let Some(&u) = topo.twin.get(&(t[(k + 1) % 3], t[k])) {
+                    if free[u] && within.insert(u) {
+                        patch.push(u);
+                    }
+                }
+            }
+        }
+        // Corners on the rim: of an edge with no patch triangle beyond it.
+        let mut rim: HashSet<u32> = HashSet::new();
+        for &i in &patch {
+            let t = mesh.tris[i];
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                if topo.twin.get(&(b, a)).is_none_or(|u| !within.contains(u)) {
+                    rim.extend([a, b]);
+                }
+            }
+        }
+        let mut sub = Mesh::default();
+        let mut ids: HashMap<u32, u32> = HashMap::new();
+        for &i in &patch {
+            sub.tris.push(mesh.tris[i].map(|v| {
+                *ids.entry(v).or_insert_with(|| {
+                    sub.verts.push(mesh.verts[v as usize]);
+                    (sub.verts.len() - 1) as u32
+                })
+            }));
+        }
+        let inside: Vec<bool> = patch.iter().map(|&i| !mesh.tris[i].iter().any(|v| rim.contains(v))).collect();
+        let bits = |p: DVec3| p.to_array().map(f64::to_bits);
+        let half = patch.len().div_ceil(2);
+        let core: HashSet<[u64; 3]> = patch[..half]
+            .iter()
+            .flat_map(|&i| mesh.tris[i])
+            .filter(|v| !rim.contains(v))
+            .map(|v| bits(mesh.verts[v as usize]))
+            .collect();
+        let left = decimate(&sub, &inside, FREEFORM_TOL_MM);
+        (left.verts.iter().filter(|p| core.contains(&bits(**p))).count(), half)
+    };
+    let found: Vec<(usize, usize)> = std::thread::scope(|sc| {
+        let sample = &sample;
+        let jobs: Vec<_> = (0..SAMPLES)
+            .map(|k| {
+                let seed = all[(2 * k + 1) * all.len() / (2 * SAMPLES)];
+                sc.spawn(move || sample(seed))
+            })
+            .collect();
+        jobs.into_iter().map(|j| j.join().unwrap_or((0, 1))).collect()
+    });
+    let (left, of) = found.iter().fold((0, 0), |(l, o), f| (l + f.0, o + f.1));
+    // A closed mesh has two triangles to a corner.
+    (2.0 * left as f64 / of as f64 * all.len() as f64) as usize
+}
+
 fn topology(mesh: &Mesh, tol: f64) -> Topo<'_> {
     let mut twin = HashMap::with_capacity(mesh.tris.len() * 3);
     for (i, t) in mesh.tris.iter().enumerate() {
@@ -867,6 +951,14 @@ pub fn mesh_to_step(mesh: &Mesh, name: &str) -> Result<(String, StlSummary), Str
             .iter()
             .map(|&r| matches!(surfs[r], Surf::Plane { .. }) && count[r] <= FACET_MAX_TRIS)
             .collect();
+        if free.iter().filter(|&&f| f).count() >= SAMPLE_FROM_TRIS {
+            let n = estimate_thinned(&topo, &free);
+            if n > MAX_FACES * SAMPLE_MARGIN {
+                // Two digits: it is an estimate.
+                let unit = 10usize.pow(n.ilog10().saturating_sub(1));
+                return Err(t!("stl.too_many_faces_estimated", n = (n + unit / 2) / unit * unit, max = MAX_FACES));
+            }
+        }
         free.iter().any(|&f| f).then(|| decimate(mesh, &free, FREEFORM_TOL_MM))
     };
     let mesh = thinned.as_ref().unwrap_or(mesh);
@@ -1289,6 +1381,60 @@ mod tests {
         let mesh = dome_plate(dir.path(), 15.0, 0.01);
         let e = mesh_to_step(&mesh, "kuppe").unwrap_err();
         assert!(e.contains(&MAX_FACES.to_string()), "{e}");
+    }
+
+    /// A 100 mm block with `n` × `n` squares on top at the height `f(x, y)`.
+    fn field_block(n: usize, f: impl Fn(f64, f64) -> f64) -> Mesh {
+        let at = |i: usize, j: usize| (100.0 * i as f64 / n as f64, 100.0 * j as f64 / n as f64);
+        let top = |i: usize, j: usize| {
+            let (x, y) = at(i, j);
+            DVec3::new(x, y, f(x, y))
+        };
+        let foot = |p: DVec3| DVec3::new(p.x, p.y, 0.0);
+        let mut raw = Vec::new();
+        for i in 0..n {
+            for j in 0..n {
+                let (a, b, c, d) = (top(i, j), top(i + 1, j), top(i + 1, j + 1), top(i, j + 1));
+                raw.extend([[a, b, c], [a, c, d]]);
+                raw.extend([[foot(a), foot(c), foot(b)], [foot(a), foot(d), foot(c)]]);
+            }
+            for (p, q) in [
+                (top(i, 0), top(i + 1, 0)),
+                (top(n, i), top(n, i + 1)),
+                (top(i + 1, n), top(i, n)),
+                (top(0, i + 1), top(0, i)),
+            ] {
+                raw.extend([[foot(p), foot(q), q], [foot(p), q, p]]);
+            }
+        }
+        let mut m = weld(&raw);
+        orient(&mut m).unwrap();
+        m
+    }
+
+    /// 2026-12-16: a fine closed relief is refused from samples, without
+    /// thinning out all of it; a smooth surface meshed just as finely is not
+    /// taken for one.
+    #[test]
+    fn samples_tell_a_relief_from_a_finely_meshed_surface() {
+        let estimate = |m: &Mesh| {
+            let topo = topology(m, 3e-4);
+            let free: Vec<bool> = m.tris.iter().map(|t| t.iter().any(|&v| m.verts[v as usize].z > 5.0)).collect();
+            (estimate_thinned(&topo, &free), free)
+        };
+        let carved = field_block(150, |x, y| 10.0 + (x * 2.1).sin() * (y * 1.7).cos() + 0.5 * (x * 0.9 + y * 2.9).sin());
+        let (n, free) = estimate(&carved);
+        // The triangles of the block's other sides are not thinned out.
+        let fixed = free.iter().filter(|&&f| !f).count();
+        let left = decimate(&carved, &free, FREEFORM_TOL_MM).tris.len() - fixed;
+        assert!(n > MAX_FACES * SAMPLE_MARGIN && n > left / 2 && n < left * 2, "{n} of {left}");
+        let e = mesh_to_step(&carved, "relief").unwrap_err();
+        assert!(!e.contains(&t!("stl.too_many_faces", n = "#", max = MAX_FACES).split('#').next().unwrap().to_string()), "{e}");
+        assert!(e.contains(&MAX_FACES.to_string()), "{e}");
+
+        let smooth = field_block(150, |x, y| 10.0 + 0.001 * (x * (100.0 - x) + y * (100.0 - y)));
+        let (n, _) = estimate(&smooth);
+        assert!(n <= MAX_FACES * SAMPLE_MARGIN, "{n}");
     }
 
     #[test]
