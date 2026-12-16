@@ -298,14 +298,19 @@ pub fn recognize_other_directions(
             .then(bb.cmp(ab)) // base first on a full tie
     });
     let extra_ids: HashSet<FeatureId> = extra.iter().map(|f| f.id).collect();
+    // Faces a turned feature took. Only these push a base feature out: base
+    // features may share a face with each other (a pocket round the boss
+    // another pocket is in), as they do on a machine without the axis.
+    let mut turned: HashSet<FaceId> = extra.iter().flat_map(|f| faces_of(f).copied()).collect();
     for (is_base, f) in pool {
         if extra_ids.contains(&f.id) {
             continue;
         }
-        let free = faces_of(&f).all(|x| !owned.contains(x));
+        let free = faces_of(&f).all(|x| if is_base { !turned.contains(x) } else { !owned.contains(x) });
         if free {
             owned.extend(faces_of(&f).copied());
             if !is_base {
+                turned.extend(faces_of(&f).copied());
                 out.added.push(f);
             }
         } else if is_base {

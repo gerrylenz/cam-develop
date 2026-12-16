@@ -222,6 +222,41 @@ fn inside_outer_outline(contour: &CamFeature, solid: &CamFeature, approach: DVec
     })
 }
 
+/// The pocket a boss stands in (its island), and the room between the boss
+/// and the pocket's wall [mm]. `None`: the boss stands free.
+pub fn pocket_around_boss<'a>(boss: &CamFeature, all: &'a [CamFeature]) -> Option<(&'a CamFeature, f64)> {
+    const FLOOR_TOL_MM: f64 = 0.5;
+    let circle = boss.boss_outline()?;
+    let a = boss.orientation.normalize_or_zero();
+    let u = a.any_orthonormal_vector();
+    let v = a.cross(u);
+    let low = |pts: &[DVec3]| pts.iter().map(|p| p.dot(a)).fold(f64::INFINITY, f64::min);
+    let foot = {
+        let b = boss.bounds?;
+        let pts: Vec<DVec3> = (0..8)
+            .map(|i| {
+                let pick = |k: usize, lo: f64, hi: f64| if i & k == 0 { lo } else { hi };
+                DVec3::new(pick(1, b.min.x, b.max.x), pick(2, b.min.y, b.max.y), pick(4, b.min.z, b.max.z))
+            })
+            .collect();
+        low(&pts)
+    };
+    let c = boss.position;
+    all.iter()
+        .filter(|p| p.kind == FeatureKind::Pocket && p.body_id == boss.body_id && p.boundary_polyline.len() >= 3)
+        .filter(|p| p.orientation.normalize_or_zero().dot(a) > 0.999 && (low(&p.boundary_polyline) - foot).abs() < FLOOR_TOL_MM)
+        .filter_map(|p| {
+            let wall: Vec<(f64, f64)> = p.boundary_polyline.iter().map(|q| (q.dot(u), q.dot(v))).collect();
+            let inside = |q: &DVec3| crate::cam::toolpath_gen::region::point_in_poly(q.dot(u), q.dot(v), &wall);
+            if !circle.iter().all(inside) {
+                return None;
+            }
+            let d = crate::cam::toolpath_gen::poly_offset::dist_point_to_poly_boundary(c.dot(u), c.dot(v), &wall);
+            Some((p, d - boss.dimensions.primary * 0.5))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
 /// Phase 14.33.2 — islands + polygonal facing obstacles from the same authority.
 pub fn facing_obstacle_set_ex(
     feature: &CamFeature,

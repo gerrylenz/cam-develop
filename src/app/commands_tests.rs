@@ -3195,3 +3195,102 @@ fn the_ground_beside_a_relief_stays_even() {
         assert!(red * 100 < colours.len() && done > 0, "base {base}: {red} red, {done} done of {}", colours.len());
     }
 }
+
+/// The gallery with stock, its feature of `kind` (name part) marked.
+fn gallery_with_marked(kind: crate::cam::feature::FeatureKind, name: &str) -> (AppState, crate::scene::object_id::FeatureId) {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let f = s.cam_engine.features.iter().find(|f| f.kind == kind && f.name.contains(name)).unwrap().id;
+    s.cam_engine.select_feature_only(f);
+    (s, f)
+}
+
+/// 2026-12-16: the 3D finishing tile takes a ball mill as the Auto-Plan does
+/// (it made an operation without a tool, so never a path); without one in
+/// the table it refuses and says which.
+#[test]
+fn the_3d_finishing_tile_takes_a_ball() {
+    use crate::cam::OperationKind as K;
+    let (mut s, f) = gallery_with_marked(crate::cam::feature::FeatureKind::Boss, "");
+    run(&mut s, "strat.3d");
+    let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f && o.kind == K::ThreeDFinishing).expect("planned").clone();
+    assert_eq!(s.cam.tools[&op.tool_id.expect("a tool")].kind, crate::cam::tool::ToolKind::BallMill);
+    assert!(op.feed_rate > 0.0 && op.spindle_rpm > 0.0);
+    let (mut s, _) = gallery_with_marked(crate::cam::feature::FeatureKind::Boss, "");
+    s.cam.tool_library.tools.retain(|t| t.kind != crate::cam::tool::ToolKind::BallMill);
+    run(&mut s, "strat.3d");
+    assert!(s.cam_engine.operations.is_empty(), "{}", s.status);
+    assert!(s.status.contains("Kugel"), "{}", s.status);
+}
+
+/// 2026-12-16: the contour of a boss in a pocket runs between the boss and
+/// the pocket's wall (the faces round the pocket blocked all of it), with a
+/// cutter that fits there; nothing of the part is cut.
+#[test]
+fn a_boss_in_a_pocket_gets_its_contour() {
+    use crate::cam::OperationKind as K;
+    let (mut s, f) = gallery_with_marked(crate::cam::feature::FeatureKind::Boss, "16.0");
+    let (_, gap) = crate::cam::validation::pocket_around_boss(s.cam_engine.feature(f).unwrap(), &s.cam_engine.features).expect("in a pocket");
+    assert!((gap - 12.0).abs() < 0.1, "{gap}");
+    run(&mut s, "strat.contour");
+    run(&mut s, "plan.toolpaths");
+    let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f && o.kind == K::ContourMilling).expect("planned");
+    assert!(s.cam.tools[&op.tool_id.unwrap()].diameter < gap, "{:?}", op.strategy_notes);
+    assert!(op.toolpath_id.is_some(), "{:?}", op.strategy_notes);
+    // Only cutters too thick for the room: that is the reason given.
+    let (mut s, _) = gallery_with_marked(crate::cam::feature::FeatureKind::Boss, "16.0");
+    s.cam.tool_library.tools.retain(|t| t.diameter >= 12.0);
+    run(&mut s, "strat.contour");
+    assert!(s.status.contains("Taschenwand"), "{}", s.status);
+}
+
+/// 2026-12-16: a chamfer on a contour 25 mm high goes 1 mm deep: the tool
+/// need not reach down the contour.
+#[test]
+fn a_high_contour_can_be_chamfered() {
+    use crate::cam::OperationKind as K;
+    let (mut s, f) = gallery_with_marked(crate::cam::feature::FeatureKind::Contour, "140");
+    let mut t = s.cam.tool_library.tools.iter().find(|t| t.diameter == 6.0).unwrap().clone();
+    (t.number, t.name, t.kind, t.tip_angle_deg, t.flute_length, t.stickout) =
+        (77, "Fase".into(), crate::cam::tool::ToolKind::ChamferMill, 90.0, 8.0, 23.0);
+    s.cam.tool_library.tools.push(t);
+    run(&mut s, "plan.auto");
+    s.cam_engine.select_feature_only(f);
+    run(&mut s, "strat.chamfer");
+    run(&mut s, "plan.toolpaths");
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == K::Chamfering).expect("planned");
+    assert_ne!(op.feasibility, crate::cam::FeasibilityStatus::Infeasible, "{:?}", op.strategy_notes);
+    assert!(op.toolpath_id.is_some(), "{:?}", op.strategy_notes);
+}
+
+/// 2026-12-16: a face no cutter fits on (islands) says so; it stayed without
+/// a tool and without a word.
+#[test]
+fn a_face_without_a_cutter_says_why() {
+    let mut s = headless_state();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(Path::new("testdata/tasche_2.step"), 0.2).unwrap();
+    s.apply_import(doc, scene, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let faces: Vec<_> = s
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| f.kind == crate::cam::feature::FeatureKind::PlanarFace && f.orientation.z > 0.9)
+        .map(|f| f.id)
+        .collect();
+    let mut without = 0;
+    for tile in ["strat.face", "strat.stock", "strat.adaptive"] {
+        for f in &faces {
+            s.cam_engine.clear_plan();
+            s.cam_engine.select_feature_only(*f);
+            run(&mut s, tile);
+            for op in s.cam_engine.operations.iter().filter(|o| o.tool_id.is_none()) {
+                without += 1;
+                assert!(op.strategy_notes.iter().any(|n| n.contains("Kein Fräser")), "{tile} {:?}", op.strategy_notes);
+            }
+        }
+    }
+    assert!(without >= 3, "{without}");
+}

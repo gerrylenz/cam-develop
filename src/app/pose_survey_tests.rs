@@ -3996,3 +3996,40 @@ fn an_opening_at_the_jaws_warns_with_the_clamp_length() {
     let (s, _) = clamp(&near, 10.0);
     assert!(s.error.is_some());
 }
+
+/// 2026-12-16: a machine with a rotary axis, the part on the table: the same
+/// features as without the axis (tasche_2 lost its big pocket to the one in
+/// its boss, so the bosses in it got no contour). A boss with a cutter's
+/// room beside it gets its contour.
+#[test]
+fn the_rotary_axis_takes_no_feature_of_a_part_on_the_table() {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryConfig};
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/tasche_2.step");
+    let load = |rotary: RotaryConfig| {
+        load_with(&p, None, |s| {
+            s.cam_engine.machine_kinematics.rotary = rotary;
+            s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        })
+        .unwrap()
+    };
+    let names = |s: &AppState| s.cam_engine.features.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    let mut s = load(RotaryConfig::Configured(RotaryAxis {
+        name: RotaryAxisName::B,
+        axis_machine: DVec3::NEG_Y,
+        limits_deg: None,
+        center_wcs: Some(DVec3::ZERO),
+        reversed: false,
+        chuck: None,
+    }));
+    assert_eq!(names(&s), names(&load(RotaryConfig::NotPresent)));
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let f = s.cam_engine.features.iter().find(|f| f.name.contains("17.0×10.0")).unwrap().id;
+    s.cam_engine.select_feature_only(f);
+    for cmd in ["strat.contour", "plan.toolpaths"] {
+        let mut d = NoDialogs;
+        let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
+        crate::app::commands::run(cmd, &mut s, &mut ctx);
+    }
+    let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f).expect("planned");
+    assert!(op.toolpath_id.is_some(), "{:?}", op.strategy_notes);
+}

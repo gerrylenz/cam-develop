@@ -181,6 +181,7 @@ pub(crate) fn keepouts_xy_frame_bands(job: &ToolpathJobSpec, frame: &CutFrame) -
             | OperationKind::AdaptiveClearing
             | OperationKind::PocketMilling
             | OperationKind::ThreeDRoughing
+            | OperationKind::ContourMilling
     ) {
         for poly in &job.facing_obstacle_polys {
             if poly.height <= face_eps && !crate::i18n::contains_key(&poly.name, crate::cam::validation::INNER_CONTOUR_KEY) {

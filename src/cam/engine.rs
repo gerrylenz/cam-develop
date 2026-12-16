@@ -1035,16 +1035,36 @@ impl CamEngine {
         } else if strategy == OperationKind::ThreeDFinishing {
             let setup = self.selected_setup;
             for &fid in features {
-                let relief = self.features.iter().any(|f| f.id == fid && crate::cam::feature_recognition::freeform::is_relief(f));
-                let oid = self.add_operation(fid, strategy, None, setup);
+                use crate::cam::planning::automatic_planner as planner;
+                let Some(feat) = self.feature(fid).cloned() else { continue };
+                let relief = crate::cam::feature_recognition::freeform::is_relief(&feat);
+                // The ball as the Auto-Plan takes it (without one the
+                // operation never got a path and did not say why).
+                let choice = planner::choose_finish_ball(tools, Some(&self.reliefs), &feat);
+                let spec = |id: ToolId| tools.iter().find(|t| t.id == id);
+                let Some(ball) = choice.ball.and_then(spec) else {
+                    let why = t!("planning.no_ball_mill", depth = format!("{:.1}", feat.dimensions.depth));
+                    refused.push(format!("{}: {why}", feat.name));
+                    continue;
+                };
+                let oid = self.add_operation(fid, strategy, Some(ball.id), setup);
                 if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                    planner::apply_tool_defaults(op, ball);
                     op.rough_finish = crate::cam::operations::RoughFinish::Finish;
                     op.strategy_notes = vec![
                         if relief { t!("engine.finish3d_relief_note") } else { t!("engine.finish3d_note") }.into(),
                         t!("engine.finish3d_no_roughing").into(),
                     ];
+                    op.strategy_notes.extend(choice.note);
                 }
                 created += 1;
+                if let Some((tool, before, left)) = choice.rest.and_then(|(id, before, left)| Some((spec(id)?, before, left))) {
+                    let oid = self.add_operation(fid, strategy, Some(tool.id), setup);
+                    if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                        planner::as_rest_finishing(op, &feat, tool, before, left);
+                    }
+                    created += 1;
+                }
             }
         } else {
             let scope = crate::cam::planning::PlanScope {
@@ -1869,6 +1889,22 @@ impl CamEngine {
                 None,
             )
             .path_keepouts()
+        } else if let Some((pocket, _)) =
+            (op.kind == OperationKind::ContourMilling).then(|| crate::cam::validation::pocket_around_boss(feature, &self.features)).flatten()
+        {
+            // Round a boss in a pocket: what stands in the pocket. (The faces
+            // round the pocket, each a disc over all of it, left no way.)
+            let (circles, mut polys) =
+                crate::cam::validation::facing_obstacle_set_ex(pocket, op.approach, &self.features, 10.0, None).path_keepouts();
+            let a = feature.orientation.normalize_or_zero();
+            let r = feature.dimensions.primary * 0.5 + 0.05;
+            polys.retain(|p| {
+                p.points_world.iter().any(|q| {
+                    let d = *q - feature.position;
+                    (d - a * d.dot(a)).length() > r
+                })
+            });
+            (circles, polys)
         } else {
             (
                 facing_islands(feature, op.approach, &self.features),

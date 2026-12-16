@@ -1143,6 +1143,66 @@ pub fn tap_defaults(op: &mut CamOperation, tap: &CuttingToolSpec) {
     op.feed_rate = op.spindle_rpm * tap.thread_pitch;
 }
 
+/// Why a face gets no cutter: none in the table, or none up to the largest Ø
+/// that passes its islands.
+fn no_face_tool(max_d: Option<f64>) -> String {
+    match max_d {
+        Some(d) => t!("planning.no_face_tool_d", d = format!("{:.1}", d.max(0.0))),
+        None => t!("planning.no_face_tool").into(),
+    }
+}
+
+/// Ball mill(s) of a 3D finishing ([`choose_finish_ball`]).
+pub(crate) struct FinishBall {
+    /// `None`: no ball mill reaches the feature's depth.
+    pub ball: Option<ToolId>,
+    /// Why this Ø (relief).
+    pub note: Option<String>,
+    /// 3D-Restschlichten: the smallest ball, the Ø before it, what it leaves.
+    pub rest: Option<(ToolId, f64, f64)>,
+}
+
+/// The largest ball; on a relief the largest that still shows it, and the
+/// smallest one for what that leaves.
+pub(crate) fn choose_finish_ball(
+    tools: &[CuttingToolSpec],
+    reliefs: Option<&super::relief_detail::Reliefs>,
+    feat: &CamFeature,
+) -> FinishBall {
+    let mut out = FinishBall { ball: pick_tool(tools, OperationKind::ThreeDFinishing, feat, None), note: None, rest: None };
+    let mesh = reliefs.and_then(|r| r.get(&feat.body_id)).filter(|_| crate::cam::feature_recognition::freeform::is_relief(feat));
+    let (Some(mesh), Some(t)) = (mesh, out.ball.and_then(|tid| tools.iter().find(|t| t.id == tid))) else {
+        return out;
+    };
+    // Smaller ones must cut down to the relief's lowest point.
+    let reaches = |s: &&CuttingToolSpec| s.kind == ToolKind::BallMill && s.usable_depth() + 1e-6 >= feat.dimensions.depth;
+    let of = |d: f64| tools.iter().filter(reaches).filter(|s| (s.diameter - d).abs() < 1e-6).min_by_key(|s| s.id.0).map(|s| s.id);
+    let mut ds = vec![t.diameter];
+    ds.extend(tools.iter().filter(reaches).map(|s| s.diameter).filter(|d| *d < t.diameter - 1e-6));
+    if let Some(c) = super::relief_detail::choose_ball(&mesh.world_triangles(glam::DMat4::IDENTITY), ds) {
+        if c.diameter < t.diameter - 1e-6 {
+            out.ball = of(c.diameter).or(out.ball);
+        }
+        let (d, left) = (format!("{}", c.diameter), format!("{:.2}", c.left));
+        out.rest = c.finest.and_then(|(fd, fl)| Some((of(fd)?, c.diameter, fl)));
+        out.note = Some(match c.finest {
+            Some((fd, _)) => t!("planning.relief_ball_rest", d = d, left = left, fd = format!("{fd}")),
+            None => t!("planning.relief_ball", d = d, left = left),
+        });
+    }
+    out
+}
+
+/// Turns a 3D finishing into the 3D-Restschlichten with `tool`: only where
+/// the ball Ø `before` left material (`left`: what stays after it).
+pub(crate) fn as_rest_finishing(op: &mut CamOperation, feat: &CamFeature, tool: &CuttingToolSpec, before: f64, left: f64) {
+    op.name = t!("planning.op_name", op = t!("planning.rest_finish3d_op"), feature = feat.name);
+    op.rough_finish = RoughFinish::Finish;
+    op.rest_finish = true;
+    op.strategy_notes = vec![t!("planning.rest_finish3d_note", d = format!("{before}"), left = format!("{left:.2}"))];
+    apply_tool_defaults(op, tool);
+}
+
 /// Tool table values → operation (F, S, stepdown, stepover).
 pub fn apply_tool_defaults(op: &mut CamOperation, tool: &CuttingToolSpec) {
     op.feed_rate = tool.default_feed;
@@ -1656,6 +1716,11 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         } else if kind == OperationKind::ContourMilling && feat.inner_contour {
             // Inside an opening: the cutter must fit its narrowest width.
             Some(inner_contour_max_tool_d(feat))
+        } else if let Some((_, gap)) =
+            (kind == OperationKind::ContourMilling).then(|| crate::cam::validation::pocket_around_boss(feat, input.features)).flatten()
+        {
+            // Round a boss in a pocket: between the boss and the wall.
+            Some(gap - 2.0 * crate::cam::toolpath_gen::keepout::KEEP_MARGIN_MM)
         } else {
             None
         };
@@ -1925,7 +1990,19 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 .iter()
                 .filter(|t| !t.kind.is_axial() && t.reach_depth().is_finite())
                 .max_by(|a, b| a.reach_depth().total_cmp(&b.reach_depth()).then(b.id.0.cmp(&a.id.0)));
+            // Round a boss in a pocket the room beside it can be what is short.
+            let room = max_d.filter(|d| {
+                kind == OperationKind::ContourMilling
+                    && input.tools.iter().any(|t| {
+                        tool_kind_ok(ToolKind::EndMill, t.kind, feat) && t.diameter > d + 1e-6 && t.reach_depth() + 1e-6 >= depth
+                    })
+            });
             let reason = match longest {
+                _ if room.is_some() => t!(
+                    "planning.no_boss_tool_d",
+                    d = format!("{:.1}", room.unwrap_or_default().max(0.0)),
+                    depth = format!("{depth:.1}")
+                ),
                 Some(t) => t!(
                     "planning.no_reach",
                     depth = format!("{depth:.1}"),
@@ -1937,13 +2014,24 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             op.strategy_notes.push(reason.clone());
             findings.push(finding(
                 reason,
-                vec![
-                    t!("planning.alt.enter_stickout").into(),
-                    t!("planning.alt.longer_tool").into(),
-                    t!("planning.alt.from_back").into(),
-                ],
+                if room.is_some() {
+                    vec![t!("planning.alt.smaller_mill").into()]
+                } else {
+                    vec![
+                        t!("planning.alt.enter_stickout").into(),
+                        t!("planning.alt.longer_tool").into(),
+                        t!("planning.alt.from_back").into(),
+                    ]
+                },
                 true,
             ));
+        }
+        // A face has no depth: what keeps every cutter away is the room beside
+        // its islands.
+        if kind == OperationKind::FaceMilling && op.tool_id.is_none() && feat.dimensions.depth <= 0.0 {
+            let reason = no_face_tool(max_d);
+            op.strategy_notes.push(reason.clone());
+            findings.push(finding(reason, vec![t!("planning.alt.smaller_mill").into()], true));
         }
         if let Some(n) = &clearance_note {
             op.strategy_notes.push(n.clone());
@@ -2056,34 +2144,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             }
             let rough_d = op.tool_id.and_then(|tid| input.tools.iter().find(|t| t.id == tid)).map(|t| t.diameter);
             operations.push(op);
-            // The largest ball; on a relief the largest that still shows it.
-            let mut ball = pick_tool(input.tools, OperationKind::ThreeDFinishing, feat, None);
-            let mut detail_note = None;
-            // 3D-Restschlichten: the smallest ball, the Ø before it, what it leaves.
-            let mut rest_ball: Option<(ToolId, f64, f64)> = None;
-            if let (Some(mesh), Some(t)) = (
-                input.reliefs.and_then(|r| r.get(&feat.body_id)).filter(|_| crate::cam::feature_recognition::freeform::is_relief(feat)),
-                ball.and_then(|tid| input.tools.iter().find(|t| t.id == tid)),
-            ) {
-                // Smaller ones must cut down to the relief's lowest point.
-                let reaches = |s: &&CuttingToolSpec| s.kind == ToolKind::BallMill && s.usable_depth() + 1e-6 >= feat.dimensions.depth;
-                let of = |d: f64| {
-                    input.tools.iter().filter(reaches).filter(|s| (s.diameter - d).abs() < 1e-6).min_by_key(|s| s.id.0).map(|s| s.id)
-                };
-                let mut ds = vec![t.diameter];
-                ds.extend(input.tools.iter().filter(reaches).map(|s| s.diameter).filter(|d| *d < t.diameter - 1e-6));
-                if let Some(c) = super::relief_detail::choose_ball(&mesh.world_triangles(glam::DMat4::IDENTITY), ds) {
-                    if c.diameter < t.diameter - 1e-6 {
-                        ball = of(c.diameter).or(ball);
-                    }
-                    let (d, left) = (format!("{}", c.diameter), format!("{:.2}", c.left));
-                    rest_ball = c.finest.and_then(|(fd, fl)| Some((of(fd)?, c.diameter, fl)));
-                    detail_note = Some(match c.finest {
-                        Some((fd, _)) => t!("planning.relief_ball_rest", d = d, left = left, fd = format!("{fd}")),
-                        None => t!("planning.relief_ball", d = d, left = left),
-                    });
-                }
-            }
+            let FinishBall { ball, note: detail_note, rest: rest_ball } = choose_finish_ball(input.tools, input.reliefs, feat);
             // 3D-Restschruppen (accepted 2026-12-08): a roughing cutter wider
             // than the ball leaves hollows and steps the ball would take in
             // one go — a smaller cutter (at most the ball's Ø) roughs them
@@ -2161,11 +2222,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                     Some(setup_id),
                 );
                 rest.approach = cut_approach;
-                rest.name = t!("planning.op_name", op = t!("planning.rest_finish3d_op"), feature = feat.name);
-                rest.rough_finish = RoughFinish::Finish;
-                rest.rest_finish = true;
-                rest.strategy_notes = vec![t!("planning.rest_finish3d_note", d = format!("{before}"), left = format!("{left:.2}"))];
-                apply_tool_defaults(&mut rest, tool);
+                as_rest_finishing(&mut rest, feat, tool, before, left);
                 rest.sequence = seq;
                 seq += 1;
                 if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
@@ -2234,8 +2291,9 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                             use crate::cam::feasibility::FeasibilityStatus;
                             clear.feasibility = FeasibilityStatus::Limited;
                         }
-                        if let Some(tool) = clear_picked {
-                            apply_tool_defaults(&mut clear, tool);
+                        match clear_picked {
+                            Some(tool) => apply_tool_defaults(&mut clear, tool),
+                            None => clear.strategy_notes.push(no_face_tool(max_d)),
                         }
                         clear.sequence = seq;
                         seq += 1;
