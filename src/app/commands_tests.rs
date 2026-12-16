@@ -3080,3 +3080,48 @@ fn an_open_stl_relief_is_roughed_and_finished_on_its_mesh() {
     }
 }
 
+
+/// 2026-12-16: a relief finer than the large balls is finished with a
+/// smaller one, then the smallest goes only over what that left.
+#[test]
+fn a_fine_relief_gets_a_rest_finishing() {
+    use crate::cam::OperationKind as K;
+    use glam::DVec3;
+    let dir = tempfile::tempdir().unwrap();
+    let stl = dir.path().join("rillen.stl");
+    // Grooves 6 mm apart on one half, flat on the other.
+    let h = |x: f64| if x < 24.0 { 5.0 + 0.8 * (x * std::f64::consts::TAU / 6.0).cos() } else { 5.8 };
+    let mut raw = Vec::new();
+    for i in 0..240 {
+        let (a, b) = (i as f64 * 0.25, (i + 1) as f64 * 0.25);
+        let p = |x: f64, y: f64| DVec3::new(x, y, h(x));
+        raw.push([p(a, 0.0), p(b, 0.0), p(b, 30.0)]);
+        raw.push([p(a, 0.0), p(b, 30.0), p(a, 30.0)]);
+    }
+    crate::cad::relief::write_binary_stl(&stl, &crate::cad::stl::weld(&raw)).unwrap();
+    let step = crate::cad::relief::step_path(&stl);
+    crate::cad::relief::stl_to_relief(&stl, &step).unwrap();
+    let mut s = headless_state();
+    // Ball mills Ø8, Ø4 and Ø2.
+    let mut ball = s.cam.tool_library.tools.iter().find(|t| t.kind == crate::cam::tool::ToolKind::BallMill).expect("a ball mill").clone();
+    s.cam.tool_library.tools.retain(|t| t.kind != crate::cam::tool::ToolKind::BallMill);
+    for (n, d) in [(901, 8.0), (902, 4.0), (903, 2.0)] {
+        (ball.number, ball.diameter, ball.corner_radius, ball.flute_length) = (n, d, 0.5 * d, 10.0);
+        ball.name = format!("Kugel {d}");
+        s.cam.tool_library.tools.push(ball.clone());
+    }
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+    s.apply_import(doc, scene, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let order = s.cam_engine.operation_order.clone();
+    let fin: Vec<_> = order.iter().filter_map(|id| s.cam_engine.operation(*id)).filter(|o| o.kind == K::ThreeDFinishing).collect();
+    let d: Vec<f64> = fin.iter().map(|o| s.cam.tools[&o.tool_id.unwrap()].diameter).collect();
+    assert_eq!((d.as_slice(), fin.iter().map(|o| o.rest_finish).collect::<Vec<_>>()), ([4.0, 2.0].as_slice(), vec![false, true]), "{}", s.status);
+    let path = |i: usize| s.cam.toolpaths.get(&fin[i].toolpath_id.unwrap_or_else(|| panic!("{}: {:?}", fin[i].name, fin[i].strategy_notes))).unwrap();
+    // The rest lies in the grooves: no cut on the flat half.
+    let x0 = path(0).points.iter().map(|p| p.position.x).fold(f64::INFINITY, f64::min);
+    let cut: Vec<f64> = path(1).points.iter().filter(|p| p.role == crate::cam::toolpath::MoveRole::Cut).map(|p| p.position.x - x0).collect();
+    assert!(!cut.is_empty() && cut.iter().all(|x| *x < 27.0), "{:?}", cut.iter().copied().reduce(f64::max));
+}

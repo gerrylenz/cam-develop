@@ -2706,6 +2706,10 @@ no_thread_mill = "Kein Gewindefräser für {des} in der Werkzeugtabelle, der pas
 no_reamer = "Keine Reibahle Ø{hole} mit mindestens {depth} mm Schneidenlänge in der Werkzeugtabelle"
 no_ball_mill = "Kein Kugelfräser für das 3D-Schlichten in der Werkzeugtabelle (Freiform {depth} mm tief)"
 rest3d_op = "3D-Restschruppen"
+relief_ball = "Kugelfräser Ø{d} nach der Feinheit des Reliefs gewählt: auf 90 % der Fläche bleiben höchstens {left} mm stehen"
+relief_ball_rest = "Kugelfräser Ø{d} nach der Feinheit des Reliefs gewählt: auf 90 % der Fläche bleiben höchstens {left} mm stehen, den Rest nimmt das 3D-Restschlichten mit Ø{fd}"
+rest_finish3d_op = "3D-Restschlichten"
+rest_finish3d_note = "3D-Restschlichten: fährt nur dort, wo der Kugelfräser Ø{d} Material stehen ließ; danach bleiben auf 90 % der Fläche höchstens etwa {left} mm"
 rest3d_note = "Restschruppen mit kleinerem Werkzeug: räumt Hohlkehlen und Stufen, die der Fräser Ø{d} stehen ließ, vor dem 3D-Schlichten"
 predrill_for_ream = "Kein Bohrer Ø{hole}: vorbohren mit {drill} (Ø{d}, Reibzugabe {a} mm), danach reiben mit {reamer}"
 no_chamfer_mill_angle = "Kein Fasenfräser mit {a}° Spitzenwinkel, der diese Fase schneidet"
@@ -2758,6 +2762,7 @@ create_stock = "Rohteil anlegen"
 add_tap = "Gewindebohrer mit Nenn-Ø und Steigung in die Werkzeugtabelle aufnehmen (oder Gewinde fräsen)"
 
 [planning.dep]
+rest_finish = "3D-Restschlichten nach dem 3D-Schlichten, dessen Rest es nimmt"
 rough = "Schruppen vor Schlichten am selben Feature"
 stock = "Rohteil räumen vor Planfräsen derselben Fläche"
 face = "Planfräsen vor Taschen, Konturen und Nuten — Material oben zuerst"

@@ -108,6 +108,26 @@ fn row_legs(z: &[f64], c: &mut [f64], dx: f64, limit: f64, slope: f64) -> Vec<Ve
     legs
 }
 
+/// 3D-Restschlichten: material lower than this above the tip is none [mm]
+/// (the rows of the finishing before stand in ridges of a few hundredths).
+const REST_MIN_MM: f64 = 0.1;
+/// It goes this far beyond such a place [mm].
+const REST_PAD_MM: f64 = 0.8;
+
+/// Takes the samples out of `row` that lie further than [`REST_PAD_MM`] from
+/// one with more than [`REST_MIN_MM`] (`over`) above the tip.
+fn keep_rest(row: &mut [Option<f64>], over: &[f64], dx: f64) {
+    let pad = (REST_PAD_MM / dx).ceil() as usize;
+    let mut keep = vec![false; row.len()];
+    for i in (0..row.len()).filter(|&i| row[i].is_some() && over[i] > REST_MIN_MM) {
+        let end = (i + pad + 1).min(row.len());
+        keep[i.saturating_sub(pad)..end].fill(true);
+    }
+    for (z, _) in row.iter_mut().zip(&keep).filter(|(_, k)| !**k) {
+        *z = None;
+    }
+}
+
 pub(crate) fn finish(
     job: &ToolpathJobSpec,
     b: &mut PathBuilder,
@@ -213,6 +233,11 @@ pub(crate) fn finish(
             }
         });
     }
+    if job.rest_finish && rest.is_some() {
+        for (row, over) in rows.iter_mut().zip(&over) {
+            keep_rest(row, over, dx);
+        }
+    }
     {
         let samples: f64 = over.iter().flatten().filter(|o| **o > limit).map(|o| o / limit).sum();
         if samples > MAX_LAYER_SAMPLES {
@@ -258,20 +283,26 @@ pub(crate) fn finish(
             }
             let piece = way;
             let start = piece[0];
-            match last {
-                // Short step on the part to the next row: feed over it.
-                // Short step on the part to the next row where nothing is
-                // left to cut (else it would step down into the allowance
-                // steeper than an entry may): feed over it.
-                Some(p)
-                    if (start - p).truncate().length() <= 3.0 * so
-                        && material(start.x, start.y) <= start.z.max(p.z) + 0.02 =>
-                {
-                    let n = (((start - p).truncate().length()) / dx).ceil().max(1.0) as usize;
-                    for s in 1..n {
+            // Short step on the part to the next row where nothing is left to
+            // cut, neither at its end (it would step down into the allowance
+            // steeper than an entry may) nor on the way: feed over the part.
+            let step = last.filter(|p| (start - *p).truncate().length() <= 3.0 * so).and_then(|p| {
+                if material(start.x, start.y) > start.z.max(p.z) + 0.02 {
+                    return None;
+                }
+                let n = (((start - p).truncate().length()) / dx).ceil().max(1.0) as usize;
+                let way: Vec<DVec3> = (1..n)
+                    .map(|s| {
                         let q = p.lerp(start, s as f64 / n as f64);
-                        let z = drop(q.x, q.y).map_or(q.z, |z| z.max(q.z));
-                        b.feed_local(DVec3::new(q.x, q.y, z));
+                        DVec3::new(q.x, q.y, drop(q.x, q.y).map_or(q.z, |z| z.max(q.z)))
+                    })
+                    .collect();
+                way.iter().all(|q| touches(*q) <= q.z + 0.02).then_some(way)
+            });
+            match step {
+                Some(way) => {
+                    for q in way {
+                        b.feed_local(q);
                     }
                 }
                 _ => {
@@ -770,6 +801,17 @@ mod tests {
         assert!((out[1] - 0.9).abs() <= DESCENT_LIFT_MM, "{out:?}");
         assert_eq!(out[3], 0.8);
         assert_eq!(out[4], 0.9);
+    }
+
+    #[test]
+    fn rest_rows_keep_only_what_stands() {
+        let mut row = vec![Some(1.0); 20];
+        row[11] = None;
+        let mut over = vec![0.05; 20];
+        over[10] = 0.3;
+        keep_rest(&mut row, &over, 0.4);
+        let kept: Vec<usize> = (0..20).filter(|&i| row[i].is_some()).collect();
+        assert_eq!(kept, [8, 9, 10, 12]);
     }
 
     #[test]

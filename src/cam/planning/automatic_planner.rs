@@ -30,6 +30,9 @@ pub struct AutoPlanInput<'a> {
     /// entry from outside is certain need no helix room (2026-12-05).
     /// `None`: not known, every pocket needs its helix.
     pub body_brep: Option<&'a std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
+    /// Meshes of the relief bodies: the finishing ball follows how fine the
+    /// relief is. `None`: not known, the largest ball.
+    pub reliefs: Option<&'a super::relief_detail::Reliefs>,
     /// Counts the features worked through (progress display); `None`: not shown.
     pub progress: Option<&'a std::sync::atomic::AtomicUsize>,
 }
@@ -2053,7 +2056,34 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             }
             let rough_d = op.tool_id.and_then(|tid| input.tools.iter().find(|t| t.id == tid)).map(|t| t.diameter);
             operations.push(op);
-            let ball = pick_tool(input.tools, OperationKind::ThreeDFinishing, feat, None);
+            // The largest ball; on a relief the largest that still shows it.
+            let mut ball = pick_tool(input.tools, OperationKind::ThreeDFinishing, feat, None);
+            let mut detail_note = None;
+            // 3D-Restschlichten: the smallest ball, the Ø before it, what it leaves.
+            let mut rest_ball: Option<(ToolId, f64, f64)> = None;
+            if let (Some(mesh), Some(t)) = (
+                input.reliefs.and_then(|r| r.get(&feat.body_id)).filter(|_| crate::cam::feature_recognition::freeform::is_relief(feat)),
+                ball.and_then(|tid| input.tools.iter().find(|t| t.id == tid)),
+            ) {
+                // Smaller ones must cut down to the relief's lowest point.
+                let reaches = |s: &&CuttingToolSpec| s.kind == ToolKind::BallMill && s.usable_depth() + 1e-6 >= feat.dimensions.depth;
+                let of = |d: f64| {
+                    input.tools.iter().filter(reaches).filter(|s| (s.diameter - d).abs() < 1e-6).min_by_key(|s| s.id.0).map(|s| s.id)
+                };
+                let mut ds = vec![t.diameter];
+                ds.extend(input.tools.iter().filter(reaches).map(|s| s.diameter).filter(|d| *d < t.diameter - 1e-6));
+                if let Some(c) = super::relief_detail::choose_ball(&mesh.world_triangles(glam::DMat4::IDENTITY), ds) {
+                    if c.diameter < t.diameter - 1e-6 {
+                        ball = of(c.diameter).or(ball);
+                    }
+                    let (d, left) = (format!("{}", c.diameter), format!("{:.2}", c.left));
+                    rest_ball = c.finest.and_then(|(fd, fl)| Some((of(fd)?, c.diameter, fl)));
+                    detail_note = Some(match c.finest {
+                        Some((fd, _)) => t!("planning.relief_ball_rest", d = d, left = left, fd = format!("{fd}")),
+                        None => t!("planning.relief_ball", d = d, left = left),
+                    });
+                }
+            }
             // 3D-Restschruppen (accepted 2026-12-08): a roughing cutter wider
             // than the ball leaves hollows and steps the ball would take in
             // one go — a smaller cutter (at most the ball's Ø) roughs them
@@ -2100,6 +2130,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             fin.rough_finish = RoughFinish::Finish;
             let note = if crate::cam::feature_recognition::freeform::is_relief(feat) { t!("engine.finish3d_relief_note") } else { t!("engine.finish3d_note") };
             fin.strategy_notes = vec![note.into()];
+            fin.strategy_notes.extend(detail_note);
             match ball.and_then(|tid| input.tools.iter().find(|t| t.id == tid)) {
                 Some(tool) => apply_tool_defaults(&mut fin, tool),
                 None => {
@@ -2117,6 +2148,31 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 s.operation_ids.push(fin.id);
             }
             operations.push(fin);
+            // 3D-Restschlichten (accepted 2026-12-16): the smallest ball only
+            // where the one before left material.
+            if let Some((tool, (before, left))) =
+                rest_ball.and_then(|(tid, before, left)| Some((input.tools.iter().find(|t| t.id == tid)?, (before, left))))
+            {
+                let mut rest = operations::defaults_for_feature_as(
+                    OperationId(ids.next()),
+                    feat,
+                    OperationKind::ThreeDFinishing,
+                    Some(tool.id),
+                    Some(setup_id),
+                );
+                rest.approach = cut_approach;
+                rest.name = t!("planning.op_name", op = t!("planning.rest_finish3d_op"), feature = feat.name);
+                rest.rough_finish = RoughFinish::Finish;
+                rest.rest_finish = true;
+                rest.strategy_notes = vec![t!("planning.rest_finish3d_note", d = format!("{before}"), left = format!("{left:.2}"))];
+                apply_tool_defaults(&mut rest, tool);
+                rest.sequence = seq;
+                seq += 1;
+                if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                    s.operation_ids.push(rest.id);
+                }
+                operations.push(rest);
+            }
             continue;
         }
 
@@ -2725,6 +2781,7 @@ mod tests {
         let mut ids = IdGenerator::new();
         let result = plan_automatic(
             AutoPlanInput {
+                reliefs: None,
                 body_brep: None,
                 kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
                 features: &features,
@@ -2786,6 +2843,7 @@ mod tests {
         let mut ids = IdGenerator::new();
         let result = plan_automatic(
             AutoPlanInput {
+                reliefs: None,
                 body_brep: None,
                 kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
                 features: &features,
@@ -2839,6 +2897,7 @@ mod tests {
         let scope = crate::cam::planning::PlanScope { features: vec![FeatureId(1), FeatureId(2)], strategy: OperationKind::FaceMilling };
         let result = plan_automatic(
             AutoPlanInput {
+                reliefs: None,
                 body_brep: None,
                 kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
                 features: &features,
@@ -2891,6 +2950,7 @@ mod tests {
         let mut ids = IdGenerator::new();
         let result = plan_automatic(
             AutoPlanInput {
+                reliefs: None,
                 body_brep: None,
                 kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
                 features: &features,
@@ -2940,6 +3000,7 @@ mod tests {
         let mut ids = IdGenerator::new();
         let result = plan_automatic(
             AutoPlanInput {
+                reliefs: None,
                 body_brep: None,
                 kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
                 features: &[flat, tilted],

@@ -175,6 +175,10 @@ pub struct ToolpathJobSpec {
     pub adaptive_profile: bool,
     /// M70 — Drilling: helix boring with a milling cutter.
     pub helix_bore: bool,
+    /// 3D-Restschlichten of a relief: only where the finishing before left
+    /// material.
+    #[serde(default)]
+    pub rest_finish: bool,
     /// Depth below the feature top where cutting starts [mm]: above it the
     /// hole is already open (Bohrungsgrund planen: the drilled bore down to
     /// its drill point). `None`: from the top.
@@ -285,6 +289,7 @@ impl ToolpathJobSpec {
             feature_bound_region: op.feature_bound_region,
             adaptive_profile: op.adaptive_profile,
             helix_bore: op.helix_bore,
+            rest_finish: op.rest_finish,
             start_depth: None,
             dogbone: op.dogbone,
             tabs: op.tabs,

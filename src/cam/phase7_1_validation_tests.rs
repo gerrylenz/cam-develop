@@ -376,6 +376,7 @@ mod tests {
         let mut ids = IdGenerator::new();
         let plan = plan_automatic(
             AutoPlanInput {
+                reliefs: None,
                 body_brep: None,
                 kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
                 features: &features,

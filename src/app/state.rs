@@ -1172,6 +1172,9 @@ impl AppState {
         self.cam.part_compare.set_bodies(self.document.as_ref());
         self.stock_origin = None;
         self.cam_engine.clear();
+        if let Some(doc) = &self.document {
+            self.cam_engine.take_reliefs(doc);
+        }
         self.cam_engine.workpiece_xy = glam::DVec2::ZERO;
         self.cam_engine.workpiece_z = 0.0;
         // Copies belong to the part they were made for.

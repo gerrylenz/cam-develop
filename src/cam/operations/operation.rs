@@ -244,6 +244,11 @@ pub struct CamOperation {
     /// interpolation, levels ≤ the entry rule) instead of an axial drill cycle.
     #[serde(default)]
     pub helix_bore: bool,
+    /// 3D finishing of a relief with a smaller ball after another one
+    /// (3D-Restschlichten, accepted 2026-12-16): only where that left
+    /// material.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rest_finish: bool,
     /// Bohrungsgrund planen (accepted 2026-12-08): helix boring only of the
     /// drill point left at the bottom of a drilled blind hole with a flat
     /// floor, from where the bore has its full Ø (after the drilling).
@@ -551,6 +556,7 @@ impl CamOperation {
             feature_bound_region: false,
             adaptive_profile: false,
             helix_bore: false,
+            rest_finish: false,
             bore_floor: false,
             dogbone: false,
             tabs: None,

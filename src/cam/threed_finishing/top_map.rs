@@ -93,6 +93,11 @@ impl TopMap {
         t.is_finite().then_some(t)
     }
 
+    /// Highest part point (local Z) in the cell at the local point.
+    pub fn height(&self, x: f64, y: f64) -> Option<f64> {
+        self.index(x, y).map(|k| self.z[k]).filter(|z| z.is_finite())
+    }
+
     fn index(&self, x: f64, y: f64) -> Option<usize> {
         let i = ((x - self.x0) / self.cell).floor();
         let j = ((y - self.y0) / self.cell).floor();

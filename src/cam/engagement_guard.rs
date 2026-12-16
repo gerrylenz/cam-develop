@@ -229,8 +229,11 @@ pub(crate) fn deep_material(hf: &HeightField, f: DVec3, r: f64, profile: Removal
     let cone = Bottom::of(profile, r);
     let d = material_top(hf, f.x, f.y, r, cone, None).map_or(0.0, |t| t - f.z);
     if d > limit && d <= strip {
-        let inner = material_top_inside(hf, f.x, f.y, r, r * STRIP_AE_SHARE, cone, None).map_or(0.0, |t| t - f.z);
-        return inner.max(limit);
+        // The guard's own width too: the footprint is sampled on rings, a
+        // narrower rim moves them and may miss what the guard then sees (a
+        // Ø6 ball in a rosette's middle, 2026-12-16).
+        let inner = |rim: f64| material_top_inside(hf, f.x, f.y, r, rim, cone, None).map_or(0.0, |t| t - f.z);
+        return inner(r * STRIP_AE_SHARE).max(inner(2.0 * r * STRIP_AE_SHARE)).max(limit);
     }
     d
 }

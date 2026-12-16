@@ -1635,6 +1635,7 @@ countersink_90/120      testdata/phase7_1 (open Ø14, bore Ø6, semi 45° / 60°
         let mut ids = IdGenerator::new();
         let plan = plan_automatic(
             AutoPlanInput {
+                reliefs: None,
                 body_brep: None,
                 kinematics: &crate::cam::machine_kinematics::MachineKinematics::default(),
                 features: &vec![feat],

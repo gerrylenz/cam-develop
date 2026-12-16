@@ -3,6 +3,7 @@
 pub(crate) mod automatic_planner;
 mod dependency_graph;
 mod manual_planner;
+pub(crate) mod relief_detail;
 
 #[cfg(test)]
 pub(crate) use automatic_planner::pick_pocket_tool_by_clearance;

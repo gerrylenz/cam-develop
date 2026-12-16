@@ -15,6 +15,7 @@ pub struct DependencyEdge {
 }
 
 const R_ROUGH: &str = "planning.dep.rough";
+const R_REST_FINISH: &str = "planning.dep.rest_finish";
 const R_STOCK: &str = "planning.dep.stock";
 const R_FACE: &str = "planning.dep.face";
 const R_DRILL: &str = "planning.dep.drill";
@@ -101,6 +102,12 @@ pub fn build_edges_ex(
                         });
                     }
                     _ => {}
+                }
+            }
+            // 3D-Restschlichten: after the finishing whose rest it takes.
+            for (f, r) in [(a, b), (b, a)] {
+                if f.feature_id == r.feature_id && f.kind == OperationKind::ThreeDFinishing && !f.rest_finish && r.rest_finish {
+                    edges.push(DependencyEdge { prerequisite: f.id, dependent: r.id, reason: R_REST_FINISH });
                 }
             }
             // The stock over the mantle before the grooves in it (they start

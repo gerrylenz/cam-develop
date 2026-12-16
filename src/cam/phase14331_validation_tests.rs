@@ -135,6 +135,7 @@ mod phase14331 {
         ToolpathJobSpec {
             adaptive_profile: false,
             helix_bore: false,
+            rest_finish: false,
             start_depth: None,
             dogbone: false,
             tabs: None,

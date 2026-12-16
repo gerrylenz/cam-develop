@@ -59,6 +59,10 @@ pub struct CamEngine {
     /// as in the file) — STEP thread sites are read in file coordinates.
     #[serde(skip)]
     pub step_pose: Option<glam::DMat4>,
+    /// Meshes of the relief bodies: the auto plan measures how fine they
+    /// are ([`crate::cam::planning::relief_detail`]).
+    #[serde(skip)]
+    pub reliefs: crate::cam::planning::relief_detail::Reliefs,
     /// XY move of the model on the table since its import (table middle +
     /// drags) — stored in a project so loading puts the part back there.
     #[serde(skip)]
@@ -180,8 +184,14 @@ impl CamEngine {
         }
     }
 
+    /// The relief meshes of `doc`, for the auto plan.
+    pub fn take_reliefs(&mut self, doc: &CadDocument) {
+        self.reliefs = doc.bodies.iter().filter_map(|b| Some((b.id, b.relief.clone()?))).collect();
+    }
+
     /// Run B-Rep feature recognition on the CAD document.
     pub fn run_recognition(&mut self, doc: &mut CadDocument) -> Result<String, String> {
+        self.take_reliefs(doc);
         let report = recognize_features(doc, &mut self.ids)?;
         // Fill stable keys from face local indices.
         let mut features = report.features.clone();
@@ -727,6 +737,7 @@ impl CamEngine {
             origin_hint,
             stock: stock.cloned(),
             body_brep: body_brep.cloned(),
+            reliefs: self.reliefs.clone(),
             ids: self.ids.clone(),
         }
     }
@@ -1043,6 +1054,7 @@ impl CamEngine {
             let result = plan_automatic(
                 AutoPlanInput {
                     body_brep,
+                    reliefs: Some(&self.reliefs),
                     kinematics: &self.machine_kinematics,
                     features: &self.features,
                     tools,
@@ -2313,6 +2325,7 @@ pub struct AutoPlanJob {
     origin_hint: DVec3,
     stock: Option<StockBox>,
     body_brep: Option<std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
+    reliefs: crate::cam::planning::relief_detail::Reliefs,
     ids: IdGenerator,
 }
 
@@ -2342,6 +2355,7 @@ impl AutoPlanJob {
         let result = plan_automatic(
             AutoPlanInput {
                 body_brep: self.body_brep.as_ref(),
+                reliefs: Some(&self.reliefs),
                 kinematics: &self.kinematics,
                 features: &self.features,
                 tools: &self.tools,
