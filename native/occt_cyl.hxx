@@ -1,6 +1,12 @@
 #pragma once
 
+#include <cstdint>
+#include <filesystem>
 #include <mutex>
+#include <string>
+#include <system_error>
+#include <unordered_map>
+#include <utility>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -68,8 +74,14 @@ struct CamCylFaceRaw {
 // (parallel recognition / tests) — every access holds `mu` (a concurrent
 // unordered_map insert crashed with SIGSEGV in cam_read_brep).
 struct CamBrepShapeCache {
+  struct Entry {
+    TopoDS_Shape shape;
+    std::uint64_t used = 0;
+  };
   std::recursive_mutex mu;
-  std::unordered_map<std::string, TopoDS_Shape> by_path;
+  std::unordered_map<std::string, Entry> by_path;
+  /// Counts uses: the entry with the smallest `used` is the oldest.
+  std::uint64_t tick = 0;
   std::uint64_t hits = 0;
   std::uint64_t misses = 0;
   std::uint64_t loads = 0;
@@ -79,6 +91,40 @@ struct CamBrepShapeCache {
 inline CamBrepShapeCache &cam_brep_shape_cache() {
   static CamBrepShapeCache cache;
   return cache;
+}
+
+/// Entries kept in any case, and most entries whose file still exists.
+constexpr std::size_t CAM_BREP_CACHE_KEEP = 16;
+constexpr std::size_t CAM_BREP_CACHE_MAX = 256;
+
+/// Put `shape` in for `path` and drop old entries. Most paths are temporary
+/// files written for one query: with the file gone the entry is never asked
+/// for again (until 2026-12-16 they all stayed, 440 MB for every import of an
+/// engraved cylinder). Beyond CAM_BREP_CACHE_KEEP the least recently used of
+/// them go; the bodies of a large assembly, whose files exist, stay up to
+/// CAM_BREP_CACHE_MAX. Callers hold `mu`.
+inline void cam_brep_cache_put(CamBrepShapeCache &cache, const std::string &path,
+                               const TopoDS_Shape &shape) {
+  cache.by_path[path] = CamBrepShapeCache::Entry{shape, ++cache.tick};
+  if (cache.by_path.size() <= CAM_BREP_CACHE_KEEP) {
+    return;
+  }
+  std::vector<std::pair<std::uint64_t, std::string>> order;
+  order.reserve(cache.by_path.size());
+  for (const auto &e : cache.by_path) {
+    order.emplace_back(e.second.used, e.first);
+  }
+  std::sort(order.begin(), order.end());
+  for (const auto &o : order) {
+    if (cache.by_path.size() <= CAM_BREP_CACHE_KEEP) {
+      break;
+    }
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(std::filesystem::u8path(o.second), ec);
+    if (!exists || cache.by_path.size() > CAM_BREP_CACHE_MAX) {
+      cache.by_path.erase(o.second);
+    }
+  }
 }
 
 inline TopoDS_Shape cam_read_brep_uncached(const std::string &path) {
@@ -120,13 +166,14 @@ inline TopoDS_Shape cam_read_brep(const std::string &path) {
   auto it = cache.by_path.find(path);
   if (it != cache.by_path.end()) {
     ++cache.hits;
-    return it->second;
+    it->second.used = ++cache.tick;
+    return it->second.shape;
   }
   ++cache.misses;
   ++cache.loads;
   TopoDS_Shape shape = cam_read_brep_uncached(path);
   if (!shape.IsNull()) {
-    cache.by_path.emplace(path, shape);
+    cam_brep_cache_put(cache, path, shape);
   }
   return shape;
 }
@@ -146,7 +193,7 @@ inline void cam_brep_cache_seed(const std::string &path, const TopoDS_Shape &sha
   std::lock_guard<std::recursive_mutex> lock(cam_brep_shape_cache().mu);
   cam_brep_shape_cache().by_path.erase(path);
   if (cam_brep_shape_cache().enabled) {
-    cam_brep_shape_cache().by_path[path] = shape;
+    cam_brep_cache_put(cam_brep_shape_cache(), path, shape);
   }
 }
 

@@ -1511,3 +1511,70 @@ mod transformed_brep_tests {
         assert_eq!(moved, [BrepPointClass::Outside, BrepPointClass::Inside, BrepPointClass::OnBoundary, BrepPointClass::Outside]);
     }
 }
+
+#[cfg(test)]
+mod shape_cache_tests {
+    use super::*;
+
+    /// Child of [`the_shape_cache_does_not_grow_with_every_file`]: a process
+    /// of its own, the cache is shared by all threads of one.
+    #[test]
+    #[ignore = "child process of the cache test"]
+    fn shape_cache_child() {
+        brep_cache_clear();
+        let one = DVec3::ONE;
+        // Temporary files, each gone after its query: 16 entries stay.
+        for _ in 0..100 {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join("a.brep");
+            assert!(write_box_solid_brep(&p, DVec3::ZERO, one));
+            brep_cache_invalidate_path(&p);
+            assert_eq!(query_brep_faces_topo(&p).len(), 6);
+        }
+        assert_eq!(brep_cache_stats().entries, 16);
+        // The bodies of a large assembly (their files exist) all stay,
+        // whatever temporary files come between.
+        let dir = tempfile::tempdir().unwrap();
+        let live: Vec<_> = (0..40).map(|i| dir.path().join(format!("body{i}.brep"))).collect();
+        for p in &live {
+            assert!(write_box_solid_brep(p, DVec3::ZERO, one));
+            query_brep_faces_topo(p);
+        }
+        for _ in 0..30 {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join("a.brep");
+            assert!(write_box_solid_brep(&p, DVec3::ZERO, one));
+        }
+        let before = brep_cache_stats();
+        for p in &live {
+            query_brep_faces_topo(p);
+        }
+        let after = brep_cache_stats();
+        assert_eq!(after.hits - before.hits, 40, "{before:?} {after:?}");
+        assert_eq!(after.loads, before.loads);
+        assert!(after.entries <= 41, "{after:?}");
+        // Importing and recognising a part leaves nothing behind.
+        let part = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/tasche_1.step");
+        drop(dir);
+        for _ in 0..2 {
+            let (mut doc, _) = crate::cad::step_importer::StepImporter::new(crate::cad::kernel::OcctKernel::new())
+                .import(&part, 0.2)
+                .unwrap();
+            crate::cam::engine::CamEngine::new().run_recognition(&mut doc).unwrap();
+        }
+        let end = brep_cache_stats();
+        assert!(end.entries <= 16 && end.loads > after.loads + 32, "{end:?}");
+    }
+
+    /// 2026-12-16: every file ever read stayed in memory (6 GB after
+    /// clamping an engraved cylinder a few times).
+    #[test]
+    fn the_shape_cache_does_not_grow_with_every_file() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "cad::occt_cyl::shape_cache_tests::shape_cache_child", "--ignored", "--test-threads=1"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
