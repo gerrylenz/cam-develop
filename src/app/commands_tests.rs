@@ -3125,3 +3125,73 @@ fn a_fine_relief_gets_a_rest_finishing() {
     let cut: Vec<f64> = path(1).points.iter().filter(|p| p.role == crate::cam::toolpath::MoveRole::Cut).map(|p| p.position.x - x0).collect();
     assert!(!cut.is_empty() && cut.iter().all(|x| *x < 27.0), "{:?}", cut.iter().copied().reduce(f64::max));
 }
+
+/// 2026-12-16: beside a relief that does not fill its box the finishing
+/// stays on the ground the roughing left (it dipped to the lowest point at
+/// each row end, a hole each); over a base plate the ground is cut flat to
+/// the lowest point. The comparison colours measure against the mesh: no
+/// gouge (against the box everything below its top was red).
+#[test]
+fn the_ground_beside_a_relief_stays_even() {
+    use crate::cam::OperationKind as K;
+    use glam::DVec3;
+    let dir = tempfile::tempdir().unwrap();
+    let stl = dir.path().join("scheibe.stl");
+    // A round cap, radius 20, 2 mm high at its rim, 6 in the middle.
+    let p = |r: f64, k: usize| {
+        let a = k as f64 * std::f64::consts::TAU / 72.0;
+        DVec3::new(r * a.cos(), r * a.sin(), 6.0 - r * r / 100.0)
+    };
+    let mut raw = Vec::new();
+    for i in 0..40 {
+        for k in 0..72 {
+            let (r0, r1) = (i as f64 * 0.5, (i + 1) as f64 * 0.5);
+            raw.push([p(r0, k), p(r1, k), p(r1, k + 1)]);
+            if i > 0 {
+                raw.push([p(r0, k), p(r1, k + 1), p(r0, k + 1)]);
+            }
+        }
+    }
+    crate::cad::relief::write_binary_stl(&stl, &crate::cad::stl::weld(&raw)).unwrap();
+    let step = crate::cad::relief::step_path(&stl);
+    crate::cad::relief::stl_to_relief(&stl, &step).unwrap();
+    for base in [0.0, 5.0] {
+        let mut s = headless_state();
+        s.stock_spec.z_neg = base;
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+        s.apply_import(doc, scene, None);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let b = s.cam_engine.features[0].bounds.unwrap();
+        let (c, floor) = (b.center(), b.min.z);
+        let lowest = |kind: K| {
+            s.cam_engine
+                .operations
+                .iter()
+                .filter(|o| o.kind == kind)
+                .flat_map(|o| &s.cam.toolpaths.get(&o.toolpath_id.unwrap_or_else(|| panic!("{}: {:?}", o.name, o.strategy_notes))).unwrap().points)
+                .filter(|q| (q.position - c).truncate().length() > 20.5)
+                .map(|q| q.position.z - floor)
+                .fold(f64::INFINITY, f64::min)
+        };
+        let (rough, fin) = (lowest(K::ThreeDRoughing), lowest(K::ThreeDFinishing));
+        let ground = if base > 0.0 { 0.0 } else { 0.5 };
+        assert!((rough - ground).abs() < 0.02, "base {base}: roughed to {rough}");
+        assert!((fin - ground).abs() < 0.05, "base {base}: finished to {fin}");
+        // As shown at the end of the simulation.
+        s.cam.rest_compare_colors = true;
+        s.cam.show_remaining_mesh = true;
+        let last = s.cam.toolpaths_for_playback(&s.cam_engine).last().unwrap().0;
+        s.select_toolpath_gui(last);
+        s.cam.playback.progress = 1.0;
+        s.cam.playback.playing = false;
+        let _ = s.cam.sync_heightfield(&mut s.scene);
+        let _ = s.cam.push_remaining_mesh(&mut s.scene);
+        let colours = &s.scene.mesh_colors[&s.cam.remaining_mesh_id_public().unwrap()];
+        let of = |k: u8| colours.iter().filter(|x| **x == crate::cam::rest_dexel_mesh::class_color(k)).count();
+        use crate::cam::rest_dexel_mesh::class;
+        let (red, done) = (of(class::GOUGE), of(class::DONE));
+        assert!(red * 100 < colours.len() && done > 0, "base {base}: {red} red, {done} done of {}", colours.len());
+    }
+}

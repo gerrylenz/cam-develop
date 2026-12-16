@@ -121,6 +121,29 @@ pub fn part_dexels(rv: &RestVolume3D, tris: &[[DVec3; 3]]) -> PartDexels {
     PartDexels { fnx, fny, rays }
 }
 
+/// The part of a relief on the display rays of `rv`: its mesh (world, open
+/// or closed) seen from above, full below down to the stock's bottom. Beside
+/// the mesh the part is what lies below the relief's lowest point (a base
+/// plate, or nothing).
+pub fn relief_dexels(rv: &RestVolume3D, tris: &[[DVec3; 3]]) -> PartDexels {
+    let (fnx, fny) = rv.dexel_dims();
+    let (dx, dy) = rv.dexel_cell_size();
+    let bottom = rv.bounds.min.z;
+    let floor = tris.iter().flatten().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    let rays = vertical_hits(bounds_xy(rv), dx, dy, fnx, fny, tris)
+        .into_iter()
+        .map(|h| {
+            let top = h.into_iter().reduce(f64::max).unwrap_or(floor);
+            Some(if top > bottom + 1e-6 { vec![[bottom, top]] } else { Column::default() })
+        })
+        .collect();
+    PartDexels { fnx, fny, rays }
+}
+
+fn bounds_xy(rv: &RestVolume3D) -> (f64, f64) {
+    (rv.bounds.min.x, rv.bounds.min.y)
+}
+
 /// M47: material intervals of a closed triangle mesh along vertical rays
 /// through the centres of an `nx × ny` grid (origin `x0, y0`, spacing
 /// `dx, dy`). `None` = odd number of hits (not closed there) → unknown.
@@ -134,6 +157,33 @@ pub fn cast_vertical_rays(
     fny: usize,
     tris: &[[DVec3; 3]],
 ) -> Vec<Option<Column>> {
+    vertical_hits((x0, y0), dx, dy, fnx, fny, tris)
+        .into_iter()
+        .map(|mut h| {
+            if h.len() % 2 == 1 {
+                return None;
+            }
+            h.sort_by(|a, b| a.total_cmp(b));
+            let mut col: Column = Vec::with_capacity(h.len() / 2);
+            for p in h.chunks_exact(2) {
+                if p[1] - p[0] > 1e-9 {
+                    crate::cam::rest_dexel::add(&mut col, p[0], p[1]);
+                }
+            }
+            Some(col)
+        })
+        .collect()
+}
+
+/// Heights at which each of those rays meets a triangle (unsorted).
+fn vertical_hits(
+    (x0, y0): (f64, f64),
+    dx: f64,
+    dy: f64,
+    fnx: usize,
+    fny: usize,
+    tris: &[[DVec3; 3]],
+) -> Vec<Vec<f64>> {
     // Tiny offset off the grid so rays do not run exactly through mesh edges
     // or vertices lying on grid lines (double / missed hits).
     let (jx, jy) = (dx * 1.234_567e-5, dy * 2.345_678e-5);
@@ -174,21 +224,7 @@ pub fn cast_vertical_rays(
             }
         }
     }
-    hits.into_iter()
-        .map(|mut h| {
-            if h.len() % 2 == 1 {
-                return None;
-            }
-            h.sort_by(|a, b| a.total_cmp(b));
-            let mut col: Column = Vec::with_capacity(h.len() / 2);
-            for p in h.chunks_exact(2) {
-                if p[1] - p[0] > 1e-9 {
-                    crate::cam::rest_dexel::add(&mut col, p[0], p[1]);
-                }
-            }
-            Some(col)
-        })
-        .collect()
+    hits
 }
 
 #[cfg(test)]

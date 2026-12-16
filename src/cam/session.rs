@@ -335,12 +335,15 @@ pub const COMPARE_DEFLECTION_MM: f64 = 0.01;
 pub struct PartCompareMeshes {
     shapes: Vec<(crate::scene::object_id::BodyId, crate::cad::geometry::OcctShapeHandle)>,
     fine: HashMap<crate::scene::object_id::BodyId, std::sync::Arc<Vec<[DVec3; 3]>>>,
+    /// Relief bodies: the part is their mesh, the B-Rep only a box round it.
+    reliefs: crate::cam::planning::relief_detail::Reliefs,
 }
 
 impl PartCompareMeshes {
     /// The bodies of a new model (the fine meshes are made when needed).
     pub fn set_bodies(&mut self, doc: Option<&CadDocument>) {
         self.shapes = doc.map(|d| d.bodies.iter().map(|b| (b.id, b.occt_shape.clone())).collect()).unwrap_or_default();
+        self.reliefs = doc.map(crate::cam::planning::relief_detail::reliefs_of).unwrap_or_default();
         self.fine.clear();
     }
 
@@ -349,6 +352,11 @@ impl PartCompareMeshes {
     fn triangles(&mut self, body: crate::scene::object_id::BodyId) -> Option<std::sync::Arc<Vec<[DVec3; 3]>>> {
         if let Some(t) = self.fine.get(&body) {
             return Some(t.clone());
+        }
+        if let Some(mesh) = self.reliefs.get(&body) {
+            let tris = std::sync::Arc::new(mesh.world_triangles(glam::DMat4::IDENTITY));
+            self.fine.insert(body, tris.clone());
+            return Some(tris);
         }
         let handle = self.shapes.iter().find(|(b, _)| *b == body).map(|(_, h)| h).filter(|h| h.is_present())?;
         let mesh = handle.to_shape().ok()?.mesh_with_tolerance(COMPARE_DEFLECTION_MM).ok()?;
@@ -390,6 +398,11 @@ fn rest_part_dexels(
     if parts.is_empty() {
         return None;
     }
+    let relief = scene
+        .objects
+        .iter()
+        .filter(|o| matches!(o.kind, ObjectKind::Workpiece) && o.mesh_id.is_some())
+        .all(|o| o.cad_body_id.is_some_and(|b| compare.reliefs.contains_key(&b)));
     let b = rv.bounds;
     let key = PartDexelKey {
         meshes: parts
@@ -425,7 +438,7 @@ fn rest_part_dexels(
                     }
                 }
             }
-            let p = std::sync::Arc::new(rm::part_dexels(rv, &tris));
+            let p = std::sync::Arc::new(if relief { rm::relief_dexels(rv, &tris) } else { rm::part_dexels(rv, &tris) });
             *cache = Some((key, p.clone()));
             p
         }

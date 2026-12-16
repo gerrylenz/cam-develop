@@ -29,6 +29,11 @@ const WORTH_MM: f64 = 0.05;
 /// Relief meshes by body.
 pub type Reliefs = HashMap<BodyId, Arc<ReliefMesh>>;
 
+/// The relief meshes of `doc`.
+pub fn reliefs_of(doc: &crate::cad::geometry::CadDocument) -> Reliefs {
+    doc.bodies.iter().filter_map(|b| Some((b.id, b.relief.clone()?))).collect()
+}
+
 /// Ball mill for a relief ([`choose_ball`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BallChoice {

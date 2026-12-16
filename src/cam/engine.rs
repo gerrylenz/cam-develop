@@ -186,7 +186,7 @@ impl CamEngine {
 
     /// The relief meshes of `doc`, for the auto plan.
     pub fn take_reliefs(&mut self, doc: &CadDocument) {
-        self.reliefs = doc.bodies.iter().filter_map(|b| Some((b.id, b.relief.clone()?))).collect();
+        self.reliefs = crate::cam::planning::relief_detail::reliefs_of(doc);
     }
 
     /// Run B-Rep feature recognition on the CAD document.

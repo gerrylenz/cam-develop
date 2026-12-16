@@ -26,6 +26,9 @@ const LOCAL_LINK_MM: f64 = 30.0;
 /// Points on a straight stretch closer than this to it are left out [mm].
 const SIMPLIFY_MM: f64 = 0.005;
 
+/// More than this above the relief's lowest point is no ground a roughing
+/// left [mm].
+const MAX_GROUND_MM: f64 = 1.0;
 /// Of the finishing's axial limit the layers of [`row_legs`] take this share
 /// (room for the points between the samples).
 const LAYER_SHARE: f64 = 0.9;
@@ -156,7 +159,13 @@ pub(crate) fn finish(
     // base the roughing left standing, not part to uncover (a ball beside
     // the outer edge would drop by its radius into it).
     let floor = local.iter().flatten().map(|p| p.z).fold(f64::INFINITY, f64::min);
-    let drop = |x: f64, y: f64| map.drop_cutter(x, y, r, rc).map(|z| z.max(floor) + allow);
+    // Beside the mesh never below the ground the roughing left: the rows
+    // dipped to the lowest point at every end along the outline, a hole each
+    // (2026-12-16).
+    let ground = rest.map_or(floor, |hf| ground_beside(&map, hf, &frame, floor));
+    let drop = |x: f64, y: f64| {
+        map.drop_cutter(x, y, r, rc).map(|z| z.max(if map.height(x, y).is_some() { floor } else { ground }) + allow)
+    };
 
     // Rows in parallel: tip heights per sample.
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).max(1);
@@ -355,6 +364,30 @@ pub(crate) fn finish(
     Ok(())
 }
 
+/// Height of the ground beside the relief as the paths before left it: what
+/// most of it has come down to, between the relief's lowest point `floor`
+/// and [`MAX_GROUND_MM`] above it; `floor` where there is no ground.
+fn ground_beside(map: &TopMap, hf: &crate::cam::heightfield::HeightField, frame: &super::CutFrame, floor: f64) -> f64 {
+    let (x0, y0, x1, y1, _) = map.extent();
+    let n = 200usize;
+    let mut z: Vec<f64> = (0..n * n)
+        .filter_map(|k| {
+            let (x, y) = (x0 + (x1 - x0) * ((k % n) as f64 + 0.5) / n as f64, y0 + (y1 - y0) * ((k / n) as f64 + 0.5) / n as f64);
+            if map.height(x, y).is_some() {
+                return None;
+            }
+            let f = hf.world_tip_to_field(frame.world(DVec3::new(x, y, 0.0)));
+            let t = hf.sample_z(f.x, f.y)?;
+            Some(frame.local(hf.field_point_to_world(DVec3::new(f.x, f.y, t))).z)
+        })
+        .collect();
+    if z.is_empty() {
+        return floor;
+    }
+    z.sort_by(f64::total_cmp);
+    z[z.len() / 10].clamp(floor, floor + MAX_GROUND_MM)
+}
+
 /// Highest material under a cutter of radius `r` at the local point (`x`,
 /// `y`): the rest height field's (every cell under the disc), without one the stock top; `-∞` where the field holds nothing.
 fn material_under(
@@ -389,6 +422,9 @@ fn material_under(
 const MIN_PIECE_MM: f64 = 0.5;
 /// A ramp begins this far above the level cut before [mm].
 const RAMP_START_MM: f64 = 0.5;
+/// Stock below a relief's lowest point from this thickness on is a base
+/// plate [mm].
+const MIN_BASE_MM: f64 = 0.5;
 /// Run of a ramp per mm of depth (flatter than the guard's 1:4).
 const RAMP_RUN_PER_DEPTH: f64 = 4.2;
 /// Nearest pieces tried for a feed from where the cutter stands.
@@ -445,6 +481,15 @@ pub(crate) fn rough(
     }
     let lv = rough3d::levels(top - floor, a, sd, &[]);
     let lf = rough3d::with_intermediate(&lv, (sd * rough3d::STEP_LEVEL_SHARE).max(rough3d::MIN_STEP_LEVEL_MM));
+    // A base plate below the relief: its ground beside the mesh is cut flat
+    // to the relief's lowest point (`lowest` keeps every place over the mesh
+    // above that level). Without one the allowance stays as a thin ground
+    // that holds the part.
+    let mut lf = lf;
+    if frame.local(DVec3::new(fb.min.x, fb.min.y, stock.min.z)).z < floor - MIN_BASE_MM {
+        let n = (a / sd).ceil().max(1.0);
+        lf.extend((1..=n as usize).map(|i| (a * (1.0 - i as f64 / n), true)));
+    }
 
     let (_, _, _, _, cell) = map.extent();
     let dx = SAMPLE_MM.max(cell);
