@@ -529,6 +529,16 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
             })
             .collect();
         let selected = state.cam_engine.selected_setup == Some(*sid);
+        // Run time of the setup: its enabled operations with a path.
+        let times: Vec<f64> = rows
+            .iter()
+            .filter(|(_, oid)| state.cam_engine.operation(*oid).is_some_and(|o| o.enabled))
+            .filter_map(|(_, oid)| op_run_seconds(ui.ctx(), state, *oid))
+            .collect();
+        let count = match times.is_empty() {
+            true => format!("{title} ({})", rows.len()),
+            false => format!("{title} ({}) · {}", rows.len(), run_time_text(times.iter().sum())),
+        };
         let cid = ui.make_persistent_id(("cam_setup_node", sid.0));
         CollapsingState::load_with_default_open(ui.ctx(), cid, true)
             .show_header(ui, |ui| {
@@ -536,7 +546,7 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
                 if ui
                     .selectable_label(
                         selected,
-                        egui::RichText::new(format!("{title} ({})", rows.len())).strong(),
+                        egui::RichText::new(count).strong(),
                     )
                     .on_hover_text(t!("tree.activate_setup_tip"))
                     .clicked()
@@ -612,6 +622,45 @@ fn mark_anchor_key() -> egui::Id {
 /// Operation being dragged in the browser (reordering).
 fn dragged_op_key() -> egui::Id {
     egui::Id::new("browser_dragged_op")
+}
+
+/// Marks the state of a path without reading all of it: length and a few
+/// dozen of its points (place, feed, kind of move).
+fn path_fingerprint(tp: &crate::cam::Toolpath) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let n = tp.points.len();
+    (n, tp.points.as_ptr() as usize).hash(&mut h);
+    for p in tp.points.iter().step_by((n / 64).max(1)) {
+        for v in [p.position.x, p.position.y, p.position.z] {
+            v.to_bits().hash(&mut h);
+        }
+        format!("{:?}", (p.feed_rate, p.motion)).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Run time [s] of an operation's path, as the player shows it; `None`
+/// without a path. Kept until the path changes (a relief's has over 100 000
+/// points, and the browser is drawn every frame).
+fn op_run_seconds(ctx: &egui::Context, state: &AppState, op: crate::scene::object_id::OperationId) -> Option<f64> {
+    type Known = std::collections::HashMap<crate::scene::object_id::ToolpathId, (u64, f64)>;
+    let tp = state.cam.toolpaths.get(&state.cam_engine.operation(op)?.toolpath_id?)?;
+    let mark = path_fingerprint(tp);
+    let key = egui::Id::new("op_run_seconds");
+    let known = ctx.memory_mut(|m| m.data.get_temp_mut_or_default::<Known>(key).get(&tp.id).copied());
+    if let Some((_, s)) = known.filter(|(k, _)| *k == mark) {
+        return Some(s);
+    }
+    let s = tp.estimate_cycle_time(crate::cam::DEFAULT_RAPID_RATE).seconds;
+    ctx.memory_mut(|m| m.data.get_temp_mut_or_default::<Known>(key).insert(tp.id, (mark, s)));
+    Some(s)
+}
+
+/// "4:05 min", "1:12:30 h".
+fn run_time_text(seconds: f64) -> String {
+    let unit = if seconds.round() >= 3600.0 { "h" } else { "min" };
+    format!("{} {unit}", crate::cam::format_cycle_time(seconds))
 }
 
 /// Two-line label of an operation row: name, then the details small and weak.
@@ -742,10 +791,12 @@ fn show_operation_rows(
             Some((h, f)) => (h, Some(f)),
             None => (op.name.as_str(), None),
         };
+        let run_time = op_run_seconds(ui.ctx(), state, op.id).map(run_time_text);
         let details: Vec<&str> = feature
             .into_iter()
             .chain(suffix)
             .chain(std::iter::once(tool_tag.as_str()))
+            .chain(run_time.as_deref())
             .collect();
         let text = op_row_text(
             ui,
@@ -761,6 +812,10 @@ fn show_operation_rows(
             status.reason().map(|r| format!(": {r}")).unwrap_or_default(),
             tool.map(|t| t.name.as_str()).unwrap_or(t!("tree.op.no_tool"))
         );
+        let tip = match &run_time {
+            Some(time) => format!("{tip}\n{}", t!("tree.op.run_time_tip", time = time)),
+            None => tip,
+        };
         let (op_id, enabled) = (op.id, op.enabled);
         let kind = op.kind;
         let branch = op_branch_rows(state, op);
@@ -1477,4 +1532,30 @@ fn show_node(
                 show_feature_children(ui, state, body_id, feat_select, feat_toggle, feat_edit);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cam::toolpath::{Toolpath, ToolpathPoint};
+    use glam::DVec3;
+
+    #[test]
+    fn run_time_reads_as_minutes_or_hours() {
+        assert_eq!(run_time_text(245.0), "4:05 min");
+        assert_eq!(run_time_text(3599.7), "1:00:00 h");
+        assert_eq!(run_time_text(4350.0), "1:12:30 h");
+    }
+
+    /// A path changed in place (same points, another feed) is not shown with
+    /// its old time.
+    #[test]
+    fn a_changed_feed_is_a_changed_path() {
+        let pts = (0..1000).map(|i| ToolpathPoint::xyz(DVec3::new(i as f64, 0.0, 0.0), crate::cam::toolpath::MotionType::Feed)).collect();
+        let mut tp = Toolpath::new(crate::scene::object_id::ToolpathId(1), "", pts);
+        let before = path_fingerprint(&tp);
+        assert_eq!(before, path_fingerprint(&tp));
+        tp.points.iter_mut().for_each(|p| p.feed_rate = Some(500.0));
+        assert_ne!(before, path_fingerprint(&tp));
+    }
 }

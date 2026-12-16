@@ -258,6 +258,7 @@ other = "übrige"
 other_tip = "gesperrt, ohne Bahn, veraltet, deaktiviert oder nicht nachgewiesen"
 
 [tree.op]
+run_time_tip = "Laufzeit {time} (geschätzt, ohne Werkzeugwechsel)"
 disabled = "deaktiviert"
 nothing_to_cut = "nichts zu fräsen"
 no_path = "keine Bahn"
