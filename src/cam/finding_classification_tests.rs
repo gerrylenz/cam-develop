@@ -228,6 +228,10 @@ mod tests {
     #[test]
     fn m33_gallery_counterbores_split_from_exact_brep() {
         let (engine, _cam) = gallery();
+        // The stock (2 mm allowance) is laid onto the table at Z 0: the part
+        // stands that much higher than in the file (2026-12-12).
+        let dz = engine.workpiece_z;
+        assert!((dz - 2.0).abs() < 1e-6, "part moved by {dz}");
         for (x, sink_d, sink_t, bore_top) in [(80.0, 12.0, 4.0, 21.0), (105.0, 14.0, 3.0, 22.0)] {
             let hole = engine
                 .features
@@ -242,7 +246,7 @@ mod tests {
             );
             let bb = hole.bounds.unwrap();
             assert!(
-                bb.min.z.abs() < 1e-6 && (bb.max.z - bore_top).abs() < 1e-6,
+                (bb.min.z - dz).abs() < 1e-6 && (bb.max.z - bore_top - dz).abs() < 1e-6,
                 "{bb:?}"
             );
             assert_eq!(hole.hole_steps.len(), 1);
@@ -256,13 +260,13 @@ mod tests {
             assert_eq!(step.kind, FeatureKind::Pocket);
             assert!((step.dimensions.primary - sink_d).abs() < 1e-9);
             assert!((step.dimensions.depth - sink_t).abs() < 1e-6);
-            assert!((step.position.z - bore_top).abs() < 1e-6);
+            assert!((step.position.z - bore_top - dz).abs() < 1e-6);
             assert!(step.inner_boundary_polylines.is_empty());
             assert!(step.boundary_polyline.len() >= 3);
             for p in &step.boundary_polyline {
                 let r = ((p.x - x).powi(2) + (p.y - 50.0).powi(2)).sqrt();
                 assert!((r - sink_d * 0.5).abs() < 0.05, "r={r}");
-                assert!((p.z - bore_top).abs() < 1e-6);
+                assert!((p.z - bore_top - dz).abs() < 1e-6);
             }
             // The annular floor is no planar-face facing target any more.
             assert!(

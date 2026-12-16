@@ -167,7 +167,9 @@ mod tests {
         let stock = cam.stock.clone().expect("stock");
 
         let n = floor_normal(TILT_DEG);
-        let floor_pivot = dvec3(80.0, 60.0, 40.0);
+        // As modelled, plus the move onto the table (the stock's 2 mm
+        // allowance below the part, 2026-12-12).
+        let floor_pivot = dvec3(80.0, 60.0, 40.0 + engine.workpiece_z);
         let opening = floor_pivot + n * POCKET_SOLL_DEPTH;
         let floor_lz = frame.local(floor_pivot).z;
         let opening_lz = frame.local(opening).z;
