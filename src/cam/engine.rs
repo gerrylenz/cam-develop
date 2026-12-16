@@ -559,6 +559,12 @@ impl CamEngine {
                     out.push(fid);
                     continue;
                 }
+                // An opening: a picked one has its outline at the top, a
+                // recognised one on its floor.
+                FeatureKind::Contour if src.inner_contour => (false, 0.0),
+                FeatureKind::Contour if crate::cam::geometry_quality::is_inner_floor_contour(&src) => {
+                    (false, src.dimensions.depth.max(0.0))
+                }
                 FeatureKind::Contour => (true, 0.0),
                 FeatureKind::Pocket => (false, src.dimensions.depth.max(0.0)),
                 k => {

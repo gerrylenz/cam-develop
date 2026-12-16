@@ -287,7 +287,8 @@ impl PartGougeChecker {
     /// of the chain, beside it, not beyond its ends), within `width` of it,
     /// everything above
     /// the chamfer face `z = z_edge − height + δ · height / width` (δ =
-    /// distance to the edge). Every other ray is kept, so any other part
+    /// distance to the edge; a mesh chord on the free side of a closed edge
+    /// included). Every other ray is kept, so any other part
     /// violation is still found.
     pub fn without_chamfer(&self, edge: &[DVec3], part_inside: bool, open: bool, width: f64, height: f64) -> Self {
         let mut c = self.clone();
@@ -333,7 +334,10 @@ impl PartGougeChecker {
                 let (x, y) = self.ray_xy(ix, iy);
                 let (d, part_side) = nearest(x, y);
                 let on_part = if open { part_side } else { inside(x, y) == part_inside };
-                if d > width || !on_part {
+                // The mesh of a round opening runs in chords: it stands a
+                // little into the free side. The chamfer face goes on there.
+                let d = if on_part { d } else { -d };
+                if d > width || d < -PART_LATERAL_TOL_MM || (open && !on_part) {
                     continue;
                 }
                 let z_face = z_edge - height + d * height / width;

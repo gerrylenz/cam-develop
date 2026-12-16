@@ -3294,3 +3294,36 @@ fn a_face_without_a_cutter_says_why() {
     }
     assert!(without >= 3, "{without}");
 }
+
+/// 2026-12-16: an inner contour is chamfered at the top of its opening from
+/// inside (it lies on the floor and was taken for an outer contour), and the
+/// Ø14 counterbore too (its mesh chords counted as part).
+#[test]
+fn openings_are_chamfered_at_their_top_from_inside() {
+    use crate::cam::OperationKind as K;
+    for (part, feature) in [("testdata/Milling-test.step", "Innenkontur"), (GALLERY, "Senkstufe Ø14.0")] {
+        let mut s = headless_state();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(Path::new(part), 0.2).unwrap();
+        s.apply_import(doc, scene, None);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        // The slim one: Ø3.175, 2 mm flute.
+        let t: crate::cam::tool_library::LibraryTool = serde_json::from_value(serde_json::json!({
+            "number": 84, "name": "Gravierstichel D3.175 90°", "kind": "chamfer_mill", "diameter": 3.175, "tip_diameter": 0.2,
+            "flutes": 1, "flute_length": 2.0, "overall_length": 38.0, "tip_angle_deg": 90.0
+        }))
+        .unwrap();
+        s.cam.tool_library.tools.push(t);
+        s.cam.sync_tools_from_library(&mut s.scene).unwrap();
+        run(&mut s, "plan.auto");
+        let f = s.cam_engine.features.iter().find(|f| f.name.starts_with(feature)).unwrap().clone();
+        s.cam_engine.select_feature_only(f.id);
+        run(&mut s, "strat.chamfer");
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operations.iter().find(|o| o.kind == K::Chamfering).expect("planned").clone();
+        let c = s.cam_engine.feature(op.feature_id).unwrap();
+        assert!(!c.chamfer.unwrap().part_inside, "{part}");
+        assert!(c.boundary_polyline.iter().all(|p| (p.z - 25.0).abs() < 1e-6), "{part}: at the top");
+        assert!(op.toolpath_id.is_some(), "{part}: {:?}", op.strategy_notes);
+        assert!(!op.strategy_notes.iter().any(|n| n.starts_with(crate::i18n::tr(crate::cam::session::CHAMFER_NOT_FREE_NOTE))), "{part}: {:?}", op.strategy_notes);
+    }
+}

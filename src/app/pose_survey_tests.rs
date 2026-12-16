@@ -3999,8 +3999,7 @@ fn an_opening_at_the_jaws_warns_with_the_clamp_length() {
 
 /// 2026-12-16: a machine with a rotary axis, the part on the table: the same
 /// features as without the axis (tasche_2 lost its big pocket to the one in
-/// its boss, so the bosses in it got no contour). A boss with a cutter's
-/// room beside it gets its contour.
+/// its boss, so the bosses in it got no contour).
 #[test]
 fn the_rotary_axis_takes_no_feature_of_a_part_on_the_table() {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryConfig};
@@ -4009,6 +4008,10 @@ fn the_rotary_axis_takes_no_feature_of_a_part_on_the_table() {
         load_with(&p, None, |s| {
             s.cam_engine.machine_kinematics.rotary = rotary;
             s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+            s.cam.tool_library.default_holder = "Spindel ER20 (Spannmutter)".into();
+            for t in &mut s.cam.tool_library.tools {
+                t.stickout = t.flute_length + 5.0;
+            }
         })
         .unwrap()
     };
@@ -4030,6 +4033,9 @@ fn the_rotary_axis_takes_no_feature_of_a_part_on_the_table() {
         let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
         crate::app::commands::run(cmd, &mut s, &mut ctx);
     }
+    // 38 mm of stock stand over it until the big pocket is cleared: refused
+    // with that reason, not sent 50 mm down with a cutter that reaches 20.
     let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f).expect("planned");
-    assert!(op.toolpath_id.is_some(), "{:?}", op.strategy_notes);
+    assert!(op.tool_id.is_some(), "a cutter fits beside it: {:?}", op.strategy_notes);
+    assert!(op.toolpath_id.is_none() && op.strategy_notes.iter().any(|n| n.contains("stehendem Material")), "{:?}", op.strategy_notes);
 }

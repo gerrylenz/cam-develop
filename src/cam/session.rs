@@ -2649,6 +2649,9 @@ impl CamSession {
                         None => Some(
                             t!("session.engagement_no_stock").to_string(),
                         ),
+                        // The feature's depth says nothing about the stock
+                        // still above it (a boss in a pocket nobody cleared).
+                        Some(ghf) if buried_below_reach(job, &tp, ghf).is_some() => buried_below_reach(job, &tp, ghf),
                         // M57 — axial entry only with a tool that may cut axially.
                         Some(_) if drilling && !job.tool.may_enter_axially() => Some(t!(
                             "session.plunge_not_center_cutting",
@@ -2756,6 +2759,15 @@ impl CamSession {
                                 &tp, ghf, &params,
                             )
                             .map(|v| v.message_de())
+                            .map(|v| {
+                                // A chamfer needs the opening or the outside
+                                // beside its edge cleared.
+                                if job.operation_kind == crate::cam::operations::OperationKind::Chamfering {
+                                    t!("session.clear_beside_chamfer", v = v)
+                                } else {
+                                    v
+                                }
+                            })
                         }
                     };
                     // M47 — a path that cuts into the finished part is refused.
@@ -10509,6 +10521,35 @@ fn key_note_reason<'a>(note: &'a str, key: &str) -> Option<&'a str> {
 const UNDERSIZED_NOTE: &str = "session.undersized_bore";
 const OPEN_COUNTERSINK_NOTE: &str = "session.open_countersink";
 const OPEN_STEP_NOTE: &str = "session.open_step";
+
+/// A contour, chamfer or helix bore that runs deeper below the material still
+/// standing over it than the tool reaches: the holder would go into the stock.
+/// Counted where the whole cutter is in material; `None`: it reaches.
+fn buried_below_reach(job: &crate::cam::toolpath_job::ToolpathJobSpec, tp: &Toolpath, rest: &HeightField) -> Option<String> {
+    use crate::cam::operations::OperationKind as K;
+    let applies = matches!(job.operation_kind, K::ContourMilling | K::Chamfering) || (job.operation_kind == K::Drilling && job.helix_bore);
+    let reach = job.tool.reach_depth();
+    if !applies || !reach.is_finite() || rest.field_height_axis().dot(crate::cam::toolpath_gen::cut_approach_for_job(job)) < 0.999_999 {
+        return None;
+    }
+    let r = job.tool.diameter * 0.5;
+    let deepest = tp
+        .points
+        .iter()
+        .filter(|p| p.motion != crate::cam::toolpath::MotionType::Rapid)
+        .filter_map(|p| {
+            let f = rest.world_tip_to_field(p.position);
+            [(0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)]
+                .iter()
+                .map(|(dx, dy)| rest.sample_z(f.x + dx, f.y + dy))
+                .try_fold(f64::INFINITY, |m, h| h.map(|h| m.min(h)))
+                .map(|top| top - f.z)
+        })
+        .fold(0.0, f64::max);
+    (deepest > reach + 0.5).then(|| {
+        t!("session.buried_below_reach", depth = format!("{deepest:.1}"), tool = job.tool.name, reach = format!("{reach:.1}"))
+    })
+}
 
 /// Note of a chamfer path that meets material still standing beside its edge.
 /// Language key (text without placeholders): show with [`crate::i18n::tr`],
