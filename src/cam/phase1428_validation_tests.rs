@@ -538,6 +538,21 @@ fn phase1428_24_incomplete_tool_geometry() {
     );
 }
 
+/// A taper mill is known when its cone lies within its Ø; not when the Ø is
+/// the tip's (wider above) or the angle is missing.
+#[test]
+fn taper_mill_within_its_diameter_is_modelled() {
+    let mut t = tool_flat(3.175);
+    t.kind = ToolKind::TaperMill;
+    t.corner_radius = 0.25;
+    t.flute_length = 15.0;
+    assert!(ToolAssembly::from_tool(&t).family.is_none(), "no angle");
+    t.tip_angle_deg = Some(5.0);
+    assert!(ToolAssembly::from_tool(&t).cutting_geometry_supported());
+    t.tip_angle_deg = Some(10.0);
+    assert!(ToolAssembly::from_tool(&t).family.is_none(), "wider than its diameter");
+}
+
 #[test]
 fn phase1428_25_unknown_tool_component() {
     let mut t = tool_flat(10.0);

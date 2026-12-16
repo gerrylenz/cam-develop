@@ -1837,6 +1837,9 @@ fn engraved_cylinder_with_taper_mill_and_engraving_point() {
         let lowest = tp.points.iter().map(|p| p.position.dot(f.orientation)).fold(f64::INFINITY, f64::min);
         assert!((lowest - floor).abs() < 1e-3, "taper: full depth");
     }
+    // The taper mill's program is written (its cone lies within its Ø).
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("{}", s.status));
+    assert!(prog.matches("\nG0 A").count() >= 4);
     // The engraving point on every engraving.
     let point_id = s.cam.tools.values().find(|t| t.kind == ToolKind::ChamferMill && t.tip_angle_deg == Some(60.0)).unwrap().id;
     for o in s.cam_engine.operations.iter_mut().filter(|o| o.kind == crate::cam::OperationKind::Engraving) {

@@ -925,7 +925,6 @@ pub fn format_prepared_export_gcode(prep: &PreparedExport) -> String {
     use crate::cam::toolpath::{CoolantState, ProgramStop, SpindleState};
     let mut out = String::new();
     let _ = writeln!(out, "( cam-develop export: {} )", comment_text(prep.name()));
-    out.push_str("( arcs imported as G1 chords — Phase 22; export never emits G2/G3 )\n");
     out.push_str(&export_contract_comment());
     let frame = prep.frame();
     let ax = frame.tool_axis();
@@ -937,7 +936,6 @@ pub fn format_prepared_export_gcode(prep: &PreparedExport) -> String {
         );
         out.push_str("( coordinates are already in this frame )\n");
     }
-    out.push_str("( Phase 13.24 PreparedExport: WCS points emitted without re-transform )\n");
     out.push_str("G21 (mm)\n");
     out.push_str("G90 (absolute)\n");
     out.push_str(PLANE_LINE);
@@ -1060,7 +1058,7 @@ pub fn export_contract_comment() -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "( Phase 13.24 contract: G21 mm, G90 absolute, G17 XY, G0/G1 only )"
+        "( G21 mm, G90 absolute, G17 XY )"
     );
     let _ = writeln!(
         s,
@@ -1156,6 +1154,9 @@ mod tests {
 
     #[test]
     fn contract_comment_lines_have_no_nested_parentheses() {
+        // Nothing the written program does not keep: arcs and drilling cycles
+        // are written by the post.
+        assert!(!export_contract_comment().contains("G0/G1 only"));
         for line in export_contract_comment().lines() {
             let mut depth = 0i32;
             for c in line.chars() {
