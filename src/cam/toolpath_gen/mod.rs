@@ -17,6 +17,7 @@ mod wrapping;
 pub mod profile_turning;
 mod strategies;
 mod relief;
+mod relief_outline;
 
 pub(crate) use region::{
     feature_silhouette_cut_xy, offset_region, polygon_aabb, stock_silhouette_cut_xy,

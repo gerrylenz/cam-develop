@@ -200,13 +200,14 @@ pub(crate) fn finish(
     // its neighbours (the steps between two samples included).
     let profile = crate::cam::heightfield::RemovalProfile::from_tool(&job.tool);
     let strip = crate::cam::engagement_guard::strip_depth_mm(&job.tool);
-    let touches = |q: DVec3| match rest {
+    let touches_in = |hf: Option<&crate::cam::heightfield::HeightField>, q: DVec3| match hf {
         Some(hf) => {
             let f = hf.world_tip_to_field(frame.world(q));
             crate::cam::engagement_guard::touch_height(hf, f.x, f.y, r, profile).map_or(q.z, |t| q.z + t - f.z)
         }
         None => stock_top,
     };
+    let touches = |q: DVec3| touches_in(rest, q);
     let mut over: Vec<Vec<f64>> = match rest {
         Some(_) => rows.iter().map(|r| vec![0.0; r.len()]).collect(),
         None => rows.iter().map(|r| r.iter().map(|z| z.map_or(0.0, |z| stock_top - z)).collect()).collect(),
@@ -253,6 +254,86 @@ pub(crate) fn finish(
             over.iter_mut().flatten().for_each(|o| *o = 0.0);
         }
     }
+    // A piece (its tip points, and where the tip touches the material there)
+    // with the way onto it; `now`: the material as it is.
+    let emit = |b: &mut PathBuilder, last: &mut Option<DVec3>, now: Option<&crate::cam::heightfield::HeightField>, piece: Vec<DVec3>, mut touch: Vec<f64>| {
+        let piece = steady_descents(piece);
+        let zs: Vec<f64> = piece.iter().map(|p| p.z).collect();
+        // It begins where the tip touches what stands there, strips too.
+        touch[0] = touch[0].max(touches_in(now, piece[0]));
+        // The legs end to end, each simplified on its own (a turn stays).
+        let mut way: Vec<DVec3> = Vec::new();
+        for leg in row_legs(&zs, &mut touch, dx, limit, slope) {
+            let pts: Vec<DVec3> = leg.iter().map(|&(i, z)| piece[i].truncate().extend(z)).collect();
+            for q in simplify(&pts, SIMPLIFY_MM) {
+                if way.last().is_none_or(|w| w.distance(q) > 1e-9) {
+                    way.push(q);
+                }
+            }
+        }
+        let piece = way;
+        let start = piece[0];
+        // Short step on the part to the next row where nothing is left to
+        // cut, neither at its end (it would step down into the allowance
+        // steeper than an entry may) nor on the way: feed over the part.
+        let step = last.filter(|p| (start - *p).truncate().length() <= 3.0 * so).and_then(|p| {
+            if material(start.x, start.y) > start.z.max(p.z) + 0.02 {
+                return None;
+            }
+            let n = (((start - p).truncate().length()) / dx).ceil().max(1.0) as usize;
+            let way: Vec<DVec3> = (1..n)
+                .map(|s| {
+                    let q = p.lerp(start, s as f64 / n as f64);
+                    DVec3::new(q.x, q.y, drop(q.x, q.y).map_or(q.z, |z| z.max(q.z)))
+                })
+                .collect();
+            way.iter().all(|q| touches(*q) <= q.z + 0.02).then_some(way)
+        });
+        match step {
+            Some(way) => {
+                for q in way {
+                    b.feed_local(q);
+                }
+            }
+            _ => {
+                // Down to the start from above what stands there: it
+                // touches the material, the row ramps down by itself.
+                let r0 = DVec3::new(start.x, start.y, start.z.max(material(start.x, start.y)) + RAMP_CLEAR_MM);
+                match *last {
+                    // Close by (the next row): over at the height of what
+                    // stands between, not up to the safe height.
+                    Some(p) if (r0 - p).truncate().length() <= LOCAL_LINK_MM => {
+                        let n = (((r0 - p).truncate().length()) / dx).ceil().max(1.0) as usize;
+                        let mut h = p.z.max(r0.z);
+                        for s in 0..=n {
+                            let q = p.lerp(r0, s as f64 / n as f64);
+                            let top = material(q.x, q.y).max(drop(q.x, q.y).unwrap_or(f64::NEG_INFINITY));
+                            h = h.max(top + RAMP_CLEAR_MM);
+                        }
+                        let h = h.min(safe);
+                        b.feed_local(DVec3::new(p.x, p.y, h));
+                        b.feed_local(DVec3::new(r0.x, r0.y, h));
+                        b.feed_local(r0);
+                    }
+                    Some(p) => {
+                        b.rapid_local(DVec3::new(p.x, p.y, safe));
+                        b.rapid_local(DVec3::new(r0.x, r0.y, safe));
+                        b.rapid_local(r0);
+                    }
+                    None => {
+                        b.rapid_local(DVec3::new(r0.x, r0.y, safe));
+                        b.rapid_local(r0);
+                    }
+                }
+            }
+        }
+        // The way onto its first point is the entry, the rest the row.
+        b.feed_local(piece[0]);
+        for q in &piece[1..] {
+            b.push_local_role(*q, MotionType::Feed, MoveRole::Cut);
+        }
+        *last = piece.last().copied();
+    };
     let mut last: Option<DVec3> = None;
     let mut any = false;
     for (k, row) in rows.iter().enumerate() {
@@ -275,85 +356,14 @@ pub(crate) fn finish(
         if !cur.0.is_empty() {
             pieces.push(cur);
         }
-        for (piece, mut touch) in pieces {
-            let piece = steady_descents(piece);
-            let zs: Vec<f64> = piece.iter().map(|p| p.z).collect();
-            // It begins where the tip touches what stands there, strips too.
-            touch[0] = touch[0].max(touches(piece[0]));
-            // The legs end to end, each simplified on its own (a turn stays).
-            let mut way: Vec<DVec3> = Vec::new();
-            for leg in row_legs(&zs, &mut touch, dx, limit, slope) {
-                let pts: Vec<DVec3> = leg.iter().map(|&(i, z)| DVec3::new(piece[i].x, y, z)).collect();
-                for q in simplify(&pts, SIMPLIFY_MM) {
-                    if way.last().is_none_or(|w| w.distance(q) > 1e-9) {
-                        way.push(q);
-                    }
-                }
-            }
-            let piece = way;
-            let start = piece[0];
-            // Short step on the part to the next row where nothing is left to
-            // cut, neither at its end (it would step down into the allowance
-            // steeper than an entry may) nor on the way: feed over the part.
-            let step = last.filter(|p| (start - *p).truncate().length() <= 3.0 * so).and_then(|p| {
-                if material(start.x, start.y) > start.z.max(p.z) + 0.02 {
-                    return None;
-                }
-                let n = (((start - p).truncate().length()) / dx).ceil().max(1.0) as usize;
-                let way: Vec<DVec3> = (1..n)
-                    .map(|s| {
-                        let q = p.lerp(start, s as f64 / n as f64);
-                        DVec3::new(q.x, q.y, drop(q.x, q.y).map_or(q.z, |z| z.max(q.z)))
-                    })
-                    .collect();
-                way.iter().all(|q| touches(*q) <= q.z + 0.02).then_some(way)
-            });
-            match step {
-                Some(way) => {
-                    for q in way {
-                        b.feed_local(q);
-                    }
-                }
-                _ => {
-                    // Down to the start from above what stands there: it
-                    // touches the material, the row ramps down by itself.
-                    let r0 = DVec3::new(start.x, start.y, start.z.max(material(start.x, start.y)) + RAMP_CLEAR_MM);
-                    match last {
-                        // Close by (the next row): over at the height of what
-                        // stands between, not up to the safe height.
-                        Some(p) if (r0 - p).truncate().length() <= LOCAL_LINK_MM => {
-                            let n = (((r0 - p).truncate().length()) / dx).ceil().max(1.0) as usize;
-                            let mut h = p.z.max(r0.z);
-                            for s in 0..=n {
-                                let q = p.lerp(r0, s as f64 / n as f64);
-                                let top = material(q.x, q.y).max(drop(q.x, q.y).unwrap_or(f64::NEG_INFINITY));
-                                h = h.max(top + RAMP_CLEAR_MM);
-                            }
-                            let h = h.min(safe);
-                            b.feed_local(DVec3::new(p.x, p.y, h));
-                            b.feed_local(DVec3::new(r0.x, r0.y, h));
-                            b.feed_local(r0);
-                        }
-                        Some(p) => {
-                            b.rapid_local(DVec3::new(p.x, p.y, safe));
-                            b.rapid_local(DVec3::new(r0.x, r0.y, safe));
-                            b.rapid_local(r0);
-                        }
-                        None => {
-                            b.rapid_local(DVec3::new(r0.x, r0.y, safe));
-                            b.rapid_local(r0);
-                        }
-                    }
-                }
-            }
-            // The way onto its first point is the entry, the rest the row.
-            b.feed_local(piece[0]);
-            for q in &piece[1..] {
-                b.push_local_role(*q, MotionType::Feed, MoveRole::Cut);
-            }
+        for (piece, touch) in pieces {
+            emit(b, &mut last, rest, piece, touch);
             any = true;
-            last = piece.last().copied();
         }
+    }
+    if let Some(hf) = rest {
+        let round = Outline { map: &map, r, stepover: so, dx, z: ground + allow, limit, strip, profile, rest_only: job.rest_finish };
+        any |= round.cut(b, &mut last, hf, &emit);
     }
     if !any {
         return Err(ToolpathGenError::EmptyPath);
@@ -362,6 +372,105 @@ pub(crate) fn finish(
         b.rapid_local(DVec3::new(p.x, p.y, safe));
     }
     Ok(())
+}
+
+/// The way round a relief's outline after the rows ([`super::relief_outline`]).
+struct Outline<'a> {
+    map: &'a TopMap,
+    r: f64,
+    stepover: f64,
+    dx: f64,
+    /// Tip height: the ground beside the relief.
+    z: f64,
+    limit: f64,
+    strip: f64,
+    profile: crate::cam::heightfield::RemovalProfile,
+    rest_only: bool,
+}
+
+impl Outline<'_> {
+    /// Loops from outside in to the wall, each a strip no wider than the
+    /// guard takes for side milling; where more stands, back and forth in
+    /// layers as on a row. `before`: the material before this operation.
+    /// True when it cut.
+    fn cut(
+        &self,
+        b: &mut PathBuilder,
+        last: &mut Option<DVec3>,
+        before: &crate::cam::heightfield::HeightField,
+        emit: &dyn Fn(&mut PathBuilder, &mut Option<DVec3>, Option<&crate::cam::heightfield::HeightField>, Vec<DVec3>, Vec<f64>),
+    ) -> bool {
+        use super::relief_outline::OutlineField;
+        let frame = b.frame;
+        let width = 2.0 * self.r * crate::cam::engagement_guard::STRIP_AE_SHARE * LAYER_SHARE;
+        let n = (self.stepover / width).ceil().max(1.0) as usize;
+        let Some(field) = OutlineField::new(self.map, self.r + (n + 1) as f64 * width) else { return false };
+        let mut hf = before.clone();
+        let mut seen = 0;
+        let mut any = false;
+        for k in (0..=n).rev() {
+            // What was cut so far is gone.
+            let from = seen.max(1) - 1;
+            let done = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(0), "", b.points[from..].to_vec());
+            hf.apply_toolpath_append_with_profile_ex(&done, 1.0, self.r, hf.cell_size_xy().0.max(0.02), self.profile, Some(frame.z));
+            seen = b.points.len();
+            let above = |q: DVec3| {
+                let f = hf.world_tip_to_field(frame.world(q));
+                crate::cam::engagement_guard::deep_material(&hf, f, self.r, self.profile, self.limit, self.strip)
+            };
+            let mut left = field.loops(self.r + k as f64 * width, self.dx);
+            while !left.is_empty() {
+                // The nearest loop, begun at its nearest point.
+                let p = last.map_or(left[0][0], |p| p.truncate());
+                let (l, at) = (0..left.len())
+                    .flat_map(|l| (0..left[l].len()).map(move |i| (l, i)))
+                    .min_by(|a, b| left[a.0][a.1].distance_squared(p).total_cmp(&left[b.0][b.1].distance_squared(p)))
+                    .unwrap_or((0, 0));
+                let mut ring = left.swap_remove(l);
+                ring.rotate_left(at);
+                ring.push(ring[0]);
+                let pts: Vec<DVec3> = ring.iter().map(|q| q.extend(self.z)).collect();
+                let mut over: Vec<f64> = pts.iter().map(|q| above(*q)).collect();
+                for i in 1..pts.len() {
+                    let m = above(pts[i - 1].lerp(pts[i], 0.5));
+                    over[i - 1] = over[i - 1].max(m);
+                    over[i] = over[i].max(m);
+                }
+                if over.iter().all(|o| *o <= REST_MIN_MM) || over.iter().map(|o| o / self.limit).sum::<f64>() > MAX_OUTLINE_SAMPLES {
+                    continue;
+                }
+                let mut z: Vec<Option<f64>> = vec![Some(self.z); pts.len()];
+                if self.rest_only {
+                    keep_rest(&mut z, &over, self.dx);
+                }
+                // A piece begins and ends over the stock: beside it there is
+                // nothing to cut, and no descent next to its edge.
+                let on_stock = |q: &DVec3| {
+                    let f = hf.world_tip_to_field(frame.world(*q));
+                    crate::cam::engagement_guard::touch_height(&hf, f.x, f.y, self.r, self.profile).is_some()
+                };
+                let mut i = 0;
+                while i < pts.len() {
+                    if z[i].is_none() || !on_stock(&pts[i]) {
+                        i += 1;
+                        continue;
+                    }
+                    let end = (i..pts.len()).find(|&j| z[j].is_none()).unwrap_or(pts.len());
+                    let stop = (i..end).rev().find(|&j| on_stock(&pts[j])).map_or(i, |j| j + 1);
+                    if stop - i >= 2 {
+                        let touch = over[i..stop].iter().map(|o| self.z + o.max(0.0)).collect();
+                        emit(b, last, Some(&hf), pts[i..stop].to_vec(), touch);
+                        any = true;
+                    }
+                    i = end + 1;
+                }
+            }
+        }
+        if any {
+            b.notes.push(t!("toolpath_gen.relief_outline").into());
+        }
+        any
+    }
 }
 
 /// Height of the ground beside the relief as the paths before left it: what
@@ -418,6 +527,8 @@ fn material_under(
     top
 }
 
+/// More samples of layers than this on one loop round the outline: left out.
+const MAX_OUTLINE_SAMPLES: f64 = 4.0e5;
 /// A piece of a row shorter than this is left to the levels below [mm].
 const MIN_PIECE_MM: f64 = 0.5;
 /// A ramp begins this far above the level cut before [mm].
@@ -864,5 +975,74 @@ mod tests {
         let pts: Vec<DVec3> = (0..=10).map(|i| DVec3::new(i as f64, 0.0, if i <= 5 { 0.0 } else { (i - 5) as f64 })).collect();
         let s = simplify(&pts, 1e-6);
         assert_eq!(s, vec![pts[0], pts[5], pts[10]]);
+    }
+
+    /// A button (radius 10, 4 high) in a stock that ends at its rim: the ring
+    /// goes round it through the four corners, at the ball's radius in the
+    /// end. Beside the stock's edges it neither begins nor ends (a descent
+    /// there was refused by the guard: rosette, 2026-12-16).
+    #[test]
+    fn the_outline_is_cut_where_the_stock_is() {
+        use crate::cam::heightfield::{HeightField, RemovalProfile};
+        let p = |k: usize| {
+            let a = k as f64 * std::f64::consts::TAU / 180.0;
+            DVec3::new(10.0 * a.cos(), 10.0 * a.sin(), 4.0)
+        };
+        let tris: Vec<[DVec3; 3]> = (0..180).map(|k| [DVec3::new(0.0, 0.0, 4.0), p(k), p(k + 1)]).collect();
+        let map = TopMap::from_triangles(&tris).unwrap();
+        let frame = super::super::CutFrame::from_approach(DVec3::ZERO, DVec3::Z);
+        let stock = crate::cam::stock::StockBox::from_aabb(
+            crate::geometry::bounding_box::Aabb { min: DVec3::new(-10.0, -10.0, -5.0), max: DVec3::new(10.0, 10.0, 4.0) },
+            0.0,
+        );
+        let hf = HeightField::from_stock_in_frame_cells(&stock, 200, &frame);
+        let mut b = PathBuilder {
+            points: Vec::new(),
+            feed: 500.0,
+            spindle: 0.0,
+            tool_number: None,
+            frame,
+            ramp_slope: None,
+            in_entry: false,
+            tool_r: 3.0,
+            feed_scale: 1.0,
+            notes: Vec::new(),
+            spindle_dir: crate::cam::toolpath::SpindleState::Cw,
+        };
+        let pieces = std::cell::RefCell::new(Vec::new());
+        let emit = |b: &mut PathBuilder, last: &mut Option<DVec3>, _: Option<&HeightField>, piece: Vec<DVec3>, _: Vec<f64>| {
+            b.rapid_local(piece[0] + DVec3::Z * 20.0);
+            piece.iter().for_each(|q| b.feed_local(*q));
+            b.rapid_local(piece[piece.len() - 1] + DVec3::Z * 20.0);
+            *last = piece.last().copied();
+            pieces.borrow_mut().push(piece);
+        };
+        let round = Outline {
+            map: &map,
+            r: 3.0,
+            stepover: 1.0,
+            dx: 0.4,
+            z: 0.0,
+            limit: 1.0,
+            strip: 12.0,
+            profile: RemovalProfile::BallNose,
+            rest_only: false,
+        };
+        assert!(round.cut(&mut b, &mut None, &hf, &emit));
+        let pieces = pieces.into_inner();
+        // Distance of a point from the stock seen from above.
+        let off = |q: &DVec3| (q.x.abs() - 10.0).max(0.0).hypot((q.y.abs() - 10.0).max(0.0));
+        for piece in &pieces {
+            for q in [piece[0], piece[piece.len() - 1]] {
+                assert!(off(&q) < 3.0, "{q:?} is beside the stock");
+            }
+        }
+        for m in [-135.0_f64, -45.0, 45.0, 135.0] {
+            for d in [-15.0, 0.0, 15.0] {
+                let a = (m + d).to_radians();
+                let at = DVec3::new(13.0 * a.cos(), 13.0 * a.sin(), 0.0);
+                assert!(pieces.iter().flatten().any(|q| q.distance(at) < 0.5), "not round at {}", m + d);
+            }
+        }
     }
 }
