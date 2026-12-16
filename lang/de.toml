@@ -258,7 +258,6 @@ other = "übrige"
 other_tip = "gesperrt, ohne Bahn, veraltet, deaktiviert oder nicht nachgewiesen"
 
 [tree.op]
-run_time_tip = "Laufzeit {time} (geschätzt, ohne Werkzeugwechsel)"
 disabled = "deaktiviert"
 nothing_to_cut = "nichts zu fräsen"
 no_path = "keine Bahn"
@@ -285,6 +284,8 @@ enabled = "Operation aktiviert"
 disabled_status = "Operation deaktiviert"
 
 [tree.row]
+run_time = "Laufzeit"
+run_time_tip = "Geschätzt aus Bahn und Vorschub, ohne Werkzeugwechsel"
 no_tool = "(kein Werkzeug)"
 strategy = "Strategie"
 tool = "Werkzeug"

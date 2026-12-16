@@ -791,12 +791,10 @@ fn show_operation_rows(
             Some((h, f)) => (h, Some(f)),
             None => (op.name.as_str(), None),
         };
-        let run_time = op_run_seconds(ui.ctx(), state, op.id).map(run_time_text);
         let details: Vec<&str> = feature
             .into_iter()
             .chain(suffix)
             .chain(std::iter::once(tool_tag.as_str()))
-            .chain(run_time.as_deref())
             .collect();
         let text = op_row_text(
             ui,
@@ -812,13 +810,12 @@ fn show_operation_rows(
             status.reason().map(|r| format!(": {r}")).unwrap_or_default(),
             tool.map(|t| t.name.as_str()).unwrap_or(t!("tree.op.no_tool"))
         );
-        let tip = match &run_time {
-            Some(time) => format!("{tip}\n{}", t!("tree.op.run_time_tip", time = time)),
-            None => tip,
-        };
         let (op_id, enabled) = (op.id, op.enabled);
         let kind = op.kind;
-        let branch = op_branch_rows(state, op);
+        let mut branch = op_branch_rows(state, op);
+        // Its run time as an item of its own, below the strategy.
+        let run_time = op_run_seconds(ui.ctx(), state, op.id).map_or(t!("tree.op.no_path").into(), run_time_text);
+        branch.insert(1, (t!("tree.row.run_time"), run_time));
         // M61: the properties of the operation are its branch in the browser
         // (no separate properties panel for operations).
         let header = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -931,8 +928,11 @@ fn show_operation_rows(
                 .spacing(egui::vec2(10.0, 2.0))
                 .show(ui, |ui| {
                     for (k, v) in &branch {
-                        ui.label(egui::RichText::new(*k).small().weak());
-                        ui.label(egui::RichText::new(v).small());
+                        let key = ui.label(egui::RichText::new(*k).small().weak());
+                        let value = ui.label(egui::RichText::new(v).small());
+                        if *k == t!("tree.row.run_time") {
+                            key.union(value).on_hover_text(t!("tree.row.run_time_tip"));
+                        }
                         ui.end_row();
                     }
                 });

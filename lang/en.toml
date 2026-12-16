@@ -258,7 +258,6 @@ other = "other"
 other_tip = "blocked, no toolpath, outdated, disabled or not verified"
 
 [tree.op]
-run_time_tip = "Run time {time} (estimated, without tool changes)"
 disabled = "disabled"
 nothing_to_cut = "nothing to cut"
 no_path = "no toolpath"
@@ -285,6 +284,8 @@ enabled = "Operation enabled"
 disabled_status = "Operation disabled"
 
 [tree.row]
+run_time = "Run time"
+run_time_tip = "Estimated from path and feed, without tool changes"
 no_tool = "(no tool)"
 strategy = "Strategy"
 tool = "Tool"
