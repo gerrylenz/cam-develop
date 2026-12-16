@@ -3270,6 +3270,8 @@ fn a_high_contour_can_be_chamfered() {
 #[test]
 fn a_face_without_a_cutter_says_why() {
     let mut s = headless_state();
+    // Round the rim in the big pocket there are 8 mm to the wall.
+    s.cam.tool_library.tools.retain(|t| t.diameter >= 10.0);
     let (doc, scene) = StepImporter::new(OcctKernel::new()).import(Path::new("testdata/tasche_2.step"), 0.2).unwrap();
     s.apply_import(doc, scene, None);
     commands::create_stock_from_spec(&mut s).unwrap();
@@ -3325,5 +3327,68 @@ fn openings_are_chamfered_at_their_top_from_inside() {
         assert!(c.boundary_polyline.iter().all(|p| (p.z - 25.0).abs() < 1e-6), "{part}: at the top");
         assert!(op.toolpath_id.is_some(), "{part}: {:?}", op.strategy_notes);
         assert!(!op.strategy_notes.iter().any(|n| n.starts_with(crate::i18n::tr(crate::cam::session::CHAMFER_NOT_FREE_NOTE))), "{part}: {:?}", op.strategy_notes);
+    }
+}
+
+/// 2026-12-16: the floor of a blind hole is made with the hole: the auto plan
+/// leaves it out (every plan had a failed facing there), a tile says why.
+#[test]
+fn the_floor_of_a_hole_is_not_faced() {
+    let load = || {
+        let mut s = headless_state();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(Path::new("testdata/Milling-test.step"), 0.2).unwrap();
+        s.apply_import(doc, scene, None);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        let floor = s.cam_engine.features.iter().find(|f| f.name.ends_with("F7")).unwrap().id;
+        (s, floor)
+    };
+    let (mut s, floor) = load();
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    assert!(s.cam_engine.operations.len() >= 3);
+    for o in &s.cam_engine.operations {
+        assert!(o.feature_id != floor && o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes);
+    }
+    for cmd in ["strat.adaptive", "strat.stock", "strat.face"] {
+        let (mut s, floor) = load();
+        s.cam_engine.select_feature_only(floor);
+        run(&mut s, cmd);
+        assert!(s.cam_engine.operations.is_empty(), "{cmd}");
+        assert!(s.status.contains("Boden von") && s.status.contains("Ø25"), "{cmd}: {}", s.status);
+    }
+}
+
+/// 2026-12-16: the rim standing in tasche_2's big pocket, lower than the
+/// pocket's wall, is cleared and faced: only what stands in the pocket is in
+/// the way, the cutter fits between rim and wall, the holder stays clear.
+#[test]
+fn a_face_standing_in_a_pocket_is_cleared() {
+    for (cmd, stickout) in [("strat.adaptive", 45.0), ("strat.stock", 45.0), ("strat.face", 45.0), ("strat.face", 30.0)] {
+        let mut s = headless_state();
+        s.cam.tool_library.default_holder = "Spindel ER20 (Spannmutter)".into();
+        for t in &mut s.cam.tool_library.tools {
+            t.stickout = stickout;
+            t.overall_length = t.overall_length.max(stickout + 30.0);
+        }
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(Path::new("testdata/tasche_2.step"), 0.2).unwrap();
+        s.apply_import(doc, scene, None);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        let f = s.cam_engine.features.iter().find(|f| f.name.ends_with("F21")).unwrap().clone();
+        let (pocket, gap) = crate::cam::validation::pocket_around_face(&f, glam::DVec3::Z, &s.cam_engine.features).expect("in the pocket");
+        assert!(pocket.name.contains("F10") && (gap - 8.1).abs() < 0.1, "{} {gap}", pocket.name);
+        s.cam_engine.select_feature_only(f.id);
+        run(&mut s, cmd);
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f.id).expect("planned");
+        let tool = &s.cam.tools[&op.tool_id.expect("a cutter fits")];
+        assert!(tool.diameter < gap);
+        let Some(path) = op.toolpath_id else {
+            // 40 mm down with 30 mm out of the holder.
+            assert!(stickout < 40.0 && op.strategy_notes.iter().any(|n| n.contains("stehendem Material")), "{cmd}: {:?}", op.strategy_notes);
+            continue;
+        };
+        assert!(stickout > 40.0, "too short a tool is refused");
+        let r = s.cam.check_path_against_rest(Some(&s.cam_engine), &s.cam.toolpaths[&path], tool, op.approach).unwrap();
+        assert_eq!(r.verdict, crate::cam::collision::CollisionVerdict::Clear, "{cmd}: {:?}", r.hits.first());
     }
 }

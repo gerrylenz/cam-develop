@@ -2719,9 +2719,10 @@ predrill_for_ream = "No Ø{hole} drill: pre-drill with {drill} (Ø{d}, reaming a
 no_chamfer_mill_angle = "No chamfer mill with {a}° tip angle that cuts this chamfer"
 no_fitting_chamfer_mill = "No fitting chamfer mill: {why}"
 no_chamfer_mill = "No chamfer mill in the tool table"
-no_face_tool_d = "No cutter up to Ø{d} mm in the tool table — the islands on this face leave no more room"
+no_face_tool_d = "No cutter up to Ø{d} mm in the tool table — islands or the wall of the pocket at this face leave no more room"
 no_face_tool = "No cutter for this face in the tool table"
 no_boss_tool_d = "No cutter up to Ø{d} mm reaches {depth} mm deep — there is no more room between the boss and the wall of the pocket"
+floor_of_hole = "floor of “{hole}” — made with the hole"
 no_reach = "No tool reaches {depth} mm deep — furthest {tool} with {reach} mm (stick-out to the holder)"
 no_mill_for_depth = "No milling tool for {depth} mm depth in the tool table"
 op_name = "{op} — {feature}"
@@ -2741,6 +2742,7 @@ no_thread_for_tap = "Hole Ø{d} is no core hole of a table thread — enter the 
 
 [planning.alt]
 smaller_mill = "add a smaller end mill to the tool table"
+drill_hole = "drill or bore the hole (Drilling tile)"
 counterbore = "Drill hole Ø{bore}, create the counterbore Ø{sink}×{depth} manually with a counterbore tool Ø{sink} or as a circular pocket"
 counterbore_cad = "Model the counterbore in CAD as a separate pocket feature"
 countersink_step = "Countersink: export STEP with an analytic cone face (cone angle from B-Rep)"

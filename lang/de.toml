@@ -2719,9 +2719,10 @@ predrill_for_ream = "Kein Bohrer Ø{hole}: vorbohren mit {drill} (Ø{d}, Reibzug
 no_chamfer_mill_angle = "Kein Fasenfräser mit {a}° Spitzenwinkel, der diese Fase schneidet"
 no_fitting_chamfer_mill = "Kein passender Fasenfräser: {why}"
 no_chamfer_mill = "Kein Fasenfräser in der Werkzeugtabelle"
-no_face_tool_d = "Kein Fräser bis Ø{d} mm in der Werkzeugtabelle — mehr Platz lassen die Inseln an dieser Fläche nicht"
+no_face_tool_d = "Kein Fräser bis Ø{d} mm in der Werkzeugtabelle — mehr Platz lassen Inseln oder Taschenwand an dieser Fläche nicht"
 no_face_tool = "Kein Fräser für diese Fläche in der Werkzeugtabelle"
 no_boss_tool_d = "Kein Fräser bis Ø{d} mm reicht {depth} mm tief — mehr Platz ist zwischen Zapfen und Taschenwand nicht"
+floor_of_hole = "Boden von „{hole}“ — entsteht beim Fertigen der Bohrung"
 no_reach = "Kein Werkzeug reicht {depth} mm tief — am weitesten {tool} mit {reach} mm (Auskraglänge bis zum Halter)"
 no_mill_for_depth = "Kein Fräswerkzeug für {depth} mm Tiefe in der Werkzeugtabelle"
 op_name = "{op} — {feature}"
@@ -2741,6 +2742,7 @@ no_thread_for_tap = "Bohrung Ø{d} ist kein Kernloch eines Tabellengewindes — 
 
 [planning.alt]
 smaller_mill = "kleineren Schaftfräser in die Werkzeugtabelle aufnehmen"
+drill_hole = "die Bohrung bohren oder ausfräsen (Kachel Bohren)"
 counterbore = "Bohrung Ø{bore} bohren, Senkstufe Ø{sink}×{depth} manuell mit Flachsenker Ø{sink} oder als Zirkular-/Kreistasche anlegen"
 counterbore_cad = "Senkstufe im CAD als eigenes Taschen-Feature modellieren"
 countersink_step = "Kegelsenkung: STEP mit analytischer Kegelfläche exportieren (Kegelwinkel aus B-Rep)"

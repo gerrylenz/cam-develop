@@ -257,6 +257,116 @@ pub fn pocket_around_boss<'a>(boss: &CamFeature, all: &'a [CamFeature]) -> Optio
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
+/// The pocket a planar face stands in (the top of a boss or a rim lower than
+/// the pocket's wall), and the room between the face's outline and the wall
+/// [mm]. `None`: the face is not inside a pocket, or is its floor.
+pub fn pocket_around_face<'a>(face: &CamFeature, approach: DVec3, all: &'a [CamFeature]) -> Option<(&'a CamFeature, f64)> {
+    const ABOVE_FLOOR_MM: f64 = 0.1;
+    if face.kind != FeatureKind::PlanarFace || face.boundary_polyline.len() < 3 {
+        return None;
+    }
+    let a = approach.normalize_or_zero();
+    if face.orientation.normalize_or_zero().dot(a) < 0.999 {
+        return None;
+    }
+    let u = a.any_orthonormal_vector();
+    let v = a.cross(u);
+    let uv = |p: &DVec3| (p.dot(u), p.dot(v));
+    let outline: Vec<(f64, f64)> = face.boundary_polyline.iter().map(uv).collect();
+    let h = face.position.dot(a);
+    all.iter()
+        .filter(|p| p.enabled && p.kind == FeatureKind::Pocket && p.body_id == face.body_id && p.boundary_polyline.len() >= 3)
+        .filter(|p| p.orientation.normalize_or_zero().dot(a) > 0.999)
+        .filter(|p| {
+            let floor = p.boundary_polyline.iter().map(|q| q.dot(a)).fold(f64::INFINITY, f64::min);
+            floor + ABOVE_FLOOR_MM < h && h + ABOVE_FLOOR_MM < floor + p.dimensions.depth
+        })
+        .filter_map(|p| {
+            let wall: Vec<(f64, f64)> = p.boundary_polyline.iter().map(uv).collect();
+            if !outline.iter().all(|&(x, y)| crate::cam::toolpath_gen::region::point_in_poly(x, y, &wall)) {
+                return None;
+            }
+            // Between two outlines the shortest way starts at a corner of one.
+            use crate::cam::toolpath_gen::poly_offset::dist_point_to_poly_boundary as dist;
+            let gap = outline
+                .iter()
+                .map(|&(x, y)| dist(x, y, &wall))
+                .chain(wall.iter().map(|&(x, y)| dist(x, y, &outline)))
+                .fold(f64::INFINITY, f64::min);
+            Some((p, gap))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// The hole whose floor this planar face is: drilling or boring the hole makes
+/// it, no facing tool fits in.
+pub fn hole_of_floor<'a>(face: &CamFeature, all: &'a [CamFeature]) -> Option<&'a CamFeature> {
+    const TOL_MM: f64 = 0.1;
+    if face.kind != FeatureKind::PlanarFace || face.boundary_polyline.len() < 3 {
+        return None;
+    }
+    let n = face.orientation.normalize_or_zero();
+    all.iter().find(|h| {
+        let Some(b) = h.bounds.filter(|_| h.enabled && h.kind == FeatureKind::Hole && h.body_id == face.body_id) else {
+            return false;
+        };
+        if h.orientation.normalize_or_zero().dot(n).abs() < 0.999 {
+            return false;
+        }
+        let bottom = (0..8)
+            .map(|i| {
+                let pick = |k: usize, lo: f64, hi: f64| if i & k == 0 { lo } else { hi };
+                DVec3::new(pick(1, b.min.x, b.max.x), pick(2, b.min.y, b.max.y), pick(4, b.min.z, b.max.z)).dot(n)
+            })
+            .fold(f64::INFINITY, f64::min);
+        let r = h.dimensions.primary * 0.5;
+        face.boundary_polyline.iter().all(|p| {
+            let d = *p - h.position;
+            (p.dot(n) - bottom).abs() < TOL_MM && ((d - n * d.dot(n)).length() - r).abs() < TOL_MM
+        })
+    })
+}
+
+/// What stands above a face inside `pocket`: the pocket's own obstacles
+/// higher than the face. (The faces round the pocket, each a disc over all of
+/// it, left no way to the face.)
+fn obstacles_in_pocket(
+    face: &CamFeature,
+    pocket: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+    tool_diameter_mm: f64,
+    brep_path: Option<&std::path::Path>,
+) -> crate::cam::material_side::FacingObstacleSet {
+    use crate::cam::material_side::{FACE_HEIGHT_EPS_MM, FacingObstacleSet, IslandKeepout};
+    let set = crate::cam::material_side::facing_obstacles_from_geometry(pocket, approach, all, tool_diameter_mm, brep_path);
+    let floor = pocket.boundary_polyline.iter().map(|q| q.dot(approach)).fold(f64::INFINITY, f64::min);
+    let up = face.position.dot(approach) - floor;
+    let mut out = FacingObstacleSet::default();
+    let lower = |p: &crate::cam::toolpath_job::FacingObstaclePoly| {
+        let mut p = p.clone();
+        p.height -= up;
+        p.bottom = p.bottom.map(|b| b - up);
+        p
+    };
+    for (i, isl) in set.islands.iter().enumerate() {
+        if isl.height - up <= FACE_HEIGHT_EPS_MM {
+            continue;
+        }
+        let mut isl = isl.clone();
+        isl.height -= up;
+        out.islands.push(isl);
+        out.island_central.push(set.island_central.get(i).copied().unwrap_or(true));
+        out.island_keepout.push(match set.island_keepout.get(i) {
+            Some(IslandKeepout::Polygon(p)) => IslandKeepout::Polygon(lower(p)),
+            Some(k) => k.clone(),
+            None => IslandKeepout::Circle,
+        });
+    }
+    out.polygons = set.polygons.iter().map(lower).filter(|p| p.height > FACE_HEIGHT_EPS_MM).collect();
+    out
+}
+
 /// Phase 14.33.2 — islands + polygonal facing obstacles from the same authority.
 pub fn facing_obstacle_set_ex(
     feature: &CamFeature,
@@ -269,13 +379,16 @@ pub fn facing_obstacle_set_ex(
     if approach.length_squared() < 1e-12 {
         return crate::cam::material_side::FacingObstacleSet::default();
     }
-    let mut out = crate::cam::material_side::facing_obstacles_from_geometry(
-        feature,
-        approach,
-        all,
-        tool_diameter_mm,
-        brep_path,
-    );
+    let mut out = match pocket_around_face(feature, approach, all) {
+        Some((pocket, _)) => obstacles_in_pocket(feature, pocket, approach, all, tool_diameter_mm, brep_path),
+        None => crate::cam::material_side::facing_obstacles_from_geometry(
+            feature,
+            approach,
+            all,
+            tool_diameter_mm,
+            brep_path,
+        ),
+    };
     // An outer part contour runs outside its outline: material of the part
     // lying wholly inside it (its top above a lower contour level, a hub on
     // the plate) cannot be reached in XY. It stays an island — rapids still
@@ -480,14 +593,18 @@ pub fn max_facing_tool_diameter(
     // keep-outs for path generation and 14.28, but do not limit Ø here.
     let set = facing_obstacle_set_ex(feature, approach, all, 10.0, None);
     let islands: Vec<_> = set.central_islands().collect();
+    // In a pocket the cutter runs out over the edge between face and wall.
+    let room = pocket_around_face(feature, approach, all)
+        .map(|(_, gap)| (gap - 2.0 * crate::cam::toolpath_gen::keepout::KEEP_MARGIN_MM).max(0.5));
     if islands.is_empty() {
-        return None;
+        return room;
     }
     let face_r = face_half_extent(feature, approach);
     let boss_r = islands.iter().map(|i| i.radius).fold(0.0_f64, f64::max);
     // keep_out = boss_r + D/2 + 0.5 must stay inside face_r − D/2
     // ⇒ D < face_r − boss_r − 0.5
-    Some((face_r - boss_r - 0.5).max(0.5))
+    let ring = (face_r - boss_r - 0.5).max(0.5);
+    Some(room.map_or(ring, |r| r.min(ring)))
 }
 
 fn face_half_extent(feature: &CamFeature, approach: DVec3) -> f64 {

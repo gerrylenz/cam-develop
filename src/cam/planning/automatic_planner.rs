@@ -1511,6 +1511,22 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             }
         };
 
+        // The floor of a hole is made with the hole: nothing to face there. The
+        // auto plan leaves it out, a tile says so.
+        if matches!(kind, OperationKind::FaceMilling) {
+            if let Some(hole) = crate::cam::validation::hole_of_floor(feat, input.features) {
+                if scoped_kind.is_some() {
+                    findings.push(finding(
+                        t!("planning.floor_of_hole", hole = hole.name),
+                        vec![t!("planning.alt.drill_hole").into()],
+                        true,
+                    ));
+                    excluded += 1;
+                }
+                continue;
+            }
+        }
+
         // Central machine model: strategy axes are checked before planning.
         if let Err(e) =
             crate::cam::machine_kinematics::check_strategy_axes(kind.axis_requirement(), kin)

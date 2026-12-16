@@ -2651,7 +2651,9 @@ impl CamSession {
                         ),
                         // The feature's depth says nothing about the stock
                         // still above it (a boss in a pocket nobody cleared).
-                        Some(ghf) if buried_below_reach(job, &tp, ghf).is_some() => buried_below_reach(job, &tp, ghf),
+                        Some(ghf) if buried_below_reach(job, &tp, ghf, &engine.features).is_some() => {
+                            buried_below_reach(job, &tp, ghf, &engine.features)
+                        }
                         // M57 — axial entry only with a tool that may cut axially.
                         Some(_) if drilling && !job.tool.may_enter_axially() => Some(t!(
                             "session.plunge_not_center_cutting",
@@ -10522,12 +10524,16 @@ const UNDERSIZED_NOTE: &str = "session.undersized_bore";
 const OPEN_COUNTERSINK_NOTE: &str = "session.open_countersink";
 const OPEN_STEP_NOTE: &str = "session.open_step";
 
-/// A contour, chamfer or helix bore that runs deeper below the material still
+/// A contour, chamfer, helix bore or a face in a pocket that runs deeper below the material still
 /// standing over it than the tool reaches: the holder would go into the stock.
 /// Counted where the whole cutter is in material; `None`: it reaches.
-fn buried_below_reach(job: &crate::cam::toolpath_job::ToolpathJobSpec, tp: &Toolpath, rest: &HeightField) -> Option<String> {
+fn buried_below_reach(job: &crate::cam::toolpath_job::ToolpathJobSpec, tp: &Toolpath, rest: &HeightField, all: &[crate::cam::feature::CamFeature]) -> Option<String> {
     use crate::cam::operations::OperationKind as K;
-    let applies = matches!(job.operation_kind, K::ContourMilling | K::Chamfering) || (job.operation_kind == K::Drilling && job.helix_bore);
+    let applies = matches!(job.operation_kind, K::ContourMilling | K::Chamfering) || (job.operation_kind == K::Drilling && job.helix_bore)
+        || (matches!(job.operation_kind, K::FaceMilling | K::StockClearing | K::AdaptiveClearing)
+            && all.iter().find(|f| f.id == job.feature.feature_id).is_some_and(|f| {
+                crate::cam::validation::pocket_around_face(f, crate::cam::toolpath_gen::cut_approach_for_job(job), all).is_some()
+            }));
     let reach = job.tool.reach_depth();
     if !applies || !reach.is_finite() || rest.field_height_axis().dot(crate::cam::toolpath_gen::cut_approach_for_job(job)) < 0.999_999 {
         return None;
