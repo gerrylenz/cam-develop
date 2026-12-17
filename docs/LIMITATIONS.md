@@ -63,7 +63,11 @@ This page lists every limitation the code shows.
 
 ## Import
 
-- **No IGES, STL, OBJ, Parasolid** and no native CAD format.
+- **No IGES, OBJ, Parasolid** and no native CAD format.
+- STL only in millimetres. Only a closed mesh with at most 400 faces after
+  thinning out (deviation up to 0.02 mm) becomes a solid. Any other is loaded
+  as a relief: only 3D roughing and 3D finishing from above, no holes or
+  pockets.
 - DXF only as an ASCII file and only as a 2D drawing that becomes a plate.
   Open chains are ignored; text, dimensions and hatches are not read.
 - G-code import is a simplified subset only:
@@ -204,9 +208,11 @@ This page lists every limitation the code shows.
 
 ## Plasma cutting
 
-- Flat plates with vertical walls only: the contours come from a section at
+- Only flat plates with vertical walls and the flat sides of square and
+  rectangular tubes on the rotary axis; no round tubes. For plates, the contours come from a section at
   half the plate height. No bevels or angled cuts.
 - Cutting is from above only; a tilted work offset is refused.
+  For a tube the axis turns each side up.
 - Copies only of one part in a grid. Different parts cannot be nested freely
   on one sheet.
 - Common cut only for rectangular parts; otherwise the copies are laid out

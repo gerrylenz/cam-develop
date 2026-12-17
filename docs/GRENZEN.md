@@ -63,7 +63,11 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 ## Import
 
-- **Kein IGES, STL, OBJ, Parasolid** und kein natives CAD-Format.
+- **Kein IGES, OBJ, Parasolid** und kein natives CAD-Format.
+- STL nur in Millimetern. Zum Volumenkörper wird nur ein geschlossenes Netz,
+  das nach dem Ausdünnen (Abweichung bis 0,02 mm) höchstens 400 Flächen hat.
+  Jedes andere wird als Relief geladen: nur 3D-Schruppen und 3D-Schlichten von
+  oben, keine Bohrungen oder Taschen.
 - DXF nur als ASCII-Datei und nur als 2D-Zeichnung, aus der eine Platte
   wird. Offene Linienzüge werden ignoriert, Text, Maße und Schraffuren nicht
   gelesen.
@@ -212,9 +216,12 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 ## Plasmaschneiden
 
-- Nur ebene Platten mit senkrechten Wänden: Die Konturen kommen aus einem
+- Nur ebene Platten mit senkrechten Wänden und die ebenen Seiten von
+  Vierkant- und Rechteckrohren auf der Drehachse; keine Rundrohre. Bei Platten:
+  Die Konturen kommen aus einem
   Schnitt in halber Plattenhöhe. Fasen und schräge Schnitte gibt es nicht.
 - Geschnitten wird nur von oben; ein gekippter Nullpunkt wird abgelehnt.
+  Beim Rohr dreht die Achse dafür jede Seite nach oben.
 - Vervielfältigen nur für gleiche Teile im Raster. Verschiedene Teile frei
   auf einer Tafel zu verschachteln geht nicht.
 - Gemeinsamer Schnitt nur bei rechteckigen Teilen; sonst wird mit Steg

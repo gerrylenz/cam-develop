@@ -10,10 +10,10 @@
 > (sections 7 and 8 of the [license](LICENSE)).
 
 CAM program for milling machines and plasma cutters, written in Rust. It
-loads a STEP model, recognizes the machining features, plans the machining,
-generates toolpaths, checks and simulates them, and writes an NC program for
-LinuxCNC. For the plasma cutter it plans plates from STEP or DXF and writes a
-program for QtPlasmaC.
+loads a STEP or STL model, recognizes the machining features, plans the
+machining, generates toolpaths, checks and simulates them, and writes an NC
+program for LinuxCNC. For the plasma cutter it plans plates from STEP or DXF
+and rectangular tubes on the rotary axis, and writes a program for QtPlasmaC.
 
 The user interface is available in German and English (Setup → Language;
 on first start the system language applies). The animations below show the
@@ -70,6 +70,11 @@ find the project and tells me the work on it is worth continuing.
     size, pieces and openings and asks for the thickness.
   - The plate is saved as STEP next to the DXF and then loaded like any STEP
     model.
+- **STL** (binary or ASCII, in millimetres):
+  - A closed mesh becomes a solid with real planes and cylinders, so holes
+    and pockets are recognized. It is saved as STEP next to the STL.
+  - An open mesh, or one with too many faces (more than 400 after thinning
+    out), is loaded as a **relief** and milled in 3D from above.
 - **Toolpaths and G-code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …) to
   view and check toolpaths from elsewhere. Supported: G0/G1, G2/G3 in the XY
   plane, F, S, T, M3–M5, M7–M9, M0/M1 and plain XYZ tables.
@@ -92,6 +97,8 @@ The program recognizes features from the exact B-rep of the model:
 - **Chamfers:** from the model or by picking edges in the viewport
 - **Engravings:** flat grooves up to 3 mm wide and 2 mm deep, grouped into
   characters and words
+- **Free-form surfaces**, including a curved surface made of many small STL
+  facets, and **reliefs**
 - **On the surface of a shaft:** slots, pockets and ring grooves up to 10 mm
   deep whose floor is concentric with the axis
 
@@ -112,16 +119,20 @@ be edited, excluded or added by hand in the browser.
     a fixed depth)
   - work envelope with soft limits
   - three-jaw chuck on the rotary axis; it can be aligned with a move tool
+- **Placement on import:** the part goes to the middle of the table with its
+  underside on the table top (Z 0). This can be switched off in Setup; the
+  part then stays at the coordinates of the file.
 - **Orient the part:** "Face on table" puts a face down;
   the part can also be turned ±90° about Z or clamped in the chuck of the A
   axis. If the program recognizes a shaft on import and a chuck stands on the
   table, it asks whether to clamp it on the rotary axis. The chuck holds the
   stock: the jaws open to its size and the clamping length counts from its end
-  (without stock, both apply to the part).
+  (without stock, both apply to the part). Clicking a face chooses the
+  clamping axis while the chuck is in view.
 - **Tools:**
   - table with up to 199 tools
   - types: face mill, flat end mill, bull nose, ball end mill, chamfer mill,
-    tapered mill, drill, spot drill, thread mill
+    tapered mill, drill, spot drill, reamer, thread mill, tap
   - cutting materials carbide, HSS and ceramic
   - holder catalogue with 29 spindle interfaces (ER, ISO, SK, BT, CAT, HSK,
     TTS) and clamping types (collet, Weldon, shrink fit)
@@ -134,14 +145,15 @@ be edited, excluded or added by hand in the browser.
 
 - **Auto-Plan:**
   - assigns a machining operation to each feature and picks suitable tools
+  - on the rotary axis, prefers a tool whose holder clears the chuck
   - creates setups where needed
   - runs in the background with a progress display
   - if no tool fits, a finding with alternatives appears instead of a
     makeshift solution
 - **Strategies** (applied to selected features): facing, stock clearing,
   adaptive clearing (trochoidal), pocketing, contouring, slotting, drilling,
-  reaming, thread milling, chamfering, engraving, 3D roughing, 3D finishing,
-  mantle clearing, profile turning and wrapping (simultaneous 4-axis).
+  reaming, thread milling, tapping, chamfering, engraving, 3D roughing,
+  3D finishing, mantle clearing, profile turning and wrapping (simultaneous 4-axis).
 - **Options per operation:**
   - roughing and finishing, allowance, finishing passes on floor and wall
   - plunge straight, by ramp or by helix; lead-in and lead-out on an arc or
@@ -154,6 +166,8 @@ be edited, excluded or added by hand in the browser.
     spindle
   - about 40 materials in the ISO groups P, M, K, N, S, H and O, from wood
     and plastics through aluminium and steel to titanium and Inconel
+- **Changing the tool of an operation:** another tool brings its own cutting
+  data; for wall finishing the number of wall passes adapts too.
 - **Rest machining:** its own window with a pre-check.
 
 ### Toolpaths
@@ -167,7 +181,8 @@ be edited, excluded or added by hand in the browser.
   - adaptive clearing with its own core, around islands
   - spiral or zigzag pockets, chosen by comparing cost
   - wall finishing passes
-- **Contour:** arc lead-in, ramp, tabs, optional adaptive profiling.
+- **Contour:** arc lead-in, ramp, tabs, optional adaptive profiling. Also
+  inside windows, cut-outs and pocket rims.
 - **Drilling:**
   - peck drilling with chip clearing (retract above the hole); optionally as
     drilling cycle G81/G83 in the program
@@ -179,7 +194,12 @@ be edited, excluded or added by hand in the browser.
   with a reaming allowance and reams afterwards.
 - **Thread milling:** internal and external, helical with tangential lead-in
   and lead-out, several radial steps and a spring pass.
-- **Chamfering:** closed and open edge chains.
+- **Tapping:** with a tap into the drilled core hole, feed = spindle speed ×
+  pitch. With a spindle encoder as `G33.1`, otherwise in a tension-compression
+  holder (G1, M4, G1); this is set in the machine profile. If the STEP file
+  names the thread and a matching tap is available, the planner drills the
+  core hole and then taps it.
+- **Chamfering:** closed and open edge chains, outside and on openings.
 - **Engraving:**
   - along the centre line of the lettering, with a zigzag ramp per level
   - with an end mill, tapered mill or engraving bit
@@ -194,6 +214,10 @@ be edited, excluded or added by hand in the browser.
   stepover can also come from the surface roughness. With a ball nose, bull
   nose or flat end mill. After a 3D roughing it enters above the material
   the roughing left.
+- **Reliefs:** roughed in levels, then finished in parallel rows with a ball
+  end mill, back and forth without needless lifts; at the end it follows the
+  outline. The auto plan picks the ball by how fine the relief is and, where
+  needed, adds a rest finishing with a smaller one.
 - **Mantle clearing (simultaneous 4-axis):** mills off the excess stock around
   a shaft on the rotary axis, level by level down to the finished diameter, on
   a stepped shaft step by step. With box-shaped stock the corners go first; the
@@ -226,6 +250,7 @@ be edited, excluded or added by hand in the browser.
   material, power.
 - **Fixed rules on every toolpath:**
   - never cut deeper than the step-down, never plunge into material
+  - never go deeper below standing material than the tool reaches
   - part gouging on a ray grid of about 0.5 mm
 - **Collision:** cutting edge, neck, shank, holder and spindle nose against
   table, fixtures, stock, part, rest material and work envelope.
@@ -304,6 +329,12 @@ be edited, excluded or added by hand in the browser.
   - **Common cut** (rectangular parts only): neighbours share one cut line.
     First the holes, then the dividing lines, last the frame; this saves cut
     length and pierces.
+- **Tubes:** a square or rectangular tube is clamped in the chuck of the
+  rotary axis. Each flat side is turned up and its openings are cut like the
+  holes of a plate. If an opening lies too close to the jaws, the program
+  names the clamping length to use.
+- **Single contours:** every contour is an operation of its own and can be
+  switched off. If faces or features are marked, only those are planned.
 - **Torch instead of spindle:** the torch is drawn with its nozzle at cut
   height, and the arc is the tool. The torch's Ø and length are set in
   Setup.
@@ -316,6 +347,8 @@ be edited, excluded or added by hand in the browser.
   - `M3 $0 S1` / `M5 $0` for each cut
   - small holes at reduced velocity (`M67 E3`) with height control off
     (`M62 P2`)
+  - for a tube, `G0 A…` turns between the sides; a note names the Safe Height
+    this needs
 
 ### Project and user interface
 
@@ -327,7 +360,8 @@ be edited, excluded or added by hand in the browser.
 - **Command search** (S or Ctrl+K): commands that are not available stay grey
   in the list, with the reason.
 - **Browser:** multiple selection of operations with Ctrl/Shift; enable,
-  disable and delete by right-click.
+  disable and delete by right-click. It shows the estimated run time of each
+  operation and of the setup.
 - **Languages:** German and English, chosen in Setup → Language or with
   `CAM_DEVELOP_LANG=en`. The texts are in `lang/de.toml` and `lang/en.toml`;
   another language is one more file.
@@ -361,7 +395,7 @@ bash scripts/run.sh --open part.step     # start with a file
 ```
 
 The title bar shows the version: major and minor version from `Cargo.toml`,
-followed by the running build number (e.g. `0.3.5442`). Build artifacts
+followed by the running build number (e.g. `0.4.207`). Build artifacts
 always go to `~/.cache/cam-develop/`, even if the source code is on a network
 drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 
@@ -381,7 +415,8 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 
 **Typical milling workflow** (ribbon tabs in capitals):
 
-1. **Project → Open STEP…**: features are recognized during import.
+1. **Project → Open STEP / DXF…** (also for STL): features are recognized
+   during import.
 2. **PREPARE:** set stock, work offset, fixtures and tools.
 3. **PLAN:** Auto-Plan or single strategies, then **Toolpaths**.
 4. **CHECK:** look at feasibility, findings and collisions.
@@ -407,7 +442,8 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 | mouse wheel | zoom |
 | click | select face/feature; Ctrl or Shift extends the selection |
 | click on an edge | select an edge chain (with Alt single edges, for chamfers) |
-| left-drag | move the workpiece on the table |
+| left-drag on the part | move the workpiece on the table |
+| left-drag beside the part | draw a frame and mark features; Ctrl or Shift extends the selection |
 | click / drag on the chuck | turn the rotary axis (see Simulation) |
 
 **Keyboard** (only when no input field is active):
@@ -435,7 +471,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 
 | Path | Contents |
 |---|---|
-| `src/cad` | Open CASCADE binding, STEP import (separate process), tessellation |
+| `src/cad` | Open CASCADE binding, STEP import (separate process), STL and DXF import, tessellation |
 | `src/cam` | features, planning, strategies, toolpaths, material removal, checks, export |
 | `src/scene` | scene graph, independent of CAD kernel and graphics |
 | `src/renderer`, `src/viewport` | wgpu rendering, camera, picking |
@@ -461,8 +497,8 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 |---|---|
 | Axes | no 5-axis machining, no second rotary axis; simultaneous 4-axis only about the rotary axis (mantle clearing, profile turning, wrapping) |
 | Processes | no turning, EDM, bending |
-| Plasma | no bevels or angled cuts, flat plates from above only; no free nesting of different parts; no program for controls other than QtPlasmaC |
-| Import | no IGES, STL, OBJ or native CAD format; DXF not as a 3D model, only as the drawing of a plate |
+| Plasma | no bevels or angled cuts, only flat plates and the flat sides of square and rectangular tubes, no round tubes; no free nesting of different parts; no program for controls other than QtPlasmaC |
+| Import | no IGES, OBJ or native CAD format; STL only in millimetres, fine or open meshes only as a relief from above; DXF not as a 3D model, only as the drawing of a plate |
 | Toolpaths | no 3D finishing with a tilted tool axis, no simultaneous 5-axis milling |
 | Drilling | no left-hand and no tapered tapping; fits (H7) are not read from STEP |
 | NC export | no control other than LinuxCNC, no inch programs, no cutter compensation |

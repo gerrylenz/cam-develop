@@ -11,10 +11,11 @@
 > [Lizenz](LICENSE)).
 
 CAM-Programm für Fräsmaschinen und Plasmaschneider, geschrieben in Rust. Es
-lädt ein STEP-Modell, erkennt die Bearbeitungsfeatures, plant die
+lädt ein STEP- oder STL-Modell, erkennt die Bearbeitungsfeatures, plant die
 Bearbeitung, erzeugt Werkzeugbahnen, prüft und simuliert sie und schreibt ein
 NC-Programm für LinuxCNC. Für den Plasmaschneider plant es Platten aus STEP
-oder DXF und schreibt ein Programm für QtPlasmaC.
+oder DXF und Rechteckrohre auf der Drehachse und schreibt ein Programm für
+QtPlasmaC.
 
 ![Ablauf: Modell laden, Rohteil, Auto-Plan, Bahnen, Simulation](docs/demo.gif)
 
@@ -67,6 +68,12 @@ lohnt.
     Größe, Teile und Durchbrüche und fragt nach der Dicke.
   - Die Platte wird als STEP neben der DXF gespeichert und dann wie jedes
     STEP-Modell geladen.
+- **STL** (binär oder ASCII, in Millimetern):
+  - Ein geschlossenes Netz wird zum Volumenkörper mit echten Ebenen und
+    Zylindern, sodass Bohrungen und Taschen erkannt werden. Er wird als STEP
+    neben der STL gespeichert.
+  - Ein offenes Netz oder eines mit zu vielen Flächen (mehr als 400 nach dem
+    Ausdünnen) wird als **Relief** geladen und von oben in 3D gefräst.
 - **Werkzeugbahnen und G-Code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …)
   zum Anzeigen und Prüfen fremder Bahnen. Unterstützt werden G0/G1, G2/G3 in
   der XY-Ebene, F, S, T, M3–M5, M7–M9, M0/M1 und reine XYZ-Tabellen.
@@ -89,6 +96,8 @@ Das Programm erkennt die Features aus der exakten B-Rep des Modells:
 - **Fasen:** aus dem Modell oder über eine Kantenwahl im Viewport
 - **Gravuren:** flache Rillen bis 3 mm breit und 2 mm tief, zu Zeichen und
   Wörtern zusammengefasst
+- **Freiformflächen**, auch eine gewölbte Fläche aus vielen kleinen Facetten
+  einer STL, und **Reliefs**
 - **Auf dem Mantel einer Welle:** Nuten, Taschen und Ringnuten bis 10 mm tief,
   deren Boden konzentrisch zur Achse liegt
 
@@ -110,16 +119,21 @@ anlegen.
   - Arbeitsraum mit Softlimits
   - Dreibackenfutter auf der Drehachse; es lässt sich mit einem
     Verschiebe-Werkzeug ausrichten
+- **Lage beim Import:** Das Teil kommt auf die Tischmitte, mit der Unterseite
+  auf die Tischoberseite (Z 0). Im Setup abschaltbar, dann bleibt es an den
+  Koordinaten der Datei.
 - **Teil ausrichten:** „Seite auf Tisch“ legt eine Fläche nach unten,
   außerdem ±90° um Z drehen oder ins Futter der 4. Achse spannen. Erkennt das
   Programm beim Import eine Welle und steht ein Futter auf dem Tisch, fragt
   es, ob sie auf die 4. Achse soll. Das Futter hält das Rohteil: Die Backen
   öffnen auf dessen Maß, die Einspannlänge zählt ab dessen Ende (ohne Rohteil
-  gilt beides für das Teil).
+  gilt beides für das Teil). Ein Klick auf eine Fläche wählt die Spannachse,
+  solange das Futter zu sehen ist.
 - **Werkzeuge:**
   - Tabelle mit bis zu 199 Werkzeugen
   - Typen: Planfräser, Schaftfräser, Torusfräser, Kugelfräser, Fasfräser,
-    Kegelfräser, Bohrer, Zentrierbohrer, Gewindefräser
+    Kegelfräser, Bohrer, Zentrierbohrer, Reibahle, Gewindefräser,
+    Gewindebohrer
   - Schneidstoffe HM, HSS und Keramik
   - Halterkatalog mit 29 Spindelaufnahmen (ER, ISO, SK, BT, CAT, HSK, TTS)
     und Spannarten (Spannzange, Weldon, Schrumpf)
@@ -132,6 +146,8 @@ anlegen.
 
 - **Auto-Plan:**
   - ordnet jedem Feature eine Bearbeitung zu und wählt passende Werkzeuge
+  - bevorzugt auf der Drehachse ein Werkzeug, dessen Halter am Futter
+    vorbeikommt
   - legt bei Bedarf Aufspannungen an
   - läuft im Hintergrund mit Fortschrittsanzeige
   - wenn kein Werkzeug passt, erscheint ein Befund mit Alternativen statt
@@ -153,6 +169,9 @@ anlegen.
     Spindel geprüft
   - rund 40 Werkstoffe in den ISO-Gruppen P, M, K, N, S, H und O, von Holz
     und Kunststoff über Aluminium und Stahl bis Titan und Inconel
+- **Werkzeugwechsel in einer Operation:** Ein anderes Werkzeug bringt seine
+  Schnittdaten mit; beim Wandschlichten passt sich auch die Anzahl der
+  Wanddurchgänge an.
 - **Restbearbeitung:** eigenes Fenster mit Vorprüfung.
 
 ### Werkzeugbahnen
@@ -167,7 +186,7 @@ anlegen.
   - Spiral- oder Zickzack-Taschen nach Kostenvergleich
   - Wandschlichtgänge
 - **Kontur:** Bogen-Anfahrt, Rampe, Haltestege, optional adaptives
-  Profilieren.
+  Profilieren. Auch innen an Fenstern, Ausschnitten und Taschenrändern.
 - **Bohren:**
   - Tieflochbohren mit Ausspanen (Rückzug über die Bohrung); auf Wunsch als
     Bohrzyklus G81/G83 im Programm
@@ -184,7 +203,7 @@ anlegen.
   Ausgleichsfutter (G1, M4, G1); das wird im Maschinenprofil eingestellt.
   Nennt die STEP-Datei das Gewinde und ist ein passender Gewindebohrer da,
   bohrt der Planer das Kernloch und danach das Gewinde.
-- **Fasen:** geschlossene und offene Kantenzüge.
+- **Fasen:** geschlossene und offene Kantenzüge, außen und an Öffnungen.
 - **Gravieren:**
   - auf der Mittellinie der Schrift, mit Pendelrampe je Lage
   - mit Schaftfräser, Kegelfräser oder Gravierstichel
@@ -198,6 +217,10 @@ anlegen.
   Bereichen; Zustellung auch aus der Rauhtiefe. Mit Kugel-, Torus- oder
   Schaftfräser. Nach einem 3D-Schruppen fährt es über dem Material ein, das
   das Schruppen stehen gelassen hat.
+- **Reliefs:** geschruppt wird in Ebenen, geschlichtet in parallelen Zeilen
+  mit einem Kugelfräser, hin und her ohne unnötiges Abheben; zuletzt fährt er
+  um den Umriss. Der Auto-Plan wählt die Kugel nach der Feinheit des Reliefs
+  und ergänzt bei Bedarf ein Restschlichten mit einer kleineren.
 - **Mantel abtragen (4-Achs-simultan):** fräst das Übermaß rund um eine Welle
   auf der 4. Achse ab, Lage für Lage bis auf den Fertigdurchmesser, bei
   abgesetzten Wellen je Absatz. Bei einem Quader fallen zuerst die Ecken, die
@@ -231,6 +254,7 @@ anlegen.
   Leistung.
 - **Feste Regeln auf jeder Bahn:**
   - nicht tiefer als die Zustellung schneiden, nicht ins Material tauchen
+  - nicht tiefer unter stehendem Material, als das Werkzeug reicht
   - Bauteilverletzung auf einem Strahlenraster von etwa 0,5 mm
 - **Kollision:** Schneide, Hals, Schaft, Halter und Spindelnase gegen Tisch,
   Spannmittel, Rohteil, Bauteil, Restmaterial und Arbeitsraum.
@@ -252,7 +276,7 @@ anlegen.
 
 ### Simulation
 
-- Abspielen mit Materialabtrag, Schrittweise vor und zurück.
+- Abspielen mit Materialabtrag, schrittweise vor und zurück.
 - Sprung zu Programmhalt, Werkzeugwechsel oder zur vorigen bzw. nächsten
   Operation.
 - Werkzeug und Halter maßstäblich.
@@ -311,6 +335,12 @@ anlegen.
   - **Gemeinsamer Schnitt** (nur rechteckige Teile): Nachbarn teilen sich
     eine Schnittlinie. Erst die Löcher, dann die Trennlinien, zuletzt der
     Rahmen; das spart Schnittweg und Einstiche.
+- **Rohre:** Ein Vierkant- oder Rechteckrohr wird ins Futter der Drehachse
+  gespannt. Jede ebene Seite wird nach oben gedreht, dann werden ihre
+  Ausschnitte wie Löcher einer Platte geschnitten. Liegt ein Ausschnitt zu nah
+  an den Backen, nennt das Programm die passende Einspannlänge.
+- **Einzelne Konturen:** Jede Kontur ist eine eigene Operation und lässt sich
+  abschalten. Sind Flächen oder Features markiert, wird nur dafür geplant.
 - **Brenner statt Spindel:** Der Brenner wird mit Düse auf Schnitthöhe
   gezeichnet, der Lichtbogen ist das Werkzeug. Ø und Länge des Brenners
   stehen im Setup.
@@ -323,6 +353,8 @@ anlegen.
   - `M3 $0 S1` / `M5 $0` je Schnitt
   - kleine Löcher mit verringerter Geschwindigkeit (`M67 E3`) und
     abgeschalteter Höhenregelung (`M62 P2`)
+  - beim Rohr dreht `G0 A…` zwischen den Seiten; ein Hinweis nennt die nötige
+    Safe Height
 
 ### Projekt und Bedienung
 
@@ -334,7 +366,8 @@ anlegen.
 - **Befehlssuche** (S oder Strg+K): Nicht verfügbare Befehle bleiben grau in
   der Liste, mit Begründung.
 - **Browser:** Mehrfachauswahl von Operationen mit Strg/Shift; Aktivieren,
-  Deaktivieren und Löschen per Rechtsklick.
+  Deaktivieren und Löschen per Rechtsklick. Er zeigt die geschätzte Laufzeit
+  jeder Operation und der Aufspannung.
 - **Sprachen:** Deutsch und Englisch, umschaltbar unter Setup → Sprache oder
   mit `CAM_DEVELOP_LANG=en`. Die Texte stehen in `lang/de.toml` und
   `lang/en.toml`; eine weitere Sprache ist eine weitere Datei.
@@ -369,7 +402,7 @@ bash scripts/run.sh --open teil.step     # mit Datei starten
 ```
 
 In der Titelleiste steht die Version: Haupt- und Nebenversion aus
-`Cargo.toml`, dahinter die fortlaufende Build-Nummer (z. B. `0.3.5442`).
+`Cargo.toml`, dahinter die fortlaufende Build-Nummer (z. B. `0.4.207`).
 Build-Artefakte liegen immer unter `~/.cache/cam-develop/`, auch wenn der
 Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 `CARGO_TARGET_DIR`.
@@ -390,7 +423,8 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 
 **Typischer Ablauf beim Fräsen:**
 
-1. **Projekt → STEP öffnen…**: Die Features werden beim Import erkannt.
+1. **Projekt → STEP / DXF öffnen…** (auch für STL): Die Features werden beim
+   Import erkannt.
 2. **VORBEREITEN:** Rohteil, Nullpunkt, Spannmittel und Werkzeuge festlegen.
 3. **PLANEN:** Auto-Plan oder einzelne Strategien, dann **Bahnen**.
 4. **PRÜFEN:** Machbarkeit, Befunde und Kollision ansehen.
@@ -416,7 +450,8 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 | Mausrad | zoomen |
 | Klick | Fläche/Feature wählen; Strg oder Shift erweitert die Auswahl |
 | Klick auf eine Kante | Kantenzug wählen (mit Alt einzelne Kanten für Fasen) |
-| linke Taste ziehen | Werkstück auf dem Tisch verschieben |
+| linke Taste am Teil ziehen | Werkstück auf dem Tisch verschieben |
+| linke Taste neben dem Teil ziehen | Rahmen aufziehen und Features markieren; Strg oder Shift erweitert die Auswahl |
 | Klick / Ziehen am Futter | Drehachse drehen (siehe Simulation) |
 
 **Tastatur** (wirkt nur, wenn kein Eingabefeld aktiv ist):
@@ -444,7 +479,7 @@ Einstellungen über `userdata/` im Repository sichern und zurückspielen.
 
 | Pfad | Inhalt |
 |---|---|
-| `src/cad` | Open-CASCADE-Anbindung, STEP-Import (eigener Prozess), Tessellation |
+| `src/cad` | Open-CASCADE-Anbindung, STEP-Import (eigener Prozess), STL- und DXF-Import, Tessellation |
 | `src/cam` | Features, Planung, Strategien, Bahnen, Abtrag, Prüfungen, Export |
 | `src/scene` | Szenengraph, unabhängig von CAD-Kern und Grafik |
 | `src/renderer`, `src/viewport` | wgpu-Darstellung, Kamera, Picking |
@@ -470,8 +505,8 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 |---|---|
 | Achsen | keine 5 Achsen, keine zweite Drehachse; 4-Achs-simultan nur um die Drehachse (Mantel abtragen, Profil drehfräsen, Abwickeln) |
 | Verfahren | kein Drehen, Erodieren, Biegen |
-| Plasma | keine Fasen und schrägen Schnitte, nur ebene Platten von oben; kein freies Verschachteln verschiedener Teile; kein Programm für andere Steuerungen als QtPlasmaC |
-| Import | kein IGES, STL, OBJ oder natives CAD-Format; DXF nicht als 3D-Modell, nur als Zeichnung einer Platte |
+| Plasma | keine Fasen und schrägen Schnitte, nur ebene Platten und die ebenen Seiten von Vierkant- und Rechteckrohren, keine Rundrohre; kein freies Verschachteln verschiedener Teile; kein Programm für andere Steuerungen als QtPlasmaC |
+| Import | kein IGES, OBJ oder natives CAD-Format; STL nur in Millimetern, feine oder offene Netze nur als Relief von oben; DXF nicht als 3D-Modell, nur als Zeichnung einer Platte |
 | Bahnen | kein 3D-Schlichten mit geneigter Werkzeugachse, kein simultanes 5-Achs-Fräsen |
 | Bohren | kein linksgängiges und kein kegeliges Gewindebohren; Passungen (H7) werden nicht aus STEP gelesen |
 | NC-Export | keine Steuerung außer LinuxCNC, keine Zoll-Programme, keine Radiuskorrektur |
