@@ -1739,6 +1739,9 @@ impl CamApplication {
                     Some(n) => format!("{n} · {msg}"),
                     None => format!("{} · {msg}", self.state.status),
                 };
+                if let Some(path) = self.state.last_path.clone() {
+                    self.state.stock_from_sheet(&path);
+                }
                 if self.state.pending_project.is_some() {
                     // Project load: part back to its place, then the stored plan.
                     self.state.finish_project_load();
@@ -2597,6 +2600,9 @@ impl CamApplication {
         crate::ui::tool_table::show(ctx, &mut self.state);
         crate::ui::setup_window::show(ctx, &mut self.state);
         crate::ui::plasma_copies::show(ctx, &mut self.state);
+        if let Some(path) = crate::ui::plasma_nest::show(ctx, &mut self.state, self.importing) {
+            self.start_import(path);
+        }
         crate::ui::stock_dialog::show(ctx, &mut self.state);
         if let Some(rest) = layout.rest {
             crate::ui::rest_machining_window::show(

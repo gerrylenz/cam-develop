@@ -475,7 +475,7 @@ pub fn plasma_ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static
         ],
         RibbonTab::Planen => &[
             ("toolbar.section.operation", &["op.remove"]),
-            ("toolbar.section.plan", &["plasma.plan", "plasma.copies"]),
+            ("toolbar.section.plan", &["plasma.plan", "plasma.copies", "plasma.nest"]),
             ("toolbar.section.toolpaths", &["plan.toolpaths"]),
             ("toolbar.section.plasma", &["plasma.chart"]),
         ],

@@ -797,6 +797,20 @@ fn plan_plasma(s: &mut AppState) -> String {
             _ => planned.push((*fid, None)),
         }
     }
+    // A part nested in another's opening before that opening.
+    if tube.is_none() && targets.len() > 1 {
+        let body_of = |f: &crate::scene::object_id::FeatureId| targets.iter().position(|t| t.1 == *f).unwrap_or(0);
+        let plates: Vec<Vec<crate::cam::plasma::PlateContour>> = targets
+            .iter()
+            .map(|(b, _)| {
+                let Some(p) = breps.map.get(b) else { return Vec::new() };
+                let Some((lo, hi)) = crate::cad::occt_cyl::brep_certified_aabb(p) else { return Vec::new() };
+                crate::cam::plasma::section_polylines(p, 0.5 * (lo.z + hi.z)).map(|l| crate::cam::plasma::plate_contours(&l)).unwrap_or_default()
+            })
+            .collect();
+        let depth = crate::cam::plasma::opening_depths(&plates);
+        planned.sort_by_key(|(f, _)| std::cmp::Reverse(depth[body_of(f)]));
+    }
     drop(breps);
     // Faces picked: only the contours they bound (the nearest one each).
     let mut note: Option<String> = None;
@@ -1421,6 +1435,10 @@ fn r_process_plasma(s: &mut AppState, _: &mut CommandCtx) {
 /// Opens the copies window (how many parts on the sheet, web or common cuts).
 fn r_plasma_copies(s: &mut AppState, _: &mut CommandCtx) {
     s.plasma_copies_open = true;
+}
+/// Opens the window that lays out different parts on sheets.
+fn r_plasma_nest(s: &mut AppState, _: &mut CommandCtx) {
+    s.plasma_nest.open = true;
 }
 /// Opens the settings at the plasma cut chart.
 fn r_plasma_chart(s: &mut AppState, _: &mut CommandCtx) {
@@ -2232,6 +2250,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("plasma.chart", StratContour, None, always, r_plasma_chart),
     cmd!("plasma.plan", Path, None, has_features, r_plan_auto),
     cmd!("plasma.copies", Path, None, has_features, r_plasma_copies),
+    cmd!("plasma.nest", Path, None, not_importing, r_plasma_nest),
     cmd!(
         "tools.table",
         Tool,

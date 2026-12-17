@@ -21,6 +21,7 @@ mod edge_lines_tests;
 pub mod geometry;
 pub mod import_worker;
 pub mod kernel;
+pub mod nest_io;
 pub mod occt_cyl;
 pub mod step_importer;
 pub mod step_io;

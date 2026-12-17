@@ -330,6 +330,14 @@ be edited, excluded or added by hand in the browser.
   - **Common cut** (rectangular parts only): neighbours share one cut line.
     First the holes, then the dividing lines, last the frame; this saves cut
     length and pierces.
+- **Nesting parts** (Plan → **Nest**): different parts from STEP and DXF files,
+  each with its number, are laid out on sheets by their outlines.
+  - Sheet size, margin and turning step can be set; small parts also go into
+    large openings and are then cut first.
+  - What does not fit on a sheet goes on the next. Every sheet is loaded on
+    its own and gets a program of its own.
+- **Cutting slower** (Setup → Plasma), per material: at corners, in tight arcs
+  and at the end of the cut, with height control off. Off by default.
 - **Tubes:** a round, square or rectangular tube is clamped in the chuck of
   the rotary axis.
   - **Round tube:** the openings are unrolled; the tube turns under the torch
@@ -350,7 +358,7 @@ be edited, excluded or added by hand in the browser.
   - the material as a comment in the program header (pierce height, pierce
     delay, cut height, feed, kerf, current)
   - `M3 $0 S1` / `M5 $0` for each cut
-  - small holes at reduced velocity (`M67 E3`) with height control off
+  - small holes and slow stretches at reduced velocity (`M67 E3`) with height control off
     (`M62 P2`)
   - tubes in tube mode (`#<tube-cut>=1`): the program probes every pierce with
     `G38.2` and moves to all heights itself. This needs LinuxCNC 2.10 or later
@@ -521,7 +529,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 |---|---|
 | Axes | no 5-axis machining, no second rotary axis; simultaneous 4-axis only about the rotary axis (mantle clearing, profile turning, wrapping) |
 | Processes | no turning, EDM, bending |
-| Plasma | no bevels or angled cuts, only flat plates and openings in the wall of round, square and rectangular tubes; no cutting tubes to length; no free nesting of different parts; no program for controls other than QtPlasmaC |
+| Plasma | no bevels or angled cuts, only flat plates and openings in the wall of round, square and rectangular tubes; no cutting tubes to length; nested parts cannot be moved by hand; no program for controls other than QtPlasmaC |
 | Import | no IGES, OBJ or native CAD format; STL only in millimetres, fine or open meshes only as a relief from above; DXF not as a 3D model, only as the drawing of a plate |
 | Toolpaths | no 3D finishing with a tilted tool axis, no simultaneous 5-axis milling |
 | Drilling | no left-hand and no tapered tapping; fits (H7) are not read from STEP |

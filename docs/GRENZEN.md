@@ -224,8 +224,12 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   mittig auf der Drehachse sitzen; andere Teile im Futter werden abgelehnt.
 - Geschnitten wird nur von oben; ein gekippter Nullpunkt wird abgelehnt.
   Beim Rohr dreht die Achse dafür den Ausschnitt nach oben.
-- Vervielfältigen nur für gleiche Teile im Raster. Verschiedene Teile frei
-  auf einer Tafel zu verschachteln geht nicht.
+- Vervielfältigen ordnet gleiche Teile im Raster an. Verschachteln ordnet
+  verschiedene, gleich dicke Teile automatisch an: gut, aber nicht garantiert am
+  engsten, und ohne Verschieben von Hand. Verschachtelte Teile teilen sich keine
+  Schnitte. Eine STEP-Datei mit mehreren Körpern bleibt als Ganzes zusammen.
+- Die Werte für langsameres Schneiden hängen von der Plasmaquelle ab; ab Werk
+  sind diese Regeln aus.
 - Gemeinsamer Schnitt nur bei rechteckigen Teilen; sonst wird mit Steg
   angeordnet.
 - Löcher, die kleiner als der Schnittspalt sind, werden nicht geschnitten.

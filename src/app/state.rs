@@ -168,6 +168,11 @@ pub struct AppState {
     pub setup_open_page: Option<&'static str>,
     /// Plasma: the copies window is open.
     pub plasma_copies_open: bool,
+    /// Plasma: laying out different parts on sheets (window).
+    pub plasma_nest: crate::ui::plasma_nest::NestWindow,
+    /// The sheet of a laid out STEP being imported: its size and the corner
+    /// of the plates on it [mm].
+    pub pending_sheet: Option<(std::path::PathBuf, glam::DVec2, glam::DVec2)>,
     /// Plasma: plan the sheet again with its paths (copies changed).
     pub plasma_replan: bool,
     /// Rohteil-Dialog: last values (kept over a restart) and the open dialog.
@@ -253,6 +258,8 @@ impl AppState {
             show_setup_window: false,
             setup_open_page: None,
             plasma_copies_open: false,
+            plasma_nest: Default::default(),
+            pending_sheet: None,
             plasma_replan: false,
             stock_spec: crate::cam::stock_spec::StockSpec::default(),
             stock_dialog: None,
@@ -840,6 +847,24 @@ impl AppState {
             }
         }
         out
+    }
+
+    /// The sheet of a laid out STEP just imported becomes its stock.
+    pub fn stock_from_sheet(&mut self, path: &std::path::Path) {
+        let Some((_, size, corner)) = self.pending_sheet.take().filter(|s| s.0 == path) else { return };
+        let Some(part) = crate::cam::CamSession::union_cad_aabb(&self.scene, &self.model_object_ids()) else { return };
+        let min = part.min - corner.extend(0.0);
+        let sheet = crate::geometry::bounding_box::Aabb { min, max: glam::DVec3::new(min.x + size.x, min.y + size.y, part.max.z) };
+        match self.cam.set_stock_from_aabb(&mut self.scene, sheet, 0.0) {
+            Ok(_) => {
+                self.stock_origin = None;
+                if let Some(msg) = self.after_stock_change(None) {
+                    self.status.push_str(&format!(" · {msg}"));
+                }
+                self.meshes_dirty = true;
+            }
+            Err(e) => self.status.push_str(&format!(" · {e}")),
+        }
     }
 
     /// After the stock was made or removed (`old`: the one before): the chuck

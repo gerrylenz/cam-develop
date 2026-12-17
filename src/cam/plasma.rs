@@ -70,6 +70,142 @@ pub struct PlasmaMaterial {
     /// Cut current [A] (0 = not given).
     #[serde(default)]
     pub amps: f64,
+    /// Where the torch runs slower.
+    #[serde(default)]
+    pub rules: CutRules,
+}
+
+/// Where the torch runs slower than the cut feed, with the THC off there
+/// (the arc voltage rises with a slower torch, the THC would dive). A speed
+/// of 100 % is a rule switched off; where rules meet, the slowest counts.
+/// Small round holes have their own speed and are left alone.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CutRules {
+    /// Corners turning at least this much [deg].
+    pub corner_angle: f64,
+    /// Slower from this far before to this far after the corner [mm].
+    pub corner_before: f64,
+    pub corner_after: f64,
+    pub corner_pct: f64,
+    /// Arcs of at most this radius [mm].
+    pub radius: f64,
+    pub radius_pct: f64,
+    /// The last stretch before the contour closes (and its lead-out) [mm].
+    pub end_len: f64,
+    pub end_pct: f64,
+}
+
+impl Default for CutRules {
+    fn default() -> Self {
+        Self {
+            corner_angle: 60.0,
+            corner_before: 3.0,
+            corner_after: 3.0,
+            corner_pct: 100.0,
+            radius: 5.0,
+            radius_pct: 100.0,
+            end_len: 5.0,
+            end_pct: 100.0,
+        }
+    }
+}
+
+impl CutRules {
+    /// `cut` split where a rule begins or ends, and per point the speed
+    /// (share of the feed) of the move that ends there. `close`: how far
+    /// along `cut` the contour closes [mm].
+    fn apply(&self, cut: Vec<DVec2>, close: f64, kerf: f64) -> (Vec<DVec2>, Vec<f64>) {
+        let share = |pct: f64| pct.clamp(10.0, 100.0) / 100.0;
+        let mut s = vec![0.0; cut.len()];
+        for i in 1..cut.len() {
+            s[i] = s[i - 1] + cut[i].distance(cut[i - 1]);
+        }
+        let total = s.last().copied().unwrap_or(0.0);
+        // Turn at each point [rad], left positive.
+        let turn: Vec<f64> = (0..cut.len())
+            .map(|i| {
+                if i == 0 || i + 1 == cut.len() {
+                    return 0.0;
+                }
+                let (a, b) = (cut[i] - cut[i - 1], cut[i + 1] - cut[i]);
+                a.perp_dot(b).atan2(a.dot(b))
+            })
+            .collect();
+        // The kerf offset rounds an outline's corner: an arc of half the kerf
+        // is the corner.
+        let corner_len = 1.6 * kerf;
+        let mut slow: Vec<(f64, f64, f64)> = Vec::new();
+        if self.corner_pct < 99.5 {
+            let least = self.corner_angle.max(5.0).to_radians() - 1e-6;
+            for i in 1..cut.len().saturating_sub(1) {
+                let mut sum: f64 = 0.0;
+                let mut best = (0.0f64, i);
+                for j in i..cut.len() - 1 {
+                    if s[j] - s[i] > corner_len {
+                        break;
+                    }
+                    sum += turn[j];
+                    if sum.abs() > best.0 {
+                        best = (sum.abs(), j);
+                    }
+                }
+                if turn[i].abs() > 1e-3 && best.0 >= least {
+                    slow.push((s[i] - self.corner_before.max(0.0), s[best.1] + self.corner_after.max(0.0), share(self.corner_pct)));
+                }
+            }
+        }
+        if self.radius_pct < 99.5 {
+            let tight = |i: usize| {
+                let step = (s[i] - s[i - 1]).min(s[i + 1] - s[i]);
+                turn[i].abs() > 1e-3 && step <= self.radius * 1.02 * turn[i].abs()
+            };
+            let mut i = 1;
+            while i + 1 < cut.len() {
+                if !tight(i) {
+                    i += 1;
+                    continue;
+                }
+                let first = i;
+                let mut sum: f64 = 0.0;
+                // On along the arc, not over a straight to the next one.
+                let joined = |i: usize| i == first || s[i] - s[i - 1] <= self.radius * 1.02 * (turn[i].abs() + turn[i - 1].abs());
+                while i + 1 < cut.len() && tight(i) && joined(i) && turn[i].signum() == turn[first].signum() {
+                    sum += turn[i];
+                    i += 1;
+                }
+                let last = i - 1;
+                if sum.abs() > 20f64.to_radians() && s[last] - s[first] > corner_len {
+                    slow.push((s[first], s[last], share(self.radius_pct)));
+                }
+            }
+        }
+        if self.end_pct < 99.5 && self.end_len > 0.0 {
+            slow.push((close - self.end_len, total, share(self.end_pct)));
+        }
+        if slow.is_empty() {
+            let n = cut.len();
+            return (cut, vec![1.0; n]);
+        }
+        let mut pts = vec![cut[0]];
+        let mut speed = vec![1.0];
+        for i in 1..cut.len() {
+            let (a, b) = (s[i - 1], s[i]);
+            let mut at: Vec<f64> = slow.iter().flat_map(|r| [r.0, r.1]).filter(|x| *x > a + 1e-3 && *x < b - 1e-3).collect();
+            at.push(b);
+            at.sort_by(f64::total_cmp);
+            at.dedup_by(|x, y| (*x - *y).abs() < 1e-3);
+            let mut from = a;
+            for x in at {
+                let mid = 0.5 * (from + x);
+                pts.push(if x == b { cut[i] } else { cut[i - 1].lerp(cut[i], (x - a) / (b - a)) });
+                speed.push(slow.iter().filter(|r| r.0 <= mid && mid <= r.1).map(|r| r.2).fold(1.0, f64::min));
+                from = x;
+            }
+        }
+        speed[0] = speed.get(1).copied().unwrap_or(1.0);
+        (pts, speed)
+    }
 }
 
 impl PlasmaMaterial {
@@ -85,6 +221,7 @@ impl PlasmaMaterial {
             pierce_delay: 0.1,
             cut_height: 0.75,
             amps: 40.0,
+            rules: CutRules::default(),
         }
     }
 }
@@ -117,6 +254,8 @@ pub struct PlasmaSettings {
     /// (rectangular parts; others keep the web).
     #[serde(default)]
     pub common_cut: bool,
+    /// The sheet different parts are laid out on.
+    pub sheet: crate::cam::nest::SheetSettings,
     /// Torch body Ø and length (shield cap to the holder) [mm].
     #[serde(default = "default_torch_d")]
     pub torch_d: f64,
@@ -385,20 +524,21 @@ fn round_tube_toolpath(
         return Err(notes.first().cloned().unwrap_or_else(|| t!("plasma.tube_no_openings").into()));
     }
     // Steps so short that the chords stay on the tube.
-    let dense = |line: &[DVec2]| -> Vec<DVec2> {
-        let mut out = line.first().copied().into_iter().collect::<Vec<_>>();
-        for w in line.windows(2) {
-            out.extend(
-                crate::cam::wrap::densify_unrolled((w[0].x, w[0].y), (w[1].x, w[1].y), r, t.outer, 0.01)
-                    .into_iter()
-                    .map(|(x, y)| DVec2::new(x, y)),
-            );
-        }
-        out
+    let step = |a: DVec2, b: DVec2| {
+        crate::cam::wrap::densify_unrolled((a.x, a.y), (b.x, b.y), r, t.outer, 0.01).into_iter().map(|(x, y)| DVec2::new(x, y))
     };
     for c in &mut cuts {
-        c.cut = dense(&c.cut);
-        c.overcut = dense(&c.overcut);
+        let (mut cut, mut speed) = (vec![c.cut[0]], vec![c.speed[0]]);
+        for (w, v) in c.cut.windows(2).zip(c.speed.iter().skip(1)) {
+            cut.extend(step(w[0], w[1]));
+            speed.resize(cut.len(), *v);
+        }
+        (c.cut, c.speed) = (cut, speed);
+        let mut over: Vec<DVec2> = c.overcut.first().copied().into_iter().collect();
+        for w in c.overcut.windows(2) {
+            over.extend(step(w[0], w[1]));
+        }
+        c.overcut = over;
     }
     let h = PlasmaHeights { top: t.outer, cut_z: t.outer - t.wall - THROUGH_MM, clearance: t.outer + job.clearance.max(1.0) };
     let flat = cuts_points(&cuts, h, |p, z| DVec3::new(p.x, p.y, z));
@@ -480,6 +620,7 @@ impl Default for PlasmaSettings {
             copies: default_copies(),
             web: default_web(),
             common_cut: false,
+            sheet: Default::default(),
             torch_d: default_torch_d(),
             torch_len: default_torch_len(),
             tube: None,
@@ -493,6 +634,13 @@ impl Default for PlasmaSettings {
 impl PlasmaSettings {
     pub fn material(&self) -> Option<&PlasmaMaterial> {
         self.materials.get(self.active).or(self.materials.first())
+    }
+
+    /// Between nested parts [mm]: the web, at least room for a lead of one
+    /// part without its pierce or kerf reaching the other.
+    pub fn nest_gap(&self) -> f64 {
+        let kerf = self.material().map_or(1.0, |m| m.kerf);
+        self.web.max(self.lead_in.max(self.lead_out).max(0.0) + 1.5 * kerf)
     }
 
     /// Tip of the torch path → nozzle: the arc through the sheet of the
@@ -865,7 +1013,8 @@ pub fn nest_cuts_of(all_contours: &[PlateContour], keep: &dyn Fn(&PlateContour) 
     let line = |a: DVec2, b: DVec2| {
         let dir = (b - a).normalize_or_zero();
         let pierce = a - dir * lead;
-        PlasmaCut { pierce, cut: vec![pierce, a, b], overcut: Vec::new(), feed: m.feed, hole: false, small_hole: false }
+        let (cut, speed) = m.rules.apply(vec![pierce, a, b], pierce.distance(b), k);
+        PlasmaCut { pierce, cut, speed, overcut: Vec::new(), feed: m.feed, hole: false, small_hole: false }
     };
     // Lines between the columns (from below), then between the rows (from the left).
     for c in 1..cols {
@@ -901,6 +1050,9 @@ pub struct PlasmaCut {
     pub pierce: DVec2,
     /// From the pierce point: lead-in, contour, lead-out.
     pub cut: Vec<DVec2>,
+    /// Per point of `cut`: the speed of the move ending there, as a share of
+    /// `feed` ([`CutRules`]).
+    pub speed: Vec<f64>,
     /// Torch off, still moving (over cut of small holes).
     pub overcut: Vec<DVec2>,
     /// Feed [mm/min].
@@ -910,6 +1062,21 @@ pub struct PlasmaCut {
     /// A small hole (slower, THC off).
     #[cfg_attr(not(test), allow(dead_code))]
     pub small_hole: bool,
+}
+
+/// How many other plates each plate lies in the openings of: cut from the
+/// highest number down, a part nested in an opening goes first (after the
+/// opening it would fall with the scrap).
+pub fn opening_depths(plates: &[Vec<PlateContour>]) -> Vec<usize> {
+    plates
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let Some(q) = p.iter().find(|c| !c.is_hole()).map(|c| c.points[0]) else { return 0 };
+            let within = |o: &Vec<PlateContour>| o.iter().any(|c| c.is_hole() && contains(&c.points, q));
+            plates.iter().enumerate().filter(|(j, o)| *j != i && within(o)).count()
+        })
+        .collect()
 }
 
 /// The contours of a plate from the polylines of its section at half
@@ -1066,6 +1233,7 @@ fn plan_one(c: &PlateContour, s: &PlasmaSettings, m: &PlasmaMaterial, half: f64)
     let pierce = lead_in[0];
     let mut cut: Vec<DVec2> = lead_in;
     cut.extend(contour.iter().skip(1));
+    let close = perimeter(&cut);
     let mut overcut = Vec::new();
     if small {
         overcut = along(&contour, s.overcut.max(0.0).min(perimeter(&contour) * 0.5));
@@ -1086,7 +1254,13 @@ fn plan_one(c: &PlateContour, s: &PlasmaSettings, m: &PlasmaMaterial, half: f64)
         }
     }
     let feed = if small { m.feed * s.hole_speed_pct.clamp(10.0, 100.0) / 100.0 } else { m.feed };
-    Ok(PlasmaCut { pierce, cut, overcut, feed, hole, small_hole: small })
+    let (cut, speed) = if small {
+        let n = cut.len();
+        (cut, vec![1.0; n])
+    } else {
+        m.rules.apply(cut, close, m.kerf)
+    };
+    Ok(PlasmaCut { pierce, cut, speed, overcut, feed, hole, small_hole: small })
 }
 
 /// A round hole: every point within 3 % of the mean distance from the centre.
@@ -1221,9 +1395,9 @@ fn cuts_points(cuts: &[PlasmaCut], h: PlasmaHeights, at: impl Fn(DVec2, f64) -> 
     let mut pts = Vec::new();
     for c in cuts {
         pts.push(ToolpathPoint::xyz(at(c.pierce, h.clearance), MotionType::Rapid).with_role(MoveRole::RapidTraverse));
-        pts.push(ToolpathPoint::xyz(at(c.pierce, h.cut_z), MotionType::Feed).with_role(MoveRole::Plunge).with_rates(Some(c.feed), None));
-        for p in c.cut.iter().skip(1) {
-            pts.push(ToolpathPoint::xyz(at(*p, h.cut_z), MotionType::Feed).with_role(MoveRole::Cut).with_rates(Some(c.feed), None));
+        pts.push(ToolpathPoint::xyz(at(c.pierce, h.cut_z), MotionType::Feed).with_role(MoveRole::Plunge).with_rates(Some(c.feed * c.speed.first().copied().unwrap_or(1.0)), None));
+        for (p, v) in c.cut.iter().zip(&c.speed).skip(1) {
+            pts.push(ToolpathPoint::xyz(at(*p, h.cut_z), MotionType::Feed).with_role(MoveRole::Cut).with_rates(Some(c.feed * v), None));
         }
         for p in c.overcut.iter().skip(1) {
             pts.push(ToolpathPoint::xyz(at(*p, h.cut_z), MotionType::Feed).with_role(MoveRole::Link).with_rates(Some(c.feed), None));
@@ -1293,7 +1467,18 @@ pub fn qtplasmac_program(
     o += "M68 E3 Q0\n";
     o += "F#<_hal[plasmac.cut-feed-rate]>\n";
     let mut torch = false;
-    let mut slow = false;
+    // Velocity now [% of the cut feed]; below 100 the THC is off.
+    let mut now = 100.0;
+    let mut velocity = |p: &ToolpathPoint| -> String {
+        let pct = p.feed_rate.map_or(100.0, |v| (v / m.feed * 100.0).round().min(100.0));
+        let was = std::mem::replace(&mut now, pct);
+        match (was < 99.5, pct < 99.5) {
+            _ if was == pct => String::new(),
+            (false, true) => format!("M67 E3 Q{pct:.0}\nM62 P2\n"),
+            (true, true) => format!("M67 E3 Q{pct:.0}\n"),
+            _ => "M67 E3 Q0\nM63 P2\n".into(),
+        }
+    };
     let all: Vec<(ToolpathPoint, Option<f64>)> = paths
         .iter()
         .flat_map(|tp| tp.points.iter().map(move |p| (ToolpathPoint { position: machine_position(tp, p), ..p.clone() }, p.rotary_deg)))
@@ -1337,19 +1522,14 @@ pub fn qtplasmac_program(
         match p.role {
             MoveRole::Plunge => {
                 // Pierce here: velocity of the cut that follows.
-                let pct = p.feed_rate.map(|fr| (fr / m.feed * 100.0).round()).unwrap_or(100.0);
-                let want_slow = pct < 99.5;
-                if want_slow && !slow {
-                    o += &format!("M67 E3 Q{pct:.0}\nM62 P2\n");
-                    slow = true;
-                } else if !want_slow && slow {
-                    o += "M67 E3 Q0\nM63 P2\n";
-                    slow = false;
-                }
+                o += &velocity(p);
                 o += "M3 $0 S1\n";
                 torch = true;
             }
-            MoveRole::Cut => o += &cut_line(from, p, *a, &mut a_now, &mut inverse),
+            MoveRole::Cut => {
+                o += &velocity(p);
+                o += &cut_line(from, p, *a, &mut a_now, &mut inverse);
+            }
             MoveRole::Link => {
                 if torch {
                     o += "M5 $0\n";
@@ -1376,7 +1556,7 @@ pub fn qtplasmac_program(
     if torch {
         o += "M5 $0\n";
     }
-    if slow {
+    if now < 99.5 {
         o += "M63 P2\n";
     }
     o += "M68 E3 Q0\nM5 $-1\nM2\n";
@@ -2047,6 +2227,79 @@ mod tests {
         // Torch off before the over cut of a small hole.
         let off = g.find("M5 $0").unwrap();
         assert!(g[off..].lines().nth(1).unwrap().starts_with("G1 "), "over cut after torch off");
+    }
+
+    /// Path length cut at each speed [%].
+    fn lengths_by_speed(cuts: &[PlasmaCut]) -> std::collections::BTreeMap<i64, f64> {
+        let mut by = std::collections::BTreeMap::new();
+        for c in cuts {
+            assert_eq!(c.cut.len(), c.speed.len());
+            for (w, v) in c.cut.windows(2).zip(&c.speed[1..]) {
+                *by.entry((v * 100.0).round() as i64).or_insert(0.0) += w[0].distance(w[1]);
+            }
+        }
+        by
+    }
+
+    #[test]
+    fn rules_slow_the_torch_at_corners_radii_and_the_end() {
+        let s = PlasmaSettings { lead_out: 0.0, ..Default::default() };
+        let mut m = PlasmaMaterial::example();
+        let sheet = |p: Vec<DVec2>| vec![PlateContour { points: p, depth: 0 }];
+        let square = sheet(rect(0.0, 0.0, 100.0, 80.0));
+        let plain = plan_cuts(&square, &s, &m).0;
+        assert_eq!(lengths_by_speed(&plain).into_keys().collect::<Vec<_>>(), [100], "no rule set");
+        // Corners: 3 before, 2 after, and the arc of half the kerf round them.
+        m.rules = CutRules { corner_pct: 70.0, corner_after: 2.0, ..Default::default() };
+        let cuts = plan_cuts(&square, &s, &m).0;
+        let by = lengths_by_speed(&cuts);
+        let want = 4.0 * (3.0 + 2.0 + 0.5 * FRAC_PI_2);
+        assert!((by[&70] - want).abs() < 0.15, "{by:?} / {want}");
+        assert!((cut_length(&cuts) - cut_length(&plain)).abs() < 1e-6, "the path itself stays");
+        // Corners below the angle are none.
+        m.rules.corner_angle = 100.0;
+        assert!(!lengths_by_speed(&plan_cuts(&square, &s, &m).0).contains_key(&70));
+        // Corner radii of 4 mm: no corners; an arc rule up to 5 mm finds them,
+        // one up to 3 mm does not.
+        let mut p = Vec::new();
+        for (c, q) in [((96.0, 76.0), 0.0), ((4.0, 76.0), 1.0), ((4.0, 4.0), 2.0), ((96.0, 4.0), 3.0)] {
+            p.extend((0..=12).map(|i| DVec2::new(c.0, c.1) + 4.0 * DVec2::from_angle(FRAC_PI_2 * (q + i as f64 / 12.0))));
+        }
+        p.push(p[0]);
+        let rounded = sheet(p);
+        m.rules = CutRules { corner_pct: 70.0, radius_pct: 80.0, ..Default::default() };
+        let by = lengths_by_speed(&plan_cuts(&rounded, &s, &m).0);
+        assert!(!by.contains_key(&70), "{by:?}");
+        // 4.5 mm: the radius with half the kerf.
+        assert!((by[&80] - 4.0 * 4.5 * FRAC_PI_2).abs() < 3.0, "{by:?}");
+        m.rules.radius = 3.0;
+        assert!(!lengths_by_speed(&plan_cuts(&rounded, &s, &m).0).contains_key(&80));
+        // The end: the last 5 mm, and the lead-out with them.
+        m.rules = CutRules { end_pct: 50.0, ..Default::default() };
+        let by = lengths_by_speed(&plan_cuts(&square, &s, &m).0);
+        assert!((by[&50] - 5.0).abs() < 1e-6, "{by:?}");
+        let out = PlasmaSettings { lead_out: 2.0, ..Default::default() };
+        let by = lengths_by_speed(&plan_cuts(&square, &out, &m).0);
+        assert!((by[&50] - 5.0 - 2.0 * FRAC_PI_2).abs() < 0.05, "{by:?}");
+        // A small round hole keeps its own speed throughout.
+        m.rules = CutRules { corner_pct: 70.0, radius: 20.0, radius_pct: 80.0, end_pct: 50.0, ..Default::default() };
+        let hole = vec![PlateContour { points: circle(DVec2::ZERO, 8.0), depth: 1 }];
+        assert_eq!(lengths_by_speed(&plan_cuts(&hole, &s, &m).0).into_keys().collect::<Vec<_>>(), [100]);
+    }
+
+    #[test]
+    fn the_program_switches_speed_and_thc_at_a_corner() {
+        let s = PlasmaSettings::default();
+        let mut m = PlasmaMaterial::example();
+        m.rules = CutRules { corner_pct: 70.0, end_pct: 50.0, ..Default::default() };
+        let cuts = plan_cuts(&[PlateContour { points: rect(0.0, 0.0, 100.0, 80.0), depth: 0 }], &s, &m).0;
+        let tp = cuts_toolpath(crate::scene::object_id::ToolpathId(1), "Plasma", &cuts, PlasmaHeights { top: 5.0, cut_z: -0.5, clearance: 15.0 });
+        let g = qtplasmac_program(&[&tp], &m, |p| p, "Test", None);
+        assert_eq!(g.matches("M67 E3 Q70\nM62 P2\nG1 ").count(), 4, "{g}");
+        assert_eq!(g.matches("M67 E3 Q0\nM63 P2\nG1 ").count(), 4, "{g}");
+        assert_eq!(g.matches("M67 E3 Q50\nM62 P2\nG1 ").count(), 1, "{g}");
+        // THC on again at the end.
+        assert!(g.ends_with("M5 $0\nM63 P2\nM68 E3 Q0\nM5 $-1\nM2\n"), "{g}");
     }
 
     #[test]

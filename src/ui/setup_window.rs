@@ -805,6 +805,43 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         note(ui, t!("setup.plasma.feed_note"));
     });
     ui.add_space(4.0);
+    let active = s.active.min(s.materials.len().saturating_sub(1));
+    if let Some(mat) = s.materials.get_mut(active) {
+        let title = t!("setup.plasma.rules", name = mat.name.clone());
+        machine_block(ui, &title, "setup_plasma_rules", |ui| {
+            let r = &mut mat.rules;
+            ui.label(t!("setup.plasma.rule_corner"));
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    edited |= num(ui, &mut r.corner_pct, 10.0, 100.0, " %", 1.0, 60.0);
+                    ui.label(t!("setup.plasma.rule_corner_angle"));
+                    edited |= num(ui, &mut r.corner_angle, 5.0, 170.0, "°", 1.0, 60.0);
+                    ui.label(t!("setup.plasma.rule_before"));
+                    edited |= num(ui, &mut r.corner_before, 0.0, 100.0, " mm", 0.1, 60.0);
+                    ui.label(t!("setup.plasma.rule_after"));
+                    edited |= num(ui, &mut r.corner_after, 0.0, 100.0, " mm", 0.1, 60.0);
+                });
+            });
+            ui.end_row();
+            ui.label(t!("setup.plasma.rule_radius"));
+            ui.horizontal(|ui| {
+                edited |= num(ui, &mut r.radius_pct, 10.0, 100.0, " %", 1.0, 60.0);
+                ui.label(t!("setup.plasma.rule_radius_to"));
+                edited |= num(ui, &mut r.radius, 0.1, 500.0, " mm", 0.1, 60.0);
+            });
+            ui.end_row();
+            ui.label(t!("setup.plasma.rule_end"));
+            ui.horizontal(|ui| {
+                edited |= num(ui, &mut r.end_pct, 10.0, 100.0, " %", 1.0, 60.0);
+                ui.label(t!("setup.plasma.rule_end_len"));
+                edited |= num(ui, &mut r.end_len, 0.0, 100.0, " mm", 0.1, 60.0);
+            });
+            ui.end_row();
+            ui.label("");
+            note(ui, t!("setup.plasma.rules_note"));
+            ui.end_row();
+        });
+    }
     machine_block(ui, t!("setup.plasma.leads"), "setup_plasma_leads", |ui| {
         ui.label(t!("setup.plasma.lead_in"));
         ui.horizontal(|ui| {

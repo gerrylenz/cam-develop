@@ -17,6 +17,7 @@ use std::path::PathBuf;
 fn main() {
     i18n::init();
     // Child process: OCCT import isolated from the GUI.
+    cad::nest_io::run_worker_if_asked();
     if let Some((dxf, out, thickness)) = parse_dxf_worker_args() {
         cad::dxf::run_worker(dxf, out, thickness);
     }

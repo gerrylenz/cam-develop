@@ -25,6 +25,15 @@ pub fn pick_model_file() -> Option<PathBuf> {
         .pick_file()
 }
 
+/// Native file picker for plates to lay out: several STEP and DXF files.
+pub fn pick_plate_files() -> Vec<PathBuf> {
+    rfd::FileDialog::new()
+        .add_filter(t!("dialogs.cad_files"), &["step", "stp", "dxf", "STEP", "STP", "DXF"])
+        .set_title(t!("plasma.nest.add"))
+        .pick_files()
+        .unwrap_or_default()
+}
+
 /// Native file picker for toolpaths (G-code / XYZ tables).
 pub fn pick_toolpath_file() -> Option<PathBuf> {
     rfd::FileDialog::new()

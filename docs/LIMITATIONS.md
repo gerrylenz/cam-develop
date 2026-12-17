@@ -215,8 +215,12 @@ This page lists every limitation the code shows.
   centred on the rotary axis; other parts in the chuck are refused.
 - Cutting is from above only; a tilted work offset is refused.
   For a tube the axis turns the opening up.
-- Copies only of one part in a grid. Different parts cannot be nested freely
-  on one sheet.
+- Copies lay out one part in a grid. Nesting lays out different parts of one
+  thickness automatically: well, but not guaranteed the tightest, and without
+  moving them by hand. Nested parts share no cuts. A STEP file with several
+  bodies stays together as a whole.
+- The values for cutting slower depend on the plasma source; these rules are off
+  by default.
 - Common cut only for rectangular parts; otherwise the copies are laid out
   with a web.
 - Holes smaller than the kerf are not cut.

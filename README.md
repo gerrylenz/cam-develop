@@ -335,6 +335,15 @@ anlegen.
   - **Gemeinsamer Schnitt** (nur rechteckige Teile): Nachbarn teilen sich
     eine Schnittlinie. Erst die Löcher, dann die Trennlinien, zuletzt der
     Rahmen; das spart Schnittweg und Einstiche.
+- **Teile verschachteln** (Planen → **Tafeln**): Verschiedene Teile aus
+  STEP- und DXF-Dateien, je mit Stückzahl, werden nach ihrer Kontur auf Tafeln
+  angeordnet.
+  - Tafelgröße, Randabstand und Drehschritt sind einstellbar; kleine Teile
+    kommen auch in große Ausschnitte und werden dann zuerst geschnitten.
+  - Was nicht auf eine Tafel passt, kommt auf die nächste. Jede Tafel wird
+    einzeln geladen und bekommt ihr eigenes Programm.
+- **Langsamer schneiden** (Setup → Plasma), je Material: an Ecken, in engen
+  Bögen und am Schnittende, mit abgeschalteter Höhenregelung. Ab Werk aus.
 - **Rohre:** Ein rundes, Vierkant- oder Rechteckrohr wird ins Futter der
   Drehachse gespannt.
   - **Rundes Rohr:** Die Ausschnitte werden abgewickelt; das Rohr dreht beim
@@ -355,8 +364,8 @@ anlegen.
   - Material als Kommentar im Programmkopf (Einstechhöhe, Einstechzeit,
     Schnitthöhe, Vorschub, Schnittspalt, Strom)
   - `M3 $0 S1` / `M5 $0` je Schnitt
-  - kleine Löcher mit verringerter Geschwindigkeit (`M67 E3`) und
-    abgeschalteter Höhenregelung (`M62 P2`)
+  - kleine Löcher und langsame Stellen mit verringerter Geschwindigkeit
+    (`M67 E3`) und abgeschalteter Höhenregelung (`M62 P2`)
   - Rohre im Tube-Modus (`#<tube-cut>=1`): Das Programm tastet jeden Einstich
     mit `G38.2` an und fährt alle Höhen selbst. Dafür braucht es LinuxCNC ab
     2.10 (Entwicklungsversion) und `plasmac.probe-out` an
@@ -528,7 +537,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 |---|---|
 | Achsen | keine 5 Achsen, keine zweite Drehachse; 4-Achs-simultan nur um die Drehachse (Mantel abtragen, Profil drehfräsen, Abwickeln) |
 | Verfahren | kein Drehen, Erodieren, Biegen |
-| Plasma | keine Fasen und schrägen Schnitte, nur ebene Platten und Ausschnitte in der Wand von runden, Vierkant- und Rechteckrohren; kein Ablängen von Rohren; kein freies Verschachteln verschiedener Teile; kein Programm für andere Steuerungen als QtPlasmaC |
+| Plasma | keine Fasen und schrägen Schnitte, nur ebene Platten und Ausschnitte in der Wand von runden, Vierkant- und Rechteckrohren; kein Ablängen von Rohren; verschachtelte Teile lassen sich nicht von Hand verschieben; kein Programm für andere Steuerungen als QtPlasmaC |
 | Import | kein IGES, OBJ oder natives CAD-Format; STL nur in Millimetern, feine oder offene Netze nur als Relief von oben; DXF nicht als 3D-Modell, nur als Zeichnung einer Platte |
 | Bahnen | kein 3D-Schlichten mit geneigter Werkzeugachse, kein simultanes 5-Achs-Fräsen |
 | Bohren | kein linksgängiges und kein kegeliges Gewindebohren; Passungen (H7) werden nicht aus STEP gelesen |
