@@ -222,8 +222,7 @@ fn ctc04_split_drilled_holes_are_blind_holes() {
             .find_map(|f| f.cone_apex)
             .expect("point cone owned");
         // CAD faces stay in file coordinates; the features moved onto the table.
-        let xy = s.cam_engine.workpiece_xy;
-        let apex = apex + DVec3::new(xy.x, xy.y, 0.0);
+        let apex = apex + s.cam_engine.workpiece_xy.extend(s.cam_engine.workpiece_z);
         // The mouth lies away from the point.
         assert!(h.orientation.dot(h.position - apex) > 0.0, "{}: axis {:?} pos {:?} apex {:?}", h.name, h.orientation, h.position, apex);
     }
