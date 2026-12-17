@@ -6,6 +6,16 @@ use crate::ui::theme::{self, metrics};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Vec2};
 use std::path::PathBuf;
 
+/// Material named beside the part in the title bar: the stock's, under the
+/// plasma the active line of the cut chart. None without a part.
+fn title_material(state: &AppState) -> Option<String> {
+    state.document.as_ref()?;
+    if state.cam.is_plasma() {
+        return state.cam.tool_library.machine.plasma.material().map(|m| m.name.clone());
+    }
+    Some(state.cam.library_material.label().to_string())
+}
+
 /// Window title bar (app bar, full width, replaces the system decoration) and the
 /// floating ribbon card below it. Returns a path if the user chose Open.
 pub fn show(
@@ -110,20 +120,35 @@ pub fn show(
                 .and_then(|p| p.file_name())
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| t!("toolbar.no_document").into());
-            ui.painter().text(
-                Pos2::new(x + 16.0, bar.center().y),
-                Align2::LEFT_CENTER,
-                title,
-                FontId::proportional(metrics::FONT_BODY),
-                tokens.text_dim,
-            );
-
             // Right: window controls, then help left of them.
             let controls_left = crate::ui::title_bar::window_controls(ui, bar);
             chrome::app_bar_separator(ui, bar, controls_left - 6.0);
             let help_c = Pos2::new(controls_left - 28.0, bar.center().y);
             if chrome::app_bar_icon(ui, help_c, IconKind::Help, t!("toolbar.help"), true) {
                 show_help_menu = true;
+            }
+
+            // Part name and its material, in the room up to the help button:
+            // a long name is shortened, the material stays readable.
+            let material = title_material(state).map(|m| {
+                ui.painter().layout_no_wrap(m, FontId::proportional(metrics::FONT_BODY), tokens.app_bar_text)
+            });
+            let left = x + 16.0;
+            let room = help_c.x - 28.0 - left;
+            let material_w = material.as_ref().map_or(0.0, |g| g.size().x + 24.0);
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                title,
+                FontId::proportional(metrics::FONT_BODY),
+                tokens.text_dim,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width((room - material_w).max(40.0));
+            let name = ui.painter().layout_job(job);
+            let mid = bar.center().y;
+            let name_right = left + name.size().x;
+            ui.painter().galley(Pos2::new(left, mid - name.size().y / 2.0), name, tokens.text_dim);
+            if let Some(g) = material {
+                chrome::app_bar_separator(ui, bar, name_right + 12.0);
+                ui.painter().galley(Pos2::new(name_right + 24.0, mid - g.size().y / 2.0), g, tokens.app_bar_text);
             }
         });
 
@@ -975,6 +1000,61 @@ fn show_shortcuts_window(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The title bar names the stock's material, under the plasma the active
+    /// line of the cut chart, and nothing without a part.
+    #[test]
+    fn the_title_bar_names_the_material() {
+        use crate::cam::tool_library::Material;
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        assert_eq!(title_material(&s), None);
+        let step = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/box.step");
+        let (doc, scene) = crate::cad::step_importer::StepImporter::new(crate::cad::kernel::OcctKernel::new())
+            .import(std::path::Path::new(step), 0.2)
+            .expect("import box");
+        s.replace_model(doc, scene);
+        s.set_workpiece_material(Material::Wood);
+        assert_eq!(title_material(&s).as_deref(), Some(Material::Wood.label()));
+        let machine = &mut s.cam.tool_library.machine;
+        machine.process = crate::cam::plasma::MachineProcess::Plasma;
+        let mut line = crate::cam::plasma::PlasmaMaterial::example();
+        line.name = "S235 3 mm".into();
+        machine.plasma.materials.push(line);
+        machine.plasma.active = machine.plasma.materials.len() - 1;
+        assert_eq!(title_material(&s).as_deref(), Some("S235 3 mm"));
+
+        // Painted behind the name and left of the help button, also behind a
+        // name far too long for the bar.
+        for (file, width) in [("box.step".to_string(), 1600.0), (format!("{}.step", "long_name_".repeat(40)), 1100.0)] {
+            s.last_path = Some(PathBuf::from(&file));
+            let ctx = egui::Context::default();
+            theme::apply(&ctx);
+            let full = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 800.0));
+            let input = || egui::RawInput { screen_rect: Some(full), ..Default::default() };
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let out = ctx.run(input(), |ctx| {
+                    let bar = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 40.0));
+                    let card = Rect::from_min_size(Pos2::new(8.0, 48.0), Vec2::new(width - 16.0, 110.0));
+                    show(ctx, &mut s, false, bar, card, full);
+                });
+                texts = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Text(t) => Some((t.galley.job.text.clone(), t.visual_bounding_rect())),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            let rect = |text: &str| texts.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text} not painted")).1;
+            let (name, material) = (rect(&file), rect("S235 3 mm"));
+            assert!(material.left() > name.right() + 12.0, "{name:?} {material:?}");
+            let controls = 3.0 * crate::ui::title_bar::CONTROL_W;
+            assert!(material.right() < width - controls - 44.0, "{material:?}");
+        }
+    }
 
     /// Every tile caption fits its tile with a margin to the next one, every
     /// section title its section, in every language.
