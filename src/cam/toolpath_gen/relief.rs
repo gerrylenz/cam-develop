@@ -131,6 +131,35 @@ fn keep_rest(row: &mut [Option<f64>], over: &[f64], dx: f64) {
     }
 }
 
+/// The cutter touches the region when it stands on it within this [mm].
+const TOUCH_MM: f64 = 0.02;
+/// Rows of a region stand no closer than this share of the step-over.
+const MIN_ROW_SHARE: f64 = 0.25;
+
+/// Places of the rows from `y0` to `y1`: `so` apart along the surface, so
+/// closer together where it falls away sideways. `row`: tip heights at `y`.
+fn rows_by_slope(y0: f64, y1: f64, so: f64, row: impl Fn(f64) -> Vec<Option<f64>>) -> Vec<f64> {
+    let mut ys = vec![y0];
+    let (mut y, mut here) = (y0, row(y0));
+    while y < y1 - 1e-9 {
+        let mut step = so;
+        loop {
+            let next = row((y + step).min(y1));
+            let dz = here.iter().zip(&next).filter_map(|(a, b)| Some((a.as_ref()? - b.as_ref()?).abs())).fold(0.0, f64::max);
+            // The first and the last row lie close to the region's border.
+            let border = here.iter().any(Option::is_some) != next.iter().any(Option::is_some);
+            if step <= MIN_ROW_SHARE * so + 1e-9 || (!border && step.hypot(dz) <= so * 1.001) {
+                y = (y + step).min(y1);
+                here = next;
+                break;
+            }
+            step = (step * 0.85).max(MIN_ROW_SHARE * so);
+        }
+        ys.push(y);
+    }
+    ys
+}
+
 pub(crate) fn finish(
     job: &ToolpathJobSpec,
     b: &mut PathBuilder,
@@ -147,25 +176,55 @@ pub(crate) fn finish(
     };
     let allow = job.floor_allowance.max(0.0);
     let so = job.stepover.max(0.05);
-    let (mx0, my0, mx1, my1, cell) = map.extent();
+    let (mut mx0, mut my0, mut mx1, mut my1, cell) = map.extent();
     let dx = SAMPLE_MM.max(cell);
+    // Only a part of the mesh (a surface of facets on a part): rows where the
+    // cutter standing on the whole part touches that surface.
+    let region: Option<Vec<[DVec3; 3]>> = job
+        .threed_finish
+        .as_ref()
+        .and_then(|p| p.region_mesh.as_ref())
+        .map(|m| m.iter().map(|t| t.map(|p| frame.local(p))).collect());
+    if let Some(tris) = &region {
+        let (lo, hi) = tris.iter().flatten().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| (l.min(*p), h.max(*p)));
+        (mx0, my0) = (mx0.max(lo.x - r), my0.max(lo.y - r));
+        (mx1, my1) = (mx1.min(hi.x + r), my1.min(hi.y + r));
+        if !(mx1 > mx0 && my1 > my0) {
+            return Err(ToolpathGenError::EmptyPath);
+        }
+    }
+    let region_map = region.as_ref().map(|t| map.same_cells(t));
     // Within the mesh's extent: beyond its edge the cutter would roll over
     // it into the stock beside the part (the relief's box is the part).
     let (x0, x1) = (mx0, mx1);
     let nxs = ((x1 - x0) / dx).ceil() as usize + 1;
-    let nrows = ((my1 - my0) / so).ceil() as usize + 1;
-    let ys: Vec<f64> = (0..nrows).map(|k| (my0 + k as f64 * so).min(my1)).collect();
     // Never below the relief's lowest point: what lies under it is the
     // base the roughing left standing, not part to uncover (a ball beside
     // the outer edge would drop by its radius into it).
-    let floor = local.iter().flatten().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    let floor = region.as_ref().unwrap_or(&local).iter().flatten().map(|p| p.z).fold(f64::INFINITY, f64::min);
     // Beside the mesh never below the ground the roughing left: the rows
     // dipped to the lowest point at every end along the outline, a hole each
     // (2026-12-16).
-    let ground = rest.map_or(floor, |hf| ground_beside(&map, hf, &frame, floor));
+    let ground = rest.filter(|_| region.is_none()).map_or(floor, |hf| ground_beside(&map, hf, &frame, floor));
     let drop = |x: f64, y: f64| {
         map.drop_cutter(x, y, r, rc).map(|z| z.max(if map.height(x, y).is_some() { floor } else { ground }) + allow)
     };
+    // The tip on a row: with a region only where the cutter touches it, and
+    // not rolling over its border to below it.
+    let on_row = |x: f64, y: f64| match &region_map {
+        None => drop(x, y),
+        Some(m) => {
+            let z = map.drop_cutter(x, y, r, rc)?;
+            let on = m.drop_cutter(x, y, r, rc).is_some_and(|q| q >= z - TOUCH_MM);
+            (on && z >= floor - TOUCH_MM).then_some(z + allow)
+        }
+    };
+    let ys: Vec<f64> = if region.is_some() {
+        rows_by_slope(my0, my1, so, |y| (0..nxs).step_by(2).map(|i| on_row(x0 + i as f64 * dx, y)).collect())
+    } else {
+        (0..((my1 - my0) / so).ceil() as usize + 1).map(|k| (my0 + k as f64 * so).min(my1)).collect()
+    };
+    let nrows = ys.len();
 
     // Rows in parallel: tip heights per sample.
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).max(1);
@@ -174,11 +233,11 @@ pub(crate) fn finish(
         for (ci, chunk) in rows.chunks_mut(nrows.div_ceil(threads).max(1)).enumerate() {
             let base = ci * nrows.div_ceil(threads).max(1);
             let ys = &ys;
-            let drop = &drop;
+            let on_row = &on_row;
             s.spawn(move || {
                 for (k, row) in chunk.iter_mut().enumerate() {
                     let y = ys[base + k];
-                    *row = (0..nxs).map(|i| drop(x0 + i as f64 * dx, y)).collect();
+                    *row = (0..nxs).map(|i| on_row(x0 + i as f64 * dx, y)).collect();
                 }
             });
         }
@@ -361,7 +420,7 @@ pub(crate) fn finish(
             any = true;
         }
     }
-    if let Some(hf) = rest {
+    if let Some(hf) = rest.filter(|_| region.is_none()) {
         let round = Outline { map: &map, r, stepover: so, dx, z: ground + allow, limit, strip, profile, rest_only: job.rest_finish };
         any |= round.cut(b, &mut last, hf, &emit);
     }

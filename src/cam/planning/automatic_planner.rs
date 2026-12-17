@@ -2205,7 +2205,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             fin.approach = cut_approach;
             fin.name = t!("planning.op_name", op = OperationKind::ThreeDFinishing.label(), feature = feat.name);
             fin.rough_finish = RoughFinish::Finish;
-            let note = if crate::cam::feature_recognition::freeform::is_relief(feat) { t!("engine.finish3d_relief_note") } else { t!("engine.finish3d_note") };
+            let note = if crate::cam::feature_recognition::freeform::is_relief(feat) { t!("engine.finish3d_relief_note") } else if crate::cam::feature_recognition::freeform::is_faceted(feat) { t!("engine.finish3d_faceted_note") } else { t!("engine.finish3d_note") };
             fin.strategy_notes = vec![note.into()];
             fin.strategy_notes.extend(detail_note);
             match ball.and_then(|tid| input.tools.iter().find(|t| t.id == tid)) {

@@ -33,23 +33,31 @@ pub fn profile_height(d: f64, r: f64, rc: f64) -> f64 {
     rc - (rc * rc - e * e).max(0.0).sqrt()
 }
 
+/// Triangles of the B-Rep file per face, in its face order (world).
+pub fn brep_triangles(brep: &Path) -> Option<Vec<Vec<[DVec3; 3]>>> {
+    let flat = crate::cad::occt_cyl::mesh_brep_faces_raw(brep, 0.01, 0.1, false, true, -1);
+    let mesh = crate::cam::face_mapped_mesh::decode_bridge_mesh(&flat).ok()?;
+    let of = |f: &crate::cam::face_mapped_mesh::BridgeFaceRaw| {
+        let get = |i: i64| f.nodes.get((i - 1) as usize).copied();
+        f.raw_triangles.iter().filter_map(|t| Some([get(t[0])?, get(t[1])?, get(t[2])?])).collect()
+    };
+    Some(mesh.faces.iter().map(of).collect())
+}
+
 impl TopMap {
     /// Map of the B-Rep in `frame`; cells about 0.1 mm (coarser on large
     /// parts, at most ~2000 per side). `None` when it cannot be tessellated.
     pub fn from_brep(brep: &Path, frame: &CutFrame) -> Option<Self> {
-        let flat = crate::cad::occt_cyl::mesh_brep_faces_raw(brep, 0.01, 0.1, false, true, -1);
-        let mesh = crate::cam::face_mapped_mesh::decode_bridge_mesh(&flat).ok()?;
-        let mut tris: Vec<[DVec3; 3]> = Vec::new();
-        for f in &mesh.faces {
-            let local: Vec<DVec3> = f.nodes.iter().map(|p| frame.local(*p)).collect();
-            for t in &f.raw_triangles {
-                let get = |i: i64| local.get((i - 1) as usize).copied();
-                if let (Some(a), Some(b), Some(c)) = (get(t[0]), get(t[1]), get(t[2])) {
-                    tris.push([a, b, c]);
-                }
-            }
-        }
+        let tris: Vec<[DVec3; 3]> = brep_triangles(brep)?.into_iter().flatten().map(|t| t.map(|p| frame.local(p))).collect();
         Self::from_triangles(&tris)
+    }
+
+    /// Map of other triangles on the cells of this one (what lies outside
+    /// them is left out).
+    pub fn same_cells(&self, tris: &[[DVec3; 3]]) -> Self {
+        let mut m = Self { z: vec![f64::NEG_INFINITY; self.z.len()], ..*self };
+        m.add(tris);
+        m
     }
 
     /// Map of triangles given in the frame's local coordinates.
@@ -65,21 +73,25 @@ impl TopMap {
         let nx = ((x1 - x0) / cell).ceil() as usize + 1;
         let ny = ((y1 - y0) / cell).ceil() as usize + 1;
         let mut m = Self { x0, y0, cell, nx, ny, z: vec![f64::NEG_INFINITY; nx * ny] };
+        m.add(tris);
+        Some(m)
+    }
+
+    fn add(&mut self, tris: &[[DVec3; 3]]) {
         // Samples over each triangle at most half a cell apart in 3D (walls
         // included): every cell the surface crosses gets its highest point to
         // within half a cell.
-        let step = 0.5 * cell;
+        let step = 0.5 * self.cell;
         for [a, b, c] in tris {
             let n = (((*b - *a).length().max((*c - *a).length()).max((*c - *b).length())) / step).ceil().max(1.0) as usize;
             for i in 0..=n {
                 for j in 0..=(n - i) {
                     let (u, v) = (i as f64 / n as f64, j as f64 / n as f64);
                     let p = *a + (*b - *a) * u + (*c - *a) * v;
-                    m.raise(p.x, p.y, p.z + 0.5 * step);
+                    self.raise(p.x, p.y, p.z + 0.5 * step);
                 }
             }
         }
-        Some(m)
     }
 
     /// Local XY extent of the map (x0, y0, x1, y1) and its cell size.

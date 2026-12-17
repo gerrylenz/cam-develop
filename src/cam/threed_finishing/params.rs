@@ -70,6 +70,11 @@ pub struct ThreeDFinishingParams {
     /// 2026-12-08). Set per job from the feature, never stored.
     #[serde(skip)]
     pub region_faces: Vec<i32>,
+    /// Those faces as triangles (world), when they are the facets of a mesh:
+    /// the finishing then runs in rows over the part's triangles
+    /// ([`crate::cam::toolpath_gen::relief`]) and keeps to these. Set per job.
+    #[serde(skip)]
+    pub region_mesh: Option<std::sync::Arc<Vec<[DVec3; 3]>>>,
 }
 
 fn default_true() -> bool {
@@ -83,6 +88,7 @@ impl Default for ThreeDFinishingParams {
             corner_radius_mm: None,
             rest_above_part_mm: None,
             region_faces: Vec::new(),
+            region_mesh: None,
             thresholds: SlopeThresholds::default(),
             parallel_dir_local: DVec3::X,
             stepover_mm: Some(0.5),

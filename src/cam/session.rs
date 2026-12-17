@@ -2028,6 +2028,18 @@ impl CamSession {
                         .threed_finish
                         .clone()
                         .unwrap_or_else(|| crate::cam::toolpath_gen::threed_params_for_job(job));
+                    // Facets of a mesh: the B-Rep passes fall into pieces on
+                    // them, so rows over the part's triangles instead.
+                    let faceted = doc.bodies.iter().find(|b| b.id == job.feature.body_id).is_some_and(|b| {
+                        b.faces.iter().filter(|f| job.feature.face_ids.contains(&f.id)).all(|f| f.surface_kind.is_planar())
+                    });
+                    if job.relief.is_none() && faceted {
+                        if let Some(faces) = job.brep_path.as_deref().and_then(crate::cam::threed_finishing::top_map::brep_triangles) {
+                            let region = locals.iter().filter_map(|&i| faces.get(i as usize)).flatten().copied().collect();
+                            p.region_mesh = Some(std::sync::Arc::new(region));
+                            job.relief = Some(std::sync::Arc::new(faces.into_iter().flatten().collect()));
+                        }
+                    }
                     p.region_faces = locals;
                     job.threed_finish = Some(p);
                 }

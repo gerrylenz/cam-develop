@@ -1065,6 +1065,7 @@ impl CamEngine {
                 use crate::cam::planning::automatic_planner as planner;
                 let Some(feat) = self.feature(fid).cloned() else { continue };
                 let relief = crate::cam::feature_recognition::freeform::is_relief(&feat);
+                let faceted = crate::cam::feature_recognition::freeform::is_faceted(&feat);
                 // The ball as the Auto-Plan takes it (without one the
                 // operation never got a path and did not say why).
                 let choice = planner::choose_finish_ball(tools, Some(&self.reliefs), &feat);
@@ -1079,7 +1080,7 @@ impl CamEngine {
                     planner::apply_tool_defaults(op, ball);
                     op.rough_finish = crate::cam::operations::RoughFinish::Finish;
                     op.strategy_notes = vec![
-                        if relief { t!("engine.finish3d_relief_note") } else { t!("engine.finish3d_note") }.into(),
+                        if relief { t!("engine.finish3d_relief_note") } else if faceted { t!("engine.finish3d_faceted_note") } else { t!("engine.finish3d_note") }.into(),
                         t!("engine.finish3d_no_roughing").into(),
                     ];
                     op.strategy_notes.extend(choice.note);

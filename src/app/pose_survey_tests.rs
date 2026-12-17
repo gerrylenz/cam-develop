@@ -4089,3 +4089,42 @@ fn rotary_work_takes_a_tool_whose_holder_passes_the_chuck() {
     assert_eq!(picked(&s), [Some(11), Some(61)]);
     assert_eq!(tight(&s), 1, "the roughing says that its holder is too close");
 }
+
+/// A dome in an STL plate is made of some 380 facets: they are one free-form
+/// feature (it was a facing operation each, and no path for most), roughed
+/// and finished in 3D up to its crown; every operation has a path and the
+/// program can be exported.
+#[test]
+fn the_facets_of_an_stl_dome_are_one_free_form_feature() {
+    use crate::cam::OperationKind as K;
+    let stl = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/stl/platte_kuppe.stl");
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("kuppe.step");
+    crate::cad::stl::stl_to_step(&stl, &step).unwrap();
+    let mut s = load(&step, None).unwrap();
+    let of = |s: &AppState, k: FeatureKind| s.cam_engine.features.iter().filter(|f| f.kind == k).count();
+    let names: Vec<_> = s.cam_engine.features.iter().map(|f| f.name.clone()).collect();
+    assert_eq!((of(&s, FeatureKind::Freeform), of(&s, FeatureKind::Hole), names.len()), (1, 1, 9), "{names:?}");
+    let run = |s: &mut AppState, cmd: &str| crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    for cmd in ["stock.from_model", "plan.auto", "plan.toolpaths"] {
+        run(&mut s, cmd);
+    }
+    let path = |o: &crate::cam::operations::CamOperation| o.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t));
+    for o in &s.cam_engine.operations {
+        assert!(path(o).is_some(), "{}: {:?}", o.name, o.strategy_notes);
+    }
+    // Sphere R 3 about 1.5 below the plate's top (world Z 12): the R 3 ball's
+    // tip runs on a sphere R 6, never below it, and over the crown.
+    let fin = s.cam_engine.operations.iter().find(|o| o.kind == K::ThreeDFinishing).expect("3D finishing");
+    let mut crown = f64::INFINITY;
+    for p in &path(fin).unwrap().points {
+        let d = p.position.truncate().length();
+        let tip = (12.0 - 1.5 - 3.0 + (36.0 - d * d).max(0.0).sqrt()).max(12.0);
+        assert!(p.position.z > tip - 0.05, "{:?}, dome {tip:.3}", p.position);
+        if d < 1.0 {
+            crown = crown.min(p.position.z - tip);
+        }
+    }
+    assert!(crown < 0.1, "{crown:.3} above the crown");
+    assert!(export_program(&mut s).is_some(), "{}", s.status);
+}

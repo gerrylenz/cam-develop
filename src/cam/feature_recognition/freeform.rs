@@ -21,15 +21,90 @@ pub fn is_free_form_surface(kind: CadSurfaceKind) -> bool {
     matches!(kind, CadSurfaceKind::BSpline | CadSurfaceKind::Sphere | CadSurfaceKind::Torus | CadSurfaceKind::Other)
 }
 
-/// One feature per connected group of free-form faces not in `owned`.
+/// One feature per connected group of free-form faces not in `owned`,
+/// numbered after the `before` free-form features there are already.
 /// `graphs[i]` is the face graph of `doc.bodies[i]`.
 pub fn recognize_freeform(
     doc: &CadDocument,
     ids: &mut IdGenerator,
     graphs: &[FaceGraph],
     owned: &HashSet<FaceId>,
+    before: usize,
 ) -> Vec<CamFeature> {
-    group_faces(doc, ids, graphs, owned, FeatureKind::Freeform)
+    group_faces(doc, ids, graphs, owned, FeatureKind::Freeform, before)
+}
+
+/// Facets of one curved surface meet at no more than this angle.
+const FACET_MAX_ANGLE_DEG: f64 = 30.0;
+/// Fewer facets than this are faces of their own (a few slanted planes).
+const FACETS_MIN: usize = 12;
+
+/// A curved surface made of small planes (what the STL import leaves of a
+/// dome): at least [`FACETS_MIN`] triangles or quadrangles in a row, each
+/// meeting the next at a small angle. One free-form feature per group — as
+/// single planar faces they were hundreds of facing operations. A group of
+/// upright facets only is a wall and stays with the contours and pockets.
+pub fn recognize_faceted(doc: &CadDocument, ids: &mut IdGenerator, graphs: &[FaceGraph]) -> Vec<CamFeature> {
+    let cos_max = FACET_MAX_ANGLE_DEG.to_radians().cos();
+    let mut out = Vec::new();
+    for (body, graph) in doc.bodies.iter().zip(graphs) {
+        let faces: HashMap<FaceId, &crate::cad::geometry::CadFace> =
+            body.faces.iter().filter(|f| f.surface_kind.is_planar()).map(|f| (f.id, f)).collect();
+        let smooth = |a: FaceId, b: FaceId| {
+            let n = |id: FaceId| faces[&id].normal.normalize_or_zero();
+            n(a).dot(n(b)) >= cos_max
+        };
+        let neighbours = |id: FaceId| -> Vec<FaceId> {
+            let next = graph.neighbors.get(&id).into_iter().flatten().copied();
+            next.filter(|nb| faces.contains_key(nb) && smooth(id, *nb)).collect()
+        };
+        let is_facet = |id: FaceId| matches!(faces[&id].edge_ids.len(), 3 | 4);
+        let mut seen: HashSet<FaceId> = HashSet::new();
+        for start in body.faces.iter().map(|f| f.id).filter(|id| faces.contains_key(id) && is_facet(*id)) {
+            if !seen.insert(start) {
+                continue;
+            }
+            let mut group = vec![start];
+            let mut i = 0;
+            while i < group.len() {
+                for nb in neighbours(group[i]) {
+                    if is_facet(nb) && seen.insert(nb) {
+                        group.push(nb);
+                    }
+                }
+                i += 1;
+            }
+            if group.len() < FACETS_MIN || group.iter().all(|id| faces[id].normal.z.abs() < 0.02) {
+                continue;
+            }
+            // Facets cut by a bore's rim have more edges, and a needle of a
+            // triangle stands at any angle: those between the others, no
+            // larger than them, belong to the surface too.
+            let largest = group.iter().map(|id| faces[id].area).fold(0.0, f64::max);
+            let mut members: HashSet<FaceId> = group.iter().copied().collect();
+            let mut i = 0;
+            while i < group.len() {
+                for &nb in graph.neighbors.get(&group[i]).into_iter().flatten() {
+                    if members.contains(&nb) || !faces.get(&nb).is_some_and(|f| f.area <= largest) {
+                        continue;
+                    }
+                    let between = neighbours(nb).iter().filter(|n| members.contains(n)).count() >= 2;
+                    let enclosed = || graph.neighbors[&nb].iter().all(|n| members.contains(n));
+                    if between || enclosed() {
+                        seen.insert(nb);
+                        members.insert(nb);
+                        group.push(nb);
+                    }
+                }
+                i += 1;
+            }
+            group.sort_by_key(|id| faces[id].local_index);
+            let mut feat = feature(FeatureId(ids.next()), out.len() + 1, body.id, &group, &faces, FeatureKind::Freeform);
+            feat.name = t!("recognition.faceted", n = out.len() + 1, count = group.len());
+            out.push(feat);
+        }
+    }
+    out
 }
 
 /// One [`FeatureKind::Other`] feature per connected group of the faces in
@@ -40,13 +115,19 @@ pub fn recognize_leftover(
     graphs: &[FaceGraph],
     owned: &HashSet<FaceId>,
 ) -> Vec<CamFeature> {
-    group_faces(doc, ids, graphs, owned, FeatureKind::Other)
+    group_faces(doc, ids, graphs, owned, FeatureKind::Other, 0)
 }
 
 /// Is `f` the free-form feature of a relief body (named by
 /// [`relief_feature`], in any language)?
 pub fn is_relief(f: &CamFeature) -> bool {
     f.kind == crate::cam::feature::FeatureKind::Freeform && crate::i18n::starts_with_key(&f.name, "recognition.relief")
+}
+
+/// Is `f` a surface made of facets (named by [`recognize_faceted`], in any
+/// language)?
+pub fn is_faceted(f: &CamFeature) -> bool {
+    f.kind == FeatureKind::Freeform && crate::i18n::starts_with_key(&f.name, "recognition.faceted")
 }
 
 /// The free-form feature of a relief body: its mesh from above, the whole
@@ -87,9 +168,10 @@ fn group_faces(
     graphs: &[FaceGraph],
     owned: &HashSet<FaceId>,
     kind: FeatureKind,
+    before: usize,
 ) -> Vec<CamFeature> {
     let mut out = Vec::new();
-    let mut n = 0usize;
+    let mut n = before;
     for (bi, body) in doc.bodies.iter().enumerate() {
         let faces: HashMap<FaceId, &crate::cad::geometry::CadFace> = body
             .faces

@@ -134,17 +134,18 @@ impl RestMotionState {
         }
     }
 
-    /// Material inside `seg` with the tip anywhere on `a → b`. A pointed
-    /// cutting part (`cone`: chamfer / spot mill) is the cone it is, not a
+    /// Material inside `seg` with the tip anywhere on `a → b`. The cutting
+    /// part has its own shape (`profile`: cone, ball, corner radius), not a
     /// cylinder of its full Ø — the same shape the carving removes (a
-    /// retract out of a finished chamfer touched the part beside the tip).
+    /// retract out of a finished chamfer touched the part beside the tip, a
+    /// ball mill's the step beside its row).
     fn hit(
         &self,
         a: DVec3,
         b: DVec3,
         axis: DVec3,
         seg: &AssemblySegment,
-        cone: Option<crate::cam::heightfield::ConeShape>,
+        profile: RemovalProfile,
         samples: &mut usize,
     ) -> Option<DVec3> {
         let step = (0.5 * self.min_cell()).min((seg.radius_mm * 0.5).max(0.1));
@@ -165,10 +166,7 @@ impl RestMotionState {
                 }
                 let d = self.vol.cell_center(x, y, z) - tip;
                 let t = d.dot(axis);
-                let r_at = match cone {
-                    Some(c) if seg.component.is_cutting() => c.radius_at(t, r),
-                    _ => r,
-                };
+                let r_at = if seg.component.is_cutting() { profile.radius_at(t, r) } else { r };
                 // A cell centre on the tool's rim is the carving's (it
                 // carves the closed body): 1 µm keeps float noise from
                 // turning it into a hit (2026-12-11: the gallery turned to
@@ -205,7 +203,7 @@ impl RestMotionState {
         let t0 = std::time::Instant::now();
         let mut samples = 0usize;
         let asm = ToolAssembly::from_tool(tool);
-        let cone = RemovalProfile::from_tool(tool).cone_shape();
+        let profile = RemovalProfile::from_tool(tool);
         let axis = axis.normalize_or_zero();
         let reject = |verdict, part, pos: Option<DVec3>, idx, motion, samples, reason: String| {
             CollisionResult::rejecting(
@@ -279,7 +277,7 @@ impl RestMotionState {
                 if !rapid && s.component.is_cutting() {
                     continue;
                 }
-                if let Some(p) = axes.iter().find_map(|ax| self.hit(a, b, *ax, s, cone, &mut samples)) {
+                if let Some(p) = axes.iter().find_map(|ax| self.hit(a, b, *ax, s, profile, &mut samples)) {
                     let part = part_of(s.component);
                     return reject(
                         CollisionVerdict::Collision,

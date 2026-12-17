@@ -352,7 +352,7 @@ pub fn evaluate_strategy_with(
                     t!("strategy.threed.no_faces"),
                 );
             } else {
-                let ok = if crate::cam::feature_recognition::freeform::is_relief(feature) { t!("strategy.threed.relief_ok") } else { t!("strategy.threed.ok") };
+                let ok = if crate::cam::feature_recognition::freeform::is_relief(feature) { t!("strategy.threed.relief_ok") } else if crate::cam::feature_recognition::freeform::is_faceted(feature) { t!("strategy.threed.faceted_ok") } else { t!("strategy.threed.ok") };
                 d.push(StrategyVerdict::Suitable, ok);
             }
         }

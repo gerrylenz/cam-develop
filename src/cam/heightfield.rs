@@ -190,6 +190,17 @@ impl RemovalProfile {
         }
     }
 
+    /// Radius of the cutting part at height `h` ≥ 0 above the tip (tool
+    /// radius `radius`).
+    pub fn radius_at(self, h: f64, radius: f64) -> f64 {
+        match self {
+            Self::Cone { .. } => self.cone_shape().map_or(radius, |c| c.radius_at(h, radius)),
+            Self::BallNose => TorusShape { corner_r: radius }.radius_at(h, radius),
+            Self::Torus { corner_radius_um } => TorusShape { corner_r: corner_radius_um as f64 / 1000.0 }.radius_at(h, radius),
+            Self::FlatEnd | Self::Unsupported => radius,
+        }
+    }
+
     pub fn is_supported_for_rest3d(self) -> bool {
         !matches!(self, Self::Unsupported)
     }

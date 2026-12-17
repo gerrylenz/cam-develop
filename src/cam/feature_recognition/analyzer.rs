@@ -57,6 +57,10 @@ pub fn recognize_features(
     // Build AAG per body and pass into classifiers that can use adjacency.
     let graphs: Vec<FaceGraph> = doc.bodies.iter().map(build_face_graph).collect();
 
+    // Curved surfaces made of facets (STL): before everything that would take
+    // a facet for a face of its own.
+    let faceted = super::freeform::recognize_faceted(doc, ids, &graphs);
+    let n_faceted = faceted.len();
     let mut holes = recognize_holes(doc, ids)?;
     let slots = recognize_slots(doc, ids, &graphs)?;
     let pockets = recognize_pockets(doc, ids, &graphs)?;
@@ -81,6 +85,7 @@ pub fn recognize_features(
         .chain(&slots)
         .chain(&pockets)
         .chain(&bosses)
+        .chain(&faceted)
         .flat_map(|f| f.face_ids.iter().copied())
         .filter(|id| !rim_cones.contains(id))
         .collect();
@@ -122,8 +127,9 @@ pub fn recognize_features(
     // Contour uses a planar carrier for wire/edges but must not exclusively
     // own that face — otherwise the flange top around a hub (Planfläche)
     // disappears behind "Außenkontur".
-    for feat in holes
+    for feat in faceted
         .into_iter()
+        .chain(holes)
         .chain(wrapped)
         .chain(engravings)
         .chain(slots)
@@ -159,7 +165,7 @@ pub fn recognize_features(
         features.push(feat);
     }
     // Free-form faces no feature took (accepted 2026-12-08).
-    let freeform = super::freeform::recognize_freeform(doc, ids, &graphs, &owned);
+    let freeform = super::freeform::recognize_freeform(doc, ids, &graphs, &owned, n_faceted);
     owned.extend(freeform.iter().flat_map(|f| f.face_ids.iter().copied()));
     features.extend(freeform);
     // Every face left: selectable, not planned (accepted 2026-12-11).

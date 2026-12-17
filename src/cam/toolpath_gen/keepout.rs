@@ -261,11 +261,31 @@ pub(crate) fn keepouts_xy_frame_bands(job: &ToolpathJobSpec, frame: &CutFrame) -
     out
 }
 
+/// Edges shorter than this are left out before an outline is grown [mm]: the
+/// foot line of a surface made of facets has edges of 0.1 µm at any angle,
+/// mitred each ran out in a spike far past the outline.
+const TINY_EDGE_MM: f64 = 0.01;
+
+fn without_tiny_edges(local: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let far = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) > TINY_EDGE_MM;
+    let mut out: Vec<(f64, f64)> = Vec::with_capacity(local.len());
+    for &q in local {
+        if out.last().is_none_or(|l| far(*l, q)) {
+            out.push(q);
+        }
+    }
+    while out.len() > 3 && !far(out[0], out[out.len() - 1]) {
+        out.pop();
+    }
+    if out.len() >= 3 { out } else { local.to_vec() }
+}
+
 /// Grow a local-XY closed polyline into one or more tool-centre keep-out polygons.
 pub(crate) fn polygon_keepouts_from_local(local: &[(f64, f64)], grow: f64) -> Vec<KeepOut> {
     if local.len() < 3 || grow < 0.0 {
         return Vec::new();
     }
+    let local = &without_tiny_edges(local)[..];
     let rings = offset_closed_xy_multi(local, grow);
     let mut out: Vec<KeepOut> = rings
         .into_iter()
@@ -741,6 +761,20 @@ mod tests {
             "expected polygon keep-out, got {kos:?}"
         );
         kos
+    }
+
+    /// The foot circle of a dome of facets has edges of 0.1 µm at some
+    /// angle: the keep-out stays a circle, no spike runs out of it.
+    #[test]
+    fn a_tiny_kink_makes_no_spike() {
+        let mut ring: Vec<(f64, f64)> = (0..90).map(|i| (4.0 * i as f64).to_radians()).map(|a| (2.6 * a.cos(), 2.6 * a.sin())).collect();
+        ring.insert(1, (ring[0].0 + 1e-4, ring[0].1));
+        let kos = polygon_keepouts_from_local(&ring, 6.75);
+        assert_eq!(kos.len(), 1);
+        let KeepOut::Polygon { pts } = &kos[0] else { panic!("{kos:?}") };
+        for p in pts {
+            assert!((9.3..9.36).contains(&p.0.hypot(p.1)), "{p:?}");
+        }
     }
 
     #[test]
