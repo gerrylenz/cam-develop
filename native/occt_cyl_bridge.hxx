@@ -340,6 +340,20 @@ inline rust::Vec<double> brep_plane_section_flat(rust::Str path, double ox, doub
   return out;
 }
 
+/// Cylinder ∩ shape polylines (see `cam_brep_cylinder_section`).
+inline rust::Vec<double> brep_cylinder_section_flat(rust::Str path, double ox, double oy, double oz,
+                                                    double dx, double dy, double dz, double radius,
+                                                    double chord_tol) {
+  const auto raw =
+      cam_brep_cylinder_section(std::string(path), ox, oy, oz, dx, dy, dz, radius, chord_tol);
+  rust::Vec<double> out;
+  out.reserve(raw.size());
+  for (double v : raw) {
+    out.push_back(v);
+  }
+  return out;
+}
+
 /// Phase 14.0 — UV-grid face normal samples.
 inline rust::Vec<double> brep_face_normal_samples_flat(rust::Str path, double uv_frac) {
   const auto raw = cam_brep_face_normal_samples(std::string(path), uv_frac);

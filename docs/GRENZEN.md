@@ -216,19 +216,23 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 ## Plasmaschneiden
 
-- Nur ebene Platten mit senkrechten Wänden und die ebenen Seiten von
-  Vierkant- und Rechteckrohren auf der Drehachse; keine Rundrohre. Bei Platten:
-  Die Konturen kommen aus einem
-  Schnitt in halber Plattenhöhe. Fasen und schräge Schnitte gibt es nicht.
+- Nur ebene Platten mit senkrechten Wänden und Ausschnitte in der Wand von
+  runden, Vierkant- und Rechteckrohren auf der Drehachse. Die Konturen kommen
+  aus einem Schnitt in halber Platten- oder Wanddicke. Fasen und schräge
+  Schnitte gibt es nicht.
+- Rohre werden nicht abgelängt und ihre Enden nicht geschnitten. Das Rohr muss
+  mittig auf der Drehachse sitzen; andere Teile im Futter werden abgelehnt.
 - Geschnitten wird nur von oben; ein gekippter Nullpunkt wird abgelehnt.
-  Beim Rohr dreht die Achse dafür jede Seite nach oben.
+  Beim Rohr dreht die Achse dafür den Ausschnitt nach oben.
 - Vervielfältigen nur für gleiche Teile im Raster. Verschiedene Teile frei
   auf einer Tafel zu verschachteln geht nicht.
 - Gemeinsamer Schnitt nur bei rechteckigen Teilen; sonst wird mit Steg
   angeordnet.
 - Löcher, die kleiner als der Schnittspalt sind, werden nicht geschnitten.
 - Das Programm ist nur für QtPlasmaC (LinuxCNC). Höhe und THC regelt
-  QtPlasmaC; das Programm enthält kein Z.
+  QtPlasmaC; das Programm enthält kein Z. Ausnahme sind Rohre im Tube-Modus
+  (LinuxCNC ab 2.10): Z kommt aus dem Programm, THC ist aus.
+- Die Rohrprogramme sind noch nicht an einer Maschine erprobt.
 - Mit Plasma wird kein Maschinentisch dargestellt oder geprüft.
 
 ## Kollision und Simulation

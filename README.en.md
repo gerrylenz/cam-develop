@@ -13,7 +13,8 @@ CAM program for milling machines and plasma cutters, written in Rust. It
 loads a STEP or STL model, recognizes the machining features, plans the
 machining, generates toolpaths, checks and simulates them, and writes an NC
 program for LinuxCNC. For the plasma cutter it plans plates from STEP or DXF
-and rectangular tubes on the rotary axis, and writes a program for QtPlasmaC.
+and round and rectangular tubes on the rotary axis, and writes a program for
+QtPlasmaC.
 
 The user interface is available in German and English (Setup → Language;
 on first start the system language applies). The animations below show the
@@ -329,10 +330,14 @@ be edited, excluded or added by hand in the browser.
   - **Common cut** (rectangular parts only): neighbours share one cut line.
     First the holes, then the dividing lines, last the frame; this saves cut
     length and pierces.
-- **Tubes:** a square or rectangular tube is clamped in the chuck of the
-  rotary axis. Each flat side is turned up and its openings are cut like the
-  holes of a plate. If an opening lies too close to the jaws, the program
-  names the clamping length to use.
+- **Tubes:** a round, square or rectangular tube is clamped in the chuck of
+  the rotary axis.
+  - **Round tube:** the openings are unrolled; the tube turns under the torch
+    while cutting, the torch always straight above it.
+  - **Square and rectangular tube:** each flat side is turned up and its
+    openings are cut like the holes of a plate.
+  - If an opening lies too close to the jaws, the program names the clamping
+    length to use. A part in the chuck that is no tube is refused.
 - **Single contours:** every contour is an operation of its own and can be
   switched off. If faces or features are marked, only those are planned.
 - **Torch instead of spindle:** the torch is drawn with its nozzle at cut
@@ -341,14 +346,18 @@ be edited, excluded or added by hand in the browser.
 - **Checks:** with Plasma there is no machine table, neither in the view nor
   in the checks. The arc may go 0.2 mm through the plate.
 - **Program for QtPlasmaC:**
-  - no Z; QtPlasmaC controls the height
+  - plates without Z; QtPlasmaC controls the height
   - the material as a comment in the program header (pierce height, pierce
     delay, cut height, feed, kerf, current)
   - `M3 $0 S1` / `M5 $0` for each cut
   - small holes at reduced velocity (`M67 E3`) with height control off
     (`M62 P2`)
-  - for a tube, `G0 A…` turns between the sides; a note names the Safe Height
-    this needs
+  - tubes in tube mode (`#<tube-cut>=1`): the program probes every pierce with
+    `G38.2` and moves to all heights itself. This needs LinuxCNC 2.10 or later
+    (development version) and `plasmac.probe-out` connected to
+    `motion.probe-input`. For LinuxCNC 2.9 a program without Z can be chosen
+    under Setup → Plasma. Neither has been tried on a machine yet: do the
+    first run without the arc.
 
 ### Project and user interface
 
@@ -433,6 +442,21 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 5. Watch the **SIMULATION**, then **EXPORT:** write the program for
    QtPlasmaC.
 
+**Setting up tubes on the rotary axis:**
+
+1. In LinuxCNC the rotary axis is a true angular axis (A, B or C, in degrees),
+   not a linear axis scaled to the circumference.
+2. **Setup → Machine and axes:** enter the rotary axis and the chuck. If it
+   turns the wrong way, choose **reversed** here.
+3. **Setup → Plasma → Tubes on the rotary axis:** tube mode for LinuxCNC 2.10
+   and later, otherwise "Height by QtPlasmaC" (a stopgap only: with an angular
+   axis the QtPlasmaC manual requires Z in the program).
+4. For the tube mode connect `plasmac.probe-out` to `motion.probe-input` in
+   the HAL file. If that input is already taken, by a touch probe for example,
+   combine both signals with `or2`.
+5. Do the first run without the arc and check the probing, the heights and the
+   direction of rotation.
+
 **Mouse in the viewport:**
 
 | Input | Effect |
@@ -497,7 +521,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 |---|---|
 | Axes | no 5-axis machining, no second rotary axis; simultaneous 4-axis only about the rotary axis (mantle clearing, profile turning, wrapping) |
 | Processes | no turning, EDM, bending |
-| Plasma | no bevels or angled cuts, only flat plates and the flat sides of square and rectangular tubes, no round tubes; no free nesting of different parts; no program for controls other than QtPlasmaC |
+| Plasma | no bevels or angled cuts, only flat plates and openings in the wall of round, square and rectangular tubes; no cutting tubes to length; no free nesting of different parts; no program for controls other than QtPlasmaC |
 | Import | no IGES, OBJ or native CAD format; STL only in millimetres, fine or open meshes only as a relief from above; DXF not as a 3D model, only as the drawing of a plate |
 | Toolpaths | no 3D finishing with a tilted tool axis, no simultaneous 5-axis milling |
 | Drilling | no left-hand and no tapered tapping; fits (H7) are not read from STEP |

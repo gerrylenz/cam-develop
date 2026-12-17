@@ -3854,7 +3854,31 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
         }
     }
     assert_eq!(turns, 1);
+    // QtPlasmaC's tube mode: the program moves Z and probes every pierce.
     let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    check_tube_mode_program(&g, 4);
+    for top in [20.0, 30.0] {
+        // Surfaces over the axis (Z 0).
+        assert!(g.contains(&format!("#<top>={top:.3}\n")), "{top}: {g}");
+    }
+    // Turned only above the edges' circle: the nozzle's height at each A.
+    let mut z = f64::INFINITY;
+    let mut a_now = None;
+    for l in g.lines() {
+        if let Some(a) = word(l, 'A') {
+            if a_now.is_some_and(|n: f64| (n - a).abs() > 1e-6) {
+                assert!(z > swing + 0.9, "turned at Z {z}: {l}");
+            }
+            a_now = Some(a);
+        }
+        if l.starts_with("G0 Z") {
+            z = word(l, 'Z').unwrap_or(z);
+        }
+    }
+    // Height left to QtPlasmaC (2.9): no Z.
+    s.cam.tool_library.machine.plasma.tube_program = crate::cam::plasma::TubeProgram::HeightControl;
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    s.cam.tool_library.machine.plasma.tube_program = Default::default();
     eprintln!("{}", g.lines().filter(|l| l.contains('A')).collect::<Vec<_>>().join("\n"));
     assert!(g.contains("Safe Height mindestens"), "{g}");
     assert!(!g.contains('Z'), "no Z");
@@ -3919,6 +3943,266 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
     s.cam.toolpaths.insert(tid, low);
     let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
     assert!(report.hits.iter().any(|h| h.kind == crate::cam::CollisionKind::RapidInsideStock), "{}: {:?}", report.summary(), report.hits);
+}
+
+/// The number after the letter `c` in a program line (`None`: none, or an
+/// expression).
+fn word(l: &str, c: char) -> Option<f64> {
+    l.split_whitespace().find_map(|w| w.strip_prefix(c)?.parse().ok())
+}
+
+/// What QtPlasmaC's filter and tube mode need of a program: the magic comment
+/// with its hyphen, a travel in X/Y seen with the filter's Z handling before
+/// each M3, a probing per pierce, no torch on while travelling.
+fn check_tube_mode_program(g: &str, cuts: usize) {
+    assert!(g.contains("\n#<tube-cut>=1\n"), "{g}");
+    assert_eq!(g.matches("M3 $0 S1").count(), cuts, "{g}");
+    assert_eq!(g.matches("M5 $0\n").count(), cuts, "{g}");
+    assert_eq!(g.matches("G38.2 Z").count(), cuts, "{g}");
+    assert!(g.trim_end().ends_with("M2"));
+    let (mut filter_z, mut travelled, mut on, mut inverse) = (true, false, false, false);
+    for l in g.lines().filter(|l| !l.starts_with('(')) {
+        match l {
+            "#<keep-z-motion>=0" => filter_z = true,
+            "#<keep-z-motion>=1" | "#<tube-cut>=1" => filter_z = false,
+            "G93" => inverse = true,
+            "G94" => inverse = false,
+            _ => {}
+        }
+        assert!(!(filter_z && l.contains('Z')), "the filter drops {l}");
+        if filter_z && l.starts_with("G0 X") {
+            travelled = true;
+        }
+        if l.starts_with("M3 ") {
+            assert!(travelled, "M3 without a travel before it");
+            on = true;
+        }
+        if l.starts_with("M5 ") {
+            (on, travelled) = (false, false);
+        }
+        assert!(!(on && l.starts_with("G0")), "rapid with the arc on: {l}");
+        if l.starts_with("G1 X") {
+            assert_eq!(l.contains('A'), inverse, "{l}");
+            assert!(word(l, 'F').is_some_and(|f| f > 0.0), "{l}");
+        }
+        if l.starts_with("G1 Z") {
+            assert!(!inverse, "{l}");
+        }
+    }
+    assert!(!inverse);
+}
+
+/// `part` (along X, axis Y 0 Z 0) loaded on a plasma machine with an A axis
+/// and clamped at its end face at X 0.
+fn clamped_for_plasma(part: opencascade::primitives::Shape, dir: &std::path::Path, limits: Option<(f64, f64)>) -> AppState {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let step = dir.join("teil.step");
+    opencascade::primitives::Shape::write_all_step(&[part], &step).unwrap();
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let mut s = load_with(&step, None, |s| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: limits,
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+        s.cam.tool_library.machine.plasma.materials[0].thickness = 3.0;
+    })
+    .unwrap();
+    let end = s
+        .document
+        .as_ref()
+        .unwrap()
+        .bodies
+        .iter()
+        .flat_map(|b| b.faces.iter())
+        .find(|f| f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane && f.normal.dot(DVec3::X).abs() > 0.99 && f.center.x < 1.0)
+        .unwrap()
+        .id;
+    s.cam_engine.selected_face_ids = vec![end];
+    let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+    assert!(s.request_repose(change, |_| true));
+    s.pending_mount = Some(mount);
+    let (path, pose, _) = s.pending_reimport.take().unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+    s.apply_import(doc, scene, Some(pose));
+    assert!(s.cam.rotary_mount.is_some());
+    s
+}
+
+fn run_commands(s: &mut AppState, cmds: &[&str]) {
+    for cmd in cmds {
+        crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        eprintln!("{cmd}: {}", s.status);
+    }
+}
+
+/// Ø60 × 3 × 200: Ø20 and a 30 × 15 window on top, Ø10 in +Y.
+fn round_tube_with_openings() -> opencascade::primitives::Shape {
+    use opencascade::primitives::Shape;
+    let outer = Shape::cylinder(DVec3::ZERO, 30.0, DVec3::X, 200.0);
+    let mut tube: Shape = outer.subtract(&Shape::cylinder(DVec3::new(-1.0, 0.0, 0.0), 27.0, DVec3::X, 202.0)).into();
+    for cutter in [
+        Shape::cylinder(DVec3::new(50.0, 0.0, 10.0), 10.0, DVec3::Z, 30.0),
+        Shape::box_from_corners(DVec3::new(105.0, -7.5, 10.0), DVec3::new(135.0, 7.5, 40.0)),
+        Shape::cylinder(DVec3::new(160.0, 10.0, 0.0), 5.0, DVec3::Y, 30.0),
+    ] {
+        tube = tube.subtract(&cutter).into();
+    }
+    tube
+}
+
+/// 2026-12-17: a round tube on the rotary axis was planned as a flat plate
+/// (cuts along its middle, the axis standing). Now its openings are cut with
+/// the tube turning under the torch: always straight over the axis, at one
+/// height, the path on the wall and the openings where they are.
+#[test]
+fn a_round_tube_turns_under_the_torch() {
+    use crate::cam::toolpath::MoveRole;
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = clamped_for_plasma(round_tube_with_openings(), dir.path(), None);
+    let tube = s.cam.plasma_tube(&s.scene, s.document.as_ref().unwrap()).expect("a tube");
+    let round = tube.round.expect("round");
+    assert!(tube.sides.is_empty() && (round.outer - 30.0).abs() < 1e-6 && (round.wall - 3.0).abs() < 1e-6, "{tube:?}");
+    run_commands(&mut s, &["plan.auto", "plan.toolpaths"]);
+    assert_eq!(s.cam_engine.operations.len(), 3, "{}", s.status);
+    let axis_at = s.cam.rotary_mount.unwrap().jaw_end();
+    let kerf = s.cam.tool_library.machine.plasma.material().unwrap().kerf;
+    let mut mids = Vec::new();
+    for op in s.cam_engine.operations.clone() {
+        let tid = op.toolpath_id.unwrap_or_else(|| panic!("{}: {:?}", op.name, op.strategy_notes));
+        let tp = s.cam.toolpaths[&tid].clone();
+        let mut angles = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut off: f64 = 0.0;
+        let hole = op.name.contains('Ø');
+        // Middle of the opening in the part: the wall's, for the holes.
+        let key = op.plasma_contour.unwrap();
+        for p in tp.points.iter().filter(|p| p.role == MoveRole::Cut) {
+            let q = crate::cam::plasma::machine_position(&tp, p) - axis_at;
+            assert!(q.y.abs() < 1e-6, "{}: {} beside the axis", op.name, q.y);
+            assert!((q.z - 26.8).abs() < 1e-6, "{}: cut at {}", op.name, q.z);
+            let a = p.rotary_deg.unwrap();
+            angles = (angles.0.min(a), angles.1.max(a));
+            if hole {
+                // Distance from the drill's axis, seen at the wall's middle.
+                let d = p.position - axis_at;
+                let on_wall = DVec3::new(d.x, d.y, d.z) * DVec3::new(1.0, 28.5 / 26.8, 28.5 / 26.8);
+                let n = key.normal;
+                let c = key.at - axis_at;
+                let r = (on_wall - c) - n * (on_wall - c).dot(n);
+                off = off.max(r.length());
+            }
+        }
+        if hole {
+            let r = if op.name.contains("20") { 10.0 } else { 5.0 };
+            assert!((off - (r - 0.5 * kerf)).abs() < 0.15, "{}: {off} from the middle", op.name);
+        }
+        mids.push((0.5 * (angles.0 + angles.1), angles.1 - angles.0));
+        s.cam.active_toolpath = Some(tid);
+        let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+        assert!(report.hits.is_empty(), "{}: {}: {:?}", op.name, report.summary(), report.hits);
+    }
+    eprintln!("{mids:?}");
+    assert!(mids.iter().all(|m| m.1 > 5.0), "the tube turns in every cut: {mids:?}");
+    assert_eq!(mids.iter().filter(|m| m.0.abs() < 3.0).count(), 2, "two on top: {mids:?}");
+    assert_eq!(mids.iter().filter(|m| (m.0.abs() - 90.0).abs() < 3.0).count(), 1, "one turned up: {mids:?}");
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    check_tube_mode_program(&g, 3);
+    assert_eq!(g.matches("#<top>=30.000\n").count(), 3, "{g}");
+    // The torch over the axis all the time; the feed on the surface.
+    let feed = s.cam.tool_library.machine.plasma.material().unwrap().feed;
+    let (mut at, mut y0): (Option<(f64, f64)>, Option<f64>) = (None, None);
+    for l in g.lines().filter(|l| l.starts_with("G0 X") || l.starts_with("G1 X")) {
+        let (x, y) = (word(l, 'X').unwrap(), word(l, 'Y').unwrap());
+        assert!((y - *y0.get_or_insert(y)).abs() < 1e-6, "{l}");
+        let a = word(l, 'A').or(at.map(|p| p.1)).unwrap();
+        if let (Some((px, pa)), true, Some(v)) = (at, word(l, 'A').is_some() && l.starts_with("G1"), word(l, 'F')) {
+            let len = (x - px).hypot((a - pa).to_radians() * 30.0);
+            if len > 0.2 {
+                assert!(v * len < feed * 1.02 && v * len > feed * 0.55, "{} mm/min: {l}", v * len);
+            }
+        }
+        at = Some((x, a));
+    }
+    // The program for 2.9: no Z, the cuts with A as well.
+    s.cam.tool_library.machine.plasma.tube_program = crate::cam::plasma::TubeProgram::HeightControl;
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    assert!(!g.contains('Z') && !g.contains("tube-cut"), "{g}");
+    assert_eq!(g.matches("M3 $0 S1").count(), 3);
+    assert_eq!(g.matches("G93\n").count(), g.matches("G94\n").count(), "{g}");
+    assert!(g.lines().any(|l| l.starts_with("G1 X") && l.contains(" A") && l.contains("F[")), "{g}");
+    s.cam.tool_library.machine.plasma.tube_program = Default::default();
+    // All openings in one cutting: round the tube at the clearance.
+    let ids: Vec<_> = s.cam_engine.operations.iter().map(|o| o.id).collect();
+    for (k, id) in ids.iter().enumerate() {
+        let op = s.cam_engine.operation_mut(*id).unwrap();
+        op.enabled = k == 0;
+        op.plasma_contour = None;
+    }
+    run_commands(&mut s, &["plan.toolpaths"]);
+    let tid = s.cam_engine.operations[0].toolpath_id.unwrap_or_else(|| panic!("{}", s.status));
+    let tp = s.cam.toolpaths[&tid].clone();
+    assert_eq!(tp.points.iter().filter(|p| p.role == MoveRole::Plunge).count(), 3);
+    for w in tp.points.windows(2) {
+        let mid = 0.5 * (w[0].position + w[1].position) - axis_at;
+        let r = (mid - DVec3::X * mid.x).length();
+        assert!(w[1].role != MoveRole::RapidTraverse || r > 30.5, "a rapid through the tube at {r}");
+    }
+    s.cam.active_toolpath = Some(tid);
+    let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+    assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    check_tube_mode_program(&g, 3);
+    // The same 8 mm lower, in the wall: found.
+    let mut low = tp.clone();
+    let ax = tp.rotary.unwrap();
+    for p in low.points.iter_mut().filter(|p| p.role == MoveRole::RapidTraverse) {
+        let d = p.position - ax.point;
+        let out = (d - ax.dir * d.dot(ax.dir)).normalize();
+        p.position -= out * 8.0;
+    }
+    s.cam.toolpaths.insert(tid, low);
+    let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+    assert!(report.hits.iter().any(|h| h.kind == crate::cam::CollisionKind::RapidInsideStock), "{}", report.summary());
+}
+
+/// An axis that turns only 0…360°: the openings a whole turn on; one that
+/// cannot reach an opening: refused.
+#[test]
+fn a_round_tube_keeps_to_the_travel_of_the_axis() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = clamped_for_plasma(round_tube_with_openings(), dir.path(), Some((20.0, 400.0)));
+    run_commands(&mut s, &["plan.auto", "plan.toolpaths"]);
+    for op in &s.cam_engine.operations {
+        let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{:?}", op.strategy_notes))];
+        assert!(tp.points.iter().filter_map(|p| p.rotary_deg).all(|a| (20.0..=400.0).contains(&a)), "{}", op.name);
+    }
+    let mut s = clamped_for_plasma(round_tube_with_openings(), dir.path(), Some((-5.0, 5.0)));
+    run_commands(&mut s, &["plan.auto", "plan.toolpaths"]);
+    assert!(s.cam_engine.operations.iter().all(|o| o.toolpath_id.is_none()), "{}", s.status);
+}
+
+/// Clamped, but no tube: no cutting planned, none exported (a round part had
+/// been cut as a plate); a bar with a hole in its end as well.
+#[test]
+fn a_bar_in_the_chuck_is_not_cut() {
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let bar = || Shape::cylinder(DVec3::ZERO, 20.0, DVec3::X, 150.0);
+    let cross = Shape::cylinder(DVec3::new(80.0, 0.0, -30.0), 5.0, DVec3::Z, 60.0);
+    let drilled: Shape = bar().subtract(&Shape::cylinder(DVec3::new(120.0, 0.0, 0.0), 8.0, DVec3::X, 40.0)).into();
+    for part in [bar().subtract(&cross).into(), drilled.subtract(&cross).into()] {
+        let mut s = clamped_for_plasma(part, dir.path(), None);
+        assert!(s.cam.plasma_tube(&s.scene, s.document.as_ref().unwrap()).is_none());
+        run_commands(&mut s, &["plan.auto"]);
+        assert!(s.status.contains("weder ein rundes Rohr"), "{}", s.status);
+        assert!(s.cam_engine.operations.is_empty());
+        assert!(crate::app::commands::build_program(&mut s, false).is_err());
+    }
 }
 
 /// A tube with an opening near its clamped end: clamping it warns and names

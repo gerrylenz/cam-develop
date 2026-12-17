@@ -850,10 +850,25 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         });
         ui.end_row();
     });
+    machine_block(ui, t!("setup.plasma.tubes"), "setup_plasma_tubes", |ui| {
+        use crate::cam::plasma::TubeProgram;
+        ui.label(t!("setup.plasma.tube_program"));
+        ui.vertical(|ui| {
+            for (mode, label, hint) in [
+                (TubeProgram::TubeMode, t!("setup.plasma.tube_mode"), t!("setup.plasma.tube_mode_note")),
+                (TubeProgram::HeightControl, t!("setup.plasma.tube_height_control"), t!("setup.plasma.tube_height_control_note")),
+            ] {
+                ui.radio_value(&mut s.tube_program, mode, label);
+                note(ui, hint);
+            }
+        });
+        ui.end_row();
+    });
     let now = &state.cam.tool_library.machine;
     // Structural changes (process, active line, rows) at once; values when
     // the edit ends.
     let structural = now.plasma.active != before.plasma.active
+        || now.plasma.tube_program != before.plasma.tube_program
         || now.plasma.materials.len() != before.plasma.materials.len();
     if (edited && *now != before) || structural {
         library_changed(state);

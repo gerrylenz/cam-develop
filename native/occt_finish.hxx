@@ -4,6 +4,8 @@
 
 #include "occt_cyl.hxx"
 
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Section.hxx>
@@ -60,6 +62,55 @@ inline bool cam_write_sphere_solid_brep(const std::string &path, double cx, doub
   }
 }
 
+/// Section of `root` with the face `cut` as polylines, into `out`
+/// ([status, n_polylines, (n_pts, x,y,z…)*], see [`cam_brep_plane_section`]).
+inline void cam_section_polylines(const TopoDS_Shape &root, const TopoDS_Face &cut, double chord_tol,
+                                  std::vector<double> &out) {
+  BRepAlgoAPI_Section sec(root, cut, Standard_False);
+  sec.ComputePCurveOn1(Standard_True);
+  sec.Approximation(Standard_True);
+  sec.Build();
+  if (!sec.IsDone()) {
+    out[0] = 2.0;
+    return;
+  }
+  TopoDS_Shape edges = sec.Shape();
+  if (edges.IsNull()) {
+    out[0] = 3.0;
+    return;
+  }
+  const double defl = std::max(chord_tol, 1e-4);
+  std::vector<std::vector<double>> polys;
+  for (TopExp_Explorer ex(edges, TopAbs_EDGE); ex.More(); ex.Next()) {
+    const TopoDS_Edge &e = TopoDS::Edge(ex.Current());
+    if (e.IsNull()) {
+      continue;
+    }
+    BRepAdaptor_Curve curv(e);
+    GCPnts_QuasiUniformDeflection approx(curv, defl);
+    if (!approx.IsDone() || approx.NbPoints() < 2) {
+      continue;
+    }
+    std::vector<double> poly;
+    poly.reserve(static_cast<size_t>(approx.NbPoints()) * 3);
+    for (Standard_Integer i = 1; i <= approx.NbPoints(); ++i) {
+      gp_Pnt p = approx.Value(i);
+      poly.push_back(p.X());
+      poly.push_back(p.Y());
+      poly.push_back(p.Z());
+    }
+    if (poly.size() >= 6) {
+      polys.push_back(std::move(poly));
+    }
+  }
+  out[0] = polys.empty() ? 3.0 : 0.0;
+  out[1] = static_cast<double>(polys.size());
+  for (const auto &poly : polys) {
+    out.push_back(static_cast<double>(poly.size() / 3));
+    out.insert(out.end(), poly.begin(), poly.end());
+  }
+}
+
 /// Plane ∩ shape polylines.
 /// Flat: [status, n_polylines, (n_pts, x,y,z…)*]
 /// status: 0=ok, 1=null, 2=error, 3=empty
@@ -85,49 +136,48 @@ inline std::vector<double> cam_brep_plane_section(const std::string &path, doubl
       out[0] = 2.0;
       return out;
     }
-    BRepAlgoAPI_Section sec(root, mkf.Face(), Standard_False);
-    sec.ComputePCurveOn1(Standard_True);
-    sec.Approximation(Standard_True);
-    sec.Build();
-    if (!sec.IsDone()) {
-      out[0] = 2.0;
+    cam_section_polylines(root, mkf.Face(), chord_tol, out);
+  } catch (...) {
+    out = {2.0, 0.0};
+  }
+  return out;
+}
+
+/// Cylinder ∩ shape polylines (axis through o along d, radius r): the wall of
+/// a round tube cut in its middle. Flat as [`cam_brep_plane_section`].
+inline std::vector<double> cam_brep_cylinder_section(const std::string &path, double ox, double oy,
+                                                      double oz, double dx, double dy, double dz,
+                                                      double radius, double chord_tol) {
+  std::vector<double> out{2.0, 0.0};
+  try {
+    TopoDS_Shape root = cam_read_brep(path);
+    if (root.IsNull()) {
+      out[0] = 1.0;
       return out;
     }
-    TopoDS_Shape edges = sec.Shape();
-    if (edges.IsNull()) {
-      out[0] = 3.0;
+    gp_XYZ dd(dx, dy, dz);
+    if (dd.Modulus() < 1e-12 || radius < 1e-6) {
       return out;
     }
-    const double defl = std::max(chord_tol, 1e-4);
-    std::vector<std::vector<double>> polys;
-    for (TopExp_Explorer ex(edges, TopAbs_EDGE); ex.More(); ex.Next()) {
-      const TopoDS_Edge &e = TopoDS::Edge(ex.Current());
-      if (e.IsNull()) {
-        continue;
-      }
-      BRepAdaptor_Curve curv(e);
-      GCPnts_QuasiUniformDeflection approx(curv, defl);
-      if (!approx.IsDone() || approx.NbPoints() < 2) {
-        continue;
-      }
-      std::vector<double> poly;
-      poly.reserve(static_cast<size_t>(approx.NbPoints()) * 3);
-      for (Standard_Integer i = 1; i <= approx.NbPoints(); ++i) {
-        gp_Pnt p = approx.Value(i);
-        poly.push_back(p.X());
-        poly.push_back(p.Y());
-        poly.push_back(p.Z());
-      }
-      if (poly.size() >= 6) {
-        polys.push_back(std::move(poly));
-      }
+    // Long enough for the whole shape.
+    Bnd_Box box;
+    BRepBndLib::Add(root, box);
+    if (box.IsVoid()) {
+      return out;
     }
-    out[0] = polys.empty() ? 3.0 : 0.0;
-    out[1] = static_cast<double>(polys.size());
-    for (const auto &poly : polys) {
-      out.push_back(static_cast<double>(poly.size() / 3));
-      out.insert(out.end(), poly.begin(), poly.end());
+    Standard_Real x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    const gp_Pnt o(ox, oy, oz);
+    double reach = 1.0;
+    for (int i = 0; i < 8; ++i) {
+      reach = std::max(reach, o.Distance(gp_Pnt(i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0)) + 1.0);
     }
+    Handle(Geom_CylindricalSurface) surf = new Geom_CylindricalSurface(gp_Ax3(o, gp_Dir(dd)), radius);
+    BRepBuilderAPI_MakeFace mkf(surf, 0.0, 2.0 * M_PI, -reach, reach, Precision::Confusion());
+    if (!mkf.IsDone()) {
+      return out;
+    }
+    cam_section_polylines(root, mkf.Face(), chord_tol, out);
   } catch (...) {
     out = {2.0, 0.0};
   }

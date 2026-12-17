@@ -208,18 +208,22 @@ This page lists every limitation the code shows.
 
 ## Plasma cutting
 
-- Only flat plates with vertical walls and the flat sides of square and
-  rectangular tubes on the rotary axis; no round tubes. For plates, the contours come from a section at
-  half the plate height. No bevels or angled cuts.
+- Only flat plates with vertical walls and openings in the wall of round,
+  square and rectangular tubes on the rotary axis. The contours come from a
+  section at half the thickness of plate or wall. No bevels or angled cuts.
+- Tubes are not cut to length and their ends are not cut. The tube must sit
+  centred on the rotary axis; other parts in the chuck are refused.
 - Cutting is from above only; a tilted work offset is refused.
-  For a tube the axis turns each side up.
+  For a tube the axis turns the opening up.
 - Copies only of one part in a grid. Different parts cannot be nested freely
   on one sheet.
 - Common cut only for rectangular parts; otherwise the copies are laid out
   with a web.
 - Holes smaller than the kerf are not cut.
 - The program is for QtPlasmaC (LinuxCNC) only. QtPlasmaC controls height
-  and THC; the program has no Z.
+  and THC; the program has no Z. The exception is tubes in tube mode (LinuxCNC
+  2.10 and later): Z comes from the program, THC is off.
+- The tube programs have not been tried on a machine yet.
 - With Plasma no machine table is shown or checked.
 
 ## Collision and simulation

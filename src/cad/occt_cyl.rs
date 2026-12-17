@@ -212,6 +212,18 @@ mod ffi {
             nz: f64,
             chord_tol: f64,
         ) -> Vec<f64>;
+        /// Cylinder section polylines, flat as `brep_plane_section_flat`.
+        fn brep_cylinder_section_flat(
+            path: &str,
+            ox: f64,
+            oy: f64,
+            oz: f64,
+            dx: f64,
+            dy: f64,
+            dz: f64,
+            radius: f64,
+            chord_tol: f64,
+        ) -> Vec<f64>;
         /// Phase 14.0 — face normal samples: [status, n, (face_idx, nx,ny,nz, px,py,pz)*]
         fn brep_face_normal_samples_flat(path: &str, uv_frac: f64) -> Vec<f64>;
         /// Phase 14.6/14.7 — trimmed Jacobian samples (see `brep_face_jacobian_samples`).
@@ -1010,6 +1022,10 @@ pub fn brep_plane_section(
         normal.z,
         chord_tol,
     );
+    parse_section(&flat)
+}
+
+fn parse_section(flat: &[f64]) -> Result<Vec<BrepSectionPolyline>, BrepFinishStatus> {
     if flat.len() < 2 {
         return Err(BrepFinishStatus::KernelError);
     }
@@ -1039,6 +1055,30 @@ pub fn brep_plane_section(
         }
     }
     Ok(out)
+}
+
+/// Section polylines of a B-Rep with the cylinder of `radius` about the axis
+/// through `origin` along `dir` (a round tube's wall cut in its middle).
+pub fn brep_cylinder_section(
+    path: &std::path::Path,
+    origin: DVec3,
+    dir: DVec3,
+    radius: f64,
+    chord_tol: f64,
+) -> Result<Vec<BrepSectionPolyline>, BrepFinishStatus> {
+    let _guard = occt_lock();
+    let flat = ffi::brep_cylinder_section_flat(
+        &path.to_string_lossy(),
+        origin.x,
+        origin.y,
+        origin.z,
+        dir.x,
+        dir.y,
+        dir.z,
+        radius,
+        chord_tol,
+    );
+    parse_section(&flat)
 }
 
 /// One UV-grid normal sample on a face.

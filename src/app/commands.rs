@@ -782,7 +782,11 @@ fn plan_plasma(s: &mut AppState) -> String {
     // order, each to switch off on its own; a body whose contours cannot be
     // read: one cutting of all of them.
     let tube = match (s.cam.rotary_mount, s.document.as_ref()) {
-        (Some(_), Some(d)) => s.cam.plasma_tube(&s.scene, d),
+        (Some(_), Some(d)) => match s.cam.plasma_tube(&s.scene, d) {
+            Some(t) => Some(t),
+            // Clamped, but nothing the torch can cut there.
+            None => return t!("plasma.not_a_tube").into(),
+        },
         _ => None,
     };
     let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
@@ -3197,9 +3201,14 @@ fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String
     }
     let title = state.last_path.as_ref().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
     let refs: Vec<&crate::cam::toolpath::Toolpath> = paths.iter().collect();
-    // A tube turns the rotary axis between its sides.
-    let rotary = match state.cam_engine.machine_kinematics.rotary {
-        crate::cam::machine_kinematics::RotaryConfig::Configured(a) => Some((a.name.label(), a.reversed)),
+    // A tube turns the rotary axis.
+    let on_tube = paths.iter().any(|tp| tp.is_simultaneous() || tp.rotary.is_some());
+    let tube = state.document.as_ref().filter(|_| on_tube).and_then(|d| state.cam.plasma_tube(&state.scene, d));
+    let mode = state.cam.tool_library.machine.plasma.tube_program;
+    let rotary = match &state.cam_engine.machine_kinematics.rotary {
+        crate::cam::machine_kinematics::RotaryConfig::Configured(a) if on_tube => {
+            Some(crate::cam::plasma::TubeOut { letter: a.name.label(), reversed: a.reversed, tube: tube.as_ref(), mode })
+        }
         _ => None,
     };
     if rotary.is_none() && paths.iter().any(|tp| tp.is_simultaneous()) {

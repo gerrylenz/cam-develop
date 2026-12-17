@@ -1970,6 +1970,7 @@ impl CamSession {
                     let mut settings = self.tool_library.machine.plasma.clone();
                     // Clamped on the rotary axis: a tube, cut side by side.
                     settings.tube = self.plasma_tube(scene, doc);
+                    settings.on_axis = self.rotary_mount.is_some();
                     // One operation per contour (none: the whole part).
                     settings.contour = engine.operation(job.operation_id).and_then(|o| o.plasma_contour);
                     job.plasma = Some(settings);
@@ -4103,26 +4104,49 @@ impl CamSession {
     }
 
     /// Tip / pose position relative to the WCS origin.
-    /// The part clamped on the rotary axis as a tube with flat sides: the
-    /// axis (part frame, A = 0) and the sides from the plane faces of the
-    /// model. `None`: not clamped, or no flat tube side.
+    /// The part clamped on the rotary axis as a tube: the axis (part frame,
+    /// A = 0) and its round wall or its flat sides, from the faces of the
+    /// model. `None`: not clamped, or no tube.
     pub fn plasma_tube(&self, scene: &Scene, doc: &CadDocument) -> Option<crate::cam::plasma::PlasmaTube> {
         let m = self.rotary_mount?;
         let axis = crate::cam::wrap::WrapAxis::new(m.jaw_end(), m.axis, DVec3::Z)?;
         let mut faces = Vec::new();
+        let mut cylinders = Vec::new();
+        let mut reach: f64 = 0.0;
         for b in &doc.bodies {
-            let w = scene
-                .objects
-                .iter()
-                .find(|o| o.cad_body_id == Some(b.id))
-                .and_then(|o| scene.world_matrix(o.id))
-                .unwrap_or(glam::DMat4::IDENTITY);
+            let object = scene.objects.iter().find(|o| o.cad_body_id == Some(b.id));
+            let w = object.and_then(|o| scene.world_matrix(o.id)).unwrap_or(glam::DMat4::IDENTITY);
+            if let Some(mesh) = object.and_then(|o| o.mesh_id).and_then(|id| scene.render_meshes.get(&id)) {
+                for v in &mesh.vertices {
+                    let d = w.transform_point3(*v) - axis.point;
+                    reach = reach.max((d - axis.dir * d.dot(axis.dir)).length());
+                }
+            }
+            for f in &b.faces {
+                if let (Some(a), Some(r)) = (f.cylinder_axis, f.cylinder_radius) {
+                    cylinders.push((w.transform_point3(f.center), w.transform_vector3(a), r, f.area));
+                }
+            }
             for f in b.faces.iter().filter(|f| f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane) {
                 faces.push((w.transform_point3(f.center), w.transform_vector3(f.normal), f.area));
             }
         }
-        let sides = crate::cam::plasma::tube_sides(&axis, &faces);
-        (!sides.is_empty()).then_some(crate::cam::plasma::PlasmaTube { axis, sides, clamp_len: m.clamp_len, jaw_r: self.jaw_reach(scene, &m) })
+        // Round first: a window's walls in a round tube are no sides of it.
+        let round = crate::cam::plasma::round_part(&axis, &cylinders, reach);
+        let sides = if round.is_some() { Vec::new() } else { crate::cam::plasma::tube_sides(&axis, &faces) };
+        let round = round.flatten();
+        let limits_deg = match self.tool_library.machine.kinematics.rotary {
+            crate::cam::machine_kinematics::RotaryConfig::Configured(a) => a.limits_deg,
+            _ => None,
+        };
+        (!sides.is_empty() || round.is_some()).then(|| crate::cam::plasma::PlasmaTube {
+            axis,
+            sides,
+            round,
+            limits_deg,
+            clamp_len: m.clamp_len,
+            jaw_r: self.jaw_reach(scene, &m),
+        })
     }
 
     /// How far the jaws reach out from the rotary axis [mm], in front of the
@@ -4484,7 +4508,33 @@ impl CamSession {
         Some(hit)
     }
 
-    /// [`Self::simultaneous_hit`] along the whole path.
+    /// How far the bodies reach out from the rotary axis (part frame) [mm];
+    /// `None` when the stock stands out of them across the axis.
+    fn part_circle(&self, scene: &Scene, ax: &crate::cam::wrap::WrapAxis) -> Option<f64> {
+        let bodies = || scene.objects.iter().filter(|o| o.cad_body_id.is_some());
+        let mut reach: Option<f64> = None;
+        for o in bodies() {
+            let w = scene.world_matrix(o.id)?;
+            for v in &scene.render_meshes.get(&o.mesh_id?)?.vertices {
+                let d = w.transform_point3(*v) - ax.point;
+                reach = Some(reach.unwrap_or(0.0).max((d - ax.dir * d.dot(ax.dir)).length()));
+            }
+        }
+        if let Some(stock) = self.stock.as_ref().map(|s| s.aabb) {
+            let part = Self::union_cad_aabb(scene, &bodies().map(|o| o.id).collect::<Vec<_>>())?;
+            let over = (part.min - stock.min).max(stock.max - part.max);
+            // Along the axis it may be longer (clamped, cut off).
+            let across = DVec3::ONE - ax.dir.abs().round();
+            if (over * across).max_element() > 0.05 {
+                return None;
+            }
+        }
+        reach
+    }
+
+    /// [`Self::simultaneous_hit`] along the whole path. `part`: the box a
+    /// rapid keeps out of and, about the rotary axis, the circle beyond
+    /// which the part is nowhere.
     #[allow(clippy::too_many_arguments)]
     fn scan_simultaneous(
         &self,
@@ -4495,7 +4545,7 @@ impl CamSession {
         radius: f64,
         flute: f64,
         holder: &[crate::cam::collision::HolderStep],
-        part_box: Option<&Aabb>,
+        part: Option<(Aabb, Option<(crate::cam::wrap::WrapAxis, f64)>)>,
     ) -> PathCollisionReport {
         const SAMPLES: usize = 512;
         let mut hits = Vec::new();
@@ -4507,7 +4557,16 @@ impl CamSession {
             };
             let hit = self
                 .simultaneous_hit(engine, scene, &pose, fixtures, radius, flute, holder)
-                .or_else(|| part_box.and_then(|bb| rapid_into_part(path, &pose, bb, radius, flute, holder)));
+                .or_else(|| {
+                    let (bb, circle) = part.as_ref()?;
+                    // The whole torch beyond the circle: a round tube does
+                    // not fill the corners of its box.
+                    let up = pose.axis.try_normalize().unwrap_or(DVec3::Z);
+                    if circle.is_some_and(|(ax, r)| (pose.position - ax.point).dot(up) > r + 0.1) {
+                        return None;
+                    }
+                    rapid_into_part(path, &pose, bb, radius, flute, holder)
+                });
             let kind = hit.map(|h| h.kind);
             if let Some(h) = hit.filter(|_| kind != last) {
                 hits.push(crate::cam::path_check::PathCollisionEvent {
@@ -4931,7 +4990,8 @@ impl CamSession {
                         (a, b) => a.or(b),
                     }
                 });
-            self.scan_simultaneous(engine, scene, &path, &fixture_bbs, radius, flute, &holder, part_box.as_ref())
+            let part = part_box.map(|bb| (bb, path.rotary.and_then(|ax| self.part_circle(scene, &ax).map(|r| (ax, r)))));
+            self.scan_simultaneous(engine, scene, &path, &fixture_bbs, radius, flute, &holder, part)
         } else {
             crate::cam::path_check::scan_toolpath_collisions_carved(
                 &path,
