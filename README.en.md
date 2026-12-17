@@ -314,7 +314,9 @@ be edited, excluded or added by hand in the browser.
   pierce height, pierce delay, cut height and current. Planning uses the
   marked row. If its thickness does not fit the part, the program warns when
   nesting and when planning, and likewise if the sheet was nested for another
-  kerf. It computes no paths until that is put right.
+  kerf. It makes no paths and no program until that is
+  put right. After a change to the row the paths are outdated: compute them
+  again (**Toolpaths**).
 - **Plate planning:** the program sections the plate at half its height and
   so finds outlines and holes.
   - The path is offset by half the kerf, so the part keeps its size.

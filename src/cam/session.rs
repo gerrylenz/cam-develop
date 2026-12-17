@@ -1790,7 +1790,8 @@ impl CamSession {
     /// machining order and chained (an earlier change changes every later
     /// fingerprint: later paths build on its rest material): the operation's
     /// parameters (without its results: path id, feasibility, notes), its
-    /// tool from the table, its setup, the stock and the WCS origin.
+    /// tool from the table, its setup, the stock and the WCS origin; under the
+    /// plasma the cut chart line and the leads.
     pub fn path_input_fingerprints(
         &self,
         engine: &CamEngine,
@@ -1805,6 +1806,9 @@ impl CamSession {
         }
         format!("{:?}", self.wcs_origin).hash(&mut base);
         format!("{:?}", self.entry_outside_clearance).hash(&mut base);
+        if self.is_plasma() {
+            self.tool_library.machine.plasma.path_inputs().hash(&mut base);
+        }
         let mut chain = base.finish();
         let order: Vec<_> = if engine.operation_order.is_empty() {
             engine.operations.iter().map(|o| o.id).collect()

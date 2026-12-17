@@ -665,6 +665,15 @@ impl PlasmaSettings {
         self.materials.get(self.active).or(self.materials.first())
     }
 
+    /// What a path is made from, as text: changed, the path is outdated. (What
+    /// only the program holds, such as the pierce delay, is read when it is
+    /// written.)
+    pub fn path_inputs(&self) -> String {
+        let m = self.material().map(|m| (m.thickness, m.kerf, m.feed, m.cut_height, m.rules));
+        let leads = (self.lead_in, self.lead_out, self.hole_diameter, self.hole_speed_pct, self.overcut);
+        format!("{m:?}|{leads:?}|{:?}", (self.copies, self.web, self.common_cut))
+    }
+
     /// The warning when the active cut chart line is for another thickness
     /// than `part` [mm]: feed, current and kerf are then wrong. Names a line
     /// that fits, when there is one.

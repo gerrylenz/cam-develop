@@ -317,8 +317,9 @@ anlegen.
   Vorschub, Einstechhöhe, Einstechzeit, Schnitthöhe und Strom. Geplant wird
   mit der markierten Zeile. Passt deren Dicke nicht zum Teil, warnt das
   Programm beim Verschachteln und beim Planen, ebenso wenn die Tafel für einen
-  anderen Schnittspalt verschachtelt wurde. Bahnen berechnet es dann erst,
-  wenn das behoben ist.
+  anderen Schnittspalt verschachtelt wurde. Bahnen und Programm gibt es dann
+  erst, wenn das behoben ist. Nach einer Änderung an der Zeile sind die Bahnen
+  veraltet und werden neu berechnet (**Bahnen**).
 - **Plattenplanung:** Ein Querschnitt in halber Plattenhöhe liefert die
   Außenkonturen und Löcher.
   - Die Bahn wird um den halben Schnittspalt versetzt, sodass das Teil maßhaltig

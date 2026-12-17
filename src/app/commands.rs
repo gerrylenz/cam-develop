@@ -946,6 +946,17 @@ fn plasma_chart_notice(s: &mut AppState, mut warnings: Vec<String>) -> String {
     t!("plasma.chart_status").into()
 }
 
+/// No program while the cut chart does not fit: also for paths made before
+/// the line was changed, or loaded with a project.
+fn plasma_export_fits(s: &AppState) -> Result<(), String> {
+    let mut refused = plasma_paths_refused(s);
+    if refused.is_empty() {
+        return Ok(());
+    }
+    refused.push(t!("plasma.chart_no_program").into());
+    Err(refused.join("\n\n"))
+}
+
 /// Why no plasma path may be made now (the cut chart line is for another
 /// thickness, the sheet was laid out for another kerf).
 fn plasma_paths_refused(s: &AppState) -> Vec<String> {
@@ -3258,6 +3269,14 @@ fn one_line(msg: &str) -> String {
 /// retract, rotary moves and tool changes, the whole program re-read and
 /// checked before it is written.
 fn export_program(state: &mut AppState, ctx: &mut CommandCtx, only_setup: bool) {
+    // Refused before a file is asked for.
+    if state.cam.is_plasma() {
+        if let Err(e) = plasma_export_fits(state) {
+            state.show_notice(t!("commands.export.blocked"), e.clone());
+            state.status = one_line(&e);
+            return;
+        }
+    }
     let Some(out) = ctx.dialogs.save_toolpath() else {
         return;
     };
@@ -3294,6 +3313,7 @@ fn export_program(state: &mut AppState, ctx: &mut CommandCtx, only_setup: bool) 
 /// order, in the base offset G54 (the plate seen from above).
 fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String, String> {
     use crate::cam::OperationKind;
+    plasma_export_fits(state)?;
     let m = state.cam.tool_library.machine.plasma.material().cloned().ok_or_else(|| t!("plasma.no_material").to_string())?;
     let frame = *state.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
     if (frame.orientation * glam::DVec3::Z).dot(glam::DVec3::Z) < 1.0 - 1e-9 {

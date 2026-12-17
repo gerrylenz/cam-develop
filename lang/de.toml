@@ -759,6 +759,7 @@ chart_line_nest_again = "Ändert sich dabei der Schnittspalt, die Tafel danach n
 chart_line_before_nest = "Das vor dem Verschachteln erledigen: die Anordnung richtet sich nach dem Schnittspalt."
 nested_for_kerf = "Die Tafel wurde für einen Schnittspalt von {was} mm verschachtelt, eingestellt sind jetzt {now} mm. Die Teile liegen damit falsch auseinander: die Tafel neu verschachteln und neu laden."
 chart_no_paths = "Solange das nicht stimmt, werden keine Bahnen berechnet."
+chart_no_program = "Solange das nicht stimmt, wird kein Programm geschrieben. Danach die Bahnen neu berechnen (Planen → Bahnen)."
 chart_status = "Schneidtabelle passt nicht zum Teil: keine Bahnen"
 thickness_differs = "Plasma: Bauteil {part} mm dick, Material „{name}“ ist für {mat} mm — keine Bahn, erst die Schneidtabelle anpassen"
 not_torch = "Werkzeug „{name}“ ist kein Plasmabrenner"

@@ -3767,7 +3767,21 @@ fn plasma_nozzle_stands_over_the_real_plate() {
         s.cam.tool_library.machine.plasma.active = 1;
         crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
         assert!(s.error.is_none(), "{:?}", s.error);
-        // Paths now; back on the wrong line they go when computed again.
+        // Paths and program now; on the wrong line no program is written
+        // from them, though nothing was computed again.
+        assert_eq!(paths(&mut s), 3, "{}", s.status);
+        assert_eq!(s.check_path_inputs(), 0);
+        assert!(crate::app::commands::build_program(&mut s, false).is_ok());
+        s.cam.tool_library.machine.plasma.active = 0;
+        assert!(!s.cam.toolpaths.is_empty());
+        let e = crate::app::commands::build_program(&mut s, false).unwrap_err();
+        assert!(e.contains("5.00 mm") && e.contains("kein Programm"), "{e}");
+        // Another line for this thickness, slower: the paths are outdated.
+        let slow = crate::cam::plasma::PlasmaMaterial { feed: 1000.0, ..s.cam.tool_library.machine.plasma.materials[1].clone() };
+        s.cam.tool_library.machine.plasma.materials.push(slow);
+        s.cam.tool_library.machine.plasma.active = 2;
+        assert_eq!(s.check_path_inputs(), 3);
+        assert!(crate::app::commands::build_program(&mut s, false).is_err(), "no path left");
         assert_eq!(paths(&mut s), 3, "{}", s.status);
         s.cam.tool_library.machine.plasma.active = 0;
         assert_eq!(paths(&mut s), 0, "{}", s.status);

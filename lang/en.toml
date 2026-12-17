@@ -759,6 +759,7 @@ chart_line_nest_again = "If this changes the kerf, nest the sheet again and load
 chart_line_before_nest = "Do this before nesting: the layout depends on the kerf."
 nested_for_kerf = "The sheet was nested for a kerf of {was} mm, now {now} mm is set. The parts lie the wrong distance apart: nest the sheet again and load it again."
 chart_no_paths = "Until this is right, no paths are computed."
+chart_no_program = "Until this is right, no program is written. Then compute the paths again (Plan → Toolpaths)."
 chart_status = "The cut chart does not fit the part: no paths"
 thickness_differs = "Plasma: part {part} mm thick, material “{name}” is for {mat} mm — no path, adjust the cut chart first"
 not_torch = "Tool “{name}” is not a plasma torch"
