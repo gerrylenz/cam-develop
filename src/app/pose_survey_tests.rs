@@ -3737,6 +3737,30 @@ fn plasma_bar_shows_the_nozzle_height() {
     assert!((shown - cut_height).abs() < 1e-6, "nozzle at the cut height: {shown}");
 }
 
+/// 2026-12-17: a plate thicker or thinner than the sheet the material is for
+/// (5 mm): the nozzle stands at the cut height over the plate itself, shown
+/// in the bar and drawn (the torch's mount) alike.
+#[test]
+fn plasma_nozzle_stands_over_the_real_plate() {
+    for thick in [3.0, 6.0, 12.0] {
+        let (mut s, _dir) = dxf_plate_state(thick);
+        s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+        let m = s.cam.tool_library.machine.plasma.material().unwrap().clone();
+        assert!((m.thickness - 5.0).abs() < 1e-9);
+        for cmd in ["plan.auto", "plan.toolpaths"] {
+            crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        }
+        let top = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap().max.z;
+        let tp = s.cam.toolpaths.values().next().expect("plasma path");
+        let tip = tp.points.iter().find(|p| p.role == crate::cam::toolpath::MoveRole::Cut).unwrap().position;
+        s.cam.show_wcs = false;
+        let shown = s.cam.shown_tool_position(tip).z;
+        assert!((shown - top - m.cut_height).abs() < 1e-3, "{thick} mm: nozzle {shown}, top {top}");
+        let drawn = tip.z + s.cam.active_tool_spec().unwrap().mount.as_ref().expect("torch mount").holder_z0();
+        assert!((drawn - shown).abs() < 1e-6, "{thick} mm: drawn {drawn}, shown {shown}");
+    }
+}
+
 /// 2026-12-13: the clamping axis is chosen by a click on the part — a plane
 /// face: its normal is the axis and that face goes into the jaws; a
 /// cylinder face: its axis. The viewport shows the axis.

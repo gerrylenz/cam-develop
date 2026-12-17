@@ -161,6 +161,12 @@ impl AppState {
                     Some(plan) => self.cam_engine.restore_from_snapshot(plan),
                     None => self.cam_engine.clear(),
                 }
+                // The torch over this part (its thickness).
+                if self.cam.is_plasma() {
+                    if let Err(e) = crate::app::commands::ensure_torch(self) {
+                        eprintln!("cam-develop: Plasmabrenner: {e}");
+                    }
+                }
                 self.meshes_dirty = true;
                 self.status = t!("project.loaded", path = project_path.display());
                 if let Some(warn) = warning {

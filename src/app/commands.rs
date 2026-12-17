@@ -727,6 +727,13 @@ pub(crate) fn run_auto_plan(s: &mut AppState) {
 /// shown.
 pub(crate) fn ensure_torch(s: &mut AppState) -> Result<u32, String> {
     use crate::cam::tool::ToolKind;
+    // The nozzle stands over the part's own thickness, whatever sheet the
+    // material is for.
+    let tube = s.document.as_ref().and_then(|d| s.cam.plasma_tube(&s.scene, d));
+    s.cam.tool_library.machine.plasma.part_thickness = match tube {
+        Some(t) => t.wall(),
+        None => s.document.as_ref().and_then(|_| stock_aabb_from_model(s)).map(|b| b.size().z).filter(|z| *z > 1e-6),
+    };
     let settings = s.cam.tool_library.machine.plasma.clone();
     let kerf = settings.material().map_or(1.0, |m| m.kerf);
     let lib = &mut s.cam.tool_library;
@@ -1147,6 +1154,12 @@ fn r_setup_add(s: &mut AppState, _: &mut CommandCtx) {
     s.status = t!("commands.setup_added", id = id.0);
 }
 fn r_plan_toolpaths(s: &mut AppState, _: &mut CommandCtx) {
+    if s.cam.is_plasma() {
+        if let Err(e) = ensure_torch(s) {
+            s.status = e;
+            return;
+        }
+    }
     // In the app: on a worker thread with a progress card (`app::plan_progress`).
     if s.async_plan {
         s.paths_requested = true;

@@ -272,6 +272,10 @@ pub struct PlasmaSettings {
     /// a `tube` it is none the torch can cut.
     #[serde(skip)]
     pub on_axis: bool,
+    /// Thickness of the part itself (plate, tube wall) [mm]: where the nozzle
+    /// stands (set with the torch; `None`: no part, the material's).
+    #[serde(skip)]
+    pub part_thickness: Option<f64>,
     /// The one contour to cut (set per operation by the session; not saved).
     #[serde(skip)]
     pub contour: Option<PlasmaContour>,
@@ -399,6 +403,11 @@ pub fn tube_sides(axis: &crate::cam::wrap::WrapAxis, faces: &[(DVec3, DVec3, f64
 }
 
 impl PlasmaTube {
+    /// Thickness of its wall (the thickest of flat sides) [mm].
+    pub fn wall(&self) -> Option<f64> {
+        self.round.map(|r| r.wall).or_else(|| self.sides.iter().map(|t| t.wall).reduce(f64::max))
+    }
+
     /// Height of the tube's surface over the rotary axis under the torch, A
     /// turned to `angle` [mm].
     pub fn surface_at(&self, angle: f64) -> Option<f64> {
@@ -630,6 +639,7 @@ impl Default for PlasmaSettings {
             tube: None,
             tube_program: TubeProgram::default(),
             on_axis: false,
+            part_thickness: None,
             contour: None,
             plates: Default::default(),
         }
@@ -648,10 +658,11 @@ impl PlasmaSettings {
         self.web.max(self.lead_in.max(self.lead_out).max(0.0) + 1.5 * kerf)
     }
 
-    /// Tip of the torch path → nozzle: the arc through the sheet of the
-    /// active material plus its cut height [mm].
+    /// Tip of the torch path → nozzle: the arc through the sheet (the part's
+    /// thickness, not the one the material is for) plus the cut height of the
+    /// active material [mm].
     pub fn arc_length(&self) -> f64 {
-        self.material().map_or(6.0, |m| m.thickness + m.cut_height) + THROUGH_MM
+        self.material().map_or(6.0, |m| self.part_thickness.unwrap_or(m.thickness) + m.cut_height) + THROUGH_MM
     }
 
     /// The torch as holder steps from the nozzle upwards: nozzle and shield
@@ -1715,7 +1726,7 @@ fn tube_mode_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: impl F
     o += "M64 P2\nM68 E3 Q0\n";
     o += "G53 G0 Z[#<_ini[axis_z]max_limit>-5.000]\n";
     // The nozzle stands an arc's length over the path.
-    let arc = m.thickness + m.cut_height + THROUGH_MM;
+    let arc = t.tube.and_then(|t| t.wall()).unwrap_or(m.thickness) + m.cut_height + THROUGH_MM;
     let pts = straight_rapids(
         paths
             .iter()
@@ -2027,14 +2038,14 @@ pub fn tube_jaw_conflict(
         return Ok(None);
     }
     let mut worst: Option<TubeJawConflict> = None;
-    // Openings with the outer height and wall of where they are.
-    let mut walls: Vec<(Vec<PlateContour>, f64, f64)> = Vec::new();
+    // Openings with the outer height of where they are.
+    let mut walls: Vec<(Vec<PlateContour>, f64)> = Vec::new();
     if let Some(t) = tube.round {
         let mut holes = round_openings(brep, &tube.axis, &t)?.0;
         if let Some(key) = s.contour {
             holes.retain(|c| is_round_contour(c, &key, &tube.axis, t.mid()));
         }
-        walls.push((holes, t.outer, t.wall));
+        walls.push((holes, t.outer));
     }
     for side in &tube.sides {
         let mut holes = side_openings(brep, &tube.axis, side)?;
@@ -2042,13 +2053,13 @@ pub fn tube_jaw_conflict(
             let origin = tube.axis.point + side.normal * (side.outer - side.wall * 0.5);
             holes.retain(|c| is_contour(c, &key, origin, tube.axis.dir, side.normal.cross(tube.axis.dir)));
         }
-        walls.push((holes, side.outer, side.wall));
+        walls.push((holes, side.outer));
     }
-    for (holes, outer, wall) in walls {
+    for (holes, outer) in walls {
         let Some(reach) = holes.iter().flat_map(|h| h.points.iter().map(|p| p.x)).reduce(f64::min) else { continue };
         let reach = reach - 0.5 * m.kerf;
-        // The nozzle above the axis: the arc ends THROUGH_MM below the wall.
-        let nozzle = outer - wall - THROUGH_MM + s.arc_length();
+        // The nozzle above the axis.
+        let nozzle = outer + m.cut_height;
         let above = (tube.jaw_r - nozzle).max(0.0);
         let needed = s.torch_radius_between(0.0, above) + crate::cam::tool::ToolMount::RADIAL_ALLOWANCE_MM;
         if reach >= needed {
