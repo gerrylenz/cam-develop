@@ -244,9 +244,6 @@ pub fn show(
                         crate::cad::tessellation::TessellationQuality::Custom(t),
                     );
                 }
-                if matches!(state.ribbon_tab, RibbonTab::Planen) {
-                    paint_plan_counts(ui, state, group, x);
-                }
             });
         });
 
@@ -826,25 +823,6 @@ fn tess_dropdown(
     }
     ui.ctx().memory_mut(|m| m.data.insert_temp(open_key, open));
     (chosen, tol_changed)
-}
-
-fn paint_plan_counts(ui: &mut egui::Ui, state: &AppState, group: Rect, x: f32) {
-    let info = Rect::from_min_size(
-        Pos2::new(x, group.center().y - 10.0),
-        Vec2::new(280.0, 24.0),
-    );
-    ui.painter().text(
-        info.left_center(),
-        Align2::LEFT_CENTER,
-        t!(
-            "toolbar.plan_counts",
-            features = state.cam_engine.features.len(),
-            setups = state.cam_engine.setups.len(),
-            ops = state.cam_engine.operations.len()
-        ),
-        FontId::proportional(metrics::FONT_CAPTION),
-        theme::tokens().text_dim,
-    );
 }
 
 pub enum MenuAnchor {
