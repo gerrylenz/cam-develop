@@ -115,6 +115,10 @@ impl From<&RecognitionReport> for RecognitionReportSnapshot {
     }
 }
 
+/// A 3D roughing inside a pocket, slot or bore takes a cutter of at most this
+/// share of its width (room for the helix entry and the allowance).
+const ROUGH_TOOL_SHARE: f64 = 0.6;
+
 impl CamEngine {
 
     pub fn new() -> Self {
@@ -860,6 +864,8 @@ impl CamEngine {
             })
             // The 3D finishing follows a 3D roughing of the same surface.
             .filter(|o| !(strategy == OperationKind::ThreeDFinishing && o.kind == OperationKind::ThreeDRoughing))
+            // The roughing of the whole part only hangs on this feature.
+            .filter(|o| !o.roughs_whole_part())
             .map(|o| o.id)
             .collect();
         self.operations.retain(|o| !removed.contains(&o.id));
@@ -884,14 +890,26 @@ impl CamEngine {
                     (Some(s), Some(b)) => (s.aabb.max.z - b.min.z).max(0.0),
                     _ => 0.0,
                 };
-                let tool = crate::cam::toolpath_gen::rough3d::pick_tool(tools, depth);
+                // Only the feature is cleared: a cutter that fits into it.
+                let room = self.feature(fid).and_then(|f| {
+                    let d = &f.dimensions;
+                    matches!(f.kind, FeatureKind::Pocket | FeatureKind::Slot | FeatureKind::Hole)
+                        .then(|| [d.primary, d.secondary].into_iter().filter(|v| *v > 0.0).reduce(f64::min))
+                        .flatten()
+                });
+                let fitting: Vec<CuttingToolSpec> =
+                    tools.iter().filter(|t| room.is_none_or(|w| t.diameter <= ROUGH_TOOL_SHARE * w)).cloned().collect();
+                let pick = crate::cam::toolpath_gen::rough3d::pick_tool;
+                let tool = pick(&fitting, depth).or_else(|| pick(tools, depth));
                 let Some(tool) = tool else {
                     let name = self.feature(fid).map(|f| f.name.clone()).unwrap_or_default();
                     refused.push(format!("{name}: {}", t!("rough3d.no_tool")));
                     continue;
                 };
+                let region = self.feature(fid).map(|f| crate::cam::operations::RoughRegion::feature_only(f.kind)).unwrap_or_default();
                 let oid = self.add_operation(fid, strategy, Some(tool.id), setup);
                 if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                    op.rough_region = region;
                     op.strategy_notes.push(t!("engine.rough3d_note").into());
                 }
                 created += 1;
@@ -1145,6 +1163,52 @@ impl CamEngine {
             msg.push_str(&t!("engine.scoped_plan_refused", list = refused.join(" · ")));
         }
         msg
+    }
+
+    /// 3D-Schruppen of the whole part: the stock around it, down to its
+    /// lowest point; replaces the one planned before in this setup. Needs no
+    /// marked feature: it hangs on one the spindle reaches (the outer contour
+    /// first, else the largest one).
+    pub fn plan_part_roughing(&mut self, tools: &[CuttingToolSpec], stock: &StockBox) -> Result<String, String> {
+        let setup = self.selected_setup;
+        let axis = setup.and_then(|s| self.setup(s)).map(|s| s.tool_axis()).unwrap_or(DVec3::Z);
+        let size = |f: &CamFeature| f.bounds.map_or(0.0, |b| (b.max.x - b.min.x) * (b.max.y - b.min.y));
+        let holder = self
+            .features
+            .iter()
+            .filter(|f| f.bounds.is_some())
+            .filter(|f| {
+                let d = crate::cam::strategy::evaluate_strategy(f, OperationKind::ThreeDRoughing, axis);
+                !matches!(d.verdict, crate::cam::strategy::StrategyVerdict::Unsuitable)
+            })
+            .max_by(|a, b| a.is_outer_part_contour().cmp(&b.is_outer_part_contour()).then(size(a).total_cmp(&size(b))))
+            .ok_or_else(|| t!("rough3d.no_holder").to_string())?;
+        let (fid, body) = (holder.id, holder.body_id);
+        let low = self
+            .features
+            .iter()
+            .filter(|f| f.body_id == body)
+            .filter_map(|f| f.bounds)
+            .map(|b| b.min.z)
+            .fold(f64::INFINITY, f64::min);
+        let tool = crate::cam::toolpath_gen::rough3d::pick_tool(tools, (stock.aabb.max.z - low).max(0.0))
+            .ok_or_else(|| t!("rough3d.no_tool").to_string())?
+            .id;
+        let gone: Vec<OperationId> =
+            self.operations.iter().filter(|o| o.roughs_whole_part() && o.setup_id == setup).map(|o| o.id).collect();
+        self.operations.retain(|o| !gone.contains(&o.id));
+        for s in &mut self.setups {
+            s.operation_ids.retain(|id| !gone.contains(id));
+        }
+        let oid = self.add_operation(fid, OperationKind::ThreeDRoughing, Some(tool), setup);
+        if let Some(op) = self.operation_mut(oid) {
+            op.rough_region = crate::cam::operations::RoughRegion::Part;
+            op.name = t!("rough3d.part_name").into();
+            op.strategy_notes.push(t!("rough3d.part_note").into());
+        }
+        // Before everything else: the order again with its area set.
+        self.recompute_order();
+        Ok(t!("rough3d.part_planned", replaced = gone.len()).to_string())
     }
 
     /// Operations on the part's outer contour (they come after drilling).

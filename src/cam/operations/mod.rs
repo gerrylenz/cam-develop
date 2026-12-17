@@ -17,7 +17,7 @@ pub use contour::contour_defaults;
 pub use drilling::drilling_defaults;
 pub use entry::{EntryOption, current_entry, entry_options};
 pub use facing::facing_defaults;
-pub use operation::{BoreFinish, CamOperation, ChamferParams, FacePattern, FaceRegion, EntryParams, EntrySide, FinishPasses, HoldingTabs, LeadStrategy, OperationKind, RoughFinish};
+pub use operation::{BoreFinish, CamOperation, ChamferParams, FacePattern, FaceRegion, EntryParams, EntrySide, FinishPasses, HoldingTabs, RoughRegion, LeadStrategy, OperationKind, RoughFinish};
 pub use pocket::pocket_defaults;
 pub use slot::slot_defaults;
 pub use stock_clearing::stock_clearing_defaults;

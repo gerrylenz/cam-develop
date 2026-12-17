@@ -2018,6 +2018,17 @@ impl CamSession {
                 }
             }
         }
+        // 3D roughing: the area and the depth its operation asks for.
+        for job in jobs.iter_mut().filter(|j| j.operation_kind == crate::cam::operations::OperationKind::ThreeDRoughing) {
+            use crate::cam::operations::RoughRegion;
+            let Some(op) = engine.operation(job.operation_id) else { continue };
+            let part = job
+                .brep_path
+                .as_deref()
+                .filter(|_| op.rough_region == RoughRegion::Part && job.relief.is_none())
+                .and_then(crate::cam::toolpath_gen::rough3d::part_bounds);
+            crate::cam::toolpath_gen::rough3d::set_region(job, op.rough_region, part, op.rough_depth);
+        }
         // 3D finishing of a free-form feature: only its faces (accepted
         // 2026-12-08). Face order of the B-Rep = the body's face order.
         if let Some(doc) = doc {

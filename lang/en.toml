@@ -1397,8 +1397,12 @@ label = "Drilling"
 short = "Drill"
 
 [cmd."strat.rough3d"]
-label = "3D roughing (freeform: clear the stock in levels around the part and in open pockets, allowance stays)"
-short = "3D rough"
+label = "3D roughing, feature (clears only the area of the marked features in levels, allowance stays)"
+short = "3D feature"
+
+[cmd."strat.rough3d_part"]
+label = "3D roughing, part (clears the whole stock around the part and in open pockets in levels, allowance stays; no selection needed)"
+short = "3D part"
 
 [cmd."strat.3d"]
 label = "3D finishing"
@@ -4616,6 +4620,17 @@ allowance_too_big = "Reaming: allowance {a} mm too large (at most {max} mm on th
 predrill_short = "Reaming: pre-drilled only {drilled} mm deep, {depth} mm are reamed"
 
 [rough3d]
+region_auto = "Whole stock down to the feature's depth"
+region_feature = "Feature only"
+region_part = "Whole part"
+part_name = "3D roughing, part"
+part_note = "3D roughing, part: the whole stock around the part, in levels down to the part's lowest point"
+part_planned = "3D roughing of the part planned ({replaced} replaced)"
+no_holder = "no feature faces the spindle — choose a setup with a fitting tool axis"
+several_bodies = "The model has several bodies. Please select features and use “3D feature”."
+depth_limit = "Depth at most"
+depth_auto = "automatic"
+depth_hint = "Measured from the stock top. 0 = automatic: down to the lowest point of the feature or the part, the allowance stays."
 terrace = "3D roughing: part above the level"
 free_form = "free-form part above the face"
 vertical_only = "3D roughing only with a vertical tool axis (Z)"

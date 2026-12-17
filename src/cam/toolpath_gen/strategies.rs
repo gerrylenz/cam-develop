@@ -1178,8 +1178,24 @@ pub(crate) fn adaptive_clear_engaged(
 /// can only enter by helix inside („Nur von außen“ then leaves the region
 /// out). Grow the region by `extra` only where that is beside the stock
 /// (air): grown region minus the stock outside the face region. It never
-/// reaches further into the stock than before.
+/// reaches further into the stock than before. Where that air would close
+/// around stock outside the region (a small stock: the ring around it is one
+/// outline, the stock a hole in it that an outline cannot hold, so all of it
+/// was cleared), less of it is taken.
 fn room_beside_stock(region: &[(f64, f64)], stock: &[(f64, f64)], extra: f64, band: f64) -> Vec<(f64, f64)> {
+    let mut extra = extra;
+    while extra > 0.5 {
+        if let Some(out) = room_beside_stock_by(region, stock, extra, band) {
+            return out;
+        }
+        extra *= 0.5;
+    }
+    region.to_vec()
+}
+
+/// [`room_beside_stock`] with the region grown by `extra`; `None` when the
+/// result has a hole.
+fn room_beside_stock_by(region: &[(f64, f64)], stock: &[(f64, f64)], extra: f64, band: f64) -> Option<Vec<(f64, f64)>> {
     use super::adaptive as ad;
     let ccw = |mut ring: Vec<(f64, f64)>| {
         if ring.len() > 1 && ring.first() == ring.last() {
@@ -1207,15 +1223,18 @@ fn room_beside_stock(region: &[(f64, f64)], stock: &[(f64, f64)], extra: f64, ba
     let grown = if grown.is_empty() { reg.clone() } else { grown };
     let stock_not_region = ad::difference(&st, &reg);
     let out = if stock_not_region.is_empty() { grown } else { ad::difference(&grown, &stock_not_region) };
-    out.into_iter()
-        .max_by(|a, b| {
-            super::poly_offset::signed_area(a)
-                .abs()
-                .partial_cmp(&super::poly_offset::signed_area(b).abs())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
-        .filter(|r| r.len() >= 3)
-        .unwrap_or_else(|| region.to_vec())
+    if out.iter().any(|ring| super::poly_offset::signed_area(ring) < -1.0) {
+        return None;
+    }
+    // The piece with the region: air beside another edge is of no use.
+    let ring = out.into_iter().max_by(|a, b| {
+        let held = |ring: &Vec<(f64, f64)>| {
+            let rest = ad::difference(&reg, std::slice::from_ref(ring));
+            -rest.iter().map(|p| super::poly_offset::signed_area(p)).sum::<f64>()
+        };
+        held(a).total_cmp(&held(b))
+    });
+    Some(ring.filter(|r| r.len() >= 3).unwrap_or_else(|| region.to_vec()))
 }
 
 /// Stock clearing around islands: row by row, the first row past an island
@@ -1507,11 +1526,24 @@ fn adaptive_clear_region(
     let mut hi = z_top;
     // „Nur von außen“: a point of material left standing and its level.
     let mut left_out: Option<((f64, f64), f64)> = None;
+    // 3D roughing of one feature: a level the cutter finds no room on (the
+    // bottom of a bowl) is left out, not the path with the levels above it.
+    // Around the whole part there is always air beside the stock.
+    let skips = job.operation_kind == OperationKind::ThreeDRoughing && job.feature_bound_region;
+    let plan = |kos: &[KeepOut], air: &AirMap| match plan(kos, air) {
+        Err(ToolpathGenError::EmptyPath) if skips => Ok(None),
+        other => other.map(Some),
+    };
+    let mut cut_any = false;
     for &h in &tops {
         let active: Vec<KeepOut> =
             kb.iter().filter(|(_, top, bottom)| *top > h + 1e-3 && *bottom <= h + 1e-3).map(|(k, _, _)| k.clone()).collect();
         let air = air_at(b, h);
-        let (_, regions) = plan(&active, &air)?;
+        let Some((_, regions)) = plan(&active, &air)? else {
+            hi = h;
+            continue;
+        };
+        cut_any = true;
         let e = emit_adaptive_levels(b, &regions, levels(hi, h, sd), &air, &active);
         left_out = left_out.or(e.left_out.map(|p| (p, h)));
         hi = h;
@@ -1519,7 +1551,9 @@ fn adaptive_clear_region(
     let keepouts_now: Vec<KeepOut> = kb.iter().filter(|(_, _, bottom)| *bottom < hi - 1e-3).map(|(k, _, _)| k.clone()).collect();
     // The last plan serves the floor finishing too: material down to the floor.
     let air = air_at(b, z_final);
-    let (paths, regions) = plan(&keepouts_now, &air)?;
+    let Some((paths, regions)) = plan(&keepouts_now, &air)? else {
+        return if cut_any { Ok(()) } else { Err(ToolpathGenError::EmptyPath) };
+    };
     let mut last = Emitted::default();
     if hi > z_rough + 1e-6 {
         last = emit_adaptive_levels(b, &regions, levels(hi, z_rough, sd), &air, &keepouts_now);
@@ -5701,6 +5735,23 @@ mod face_layer_tests {
 
     fn zs(l: &[FaceLayer]) -> Vec<(f64, bool)> {
         l.iter().map(|l| ((l.z * 1e6).round() / 1e6, l.finish)).collect()
+    }
+
+    /// A region inside a small stock stays itself: the air around the stock
+    /// is one ring, taken as an outline it covered the whole stock. At the
+    /// stock's edge the region gets its room beside it, no stock more.
+    #[test]
+    fn room_beside_stock_never_wraps_the_stock() {
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        let area = |r: &[(f64, f64)]| crate::cam::toolpath_gen::poly_offset::signed_area(r).abs();
+        let stock = rect(-22.0, -22.0, 22.0, 22.0);
+        let inside = super::room_beside_stock(&rect(-8.6, -8.6, 8.6, 8.6), &stock, 30.0, 7.0);
+        assert!((area(&inside) - 17.2 * 17.2).abs() < 1.0, "{}", area(&inside));
+        let edge = super::room_beside_stock(&rect(10.0, -8.0, 28.0, 8.0), &stock, 40.0, 7.0);
+        assert!(area(&edge) > 18.0 * 16.0 + 1.0, "no room beside the stock: {}", area(&edge));
+        let in_stock = crate::cam::toolpath_gen::adaptive::difference(&[stock.clone()], &[edge]);
+        let left: f64 = in_stock.iter().map(|r| crate::cam::toolpath_gen::poly_offset::signed_area(r)).sum();
+        assert!((left - (44.0 * 44.0 - 12.0 * 16.0)).abs() < 1.0, "{left}");
     }
 
     /// 5 mm overhang, ap 2 → 3 equal layers of 1.667 mm, the last on the plane.

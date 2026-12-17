@@ -207,8 +207,11 @@ be edited, excluded or added by hand in the browser.
   - with an end mill, tapered mill or engraving bit
   - if no tool fits exactly, the next best pointed tool is used, with a note
     that the engraving will only be approximate
-- **3D roughing:** clears the stock in levels down to the lowest point of
-  the marked surface, adaptively like the clearing. On each level the part's
+- **3D roughing:** clears in levels, adaptively like the clearing, with two
+  tiles: "3D feature" only over the marked features (one tool radius larger
+  all round), "3D part" without a selection the whole stock around the part
+  down to its lowest point. Area and greatest depth can be changed in the
+  operation window. On each level the part's
   silhouette above it plus the allowance (0.5 mm) stays as an island;
   pockets in it that are open from above are cleared too, with a helix
   from inside.

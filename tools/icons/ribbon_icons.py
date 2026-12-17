@@ -259,6 +259,19 @@ pr.box(ic, -15, -15, 0, 15, 15, 10)
 pr.box(ic, -15, -15, 13, 15, 15, 22, ACTIVE, ink=A3)
 add('strat_stock', svg_of(ic))
 
+# 3D roughing: levels over one feature of the block / around the whole part.
+ic = Icon('strat_rough_feature', '3D-Schruppen Feature'); pr = box(30, 30, 22)
+pr.box(ic, -15, -15, 0, 15, 15, 9)
+pr.box(ic, -8, -8, 9, 8, 8, 14, ACTIVE, ink=A3)
+pr.box(ic, -4, -4, 14, 4, 4, 19, ACTIVE, ink=A3)
+add('strat_rough_feature', svg_of(ic))
+
+ic = Icon('strat_rough_part', '3D-Schruppen Teil'); pr = box(30, 30, 22)
+pr.box(ic, -15, -15, 0, 15, 15, 7, ACTIVE, ink=A3)
+pr.box(ic, -10.5, -10.5, 7, 10.5, 10.5, 14, ACTIVE, ink=A3)
+pr.box(ic, -6, -6, 14, 6, 6, 21)
+add('strat_rough_part', svg_of(ic))
+
 ic = Icon('strat_pocket', 'Tasche'); pr = box(30, 30, 12)
 pr.extrude(ic, [[(-15, -15), (15, -15), (15, 15), (-15, 15)], [(-8, -8), (8, -8), (8, 8), (-8, 8)]], 0, 12)
 ic.fill(pr.poly((-8, -8, 4), (8, -8, 4), (8, 8, 4), (-8, 8, 4)), A1)

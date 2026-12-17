@@ -4550,6 +4550,20 @@ fn the_facets_of_an_stl_dome_are_one_free_form_feature() {
     for o in &s.cam_engine.operations {
         assert!(path(o).is_some(), "{}: {:?}", o.name, o.strategy_notes);
     }
+    // The roughing stays over the dome, one tool radius beyond its extent
+    // (the entry helix a little more); it cleared the whole plate before.
+    let rough = s.cam_engine.operations.iter().find(|o| o.kind == K::ThreeDRoughing).expect("3D roughing");
+    let r = s.cam.tools[&rough.tool_id.unwrap()].diameter * 0.5;
+    let b = s.cam_engine.feature(rough.feature_id).unwrap().bounds.unwrap();
+    let out = path(rough)
+        .unwrap()
+        .points
+        .iter()
+        .filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed)
+        .map(|p| p.position)
+        .map(|p| (b.min.x - p.x).max(p.x - b.max.x).max(b.min.y - p.y).max(p.y - b.max.y))
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(out < r + 2.0, "roughing {out:.2} mm beside the dome, tool R {r}");
     // Sphere R 3 about 1.5 below the plate's top (world Z 12): the R 3 ball's
     // tip runs on a sphere R 6, never below it, and over the crown.
     let fin = s.cam_engine.operations.iter().find(|o| o.kind == K::ThreeDFinishing).expect("3D finishing");

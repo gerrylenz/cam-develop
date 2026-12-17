@@ -210,10 +210,13 @@ anlegen.
   - mit Schaftfräser, Kegelfräser oder Gravierstichel
   - passt kein Werkzeug genau, wird das nächstbeste Spitzwerkzeug genommen,
     mit dem Hinweis, dass die Gravur nur annähernd wird
-- **3D-Schruppen:** räumt das Rohteil in Ebenen bis zum tiefsten Punkt der
-  markierten Fläche, adaptiv wie das Räumen. Je Ebene bleibt die Silhouette
-  des Teils darüber plus Aufmaß (0,5 mm) als Insel stehen; von oben offene
-  Taschen darin werden mit Helix von innen mitgeräumt.
+- **3D-Schruppen:** räumt in Ebenen, adaptiv wie das Räumen, mit zwei
+  Kacheln: „3D Feature“ nur über den markierten Features (rundum einen
+  Werkzeugradius größer), „3D Teil“ ohne Auswahl das ganze Rohteil um das
+  Bauteil bis zu dessen tiefstem Punkt. Bereich und größte Tiefe lassen sich
+  im Operationsfenster ändern. Je Ebene bleibt die Silhouette des Teils
+  darüber plus Aufmaß (0,5 mm) als Insel stehen; von oben offene Taschen
+  darin werden mit Helix von innen mitgeräumt.
 - **3D-Schlichten:** Z-Ebenen in steilen und parallele Bahnen in flachen
   Bereichen; Zustellung auch aus der Rauhtiefe. Mit Kugel-, Torus- oder
   Schaftfräser. Nach einem 3D-Schruppen fährt es über dem Material ein, das

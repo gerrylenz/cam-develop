@@ -30,6 +30,39 @@ fn page_icon(p: OpPage, kind: crate::cam::OperationKind) -> IconKind {
 }
 
 /// One settings group: icon + title on the left, controls on the right.
+/// 3D-Schruppen: only the feature or the whole part, and how deep at most.
+fn rough_region_rows(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operations::CamOperation) {
+    use crate::cam::operations::RoughRegion as R;
+    let Some(kind) = state.cam_engine.feature(op.feature_id).map(|f| f.kind) else {
+        return;
+    };
+    row(ui, t!("op_window.region"), |ui| {
+        if ui.selectable_label(op.rough_region.is_feature_only(kind), R::Feature.label()).clicked() {
+            op.rough_region = R::feature_only(kind);
+        }
+        ui.selectable_value(&mut op.rough_region, R::Part, R::Part.label());
+        // An operation from before the choice keeps its area until changed.
+        if op.rough_region == R::Auto && !R::Auto.is_feature_only(kind) {
+            let _ = ui.selectable_label(true, R::Auto.label());
+        }
+    });
+    rough_depth_row(ui, op);
+}
+
+/// 3D-Schruppen: the deepest the cutter goes below the stock top.
+fn rough_depth_row(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOperation) {
+    row(ui, t!("rough3d.depth_limit"), |ui| {
+        ui.add(
+            egui::DragValue::new(&mut op.rough_depth)
+                .speed(0.1)
+                .range(0.0..=500.0)
+                .max_decimals(2)
+                .custom_formatter(|v, _| if v > 0.0 { format!("{v:.2} mm") } else { t!("rough3d.depth_auto").into() }),
+        )
+        .on_hover_text(t!("rough3d.depth_hint"));
+    });
+}
+
 fn card(ui: &mut egui::Ui, icon: IconKind, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     let t = crate::ui::theme::tokens();
     let w = ui.available_width();
@@ -1002,6 +1035,9 @@ fn page_content(
                 if op.kind == crate::cam::OperationKind::ThreadMilling {
                     thread_card(ui, state, op);
                 }
+                if op.kind == crate::cam::OperationKind::ThreeDRoughing {
+                    rough_region_rows(ui, state, op);
+                }
                 if op.kind == crate::cam::OperationKind::FaceMilling {
                     use crate::cam::operations::{FacePattern, FaceRegion};
                     row(ui, t!("op_window.region"), |ui| {
@@ -1083,7 +1119,13 @@ fn page_content(
                 info(
                     ui,
                     t!("op_window.region"),
-                    if op.feature_bound_region {
+                    if op.kind == crate::cam::OperationKind::ThreeDRoughing {
+                        match feat {
+                            Some(f) if op.rough_region.is_feature_only(f.kind) => crate::cam::operations::RoughRegion::Feature,
+                            _ => op.rough_region,
+                        }
+                        .label()
+                    } else if op.feature_bound_region {
                         t!("op_window.overview.bounded")
                     } else {
                         t!("op_window.overview.contour")
@@ -1239,14 +1281,19 @@ fn page_content(
                             .suffix(" mm"),
                     );
                 });
-                row(ui, t!("op_window.heights.depth"), |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut op.depth)
-                            .speed(0.1)
-                            .range(0.0..=500.0)
-                            .suffix(" mm"),
-                    );
-                });
+                // 3D-Schruppen finds its depth itself, up to a limit.
+                if op.kind == crate::cam::OperationKind::ThreeDRoughing {
+                    rough_depth_row(ui, op);
+                } else {
+                    row(ui, t!("op_window.heights.depth"), |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut op.depth)
+                                .speed(0.1)
+                                .range(0.0..=500.0)
+                                .suffix(" mm"),
+                        );
+                    });
+                }
                 info(ui, t!("op_window.top"), t!("op_window.heights.top_auto"));
             });
         }

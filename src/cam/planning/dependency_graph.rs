@@ -1,6 +1,6 @@
 //! Operation dependency ordering (rough before finish, facing before pockets, …).
 
-use crate::cam::operations::{CamOperation, OperationKind, RoughFinish};
+use crate::cam::operations::{CamOperation, OperationKind, RoughFinish, RoughRegion};
 use crate::scene::object_id::OperationId;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -32,6 +32,10 @@ fn priority(op: &CamOperation) -> u32 {
         OperationKind::ContourMilling => 3,
         OperationKind::Drilling => 4,
         OperationKind::ThreeDFinishing => 5,
+        // The stock around the whole part first, a single feature's before
+        // what is finished on it.
+        OperationKind::ThreeDRoughing if op.rough_region == RoughRegion::Part => 0,
+        OperationKind::ThreeDRoughing if op.rough_region == RoughRegion::Feature => 1,
         // Before the 3D finishing of its surface (same rank, rough first).
         OperationKind::ThreeDRoughing => 5,
         // Last: the edge must have its final faces on both sides.

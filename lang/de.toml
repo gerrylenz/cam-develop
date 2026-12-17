@@ -1397,8 +1397,12 @@ label = "Bohren"
 short = "Bohren"
 
 [cmd."strat.rough3d"]
-label = "3D-Schruppen (Freiform: Rohteil in Ebenen um das Teil und in offenen Taschen räumen, Aufmaß bleibt)"
-short = "Schruppen"
+label = "3D-Schruppen Feature (räumt nur den Bereich der markierten Features in Ebenen, Aufmaß bleibt)"
+short = "3D Feature"
+
+[cmd."strat.rough3d_part"]
+label = "3D-Schruppen Teil (räumt das ganze Rohteil um das Bauteil und in offenen Taschen in Ebenen, Aufmaß bleibt; ohne Auswahl)"
+short = "3D Teil"
 
 [cmd."strat.3d"]
 label = "3D-Schlichten"
@@ -4616,6 +4620,17 @@ allowance_too_big = "Reiben: Reibzugabe {a} mm zu groß (höchstens {max} mm auf
 predrill_short = "Reiben: nur {drilled} mm tief vorgebohrt, gerieben werden {depth} mm"
 
 [rough3d]
+region_auto = "Ganzes Rohteil bis zur Tiefe des Features"
+region_feature = "Nur Feature"
+region_part = "Ganzes Teil"
+part_name = "3D-Schruppen Teil"
+part_note = "3D-Schruppen Teil: das ganze Rohteil um das Bauteil, in Ebenen bis zum tiefsten Punkt des Teils"
+part_planned = "3D-Schruppen Teil geplant ({replaced} ersetzt)"
+no_holder = "kein Feature zeigt zur Spindel — Aufspannung mit passender Werkzeugachse wählen"
+several_bodies = "Das Modell hat mehrere Körper. Bitte Features markieren und „3D Feature“ verwenden."
+depth_limit = "Tiefe höchstens"
+depth_auto = "automatisch"
+depth_hint = "Gemessen ab Oberkante Rohteil. 0 = automatisch: bis zum tiefsten Punkt des Features oder des Teils, das Aufmaß bleibt stehen."
 terrace = "3D-Schruppen: Teil über der Ebene"
 free_form = "Freiform-Teil über der Fläche"
 vertical_only = "3D-Schruppen nur mit senkrechter Werkzeugachse (Z)"

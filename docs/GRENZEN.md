@@ -99,6 +99,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - **2,5D-Bahnen** plus 3D-Schruppen und 3D-Schlichten.
 - **3D-Schruppen nur in Ebenen:**
   - nur mit senkrechter Werkzeugachse und auf einem Rohteil
+  - „3D Teil“ nur bei einem Modell mit einem Körper; die Einfahr-Helix kann
+    bei „3D Feature“ etwas über den Bereich des Features hinausragen
   - Schaft- oder Torusfräser; ein Kugelfräser geht, lässt aber zwischen den
     Ebenen mehr stehen
   - von oben offene Taschen im Teil werden mitgeräumt (Einstieg von innen,

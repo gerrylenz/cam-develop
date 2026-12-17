@@ -91,6 +91,40 @@ pub(crate) fn left_on_part_mm(job: &ToolpathJobSpec, cleared: bool) -> f64 {
     step + allowance(job)
 }
 
+/// Extent of the body in `brep` (world) [mm].
+pub(crate) fn part_bounds(brep: &std::path::Path) -> Option<crate::geometry::bounding_box::Aabb> {
+    let tris = crate::cam::threed_finishing::top_map::brep_triangles(brep)?;
+    tris.iter().flatten().flatten().fold(None, |b: Option<crate::geometry::bounding_box::Aabb>, p| {
+        Some(b.map_or(crate::geometry::bounding_box::Aabb { min: *p, max: *p }, |b| crate::geometry::bounding_box::Aabb {
+            min: b.min.min(*p),
+            max: b.max.max(*p),
+        }))
+    })
+}
+
+/// Area and depth the operation asks for, in the job: `part` is the extent
+/// of the whole part, `limit` the depth below the stock top the cutter goes
+/// to at most [mm] (0: no limit).
+pub(crate) fn set_region(
+    job: &mut ToolpathJobSpec,
+    region: crate::cam::operations::RoughRegion,
+    part: Option<crate::geometry::bounding_box::Aabb>,
+    limit: f64,
+) {
+    job.feature_bound_region = region.is_feature_only(job.feature.kind);
+    if let Some(part) = part.filter(|_| region == crate::cam::operations::RoughRegion::Part) {
+        job.feature.bounds = Some(part);
+    }
+    let a = allowance(job);
+    if let (Some(b), Some(stock)) = (job.feature.bounds.as_mut(), job.stock_aabb) {
+        if limit > 0.0 {
+            // The last level lies the allowance above the floor.
+            b.min.z = b.min.z.max(stock.max.z - limit - a);
+            b.max.z = b.max.z.max(b.min.z);
+        }
+    }
+}
+
 /// Did the 3D roughing path clear every step (no note about pieces left)?
 pub(crate) fn steps_cleared(tp: &crate::cam::toolpath::Toolpath) -> bool {
     !tp.notes.iter().any(|n| crate::i18n::starts_with_key(n, "rough3d.steps_left"))
@@ -444,10 +478,10 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
     let mut j = job.clone();
     let mut centre_region = None;
     let (mut x0, mut y0, mut x1, mut y1) = (stock.min.x, stock.min.y, stock.max.x, stock.max.y);
-    // A free-form feature: only above it, one tool radius beyond its
-    // outline (accepted 2026-12-08); the rest of the stock is other
-    // features' (facing, contour).
-    if job.feature.kind == crate::cam::feature::FeatureKind::Freeform {
+    // Only the feature ([`set_region`]): above it, one tool radius beyond its
+    // extent (a free-form surface always, accepted 2026-12-08); the rest of
+    // the stock is other features' (facing, contour).
+    if job.feature_bound_region {
         let r = job.tool.diameter * 0.5;
         x0 = x0.max(fb.min.x - r);
         y0 = y0.max(fb.min.y - r);
@@ -457,6 +491,17 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
             return Err(ToolpathGenError::EmptyPath);
         }
         centre_region = Some(vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
+        // The levels lead one radius beyond the boundary themselves.
+        (x0, y0) = (x0.max(fb.min.x), y0.max(fb.min.y));
+        (x1, y1) = (x1.min(fb.max.x), y1.min(fb.max.y));
+        if x1 - x0 < 1e-3 || y1 - y0 < 1e-3 {
+            return Err(ToolpathGenError::EmptyPath);
+        }
+        // Their region is the boundary below, not the extent with its depth.
+        j.feature.bounds = Some(crate::geometry::bounding_box::Aabb {
+            min: DVec3::new(x0, y0, floor_z),
+            max: DVec3::new(x1, y1, floor_z),
+        });
     }
     j.feature.boundary_polyline = vec![
         DVec3::new(x0, y0, floor_z),
@@ -472,7 +517,9 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
     j.depth = 0.0;
     j.floor_allowance = a;
     j.finish = Default::default();
-    j.feature_bound_region = false;
+    // Without it the levels cleared the whole stock around a feature too
+    // (found 2026-12-17: only the steps between them kept to it).
+    j.feature_bound_region = job.feature_bound_region;
     j.approach = DVec3::Z;
     j.facing_obstacle_polys = polys;
     Ok(Prepared { job: j, coarse, steps, stock_top: stock.max.z, centre_region })

@@ -317,6 +317,9 @@ fn has_stock(s: &AppState, _: bool) -> Availability {
         Err(t!("commands.why.no_stock"))
     }
 }
+fn has_stock_and_features(s: &AppState, i: bool) -> Availability {
+    has_stock(s, i).and_then(|_| has_features(s, i))
+}
 fn has_any_path(s: &AppState, _: bool) -> Availability {
     if s.cam.active_toolpath.is_some() || !s.cam.toolpaths.is_empty() {
         Ok(())
@@ -1407,8 +1410,38 @@ fn r_strat_slot(s: &mut AppState, _: &mut CommandCtx) {
 fn r_strat_drill(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::Drilling);
 }
-/// 3D-Schruppen: the stock around the part in levels, allowance for the
-/// 3D finishing.
+/// 3D-Schruppen of the whole part: the stock around it in levels down to its
+/// lowest point; needs no marked feature.
+fn r_strat_rough3d_part(s: &mut AppState, _: &mut CommandCtx) {
+    if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
+        s.status = t!("commands.tool_table_error", e = e);
+        return;
+    }
+    s.meshes_dirty = true;
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let before = op_ids(s);
+    let several = s.document.as_ref().is_some_and(|d| d.bodies.len() > 1);
+    let planned = match s.cam.stock.clone() {
+        _ if several => Err(t!("rough3d.several_bodies").to_string()),
+        Some(stock) => s.cam_engine.plan_part_roughing(&tools, &stock),
+        None => Err(t!("commands.why.no_stock").to_string()),
+    };
+    match planned {
+        Ok(msg) => {
+            apply_formula_cuts_to_new(s, &before);
+            let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
+            s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+            s.status = t!("commands.strategy_planned", msg = msg);
+        }
+        Err(e) => {
+            let name = t!("rough3d.part_name");
+            s.show_notice(t!("commands.strategy_refused_title", strategy = name), e.clone());
+            s.status = format!("{name}: {e}");
+        }
+    }
+}
+/// 3D-Schruppen over the marked features only, allowance for the 3D
+/// finishing.
 fn r_strat_rough3d(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::ThreeDRoughing);
 }
@@ -2283,6 +2316,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.slot", StratSlot, None, feature_selected, r_strat_slot),
     cmd!("strat.drill", StratDrill, None, feature_selected, r_strat_drill),
     cmd!("strat.rough3d", Strat3D, None, feature_selected, r_strat_rough3d),
+    cmd!("strat.rough3d_part", Stock, None, has_stock_and_features, r_strat_rough3d_part),
     cmd!("strat.3d", Strat3D, None, feature_selected, r_strat_3d),
     cmd!("strat.chamfer", StratContour, None, feature_selected, r_strat_chamfer),
     cmd!("strat.thread", StratDrill, None, feature_selected, r_strat_thread),

@@ -4060,7 +4060,7 @@ fn rough3d_on_rounded_block_is_checked_and_exported() {
         .expect("a feature");
     s.cam_engine.operations.clear();
     s.cam_engine.select_feature_only(f.id);
-    run(&mut s, "strat.rough3d");
+    run(&mut s, "strat.rough3d_part");
     let op = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::ThreeDRoughing).cloned();
     let op = op.unwrap_or_else(|| panic!("no 3D roughing: {}", s.status));
     let tool = s.cam.tools[&op.tool_id.unwrap()].clone();
@@ -4133,7 +4133,7 @@ fn rough3d_clears_an_open_pocket_through_the_app() {
         .expect("a feature");
     s.cam_engine.operations.clear();
     s.cam_engine.select_feature_only(f.id);
-    run(&mut s, "strat.rough3d");
+    run(&mut s, "strat.rough3d_part");
     let op = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::ThreeDRoughing).cloned();
     let op = op.unwrap_or_else(|| panic!("no 3D roughing: {}", s.status));
     let tool = s.cam.tools[&op.tool_id.unwrap()].clone();
@@ -4162,6 +4162,112 @@ fn rough3d_clears_an_open_pocket_through_the_app() {
     run(&mut s, "export.program");
     let prog = std::fs::read_to_string(dir.path().join("rough3d_pocket.nc")).unwrap_or_else(|_| panic!("{}", s.status));
     assert!(prog.lines().filter(|l| l.starts_with("G1")).count() > 20, "{prog}");
+}
+
+/// The two tiles of the 3D roughing: „3D Feature“ clears only over the marked
+/// pocket, „3D Teil“ the whole stock without a marked feature; they stand side
+/// by side, the part first, both are exported; the depth limit holds.
+#[test]
+fn rough3d_clears_the_feature_or_the_whole_part() {
+    use crate::cam::operations::RoughRegion;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("pocket_block.step");
+    let block = Shape::box_from_corners(glam::DVec3::ZERO, glam::DVec3::new(80.0, 60.0, 25.0));
+    let pocket = Shape::box_from_corners(glam::DVec3::new(20.0, 15.0, 10.0), glam::DVec3::new(60.0, 45.0, 26.0)).fillet(4.0);
+    let shape: Shape = block.subtract(&pocket).into();
+    crate::cad::step_io::write_step(&shape, &step).unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).expect("import");
+    let mut s = AppState::new();
+    s.cam.tool_library = ToolLibrary::default();
+    s.scene = scene;
+    s.document = Some(doc);
+    let mut d = SaveTo(dir.path().join("two_tiles.nc"));
+    let mut run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut d, false));
+    run(&mut s, "feature.recognize");
+    run(&mut s, "stock.from_model");
+    let low = s.cam_engine.features.iter().filter_map(|f| f.bounds).map(|b| b.min.z).fold(f64::INFINITY, f64::min);
+    let stock = s.cam.stock.as_ref().unwrap().aabb;
+    // Inside the block: the pocket's extent.
+    let pocket = s
+        .cam_engine
+        .features
+        .iter()
+        .filter(|f| f.bounds.is_some_and(|b| b.min.z > low + 5.0 && b.max.x - b.min.x < 45.0 && b.max.x - b.min.x > 30.0))
+        .min_by(|a, b| a.bounds.unwrap().min.z.total_cmp(&b.bounds.unwrap().min.z))
+        .cloned()
+        .expect("the pocket");
+    let pb = pocket.bounds.unwrap();
+    s.cam_engine.operations.clear();
+    s.cam_engine.select_feature_only(pocket.id);
+    run(&mut s, "strat.rough3d");
+    let feature_op = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::ThreeDRoughing).map(|o| o.id).unwrap_or_else(|| panic!("{}", s.status));
+    assert_eq!(s.cam_engine.operation(feature_op).unwrap().rough_region, RoughRegion::Feature);
+    // The whole part: nothing marked.
+    s.cam_engine.clear_picks();
+    s.cam_engine.selected_feature = None;
+    s.cam_engine.selected_features.clear();
+    for _ in 0..2 {
+        run(&mut s, "strat.rough3d_part");
+    }
+    let parts: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.roughs_whole_part()).map(|o| (o.id, o.feature_id)).collect();
+    assert_eq!(parts.len(), 1, "planned twice, replaced: {}", s.status);
+    let (part_op, holder) = parts[0];
+    let pos = |s: &AppState, id| s.cam_engine.operation_order.iter().position(|o| *o == id).unwrap();
+    assert!(pos(&s, part_op) < pos(&s, feature_op), "the part is roughed first");
+    // Another strategy on the feature it hangs on leaves it.
+    s.cam_engine.select_feature_only(holder);
+    run(&mut s, "strat.contour");
+    run(&mut s, "strat.rough3d");
+    assert!(s.cam_engine.operation(part_op).is_some(), "{}", s.status);
+    s.cam_engine.operations.retain(|o| o.id == part_op || o.id == feature_op);
+    s.cam_engine.recompute_order();
+
+    let path = |s: &AppState, id| {
+        let op = s.cam_engine.operation(id).unwrap();
+        let r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
+        let tid = op.toolpath_id.unwrap_or_else(|| panic!("no path: {:?} / {}", op.strategy_notes, s.status));
+        let feeds: Vec<_> = s.cam.toolpaths[&tid].points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position).collect();
+        assert!(feeds.len() > 20);
+        let z = feeds.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        (feeds, r, z, op.floor_allowance)
+    };
+    let only = |s: &mut AppState, id| {
+        for o in s.cam_engine.operations.iter_mut() {
+            o.enabled = o.id == id;
+        }
+    };
+    // The feature alone, from the full stock.
+    only(&mut s, feature_op);
+    run(&mut s, "plan.toolpaths");
+    let (feeds, r, z, a) = path(&s, feature_op);
+    assert!(feeds.iter().all(|p| p.x > pb.min.x - 2.0 * r - 0.1 && p.x < pb.max.x + 2.0 * r + 0.1 && p.y > pb.min.y - 2.0 * r - 0.1 && p.y < pb.max.y + 2.0 * r + 0.1), "outside the pocket's area");
+    assert!((z - (pb.min.z + a)).abs() < 0.05, "deepest {z}, pocket floor {}", pb.min.z);
+    run(&mut s, "export.program");
+    assert!(dir.path().join("two_tiles.nc").is_file(), "{}", s.status);
+    std::fs::remove_file(dir.path().join("two_tiles.nc")).unwrap();
+    // The whole part, down to its lowest point.
+    only(&mut s, part_op);
+    run(&mut s, "plan.toolpaths");
+    let (feeds, r, z, a) = path(&s, part_op);
+    assert!((z - (low.max(stock.min.z) + a)).abs() < 0.05, "deepest {z}, part from {low}");
+    let reach = feeds.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+    assert!(reach < stock.min.x + r, "nothing cleared beside the part: {reach}");
+    run(&mut s, "export.program");
+    assert!(dir.path().join("two_tiles.nc").is_file(), "{}", s.status);
+    // Not deeper than the limit.
+    s.cam_engine.operation_mut(part_op).unwrap().rough_depth = 8.0;
+    run(&mut s, "plan.toolpaths");
+    let (_, _, z, _) = path(&s, part_op);
+    assert!((z - (stock.max.z - 8.0)).abs() < 0.05, "deepest {z}, limit {}", stock.max.z - 8.0);
+
+    // A project from before the choice keeps the whole stock.
+    let mut old = serde_json::to_value(s.cam_engine.operation(feature_op).unwrap()).unwrap();
+    old.as_object_mut().unwrap().retain(|k, _| !k.starts_with("rough_region") && !k.starts_with("rough_depth"));
+    let old: crate::cam::operations::CamOperation = serde_json::from_value(old).unwrap();
+    assert_eq!((old.rough_region, old.rough_depth), (RoughRegion::Auto, 0.0));
+    assert!(!old.rough_region.is_feature_only(pocket.kind));
+    assert!(old.rough_region.is_feature_only(crate::cam::feature::FeatureKind::Freeform));
 }
 
 /// 3D-Schlichten after 3D-Schruppen through the app: the rounded block
@@ -4215,7 +4321,7 @@ fn finish_after_rough3d(kind: &str, corner: f64) {
     s.cam_engine.operations.clear();
     // Roughed first (3D-Schruppen around the whole part), then finished.
     s.cam_engine.select_feature_only(low.id);
-    run(&mut s, "strat.rough3d");
+    run(&mut s, "strat.rough3d_part");
     for o in s.cam_engine.operations.iter_mut().filter(|o| o.kind == OperationKind::ThreeDRoughing) {
         o.stepdown = 1.0;
     }

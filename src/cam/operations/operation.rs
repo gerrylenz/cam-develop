@@ -278,6 +278,13 @@ pub struct CamOperation {
     /// Planfräsen: area it faces (default the whole stock top).
     #[serde(default)]
     pub face_region: FaceRegion,
+    /// 3D-Schruppen: the area it clears.
+    #[serde(default)]
+    pub rough_region: RoughRegion,
+    /// 3D-Schruppen: no deeper than this below the stock top [mm]; 0: down
+    /// to the lowest point of the feature / part.
+    #[serde(default)]
+    pub rough_depth: f64,
     /// Stock / adaptive clearing of a face: stop this far above the target
     /// plane [mm] — the finishing allowance a following Planfräsen takes.
     #[serde(default)]
@@ -447,6 +454,41 @@ impl FaceRegion {
     }
 }
 
+/// 3D-Schruppen: the area cleared (two tiles since 2026-12-17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RoughRegion {
+    /// Operations from before the choice, and every free-form surface: a
+    /// free-form feature only over itself, any other feature the whole stock
+    /// down to the feature's lowest point.
+    #[default]
+    Auto,
+    /// Over the feature, one tool radius beyond its extent.
+    Feature,
+    /// The whole stock around the part, down to the part's lowest point.
+    Part,
+}
+
+impl RoughRegion {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => t!("rough3d.region_auto"),
+            Self::Feature => t!("rough3d.region_feature"),
+            Self::Part => t!("rough3d.region_part"),
+        }
+    }
+
+    /// „Only the feature“ for a feature of this kind (a free-form surface is
+    /// cleared so without a choice).
+    pub fn feature_only(kind: crate::cam::feature::FeatureKind) -> Self {
+        if kind == crate::cam::feature::FeatureKind::Freeform { Self::Auto } else { Self::Feature }
+    }
+
+    /// Clears only over a feature of this kind.
+    pub fn is_feature_only(self, kind: crate::cam::feature::FeatureKind) -> bool {
+        self == Self::Feature || self == Self::feature_only(kind)
+    }
+}
+
 /// M73 — entry parameters of an operation. `None` = strategy default.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct EntryParams {
@@ -524,6 +566,11 @@ impl EntryParams {
 }
 
 impl CamOperation {
+    /// 3D-Schruppen of the whole part (no feature's own operation).
+    pub fn roughs_whole_part(&self) -> bool {
+        self.kind == OperationKind::ThreeDRoughing && self.rough_region == RoughRegion::Part
+    }
+
     pub fn base(
         id: OperationId,
         kind: OperationKind,
@@ -565,6 +612,8 @@ impl CamOperation {
             entry: EntryParams::default(),
             face_pattern: FacePattern::default(),
             face_region: FaceRegion::default(),
+            rough_region: RoughRegion::default(),
+            rough_depth: 0.0,
             floor_allowance: 0.0,
             finish: Default::default(),
             chamfer: Default::default(),

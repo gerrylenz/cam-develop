@@ -98,6 +98,8 @@ This page lists every limitation the code shows.
 - **2.5D toolpaths** plus 3D roughing and 3D finishing.
 - **3D roughing in levels only:**
   - vertical tool axis and a stock only
+  - "3D part" only for a model with one body; with "3D feature" the entry
+    helix can reach a little beyond the feature's area
   - end mill or bull nose; a ball nose works but leaves more between the
     levels
   - pockets open from above are cleared too (entry from inside, helix);
