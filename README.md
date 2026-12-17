@@ -65,7 +65,8 @@ lohnt.
   - Die Elemente werden zu geschlossenen Konturen verkettet; Lücken bis
     0,01 mm schließt das Programm.
   - Äußere Konturen werden Material, innere Durchbrüche. Ein Fenster zeigt
-    Größe, Teile und Durchbrüche und fragt nach der Dicke.
+    Größe, Teile und Durchbrüche und fragt nach der Dicke, beim Plasma nach
+    der Zeile der Schneidtabelle, mit der dann auch geplant wird.
   - Die Platte wird als STEP neben der DXF gespeichert und dann wie jedes
     STEP-Modell geladen.
 - **STL** (binär oder ASCII, in Millimetern):
@@ -461,7 +462,8 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 
 1. Prozesskarte links neben dem Ribbon → **Plasma**.
 2. **Setup → Plasma:** Schneidtabelle prüfen und das Material wählen.
-3. **Projekt → STEP / DXF öffnen…**: Bei einer DXF die Dicke angeben.
+3. **Projekt → STEP / DXF öffnen…**: Bei einer DXF das Blech aus der
+   Schneidtabelle wählen.
 4. **PLANEN:** **Vervielfältigen** (falls mehrere Teile), dann **Platte
    planen** und **Bahnen**.
 5. **SIMULATION** ansehen, dann **EXPORT:** Programm für QtPlasmaC

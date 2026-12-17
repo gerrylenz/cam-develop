@@ -1567,7 +1567,7 @@ impl CamApplication {
         match crate::cad::dxf::read_dxf(&path) {
             Ok(drawing) => {
                 let target_dir = crate::cad::dxf::plate_dir(&path);
-                self.state.dxf_import = Some(crate::app::state::DxfImport { path, drawing, target_dir });
+                self.state.dxf_import = Some(crate::app::state::DxfImport { path, drawing, target_dir, line: None });
             }
             Err(e) => {
                 self.state.status = t!("app.import_failed", message = &e);

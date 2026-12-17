@@ -785,6 +785,8 @@ relief_summary = "STL als Relief geladen ({why}): {triangles} Dreiecke, {x} × {
 failed = "STL nicht importiert: {e}"
 
 [dxf]
+chart_line = "Blech"
+chart_note = "Zeilen der Schneidtabelle. Mit der gewählten Zeile wird auch geplant. Andere Dicke: unter Setup → Plasma eine Zeile anlegen."
 unreadable = "DXF-Datei nicht lesbar: {e}"
 binary = "Binäre DXF-Dateien werden nicht unterstützt. Bitte im CAD-Programm als ASCII-DXF speichern."
 not_dxf = "Das ist keine DXF-Datei."

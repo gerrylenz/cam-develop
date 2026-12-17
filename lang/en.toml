@@ -785,6 +785,8 @@ relief_summary = "STL loaded as a relief ({why}): {triangles} triangles, {x} × 
 failed = "STL not imported: {e}"
 
 [dxf]
+chart_line = "Sheet"
+chart_note = "Lines of the cut chart. Planning uses the chosen line too. Another thickness: add a line under Setup → Plasma."
 unreadable = "DXF file not readable: {e}"
 binary = "Binary DXF files are not supported. Please save as ASCII DXF in the CAD program."
 not_dxf = "This is not a DXF file."

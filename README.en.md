@@ -68,7 +68,8 @@ find the project and tells me the work on it is worth continuing.
   - The elements are chained into closed contours; gaps up to 0.01 mm are
     closed.
   - Outer contours become material, inner ones openings. A window shows the
-    size, pieces and openings and asks for the thickness.
+    size, pieces and openings and asks for the thickness, under the plasma for
+    the line of the cut chart, which planning then uses too.
   - The plate is saved as STEP next to the DXF and then loaded like any STEP
     model.
 - **STL** (binary or ASCII, in millimetres):
@@ -452,7 +453,8 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 
 1. Process card left of the ribbon → **Plasma**.
 2. **Setup → Plasma:** check the cut chart and choose the material.
-3. **Project → Open STEP / DXF…**: for a DXF enter the thickness.
+3. **Project → Open STEP / DXF…**: for a DXF choose the sheet from
+   the cut chart.
 4. **PLAN:** **Copies** (for several parts), then **Plan the plate** and
    **Toolpaths**.
 5. Watch the **SIMULATION**, then **EXPORT:** write the program for

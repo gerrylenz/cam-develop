@@ -1282,6 +1282,9 @@ pub struct DxfImport {
     pub drawing: crate::cad::dxf::DxfDrawing,
     /// Where the plate STEP goes ([`crate::cad::dxf::plate_dir`]).
     pub target_dir: std::path::PathBuf,
+    /// Under the plasma: the cut chart line chosen for the plate (`None`:
+    /// the active one).
+    pub line: Option<usize>,
 }
 
 /// The question after importing a shaft: clamp it on the rotary axis?
