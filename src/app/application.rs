@@ -2384,14 +2384,7 @@ impl CamApplication {
                     self.state.chuck_align = false;
                 }
                 self.state.viewport.gizmo_origin = crate::app::chuck_align::gizmo_origin(&self.state);
-                // A clicked face on a machine with a chuck: the axis „4. Achse“
-                // would clamp (not while aligning the chuck or once mounted).
-                self.state.viewport.clamp_axis = (!self.state.chuck_align
-                    && self.state.cam.rotary_mount.is_none()
-                    && self.state.ribbon_tab == crate::app::state::RibbonTab::Vorbereiten
-                    && crate::app::commands::chuck_entered_ok(&self.state))
-                .then(|| crate::app::part_pose::clamp_axis_segment(&self.state))
-                .flatten();
+                self.state.viewport.clamp_axis = crate::app::part_pose::clamp_axis_in_view(&self.state);
                 self.state.viewport.gizmo_ring = crate::app::chuck_align::can_turn(&self.state);
                 // Rotary view: the chuck takes clicks and drags (not while aligning it).
                 self.state.viewport.chuck_object = (!self.state.chuck_align

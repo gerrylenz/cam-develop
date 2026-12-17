@@ -3698,6 +3698,26 @@ fn the_clicked_face_chooses_the_clamping_axis() {
     assert!(c.clamped_face && (c.dir - DVec3::Y).length() < 1e-6, "{c:?}");
     let (a, b, clamped) = crate::app::part_pose::clamp_axis_segment(&s).unwrap();
     assert!(clamped && a.y > b.y, "drawn from the clamped face: {a:?} → {b:?}");
+    // Drawn only while the chuck is: not before it stands there, not hidden,
+    // not taken off the table.
+    let drawn = |s: &AppState| crate::app::part_pose::clamp_axis_in_view(s).is_some();
+    s.ribbon_tab = crate::app::state::RibbonTab::Vorbereiten;
+    assert!(!drawn(&s), "no chuck in the scene yet");
+    s.cam.sync_chuck_object(&mut s.scene);
+    assert!(drawn(&s), "chuck on the table");
+    let id = s.cam.chuck_object_id().unwrap();
+    s.scene.set_visible(id, false).unwrap();
+    assert!(!drawn(&s), "chuck hidden");
+    let put = |s: &mut AppState, on_table: bool| {
+        if let RotaryConfig::Configured(a) = &mut s.cam.tool_library.machine.kinematics.rotary {
+            a.chuck = Some(RotaryChuck { on_table, ..chuck });
+        }
+        s.cam.sync_chuck_object(&mut s.scene);
+    };
+    put(&mut s, false);
+    assert!(!drawn(&s), "chuck taken off the table");
+    put(&mut s, true);
+    assert!(drawn(&s), "chuck back on the table");
     // „Andere Seite“ does not apply: the clicked face is the clamped end.
     for flip in [false, true] {
         let (change, _) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, flip).unwrap();

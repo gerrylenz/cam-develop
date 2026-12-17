@@ -133,6 +133,21 @@ pub fn selected_clamp_axis(state: &AppState) -> Option<ClampAxis> {
     Some(ClampAxis { point, dir: n, clamped_face: true })
 }
 
+/// The clamping axis the viewport draws now: the one „4. Achse“ would clamp
+/// by the clicked face — only with the chuck in view (taken off the table or
+/// hidden, nothing clamps there), in „Vorbereiten“, not while aligning the
+/// chuck or once the part is mounted.
+pub fn clamp_axis_in_view(state: &AppState) -> Option<(DVec3, DVec3, bool)> {
+    let chuck_in_view = state.cam.chuck_object_id().and_then(|id| state.scene.get(id)).is_some_and(|o| o.visible);
+    (chuck_in_view
+        && !state.chuck_align
+        && state.cam.rotary_mount.is_none()
+        && state.ribbon_tab == crate::app::state::RibbonTab::Vorbereiten
+        && crate::app::commands::chuck_entered_ok(state))
+    .then(|| clamp_axis_segment(state))
+    .flatten()
+}
+
 /// The clamping axis to show in the viewport: a segment through the part
 /// along the axis (a little beyond it) and whether its first end is the
 /// clamped one. A plane face: the line through the middle of the part's
