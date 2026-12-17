@@ -312,7 +312,9 @@ be edited, excluded or added by hand in the browser.
   the ribbon shows only the commands for the plasma cutter.
 - **Cut chart** (Setup → Plasma): per material the thickness, kerf, feed,
   pierce height, pierce delay, cut height and current. Planning uses the
-  marked row.
+  marked row. If its thickness does not fit the part, the program warns when
+  nesting and when planning, and likewise if the sheet was nested for another
+  kerf. It computes no paths until that is put right.
 - **Plate planning:** the program sections the plate at half its height and
   so finds outlines and holes.
   - The path is offset by half the kerf, so the part keeps its size.

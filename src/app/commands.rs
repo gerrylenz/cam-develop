@@ -732,7 +732,7 @@ pub(crate) fn ensure_torch(s: &mut AppState) -> Result<u32, String> {
     let tube = s.document.as_ref().and_then(|d| s.cam.plasma_tube(&s.scene, d));
     s.cam.tool_library.machine.plasma.part_thickness = match tube {
         Some(t) => t.wall(),
-        None => s.document.as_ref().and_then(|_| stock_aabb_from_model(s)).map(|b| b.size().z).filter(|z| *z > 1e-6),
+        None => plate_thicknesses(s).into_iter().reduce(f64::max),
     };
     let settings = s.cam.tool_library.machine.plasma.clone();
     let kerf = settings.material().map_or(1.0, |m| m.kerf);
@@ -757,6 +757,16 @@ pub(crate) fn ensure_torch(s: &mut AppState) -> Result<u32, String> {
     s.cam.sync_tools_from_library(&mut s.scene).map_err(|e| t!("commands.tool_table_error", e = e))?;
     s.meshes_dirty = true;
     Ok(number)
+}
+
+/// Thickness of each body of the model, lying as a plate [mm].
+fn plate_thicknesses(s: &AppState) -> Vec<f64> {
+    s.model_object_ids()
+        .into_iter()
+        .filter_map(|id| crate::cam::CamSession::union_cad_aabb(&s.scene, &[id]))
+        .map(|b| b.size().z)
+        .filter(|z| *z > 1e-6)
+        .collect()
 }
 
 fn plan_plasma(s: &mut AppState) -> String {
@@ -921,7 +931,68 @@ fn plan_plasma(s: &mut AppState) -> String {
     if let Some(n) = note {
         msg.push_str(&format!(" · {n}"));
     }
+    let warnings = plasma_chart_warnings(s, &settings, &plates);
+    if !warnings.is_empty() {
+        msg.push_str(&format!(" · ⚠ {}", plasma_chart_notice(s, warnings)));
+    }
     msg
+}
+
+/// The warnings in the notice window, with what follows from them: no paths.
+/// Returns the line for the status.
+fn plasma_chart_notice(s: &mut AppState, mut warnings: Vec<String>) -> String {
+    warnings.push(t!("plasma.chart_no_paths").into());
+    s.show_notice(t!("plasma.chart_title"), warnings.join("\n\n"));
+    t!("plasma.chart_status").into()
+}
+
+/// Why no plasma path may be made now (the cut chart line is for another
+/// thickness, the sheet was laid out for another kerf).
+fn plasma_paths_refused(s: &AppState) -> Vec<String> {
+    let settings = &s.cam.tool_library.machine.plasma;
+    let mut plates = Vec::new();
+    if let Some(doc) = s.document.as_ref().filter(|d| d.bodies.len() > 1 && s.cam.rotary_mount.is_none()) {
+        let breps = crate::cam::session::body_breps(Some(doc), &s.scene);
+        plates = doc.bodies.iter().filter_map(|b| breps.map.get(&b.id)).map(|p| crate::cam::plasma::plate_of(p)).collect();
+    }
+    plasma_chart_warnings(s, settings, &plates)
+}
+
+/// What does not fit the active cut chart line: the part's thickness, and a
+/// sheet laid out for another kerf.
+fn plasma_chart_warnings(
+    s: &AppState,
+    settings: &crate::cam::plasma::PlasmaSettings,
+    plates: &[Vec<crate::cam::plasma::PlateContour>],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(m) = settings.material() else { return out };
+    let tube = s.document.as_ref().and_then(|d| s.cam.plasma_tube(&s.scene, d));
+    let thick = match tube {
+        Some(t) => t.round.map(|r| r.wall).into_iter().chain(t.sides.iter().map(|x| x.wall)).collect(),
+        None => plate_thicknesses(s),
+    };
+    if let Some(mut w) = thick.into_iter().find_map(|t| settings.thickness_warning(t)) {
+        if plates.len() > 1 {
+            w.push(' ');
+            w.push_str(&t!("plasma.chart_line_nest_again"));
+        }
+        out.push(w);
+    }
+    // The kerf of the layout, known while the sheet is loaded from it; else
+    // only plates too close for the kerf show it.
+    let laid_out = s.sheet_kerf.as_ref().filter(|(p, _)| s.last_path.as_ref() == Some(p)).map(|k| k.1);
+    match laid_out {
+        Some(k) if plates.len() > 1 && (k - m.kerf).abs() > 1e-6 => {
+            out.push(t!("plasma.nested_for_kerf", was = format!("{k:.2}"), now = format!("{:.2}", m.kerf)).into());
+        }
+        Some(_) => {}
+        None if plates.len() > 1 && settings.copies <= 1 => {
+            out.extend((0..plates.len()).find_map(|i| crate::cam::shared_cuts::group_of(plates, i, settings, m).err()));
+        }
+        None => {}
+    }
+    out
 }
 
 /// The picked faces (clicked, or of the picked features) in the world:
@@ -1157,6 +1228,16 @@ fn r_plan_toolpaths(s: &mut AppState, _: &mut CommandCtx) {
     if s.cam.is_plasma() {
         if let Err(e) = ensure_torch(s) {
             s.status = e;
+            return;
+        }
+        // No cut with the values for another sheet: no paths, and those
+        // from before are outdated.
+        let refused = plasma_paths_refused(s);
+        if !refused.is_empty() {
+            for id in s.cam_engine.operations.iter().map(|o| o.id).collect::<Vec<_>>() {
+                s.invalidate_path(id);
+            }
+            s.status = plasma_chart_notice(s, refused);
             return;
         }
     }

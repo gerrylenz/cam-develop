@@ -173,6 +173,9 @@ pub struct AppState {
     /// The sheet of a laid out STEP being imported: its size and the corner
     /// of the plates on it [mm].
     pub pending_sheet: Option<(std::path::PathBuf, glam::DVec2, glam::DVec2)>,
+    /// The sheet loaded from the layout with shared cuts and the kerf [mm]
+    /// its parts lie apart.
+    pub sheet_kerf: Option<(std::path::PathBuf, f64)>,
     /// Plasma: plan the sheet again with its paths (copies changed).
     pub plasma_replan: bool,
     /// Rohteil-Dialog: last values (kept over a restart) and the open dialog.
@@ -260,6 +263,7 @@ impl AppState {
             plasma_copies_open: false,
             plasma_nest: Default::default(),
             pending_sheet: None,
+            sheet_kerf: None,
             plasma_replan: false,
             stock_spec: crate::cam::stock_spec::StockSpec::default(),
             stock_dialog: None,

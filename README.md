@@ -315,7 +315,10 @@ anlegen.
   Plasma zeigt das Ribbon nur die Befehle für den Plasmaschneider.
 - **Schneidtabelle** (Setup → Plasma): je Material Dicke, Schnittspalt,
   Vorschub, Einstechhöhe, Einstechzeit, Schnitthöhe und Strom. Geplant wird
-  mit der markierten Zeile.
+  mit der markierten Zeile. Passt deren Dicke nicht zum Teil, warnt das
+  Programm beim Verschachteln und beim Planen, ebenso wenn die Tafel für einen
+  anderen Schnittspalt verschachtelt wurde. Bahnen berechnet es dann erst,
+  wenn das behoben ist.
 - **Plattenplanung:** Ein Querschnitt in halber Plattenhöhe liefert die
   Außenkonturen und Löcher.
   - Die Bahn wird um den halben Schnittspalt versetzt, sodass das Teil maßhaltig

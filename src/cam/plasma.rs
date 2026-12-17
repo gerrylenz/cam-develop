@@ -75,6 +75,22 @@ pub struct PlasmaMaterial {
     pub rules: CutRules,
 }
 
+impl PlasmaMaterial {
+    /// The cut chart line is for another sheet than one `part` [mm] thick.
+    pub fn other_thickness(&self, part: f64) -> bool {
+        (part - self.thickness).abs() > 0.3
+    }
+
+    /// No path with the values for another sheet (wrong feed, current and
+    /// kerf).
+    fn fits(&self, part: f64) -> Result<(), String> {
+        if !self.other_thickness(part) {
+            return Ok(());
+        }
+        Err(t!("plasma.thickness_differs", part = format!("{part:.2}"), mat = format!("{:.2}", self.thickness), name = self.name.clone()).into())
+    }
+}
+
 /// Where the torch runs slower than the cut feed, with the THC off there
 /// (the arc voltage rises with a slower torch, the THC would dive). A speed
 /// of 100 % is a rule switched off; where rules meet, the slowest counts.
@@ -518,6 +534,7 @@ fn round_tube_toolpath(
     tube: &PlasmaTube,
     t: RoundTube,
 ) -> Result<Toolpath, String> {
+    m.fits(t.wall)?;
     let (ax, r) = (tube.axis, t.mid());
     let (mut holes, shaped_end) = round_openings(brep, &ax, &t)?;
     if let Some(key) = s.contour {
@@ -576,9 +593,6 @@ fn round_tube_toolpath(
     }
     if let Some(c) = tube_jaw_conflict(brep, tube, s, m)? {
         notes.insert(0, tube_jaw_note(&c, tube.clamp_len));
-    }
-    if (t.wall - m.thickness).abs() > 0.3 {
-        notes.push(t!("plasma.thickness_differs", part = format!("{:.2}", t.wall), mat = format!("{:.2}", m.thickness), name = m.name.clone()).into());
     }
     tp.notes = notes;
     Ok(tp)
@@ -649,6 +663,28 @@ impl Default for PlasmaSettings {
 impl PlasmaSettings {
     pub fn material(&self) -> Option<&PlasmaMaterial> {
         self.materials.get(self.active).or(self.materials.first())
+    }
+
+    /// The warning when the active cut chart line is for another thickness
+    /// than `part` [mm]: feed, current and kerf are then wrong. Names a line
+    /// that fits, when there is one.
+    pub fn thickness_warning(&self, part: f64) -> Option<String> {
+        let m = self.material().filter(|m| m.other_thickness(part))?;
+        let mut out: String = t!(
+            "plasma.chart_line_differs",
+            part = format!("{part:.2}"),
+            mat = format!("{:.2}", m.thickness),
+            name = m.name.clone(),
+            feed = format!("{:.0}", m.feed),
+            kerf = format!("{:.2}", m.kerf)
+        )
+        .into();
+        out.push(' ');
+        out.push_str(&match self.materials.iter().find(|o| !o.other_thickness(part)) {
+            Some(o) => t!("plasma.chart_line_fits", name = o.name.clone()).to_string(),
+            None => t!("plasma.chart_line_missing", part = format!("{part:.2}")).to_string(),
+        });
+        Some(out)
     }
 
     /// Between nested parts [mm]: the web, at least room for a lead of one
@@ -1856,6 +1892,7 @@ pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::
         return Err(t!("plasma.not_a_tube").into());
     }
     let (lo, hi) = crate::cad::occt_cyl::brep_certified_aabb(brep).ok_or_else(|| t!("plasma.no_brep").to_string())?;
+    m.fits(hi.z - lo.z)?;
     let zm = (lo.z + hi.z) * 0.5;
     let polys = section_polylines(brep, zm)?;
     let contours = plate_contours(&polys);
@@ -1889,10 +1926,6 @@ pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::
     let h = PlasmaHeights { top, cut_z: lo.z - THROUGH_MM, clearance: top + job.clearance.max(1.0) };
     let mut tp = cuts_toolpath(id, &format!("{} · {}", t!("operations.kind.plasma"), m.name), &cuts, h);
     tp.notes = notes;
-    let thick = hi.z - lo.z;
-    if (thick - m.thickness).abs() > 0.3 {
-        tp.notes.push(t!("plasma.thickness_differs", part = format!("{thick:.2}"), mat = format!("{:.2}", m.thickness), name = m.name.clone()).into());
-    }
     Ok(tp)
 }
 
@@ -1925,7 +1958,6 @@ fn tube_toolpath(
     };
     let mut pts: Vec<ToolpathPoint> = Vec::new();
     let mut notes = Vec::new();
-    let mut walls = Vec::new();
     let mut prev_o: Option<DVec3> = None;
     for (theta, side) in sides {
         let o = side.normal;
@@ -1938,6 +1970,7 @@ fn tube_toolpath(
         if holes.is_empty() {
             continue;
         }
+        m.fits(side.wall)?;
         let theta = theta + 360.0 * turns_into(tube.limits_deg, theta, theta)?;
         let (cuts, more) = plan_cuts(&holes, s, m);
         notes.extend(more);
@@ -1964,7 +1997,6 @@ fn tube_toolpath(
         }
         pts.extend(side_pts);
         prev_o = Some(o);
-        walls.push(side.wall);
     }
     if pts.is_empty() {
         if s.contour.is_some() && notes.is_empty() {
@@ -1987,9 +2019,6 @@ fn tube_toolpath(
         notes.insert(0, tube_jaw_note(&c, tube.clamp_len));
     }
     tp.notes = notes;
-    if let Some(w) = walls.iter().copied().find(|w| (w - m.thickness).abs() > 0.3) {
-        tp.notes.push(t!("plasma.thickness_differs", part = format!("{w:.2}"), mat = format!("{:.2}", m.thickness), name = m.name.clone()).into());
-    }
     Ok(tp)
 }
 

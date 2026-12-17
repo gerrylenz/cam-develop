@@ -280,6 +280,8 @@ impl NestWindow {
 pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Option<PathBuf> {
     if let Some((path, size, corner)) = state.plasma_nest.poll() {
         state.pending_sheet = Some((path.clone(), size, corner));
+        let w = &state.plasma_nest;
+        state.sheet_kerf = w.result.as_ref().filter(|r| r.0.shared > 0.0).map(|_| (path.clone(), w.kerf));
         // One sheet, each part once as it lies there.
         state.plasma_nest.open = false;
         return Some(path);
@@ -379,6 +381,15 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         let mixed = w.mixed();
         if let Some((lo, hi)) = mixed {
             ui.colored_label(egui::Color32::from_rgb(220, 160, 40), t!("plasma.nest.mixed", lo = format!("{lo:.2}"), hi = format!("{hi:.2}")));
+        }
+        // The layout depends on the kerf: a cut chart line for this sheet first.
+        let thick = w.rows.first().filter(|_| mixed.is_none()).map(|r| r.plate.thickness);
+        if let Some(m) = thick.and_then(|t| state.cam.tool_library.machine.plasma.thickness_warning(t)) {
+            ui.colored_label(egui::Color32::from_rgb(220, 160, 40), format!("⚠ {m} {}", t!("plasma.chart_line_before_nest")));
+        }
+        // Laid out for another kerf: no longer right.
+        if !busy && (w.kerf - kerf).abs() > 1e-9 {
+            w.result = None;
         }
         let any = w.rows.iter().any(|r| r.count > 0);
         ui.horizontal(|ui| {
@@ -597,14 +608,24 @@ mod tests {
             assert!(report.hits.is_empty(), "{}: {}: {:?}", o.name, report.summary(), report.hits);
         }
         crate::app::commands::build_program(&mut s, false).unwrap();
-        s.cam.tool_library.machine.plasma.materials[0].kerf = 1.6;
-        crate::ui::setup_window::library_changed(&mut s);
+        // Nothing to warn of: 5 mm plates, the chart line for 5 mm, its kerf.
+        assert!(s.error.is_none(), "{:?}", s.error);
+        // Another kerf, smaller or larger than laid out for: said when
+        // planning, also when the layout's kerf is no longer known (larger).
+        for (kerf, known) in [(0.8, true), (1.6, true), (1.6, false)] {
+            s.cam.tool_library.machine.plasma.materials[0].kerf = kerf;
+            crate::ui::setup_window::library_changed(&mut s);
+            s.last_path = Some(path.clone());
+            s.sheet_kerf = known.then(|| (path.clone(), 1.0));
+            s.error = None;
+            run(&mut s, "plan.auto");
+            let said = s.error.clone().unwrap_or_default();
+            assert!(said.contains(&format!("{kerf:.2} mm")) && s.status.contains('⚠'), "{kerf} {known}: {said}");
+        }
         run(&mut s, "plan.auto");
         run(&mut s, "plan.toolpaths");
-        let refused = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_none()).count();
-        assert_eq!(refused, 6, "{}", s.status);
-        // The program holds the holes only (the export names what is missing).
-        let g = crate::app::commands::build_program(&mut s, false).unwrap();
-        assert_eq!(g.matches("M3 $0 S1").count(), 6);
+        // No path at all, the holes' neither: the sheet is laid out again.
+        assert!(s.cam_engine.operations.iter().all(|o| o.toolpath_id.is_none()), "{}", s.status);
+        assert!(crate::app::commands::build_program(&mut s, false).is_err());
     }
 }

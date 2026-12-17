@@ -3747,6 +3747,34 @@ fn plasma_nozzle_stands_over_the_real_plate() {
         s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
         let m = s.cam.tool_library.machine.plasma.material().unwrap().clone();
         assert!((m.thickness - 5.0).abs() < 1e-9);
+        // Planning warns of the chart line for another sheet.
+        crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        let said = s.error.take().unwrap_or_default();
+        assert!(s.show_error_modal && said.contains(&format!("{thick:.2} mm")) && said.contains("5.00 mm"), "{said}");
+        // A line that fits is named; chosen, the warning is gone.
+        let fits = crate::cam::plasma::PlasmaMaterial { name: "passt".into(), thickness: thick, ..m.clone() };
+        let paths = |s: &mut AppState| {
+            crate::app::commands::run("plan.toolpaths", s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+            s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).count()
+        };
+        // No paths with it, asked for by the command or any other way.
+        assert_eq!(paths(&mut s), 0, "{}", s.status);
+        assert!(s.error.take().is_some_and(|e| e.contains("keine Bahnen")) && s.cam.toolpaths.is_empty());
+        let _ = s.cam.generate_planned_toolpaths_ex(&mut s.cam_engine, &mut s.scene, s.document.as_ref());
+        assert!(s.cam.toolpaths.is_empty());
+        s.cam.tool_library.machine.plasma.materials.push(fits);
+        assert!(s.cam.tool_library.machine.plasma.thickness_warning(thick).unwrap().contains("passt"));
+        s.cam.tool_library.machine.plasma.active = 1;
+        crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        assert!(s.error.is_none(), "{:?}", s.error);
+        // Paths now; back on the wrong line they go when computed again.
+        assert_eq!(paths(&mut s), 3, "{}", s.status);
+        s.cam.tool_library.machine.plasma.active = 0;
+        assert_eq!(paths(&mut s), 0, "{}", s.status);
+        assert!(s.cam.toolpaths.is_empty(), "the old ones are gone");
+        assert!(crate::app::commands::build_program(&mut s, false).is_err());
+        s.error = None;
+        s.cam.tool_library.machine.plasma.active = 1;
         for cmd in ["plan.auto", "plan.toolpaths"] {
             crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
         }
