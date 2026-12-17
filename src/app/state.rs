@@ -79,7 +79,7 @@ pub struct AppState {
     pub cam_engine: CamEngine,
     pub viewport: Viewport,
     pub last_path: Option<PathBuf>,
-    /// Put an imported part on the middle of the table (XY), after the
+    /// Put an imported part on the middle of the table, after the
     /// feature recognition (Setup → Lage beim Import).
     pub place_on_table_on_import: bool,
     /// Pose the model was imported with (file → model coordinates).
@@ -1095,8 +1095,10 @@ impl AppState {
     }
 
     /// After a STEP import (recognition done, in file coordinates): the
-    /// part's XY centre onto the middle of the table — part, features and
-    /// work offsets move together, Z stays. Returns the status line
+    /// part's XY centre onto the middle of the table and its underside onto
+    /// the table top (many files have their zero on the part's top: it stood
+    /// in the table until a stock was made) — part, features and work offsets
+    /// move together. Returns the status line
     /// (`None`: switched off, nothing to move, or already in the middle).
     pub fn place_model_on_table(&mut self) -> Option<String> {
         if !self.place_on_table_on_import {
@@ -1107,17 +1109,24 @@ impl AppState {
         let table = crate::cam::machine::default_machine_table_aabb();
         let (c, t) = ((bb.min + bb.max) * 0.5, self.cam.placement_centre());
         let (dx, dy) = (t.x - c.x, t.y - c.y);
-        if dx.abs() < 1e-6 && dy.abs() < 1e-6 {
+        // A stock is laid onto the table itself and takes the part along; the
+        // rotary axis carries its part; the plasma cutter has no table.
+        let dz = if self.cam.stock.is_some() || self.cam.is_plasma() || self.cam.held_on_axis(&self.cam_engine) {
+            0.0
+        } else {
+            self.cam.stock_floor_z() - bb.min.z
+        };
+        if dx.abs() < 1e-6 && dy.abs() < 1e-6 && dz.abs() < 1e-6 {
             return None;
         }
-        self.move_model_xy(dx, dy);
+        self.move_model(glam::dvec3(dx, dy, dz));
         let (sx, sy) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
         let (tx, ty) = (table.max.x - table.min.x, table.max.y - table.min.y);
         // The plasma cutter has no table: the part goes onto the machine zero.
         if self.cam.is_plasma() {
             return Some(t!("state.placed_zero", dx = format!("{dx:+.1}"), dy = format!("{dy:+.1}")));
         }
-        let mut msg = t!("state.placed_center", dx = format!("{dx:+.1}"), dy = format!("{dy:+.1}"));
+        let mut msg = t!("state.placed_center", dx = format!("{dx:+.1}"), dy = format!("{dy:+.1}"), dz = format!("{dz:+.1}"));
         if sx > tx + 1e-6 || sy > ty + 1e-6 {
             msg.push_str(&t!(
                 "state.larger_than_table",

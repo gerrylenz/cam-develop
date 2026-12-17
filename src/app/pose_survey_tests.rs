@@ -4128,3 +4128,32 @@ fn the_facets_of_an_stl_dome_are_one_free_form_feature() {
     assert!(crown < 0.1, "{crown:.3} above the crown");
     assert!(export_program(&mut s).is_some(), "{}", s.status);
 }
+
+/// The dome plate's file has its zero on the plate's top (underside at
+/// Z -10): the imported part stood 10 mm in the table until a stock was made.
+/// It lies on the table top; with the import placement off, or
+/// under the plasma its height stays the file's.
+#[test]
+fn an_imported_part_lies_on_the_table_without_a_stock() {
+    let stl = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/stl/platte_kuppe.stl");
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("kuppe.step");
+    crate::cad::stl::stl_to_step(&stl, &step).unwrap();
+    let part = |s: &AppState| crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+    let mut s = load(&step, None).unwrap();
+    assert!(s.cam.stock.is_none());
+    assert!(part(&s).min.z.abs() < 1e-6 && (part(&s).max.z - 11.5).abs() < 1e-3, "{:?}", part(&s));
+    assert!((s.cam_engine.workpiece_z - 10.0).abs() < 1e-6);
+    // A stock flush underneath leaves it there.
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    assert!(part(&s).min.z.abs() < 1e-6, "{:?}", part(&s));
+    type Prep = fn(&mut AppState);
+    let stays: [(&str, Prep); 2] = [
+        ("placement off", |s| s.place_on_table_on_import = false),
+        ("plasma", |s| s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma),
+    ];
+    for (what, prep) in stays {
+        let s = load_with(&step, None, prep).unwrap();
+        assert!((part(&s).min.z + 10.0).abs() < 1e-6, "{what}: {:?}", part(&s));
+    }
+}

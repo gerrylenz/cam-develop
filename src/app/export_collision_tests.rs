@@ -2157,9 +2157,10 @@ fn threads_from_nist_step_files() {
     assert_eq!(op.thread.resolve(&site).map(|r| r.designation()), Ok("M3".to_string()));
 }
 
-/// Import placement: the part's XY centre onto the table middle after the
-/// recognition — features (with their STEP threads) and the work offset
-/// move along, Z stays; switched off nothing moves.
+/// Import placement: the part's XY centre onto the table middle, its
+/// underside onto the table top, after the recognition — features (with
+/// their STEP threads) and the work offset move along; switched off nothing
+/// moves.
 #[test]
 fn import_places_the_part_on_the_table_middle() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/nist/nist_ctc_04_asme1_ap242-e1.stp");
@@ -2184,7 +2185,8 @@ fn import_places_the_part_on_the_table_middle() {
             eprintln!("{msg:?} shift {shift:?}");
             let c = (bb.min + bb.max) * 0.5;
             assert!(c.x.abs() < 1e-6 && c.y.abs() < 1e-6, "{c:?}");
-            assert!((bb.min.z - bb0.min.z).abs() < 1e-9 && (bb.max.z - bb0.max.z).abs() < 1e-9);
+            assert!(bb.min.z.abs() < 1e-9, "underside on the table top: {}", bb.min.z);
+            assert!((s.cam_engine.workpiece_z - shift.z).abs() < 1e-9);
             assert!(msg.as_deref().is_some_and(|m| m.starts_with("Auf Tischmitte gesetzt")), "{msg:?}");
             assert!(shift.length() > 100.0, "the NIST part lies off the origin");
         } else {

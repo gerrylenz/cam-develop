@@ -3410,16 +3410,20 @@ impl CamSession {
         self.translate_stock(scene, glam::dvec3(dx, dy, 0.0));
     }
 
+    /// Held on the rotary axis: the axis carries the part, not the table.
+    pub fn held_on_axis(&self, engine: &CamEngine) -> bool {
+        self.rotary_mount.is_some()
+            || (matches!(engine.machine_kinematics.rotary, crate::cam::machine_kinematics::RotaryConfig::Configured(_))
+                && !engine.machine_kinematics.part_off_axis)
+    }
+
     /// The table stands fixed, its top at Z 0; the stock lies on it — on
     /// the sacrificial plate when there is one. A stock that does not: the
     /// whole workpiece (part, features, work offsets, stock) moves by the
     /// difference in Z, its paths are dropped (they were made for the old
     /// place). Not on the rotary axis (the chuck holds it). Returns the move.
     pub fn seat_on_table(&mut self, engine: &mut CamEngine, scene: &mut Scene) -> Option<f64> {
-        // Held on the rotary axis: the axis carries it, not the table.
-        let on_axis = matches!(engine.machine_kinematics.rotary, crate::cam::machine_kinematics::RotaryConfig::Configured(_))
-            && !engine.machine_kinematics.part_off_axis;
-        if self.rotary_mount.is_some() || on_axis {
+        if self.held_on_axis(engine) {
             return None;
         }
         let dz = self.stock_floor_z() - self.stock.as_ref()?.aabb.min.z;
