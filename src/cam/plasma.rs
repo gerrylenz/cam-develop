@@ -791,6 +791,14 @@ impl ContourItem {
         it
     }
 
+    /// A flat face (world centre `c`, normal `n`) is the top or underside of
+    /// the plate this contour is cut from (not a pocket's floor in it).
+    pub fn is_plate_face(&self, c: DVec3, n: DVec3) -> bool {
+        self.round.is_none()
+            && n.normalize_or_zero().dot(self.key.normal).abs() > 0.99
+            && ((c - self.origin).dot(self.key.normal).abs() - self.half_depth).abs() < 0.05
+    }
+
     /// How far a face (world centre `c`, normal `n`) lies from this contour
     /// when it is one of its walls: across the cut plane, within the
     /// thickness; 0 inside a hole (a bore's centre lies on its axis).

@@ -3488,7 +3488,7 @@ fn plasma_plate_is_planned_cut_and_written() {
 
 /// 2026-12-13: faces picked before „Planen“ under the plasma plan only the
 /// contours they bound — a bore's wall its hole, a side wall the outline;
-/// a face that bounds none (the top) plans every contour, and says so.
+/// the top face the whole plate.
 #[test]
 fn plasma_plans_the_picked_contours() {
     use crate::cad::geometry::CadSurfaceKind as K;
@@ -3512,7 +3512,7 @@ fn plasma_plans_the_picked_contours() {
     assert_eq!(plan(&mut s, vec![bore, wall]), [true, false], "{}", s.status);
     let top = face(&s, &|f| f.surface_kind == K::Plane && f.normal.z > 0.9);
     assert_eq!(plan(&mut s, vec![top]), [true, true, false], "{}", s.status);
-    assert!(s.status.contains("keine Kontur"), "{}", s.status);
+    assert!(s.status.contains("3 von 3"), "{}", s.status);
     // Nothing picked: every contour — also with a stale mark list left
     // without its primary (the tree's „Auswahl aufheben“ cleared only that).
     let any = s.cam_engine.features[0].id;
@@ -3530,6 +3530,74 @@ fn plasma_plans_the_picked_contours() {
     crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
     let ops = &s.cam_engine.operations;
     assert!(ops[0].toolpath_id.is_none() && ops[1].toolpath_id.is_some() && ops[2].toolpath_id.is_some(), "{}", s.status);
+}
+
+/// 2026-12-17: a rubber band round several plates plans every contour of
+/// the plates wholly inside it, outlines too (seen from above their walls
+/// are edge-on and only hole walls and top faces are picked); a band round
+/// one plate that plate, one round a hole only the hole.
+#[test]
+fn plasma_band_round_several_plates_plans_their_outlines() {
+    use crate::viewport::navigation::StandardView;
+    use crate::viewport::viewport::features_in_band;
+    use glam::DVec3;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("platten.step");
+    let plates: Vec<Shape> = (0..3)
+        .map(|k| {
+            let x = k as f64 * 120.0;
+            let body: Shape = Shape::box_from_corners(DVec3::new(x, 0.0, 0.0), DVec3::new(x + 100.0, 60.0, 5.0));
+            [30.0, 70.0].iter().fold(body, |b, h| b.subtract(&Shape::cylinder(DVec3::new(x + h, 30.0, -1.0), 8.0, DVec3::Z, 8.0)).into())
+        })
+        .collect();
+    Shape::write_all_step(&plates, &step).unwrap();
+    let mut s = AppState::default();
+    let importer = crate::cad::step_importer::StepImporter::new(crate::cad::kernel::OcctKernel::new());
+    let (doc, scene) = importer.import(&step, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+    let run = |s: &mut AppState, cmd: &str| {
+        crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    };
+    run(&mut s, "feature.recognize");
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let scene = s.scene.clone();
+    s.viewport.fit_scene(&scene);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 800.0));
+    let persp = matches!(s.viewport.camera.projection, crate::renderer::camera::Projection::Perspective);
+    let dist = s.viewport.camera.distance();
+    let mut found = Vec::new();
+    for view in [None, Some(StandardView::Top)] {
+        if let Some(v) = view {
+            s.viewport.camera.set_standard_view(v, dist);
+        }
+        let vp = s.viewport.camera.view_proj(1.0);
+        let round = |lo: DVec3, hi: DVec3| {
+            let pts: Vec<egui::Pos2> = (0..8)
+                .filter_map(|i| {
+                    let p = DVec3::new(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z });
+                    crate::viewport::overlays::project(vp, p, rect)
+                })
+                .collect();
+            egui::Rect::from_points(&pts)
+        };
+        let bands = [
+            rect,
+            round(DVec3::new(-2.0, -2.0, 0.0), DVec3::new(102.0, 62.0, 5.0)),
+            round(DVec3::new(21.0, 21.0, 5.0), DVec3::new(39.0, 39.0, 5.0)),
+        ];
+        for band in bands {
+            let picks = features_in_band(&s.scene, &s.cam_engine, vp, persp, DVec3::Z, rect, band);
+            let names: Vec<_> = picks.iter().map(|(id, f)| format!("{} {}", s.cam_engine.feature(*id).unwrap().name, f.len())).collect();
+            s.apply_box_pick(&picks, false);
+            run(&mut s, "plan.auto");
+            let holes = s.cam_engine.operations.iter().filter(|o| o.plasma_contour.unwrap().hole).count();
+            eprintln!("{view:?} {names:?} -> {}", s.status);
+            found.push((holes, s.cam_engine.operations.len() - holes));
+        }
+    }
+    assert_eq!(found, [(6, 3), (2, 1), (1, 0), (6, 3), (2, 1), (1, 0)]);
 }
 
 /// 2026-12-12: three copies of the plate with a web: the stock (the sheet)

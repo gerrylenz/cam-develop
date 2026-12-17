@@ -806,14 +806,26 @@ fn plan_plasma(s: &mut AppState) -> String {
         planned.sort_by_key(|(f, _)| std::cmp::Reverse(depth[body_of(f)]));
     }
     drop(breps);
-    // Faces picked: only the contours they bound (the nearest one each).
+    // Faces picked: only the contours they bound (the nearest one each); a
+    // plate's top or underside stands for the whole plate (a rubber band
+    // round it picks that face, its outer walls are hardly seen).
     let mut note: Option<String> = None;
     let faces = picked_faces_world(s);
     if !faces.is_empty() {
         const TOL: f64 = 1.0;
         let all = planned.iter().filter(|p| p.1.is_some()).count();
         let mut keep = vec![false; planned.len()];
-        for (c, n) in &faces {
+        for (body, c, n) in &faces {
+            if tube.is_none() {
+                let target = targets.iter().find(|t| t.0 == *body).map(|t| t.1);
+                let of_plate = |p: &(crate::scene::object_id::FeatureId, Option<crate::cam::plasma::ContourItem>)| Some(p.0) == target;
+                if planned.iter().any(|p| of_plate(p) && p.1.as_ref().is_some_and(|i| i.is_plate_face(*c, *n))) {
+                    for (k, p) in planned.iter().enumerate() {
+                        keep[k] |= of_plate(p);
+                    }
+                    continue;
+                }
+            }
             let best = planned
                 .iter()
                 .enumerate()
@@ -906,8 +918,8 @@ fn plan_plasma(s: &mut AppState) -> String {
 }
 
 /// The picked faces (clicked, or of the picked features) in the world:
-/// centre and normal.
-fn picked_faces_world(s: &AppState) -> Vec<(glam::DVec3, glam::DVec3)> {
+/// body, centre and normal.
+fn picked_faces_world(s: &AppState) -> Vec<(crate::scene::object_id::BodyId, glam::DVec3, glam::DVec3)> {
     let Some(doc) = s.document.as_ref() else { return Vec::new() };
     let mut ids = s.cam_engine.selected_face_ids.clone();
     // A marked feature with faces of its own picked (the rubber band's side
@@ -943,7 +955,7 @@ fn picked_faces_world(s: &AppState) -> Vec<(glam::DVec3, glam::DVec3)> {
                 }
                 _ => f.center,
             };
-            out.push((w.transform_point3(at), w.transform_vector3(f.normal)));
+            out.push((b.id, w.transform_point3(at), w.transform_vector3(f.normal)));
         }
     }
     out
