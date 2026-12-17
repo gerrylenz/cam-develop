@@ -63,6 +63,11 @@ pub struct CamEngine {
     /// are ([`crate::cam::planning::relief_detail`]).
     #[serde(skip)]
     pub reliefs: crate::cam::planning::relief_detail::Reliefs,
+    /// The chuck the part is clamped in, as it stands: the planning of work
+    /// about the rotary axis picks tools whose holder passes it. Set by the
+    /// app before planning.
+    #[serde(skip)]
+    pub chuck_outline: Option<crate::cam::holder_room::ChuckOutline>,
     /// XY move of the model on the table since its import (table middle +
     /// drags) — stored in a project so loading puts the part back there.
     #[serde(skip)]
@@ -961,11 +966,14 @@ impl CamEngine {
                             Ok(())
                         }
                     })
-                    .and_then(|_| self.wrap_job(feat, stock).map(|_| ()));
-                if let Err(e) = fit {
-                    refused.push(format!("{}: {e}", feat.name));
-                    continue;
-                }
+                    .and_then(|_| self.wrap_job(feat, stock));
+                let job = match fit {
+                    Ok(j) => j,
+                    Err(e) => {
+                        refused.push(format!("{}: {e}", feat.name));
+                        continue;
+                    }
+                };
                 // A mantle open at an end: the tool may be wider than it is long,
                 // not wider than the shaft.
                 let width = match feat.wrap.as_ref() {
@@ -973,13 +981,18 @@ impl CamEngine {
                     _ => feat.dimensions.primary.min(feat.dimensions.secondary),
                 };
                 let depth = feat.dimensions.depth;
+                let span = stock.map(|s| stock_along(s, &job.axis));
+                let room = crate::cam::holder_room::Obstacles::new(&job, self.chuck_outline.as_ref(), span, crate::cam::holder_room::outline_span(&job));
+                let held = |t: &CuttingToolSpec| room.cleared_by(t, &crate::cam::holder_room::mantle_tips(&job, 0.5 * t.diameter, span));
                 let tool = tools
                     .iter()
                     .filter(|t| t.kind.normalize(t.corner_radius) == crate::cam::tool::ToolKind::EndMill)
                     .filter(|t| t.diameter <= width + 1e-6 && t.reach_depth() + 1e-6 >= depth)
-                    // Same Ø: the lowest T number.
-                    .max_by(|a, b| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0)));
-                let Some(tool) = tool else {
+                    .map(|t| (t, held(t)))
+                    // One whose holder passes chuck and stock first; same Ø:
+                    // the lowest T number.
+                    .max_by(|(a, ha), (b, hb)| ha.cmp(hb).then(a.diameter.total_cmp(&b.diameter)).then(b.id.0.cmp(&a.id.0)));
+                let Some((tool, held)) = tool else {
                     refused.push(format!(
                         "{}: {}",
                         feat.name,
@@ -988,10 +1001,12 @@ impl CamEngine {
                     continue;
                 };
                 let tid = tool.id;
+                let tight = (!held).then(|| t!("wrap.holder_tight", tool = tool.name));
                 let oid = self.add_operation(fid, strategy, Some(tid), setup);
                 // The spindle axis: the rotary axis turns each point under it.
                 if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
                     op.approach = up.normalize();
+                    op.strategy_notes.extend(tight);
                 }
                 created += 1;
             }
@@ -1010,8 +1025,12 @@ impl CamEngine {
                     }
                     self.wrap_job(feat, stock)
                 });
-                let field = job.and_then(|j| crate::cam::turning::Field::new(&j).map_err(|_| t!("strategy.turning.no_profile").to_string()));
-                let field = match field {
+                let field = job.and_then(|j| {
+                    let f = crate::cam::turning::Field::new(&j).map_err(|_| t!("strategy.turning.no_profile").to_string())?;
+                    let room = crate::cam::holder_room::Obstacles::new(&j, self.chuck_outline.as_ref(), stock.map(|s| stock_along(s, &j.axis)), f.span());
+                    Ok((f, room))
+                });
+                let (field, room) = match field {
                     Ok(f) => f,
                     Err(e) => {
                         refused.push(format!("{}: {e}", feat.name));
@@ -1019,7 +1038,7 @@ impl CamEngine {
                     }
                 };
                 let name = feat.name.clone();
-                let (rough, finish) = crate::cam::turning::pick_tools(&field, tools);
+                let (rough, finish) = crate::cam::turning::pick_tools(&field, &room, tools);
                 let Some(rough) = rough else {
                     refused.push(format!("{name}: {}", t!("turning.no_rough_tool")));
                     continue;
@@ -1029,8 +1048,10 @@ impl CamEngine {
                         refused.push(format!("{name}: {}", t!("turning.no_finish_tool")));
                         continue;
                     };
-                    let oid = self.add_operation(fid, strategy, Some(tool.id), setup);
+                    let tight = (!tool.1).then(|| t!("wrap.holder_tight", tool = tool.0.name));
+                    let oid = self.add_operation(fid, strategy, Some(tool.0.id), setup);
                     if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                        op.strategy_notes.extend(tight);
                         let d = crate::cam::operations::turning_defaults(op.id, fid, rf);
                         (op.name, op.rough_finish, op.stepdown, op.stepover, op.floor_allowance) = (d.name, d.rough_finish, d.stepdown, d.stepover, d.floor_allowance);
                         op.approach = up.normalize();
@@ -1657,11 +1678,7 @@ impl CamEngine {
             _ => crate::cam::wrap::MaterialMap::for_feature(&geom, &axis, 30.0, |o, d| s.ray_solid_interval(o, d).map(|(_, t1)| t1)),
         });
         let cleared = self.mantle_cut_before(feature);
-        let stock_span = geom.mantle.and(stock).map(|s| {
-            let at = |p: DVec3| (p - point).dot(dir);
-            let (a, b) = (at(s.aabb.min), at(s.aabb.max));
-            (a.min(b), a.max(b))
-        });
+        let stock_span = geom.mantle.and(stock).map(|s| stock_along(s, &axis));
         Ok(crate::cam::wrap::WrapJob { geom, axis, stock_radius, limits_deg, material, stock_span, cleared, turned: None })
     }
 
@@ -2217,6 +2234,13 @@ pub(crate) fn face_is_outermost_with_stock(
         any = true;
     }
     any
+}
+
+/// The stock's stretch along a rotary axis [mm].
+fn stock_along(s: &StockBox, axis: &crate::cam::wrap::WrapAxis) -> (f64, f64) {
+    let at = |p: DVec3| (p - axis.point).dot(axis.dir);
+    let (a, b) = (at(s.aabb.min), at(s.aabb.max));
+    (a.min(b), a.max(b))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

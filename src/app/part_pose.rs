@@ -413,6 +413,7 @@ pub fn plan_mantles(state: &mut AppState, tools: &[crate::cam::tool::CuttingTool
         .into_iter()
         .filter_map(|s| faces.iter().find(|f| (f.0 - s.radius).abs() < 1e-3).map(|f| (s, f.1, f.2)))
         .collect();
+    state.cam_engine.chuck_outline = state.cam.chuck_outline(&state.scene);
     state.cam_engine.plan_mantles(tools, &stock, &found, &axis)
 }
 
@@ -557,6 +558,7 @@ pub fn turned_part(state: &AppState) -> Result<TurnedPart, String> {
 pub fn plan_turning(state: &mut AppState, tools: &[crate::cam::tool::CuttingToolSpec]) -> Result<String, String> {
     let stock = state.cam.stock.clone().ok_or(t!("commands.why.no_stock"))?;
     let part = turned_part(state)?;
+    state.cam_engine.chuck_outline = state.cam.chuck_outline(&state.scene);
     state.cam_engine.plan_turned(tools, &stock, &part.profile, part.band, part.free, &part.axis, part.body, part.face)
 }
 

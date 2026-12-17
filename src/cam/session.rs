@@ -4134,6 +4134,25 @@ impl CamSession {
             .unwrap_or(0.5 * m.chuck.chuck_d)
     }
 
+    /// The chuck with its jaws as they stand about the rotary axis, when the
+    /// part is clamped in it: the shown model and the boxes entered for body
+    /// and jaws (the export checks both; a box counts with its corner, the
+    /// tool goes round it).
+    pub fn chuck_outline(&self, scene: &Scene) -> Option<crate::cam::holder_room::ChuckOutline> {
+        use crate::cam::holder_room::ChuckOutline;
+        let m = self.rotary_mount?;
+        let tris = self.chuck_mesh_id.and_then(|id| scene.render_meshes.get(&id)).into_iter().flat_map(|mesh| {
+            mesh.indices.chunks_exact(3).filter_map(|t| {
+                let p = |i: u32| mesh.vertices.get(i as usize).copied();
+                Some([p(t[0])?, p(t[1])?, p(t[2])?])
+            })
+        });
+        let mut out = ChuckOutline::from_triangles(m.jaw_end(), m.axis, tris);
+        let c = &m.chuck;
+        out.steps.push((-c.jaw_len - c.body_len, 0.0, 0.5 * c.chuck_d * std::f64::consts::SQRT_2));
+        Some(out)
+    }
+
     /// Under the plasma, a tube clamped so that an opening lies in (or too
     /// close to) the jaws: the warning with the clamping length to use.
     pub fn tube_jaw_warning(&self, scene: &Scene, doc: &CadDocument) -> Option<String> {

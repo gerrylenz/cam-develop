@@ -4042,3 +4042,50 @@ fn the_rotary_axis_takes_no_feature_of_a_part_on_the_table() {
     assert!(op.tool_id.is_some(), "a cutter fits beside it: {:?}", op.strategy_notes);
     assert!(op.toolpath_id.is_none() && op.strategy_notes.iter().any(|n| n.contains("stehendem Material")), "{:?}", op.strategy_notes);
 }
+
+/// 2026-12-16: work about the rotary axis takes a tool whose holder passes
+/// the chuck and the stock beside the cut (was: the lowest T number of the
+/// largest Ø, the export then refused the path); without one the operation
+/// says so.
+#[test]
+fn rotary_work_takes_a_tool_whose_holder_passes_the_chuck() {
+    use crate::cam::tool::ToolKind;
+    let run = |s: &mut AppState, cmd: &str| crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    // (T, kind, Ø, flutes, overall): 15 mm are clamped, the rest stands out.
+    let short = [(11, ToolKind::EndMill, 12.0, 20.0, 45.0), (3, ToolKind::EndMill, 3.0, 9.0, 29.0), (61, ToolKind::BallMill, 6.0, 32.0, 60.0)];
+    let long = [(18, ToolKind::EndMill, 3.0, 10.0, 50.0), (43, ToolKind::EndMill, 12.0, 26.0, 83.0)];
+    let with = |tools: &[(u32, ToolKind, f64, f64, f64)]| {
+        let mut s = baluster_mounted();
+        let lib = &mut s.cam.tool_library;
+        let base = lib.tools.iter().find(|t| t.kind == ToolKind::EndMill).expect("end mill").clone();
+        lib.tools = tools
+            .iter()
+            .map(|&(n, kind, d, flutes, overall)| {
+                let mut t = base.clone();
+                (t.number, t.name, t.kind, t.diameter, t.flute_length, t.overall_length) = (n, format!("T{n}"), kind, d, flutes, overall);
+                (t.stickout, t.shank_diameter, t.corner_radius) = (0.0, 0.0, if kind == ToolKind::BallMill { 0.5 * d } else { 0.0 });
+                t
+            })
+            .collect();
+        s
+    };
+    let picked = |s: &AppState| -> Vec<Option<u32>> {
+        let order = s.cam_engine.operation_order.iter().filter_map(|id| s.cam_engine.operation(*id));
+        order.map(|o| o.tool_id.and_then(|t| s.cam.tools[&t].pocket)).collect()
+    };
+    let tight = |s: &AppState| s.cam_engine.operations.iter().filter(|o| o.strategy_notes.iter().any(|n| n.contains("Auskragung in der Tabelle"))).count();
+
+    let all: Vec<_> = short.iter().chain(&long).copied().collect();
+    for (cmd, want) in [("strat.turning", vec![Some(43), Some(61)]), ("strat.mantle", vec![Some(11), Some(11), Some(11), Some(18)])] {
+        let mut s = with(&all);
+        run(&mut s, cmd);
+        assert_eq!(picked(&s), want, "{cmd}: {}", s.status);
+        assert_eq!(tight(&s), 0, "{cmd}");
+        run(&mut s, "plan.toolpaths");
+        assert!(export_program(&mut s).is_some(), "{cmd}: {}", s.status);
+    }
+    let mut s = with(&short);
+    run(&mut s, "strat.turning");
+    assert_eq!(picked(&s), [Some(11), Some(61)]);
+    assert_eq!(tight(&s), 1, "the roughing says that its holder is too close");
+}

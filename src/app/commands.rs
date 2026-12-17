@@ -1018,6 +1018,7 @@ fn plan_wrapped_features(
         }
     };
     let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
+    s.cam_engine.chuck_outline = s.cam.chuck_outline(&s.scene);
     let msg = s.cam_engine.run_scoped_plan_ex(
         tools,
         s.cam.wcs_origin,
@@ -1157,6 +1158,7 @@ pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind)
     let origin = s.cam.wcs_origin;
     let before = op_ids(s);
     let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
+    s.cam_engine.chuck_outline = s.cam.chuck_outline(&s.scene);
     let msg = s.cam_engine.run_scoped_plan_ex(
         &tools,
         origin,

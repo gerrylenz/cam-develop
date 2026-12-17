@@ -245,6 +245,19 @@ impl Field {
         Ok(Self { u0: lo, part, stock, round, top })
     }
 
+    /// The field's ends along the axis.
+    pub fn span(&self) -> (f64, f64) {
+        (self.u0, self.u(self.part.len().saturating_sub(1)))
+    }
+
+    /// Lowest tips every few millimetres (place along the axis, radius), the
+    /// outermost ones included.
+    pub fn tip_points(&self, c: Cutter, a: f64) -> Vec<(f64, f64)> {
+        let all: Vec<(f64, f64)> = self.tips(c, a).into_iter().enumerate().filter(|t| t.1.is_finite()).map(|(i, t)| (self.u(i), t)).collect();
+        let k = (1.0 / DU).round().max(1.0) as usize;
+        all.iter().step_by(k).chain(all.last()).copied().collect()
+    }
+
     fn u(&self, i: usize) -> f64 {
         self.u0 + i as f64 * DU
     }
@@ -404,8 +417,32 @@ impl Field {
 /// mill) of a profile: each must reach — flutes (neck) and shank beside the
 /// tool, the holder above it within its stickout. Roughing: the largest;
 /// finishing: the largest leaving on average at most 0.1 mm on the round
-/// stretches, else the smallest; same Ø: the lowest T number.
-pub fn pick_tools<'a>(f: &Field, tools: &'a [crate::cam::tool::CuttingToolSpec]) -> (Option<&'a crate::cam::tool::CuttingToolSpec>, Option<&'a crate::cam::tool::CuttingToolSpec>) {
+/// stretches, else the smallest; same Ø: the lowest T number. Those whose
+/// holder passes `room` (chuck, stock beside the cut) come first; `false`
+/// beside a tool: none does.
+pub fn pick_tools<'a>(f: &Field, room: &crate::cam::holder_room::Obstacles, tools: &'a [crate::cam::tool::CuttingToolSpec]) -> (Option<Pick<'a>>, Option<Pick<'a>>) {
+    let passes = |t: &crate::cam::tool::CuttingToolSpec, a: f64| Cutter::of(t).is_some_and(|c| room.cleared_by(t, &f.tip_points(c, a)));
+    let (rough, finish) = pick_reaching(f, tools);
+    let sure = |p: Option<&'a crate::cam::tool::CuttingToolSpec>, a: f64| p.filter(|t| passes(t, a)).map(|t| (t, true));
+    let (r, e) = (sure(rough, DEFAULT_ALLOWANCE_MM), sure(finish, 0.0));
+    if r.is_some() && e.is_some() {
+        return (r, e);
+    }
+    let among = |a: f64| -> Vec<&'a crate::cam::tool::CuttingToolSpec> { tools.iter().filter(|t| passes(t, a)).collect() };
+    (
+        r.or_else(|| pick_reaching(f, among(DEFAULT_ALLOWANCE_MM)).0.map(|t| (t, true))).or(rough.map(|t| (t, false))),
+        e.or_else(|| pick_reaching(f, among(0.0)).1.map(|t| (t, true))).or(finish.map(|t| (t, false))),
+    )
+}
+
+/// A tool, and whether its holder passes chuck and stock.
+pub type Pick<'a> = (&'a crate::cam::tool::CuttingToolSpec, bool);
+
+fn pick_reaching<'a>(
+    f: &Field,
+    tools: impl IntoIterator<Item = &'a crate::cam::tool::CuttingToolSpec>,
+) -> (Option<&'a crate::cam::tool::CuttingToolSpec>, Option<&'a crate::cam::tool::CuttingToolSpec>) {
+    let tools: Vec<&'a crate::cam::tool::CuttingToolSpec> = tools.into_iter().collect();
     use crate::cam::tool::ToolKind as K;
     let reaches = |t: &crate::cam::tool::CuttingToolSpec, c: Cutter, a: f64| {
         let shank = t.mount.as_ref().map_or(0.0, |m| 0.5 * m.shank_diameter).max(c.r);
@@ -417,11 +454,13 @@ pub fn pick_tools<'a>(f: &Field, tools: &'a [crate::cam::tool::CuttingToolSpec])
     let better = |a: &&crate::cam::tool::CuttingToolSpec, b: &&crate::cam::tool::CuttingToolSpec| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0));
     let rough = tools
         .iter()
+        .copied()
         .filter(|t| matches!(t.kind.normalize(t.corner_radius), K::EndMill | K::BullNose) && t.diameter <= 16.0 + 1e-6)
         .filter(|t| Cutter::of(t).is_some_and(|c| reaches(t, c, DEFAULT_ALLOWANCE_MM)))
         .max_by(better);
-    let balls: Vec<(&crate::cam::tool::CuttingToolSpec, f64)> = tools
+    let balls: Vec<(&'a crate::cam::tool::CuttingToolSpec, f64)> = tools
         .iter()
+        .copied()
         .filter(|t| t.kind.normalize(t.corner_radius) == K::BallMill)
         .filter_map(|t| Cutter::of(t).filter(|c| reaches(t, *c, 0.0)).map(|c| (t, f.left_and_reach(c, 0.0, c.r).0)))
         .collect();

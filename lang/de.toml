@@ -2941,6 +2941,7 @@ wrong_feature = "Abwickeln nur an einem abgewickelten Feature (Nut/Tasche im Wel
 no_outline = "Abwickeln: abgewickelter Umriss fehlt"
 
 [wrap]
+holder_tight = "Halter von {tool} kommt Futter, Backen oder stehendem Rohmaterial zu nahe, kein passendes Werkzeug mit mehr Auskragung in der Tabelle — der Export wird voraussichtlich gesperrt"
 axis_travel = "Abwickeln: die Bahn braucht {need}° Drehung, mehr als der Weg der Drehachse"
 no_axis = "Abwickeln: keine Drehachse für die Bahn (Maschine mit Drehachse und bekanntem Achsmittelpunkt nötig)"
 no_rotary = "Abwickeln braucht eine konfigurierte Drehachse"

@@ -2941,6 +2941,7 @@ wrong_feature = "Wrapping only on a wrapped feature (groove/pocket in a shaft ma
 no_outline = "Wrapping: unrolled outline missing"
 
 [wrap]
+holder_tight = "The holder of {tool} comes too close to chuck, jaws or standing stock, no suitable tool with more stickout in the table — the export will probably be refused"
 axis_travel = "Wrapping: the path needs {need}° of turn, more than the rotary axis travels"
 no_axis = "Wrapping: no rotary axis for the path (needs a machine with a rotary axis whose centre is known)"
 no_rotary = "Wrapping needs a configured rotary axis"

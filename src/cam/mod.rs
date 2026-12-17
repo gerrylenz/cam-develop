@@ -331,6 +331,7 @@ pub mod rest_motion_check;
 pub mod confirmation;
 pub mod sacrificial_plate;
 pub mod turning;
+pub mod holder_room;
 pub mod wrap;
 pub mod linuxcnc_post;
 pub mod safety_overlay;
