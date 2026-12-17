@@ -12,6 +12,7 @@ pub mod adaptive_rest_mesh;
 pub mod chamfer;
 pub mod nest;
 pub mod plasma;
+pub mod shared_cuts;
 pub mod chuck_model;
 pub mod engraving_tool;
 pub mod collision;

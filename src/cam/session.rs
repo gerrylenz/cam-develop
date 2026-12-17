@@ -1965,9 +1965,18 @@ impl CamSession {
                 });
                 job.relief = Some(tris.clone());
             }
+            // Every plate on the plasma sheet: those a kerf apart share cuts.
+            let plasma = jobs.iter().any(|j| j.operation_kind == crate::cam::operations::OperationKind::PlasmaCutting);
+            let plates = if plasma && self.rotary_mount.is_none() && doc.bodies.len() > 1 {
+                doc.bodies.iter().filter_map(|b| body_brep.get(&b.id)).map(|p| crate::cam::plasma::plate_of(p)).collect()
+            } else {
+                Vec::new()
+            };
+            let plates = std::sync::Arc::new(plates);
             for job in &mut jobs {
                 if job.operation_kind == crate::cam::operations::OperationKind::PlasmaCutting {
                     let mut settings = self.tool_library.machine.plasma.clone();
+                    settings.plates = plates.clone();
                     // Clamped on the rotary axis: a tube, cut side by side.
                     settings.tube = self.plasma_tube(scene, doc);
                     settings.on_axis = self.rotary_mount.is_some();

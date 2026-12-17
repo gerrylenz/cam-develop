@@ -115,7 +115,7 @@ impl CutRules {
     /// `cut` split where a rule begins or ends, and per point the speed
     /// (share of the feed) of the move that ends there. `close`: how far
     /// along `cut` the contour closes [mm].
-    fn apply(&self, cut: Vec<DVec2>, close: f64, kerf: f64) -> (Vec<DVec2>, Vec<f64>) {
+    pub(crate) fn apply(&self, cut: Vec<DVec2>, close: f64, kerf: f64) -> (Vec<DVec2>, Vec<f64>) {
         let share = |pct: f64| pct.clamp(10.0, 100.0) / 100.0;
         let mut s = vec![0.0; cut.len()];
         for i in 1..cut.len() {
@@ -275,6 +275,10 @@ pub struct PlasmaSettings {
     /// The one contour to cut (set per operation by the session; not saved).
     #[serde(skip)]
     pub contour: Option<PlasmaContour>,
+    /// Every plate on the sheet, when there are several (set by the session):
+    /// plates a kerf apart share their cuts ([`crate::cam::shared_cuts`]).
+    #[serde(skip)]
+    pub plates: std::sync::Arc<Vec<Vec<PlateContour>>>,
 }
 
 /// Who moves Z while a tube is cut. QtPlasmaC has a tube mode since LinuxCNC
@@ -627,6 +631,7 @@ impl Default for PlasmaSettings {
             tube_program: TubeProgram::default(),
             on_axis: false,
             contour: None,
+            plates: Default::default(),
         }
     }
 }
@@ -689,7 +694,7 @@ impl PlasmaSettings {
 }
 
 /// A closed contour of the plate (XY, closed: last = first), outline or hole.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlateContour {
     pub points: Vec<DVec2>,
     /// Nesting depth: even = outline, odd = hole.
@@ -1179,7 +1184,7 @@ fn plan_one(c: &PlateContour, s: &PlasmaSettings, m: &PlasmaMaterial, half: f64)
     }
     let delta = if hole { -half } else { half };
     let rings = crate::cam::toolpath_gen::adaptive::offset(&[ring], delta, true);
-    let Some(mut path) = rings
+    let Some(path) = rings
         .into_iter()
         .max_by(|a, b| signed_area_xy(a).abs().total_cmp(&signed_area_xy(b).abs()))
         .filter(|r| r.len() >= 3)
@@ -1187,6 +1192,24 @@ fn plan_one(c: &PlateContour, s: &PlasmaSettings, m: &PlasmaMaterial, half: f64)
     else {
         return Err(t!("plasma.hole_too_small", d = format!("{size:.2}"), kerf = format!("{:.2}", m.kerf)).into());
     };
+    cut_ring(path, hole, is_round(&c.points).then_some(c.points.as_slice()), size, s, m, None)
+}
+
+/// May the torch, its middle at a point, cut with its edge this far away [mm]?
+pub(crate) type Free<'a> = &'a dyn Fn(DVec2, f64) -> bool;
+
+/// The cut along the torch path `path` (a ring, not closed): direction, start,
+/// leads. `round`: the points of a round contour. `free`: leads only where it
+/// says so (other parts about), else on the longest straight piece.
+pub(crate) fn cut_ring(
+    mut path: Vec<DVec2>,
+    hole: bool,
+    round: Option<&[DVec2]>,
+    size: f64,
+    s: &PlasmaSettings,
+    m: &PlasmaMaterial,
+    free: Option<Free>,
+) -> Result<PlasmaCut, String> {
     // Outlines clockwise, holes counter-clockwise: scrap on the left.
     let ccw = signed_area(&path) > 0.0;
     if hole != ccw {
@@ -1194,15 +1217,40 @@ fn plan_one(c: &PlateContour, s: &PlasmaSettings, m: &PlasmaMaterial, half: f64)
     }
     // Start: middle of the longest segment (lead-in on a straight piece).
     let n = path.len();
-    let k = (0..n).max_by(|&a, &b| path[a].distance(path[(a + 1) % n]).total_cmp(&path[b].distance(path[(b + 1) % n]))).unwrap();
-    let start = (path[k] + path[(k + 1) % n]) * 0.5;
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| path[b].distance(path[(b + 1) % n]).total_cmp(&path[a].distance(path[(a + 1) % n])));
+    let mut s = std::borrow::Cow::Borrowed(s);
+    let (mut k, mut at) = (order[0], 0.5);
+    if let Some(free) = free {
+        let half = 0.5 * m.kerf - 0.05;
+        let found = [1.0, 0.6, 0.3, 0.0].into_iter().find_map(|f| {
+            let (r, q) = (s.lead_in.max(0.0) * f, s.lead_out.max(0.0) * f);
+            order.iter().take(60).find_map(|&k| {
+                let (a, b) = (path[k], path[(k + 1) % n]);
+                let t = (b - a).normalize_or_zero();
+                [0.5, 0.25, 0.75, 0.1, 0.9].into_iter().find(|x| {
+                    let start = a.lerp(b, *x);
+                    let into = quarter_arc_in(start, t, r);
+                    (f == 0.0 || free(into[0], 0.9 * m.kerf))
+                        && into.iter().chain(&quarter_arc_out(start, t, q)).all(|p| free(*p, half))
+                })
+                .map(|x| (k, x, r, q))
+            })
+        });
+        let (r, q);
+        (k, at, r, q) = found.unwrap_or((order[0], 0.5, 0.0, 0.0));
+        let s = s.to_mut();
+        (s.lead_in, s.lead_out) = (r, q);
+    }
+    let s = s.as_ref();
+    let start = path[k].lerp(path[(k + 1) % n], at);
     let mut contour = vec![start];
     contour.extend((1..=n).map(|j| path[(k + j) % n]));
     contour.push(start);
     contour.dedup_by(|a, b| a.distance(*b) < 1e-9);
 
     let tangent = (contour[1] - start).normalize_or_zero();
-    let small = hole && size <= s.hole_diameter + 1e-9 && is_round(&c.points);
+    let small = hole && size <= s.hole_diameter + 1e-9 && round.is_some();
     // Lead-in radius: in a hole the pierce point must stay well inside it.
     let poly = &contour;
     let mut r = s.lead_in.max(0.0);
@@ -1217,10 +1265,10 @@ fn plan_one(c: &PlateContour, s: &PlasmaSettings, m: &PlasmaMaterial, half: f64)
     }
     let lead_in = if r > 0.0 {
         quarter_arc_in(start, tangent, r)
-    } else if hole && is_round(&c.points) {
+    } else if let Some(points) = round.filter(|_| hole) {
         // A small round hole: pierced in its middle, a half circle onto the
         // contour (it meets it along the cut).
-        let mid = c.points[..c.points.len() - 1].iter().copied().sum::<DVec2>() / (c.points.len() - 1) as f64;
+        let mid = points[..points.len() - 1].iter().copied().sum::<DVec2>() / (points.len() - 1) as f64;
         let arc = half_circle_in(mid, start, tangent);
         if contains(poly, arc[0]) && dist_to(poly, arc[0]) >= m.kerf && arc[..arc.len() - 1].iter().all(|q| contains(poly, *q)) {
             arc
@@ -1329,11 +1377,11 @@ fn along(path: &[DVec2], len: f64) -> Vec<DVec2> {
     out
 }
 
-fn perimeter(p: &[DVec2]) -> f64 {
+pub(crate) fn perimeter(p: &[DVec2]) -> f64 {
     p.windows(2).map(|w| w[0].distance(w[1])).sum()
 }
 
-fn bounds(p: &[DVec2]) -> (DVec2, DVec2) {
+pub(crate) fn bounds(p: &[DVec2]) -> (DVec2, DVec2) {
     p.iter().fold((DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)), |(lo, hi), q| (lo.min(*q), hi.max(*q)))
 }
 
@@ -1347,7 +1395,7 @@ fn signed_area_xy(p: &[(f64, f64)]) -> f64 {
     (0..n).map(|i| p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1).sum::<f64>() * 0.5
 }
 
-fn contains(poly: &[DVec2], p: DVec2) -> bool {
+pub(crate) fn contains(poly: &[DVec2], p: DVec2) -> bool {
     let mut inside = false;
     let n = poly.len();
     for i in 0..n {
@@ -1359,7 +1407,7 @@ fn contains(poly: &[DVec2], p: DVec2) -> bool {
     inside
 }
 
-fn dist_to(poly: &[DVec2], p: DVec2) -> f64 {
+pub(crate) fn dist_to(poly: &[DVec2], p: DVec2) -> f64 {
     poly.windows(2)
         .map(|w| {
             let d = w[1] - w[0];
@@ -1800,7 +1848,21 @@ pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::
     if !contours.iter().any(keep) {
         return Err(t!("plasma.contour_missing").into());
     }
-    let (cuts, notes) = nest_cuts_of(&contours, &keep, &s, &m);
+    // An outline on a sheet of several plates: with those it shares cuts with.
+    let group = match contours.iter().find(|c| keep(c) && !c.is_hole()) {
+        Some(c) if s.contour.is_some() && s.plates.len() > 1 && s.copies <= 1 => {
+            let me = s.plates.iter().position(|p| p.iter().any(|o| !o.is_hole() && o.centre().distance(c.centre()) < CONTOUR_MATCH_MM));
+            match me {
+                Some(i) => crate::cam::shared_cuts::group_of(&s.plates, i, &s, &m)?,
+                None => None,
+            }
+        }
+        _ => None,
+    };
+    let (cuts, notes) = match group {
+        Some(g) => (g.cuts, g.notes),
+        None => nest_cuts_of(&contours, &keep, &s, &m),
+    };
     if cuts.is_empty() {
         return Err(notes.first().cloned().unwrap_or_else(|| t!("plasma.no_contour").into()));
     }
@@ -2000,6 +2062,13 @@ pub fn tube_jaw_note(c: &TubeJawConflict, clamp_len: f64) -> String {
     } else {
         t!("plasma.tube_jaws_none", reach = reach, needed = needed, now = now).into()
     }
+}
+
+/// The contours of the plate in `brep`, in the middle of its thickness (none
+/// when it cannot be read).
+pub fn plate_of(brep: &std::path::Path) -> Vec<PlateContour> {
+    let Some((lo, hi)) = crate::cad::occt_cyl::brep_certified_aabb(brep) else { return Vec::new() };
+    section_polylines(brep, 0.5 * (lo.z + hi.z)).map(|l| plate_contours(&l)).unwrap_or_default()
 }
 
 /// The section polylines of a B-Rep at height `z` (XY).

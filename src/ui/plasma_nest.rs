@@ -5,11 +5,16 @@
 
 use crate::app::state::AppState;
 use crate::cad::nest_io::{self, PlateAt, PlateShape};
-use crate::cam::nest::{self, NestPart, Nesting, SheetSettings};
+use crate::cam::nest::{self, NestPart, Nesting, Progress, Search, SheetSettings};
 use eframe::egui;
 use glam::DVec2;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, channel};
+
+/// How long the best layout is searched for at most [s].
+const SEARCH_SECONDS: f64 = 30.0;
 
 /// A plate in the list.
 struct Row {
@@ -35,18 +40,26 @@ impl Row {
 enum Job {
     /// Per file its plates, and the DXF thickness they were read with.
     Read(Receiver<(PathBuf, Result<Vec<PlateShape>, String>)>),
-    Nest(Receiver<Nesting>),
+    /// With the search as it runs (none: the quick layout).
+    Nest(Receiver<Nesting>, Option<Arc<Progress>>),
     Write(Receiver<Result<PathBuf, String>>, DVec2, DVec2),
 }
+
+/// Colour of the cuts two parts share.
+const SHARED: egui::Color32 = egui::Color32::from_rgb(240, 150, 40);
 
 #[derive(Default)]
 pub struct NestWindow {
     pub open: bool,
     rows: Vec<Row>,
     result: Option<(Nesting, SheetSettings)>,
+    /// Per sheet the cuts parts share.
+    shared: Vec<Vec<(DVec2, DVec2)>>,
     shown: usize,
     job: Option<Job>,
     message: Option<String>,
+    /// Kerf the result was laid out for [mm].
+    kerf: f64,
     /// Thickness the DXF plates of the list were made with.
     dxf_thickness: Option<f64>,
 }
@@ -106,16 +119,23 @@ impl NestWindow {
                     Err(Disconnected) => break,
                 }
             },
-            Job::Nest(_) => {
-                let Some(Job::Nest(rx)) = &self.job else { return None };
+            Job::Nest(..) => {
+                let Some(Job::Nest(rx, search)) = &self.job else { return None };
                 match rx.try_recv() {
                     Ok(n) => {
                         if let Some(r) = self.result.as_mut() {
                             r.0 = n;
                         }
-                        self.shown = 0;
+                        self.shown = self.shown.min(self.result.as_ref().map_or(0, |r| r.0.sheets.len().saturating_sub(1)));
+                        self.shared = self.shared_lines();
                     }
-                    Err(Empty) => return None,
+                    Err(Empty) => {
+                        // The best so far, to look at.
+                        if let (Some(n), Some(r)) = (search.as_ref().and_then(|p| p.best()), self.result.as_mut()) {
+                            r.0 = n;
+                        }
+                        return None;
+                    }
                     Err(Disconnected) => {
                         self.result = None;
                         self.message = Some(t!("plasma.nest.failed").into());
@@ -150,17 +170,45 @@ impl NestWindow {
         self.rows.iter().map(|r| NestPart { rings: r.plate.rings(), count: r.count }).collect()
     }
 
-    fn start_nesting(&mut self, sheet: SheetSettings, gap: f64, ctx: &egui::Context) {
+    /// Lays out: the best in `s.seconds` (with shared cuts, when the sheet
+    /// says so), or quickly with 0.
+    fn start_nesting(&mut self, sheet: SheetSettings, s: Search, ctx: &egui::Context) {
         let parts = self.parts();
         self.message = None;
+        self.kerf = s.kerf;
+        self.shown = 0;
+        self.shared.clear();
         self.result = Some((Nesting::default(), sheet));
         let (tx, rx) = channel();
-        self.job = Some(Job::Nest(rx));
+        let search = (s.seconds > 0.0).then(|| Arc::new(Progress::default()));
+        self.job = Some(Job::Nest(rx, search.clone()));
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(nest::nest(&parts, &sheet, gap));
+            let n = match search {
+                Some(p) => nest::optimise(&parts, &sheet, &s, &p),
+                None => nest::nest(&parts, &sheet, s.gap),
+            };
+            let _ = tx.send(n);
             ctx.request_repaint();
         });
+    }
+
+    /// Per sheet of the result the lines two parts are cut apart by.
+    fn shared_lines(&self) -> Vec<Vec<(DVec2, DVec2)>> {
+        let Some((n, _)) = self.result.as_ref().filter(|r| r.0.shared > 0.0) else { return Vec::new() };
+        n.sheets
+            .iter()
+            .map(|sheet| {
+                let plates: Vec<_> = sheet
+                    .iter()
+                    .map(|p| {
+                        let rings: Vec<Vec<DVec2>> = self.rows[p.part].plate.rings().iter().map(|r| r.iter().map(|q| p.apply(*q)).collect()).collect();
+                        crate::cam::plasma::plate_contours(&rings)
+                    })
+                    .collect();
+                crate::cam::shared_cuts::groups(&plates, self.kerf).lines.into_iter().map(|l| (l.1, l.2)).collect()
+            })
+            .collect()
     }
 
     /// The plates of sheet `k`, and the corner of their box on it.
@@ -220,6 +268,11 @@ impl NestWindow {
                 painter.add(egui::Shape::closed_line(pts, line));
             }
         }
+        // Shared cuts over them.
+        let at = |q: DVec2| egui::pos2(rect.left() + q.x as f32 * scale, rect.bottom() - q.y as f32 * scale);
+        for (a, b) in self.shared.get(k).into_iter().flatten() {
+            painter.line_segment([at(*a), at(*b)], egui::Stroke::new(2.5_f32, SHARED));
+        }
     }
 }
 
@@ -238,6 +291,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     let mut open = true;
     let busy = w.job.is_some() || importing;
     let gap = state.cam.tool_library.machine.plasma.nest_gap();
+    let kerf = state.cam.tool_library.machine.plasma.material().map_or(1.0, |m| m.kerf);
     let before = state.cam.tool_library.machine.plasma.sheet;
     let mut sheet = before;
     let mut settled = false;
@@ -303,11 +357,18 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             ui.end_row();
             ui.label(t!("plasma.nest.turn"));
             ui.horizontal(|ui| {
-                for step in [0.0, 180.0, 90.0, 45.0, 15.0] {
-                    let label = if step == 0.0 { t!("plasma.nest.no_turn").to_string() } else { format!("{step:.0}°") };
+                for step in [nest::ANY_TURN, 90.0, 180.0, 0.0] {
+                    let label = match step {
+                        0.0 => t!("plasma.nest.no_turn").to_string(),
+                        s if s < 0.0 => t!("plasma.nest.any_turn").to_string(),
+                        s => format!("{s:.0}°"),
+                    };
                     settled |= ui.add_enabled_ui(!busy, |ui| ui.radio_value(&mut sheet.step_deg, step, label).changed()).inner;
                 }
             });
+            ui.end_row();
+            ui.label(t!("plasma.nest.share"));
+            settled |= ui.add_enabled(!busy, egui::Checkbox::new(&mut sheet.share, t!("plasma.nest.share_on", kerf = format!("{kerf:.2}")))).changed();
             ui.end_row();
         });
         ui.label(egui::RichText::new(t!("plasma.nest.gap", gap = format!("{gap:.1}"))).small().weak());
@@ -321,20 +382,29 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         }
         let any = w.rows.iter().any(|r| r.count > 0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(!busy && any && mixed.is_none(), egui::Button::new(t!("plasma.nest.run"))).clicked() {
-                // The margin, too, leaves the leads room.
-                let used = SheetSettings { margin: sheet.margin.max(gap), ..sheet };
-                w.start_nesting(used, gap, ctx);
+            // The margin, too, leaves the leads room.
+            let used = SheetSettings { margin: sheet.margin.max(gap), ..sheet };
+            let ready = !busy && any && mixed.is_none();
+            let best = egui::Button::new(egui::RichText::new(t!("plasma.nest.optimise")).strong());
+            if ui.add_enabled(ready, best).on_hover_text(t!("plasma.nest.optimise_note", s = format!("{SEARCH_SECONDS:.0}"))).clicked() {
+                w.start_nesting(used, Search { gap, kerf, seconds: SEARCH_SECONDS }, ctx);
             }
-            if w.job.is_some() {
+            if ui.add_enabled(ready, egui::Button::new(t!("plasma.nest.run"))).on_hover_text(t!("plasma.nest.run_note")).clicked() {
+                w.start_nesting(used, Search { gap, kerf, seconds: 0.0 }, ctx);
+            }
+            if let Some(job) = &w.job {
                 ui.spinner();
+                if let Job::Nest(_, Some(p)) = job {
+                    ui.label(t!("plasma.nest.tried", n = p.tried.load(Relaxed)));
+                    if ui.button(t!("plasma.nest.enough")).clicked() {
+                        p.stop.store(true, Relaxed);
+                    }
+                    ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                }
             }
         });
         if let Some(m) = &w.message {
             ui.colored_label(egui::Color32::from_rgb(230, 90, 80), m);
-        }
-        if matches!(w.job, Some(Job::Nest(_))) {
-            return;
         }
         let Some((n, used)) = &w.result else { return };
         let left: Vec<String> = n.left.iter().zip(&w.rows).filter(|(k, _)| **k > 0).map(|(k, r)| format!("{k} × {}", r.name())).collect();
@@ -345,7 +415,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             return;
         }
         let total = n.sheets.len();
-        let (used, placed) = (*used, n.sheets[w.shown.min(total - 1)].clone());
+        let (used, placed, shared) = (*used, n.sheets[w.shown.min(total - 1)].clone(), n.shared);
         ui.separator();
         ui.horizontal(|ui| {
             for k in 0..total {
@@ -355,6 +425,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         let cut: f64 = placed.iter().map(|p| nest::area(&w.rows[p.part].plate.rings())).sum();
         let fill = format!("{:.0}", cut / (used.width * used.height) * 100.0);
         ui.label(t!("plasma.nest.fill", n = placed.len(), fill = fill));
+        if shared > 0.0 {
+            ui.colored_label(SHARED, t!("plasma.nest.saved", m = format!("{:.2}", shared / 1000.0)));
+        }
         w.draw(ui, w.shown);
         ui.add_space(4.0);
         if ui.add_enabled(!busy, egui::Button::new(t!("plasma.nest.load", n = w.shown + 1))).clicked() {
@@ -417,7 +490,7 @@ mod tests {
         s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
         let gap = s.cam.tool_library.machine.plasma.nest_gap();
         assert!((gap - 5.5).abs() < 1e-9, "room for the 4 mm lead-in: {gap}");
-        w.start_nesting(SheetSettings { width: 330.0, height: 330.0, margin: 10.0, step_deg: 90.0 }, gap, &ctx);
+        w.start_nesting(SheetSettings { width: 330.0, height: 330.0, margin: 10.0, step_deg: 90.0, share: false }, Search { gap, kerf: 1.0, seconds: 0.0 }, &ctx);
         wait(&mut w);
         let n = &w.result.as_ref().unwrap().0;
         assert_eq!((n.sheets.len(), n.sheets[0].len(), n.left.clone()), (1, 4, vec![0, 0]));
@@ -466,5 +539,72 @@ mod tests {
         // The same sheet again: a file of its own.
         w.start_writing(&ctx);
         assert!(wait(&mut w).unwrap().0.ends_with("rahmen_tafel1_2.step"));
+    }
+
+    /// Searched for: plates lie a kerf apart, one cutting goes between and
+    /// round them after all their holes, and the program cuts less than each
+    /// plate round alone. Another kerf afterwards: refused, not cut wrongly.
+    #[test]
+    fn nested_plates_share_their_cuts_in_the_program() {
+        use crate::cam::toolpath::MoveRole;
+        let dir = tempfile::tempdir().unwrap();
+        let plate = dir.path().join("platte.step");
+        let body = Shape::box_from_corners(DVec3::ZERO, DVec3::new(120.0, 60.0, 5.0));
+        let body: Shape = body.subtract(&Shape::cylinder(DVec3::new(30.0, 30.0, -1.0), 8.0, DVec3::Z, 8.0)).into();
+        Shape::write_all_step(&[body], &plate).unwrap();
+        let ctx = egui::Context::default();
+        let mut w = NestWindow::default();
+        w.read(vec![plate], 5.0, &ctx);
+        wait(&mut w);
+        w.rows[0].count = 6;
+        let mut s = AppState::default();
+        s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+        let plasma = &s.cam.tool_library.machine.plasma;
+        let (gap, kerf) = (plasma.nest_gap(), plasma.material().unwrap().kerf);
+        let sheet = SheetSettings { width: 600.0, height: 400.0, ..Default::default() };
+        w.start_nesting(sheet, Search { gap, kerf, seconds: 1.0 }, &ctx);
+        wait(&mut w);
+        let shared = w.result.as_ref().unwrap().0.shared;
+        assert!(shared >= 6.0 * 120.0 / 2.0 && !w.shared[0].is_empty(), "{shared}");
+        w.start_writing(&ctx);
+        let (path, size, corner) = wait(&mut w).unwrap();
+        s.pending_sheet = Some((path.clone(), size, corner));
+        let importer = crate::cad::step_importer::StepImporter::new(crate::cad::kernel::OcctKernel::new());
+        let (doc, scene) = importer.import_posed(&path, 0.2, None).unwrap();
+        s.apply_import(doc, scene, None);
+        s.stock_from_sheet(&path);
+        let run = |s: &mut AppState, cmd: &str| {
+            crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut crate::app::commands::NativeDialogs, false));
+        };
+        run(&mut s, "plan.auto");
+        run(&mut s, "plan.toolpaths");
+        let ops: Vec<_> = s.cam_engine.operation_order.iter().filter_map(|o| s.cam_engine.operation(*o)).cloned().collect();
+        let holes = ops.iter().take_while(|o| o.plasma_contour.unwrap().hole).count();
+        assert_eq!(holes, 6, "the holes first");
+        // Cut lengths without the holes: the outlines less what is shared,
+        // and leads.
+        let cut: f64 = ops[holes..]
+            .iter()
+            .map(|o| {
+                let tp = &s.cam.toolpaths[&o.toolpath_id.unwrap_or_else(|| panic!("{}: {:?}", o.name, o.strategy_notes))];
+                tp.points.windows(2).filter(|w| w[1].role == MoveRole::Cut).map(|w| w[0].position.distance(w[1].position)).sum::<f64>()
+            })
+            .sum();
+        assert!(cut < 6.0 * 360.0 - shared + 150.0, "{cut}, shared {shared}");
+        for o in &ops {
+            s.cam.active_toolpath = o.toolpath_id;
+            let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+            assert!(report.hits.is_empty(), "{}: {}: {:?}", o.name, report.summary(), report.hits);
+        }
+        crate::app::commands::build_program(&mut s, false).unwrap();
+        s.cam.tool_library.machine.plasma.materials[0].kerf = 1.6;
+        crate::ui::setup_window::library_changed(&mut s);
+        run(&mut s, "plan.auto");
+        run(&mut s, "plan.toolpaths");
+        let refused = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_none()).count();
+        assert_eq!(refused, 6, "{}", s.status);
+        // The program holds the holes only (the export names what is missing).
+        let g = crate::app::commands::build_program(&mut s, false).unwrap();
+        assert_eq!(g.matches("M3 $0 S1").count(), 6);
     }
 }

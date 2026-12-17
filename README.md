@@ -338,7 +338,12 @@ anlegen.
 - **Teile verschachteln** (Planen → **Tafeln**): Verschiedene Teile aus
   STEP- und DXF-Dateien, je mit Stückzahl, werden nach ihrer Kontur auf Tafeln
   angeordnet.
-  - Tafelgröße, Randabstand und Drehschritt sind einstellbar; kleine Teile
+  - **Optimal verschachteln** probiert bis zu 30 Sekunden lang viele
+    Anordnungen durch und behält die beste.
+  - **Gemeinsame Schnitte:** Gerade Kanten liegen einen Schnittspalt
+    auseinander und werden nur einmal geschnitten, erst die Trennlinien, zuletzt
+    der Rahmen um die Gruppe.
+  - Tafelgröße, Randabstand und Drehung sind einstellbar; kleine Teile
     kommen auch in große Ausschnitte und werden dann zuerst geschnitten.
   - Was nicht auf eine Tafel passt, kommt auf die nächste. Jede Tafel wird
     einzeln geladen und bekommt ihr eigenes Programm.

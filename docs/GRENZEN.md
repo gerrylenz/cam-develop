@@ -226,8 +226,10 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   Beim Rohr dreht die Achse dafür den Ausschnitt nach oben.
 - Vervielfältigen ordnet gleiche Teile im Raster an. Verschachteln ordnet
   verschiedene, gleich dicke Teile automatisch an: gut, aber nicht garantiert am
-  engsten, und ohne Verschieben von Hand. Verschachtelte Teile teilen sich keine
-  Schnitte. Eine STEP-Datei mit mehreren Körpern bleibt als Ganzes zusammen.
+  engsten, und ohne Verschieben von Hand. Gemeinsame Schnitte gibt es nur an
+  geraden Kanten ab 10 mm. Die Tafel gilt für den Schnittspalt, mit dem sie
+  angeordnet wurde; liegen Teile für ein anderes Material zu eng, werden ihre
+  Umrisse abgelehnt. Eine STEP-Datei mit mehreren Körpern bleibt als Ganzes zusammen.
 - Die Werte für langsameres Schneiden hängen von der Plasmaquelle ab; ab Werk
   sind diese Regeln aus.
 - Gemeinsamer Schnitt nur bei rechteckigen Teilen; sonst wird mit Steg

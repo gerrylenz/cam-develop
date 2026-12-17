@@ -798,16 +798,10 @@ fn plan_plasma(s: &mut AppState) -> String {
         }
     }
     // A part nested in another's opening before that opening.
+    let body_of = |f: &crate::scene::object_id::FeatureId| targets.iter().position(|t| t.1 == *f).unwrap_or(0);
+    let mut plates: Vec<Vec<crate::cam::plasma::PlateContour>> = Vec::new();
     if tube.is_none() && targets.len() > 1 {
-        let body_of = |f: &crate::scene::object_id::FeatureId| targets.iter().position(|t| t.1 == *f).unwrap_or(0);
-        let plates: Vec<Vec<crate::cam::plasma::PlateContour>> = targets
-            .iter()
-            .map(|(b, _)| {
-                let Some(p) = breps.map.get(b) else { return Vec::new() };
-                let Some((lo, hi)) = crate::cad::occt_cyl::brep_certified_aabb(p) else { return Vec::new() };
-                crate::cam::plasma::section_polylines(p, 0.5 * (lo.z + hi.z)).map(|l| crate::cam::plasma::plate_contours(&l)).unwrap_or_default()
-            })
-            .collect();
+        plates = targets.iter().map(|(b, _)| breps.map.get(b).map(|p| crate::cam::plasma::plate_of(p)).unwrap_or_default()).collect();
         let depth = crate::cam::plasma::opening_depths(&plates);
         planned.sort_by_key(|(f, _)| std::cmp::Reverse(depth[body_of(f)]));
     }
@@ -836,6 +830,30 @@ fn plan_plasma(s: &mut AppState) -> String {
             let mut k = keep.into_iter();
             planned.retain(|_| k.next().unwrap_or(false));
             note = Some(t!("plasma.selection_planned", n = n, all = all).into());
+        }
+    }
+    // Plates a kerf apart share their cuts: the openings of all of them, then
+    // one cutting round and between them.
+    if plates.len() > 1 && settings.copies <= 1 {
+        let groups = crate::cam::shared_cuts::groups(&plates, m.kerf);
+        let mut rest = std::mem::take(&mut planned);
+        while !rest.is_empty() {
+            let g = groups.of[body_of(&rest[0].0)];
+            let n = groups.of.iter().filter(|x| **x == g).count();
+            if n < 2 {
+                planned.push(rest.remove(0));
+                continue;
+            }
+            let (mine, other): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| groups.of[body_of(&p.0)] == g);
+            rest = other;
+            let (holes, outlines): (Vec<_>, Vec<_>) = mine.into_iter().partition(|p| p.1.as_ref().is_some_and(|i| i.key.hole));
+            planned.extend(holes);
+            if let Some((f, mut item)) = outlines.into_iter().next() {
+                if let Some(i) = item.as_mut() {
+                    i.label = t!("plasma.contour_group", n = n).into();
+                }
+                planned.push((f, item));
+            }
         }
     }
     // Copies: the stock (the sheet) covers them all, with room for the leads.

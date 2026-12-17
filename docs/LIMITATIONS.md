@@ -217,7 +217,9 @@ This page lists every limitation the code shows.
   For a tube the axis turns the opening up.
 - Copies lay out one part in a grid. Nesting lays out different parts of one
   thickness automatically: well, but not guaranteed the tightest, and without
-  moving them by hand. Nested parts share no cuts. A STEP file with several
+  moving them by hand. Cuts are shared only on straight edges from 10 mm on. A
+  sheet holds for the kerf it was laid out with; outlines too close together for
+  another material are refused. A STEP file with several
   bodies stays together as a whole.
 - The values for cutting slower depend on the plasma source; these rules are off
   by default.

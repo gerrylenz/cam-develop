@@ -332,7 +332,11 @@ be edited, excluded or added by hand in the browser.
     length and pierces.
 - **Nesting parts** (Plan → **Nest**): different parts from STEP and DXF files,
   each with its number, are laid out on sheets by their outlines.
-  - Sheet size, margin and turning step can be set; small parts also go into
+  - **Find the best layout** tries many layouts for up to 30 seconds and keeps
+    the best.
+  - **Shared cuts:** straight edges lie one kerf apart and are cut only once,
+    first the lines between the parts, last the frame round the group.
+  - Sheet size, margin and turning can be set; small parts also go into
     large openings and are then cut first.
   - What does not fit on a sheet goes on the next. Every sheet is loaded on
     its own and gets a program of its own.
