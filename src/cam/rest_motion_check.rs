@@ -337,3 +337,98 @@ pub fn plate_finding(segment: usize, pos: DVec3, axis: DVec3, reason: String) ->
         0.0,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cam::stock::StockBox;
+    use crate::scene::object_id::ToolId;
+    use crate::cam::toolpath::ToolpathPoint;
+    use glam::dvec3;
+    use MotionType::{Feed as F, Rapid as R};
+
+    /// Ø10 mills, each inside the next one: ball, bull nose r 2, flat end.
+    fn mills() -> [(&'static str, CuttingToolSpec); 3] {
+        let mill = |name: &str, corner_radius: f64| {
+            let mut t = CuttingToolSpec::end_mill(ToolId(1), name, 10.0);
+            t.corner_radius = corner_radius;
+            t.flute_length = 25.0;
+            t.overall_length = 60.0;
+            t
+        };
+        let mut ball = mill("ball", 5.0);
+        ball.kind = crate::cam::tool::ToolKind::BallMill;
+        [("ball", ball), ("bull nose", mill("bull", 2.0)), ("flat", mill("flat", 0.0))]
+    }
+
+    /// Block 40 × 40 × 20 (top at Z 20) in cells of 0.5 mm.
+    fn block() -> RestMotionState {
+        let stock = StockBox::from_aabb(Aabb { min: DVec3::ZERO, max: dvec3(40.0, 40.0, 20.0) }, 0.0);
+        let vol = RestVolume3D::from_stock_ex(&stock, 0.5, 128);
+        assert!((vol.cell_size() - 0.5).abs().max_element() < 1e-9, "{:?}", vol.cell_size());
+        RestMotionState::new(vol)
+    }
+
+    fn path(points: &[(MotionType, DVec3)]) -> Toolpath {
+        Toolpath::new(ToolpathId(1), "t", points.iter().map(|&(m, p)| ToolpathPoint::xyz(p, m)).collect())
+    }
+
+    /// Groove along Y over the middle of the block, 6 mm deep, entered from
+    /// outside; `axis` is tilted about Y, so the groove keeps the tool's shape.
+    fn groove(axis: DVec3) -> [(MotionType, DVec3); 3] {
+        let (a, b) = (dvec3(20.0, -8.0, 14.0), dvec3(20.0, 30.0, 14.0));
+        [(R, a + axis * 30.0), (R, a), (F, b)]
+    }
+
+    fn axes() -> [DVec3; 2] {
+        let t = 20f64.to_radians();
+        [DVec3::Z, dvec3(t.sin(), 0.0, t.cos())]
+    }
+
+    /// Every mill leaves its own groove along its axis without a finding (the
+    /// ball and the corner radius were taken as a cylinder down to the tip,
+    /// which met the material beside the tip) ...
+    #[test]
+    fn a_mill_leaves_its_own_groove() {
+        for axis in axes() {
+            for (name, tool) in mills() {
+                let mut p = groove(axis).to_vec();
+                p.push((R, p[2].1 + axis * 30.0));
+                let r = block().check_path(&path(&p), &tool, axis);
+                assert!(!r.is_rejecting(), "{name}, axis {axis:?}: {}", r.message);
+            }
+        }
+    }
+
+    /// ... and a rapid sideways out of it is still found.
+    #[test]
+    fn a_rapid_into_the_groove_wall_is_found() {
+        for axis in axes() {
+            for (name, tool) in mills() {
+                let mut p = groove(axis).to_vec();
+                p.push((R, p[2].1 + dvec3(2.0, 0.0, 0.0)));
+                let r = block().check_path(&path(&p), &tool, axis);
+                assert!(r.is_rejecting(), "{name}, axis {axis:?}");
+                assert!(r.message.contains(ToolComponent::Cutting.label_de()), "{}", r.message);
+            }
+        }
+    }
+
+    /// A rapid down into a groove another mill has left: free when the mill
+    /// is no fuller at its tip than the one before, else it meets the rest.
+    #[test]
+    fn a_rapid_into_another_mills_groove_is_judged_by_both_shapes() {
+        for axis in axes() {
+            for (i, (cut_by, cutter)) in mills().into_iter().enumerate() {
+                let mut st = block();
+                st.carve_path(&path(&groove(axis)), &cutter, axis);
+                for (k, (name, tool)) in mills().into_iter().enumerate() {
+                    let tip = dvec3(20.0, 15.0, 14.0);
+                    let down = path(&[(R, tip + axis * 30.0), (R, tip)]);
+                    let r = st.clone().check_path(&down, &tool, axis);
+                    assert_eq!(r.is_rejecting(), k > i, "{name} in the groove of {cut_by}, axis {axis:?}: {}", r.message);
+                }
+            }
+        }
+    }
+}
