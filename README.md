@@ -78,7 +78,7 @@ lohnt.
 - **Werkzeugbahnen und G-Code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …)
   zum Anzeigen und Prüfen fremder Bahnen. Unterstützt werden G0/G1, G2/G3 in
   der XY-Ebene, F, S, T, M3–M5, M7–M9, M0/M1 und reine XYZ-Tabellen.
-- **Werkzeugbibliothek aus Fusion 360** (`tools.json`, mit Haltern).
+- **Werkzeugbibliothek aus Fusion 360** (`tools.json`, mit Haltern). Die Bibliotheken liegen im Ordner `tools` des Datenordners `~/.config/cam-develop`, Futter und Spannbacken in `fixtures`; fehlen sie, bietet das Programm beim Start den Download von GitHub an.
 - **Projekte** (`.camproj`).
 
 ### Feature-Erkennung

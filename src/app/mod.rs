@@ -23,3 +23,4 @@ mod export_collision_tests;
 mod commands_tests;
 pub mod state;
 pub mod updater;
+pub mod appdata;

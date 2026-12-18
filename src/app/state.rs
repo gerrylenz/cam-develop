@@ -203,6 +203,9 @@ pub struct AppState {
     pub rest_panel_height: f32,
     /// Update check and self-update (Hilfe → Nach Updates suchen).
     pub updater: crate::app::updater::Updater,
+    /// The app folder's `tools` and `fixtures`: the check at start and the
+    /// download of missing files.
+    pub appdata: crate::app::appdata::AppData,
 }
 
 impl Default for AppState {
@@ -282,6 +285,7 @@ impl AppState {
             rest_panel_width: 860.0,
             rest_panel_height: 560.0,
             updater: Default::default(),
+            appdata: Default::default(),
         }
     }
 

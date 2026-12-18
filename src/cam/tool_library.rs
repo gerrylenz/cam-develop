@@ -181,7 +181,7 @@ pub struct MachineProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_envelope: Option<WorkEnvelope>,
     /// Own STEP of the three-jaw chuck (axis +X, face at X 0); empty: the
-    /// shipped `assets/futter_k11_100.step` (accepted 2026-12-06).
+    /// shipped `appdata/fixtures/futter_k11_100.step` (accepted 2026-12-06).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub chuck_step: String,
     /// Machine Z [mm, G53] the tool retracts to before a tool change or a

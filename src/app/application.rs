@@ -1847,6 +1847,23 @@ impl eframe::App for CamApplication {
             if self.state.updater.auto_check && self.auto_exit_at.is_none() && !self.recording {
                 self.state.updater.check(ctx, true);
             }
+            // The app folder's tools and fixtures: folders made, missing
+            // files offered for download (not in automation).
+            if self.auto_exit_at.is_none() && !self.recording {
+                if let Some(msg) = self.state.appdata.check_at_start() {
+                    self.state.status = msg;
+                }
+            }
+        }
+        if let Some(p) = self.state.appdata.show(ctx) {
+            self.state.status = if p.errors.is_empty() {
+                t!("appdata.done", n = p.done).to_string()
+            } else {
+                t!("appdata.failed", n = p.errors.len(), list = p.errors.join("; ")).to_string()
+            };
+            // A chuck model now there is shown.
+            self.state.cam.sync_chuck_object(&mut self.state.scene);
+            self.state.meshes_dirty = true;
         }
         // Paths on the worker: it holds session, engine and document — only
         // the view (a copy of the scene) and the card until it hands back.

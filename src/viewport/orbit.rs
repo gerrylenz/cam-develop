@@ -61,12 +61,17 @@ impl OrbitController {
     }
 
     /// `scroll_y` > 0 zooms in (closer). Magnitude comes from egui scroll delta.
-    pub fn on_scroll(camera: &mut Camera, scroll_y: f64) {
+    /// Wheel zoom; `at`: the pointer (NDC, y up) and the view's aspect —
+    /// the zoom goes towards it; `None`: towards the centre.
+    pub fn on_scroll(camera: &mut Camera, scroll_y: f64, at: Option<(glam::DVec2, f64)>) {
         if scroll_y.abs() < 1e-6 {
             return;
         }
         // ~0.1% per egui scroll unit → roughly 2–4% per typical wheel notch.
         let factor = (1.0 - scroll_y * 0.001).clamp(0.94, 1.06);
-        camera.zoom(factor);
+        match at {
+            Some((ndc, aspect)) => camera.zoom_at(factor, ndc, aspect),
+            None => camera.zoom(factor),
+        }
     }
 }

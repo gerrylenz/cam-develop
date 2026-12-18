@@ -16,7 +16,7 @@
 # <AppImage>.sha256 (checked by the program's own update). Upload all three
 # files to the GitHub release.
 #
-# The AppImage holds the binary, the table and chuck STEP models, the Open
+# The AppImage holds the binary, the table STEP model, the Open
 # CASCADE resource files, LICENSE, NOTICE and the icon. It runs on systems
 # with at least the glibc of the build machine.
 set -euo pipefail
@@ -72,7 +72,9 @@ rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin/assets" "$APPDIR/usr/share/occt" "$APPDIR/usr/share/doc/cam-develop"
 
 cp "$BIN" "$APPDIR/usr/bin/cam-develop"
-cp "$ROOT/assets/tisch.step" "$ROOT/assets/futter_k11_100.step" "$APPDIR/usr/bin/assets/"
+# Chuck and vise jaw come from the fixtures folder of the data folder
+# (src/app/appdata.rs: downloaded at the first start).
+cp "$ROOT/assets/tisch.step" "$APPDIR/usr/bin/assets/"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APPDIR/usr/share/doc/cam-develop/"
 if [[ -d "$OCCT_RES" ]]; then
   for d in StdResource XSTEPResource XCAFResource SHMessage UnitsAPI XmlOcafResource Shaders; do
@@ -84,8 +86,8 @@ else
   echo "Warnung: OCCT-Ressourcen nicht gefunden ($OCCT_RES)" >&2
 fi
 
-convert -background none -density 384 "$ROOT/assets/icons/ribbon/strat_pocket.svg" \
-  -resize 256x256 "$APPDIR/cam-develop.png"
+# The app logo, rendered by resvg (tools/icons/app_logo.py, make_app_logo_png).
+cp "$ROOT/assets/icons/app_logo.png" "$APPDIR/cam-develop.png"
 ln -s cam-develop.png "$APPDIR/.DirIcon"
 
 cat >"$APPDIR/cam-develop.desktop" <<EOF

@@ -1,0 +1,29 @@
+{
+  "files": [
+    {
+      "path": "tools/holder.json",
+      "sha256": "a22a8489c3846bb89d0ab6ebdeedb26f451fdef2fdbfd3d63e2f5c13191144e9",
+      "size": 3992
+    },
+    {
+      "path": "tools/tools.json",
+      "sha256": "69809aec8148714a40272d1c037b8bea5573688c82a2455a88309638281ee122",
+      "size": 12662793
+    },
+    {
+      "path": "tools/tools1.json",
+      "sha256": "7d2135bfe0687e993014c85258a26171554fa92dce5ff9047a869f34097ed0e3",
+      "size": 67803
+    },
+    {
+      "path": "fixtures/futter_k11_100.step",
+      "sha256": "e5f9a0abc229c2391e91604053ef587ca6999b890a8178f5724fbd06cc92db2f",
+      "size": 208525
+    },
+    {
+      "path": "fixtures/spannbacke.step",
+      "sha256": "bb4a2fe7ea0e0a98e431b444b6d30a4323fc9921db38decb1d24839329c1ad1c",
+      "size": 172211
+    }
+  ]
+}

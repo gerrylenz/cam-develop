@@ -98,8 +98,9 @@ pub fn tisch_step_path() -> Option<PathBuf> {
 }
 
 /// The chuck STEP (accepted 2026-12-06): `CAM_FUTTER_STEP`, the machine's
-/// own file, else `futter_k11_100.step` next to the binary / under
-/// `assets/` / in the project. Axis +X, chuck face at X 0.
+/// own file, else `futter_k11_100.step` in the app's `fixtures` folder
+/// (2026-12-18), in the project's `appdata/fixtures` when run from the
+/// source. Axis +X, chuck face at X 0.
 pub fn chuck_step_path(own: &str) -> Option<PathBuf> {
     if let Ok(p) = std::env::var("CAM_FUTTER_STEP") {
         let path = PathBuf::from(p);
@@ -113,18 +114,85 @@ pub fn chuck_step_path(own: &str) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for rel in ["futter_k11_100.step", "assets/futter_k11_100.step"] {
-                let cand = dir.join(rel);
-                if cand.is_file() {
-                    return Some(cand);
-                }
-            }
+    fixture_step_path(crate::app::appdata::CHUCK_FILE)
+}
+
+/// A model of the app's `fixtures` folder, else of the project's
+/// `appdata/fixtures` (run from the source).
+pub fn fixture_step_path(name: &str) -> Option<PathBuf> {
+    if let Some(p) = crate::app::appdata::fixture_file(name) {
+        return Some(p);
+    }
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("appdata/fixtures").join(name);
+    dev.is_file().then_some(dev)
+}
+
+/// Vise jaw model (`spannbacke.step`, 2026-12-18): contact face at X 0, the
+/// jaw towards +X, standing on Z 0, centred in Y.
+pub const JAW_W: f64 = 20.0;
+pub const JAW_L: f64 = 100.0;
+pub const JAW_H: f64 = 40.0;
+
+/// The vise jaw shape (see [`JAW_W`]): serrations across the contact face,
+/// two counterbored screw holes from the back, the top back edge chamfered.
+pub fn vise_jaw_shape() -> opencascade::primitives::Shape {
+    use opencascade::primitives::Shape;
+    let mut s: Shape = Shape::box_from_corners(dvec3(0.0, -0.5 * JAW_L, 0.0), dvec3(JAW_W, 0.5 * JAW_L, JAW_H));
+    // Grooves along Y on the contact face, the lower part free.
+    for k in 0..5 {
+        let z = 0.45 * JAW_H + k as f64 * 0.11 * JAW_H;
+        let g = Shape::box_from_corners(dvec3(-0.1, -0.5 * JAW_L - 0.1, z), dvec3(0.8, 0.5 * JAW_L + 0.1, z + 1.4));
+        s = s.subtract(&g).into();
+    }
+    for y in [-0.27 * JAW_L, 0.27 * JAW_L] {
+        let hole = Shape::cylinder(dvec3(-0.1, y, 0.5 * JAW_H), 4.5, DVec3::X, JAW_W + 0.2);
+        let head = Shape::cylinder(dvec3(JAW_W - 6.0, y, 0.5 * JAW_H), 7.5, DVec3::X, 6.1);
+        s = s.subtract(&hole).into();
+        s = s.subtract(&head).into();
+    }
+    let cut = Shape::box_from_corners(dvec3(-3.0, -0.5 * JAW_L - 1.0, -3.0), dvec3(3.0, 0.5 * JAW_L + 1.0, 3.0))
+        .rotated(DVec3::Y, 45f64.to_radians())
+        .translated(dvec3(JAW_W, 0.0, JAW_H));
+    s.subtract(&cut).into()
+}
+
+/// The vise jaw mesh (cached), `None` when the model is missing.
+pub fn jaw_mesh_template() -> Option<RenderMeshData> {
+    static CACHE: std::sync::Mutex<Option<(PathBuf, RenderMeshData)>> = std::sync::Mutex::new(None);
+    let path = fixture_step_path(crate::app::appdata::JAW_FILE)?;
+    let mut c = CACHE.lock().ok()?;
+    if let Some((p, m)) = c.as_ref() {
+        if *p == path {
+            return Some(m.clone());
         }
     }
-    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/futter_k11_100.step");
-    dev.is_file().then_some(dev)
+    let shape = crate::cad::step_io::read_step(&path).ok()?;
+    let mesh = mesh_shape(&shape, CHUCK_MESH_TOL_MM, MeshId(0), BodyId(0), None).ok()?;
+    *c = Some((path, mesh.clone()));
+    Some(mesh)
+}
+
+/// The jaw `mesh` (model frame) fitted into the jaw box `bb`, its contact
+/// face against the stock: `toward_neg_x` for the jaw on −X (mirrored, the
+/// contact face at `bb.max.x`).
+pub fn fit_jaw_mesh(mesh: &mut RenderMeshData, bb: &Aabb, toward_neg_x: bool) {
+    let s = bb.size();
+    let k = dvec3(s.x / JAW_W, s.y / JAW_L, s.z / JAW_H);
+    for v in &mut mesh.vertices {
+        let x = if toward_neg_x { bb.max.x - v.x * k.x } else { bb.min.x + v.x * k.x };
+        *v = dvec3(x, 0.5 * (bb.min.y + bb.max.y) + v.y * k.y, bb.min.z + v.z * k.z);
+    }
+    let m = dvec3(if toward_neg_x { -1.0 } else { 1.0 }, 1.0, 1.0);
+    for n in &mut mesh.normals {
+        // Normals of a scaled mesh: divided by the scale.
+        *n = (*n * m / k).normalize_or_zero();
+    }
+    if toward_neg_x {
+        // Mirrored: the triangles turn the other way round.
+        for t in mesh.indices.chunks_mut(3) {
+            t.swap(1, 2);
+        }
+    }
 }
 
 /// Tessellation tolerance of the chuck model: its mesh is at most this far
@@ -503,6 +571,39 @@ mod box_winding_tests {
 mod tests {
     use super::*;
     use glam::dvec3;
+
+    /// Writes `appdata/fixtures/spannbacke.step` (then run
+    /// scripts/appdata-manifest.sh).
+    /// Run: cargo test --release make_vise_jaw_step -- --ignored
+    #[test]
+    #[ignore]
+    fn make_vise_jaw_step() {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/fixtures").join(crate::app::appdata::JAW_FILE);
+        crate::cad::step_io::write_step(&vise_jaw_shape(), &p).unwrap();
+        eprintln!("written {}", p.display());
+    }
+
+    /// The jaw model fills its box: on +X with the contact face against
+    /// the stock (box min x), on −X mirrored (box max x).
+    #[test]
+    fn jaw_mesh_fits_its_box_on_either_side() {
+        let mesh = jaw_mesh_template().expect("jaw model");
+        let bb = Aabb { min: dvec3(50.0, -10.0, 0.0), max: dvec3(62.0, 30.0, 25.0) };
+        for neg in [false, true] {
+            let mut m = mesh.clone();
+            fit_jaw_mesh(&mut m, &bb, neg);
+            let (lo, hi) = m.vertices.iter().fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(a, b), v| (a.min(*v), b.max(*v)));
+            assert!((lo - bb.min).abs().max_element() < 1e-6 && (hi - bb.max).abs().max_element() < 1e-6, "{neg}: {lo} {hi}");
+            // The serrated contact face lies against the stock side.
+            let face_x = if neg { bb.max.x } else { bb.min.x };
+            assert!(m.vertices.iter().filter(|v| (v.x - face_x).abs() < 1e-6).count() > 8, "{neg}");
+            // Normals of the back face point away from the stock.
+            let back_x = if neg { bb.min.x } else { bb.max.x };
+            let out = if neg { -1.0 } else { 1.0 };
+            let ok = m.vertices.iter().zip(&m.normals).filter(|(v, _)| (v.x - back_x).abs() < 1e-6).all(|(_, n)| n.x * out > -1e-6);
+            assert!(ok, "{neg}");
+        }
+    }
 
     fn boxed(dir: &Path, stem: &str, max_x: f64) -> Option<PathBuf> {
         materialize_content_addressed_box(dir, stem, DVec3::ZERO, dvec3(max_x, 10.0, 1.0))

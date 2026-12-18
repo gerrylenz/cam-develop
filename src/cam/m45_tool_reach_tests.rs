@@ -127,7 +127,7 @@ fn m45_profile_uses_measured_neck_holder_from_l3() {
 fn holder_mount_feeds_the_collision_profile() {
     use crate::cam::rest_machining::accessibility::ToolComponent as C;
     use crate::cam::tool_library::{Material, ToolLibrary};
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("holder.json");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/tools/holder.json");
     let mut lib = ToolLibrary::default();
     assert_eq!(lib.import_fusion_holders_json(&path).unwrap(), (6, 0));
     assert_eq!(lib.import_fusion_holders_json(&path).unwrap(), (6, 0));
@@ -189,7 +189,7 @@ fn setup_default_holder_and_axes() {
     use crate::cam::machine_kinematics::RotaryConfig;
     use crate::cam::rest_machining::accessibility::ToolComponent as C;
     use crate::cam::tool_library::{Material, ToolLibrary};
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("holder.json");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/tools/holder.json");
     let mut lib = ToolLibrary::default();
     lib.import_fusion_holders_json(&path).unwrap();
     let name = |lib: &ToolLibrary, k: &str| {

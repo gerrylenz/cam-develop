@@ -6731,9 +6731,21 @@ impl CamSession {
         // Part on the rotary axis: the chuck is shown as a machine part
         // (`sync_chuck_object`); its boxes here are collision geometry only.
         let mounted = self.rotary_mount.is_some();
+        // The vise jaw model of the fixtures folder fitted into each box
+        // (the first on −X); without it a plain box (2026-12-18).
+        let jaw = if mounted { None } else { crate::cam::machine::jaw_mesh_template() };
         for (i, (bb, name)) in boxes.into_iter().enumerate() {
-            let _ = i;
-            let mesh = (!mounted).then(|| box_mesh(MeshId(9_200_000 + self.ids.next()), &bb));
+            let mesh = (!mounted).then(|| {
+                let id = MeshId(9_200_000 + self.ids.next());
+                match jaw.clone() {
+                    Some(mut m) => {
+                        crate::cam::machine::fit_jaw_mesh(&mut m, &bb, i == 0);
+                        m.id = id;
+                        m
+                    }
+                    None => box_mesh(id, &bb),
+                }
+            });
             let oid = Self::alloc_scene_id(scene);
             let mut obj = SceneObject::new(oid, name, ObjectKind::Fixture)
                 .with_bounds(Some(bb))

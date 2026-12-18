@@ -141,7 +141,7 @@ mod tests {
         assert!((lo2 - lo).length() < 1e-3 && (hi2 - hi).length() < 1e-3);
     }
 
-    /// Writes `assets/futter_k11_100.step` (typical K11-100 measures,
+    /// Writes `appdata/fixtures/futter_k11_100.step` (typical K11-100 measures,
     /// assumption; own geometry, MIT — see assets/SOURCES.md).
     /// Run: cargo test --release make_chuck_k11_100_step -- --ignored
     #[test]
@@ -149,7 +149,7 @@ mod tests {
     fn make_chuck_k11_100_step() {
         let (d, body_len, jaw_len) = K11_100;
         let s = chuck_shape(&ChuckDims { d, body_len, jaw_len, part_d: 0.0 }).unwrap();
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/futter_k11_100.step");
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/fixtures/futter_k11_100.step");
         crate::cad::step_io::write_step(&s, &p).unwrap();
         eprintln!("written {}", p.display());
     }

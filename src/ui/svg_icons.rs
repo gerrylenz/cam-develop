@@ -182,7 +182,15 @@ pub fn row_icon(ui: &mut egui::Ui, name: &'static str, size: f32, alpha: f32) {
 pub const VIEW_ORIENT: &str = "view_orient";
 pub const TESSELLATION: &str = "mesh";
 
+/// The app logo (`tools/icons/app_logo.py`); the AppImage icon is rendered
+/// from it (`make_app_logo_png`).
+pub const APP_LOGO: &str = "app_logo";
+const APP_LOGO_SVG: &str = include_str!("../../assets/icons/app_logo.svg");
+
 fn svg_text(name: &str) -> Option<&'static str> {
+    if name == APP_LOGO {
+        return Some(APP_LOGO_SVG);
+    }
     files::FILES.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
 }
 
@@ -253,7 +261,7 @@ mod tests {
         }
         ids.extend(crate::ui::toolbar::PROCESS_TILE);
         let mut names: Vec<&str> = ids.iter().map(|id| for_command(id).unwrap_or_else(|| panic!("no icon for {id}"))).collect();
-        names.extend([VIEW_ORIENT, TESSELLATION, "origin"]);
+        names.extend([VIEW_ORIENT, TESSELLATION, "origin", APP_LOGO]);
         use crate::cam::feature::FeatureKind as F;
         use crate::scene::ObjectKind as O;
         for k in [F::PlanarFace, F::Pocket, F::Hole, F::Slot, F::Boss, F::Contour, F::Other] {
@@ -269,4 +277,73 @@ mod tests {
             assert!(opaque > 40, "{name}: only {opaque} visible pixels");
         }
     }
+
+    /// The AppImage icon: the app logo rendered by resvg (as in the program)
+    /// to assets/icons/app_logo.png, 256 × 256. ImageMagick's own SVG
+    /// renderer drops strokes.
+    #[test]
+    #[ignore]
+    fn make_app_logo_png() {
+        const PX: usize = 256;
+        let img = rasterise(APP_LOGO, PX as u32).expect("logo renders");
+        // Straight (not premultiplied) RGBA rows, each behind filter byte 0.
+        let mut raw = Vec::with_capacity(PX * (PX * 4 + 1));
+        for row in img.pixels.chunks(PX) {
+            raw.push(0u8);
+            for p in row {
+                let [r, g, b, a] = p.to_srgba_unmultiplied();
+                raw.extend([r, g, b, a]);
+            }
+        }
+        let png = png_rgba(PX as u32, PX as u32, &raw);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons/app_logo.png");
+        std::fs::write(&path, png).unwrap();
+        eprintln!("{}", path.display());
+    }
+
+    /// A PNG of filtered RGBA rows, deflate in stored blocks (no compressor
+    /// among the dependencies; the file is small enough).
+    fn png_rgba(w: u32, h: u32, raw: &[u8]) -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut c = 0xffff_ffffu32;
+            for &b in data {
+                c ^= b as u32;
+                for _ in 0..8 {
+                    c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+                }
+            }
+            !c
+        }
+        fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let mut c = kind.to_vec();
+            c.extend(data);
+            out.extend(&c);
+            out.extend(crc32(&c).to_be_bytes());
+        }
+        let mut z = vec![0x78, 0x01];
+        let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+        for (i, b) in blocks.iter().enumerate() {
+            z.push((i + 1 == blocks.len()) as u8);
+            z.extend((b.len() as u16).to_le_bytes());
+            z.extend((!(b.len() as u16)).to_le_bytes());
+            z.extend(*b);
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &x in raw {
+            a = (a + x as u32) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        z.extend(((b << 16) | a).to_be_bytes());
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = Vec::new();
+        ihdr.extend(w.to_be_bytes());
+        ihdr.extend(h.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &z);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
 }

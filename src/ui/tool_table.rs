@@ -1032,10 +1032,14 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     if do_import {
-        if let Some(path) = rfd::FileDialog::new()
+        // Opens in the app's tools folder (Fusion libraries, 2026-12-18).
+        let mut dialog = rfd::FileDialog::new()
             .add_filter("Fusion tools", &["json"])
-            .set_title(t!("tool_table.import_dialog_title"))
-            .pick_file()
+            .set_title(t!("tool_table.import_dialog_title"));
+        if let Some(dir) = crate::app::appdata::tools_dir().filter(|d| d.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.pick_file()
         {
             match crate::cam::tool_library::FusionFile::read(&path) {
                 Ok(file) => state.tool_table.import = Some(ImportState::new(path, file)),
@@ -1284,7 +1288,7 @@ mod tests {
     #[test]
     fn import_selection_and_report() {
         use crate::cam::tool_library::{FusionFile, MAX_TOOLS, ToolLibrary};
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/tools");
         let big = FusionFile::read(&dir.join("tools.json")).unwrap();
         assert_eq!(big.tools.len() + big.unreadable.values().sum::<usize>(), 6746);
         assert_eq!(big.unreadable.get("Art „slot mill“ nicht unterstützt"), Some(&1484));
@@ -1382,7 +1386,7 @@ mod tests {
             .unwrap()
             .clone();
         s.cam.active_toolpath = op.toolpath_id;
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/tools");
         s.cam
             .tool_library
             .import_fusion_holders_json(&dir.join("holder.json"))

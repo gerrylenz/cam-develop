@@ -474,7 +474,7 @@ impl CadGpuRenderer {
         let (step, n) = crate::renderer::camera::screen_grid(camera.view_proj(aspect), centre, view_px)
             .unwrap_or_else(|| {
                 let span = (camera.view_scale() * 2.0).clamp(10.0, 500.0);
-                let step = nice_grid_step(span / 10.0);
+                let step = nice_grid_step(span / 5.0);
                 (step, (span / step).ceil() as i32)
             });
         let span = step * n as f64;

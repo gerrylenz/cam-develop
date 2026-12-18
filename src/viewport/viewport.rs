@@ -271,7 +271,9 @@ pub(crate) fn workpiece_bounds(scene: &Scene) -> Option<crate::geometry::boundin
         {
             continue;
         }
-        if let Some(bb) = obj.bounding_box {
+        // Where the object stands (the import moves the model onto the
+        // table by its transform; its box is in file coordinates).
+        if let Some(bb) = crate::cam::session::world_aabb_of(scene, obj.id) {
             out = Some(match out {
                 Some(o) => crate::geometry::bounding_box::Aabb {
                     min: o.min.min(bb.min),
@@ -295,7 +297,7 @@ fn scene_bounds(scene: &Scene) -> Option<crate::geometry::bounding_box::Aabb> {
         if !obj.visible {
             continue;
         }
-        if let Some(bb) = obj.bounding_box {
+        if let Some(bb) = crate::cam::session::world_aabb_of(scene, obj.id) {
             any = true;
             min = min.min(bb.min);
             max = max.max(bb.max);
@@ -557,7 +559,16 @@ pub fn show(
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
         if response.hovered() && scroll.abs() > 0.0 {
             // Negate so egui scroll-up matches previous zoom-in direction; keep magnitude.
-            OrbitController::on_scroll(&mut viewport.camera, -(scroll as f64));
+            // Towards the pointer (NDC, y up).
+            let at = response.hover_pos().map(|pos| {
+                let c = rect.center();
+                let ndc = DVec2::new(
+                    ((pos.x - c.x) / (rect.width() * 0.5).max(1.0)) as f64,
+                    (-(pos.y - c.y) / (rect.height() * 0.5).max(1.0)) as f64,
+                );
+                (ndc, aspect)
+            });
+            OrbitController::on_scroll(&mut viewport.camera, -(scroll as f64), at);
         }
 
         // Chain preview: the outline under the pointer (not while dragging).
@@ -792,6 +803,17 @@ mod zoom_model_tests {
         let bb = workpiece_bounds(&scene).unwrap();
         assert_eq!(bb.min, DVec3::new(-1.0, -1.0, 0.0));
         assert_eq!(bb.max, DVec3::new(51.0, 41.0, 21.0));
+        // 2026-12-18: a part moved by its transform (the import puts it on
+        // the table middle) is framed where it stands, not at its file
+        // coordinates.
+        let mut moved = Scene::new();
+        moved.add(obj(5, ObjectKind::Part, DVec3::ZERO, DVec3::new(160.0, 80.0, 8.0))).unwrap();
+        moved
+            .set_transform(CadObjectId(5), crate::scene::transform::Transform3::from_trs(DVec3::new(-300.0, 200.0, 10.0), glam::DQuat::IDENTITY, DVec3::ONE))
+            .unwrap();
+        let bb = workpiece_bounds(&moved).unwrap();
+        assert_eq!((bb.min, bb.max), (DVec3::new(-300.0, 200.0, 10.0), DVec3::new(-140.0, 280.0, 18.0)));
+        assert_eq!(scene_bounds(&moved).map(|b| b.center()), Some(bb.center()));
         // Only a table: fall back to the whole scene.
         let mut only_table = Scene::new();
         only_table

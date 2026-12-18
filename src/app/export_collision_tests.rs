@@ -780,7 +780,7 @@ fn catalog_holder_is_checked_against_rest_material() {
 #[test]
 #[ignore = "measurement"]
 fn measure_gallery_real_holders() {
-    let holder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("holder.json");
+    let holder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/tools/holder.json");
     for (label, extra, name) in [("none", 0.0, ""), ("ER16 +2", 2.0, "ER16"), ("ER16 +15", 15.0, "ER16"), ("SK40 +2", 2.0, "SK40"), ("SK40 +15", 15.0, "SK40")] {
         let mut s = gallery_state();
         let lib = &mut s.cam.tool_library;
@@ -2506,7 +2506,7 @@ fn dump_gallery_nc() {
     };
     let mut s = gallery_state();
     let lib = &mut s.cam.tool_library;
-    lib.import_fusion_holders_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("holder.json"))
+    lib.import_fusion_holders_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/tools/holder.json"))
         .unwrap();
     let h = lib.holders.iter().find(|h| h.name.contains("ER16")).unwrap().name.clone();
     for t in &mut lib.tools {
@@ -2618,7 +2618,7 @@ fn through_openings_are_planned_and_cut() {
     let mut s = AppState::new();
     s.cam.tool_library = ToolLibrary::default();
     let lib = &mut s.cam.tool_library;
-    lib.import_fusion_holders_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("holder.json"))
+    lib.import_fusion_holders_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/tools/holder.json"))
         .unwrap();
     let h = lib.holders.iter().find(|h| h.name.contains("ER16")).unwrap().name.clone();
     for t in &mut lib.tools {
@@ -2908,7 +2908,7 @@ fn overrun_is_a_note_and_the_card_does_not_overlap() {
     let has = |texts: &[(String, egui::Rect)], want: &str| texts.iter().any(|t| t.0.contains(want));
     s.cam
         .tool_library
-        .import_fusion_holders_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("holder.json"))
+        .import_fusion_holders_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/tools/holder.json"))
         .unwrap();
     s.cam.tool_library.default_holder = s.cam.tool_library.holders[0].name.clone();
     // The default holder only holds a tool with an entered stickout.
@@ -2988,7 +2988,7 @@ fn default_holder_stays_after_paths() {
         s.cam.tool_library = ToolLibrary::default();
         s.cam
             .tool_library
-            .import_fusion_holders_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("holder.json"))
+            .import_fusion_holders_json(&Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/tools/holder.json"))
             .unwrap();
         s.cam.tool_library.default_holder = s.cam.tool_library.holders[0].name.clone();
         if complete {

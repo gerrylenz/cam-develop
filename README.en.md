@@ -80,7 +80,7 @@ find the project and tells me the work on it is worth continuing.
 - **Toolpaths and G-code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …) to
   view and check toolpaths from elsewhere. Supported: G0/G1, G2/G3 in the XY
   plane, F, S, T, M3–M5, M7–M9, M0/M1 and plain XYZ tables.
-- **Tool library from Fusion 360** (`tools.json`, with holders).
+- **Tool library from Fusion 360** (`tools.json`, with holders). The libraries live in the `tools` folder of the data folder `~/.config/cam-develop`, chuck and vise jaws in `fixtures`; when they are missing the program offers to download them from GitHub at start.
 - **Projects** (`.camproj`).
 
 ### Feature recognition

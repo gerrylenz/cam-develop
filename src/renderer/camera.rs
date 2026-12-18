@@ -279,6 +279,33 @@ impl Camera {
         self.ortho_height = (self.ortho_height * factor).clamp(1e-3, 1e7);
     }
 
+    /// Zoom by `factor` towards the point under the pointer: `ndc` is the
+    /// pointer in normalised device coordinates (x right, y up, −1…1). The
+    /// point of the plane through the target (across the view) under the
+    /// pointer stays under it; the centre of the view moves towards it.
+    pub fn zoom_at(&mut self, factor: f64, ndc: DVec2, aspect: f64) {
+        let forward = (self.target - self.eye).normalize_or_zero();
+        let right = forward.cross(self.up).normalize_or_zero();
+        let up = right.cross(forward).normalize_or_zero();
+        // Half the view height in the target plane.
+        let half_h = |c: &Camera| match c.projection {
+            Projection::Orthographic => 0.5 * c.ortho_height.max(1e-3),
+            Projection::Perspective => c.distance() * (0.5 * c.fov_y_radians).tan(),
+        };
+        let before = half_h(self);
+        self.zoom(factor);
+        let after = half_h(self);
+        if before <= 1e-12 || right == DVec3::ZERO {
+            return;
+        }
+        // The pointer relative to the optical axis (the view may be shifted).
+        let d = ndc - self.view_offset;
+        let offset = right * (d.x * before * aspect.max(0.01)) + up * (d.y * before);
+        let shift = offset * (1.0 - after / before);
+        self.eye += shift;
+        self.target += shift;
+    }
+
     pub fn set_pivot(&mut self, pivot: DVec3) {
         let offset = self.eye - self.target;
         self.target = pivot;
@@ -290,6 +317,39 @@ impl Camera {
 mod tests {
     use super::*;
     use glam::{dvec2, dvec3};
+
+    /// 2026-12-18: the wheel zooms towards the pointer — the point under it
+    /// stays under it, in both projections and in a turned view.
+    #[test]
+    fn zoom_at_keeps_the_point_under_the_pointer() {
+        for projection in [Projection::Orthographic, Projection::Perspective] {
+            let mut cam = Camera::default();
+            cam.projection = projection;
+            cam.eye = dvec3(120.0, -200.0, 150.0);
+            cam.target = dvec3(10.0, 20.0, 5.0);
+            cam.up = dvec3(0.0, 0.0, 1.0);
+            cam.ortho_height = 180.0;
+            cam.machine_pose = DMat4::from_rotation_x(0.4);
+            cam.view_offset = dvec2(0.1, -0.05);
+            let aspect = 1.6;
+            let ndc = dvec2(0.55, -0.3);
+            // The world point of the target plane under the pointer.
+            let world_target = cam.machine_pose.inverse().transform_point3(cam.target);
+            let vp = cam.view_proj(aspect);
+            let z = vp.project_point3(world_target).z;
+            let q = vp.inverse().project_point3(dvec3(ndc.x, ndc.y, z));
+            for factor in [0.8, 1.25] {
+                let mut c = cam.clone();
+                c.zoom_at(factor, ndc, aspect);
+                let p = c.view_proj(aspect).project_point3(q);
+                assert!((p.x - ndc.x).abs() < 1e-9 && (p.y - ndc.y).abs() < 1e-9, "{projection:?} {factor}: {p:?}");
+            }
+            // At the centre of the view it is the plain zoom.
+            let mut c = cam.clone();
+            c.zoom_at(0.8, cam.view_offset, aspect);
+            assert!((c.target - cam.target).length() < 1e-9);
+        }
+    }
 
     /// Zooming in orthographic keeps the eye where it is (the near plane
     /// never enters the model); only the view height shrinks.
@@ -359,7 +419,7 @@ mod tests {
 
 /// Ground-grid mesh on screen [logical px]: the grid keeps this size
 /// whatever the zoom.
-pub const GRID_CELL_PX: f64 = 40.0;
+pub const GRID_CELL_PX: f64 = 80.0;
 /// Most grid lines per direction either side of the centre (a view along
 /// the plane, near the horizon, would need endless lines).
 pub const GRID_MAX_LINES: i32 = 300;

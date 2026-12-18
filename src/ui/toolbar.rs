@@ -502,10 +502,11 @@ pub fn plasma_ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static
             ("toolbar.section.setup", &["app.setup"]),
         ],
         RibbonTab::Planen => &[
-            ("toolbar.section.operation", &["op.remove"]),
-            ("toolbar.section.plan", &["plasma.plan", "plasma.copies", "plasma.nest"]),
             ("toolbar.section.toolpaths", &["plan.toolpaths"]),
+            ("toolbar.section.plan", &["plasma.plan", "plasma.copies", "plasma.nest"]),
             ("toolbar.section.plasma", &["plasma.chart"]),
+            // As on the milling machine: far right (2026-12-18).
+            ("toolbar.section.operation", &["op.remove"]),
         ],
         RibbonTab::Pruefen => &[("toolbar.section.feasibility", &["plan.validate", "findings.toggle"])],
         RibbonTab::Simulation => &[
@@ -556,8 +557,6 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
             ("toolbar.section.setup", &["app.setup"]),
         ],
         RibbonTab::Planen => &[
-            ("toolbar.section.operation", &["op.add", "op.remove"]),
-            ("toolbar.section.setup", &["setup.add"]),
             ("toolbar.section.toolpaths", &["plan.toolpaths"]),
             ("toolbar.section.plan", &["plan.dialog"]),
             (
@@ -568,6 +567,10 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
             ("toolbar.section.milling_4axis", &["strat.side_face", "strat.mantle", "strat.turning", "strat.wrap"]),
             ("toolbar.section.holes", &["strat.drill", "strat.ream", "strat.thread", "strat.tap"]),
             ("toolbar.section.edges", &["strat.chamfer", "strat.engrave"]),
+            // Adding and removing operations and setups: far right
+            // (2026-12-18), "Bahnen" is the first tile.
+            ("toolbar.section.operation", &["op.add", "op.remove"]),
+            ("toolbar.section.setup", &["setup.add"]),
         ],
         RibbonTab::Pruefen => &[
             ("toolbar.section.feasibility", &["plan.validate", "findings.toggle"]),
@@ -1037,12 +1040,26 @@ fn show_about_window(ctx: &egui::Context) {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut about_open)
             .show(ctx, |ui| {
-                ui.heading("cam-develop");
-                ui.label(format!("Version {}", crate::app::build_info::version()));
-                ui.label(format!("Build {}", crate::app::build_info::build_label()));
+                // The app logo (the AppImage icon is rendered from it).
+                ui.horizontal(|ui| {
+                    crate::ui::svg_icons::row_icon(ui, crate::ui::svg_icons::APP_LOGO, 72.0, 1.0);
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        ui.heading("cam-develop");
+                        ui.label(format!("Version {}", crate::app::build_info::version()));
+                        ui.label(format!("Build {}", crate::app::build_info::build_label()));
+                    });
+                });
+                ui.add_space(4.0);
                 ui.label(t!("toolbar.about_tagline"));
                 ui.label("OCCT · wgpu · egui");
                 ui.label(t!("toolbar.about_author"));
+                // Where the AppImage is downloaded (the latest release).
+                let releases = format!("https://github.com/{}/releases/latest", crate::app::updater::REPO);
+                ui.horizontal(|ui| {
+                    ui.label(t!("toolbar.about_download"));
+                    ui.hyperlink_to(format!("github.com/{}", crate::app::updater::REPO), releases);
+                });
                 ui.separator();
                 ui.label(t!("toolbar.about_controls"));
                 ui.label(t!("toolbar.about_search"));
