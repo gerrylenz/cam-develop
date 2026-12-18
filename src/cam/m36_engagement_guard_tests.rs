@@ -336,6 +336,32 @@ fn m81_helix_judged_by_ramping_angle_and_helix_diameter() {
     assert_eq!(v.kind, ViolationKind::OverStepdown);
 }
 
+/// A helix along an offset ring keeps the ring's slivers: a 0.5 µm step
+/// turned a little against the helix, twice a turn (Senkstufe Ø14 with a Ø8,
+/// 2026-12-18). It does not turn the helix back: still judged as a helix,
+/// not as a plunge.
+#[test]
+fn a_helix_with_slivers_of_its_ring_stays_a_helix() {
+    let hf = stock_field();
+    let tan2 = 2.0_f64.to_radians().tan();
+    let clean = helix_moves(2.5, 6.0, tan2 * 0.98);
+    let mut m = Vec::new();
+    for (i, &(k, x, y, z)) in clean.iter().enumerate() {
+        m.push((k, x, y, z));
+        if i >= 2 && z > 14.0 + 1e-9 && i % 12 == 0 {
+            let (_, px, py, _) = clean[i - 1];
+            let (dx, dy) = (x - px, y - py);
+            let l = dx.hypot(dy);
+            // 6° against the (counter-clockwise) helix.
+            let (c, sn) = (6f64.to_radians().cos(), -(6f64.to_radians().sin()));
+            let (ux, uy) = (dx / l, dy / l);
+            m.push((F, x + 0.0005 * (c * ux - sn * uy), y + 0.0005 * (sn * ux + c * uy), z - 1e-5));
+        }
+    }
+    assert_eq!(check_toolpath_engagement(&path(&clean), &hf, &params(6.0, false)), None);
+    assert_eq!(check_toolpath_engagement(&path(&m), &hf, &params(6.0, false)), None);
+}
+
 #[test]
 fn m81_key_figure_notes_report_assumptions_and_inconsistencies() {
     use crate::cam::entry_calc::key_figure_notes;

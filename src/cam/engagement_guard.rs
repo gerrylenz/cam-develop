@@ -49,6 +49,8 @@ const HELIX_MIN_TURN_RAD: f64 = std::f64::consts::PI;
 /// Direction change [rad] above which a run is a reversal (back-and-forth
 /// stroke), never a helix.
 const HELIX_MAX_KINK_RAD: f64 = 2.0 * std::f64::consts::FRAC_PI_3;
+/// Shortest step whose direction counts for the helix recognition [mm].
+const HELIX_DIR_MIN_MM: f64 = 0.01;
 /// Relative slack on the ramping angle (discretised helix, numerics).
 const HELIX_SLOPE_SLACK: f64 = 1.05;
 
@@ -442,7 +444,12 @@ pub fn check_toolpath_engagement_rules(
             }
             let s0 = run_start.unwrap_or((a.x, a.y));
             run_extent = run_extent.max((b.x - s0.0).hypot(b.y - s0.1));
-            if lateral > 1e-6 {
+            // A step shorter than HELIX_DIR_MIN_MM (a sliver an offset
+            // ring keeps at a vertex, 0.5 µm) says nothing about the
+            // direction: its length counts, its turning not.
+            if lateral > 1e-6 && lateral < HELIX_DIR_MIN_MM {
+                run_len += lateral;
+            } else if lateral > 1e-6 {
                 let d = ((b.x - a.x) / lateral, (b.y - a.y) / lateral);
                 if let Some(p0) = run_dir {
                     let turn = (p0.0 * d.1 - p0.1 * d.0).atan2(p0.0 * d.0 + p0.1 * d.1);
