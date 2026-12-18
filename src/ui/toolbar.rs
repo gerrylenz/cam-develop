@@ -659,9 +659,10 @@ pub fn command_tooltip(id: &str, state: &AppState, importing: bool) -> String {
     tip
 }
 
-/// A group of command tiles; only the pinned commands stand as tiles, the
-/// footer (title with a chevron) opens the menu of all of them, where each
-/// can be pinned or not (`unpinned`: commands only in the menu).
+/// A group of command tiles. With more than two commands only the pinned
+/// ones stand as tiles and the footer (title with a chevron) opens the menu
+/// of all of them, where each can be pinned or not (`unpinned`: commands
+/// only in the menu); a group of one or two shows its tiles, no menu.
 #[allow(clippy::too_many_arguments)]
 fn command_section(
     ui: &mut egui::Ui,
@@ -674,7 +675,8 @@ fn command_section(
     unpinned: &mut std::collections::BTreeSet<String>,
 ) -> Option<&'static str> {
     let all: Vec<_> = ids.iter().filter_map(|id| commands::find(id)).collect();
-    let specs: Vec<_> = all.iter().copied().filter(|c| !unpinned.contains(c.id)).collect();
+    let menu = all.len() > MENU_MIN_COMMANDS;
+    let specs: Vec<_> = all.iter().copied().filter(|c| !menu || !unpinned.contains(c.id)).collect();
     let tips: Vec<String> = specs
         .iter()
         .map(|c| command_tooltip(c.id, state, importing))
@@ -694,10 +696,13 @@ fn command_section(
             )
         })
         .collect();
-    let (hit, footer) = chrome::ribbon_section_tips(ui, group, x, title, &tiles);
-    let menu = group_menu(ui, (key, title), &footer, &all, state, importing, unpinned);
-    hit.map(|i| specs[i].id).or(menu)
+    let (hit, footer) = chrome::ribbon_section_tips(ui, group, x, title, &tiles, menu);
+    let chosen = if menu { group_menu(ui, (key, title), &footer, &all, state, importing, unpinned) } else { None };
+    hit.map(|i| specs[i].id).or(chosen)
 }
+
+/// A group gets its menu only with more commands than this.
+const MENU_MIN_COMMANDS: usize = 2;
 
 /// The menu of a ribbon group under its footer: every command with icon and
 /// name (greyed when not available, the reason as tooltip) and a check box
@@ -1173,6 +1178,11 @@ mod tests {
         ctx.memory_mut(|m| m.data.insert_temp(menu, true));
         assert!(paint(&mut s).contains(&adaptive), "in the group menu");
         assert!(s.ribbon_unpinned.contains("strat.adaptive"), "the pin stays as set");
+        // A group of two (Kanten: Fasen, Gravieren) has no menu: its tiles
+        // stay, whatever is stored.
+        ctx.memory_mut(|m| m.data.insert_temp(menu, false));
+        s.ribbon_unpinned.insert("strat.chamfer".into());
+        assert!(paint(&mut s).contains(&crate::i18n::tr("cmd.strat.chamfer.short").to_string()), "two tiles stay");
     }
 
     /// Every tile caption fits its tile with a margin to the next one, every

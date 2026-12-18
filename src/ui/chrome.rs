@@ -444,14 +444,15 @@ pub fn ribbon_dropdown_section(
 }
 
 /// Ribbon section: tiles with icon, label, enabled flag and tooltip. Returns the clicked index.
-/// A ribbon section; its footer (title with a chevron) opens the group's
-/// menu: returns the clicked tile and the footer's response.
+/// A ribbon section; with `menu` its footer (title with a chevron) opens
+/// the group's menu: returns the clicked tile and the footer's response.
 pub fn ribbon_section_tips(
     ui: &mut Ui,
     group_rect: Rect,
     x: &mut f32,
     title: &str,
     tiles: &[(IconKind, Option<&'static str>, &str, bool, &str)],
+    menu: bool,
 ) -> (Option<usize>, egui::Response) {
     let n = tiles.len().max(1) as f32;
     // Wide enough for the title and its chevron, also with few tiles.
@@ -493,7 +494,7 @@ pub fn ribbon_section_tips(
         ),
         Vec2::new(section.width() - 4.0, metrics::SECTION_FOOTER - 2.0),
     );
-    let footer = section_footer_menu(ui, foot, title);
+    let footer = if menu { section_footer_menu(ui, foot, title) } else { section_footer(ui, foot, title) };
     *x = section.right() + 6.0;
     // Panel separator after section
     let sep = Rect::from_min_size(
