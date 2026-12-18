@@ -78,7 +78,7 @@ lohnt.
 - **Werkzeugbahnen und G-Code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …)
   zum Anzeigen und Prüfen fremder Bahnen. Unterstützt werden G0/G1, G2/G3 in
   der XY-Ebene, F, S, T, M3–M5, M7–M9, M0/M1 und reine XYZ-Tabellen.
-- **Werkzeugbibliothek aus Fusion 360** (`tools.json`, mit Haltern). Die Bibliotheken liegen im Ordner `tools` des Datenordners `~/.config/cam-develop`, Futter und Spannbacken in `fixtures`; fehlen sie, bietet das Programm beim Start den Download von GitHub an.
+- **Werkzeugbibliothek aus Fusion 360** (`tools.json`, mit Haltern). Die Bibliotheken liegen im Ordner `tools` des Datenordners `~/.config/cam-develop`, Futter und Spannbacken in `fixtures`; fehlen sie oder gibt es neuere Fassungen, bietet das Programm beim Start den Download von GitHub an (siehe [Daten](#daten)).
 - **Projekte** (`.camproj`).
 
 ### Feature-Erkennung
@@ -313,10 +313,14 @@ anlegen.
 - Einzelne Bahn in Welt- oder Werkstückkoordinaten, das ganze Programm oder
   eine Aufspannung.
 - **Programmaufbau:**
+  - erste Zeile: Name der geladenen Datei (DXF/STL, nicht die daraus
+    erzeugte STEP-Datei) und Exportdatum
   - G21, G90, G17, G64
   - Verweilzeit nach dem Spindelstart, sicherer erster Anfahrweg
   - zwischen den Operationen Spindel und Kühlung aus, Rückzug mit G53
-- **Werkzeugwechsel:** manuell mit M0 und Meldung, oder `T… M6` mit `G43 H…`.
+- **Werkzeugwechsel:** manuell mit M0 und Meldung, oder `T… M6` mit
+  `G43 H…`. `G43` ist abschaltbar, wenn das M6 der Steuerung (Remap) die
+  Werkzeuglänge selbst setzt.
 - **3+1:** `G0 A…` mit Lösen und Klemmen. Die Achse dreht nur bei stehender
   Spindel und zurückgezogenem Werkzeug. Eine Achse ohne eingetragene
   Grenzen gilt als endlos und dreht auf dem kürzesten Weg in die nächste Lage.
@@ -406,15 +410,22 @@ anlegen.
   Rohteil, Werkstoff und Ansicht. Die STEP-Datei wird in der gespeicherten
   Lage neu eingelesen; hat sie sich geändert, fragt das Programm nach.
 - **Setup-Fenster** mit Maschine, Achsen, Arbeitsraum, Sicherheit,
-  Spannmitteln, Nullpunkt, Anzeige und Prüfungen.
+  Spannmitteln, Nullpunkt, Anzeige und Prüfungen. Jeder Parameter erklärt
+  sich im Tooltip über seiner Beschriftung.
 - **Befehlssuche** (S oder Strg+K): Nicht verfügbare Befehle bleiben grau in
   der Liste, mit Begründung.
 - **Browser:** Mehrfachauswahl von Operationen mit Strg/Shift; Aktivieren,
   Deaktivieren und Löschen per Rechtsklick. Er zeigt die geschätzte Laufzeit
-  jeder Operation und der Aufspannung.
+  jeder Operation und der Aufspannung und wechselt nach dem Erzeugen der
+  Bahnen in den Tab „Setup“.
 - **Sprachen:** Deutsch und Englisch, umschaltbar unter Setup → Sprache oder
   mit `CAM_DEVELOP_LANG=en`. Die Texte stehen in `lang/de.toml` und
-  `lang/en.toml`; eine weitere Sprache ist eine weitere Datei.
+  `lang/en.toml` und sind ins Programm eingebaut. Dateien im Ordner `lang`
+  des Datenordners ändern sie ohne Neubau: `de.toml` bzw. `en.toml` ersetzt
+  die Texte, die sie enthält, eine Datei mit neuem Code (z. B. `fr.toml`)
+  ist eine weitere Sprache, fehlende Texte auf Englisch. Gelesen werden sie
+  beim Start und bei jedem Sprachwechsel; Setup → Sprache zeigt, was jede
+  Datei beigetragen hat, und speichert die eingebauten Dateien als Vorlage.
 - Einstellungen wie Einspannlänge und Fensteraufteilung bleiben über einen
   Neustart erhalten.
 - **Updates:** Hilfe → „Nach Updates suchen…“ fragt die Releases auf GitHub
@@ -507,7 +518,7 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 |---|---|
 | rechte Taste ziehen | Ansicht drehen |
 | mittlere Taste ziehen | verschieben |
-| Mausrad | zoomen |
+| Mausrad | zum Mauszeiger hin zoomen |
 | Klick | Fläche/Feature wählen; Strg oder Shift erweitert die Auswahl |
 | Klick auf eine Kante | Kantenzug wählen (mit Alt einzelne Kanten für Fasen) |
 | linke Taste am Teil ziehen | Werkstück auf dem Tisch verschieben |
@@ -530,6 +541,14 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 ## Daten
 
 - **Werkzeugtabelle und Einstellungen:** `~/.config/cam-develop/`
+- **App-Daten** im selben Ordner: `tools` (Werkzeug- und Halterbibliotheken),
+  `fixtures` (Futter und Spannbacke als STEP), `lang` (eigene Texte und
+  weitere Sprachen). Beim Start legt das Programm fehlende Ordner an und
+  vergleicht sie mit `appdata/manifest.json`. Mit eingeschalteter
+  Update-Suche gilt das Manifest auf GitHub, sonst das eingebaute. Fehlende
+  Dateien und neuere Fassungen bietet es zum Download an; jede Datei wird
+  gegen ihre SHA-256 geprüft. Ersetzt wird eine Datei nur, solange sie so ist
+  wie installiert (`.installed.json`); selbst geänderte Dateien bleiben.
 - **Zwischenspeicher:** `~/.cache/cam-develop/`
 
 Mit `bash scripts/userdata.sh save` bzw. `restore` lassen sich Werkzeuge und
@@ -544,6 +563,8 @@ Einstellungen über `userdata/` im Repository sichern und zurückspielen.
 | `src/scene` | Szenengraph, unabhängig von CAD-Kern und Grafik |
 | `src/renderer`, `src/viewport` | wgpu-Darstellung, Kamera, Picking |
 | `src/ui`, `src/app` | Oberfläche (egui), Zustand, Befehle |
+| `lang` | Texte der Oberfläche je Sprache |
+| `appdata` | App-Daten zum Download (`tools`, `fixtures`, `lang`) und ihr Manifest; nach einer Änderung `bash scripts/appdata-manifest.sh` |
 
 **Tests:** Open CASCADE ist prozessglobal, deshalb läuft jeder Test in einem
 eigenen Prozess:

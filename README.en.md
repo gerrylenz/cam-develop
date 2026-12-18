@@ -80,7 +80,7 @@ find the project and tells me the work on it is worth continuing.
 - **Toolpaths and G-code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …) to
   view and check toolpaths from elsewhere. Supported: G0/G1, G2/G3 in the XY
   plane, F, S, T, M3–M5, M7–M9, M0/M1 and plain XYZ tables.
-- **Tool library from Fusion 360** (`tools.json`, with holders). The libraries live in the `tools` folder of the data folder `~/.config/cam-develop`, chuck and vise jaws in `fixtures`; when they are missing the program offers to download them from GitHub at start.
+- **Tool library from Fusion 360** (`tools.json`, with holders). The libraries live in the `tools` folder of the data folder `~/.config/cam-develop`, chuck and vise jaws in `fixtures`; when they are missing or newer versions exist, the program offers to download them from GitHub at start (see [Data](#data)).
 - **Projects** (`.camproj`).
 
 ### Feature recognition
@@ -309,10 +309,14 @@ be edited, excluded or added by hand in the browser.
 - A single toolpath in world or work coordinates, the whole program, or one
   setup.
 - **Program structure:**
+  - first line: name of the loaded file (DXF/STL, not the STEP file made of
+    it) and the export date
   - G21, G90, G17, G64
   - dwell after spindle start, safe first approach
   - between operations spindle and coolant off, retract with G53
 - **Tool change:** manual with M0 and a message, or `T… M6` with `G43 H…`.
+  `G43` can be switched off when the control's M6 (remap) sets the tool
+  length itself.
 - **3+1:** `G0 A…` with unclamping and clamping. The axis turns only with the
   spindle stopped and the tool retracted. An axis without entered limits
   counts as endless and turns to the next position the shortest way.
@@ -399,15 +403,22 @@ be edited, excluded or added by hand in the browser.
   material and view. The STEP file is read again in the saved position; if it
   has changed, the program asks.
 - **Setup window** with machine, axes, work envelope, safety, fixtures, work
-  offset, display and checks.
+  offset, display and checks. Every parameter explains itself in a tooltip
+  over its label.
 - **Command search** (S or Ctrl+K): commands that are not available stay grey
   in the list, with the reason.
 - **Browser:** multiple selection of operations with Ctrl/Shift; enable,
   disable and delete by right-click. It shows the estimated run time of each
-  operation and of the setup.
+  operation and of the setup and switches to the Setup tab once toolpaths
+  were made.
 - **Languages:** German and English, chosen in Setup → Language or with
-  `CAM_DEVELOP_LANG=en`. The texts are in `lang/de.toml` and `lang/en.toml`;
-  another language is one more file.
+  `CAM_DEVELOP_LANG=en`. The texts are in `lang/de.toml` and `lang/en.toml`,
+  built into the program. Files in the `lang` folder of the data folder
+  change them without a rebuild: `de.toml` or `en.toml` replaces the texts it
+  holds, a file with a new code (e.g. `fr.toml`) is a further language,
+  missing texts in English. They are read at start and at every language
+  switch; Setup → Language shows what each file gave and saves the built-in
+  files as templates.
 - Settings such as clamping length and window layout survive a restart.
 - **Updates:** Help → "Check for updates…" asks GitHub for the releases.
   Started as an AppImage, the program downloads the new version, checks its
@@ -498,7 +509,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 |---|---|
 | right-drag | rotate the view |
 | middle-drag | pan |
-| mouse wheel | zoom |
+| mouse wheel | zoom towards the mouse pointer |
 | click | select face/feature; Ctrl or Shift extends the selection |
 | click on an edge | select an edge chain (with Alt single edges, for chamfers) |
 | left-drag on the part | move the workpiece on the table |
@@ -521,6 +532,14 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 ## Data
 
 - **Tool table and settings:** `~/.config/cam-develop/`
+- **App data** in the same folder: `tools` (tool and holder libraries),
+  `fixtures` (chuck and vise jaw as STEP), `lang` (own texts and further
+  languages). At start the program makes missing folders and compares them
+  with `appdata/manifest.json`: with the update check on, the manifest on
+  GitHub, else the built-in one. Missing files and newer versions are
+  offered for download; each file is checked against its SHA-256. A file is
+  only replaced while it is as installed (`.installed.json`); files you
+  changed stay.
 - **Cache:** `~/.cache/cam-develop/`
 
 `bash scripts/userdata.sh save` and `restore` back up tools and settings to
@@ -535,6 +554,8 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 | `src/scene` | scene graph, independent of CAD kernel and graphics |
 | `src/renderer`, `src/viewport` | wgpu rendering, camera, picking |
 | `src/ui`, `src/app` | user interface (egui), state, commands |
+| `lang` | user interface texts per language |
+| `appdata` | app data for download (`tools`, `fixtures`, `lang`) and its manifest; after a change run `bash scripts/appdata-manifest.sh` |
 
 **Tests:** Open CASCADE is process-global, so every test runs in its own
 process:
