@@ -54,8 +54,13 @@ pub(crate) fn operation_uses_keepouts(kind: OperationKind) -> bool {
 }
 
 pub(crate) fn keepout_clearance_mm(job: &ToolpathJobSpec) -> f64 {
-    // 3D-Schruppen: the terraces carry the allowance already.
-    if island_allowance_by_finish(job) || job.operation_kind == OperationKind::ThreeDRoughing {
+    // 3D-Schruppen: the terraces carry the allowance already. Taschenfräsen
+    // (2026-12-18): the clearing keeps its wall allowance off the islands and
+    // the wall finishing brings them to size, as the outer wall — no fixed
+    // margin.
+    if island_allowance_by_finish(job)
+        || matches!(job.operation_kind, OperationKind::ThreeDRoughing | OperationKind::PocketMilling)
+    {
         return tool_radius(job);
     }
     tool_radius(job) + KEEP_MARGIN_MM

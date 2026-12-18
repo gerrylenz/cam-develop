@@ -3346,7 +3346,9 @@ mod tests {
             .fold(f64::INFINITY, f64::min)
             - job.floor_allowance.max(0.0);
         let top = floor + 5.0 + job.floor_allowance.max(0.0);
-        let keep = 6.0 + 5.0 + 0.5;
+        // Tool radius off the island (2026-12-18: no fixed margin, the
+        // island is finished to size like the wall).
+        let keep = 6.0 + 5.0;
         let mut over = 0;
         for p in &tp.points {
             if p.motion != MotionType::Feed {
@@ -3364,6 +3366,74 @@ mod tests {
             );
         }
         assert!(over > 0, "no feed over the island above its top {top:.2}");
+    }
+
+    /// Taschenfräsen finishes an island to size (2026-12-18): the clearing
+    /// keeps the wall allowance off it, the wall finishing passes run
+    /// clockwise rings around it down to its foot, the last tool radius off
+    /// it; without wall passes the clearing's island ring is that last one.
+    #[test]
+    fn pocket_finishes_island_to_size() {
+        use crate::cam::operations::RoughFinish;
+        use crate::cam::toolpath_job::IslandObstacle;
+        let (cx, cy, ri, r) = (20.0, 15.0, 6.0, 5.0);
+        let closest = |tp: &Toolpath, top: f64| -> (f64, Vec<DVec3>) {
+            let mut best = f64::INFINITY;
+            let mut at = Vec::new();
+            for p in tp.points.iter().filter(|p| p.motion == MotionType::Feed && p.position.z < top - 1e-6) {
+                let d = (p.position.x - cx).hypot(p.position.y - cy);
+                best = best.min(d);
+                if (d - (ri + r)).abs() < 0.05 {
+                    at.push(p.position);
+                }
+            }
+            (best, at)
+        };
+        for passes in [2u32, 0] {
+            let mut job = sample_job(OperationKind::PocketMilling, FeatureKind::Pocket);
+            job.islands.push(IslandObstacle {
+                center_world: dvec3(cx, cy, 12.0),
+                radius: ri,
+                height: 5.0,
+                name: "Zapfen".into(),
+            });
+            // Room for the tool between island and wall (60 × 50 around it).
+            job.feature.primary = 60.0;
+            job.feature.secondary = 50.0;
+            job.feature.boundary_polyline =
+                [(-10.0, -10.0), (50.0, -10.0), (50.0, 40.0), (-10.0, 40.0), (-10.0, -10.0)].map(|(x, y)| dvec3(x, y, 10.0)).to_vec();
+            job.rough_finish = RoughFinish::Single;
+            job.finish.wall_passes = passes;
+            job.finish.wall_step = 0.3;
+            let tp = generate(&job, ToolpathId(12)).expect("pocket with island");
+            let floor = tp
+                .points
+                .iter()
+                .filter(|p| p.motion == MotionType::Feed)
+                .map(|p| p.position.z)
+                .fold(f64::INFINITY, f64::min);
+            let top = floor + 5.0;
+            let (best, at) = closest(&tp, top);
+            assert!(best >= ri + r - 1e-6, "{passes} passes: feed {best:.3} into the island (tool radius {r})");
+            assert!(best <= ri + r + 0.05, "{passes} passes: island not finished to size, nearest {best:.3}");
+            // All the way round, down to the island foot.
+            assert!(at.iter().any(|p| (p.z - floor).abs() < 1e-6), "{passes} passes: no ring at the foot");
+            let quadrants = at.iter().fold([false; 4], |mut q, p| {
+                q[usize::from(p.x > cx) + 2 * usize::from(p.y > cy)] = true;
+                q
+            });
+            assert!(quadrants.iter().all(|&q| q), "{passes} passes: ring not all round");
+            if passes > 0 {
+                // Clockwise around the island (climb milling).
+                let ring: Vec<DVec3> = at.iter().filter(|p| (p.z - floor).abs() < 1e-6).copied().collect();
+                let mut turn = 0.0;
+                for w in ring.windows(2) {
+                    let (a, d) = (w[0] - dvec3(cx, cy, 0.0), w[1] - w[0]);
+                    turn += a.x * d.y - a.y * d.x;
+                }
+                assert!(turn < 0.0, "island ring not clockwise (climb): {turn:.1}");
+            }
+        }
     }
 
     /// Rest trochoid: neighbouring loops are linked by circles shifted by at most
@@ -4082,7 +4152,7 @@ mod tests {
             "gallery pocket+boss should attach islands"
         );
         let job = island_pockets[0];
-        let keep = job.islands[0].radius + job.tool.diameter * 0.5 + 0.5;
+        let keep = job.islands[0].radius + job.tool.diameter * 0.5;
         let c = job.islands[0].center_world;
         let tp = generate(job, ToolpathId(299)).expect("island pocket path");
         for p in &tp.points {

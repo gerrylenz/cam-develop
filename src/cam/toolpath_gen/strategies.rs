@@ -3204,7 +3204,8 @@ pub(crate) fn pocket_spiral(
     }
     let turns = (r_outer / so).ceil().max(1.0);
     let steps = super::circle_steps(r_outer, turns * 2.0 * PI, 24);
-    let mut linker = PocketLinker::new(job, retract, z_top, keepouts_xy(job, b));
+    let kos = keepouts_xy(job, b).iter().map(|k| grow_keepout(k, pocket_wall_stock(job))).collect();
+    let mut linker = PocketLinker::new(job, retract, z_top, kos);
     // M36: entry helix around the centre stays inside the spiral's own area.
     // M81: at least the tool's minimum helix Ø where the region allows it.
     let min_hr = crate::cam::entry_calc::min_helix_path_r(&job.tool);
@@ -3255,8 +3256,9 @@ pub(crate) fn pocket_spiral_adaptive(
     if cut_depth(job) < 1e-6 {
         return Err(ToolpathGenError::InvalidGeometry);
     }
-    // Islands block only the layers below their top (accepted 2026-12-04).
-    let kh = super::keepout::keepouts_xy_heights(job, b);
+    // Islands block only the layers below their top (accepted 2026-12-04);
+    // the clearing keeps the wall allowance off them.
+    let kh = pocket_clearing_keepouts(job, b);
     let keepouts: Vec<KeepOut> = kh.iter().map(|(k, _)| k.clone()).collect();
 
     let local: Vec<(f64, f64)> = if job.feature.boundary_polyline.len() >= 3 {
@@ -3620,6 +3622,75 @@ pub(crate) fn pocket_clear(
     Ok(())
 }
 
+/// Taschenfräsen: the island keep-outs of the clearing with their heights —
+/// the exact ones (tool radius off the island) grown by the wall allowance,
+/// so an island keeps the same allowance as the walls and the wall
+/// finishing passes bring it to size.
+fn pocket_clearing_keepouts(job: &ToolpathJobSpec, b: &PathBuilder) -> Vec<(KeepOut, f64)> {
+    let d = pocket_wall_stock(job);
+    super::keepout::keepouts_xy_heights(job, b).into_iter().map(|(k, h)| (grow_keepout(&k, d), h)).collect()
+}
+
+/// `k` grown by `d` [mm] (tool-centre exclusion `d` farther off the island).
+fn grow_keepout(k: &KeepOut, d: f64) -> KeepOut {
+    if d <= 1e-9 {
+        return k.clone();
+    }
+    match k {
+        KeepOut::Circle { cx, cy, r } => KeepOut::Circle { cx: *cx, cy: *cy, r: r + d },
+        KeepOut::Polygon { pts } => {
+            let grown = offset_closed_xy_multi(pts, d)
+                .into_iter()
+                .max_by(|a, c| polygon_abs_area(a).total_cmp(&polygon_abs_area(c)))
+                .map(|mut g| {
+                    if g.len() > 1 && g.first() == g.last() {
+                        g.pop();
+                    }
+                    g
+                })
+                .filter(|g| g.len() >= 3)
+                .unwrap_or_else(|| pts.clone());
+            KeepOut::Polygon { pts: grown }
+        }
+    }
+}
+
+/// Finishing ring around an island at `d` [mm] beyond its exact keep-out
+/// (tool centre), clockwise: climb milling with the material inside. Open
+/// (first point not repeated).
+fn island_ring(k: &KeepOut, d: f64, chord: f64) -> Vec<(f64, f64)> {
+    let mut ring = match k {
+        KeepOut::Circle { cx, cy, r } => {
+            let rc = r + d;
+            let n = ((std::f64::consts::TAU * rc / chord.max(0.2)).ceil() as usize)
+                .clamp(24, 720)
+                .max(super::circle_steps(rc, std::f64::consts::TAU, 24));
+            (0..n)
+                .map(|i| {
+                    let a = -std::f64::consts::TAU * i as f64 / n as f64;
+                    (cx + rc * a.cos(), cy + rc * a.sin())
+                })
+                .collect()
+        }
+        KeepOut::Polygon { pts } => {
+            let Some(g) = offset_closed_xy_multi(pts, d)
+                .into_iter()
+                .filter(|g| g.len() >= 3)
+                .max_by(|a, c| polygon_abs_area(a).total_cmp(&polygon_abs_area(c)))
+            else {
+                return Vec::new();
+            };
+            let mut g = densify_closed(&g, chord.max(0.2));
+            g.pop();
+            g
+        }
+    };
+    if ring.len() >= 3 && signed_area(&ring) > 0.0 {
+        ring.reverse();
+    }
+    ring
+}
+
 /// Wall allowance the pocket clearing leaves [mm]: the wall finishing
 /// passes' total (done in the same operation, or by „Wand schlichten“).
 fn pocket_wall_stock(job: &ToolpathJobSpec) -> f64 {
@@ -3668,8 +3739,9 @@ pub(crate) fn pocket_layers(job: &ToolpathJobSpec, z_top: f64, z_final: f64, sd:
 /// off it); in layers of at most the stepdown, climb milling
 /// (counter-clockwise inside the pocket). A layer is entered by a ramp along
 /// its first ring from the layer above (never a plunge); the next ring of
-/// the layer is reached by a short radial feed. Islands are not passed (their
-/// keep-out margin stays as it is).
+/// the layer is reached by a short radial feed. Islands get the same rings
+/// around them (clockwise, the last one tool radius off the island), in the
+/// layers below their top, after the outer wall.
 fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), ToolpathGenError> {
     let passes = job.finish.wall_passes;
     let step = job.finish.wall_step;
@@ -3689,7 +3761,13 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
         })
         .collect();
     let r = tool_radius(job);
-    let keepouts = keepouts_xy(job, b);
+    // Exact keep-outs (tool radius off the island) with their heights.
+    let kh = super::keepout::keepouts_xy_heights(job, b);
+    // Tool-centre region of the pocket: island rings stay inside it.
+    let centre_region = offset_closed_xy_inward_multi(&local, -r)
+        .into_iter()
+        .max_by(|a, c| polygon_abs_area(a).total_cmp(&polygon_abs_area(c)))
+        .unwrap_or_default();
     // Rings from the outermost allowance left to the wall itself.
     let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
     for k in 1..=passes {
@@ -3724,8 +3802,6 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
     }
     let w = b.frame.local(job.wcs.origin);
     let mut near = (w.x, w.y);
-    // `true` while the tool stands on the current layer at the last ring.
-    let mut at_layer = false;
     // Entry of a chain from above: down over the cleared pocket to the layer
     // above, then a ramp along the chain (never a plunge).
     // Out of the stock at feed, above it at rapid (as the pocket linker).
@@ -3755,68 +3831,98 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
         }
         Ok(())
     };
-    let mut z_prev = z_prev;
-    for z in levels {
-        for (k, ring) in rings.iter().enumerate() {
-            let mut loop_xy = start_loop_near(ring, near);
-            if loop_xy.first() != loop_xy.last() {
-                loop_xy.push(loop_xy[0]);
-            }
-            let n = loop_xy.len() - 1;
-            let seg_ok = |i: usize| {
-                let (a, c) = (loop_xy[i], loop_xy[i + 1]);
-                !inside_keepout(a.0, a.1, &keepouts)
-                    && !inside_keepout(c.0, c.1, &keepouts)
-                    && segment_hits_keepout(a, c, &keepouts).is_none()
-            };
-            if (0..n).all(seg_ok) {
-                let (sx, sy) = loop_xy[0];
-                if k > 0 && at_layer {
-                    // Next ring of the layer: a short radial feed.
-                    b.feed_local(DVec3::new(sx, sy, z));
-                } else if at_layer {
-                    // Next layer, same wall: over the cleared pocket at the
-                    // layer above, then the ramp.
-                    b.feed_local(DVec3::new(sx, sy, z_prev));
-                    if !ramp_into_chain(b, &loop_xy, z_prev, z) {
-                        return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.wall_pass_no_length").into()));
-                    }
-                } else {
-                    enter(b, &loop_xy, z_prev, z)?;
-                }
-                for &(x, y) in loop_xy.iter().skip(1) {
-                    b.feed_local(DVec3::new(x, y, z));
-                }
-                near = (sx, sy);
-                at_layer = true;
+    // The outer wall in every layer, then each island in the layers below
+    // its top (as the clearing: plus the floor allowance).
+    let allow = job.floor_allowance.max(0.0);
+    let chord = (stepover(job) * 0.5).max(0.5);
+    let mut groups: Vec<(Vec<Vec<(f64, f64)>>, Option<f64>)> = vec![(rings, None)];
+    for (ko, h) in &kh {
+        let island: Vec<Vec<(f64, f64)>> = (1..=passes)
+            .map(|k| island_ring(ko, (passes - k) as f64 * step + ISLAND_CONTOUR_EPS_MM, chord))
+            .filter(|ring| ring.len() >= 3)
+            .collect();
+        if !island.is_empty() {
+            groups.push((island, Some(*h)));
+        }
+    }
+    let in_centre_region = |q: (f64, f64)| {
+        centre_region.len() < 3
+            || super::region::point_in_poly(q.0, q.1, &centre_region)
+            || super::poly_offset::dist_point_to_poly_boundary(q.0, q.1, &centre_region) <= 1e-6
+    };
+    for (rings, top) in groups {
+        let is_island = top.is_some();
+        // `true` while the tool stands on the current layer at the last ring.
+        let mut at_layer = false;
+        let mut z_prev = z_prev;
+        for &z in &levels {
+            if top.is_some_and(|h| z >= h + allow - 1e-6) {
+                z_prev = z;
                 continue;
             }
-            // The ring passes an island's keep-out: its free runs, each
-            // entered from above.
-            let Some(gap) = (0..n).find(|&i| !seg_ok(i)) else { continue };
-            let mut run: Vec<(f64, f64)> = Vec::new();
-            for t in 1..=n {
-                let i = (gap + t) % n;
-                if seg_ok(i) {
-                    if run.is_empty() {
-                        run.push(loop_xy[i]);
-                    }
-                    run.push(loop_xy[i + 1]);
+            let keepouts = pocket_layer_keepouts(job, &kh, z);
+            for (k, ring) in rings.iter().enumerate() {
+                let mut loop_xy = start_loop_near(ring, near);
+                if loop_xy.first() != loop_xy.last() {
+                    loop_xy.push(loop_xy[0]);
                 }
-                if (!seg_ok(i) || t == n) && run.len() >= 2 {
-                    enter(b, &run, z_prev, z)?;
-                    for &(x, y) in run.iter().skip(1) {
+                let n = loop_xy.len() - 1;
+                let seg_ok = |i: usize| {
+                    let (a, c) = (loop_xy[i], loop_xy[i + 1]);
+                    !inside_keepout(a.0, a.1, &keepouts)
+                        && !inside_keepout(c.0, c.1, &keepouts)
+                        && segment_hits_keepout(a, c, &keepouts).is_none()
+                        && (!is_island || (in_centre_region(a) && in_centre_region(c)))
+                };
+                if (0..n).all(seg_ok) {
+                    let (sx, sy) = loop_xy[0];
+                    if k > 0 && at_layer {
+                        // Next ring of the layer: a short radial feed.
+                        b.feed_local(DVec3::new(sx, sy, z));
+                    } else if at_layer {
+                        // Next layer, same wall: over the cleared pocket at the
+                        // layer above, then the ramp.
+                        b.feed_local(DVec3::new(sx, sy, z_prev));
+                        if !ramp_into_chain(b, &loop_xy, z_prev, z) {
+                            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.wall_pass_no_length").into()));
+                        }
+                    } else {
+                        enter(b, &loop_xy, z_prev, z)?;
+                    }
+                    for &(x, y) in loop_xy.iter().skip(1) {
                         b.feed_local(DVec3::new(x, y, z));
                     }
-                    near = run[0];
-                    run.clear();
-                } else if !seg_ok(i) {
-                    run.clear();
+                    near = (sx, sy);
+                    at_layer = true;
+                    continue;
                 }
+                // The ring passes an island's keep-out: its free runs, each
+                // entered from above.
+                let Some(gap) = (0..n).find(|&i| !seg_ok(i)) else { continue };
+                let mut run: Vec<(f64, f64)> = Vec::new();
+                for t in 1..=n {
+                    let i = (gap + t) % n;
+                    if seg_ok(i) {
+                        if run.is_empty() {
+                            run.push(loop_xy[i]);
+                        }
+                        run.push(loop_xy[i + 1]);
+                    }
+                    if (!seg_ok(i) || t == n) && run.len() >= 2 {
+                        enter(b, &run, z_prev, z)?;
+                        for &(x, y) in run.iter().skip(1) {
+                            b.feed_local(DVec3::new(x, y, z));
+                        }
+                        near = run[0];
+                        run.clear();
+                    } else if !seg_ok(i) {
+                        run.clear();
+                    }
+                }
+                at_layer = false;
             }
-            at_layer = false;
+            z_prev = z;
         }
-        z_prev = z;
     }
     lift(b);
     Ok(())
@@ -3882,8 +3988,9 @@ fn pocket_clear_area(
     }
 
     let (x0, x1, y0, y1) = pocket_clear_bounds(job, b, inset);
-    // Islands block only the layers below their top (accepted 2026-12-04).
-    let kh = super::keepout::keepouts_xy_heights(job, b);
+    // Islands block only the layers below their top (accepted 2026-12-04);
+    // the clearing keeps the wall allowance off them.
+    let kh = pocket_clearing_keepouts(job, b);
     let keepouts: Vec<KeepOut> = kh.iter().map(|(k, _)| k.clone()).collect();
     // Offset outer wire in CutFrame XY — clip feeds to the real pocket, not AABB.
     let region = pocket_clear_region(job, b, inset);

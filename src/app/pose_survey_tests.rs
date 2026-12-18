@@ -637,7 +637,9 @@ fn pocket_island_keepout_follows_the_footprint() {
     let set = crate::cam::validation::facing_obstacle_set_ex(pocket, DVec3::Z, &s.cam_engine.features, 10.0, None);
     let (_, polys) = set.path_keepouts();
     assert!(polys.iter().any(|p| p.name.contains(&step.name)), "{:?}", polys.iter().map(|p| &p.name).collect::<Vec<_>>());
-    let keep = 5.0 + crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
+    // Tool radius off the footprint (2026-12-18: no fixed margin, the
+    // island is finished to size like the wall).
+    let keep = 5.0;
     let mut near = 0;
     for q in tp.points.iter().filter(|q| q.motion == MotionType::Feed && q.position.z < 12.0 - 1e-3) {
         let (x, y) = (q.position.x, q.position.y);
