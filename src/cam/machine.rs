@@ -135,6 +135,7 @@ pub const JAW_H: f64 = 40.0;
 
 /// The vise jaw shape (see [`JAW_W`]): serrations across the contact face,
 /// two counterbored screw holes from the back, the top back edge chamfered.
+#[cfg(test)]
 pub fn vise_jaw_shape() -> opencascade::primitives::Shape {
     use opencascade::primitives::Shape;
     let mut s: Shape = Shape::box_from_corners(dvec3(0.0, -0.5 * JAW_L, 0.0), dvec3(JAW_W, 0.5 * JAW_L, JAW_H));
