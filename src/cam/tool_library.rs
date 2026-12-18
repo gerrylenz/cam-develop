@@ -172,6 +172,10 @@ pub struct MachineProfile {
     /// NC program: how a tool change is written.
     #[serde(default)]
     pub tool_change: ToolChangeMode,
+    /// With M6: `G43 H…` after the change. Off when the control's M6
+    /// (remap) applies the tool length itself.
+    #[serde(default = "default_m6_g43")]
+    pub m6_g43: bool,
     /// Travel of the tool tip (soft limits) in table coordinates; `None` = not
     /// entered (the work envelope is then not checked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -216,6 +220,10 @@ pub struct MeasuredFlange {
     /// Gauge line (spindle face) → back face of the flange.
     #[serde(default)]
     pub standoff: f64,
+}
+
+fn default_m6_g43() -> bool {
+    true
 }
 
 /// How the NC program changes tools.
@@ -296,6 +304,8 @@ struct MachineProfileFile {
     spindle_flange: Option<MeasuredFlange>,
     #[serde(default)]
     tool_change: ToolChangeMode,
+    #[serde(default = "default_m6_g43")]
+    m6_g43: bool,
     #[serde(default)]
     work_envelope: Option<WorkEnvelope>,
     #[serde(default)]
@@ -341,6 +351,7 @@ impl From<MachineProfileFile> for MachineProfile {
             spindle_housing_len: f.spindle_housing_len,
             spindle_flange: f.spindle_flange,
             tool_change: f.tool_change,
+            m6_g43: f.m6_g43,
             work_envelope: f.work_envelope,
             chuck_step: f.chuck_step,
             retract_g53_z: f.retract_g53_z,
@@ -428,6 +439,7 @@ impl Default for MachineProfile {
             spindle_housing_len: default_housing_len(),
             spindle_flange: None,
             tool_change: ToolChangeMode::default(),
+            m6_g43: true,
             work_envelope: None,
             chuck_step: String::new(),
             retract_g53_z: 0.0,

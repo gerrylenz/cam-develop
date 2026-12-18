@@ -4,7 +4,8 @@
 //! - manual (default): no T/M6/G43/G49 — the length state is the one the tool
 //!   was touched off with; the program stops (M0) with a message before the
 //!   spindle starts;
-//! - M6: `T… M6` and `G43 H…` (lengths from the control's tool table);
+//! - M6: `T… M6` and `G43 H…` (lengths from the control's tool table); the
+//!   `G43` can be left out when the control's M6 applies the length itself;
 //! - `G64 P… Q0`: path blending limited to the tolerance, no segment merging
 //!   (without P LinuxCNC may round corners without limit);
 //! - dwell after the spindle start;
@@ -37,6 +38,8 @@ pub struct LinuxCncPost {
     pub safe_z: f64,
     pub spindle_start_s: f64,
     pub tool_change: crate::cam::tool_library::ToolChangeMode,
+    /// With M6: write `G43 H…` after the change.
+    pub g43: bool,
     /// T number of the tool (needed for M6).
     pub tool_number: Option<u32>,
     /// A tap: how the machine taps, and the tap's pitch [mm].
@@ -346,7 +349,10 @@ impl LinuxCncPost {
                         let Some(n) = self.tool_number else {
                             return Err(t!("post.m6_needs_t").into());
                         };
-                        out.push_str(&format!("({})\nT{n} M6\nG43 H{n}\n", comment_text(&self.tool_label)));
+                        out.push_str(&format!("({})\nT{n} M6\n", comment_text(&self.tool_label)));
+                        if self.g43 {
+                            out.push_str(&format!("G43 H{n}\n"));
+                        }
                     }
                 }
             }
@@ -375,6 +381,7 @@ mod tests {
             safe_z: 20.0,
             spindle_start_s: 2.0,
             tool_change: crate::cam::tool_library::ToolChangeMode::ManualTouchOff,
+            g43: true,
             tool_number: Some(162),
             tapping: Some((mode, pitch)),
             drill_cycles: false,
@@ -406,6 +413,18 @@ mod tests {
             "{out}"
         );
         assert_eq!(out.matches("G4 P2.0").count(), 2, "{out}");
+    }
+
+    /// 2026-12-18: with M6 the `G43 H…` is optional (a control whose M6
+    /// remap sets the length itself).
+    #[test]
+    fn m6_writes_g43_only_when_asked() {
+        use crate::cam::tool_library::ToolChangeMode;
+        let m6 = LinuxCncPost { tapping: None, tool_change: ToolChangeMode::M6ToolTable, ..post(TappingMode::Rigid, 1.0) };
+        let with = m6.apply(&text(320.0)).unwrap();
+        assert!(with.contains("T162 M6\nG43 H162\n"), "{with}");
+        let without = LinuxCncPost { g43: false, ..m6 }.apply(&text(320.0)).unwrap();
+        assert!(without.contains("T162 M6\n") && !without.contains("G43"), "{without}");
     }
 
     #[test]

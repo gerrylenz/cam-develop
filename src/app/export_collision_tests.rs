@@ -950,6 +950,11 @@ fn nc_program_export() {
     let prog = run(&mut s, "export.program").unwrap_or_else(|| panic!("{}", s.status));
     assert!(prog.contains("G53 G0 Z0.0000\nG0 A0.000\n"), "{prog}");
     assert!(prog.contains("T7 M6\nG43 H7\n") && !prog.contains("M0\n"), "{prog}");
+    // G43 left to the control's M6: the program still passes its check.
+    s.cam.tool_library.machine.m6_g43 = false;
+    let bare = run(&mut s, "export.program").unwrap_or_else(|| panic!("{}", s.status));
+    assert!(bare.contains("T7 M6\n") && !bare.contains("G43"), "{bare}");
+    s.cam.tool_library.machine.m6_g43 = true;
     // A setup with a rotary position: no single export.
     let oid = s.cam_engine.operations.iter().find(|o| o.toolpath_id == Some(ToolpathId(9_100))).unwrap().id;
     let sid = s.cam_engine.add_setup("A0", crate::cam::wcs::WcsFrame::default());
@@ -2923,7 +2928,34 @@ fn overrun_is_a_note_and_the_card_does_not_overlap() {
         ] {
             assert!(has(&texts, want), "{width} {want}: {texts:?}");
         }
+        assert!(!has(&texts, "Achsmitte"), "no rotary block without a rotary axis");
+        assert!(!has(&texts, "Spindelgehäuse"), "no ER directly in the spindle");
     }
+    // 2026-12-18: the rotary axis in its own block; every optional value in
+    // its own row under the setting it belongs to.
+    let saved = s.cam.tool_library.machine.clone();
+    {
+        use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+        let m = &mut s.cam.tool_library.machine;
+        m.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+        m.spindle_mount = crate::cam::holder_catalog::SpindleMount::DirectEr20;
+        m.kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: glam::DVec3::X,
+            limits_deg: Some((-90.0, 90.0)),
+            center_wcs: Some(glam::DVec3::ZERO),
+            reversed: false,
+            chuck: Some(RotaryChuck::at_start(crate::cam::chuck_model::K11_100, glam::DVec3::X)),
+        });
+    }
+    for width in [1000.0, 450.0] {
+        let (_, texts) = draw(&mut s, width, true);
+        no_overlap(&texts, "Setup 3+1");
+        for want in ["Drehachse", "Werkzeuglänge", "Mitte X", "Mitte Z", "von", "Achshöhe", "Klemmen", "Lösen", "Einspannlänge", "Spindelgehäuse", "Gehäuselänge", "Futter-Modell", "Futter-Lage", "Futter ausrichten"] {
+            assert!(has(&texts, want), "{width} {want}: {texts:?}");
+        }
+    }
+    s.cam.tool_library.machine = saved;
     for width in [1400.0, 900.0] {
         let (card, texts) = draw(&mut s, width, false);
         no_overlap(&texts, "Wiedergabe");

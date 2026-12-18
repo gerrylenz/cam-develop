@@ -2778,6 +2778,7 @@ fn linuxcnc_post_for(
         safe_z,
         spindle_start_s: state.cam.tool_library.machine.spindle_start_s,
         tool_change: state.cam.tool_library.machine.tool_change,
+        g43: state.cam.tool_library.machine.m6_g43,
         tool_number: tool.pocket,
         tapping: tap,
         drill_cycles: state.cam.tool_library.machine.drill_cycles && tool.kind.is_drill(),

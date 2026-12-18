@@ -143,7 +143,7 @@ impl CamApplication {
             if let Some(v) = eframe::get_value::<bool>(storage, "ui.place_on_table_on_import") {
                 state.place_on_table_on_import = v;
             }
-            // Setup → Achsen / Futter: clamping length and end of the part.
+            // Setup → Maschine → Drehachse / Futter: clamping length and end of the part.
             if let Some(v) = eframe::get_value::<f64>(storage, "ui.mount_clamp_len") {
                 state.mount_clamp_len = v.clamp(0.0, 500.0);
             }

@@ -94,7 +94,7 @@ pub struct AppState {
     /// mount (rotary positions allowed, as before 2026-12-08).
     #[cfg(test)]
     pub test_part_on_axis: bool,
-    /// Setup → Achsen: length of the part inside the jaws and which end.
+    /// Setup → Maschine → Drehachse: length of the part inside the jaws and which end.
     pub mount_clamp_len: f64,
     /// After an import: a shaft found, „auf die 4. Achse spannen?“ is asked
     /// (`ui::error_modal::show_mount_offer`).

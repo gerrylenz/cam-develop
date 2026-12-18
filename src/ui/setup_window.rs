@@ -289,10 +289,22 @@ fn machine_block(ui: &mut egui::Ui, title: &str, id: &str, add: impl FnOnce(&mut
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(egui::RichText::new(title).strong());
-        ui.add_space(2.0);
-        egui::Grid::new(id).num_columns(2).spacing([16.0, 6.0]).min_col_width(130.0).show(ui, add);
+        ui.add_space(6.0);
+        // Rows well apart; a value and its note (inside a cell) a little.
+        ui.spacing_mut().item_spacing.y = 5.0;
+        egui::Grid::new(id).num_columns(2).spacing([16.0, 14.0]).min_col_width(130.0).show(ui, add);
     });
     ui.add_space(4.0);
+}
+
+/// Label of an optional value: indented under the setting it belongs to,
+/// in the label column of its own row.
+fn sub_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.add_space(14.0);
+        ui.label(egui::RichText::new(format!("↳ {text}")).weak());
+    })
+    .response
 }
 
 /// Grey short note after a value.
@@ -406,6 +418,14 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
         ui.end_row();
+        if m.tool_change == crate::cam::tool_library::ToolChangeMode::M6ToolTable {
+            sub_label(ui, t!("setup.m6_g43_label"));
+            ui.vertical(|ui| {
+                commit |= ui.checkbox(&mut m.m6_g43, t!("setup.m6_g43")).changed();
+                note(ui, t!("setup.m6_g43_note"));
+            });
+            ui.end_row();
+        }
         ui.label(t!("setup.arcs"));
         ui.vertical(|ui| {
             commit |= ui.checkbox(&mut m.arcs, t!("setup.arcs_on")).changed();
@@ -430,12 +450,6 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             note(ui, t!("setup.tapping_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.retract"));
-        ui.horizontal(|ui| {
-            commit |= value(ui, &mut m.retract_g53_z, -2000.0, 2000.0, " mm", 0.5);
-            note(ui, t!("setup.retract_note"));
-        });
-        ui.end_row();
         ui.label(t!("setup.spindle_mount"));
         ui.vertical(|ui| {
             use crate::cam::holder_catalog::SpindleMount;
@@ -451,23 +465,18 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                         }
                     }
                 });
-            if m.spindle_mount.direct_er().is_some() {
-                ui.horizontal(|ui| {
-                    ui.label(t!("setup.housing_dia"));
-                    commit |= value(ui, &mut m.spindle_housing_d, 10.0, 300.0, " mm", 0.5);
-                    ui.label(t!("setup.nut_to_housing"));
-                    commit |= value(ui, &mut m.spindle_nose_len, 0.0, 200.0, " mm", 0.5);
-                    ui.label(t!("setup.length"));
-                    commit |= value(ui, &mut m.spindle_housing_len, 10.0, 600.0, " mm", 1.0);
-                });
-                note(ui, t!("setup.collision_contour"));
-            } else {
-                note(ui, t!("setup.mount_note"));
-            }
-            if m.spindle_mount.assumed() {
-                // No source for this flange / collar: measured values replace
-                // the assumption (accepted 2026-12-04).
-                let t = m.spindle_mount.taper().unwrap_or(crate::cam::holder_catalog::ISO20);
+            note(
+                ui,
+                if m.spindle_mount.direct_er().is_some() { t!("setup.housing_on_holder_page") } else { t!("setup.mount_note") },
+            );
+        });
+        ui.end_row();
+        if m.spindle_mount.assumed() {
+            // No source for this flange / collar: measured values replace
+            // the assumption (accepted 2026-12-04).
+            let t = m.spindle_mount.taper().unwrap_or(crate::cam::holder_catalog::ISO20);
+            sub_label(ui, t!("setup.flange"));
+            ui.vertical(|ui| {
                 let mut measured = m.spindle_flange.is_some();
                 if ui
                     .checkbox(&mut measured, t!("setup.flange_measured"))
@@ -481,25 +490,26 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                     });
                     commit = true;
                 }
-                if let Some(f) = m.spindle_flange.as_mut() {
-                    ui.horizontal(|ui| {
-                        ui.label("Ø");
-                        commit |= value(ui, &mut f.flange_d, 5.0, 200.0, " mm", 0.1);
-                        ui.label(t!("setup.thickness"));
-                        commit |= value(ui, &mut f.flange_t, 1.0, 60.0, " mm", 0.1);
-                        ui.label(t!("setup.standoff"));
-                        commit |= value(ui, &mut f.standoff, 0.0, 30.0, " mm", 0.1);
-                    });
-                } else {
+                if m.spindle_flange.is_none() {
                     ui.colored_label(
                         ui.visuals().warn_fg_color,
-                        egui::RichText::new(t!("setup.flange_assumed", d = t.flange_d, thick = t.flange_t))
-                        .small(),
+                        egui::RichText::new(t!("setup.flange_assumed", d = t.flange_d, thick = t.flange_t)).small(),
                     );
                 }
+            });
+            ui.end_row();
+            if let Some(f) = m.spindle_flange.as_mut() {
+                sub_label(ui, t!("setup.flange_dia"));
+                commit |= value(ui, &mut f.flange_d, 5.0, 200.0, " mm", 0.1);
+                ui.end_row();
+                sub_label(ui, t!("setup.flange_thickness"));
+                commit |= value(ui, &mut f.flange_t, 1.0, 60.0, " mm", 0.1);
+                ui.end_row();
+                sub_label(ui, t!("setup.standoff"));
+                commit |= value(ui, &mut f.standoff, 0.0, 30.0, " mm", 0.1);
+                ui.end_row();
             }
-        });
-        ui.end_row();
+        }
         ui.label(t!("setup.spin_up"));
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.spindle_start_s, 0.0, 60.0, " s", 0.1);
@@ -538,8 +548,16 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
         ui.end_row();
-        if !matches!(m.kinematics.rotary, RotaryConfig::NotPresent) {
-            ui.label(t!("setup.rotary_axis"));
+        ui.label(t!("setup.retract"));
+        ui.horizontal(|ui| {
+            commit |= value(ui, &mut m.retract_g53_z, -2000.0, 2000.0, " mm", 0.5);
+            note(ui, t!("setup.retract_note"));
+        });
+        ui.end_row();
+    });
+    if !matches!(m.kinematics.rotary, RotaryConfig::NotPresent) {
+        machine_block(ui, t!("setup.rotary_axis"), "setup_rotary_grid", |ui| {
+            ui.label(t!("setup.rotary_which"));
             let now = match m.kinematics.rotary {
                 RotaryConfig::Configured(a) => Some(a.name),
                 _ => None,
@@ -559,8 +577,8 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                                 axis_machine: dir,
                                 limits_deg: None,
                                 center_wcs: None,
-                reversed: false,
-                chuck: None,
+                                reversed: false,
+                                chuck: None,
                             });
                         }
                     }
@@ -578,36 +596,35 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                     if ui.checkbox(&mut limited, t!("setup.limited")).changed() {
                         a.limits_deg = limited.then_some((-90.0, 90.0));
                     }
-                    if let Some((lo, hi)) = &mut a.limits_deg {
-                        ui.add(egui::DragValue::new(lo).range(-36_000.0..=*hi).suffix(" °"));
-                        ui.label(t!("setup.to"));
-                        ui.add(egui::DragValue::new(hi).range(*lo..=36_000.0).suffix(" °"));
-                    } else {
-                        ui.label(t!("setup.endless"));
+                    if a.limits_deg.is_none() {
+                        ui.label(egui::RichText::new(t!("setup.endless")).weak());
                     }
                 });
                 ui.end_row();
-            }
-            if let RotaryConfig::Configured(a) = &mut m.kinematics.rotary {
+                if let Some((lo, hi)) = &mut a.limits_deg {
+                    sub_label(ui, t!("setup.limit_from"));
+                    ui.add(egui::DragValue::new(lo).range(-36_000.0..=*hi).suffix(" °"));
+                    ui.end_row();
+                    sub_label(ui, t!("setup.limit_to"));
+                    ui.add(egui::DragValue::new(hi).range(*lo..=36_000.0).suffix(" °"));
+                    ui.end_row();
+                }
                 ui.label(t!("setup.axis_center"));
                 ui.vertical(|ui| {
                     let mut known = a.center_wcs.is_some();
                     if ui.checkbox(&mut known, t!("setup.known_g54")).changed() {
                         a.center_wcs = known.then_some(DVec3::ZERO);
                     }
-                    if let Some(c) = &mut a.center_wcs {
-                        ui.horizontal(|ui| {
-                            for (l, v) in [("X", &mut c.x), ("Y", &mut c.y), ("Z", &mut c.z)] {
-                                ui.label(l);
-                                ui.add(egui::DragValue::new(v).speed(0.1).suffix(" mm"));
-                            }
-                        });
-                        note(ui, t!("setup.center_known_note"));
-                    } else {
-                        note(ui, t!("setup.center_unknown_note"));
-                    }
+                    note(ui, if a.center_wcs.is_some() { t!("setup.center_known_note") } else { t!("setup.center_unknown_note") });
                 });
                 ui.end_row();
+                if let Some(c) = &mut a.center_wcs {
+                    for (l, v) in [("X", &mut c.x), ("Y", &mut c.y), ("Z", &mut c.z)] {
+                        sub_label(ui, &t!("setup.center_coord", axis = l));
+                        ui.add(egui::DragValue::new(v).speed(0.1).suffix(" mm"));
+                        ui.end_row();
+                    }
+                }
                 ui.label(t!("setup.direction"));
                 ui.vertical(|ui| {
                     ui.checkbox(&mut a.reversed, t!("setup.reversed"));
@@ -634,20 +651,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                             None
                         };
                     }
-                    if let Some(c) = &mut a.chuck {
-                        for (label, v, tip) in [
-                            (t!("setup.axis_height"), &mut c.axis_height, t!("setup.axis_height_hint")),
-                            (t!("setup.axis_cross"), &mut c.axis_cross, t!("setup.axis_cross_hint")),
-                            (t!("setup.chuck_face"), &mut c.face_pos, t!("setup.chuck_face_hint")),
-                            (t!("setup.chuck_dia"), &mut c.chuck_d, t!("setup.chuck_dia_hint")),
-                            (t!("setup.chuck_len"), &mut c.body_len, t!("setup.chuck_len_hint")),
-                            (t!("setup.jaw_len"), &mut c.jaw_len, t!("setup.jaw_len_hint")),
-                        ] {
-                            ui.horizontal(|ui| {
-                                ui.label(label).on_hover_text(tip);
-                                ui.add(egui::DragValue::new(v).speed(0.5).suffix(" mm")).on_hover_text(tip);
-                            });
-                        }
+                    if let Some(c) = &a.chuck {
                         if !c.is_valid() {
                             note(ui, t!("setup.chuck_incomplete"));
                         }
@@ -656,39 +660,64 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                     }
                 });
                 ui.end_row();
+                if let Some(c) = &mut a.chuck {
+                    for (label, v, tip) in [
+                        (t!("setup.axis_height"), &mut c.axis_height, t!("setup.axis_height_hint")),
+                        (t!("setup.axis_cross"), &mut c.axis_cross, t!("setup.axis_cross_hint")),
+                        (t!("setup.chuck_face"), &mut c.face_pos, t!("setup.chuck_face_hint")),
+                        (t!("setup.chuck_dia"), &mut c.chuck_d, t!("setup.chuck_dia_hint")),
+                        (t!("setup.chuck_len"), &mut c.body_len, t!("setup.chuck_len_hint")),
+                        (t!("setup.jaw_len"), &mut c.jaw_len, t!("setup.jaw_len_hint")),
+                    ] {
+                        sub_label(ui, label).on_hover_text(tip);
+                        ui.add(egui::DragValue::new(v).speed(0.5).suffix(" mm")).on_hover_text(tip);
+                        ui.end_row();
+                    }
+                }
                 if a.chuck.is_some() {
-                    ui.label(t!("setup.chuck_model"));
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            let shown = if m.chuck_step.is_empty() { t!("setup.chuck_default").to_string() } else { m.chuck_step.clone() };
-                            ui.label(egui::RichText::new(shown).small());
-                            if crate::ui::chrome::icon_button(ui, "path_load", t!("setup.chuck_step"))
-                                .on_hover_text(t!("setup.chuck_step_hint"))
-                                .clicked()
-                            {
-                                if let Some(p) = rfd::FileDialog::new().add_filter("STEP", &["step", "stp"]).pick_file() {
-                                    let own = p.to_string_lossy().into_owned();
-                                    // Measures follow the file; position and status stay.
-                                    match chuck_dims_for(&own) {
-                                        Ok((d, l, j)) => {
-                                            m.chuck_step = own;
-                                            if let Some(c) = a.chuck.as_mut() {
-                                                (c.chuck_d, c.body_len, c.jaw_len) = (d, l, j);
-                                            }
+                    sub_label(ui, t!("setup.chuck_model"));
+                    ui.horizontal(|ui| {
+                        // The file name; the whole path on hover.
+                        let shown = if m.chuck_step.is_empty() {
+                            t!("setup.chuck_default").to_string()
+                        } else {
+                            std::path::Path::new(&m.chuck_step)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| m.chuck_step.clone())
+                        };
+                        let name = ui.label(shown);
+                        if !m.chuck_step.is_empty() {
+                            name.on_hover_text(&m.chuck_step);
+                        }
+                        if ui.button(t!("setup.chuck_step")).on_hover_text(t!("setup.chuck_step_hint")).clicked() {
+                            if let Some(p) = rfd::FileDialog::new().add_filter("STEP", &["step", "stp"]).pick_file() {
+                                let own = p.to_string_lossy().into_owned();
+                                // Measures follow the file; position and status stay.
+                                match chuck_dims_for(&own) {
+                                    Ok((d, l, j)) => {
+                                        m.chuck_step = own;
+                                        if let Some(c) = a.chuck.as_mut() {
+                                            (c.chuck_d, c.body_len, c.jaw_len) = (d, l, j);
                                         }
-                                        Err(e) => state.status = e,
                                     }
+                                    Err(e) => state.status = e,
                                 }
                             }
-                            if !m.chuck_step.is_empty() && crate::ui::chrome::icon_button(ui, "undo", t!("setup.default")).clicked() {
-                                m.chuck_step.clear();
-                                if let (Ok((d, l, j)), Some(c)) = (chuck_dims_for(""), a.chuck.as_mut()) {
-                                    (c.chuck_d, c.body_len, c.jaw_len) = (d, l, j);
-                                }
+                        }
+                        if !m.chuck_step.is_empty() && ui.button(t!("setup.default")).clicked() {
+                            m.chuck_step.clear();
+                            if let (Ok((d, l, j)), Some(c)) = (chuck_dims_for(""), a.chuck.as_mut()) {
+                                (c.chuck_d, c.body_len, c.jaw_len) = (d, l, j);
                             }
-                        });
+                        }
+                    });
+                    ui.end_row();
+                    sub_label(ui, t!("setup.chuck_position"));
+                    ui.vertical(|ui| {
                         let on = state.chuck_align;
-                        if crate::ui::chrome::icon_button(ui, "fixtures", if on { t!("setup.done") } else { t!("setup.align_chuck") })
+                        if ui
+                            .add(egui::Button::new(if on { t!("setup.done") } else { t!("setup.align_chuck") }).selected(on))
                             .on_hover_text(t!("setup.align_chuck_hint"))
                             .clicked()
                         {
@@ -698,10 +727,15 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                     });
                     ui.end_row();
                 }
-                ui.label(t!("setup.clamp_unclamp"));
+                ui.label(t!("setup.clamp"));
                 ui.horizontal(|ui| {
-                    commit |= ui.add(egui::TextEdit::singleline(&mut m.rotary_clamp).hint_text(t!("setup.eg_m64")).desired_width(90.0)).lost_focus();
-                    commit |= ui.add(egui::TextEdit::singleline(&mut m.rotary_unclamp).hint_text(t!("setup.eg_m65")).desired_width(90.0)).lost_focus();
+                    commit |= ui.add(egui::TextEdit::singleline(&mut m.rotary_clamp).hint_text(t!("setup.eg_m64")).desired_width(110.0)).lost_focus();
+                    note(ui, t!("setup.no_clamp_note"));
+                });
+                ui.end_row();
+                ui.label(t!("setup.unclamp"));
+                ui.horizontal(|ui| {
+                    commit |= ui.add(egui::TextEdit::singleline(&mut m.rotary_unclamp).hint_text(t!("setup.eg_m65")).desired_width(110.0)).lost_focus();
                     note(ui, t!("setup.no_clamp_note"));
                 });
                 ui.end_row();
@@ -709,13 +743,12 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.checkbox(&mut m.kinematics.postprocessor_rotary_output, t!("setup.output_rotary"));
                 ui.end_row();
             }
+            ui.label(t!("setup.clamp_len"));
+            ui.add(egui::DragValue::new(&mut state.mount_clamp_len).range(0.0..=500.0).speed(0.5).suffix(" mm"));
+            ui.end_row();
             ui.label(t!("setup.clamp_part"));
             ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label(t!("setup.clamp_len"));
-                    ui.add(egui::DragValue::new(&mut state.mount_clamp_len).range(0.0..=500.0).speed(0.5).suffix(" mm"));
-                    ui.checkbox(&mut state.mount_flip, t!("setup.other_end"));
-                });
+                ui.checkbox(&mut state.mount_flip, t!("setup.other_end"));
                 note(ui, t!("setup.mount_a_note"));
             });
             ui.end_row();
@@ -725,8 +758,8 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label("");
             note(ui, t!("setup.fixtures_rotate_note"));
             ui.end_row();
-        }
-    });
+        });
+    }
     let kin = m.kinematics;
     let changed_kin = kin != before.kinematics;
     let chuck_file = m.chuck_step != before.chuck_step;
@@ -959,8 +992,36 @@ fn holder(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(egui::RichText::new(t!("setup.no_holder_chosen")).weak());
         }
     }
-    if state.cam.tool_library.default_holder != before {
+    let holder_changed = state.cam.tool_library.default_holder != before;
+    // ER collet directly in the spindle: nut, nose and housing are the
+    // holder (collision contour).
+    let m = &mut state.cam.tool_library.machine;
+    let mut housing = false;
+    if m.spindle_mount.direct_er().is_some() {
+        ui.add_space(8.0);
+        let value = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64, speed: f64| -> bool {
+            let r = ui.add(egui::DragValue::new(v).range(lo..=hi).suffix(" mm").speed(speed));
+            r.drag_stopped() || r.lost_focus()
+        };
+        machine_block(ui, t!("setup.housing"), "setup_housing_grid", |ui| {
+            ui.label(t!("setup.housing_dia"));
+            housing |= value(ui, &mut m.spindle_housing_d, 10.0, 300.0, 0.5);
+            ui.end_row();
+            ui.label(t!("setup.nut_to_housing"));
+            housing |= value(ui, &mut m.spindle_nose_len, 0.0, 200.0, 0.5);
+            ui.end_row();
+            ui.label(t!("setup.housing_len"));
+            housing |= value(ui, &mut m.spindle_housing_len, 10.0, 600.0, 1.0);
+            ui.end_row();
+            ui.label("");
+            note(ui, t!("setup.collision_contour"));
+            ui.end_row();
+        });
+    }
+    if holder_changed || housing {
         library_changed(state);
+    }
+    if holder_changed {
         state.status = t!("setup.default_holder_changed").into();
     }
 }

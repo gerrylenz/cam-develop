@@ -401,24 +401,26 @@ mod tests {
         // bottom (its path is no longer refused); Planfräsen F5, F12 — 23.
         // Taschenfräsen in one operation: 7 finishing paths fewer — 16.
         // Bohrungsgrund planen of the Ø8 blind hole (2026-12-08) — 17.
-        assert_eq!(cam.toolpaths.len(), 17);
+        // The slanted F12 is step milled (2026-12-18); that needs the B-Rep,
+        // which this headless pipeline has not: no path for it — 16.
+        assert_eq!(cam.toolpaths.len(), 16);
         assert!(engine.setups.iter().all(|s| s.rotary_position.is_none()));
-        // The inclined corner face (28°) is reported, not tilted silently.
+        // The inclined corner face (28°) is not tilted silently: without a
+        // configured rotary axis it is step milled (2026-12-18), its finding
+        // dropped.
         let inclined = engine
             .features
             .iter()
             .find(|f| f.name.ends_with("F12"))
             .unwrap();
-        let f = engine
-            .machine_findings
-            .iter()
-            .find(|m| m.feature_id == inclined.id)
-            .expect("F12 finding");
         assert!(
-            f.blocked && f.reason.contains("nicht konfiguriert"),
-            "{}",
-            f.reason
+            engine
+                .operations
+                .iter()
+                .any(|o| o.feature_id == inclined.id && o.kind == crate::cam::OperationKind::StepMilling),
+            "F12 step milled"
         );
+        assert!(!engine.machine_findings.iter().any(|m| m.feature_id == inclined.id && m.blocked));
         assert!(matches!(
             engine.machine_kinematics.rotary,
             RotaryConfig::Unconfigured
