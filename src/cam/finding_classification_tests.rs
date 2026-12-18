@@ -165,7 +165,9 @@ mod tests {
         // bottom (its path is no longer refused); Planfräsen F5, F12 — 23.
         // Taschenfräsen in one operation: 7 finishing paths fewer — 16.
         // Bohrungsgrund planen of the Ø8 blind hole (2026-12-08) — 17.
-        assert_eq!(cam.toolpaths.len(), 17);
+        // The slanted F12 is step milled (2026-12-18); that needs the B-Rep,
+        // which this headless pipeline has not: no path for it — 16.
+        assert_eq!(cam.toolpaths.len(), 16);
         let fs = &engine.machine_findings;
         // M38: the duplicate Innenkontur and its guard finding are gone (M36: 12).
         // M57: 10 — the Ø12-step bore is Infeasible already (closest axially
@@ -176,7 +178,8 @@ mod tests {
         // overhang, F20/F39 walls, F37/F38 inclined) — 7.
         // The outer contour's walls F3/F4/F6/F8 are cut by Konturfräsen: no
         // „Seitenfläche“ finding for them any more (accepted 2026-12-03) — 3.
-        assert_eq!(fs.len(), 3, "{fs:#?}");
+        // The inclined F12 is step milled (2026-12-18): its finding goes — 2.
+        assert_eq!(fs.len(), 2, "{fs:#?}");
         assert!(
             !fs.iter().any(|f| f.feature_name.starts_with("Innenkontur")),
             "{fs:#?}"
@@ -203,11 +206,7 @@ mod tests {
             "{}",
             by("F7").reason
         );
-        assert!(
-            by("F12").reason.starts_with("geneigte Fläche"),
-            "{}",
-            by("F12").reason
-        );
+        assert!(!fs.iter().any(|f| f.feature_name.ends_with("F12")), "{fs:#?}");
         // Without a holder Drill 6 has no length limit. A bore is drilled only
         // after its Senkstufe has a released path — both steps have one, so
         // both bores get a path and neither is reported as blocked.

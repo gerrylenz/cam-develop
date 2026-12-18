@@ -13,7 +13,6 @@ mod tests {
     use crate::cam::operations::OperationKind;
     use crate::cam::session::CamSession;
     use crate::cam::toolpath::MotionType;
-    use crate::cam::toolpath_export::assert_machine_executable_for_export;
     use crate::cam::toolpath_gen::cut_frame_for_job;
     use crate::cam::toolpath_gen::keepout::{inside_keepout, keepouts_xy_frame};
     use crate::cam::validation::facing_obstacle_set_ex;
@@ -377,14 +376,27 @@ mod tests {
         tilted_f10(45);
     }
 
+    /// F10 of the part tilted by 30° is slanted to the 3-axis spindle: it
+    /// is step milled with a vertical spindle (2026-12-18), not faced along
+    /// its normal.
     #[test]
-    fn w13_tilt_30_f10_free_area_machined_wall_kept_out() {
-        tilted_f10(30);
+    fn w13_tilt_30_f10_is_step_milled() {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/phase8/tilt_30.step");
+        let (engine, _cam, _r) = plan(&p);
+        let face = engine
+            .features
+            .iter()
+            .find(|f| f.kind == FeatureKind::PlanarFace && f.name.ends_with("F10"))
+            .expect("F10");
+        let ops: Vec<_> = engine.operations.iter().filter(|o| o.feature_id == face.id).collect();
+        assert_eq!(ops.len(), 1, "{:?}", ops.iter().map(|o| o.kind).collect::<Vec<_>>());
+        assert_eq!(ops[0].kind, OperationKind::StepMilling);
+        assert!((ops[0].approach - DVec3::Z).length() < 1e-9, "{:?}", ops[0].approach);
     }
 
     #[test]
-    fn w13_gallery_inclined_face_gets_valid_paths_and_stays_blocked() {
-        let (engine, cam, report) = plan(Path::new(
+    fn w13_gallery_inclined_face_is_step_milled() {
+        let (engine, _cam, report) = plan(Path::new(
             concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/feature_gallery.step"),
         ));
         // The 28° corner face F12 (was the 62° face F37 of the old corner).
@@ -393,40 +405,13 @@ mod tests {
             .iter()
             .find(|f| f.name.ends_with("F12"))
             .expect("F12");
-        let ops: Vec<_> = engine
-            .operations
-            .iter()
-            .filter(|o| o.feature_id == f37.id)
-            .filter(|o| {
-                matches!(
-                    o.kind,
-                    OperationKind::FaceMilling | OperationKind::StockClearing
-                )
-            })
-            .collect();
-        // Planfräsen alone (it roughs the overhang itself, no Stock-Räumen).
-        assert_eq!(ops.len(), 1);
-        assert_eq!(ops[0].kind, OperationKind::FaceMilling);
-        for op in ops {
-            assert!(
-                !op.strategy_notes
-                    .iter()
-                    .any(|n| n.starts_with("Bahn verworfen")),
-                "{}: {:?}",
-                op.name,
-                op.strategy_notes
-            );
-            let (feeds, bad) = feeds_and_violations(&engine, &cam, op.id);
-            assert!(feeds.len() > 10, "{}: real partial path", op.name);
-            assert_eq!(bad, 0, "{}: feed inside keep-out", op.name);
-            // 28° to the 3-axis spindle: export stays refused.
-            let setup_axis = op
-                .setup_id
-                .and_then(|s| engine.setup(s))
-                .map(|s| s.tool_axis())
-                .unwrap_or(DVec3::Z);
-            assert!(assert_machine_executable_for_export(op.approach, setup_axis).is_err());
-        }
+        let ops: Vec<_> = engine.operations.iter().filter(|o| o.feature_id == f37.id).collect();
+        // 28° to the 3-axis spindle: step milled with a vertical spindle
+        // (2026-12-18) instead of faced along its normal (export refused),
+        // no Stock-Räumen ahead of it.
+        assert_eq!(ops.len(), 1, "{:?}", ops.iter().map(|o| o.kind).collect::<Vec<_>>());
+        assert_eq!(ops[0].kind, OperationKind::StepMilling);
+        assert!((ops[0].approach - DVec3::Z).length() < 1e-9, "{:?}", ops[0].approach);
         // M33: +Senkstufe Ø14 rough/finish + its bore (was 19).
         // M36: −Innenkontur 26 (rejected by the engagement guard: wall cut).
         // M57: no end-mill plunge for the Ø6 bore under the Ø14 step — 20.
@@ -441,6 +426,8 @@ mod tests {
         // F5 and F37 (the two with a path) — 23.
         // Taschenfräsen in one operation: 7 finishing paths fewer — 16.
         // Bohrungsgrund planen of the Ø8 blind hole (2026-12-08) — 17.
-        assert_eq!(report.toolpaths, 17, "{}", report.status_line());
+        // Step milling F12 needs the B-Rep, which this headless pipeline has
+        // not: no path for it — 16.
+        assert_eq!(report.toolpaths, 16, "{}", report.status_line());
     }
 }
