@@ -122,6 +122,8 @@ pub struct AppState {
     pub plan_requested: bool,
     /// „Bahnen berechnen“ asked for; the app starts the worker.
     pub paths_requested: bool,
+    /// With `paths_requested`: only this operation's path (browser menu).
+    pub paths_only: Option<crate::scene::object_id::OperationId>,
     /// Chuck data at the start of a gizmo drag (offset applied to them).
     pub chuck_drag_start: Option<(crate::cam::machine_kinematics::RotaryChuck, glam::DVec3)>,
     /// A loaded project waiting for its STEP re-import (`app::project_io`).
@@ -235,6 +237,7 @@ impl AppState {
             async_plan: false,
             plan_requested: false,
             paths_requested: false,
+            paths_only: None,
             chuck_drag_start: None,
             pending_project: None,
             status: t!("state.ready").into(),

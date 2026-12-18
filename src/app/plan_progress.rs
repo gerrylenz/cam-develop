@@ -229,11 +229,16 @@ impl PathsRun {
         let mut engine = std::mem::take(&mut state.cam_engine);
         let doc = state.document.take();
         let mut scene = state.scene.clone();
+        let only = state.paths_only.take();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             // A panic still hands the state back (with the error).
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                cam.generate_planned_toolpaths_ex(&mut engine, &mut scene, doc.as_ref()).map_err(|e| e.to_string())
+                match only {
+                    Some(id) => cam.generate_toolpath_for(&mut engine, &mut scene, doc.as_ref(), id),
+                    None => cam.generate_planned_toolpaths_ex(&mut engine, &mut scene, doc.as_ref()),
+                }
+                .map_err(|e| e.to_string())
             }))
             .unwrap_or_else(|_| Err(t!("plan_progress.paths_internal_error").into()));
             let _ = tx.send((cam, engine, scene, doc, r));

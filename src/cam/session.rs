@@ -1678,6 +1678,108 @@ impl CamSession {
         self.compare_trochoid_with_stock(engine, scene, doc, msg, findings_before)
     }
 
+    /// The path of operation `target` only (browser: „Bahn erzeugen“). The
+    /// operations before it are computed for the rest material it starts
+    /// from; their paths stay only where they had one before. Operations
+    /// after it without a path are skipped; those with one are computed
+    /// again (they start from the rest `target` leaves). Paths that were
+    /// outdated and are not rebuilt stay outdated.
+    pub fn generate_toolpath_for(
+        &mut self,
+        engine: &mut CamEngine,
+        scene: &mut Scene,
+        doc: Option<&CadDocument>,
+        target: crate::scene::object_id::OperationId,
+    ) -> Result<String, ToolpathGenError> {
+        let Some(op) = engine.operation(target) else {
+            return Err(ToolpathGenError::InvalidContour(t!("session.single_path_no_op").into()));
+        };
+        let name = op.name.clone();
+        if !op.enabled {
+            return Err(ToolpathGenError::InvalidContour(t!("session.single_path_disabled", name = name)));
+        }
+        engine.recompute_order();
+        let order = engine.operation_order.clone();
+        let pos = order.iter().position(|id| *id == target).unwrap_or(order.len());
+        let had_path: std::collections::HashSet<_> =
+            engine.operations.iter().filter(|o| o.toolpath_id.is_some()).map(|o| o.id).collect();
+        let outdated_before = self.outdated_ops.clone();
+        // Later operations without a path: not computed.
+        let skipped: Vec<_> = order[(pos + 1).min(order.len())..]
+            .iter()
+            .copied()
+            .filter(|id| !had_path.contains(id))
+            .filter(|id| engine.operation(*id).is_some_and(|o| o.enabled))
+            .collect();
+        for id in &skipped {
+            if let Some(o) = engine.operation_mut(*id) {
+                o.enabled = false;
+            }
+        }
+        let r = self.generate_planned_toolpaths_ex(engine, scene, doc);
+        for id in &skipped {
+            if let Some(o) = engine.operation_mut(*id) {
+                o.enabled = true;
+            }
+        }
+        r?;
+        // Paths computed only for the rest material leave again.
+        let mut drop = Vec::new();
+        for o in &mut engine.operations {
+            if o.id != target && !had_path.contains(&o.id) {
+                drop.extend(o.toolpath_id.take());
+            }
+        }
+        self.remove_toolpaths(scene, &drop);
+        // Outdated stays what was outdated and still has no new path.
+        for id in outdated_before {
+            if engine.operation(id).is_some_and(|o| o.toolpath_id.is_none()) {
+                self.outdated_ops.insert(id);
+            }
+        }
+        let op = engine.operation(target);
+        Ok(match op.filter(|o| o.toolpath_id.is_some()) {
+            Some(_) => t!("session.single_path_done", name = name),
+            None => {
+                let reason = op
+                    .and_then(|o| o.strategy_notes.iter().rev().find_map(|n| path_rejected_reason(n)))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| t!("session.no_path").into());
+                t!("session.single_path_none", name = name, reason = reason)
+            }
+        })
+    }
+
+    /// [`Self::remove_toolpath`] for several, the rest material rebuilt once.
+    pub fn remove_toolpaths(&mut self, scene: &mut Scene, ids: &[ToolpathId]) {
+        if ids.is_empty() {
+            return;
+        }
+        for &tid in ids {
+            if let Some(oid) = self.toolpath_objects.remove(&tid) {
+                let _ = scene.remove(oid);
+            }
+            self.toolpaths.remove(&tid);
+            self.toolpath_frames.remove(&tid);
+            self.toolpath_playback_order.retain(|t| *t != tid);
+            self.toolpath_tool_radius.remove(&tid);
+            self.toolpath_flute_length.remove(&tid);
+            self.toolpath_removal_profile.remove(&tid);
+            self.pocket_export_ok.remove(&tid);
+            if self.active_toolpath == Some(tid) {
+                self.active_toolpath = None;
+                self.playback.reset();
+                self.clear_collision_diagnostic();
+            }
+        }
+        self.heightfield_path_cached = None;
+        self.safety_overlay.clear();
+        self.rebuild_heightfield(true);
+        if self.show_remaining_mesh {
+            let _ = self.push_remaining_mesh(scene);
+        }
+    }
+
     /// M79 — record the input fingerprints of the operations that got a path.
     pub(crate) fn after_generation_inputs(&mut self, engine: &mut CamEngine, msg: String) -> String {
         if let Some(p) = &self.gen_progress {

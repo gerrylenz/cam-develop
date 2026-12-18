@@ -118,6 +118,60 @@ pub fn scoped_base_kind(
     })
 }
 
+/// Strategies a feature of `feature_kind` can be planned with, as its tile
+/// would plan them (operation window: switching an operation's strategy).
+pub fn switchable_kinds(feature_kind: FeatureKind) -> Vec<OperationKind> {
+    use OperationKind as K;
+    // 3D roughing / finishing take any 3-axis feature (the tiles do).
+    let three_d = matches!(
+        feature_kind,
+        FeatureKind::PlanarFace
+            | FeatureKind::Pocket
+            | FeatureKind::Contour
+            | FeatureKind::Boss
+            | FeatureKind::Slot
+            | FeatureKind::Hole
+            | FeatureKind::Freeform
+    );
+    [
+        K::FaceMilling,
+        K::SideFacing,
+        K::StockClearing,
+        K::AdaptiveClearing,
+        K::PocketMilling,
+        K::ContourMilling,
+        K::SlotMilling,
+        K::Drilling,
+        K::Reaming,
+        K::Tapping,
+        K::ThreadMilling,
+        K::Chamfering,
+        K::Engraving,
+        K::ThreeDRoughing,
+        K::ThreeDFinishing,
+        K::Wrapping,
+        K::MantleClearing,
+        K::ProfileTurning,
+    ]
+    .into_iter()
+    .filter(|k| {
+        scoped_base_kind(feature_kind, *k).is_ok()
+            || (three_d && matches!(k, K::ThreeDRoughing | K::ThreeDFinishing))
+    })
+    .collect()
+}
+
+/// Strategies that are added beside an operation of `old` instead of
+/// replacing it (the drilled core hole stays for reaming, tapping and thread
+/// milling; the 3D roughing stays before the 3D finishing).
+pub fn switch_keeps(old: OperationKind, new: OperationKind) -> bool {
+    use OperationKind as K;
+    matches!(
+        (old, new),
+        (K::Drilling, K::Reaming | K::Tapping | K::ThreadMilling) | (K::ThreeDRoughing, K::ThreeDFinishing)
+    )
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct AutoPlanResult {
     pub operations: Vec<CamOperation>,

@@ -1239,6 +1239,12 @@ fn r_setup_add(s: &mut AppState, _: &mut CommandCtx) {
     s.status = t!("commands.setup_added", id = id.0);
 }
 fn r_plan_toolpaths(s: &mut AppState, _: &mut CommandCtx) {
+    request_toolpaths(s, None);
+}
+
+/// Paths of the plan, or (`only`) of that one operation (browser „Bahnen
+/// erzeugen“: the operations before it only for the rest material).
+pub(crate) fn request_toolpaths(s: &mut AppState, only: Option<crate::scene::object_id::OperationId>) {
     if s.cam.is_plasma() {
         if let Err(e) = ensure_torch(s) {
             s.status = e;
@@ -1258,12 +1264,14 @@ fn r_plan_toolpaths(s: &mut AppState, _: &mut CommandCtx) {
     // In the app: on a worker thread with a progress card (`app::plan_progress`).
     if s.async_plan {
         s.paths_requested = true;
+        s.paths_only = only;
         return;
     }
-    match s
-        .cam
-        .generate_planned_toolpaths_ex(&mut s.cam_engine, &mut s.scene, s.document.as_ref())
-    {
+    let r = match only {
+        Some(id) => s.cam.generate_toolpath_for(&mut s.cam_engine, &mut s.scene, s.document.as_ref(), id),
+        None => s.cam.generate_planned_toolpaths_ex(&mut s.cam_engine, &mut s.scene, s.document.as_ref()),
+    };
+    match r {
         Ok(msg) => {
             s.status = msg;
             s.meshes_dirty = true;
@@ -1301,15 +1309,25 @@ pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind)
         s.status = t!("commands.select_feature").into();
         return;
     }
+    plan_strategy_for(s, kind, &marked);
+}
+
+/// Plans `kind` for `marked` as the strategy tile does (replacing their
+/// operations by its rules). Returns the ids of the new operations.
+pub(crate) fn plan_strategy_for(
+    s: &mut AppState,
+    kind: crate::cam::OperationKind,
+    marked: &[crate::scene::object_id::FeatureId],
+) -> Vec<crate::scene::object_id::OperationId> {
     if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
         s.status = t!("commands.tool_table_error", e = e);
-        return;
+        return Vec::new();
     }
     s.meshes_dirty = true;
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     if tools.is_empty() && kind != crate::cam::OperationKind::ThreeDFinishing {
         s.status = t!("commands.no_tools_in_table").into();
-        return;
+        return Vec::new();
     }
     let origin = s.cam.wcs_origin;
     let before = op_ids(s);
@@ -1319,7 +1337,7 @@ pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind)
         &tools,
         origin,
         s.cam.stock.as_ref(),
-        &marked,
+        marked,
         kind,
         (!breps.map.is_empty()).then_some(&breps.map),
     );
@@ -1327,11 +1345,13 @@ pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind)
     let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
     s.cam_engine
         .validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+    let new: Vec<_> = op_ids(s).into_iter().filter(|id| !before.contains(id)).collect();
     // Nothing planned: the reason in a window, not only the status line.
-    if op_ids(s).iter().all(|id| before.contains(id)) {
+    if new.is_empty() {
         s.show_notice(t!("commands.strategy_refused_title", strategy = kind.label()), msg.clone());
     }
     s.status = t!("commands.strategy_planned", msg = msg);
+    new
 }
 fn r_strat_face(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::FaceMilling);

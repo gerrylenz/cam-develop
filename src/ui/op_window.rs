@@ -995,6 +995,25 @@ fn face_finish_card(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOpera
     });
 }
 
+/// Strategies the operation can switch to: those its feature can be planned
+/// with (as the tiles plan them), the stored one first if it is not among
+/// them. The roughing of the whole part keeps its strategy.
+fn strategy_choices(
+    state: &AppState,
+    op: &crate::cam::operations::CamOperation,
+    stored: crate::cam::OperationKind,
+) -> Vec<crate::cam::OperationKind> {
+    let feature = state.cam_engine.feature(op.feature_id).map(|f| f.kind);
+    let mut kinds = match feature {
+        Some(k) if !op.roughs_whole_part() => crate::cam::planning::automatic_planner::switchable_kinds(k),
+        _ => Vec::new(),
+    };
+    if !kinds.contains(&stored) {
+        kinds.insert(0, stored);
+    }
+    kinds
+}
+
 fn page_content(
     ui: &mut egui::Ui,
     state: &mut AppState,
@@ -1006,25 +1025,26 @@ fn page_content(
         OpPage::Uebersicht => {
             card(ui, chrome::strategy_icon(op.kind), t!("op_window.overview.strategy"), |ui| {
                 let mut kind = op.kind;
+                let stored = state.cam_engine.operation(op_id).map(|o| o.kind).unwrap_or(op.kind);
+                let choices = strategy_choices(state, op, stored);
                 egui::ComboBox::from_id_salt("ow_kind")
                     .selected_text(kind.label())
                     .width(220.0)
                     .show_ui(ui, |ui| {
-                        use crate::cam::OperationKind::*;
-                        for k in [
-                            FaceMilling,
-                            StockClearing,
-                            PocketMilling,
-                            AdaptiveClearing,
-                            ContourMilling,
-                            SlotMilling,
-                            Drilling,
-                            ThreeDFinishing,
-                        ] {
+                        for k in choices {
                             ui.selectable_value(&mut kind, k, k.label());
                         }
                     });
                 crate::app::op_dialog::set_draft_kind(op, kind);
+                if op.kind != stored {
+                    let keeps = crate::cam::planning::automatic_planner::switch_keeps(stored, op.kind);
+                    let note = if keeps {
+                        t!("op_window.overview.switch_adds", old = stored.label(), new = op.kind.label())
+                    } else {
+                        t!("op_window.overview.switch_replans", new = op.kind.label())
+                    };
+                    ui.label(egui::RichText::new(note).small().color(ui.visuals().warn_fg_color));
+                }
                 row(ui, t!("op_window.overview.name"), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut op.name).desired_width(280.0));
                 });

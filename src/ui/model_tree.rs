@@ -597,6 +597,8 @@ enum RowAction {
     PathVisible(CadObjectId, bool),
     Enable(crate::scene::object_id::OperationId, bool),
     Delete(crate::scene::object_id::OperationId),
+    /// „Bahnen erzeugen“: the path of this operation only.
+    MakePath(crate::scene::object_id::OperationId),
     /// Ctrl+click: toggle the row in the multi-selection.
     Toggle(crate::scene::object_id::OperationId),
     /// Shift+click: mark the rows from the anchor to this one.
@@ -903,6 +905,14 @@ fn show_operation_rows(
                     action = Some(RowAction::Edit(op_id));
                     ui.close_menu();
                 }
+                if ui
+                    .add_enabled(enabled, egui::Button::new(t!("tree.op.make_path")))
+                    .on_hover_text(t!("tree.op.make_path_tip"))
+                    .clicked()
+                {
+                    action = Some(RowAction::MakePath(op_id));
+                    ui.close_menu();
+                }
                 if let Some(sid) = scene_oid {
                     let l = if local_vis { t!("tree.op.hide_path") } else { t!("tree.op.show_path") };
                     if ui.button(l).clicked() {
@@ -1074,6 +1084,10 @@ fn show_operation_rows(
         Some(RowAction::Delete(id)) => {
             // M76: with its toolpath; later paths become outdated.
             state.delete_operation(id);
+        }
+        Some(RowAction::MakePath(id)) => {
+            let _ = state.select_operation_gui(id);
+            crate::app::commands::request_toolpaths(state, Some(id));
         }
         None => {}
     }

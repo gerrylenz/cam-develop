@@ -187,6 +187,9 @@ impl AppState {
         let Some(d) = self.op_dialog.clone() else {
             return false;
         };
+        if self.cam_engine.operation(d.op_id).is_some_and(|o| o.kind != d.draft.kind) {
+            return self.switch_op_strategy(d.op_id, d.draft.kind);
+        }
         let Some(dst) = self.cam_engine.operation_mut(d.op_id) else {
             return false;
         };
@@ -239,6 +242,61 @@ impl AppState {
         if let Some(w) = wall_note {
             self.status = format!("{} · {w}", self.status);
         }
+        true
+    }
+
+    /// Another strategy for operation `id`: its feature is planned with `kind`
+    /// as the strategy tile does it (tool, cutting data, notes chosen anew);
+    /// the operation is replaced, or kept where the new one goes beside it
+    /// ([`switch_keeps`](crate::cam::planning::automatic_planner::switch_keeps)).
+    /// Refused (nothing planned): the plan stays as it was, the dialog keeps
+    /// the old strategy. Done: the dialog shows the new operation.
+    pub fn switch_op_strategy(&mut self, id: OperationId, kind: OperationKind) -> bool {
+        let Some(old) = self.cam_engine.operation(id).cloned() else {
+            return false;
+        };
+        let snap = self.cam_engine.snapshot();
+        let findings = self.cam_engine.machine_findings.clone();
+        let selection = (self.cam_engine.selected_features.clone(), self.cam_engine.selected_feature);
+        let new = crate::app::commands::plan_strategy_for(self, kind, &[old.feature_id]);
+        (self.cam_engine.selected_features, self.cam_engine.selected_feature) = selection;
+        let Some(first) = new
+            .iter()
+            .copied()
+            .find(|n| self.cam_engine.operation(*n).is_some_and(|o| o.kind == kind && o.feature_id == old.feature_id))
+        else {
+            // Nothing of the new strategy: the plan as before.
+            self.cam_engine.restore_from_snapshot(snap);
+            self.cam_engine.machine_findings = findings;
+            if let Some(dlg) = self.op_dialog.as_mut().filter(|d| d.op_id == id) {
+                dlg.draft = old;
+            }
+            return false;
+        };
+        let keep = crate::cam::planning::automatic_planner::switch_keeps(old.kind, kind);
+        // Operations the plan replaced: their paths leave the viewport.
+        for gone in snap.operations.iter().filter(|o| self.cam_engine.operation(o.id).is_none()) {
+            self.cam.outdated_ops.remove(&gone.id);
+            self.cam.pocket_diagnoses.remove(&gone.id);
+            self.cam.engagement_reports.remove(&gone.id);
+            if let Some(tid) = gone.toolpath_id {
+                self.cam.remove_toolpath(&mut self.scene, tid);
+            }
+        }
+        if !keep && self.cam_engine.operation(id).is_some() {
+            self.delete_operation(id);
+        }
+        // Later operations start from other rest material.
+        self.cam_engine.recompute_order();
+        let start = self.cam_engine.operation_order.iter().position(|o| *o == first).unwrap_or(0);
+        let n = self.invalidate_from(start);
+        let name = self.cam_engine.operation(first).map(|o| o.name.clone()).unwrap_or_default();
+        self.open_op_dialog(first);
+        self.status = match (keep, n > 0) {
+            (true, _) => t!("op_dialog.strategy_added", old = old.name, name = name),
+            (false, true) => t!("op_dialog.strategy_switched_outdated", old = old.name, name = name, n = n),
+            (false, false) => t!("op_dialog.strategy_switched", old = old.name, name = name),
+        };
         true
     }
 

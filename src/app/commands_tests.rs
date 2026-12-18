@@ -3392,3 +3392,113 @@ fn a_face_standing_in_a_pocket_is_cleared() {
         assert_eq!(r.verdict, crate::cam::collision::CollisionVerdict::Clear, "{cmd}: {:?}", r.hits.first());
     }
 }
+
+/// Operation window: the strategy list holds what the feature can be planned
+/// with; another strategy is planned as its tile does it and replaces the
+/// operation, a refused one leaves the plan as it was.
+#[test]
+fn op_dialog_switches_the_strategy_as_the_tile_plans_it() {
+    use crate::cam::feature::FeatureKind;
+    use crate::cam::OperationKind as K;
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let pocket = |s: &AppState| {
+        s.cam_engine
+            .operations
+            .iter()
+            .find(|o| o.kind == K::PocketMilling && s.cam_engine.feature(o.feature_id).is_some_and(|f| f.kind == FeatureKind::Pocket))
+            .cloned()
+            .expect("pocket operation")
+    };
+    let kinds = crate::cam::planning::automatic_planner::switchable_kinds(FeatureKind::Pocket);
+    assert!(kinds.contains(&K::PocketMilling) && kinds.contains(&K::ThreeDRoughing), "{kinds:?}");
+    assert!(!kinds.contains(&K::Drilling) && !kinds.contains(&K::FaceMilling), "{kinds:?}");
+    let hole = crate::cam::planning::automatic_planner::switchable_kinds(FeatureKind::Hole);
+    for k in [K::Drilling, K::Reaming, K::Tapping, K::ThreadMilling] {
+        assert!(hole.contains(&k), "{k:?} for a hole");
+    }
+
+    // Refused (a pocket cannot be drilled): the plan stays as it was.
+    let old = pocket(&s);
+    let ops_before = s.cam_engine.operations.len();
+    s.open_op_dialog(old.id);
+    s.op_dialog.as_mut().unwrap().draft.kind = K::Drilling;
+    assert!(!s.apply_op_dialog());
+    assert_eq!(s.cam_engine.operations.len(), ops_before);
+    assert_eq!(s.cam_engine.operation(old.id).map(|o| o.kind), Some(K::PocketMilling));
+    assert_eq!(s.op_dialog.as_ref().unwrap().draft.kind, K::PocketMilling, "dialog back on the old strategy");
+    s.close_op_dialog(false);
+
+    // 3D roughing instead: a new operation with its own tool, the old one gone.
+    s.open_op_dialog(old.id);
+    crate::app::op_dialog::set_draft_kind(&mut s.op_dialog.as_mut().unwrap().draft, K::ThreeDRoughing);
+    assert!(s.apply_op_dialog(), "{}", s.status);
+    assert!(s.cam_engine.operation(old.id).is_none(), "old operation replaced");
+    let dlg = s.op_dialog.as_ref().expect("dialog on the new operation");
+    let new = s.cam_engine.operation(dlg.op_id).unwrap();
+    assert_eq!(new.kind, K::ThreeDRoughing);
+    assert_eq!(new.feature_id, old.feature_id);
+    assert!(new.tool_id.is_some());
+    assert!(!s.op_dialog_dirty());
+}
+
+/// Browser „Bahnen erzeugen“: only the chosen operation gets a path; those
+/// before it keep theirs (or stay without), outdated ones after it stay
+/// outdated.
+#[test]
+fn browser_makes_the_path_of_one_operation_only() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    // First all paths, to know which operations get one.
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let order = s.cam_engine.operation_order.clone();
+    let (pos, id) = order
+        .iter()
+        .enumerate()
+        .skip(order.len() / 2)
+        .find(|(_, id)| s.cam_engine.operation(**id).unwrap().toolpath_id.is_some())
+        .map(|(i, id)| (i, *id))
+        .expect("op with path");
+    let had: Vec<_> = order.iter().filter(|o| s.cam_engine.operation(**o).unwrap().toolpath_id.is_some()).copied().collect();
+    let path_count = |s: &AppState| s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).count();
+
+    // From scratch: no paths at all, then only this one.
+    for oid in &order {
+        s.invalidate_path(*oid);
+    }
+    assert_eq!(path_count(&s), 0);
+    crate::app::commands::request_toolpaths(&mut s, Some(id));
+    assert!(s.cam_engine.operation(id).unwrap().toolpath_id.is_some(), "{}", s.status);
+    assert_eq!(path_count(&s), 1, "only the chosen operation: {}", s.status);
+    assert_eq!(s.cam.toolpaths.len(), 1);
+    assert!(!s.cam.outdated_ops.contains(&id));
+    for oid in had.iter().filter(|o| **o != id) {
+        assert!(s.cam.outdated_ops.contains(oid), "others stay outdated");
+    }
+
+    // With the paths before it: they stay, later outdated ones stay outdated.
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let with_path: Vec<_> = order.iter().filter(|o| s.cam_engine.operation(**o).unwrap().toolpath_id.is_some()).copied().collect();
+    for oid in &order[pos..] {
+        s.invalidate_path(*oid);
+    }
+    crate::app::commands::request_toolpaths(&mut s, Some(id));
+    for oid in &order[..pos] {
+        let has = s.cam_engine.operation(*oid).unwrap().toolpath_id.is_some();
+        assert_eq!(has, with_path.contains(oid), "earlier paths kept");
+    }
+    assert!(s.cam_engine.operation(id).unwrap().toolpath_id.is_some());
+    for oid in &order[pos + 1..] {
+        assert!(s.cam_engine.operation(*oid).unwrap().toolpath_id.is_none(), "later ones not computed");
+        if with_path.contains(oid) {
+            assert!(s.cam.outdated_ops.contains(oid), "later ones stay outdated");
+        }
+    }
+    assert!(s.cam_engine.operations.iter().all(|o| o.enabled || !order.contains(&o.id)), "enabled restored");
+}
