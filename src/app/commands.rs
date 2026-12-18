@@ -3421,7 +3421,7 @@ fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String
             .into());
         }
     }
-    let title = state.last_path.as_ref().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+    let title = program_header(state);
     let refs: Vec<&crate::cam::toolpath::Toolpath> = paths.iter().collect();
     // A tube turns the rotary axis.
     let on_tube = paths.iter().any(|tp| tp.is_simultaneous() || tp.rotary.is_some());
@@ -3474,6 +3474,51 @@ fn ops_missing_in_program(state: &AppState, only_setup: bool) -> (Vec<(String, S
 /// Arbeitsraum, machine data); said in the status and the program.
 fn envelope_unchecked_note(state: &AppState) -> Option<&'static str> {
     (state.cam.work_envelope_enabled && state.cam.work_envelope.is_none()).then(|| t!("commands.export.envelope_unchecked"))
+}
+
+/// Local date and time of the export, "YYYY-MM-DD HH:MM".
+fn export_date() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let t = now as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: `t` and `tm` are valid for the call; localtime_r is thread-safe.
+    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+        return String::new();
+    }
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
+}
+
+/// The file the user loaded for the STEP the import made of it:
+/// `platte_dxf_5mm.step` → `platte.dxf`, `teil_stl.step` and
+/// `teil_relief.step` → `teil.stl`; any other name as it is.
+pub(crate) fn loaded_file_name(step: &str) -> String {
+    let lower = step.to_ascii_lowercase();
+    let Some(stem) = lower.strip_suffix(".step").map(|s| &step[..s.len()]) else {
+        return step.to_string();
+    };
+    if let Some(i) = stem.rfind("_dxf_") {
+        let mm = &stem[i + 5..];
+        if mm.strip_suffix("mm").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '_')) {
+            return format!("{}.dxf", &stem[..i]);
+        }
+    }
+    for tail in ["_relief", "_stl"] {
+        if let Some(base) = stem.strip_suffix(tail).filter(|b| !b.is_empty()) {
+            return format!("{base}.stl");
+        }
+    }
+    step.to_string()
+}
+
+/// The program's first comment: the loaded file (name only) and the date.
+fn program_header(state: &AppState) -> String {
+    let name = state
+        .last_path
+        .clone()
+        .or_else(|| state.document.as_ref().map(|d| d.source_path.clone()))
+        .and_then(|p| p.file_name().map(|n| loaded_file_name(&n.to_string_lossy())))
+        .unwrap_or_else(|| "-".into());
+    t!("commands.export.program_header", name = name, date = export_date()).to_string()
 }
 
 pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, String> {
@@ -3608,7 +3653,7 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
     for (name, _) in missing.iter().rev() {
         confirmations.insert(0, t!("commands.export.missing_op_comment", name = name));
     }
-    let mut head = String::new();
+    let mut head = format!("({})\n", crate::cam::export_fidelity::comment_text(&program_header(state)));
     for c in &confirmations {
         head.push_str(&format!("({})\n", crate::cam::export_fidelity::comment_text(c)));
     }

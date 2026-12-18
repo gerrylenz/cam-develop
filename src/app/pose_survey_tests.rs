@@ -1208,7 +1208,22 @@ fn export_program(s: &mut AppState) -> Option<String> {
     let mut d = SaveNc(out.clone());
     let mut ctx = crate::app::commands::CommandCtx::new(&mut d, false);
     crate::app::commands::run("export.program", s, &mut ctx);
-    std::fs::read_to_string(&out).ok()
+    let text = std::fs::read_to_string(&out).ok()?;
+    assert_export_header(&text, None);
+    Some(text)
+}
+
+/// The program opens with the loaded file's name and the export date
+/// ("YYYY-MM-DD HH:MM").
+fn assert_export_header(text: &str, file: Option<&str>) {
+    let first = text.lines().next().unwrap_or_default();
+    assert!(first.starts_with('(') && first.ends_with(')'), "{first}");
+    if let Some(f) = file {
+        assert!(first.contains(f), "{first}");
+    }
+    let date: Vec<char> = first[..first.len() - 1].chars().rev().take(16).collect::<Vec<_>>().into_iter().rev().collect();
+    let shape: String = date.iter().map(|c| if c.is_ascii_digit() { '9' } else { *c }).collect();
+    assert_eq!(shape, "9999-99-99 99:99", "{first}");
 }
 
 /// Accepted 2026-12-06: export checks of a 3+1 setup in the machine pose —
@@ -3459,6 +3474,7 @@ fn plasma_plate_is_planned_cut_and_written() {
     }
     let g = crate::app::commands::build_program(&mut s, false).unwrap();
     eprintln!("{}", g.lines().take(12).collect::<Vec<_>>().join("\n"));
+    assert_export_header(&g, Some("platte.dxf"));
     assert!(!g.contains('Z'), "no Z");
     assert_eq!(g.matches("M3 $0 S1").count(), 3);
     assert!(g.contains("(o=0, nu=1000000"));
@@ -4607,4 +4623,18 @@ fn an_imported_part_lies_on_the_table_without_a_stock() {
         let s = load_with(&step, None, prep).unwrap();
         assert!((part(&s).min.z + 10.0).abs() < 1e-6, "{what}: {:?}", part(&s));
     }
+}
+
+/// 2026-12-18: the program names the file that was loaded, not the STEP the
+/// import made of a DXF or STL.
+#[test]
+fn export_header_names_the_loaded_file() {
+    use crate::app::commands::loaded_file_name as n;
+    assert_eq!(n("platte_dxf_5mm.step"), "platte.dxf");
+    assert_eq!(n("platte_dxf_3_1mm.step"), "platte.dxf");
+    assert_eq!(n("waage_relief.step"), "waage.stl");
+    assert_eq!(n("wild boar 1_relief.step"), "wild boar 1.stl");
+    assert_eq!(n("kreuzbohrung_stl.step"), "kreuzbohrung.stl");
+    assert_eq!(n("rechteckrohr.step"), "rechteckrohr.step");
+    assert_eq!(n("halter_dxf_x.step"), "halter_dxf_x.step");
 }
