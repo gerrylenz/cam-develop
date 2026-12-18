@@ -229,8 +229,10 @@ fn g1_gallery_workflow_via_commands() {
     assert!(!s.cam_engine.operations.is_empty(), "{}", s.status);
     assert_eq!(run(&mut s, "plan.validate").0, Dispatch::Ran);
     assert!(s.status.starts_with("Machbarkeit:"), "{}", s.status);
+    assert_eq!(s.browser_tab, crate::app::state::BrowserTab::Modell);
     assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
     assert!(!s.cam.toolpaths.is_empty(), "{}", s.status);
+    assert_eq!(s.browser_tab, crate::app::state::BrowserTab::Setup, "made paths show the Setup tab");
     // Every planned path belongs to an operation of the engine (no GUI-only paths).
     for tid in s.cam.toolpaths.keys() {
         assert!(

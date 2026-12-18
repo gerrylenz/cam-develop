@@ -307,7 +307,20 @@ fn sub_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
     .response
 }
 
-/// Grey short note after a value.
+/// A parameter's label with its tooltip, the text of `{key}_tip`.
+fn param(ui: &mut egui::Ui, key: &str) -> egui::Response {
+    ui.label(crate::i18n::tr(key)).on_hover_text(tip(key))
+}
+
+/// [`sub_label`] with its tooltip, the text of `{key}_tip`.
+fn sub_param(ui: &mut egui::Ui, key: &str) -> egui::Response {
+    sub_label(ui, crate::i18n::tr(key)).on_hover_text(tip(key))
+}
+
+fn tip(key: &str) -> &'static str {
+    crate::i18n::tr(&format!("{key}_tip"))
+}
+
 /// Chuck measures from the chuck STEP the machine uses (`own` empty: the
 /// shipped one).
 fn chuck_dims_for(own: &str) -> Result<(f64, f64, f64), String> {
@@ -333,11 +346,12 @@ const NOTE_W: f32 = WIN_W - NAV_W - 24.0 - 16.0 - 16.0 - 130.0 - 16.0 - 8.0;
 fn language(ui: &mut egui::Ui, state: &mut AppState) {
     use crate::i18n::{self, Lang};
     machine_block(ui, t!("lang.name"), "setup_language_grid", |ui| {
-        ui.label(t!("lang.choice"));
-        ui.horizontal(|ui| {
-            for lang in Lang::ALL {
+        ui.label(t!("lang.choice")).on_hover_text(t!("lang.choice_tip"));
+        ui.horizontal_wrapped(|ui| {
+            for lang in Lang::all() {
                 if ui.radio(i18n::lang() == lang, lang.native_name()).clicked() && i18n::lang() != lang {
-                    i18n::set_lang(lang);
+                    // The files are read again at every switch.
+                    let lang = i18n::switch(lang);
                     state.status = match i18n::save(lang) {
                         Ok(()) => t!("lang.changed", lang = lang.native_name()),
                         Err(e) => t!("lang.not_saved", error = e),
@@ -349,12 +363,51 @@ fn language(ui: &mut egui::Ui, state: &mut AppState) {
         ui.label("");
         note(ui, t!("lang.note"));
         ui.end_row();
+        param(ui, "lang.files");
+        ui.vertical(|ui| {
+            let dir = i18n::lang_dir();
+            ui.horizontal_wrapped(|ui| {
+                match &dir {
+                    Some(d) => ui.monospace(d.display().to_string()),
+                    None => ui.weak(t!("lang.no_folder")),
+                };
+            });
+            ui.horizontal(|ui| {
+                if ui.button(t!("lang.reload")).on_hover_text(t!("lang.reload_tip")).clicked() {
+                    i18n::switch(i18n::lang());
+                    state.status = t!("lang.reloaded", n = i18n::file_reports().len());
+                }
+                if ui.button(t!("lang.templates")).on_hover_text(t!("lang.templates_tip")).clicked() {
+                    state.status = match i18n::save_templates() {
+                        Ok(p) => t!("lang.templates_saved", path = p.display()),
+                        Err(e) => t!("lang.templates_failed", error = e),
+                    };
+                }
+            });
+            for r in i18n::file_reports() {
+                let line = match &r.error {
+                    _ if r.bad_name => t!("lang.file_error", file = r.file, error = t!("lang.file_bad_name")),
+                    Some(e) => t!("lang.file_error", file = r.file, error = e),
+                    None if r.unknown + r.bad_placeholders > 0 => t!(
+                        "lang.file_partly",
+                        file = r.file,
+                        n = r.used,
+                        unknown = r.unknown,
+                        bad = r.bad_placeholders
+                    ),
+                    None => t!("lang.file_ok", file = r.file, n = r.used),
+                };
+                note(ui, &line);
+            }
+            note(ui, t!("lang.files_note"));
+        });
+        ui.end_row();
     });
 }
 
 fn updates(ui: &mut egui::Ui, state: &mut AppState) {
     machine_block(ui, t!("update.setup_title"), "setup_update_grid", |ui| {
-        ui.label(t!("update.setup_auto"));
+        ui.label(t!("update.setup_auto")).on_hover_text(t!("update.setup_auto_tip"));
         ui.checkbox(&mut state.updater.auto_check, t!("update.setup_auto_check"));
         ui.end_row();
         ui.label("");
@@ -377,37 +430,37 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
         r.drag_stopped() || r.lost_focus()
     };
     machine_block(ui, t!("setup.machine"), "setup_machine_grid", |ui| {
-        ui.label(t!("setup.name"));
+        param(ui, "setup.name");
         commit |= ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(200.0)).lost_focus();
         ui.end_row();
     });
     machine_block(ui, t!("setup.spindle"), "setup_spindle_grid", |ui| {
-        ui.label(t!("setup.speed"));
+        param(ui, "setup.speed");
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.spindle_rpm_min, 100.0, 60_000.0, t!("setup.rpm_suffix"), 10.0);
             ui.label(t!("setup.to"));
             commit |= value(ui, &mut m.spindle_rpm_max, 100.0, 60_000.0, t!("setup.rpm_suffix"), 10.0);
         });
         ui.end_row();
-        ui.label(t!("setup.power"));
+        param(ui, "setup.power");
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.spindle_power_kw, 0.0, 100.0, " kW", 0.05);
             note(ui, t!("setup.power_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.efficiency"));
+        param(ui, "setup.efficiency");
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.efficiency, 0.3, 1.0, "", 0.01);
             note(ui, t!("setup.efficiency_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.torque"));
+        param(ui, "setup.torque");
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.spindle_torque_nm, 0.0, 2000.0, " Nm", 0.1);
             note(ui, t!("setup.torque_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.tool_change"));
+        param(ui, "setup.tool_change");
         ui.vertical(|ui| {
             use crate::cam::tool_library::ToolChangeMode;
             for mode in [ToolChangeMode::ManualTouchOff, ToolChangeMode::M6ToolTable] {
@@ -419,26 +472,26 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
         });
         ui.end_row();
         if m.tool_change == crate::cam::tool_library::ToolChangeMode::M6ToolTable {
-            sub_label(ui, t!("setup.m6_g43_label"));
+            sub_param(ui, "setup.m6_g43_label");
             ui.vertical(|ui| {
                 commit |= ui.checkbox(&mut m.m6_g43, t!("setup.m6_g43")).changed();
                 note(ui, t!("setup.m6_g43_note"));
             });
             ui.end_row();
         }
-        ui.label(t!("setup.arcs"));
+        param(ui, "setup.arcs");
         ui.vertical(|ui| {
             commit |= ui.checkbox(&mut m.arcs, t!("setup.arcs_on")).changed();
             note(ui, t!("setup.arcs_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.drill_cycles"));
+        param(ui, "setup.drill_cycles");
         ui.vertical(|ui| {
             commit |= ui.checkbox(&mut m.drill_cycles, t!("setup.drill_cycles_on")).changed();
             note(ui, t!("setup.drill_cycles_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.tapping"));
+        param(ui, "setup.tapping");
         ui.vertical(|ui| {
             use crate::cam::tapping::TappingMode;
             for mode in TappingMode::ALL {
@@ -450,7 +503,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             note(ui, t!("setup.tapping_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.spindle_mount"));
+        param(ui, "setup.spindle_mount");
         ui.vertical(|ui| {
             use crate::cam::holder_catalog::SpindleMount;
             egui::ComboBox::from_id_salt("setup_spindle_mount")
@@ -475,7 +528,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             // No source for this flange / collar: measured values replace
             // the assumption (accepted 2026-12-04).
             let t = m.spindle_mount.taper().unwrap_or(crate::cam::holder_catalog::ISO20);
-            sub_label(ui, t!("setup.flange"));
+            sub_param(ui, "setup.flange");
             ui.vertical(|ui| {
                 let mut measured = m.spindle_flange.is_some();
                 if ui
@@ -499,24 +552,24 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             });
             ui.end_row();
             if let Some(f) = m.spindle_flange.as_mut() {
-                sub_label(ui, t!("setup.flange_dia"));
+                sub_param(ui, "setup.flange_dia");
                 commit |= value(ui, &mut f.flange_d, 5.0, 200.0, " mm", 0.1);
                 ui.end_row();
-                sub_label(ui, t!("setup.flange_thickness"));
+                sub_param(ui, "setup.flange_thickness");
                 commit |= value(ui, &mut f.flange_t, 1.0, 60.0, " mm", 0.1);
                 ui.end_row();
-                sub_label(ui, t!("setup.standoff"));
+                sub_param(ui, "setup.standoff");
                 commit |= value(ui, &mut f.standoff, 0.0, 30.0, " mm", 0.1);
                 ui.end_row();
             }
         }
-        ui.label(t!("setup.spin_up"));
+        param(ui, "setup.spin_up");
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.spindle_start_s, 0.0, 60.0, " s", 0.1);
             note(ui, t!("setup.spin_up_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.stiffness"));
+        ui.label(t!("setup.stiffness")).on_hover_text(t!("setup.stiffness_hint"));
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 commit |= value(ui, &mut m.stiffness_pct, 1.0, 100.0, " %", 0.5);
@@ -537,7 +590,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
     });
     machine_block(ui, t!("setup.axes"), "setup_axes_grid", |ui| {
-        ui.label(t!("setup.count"));
+        param(ui, "setup.count");
         let rotary = !matches!(m.kinematics.rotary, RotaryConfig::NotPresent);
         ui.vertical(|ui| {
             if ui.radio(!rotary, "3 (X/Y/Z)").clicked() {
@@ -548,7 +601,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
         ui.end_row();
-        ui.label(t!("setup.retract"));
+        param(ui, "setup.retract");
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.retract_g53_z, -2000.0, 2000.0, " mm", 0.5);
             note(ui, t!("setup.retract_note"));
@@ -557,7 +610,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
     });
     if !matches!(m.kinematics.rotary, RotaryConfig::NotPresent) {
         machine_block(ui, t!("setup.rotary_axis"), "setup_rotary_grid", |ui| {
-            ui.label(t!("setup.rotary_which"));
+            param(ui, "setup.rotary_which");
             let now = match m.kinematics.rotary {
                 RotaryConfig::Configured(a) => Some(a.name),
                 _ => None,
@@ -589,7 +642,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             });
             ui.end_row();
             if let RotaryConfig::Configured(a) = &mut m.kinematics.rotary {
-                ui.label(t!("setup.travel_limits"));
+                param(ui, "setup.travel_limits");
                 ui.horizontal(|ui| {
                     // Without limits the axis turns endlessly.
                     let mut limited = a.limits_deg.is_some();
@@ -602,14 +655,14 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                 });
                 ui.end_row();
                 if let Some((lo, hi)) = &mut a.limits_deg {
-                    sub_label(ui, t!("setup.limit_from"));
+                    sub_param(ui, "setup.limit_from");
                     ui.add(egui::DragValue::new(lo).range(-36_000.0..=*hi).suffix(" °"));
                     ui.end_row();
-                    sub_label(ui, t!("setup.limit_to"));
+                    sub_param(ui, "setup.limit_to");
                     ui.add(egui::DragValue::new(hi).range(*lo..=36_000.0).suffix(" °"));
                     ui.end_row();
                 }
-                ui.label(t!("setup.axis_center"));
+                param(ui, "setup.axis_center");
                 ui.vertical(|ui| {
                     let mut known = a.center_wcs.is_some();
                     if ui.checkbox(&mut known, t!("setup.known_g54")).changed() {
@@ -620,12 +673,12 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.end_row();
                 if let Some(c) = &mut a.center_wcs {
                     for (l, v) in [("X", &mut c.x), ("Y", &mut c.y), ("Z", &mut c.z)] {
-                        sub_label(ui, &t!("setup.center_coord", axis = l));
+                        sub_label(ui, &t!("setup.center_coord", axis = l)).on_hover_text(t!("setup.center_coord_tip", axis = l));
                         ui.add(egui::DragValue::new(v).speed(0.1).suffix(" mm"));
                         ui.end_row();
                     }
                 }
-                ui.label(t!("setup.direction"));
+                param(ui, "setup.direction");
                 ui.vertical(|ui| {
                     ui.checkbox(&mut a.reversed, t!("setup.reversed"));
                     note(ui, t!("setup.right_hand_note"));
@@ -633,7 +686,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.end_row();
                 // Three-jaw chuck and where the axis stands (accepted
                 // 2026-12-06): needed for „Auf 4. Achse spannen“.
-                ui.label(t!("setup.chuck_axis"));
+                param(ui, "setup.chuck_axis");
                 ui.vertical(|ui| {
                     let mut known = a.chuck.is_some();
                     if ui.checkbox(&mut known, t!("setup.chuck_entered")).changed() {
@@ -675,7 +728,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                     }
                 }
                 if a.chuck.is_some() {
-                    sub_label(ui, t!("setup.chuck_model"));
+                    sub_param(ui, "setup.chuck_model");
                     ui.horizontal(|ui| {
                         // The file name; the whole path on hover.
                         let shown = if m.chuck_step.is_empty() {
@@ -713,7 +766,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                         }
                     });
                     ui.end_row();
-                    sub_label(ui, t!("setup.chuck_position"));
+                    sub_param(ui, "setup.chuck_position");
                     ui.vertical(|ui| {
                         let on = state.chuck_align;
                         if ui
@@ -727,26 +780,26 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                     });
                     ui.end_row();
                 }
-                ui.label(t!("setup.clamp"));
+                param(ui, "setup.clamp");
                 ui.horizontal(|ui| {
                     commit |= ui.add(egui::TextEdit::singleline(&mut m.rotary_clamp).hint_text(t!("setup.eg_m64")).desired_width(110.0)).lost_focus();
                     note(ui, t!("setup.no_clamp_note"));
                 });
                 ui.end_row();
-                ui.label(t!("setup.unclamp"));
+                param(ui, "setup.unclamp");
                 ui.horizontal(|ui| {
                     commit |= ui.add(egui::TextEdit::singleline(&mut m.rotary_unclamp).hint_text(t!("setup.eg_m65")).desired_width(110.0)).lost_focus();
                     note(ui, t!("setup.no_clamp_note"));
                 });
                 ui.end_row();
-                ui.label(t!("setup.output"));
+                param(ui, "setup.output");
                 ui.checkbox(&mut m.kinematics.postprocessor_rotary_output, t!("setup.output_rotary"));
                 ui.end_row();
             }
-            ui.label(t!("setup.clamp_len"));
+            param(ui, "setup.clamp_len");
             ui.add(egui::DragValue::new(&mut state.mount_clamp_len).range(0.0..=500.0).speed(0.5).suffix(" mm"));
             ui.end_row();
-            ui.label(t!("setup.clamp_part"));
+            param(ui, "setup.clamp_part");
             ui.vertical(|ui| {
                 ui.checkbox(&mut state.mount_flip, t!("setup.other_end"));
                 note(ui, t!("setup.mount_a_note"));
@@ -799,7 +852,8 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
                 if h.is_empty() {
                     ui.label("");
                 } else {
-                    ui.label(egui::RichText::new(crate::i18n::tr(&format!("setup.plasma.col_{h}"))).small().strong());
+                    ui.label(egui::RichText::new(crate::i18n::tr(&format!("setup.plasma.col_{h}"))).small().strong())
+                        .on_hover_text(crate::i18n::tr(&format!("setup.plasma.col_{h}_tip")));
                 }
             }
             ui.end_row();
@@ -843,30 +897,30 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         let title = t!("setup.plasma.rules", name = mat.name.clone());
         machine_block(ui, &title, "setup_plasma_rules", |ui| {
             let r = &mut mat.rules;
-            ui.label(t!("setup.plasma.rule_corner"));
+            param(ui, "setup.plasma.rule_corner");
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     edited |= num(ui, &mut r.corner_pct, 10.0, 100.0, " %", 1.0, 60.0);
-                    ui.label(t!("setup.plasma.rule_corner_angle"));
+                    param(ui, "setup.plasma.rule_corner_angle");
                     edited |= num(ui, &mut r.corner_angle, 5.0, 170.0, "°", 1.0, 60.0);
-                    ui.label(t!("setup.plasma.rule_before"));
+                    param(ui, "setup.plasma.rule_before");
                     edited |= num(ui, &mut r.corner_before, 0.0, 100.0, " mm", 0.1, 60.0);
-                    ui.label(t!("setup.plasma.rule_after"));
+                    param(ui, "setup.plasma.rule_after");
                     edited |= num(ui, &mut r.corner_after, 0.0, 100.0, " mm", 0.1, 60.0);
                 });
             });
             ui.end_row();
-            ui.label(t!("setup.plasma.rule_radius"));
+            param(ui, "setup.plasma.rule_radius");
             ui.horizontal(|ui| {
                 edited |= num(ui, &mut r.radius_pct, 10.0, 100.0, " %", 1.0, 60.0);
-                ui.label(t!("setup.plasma.rule_radius_to"));
+                param(ui, "setup.plasma.rule_radius_to");
                 edited |= num(ui, &mut r.radius, 0.1, 500.0, " mm", 0.1, 60.0);
             });
             ui.end_row();
-            ui.label(t!("setup.plasma.rule_end"));
+            param(ui, "setup.plasma.rule_end");
             ui.horizontal(|ui| {
                 edited |= num(ui, &mut r.end_pct, 10.0, 100.0, " %", 1.0, 60.0);
-                ui.label(t!("setup.plasma.rule_end_len"));
+                param(ui, "setup.plasma.rule_end_len");
                 edited |= num(ui, &mut r.end_len, 0.0, 100.0, " mm", 0.1, 60.0);
             });
             ui.end_row();
@@ -876,13 +930,13 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         });
     }
     machine_block(ui, t!("setup.plasma.leads"), "setup_plasma_leads", |ui| {
-        ui.label(t!("setup.plasma.lead_in"));
+        param(ui, "setup.plasma.lead_in");
         ui.horizontal(|ui| {
             edited |= num(ui, &mut s.lead_in, 0.0, 50.0, " mm", 0.1, 70.0);
             note(ui, t!("setup.plasma.lead_in_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.plasma.lead_out"));
+        param(ui, "setup.plasma.lead_out");
         ui.horizontal(|ui| {
             edited |= num(ui, &mut s.lead_out, 0.0, 50.0, " mm", 0.1, 70.0);
             note(ui, t!("setup.plasma.lead_out_note"));
@@ -890,19 +944,19 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
     });
     machine_block(ui, t!("setup.plasma.holes"), "setup_plasma_holes", |ui| {
-        ui.label(t!("setup.plasma.hole_diameter"));
+        param(ui, "setup.plasma.hole_diameter");
         ui.horizontal(|ui| {
             edited |= num(ui, &mut s.hole_diameter, 0.0, 500.0, " mm", 0.5, 70.0);
             note(ui, t!("setup.plasma.hole_diameter_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.plasma.hole_speed"));
+        param(ui, "setup.plasma.hole_speed");
         ui.horizontal(|ui| {
             edited |= num(ui, &mut s.hole_speed_pct, 10.0, 100.0, " %", 1.0, 70.0);
             note(ui, t!("setup.plasma.hole_speed_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.plasma.overcut"));
+        param(ui, "setup.plasma.overcut");
         ui.horizontal(|ui| {
             edited |= num(ui, &mut s.overcut, 0.0, 50.0, " mm", 0.1, 70.0);
             note(ui, t!("setup.plasma.overcut_note"));
@@ -910,11 +964,11 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
     });
     machine_block(ui, t!("setup.plasma.machine"), "setup_plasma_machine", |ui| {
-        ui.label(t!("setup.plasma.torch"));
+        param(ui, "setup.plasma.torch");
         ui.horizontal(|ui| {
             ui.label("Ø");
             edited |= num(ui, &mut s.torch_d, 10.0, 100.0, " mm", 0.5, 70.0);
-            ui.label(t!("setup.plasma.torch_len"));
+            param(ui, "setup.plasma.torch_len");
             edited |= num(ui, &mut s.torch_len, 60.0, 600.0, " mm", 1.0, 70.0);
             note(ui, t!("setup.plasma.torch_note"));
         });
@@ -922,7 +976,7 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
     });
     machine_block(ui, t!("setup.plasma.tubes"), "setup_plasma_tubes", |ui| {
         use crate::cam::plasma::TubeProgram;
-        ui.label(t!("setup.plasma.tube_program"));
+        param(ui, "setup.plasma.tube_program");
         ui.vertical(|ui| {
             for (mode, label, hint) in [
                 (TubeProgram::TubeMode, t!("setup.plasma.tube_mode"), t!("setup.plasma.tube_mode_note")),
@@ -950,7 +1004,7 @@ fn holder(ui: &mut egui::Ui, state: &mut AppState) {
     let lib = &mut state.cam.tool_library;
     let before = lib.default_holder.clone();
     ui.horizontal_wrapped(|ui| {
-        ui.label(t!("setup.default_holder"));
+        param(ui, "setup.default_holder");
         egui::ComboBox::from_id_salt("setup_default_holder")
             .width(240.0)
             .selected_text(if lib.default_holder.is_empty() {
@@ -989,13 +1043,13 @@ fn holder(ui: &mut egui::Ui, state: &mut AppState) {
             r.drag_stopped() || r.lost_focus()
         };
         machine_block(ui, t!("setup.housing"), "setup_housing_grid", |ui| {
-            ui.label(t!("setup.housing_dia"));
+            param(ui, "setup.housing_dia");
             housing |= value(ui, &mut m.spindle_housing_d, 10.0, 300.0, 0.5);
             ui.end_row();
-            ui.label(t!("setup.nut_to_housing"));
+            param(ui, "setup.nut_to_housing");
             housing |= value(ui, &mut m.spindle_nose_len, 0.0, 200.0, 0.5);
             ui.end_row();
-            ui.label(t!("setup.housing_len"));
+            param(ui, "setup.housing_len");
             housing |= value(ui, &mut m.spindle_housing_len, 10.0, 600.0, 1.0);
             ui.end_row();
             ui.label("");
@@ -1080,7 +1134,7 @@ fn holder_sketch(ui: &mut egui::Ui, segs: &[crate::cam::tool::HolderSegment]) {
 
 fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
     machine_block(ui, t!("setup.envelope"), "setup_envelope_grid", |ui| {
-        ui.label(t!("setup.soft_limits"));
+        param(ui, "setup.soft_limits");
         ui.horizontal(|ui| {
             ui.checkbox(&mut state.cam.work_envelope_enabled, t!("setup.check"));
             ui.checkbox(&mut state.cam.show_work_envelope, t!("setup.show_envelope"));
@@ -1089,7 +1143,7 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
         // Machine data: travel of the tool tip on the table.
         let before = state.cam.tool_library.machine.work_envelope;
         let mut entered = before.is_some();
-        ui.label(t!("setup.travel"));
+        param(ui, "setup.travel");
         ui.horizontal(|ui| {
             if ui.checkbox(&mut entered, t!("setup.entered")).changed() {
                 // Start from the table model (X/Y); Z has no source: 0 =
@@ -1107,7 +1161,7 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.add(egui::DragValue::new(v).range(-5000.0..=5000.0).speed(1.0).suffix(" mm"));
             };
             for (label, lo, hi) in [("X", &mut w.x_min, &mut w.x_max), ("Y", &mut w.y_min, &mut w.y_max)] {
-                ui.label(t!("setup.axis_from_to", axis = label));
+                ui.label(t!("setup.axis_from_to", axis = label)).on_hover_text(t!("setup.axis_from_to_tip", axis = label));
                 ui.horizontal(|ui| {
                     field(ui, lo);
                     ui.label("…");
@@ -1115,7 +1169,7 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
                 });
                 ui.end_row();
             }
-            ui.label(t!("setup.z_to"));
+            param(ui, "setup.z_to");
             ui.horizontal(|ui| {
                 field(ui, &mut w.z_max);
                 ui.label(t!("setup.above_floor"));
@@ -1130,7 +1184,7 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
             state.cam.sync_work_envelope();
             state.cam.clear_collision_diagnostic();
         }
-        ui.label(t!("setup.limits"));
+        param(ui, "setup.limits");
         match (state.cam.tool_library.machine.work_envelope, state.cam.work_envelope) {
             (Some(w), _) if !w.is_valid() => {
                 note(ui, t!("setup.envelope_invalid"));
@@ -1154,13 +1208,13 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
 /// blocked regions.
 fn safety(ui: &mut egui::Ui, state: &mut AppState) {
     machine_block(ui, t!("setup.safe_z_title"), "setup_safez_grid", |ui| {
-        ui.label(t!("setup.safe_z"));
+        param(ui, "setup.safe_z");
         ui.horizontal(|ui| {
             ui.checkbox(&mut state.cam.clearance_enabled, t!("setup.active"));
             ui.checkbox(&mut state.cam.show_clearance_plane, t!("setup.show_plane"));
         });
         ui.end_row();
-        ui.label(t!("setup.height"));
+        param(ui, "setup.height");
         ui.horizontal(|ui| {
             let mut z = state.cam.clearance_z;
             if ui.add(egui::DragValue::new(&mut z).range(-50.0..=500.0).speed(0.5).prefix("Z ").suffix(" mm")).changed() {
@@ -1173,7 +1227,7 @@ fn safety(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
         ui.end_row();
-        ui.label(t!("setup.offset_above_stock"));
+        param(ui, "setup.offset_above_stock");
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut state.cam.clearance_offset).range(0.0..=50.0).speed(0.1).suffix(" mm"));
             note(ui, t!("setup.for_from_stock"));
@@ -1181,7 +1235,7 @@ fn safety(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
     });
     machine_block(ui, t!("setup.entry_outside"), "setup_entry_grid", |ui| {
-        ui.label(t!("setup.clearance"));
+        param(ui, "setup.clearance");
         ui.horizontal(|ui| {
             let mut own = state.cam.entry_outside_clearance.is_some();
             if ui
@@ -1209,7 +1263,7 @@ fn safety(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
     });
     machine_block(ui, t!("setup.show_keepouts"), "setup_keepout_grid", |ui| {
-        ui.label(t!("setup.display"));
+        ui.label(t!("setup.display")).on_hover_text(t!("setup.keepouts_display_tip"));
         ui.horizontal(|ui| {
             ui.checkbox(&mut state.cam.show_keepouts, t!("setup.keepouts"));
             ui.checkbox(&mut state.cam.show_material_islands, t!("setup.islands"));
@@ -1223,7 +1277,7 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
     // Through features that stop above an allowance below the part.
     if let Some((ops, left)) = state.cam.ops_stopped_by_bottom_stock(&state.cam_engine, &state.scene) {
         machine_block(ui, t!("setup.stock_bottom"), "setup_bottom_grid", |ui| {
-            ui.label(t!("setup.through"));
+            param(ui, "setup.through");
             ui.vertical(|ui| {
                 ui.colored_label(
                     egui::Color32::from_rgb(220, 120, 40),
@@ -1254,7 +1308,7 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
     machine_block(ui, t!("setup.plate"), "setup_plate_grid", |ui| match state.cam.plate() {
         None => {
             let ops = state.cam.ops_reaching_underside(&state.cam_engine);
-            ui.label(t!("setup.status"));
+            param(ui, "setup.status");
             if ops.is_empty() {
                 note(ui, t!("setup.plate_not_needed"));
             } else {
@@ -1281,15 +1335,15 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
         }
         Some(plate) => {
             let mut p = plate;
-            ui.label(t!("setup.thickness"));
+            param(ui, "setup.thickness");
             let a = ui.add(egui::DragValue::new(&mut p.thickness).range(2.0..=100.0).speed(0.1).suffix(" mm"));
             ui.end_row();
-            ui.label(t!("setup.margin"));
+            param(ui, "setup.margin");
             let b = ui.add(egui::DragValue::new(&mut p.margin).range(0.0..=200.0).speed(0.1).suffix(" mm"));
             ui.end_row();
             let mut new = (a.changed() || b.changed()).then_some(Some(p));
             if let Some(why) = state.cam.plate_fixture_conflict(&state.scene) {
-                ui.label(t!("setup.fixtures"));
+                ui.label(t!("setup.fixtures")).on_hover_text(t!("setup.plate_fixtures_tip"));
                 ui.vertical(|ui| {
                     ui.colored_label(egui::Color32::from_rgb(220, 120, 40), why);
                     if plate.margin > 0.0 && chrome::icon_button(ui, "plate", t!("setup.margin_zero")).clicked() {
@@ -1319,7 +1373,7 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
     // Clamping of the active path's setup.
     machine_block(ui, t!("setup.fixtures"), "setup_clamp_grid", |ui| {
         let n_fix = state.cam.fixture_object_ids().len();
-        ui.label(t!("setup.in_work_area"));
+        param(ui, "setup.in_work_area");
         match n_fix {
             0 => note(ui, t!("setup.no_fixtures")),
             n => {
@@ -1327,7 +1381,7 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         ui.end_row();
-        ui.label(t!("setup.confirmation"));
+        param(ui, "setup.confirmation");
         let Some(tid) = state.cam.active_toolpath else {
             note(ui, t!("setup.select_path_first"));
             ui.end_row();
@@ -1371,14 +1425,14 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
 fn wcs_origin(ui: &mut egui::Ui, state: &mut AppState) {
     machine_block(ui, t!("setup.wcs_origin"), "setup_wcs_grid", |ui| {
         if !state.cam.show_wcs {
-            ui.label(t!("setup.display"));
+            ui.label(t!("setup.display")).on_hover_text(t!("setup.wcs_display_tip"));
             note(ui, t!("setup.wcs_hidden"));
             ui.end_row();
             return;
         }
         let o = &mut state.cam.wcs_origin;
         for (a, v) in [("X", &mut o.x), ("Y", &mut o.y), ("Z", &mut o.z)] {
-            ui.label(a);
+            ui.label(a).on_hover_text(t!("setup.wcs_axis_tip", axis = a));
             ui.add(egui::DragValue::new(v).speed(0.5).max_decimals(3).suffix(" mm"));
             ui.end_row();
         }
@@ -1392,7 +1446,7 @@ fn wcs_origin(ui: &mut egui::Ui, state: &mut AppState) {
 
 fn import_placement(ui: &mut egui::Ui, state: &mut AppState) {
     machine_block(ui, t!("setup.import_place"), "setup_import_place_grid", |ui| {
-        ui.label(t!("setup.table_center"));
+        param(ui, "setup.table_center");
         ui.checkbox(&mut state.place_on_table_on_import, t!("setup.center_on_import"));
         ui.end_row();
         ui.label("");
@@ -1510,7 +1564,7 @@ fn view(ui: &mut egui::Ui, state: &mut AppState) {
 
 fn raster(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(t!("setup.grid_label"));
+        param(ui, "setup.grid_label");
         let mut res = state.cam.heightfield_resolution as u32;
         if ui
             .add(egui::Slider::new(&mut res, 16..=96).text(t!("setup.resolution")))
@@ -2004,4 +2058,34 @@ fn rest_material(ui: &mut egui::Ui, state: &mut AppState) {
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every label shown with `param` / `sub_param` has its text and its
+    /// tooltip (`{key}_tip`) in every language.
+    #[test]
+    fn every_setup_parameter_has_a_tooltip() {
+        use crate::i18n::{table, Lang};
+        let src = include_str!("setup_window.rs");
+        let mut keys = Vec::new();
+        for pat in ["param(ui, \"", "sub_param(ui, \""] {
+            let mut rest = src;
+            while let Some(i) = rest.find(pat) {
+                rest = &rest[i + pat.len()..];
+                keys.push(rest[..rest.find('"').unwrap()].to_string());
+            }
+        }
+        assert!(keys.len() > 60, "{}", keys.len());
+        let cols = ["name", "thickness", "kerf", "feed", "pierce_height", "pierce_delay", "cut_height", "amps"];
+        keys.extend(cols.iter().map(|c| format!("setup.plasma.col_{c}")));
+        for lang in Lang::BUILT_IN {
+            let t = table(lang);
+            for k in &keys {
+                assert!(t.contains_key(k.as_str()), "{k} fehlt in lang/{}.toml", lang.code());
+                let tip = format!("{k}_tip");
+                assert!(t.get(tip.as_str()).is_some_and(|s| s.len() > 20), "{tip} fehlt in lang/{}.toml", lang.code());
+            }
+        }
+    }
 }

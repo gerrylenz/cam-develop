@@ -541,25 +541,23 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
             );
         }
         IconKind::Save => {
+            // Floppy disk: case with the top right corner cut off, the
+            // metal shutter at the top (with its slot), the label below.
+            let p = |x: f32, y: f32| Pos2::new(c.x + x * r, c.y + y * r);
+            painter.add(egui::Shape::closed_line(
+                vec![p(-0.85, -0.85), p(0.55, -0.85), p(0.85, -0.55), p(0.85, 0.85), p(-0.85, 0.85)],
+                stroke,
+            ));
+            painter.add(egui::Shape::closed_line(
+                vec![p(-0.45, -0.85), p(0.4, -0.85), p(0.4, -0.3), p(-0.45, -0.3)],
+                stroke,
+            ));
+            painter.line_segment([p(0.15, -0.72), p(0.15, -0.43)], stroke);
             painter.rect_stroke(
-                Rect::from_center_size(c, Vec2::splat(r * 1.6)),
-                CornerRadius::same(2),
+                Rect::from_min_max(p(-0.55, 0.12), p(0.55, 0.85)),
+                CornerRadius::same(1),
                 stroke,
-                StrokeKind::Outside,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - r * 0.45, c.y - r * 0.1),
-                    Pos2::new(c.x, c.y + r * 0.45),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(c.x, c.y + r * 0.45),
-                    Pos2::new(c.x + r * 0.5, c.y - r * 0.35),
-                ],
-                stroke,
+                StrokeKind::Inside,
             );
         }
         IconKind::Open => {

@@ -267,6 +267,10 @@ impl PathsRun {
         state.document = doc;
         state.meshes_dirty = true;
         let ok = r.is_ok();
+        if ok {
+            // The Setup tab lists the operations with their paths.
+            state.browser_tab = crate::app::state::BrowserTab::Setup;
+        }
         state.status = match r {
             Ok(msg) => msg,
             Err(err) => t!("plan_progress.paths_error", err = err),

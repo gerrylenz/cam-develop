@@ -1,23 +1,11 @@
 use super::*;
 use std::collections::BTreeSet;
 
-fn placeholders(s: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    let s = s.replace("{{", "").replace("}}", "");
-    let mut rest = s.as_str();
-    while let Some(i) = rest.find('{') {
-        let Some(end) = rest[i..].find('}') else { break };
-        out.insert(rest[i + 1..i + end].to_string());
-        rest = &rest[i + end + 1..];
-    }
-    out
-}
-
 #[test]
 fn i18n_every_language_has_the_same_keys_and_placeholders() {
     let de = table(Lang::De);
     assert!(!de.is_empty());
-    for lang in Lang::ALL {
+    for lang in Lang::all() {
         let other = table(lang);
         let missing: Vec<_> = de.keys().filter(|k| !other.contains_key(*k)).collect();
         let extra: Vec<_> = other.keys().filter(|k| !de.contains_key(*k)).collect();
@@ -84,4 +72,40 @@ fn i18n_text_recognized_in_every_language() {
     assert!(starts_with_key("Language: Deutsch", "lang.changed"));
     assert!(!starts_with_key("Sprachen", "lang.changed"));
     assert!(contains_key("x · Sprache nicht gespeichert: e", "lang.not_saved"));
+}
+
+/// Files of the language folder: an own text replaces the built-in one,
+/// unknown keys and texts with other placeholders are left out, a new code
+/// adds a language over English, a file without a code is not read.
+#[test]
+fn i18n_language_folder_overlays_and_adds() {
+    let dir = std::env::temp_dir().join(format!("cam-develop-lang-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("de.toml"),
+        "[lang]\nname = \"Meine Sprache\"\nchanged = \"Sprache gewechselt\"\ngone = \"alt\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("fr.toml"), "[lang]\nnative_name = \"Français\"\nname = \"Langue\"\n").unwrap();
+    std::fs::write(dir.join("xx.toml"), "[lang\nname = ").unwrap();
+    std::fs::write(dir.join("Notes.toml"), "").unwrap();
+    let reg = load(Some(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (_, de) = table_in(&reg, "de").unwrap();
+    assert_eq!(de["lang.name"], "Meine Sprache", "own text replaces");
+    assert_eq!(de["lang.changed"], "Sprache: {lang}", "other placeholders: built-in text stays");
+    assert_eq!(de["common.ok"], "OK", "texts the file lacks stay");
+    let (name, fr) = table_in(&reg, "fr").unwrap();
+    assert_eq!(name, "Français");
+    assert_eq!(fr["lang.name"], "Langue");
+    assert_eq!(fr["common.cancel"], "Cancel", "a new language falls back to English");
+    assert!(table_in(&reg, "xx").is_none(), "an unreadable file adds nothing");
+
+    let by = |f: &str| reg.files.iter().find(|r| r.file == f).unwrap().clone();
+    assert_eq!((by("de.toml").used, by("de.toml").unknown, by("de.toml").bad_placeholders), (1, 1, 1));
+    assert_eq!(by("fr.toml").used, 2);
+    assert!(by("xx.toml").error.is_some());
+    assert!(by("Notes.toml").bad_name, "not a language code");
 }

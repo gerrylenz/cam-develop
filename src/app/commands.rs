@@ -1275,6 +1275,8 @@ pub(crate) fn request_toolpaths(s: &mut AppState, only: Option<crate::scene::obj
         Ok(msg) => {
             s.status = msg;
             s.meshes_dirty = true;
+            // The Setup tab lists the operations with their paths.
+            s.browser_tab = crate::app::state::BrowserTab::Setup;
         }
         Err(err) => s.status = t!("commands.toolpaths_failed", err = err),
     }

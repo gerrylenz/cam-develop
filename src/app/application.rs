@@ -1847,10 +1847,13 @@ impl eframe::App for CamApplication {
             if self.state.updater.auto_check && self.auto_exit_at.is_none() && !self.recording {
                 self.state.updater.check(ctx, true);
             }
-            // The app folder's tools and fixtures: folders made, missing
-            // files offered for download (not in automation).
+            // The app folder's tools, fixtures and languages: folders made,
+            // missing and newer files offered for download (not in
+            // automation); the manifest on main only when looking for
+            // updates is on.
             if self.auto_exit_at.is_none() && !self.recording {
-                if let Some(msg) = self.state.appdata.check_at_start() {
+                let online = self.state.updater.auto_check;
+                if let Some(msg) = self.state.appdata.check_at_start(ctx, online) {
                     self.state.status = msg;
                 }
             }
@@ -1861,8 +1864,9 @@ impl eframe::App for CamApplication {
             } else {
                 t!("appdata.failed", n = p.errors.len(), list = p.errors.join("; ")).to_string()
             };
-            // A chuck model now there is shown.
+            // A chuck model now there is shown, a language file read.
             self.state.cam.sync_chuck_object(&mut self.state.scene);
+            crate::i18n::switch(crate::i18n::lang());
             self.state.meshes_dirty = true;
         }
         // Paths on the worker: it holds session, engine and document — only

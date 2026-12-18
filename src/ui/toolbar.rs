@@ -8,6 +8,15 @@ use std::path::PathBuf;
 
 /// Material named beside the part in the title bar: the stock's, under the
 /// plasma the active line of the cut chart. None without a part.
+/// What the material in the title bar is and where it is chosen.
+fn title_material_tip(state: &AppState, material: &str) -> String {
+    if state.cam.is_plasma() {
+        t!("toolbar.title_material_plasma_tip", m = material).into()
+    } else {
+        t!("toolbar.title_material_tip", m = material).into()
+    }
+}
+
 fn title_material(state: &AppState) -> Option<String> {
     state.document.as_ref()?;
     if state.cam.is_plasma() {
@@ -120,6 +129,11 @@ pub fn show(
                 .and_then(|p| p.file_name())
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| t!("toolbar.no_document").into());
+            let title_tip: String = match &state.last_path {
+                Some(p) => t!("toolbar.title_file_tip", path = p.display().to_string()).into(),
+                None => t!("toolbar.title_no_file_tip").into(),
+            };
+            let material_text = title_material(state);
             // Right: window controls, then help left of them.
             let controls_left = crate::ui::title_bar::window_controls(ui, bar);
             chrome::app_bar_separator(ui, bar, controls_left - 6.0);
@@ -130,7 +144,7 @@ pub fn show(
 
             // Part name and its material, in the room up to the help button:
             // a long name is shortened, the material stays readable.
-            let material = title_material(state).map(|m| {
+            let material = material_text.clone().map(|m| {
                 ui.painter().layout_no_wrap(m, FontId::proportional(metrics::FONT_BODY), tokens.app_bar_text)
             });
             let left = x + 16.0;
@@ -145,10 +159,16 @@ pub fn show(
             let name = ui.painter().layout_job(job);
             let mid = bar.center().y;
             let name_right = left + name.size().x;
-            ui.painter().galley(Pos2::new(left, mid - name.size().y / 2.0), name, tokens.text_dim);
+            let name_rect = Rect::from_min_size(Pos2::new(left, mid - name.size().y / 2.0), name.size());
+            ui.painter().galley(name_rect.min, name, tokens.text_dim);
+            // Hover only: a drag on the text still moves the window.
+            ui.interact(name_rect, ui.id().with("title_file_tip"), Sense::hover()).on_hover_text(title_tip);
             if let Some(g) = material {
                 chrome::app_bar_separator(ui, bar, name_right + 12.0);
-                ui.painter().galley(Pos2::new(name_right + 24.0, mid - g.size().y / 2.0), g, tokens.app_bar_text);
+                let m_rect = Rect::from_min_size(Pos2::new(name_right + 24.0, mid - g.size().y / 2.0), g.size());
+                ui.painter().galley(m_rect.min, g, tokens.app_bar_text);
+                let tip = title_material_tip(state, material_text.as_deref().unwrap_or_default());
+                ui.interact(m_rect, ui.id().with("title_material_tip"), Sense::hover()).on_hover_text(tip);
             }
         });
 
