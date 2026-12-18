@@ -645,6 +645,12 @@ note_single = "Roughs to stock wall {wall} / floor {floor} mm, then the finishin
 hex_wall = "hex wall pass"
 floor_ap_warn = "Floor ap {ap} mm > stepdown {stepdown} mm — the floor pass only takes the stepdown (never deeper than ap)."
 
+[op_window.slot]
+title = "Finishing passes on the walls"
+note = "Roughs the slot to wall stock {wall} mm, then {n} rings on every layer, the last on the wall."
+note_none = "Without finishing passes the rings run straight onto the wall."
+full_width = "The cutter is as wide as the slot: with no room for rings there are no finishing passes."
+
 [op_window.power]
 title = "Power (largest pass)"
 computed_with = "ⓘ Computed with"

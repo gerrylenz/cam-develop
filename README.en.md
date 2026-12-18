@@ -159,6 +159,7 @@ be edited, excluded or added by hand in the browser.
 - **Slotting:** takes the next smaller cutter and widens the slot on every
   layer from the middle out to both walls (true width, no full-width cut);
   a cutter as wide as the slot only when there is no smaller one.
+  Optional finishing passes on the walls (count and ae per pass) on every layer.
 - **Options per operation:**
   - roughing and finishing, allowance, finishing passes on floor and wall
   - plunge straight, by ramp or by helix; lead-in and lead-out on an arc or

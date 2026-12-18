@@ -971,6 +971,45 @@ fn pocket_finish_card(
     });
 }
 
+/// Nutfräsen „Schlichtgänge an den Wänden“: wall passes (count, ae) of a
+/// cutter narrower than the slot; the roughing rings leave their total.
+fn slot_finish_card(
+    ui: &mut egui::Ui,
+    op: &mut crate::cam::operations::CamOperation,
+    tool: Option<&crate::cam::tool::CuttingToolSpec>,
+    slot_width: Option<f64>,
+) {
+    let d = tool.map(|t| t.diameter).unwrap_or(0.0);
+    card(ui, IconKind::StratSlot, t!("op_window.slot.title"), |ui| {
+        let f = &mut op.finish;
+        f.floor_passes = 0;
+        row(ui, t!("op_window.pocket.wall_passes"), |ui| {
+            ui.add(egui::DragValue::new(&mut f.wall_passes).range(0..=20).suffix(t!("op_window.passes_suffix")));
+        });
+        row(ui, t!("op_window.pocket.wall_ae"), |ui| {
+            ui.add(egui::DragValue::new(&mut f.wall_step).speed(0.01).range(0.01..=5.0).max_decimals(2).suffix(" mm"))
+                .on_hover_text(t!("op_window.pocket.wall_ae_hint"));
+            if d > 1e-6 && crate::ui::chrome::icon_button(ui, "calc", "5 % Dc").clicked() {
+                f.wall_step = crate::cam::cutting_data::pocket_finish_defaults(d).wall_step;
+            }
+        });
+        let full = matches!(slot_width, Some(w) if d > w * crate::cam::validation::tool_validation::NEARLY_WIDE_SHARE);
+        let note: String = if full {
+            t!("op_window.slot.full_width").into()
+        } else if f.wall_passes > 0 && f.wall_step > 1e-6 {
+            t!("op_window.slot.note", wall = format!("{:.2}", f.wall_total()), n = f.wall_passes)
+        } else {
+            t!("op_window.slot.note_none").into()
+        };
+        ui.label(egui::RichText::new(note).small().weak());
+        if !full && d > 1e-6 && f.wall_passes > 0 && op.spindle_rpm > 1e-6 {
+            let z = tool.map(|t| t.flutes.max(1) as f64).unwrap_or(1.0);
+            let fz = op.feed_rate / (op.spindle_rpm * z);
+            info(ui, t!("op_window.pocket.hex_wall"), format!("{:.4} mm", crate::cam::cutting_data::hex_of(fz, d, f.wall_step)));
+        }
+    });
+}
+
 /// Planfräsen „Durchgänge“: optional finishing stepdowns at the end (the
 /// last layers before the plane).
 fn face_finish_card(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOperation) {
@@ -1344,6 +1383,18 @@ fn page_content(
             if op.kind == crate::cam::operations::OperationKind::PocketMilling {
                 let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t)).cloned();
                 pocket_finish_card(ui, op, tool.as_ref());
+            }
+            if op.kind == crate::cam::operations::OperationKind::SlotMilling {
+                let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t)).cloned();
+                if tool.as_ref().is_none_or(|t| t.kind != crate::cam::tool::ToolKind::BallMill) {
+                    let width = state
+                        .cam_engine
+                        .features
+                        .iter()
+                        .find(|f| f.id == op.feature_id)
+                        .map(|f| f.dimensions.primary.min(f.dimensions.secondary));
+                    slot_finish_card(ui, op, tool.as_ref(), width);
+                }
             }
             // 3D-Schruppen: the allowance kept on the part (radial and axial).
             if op.kind == crate::cam::operations::OperationKind::ThreeDRoughing {

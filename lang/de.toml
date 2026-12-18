@@ -645,6 +645,12 @@ note_single = "Schruppt auf Aufmaß Wand {wall} / Boden {floor} mm, dann die Sch
 hex_wall = "hex Wandgang"
 floor_ap_warn = "Boden-ap {ap} mm > Zustellung {stepdown} mm — der Bodengang nimmt nur die Zustellung (nie tiefer als ap)."
 
+[op_window.slot]
+title = "Schlichtgänge an den Wänden"
+note = "Schruppt die Nut auf Aufmaß Wand {wall} mm, dann in jeder Lage {n} Ringe, der letzte auf der Wand."
+note_none = "Ohne Schlichtgänge fahren die Ringe direkt auf die Wand."
+full_width = "Der Fräser ist so breit wie die Nut: ohne Platz für Ringe gibt es keine Schlichtgänge."
+
 [op_window.power]
 title = "Leistung (größter Durchgang)"
 computed_with = "ⓘ Gerechnet mit"

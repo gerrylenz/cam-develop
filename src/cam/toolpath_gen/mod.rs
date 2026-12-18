@@ -3677,12 +3677,25 @@ mod tests {
             pts.iter().filter(|p| (p.x - 43.5).abs() < 1e-6 && (p.y - 15.0).abs() < 1e-6).map(|p| p.z).collect();
         layers.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
         assert!(layers.len() >= 3, "layers {layers:?}");
-        for z in layers {
+        for &z in &layers {
             for side in [-1.0, 1.0] {
                 assert!(
                     pts.iter().any(|p| (p.z - z).abs() < 1e-6 && (p.y - 15.0 - side).abs() < 1e-3),
                     "layer z {z}: no pass on the wall {side}"
                 );
+            }
+        }
+
+        // Two finishing passes of 0.2 mm: the roughing rings stop 0.4 mm off
+        // the walls, then rings 0.2 mm and 0 mm off them on every layer.
+        job.finish.wall_passes = 2;
+        job.finish.wall_step = 0.2;
+        let pts = feeds(&job);
+        assert!(pts.iter().all(|p| (p.y - 15.0).abs() <= 1.0 + 1e-3), "beyond the wall");
+        let at = |z: f64, off: f64| pts.iter().any(|p| (p.z - z).abs() < 1e-6 && ((p.y - 15.0).abs() - off).abs() < 1e-3);
+        for &z in &layers {
+            for off in [0.6, 0.8, 1.0] {
+                assert!(at(z, off), "layer z {z}: no ring {off} off the middle");
             }
         }
     }

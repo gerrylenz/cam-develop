@@ -5311,8 +5311,10 @@ const SLOT_WIDEN_MIN_MM: f64 = 0.02;
 /// Rings that widen a slot milled with a cutter narrower than the slot,
 /// inside out, counter-clockwise (climb with M3), the last one on the walls.
 /// The centre pass clears ±R about the middle; each ring is at most the
-/// stepover further out. Empty when the cutter is as wide as the slot or the
-/// slot is milled by a ball (round bottom: the ball forms it).
+/// stepover further out, the roughing ones up to the wall allowance of
+/// `job.finish` (wall passes × ae), then the finishing ones `ae` closer each.
+/// Empty when the cutter is as wide as the slot or the slot is milled by a
+/// ball (round bottom: the ball forms it).
 fn slot_wall_rings(job: &ToolpathJobSpec, frame: &crate::cam::cut_frame::CutFrame, r: f64) -> Vec<Vec<(f64, f64)>> {
     if job.tool.kind == crate::cam::tool::ToolKind::BallMill {
         return Vec::new();
@@ -5328,17 +5330,32 @@ fn slot_wall_rings(job: &ToolpathJobSpec, frame: &crate::cam::cut_frame::CutFram
         vec![(hx, -hy), (hx, hy), (-hx, hy), (-hx, -hy), (hx, -hy)]
     };
     let so = stepover(job).min(2.0 * r * 0.9).max(0.05);
-    // Inward offsets from the wall: R (the wall itself) and further in until
+    // Wall finishing: the allowance left by the roughing rings (never more
+    // than the room beside the cutter), taken off in passes of ae.
+    let (passes, ae) = (job.finish.wall_passes, job.finish.wall_step.max(0.0));
+    let aw = if passes > 0 && ae > 1e-6 {
+        (passes as f64 * ae).min(hy - r - SLOT_WIDEN_MIN_MM).max(0.0)
+    } else {
+        0.0
+    };
+    let finish: Vec<f64> = if aw > 1e-9 {
+        let step = aw / passes as f64;
+        (1..=passes).map(|k| r + (passes - k) as f64 * step).collect()
+    } else {
+        Vec::new()
+    };
+    // Roughing offsets from the wall: R + allowance and further in until
     // the ring meets what the centre pass cleared.
-    let mut offsets = vec![r];
-    let mut d = r;
+    let mut offsets = vec![r + aw];
+    let mut d = r + aw;
     while hy - d - r > r + 1e-6 {
         d = (d + so).min(hy - 2.0 * r);
         offsets.push(d);
     }
+    offsets.reverse();
+    offsets.extend(finish.iter().filter(|&&f| f < r + aw - 1e-9));
     offsets
         .iter()
-        .rev()
         .map(|&d| largest_ring(offset_closed_xy_inward_multi(&local, -d)))
         .filter(|ring| !ring.is_empty())
         .map(|mut ring| {
