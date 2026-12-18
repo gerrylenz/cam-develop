@@ -964,26 +964,11 @@ fn holder(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.selectable_value(&mut lib.default_holder, name.clone(), &name);
                 }
             });
-        if crate::ui::chrome::icon_button(ui, "tool", t!("setup.tool_table")).clicked() {
-            state.tool_table.open = true;
-            state.tool_table.pick_for_op = false;
-        }
     });
     let lib = &state.cam.tool_library;
-    ui.label(
-        egui::RichText::new(
-            t!("setup.holder_catalog_note"),
-        )
-        .small()
-        .weak(),
-    );
-    ui.label(
-        egui::RichText::new(
-            t!("setup.holder_all_note"),
-        )
-        .small()
-        .weak(),
-    );
+    for text in [t!("setup.holder_catalog_note"), t!("setup.holder_all_note")] {
+        ui.add(egui::Label::new(egui::RichText::new(text).small().weak()).wrap());
+    }
     // Picture of the chosen holder.
     let holder = lib.holder(&lib.default_holder);
     match holder {

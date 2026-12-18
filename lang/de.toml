@@ -2163,7 +2163,6 @@ fixtures_rotate_note = "Spannmittel gelten als mitdrehend (Futter/Reitstock); Ti
 axes_changed = "Achsen geändert — Plan neu berechnen (Planen → Auto-Plan)"
 default_holder = "Standard-Halter"
 no_holder = "— keiner —"
-tool_table = "Werkzeugtabelle…"
 holder_catalog_note = "Halter aus dem Katalog passend zur Spindelaufnahme (Maschine); eigene Halter: Werkzeugtabelle → Import… (Fusion-Format)."
 holder_all_note = "Gilt für alle Werkzeuge. Ohne Angabe beim Werkzeug wird mit der kürzestmöglichen Auskraglänge gerechnet (Halter direkt über der Schneide); weiter auszuspannen ist sicherer. Kürzer darf nicht gespannt werden."
 no_holder_chosen = "— kein Halter gewählt —"

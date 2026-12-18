@@ -586,10 +586,10 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
     ui.separator();
 
     // Full window height: inside `horizontal` the available height is
-    // only one row.
-    // Less the item spacing: filling the available height exactly makes the
-    // window grow by that much every frame.
-    let full_h = (ui.available_height() - ui.spacing().item_spacing.y - 2.0).max(200.0);
+    // only one row. Exactly the available height: while the window is
+    // resized it takes its content's height, so anything less shrank it a
+    // few pixels per frame when only the width was dragged (2026-12-18).
+    let full_h = ui.available_height().max(200.0);
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
             egui::vec2(tree_w, full_h),
@@ -1427,4 +1427,60 @@ mod tests {
         s.cam.sync_tools_from_library(&mut s.scene).unwrap();
         assert_eq!(s.cam.active_tool, op.tool_id);
     }
+
+    /// 2026-12-18: dragging the window's right edge changes only its width;
+    /// the bottom edge still changes the height; at rest the size stays.
+    #[test]
+    fn resizing_the_width_keeps_the_height() {
+        let mut s = AppState::new();
+        s.tool_table.open = true;
+        let ctx = egui::Context::default();
+        ctx.style_mut(|st| st.animation_time = 0.0);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1800.0, 1000.0));
+        let rect = |ctx: &egui::Context| ctx.memory(|m| m.area_rect(egui::Id::new("Werkzeugtabelle"))).unwrap();
+        let frame = |s: &mut AppState, ev: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events: ev, ..Default::default() };
+            let _ = ctx.run(input, |ctx| show(ctx, s));
+        };
+        let button = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let drag = |s: &mut AppState, from: egui::Pos2, step: egui::Vec2| {
+            frame(s, vec![egui::Event::PointerMoved(from)]);
+            frame(s, vec![button(from, true)]);
+            for k in 1..=10 {
+                frame(s, vec![egui::Event::PointerMoved(from + step * k as f32)]);
+            }
+            frame(s, vec![button(from + step * 10.0, false)]);
+            for _ in 0..5 {
+                frame(s, vec![]);
+            }
+        };
+        for _ in 0..8 {
+            frame(&mut s, vec![]);
+        }
+        let r0 = rect(&ctx);
+        for _ in 0..8 {
+            frame(&mut s, vec![]);
+        }
+        assert_eq!(rect(&ctx), r0, "at rest");
+        // Narrower and wider by the right edge.
+        for dx in [-12.0, 12.0] {
+            let r = rect(&ctx);
+            drag(&mut s, egui::pos2(r.right() - 1.0, r.center().y), egui::vec2(dx, 0.0));
+            let r1 = rect(&ctx);
+            assert!((r1.width() - r.width()).abs() > 50.0, "width {r:?} → {r1:?}");
+            assert!((r1.height() - r.height()).abs() < 0.5, "height {r:?} → {r1:?}");
+        }
+        // Lower by the bottom edge.
+        let r = rect(&ctx);
+        drag(&mut s, egui::pos2(r.center().x, r.bottom() - 1.0), egui::vec2(0.0, -10.0));
+        let r1 = rect(&ctx);
+        assert!(r.height() - r1.height() > 50.0, "height {r:?} → {r1:?}");
+        assert!((r1.width() - r.width()).abs() < 0.5, "width {r:?} → {r1:?}");
+    }
+
 }

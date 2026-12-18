@@ -2163,7 +2163,6 @@ fixtures_rotate_note = "Fixtures count as rotating with the part (chuck/tailstoc
 axes_changed = "Axes changed — recalculate the plan (Plan → Auto plan)"
 default_holder = "Default holder"
 no_holder = "— none —"
-tool_table = "Tool table…"
 holder_catalog_note = "Holders from the catalog matching the spindle interface (Machine); own holders: Tool table → Import… (Fusion format)."
 holder_all_note = "Applies to all tools. Without a value on the tool, the shortest possible stickout is used (holder directly above the flutes); a longer stickout is safer. It must not be clamped shorter."
 no_holder_chosen = "— no holder chosen —"
