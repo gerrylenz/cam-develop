@@ -244,6 +244,8 @@ pub fn show(
 
                 let mut x = group.left();
                 let mut tess_tol: Option<f64> = None;
+                // Pins changed in a group menu this frame.
+                let mut unpinned = state.ribbon_unpinned.clone();
                 for (key, ids) in ribbon_layout_for(state.ribbon_tab, state.cam.tool_library.machine.process) {
                     // The table holds text keys; shown in the current language.
                     let title = crate::i18n::tr(key);
@@ -257,12 +259,13 @@ pub fn show(
                         tess_tol = tol;
                         hit
                     } else {
-                        command_section(ui, group, &mut x, title, ids, state, importing)
+                        command_section(ui, group, &mut x, (key, title), ids, state, importing, &mut unpinned)
                     };
                     if let Some(id) = hit {
                         clicked = Some(id);
                     }
                 }
+                state.ribbon_unpinned = unpinned;
                 if let Some(t) = tess_tol {
                     state.tessellation_tolerance = t;
                     state.set_tessellation_quality(
@@ -656,16 +659,22 @@ pub fn command_tooltip(id: &str, state: &AppState, importing: bool) -> String {
     tip
 }
 
+/// A group of command tiles; only the pinned commands stand as tiles, the
+/// footer (title with a chevron) opens the menu of all of them, where each
+/// can be pinned or not (`unpinned`: commands only in the menu).
+#[allow(clippy::too_many_arguments)]
 fn command_section(
     ui: &mut egui::Ui,
     group: Rect,
     x: &mut f32,
-    title: &str,
+    (key, title): (&str, &str),
     ids: &[&'static str],
     state: &AppState,
     importing: bool,
+    unpinned: &mut std::collections::BTreeSet<String>,
 ) -> Option<&'static str> {
-    let specs: Vec<_> = ids.iter().filter_map(|id| commands::find(id)).collect();
+    let all: Vec<_> = ids.iter().filter_map(|id| commands::find(id)).collect();
+    let specs: Vec<_> = all.iter().copied().filter(|c| !unpinned.contains(c.id)).collect();
     let tips: Vec<String> = specs
         .iter()
         .map(|c| command_tooltip(c.id, state, importing))
@@ -685,7 +694,77 @@ fn command_section(
             )
         })
         .collect();
-    chrome::ribbon_section_tips(ui, group, x, title, &tiles).map(|i| specs[i].id)
+    let (hit, footer) = chrome::ribbon_section_tips(ui, group, x, title, &tiles);
+    let menu = group_menu(ui, (key, title), &footer, &all, state, importing, unpinned);
+    hit.map(|i| specs[i].id).or(menu)
+}
+
+/// The menu of a ribbon group under its footer: every command with icon and
+/// name (greyed when not available, the reason as tooltip) and a check box
+/// „in der Leiste“. Returns the chosen command.
+fn group_menu(
+    ui: &mut egui::Ui,
+    (key, title): (&str, &str),
+    footer: &egui::Response,
+    all: &[&'static commands::CommandSpec],
+    state: &AppState,
+    importing: bool,
+    unpinned: &mut std::collections::BTreeSet<String>,
+) -> Option<&'static str> {
+    let open_key = egui::Id::new(("ribbon_group_menu", key, state.ribbon_tab as u8));
+    let mut open = ui.ctx().memory(|m| m.data.get_temp::<bool>(open_key)).unwrap_or(false);
+    if footer.clicked() {
+        open = !open;
+    }
+    let mut chosen = None;
+    if open {
+        let area = egui::Area::new(open_key)
+            .order(egui::Order::Foreground)
+            .fixed_pos(footer.rect.left_bottom() + Vec2::new(0.0, 4.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(240.0);
+                    ui.label(egui::RichText::new(title.to_uppercase()).small().weak());
+                    egui::Grid::new((open_key, "rows")).num_columns(2).spacing(Vec2::new(10.0, 4.0)).show(ui, |ui| {
+                        ui.label("");
+                        ui.label(egui::RichText::new(t!("toolbar.pin_head")).small().weak());
+                        ui.end_row();
+                        for c in all {
+                            let ok = (c.available)(state, importing);
+                            ui.horizontal(|ui| {
+                                let alpha = if ok.is_ok() { 1.0 } else { 0.4 };
+                                if let Some(svg) = crate::ui::svg_icons::for_command(c.id) {
+                                    crate::ui::svg_icons::row_icon(ui, svg, 18.0, alpha);
+                                }
+                                let tip = command_tooltip(c.id, state, importing);
+                                let b = ui.add_enabled(ok.is_ok(), egui::Button::new(c.short_in(state)).frame(false));
+                                let b = if ok.is_ok() { b.on_hover_text(tip) } else { b.on_disabled_hover_text(tip) };
+                                if b.clicked() {
+                                    chosen = Some(c.id);
+                                }
+                            });
+                            let mut pinned = !unpinned.contains(c.id);
+                            if ui.checkbox(&mut pinned, "").on_hover_text(t!("toolbar.pin_tip")).changed() {
+                                if pinned {
+                                    unpinned.remove(c.id);
+                                } else {
+                                    unpinned.insert(c.id.to_string());
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+            });
+        let outside_click = ui.ctx().input(|i| i.pointer.any_click())
+            && !area.response.contains_pointer()
+            && !footer.clicked();
+        if chosen.is_some() || outside_click {
+            open = false;
+        }
+    }
+    ui.ctx().memory_mut(|m| m.data.insert_temp(open_key, open));
+    chosen
 }
 
 /// M51 — one button-sized tile showing the last chosen orientation; a click
@@ -1054,6 +1133,46 @@ mod tests {
             let controls = 3.0 * crate::ui::title_bar::CONTROL_W;
             assert!(material.right() < width - controls - 44.0, "{material:?}");
         }
+    }
+
+    /// A command taken off the ribbon is no tile any more; the menu of its
+    /// group (opened from the group's title) still lists it.
+    #[test]
+    fn unpinned_commands_stand_only_in_their_group_menu() {
+        let mut s = AppState::new();
+        s.ribbon_tab = RibbonTab::Planen;
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let full = Rect::from_min_size(Pos2::ZERO, Vec2::new(2400.0, 800.0));
+        let paint = |s: &mut AppState| {
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let out = ctx.run(egui::RawInput { screen_rect: Some(full), ..Default::default() }, |ctx| {
+                    let bar = Rect::from_min_size(Pos2::ZERO, Vec2::new(2400.0, 40.0));
+                    let card = Rect::from_min_size(Pos2::new(8.0, 48.0), Vec2::new(2380.0, 110.0));
+                    show(ctx, s, false, bar, card, full);
+                });
+                texts = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            texts
+        };
+        let adaptive = crate::i18n::tr("cmd.strat.adaptive.short").to_string();
+        assert!(paint(&mut s).contains(&adaptive), "a tile while pinned");
+        s.ribbon_unpinned.insert("strat.adaptive".into());
+        let texts = paint(&mut s);
+        assert!(!texts.contains(&adaptive), "no tile once taken off");
+        assert!(texts.contains(&crate::i18n::tr("cmd.strat.face.short").to_string()), "the others stay");
+        let menu = egui::Id::new(("ribbon_group_menu", "toolbar.section.milling_2d", RibbonTab::Planen as u8));
+        ctx.memory_mut(|m| m.data.insert_temp(menu, true));
+        assert!(paint(&mut s).contains(&adaptive), "in the group menu");
+        assert!(s.ribbon_unpinned.contains("strat.adaptive"), "the pin stays as set");
     }
 
     /// Every tile caption fits its tile with a margin to the next one, every

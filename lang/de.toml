@@ -950,6 +950,8 @@ speed_tip = "Wiedergabe-Geschwindigkeit entlang der Bahn"
 card_drag = "Ziehen zum Verschieben · Doppelklick: zurücksetzen"
 
 [toolbar]
+pin_tip = "Als Kachel in der Leiste zeigen; ohne Haken steht der Befehl nur in diesem Menü"
+pin_head = "in der Leiste"
 project = "Projekt"
 setup = "Setup"
 open_step = "STEP öffnen"

@@ -122,6 +122,9 @@ pub struct AppState {
     pub plan_requested: bool,
     /// „Bahnen berechnen“ asked for; the app starts the worker.
     pub paths_requested: bool,
+    /// Ribbon commands not pinned as tiles: only in their group's menu
+    /// (saved with the window settings).
+    pub ribbon_unpinned: std::collections::BTreeSet<String>,
     /// With `paths_requested`: only this operation's path (browser menu).
     pub paths_only: Option<crate::scene::object_id::OperationId>,
     /// Chuck data at the start of a gizmo drag (offset applied to them).
@@ -237,6 +240,7 @@ impl AppState {
             async_plan: false,
             plan_requested: false,
             paths_requested: false,
+            ribbon_unpinned: Default::default(),
             paths_only: None,
             chuck_drag_start: None,
             pending_project: None,

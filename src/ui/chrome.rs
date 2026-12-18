@@ -444,15 +444,24 @@ pub fn ribbon_dropdown_section(
 }
 
 /// Ribbon section: tiles with icon, label, enabled flag and tooltip. Returns the clicked index.
+/// A ribbon section; its footer (title with a chevron) opens the group's
+/// menu: returns the clicked tile and the footer's response.
 pub fn ribbon_section_tips(
     ui: &mut Ui,
     group_rect: Rect,
     x: &mut f32,
     title: &str,
     tiles: &[(IconKind, Option<&'static str>, &str, bool, &str)],
-) -> Option<usize> {
+) -> (Option<usize>, egui::Response) {
     let n = tiles.len().max(1) as f32;
-    let width = (metrics::TILE_W + metrics::TILE_GAP) * n - metrics::TILE_GAP + 8.0;
+    // Wide enough for the title and its chevron, also with few tiles.
+    let title_w = ui
+        .painter()
+        .layout_no_wrap(title.to_string(), FontId::proportional(metrics::FONT_CAPTION), Color32::WHITE)
+        .size()
+        .x
+        + 26.0;
+    let width = ((metrics::TILE_W + metrics::TILE_GAP) * n - metrics::TILE_GAP + 8.0).max(title_w);
     let section = Rect::from_min_size(
         Pos2::new(*x, group_rect.top()),
         Vec2::new(width, group_rect.height()),
@@ -484,7 +493,7 @@ pub fn ribbon_section_tips(
         ),
         Vec2::new(section.width() - 4.0, metrics::SECTION_FOOTER - 2.0),
     );
-    let _ = section_footer(ui, foot, title);
+    let footer = section_footer_menu(ui, foot, title);
     *x = section.right() + 6.0;
     // Panel separator after section
     let sep = Rect::from_min_size(
@@ -493,7 +502,23 @@ pub fn ribbon_section_tips(
     );
     panel_separator(ui, sep);
     *x += 6.0;
-    clicked
+    (clicked, footer)
+}
+
+/// Section footer that opens the group's menu: the title and a drawn
+/// chevron after it.
+pub fn section_footer_menu(ui: &mut Ui, rect: Rect, label: &str) -> egui::Response {
+    let t = theme::tokens();
+    let resp = ui.interact(rect, ui.id().with(("rsec_menu", label)), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(2), t.hover);
+    }
+    let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(metrics::FONT_CAPTION), t.text_dim);
+    let w = galley.size().x + 12.0;
+    let left = rect.center().x - w * 0.5;
+    ui.painter().galley(Pos2::new(left, rect.center().y - galley.size().y * 0.5), galley, t.text_dim);
+    paint_chevron_down(ui.painter(), Pos2::new(left + w - 4.0, rect.center().y + 1.0), 7.0, t.text_dim);
+    resp
 }
 
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Color32) {

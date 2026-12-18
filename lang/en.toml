@@ -950,6 +950,8 @@ speed_tip = "Playback speed along the toolpath"
 card_drag = "Drag to move · Double-click: reset"
 
 [toolbar]
+pin_tip = "Show as a tile in the ribbon; unchecked, the command is only in this menu"
+pin_head = "in ribbon"
 project = "Project"
 setup = "Setup"
 open_step = "Open STEP"

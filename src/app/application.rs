@@ -112,6 +112,9 @@ impl CamApplication {
         let mut state = AppState::new();
         let mut window_prefs = WindowPrefs::default();
         if let Some(storage) = cc.storage {
+            if let Some(v) = eframe::get_value(storage, "ui.ribbon_unpinned") {
+                state.ribbon_unpinned = v;
+            }
             if let Some(offsets) = eframe::get_value(storage, "ui.card_offsets") {
                 state.card_offsets = offsets;
             }
@@ -1802,6 +1805,7 @@ impl eframe::App for CamApplication {
             return;
         }
         eframe::set_value(storage, "ui.card_offsets", &self.state.card_offsets);
+        eframe::set_value(storage, "ui.ribbon_unpinned", &self.state.ribbon_unpinned);
         eframe::set_value(storage, "ui.browser_width", &self.state.browser_width);
         eframe::set_value(storage, "ui.props_width", &self.state.props_width);
         eframe::set_value(
