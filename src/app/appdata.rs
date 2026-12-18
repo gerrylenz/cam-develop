@@ -84,8 +84,6 @@ pub fn fixture_file(name: &str) -> Option<PathBuf> {
 #[derive(Clone, Debug, Default)]
 pub struct Check {
     pub dir: PathBuf,
-    /// Folders made by the check.
-    pub created: Vec<PathBuf>,
     /// Files of the manifest not there.
     pub missing: Vec<Entry>,
     /// Files there as installed, with a newer version in the manifest.
@@ -119,9 +117,9 @@ fn make_folders(dir: &Path) -> Vec<PathBuf> {
 /// (the program's manifest) tells for files from before the record what
 /// was installed.
 pub fn check_in(dir: &Path, built_in: &[Entry], wanted: &[Entry]) -> Check {
-    let created = make_folders(dir);
+    make_folders(dir);
     let installed = load_installed(dir);
-    let mut c = Check { dir: dir.to_path_buf(), created, ..Default::default() };
+    let mut c = Check { dir: dir.to_path_buf(), ..Default::default() };
     for e in wanted {
         let p = dir.join(&e.path);
         if !p.is_file() {
@@ -415,14 +413,13 @@ mod tests {
         let bytes = b"jaw".to_vec();
         let e = Entry { path: format!("{FIXTURES}/x.step"), sha256: hex(&Sha256::digest(&bytes)), size: 3 };
         let c = check_in(dir.path(), &[], std::slice::from_ref(&e));
-        assert_eq!(c.created.len(), 3);
         assert!(FOLDERS.iter().all(|f| dir.path().join(f).is_dir()));
         assert_eq!(c.missing, vec![e.clone()]);
         assert!(store(dir.path(), &e, &"0".repeat(64), &bytes).is_err());
         assert!(!dir.path().join(&e.path).exists());
         store(dir.path(), &e, &e.sha256, &bytes).unwrap();
         let again = check_in(dir.path(), &[], std::slice::from_ref(&e));
-        assert!(again.created.is_empty() && again.missing.is_empty() && again.updates.is_empty());
+        assert!(again.missing.is_empty() && again.updates.is_empty());
         assert_eq!(raw_url("tools/a b.json"), "https://raw.githubusercontent.com/gerrylenz/cam-develop/main/appdata/tools/a%20b.json");
     }
 
