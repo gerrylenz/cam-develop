@@ -447,6 +447,7 @@ impl Planner {
         }
         while *budget > 0 {
             *budget -= 1;
+            crate::cam::cancel::check();
             // Towards the material at most 45° per step (a smooth pass that
             // follows a convex edge over steps), away from it up to 90°.
             let mut lo = hd - 0.5 * FRAC_PI_2;

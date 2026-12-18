@@ -708,6 +708,7 @@ impl HeightField {
 
     /// Flat-end mill in **field** coordinates: disk in field XY, tip field-Z.
     pub fn mill_disk(&mut self, x: f64, y: f64, tip_z: f64, radius: f64) {
+        crate::cam::cancel::check();
         let tip_z = tip_z.clamp(self.z_bottom, self.z_top);
         let r2 = radius * radius;
         let sx = self.aabb.size().x / self.nx as f64;
@@ -738,6 +739,7 @@ impl HeightField {
     /// `z = tip_z + R − √(R² − d²)` for `d ≤ R`. Does **not** lower a flat
     /// cylinder of height above the sphere (no cylindrical side carve beyond R).
     pub fn mill_ball(&mut self, x: f64, y: f64, tip_z: f64, radius: f64) {
+        crate::cam::cancel::check();
         let r = radius.max(1e-9);
         let r2 = r * r;
         let sx = self.aabb.size().x / self.nx as f64;
@@ -769,6 +771,7 @@ impl HeightField {
     /// Chamfer mill: the cone surface `z = tip_z + max(0, d − r_tip) / tan α`
     /// for d ≤ radius (tool axis = field +Z).
     pub fn mill_cone(&mut self, x: f64, y: f64, tip_z: f64, radius: f64, cone: ConeShape) {
+        crate::cam::cancel::check();
         let r = radius.max(1e-9);
         let r2 = r * r;
         let sx = self.aabb.size().x / self.nx as f64;
@@ -796,6 +799,7 @@ impl HeightField {
 
     /// Bull nose: flat to `R − r`, then the corner (tool axis = field +Z).
     pub fn mill_torus(&mut self, x: f64, y: f64, tip_z: f64, radius: f64, torus: TorusShape) {
+        crate::cam::cancel::check();
         let r = radius.max(1e-9);
         let r2 = r * r;
         let sx = self.aabb.size().x / self.nx as f64;

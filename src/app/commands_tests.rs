@@ -3502,3 +3502,51 @@ fn browser_makes_the_path_of_one_operation_only() {
     }
     assert!(s.cam_engine.operations.iter().all(|o| o.enabled || !order.contains(&o.id)), "enabled restored");
 }
+
+/// „Abbrechen“ while the paths are computed: the run stops soon (also inside
+/// an operation), the paths made stay linked, nothing dangles; a new run
+/// makes all of them again.
+#[test]
+fn cancelling_the_paths_keeps_a_consistent_plan() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let t0 = std::time::Instant::now();
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let full_secs = t0.elapsed().as_secs_f64();
+    let all = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).count();
+    assert!(all > 3);
+    let had: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).map(|o| o.id).collect();
+
+    let progress = std::sync::Arc::new(crate::cam::session::GenProgress::default());
+    s.cam.gen_progress = Some(std::sync::Arc::clone(&progress));
+    let flag = std::sync::Arc::clone(&progress.cancel);
+    let wait = std::time::Duration::from_secs_f64((full_secs * 0.3).max(0.05));
+    let setter = std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        std::time::Instant::now()
+    });
+    let msg = s.cam.generate_planned_toolpaths_ex(&mut s.cam_engine, &mut s.scene, s.document.as_ref()).expect("cancel is no error");
+    let done = std::time::Instant::now();
+    let asked = setter.join().unwrap();
+    s.cam.gen_progress = None;
+    let made = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).count();
+    assert!(made < all, "stopped early: {made} of {all} · {msg}");
+    assert!(done.saturating_duration_since(asked).as_secs_f64() < 1.0, "stops quickly");
+    // Consistent: every link has its path, every path its operation.
+    for o in &s.cam_engine.operations {
+        if let Some(t) = o.toolpath_id {
+            assert!(s.cam.toolpaths.contains_key(&t), "{} links a missing path", o.name);
+        }
+    }
+    assert_eq!(s.cam.toolpaths.len(), made, "no loose paths");
+    for o in s.cam_engine.operations.iter().filter(|o| had.contains(&o.id) && o.toolpath_id.is_none()) {
+        assert!(s.cam.outdated_ops.contains(&o.id), "{} neither path nor outdated", o.name);
+    }
+    // A new run makes all again.
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    assert_eq!(s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).count(), all);
+}

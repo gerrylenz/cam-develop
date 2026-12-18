@@ -1072,6 +1072,9 @@ paths_done = "Bahnen fertig"
 paths_failed = "Bahnen fehlgeschlagen"
 see_status = "siehe Statuszeile"
 paths_computing = "Bahnen berechnen"
+paths_cancelled = "Bahnen abgebrochen"
+cancelling = "Wird abgebrochen …"
+cancel_waits = "Wird abgebrochen — auch mitten in der laufenden Operation"
 chip_limited = "{n} eingeschränkt"
 chip_impossible = "{n} unmöglich"
 
@@ -2461,6 +2464,8 @@ io = "Datei lesen/schreiben: {e}"
 version = "Nicht unterstützte Projektversion {v} (erwartet {expected})"
 
 [session]
+paths_cancelled = "Bahnen abgebrochen: {made} von {ops} Operationen haben eine Bahn, die übrigen bleiben ohne bzw. veraltet — Planen → Bahnen"
+single_path_cancelled = "Bahn für {name} abgebrochen"
 single_path_done = "Bahn für {name} erzeugt (nur diese Operation; die davor nur fürs Restmaterial gerechnet)"
 single_path_none = "Keine Bahn für {name}: {reason}"
 single_path_disabled = "{name} ist deaktiviert — erst aktivieren, dann Bahn erzeugen"

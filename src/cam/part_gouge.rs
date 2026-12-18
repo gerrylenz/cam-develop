@@ -462,6 +462,7 @@ impl PartGougeChecker {
         let fixed_axis = axis;
         let mut worst: Option<GougeHit> = None;
         for i in segments {
+            crate::cam::cancel::check();
             let w = &path.points[i..i + 2];
             // 4-axis simultaneous: the tool axis of the segment from the
             // angles at its ends (segments turn ≤ a few degrees).

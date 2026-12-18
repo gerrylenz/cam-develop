@@ -1629,11 +1629,40 @@ impl CamSession {
         scene: &mut Scene,
         doc: Option<&CadDocument>,
     ) -> Result<String, ToolpathGenError> {
+        let had_path: std::collections::HashSet<_> = engine
+            .operations
+            .iter()
+            .filter(|o| o.toolpath_id.is_some())
+            .map(|o| o.id)
+            .chain(self.outdated_ops.iter().copied())
+            .collect();
+        // „Abbrechen“ reaches into the running operation (`cam::cancel`).
+        let _cancel = crate::cam::cancel::scope(self.gen_progress.as_ref().map(|p| std::sync::Arc::clone(&p.cancel)));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.generate_planned_toolpaths_inner(engine, scene, doc, &had_path)
+        }));
+        match r {
+            Ok(r) => r,
+            Err(p) if crate::cam::cancel::is_cancelled(p.as_ref()) => Ok(self.after_cancel(engine, scene, &had_path)),
+            Err(p) => std::panic::resume_unwind(p),
+        }
+    }
+
+    fn generate_planned_toolpaths_inner(
+        &mut self,
+        engine: &mut CamEngine,
+        scene: &mut Scene,
+        doc: Option<&CadDocument>,
+        had_path: &std::collections::HashSet<crate::scene::object_id::OperationId>,
+    ) -> Result<String, ToolpathGenError> {
         // M65: findings as before the first pass (a fallback re-run must not
         // keep the refusals of paths it replaced).
         let findings_before = engine.machine_findings.clone();
         let msg = self.generate_planned_toolpaths_pass(engine, scene, doc)?;
         let msg = self.after_generation_inputs(engine, msg);
+        if self.gen_progress.as_ref().is_some_and(|p| p.cancelled()) {
+            return Ok(self.after_cancel(engine, scene, had_path));
+        }
         // M65 — trochoidal clearing chosen by the auto plan is only kept when
         // its path passes every check; a refused path falls back to
         // Stock-Räumen (reason in the notes) and the plan is generated again.
@@ -1650,7 +1679,7 @@ impl CamSession {
             .map(|o| o.id)
             .collect();
         if fallback.is_empty() {
-            return self.compare_trochoid_with_stock(engine, scene, doc, msg, findings_before);
+            return self.compare_trochoid_with_stock(engine, scene, doc, msg, findings_before, had_path);
         }
         for id in &fallback {
             if let Some(op) = engine.operation_mut(*id) {
@@ -1674,8 +1703,11 @@ impl CamSession {
         engine.machine_findings = findings_before.clone();
         let msg = self.generate_planned_toolpaths_pass(engine, scene, doc)?;
         let msg = self.after_generation_inputs(engine, msg);
+        if self.gen_progress.as_ref().is_some_and(|p| p.cancelled()) {
+            return Ok(self.after_cancel(engine, scene, had_path));
+        }
         let msg = t!("session.trochoid_fallback", msg = msg, n = fallback.len());
-        self.compare_trochoid_with_stock(engine, scene, doc, msg, findings_before)
+        self.compare_trochoid_with_stock(engine, scene, doc, msg, findings_before, had_path)
     }
 
     /// The path of operation `target` only (browser: „Bahn erzeugen“). The
@@ -1738,6 +1770,9 @@ impl CamSession {
             }
         }
         let op = engine.operation(target);
+        if self.gen_progress.as_ref().is_some_and(|p| p.cancelled()) && op.is_some_and(|o| o.toolpath_id.is_none()) {
+            return Ok(t!("session.single_path_cancelled", name = name));
+        }
         Ok(match op.filter(|o| o.toolpath_id.is_some()) {
             Some(_) => t!("session.single_path_done", name = name),
             None => {
@@ -1778,6 +1813,45 @@ impl CamSession {
         if self.show_remaining_mesh {
             let _ = self.push_remaining_mesh(scene);
         }
+    }
+
+    /// Generation cancelled: the paths made so far stay; operations that had
+    /// a path (or an outdated one) and got none are outdated.
+    fn after_cancel(
+        &mut self,
+        engine: &mut CamEngine,
+        scene: &mut Scene,
+        had_path: &std::collections::HashSet<crate::scene::object_id::OperationId>,
+    ) -> String {
+        // Left in the middle of an operation: links to paths never stored,
+        // paths no operation took.
+        for o in &mut engine.operations {
+            if o.toolpath_id.is_some_and(|t| !self.toolpaths.contains_key(&t)) {
+                o.toolpath_id = None;
+            }
+        }
+        let linked: std::collections::HashSet<_> = engine.operations.iter().filter_map(|o| o.toolpath_id).collect();
+        let loose: Vec<_> = self.toolpaths.keys().copied().filter(|t| !linked.contains(t)).collect();
+        if loose.is_empty() {
+            self.heightfield_path_cached = None;
+            self.rebuild_heightfield(true);
+            if self.show_remaining_mesh {
+                let _ = self.push_remaining_mesh(scene);
+            }
+        } else {
+            self.remove_toolpaths(scene, &loose);
+        }
+        if let Some(p) = &self.gen_progress {
+            p.checking();
+        }
+        let ops: Vec<_> = engine.operations.iter().filter(|o| o.enabled).collect();
+        for o in &ops {
+            if o.toolpath_id.is_none() && had_path.contains(&o.id) {
+                self.outdated_ops.insert(o.id);
+            }
+        }
+        let made = ops.iter().filter(|o| o.toolpath_id.is_some()).count();
+        t!("session.paths_cancelled", made = made, ops = ops.len())
     }
 
     /// M79 — record the input fingerprints of the operations that got a path.
@@ -1961,6 +2035,7 @@ impl CamSession {
         doc: Option<&CadDocument>,
         msg: String,
         findings_before: Vec<crate::cam::machine_kinematics::MachineFinding>,
+        had_path: &std::collections::HashSet<crate::scene::object_id::OperationId>,
     ) -> Result<String, ToolpathGenError> {
         use crate::cam::operations::OperationKind as K;
         let troch: Vec<_> = engine
@@ -2000,8 +2075,34 @@ impl CamSession {
         };
         set_kind(engine, K::StockClearing);
         engine.machine_findings = findings_before.clone();
-        let stock_msg = self.generate_planned_toolpaths_pass(engine, scene, doc)?;
-        let stock_msg = self.after_generation_inputs(engine, stock_msg);
+        let stock = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let m = self.generate_planned_toolpaths_pass(engine, scene, doc);
+            m.map(|m| self.after_generation_inputs(engine, m))
+        }));
+        let unwound = match stock {
+            Ok(m) => {
+                let m = m?;
+                (None, m)
+            }
+            Err(p) if crate::cam::cancel::is_cancelled(p.as_ref()) => (Some(p), String::new()),
+            Err(p) => std::panic::resume_unwind(p),
+        };
+        let (unwound, stock_msg) = unwound;
+        if unwound.is_some() || self.gen_progress.as_ref().is_some_and(|p| p.cancelled()) {
+            // Cancelled in the comparison: the plan keeps trochoidal clearing;
+            // paths from its first operation on were made for the other
+            // variant and leave.
+            set_kind(engine, K::AdaptiveClearing);
+            let first = engine.operation_order.iter().position(|id| troch.contains(id)).unwrap_or(0);
+            let mut drop = Vec::new();
+            for id in engine.operation_order[first..].to_vec() {
+                if let Some(op) = engine.operation_mut(id) {
+                    drop.extend(op.toolpath_id.take());
+                }
+            }
+            self.remove_toolpaths(scene, &drop);
+            return Ok(self.after_cancel(engine, scene, had_path));
+        }
         let with_stock = paths(engine);
         if with_stock > with_troch {
             for id in &troch {
@@ -2017,6 +2118,9 @@ impl CamSession {
         engine.machine_findings = findings_before;
         let msg = self.generate_planned_toolpaths_pass(engine, scene, doc)?;
         let msg = self.after_generation_inputs(engine, msg);
+        if self.gen_progress.as_ref().is_some_and(|p| p.cancelled()) {
+            return Ok(self.after_cancel(engine, scene, had_path));
+        }
         Ok(t!("session.trochoid_kept", msg = msg))
     }
 
@@ -2408,6 +2512,10 @@ impl CamSession {
                 _ => job,
             };
             if let Some(p) = &self.gen_progress {
+                // Cancelled: the paths made so far stay, the rest is not computed.
+                if p.cancelled() {
+                    break;
+                }
                 let name = engine.operation(job.operation_id).map_or_else(String::new, |o| o.name.clone());
                 p.at(job_i, name);
             }
@@ -10870,9 +10978,15 @@ pub struct GenProgress {
     /// Paths made; the checks on the plan run.
     pub checking: std::sync::atomic::AtomicBool,
     pub label: std::sync::Mutex<String>,
+    /// Asked to stop (progress card „Abbrechen“): before the next operation.
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl GenProgress {
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn begin_pass(&self, total: usize) {
         use std::sync::atomic::Ordering::Relaxed;
         self.pass.fetch_add(1, Relaxed);

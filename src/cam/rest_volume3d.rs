@@ -1024,6 +1024,7 @@ impl RestVolume3D {
         radius: f64,
         flute_len: f64,
     ) -> usize {
+        crate::cam::cancel::check();
         let axis = axis.normalize_or_zero();
         if axis.length_squared() < 1e-12 || radius <= 0.0 || flute_len <= 0.0 {
             return 0;
@@ -1048,6 +1049,7 @@ impl RestVolume3D {
         radius: f64,
         flute_len: f64,
     ) -> usize {
+        crate::cam::cancel::check();
         let axis = axis.normalize_or_zero();
         if axis.length_squared() < 1e-12 || radius <= 0.0 || flute_len <= 0.0 {
             return 0;
@@ -1133,6 +1135,7 @@ impl RestVolume3D {
     #[cfg(test)]
     /// Full sphere primitive (tests / helpers). Prefer [`Self::carve_ball_nose`] for tools.
     pub fn carve_ball(&mut self, tip: DVec3, axis: DVec3, radius: f64) -> usize {
+        crate::cam::cancel::check();
         let axis = axis.normalize_or_zero();
         if axis.length_squared() < 1e-12 || radius <= 0.0 {
             return 0;
@@ -1163,6 +1166,7 @@ impl RestVolume3D {
         radius: f64,
         flute_len: f64,
     ) -> usize {
+        crate::cam::cancel::check();
         let axis = axis.normalize_or_zero();
         if axis.length_squared() < 1e-12 || radius <= 0.0 {
             return 0;
@@ -1256,6 +1260,7 @@ impl RestVolume3D {
     /// pad `R+cell` remains when tight candidates are off. Z-aligned segments also
     /// use XY circle scanlines that only omit centres with radial distance > R.
     pub fn carve_finite_cylinder_segment(&mut self, a: DVec3, b: DVec3, radius: f64) -> usize {
+        crate::cam::cancel::check();
         let er = self.effective_radius(radius);
         let er2 = er * er;
         let c = self.cell_size();
@@ -1536,6 +1541,7 @@ impl RestVolume3D {
 
     #[cfg(test)]
     pub fn carve_sphere(&mut self, centre: DVec3, radius: f64) -> usize {
+        crate::cam::cancel::check();
         let er = self.effective_radius(radius);
         let er2 = er * er;
         let c = self.cell_size();
@@ -1601,6 +1607,7 @@ impl RestVolume3D {
         radius: f64,
         flute_len: f64,
     ) -> usize {
+        crate::cam::cancel::check();
         let axis = axis.normalize_or_zero();
         if axis.length_squared() < 1e-12 || radius <= 0.0 {
             return 0;
@@ -1838,6 +1845,7 @@ impl RestVolume3D {
         torus: crate::cam::heightfield::TorusShape,
         flute_len: f64,
     ) -> usize {
+        crate::cam::cancel::check();
         let axis = axis.normalize_or_zero();
         if axis.length_squared() < 1e-12 || radius <= 0.0 || flute_len <= 0.0 {
             return 0;
@@ -1896,6 +1904,7 @@ impl RestVolume3D {
         cone: crate::cam::heightfield::ConeShape,
         flute_len: f64,
     ) -> usize {
+        crate::cam::cancel::check();
         let axis = axis.normalize_or_zero();
         if axis.length_squared() < 1e-12 || radius <= 0.0 || flute_len <= 0.0 {
             return 0;

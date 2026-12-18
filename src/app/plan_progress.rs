@@ -153,6 +153,7 @@ impl PlanRun {
             subtitle: self.subtitle(now),
             stages,
             chips,
+            cancel: None,
         };
         let busy = self.busy();
         show_card(ctx, "auto_plan", &mut self.anim, &view, busy, now, alpha);
@@ -195,6 +196,8 @@ type PathsDone = (
 
 struct PathsOutcome {
     ok: bool,
+    /// Stopped with „Abbrechen“.
+    cancelled: bool,
     made: usize,
     ops: usize,
     secs: f64,
@@ -272,6 +275,7 @@ impl PathsRun {
         let ops: Vec<_> = state.cam_engine.operations.iter().filter(|o| o.enabled).collect();
         self.outcome = Some(PathsOutcome {
             ok,
+            cancelled: self.progress.cancelled(),
             made: ops.iter().filter(|o| o.toolpath_id.is_some()).count(),
             ops: ops.len(),
             secs: now - self.t0,
@@ -329,9 +333,17 @@ impl PathsRun {
             _ => (t!("plan_progress.paths_computing"), Vec::new()),
         };
         let failed = self.outcome.as_ref().is_some_and(|o| !o.ok);
-        let view = CardView { failed, title: title.into(), subtitle, stages, chips };
         let busy = self.busy();
-        show_card(ctx, "paths", &mut self.anim, &view, busy, now, alpha);
+        let asked = self.progress.cancelled();
+        let title = match &self.outcome {
+            Some(o) if o.cancelled && done => t!("plan_progress.paths_cancelled"),
+            _ => title,
+        };
+        let subtitle = if busy && asked { t!("plan_progress.cancel_waits").to_string() } else { subtitle };
+        let view = CardView { failed, title: title.into(), subtitle, stages, chips, cancel: busy.then_some(asked) };
+        if show_card(ctx, "paths", &mut self.anim, &view, busy, now, alpha) {
+            self.progress.cancel.store(true, Relaxed);
+        }
         true
     }
 }
@@ -402,11 +414,15 @@ struct CardView {
     subtitle: String,
     stages: Vec<(String, f32)>,
     chips: Vec<(String, Color32)>,
+    /// „Abbrechen“ under the stages while the work runs; `Some(true)`: asked
+    /// already (the button greyed).
+    cancel: Option<bool>,
 }
 
 /// Dim and block the app while `busy`; draw the card. A click on a finished
 /// card closes it.
-fn show_card(ctx: &egui::Context, id: &str, anim: &mut Anim, view: &CardView, busy: bool, now: f64, alpha: f32) {
+/// Returns true when „Abbrechen“ was clicked.
+fn show_card(ctx: &egui::Context, id: &str, anim: &mut Anim, view: &CardView, busy: bool, now: f64, alpha: f32) -> bool {
     ctx.request_repaint();
     let screen = ctx.screen_rect();
     if busy {
@@ -426,9 +442,11 @@ fn show_card(ctx: &egui::Context, id: &str, anim: &mut Anim, view: &CardView, bu
     if anim.full() && card.response.clicked() {
         anim.dismissed = true;
     }
+    card.inner
 }
 
-fn card(ui: &mut egui::Ui, anim: &Anim, view: &CardView, now: f64, alpha: f32) {
+fn card(ui: &mut egui::Ui, anim: &Anim, view: &CardView, now: f64, alpha: f32) -> bool {
+    let mut cancel = false;
     let t = crate::ui::theme::tokens();
     let fade = |c: Color32| c.gamma_multiply(alpha);
     let done = anim.full();
@@ -482,7 +500,17 @@ fn card(ui: &mut egui::Ui, anim: &Anim, view: &CardView, now: f64, alpha: f32) {
                     }
                 });
             }
+            if let Some(asked) = view.cancel {
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = if asked { t!("plan_progress.cancelling") } else { t!("common.cancel") };
+                    if ui.add_enabled(!asked, egui::Button::new(label)).clicked() {
+                        cancel = true;
+                    }
+                });
+            }
         });
+    cancel
 }
 
 fn clip_text(s: &str, n: usize) -> String {

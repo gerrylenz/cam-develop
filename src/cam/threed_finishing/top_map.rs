@@ -128,6 +128,7 @@ impl TopMap {
     /// the part at the local point (`x`, `y`); `None` where nothing of the
     /// part is under it. Each cell counts at its point nearest the axis.
     pub fn drop_cutter(&self, x: f64, y: f64, r: f64, rc: f64) -> Option<f64> {
+        crate::cam::cancel::check();
         let half_diag = self.cell * std::f64::consts::FRAC_1_SQRT_2;
         let reach = r + half_diag;
         let i0 = (((x - reach - self.x0) / self.cell).floor().max(0.0)) as usize;

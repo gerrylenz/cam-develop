@@ -5,6 +5,7 @@
 //!
 //! Prompt 8: [`engine`] + [`feature_recognition`] + planning / setups / validation.
 
+pub mod cancel;
 #[cfg(test)]
 pub mod adaptive_mesh_validate;
 #[cfg(test)]

@@ -1072,6 +1072,9 @@ paths_done = "Toolpaths done"
 paths_failed = "Toolpaths failed"
 see_status = "see status bar"
 paths_computing = "Computing toolpaths"
+paths_cancelled = "Toolpaths cancelled"
+cancelling = "Cancelling …"
+cancel_waits = "Cancelling — stops inside the running operation"
 chip_limited = "{n} limited"
 chip_impossible = "{n} impossible"
 
@@ -2461,6 +2464,8 @@ io = "File read/write: {e}"
 version = "Unsupported project version {v} (expected {expected})"
 
 [session]
+paths_cancelled = "Toolpaths cancelled: {made} of {ops} operations have a toolpath, the others stay without or outdated — Plan → Toolpaths"
+single_path_cancelled = "Toolpath for {name} cancelled"
 single_path_done = "Toolpath for {name} generated (this operation only; those before it computed for the rest material only)"
 single_path_none = "No toolpath for {name}: {reason}"
 single_path_disabled = "{name} is disabled — enable it first, then generate its toolpath"

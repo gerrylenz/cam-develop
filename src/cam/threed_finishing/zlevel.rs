@@ -212,6 +212,7 @@ pub fn generate_zlevel_in(
     let mut level_has_pass = vec![false; levels.len()];
     let mut offset = 0usize;
     for (level, contact) in pieces_all {
+        crate::cam::cancel::check();
         let z = levels[level];
         let exact = exact_all.get(offset..offset + contact.len()).unwrap_or(&[]);
         offset += contact.len();

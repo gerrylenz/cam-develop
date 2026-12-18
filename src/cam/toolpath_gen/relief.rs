@@ -229,19 +229,27 @@ pub(crate) fn finish(
     // Rows in parallel: tip heights per sample.
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).max(1);
     let mut rows: Vec<Vec<Option<f64>>> = vec![Vec::new(); nrows];
+    // „Abbrechen“: the rows stop, the run leaves after the scope.
+    let stop = crate::cam::cancel::token();
+    let stopped = || stop.as_ref().is_some_and(|t| t.load(std::sync::atomic::Ordering::Relaxed));
     std::thread::scope(|s| {
         for (ci, chunk) in rows.chunks_mut(nrows.div_ceil(threads).max(1)).enumerate() {
             let base = ci * nrows.div_ceil(threads).max(1);
             let ys = &ys;
             let on_row = &on_row;
+            let stopped = &stopped;
             s.spawn(move || {
                 for (k, row) in chunk.iter_mut().enumerate() {
+                    if stopped() {
+                        break;
+                    }
                     let y = ys[base + k];
                     *row = (0..nxs).map(|i| on_row(x0 + i as f64 * dx, y)).collect();
                 }
             });
         }
     });
+    crate::cam::cancel::check();
 
     let top = map.top().ok_or(ToolpathGenError::EmptyPath)? + allow;
     let safe = super::strategies::retract_z_with_stock(job, top.max(super::stock_overhang_local(job, &frame)));
@@ -277,6 +285,7 @@ pub(crate) fn finish(
         std::thread::scope(|s| {
             for (ci, chunk) in over.chunks_mut(per).enumerate() {
                 let (rows, ys, frame) = (&rows, &ys, &frame);
+                let stopped = &stopped;
                 s.spawn(move || {
                     // Material above the tip at a local point.
                     let above = |x: f64, y: f64, z: f64| {
@@ -284,6 +293,9 @@ pub(crate) fn finish(
                         crate::cam::engagement_guard::deep_material(hf, f, r, profile, limit, strip)
                     };
                     for (k, o) in chunk.iter_mut().enumerate() {
+                        if stopped() {
+                            break;
+                        }
                         let (row, y) = (&rows[ci * per + k], ys[ci * per + k]);
                         for i in 0..row.len() {
                             let Some(z) = row[i] else { continue };
@@ -301,6 +313,7 @@ pub(crate) fn finish(
                 });
             }
         });
+        crate::cam::cancel::check();
     }
     if job.rest_finish && rest.is_some() {
         for (row, over) in rows.iter_mut().zip(&over) {
@@ -689,11 +702,17 @@ pub(crate) fn rough(
     let per = nrows.div_ceil(threads).max(1);
     // Per row and sample: lowest tip, material top.
     let mut grid: Vec<Vec<(f64, f64)>> = vec![Vec::new(); nrows];
+    let stop = crate::cam::cancel::token();
+    let stopped = || stop.as_ref().is_some_and(|t| t.load(std::sync::atomic::Ordering::Relaxed));
     std::thread::scope(|s| {
         for (ci, chunk) in grid.chunks_mut(per).enumerate() {
             let (xs, ys, frame) = (&xs, &ys, &frame);
+            let stopped = &stopped;
             s.spawn(move || {
                 for (k, row) in chunk.iter_mut().enumerate() {
+                    if stopped() {
+                        break;
+                    }
                     let y = ys[ci * per + k];
                     *row = xs
                         .iter()
@@ -706,6 +725,7 @@ pub(crate) fn rough(
             });
         }
     });
+    crate::cam::cancel::check();
 
     let safe = super::strategies::retract_z_with_stock(job, top.max(map.top().unwrap_or(top) + a));
     let slope = crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0.max(0.02);
