@@ -1465,6 +1465,10 @@ fn r_strat_rough3d_part(s: &mut AppState, _: &mut CommandCtx) {
 fn r_strat_rough3d(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::ThreeDRoughing);
 }
+/// Stufenfräsen: a slanted planar face in horizontal levels up to it.
+fn r_strat_steps(s: &mut AppState, _: &mut CommandCtx) {
+    add_strategy_op(s, crate::cam::OperationKind::StepMilling);
+}
 fn r_strat_3d(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::ThreeDFinishing);
 }
@@ -2337,6 +2341,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.drill", StratDrill, None, feature_selected, r_strat_drill),
     cmd!("strat.rough3d", Strat3D, None, feature_selected, r_strat_rough3d),
     cmd!("strat.rough3d_part", Stock, None, has_stock_and_features, r_strat_rough3d_part),
+    cmd!("strat.steps", Strat3D, None, feature_selected, r_strat_steps),
     cmd!("strat.3d", Strat3D, None, feature_selected, r_strat_3d),
     cmd!("strat.chamfer", StratContour, None, feature_selected, r_strat_chamfer),
     cmd!("strat.thread", StratDrill, None, feature_selected, r_strat_thread),

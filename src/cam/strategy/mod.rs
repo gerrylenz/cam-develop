@@ -274,8 +274,9 @@ pub fn evaluate_strategy_with(
         OperationKind::Drilling | OperationKind::Reaming | OperationKind::Tapping => {
             eval_drill(feature, align, tol, &mut d);
         }
-        // 3D-Schruppen: levels along the spindle axis, as the finishing.
-        OperationKind::ThreeDRoughing => {
+        // 3D-Schruppen / Stufenfräsen: levels along the spindle axis, as the
+        // finishing.
+        OperationKind::ThreeDRoughing | OperationKind::StepMilling => {
             if align.abs() < tol.axis_align_soft {
                 d.push(StrategyVerdict::Unsuitable, away_from_spindle(true, tilt, align));
                 d.indexed_setup_suggested = true;

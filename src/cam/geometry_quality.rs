@@ -74,7 +74,7 @@ pub fn evaluate_geometry_for_operation(
         }
         // Plasma: the contours come from the plate's B-Rep at path time.
         OperationKind::PlasmaCutting => {}
-        OperationKind::ThreeDFinishing | OperationKind::ThreeDRoughing => {
+        OperationKind::ThreeDFinishing | OperationKind::ThreeDRoughing | OperationKind::StepMilling => {
             // B-Rep finishing / roughing: require boundary or face set; no AABB substitute.
             if feature.face_ids.is_empty() && feature.boundary_polyline.len() < 3 {
                 uncertain.push(t!("geometry_quality.finish3d_no_faces").into());

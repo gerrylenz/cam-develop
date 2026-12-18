@@ -272,6 +272,14 @@ pr.box(ic, -10.5, -10.5, 7, 10.5, 10.5, 14, ACTIVE, ink=A3)
 pr.box(ic, -6, -6, 14, 6, 6, 21)
 add('strat_rough_part', svg_of(ic))
 
+# Stufenfräsen: a slanted face cut in stairs (horizontal levels).
+ic = Icon('strat_steps', 'Stufenfräsen'); pr = box(30, 30, 22)
+pr.box(ic, -15, -15, 0, 15, 15, 6)
+pr.box(ic, -15, -15, 6, 7, 15, 11, ACTIVE, ink=A3)
+pr.box(ic, -15, -15, 11, -1, 15, 16, ACTIVE, ink=A3)
+pr.box(ic, -15, -15, 16, -9, 15, 21, ACTIVE, ink=A3)
+add('strat_steps', svg_of(ic))
+
 ic = Icon('strat_pocket', 'Tasche'); pr = box(30, 30, 12)
 pr.extrude(ic, [[(-15, -15), (15, -15), (15, 15), (-15, 15)], [(-8, -8), (8, -8), (8, 8), (-8, 8)]], 0, 12)
 ic.fill(pr.poly((-8, -8, 4), (8, -8, 4), (8, 8, 4), (-8, 8, 4)), A1)

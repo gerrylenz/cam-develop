@@ -217,6 +217,12 @@ anlegen.
   im Operationsfenster ändern. Je Ebene bleibt die Silhouette des Teils
   darüber plus Aufmaß (0,5 mm) als Insel stehen; von oben offene Taschen
   darin werden mit Helix von innen mitgeräumt.
+- **Stufenfräsen:** eine schräge Planfläche auf einer Maschine, die nicht
+  schwenken kann, in waagerechten Stufen mit senkrechter Spindel. Die
+  Stufenhöhe ist die Zustellung (Standard 1 mm), die Stufen reichen bis an
+  die Fläche (Aufmaß wählbar, Standard 0); dazwischen bleibt eine Treppe
+  stehen. Eigene Kachel „Stufen“; Planfräsen, Stock-Räumen und Adaptiv
+  werden auf so einer Fläche, auch im Auto-Plan, von selbst zu Stufenfräsen.
 - **3D-Schlichten:** Z-Ebenen in steilen und parallele Bahnen in flachen
   Bereichen; Zustellung auch aus der Rauhtiefe. Mit Kugel-, Torus- oder
   Schaftfräser. Nach einem 3D-Schruppen fährt es über dem Material ein, das

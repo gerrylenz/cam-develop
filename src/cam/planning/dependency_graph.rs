@@ -36,6 +36,8 @@ fn priority(op: &CamOperation) -> u32 {
         // what is finished on it.
         OperationKind::ThreeDRoughing if op.rough_region == RoughRegion::Part => 0,
         OperationKind::ThreeDRoughing if op.rough_region == RoughRegion::Feature => 1,
+        // Stufenfräsen: as facing (a face, before what is cut below it).
+        OperationKind::StepMilling => 1,
         // Before the 3D finishing of its surface (same rank, rough first).
         OperationKind::ThreeDRoughing => 5,
         // Last: the edge must have its final faces on both sides.

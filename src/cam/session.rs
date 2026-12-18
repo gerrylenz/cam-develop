@@ -1294,6 +1294,7 @@ impl CamSession {
                 OperationKind::MantleClearing => 16,
                 OperationKind::ProfileTurning => 17,
                 OperationKind::PlasmaCutting => 18,
+                OperationKind::StepMilling => 19,
             }
         };
         engine
@@ -8161,6 +8162,7 @@ impl CamSession {
                         Some(crate::cam::operations::OperationKind::MantleClearing) => 17,
                         Some(crate::cam::operations::OperationKind::ProfileTurning) => 18,
                         Some(crate::cam::operations::OperationKind::PlasmaCutting) => 19,
+                        Some(crate::cam::operations::OperationKind::StepMilling) => 20,
                         None => 0,
                     };
                     (c.approach, axis, tag)

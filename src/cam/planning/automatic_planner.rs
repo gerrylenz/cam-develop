@@ -78,6 +78,7 @@ pub fn scoped_base_kind(
             Some(K::FaceMilling)
         }
         (FeatureKind::PlanarFace, K::SideFacing) => Some(K::SideFacing),
+        (FeatureKind::PlanarFace, K::StepMilling) => Some(K::StepMilling),
         (FeatureKind::Wrapped, K::Wrapping) => Some(K::Wrapping),
         (FeatureKind::Mantle, K::MantleClearing) => Some(K::MantleClearing),
         (FeatureKind::Turned, K::ProfileTurning) => Some(K::ProfileTurning),
@@ -147,6 +148,7 @@ pub fn switchable_kinds(feature_kind: FeatureKind) -> Vec<OperationKind> {
         K::ThreadMilling,
         K::Chamfering,
         K::Engraving,
+        K::StepMilling,
         K::ThreeDRoughing,
         K::ThreeDFinishing,
         K::Wrapping,

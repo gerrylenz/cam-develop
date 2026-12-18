@@ -109,6 +109,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
         islands: vec![],
         inner_void_mask: vec![],
         feature_bound_region: true,
+        steps: false,
         facing_obstacle_polys: vec![],
         brep_path: None,
         plasma: None,

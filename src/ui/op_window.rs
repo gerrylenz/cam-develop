@@ -50,6 +50,22 @@ fn rough_region_rows(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::o
 }
 
 /// 3D-Schruppen: the deepest the cutter goes below the stock top.
+/// Stufenfräsen: the stair height (the stepdown) and how far the stairs keep
+/// off the face (0: up to it).
+fn steps_rows(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOperation) {
+    row(ui, t!("op_window.steps.height"), |ui| {
+        ui.add(egui::DragValue::new(&mut op.stepdown).speed(0.05).range(0.1..=20.0).max_decimals(2).suffix(" mm"))
+            .on_hover_text(t!("op_window.steps.height_hint"));
+    });
+    row(ui, t!("op_window.steps.allowance"), |ui| {
+        ui.add(egui::DragValue::new(&mut op.floor_allowance).speed(0.01).range(0.0..=5.0).max_decimals(2).suffix(" mm"))
+            .on_hover_text(t!("op_window.steps.allowance_hint"));
+    });
+    // The stair left between two levels on a face of slope α: stepdown high,
+    // stepdown / tan α wide.
+    ui.label(egui::RichText::new(t!("op_window.steps.note")).small().weak());
+}
+
 fn rough_depth_row(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOperation) {
     row(ui, t!("rough3d.depth_limit"), |ui| {
         ui.add(
@@ -1058,6 +1074,9 @@ fn page_content(
                 if op.kind == crate::cam::OperationKind::ThreeDRoughing {
                     rough_region_rows(ui, state, op);
                 }
+                if op.kind == crate::cam::OperationKind::StepMilling {
+                    steps_rows(ui, op);
+                }
                 if op.kind == crate::cam::OperationKind::FaceMilling {
                     use crate::cam::operations::{FacePattern, FaceRegion};
                     row(ui, t!("op_window.region"), |ui| {
@@ -1301,8 +1320,9 @@ fn page_content(
                             .suffix(" mm"),
                     );
                 });
-                // 3D-Schruppen finds its depth itself, up to a limit.
-                if op.kind == crate::cam::OperationKind::ThreeDRoughing {
+                // 3D-Schruppen / Stufenfräsen find their depth themselves,
+                // up to a limit.
+                if matches!(op.kind, crate::cam::OperationKind::ThreeDRoughing | crate::cam::OperationKind::StepMilling) {
                     rough_depth_row(ui, op);
                 } else {
                     row(ui, t!("op_window.heights.depth"), |ui| {

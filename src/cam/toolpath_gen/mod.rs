@@ -1299,6 +1299,8 @@ fn generate_with_rest_ex_mode(
         OperationKind::Engraving => engraving::engraving(job, &mut b)?,
         // Relief: levels of rows over its mesh (no B-Rep sections).
         OperationKind::ThreeDRoughing if job.relief.is_some() => relief::rough(job, &mut b, rest)?,
+        // Its job is a 3D roughing over the face (`ToolpathJobSpec::steps`).
+        OperationKind::StepMilling => return Err(ToolpathGenError::InvalidGeometry),
         OperationKind::ThreeDRoughing => {
             let p = prepared.as_ref().ok_or(ToolpathGenError::InvalidGeometry)?;
             // The levels: the adaptive clearing with their terraces only.
@@ -1750,6 +1752,7 @@ mod tests {
             islands: vec![],
             inner_void_mask: vec![],
             feature_bound_region: false,
+            steps: false,
             facing_obstacle_polys: vec![],
             brep_path: None,
             plasma: None,

@@ -58,6 +58,12 @@ pub enum OperationKind {
     /// through with the torch — holes first, kerf on the scrap side, lead-in
     /// arcs; see [`crate::cam::plasma`].
     PlasmaCutting,
+    /// Stufenfräsen (accepted 2026-12-18): a planar face inclined to the
+    /// spindle on a machine that cannot tilt — horizontal levels a stair
+    /// height apart down to the face, each cleared up to the face (its
+    /// allowance, default 0); the stairs between the levels stay. Computed
+    /// by the 3D roughing over the face only.
+    StepMilling,
 }
 
 impl OperationKind {
@@ -82,6 +88,7 @@ impl OperationKind {
             Self::MantleClearing => t!("operations.kind.mantle"),
             Self::ProfileTurning => t!("operations.kind.turning"),
             Self::PlasmaCutting => t!("operations.kind.plasma"),
+            Self::StepMilling => t!("operations.kind.steps"),
         }
     }
 }

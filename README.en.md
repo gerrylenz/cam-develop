@@ -215,6 +215,12 @@ be edited, excluded or added by hand in the browser.
   silhouette above it plus the allowance (0.5 mm) stays as an island;
   pockets in it that are open from above are cleared too, with a helix
   from inside.
+- **Step milling:** a slanted planar face on a machine that cannot tilt, in
+  horizontal steps with a vertical spindle. The step height is the stepdown
+  (default 1 mm), the steps reach the face (allowance selectable, default
+  0); a stair stays between them. Own tile "Steps"; facing, stock clearing
+  and adaptive on such a face, also in the auto plan, become step milling
+  by themselves.
 - **3D finishing:** Z levels in steep areas and parallel passes in flat ones;
   stepover can also come from the surface roughness. With a ball nose, bull
   nose or flat end mill. After a 3D roughing it enters above the material

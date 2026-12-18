@@ -91,6 +91,7 @@ pub fn defaults_for_kind(
         OperationKind::Reaming => reaming_defaults(id, feature_id),
         OperationKind::Tapping => tapping_defaults(id, feature_id),
         OperationKind::ThreeDRoughing => threed_roughing_defaults(id, feature_id),
+        OperationKind::StepMilling => step_milling_defaults(id, feature_id),
         OperationKind::SideFacing => side_facing_defaults(id, feature_id),
         OperationKind::Wrapping => wrapping_defaults(id, feature_id),
         OperationKind::MantleClearing => mantle_defaults(id, feature_id),
@@ -188,6 +189,19 @@ pub fn threed_roughing_defaults(id: OperationId, feature_id: FeatureId) -> CamOp
     op.lead_in = LeadStrategy::None;
     op.rough_finish = RoughFinish::Rough;
     op.floor_allowance = crate::cam::toolpath_gen::rough3d::DEFAULT_ALLOWANCE_MM;
+    op
+}
+
+/// Stufenfräsen: levels a stair height (`stepdown`, 1 mm) apart over the
+/// face only, up to the face (`floor_allowance` 0).
+pub fn step_milling_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = threed_roughing_defaults(id, feature_id);
+    op.kind = OperationKind::StepMilling;
+    op.name = OperationKind::StepMilling.label().to_string();
+    op.stepdown = 1.0;
+    op.floor_allowance = 0.0;
+    op.rough_region = crate::cam::operations::RoughRegion::Feature;
+    op.feature_bound_region = true;
     op
 }
 

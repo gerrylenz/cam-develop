@@ -96,6 +96,9 @@ This page lists every limitation the code shows.
 ## Toolpaths and tools
 
 - **2.5D toolpaths** plus 3D roughing and 3D finishing.
+- **Step milling:** a stair as high as the step height stays between the
+  steps; the slanted face only becomes smooth with 3D finishing. It is
+  computed like the 3D roughing and needs its B-Rep of the part.
 - **3D roughing in levels only:**
   - vertical tool axis and a stock only
   - "3D part" only for a model with one body; with "3D feature" the entry

@@ -60,6 +60,7 @@ pub fn check_geometry_with_body(
         | (FeatureKind::PlanarFace, OperationKind::StockClearing)
         | (FeatureKind::PlanarFace, OperationKind::AdaptiveClearing)
         | (FeatureKind::PlanarFace, OperationKind::SideFacing)
+        | (FeatureKind::PlanarFace, OperationKind::StepMilling)
         | (FeatureKind::Wrapped, OperationKind::Wrapping)
         | (FeatureKind::Mantle, OperationKind::MantleClearing)
         | (FeatureKind::Pocket, OperationKind::AdaptiveClearing)

@@ -238,7 +238,7 @@ pub fn check_tool(
         },
         // 3D-Schruppen: flat levels — end mill, face mill or bull nose; a
         // ball nose works but leaves the levels' scallops.
-        OperationKind::ThreeDRoughing => match tool.kind.normalize(tool.corner_radius) {
+        OperationKind::ThreeDRoughing | OperationKind::StepMilling => match tool.kind.normalize(tool.corner_radius) {
             ToolKind::EndMill | ToolKind::FaceMill | ToolKind::BullNose => {}
             ToolKind::BallMill => {
                 report.push(FeasibilityStatus::Limited, t!("validation.rough3d_ball"));

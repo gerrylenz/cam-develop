@@ -197,6 +197,7 @@ mod phase1422 {
             islands,
             inner_void_mask: void_mask,
             feature_bound_region: false,
+            steps: false,
             facing_obstacle_polys: vec![],
             brep_path: None,
             plasma: None,

@@ -57,6 +57,7 @@ pub fn strategy_icon(kind: crate::cam::OperationKind) -> IconKind {
         K::Reaming => IconKind::StratDrill,
         K::Tapping => IconKind::StratDrill,
         K::ThreeDRoughing => IconKind::Strat3D,
+        K::StepMilling => IconKind::Strat3D,
         K::SideFacing => IconKind::StratFace,
         K::Wrapping | K::MantleClearing => IconKind::StratSlot,
         K::ProfileTurning => IconKind::Strat3D,

@@ -76,8 +76,12 @@ const TERRACE_CLOSE_PAD_MM: f64 = 0.1;
 type Ring = Vec<(f64, f64)>;
 
 /// Allowance the roughing keeps off the part [mm]: the operation's allowance,
-/// never below the island minimum of the adaptive core.
+/// never below the island minimum of the adaptive core. Stufenfräsen: the
+/// operation's allowance as set (0: the stairs reach the face).
 pub(crate) fn allowance(job: &ToolpathJobSpec) -> f64 {
+    if job.steps {
+        return job.floor_allowance.max(0.0);
+    }
     job.floor_allowance.max(crate::cam::operations::FinishPasses::ISLAND_MIN_MM)
 }
 
@@ -1018,6 +1022,7 @@ mod tests {
             islands: vec![],
             inner_void_mask: vec![],
             feature_bound_region: false,
+            steps: false,
             facing_obstacle_polys: vec![],
             brep_path: Some(brep.to_path_buf()),
             plasma: None,

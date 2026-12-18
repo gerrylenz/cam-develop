@@ -289,6 +289,7 @@ Occupancy, RestVolume3D, Accept-Gate, Klassifikation, Keepout-Berechnung, Void-M
             islands: vec![unc],
             inner_void_mask: vec![],
             feature_bound_region: false,
+            steps: false,
             facing_obstacle_polys: vec![],
             brep_path: None,
             plasma: None,

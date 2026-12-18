@@ -84,6 +84,7 @@ pub(crate) static FILES: &[(&str, &str)] = &[
     ("strat_rough_feature", include_str!("../../assets/icons/ribbon/strat_rough_feature.svg")),
     ("strat_rough_part", include_str!("../../assets/icons/ribbon/strat_rough_part.svg")),
     ("strat_slot", include_str!("../../assets/icons/ribbon/strat_slot.svg")),
+    ("strat_steps", include_str!("../../assets/icons/ribbon/strat_steps.svg")),
     ("strat_stock", include_str!("../../assets/icons/ribbon/strat_stock.svg")),
     ("strat_wrap", include_str!("../../assets/icons/ribbon/strat_wrap.svg")),
     ("style_edges", include_str!("../../assets/icons/ribbon/style_edges.svg")),

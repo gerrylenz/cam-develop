@@ -760,11 +760,12 @@ impl CamEngine {
     /// Take a finished auto plan: operations, setups, findings, feature
     /// status, order. Returns the summary.
     pub fn apply_auto_plan(&mut self, done: AutoPlanDone) -> String {
-        let AutoPlanDone { result, setups, ids } = done;
+        let AutoPlanDone { result, setups, ids, tools, stock } = done;
         self.setups = setups;
         self.ids = ids;
         self.operations = result.operations;
         self.machine_findings = result.findings;
+        let stepped = self.steps_for_slanted_faces(&tools, stock.as_ref());
         for feat in &mut self.features {
             if !feat.enabled {
                 feat.machining = MachiningStatus::Skipped;
@@ -776,7 +777,11 @@ impl CamEngine {
         if let Some(first) = self.operation_order.first() {
             self.selected_operation = Some(*first);
         }
-        result.summary
+        if stepped.is_empty() {
+            result.summary
+        } else {
+            format!("{} · {}", result.summary, t!("engine.steps_in_plan", names = stepped.join(", ")))
+        }
     }
 
     /// Nothing picked: no feature marked, no face, no operation.
@@ -880,12 +885,26 @@ impl CamEngine {
             .filter_map(|id| self.feature(*id).map(|f| f.name.clone()))
             .collect();
         let mut refused: Vec<String> = Vec::new();
+        let mut notes_extra: Vec<String> = Vec::new();
         let mut created = 0usize;
-        if strategy == OperationKind::ThreeDRoughing {
+        if matches!(strategy, OperationKind::ThreeDRoughing | OperationKind::StepMilling) {
             // 3D-Schruppen: one roughing each with the roughing cutter that
             // suits best; no finishing added (the 3D-Schlichten tile does that).
+            // Stufenfräsen: the same over a planar face, up to it.
             let setup = self.selected_setup;
             for &fid in features {
+                if strategy == OperationKind::StepMilling {
+                    let Some(f) = self.feature(fid) else { continue };
+                    let axis = setup.and_then(|s| self.setup(s)).map(|s| s.tool_axis()).unwrap_or(DVec3::Z);
+                    let fit = crate::cam::planning::automatic_planner::scoped_base_kind(f.kind, strategy).and_then(|_| {
+                        let d = crate::cam::strategy::evaluate_strategy(f, strategy, axis);
+                        if matches!(d.verdict, crate::cam::strategy::StrategyVerdict::Unsuitable) { Err(d.messages.join(" · ")) } else { Ok(()) }
+                    });
+                    if let Err(e) = fit {
+                        refused.push(format!("{}: {e}", f.name));
+                        continue;
+                    }
+                }
                 let depth = match (stock, self.feature(fid).and_then(|f| f.bounds)) {
                     (Some(s), Some(b)) => (s.aabb.max.z - b.min.z).max(0.0),
                     _ => 0.0,
@@ -909,8 +928,12 @@ impl CamEngine {
                 let region = self.feature(fid).map(|f| crate::cam::operations::RoughRegion::feature_only(f.kind)).unwrap_or_default();
                 let oid = self.add_operation(fid, strategy, Some(tool.id), setup);
                 if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
-                    op.rough_region = region;
-                    op.strategy_notes.push(t!("engine.rough3d_note").into());
+                    if strategy == OperationKind::StepMilling {
+                        op.strategy_notes.push(t!("engine.steps_note").into());
+                    } else {
+                        op.rough_region = region;
+                        op.strategy_notes.push(t!("engine.rough3d_note").into());
+                    }
                 }
                 created += 1;
             }
@@ -1143,6 +1166,12 @@ impl CamEngine {
             self.machine_findings.retain(|f| !features.contains(&f.feature_id));
             self.machine_findings.extend(result.findings);
             self.operations.extend(result.operations);
+            // A slanted face the machine cannot tilt to: in stairs.
+            let stepped = self.steps_for_slanted_faces(tools, stock);
+            if !stepped.is_empty() {
+                refused.retain(|r| !stepped.iter().any(|n| r.starts_with(&format!("{n}:"))));
+                notes_extra.push(t!("engine.steps_instead", strategy = strategy.label(), names = stepped.join(", ")));
+            }
         }
         for feat in &mut self.features {
             if features.contains(&feat.id)
@@ -1162,7 +1191,73 @@ impl CamEngine {
         if !refused.is_empty() {
             msg.push_str(&t!("engine.scoped_plan_refused", list = refused.join(" · ")));
         }
+        for n in notes_extra {
+            msg.push_str(" · ");
+            msg.push_str(&n);
+        }
         msg
+    }
+
+    /// Stufenfräsen instead of Planfräsen / Stock-Räumen / Adaptiv on a
+    /// planar face that stands slanted to its setup's spindle (the machine
+    /// cannot tilt to it: the operation was planned along the face normal
+    /// with a tilted spindle). The face's 2.5D operations are replaced by
+    /// one Stufenfräsen with the roughing cutter that reaches it; the
+    /// planner's refusal for the face goes. Returns the faces' names.
+    pub fn steps_for_slanted_faces(&mut self, tools: &[CuttingToolSpec], stock: Option<&StockBox>) -> Vec<String> {
+        use crate::cam::feature::FeatureKind;
+        let tilted: Vec<(FeatureId, Option<SetupId>, OperationKind, f64)> = self
+            .operations
+            .iter()
+            .filter(|o| matches!(o.kind, OperationKind::FaceMilling | OperationKind::StockClearing | OperationKind::AdaptiveClearing))
+            .filter_map(|o| {
+                let f = self.feature(o.feature_id).filter(|f| f.kind == FeatureKind::PlanarFace)?;
+                let axis = o.setup_id.and_then(|s| self.setup(s)).map(|s| s.tool_axis()).unwrap_or(DVec3::Z).normalize_or_zero();
+                let tilt = o.approach.normalize_or_zero().dot(axis).clamp(-1.0, 1.0).acos().to_degrees();
+                if tilt < 1.0 {
+                    return None;
+                }
+                let d = crate::cam::strategy::evaluate_strategy(f, OperationKind::StepMilling, axis);
+                (!matches!(d.verdict, crate::cam::strategy::StrategyVerdict::Unsuitable)).then_some((f.id, o.setup_id, o.kind, tilt))
+            })
+            .collect();
+        let mut names = Vec::new();
+        let mut done: Vec<FeatureId> = Vec::new();
+        for (fid, setup, old, tilt) in tilted {
+            if done.contains(&fid) {
+                continue;
+            }
+            done.push(fid);
+            let Some(feat) = self.feature(fid).cloned() else { continue };
+            let depth = match (stock, feat.bounds) {
+                (Some(s), Some(b)) => (s.aabb.max.z - b.min.z).max(0.0),
+                _ => 0.0,
+            };
+            let Some(tool) = crate::cam::toolpath_gen::rough3d::pick_tool(tools, depth) else { continue };
+            let tool = tool.id;
+            let gone: Vec<OperationId> = self
+                .operations
+                .iter()
+                .filter(|o| o.feature_id == fid)
+                .filter(|o| matches!(o.kind, OperationKind::FaceMilling | OperationKind::StockClearing | OperationKind::AdaptiveClearing))
+                .map(|o| o.id)
+                .collect();
+            self.operations.retain(|o| !gone.contains(&o.id));
+            for s in &mut self.setups {
+                s.operation_ids.retain(|id| !gone.contains(id));
+            }
+            let oid = self.add_operation(fid, OperationKind::StepMilling, Some(tool), setup);
+            if let Some(op) = self.operation_mut(oid) {
+                op.strategy_notes.push(t!("engine.steps_note").into());
+                op.strategy_notes.push(t!("engine.steps_auto", strategy = old.label(), tilt = format!("{tilt:.1}")));
+            }
+            self.machine_findings.retain(|f| f.feature_id != fid || f.from_path);
+            names.push(feat.name.clone());
+        }
+        if !names.is_empty() {
+            self.recompute_order();
+        }
+        names
     }
 
     /// 3D-Schruppen of the whole part: the stock around it, down to its
@@ -2472,6 +2567,9 @@ pub struct AutoPlanDone {
     result: crate::cam::planning::automatic_planner::AutoPlanResult,
     setups: Vec<CamSetup>,
     ids: IdGenerator,
+    /// For the Stufenfräsen of slanted faces after the plan.
+    tools: Vec<CuttingToolSpec>,
+    stock: Option<StockBox>,
 }
 
 impl AutoPlanJob {
@@ -2498,6 +2596,6 @@ impl AutoPlanJob {
             },
             &mut self.ids,
         );
-        AutoPlanDone { result, setups: self.setups, ids: self.ids }
+        AutoPlanDone { result, setups: self.setups, ids: self.ids, tools: self.tools, stock: self.stock }
     }
 }

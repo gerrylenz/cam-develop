@@ -566,6 +566,13 @@ axes = "Axes"
 axes_value = "3 linear axes, max. 3+1 (rotation positioning only)"
 no_findings = "no findings for this feature"
 
+[op_window.steps]
+height = "Step height"
+height_hint = "Distance of the horizontal steps (= stepdown). Smaller: finer stairs, longer run time"
+allowance = "Allowance to the face"
+allowance_hint = "How far before the slanted face the steps end. 0: each step reaches the face; more allowance leaves material for a later 3D finishing"
+note = "A stair stays between two steps, as high as the step height. The face only becomes smooth with 3D finishing (ball mill)."
+
 [op_window.overview]
 strategy = "Strategy"
 name = "Name"
@@ -1413,6 +1420,10 @@ short = "3D feature"
 [cmd."strat.rough3d_part"]
 label = "3D roughing, part (clears the whole stock around the part and in open pockets in levels, allowance stays; no selection needed)"
 short = "3D part"
+
+[cmd."strat.steps"]
+label = "Step milling (slanted face on 3 axes: horizontal steps up to the face, step height = stepdown)"
+short = "Steps"
 
 [cmd."strat.3d"]
 label = "3D finishing"
@@ -2428,6 +2439,10 @@ finish3d_relief_note = "3D finishing: parallel rows over the relief's mesh, the 
 finish3d_faceted_note = "3D finishing: parallel rows over the facets, the cutter dropped onto the part"
 finish3d_no_roughing = "Roughing before it is not planned automatically"
 rough3d_note = "3D roughing: levels down to the lowest point of the surface, the allowance for the 3D finishing stays"
+steps_note = "Step milling: horizontal steps a stepdown apart up to the slanted face (the operation's allowance, default 0); stairs stay between the steps — smooth only with 3D finishing"
+steps_auto = "Instead of {strategy}: the face stands {tilt}° slanted to the spindle and the machine cannot tilt — step milling with a vertical spindle"
+steps_instead = "slanted face(s) {names} as step milling instead of {strategy} (the machine cannot tilt)"
+steps_in_plan = "slanted face(s) {names} as step milling (the machine cannot tilt)"
 scoped_plan_done = "{strategy}: {n} operations for {names} ({replaced} replaced)"
 scoped_plan_refused = " · refused: {list}"
 op_not_found = "Operation not found"
@@ -2753,6 +2768,7 @@ stock = "Stock clearing"
 adaptive = "Adaptive clearing"
 threed = "3D finishing"
 rough3d = "3D roughing"
+steps = "Step milling"
 chamfer = "Chamfer"
 thread = "Thread milling"
 ream = "Reaming"

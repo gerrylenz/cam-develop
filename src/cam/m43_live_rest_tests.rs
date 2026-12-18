@@ -377,7 +377,10 @@ fn m47_gallery_plan_has_no_gouge_refusals() {
         .count();
     // Taschenfräsen in one operation: the 7 finishing operations are gone — 16.
     // Bohrungsgrund planen of the Ø8 blind hole (2026-12-08) — 17.
-    assert_eq!((paths, nothing), (17, 0), "gallery paths");
+    // The slanted face F12 is Stufenfräsen instead of a tilted facing the
+    // 3-axis machine cannot run (2026-12-18); its 3D roughing needs the
+    // part's B-Rep, which this pipeline has no document for — 16.
+    assert_eq!((paths, nothing), (16, 0), "gallery paths");
     let f5 = engine.features.iter().find(|f| f.name.ends_with("F5")).unwrap().id;
     assert!(
         engine.operations.iter().any(|o| o.feature_id == f5
@@ -1003,3 +1006,4 @@ fn m80_adaptive_deep_stepdown_stepped_helix() {
     let span = (zs[zs.len() - 1] - zs[0]) as f64 / 100.0;
     assert!(span >= 5.9, "a full 6 mm level is cut (levels {zs:?})");
 }
+

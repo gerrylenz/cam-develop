@@ -566,6 +566,13 @@ axes = "Achsen"
 axes_value = "3 Linearachsen, max. 3+1 (Rotation nur positionierend)"
 no_findings = "keine Befunde zu diesem Feature"
 
+[op_window.steps]
+height = "Stufenhöhe"
+height_hint = "Abstand der waagerechten Stufen (= Zustellung). Kleiner: feinere Treppe, längere Laufzeit"
+allowance = "Aufmaß zur Fläche"
+allowance_hint = "Wie weit die Stufen vor der schrägen Fläche enden. 0: jede Stufe reicht bis an die Fläche; mehr Aufmaß lässt Material für ein späteres 3D-Schlichten"
+note = "Zwischen zwei Stufen bleibt eine Treppe stehen: so hoch wie die Stufenhöhe. Glatt wird die Fläche erst mit 3D-Schlichten (Kugelfräser)."
+
 [op_window.overview]
 strategy = "Strategie"
 name = "Name"
@@ -1413,6 +1420,10 @@ short = "3D Feature"
 [cmd."strat.rough3d_part"]
 label = "3D-Schruppen Teil (räumt das ganze Rohteil um das Bauteil und in offenen Taschen in Ebenen, Aufmaß bleibt; ohne Auswahl)"
 short = "3D Teil"
+
+[cmd."strat.steps"]
+label = "Stufenfräsen (schräge Fläche auf 3 Achsen: waagerechte Stufen bis an die Fläche, Stufenhöhe = Zustellung)"
+short = "Stufen"
 
 [cmd."strat.3d"]
 label = "3D-Schlichten"
@@ -2428,6 +2439,10 @@ finish3d_relief_note = "3D-Schlichten: parallele Zeilen über dem Netz des Relie
 finish3d_faceted_note = "3D-Schlichten: parallele Zeilen über den Facetten, Werkzeug auf das Teil abgesenkt"
 finish3d_no_roughing = "Schruppen davor wird nicht automatisch geplant"
 rough3d_note = "3D-Schruppen: Ebenen bis zum tiefsten Punkt der Fläche, Aufmaß für das 3D-Schlichten bleibt stehen"
+steps_note = "Stufenfräsen: waagerechte Stufen im Abstand der Zustellung bis an die schräge Fläche (Aufmaß der Operation, Standard 0); zwischen den Stufen bleiben Treppen stehen — glatt erst mit 3D-Schlichten"
+steps_auto = "Statt {strategy}: die Fläche steht {tilt}° schräg zur Spindel und die Maschine kann nicht schwenken — Stufenfräsen mit senkrechter Spindel"
+steps_instead = "schräge Fläche(n) {names} als Stufenfräsen statt {strategy} (Maschine kann nicht schwenken)"
+steps_in_plan = "schräge Fläche(n) {names} als Stufenfräsen (Maschine kann nicht schwenken)"
 scoped_plan_done = "{strategy}: {n} Operationen für {names} ({replaced} ersetzt)"
 scoped_plan_refused = " · abgelehnt: {list}"
 op_not_found = "Operation nicht gefunden"
@@ -2753,6 +2768,7 @@ stock = "Stock-Räumen"
 adaptive = "Adaptives Räumen"
 threed = "3D-Schlichten"
 rough3d = "3D-Schruppen"
+steps = "Stufenfräsen"
 chamfer = "Fasen"
 thread = "Gewindefräsen"
 ream = "Reiben"

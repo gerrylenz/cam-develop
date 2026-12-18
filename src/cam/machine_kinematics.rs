@@ -352,6 +352,7 @@ impl OperationKind {
             | OperationKind::Reaming
             | OperationKind::Tapping
             | OperationKind::ThreeDRoughing
+            | OperationKind::StepMilling
             | OperationKind::SideFacing
             | OperationKind::PlasmaCutting => AxisRequirement::THREE_AXIS,
             // Abwickeln: the rotary axis turns while cutting.

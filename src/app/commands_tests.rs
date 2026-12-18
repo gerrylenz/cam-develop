@@ -484,6 +484,7 @@ fn m54_strategy_tiles_create_operations() {
         ("strat.ream", K::Reaming),
         ("strat.tap", K::Tapping),
         ("strat.engrave", K::Engraving),
+        ("strat.steps", K::StepMilling),
         // Last: it marks the chamfer feature it makes.
         ("strat.chamfer", K::Chamfering),
     ];
@@ -1465,7 +1466,9 @@ fn regeneration_after_move_uses_the_document() {
         s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).map(|o| o.name.clone()).collect();
     // The same paths: none of the refused operations got one.
     assert_eq!(after, with);
-    assert!(s.cam_engine.operations.iter().any(|o| o.kind == K::FaceMilling && o.toolpath_id.is_none()), "a refused facing");
+    // The slanted face that was a refused (tilted) facing is milled in
+    // steps; with the document it has a path.
+    assert!(s.cam_engine.operations.iter().any(|o| o.kind == K::StepMilling && o.toolpath_id.is_some()), "the steps of the slanted face");
 }
 
 /// The outer contour of a plate is cut down to the part bottom, not just one
@@ -3549,4 +3552,64 @@ fn cancelling_the_paths_keeps_a_consistent_plan() {
     // A new run makes all again.
     assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
     assert_eq!(s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).count(), all);
+}
+
+/// Stufenfräsen: the slanted face of the gallery (28° to the spindle, the
+/// machine cannot tilt) in horizontal steps a stepdown apart, each up to the
+/// face and never into it; Stock-Räumen on it becomes Stufenfräsen.
+#[test]
+fn slanted_face_is_milled_in_steps() {
+    use crate::cam::OperationKind as K;
+    let face_of = |s: &AppState| {
+        s.cam_engine
+            .features
+            .iter()
+            .find(|f| f.kind == crate::cam::feature::FeatureKind::PlanarFace && (f.dimensions.primary - 22.7).abs() < 0.2)
+            .cloned()
+            .expect("slanted face")
+    };
+    assert!(crate::cam::planning::automatic_planner::switchable_kinds(crate::cam::feature::FeatureKind::PlanarFace).contains(&K::StepMilling));
+    for cmd in ["strat.steps", "strat.stock"] {
+        let mut s = headless_state();
+        load_gallery(&mut s);
+        assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+        assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+        let face = face_of(&s);
+        s.cam_engine.select_feature_only(face.id);
+        assert_eq!(run(&mut s, cmd).0, Dispatch::Ran);
+        let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == face.id).cloned().collect();
+        assert_eq!(ops.len(), 1, "{cmd}: {}", s.status);
+        let op = &ops[0];
+        assert_eq!(op.kind, K::StepMilling, "{cmd}: {}", s.status);
+        assert!(op.approach.z > 0.999, "vertical spindle");
+        assert_eq!(op.floor_allowance, 0.0);
+        assert_ne!(op.feasibility, crate::cam::FeasibilityStatus::Limited, "{:?}", op.strategy_notes);
+        assert!(s.cam_engine.machine_findings.iter().all(|f| f.feature_id != face.id), "no refusal left");
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let op = s.cam_engine.operation(op.id).unwrap();
+        let tp = s.cam.toolpaths.get(&op.toolpath_id.expect("path")).unwrap();
+        let r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
+        // The face: z = z_hi at its high edge, falling along the normal's
+        // horizontal part. Over its width no tool flank may reach below it.
+        let n = face.orientation.normalize();
+        let horiz = glam::DVec3::new(n.x, n.y, 0.0).normalize();
+        let b = face.bounds.unwrap();
+        let below_face = |p: glam::DVec3| {
+            // Lowest face height under the cutter disc at p (the face is a plane).
+            let edge = p - horiz * r;
+            let z_face = face.position.z - (edge - face.position).dot(horiz) * n.dot(horiz) / n.z;
+            let over = (b.min.y - 0.01..=b.max.y + 0.01).contains(&p.y) && (b.min.x - r..=b.max.x + r).contains(&p.x);
+            over && z_face <= b.max.z && p.z < z_face - 0.05
+        };
+        let feeds: Vec<_> = tp.points.iter().filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed).map(|p| p.position).collect();
+        assert!(!feeds.is_empty());
+        let bad: Vec<_> = feeds.iter().filter(|p| below_face(**p)).collect();
+        assert!(bad.is_empty(), "{cmd}: into the face at {:?}", bad.first());
+        // Steps a stepdown (1 mm) apart down to the face's low edge.
+        let mut levels: Vec<i64> = feeds.iter().map(|p| (p.z * 100.0).round() as i64).collect();
+        levels.sort();
+        levels.dedup();
+        assert!(levels.iter().any(|z| (*z as f64 / 100.0 - b.min.z).abs() < 0.05), "down to the low edge: {levels:?}");
+        assert!(levels.contains(&2200) && levels.contains(&2100), "{levels:?}");
+    }
 }

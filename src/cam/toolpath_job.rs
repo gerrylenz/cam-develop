@@ -170,6 +170,10 @@ pub struct ToolpathJobSpec {
     /// StockClearing: XY = feature (+ lead) instead of full stock silhouette.
     #[serde(default)]
     pub feature_bound_region: bool,
+    /// Stufenfräsen: the 3D roughing keeps only the operation's allowance
+    /// (may be 0: the stairs reach the face).
+    #[serde(default)]
+    pub steps: bool,
     /// M69 — contour: adaptive profiling (engagement-controlled roughing of
     /// the stock outside the contour) instead of a plain contour pass.
     pub adaptive_profile: bool,
@@ -263,7 +267,8 @@ impl ToolpathJobSpec {
         let tool_id = op.tool_id?;
         Some(Self {
             operation_id: op.id,
-            operation_kind: op.kind,
+            // Stufenfräsen is computed by the 3D roughing over the face.
+            operation_kind: if op.kind == OperationKind::StepMilling { OperationKind::ThreeDRoughing } else { op.kind },
             rough_finish: op.rough_finish,
             feature: FeatureJobSnapshot::from_feature(feature),
             tool_id,
@@ -286,7 +291,8 @@ impl ToolpathJobSpec {
             islands,
             facing_obstacle_polys: Vec::new(),
             inner_void_mask,
-            feature_bound_region: op.feature_bound_region,
+            feature_bound_region: op.feature_bound_region || op.kind == OperationKind::StepMilling,
+            steps: op.kind == OperationKind::StepMilling,
             adaptive_profile: op.adaptive_profile,
             helix_bore: op.helix_bore,
             rest_finish: op.rest_finish,

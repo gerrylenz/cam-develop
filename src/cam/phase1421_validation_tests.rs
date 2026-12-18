@@ -478,6 +478,7 @@ mod phase1421 {
             islands: vec![hub],
             inner_void_mask: vec![],
             feature_bound_region: false,
+            steps: false,
             facing_obstacle_polys: vec![],
             brep_path: None,
             plasma: None,
