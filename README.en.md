@@ -156,6 +156,9 @@ be edited, excluded or added by hand in the browser.
   adaptive clearing (trochoidal), pocketing, contouring, slotting, drilling,
   reaming, thread milling, tapping, chamfering, engraving, 3D roughing,
   3D finishing, mantle clearing, profile turning and wrapping (simultaneous 4-axis).
+- **Slotting:** takes the next smaller cutter and widens the slot on every
+  layer from the middle out to both walls (true width, no full-width cut);
+  a cutter as wide as the slot only when there is no smaller one.
 - **Options per operation:**
   - roughing and finishing, allowance, finishing passes on floor and wall
   - plunge straight, by ramp or by helix; lead-in and lead-out on an arc or

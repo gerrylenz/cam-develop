@@ -3,6 +3,10 @@ use crate::cam::feature::{CamFeature, FeatureKind};
 use crate::cam::operations::{CamOperation, OperationKind};
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
 
+/// A pocket or slot cutter wider than this share of the width is marked
+/// limited (it cuts with its whole circumference, the width is not true).
+pub(crate) const NEARLY_WIDE_SHARE: f64 = 0.95;
+
 pub fn check_tool(
     feature: &CamFeature,
     op: &CamOperation,
@@ -98,7 +102,7 @@ pub fn check_tool(
                         FeasibilityStatus::Infeasible,
                         t!("validation.tool_wider", d = format!("{:.2}", tool.diameter), w = format!("{width:.2}")),
                     );
-                } else if tool.diameter > width * 0.95 {
+                } else if tool.diameter > width * NEARLY_WIDE_SHARE {
                     report.push(
                         FeasibilityStatus::Limited,
                         t!("validation.tool_nearly_wide", d = format!("{:.2}", tool.diameter), w = format!("{width:.2}")),

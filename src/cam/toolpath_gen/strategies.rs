@@ -5246,6 +5246,7 @@ pub(crate) fn slot_pass(
         None => z_stock_top,
     };
     let approach_z = z_top + 0.2;
+    let wall_rings = slot_wall_rings(job, &b.frame, r);
 
     // M36: no vertical entry. Down to the slot top in air, then every layer is
     // entered by a ramp along the slot. M66: back-and-forth ramp ≤ 1:10
@@ -5271,21 +5272,104 @@ pub(crate) fn slot_pass(
                 b.end_entry();
                 b.feed_local(DVec3::new(x0, 0.0, z));
             }
-            crate::cam::operations::LeadStrategy::Helix if helix_r >= 0.25 * r => {
-                b.feed_local(DVec3::new(x0 + helix_r, 0.0, z_from));
-                helix_down_about(b, x0, 0.0, helix_r, z_from, z);
+            crate::cam::operations::LeadStrategy::Helix if helix_r >= 0.25 * r && 2.0 * helix_r <= (x1 - x0).abs() => {
+                // Centred one radius in from the slot end: the circle stays
+                // inside the slot.
+                let cx = x0 + helix_r * (x1 - x0).signum();
+                b.feed_local(DVec3::new(cx + helix_r, 0.0, z_from));
+                helix_down_about(b, cx, 0.0, helix_r, z_from, z);
                 b.feed_local(DVec3::new(x0, 0.0, z));
             }
             _ => row_ramp_entry(b, x0, x1, 0.0, z_from, z),
         }
         b.feed_local(DVec3::new(x1, 0.0, z));
         b.feed_local(DVec3::new(x0, 0.0, z));
+        // A cutter narrower than the slot widens it on this layer: rings
+        // inside out to the walls, then back to the start of the next ramp
+        // (inside the slot just cleared).
+        if !wall_rings.is_empty() {
+            for ring in &wall_rings {
+                let (cx, cy) = b.last_local().map(|p| (p.x, p.y)).unwrap_or((x0, 0.0));
+                for (x, y) in ring_from_nearest(ring, cx, cy) {
+                    b.feed_local(DVec3::new(x, y, z));
+                }
+            }
+            b.feed_local(DVec3::new(x0, 0.0, z));
+        }
         if (z - z_final).abs() < 1e-9 {
             break;
         }
     }
     b.rapid_local(DVec3::new(x0, 0.0, retract));
     Ok(())
+}
+
+/// Least room [mm] between the cutter and each slot wall for the slot to be
+/// widened by rings (else the centre line alone makes the slot).
+const SLOT_WIDEN_MIN_MM: f64 = 0.02;
+
+/// Rings that widen a slot milled with a cutter narrower than the slot,
+/// inside out, counter-clockwise (climb with M3), the last one on the walls.
+/// The centre pass clears ±R about the middle; each ring is at most the
+/// stepover further out. Empty when the cutter is as wide as the slot or the
+/// slot is milled by a ball (round bottom: the ball forms it).
+fn slot_wall_rings(job: &ToolpathJobSpec, frame: &crate::cam::cut_frame::CutFrame, r: f64) -> Vec<Vec<(f64, f64)>> {
+    if job.tool.kind == crate::cam::tool::ToolKind::BallMill {
+        return Vec::new();
+    }
+    let (_, hy) = half_extents(job, frame);
+    if hy - r < SLOT_WIDEN_MIN_MM {
+        return Vec::new();
+    }
+    let local: Vec<(f64, f64)> = if job.feature.boundary_polyline.len() >= 3 {
+        job.feature.boundary_polyline.iter().map(|p| frame.local_xy(*p)).collect()
+    } else {
+        let (hx, hy) = half_extents(job, frame);
+        vec![(hx, -hy), (hx, hy), (-hx, hy), (-hx, -hy), (hx, -hy)]
+    };
+    let so = stepover(job).min(2.0 * r * 0.9).max(0.05);
+    // Inward offsets from the wall: R (the wall itself) and further in until
+    // the ring meets what the centre pass cleared.
+    let mut offsets = vec![r];
+    let mut d = r;
+    while hy - d - r > r + 1e-6 {
+        d = (d + so).min(hy - 2.0 * r);
+        offsets.push(d);
+    }
+    offsets
+        .iter()
+        .rev()
+        .map(|&d| largest_ring(offset_closed_xy_inward_multi(&local, -d)))
+        .filter(|ring| !ring.is_empty())
+        .map(|mut ring| {
+            if signed_area(&ring) < 0.0 {
+                ring.reverse();
+            }
+            ring
+        })
+        .collect()
+}
+
+/// A closed ring walked once round from its vertex nearest (x, y), ending
+/// where it started.
+fn ring_from_nearest(ring: &[(f64, f64)], x: f64, y: f64) -> Vec<(f64, f64)> {
+    let mut pts: Vec<(f64, f64)> = ring.to_vec();
+    if pts.len() > 1 && pts.first() == pts.last() {
+        pts.pop();
+    }
+    if pts.is_empty() {
+        return pts;
+    }
+    let start = (0..pts.len())
+        .min_by(|&a, &b| {
+            let da = (pts[a].0 - x).hypot(pts[a].1 - y);
+            let db = (pts[b].0 - x).hypot(pts[b].1 - y);
+            da.total_cmp(&db)
+        })
+        .unwrap_or(0);
+    pts.rotate_left(start);
+    pts.push(pts[0]);
+    pts
 }
 
 /// M70 — smallest allowed helix circle radius as a share of the tool radius

@@ -158,6 +158,9 @@ anlegen.
   Bohren, Reiben, Gewindefräsen, Gewindebohren, Fasen, Gravieren, 3D-Schruppen,
   3D-Schlichten, Mantel abtragen, Profil drehfräsen und Abwickeln
   (4-Achs-simultan).
+- **Nutfräsen:** nimmt den nächstkleineren Fräser und fräst die Nut in jeder
+  Lage von der Mitte bis an beide Wände (maßhaltige Breite, kein Vollschnitt);
+  einen Fräser so breit wie die Nut nur, wenn kein kleinerer da ist.
 - **Optionen je Operation:**
   - Schruppen und Schlichten, Aufmaß, Schlichtgänge an Boden und Wand
   - Eintauchen senkrecht, per Rampe oder Helix; An- und Abfahren auf Bogen

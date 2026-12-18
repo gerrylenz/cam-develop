@@ -3,7 +3,7 @@
 mod geometry_validation;
 mod island_validation;
 mod stock_validation;
-mod tool_validation;
+pub(crate) mod tool_validation;
 
 #[cfg(test)]
 mod tests;

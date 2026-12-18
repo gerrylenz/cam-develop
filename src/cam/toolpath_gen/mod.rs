@@ -3642,6 +3642,51 @@ mod tests {
         }
     }
 
+    /// A cutter narrower than the slot widens it on every layer to its
+    /// walls (inside out), staying inside; one as wide as the slot runs the
+    /// centre line only, as before.
+    #[test]
+    fn a_narrower_cutter_widens_the_slot_to_its_walls() {
+        let mut job = sample_job(OperationKind::SlotMilling, FeatureKind::Slot);
+        job.feature.primary = 53.0;
+        job.feature.secondary = 8.0;
+        job.feature.depth = 6.0;
+        job.depth = 6.0;
+        job.stepdown = 2.0;
+        job.feature.bounds = Some(Aabb { min: dvec3(-6.5, 11.0, 4.0), max: dvec3(46.5, 19.0, 10.0) });
+        job.feature.boundary_polyline =
+            vec![dvec3(-6.5, 11.0, 10.0), dvec3(46.5, 11.0, 10.0), dvec3(46.5, 19.0, 10.0), dvec3(-6.5, 19.0, 10.0)];
+        // The slot floor at z 10 in a block 6 mm higher: three layers.
+        job.stock_aabb = Some(Aabb { min: dvec3(-20.0, 0.0, 0.0), max: dvec3(60.0, 30.0, 16.0) });
+        let feeds = |job: &ToolpathJobSpec| -> Vec<DVec3> {
+            let tp = generate(job, ToolpathId(77)).unwrap();
+            // Cutting moves in the material (not the way down to its top).
+            tp.points.iter().filter(|p| p.motion == MotionType::Feed && p.position.z <= 16.0 + 1e-6).map(|p| p.position).collect()
+        };
+        job.tool = CuttingToolSpec::end_mill(ToolId(1), "EM8", 8.0);
+        assert!(feeds(&job).iter().all(|p| (p.y - 15.0).abs() < 1e-6), "Ø8 in an 8 mm slot: centre line only");
+
+        job.tool = CuttingToolSpec::end_mill(ToolId(2), "EM6", 6.0);
+        let pts = feeds(&job);
+        for p in &pts {
+            assert!((p.y - 15.0).abs() <= 1.0 + 1e-3, "beyond the wall: {p:?}");
+            assert!(p.x >= -6.5 + 3.0 - 1e-3 && p.x <= 46.5 - 3.0 + 1e-3, "beyond the slot end: {p:?}");
+        }
+        // Every layer (a full pass to the far slot end) also runs on both walls.
+        let mut layers: Vec<f64> =
+            pts.iter().filter(|p| (p.x - 43.5).abs() < 1e-6 && (p.y - 15.0).abs() < 1e-6).map(|p| p.z).collect();
+        layers.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        assert!(layers.len() >= 3, "layers {layers:?}");
+        for z in layers {
+            for side in [-1.0, 1.0] {
+                assert!(
+                    pts.iter().any(|p| (p.z - z).abs() < 1e-6 && (p.y - 15.0 - side).abs() < 1e-3),
+                    "layer z {z}: no pass on the wall {side}"
+                );
+            }
+        }
+    }
+
     /// „Nur von außen“ counts the remaining material, not only the stock: a
     /// face deep inside a large stock has no entry beside the stock, but an
     /// earlier operation cleared a pit in it — the adaptive clearing goes

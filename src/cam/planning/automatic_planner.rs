@@ -364,7 +364,14 @@ fn pick_tool(
                 (ToolKind::EndMill, ToolKind::BullNose) => 0.01,
                 _ => 0.0,
             };
-            t.diameter + kind_bonus
+            // Nutfräsen with a flat floor: a cutter narrower than the slot
+            // (it widens the slot in rings to its walls, true width, no full
+            // engagement); one as wide as the slot only when there is none.
+            let full_width = kind == OperationKind::SlotMilling
+                && feature.round_bottom_radius.is_none()
+                && width.is_finite()
+                && t.diameter > width * crate::cam::validation::tool_validation::NEARLY_WIDE_SHARE;
+            t.diameter + kind_bonus - if full_width { 1.0e4 } else { 0.0 }
         };
         // Higher score wins; equal scores → lowest ToolId (deterministic,
         // whatever the order of `tools`).
@@ -2671,6 +2678,23 @@ mod tests {
     use crate::cam::tool::CuttingToolSpec;
     use crate::cam::tool_library::{Material, ToolLibrary};
     use crate::scene::object_id::{BodyId, FaceId, FeatureId, ToolId};
+
+    /// Nutfräsen takes the next smaller cutter (it widens the slot to its
+    /// walls), one as wide as the slot only when there is no other; a round
+    /// bottom keeps its ball.
+    #[test]
+    fn a_slot_takes_the_next_smaller_cutter() {
+        let slot = CamFeature::slot(FeatureId(3), "Nut", BodyId(1), Vec::new(), DVec3::new(0.0, 0.0, 10.0), DVec3::X, 53.0, 8.0, 6.0, None, 1.0);
+        let em = |id: u64, d: f64| CuttingToolSpec::end_mill(ToolId(id), format!("EM{d}"), d);
+        let tools = vec![em(1, 8.0), em(2, 6.0), em(3, 4.0), em(4, 10.0)];
+        assert_eq!(pick_tool(&tools, OperationKind::SlotMilling, &slot, None), Some(ToolId(2)));
+        assert_eq!(pick_tool(&tools[..1], OperationKind::SlotMilling, &slot, None), Some(ToolId(1)));
+        let mut round = slot.clone();
+        round.round_bottom_radius = Some(4.0);
+        let ball = |id: u64, d: f64| CuttingToolSpec { kind: ToolKind::BallMill, ..em(id, d) };
+        let balls = vec![ball(5, 8.0), ball(6, 6.0)];
+        assert_eq!(pick_tool(&balls, OperationKind::SlotMilling, &round, None), Some(ToolId(5)));
+    }
 
     /// A slanted slot is as narrow as it is across, not as its box: the
     /// cutter for its inside fits that width.
