@@ -280,6 +280,10 @@ be edited, excluded or added by hand in the browser.
 - **Rest material:** tracked for every move (height field, 3D voxels,
   Z-dexels).
 - **Engagement angle** as a warning.
+- **Rejected pocket toolpath:** when the engagement check rejects a pocket's
+  toolpath (plunge, helix, stepdown), it is computed again with the next
+  smaller cutter that fits and its cutting values, up to three times. The
+  operation names the change and the reason.
 - **Export lock:** a file is written only with unrestricted release. The
   written file is read back and compared with the toolpaths.
 - **Confirmations:** the user confirms tool installation and clamping; the

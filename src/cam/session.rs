@@ -1659,11 +1659,32 @@ impl CamSession {
         // M65: findings as before the first pass (a fallback re-run must not
         // keep the refusals of paths it replaced).
         let findings_before = engine.machine_findings.clone();
-        let msg = self.generate_planned_toolpaths_pass(engine, scene, doc)?;
-        let msg = self.after_generation_inputs(engine, msg);
+        let mut msg = self.generate_planned_toolpaths_pass(engine, scene, doc)?;
+        msg = self.after_generation_inputs(engine, msg);
         if self.gen_progress.as_ref().is_some_and(|p| p.cancelled()) {
             return Ok(self.after_cancel(engine, scene, had_path));
         }
+        // A pocket whose path the engagement guard refused is tried again
+        // with the next smaller cutter that fits (2026-12-18), at most
+        // POCKET_RETOOL_ROUNDS times smaller.
+        let mut retooled: Vec<String> = Vec::new();
+        for _ in 0..POCKET_RETOOL_ROUNDS {
+            let changed = self.retool_refused_pockets(engine);
+            if changed.is_empty() {
+                break;
+            }
+            retooled.extend(changed);
+            engine.machine_findings = findings_before.clone();
+            msg = self.generate_planned_toolpaths_pass(engine, scene, doc)?;
+            msg = self.after_generation_inputs(engine, msg);
+            if self.gen_progress.as_ref().is_some_and(|p| p.cancelled()) {
+                return Ok(self.after_cancel(engine, scene, had_path));
+            }
+        }
+        if !retooled.is_empty() {
+            msg = t!("session.retool_summary", msg = msg, list = retooled.join(", "));
+        }
+        let msg = msg;
         // M65 — trochoidal clearing chosen by the auto plan is only kept when
         // its path passes every check; a refused path falls back to
         // Stock-Räumen (reason in the notes) and the plan is generated again.
@@ -1709,6 +1730,53 @@ impl CamSession {
         }
         let msg = t!("session.trochoid_fallback", msg = msg, n = fallback.len());
         self.compare_trochoid_with_stock(engine, scene, doc, msg, findings_before, had_path)
+    }
+
+    /// Pockets without a path because the engagement guard refused it: the
+    /// next smaller cutter that fits (as the plan chooses), its cutting
+    /// values, a note with the reason. Returns „name: Ø8 → Ø6“ per change.
+    fn retool_refused_pockets(&self, engine: &mut CamEngine) -> Vec<String> {
+        use crate::cam::operations::OperationKind as K;
+        const GUARD_KEYS: [&str; 5] = [
+            "engagement.plunge",
+            "engagement.over_stepdown",
+            "engagement.helix_steep",
+            "engagement.outside_close",
+            "engagement.helix_diameter",
+        ];
+        let tools: Vec<CuttingToolSpec> = self.tools.values().cloned().collect();
+        let features = engine.features.clone();
+        let mut out = Vec::new();
+        for op in engine.operations.iter_mut() {
+            if op.kind != K::PocketMilling || !op.enabled || op.toolpath_id.is_some() {
+                continue;
+            }
+            let Some(reason) = op.strategy_notes.iter().rev().find_map(|n| path_rejected_reason(n)).map(str::to_string) else {
+                continue;
+            };
+            if !GUARD_KEYS.iter().any(|k| crate::i18n::starts_with_key(&reason, k)) {
+                continue;
+            }
+            let Some(cur) = op.tool_id.and_then(|id| self.tools.get(&id)) else { continue };
+            let Some(feat) = features.iter().find(|f| f.id == op.feature_id) else { continue };
+            let Some(next) = crate::cam::planning::automatic_planner::next_smaller_pocket_tool(
+                &tools,
+                feat,
+                op.approach,
+                &features,
+                self.stock.as_ref(),
+                cur.diameter,
+            ) else {
+                continue;
+            };
+            let Some(t) = self.tools.get(&next) else { continue };
+            let (from, to) = (format!("{:.1}", cur.diameter), format!("{:.1}", t.diameter));
+            crate::cam::cutting_data::change_tool(op, t, &self.tool_library.machine, self.library_material);
+            op.strategy_notes.retain(|n| !crate::i18n::starts_with_key(n, PATH_REJECTED_NOTE));
+            op.strategy_notes.push(t!("session.retool_note", from = from.clone(), to = to.clone(), reason = reason));
+            out.push(format!("{}: Ø{from} → Ø{to}", feat.name));
+        }
+        out
     }
 
     /// The path of operation `target` only (browser: „Bahn erzeugen“). The
@@ -10835,6 +10903,8 @@ pub fn nothing_to_cut_note(op: &crate::cam::operations::CamOperation) -> Option<
 }
 
 /// Note of an operation whose path was refused („Bahn verworfen: …“).
+/// How many times a refused pocket path is tried with a smaller cutter.
+const POCKET_RETOOL_ROUNDS: usize = 3;
 /// Language key; match with [`crate::i18n::starts_with_key`].
 pub const PATH_REJECTED_NOTE: &str = "session.path_rejected";
 

@@ -962,6 +962,39 @@ fn pocket_tool_plan_any(
     Some(PocketToolPlan { rough, finish, note })
 }
 
+/// A pocket path the engagement guard refused (2026-12-18): the next cutter
+/// smaller than `below_d` that fits the pocket as the plan chooses one
+/// (clearance, reach) and, preferably, holds a helix in it (closed pocket);
+/// when none of them does, the largest that fits (an open side may still be
+/// entered from outside — the guard judges the new path). `None`: no
+/// smaller cutter fits.
+pub(crate) fn next_smaller_pocket_tool(
+    tools: &[CuttingToolSpec],
+    feature: &CamFeature,
+    approach: DVec3,
+    all: &[CamFeature],
+    stock: Option<&crate::cam::stock::StockBox>,
+    below_d: f64,
+) -> Option<ToolId> {
+    let a = approach.normalize_or_zero();
+    if a.length_squared() < 0.5 {
+        return None;
+    }
+    let (seen, islands, _) = pocket_seen_along_axis(feature, a, all);
+    let mut pool: Vec<CuttingToolSpec> = tools.iter().filter(|t| t.diameter < below_d - 1e-6).cloned().collect();
+    let mut first: Option<ToolId> = None;
+    while !pool.is_empty() {
+        let Some(c) = pick_pocket_tool_by_clearance(&pool, feature, approach, all, stock) else { break };
+        let Some(t) = pool.iter().find(|t| t.id == c.tool_id).cloned() else { break };
+        first.get_or_insert(t.id);
+        if !islands.is_empty() || pocket_entry_helix_rejection(&seen, &t).is_none() {
+            return Some(t.id);
+        }
+        pool.retain(|x| x.id != t.id);
+    }
+    first
+}
+
 /// Reserve on the helix Ø [mm] against the discretised helix the engagement
 /// guard measures.
 const ENTRY_HELIX_RESERVE_MM: f64 = 0.02;

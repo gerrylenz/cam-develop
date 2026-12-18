@@ -283,6 +283,10 @@ anlegen.
 - **Restmaterial:** mitlaufend für jede Bewegung (Höhenfeld, 3D-Voxel,
   Z-Dexel).
 - **Eingriffswinkel** als Warnung.
+- **Verworfene Taschenbahn:** Verwirft die Eingriffsprüfung die Bahn einer
+  Tasche (Eintauchen, Helix, Zustellung), rechnet die Bahnerzeugung sie mit dem
+  nächstkleineren passenden Fräser und dessen Schnittwerten neu, bis zu dreimal.
+  Die Operation nennt den Wechsel und den Grund.
 - **Exportsperre:** Geschrieben wird nur bei uneingeschränkter Freigabe. Die
   geschriebene Datei wird zurückgelesen und mit den Bahnen verglichen.
 - **Bestätigungen:** Werkzeugeinbau und Spannung bestätigt der Nutzer; das

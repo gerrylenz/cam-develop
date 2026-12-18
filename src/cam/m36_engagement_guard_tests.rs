@@ -560,3 +560,32 @@ fn relief_rows_by_layer_and_narrow_strips() {
     assert_eq!(kind(1.3, Some(8.0)), Some(ViolationKind::OverStepdown), "too high");
     assert_eq!(kind(4.0, Some(10.0)), Some(ViolationKind::OverStepdown), "too wide");
 }
+
+/// 2026-12-18: a pocket path the engagement guard refuses is computed again
+/// with the next smaller cutter that fits. The Ø8 of the Ø14 counterbore is
+/// given a minimum helix of 200 % after planning (its helix there is about
+/// 165 %): its path is refused, the Ø7 takes over with its own cutting
+/// values and gets a path; the note says why.
+#[test]
+fn a_refused_pocket_path_is_tried_with_the_next_smaller_cutter() {
+    use crate::scene::object_id::ToolId;
+    let p = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/feature_gallery.step"));
+    let (mut doc, mut scene) = StepImporter::new(OcctKernel::new()).import(p, 0.2).unwrap();
+    let mut engine = CamEngine::new();
+    engine.run_recognition(&mut doc).unwrap();
+    let mut cam = CamSession::new();
+    cam.run_gui_plan_pipeline(&mut engine, &mut scene, doc.bounding_box, true).unwrap();
+    let step = engine.features.iter().find(|f| f.name.starts_with("Senkstufe Ø14")).unwrap().id;
+    let op = |e: &CamEngine| e.operations.iter().find(|o| o.feature_id == step).unwrap().clone();
+    assert_eq!(op(&engine).tool_id, Some(ToolId(10)), "the plan takes the Ø8");
+    let stepdown_d8 = op(&engine).stepdown;
+    cam.tools.get_mut(&ToolId(10)).unwrap().entry_limits.helix_min_pct = Some(200.0);
+    let msg = cam.generate_planned_toolpaths(&mut engine, &mut scene).unwrap();
+    let o = op(&engine);
+    assert_eq!(o.tool_id, Some(ToolId(9)), "Ø7 instead: {msg} {:?}", o.strategy_notes);
+    assert!(o.toolpath_id.is_some(), "{:?}", o.strategy_notes);
+    assert!(o.strategy_notes.iter().any(|n| n.starts_with("Fräser gewechselt: Ø8.0 → Ø7.0")), "{:?}", o.strategy_notes);
+    assert!(!o.strategy_notes.iter().any(|n| n.starts_with("Bahn verworfen")), "{:?}", o.strategy_notes);
+    assert!(msg.contains("Fräser kleiner gewählt"), "{msg}");
+    assert!(o.stepdown < stepdown_d8 + 1e-9, "cutting values of the Ø7: {} vs {stepdown_d8}", o.stepdown);
+}
