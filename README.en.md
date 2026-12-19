@@ -574,6 +574,43 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 `bash scripts/userdata.sh save` and `restore` back up tools and settings to
 `userdata/` in the repository and restore them from there.
 
+### Own post processor
+
+1. Copy a shipped file in `~/.config/cam-develop/posts` under a new name,
+   for example `grbl.js` to `my_mill.js`. With a new name, updates of the
+   app data leave it alone. `linuxcnc.js` describes every event and its
+   fields, `grbl.js` shows rewriting and refusing.
+2. Adjust `description` (the name in the choice) and `capabilities` at the
+   top: `manualToolChange`, `m6`, `lengthOffset`, `drillCycles`, `arcs`,
+   `rigidTapping`, `floatingTapping`, `rotary`, `simultaneous`,
+   `maxLineLength` (0 = no limit) and for plasma `plasma: true`.
+3. Write a function `on…(e)` for each event, such as `onRapid(e)`,
+   `onToolChange(e)` or `onEnd(e)`. `e.raw` is the line of the checked
+   program; `writeln(e.raw)` passes it on unchanged. Instead of single
+   functions, `onEvent(e)` takes all of them (`e.type` names the event).
+   `onOpen(program)` and `onClose(program)` run at the start and the end;
+   `program` holds the machine, the retract height, the rotary axis and
+   the operations with their tool and work offset.
+4. Helpers: `writeln(text)`, `fixed(value, decimals)` (no "-0"),
+   `trim(text)` (trailing zeros dropped), `ascii(text)` (printable
+   characters only, no parentheses) and `refuse(reason)`, which refuses the
+   export with the reason. A missing function for an event refuses the
+   export as well.
+5. Setup → Machine and axes → Control: the file shows up in the choice
+   after a few seconds, with what it can do. An error in the script is
+   shown there.
+
+Example: comments with a semicolon instead of parentheses.
+
+```js
+function onComment(e) { writeln("; " + e.text); }
+```
+
+What the script writes is read back at export and compared with the
+checked program (see [NC export](#nc-export-linuxcnc-and-other-controls)).
+If a move differs or a block is missing, there is no export but a message
+with the line.
+
 ## Development
 
 | Path | Contents |

@@ -584,6 +584,44 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 Mit `bash scripts/userdata.sh save` bzw. `restore` lassen sich Werkzeuge und
 Einstellungen über `userdata/` im Repository sichern und zurückspielen.
 
+### Eigener Postprozessor
+
+1. Eine mitgelieferte Datei aus `~/.config/cam-develop/posts` unter neuem
+   Namen kopieren, zum Beispiel `grbl.js` nach `meine_fraese.js`. Mit neuem
+   Namen bleibt sie bei Updates der App-Daten unberührt. `linuxcnc.js`
+   beschreibt alle Ereignisse und ihre Felder, `grbl.js` zeigt Umschreiben
+   und Ablehnen.
+2. Oben `description` (Name in der Auswahl) und `capabilities` anpassen:
+   `manualToolChange`, `m6`, `lengthOffset`, `drillCycles`, `arcs`,
+   `rigidTapping`, `floatingTapping`, `rotary`, `simultaneous`,
+   `maxLineLength` (0 = ohne Grenze) und für Plasma `plasma: true`.
+3. Für jedes Ereignis eine Funktion `on…(e)` schreiben, etwa
+   `onRapid(e)`, `onToolChange(e)` oder `onEnd(e)`. `e.raw` ist die Zeile
+   des geprüften Programms; `writeln(e.raw)` übernimmt sie unverändert.
+   Statt einzelner Funktionen geht auch `onEvent(e)` für alle (`e.type`
+   nennt das Ereignis). `onOpen(program)` und `onClose(program)` laufen am
+   Anfang und Ende; `program` enthält Maschine, Rückzugshöhe, Drehachse und
+   die Operationen mit Werkzeug und Nullpunkt.
+4. Hilfen: `writeln(text)`, `fixed(wert, stellen)` (ohne „-0“),
+   `trim(text)` (Nullen am Ende weg), `ascii(text)` (nur druckbare Zeichen,
+   ohne Klammern) und `refuse(grund)`, das den Export mit dem Grund sperrt.
+   Fehlt für ein Ereignis die Funktion, wird der Export ebenfalls gesperrt.
+5. Setup → Maschine und Achsen → Steuerung: Die Datei erscheint nach
+   wenigen Sekunden in der Auswahl, mit dem, was sie kann. Ein Fehler im
+   Skript wird dort angezeigt.
+
+Beispiel: Kommentare mit Semikolon statt Klammern.
+
+```js
+function onComment(e) { writeln("; " + e.text); }
+```
+
+Was das Skript schreibt, wird beim Export zurückgelesen und mit dem
+geprüften Programm verglichen (siehe
+[NC-Export](#nc-export-linuxcnc-und-andere-steuerungen)). Weicht eine
+Bewegung ab oder fehlt ein Satz, gibt es keinen Export, sondern eine
+Meldung mit der Zeile.
+
 ## Entwicklung
 
 | Pfad | Inhalt |
