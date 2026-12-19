@@ -169,6 +169,9 @@ pub struct MachineProfile {
     /// catalog's assumption (no source found; accepted 2026-12-04).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spindle_flange: Option<MeasuredFlange>,
+    /// NC program: the control it is written for.
+    #[serde(default)]
+    pub controller: crate::cam::post_dialect::Controller,
     /// NC program: how a tool change is written.
     #[serde(default)]
     pub tool_change: ToolChangeMode,
@@ -303,6 +306,8 @@ struct MachineProfileFile {
     #[serde(default)]
     spindle_flange: Option<MeasuredFlange>,
     #[serde(default)]
+    controller: crate::cam::post_dialect::Controller,
+    #[serde(default)]
     tool_change: ToolChangeMode,
     #[serde(default = "default_m6_g43")]
     m6_g43: bool,
@@ -350,6 +355,7 @@ impl From<MachineProfileFile> for MachineProfile {
             spindle_nose_len: f.spindle_nose_len,
             spindle_housing_len: f.spindle_housing_len,
             spindle_flange: f.spindle_flange,
+            controller: f.controller,
             tool_change: f.tool_change,
             m6_g43: f.m6_g43,
             work_envelope: f.work_envelope,
@@ -438,6 +444,7 @@ impl Default for MachineProfile {
             spindle_nose_len: default_nose_len(),
             spindle_housing_len: default_housing_len(),
             spindle_flange: None,
+            controller: Default::default(),
             tool_change: ToolChangeMode::default(),
             m6_g43: true,
             work_envelope: None,

@@ -2035,6 +2035,14 @@ applied = "T{n} applied"
 tap_pitch_hint = "Tap: thread pitch (M8: 1.25). Ø = nominal Ø. Feed = speed × pitch."
 
 [setup]
+controller = "Control"
+controller_tip = "The control the NC program is written for. The LinuxCNC program is always the one checked; for another control only header, tool change, approach and program end are translated afterwards, the moves stay the same. What the control cannot do is refused and named. G53 needs a homed machine."
+controller_note_linuxcnc = "Everything: M6/G43, G81/G83, G33.1, rotary axis, 4-axis simultaneous (G93), G64 P."
+controller_note_grbl = "Tool change by hand only (M0), no drilling cycles, no tapping, no rotary axis; at most 79 characters a line."
+controller_note_grblhal = "T… M6 without G43 (the control measures the length), G81/G83, no tapping, no rotary axis."
+controller_note_fluidnc = "Tool change by hand only (M0), no drilling cycles, no tapping, no rotary axis; at most 79 characters a line."
+controller_note_mach3 = "T… M6 with G43 H…, G81/G83, positioned rotary axis, G64 without tolerance; no tapping, not simultaneous. G4 P in seconds (check the Mach3 setting)."
+controller_note_mach4 = "T… M6 with G43 H…, G81/G83, positioned rotary axis, G64 without tolerance; no tapping, not simultaneous."
 name_tip = "Name of the machine, for display only (also shown in the tool table)."
 speed_tip = "Lowest and highest spindle speed. A speed from the cutting values outside it is limited to this range."
 power_tip = "Rated spindle power in kW. It gives how much material can be removed per minute, which sets the depth of cut of all milling operations. 0 = unknown."
@@ -4628,6 +4636,17 @@ section_rotary = "Section {n}: rotary position {got} instead of {want}"
 section_tool = "Section {n}: tool T{got} instead of T{want}"
 bad_rigid_tap = "G33.1 not straight down or without the spindle running"
 bad_drill_cycle = "Drilling cycle not as expected (G98 G81/G83 with R and Q on the hole axis, then G80)"
+
+[post_dialect]
+no_m6 = "{c}: has no M6 – choose Setup → Tool change „by hand“"
+no_g43 = "{c}: G43 H… is not written – switch off Setup → Tool length „G43 H… after M6“ (the control measures the length at the change)"
+no_tapping = "{c}: tapping is not written for this control – use thread milling or choose LinuxCNC"
+no_simultaneous = "{c}: 4-axis simultaneous paths (G93) are written for LinuxCNC only"
+no_rotary = "{c}: the program for this control has no rotary axis"
+no_cycles = "{c}: has no drilling cycles G81/G83"
+line_too_long = "{c}: line {line} is {n} characters long, the control reads at most {max}"
+word_not_allowed = "{c}: line {line}: „{w}“ is not in the control's word set"
+moves_differ = "{c}: the translated program differs from the checked one in line {line}"
 
 [post]
 bad_safe_z = "LinuxCNC: invalid approach height or spin-up time"

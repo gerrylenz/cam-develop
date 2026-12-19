@@ -11,8 +11,7 @@
 //! depth T·√(i/n), Smid) with an optional spring pass; the feed is stated
 //! at the cutting edge and programmed at the tool centre. Climb milling
 //! with M3: an internal thread is orbited counter-clockwise, an external
-//! one clockwise; a right-hand thread rises counter-clockwise. Same method
-//! as NeoTech/Camcraft's thread mill (Apache-2.0); own code, no code taken.
+//! one clockwise; a right-hand thread rises counter-clockwise.
 //!
 //! Profile (ISO 68-1): H = 0.866025·P; internal thread depth
 //! H1 = 5/8·H = 0.541266·P (ISO 724), external h3 = 0.613435·P

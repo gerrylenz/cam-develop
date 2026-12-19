@@ -2768,6 +2768,13 @@ fn linuxcnc_post_for(
     // Gewindebohren: only when the machine profile says how (encoder or
     // floating holder).
     let tap = (tool.kind == crate::cam::tool::ToolKind::Tap).then_some((state.cam.tool_library.machine.tapping, tool.thread_pitch));
+    let control = state.cam.tool_library.machine.controller;
+    if tap.is_some() && !control.has_tapping() {
+        return Err(t!("post_dialect.no_tapping", c = control.label()));
+    }
+    if prep.world_toolpath().is_simultaneous() && !control.has_simultaneous() {
+        return Err(t!("post_dialect.no_simultaneous", c = control.label()));
+    }
     if tap.is_some_and(|(m, _)| m == crate::cam::tapping::TappingMode::Unset) {
         return Err(t!("commands.export.tapping_unset").into());
     }
@@ -2783,7 +2790,8 @@ fn linuxcnc_post_for(
         g43: state.cam.tool_library.machine.m6_g43,
         tool_number: tool.pocket,
         tapping: tap,
-        drill_cycles: state.cam.tool_library.machine.drill_cycles && tool.kind.is_drill(),
+        // A control without drilling cycles gets the moves.
+        drill_cycles: state.cam.tool_library.machine.drill_cycles && control.has_cycles() && tool.kind.is_drill(),
         arcs: state.cam.tool_library.machine.arcs,
     })
 }
@@ -3283,6 +3291,7 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                                 &permit,
                                 slot,
                                 Some(&post),
+                                Some(&dialect_of(&state.cam.tool_library.machine)),
                             )
                         }),
                         Err(e) => {
@@ -3660,7 +3669,13 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
     for c in &confirmations {
         head.push_str(&format!("({})\n", crate::cam::export_fidelity::comment_text(c)));
     }
-    Ok(format!("{head}{text}"))
+    // The checked LinuxCNC program in the control's dialect (re-read there).
+    crate::cam::post_dialect::translate(&format!("{head}{text}"), &dialect_of(&machine))
+}
+
+/// The control of the machine profile, with its rotary clamp codes.
+fn dialect_of(m: &crate::cam::tool_library::MachineProfile) -> crate::cam::post_dialect::Dialect<'_> {
+    crate::cam::post_dialect::Dialect { controller: m.controller, clamp: &m.rotary_clamp, unclamp: &m.rotary_unclamp }
 }
 
 pub(crate) fn stock_aabb_from_model(state: &AppState) -> Option<Aabb> {

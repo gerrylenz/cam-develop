@@ -13,7 +13,7 @@
 CAM-Programm für Fräsmaschinen und Plasmaschneider, geschrieben in Rust. Es
 lädt ein STEP- oder STL-Modell, erkennt die Bearbeitungsfeatures, plant die
 Bearbeitung, erzeugt Werkzeugbahnen, prüft und simuliert sie und schreibt ein
-NC-Programm für LinuxCNC. Für den Plasmaschneider plant es Platten aus STEP
+NC-Programm für LinuxCNC, Grbl, grblHAL, FluidNC, Mach3 oder Mach4. Für den Plasmaschneider plant es Platten aus STEP
 oder DXF sowie runde und rechteckige Rohre auf der Drehachse und schreibt ein Programm für
 QtPlasmaC.
 
@@ -308,7 +308,7 @@ anlegen.
   - Die Ansicht dreht automatisch mit der gewählten Operation, Aufspannung
     oder dem gewählten Feature mit.
 
-### NC-Export (LinuxCNC)
+### NC-Export (LinuxCNC und andere Steuerungen)
 
 - Einzelne Bahn in Welt- oder Werkstückkoordinaten, das ganze Programm oder
   eine Aufspannung.
@@ -329,6 +329,20 @@ anlegen.
 - **Kreisbögen** (im Maschinenprofil einschaltbar): Kreise, Helices und runde
   Konturen gehen als `G2`/`G3` mit `I J` ins Programm, höchstens 0,007 mm
   neben der geprüften Bahn. Das Programm wird damit deutlich kürzer.
+- **Andere Steuerungen** (Setup → Maschine und Achsen → Steuerung): Grbl 1.1, grblHAL, FluidNC,
+  Mach3 und Mach4. Geprüft wird immer das LinuxCNC-Programm. Danach werden
+  nur Kopf, Werkzeugwechsel, erstes Anfahren, `G64` und Programmende
+  übersetzt (`G91.1` im Kopf, `M30` am Ende, nur ASCII in Kommentaren), die
+  Fahrsätze bleiben gleich. Die übersetzte Datei wird noch einmal gelesen:
+  Jedes Wort muss zur Steuerung gehören, und die Sätze müssen den geprüften
+  gleichen.
+  - Grbl 1.1 und FluidNC: Werkzeugwechsel von Hand (M0), Bohrungen als
+    G0/G1, höchstens 79 Zeichen je Zeile.
+  - grblHAL: `T… M6` ohne `G43`, Bohrzyklen G81/G83.
+  - Mach3 und Mach4: `T… M6` mit `G43 H…`, Bohrzyklen, Drehachse
+    positioniert, `G64` ohne Toleranz.
+  - Gesperrt, mit Grund: Gewindebohren und 4-Achs-simultan außer bei
+    LinuxCNC, die Drehachse bei der Grbl-Familie, M6 bei Grbl und FluidNC.
 
 ### Plasmaschneiden
 
@@ -409,7 +423,8 @@ anlegen.
 - **Projekt** speichern und laden (`.camproj`): Plan, Bahnen, Werkzeuge,
   Rohteil, Werkstoff und Ansicht. Die STEP-Datei wird in der gespeicherten
   Lage neu eingelesen; hat sie sich geändert, fragt das Programm nach.
-- **Setup-Fenster** mit Maschine, Achsen, Arbeitsraum, Sicherheit,
+- **Setup-Fenster** mit Maschine (darin die Steuerung, für die das
+  NC-Programm geschrieben wird), Achsen, Arbeitsraum, Sicherheit,
   Spannmitteln, Nullpunkt, Anzeige und Prüfungen. Jeder Parameter erklärt
   sich im Tooltip über seiner Beschriftung.
 - **Befehlssuche** (S oder Strg+K): Nicht verfügbare Befehle bleiben grau in
@@ -480,7 +495,8 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 
 1. **Projekt → STEP / DXF öffnen…** (auch für STL): Die Features werden beim
    Import erkannt.
-2. **VORBEREITEN:** Rohteil, Nullpunkt, Spannmittel und Werkzeuge festlegen.
+2. **VORBEREITEN:** Rohteil, Nullpunkt, Spannmittel und Werkzeuge festlegen;
+   einmalig unter Setup → Maschine und Achsen die Steuerung wählen (Standard LinuxCNC).
 3. **PLANEN:** Auto-Plan oder einzelne Strategien, dann **Bahnen**.
 4. **PRÜFEN:** Machbarkeit, Befunde und Kollision ansehen.
 5. **SIMULATION:** Bahnen mit Materialabtrag abspielen.
@@ -559,7 +575,7 @@ Einstellungen über `userdata/` im Repository sichern und zurückspielen.
 | Pfad | Inhalt |
 |---|---|
 | `src/cad` | Open-CASCADE-Anbindung, STEP-Import (eigener Prozess), STL- und DXF-Import, Tessellation |
-| `src/cam` | Features, Planung, Strategien, Bahnen, Abtrag, Prüfungen, Export |
+| `src/cam` | Features, Planung, Strategien, Bahnen, Abtrag, Prüfungen, Export (`linuxcnc_post.rs`, `nc_program.rs`; andere Steuerungen in `post_dialect.rs`) |
 | `src/scene` | Szenengraph, unabhängig von CAD-Kern und Grafik |
 | `src/renderer`, `src/viewport` | wgpu-Darstellung, Kamera, Picking |
 | `src/ui`, `src/app` | Oberfläche (egui), Zustand, Befehle |
@@ -590,7 +606,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Import | kein IGES, OBJ oder natives CAD-Format; STL nur in Millimetern, feine oder offene Netze nur als Relief von oben; DXF nicht als 3D-Modell, nur als Zeichnung einer Platte |
 | Bahnen | kein 3D-Schlichten mit geneigter Werkzeugachse, kein simultanes 5-Achs-Fräsen |
 | Bohren | kein linksgängiges und kein kegeliges Gewindebohren; Passungen (H7) werden nicht aus STEP gelesen |
-| NC-Export | keine Steuerung außer LinuxCNC, keine Zoll-Programme, keine Radiuskorrektur |
+| NC-Export | nur LinuxCNC, Grbl 1.1, grblHAL, FluidNC, Mach3 und Mach4 (Gewindebohren und 4-Achs-simultan nur LinuxCNC), keine Zoll-Programme, keine Radiuskorrektur |
 | Plattform | Windows ungetestet, macOS nicht unterstützt |
 
 Unsichere Bahnen sperrt das Programm absichtlich, statt sie auszugeben. Alle

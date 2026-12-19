@@ -328,6 +328,19 @@ fn chuck_dims_for(own: &str) -> Result<(f64, f64, f64), String> {
     crate::cam::machine::chuck_dims_from_model(&path)
 }
 
+/// What the NC program of a control leaves out or refuses.
+fn controller_note(c: crate::cam::post_dialect::Controller) -> &'static str {
+    use crate::cam::post_dialect::Controller;
+    match c {
+        Controller::LinuxCnc => t!("setup.controller_note_linuxcnc"),
+        Controller::Grbl => t!("setup.controller_note_grbl"),
+        Controller::GrblHal => t!("setup.controller_note_grblhal"),
+        Controller::FluidNc => t!("setup.controller_note_fluidnc"),
+        Controller::Mach3 => t!("setup.controller_note_mach3"),
+        Controller::Mach4 => t!("setup.controller_note_mach4"),
+    }
+}
+
 fn note(ui: &mut egui::Ui, text: &str) {
     // Wrapped to the value column: a grid cell does not wrap by itself,
     // a long note would widen the window.
@@ -458,6 +471,20 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
         ui.horizontal(|ui| {
             commit |= value(ui, &mut m.spindle_torque_nm, 0.0, 2000.0, " Nm", 0.1);
             note(ui, t!("setup.torque_note"));
+        });
+        ui.end_row();
+        param(ui, "setup.controller");
+        ui.vertical(|ui| {
+            use crate::cam::post_dialect::Controller;
+            egui::ComboBox::from_id_salt("setup_controller")
+                .width(260.0)
+                .selected_text(m.controller.label())
+                .show_ui(ui, |ui| {
+                    for c in Controller::ALL {
+                        commit |= ui.selectable_value(&mut m.controller, c, c.label()).changed();
+                    }
+                });
+            note(ui, controller_note(m.controller));
         });
         ui.end_row();
         param(ui, "setup.tool_change");

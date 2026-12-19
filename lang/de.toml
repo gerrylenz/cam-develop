@@ -2035,6 +2035,14 @@ applied = "T{n} übernommen"
 tap_pitch_hint = "Gewindebohrer: Steigung des Gewindes (M8: 1,25). Ø = Nenn-Ø. Vorschub = Drehzahl × Steigung."
 
 [setup]
+controller = "Steuerung"
+controller_tip = "Für welche Steuerung das NC-Programm geschrieben wird. Geprüft wird immer das LinuxCNC-Programm; für eine andere Steuerung werden danach nur Kopf, Werkzeugwechsel, Anfahren und Programmende übersetzt, die Fahrsätze bleiben gleich. Was die Steuerung nicht kann, wird gesperrt und genannt. G53 setzt eine referenzierte Maschine voraus."
+controller_note_linuxcnc = "Alle Funktionen: M6/G43, G81/G83, G33.1, Drehachse, 4-Achs-simultan (G93), G64 P."
+controller_note_grbl = "Werkzeugwechsel nur von Hand (M0), keine Bohrzyklen, kein Gewindebohren, keine Drehachse; höchstens 79 Zeichen je Zeile."
+controller_note_grblhal = "T… M6 ohne G43 (Länge misst die Steuerung), G81/G83, kein Gewindebohren, keine Drehachse."
+controller_note_fluidnc = "Werkzeugwechsel nur von Hand (M0), keine Bohrzyklen, kein Gewindebohren, keine Drehachse; höchstens 79 Zeichen je Zeile."
+controller_note_mach3 = "T… M6 mit G43 H…, G81/G83, Drehachse positioniert, G64 ohne Toleranz; kein Gewindebohren, nicht simultan. G4 P in Sekunden (Mach3-Einstellung prüfen)."
+controller_note_mach4 = "T… M6 mit G43 H…, G81/G83, Drehachse positioniert, G64 ohne Toleranz; kein Gewindebohren, nicht simultan."
 name_tip = "Bezeichnung der Maschine, nur zur Anzeige (steht auch in der Werkzeugtabelle)."
 speed_tip = "Kleinste und größte Spindeldrehzahl. Ergeben die Schnittwerte eine Drehzahl außerhalb, wird sie auf diesen Bereich begrenzt."
 power_tip = "Nennleistung der Spindel in kW. Daraus folgt, wie viel Material je Minute abgetragen werden kann; danach richtet sich die Zustellung aller Fräsoperationen. 0 = unbekannt."
@@ -4628,6 +4636,17 @@ section_rotary = "Abschnitt {n}: Drehlage {got} statt {want}"
 section_tool = "Abschnitt {n}: Werkzeug T{got} statt T{want}"
 bad_rigid_tap = "G33.1 nicht senkrecht nach unten oder ohne laufende Spindel"
 bad_drill_cycle = "Bohrzyklus nicht wie erwartet (G98 G81/G83 mit R und Q auf der Bohrungsachse, danach G80)"
+
+[post_dialect]
+no_m6 = "{c}: kennt kein M6 – unter Setup → Werkzeugwechsel „von Hand“ wählen"
+no_g43 = "{c}: G43 H… wird nicht geschrieben – unter Setup → Werkzeuglänge „G43 H… nach M6“ ausschalten (die Steuerung misst die Länge beim Wechsel)"
+no_tapping = "{c}: Gewindebohren wird für diese Steuerung nicht ausgegeben – Gewindefräsen verwenden oder LinuxCNC wählen"
+no_simultaneous = "{c}: 4-Achs-simultane Bahnen (G93) werden nur für LinuxCNC ausgegeben"
+no_rotary = "{c}: das Programm für diese Steuerung hat keine Drehachse"
+no_cycles = "{c}: kennt keine Bohrzyklen G81/G83"
+line_too_long = "{c}: Zeile {line} ist {n} Zeichen lang, die Steuerung liest höchstens {max}"
+word_not_allowed = "{c}: Zeile {line}: „{w}“ gehört nicht zum Befehlssatz der Steuerung"
+moves_differ = "{c}: das übersetzte Programm weicht in Zeile {line} vom geprüften ab"
 
 [post]
 bad_safe_z = "LinuxCNC: ungültige Anfahrhöhe oder Hochlaufzeit"

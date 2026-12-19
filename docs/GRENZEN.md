@@ -184,8 +184,12 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 ## NC-Export
 
-- **Nur LinuxCNC.** Kein Postprozessor für Fanuc, Heidenhain, Siemens, GRBL
-  oder andere Steuerungen.
+- **LinuxCNC, Grbl 1.1, grblHAL, FluidNC, Mach3 und Mach4.** Kein
+  Postprozessor für Fanuc, Heidenhain, Siemens oder andere Steuerungen. Für
+  die anderen Steuerungen wird das geprüfte LinuxCNC-Programm übersetzt.
+  Gewindebohren und 4-Achs-simultan gibt es nur für LinuxCNC, die Drehachse
+  nicht für die Grbl-Familie und M6 nicht für Grbl und FluidNC. Keiner der
+  Dialekte ist bisher an einer Maschine erprobt.
 - **G0/G1**, dazu `G33.1` beim Gewindebohren mit Spindelgeber; `G2`/`G3`
   und `G81`/`G83`, wenn das im Maschinenprofil eingeschaltet ist. Keine
   Fräserradiuskorrektur (G41/G42).

@@ -12,7 +12,7 @@
 CAM program for milling machines and plasma cutters, written in Rust. It
 loads a STEP or STL model, recognizes the machining features, plans the
 machining, generates toolpaths, checks and simulates them, and writes an NC
-program for LinuxCNC. For the plasma cutter it plans plates from STEP or DXF
+program for LinuxCNC, Grbl, grblHAL, FluidNC, Mach3 or Mach4. For the plasma cutter it plans plates from STEP or DXF
 and round and rectangular tubes on the rotary axis, and writes a program for
 QtPlasmaC.
 
@@ -304,7 +304,7 @@ be edited, excluded or added by hand in the browser.
   - the view turns automatically with the selected operation, setup or
     feature
 
-### NC export (LinuxCNC)
+### NC export (LinuxCNC and other controls)
 
 - A single toolpath in world or work coordinates, the whole program, or one
   setup.
@@ -326,6 +326,20 @@ be edited, excluded or added by hand in the browser.
 - **Arcs** (switched on in the machine profile): circles, helices and round
   outlines go into the program as `G2`/`G3` with `I J`, at most 0.007 mm off
   the checked path. The program gets much shorter.
+- **Other controls** (Setup → Machine and axes → Control): Grbl 1.1, grblHAL, FluidNC, Mach3
+  and Mach4. The LinuxCNC program is always the one checked. Afterwards only
+  the header, tool change, first approach, `G64` and program end are
+  translated (`G91.1` in the header, `M30` at the end, ASCII only in
+  comments); the moves stay the same. The translated file is read once more:
+  every word must belong to the control, and the blocks must equal the
+  checked ones.
+  - Grbl 1.1 and FluidNC: tool change by hand (M0), holes as G0/G1, at most
+    79 characters a line.
+  - grblHAL: `T… M6` without `G43`, drilling cycles G81/G83.
+  - Mach3 and Mach4: `T… M6` with `G43 H…`, drilling cycles, positioned
+    rotary axis, `G64` without tolerance.
+  - Refused, with the reason: tapping and simultaneous 4-axis except on
+    LinuxCNC, the rotary axis on the Grbl family, M6 on Grbl and FluidNC.
 
 ### Plasma cutting
 
@@ -402,8 +416,9 @@ be edited, excluded or added by hand in the browser.
 - **Project** save and load (`.camproj`): plan, toolpaths, tools, stock,
   material and view. The STEP file is read again in the saved position; if it
   has changed, the program asks.
-- **Setup window** with machine, axes, work envelope, safety, fixtures, work
-  offset, display and checks. Every parameter explains itself in a tooltip
+- **Setup window** with machine (including the control the NC program is
+  written for), axes, work envelope, safety, fixtures, work offset, display
+  and checks. Every parameter explains itself in a tooltip
   over its label.
 - **Command search** (S or Ctrl+K): commands that are not available stay grey
   in the list, with the reason.
@@ -471,7 +486,8 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 
 1. **Project → Open STEP / DXF…** (also for STL): features are recognized
    during import.
-2. **PREPARE:** set stock, work offset, fixtures and tools.
+2. **PREPARE:** set stock, work offset, fixtures and tools; once, choose the
+   control under Setup → Machine and axes (default LinuxCNC).
 3. **PLAN:** Auto-Plan or single strategies, then **Toolpaths**.
 4. **CHECK:** look at feasibility, findings and collisions.
 5. **SIMULATION:** play the toolpaths with material removal.
@@ -550,7 +566,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 | Path | Contents |
 |---|---|
 | `src/cad` | Open CASCADE binding, STEP import (separate process), STL and DXF import, tessellation |
-| `src/cam` | features, planning, strategies, toolpaths, material removal, checks, export |
+| `src/cam` | features, planning, strategies, toolpaths, material removal, checks, export (`linuxcnc_post.rs`, `nc_program.rs`; other controls in `post_dialect.rs`) |
 | `src/scene` | scene graph, independent of CAD kernel and graphics |
 | `src/renderer`, `src/viewport` | wgpu rendering, camera, picking |
 | `src/ui`, `src/app` | user interface (egui), state, commands |
@@ -581,7 +597,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 | Import | no IGES, OBJ or native CAD format; STL only in millimetres, fine or open meshes only as a relief from above; DXF not as a 3D model, only as the drawing of a plate |
 | Toolpaths | no 3D finishing with a tilted tool axis, no simultaneous 5-axis milling |
 | Drilling | no left-hand and no tapered tapping; fits (H7) are not read from STEP |
-| NC export | no control other than LinuxCNC, no inch programs, no cutter compensation |
+| NC export | only LinuxCNC, Grbl 1.1, grblHAL, FluidNC, Mach3 and Mach4 (tapping and simultaneous 4-axis on LinuxCNC only), no inch programs, no cutter compensation |
 | Platform | Windows untested, macOS not supported |
 
 The program blocks uncertain toolpaths on purpose instead of writing them out.

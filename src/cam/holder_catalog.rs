@@ -18,9 +18,7 @@
 //!
 //! Dimensions: see the `SRC_*` notes at each table. The gauge lengths are
 //! typical catalogue lengths (a real holder of another length is entered
-//! or imported as an own holder). Own code; the set of holders follows
-//! the structure of NeoTech/Camcraft's holder library (Apache-2.0, no code
-//! taken).
+//! or imported as an own holder).
 
 use crate::cam::tool::HolderSegment;
 use serde::{Deserialize, Serialize};
