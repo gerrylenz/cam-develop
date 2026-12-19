@@ -4978,3 +4978,11 @@ delete_error = "Setup “{name}” not deleted: {e}"
 [tree.model]
 remove = "Delete model…"
 remove_tip = "Removes the model everywhere, with features, plan, toolpaths and stock (asks first)"
+
+[tree.copy]
+remove = "Delete copy"
+remove_tip = "One copy fewer: the last one in the grid goes, the sheet is planned again"
+remove_all = "Delete all copies"
+remove_all_tip = "Only the part itself stays; the sheet is planned again"
+left = "Copy deleted — {n} copy/copies left, the sheet is planned again"
+none_left = "Copies deleted — only the part itself, the sheet is planned again"

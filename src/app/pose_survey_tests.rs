@@ -3723,6 +3723,23 @@ fn plasma_copies_with_round_corners_share_their_cuts() {
     if let Err(e) = crate::app::commands::build_program(&mut s, false) {
         panic!("{e}");
     }
+    // Right click on a copy in the browser: one copy fewer, then none; the
+    // sheet is planned again (as the app does after `plasma_replan`).
+    let copies = |s: &AppState| s.scene.objects.iter().filter(|o| o.kind == crate::scene::ObjectKind::MachiningResult).map(|o| o.id).collect::<Vec<_>>();
+    let replan = |s: &mut AppState| {
+        assert!(std::mem::take(&mut s.plasma_replan));
+        for cmd in ["plan.auto", "plan.toolpaths"] {
+            crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        }
+    };
+    assert!(copies(&s).iter().all(|id| s.cam.is_part_copy(*id)));
+    crate::ui::model_tree::set_copies(&mut s, 3);
+    assert_eq!(s.status, "Kopie gelöscht — noch 2 Kopie(n), Tafel wird neu geplant");
+    replan(&mut s);
+    assert_eq!((s.cam.tool_library.machine.plasma.copies, copies(&s).len()), (3, 2), "{}", s.status);
+    crate::ui::model_tree::set_copies(&mut s, 1);
+    replan(&mut s);
+    assert_eq!((s.cam.tool_library.machine.plasma.copies, copies(&s).len()), (1, 0), "{}", s.status);
 }
 
 /// 2026-12-11: a DXF drawing becomes a plate — an outline with round

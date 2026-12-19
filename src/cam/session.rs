@@ -6499,6 +6499,11 @@ impl CamSession {
         }
     }
 
+    /// A copy of the part on the plasma sheet (drawn only).
+    pub fn is_part_copy(&self, id: CadObjectId) -> bool {
+        self.part_copy_objects.contains(&id)
+    }
+
     /// The machine is a plasma cutter (torch, no table shown).
     pub fn is_plasma(&self) -> bool {
         self.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma

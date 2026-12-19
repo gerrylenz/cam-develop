@@ -1488,6 +1488,10 @@ fn show_node(
     // A part of the model: right click removes the model.
     let is_model = state.document.is_some() && state.scene.model_object_ids().contains(&id);
     let mut remove_model = false;
+    // A copy on the plasma sheet: one copy fewer, or none.
+    let is_copy = state.cam.is_part_copy(id);
+    let copies = state.cam.tool_library.machine.plasma.copies.max(1);
+    let mut new_copies: Option<u32> = None;
     let collapse_id = ui.make_persistent_id(("tree_node", id.0));
     let default_open = depth < 2 && has_branch;
     CollapsingState::load_with_default_open(ui.ctx(), collapse_id, default_open)
@@ -1509,6 +1513,18 @@ fn show_node(
             if label.double_clicked() {
                 *select = Some((id, false));
                 *fit_id = Some(id);
+            }
+            if is_copy {
+                label.context_menu(|ui| {
+                    if ui.button(t!("tree.copy.remove")).on_hover_text(t!("tree.copy.remove_tip")).clicked() {
+                        new_copies = Some(copies - 1);
+                        ui.close_menu();
+                    }
+                    if ui.button(t!("tree.copy.remove_all")).on_hover_text(t!("tree.copy.remove_all_tip")).clicked() {
+                        new_copies = Some(1);
+                        ui.close_menu();
+                    }
+                });
             }
             if is_model {
                 label.context_menu(|ui| {
@@ -1560,6 +1576,19 @@ fn show_node(
     if remove_model {
         state.confirm_remove_model = true;
     }
+    if let Some(n) = new_copies {
+        set_copies(state, n);
+    }
+}
+
+/// The number of copies on the plasma sheet changed in the browser: kept,
+/// and the sheet planned again (as „Übernehmen“ in the copies window).
+pub(crate) fn set_copies(state: &mut AppState, n: u32) {
+    let n = n.max(1);
+    state.cam.tool_library.machine.plasma.copies = n;
+    crate::ui::setup_window::library_changed(state);
+    state.plasma_replan = true;
+    state.status = if n == 1 { t!("tree.copy.none_left").into() } else { t!("tree.copy.left", n = n - 1) };
 }
 
 #[cfg(test)]

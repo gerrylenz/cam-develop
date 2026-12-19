@@ -4978,3 +4978,11 @@ delete_error = "Setup „{name}“ nicht gelöscht: {e}"
 [tree.model]
 remove = "Modell löschen…"
 remove_tip = "Entfernt das Modell überall, mit Features, Plan, Bahnen und Rohteil (fragt nach)"
+
+[tree.copy]
+remove = "Kopie löschen"
+remove_tip = "Eine Kopie weniger: die letzte im Raster entfällt, die Tafel wird neu geplant"
+remove_all = "Alle Kopien löschen"
+remove_all_tip = "Nur das Teil selbst bleibt; die Tafel wird neu geplant"
+left = "Kopie gelöscht — noch {n} Kopie(n), Tafel wird neu geplant"
+none_left = "Kopien gelöscht — nur das Teil selbst, Tafel wird neu geplant"
