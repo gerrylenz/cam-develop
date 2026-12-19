@@ -3687,6 +3687,44 @@ fn plasma_copies_are_planned_on_one_sheet() {
     assert!(!s.scene.objects.iter().any(|o| o.kind == crate::scene::ObjectKind::MachiningResult));
 }
 
+/// Reported 2026-12-19: four copies of the plate (R5 corners) with a common
+/// cut lie a kerf apart, not a web; the outline's path cuts each common
+/// edge once and the program passes its check.
+#[test]
+fn plasma_copies_with_round_corners_share_their_cuts() {
+    let (mut s, _dir) = dxf_plate_state(5.0);
+    s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Plasma;
+    let p = &mut s.cam.tool_library.machine.plasma;
+    (p.copies, p.web, p.common_cut) = (4, 6.0, true);
+    let kerf = p.material().map_or(1.0, |m| m.kerf);
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let part = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+    for cmd in ["plan.auto", "plan.toolpaths"] {
+        crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    }
+    assert_eq!(s.cam_engine.operations.len(), 3, "{}", s.status);
+    // The copies a kerf apart (2 × 2).
+    let shift = |o: &crate::scene::object::SceneObject| s.scene.world_matrix(o.id).unwrap().transform_point3(glam::DVec3::ZERO);
+    let part_obj = s.scene.objects.iter().find(|o| matches!(o.kind, crate::scene::ObjectKind::Solid | crate::scene::ObjectKind::Part | crate::scene::ObjectKind::Workpiece) && o.cad_body_id.is_some()).unwrap();
+    let base = shift(part_obj);
+    let mut d: Vec<glam::DVec3> = s.scene.objects.iter().filter(|o| o.kind == crate::scene::ObjectKind::MachiningResult).map(|o| shift(o) - base).collect();
+    d.sort_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap());
+    let (px, py) = (part.size().x + kerf, part.size().y + kerf);
+    let want = [glam::DVec3::new(px, 0.0, 0.0), glam::DVec3::new(0.0, py, 0.0), glam::DVec3::new(px, py, 0.0)];
+    assert!(d.len() == 3 && d.iter().zip(want).all(|(a, b)| a.distance(b) < 0.01), "{d:?} want {want:?}");
+    // The outline: no note about a web, and shorter than four outlines.
+    let outline = s.cam_engine.operations.iter().find(|o| !o.plasma_contour.unwrap().hole).unwrap();
+    let tp = &s.cam.toolpaths[&outline.toolpath_id.unwrap_or_else(|| panic!("no path: {}", s.status))];
+    assert!(!tp.notes.iter().any(|n| n.contains("Steg")), "{:?}", tp.notes);
+    use crate::cam::toolpath::MoveRole;
+    let cut: f64 = tp.points.windows(2).filter(|w| w[1].role == MoveRole::Cut).map(|w| w[0].position.distance(w[1].position)).sum();
+    let perimeter = 2.0 * (part.size().x + part.size().y);
+    assert!(cut < 4.0 * perimeter * 0.85 && cut > 3.0 * perimeter * 0.85, "{cut} for four outlines of {perimeter}");
+    if let Err(e) = crate::app::commands::build_program(&mut s, false) {
+        panic!("{e}");
+    }
+}
+
 /// 2026-12-11: a DXF drawing becomes a plate — an outline with round
 /// corners (polyline bulges), a Ø10 circle and a rectangular cut-out give a
 /// 12 mm plate whose outline is the outer contour, the circle a hole, and

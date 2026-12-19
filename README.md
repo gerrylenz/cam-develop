@@ -386,9 +386,13 @@ anlegen.
   Kopien werden in der Ansicht dort gezeigt, wo sie geschnitten werden.
   - **Mit Steg:** Zwischen den Teilen bleibt ein einstellbarer Steg; jedes
     Teil wird für sich geschnitten.
-  - **Gemeinsamer Schnitt** (nur rechteckige Teile): Nachbarn teilen sich
-    eine Schnittlinie. Erst die Löcher, dann die Trennlinien, zuletzt der
-    Rahmen; das spart Schnittweg und Einstiche.
+  - **Gemeinsamer Schnitt** (Teile mit geraden Kanten an allen vier Seiten,
+    Ecken auch rund oder gefast): Nachbarn liegen einen Schnittspalt
+    auseinander und teilen sich ihre geraden Kanten; das spart Schnittweg und
+    Einstiche. Rechtecke: erst die Löcher, dann die Trennlinien, zuletzt der
+    Rahmen. Andere Teile werden nach den Löchern Teil für Teil umfahren, jede
+    gemeinsame Kante nur einmal; die weiteren Stücke beginnen im schon
+    geschnittenen Spalt, die Restecken zwischen den Teilen fallen heraus.
 - **Teile verschachteln** (Planen → **Tafeln**): Verschiedene Teile aus
   STEP- und DXF-Dateien, je mit Stückzahl, werden nach ihrer Kontur auf Tafeln
   angeordnet.

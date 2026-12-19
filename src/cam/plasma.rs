@@ -984,27 +984,33 @@ impl NestGrid {
 }
 
 /// Where the copies of a part go: the grid from the part's outline corner
-/// `lo`; `common` when they share their cuts (a kerf apart, rectangular
-/// parts with common cuts asked for), else a web apart.
+/// `lo`; `common` when they share their cuts (a kerf apart, common cuts
+/// asked for and the outline straight on all four sides of its box), else a
+/// web apart. `chain`: not a plain rectangle (corners rounded, chamfered or
+/// notched) — the copies are cut one after the other, each without the
+/// pieces an earlier neighbour has cut already.
 #[derive(Debug, Clone, Copy)]
 pub struct NestLayout {
     pub grid: NestGrid,
     pub lo: DVec2,
     pub common: bool,
+    pub chain: bool,
 }
 
 impl NestLayout {
     pub fn of(contours: &[PlateContour], s: &PlasmaSettings, kerf: f64) -> Self {
         let n = s.copies.max(1) as usize;
         let rect = if s.common_cut { rectangular_outline(contours) } else { None };
-        let (lo, hi) = rect.unwrap_or_else(|| {
+        let chain = if s.common_cut && rect.is_none() { straight_sided_outline(contours, kerf) } else { None };
+        let common = rect.or(chain);
+        let (lo, hi) = common.unwrap_or_else(|| {
             contours.iter().filter(|c| !c.is_hole()).fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(a, b), c| {
                 let (l, h) = bounds(&c.points);
                 (a.min(l), b.max(h))
             })
         });
-        let gap = if rect.is_some() { kerf } else { s.web.max(kerf) };
-        Self { grid: NestGrid::for_copies(n, hi - lo, gap), lo, common: rect.is_some() }
+        let gap = if common.is_some() { kerf } else { s.web.max(kerf) };
+        Self { grid: NestGrid::for_copies(n, hi - lo, gap), lo, common: common.is_some(), chain: chain.is_some() }
     }
 
     /// Offsets of the copies after the part itself.
@@ -1042,6 +1048,182 @@ fn rectangular_outline(contours: &[PlateContour]) -> Option<(DVec2, DVec2)> {
     (a > 0.0 && (signed_area(&o.points).abs() - a).abs() <= a * 1e-3).then_some((lo, hi))
 }
 
+/// The part's outline lies on all four sides of its box along straight
+/// pieces, together at least twice the kerf (and 1 mm) a side; between them
+/// it may turn inwards (rounded, chamfered or notched corners, notches in a
+/// side): copies a kerf apart share those pieces.
+fn straight_sided_outline(contours: &[PlateContour], kerf: f64) -> Option<(DVec2, DVec2)> {
+    let mut outlines = contours.iter().filter(|c| !c.is_hole());
+    let o = outlines.next()?;
+    if outlines.next().is_some() {
+        return None;
+    }
+    let (lo, hi) = bounds(&o.points);
+    if (hi - lo).min_element() <= 0.0 {
+        return None;
+    }
+    let least = (2.0 * kerf).max(1.0);
+    let sides = side_runs(&o.points, lo, hi, SIDE_TOL);
+    sides.iter().all(|runs| runs.iter().map(|(a, b)| b - a).sum::<f64>() >= least).then_some((lo, hi))
+}
+
+/// How close to a side of the box a point counts as on it [mm].
+const SIDE_TOL: f64 = 0.01;
+
+/// The pieces of a closed ring on the sides of the box `lo`–`hi`, as
+/// intervals along each side: left and right in Y, bottom and top in X
+/// (order: left, right, bottom, top).
+fn side_runs(ring: &[DVec2], lo: DVec2, hi: DVec2, tol: f64) -> [Vec<(f64, f64)>; 4] {
+    let mut runs: [Vec<(f64, f64)>; 4] = Default::default();
+    for w in ring.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if a.distance(b) < 1e-9 {
+            continue;
+        }
+        let iv = |u: f64, v: f64| (u.min(v), u.max(v));
+        if (a.x - lo.x).abs() <= tol && (b.x - lo.x).abs() <= tol {
+            runs[0].push(iv(a.y, b.y));
+        } else if (a.x - hi.x).abs() <= tol && (b.x - hi.x).abs() <= tol {
+            runs[1].push(iv(a.y, b.y));
+        } else if (a.y - lo.y).abs() <= tol && (b.y - lo.y).abs() <= tol {
+            runs[2].push(iv(a.x, b.x));
+        } else if (a.y - hi.y).abs() <= tol && (b.y - hi.y).abs() <= tol {
+            runs[3].push(iv(a.x, b.x));
+        }
+    }
+    runs
+}
+
+/// Common cuts of copies whose outline is no plain rectangle: the torch
+/// path (the outline half a kerf out) of every copy, row by row; what an
+/// earlier neighbour (left, below) has cut along their common side is left
+/// out. The first copy is one closed cut, led in from the scrap outside the
+/// block; the pieces of the others begin and end in the kerf already cut.
+/// The scrap between four corners falls when its last corner is cut.
+fn chain_cuts(outline: &PlateContour, layout: &NestLayout, n: usize, s: &PlasmaSettings, m: &PlasmaMaterial) -> (Vec<PlasmaCut>, Vec<String>) {
+    let k = m.kerf;
+    let half = 0.5 * k;
+    let mut ring: Vec<(f64, f64)> = outline.points[..outline.points.len() - 1].iter().map(|p| (p.x, p.y)).collect();
+    if signed_area_xy(&ring) < 0.0 {
+        ring.reverse();
+    }
+    let Some(mut path) = crate::cam::toolpath_gen::adaptive::offset(&[ring], half, true)
+        .into_iter()
+        .max_by(|a, b| signed_area_xy(a).abs().total_cmp(&signed_area_xy(b).abs()))
+        .filter(|r| r.len() >= 3)
+        .map(|r| r.into_iter().map(|(x, y)| DVec2::new(x, y)).collect::<Vec<_>>())
+    else {
+        return (Vec::new(), vec![t!("plasma.no_contour").into()]);
+    };
+    // Clockwise: the scrap on the left.
+    if signed_area(&path) > 0.0 {
+        path.reverse();
+    }
+    let grid = layout.grid;
+    let size = grid.pitch - DVec2::splat(k);
+    let (lo, hi) = (layout.lo - DVec2::splat(half), layout.lo + size + DVec2::splat(half));
+    let mut closed = path.clone();
+    closed.push(path[0]);
+    // What the neighbour on the left cut on its right side, and the one
+    // below on its top (the same shape: the same intervals).
+    let [_, right, _, top] = side_runs(&closed, lo, hi, SIDE_TOL);
+    let covered = |iv: &[(f64, f64)], u: f64| iv.iter().any(|(a, b)| u >= a - 1e-9 && u <= b + 1e-9);
+    let mut cuts = Vec::new();
+    let mut notes = Vec::new();
+    for i in 0..n {
+        let d = grid.offset(i);
+        let (c, r) = (i % grid.cols, i / grid.cols);
+        let lo_i = lo + d;
+        if c == 0 && r == 0 {
+            // Leads only outside the other copies' boxes.
+            let others: Vec<(DVec2, DVec2)> = (1..n).map(|j| (lo + grid.offset(j), hi + grid.offset(j))).collect();
+            let free = |p: DVec2, r: f64| others.iter().all(|(a, b)| {
+                let q = p.clamp(*a, *b);
+                q.distance(p) >= r
+            });
+            let ring_i: Vec<DVec2> = path.iter().map(|p| *p + d).collect();
+            match cut_ring(ring_i, false, None, size.max_element(), s, m, Some(&free)) {
+                Ok(cut) => cuts.push(cut),
+                Err(e) => notes.push(e),
+            }
+            continue;
+        }
+        // The ring of this copy, split where an earlier neighbour's piece
+        // begins or ends on the common side.
+        let mut pts: Vec<DVec2> = Vec::new();
+        for w in closed.windows(2) {
+            let (a, b) = (w[0] + d, w[1] + d);
+            pts.push(a);
+            let on_left = c > 0 && (a.x - lo_i.x).abs() <= SIDE_TOL && (b.x - lo_i.x).abs() <= SIDE_TOL;
+            let on_bottom = r > 0 && (a.y - lo_i.y).abs() <= SIDE_TOL && (b.y - lo_i.y).abs() <= SIDE_TOL;
+            let cuts_at: Vec<f64> = if on_left {
+                right.iter().flat_map(|(u, v)| [u + d.y, v + d.y]).filter(|y| (y - a.y) * (y - b.y) < 0.0).collect()
+            } else if on_bottom {
+                top.iter().flat_map(|(u, v)| [u + d.x, v + d.x]).filter(|x| (x - a.x) * (x - b.x) < 0.0).collect()
+            } else {
+                Vec::new()
+            };
+            let mut ts: Vec<f64> = cuts_at
+                .iter()
+                .map(|v| if on_left { (v - a.y) / (b.y - a.y) } else { (v - a.x) / (b.x - a.x) })
+                .collect();
+            ts.sort_by(f64::total_cmp);
+            pts.extend(ts.into_iter().map(|t| a.lerp(b, t)));
+        }
+        let np = pts.len();
+        // Segment j (pts[j] → pts[j+1]) already cut by the neighbour?
+        let done: Vec<bool> = (0..np)
+            .map(|j| {
+                let (a, b) = (pts[j], pts[(j + 1) % np]);
+                let mid = a.lerp(b, 0.5);
+                let left = c > 0
+                    && (a.x - lo_i.x).abs() <= SIDE_TOL
+                    && (b.x - lo_i.x).abs() <= SIDE_TOL
+                    && covered(&right, mid.y - d.y);
+                let bottom = r > 0
+                    && (a.y - lo_i.y).abs() <= SIDE_TOL
+                    && (b.y - lo_i.y).abs() <= SIDE_TOL
+                    && covered(&top, mid.x - d.x);
+                left || bottom
+            })
+            .collect();
+        let Some(first) = (0..np).find(|&j| done[j]) else {
+            notes.push(t!("plasma.no_contour").into());
+            continue;
+        };
+        // The pieces still to cut, from kerf to kerf.
+        let mut piece: Vec<DVec2> = Vec::new();
+        for step in 1..=np {
+            let j = (first + step) % np;
+            if done[j] {
+                if piece.len() >= 2 {
+                    cuts.push(open_cut(std::mem::take(&mut piece), m));
+                }
+                piece.clear();
+                continue;
+            }
+            if piece.is_empty() {
+                piece.push(pts[j]);
+            }
+            piece.push(pts[(j + 1) % np]);
+        }
+        if piece.len() >= 2 {
+            cuts.push(open_cut(piece, m));
+        }
+    }
+    (cuts, notes)
+}
+
+/// An open piece of a common cut: pierced where it begins (in the kerf of
+/// an earlier cut), no leads.
+fn open_cut(mut cut: Vec<DVec2>, m: &PlasmaMaterial) -> PlasmaCut {
+    cut.dedup_by(|a, b| a.distance(*b) < 1e-9);
+    let pierce = cut[0];
+    let close = perimeter(&cut);
+    let (cut, speed) = m.rules.apply(cut, close, m.kerf);
+    PlasmaCut { pierce, cut, speed, overcut: Vec::new(), feed: m.feed, hole: false, small_hole: false }
+}
+
 /// The cuts for `s.copies` copies of the part, of the contours `keep` takes
 /// (the layout of the copies from all of them — the whole part): without
 /// common cuts every copy on its own, `s.web` apart; with them (rectangular
@@ -1076,6 +1258,13 @@ pub fn nest_cuts_of(all_contours: &[PlateContour], keep: &dyn Fn(&PlateContour) 
     notes.extend(more);
     // The outline (lines between the copies and the frame) only when it is cut.
     if !contours.iter().any(|c| !c.is_hole()) {
+        return (cuts, notes);
+    }
+    if layout.chain {
+        let outline = contours.iter().find(|c| !c.is_hole()).expect("outline");
+        let (more_cuts, more) = chain_cuts(outline, &layout, n, s, m);
+        cuts.extend(more_cuts);
+        notes.extend(more);
         return (cuts, notes);
     }
     let (cols, full, rest) = (grid.cols, n / grid.cols, n % grid.cols);
@@ -2287,6 +2476,71 @@ mod tests {
         let web = PlasmaSettings { copies: 5, ..PlasmaSettings::default() };
         let (single, _) = nest_cuts_of(&part, &|_| true, &web, &m);
         assert!(cut_length(&cuts) < cut_length(&single) * 0.8, "{} vs {}", cut_length(&cuts), cut_length(&single));
+    }
+
+    /// A rectangle with rounded corners (radius `r`), counter-clockwise.
+    fn rounded_rect(w: f64, h: f64, r: f64) -> Vec<DVec2> {
+        let mut p = Vec::new();
+        for (c, a0) in [(DVec2::new(w - r, r), -90.0), (DVec2::new(w - r, h - r), 0.0), (DVec2::new(r, h - r), 90.0), (DVec2::new(r, r), 180.0)] {
+            p.extend((0..=9).map(|i| c + r * DVec2::from_angle((a0 + i as f64 * 10.0f64).to_radians())));
+        }
+        p.push(p[0]);
+        p
+    }
+
+    /// Reported 2026-12-19: plates with rounded corners share their straight
+    /// edges too — a kerf apart, every piece of every copy's torch path cut
+    /// once, the later pieces begun in a kerf already cut, the first copy
+    /// led in from the scrap outside the block.
+    #[test]
+    fn rounded_corners_share_their_straight_edges() {
+        let m = PlasmaMaterial::example();
+        let part = plate_contours(&[rounded_rect(120.0, 80.0, 10.0), circle(DVec2::new(30.0, 40.0), 5.0)]);
+        for n in [4u32, 5] {
+            let common = PlasmaSettings { copies: n, common_cut: true, ..PlasmaSettings::default() };
+            let layout = NestLayout::of(&part, &common, m.kerf);
+            assert!(layout.common && layout.chain, "{n}");
+            assert_eq!(layout.grid.pitch, DVec2::new(121.0, 81.0), "a kerf apart");
+            let (cuts, notes) = nest_cuts_of(&part, &|_| true, &common, &m);
+            assert!(notes.is_empty(), "{n}: {notes:?}");
+            let holes = cuts.iter().take_while(|c| c.hole).count();
+            assert_eq!(holes, n as usize, "holes first");
+            let outline = &cuts[holes..];
+            let outlines: Vec<Vec<DVec2>> = (0..n as usize)
+                .map(|i| part.iter().find(|c| !c.is_hole()).unwrap().points.iter().map(|p| *p + layout.grid.offset(i)).collect())
+                .collect();
+            let near = |p: DVec2| outlines.iter().map(|o| dist_to(o, p)).fold(f64::MAX, f64::min);
+            // On the torch path of a copy (half a kerf out), but for the
+            // first copy's leads.
+            for c in &outline[1..] {
+                for p in &c.cut {
+                    assert!((near(*p) - 0.5).abs() < 0.05, "{n}: {p:?} {}", near(*p));
+                    assert!(!outlines.iter().any(|o| contains(o, *p)), "{n}: {p:?} inside a part");
+                }
+            }
+            // The later pieces begin in a kerf already cut.
+            for (i, c) in outline.iter().enumerate().skip(1) {
+                assert!(outline[..i].iter().any(|e| dist_to(&e.cut, c.pierce) < 0.02), "{n}: piece {i} pierced at {:?}", c.pierce);
+            }
+            // The first: pierced outside every copy.
+            let first = &outline[0];
+            assert!(outlines.iter().all(|o| dist_to(o, first.pierce) > 0.9 && !contains(o, first.pierce)), "{n}: {:?}", first.pierce);
+            // Every copy cut all round: each point of its outline has a cut
+            // half a kerf away.
+            for o in &outlines {
+                for w in o.windows(2) {
+                    for t in [0.0, 0.5] {
+                        let p = w[0].lerp(w[1], t);
+                        let d = outline.iter().map(|c| dist_to(&c.cut, p)).fold(f64::MAX, f64::min);
+                        assert!(d < 0.5 + 0.05, "{n}: {p:?} not cut ({d})");
+                    }
+                }
+            }
+            // Shorter than cutting each part on its own.
+            let web = PlasmaSettings { copies: n, web: 1.0, ..PlasmaSettings::default() };
+            let (single, _) = nest_cuts_of(&part, &|_| true, &web, &m);
+            assert!(cut_length(&cuts) < cut_length(&single) * 0.85, "{n}: {} vs {}", cut_length(&cuts), cut_length(&single));
+        }
     }
 
     /// A part that is no rectangle keeps the web, with a note.

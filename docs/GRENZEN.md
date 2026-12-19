@@ -246,8 +246,12 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   Umrisse abgelehnt. Eine STEP-Datei mit mehreren Körpern bleibt als Ganzes zusammen.
 - Die Werte für langsameres Schneiden hängen von der Plasmaquelle ab; ab Werk
   sind diese Regeln aus.
-- Gemeinsamer Schnitt nur bei rechteckigen Teilen; sonst wird mit Steg
-  angeordnet.
+- Gemeinsamer Schnitt beim Vervielfältigen nur bei Teilen mit geraden Kanten
+  an allen vier Seiten (Ecken dürfen rund, gefast oder ausgeklinkt sein);
+  sonst wird mit Steg angeordnet. Bei solchen Teilen, die keine Rechtecke
+  sind, beginnen die weiteren Schnittstücke im schon geschnittenen Spalt
+  (Einstich im Spalt), und die Restecken zwischen vier Teilen fallen
+  heraus.
 - Löcher, die kleiner als der Schnittspalt sind, werden nicht geschnitten.
 - Das Programm ist nur für QtPlasmaC (LinuxCNC). Höhe und THC regelt
   QtPlasmaC; das Programm enthält kein Z. Ausnahme sind Rohre im Tube-Modus

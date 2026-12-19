@@ -380,9 +380,13 @@ be edited, excluded or added by hand in the browser.
   shown in the view where they are cut.
   - **With a web:** an adjustable web stays between the parts; each part is
     cut on its own.
-  - **Common cut** (rectangular parts only): neighbours share one cut line.
-    First the holes, then the dividing lines, last the frame; this saves cut
-    length and pierces.
+  - **Common cut** (parts with straight edges on all four sides, corners
+    also rounded or chamfered): neighbours lie a kerf apart and share their
+    straight edges; this saves cut length and pierces. Rectangles: first the
+    holes, then the dividing lines, last the frame. Other parts are cut part
+    by part after the holes, every common edge once; the further pieces
+    begin in the kerf already cut, the scrap corners between the parts fall
+    out.
 - **Nesting parts** (Plan → **Nest**): different parts from STEP and DXF files,
   each with its number, are laid out on sheets by their outlines.
   - **Find the best layout** tries many layouts for up to 30 seconds and keeps
