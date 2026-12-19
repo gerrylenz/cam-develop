@@ -846,6 +846,9 @@ cancel = "Abbrechen"
 making = "Platte aus {path} wird erzeugt…"
 
 [error_modal]
+remove_model_title = "Modell löschen?"
+remove_model_body = "Das Modell wird überall entfernt: aus der Ansicht und dem Browser, mit {n_features} Features, {n_ops} Operationen, {n_paths} Bahnen, Aufspannungen, Rohteil und Spannbestätigung.\nMaschine, Werkzeuge und Einstellungen bleiben. Die STEP-Datei auf der Festplatte bleibt unverändert."
+remove_model_confirm = "Modell löschen"
 import_error = "Importfehler"
 step_import_failed = "STEP-Import fehlgeschlagen"
 model_kept = "Das zuvor geladene Modell bleibt erhalten."
@@ -1789,6 +1792,7 @@ fixtures_rotate = "Spannmittel gelten als mitdrehend (Futter/Reitstock)"
 no_op_with_path = "keine Operation mit Bahn"
 tapping_unset = "Gewindebohren abgelehnt: unter „Maschine und Achsen“ → „Gewindebohren“ einstellen — Spindelgeber (G33.1) oder Ausgleichsfutter"
 [state]
+model_removed = "Modell gelöscht"
 band_marked = "Mausband: {n} Merkmal(e) markiert, {all} insgesamt"
 band_empty = "Mausband: kein Merkmal liegt ganz im Rahmen"
 ready = "Bereit — STEP öffnen (Projekt → STEP öffnen)"
@@ -4948,3 +4952,7 @@ no_holder = "Standardhalter „{name}“ ist nicht in der Bibliothek: der jetzig
 save_error = "Setup „{name}“ nicht gespeichert: {e}"
 load_error = "Setup „{name}“ nicht geladen: {e}"
 delete_error = "Setup „{name}“ nicht gelöscht: {e}"
+
+[tree.model]
+remove = "Modell löschen…"
+remove_tip = "Entfernt das Modell überall, mit Features, Plan, Bahnen und Rohteil (fragt nach)"

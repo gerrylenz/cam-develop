@@ -846,6 +846,9 @@ cancel = "Cancel"
 making = "Making the plate from {path}…"
 
 [error_modal]
+remove_model_title = "Delete model?"
+remove_model_body = "The model is removed everywhere: from the view and the browser, with {n_features} features, {n_ops} operations, {n_paths} toolpaths, setups, stock and clamping confirmation.\nMachine, tools and settings stay. The STEP file on disk is not changed."
+remove_model_confirm = "Delete model"
 import_error = "Import error"
 step_import_failed = "STEP import failed"
 model_kept = "The previously loaded model is kept."
@@ -1789,6 +1792,7 @@ fixtures_rotate = "Fixtures are assumed to rotate with the part (chuck/tailstock
 no_op_with_path = "no operation with a toolpath"
 tapping_unset = "Tapping refused: set „Tapping“ under „Machine and axes“ — spindle encoder (G33.1) or floating tap holder"
 [state]
+model_removed = "Model deleted"
 band_marked = "Rubber band: {n} feature(s) marked, {all} in all"
 band_empty = "Rubber band: no feature lies wholly inside the frame"
 ready = "Ready — open a STEP (Project → Open STEP)"
@@ -4948,3 +4952,7 @@ no_holder = "Default holder “{name}” is not in the library: the current one 
 save_error = "Setup “{name}” not saved: {e}"
 load_error = "Setup “{name}” not loaded: {e}"
 delete_error = "Setup “{name}” not deleted: {e}"
+
+[tree.model]
+remove = "Delete model…"
+remove_tip = "Removes the model everywhere, with features, plan, toolpaths and stock (asks first)"

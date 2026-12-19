@@ -1485,6 +1485,9 @@ fn show_node(
         return;
     }
 
+    // A part of the model: right click removes the model.
+    let is_model = state.document.is_some() && state.scene.model_object_ids().contains(&id);
+    let mut remove_model = false;
     let collapse_id = ui.make_persistent_id(("tree_node", id.0));
     let default_open = depth < 2 && has_branch;
     CollapsingState::load_with_default_open(ui.ctx(), collapse_id, default_open)
@@ -1506,6 +1509,14 @@ fn show_node(
             if label.double_clicked() {
                 *select = Some((id, false));
                 *fit_id = Some(id);
+            }
+            if is_model {
+                label.context_menu(|ui| {
+                    if ui.button(t!("tree.model.remove")).on_hover_text(t!("tree.model.remove_tip")).clicked() {
+                        remove_model = true;
+                        ui.close_menu();
+                    }
+                });
             }
             if feat_count > 0 {
                 ui.weak(format!("({feat_count})"));
@@ -1546,6 +1557,9 @@ fn show_node(
                 show_feature_children(ui, state, body_id, feat_select, feat_toggle, feat_edit);
             }
         });
+    if remove_model {
+        state.confirm_remove_model = true;
+    }
 }
 
 #[cfg(test)]

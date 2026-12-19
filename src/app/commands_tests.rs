@@ -3644,3 +3644,28 @@ fn no_planning_without_a_stock() {
     assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
     assert!(!s.cam_engine.operations.is_empty(), "{}", s.status);
 }
+
+/// 2026-12-19: „Modell löschen“ (browser) removes the model everywhere:
+/// scene, features, plan, paths and stock; machine and tools stay.
+#[test]
+fn removing_the_model_removes_it_everywhere() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert!(!s.cam_engine.operations.is_empty() && s.cam.stock.is_some());
+    let machine = s.cam.tool_library.machine.clone();
+    s.confirm_remove_model = true;
+    s.remove_model();
+    assert!(!s.confirm_remove_model && s.document.is_none() && s.last_path.is_none());
+    assert!(s.scene.model_object_ids().is_empty());
+    assert!(s.cam_engine.features.is_empty() && s.cam_engine.operations.is_empty() && s.cam_engine.setups.is_empty());
+    assert!(s.cam.toolpaths.is_empty() && s.cam.stock.is_none() && s.cam.stock_object.is_none());
+    assert_eq!(s.cam.tool_library.machine, machine);
+    assert_eq!(s.status, "Modell gelöscht");
+    // Nothing left to plan; a new model can be loaded.
+    assert!(matches!(run(&mut s, "plan.auto").0, Dispatch::Refused(_)));
+    load_gallery(&mut s);
+    assert!(s.document.is_some() && !s.scene.model_object_ids().is_empty());
+}

@@ -87,6 +87,41 @@ pub fn show_rerecognize_confirm(ctx: &egui::Context, state: &mut AppState) {
     }
 }
 
+/// Confirmation before „Modell löschen“ removes the model and all that
+/// belongs to it.
+pub fn show_remove_model_confirm(ctx: &egui::Context, state: &mut AppState) {
+    if !state.confirm_remove_model {
+        return;
+    }
+    let n_features = state.cam_engine.features.len();
+    let n_ops = state.cam_engine.operations.len();
+    let n_paths = state.cam.toolpaths.len();
+    let mut confirm = false;
+    let mut cancel = false;
+    egui::Window::new(t!("error_modal.remove_model_title"))
+        .id(egui::Id::new("remove_model_confirm"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(t!("error_modal.remove_model_body", n_features = n_features, n_ops = n_ops, n_paths = n_paths));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if crate::ui::chrome::icon_button(ui, "delete", t!("error_modal.remove_model_confirm")).clicked() {
+                    confirm = true;
+                }
+                if crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if confirm {
+        state.remove_model();
+    } else if cancel {
+        state.confirm_remove_model = false;
+    }
+}
+
 /// The DXF plate dialog: drawing summary and thickness; under the plasma the
 /// sheet is a line of the cut chart, which loading makes the active one.
 /// `Some(Some(t))` = load with thickness `t`, `Some(None)` = cancelled,

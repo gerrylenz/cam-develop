@@ -2600,6 +2600,7 @@ impl CamApplication {
         );
         error_modal::show(ctx, &mut self.state);
         error_modal::show_rerecognize_confirm(ctx, &mut self.state);
+        error_modal::show_remove_model_confirm(ctx, &mut self.state);
         if let Some(thickness) = error_modal::show_dxf_import(ctx, &mut self.state) {
             if let Some(d) = self.state.dxf_import.take() {
                 if let Some(t) = thickness {

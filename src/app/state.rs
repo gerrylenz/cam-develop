@@ -142,6 +142,8 @@ pub struct AppState {
     /// M52 — „Features neu erkennen“ waits for confirmation because it
     /// discards the existing plan (operations would point to old features).
     pub confirm_rerecognize: bool,
+    /// „Modell löschen“ (browser) waits for confirmation.
+    pub confirm_remove_model: bool,
     /// M56 — open operation dialog (draft copy), shown in the right card.
     pub op_dialog: Option<crate::app::op_dialog::OpDialog>,
     pub tessellation_quality: TessellationQuality,
@@ -253,6 +255,7 @@ impl AppState {
             show_error_modal: false,
             error_title: None,
             confirm_rerecognize: false,
+            confirm_remove_model: false,
             op_dialog: None,
             tessellation_quality: quality,
             tessellation_tolerance: quality.linear_deflection(),
@@ -1234,6 +1237,31 @@ impl AppState {
         self.show_error_modal = false;
         self.error_title = None;
         self.mount_offer = None;
+    }
+
+    /// „Modell löschen“: the model leaves the program everywhere — scene,
+    /// features, setups, operations, toolpaths, stock, clamping. Machine,
+    /// tools and settings stay.
+    pub fn remove_model(&mut self) {
+        self.confirm_remove_model = false;
+        self.op_dialog = None;
+        self.document = None;
+        self.scene = Scene::new();
+        self.removed_stock = None;
+        self.cam.clamping.clear();
+        let _ = self.cam.reset_for_new_document(&mut self.scene);
+        self.cam.part_compare.set_bodies(None);
+        self.stock_origin = None;
+        self.cam_engine.clear();
+        self.cam_engine.workpiece_xy = glam::DVec2::ZERO;
+        self.cam_engine.workpiece_z = 0.0;
+        self.cam.tool_library.machine.plasma.copies = 1;
+        self.last_path = None;
+        self.pending_reimport = None;
+        self.mount_offer = None;
+        self.viewport.fitted_once = false;
+        self.meshes_dirty = true;
+        self.status = t!("state.model_removed").into();
     }
 
     /// A planning notice in the modal (titled, without the import wording).
