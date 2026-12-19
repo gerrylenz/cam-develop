@@ -433,6 +433,13 @@ be edited, excluded or added by hand in the browser.
   written for), axes, work envelope, safety, fixtures, work offset, display
   and checks. Every parameter explains itself in a tooltip
   over its label.
+  - **Setups under a name of your own:** in the window's header, “Save
+    as…” saves the settings of the window (machine with axes, control,
+    travel limits and plasma, default holder, safety, import, display,
+    raster) as `setups/<name>.json` in the data folder. “Load” takes a
+    saved setup over, “Delete” asks first. Not included is what belongs to
+    the part or the project (sacrificial plate, clamping confirmation, WCS
+    origin), nor language and update check.
 - **Command search** (S or Ctrl+K): commands that are not available stay grey
   in the list, with the reason.
 - **Browser:** multiple selection of operations with Ctrl/Shift; enable,

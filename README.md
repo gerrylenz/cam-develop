@@ -441,6 +441,13 @@ anlegen.
   NC-Programm geschrieben wird), Achsen, Arbeitsraum, Sicherheit,
   Spannmitteln, Nullpunkt, Anzeige und Prüfungen. Jeder Parameter erklärt
   sich im Tooltip über seiner Beschriftung.
+  - **Setups unter eigenem Namen:** Im Kopf des Fensters speichert
+    „Speichern unter…“ die Einstellungen des Fensters (Maschine mit Achsen,
+    Steuerung, Verfahrgrenzen und Plasma, Standardhalter, Sicherheit,
+    Import, Ansicht, Raster) als `setups/<Name>.json` im Datenordner.
+    „Laden“ übernimmt ein gespeichertes Setup, „Löschen“ fragt nach. Nicht
+    dabei ist, was zum Teil oder Projekt gehört (Opferplatte,
+    Spannbestätigung, WCS-Nullpunkt), sowie Sprache und Update-Suche.
 - **Befehlssuche** (S oder Strg+K): Nicht verfügbare Befehle bleiben grau in
   der Liste, mit Begründung.
 - **Browser:** Mehrfachauswahl von Operationen mit Strg/Shift; Aktivieren,

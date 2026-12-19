@@ -131,6 +131,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
                 chrome::paint_icon(ui.painter(), r, IconKind::Machine, t.accent);
                 ui.label(egui::RichText::new(t!("setup.title")).strong().size(15.0));
+                ui.add_space(12.0);
+                presets(ui, state);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut search)
@@ -340,6 +342,137 @@ fn post_scripts() -> Vec<Result<crate::cam::nc_post::Script, (String, String)>> 
         *c = Some((Instant::now(), crate::cam::nc_post::list()));
     }
     c.as_ref().map(|(_, l)| l.clone()).unwrap_or_default()
+}
+
+/// The saved setups (cached; `fresh` reads the folder again).
+fn preset_names(fresh: bool) -> Vec<String> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if fresh || c.as_ref().is_none_or(|(t, _)| t.elapsed() > Duration::from_secs(3)) {
+        let names = crate::app::setup_presets::dir().map(|d| crate::app::setup_presets::list(&d)).unwrap_or_default();
+        *c = Some((Instant::now(), names));
+    }
+    c.as_ref().map(|(_, l)| l.clone()).unwrap_or_default()
+}
+
+fn name_edit_id() -> egui::Id {
+    egui::Id::new("setup_preset_name")
+}
+
+/// Header: save the settings of the window under a name, load or delete a
+/// saved setup.
+fn presets(ui: &mut egui::Ui, state: &mut AppState) {
+    use crate::app::setup_presets as sp;
+    let chosen_id = egui::Id::new("setup_preset_chosen");
+    let naming_id = egui::Id::new("setup_preset_naming");
+    let delete_id = egui::Id::new("setup_preset_delete");
+    let mut chosen: String = ui.data(|d| d.get_temp(chosen_id)).unwrap_or_default();
+    let mut naming: Option<String> = ui.data(|d| d.get_temp(naming_id)).unwrap_or(None);
+    let mut confirm_delete: bool = ui.data(|d| d.get_temp(delete_id)).unwrap_or(false);
+    let Some(dir) = sp::dir() else {
+        note(ui, t!("setup.preset.no_folder"));
+        return;
+    };
+    let mut fresh = false;
+    if let Some(name) = naming.as_mut() {
+        // Saving: the name, then save or cancel.
+        let edit = ui.add(egui::TextEdit::singleline(name).id(name_edit_id()).hint_text(t!("setup.preset.name_hint")).desired_width(170.0));
+        let error = sp::name_error(name);
+        let replace = error.is_none() && sp::exists(&dir, name);
+        let label = if replace { t!("setup.preset.replace") } else { t!("setup.preset.save") };
+        let tip = match &error {
+            Some(e) => e.clone(),
+            None if replace => t!("setup.preset.replace_tip", name = name.trim()),
+            None => t!("setup.preset.save_tip", name = name.trim(), dir = dir.display()),
+        };
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let save = chrome::icon_button_enabled(ui, error.is_none(), "save", label).on_hover_text(tip).clicked() || (enter && error.is_none());
+        if save {
+            let n = name.trim().to_string();
+            state.status = match sp::save(&dir, &n, &sp::SetupPreset::of(state)) {
+                Ok(()) => t!("setup.preset.saved", name = n.as_str()),
+                Err(e) => e,
+            };
+            chosen = n;
+            naming = None;
+            fresh = true;
+        } else if chrome::icon_button(ui, "close", t!("setup.preset.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            naming = None;
+        }
+    } else {
+        let names = preset_names(false);
+        if !chosen.is_empty() && !names.contains(&chosen) {
+            chosen.clear();
+        }
+        let before = chosen.clone();
+        egui::ComboBox::from_id_salt("setup_preset_combo")
+            .width(170.0)
+            .selected_text(if chosen.is_empty() { t!("setup.preset.none").to_string() } else { chosen.clone() })
+            .show_ui(ui, |ui| {
+                if names.is_empty() {
+                    ui.label(egui::RichText::new(t!("setup.preset.empty")).weak());
+                }
+                for n in &names {
+                    ui.selectable_value(&mut chosen, n.clone(), n);
+                }
+            })
+            .response
+            .on_hover_text(t!("setup.preset.combo_tip"));
+        if chosen != before {
+            confirm_delete = false;
+        }
+        let any = !chosen.is_empty();
+        if chrome::icon_button_enabled(ui, any, "import", t!("setup.preset.load"))
+            .on_hover_text(t!("setup.preset.load_tip"))
+            .clicked()
+        {
+            state.status = match sp::load(&dir, &chosen) {
+                Ok(p) => {
+                    let notes = p.apply(state);
+                    let done = t!("setup.preset.loaded", name = chosen.as_str());
+                    std::iter::once(done).chain(notes).collect::<Vec<_>>().join(" · ")
+                }
+                Err(e) => e,
+            };
+            confirm_delete = false;
+        }
+        if chrome::icon_button(ui, "save", t!("setup.preset.save_as"))
+            .on_hover_text(t!("setup.preset.save_as_tip"))
+            .clicked()
+        {
+            naming = Some(chosen.clone());
+            ui.memory_mut(|m| m.request_focus(name_edit_id()));
+            confirm_delete = false;
+        }
+        if confirm_delete {
+            if chrome::icon_button(ui, "delete", &t!("setup.preset.delete_sure", name = chosen.as_str())).clicked() {
+                state.status = match sp::delete(&dir, &chosen) {
+                    Ok(()) => t!("setup.preset.deleted", name = chosen.as_str()),
+                    Err(e) => e,
+                };
+                chosen.clear();
+                confirm_delete = false;
+                fresh = true;
+            } else if chrome::icon_button(ui, "close", t!("setup.preset.cancel")).clicked() {
+                confirm_delete = false;
+            }
+        } else if chrome::icon_button_enabled(ui, any, "delete", t!("setup.preset.delete"))
+            .on_hover_text(t!("setup.preset.delete_tip"))
+            .clicked()
+        {
+            confirm_delete = true;
+        }
+    }
+    if fresh {
+        preset_names(true);
+    }
+    ui.data_mut(|d| {
+        d.insert_temp(chosen_id, chosen);
+        d.insert_temp(naming_id, naming);
+        d.insert_temp(delete_id, confirm_delete);
+    });
 }
 
 /// What a post script's control can do, in one line.
