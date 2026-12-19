@@ -1083,9 +1083,49 @@ fn show_about_window(ctx: &egui::Context) {
                 ui.separator();
                 ui.label(t!("toolbar.about_controls"));
                 ui.label(t!("toolbar.about_search"));
+                ui.separator();
+                third_party(ui);
             });
         ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("about_open"), about_open));
     }
+}
+
+/// About: the third-party components and their licenses (as in the README).
+fn third_party(ui: &mut egui::Ui) {
+    let rows = [
+        (t!("toolbar.tp_occt"), t!("toolbar.tp_occt_license"), t!("toolbar.tp_occt_note")),
+        (t!("toolbar.tp_clipper"), "BSL-1.0", t!("toolbar.tp_clipper_note")),
+        (t!("toolbar.tp_fonts"), "OFL-1.1, Ubuntu Font Licence", t!("toolbar.tp_embedded")),
+        (t!("toolbar.tp_icons"), t!("toolbar.tp_icons_license"), t!("toolbar.tp_icons_note")),
+        (t!("toolbar.tp_boa"), t!("toolbar.tp_boa_license"), t!("toolbar.tp_linked")),
+        (t!("toolbar.tp_roots"), "CDLA-Permissive-2.0", t!("toolbar.tp_embedded")),
+        (t!("toolbar.tp_crates"), "MIT, Apache-2.0, Zlib, BSD, ISC, Unicode-3.0, CC0", t!("toolbar.tp_crates_note")),
+    ];
+    egui::CollapsingHeader::new(egui::RichText::new(t!("toolbar.tp_title")).strong())
+        .id_salt("about_third_party")
+        .default_open(false)
+        .show(ui, |ui| {
+            let cell = |ui: &mut egui::Ui, w: f32, text: egui::RichText| {
+                ui.scope(|ui| {
+                    ui.set_max_width(w);
+                    ui.add(egui::Label::new(text).wrap());
+                });
+            };
+            egui::Grid::new("about_third_party_grid").num_columns(3).spacing([14.0, 6.0]).striped(true).show(ui, |ui| {
+                for head in [t!("toolbar.tp_component"), t!("toolbar.tp_license"), t!("toolbar.tp_note")] {
+                    ui.label(egui::RichText::new(head).strong());
+                }
+                ui.end_row();
+                for (name, license, note) in rows {
+                    cell(ui, 260.0, egui::RichText::new(name));
+                    cell(ui, 150.0, egui::RichText::new(license));
+                    cell(ui, 170.0, egui::RichText::new(note).weak());
+                    ui.end_row();
+                }
+            });
+            let readme = format!("https://github.com/{}/blob/main/{}", crate::app::updater::REPO, t!("toolbar.tp_readme_file"));
+            ui.hyperlink_to(t!("toolbar.tp_readme"), readme);
+        });
 }
 
 fn show_shortcuts_window(ctx: &egui::Context) {
