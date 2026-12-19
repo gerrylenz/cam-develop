@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex};
 pub const TOOLS: &str = "tools";
 pub const FIXTURES: &str = "fixtures";
 pub const LANG: &str = "lang";
-pub const FOLDERS: [&str; 3] = [TOOLS, FIXTURES, LANG];
+pub const POSTS: &str = crate::cam::nc_post::POSTS;
+pub const FOLDERS: [&str; 4] = [TOOLS, FIXTURES, LANG, POSTS];
 
 /// The chuck and vise jaw models in [`FIXTURES`].
 pub const CHUCK_FILE: &str = "futter_k11_100.step";

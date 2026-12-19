@@ -284,6 +284,8 @@ pub struct PlasmaSettings {
     pub tube: Option<PlasmaTube>,
     /// The program written for a tube on the rotary axis.
     pub tube_program: TubeProgram,
+    /// Post script of the plasma program (`posts/<name>.js`).
+    pub post: String,
     /// The part is clamped on the rotary axis (set by the session): without
     /// a `tube` it is none the torch can cut.
     #[serde(skip)]
@@ -652,6 +654,7 @@ impl Default for PlasmaSettings {
             torch_len: default_torch_len(),
             tube: None,
             tube_program: TubeProgram::default(),
+            post: crate::cam::nc_post::DEFAULT_PLASMA.into(),
             on_axis: false,
             part_thickness: None,
             contour: None,

@@ -328,17 +328,37 @@ fn chuck_dims_for(own: &str) -> Result<(f64, f64, f64), String> {
     crate::cam::machine::chuck_dims_from_model(&path)
 }
 
-/// What the NC program of a control leaves out or refuses.
-fn controller_note(c: crate::cam::post_dialect::Controller) -> &'static str {
-    use crate::cam::post_dialect::Controller;
-    match c {
-        Controller::LinuxCnc => t!("setup.controller_note_linuxcnc"),
-        Controller::Grbl => t!("setup.controller_note_grbl"),
-        Controller::GrblHal => t!("setup.controller_note_grblhal"),
-        Controller::FluidNc => t!("setup.controller_note_fluidnc"),
-        Controller::Mach3 => t!("setup.controller_note_mach3"),
-        Controller::Mach4 => t!("setup.controller_note_mach4"),
+/// The post scripts of the data folder, read again every few seconds (a
+/// download or an own script shows up without a restart).
+fn post_scripts() -> Vec<Result<crate::cam::nc_post::Script, (String, String)>> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    type Cache = Option<(Instant, Vec<Result<crate::cam::nc_post::Script, (String, String)>>)>;
+    static CACHE: Mutex<Cache> = Mutex::new(None);
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if c.as_ref().is_none_or(|(t, _)| t.elapsed() > Duration::from_secs(3)) {
+        *c = Some((Instant::now(), crate::cam::nc_post::list()));
     }
+    c.as_ref().map(|(_, l)| l.clone()).unwrap_or_default()
+}
+
+/// What a post script's control can do, in one line.
+fn caps_note(c: &crate::cam::nc_post::Capabilities) -> String {
+    let yes_no = |b: bool| if b { t!("setup.post_yes") } else { t!("setup.post_no") };
+    let mut s = t!(
+        "setup.post_caps",
+        m6 = yes_no(c.m6),
+        g43 = yes_no(c.length_offset),
+        cycles = yes_no(c.drill_cycles),
+        arcs = yes_no(c.arcs),
+        tap = yes_no(c.rigid_tapping || c.floating_tapping),
+        rotary = yes_no(c.rotary),
+        sim = yes_no(c.simultaneous)
+    );
+    if c.max_line_length > 0 {
+        s.push_str(&t!("setup.post_line", n = c.max_line_length));
+    }
+    s
 }
 
 fn note(ui: &mut egui::Ui, text: &str) {
@@ -475,16 +495,24 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
         param(ui, "setup.controller");
         ui.vertical(|ui| {
-            use crate::cam::post_dialect::Controller;
-            egui::ComboBox::from_id_salt("setup_controller")
-                .width(260.0)
-                .selected_text(m.controller.label())
-                .show_ui(ui, |ui| {
-                    for c in Controller::ALL {
-                        commit |= ui.selectable_value(&mut m.controller, c, c.label()).changed();
+            let scripts: Vec<_> = post_scripts().into_iter().filter(|x| x.as_ref().map_or(true, |x| !x.caps.plasma)).collect();
+            let current = scripts.iter().flatten().find(|x| x.name == m.post);
+            let shown = current.map_or_else(|| format!("{} ({})", m.post, t!("setup.post_missing")), |x| x.description.clone());
+            egui::ComboBox::from_id_salt("setup_controller").width(260.0).selected_text(shown).show_ui(ui, |ui| {
+                for x in scripts.iter().flatten() {
+                    if ui.selectable_label(m.post == x.name, &x.description).on_hover_text(format!("posts/{}.js", x.name)).clicked() && m.post != x.name {
+                        m.post = x.name.clone();
+                        commit = true;
                     }
-                });
-            note(ui, controller_note(m.controller));
+                }
+            });
+            match current {
+                Some(x) => note(ui, &caps_note(&x.caps)),
+                None => note(ui, &t!("setup.post_not_found", name = &m.post)),
+            }
+            for (n, e) in scripts.iter().filter_map(|x| x.as_ref().err()) {
+                note(ui, &t!("setup.post_broken", name = n, e = e));
+            }
         });
         ui.end_row();
         param(ui, "setup.tool_change");
@@ -1001,6 +1029,26 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         });
         ui.end_row();
     });
+    machine_block(ui, t!("setup.plasma.control"), "setup_plasma_control", |ui| {
+        param(ui, "setup.plasma.post");
+        ui.vertical(|ui| {
+            let scripts: Vec<_> = post_scripts().into_iter().flatten().filter(|x| x.caps.plasma).collect();
+            let current = scripts.iter().find(|x| x.name == s.post);
+            let shown = current.map_or_else(|| format!("{} ({})", s.post, t!("setup.post_missing")), |x| x.description.clone());
+            egui::ComboBox::from_id_salt("setup_plasma_post").width(260.0).selected_text(shown).show_ui(ui, |ui| {
+                for x in &scripts {
+                    if ui.selectable_label(s.post == x.name, &x.description).on_hover_text(format!("posts/{}.js", x.name)).clicked() && s.post != x.name {
+                        s.post = x.name.clone();
+                        edited = true;
+                    }
+                }
+            });
+            if current.is_none() {
+                note(ui, &t!("setup.post_not_found", name = &s.post));
+            }
+        });
+        ui.end_row();
+    });
     machine_block(ui, t!("setup.plasma.tubes"), "setup_plasma_tubes", |ui| {
         use crate::cam::plasma::TubeProgram;
         param(ui, "setup.plasma.tube_program");
@@ -1020,6 +1068,7 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
     // the edit ends.
     let structural = now.plasma.active != before.plasma.active
         || now.plasma.tube_program != before.plasma.tube_program
+        || now.plasma.post != before.plasma.post
         || now.plasma.materials.len() != before.plasma.materials.len();
     if (edited && *now != before) || structural {
         library_changed(state);

@@ -329,20 +329,34 @@ anlegen.
 - **Kreisbögen** (im Maschinenprofil einschaltbar): Kreise, Helices und runde
   Konturen gehen als `G2`/`G3` mit `I J` ins Programm, höchstens 0,007 mm
   neben der geprüften Bahn. Das Programm wird damit deutlich kürzer.
-- **Andere Steuerungen** (Setup → Maschine und Achsen → Steuerung): Grbl 1.1, grblHAL, FluidNC,
-  Mach3 und Mach4. Geprüft wird immer das LinuxCNC-Programm. Danach werden
-  nur Kopf, Werkzeugwechsel, erstes Anfahren, `G64` und Programmende
-  übersetzt (`G91.1` im Kopf, `M30` am Ende, nur ASCII in Kommentaren), die
-  Fahrsätze bleiben gleich. Die übersetzte Datei wird noch einmal gelesen:
-  Jedes Wort muss zur Steuerung gehören, und die Sätze müssen den geprüften
-  gleichen.
+- **Postprozessoren als JavaScript** (Setup → Maschine und Achsen →
+  Steuerung, für Plasma Setup → Plasma → Steuerung): Jede Steuerung ist eine
+  Datei im Ordner `posts` des Datenordners. Mitgeliefert werden
+  `linuxcnc.js`, `grbl.js` (Grbl 1.1), `grblhal.js`, `fluidnc.js`,
+  `mach3.js`, `mach4.js` und `qtplasmac.js`; eigene Dateien erscheinen in der
+  Auswahl, ohne dass das Programm neu gebaut wird.
+  - Das Programm baut und prüft das NC-Programm zuerst in seiner eigenen
+    Form (LinuxCNC-Wörter). Das Skript bekommt es als Folge von Ereignissen
+    (`onRapid`, `onToolChange`, `onDrill`, …) und schreibt daraus das
+    Programm seiner Steuerung. `linuxcnc.js` listet alle Ereignisse.
+  - Die Ausgabe wird zurückgelesen und muss genau dasselbe tun wie das
+    geprüfte Programm: jede Bewegung, jeder Zyklus, jede Verweilzeit und
+    jeder Halt, im selben Nullpunkt, mit demselben Werkzeug, derselben
+    Spindel, Kühlung und demselben Vorschub. Sonst wird der Export
+    gesperrt. Ein Skript darf auf 3 Nachkommastellen runden (0,0005 mm) und
+    Vorschübe ganzzahlig schreiben.
+  - Jedes Skript nennt, was seine Steuerung kann (`capabilities`). Was sie
+    nicht kann, wird vorher abgeschaltet (Bohrzyklen, Kreisbögen) oder mit
+    Grund gesperrt (M6, G43, Gewindebohren, Drehachse, 4-Achs-simultan).
+  - Die Skripte laufen in einer eingebauten JavaScript-Engine ohne Zugriff
+    auf Dateien oder Netz, mit Zeitgrenze.
   - Grbl 1.1 und FluidNC: Werkzeugwechsel von Hand (M0), Bohrungen als
-    G0/G1, höchstens 79 Zeichen je Zeile.
-  - grblHAL: `T… M6` ohne `G43`, Bohrzyklen G81/G83.
-  - Mach3 und Mach4: `T… M6` mit `G43 H…`, Bohrzyklen, Drehachse
-    positioniert, `G64` ohne Toleranz.
-  - Gesperrt, mit Grund: Gewindebohren und 4-Achs-simultan außer bei
-    LinuxCNC, die Drehachse bei der Grbl-Familie, M6 bei Grbl und FluidNC.
+    G0/G1, höchstens 79 Zeichen je Zeile. grblHAL: `T… M6` ohne `G43`,
+    Bohrzyklen G81/G83. Mach3 und Mach4: `T… M6` mit `G43 H…`, Bohrzyklen,
+    Drehachse positioniert, `G64` ohne Toleranz. Gewindebohren und
+    4-Achs-simultan nur mit LinuxCNC.
+  - Fehlt das gewählte Skript im Datenordner, gibt es keinen Export, bis die
+    App-Daten geladen sind (siehe [Daten](#daten)).
 
 ### Plasmaschneiden
 
@@ -559,7 +573,7 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 - **Werkzeugtabelle und Einstellungen:** `~/.config/cam-develop/`
 - **App-Daten** im selben Ordner: `tools` (Werkzeug- und Halterbibliotheken),
   `fixtures` (Futter und Spannbacke als STEP), `lang` (eigene Texte und
-  weitere Sprachen). Beim Start legt das Programm fehlende Ordner an und
+  weitere Sprachen), `posts` (Postprozessoren als JavaScript). Beim Start legt das Programm fehlende Ordner an und
   vergleicht sie mit `appdata/manifest.json`. Mit eingeschalteter
   Update-Suche gilt das Manifest auf GitHub, sonst das eingebaute. Fehlende
   Dateien und neuere Fassungen bietet es zum Download an; jede Datei wird
@@ -575,12 +589,12 @@ Einstellungen über `userdata/` im Repository sichern und zurückspielen.
 | Pfad | Inhalt |
 |---|---|
 | `src/cad` | Open-CASCADE-Anbindung, STEP-Import (eigener Prozess), STL- und DXF-Import, Tessellation |
-| `src/cam` | Features, Planung, Strategien, Bahnen, Abtrag, Prüfungen, Export (`linuxcnc_post.rs`, `nc_program.rs`; andere Steuerungen in `post_dialect.rs`) |
+| `src/cam` | Features, Planung, Strategien, Bahnen, Abtrag, Prüfungen, Export (`linuxcnc_post.rs`, `nc_program.rs`; Postprozessoren, Ereignisse und Rückleser in `nc_post/`) |
 | `src/scene` | Szenengraph, unabhängig von CAD-Kern und Grafik |
 | `src/renderer`, `src/viewport` | wgpu-Darstellung, Kamera, Picking |
 | `src/ui`, `src/app` | Oberfläche (egui), Zustand, Befehle |
 | `lang` | Texte der Oberfläche je Sprache |
-| `appdata` | App-Daten zum Download (`tools`, `fixtures`, `lang`) und ihr Manifest; nach einer Änderung `bash scripts/appdata-manifest.sh` |
+| `appdata` | App-Daten zum Download (`tools`, `fixtures`, `lang`, `posts`) und ihr Manifest; nach einer Änderung `bash scripts/appdata-manifest.sh` |
 
 **Tests:** Open CASCADE ist prozessglobal, deshalb läuft jeder Test in einem
 eigenen Prozess:
@@ -602,7 +616,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 |---|---|
 | Achsen | keine 5 Achsen, keine zweite Drehachse; 4-Achs-simultan nur um die Drehachse (Mantel abtragen, Profil drehfräsen, Abwickeln) |
 | Verfahren | kein Drehen, Erodieren, Biegen |
-| Plasma | keine Fasen und schrägen Schnitte, nur ebene Platten und Ausschnitte in der Wand von runden, Vierkant- und Rechteckrohren; kein Ablängen von Rohren; verschachtelte Teile lassen sich nicht von Hand verschieben; kein Programm für andere Steuerungen als QtPlasmaC |
+| Plasma | keine Fasen und schrägen Schnitte, nur ebene Platten und Ausschnitte in der Wand von runden, Vierkant- und Rechteckrohren; kein Ablängen von Rohren; verschachtelte Teile lassen sich nicht von Hand verschieben; mitgeliefert nur ein Postprozessor für QtPlasmaC |
 | Import | kein IGES, OBJ oder natives CAD-Format; STL nur in Millimetern, feine oder offene Netze nur als Relief von oben; DXF nicht als 3D-Modell, nur als Zeichnung einer Platte |
 | Bahnen | kein 3D-Schlichten mit geneigter Werkzeugachse, kein simultanes 5-Achs-Fräsen |
 | Bohren | kein linksgängiges und kein kegeliges Gewindebohren; Passungen (H7) werden nicht aus STEP gelesen |
@@ -633,6 +647,7 @@ Apache-2.0 (siehe [`assets/SOURCES.md`](assets/SOURCES.md)).
 | [`clipper2-rust`](https://github.com/larsbrubaker/clipper2-rust) (Rust-Port von [Clipper2](https://github.com/PolyClipping/Clipper2)) | BSL-1.0 | Polygon-Offsets |
 | egui-Standardschriften (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | in die Binary eingebettet |
 | Werkzeuge und Farbpalette zum Zeichnen der Icons (in `third_party/`) | MIT oder Apache-2.0 | Lizenztexte im Ordner; die Icons selbst sind eigene Arbeit |
+| [`boa_engine`](https://github.com/boa-dev/boa) (JavaScript-Engine der Postprozessoren) | MIT oder Unlicense | in die Binary gelinkt |
 | Mozilla-Stammzertifikate ([`webpki-roots`](https://github.com/rustls/webpki-roots), für die Update-Suche) | CDLA-Permissive-2.0 | in die Binary eingebettet |
 | übrige Rust-Crates (egui, wgpu, glam, serde, spade, …) | MIT, Apache-2.0, Zlib, BSD, ISC, Unicode-3.0, CC0 | vollständige Liste über `Cargo.lock` |
 

@@ -2731,6 +2731,7 @@ fn linuxcnc_post_for(
     prep: &crate::cam::export_fidelity::PreparedExport,
     frame: &crate::cam::wcs::WcsFrame,
     tool: Option<&crate::cam::tool::CuttingToolSpec>,
+    script: &crate::cam::nc_post::Script,
 ) -> Result<crate::cam::linuxcnc_post::LinuxCncPost, String> {
     let tool = tool.ok_or(t!("commands.export.no_tool_bound"))?;
     let axis = state
@@ -2768,15 +2769,25 @@ fn linuxcnc_post_for(
     // Gewindebohren: only when the machine profile says how (encoder or
     // floating holder).
     let tap = (tool.kind == crate::cam::tool::ToolKind::Tap).then_some((state.cam.tool_library.machine.tapping, tool.thread_pitch));
-    let control = state.cam.tool_library.machine.controller;
-    if tap.is_some() && !control.has_tapping() {
-        return Err(t!("post_dialect.no_tapping", c = control.label()));
-    }
-    if prep.world_toolpath().is_simultaneous() && !control.has_simultaneous() {
-        return Err(t!("post_dialect.no_simultaneous", c = control.label()));
-    }
     if tap.is_some_and(|(m, _)| m == crate::cam::tapping::TappingMode::Unset) {
         return Err(t!("commands.export.tapping_unset").into());
+    }
+    // What the control's post script cannot write.
+    let machine = &state.cam.tool_library.machine;
+    let (caps, control) = (&script.caps, script.description.as_str());
+    match tap.map(|(m, _)| m) {
+        Some(crate::cam::tapping::TappingMode::Rigid) if !caps.rigid_tapping => return Err(t!("nc_post.no_rigid_tapping", c = control)),
+        Some(crate::cam::tapping::TappingMode::Floating) if !caps.floating_tapping => return Err(t!("nc_post.no_floating_tapping", c = control)),
+        _ => {}
+    }
+    if prep.world_toolpath().is_simultaneous() && !caps.simultaneous {
+        return Err(t!("nc_post.no_simultaneous", c = control));
+    }
+    match machine.tool_change {
+        crate::cam::tool_library::ToolChangeMode::ManualTouchOff if !caps.manual_tool_change => return Err(t!("nc_post.no_manual", c = control)),
+        crate::cam::tool_library::ToolChangeMode::M6ToolTable if !caps.m6 => return Err(t!("nc_post.no_m6", c = control)),
+        crate::cam::tool_library::ToolChangeMode::M6ToolTable if machine.m6_g43 && !caps.length_offset => return Err(t!("nc_post.no_g43", c = control)),
+        _ => {}
     }
     let number = tool.pocket.map_or(String::new(), |n| format!("T{n} "));
     let mount = tool.mount.as_ref().map_or(String::new(), |m| {
@@ -2790,9 +2801,9 @@ fn linuxcnc_post_for(
         g43: state.cam.tool_library.machine.m6_g43,
         tool_number: tool.pocket,
         tapping: tap,
-        // A control without drilling cycles gets the moves.
-        drill_cycles: state.cam.tool_library.machine.drill_cycles && control.has_cycles() && tool.kind.is_drill(),
-        arcs: state.cam.tool_library.machine.arcs,
+        // A control without drilling cycles or arcs gets the moves.
+        drill_cycles: machine.drill_cycles && caps.drill_cycles && tool.kind.is_drill(),
+        arcs: machine.arcs && caps.arcs,
     })
 }
 
@@ -3276,24 +3287,23 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                         machine_axis_ok,
                         bound_tool.as_ref(),
                     ) {
-                        Ok((prep, permit)) => linuxcnc_post_for(
-                            state,
-                            id,
-                            &prep,
-                            &requested,
-                            bound_tool.as_ref(),
-                        )
-                        .map_err(crate::cam::toolpath_export::ToolpathExportError::Safety)
-                        .and_then(|post| {
-                            crate::cam::toolpath_export::save_prepared_export_in_slot(
-                                &out,
-                                &prep,
-                                &permit,
-                                slot,
-                                Some(&post),
-                                Some(&dialect_of(&state.cam.tool_library.machine)),
-                            )
-                        }),
+                        Ok((prep, permit)) => post_script(state)
+                            .and_then(|script| {
+                                let post = linuxcnc_post_for(state, id, &prep, &requested, bound_tool.as_ref(), &script)?;
+                                let info = program_info(state, vec![section_info(&tp.name, bound_tool.as_ref(), slot, None)]);
+                                Ok((post, script, info))
+                            })
+                            .map_err(crate::cam::toolpath_export::ToolpathExportError::Safety)
+                            .and_then(|(post, script, info)| {
+                                crate::cam::toolpath_export::save_prepared_export_in_slot(
+                                    &out,
+                                    &prep,
+                                    &permit,
+                                    slot,
+                                    Some(&post),
+                                    Some((&script, &info)),
+                                )
+                            }),
                         Err(e) => {
                             Err(crate::cam::toolpath_export::ToolpathExportError::Refused(e))
                         }
@@ -3448,7 +3458,12 @@ fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String
     if rotary.is_none() && paths.iter().any(|tp| tp.is_simultaneous()) {
         return Err(t!("nc.rotary_no_axis").into());
     }
-    Ok(crate::cam::plasma::qtplasmac_program(&refs, &m, |p| frame.world_to_wcs(p), &title, rotary))
+    let checked = crate::cam::plasma::qtplasmac_program(&refs, &m, |p| frame.world_to_wcs(p), &title, rotary);
+    // Written by the plasma post script, read back and compared.
+    let script = post_script(state)?;
+    let mut info = program_info(state, Vec::new());
+    (info.clamp, info.unclamp) = (String::new(), String::new());
+    crate::cam::nc_post::post(&script, &checked, &info)
 }
 
 /// Enabled operations the NC program leaves out because they have no path
@@ -3549,6 +3564,8 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
     let selected = state.cam_engine.selected_setup;
     let order: Vec<_> = state.cam_engine.operation_order.clone();
     let mut sections = Vec::new();
+    let mut infos = Vec::new();
+    let script = post_script(state)?;
     let mut confirmations: Vec<String> = Vec::new();
     for oid in order {
         let Some(op) = state.cam_engine.operation(oid).cloned() else { continue };
@@ -3600,7 +3617,7 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
             }
         }
         let (prep, permit) = resolve_toolbar_prepared_export(state, id, &tp, &frame, true, Some(&tool)).map_err(named)?;
-        let post = linuxcnc_post_for(state, id, &prep, &frame, Some(&tool)).map_err(named)?;
+        let post = linuxcnc_post_for(state, id, &prep, &frame, Some(&tool), &script).map_err(named)?;
         let text = crate::cam::toolpath_export::checked_export_text(&prep, &permit, Some(slot), Some(&post))
             .map_err(|e| named(e.to_string()))?;
         for c in permit.confirmations() {
@@ -3643,9 +3660,14 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
             simultaneous,
             tool: tool.pocket,
         });
+        let at = sections.last().and_then(|s| s.rotary);
+        infos.push(section_info(&op.name, Some(&tool), Some(slot), at));
     }
     if sections.is_empty() {
         return Err(t!("commands.export.no_op_with_path").into());
+    }
+    if !script.caps.rotary && sections.iter().any(|s| s.rotary.is_some()) {
+        return Err(t!("nc_post.no_rotary", c = script.description.as_str()));
     }
     let frame = ProgramFrame {
         retract_g53_z: machine.retract_g53_z,
@@ -3669,13 +3691,62 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
     for c in &confirmations {
         head.push_str(&format!("({})\n", crate::cam::export_fidelity::comment_text(c)));
     }
-    // The checked LinuxCNC program in the control's dialect (re-read there).
-    crate::cam::post_dialect::translate(&format!("{head}{text}"), &dialect_of(&machine))
+    // Written by the control's post script, read back and compared.
+    let info = program_info(state, infos);
+    crate::cam::nc_post::post(&script, &format!("{head}{text}"), &info)
 }
 
-/// The control of the machine profile, with its rotary clamp codes.
-fn dialect_of(m: &crate::cam::tool_library::MachineProfile) -> crate::cam::post_dialect::Dialect<'_> {
-    crate::cam::post_dialect::Dialect { controller: m.controller, clamp: &m.rotary_clamp, unclamp: &m.rotary_unclamp }
+/// The post script of the machine profile (data folder `posts`): the
+/// milling one, or the plasma one on a plasma cutter.
+fn post_script(state: &AppState) -> Result<crate::cam::nc_post::Script, String> {
+    let m = &state.cam.tool_library.machine;
+    let plasma = state.cam.is_plasma();
+    let s = crate::cam::nc_post::load(if plasma { &m.plasma.post } else { &m.post })?;
+    if s.caps.plasma != plasma {
+        return Err(if plasma {
+            t!("nc_post.not_plasma", name = s.description.as_str())
+        } else {
+            t!("nc_post.not_milling", name = s.description.as_str())
+        });
+    }
+    Ok(s)
+}
+
+/// One operation as the post script sees it.
+fn section_info(
+    title: &str,
+    tool: Option<&crate::cam::tool::CuttingToolSpec>,
+    slot: Option<crate::cam::wcs::WcsSlot>,
+    rotary: Option<f64>,
+) -> crate::cam::nc_post::SectionInfo {
+    crate::cam::nc_post::SectionInfo {
+        title: title.to_string(),
+        tool: tool.map(|t| crate::cam::nc_post::ToolInfo {
+            number: t.pocket,
+            name: t.name.clone(),
+            kind: format!("{:?}", t.kind),
+            diameter: t.diameter,
+        }),
+        work_offset: slot.map_or(1, |s| s.index() as u32 + 1),
+        rotary,
+    }
+}
+
+/// The program as the post script sees it.
+fn program_info(state: &AppState, sections: Vec<crate::cam::nc_post::SectionInfo>) -> crate::cam::nc_post::ProgramInfo {
+    use crate::cam::machine_kinematics::RotaryConfig;
+    let m = &state.cam.tool_library.machine;
+    crate::cam::nc_post::ProgramInfo {
+        machine: m.name.clone(),
+        retract_z: m.retract_g53_z,
+        rotary_axis: match state.cam_engine.machine_kinematics.rotary {
+            RotaryConfig::Configured(a) => Some(a.name.label().to_string()),
+            _ => None,
+        },
+        clamp: m.rotary_clamp.clone(),
+        unclamp: m.rotary_unclamp.clone(),
+        sections,
+    }
 }
 
 pub(crate) fn stock_aabb_from_model(state: &AppState) -> Option<Aabb> {

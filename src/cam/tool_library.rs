@@ -169,9 +169,10 @@ pub struct MachineProfile {
     /// catalog's assumption (no source found; accepted 2026-12-04).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spindle_flange: Option<MeasuredFlange>,
-    /// NC program: the control it is written for.
-    #[serde(default)]
-    pub controller: crate::cam::post_dialect::Controller,
+    /// NC program: the post script it is written with (`posts/<name>.js`
+    /// in the data folder).
+    #[serde(default = "default_post", alias = "controller", deserialize_with = "post_name")]
+    pub post: String,
     /// NC program: how a tool change is written.
     #[serde(default)]
     pub tool_change: ToolChangeMode,
@@ -223,6 +224,23 @@ pub struct MeasuredFlange {
     /// Gauge line (spindle face) → back face of the flange.
     #[serde(default)]
     pub standoff: f64,
+}
+
+fn default_post() -> String {
+    crate::cam::nc_post::DEFAULT.into()
+}
+
+/// A post script's name; also the controls of the former built-in
+/// dialects (`linux_cnc`, `grbl_hal`, `fluid_nc`).
+fn post_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    Ok(match s.as_str() {
+        "linux_cnc" => "linuxcnc".into(),
+        "grbl_hal" => "grblhal".into(),
+        "fluid_nc" => "fluidnc".into(),
+        "" => default_post(),
+        _ => s,
+    })
 }
 
 fn default_m6_g43() -> bool {
@@ -305,8 +323,8 @@ struct MachineProfileFile {
     spindle_housing_len: f64,
     #[serde(default)]
     spindle_flange: Option<MeasuredFlange>,
-    #[serde(default)]
-    controller: crate::cam::post_dialect::Controller,
+    #[serde(default = "default_post", alias = "controller", deserialize_with = "post_name")]
+    post: String,
     #[serde(default)]
     tool_change: ToolChangeMode,
     #[serde(default = "default_m6_g43")]
@@ -355,7 +373,7 @@ impl From<MachineProfileFile> for MachineProfile {
             spindle_nose_len: f.spindle_nose_len,
             spindle_housing_len: f.spindle_housing_len,
             spindle_flange: f.spindle_flange,
-            controller: f.controller,
+            post: f.post,
             tool_change: f.tool_change,
             m6_g43: f.m6_g43,
             work_envelope: f.work_envelope,
@@ -444,7 +462,7 @@ impl Default for MachineProfile {
             spindle_nose_len: default_nose_len(),
             spindle_housing_len: default_housing_len(),
             spindle_flange: None,
-            controller: Default::default(),
+            post: default_post(),
             tool_change: ToolChangeMode::default(),
             m6_g43: true,
             work_envelope: None,

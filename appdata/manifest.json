@@ -24,6 +24,41 @@
       "path": "fixtures/spannbacke.step",
       "sha256": "bb4a2fe7ea0e0a98e431b444b6d30a4323fc9921db38decb1d24839329c1ad1c",
       "size": 172211
+    },
+    {
+      "path": "posts/fluidnc.js",
+      "sha256": "09fc74ca1f930b9ecff6e9f15c3aace6c40e60d7fee1908d4404de155de4e14f",
+      "size": 2751
+    },
+    {
+      "path": "posts/grbl.js",
+      "sha256": "ba409b69b8b24e3bca4652b6b1d1b01ec427e504ebc3c36c29ac84a843b66c92",
+      "size": 2771
+    },
+    {
+      "path": "posts/grblhal.js",
+      "sha256": "3e867216d9f69a887a490739f26df57072948fcbf8f68c2c4f07d46298e33717",
+      "size": 2734
+    },
+    {
+      "path": "posts/linuxcnc.js",
+      "sha256": "8b82c8346d23e6d3802c93406852b4bba5706bebc46c620a5f21cd91e34ee6d3",
+      "size": 3330
+    },
+    {
+      "path": "posts/mach3.js",
+      "sha256": "e66547118f24aa78f0e1cbc6df18134ac7bfd211fb0572b4596c94c4db31c4a7",
+      "size": 2788
+    },
+    {
+      "path": "posts/mach4.js",
+      "sha256": "e8aedb0f6b1b0fe5cece87424e90feee51797a43844f87d2d99e0b3cf908587e",
+      "size": 2715
+    },
+    {
+      "path": "posts/qtplasmac.js",
+      "sha256": "ee382d3024461c05f3eb91ad78c3b8aeb703c3a92ababf2d298e9525ef4b4903",
+      "size": 1886
     }
   ]
 }

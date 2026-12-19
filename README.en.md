@@ -326,20 +326,33 @@ be edited, excluded or added by hand in the browser.
 - **Arcs** (switched on in the machine profile): circles, helices and round
   outlines go into the program as `G2`/`G3` with `I J`, at most 0.007 mm off
   the checked path. The program gets much shorter.
-- **Other controls** (Setup → Machine and axes → Control): Grbl 1.1, grblHAL, FluidNC, Mach3
-  and Mach4. The LinuxCNC program is always the one checked. Afterwards only
-  the header, tool change, first approach, `G64` and program end are
-  translated (`G91.1` in the header, `M30` at the end, ASCII only in
-  comments); the moves stay the same. The translated file is read once more:
-  every word must belong to the control, and the blocks must equal the
-  checked ones.
+- **Post processors as JavaScript** (Setup → Machine and axes → Control,
+  for plasma Setup → Plasma → Control): each control is a file in the
+  `posts` folder of the data folder. Shipped are `linuxcnc.js`, `grbl.js`
+  (Grbl 1.1), `grblhal.js`, `fluidnc.js`, `mach3.js`, `mach4.js` and
+  `qtplasmac.js`; own files show up in the choice without rebuilding the
+  program.
+  - The program first builds and checks the NC program in its own form
+    (LinuxCNC words). The script gets it as a sequence of events
+    (`onRapid`, `onToolChange`, `onDrill`, …) and writes the program of its
+    control from them. `linuxcnc.js` lists every event.
+  - The output is read back and must do exactly what the checked program
+    does: every move, cycle, dwell and stop, in the same work offset, with
+    the same tool, spindle, coolant and feed. Otherwise the export is
+    refused. A script may round to 3 decimals (0.0005 mm) and write whole
+    feeds.
+  - Each script states what its control can do (`capabilities`). What it
+    cannot do is switched off beforehand (drilling cycles, arcs) or refused
+    with the reason (M6, G43, tapping, rotary axis, simultaneous 4-axis).
+  - The scripts run in a built-in JavaScript engine without access to files
+    or network, with a time limit.
   - Grbl 1.1 and FluidNC: tool change by hand (M0), holes as G0/G1, at most
-    79 characters a line.
-  - grblHAL: `T… M6` without `G43`, drilling cycles G81/G83.
-  - Mach3 and Mach4: `T… M6` with `G43 H…`, drilling cycles, positioned
-    rotary axis, `G64` without tolerance.
-  - Refused, with the reason: tapping and simultaneous 4-axis except on
-    LinuxCNC, the rotary axis on the Grbl family, M6 on Grbl and FluidNC.
+    79 characters a line. grblHAL: `T… M6` without `G43`, drilling cycles
+    G81/G83. Mach3 and Mach4: `T… M6` with `G43 H…`, drilling cycles,
+    positioned rotary axis, `G64` without tolerance. Tapping and
+    simultaneous 4-axis with LinuxCNC only.
+  - If the chosen script is missing in the data folder, there is no export
+    until the app data are loaded (see [Data](#data)).
 
 ### Plasma cutting
 
@@ -550,7 +563,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 - **Tool table and settings:** `~/.config/cam-develop/`
 - **App data** in the same folder: `tools` (tool and holder libraries),
   `fixtures` (chuck and vise jaw as STEP), `lang` (own texts and further
-  languages). At start the program makes missing folders and compares them
+  languages), `posts` (post processors as JavaScript). At start the program makes missing folders and compares them
   with `appdata/manifest.json`: with the update check on, the manifest on
   GitHub, else the built-in one. Missing files and newer versions are
   offered for download; each file is checked against its SHA-256. A file is
@@ -566,12 +579,12 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 | Path | Contents |
 |---|---|
 | `src/cad` | Open CASCADE binding, STEP import (separate process), STL and DXF import, tessellation |
-| `src/cam` | features, planning, strategies, toolpaths, material removal, checks, export (`linuxcnc_post.rs`, `nc_program.rs`; other controls in `post_dialect.rs`) |
+| `src/cam` | features, planning, strategies, toolpaths, material removal, checks, export (`linuxcnc_post.rs`, `nc_program.rs`; post processors, events and read-back in `nc_post/`) |
 | `src/scene` | scene graph, independent of CAD kernel and graphics |
 | `src/renderer`, `src/viewport` | wgpu rendering, camera, picking |
 | `src/ui`, `src/app` | user interface (egui), state, commands |
 | `lang` | user interface texts per language |
-| `appdata` | app data for download (`tools`, `fixtures`, `lang`) and its manifest; after a change run `bash scripts/appdata-manifest.sh` |
+| `appdata` | app data for download (`tools`, `fixtures`, `lang`, `posts`) and its manifest; after a change run `bash scripts/appdata-manifest.sh` |
 
 **Tests:** Open CASCADE is process-global, so every test runs in its own
 process:
@@ -593,7 +606,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 |---|---|
 | Axes | no 5-axis machining, no second rotary axis; simultaneous 4-axis only about the rotary axis (mantle clearing, profile turning, wrapping) |
 | Processes | no turning, EDM, bending |
-| Plasma | no bevels or angled cuts, only flat plates and openings in the wall of round, square and rectangular tubes; no cutting tubes to length; nested parts cannot be moved by hand; no program for controls other than QtPlasmaC |
+| Plasma | no bevels or angled cuts, only flat plates and openings in the wall of round, square and rectangular tubes; no cutting tubes to length; nested parts cannot be moved by hand; only a post processor for QtPlasmaC shipped |
 | Import | no IGES, OBJ or native CAD format; STL only in millimetres, fine or open meshes only as a relief from above; DXF not as a 3D model, only as the drawing of a plate |
 | Toolpaths | no 3D finishing with a tilted tool axis, no simultaneous 5-axis milling |
 | Drilling | no left-hand and no tapered tapping; fits (H7) are not read from STEP |
@@ -624,6 +637,7 @@ Apache-2.0 (see [`assets/SOURCES.md`](assets/SOURCES.md)).
 | [`clipper2-rust`](https://github.com/larsbrubaker/clipper2-rust) (Rust port of [Clipper2](https://github.com/PolyClipping/Clipper2)) | BSL-1.0 | polygon offsets |
 | egui default fonts (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | embedded in the binary |
 | tools and colour palette for drawing the icons (in `third_party/`) | MIT or Apache-2.0 | license texts in the folder; the icons themselves are original work |
+| [`boa_engine`](https://github.com/boa-dev/boa) (JavaScript engine of the post processors) | MIT or Unlicense | linked into the binary |
 | Mozilla root certificates ([`webpki-roots`](https://github.com/rustls/webpki-roots), for the update check) | CDLA-Permissive-2.0 | embedded in the binary |
 | other Rust crates (egui, wgpu, glam, serde, spade, …) | MIT, Apache-2.0, Zlib, BSD, ISC, Unicode-3.0, CC0 | full list via `Cargo.lock` |
 

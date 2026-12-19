@@ -36,6 +36,8 @@ toml = { version = "1", default-features = false, features = ["parse", "serde"] 
 # Update check and download from the GitHub releases (rustls, no OpenSSL).
 ureq = "3"
 sha2 = "0.10"
+# Post processors as JavaScript (data folder `posts`; MIT OR Unlicense).
+boa_engine = "0.21"
 
 [patch.crates-io]
 # Fork of bschwind/opencascade-rs that builds against OCCT 8 (and 7.8).

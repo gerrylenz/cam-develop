@@ -972,12 +972,11 @@ fn nc_program_export() {
     assert!(s.status.contains("Achsgrenzen"), "{}", s.status);
 }
 
-/// 2026-12-19: other controls (NC dialects). The
-/// program and the single export are the checked LinuxCNC text with the
-/// frame translated; what a control cannot do is refused by name.
+/// 2026-12-19: other controls: post scripts in the data folder. The
+/// program and the single export are written by the script, read back and
+/// compared; what a control cannot do is refused by name.
 #[test]
 fn nc_export_for_other_controls() {
-    use crate::cam::post_dialect::Controller;
     use crate::cam::tool_library::ToolChangeMode;
     let mut s = state_with_path(HARMLESS);
     s.cam.tools.get_mut(&ToolId(9_101)).unwrap().pocket = Some(7);
@@ -990,22 +989,22 @@ fn nc_export_for_other_controls() {
     };
     let linuxcnc = run(&mut s, "export.program").unwrap_or_else(|| panic!("{}", s.status));
     let moves = |t: &str| t.lines().filter(|l| l.starts_with("G0 X") || l.starts_with("G1 X") || l.starts_with("G2 ") || l.starts_with("G3 ")).map(String::from).collect::<Vec<_>>();
-    for c in [Controller::Grbl, Controller::GrblHal, Controller::FluidNc, Controller::Mach3, Controller::Mach4] {
-        s.cam.tool_library.machine.controller = c;
-        let prog = run(&mut s, "export.program").unwrap_or_else(|| panic!("{c:?}: {}", s.status));
-        assert_eq!(moves(&prog), moves(&linuxcnc), "{c:?}");
-        assert!(prog.ends_with("M30\n") && !prog.contains("#5422") && prog.contains("G91.1\n"), "{c:?}: {prog}");
-        assert_eq!(prog.contains("G64"), matches!(c, Controller::Mach3 | Controller::Mach4), "{c:?}: {prog}");
-        let single = run(&mut s, "export.wcs").unwrap_or_else(|| panic!("{c:?}: {}", s.status));
-        assert!(single.ends_with("M30\n") && !single.contains("o100"), "{c:?}: {single}");
+    for c in ["grbl", "grblhal", "fluidnc", "mach3", "mach4"] {
+        s.cam.tool_library.machine.post = c.into();
+        let prog = run(&mut s, "export.program").unwrap_or_else(|| panic!("{c}: {}", s.status));
+        assert_eq!(moves(&prog), moves(&linuxcnc), "{c}");
+        assert!(prog.ends_with("M30\n") && !prog.contains("#5422") && prog.contains("G91.1\n"), "{c}: {prog}");
+        assert_eq!(prog.contains("G64"), c.starts_with("mach"), "{c}: {prog}");
+        let single = run(&mut s, "export.wcs").unwrap_or_else(|| panic!("{c}: {}", s.status));
+        assert!(single.ends_with("M30\n") && !single.contains("o100"), "{c}: {single}");
         // M6: Grbl and FluidNC refuse it, grblHAL asks for G43 off.
         s.cam.tool_library.machine.tool_change = ToolChangeMode::M6ToolTable;
         match c {
-            Controller::Grbl | Controller::FluidNc => {
+            "grbl" | "fluidnc" => {
                 assert!(run(&mut s, "export.program").is_none());
-                assert!(s.status.contains("M6"), "{c:?}: {}", s.status);
+                assert!(s.status.contains("M6"), "{c}: {}", s.status);
             }
-            Controller::GrblHal => {
+            "grblhal" => {
                 assert!(run(&mut s, "export.program").is_none());
                 assert!(s.status.contains("G43"), "{}", s.status);
                 s.cam.tool_library.machine.m6_g43 = false;
@@ -1014,12 +1013,16 @@ fn nc_export_for_other_controls() {
                 s.cam.tool_library.machine.m6_g43 = true;
             }
             _ => {
-                let p = run(&mut s, "export.program").unwrap_or_else(|| panic!("{c:?}: {}", s.status));
-                assert!(p.contains("T7 M6\nG43 H7\n"), "{c:?}: {p}");
+                let p = run(&mut s, "export.program").unwrap_or_else(|| panic!("{c}: {}", s.status));
+                assert!(p.contains("T7 M6\nG43 H7\n"), "{c}: {p}");
             }
         }
         s.cam.tool_library.machine.tool_change = ToolChangeMode::ManualTouchOff;
     }
+    // A script that is not there: refused by name.
+    s.cam.tool_library.machine.post = "gibt_es_nicht".into();
+    assert!(run(&mut s, "export.program").is_none());
+    assert!(s.status.contains("gibt_es_nicht"), "{}", s.status);
 }
 
 /// Header, comments and work offset of the written file.

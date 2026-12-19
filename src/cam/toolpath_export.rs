@@ -167,13 +167,13 @@ pub fn save_prepared_export_in_slot(
     permit: &ExportSafetyPermit,
     slot: Option<crate::cam::wcs::WcsSlot>,
     post: Option<&crate::cam::linuxcnc_post::LinuxCncPost>,
-    dialect: Option<&crate::cam::post_dialect::Dialect>,
+    script: Option<(&crate::cam::nc_post::Script, &crate::cam::nc_post::ProgramInfo)>,
 ) -> Result<(), ToolpathExportError> {
     let text = checked_export_text(prep, permit, slot, post)?;
     let mut text = with_confirmations(&text, permit);
-    // The checked LinuxCNC text in the control's dialect (re-read there).
-    if let Some(d) = dialect {
-        text = crate::cam::post_dialect::translate(&text, d).map_err(ToolpathExportError::Safety)?;
+    // Written by the control's post script, read back and compared.
+    if let Some((script, info)) = script {
+        text = crate::cam::nc_post::post(script, &text, info).map_err(ToolpathExportError::Safety)?;
     }
     write_gcode_atomic(path, &text)
 }

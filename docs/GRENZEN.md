@@ -184,12 +184,17 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 ## NC-Export
 
-- **LinuxCNC, Grbl 1.1, grblHAL, FluidNC, Mach3 und Mach4.** Kein
-  Postprozessor für Fanuc, Heidenhain, Siemens oder andere Steuerungen. Für
-  die anderen Steuerungen wird das geprüfte LinuxCNC-Programm übersetzt.
-  Gewindebohren und 4-Achs-simultan gibt es nur für LinuxCNC, die Drehachse
-  nicht für die Grbl-Familie und M6 nicht für Grbl und FluidNC. Keiner der
-  Dialekte ist bisher an einer Maschine erprobt.
+- **Postprozessoren als JavaScript** im Datenordner (`posts`): mitgeliefert
+  LinuxCNC, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4 und QtPlasmaC; kein
+  Skript für Fanuc, Heidenhain oder Siemens. Gewindebohren und
+  4-Achs-simultan gibt es nur für LinuxCNC, die Drehachse nicht für die
+  Grbl-Familie und M6 nicht für Grbl und FluidNC. Die Ausgabe eines Skripts
+  muss beim Zurücklesen dasselbe tun wie das geprüfte Programm; Zeilen mit
+  Parametern, Ausdrücken oder Bedingungen (QtPlasmaC-Tube-Modus) müssen
+  dafür wörtlich gleich bleiben. Der Rückleser kennt keine Makros (`G65`),
+  kein `G28`/`G30`, keine Radiuskorrektur und keine Zyklen außer G81/G83.
+  Außer LinuxCNC und QtPlasmaC ist keines der Skripte an einer Maschine
+  erprobt.
 - **G0/G1**, dazu `G33.1` beim Gewindebohren mit Spindelgeber; `G2`/`G3`
   und `G81`/`G83`, wenn das im Maschinenprofil eingeschaltet ist. Keine
   Fräserradiuskorrektur (G41/G42).
