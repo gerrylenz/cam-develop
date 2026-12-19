@@ -3667,7 +3667,18 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
         return Err(t!("commands.export.no_op_with_path").into());
     }
     if !script.caps.rotary && sections.iter().any(|s| s.rotary.is_some()) {
-        return Err(t!("nc_post.no_rotary", c = script.description.as_str()));
+        // The milling scripts of the data folder that can position the axis.
+        let others: Vec<String> = crate::cam::nc_post::list()
+            .into_iter()
+            .flatten()
+            .filter(|s| s.caps.rotary && !s.caps.plasma)
+            .map(|s| s.description)
+            .collect();
+        return Err(if others.is_empty() {
+            t!("nc_post.no_rotary_none", c = script.description.as_str())
+        } else {
+            t!("nc_post.no_rotary", c = script.description.as_str(), others = others.join(", "))
+        });
     }
     let frame = ProgramFrame {
         retract_g53_z: machine.retract_g53_z,

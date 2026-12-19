@@ -4670,7 +4670,8 @@ no_g43 = "{c}: G43 H… is not written – switch off Setup → Tool length „G
 no_rigid_tapping = "{c}: tapping with a spindle encoder is not written – use thread milling"
 no_floating_tapping = "{c}: tapping in a floating holder is not written – use thread milling"
 no_simultaneous = "{c}: 4-axis simultaneous paths are not written for this control"
-no_rotary = "{c}: the program for this control has no rotary axis"
+no_rotary = "{c} has no rotary axis: choose “3 (X/Y/Z)” under Setup → Machine → Axes, or a control with a rotary axis under Setup → Machine → Control ({others})"
+no_rotary_none = "{c} has no rotary axis: choose “3 (X/Y/Z)” under Setup → Machine → Axes"
 
 [post]
 bad_safe_z = "LinuxCNC: invalid approach height or spin-up time"

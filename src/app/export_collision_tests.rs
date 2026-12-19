@@ -966,6 +966,14 @@ fn nc_program_export() {
     assert!(s.status.contains("NC-Programm"), "{}", s.status);
     let prog = run(&mut s, "export.program").unwrap_or_else(|| panic!("{}", s.status));
     assert!(prog.contains("G0 A0.000"), "{prog}");
+    // A control without rotary axis: the message says what to change.
+    s.cam.tool_library.machine.post = "grbl".into();
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::ManualTouchOff;
+    assert!(run(&mut s, "export.program").is_none());
+    assert!(s.status.contains("Grbl 1.1 kann keine Drehachse") && s.status.contains("„3 (X/Y/Z)“"), "{}", s.status);
+    assert!(s.status.contains("LinuxCNC") && s.status.contains("Mach4") && !s.status.contains("QtPlasmaC"), "{}", s.status);
+    s.cam.tool_library.machine.post = "linuxcnc".into();
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
     // Outside the limits: refused.
     s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis { limits_deg: Some((10.0, 120.0)), ..axis });
     assert!(run(&mut s, "export.program").is_none());

@@ -4670,7 +4670,8 @@ no_g43 = "{c}: G43 H… wird nicht geschrieben – unter Setup → Werkzeugläng
 no_rigid_tapping = "{c}: Gewindebohren mit Spindelgeber wird nicht ausgegeben – Gewindefräsen verwenden"
 no_floating_tapping = "{c}: Gewindebohren im Ausgleichsfutter wird nicht ausgegeben – Gewindefräsen verwenden"
 no_simultaneous = "{c}: 4-Achs-simultane Bahnen werden für diese Steuerung nicht ausgegeben"
-no_rotary = "{c}: das Programm für diese Steuerung hat keine Drehachse"
+no_rotary = "{c} kann keine Drehachse: unter Setup → Maschine → Achsen „3 (X/Y/Z)“ wählen oder unter Setup → Maschine → Steuerung eine Steuerung mit Drehachse ({others})"
+no_rotary_none = "{c} kann keine Drehachse: unter Setup → Maschine → Achsen „3 (X/Y/Z)“ wählen"
 
 [post]
 bad_safe_z = "LinuxCNC: ungültige Anfahrhöhe oder Hochlaufzeit"
