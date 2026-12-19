@@ -1708,6 +1708,7 @@ report_saved = "Collision report saved: {path}"
 report_failed = "Report export failed: {err}"
 
 [commands.why]
+plan_no_stock = "no planning without a stock — first PREPARE → Stock"
 step_importing = "STEP import running"
 no_active_toolpath = "no active toolpath"
 no_stock = "no stock"

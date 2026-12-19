@@ -424,6 +424,8 @@ fn m52_rerecognize_guards_existing_plan() {
         .all(|(_, ids)| !ids.contains(&"feature.recognize"))));
     // Without a plan: runs directly.
     assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    // Operations are planned on a stock.
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
     assert!(!s.confirm_rerecognize);
     assert!(!s.cam_engine.features.is_empty());
     assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
@@ -501,6 +503,8 @@ fn m54_strategy_tiles_create_operations() {
     let mut s = headless_state();
     load_gallery(&mut s);
     assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    // Operations are planned on a stock.
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
     s.cam_engine.selected_feature = None;
     for (id, _) in tiles {
         assert!(strat.contains(&id), "{id} not on the ribbon");
@@ -559,6 +563,8 @@ fn m55_multi_mark_and_strategy_tile() {
     let mut s = headless_state();
     load_gallery(&mut s);
     assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    // Operations are planned on a stock.
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
     let f10 = s.cam_engine.features.iter().find(|f| f.name.contains("Tasche 35.0×20.0×8.0")).unwrap().clone();
     let f42 = s.cam_engine.features.iter().find(|f| f.name.contains("Tasche 25.0×25.0×3.0")).unwrap().clone();
     s.cam_engine.select_feature_only(f10.id);
@@ -2817,6 +2823,8 @@ fn engrave_tile_plans_the_marked_engraving() {
     let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
     s.replace_model(doc, scene);
     assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    // Operations are planned on a stock.
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
     let Some(g) = s.cam_engine.features.iter().find(|f| f.kind == FeatureKind::Engraving).map(|f| f.id) else {
         // +Z holds no engraving on this part in file coordinates: nothing to test.
         let kinds: Vec<_> = s.cam_engine.features.iter().map(|f| f.kind).collect();
@@ -2838,6 +2846,8 @@ fn delete_several_operations_at_once() {
     let mut s = headless_state();
     load_gallery(&mut s);
     assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    // Operations are planned on a stock.
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
     assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
     assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
     let ids: Vec<_> = s.cam_engine.operation_order.iter().take(2).copied().collect();
@@ -3614,4 +3624,23 @@ fn slanted_face_is_milled_in_steps() {
         assert!(levels.iter().any(|z| (*z as f64 / 100.0 - b.min.z).abs() < 0.05), "down to the low edge: {levels:?}");
         assert!(levels.contains(&2200) && levels.contains(&2100), "{levels:?}");
     }
+}
+
+/// 2026-12-19: without a stock the planning commands are greyed out (auto
+/// plan, plan dialog, strategy tiles, add operation); with one they run.
+#[test]
+fn no_planning_without_a_stock() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    let why = "ohne Rohteil keine Planung — zuerst VORBEREITEN → Rohteil";
+    for id in ["plan.auto", "plan.dialog", "op.add"] {
+        assert_eq!(run(&mut s, id).0, Dispatch::Refused(why), "{id}");
+    }
+    let f = s.cam_engine.features[0].id;
+    s.cam_engine.selected_feature = Some(f);
+    assert_eq!(run(&mut s, "strat.face").0, Dispatch::Refused(why));
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert!(!s.cam_engine.operations.is_empty(), "{}", s.status);
 }

@@ -1708,6 +1708,7 @@ report_saved = "Kollisionsbericht gespeichert: {path}"
 report_failed = "Bericht-Export fehlgeschlagen: {err}"
 
 [commands.why]
+plan_no_stock = "ohne Rohteil keine Planung — zuerst VORBEREITEN → Rohteil"
 step_importing = "STEP-Import läuft"
 no_active_toolpath = "keine aktive Werkzeugbahn"
 no_stock = "kein Rohteil"

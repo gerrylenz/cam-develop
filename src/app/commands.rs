@@ -317,6 +317,24 @@ fn has_stock(s: &AppState, _: bool) -> Availability {
         Err(t!("commands.why.no_stock"))
     }
 }
+/// Milling operations are planned on a stock: without one their commands
+/// are greyed out (the plasma cutter cuts the plate, it has no stock).
+fn can_plan(s: &AppState, _: bool) -> Availability {
+    if s.cam.is_plasma() || s.cam.stock.is_some() {
+        Ok(())
+    } else {
+        Err(t!("commands.why.plan_no_stock"))
+    }
+}
+fn can_plan_features(s: &AppState, i: bool) -> Availability {
+    has_features(s, i).and_then(|_| can_plan(s, i))
+}
+fn can_plan_marked(s: &AppState, i: bool) -> Availability {
+    feature_selected(s, i).and_then(|_| can_plan(s, i))
+}
+fn can_plan_dialog(s: &AppState, i: bool) -> Availability {
+    has_document(s, i).and_then(|_| can_plan(s, i))
+}
 fn has_stock_and_features(s: &AppState, i: bool) -> Availability {
     has_stock(s, i).and_then(|_| has_features(s, i))
 }
@@ -2301,14 +2319,14 @@ static REGISTRY: &[CommandSpec] = &[
         "plan.dialog",
         Path,
         None,
-        has_document,
+        can_plan_dialog,
         r_plan_dialog
     ),
     cmd!(
         "plan.auto",
         Path,
         None,
-        has_features,
+        can_plan_features,
         r_plan_auto
     ),
     cmd!(
@@ -2333,31 +2351,31 @@ static REGISTRY: &[CommandSpec] = &[
         r_plan_toolpaths
     ),
     // M54 — Planen → Strategien (operation on the marked feature)
-    cmd!("strat.face", StratFace, None, feature_selected, r_strat_face),
-    cmd!("strat.side_face", StratFace, None, feature_selected, r_strat_side_face),
-    cmd!("strat.stock", Stock, None, feature_selected, r_strat_stock),
-    cmd!("strat.pocket", StratPocket, None, feature_selected, r_strat_pocket),
-    cmd!("strat.adaptive", StratAdaptive, None, feature_selected, r_strat_adaptive),
-    cmd!("strat.contour", StratContour, None, feature_selected, r_strat_contour),
-    cmd!("strat.slot", StratSlot, None, feature_selected, r_strat_slot),
-    cmd!("strat.drill", StratDrill, None, feature_selected, r_strat_drill),
-    cmd!("strat.rough3d", Strat3D, None, feature_selected, r_strat_rough3d),
+    cmd!("strat.face", StratFace, None, can_plan_marked, r_strat_face),
+    cmd!("strat.side_face", StratFace, None, can_plan_marked, r_strat_side_face),
+    cmd!("strat.stock", Stock, None, can_plan_marked, r_strat_stock),
+    cmd!("strat.pocket", StratPocket, None, can_plan_marked, r_strat_pocket),
+    cmd!("strat.adaptive", StratAdaptive, None, can_plan_marked, r_strat_adaptive),
+    cmd!("strat.contour", StratContour, None, can_plan_marked, r_strat_contour),
+    cmd!("strat.slot", StratSlot, None, can_plan_marked, r_strat_slot),
+    cmd!("strat.drill", StratDrill, None, can_plan_marked, r_strat_drill),
+    cmd!("strat.rough3d", Strat3D, None, can_plan_marked, r_strat_rough3d),
     cmd!("strat.rough3d_part", Stock, None, has_stock_and_features, r_strat_rough3d_part),
-    cmd!("strat.steps", Strat3D, None, feature_selected, r_strat_steps),
-    cmd!("strat.3d", Strat3D, None, feature_selected, r_strat_3d),
-    cmd!("strat.chamfer", StratContour, None, feature_selected, r_strat_chamfer),
-    cmd!("strat.thread", StratDrill, None, feature_selected, r_strat_thread),
-    cmd!("strat.ream", StratDrill, None, feature_selected, r_strat_ream),
-    cmd!("strat.tap", StratDrill, None, feature_selected, r_strat_tap),
-    cmd!("strat.engrave", StratSlot, None, feature_selected, r_strat_engrave),
-    cmd!("strat.wrap", StratSlot, None, feature_selected, r_strat_wrap),
+    cmd!("strat.steps", Strat3D, None, can_plan_marked, r_strat_steps),
+    cmd!("strat.3d", Strat3D, None, can_plan_marked, r_strat_3d),
+    cmd!("strat.chamfer", StratContour, None, can_plan_marked, r_strat_chamfer),
+    cmd!("strat.thread", StratDrill, None, can_plan_marked, r_strat_thread),
+    cmd!("strat.ream", StratDrill, None, can_plan_marked, r_strat_ream),
+    cmd!("strat.tap", StratDrill, None, can_plan_marked, r_strat_tap),
+    cmd!("strat.engrave", StratSlot, None, can_plan_marked, r_strat_engrave),
+    cmd!("strat.wrap", StratSlot, None, can_plan_marked, r_strat_wrap),
     cmd!("strat.mantle", StratSlot, None, has_stock, r_strat_mantle),
     cmd!("strat.turning", Strat3D, None, has_stock, r_strat_turning),
     cmd!(
         "op.add",
         Tool,
         None,
-        has_features,
+        can_plan_features,
         r_op_add
     ),
     cmd!(
