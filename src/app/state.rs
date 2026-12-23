@@ -61,6 +61,7 @@ pub enum BrowserTab {
 }
 
 impl BrowserTab {
+    #[cfg(test)]
     pub const ALL: [BrowserTab; 2] = [BrowserTab::Modell, BrowserTab::Setup];
     pub fn label(self) -> &'static str {
         match self {
