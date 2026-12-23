@@ -388,10 +388,11 @@ impl RestVolume3D {
             .unwrap_or(false)
     }
 
-    #[cfg(test)]
-    /// Direct occupancy write for validation fixtures (no carve predicate).
+    /// Direct occupancy write (no carve predicate): validation fixtures, and
+    /// the fine pocket balance on a stock an earlier setup left (what the
+    /// plan took before cleared, `CamSession::fine_pocket_volume`).
     ///
-    /// Does not adjust `carved_cells`. Not part of the productive carve pipeline.
+    /// Does not adjust `carved_cells`. Not part of the carve pipeline.
     /// Bumps [`Self::occupancy_revision`] when the bit changes.
     pub fn set_occupied(&mut self, ix: usize, iy: usize, iz: usize, occupied: bool) {
         let i = self.idx(ix, iy, iz);
