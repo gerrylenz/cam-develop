@@ -3090,6 +3090,7 @@ wrap = "Abwickeln"
 mantle = "Mantel abtragen"
 
 [planning]
+face_covered = "{face}: vom Bauteil darüber verdeckt — die Wand einer seitlich offenen Tasche, von oben nicht erreichbar"
 inner_contour_no_tool = "Innenkontur {w} mm breit: kein Schaftfräser bis Ø{d} in der Werkzeugtabelle"
 inner_contour_corners = "Innenecken bleiben mit R{r} mm stehen (Werkzeug Ø{d}) — ein kleinerer Fräser macht sie enger"
 no_tile_for_feature = "für dieses Feature gibt es keine Strategie-Kachel"

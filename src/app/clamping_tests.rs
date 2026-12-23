@@ -510,3 +510,59 @@ fn a_rest_of_the_clamping_before_is_milled_with_a_smaller_tool() {
         assert!(near < reach, "cut {c} {near:.1} mm from a corner");
     }
 }
+
+/// The gallery lying on its long side (2026-12-23): its pockets and grooves
+/// open to the side now. None of them is taken for a pocket or slot seen
+/// from above (a wall of it looking up was its floor, with the part right
+/// over it), and a face looking up the part covers is marked as such.
+#[test]
+fn pockets_open_to_the_side_are_not_seen_from_above() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let pose = DMat4::from_rotation_x(std::f64::consts::FRAC_PI_2);
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&p, 0.2, Some(pose)).unwrap();
+    let mut s = AppState::new();
+    s.last_path = Some(p);
+    s.apply_import(doc, scene, Some(pose));
+    let mut tris = Vec::new();
+    for id in s.model_object_ids() {
+        let Some(m) = s.scene.get(id).and_then(|o| o.mesh_id).and_then(|m| s.scene.render_meshes.get(&m)) else { continue };
+        let w = s.scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
+        let v = |i: u32| w.transform_point3(m.vertices[i as usize]);
+        tris.extend(m.indices.chunks_exact(3).map(|t| [v(t[0]), v(t[1]), v(t[2])]));
+    }
+    // The part right over (x, y) above `z`.
+    let part_over = |x: f64, y: f64, z: f64| {
+        crate::cam::rest_dexel_mesh::cast_vertical_rays(x - 0.05, y - 0.05, 0.1, 0.1, 1, 1, &tris)[0]
+            .as_ref()
+            .is_some_and(|c| c.iter().any(|iv| iv[1] > z + 0.5))
+    };
+    use crate::cam::feature::FeatureKind;
+    let feats = &s.cam_engine.features;
+    assert!(!feats.is_empty());
+    for f in feats.iter().filter(|f| matches!(f.kind, FeatureKind::Pocket | FeatureKind::Slot)) {
+        let b = f.bounds.unwrap();
+        let c = b.center();
+        assert!(!part_over(c.x, c.y, b.min.z), "{} at {c} is covered: {:?}", f.name, f.orientation);
+    }
+    // A point on a face: the middle of its largest triangle.
+    let on_face = |face: crate::scene::object_id::FaceId| -> Option<DVec3> {
+        let doc = s.document.as_ref()?;
+        let (b, f) = doc.bodies.iter().find_map(|b| b.faces.iter().find(|f| f.id == face).map(|f| (b, f)))?;
+        let m = s.scene.render_meshes.get(&f.mesh_id?)?;
+        let w = crate::app::part_pose::world_of_body(&s, b.id);
+        m.indices
+            .chunks_exact(3)
+            .map(|t| [t[0], t[1], t[2]].map(|i| w.transform_point3(m.vertices[i as usize])))
+            .max_by(|a, b| (a[1] - a[0]).cross(a[2] - a[0]).length().total_cmp(&(b[1] - b[0]).cross(b[2] - b[0]).length()))
+            .map(|t| (t[0] + t[1] + t[2]) / 3.0)
+    };
+    let mut covered = 0;
+    for f in feats.iter().filter(|f| f.kind == FeatureKind::PlanarFace && f.orientation.normalize().z > 0.98) {
+        let c = on_face(f.face_ids[0]).unwrap();
+        if part_over(c.x, c.y, c.z) {
+            assert!(f.covered_above, "{} at {c} not marked covered", f.name);
+            covered += 1;
+        }
+    }
+    assert!(covered >= 3, "{covered}");
+}

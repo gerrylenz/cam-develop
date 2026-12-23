@@ -85,6 +85,7 @@ pub fn recognize_planar_faces(
                 confidence,
             );
             feat.edge_ids = face.edge_ids.clone();
+            feat.covered_above = super::graph::covered_from_above(face, body);
 
             // Prefer OCCT wire tessellation (correct outer/inner order) over
             // CadEdge index chaining, which can disagree with Shape::edges() order.

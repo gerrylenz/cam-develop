@@ -1752,6 +1752,18 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             continue;
         }
 
+        // A face the part covers from above (the wall of a cavity open to
+        // the side, 2026-12-23): no facing from above in this pose.
+        if matches!(feat.kind, FeatureKind::PlanarFace) && feat.covered_above && scoped_kind.is_none() {
+            findings.push(finding(
+                t!("planning.face_covered", face = feat.name),
+                vec![t!("planning.alt.reclamp").into()],
+                true,
+            ));
+            excluded += 1;
+            continue;
+        }
+
         // Unterseite / abgewandte Planfläche: nicht automatisch planfräsen
         // (Tischseite — nur manuell nach Umspannen), außer eine positionierte
         // 3+1-Lage ist nachweislich erreichbar.

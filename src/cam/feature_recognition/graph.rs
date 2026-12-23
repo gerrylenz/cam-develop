@@ -252,6 +252,38 @@ pub fn walls_rise_above(face: &CadFace, body: &CadBody, g: &FaceGraph) -> Option
     }
 }
 
+/// Share of a face's footprint a face of the part looking down above it
+/// must cover for it to be out of the spindle's reach from above.
+const COVERED_SHARE: f64 = 0.5;
+
+/// A face looking up (world +Z) over which the part itself lies (2026-12-23):
+/// a plane face of the part looking down (level or slanted), above it,
+/// covers at least
+/// [`COVERED_SHARE`] of its footprint — the wall of a cavity open to the
+/// side (a pocket in a side face once the part lies on another one), not
+/// the floor of one open upward.
+pub fn covered_from_above(face: &CadFace, body: &CadBody) -> bool {
+    let Some(fb) = face.bounding_box else { return false };
+    if !face.surface_kind.is_planar() || face.normal.normalize_or_zero().z < 0.98 {
+        return false;
+    }
+    let area = (fb.max.x - fb.min.x) * (fb.max.y - fb.min.y);
+    if area <= 1e-9 {
+        return false;
+    }
+    let z = fb.max.z;
+    body.faces.iter().any(|c| {
+        let Some(cb) = c.bounding_box else { return false };
+        // Looking down, level or slanted, all of it at or above the face.
+        if c.id == face.id || !c.surface_kind.is_planar() || c.normal.normalize_or_zero().z > -0.3 || cb.min.z < z - 0.05 || cb.max.z <= z + 0.05 {
+            return false;
+        }
+        let w = (fb.max.x.min(cb.max.x) - fb.min.x.max(cb.min.x)).max(0.0);
+        let h = (fb.max.y.min(cb.max.y) - fb.min.y.max(cb.min.y)).max(0.0);
+        w * h >= COVERED_SHARE * area
+    })
+}
+
 /// Bounds of neighbour `id` when it is a wall: a near-vertical plane or a
 /// cylinder with a vertical axis (world +Z spindle).
 fn wall_bounds(body: &CadBody, id: FaceId) -> Option<crate::geometry::bounding_box::Aabb> {

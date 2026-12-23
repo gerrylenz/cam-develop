@@ -1015,6 +1015,12 @@ Geplant wird nur, was noch zu fräsen ist:
   Erreicht das kleinere Werkzeug den Rest nicht, meldet die Operation
   „nichts zu fräsen: das Werkzeug erreicht den Rest nicht“.
 - Bleibt gar nichts mehr zu tun, meldet Auto-Plan „Nichts mehr zu planen“.
+- Taschen und Nuten werden von oben erkannt. Eine Tasche, die in der
+  aktuellen Lage zur Seite offen ist, gilt deshalb nicht als Tasche. Ihre
+  nach oben zeigende Wand liegt unter dem Bauteil und ist kein Boden. Eine
+  solche Wand wird als Planfläche „vom Bauteil darüber verdeckt“ gemeldet
+  und nicht plangefräst. Die Tasche wird in der Einspannung erkannt, in der
+  ihre Öffnung nach oben zeigt.
 - Auto-Plan lässt auch die Features weg, die die Spindel in dieser Lage
   nicht erreicht, zum Beispiel eine Bohrung, die jetzt zur Seite zeigt. Sie
   zählen zu den ausgeschlossenen Features. Für sie brauchst du eine weitere

@@ -45,6 +45,11 @@ pub fn recognize_pockets(
             {
                 continue;
             }
+            // A face the part covers from above is the wall of a cavity open
+            // to the side, not a floor seen from the spindle (2026-12-23).
+            if super::graph::covered_from_above(face, body) {
+                continue;
+            }
             if let Some(mut feat) = pocket_from_face(face, body, body_bb, up, ids) {
                 let floor_n = feat.orientation.normalize_or_zero();
                 if let Some(g) = graph {

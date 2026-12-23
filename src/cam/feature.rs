@@ -250,6 +250,11 @@ pub struct CamFeature {
     /// True when analytical cone/ellipse params are incomplete — do not treat dims as exact.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub geometry_uncertain: bool,
+    /// A face looking up that the part covers from above (2026-12-23): the
+    /// wall of a cavity open to the side, out of the spindle's reach in this
+    /// pose — not faced from above.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub covered_above: bool,
     /// Source of the current [`Self::dimensions`].
     #[serde(default)]
     pub dimension_origin: DimensionOrigin,
@@ -430,6 +435,7 @@ impl CamFeature {
             taper_angle_deg: None,
             counterbore_step: None,
             geometry_uncertain: false,
+            covered_above: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,
@@ -485,6 +491,7 @@ impl CamFeature {
             taper_angle_deg: None,
             counterbore_step: None,
             geometry_uncertain: false,
+            covered_above: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,
@@ -540,6 +547,7 @@ impl CamFeature {
             taper_angle_deg: None,
             counterbore_step: None,
             geometry_uncertain: false,
+            covered_above: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,
@@ -597,6 +605,7 @@ impl CamFeature {
             taper_angle_deg: None,
             counterbore_step: None,
             geometry_uncertain: false,
+            covered_above: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,
@@ -683,6 +692,7 @@ impl CamFeature {
             taper_angle_deg: None,
             counterbore_step: None,
             geometry_uncertain: false,
+            covered_above: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,
@@ -738,6 +748,7 @@ impl CamFeature {
             taper_angle_deg: None,
             counterbore_step: None,
             geometry_uncertain: false,
+            covered_above: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,

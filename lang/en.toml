@@ -3090,6 +3090,7 @@ wrap = "Wrapping"
 mantle = "Mantle clearing"
 
 [planning]
+face_covered = "{face}: covered by the part above — the wall of a pocket open to the side, out of reach from above"
 inner_contour_no_tool = "Inner contour {w} mm wide: no end mill up to Ø{d} in the tool table"
 inner_contour_corners = "Inner corners keep R{r} mm (tool Ø{d}) — a smaller cutter makes them tighter"
 no_tile_for_feature = "there is no strategy tile for this feature"

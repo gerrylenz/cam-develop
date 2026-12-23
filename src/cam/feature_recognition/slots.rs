@@ -31,6 +31,10 @@ pub fn recognize_slots(
         let up = DVec3::Z;
         let graph = graphs.get(bi);
         for face in &body.faces {
+            // Covered from above: the wall of a groove open to the side.
+            if super::graph::covered_from_above(face, body) {
+                continue;
+            }
             if let Some(mut feat) = slot_from_floor(face, body, body_bb, up, ids) {
                 if let Some(g) = graph {
                     for n in g.concave_neighbors(face.id) {
