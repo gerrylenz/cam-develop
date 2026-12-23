@@ -143,6 +143,8 @@ pub struct AppState {
     /// Re-import of the current file in a new pose (Seite auf Tisch / um Z
     /// drehen), started by the application: path, pose, status note.
     pub pending_reimport: Option<(PathBuf, glam::DMat4, String)>,
+    /// The browser's „+“ made a new clamping: its setup once it is loaded.
+    pub pending_clamping_setup: bool,
     /// „Auf A-Achse spannen“: applied after the queued re-import (no table
     /// placement; mount, G54, axis centre, chuck).
     pub pending_mount: Option<crate::app::part_pose::MountRequest>,
@@ -312,6 +314,7 @@ impl AppState {
             restart_prompt: false,
             model_pose: glam::DMat4::IDENTITY,
             pending_reimport: None,
+            pending_clamping_setup: false,
             pending_mount: None,
             #[cfg(test)]
             test_part_on_axis: false,
@@ -957,6 +960,10 @@ impl AppState {
         if let Some(msg) = self.lay_turned_stock() {
             out.push_str(&format!(" · {msg}"));
         }
+        if std::mem::take(&mut self.pending_clamping_setup) {
+            let msg = crate::app::commands::add_next_setup(self);
+            out.push_str(&format!(" · {msg}"));
+        }
         // A tube clamped under the plasma without a stock (with one, seating
         // it checked): openings at the jaws.
         if self.cam.rotary_mount.is_some() && self.cam.stock.is_none() {
@@ -1502,6 +1509,7 @@ impl AppState {
         self.cam.tool_library.machine.plasma.copies = 1;
         self.last_path = None;
         self.pending_reimport = None;
+        self.pending_clamping_setup = false;
         self.mount_offer = None;
         self.viewport.fitted_once = false;
         self.meshes_dirty = true;

@@ -709,7 +709,10 @@ nächsten Start sind sie wieder da.
   „Modell“ hat jede Aufspannung ihren eigenen Reiter, zum Beispiel
   „Setup 1“. Er zeigt die Eigenschaften dieser Aufspannung und ihre
   Operationen mit ihrer Laufzeit. Das **+** hinter dem letzten Reiter legt
-  eine neue Aufspannung an, zum Beispiel „Setup 2“.
+  eine neue Einspannung an: Das gefräste Teil wird das neue Rohteil. Darin
+  legt es gleich die nächste Aufspannung an, zum Beispiel „Setup 2“. Geht
+  noch keine neue Einspannung, etwa weil noch Bahnen fehlen, legt das **+**
+  nur die nächste Aufspannung an. Die Statuszeile sagt dann, warum.
 - **Ansicht** in der Mitte: das Modell in 3D.
 - **Statuszeile** unten: Hier meldet das Programm, was es getan hat.
 

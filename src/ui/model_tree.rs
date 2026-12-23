@@ -1262,9 +1262,12 @@ fn browser_tab_row(ui: &mut egui::Ui, state: &AppState) -> Option<TabPick> {
         }
         let t = crate::ui::theme::tokens();
         let plus = egui::Button::new(egui::RichText::new("+").strong().color(t.text_dim)).frame(false);
-        let resp = match crate::app::commands::availability("setup.add", state, false) {
-            Ok(()) => ui.add(plus).on_hover_text(t!("tree.setup_new_tip", n = state.cam_engine.setups.len() + 1)),
-            Err(why) => ui.add_enabled(false, plus).on_disabled_hover_text(why),
+        let n = state.setups_in_earlier_clampings() + state.cam_engine.setups.len() + 1;
+        let avail = |id| crate::app::commands::availability(id, state, false);
+        let resp = match (avail("clamping.add"), avail("setup.add")) {
+            (Ok(()), _) => ui.add(plus).on_hover_text(t!("tree.setup_new_clamping_tip", n = state.clampings.len().max(1) + 1)),
+            (Err(no), Ok(())) => ui.add(plus).on_hover_text(t!("tree.setup_new_tip", n = n, why = no)),
+            (Err(_), Err(why)) => ui.add_enabled(false, plus).on_disabled_hover_text(why),
         };
         if resp.clicked() {
             pick = Some(TabPick::NewSetup);
@@ -1284,11 +1287,14 @@ fn apply_tab_pick(state: &mut AppState, pick: TabPick) {
             }
         }
         TabPick::NewSetup => {
-            let mut dialogs = crate::app::commands::NativeDialogs;
-            let mut cctx = crate::app::commands::CommandCtx::new(&mut dialogs, false);
-            if crate::app::commands::run("setup.add", state, &mut cctx) == crate::app::commands::Dispatch::Ran {
-                state.browser_tab = BrowserTab::Setup;
+            let avail = |s: &AppState, id| crate::app::commands::availability(id, s, false).is_ok();
+            if !avail(state, "clamping.add") && !avail(state, "setup.add") {
+                return;
             }
+            // Undoable as one step; the setup of a new clamping comes with
+            // its import (a clamping is not undone, it is switched back to).
+            state.undoable(t!("tree.setup_new_undo"), |s| s.status = s.add_clamping_and_setup());
+            state.browser_tab = BrowserTab::Setup;
         }
     }
 }
@@ -1711,7 +1717,9 @@ mod tests {
         assert!(n >= 1, "the plan makes a setup");
         let first = s.cam_engine.setups[0].id;
 
+        // No paths yet: no new clamping, only the next setup, the status says why.
         apply_tab_pick(&mut s, TabPick::NewSetup);
+        assert!(s.status.contains("keine neue Einspannung"), "{}", s.status);
         assert_eq!(s.cam_engine.setups.len(), n + 1);
         let new = s.cam_engine.setups[n].id;
         assert_eq!(s.cam_engine.setups[n].name, format!("Setup {}", n + 1));

@@ -566,3 +566,21 @@ fn pockets_open_to_the_side_are_not_seen_from_above() {
     }
     assert!(covered >= 3, "{covered}");
 }
+
+/// The browser's „+“: a new clamping of the milled part and in it, once
+/// loaded, the next setup, numbered on from the clamping before.
+#[test]
+fn the_plus_makes_a_clamping_and_its_setup() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = planned_at(&two_sided_plate(dir.path()), 2.0);
+    let before = s.cam_engine.setups.len();
+    assert!(before >= 1);
+    s.status = s.add_clamping_and_setup();
+    assert!(s.pending_clamping_setup && s.pending_reimport.is_some(), "{}", s.status);
+    run_queued_import(&mut s);
+    assert_eq!(s.clamping_names().map(|(n, k)| (n.len(), k)), Some((2, 1)), "{}", s.status);
+    assert!(!s.pending_clamping_setup);
+    assert_eq!(s.cam_engine.setups.len(), 1, "{}", s.status);
+    assert_eq!(s.cam_engine.setups[0].name, format!("Setup {}", before + 1));
+    assert_eq!(s.cam_engine.selected_setup, Some(s.cam_engine.setups[0].id));
+}
