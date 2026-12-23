@@ -2774,6 +2774,7 @@ io = "Datei lesen/schreiben: {e}"
 version = "Nicht unterstützte Projektversion {v} (erwartet {expected})"
 
 [session]
+rest_out_of_reach = "das Werkzeug erreicht den Rest nicht"
 nothing_to_cut_earlier_clamping = "schon in der Einspannung davor gefräst"
 done_in_clamping = "schon fertig: {what}"
 finished_no_stock = "Kein Rohteil: ohne Rohteil gibt es kein gefrästes Teil zum Umspannen"
@@ -5229,6 +5230,10 @@ thread = "Gewinde im Kernloch"
 feature = "Feature anlegen"
 
 [clamping]
+nothing_left = "Nichts mehr zu planen: die Einspannungen davor haben alles gefräst, was die Spindel in dieser Lage erreicht"
+rest_op = "Rest: {name}"
+rest_planned = "{n} Rest-Operationen mit kleinerem Werkzeug"
+rest_no_tool = "Rest bleibt stehen: kein Werkzeug kleiner als Ø{d} ({features})"
 name = "Einspannung {n}"
 name_turned = "Einspannung {n} – umgedreht"
 added = "Neue Einspannung {n}: das Teil liegt wie bisher; mit „Seite auf Tisch“ oder ±90° legst du es anders hin, das Rohteil dreht mit"

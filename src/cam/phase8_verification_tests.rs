@@ -1646,6 +1646,7 @@ countersink_90/120      testdata/phase7_1 (open Ø14, bore Ø6, semi 45° / 60°
                 scope: None,
                 progress: None,
                 center_drill: false,
+                reachable_only: false,
             },
             &mut ids,
         );

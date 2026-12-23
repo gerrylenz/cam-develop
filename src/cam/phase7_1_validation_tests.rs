@@ -387,6 +387,7 @@ mod tests {
                 scope: None,
                 progress: None,
                 center_drill: false,
+                reachable_only: false,
             },
             &mut ids,
         );

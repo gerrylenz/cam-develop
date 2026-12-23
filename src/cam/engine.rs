@@ -774,6 +774,8 @@ impl CamEngine {
             body_brep: body_brep.cloned(),
             reliefs: self.reliefs.clone(),
             ids: self.ids.clone(),
+            reachable_only: false,
+            rest: Vec::new(),
         }
     }
 
@@ -1278,6 +1280,7 @@ impl CamEngine {
                     scope: Some(&scope),
                     progress: None,
                     center_drill: self.center_drill_first,
+                    reachable_only: false,
                 },
                 &mut self.ids,
             );
@@ -2786,12 +2789,40 @@ pub struct AutoPlanJob {
     body_brep: Option<std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
     reliefs: crate::cam::planning::relief_detail::Reliefs,
     ids: IdGenerator,
+    /// A later clamping: only what the spindle reaches as the part lies.
+    reachable_only: bool,
+    /// A later clamping: features an earlier one milled that still hold
+    /// stock — planned apart, with tools smaller than it took.
+    rest: Vec<RestFeature>,
+}
+
+/// A feature an earlier clamping milled that still holds its stock
+/// (2026-12-23): a rest for a tool smaller than `below` [mm].
+#[derive(Debug, Clone)]
+pub struct RestFeature {
+    pub id: crate::scene::object_id::FeatureId,
+    /// Smallest tool Ø the earlier clamping took on it.
+    pub below: f64,
+    /// That operation ("Einspannung 1: Taschenfräsen … (Ø6)").
+    pub of: String,
 }
 
 impl AutoPlanJob {
     /// Leave these features out of the plan (another strategy takes them).
     pub fn leave_out(&mut self, out: impl Fn(&CamFeature) -> bool) {
         self.features.retain(|f| !out(f));
+    }
+
+    /// A later clamping: features the spindle cannot reach as the part
+    /// lies are left for another one (no path along their normal).
+    pub fn reachable_only(&mut self) {
+        self.reachable_only = true;
+    }
+
+    /// These features are rests of an earlier clamping: planned with tools
+    /// smaller than it took, their operations marked as rest.
+    pub fn rest_of_earlier(&mut self, rest: Vec<RestFeature>) {
+        self.rest = rest;
     }
 }
 
@@ -2814,22 +2845,71 @@ impl AutoPlanJob {
     /// Plan (existing setups kept, the planner may add more); `progress`
     /// counts the features worked through.
     pub fn run(mut self, progress: Option<&std::sync::atomic::AtomicUsize>) -> AutoPlanDone {
-        let result = plan_automatic(
+        let rest = std::mem::take(&mut self.rest);
+        let all = std::mem::take(&mut self.features);
+        let (rest_feats, main): (Vec<CamFeature>, Vec<CamFeature>) = all.into_iter().partition(|f| rest.iter().any(|r| r.id == f.id));
+        let mut result = self.plan(&main, None, progress);
+        // The rests, by the tool they must stay below: a plan of their own
+        // with the smaller tools only.
+        let mut belows: Vec<f64> = rest.iter().map(|r| r.below).collect();
+        belows.sort_by(f64::total_cmp);
+        belows.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        let mut planned = 0;
+        for below in belows {
+            let group: Vec<&RestFeature> = rest.iter().filter(|r| (r.below - below).abs() < 1e-6).collect();
+            let feats: Vec<CamFeature> = rest_feats.iter().filter(|f| group.iter().any(|r| r.id == f.id)).cloned().collect();
+            let tools: Vec<CuttingToolSpec> = self.tools.iter().filter(|t| t.diameter < below - 1e-6).cloned().collect();
+            if feats.is_empty() {
+                continue;
+            }
+            if tools.is_empty() {
+                let names: Vec<&str> = feats.iter().map(|f| f.name.as_str()).collect();
+                result.summary = format!("{} · {}", result.summary, t!("clamping.rest_no_tool", d = format!("{below:.1}"), features = names.join(", ")));
+                result.excluded += feats.len();
+                continue;
+            }
+            let r = self.plan(&feats, Some(&tools), progress);
+            for mut op in r.operations {
+                if let Some(of) = group.iter().find(|g| g.id == op.feature_id) {
+                    op.rest_of = Some(of.of.clone());
+                    op.name = t!("clamping.rest_op", name = op.name).into();
+                    planned += 1;
+                }
+                result.operations.push(op);
+            }
+            result.findings.extend(r.findings);
+            result.excluded += r.excluded;
+        }
+        if planned > 0 {
+            result.summary = format!("{} · {}", result.summary, t!("clamping.rest_planned", n = planned));
+        }
+        AutoPlanDone { result, setups: self.setups, ids: self.ids, tools: self.tools, stock: self.stock }
+    }
+
+    /// One planner run over `features`, with `tools` (else the job's).
+    fn plan(
+        &mut self,
+        features: &[CamFeature],
+        tools: Option<&[CuttingToolSpec]>,
+        progress: Option<&std::sync::atomic::AtomicUsize>,
+    ) -> crate::cam::planning::automatic_planner::AutoPlanResult {
+        let tools = tools.unwrap_or(&self.tools);
+        plan_automatic(
             AutoPlanInput {
                 body_brep: self.body_brep.as_ref(),
                 reliefs: Some(&self.reliefs),
                 kinematics: &self.kinematics,
-                features: &self.features,
-                tools: &self.tools,
+                features,
+                tools,
                 setups: &mut self.setups,
                 origin_hint: self.origin_hint,
                 stock: self.stock.as_ref(),
                 scope: None,
                 progress,
                 center_drill: self.center_drill,
+                reachable_only: self.reachable_only,
             },
             &mut self.ids,
-        );
-        AutoPlanDone { result, setups: self.setups, ids: self.ids, tools: self.tools, stock: self.stock }
+        )
     }
 }

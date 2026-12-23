@@ -2774,6 +2774,7 @@ io = "File read/write: {e}"
 version = "Unsupported project version {v} (expected {expected})"
 
 [session]
+rest_out_of_reach = "the tool does not reach the rest"
 nothing_to_cut_earlier_clamping = "milled in the clamping before already"
 done_in_clamping = "finished already: {what}"
 finished_no_stock = "No stock: without a stock there is no milled part to re-clamp"
@@ -5229,6 +5230,10 @@ thread = "thread in core hole"
 feature = "create feature"
 
 [clamping]
+nothing_left = "Nothing left to plan: the clampings before milled everything the spindle reaches as the part lies"
+rest_op = "Rest: {name}"
+rest_planned = "{n} rest operations with a smaller tool"
+rest_no_tool = "Rest left standing: no tool smaller than Ø{d} ({features})"
 name = "Clamping {n}"
 name_turned = "Clamping {n} – turned over"
 added = "New clamping {n}: the part lies as before; with \"Face on table\" or ±90° you lay it otherwise, the stock turns with it"

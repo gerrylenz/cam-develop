@@ -38,6 +38,10 @@ pub struct AutoPlanInput<'a> {
     /// Zentrieren before drilling (Setup → Machine): every hole drilled with
     /// a drill gets a centre drilling before it, all of them in a row.
     pub center_drill: bool,
+    /// A later clamping (2026-12-23): the part lies as it is clamped, the
+    /// spindle works what faces it. A feature it cannot reach is for another
+    /// clamping: left out, no path along a normal the spindle cannot take.
+    pub reachable_only: bool,
 }
 
 /// M55 — scoped auto plan: the marked features and the strategy the user
@@ -1735,6 +1739,18 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         {
             continue;
         }
+        if input.reachable_only
+            && positioned.is_none()
+            && !matches!(reach, Some(crate::cam::machine_kinematics::OrientationReach::ThreeAxis { .. }))
+        {
+            findings.push(finding(
+                format!("{}: {reach_reason}", face_class_label()),
+                vec![t!("planning.alt.reclamp").into()],
+                true,
+            ));
+            excluded += 1;
+            continue;
+        }
 
         // Unterseite / abgewandte Planfläche: nicht automatisch planfräsen
         // (Tischseite — nur manuell nach Umspannen), außer eine positionierte
@@ -3063,6 +3079,7 @@ mod tests {
                 scope: None,
                 progress: None,
                 center_drill: false,
+                reachable_only: false,
             },
             &mut ids,
         );
@@ -3129,6 +3146,7 @@ mod tests {
                     scope: None,
                     progress: None,
                     center_drill: center,
+                    reachable_only: false,
                 },
                 &mut ids,
             )
@@ -3190,6 +3208,7 @@ mod tests {
                 scope: None,
                 progress: None,
                 center_drill: false,
+                reachable_only: false,
             },
             &mut ids,
         );
@@ -3245,6 +3264,7 @@ mod tests {
                 scope: Some(&scope),
                 progress: None,
                 center_drill: false,
+                reachable_only: false,
             },
             &mut ids,
         );
@@ -3299,6 +3319,7 @@ mod tests {
                 scope: None,
                 progress: None,
                 center_drill: false,
+                reachable_only: false,
             },
             &mut ids,
         );
@@ -3350,6 +3371,7 @@ mod tests {
                 scope: None,
                 progress: None,
                 center_drill: false,
+                reachable_only: false,
             },
             &mut ids,
         );

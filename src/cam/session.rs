@@ -3039,7 +3039,28 @@ impl CamSession {
             } else {
                 crate::cam::toolpath_gen::generate_with_rest(job, id, rest_arg)
             };
+            // A rest of an earlier clamping (2026-12-23): its path cuts
+            // only where the stock that clamping left still is.
+            let rest_op = engine.operation(job.operation_id).is_some_and(|o| o.rest_of.is_some()) && job.wcs.tool_axis().z > 1.0 - 1e-9;
+            let pocket_gen = match pocket_gen {
+                Ok(mut tp) if rest_op => {
+                    self.trim_to_taken_stock(plan_rest3d.as_ref(), &mut tp, &job.tool);
+                    Ok(tp)
+                }
+                other => other,
+            };
             match pocket_gen {
+                Ok(tp) if rest_op && !tp.has_cutting_move() => {
+                    nothing += 1;
+                    self.pocket_export_ok.remove(&id);
+                    self.pocket_diagnoses.remove(&job.operation_id);
+                    rest_hf = rest_snapshot;
+                    current_rest_frame = rest_frame_snapshot;
+                    if let Some(op) = engine.operation_mut(job.operation_id) {
+                        op.toolpath_id = None;
+                        op.strategy_notes.push(t!("session.nothing_to_cut", reason = t!("session.rest_out_of_reach")).into());
+                    }
+                }
                 // Pockets keep their own release (material balance).
                 // On the stock an earlier clamping left: a path that touches
                 // none of it was milled there already.
@@ -8001,6 +8022,20 @@ impl CamSession {
         })
     }
 
+    /// [`crate::cam::stock::trim_path_to_columns`] on the stock an earlier
+    /// clamping left, less what this plan took before (`rest`); `false`
+    /// when nothing of the path cuts. Unchanged without such a stock.
+    fn trim_to_taken_stock(&self, rest: Option<&RestVolume3D>, path: &mut Toolpath, tool: &CuttingToolSpec) -> bool {
+        use crate::cam::stock::StockShape;
+        let (Some(stock), Some(rest)) = (self.stock.as_ref(), rest) else { return true };
+        let StockShape::Columns { bounds, nx, ny, .. } = &stock.shape else { return true };
+        let cell = (bounds.size().x / *nx as f64).max(bounds.size().y / *ny as f64);
+        crate::cam::stock::trim_path_to_columns(path, tool, cell, |x, y, lo, hi| {
+            let (Some(s), Some(r)) = (stock.column_at(x, y), rest.dexel_ray_at(x, y)) else { return false };
+            s.iter().any(|a| r.iter().any(|b| a[1].min(b[1]).min(hi) - a[0].max(b[0]).max(lo) > 1e-6))
+        })
+    }
+
     /// Carve toolpath `tid` up to `prog` (0…1) into `vol`, with its tool.
     fn carve_path_into(&self, vol: &mut RestVolume3D, tid: ToolpathId, prog: f64) {
         let Some(path) = self.toolpaths.get(&tid) else {
@@ -8027,8 +8062,13 @@ impl CamSession {
         if order.is_empty() {
             return Err(t!("session.finished_no_paths").into());
         }
+        // Only what the spindle cuts (2026-12-23): a path along a normal the
+        // spindle cannot take is shown (limited, not exported), never
+        // milled — its stock is still there for the next clamping.
+        let max_tilt = crate::cam::machine_kinematics::MACHINE_PARALLEL_MAX_DEG.to_radians().cos();
+        let cut = |t: &ToolpathId| self.toolpath_frames.get(t).is_none_or(|f| f.z.normalize_or_zero().dot(DVec3::Z) >= max_tilt);
         let mut vol = RestVolume3D::from_stock_ex(stock, self.rest3d_max_cell_mm, self.rest3d_max_cells_per_axis.max(8));
-        for tid in order {
+        for tid in order.into_iter().filter(cut) {
             self.carve_path_into(&mut vol, tid, 1.0);
         }
         let (fnx, fny) = vol.dexel_dims();

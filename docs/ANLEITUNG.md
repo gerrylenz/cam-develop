@@ -1003,6 +1003,25 @@ So entsteht das neue Rohteil:
 
 Geplant wird nur, was noch zu fräsen ist:
 
+- Auto-Plan lässt in jeder Einspannung nach der ersten die Features weg,
+  an denen die Einspannungen davor nichts vom Rohteil stehen gelassen haben.
+- Hat eine Einspannung davor ein Feature gefräst und dabei Rest stehen
+  lassen, etwa in den Ecken einer Tasche, die der Fräserradius nicht
+  erreicht, plant Auto-Plan eine **Rest-Operation**. Sie heißt „Rest: …“,
+  nimmt ein Werkzeug, das kleiner ist als das kleinste von damals, und ihre
+  Bahn fährt nur dort, wo noch Rohteil steht. Getaucht wird daneben, in der
+  schon leeren Tasche. Als Rest zählt Rohteil, das dicker als 0,5 mm ist.
+  Gibt es kein kleineres Werkzeug, meldet der Plan „Rest bleibt stehen“.
+  Erreicht das kleinere Werkzeug den Rest nicht, meldet die Operation
+  „nichts zu fräsen: das Werkzeug erreicht den Rest nicht“.
+- Bleibt gar nichts mehr zu tun, meldet Auto-Plan „Nichts mehr zu planen“.
+- Auto-Plan lässt auch die Features weg, die die Spindel in dieser Lage
+  nicht erreicht, zum Beispiel eine Bohrung, die jetzt zur Seite zeigt. Sie
+  zählen zu den ausgeschlossenen Features. Für sie brauchst du eine weitere
+  Einspannung.
+- Eine Bahn, die die Spindel nicht fahren kann, gilt im übernommenen
+  Rohteil nicht als gefräst. Das Material bleibt für die nächste
+  Einspannung stehen.
 - Eine Bohrung, die eine Einspannung davor schon auf ganzer Tiefe gebohrt
   hat, plant das Programm nicht noch einmal. Die Operation meldet dann
   „nichts zu fräsen: schon fertig: Einspannung 1: …“ mit dem Namen der

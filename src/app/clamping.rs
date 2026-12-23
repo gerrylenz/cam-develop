@@ -168,6 +168,71 @@ impl AppState {
         Ok(finished.fitted_to_part(&part, &raw).unwrap_or(finished))
     }
 
+    /// A clamping after the first: its stock is what the ones before left.
+    pub(crate) fn later_clamping(&self) -> bool {
+        self.active_clamping > 0 && self.clampings.len() > 1
+    }
+
+    /// Share of the room over a feature an earlier clamping did not mill
+    /// that may hold stock with the feature still finished: the corners a
+    /// cutter's radius left of the feature beside it that was milled.
+    const OTHERS_REST_SHARE: f64 = 0.02;
+    /// Samples of thicker stock a feature an earlier clamping milled may
+    /// show with it still finished (single columns at its edge).
+    const OWN_REST_SAMPLES: usize = 3;
+
+    /// What a later clamping plans of the features (2026-12-23): `done`,
+    /// those the clampings before left no stock on but the part; `rest`,
+    /// those one of them milled (a path its spindle could cut) that still
+    /// hold stock — a rest for a tool smaller than the smallest it took.
+    /// By the stable key of the feature, the same in every clamping of the
+    /// STEP file.
+    pub(crate) fn later_clamping_plan(&self) -> (Vec<crate::scene::object_id::FeatureId>, Vec<crate::cam::engine::RestFeature>) {
+        let Some(stock) = self.cam.stock.as_ref() else { return Default::default() };
+        let mut tris = Vec::new();
+        for id in self.model_object_ids() {
+            let Some(m) = self.scene.get(id).and_then(|o| o.mesh_id).and_then(|m| self.scene.render_meshes.get(&m)) else { continue };
+            let w = self.scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
+            let v = |i: u32| w.transform_point3(m.vertices[i as usize]);
+            tris.extend(m.indices.chunks_exact(3).map(|t| [v(t[0]), v(t[1]), v(t[2])]));
+        }
+        let earlier = self.milled_before();
+        let (mut done, mut rest) = (Vec::new(), Vec::new());
+        for r in crate::cam::stock::feature_rests(stock, &tris, &self.cam_engine.features) {
+            let Some(f) = self.cam_engine.feature(r.id) else { continue };
+            match earlier.get(f.stable_key.as_str()) {
+                Some((d, of)) if r.thick > Self::OWN_REST_SAMPLES => {
+                    rest.push(crate::cam::engine::RestFeature { id: r.id, below: *d, of: of.clone() });
+                }
+                Some(_) => done.push(r.id),
+                None if r.share <= Self::OTHERS_REST_SHARE => done.push(r.id),
+                None => {}
+            }
+        }
+        (done, rest)
+    }
+
+    /// Features the clampings before milled with a path their spindle could
+    /// cut, by stable key: the smallest tool Ø on each and that operation.
+    fn milled_before(&self) -> std::collections::HashMap<&str, (f64, String)> {
+        let cut = crate::cam::machine_kinematics::MACHINE_PARALLEL_MAX_DEG.to_radians().cos();
+        let mut earlier: std::collections::HashMap<&str, (f64, String)> = std::collections::HashMap::new();
+        for c in self.clampings.iter().take(self.active_clamping) {
+            let Some(p) = c.project.as_ref() else { continue };
+            let Some(plan) = p.cam_plan.as_ref() else { continue };
+            for op in plan.operations.iter().filter(|o| o.enabled && o.toolpath_id.is_some() && o.approach.normalize_or_zero().z >= cut) {
+                let Some(f) = plan.features.iter().find(|f| f.id == op.feature_id).filter(|f| !f.stable_key.is_empty()) else { continue };
+                let Some(d) = op.tool_id.and_then(|t| p.tools.iter().find(|x| x.id == t)).map(|t| t.diameter) else { continue };
+                let label = format!("{}: {} (Ø{d:.1})", c.name, op.name);
+                let e = earlier.entry(f.stable_key.as_str()).or_insert_with(|| (d, label.clone()));
+                if d < e.0 {
+                    *e = (d, label);
+                }
+            }
+        }
+        earlier
+    }
+
     /// What the clampings before the one worked on finished, for its path
     /// generation: bores drilled to their full depth there (by the stable
     /// key of the feature, the same in every clamping of the STEP file).

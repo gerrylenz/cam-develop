@@ -337,21 +337,22 @@ fn turning_over_needs_the_paths_of_this_clamping() {
 }
 
 /// fig8 is milled through in its first clamping: turned over, nothing is
-/// left to mill — every path of the second clamping only cuts air.
+/// left to mill. What the first clamping finished is not planned again
+/// (2026-12-23): no bore, no pocket; what is planned cuts only air.
 #[test]
 fn a_part_milled_through_leaves_nothing_for_the_second_clamping() {
     let mut s = planned("testdata/fig8.step");
+    let first = s.cam_engine.operations.len();
     run(&mut s, "clamping.turn_over");
     run_queued_import(&mut s);
+    assert!(!s.later_clamping_plan().0.is_empty(), "{}", s.status);
     run(&mut s, "plan.auto");
     run(&mut s, "plan.toolpaths");
     assert!(s.cam.toolpaths.is_empty(), "{}", s.status);
-    let why = t!("session.nothing_to_cut", reason = t!("session.nothing_to_cut_earlier_clamping"));
-    let milled = s.cam_engine.operations.iter().filter(|o| o.strategy_notes.iter().any(|n| *n == why)).count();
-    // The bores drilled through: looked up in the first clamping, not planned.
-    let drilled = s.cam_engine.operations.iter().filter(|o| o.strategy_notes.iter().any(|n| n.contains(&t!("clamping.name", n = 1).to_string()))).count();
-    eprintln!("milled {milled} · drilled {drilled}");
-    assert!(drilled >= 1 && milled + drilled >= 3, "{milled}: {:?}", s.cam_engine.operations.iter().map(|o| (&o.name, o.strategy_notes.last())).collect::<Vec<_>>());
+    let ops = &s.cam_engine.operations;
+    assert!(ops.len() < first, "{} · {first}", ops.len());
+    assert!(ops.iter().all(|o| o.kind != crate::cam::OperationKind::Drilling), "{:?}", ops.iter().map(|o| &o.name).collect::<Vec<_>>());
+    assert!(ops.iter().all(|o| o.strategy_notes.iter().any(|n| crate::i18n::starts_with_key(n, "session.nothing_to_cut"))), "{:?}", ops.iter().map(|o| (&o.name, o.strategy_notes.last())).collect::<Vec<_>>());
 }
 
 /// A new clamping keeps the part as it lies; laid onto a side there, the
@@ -429,4 +430,83 @@ fn a_coarse_display_raster_plans_every_path() {
     let without: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.enabled && o.toolpath_id.is_none()).map(|o| (&o.name, o.strategy_notes.first())).collect();
     assert!(!s.cam_engine.operations.is_empty() && without.is_empty(), "{without:?}");
     assert_eq!(s.cam.heightfield_resolution, 16, "the display keeps its raster");
+}
+
+/// The gallery milled from above, then stood on its long side (2026-12-23):
+/// every feature of it is on its top, milled in the first clamping — the
+/// auto plan of the second plans nothing again (no bore, no pocket, no face,
+/// no path along a normal lying sideways) and says so.
+#[test]
+fn a_later_clamping_plans_only_what_is_left_and_reachable() {
+    let mut s = planned("testdata/feature_gallery.step");
+    let first = s.cam_engine.operations.len();
+    run(&mut s, "clamping.add");
+    run_queued_import(&mut s);
+    let pb = part_box(&s);
+    let doc = s.document.as_ref().unwrap();
+    let mut side = None;
+    for b in &doc.bodies {
+        let w = crate::app::part_pose::world_of_body(&s, b.id);
+        for f in &b.faces {
+            let Some(m) = f.mesh_id.and_then(|id| s.scene.render_meshes.get(&id)) else { continue };
+            let v: Vec<DVec3> = m.vertices.iter().map(|p| w.transform_point3(*p)).collect();
+            if v.len() >= 3 && v.iter().all(|p| (p.y - pb.min.y).abs() < 1e-6) {
+                side = Some(f.id);
+            }
+        }
+    }
+    let lay = crate::app::part_pose::lay_face_pose(&s, side.expect("side face")).unwrap();
+    assert!(s.request_repose(lay, |_| true), "{}", s.status);
+    run_queued_import(&mut s);
+    run(&mut s, "plan.auto");
+    let ops = &s.cam_engine.operations;
+    let show = || ops.iter().map(|o| (&o.name, o.strategy_notes.last())).collect::<Vec<_>>();
+    assert!(first > 0 && ops.is_empty(), "{:?}", show());
+    assert_eq!(s.status, t!("clamping.nothing_left"));
+}
+
+/// A pocket with sharp corners milled in the first clamping with Ø10 only
+/// (2026-12-23): in the next one it is a rest — planned with a smaller
+/// tool, as a rest of that operation, its path only at the corners the Ø10
+/// left.
+#[test]
+fn a_rest_of_the_clamping_before_is_milled_with_a_smaller_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = two_sided_plate(dir.path());
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    s.cam.tool_library.tools.retain(|t| t.diameter >= 10.0 - 1e-9);
+    s.last_path = Some(p);
+    s.apply_import(doc, scene, None);
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    let pocket = |s: &AppState| s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::PocketMilling && s.cam_engine.feature(o.feature_id).is_some_and(|f| f.orientation.z > 0.99)).cloned();
+    let first = pocket(&s).expect("pocket on top");
+    assert!(first.toolpath_id.is_some(), "{}", s.status);
+    run(&mut s, "clamping.add");
+    run_queued_import(&mut s);
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    let rest = pocket(&s).unwrap_or_else(|| panic!("no rest: {}", s.status));
+    // The contour and the face were finished in the first clamping.
+    assert!(s.cam_engine.operations.iter().all(|o| o.rest_of.is_some()), "{:?}", s.cam_engine.operations.iter().map(|o| &o.name).collect::<Vec<_>>());
+    let of = rest.rest_of.clone().unwrap_or_else(|| panic!("not a rest: {}", rest.name));
+    assert!(of.contains(&first.name), "{of}");
+    let tool = s.cam.tools.values().find(|t| Some(t.id) == rest.tool_id).unwrap().clone();
+    assert!(tool.diameter < 10.0, "{}", tool.diameter);
+    let path = &s.cam.toolpaths[&rest.toolpath_id.unwrap_or_else(|| panic!("{:?}", rest.strategy_notes))];
+    // The pocket: 20 × 20 at (8..28, 10..30) of the plate, now as it lies.
+    let f = s.cam_engine.feature(rest.feature_id).unwrap();
+    let b = f.bounds.unwrap();
+    let corners = [dvec3(b.min.x, b.min.y, 0.0), dvec3(b.max.x, b.min.y, 0.0), dvec3(b.min.x, b.max.y, 0.0), dvec3(b.max.x, b.max.y, 0.0)];
+    let reach = 0.5 * tool.diameter + 1.0 + 0.5 * tool.diameter + 5.0;
+    let cuts: Vec<DVec3> = path.points.iter().filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed && p.role == crate::cam::toolpath::MoveRole::Cut).map(|p| p.position).collect();
+    assert!(!cuts.is_empty());
+    for c in &cuts {
+        let near = corners.iter().map(|k| dvec3(c.x - k.x, c.y - k.y, 0.0).length()).fold(f64::INFINITY, f64::min);
+        assert!(near < reach, "cut {c} {near:.1} mm from a corner");
+    }
 }

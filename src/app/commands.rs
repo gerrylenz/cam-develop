@@ -1150,6 +1150,16 @@ pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
     if round_mesh_for_auto_plan(s) {
         job.leave_out(crate::cam::feature_recognition::freeform::is_relief);
     }
+    // A later clamping (2026-12-23): what the clampings before finished is
+    // not planned again, what they milled and left stock on is planned as
+    // a rest with smaller tools, nothing the spindle cannot reach as the
+    // part lies now.
+    if s.later_clamping() {
+        let (done, rest) = s.later_clamping_plan();
+        job.leave_out(|f| done.contains(&f.id));
+        job.reachable_only();
+        job.rest_of_earlier(rest);
+    }
     Some(AutoPlanPrep { job, before, tools, breps })
 }
 
@@ -1291,7 +1301,9 @@ fn auto_plan_take(
     // Auto-Plan only creates ops; Bahnen emits visible paths.
     let n_ops = s.cam_engine.operations.len();
     let n_paths = s.cam.toolpaths.len();
-    s.status = if n_ops == 0 {
+    s.status = if n_ops == 0 && s.later_clamping() {
+        t!("clamping.nothing_left").into()
+    } else if n_ops == 0 {
         t!("commands.plan_no_ops", msg = msg)
     } else if n_paths == 0 {
         t!("commands.plan_no_paths", msg = msg)

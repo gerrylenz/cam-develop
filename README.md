@@ -155,8 +155,10 @@ be edited, excluded or added by hand in the browser.
   as it lies so you can lay any side down (the stock turns with it); "Turn
   over" turns it by 180° about X. The milled part becomes the stock of the
   new clamping: the model plus the allowance not milled away, with what was
-  milled through left open. Bores drilled through before are not planned
-  again. Each clamping has its own pose, plan and NC program; you switch
+  milled through left open. Auto-Plan leaves out features already finished
+  and those the spindle cannot reach as the part lies. Where a clamping
+  before left stock, in pocket corners say, it plans a rest operation with
+  a smaller tool that cuts only there. Each clamping has its own pose, plan and NC program; you switch
   between them above the operation list, and the viewport shows only the one
   chosen.
 - **Machine profile:** hobby or industrial, spindle power and torque, tool

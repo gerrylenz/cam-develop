@@ -284,6 +284,11 @@ pub struct CamOperation {
     /// material.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rest_finish: bool,
+    /// Rest of a later clamping (2026-12-23): what an earlier clamping
+    /// milled here with a larger tool left standing ("Einspannung 1:
+    /// Taschenfräsen … (Ø6)"); its path cuts only where that stock is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest_of: Option<String>,
     /// Bohrungsgrund planen (accepted 2026-12-08): helix boring only of the
     /// drill point left at the bottom of a drilled blind hole with a flat
     /// floor, from where the bore has its full Ø (after the drilling).
@@ -642,6 +647,7 @@ impl CamOperation {
             adaptive_profile: false,
             helix_bore: false,
             rest_finish: false,
+            rest_of: None,
             tool_anyway: None,
             bore_floor: false,
             dogbone: false,

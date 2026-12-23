@@ -999,33 +999,317 @@ pub fn path_misses_columns(
     if path.rotary.is_some() || path.points.iter().any(|p| p.rotary_deg.is_some()) {
         return false;
     }
-    let r = 0.5 * tool.diameter;
-    let ring = r - (cell * std::f64::consts::SQRT_2 + 0.05);
-    let reach = tool.flute_length.max(r).max(1.0);
-    let touches = |c: DVec3| {
-        let mut probes = vec![c];
-        if ring > 0.0 {
-            probes.extend((0..12).map(|k| {
-                let a = k as f64 * std::f64::consts::TAU / 12.0;
-                c + dvec3(ring * a.cos(), ring * a.sin(), 0.0)
-            }));
-        }
-        probes.iter().any(|p| {
-            material(p.x, p.y, c.z + 0.05, c.z + reach)
-        })
-    };
-    let step = (0.25 * r).clamp(0.2, 1.0);
+    let probe = ColumnProbe::new(tool, cell);
     for w in path.points.windows(2) {
         if w[1].motion != MotionType::Feed {
             continue;
         }
         let (a, b) = (w[0].position, w[1].position);
-        let n = ((b - a).length() / step).ceil().max(1.0) as usize;
-        if (0..=n).any(|i| touches(a.lerp(b, i as f64 / n as f64))) {
+        let n = ((b - a).length() / probe.step).ceil().max(1.0) as usize;
+        if (0..=n).any(|i| probe.touches(a.lerp(b, i as f64 / n as f64), &material)) {
             return false;
         }
     }
     true
+}
+
+/// The tool sampled against material columns ([`path_misses_columns`]).
+struct ColumnProbe {
+    r: f64,
+    ring: f64,
+    reach: f64,
+    /// Spacing of the samples along a move.
+    step: f64,
+}
+
+impl ColumnProbe {
+    fn new(tool: &crate::cam::tool::CuttingToolSpec, cell: f64) -> Self {
+        let r = 0.5 * tool.diameter;
+        Self {
+            r,
+            ring: r - (cell * std::f64::consts::SQRT_2 + 0.05),
+            reach: tool.flute_length.max(r).max(1.0),
+            step: (0.25 * r).clamp(0.2, 1.0),
+        }
+    }
+
+    /// The tool with its tip at `c` meets material.
+    fn touches(&self, c: DVec3, material: &impl Fn(f64, f64, f64, f64) -> bool) -> bool {
+        let (lo, hi) = (c.z + 0.05, c.z + self.reach);
+        if material(c.x, c.y, lo, hi) {
+            return true;
+        }
+        self.ring > 0.0
+            && (0..12).any(|k| {
+                let a = k as f64 * std::f64::consts::TAU / 12.0;
+                material(c.x + self.ring * a.cos(), c.y + self.ring * a.sin(), lo, hi)
+            })
+    }
+}
+
+/// A rest path of a later clamping (2026-12-23): of the feed moves of
+/// `path` (spindle along +Z) only the stretches that cut material of the
+/// columns (`material`, as in [`path_misses_columns`]), each lengthened by
+/// the tool radius and 1 mm on both ends so the tool goes down and up in
+/// the room the clamping before cleared: down at feed from the path's top,
+/// along, up at rapid. `false` when nothing of it cuts (the path then holds
+/// its first point only).
+pub fn trim_path_to_columns(
+    path: &mut crate::cam::toolpath::Toolpath,
+    tool: &crate::cam::tool::CuttingToolSpec,
+    cell: f64,
+    material: impl Fn(f64, f64, f64, f64) -> bool,
+) -> bool {
+    use crate::cam::toolpath::{MotionType, MoveRole, ToolpathPoint};
+    if path.points.len() < 2 || path.rotary.is_some() || path.points.iter().any(|p| p.rotary_deg.is_some()) {
+        return true;
+    }
+    let probe = ColumnProbe::new(tool, cell);
+    let lead = probe.r + 1.0;
+    let top = path.points.iter().map(|p| p.position.z).fold(f64::NEG_INFINITY, f64::max);
+    let first = path.points[0].clone();
+    let at = |t: &ToolpathPoint, p: DVec3, motion: MotionType, role: MoveRole| {
+        let mut q = t.clone();
+        q.position = p;
+        q.motion = motion;
+        q.role = role;
+        q.program_stop = Default::default();
+        q
+    };
+    let mut out = vec![first.clone()];
+    let mut i = 1;
+    while i < path.points.len() {
+        if path.points[i].motion != MotionType::Feed {
+            i += 1;
+            continue;
+        }
+        // One run of feed moves: its samples with their length along it.
+        let start = i - 1;
+        while i < path.points.len() && path.points[i].motion == MotionType::Feed {
+            i += 1;
+        }
+        let run = &path.points[start..i];
+        let mut samples: Vec<(f64, DVec3, usize)> = vec![(0.0, run[0].position, 1)];
+        for (k, w) in run.windows(2).enumerate() {
+            let (a, b) = (w[0].position, w[1].position);
+            let n = ((b - a).length() / probe.step).ceil().max(1.0) as usize;
+            let s0 = samples.last().map_or(0.0, |s| s.0);
+            for j in 1..=n {
+                let t = j as f64 / n as f64;
+                samples.push((s0 + (b - a).length() * t, a.lerp(b, t), k + 1));
+            }
+        }
+        // The stretches to keep, joined where they overlap.
+        let mut keep: Vec<[f64; 2]> = Vec::new();
+        for (s, p, _) in &samples {
+            if !probe.touches(*p, &material) {
+                continue;
+            }
+            match keep.last_mut() {
+                Some(k) if s - lead <= k[1] => k[1] = s + lead,
+                _ => keep.push([s - lead, s + lead]),
+            }
+        }
+        let end = samples.last().map_or(0.0, |s| s.0);
+        let point_at = |s: f64| -> (DVec3, usize) {
+            let s = s.clamp(0.0, end);
+            let k = samples.partition_point(|q| q.0 < s).min(samples.len() - 1);
+            if k == 0 {
+                return (samples[0].1, 1);
+            }
+            let (a, b) = (&samples[k - 1], &samples[k]);
+            let t = if b.0 - a.0 > 1e-12 { (s - a.0) / (b.0 - a.0) } else { 1.0 };
+            (a.1.lerp(b.1, t), b.2)
+        };
+        for k in keep {
+            let (p0, m0) = point_at(k[0]);
+            let tpl = &run[m0];
+            out.push(at(tpl, dvec3(p0.x, p0.y, top), MotionType::Rapid, MoveRole::RapidTraverse));
+            out.push(at(tpl, p0, MotionType::Feed, MoveRole::Plunge));
+            // The corners of the run inside the stretch, then its end.
+            let s_first = k[0].max(0.0);
+            let s_last = k[1].min(end);
+            let mut last = p0;
+            for q in samples.iter().filter(|q| q.0 > s_first + 1e-9 && q.0 < s_last - 1e-9) {
+                let corner = run[q.2].position;
+                if (q.1 - corner).length() < 1e-9 && (corner - last).length() > 1e-9 {
+                    out.push(at(&run[q.2], corner, MotionType::Feed, MoveRole::Cut));
+                    last = corner;
+                }
+            }
+            let (p1, m1) = point_at(s_last);
+            if (p1 - last).length() > 1e-9 {
+                out.push(at(&run[m1], p1, MotionType::Feed, MoveRole::Cut));
+            }
+            out.push(at(&run[m1], dvec3(p1.x, p1.y, top), MotionType::Rapid, MoveRole::RapidTraverse));
+        }
+    }
+    let cuts = out.len() > 1;
+    path.points = out;
+    path.segment_origins.clear();
+    cuts
+}
+
+/// Stock thicker than this over a sample of a feature is a rest [mm]
+/// (thinner is how exactly the columns know the earlier cuts).
+pub const FEATURE_REST_MIN_MM: f64 = 0.5;
+
+/// What stock the clampings before left over a feature ([`feature_rests`]).
+#[derive(Debug, Clone, Copy)]
+pub struct FeatureRest {
+    pub id: crate::scene::object_id::FeatureId,
+    /// Share of the room over it that still holds stock (0…1).
+    pub share: f64,
+    /// Samples with stock thicker than [`FEATURE_REST_MIN_MM`] over them.
+    pub thick: usize,
+}
+
+/// The stock the clampings before left (`stock`, columns) over each feature
+/// of a later clamping, beside the part (`part`, closed triangles in the
+/// pose of this clamping), 2026-12-23. Looked at from above: over each
+/// sample of the feature's footprint (inside its bounds; for the outer
+/// contour beside the part), the room from its lowest point up to its rim
+/// (over a face and the contour: up to the part above or the top) and the
+/// stock in it outside the part grown by two columns all round (a column
+/// claims its whole cell, also where it only touches a wall). A feature
+/// all of whose samples lie in the part or off the stock has nothing over
+/// it; one with none but samples where the part is not known is left out.
+pub fn feature_rests(
+    stock: &StockBox,
+    part: &[[DVec3; 3]],
+    features: &[crate::cam::feature::CamFeature],
+) -> Vec<FeatureRest> {
+    use crate::cam::feature::FeatureKind;
+    let StockShape::Columns { bounds, nx, ny, .. } = &stock.shape else { return Vec::new() };
+    let b = stock.aabb;
+    let (sx, sy) = (b.size().x, b.size().y);
+    if sx <= 0.0 || sy <= 0.0 || part.is_empty() {
+        return Vec::new();
+    }
+    let col_cell = (bounds.size().x / (*nx).max(1) as f64).max(bounds.size().y / (*ny).max(1) as f64);
+    let h = 0.25f64.max((sx * sy / 1.5e6).sqrt());
+    let (gx, gy) = ((sx / h).ceil() as usize, (sy / h).ceil() as usize);
+    let rays = crate::cam::rest_dexel_mesh::cast_vertical_rays(b.min.x, b.min.y, h, h, gx, gy, part);
+    let margin = 0.75f64.max(2.0 * col_cell);
+    let grow = (margin / h).ceil() as isize;
+    let cell_of = |x: f64, y: f64| {
+        let (ix, iy) = (((x - b.min.x) / h).floor() as isize, ((y - b.min.y) / h).floor() as isize);
+        (ix, iy)
+    };
+    let ray = |ix: isize, iy: isize| -> Option<&Option<Vec<[f64; 2]>>> {
+        (ix >= 0 && iy >= 0 && (ix as usize) < gx && (iy as usize) < gy).then(|| &rays[ix as usize + iy as usize * gx])
+    };
+    // The part at (x, y) grown by `grow` cells; `None` where it is not known.
+    let part_near = |x: f64, y: f64| -> Option<Vec<[f64; 2]>> {
+        let (cx, cy) = cell_of(x, y);
+        let mut all = Vec::new();
+        for j in -grow..=grow {
+            for i in -grow..=grow {
+                if i * i + j * j > grow * grow {
+                    continue;
+                }
+                match ray(cx + i, cy + j) {
+                    // Grown in z as well: columns laid sideways hold their
+                    // material a cell into a level wall.
+                    Some(Some(c)) => all.extend(c.iter().map(|p| [p[0] - margin, p[1] + margin])),
+                    Some(None) => return None,
+                    None => {}
+                }
+            }
+        }
+        Some(all)
+    };
+    // Length of stock between `lo` and `hi` outside the grown part at (x, y).
+    let rest_at = |x: f64, y: f64, lo: f64, hi: f64| -> Option<f64> {
+        let col = stock.column_at(x, y)?;
+        let part = part_near(x, y)?;
+        let mut len = 0.0;
+        for s in col {
+            let mut pieces = vec![[s[0].max(lo), s[1].min(hi)]];
+            for p in &part {
+                pieces = pieces
+                    .into_iter()
+                    .flat_map(|q| {
+                        let mut out = Vec::new();
+                        if p[0] > q[0] {
+                            out.push([q[0], q[1].min(p[0])]);
+                        }
+                        if p[1] < q[1] {
+                            out.push([q[0].max(p[1]), q[1]]);
+                        }
+                        out
+                    })
+                    .filter(|q| q[1] > q[0])
+                    .collect();
+            }
+            len += pieces.iter().map(|q| q[1] - q[0]).sum::<f64>();
+        }
+        Some(len)
+    };
+    let mut out = Vec::new();
+    for f in features.iter().filter(|f| f.enabled) {
+        let Some(fb) = f.bounds else { continue };
+        let contour = f.kind == FeatureKind::Contour;
+        let (lo, hi) = if contour { (b.min, b.max) } else { (fb.min, fb.max) };
+        let inset = |w: f64| (0.25 * w).min(1.0);
+        let (x0, x1) = (lo.x + inset(hi.x - lo.x), hi.x - inset(hi.x - lo.x));
+        let (y0, y1) = (lo.y + inset(hi.y - lo.y), hi.y - inset(hi.y - lo.y));
+        let step = h.max(((x1 - x0).max(0.0) * (y1 - y0).max(0.0) / 4000.0).sqrt());
+        let (mx, my) = (((x1 - x0) / step).floor().max(0.0) as usize + 1, ((y1 - y0) / step).floor().max(0.0) as usize + 1);
+        let floor = fb.min.z + 0.3;
+        // A face and the outer contour: everything over them; any other
+        // feature up to its rim (above is the face's, another's rest) — the
+        // bounds of a pocket are its floor, its depth goes on from there.
+        let top = if matches!(f.kind, FeatureKind::PlanarFace | FeatureKind::Contour) {
+            f64::INFINITY
+        } else {
+            fb.max.z.max(fb.min.z + f.dimensions.depth) + 0.3
+        };
+        let (mut n, mut room, mut rest, mut thick, mut unknown) = (0usize, 0.0, 0.0, 0usize, 0usize);
+        for j in 0..my {
+            for i in 0..mx {
+                let x = if mx == 1 { 0.5 * (x0 + x1) } else { x0 + i as f64 * step };
+                let y = if my == 1 { 0.5 * (y0 + y1) } else { y0 + j as f64 * step };
+                // The outer contour: beside the part only.
+                if contour {
+                    let (cx, cy) = cell_of(x, y);
+                    if !matches!(ray(cx, cy), Some(Some(c)) if c.is_empty()) {
+                        continue;
+                    }
+                }
+                // The room ends where the part begins again.
+                let (cx, cy) = cell_of(x, y);
+                let own = match ray(cx, cy) {
+                    Some(Some(own)) => own,
+                    Some(None) => {
+                        unknown += 1;
+                        continue;
+                    }
+                    None => continue,
+                };
+                let above = own.iter().find(|p| p[1] > floor).map_or(f64::INFINITY, |p| p[0]);
+                if above <= floor {
+                    continue; // in the part
+                }
+                let hi = top.min(above).min(b.max.z);
+                match rest_at(x, y, floor, hi) {
+                    Some(r) => {
+                        n += 1;
+                        room += (hi - floor).max(0.0);
+                        rest += r;
+                        thick += usize::from(r > FEATURE_REST_MIN_MM);
+                    }
+                    None if stock.column_at(x, y).is_some() => unknown += 1,
+                    None => {}
+                }
+            }
+        }
+        // Every sample in the part or off the stock: nothing over it.
+        if n > 0 || unknown == 0 {
+            out.push(FeatureRest { id: f.id, share: if room > 0.0 { rest / room } else { 0.0 }, thick });
+        }
+    }
+    out
 }
 
 fn point_in_aabb(p: DVec3, bb: &Aabb) -> bool {

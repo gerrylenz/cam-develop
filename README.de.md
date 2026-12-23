@@ -163,8 +163,10 @@ anlegen.
   nach unten, und das Rohteil dreht mit. „Umdrehen“ dreht das Teil direkt um
   180° um X. Das gefräste Teil wird zum Rohteil der neuen Einspannung: das
   Modell plus das Aufmaß, das stehen geblieben ist. Was durchgefräst ist,
-  bleibt offen, und schon durchgebohrte Bohrungen werden nicht noch einmal
-  geplant. Jede Einspannung hat ihre eigene Lage, ihren eigenen Plan und ihr
+  bleibt offen. Auto-Plan lässt Features weg, die schon fertig sind, und
+  solche, die die Spindel in dieser Lage nicht erreicht. Wo eine Einspannung
+  davor Rest stehen ließ, etwa in Taschenecken, plant es eine
+  Rest-Operation mit kleinerem Werkzeug, die nur dort fräst. Jede Einspannung hat ihre eigene Lage, ihren eigenen Plan und ihr
   eigenes NC-Programm. Gewechselt wird über der Operationsliste, und der
   Viewport zeigt nur die gewählte Einspannung.
 - **Maschinenprofil:** Hobby oder Industrie, Spindelleistung und Drehmoment,
