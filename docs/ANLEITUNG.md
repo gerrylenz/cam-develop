@@ -705,8 +705,11 @@ nächsten Start sind sie wieder da.
 - **Reiter** daneben: VORBEREITEN, PLANEN, PRÜFEN, SIMULATION, EXPORT und
   ANSICHT. Jeder Reiter hat seine Kacheln.
 - **Browser** links: Er zeigt das Teil mit seinen Features, den Tisch, das
-  Rohteil, das Futter und später die Operationen. Der Reiter „Setup“ im
-  Browser zeigt die Operationen mit ihrer Laufzeit.
+  Rohteil, das Futter und später die Operationen. Neben dem Reiter
+  „Modell“ hat jede Aufspannung ihren eigenen Reiter, zum Beispiel
+  „Setup 1“. Er zeigt die Eigenschaften dieser Aufspannung und ihre
+  Operationen mit ihrer Laufzeit. Das **+** hinter dem letzten Reiter legt
+  eine neue Aufspannung an, zum Beispiel „Setup 2“.
 - **Ansicht** in der Mitte: das Modell in 3D.
 - **Statuszeile** unten: Hier meldet das Programm, was es getan hat.
 
