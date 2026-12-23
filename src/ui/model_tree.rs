@@ -364,6 +364,11 @@ fn show_stock_info(ui: &mut egui::Ui, state: &AppState) {
             if let Some(a) = allow {
                 ui.label(egui::RichText::new(a).small().weak());
             }
+            // The part as a setup before left it: the box reaches as far as
+            // its farthest material (a rim, say), not all round (2026-12-23).
+            if matches!(stock.shape, crate::cam::stock::StockShape::Columns { .. } | crate::cam::stock::StockShape::Occupancy { .. }) {
+                ui.label(egui::RichText::new(t!("tree.stock_shaped_note")).small().weak().italics());
+            }
         }
         None => {
             ui.label(

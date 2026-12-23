@@ -16,9 +16,10 @@ pub struct CollisionSolid {
     pub aabb: Aabb,
     /// When false, any contact involving this solid → Uncertain (not Clear).
     pub geometry_valid: bool,
-    /// The body as displayed (a fixture's mesh): tested instead of `aabb`,
-    /// which is then only its bounds.
-    pub body: Option<std::sync::Arc<super::fixture_body::FixtureBody>>,
+    /// The body as displayed (a fixture's mesh) or the stock in its real
+    /// shape (columns, voxels): tested instead of `aabb`, which is then only
+    /// its bounds.
+    pub body: Option<std::sync::Arc<dyn super::fixture_body::Obstacle + Send + Sync>>,
 }
 
 impl CollisionSolid {
@@ -81,7 +82,9 @@ impl CollisionSolid {
             name: name.into(),
             aabb: stock.aabb,
             geometry_valid: aabb_valid(&stock.aabb),
-            body: None,
+            // The material as the setups before left it, not its box
+            // (2026-12-23).
+            body: super::stock_body::StockBody::of(stock).map(|b| std::sync::Arc::new(b) as _),
         }
     }
 

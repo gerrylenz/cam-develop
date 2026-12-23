@@ -29,7 +29,7 @@ const CELL_MM: f64 = 4.0;
 const EPS: f64 = 1e-4;
 
 /// Something a tool cylinder can hit.
-pub trait Obstacle {
+pub trait Obstacle: std::fmt::Debug {
     /// Box around the obstacle (world).
     #[cfg(test)]
     fn bounds(&self) -> Aabb;
@@ -89,6 +89,17 @@ pub struct FixtureBody {
     cells: HashMap<[i64; 3], Vec<DVec3>>,
     /// Largest deviation of the mesh from the real body [mm].
     deflection: f64,
+}
+
+impl Obstacle for FixtureBody {
+    #[cfg(test)]
+    fn bounds(&self) -> Aabb {
+        self.bounds
+    }
+
+    fn cylinder_contact(&self, origin: DVec3, axis: DVec3, length: f64, radius: f64) -> Option<Aabb> {
+        FixtureBody::cylinder_contact(self, origin, axis, length, radius)
+    }
 }
 
 impl FixtureBody {

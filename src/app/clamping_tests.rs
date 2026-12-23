@@ -585,3 +585,50 @@ fn the_plus_tab_clamps_anew_as_setup_2() {
     }
     assert_eq!(setup_tabs(&s).1, 0, "{}", s.status);
 }
+
+/// Setup 2 of the gallery stood on its side: the allowance under the part
+/// left by Setup 1 (2 mm, the contour stopped at the part) stands up as a
+/// rim 1 mm above the part, far from the pocket. The rest of the pocket at
+/// the top edge gets its path: the shaft above the milled part is checked
+/// against the stock as it is, not against the box the rim makes higher.
+#[test]
+fn a_rim_far_off_does_not_block_the_rest_pocket_of_setup_2() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    s.last_path = Some(p.to_path_buf());
+    s.apply_import(doc, scene, None);
+    (s.stock_spec.x_neg, s.stock_spec.x_pos, s.stock_spec.y_neg, s.stock_spec.y_pos, s.stock_spec.z_neg, s.stock_spec.z_pos) = (1.0, 1.0, 1.0, 1.0, 2.0, 0.0);
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    run(&mut s, "clamping.add");
+    run_queued_import(&mut s);
+    let y = part_box(&s).max.y;
+    let doc = s.document.as_ref().unwrap();
+    let mut side = None;
+    for b in &doc.bodies {
+        let w = crate::app::part_pose::world_of_body(&s, b.id);
+        for f in &b.faces {
+            let Some(m) = f.mesh_id.and_then(|id| s.scene.render_meshes.get(&id)) else { continue };
+            let v: Vec<DVec3> = m.vertices.iter().map(|p| w.transform_point3(*p)).collect();
+            if v.len() >= 3 && v.iter().all(|p| (p.y - y).abs() < 1e-6) {
+                side = Some(f.id);
+            }
+        }
+    }
+    let lay = crate::app::part_pose::lay_face_pose(&s, side.expect("side face")).unwrap();
+    assert!(s.request_repose(lay, |_| true), "{}", s.status);
+    run_queued_import(&mut s);
+    // The rim: stock above the part's top, but not over the pocket.
+    let (part, stock) = (part_box(&s), s.cam.stock.clone().unwrap());
+    assert!(stock.aabb.max.z > part.max.z + 0.5, "{:?} · {:?}", stock.aabb, part);
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    let rest: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.name.starts_with("Rest:")).collect();
+    assert!(!rest.is_empty(), "{}", s.status);
+    for o in rest {
+        assert!(o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes);
+    }
+}

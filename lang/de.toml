@@ -246,6 +246,7 @@ feature_status_pocket = "Feature {name} · {kind} · {l}×{w}×{depth} · {conf}
 feature_status_boss = "Feature {name} · {kind} · Ø{d}×{height} · {conf}%"
 feature_status = "Feature {name} · {kind} · Konfidenz {conf}%"
 stock_allowance = "Aufmaß X {x} · Y {y} · Z {z}"
+stock_shaped_note = "Das Rohteil ist das gefräste Teil aus dem Setup davor. Maße und Aufmaß gelten für den Quader um sein äußerstes Material, nicht rundum. Die Kollisionsprüfung nimmt die echte Form."
 stock_center = "Mitte ({xyz})"
 no_stock = "Kein Rohteil — CAM → Rohteil"
 setup_active = "Setup aktiv: {name} ({wcs})"

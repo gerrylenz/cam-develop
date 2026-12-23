@@ -1007,6 +1007,10 @@ So entsteht das neue Rohteil:
 - Reicht die Außenkontur nur bis zur Unterseite des Teils, bleibt im Aufmaß
   darunter ein Rand in der Breite des Rohteils stehen. Nach dem Umdrehen
   liegt er oben, und die zweite Einspannung fräst ihn weg.
+- Maße und Aufmaß im Browser gelten dann für den Quader um das äußerste
+  Material, etwa um diesen Rand, nicht rundum. Die Kollisionsprüfung nimmt
+  die echte Form: Ein Werkzeug über dem gefrästen Teil stößt nicht an, nur
+  weil der Rand weiter weg höher steht.
 - Legst du das Teil in der neuen Einspannung auf eine Seite, liest das
   Programm das Rohteil in der neuen Lage neu ein. Kanten werden dabei auf
   etwa eine Rasterspalte genau, also 0,2 bis 0,5 mm.

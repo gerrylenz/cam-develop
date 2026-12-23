@@ -246,6 +246,7 @@ feature_status_pocket = "Feature {name} · {kind} · {l}×{w}×{depth} · {conf}
 feature_status_boss = "Feature {name} · {kind} · Ø{d}×{height} · {conf}%"
 feature_status = "Feature {name} · {kind} · confidence {conf}%"
 stock_allowance = "Allowance X {x} · Y {y} · Z {z}"
+stock_shaped_note = "The stock is the milled part from the setup before. Size and allowance are of the box around its outermost material, not all round. The collision check uses the real shape."
 stock_center = "Center ({xyz})"
 no_stock = "No stock — PREPARE → Stock"
 setup_active = "Setup active: {name} ({wcs})"

@@ -18,6 +18,7 @@ pub mod engine;
 pub mod fixture_body;
 pub mod geometry;
 pub mod heuristics;
+pub mod stock_body;
 pub mod query;
 pub mod result;
 pub mod types;
