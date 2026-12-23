@@ -1,0 +1,192 @@
+//! Phase 13.10 — B-Rep narrow-phase helpers for machine-space obstacles.
+//!
+//! Uses existing OCCT bindings (`classify_brep_points`, `BRepExtrema_DistShapeShape`).
+//! Does **not** touch `RestVolume3D.occupied[]`. Kernel errors → Unknown, never Clear.
+
+use crate::cad::occt_cyl::{BrepValidation, brep_cache_invalidate_path, validate_brep, write_box_solid_brep};
+#[cfg(test)]
+use crate::cad::occt_cyl::{write_cylinder_solid_brep};
+#[cfg(test)]
+use crate::cad::occt_cyl::{BrepDistStatus, dist_brep_brep};
+#[cfg(test)]
+use crate::cam::rest_machining::obstacles::GeometryQuality;
+use glam::DVec3;
+use std::path::{Path, PathBuf};
+
+/// Outcome of a B-Rep obstacle/tool query (narrow phase).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrepCollisionResult {
+    Clear,
+    Collision,
+    Unknown,
+    InvalidGeometry,
+}
+
+impl BrepCollisionResult {
+    #[cfg(test)]
+    pub fn allows_clear_claim(self) -> bool {
+        matches!(self, Self::Clear)
+    }
+
+    #[cfg(test)]
+    pub fn is_rejecting(self) -> bool {
+        matches!(self, Self::Collision | Self::InvalidGeometry)
+    }
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct BrepDistanceResult {
+    pub result: BrepCollisionResult,
+    pub distance_mm: Option<f64>,
+}
+
+/// Validate shape for solid collision use.
+#[cfg(test)]
+pub fn validate_shape(path: &Path) -> (BrepCollisionResult, String, GeometryQuality) {
+    match validate_brep(path) {
+        BrepValidation::Ok { solids, faces } => (
+            BrepCollisionResult::Clear,
+            t!("rest.brep.valid", solids = solids, faces = faces),
+            GeometryQuality::ExactKnown,
+        ),
+        BrepValidation::FacesOnly { faces } => (
+            BrepCollisionResult::Unknown,
+            t!("rest.brep.faces_only", faces = faces),
+            GeometryQuality::Incomplete,
+        ),
+        BrepValidation::NullOrEmpty => (
+            BrepCollisionResult::InvalidGeometry,
+            t!("rest.brep.null_shape").into(),
+            GeometryQuality::Unknown,
+        ),
+        BrepValidation::KernelError => (
+            BrepCollisionResult::InvalidGeometry,
+            t!("rest.brep.kernel_error").into(),
+            GeometryQuality::Unknown,
+        ),
+    }
+}
+
+#[cfg(test)]
+/// Distance between two BREP files in the same coordinate frame.
+pub fn distance_between_shapes(
+    first: &Path,
+    second: &Path,
+    contact_tol_mm: f64,
+) -> BrepDistanceResult {
+    let d = dist_brep_brep(first, second, 0.0);
+    match d.status {
+        BrepDistStatus::Ok => {
+            let hit = d.distance_mm <= contact_tol_mm.max(0.0);
+            BrepDistanceResult {
+                result: if hit {
+                    BrepCollisionResult::Collision
+                } else {
+                    BrepCollisionResult::Clear
+                },
+                distance_mm: Some(d.distance_mm),
+            }
+        }
+        BrepDistStatus::NullShape => BrepDistanceResult {
+            result: BrepCollisionResult::InvalidGeometry,
+            distance_mm: None,
+        },
+        BrepDistStatus::NoSolution | BrepDistStatus::KernelError => BrepDistanceResult {
+            result: BrepCollisionResult::Unknown,
+            distance_mm: None,
+        },
+    }
+}
+
+#[cfg(test)]
+/// Classify cylinder vs obstacle: DistShapeShape + tip classify (penetration).
+///
+/// Phase 13.11 routes through the accelerated path (shape/query cache, Dist-first)
+/// unless legacy narrow-phase mode is active for baseline profiling.
+pub fn classify_cylinder_vs_brep(
+    obst_path: &Path,
+    origin: DVec3,
+    axis: DVec3,
+    radius: f64,
+    height: f64,
+    contact_tol_mm: f64,
+) -> BrepDistanceResult {
+    crate::cam::rest_machining::collision_accel::classify_cylinder_vs_brep_accel(
+        obst_path,
+        origin,
+        axis,
+        radius,
+        height,
+        contact_tol_mm,
+        0,
+        0,
+        0,
+        obst_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("brep"),
+    )
+}
+
+/// Write an AABB as a solid box BREP (ExactKnown prismatic solid).
+pub fn materialize_aabb_box_brep(
+    dir: &Path,
+    name: &str,
+    min: DVec3,
+    max: DVec3,
+) -> Option<PathBuf> {
+    let path = dir.join(format!("{name}.brep"));
+    // Phase 13.12 — overwrite must drop any cached TopoDS for this path.
+    brep_cache_invalidate_path(&path);
+    if write_box_solid_brep(&path, min, max) {
+        brep_cache_invalidate_path(&path);
+        match validate_brep(&path) {
+            BrepValidation::Ok { .. } => Some(path),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Write a tool-component cylinder BREP at a pose (for CAD↔CAD distance tests).
+#[cfg(test)]
+pub fn materialize_cylinder_brep(
+    dir: &Path,
+    name: &str,
+    origin: DVec3,
+    axis: DVec3,
+    radius: f64,
+    height: f64,
+) -> Option<PathBuf> {
+    let path = dir.join(format!("{name}.brep"));
+    if write_cylinder_solid_brep(&path, origin, axis, radius, height) {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// Convert STEP → BREP text file via existing `Shape::read_step` + write_brep.
+#[cfg(test)]
+pub fn step_to_brep_file(step: &Path, out_brep: &Path) -> Result<(), String> {
+    let shape = crate::cad::step_io::read_step(step).map_err(|e| t!("rest.brep.read_step", e = e))?;
+    shape
+        .write_brep_text(out_brep)
+        .map_err(|e| t!("rest.brep.write_brep", e = e))?;
+    match validate_brep(out_brep) {
+        BrepValidation::Ok { .. } => Ok(()),
+        BrepValidation::FacesOnly { faces } => Err(t!("rest.brep.step_no_solid", faces = faces)),
+        other => Err(t!("rest.brep.validation_failed", other = format!("{other:?}"))),
+    }
+}
+
+#[cfg(test)]
+/// Independent analytic reference: distance between two axis-aligned boxes (not OCCT).
+pub fn analytic_aabb_distance(a_min: DVec3, a_max: DVec3, b_min: DVec3, b_max: DVec3) -> f64 {
+    let dx = (a_min.x - b_max.x).max(b_min.x - a_max.x).max(0.0);
+    let dy = (a_min.y - b_max.y).max(b_min.y - a_max.y).max(0.0);
+    let dz = (a_min.z - b_max.z).max(b_min.z - a_max.z).max(0.0);
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}

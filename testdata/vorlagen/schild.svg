@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="40mm" viewBox="0 0 80 40">
+  <!-- Diamond with a square hole and a star: filled shapes only. -->
+  <path fill="black" fill-rule="evenodd"
+        d="M20 2 L38 20 L20 38 L2 20 Z M15 15 H25 V25 H15 Z"/>
+  <path fill="black"
+        d="M60 3 L64.2 14.2 L76 14.5 L66.8 21.8 L70 33 L60 26.5 L50 33 L53.2 21.8 L44 14.5 L55.8 14.2 Z"/>
+</svg>

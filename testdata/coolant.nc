@@ -1,0 +1,13 @@
+( Phase 39 — Kühlmittel M7/M8/M9 )
+T1 M6
+S2500 M3
+M8
+G0 X0 Y0 Z12
+G1 Z1 F200
+G1 X25
+M7
+G1 Y15
+M9
+G0 Z12
+M5
+M2

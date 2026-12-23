@@ -1,0 +1,2712 @@
+{
+  "version": 17,
+  "data": [
+    {
+      "description": "Schaftfräser D2 Z2 VHM",
+      "guid": "55555555-0001-0001-0001-000000000002",
+      "type": "flat end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 2.0,
+        "HAND": true,
+        "LB": 10.0,
+        "LCF": 6.0,
+        "NOF": 2,
+        "OAL": 50.0,
+        "SFDM": 4.0,
+        "shoulder-length": 8.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 24000,
+            "v_f": 1600.0,
+            "v_f_plunge": 500.0,
+            "v_f_ramp": 800.0,
+            "stepdown": 2.0,
+            "stepover": 1.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 21600,
+            "v_f": 1200.0,
+            "v_f_plunge": 375.0,
+            "v_f_ramp": 600.0,
+            "stepdown": 1.5,
+            "stepover": 1.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 19200,
+            "v_f": 1120.0,
+            "v_f_plunge": 350.0,
+            "v_f_ramp": 560.0,
+            "stepdown": 1.3,
+            "stepover": 0.6
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 21600,
+            "v_f": 800.0,
+            "v_f_plunge": 250.0,
+            "v_f_ramp": 400.0,
+            "stepdown": 0.8,
+            "stepover": 0.6
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 20400,
+            "v_f": 880.0,
+            "v_f_plunge": 275.0,
+            "v_f_ramp": 440.0,
+            "stepdown": 1.0,
+            "stepover": 0.6
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 16800,
+            "v_f": 720.0,
+            "v_f_plunge": 225.0,
+            "v_f_ramp": 360.0,
+            "stepdown": 0.8,
+            "stepover": 0.6
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 14400,
+            "v_f": 480.0,
+            "v_f_plunge": 150.0,
+            "v_f_ramp": 240.0,
+            "stepdown": 0.5,
+            "stepover": 0.6
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 7700,
+            "v_f": 272.0,
+            "v_f_plunge": 85.0,
+            "v_f_ramp": 136.0,
+            "stepdown": 0.36,
+            "stepover": 0.6
+          }
+        ]
+      }
+    },
+    {
+      "description": "Schaftfräser D3 Z2 VHM",
+      "guid": "55555555-0001-0001-0001-000000000003",
+      "type": "flat end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 3.0,
+        "HAND": true,
+        "LB": 15.0,
+        "LCF": 10.0,
+        "NOF": 2,
+        "OAL": 50.0,
+        "SFDM": 6.0,
+        "shoulder-length": 12.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 24000,
+            "v_f": 2200.0,
+            "v_f_plunge": 700.0,
+            "v_f_ramp": 1100.0,
+            "stepdown": 3.0,
+            "stepover": 1.5
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 21600,
+            "v_f": 1650.0,
+            "v_f_plunge": 525.0,
+            "v_f_ramp": 825.0,
+            "stepdown": 2.25,
+            "stepover": 1.5
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 19200,
+            "v_f": 1540.0,
+            "v_f_plunge": 490.0,
+            "v_f_ramp": 770.0,
+            "stepdown": 1.95,
+            "stepover": 0.9
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 21600,
+            "v_f": 1100.0,
+            "v_f_plunge": 350.0,
+            "v_f_ramp": 550.0,
+            "stepdown": 1.2,
+            "stepover": 0.9
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 20400,
+            "v_f": 1210.0,
+            "v_f_plunge": 385.0,
+            "v_f_ramp": 605.0,
+            "stepdown": 1.5,
+            "stepover": 0.9
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 16800,
+            "v_f": 990.0,
+            "v_f_plunge": 315.0,
+            "v_f_ramp": 495.0,
+            "stepdown": 1.2,
+            "stepover": 0.9
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 14400,
+            "v_f": 660.0,
+            "v_f_plunge": 210.0,
+            "v_f_ramp": 330.0,
+            "stepdown": 0.75,
+            "stepover": 0.9
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 7700,
+            "v_f": 374.0,
+            "v_f_plunge": 119.0,
+            "v_f_ramp": 187.0,
+            "stepdown": 0.54,
+            "stepover": 0.9
+          }
+        ]
+      }
+    },
+    {
+      "description": "Schaftfräser D4 Z3 VHM",
+      "guid": "55555555-0001-0001-0001-000000000004",
+      "type": "flat end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 4.0,
+        "HAND": true,
+        "LB": 18.0,
+        "LCF": 12.0,
+        "NOF": 3,
+        "OAL": 50.0,
+        "SFDM": 4.0,
+        "shoulder-length": 15.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 22000,
+            "v_f": 2800.0,
+            "v_f_plunge": 850.0,
+            "v_f_ramp": 1400.0,
+            "stepdown": 4.0,
+            "stepover": 2.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 19800,
+            "v_f": 2100.0,
+            "v_f_plunge": 637.5,
+            "v_f_ramp": 1050.0,
+            "stepdown": 3.0,
+            "stepover": 2.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 17600,
+            "v_f": 1960.0,
+            "v_f_plunge": 595.0,
+            "v_f_ramp": 980.0,
+            "stepdown": 2.6,
+            "stepover": 1.2
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 19800,
+            "v_f": 1400.0,
+            "v_f_plunge": 425.0,
+            "v_f_ramp": 700.0,
+            "stepdown": 1.6,
+            "stepover": 1.2
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 18700,
+            "v_f": 1540.0,
+            "v_f_plunge": 467.5,
+            "v_f_ramp": 770.0,
+            "stepdown": 2.0,
+            "stepover": 1.2
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 15400,
+            "v_f": 1260.0,
+            "v_f_plunge": 382.5,
+            "v_f_ramp": 630.0,
+            "stepdown": 1.6,
+            "stepover": 1.2
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 13200,
+            "v_f": 840.0,
+            "v_f_plunge": 255.0,
+            "v_f_ramp": 420.0,
+            "stepdown": 1.0,
+            "stepover": 1.2
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 7000,
+            "v_f": 476.0,
+            "v_f_plunge": 144.5,
+            "v_f_ramp": 238.0,
+            "stepdown": 0.72,
+            "stepover": 1.2
+          }
+        ]
+      }
+    },
+    {
+      "description": "Schaftfräser D6 Z3 VHM",
+      "guid": "55555555-0001-0001-0001-000000000006",
+      "type": "flat end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 6.0,
+        "HAND": true,
+        "LB": 24.0,
+        "LCF": 18.0,
+        "NOF": 3,
+        "OAL": 57.0,
+        "SFDM": 6.0,
+        "shoulder-length": 20.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 20000,
+            "v_f": 3200.0,
+            "v_f_plunge": 1000.0,
+            "v_f_ramp": 1600.0,
+            "stepdown": 6.0,
+            "stepover": 3.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 18000,
+            "v_f": 2400.0,
+            "v_f_plunge": 750.0,
+            "v_f_ramp": 1200.0,
+            "stepdown": 4.5,
+            "stepover": 3.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 16000,
+            "v_f": 2240.0,
+            "v_f_plunge": 700.0,
+            "v_f_ramp": 1120.0,
+            "stepdown": 3.9,
+            "stepover": 1.8
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 18000,
+            "v_f": 1600.0,
+            "v_f_plunge": 500.0,
+            "v_f_ramp": 800.0,
+            "stepdown": 2.4,
+            "stepover": 1.8
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 17000,
+            "v_f": 1760.0,
+            "v_f_plunge": 550.0,
+            "v_f_ramp": 880.0,
+            "stepdown": 3.0,
+            "stepover": 1.8
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 14000,
+            "v_f": 1440.0,
+            "v_f_plunge": 450.0,
+            "v_f_ramp": 720.0,
+            "stepdown": 2.4,
+            "stepover": 1.8
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 12000,
+            "v_f": 960.0,
+            "v_f_plunge": 300.0,
+            "v_f_ramp": 480.0,
+            "stepdown": 1.5,
+            "stepover": 1.8
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 6400,
+            "v_f": 544.0,
+            "v_f_plunge": 170.0,
+            "v_f_ramp": 272.0,
+            "stepdown": 1.08,
+            "stepover": 1.8
+          }
+        ]
+      }
+    },
+    {
+      "description": "Schaftfräser D8 Z3 VHM",
+      "guid": "55555555-0001-0001-0001-000000000008",
+      "type": "flat end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 8.0,
+        "HAND": true,
+        "LB": 28.0,
+        "LCF": 20.0,
+        "NOF": 3,
+        "OAL": 63.0,
+        "SFDM": 8.0,
+        "shoulder-length": 24.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 18000,
+            "v_f": 3800.0,
+            "v_f_plunge": 1200.0,
+            "v_f_ramp": 1900.0,
+            "stepdown": 8.0,
+            "stepover": 4.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 16200,
+            "v_f": 2850.0,
+            "v_f_plunge": 900.0,
+            "v_f_ramp": 1425.0,
+            "stepdown": 6.0,
+            "stepover": 4.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 14400,
+            "v_f": 2660.0,
+            "v_f_plunge": 840.0,
+            "v_f_ramp": 1330.0,
+            "stepdown": 5.2,
+            "stepover": 2.4
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 16200,
+            "v_f": 1900.0,
+            "v_f_plunge": 600.0,
+            "v_f_ramp": 950.0,
+            "stepdown": 3.2,
+            "stepover": 2.4
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 15300,
+            "v_f": 2090.0,
+            "v_f_plunge": 660.0,
+            "v_f_ramp": 1045.0,
+            "stepdown": 4.0,
+            "stepover": 2.4
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 12600,
+            "v_f": 1710.0,
+            "v_f_plunge": 540.0,
+            "v_f_ramp": 855.0,
+            "stepdown": 3.2,
+            "stepover": 2.4
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 10800,
+            "v_f": 1140.0,
+            "v_f_plunge": 360.0,
+            "v_f_ramp": 570.0,
+            "stepdown": 2.0,
+            "stepover": 2.4
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 5800,
+            "v_f": 646.0,
+            "v_f_plunge": 204.0,
+            "v_f_ramp": 323.0,
+            "stepdown": 1.44,
+            "stepover": 2.4
+          }
+        ]
+      }
+    },
+    {
+      "description": "Schaftfräser D10 Z4 VHM",
+      "guid": "55555555-0001-0001-0001-000000000010",
+      "type": "flat end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 10.0,
+        "HAND": true,
+        "LB": 32.0,
+        "LCF": 22.0,
+        "NOF": 4,
+        "OAL": 72.0,
+        "SFDM": 10.0,
+        "shoulder-length": 28.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 16000,
+            "v_f": 4200.0,
+            "v_f_plunge": 1300.0,
+            "v_f_ramp": 2100.0,
+            "stepdown": 10.0,
+            "stepover": 5.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 14400,
+            "v_f": 3150.0,
+            "v_f_plunge": 975.0,
+            "v_f_ramp": 1575.0,
+            "stepdown": 7.5,
+            "stepover": 5.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 12800,
+            "v_f": 2940.0,
+            "v_f_plunge": 910.0,
+            "v_f_ramp": 1470.0,
+            "stepdown": 6.5,
+            "stepover": 3.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 14400,
+            "v_f": 2100.0,
+            "v_f_plunge": 650.0,
+            "v_f_ramp": 1050.0,
+            "stepdown": 4.0,
+            "stepover": 3.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 13600,
+            "v_f": 2310.0,
+            "v_f_plunge": 715.0,
+            "v_f_ramp": 1155.0,
+            "stepdown": 5.0,
+            "stepover": 3.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 11200,
+            "v_f": 1890.0,
+            "v_f_plunge": 585.0,
+            "v_f_ramp": 945.0,
+            "stepdown": 4.0,
+            "stepover": 3.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 9600,
+            "v_f": 1260.0,
+            "v_f_plunge": 390.0,
+            "v_f_ramp": 630.0,
+            "stepdown": 2.5,
+            "stepover": 3.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 5100,
+            "v_f": 714.0,
+            "v_f_plunge": 221.0,
+            "v_f_ramp": 357.0,
+            "stepdown": 1.8,
+            "stepover": 3.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Schaftfräser D12 Z4 VHM",
+      "guid": "55555555-0001-0001-0001-000000000012",
+      "type": "flat end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 12.0,
+        "HAND": true,
+        "LB": 36.0,
+        "LCF": 26.0,
+        "NOF": 4,
+        "OAL": 83.0,
+        "SFDM": 12.0,
+        "shoulder-length": 32.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 14000,
+            "v_f": 4600.0,
+            "v_f_plunge": 1400.0,
+            "v_f_ramp": 2300.0,
+            "stepdown": 12.0,
+            "stepover": 6.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 12600,
+            "v_f": 3450.0,
+            "v_f_plunge": 1050.0,
+            "v_f_ramp": 1725.0,
+            "stepdown": 9.0,
+            "stepover": 6.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 11200,
+            "v_f": 3220.0,
+            "v_f_plunge": 980.0,
+            "v_f_ramp": 1610.0,
+            "stepdown": 7.8,
+            "stepover": 3.6
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 12600,
+            "v_f": 2300.0,
+            "v_f_plunge": 700.0,
+            "v_f_ramp": 1150.0,
+            "stepdown": 4.8,
+            "stepover": 3.6
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 11900,
+            "v_f": 2530.0,
+            "v_f_plunge": 770.0,
+            "v_f_ramp": 1265.0,
+            "stepdown": 6.0,
+            "stepover": 3.6
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 9800,
+            "v_f": 2070.0,
+            "v_f_plunge": 630.0,
+            "v_f_ramp": 1035.0,
+            "stepdown": 4.8,
+            "stepover": 3.6
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 8400,
+            "v_f": 1380.0,
+            "v_f_plunge": 420.0,
+            "v_f_ramp": 690.0,
+            "stepdown": 3.0,
+            "stepover": 3.6
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 4500,
+            "v_f": 782.0,
+            "v_f_plunge": 238.0,
+            "v_f_ramp": 391.0,
+            "stepdown": 2.16,
+            "stepover": 3.6
+          }
+        ]
+      }
+    },
+    {
+      "description": "Kugelfräser D2 Z2 VHM",
+      "guid": "55555555-0002-0001-0001-000000000002",
+      "type": "ball end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 2.0,
+        "HAND": true,
+        "LB": 12.0,
+        "LCF": 6.0,
+        "NOF": 2,
+        "OAL": 50.0,
+        "RE": 1.0,
+        "SFDM": 4.0,
+        "shoulder-length": 10.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 24000,
+            "v_f": 2200.0,
+            "v_f_plunge": 650.0,
+            "v_f_ramp": 1100.0,
+            "stepdown": 0.3,
+            "stepover": 0.16
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 21600,
+            "v_f": 1650.0,
+            "v_f_plunge": 487.5,
+            "v_f_ramp": 825.0,
+            "stepdown": 0.22,
+            "stepover": 0.12
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 19200,
+            "v_f": 1540.0,
+            "v_f_plunge": 455.0,
+            "v_f_ramp": 770.0,
+            "stepdown": 0.2,
+            "stepover": 0.1
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 21600,
+            "v_f": 1100.0,
+            "v_f_plunge": 325.0,
+            "v_f_ramp": 550.0,
+            "stepdown": 0.12,
+            "stepover": 0.08
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 20400,
+            "v_f": 1210.0,
+            "v_f_plunge": 357.5,
+            "v_f_ramp": 605.0,
+            "stepdown": 0.15,
+            "stepover": 0.08
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 16800,
+            "v_f": 990.0,
+            "v_f_plunge": 292.5,
+            "v_f_ramp": 495.0,
+            "stepdown": 0.12,
+            "stepover": 0.08
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 14400,
+            "v_f": 660.0,
+            "v_f_plunge": 195.0,
+            "v_f_ramp": 330.0,
+            "stepdown": 0.12,
+            "stepover": 0.08
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 7700,
+            "v_f": 374.0,
+            "v_f_plunge": 110.5,
+            "v_f_ramp": 187.0,
+            "stepdown": 0.12,
+            "stepover": 0.08
+          }
+        ]
+      }
+    },
+    {
+      "description": "Kugelfräser D3 Z2 VHM",
+      "guid": "55555555-0002-0001-0001-000000000003",
+      "type": "ball end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 3.0,
+        "HAND": true,
+        "LB": 15.0,
+        "LCF": 10.0,
+        "NOF": 2,
+        "OAL": 50.0,
+        "RE": 1.5,
+        "SFDM": 3.0,
+        "shoulder-length": 12.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 24000,
+            "v_f": 2600.0,
+            "v_f_plunge": 800.0,
+            "v_f_ramp": 1300.0,
+            "stepdown": 0.4,
+            "stepover": 0.24
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 21600,
+            "v_f": 1950.0,
+            "v_f_plunge": 600.0,
+            "v_f_ramp": 975.0,
+            "stepdown": 0.3,
+            "stepover": 0.18
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 19200,
+            "v_f": 1820.0,
+            "v_f_plunge": 560.0,
+            "v_f_ramp": 910.0,
+            "stepdown": 0.26,
+            "stepover": 0.16
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 21600,
+            "v_f": 1300.0,
+            "v_f_plunge": 400.0,
+            "v_f_ramp": 650.0,
+            "stepdown": 0.16,
+            "stepover": 0.12
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 20400,
+            "v_f": 1430.0,
+            "v_f_plunge": 440.0,
+            "v_f_ramp": 715.0,
+            "stepdown": 0.2,
+            "stepover": 0.12
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 16800,
+            "v_f": 1170.0,
+            "v_f_plunge": 360.0,
+            "v_f_ramp": 585.0,
+            "stepdown": 0.16,
+            "stepover": 0.12
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 14400,
+            "v_f": 780.0,
+            "v_f_plunge": 240.0,
+            "v_f_ramp": 390.0,
+            "stepdown": 0.16,
+            "stepover": 0.12
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 7700,
+            "v_f": 442.0,
+            "v_f_plunge": 136.0,
+            "v_f_ramp": 221.0,
+            "stepdown": 0.16,
+            "stepover": 0.12
+          }
+        ]
+      }
+    },
+    {
+      "description": "Kugelfräser D4 Z2 VHM",
+      "guid": "55555555-0002-0001-0001-000000000004",
+      "type": "ball end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 4.0,
+        "HAND": true,
+        "LB": 18.0,
+        "LCF": 12.0,
+        "NOF": 2,
+        "OAL": 50.0,
+        "RE": 2.0,
+        "SFDM": 4.0,
+        "shoulder-length": 14.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 24000,
+            "v_f": 3000.0,
+            "v_f_plunge": 900.0,
+            "v_f_ramp": 1500.0,
+            "stepdown": 0.5,
+            "stepover": 0.32
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 21600,
+            "v_f": 2250.0,
+            "v_f_plunge": 675.0,
+            "v_f_ramp": 1125.0,
+            "stepdown": 0.38,
+            "stepover": 0.24
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 19200,
+            "v_f": 2100.0,
+            "v_f_plunge": 630.0,
+            "v_f_ramp": 1050.0,
+            "stepdown": 0.33,
+            "stepover": 0.21
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 21600,
+            "v_f": 1500.0,
+            "v_f_plunge": 450.0,
+            "v_f_ramp": 750.0,
+            "stepdown": 0.2,
+            "stepover": 0.16
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 20400,
+            "v_f": 1650.0,
+            "v_f_plunge": 495.0,
+            "v_f_ramp": 825.0,
+            "stepdown": 0.25,
+            "stepover": 0.16
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 16800,
+            "v_f": 1350.0,
+            "v_f_plunge": 405.0,
+            "v_f_ramp": 675.0,
+            "stepdown": 0.2,
+            "stepover": 0.16
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 14400,
+            "v_f": 900.0,
+            "v_f_plunge": 270.0,
+            "v_f_ramp": 450.0,
+            "stepdown": 0.2,
+            "stepover": 0.16
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 7700,
+            "v_f": 510.0,
+            "v_f_plunge": 153.0,
+            "v_f_ramp": 255.0,
+            "stepdown": 0.2,
+            "stepover": 0.16
+          }
+        ]
+      }
+    },
+    {
+      "description": "Kugelfräser D6 Z2 VHM",
+      "guid": "55555555-0002-0001-0001-000000000006",
+      "type": "ball end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 6.0,
+        "HAND": true,
+        "LB": 24.0,
+        "LCF": 16.0,
+        "NOF": 2,
+        "OAL": 57.0,
+        "RE": 3.0,
+        "SFDM": 6.0,
+        "shoulder-length": 20.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 22000,
+            "v_f": 3400.0,
+            "v_f_plunge": 1050.0,
+            "v_f_ramp": 1700.0,
+            "stepdown": 0.8,
+            "stepover": 0.48
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 19800,
+            "v_f": 2550.0,
+            "v_f_plunge": 787.5,
+            "v_f_ramp": 1275.0,
+            "stepdown": 0.6,
+            "stepover": 0.36
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 17600,
+            "v_f": 2380.0,
+            "v_f_plunge": 735.0,
+            "v_f_ramp": 1190.0,
+            "stepdown": 0.52,
+            "stepover": 0.31
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 19800,
+            "v_f": 1700.0,
+            "v_f_plunge": 525.0,
+            "v_f_ramp": 850.0,
+            "stepdown": 0.32,
+            "stepover": 0.24
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 18700,
+            "v_f": 1870.0,
+            "v_f_plunge": 577.5,
+            "v_f_ramp": 935.0,
+            "stepdown": 0.4,
+            "stepover": 0.24
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 15400,
+            "v_f": 1530.0,
+            "v_f_plunge": 472.5,
+            "v_f_ramp": 765.0,
+            "stepdown": 0.32,
+            "stepover": 0.24
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 13200,
+            "v_f": 1020.0,
+            "v_f_plunge": 315.0,
+            "v_f_ramp": 510.0,
+            "stepdown": 0.32,
+            "stepover": 0.24
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 7000,
+            "v_f": 578.0,
+            "v_f_plunge": 178.5,
+            "v_f_ramp": 289.0,
+            "stepdown": 0.32,
+            "stepover": 0.24
+          }
+        ]
+      }
+    },
+    {
+      "description": "Kugelfräser D8 Z2 VHM",
+      "guid": "55555555-0002-0001-0001-000000000008",
+      "type": "ball end mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 8.0,
+        "HAND": true,
+        "LB": 28.0,
+        "LCF": 20.0,
+        "NOF": 2,
+        "OAL": 63.0,
+        "RE": 4.0,
+        "SFDM": 8.0,
+        "shoulder-length": 24.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 20000,
+            "v_f": 3800.0,
+            "v_f_plunge": 1200.0,
+            "v_f_ramp": 1900.0,
+            "stepdown": 1.0,
+            "stepover": 0.64
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 18000,
+            "v_f": 2850.0,
+            "v_f_plunge": 900.0,
+            "v_f_ramp": 1425.0,
+            "stepdown": 0.75,
+            "stepover": 0.48
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 16000,
+            "v_f": 2660.0,
+            "v_f_plunge": 840.0,
+            "v_f_ramp": 1330.0,
+            "stepdown": 0.65,
+            "stepover": 0.42
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 18000,
+            "v_f": 1900.0,
+            "v_f_plunge": 600.0,
+            "v_f_ramp": 950.0,
+            "stepdown": 0.4,
+            "stepover": 0.32
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 17000,
+            "v_f": 2090.0,
+            "v_f_plunge": 660.0,
+            "v_f_ramp": 1045.0,
+            "stepdown": 0.5,
+            "stepover": 0.32
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 14000,
+            "v_f": 1710.0,
+            "v_f_plunge": 540.0,
+            "v_f_ramp": 855.0,
+            "stepdown": 0.4,
+            "stepover": 0.32
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 12000,
+            "v_f": 1140.0,
+            "v_f_plunge": 360.0,
+            "v_f_ramp": 570.0,
+            "stepdown": 0.4,
+            "stepover": 0.32
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 6400,
+            "v_f": 646.0,
+            "v_f_plunge": 204.0,
+            "v_f_ramp": 323.0,
+            "stepdown": 0.4,
+            "stepover": 0.32
+          }
+        ]
+      }
+    },
+    {
+      "description": "Spiralbohrer D2.5 (Kernloch M3)",
+      "guid": "55555555-0003-0001-0001-000000000025",
+      "type": "drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 2.5,
+        "HAND": true,
+        "LB": 32.0,
+        "LCF": 24.0,
+        "NOF": 2,
+        "OAL": 57.0,
+        "SFDM": 2.5,
+        "SIG": 118.0,
+        "shoulder-length": 28.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 9000,
+            "v_f_plunge": 800.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 8100,
+            "v_f_plunge": 600.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 7200,
+            "v_f_plunge": 560.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 8100,
+            "v_f_plunge": 400.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 7650,
+            "v_f_plunge": 440.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 6300,
+            "v_f_plunge": 360.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 5400,
+            "v_f_plunge": 240.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 2900,
+            "v_f_plunge": 136.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Spiralbohrer D3.3 (Kernloch M4)",
+      "guid": "55555555-0003-0001-0001-000000000033",
+      "type": "drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 3.3,
+        "HAND": true,
+        "LB": 38.0,
+        "LCF": 30.0,
+        "NOF": 2,
+        "OAL": 65.0,
+        "SFDM": 3.3,
+        "SIG": 118.0,
+        "shoulder-length": 34.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 8000,
+            "v_f_plunge": 850.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 7200,
+            "v_f_plunge": 637.5
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 6400,
+            "v_f_plunge": 595.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 7200,
+            "v_f_plunge": 425.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 6800,
+            "v_f_plunge": 467.5
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 5600,
+            "v_f_plunge": 382.5
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 4800,
+            "v_f_plunge": 255.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 2550,
+            "v_f_plunge": 144.5
+          }
+        ]
+      }
+    },
+    {
+      "description": "Spiralbohrer D4.2 (Kernloch M5)",
+      "guid": "55555555-0003-0001-0001-000000000042",
+      "type": "drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 4.2,
+        "HAND": true,
+        "LB": 44.0,
+        "LCF": 36.0,
+        "NOF": 2,
+        "OAL": 75.0,
+        "SFDM": 4.2,
+        "SIG": 118.0,
+        "shoulder-length": 40.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 7000,
+            "v_f_plunge": 900.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 6300,
+            "v_f_plunge": 675.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 5600,
+            "v_f_plunge": 630.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 6300,
+            "v_f_plunge": 450.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 5950,
+            "v_f_plunge": 495.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 4900,
+            "v_f_plunge": 405.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 4200,
+            "v_f_plunge": 270.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 2250,
+            "v_f_plunge": 153.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Spiralbohrer D5.0 (Kernloch M6)",
+      "guid": "55555555-0003-0001-0001-000000000050",
+      "type": "drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 5.0,
+        "HAND": true,
+        "LB": 48.0,
+        "LCF": 40.0,
+        "NOF": 2,
+        "OAL": 86.0,
+        "SFDM": 5.0,
+        "SIG": 118.0,
+        "shoulder-length": 44.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 6000,
+            "v_f_plunge": 900.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 5400,
+            "v_f_plunge": 675.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 4800,
+            "v_f_plunge": 630.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 5400,
+            "v_f_plunge": 450.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 5100,
+            "v_f_plunge": 495.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 4200,
+            "v_f_plunge": 405.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 3600,
+            "v_f_plunge": 270.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 1900,
+            "v_f_plunge": 153.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Spiralbohrer D6.8 (Kernloch M8)",
+      "guid": "55555555-0003-0001-0001-000000000068",
+      "type": "drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 6.8,
+        "HAND": true,
+        "LB": 58.0,
+        "LCF": 50.0,
+        "NOF": 2,
+        "OAL": 109.0,
+        "SFDM": 6.8,
+        "SIG": 118.0,
+        "shoulder-length": 54.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 4800,
+            "v_f_plunge": 950.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 4300,
+            "v_f_plunge": 712.5
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 3850,
+            "v_f_plunge": 665.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 4300,
+            "v_f_plunge": 475.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 4100,
+            "v_f_plunge": 522.5
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 3350,
+            "v_f_plunge": 427.5
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 2900,
+            "v_f_plunge": 285.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 1550,
+            "v_f_plunge": 161.5
+          }
+        ]
+      }
+    },
+    {
+      "description": "Spiralbohrer D8.5 (Kernloch M10)",
+      "guid": "55555555-0003-0001-0001-000000000085",
+      "type": "drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 8.5,
+        "HAND": true,
+        "LB": 68.0,
+        "LCF": 58.0,
+        "NOF": 2,
+        "OAL": 117.0,
+        "SFDM": 8.5,
+        "SIG": 118.0,
+        "shoulder-length": 64.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 3800,
+            "v_f_plunge": 950.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 3400,
+            "v_f_plunge": 712.5
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 3050,
+            "v_f_plunge": 665.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 3400,
+            "v_f_plunge": 475.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 3250,
+            "v_f_plunge": 522.5
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 2650,
+            "v_f_plunge": 427.5
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 2300,
+            "v_f_plunge": 285.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 1200,
+            "v_f_plunge": 161.5
+          }
+        ]
+      }
+    },
+    {
+      "description": "Spiralbohrer D10.2 (Kernloch M12)",
+      "guid": "55555555-0003-0001-0001-000000000102",
+      "type": "drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 10.2,
+        "HAND": true,
+        "LB": 76.0,
+        "LCF": 66.0,
+        "NOF": 2,
+        "OAL": 133.0,
+        "SFDM": 10.2,
+        "SIG": 118.0,
+        "shoulder-length": 72.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 3200,
+            "v_f_plunge": 1000.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 2900,
+            "v_f_plunge": 750.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 2550,
+            "v_f_plunge": 700.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 2900,
+            "v_f_plunge": 500.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 2700,
+            "v_f_plunge": 550.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 2250,
+            "v_f_plunge": 450.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 1900,
+            "v_f_plunge": 300.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 1000,
+            "v_f_plunge": 170.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Fasenfräser D4 90 Grad Z3 VHM",
+      "guid": "55555555-0004-0001-0001-000000000004",
+      "type": "chamfer mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 4.0,
+        "HAND": true,
+        "LB": 16.0,
+        "LCF": 6.0,
+        "NOF": 3,
+        "OAL": 50.0,
+        "SFDM": 4.0,
+        "TA": 45.0,
+        "tip-diameter": 0.3,
+        "shoulder-length": 14.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 22000,
+            "v_f": 2000.0,
+            "v_f_plunge": 500.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 19800,
+            "v_f": 1500.0,
+            "v_f_plunge": 375.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 17600,
+            "v_f": 1400.0,
+            "v_f_plunge": 350.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 19800,
+            "v_f": 1000.0,
+            "v_f_plunge": 250.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 18700,
+            "v_f": 1100.0,
+            "v_f_plunge": 275.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 15400,
+            "v_f": 900.0,
+            "v_f_plunge": 225.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 13200,
+            "v_f": 600.0,
+            "v_f_plunge": 150.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 7000,
+            "v_f": 340.0,
+            "v_f_plunge": 85.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Fasenfräser D6 90 Grad Z3 VHM",
+      "guid": "55555555-0004-0001-0001-000000000006",
+      "type": "chamfer mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 6.0,
+        "HAND": true,
+        "LB": 20.0,
+        "LCF": 8.0,
+        "NOF": 3,
+        "OAL": 50.0,
+        "SFDM": 6.0,
+        "TA": 45.0,
+        "tip-diameter": 0.4,
+        "shoulder-length": 16.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 18000,
+            "v_f": 2400.0,
+            "v_f_plunge": 600.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 16200,
+            "v_f": 1800.0,
+            "v_f_plunge": 450.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 14400,
+            "v_f": 1680.0,
+            "v_f_plunge": 420.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 16200,
+            "v_f": 1200.0,
+            "v_f_plunge": 300.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 15300,
+            "v_f": 1320.0,
+            "v_f_plunge": 330.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 12600,
+            "v_f": 1080.0,
+            "v_f_plunge": 270.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 10800,
+            "v_f": 720.0,
+            "v_f_plunge": 180.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 5800,
+            "v_f": 408.0,
+            "v_f_plunge": 102.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Fasenfräser D8 90 Grad Z3 VHM",
+      "guid": "55555555-0004-0001-0001-000000000008",
+      "type": "chamfer mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 8.0,
+        "HAND": true,
+        "LB": 24.0,
+        "LCF": 10.0,
+        "NOF": 3,
+        "OAL": 63.0,
+        "SFDM": 8.0,
+        "TA": 45.0,
+        "tip-diameter": 0.5,
+        "shoulder-length": 20.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 16000,
+            "v_f": 2800.0,
+            "v_f_plunge": 700.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 14400,
+            "v_f": 2100.0,
+            "v_f_plunge": 525.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 12800,
+            "v_f": 1960.0,
+            "v_f_plunge": 490.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 14400,
+            "v_f": 1400.0,
+            "v_f_plunge": 350.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 13600,
+            "v_f": 1540.0,
+            "v_f_plunge": 385.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 11200,
+            "v_f": 1260.0,
+            "v_f_plunge": 315.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 9600,
+            "v_f": 840.0,
+            "v_f_plunge": 210.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 5100,
+            "v_f": 476.0,
+            "v_f_plunge": 119.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Fasenfräser D10 90 Grad Z4 VHM",
+      "guid": "55555555-0004-0001-0001-000000000010",
+      "type": "chamfer mill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 10.0,
+        "HAND": true,
+        "LB": 28.0,
+        "LCF": 12.0,
+        "NOF": 4,
+        "OAL": 72.0,
+        "SFDM": 10.0,
+        "TA": 45.0,
+        "tip-diameter": 0.6,
+        "shoulder-length": 24.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 14000,
+            "v_f": 3200.0,
+            "v_f_plunge": 800.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 12600,
+            "v_f": 2400.0,
+            "v_f_plunge": 600.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 11200,
+            "v_f": 2240.0,
+            "v_f_plunge": 560.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 12600,
+            "v_f": 1600.0,
+            "v_f_plunge": 400.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 11900,
+            "v_f": 1760.0,
+            "v_f_plunge": 440.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 9800,
+            "v_f": 1440.0,
+            "v_f_plunge": 360.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 8400,
+            "v_f": 960.0,
+            "v_f_plunge": 240.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 4500,
+            "v_f": 544.0,
+            "v_f_plunge": 136.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Kegelsenker D6.3 90 Grad Z3 (für M3)",
+      "guid": "55555555-0005-0001-0001-000000000063",
+      "type": "counter sink",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 6.3,
+        "HAND": true,
+        "LB": 15.0,
+        "LCF": 6.0,
+        "NOF": 3,
+        "OAL": 45.0,
+        "SFDM": 5.0,
+        "TA": 45.0,
+        "tip-diameter": 1.5,
+        "shoulder-length": 12.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 4500,
+            "v_f_plunge": 400.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 4050,
+            "v_f_plunge": 300.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 3600,
+            "v_f_plunge": 280.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 4050,
+            "v_f_plunge": 200.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 3800,
+            "v_f_plunge": 220.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 3150,
+            "v_f_plunge": 180.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 2700,
+            "v_f_plunge": 120.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 1450,
+            "v_f_plunge": 68.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Kegelsenker D8.3 90 Grad Z3 (für M4)",
+      "guid": "55555555-0005-0001-0001-000000000083",
+      "type": "counter sink",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 8.3,
+        "HAND": true,
+        "LB": 16.0,
+        "LCF": 7.0,
+        "NOF": 3,
+        "OAL": 50.0,
+        "SFDM": 6.0,
+        "TA": 45.0,
+        "tip-diameter": 2.0,
+        "shoulder-length": 13.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 3600,
+            "v_f_plunge": 380.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 3250,
+            "v_f_plunge": 285.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 2900,
+            "v_f_plunge": 266.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 3250,
+            "v_f_plunge": 190.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 3050,
+            "v_f_plunge": 209.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 2500,
+            "v_f_plunge": 171.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 2150,
+            "v_f_plunge": 114.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 1150,
+            "v_f_plunge": 64.6
+          }
+        ]
+      }
+    },
+    {
+      "description": "Kegelsenker D10.4 90 Grad Z3 (für M5)",
+      "guid": "55555555-0005-0001-0001-000000000104",
+      "type": "counter sink",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 10.4,
+        "HAND": true,
+        "LB": 18.0,
+        "LCF": 8.0,
+        "NOF": 3,
+        "OAL": 50.0,
+        "SFDM": 6.0,
+        "TA": 45.0,
+        "tip-diameter": 2.5,
+        "shoulder-length": 14.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 3000,
+            "v_f_plunge": 350.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 2700,
+            "v_f_plunge": 262.5
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 2400,
+            "v_f_plunge": 245.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 2700,
+            "v_f_plunge": 175.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 2550,
+            "v_f_plunge": 192.5
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 2100,
+            "v_f_plunge": 157.5
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 1800,
+            "v_f_plunge": 105.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 950,
+            "v_f_plunge": 59.5
+          }
+        ]
+      }
+    },
+    {
+      "description": "Kegelsenker D12.4 90 Grad Z3 (für M6)",
+      "guid": "55555555-0005-0001-0001-000000000124",
+      "type": "counter sink",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 12.4,
+        "HAND": true,
+        "LB": 20.0,
+        "LCF": 9.0,
+        "NOF": 3,
+        "OAL": 56.0,
+        "SFDM": 8.0,
+        "TA": 45.0,
+        "tip-diameter": 2.8,
+        "shoulder-length": 16.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 2500,
+            "v_f_plunge": 320.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 2250,
+            "v_f_plunge": 240.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 2000,
+            "v_f_plunge": 224.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 2250,
+            "v_f_plunge": 160.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 2100,
+            "v_f_plunge": 176.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 1750,
+            "v_f_plunge": 144.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 1500,
+            "v_f_plunge": 96.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 800,
+            "v_f_plunge": 54.4
+          }
+        ]
+      }
+    },
+    {
+      "description": "Kegelsenker D16.5 90 Grad Z3 (für M8)",
+      "guid": "55555555-0005-0001-0001-000000000165",
+      "type": "counter sink",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 16.5,
+        "HAND": true,
+        "LB": 24.0,
+        "LCF": 11.0,
+        "NOF": 3,
+        "OAL": 60.0,
+        "SFDM": 10.0,
+        "TA": 45.0,
+        "tip-diameter": 3.2,
+        "shoulder-length": 18.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 2000,
+            "v_f_plunge": 300.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 1800,
+            "v_f_plunge": 225.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 1600,
+            "v_f_plunge": 210.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 1800,
+            "v_f_plunge": 150.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 1700,
+            "v_f_plunge": 165.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 1400,
+            "v_f_plunge": 135.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 1200,
+            "v_f_plunge": 90.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 650,
+            "v_f_plunge": 51.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Zentrierbohrer Form A D1.0 / D3.15 (60 Grad)",
+      "guid": "55555555-0006-0001-0001-000000000100",
+      "type": "center drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 3.15,
+        "HAND": true,
+        "LB": 11.0,
+        "LCF": 4.0,
+        "NOF": 2,
+        "OAL": 31.5,
+        "SFDM": 3.15,
+        "SIG": 118.0,
+        "TA": 30.0,
+        "tip-diameter": 1.0,
+        "tip-length": 1.3,
+        "shoulder-length": 9.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 8000,
+            "v_f_plunge": 260.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 7200,
+            "v_f_plunge": 195.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 6400,
+            "v_f_plunge": 182.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 7200,
+            "v_f_plunge": 130.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 6800,
+            "v_f_plunge": 143.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 5600,
+            "v_f_plunge": 117.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 4800,
+            "v_f_plunge": 78.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 2550,
+            "v_f_plunge": 44.2
+          }
+        ]
+      }
+    },
+    {
+      "description": "Zentrierbohrer Form A D1.6 / D4.0 (60 Grad)",
+      "guid": "55555555-0006-0001-0001-000000000160",
+      "type": "center drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 4.0,
+        "HAND": true,
+        "LB": 13.0,
+        "LCF": 5.0,
+        "NOF": 2,
+        "OAL": 35.5,
+        "SFDM": 4.0,
+        "SIG": 118.0,
+        "TA": 30.0,
+        "tip-diameter": 1.6,
+        "tip-length": 2.0,
+        "shoulder-length": 11.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 6500,
+            "v_f_plunge": 280.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 5850,
+            "v_f_plunge": 210.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 5200,
+            "v_f_plunge": 196.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 5850,
+            "v_f_plunge": 140.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 5500,
+            "v_f_plunge": 154.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 4550,
+            "v_f_plunge": 126.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 3900,
+            "v_f_plunge": 84.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 2100,
+            "v_f_plunge": 47.6
+          }
+        ]
+      }
+    },
+    {
+      "description": "Zentrierbohrer Form A D2.0 / D5.0 (60 Grad)",
+      "guid": "55555555-0006-0001-0001-000000000200",
+      "type": "center drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 5.0,
+        "HAND": true,
+        "LB": 14.0,
+        "LCF": 6.0,
+        "NOF": 2,
+        "OAL": 40.0,
+        "SFDM": 5.0,
+        "SIG": 118.0,
+        "TA": 30.0,
+        "tip-diameter": 2.0,
+        "tip-length": 2.5,
+        "shoulder-length": 12.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 5000,
+            "v_f_plunge": 300.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 4500,
+            "v_f_plunge": 225.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 4000,
+            "v_f_plunge": 210.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 4500,
+            "v_f_plunge": 150.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 4250,
+            "v_f_plunge": 165.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 3500,
+            "v_f_plunge": 135.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 3000,
+            "v_f_plunge": 90.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 1600,
+            "v_f_plunge": 51.0
+          }
+        ]
+      }
+    },
+    {
+      "description": "Zentrierbohrer Form A D2.5 / D6.3 (60 Grad)",
+      "guid": "55555555-0006-0001-0001-000000000250",
+      "type": "center drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 6.3,
+        "HAND": true,
+        "LB": 16.0,
+        "LCF": 7.0,
+        "NOF": 2,
+        "OAL": 45.0,
+        "SFDM": 6.3,
+        "SIG": 118.0,
+        "TA": 30.0,
+        "tip-diameter": 2.5,
+        "tip-length": 3.1,
+        "shoulder-length": 14.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 4200,
+            "v_f_plunge": 320.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 3800,
+            "v_f_plunge": 240.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 3350,
+            "v_f_plunge": 224.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 3800,
+            "v_f_plunge": 160.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 3550,
+            "v_f_plunge": 176.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 2950,
+            "v_f_plunge": 144.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 2500,
+            "v_f_plunge": 96.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 1350,
+            "v_f_plunge": 54.4
+          }
+        ]
+      }
+    },
+    {
+      "description": "Zentrierbohrer Form A D3.15 / D8.0 (60 Grad)",
+      "guid": "55555555-0006-0001-0001-000000000315",
+      "type": "center drill",
+      "unit": "millimeters",
+      "geometry": {
+        "CSP": false,
+        "DC": 8.0,
+        "HAND": true,
+        "LB": 18.0,
+        "LCF": 8.5,
+        "NOF": 2,
+        "OAL": 50.0,
+        "SFDM": 8.0,
+        "SIG": 118.0,
+        "TA": 30.0,
+        "tip-diameter": 3.15,
+        "tip-length": 3.9,
+        "shoulder-length": 16.0
+      },
+      "start-values": {
+        "presets": [
+          {
+            "name": "Weichholz (Fichte/MDF)",
+            "n": 3400,
+            "v_f_plunge": 340.0
+          },
+          {
+            "name": "Hartholz (Buche/Eiche)",
+            "n": 3050,
+            "v_f_plunge": 255.0
+          },
+          {
+            "name": "Kunststoff (PMMA/POM)",
+            "n": 2700,
+            "v_f_plunge": 238.0
+          },
+          {
+            "name": "Aluminium weich (AlMg3 / 6060)",
+            "n": 3050,
+            "v_f_plunge": 170.0
+          },
+          {
+            "name": "Aluminium hart (AlZnMgCu / 7075)",
+            "n": 2900,
+            "v_f_plunge": 187.0
+          },
+          {
+            "name": "Messing (MS58 / CuZn39Pb3)",
+            "n": 2400,
+            "v_f_plunge": 153.0
+          },
+          {
+            "name": "Kupfer (E-Cu57)",
+            "n": 2050,
+            "v_f_plunge": 102.0
+          },
+          {
+            "name": "Stahl (S235JR / C45)",
+            "n": 1100,
+            "v_f_plunge": 57.8
+          }
+        ]
+      }
+    },
+    {
+      "description": "ISO20 ER16-35 (Portalfräse / ATC)",
+      "guid": "33333333-3333-3333-3333-333333333301",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        {
+          "height": 4.0,
+          "lower-diameter": 22.0,
+          "upper-diameter": 28.0
+        },
+        {
+          "height": 14.0,
+          "lower-diameter": 28.0,
+          "upper-diameter": 28.0
+        },
+        {
+          "height": 7.0,
+          "lower-diameter": 28.0,
+          "upper-diameter": 36.0
+        },
+        {
+          "height": 4.0,
+          "lower-diameter": 36.0,
+          "upper-diameter": 36.0
+        },
+        {
+          "height": 3.0,
+          "lower-diameter": 30.0,
+          "upper-diameter": 30.0
+        },
+        {
+          "height": 3.0,
+          "lower-diameter": 36.0,
+          "upper-diameter": 36.0
+        }
+      ]
+    },
+    {
+      "description": "ISO30 ER32-50 (Holz / Alu ATC)",
+      "guid": "33333333-3333-3333-3333-333333333302",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        {
+          "height": 5.0,
+          "lower-diameter": 40.0,
+          "upper-diameter": 50.0
+        },
+        {
+          "height": 22.0,
+          "lower-diameter": 50.0,
+          "upper-diameter": 50.0
+        },
+        {
+          "height": 8.0,
+          "lower-diameter": 50.0,
+          "upper-diameter": 46.0
+        },
+        {
+          "height": 5.0,
+          "lower-diameter": 46.0,
+          "upper-diameter": 46.0
+        },
+        {
+          "height": 5.0,
+          "lower-diameter": 38.0,
+          "upper-diameter": 38.0
+        },
+        {
+          "height": 5.0,
+          "lower-diameter": 46.0,
+          "upper-diameter": 46.0
+        }
+      ]
+    },
+    {
+      "description": "BT30 ER20-60 (Kompakt-BAZ)",
+      "guid": "33333333-3333-3333-3333-333333333303",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        {
+          "height": 4.0,
+          "lower-diameter": 28.0,
+          "upper-diameter": 34.0
+        },
+        {
+          "height": 18.0,
+          "lower-diameter": 34.0,
+          "upper-diameter": 34.0
+        },
+        {
+          "height": 16.0,
+          "lower-diameter": 34.0,
+          "upper-diameter": 46.0
+        },
+        {
+          "height": 8.0,
+          "lower-diameter": 46.0,
+          "upper-diameter": 46.0
+        },
+        {
+          "height": 6.0,
+          "lower-diameter": 38.0,
+          "upper-diameter": 38.0
+        },
+        {
+          "height": 8.0,
+          "lower-diameter": 46.0,
+          "upper-diameter": 46.0
+        }
+      ]
+    },
+    {
+      "description": "SK40 ER32-70 (Universal-Fräsmaschine)",
+      "guid": "33333333-3333-3333-3333-333333333304",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        {
+          "height": 5.0,
+          "lower-diameter": 40.0,
+          "upper-diameter": 50.0
+        },
+        {
+          "height": 22.0,
+          "lower-diameter": 50.0,
+          "upper-diameter": 50.0
+        },
+        {
+          "height": 24.0,
+          "lower-diameter": 50.0,
+          "upper-diameter": 63.55
+        },
+        {
+          "height": 6.0,
+          "lower-diameter": 63.55,
+          "upper-diameter": 63.55
+        },
+        {
+          "height": 7.0,
+          "lower-diameter": 56.25,
+          "upper-diameter": 56.25
+        },
+        {
+          "height": 6.0,
+          "lower-diameter": 63.55,
+          "upper-diameter": 63.55
+        }
+      ]
+    },
+    {
+      "description": "HSK-A63 ER32-80 (5-Achs / BAZ)",
+      "guid": "33333333-3333-3333-3333-333333333305",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        {
+          "height": 5.0,
+          "lower-diameter": 40.0,
+          "upper-diameter": 50.0
+        },
+        {
+          "height": 22.0,
+          "lower-diameter": 50.0,
+          "upper-diameter": 50.0
+        },
+        {
+          "height": 27.0,
+          "lower-diameter": 50.0,
+          "upper-diameter": 63.0
+        },
+        {
+          "height": 10.0,
+          "lower-diameter": 63.0,
+          "upper-diameter": 63.0
+        },
+        {
+          "height": 8.0,
+          "lower-diameter": 53.0,
+          "upper-diameter": 53.0
+        },
+        {
+          "height": 8.0,
+          "lower-diameter": 63.0,
+          "upper-diameter": 63.0
+        }
+      ]
+    },
+    {
+      "description": "HSK-A63 Schrumpffutter D6-85 (Schlank / 5-Achs)",
+      "guid": "33333333-3333-3333-3333-333333333306",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        {
+          "height": 2.0,
+          "lower-diameter": 11.0,
+          "upper-diameter": 12.0
+        },
+        {
+          "height": 42.0,
+          "lower-diameter": 12.0,
+          "upper-diameter": 16.4
+        },
+        {
+          "height": 15.0,
+          "lower-diameter": 16.4,
+          "upper-diameter": 53.0
+        },
+        {
+          "height": 10.0,
+          "lower-diameter": 63.0,
+          "upper-diameter": 63.0
+        },
+        {
+          "height": 8.0,
+          "lower-diameter": 53.0,
+          "upper-diameter": 53.0
+        },
+        {
+          "height": 8.0,
+          "lower-diameter": 63.0,
+          "upper-diameter": 63.0
+        }
+      ]
+    }
+  ]
+}

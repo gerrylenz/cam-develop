@@ -1,0 +1,89 @@
+{
+  "version": 17,
+  "data": [
+    {
+      "description": "ISO20 ER16-35 (Portalfräse / ATC)",
+      "guid": "33333333-3333-3333-3333-333333333301",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        { "height": 4.0, "lower-diameter": 22.0, "upper-diameter": 28.0 },
+        { "height": 14.0, "lower-diameter": 28.0, "upper-diameter": 28.0 },
+        { "height": 7.0, "lower-diameter": 28.0, "upper-diameter": 36.0 },
+        { "height": 4.0, "lower-diameter": 36.0, "upper-diameter": 36.0 },
+        { "height": 3.0, "lower-diameter": 30.0, "upper-diameter": 30.0 },
+        { "height": 3.0, "lower-diameter": 36.0, "upper-diameter": 36.0 }
+      ]
+    },
+    {
+      "description": "ISO30 ER32-50 (Holz / Alu ATC)",
+      "guid": "33333333-3333-3333-3333-333333333302",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        { "height": 5.0, "lower-diameter": 40.0, "upper-diameter": 50.0 },
+        { "height": 22.0, "lower-diameter": 50.0, "upper-diameter": 50.0 },
+        { "height": 8.0, "lower-diameter": 50.0, "upper-diameter": 46.0 },
+        { "height": 5.0, "lower-diameter": 46.0, "upper-diameter": 46.0 },
+        { "height": 5.0, "lower-diameter": 38.0, "upper-diameter": 38.0 },
+        { "height": 5.0, "lower-diameter": 46.0, "upper-diameter": 46.0 }
+      ]
+    },
+    {
+      "description": "BT30 ER20-60 (Kompakt-BAZ)",
+      "guid": "33333333-3333-3333-3333-333333333303",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        { "height": 4.0, "lower-diameter": 28.0, "upper-diameter": 34.0 },
+        { "height": 18.0, "lower-diameter": 34.0, "upper-diameter": 34.0 },
+        { "height": 16.0, "lower-diameter": 34.0, "upper-diameter": 46.0 },
+        { "height": 8.0, "lower-diameter": 46.0, "upper-diameter": 46.0 },
+        { "height": 6.0, "lower-diameter": 38.0, "upper-diameter": 38.0 },
+        { "height": 8.0, "lower-diameter": 46.0, "upper-diameter": 46.0 }
+      ]
+    },
+    {
+      "description": "SK40 ER32-70 (Universal-Fräsmaschine)",
+      "guid": "33333333-3333-3333-3333-333333333304",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        { "height": 5.0, "lower-diameter": 40.0, "upper-diameter": 50.0 },
+        { "height": 22.0, "lower-diameter": 50.0, "upper-diameter": 50.0 },
+        { "height": 24.0, "lower-diameter": 50.0, "upper-diameter": 63.55 },
+        { "height": 6.0, "lower-diameter": 63.55, "upper-diameter": 63.55 },
+        { "height": 7.0, "lower-diameter": 56.25, "upper-diameter": 56.25 },
+        { "height": 6.0, "lower-diameter": 63.55, "upper-diameter": 63.55 }
+      ]
+    },
+    {
+      "description": "HSK-A63 ER32-80 (5-Achs / BAZ)",
+      "guid": "33333333-3333-3333-3333-333333333305",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        { "height": 5.0, "lower-diameter": 40.0, "upper-diameter": 50.0 },
+        { "height": 22.0, "lower-diameter": 50.0, "upper-diameter": 50.0 },
+        { "height": 27.0, "lower-diameter": 50.0, "upper-diameter": 63.0 },
+        { "height": 10.0, "lower-diameter": 63.0, "upper-diameter": 63.0 },
+        { "height": 8.0, "lower-diameter": 53.0, "upper-diameter": 53.0 },
+        { "height": 8.0, "lower-diameter": 63.0, "upper-diameter": 63.0 }
+      ]
+    },
+    {
+      "description": "HSK-A63 Schrumpffutter D6-85 (Schlank / 5-Achs)",
+      "guid": "33333333-3333-3333-3333-333333333306",
+      "type": "holder",
+      "unit": "millimeters",
+      "segments": [
+        { "height": 2.0, "lower-diameter": 11.0, "upper-diameter": 12.0 },
+        { "height": 42.0, "lower-diameter": 12.0, "upper-diameter": 16.4 },
+        { "height": 15.0, "lower-diameter": 16.4, "upper-diameter": 53.0 },
+        { "height": 10.0, "lower-diameter": 63.0, "upper-diameter": 63.0 },
+        { "height": 8.0, "lower-diameter": 53.0, "upper-diameter": 53.0 },
+        { "height": 8.0, "lower-diameter": 63.0, "upper-diameter": 63.0 }
+      ]
+    }
+  ]
+}

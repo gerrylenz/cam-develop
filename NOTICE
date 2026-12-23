@@ -1,0 +1,10 @@
+cam-develop
+Copyright 2026 Gernot Lenz
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+Redistributions of this software or of works derived from it must include
+this NOTICE file (Apache License 2.0, section 4 d).
+
+Third-party components and their licenses are listed in README.md
+(section "Lizenz"), among them Open CASCADE Technology (LGPL-2.1 with the
+OCCT exception), statically linked into the program.

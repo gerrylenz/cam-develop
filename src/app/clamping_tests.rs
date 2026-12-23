@@ -1,0 +1,412 @@
+//! Clampings (2026-12-23): turning the planned part over into a new
+//! clamping whose stock is what the one before leaves.
+
+use crate::app::project_io::ProjectLoad;
+use crate::app::state::AppState;
+use crate::cad::kernel::OcctKernel;
+use crate::cad::step_importer::StepImporter;
+use crate::cam::stock::{StockBox, StockShape};
+use crate::geometry::bounding_box::Aabb;
+use glam::{DMat4, DVec3, dvec3};
+use std::path::{Path, PathBuf};
+
+/// Dialogs of a headless run: programs written to `0`, nothing picked.
+struct Headless(PathBuf);
+impl crate::app::commands::FileDialogs for Headless {
+    fn pick_step(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_toolpath(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn save_toolpath(&mut self) -> Option<PathBuf> {
+        Some(self.0.clone())
+    }
+    fn save_collision_report(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_project(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn save_project(&mut self) -> Option<PathBuf> {
+        None
+    }
+}
+
+fn run(s: &mut AppState, cmd: &str) {
+    let mut d = Headless(PathBuf::new());
+    crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    eprintln!("{cmd}: {}", s.status);
+}
+
+fn program(s: &mut AppState) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("p.ngc");
+    let mut d = Headless(out.clone());
+    crate::app::commands::run("export.program", s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    std::fs::read_to_string(&out).unwrap_or_else(|_| panic!("no program: {}", s.status))
+}
+
+/// The program without its header (file name, date).
+fn moves(p: &str) -> Vec<String> {
+    p.lines().filter(|l| !l.trim_start().starts_with('(')).map(str::to_string).collect()
+}
+
+/// What the application does for a queued import (and a queued project).
+fn run_queued_import(s: &mut AppState) {
+    let (path, pose, _) = s.pending_reimport.take().expect("queued import");
+    let pose = (pose != DMat4::IDENTITY).then_some(pose);
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, pose).expect("import");
+    s.last_path = Some(path);
+    s.apply_import(doc, scene, pose);
+    if s.pending_project.is_some() {
+        s.finish_project_load();
+    }
+}
+
+fn planned(rel: &str) -> AppState {
+    planned_at(&Path::new(env!("CARGO_MANIFEST_DIR")).join(rel), 0.0)
+}
+
+/// The part of `p` with a stock `below` mm under it, planned with paths.
+fn planned_at(p: &Path, below: f64) -> AppState {
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(p, 0.2).unwrap();
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    s.last_path = Some(p.to_path_buf());
+    s.apply_import(doc, scene, None);
+    s.stock_spec.z_neg = below;
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    s
+}
+
+/// 60 × 40 × 20 plate, a 20 × 20 × 8 pocket on top, a 20 × 20 × 6 one on
+/// its underside: work for both clampings (written into `dir`).
+fn two_sided_plate(dir: &Path) -> PathBuf {
+    use opencascade::primitives::Shape;
+    let mut part: Shape = Shape::box_from_corners(DVec3::ZERO, dvec3(60.0, 40.0, 20.0));
+    for (a, b) in [(dvec3(8.0, 10.0, 12.0), dvec3(28.0, 30.0, 21.0)), (dvec3(34.0, 10.0, -1.0), dvec3(54.0, 30.0, 6.0))] {
+        part = part.subtract(&Shape::box_from_corners(a, b)).into();
+    }
+    let path = dir.join("platte_zwei_seiten.step");
+    crate::cad::step_io::write_step(&part, &path).unwrap();
+    path
+}
+
+/// In the viewport only the clamping worked on: one model, its stock, its
+/// paths, its rest material.
+fn only_this_clamping(s: &AppState, stock: &Aabb) {
+    assert_eq!(s.model_object_ids().len(), s.document.as_ref().unwrap().bodies.len());
+    let st = s.cam.stock.as_ref().unwrap().aabb;
+    assert!((st.min - stock.min).abs().max_element() < 1e-6 && (st.max - stock.max).abs().max_element() < 1e-6, "{st:?} · {stock:?}");
+    let with_path: std::collections::HashSet<_> = s.cam_engine.operations.iter().filter_map(|o| o.toolpath_id).collect();
+    assert!(s.cam.toolpaths.keys().all(|t| with_path.contains(t)), "paths of another clamping shown");
+    if let Some(r) = &s.cam.rest3d {
+        assert!((r.bounds.min - st.min).abs().max_element() < 1.0 && (r.bounds.max - st.max).abs().max_element() < 1.0, "rest of another clamping: {:?}", r.bounds);
+    }
+}
+
+fn part_box(s: &AppState) -> Aabb {
+    crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap()
+}
+
+#[test]
+fn a_column_stock_turns_over_and_moves() {
+    let bounds = Aabb { min: dvec3(0.0, 0.0, 0.0), max: dvec3(4.0, 2.0, 10.0) };
+    // Four columns in X, two in Y: a step (low left, high right), a gap.
+    let mut cols = vec![vec![[0.0, 5.0]]; 8];
+    cols[3] = vec![[0.0, 10.0]];
+    cols[7] = vec![[0.0, 2.0], [6.0, 10.0]];
+    let s = StockBox::from_columns(bounds, 4, 2, cols).unwrap();
+    assert_eq!(s.aabb, bounds);
+    assert!(s.contains_world(dvec3(3.5, 0.5, 8.0)) && !s.contains_world(dvec3(0.5, 0.5, 8.0)));
+    assert!(!s.contains_world(dvec3(3.5, 1.5, 4.0)) && s.contains_world(dvec3(3.5, 1.5, 7.0)));
+    assert_eq!(s.ray_solid_interval(dvec3(3.5, 1.5, 20.0), -DVec3::Z), Some((10.0, 20.0)));
+    assert_eq!(s.ray_solid_interval(dvec3(3.5, 1.5, 20.0), DVec3::X), None);
+    assert!((s.volume() - (6.0 * 5.0 + 10.0 + 6.0)).abs() < 1e-9);
+    // Turned over about the line along X through (·, 1, 5): y and z turn round.
+    let c = dvec3(0.0, 1.0, 5.0);
+    let turn = DMat4::from_translation(c) * DMat4::from_rotation_x(std::f64::consts::PI) * DMat4::from_translation(-c);
+    let t = s.moved_square(turn, 1000).unwrap();
+    assert!((t.aabb.min - bounds.min).abs().max_element() < 1e-9 && (t.aabb.max - bounds.max).abs().max_element() < 1e-9, "{:?}", t.aabb);
+    assert!((t.volume() - s.volume()).abs() < 1e-9);
+    for p in [dvec3(3.5, 0.5, 8.0), dvec3(0.5, 0.5, 8.0), dvec3(3.5, 1.5, 4.0), dvec3(3.5, 1.5, 7.0), dvec3(1.5, 1.5, 1.0)] {
+        assert_eq!(s.contains_world(p), t.contains_world(dvec3(p.x, 2.0 - p.y, 10.0 - p.z)), "{p}");
+    }
+    let m = t.clone().translated(dvec3(1.0, 2.0, 3.0));
+    assert!(m.contains_world(dvec3(4.5, 2.5, 5.5)) == t.contains_world(dvec3(3.5, 0.5, 2.5)));
+    assert!((m.aabb.min - dvec3(1.0, 2.0, 3.0)).abs().max_element() < 1e-9);
+    // Kept in a project file.
+    let back: StockBox = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+    assert_eq!(back, m);
+}
+
+/// The simulated part gets exact outer faces: where the material ends near
+/// the part's face (allowance milled away) it is that face, near the stock's
+/// face (allowance left) that one; inside, the columns stay.
+#[test]
+fn the_finished_stock_is_the_part_plus_the_allowance_left() {
+    let raw = Aabb { min: dvec3(-2.0, -2.0, 0.0), max: dvec3(22.0, 12.0, 14.0) };
+    let part = Aabb { min: dvec3(0.0, 0.0, 2.0), max: dvec3(20.0, 10.0, 12.0) };
+    // As simulated: 0.5 mm columns over the stock, the sides milled to
+    // about the part, the top faced to about 12, the 2 mm below left, a
+    // bore through the middle.
+    let (nx, ny) = (48, 28);
+    let mut cols = vec![Vec::new(); nx * ny];
+    for iy in 0..ny {
+        for ix in 0..nx {
+            let (x, y) = (-2.0 + (ix as f64 + 0.5) * 0.5, -2.0 + (iy as f64 + 0.5) * 0.5);
+            let inside = (-0.1..=20.1).contains(&x) && (-0.1..=10.1).contains(&y);
+            let bore = (x - 10.0).hypot(y - 5.0) < 2.0;
+            cols[ix + iy * nx] = match (inside, bore) {
+                (true, false) => vec![[0.03, 11.93]],
+                (true, true) => vec![],
+                _ => vec![[0.03, 1.97]],
+            };
+        }
+    }
+    let sim = StockBox::from_columns(raw, nx, ny, cols).unwrap();
+    let f = sim.fitted_to_part(&part, &raw).unwrap();
+    // The rim below goes out to the stock's sides: those stay.
+    assert_eq!(f.aabb, Aabb { min: raw.min, max: dvec3(raw.max.x, raw.max.y, part.max.z) });
+    assert!(f.contains_world(dvec3(5.0, 5.0, 11.99)) && f.contains_world(dvec3(5.0, 5.0, 0.01)));
+    assert!(!f.contains_world(dvec3(10.0, 5.0, 6.0)), "the bore stays open");
+    assert!(!f.contains_world(dvec3(-1.0, 5.0, 6.0)) && f.contains_world(dvec3(-1.0, 5.0, 1.0)));
+    // Without the rim (milled through): the sides are the part's.
+    let no_rim: Vec<_> = (0..nx * ny)
+        .map(|i| {
+            let (x, y) = (-2.0 + ((i % nx) as f64 + 0.5) * 0.5, -2.0 + ((i / nx) as f64 + 0.5) * 0.5);
+            if (-0.1..=20.1).contains(&x) && (-0.1..=10.1).contains(&y) { vec![[0.03, 11.93]] } else { vec![] }
+        })
+        .collect();
+    let f = StockBox::from_columns(raw, nx, ny, no_rim).unwrap().fitted_to_part(&part, &raw).unwrap();
+    assert_eq!(f.aabb, Aabb { min: dvec3(part.min.x, part.min.y, raw.min.z), max: part.max });
+}
+
+/// The part planned and milled in its first clamping is turned over: the
+/// stock of the second one is what the first leaves, turned with the part
+/// and lying on the table; each clamping keeps its plan and program, also
+/// switched between and saved.
+#[test]
+fn the_part_turned_over_takes_the_milled_part_as_stock() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = planned_at(&two_sided_plate(dir.path()), 2.0);
+    assert!(!s.cam.toolpaths.is_empty(), "{}", s.status);
+    assert!(s.clamping_names().is_none() && s.turn_over_blocked().is_none(), "{:?}", s.turn_over_refusal());
+    let first = program(&mut s);
+    let finished = s.finished_part_stock().unwrap();
+    assert!(matches!(finished.shape, StockShape::Columns { .. }));
+    let raw = s.cam.stock.clone().unwrap();
+    // Outside: the part plus the allowance left (the 2 mm below), exactly.
+    let part_1 = part_box(&s);
+    // Faced on top: the part's top. Below: the 2 mm the first clamping
+    // cannot reach, and with them a rim the width of the stock (the contour
+    // goes down to the part's underside only).
+    let want = Aabb { min: raw.aabb.min, max: dvec3(raw.aabb.max.x, raw.aabb.max.y, part_1.max.z) };
+    assert!((finished.aabb.min - want.min).abs().max_element() < 1e-9 && (finished.aabb.max - want.max).abs().max_element() < 1e-9, "{:?} · {want:?}", finished.aabb);
+    assert!(finished.volume() < raw.volume() - 1.0, "{} · {}", finished.volume(), raw.volume());
+    let old = crate::app::part_pose::model_world_pose(&s).unwrap();
+    let ops_1 = s.cam_engine.operations.len();
+
+    run(&mut s, "clamping.turn_over");
+    assert!(s.pending_reimport.is_some(), "{}", s.status);
+    run_queued_import(&mut s);
+    eprintln!("turned: {}", s.status);
+    assert_eq!(s.clamping_names().map(|(n, k)| (n.len(), k)), Some((2, 1)));
+    let stock = s.cam.stock.clone().expect("stock of the clamping before");
+    assert!(matches!(stock.shape, StockShape::Columns { .. }), "{}", stock.shape_kind_label());
+    assert!((stock.volume() - finished.volume()).abs() < 1e-6 * finished.volume());
+    assert!((stock.aabb.min.z - s.cam.stock_floor_z()).abs() < 1e-6, "on the table: {}", stock.aabb.min.z);
+    // The material went the part's way: a point of the milled part is one
+    // of the new stock where the part took it.
+    let moved = crate::app::part_pose::model_world_pose(&s).unwrap() * old.inverse();
+    let (_, r, _) = moved.to_scale_rotation_translation();
+    assert!(r.dot(glam::DQuat::from_rotation_x(std::f64::consts::PI)).abs() > 1.0 - 1e-9);
+    let b = finished.aabb;
+    let (mut inside, mut checked) = (0, 0);
+    for i in 0..4000u32 {
+        let f = |k: u32| ((i.wrapping_mul(2654435761).wrapping_add(k * 40503) % 1000) as f64 + 0.5) / 1000.0;
+        let p = b.min + (b.max - b.min) * dvec3(f(1), f(2), f(3));
+        let q = moved.transform_point3(p);
+        // Off the column edges (a column is a ray through its middle).
+        checked += 1;
+        if finished.contains_world(p) {
+            inside += 1;
+        }
+        assert_eq!(finished.contains_world(p), stock.contains_world(q), "{p} → {q}");
+    }
+    assert!(inside > 100 && inside < checked, "{inside}/{checked}");
+    let part = part_box(&s);
+    assert!(part.min.z >= stock.aabb.min.z - 1e-6 && part.max.z <= stock.aabb.max.z + 1e-6);
+    assert!((stock.aabb.max.z - part.max.z - 2.0).abs() < 1e-9 && (stock.aabb.min.z - part.min.z).abs() < 1e-9, "{part:?} · {:?}", stock.aabb);
+    assert!(s.cam_engine.operations.is_empty() && s.cam.toolpaths.is_empty(), "a plan of its own");
+
+    // The second clamping planned and exported: its program is its own.
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    assert!(!s.cam.toolpaths.is_empty(), "{}", s.status);
+    assert_eq!(crate::app::commands::program_stem(&s), format!("toolpath_{}", t!("clamping.file_stem", n = 2)));
+    let second = program(&mut s);
+    assert_ne!(moves(&first), moves(&second));
+    let head = second.lines().next().unwrap();
+    let said = t!("clamping.program_comment", name = t!("clamping.name_turned", n = 2).to_string(), total = 2).to_string();
+    assert!(head.contains(&crate::cam::export_fidelity::comment_text(&said)), "{head}");
+    assert!(!first.lines().next().unwrap().contains(t!("clamping.name", n = 1).to_string().as_str()));
+    // It faces the 2 mm below the part (now on top) and mills the pocket of
+    // the underside, down to 6 mm under the face; the outer contour was
+    // milled before.
+    let top = part_box(&s).max.z;
+    let deepest = |s: &AppState| s.cam.toolpaths.values().flat_map(|t| t.points.iter()).map(|p| p.position.z).fold(f64::INFINITY, f64::min);
+    assert!((deepest(&s) - (top - 6.0)).abs() < 0.3, "deepest {} top {top}", deepest(&s));
+    assert!(s.cam_engine.operations.iter().any(|o| o.toolpath_id.is_some() && o.kind == crate::cam::OperationKind::FaceMilling), "{}", s.status);
+    let ops_2 = s.cam_engine.operations.len();
+
+    // Back to the first: its pose, stock, plan and program.
+    assert!(s.switch_clamping(1).is_err());
+    let load = s.switch_clamping(0).unwrap();
+    if load == ProjectLoad::Queued {
+        run_queued_import(&mut s);
+    }
+    assert_eq!(s.clamping_names().map(|(_, k)| k), Some(0), "{}", s.status);
+    assert_eq!(s.cam.stock.as_ref().unwrap().shape_kind_label(), raw.shape_kind_label());
+    assert_eq!(s.cam_engine.operations.len(), ops_1);
+    only_this_clamping(&s, &raw.aabb);
+    assert_eq!(moves(&program(&mut s)), moves(&first));
+    // And to the second again.
+    if s.switch_clamping(1).unwrap() == ProjectLoad::Queued {
+        run_queued_import(&mut s);
+    }
+    assert_eq!(s.clamping_names().map(|(_, k)| k), Some(1), "{}", s.status);
+    assert!(matches!(s.cam.stock.as_ref().unwrap().shape, StockShape::Columns { .. }));
+    assert_eq!(s.cam_engine.operations.len(), ops_2);
+    only_this_clamping(&s, &stock.aabb);
+    assert_eq!(moves(&program(&mut s)), moves(&second));
+
+    // Saved and loaded: both clampings, the second worked on.
+    let file = dir.path().join("zwei.camproj");
+    let project = s.project_for_save(&file);
+    let text = serde_json::to_string(&project).unwrap();
+    let project: crate::cam::project::CamProjectFile = serde_json::from_str(&text).unwrap();
+    let mut t = AppState::new();
+    t.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    // The same safety in the setup (another one marks the paths outdated).
+    (t.cam.clearance_enabled, t.cam.clearance_z, t.cam.clearance_offset) = (s.cam.clearance_enabled, s.cam.clearance_z, s.cam.clearance_offset);
+    let mut d = Headless(PathBuf::new());
+    if t.begin_project_load(&file, project, &mut d) == ProjectLoad::Queued {
+        run_queued_import(&mut t);
+    }
+    assert_eq!(t.clamping_names().map(|(n, k)| (n.len(), k)), Some((2, 1)), "{}", t.status);
+    // Pockets of a loaded project are computed again (their release is not
+    // saved), the same paths as before.
+    run(&mut t, "plan.toolpaths");
+    assert_eq!(moves(&program(&mut t)), moves(&second));
+    if t.switch_clamping(0).unwrap() == ProjectLoad::Queued {
+        run_queued_import(&mut t);
+    }
+    run(&mut t, "plan.toolpaths");
+    assert_eq!(moves(&program(&mut t)), moves(&first));
+    // Switched back and forth in this session, no pocket is computed again.
+    if t.switch_clamping(1).unwrap() == ProjectLoad::Queued {
+        run_queued_import(&mut t);
+    }
+    assert_eq!(moves(&program(&mut t)), moves(&second));
+}
+
+/// Not without paths, nor with an outdated one.
+#[test]
+fn turning_over_needs_the_paths_of_this_clamping() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/fig8.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    s.last_path = Some(p);
+    s.apply_import(doc, scene, None);
+    assert_eq!(s.turn_over_blocked(), Some(t!("session.finished_no_stock")));
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    run(&mut s, "plan.auto");
+    assert_eq!(s.turn_over_blocked(), Some(t!("session.finished_no_paths")));
+    run(&mut s, "plan.toolpaths");
+    assert_eq!(s.turn_over_blocked(), None, "{:?}", s.turn_over_refusal());
+    let op = s.cam_engine.operations.iter().find(|o| o.toolpath_id.is_some()).unwrap().id;
+    s.cam.outdated_ops.insert(op);
+    assert_eq!(s.turn_over_blocked(), Some(t!("clamping.paths_open_any")));
+    run(&mut s, "clamping.turn_over");
+    assert!(s.pending_reimport.is_none() && s.clamping_names().is_none());
+}
+
+/// fig8 is milled through in its first clamping: turned over, nothing is
+/// left to mill — every path of the second clamping only cuts air.
+#[test]
+fn a_part_milled_through_leaves_nothing_for_the_second_clamping() {
+    let mut s = planned("testdata/fig8.step");
+    run(&mut s, "clamping.turn_over");
+    run_queued_import(&mut s);
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    assert!(s.cam.toolpaths.is_empty(), "{}", s.status);
+    let why = t!("session.nothing_to_cut", reason = t!("session.nothing_to_cut_earlier_clamping"));
+    let milled = s.cam_engine.operations.iter().filter(|o| o.strategy_notes.iter().any(|n| *n == why)).count();
+    // The bores drilled through: looked up in the first clamping, not planned.
+    let drilled = s.cam_engine.operations.iter().filter(|o| o.strategy_notes.iter().any(|n| n.contains(&t!("clamping.name", n = 1).to_string()))).count();
+    eprintln!("milled {milled} · drilled {drilled}");
+    assert!(drilled >= 1 && milled + drilled >= 3, "{milled}: {:?}", s.cam_engine.operations.iter().map(|o| (&o.name, o.strategy_notes.last())).collect::<Vec<_>>());
+}
+
+/// A new clamping keeps the part as it lies; laid onto a side there, the
+/// stock the first clamping left turns with it, and laid back it is the
+/// same again.
+#[test]
+fn a_new_clamping_lays_the_milled_part_onto_any_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = planned_at(&two_sided_plate(dir.path()), 2.0);
+    let finished = s.finished_part_stock().unwrap();
+    run(&mut s, "clamping.add");
+    run_queued_import(&mut s);
+    assert_eq!(s.clamping_names().map(|(n, k)| (n.len(), k)), Some((2, 1)), "{}", s.status);
+    let stock = s.cam.stock.clone().unwrap();
+    assert!(matches!(stock.shape, StockShape::Columns { .. }));
+    assert!((stock.volume() - finished.volume()).abs() < 0.01 * finished.volume(), "{} · {}", stock.volume(), finished.volume());
+    let before = crate::app::part_pose::model_world_pose(&s).unwrap();
+    // The side of the part at its smallest y onto the table.
+    let doc = s.document.as_ref().unwrap();
+    let mut side = None;
+    for b in &doc.bodies {
+        let w = crate::app::part_pose::world_of_body(&s, b.id);
+        for f in &b.faces {
+            let Some(m) = f.mesh_id.and_then(|id| s.scene.render_meshes.get(&id)) else { continue };
+            let v: Vec<DVec3> = m.vertices.iter().map(|p| w.transform_point3(*p)).collect();
+            if v.len() >= 3 && v.iter().all(|p| (p.y - part_box(&s).min.y).abs() < 1e-6) {
+                side = Some(f.id);
+            }
+        }
+    }
+    let lay = crate::app::part_pose::lay_face_pose(&s, side.expect("side face")).unwrap();
+    assert!(s.request_repose(lay, |_| true), "{}", s.status);
+    run_queued_import(&mut s);
+    eprintln!("on its side: {}", s.status);
+    let laid = s.cam.stock.clone().unwrap();
+    assert!(matches!(laid.shape, StockShape::Columns { .. }), "{}", laid.shape_kind_label());
+    assert!((laid.aabb.min.z - s.cam.stock_floor_z()).abs() < 1e-6, "on the table: {:?}", laid.aabb);
+    // 64 × 44 × 22 stood up: 44 high now.
+    assert!((laid.aabb.size().z - stock.aabb.size().y).abs() < 1e-6, "{:?} · {:?}", laid.aabb, stock.aabb);
+    let moved = crate::app::part_pose::model_world_pose(&s).unwrap() * before.inverse();
+    let b = stock.aabb;
+    let (mut same, mut n) = (0, 0);
+    for i in 0..4000u32 {
+        let f = |k: u32| ((i.wrapping_mul(2654435761).wrapping_add(k * 40503) % 1000) as f64 + 0.5) / 1000.0;
+        let p = b.min + (b.max - b.min) * dvec3(f(1), f(2), f(3));
+        n += 1;
+        if stock.contains_world(p) == laid.contains_world(moved.transform_point3(p)) {
+            same += 1;
+        }
+    }
+    // Read anew across the columns: the same but for the column edges.
+    assert!(same as f64 > 0.98 * n as f64, "{same}/{n}");
+    // The pocket of the underside is still there to mill, the 2 mm below
+    // still stand: planned and milled in this pose.
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    assert!(!s.cam.toolpaths.is_empty(), "{}", s.status);
+}

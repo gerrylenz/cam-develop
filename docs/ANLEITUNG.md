@@ -1,0 +1,1303 @@
+# cam-develop – Anleitung
+
+Diese Anleitung erklärt zuerst alle Einstellungen im Setup. Danach führt sie
+vom Start des Programms bis zum fertigen NC-Programm.
+Sie zeigt zwei Beispiele:
+
+- ein eckiges Werkstück: `testdata/feature_gallery.step`
+- ein rundes Werkstück auf der 4. Achse: `testdata/stl/rundstab_berlin.stl`
+
+Beide Dateien liegen im Repository im Ordner `testdata`.
+
+> **Wichtig:** Das Programm ist in Entwicklung. Prüfe jedes NC-Programm,
+> bevor es an einer echten Maschine läuft. Sieh es dir in der Simulation an.
+> Fahre den ersten Lauf über dem Werkstück und mit wenig Vorschub.
+
+---
+
+## Inhalt
+
+1. [Das Setup: jede Einstellung erklärt](#1-das-setup-jede-einstellung-erklärt)
+2. [Was das Programm macht](#2-was-das-programm-macht)
+3. [Installieren und starten](#3-installieren-und-starten)
+4. [Der erste Start nach einer neuen Installation](#4-der-erste-start-nach-einer-neuen-installation)
+5. [Das Programmfenster](#5-das-programmfenster)
+6. [Einmal einrichten: Maschine und Werkzeuge](#6-einmal-einrichten-maschine-und-werkzeuge)
+7. [Beispiel 1: ein eckiges Werkstück](#7-beispiel-1-ein-eckiges-werkstück)
+8. [Beispiel 2: ein rundes Werkstück auf der 4. Achse](#8-beispiel-2-ein-rundes-werkstück-auf-der-4-achse)
+9. [Das NC-Programm lesen](#9-das-nc-programm-lesen)
+10. [Projekt speichern und neu beginnen](#10-projekt-speichern-und-neu-beginnen)
+11. [Wenn etwas nicht geht](#11-wenn-etwas-nicht-geht)
+12. [Wo die Dateien liegen](#12-wo-die-dateien-liegen)
+
+---
+
+## 1. Das Setup: jede Einstellung erklärt
+
+Klicke oben auf **Setup**. Es öffnet sich ein Fenster. Links stehen die
+Seiten, in drei Gruppen:
+
+- **Maschine:** Maschine und Achsen, Plasma, Standard-Halter, Arbeitsraum,
+  Sicherheit
+- **Werkstück:** Spannen und Opferplatte, Nullpunkt (WCS), Lage beim Import
+- **Anzeige und Prüfung:** Anzeige, Simulation (Raster), Prüfung und
+  Diagnose, Restmaterial und Export, Sprache, Updates
+
+Rechts stehen die Einstellungen der gewählten Seite. Eine Änderung gilt
+sofort. Das Programm merkt sie sich auch für den nächsten Start. Fährst du
+mit der Maus über ein Feld, erscheint ein Hinweis mit mehr Text.
+
+Viele Einstellungen ändern die Bahnen. Dann steht unten eine Meldung, zum
+Beispiel „Bahnen neu berechnen“. Berechne die Bahnen dann neu.
+
+### 1.1 Setups unter eigenem Namen
+
+Oben im Fenster kannst du alle Einstellungen unter einem Namen sichern. Das
+hilft, wenn du mehrere Maschinen hast.
+
+- **Gespeicherte Setups:** Liste der gesicherten Setups.
+- **Laden:** Übernimmt das gewählte Setup. Die jetzigen Einstellungen werden
+  ersetzt. Sichere sie vorher, wenn du sie noch brauchst.
+- **Speichern unter…:** Sichert die jetzigen Einstellungen unter einem Namen.
+  Gibt es den Namen schon, wird das alte Setup ersetzt.
+- **Löschen:** Löscht das gewählte Setup. Das Programm fragt vorher.
+
+Gesichert werden: die Maschine mit Achsen, Steuerung, Verfahrgrenzen und
+Plasma, der Standard-Halter, die Sicherheit, die Lage beim Import, die
+Anzeige und das Raster. Nicht gesichert werden: Opferplatte, Bestätigung der
+Spannmittel, Nullpunkt, Sprache und Update-Suche. Die Setups liegen als
+Dateien im Ordner `setups` des Datenordners.
+
+### 1.2 Maschine und Achsen
+
+Hier beschreibst du deine Fräsmaschine. Diese Werte bestimmen die
+Schnittwerte, das NC-Programm und die Kollisionsprüfung.
+
+**Name und Spindel**
+
+- **Name:** Der Name der Maschine. Er dient nur zur Anzeige. Er steht auch in
+  der Werkzeugtabelle.
+- **Drehzahl von … bis:** Die kleinste und die größte Drehzahl der Spindel.
+  Rechnet das Programm eine Drehzahl außerhalb aus, nimmt es die Grenze.
+- **Leistung:** Die Nennleistung der Spindel in kW. Daraus folgt, wie viel
+  Material je Minute abgetragen werden darf. Danach richtet sich die
+  Zustellung aller Fräsoperationen. 0 heißt: unbekannt.
+- **Wirkungsgrad η:** Der Anteil der Leistung, der an der Schneide ankommt.
+  Der Rest geht in Motor und Antrieb verloren. Nutzbar ist Leistung × η.
+  Üblich ist 0,8.
+- **Drehmoment:** Das größte Drehmoment der Spindel in Nm. Braucht ein
+  Schnitt mehr, gibt es eine Warnung. 0 heißt: keine Prüfung.
+- **Hochlauf:** Wartezeit nach dem Einschalten der Spindel, bis sie ihre
+  Drehzahl hat. Das NC-Programm schreibt dafür `G4 P…` nach `M3`/`M4`.
+  0 heißt: nicht warten.
+- **Steifigkeit:** Wie steif das Gestell der Maschine ist, in Prozent. Das
+  Programm rechnet die Zustellung zuerst aus der vollen Leistung. Dann senkt
+  es sie auf diesen Anteil. Vorschub und Spandicke bleiben gleich.
+  - 100 %: Werte für Industriemaschinen. Adaptives Räumen mit 15 % des
+    Werkzeug-Ø seitlich. Bohren mit der Schnittgeschwindigkeit aus der
+    Tabelle.
+  - unter 100 %: Werte für Portalmaschinen. Adaptives Räumen mit 10 % des
+    Werkzeug-Ø seitlich. Bohren 25 % langsamer.
+
+**Steuerung und NC-Programm**
+
+- **Steuerung:** Der Postprozessor. Er schreibt das NC-Programm für deine
+  Steuerung. Mitgeliefert sind LinuxCNC, Fanuc, Haas, Grbl 1.1, grblHAL,
+  FluidNC, Mach3, Mach4 und UCCNC. Es sind JavaScript-Dateien im Ordner
+  `posts`. Eigene Dateien dort erscheinen auch in der Liste.
+  - Unter der Auswahl steht, was die Steuerung kann. Was sie nicht kann,
+    schaltet das Programm ab oder sperrt es mit Grund.
+  - Das Programm liest jede Ausgabe zurück. Sie muss genau dasselbe tun wie
+    das geprüfte Programm. Sonst wird der Export gesperrt.
+  - `G53` setzt voraus, dass die Maschine referenziert ist.
+- **Einstellungen für …:** Manche Steuerungen haben eigene Einstellungen,
+  zum Beispiel Fanuc und Haas: Programmnummer, Satznummern, Endlage und mehr.
+  Sie stehen direkt unter der Steuerung. **Alle auf Standard** setzt sie
+  zurück. Ab Werk sind sie aus.
+- **Einheit im NC-Programm:** Millimeter oder Zoll. Das betrifft nur die
+  geschriebene Datei. Geplant und geprüft wird immer in Millimetern. Für Zoll
+  rechnet das Programm um: Wege mit 5 Nachkommastellen, Vorschub in Zoll je
+  Minute. Plasma bleibt in Millimetern. Die Einheit der Anzeige stellst du
+  unter **Sprache** ein.
+
+**Werkzeugwechsel**
+
+- **Werkzeugwechsel:** Wie das NC-Programm Werkzeuge wechselt.
+  - „Manuell: anhalten, einspannen, Z antasten“: Das Programm hält mit `M0`
+    an. Eine Meldung nennt das nächste Werkzeug. Du spannst es ein und tastest
+    Z an. Das ist die Grundeinstellung.
+  - „M6 Werkzeugwechsel“: Das Programm schreibt `T… M6`. Die Länge kommt aus
+    der Werkzeugtabelle der Steuerung.
+- **Befehl:** Nur bei M6. Ein eigener M-Code statt `M6`, zum Beispiel `M106`
+  für ein eigenes Wechselmakro. Er steht hinter der T-Nummer: `T5 M106`.
+  Leer heißt: `M6`.
+- **Werkzeuglänge:** Nur bei M6. „G43 H… nach M6 schreiben“ schreibt nach
+  jedem Wechsel die Längenkorrektur. Schalte es aus, wenn das M6 deiner
+  Steuerung die Länge selbst setzt (Remap).
+
+**Bögen und Bohren**
+
+- **Kreisbögen:** „Kreise und Helixe als G2 / G3 ausgeben“. Das Programm wird
+  kürzer und die Bewegung gleichmäßiger. Ein Bogen weicht höchstens 0,007 mm
+  von der Bahn ab. Aus: viele kurze `G1`. Ab Werk aus.
+- **Bohrzyklen:** „Bohren als G81 / G83 ausgeben“. `G81` bohrt in einem Zug,
+  `G83` bohrt tief mit Spanbrechen. Aus: einzelne `G0`/`G1`. Ab Werk aus.
+  Bei LinuxCNC fährt `G83` zwischen den Zustellungen bis `G83_PECK_CLEARANCE`
+  aus der INI-Datei zurück. Dieser Wert muss größer als 0 und kleiner als die
+  Zustellung sein.
+- **Zentrieren:** „Vor dem Bohren zentrieren“. Der Auto-Plan setzt dann vor
+  das Bohren eine Operation mit dem Zentrierbohrer. Der Kegel wird so breit wie
+  die Bohrung. Ausgefräste Bohrungen werden nicht zentriert. Gilt beim
+  nächsten Planen.
+- **Außenkontur:** Wann die Außenkontur des Teils gefräst wird. Solange sie
+  fehlt, sitzt das Teil fest im Rohteil.
+  - „Nach dem Bohren“: Erst werden alle Bohrungen der Aufspannung gebohrt,
+    dann kommt die Außenkontur. Danach folgen noch Gewinde, Gravuren,
+    3D-Schlichten und Fasen. Das ist die Grundeinstellung.
+  - „Ganz zum Schluss“: Die Außenkontur kommt nach allen anderen
+    Operationen. Nur die Fasen folgen ihr, weil sie ihre fertige Kante
+    brauchen.
+  - „Frei“: Keine Regel. Die Außenkontur ordnet sich nach ihrer Art ein,
+    also nach den Taschen und vor dem Bohren.
+
+  Die Reihenfolge ändert sich sofort, ohne neuen Plan. Berechne danach die
+  Bahnen neu. Die Regel gilt auch, wenn du die Reihenfolge von Hand
+  änderst.
+- **Gewindebohren:** Wie Gewinde gebohrt werden.
+  - „Spindelgeber vorhanden (G33.1)“: starres Gewindebohren.
+  - „Kein Geber, Ausgleichsfutter (G1 / M4)“: hinein mit `G1`, Spindel
+    umkehren mit `M4`, heraus mit `G1`.
+  - „Nicht eingestellt“: Es werden keine Gewinde gebohrt. Der Auto-Plan lehnt
+    Gewindebohren dann ab.
+
+**Aufnahme**
+
+- **Aufnahme:** Die Werkzeugaufnahme der Spindel, zum Beispiel ISO 20, SK 30
+  oder ER direkt in der Spindel. Sie bestimmt, welche Halter aus dem Katalog
+  passen. Sie bestimmt auch die Kontur über dem Halter für die
+  Kollisionsprüfung.
+- **Flansch/Bund am Halter gemessen:** Erscheint nur, wenn es für die Aufnahme
+  keine Herstellerzeichnung gibt. Ohne Messung rechnet das Programm mit
+  angenommenen Maßen. Miss dann am Halter nach und trage ein:
+  - **Flansch Ø:** der Außendurchmesser des Flanschs.
+  - **Flansch Dicke:** die Dicke entlang der Spindelachse.
+  - **Spindelanlage → Flansch:** der Abstand von der Anlagefläche der Spindel
+    bis zum Flansch.
+
+**Achsen**
+
+- **Anzahl:** 3 Linearachsen oder 4 (X/Y/Z und eine Drehachse). Mit 4 Achsen
+  erscheint unten der Abschnitt **Drehachse**. Nach einer Änderung plane neu.
+- **Rückzug (G53 Z):** Die Maschinen-Höhe, auf die das Werkzeug vor jedem
+  Werkzeugwechsel und vor jeder Drehung fährt. Bei LinuxCNC meist 0, das ist
+  ganz oben.
+
+**Drehachse** (nur bei 4 Achsen)
+
+- **Achse:** Um welche Linearachse sich die Drehachse dreht: A um X, B um Y
+  oder C um Z. „nicht eingerichtet“ heißt: Die Achse ist da, wird aber nicht
+  benutzt. Das ist die Grundeinstellung.
+- **Verfahrgrenzen:** „begrenzt“ mit **von** und **bis** in Grad, zum
+  Beispiel wegen Kabeln. Oder „endlos drehbar“.
+- **Achsmitte:** Ob du weißt, wo die Drehachse im Nullpunkt G54 liegt.
+  - „bekannt (in G54)“: Trage **Mitte X/Y/Z** ein, einen Punkt auf der Achse.
+    Dann gilt ein Nullpunkt für alle Drehlagen. Das Programm rechnet um.
+  - nicht bekannt: Jede Drehlage hat ihren eigenen Nullpunkt. Du tastest nach
+    jedem Drehen neu an.
+- **Drehsinn:** „umgekehrt“, wenn deine Achse gegen die Rechte-Hand-Regel
+  dreht. Die Regel: Der Daumen zeigt in +X (bei A). Eine positive Drehung geht
+  in Richtung der Finger. Prüfe das im Zweifel ohne Werkstück.
+
+**Futter / Achslage** (nur bei 4 Achsen)
+
+- **Backenfutter eingetragen:** Schalte es ein, wenn ein Backenfutter auf der
+  Drehachse sitzt. Nur dann kannst du ein Teil auf der 4. Achse spannen. Das
+  Futter zählt dann auch in der Kollisionsprüfung. Typisch ist ein K11-100.
+  Miss die Werte trotzdem an deinem Futter nach.
+- **Achshöhe über Tisch:** Wie hoch die Mitte der Achse über der Tischfläche
+  liegt. Steht im Datenblatt des Teilapparats.
+- **Lage quer zur Achse:** Wie weit die Achse quer von der Tischmitte
+  entfernt ist.
+- **Futter-Planfläche:** Wo die vordere Fläche des Futters entlang der Achse
+  liegt, gemessen von der Tischmitte.
+- **Futter-Ø:** Der Außendurchmesser des Futters. So weit reichen auch die
+  Backen höchstens.
+- **Futterlänge:** Die Länge des Futterkörpers hinter der Planfläche.
+- **Backenüberstand:** So weit ragen die Backen vor die Planfläche.
+- **Futter-Modell:** Das 3D-Modell des Futters für Anzeige und Kollision.
+  **Standard** ist das mitgelieferte K11-100. Mit **Futter-STEP…** wählst du
+  eine eigene Datei. Ihre Achse muss in +X zeigen, die Planfläche bei X 0
+  liegen.
+- **Futter-Lage:** **Futter ausrichten** zeigt Pfeile am Futter. Damit
+  schiebst du es, bis es zum echten passt. Raster 1 mm, mit Shift 0,1 mm.
+  **Esc** oder **Fertig** beendet. Sonst steht das Futter fest wie der Tisch.
+- **Klemmen:** Der M-Befehl, der die Drehachse vor dem Fräsen klemmt, zum
+  Beispiel `M64 P0`. Leer heißt: keine Klemmung.
+- **Lösen:** Der M-Befehl, der die Klemmung vor dem Drehen löst, zum Beispiel
+  `M65 P0`.
+- **Ausgabe:** „NC-Programm gibt die Drehachse aus“. Das Programm schreibt die
+  Bewegungen der Drehachse. Aus: Du drehst die Achse von Hand in die
+  angezeigten Lagen.
+- **Einspannlänge:** Wie weit das Werkstück im Futter steckt, in mm. 0 heißt:
+  so weit, wie die Backen überstehen.
+- **Werkstück spannen:** „anderes Ende ins Futter“ dreht das Teil um. Dann
+  kommt das andere Ende in die Backen.
+
+Spannmittel auf der Drehachse drehen mit dem Teil mit. Tisch, Arbeitsraum
+und Opferplatte drehen nicht mit.
+
+**Maschinentisch** (nur beim Fräsen)
+
+- **Tisch-Modell:** Das 3D-Modell des Tischs. **Standard** ist `tisch.step`
+  aus dem Ordner `fixtures`. Mit **Tisch-STEP…** wählst du eine eigene Datei.
+  Sie wird in den Ordner `fixtures` kopiert. Fehlt die Datei, zeigt das
+  Programm eine glatte Platte.
+- **Tischgröße:** Länge in X, Breite in Y und Dicke. Anzeige und
+  Kollisionsprüfung rechnen damit. **Maße aus der Datei** übernimmt die Maße
+  des Modells.
+
+Die vordere linke Tischecke liegt unten auf X0 Y0 Z0. Die T-Nuten zählen in
+der Kollisionsprüfung als volles Material.
+
+### 1.3 Plasma
+
+Diese Seite gilt nur, wenn auf der Karte links neben den Reitern der Prozess
+Plasma gewählt ist. Beim Plasma gibt es keinen Maschinentisch.
+
+**Schneidtabelle**
+
+- Jede Zeile ist ein Material mit den Werten aus der Schneidtabelle deines
+  Brenners: Material, Dicke, Schnittspalt, Vorschub, Einstechhöhe,
+  Einstechzeit, Schnitthöhe und Strom. Um den halben Schnittspalt wird die
+  Bahn versetzt, damit das Teil maßhaltig wird.
+- **Der Punkt links** wählt das Material, mit dem geplant wird.
+- **Zeile hinzufügen** und **Zeile löschen** ändern die Tabelle.
+- Einstechhöhe, Einstechzeit und Schnitthöhe gehen ins Programm. Die Höhe
+  regelt dann QtPlasmaC mit der THC.
+
+**Langsamer schneiden** (je Material)
+
+Alle Werte sind ein Anteil vom Schnittvorschub. 100 % heißt: aus. An diesen
+Stellen ist die THC aus. Sonst würde sie den Brenner absenken.
+
+- **An Ecken … % ab … °:** Ab diesem Richtungswechsel gilt eine Stelle als
+  Ecke. Dort wird langsamer geschnitten, damit die Ecke scharf bleibt.
+  **davor** und **danach** sagen, wie viele mm vor und nach der Ecke.
+- **In engen Bögen … % bis Radius:** Bögen bis zu diesem Radius werden
+  langsamer geschnitten.
+- **Am Schnittende … % auf den letzten … mm:** Am Ende wird langsamer
+  geschnitten, damit der Schnitt sauber schließt.
+
+**Anfahren und Wegfahren**
+
+- **Anfahrbogen:** Der Radius des Viertelkreises. Der Brenner sticht im
+  Abfall ein und fährt im Bogen auf die Kontur. In Löchern wird der Bogen
+  kleiner, bis er passt.
+- **Wegfahrbogen:** Der Radius am Ende der Kontur, bei Außenkonturen und
+  eckigen Löchern. 0 heißt: keiner.
+
+**Kleine runde Löcher**
+
+- **Bis Ø:** Runde Löcher bis zu diesem Durchmesser werden besonders
+  geschnitten. QtPlasmaC nimmt 32 mm.
+- **Geschwindigkeit:** Der Vorschub in diesen Löchern als Anteil, ohne THC.
+  QtPlasmaC nimmt 60 %.
+- **Überbrennen:** Am Kreisende geht der Brenner aus und fährt noch so weit
+  weiter. So schließt das Loch sauber. QtPlasmaC nimmt 4 mm.
+
+**Brenner**
+
+- **Brenner (Ø):** Der Durchmesser des Brennerschafts.
+- **Länge:** Die Länge des Schafts bis zur Halterung.
+
+Daraus entsteht das Brennermodell für Anzeige und Kollision.
+
+**Steuerung**
+
+- **Postprozessor:** Die Datei, die das Plasma-Programm schreibt.
+  Mitgeliefert ist QtPlasmaC. Auch hier wird die Ausgabe zurückgelesen.
+
+**Rohre auf der Drehachse**
+
+- **Tube-Modus (LinuxCNC ab 2.10):** Das Programm tastet jeden Einstich mit
+  `G38.2` an und fährt alle Höhen selbst. Die THC ist aus. In der Steuerung
+  muss `plasmac.probe-out` mit `motion.probe-input` verbunden sein.
+- **Höhe durch QtPlasmaC (LinuxCNC 2.9):** Kein Z im Programm, wie bei
+  Platten. QtPlasmaC sieht das für Rohre nicht vor. Prüfe es zuerst ohne
+  Lichtbogen.
+
+### 1.4 Standard-Halter
+
+- **Standard-Halter:** Der Halter für alle Werkzeuge, die keinen eigenen
+  Halter haben. Mit ihm rechnet das Programm Länge, Auskragung und Kollision.
+  Die Liste zeigt die Halter aus dem Katalog, die zur **Aufnahme** der
+  Maschine passen. Eigene Halter holst du über die Werkzeugtabelle mit
+  **Import…** aus einer Fusion-Bibliothek.
+- Steht beim Werkzeug keine Auskragung, rechnet das Programm mit der
+  kürzesten. Der Halter sitzt dann direkt über der Schneide. Spanne das
+  Werkzeug an der Maschine mindestens so lang aus, nie kürzer.
+
+**Spindelgehäuse** (nur bei ER direkt in der Spindel)
+
+- **Gehäuse Ø:** Der Außendurchmesser des Spindelgehäuses unten.
+- **Mutter → Gehäuse:** Der Abstand von der Oberkante der Spannmutter bis zur
+  Unterkante des Gehäuses.
+- **Gehäuselänge:** So lang zählt das Gehäuse in der Kollisionsprüfung.
+
+Die Kollisionsprüfung nimmt dann Spannmutter, Spindelnase und Gehäuse.
+
+### 1.5 Arbeitsraum (Soft-Limits)
+
+Hier trägst du ein, wie weit die Maschine fahren kann.
+
+- **prüfen:** Das Programm prüft die Bahnen gegen den Verfahrbereich.
+- **Raum anzeigen:** Der Arbeitsraum erscheint in der Ansicht als Kasten.
+- **Maschinennullpunkt:** Wo der Nullpunkt der Maschine liegt (X0 Y0 Z0 in
+  `G53`). Gemessen wird von der vorderen linken Tischecke, Z von der
+  Tischunterseite. Ein Beispiel: Die Werkzeugspitze steht genau an dieser
+  Ecke. Die Maschine zeigt dort X = a. Dann trägst du −a ein. Ohne Eintrag
+  gilt die Ecke selbst.
+- **X von / bis, Y von / bis:** Der kleinste und der größte Weg der
+  Werkzeugspitze, so wie die Steuerung ihn anzeigt.
+- **Z bis:** Die größte Höhe der Werkzeugspitze über dem Maschinenboden.
+- **Grenzen:** Zeigt den Arbeitsraum, so wie er geprüft wird.
+
+Ohne Eintrag prüft der Export den Arbeitsraum nicht. Im NC-Programm steht
+dann ein Hinweis. Mit Eintrag sperrt der Export Bahnen, die herausfahren.
+Das Rohteil verschiebt den Arbeitsraum nicht.
+
+### 1.6 Sicherheit
+
+**Sicherheitshöhe (Safe-Z)**
+
+- **aktiv:** Zwischen den Bearbeitungen fährt das Werkzeug im Eilgang auf
+  dieser Höhe.
+- **Ebene anzeigen:** Zeigt die Höhe als Fläche in der Ansicht.
+- **Höhe:** Das Z der Sicherheitshöhe im Werkstück-Nullpunkt.
+- **aus Rohteil:** Setzt die Höhe auf die Oberkante des Rohteils plus
+  **Abstand über Rohteil**.
+
+**Einfahren von außen**
+
+- **Sicherheitsabstand:** So weit bleibt die Werkzeugkante vom Rohteil weg,
+  bevor das Werkzeug neben dem Rohteil senkrecht absenkt. Ohne eigenen Wert
+  nimmt das Programm 1 × Werkzeug-Ø. Mit **eigener Wert** trägst du ein Maß
+  ein. Das gilt für alle Strategien. Berechne die Bahnen danach neu.
+
+**Anzeige**
+
+- **Keepouts:** Zeigt Sperrbereiche, in die kein Werkzeug fahren darf.
+- **Inseln:** Zeigt Material, das stehen geblieben ist.
+- **Unsichere Bereiche:** Zeigt Stellen, die das Programm nicht sicher
+  bewerten konnte.
+
+### 1.7 Spannen und Opferplatte
+
+**Rohteil unten**
+
+- **Durchbrüche:** Zeigt, wie viele Operationen nicht ganz durchgehen. Der
+  Grund ist das Aufmaß des Rohteils unter dem Teil.
+- **Rohteil unten bündig:** Das Rohteil hat unten kein Aufmaß. Wähle das nur,
+  wenn es beim echten Rohteil so ist. Berechne die Bahnen danach neu. Lege
+  dann meist auch eine Opferplatte ein.
+
+**Opferplatte**
+
+- **Status:** Sagt, ob eine Opferplatte nötig ist. Sie ist nötig, wenn eine
+  Bahn die Unterseite des Rohteils erreicht. Ohne Platte würde das Werkzeug
+  in den Tisch schneiden.
+- **Einlegen (MDF 10 mm):** Legt eine Platte unter das Rohteil.
+- **Dicke:** Die Dicke der Platte.
+- **Überstand:** So weit ragt die Platte rundum über das Rohteil.
+- **Überstand 0:** Erscheint, wenn die Platte an Spannmittel stößt. Die
+  Platte wird dann so groß wie das Rohteil.
+- **Entfernen:** Nimmt die Platte wieder weg.
+
+Berechne die Bahnen nach jeder Änderung neu.
+
+**Spannmittel**
+
+- **Im Arbeitsbereich:** Wie viele Spannmittel im Arbeitsbereich stehen.
+  Neue legst du im Reiter VORBEREITEN unter **Spann** an.
+- **Bestätigung:** Damit bestätigst du, dass die Spannmittel an der Maschine
+  so stehen wie in der Ansicht. Das ist freiwillig. Das Datum steht dann im
+  NC-Programm. Der Export hängt nicht davon ab. Jede Änderung an Rohteil,
+  Spannmitteln oder Aufspannung hebt die Bestätigung auf.
+
+### 1.8 Nullpunkt (WCS)
+
+- **X, Y, Z:** Die Lage des Werkstück-Nullpunkts in Weltkoordinaten. Auf ihn
+  beziehen sich alle Bahnen und das NC-Programm. An der Maschine ist das
+  `G54`.
+- **Null:** Setzt den Nullpunkt auf den Weltnullpunkt.
+
+Die Felder erscheinen nur, wenn der Nullpunkt in der Ansicht eingeblendet
+ist (Setup → Anzeige → Nullpunkt (WCS)). Meist setzt du den Nullpunkt
+bequemer im Reiter VORBEREITEN.
+
+### 1.9 Lage beim Import
+
+- **Beim Import mitten auf den Tisch legen:** Ein neues Teil kommt mit seiner
+  Mitte auf die Tischmitte. Seine Unterseite liegt auf dem Tisch. Features
+  und Nullpunkt wandern mit. Aus: Das Teil bleibt an den Koordinaten aus der
+  Datei. Das ist sinnvoll, wenn es schon in Maschinenkoordinaten gezeichnet
+  ist.
+
+### 1.10 Anzeige
+
+Diese Seite ändert nur, was du siehst. Bahnen, Restmaterial und Prüfungen
+bleiben gleich.
+
+**Werkzeug**
+
+- **Werkzeug:** Das Werkzeug an der aktuellen Stelle, schattiert.
+- **Halter:** Der Halter über der Schneide.
+- **Drahtmodell:** Der Umriss des Werkzeugs als Linien.
+
+**Rohteil und Restmaterial**
+
+- **Rohteil-Rahmen:** Der Umriss des Rohteils.
+- **Rahmen bei leerem Rest:** Zeigt den Umriss, wenn kaum Material übrig ist.
+- **Restmaterial:** Das Material, das nach den Bahnen noch steht.
+- **Restmaterial fein:** Feinere Säulen und weichere Wände. Aus ist schneller
+  bei großen Rohteilen.
+- **Soll-Ist-Farben:** Grün ist fertig. Gelb bis orange ist zu viel Material.
+  Rot heißt: Das Teil ist verletzt.
+
+**Maschine und Aufspannung**
+
+- **Maschinentisch:** Der Tisch unter dem Rohteil.
+- **Spannmittel:** Die Spannbacken im Arbeitsbereich.
+- **Nullpunkt (WCS):** Das Achsenkreuz des Werkstück-Nullpunkts.
+
+**Werkzeugbahn**
+
+- **Fortschritt:** Die schon gefahrene Bahn hat eine andere Farbe.
+- **Vorschub-Farben:** Die Bahn ist nach dem Vorschub F gefärbt.
+- **Programmhalt (M0/M1):** Marken an den Programmhalten.
+- **Werkzeugwechsel:** Marken an den Werkzeugwechseln.
+
+**Prüfung und Kollision**
+
+- **Kollisionen:** Bestätigte Kollisionen in Rot.
+- **Kollisionszone:** Der Umriss des getroffenen Hindernisses.
+- **Unsichere Stellen:** Stellen, die nicht sicher geprüft werden konnten.
+- **Knappe Abstände:** Beinahe-Kollisionen in Gelb oder Orange.
+- **Kritische Segmente:** Bahnstücke mit einem Befund sind hervorgehoben.
+- **Scan-Marken:** Treffer der Bahnprüfung.
+- **Soll/Ist-Punkte:** Abweichungen als Punkte: Rest, Verletzung, Rohteil.
+
+**Rechenraster (Diagnose)**
+
+- **Höhenfeld-Gitter, Voxel, Octree:** Zeigen die Rechenraster des
+  Programms. Das brauchst du nur zur Fehlersuche.
+
+### 1.11 Simulation (Raster)
+
+- **Auflösung:** Wie fein das Programm das Restmaterial rechnet, in mm je
+  Zelle. Feiner zeigt kleinere Reste, rechnet aber länger. Je Achse gibt es
+  höchstens 128 Zellen. Wünschst du feiner, steht dort „gekappt“.
+- Darunter stehen Zahlen zum Raster: Zellgröße, wie viel abgetragen ist und
+  wie viel Rest bleibt.
+
+### 1.12 Prüfung und Diagnose
+
+Diese Seite zeigt Befunde. Du stellst hier nichts ein.
+
+- **Kollisionsdiagnose:** Zeigt jede gefundene Kollision einzeln. **Nächster**
+  springt zur nächsten. Zu jeder steht: Art, Quelle, Operation, Werkzeug,
+  getroffenes Teil, Position, Bahnsegment, Abstand und Eindringtiefe.
+- **Werkzeugmontage:** Mit welchem Halter das Werkzeug gerechnet wird.
+- **Kennzahlen:** Zahlen zur letzten Prüfung.
+
+### 1.13 Restmaterial und Export
+
+- **Vergleichen:** Vergleicht das Restmaterial mit dem Teil aus der
+  STEP-Datei. Es zeigt drei Mengen in mm³: Rest (zu viel Material), Gouge (zu
+  viel weggefräst) und Rohteil− (Rohteil zu klein). Ändern sich die Bahnen,
+  steht dort „veraltet“. Dann klicke erneut.
+- Darunter steht der Stand des Exports: ob er frei ist und welches Hindernis
+  im Weg ist.
+
+### 1.14 Sprache
+
+- **Oberfläche:** Die Sprache der Oberfläche und der Texte im NC-Programm.
+  Sie gilt sofort. Beim ersten Start gilt die Sprache des Systems. Schon
+  erzeugte Meldungen bleiben in der alten Sprache, bis sie neu entstehen.
+- **Maßeinheit:** Millimeter oder Zoll für Felder und Texte. Bei Zoll stehen
+  Vorschübe in Zoll je Minute und Schnittgeschwindigkeiten in ft/min.
+  Gewindenamen wie M8 bleiben. Intern rechnet das Programm in mm. Die Einheit
+  des NC-Programms stellst du unter **Maschine und Achsen** ein.
+- **Sprachdateien:** Im Ordner `lang` des Datenordners kannst du eigene Texte
+  ablegen. Eine Datei `de.toml` ersetzt die Texte, die sie enthält. Eine Datei
+  mit neuem Code, zum Beispiel `fr.toml`, ist eine neue Sprache. Fehlende
+  Texte kommen dann auf Englisch. Die Liste zeigt, welche Dateien gelesen
+  wurden.
+- **Neu laden:** Liest die Sprachdateien jetzt neu, ohne Neustart.
+- **Vorlagen speichern:** Schreibt die eingebauten Texte (`de.toml`,
+  `en.toml`) in den Unterordner `templates`. Davon kannst du eigene Dateien
+  ableiten.
+
+### 1.15 Updates
+
+- **Beim Start nach Updates suchen:** Das Programm fragt beim Start auf
+  GitHub nach einer neuen Version. github.com sieht dabei deine IP-Adresse.
+  Ein Fenster erscheint nur, wenn es eine neue Version gibt. Ab Werk aus.
+- Von Hand suchst du mit **Hilfe → Nach Updates suchen**. Das AppImage
+  ersetzt sich dann selbst. Vorher prüft es die Prüfsumme der neuen Datei.
+
+---
+
+## 2. Was das Programm macht
+
+cam-develop ist ein CAM-Programm für Fräsmaschinen und Plasmaschneider.
+Diese Anleitung behandelt das Fräsen.
+
+Der Ablauf ist immer gleich:
+
+1. Du lädst ein Modell (STEP, STL oder DXF).
+2. Das Programm erkennt die Bearbeitungen am Modell. Das sind zum Beispiel
+   Taschen, Bohrungen, Nuten und Planflächen. Sie heißen **Features**.
+3. Du legst das Rohteil und den Nullpunkt fest.
+4. Der **Auto-Plan** wählt für jedes Feature eine Bearbeitung und ein
+   Werkzeug. Jede Bearbeitung heißt **Operation**.
+5. Das Programm berechnet die **Bahnen**. Das sind die Wege des Werkzeugs.
+6. Das Programm prüft die Bahnen. Du siehst sie dir in der Simulation an.
+7. Das Programm schreibt das **NC-Programm** (G-Code) für deine Steuerung.
+
+Ein Grundsatz gilt überall: Kann das Programm nicht sicher sagen, dass eine
+Bahn in Ordnung ist, sperrt es sie. Es nennt dann den Grund.
+
+---
+
+## 3. Installieren und starten
+
+Das Programm läuft unter Linux (x86_64). Lade die Datei
+`cam-develop-x86_64.AppImage` von der
+[Release-Seite](https://github.com/gerrylenz/cam-develop/releases/latest).
+
+Mach die Datei ausführbar und starte sie:
+
+```bash
+chmod +x cam-develop-x86_64.AppImage
+./cam-develop-x86_64.AppImage
+```
+
+Eine Installation ist nicht nötig. Die Version steht oben links in der
+Titelleiste, zum Beispiel `0.4.1006`.
+
+---
+
+## 4. Der erste Start nach einer neuen Installation
+
+Beim ersten Start gibt es noch keine Einstellungen. Das Programm richtet
+alles selbst ein. Das passiert der Reihe nach:
+
+### 4.1 Der Datenordner wird angelegt
+
+Das Programm legt den Datenordner `~/.config/cam-develop` an. Darin legt es
+fünf Unterordner an:
+
+| Ordner | Inhalt |
+|---|---|
+| `tools` | Werkzeug- und Halterbibliotheken aus Fusion 360 |
+| `fixtures` | Modelle von Tisch, Futter und Spannbacken (STEP) |
+| `lang` | eigene Texte und weitere Sprachen |
+| `posts` | die Postprozessoren, also eine Datei je Steuerung |
+| `standard` | die Werkzeugtabelle für eine neue Installation |
+
+In der Statuszeile unten steht dann: „Ordner für die App-Daten angelegt in …“.
+
+### 4.2 Das Programm bietet die App-Daten zum Download an
+
+Die Ordner sind am Anfang leer. Das Programm vergleicht sie mit einer Liste
+der Dateien, die dazugehören. Dann öffnet es das Fenster **„Werkzeuge,
+Spannmittel und Sprachen“**. Es zeigt, welche Dateien fehlen und wie groß sie
+zusammen sind.
+
+- **Herunterladen** lädt die Dateien von GitHub. Jede Datei wird gegen ihre
+  Prüfsumme geprüft. Eine Datei mit falscher Prüfsumme wird nicht
+  übernommen.
+- **Nicht jetzt** schließt das Fenster. Beim nächsten Start fragt das
+  Programm wieder. Du kannst es auch jederzeit mit **Hilfe → App-Daten
+  laden…** wieder öffnen.
+
+Lade die Dateien herunter. Ohne sie fehlen wichtige Teile:
+
+- Ohne `posts/linuxcnc.js` gibt es kein NC-Programm. Der Export wird
+  gesperrt.
+- Ohne die Modelle in `fixtures` fehlen Tisch und Futter.
+- Ohne `standard/cam_tools.json` bleibt es bei einer kleinen eingebauten
+  Werkzeugtabelle.
+
+Später prüft das Programm bei jedem Start, ob Dateien fehlen. Mit
+eingeschalteter Update-Suche vergleicht es dabei mit GitHub und findet auch
+neuere Fassungen. Sonst vergleicht es mit seiner eigenen Liste.
+
+**Hilfe → App-Daten laden…** macht denselben Vergleich sofort und immer mit
+GitHub, auch wenn die Update-Suche aus ist. Fehlt etwas oder gibt es Neueres,
+erscheint dasselbe Fenster. Sonst meldet die Statuszeile „alle Dateien sind
+aktuell“. Ist GitHub nicht erreichbar, steht das in der Statuszeile.
+
+Eine Datei, die du selbst geändert hast, ersetzt das Programm nie.
+
+### 4.3 Die Standard-Werkzeugtabelle wird übernommen
+
+Nach dem Download übernimmt das Programm die Standard-Werkzeugtabelle. Die
+Statuszeile meldet: „Standard-Werkzeugtabelle geladen: 35 Werkzeuge, 6
+Halter“.
+
+Darin sind unter anderem:
+
+- Schaftfräser von Ø2 bis Ø12
+- Kugelfräser von Ø2 bis Ø8
+- Fasenfräser 90° von Ø4 bis Ø10
+- Bohrer und Spiralbohrer für die Kernlöcher M3 bis M12
+- ein Zentrierbohrer Ø3
+
+Der Standardhalter ist „Spindel ER20 (Spannmutter)“.
+
+Die Standardtabelle wird nur übernommen, solange deine Tabelle noch die
+eingebaute ist. Eine Tabelle, die du geändert hast, bleibt immer, wie sie ist.
+
+### 4.4 Die Grundeinstellungen
+
+Nach einer neuen Installation gilt:
+
+| Einstellung | Wert | Wo ändern |
+|---|---|---|
+| Prozess | Fräsen | Karte links neben den Reitern |
+| Steuerung | LinuxCNC | Setup → Maschine und Achsen → Steuerung |
+| Werkzeugwechsel | von Hand: Halt mit `M0` und Meldung | Setup → Maschine und Achsen → Werkzeugwechsel |
+| Kreisbögen `G2`/`G3` | aus | Setup → Maschine und Achsen |
+| Bohrzyklen `G81`/`G83` | aus | Setup → Maschine und Achsen |
+| Werkstoff | Alu EN AW-6061 / 6082 (AlMgSi1) | Titelleiste oder Rohteil-Dialog |
+| Arbeitsraum | nicht eingetragen | Setup → Arbeitsraum (Soft-Limits) |
+| Drehachse | vorhanden, aber nicht eingerichtet | Setup → Maschine und Achsen |
+| Update-Suche | aus | Setup → Updates |
+
+Ohne deinen Auftrag nimmt das Programm keinen Kontakt nach außen auf.
+Ausnahmen sind der Download der App-Daten, wenn du ihn bestätigst, und
+**Hilfe → App-Daten laden…**.
+
+### 4.5 Der Tisch erscheint
+
+Zum Schluss legt das Programm den Maschinentisch in die Ansicht. Die
+Statuszeile meldet „Tisch geladen“. Der Tisch steht mit seiner vorderen
+linken Ecke und seiner Unterseite im Maschinennullpunkt (X0 Y0 Z0).
+
+Alle Einstellungen speichert das Programm in `~/.config/cam-develop`. Beim
+nächsten Start sind sie wieder da.
+
+---
+
+## 5. Das Programmfenster
+
+### 5.1 Die Bereiche
+
+- **Titelleiste** ganz oben:
+  - das Menü **Projekt** und der Knopf **Setup**
+  - Knöpfe zum Öffnen, Speichern, Rückgängig und Wiederholen
+  - der Name der geladenen Datei
+  - der Werkstoff. Ein Klick darauf öffnet die Liste der Werkstoffe.
+- **Prozesskarte** links unter der Titelleiste: Sie zeigt **Fräsen** oder
+  **Plasma**. Ein Klick wechselt den Prozess.
+- **Reiter** daneben: VORBEREITEN, PLANEN, PRÜFEN, SIMULATION, EXPORT und
+  ANSICHT. Jeder Reiter hat seine Kacheln.
+- **Browser** links: Er zeigt das Teil mit seinen Features, den Tisch, das
+  Rohteil, das Futter und später die Operationen. Der Reiter „Setup“ im
+  Browser zeigt die Operationen mit ihrer Laufzeit.
+- **Ansicht** in der Mitte: das Modell in 3D.
+- **Statuszeile** unten: Hier meldet das Programm, was es getan hat.
+
+### 5.2 Die Maus in der Ansicht
+
+| Eingabe | Wirkung |
+|---|---|
+| rechte Taste ziehen | Ansicht drehen |
+| mittlere Taste ziehen | Ansicht verschieben |
+| Mausrad | zum Mauszeiger hin zoomen |
+| Klick auf eine Fläche | Fläche oder Feature wählen |
+| Strg oder Shift beim Klick | Auswahl erweitern |
+| linke Taste am Teil ziehen | Teil auf dem Tisch verschieben |
+| linke Taste neben dem Teil ziehen | Rahmen aufziehen und Features markieren |
+
+### 5.3 Nützliche Tasten
+
+| Taste | Wirkung |
+|---|---|
+| S oder Strg+K | Befehlssuche: jeden Befehl nach Namen finden |
+| Strg+Z / Strg+Y | Rückgängig / Wiederholen |
+| Leertaste | Simulation abspielen oder anhalten |
+| Pos1 / Ende | zum Anfang / zum Ende der Bahn |
+| ← / → | ein Stück zurück / vor |
+
+Jeder Knopf und jedes Feld erklärt sich, wenn du mit der Maus darüber
+stehen bleibst.
+
+---
+
+## 6. Einmal einrichten: Maschine und Werkzeuge
+
+Diese Einstellungen machst du nur einmal. Sie gelten dann für alle Teile.
+Hier stehen nur die wichtigsten. Alle Einstellungen erklärt der
+[Abschnitt 1](#1-das-setup-jede-einstellung-erklärt).
+
+### 6.1 Die Maschine
+
+Klicke oben auf **Setup** und wähle links **Maschine und Achsen**.
+
+1. **Steuerung:** Wähle deine Steuerung. Mitgeliefert sind LinuxCNC, Fanuc,
+   Haas, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4 und UCCNC. Unter der Auswahl
+   steht, was die Steuerung kann.
+2. **Werkzeugwechsel:**
+   - „Manuell: anhalten, einspannen, Z antasten“: Das Programm hält mit `M0`
+     an. Eine Meldung sagt, welches Werkzeug du einspannen sollst.
+   - „M6 Werkzeugwechsel“: Das Programm schreibt `T… M6` und `G43 H…`. Die
+     Längen kommen aus der Werkzeugtabelle der Steuerung.
+3. **Kreisbögen:** Schalte sie ein, wenn deine Steuerung `G2`/`G3` kann. Das
+   Programm wird dann viel kürzer.
+4. **Bohrzyklen:** Schalte sie ein, wenn deine Steuerung `G81`/`G83` kann.
+5. **Spindel:** Trage Leistung und Drehmoment ein. Dann rechnet das Programm
+   die Zustellung aus der Leistung.
+
+Wähle dann links **Arbeitsraum (Soft-Limits)**. Trage die Verfahrwege deiner
+Maschine ein. Ohne sie prüft das Programm nicht, ob die Bahnen in den
+Arbeitsraum passen. Im NC-Programm steht dann ein Hinweis.
+
+### 6.2 Die Werkzeuge
+
+Klicke im Reiter VORBEREITEN auf **Tabelle…**. Das Fenster zeigt alle
+Werkzeuge mit Nummer, Typ, Durchmesser, Schneidenlänge und Halter.
+
+- Prüfe, ob die Werkzeuge zu deinen echten Werkzeugen passen. Wichtig sind
+  Durchmesser, Schneidenlänge und Auskragung aus dem Halter.
+- Die Nummer ist die T-Nummer im NC-Programm.
+- Mit dem Import kannst du Werkzeuge aus einer Fusion-360-Bibliothek
+  übernehmen. Der Dialog öffnet den Ordner `tools` des Datenordners.
+- Speichere die Tabelle. Sie liegt in `~/.config/cam-develop/cam_tools.json`.
+
+Der Auto-Plan nimmt nur Werkzeuge aus dieser Tabelle. Fehlt ein passendes
+Werkzeug, meldet er es mit Vorschlägen.
+
+---
+
+## 7. Beispiel 1: ein eckiges Werkstück
+
+Die Datei `testdata/feature_gallery.step` ist eine Platte von 220 × 140 ×
+25 mm. Sie hat Taschen, Nuten, Bohrungen, Senkstufen, einen Zapfen und eine
+schräge Fläche.
+
+### Schritt 1: Datei öffnen
+
+1. Klicke auf **Projekt → STEP / DXF öffnen…**.
+2. Wähle `feature_gallery.step`.
+
+Der Import läuft im Hintergrund. Das Programm legt das Teil mitten auf den
+Tisch, mit der Unterseite auf der Tischoberseite.
+
+Danach erkennt es die Features. Im Browser steht unter dem Teil
+„Features (24)“. Gefunden werden unter anderem:
+
+- 4 Bohrungen: Ø10 durchgehend, Ø8 als Sackloch, zweimal Ø6 unter einer
+  Senkstufe
+- 2 Nuten: 53 × 8 × 6 mm und 40 × 10 × 6 mm
+- 2 Senkstufen: Ø12 × 4 mm und Ø14 × 3 mm
+- 5 Taschen, davon eine runde Tasche Ø32 × 6 mm
+- 1 Zapfen Ø16 × 10 mm
+- die Außenkontur 140 × 220 mm
+- 8 Planflächen
+
+Klicke ein Feature im Browser an. Die Ansicht zeigt es farbig. Mit dem
+Haken davor schließt du es von der Planung aus.
+
+### Schritt 2: Rohteil anlegen
+
+1. Wähle den Reiter **VORBEREITEN**.
+2. Klicke in der Gruppe „Rohteil“ auf **Modell**. Das Fenster
+   „Rohteil anlegen“ öffnet sich.
+3. Wähle:
+   - **Form:** Rechteckig
+   - **Größe:** Aus Werkstück + Aufmaß
+   - **Aufmaß:** 2 mm an allen Seiten und oben, 0 mm unten
+4. Wähle den **Werkstoff**, zum Beispiel Alu EN AW-6061 / 6082. Aus dem
+   Werkstoff rechnet das Programm Drehzahl, Vorschub und Zustellung.
+5. Unten steht das Ergebnis: 224 × 144 × 27 mm.
+6. Klicke auf **Anlegen**.
+
+Das Rohteil erscheint als Umriss um das Teil.
+
+Tipp: Den Werkstoff kannst du auch später in der Titelleiste ändern. Ein
+Klick auf den Werkstoff öffnet die Liste. Alle Operationen bekommen dann
+neue Schnittwerte.
+
+### Schritt 3: Nullpunkt setzen
+
+Der Nullpunkt (WCS) ist der Punkt, an dem du an der Maschine antastest.
+
+Klicke in der Gruppe „WCS“ auf:
+
+- **Roh Min:** die vordere linke untere Ecke des Rohteils, oder
+- **Roh Ztr:** die Mitte des Rohteils.
+
+Die Ansicht zeigt das Achsenkreuz „WCS“ an dieser Stelle. Alle Koordinaten im
+NC-Programm beziehen sich auf diesen Punkt.
+
+### Schritt 4: Spannmittel (wahlweise)
+
+In der Gruppe „Maschine“ gibt es:
+
+- **Spann:** zwei Spannbacken an das Rohteil legen
+- **Platte:** eine Opferplatte unter das Rohteil legen
+- **Entfernen:** Spannmittel wieder entfernen
+
+Das Programm prüft später, dass kein Werkzeug und kein Halter die
+Spannmittel trifft. Bohrungen und Konturen gehen durch das ganze Teil. Mit
+einer Opferplatte dürfen die Bahnen ein kleines Stück hineinfahren.
+
+### Schritt 5: Auto-Plan
+
+1. Wähle den Reiter **PLANEN**.
+2. Klicke auf **Auto-Plan**.
+
+Der Plan läuft im Hintergrund. Eine Karte zeigt den Fortschritt. Danach
+meldet die Statuszeile zum Beispiel:
+
+> Plan: 17 Operationen · 2 ausgeschlossen · 17 mit Werkzeug · 1 Setups neu ·
+> 24 Features · 35 Werkzeuge · schräge Fläche(n) Planfläche F12 als
+> Stufenfräsen (Maschine kann nicht schwenken)
+
+Die 17 Operationen stehen im Browser in der Reihenfolge, in der sie laufen:
+
+| Nr. | Operation | Werkzeug |
+|---|---|---|
+| 1 | Stufenfräsen der schrägen Fläche F12 | Schaftfräser Ø12 |
+| 2 | Planfräsen der Fläche F5 | Schaftfräser Ø12 |
+| 3–4 | Nutfräsen der beiden Nuten | Schaftfräser Ø7 und Ø8 |
+| 5–6 | Taschenfräsen der beiden Senkstufen | Schaftfräser Ø8 |
+| 7 | Taschenfräsen der Tasche 50 × 40 × 10 mm mit Insel | Schaftfräser Ø8 |
+| 8–11 | Taschenfräsen der übrigen Taschen und der runden Tasche | Schaftfräser D12 VHM |
+| 12 | Helixbohren der Bohrung Ø10 | Schaftfräser Ø7 |
+| 13 | Bohren Ø8 | Bohrer Ø8 |
+| 14 | Bohrungsgrund des Sacklochs Ø8 plan fräsen | Schaftfräser Ø6 |
+| 15–16 | Bohren der beiden Bohrungen Ø6 | Bohrer Ø6 |
+| 17 | Konturfräsen der Außenkontur | Schaftfräser Ø12 |
+
+Drei Dinge fallen auf:
+
+- Für die Bohrung Ø10 gibt es keinen Bohrer Ø10. Der Bohrer Ø10,2 ist zu
+  groß. Deshalb fräst der Plan die Bohrung mit einem Fräser als Helix aus.
+- Das Sackloch Ø8 soll einen flachen Boden haben. Nach dem Bohren fräst ein
+  Schaftfräser die Bohrerspitze plan.
+- Die Fläche F12 ist schräg. Die Maschine kann nicht schwenken. Deshalb
+  fräst der Plan sie in waagerechten Stufen.
+
+**Eine Operation ändern:** Doppelklicke die Operation im Browser. Das
+Operationsfenster öffnet sich. Dort änderst du zum Beispiel das Werkzeug,
+den Vorschub, die Zustellung oder das Aufmaß. Klicke danach auf
+**Anwenden**.
+
+**Selbst planen statt Auto-Plan:** Markiere Features in der Ansicht oder im
+Browser. Klicke dann eine Strategie an, zum Beispiel **Tasche**, **Bohren**
+oder **Kontur**.
+
+### Schritt 6: Bahnen berechnen
+
+Klicke im Reiter PLANEN auf **Bahnen** (die erste Kachel). Die Berechnung
+läuft im Hintergrund. Danach meldet die Statuszeile:
+
+> Bahnen erzeugt: 17/17 · 4 × Eingriff größer als geplant
+
+Die Bahnen erscheinen farbig in der Ansicht. Der Hinweis „Eingriff größer als
+geplant“ ist eine Warnung. An einigen Stellen nimmt der Fräser mehr Material
+als geplant, zum Beispiel in einer Ecke.
+
+Kann eine Bahn nicht sicher entstehen, fehlt sie. Die Statuszeile nennt
+dann den Grund.
+
+### Schritt 7: Prüfen
+
+1. Wähle den Reiter **PRÜFEN**.
+2. Klicke auf **Prüfen** (Machbarkeit). Die Statuszeile meldet:
+
+   > Machbarkeit: 16 ok · 1 eingeschränkt · 0 unmöglich
+
+3. Klicke auf **Befunde**. Das Fenster zeigt, was eingeschränkt ist und
+   warum. Hier ist es die Tasche 50 × 40 mm mit ihrer Insel.
+4. Wähle eine Operation und klicke auf **Kollision**. Das Programm prüft
+   Schneide, Schaft, Halter und Spindel gegen Tisch, Spannmittel, Rohteil
+   und Teil. Mit **Nächster** springst du zum nächsten Treffer.
+
+### Schritt 8: Simulation
+
+1. Wähle den Reiter **SIMULATION**.
+2. Klicke auf **Play** oder drücke die Leertaste.
+
+Das Werkzeug fährt die Bahn ab und nimmt Material weg. Mit den Kacheln
+springst du:
+
+- **Start** / **Ende**: zum Anfang oder Ende der Bahn
+- **◀T** / **T▶**: zum vorigen oder nächsten Werkzeugwechsel
+- **◀Op** / **Op▶**: zur vorigen oder nächsten Operation
+
+Sieh dir besonders die Stellen an, an denen das Werkzeug ins Material
+taucht.
+
+### Schritt 9: NC-Programm schreiben
+
+1. Wähle den Reiter **EXPORT**.
+2. Klicke auf **Programm** (NC-Programm exportieren, alle Operationen).
+3. Wähle Ordner und Dateiname. Für LinuxCNC schlägt das Programm die
+   Endung `.ngc` vor.
+
+Das Programm schreibt die Datei. Dann liest es die Datei wieder ein und
+vergleicht sie mit den geprüften Bahnen. Nur wenn alles übereinstimmt, ist
+der Export fertig. Die Statuszeile meldet:
+
+> NC-Programm exportiert: …/feature_gallery.ngc · Arbeitsraum nicht
+> eingetragen (Setup) — nicht geprüft
+
+Der zweite Teil erscheint nur, solange der Arbeitsraum fehlt (siehe
+[6.1](#61-die-maschine)).
+
+Das Programm hat für dieses Teil rund 55 000 Zeilen. Mit der Grundeinstellung
+„Werkzeugwechsel von Hand“ steht vor jedem neuen Werkzeug ein Halt mit `M0`.
+Hier sind es 9. Wie du das Programm liest, steht in
+[Abschnitt 9](#9-das-nc-programm-lesen).
+
+### Schritt 10: Umspannen (wahlweise)
+
+Hat das Teil auch auf einer anderen Seite etwas zu fräsen, spannst du es
+nach der ersten Einspannung um:
+
+1. Berechne zuerst alle Bahnen der ersten Einspannung. Eine veraltete Bahn
+   sperrt das Umspannen.
+2. Wähle den Reiter **PLANEN** und klicke im Bereich **Setup** auf eine der
+   beiden Kacheln:
+   - **Spannen+** (neue Einspannung): Das Teil bleibt zuerst so liegen wie bisher. Mit
+     **Seite auf Tisch** oder **±90°** legst du danach die Seite nach
+     unten, die unten liegen soll. Das Rohteil dreht dabei jedes Mal mit.
+   - **Umdrehen:** der schnelle Weg für den häufigsten Fall. Das Teil wird
+     um 180° um X gedreht, die Unterseite liegt oben.
+
+Das gefräste Teil ist jetzt das Rohteil der neuen Einspannung. Es liegt auf
+der Tischmitte. Die Einspannung beginnt ohne Plan: Klicke wieder auf
+**Auto-Plan** und **Bahnen**.
+
+So entsteht das neue Rohteil:
+
+- **Außen** ist es das Modell plus das Aufmaß, das stehen geblieben ist.
+  Eine Seite, deren Aufmaß die erste Einspannung weggefräst hat, liegt genau
+  auf dem Maß des Teils, z. B. die plangefräste Oberseite. Wo das Aufmaß
+  noch steht, liegt die Seite genau auf dem Maß des alten Rohteils, z. B. die
+  Unterseite.
+- **Innen** übernimmt das Programm aus der Simulation, was schon gefräst
+  ist. Eine durchgehende Bohrung bleibt also offen, und eine Tasche auf der
+  Unterseite ist noch voll.
+- Reicht die Außenkontur nur bis zur Unterseite des Teils, bleibt im Aufmaß
+  darunter ein Rand in der Breite des Rohteils stehen. Nach dem Umdrehen
+  liegt er oben, und die zweite Einspannung fräst ihn weg.
+- Legst du das Teil in der neuen Einspannung auf eine Seite, liest das
+  Programm das Rohteil in der neuen Lage neu ein. Kanten werden dabei auf
+  etwa eine Rasterspalte genau, also 0,2 bis 0,5 mm.
+
+Geplant wird nur, was noch zu fräsen ist:
+
+- Eine Bohrung, die eine Einspannung davor schon auf ganzer Tiefe gebohrt
+  hat, plant das Programm nicht noch einmal. Die Operation meldet dann
+  „nichts zu fräsen: schon fertig: Einspannung 1: …“ mit dem Namen der
+  Operation von damals.
+- Eine Bahn, die vom übernommenen Rohteil nichts mehr berührt, wird nicht
+  erzeugt. Die Operation meldet dann „nichts zu fräsen: schon in der
+  Einspannung davor gefräst“.
+
+Zum Wechseln und Exportieren:
+
+- Über der Operationsliste stehen die Einspannungen. Ein Klick wechselt
+  zwischen ihnen. Jede hat ihre eigene Lage, ihr eigenes Rohteil, ihren
+  eigenen Plan und ihr eigenes NC-Programm. Im Viewport steht immer nur die
+  gewählte Einspannung: ihr Teil, ihr Rohteil und ihre Bahnen.
+- Exportiert wird immer die Einspannung, an der du gerade arbeitest. Das
+  Programm schlägt dafür einen eigenen Dateinamen vor, z. B.
+  `toolpath_einspannung_2.ngc`. Die erste Zeile des Programms nennt die
+  Einspannung.
+- Das Projekt speichert alle Einspannungen.
+- Umspannen geht bisher nur mit STEP-Dateien, nur beim Fräsen und nur für
+  Teile auf dem Tisch, nicht auf der Drehachse.
+
+---
+
+## 8. Beispiel 2: ein rundes Werkstück auf der 4. Achse
+
+Die Datei `testdata/stl/rundstab_berlin.stl` ist ein Rundstab mit Ø50 mm und
+160 mm Länge. Auf seinem Mantel steht eine Schrift mit 144 Zeichen, 1 mm
+tief. Das Netz hat 712 116 Dreiecke.
+
+Das Teil wird im Backenfutter der Drehachse gespannt. Die Drehachse dreht
+beim Fräsen mit. Das Werkzeug steht immer senkrecht auf dem Mantel.
+
+### Schritt 1: Drehachse und Futter einrichten (einmal)
+
+1. Klicke oben auf **Setup** und wähle **Maschine und Achsen**.
+2. Unter **Achsen** wähle „4 (X/Y/Z + Drehachse: positionierend 3+1 und
+   simultan)“. Nach einer neuen Installation ist das schon gewählt.
+3. Unter **Drehachse** wähle die Achse deiner Maschine, zum Beispiel
+   **A um X**. Damit schaltet das Programm auch „NC-Programm gibt die
+   Drehachse aus“ ein.
+4. Setze den Haken bei **Backenfutter eingetragen**. Das Programm stellt
+   ein Futter K11-100 an den Tischrand.
+5. Prüfe die Maße des Futters:
+   - **Achshöhe über Tisch:** Mitte der Drehachse über der Tischoberseite
+   - **Lage quer zur Achse** und **Futter-Planfläche:** wo das Futter steht
+   - Futter-Ø, Futterlänge und Backenlänge
+   Miss diese Werte an deiner Maschine nach.
+6. Trage die **Einspannlänge** ein, zum Beispiel 15 mm. So weit steckt das
+   Rohteil im Futter.
+
+Dasselbe findest du im Reiter VORBEREITEN unter der Kachel **Futter**. Ein
+Klick auf den Pfeil ▾ öffnet das Futter-Menü. Dort kannst du auch ein
+anderes Futtermodell wählen, zum Beispiel K11-160 oder eines mit vier
+Backen.
+
+Die Achshöhe muss zum gespannten Rohteil passen. Die Backen öffnen sich auf
+den Durchmesser des Rohteils. Bei einem K11-100 und einem Rohteil von Ø50
+reichen sie etwa 62 mm von der Achse nach außen. Die Achshöhe muss also
+größer sein, sonst stehen die Backen im Tisch.
+
+### Schritt 2: Datei öffnen
+
+1. Klicke auf **Projekt → STEP / DXF öffnen…** und wähle
+   `rundstab_berlin.stl`.
+2. Das Fenster „STL laden“ öffnet sich. Eine STL-Datei speichert keine
+   Einheit. Das Fenster zeigt deshalb die Größe in Millimetern und in Zoll.
+   Wähle **Millimeter**. Das Teil misst dann 160 × 50 × 50 mm.
+3. Wähle **Direkt als Netz (Relief)**. Das Netz ist sehr fein und hat keine
+   Bohrungen oder Taschen. Als Netz lädt es am schnellsten.
+4. Klicke auf **Laden**.
+
+Das Programm speichert neben der STL zwei Dateien:
+`rundstab_berlin_relief.step` und `rundstab_berlin_relief.stl`. Lösch sie
+nicht. Ein gespeichertes Projekt braucht sie.
+
+### Schritt 3: Auf die 4. Achse spannen
+
+Nach dem Laden erkennt das Programm einen langen Stab. Es fragt:
+
+> **Welle erkannt** – Das Teil sieht aus wie eine Welle. Auf die 4. Achse
+> spannen?
+
+Klicke auf **Auf 4. Achse spannen**.
+
+- Das Teil liegt jetzt auf der Drehachse und steckt im Futter.
+- Der Nullpunkt G54 liegt auf der Achsmitte an der freien Stirnseite.
+- Im Browser stehen jetzt drei Features:
+  - „Relief (712116 Dreiecke)“: die Form des Stabs
+  - „Schrift im Netz abgewickelt: 144 Zeichen, 1.00 tief auf Ø50.0,
+    V-Flanken 102°“: die Schrift auf dem Mantel
+  - „Rundum Ø50.0 × 141.0“: der Bereich, der rundum gefräst wird
+
+Hast du „Auf dem Tisch lassen“ gewählt, spannst du später im Reiter
+VORBEREITEN mit **4. Achse**.
+
+### Schritt 4: Rundes Rohteil anlegen
+
+1. Klicke im Reiter VORBEREITEN auf **Modell**.
+2. Wähle:
+   - **Form:** Rund. Die Achse des Rohteils folgt der Drehachse.
+   - **Größe:** Aus Werkstück + Aufmaß
+   - **Aufmaß Radius:** 2 mm
+3. Klicke auf **Anlegen**.
+
+Das Rohteil hat jetzt Ø54 mm. Die Backen des Futters schließen sich auf das
+Rohteil.
+
+Wähle unbedingt **Rund**. Mit einem rechteckigen Rohteil würde das Programm
+die Ecken eines Quaders abfräsen.
+
+### Schritt 5: Auto-Plan
+
+Klicke im Reiter PLANEN auf **Auto-Plan**. Der Plan legt zwei Operationen an:
+
+| Nr. | Operation | Werkzeug |
+|---|---|---|
+| 1 | Rundum 3D (Schruppen) | Schaftfräser Ø12 |
+| 2 | V-Carving abgewickelt | Fasenfräser 90° |
+
+- **Rundum 3D** fräst den Stab rundum auf seine Form. Das Teil dreht sich.
+  Der Fräser steht radial und fährt die Form in Ebenen ab.
+- **V-Carving abgewickelt** fräst die Schrift. Die Spitze des Fasenfräsers
+  steht radial. Die Tiefe folgt der Breite der Buchstaben.
+
+Die Statuszeile meldet außerdem:
+
+> abgelehnt: Rundum Ø50.0 × 141.0: kein Kugelfräser zum Schlichten, dessen
+> Schneiden bis zur tiefsten Stelle reichen
+
+Das Schlichten mit einem Kugelfräser fehlt also. Die Kugelfräser der
+Standardtabelle sind dafür zu kurz. Lege für ein geschlichtetes Teil einen
+Kugelfräser mit längerer Schneide in die Werkzeugtabelle und plane neu.
+
+### Schritt 6: Werkzeug für die Schrift wählen
+
+Der Auto-Plan nimmt für die Schrift den Fasenfräser D10. Mit ihm würde die
+Bahn das Bauteil an einer Stelle um 0,07 mm verletzen. Das Programm sperrt
+die Bahn dann. Nimm deshalb einen kleineren Fasenfräser:
+
+1. Doppelklicke im Browser die Operation **V-Carving abgewickelt**.
+2. Wähle im Bereich **Werkzeug** den „Fasenfräser D4 90 Grad Z3 VHM“.
+3. Klicke auf **Werkzeugwerte übernehmen** und dann auf **Anwenden**.
+
+### Schritt 7: Bahnen berechnen
+
+Klicke auf **Bahnen**. Die Statuszeile meldet:
+
+> Bahnen erzeugt: 2/2
+
+Fehlt eine Bahn, steht der Grund in der Statuszeile. Eine häufige Ursache:
+Der Halter kommt dem Futter zu nah. Dann hilft eine kürzere Einspannlänge
+(Schritt 1). Mit 30 mm Einspannlänge war die Schrift in diesem Beispiel
+gesperrt, mit 15 mm ging sie.
+
+### Schritt 8: Simulation
+
+Wähle den Reiter **SIMULATION** und klicke auf **Play**. Das Teil dreht
+sich in der Ansicht mit. Du siehst, wie der Schaftfräser den Stab rundum
+schruppt und der Fasenfräser die Schrift fräst.
+
+Du kannst die Drehachse auch von Hand drehen:
+
+- Klick auf das Futter dreht um +90°, Shift+Klick um −90°.
+- Ziehen am Futter dreht in 5°-Schritten.
+- Doppelklick stellt die Achse auf 0° zurück.
+
+### Schritt 9: NC-Programm schreiben
+
+Klicke im Reiter EXPORT auf **Programm** und speichere die Datei. Das
+Programm hat in diesem Beispiel rund 134 000 Zeilen.
+
+Darin stehen zusätzlich:
+
+- `G0 A…`: die Drehachse fährt in eine Lage.
+- `G93`: Vorschub in inverser Zeit. Die Drehachse dreht beim Schneiden mit.
+  Danach schaltet `G94` zurück auf mm/min.
+- ein Kommentar „Spannmittel gelten als mitdrehend [Futter/Reitstock]“
+
+Fehlt die Ausgabe der Drehachse, sperrt das Programm den Export. Es meldet
+dann: „der Postprozessor gibt die Drehachse nicht aus (Maschine →
+Drehachse)“. Setze dann unter Setup → Maschine und Achsen → Drehachse den
+Haken bei „NC-Programm gibt die Drehachse aus“.
+
+Nicht jede Steuerung kann 4-Achs-simultan fräsen. LinuxCNC, Haas und UCCNC
+können es. Fanuc, Grbl, grblHAL, FluidNC, Mach3 und Mach4 sperren solche
+Bahnen mit Grund.
+
+---
+
+## 9. Das NC-Programm lesen
+
+Ein Programm für LinuxCNC beginnt so (gekürzt):
+
+```
+(Teil: feature_gallery.step  Datum: 2026-12-22 22:41)
+( cam-develop program: 17 operations, LinuxCNC )
+(cam-develop section 1: Stufenfraesen )
+G21 (mm)
+G90 (absolute)
+G17 (XY)
+G64 P0.0100 Q0
+(MSG, T11 Schaftfraeser Z3 D12, Spindel ER20 [Spannmutter] Auskragung 55.0 mm: eingespannt und Z angetastet? Weiter mit Resume)
+M0
+G54
+S5000
+M3
+...
+```
+
+Die Zeilen bedeuten:
+
+| Zeile | Bedeutung |
+|---|---|
+| `(Teil: …)` | geladene Datei und Datum des Exports |
+| `(cam-develop section 1: …)` | Beginn einer Operation |
+| `G21` | Maße in Millimetern |
+| `G90` | absolute Koordinaten |
+| `G17` | Arbeitsebene XY |
+| `G64 P0.0100` | die Steuerung darf höchstens 0,01 mm von der Bahn abweichen |
+| `(MSG, …)` und `M0` | Werkzeugwechsel von Hand: Die Steuerung hält an und zeigt die Meldung |
+| `T11 M6` und `G43 H11` | Werkzeugwechsel mit M6: Werkzeug 11 holen und seine Länge nehmen |
+| `G54` | Nullpunkt G54 |
+| `S5000` und `M3` | Spindel mit 5000 1/min rechts herum starten |
+| `G0` | Eilgang |
+| `G1 … F…` | Vorschub mit F mm/min |
+| `M5`, `M9` | Spindel aus, Kühlung aus |
+| `G53 G0 Z…` | Rückzug in Maschinenkoordinaten |
+| `M2` | Programmende |
+
+Vor dem ersten Befehl stehen etwa 20 Zeilen Kopf mit Kommentaren. Das
+erste `M0` oder `T… M6` kommt danach.
+
+Folgt eine Operation mit demselben Werkzeug direkt auf die vorige, gibt es
+keinen neuen Wechsel. Dort steht nur der Kommentar „Werkzeug bleibt
+eingespannt, wie im Abschnitt davor“.
+
+---
+
+## 10. Projekt speichern und neu beginnen
+
+### Projekt speichern
+
+Klicke auf **Projekt → CAM-Projekt speichern…** oder auf das
+Diskettensymbol. Das Projekt (`.camproj`) enthält Plan, Bahnen, Werkzeuge,
+Rohteil, Werkstoff und Ansicht.
+
+Mit **Projekt → CAM-Projekt laden…** öffnest du es wieder. Das Programm
+liest dabei die Modelldatei neu ein. Hat sie sich geändert, fragt es nach.
+
+### Rückgängig
+
+Fast jeder Schritt lässt sich mit Strg+Z zurücknehmen: Operationen, der
+Auto-Plan, das Rohteil, der Nullpunkt, der Werkstoff und das Verschieben des
+Teils. Es gehen bis zu 50 Schritte zurück.
+
+### Neu beginnen
+
+**Projekt → Neu beginnen** schließt Teil, Rohteil, Operationen und Bahnen.
+Das Programm steht dann da wie nach dem Start. Einstellungen und die
+gespeicherte Werkzeugtabelle bleiben. Vorher fragt das Programm nach. Ein
+Projekt, das du nicht gespeichert hast, geht verloren.
+
+---
+
+## 11. Wenn etwas nicht geht
+
+| Meldung | Was tun |
+|---|---|
+| „Postprozessor … nicht gefunden“ | Die App-Daten fehlen. Wähle **Hilfe → App-Daten laden…** und klicke auf **Herunterladen**. |
+| „Export verweigert: … der Postprozessor gibt die Drehachse nicht aus“ | Setup → Maschine und Achsen → Drehachse: „NC-Programm gibt die Drehachse aus“ einschalten. |
+| „Export gesperrt: Kollision: Halterkollision“ | Der Halter trifft ein Spannmittel. Spannmittel versetzen, die Einspannlänge kürzen oder ein Werkzeug mit längerer Auskragung wählen. |
+| „Bauteilverletzung: Werkzeug schneidet … mm ins Bauteil“ | Ein kleineres Werkzeug wählen und die Bahnen neu berechnen. |
+| „kein Kugelfräser zum Schlichten …“ | Einen Kugelfräser mit längerer Schneide in die Werkzeugtabelle legen und neu planen. |
+| „1 von 2 Operationen fehlen (ohne Bahn)“ | Eine Operation hat keine Bahn. Das Programm wird trotzdem geschrieben, ohne diese Operation. Der Kopf des Programms nennt sie. |
+| „Arbeitsraum nicht eingetragen (Setup) — nicht geprüft“ | Setup → Arbeitsraum (Soft-Limits) ausfüllen. |
+| Operation ist „veraltet“ | Etwas an Rohteil, Werkzeug oder Maschine hat sich geändert. Klicke auf **Bahnen**. |
+
+Was das Programm grundsätzlich nicht kann, steht in
+[GRENZEN.md](GRENZEN.md).
+
+---
+
+## 12. Wo die Dateien liegen
+
+| Was | Wo |
+|---|---|
+| Werkzeugtabelle, Maschine, Werkstoffe | `~/.config/cam-develop/cam_tools.json` |
+| Fenster und Anzeige | `~/.config/cam-develop/app.ron` |
+| App-Daten | `~/.config/cam-develop/tools`, `fixtures`, `lang`, `posts`, `standard` |
+| Setups unter eigenem Namen | `~/.config/cam-develop/setups/` |
+| Zwischenspeicher | `~/.cache/cam-develop/` |
+| Aus einer STL erzeugte Modelle | neben der STL-Datei (`…_relief.step`, `…_relief.stl`) |
+
+Beim Speichern legt das Programm die vorige Werkzeugtabelle als
+`cam_tools.json.bak` daneben. Ist die Tabelle einmal unlesbar, legt es
+eine Kopie als `cam_tools.json.unreadable` an und startet mit der
+eingebauten Tabelle.

@@ -1,0 +1,134 @@
+{
+  "files": [
+    {
+      "path": "tools/holder.json",
+      "sha256": "a22a8489c3846bb89d0ab6ebdeedb26f451fdef2fdbfd3d63e2f5c13191144e9",
+      "size": 3992
+    },
+    {
+      "path": "tools/tools.json",
+      "sha256": "69809aec8148714a40272d1c037b8bea5573688c82a2455a88309638281ee122",
+      "size": 12662793
+    },
+    {
+      "path": "tools/tools1.json",
+      "sha256": "7d2135bfe0687e993014c85258a26171554fa92dce5ff9047a869f34097ed0e3",
+      "size": 67803
+    },
+    {
+      "path": "fixtures/futter_k11_100.step",
+      "sha256": "e5f9a0abc229c2391e91604053ef587ca6999b890a8178f5724fbd06cc92db2f",
+      "size": 208525
+    },
+    {
+      "path": "fixtures/futter_k11_100_4backen.step",
+      "sha256": "5deb74ada172580261572ea807a2478748d13e172a9a4265ea300bd165d66b75",
+      "size": 266762
+    },
+    {
+      "path": "fixtures/futter_k11_160.step",
+      "sha256": "dcc246c6d89894c649e31399acf098b1e5aa93c16059f0560f6632d31c36d98b",
+      "size": 207785
+    },
+    {
+      "path": "fixtures/futter_k11_160_4backen.step",
+      "sha256": "68b189df94725877fbf9de9e623e2253b87a1cd58bfb10a627cf3f15b1c88835",
+      "size": 265028
+    },
+    {
+      "path": "fixtures/futter_k11_200.step",
+      "sha256": "0abb097fc904fd6af64d94d0f9ed0bb904bc87fd80daae81a744482e472ffcce",
+      "size": 209982
+    },
+    {
+      "path": "fixtures/futter_k11_200_4backen.step",
+      "sha256": "eba14962782cf6214229e4a09680c495f1feeaa826dc12364093c960da618846",
+      "size": 268834
+    },
+    {
+      "path": "fixtures/futter_k11_250.step",
+      "sha256": "98814e4f45fe7164a5e966f21791533d5edf66f4a7d2f5257dd882799e5361bc",
+      "size": 209830
+    },
+    {
+      "path": "fixtures/futter_k11_250_4backen.step",
+      "sha256": "8620dd5d979af171380d43220069f758c85f61e813e2515bb9f32cc6579b0a48",
+      "size": 268521
+    },
+    {
+      "path": "fixtures/futter_k11_65.step",
+      "sha256": "c672b4aa86f7738fdf2536b353a6516ecad0eef794ffe3726e572616b4648167",
+      "size": 209570
+    },
+    {
+      "path": "fixtures/futter_k11_65_4backen.step",
+      "sha256": "c77842e86c2995053f6e2a113f806a32aa0520283114fdaa4fae299c57c2562e",
+      "size": 267770
+    },
+    {
+      "path": "fixtures/spannbacke.step",
+      "sha256": "bb4a2fe7ea0e0a98e431b444b6d30a4323fc9921db38decb1d24839329c1ad1c",
+      "size": 172211
+    },
+    {
+      "path": "fixtures/tisch.step",
+      "sha256": "cff77621fd0f3038d8a2f69644966f603b00881ae4884321d7983b2bad3f8925",
+      "size": 955326
+    },
+    {
+      "path": "posts/fanuc.js",
+      "sha256": "b3188ab1164dfea21e5f35b0fb2a2dc9e09d73f9ab65351a6d11c190be807661",
+      "size": 17762
+    },
+    {
+      "path": "posts/fluidnc.js",
+      "sha256": "09fc74ca1f930b9ecff6e9f15c3aace6c40e60d7fee1908d4404de155de4e14f",
+      "size": 2751
+    },
+    {
+      "path": "posts/grbl.js",
+      "sha256": "ba409b69b8b24e3bca4652b6b1d1b01ec427e504ebc3c36c29ac84a843b66c92",
+      "size": 2771
+    },
+    {
+      "path": "posts/grblhal.js",
+      "sha256": "3e867216d9f69a887a490739f26df57072948fcbf8f68c2c4f07d46298e33717",
+      "size": 2734
+    },
+    {
+      "path": "posts/haas.js",
+      "sha256": "9f0d5cbd412559a593e952e8a566fa61e05daf806b56fd18ae0dba0ea900f3ce",
+      "size": 19942
+    },
+    {
+      "path": "posts/linuxcnc.js",
+      "sha256": "8b82c8346d23e6d3802c93406852b4bba5706bebc46c620a5f21cd91e34ee6d3",
+      "size": 3330
+    },
+    {
+      "path": "posts/mach3.js",
+      "sha256": "e66547118f24aa78f0e1cbc6df18134ac7bfd211fb0572b4596c94c4db31c4a7",
+      "size": 2788
+    },
+    {
+      "path": "posts/mach4.js",
+      "sha256": "e8aedb0f6b1b0fe5cece87424e90feee51797a43844f87d2d99e0b3cf908587e",
+      "size": 2715
+    },
+    {
+      "path": "posts/qtplasmac.js",
+      "sha256": "ee382d3024461c05f3eb91ad78c3b8aeb703c3a92ababf2d298e9525ef4b4903",
+      "size": 1886
+    },
+    {
+      "path": "posts/uccnc.js",
+      "sha256": "bab77235b721ff402979ea8e21d0f48ae079b89e2b6e7ff491e6d96b23d00a5c",
+      "size": 3392
+    },
+    {
+      "path": "standard/cam_tools.json",
+      "sha256": "25dccf53b489d858bf990b9152476d928013aad13c9fadf67f08a0d37168d62f",
+      "size": 31432
+    }
+  ]
+}

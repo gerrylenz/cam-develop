@@ -1,0 +1,8 @@
+# cam-develop Kollisionsbericht
+Bahn: clearance_xy
+Samples: 128
+Treffer: 1
+Bahnprüfung: 1 Treffer · erster bei 19% — Rapid unter Oberfläche
+
+#	Progress%	Art	Halter	X	Y	Z
+1	18.90	Rapid unter Oberfläche	nein	20.0000	15.0000	27.9265

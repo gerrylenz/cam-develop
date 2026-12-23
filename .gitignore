@@ -1,0 +1,13 @@
+/target/
+/dist/
+.cargo/config.toml
+**/*.rs.bk
+.idea/
+.vscode/
+*.swp
+.DS_Store
+**/__pycache__/
+*.pyc
+
+# Test models: kept locally, not in the repo (2026-12-07)
+testdata/models/
