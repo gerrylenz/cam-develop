@@ -254,6 +254,40 @@ impl StockBox {
         Some(Self { aabb: Aabb { min: lo, max: hi }, margin: 0.0, bottom_flush: false, shape: StockShape::Columns { bounds: grid, nx, ny, cols } })
     }
 
+    /// The columns of a column stock over `area` (its x, y and z span),
+    /// as a stock of their own: whole columns, their material clipped to
+    /// the z span. `None` for another shape or no material there.
+    pub fn columns_within(&self, area: &Aabb) -> Option<Self> {
+        let StockShape::Columns { bounds, nx, ny, cols } = &self.shape else { return None };
+        let (nx, ny) = (*nx, *ny);
+        let s = bounds.size();
+        if s.x <= 0.0 || s.y <= 0.0 {
+            return None;
+        }
+        let range = |lo: f64, hi: f64, min: f64, size: f64, n: usize| {
+            let f = |v: f64| ((v - min) / size * n as f64).floor();
+            let (a, b) = (f(lo).max(0.0), f(hi).min(n as f64 - 1.0));
+            (a <= b).then_some((a as usize, b as usize))
+        };
+        let (x0, x1) = range(area.min.x, area.max.x, bounds.min.x, s.x, nx)?;
+        let (y0, y1) = range(area.min.y, area.max.y, bounds.min.y, s.y, ny)?;
+        let (dx, dy) = (s.x / nx as f64, s.y / ny as f64);
+        let mut sub = Vec::with_capacity((x1 - x0 + 1) * (y1 - y0 + 1));
+        for iy in y0..=y1 {
+            for ix in x0..=x1 {
+                sub.push(cols[ix + iy * nx].iter().filter_map(|iv| {
+                    let (lo, hi) = (iv[0].max(area.min.z), iv[1].min(area.max.z));
+                    (hi > lo).then_some([lo, hi])
+                }).collect());
+            }
+        }
+        let grid = Aabb {
+            min: dvec3(bounds.min.x + x0 as f64 * dx, bounds.min.y + y0 as f64 * dy, area.min.z),
+            max: dvec3(bounds.min.x + (x1 + 1) as f64 * dx, bounds.min.y + (y1 + 1) as f64 * dy, area.max.z),
+        };
+        Self::from_columns(grid, x1 - x0 + 1, y1 - y0 + 1, sub)
+    }
+
     /// A column stock (the simulated finished part) with exact outer faces:
     /// each side lies on the face of `part` when the material ends within a
     /// few columns of it (the allowance there was milled away), else on the

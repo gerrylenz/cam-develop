@@ -179,6 +179,11 @@ impl AppState {
                     || setup.clearance_offset.is_some_and(|o| (o - v.clearance_offset.max(0.0)).abs() > 1e-9);
                 let raster = (self.cam.heightfield_resolution, self.cam.occupancy_resolution, self.cam.octree_max_depth);
                 setup.apply_values(self);
+                // What the paths of the plan before were made from: not of
+                // this plan (its operation ids are the same numbers, a
+                // clamping switched to would lose every path to the
+                // „inputs changed“ check, 2026-12-23).
+                self.cam.path_inputs.clear();
                 if switched_to.is_some() {
                     self.cam.sync_clearance_from_stock();
                     self.restore_kept_clamping();

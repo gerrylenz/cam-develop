@@ -69,7 +69,8 @@ pub struct Clamping {
     pub project: Option<Box<CamProjectFile>>,
     /// What only the running session knows of it (not saved): the pocket
     /// releases of its paths, so a clamping switched back to exports
-    /// without computing its pockets again.
+    /// without computing its pockets again, and what its paths were made
+    /// from.
     #[serde(skip)]
     pub kept: Option<KeptClamping>,
 }
@@ -79,6 +80,10 @@ pub struct Clamping {
 pub struct KeptClamping {
     pub pocket_diagnoses: std::collections::HashMap<crate::scene::object_id::OperationId, crate::cam::pocket_strategy::PocketGuiDiagnosis>,
     pub pocket_export_ok: std::collections::HashMap<crate::scene::object_id::ToolpathId, bool>,
+    /// What its paths were made from (see `CamSession::path_inputs`): its
+    /// own, not those of the clamping worked on before (the operation ids
+    /// of two clampings are the same numbers).
+    pub path_inputs: std::collections::HashMap<crate::scene::object_id::OperationId, u64>,
 }
 
 /// The workpiece of a project: the STEP file (not embedded), the pose it was

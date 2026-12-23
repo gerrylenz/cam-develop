@@ -590,7 +590,8 @@ fn the_plus_tab_clamps_anew_as_setup_2() {
 /// left by Setup 1 (2 mm, the contour stopped at the part) stands up as a
 /// rim 1 mm above the part, far from the pocket. The rest of the pocket at
 /// the top edge gets its path: the shaft above the milled part is checked
-/// against the stock as it is, not against the box the rim makes higher.
+/// against the stock as it is, not against the box the rim makes higher;
+/// and it is released.
 #[test]
 fn a_rim_far_off_does_not_block_the_rest_pocket_of_setup_2() {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
@@ -630,5 +631,26 @@ fn a_rim_far_off_does_not_block_the_rest_pocket_of_setup_2() {
     assert!(!rest.is_empty(), "{}", s.status);
     for o in rest {
         assert!(o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes);
+        // Released: the balance on a fine grid around the pocket, not on
+        // the plan's 2 mm grid whose wall cells the cutter never empties.
+        assert_eq!(s.cam.pocket_export_gate(o.toolpath_id.unwrap()), Some(true), "{}: {:?}", o.name, o.strategy_notes);
     }
+    // Back to Setup 1: its paths stay as they are; the „inputs changed“
+    // check compares them with what they were made from, not with what the
+    // paths of Setup 2 were (the operation ids are the same numbers).
+    let paths_2 = s.cam.toolpaths.len();
+    if s.switch_clamping(0).unwrap() == ProjectLoad::Queued {
+        run_queued_import(&mut s);
+    }
+    assert_eq!(s.check_path_inputs(), 0, "{}", s.status);
+    assert!(s.cam.outdated_ops.is_empty(), "{:?}", s.cam.outdated_ops);
+    assert!(s.cam_engine.operations.iter().filter(|o| o.enabled).all(|o| o.toolpath_id.is_some() || o.strategy_notes.iter().any(|n| !n.is_empty())));
+    // A change there is still caught: what its paths were made from is back.
+    assert!(!s.cam.path_inputs.is_empty());
+    // And to Setup 2 again: its paths too.
+    if s.switch_clamping(1).unwrap() == ProjectLoad::Queued {
+        run_queued_import(&mut s);
+    }
+    assert_eq!(s.check_path_inputs(), 0, "{}", s.status);
+    assert_eq!(s.cam.toolpaths.len(), paths_2);
 }

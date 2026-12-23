@@ -300,14 +300,20 @@ impl AppState {
 
     /// The session-only state of the clamping worked on.
     fn kept_clamping(&self) -> crate::cam::project::KeptClamping {
-        crate::cam::project::KeptClamping { pocket_diagnoses: self.cam.pocket_diagnoses.clone(), pocket_export_ok: self.cam.pocket_export_ok.clone() }
+        crate::cam::project::KeptClamping {
+            pocket_diagnoses: self.cam.pocket_diagnoses.clone(),
+            pocket_export_ok: self.cam.pocket_export_ok.clone(),
+            path_inputs: self.cam.path_inputs.clone(),
+        }
     }
 
-    /// Back on a clamping switched to: its pocket releases, as they were.
+    /// Back on a clamping switched to: its pocket releases and what its
+    /// paths were made from, as they were.
     pub(crate) fn restore_kept_clamping(&mut self) {
         if let Some(k) = self.clampings.get_mut(self.active_clamping).and_then(|c| c.kept.take()) {
             self.cam.pocket_diagnoses = k.pocket_diagnoses;
             self.cam.pocket_export_ok = k.pocket_export_ok;
+            self.cam.path_inputs = k.path_inputs;
         }
     }
 

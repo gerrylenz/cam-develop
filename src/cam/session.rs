@@ -3561,7 +3561,17 @@ impl CamSession {
                                     crate::cam::pocket_strategy::pocket_volume_above_floor_rest3d(vol, r, Some(reach))
                                 }
                             };
-                            let before = footprint.as_ref().and_then(|(r, reach)| sample(vol, r, *reach));
+                            // A stock an earlier setup left (2026-12-23): on
+                            // the plan's coarse grid its walls hold cells the
+                            // cutter never meets, and a rest of a few mm³
+                            // drowns in them. The balance is then drawn on a
+                            // fine grid around the pocket: the stock's own
+                            // columns, less what this plan took before.
+                            let mut fine = if turned { None } else { footprint.as_ref().and_then(|(r, _)| self.fine_pocket_volume(vol, r)) };
+                            let before = match fine.as_ref() {
+                                Some(f) => footprint.as_ref().and_then(|(r, reach)| sample(f, r, *reach)),
+                                None => footprint.as_ref().and_then(|(r, reach)| sample(vol, r, *reach)),
+                            };
                             // A turning tool axis (4-axis simultaneous): its
                             // material stays, as for the guard's prior cuts —
                             // the faces after it start at the material the
@@ -3575,10 +3585,16 @@ impl CamSession {
                                     profile,
                                     job.tool.flute_length.max(0.0),
                                 );
+                                if let Some(f) = fine.as_mut() {
+                                    f.apply_toolpath_append(path, 1.0, radius, job_frame.z, profile, job.tool.flute_length.max(0.0));
+                                }
                             }
-                            let after = footprint.as_ref().and_then(|(r, reach)| sample(vol, r, *reach));
+                            let after = match fine.as_ref() {
+                                Some(f) => footprint.as_ref().and_then(|(r, reach)| sample(f, r, *reach)),
+                                None => footprint.as_ref().and_then(|(r, reach)| sample(vol, r, *reach)),
+                            };
                             if let (Some(b), Some(a)) = (before, after) {
-                                let cs = vol.cell_size();
+                                let cs = fine.as_ref().unwrap_or(vol).cell_size();
                                 balance = Some(
                                     crate::cam::pocket_strategy::PocketMaterialBalance::from_samples(
                                         b,
@@ -8020,6 +8036,46 @@ impl CamSession {
             let (Some(s), Some(r)) = (stock.column_at(x, y), rest.dexel_ray_at(x, y)) else { return false };
             s.iter().any(|a| r.iter().any(|b| a[1].min(b[1]).min(hi) - a[0].max(b[0]).max(lo) > 1e-6))
         })
+    }
+
+    /// Cell of the fine balance grid around a pocket on a column stock [mm].
+    const FINE_BALANCE_CELL_MM: f64 = 0.25;
+    /// Most cells per axis of that grid.
+    const FINE_BALANCE_MAX_CELLS: usize = 256;
+
+    /// The material of a pocket on a stock an earlier clamping left, on a
+    /// fine grid: the stock's columns over the pocket outline (and a tool's
+    /// reach around it), from its floor up, less what this plan took before
+    /// (`rest`'s rays). `None` on another stock or without an outline.
+    fn fine_pocket_volume(&self, rest: &RestVolume3D, region: &crate::cam::pocket_strategy::PocketRegion) -> Option<RestVolume3D> {
+        let stock = self.stock.as_ref()?;
+        if !matches!(stock.shape, crate::cam::stock::StockShape::Columns { .. }) || region.outer_polyline.len() < 3 {
+            return None;
+        }
+        let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+        for p in &region.outer_polyline {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let floor = region.outer_polyline.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+        let area = Aabb { min: DVec3::new(lo.x - 1.0, lo.y - 1.0, floor - 1.0), max: DVec3::new(hi.x + 1.0, hi.y + 1.0, stock.aabb.max.z) };
+        let crop = stock.columns_within(&area)?;
+        let mut fine = RestVolume3D::from_stock_ex(&crop, Self::FINE_BALANCE_CELL_MM, Self::FINE_BALANCE_MAX_CELLS);
+        for iz in 0..fine.nz {
+            for iy in 0..fine.ny {
+                for ix in 0..fine.nx {
+                    if !fine.is_occupied(ix, iy, iz) {
+                        continue;
+                    }
+                    let c = fine.cell_center(ix, iy, iz);
+                    let kept = rest.dexel_ray_at(c.x, c.y).is_some_and(|r| r.iter().any(|iv| c.z >= iv[0] - 1e-9 && c.z <= iv[1] + 1e-9));
+                    if !kept {
+                        fine.set_occupied(ix, iy, iz, false);
+                    }
+                }
+            }
+        }
+        Some(fine)
     }
 
     /// [`crate::cam::stock::trim_path_to_columns`] on the stock an earlier
