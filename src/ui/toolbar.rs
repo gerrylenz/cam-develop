@@ -706,7 +706,7 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
             // Adding and removing operations and setups: far right
             // (2026-12-18), "Bahnen" is the first tile.
             ("toolbar.section.operation", &["op.add", "op.remove"]),
-            ("toolbar.section.setup", &["clamping.add", "clamping.turn_over"]),
+            ("toolbar.section.setup", &["clamping.turn_over"]),
         ],
         RibbonTab::Pruefen => &[
             ("toolbar.section.feasibility", &["plan.validate", "findings.toggle"]),

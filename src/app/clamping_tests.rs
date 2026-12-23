@@ -567,20 +567,21 @@ fn pockets_open_to_the_side_are_not_seen_from_above() {
     assert!(covered >= 3, "{covered}");
 }
 
-/// The browser's „+“: a new clamping of the milled part and in it, once
-/// loaded, the next setup, numbered on from the clamping before.
+/// The browser's „+“ is a new clamping, its tab „Setup 2“ after „Setup 1“;
+/// a click on „Setup 1“ works on the first again.
 #[test]
-fn the_plus_makes_a_clamping_and_its_setup() {
+fn the_plus_tab_clamps_anew_as_setup_2() {
+    use crate::ui::model_tree::{TabPick, apply_tab_pick, setup_tabs};
     let dir = tempfile::tempdir().unwrap();
     let mut s = planned_at(&two_sided_plate(dir.path()), 2.0);
-    let before = s.cam_engine.setups.len();
-    assert!(before >= 1);
-    s.status = s.add_clamping_and_setup();
-    assert!(s.pending_clamping_setup && s.pending_reimport.is_some(), "{}", s.status);
+    assert_eq!(setup_tabs(&s), (vec!["Setup 1".to_string()], 0));
+    apply_tab_pick(&mut s, TabPick::NewSetup);
     run_queued_import(&mut s);
-    assert_eq!(s.clamping_names().map(|(n, k)| (n.len(), k)), Some((2, 1)), "{}", s.status);
-    assert!(!s.pending_clamping_setup);
-    assert_eq!(s.cam_engine.setups.len(), 1, "{}", s.status);
-    assert_eq!(s.cam_engine.setups[0].name, format!("Setup {}", before + 1));
-    assert_eq!(s.cam_engine.selected_setup, Some(s.cam_engine.setups[0].id));
+    assert_eq!(setup_tabs(&s), (vec!["Setup 1".to_string(), "Setup 2".to_string()], 1), "{}", s.status);
+    assert_eq!(s.browser_tab, crate::app::state::BrowserTab::Setup);
+    apply_tab_pick(&mut s, TabPick::Setup(0));
+    if s.pending_reimport.is_some() {
+        run_queued_import(&mut s);
+    }
+    assert_eq!(setup_tabs(&s).1, 0, "{}", s.status);
 }

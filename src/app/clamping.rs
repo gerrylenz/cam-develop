@@ -168,32 +168,6 @@ impl AppState {
         Ok(finished.fitted_to_part(&part, &raw).unwrap_or(finished))
     }
 
-    /// Setups of the clampings before the one worked on (each counts one at
-    /// least: it was clamped once).
-    pub(crate) fn setups_in_earlier_clampings(&self) -> usize {
-        self.clampings
-            .iter()
-            .take(self.active_clamping)
-            .map(|c| c.project.as_ref().and_then(|p| p.cam_plan.as_ref()).map_or(0, |p| p.setups.len()).max(1))
-            .sum()
-    }
-
-    /// The browser's „+“ (2026-12-23): a new clamping of the milled part
-    /// and, once it is loaded, its setup. Where no new clamping can be
-    /// made, only the next setup of this one, the status saying why.
-    pub fn add_clamping_and_setup(&mut self) -> String {
-        match self.add_clamping() {
-            Ok(_) => {
-                self.pending_clamping_setup = true;
-                std::mem::take(&mut self.status)
-            }
-            Err(why) => {
-                let added = crate::app::commands::add_next_setup(self);
-                format!("{added} · {}", t!("clamping.no_new", why = why))
-            }
-        }
-    }
-
     /// A clamping after the first: its stock is what the ones before left.
     pub(crate) fn later_clamping(&self) -> bool {
         self.active_clamping > 0 && self.clampings.len() > 1

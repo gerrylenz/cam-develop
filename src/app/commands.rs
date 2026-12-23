@@ -1340,13 +1340,6 @@ fn r_add_clamping(s: &mut AppState, _: &mut CommandCtx) {
     }
 }
 fn r_setup_add(s: &mut AppState, _: &mut CommandCtx) {
-    s.status = add_next_setup(s);
-}
-
-/// The next setup, along the marked feature (else +Z), active at once. Its
-/// number counts on from the clampings before (Setup 2 in the second
-/// clamping after one setup in the first). Returns the status.
-pub(crate) fn add_next_setup(s: &mut AppState) -> String {
     let axis = s
         .cam_engine
         .selected_feature
@@ -1354,11 +1347,12 @@ pub(crate) fn add_next_setup(s: &mut AppState) -> String {
         .map(|f| f.orientation)
         .unwrap_or(DVec3::Z);
     let frame = crate::cam::WcsFrame::from_origin_z(s.cam.wcs_origin, axis);
-    let n = s.setups_in_earlier_clampings() + s.cam_engine.setups.len() + 1;
-    let id = s.cam_engine.add_setup(t!("commands.setup_name", n = n), frame);
+    let id = s
+        .cam_engine
+        .add_setup(t!("commands.setup_name", n = s.cam_engine.setups.len() + 1), frame);
     s.cam_engine.activate_setup_wcs(id);
     s.cam.wcs_origin = frame.origin;
-    t!("commands.setup_added", id = id.0)
+    s.status = t!("commands.setup_added", id = id.0);
 }
 fn r_plan_toolpaths(s: &mut AppState, _: &mut CommandCtx) {
     request_toolpaths(s, None);

@@ -706,13 +706,13 @@ nächsten Start sind sie wieder da.
   ANSICHT. Jeder Reiter hat seine Kacheln.
 - **Browser** links: Er zeigt das Teil mit seinen Features, den Tisch, das
   Rohteil, das Futter und später die Operationen. Neben dem Reiter
-  „Modell“ hat jede Aufspannung ihren eigenen Reiter, zum Beispiel
-  „Setup 1“. Er zeigt die Eigenschaften dieser Aufspannung und ihre
-  Operationen mit ihrer Laufzeit. Das **+** hinter dem letzten Reiter legt
-  eine neue Einspannung an: Das gefräste Teil wird das neue Rohteil. Darin
-  legt es gleich die nächste Aufspannung an, zum Beispiel „Setup 2“. Geht
-  noch keine neue Einspannung, etwa weil noch Bahnen fehlen, legt das **+**
-  nur die nächste Aufspannung an. Die Statuszeile sagt dann, warum.
+  „Modell“ hat jedes Setup seinen eigenen Reiter: „Setup 1“, „Setup 2“ und
+  so weiter. Ein Setup ist eine Einspannung des Teils, mit eigener Lage,
+  eigenem Rohteil, eigenem Plan und eigenem NC-Programm. Der Reiter zeigt
+  den Plan dieses Setups mit den Laufzeiten. Ein Klick auf einen anderen
+  Reiter arbeitet an diesem Setup weiter. Das **+** hinter dem letzten
+  Reiter legt das nächste Setup an: Das gefräste Teil wird das neue
+  Rohteil. Das geht, sobald alle Bahnen des Setups berechnet sind.
 - **Ansicht** in der Mitte: das Modell in 3D.
 - **Statuszeile** unten: Hier meldet das Programm, was es getan hat.
 
@@ -978,13 +978,17 @@ nach der ersten Einspannung um:
 
 1. Berechne zuerst alle Bahnen der ersten Einspannung. Eine veraltete Bahn
    sperrt das Umspannen.
-2. Wähle den Reiter **PLANEN** und klicke im Bereich **Setup** auf eine der
-   beiden Kacheln:
-   - **Spannen+** (neue Einspannung): Das Teil bleibt zuerst so liegen wie bisher. Mit
+2. Lege das neue Setup an. Es gibt zwei Wege:
+   - **+** hinter dem letzten Setup-Reiter im Browser: Es entsteht der
+     Reiter „Setup 2“. Das Teil bleibt zuerst so liegen wie bisher. Mit
      **Seite auf Tisch** oder **±90°** legst du danach die Seite nach
      unten, die unten liegen soll. Das Rohteil dreht dabei jedes Mal mit.
-   - **Umdrehen:** der schnelle Weg für den häufigsten Fall. Das Teil wird
-     um 180° um X gedreht, die Unterseite liegt oben.
+   - **Umdrehen** im Reiter **PLANEN**, Bereich **Setup**: der schnelle Weg
+     für den häufigsten Fall. Das Teil wird um 180° um X gedreht, die
+     Unterseite liegt oben.
+
+Jedes Setup ist eine eigene Einspannung. Ein Klick auf seinen Reiter im
+Browser arbeitet an ihm weiter.
 
 Das gefräste Teil ist jetzt das Rohteil der neuen Einspannung. Es liegt auf
 der Tischmitte. Die Einspannung beginnt ohne Plan: Klicke wieder auf

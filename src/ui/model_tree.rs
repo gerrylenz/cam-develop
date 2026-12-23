@@ -418,30 +418,6 @@ fn set_paths_visible(
     n
 }
 
-/// The clampings of the part (more than one): the one worked on marked,
-/// a click works on another (2026-12-23).
-fn show_clampings(ui: &mut egui::Ui, state: &mut AppState) {
-    let Some((names, active)) = state.clamping_names() else { return };
-    let mut pick = None;
-    ui.label(egui::RichText::new(t!("clamping.tree_title")).small().strong()).on_hover_text(t!("clamping.tree_tip"));
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (i, name) in names.iter().enumerate() {
-            if ui.selectable_label(i == active, egui::RichText::new(name).small()).on_hover_text(t!("clamping.tree_tip")).clicked() && i != active {
-                pick = Some(i);
-            }
-        }
-    });
-    ui.separator();
-    if let Some(k) = pick {
-        state.status = match state.switch_clamping(k) {
-            Ok(crate::app::project_io::ProjectLoad::Queued) => t!("clamping.switching", name = names[k].clone()).into(),
-            Ok(_) => std::mem::take(&mut state.status),
-            Err(e) => e,
-        };
-    }
-}
-
 /// M56 — operation filter of the CAM tree (status groups of M40).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpFilter {
@@ -455,7 +431,6 @@ enum OpFilter {
 /// machining order (numbers = position in the full order), then operations
 /// without setup.
 fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
-    show_clampings(ui, state);
     if state.cam_engine.operations.is_empty() && state.cam_engine.setups.is_empty() {
         ui.label(
             egui::RichText::new(t!("tree.no_operations"))
@@ -467,20 +442,6 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
     }
     let order = operation_order(state);
     let groups = crate::app::op_status::group_operations(&state.cam, &state.cam_engine, &order);
-    // Only the setup of the tab (2026-12-23), and the operations of no setup;
-    // the numbers stay the places in the whole order.
-    let tab_setup = shown_setup(state);
-    let in_tab = |oid: &crate::scene::object_id::OperationId| {
-        match state.cam_engine.operation(*oid).and_then(|o| o.setup_id) {
-            Some(sid) if state.cam_engine.setup(sid).is_some() => Some(sid) == tab_setup,
-            _ => true,
-        }
-    };
-    let all: Vec<(usize, crate::scene::object_id::OperationId)> =
-        order.iter().copied().enumerate().filter(|(_, o)| in_tab(o)).collect();
-    let groups: Vec<Vec<(usize, crate::scene::object_id::OperationId)>> =
-        groups.iter().map(|g| g.iter().copied().filter(|(_, o)| in_tab(o)).collect()).collect();
-    let tab_order: Vec<_> = all.iter().map(|(_, o)| *o).collect();
     let fid = egui::Id::new("browser_op_filter");
     let mut filter = ui
         .ctx()
@@ -495,7 +456,7 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (f, label, n, tip) in [
-            (OpFilter::All, t!("tree.filter.all"), all.len(), t!("tree.filter.all_tip")),
+            (OpFilter::All, t!("tree.filter.all"), order.len(), t!("tree.filter.all_tip")),
             (OpFilter::Machinable, t!("tree.filter.ok"), groups[0].len(), t!("tree.filter.ok_tip")),
             (OpFilter::Limited, t!("tree.filter.limited"), groups[1].len(), t!("tree.filter.limited_tip")),
             (
@@ -527,11 +488,11 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
     });
     ui.horizontal(|ui| {
         if ui.small_button(t!("tree.all_on")).on_hover_text(t!("tree.all_on_tip")).clicked() {
-            let n = set_paths_visible(state, &tab_order, true);
+            let n = set_paths_visible(state, &order, true);
             state.status = t!("tree.paths_shown", n = n);
         }
         if ui.small_button(t!("tree.all_off")).on_hover_text(t!("tree.all_off_tip")).clicked() {
-            let n = set_paths_visible(state, &tab_order, false);
+            let n = set_paths_visible(state, &order, false);
             state.status = t!("tree.paths_hidden", n = n);
         }
         if state.cam_engine.manual_order
@@ -544,7 +505,7 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
     let shown: Vec<(usize, crate::scene::object_id::OperationId)> = match filter {
-        OpFilter::All => all.clone(),
+        OpFilter::All => order.iter().copied().enumerate().collect(),
         OpFilter::Machinable => groups[0].clone(),
         OpFilter::Limited => groups[1].clone(),
         OpFilter::Other => groups[2].clone(),
@@ -554,16 +515,16 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
         .setups
         .iter()
         .map(|s| {
-            let slot = s.wcs_slot.label();
-            let title = if s.name.contains(slot) {
-                s.name.clone()
-            } else {
-                format!("{} · {slot}", s.name)
-            };
+            // By its work offset: „Setup n“ names the tabs (2026-12-23).
+            let mut title = t!("tree.wcs_node", wcs = s.wcs_slot.label()).to_string();
+            if let Some(p) = s.rotary_position {
+                title.push_str(&format!(" · 3+1 {}={:.3}°", p.axis.label(), p.angle_deg));
+            }
             (s.id, title)
         })
         .collect();
-    for (sid, title) in setups.iter().filter(|(sid, _)| Some(*sid) == tab_setup) {
+    let mut setup_click = None;
+    for (sid, title) in &setups {
         let rows: Vec<_> = shown
             .iter()
             .copied()
@@ -571,6 +532,7 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
                 state.cam_engine.operation(*oid).and_then(|o| o.setup_id) == Some(*sid)
             })
             .collect();
+        let selected = state.cam_engine.selected_setup == Some(*sid);
         // Run time of the setup: its enabled operations with a path.
         let times: Vec<f64> = rows
             .iter()
@@ -581,21 +543,34 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
             true => format!("{title} ({})", rows.len()),
             false => format!("{title} ({}) · {}", rows.len(), run_time_text(times.iter().sum())),
         };
-        ui.horizontal(|ui| {
-            crate::ui::svg_icons::row_icon(ui, "origin", 16.0, 1.0);
-            ui.label(egui::RichText::new(count).strong());
-        });
-        // M75: setup properties as a branch (was the properties panel).
-        egui::CollapsingHeader::new(egui::RichText::new(t!("tree.properties")).small())
-            .id_salt(("setup_props", sid.0))
-            .default_open(false)
-            .show(ui, |ui| {
-                crate::ui::properties::show_setup_props_for(ui, state, *sid);
+        let cid = ui.make_persistent_id(("cam_setup_node", sid.0));
+        CollapsingState::load_with_default_open(ui.ctx(), cid, true)
+            .show_header(ui, |ui| {
+                crate::ui::svg_icons::row_icon(ui, "origin", 16.0, 1.0);
+                if ui
+                    .selectable_label(
+                        selected,
+                        egui::RichText::new(count).strong(),
+                    )
+                    .on_hover_text(t!("tree.activate_setup_tip"))
+                    .clicked()
+                {
+                    setup_click = Some(*sid);
+                }
+            })
+            .body(|ui| {
+                // M75: setup properties as a branch (was the properties panel).
+                egui::CollapsingHeader::new(egui::RichText::new(t!("tree.properties")).small())
+                    .id_salt(("setup_props", sid.0))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        crate::ui::properties::show_setup_props_for(ui, state, *sid);
+                    });
+                if rows.is_empty() {
+                    ui.label(egui::RichText::new(t!("tree.no_operation")).small().weak().italics());
+                }
+                show_operation_rows(ui, state, &rows);
             });
-        if rows.is_empty() {
-            ui.label(egui::RichText::new(t!("tree.no_operation")).small().weak().italics());
-        }
-        show_operation_rows(ui, state, &rows);
     }
     let orphan: Vec<_> = shown
         .iter()
@@ -613,6 +588,9 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
             .id_salt("cam_setup_none")
             .default_open(true)
             .show(ui, |ui| show_operation_rows(ui, state, &orphan));
+    }
+    if let Some(id) = setup_click {
+        select_setup(state, id);
     }
 }
 
@@ -1200,12 +1178,6 @@ fn feature_label(f: &crate::cam::feature::CamFeature) -> String {
     }
 }
 
-/// The setup the Setup tab shows: the selected one, else the first.
-fn shown_setup(state: &AppState) -> Option<crate::scene::object_id::SetupId> {
-    let e = &state.cam_engine;
-    e.selected_setup.filter(|id| e.setup(*id).is_some()).or_else(|| e.setups.first().map(|s| s.id))
-}
-
 /// One tab of the browser row: text, underlined when active.
 fn tab_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     let t = crate::ui::theme::tokens();
@@ -1223,15 +1195,23 @@ fn tab_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
 
 /// What a click in the tab row asks for.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum TabPick {
+pub(crate) enum TabPick {
     Model,
-    Setup(Option<crate::scene::object_id::SetupId>),
+    /// The tab of a clamping (its index).
+    Setup(usize),
+    /// „+“: a new clamping.
     NewSetup,
 }
 
+/// Names of the setup tabs (one per clamping: „Setup 1“ while there is
+/// only one) and the one worked on.
+pub(crate) fn setup_tabs(state: &AppState) -> (Vec<String>, usize) {
+    state.clamping_names().unwrap_or_else(|| (vec![t!("clamping.name", n = 1).to_string()], 0))
+}
+
 /// M63 — tab row of the browser panel (underlined active tab): Modell, then
-/// one tab per setup (2026-12-23; „Setup“ while there is none) and a „+“
-/// after the last that adds the next setup.
+/// one tab per clamping, „Setup 1“, „Setup 2“ … (2026-12-23), and a „+“
+/// after the last that clamps the milled part anew.
 fn browser_tabs(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(pick) = browser_tab_row(ui, state) {
         apply_tab_pick(state, pick);
@@ -1242,32 +1222,23 @@ fn browser_tabs(ui: &mut egui::Ui, state: &mut AppState) {
 fn browser_tab_row(ui: &mut egui::Ui, state: &AppState) -> Option<TabPick> {
     use crate::app::state::BrowserTab;
     let mut pick = None;
-    let on_setup = state.browser_tab == BrowserTab::Setup;
-    let shown = shown_setup(state);
+    let (names, active) = setup_tabs(state);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         if tab_button(ui, BrowserTab::Modell.label(), state.browser_tab == BrowserTab::Modell).clicked() {
             pick = Some(TabPick::Model);
         }
-        if state.cam_engine.setups.is_empty() {
-            if tab_button(ui, BrowserTab::Setup.label(), on_setup).clicked() {
-                pick = Some(TabPick::Setup(None));
-            }
-        }
-        for s in &state.cam_engine.setups {
-            let tip = t!("tree.setup_tab_tip", name = &s.name, wcs = s.wcs_slot.label());
-            if tab_button(ui, &s.name, on_setup && shown == Some(s.id)).on_hover_text(tip).clicked() {
-                pick = Some(TabPick::Setup(Some(s.id)));
+        for (i, name) in names.iter().enumerate() {
+            let on = state.browser_tab == BrowserTab::Setup && i == active;
+            if tab_button(ui, name, on).on_hover_text(t!("clamping.tree_tip")).clicked() {
+                pick = Some(TabPick::Setup(i));
             }
         }
         let t = crate::ui::theme::tokens();
         let plus = egui::Button::new(egui::RichText::new("+").strong().color(t.text_dim)).frame(false);
-        let n = state.setups_in_earlier_clampings() + state.cam_engine.setups.len() + 1;
-        let avail = |id| crate::app::commands::availability(id, state, false);
-        let resp = match (avail("clamping.add"), avail("setup.add")) {
-            (Ok(()), _) => ui.add(plus).on_hover_text(t!("tree.setup_new_clamping_tip", n = state.clampings.len().max(1) + 1)),
-            (Err(no), Ok(())) => ui.add(plus).on_hover_text(t!("tree.setup_new_tip", n = n, why = no)),
-            (Err(_), Err(why)) => ui.add_enabled(false, plus).on_disabled_hover_text(why),
+        let resp = match crate::app::commands::availability("clamping.add", state, false) {
+            Ok(()) => ui.add(plus).on_hover_text(t!("tree.setup_new_tip", n = names.len() + 1)),
+            Err(why) => ui.add_enabled(false, plus).on_disabled_hover_text(why),
         };
         if resp.clicked() {
             pick = Some(TabPick::NewSetup);
@@ -1276,25 +1247,27 @@ fn browser_tab_row(ui: &mut egui::Ui, state: &AppState) -> Option<TabPick> {
     pick
 }
 
-fn apply_tab_pick(state: &mut AppState, pick: TabPick) {
+pub(crate) fn apply_tab_pick(state: &mut AppState, pick: TabPick) {
     use crate::app::state::BrowserTab;
     match pick {
         TabPick::Model => state.browser_tab = BrowserTab::Modell,
-        TabPick::Setup(sid) => {
+        TabPick::Setup(k) => {
             state.browser_tab = BrowserTab::Setup;
-            if let Some(id) = sid.filter(|id| state.cam_engine.selected_setup != Some(*id)) {
-                select_setup(state, id);
+            let (names, active) = setup_tabs(state);
+            if k != active && k < names.len() {
+                state.status = match state.switch_clamping(k) {
+                    Ok(crate::app::project_io::ProjectLoad::Queued) => t!("clamping.switching", name = names[k].clone()).into(),
+                    Ok(_) => std::mem::take(&mut state.status),
+                    Err(e) => e,
+                };
             }
         }
         TabPick::NewSetup => {
-            let avail = |s: &AppState, id| crate::app::commands::availability(id, s, false).is_ok();
-            if !avail(state, "clamping.add") && !avail(state, "setup.add") {
-                return;
+            let mut dialogs = crate::app::commands::NativeDialogs;
+            let mut cctx = crate::app::commands::CommandCtx::new(&mut dialogs, false);
+            if crate::app::commands::run("clamping.add", state, &mut cctx) == crate::app::commands::Dispatch::Ran {
+                state.browser_tab = BrowserTab::Setup;
             }
-            // Undoable as one step; the setup of a new clamping comes with
-            // its import (a clamping is not undone, it is switched back to).
-            state.undoable(t!("tree.setup_new_undo"), |s| s.status = s.add_clamping_and_setup());
-            state.browser_tab = BrowserTab::Setup;
         }
     }
 }
@@ -1691,57 +1664,21 @@ mod tests {
     use crate::cam::toolpath::{Toolpath, ToolpathPoint};
     use glam::DVec3;
 
-    /// One tab per setup and a „+“ after the last: it adds „Setup n“ and
-    /// shows it; a tab shows its setup, the tree only that setup's operations.
+    /// Without a part: one tab „Setup 1“, the „+“ has nothing to clamp;
+    /// the row draws and asks for nothing by itself.
     #[test]
-    fn each_setup_has_its_tab_and_plus_adds_one() {
-        use crate::app::commands::{CommandCtx, Dispatch, NativeDialogs};
-        use crate::app::state::BrowserTab;
-        let mut fresh = AppState::new();
-        assert!(crate::app::commands::availability("setup.add", &fresh, false).is_err(), "no features, no setup");
-        apply_tab_pick(&mut fresh, TabPick::NewSetup);
-        assert!(fresh.cam_engine.setups.is_empty());
-
-        let step = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/feature_gallery.step");
+    fn one_setup_tab_without_a_part() {
         let mut s = AppState::new();
-        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
-        let (doc, scene) = crate::cad::step_importer::StepImporter::new(crate::cad::kernel::OcctKernel::new())
-            .import(std::path::Path::new(step), 0.2)
-            .expect("import gallery");
-        s.replace_model(doc, scene);
-        let run = |s: &mut AppState, id: &str| crate::app::commands::run(id, s, &mut CommandCtx::new(&mut NativeDialogs, false));
-        assert_eq!(run(&mut s, "feature.recognize"), Dispatch::Ran);
-        assert_eq!(run(&mut s, "stock.from_model"), Dispatch::Ran);
-        assert_eq!(run(&mut s, "plan.auto"), Dispatch::Ran);
-        let n = s.cam_engine.setups.len();
-        assert!(n >= 1, "the plan makes a setup");
-        let first = s.cam_engine.setups[0].id;
-
-        // No paths yet: no new clamping, only the next setup, the status says why.
+        assert_eq!(setup_tabs(&s), (vec!["Setup 1".to_string()], 0));
+        assert!(crate::app::commands::availability("clamping.add", &s, false).is_err());
         apply_tab_pick(&mut s, TabPick::NewSetup);
-        assert!(s.status.contains("keine neue Einspannung"), "{}", s.status);
-        assert_eq!(s.cam_engine.setups.len(), n + 1);
-        let new = s.cam_engine.setups[n].id;
-        assert_eq!(s.cam_engine.setups[n].name, format!("Setup {}", n + 1));
-        assert_eq!(s.browser_tab, BrowserTab::Setup);
-        assert_eq!(shown_setup(&s), Some(new), "the new setup is shown");
-
-        apply_tab_pick(&mut s, TabPick::Model);
-        assert_eq!(s.browser_tab, BrowserTab::Modell);
-        apply_tab_pick(&mut s, TabPick::Setup(Some(first)));
-        assert_eq!((s.browser_tab, shown_setup(&s)), (BrowserTab::Setup, Some(first)));
-
-        // The row and the tree draw; the tree lists only the first setup's operations.
+        assert!(s.clampings.is_empty());
+        apply_tab_pick(&mut s, TabPick::Setup(0));
+        assert_eq!(s.browser_tab, crate::app::state::BrowserTab::Setup);
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                assert_eq!(browser_tab_row(ui, &s), None);
-                show_cam_tree(ui, &mut s);
-            });
+            egui::CentralPanel::default().show(ctx, |ui| assert_eq!(browser_tab_row(ui, &s), None));
         });
-        let mine = s.cam_engine.operations.iter().filter(|o| o.setup_id == Some(first)).count();
-        assert!(mine > 0, "the first setup has the plan");
-        assert!(s.cam_engine.operations.iter().all(|o| o.setup_id != Some(new)), "the new one starts empty");
     }
 
     #[test]
