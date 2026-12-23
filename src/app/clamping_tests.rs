@@ -410,3 +410,23 @@ fn a_new_clamping_lays_the_milled_part_onto_any_side() {
     run(&mut s, "plan.toolpaths");
     assert!(!s.cam.toolpaths.is_empty(), "{}", s.status);
 }
+
+/// A coarse display raster (Setup → Anzeige, 16 cells: 14 mm on this part)
+/// does not make path generation see material long milled away: every
+/// operation of the gallery gets its path, as with the default raster.
+#[test]
+fn a_coarse_display_raster_plans_every_path() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    s.last_path = Some(p);
+    s.apply_import(doc, scene, None);
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    s.cam.heightfield_resolution = 16;
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    let without: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.enabled && o.toolpath_id.is_none()).map(|o| (&o.name, o.strategy_notes.first())).collect();
+    assert!(!s.cam_engine.operations.is_empty() && without.is_empty(), "{without:?}");
+    assert_eq!(s.cam.heightfield_resolution, 16, "the display keeps its raster");
+}

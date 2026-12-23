@@ -525,6 +525,10 @@ struct LiveRest {
     pending: Option<PendingRestMesh>,
 }
 
+/// Widest cell [mm] of the fields path generation works in (the default
+/// raster of 64 cells keeps parts up to 256 mm below it).
+pub const PLAN_FIELD_MAX_CELL_MM: f64 = 4.0;
+
 /// Most columns of the stock taken over from an earlier clamping.
 pub const FINISHED_STOCK_COLUMNS: usize = 250_000;
 
@@ -2823,13 +2827,13 @@ impl CamSession {
                     None => {
                         guard_hf = Some(HeightField::from_stock_in_frame(
                             stock,
-                            self.heightfield_resolution,
+                            self.plan_field_resolution(),
                             &job_frame,
                         ));
                     }
                     Some(hf) => {
                         if !hf.frame_matches(&job_frame) {
-                            hf.switch_frame(stock, &job_frame, self.heightfield_resolution, &mut guard_kept);
+                            hf.switch_frame(stock, &job_frame, self.plan_field_resolution(), &mut guard_kept);
                         }
                     }
                 }
@@ -2857,14 +2861,14 @@ impl CamSession {
                         None => {
                             rest_hf = Some(HeightField::from_stock_in_frame(
                                 stock,
-                                self.heightfield_resolution,
+                                self.plan_field_resolution(),
                                 &job_frame,
                             ));
                             current_rest_frame = Some(job_frame);
                         }
                         Some(hf) => {
                             if !hf.frame_matches(&job_frame) {
-                                hf.switch_frame(stock, &job_frame, self.heightfield_resolution, &mut rest_kept);
+                                hf.switch_frame(stock, &job_frame, self.plan_field_resolution(), &mut rest_kept);
                                 current_rest_frame = Some(job_frame);
                             }
                         }
@@ -2889,7 +2893,7 @@ impl CamSession {
                     (Some(vol), Some(stock)) => Some(rest3d_top_field(
                         vol,
                         stock,
-                        self.heightfield_resolution,
+                        self.plan_field_resolution(),
                         &job_frame,
                     )),
                     _ => None,
@@ -3375,7 +3379,7 @@ impl CamSession {
                     let step = self
                         .stock
                         .as_ref()
-                        .map(|s| (s.size().x / self.heightfield_resolution as f64).max(0.2))
+                        .map(|s| (s.size().x / self.plan_field_resolution() as f64).max(0.2))
                         .unwrap_or(1.0);
                     // A turning tool axis (4-axis simultaneous) is no cut of
                     // the field's one axis: its material stays, as for the
@@ -3719,7 +3723,7 @@ impl CamSession {
                             removal_r,
                             self.stock
                                 .as_ref()
-                                .map(|s| (s.size().x / self.heightfield_resolution as f64).max(0.2))
+                                .map(|s| (s.size().x / self.plan_field_resolution() as f64).max(0.2))
                                 .unwrap_or(1.0),
                             RemovalProfile::from_tool(&job.tool),
                             Some(crate::cam::toolpath_gen::cut_approach_for_job(job)),
@@ -5543,7 +5547,7 @@ impl CamSession {
                 step: self
                     .stock
                     .as_ref()
-                    .map(|s| (s.size().x / self.heightfield_resolution as f64).max(0.2))
+                    .map(|s| (s.size().x / self.plan_field_resolution() as f64).max(0.2))
                     .unwrap_or(1.0),
                 profile: self.toolpath_removal_profile.get(&id).copied().unwrap_or(RemovalProfile::FlatEnd),
                 axis: self.toolpath_frames.get(&id).map(|f| f.z),
@@ -6131,6 +6135,17 @@ impl CamSession {
                     .map_err(|e| e.to_string())
             }
         }
+    }
+
+    /// Cells per axis of the fields path generation and its checks work in:
+    /// the display raster (Setup → Anzeige), but no cell wider than
+    /// [`PLAN_FIELD_MAX_CELL_MM`] — a coarse display (16 cells, 14 mm on a
+    /// 220 mm part) made the guard see material long milled away and reject
+    /// paths (2026-12-23).
+    pub fn plan_field_resolution(&self) -> usize {
+        let extent = self.stock.as_ref().map_or(0.0, |s| s.aabb.size().x.max(s.aabb.size().y));
+        let fine = (extent / PLAN_FIELD_MAX_CELL_MM).ceil().clamp(0.0, 128.0) as usize;
+        self.heightfield_resolution.max(fine)
     }
 
     /// Derive `heightfield_resolution` from stock envelope and `heightfield_max_cell_mm`.
@@ -7621,7 +7636,7 @@ impl CamSession {
     pub fn field_before_active_path(&self) -> Option<HeightField> {
         let stock = self.stock.clone()?;
         let active = self.active_toolpath?;
-        let res = self.heightfield_resolution;
+        let res = self.plan_field_resolution();
         let step = (stock.size().x / res as f64).max(0.2);
         let fresh = |f: Option<CutFrame>| match f {
             Some(f) => HeightField::from_stock_in_frame(&stock, res, &f),
@@ -10001,7 +10016,7 @@ impl CamSession {
             removal_step: self
                 .stock
                 .as_ref()
-                .map(|s| (s.size().x / self.heightfield_resolution as f64).max(0.2))
+                .map(|s| (s.size().x / self.plan_field_resolution() as f64).max(0.2))
                 .unwrap_or(1.0),
             // M57: operation Bohren AND an axially cutting tool. V-Carving
             // (accepted 2026-12-19): the point enters along the V and plunges
