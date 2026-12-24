@@ -1,3 +1,4 @@
+use crate::app::commands::Answer;
 use crate::cad::geometry::CadDocument;
 use crate::cad::tessellation::TessellationQuality;
 use crate::cam::session::FrameSyncSnapshot;
@@ -124,6 +125,17 @@ impl StlImport {
     }
 }
 
+/// A yes / no question and what goes on with its answer
+/// ([`AppState::answer_question`]).
+#[derive(Debug, Clone)]
+pub enum Question {
+    /// Laying the part anew drops the plan of the old pose; clamped in the
+    /// rotary chuck with `mount`.
+    Repose { change: crate::app::part_pose::PoseChange, mount: Option<crate::app::part_pose::MountRequest> },
+    /// The STEP file of the project is not the one it was saved with.
+    StepChanged { project: Box<crate::cam::project::CamProjectFile>, project_path: PathBuf, step: PathBuf },
+}
+
 /// Shared application state owned by the UI thread.
 pub struct AppState {
     pub document: Option<CadDocument>,
@@ -211,6 +223,9 @@ pub struct AppState {
     /// Operations whose tool does not fit wait for an answer before the
     /// paths are made.
     pub tool_question: Option<ToolQuestion>,
+    /// A yes / no question shown in the program's window
+    /// (`ui::error_modal::show_question`) and what waits for its answer.
+    pub question: Option<Question>,
     /// „Gravurvorlage laden…“: the drawing read, waiting for its size and
     /// depth in its window.
     pub template_dialog: Option<TemplateDialog>,
@@ -285,6 +300,12 @@ pub struct AppState {
     /// Switching clampings: the list and the one switched to, taken over
     /// when the stored clamping is applied.
     pub clamping_switch: Option<(Vec<crate::cam::project::Clamping>, usize)>,
+    /// „×“ on a setup tab: that clamping (its index) is to be deleted once
+    /// the user confirms (`ui::error_modal::show_delete_setup_confirm`).
+    pub confirm_delete_clamping: Option<usize>,
+    /// Deleting the clamping worked on: the last one goes once the one
+    /// before is loaded.
+    pub clamping_delete: bool,
     /// Update check and self-update (Hilfe → Nach Updates suchen).
     pub updater: crate::app::updater::Updater,
     /// The app folder's `tools` and `fixtures`: the check at start and the
@@ -343,6 +364,7 @@ impl AppState {
             confirm_rerecognize: false,
             confirm_remove_model: false,
             tool_question: None,
+            question: None,
             template_dialog: None,
             op_dialog: None,
             tessellation_quality: quality,
@@ -379,6 +401,8 @@ impl AppState {
             active_clamping: 0,
             pending_turned_stock: None,
             clamping_switch: None,
+            confirm_delete_clamping: None,
+            clamping_delete: false,
             updater: Default::default(),
             appdata: Default::default(),
         }
@@ -1263,7 +1287,46 @@ impl AppState {
 
     /// Queue the re-import of the current file in the pose of `change`
     /// (asks first when a plan exists — it belongs to the old pose).
-    pub fn request_repose(&mut self, change: crate::app::part_pose::PoseChange, confirm: impl FnOnce(&str) -> bool) -> bool {
+    /// `false`: not done, or asked in the program's window first.
+    pub fn request_repose<A: Into<Answer>>(&mut self, change: crate::app::part_pose::PoseChange, confirm: impl FnOnce(&str) -> A) -> bool {
+        self.repose_or_ask(change, None, confirm)
+    }
+
+    /// [`Self::request_repose`] into the rotary chuck: with the import the
+    /// part is clamped as `mount` says.
+    pub fn request_mount<A: Into<Answer>>(
+        &mut self,
+        change: crate::app::part_pose::PoseChange,
+        mount: crate::app::part_pose::MountRequest,
+        confirm: impl FnOnce(&str) -> A,
+    ) -> bool {
+        self.repose_or_ask(change, Some(mount), confirm)
+    }
+
+    /// The answer to the question shown in the program's window: what waited
+    /// for it goes on, or is called off.
+    pub fn answer_question(&mut self, yes: bool) {
+        match self.question.take() {
+            Some(Question::Repose { change, mount }) => {
+                self.repose_or_ask(change, mount, |_| yes);
+            }
+            Some(Question::StepChanged { project, project_path, step }) => {
+                if yes {
+                    self.load_project_with(&project_path, *project, step);
+                } else {
+                    self.status = t!("project.load_aborted").into();
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn repose_or_ask<A: Into<Answer>>(
+        &mut self,
+        change: crate::app::part_pose::PoseChange,
+        mount: Option<crate::app::part_pose::MountRequest>,
+        confirm: impl FnOnce(&str) -> A,
+    ) -> bool {
         let Some(path) = self.last_path.clone().or_else(|| self.document.as_ref().map(|d| d.source_path.clone())) else {
             self.status = t!("state.no_model").into();
             return false;
@@ -1272,11 +1335,18 @@ impl AppState {
         // it is (made anew round the part it would be a full block again).
         let taken = self.cam.stock.clone().filter(|s| matches!(s.shape, crate::cam::stock::StockShape::Columns { .. }));
         let old = crate::app::part_pose::model_world_pose(self);
-        if !self.cam_engine.operations.is_empty()
-            && !confirm(t!("state.repose_confirm"))
-        {
-            self.status = t!("state.repose_aborted").into();
-            return false;
+        if !self.cam_engine.operations.is_empty() {
+            match confirm(t!("state.repose_confirm")).into() {
+                Answer::Yes => {}
+                Answer::No => {
+                    self.status = t!("state.repose_aborted").into();
+                    return false;
+                }
+                Answer::Ask => {
+                    self.question = Some(Question::Repose { change, mount });
+                    return false;
+                }
+            }
         }
         self.status = format!("{} …", change.note);
         self.pending_reimport = Some((path, change.pose, change.note));
@@ -1291,6 +1361,9 @@ impl AppState {
         if let (Some(stock), Some(old)) = (taken, old) {
             self.pending_restock = None;
             self.pending_turned_stock = Some((stock, old));
+        }
+        if mount.is_some() {
+            self.pending_mount = mount;
         }
         true
     }
@@ -1484,7 +1557,10 @@ impl AppState {
 
     pub fn remove_model(&mut self) {
         self.confirm_remove_model = false;
+        self.confirm_delete_clamping = None;
+        self.clamping_delete = false;
         self.tool_question = None;
+        self.question = None;
         self.template_dialog = None;
         self.op_dialog = None;
         self.document = None;

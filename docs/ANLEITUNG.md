@@ -393,6 +393,9 @@ Das Rohteil verschiebt den Arbeitsraum nicht.
 - **Unsichere Bereiche:** Zeigt Stellen, die das Programm nicht sicher
   bewerten konnte.
 
+Nach einer Neuinstallation sind **Keepouts** und **Inseln** ausgeschaltet.
+Das Programm merkt sich, was du hier einstellst.
+
 Alle drei gehören zur gewählten Operation und erscheinen, sobald ihre Bahn
 berechnet ist. Im Reiter **SIMULATION** sind sie ausgeblendet, damit sie das
 Teil und den Fräser nicht verdecken.
@@ -720,6 +723,9 @@ nächsten Start sind sie wieder da.
   Reiter arbeitet an diesem Setup weiter. Das **+** hinter dem letzten
   Reiter legt das nächste Setup an: Das gefräste Teil wird das neue
   Rohteil. Das geht, sobald alle Bahnen des Setups berechnet sind.
+  Das **×** am letzten Reiter löscht dieses Setup nach einer Rückfrage.
+  Frühere Setups lassen sich erst löschen, wenn die späteren weg sind: Deren
+  Rohteil ist das, was das frühere übrig lässt.
 - **Ansicht** in der Mitte: das Modell in 3D.
 - **Statuszeile** unten: Hier meldet das Programm, was es getan hat.
 
@@ -1019,14 +1025,13 @@ nach der ersten Einspannung um:
 
 1. Berechne zuerst alle Bahnen der ersten Einspannung. Eine veraltete Bahn
    sperrt das Umspannen.
-2. Lege das neue Setup an. Es gibt zwei Wege:
-   - **+** hinter dem letzten Setup-Reiter im Browser: Es entsteht der
-     Reiter „Setup 2“. Das Teil bleibt zuerst so liegen wie bisher. Mit
-     **Seite auf Tisch** oder **±90°** legst du danach die Seite nach
-     unten, die unten liegen soll. Das Rohteil dreht dabei jedes Mal mit.
-   - **Umdrehen** im Reiter **PLANEN**, Bereich **Setup**: der schnelle Weg
-     für den häufigsten Fall. Das Teil wird um 180° um X gedreht, die
-     Unterseite liegt oben.
+2. Klicke im Browser auf das **+** hinter dem letzten Setup-Reiter. Es
+   entsteht der Reiter „Setup 2“. Das Teil bleibt zuerst so liegen wie
+   bisher.
+3. Lege das Teil anders hin: Klicke die Fläche an, die unten liegen soll,
+   und dann im Reiter **VORBEREITEN** auf **Seite auf Tisch**. Zum Umdrehen
+   ist das die Oberseite. **±90°** dreht das Teil auf dem Tisch. Das
+   Rohteil dreht dabei jedes Mal mit.
 
 Jedes Setup ist eine eigene Einspannung. Ein Klick auf seinen Reiter im
 Browser arbeitet an ihm weiter.
@@ -1207,6 +1212,12 @@ Klicke im Reiter PLANEN auf **Auto-Plan**. Der Plan legt zwei Operationen an:
   Der Fräser steht radial und fährt die Form in Ebenen ab.
 - **V-Carving abgewickelt** fräst die Schrift. Die Spitze des Fasenfräsers
   steht radial. Die Tiefe folgt der Breite der Buchstaben.
+
+Hat eine Schrift gerade Wände statt V-Flanken, plant Auto-Plan **Abwickeln**
+mit Schaftfräsern. Jeder Buchstabe bekommt den größten Schaftfräser, der
+durch alle seine Striche passt. Ist keiner schmal genug für alle Striche,
+nimmt der Plan den kleinsten, der eine Bahn hat, und ein Hinweis an der
+Operation sagt, dass schmale Stellen stehen bleiben.
 
 Die Statuszeile meldet außerdem:
 

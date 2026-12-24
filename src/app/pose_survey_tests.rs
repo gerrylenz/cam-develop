@@ -3516,10 +3516,15 @@ fn baluster_mounted() -> AppState {
 /// [`baluster_mounted`] with the stock's allowances at the ends (`z_neg`,
 /// `z_pos` of the round stock).
 fn baluster_mounted_with(z_neg: f64, z_pos: f64) -> AppState {
+    bar_mounted("testdata/baluster.step", z_neg, z_pos)
+}
+
+/// The bar of the STEP file `rel` clamped in the chuck of the rotary axis.
+fn bar_mounted(rel: &str, z_neg: f64, z_pos: f64) -> AppState {
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
     use crate::cam::stock_spec::{StockForm, StockSpec};
     let chuck = RotaryChuck { axis_height: 50.0, axis_cross: 0.0, face_pos: -395.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/baluster.step");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
     let mut s = load_with(&p, None, |s| {
         let lib = &mut s.cam.tool_library;
         lib.machine.spindle_mount = crate::cam::holder_catalog::SpindleMount::DirectEr20;
@@ -5816,5 +5821,47 @@ fn a_swapped_chuck_closes_its_jaws_onto_the_moved_stock() {
         let mesh = &s.scene.render_meshes[&s.cam.chuck_mesh_id_public().expect("chuck shown")];
         let low = mesh.vertices.iter().map(|v| v.z).fold(f64::INFINITY, f64::min);
         assert!(low > s.cam.table_top().z - 1e-6, "{name}: chuck above the table ({low:.1})");
+    }
+}
+
+/// 2026-12-24: letters round a bar („example“). The Auto-Plan took the end
+/// mill for the size of the letter, not for its strokes: none had a path.
+/// It takes the largest that gets through the strokes; where only a wider
+/// one is there the refusal names the width.
+#[test]
+fn wrapped_letters_take_a_tool_that_fits_their_strokes() {
+    use crate::cam::tool::ToolKind;
+    let run = |s: &mut AppState, cmd: &str| crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+    let mut s = bar_mounted("testdata/rundstab_example_helix.step", 2.0, 20.0);
+    let base = s.cam.tool_library.tools.iter().find(|t| t.kind == ToolKind::EndMill).expect("end mill").clone();
+    // (end mills, those taken for the 7 letters, how many leave narrow places)
+    let small = [2.0, 3.0, 4.0, 6.0, 8.0, 12.0];
+    for (dia, want, partly) in [
+        (&small[..], vec![2.0, 2.0, 2.0, 2.0, 2.0, 3.0, 4.0], 0),
+        (&small[2..], vec![4.0; 7], 6),
+        (&small[4..], vec![], 0),
+    ] {
+        s.cam.tool_library.tools = dia
+            .iter()
+            .enumerate()
+            .map(|(i, &d)| {
+                let mut t = base.clone();
+                (t.number, t.name, t.diameter, t.flute_length, t.overall_length) = (i as u32 + 1, format!("D{d}"), d, 3.0 * d, 50.0 + 2.0 * d);
+                (t.stickout, t.shank_diameter, t.corner_radius) = (0.0, 0.0, 0.0);
+                t
+            })
+            .collect();
+        run(&mut s, "plan.auto");
+        let planned = s.status.clone();
+        run(&mut s, "plan.toolpaths");
+        let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::Wrapping).collect();
+        let mut got: Vec<f64> = ops.iter().map(|o| s.cam.tools[&o.tool_id.unwrap()].diameter).collect();
+        got.sort_by(f64::total_cmp);
+        assert_eq!(got, want, "{dia:?}: {planned}");
+        assert!(ops.iter().all(|o| o.toolpath_id.is_some()), "{dia:?}: {}", s.status);
+        assert_eq!(ops.iter().filter(|o| o.strategy_notes.iter().any(|n| n.contains("bleiben stehen"))).count(), partly, "{dia:?}");
+        if want.is_empty() {
+            assert!(planned.contains("kein Schaftfräser bis Ø"), "{planned}");
+        }
     }
 }

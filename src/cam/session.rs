@@ -1104,8 +1104,10 @@ impl CamSession {
             wcs_origin: glam::DVec3::ZERO,
             show_wcs: true,
             safety_overlay: CamSafetyOverlay::default(),
-            show_keepouts: true,
-            show_material_islands: true,
+            // Off in a new installation (2026-12-24); the choice made in the
+            // setup is kept in the program settings.
+            show_keepouts: false,
+            show_material_islands: false,
             show_uncertain: true,
             collision_diagnostic: CamCollisionDiagnostic::default(),
             collision_diag_focus: 0,

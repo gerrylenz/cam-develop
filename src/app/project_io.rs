@@ -2,8 +2,8 @@
 //! the stored pose and put back at its stored place on the table before the
 //! plan (stored in table coordinates) is applied (project version 3).
 
-use crate::app::commands::FileDialogs;
-use crate::app::state::AppState;
+use crate::app::commands::{Answer, FileDialogs};
+use crate::app::state::{AppState, Question};
 use crate::cam::project::{CamProjectFile, WorkpiecePlacement, file_fingerprint, relative_path};
 use glam::{DMat4, DVec2};
 use std::path::{Path, PathBuf};
@@ -23,6 +23,9 @@ pub enum ProjectLoad {
     /// STEP re-import queued (`pending_reimport`); the application calls
     /// [`AppState::finish_project_load`] when it is done.
     Queued,
+    /// The user is asked in the program's window first
+    /// ([`AppState::answer_question`] goes on).
+    Asked,
     /// Nothing changed (status line set).
     Aborted,
 }
@@ -108,17 +111,30 @@ impl AppState {
         };
         match file_fingerprint(&step) {
             Ok((hash, size)) if hash == w.step_blake3 && size == w.step_size => {}
-            Ok(_) => {
-                if !dialogs.confirm(t!("project.step_changed_question")) {
+            Ok(_) => match dialogs.confirm(t!("project.step_changed_question")) {
+                Answer::Yes => {}
+                Answer::No => {
                     self.status = t!("project.load_aborted").into();
                     return ProjectLoad::Aborted;
                 }
-            }
+                Answer::Ask => {
+                    self.question = Some(Question::StepChanged { project: Box::new(project), project_path: project_path.to_path_buf(), step });
+                    return ProjectLoad::Asked;
+                }
+            },
             Err(err) => {
                 self.status = t!("project.step_unreadable", err = err);
                 return ProjectLoad::Aborted;
             }
         }
+        self.load_project_with(project_path, project, step)
+    }
+
+    /// [`Self::begin_project_load`] with the STEP file found and accepted.
+    pub(crate) fn load_project_with(&mut self, project_path: &Path, project: CamProjectFile, step: PathBuf) -> ProjectLoad {
+        let Some(w) = project.workpiece.clone() else {
+            return self.apply_loaded_project(project_path, project, None);
+        };
         let pose = pose_of(&w);
         let loaded = self.model_path().is_some_and(|p| same_file(&p, &step)) && same_pose(self.model_pose, pose);
         if loaded {
@@ -159,6 +175,7 @@ impl AppState {
     fn apply_loaded_project(&mut self, project_path: &Path, project: CamProjectFile, warning: Option<String>) -> ProjectLoad {
         let setup = crate::app::setup_presets::SetupPreset::values(self);
         let switched = self.clamping_switch.take();
+        let delete = std::mem::take(&mut self.clamping_delete);
         match self.cam.apply_project(&mut self.scene, &project) {
             Ok(()) => {
                 // A project file brings its clampings; a stored clamping
@@ -206,6 +223,7 @@ impl AppState {
                     None => self.cam_engine.clear(),
                 }
                 self.refresh_earlier_clampings();
+                self.cam.restore_path_data(&mut self.cam_engine, &mut self.scene);
                 // The torch over this part (its thickness).
                 if self.cam.is_plasma() {
                     if let Err(e) = crate::app::commands::ensure_torch(self) {
@@ -224,6 +242,9 @@ impl AppState {
                     Some(name) => t!("clamping.switched", name = name.clone()).into(),
                     None => t!("project.loaded", path = project_path.display()),
                 };
+                if delete && switched_to.is_some() {
+                    self.drop_last_clamping();
+                }
                 if n > 0 {
                     self.status.push_str(&t!("project.setup_safety_kept", n = n));
                 }
@@ -263,7 +284,7 @@ mod tests {
 
     /// Dialogs of a test: no file picked, a fixed answer, questions counted.
     struct Fake {
-        answer: bool,
+        answer: Answer,
         asked: usize,
         pick: Option<PathBuf>,
     }
@@ -286,13 +307,13 @@ mod tests {
         fn save_project(&mut self) -> Option<PathBuf> {
             None
         }
-        fn confirm(&mut self, _q: &str) -> bool {
+        fn confirm(&mut self, _q: &str) -> Answer {
             self.asked += 1;
             self.answer
         }
     }
-    fn fake(answer: bool) -> Fake {
-        Fake { answer, asked: 0, pick: None }
+    fn fake(answer: impl Into<Answer>) -> Fake {
+        Fake { answer: answer.into(), asked: 0, pick: None }
     }
 
     fn fresh() -> AppState {
@@ -516,6 +537,28 @@ mod tests {
         let mut yes = fake(true);
         assert_eq!(t.begin_project_load(&pp, changed, &mut yes), ProjectLoad::Queued);
         assert_eq!(yes.asked, 1);
+    }
+
+    /// The program itself asks in its window (2026-12-24, before a native
+    /// box that Linux did not show): nothing happens until the answer.
+    #[test]
+    fn a_changed_step_file_is_asked_in_the_window() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pp = tmp.path().join("p.camproj");
+        let s = open_step(&Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/box.step"));
+        let mut changed = s.project_for_save(&pp);
+        changed.workpiece.as_mut().unwrap().step_blake3 = "0".repeat(64);
+        for yes in [false, true] {
+            let mut t = fresh();
+            assert_eq!(t.begin_project_load(&pp, changed.clone(), &mut crate::app::commands::NativeDialogs), ProjectLoad::Asked);
+            assert!(t.question.is_some() && t.pending_reimport.is_none() && t.pending_project.is_none());
+            t.answer_question(yes);
+            assert!(t.question.is_none());
+            assert_eq!((t.pending_reimport.is_some(), t.pending_project.is_some()), (yes, yes), "{}", t.status);
+            if !yes {
+                assert_eq!(t.status, "Projekt laden abgebrochen");
+            }
+        }
     }
 
     /// The setup as it stands wins over the project's copies of safety,

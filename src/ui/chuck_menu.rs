@@ -239,10 +239,7 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
     if ui.button(t!("chuck_menu.mount_a")).clicked() {
         match crate::app::part_pose::mount_on_rotary_pose(state, state.mount_clamp_len, state.mount_flip) {
             Ok((change, mount)) => {
-                let mut d = crate::app::commands::NativeDialogs;
-                if state.request_repose(change, |q| crate::app::commands::FileDialogs::confirm(&mut d, q)) {
-                    state.pending_mount = Some(mount);
-                }
+                state.request_mount(change, mount, |_| crate::app::commands::Answer::Ask);
             }
             Err(e) => {
                 state.status = t!("chuck_menu.mount_a_status", e = &e);

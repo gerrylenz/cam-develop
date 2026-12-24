@@ -990,5 +990,22 @@ mod tests {
         let c = rotate_z_pose(&s, 1).unwrap();
         assert!(!s.request_repose(c, |_| false));
         assert!(s.pending_reimport.is_none() && s.status == "Umlegen abgebrochen");
+        // Asked in the program's window: waits for the answer; clamped in
+        // the chuck only with a „yes“.
+        use crate::app::commands::Answer;
+        let c = rotate_z_pose(&s, 1).unwrap();
+        use crate::cam::machine_kinematics::{RotaryChuck, RotaryMount};
+        let chuck = RotaryChuck { axis_height: 50.0, axis_cross: 0.0, face_pos: 0.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+        let mount = MountRequest {
+            mount: RotaryMount { chuck, axis: DVec3::X, clamp_len: 10.0, part_d: 20.0, base: DVec3::ZERO },
+            g54_origin: DVec3::ZERO,
+        };
+        for yes in [false, true] {
+            assert!(!s.request_mount(c.clone(), mount, |_| Answer::Ask));
+            assert!(s.question.is_some() && s.pending_reimport.is_none() && s.pending_mount.is_none());
+            s.answer_question(yes);
+            assert!(s.question.is_none());
+            assert_eq!((s.pending_reimport.is_some(), s.pending_mount.is_some()), (yes, yes), "{}", s.status);
+        }
     }
 }

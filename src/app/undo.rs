@@ -328,7 +328,7 @@ impl AppState {
         if self.history.hold || self.plan_requested || self.paths_requested {
             return Err(t!("commands.why.undo_busy"));
         }
-        if self.op_dialog_dirty() || self.tool_question.is_some() || self.template_dialog.is_some() || self.stock_dialog.is_some() || self.confirm_rerecognize {
+        if self.op_dialog_dirty() || self.tool_question.is_some() || self.question.is_some() || self.template_dialog.is_some() || self.stock_dialog.is_some() || self.confirm_rerecognize {
             return Err(t!("commands.why.undo_window_open"));
         }
         if step.state.context != self.plan_context() || self.history.place_now.is_some_and(|k| k != self.place_key()) {

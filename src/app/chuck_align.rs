@@ -87,7 +87,7 @@ fn set_chuck_and_axis(state: &mut AppState, c: RotaryChuck, u: DVec3) {
 
 /// Apply this frame's gizmo result (axis, offset since the drag start,
 /// finished). `fine`: Shift held (0.1 mm raster).
-pub fn apply_gizmo(state: &mut AppState, out: (usize, f64, bool), fine: bool, confirm: impl FnOnce(&str) -> bool) {
+pub fn apply_gizmo(state: &mut AppState, out: (usize, f64, bool), fine: bool) {
     use crate::viewport::move_gizmo as mg;
     let Some(current) = chuck_and_axis(state) else { return };
     let (start, u0) = *state.chuck_drag_start.get_or_insert(current);
@@ -125,9 +125,7 @@ pub fn apply_gizmo(state: &mut AppState, out: (usize, f64, bool), fine: bool, co
     // A clamped part goes with the chuck: clamped again at the new place.
     if let Some(m) = state.cam.rotary_mount {
         if let Ok((change, mount)) = crate::app::part_pose::mount_on_rotary_pose(state, m.clamp_len, state.mount_flip) {
-            if state.request_repose(change, confirm) {
-                state.pending_mount = Some(mount);
-            }
+            state.request_mount(change, mount, |_| crate::app::commands::Answer::Ask);
         }
     }
 }

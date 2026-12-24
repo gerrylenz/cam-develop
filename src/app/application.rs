@@ -1700,6 +1700,9 @@ impl CamApplication {
         // Another part: the clampings were of the one before.
         self.state.clampings.clear();
         self.state.active_clamping = 0;
+        self.state.confirm_delete_clamping = None;
+        self.state.clamping_delete = false;
+        self.state.question = None;
         self.state.cam.done_in_earlier_clamping.clear();
         self.start_import_posed(path, None, None);
     }
@@ -2607,9 +2610,7 @@ impl CamApplication {
                 }
                 if let Some(out) = self.state.viewport.gizmo_output.take() {
                     let fine = ctx.input(|i| i.modifiers.shift);
-                    crate::app::chuck_align::apply_gizmo(&mut self.state, out, fine, |q| {
-                        crate::app::commands::FileDialogs::confirm(&mut crate::app::commands::NativeDialogs, q)
-                    });
+                    crate::app::chuck_align::apply_gizmo(&mut self.state, out, fine);
                     ctx.request_repaint();
                 }
                 // A collision of the simulated tool: on top of the view.
@@ -2733,8 +2734,10 @@ impl CamApplication {
         );
         error_modal::show(ctx, &mut self.state);
         error_modal::show_rerecognize_confirm(ctx, &mut self.state);
+        error_modal::show_delete_setup_confirm(ctx, &mut self.state);
         error_modal::show_remove_model_confirm(ctx, &mut self.state);
         error_modal::show_tool_question(ctx, &mut self.state);
+        error_modal::show_question(ctx, &mut self.state);
         if let Some(thickness) = error_modal::show_dxf_import(ctx, &mut self.state) {
             if let Some(d) = self.state.dxf_import.take() {
                 if let Some(t) = thickness {

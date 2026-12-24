@@ -292,6 +292,43 @@ impl CamSession {
         self.path_origins.retain(|_, o| !outdated.contains(&o.op));
     }
 
+    /// A project (or a stored setup) was loaded: machining order, tool axis,
+    /// radius, flute length and cutter shape of its paths, as the generation
+    /// set them. The file holds only the paths, in no order; without this the
+    /// material simulation took a flat 5 mm radius cutter along +Z and only
+    /// the active path, and no further setup could be made (2026-12-24).
+    pub fn restore_path_data(&mut self, engine: &mut CamEngine, scene: &mut Scene) {
+        // The generation may refuse an operation after its path was made; a
+        // path that is there is described all the same.
+        let judged: Vec<_> = engine.operations.iter().map(|o| o.feasibility).collect();
+        for op in engine.operations.iter_mut().filter(|o| o.toolpath_id.is_some()) {
+            op.feasibility = FeasibilityStatus::Unknown;
+        }
+        let tools: Vec<_> = self.tools.values().cloned().collect();
+        let jobs = engine.toolpath_jobs(&tools, self.stock.as_ref());
+        for (op, was) in engine.operations.iter_mut().zip(judged) {
+            op.feasibility = was;
+        }
+        let mut order = Vec::new();
+        for job in jobs {
+            let Some(tid) = engine.operation(job.operation_id).and_then(|o| o.toolpath_id) else { continue };
+            if !self.toolpaths.contains_key(&tid) || order.contains(&tid) {
+                continue;
+            }
+            let radius = crate::cam::thread::removal_radius(&job).unwrap_or(job.tool.diameter * 0.5);
+            self.toolpath_frames.insert(tid, crate::cam::toolpath_gen::cut_frame_for_job(&job));
+            self.toolpath_tool_radius.insert(tid, radius);
+            self.toolpath_flute_length.insert(tid, job.tool.flute_length.max(0.0));
+            self.toolpath_removal_profile.insert(tid, RemovalProfile::from_tool(&job.tool));
+            order.push(tid);
+        }
+        if order.is_empty() {
+            return;
+        }
+        self.toolpath_playback_order = order;
+        self.paths_changed(scene);
+    }
+
     /// Takes the path out of every map, into [`Self::parked`] when it has an
     /// origin. The views are not rebuilt.
     pub(super) fn take_out(&mut self, scene: &mut Scene, tid: ToolpathId) {

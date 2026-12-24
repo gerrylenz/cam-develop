@@ -124,6 +124,79 @@ pub fn show_remove_model_confirm(ctx: &egui::Context, state: &mut AppState) {
     }
 }
 
+/// Confirmation before the „×“ of a setup tab deletes that setup.
+pub fn show_delete_setup_confirm(ctx: &egui::Context, state: &mut AppState) {
+    let Some(k) = state.confirm_delete_clamping else { return };
+    let Some(name) = state.clampings.get(k).map(|c| c.name.clone()) else {
+        state.confirm_delete_clamping = None;
+        return;
+    };
+    let n_ops = if k == state.active_clamping {
+        state.cam_engine.operations.len()
+    } else {
+        state.clampings[k].project.as_ref().and_then(|p| p.cam_plan.as_ref()).map_or(0, |p| p.operations.len())
+    };
+    let mut confirm = false;
+    let mut cancel = false;
+    egui::Window::new(t!("clamping.delete_title", name = name.clone()))
+        .id(egui::Id::new("delete_setup_confirm"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(t!("clamping.delete_body", n = n_ops));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if crate::ui::chrome::icon_button(ui, "delete", t!("clamping.delete_confirm")).clicked() {
+                    confirm = true;
+                }
+                if crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    if confirm {
+        if let Err(why) = state.delete_clamping(k) {
+            state.status = why;
+        }
+    } else if cancel {
+        state.confirm_delete_clamping = None;
+    }
+}
+
+/// The yes / no question of [`AppState::question`]. Esc and a click beside
+/// it count as „no“.
+pub fn show_question(ctx: &egui::Context, state: &mut AppState) {
+    use crate::app::state::Question;
+    let (title, body, yes) = match &state.question {
+        Some(Question::Repose { .. }) => (t!("state.repose_title"), t!("state.repose_confirm"), t!("state.repose_yes")),
+        Some(Question::StepChanged { .. }) => (t!("project.step_changed_title"), t!("project.step_changed_question"), t!("project.step_changed_yes")),
+        None => return,
+    };
+    let mut answer = None;
+    let modal = egui::Modal::new(egui::Id::new("yes_no_question")).show(ctx, |ui| {
+        ui.set_max_width(460.0);
+        ui.heading(title);
+        ui.add_space(6.0);
+        ui.label(body);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if crate::ui::chrome::icon_button(ui, "warning", yes).clicked() {
+                answer = Some(true);
+            }
+            if crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked() {
+                answer = Some(false);
+            }
+        });
+    });
+    if answer.is_none() && modal.should_close() {
+        answer = Some(false);
+    }
+    if let Some(yes) = answer {
+        state.answer_question(yes);
+    }
+}
+
 /// Operations whose tool does not fit their feature: cut them all the same?
 pub fn show_tool_question(ctx: &egui::Context, state: &mut AppState) {
     use crate::app::state::ToolAnswer;

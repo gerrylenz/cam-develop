@@ -40,8 +40,24 @@ pub trait FileDialogs {
     fn pick_project(&mut self) -> Option<PathBuf>;
     fn save_project(&mut self) -> Option<PathBuf>;
     /// Yes / no question (tests and scripted runs: yes).
-    fn confirm(&mut self, _question: &str) -> bool {
-        true
+    fn confirm(&mut self, _question: &str) -> Answer {
+        Answer::Yes
+    }
+}
+
+/// Answer to a yes / no question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    /// Asked in the program's window (`AppState::question`); the action goes
+    /// on in `AppState::answer_question`.
+    Ask,
+}
+
+impl From<bool> for Answer {
+    fn from(yes: bool) -> Self {
+        if yes { Answer::Yes } else { Answer::No }
     }
 }
 
@@ -55,13 +71,10 @@ impl FileDialogs for NativeDialogs {
     fn pick_model(&mut self) -> Option<PathBuf> {
         crate::ui::dialogs::pick_model_file()
     }
-    fn confirm(&mut self, question: &str) -> bool {
-        crate::ui::dialogs::message_dialog()
-            .set_title("cam-develop")
-            .set_description(question)
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show()
-            == rfd::MessageDialogResult::Yes
+    /// No native message box: on Linux it needs `zenity`; without it the
+    /// question was never shown and counted as „no“ (2026-12-24).
+    fn confirm(&mut self, _question: &str) -> Answer {
+        Answer::Ask
     }
     fn pick_toolpath(&mut self) -> Option<PathBuf> {
         crate::ui::dialogs::pick_toolpath_file()
@@ -452,9 +465,7 @@ fn r_part_mount_rotary(state: &mut AppState, ctx: &mut CommandCtx) {
     match crate::app::part_pose::mount_on_rotary_pose(state, state.mount_clamp_len, state.mount_flip) {
         Ok((change, mount)) => {
             let dialogs = &mut ctx.dialogs;
-            if state.request_repose(change, |q| dialogs.confirm(q)) {
-                state.pending_mount = Some(mount);
-            }
+            state.request_mount(change, mount, |q| dialogs.confirm(q));
         }
         // Visible: the status line alone was overlooked („nichts passiert“).
         Err(e) => {

@@ -55,15 +55,6 @@ pub fn file_dialog() -> rfd::FileDialog {
     }
 }
 
-/// A native message box in front of the program's window.
-pub fn message_dialog() -> rfd::MessageDialog {
-    let d = rfd::MessageDialog::new();
-    match PARENT.get() {
-        Some(p) => d.set_parent(&p),
-        None => d,
-    }
-}
-
 /// Native file picker for STEP (.step / .stp / uppercase).
 pub fn pick_step_file() -> Option<PathBuf> {
     file_dialog()

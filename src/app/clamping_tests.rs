@@ -53,8 +53,9 @@ fn moves(p: &str) -> Vec<String> {
 }
 
 /// What the application does for a queued import (and a queued project).
+#[track_caller]
 fn run_queued_import(s: &mut AppState) {
-    let (path, pose, _) = s.pending_reimport.take().expect("queued import");
+    let (path, pose, _) = s.pending_reimport.take().unwrap_or_else(|| panic!("no queued import: {}", s.status));
     let pose = (pose != DMat4::IDENTITY).then_some(pose);
     let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, pose).expect("import");
     s.last_path = Some(path);
@@ -874,4 +875,108 @@ fn stock_clearing_finishes_floor_and_wall_when_asked() {
     assert!(behind(f64::MIN, top - 0.01) < 0.05, "behind the wall by {:.2} mm", behind(f64::MIN, top - 0.01));
     // In the allowance on top of the part the acute corner is cut less exactly.
     assert!(behind(top - 0.01, f64::MAX) < 1.5, "behind the wall by {:.2} mm above the part", behind(top - 0.01, f64::MAX));
+}
+
+/// „×“ on the last setup tab (2026-12-24): asked first, then the setup goes
+/// and the one before is worked on with its plan and paths; an earlier one
+/// cannot go while a later one stands on its stock.
+#[test]
+fn the_last_setup_is_deleted_and_the_one_before_is_back() {
+    use crate::ui::model_tree::{TabPick, apply_tab_pick, setup_tabs};
+    let dir = tempfile::tempdir().unwrap();
+    let p = two_sided_plate(dir.path());
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    s.last_path = Some(p);
+    s.apply_import(doc, scene, None);
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    let plan = |s: &AppState| s.cam_engine.operations.iter().map(|o| (o.id, o.name.clone(), o.toolpath_id.is_some())).collect::<Vec<_>>();
+    let (first, stock) = (plan(&s), s.cam.stock.as_ref().unwrap().aabb);
+    let left = format!("{:?}", s.cam.finished_stock().unwrap());
+    assert!(first.iter().any(|o| o.2));
+    // Alone it cannot go.
+    assert!(s.delete_clamping(0).is_err());
+    // Worked on, the part turned over: back to the one before.
+    run(&mut s, "clamping.turn_over");
+    // Not while its part is still loaded.
+    assert!(s.delete_clamping_blocked(1).is_some());
+    run_queued_import(&mut s);
+    apply_tab_pick(&mut s, TabPick::DeleteSetup(0));
+    assert_eq!(s.confirm_delete_clamping, None, "Setup 1 under Setup 2: {}", s.status);
+    apply_tab_pick(&mut s, TabPick::DeleteSetup(1));
+    assert_eq!((s.confirm_delete_clamping, s.clampings.len()), (Some(1), 2), "asked first");
+    s.delete_clamping(1).unwrap();
+    run_queued_import(&mut s);
+    assert_eq!(setup_tabs(&s), (vec!["Setup 1".to_string()], 0));
+    assert!(s.clampings.is_empty() && !s.clamping_delete && s.confirm_delete_clamping.is_none());
+    assert_eq!(plan(&s), first);
+    assert_eq!(s.cam.stock.as_ref().unwrap().aabb, stock);
+    assert!(s.cam.outdated_ops.is_empty(), "{:?}", s.cam.outdated_ops);
+    assert!(s.status.contains("gelöscht"), "{}", s.status);
+    // The next setup starts from the same stock as before.
+    assert_eq!(format!("{:?}", s.cam.finished_stock().unwrap()), left);
+    // The part lying the same: done at once, nothing to load.
+    run(&mut s, "clamping.add");
+    run_queued_import(&mut s);
+    s.delete_clamping(1).unwrap();
+    assert!(s.pending_reimport.is_none() && s.clampings.is_empty());
+    assert_eq!(plan(&s), first);
+    // Not worked on: only the tab goes; the next one is Setup 2 again.
+    run(&mut s, "clamping.add");
+    run_queued_import(&mut s);
+    apply_tab_pick(&mut s, TabPick::Setup(0));
+    assert_eq!(setup_tabs(&s).1, 0);
+    s.delete_clamping(1).unwrap();
+    assert!(s.clampings.is_empty());
+    assert_eq!(plan(&s), first);
+    run(&mut s, "clamping.add");
+    run_queued_import(&mut s);
+    assert_eq!(setup_tabs(&s), (vec!["Setup 1".to_string(), "Setup 2".to_string()], 1));
+}
+
+/// A loaded project (2026-12-24): its paths have the machining order, tool
+/// axis, radius, flute length and cutter shape they were generated with. All
+/// of it was lost: the simulation cut with a flat Ø10 along +Z and no
+/// further setup could be made.
+#[test]
+fn loaded_paths_have_their_order_and_tools() {
+    for rel in ["testdata/feature_gallery.step", "testdata/fig8.step"] {
+        let s = planned(rel);
+        let data = |s: &AppState| {
+            let mut ops: Vec<_> = s.cam.toolpath_playback_order().to_vec();
+            assert!(!ops.is_empty());
+            ops.retain(|t| s.cam.toolpaths.contains_key(t));
+            ops.into_iter()
+                .map(|t| {
+                    let c = &s.cam;
+                    // The axis only: the frame's origin (where the grid of
+                    // the simulation lies) may differ at an open pocket.
+                    let z = c.toolpath_cut_frame(t).unwrap().z;
+                    let axis = [z.x, z.y, z.z].map(|v| (v * 1e9).round() as i64);
+                    format!("{t:?} {axis:?} {:?} {:?} {:?}", c.toolpath_radius(t), c.toolpath_flute_length_of(t), c.toolpath_removal_profile_of(t))
+                })
+                .collect::<Vec<_>>()
+        };
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/geladen.camproj");
+        let text = serde_json::to_string(&s.project_for_save(&file)).unwrap();
+        let mut t = AppState::new();
+        t.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        let mut d = Headless(PathBuf::new());
+        if t.begin_project_load(&file, serde_json::from_str(&text).unwrap(), &mut d) == ProjectLoad::Queued {
+            run_queued_import(&mut t);
+        }
+        assert_eq!(data(&t), data(&s), "{rel}");
+        // The same material left (the axes differ in the last bit).
+        let cols = |s: &AppState| match s.cam.finished_stock().unwrap().shape {
+            StockShape::Columns { nx, ny, cols, .. } => (nx, ny, cols),
+            o => panic!("{o:?}"),
+        };
+        let ((nx, ny, a), (mx, my, b)) = (cols(&t), cols(&s));
+        assert_eq!((nx, ny), (mx, my), "{rel}");
+        let same = |a: &Vec<[f64; 2]>, b: &Vec<[f64; 2]>| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9);
+        assert_eq!(a.iter().zip(&b).filter(|(a, b)| !same(a, b)).count(), 0, "{rel}");
+    }
 }

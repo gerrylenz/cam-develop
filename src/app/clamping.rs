@@ -296,6 +296,51 @@ impl AppState {
             }
         }
         self.clamping_switch = None;
+        self.clamping_delete = false;
+    }
+
+    /// Why clamping `k` cannot be deleted now (`None`: it can). Only the
+    /// last one: the stock of each is what the one before leaves, a later
+    /// one would count on stock milled away that still stands.
+    pub fn delete_clamping_blocked(&self, k: usize) -> Option<&'static str> {
+        if self.clampings.len() < 2 || k >= self.clampings.len() {
+            return Some(t!("clamping.no_such"));
+        }
+        if k + 1 != self.clampings.len() {
+            return Some(t!("clamping.delete_last_first"));
+        }
+        // An import under way belongs to a new clamping or a switch.
+        let busy = self.pending_reimport.is_some() || self.pending_project.is_some() || self.clamping_switch.is_some() || self.pending_turned_stock.is_some();
+        busy.then(|| t!("clamping.delete_busy"))
+    }
+
+    /// Delete the last clamping `k` with its plan. Worked on, the one before
+    /// is loaded first; where that fails nothing is deleted.
+    pub fn delete_clamping(&mut self, k: usize) -> Result<(), String> {
+        self.confirm_delete_clamping = None;
+        if let Some(why) = self.delete_clamping_blocked(k) {
+            return Err(why.into());
+        }
+        if k != self.active_clamping {
+            self.drop_last_clamping();
+            return Ok(());
+        }
+        self.clamping_delete = true;
+        let done = self.switch_clamping(k - 1);
+        if done.is_err() {
+            self.clamping_delete = false;
+        }
+        done.map(|_| ())
+    }
+
+    /// The last clamping goes; a single one left is the project itself.
+    pub(crate) fn drop_last_clamping(&mut self) {
+        let Some(gone) = self.clampings.pop() else { return };
+        if self.clampings.len() < 2 {
+            self.clampings.clear();
+            self.active_clamping = 0;
+        }
+        self.status = t!("clamping.deleted", name = gone.name);
     }
 
     /// The session-only state of the clamping worked on.

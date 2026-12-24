@@ -1185,10 +1185,13 @@ fn feature_label(f: &crate::cam::feature::CamFeature) -> String {
 
 /// Measures of the tab row, drawn as the tabs of a web browser (2026-12-24).
 const TAB_H: f32 = 27.0;
-const TAB_PAD: f32 = 7.0;
+const TAB_PAD: f32 = 5.0;
 const TAB_ICON: f32 = 14.0;
 const TAB_ICON_GAP: f32 = 5.0;
 const TAB_GAP: f32 = 1.0;
+/// The „×“ of the last setup tab, with the space before it.
+const TAB_CLOSE: f32 = 16.0;
+const TAB_PLUS_W: f32 = 23.0;
 /// Width over which a label that does not fit fades out.
 const TAB_FADE: f32 = 16.0;
 
@@ -1198,15 +1201,31 @@ fn tab_label(ui: &egui::Ui, label: &str) -> std::sync::Arc<egui::Galley> {
 }
 
 /// One tab of the browser row: icon and label, on a rounded field when
-/// active or under the pointer.
-fn tab_button(ui: &mut egui::Ui, icon: &'static str, label: &str, active: bool, width: f32) -> egui::Response {
+/// active or under the pointer. With `close` a „×“ at its right end; returns
+/// the response of the tab and that of the „×“.
+fn tab_button(
+    ui: &mut egui::Ui,
+    icon: &'static str,
+    label: &str,
+    active: bool,
+    width: f32,
+    close: bool,
+) -> (egui::Response, Option<egui::Response>) {
     let t = crate::ui::theme::tokens();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, TAB_H), egui::Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label));
+    // After the tab, so a click on it is not one on the tab.
+    let x_resp = close.then(|| {
+        let at = egui::pos2(rect.right() - TAB_PAD - 0.5 * (TAB_CLOSE - 2.0), rect.center().y);
+        let r = ui.interact(egui::Rect::from_center_size(at, egui::Vec2::splat(TAB_CLOSE)), resp.id.with("close"), egui::Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "×"));
+        r
+    });
     if !ui.is_rect_visible(rect) {
-        return resp;
+        return (resp, x_resp);
     }
-    let fill = match (active, resp.hovered()) {
+    let over_x = x_resp.as_ref().is_some_and(|x| x.hovered());
+    let fill = match (active, resp.hovered() || over_x) {
         (true, _) => t.border,
         (false, true) => t.hover,
         (false, false) => t.panel,
@@ -1220,7 +1239,7 @@ fn tab_button(ui: &mut egui::Ui, icon: &'static str, label: &str, active: bool, 
     crate::ui::svg_icons::paint(painter, icon_rect, icon, if active { 1.0 } else { 0.7 });
     let galley = tab_label(ui, label);
     let left = icon_rect.right() + TAB_ICON_GAP;
-    let right = rect.right() - TAB_PAD;
+    let right = rect.right() - TAB_PAD - if close { TAB_CLOSE } else { 0.0 };
     let color = if active { t.text } else { t.text_dim };
     let cut = galley.size().x > right - left + 0.5;
     let clip = egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2(if cut { right } else { rect.right() }, rect.bottom()));
@@ -1238,7 +1257,16 @@ fn tab_button(ui: &mut egui::Ui, icon: &'static str, label: &str, active: bool, 
         mesh.add_triangle(2, 1, 3);
         clipped.add(egui::Shape::mesh(mesh));
     }
-    resp
+    if let Some(x) = &x_resp {
+        if over_x {
+            painter.rect_filled(x.rect, egui::CornerRadius::same(5), t.text_dim.gamma_multiply(0.35));
+        }
+        let stroke = egui::Stroke::new(1.3_f32, if active || over_x { t.text } else { t.text_dim });
+        let (c, d) = (x.rect.center(), 3.5);
+        painter.line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], stroke);
+        painter.line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], stroke);
+    }
+    (resp, x_resp)
 }
 
 /// Short upright line between two tabs.
@@ -1262,6 +1290,8 @@ pub(crate) enum TabPick {
     Setup(usize),
     /// „+“: a new clamping.
     NewSetup,
+    /// „×“ of the last clamping (its index): ask, then delete it.
+    DeleteSetup(usize),
 }
 
 /// Names of the setup tabs (one per clamping: „Setup 1“ while there is
@@ -1301,7 +1331,13 @@ fn draw_tab_row(ui: &mut egui::Ui, names: &[String], on: Option<usize>, why_not:
         ui.spacing_mut().item_spacing.x = TAB_GAP;
         for (i, (icon, label, on, what)) in tabs.iter().enumerate() {
             let wide = (2.0 * TAB_PAD + TAB_ICON + TAB_ICON_GAP + tab_label(ui, label).size().x).ceil() + 1.0;
-            let mut resp = tab_button(ui, icon, label, *on, wide.min(room));
+            // Only the last setup can go: the later ones stand on its stock.
+            let close = names.len() > 1 && *what == TabPick::Setup(names.len() - 1);
+            let wide = wide + if close { TAB_CLOSE } else { 0.0 };
+            let (mut resp, x) = tab_button(ui, icon, label, *on, wide.min(room), close);
+            if x.is_some_and(|x| x.on_hover_text(t!("clamping.delete_tip", name = label.clone())).clicked()) {
+                pick = Some(TabPick::DeleteSetup(names.len() - 1));
+            }
             if wide > room {
                 resp = resp.on_hover_text(label);
             }
@@ -1316,7 +1352,7 @@ fn draw_tab_row(ui: &mut egui::Ui, names: &[String], on: Option<usize>, why_not:
         }
         let t = crate::ui::theme::tokens();
         let sense = if why_not.is_none() { egui::Sense::click() } else { egui::Sense::hover() };
-        let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(TAB_H), sense);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(TAB_PLUS_W, TAB_H), sense);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, why_not.is_none(), "+"));
         if resp.hovered() && why_not.is_none() {
             ui.painter().rect_filled(rect, egui::CornerRadius::same(7), t.hover);
@@ -1340,6 +1376,10 @@ pub(crate) fn apply_tab_pick(state: &mut AppState, pick: TabPick) {
     use crate::app::state::BrowserTab;
     match pick {
         TabPick::Model => state.browser_tab = BrowserTab::Modell,
+        TabPick::DeleteSetup(k) => match state.delete_clamping_blocked(k) {
+            None => state.confirm_delete_clamping = Some(k),
+            Some(why) => state.status = why.into(),
+        },
         TabPick::Setup(k) => {
             state.browser_tab = BrowserTab::Setup;
             let (names, active) = setup_tabs(state);

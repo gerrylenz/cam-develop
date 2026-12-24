@@ -361,4 +361,17 @@ mod tests {
         assert!(!next.cam.show_work_envelope && !next.cam.work_envelope_enabled);
         assert_ne!(next.cam.tool_library.machine.name, "nicht hier");
     }
+
+    /// A new installation shows neither keep-outs nor islands (2026-12-24);
+    /// what the user switched on is kept over the next start.
+    #[test]
+    fn keepouts_and_islands_are_off_until_switched_on() {
+        let mut s = AppState::new();
+        assert!(!s.cam.show_keepouts && !s.cam.show_material_islands && s.cam.show_uncertain);
+        s.cam.show_keepouts = true;
+        let kept = SetupPreset::values(&s);
+        let mut next = AppState::new();
+        kept.apply_values(&mut next);
+        assert!(next.cam.show_keepouts && !next.cam.show_material_islands);
+    }
 }

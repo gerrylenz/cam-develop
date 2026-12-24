@@ -440,6 +440,53 @@ fn layer_outline(rings: &[Vec<P>], full_round: bool, rho: f64, overlap: f64, sea
     crate::cam::toolpath_gen::adaptive::intersect(&merged, &band)
 }
 
+/// How a tool fits the outline of a wrapped feature at its floor (the
+/// narrowest layer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WrapFit {
+    /// Nowhere: no path.
+    No,
+    /// Wide places only: narrow strokes stay uncut.
+    Part,
+    /// Everywhere but the inner corners.
+    All,
+}
+
+/// Whether a tool of radius `r` gets into the outline of `job` and through
+/// all its strokes. The outline's size says nothing about that: a letter
+/// 9 mm wide has strokes of 2 mm (2026-12-24).
+pub fn wrap_fit(job: &WrapJob, r: f64) -> WrapFit {
+    use crate::cam::toolpath_gen::adaptive::{difference, offset};
+    /// What stays is a stroke, no corner, when a circle of this share of
+    /// the tool radius goes into it (a corner of 40° still counts as one) …
+    const STROKE: f64 = 0.45;
+    /// … or when it is more than this share of the outline.
+    const LEFT: f64 = 0.15;
+    /// A tool as wide as the groove fits it.
+    const SLACK: f64 = 0.98;
+    let Ok(rings) = rings_on_axis(&job.geom, &job.axis) else { return WrapFit::No };
+    let outline = layer_outline(&rings, job.geom.full_round, job.geom.floor_radius, 0.5 * r, phi_window_of_limits(job.limits_deg).map(|w| w.0));
+    if layer_chains(&outline, r, r).is_empty() {
+        return WrapFit::No;
+    }
+    let area = |x: &[Vec<P>]| x.iter().map(|r| ring_area(r)).sum::<f64>().abs();
+    // Rings merged and oriented as the difference gives them.
+    let whole = offset(&outline, 0.0, true);
+    let reached = offset(&offset(&whole, -SLACK * r, true), SLACK * r, true);
+    let left = difference(&whole, &reached);
+    let stroke = offset(&left, -STROKE * r, true).iter().any(|x| x.len() >= 3 && ring_area(x).abs() > 1e-6);
+    if stroke || area(&left) > LEFT * area(&whole) { WrapFit::Part } else { WrapFit::All }
+}
+
+/// The widest place of the outline of `job` at its floor [mm]: no wider
+/// tool has a path there.
+pub fn widest_stroke(job: &WrapJob) -> f64 {
+    use crate::cam::toolpath_gen::engraving::{axis_distances, characters};
+    let Ok(rings) = rings_on_axis(&job.geom, &job.axis) else { return 0.0 };
+    let outline = layer_outline(&rings, job.geom.full_round, job.geom.floor_radius, 0.0, None);
+    2.0 * characters(&outline).iter().flat_map(|c| axis_distances(c)).fold(0.0, f64::max)
+}
+
 /// Cut chains of one layer in (u, v): every character's centre line and,
 /// when the tool is narrower, rings at r, r + ae, … inside the outline.
 fn layer_chains(outline: &[Vec<P>], r: f64, ae: f64) -> Vec<Vec<P>> {

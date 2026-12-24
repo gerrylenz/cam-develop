@@ -1017,7 +1017,8 @@ impl CamEngine {
             }
         } else if matches!(strategy, OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::WrappedVCarving) {
             // Abwickeln: about the machine's rotary axis, with the largest
-            // end mill that fits the narrowest width and reaches the depth;
+            // end mill that gets through every stroke of the outline and
+            // reaches the depth (none does: the smallest with a path);
             // V-Carving abgewickelt: the pointed tool the flat V-Carving
             // would take (full depth, engraving point, finer tip).
             let setup = self.selected_setup;
@@ -1051,6 +1052,12 @@ impl CamEngine {
                 let span = stock.map(|s| stock_along(s, &job.axis));
                 let room = crate::cam::holder_room::Obstacles::new(&job, self.chuck_outline.as_ref(), span, crate::cam::holder_room::outline_span(&job));
                 let held = |t: &CuttingToolSpec| room.cleared_by(t, &crate::cam::holder_room::mantle_tips(&job, 0.5 * t.diameter, span));
+                use crate::cam::wrap::WrapFit;
+                let mut fits: std::collections::HashMap<u64, WrapFit> = Default::default();
+                let mut fit = |t: &CuttingToolSpec| match strategy {
+                    OperationKind::Wrapping => *fits.entry(t.diameter.to_bits()).or_insert_with(|| crate::cam::wrap::wrap_fit(&job, 0.5 * t.diameter)),
+                    _ => WrapFit::All,
+                };
                 let tool = if strategy == OperationKind::WrappedVCarving {
                     // Flanks read from a mesh: the angle nearest to theirs
                     // (the V cut as it is) among those reaching the depth.
@@ -1074,27 +1081,37 @@ impl CamEngine {
                         .iter()
                         .filter(|t| t.kind.normalize(t.corner_radius) == crate::cam::tool::ToolKind::EndMill)
                         .filter(|t| t.diameter <= width + 1e-6 && t.reach_depth() + 1e-6 >= depth)
-                        .map(|t| (t, held(t)))
+                        .map(|t| (t, held(t), fit(t)))
+                        .filter(|(.., f)| *f != WrapFit::No)
                         // One whose holder passes chuck and stock first; same Ø:
                         // the lowest T number.
-                        .max_by(|(a, ha), (b, hb)| ha.cmp(hb).then(a.diameter.total_cmp(&b.diameter)).then(b.id.0.cmp(&a.id.0)))
+                        .max_by(|(a, ha, fa), (b, hb, fb)| {
+                            let wide = a.diameter.total_cmp(&b.diameter);
+                            let wide = if *fa == WrapFit::Part { wide.reverse() } else { wide };
+                            ha.cmp(hb).then(fa.cmp(fb)).then(wide).then(b.id.0.cmp(&a.id.0))
+                        })
+                        .map(|(t, h, _)| (t, h))
                 };
                 let Some((tool, held)) = tool else {
                     let why = if strategy == OperationKind::WrappedVCarving {
                         t!("wrap.no_vcarve_tool").to_string()
                     } else {
-                        t!("wrap.no_tool", w = format!("{width:.1}"), depth = format!("{depth:.1}"))
+                        // Rounded down: a tool of that Ø has a path.
+                        let w = if strategy == OperationKind::Wrapping { width.min(crate::cam::wrap::widest_stroke(&job)) } else { width };
+                        t!("wrap.no_tool", w = format!("{:.1}", (w * 10.0 + 1e-6).floor() / 10.0), depth = format!("{depth:.1}"))
                     };
                     refused.push(format!("{}: {why}", feat.name));
                     continue;
                 };
                 let tid = tool.id;
                 let tight = (!held).then(|| t!("wrap.holder_tight", tool = tool.name));
+                let partly = (fit(tool) == WrapFit::Part).then(|| t!("wrap.partly", d = format!("{:.1}", tool.diameter)));
                 let oid = self.add_operation(fid, strategy, Some(tid), setup);
                 // The spindle axis: the rotary axis turns each point under it.
                 if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
                     op.approach = up.normalize();
                     op.strategy_notes.extend(tight);
+                    op.strategy_notes.extend(partly);
                 }
                 created += 1;
             }

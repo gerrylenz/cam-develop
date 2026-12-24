@@ -487,7 +487,7 @@ pub const HELP_MENU: &[&str] = &["app.search", "help.shortcuts", "help.update", 
 /// M52 — commands deliberately reachable only via the command search
 /// (S / Strg+K), not from the ribbon.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const SEARCH_ONLY: &[&str] = &["feature.recognize", "stock.from_model", "plan.auto", "machine.chuck_align", "setup.add"];
+pub const SEARCH_ONLY: &[&str] = &["feature.recognize", "stock.from_model", "plan.auto", "machine.chuck_align", "setup.add", "clamping.turn_over"];
 
 /// M51 — the view-orientation section of the „Ansicht“ tab is drawn as one
 /// drop-down tile (button size) instead of one tile per orientation.
@@ -703,10 +703,10 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
             ("toolbar.section.milling_4axis", &["strat.side_face", "strat.mantle", "strat.turning", "strat.round_mesh", "strat.wrap", "strat.wrap_vcarve"]),
             ("toolbar.section.holes", &["strat.center", "strat.drill", "strat.ream", "strat.thread", "strat.tap"]),
             ("toolbar.section.edges", &["strat.chamfer", "engrave.template", "strat.engrave", "strat.vcarve"]),
-            // Adding and removing operations and setups: far right
-            // (2026-12-18), "Bahnen" is the first tile.
+            // Adding and removing operations: far right (2026-12-18),
+            // "Bahnen" is the first tile. Setups: „+“ and „×“ at their tabs
+            // in the browser (2026-12-24).
             ("toolbar.section.operation", &["op.add", "op.remove"]),
-            ("toolbar.section.setup", &["clamping.turn_over"]),
         ],
         RibbonTab::Pruefen => &[
             ("toolbar.section.feasibility", &["plan.validate", "findings.toggle"]),
