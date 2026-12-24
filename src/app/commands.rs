@@ -658,6 +658,12 @@ pub(crate) fn stop_playback_off_simulation(s: &mut AppState) {
     }
 }
 
+/// Blocked regions, islands and uncertain regions are drawn in every tab but
+/// Simulation: there they would hide the part and the cutter.
+pub(crate) fn safety_regions_in_view(s: &AppState) -> bool {
+    s.ribbon_tab != crate::app::state::RibbonTab::Simulation
+}
+
 fn r_sim_play_pause(s: &mut AppState, _: &mut CommandCtx) {
     if s.cam.playback.playing {
         pause_playback(s);

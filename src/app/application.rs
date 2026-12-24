@@ -2245,6 +2245,7 @@ impl CamApplication {
     fn frame_playback(&mut self, ctx: &egui::Context) {
         // Leaving the Simulation tab stops a running playback.
         crate::app::commands::stop_playback_off_simulation(&mut self.state);
+        self.state.cam.sync_safety_overlay(&self.state.cam_engine);
         // Playback dt from wall clock — egui stable_dt is often 0 when we only
         // `request_repaint()` (tool then never advances; scrub still works).
         let now = Instant::now();
@@ -2547,6 +2548,11 @@ impl CamApplication {
                     feature_dim_label.as_deref(),
                 );
                 overlay_opts.wcs_nodes = &wcs_nodes;
+                if !crate::app::commands::safety_regions_in_view(&self.state) {
+                    overlay_opts.show_keepouts = false;
+                    overlay_opts.show_material_islands = false;
+                    overlay_opts.show_uncertain = false;
+                }
                 // Rest material is drawn in the Simulation tab only. The switch
                 // and the session's visibility stay as they are; the mesh is
                 // just left out of this frame (render, picking, framing).

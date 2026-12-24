@@ -267,14 +267,19 @@ pub(crate) fn keepouts_xy_frame_bands(job: &ToolpathJobSpec, frame: &CutFrame) -
             let h = if crate::i18n::contains_key(&poly.name, crate::cam::validation::INNER_CONTOUR_KEY) { f64::INFINITY } else { known_height(poly.height) };
             // The part beside a chosen face: what stands on it belongs to
             // the neighbours, not to that face.
-            let h = if beside_the_face(job, frame, &local) { f64::INFINITY } else { h };
+            let beside = beside_the_face(job, frame, &local);
+            let h = if beside { f64::INFINITY } else { h };
             let bottom = poly.bottom.unwrap_or(f64::NEG_INFINITY);
             // 3D-Schruppen: the terraces grown round (exactly terrace ⊕ R).
             // Mitred, the acute corners where a terrace is cut at a hole
             // ([`super::rough3d`]) and its narrow notches ran out in spikes and
             // self-crossing loops past it, which the clearing could not get
             // around (2026-12-09).
-            let kos = if job.operation_kind == OperationKind::ThreeDRoughing {
+            // The part beside a chosen face too: its thin wall footprints ended
+            // in squares that stood in the way past the end of the wall.
+            // Not for the layers of Planfräsen, checked against its mitred ones.
+            let round = beside && job.face_pattern != crate::cam::operations::FacePattern::Trochoidal;
+            let kos = if round || job.operation_kind == OperationKind::ThreeDRoughing {
                 polygon_keepouts_round(&local, grow)
             } else {
                 polygon_keepouts_from_local(&local, grow)

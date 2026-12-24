@@ -341,6 +341,8 @@ pub(crate) fn face_milling(
             Some(rj) if !keepouts_xy(rj, b).is_empty() => {
                 let mut rj = rj.clone();
                 rj.face_rough_job = None;
+                // Marks the layers of Planfräsen, as above (mitred keep-outs).
+                rj.face_pattern = FacePattern::Trochoidal;
                 rj.depth = 0.0;
                 rj.floor_allowance = (rough_end - z_final).max(0.0);
                 rj.finish = FinishPasses::default();
@@ -1232,14 +1234,54 @@ pub(crate) fn off_the_neighbours(job: &ToolpathJobSpec, frame: &super::CutFrame,
         }
         ring
     };
-    let face = ad::offset(&[ccw(super::keepout::face_outline(job, frame))], r, true);
+    let outline = ccw(super::keepout::face_outline(job, frame));
+    let face = ad::offset(std::slice::from_ref(&outline), r, true);
     let skin = ad::intersect(&[ccw(stock)], &ad::offset(&neighbours, 2.0 * r, true));
+    // Behind a wall of the face, past its ends: the side of the neighbour. The
+    // path hooked round the corner there, cutting nothing.
+    let dir = |i: usize| -> (f64, f64, f64) {
+        let (a, c) = (outline[i], outline[(i + 1) % outline.len()]);
+        let l = (c.0 - a.0).hypot(c.1 - a.1).max(1e-9);
+        ((c.0 - a.0) / l, (c.1 - a.1) / l, l)
+    };
+    // The outline turns into the face there (counter-clockwise, over 17°).
+    let corner = |i: usize, k: usize| {
+        let (a, c) = (dir(i), dir(k));
+        a.0 * c.1 - a.1 * c.0 > 0.3
+    };
+    let (mut behind, mut ends) = (Vec::new(), Vec::new());
+    let n = outline.len();
+    for i in 0..n {
+        let (a, (tx, ty, l)) = (outline[i], dir(i));
+        if l < 1.0 {
+            continue;
+        }
+        // (ty, −tx): outward of a counter-clockwise outline.
+        let at = |along: f64, out: f64| (a.0 + tx * along + ty * out, a.1 + ty * along - tx * out);
+        let m = at(0.5 * l, 0.3);
+        if !neighbours.iter().any(|q| super::region::point_in_poly(m.0, m.1, q)) {
+            continue;
+        }
+        let quad = |from: f64, to: f64| ccw(vec![at(from, 0.1 - r), at(from, 4.0 * r), at(to, 4.0 * r), at(to, 0.1 - r)]);
+        behind.push(quad(-4.0 * r, l + 4.0 * r));
+        if corner((i + n - 1) % n, i) {
+            ends.push(quad(-2.0 * r, 0.0));
+        }
+        if corner(i, (i + 1) % n) {
+            ends.push(quad(l, l + 2.0 * r));
+        }
+    }
+    let mut behind = if behind.is_empty() { behind } else { ad::difference(&behind, &face) };
+    if !ends.is_empty() {
+        behind.extend(ad::difference(&ends, std::slice::from_ref(&outline)));
+    }
     // Not the part itself: its keep-outs hold already.
     let skin = ad::difference(&skin, &[face, neighbours].concat());
-    if skin.is_empty() {
+    if skin.is_empty() && behind.is_empty() {
         return region;
     }
-    let out = ad::difference(&[ccw(region.clone())], &ad::offset(&skin, r - 0.05, true));
+    let taken = [if skin.is_empty() { skin } else { ad::offset(&skin, r - 0.05, true) }, behind].concat();
+    let out = ad::difference(&[ccw(region.clone())], &taken);
     // An outline cannot hold a hole: the region stays as it was then.
     if out.iter().any(|ring| super::poly_offset::signed_area(ring) < -1.0) {
         return region;
@@ -1709,8 +1751,8 @@ fn adaptive_clear_region(
 }
 
 /// Area (cut XY) the wall foot must lie in for a wall finishing of a face with
-/// the part standing beside it: the face and one tool radius around it. Empty:
-/// everywhere.
+/// the part standing beside it: the face itself, with the tolerances of the
+/// outline. Empty: everywhere.
 fn walls_of_the_face(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<Vec<(f64, f64)>> {
     if super::keepout::neighbours_beside_face(job, frame).is_empty() {
         return Vec::new();
@@ -1719,7 +1761,8 @@ fn walls_of_the_face(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<Vec<
     if super::poly_offset::signed_area(&face) < 0.0 {
         face.reverse();
     }
-    super::adaptive::offset(&[face], tool_radius(job), true)
+    const OUTLINE_TOL_MM: f64 = 0.3;
+    super::adaptive::offset(&[face], OUTLINE_TOL_MM, true)
 }
 
 struct WallFinish {
@@ -1851,6 +1894,24 @@ fn emit_wall_finish(
             && segment_hits_keepout(q, p, keepouts).is_none())
         .then_some(q)
     };
+    // The end of a wall of the face: straight on along it, off the stock to
+    // where a descent beside it may be (`p`: the end, `inner`: a point of the
+    // stretch before it).
+    let run_off = |p: (f64, f64), inner: (f64, f64)| -> Option<(f64, f64)> {
+        let sp = stock_poly.filter(|_| !own_walls.is_empty())?;
+        let l = (p.0 - inner.0).hypot(p.1 - inner.1);
+        if l < 1e-6 {
+            return None;
+        }
+        let (tx, ty) = ((p.0 - inner.0) / l, (p.1 - inner.1) / l);
+        (1..=(8.0 * r_clear) as usize)
+            .map(|i| (p.0 + tx * 0.5 * i as f64, p.1 + ty * 0.5 * i as f64))
+            .find(|q| {
+                !super::region::point_in_poly(q.0, q.1, sp)
+                    && super::poly_offset::dist_point_to_poly_boundary(q.0, q.1, sp) >= r_clear + 0.1
+            })
+            .filter(|&q| !inside_keepout(q.0, q.1, keepouts) && segment_hits_keepout(p, q, keepouts).is_none())
+    };
     for k in (0..passes).rev() {
         let reach = aw - k as f64 * step + gap + r;
         for ring in ad::offset(edge, -(r + k as f64 * step), true) {
@@ -1869,8 +1930,10 @@ fn emit_wall_finish(
                 continue;
             }
             let wall: Vec<bool> = pts.iter().map(|&p| has_wall(p)).collect();
-            // Run on a little before and after a wall (one tool radius).
-            let grow = (r / 0.5).ceil() as usize;
+            // Run on a little before and after a wall (one tool radius); past
+            // the wall of a chosen face straight on instead ([`run_off`]), not
+            // round the corner along its neighbours.
+            let grow = if own_walls.is_empty() { (r / 0.5).ceil() as usize } else { 0 };
             let mut cut = vec![false; n];
             for i in (0..n).filter(|&i| wall[i]) {
                 for d in 0..=grow {
@@ -1900,7 +1963,27 @@ fn emit_wall_finish(
                 }
                 out.into_iter().filter(|s| s.len() >= 2).collect()
             };
-            for st in stretches {
+            for mut st in stretches {
+                // Round the end of a wall the ring turns about its edge (the
+                // foot all but stands still, in small steps where the edge is
+                // rounded): that arc cuts nothing, the wall ends before it.
+                if !own_walls.is_empty() && st.first() != st.last() {
+                    const CORNER_MM: f64 = 1.0;
+                    let dist = |a: (f64, f64), c: (f64, f64)| (a.0 - c.0).hypot(a.1 - c.1);
+                    let arc_len = |s: &[(f64, f64)]| {
+                        let end = foot_of(s[0]);
+                        (0..s.len() - 2)
+                            .take_while(|&i| dist(foot_of(s[i]), end) < CORNER_MM)
+                            .filter(|&i| dist(foot_of(s[i]), foot_of(s[i + 1])) < 0.5 * dist(s[i], s[i + 1]))
+                            .last()
+                            .map_or(0, |i| i + 1)
+                    };
+                    for _ in 0..2 {
+                        let n = arc_len(&st);
+                        st.drain(..n);
+                        st.reverse();
+                    }
+                }
                 let first = st[0];
                 let last = *st.last().unwrap();
                 // Levels from the top of the highest wall along the stretch.
@@ -1912,12 +1995,16 @@ fn emit_wall_finish(
                 if z_top <= z_final + 1e-6 {
                     continue;
                 }
-                let q_in = clear_point(first, reach_at(first, reach))
+                // Direction of the wall at the ends: over about 2 mm.
+                let back = st.len().min(5) - 1;
+                let q_in = run_off(first, st[back])
+                    .or_else(|| clear_point(first, reach_at(first, reach)))
                     .filter(|&q| !too_close(q))
                     .or_else(|| air_point(first))
                     .or_else(|| clear_point(first, reach_at(first, reach)))
                     .ok_or_else(no_entry)?;
-                let q_out = clear_point(last, reach_at(last, reach)).or_else(|| air_point(last)).ok_or_else(no_entry)?;
+                let q_out = run_off(last, st[st.len() - 1 - back])
+                    .or_else(|| clear_point(last, reach_at(last, reach))).or_else(|| air_point(last)).ok_or_else(no_entry)?;
                 let mut z = z_top;
                 b.rapid_clear_xy(q_in.0, q_in.1, retract);
                 b.rapid_local(DVec3::new(q_in.0, q_in.1, z_top + 0.2));

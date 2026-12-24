@@ -391,6 +391,10 @@ Das Rohteil verschiebt den Arbeitsraum nicht.
 - **Unsichere Bereiche:** Zeigt Stellen, die das Programm nicht sicher
   bewerten konnte.
 
+Alle drei gehören zur gewählten Operation und erscheinen, sobald ihre Bahn
+berechnet ist. Im Reiter **SIMULATION** sind sie ausgeblendet, damit sie das
+Teil und den Fräser nicht verdecken.
+
 ### 1.7 Spannen und Opferplatte
 
 **Rohteil unten**

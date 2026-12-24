@@ -743,6 +743,34 @@ fn adaptive_clearing_of_a_corner_face_gets_its_path() {
     keeps_to_the_corner_face(crate::cam::OperationKind::AdaptiveClearing);
 }
 
+/// The blocked regions are there with the path, not only once the playback
+/// starts again; the Simulation tab does not draw them.
+#[test]
+fn blocked_regions_come_with_the_path() {
+    use crate::app::state::RibbonTab;
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/bolted_flange.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.apply_import(doc, scene, None);
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let f = s.cam_engine.features.iter().find(|f| f.name.ends_with("F4")).unwrap().id;
+    s.cam_engine.select_feature_only(f);
+    super::commands::add_strategy_op(&mut s, crate::cam::OperationKind::StockClearing);
+    run(&mut s, "plan.toolpaths");
+    s.cam.sync_safety_overlay(&s.cam_engine);
+    let first = s.cam.safety_overlay.items.len();
+    assert!(first > 0, "no blocked regions with the path: {}", s.status);
+    s.cam.playback.loop_playback = true;
+    s.play_next_operation();
+    s.cam.sync_safety_overlay(&s.cam_engine);
+    assert_eq!(s.cam.safety_overlay.items.len(), first, "the repetition shows the same");
+    s.ribbon_tab = RibbonTab::Simulation;
+    assert!(!crate::app::commands::safety_regions_in_view(&s));
+    s.ribbon_tab = RibbonTab::Pruefen;
+    assert!(crate::app::commands::safety_regions_in_view(&s));
+}
+
 type Feeds = Vec<(DVec3, DVec3)>;
 
 /// Feeds of an operation on the corner face F13 (gallery on its side, stock
@@ -836,5 +864,14 @@ fn stock_clearing_finishes_floor_and_wall_when_asked() {
     let near: Vec<f64> = feeds.iter().filter(|(_, p)| beside(*p)).map(|(_, p)| off(*p)).collect();
     let first = near.iter().position(|d| *d < 0.12).expect("no pass along the wall");
     assert!(near.iter().all(|d| *d > -0.01), "into the wall: {:.3}", near.iter().copied().fold(f64::MAX, f64::min));
-    assert!(first * 2 > near.len(), "the wall is finished after the clearing: {first} of {}", near.len());
+    assert!(near[first..].iter().all(|d| *d < 0.12), "the wall is finished after the clearing");
+    // Straight along the wall and on past its ends, not round the corners
+    // along the neighbours.
+    let behind = |from: f64, to: f64| {
+        feeds.iter().filter(|(_, p)| p.z > from && p.z < to).map(|(_, p)| -off(*p)).fold(f64::MIN, f64::max)
+    };
+    let top = 140.0;
+    assert!(behind(f64::MIN, top - 0.01) < 0.05, "behind the wall by {:.2} mm", behind(f64::MIN, top - 0.01));
+    // In the allowance on top of the part the acute corner is cut less exactly.
+    assert!(behind(top - 0.01, f64::MAX) < 1.5, "behind the wall by {:.2} mm above the part", behind(top - 0.01, f64::MAX));
 }

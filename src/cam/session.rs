@@ -3829,6 +3829,9 @@ impl CamSession {
             // Defer single-path rebuild until first seek/sync so the cumulative
             // rest mesh from generation remains until Home/End/scrub.
         }
+        // The blocked regions of the jobs before: [`Self::sync_safety_overlay`]
+        // takes the new ones.
+        self.safety_overlay.clear();
         if ok == 0 && err > 0 {
             return Err(ToolpathGenError::EmptyPath);
         }
@@ -3951,6 +3954,23 @@ impl CamSession {
         } else {
             self.safety_overlay.clear();
         }
+    }
+
+    /// The blocked regions belong to the path shown, however it became the
+    /// active one (computed, loaded, a setup switched to): taken once it is
+    /// not theirs. They appeared only when an operation was selected, so the
+    /// first run of a simulation had none and its repetition did (2026-12-24).
+    pub fn sync_safety_overlay(&mut self, engine: &CamEngine) {
+        let Some(op) = self.active_toolpath.and_then(|t| engine.operations.iter().find(|o| o.toolpath_id == Some(t))).map(|o| o.id) else {
+            return;
+        };
+        // Another operation selected (without a path): nothing of this one.
+        if self.safety_overlay.operation_id == Some(op) || engine.selected_operation.is_some_and(|s| s != op) {
+            return;
+        }
+        self.refresh_safety_overlay(engine, op);
+        // Without a job there is nothing to show: not asked for every frame.
+        self.safety_overlay.operation_id = Some(op);
     }
 
     /// Shift the session WCS origin in XY (call together with feature/setup updates).
