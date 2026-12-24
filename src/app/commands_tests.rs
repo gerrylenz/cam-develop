@@ -3854,8 +3854,17 @@ fn nc_program_ending_follows_the_control() {
     assert_eq!(commands::nc_extension(&m), "ngc");
     m.post = "grbl".into();
     assert_eq!(commands::nc_extension(&m), "nc");
+    // Another ending: only LinuxCNC and QtPlasmaC are warned about.
+    let note = |m: &crate::cam::tool_library::MachineProfile, f: &str| commands::nc_ending_note(m, Path::new(f));
+    assert_eq!(note(&m, "teil.nc"), None);
+    m.post = "linuxcnc".into();
+    assert_eq!(note(&m, "teil.ngc"), None);
+    assert_eq!(note(&m, "TEIL.NGC"), None);
+    assert!(note(&m, "/x/teil.nc").is_some_and(|n| n.contains("„teil.nc“") && n.contains(".ngc")));
+    assert!(note(&m, "teil").is_some());
     m.process = MachineProcess::Plasma;
     assert_eq!(commands::nc_extension(&m), "ngc");
+    assert!(note(&m, "teil.nc").is_some());
 }
 
 /// „Neu beginnen“ asks the app to start over (it asks the user first).

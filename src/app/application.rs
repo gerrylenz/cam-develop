@@ -1879,6 +1879,7 @@ impl eframe::App for CamApplication {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        crate::ui::dialogs::set_parent_window(frame);
         // G6: one call per frame step; each step keeps its previous order.
         self.frame_window_prefs(ctx);
         self.frame_gui_screenshot(ctx);

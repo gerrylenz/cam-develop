@@ -1034,7 +1034,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     if do_import {
         // Opens in the app's tools folder (Fusion libraries, 2026-12-18).
-        let mut dialog = rfd::FileDialog::new()
+        let mut dialog = crate::ui::dialogs::file_dialog()
             .add_filter("Fusion tools", &["json"])
             .set_title(t!("tool_table.import_dialog_title"));
         if let Some(dir) = crate::app::appdata::tools_dir().filter(|d| d.is_dir()) {

@@ -56,7 +56,7 @@ impl FileDialogs for NativeDialogs {
         crate::ui::dialogs::pick_model_file()
     }
     fn confirm(&mut self, question: &str) -> bool {
-        rfd::MessageDialog::new()
+        crate::ui::dialogs::message_dialog()
             .set_title("cam-develop")
             .set_description(question)
             .set_buttons(rfd::MessageButtons::YesNo)
@@ -3520,6 +3520,26 @@ pub(crate) fn nc_extension(m: &crate::cam::tool_library::MachineProfile) -> &'st
     }
 }
 
+/// Why the control may not open the written NC program: LinuxCNC, Probe
+/// Basic and QtPlasmaC list only `.ngc` unless the machine's INI file names
+/// other endings (PROGRAM_EXTENSION). `None`: the ending fits.
+pub(crate) fn nc_ending_note(m: &crate::cam::tool_library::MachineProfile, out: &std::path::Path) -> Option<String> {
+    let ending = out.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    (nc_extension(m) == "ngc" && !ending.eq_ignore_ascii_case("ngc")).then(|| {
+        let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        t!("commands.export.ending", name = name)
+    })
+}
+
+/// After an NC program was written: the note on its ending, as a notice
+/// and in the status line.
+fn warn_nc_ending(state: &mut AppState, out: &std::path::Path) {
+    if let Some(note) = nc_ending_note(&state.cam.tool_library.machine, out) {
+        state.status.push_str(&format!(" · {}", t!("commands.export.ending_title")));
+        state.show_notice(t!("commands.export.ending_title"), note);
+    }
+}
+
 /// File name proposed for the NC program: with several clampings it
 /// names the one exported (each clamping has a program of its own).
 pub(crate) fn program_stem(state: &AppState) -> String {
@@ -3659,6 +3679,7 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                         if let Some(n) = envelope_unchecked_note(state) {
                             state.status.push_str(&format!(" · {n}"));
                         }
+                        warn_nc_ending(state, &out);
                     }
                     Err(err) => {
                         state.show_notice(t!("commands.export.blocked"), err.to_string());
@@ -3716,8 +3737,14 @@ fn export_program(state: &mut AppState, ctx: &mut CommandCtx, only_setup: bool) 
                 let head = t!("commands.export.missing_ops", n = missing.len(), total = total);
                 state.status = format!("{head} · {}", state.status);
                 let list: String = missing.iter().map(|(name, why)| format!("• {name}: {why}\n")).collect();
-                let msg = format!("{head}\n\n{list}\n{}", t!("commands.export.missing_ops_hint", path = out.display()));
+                let mut msg = format!("{head}\n\n{list}\n{}", t!("commands.export.missing_ops_hint", path = out.display()));
+                // One window for both notes.
+                if let Some(note) = nc_ending_note(&state.cam.tool_library.machine, &out) {
+                    msg.push_str(&format!("\n\n{note}"));
+                }
                 state.show_notice(t!("commands.export.missing_ops_title"), msg);
+            } else {
+                warn_nc_ending(state, &out);
             }
             if let Some(n) = envelope_unchecked_note(state) {
                 state.status.push_str(&format!(" · {n}"));

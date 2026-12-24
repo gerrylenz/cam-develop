@@ -242,6 +242,26 @@ fn export(s: &mut AppState) -> bool {
     out.exists()
 }
 
+/// LinuxCNC: a program saved with another ending than .ngc is written, and
+/// a notice says the control may not open it (Probe Basic, 2026-12-24).
+#[test]
+fn another_ending_than_ngc_is_warned_about() {
+    let mut s = state_with_path(HARMLESS);
+    let dir = tempfile::tempdir().unwrap();
+    for command in ["export.world", "export.program"] {
+        for (name, warned) in [("teil.ngc", false), ("teil.nc", true)] {
+            (s.error, s.error_title, s.show_error_modal) = (None, None, false);
+            let out = dir.path().join(command).with_extension("").join(name);
+            std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+            let mut d = SaveTo(out.clone());
+            commands::run(command, &mut s, &mut CommandCtx::new(&mut d, false));
+            assert!(out.exists(), "{command} {name}: {}", s.status);
+            let told = s.error.as_deref().is_some_and(|e| e.contains("„teil.nc“"));
+            assert_eq!((told, s.show_error_modal), (warned, warned), "{command} {name}: {:?}", s.error);
+        }
+    }
+}
+
 fn collision_check(s: &mut AppState) -> CollisionCheckStatus {
     s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
     eprintln!("check: {}", s.cam.collision_diagnostic.source_summary);

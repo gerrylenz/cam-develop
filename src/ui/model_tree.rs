@@ -1183,19 +1183,72 @@ fn feature_label(f: &crate::cam::feature::CamFeature) -> String {
     }
 }
 
-/// One tab of the browser row: text, underlined when active.
-fn tab_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
+/// Measures of the tab row, drawn as the tabs of a web browser (2026-12-24).
+const TAB_H: f32 = 27.0;
+const TAB_PAD: f32 = 7.0;
+const TAB_ICON: f32 = 14.0;
+const TAB_ICON_GAP: f32 = 5.0;
+const TAB_GAP: f32 = 1.0;
+/// Width over which a label that does not fit fades out.
+const TAB_FADE: f32 = 16.0;
+
+fn tab_label(ui: &egui::Ui, label: &str) -> std::sync::Arc<egui::Galley> {
+    let font = egui::FontId::proportional(crate::ui::theme::metrics::FONT_BODY);
+    ui.painter().layout_no_wrap(label.to_string(), font, egui::Color32::PLACEHOLDER)
+}
+
+/// One tab of the browser row: icon and label, on a rounded field when
+/// active or under the pointer.
+fn tab_button(ui: &mut egui::Ui, icon: &'static str, label: &str, active: bool, width: f32) -> egui::Response {
     let t = crate::ui::theme::tokens();
-    let text = egui::RichText::new(label).color(if active { t.accent } else { t.text_dim });
-    let resp = ui.add(egui::Button::new(text).frame(false));
-    if active {
-        let r = resp.rect;
-        ui.painter().line_segment(
-            [egui::pos2(r.left(), r.bottom() + 1.0), egui::pos2(r.right(), r.bottom() + 1.0)],
-            egui::Stroke::new(2.0_f32, t.accent),
-        );
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, TAB_H), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label));
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let fill = match (active, resp.hovered()) {
+        (true, _) => t.border,
+        (false, true) => t.hover,
+        (false, false) => t.panel,
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, egui::CornerRadius::same(7), fill);
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + TAB_PAD + TAB_ICON * 0.5, rect.center().y),
+        egui::Vec2::splat(TAB_ICON),
+    );
+    crate::ui::svg_icons::paint(painter, icon_rect, icon, if active { 1.0 } else { 0.7 });
+    let galley = tab_label(ui, label);
+    let left = icon_rect.right() + TAB_ICON_GAP;
+    let right = rect.right() - TAB_PAD;
+    let color = if active { t.text } else { t.text_dim };
+    let cut = galley.size().x > right - left + 0.5;
+    let clip = egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2(if cut { right } else { rect.right() }, rect.bottom()));
+    let clipped = painter.with_clip_rect(clip.intersect(ui.clip_rect()));
+    clipped.galley(egui::pos2(left, rect.center().y - galley.size().y * 0.5), galley, color);
+    if cut {
+        // The label runs out into the field.
+        let (l, r) = ((right - TAB_FADE).max(left), right);
+        let mut mesh = egui::Mesh::default();
+        for (x, c) in [(l, egui::Color32::TRANSPARENT), (r, fill)] {
+            mesh.colored_vertex(egui::pos2(x, rect.top() + 2.0), c);
+            mesh.colored_vertex(egui::pos2(x, rect.bottom() - 2.0), c);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(2, 1, 3);
+        clipped.add(egui::Shape::mesh(mesh));
     }
     resp
+}
+
+/// Short upright line between two tabs.
+fn tab_divider(ui: &mut egui::Ui, shown: bool) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, TAB_H), egui::Sense::hover());
+    if shown {
+        let y = rect.center().y;
+        let stroke = egui::Stroke::new(1.0_f32, crate::ui::theme::tokens().border);
+        ui.painter().vline(rect.center().x, (y - 8.0)..=(y + 8.0), stroke);
+    }
 }
 
 /// What a click in the tab row asks for.
@@ -1214,7 +1267,7 @@ pub(crate) fn setup_tabs(state: &AppState) -> (Vec<String>, usize) {
     state.clamping_names().unwrap_or_else(|| (vec![t!("clamping.name", n = 1).to_string()], 0))
 }
 
-/// M63 — tab row of the browser panel (underlined active tab): Modell, then
+/// M63 — tab row of the browser panel (active tab on a rounded field): Modell, then
 /// one tab per clamping, „Setup 1“, „Setup 2“ … (2026-12-23), and a „+“
 /// after the last that clamps the milled part anew.
 fn browser_tabs(ui: &mut egui::Ui, state: &mut AppState) {
@@ -1225,25 +1278,53 @@ fn browser_tabs(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn browser_tab_row(ui: &mut egui::Ui, state: &AppState) -> Option<TabPick> {
-    use crate::app::state::BrowserTab;
-    let mut pick = None;
     let (names, active) = setup_tabs(state);
+    let on = (state.browser_tab == crate::app::state::BrowserTab::Setup).then_some(active);
+    draw_tab_row(ui, &names, on, crate::app::commands::availability("clamping.add", state, false).err())
+}
+
+/// The row itself: `on` the active setup tab (`None`: Modell), `why_not`
+/// the reason the „+“ cannot be used yet.
+fn draw_tab_row(ui: &mut egui::Ui, names: &[String], on: Option<usize>, why_not: Option<&str>) -> Option<TabPick> {
+    let mut pick = None;
+    // Icon, label, active, what a click asks for.
+    let mut tabs = vec![("obj_part", crate::app::state::BrowserTab::Modell.label().to_string(), on.is_none(), TabPick::Model)];
+    tabs.extend(names.iter().enumerate().map(|(i, name)| {
+        ("obj_fixture", name.clone(), on == Some(i), TabPick::Setup(i))
+    }));
+    // As wide as the label, so its number stays readable: many tabs wrap.
+    let room = ui.available_width();
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        if tab_button(ui, BrowserTab::Modell.label(), state.browser_tab == BrowserTab::Modell).clicked() {
-            pick = Some(TabPick::Model);
-        }
-        for (i, name) in names.iter().enumerate() {
-            let on = state.browser_tab == BrowserTab::Setup && i == active;
-            if tab_button(ui, name, on).on_hover_text(t!("clamping.tree_tip")).clicked() {
-                pick = Some(TabPick::Setup(i));
+        ui.spacing_mut().item_spacing.x = TAB_GAP;
+        for (i, (icon, label, on, what)) in tabs.iter().enumerate() {
+            let wide = (2.0 * TAB_PAD + TAB_ICON + TAB_ICON_GAP + tab_label(ui, label).size().x).ceil() + 1.0;
+            let mut resp = tab_button(ui, icon, label, *on, wide.min(room));
+            if wide > room {
+                resp = resp.on_hover_text(label);
             }
+            if *what != TabPick::Model {
+                resp = resp.on_hover_text(t!("clamping.tree_tip"));
+            }
+            if resp.clicked() {
+                pick = Some(*what);
+            }
+            // No line beside the active tab: its field sets it off.
+            tab_divider(ui, !on && !tabs.get(i + 1).is_some_and(|n| n.2));
         }
         let t = crate::ui::theme::tokens();
-        let plus = egui::Button::new(egui::RichText::new("+").strong().color(t.text_dim)).frame(false);
-        let resp = match crate::app::commands::availability("clamping.add", state, false) {
-            Ok(()) => ui.add(plus).on_hover_text(t!("tree.setup_new_tip", n = names.len() + 1)),
-            Err(why) => ui.add_enabled(false, plus).on_disabled_hover_text(why),
+        let sense = if why_not.is_none() { egui::Sense::click() } else { egui::Sense::hover() };
+        let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(TAB_H), sense);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, why_not.is_none(), "+"));
+        if resp.hovered() && why_not.is_none() {
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(7), t.hover);
+        }
+        let stroke = egui::Stroke::new(1.5_f32, if why_not.is_none() { t.text } else { t.border });
+        let c = rect.center();
+        ui.painter().hline((c.x - 5.5)..=(c.x + 5.5), c.y, stroke);
+        ui.painter().vline(c.x, (c.y - 5.5)..=(c.y + 5.5), stroke);
+        let resp = match why_not {
+            None => resp.on_hover_text(t!("tree.setup_new_tip", n = names.len() + 1)),
+            Some(why) => resp.on_hover_text(why),
         };
         if resp.clicked() {
             pick = Some(TabPick::NewSetup);

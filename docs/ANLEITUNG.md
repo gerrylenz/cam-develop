@@ -715,7 +715,8 @@ nächsten Start sind sie wieder da.
   „Modell“ hat jedes Setup seinen eigenen Reiter: „Setup 1“, „Setup 2“ und
   so weiter. Ein Setup ist eine Einspannung des Teils, mit eigener Lage,
   eigenem Rohteil, eigenem Plan und eigenem NC-Programm. Der Reiter zeigt
-  den Plan dieses Setups mit den Laufzeiten. Ein Klick auf einen anderen
+  den Plan dieses Setups mit den Laufzeiten. Der gewählte Reiter ist
+  hinterlegt, wie in einem Webbrowser. Ein Klick auf einen anderen
   Reiter arbeitet an diesem Setup weiter. Das **+** hinter dem letzten
   Reiter legt das nächste Setup an: Das gefräste Teil wird das neue
   Rohteil. Das geht, sobald alle Bahnen des Setups berechnet sind.
@@ -993,6 +994,8 @@ taucht.
 > Lass die vorgeschlagene Endung stehen. Eine Datei mit `.nc` öffnet
 > Probe Basic nicht. Andere Endungen gehen nur, wenn sie in der INI-Datei
 > deiner Maschine unter `[FILTER]` als `PROGRAM_EXTENSION` eingetragen sind.
+> Speicherst du mit einer anderen Endung, schreibt das Programm die Datei
+> trotzdem und zeigt danach eine Warnung.
 
 Das Programm schreibt die Datei. Dann liest es die Datei wieder ein und
 vergleicht sie mit den geprüften Bahnen. Nur wenn alles übereinstimmt, ist
