@@ -71,6 +71,36 @@ pub(crate) fn characters(rings: &[Vec<P>]) -> Vec<Vec<Vec<P>>> {
         .collect()
 }
 
+/// The characters in the order of a short way between their middles, from
+/// (0, 0) on. `turn`: length of one turn in the second coordinate (lettering
+/// round an axis that turns endlessly: the way across the seam counts).
+pub(crate) fn on_a_short_way(chars: Vec<Vec<Vec<P>>>, turn: Option<f64>) -> Vec<Vec<Vec<P>>> {
+    if chars.len() < 2 {
+        return chars;
+    }
+    let mids: Vec<P> = chars
+        .iter()
+        .map(|c| {
+            let b = c[0].iter().fold([f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY], |b, p| {
+                [b[0].min(p.0), b[1].max(p.0), b[2].min(p.1), b[3].max(p.1)]
+            });
+            (0.5 * (b[0] + b[1]), 0.5 * (b[2] + b[3]))
+        })
+        .collect();
+    let dist = |a: P, b: P| {
+        let dv = b.1 - a.1;
+        (b.0 - a.0).hypot(turn.map_or(dv, |t| dv - (dv / t).round() * t))
+    };
+    let order = crate::cam::planning::short_tour(
+        &vec![Vec::new(); chars.len()],
+        0,
+        &|b| dist((0.0, 0.0), mids[b]),
+        &|a, b| dist(mids[a], mids[b]),
+    );
+    let mut chars: Vec<Option<Vec<Vec<P>>>> = chars.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|i| chars[i].take()).collect()
+}
+
 fn densify(r: &[P], step: f64) -> Vec<P> {
     let n = r.len();
     let mut out = Vec::new();

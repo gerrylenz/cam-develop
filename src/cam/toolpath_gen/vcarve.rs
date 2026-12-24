@@ -309,7 +309,7 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
     let width = if job.feature.secondary > 1e-6 { job.feature.secondary } else { 1.0 };
     let mut cut_any = false;
     let mut deepest: f64 = 0.0;
-    for ch in characters(&rings) {
+    for ch in super::engraving::on_a_short_way(characters(&rings), None) {
         let layers = plan_layers(&ch, cone, max_depth, sd, so, width, above);
         for layer in &layers {
             let z = z_s - layer.depth;

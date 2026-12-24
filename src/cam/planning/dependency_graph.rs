@@ -417,10 +417,16 @@ fn makes_hole(k: OperationKind) -> bool {
     )
 }
 
+/// Cut round the rotary axis, each from the mantle down on its own.
+fn is_wrapped(k: OperationKind) -> bool {
+    matches!(k, OperationKind::Wrapping | OperationKind::WrappedVCarving)
+}
+
 /// Work on one place of the part, free to change places with its like.
 /// Clearing, facing and 3D work reach over the part: they keep their order.
 fn is_local(k: OperationKind) -> bool {
     makes_hole(k)
+        || is_wrapped(k)
         || matches!(
             k,
             OperationKind::PocketMilling
@@ -516,7 +522,8 @@ fn short_way(
         if edges.contains(&(run[a].id, run[b].id)) {
             return true;
         }
-        if a > b || edges.contains(&(run[b].id, run[a].id)) || (makes_hole(run[a].kind) && makes_hole(run[b].kind)) {
+        let both = |f: fn(OperationKind) -> bool| f(run[a].kind) && f(run[b].kind);
+        if a > b || edges.contains(&(run[b].id, run[a].id)) || both(makes_hole) || both(is_wrapped) {
             return false;
         }
         match (&places[a].bounds, &places[b].bounds) {
@@ -528,25 +535,36 @@ fn short_way(
     let way = |a: usize, b: usize| {
         (places[a].at - places[b].at).length() + if axis(run[a]).dot(axis(run[b])) < 0.9999 { TURN_MM } else { 0.0 }
     };
+    // A run of holes keeps the one nearest to its start first.
+    let first = usize::from(run.iter().all(|o| makes_hole(o.kind)));
+    short_tour(&before, first, &|b| (places[b].at - start).length(), &way)
+}
+
+/// Order in which the places 0…n are visited on a short way: the nearest
+/// next one, then stretches turned round where that is shorter (2-opt, from
+/// position `first` on). `before[b]`: what must come before b; `start`: the
+/// way to the first one; `way`: between two, the same both ways.
+pub(crate) fn short_tour(
+    before: &[Vec<usize>],
+    first: usize,
+    start: &dyn Fn(usize) -> f64,
+    way: &dyn Fn(usize, usize) -> f64,
+) -> Vec<usize> {
+    let n = before.len();
     let mut out: Vec<usize> = Vec::with_capacity(n);
     let mut done = vec![false; n];
     while out.len() < n {
         let next = (0..n)
             .filter(|&b| !done[b] && before[b].iter().all(|&a| done[a]))
-            .map(|b| (b, out.last().map_or((places[b].at - start).length(), |&l| way(l, b))))
+            .map(|b| (b, out.last().map_or_else(|| start(b), |&l| way(l, b))))
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        // A circle in the rules: leave the run as it is.
+        // A circle in the rules: leave the order as it is.
         let Some((b, _)) = next else { return (0..n).collect() };
         done[b] = true;
         out.push(b);
     }
-    // Nearest-first leaves far ones for the end: turn a stretch round where
-    // that is shorter. A run of holes keeps the one nearest to its start first.
-    let first = usize::from(run.iter().all(|o| makes_hole(o.kind)));
-    let from = |out: &[usize], a: usize, b: usize| match a {
-        0 => (places[b].at - start).length(),
-        _ => way(out[a - 1], b),
-    };
+    // Nearest-first leaves far ones for the end.
+    let from = |out: &[usize], a: usize, b: usize| if a == 0 { start(b) } else { way(out[a - 1], b) };
     for _ in 0..20 {
         let mut better = false;
         for a in first..n {
@@ -759,5 +777,25 @@ mod tests {
         assert_eq!(run(0, DVec3::X * 110.0), [2, 4, 3, 1, 6, 5]);
         // Pocket 2 reaches over pocket 4: it stays before it.
         assert_eq!(run(2, DVec3::ZERO), [1, 3, 2, 4, 5, 6]);
+    }
+
+    /// Letters round a shaft (2026-12-24): sorted like the rest although they
+    /// overlap seen from above.
+    #[test]
+    fn wrapped_letters_take_short_ways() {
+        for kind in [OperationKind::Wrapping, OperationKind::WrappedVCarving] {
+            let u = [0.0, 100.0, 20.0, 80.0];
+            let ops: Vec<CamOperation> = (0..4)
+                .map(|i| {
+                    let mut o = CamOperation::base(OperationId(i + 1), kind, "O", FeatureId(i + 1));
+                    (o.tool_id, o.setup_id, o.sequence) = (Some(ToolId(1)), Some(SetupId(1)), i as u32);
+                    o
+                })
+                .collect();
+            let place = |o: &CamOperation| WorkPlace { at: DVec3::X * u[o.id.0 as usize - 1], bounds: None };
+            let mut order = order_operations(&ops);
+            shorten_travel(&mut order, &ops, &[], &place, &|_| DVec3::ZERO);
+            assert_eq!(order.iter().map(|o| o.0).collect::<Vec<_>>(), [1, 3, 4, 2], "{kind:?}");
+        }
     }
 }

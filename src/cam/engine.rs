@@ -1601,6 +1601,17 @@ impl CamEngine {
         let mut order = std::mem::take(&mut self.operation_order);
         let place = |o: &CamOperation| match self.feature(o.feature_id) {
             Some(f) if f.kind == FeatureKind::Hole => WorkPlace { at: f.position, bounds: f.bounds },
+            // Round the axis: the middle of the outline on the mantle.
+            Some(CamFeature { wrap: Some(w), .. }) if !w.rings.is_empty() => {
+                let mid = |v: &dyn Fn(&(f64, f64)) -> f64| {
+                    let (lo, hi) = w.rings.iter().flatten().map(v).fold((f64::INFINITY, f64::NEG_INFINITY), |a, x| (a.0.min(x), a.1.max(x)));
+                    0.5 * (lo + hi)
+                };
+                let (u, phi) = (mid(&|p| p.0), mid(&|p| p.1));
+                let e2 = w.axis_dir.cross(w.e1);
+                let at = w.axis_point + w.axis_dir * u + (w.e1 * phi.cos() + e2 * phi.sin()) * w.outer_radius;
+                WorkPlace { at, bounds: None }
+            }
             Some(f) => WorkPlace { at: f.bounds.map_or(f.position, |b| b.center()), bounds: f.bounds },
             None => WorkPlace { at: DVec3::ZERO, bounds: None },
         };

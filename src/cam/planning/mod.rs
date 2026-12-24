@@ -11,4 +11,5 @@ pub use automatic_planner::{
     AutoPlanInput, PlanScope, is_trochoid_chosen_note, apply_tool_defaults, plan_automatic,
 };
 pub use dependency_graph::{build_edges_ex, DependencyEdge, order_operations_ex, shorten_travel, OuterContourOrder, WorkPlace};
+pub(crate) use dependency_graph::short_tour;
 pub use manual_planner::ManualPlanner;

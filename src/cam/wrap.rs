@@ -381,6 +381,21 @@ fn ring_area(r: &[P]) -> f64 {
     (0..n).map(|i| r[i].0 * r[(i + 1) % n].1 - r[(i + 1) % n].0 * r[i].1).sum::<f64>() * 0.5
 }
 
+/// The rings (u, φ) of a feature with several outlines side by side, one set
+/// for each (its holes with it), on a short way; else all as they are.
+fn letters(rings: Vec<Vec<P>>, full_round: bool, r: f64, endless: bool) -> Vec<Vec<Vec<P>>> {
+    use crate::cam::toolpath_gen::engraving::{characters, on_a_short_way};
+    let flat: Vec<Vec<P>> = rings.iter().map(|g| g.iter().map(|p| (p.0, p.1 * r)).collect()).collect();
+    let chars = if full_round { Vec::new() } else { characters(&flat) };
+    if chars.len() < 2 {
+        return vec![rings];
+    }
+    on_a_short_way(chars, endless.then_some(r * std::f64::consts::TAU))
+        .into_iter()
+        .map(|c| c.into_iter().map(|g| g.into_iter().map(|p| (p.0, p.1 / r)).collect()).collect())
+        .collect()
+}
+
 /// The feature's unrolled rings in the rotary axis' (u, φ): same line, the
 /// axis direction possibly reversed (u and φ both change sign: half a turn
 /// in the plane, the rings keep their orientation).
@@ -593,27 +608,30 @@ pub fn wrap_toolpath(
     let safe_r = top.max(cut.clear_radius) + cut.safe.max(1.0);
     let mut e = Emit { w, cut, out: Vec::new(), at: None };
     let mut any = false;
-    for k in 1..=n {
-        let rho = if k == n { floor } else { top - k as f64 * (top - floor) / n as f64 };
-        let rho_prev = if k == 1 { top } else { top - (k - 1) as f64 * (top - floor) / n as f64 };
-        // All round: the outline overlaps itself at the seam by half the
-        // tool radius (the tool reaches across it from both sides; the
-        // tool centres stay within one turn).
-        let outline = layer_outline(&rings, geom.full_round, rho, 0.5 * cut.tool_radius, cut.phi_window.map(|w| w.0));
-        let mut chains = layer_chains(&outline, cut.tool_radius, cut.stepover);
-        if chains.is_empty() {
-            continue;
-        }
-        if let Some(m) = material {
-            let over = chains_over_material(chains.clone(), m, rho, cut.tool_radius + MATERIAL_MARGIN, cut.tool_radius);
-            // A layer without material keeps its chains (no layer deeper
-            // than a stepdown below the last).
-            if !over.is_empty() {
-                chains = over;
+    // Letter by letter, each down to its floor, on a short way.
+    for rings in letters(rings, geom.full_round, outer, cut.phi_window.is_none()) {
+        for k in 1..=n {
+            let rho = if k == n { floor } else { top - k as f64 * (top - floor) / n as f64 };
+            let rho_prev = if k == 1 { top } else { top - (k - 1) as f64 * (top - floor) / n as f64 };
+            // All round: the outline overlaps itself at the seam by half the
+            // tool radius (the tool reaches across it from both sides; the
+            // tool centres stay within one turn).
+            let outline = layer_outline(&rings, geom.full_round, rho, 0.5 * cut.tool_radius, cut.phi_window.map(|w| w.0));
+            let mut chains = layer_chains(&outline, cut.tool_radius, cut.stepover);
+            if chains.is_empty() {
+                continue;
             }
+            if let Some(m) = material {
+                let over = chains_over_material(chains.clone(), m, rho, cut.tool_radius + MATERIAL_MARGIN, cut.tool_radius);
+                // A layer without material keeps its chains (no layer deeper
+                // than a stepdown below the last).
+                if !over.is_empty() {
+                    chains = over;
+                }
+            }
+            any = true;
+            cut_layer(&mut e, chains, rho, rho_prev, safe_r, false)?;
         }
-        any = true;
-        cut_layer(&mut e, chains, rho, rho_prev, safe_r, false)?;
     }
     if !any {
         return Err(WrapError::ToolTooWide);
@@ -648,7 +666,7 @@ pub fn wrap_vcarve_toolpath(
     hop: Option<f64>,
 ) -> Result<(Vec<crate::cam::toolpath::ToolpathPoint>, f64), WrapError> {
     use crate::cam::toolpath::MoveRole;
-    use crate::cam::toolpath_gen::engraving::{characters, edge_dist, inside};
+    use crate::cam::toolpath_gen::engraving::{characters, edge_dist, inside, on_a_short_way};
     let tau = std::f64::consts::TAU;
     let rings = rings_on_axis(geom, w)?;
     let outer = geom.outer_radius;
@@ -668,7 +686,8 @@ pub fn wrap_vcarve_toolpath(
     let outline = layer_outline(&rings, geom.full_round, outer, cone.radius_at(max_depth).max(cone.tr) + 1.0, Some(start));
     let mut e = Emit { w, cut, out: Vec::new(), at: None };
     let mut deepest: f64 = 0.0;
-    for ch in characters(&outline) {
+    let lap = cut.phi_window.is_none().then_some(outer * tau);
+    for ch in on_a_short_way(characters(&outline), lap) {
         let (lo, hi) = ch[0].iter().fold(((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY)), |a, p| {
             ((a.0.0.min(p.0), a.0.1.min(p.1)), (a.1.0.max(p.0), a.1.1.max(p.1)))
         });
@@ -1268,6 +1287,40 @@ mod tests {
             chord_tol: 0.002,
             phi_window: None,
         }
+    }
+
+    /// Several letters in one feature: each is cut down to its floor before
+    /// the next, and the next is the nearest one, also across the seam of an
+    /// axis that turns endlessly.
+    #[test]
+    fn letters_of_one_feature_are_cut_on_a_short_way() {
+        let g0 = pocket_geom();
+        let mid = |r: &[P]| r.iter().map(|p| p.1).sum::<f64>() / r.len() as f64;
+        let base = g0.rings[0].clone();
+        let m0 = mid(&base);
+        let at = |deg: f64| -> Vec<P> { base.iter().map(|p| (p.0, 0.25 * (p.1 - m0) + deg.to_radians())).collect() };
+        for (window, want) in [(None, [0.0, 300.0, 200.0, 100.0]), (Some((0.0 - 1.0, 2.0 * std::f64::consts::PI)), [0.0, 100.0, 200.0, 300.0])] {
+            let got: Vec<f64> = letters(vec![at(0.0), at(200.0), at(100.0), at(300.0)], false, g0.outer_radius, window.is_none())
+                .iter()
+                .map(|c| mid(&c[0]).to_degrees().round())
+                .collect();
+            let back: Vec<f64> = [want[0], want[3], want[2], want[1]].to_vec();
+            assert!(got == want || (window.is_none() && got == back), "{window:?}: {got:?}");
+        }
+        let mut g = g0.clone();
+        g.rings = vec![at(50.0), at(250.0), at(150.0)];
+        let pts = wrap_toolpath(&g, &axis(), &cut(), None).unwrap();
+        // Which letter each cut at the floor belongs to: no letter twice.
+        let w = axis();
+        let mut seen: Vec<i64> = Vec::new();
+        for p in pts.iter().filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed) {
+            let deg = w.cylindrical(p.position).1.to_degrees().rem_euclid(360.0);
+            let n = (deg / 100.0).floor() as i64;
+            if seen.last() != Some(&n) {
+                seen.push(n);
+            }
+        }
+        assert_eq!(seen.len(), 3, "{seen:?}");
     }
 
     /// 2026-12-10: the part clamped at its other end, i.e. the rotary axis

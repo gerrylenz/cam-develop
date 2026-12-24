@@ -907,8 +907,11 @@ Die 18 Operationen stehen im Browser in der Reihenfolge, in der sie laufen:
 **Kurze Wege:** Operationen mit demselben Werkzeug laufen hintereinander.
 Unter ihnen kommt immer die nächstgelegene als nächste, damit der Fräskopf
 nicht hin und her fährt. Zusätzliche Werkzeugwechsel entstehen dadurch nicht.
-Das gilt für Taschen, Nuten, Konturen, Bohrungen, Gewinde, Gravuren und
-Fasen. Liegen zwei Features übereinander, zum Beispiel eine Tasche in einer
+Das gilt für Taschen, Nuten, Konturen, Bohrungen, Gewinde, Gravuren, Fasen
+und abgewickelte Schrift. Enthält eine Operation mehrere Buchstaben, sortiert
+das Programm beim V-Carving und beim Abwickeln auch diese. Beim Abwickeln
+wird jeder Buchstabe erst fertig, bevor der nächste kommt.
+Räumen, Planfräsen, 3D-Bearbeitungen und Drehfräsen behalten ihren Platz. Liegen zwei Features übereinander, zum Beispiel eine Tasche in einer
 Tasche, bleibt ihre Reihenfolge. Eine Reihenfolge, die du von Hand festgelegt
 hast, ändert das Programm nicht.
 
