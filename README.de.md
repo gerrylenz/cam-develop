@@ -13,8 +13,9 @@
 CAM-Programm für Fräsmaschinen und Plasmaschneider, geschrieben in Rust. Es
 lädt ein STEP- oder STL-Modell, erkennt die Bearbeitungsfeatures, plant die
 Bearbeitung, erzeugt Werkzeugbahnen, prüft und simuliert sie und schreibt ein
-NC-Programm für LinuxCNC, Grbl, grblHAL, FluidNC, Mach3 oder Mach4. Für den Plasmaschneider plant es Platten aus STEP
-oder DXF sowie runde und rechteckige Rohre auf der Drehachse und schreibt ein Programm für
+NC-Programm für LinuxCNC, Fanuc, Haas, Grbl, grblHAL, FluidNC, Mach3, Mach4
+oder UCCNC. Für den Plasmaschneider plant es Platten aus STEP oder DXF sowie
+runde und rechteckige Rohre auf der Drehachse und schreibt ein Programm für
 QtPlasmaC.
 
 ![Ablauf: Modell laden, Rohteil, Auto-Plan, Bahnen, Simulation](docs/demo.gif)
@@ -466,8 +467,9 @@ anlegen.
   - Grbl 1.1 und FluidNC: Werkzeugwechsel von Hand (M0), Bohrungen als
     G0/G1, höchstens 79 Zeichen je Zeile. grblHAL: `T… M6` ohne `G43`,
     Bohrzyklen G81/G83. Mach3 und Mach4: `T… M6` mit `G43 H…`, Bohrzyklen,
-    Drehachse positioniert, `G64` ohne Toleranz. Gewindebohren und
-    4-Achs-simultan nur mit LinuxCNC.
+    Drehachse positioniert, `G64` ohne Toleranz. Gewindebohren
+    geht mit LinuxCNC, Fanuc, Haas und UCCNC, 4-Achs-simultan mit LinuxCNC,
+    Haas und UCCNC.
   - Fehlt das gewählte Skript im Datenordner, gibt es keinen Export, bis die
     App-Daten geladen sind (siehe [Daten](#daten)).
 

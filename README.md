@@ -12,9 +12,9 @@
 CAM program for milling machines and plasma cutters, written in Rust. It
 loads a STEP or STL model, recognizes the machining features, plans the
 machining, generates toolpaths, checks and simulates them, and writes an NC
-program for LinuxCNC, Grbl, grblHAL, FluidNC, Mach3 or Mach4. For the plasma cutter it plans plates from STEP or DXF
-and round and rectangular tubes on the rotary axis, and writes a program for
-QtPlasmaC.
+program for LinuxCNC, Fanuc, Haas, Grbl, grblHAL, FluidNC, Mach3, Mach4 or
+UCCNC. For the plasma cutter it plans plates from STEP or DXF and round and
+rectangular tubes on the rotary axis, and writes a program for QtPlasmaC.
 
 The user interface is available in German and English (Setup → Language;
 on first start the system language applies). The animations below show the
@@ -446,8 +446,9 @@ be edited, excluded or added by hand in the browser.
   - Grbl 1.1 and FluidNC: tool change by hand (M0), holes as G0/G1, at most
     79 characters a line. grblHAL: `T… M6` without `G43`, drilling cycles
     G81/G83. Mach3 and Mach4: `T… M6` with `G43 H…`, drilling cycles,
-    positioned rotary axis, `G64` without tolerance. Tapping and
-    simultaneous 4-axis with LinuxCNC only.
+    positioned rotary axis, `G64` without tolerance. Tapping works
+    with LinuxCNC, Fanuc, Haas and UCCNC, simultaneous 4-axis with LinuxCNC,
+    Haas and UCCNC.
   - If the chosen script is missing in the data folder, there is no export
     until the app data are loaded (see [Data](#data)).
 
