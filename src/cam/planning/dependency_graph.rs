@@ -51,6 +51,7 @@ const R_WALL_BORE: &str = "planning.dep.wall_bore";
 const R_MANTLE: &str = "planning.dep.mantle";
 const R_TURNED: &str = "planning.dep.turned";
 const R_CENTER: &str = "planning.dep.center";
+const R_CORE_HOLE: &str = "planning.dep.core_hole";
 
 fn priority(op: &CamOperation) -> u32 {
     let kind_rank = match op.kind {
@@ -149,6 +150,18 @@ pub fn build_edges_ex(
             for (c, o) in [(a, b), (b, a)] {
                 if c.feature_id == o.feature_id && c.kind == OperationKind::CenterDrilling && o.kind != OperationKind::CenterDrilling {
                     edges.push(DependencyEdge { prerequisite: c.id, dependent: o.id, reason: R_CENTER });
+                }
+            }
+            // What finishes a hole after its drilling. The kind priority alone
+            // let it go first where the drilling still waited for a surface
+            // (a 3D finishing in the setup, 2026-12-24).
+            for (d, f) in [(a, b), (b, a)] {
+                if d.feature_id == f.feature_id
+                    && d.kind == OperationKind::Drilling
+                    && !d.bore_floor
+                    && matches!(f.kind, OperationKind::Reaming | OperationKind::Tapping | OperationKind::ThreadMilling)
+                {
+                    edges.push(DependencyEdge { prerequisite: d.id, dependent: f.id, reason: R_CORE_HOLE });
                 }
             }
             // 3D-Restschlichten: after the finishing whose rest it takes.
@@ -443,6 +456,25 @@ mod tests {
         assert!(edges.iter().any(|e| e.prerequisite == OperationId(5) && e.dependent == OperationId(2) && e.reason == R_WALL_BORE));
         assert!(!edges.iter().any(|e| e.prerequisite == OperationId(2) && e.dependent == OperationId(5)));
         assert!(edges.iter().any(|e| e.prerequisite == OperationId(1) && e.dependent == OperationId(5)));
+    }
+
+    /// Reaming, tapping and thread milling wait for the drilling of their hole
+    /// although that waits for a 3D finishing; also in the user's order.
+    #[test]
+    fn a_hole_is_drilled_before_it_is_finished() {
+        for kind in [OperationKind::Reaming, OperationKind::Tapping, OperationKind::ThreadMilling] {
+            let op = |id: u64, kind: OperationKind, feat: u64| {
+                let mut o = CamOperation::base(OperationId(id), kind, "O", FeatureId(feat));
+                o.tool_id = Some(ToolId(id));
+                o.setup_id = Some(SetupId(1));
+                o.sequence = id as u32;
+                o
+            };
+            let ops = [op(1, kind, 10), op(2, OperationKind::ThreeDFinishing, 11), op(3, OperationKind::Drilling, 10)];
+            let ids = |v: &[u64]| v.iter().map(|i| OperationId(*i)).collect::<Vec<_>>();
+            assert_eq!(order_operations(&ops), ids(&[2, 3, 1]), "{kind:?}");
+            assert_eq!(order_operations_with(&ops, true, &|_| false), ids(&[2, 3, 1]), "{kind:?}");
+        }
     }
 
     /// The outer contour: after drilling (as shipped), at the very end with

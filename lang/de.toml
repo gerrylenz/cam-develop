@@ -3206,6 +3206,7 @@ add_tap = "Gewindebohrer mit Nenn-Ø und Steigung in die Werkzeugtabelle aufnehm
 
 [planning.dep]
 center = "Zentrieren vor dem Bohren derselben Bohrung"
+core_hole = "Bohren vor dem Reiben, Gewindebohren oder Gewindefräsen derselben Bohrung"
 rest_finish = "3D-Restschlichten nach dem 3D-Schlichten, dessen Rest es nimmt"
 rough = "Schruppen vor Schlichten am selben Feature"
 stock = "Rohteil räumen vor Planfräsen derselben Fläche"

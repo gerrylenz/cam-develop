@@ -3206,6 +3206,7 @@ add_tap = "Add a tap of the nominal Ø and pitch to the tool table (or mill the 
 
 [planning.dep]
 center = "Centre drilling before drilling the same hole"
+core_hole = "Drilling before reaming, tapping or thread milling the same hole"
 rest_finish = "3D rest finishing after the 3D finishing whose rest it takes"
 rough = "Roughing before finishing on the same feature"
 stock = "Clear the stock before facing the same face"

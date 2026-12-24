@@ -163,6 +163,8 @@ Schnittwerte, das NC-Programm und die Kollisionsprüfung.
   Die Reihenfolge ändert sich sofort, ohne neuen Plan. Berechne danach die
   Bahnen neu. Die Regel gilt auch, wenn du die Reihenfolge von Hand
   änderst.
+  Unabhängig davon wird jede Bohrung zuerst gebohrt und erst danach gerieben
+  oder mit einem Gewinde versehen.
 - **Gewindebohren:** Wie Gewinde gebohrt werden.
   - „Spindelgeber vorhanden (G33.1)“: starres Gewindebohren.
   - „Kein Geber, Ausgleichsfutter (G1 / M4)“: hinein mit `G1`, Spindel

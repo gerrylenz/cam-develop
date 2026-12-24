@@ -2733,7 +2733,7 @@ mod manual_api_tests {
         let p = |e: &CamEngine, id: u64| e.operation_order.iter().position(|o| o.0 == id).unwrap();
         assert!(p(&eng, 6) < p(&eng, 7));
         let e = eng.move_operation(OperationId(7), Some(OperationId(6))).unwrap_err();
-        assert!(e.contains("Außenkontur zuletzt"), "{e}");
+        assert!(e.contains("Außenkontur nach dem Bohren"), "{e}");
         // Drilling still after the pocket (finished surface).
         let e = eng.move_operation(OperationId(6), Some(OperationId(2))).unwrap_err();
         assert!(e.contains("fertigen Oberfläche"), "{e}");
