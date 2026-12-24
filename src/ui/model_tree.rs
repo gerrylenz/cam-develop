@@ -1251,6 +1251,9 @@ fn tab_divider(ui: &mut egui::Ui, shown: bool) {
     }
 }
 
+/// The command of the „+“ after the last tab.
+pub const NEW_SETUP_TAB: &str = "clamping.add";
+
 /// What a click in the tab row asks for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum TabPick {
@@ -1280,7 +1283,7 @@ fn browser_tabs(ui: &mut egui::Ui, state: &mut AppState) {
 fn browser_tab_row(ui: &mut egui::Ui, state: &AppState) -> Option<TabPick> {
     let (names, active) = setup_tabs(state);
     let on = (state.browser_tab == crate::app::state::BrowserTab::Setup).then_some(active);
-    draw_tab_row(ui, &names, on, crate::app::commands::availability("clamping.add", state, false).err())
+    draw_tab_row(ui, &names, on, crate::app::commands::availability(NEW_SETUP_TAB, state, false).err())
 }
 
 /// The row itself: `on` the active setup tab (`None`: Modell), `why_not`
@@ -1351,7 +1354,7 @@ pub(crate) fn apply_tab_pick(state: &mut AppState, pick: TabPick) {
         TabPick::NewSetup => {
             let mut dialogs = crate::app::commands::NativeDialogs;
             let mut cctx = crate::app::commands::CommandCtx::new(&mut dialogs, false);
-            if crate::app::commands::run("clamping.add", state, &mut cctx) == crate::app::commands::Dispatch::Ran {
+            if crate::app::commands::run(NEW_SETUP_TAB, state, &mut cctx) == crate::app::commands::Dispatch::Ran {
                 state.browser_tab = BrowserTab::Setup;
             }
         }

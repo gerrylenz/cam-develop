@@ -101,7 +101,7 @@ fn g1_registry_ids_unique_and_complete() {
 }
 
 /// G3: every registered command is reachable from the ribbon (incl. the
-/// context tab) or a title-bar menu; nothing from the pre-G3 ribbon got lost.
+/// context tab), a title-bar menu or the browser tabs; nothing from the pre-G3 ribbon got lost.
 #[test]
 fn g3_every_command_reachable() {
     let mut reachable: HashSet<&str> = HashSet::new();
@@ -115,6 +115,7 @@ fn g3_every_command_reachable() {
     }
     reachable.extend(crate::ui::toolbar::PROCESS_TILE);
     reachable.extend(crate::ui::toolbar::EDIT_BUTTONS);
+    reachable.insert(crate::ui::model_tree::NEW_SETUP_TAB);
     reachable.extend(PROJECT_MENU.iter().copied());
     reachable.extend(HELP_MENU.iter().copied());
     reachable.extend(SEARCH_ONLY.iter().copied());
