@@ -4628,8 +4628,10 @@ fn face_clearing_keeps_off_a_free_form_dome() {
             let h = (p.z - (18.0 + cap_h - r)).max(0.0);
             let dome_r = if h < r { (r * r - h * h).sqrt().min(base_r) } else { 0.0 };
             assert!(p.x.hypot(p.y) >= dome_r + tool_r - 0.3, "{tile}: tool at {p:?} in the dome");
-            if p.z < 21.0 && p.x > -tool_r && p.x < 30.0 + tool_r {
-                assert!(p.y.abs() >= 3.0 + tool_r - 0.3 || p.x > 30.0 + tool_r - 0.3, "{tile}: tool at {p:?} on the pin");
+            if p.z < 21.0 {
+                // Distance to the pin's outline (x 0..30, y ±3), its end and corners too.
+                let to_pin = (p.x - p.x.clamp(0.0, 30.0)).hypot((p.y.abs() - 3.0).max(0.0));
+                assert!(to_pin >= tool_r - 0.3, "{tile}: tool at {p:?} on the pin");
             }
         }
     }

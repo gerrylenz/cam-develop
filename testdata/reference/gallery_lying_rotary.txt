@@ -14,8 +14,8 @@ FaceMilling | Planfläche F7 | A 90.0 | Feasible
   path: 156 points, 17650.9 mm, e4e6b263354b256d
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
 FaceMilling | Planfläche F13 | A - | Limited
-  note: Bahn verworfen: keine Punkte erzeugt
-  no path
+  path: 18121 points, 22565.6 mm, 6ff67adf4e9f2ce4
+  alone: released, 18145 lines, fc84737cccf78645
 PocketMilling | Tasche 25.0×25.0×3.0 F49 | A -90.0 | Feasible
   path: 349 points, 1860.5 mm, a2b00dbb30bcd0db
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
@@ -58,4 +58,4 @@ Drilling | Bohrung Ø6.000 Durchgang (unter Senkstufe Ø14.0×3.0) | A -90.0 | F
 PocketMilling | Senkstufe Ø14.0×3.0 (Flachsenkung über Ø6.0) | A -90.0 | Feasible
   path: 6102 points, 1227.5 mm, e4138ca3572f35a5
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
-program: released, 53724 lines, 384d9b666a450800
+program: released, 71871 lines, 9d5eca16c669890e

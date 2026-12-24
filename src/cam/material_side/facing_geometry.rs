@@ -1004,12 +1004,12 @@ fn local_obstacle_keepout(
     let pitch = facing_sample_pitch_mm(tool_r * 2.0);
     let grow = tool_r + margin;
 
-    // B-Rep narrowphase: sample solid lateral footprint, keep points with hit above target_z.
+    // B-Rep narrowphase: the material above target_z over the solid's place.
     if let Some(path) = brep_path {
-        if let Some(poly) = brep_obstacle_polygon(path, face, solid, axis, target_z, pitch) {
-            if poly.len() >= 3 {
-                return FacingKeepoutShape::Polygon { points: poly };
-            }
+        match brep_obstacle(path, face, solid, axis, target_z, pitch) {
+            BrepObstacle::Outline(points) => return FacingKeepoutShape::Polygon { points },
+            BrepObstacle::NothingAbove => return FacingKeepoutShape::None,
+            BrepObstacle::Unknown => {}
         }
     }
 
@@ -1113,100 +1113,165 @@ fn sample_disk_obstacle_points(
     pts
 }
 
-fn brep_obstacle_polygon(
+/// What the B-Rep says about the material over the lateral place of an obstacle.
+#[derive(Clone, Debug, PartialEq)]
+enum BrepObstacle {
+    /// Convex outline of what stands above the plane, in the face plane.
+    Outline(Vec<DVec3>),
+    /// Shown: nothing stands above the plane there.
+    NothingAbove,
+    /// No answer: the caller keeps its cautious shape.
+    Unknown,
+}
+
+/// The material of the B-Rep above `target_z` over the disc of `solid`: what
+/// lines along the axis meet on the faces as they really are, with their trims.
+/// Taken from the triangles themselves, cut at the plane and at the disc, so
+/// nothing between two lines is lost. Where a line passes an odd number of
+/// surfaces over the solid's own extent, one is missing: material above.
+/// (Until 2026-12-25 the nearest point of the untrimmed surfaces: a side face
+/// or a top went on past its edges and covered the face beside it.)
+fn brep_obstacle(
     path: &std::path::Path,
     face: &CamFeature,
     solid: &CamFeature,
     axis: DVec3,
     target_z: f64,
     pitch: f64,
-) -> Option<Vec<DVec3>> {
-    use crate::cad::occt_cyl::brep_project_along_axis;
+) -> BrepObstacle {
+    /// Deflection of the tessellation: a round wall may lie this far outside.
+    const CHORD_MM: f64 = 0.1;
+    const SIDES: usize = 32;
     let a = axis.normalize_or_zero();
+    let radius = (solid.dimensions.primary * 0.5).max(0.5);
+    let plane = facing_target_z(face, a);
+    if a.length_squared() < 0.5
+        || !solid.position.is_finite()
+        || !radius.is_finite()
+        || !target_z.is_finite()
+        || !plane.is_finite()
+    {
+        return BrepObstacle::Unknown;
+    }
+    let Some(mesh) = brep_triangles(path).filter(|m| m.complete) else {
+        return BrepObstacle::Unknown;
+    };
     let tmp = if a.z.abs() < 0.9 { DVec3::Z } else { DVec3::X };
     let x = a.cross(tmp).normalize_or_zero();
     let y = a.cross(x).normalize_or_zero();
-    let radius = (solid.dimensions.primary * 0.5).max(0.5);
-    // M74: the grid must span the whole footprint. With at most ±10 steps a
-    // fine pitch covered only part of it (Ø44 boss → r ≤ 15): the keep-out
-    // was too small and facing rows ran onto the boss.
+    let limit = target_z + FACE_HEIGHT_EPS_MM;
+
+    // Lines on a grid over the disc, off its centre by a hair: not along an
+    // edge of the tessellation. Each counts the surfaces it passes.
     let pitch = pitch.max(radius / 10.0);
     let n = (radius / pitch).ceil().max(1.0) as i32;
-    let mut seeds = Vec::new();
-    for ix in -n..=n {
-        for iy in -n..=n {
-            let lx = ix as f64 * pitch;
-            let ly = iy as f64 * pitch;
-            if lx * lx + ly * ly > radius * radius + 1e-6 {
-                continue;
-            }
-            // Seed from above the face toward −approach.
-            let p = solid.position + x * lx + y * ly + a * 50.0;
-            seeds.push(p);
-        }
-    }
-    if seeds.is_empty() {
-        return None;
-    }
-    let hits = brep_project_along_axis(path, &seeds, -a).ok()?;
-    let mut above = Vec::new();
-    // No answer over the solid's own extent: taken for material above.
-    let own = |p: DVec3| {
-        solid.bounds.is_none_or(|b| {
-            let (c, h) = (b.center(), b.size() * 0.5);
-            let d = p - c;
-            [x, y].iter().all(|e| d.dot(*e).abs() <= h.x * e.x.abs() + h.y * e.y.abs() + h.z * e.z.abs())
-        })
-    };
-    if hits.len() != seeds.len() {
-        return None;
-    }
-    for (h, seed) in hits.iter().zip(&seeds) {
-        if !h.ok || !h.point.is_finite() {
-            if own(*seed) {
-                above.push(*seed - a * (seed.dot(a) - facing_target_z(face, a)));
-            }
+    let side = (2 * n + 1) as usize;
+    let mut passed = vec![0_u32; side * side];
+    let at = |i: i32, hair: f64| i as f64 * pitch + hair;
+    let (hx, hy) = (1.234e-5, 2.345e-5);
+
+    let mut above: Vec<(f64, f64)> = Vec::new();
+    for t in mesh.triangles.iter() {
+        let p = t.map(|q| {
+            let d = q - solid.position;
+            DVec3::new(d.dot(x), d.dot(y), q.dot(a))
+        });
+        let low = p[0].min(p[1]).min(p[2]);
+        let high = p[0].max(p[1]).max(p[2]);
+        let reach = radius + pitch;
+        if low.x > reach || low.y > reach || high.x < -reach || high.y < -reach {
             continue;
         }
-        let hz = h.point.dot(a);
-        if hz > target_z + FACE_HEIGHT_EPS_MM {
-            // Project hit to face plane for keepout ring.
-            let on_plane = h.point - a * (hz - facing_target_z(face, a));
-            above.push(on_plane);
+        let area = (p[1] - p[0]).truncate().perp_dot((p[2] - p[0]).truncate());
+        if area.abs() > 1e-14 {
+            let range = |lo: f64, hi: f64, hair: f64| {
+                let from = ((lo - hair) / pitch).ceil().max(-n as f64) as i32;
+                let to = ((hi - hair) / pitch).floor().min(n as f64) as i32;
+                from..=to
+            };
+            for ix in range(low.x, high.x, hx) {
+                for iy in range(low.y, high.y, hy) {
+                    let q = glam::DVec2::new(at(ix, hx), at(iy, hy));
+                    let w = |i: usize, j: usize| (p[i].truncate() - q).perp_dot(p[j].truncate() - q);
+                    let w = [w(0, 1), w(1, 2), w(2, 0)];
+                    if w.iter().all(|w| *w >= 0.0) || w.iter().all(|w| *w <= 0.0) {
+                        passed[(ix + n) as usize * side + (iy + n) as usize] += 1;
+                    }
+                }
+            }
+        }
+        if high.z <= limit {
+            continue;
+        }
+        // The part above the plane and over the disc (a polygon round it).
+        let mut part = cut_polygon(&p, |q| q.z - limit);
+        for k in 0..SIDES {
+            if part.is_empty() {
+                break;
+            }
+            let (s, c) = (k as f64 * std::f64::consts::TAU / SIDES as f64).sin_cos();
+            part = cut_polygon(&part, |q| radius - q.x * c - q.y * s);
+        }
+        above.extend(part.iter().map(|q| (q.x, q.y)));
+    }
+
+    // Lateral half sizes of the solid's own extent about its middle.
+    let own = solid.bounds.filter(|b| b.min.is_finite() && b.max.is_finite()).map(|b| {
+        let (c, h) = (b.center() - solid.position, b.size() * 0.5);
+        [x, y].map(|e| (c.dot(e), h.dot(e.abs())))
+    });
+    for ix in -n..=n {
+        for iy in -n..=n {
+            let (u, v) = (at(ix, 0.0), at(iy, 0.0));
+            let inside = u.hypot(v) <= radius + 1e-6
+                && own.is_none_or(|[(cu, ru), (cv, rv)]| (u - cu).abs() <= ru && (v - cv).abs() <= rv);
+            if inside && passed[(ix + n) as usize * side + (iy + n) as usize] % 2 == 1 {
+                // Up to the next lines round it.
+                above.extend([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(i, j)| (u + i * pitch, v + j * pitch)));
+            }
         }
     }
-    if above.len() < 3 {
-        return None;
+
+    if above.is_empty() {
+        // The disc has to cover the solid, or it may stand up beside it.
+        let covered = own.is_some_and(|[(cu, ru), (cv, rv)]| (cu.abs() + ru).hypot(cv.abs() + rv) <= radius + CHORD_MM);
+        return if covered { BrepObstacle::NothingAbove } else { BrepObstacle::Unknown };
     }
-    // M74: outline = convex hull of every hit above the plane, grown by one
-    // grid pitch (the true edge may lie up to a pitch beyond the last hit).
-    // Was: all hits (interior ones too) sorted by angle → a zig-zag polygon
-    // that missed parts of the footprint. A hull is conservative (never
-    // smaller than the material); keep-outs err on the safe side.
-    let origin = above[0];
-    let pts2: Vec<(f64, f64)> = above
+    // Convex hull (never smaller than the material), grown by the deflection
+    // of the tessellation on every side.
+    let grow = CHORD_MM / (std::f64::consts::PI / 8.0).cos();
+    let grown: Vec<(f64, f64)> = convex_hull_2d(&above)
         .iter()
-        .map(|p| ((*p - origin).dot(x), (*p - origin).dot(y)))
-        .collect();
-    let hull = convex_hull_2d(&pts2);
-    if hull.len() < 3 {
-        return None;
-    }
-    let cx = hull.iter().map(|p| p.0).sum::<f64>() / hull.len() as f64;
-    let cy = hull.iter().map(|p| p.1).sum::<f64>() / hull.len() as f64;
-    let plane_off = a * (facing_target_z(face, a) - origin.dot(a));
-    let ring = hull
-        .iter()
-        .map(|&(u, v)| {
-            let (du, dv) = (u - cx, v - cy);
-            let l = du.hypot(dv).max(1e-9);
-            let (u2, v2) = (u + du / l * pitch, v + dv / l * pitch);
-            origin + x * u2 + y * v2 + plane_off
+        .flat_map(|&(u, v)| {
+            (0..8).map(move |k| {
+                let (s, c) = (k as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
+                (u + grow * c, v + grow * s)
+            })
         })
         .collect();
-    Some(ring)
+    let base = solid.position + a * (plane - solid.position.dot(a));
+    let ring: Vec<DVec3> = convex_hull_2d(&grown).iter().map(|&(u, v)| base + x * u + y * v).collect();
+    if ring.len() < 3 {
+        return BrepObstacle::Unknown;
+    }
+    BrepObstacle::Outline(ring)
 }
 
+/// The part of a convex polygon where `inside` is not negative.
+fn cut_polygon(p: &[DVec3], inside: impl Fn(DVec3) -> f64) -> Vec<DVec3> {
+    let mut out = Vec::with_capacity(p.len() + 1);
+    for (i, &b) in p.iter().enumerate() {
+        let c = p[(i + 1) % p.len()];
+        let (db, dc) = (inside(b), inside(c));
+        if db >= 0.0 {
+            out.push(b);
+        }
+        if (db >= 0.0) != (dc >= 0.0) {
+            out.push(b + (c - b) * (db / (db - dc)));
+        }
+    }
+    out
+}
 
 /// Nothing of the B-Rep stands above the plane `target_z` over the opening
 /// (`outline`, else the circle about `center`): every triangle of its
@@ -1228,7 +1293,8 @@ fn brep_opening_is_clear(
     if !center.is_finite() || !target_z.is_finite() || a.length_squared() < 0.5 {
         return None;
     }
-    let tris = opening_triangles(path)?;
+    let mesh = brep_triangles(path)?;
+    let tris = &mesh.triangles;
     let tmp = if a.z.abs() < 0.9 { DVec3::Z } else { DVec3::X };
     let u = a.cross(tmp).normalize_or_zero();
     let v = a.cross(u);
@@ -1249,7 +1315,7 @@ fn brep_opening_is_clear(
         (None, Some(r)) => circle(r),
         _ => Vec::new(),
     };
-    let above = hits.iter().any(|z| *z > limit) || (!region.is_empty() && anything_over(&tris, (u, v, a), limit, &region));
+    let above = hits.iter().any(|z| *z > limit) || (!region.is_empty() && anything_over(tris, (u, v, a), limit, &region));
     if std::env::var_os("CAM_FACING_DIAG").is_some() {
         eprintln!("CAM_FACING_DIAG opening at {center} plane {target_z:.3} meets {hits:?}");
     }
@@ -1336,10 +1402,18 @@ fn anything_over(tris: &[[DVec3; 3]], (u, v, a): (DVec3, DVec3, DVec3), limit: f
     })
 }
 
-/// Triangles of a B-Rep file for [`brep_opening_is_clear`]; the last file is
-/// kept (every opening of a face asks the same one).
-fn opening_triangles(path: &std::path::Path) -> Option<std::sync::Arc<Vec<[DVec3; 3]>>> {
-    type Kept = (std::path::PathBuf, u64, std::time::SystemTime, std::sync::Arc<Vec<[DVec3; 3]>>);
+/// Tessellation of a B-Rep file along its trims.
+struct BrepTriangles {
+    triangles: Vec<[DVec3; 3]>,
+    /// Every face gave triangles.
+    complete: bool,
+}
+
+/// Triangles of a B-Rep file for [`brep_opening_is_clear`] and
+/// [`brep_obstacle`]; the last file is kept (every opening and obstacle of a
+/// face asks the same one).
+fn brep_triangles(path: &std::path::Path) -> Option<std::sync::Arc<BrepTriangles>> {
+    type Kept = (std::path::PathBuf, u64, std::time::SystemTime, std::sync::Arc<BrepTriangles>);
     static LAST: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
     let meta = std::fs::metadata(path).ok()?;
     let (len, time) = (meta.len(), meta.modified().ok()?);
@@ -1350,21 +1424,22 @@ fn opening_triangles(path: &std::path::Path) -> Option<std::sync::Arc<Vec<[DVec3
     }
     let flat = crate::cad::occt_cyl::mesh_brep_faces_raw(path, 0.1, 0.3, false, true, -1);
     let mesh = crate::cam::face_mapped_mesh::decode_bridge_mesh(&flat).ok()?;
-    let mut tris = Vec::new();
+    let mut triangles = Vec::new();
     for f in &mesh.faces {
         for t in &f.raw_triangles {
             let get = |i: i64| usize::try_from(i - 1).ok().and_then(|i| f.nodes.get(i)).copied().filter(|p| p.is_finite());
-            tris.push([get(t[0])?, get(t[1])?, get(t[2])?]);
+            triangles.push([get(t[0])?, get(t[1])?, get(t[2])?]);
         }
     }
-    if tris.is_empty() {
+    if triangles.is_empty() {
         return None;
     }
-    let tris = std::sync::Arc::new(tris);
+    let complete = mesh.faces.iter().all(|f| !f.raw_triangles.is_empty());
+    let kept = std::sync::Arc::new(BrepTriangles { triangles, complete });
     if let Ok(mut last) = LAST.lock() {
-        *last = Some((path.to_path_buf(), len, time, tris.clone()));
+        *last = Some((path.to_path_buf(), len, time, kept.clone()));
     }
-    Some(tris)
+    Some(kept)
 }
 
 #[cfg(test)]
@@ -1390,6 +1465,78 @@ mod tests {
             }),
             1.0,
         )
+    }
+
+    /// A part with its B-Rep file, and what stands over the plane z = 12 of a
+    /// notch at x 90..110 according to it.
+    fn obstacle(shape: opencascade::primitives::Shape, solid: &CamFeature) -> BrepObstacle {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("part.brep");
+        shape.write_brep_text(&path).unwrap();
+        brep_obstacle(&path, &face_z(12.0), solid, DVec3::Z, 12.0, 3.0)
+    }
+
+    fn planar(position: DVec3, normal: DVec3, primary: f64, min: DVec3, max: DVec3) -> CamFeature {
+        CamFeature::planar_face(FeatureId(7), "o", BodyId(1), FaceId(7), position, normal, primary, Some(Aabb { min, max }), 1.0)
+    }
+
+    fn reach_x(o: &BrepObstacle) -> (f64, f64) {
+        let BrepObstacle::Outline(ring) = o else { panic!("{o:?}") };
+        ring.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |b, p| (b.0.min(p.x), b.1.max(p.x)))
+    }
+
+    /// 110 x 40 x 30 with a step at x 90..110, floor at z = 12.
+    fn stepped() -> opencascade::primitives::Shape {
+        use opencascade::primitives::Shape;
+        Shape::box_from_corners(dvec3(0.0, 0.0, 0.0), dvec3(110.0, 40.0, 30.0))
+            .subtract(&Shape::box_from_corners(dvec3(90.0, -1.0, 12.0), dvec3(111.0, 41.0, 31.0)))
+            .into()
+    }
+
+    /// Phase 2: the top and the side face end where the step begins; their
+    /// planes went on and covered it.
+    #[test]
+    fn a_face_does_not_go_on_past_its_edge() {
+        let mut top = planar(dvec3(45.0, 20.0, 30.0), DVec3::Z, 100.0, dvec3(0.0, 0.0, 30.0), dvec3(90.0, 40.0, 30.0));
+        top.dimensions.primary = 200.0;
+        let (lo, hi) = reach_x(&obstacle(stepped(), &top));
+        assert!((lo + 0.1).abs() < 0.02 && (hi - 90.1).abs() < 0.02, "{lo} {hi}");
+        // The end face x = 110, only up to the floor of the step.
+        let mut end = planar(dvec3(110.0, 20.0, 6.0), DVec3::X, 100.0, dvec3(110.0, 0.0, 0.0), dvec3(110.0, 40.0, 12.0));
+        end.dimensions.primary = 42.0;
+        let (_, hi) = reach_x(&obstacle(stepped(), &end));
+        assert!(hi < 90.12, "{hi}");
+    }
+
+    /// What stands up between two lines of the grid is still an obstacle.
+    #[test]
+    fn a_thin_rib_between_the_lines_stays_an_obstacle() {
+        use opencascade::primitives::Shape;
+        let rib = Shape::box_from_corners(dvec3(100.3, 5.0, 5.0), dvec3(100.5, 35.0, 25.0));
+        let part: Shape = stepped().union(&rib).into();
+        let mut solid = planar(dvec3(100.4, 20.0, 25.0), DVec3::Z, 100.0, dvec3(100.3, 5.0, 25.0), dvec3(100.5, 35.0, 25.0));
+        solid.dimensions.primary = 32.0;
+        let (_, hi) = reach_x(&obstacle(part, &solid));
+        assert!((100.5..100.7).contains(&hi), "{hi}");
+    }
+
+    /// Clear only when the B-Rep shows it: an unreadable file, a surface that
+    /// is missing or a disc that does not cover the solid is no answer.
+    #[test]
+    fn nothing_above_has_to_be_shown() {
+        let mut low = planar(dvec3(102.0, 20.0, 12.0), DVec3::Z, 100.0, dvec3(98.0, 16.0, 12.0), dvec3(106.0, 24.0, 12.0));
+        low.dimensions.primary = 14.0;
+        assert_eq!(obstacle(stepped(), &low), BrepObstacle::NothingAbove);
+        low.bounds = None;
+        assert_eq!(obstacle(stepped(), &low), BrepObstacle::Unknown);
+        low.bounds = Some(Aabb { min: dvec3(91.0, 1.0, 12.0), max: dvec3(109.0, 39.0, 12.0) });
+        assert_eq!(obstacle(stepped(), &low), BrepObstacle::Unknown);
+        let none = std::path::Path::new("/nonexistent/part.brep");
+        assert_eq!(brep_obstacle(none, &face_z(12.0), &low, DVec3::Z, 12.0, 3.0), BrepObstacle::Unknown);
+        // One face alone, open below: a surface is missing on every line.
+        let open = opencascade::workplane::Workplane::xy().translated(dvec3(102.0, 20.0, 5.0)).rect(30.0, 30.0).to_face();
+        low.bounds = Some(Aabb { min: dvec3(98.0, 16.0, 12.0), max: dvec3(106.0, 24.0, 12.0) });
+        assert!(matches!(obstacle(open.into(), &low), BrepObstacle::Outline(_)));
     }
 
     #[test]
