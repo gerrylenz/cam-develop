@@ -743,47 +743,54 @@ fn adaptive_clearing_of_a_corner_face_gets_its_path() {
     keeps_to_the_corner_face(crate::cam::OperationKind::AdaptiveClearing);
 }
 
-fn keeps_to_the_corner_face(kind: crate::cam::OperationKind) {
+type Feeds = Vec<(DVec3, DVec3)>;
+
+/// Feeds of an operation on the corner face F13 (gallery on its side, stock
+/// allowance `sides` and `top`), the bounds of the face and the tool radius.
+fn corner_face_path(kind: crate::cam::OperationKind, finish: crate::cam::operations::FinishPasses, sides: f64, top: f64) -> (Feeds, crate::geometry::bounding_box::Aabb, f64) {
     use crate::cam::toolpath::MotionType;
-    let path_with = |sides: f64, top: f64| {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
-        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
-        let mut s = AppState::new();
-        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
-        s.last_path = Some(p.to_path_buf());
-        s.apply_import(doc, scene, None);
-        let y = part_box(&s).min.y;
-        let mut side = None;
-        for b in &s.document.as_ref().unwrap().bodies {
-            let w = crate::app::part_pose::world_of_body(&s, b.id);
-            for f in &b.faces {
-                let Some(m) = f.mesh_id.and_then(|id| s.scene.render_meshes.get(&id)) else { continue };
-                if m.vertices.len() >= 3 && m.vertices.iter().all(|p| (w.transform_point3(*p).y - y).abs() < 1e-6) {
-                    side = Some(f.id);
-                }
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    s.last_path = Some(p.to_path_buf());
+    s.apply_import(doc, scene, None);
+    let y = part_box(&s).min.y;
+    let mut side = None;
+    for b in &s.document.as_ref().unwrap().bodies {
+        let w = crate::app::part_pose::world_of_body(&s, b.id);
+        for f in &b.faces {
+            let Some(m) = f.mesh_id.and_then(|id| s.scene.render_meshes.get(&id)) else { continue };
+            if m.vertices.len() >= 3 && m.vertices.iter().all(|p| (w.transform_point3(*p).y - y).abs() < 1e-6) {
+                side = Some(f.id);
             }
         }
-        let lay = crate::app::part_pose::lay_face_pose(&s, side.unwrap()).unwrap();
-        assert!(s.request_repose(lay, |_| true), "{}", s.status);
-        run_queued_import(&mut s);
-        let spec = &mut s.stock_spec;
-        (spec.x_neg, spec.x_pos, spec.y_neg, spec.y_pos, spec.z_neg, spec.z_pos) = (sides, sides, sides, sides, 0.0, top);
-        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
-        let f = s.cam_engine.features.iter().find(|f| f.name.ends_with("F13")).unwrap().clone();
-        s.cam_engine.select_feature_only(f.id);
-        super::commands::add_strategy_op(&mut s, kind);
-        run(&mut s, "plan.toolpaths");
-        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f.id).unwrap();
-        let r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
-        let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{sides} no path: {:?}", op.strategy_notes));
-        let feeds: Vec<_> = tp
-            .points
-            .windows(2)
-            .filter(|w| w[1].motion == MotionType::Feed)
-            .map(|w| (w[0].position, w[1].position))
-            .collect();
-        (feeds, f.bounds.unwrap(), r)
-    };
+    }
+    let lay = crate::app::part_pose::lay_face_pose(&s, side.unwrap()).unwrap();
+    assert!(s.request_repose(lay, |_| true), "{}", s.status);
+    run_queued_import(&mut s);
+    let spec = &mut s.stock_spec;
+    (spec.x_neg, spec.x_pos, spec.y_neg, spec.y_pos, spec.z_neg, spec.z_pos) = (sides, sides, sides, sides, 0.0, top);
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let f = s.cam_engine.features.iter().find(|f| f.name.ends_with("F13")).unwrap().clone();
+    s.cam_engine.select_feature_only(f.id);
+    super::commands::add_strategy_op(&mut s, kind);
+    s.cam_engine.operations.iter_mut().filter(|o| o.feature_id == f.id && o.kind == crate::cam::OperationKind::StockClearing).for_each(|o| o.finish = finish);
+    run(&mut s, "plan.toolpaths");
+    let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f.id).unwrap();
+    let r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
+    let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{sides} no path: {:?}", op.strategy_notes));
+    let feeds: Vec<_> = tp
+        .points
+        .windows(2)
+        .filter(|w| w[1].motion == MotionType::Feed)
+        .map(|w| (w[0].position, w[1].position))
+        .collect();
+    (feeds, f.bounds.unwrap(), r)
+}
+
+fn keeps_to_the_corner_face(kind: crate::cam::OperationKind) {
+    let path_with = |sides: f64, top: f64| corner_face_path(kind, Default::default(), sides, top);
     let length = |feeds: &[(DVec3, DVec3)]| feeds.iter().map(|(a, b)| (*b - *a).length()).sum::<f64>();
     let bare = length(&path_with(0.0, 0.0).0);
     let (feeds, face, r) = path_with(1.0, 2.0);
@@ -811,4 +818,23 @@ fn keeps_to_the_corner_face(kind: crate::cam::OperationKind) {
             assert!(near.fold(f64::MAX, f64::min) < r + 0.1, "not cleared at {x:.1} {y:.1}");
         }
     }
+}
+
+/// Stock-Räumen with a finishing pass: floor and wall keep their allowance
+/// until the last passes take it.
+#[test]
+fn stock_clearing_finishes_floor_and_wall_when_asked() {
+    use crate::cam::operations::FinishPasses;
+    let fin = FinishPasses { floor_passes: 1, floor_step: 0.2, wall_passes: 1, wall_step: 0.4 };
+    let (feeds, face, r) = corner_face_path(crate::cam::OperationKind::StockClearing, fin, 1.0, 2.0);
+    let on = |z: f64| feeds.iter().filter(|(a, b)| (a.z - z).abs() < 0.01 && (b.z - z).abs() < 0.01).map(|(a, b)| (*b - *a).length()).sum::<f64>();
+    assert!(on(face.min.z) > 100.0 && on(face.min.z + 0.2) > 100.0, "floor {:.0} mm, above it {:.0} mm", on(face.min.z), on(face.min.z + 0.2));
+    // Distance of the tool edge to the slanted wall, in the order of the path.
+    let (dx, dy) = (face.max.x - face.min.x, face.max.y - face.min.y);
+    let off = |p: DVec3| ((p.x - face.min.x) * dy - (p.y - face.min.y) * dx) / dx.hypot(dy) - r;
+    let beside = |p: DVec3| p.x > face.min.x + 8.0 && p.x < face.max.x + 2.0 && p.y > face.min.y - 4.0;
+    let near: Vec<f64> = feeds.iter().filter(|(_, p)| beside(*p)).map(|(_, p)| off(*p)).collect();
+    let first = near.iter().position(|d| *d < 0.12).expect("no pass along the wall");
+    assert!(near.iter().all(|d| *d > -0.01), "into the wall: {:.3}", near.iter().copied().fold(f64::MAX, f64::min));
+    assert!(first * 2 > near.len(), "the wall is finished after the clearing: {first} of {}", near.len());
 }

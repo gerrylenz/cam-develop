@@ -625,6 +625,10 @@ switch_adds = "Beim Übernehmen kommt {new} dazu, wie mit der Kachel; {old} blei
 
 [op_window.passes]
 finish_last = "Schlichten im letzten Gang"
+clearing_finish = "Mit Schlichtgang"
+clearing_finish_hint = "Das Räumen lässt Aufmaß stehen, das die letzten Gänge abnehmen: am Boden und an Wänden oder Inseln neben der Fläche."
+clearing_margin_note = "Ohne Wandgang bleiben an Wänden und Inseln {margin} stehen (fester Sicherheitsabstand). Der Boden wird auf Maß gefräst."
+clearing_wall_note = "Der Wandgang fräst die Wand fertig. An der Wand bleiben beim Räumen mindestens {min} mm stehen, damit der Schlichtgang eine Schicht hat, die er schneidet."
 each = "je"
 per_pass_hint = "Material, das jeder Schlichtgang abnimmt."
 floor = "Boden"

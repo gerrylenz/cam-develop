@@ -915,6 +915,23 @@ Fläche. Das Aufmaß auf den Nachbarseiten und auf der Oberseite daneben bleibt
 stehen, bis auf einen Streifen von etwa einem Fräserradius. Den Rest nehmen
 die Operationen der Nachbarflächen weg, etwa Planfräsen oder die Kontur.
 
+**Stock-Räumen mit Schlichtgang:** Doppelklicke die Operation und schalte
+unter „Schlichten im letzten Gang“ **Mit Schlichtgang** ein. Das Räumen lässt
+dann Aufmaß stehen, das die letzten Gänge abnehmen. Vorgegeben ist je ein Gang
+mit 0,3 mm am Boden und an der Wand (am Boden höchstens die Zustellung).
+Anzahl und mm je Gang kannst du ändern. Die Zeile für die Wand erscheint nur,
+wenn neben oder auf der Fläche eine Wand oder Insel steht.
+
+Was beim Stock-Räumen stehen bleibt:
+
+| | Ohne Schlichtgang | Mit Schlichtgang (Boden und Wand) |
+|---|---|---|
+| Boden | nichts, er wird auf Maß gefräst | nichts, der letzte Gang fräst auf Maß |
+| Wand oder Insel | 0,75 mm, ein fester Sicherheitsabstand | etwa 0,05 mm |
+
+Soll die Wand ohne Schlichtgang fertig werden, fräse sie mit einer eigenen
+Operation, zum Beispiel mit **Kontur**.
+
 ### Schritt 6: Bahnen berechnen
 
 Klicke im Reiter PLANEN auf **Bahnen** (die erste Kachel). Die Berechnung

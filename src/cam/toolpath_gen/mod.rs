@@ -1963,6 +1963,33 @@ mod tests {
         );
     }
 
+    /// Optional finishing layers: the clearing stops above the plane, the
+    /// last layers take the rest. Off, the levels are as before.
+    #[test]
+    fn stock_clearing_finishes_the_floor_when_asked() {
+        let levels = |passes: u32| {
+            let mut job = sample_job(OperationKind::StockClearing, FeatureKind::PlanarFace);
+            job.depth = 0.0;
+            job.stepdown = 2.0;
+            job.stepover = 5.0;
+            job.stock_aabb = Some(Aabb { min: dvec3(-10.0, -10.0, 0.0), max: dvec3(50.0, 40.0, 16.0) });
+            job.finish.floor_passes = passes;
+            job.finish.floor_step = 0.3;
+            let z0 = job.feature.position.z;
+            let tp = generate(&job, ToolpathId(16)).unwrap();
+            let mut len = std::collections::BTreeMap::<i64, f64>::new();
+            for w in tp.points.windows(2).filter(|w| w[1].motion == MotionType::Feed) {
+                let (a, b) = (w[0].position, w[1].position);
+                if (a.z - b.z).abs() < 1e-6 {
+                    *len.entry(((b.z - z0) * 100.0).round() as i64).or_default() += (b - a).length();
+                }
+            }
+            len.into_iter().filter(|(_, l)| *l > 100.0).map(|(z, _)| z).collect::<Vec<_>>()
+        };
+        assert_eq!(levels(0), [0, 200, 400]);
+        assert_eq!(levels(2), [0, 30, 60, 200, 400]);
+    }
+
     /// The first row of a layer takes the stepover over the stock edge (tool
     /// centre R − stepover outside it), not the tool radius.
     #[test]

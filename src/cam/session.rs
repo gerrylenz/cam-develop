@@ -1847,6 +1847,8 @@ impl CamSession {
                     .map(|r| r.to_string())
                     .unwrap_or_else(|| t!("session.no_path").into());
                 op.kind = crate::cam::operations::OperationKind::StockClearing;
+                // The finishing passes were the adaptive clearing's.
+                op.finish = Default::default();
                 op.name = op.name.replacen(
                     crate::cam::operations::OperationKind::AdaptiveClearing.label(),
                     crate::cam::operations::OperationKind::StockClearing.label(),
@@ -2259,9 +2261,12 @@ impl CamSession {
                 .count()
         };
         let with_troch = paths(engine);
+        // The finishing passes go with the adaptive clearing.
+        let passes: Vec<_> = troch.iter().map(|id| engine.operation(*id).map(|o| o.finish).unwrap_or_default()).collect();
         let set_kind = |e: &mut CamEngine, kind: K| {
-            for id in &troch {
+            for (id, fin) in troch.iter().zip(&passes) {
                 if let Some(op) = e.operation_mut(*id) {
+                    op.finish = if kind == K::StockClearing { Default::default() } else { *fin };
                     let (from, to) = if kind == K::StockClearing {
                         (K::AdaptiveClearing, K::StockClearing)
                     } else {

@@ -1407,15 +1407,18 @@ fn adaptive_clear_region(
     // Finishing in the last passes (adaptive clearing only): the clearing
     // stops `floor_total` above the floor and `wall_total` off the walls; the
     // floor levels and wall rings below take the allowance step by step.
-    let fin = if job.operation_kind == OperationKind::AdaptiveClearing {
-        job.finish
-    } else {
-        crate::cam::operations::FinishPasses::default()
+    let fin = match job.operation_kind {
+        OperationKind::AdaptiveClearing => job.finish,
+        // Stock-Räumen: optional, off unless set (2026-12-24).
+        OperationKind::StockClearing => job.finish.with_wall_minimum(),
+        _ => crate::cam::operations::FinishPasses::default(),
     };
     // Islands in the region: the roughing keeps the finishing allowance off
     // them (no fixed margin, see `island_allowance_by_finish`) — never below
     // the minimum, and they are always finished in the last passes.
-    let fin = if super::keepout::island_allowance_by_finish(job) && !keepouts_xy(job, b).is_empty() {
+    let fin = if job.operation_kind == OperationKind::AdaptiveClearing
+        && super::keepout::island_allowance_by_finish(job)
+        && !keepouts_xy(job, b).is_empty() {
         fin.with_island_minimum()
     } else {
         fin
@@ -3193,6 +3196,10 @@ pub(crate) fn stock_clear_zigzag(
     let z_top = stock_overhang_local(job, &b.frame);
     // Finishing allowance: the last layer stays this far above the plane.
     let z_final = job.floor_allowance.max(0.0);
+    // Optional finishing layers on the floor (no walls here: with obstacles
+    // the clearing runs through the adaptive core).
+    let z_rough = z_final + job.finish.floor_total().min((z_top - z_final).max(0.0));
+    let finish_step = job.finish.floor_step.max(0.01);
     if z_top < z_final + 0.2 {
         let retract = retract_z(job);
         let dx = ((x1 - x0).abs() * 0.05).max(0.2);
@@ -3224,7 +3231,8 @@ pub(crate) fn stock_clear_zigzag(
     let mut any_feed = false;
     let mut last_xy = (x0, y0);
     loop {
-        z = next_layer(z, sd, z_final);
+        let z_prev = z;
+        z = if z > z_rough + 1e-6 { next_layer(z, sd, z_rough) } else { next_layer(z, finish_step, z_final) };
         let mut y = y_first;
         let mut left_to_right = true;
         let mut layer_started = false;
@@ -3251,7 +3259,7 @@ pub(crate) fn stock_clear_zigzag(
                 }
                 // M36: straight down only to the previous layer (cleared on this
                 // same row) / stock top, then ramp the stepdown along the row.
-                let z_from = ((z + sd).min(z_top) + super::links::ENTRY_CLEARANCE_MM)
+                let z_from = (z_prev + super::links::ENTRY_CLEARANCE_MM)
                     .min(approach_z)
                     .max(z);
                 if !row_enter_from_outside(job, b, sx, ex, y, z, retract, &keepouts) {

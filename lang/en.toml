@@ -625,6 +625,10 @@ switch_adds = "On apply {new} is added, as the tile does; {old} stays before it.
 
 [op_window.passes]
 finish_last = "Finishing in the last pass"
+clearing_finish = "With a finishing pass"
+clearing_finish_hint = "Clearing leaves stock that the last passes take: on the floor and along walls or islands beside the face."
+clearing_margin_note = "Without a wall pass {margin} stay on walls and islands (fixed safety margin). The floor is cut to size."
+clearing_wall_note = "The wall pass finishes the wall. Clearing leaves at least {min} mm on the wall, so the finishing pass has a layer to cut."
 each = "each"
 per_pass_hint = "Material that each finishing pass removes."
 floor = "Floor"

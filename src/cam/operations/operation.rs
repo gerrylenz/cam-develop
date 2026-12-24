@@ -405,6 +405,16 @@ impl FinishPasses {
     /// the island; and a finishing pass needs a layer it really cuts.
     pub const ISLAND_MIN_MM: f64 = 0.3;
 
+    /// Wall passes only where some are set, with [`Self::ISLAND_MIN_MM`] in
+    /// total at least (the step is raised, never lowered).
+    pub fn with_wall_minimum(self) -> Self {
+        if self.wall_passes == 0 {
+            return self;
+        }
+        let full = self.with_island_minimum();
+        Self { wall_step: full.wall_step, ..self }
+    }
+
     /// Auto-plan default with islands: one finishing pass of the minimum on
     /// floor and walls.
     pub fn island_default() -> Self {

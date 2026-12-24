@@ -1012,6 +1012,60 @@ fn slot_finish_card(
     });
 }
 
+/// Stock-Räumen „Durchgänge“: optional finishing passes at the end, on the
+/// floor and, with a wall or an island at the face, along it.
+fn clearing_finish_card(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOperation, walls: bool) {
+    use crate::cam::operations::FinishPasses;
+    card(ui, IconKind::StratFace, t!("op_window.passes.finish_last"), |ui| {
+        let f = &mut op.finish;
+        let mut on = f.floor_passes > 0 || f.wall_passes > 0;
+        if ui
+            .checkbox(&mut on, t!("op_window.passes.clearing_finish"))
+            .on_hover_text(t!("op_window.passes.clearing_finish_hint"))
+            .changed()
+        {
+            let was = *f;
+            *f = if on { FinishPasses::island_default() } else { FinishPasses { floor_passes: 0, wall_passes: 0, ..was } };
+            if on {
+                f.floor_step = f.floor_step.min(op.stepdown.max(0.05));
+            }
+        }
+        if !walls {
+            f.wall_passes = 0;
+        }
+        // Said with the passes off too: the wall is not finished then.
+        if walls && f.wall_passes == 0 {
+            let margin = crate::i18n::units::length(crate::cam::toolpath_gen::keepout::KEEP_MARGIN_MM, 2);
+            ui.label(egui::RichText::new(t!("op_window.passes.clearing_margin_note", margin = margin)).small().weak());
+        }
+        if !on {
+            return;
+        }
+        let pair = |ui: &mut egui::Ui, label: &str, n: &mut u32, mm: &mut f64, tip: &str| {
+            row(ui, label, |ui| {
+                ui.add(egui::DragValue::new(n).range(0..=10).suffix(t!("op_window.passes_suffix"))).on_hover_text(tip);
+                ui.label(t!("op_window.passes.each"));
+                ui.add(egui::DragValue::new(mm).speed(0.01).range(0.05..=5.0).max_decimals(2).unit(" mm"))
+                    .on_hover_text(t!("op_window.passes.per_pass_hint"));
+            });
+        };
+        pair(ui, t!("op_window.passes.floor"), &mut f.floor_passes, &mut f.floor_step, t!("op_window.passes.floor_hint"));
+        if walls {
+            pair(ui, t!("op_window.passes.wall"), &mut f.wall_passes, &mut f.wall_step, t!("op_window.passes.wall_hint"));
+            *f = f.with_wall_minimum();
+            let min = format!("{:.1}", FinishPasses::ISLAND_MIN_MM);
+            if f.wall_passes > 0 {
+                ui.label(egui::RichText::new(t!("op_window.passes.clearing_wall_note", min = min)).small().weak());
+            }
+        }
+        info(
+            ui,
+            t!("op_window.passes.allowance_clear"),
+            t!("op_window.passes.allowance_value", floor = format!("{:.2}", f.floor_total()), wall = format!("{:.2}", f.wall_total())),
+        );
+    });
+}
+
 /// Planfräsen „Durchgänge“: optional finishing stepdowns at the end (the
 /// last layers before the plane).
 fn face_finish_card(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOperation) {
@@ -1418,6 +1472,13 @@ fn page_content(
                 });
             }
             let contour = op.kind == crate::cam::operations::OperationKind::ContourMilling;
+            if op.kind == crate::cam::operations::OperationKind::StockClearing {
+                let walls = state
+                    .cam_engine
+                    .feature(op.feature_id)
+                    .is_some_and(|f| crate::cam::validation::face_clearing_has_islands(f, op.approach, &state.cam_engine.features));
+                clearing_finish_card(ui, op, walls);
+            }
             if op.kind == crate::cam::operations::OperationKind::AdaptiveClearing || contour {
                 // Islands in the region of a planar face: the minimum holds.
                 let islands = !contour && state.cam_engine.feature(op.feature_id).is_some_and(|f| {
@@ -1922,7 +1983,7 @@ mod tests {
         use crate::scene::object_id::{FeatureId, OperationId};
         let mut s = AppState::default();
         let tool = s.cam.add_default_end_mill(&mut s.scene, 6.0).unwrap();
-        let kinds = [K::PocketMilling, K::ContourMilling, K::Drilling, K::FaceMilling, K::SlotMilling, K::AdaptiveClearing, K::ThreeDRoughing, K::Chamfering, K::ThreadMilling, K::Tapping, K::Engraving, K::CenterDrilling];
+        let kinds = [K::PocketMilling, K::ContourMilling, K::Drilling, K::FaceMilling, K::SlotMilling, K::AdaptiveClearing, K::StockClearing, K::ThreeDRoughing, K::Chamfering, K::ThreadMilling, K::Tapping, K::Engraving, K::CenterDrilling];
         for (i, k) in kinds.iter().enumerate() {
             let mut op = crate::cam::operations::defaults_for_kind(OperationId(100 + i as u64), FeatureId(1), *k);
             op.tool_id = Some(tool);

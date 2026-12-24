@@ -147,7 +147,11 @@ pub(crate) fn neighbours_beside_face(job: &ToolpathJobSpec, frame: &CutFrame) ->
 /// as an adaptive job with that pattern): it keeps the Planfräsen distance
 /// (tool radius + [`KEEP_MARGIN_MM`]) its keep-out check uses.
 pub(crate) fn island_allowance_by_finish(job: &ToolpathJobSpec) -> bool {
-    job.operation_kind == OperationKind::AdaptiveClearing
+    // Stock-Räumen with wall finishing passes: the same, they bring the wall to
+    // size. Without them it keeps the fixed margin.
+    let finishes = job.operation_kind == OperationKind::AdaptiveClearing
+        || (job.operation_kind == OperationKind::StockClearing && job.finish.wall_total() > 0.0);
+    finishes
         && job.feature.kind == crate::cam::feature::FeatureKind::PlanarFace
         && job.face_pattern != crate::cam::operations::FacePattern::Trochoidal
 }
