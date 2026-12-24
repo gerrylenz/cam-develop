@@ -932,7 +932,9 @@ dann den Grund.
    > Machbarkeit: 17 ok · 1 eingeschränkt · 0 unmöglich
 
 3. Klicke auf **Befunde**. Das Fenster zeigt, was eingeschränkt ist und
-   warum. Hier ist es die Tasche 50 × 40 mm mit ihrer Insel.
+   warum. Hier ist es die Tasche 50 × 40 mm mit ihrer Insel. Mit
+   **Leeren** oben im Fenster entfernst du alle Befunde. Das Fenster
+   schließt sich. Neue Befunde erscheinen beim nächsten Planen oder Prüfen.
 4. Wähle eine Operation und klicke auf **Kollision**. Das Programm prüft
    Schneide, Schaft, Halter und Spindel gegen Tisch, Spannmittel, Rohteil
    und Teil. Mit **Nächster** springst du zum nächsten Treffer.

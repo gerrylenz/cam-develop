@@ -67,6 +67,16 @@ pub fn findings_key(state: &AppState) -> u64 {
     h.finish()
 }
 
+/// „Leeren“ in the findings window: the findings go, the window closes
+/// (it opens again when new ones appear).
+pub(crate) fn clear_findings(state: &mut AppState) {
+    let n = state.cam_engine.machine_findings.len();
+    state.cam_engine.machine_findings.clear();
+    state.findings_seen = findings_key(state);
+    state.show_findings = false;
+    state.status = t!("process_bar.findings_cleared", n = n);
+}
+
 /// Open the findings window when the findings changed and there are some
 /// (a closed window stays closed for the same findings).
 pub fn sync_findings_window(state: &mut AppState) {
@@ -79,7 +89,9 @@ pub fn sync_findings_window(state: &mut AppState) {
 
 /// Findings window (dialog): opens by itself when new findings appear; a
 /// click on a feature selects and shows it. Reopened with „Befunde“
-/// (PRÜFEN → Machbarkeit).
+/// (PRÜFEN → Machbarkeit). Its title bar holds „Leeren“ beside the close
+/// button: the list is emptied and the window closes until new findings
+/// come (2026-12-24).
 pub fn show_findings_window(ctx: &egui::Context, state: &mut AppState) {
     sync_findings_window(state);
     if !state.show_findings {
@@ -88,16 +100,34 @@ pub fn show_findings_window(ctx: &egui::Context, state: &mut AppState) {
     let t = theme::tokens();
     let mut focus: Option<crate::scene::object_id::FeatureId> = None;
     let mut open = true;
+    let mut clear = false;
     let n = state.cam_engine.machine_findings.len();
     egui::Window::new(t!("process_bar.findings_title", n = n))
         .id(egui::Id::new("findings_window"))
-        .open(&mut open)
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_size([480.0, 340.0])
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(ctx.screen_rect().center())
         .show(ctx, |ui| {
+            // Own title bar: the title, then „Leeren“ and × on the right.
+            ui.horizontal(|ui| {
+                ui.heading(t!("process_bar.findings_title", n = n));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new("×").frame(false)).on_hover_text(t!("process_bar.close")).clicked() {
+                        open = false;
+                    }
+                    if ui
+                        .add_enabled(n > 0, egui::Button::new(t!("process_bar.clear_findings")))
+                        .on_hover_text(t!("process_bar.clear_findings_tip"))
+                        .clicked()
+                    {
+                        clear = true;
+                    }
+                });
+            });
+            ui.separator();
             if state.cam_engine.machine_findings.is_empty() {
                 ui.label(egui::RichText::new(t!("process_bar.no_findings")).color(t.text_dim));
                 return;
@@ -125,6 +155,10 @@ pub fn show_findings_window(ctx: &egui::Context, state: &mut AppState) {
             });
         });
     state.show_findings = open;
+    if clear {
+        clear_findings(state);
+        return;
+    }
     if let Some(fid) = focus {
         state.cam_engine.selected_operation = None;
         state.cam_engine.selected_feature = Some(fid);

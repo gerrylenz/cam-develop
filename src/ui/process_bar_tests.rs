@@ -152,6 +152,13 @@ fn findings_window_opens_on_new_findings() {
     assert!(!s.show_findings, "same findings: stays closed");
     assert_eq!(run(&mut s, "findings.toggle"), Dispatch::Ran);
     assert!(s.show_findings);
+    // „Leeren“ in its title bar: the list is empty, the window closed and
+    // it stays so until new findings come.
+    crate::ui::process_bar::clear_findings(&mut s);
+    assert!(s.cam_engine.machine_findings.is_empty() && !s.show_findings, "{}", s.status);
+    assert_eq!(s.status, "Befunde geleert: 1");
+    sync_findings_window(&mut s);
+    assert!(!s.show_findings);
 }
 
 /// The playback card: centred in the window, 5 px above the status bar,

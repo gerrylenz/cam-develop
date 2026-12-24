@@ -916,6 +916,10 @@ findings_title = "Findings ({n})"
 no_findings = "No findings."
 select_feature = "Select and show feature"
 feature_status = "Feature: {name}"
+close = "Close"
+clear_findings = "Clear"
+clear_findings_tip = "Remove all findings (new ones appear at the next planning or check)"
+findings_cleared = "Findings cleared: {n}"
 
 [title_bar]
 minimize = "Minimize"

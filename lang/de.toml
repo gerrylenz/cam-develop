@@ -916,6 +916,10 @@ findings_title = "Befunde ({n})"
 no_findings = "Keine Befunde."
 select_feature = "Feature auswählen und zeigen"
 feature_status = "Feature: {name}"
+close = "Schließen"
+clear_findings = "Leeren"
+clear_findings_tip = "Alle Befunde entfernen (neue erscheinen beim nächsten Planen oder Prüfen)"
+findings_cleared = "Befunde geleert: {n}"
 
 [title_bar]
 minimize = "Minimieren"
