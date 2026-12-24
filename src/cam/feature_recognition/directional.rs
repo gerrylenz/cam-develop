@@ -156,7 +156,14 @@ pub fn recognize_other_directions(
             .enumerate()
             .flat_map(|(bi, b)| b.edges.iter().map(move |e| (e.id, (bi, e.local_index))))
             .collect();
-        let Some(t) = tface.values().find_map(|&(bi, li, c)| face_of.get(&(bi, li)).map(|&(_, oc)| oc - back * c)) else {
+        // The first face both have (a HashMap's order changes from run to run).
+        let Some(t) = tdoc
+            .bodies
+            .iter()
+            .enumerate()
+            .flat_map(|(bi, b)| b.faces.iter().map(move |f| (bi, f)))
+            .find_map(|(bi, f)| face_of.get(&(bi, f.local_index)).map(|&(_, oc)| oc - back * f.center))
+        else {
             continue;
         };
         let map_p = |p: DVec3| back * p + t;

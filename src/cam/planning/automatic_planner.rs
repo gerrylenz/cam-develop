@@ -1417,14 +1417,25 @@ fn find_or_create_positioned_setup(
     id
 }
 
-/// Slot cut approach: floor-plane normal from the boundary wire when available.
+/// Slot cut approach: floor-plane normal from the boundary wire when available,
+/// towards the open side.
 /// Falls back to world +Z (or Y/X) when the length direction is roughly horizontal.
 fn slot_cut_approach(feat: &CamFeature) -> DVec3 {
     if let Some(n) = crate::cam::feature_recognition::wire_poly::plane_normal_from_polyline(
         &feat.boundary_polyline,
     ) {
-        // Prefer the free-side hemisphere of world +Z (3-axis table default).
-        return if n.z >= 0.0 { n } else { -n };
+        // The open side: the walls (in the bounds) rise from the floor wire.
+        // The sign of n.z alone is rounding noise for a slot in an upright
+        // side (90° on the rotary axis) and the wrong side for one underneath.
+        let up = match feat.bounds {
+            Some(b) => {
+                let p = &feat.boundary_polyline;
+                (b.center() - p.iter().sum::<DVec3>() / p.len() as f64).dot(n)
+            }
+            None => 0.0,
+        };
+        let up = if up.abs() > 0.1 { up } else { n.z };
+        return if up >= 0.0 { n } else { -n };
     }
     let length = feat.orientation.normalize_or_zero();
     if length.z.abs() < 0.75 {
@@ -2820,6 +2831,40 @@ fn aabb_max_along(bb: &Aabb, axis: DVec3) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A slot is cut from its open side in every pose; in an upright side
+    /// the sign of n.z is rounding noise (the slot of feature_gallery turned
+    /// by 90° got A=+90° instead of −90° now and then, 2026-12-24).
+    #[test]
+    fn a_slot_is_cut_from_its_open_side() {
+        for turn in [0.0, 90.0 - 1e-13, 90.0, 90.0 + 1e-13, 180.0, 270.0 - 1e-13, 270.0 + 1e-13] {
+            let q = glam::DQuat::from_rotation_x(f64::to_radians(turn));
+            let floor = [(-15.0, -5.0), (15.0, -5.0), (15.0, 5.0), (-15.0, 5.0), (-15.0, -5.0)];
+            let pts = [DVec3::new(-20.0, -5.0, 0.0), DVec3::new(20.0, 5.0, 6.0)].map(|p| q * p);
+            let mut f = CamFeature::slot(
+                FeatureId(1),
+                "Nut",
+                crate::scene::object_id::BodyId(1),
+                Vec::new(),
+                DVec3::ZERO,
+                DVec3::X,
+                40.0,
+                10.0,
+                6.0,
+                Some(crate::geometry::bounding_box::Aabb { min: pts[0].min(pts[1]), max: pts[0].max(pts[1]) }),
+                1.0,
+            );
+            for back in [false, true] {
+                f.boundary_polyline = floor.iter().map(|&(x, y)| q * DVec3::new(x, y, 0.0)).collect();
+                if back {
+                    f.boundary_polyline.reverse();
+                }
+                let a = slot_cut_approach(&f);
+                assert!(a.dot(q * DVec3::Z) > 0.999, "{turn}°: {a:?}");
+            }
+        }
+    }
+
     use crate::cam::tool::CuttingToolSpec;
     use crate::cam::tool_library::{Material, ToolLibrary};
     use crate::scene::object_id::{BodyId, FaceId, FeatureId, ToolId};

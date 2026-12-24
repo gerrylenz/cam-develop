@@ -76,7 +76,10 @@ pub fn build_face_graph(body: &CadBody) -> FaceGraph {
     let mut seen_pairs: HashSet<(u64, u64)> = HashSet::new();
     let mut neighbors: HashMap<FaceId, Vec<FaceId>> = HashMap::new();
 
-    for faces in edge_map.values() {
+    // Always in the same order (a HashMap's changes from run to run).
+    let mut edges: Vec<_> = edge_map.into_iter().collect();
+    edges.sort_unstable_by_key(|e| e.0);
+    for (_, faces) in &edges {
         if faces.len() < 2 {
             continue;
         }
