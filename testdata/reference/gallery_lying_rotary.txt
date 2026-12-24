@@ -1,0 +1,61 @@
+ContourMilling | Außenkontur 25×220 | A - | Feasible
+  path: 304 points, 17244.3 mm, d3e4773814055397
+  alone: released, 328 lines, dbbb6489b6bbd7d4
+FaceMilling | Planfläche F4 | A -180.0 | Feasible
+  note: Nichts zu fräsen: kein Material im Bereich der Operation
+  no path
+FaceMilling | Planfläche F5 | A -90.0 | Feasible
+  path: 156 points, 17650.9 mm, 3a9ab00ca7a0cfc5
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+FaceMilling | Planfläche F6 | A - | Feasible
+  path: 588 points, 6122.9 mm, 9953ea15166448b5
+  alone: released, 612 lines, 5e13efe2e90db368
+FaceMilling | Planfläche F7 | A 90.0 | Feasible
+  path: 156 points, 17650.9 mm, e4e6b263354b256d
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+FaceMilling | Planfläche F13 | A - | Limited
+  note: Bahn verworfen: keine Punkte erzeugt
+  no path
+PocketMilling | Tasche 25.0×25.0×3.0 F49 | A -90.0 | Feasible
+  path: 349 points, 1860.5 mm, a2b00dbb30bcd0db
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+PocketMilling | Rundtasche Ø32.0×6.0 | A -90.0 | Feasible
+  path: 12324 points, 3873.4 mm, 6fc4a8d02535d845
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+SlotMilling | Nut 53.0×8.0×6.0 | A -90.0 | Feasible
+  path: 1444 points, 3696.0 mm, 4f0c372511ad3786
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+SlotMilling | Nut 40.0×10.0×6.0 | A -90.0 | Feasible
+  path: 739 points, 2360.7 mm, a0f59c1534111c44
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+PocketMilling | Tasche 35.0×20.0×8.0 F10 | A -90.0 | Limited
+  note: Bahn verworfen: Keep-out-Kollision: Unmachined: Kollision — keine Stock-Mutation (Kollision während Bewegung (t=0.998): Spitze ↔ Maschinentisch (Maschinentisch))
+  no path
+PocketMilling | Tasche 40.0×30.0×8.0 F46 | A -90.0 | Feasible
+  path: 500 points, 6472.5 mm, 26fe38c1f920f198
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+PocketMilling | Tasche 50.0×40.0×10.0 F48 | A -90.0 | Limited
+  path: 10857 points, 31681.5 mm, 4e522924b13aecb7
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+Drilling | Bohrung Ø10.000 Durchgang F19 | A -90.0 | Feasible
+  path: 9466 points, 2073.8 mm, d31ca5216338c07c
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+Drilling | Bohrung Ø8.000 Sackloch F20 | A -90.0 | Feasible
+  path: 23 points, 124.0 mm, c78701315b44f1c0
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+Drilling | Bohrung Ø8.000 Sackloch F20 | A -90.0 | Feasible
+  path: 1050 points, 221.3 mm, 75bb79a54ecea7b1
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+Drilling | Bohrung Ø6.000 Durchgang (unter Senkstufe Ø12.0×4.0) | A -90.0 | Feasible
+  path: 47 points, 381.5 mm, 4aac3bc3ec17f25d
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+PocketMilling | Senkstufe Ø12.0×4.0 (Flachsenkung über Ø6.0) | A -90.0 | Feasible
+  path: 9099 points, 1237.9 mm, 2b5ee10f368d82be
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+Drilling | Bohrung Ø6.000 Durchgang (unter Senkstufe Ø14.0×3.0) | A -90.0 | Feasible
+  path: 47 points, 383.0 mm, a893f869049529e5
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+PocketMilling | Senkstufe Ø14.0×3.0 (Flachsenkung über Ø6.0) | A -90.0 | Feasible
+  path: 6102 points, 1227.5 mm, e4138ca3572f35a5
+  alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
+program: released, 53724 lines, 384d9b666a450800

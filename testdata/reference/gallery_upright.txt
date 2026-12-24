@@ -1,0 +1,55 @@
+Drilling | Bohrung Ø10.000 Durchgang F19 | A - | Feasible
+  path: 9466 points, 2073.8 mm, 2df8538e2fcf5e8c
+  alone: released, 9489 lines, 720030169121cc5a
+Drilling | Bohrung Ø8.000 Sackloch F20 | A - | Feasible
+  path: 23 points, 124.0 mm, 9af3aa638b173690
+  alone: released, 46 lines, 87eab0b1ea5466ec
+Drilling | Bohrung Ø8.000 Sackloch F20 | A - | Feasible
+  path: 1050 points, 221.3 mm, 36998230103438aa
+  alone: released, 1073 lines, 1680d2b945b16142
+Drilling | Bohrung Ø6.000 Durchgang (unter Senkstufe Ø12.0×4.0) | A - | Feasible
+  path: 53 points, 474.5 mm, 6f939612f90e8778
+  alone: released, 76 lines, 354b6a920dbcfbec
+Drilling | Bohrung Ø6.000 Durchgang (unter Senkstufe Ø14.0×3.0) | A - | Feasible
+  path: 47 points, 383.0 mm, 1fe7aa1b85f12880
+  alone: released, 70 lines, aeaa1b4f7d651a67
+SlotMilling | Nut 53.0×8.0×6.0 | A - | Feasible
+  path: 1444 points, 3696.0 mm, 6690a83c9215c4d3
+  alone: released, 1467 lines, cdb19a977ec1dab7
+SlotMilling | Nut 40.0×10.0×6.0 | A - | Feasible
+  path: 739 points, 2360.7 mm, 8425096b7721d720
+  alone: released, 762 lines, 7a4219c5e6fac905
+PocketMilling | Senkstufe Ø12.0×4.0 (Flachsenkung über Ø6.0) | A - | Feasible
+  path: 6074 points, 841.6 mm, 954193c212176a60
+  alone: released, 6097 lines, 0e04a0f5f2264d8e
+PocketMilling | Senkstufe Ø14.0×3.0 (Flachsenkung über Ø6.0) | A - | Feasible
+  path: 3737 points, 768.4 mm, 6fec7c69b7cc5b14
+  alone: released, 3760 lines, 6d2460a22786e774
+PocketMilling | Tasche 35.0×20.0×8.0 F10 | A - | Feasible
+  path: 397 points, 4723.0 mm, 4113b7895f050b20
+  alone: released, 420 lines, 091132c1b271623f
+PocketMilling | Tasche 40.0×30.0×8.0 F46 | A - | Feasible
+  path: 409 points, 5314.9 mm, a7e4153e6263ca97
+  alone: released, 432 lines, 68f14456ca2d0eed
+PocketMilling | Tasche 50.0×40.0×10.0 F48 | A - | Limited
+  path: 10651 points, 26723.9 mm, fa4ba0270c244c5b
+  alone: released, 10674 lines, a9c8e1e0e0d7c7d7
+PocketMilling | Tasche 25.0×25.0×3.0 F49 | A - | Feasible
+  path: 140 points, 1445.0 mm, ce191fe4af7ba66a
+  alone: released, 163 lines, ad3134ff1f79c5c7
+PocketMilling | Rundtasche Ø32.0×6.0 | A - | Feasible
+  path: 9421 points, 2964.3 mm, a1dd91bd1b8fd66d
+  alone: released, 9444 lines, 76eb9711ce6b01bb
+ContourMilling | Außenkontur 140×220 | A - | Feasible
+  path: 382 points, 33740.5 mm, 8efec133d1b6598b
+  alone: released, 405 lines, 1382ff0ec7da147c
+FaceMilling | Planfläche F5 | A - | Feasible
+  path: 2476 points, 19458.8 mm, 57c471781dd22a35
+  alone: released, 2499 lines, b5f703e7671e142d
+StepMilling | Planfläche F12 | A - | Feasible
+  path: 6874 points, 8116.0 mm, ed11d8883a003669
+  alone: released, 6897 lines, 6e9d1dbabc668881
+ThreeDFinishing | Planfläche F12 | A - | Feasible
+  path: 547 points, 365.2 mm, 2981e14b90d8ac74
+  alone: released, 570 lines, 482ed1edf0a3e513
+program: released, 54410 lines, 47dcbd0f0b4b3a8f

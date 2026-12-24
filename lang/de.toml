@@ -4567,6 +4567,8 @@ through_opening = "Durchbruch {length}×{width}×{depth} F{face}"
 [validation]
 inside_outer_contour = "[innerhalb Außenkontur]"
 inner_contour = "Innenkontur {n} ({class})"
+unknown_height = "[Höhe unbekannt] {name}"
+unknown_height_tag = "[Höhe unbekannt]"
 boss_above_face = "Zapfen „{name}“ ragt {h} mm über die Planfläche — Insel-Bahn + erhöhter Retract nötig (nicht frei planbar)"
 circular_keepout = "Kreisförmige „{name}“ — Keep-out mit Werkzeugradius (nicht frei planbar)"
 polygon_keepout = "Polygonale „{name}“ ({n} Punkte) — Keep-out mit Werkzeugradius-Offset (nicht frei planbar)"
@@ -4644,6 +4646,13 @@ helix_range_bad = "Warnung: Helix-Bereich von {tool} unstimmig — max. {max} % 
 stepdown_over_flute = "Warnung: Zustellung {ap} mm > nutzbare Schneidenlänge {usable} mm von {tool}"
 
 [gouge]
+no_mesh = "Fertigteil nicht prüfbar: „{name}“ hat kein Prüfnetz — keine Freigabe ohne Prüfung gegen das Fertigteil (Datei neu laden)"
+bad_mesh = "Fertigteil nicht prüfbar: das Prüfnetz von „{name}“ ist beschädigt (ungültige Punkte) — Datei neu laden"
+open_mesh = "Fertigteil nicht prüfbar: das Prüfnetz von „{name}“ ist offen ({open} von {all} Kanten) — Modell als geschlossenen Körper exportieren"
+not_in_scene = "Fertigteil nicht prüfbar: der Körper „{name}“ fehlt in der Szene — Datei neu laden"
+no_part = "Fertigteil nicht prüfbar: es ist kein Werkstückkörper geladen"
+unknown = "Fertigteil bei ({x}, {y}, {z}) nicht prüfbar (Lücke im Prüfnetz), das Werkzeug fährt dort durch — Segment {seg}"
+no_check = "Prüfung gegen das Fertigteil nicht möglich: Werkzeugachse, Radius, Schneidenlänge oder ein Bahnpunkt fehlt — Segment {seg}"
 part = "Bauteilverletzung: Werkzeug schneidet {depth} mm ins Bauteil bei ({x}, {y}, {z}) — Segment {seg}"
 
 [path_check]
@@ -5043,6 +5052,26 @@ flip_second_setup = "Wenden: zweite Aufspannung von der Tischseite"
 [scene]
 material_table = "Tisch"
 
+[roles]
+title = "Rolle in der Bearbeitung"
+finished_part = "Fertigteil"
+stock = "Rohteil"
+fixture = "Spannmittel"
+reference = "Hilfsgeometrie"
+unclassified = "Ohne Rolle"
+finished_part_tip = "Das Teil, das entsteht: kein Werkzeug darf hineinschneiden"
+stock_tip = "Rohmaterial, Abtrag erlaubt: das Rohteil im Programm muss den Körper ganz enthalten"
+fixture_tip = "Spannmittel: kein Werkzeug und kein Halter darf es berühren"
+reference_tip = "Hilfsgeometrie: weder Hindernis noch Material. Nur für Körper, die auf der Maschine nicht da sind"
+unclassified_tip = "Noch nicht festgelegt: wird wie das Fertigteil geschützt, und es gibt kein NC-Programm. Rechtsklick → Rolle wählen"
+open = "{n} Körper ohne Rolle — im Bauteilbaum per Rechtsklick festlegen, vorher kein NC-Programm"
+set = "{n} Körper: {role}"
+why_unclassified = "Körper ohne Rolle: {names}. Im Bauteilbaum per Rechtsklick festlegen, was sie sind (Fertigteil, Rohteil, Spannmittel oder Hilfsgeometrie)"
+why_fixture_unseen = "Spannmittel ohne prüfbare Geometrie: {names}"
+why_no_part = "Kein Körper ist als Fertigteil festgelegt, die Bahn lässt sich gegen nichts prüfen"
+why_not_the_part = "„{name}“ ist {role}, darauf wird nicht gefräst"
+why_stock_outside = "Das Rohteil enthält {names} nicht ganz: Rohteil neu erstellen"
+
 [scene.kind]
 assembly = "Baugruppe"
 part = "Bauteil"
@@ -5236,6 +5265,7 @@ redone = "Wiederhergestellt: {what}"
 outdated = "{n} Bahn(en) veraltet — Planen → Bahnen"
 
 [undo.what]
+body_role = "Rolle eines Körpers"
 edit = "{name} ändern"
 move = "Operation verschieben"
 order = "automatische Reihenfolge"

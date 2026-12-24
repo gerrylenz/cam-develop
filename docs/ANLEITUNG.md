@@ -830,6 +830,23 @@ Danach erkennt es die Features. Im Browser steht unter dem Teil
 Klicke ein Feature im Browser an. Die Ansicht zeigt es farbig. Mit dem
 Haken davor schließt du es von der Planung aus.
 
+**Mehrere Körper in der Datei:** Das Programm weiß dann nicht, was das Teil
+und was zum Beispiel der Schraubstock ist. Jeder Körper steht im Bauteilbaum
+mit „⚠ Ohne Rolle“. Rechtsklick auf den Körper und die Rolle wählen (auf der
+Baugruppe gilt sie für alle, ebenso für mehrere markierte Körper):
+
+| Rolle | Bedeutung |
+|---|---|
+| Fertigteil | Das Teil, das entsteht. Kein Werkzeug darf hineinschneiden. |
+| Rohteil | Rohmaterial, Abtrag erlaubt. Das angelegte Rohteil muss den Körper ganz enthalten. |
+| Spannmittel | Weder Werkzeug noch Halter darf es berühren. Es wird nicht bearbeitet. |
+| Hilfsgeometrie | Weder Hindernis noch Material. Nur für Körper, die auf der Maschine nicht da sind. |
+| Ohne Rolle | Wird wie das Fertigteil geschützt. Es gibt kein NC-Programm. |
+
+Eine Datei mit nur einem Körper ist sofort Fertigteil. Eine geänderte Rolle
+löscht die Bahnen, weil sie gegen die alten Rollen geprüft waren. Das Projekt
+speichert die Rollen mit.
+
 ### Schritt 2: Rohteil anlegen
 
 1. Wähle den Reiter **VORBEREITEN**.

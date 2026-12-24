@@ -70,6 +70,29 @@ fn no_small_mills(s: &mut AppState) {
         .retain(|t| !(matches!(t.kind, ToolKind::EndMill | ToolKind::BullNose) && t.diameter < 10.0));
 }
 
+/// The body of the document in the scene as a closed 1 mm block far below the
+/// stock.
+fn part_out_of_the_way(s: &mut AppState) {
+    use crate::scene::object::{ObjectKind, SceneObject};
+    use crate::scene::object_id::{CadObjectId, MeshId};
+    let (a, b) = (dvec3(50.0, 50.0, -200.0), dvec3(51.0, 51.0, -199.0));
+    let c = |i: usize| dvec3([a.x, b.x][i & 1], [a.y, b.y][i >> 1 & 1], [a.z, b.z][i >> 2]);
+    let quads = [[0u32, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+    for (i, body) in s.document.as_ref().unwrap().bodies.iter().enumerate() {
+        let mesh = crate::cad::geometry::RenderMeshData {
+            id: MeshId(990_000 + i as u64),
+            cad_body_id: body.id,
+            cad_face_id: None,
+            vertices: (0..8).map(c).collect(),
+            normals: vec![glam::DVec3::Z; 8],
+            indices: quads.iter().flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]]).collect(),
+        };
+        let object = SceneObject::new(CadObjectId(990_000 + i as u64), "part", ObjectKind::Workpiece).with_cad_body(body.id).with_mesh(mesh.id);
+        s.scene.render_meshes.insert(mesh.id, mesh);
+        s.scene.add(object).unwrap();
+    }
+}
+
 /// Stock (0,0,0)–(100,100,30), table under it, two jaws on ±X, end mill Ø6
 /// (flute 40, exact assembly CAD) and one facing operation owning `pts`.
 fn state_with_path(pts: &[(MotionType, f64, f64, f64)]) -> AppState {
@@ -134,6 +157,9 @@ fn state_with_path(pts: &[(MotionType, f64, f64, f64)]) -> AppState {
     s.cam
         .add_toolpath(Toolpath::new(tid, "Test", points), &mut s.scene)
         .unwrap();
+    // Nothing is released without a part to check against: a small block in
+    // place of the part, below the stock, where no path of these tests goes.
+    part_out_of_the_way(&mut s);
     s.cam.confirm_clamping(None, &s.scene).unwrap();
     s
 }
@@ -2788,8 +2814,10 @@ fn through_openings_are_planned_and_cut() {
         t.stickout = t.shoulder_length.max(t.flute_length).max(t.diameter) + 15.0;
         t.overall_length = t.overall_length.max(t.stickout + 30.0);
     }
-    s.cam.sync_tools_from_library(&mut s.scene).unwrap();
     s.scene = scene;
+    // Into the part's scene: tool objects of another scene, taken out later
+    // by their number, took the part out of this one.
+    s.cam.sync_tools_from_library(&mut s.scene).unwrap();
     s.document = Some(doc);
     let d = s.document.as_mut().unwrap();
     s.cam_engine.run_recognition(d).unwrap();

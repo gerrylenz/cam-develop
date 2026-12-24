@@ -177,6 +177,27 @@ pub fn classify_facing_inner_region(
                 epoch,
             );
         }
+        // Nor may anything else of the part stand in it: a detail nobody
+        // recognised as a boss.
+        if let Some(path) = brep_path {
+            let clear = brep_opening_is_clear(path, entry.position, axis, target_z, inner_poly, entry.radius_mm);
+            if clear != Some(true) {
+                let (class, height) = match clear {
+                    None => (FacingLocalClass::Uncertain, MaterialHeightRelation::Uncertain),
+                    Some(_) => (FacingLocalClass::ObstacleAbove, MaterialHeightRelation::Intersects),
+                };
+                return FacingRegionDecision::make(
+                    class,
+                    false,
+                    true,
+                    keepout_from_inner_or_radius(entry, inner_poly, tool_r, margin),
+                    "facing_geometry: B-Rep does not show the void mouth clear → keepout",
+                    FacingGeomProvenance::BrepNarrowphase,
+                    Some(height),
+                    epoch,
+                );
+            }
+        }
         return FacingRegionDecision::make(
             FacingLocalClass::VoidOpening,
             true,
@@ -283,9 +304,9 @@ pub fn classify_facing_inner_region(
         );
     }
 
-    // Optional B-Rep: confirm opening is empty at a sample above the plane.
+    // Optional B-Rep: confirm the whole opening is empty above the plane.
     if let Some(path) = brep_path {
-        match brep_opening_is_clear(path, entry.position, axis, target_z, tool_r) {
+        match brep_opening_is_clear(path, entry.position, axis, target_z, inner_poly, entry.radius_mm) {
             Some(true) => {
                 return FacingRegionDecision::make(
                     FacingLocalClass::VoidOpening,
@@ -310,7 +331,19 @@ pub fn classify_facing_inner_region(
                     epoch,
                 );
             }
-            None => {}
+            // Asked and not answered: no proof that it is clear.
+            None => {
+                return FacingRegionDecision::make(
+                    FacingLocalClass::Uncertain,
+                    false,
+                    true,
+                    keepout_from_inner_or_radius(entry, inner_poly, tool_r, margin),
+                    "facing_geometry: B-Rep gives no answer in opening → fail-closed",
+                    FacingGeomProvenance::UncertainFailClosed,
+                    Some(MaterialHeightRelation::Uncertain),
+                    epoch,
+                );
+            }
         }
     }
 
@@ -455,8 +488,14 @@ pub fn facing_obstacles_from_geometry(
 
         let shape =
             local_obstacle_keepout(face, solid, axis, target_z, tool_r, margin, None, brep_path);
-        let h = super::height_relation::protrusion_height_mm(face, solid, axis).max(0.0);
-        let h = h.max(FACE_HEIGHT_EPS_MM + 1e-3);
+        // Height unknown: 0, and the name says so — a keep-out at every
+        // height (no number to retract to, the stock top decides there).
+        let known = super::height_relation::protrusion_height_mm(face, solid, axis);
+        let h = known.map_or(0.0, |h| h.max(FACE_HEIGHT_EPS_MM + 1e-3));
+        let label = match known {
+            Some(_) => solid.name.clone(),
+            None => t!("validation.unknown_height", name = solid.name),
+        };
         match shape {
             FacingKeepoutShape::Circle { center, radius } => {
                 let material_r = (radius - tool_r - margin).max(0.5);
@@ -476,7 +515,7 @@ pub fn facing_obstacles_from_geometry(
                     center_world: center,
                     radius: material_r,
                     height: h,
-                    name: format!("{} [14.33.2]", solid.name),
+                    name: format!("{label} [14.33.2]"),
                 });
                 // Bosses keep the previous (central) behaviour; planar obstacles
                 // are central only when their material above the plane enters
@@ -493,7 +532,7 @@ pub fn facing_obstacles_from_geometry(
                                 points_world,
                                 height,
                             } => IslandKeepout::Polygon(FacingObstaclePoly {
-                                name: format!("{} [W1.3 poly]", solid.name),
+                                name: format!("{label} [W1.3 poly]"),
                                 height,
                                 points_world,
                                 bottom: None,
@@ -524,7 +563,7 @@ pub fn facing_obstacles_from_geometry(
                 }
                 // Prefer polygon — do not collapse to Circumdisk.
                 out.polygons.push(FacingObstaclePoly {
-                    name: format!("{} [14.33.2 poly]", solid.name),
+                    name: format!("{label} [14.33.2 poly]"),
                     height: h,
                     points_world: points,
                     bottom: None,
@@ -978,7 +1017,7 @@ fn local_obstacle_keepout(
     // against axial span — for vertical prismatic solids this yields the full
     // footprint; for explicitly smaller top extent use secondary when present.
     let Some((lo, hi)) = feature_axial_span(solid, axis) else {
-        return FacingKeepoutShape::None;
+        return footprint_of_unknown_height(face, solid, axis, grow);
     };
     let rel = relate_axial_span(lo, hi, target_z, FACE_HEIGHT_EPS_MM);
     if !rel.facing_is_obstacle() {
@@ -1012,6 +1051,30 @@ fn local_obstacle_keepout(
         center: solid.position,
         radius,
     }
+}
+
+/// Keep-out of a solid whose height is unknown: its circle about its place, or
+/// the one round its outline; without either everything (no path there).
+fn footprint_of_unknown_height(face: &CamFeature, solid: &CamFeature, axis: DVec3, grow: f64) -> FacingKeepoutShape {
+    const EVERYWHERE_MM: f64 = 1.0e5;
+    let r = solid.dimensions.primary.max(solid.dimensions.secondary) * 0.5;
+    let centre = if solid.position.is_finite() { Some(solid.position) } else { None };
+    if let Some(center) = centre.filter(|_| r.is_finite() && r > 1e-3) {
+        return FacingKeepoutShape::Circle { center, radius: r.max(0.5) + grow };
+    }
+    let ring = &solid.boundary_polyline;
+    if ring.len() >= 3 && ring.iter().all(|p| p.is_finite()) {
+        let center = ring.iter().copied().sum::<DVec3>() / ring.len() as f64;
+        let radius = ring
+            .iter()
+            .map(|p| {
+                let d = *p - center;
+                (d - axis * d.dot(axis)).length()
+            })
+            .fold(0.5_f64, f64::max);
+        return FacingKeepoutShape::Circle { center, radius: radius + grow };
+    }
+    FacingKeepoutShape::Circle { center: face.position, radius: EVERYWHERE_MM }
 }
 
 fn sample_disk_obstacle_points(
@@ -1087,8 +1150,22 @@ fn brep_obstacle_polygon(
     }
     let hits = brep_project_along_axis(path, &seeds, -a).ok()?;
     let mut above = Vec::new();
-    for h in hits {
-        if !h.ok {
+    // No answer over the solid's own extent: taken for material above.
+    let own = |p: DVec3| {
+        solid.bounds.is_none_or(|b| {
+            let (c, h) = (b.center(), b.size() * 0.5);
+            let d = p - c;
+            [x, y].iter().all(|e| d.dot(*e).abs() <= h.x * e.x.abs() + h.y * e.y.abs() + h.z * e.z.abs())
+        })
+    };
+    if hits.len() != seeds.len() {
+        return None;
+    }
+    for (h, seed) in hits.iter().zip(&seeds) {
+        if !h.ok || !h.point.is_finite() {
+            if own(*seed) {
+                above.push(*seed - a * (seed.dot(a) - facing_target_z(face, a)));
+            }
             continue;
         }
         let hz = h.point.dot(a);
@@ -1131,23 +1208,163 @@ fn brep_obstacle_polygon(
 }
 
 
+/// Nothing of the B-Rep stands above the plane `target_z` over the opening
+/// (`outline`, else the circle about `center`): every triangle of its
+/// tessellation is looked at, and a ray along the axis through the centre
+/// tells whether a surface is missing. `None`: the B-Rep gives no
+/// answer (unreadable, not tessellated, a surface missing on the ray). (Until 2026-12-24 the
+/// nearest point of the B-Rep to a place a little above the plane: a tower
+/// over the opening was farther away than its floor, and no answer counted as
+/// clear; then a ray through the centre alone: a rib beside it was missed.)
 fn brep_opening_is_clear(
     path: &std::path::Path,
     center: DVec3,
     axis: DVec3,
     target_z: f64,
-    tool_r: f64,
+    outline: Option<&[DVec3]>,
+    radius: Option<f64>,
 ) -> Option<bool> {
-    use crate::cad::occt_cyl::brep_project_along_axis;
     let a = axis.normalize_or_zero();
-    let seed = center + a * (tool_r.max(2.0) + 5.0);
-    let hits = brep_project_along_axis(path, &[seed], -a).ok()?;
-    let h = hits.first()?;
-    if !h.ok {
-        return Some(true); // no hit → clear
+    if !center.is_finite() || !target_z.is_finite() || a.length_squared() < 0.5 {
+        return None;
     }
-    let hz = h.point.dot(a);
-    Some(hz <= target_z + FACE_HEIGHT_EPS_MM)
+    let tris = opening_triangles(path)?;
+    let tmp = if a.z.abs() < 0.9 { DVec3::Z } else { DVec3::X };
+    let u = a.cross(tmp).normalize_or_zero();
+    let v = a.cross(u);
+    // Off the centre by a hair: not along an edge of the tessellation.
+    let (cu, cv) = (center.dot(u) + 1.234e-5, center.dot(v) + 2.345e-5);
+    let hits: Vec<f64> = tris.iter().filter_map(|t| {
+        let p = t.map(|p| (p.dot(u) - cu, p.dot(v) - cv, p.dot(a)));
+        let w = |i: usize, j: usize| p[i].0 * p[j].1 - p[i].1 * p[j].0;
+        let (w0, w1, w2) = (w(1, 2), w(2, 0), w(0, 1));
+        let sum = w0 + w1 + w2;
+        let inside = (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) || (w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0);
+        (inside && sum.abs() > 1e-14).then(|| (w0 * p[0].2 + w1 * p[1].2 + w2 * p[2].2) / sum)
+    }).collect();
+    let limit = target_z + FACE_HEIGHT_EPS_MM;
+    let circle = |r: f64| (0..32).map(|k| (k as f64 * std::f64::consts::TAU / 32.0).sin_cos()).map(|(s, c)| (cu + r * c, cv + r * s)).collect();
+    let region: Vec<(f64, f64)> = match (outline.filter(|o| o.len() >= 3), radius.filter(|r| *r > 1e-6)) {
+        (Some(o), _) => o.iter().map(|p| (p.dot(u), p.dot(v))).collect(),
+        (None, Some(r)) => circle(r),
+        _ => Vec::new(),
+    };
+    let above = hits.iter().any(|z| *z > limit) || (!region.is_empty() && anything_over(&tris, (u, v, a), limit, &region));
+    if std::env::var_os("CAM_FACING_DIAG").is_some() {
+        eprintln!("CAM_FACING_DIAG opening at {center} plane {target_z:.3} meets {hits:?}");
+    }
+    // An odd number of surfaces: one is missing on this line.
+    if !above && hits.len() % 2 == 1 {
+        return None;
+    }
+    Some(!above)
+}
+
+/// Does a triangle reach above `limit` (along the third of `frame`) over
+/// the outline `region` (in the first two)? What touches the outline alone, the
+/// wall round the opening, does not count.
+fn anything_over(tris: &[[DVec3; 3]], (u, v, a): (DVec3, DVec3, DVec3), limit: f64, region: &[(f64, f64)]) -> bool {
+    /// The walls of a round opening run in chords beside its outline.
+    const RIM_MM: f64 = 0.12;
+    const STEP_MM: f64 = 0.1;
+    let n = region.len();
+    let edges = || (0..n).map(|i| (region[i], region[(i + 1) % n]));
+    let bounds = region.iter().fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |b, p| {
+        (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1))
+    });
+    let within = |x: f64, y: f64| {
+        x > bounds.0
+            && x < bounds.2
+            && y > bounds.1
+            && y < bounds.3
+            && edges().fold(false, |ins, (p, q)| ins != ((p.1 > y) != (q.1 > y) && x < p.0 + (y - p.1) * (q.0 - p.0) / (q.1 - p.1)))
+            && edges().all(|(p, q)| {
+                let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+                let t = (((x - p.0) * dx + (y - p.1) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
+                (x - p.0 - t * dx).hypot(y - p.1 - t * dy) > RIM_MM
+            })
+    };
+    // Places inside the outline: for a face that covers it all, whose own
+    // edges lie outside.
+    let inner: Vec<(f64, f64)> = edges()
+        .flat_map(|(p, q)| {
+            let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+            let l = dx.hypot(dy).max(1e-9);
+            let (mx, my, s) = ((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5, 1.5 * RIM_MM / l);
+            [(mx - dy * s, my + dx * s), (mx + dy * s, my - dx * s)]
+        })
+        .filter(|p| within(p.0, p.1))
+        .collect();
+    tris.iter().any(|t| {
+        let p = t.map(|p| DVec3::new(p.dot(u), p.dot(v), p.dot(a)));
+        // The part of the triangle above the limit.
+        let mut top: Vec<DVec3> = Vec::with_capacity(4);
+        for i in 0..3 {
+            let (b, c) = (p[i], p[(i + 1) % 3]);
+            if b.z > limit {
+                top.push(b);
+            }
+            if (b.z > limit) != (c.z > limit) {
+                top.push(b + (c - b) * ((limit - b.z) / (c.z - b.z)));
+            }
+        }
+        if top.len() < 3 {
+            return false;
+        }
+        let off = |f: fn(f64, f64) -> f64, i: usize, start: f64| top.iter().map(|p| p[i]).fold(start, f);
+        if off(f64::max, 0, f64::NEG_INFINITY) <= bounds.0
+            || off(f64::min, 0, f64::INFINITY) >= bounds.2
+            || off(f64::max, 1, f64::NEG_INFINITY) <= bounds.1
+            || off(f64::min, 1, f64::INFINITY) >= bounds.3
+        {
+            return false;
+        }
+        let m = top.len();
+        let on_edges = (0..m).any(|i| {
+            let (b, c) = (top[i], top[(i + 1) % m]);
+            let k = ((c - b).truncate().length() / STEP_MM).ceil().clamp(1.0, 20_000.0) as usize;
+            (0..=k).map(|j| b + (c - b) * (j as f64 / k as f64)).any(|q| within(q.x, q.y))
+        });
+        on_edges
+            || inner.iter().any(|&(x, y)| {
+                let side = |i: usize| {
+                    let (b, c) = (top[i], top[(i + 1) % m]);
+                    (c.x - b.x) * (y - b.y) - (c.y - b.y) * (x - b.x)
+                };
+                (0..m).all(|i| side(i) > 0.0) || (0..m).all(|i| side(i) < 0.0)
+            })
+    })
+}
+
+/// Triangles of a B-Rep file for [`brep_opening_is_clear`]; the last file is
+/// kept (every opening of a face asks the same one).
+fn opening_triangles(path: &std::path::Path) -> Option<std::sync::Arc<Vec<[DVec3; 3]>>> {
+    type Kept = (std::path::PathBuf, u64, std::time::SystemTime, std::sync::Arc<Vec<[DVec3; 3]>>);
+    static LAST: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    let meta = std::fs::metadata(path).ok()?;
+    let (len, time) = (meta.len(), meta.modified().ok()?);
+    if let Ok(last) = LAST.lock() {
+        if let Some(k) = last.as_ref().filter(|k| k.0 == path && k.1 == len && k.2 == time) {
+            return Some(k.3.clone());
+        }
+    }
+    let flat = crate::cad::occt_cyl::mesh_brep_faces_raw(path, 0.1, 0.3, false, true, -1);
+    let mesh = crate::cam::face_mapped_mesh::decode_bridge_mesh(&flat).ok()?;
+    let mut tris = Vec::new();
+    for f in &mesh.faces {
+        for t in &f.raw_triangles {
+            let get = |i: i64| usize::try_from(i - 1).ok().and_then(|i| f.nodes.get(i)).copied().filter(|p| p.is_finite());
+            tris.push([get(t[0])?, get(t[1])?, get(t[2])?]);
+        }
+    }
+    if tris.is_empty() {
+        return None;
+    }
+    let tris = std::sync::Arc::new(tris);
+    if let Ok(mut last) = LAST.lock() {
+        *last = Some((path.to_path_buf(), len, time, tris.clone()));
+    }
+    Some(tris)
 }
 
 #[cfg(test)]

@@ -232,6 +232,15 @@ pub fn cast_vertical_rays(
         .collect()
 }
 
+/// The highest place where each of those rays meets a triangle; `None`: it
+/// meets none.
+pub fn cast_vertical_tops(x0: f64, y0: f64, dx: f64, dy: f64, fnx: usize, fny: usize, tris: &[[DVec3; 3]]) -> Vec<Option<f64>> {
+    vertical_hits((x0, y0), dx, dy, fnx, fny, tris)
+        .into_iter()
+        .map(|h| h.into_iter().map(|p| p.0).reduce(f64::max))
+        .collect()
+}
+
 /// Heights at which each of those rays meets a triangle (unsorted), and how
 /// level the triangle is there (|z| of its unit normal).
 fn vertical_hits(

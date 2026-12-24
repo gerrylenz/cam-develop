@@ -3,6 +3,7 @@
 pub mod application;
 pub mod build_info;
 pub mod chuck_align;
+pub mod body_roles;
 pub mod clamping;
 #[cfg(test)]
 mod clamping_tests;
@@ -22,6 +23,10 @@ mod pose_survey_tests;
 mod op_status_tests;
 #[cfg(test)]
 mod export_collision_tests;
+#[cfg(test)]
+mod body_role_tests;
+#[cfg(test)]
+mod fail_closed_tests;
 #[cfg(test)]
 mod commands_tests;
 pub mod state;

@@ -920,7 +920,12 @@ impl AppState {
     pub fn apply_import(&mut self, mut document: CadDocument, mut scene: Scene, pose: Option<glam::DMat4>) -> String {
         // A relief STEP: its mesh, placed like the box.
         crate::cad::relief::attach(&mut document, &mut scene, pose.unwrap_or(glam::DMat4::IDENTITY));
+        // The same file again (another pose, another clamping): its bodies
+        // keep their roles.
+        let same = self.document.as_ref().is_some_and(|d| d.source_path == document.source_path);
+        let kept = if same { self.body_role_records() } else { Vec::new() };
         self.replace_model(document, scene);
+        self.take_import_roles(&kept);
         self.model_pose = pose.unwrap_or(glam::DMat4::IDENTITY);
         self.cam_engine.step_pose = pose;
         // Rotary positions (and the features they turn up) only for a part
@@ -962,6 +967,9 @@ impl AppState {
                 }
             }
         }
+        if let Some(open) = self.unclassified_notice() {
+            out.push_str(&format!(" · {open}"));
+        }
         // Re-posed part (clamped, laid down, turned): its stock again, now
         // that the part sits where it goes.
         if let Some(origin) = self.pending_restock.take() {
@@ -994,7 +1002,7 @@ impl AppState {
     /// The sheet of a laid out STEP just imported becomes its stock.
     pub fn stock_from_sheet(&mut self, path: &std::path::Path) {
         let Some((_, size, corner)) = self.pending_sheet.take().filter(|s| s.0 == path) else { return };
-        let Some(part) = crate::cam::CamSession::union_cad_aabb(&self.scene, &self.model_object_ids()) else { return };
+        let Some(part) = crate::cam::CamSession::union_cad_aabb(&self.scene, &self.scene.part_body_ids()) else { return };
         let min = part.min - corner.extend(0.0);
         let sheet = crate::geometry::bounding_box::Aabb { min, max: glam::DVec3::new(min.x + size.x, min.y + size.y, part.max.z) };
         match self.cam.set_stock_from_aabb(&mut self.scene, sheet, 0.0) {
@@ -1026,7 +1034,7 @@ impl AppState {
     /// [`Self::after_stock_change`] without laying the stock onto the table.
     fn zeros_follow_stock(&mut self, old: Option<crate::geometry::bounding_box::Aabb>) -> Option<String> {
         const NEAR: f64 = 0.01;
-        let part = |s: &Self| crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids());
+        let part = |s: &Self| crate::cam::CamSession::union_cad_aabb(&s.scene, &s.scene.part_body_ids());
         // Removed and made again: the zero still stands on the one before.
         let old = old.or_else(|| {
             let (bb, at) = self.removed_stock.take()?;
@@ -1089,7 +1097,7 @@ impl AppState {
 
     /// Remove every path (it belongs to another place or zero), its operation
     /// is outdated; `false`: there was none.
-    fn drop_paths(&mut self) -> bool {
+    pub(crate) fn drop_paths(&mut self) -> bool {
         if self.cam.toolpaths.is_empty() {
             return false;
         }
@@ -1157,7 +1165,7 @@ impl AppState {
         let stock = self.cam.stock.clone();
         let held = match &stock {
             Some(s) => s.aabb,
-            None => crate::cam::CamSession::union_cad_aabb(&self.scene, &self.model_object_ids())?,
+            None => crate::cam::CamSession::union_cad_aabb(&self.scene, &self.scene.part_body_ids())?,
         };
         let end = ((held.min + held.max) * 0.5).dot(u) - 0.5 * (held.max - held.min).dot(u.abs());
         let by = m.jaw_end().dot(u) - m.clamp_len - end;
@@ -1529,12 +1537,13 @@ impl AppState {
     ) -> Result<crate::scene::object_id::FeatureId, String> {
         use crate::cam::engrave_template as et;
         let bb = self.cam.stock.as_ref().map(|s| s.aabb).ok_or_else(|| t!("template.no_stock").to_string())?;
+        let other = self.scene.unmachined_bodies();
         let body = self
             .document
             .as_ref()
-            .and_then(|d| d.bodies.first())
+            .and_then(|d| d.bodies.iter().find(|b| !other.contains(&b.id)))
             .map(|b| b.id)
-            .ok_or_else(|| t!("template.no_stock").to_string())?;
+            .ok_or_else(|| t!("roles.why_no_part").to_string())?;
         if width <= 1e-6 || depth <= 1e-6 {
             return Err(t!("template.bad_size").into());
         }

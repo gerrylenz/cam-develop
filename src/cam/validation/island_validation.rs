@@ -169,7 +169,7 @@ pub fn facing_islands_ex(
 pub fn face_clearing_has_islands(feature: &CamFeature, approach: DVec3, all: &[CamFeature]) -> bool {
     let (circles, polys) = facing_obstacle_set_ex(feature, approach, all, 10.0, None).path_keepouts();
     let eps = crate::cam::material_side::FACE_HEIGHT_EPS_MM;
-    !circles.is_empty() || polys.iter().any(|p| p.height > eps || crate::i18n::contains_key(&p.name, INNER_CONTOUR_KEY))
+    !circles.is_empty() || polys.iter().any(|p| p.height > eps || holds_at_every_height(&p.name))
 }
 
 /// Language key of the name tag of an island inside an outer contour's
@@ -185,6 +185,16 @@ pub fn has_inside_outer_contour_tag(name: &str) -> bool {
 /// Language key of an inner contour's island name („Innenkontur 2 (…)“);
 /// match names with `crate::i18n::contains_key`.
 pub const INNER_CONTOUR_KEY: &str = "validation.inner_contour";
+
+/// Language key of the name of an obstacle whose height is unknown.
+const UNKNOWN_HEIGHT_KEY: &str = "validation.unknown_height_tag";
+
+/// The obstacle of this name (island or polygon) holds at every height: an
+/// inner contour not proven open, or a solid of unknown height. Its height
+/// says nothing (0).
+pub fn holds_at_every_height(name: &str) -> bool {
+    crate::i18n::contains_key(name, INNER_CONTOUR_KEY) || crate::i18n::contains_key(name, UNKNOWN_HEIGHT_KEY)
+}
 
 /// The footprint of `solid` (its outline, else its bounds) lies inside the
 /// outline of the outer contour `contour`, projected along `approach`
@@ -345,16 +355,21 @@ fn obstacles_in_pocket(
     let mut out = FacingObstacleSet::default();
     let lower = |p: &crate::cam::toolpath_job::FacingObstaclePoly| {
         let mut p = p.clone();
-        p.height -= up;
+        if !holds_at_every_height(&p.name) {
+            p.height -= up;
+        }
         p.bottom = p.bottom.map(|b| b - up);
         p
     };
     for (i, isl) in set.islands.iter().enumerate() {
-        if isl.height - up <= FACE_HEIGHT_EPS_MM {
+        let every = holds_at_every_height(&isl.name);
+        if !every && isl.height - up <= FACE_HEIGHT_EPS_MM {
             continue;
         }
         let mut isl = isl.clone();
-        isl.height -= up;
+        if !every {
+            isl.height -= up;
+        }
         out.islands.push(isl);
         out.island_central.push(set.island_central.get(i).copied().unwrap_or(true));
         out.island_keepout.push(match set.island_keepout.get(i) {
@@ -363,7 +378,7 @@ fn obstacles_in_pocket(
             None => IslandKeepout::Circle,
         });
     }
-    out.polygons = set.polygons.iter().map(lower).filter(|p| p.height > FACE_HEIGHT_EPS_MM).collect();
+    out.polygons = set.polygons.iter().map(lower).filter(|p| p.height > FACE_HEIGHT_EPS_MM || holds_at_every_height(&p.name)).collect();
     out
 }
 
@@ -430,6 +445,13 @@ pub fn facing_obstacle_set_ex(
         if d.void_skip || !d.emit_keepout {
             continue;
         }
+        // Material the B-Rep shows over the opening is an obstacle of its own:
+        // the silhouette of all above the face, up to the stock top
+        // (`rough3d::free_form_obstacles`, from above). No second, coarser one.
+        let shown = d.class == crate::cam::material_side::facing_geometry::FacingLocalClass::ObstacleAbove;
+        if shown && brep_path.is_some() && approach.z > 0.999 && feature.bounds.is_some() {
+            continue;
+        }
         if let Some((c, r)) =
             crate::cam::feature_recognition::wire_poly::fit_circle_polyline(inner, 0.05)
         {
@@ -447,6 +469,14 @@ pub fn facing_obstacle_set_ex(
             out.island_central.push(true);
             out.island_keepout
                 .push(crate::cam::material_side::IslandKeepout::Circle);
+        } else {
+            // Not round: its outline, at every height.
+            out.polygons.push(crate::cam::toolpath_job::FacingObstaclePoly {
+                name: t!("validation.inner_contour", n = i + 1, class = d.class.label()),
+                height: 0.0,
+                points_world: inner.clone(),
+                bottom: None,
+            });
         }
     }
     out

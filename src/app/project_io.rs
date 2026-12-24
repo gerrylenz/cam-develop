@@ -76,6 +76,7 @@ impl AppState {
         let mut proj = self.cam.to_project(self.last_path.clone(), &self.scene);
         proj.cam_plan = Some(self.cam_engine.snapshot());
         proj.workpiece = self.workpiece_placement(project_path);
+        proj.body_roles = self.body_role_records();
         proj.clampings = self.clampings.clone();
         proj.active_clamping = self.active_clamping;
         proj
@@ -176,6 +177,8 @@ impl AppState {
         let setup = crate::app::setup_presets::SetupPreset::values(self);
         let switched = self.clamping_switch.take();
         let delete = std::mem::take(&mut self.clamping_delete);
+        // A clamping switched to keeps the roles: they belong to the part.
+        let before = if switched.is_none() { self.take_project_roles(&project) } else { Vec::new() };
         match self.cam.apply_project(&mut self.scene, &project) {
             Ok(()) => {
                 // A project file brings its clampings; a stored clamping
@@ -252,6 +255,9 @@ impl AppState {
                     self.status.push_str(&format!(" · {m}"));
                 }
                 self.cam.record_loaded_origins(&self.cam_engine, &self.scene);
+                if let Some(open) = self.unclassified_notice() {
+                    self.status.push_str(&format!(" · {open}"));
+                }
                 if let Some(warn) = warning {
                     self.status.push_str(&format!(" — {warn}"));
                 } else if project.workpiece.is_none() {
@@ -264,6 +270,9 @@ impl AppState {
             Err(err) => {
                 if let Some((list, _)) = switched {
                     self.clampings = list;
+                }
+                for (id, role) in before {
+                    self.scene.set_body_role(id, role);
                 }
                 self.error = Some(err.to_string());
                 self.show_error_modal = true;

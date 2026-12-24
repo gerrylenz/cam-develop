@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::cad::geometry::RenderMeshData;
+use crate::scene::object::BodyRole;
 
 #[derive(Debug, Clone)]
 pub struct Place {
@@ -14,6 +15,8 @@ pub struct Place {
     plate: Option<crate::cam::sacrificial_plate::SacrificialPlate>,
     /// Every object of the model, in its parent.
     parts: Vec<(CadObjectId, Transform3)>,
+    /// The bodies' roles, with the look that goes with them.
+    roles: Vec<(CadObjectId, Option<BodyRole>, Option<MaterialId>)>,
     /// Jaws (or the chuck's boxes) with their meshes.
     fixtures: Vec<(SceneObject, Option<RenderMeshData>)>,
     table: bool,
@@ -40,6 +43,7 @@ impl CamSession {
             stock_reason: self.stock_aabb_fallback_reason.clone(),
             plate: self.plate,
             parts: Self::part_transforms(scene),
+            roles: scene.objects.iter().filter(|o| o.cad_body_id.is_some()).map(|o| (o.id, o.role, o.material_id)).collect(),
             fixtures: self
                 .fixture_objects
                 .iter()
@@ -61,7 +65,7 @@ impl CamSession {
         format!("{:?}|{:?}|{}", self.plate, self.wcs_origin, self.table_present(scene)).hash(&mut h);
         let bits = |t: &Transform3| t.matrix().to_cols_array().map(f64::to_bits);
         for (id, t) in Self::part_transforms(scene) {
-            (id.0, bits(&t)).hash(&mut h);
+            (id.0, bits(&t), scene.get(id).and_then(|o| o.role)).hash(&mut h);
         }
         for o in self.fixture_objects.iter().filter_map(|id| scene.get(*id)) {
             bits(&o.transform).hash(&mut h);
@@ -76,6 +80,11 @@ impl CamSession {
         for (id, t) in &p.parts {
             if scene.get(*id).is_some_and(|o| o.transform != *t) {
                 scene.set_transform(*id, *t).map_err(|e| e.to_string())?;
+            }
+        }
+        for (id, role, material) in &p.roles {
+            if let Some(o) = scene.get_mut(*id).filter(|o| o.role != *role) {
+                (o.role, o.material_id) = (*role, *material);
             }
         }
         self.drop_fixtures(scene);

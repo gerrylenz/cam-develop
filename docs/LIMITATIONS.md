@@ -269,6 +269,12 @@ This page lists every limitation the code shows.
   sheet holds for the kerf it was laid out with; outlines too close together for
   another material are refused. A STEP file with several
   bodies stays together as a whole.
+- **Roles of the bodies** (finished part, stock, fixture, reference geometry):
+  - the program guesses no role; with several bodies you decide
+  - fixtures from the file move with the model, also when it is clamped anew
+  - reference geometry is checked nowhere; only you know whether the body
+    really is not there on the machine
+  - an older program version does not open projects with roles
 - The values for cutting slower depend on the plasma source; these rules are off
   by default.
 - Common cut only for rectangular parts; otherwise the copies are laid out
@@ -294,6 +300,11 @@ This page lists every limitation the code shows.
 - With wrapping the simulation checks fixtures, table and work envelope at
   every position. Rapids in the material are checked when the path is
   calculated and at export, not during playback.
+- **Check against the finished part:**
+  - it finds narrow ribs and pins between the rays of its 0.5 mm grid too;
+    lower than 0.1 mm they count as curvature of the surface
+  - sideways cuts into a wall are reported from about 0.25 mm on only
+  - reliefs from STL are checked in the 0.5 mm grid only
 - For the stepdown check of later operations the material removed by wrapping
   counts as still present (the safe side).
 

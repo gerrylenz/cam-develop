@@ -2,6 +2,58 @@ use crate::geometry::bounding_box::Aabb;
 use crate::scene::object_id::{BodyId, CadObjectId, MaterialId, MeshId, ToolpathId};
 use crate::scene::transform::Transform3;
 
+/// What a body of the imported file is for the machining. The one place that
+/// decides which checks it takes part in; [`ObjectKind`] only says what an
+/// object of the scene is drawn as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum BodyRole {
+    /// Finished part: no tool may cut into it.
+    FinishedPart,
+    /// Raw stock: may be cut away.
+    Stock,
+    /// Clamping: nothing may touch it.
+    Fixture,
+    /// Drawing aid: no obstacle, no material.
+    Reference,
+    /// Nobody said yet: guarded like the finished part, and no NC program.
+    Unclassified,
+}
+
+impl BodyRole {
+    pub const ALL: [Self; 5] = [Self::FinishedPart, Self::Stock, Self::Fixture, Self::Reference, Self::Unclassified];
+
+    /// Checked against cutting. A body nobody classified is no free space.
+    pub fn is_part(self) -> bool {
+        matches!(self, Self::FinishedPart | Self::Unclassified)
+    }
+
+    /// The role of the bodies of a fresh import: a single body is the part;
+    /// which of several is what, only the user knows.
+    pub fn of_import(bodies: usize) -> Self {
+        if bodies > 1 { Self::Unclassified } else { Self::FinishedPart }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FinishedPart => t!("roles.finished_part"),
+            Self::Stock => t!("roles.stock"),
+            Self::Fixture => t!("roles.fixture"),
+            Self::Reference => t!("roles.reference"),
+            Self::Unclassified => t!("roles.unclassified"),
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            Self::FinishedPart => t!("roles.finished_part_tip"),
+            Self::Stock => t!("roles.stock_tip"),
+            Self::Fixture => t!("roles.fixture_tip"),
+            Self::Reference => t!("roles.reference_tip"),
+            Self::Unclassified => t!("roles.unclassified_tip"),
+        }
+    }
+}
+
 /// Extensible object classes for later CNC / CAM use.
 /// Scene stays independent of OCCT and wgpu — new kinds can be added
 /// without changing the graph structure.
@@ -74,6 +126,10 @@ pub struct SceneObject {
     pub id: CadObjectId,
     pub name: String,
     pub kind: ObjectKind,
+    /// Role of an imported body; `None`: what its kind says
+    /// ([`SceneObject::body_role`]).
+    #[serde(default)]
+    pub role: Option<BodyRole>,
     /// Reference into CAD layer (exact B-Rep). Optional for pure scene objects
     /// (tools, fixtures, machine parts added later).
     pub cad_body_id: Option<BodyId>,
@@ -99,6 +155,7 @@ impl SceneObject {
             id,
             name: name.into(),
             kind,
+            role: None,
             cad_body_id: None,
             mesh_id: None,
             material_id: None,
@@ -110,6 +167,46 @@ impl SceneObject {
             parent: None,
             children: vec![],
         }
+    }
+
+    pub fn with_role(mut self, role: BodyRole) -> Self {
+        self.role = Some(role);
+        self
+    }
+
+    /// Its role in the machining: the one given, else after its kind — a
+    /// model body without one is the finished part. `None` for tools, paths,
+    /// machine and drawings of the program.
+    pub fn body_role(&self) -> Option<BodyRole> {
+        match self.kind {
+            ObjectKind::Assembly
+            | ObjectKind::Part
+            | ObjectKind::Solid
+            | ObjectKind::Workpiece
+            | ObjectKind::FinishedPart
+            | ObjectKind::Other => Some(self.role.unwrap_or(BodyRole::FinishedPart)),
+            ObjectKind::Stock => Some(BodyRole::Stock),
+            ObjectKind::Fixture | ObjectKind::Jig => Some(BodyRole::Fixture),
+            ObjectKind::CuttingTool
+            | ObjectKind::ToolHolder
+            | ObjectKind::Toolpath
+            | ObjectKind::MachineTable
+            | ObjectKind::MachineComponent
+            | ObjectKind::RemainingStock
+            | ObjectKind::MachiningResult => None,
+        }
+    }
+
+    /// Part of what the checks guard ([`BodyRole::is_part`]).
+    pub fn is_part(&self) -> bool {
+        self.body_role().is_some_and(BodyRole::is_part)
+    }
+
+    /// A body known to be the finished part (the target of the comparison).
+    pub fn is_finished_body(&self) -> bool {
+        self.kind != ObjectKind::Assembly
+            && self.body_role() == Some(BodyRole::FinishedPart)
+            && (self.cad_body_id.is_some() || self.kind == ObjectKind::Workpiece)
     }
 
     pub fn with_cad_body(mut self, body_id: BodyId) -> Self {

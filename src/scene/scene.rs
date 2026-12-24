@@ -3,7 +3,7 @@
 use crate::cad::geometry::RenderMeshData;
 use crate::scene::hierarchy::{ancestors, descendants};
 use crate::scene::material::Material;
-use crate::scene::object::{ObjectKind, SceneObject};
+use crate::scene::object::{BodyRole, ObjectKind, SceneObject};
 use crate::scene::object_id::{CadObjectId, MaterialId, MeshId};
 use crate::scene::transform::Transform3;
 use glam::DMat4;
@@ -73,6 +73,63 @@ impl Scene {
             .filter(|o| matches!(o.kind, K::Solid | K::Part | K::Workpiece | K::FinishedPart | K::Assembly | K::Other) && o.cad_body_id.is_some())
             .map(|o| o.id)
             .collect()
+    }
+
+    /// The objects of the part the machining makes: [`Self::model_object_ids`]
+    /// without the bodies that are stock, fixture or reference. The box of an
+    /// assembly that holds such a body is not the part's.
+    pub fn part_object_ids(&self) -> Vec<CadObjectId> {
+        use crate::scene::object::ObjectKind as K;
+        self.objects
+            .iter()
+            .filter(|o| o.is_part())
+            .filter(|o| o.kind != K::Assembly || !self.subtree_ids(o.id).iter().any(|i| self.get(*i).is_some_and(|c| !c.is_part())))
+            .map(|o| o.id)
+            .collect()
+    }
+
+    /// The bodies of the part ([`Self::model_object_ids`] that are part).
+    pub fn part_body_ids(&self) -> Vec<CadObjectId> {
+        let part = self.part_object_ids();
+        self.model_object_ids().into_iter().filter(|id| part.contains(id)).collect()
+    }
+
+    /// What a stock made by the program takes in: the part and the bodies
+    /// that are raw stock.
+    pub fn stock_source_ids(&self) -> Vec<CadObjectId> {
+        let mut ids = self.part_object_ids();
+        ids.extend(self.bodies_with_role(BodyRole::Stock));
+        ids
+    }
+
+    /// The imported bodies that were given `role`.
+    pub fn bodies_with_role(&self, role: BodyRole) -> Vec<CadObjectId> {
+        self.objects.iter().filter(|o| o.cad_body_id.is_some() && o.role == Some(role)).map(|o| o.id).collect()
+    }
+
+    /// Bodies that are not the part: nothing is machined on them.
+    pub fn unmachined_bodies(&self) -> std::collections::HashSet<crate::scene::object_id::BodyId> {
+        self.objects.iter().filter(|o| !o.is_part()).filter_map(|o| o.cad_body_id).collect()
+    }
+
+    /// Give a body its role; it is drawn like what it is.
+    pub fn set_body_role(&mut self, id: CadObjectId, role: BodyRole) {
+        use crate::scene::object::ObjectKind as K;
+        let Some(o) = self.get_mut(id) else { return };
+        if o.role == Some(role) {
+            return;
+        }
+        let was = o.body_role();
+        o.role = Some(role);
+        let look = |r: Option<BodyRole>, kind: K| match r {
+            Some(BodyRole::Stock) => Self::default_material_for(K::Stock),
+            Some(BodyRole::Fixture) => Self::default_material_for(K::Fixture),
+            Some(BodyRole::Reference) => Self::default_material_for(K::Assembly),
+            _ => Self::default_material_for(kind),
+        };
+        if look(was, o.kind) != look(Some(role), o.kind) {
+            o.material_id = Some(look(Some(role), o.kind));
+        }
     }
 
     /// The top-level objects of the model (each once): the whole workpiece.

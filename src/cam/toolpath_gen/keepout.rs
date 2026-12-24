@@ -126,7 +126,7 @@ pub(crate) fn neighbours_beside_face(job: &ToolpathJobSpec, frame: &CutFrame) ->
     let steps = job.steps && job.feature_bound_region;
     job.facing_obstacle_polys
         .iter()
-        .filter(|p| p.height > crate::cam::material_side::FACE_HEIGHT_EPS_MM && p.points_world.len() >= 3)
+        .filter(|p| (p.height > crate::cam::material_side::FACE_HEIGHT_EPS_MM || crate::cam::validation::holds_at_every_height(&p.name)) && p.points_world.len() >= 3)
         .map(|p| outline_local(&p.points_world, frame))
         .filter(|o| if steps { reaches_past_face(job, frame, o) } else { beside_the_face(job, frame, o) })
         .map(|mut o| {
@@ -223,7 +223,7 @@ pub(crate) fn keepouts_xy_frame_bands(job: &ToolpathJobSpec, frame: &CutFrame) -
             if !matches!(job.operation_kind, OperationKind::FaceMilling) {
                 return true;
             }
-            let fail_closed_inner = crate::i18n::contains_key(&isl.name, crate::cam::validation::INNER_CONTOUR_KEY);
+            let fail_closed_inner = crate::cam::validation::holds_at_every_height(&isl.name);
             if fail_closed_inner {
                 return true;
             }
@@ -231,7 +231,7 @@ pub(crate) fn keepouts_xy_frame_bands(job: &ToolpathJobSpec, frame: &CutFrame) -
         })
         .map(|isl| {
             let d = isl.center_world - frame.origin;
-            let h = if crate::i18n::contains_key(&isl.name, crate::cam::validation::INNER_CONTOUR_KEY) { f64::INFINITY } else { known_height(isl.height) };
+            let h = if crate::cam::validation::holds_at_every_height(&isl.name) { f64::INFINITY } else { known_height(isl.height) };
             (
                 KeepOut::Circle {
                     cx: d.dot(frame.x),
@@ -257,14 +257,14 @@ pub(crate) fn keepouts_xy_frame_bands(job: &ToolpathJobSpec, frame: &CutFrame) -
             | OperationKind::ContourMilling
     ) {
         for poly in &job.facing_obstacle_polys {
-            if poly.height <= face_eps && !crate::i18n::contains_key(&poly.name, crate::cam::validation::INNER_CONTOUR_KEY) {
+            if poly.height <= face_eps && !crate::cam::validation::holds_at_every_height(&poly.name) {
                 continue;
             }
             if poly.points_world.len() < 3 {
                 continue;
             }
             let local = outline_local(&poly.points_world, frame);
-            let h = if crate::i18n::contains_key(&poly.name, crate::cam::validation::INNER_CONTOUR_KEY) { f64::INFINITY } else { known_height(poly.height) };
+            let h = if crate::cam::validation::holds_at_every_height(&poly.name) { f64::INFINITY } else { known_height(poly.height) };
             // The part beside a chosen face: what stands on it belongs to
             // the neighbours, not to that face.
             let beside = beside_the_face(job, frame, &local);

@@ -87,6 +87,10 @@ pub struct CamEngine {
     /// step with it by the shell).
     #[serde(skip)]
     pub outer_contour_order: crate::cam::planning::OuterContourOrder,
+    /// Bodies that are stock, fixture or reference: the auto plan leaves
+    /// their features out (follows the roles in the scene).
+    #[serde(skip)]
+    pub unmachined: std::collections::HashSet<crate::scene::object_id::BodyId>,
     /// Findings of the last plan: feature + concrete reason + alternatives.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machine_findings: Vec<crate::cam::machine_kinematics::MachineFinding>,
@@ -766,7 +770,7 @@ impl CamEngine {
         body_brep: Option<&std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
     ) -> AutoPlanJob {
         AutoPlanJob {
-            features: self.features.clone(),
+            features: self.features.iter().filter(|f| !self.unmachined.contains(&f.body_id)).cloned().collect(),
             tools: tools.to_vec(),
             setups: self.setups.clone(),
             kinematics: self.machine_kinematics.clone(),
@@ -1807,8 +1811,21 @@ impl CamEngine {
             &std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>,
         >,
     ) -> Vec<ToolpathJobSpec> {
+        self.jobs_of(None, tools, stock, body_brep)
+    }
+
+    /// The path jobs in plan order; `only`: just that operation's.
+    pub fn jobs_of(
+        &self,
+        only: Option<crate::scene::object_id::OperationId>,
+        tools: &[CuttingToolSpec],
+        stock: Option<&StockBox>,
+        body_brep: Option<
+            &std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>,
+        >,
+    ) -> Vec<ToolpathJobSpec> {
         let mut jobs = Vec::new();
-        for id in &self.operation_order {
+        for id in self.operation_order.iter().filter(|id| only.is_none_or(|o| o == **id)) {
             let Some(op) = self.operation(*id) else {
                 continue;
             };

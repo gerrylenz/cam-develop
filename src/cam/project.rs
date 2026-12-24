@@ -14,8 +14,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Current write version. Version 1 files still load (plan fields default empty);
-/// version 2 files have no workpiece placement (the STEP is not re-imported).
-pub const CAM_PROJECT_VERSION: u32 = 3;
+/// version 2 files have no workpiece placement (the STEP is not re-imported);
+/// files before version 4 know no body roles: every body is the finished part,
+/// as it was checked then. (An older program refuses version 4: it would take
+/// a fixture for the part or lose the roles.)
+pub const CAM_PROJECT_VERSION: u32 = 4;
+/// First version with [`CamProjectFile::body_roles`].
+pub const CAM_PROJECT_VERSION_ROLES: u32 = 4;
 pub const CAM_PROJECT_VERSION_MIN: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +50,9 @@ pub struct CamProjectFile {
     /// plan is stored in table coordinates, so loading re-imports the part there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workpiece: Option<WorkpiecePlacement>,
+    /// Version 4: what each body of the STEP file is for the machining.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body_roles: Vec<BodyRoleRecord>,
     /// The clampings of the part (2026-12-23), each with its own pose, stock,
     /// plan and NC program; empty: one clamping, the project itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -52,6 +60,23 @@ pub struct CamProjectFile {
     /// Which of [`Self::clampings`] the project itself is.
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub active_clamping: usize,
+}
+
+/// The role of one body, with what tells the body apart: another body in its
+/// place (the STEP file changed) does not inherit the role.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BodyRoleRecord {
+    /// Place in the file.
+    pub body: usize,
+    pub name: String,
+    pub role: crate::scene::object::BodyRole,
+    pub faces: usize,
+    pub edges: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f64>,
+    /// Its box in the pose it was imported in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<crate::geometry::bounding_box::Aabb>,
 }
 
 fn is_zero_usize(n: &usize) -> bool {

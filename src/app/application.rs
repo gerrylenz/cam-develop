@@ -2907,28 +2907,15 @@ fn build_overlay_opts<'a>(
 fn stock_aabb_from_scene(state: &AppState) -> Option<crate::geometry::bounding_box::Aabb> {
     use crate::geometry::bounding_box::Aabb;
     use glam::DVec3;
-    let ids: Vec<_> = state
-        .scene
-        .objects
-        .iter()
-        .filter(|o| {
-            matches!(
-                o.kind,
-                crate::scene::ObjectKind::Solid
-                    | crate::scene::ObjectKind::Part
-                    | crate::scene::ObjectKind::Workpiece
-                    | crate::scene::ObjectKind::FinishedPart
-                    | crate::scene::ObjectKind::Assembly
-                    | crate::scene::ObjectKind::Other
-            )
-        })
-        .map(|o| o.id)
-        .collect();
+    let ids = state.scene.stock_source_ids();
     crate::cam::CamSession::union_cad_aabb(&state.scene, &ids).or_else(|| {
         let mut any = false;
         let mut min = DVec3::splat(f64::INFINITY);
         let mut max = DVec3::splat(f64::NEG_INFINITY);
         for obj in &state.scene.objects {
+            if obj.body_role().is_some() && !ids.contains(&obj.id) {
+                continue;
+            }
             if matches!(
                 obj.kind,
                 crate::scene::ObjectKind::CuttingTool

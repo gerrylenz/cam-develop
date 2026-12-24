@@ -48,7 +48,7 @@ use crate::cam::toolpath::Toolpath;
 use crate::cam::toolpath_gen::ToolpathGenError;
 use crate::cam::toolpath_import::{ToolpathImportError, load_toolpath_file};
 use crate::geometry::bounding_box::Aabb;
-use crate::scene::object::{ObjectKind, SceneObject};
+use crate::scene::object::{BodyRole, ObjectKind, SceneObject};
 use crate::scene::object_id::BodyId;
 use crate::scene::object_id::MaterialId;
 use crate::scene::object_id::{CadObjectId, IdGenerator, MeshId, OperationId, ToolId, ToolpathId};
@@ -393,7 +393,7 @@ fn compare_parts(scene: &Scene, compare: &mut PartCompareMeshes) -> Vec<CompareP
     scene
         .objects
         .iter()
-        .filter(|o| matches!(o.kind, ObjectKind::Workpiece))
+        .filter(|o| o.is_finished_body())
         .filter_map(|o| {
             let mesh = o.mesh_id?;
             let m = scene.render_meshes.get(&mesh)?;
@@ -436,7 +436,7 @@ fn rest_part_dexels(
     let relief = scene
         .objects
         .iter()
-        .filter(|o| matches!(o.kind, ObjectKind::Workpiece) && o.mesh_id.is_some())
+        .filter(|o| o.is_finished_body() && o.mesh_id.is_some())
         .all(|o| o.cad_body_id.is_some_and(|b| compare.reliefs.contains_key(&b)));
     let b = rv.bounds;
     let key = PartDexelKey {
@@ -543,6 +543,9 @@ pub struct CamSession {
     /// Path generation progress, read by the app's progress card while a
     /// worker generates; `None`: nobody watches.
     pub gen_progress: Option<std::sync::Arc<GenProgress>>,
+    /// The part's rays for the gouge check, with the fingerprint of what they
+    /// were made from ([`CamSession::part_checker`]).
+    part_check: Option<(u64, std::sync::Arc<crate::cam::part_gouge::PartGougeChecker>)>,
     /// M56 — operations whose parameters changed after their path was made
     /// (and every later operation, which builds on its rest material). Cleared
     /// by the next path generation. Display only.
@@ -1123,6 +1126,7 @@ impl CamSession {
             chuck_object: None,
             fixture_shape_cache: Default::default(),
             gen_progress: None,
+            part_check: None,
             chuck_mesh_id: None,
             show_remaining_mesh: true,
             rest_fine_display: true,
@@ -2394,8 +2398,9 @@ impl CamSession {
             }
             // Every plate on the plasma sheet: those a kerf apart share cuts.
             let plasma = jobs.iter().any(|j| j.operation_kind == crate::cam::operations::OperationKind::PlasmaCutting);
+            let other = scene.unmachined_bodies();
             let plates = if plasma && self.rotary_mount.is_none() && doc.bodies.len() > 1 {
-                doc.bodies.iter().filter_map(|b| body_brep.get(&b.id)).map(|p| crate::cam::plasma::plate_of(p)).collect()
+                doc.bodies.iter().filter(|b| !other.contains(&b.id)).filter_map(|b| body_brep.get(&b.id)).map(|p| crate::cam::plasma::plate_of(p)).collect()
             } else {
                 Vec::new()
             };
@@ -2557,7 +2562,7 @@ impl CamSession {
         self.pocket_export_ok.clear();
         // Adaptive entry side „Automatisch“: the stock side without clamping.
         let fixture_boxes: Vec<Aabb> = self
-            .fixture_objects
+            .fixture_ids(scene)
             .iter()
             .filter_map(|id| world_aabb_of(scene, *id))
             .collect();
@@ -2641,10 +2646,14 @@ impl CamSession {
         // decided on this balance; the pocket HeightField is planning-only.
         // M48: carved with every accepted path of the plan.
         // M47 — part gouge check for every generated path (finished part mesh
-        // along vertical rays over the stock window). No part mesh → no check.
-        let gouge_checker = self.stock.as_ref().and_then(|s| {
-            crate::cam::part_gouge::PartGougeChecker::from_scene(scene, &s.aabb, 2.0)
-        });
+        // along vertical rays over the stock window). A part that cannot be
+        // checked: no path, the reason with every operation. No part at all
+        // (neither document nor scene has one): nothing to check against here,
+        // the release for export asks for it.
+        let (gouge_checker, part_refusal) = match self.part_checker(scene, doc) {
+            Ok(c) => (c, None),
+            Err(why) => (None, Some(why)),
+        };
         // M48 — the 3D rest volume follows the whole plan (was: only up to the
         // last pocket); Z-axis rest-top queries read its exact Z-dexels.
         let mut plan_rest3d: Option<RestVolume3D> = self.stock.as_ref().map(|stock| {
@@ -2659,6 +2668,12 @@ impl CamSession {
         for job in &mut jobs {
             if let Err(why) = self.extend_into_plate(job) {
                 plate_refusals.insert(job.operation_id, why);
+            }
+        }
+        // Nothing is machined on a fixture, a reference or the raw stock.
+        for job in &jobs {
+            if let Err(why) = assert_machined_body(scene, job.feature.body_id) {
+                plate_refusals.entry(job.operation_id).or_insert(why);
             }
         }
         // 3D roughing paths accepted so far: what each left on the part.
@@ -2753,7 +2768,8 @@ impl CamSession {
                 let name = engine.operation(job.operation_id).map_or_else(String::new, |o| o.name.clone());
                 p.at(job_i, name);
             }
-            if let Some(reason) = plate_refusals.get(&job.operation_id) {
+            let unchecked = part_refusal.as_ref().filter(|_| !has_own_part_check(job.operation_kind));
+            if let Some(reason) = plate_refusals.get(&job.operation_id).or(unchecked) {
                 err += 1;
                 last_err = reason.clone();
                 if let Some(op) = engine.operation_mut(job.operation_id) {
@@ -3306,48 +3322,10 @@ impl CamSession {
                         }
                     };
                     // M47 — a path that cuts into the finished part is refused.
-                    // M72: released dogbone reliefs are the only exempt zones.
-                    let dogbone_zones = crate::cam::toolpath_gen::dogbone_zones_world(job);
-                    let dogbone_checker = (!dogbone_zones.is_empty())
-                        .then(|| gouge_checker.as_ref().map(|c| c.without_disks(&dogbone_zones)))
-                        .flatten();
-                    // Fasen of a sharp edge (Fall A): the chamfer it is meant to
-                    // cut is exempt; the rest of the part is checked as always.
-                    let dogbone_checker = match (job.operation_kind, job.feature.chamfer) {
-                        (crate::cam::operations::OperationKind::Chamfering, Some(g)) if g.model_width.is_none() => {
-                            crate::cam::chamfer::chamfer_cut(&job.tool, &job.chamfer, Some(&g)).ok().and_then(|cut| {
-                                gouge_checker.as_ref().map(|c| {
-                                    c.without_chamfer(&job.feature.boundary_polyline, g.part_inside, g.open, cut.width, cut.height)
-                                })
-                            })
-                        }
-                        (crate::cam::operations::OperationKind::ThreadMilling | crate::cam::operations::OperationKind::Tapping, _) => crate::cam::thread::ring_of(job)
-                            .and_then(|z| gouge_checker.as_ref().map(|g| g.without_ring(&z))),
-                        // A tool that does not fit, wanted all the same: what
-                        // it cuts at the feature, no more.
-                        _ if job.tool_anyway.is_some() => crate::cam::tool_anyway::zone(job)
-                            .and_then(|z| gouge_checker.as_ref().map(|g| g.without_anyway_zone(&z))),
-                        // Gravurvorlage: an engraving without faces is not in
-                        // the model; its outline down to its floor is exempt.
-                        (crate::cam::operations::OperationKind::Engraving | crate::cam::operations::OperationKind::VCarving, _)
-                            if job.feature.kind == crate::cam::feature::FeatureKind::Engraving && job.feature.face_ids.is_empty() =>
-                        {
-                            gouge_checker.as_ref().map(|g| g.without_engraving(&job.feature.inner_boundary_polylines))
-                        }
-                        _ => dogbone_checker,
-                    };
-                    // Profil drehfräsen: its check holds the part's envelope from
-                    // the B-Rep; the display mesh lies off a cove by its sag.
-                    // Rundum 3D likewise: the display mesh's vertical rays
-                    // cannot judge a radial tool all round.
-                    let turned = matches!(
-                        job.operation_kind,
-                        crate::cam::operations::OperationKind::ProfileTurning
-                            | crate::cam::operations::OperationKind::PlasmaCutting
-                            | crate::cam::operations::OperationKind::RotaryMesh
-                    );
+                    // Profil drehfräsen, plasma and Rundum 3D bring their own.
+                    let own_zone = gouge_checker.as_deref().and_then(|c| part_check_for_job(job, c));
                     let verdict = verdict.or_else(|| {
-                        dogbone_checker.as_ref().or(gouge_checker.as_ref()).filter(|_| !turned).and_then(|c| {
+                        own_zone.as_ref().or(gouge_checker.as_deref()).filter(|_| !has_own_part_check(job.operation_kind)).and_then(|c| {
                             c.check(
                                 &tp,
                                 job.tool.diameter * 0.5,
@@ -4111,6 +4089,7 @@ impl CamSession {
             return;
         }
         let subtree = scene.subtree_ids(root);
+        let parts = scene.part_object_ids();
         let cad_ids: Vec<CadObjectId> = subtree
             .into_iter()
             .filter(|&oid| {
@@ -4124,7 +4103,7 @@ impl CamSession {
                                 | ObjectKind::FinishedPart
                                 | ObjectKind::Assembly
                         )
-                })
+                }) && parts.contains(&oid)
             })
             .collect();
         let Some(bb) = Self::union_cad_aabb(scene, &cad_ids) else {
@@ -4802,7 +4781,7 @@ impl CamSession {
             crate::cam::stock::StockBox::plan_occupancy_dims(&s.aabb, self.rest3d_max_cell_mm.max(0.25), self.rest3d_max_cells_per_axis.max(8)).3.max_element()
         });
         let grow = 0.5 * cell.max(0.25) + 0.25;
-        for b in self.fixture_objects.iter().filter_map(|id| world_aabb_of(scene, *id)) {
+        for b in self.fixture_ids(scene).iter().filter_map(|id| world_aabb_of(scene, *id)) {
             let at = (0..8).map(|i| {
                 let q = DVec3::new(
                     if i & 1 == 0 { b.min.x } else { b.max.x },
@@ -5154,7 +5133,7 @@ impl CamSession {
     /// How far the bodies reach out from the rotary axis (part frame) [mm];
     /// `None` when the stock stands out of them across the axis.
     fn part_circle(&self, scene: &Scene, ax: &crate::cam::wrap::WrapAxis) -> Option<f64> {
-        let bodies = || scene.objects.iter().filter(|o| o.cad_body_id.is_some());
+        let bodies = || scene.objects.iter().filter(|o| o.cad_body_id.is_some() && o.is_part());
         let mut reach: Option<f64> = None;
         for o in bodies() {
             let w = scene.world_matrix(o.id)?;
@@ -5362,6 +5341,160 @@ impl CamSession {
         )
     }
 
+    /// The finished part for the gouge check: every imported body over the
+    /// stock. `Ok(None)`: there is no part; `Err`: why it cannot be checked.
+    /// Kept until a body, its place or the stock changes.
+    pub fn part_checker(
+        &mut self,
+        scene: &Scene,
+        doc: Option<&CadDocument>,
+    ) -> Result<Option<std::sync::Arc<crate::cam::part_gouge::PartGougeChecker>>, String> {
+        use crate::cam::part_gouge::{PartGougeChecker, part_objects};
+        use std::hash::{Hash, Hasher};
+        let window = self.stock.as_ref().map(|s| s.aabb);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let bits = |v: DVec3| v.to_array().map(f64::to_bits);
+        window.map(|w| (bits(w.min), bits(w.max))).hash(&mut h);
+        for o in part_objects(scene) {
+            (o.id, o.cad_body_id, o.mesh_id).hash(&mut h);
+            scene.world_matrix(o.id).map(|m| m.to_cols_array().map(f64::to_bits)).hash(&mut h);
+            if let Some(m) = o.mesh_id.and_then(|id| scene.render_meshes.get(&id)) {
+                m.vertices.len().hash(&mut h);
+                m.vertices.iter().for_each(|v| bits(*v).hash(&mut h));
+                m.indices.hash(&mut h);
+            }
+        }
+        for b in doc.iter().flat_map(|d| &d.bodies) {
+            (b.id, b.relief.as_ref().map(|r| r.closed)).hash(&mut h);
+            scene.objects.iter().any(|o| o.cad_body_id == Some(b.id)).hash(&mut h);
+        }
+        let key = h.finish();
+        if let Some((_, c)) = self.part_check.as_ref().filter(|(k, _)| *k == key) {
+            return Ok(Some(c.clone()));
+        }
+        self.part_check = None;
+        let made = PartGougeChecker::of_parts(scene, doc, window.as_ref(), 2.0)?.map(std::sync::Arc::new);
+        self.part_check = made.clone().map(|c| (key, c));
+        Ok(made)
+    }
+
+    /// Export gate: what every body of the model is, is known. No program
+    /// while one is unclassified, none without a finished part to check
+    /// against, none for a path on a body that is not the part, and none
+    /// while the stock the material check starts from leaves out a body that
+    /// is raw stock (the tool would meet material nobody reckons with).
+    pub fn assert_body_roles(&self, engine: &CamEngine, scene: &Scene, doc: Option<&CadDocument>, path: ToolpathId) -> Result<(), String> {
+        let blocked = |why: String| Err(t!("session.export_blocked", why = why));
+        let names = |ids: &[CadObjectId]| ids.iter().filter_map(|i| scene.get(*i)).map(|o| format!("„{}“", o.name)).collect::<Vec<_>>().join(", ");
+        let open = scene.bodies_with_role(BodyRole::Unclassified);
+        if !open.is_empty() {
+            return blocked(t!("roles.why_unclassified", names = names(&open)));
+        }
+        let solid = |id: &CadObjectId| {
+            let mesh = scene.get(*id).and_then(|o| o.mesh_id).and_then(|m| scene.render_meshes.get(&m));
+            mesh.is_some_and(|m| m.indices.len() >= 3) && world_aabb_of(scene, *id).is_some()
+        };
+        let unseen: Vec<_> = scene.bodies_with_role(BodyRole::Fixture).into_iter().filter(|id| !solid(id)).collect();
+        if !unseen.is_empty() {
+            return blocked(t!("roles.why_fixture_unseen", names = names(&unseen)));
+        }
+        let any_part = scene.objects.iter().any(|o| o.cad_body_id.is_some() && o.is_finished_body());
+        if !any_part && doc.is_some_and(|d| scene.objects.iter().any(|o| o.cad_body_id.is_some_and(|b| d.find_body(b).is_some()))) {
+            return blocked(t!("roles.why_no_part").into());
+        }
+        let body = engine.operations.iter().find(|o| o.toolpath_id == Some(path)).and_then(|o| engine.feature(o.feature_id)).map(|f| f.body_id);
+        if let Some(Err(why)) = body.map(|b| assert_machined_body(scene, b)) {
+            return blocked(why);
+        }
+        let outside: Vec<_> = scene.bodies_with_role(BodyRole::Stock).into_iter().filter(|id| !self.stock_holds_body(scene, *id)).collect();
+        if !outside.is_empty() {
+            return blocked(t!("roles.why_stock_outside", names = names(&outside)));
+        }
+        Ok(())
+    }
+
+    /// The stock takes in the whole body `id`; `false` also when nobody can
+    /// tell (no stock, no mesh). What an earlier clamping left is known
+    /// better than the raw body.
+    fn stock_holds_body(&self, scene: &Scene, id: CadObjectId) -> bool {
+        use crate::cam::stock::StockShape;
+        const TOL_MM: f64 = 0.02;
+        let Some(stock) = self.stock.as_ref() else { return false };
+        if matches!(stock.shape, StockShape::Columns { .. }) {
+            return true;
+        }
+        let Some(m) = scene.get(id).and_then(|o| o.mesh_id).and_then(|m| scene.render_meshes.get(&m)) else { return false };
+        let Some(w) = scene.world_matrix(id) else { return false };
+        // Voxels made of the body itself miss its skin by up to a cell.
+        let cell = match &stock.shape {
+            StockShape::Occupancy { bounds, nx, ny, nz, .. } => bounds.size() / DVec3::new(*nx as f64, *ny as f64, *nz as f64),
+            _ => DVec3::ZERO,
+        };
+        let step = cell + DVec3::splat(TOL_MM);
+        let holds = |p: DVec3| {
+            p.is_finite()
+                && (-1..=1).any(|i| (-1..=1).any(|j| (-1..=1).any(|k| stock.contains_world(p + step * DVec3::new(i as f64, j as f64, k as f64)))))
+        };
+        let v = |i: u32| m.vertices.get(i as usize).map_or(DVec3::NAN, |v| w.transform_point3(*v));
+        m.indices.len() >= 3
+            && m.indices.chunks_exact(3).all(|t| {
+                let [a, b, c] = [v(t[0]), v(t[1]), v(t[2])];
+                holds(a) && holds(b) && holds(c) && holds((a + b + c) / 3.0)
+            })
+    }
+
+    /// Export gate: the released path does not cut into the finished part
+    /// beyond what its operation is meant to cut there (the same check and
+    /// exemptions as when it was made). It proves paths of an old project or
+    /// from elsewhere, and a part changed since. A part that cannot be
+    /// checked releases nothing.
+    pub fn assert_part_intact(
+        &mut self,
+        engine: &CamEngine,
+        scene: &Scene,
+        doc: Option<&CadDocument>,
+        path: &Toolpath,
+        tool: &CuttingToolSpec,
+        axis: DVec3,
+    ) -> Result<(), String> {
+        self.assert_body_roles(engine, scene, doc, path.id)?;
+        let op = engine.operations.iter().find(|o| o.toolpath_id == Some(path.id));
+        if op.is_some_and(|o| has_own_part_check(o.kind)) {
+            return Ok(());
+        }
+        let blocked = |why: String| t!("session.export_blocked", why = why);
+        let checker = self.part_checker(scene, doc).map_err(blocked)?.ok_or_else(|| blocked(t!("gouge.no_part").into()))?;
+        let job = op.and_then(|op| self.job_as_planned(engine, op));
+        let own_zone = job.as_ref().and_then(|j| part_check_for_job(j, &checker));
+        let axis = job.as_ref().map_or(axis, crate::cam::toolpath_gen::cut_approach_for_job);
+        let hit = own_zone.as_ref().unwrap_or(&checker).check(
+            path,
+            tool.diameter * 0.5,
+            axis,
+            RemovalProfile::from_tool(tool),
+            tool.flute_length,
+        );
+        hit.map_or(Ok(()), |h| Err(blocked(h.message_de())))
+    }
+
+    /// The job of `op` as the path generation has it, as far as the part
+    /// check's exemptions need it (depth and place).
+    fn job_as_planned(&self, engine: &CamEngine, op: &crate::cam::operations::CamOperation) -> Option<crate::cam::toolpath_job::ToolpathJobSpec> {
+        use crate::cam::operations::OperationKind as K;
+        let tools: Vec<CuttingToolSpec> = op.tool_id.and_then(|t| self.tools.get(&t)).cloned().into_iter().collect();
+        let mut job = engine.jobs_of(Some(op.id), &tools, self.stock.as_ref(), None).pop()?;
+        let _ = self.extend_into_plate(&mut job);
+        // Down to the floor where the drill point was milled out before.
+        let floored = engine.operations.iter().any(|o| {
+            o.feature_id == op.feature_id && o.kind == K::Drilling && o.helix_bore && o.bore_floor && o.toolpath_id.is_some()
+        });
+        if floored && matches!(op.kind, K::Reaming | K::ThreadMilling | K::Tapping) {
+            let full = job.feature.depth.max(0.0);
+            job.depth = if op.depth > 1e-6 { op.depth.min(full) } else { full };
+        }
+        Some(job)
+    }
+
     /// Export gate on top of the swept assessment: rest material (every rapid,
     /// and shaft / holder on feeds) and fixtures by the Phase 14.28 rules.
     pub fn assert_export_motion_safe(
@@ -5471,7 +5604,7 @@ impl CamSession {
             return Err(t!("session.export_blocked", why = rest.message));
         }
         let mut geom = c::CollisionGeometry::new();
-        for (i, oid) in self.fixture_objects.iter().enumerate() {
+        for (i, oid) in self.fixture_ids(scene).iter().enumerate() {
             world_aabb_of(scene, *oid).ok_or_else(|| t!("session.export_fixture_no_geometry", n = i + 1))?;
         }
         // The fixtures as displayed (on the rotary axis the chuck and its jaws).
@@ -5518,7 +5651,8 @@ impl CamSession {
         }
         let start = path.points.first().ok_or(t!("session.export_empty_path"))?.position;
         let mut boxes = vec![self.stock.as_ref().ok_or(t!("session.export_no_stock"))?.aabb];
-        for (i, oid) in self.fixture_objects.iter().enumerate() {
+        let bodies = scene.bodies_with_role(BodyRole::Fixture).len();
+        for (i, oid) in self.fixture_ids(scene).iter().enumerate() {
             boxes.push(world_aabb_of(scene, *oid).ok_or_else(|| {
                 t!("session.export_fixture_no_geometry", n = i + 1)
             })?);
@@ -5552,8 +5686,18 @@ impl CamSession {
             return Err(t!("session.export_blocked_approach", why = rest.message));
         }
         let mut geom = c::CollisionGeometry::new();
-        for (i, bb) in boxes.iter().skip(1).enumerate() {
+        // The jaws by their boxes, bodies of the file as they are (a vice in
+        // one piece reaches round the part: its box would hold the start).
+        let jaws = boxes.len() - 1 - bodies;
+        for (i, bb) in boxes.iter().skip(1).take(jaws).enumerate() {
             geom = geom.with_fixture(t!("session.fixture_n", n = i + 1), *bb);
+        }
+        if bodies > 0 {
+            let shapes = self.fixture_shapes(scene);
+            let of_file = shapes.len().checked_sub(bodies).ok_or_else(|| t!("session.export_fixture_no_geometry", n = jaws + 1))?;
+            for (i, f) in shapes[of_file..].iter().enumerate() {
+                geom = geom.with_fixture_shape(t!("session.fixture_n", n = jaws + i + 1), f);
+            }
         }
         let r = c::check_toolpath_3d(
             &down,
@@ -5626,7 +5770,7 @@ impl CamSession {
                 .as_ref()
                 .filter(|t| t.kind == crate::cam::tool::ToolKind::PlasmaTorch)
                 .and_then(|_| {
-                    let ids: Vec<CadObjectId> = scene.objects.iter().filter(|o| o.cad_body_id.is_some()).map(|o| o.id).collect();
+                    let ids: Vec<CadObjectId> = scene.objects.iter().filter(|o| o.cad_body_id.is_some() && o.is_part()).map(|o| o.id).collect();
                     let part = Self::union_cad_aabb(scene, &ids);
                     match (part, self.stock.as_ref().map(|s| s.aabb)) {
                         (Some(a), Some(b)) => Some(Aabb { min: a.min.min(b.min), max: a.max.max(b.max) }),
@@ -6112,7 +6256,9 @@ impl CamSession {
             let obj = scene.get_mut(id).ok_or(SceneError::Missing(id))?;
             obj.kind = ObjectKind::Workpiece;
         }
-        scene.set_material(id, Scene::default_material_for(ObjectKind::Workpiece))?;
+        if scene.get(id).is_some_and(|o| o.is_part()) {
+            scene.set_material(id, Scene::default_material_for(ObjectKind::Workpiece))?;
+        }
         Ok(())
     }
 
@@ -6169,7 +6315,16 @@ impl CamSession {
         for &id in &selected {
             ids.push(id);
             ids.extend(crate::scene::descendants(scene, id));
-            let _ = Self::mark_as_workpiece(scene, id);
+        }
+        // Of the bodies: those that are the raw stock when there are any, else
+        // the part — never a fixture or a reference.
+        let role = |id: &CadObjectId| scene.get(*id).filter(|o| o.cad_body_id.is_some()).and_then(|o| o.body_role());
+        let raw = ids.iter().any(|id| role(id) == Some(BodyRole::Stock));
+        let part = scene.part_object_ids();
+        let mut ids: Vec<CadObjectId> = ids.into_iter().filter(|id| if raw { role(id) == Some(BodyRole::Stock) } else { part.contains(id) }).collect();
+        ids.dedup();
+        for id in selected.iter().filter(|id| ids.contains(id)) {
+            let _ = Self::mark_as_workpiece(scene, *id);
         }
         let bb = Self::union_cad_aabb(scene, &ids).ok_or_else(|| {
             t!("session.selection_no_bbox").to_string()
@@ -6316,19 +6471,9 @@ impl CamSession {
     /// assemblies); `None` when the scene holds no workpiece.
     pub fn workpiece_world_aabb(scene: &Scene) -> Option<Aabb> {
         let ids: Vec<CadObjectId> = scene
-            .objects
-            .iter()
-            .filter(|o| {
-                matches!(
-                    o.kind,
-                    ObjectKind::Workpiece
-                        | ObjectKind::Part
-                        | ObjectKind::Solid
-                        | ObjectKind::FinishedPart
-                        | ObjectKind::Assembly
-                )
-            })
-            .map(|o| o.id)
+            .part_object_ids()
+            .into_iter()
+            .filter(|id| scene.get(*id).is_some_and(|o| o.kind != ObjectKind::Other))
             .collect();
         Self::union_cad_aabb(scene, &ids)
     }
@@ -6521,7 +6666,7 @@ impl CamSession {
     pub fn plate_fixture_conflict(&self, scene: &Scene) -> Option<String> {
         const TOL: f64 = 0.01;
         let p = self.plate?.aabb(self.stock.as_ref()?);
-        self.fixture_objects.iter().enumerate().find_map(|(i, oid)| {
+        self.fixture_ids(scene).iter().enumerate().find_map(|(i, oid)| {
             let f = world_aabb_of(scene, *oid)?;
             let overlap = f.max.min(p.max) - f.min.max(p.min);
             (overlap.min_element() > TOL).then(|| {
@@ -6833,7 +6978,7 @@ impl CamSession {
         let parts: Vec<(CadObjectId, MeshId, Option<Aabb>, Option<crate::scene::object_id::MaterialId>, String)> = scene
             .objects
             .iter()
-            .filter(|o| matches!(o.kind, ObjectKind::Solid | ObjectKind::Part | ObjectKind::Workpiece) && o.cad_body_id.is_some())
+            .filter(|o| matches!(o.kind, ObjectKind::Solid | ObjectKind::Part | ObjectKind::Workpiece) && o.is_part() && o.cad_body_id.is_some())
             .filter_map(|o| Some((o.id, o.mesh_id?, o.bounding_box, o.material_id, o.name.clone())))
             .collect();
         for (i, d) in offsets.iter().enumerate() {
@@ -7021,7 +7166,7 @@ impl CamSession {
         let s = self.stock.as_ref()?;
         push(s.aabb.min);
         push(s.aabb.max);
-        for oid in &self.fixture_objects {
+        for oid in &self.fixture_ids(scene) {
             let bb = world_aabb_of(scene, *oid)?;
             push(bb.min);
             push(bb.max);
@@ -7048,7 +7193,7 @@ impl CamSession {
         self.clamping.insert(
             setup.map_or(0, |s| s.id.0),
             crate::cam::confirmation::ClampingConfirmation {
-                no_fixtures: self.fixture_objects.is_empty(),
+                no_fixtures: self.fixture_ids(scene).is_empty(),
                 confirmation: crate::cam::confirmation::Confirmation::now(digest),
             },
         );
@@ -7066,7 +7211,7 @@ impl CamSession {
         scene: &Scene,
     ) -> Option<&str> {
         let c = self.clamping.get(&setup.map_or(0, |s| s.id.0))?;
-        (c.no_fixtures == self.fixture_objects.is_empty()
+        (c.no_fixtures == self.fixture_ids(scene).is_empty()
             && self.clamping_digest(setup, scene)? == c.confirmation.digest)
             .then_some(c.confirmation.date.as_str())
     }
@@ -7157,11 +7302,14 @@ impl CamSession {
             Some((oid, m)) => sources.push((oid, Some(m))),
             None => sources.extend(self.fixture_objects.iter().map(|oid| (*oid, scene.get(*oid).and_then(|o| o.mesh_id)))),
         }
+        // Last (see `checked_approach_height`): the fixtures of the file.
+        let of_file = scene.bodies_with_role(BodyRole::Fixture);
+        sources.extend(of_file.iter().map(|oid| (*oid, scene.get(*oid).and_then(|o| o.mesh_id))));
         let mut h = std::collections::hash_map::DefaultHasher::new();
         // The jaws move, the chuck's first and last vertex do not.
         self.chuck_jaw_r.to_bits().hash(&mut h);
         for (oid, m) in &sources {
-            oid.0.hash(&mut h);
+            (oid.0, *m).hash(&mut h);
             if let Some(mesh) = m.and_then(|m| scene.render_meshes.get(&m)) {
                 mesh.vertices.len().hash(&mut h);
                 for v in [mesh.vertices.first(), mesh.vertices.last()].into_iter().flatten() {
@@ -7207,6 +7355,13 @@ impl CamSession {
         &self.fixture_mesh_ids
     }
 
+    /// Every fixture in the scene: the jaws (or the chuck's boxes) the program
+    /// put there, then the bodies of the file with that role.
+    pub fn fixture_ids(&self, scene: &Scene) -> Vec<CadObjectId> {
+        self.fixture_objects.iter().copied().chain(scene.bodies_with_role(BodyRole::Fixture)).collect()
+    }
+
+    /// The jaws (or the chuck's boxes) the program put there.
     pub fn fixture_object_ids(&self) -> &[CadObjectId] {
         &self.fixture_objects
     }
@@ -7231,6 +7386,34 @@ impl CamSession {
             .enumerate()
             .filter_map(|(i, bb)| fixture_cad_from_aabb(bb, &format!("jaw_{i}")))
             .collect()
+    }
+
+    /// [`Self::fixture_cad_geometries`] of every fixture, in the order of
+    /// [`Self::fixture_ids`]: bodies of the file by their own B-Rep, or by
+    /// their box where it cannot be placed. The files live with the result.
+    fn fixture_cads(&self, scene: &Scene, boxes: &[Aabb]) -> (Vec<CadObstacleGeometry>, Vec<tempfile::NamedTempFile>) {
+        let mut out = self.fixture_cad_geometries(boxes);
+        let mut files = Vec::new();
+        let ids = self.fixture_ids(scene);
+        if out.len() != ids.len() || boxes.len() != ids.len() {
+            return (out, files);
+        }
+        for (k, id) in ids.iter().enumerate().skip(self.fixture_objects.len()) {
+            let placed = scene.get(*id).and_then(|o| o.cad_body_id).and_then(|b| {
+                let shape = self.part_compare.shapes.iter().find(|(x, _)| *x == b).map(|(_, h)| h).filter(|h| h.is_present())?;
+                let local = tempfile::Builder::new().prefix("cam_fixture_").suffix(".brep").tempfile().ok()?;
+                std::fs::write(local.path(), shape.brep_bytes()).ok()?;
+                let world = tempfile::Builder::new().prefix("cam_fixture_world_").suffix(".brep").tempfile().ok()?;
+                let w = scene.world_matrix(*id)?;
+                crate::cad::occt_cyl::write_transformed_brep(local.path(), world.path(), w).then_some(world)
+            });
+            if let Some(f) = placed {
+                out[k].brep_path = f.path().to_path_buf();
+                out[k].prismatic_aabb_solid = false;
+                files.push(f);
+            }
+        }
+        (out, files)
     }
 
     pub fn sync_machine_visibility(&mut self, scene: &mut Scene) {
@@ -8265,8 +8448,18 @@ impl CamSession {
     }
 
     /// Resolve Sollgeometrie without inventing an assignment when ambiguous.
-    pub fn resolve_sollgeometrie(&self, doc: &CadDocument) -> TargetGeometryResolve {
-        resolve_target_geometry(doc, self.target_geometry_body_ids.as_deref())
+    /// Bodies that are stock, fixture or reference are never the target.
+    pub fn resolve_sollgeometrie(&self, doc: &CadDocument, scene: &Scene) -> TargetGeometryResolve {
+        let other = scene.unmachined_bodies();
+        if other.is_empty() {
+            return resolve_target_geometry(doc, self.target_geometry_body_ids.as_deref());
+        }
+        let asked = |b: &BodyId| self.target_geometry_body_ids.as_ref().is_none_or(|t| t.contains(b));
+        let parts: Vec<BodyId> = doc.bodies.iter().map(|b| b.id).filter(|b| !other.contains(b) && asked(b)).collect();
+        if parts.len() > 1 && self.target_geometry_body_ids.is_none() {
+            return TargetGeometryResolve::Ambiguous { candidates: parts };
+        }
+        resolve_target_geometry(doc, Some(&parts))
     }
 
     /// Run Phase 13.0 Soll-/Ist-Vergleich for the current stable RestVolume3D.
@@ -8290,7 +8483,7 @@ impl CamSession {
             .stock
             .as_ref()
             .ok_or_else(|| t!("session.no_stock_set").to_string())?;
-        let resolve = self.resolve_sollgeometrie(doc);
+        let resolve = self.resolve_sollgeometrie(doc, scene);
         let body_ids = match resolve {
             TargetGeometryResolve::Ok { body_ids } => body_ids,
             TargetGeometryResolve::Ambiguous { candidates } => {
@@ -8493,7 +8686,7 @@ impl CamSession {
             .checked_table_object()
             .and_then(|id| world_aabb_of(scene, id));
         let fixture_bbs: Vec<_> = self
-            .fixture_objects
+            .fixture_ids(scene)
             .iter()
             .filter_map(|id| world_aabb_of(scene, *id))
             .collect();
@@ -8501,7 +8694,7 @@ impl CamSession {
         // Stock-derived work_envelope is passed with stickout expansion inside
         // collect_obstacles (GeometryQuality::ConservativeBoundingVolume).
         let table_cad = self.machine_table_cad_geometry();
-        let fixture_cads = self.fixture_cad_geometries(&fixture_bbs);
+        let (fixture_cads, _fixture_files) = self.fixture_cads(scene, &fixture_bbs);
         let access_ctx = AccessibilityContext {
             stock: Some(&stock),
             table: table_bb.as_ref(),
@@ -8645,7 +8838,7 @@ impl CamSession {
             .filter(|_| !turned)
             .and_then(|id| world_aabb_of(scene, id));
         let fixture_bbs: Vec<_> = self
-            .fixture_objects
+            .fixture_ids(scene)
             .iter()
             .filter_map(|id| world_aabb_of(scene, *id))
             .collect();
@@ -8653,7 +8846,7 @@ impl CamSession {
         // against the turned part leaves it out.
         let table_cad_full = self.machine_table_cad_geometry();
         let table_cad = if turned { None } else { table_cad_full.clone() };
-        let fixture_cads = self.fixture_cad_geometries(&fixture_bbs);
+        let (fixture_cads, _fixture_files) = self.fixture_cads(scene, &fixture_bbs);
         // The work envelope limits the tip (soft limits, as in the path scan); the
         // swept check contains the whole assembly, so widen it by the assembly
         // radius across and its length along the axis. Below stays the limit.
@@ -8850,12 +9043,12 @@ impl CamSession {
                 .map(|s| s.aabb)
                 .unwrap_or(cap.stock_aabb);
             let using_session_machine =
-                self.checked_table_object().is_some() || !self.fixture_objects.is_empty();
+                self.checked_table_object().is_some() || !self.fixture_ids(scene).is_empty();
             let (table_bb, fixture_bbs, work_envelope) = if using_session_machine {
                 (
                     self.checked_table_object()
                         .and_then(|id| world_aabb_of(scene, id)),
-                    self.fixture_objects
+                    self.fixture_ids(scene)
                         .iter()
                         .filter_map(|id| world_aabb_of(scene, *id))
                         .collect::<Vec<_>>(),
@@ -10464,6 +10657,7 @@ impl CamSession {
             .and_then(|id| scene.get(id).map(|o| o.transform));
 
         CamProjectFile {
+            body_roles: Vec::new(),
             clampings: Vec::new(),
             active_clamping: 0,
             version: CAM_PROJECT_VERSION,
@@ -11491,6 +11685,56 @@ fn rest_base_key(stock: &StockBox, cell_mm: f64, cells: usize) -> u64 {
         _ => format!("{stock:?}").hash(&mut h),
     }
     h.finish()
+}
+
+/// Operations whose own check holds the finished part: Profil drehfräsen the
+/// part's envelope from the B-Rep (the display mesh lies off a cove by its
+/// sag), plasma its contours, Rundum 3D its mesh (vertical rays cannot judge a
+/// radial tool all round).
+fn has_own_part_check(kind: crate::cam::operations::OperationKind) -> bool {
+    use crate::cam::operations::OperationKind as K;
+    matches!(kind, K::ProfileTurning | K::PlasmaCutting | K::RotaryMesh)
+}
+
+/// Operations machine the part; a body that is stock, fixture or reference
+/// is none. (A body the scene does not hold is refused by the part check.)
+fn assert_machined_body(scene: &Scene, body: BodyId) -> Result<(), String> {
+    match scene.objects.iter().find(|o| o.cad_body_id == Some(body)) {
+        Some(o) if !o.is_part() => {
+            Err(t!("roles.why_not_the_part", name = o.name, role = o.body_role().map_or("", |r| r.label())))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The part without what the operation is meant to cut of it, for its path;
+/// `None`: nothing is exempt.
+fn part_check_for_job(
+    job: &crate::cam::toolpath_job::ToolpathJobSpec,
+    part: &crate::cam::part_gouge::PartGougeChecker,
+) -> Option<crate::cam::part_gouge::PartGougeChecker> {
+    use crate::cam::operations::OperationKind as K;
+    match (job.operation_kind, job.feature.chamfer) {
+        // Fasen of a sharp edge (Fall A): the chamfer it is meant to cut is
+        // exempt; the rest of the part is checked as always.
+        (K::Chamfering, Some(g)) if g.model_width.is_none() => crate::cam::chamfer::chamfer_cut(&job.tool, &job.chamfer, Some(&g))
+            .ok()
+            .map(|cut| part.without_chamfer(&job.feature.boundary_polyline, g.part_inside, g.open, cut.width, cut.height)),
+        (K::ThreadMilling | K::Tapping, _) => crate::cam::thread::ring_of(job).map(|z| part.without_ring(&z)),
+        // A tool that does not fit, wanted all the same: what it cuts at the
+        // feature, no more.
+        _ if job.tool_anyway.is_some() => crate::cam::tool_anyway::zone(job).map(|z| part.without_anyway_zone(&z)),
+        // Gravurvorlage: an engraving without faces is not in the model; its
+        // outline down to its floor is exempt.
+        (K::Engraving | K::VCarving, _) if job.feature.kind == crate::cam::feature::FeatureKind::Engraving && job.feature.face_ids.is_empty() => {
+            Some(part.without_engraving(&job.feature.inner_boundary_polylines))
+        }
+        // M72: released dogbone reliefs.
+        _ => {
+            let zones = crate::cam::toolpath_gen::dogbone_zones_world(job);
+            (!zones.is_empty()).then(|| part.without_disks(&zones))
+        }
+    }
 }
 
 /// Write the B-Rep of every body of `doc` in its scene pose (see [`BodyBreps`]).

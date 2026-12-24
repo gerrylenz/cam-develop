@@ -6,7 +6,7 @@ use crate::cad::kernel::{CadError, OcctKernel};
 use crate::cad::tessellation::{mesh_faces, mesh_shape};
 use crate::cad::topology::{aabb_of, extract_vertices_from_edges, link_edge_vertices};
 use crate::geometry::mesh_metrics::{triangle_mesh_volume, triangle_surface_area};
-use crate::scene::object::{ObjectKind, SceneObject};
+use crate::scene::object::{BodyRole, ObjectKind, SceneObject};
 use crate::scene::object_id::{
     AssemblyId, BodyId, CadObjectId, EdgeId, FaceId, IdGenerator, MeshId,
 };
@@ -53,6 +53,7 @@ impl StepImporter {
 
         let root_bb = aabb_of(&assembly.root);
         let multi = assembly.bodies.len() > 1;
+        let role = BodyRole::of_import(assembly.bodies.len());
         let assembly_id = if multi {
             Some(AssemblyId(ids.next()))
         } else {
@@ -192,6 +193,7 @@ impl StepImporter {
                 ObjectKind::Workpiece
             };
             let mut obj = SceneObject::new(scene_obj_id, body_name.clone(), kind)
+                .with_role(role)
                 .with_cad_body(body_id)
                 .with_mesh(body_mesh_id)
                 .with_bounds(body_bb)

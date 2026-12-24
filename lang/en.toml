@@ -4567,6 +4567,8 @@ through_opening = "Through opening {length}×{width}×{depth} F{face}"
 [validation]
 inside_outer_contour = "[inside outer contour]"
 inner_contour = "Inner contour {n} ({class})"
+unknown_height = "[height unknown] {name}"
+unknown_height_tag = "[height unknown]"
 boss_above_face = "Boss “{name}” protrudes {h} mm above the face — island toolpath + raised retract needed (not freely plannable)"
 circular_keepout = "Circular “{name}” — keep-out with tool radius (not freely plannable)"
 polygon_keepout = "Polygonal “{name}” ({n} points) — keep-out with tool radius offset (not freely plannable)"
@@ -4644,6 +4646,13 @@ helix_range_bad = "Warning: helix range of {tool} inconsistent — max. {max} % 
 stepdown_over_flute = "Warning: stepdown {ap} mm > usable flute length {usable} mm of {tool}"
 
 [gouge]
+no_mesh = "Finished part cannot be checked: “{name}” has no check mesh — nothing is released without the check against the finished part (load the file again)"
+bad_mesh = "Finished part cannot be checked: the check mesh of “{name}” is damaged (invalid points) — load the file again"
+open_mesh = "Finished part cannot be checked: the check mesh of “{name}” is open ({open} of {all} edges) — export the model as a closed body"
+not_in_scene = "Finished part cannot be checked: the body “{name}” is missing from the scene — load the file again"
+no_part = "Finished part cannot be checked: no workpiece body is loaded"
+unknown = "Finished part cannot be checked at ({x}, {y}, {z}) (gap in the check mesh), the tool passes there — segment {seg}"
+no_check = "Check against the finished part not possible: tool axis, radius, flute length or a path point is missing — segment {seg}"
 part = "Part gouge: tool cuts {depth} mm into the part at ({x}, {y}, {z}) — segment {seg}"
 
 [path_check]
@@ -5043,6 +5052,26 @@ flip_second_setup = "Flip: second setup from the table side"
 [scene]
 material_table = "Table"
 
+[roles]
+title = "Role in machining"
+finished_part = "Finished part"
+stock = "Stock"
+fixture = "Fixture"
+reference = "Reference geometry"
+unclassified = "No role"
+finished_part_tip = "The part being made: no tool may cut into it"
+stock_tip = "Raw material, may be cut away: the stock in the program must contain the whole body"
+fixture_tip = "Clamping: no tool and no holder may touch it"
+reference_tip = "Reference geometry: neither obstacle nor material. Only for bodies that are not there on the machine"
+unclassified_tip = "Not decided yet: protected like the finished part, and there is no NC program. Right click → choose a role"
+open = "{n} bodies without a role — right click them in the part tree, no NC program before that"
+set = "{n} bodies: {role}"
+why_unclassified = "bodies without a role: {names}. Right click them in the part tree and say what they are (finished part, stock, fixture or reference geometry)"
+why_fixture_unseen = "fixtures without geometry to check: {names}"
+why_no_part = "no body is the finished part, there is nothing to check the path against"
+why_not_the_part = "“{name}” is {role}, nothing is machined on it"
+why_stock_outside = "the stock does not fully contain {names}: create the stock again"
+
 [scene.kind]
 assembly = "Assembly"
 part = "Part"
@@ -5236,6 +5265,7 @@ redone = "Redone: {what}"
 outdated = "{n} toolpath(s) outdated — Plan → Toolpaths"
 
 [undo.what]
+body_role = "role of a body"
 edit = "edit {name}"
 move = "move operation"
 order = "automatic order"

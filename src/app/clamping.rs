@@ -162,7 +162,7 @@ impl AppState {
     pub(crate) fn finished_part_stock(&self) -> Result<crate::cam::stock::StockBox, String> {
         let finished = self.cam.finished_stock()?;
         let raw = self.cam.stock.as_ref().map(|s| s.aabb).ok_or_else(|| t!("session.finished_no_stock").to_string())?;
-        let Some(part) = crate::cam::CamSession::union_cad_aabb(&self.scene, &self.model_object_ids()) else {
+        let Some(part) = crate::cam::CamSession::union_cad_aabb(&self.scene, &self.scene.part_body_ids()) else {
             return Ok(finished);
         };
         Ok(finished.fitted_to_part(&part, &raw).unwrap_or(finished))
@@ -190,7 +190,7 @@ impl AppState {
     pub(crate) fn later_clamping_plan(&self) -> (Vec<crate::scene::object_id::FeatureId>, Vec<crate::cam::engine::RestFeature>) {
         let Some(stock) = self.cam.stock.as_ref() else { return Default::default() };
         let mut tris = Vec::new();
-        for id in self.model_object_ids() {
+        for id in self.scene.part_body_ids() {
             let Some(m) = self.scene.get(id).and_then(|o| o.mesh_id).and_then(|m| self.scene.render_meshes.get(&m)) else { continue };
             let w = self.scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
             let v = |i: u32| w.transform_point3(m.vertices[i as usize]);

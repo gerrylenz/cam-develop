@@ -36,9 +36,10 @@ impl MaterialHeightRelation {
         }
     }
 
-    /// True when geometry is an obstacle at the facing plane.
+    /// True when geometry is an obstacle at the facing plane, or not proven
+    /// to be none.
     pub fn facing_is_obstacle(self) -> bool {
-        matches!(self, Self::FullyAbove | Self::Intersects)
+        matches!(self, Self::FullyAbove | Self::Intersects | Self::Uncertain)
     }
 }
 
@@ -63,19 +64,37 @@ pub fn relate_axial_span(lo: f64, hi: f64, target_z: f64, eps: f64) -> MaterialH
     MaterialHeightRelation::Intersects
 }
 
-/// Axial min/max of a feature along `approach` (AABB when present — broadphase).
+/// Axial min/max of a feature along `approach`: its AABB (broadphase), for a
+/// planar face without one its outline or, level, its position; else its
+/// depth about its position.
+/// `None`: unknown (nothing there, or no numbers).
 pub fn feature_axial_span(f: &CamFeature, approach: DVec3) -> Option<(f64, f64)> {
     let axis = approach.normalize_or_zero();
     if axis.length_squared() < 1e-12 {
         return None;
     }
-    if let Some(bb) = f.bounds {
+    if !f.position.is_finite() && f.bounds.is_none() {
+        return None;
+    }
+    if let Some(bb) = f.bounds.filter(|b| b.min.is_finite() && b.max.is_finite()) {
         let c = bb.center();
         let h = bb.size() * 0.5;
         let mid = c.dot(axis);
         let ext = h.x * axis.x.abs() + h.y * axis.y.abs() + h.z * axis.z.abs();
         Some((mid - ext, mid + ext))
-    } else if f.dimensions.depth.is_finite() && f.dimensions.depth > 1e-9 {
+    } else if f.kind == crate::cam::feature::FeatureKind::PlanarFace
+        && f.boundary_polyline.len() >= 3
+        && f.boundary_polyline.iter().all(|p| p.is_finite())
+    {
+        Some(f.boundary_polyline.iter().map(|p| p.dot(axis)).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v))))
+    } else if f.kind == crate::cam::feature::FeatureKind::PlanarFace
+        && f.position.is_finite()
+        && f.orientation.normalize_or_zero().dot(axis).abs() > 1.0 - 1e-9
+    {
+        // Square to the axis: level, as high as its position.
+        let c = f.position.dot(axis);
+        Some((c, c))
+    } else if f.position.is_finite() && f.dimensions.depth.is_finite() && f.dimensions.depth > 1e-9 {
         let c = f.position.dot(axis);
         let half = f.dimensions.depth.max(0.0) * 0.5;
         Some((c - half, c + half))
@@ -103,22 +122,18 @@ pub fn relate_feature_to_facing_plane(
     }
 }
 
-/// Protrusion height above the facing plane toward +approach [mm], or 0 if none.
-pub fn protrusion_height_mm(face: &CamFeature, solid: &CamFeature, approach: DVec3) -> f64 {
+/// Protrusion height above the facing plane toward +approach [mm], 0 if none;
+/// `None`: unknown.
+pub fn protrusion_height_mm(face: &CamFeature, solid: &CamFeature, approach: DVec3) -> Option<f64> {
     let axis = approach.normalize_or_zero();
     let target_z = facing_target_z(face, axis);
-    match feature_axial_span(solid, axis) {
-        Some((_lo, hi)) => (hi - target_z).max(0.0),
-        None => 0.0,
-    }
+    feature_axial_span(solid, axis).map(|(_lo, hi)| (hi - target_z).max(0.0)).filter(|h| h.is_finite())
 }
 
-/// Whether solid protrudes into the tool side of the facing plane (obstacle).
+/// Whether solid protrudes into the tool side of the facing plane (obstacle),
+/// or its height is unknown.
 pub fn protrudes_into_facing(face: &CamFeature, solid: &CamFeature, approach: DVec3) -> bool {
-    matches!(
-        relate_feature_to_facing_plane(face, solid, approach),
-        MaterialHeightRelation::FullyAbove | MaterialHeightRelation::Intersects
-    )
+    relate_feature_to_facing_plane(face, solid, approach).facing_is_obstacle()
 }
 
 #[cfg(test)]

@@ -9,17 +9,27 @@
 //! [`PART_LATERAL_TOL_MM`] (chord error of the part tessellation — round walls
 //! are meshed slightly inside the true circle, the tool runs on the true
 //! circle) and the tip raised by [`PART_AXIAL_TOL_MM`]. Lateral gouges below
-//! the lateral tolerance and features finer than the ray grid are not seen.
+//! the lateral tolerance are not seen.
+//!
+//! Details narrower than the grid (ribs, pins, tips between the rays) are
+//! found on their own ([`crate::cam::part_details`]); not on reliefs.
+//!
+//! Unknown is not free: every body of the imported part counts, a part whose
+//! mesh is missing or not closed cannot be checked ([`PartGougeChecker::of_parts`]
+//! says why), and where a ray gives no answer the part is taken as full over
+//! its whole height.
 //!
 //! Flat tool, vertical axis: exact analytic sweep per segment. Profiled ends
 //! (cone, bull nose, ball) and tilted axes: stamps every ≤ 0.5 mm along the
 //! segment.
 
 use crate::cam::heightfield::RemovalProfile;
+use crate::cam::part_details::{DetailRay, RayBlock};
 use crate::cam::rest_dexel::{Column, cylinder_interval, flat_sweep_interval, stadium_row_x};
 use crate::cam::toolpath::Toolpath;
+use crate::cad::geometry::{CadDocument, RenderMeshData};
 use crate::geometry::bounding_box::Aabb;
-use crate::scene::object::ObjectKind;
+use crate::scene::object::{ObjectKind, SceneObject};
 use crate::scene::scene::Scene;
 use glam::DVec3;
 
@@ -30,9 +40,28 @@ pub const PART_AXIAL_TOL_MM: f64 = 0.05;
 /// Ray grid spacing [mm].
 pub const PART_RAY_SPACING_MM: f64 = 0.5;
 
+/// Most rays per axis; what lies beyond them is unknown.
+const MAX_RAYS_PER_AXIS: usize = 4000;
+/// Share of open edges up to which a mesh counts as closed but for single
+/// gaps (as [`crate::geometry::spatial_query::triangle_mesh_usable_as_solid`]).
+const MAX_OPEN_EDGE_SHARE: f64 = 0.02;
+
+/// What the check found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GougeKind {
+    /// The tool cuts into the part.
+    Cut,
+    /// The tool passes where the part is unknown (mesh not closed there).
+    Unknown,
+    /// The check cannot be made (no tool axis, no flute, a point without
+    /// numbers).
+    NoCheck,
+}
+
 /// Deepest place where a toolpath cuts into the part.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GougeHit {
+    pub kind: GougeKind,
     /// Ray position (world XY) and the top of the overlap (world Z).
     pub at: DVec3,
     /// Overlap length along the ray [mm], of the tool itself (the check's
@@ -44,6 +73,19 @@ pub struct GougeHit {
 
 impl GougeHit {
     pub fn message_de(&self) -> String {
+        match self.kind {
+            GougeKind::Cut => {}
+            GougeKind::Unknown => {
+                return t!(
+                    "gouge.unknown",
+                    x = format!("{:.1}", self.at.x),
+                    y = format!("{:.1}", self.at.y),
+                    z = format!("{:.1}", self.at.z),
+                    seg = self.segment
+                );
+            }
+            GougeKind::NoCheck => return t!("gouge.no_check", seg = self.segment),
+        }
         t!(
             "gouge.part",
             depth = format!("{:.2}", self.depth),
@@ -55,9 +97,13 @@ impl GougeHit {
     }
 }
 
-/// The deeper of two hits (the earlier one when equal).
+/// The deeper of two hits (the earlier one when equal); a cut into the known
+/// part before an unknown place.
 fn deeper(a: Option<GougeHit>, b: Option<GougeHit>) -> Option<GougeHit> {
     match (a, b) {
+        (Some(a), Some(b)) if (a.kind == GougeKind::Cut) != (b.kind == GougeKind::Cut) => {
+            Some(if a.kind == GougeKind::Cut { a } else { b })
+        }
         (Some(a), Some(b)) => Some(if b.depth > a.depth + 1e-9 { b } else { a }),
         (a, b) => a.or(b),
     }
@@ -146,6 +192,136 @@ pub struct PartGougeChecker {
     ny: usize,
     /// `None` = unknown (mesh not closed along that ray).
     rays: Vec<Option<Column>>,
+    /// Rays the window asks for; those from `nx`, `ny` on were not cast.
+    full: (usize, usize),
+    /// Box of the part: an unknown ray is full over its height.
+    part: Aabb,
+    /// Material between the rays that none of them knows, by rows of `d`
+    /// from `y0` up, sorted by x within a row.
+    details: Vec<DetailRay>,
+    /// First detail of every row, and the end.
+    rows: Vec<usize>,
+}
+
+/// The box round `points`; `None` without points.
+fn box_of(points: impl Iterator<Item = DVec3>) -> Option<Aabb> {
+    points.fold(None, |b: Option<Aabb>, p| {
+        Some(match b {
+            None => Aabb { min: p, max: p },
+            Some(b) => Aabb { min: b.min.min(p), max: b.max.max(p) },
+        })
+    })
+}
+
+/// Does a scene object of this kind belong to the machined part (with a body
+/// or a mesh of its own)? An imported body is left out only by its role
+/// ([`crate::scene::object::BodyRole`]).
+fn part_kind(kind: ObjectKind) -> bool {
+    match kind {
+        ObjectKind::Assembly
+        | ObjectKind::Part
+        | ObjectKind::Solid
+        | ObjectKind::Workpiece
+        | ObjectKind::FinishedPart
+        | ObjectKind::Other => true,
+        ObjectKind::Stock
+        | ObjectKind::CuttingTool
+        | ObjectKind::ToolHolder
+        | ObjectKind::Toolpath
+        | ObjectKind::Fixture
+        | ObjectKind::MachineTable
+        | ObjectKind::MachineComponent
+        | ObjectKind::Jig
+        | ObjectKind::RemainingStock
+        | ObjectKind::MachiningResult => false,
+    }
+}
+
+/// The scene's part objects that carry a body or a mesh.
+pub fn part_objects(scene: &Scene) -> impl Iterator<Item = &SceneObject> {
+    scene
+        .objects
+        .iter()
+        .filter(|o| part_kind(o.kind) && o.is_part() && (o.cad_body_id.is_some() || (o.mesh_id.is_some() && o.kind != ObjectKind::Other)))
+}
+
+/// Gaps of a mesh: the open edges (met by an odd number of triangles),
+/// grouped where they touch, as their points; and how many edges there are.
+fn open_edges(m: &RenderMeshData) -> (Vec<Vec<DVec3>>, usize, usize) {
+    use std::collections::HashMap;
+    type Key = [i64; 3];
+    // Points within a micrometre are one; a second grid for those that fall
+    // on either side of a cell's border.
+    let on = |shift: f64| {
+        let key = |i: u32| {
+            let p = m.vertices[i as usize];
+            [p.x, p.y, p.z].map(|v| (v * 1000.0 + shift).round() as i64)
+        };
+        let mut edges: HashMap<(Key, Key), (u32, u32, u32)> = HashMap::with_capacity(m.indices.len() / 2);
+        for t in m.indices.chunks_exact(3) {
+            let k = [key(t[0]), key(t[1]), key(t[2])];
+            if k[0] == k[1] || k[1] == k[2] || k[0] == k[2] {
+                continue;
+            }
+            for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                let id = if k[i] < k[j] { (k[i], k[j]) } else { (k[j], k[i]) };
+                edges.entry(id).or_insert((0, t[i], t[j])).0 += 1;
+            }
+        }
+        let all = edges.len();
+        let open: Vec<_> = edges.into_iter().filter(|(_, (n, ..))| n % 2 == 1).map(|(k, (_, a, b))| (k, a, b)).collect();
+        (open, all)
+    };
+    let (mut open, mut all) = on(0.0);
+    if !open.is_empty() {
+        let (o, a) = on(0.5);
+        if o.len() < open.len() {
+            (open, all) = (o, a);
+        }
+    }
+    let n = open.len();
+    let mut groups: Vec<Vec<DVec3>> = Vec::new();
+    let mut at: HashMap<Key, Vec<usize>> = HashMap::new();
+    for (i, ((a, b), ..)) in open.iter().enumerate() {
+        at.entry(*a).or_default().push(i);
+        at.entry(*b).or_default().push(i);
+    }
+    let mut seen = vec![false; n];
+    for s in 0..n {
+        if seen[s] {
+            continue;
+        }
+        seen[s] = true;
+        let (mut stack, mut pts) = (vec![s], Vec::new());
+        while let Some(i) = stack.pop() {
+            let ((ka, kb), a, b) = &open[i];
+            pts.extend([m.vertices[*a as usize], m.vertices[*b as usize]]);
+            for k in [ka, kb] {
+                for &j in &at[k] {
+                    if !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        groups.push(pts);
+    }
+    (groups, n, all)
+}
+
+/// Material of both columns.
+fn union(a: &Column, b: &Column) -> Column {
+    let mut all: Column = a.iter().chain(b.iter()).copied().collect();
+    all.sort_by(|p, q| p[0].total_cmp(&q[0]));
+    let mut out = Column::with_capacity(all.len());
+    for iv in all {
+        match out.last_mut() {
+            Some(l) if iv[0] <= l[1] => l[1] = l[1].max(iv[1]),
+            _ => out.push(iv),
+        }
+    }
+    out
 }
 
 impl PartGougeChecker {
@@ -156,8 +332,8 @@ impl PartGougeChecker {
         }
         let d = spacing.max(0.05);
         let size = window.size();
-        let nx = ((size.x / d).ceil() as usize).clamp(1, 4000);
-        let ny = ((size.y / d).ceil() as usize).clamp(1, 4000);
+        let full = (((size.x / d).ceil() as usize).max(1), ((size.y / d).ceil() as usize).max(1));
+        let (nx, ny) = (full.0.min(MAX_RAYS_PER_AXIS), full.1.min(MAX_RAYS_PER_AXIS));
         let rays = crate::cam::rest_dexel_mesh::cast_vertical_rays(
             window.min.x,
             window.min.y,
@@ -174,44 +350,200 @@ impl PartGougeChecker {
             nx,
             ny,
             rays,
+            full,
+            part: box_of(tris.iter().flatten().copied())?,
+            details: Vec::new(),
+            rows: Vec::new(),
         })
     }
 
-    /// All workpiece meshes of the scene (world transform applied), over the
-    /// XY of `window` (normally the stock) widened by `margin`.
+    /// [`Self::of_parts`] without a document, `None` for a part that cannot
+    /// be checked.
+    #[cfg(test)]
     pub fn from_scene(scene: &Scene, window: &Aabb, margin: f64) -> Option<Self> {
-        let mut tris = Vec::new();
-        let mut part_box: Option<Aabb> = None;
-        for o in scene
-            .objects
-            .iter()
-            .filter(|o| matches!(o.kind, ObjectKind::Workpiece))
-        {
-            let Some(m) = o.mesh_id.and_then(|id| scene.render_meshes.get(&id)) else {
+        Self::of_parts(scene, None, Some(window), margin).ok().flatten()
+    }
+
+    /// Every body of the machined part (world transform applied), over the XY
+    /// of `window` (normally the stock) and the part, widened by `margin`.
+    /// `Ok(None)`: there is no part. `Err`: why the part cannot be checked —
+    /// a body of the document or the scene without a mesh, or with one that
+    /// is not closed.
+    pub fn of_parts(scene: &Scene, doc: Option<&CadDocument>, window: Option<&Aabb>, margin: f64) -> Result<Option<Self>, String> {
+        struct Body {
+            tris: Vec<[DVec3; 3]>,
+            bounds: Aabb,
+            /// Boxes (world) of the gaps in its mesh.
+            gaps: Vec<Aabb>,
+            /// Relief open below: the part is what lies under it.
+            from_above: bool,
+            /// A relief's mesh is an image: its spikes are no details.
+            relief: bool,
+        }
+        let mut bodies: Vec<Body> = Vec::new();
+        for o in part_objects(scene) {
+            let name = &o.name;
+            let m = o
+                .mesh_id
+                .and_then(|id| scene.render_meshes.get(&id))
+                .filter(|m| m.indices.len() >= 3)
+                .ok_or_else(|| t!("gouge.no_mesh", name = name))?;
+            let w = scene.world_matrix(o.id).unwrap_or(glam::DMat4::IDENTITY);
+            let sound = m.indices.len() % 3 == 0
+                && m.indices.iter().all(|&i| (i as usize) < m.vertices.len())
+                && m.vertices.iter().all(|v| w.transform_point3(*v).is_finite());
+            if !sound {
+                return Err(t!("gouge.bad_mesh", name = name));
+            }
+            let relief = doc.and_then(|d| d.bodies.iter().find(|b| Some(b.id) == o.cad_body_id)).and_then(|b| b.relief.as_ref());
+            let from_above = relief.is_some_and(|r| !r.closed);
+            let gaps = if relief.is_some() {
+                Vec::new()
+            } else {
+                let (gaps, open, all) = open_edges(m);
+                if all == 0 || open as f64 > MAX_OPEN_EDGE_SHARE * all as f64 {
+                    return Err(t!("gouge.open_mesh", name = name, open = open, all = all));
+                }
+                gaps
+            };
+            let v = |i: u32| w.transform_point3(m.vertices[i as usize]);
+            let tris: Vec<[DVec3; 3]> = m.indices.chunks_exact(3).map(|t| [v(t[0]), v(t[1]), v(t[2])]).collect();
+            let Some(bounds) = box_of(tris.iter().flatten().copied()) else { continue };
+            let gaps = gaps.into_iter().filter_map(|g| box_of(g.into_iter().map(|p| w.transform_point3(p)))).collect();
+            bodies.push(Body { tris, bounds, gaps, from_above, relief: relief.is_some() });
+        }
+        // Bodies of the document the scene no longer shows (made stock or
+        // fixture they are in the scene and no part).
+        if let Some(b) = doc.and_then(|d| d.bodies.iter().find(|b| !scene.objects.iter().any(|o| o.cad_body_id == Some(b.id)))) {
+            return Err(t!("gouge.not_in_scene", name = b.name));
+        }
+        let Some(part) = box_of(bodies.iter().flat_map(|b| [b.bounds.min, b.bounds.max])) else {
+            return Ok(None);
+        };
+        let window = window.copied().unwrap_or(part);
+        let win = Aabb {
+            min: window.min.min(part.min) - DVec3::splat(margin),
+            max: window.max.max(part.max) + DVec3::splat(margin),
+        };
+        let mut out: Option<Self> = None;
+        let mut details: Vec<DetailRay> = Vec::new();
+        for b in &bodies {
+            // The first body gives the grid; the others only its rays over them.
+            let Some(all) = out.as_mut() else {
+                let mut c = Self::from_triangles(&b.tris, &win, PART_RAY_SPACING_MM).ok_or_else(|| t!("gouge.no_mesh", name = ""))?;
+                c.part = part;
+                if b.from_above {
+                    c.rays = c.seen_from_above((0, c.nx), (0, c.ny), &b.tris, win.min.z);
+                }
+                if !b.relief {
+                    details = RayBlock { x0: c.x0, y0: c.y0, d: c.d, nx: c.nx, ny: c.ny, rays: &c.rays }.details(&b.tris);
+                }
+                c.forget(&b.gaps);
+                out = Some(c);
                 continue;
             };
-            let w = scene.world_matrix(o.id).unwrap_or(glam::DMat4::IDENTITY);
-            for t in m.indices.chunks_exact(3) {
-                let v = |i: u32| w.transform_point3(m.vertices[i as usize]);
-                let tri = [v(t[0]), v(t[1]), v(t[2])];
-                for p in tri {
-                    part_box = Some(match part_box {
-                        None => Aabb { min: p, max: p },
-                        Some(b) => Aabb {
-                            min: b.min.min(p),
-                            max: b.max.max(p),
-                        },
-                    });
+            let span = |lo: f64, hi: f64, o: f64, n: usize| {
+                let a = ((lo - o) / all.d).floor().max(0.0) as usize;
+                let b = (((hi - o) / all.d).ceil().max(0.0) as usize + 1).min(n);
+                (a.min(b), b)
+            };
+            let xs = span(b.bounds.min.x, b.bounds.max.x, all.x0, all.nx);
+            let ys = span(b.bounds.min.y, b.bounds.max.y, all.y0, all.ny);
+            if xs.0 < xs.1 && ys.0 < ys.1 {
+                let w = xs.1 - xs.0;
+                let (x0, y0) = (all.x0 + xs.0 as f64 * all.d, all.y0 + ys.0 as f64 * all.d);
+                let rays = if b.from_above {
+                    all.seen_from_above(xs, ys, &b.tris, win.min.z)
+                } else {
+                    crate::cam::rest_dexel_mesh::cast_vertical_rays(x0, y0, all.d, all.d, w, ys.1 - ys.0, &b.tris)
+                };
+                if !b.relief {
+                    details.extend(RayBlock { x0, y0, d: all.d, nx: w, ny: ys.1 - ys.0, rays: &rays }.details(&b.tris));
                 }
-                tris.push(tri);
+                for (i, r) in rays.into_iter().enumerate() {
+                    let at = &mut all.rays[xs.0 + i % w + (ys.0 + i / w) * all.nx];
+                    // Unknown in one body: unknown.
+                    *at = match (at.take(), r) {
+                        (Some(a), Some(b)) if a.is_empty() => Some(b),
+                        (Some(a), Some(b)) if b.is_empty() => Some(a),
+                        (Some(a), Some(b)) => Some(union(&a, &b)),
+                        _ => None,
+                    };
+                }
+            }
+            all.forget(&b.gaps);
+        }
+        if let Some(c) = out.as_mut() {
+            c.set_details(details);
+        }
+        Ok(out)
+    }
+
+    /// Sort the details into rows. (Beyond the rays the part is unknown.)
+    fn set_details(&mut self, mut details: Vec<DetailRay>) {
+        let row = |y: f64| (((y - self.y0) / self.d).floor().max(0.0) as usize).min(self.ny - 1);
+        details.sort_by(|a, b| row(a.y).cmp(&row(b.y)).then(a.x.total_cmp(&b.x)));
+        self.rows = vec![0; self.ny + 1];
+        for r in &details {
+            self.rows[row(r.y) + 1] += 1;
+        }
+        for i in 0..self.ny {
+            self.rows[i + 1] += self.rows[i];
+        }
+        self.details = details;
+    }
+
+    #[cfg(test)]
+    pub fn ray_count(&self) -> usize {
+        self.rays.len()
+    }
+
+    /// Details between the rays, and how many of them are unknown.
+    #[cfg(test)]
+    pub fn detail_count(&self) -> (usize, usize) {
+        (self.details.len(), self.details.iter().filter(|r| r.col.is_none()).count())
+    }
+
+    /// Every known column of the part with its place.
+    fn each_column(&mut self, mut f: impl FnMut(f64, f64, &mut Column)) {
+        for iy in 0..self.ny {
+            for ix in 0..self.nx {
+                let (x, y) = self.ray_xy(ix, iy);
+                // An unknown ray stays unknown.
+                if let Some(col) = self.rays[ix + iy * self.nx].as_mut() {
+                    f(x, y, col);
+                }
             }
         }
-        let part_box = part_box?;
-        let win = Aabb {
-            min: window.min.min(part_box.min) - DVec3::splat(margin),
-            max: window.max.max(part_box.max) + DVec3::splat(margin),
-        };
-        Self::from_triangles(&tris, &win, PART_RAY_SPACING_MM)
+        for r in &mut self.details {
+            if let Some(col) = r.col.as_mut() {
+                f(r.x, r.y, col);
+            }
+        }
+    }
+
+    /// Columns of a relief that is open below, on the rays `xs` × `ys`: full
+    /// from `bottom` up to its highest surface, nothing beside it.
+    fn seen_from_above(&self, xs: (usize, usize), ys: (usize, usize), tris: &[[DVec3; 3]], bottom: f64) -> Vec<Option<Column>> {
+        let (x0, y0) = (self.x0 + xs.0 as f64 * self.d, self.y0 + ys.0 as f64 * self.d);
+        crate::cam::rest_dexel_mesh::cast_vertical_tops(x0, y0, self.d, self.d, xs.1 - xs.0, ys.1 - ys.0, tris)
+            .into_iter()
+            .map(|top| Some(top.map_or_else(Column::new, |z| vec![[bottom, z]])))
+            .collect()
+    }
+
+    /// The rays over gaps of a mesh are unknown, whatever they met: through a
+    /// gap in the top and one in the bottom a ray meets nothing at all.
+    fn forget(&mut self, gaps: &[Aabb]) {
+        for g in gaps {
+            let first = |lo: f64, o: f64| ((lo - 1e-3 - o) / self.d - 0.5).ceil().max(0.0) as usize;
+            let end = |hi: f64, o: f64, n: usize| (((hi + 1e-3 - o) / self.d - 0.5).floor() + 1.0).max(0.0).min(n as f64) as usize;
+            for iy in first(g.min.y, self.y0)..end(g.max.y, self.y0, self.ny) {
+                for ix in first(g.min.x, self.x0)..end(g.max.x, self.x0, self.nx) {
+                    self.rays[ix + iy * self.nx] = None;
+                }
+            }
+        }
     }
 
     fn ray_xy(&self, ix: usize, iy: usize) -> (f64, f64) {
@@ -229,14 +561,11 @@ impl PartGougeChecker {
         if disks.is_empty() {
             return c;
         }
-        for iy in 0..self.ny {
-            for ix in 0..self.nx {
-                let (x, y) = self.ray_xy(ix, iy);
-                if disks.iter().any(|&(cx, cy, r)| (x - cx).hypot(y - cy) <= r) {
-                    c.rays[ix + iy * self.nx] = Some(Vec::new());
-                }
+        c.each_column(|x, y, col| {
+            if disks.iter().any(|&(cx, cy, r)| (x - cx).hypot(y - cy) <= r) {
+                col.clear();
             }
-        }
+        });
         c
     }
 
@@ -257,27 +586,22 @@ impl PartGougeChecker {
         }
         let z = &zone;
         let mut out = self.clone();
-        for iy in 0..self.ny {
-            for ix in 0..self.nx {
-                let (x, y) = self.ray_xy(ix, iy);
-                let d = (x - z.c.x).hypot(y - z.c.y);
-                // Heights where this ray lies in the (taper) ring.
-                let Some((z_lo, z_hi)) = z.z_range_at(d) else { continue };
-                if let Some(col) = out.rays[ix + iy * self.nx].as_mut() {
-                    let mut kept = Vec::with_capacity(col.len() + 1);
-                    for &[a, b] in col.iter() {
-                        if a < z_lo {
-                            kept.push([a, b.min(z_lo)]);
-                        }
-                        if b > z_hi {
-                            kept.push([a.max(z_hi), b]);
-                        }
-                    }
-                    kept.retain(|[a, b]| b > a);
-                    *col = kept;
+        out.each_column(|x, y, col| {
+            let d = (x - z.c.x).hypot(y - z.c.y);
+            // Heights where this ray lies in the (taper) ring.
+            let Some((z_lo, z_hi)) = z.z_range_at(d) else { return };
+            let mut kept = Vec::with_capacity(col.len() + 1);
+            for &[a, b] in col.iter() {
+                if a < z_lo {
+                    kept.push([a, b.min(z_lo)]);
+                }
+                if b > z_hi {
+                    kept.push([a.max(z_hi), b]);
                 }
             }
-        }
+            kept.retain(|[a, b]| b > a);
+            *col = kept;
+        });
         out
     }
 
@@ -329,27 +653,22 @@ impl PartGougeChecker {
             }
             best
         };
-        for iy in 0..self.ny {
-            for ix in 0..self.nx {
-                let (x, y) = self.ray_xy(ix, iy);
-                let (d, part_side) = nearest(x, y);
-                let on_part = if open { part_side } else { inside(x, y) == part_inside };
-                // The mesh of a round opening runs in chords: it stands a
-                // little into the free side. The chamfer face goes on there.
-                let d = if on_part { d } else { -d };
-                if d > width || d < -PART_LATERAL_TOL_MM || (open && !on_part) {
-                    continue;
-                }
-                let z_face = z_edge - height + d * height / width;
-                if let Some(col) = c.rays[ix + iy * self.nx].as_mut() {
-                    for iv in col.iter_mut() {
-                        if iv[1] > z_face && iv[0] < z_edge + PART_AXIAL_TOL_MM {
-                            iv[1] = iv[1].min(z_face).max(iv[0]);
-                        }
-                    }
+        c.each_column(|x, y, col| {
+            let (d, part_side) = nearest(x, y);
+            let on_part = if open { part_side } else { inside(x, y) == part_inside };
+            // The mesh of a round opening runs in chords: it stands a
+            // little into the free side. The chamfer face goes on there.
+            let d = if on_part { d } else { -d };
+            if d > width || d < -PART_LATERAL_TOL_MM || (open && !on_part) {
+                return;
+            }
+            let z_face = z_edge - height + d * height / width;
+            for iv in col.iter_mut() {
+                if iv[1] > z_face && iv[0] < z_edge + PART_AXIAL_TOL_MM {
+                    iv[1] = iv[1].min(z_face).max(iv[0]);
                 }
             }
-        }
+        });
         c
     }
 
@@ -378,21 +697,16 @@ impl PartGougeChecker {
             }
             ins
         };
-        for iy in 0..self.ny {
-            for ix in 0..self.nx {
-                let (x, y) = self.ray_xy(ix, iy);
-                if !inside(x, y) {
-                    continue;
-                }
-                if let Some(col) = c.rays[ix + iy * self.nx].as_mut() {
-                    for iv in col.iter_mut() {
-                        if iv[1] > floor {
-                            iv[1] = floor.max(iv[0]);
-                        }
-                    }
+        c.each_column(|x, y, col| {
+            if !inside(x, y) {
+                return;
+            }
+            for iv in col.iter_mut() {
+                if iv[1] > floor {
+                    iv[1] = floor.max(iv[0]);
                 }
             }
-        }
+        });
         c
     }
 
@@ -430,40 +744,51 @@ impl PartGougeChecker {
                 hi = hi.max(q + DVec3::splat(m));
             }
         }
-        for iy in 0..self.ny {
-            for ix in 0..self.nx {
-                let (x, y) = self.ray_xy(ix, iy);
-                if x < lo.x || x > hi.x || y < lo.y || y > hi.y {
-                    continue;
-                }
-                let Some(col) = c.rays[ix + iy * self.nx].as_mut() else { continue };
-                let n = ((hi.z - lo.z) / STEP).ceil() as usize;
-                let mut run: Option<(f64, f64)> = None;
-                for k in 0..=n + 1 {
-                    let z = lo.z + k as f64 * STEP;
-                    let l = f.local(DVec3::new(x, y, z));
-                    let free = k <= n && l.z >= floor - 1e-6 && l.z <= top && {
-                        use crate::cam::toolpath_gen::engraving::{edge_dist, inside};
-                        inside(&flat, (l.x, l.y)) || edge_dist(&flat, (l.x, l.y)) <= m
-                    };
-                    if free {
-                        run = Some((run.map_or(z, |r| r.0), z));
-                    } else if let Some((a, b)) = run.take() {
-                        *col = col
-                            .iter()
-                            .flat_map(|iv| [[iv[0], iv[1].min(a)], [iv[0].max(b), iv[1]]])
-                            .filter(|iv| iv[1] > iv[0])
-                            .collect();
-                    }
+        c.each_column(|x, y, col| {
+            if x < lo.x || x > hi.x || y < lo.y || y > hi.y {
+                return;
+            }
+            let n = ((hi.z - lo.z) / STEP).ceil() as usize;
+            let mut run: Option<(f64, f64)> = None;
+            for k in 0..=n + 1 {
+                let z = lo.z + k as f64 * STEP;
+                let l = f.local(DVec3::new(x, y, z));
+                let free = k <= n && l.z >= floor - 1e-6 && l.z <= top && {
+                    use crate::cam::toolpath_gen::engraving::{edge_dist, inside};
+                    inside(&flat, (l.x, l.y)) || edge_dist(&flat, (l.x, l.y)) <= m
+                };
+                if free {
+                    run = Some((run.map_or(z, |r| r.0), z));
+                } else if let Some((a, b)) = run.take() {
+                    *col = col
+                        .iter()
+                        .flat_map(|iv| [[iv[0], iv[1].min(a)], [iv[0].max(b), iv[1]]])
+                        .filter(|iv| iv[1] > iv[0])
+                        .collect();
                 }
             }
-        }
+        });
         c
     }
 
-    /// Overlap of `[lo, hi]` with the part along ray (ix, iy) → (length, top).
-    fn overlap(&self, ix: usize, iy: usize, lo: f64, hi: f64) -> Option<(f64, f64)> {
-        let col = self.rays[ix + iy * self.nx].as_ref()?;
+    /// Overlap of `[lo, hi]` with the part along ray (ix, iy) → (length, top,
+    /// is the part known there). An unknown ray is full over the part's height.
+    fn overlap(&self, ix: usize, iy: usize, lo: f64, hi: f64) -> Option<(f64, f64, GougeKind)> {
+        let known = (ix < self.nx && iy < self.ny).then(|| self.rays[ix + iy * self.nx].as_ref()).flatten();
+        let (x, y) = self.ray_xy(ix, iy);
+        self.overlap_of(known, x, y, lo, hi)
+    }
+
+    /// [`Self::overlap`] with a column at (x, y).
+    fn overlap_of(&self, col: Option<&Column>, x: f64, y: f64, lo: f64, hi: f64) -> Option<(f64, f64, GougeKind)> {
+        let Some(col) = col else {
+            let p = &self.part;
+            if x < p.min.x || x > p.max.x || y < p.min.y || y > p.max.y {
+                return None;
+            }
+            let (s, e) = (p.min.z.max(lo), p.max.z.min(hi));
+            return (e - s > 1e-9).then_some((e - s, e, GougeKind::Unknown));
+        };
         let mut len = 0.0;
         let mut top = f64::NEG_INFINITY;
         for &[a, b] in col {
@@ -473,26 +798,45 @@ impl PartGougeChecker {
                 top = top.max(e);
             }
         }
-        (len > 1e-9).then_some((len, top))
+        (len > 1e-9).then_some((len, top, GougeKind::Cut))
     }
 
-    /// Visit rays with x in `row(y)` for rows y in [y_lo, y_hi]; `body(x, y)`
-    /// gives the swept body's interval(s); the deepest overlap wins.
+    /// Visit rays with x in `row(y)` for rows y in [y_lo, y_hi], and the
+    /// details between them (within `x_span`, which holds every row);
+    /// `body(x, y)` gives the swept body's interval(s); the deepest overlap wins.
     fn scan(
         &self,
         y_lo: f64,
         y_hi: f64,
+        x_span: (f64, f64),
         row: impl Fn(f64) -> Option<(f64, f64)>,
         body: impl Fn(f64, f64) -> [Option<(f64, f64)>; 2],
         segment: usize,
     ) -> Option<GougeHit> {
         let iy0 = (((y_lo - self.y0) / self.d - 0.5).ceil().max(0.0)) as usize;
         let iy1f = ((y_hi - self.y0) / self.d - 0.5).floor();
-        if iy1f < 0.0 {
-            return None;
-        }
-        let iy1 = (iy1f as usize).min(self.ny - 1);
         let mut worst = None;
+        if !self.details.is_empty() && self.ny > 0 {
+            let at = |y: f64| (((y - self.y0) / self.d).floor().max(0.0) as usize).min(self.ny - 1);
+            for iy in at(y_lo)..=at(y_hi) {
+                let r = &self.details[self.rows[iy]..self.rows[iy + 1]];
+                let first = r.partition_point(|p| p.x < x_span.0);
+                for p in r[first..].iter().take_while(|p| p.x <= x_span.1) {
+                    if p.y < y_lo || p.y > y_hi || !row(p.y).is_some_and(|(a, b)| p.x >= a && p.x <= b) {
+                        continue;
+                    }
+                    for iv in body(p.x, p.y).into_iter().flatten() {
+                        if let Some((len, top, kind)) = self.overlap_of(p.col.as_ref(), p.x, p.y, iv.0, iv.1) {
+                            worst = deeper(worst, Some(GougeHit { kind, at: DVec3::new(p.x, p.y, top), depth: len, segment }));
+                        }
+                    }
+                }
+            }
+        }
+        if iy1f < 0.0 {
+            return worst;
+        }
+        let iy1 = (iy1f as usize).min(self.full.1 - 1);
         for iy in iy0..=iy1 {
             let y = self.y0 + (iy as f64 + 0.5) * self.d;
             let Some((xa, xb)) = row(y) else {
@@ -503,12 +847,12 @@ impl PartGougeChecker {
             if ix1f < 0.0 {
                 continue;
             }
-            let ix1 = (ix1f as usize).min(self.nx - 1);
+            let ix1 = (ix1f as usize).min(self.full.0 - 1);
             for ix in ix0..=ix1 {
                 let (x, y) = self.ray_xy(ix, iy);
                 for iv in body(x, y).into_iter().flatten() {
-                    if let Some((len, top)) = self.overlap(ix, iy, iv.0, iv.1) {
-                        worst = deeper(worst, Some(GougeHit { at: DVec3::new(x, y, top), depth: len, segment }));
+                    if let Some((len, top, kind)) = self.overlap(ix, iy, iv.0, iv.1) {
+                        worst = deeper(worst, Some(GougeHit { kind, at: DVec3::new(x, y, top), depth: len, segment }));
                     }
                 }
             }
@@ -519,6 +863,8 @@ impl PartGougeChecker {
     /// The deepest place where `path` (all motions) cuts into the part beyond
     /// the tolerances, or `None` (until 2026-12-15 the first one: where an
     /// entry ramp begins to cut in, "0.00 mm"). Its depth is the tool's own.
+    /// A path that cannot be checked, or runs where the part is unknown, is
+    /// a hit as well ([`GougeKind`]).
     pub fn check(
         &self,
         path: &Toolpath,
@@ -527,18 +873,40 @@ impl PartGougeChecker {
         profile: RemovalProfile,
         flute_len: f64,
     ) -> Option<GougeHit> {
+        let no_check = |segment: usize| {
+            let at = path.points.get(segment).map_or(DVec3::ZERO, |p| p.position);
+            Some(GougeHit { kind: GougeKind::NoCheck, at, depth: 0.0, segment })
+        };
         let all = 0..path.points.len().saturating_sub(1);
-        let mut hit = self.sweep(path, all, radius, axis, profile, flute_len, PART_LATERAL_TOL_MM, PART_AXIAL_TOL_MM)?;
+        if let Some(i) = path.points.iter().position(|p| !p.position.is_finite()) {
+            return no_check(i.min(all.end.saturating_sub(1)));
+        }
+        let positive = |v: f64| v.is_finite() && v > 0.0;
+        if !all.is_empty() && !(positive(radius) && positive(flute_len) && positive(axis.length_squared())) {
+            return no_check(0);
+        }
+        // At most half the radius: a thin tool is checked too.
+        let lateral = PART_LATERAL_TOL_MM.min(radius * 0.5);
+        let mut hit = self.sweep(path, all, radius, axis, profile, flute_len, lateral, PART_AXIAL_TOL_MM)?;
+        if hit.kind != GougeKind::Cut {
+            return Some(hit);
+        }
         // The same ray and segment without tolerances.
         let (ix, iy) = (((hit.at.x - self.x0) / self.d) as usize, ((hit.at.y - self.y0) / self.d) as usize);
-        let ray = Self {
+        let detail = self.details.iter().find(|r| (r.x, r.y) == (hit.at.x, hit.at.y));
+        let mut ray = Self {
             x0: self.x0 + ix as f64 * self.d,
             y0: self.y0 + iy as f64 * self.d,
             d: self.d,
             nx: 1,
             ny: 1,
-            rays: vec![self.rays[ix + iy * self.nx].clone()],
+            rays: vec![if detail.is_some() { Some(Column::new()) } else { self.rays[ix + iy * self.nx].clone() }],
+            full: (1, 1),
+            part: self.part,
+            details: Vec::new(),
+            rows: Vec::new(),
         };
+        ray.set_details(detail.cloned().into_iter().collect());
         let seg = hit.segment..hit.segment + 1;
         if let Some(h) = ray.sweep(path, seg, radius, axis, profile, flute_len, 0.0, 0.0) {
             hit.depth = hit.depth.max(h.depth);
@@ -578,7 +946,10 @@ impl PartGougeChecker {
                 (Some(p), Some(q)) => (p + q).normalize_or_zero(),
                 _ => fixed_axis,
             };
-            if axis.length_squared() < 1e-12 {
+            // No axis on this segment: not checked, not free.
+            if !(axis.length_squared() >= 1e-12) {
+                let at = w[0].position;
+                worst = deeper(worst, Some(GougeHit { kind: GougeKind::NoCheck, at, depth: 0.0, segment: i }));
                 continue;
             }
             let lift = axis * axial;
@@ -610,7 +981,7 @@ impl PartGougeChecker {
             let hit = if vertical {
                 let rows = |y: f64| stadium_row_x(y, a, b, r);
                 let (y_lo, y_hi) = (a.y.min(b.y) - r, a.y.max(b.y) + r);
-                self.scan(y_lo, y_hi, rows, |x, y| [flat_sweep_interval(x, y, a, b, r2, flute_len), None], i)
+                self.scan(y_lo, y_hi, (a.x.min(b.x) - r, a.x.max(b.x) + r), rows, |x, y| [flat_sweep_interval(x, y, a, b, r2, flute_len), None], i)
             } else {
                 self.stamps(a, b, axis, radius, r, flute_len, i)
             };
@@ -643,6 +1014,7 @@ impl PartGougeChecker {
             let hit = self.scan(
                 tip.y - radius,
                 tip.y + radius,
+                (tip.x - radius, tip.x + radius),
                 |_| Some((tip.x - radius, tip.x + radius)),
                 |x, y| {
                     let d = (x - tip.x).hypot(y - tip.y);
@@ -698,6 +1070,7 @@ impl PartGougeChecker {
             let hit = self.scan(
                 lo.y - pad,
                 hi.y + pad,
+                (lo.x - pad, hi.x + pad),
                 |_| Some((lo.x - pad, hi.x + pad)),
                 |x, y| {
                     let mut out: Option<(f64, f64)> = None;
@@ -742,6 +1115,7 @@ impl PartGougeChecker {
             let hit = self.scan(
                 lo.y - pad,
                 hi.y + pad,
+                (lo.x - pad, hi.x + pad),
                 |_| Some((lo.x - pad, hi.x + pad)),
                 |x, y| [cylinder_interval(x, y, tip, tip + far, r2), None],
                 segment,

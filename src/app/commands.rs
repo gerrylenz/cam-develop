@@ -830,7 +830,8 @@ pub(crate) fn ensure_torch(s: &mut AppState) -> Result<u32, String> {
 
 /// Thickness of each body of the model, lying as a plate [mm].
 fn plate_thicknesses(s: &AppState) -> Vec<f64> {
-    s.model_object_ids()
+    s.scene
+        .part_body_ids()
         .into_iter()
         .filter_map(|id| crate::cam::CamSession::union_cad_aabb(&s.scene, &[id]))
         .map(|b| b.size().z)
@@ -849,8 +850,9 @@ fn plan_plasma(s: &mut AppState) -> String {
     };
     // One plasma cutting per body: on its outer contour, else any feature.
     let mut bodies: Vec<crate::scene::object_id::BodyId> = Vec::new();
+    let other = s.scene.unmachined_bodies();
     for f in &s.cam_engine.features {
-        if !bodies.contains(&f.body_id) {
+        if !bodies.contains(&f.body_id) && !other.contains(&f.body_id) {
             bodies.push(f.body_id);
         }
     }
@@ -1033,7 +1035,8 @@ fn plasma_paths_refused(s: &AppState) -> Vec<String> {
     let mut plates = Vec::new();
     if let Some(doc) = s.document.as_ref().filter(|d| d.bodies.len() > 1 && s.cam.rotary_mount.is_none()) {
         let breps = crate::cam::session::body_breps(Some(doc), &s.scene);
-        plates = doc.bodies.iter().filter_map(|b| breps.map.get(&b.id)).map(|p| crate::cam::plasma::plate_of(p)).collect();
+        let other = s.scene.unmachined_bodies();
+        plates = doc.bodies.iter().filter(|b| !other.contains(&b.id)).filter_map(|b| breps.map.get(&b.id)).map(|p| crate::cam::plasma::plate_of(p)).collect();
     }
     plasma_chart_warnings(s, settings, &plates)
 }
@@ -1151,6 +1154,7 @@ pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
     let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
     s.cam_engine.center_drill_first = s.cam.tool_library.machine.center_drill_first;
     s.cam_engine.outer_contour_order = s.cam.tool_library.machine.outer_contour_order;
+    s.cam_engine.unmachined = s.scene.unmachined_bodies();
     let mut job = s.cam_engine.auto_plan_job(
         &tools,
         s.cam.wcs_origin,
@@ -3138,7 +3142,7 @@ fn simultaneous_safe_z(state: &AppState, prep: &crate::cam::export_fidelity::Pre
         (d - w.dir * d.dot(w.dir)).length()
     };
     let mut boxes = vec![state.cam.stock.as_ref().ok_or(t!("session.export_no_stock"))?.aabb];
-    for (i, oid) in state.cam.fixture_objects.iter().enumerate() {
+    for (i, oid) in state.cam.fixture_ids(&state.scene).iter().enumerate() {
         boxes.push(
             crate::cam::session::world_aabb_of(&state.scene, *oid)
                 .ok_or_else(|| t!("session.export_fixture_no_geometry", n = i + 1))?,
@@ -3187,6 +3191,7 @@ fn export_prechecks(
     active_id: crate::scene::object_id::ToolpathId,
     bound_tool: Option<&crate::cam::tool::CuttingToolSpec>,
 ) -> Result<(), String> {
+    state.cam.assert_body_roles(&state.cam_engine, &state.scene, state.document.as_ref(), active_id)?;
     if let Some(op) = state.cam_engine.operations.iter().find(|o| o.toolpath_id == Some(active_id)) {
         let setup = op.setup_id.and_then(|sid| state.cam_engine.setup(sid));
         let setup_axis = setup.map_or(glam::DVec3::Z, |s| s.tool_axis());
@@ -3314,6 +3319,14 @@ fn resolve_toolbar_prepared_export(
                         axis,
                         &state.scene,
                     )?;
+                    state.cam.assert_part_intact(
+                        &state.cam_engine,
+                        &state.scene,
+                        state.document.as_ref(),
+                        prep.world_toolpath(),
+                        &tool,
+                        axis,
+                    )?;
                     let permit = crate::cam::export_safety::issue_rest_export_permit(
                         status,
                         &verdict,
@@ -3352,6 +3365,14 @@ fn resolve_toolbar_prepared_export(
         tool,
         axis,
         &state.scene,
+    )?;
+    state.cam.assert_part_intact(
+        &state.cam_engine,
+        &state.scene,
+        state.document.as_ref(),
+        prep.world_toolpath(),
+        tool,
+        axis,
     )?;
     let diagnosis = state.cam.assess_classical_export_prepared(
         &prep,
@@ -3496,19 +3517,7 @@ fn resolve_simultaneous_export(
         return Err(t!("session.export_blocked", why = why));
     }
     // The finished part, the tool axis of every segment.
-    if let Some(stock) = state.cam.stock.as_ref().filter(|_| !turned && !round_mesh) {
-        if let Some(g) = crate::cam::part_gouge::PartGougeChecker::from_scene(&state.scene, &stock.aabb, 2.0) {
-            if let Some(h) = g.check(
-                prep.world_toolpath(),
-                tool.diameter * 0.5,
-                job.axis.up,
-                crate::cam::heightfield::RemovalProfile::from_tool(tool),
-                tool.flute_length,
-            ) {
-                return Err(t!("session.export_blocked", why = h.message_de()));
-            }
-        }
-    }
+    state.cam.assert_part_intact(&state.cam_engine, &state.scene, state.document.as_ref(), prep.world_toolpath(), tool, job.axis.up)?;
     state.cam.assert_export_motion_safe(&state.cam_engine, prep.world_toolpath(), tool, job.axis.up, &state.scene)?;
     let setup = op.setup_id.and_then(|id| state.cam_engine.setup(id)).cloned();
     let brep = state.document.as_ref().map(|d| d.bodies.iter().any(|b| b.occt_shape.is_present())).unwrap_or(false);
@@ -4204,28 +4213,15 @@ fn program_info(state: &AppState, sections: Vec<crate::cam::nc_post::SectionInfo
 pub(crate) fn stock_aabb_from_model(state: &AppState) -> Option<Aabb> {
     // Always use the live scene (world transforms). `document.bounding_box` is the
     // import-time AABB and would place Rohteil at the pre-move pose.
-    let ids: Vec<_> = state
-        .scene
-        .objects
-        .iter()
-        .filter(|o| {
-            matches!(
-                o.kind,
-                crate::scene::ObjectKind::Solid
-                    | crate::scene::ObjectKind::Part
-                    | crate::scene::ObjectKind::Workpiece
-                    | crate::scene::ObjectKind::FinishedPart
-                    | crate::scene::ObjectKind::Assembly
-                    | crate::scene::ObjectKind::Other
-            )
-        })
-        .map(|o| o.id)
-        .collect();
+    let ids = state.scene.stock_source_ids();
     crate::cam::CamSession::union_cad_aabb(&state.scene, &ids).or_else(|| {
         let mut any = false;
         let mut min = DVec3::splat(f64::INFINITY);
         let mut max = DVec3::splat(f64::NEG_INFINITY);
         for obj in &state.scene.objects {
+            if obj.body_role().is_some() && !ids.contains(&obj.id) {
+                continue;
+            }
             if matches!(
                 obj.kind,
                 crate::scene::ObjectKind::CuttingTool

@@ -202,6 +202,7 @@ impl CamSession {
         parts.sort_unstable_by_key(|(b, o)| (*b, o.0));
         for (body, id) in parts {
             body.hash(&mut h);
+            scene.get(id).and_then(|o| o.body_role()).hash(&mut h);
             place(id, &mut h);
         }
         for id in &self.fixture_objects {

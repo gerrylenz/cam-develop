@@ -280,6 +280,12 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   geraden Kanten ab 10 mm. Die Tafel gilt für den Schnittspalt, mit dem sie
   angeordnet wurde; liegen Teile für ein anderes Material zu eng, werden ihre
   Umrisse abgelehnt. Eine STEP-Datei mit mehreren Körpern bleibt als Ganzes zusammen.
+- **Rollen der Körper** (Fertigteil, Rohteil, Spannmittel, Hilfsgeometrie):
+  - das Programm rät keine Rolle; bei mehreren Körpern legst du sie fest
+  - Spannmittel aus der Datei bewegen sich mit dem Modell, auch beim Umspannen
+  - eine Hilfsgeometrie wird nirgends geprüft; ob der Körper auf der Maschine
+    wirklich fehlt, weißt nur du
+  - Projekte mit Rollen öffnet eine ältere Programmversion nicht
 - Die Werte für langsameres Schneiden hängen von der Plasmaquelle ab; ab Werk
   sind diese Regeln aus.
 - Gemeinsamer Schnitt beim Vervielfältigen nur bei Teilen mit geraden Kanten
@@ -310,6 +316,11 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Beim Abwickeln prüft die Simulation an jeder Stelle Spannmittel, Tisch und
   Arbeitsraum. Eilgänge im Material werden beim Berechnen der Bahn und beim
   Export geprüft, nicht beim Abspielen.
+- **Prüfung gegen das Fertigteil:**
+  - schmale Rippen und Stifte findet sie auch zwischen den Strahlen ihres
+    0,5-mm-Rasters; niedriger als 0,1 mm zählen sie als Flächenkrümmung
+  - seitliche Schnitte in eine Wand meldet sie erst ab rund 0,25 mm
+  - Reliefs aus STL prüft sie nur im 0,5-mm-Raster
 - Für die Zustellungsprüfung späterer Operationen gilt das beim Abwickeln
   entfernte Material als noch vorhanden (sichere Seite).
 

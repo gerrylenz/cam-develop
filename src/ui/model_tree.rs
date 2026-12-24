@@ -1,5 +1,5 @@
 use crate::app::state::AppState;
-use crate::scene::object::ObjectKind;
+use crate::scene::object::{BodyRole, ObjectKind};
 use crate::scene::object_id::{CadObjectId, FeatureId};
 use crate::ui::chrome;
 use crate::ui::shell;
@@ -1684,6 +1684,11 @@ fn show_node(
     // A part of the model: right click removes the model.
     let is_model = state.document.is_some() && state.scene.model_object_ids().contains(&id);
     let mut remove_model = false;
+    // Roles of a body, or of all bodies below an assembly.
+    let role = state.scene.get(id).filter(|o| o.cad_body_id.is_some()).and_then(|o| o.body_role());
+    let has_bodies = role.is_some() || (kind == ObjectKind::Assembly && state.document.is_some());
+    let several = state.document.as_ref().is_some_and(|d| d.bodies.len() > 1);
+    let mut new_role = None;
     // A copy on the plasma sheet: one copy fewer, or none.
     let is_copy = state.cam.is_part_copy(id);
     let copies = state.cam.tool_library.machine.plasma.copies.max(1);
@@ -1722,13 +1727,30 @@ fn show_node(
                     }
                 });
             }
-            if is_model {
+            if is_model || has_bodies {
                 label.context_menu(|ui| {
+                    if let Some(r) = role_buttons(ui, role) {
+                        new_role = Some(r);
+                        ui.close_menu();
+                    }
+                    if !is_model {
+                        return;
+                    }
+                    ui.separator();
                     if ui.button(t!("tree.model.remove")).on_hover_text(t!("tree.model.remove_tip")).clicked() {
                         remove_model = true;
                         ui.close_menu();
                     }
                 });
+            }
+            match role {
+                Some(r @ BodyRole::Unclassified) => {
+                    ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {}", r.label())).on_hover_text(r.tip());
+                }
+                Some(r) if several || r != BodyRole::FinishedPart => {
+                    ui.weak(format!("[{}]", r.label())).on_hover_text(r.tip());
+                }
+                _ => {}
             }
             if feat_count > 0 {
                 ui.weak(format!("({feat_count})"));
@@ -1769,12 +1791,23 @@ fn show_node(
                 show_feature_children(ui, state, body_id, feat_select, feat_toggle, feat_edit);
             }
         });
+    if let Some(r) = new_role {
+        // On one of several selected bodies: all of them.
+        let ids = if selected { state.scene.selection.clone() } else { vec![id] };
+        state.set_body_role(&ids, r);
+    }
     if remove_model {
         state.confirm_remove_model = true;
     }
     if let Some(n) = new_copies {
         set_copies(state, n);
     }
+}
+
+/// One entry per role, the current one marked; the one clicked.
+pub(crate) fn role_buttons(ui: &mut egui::Ui, now: Option<BodyRole>) -> Option<BodyRole> {
+    ui.weak(t!("roles.title"));
+    BodyRole::ALL.into_iter().filter(|r| ui.selectable_label(now == Some(*r), r.label()).on_hover_text(r.tip()).clicked()).last()
 }
 
 /// The number of copies on the plasma sheet changed in the browser: kept,

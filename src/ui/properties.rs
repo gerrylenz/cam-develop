@@ -197,6 +197,20 @@ pub(crate) fn show_object_props(ui: &mut egui::Ui, state: &mut AppState, id: cra
     });
     ui.label(t!("properties.obj.type", kind = &snapshot.kind));
     ui.label(t!("properties.obj.id", id = id.0));
+    if let Some(now) = state.scene.get(id).filter(|o| o.cad_body_id.is_some()).and_then(|o| o.body_role()) {
+        let mut role = now;
+        ui.horizontal(|ui| {
+            ui.label(t!("roles.title"));
+            egui::ComboBox::from_id_salt(("body_role", id.0)).selected_text(role.label()).show_ui(ui, |ui| {
+                for r in crate::scene::object::BodyRole::ALL {
+                    ui.selectable_value(&mut role, r, r.label()).on_hover_text(r.tip());
+                }
+            });
+        });
+        if role != now {
+            state.set_body_role(&[id], role);
+        }
+    }
 
     let mut vis = snapshot.visible;
     if ui.checkbox(&mut vis, t!("properties.obj.visible")).changed() {

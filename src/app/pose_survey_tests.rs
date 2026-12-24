@@ -29,7 +29,7 @@ fn parts() -> Vec<PathBuf> {
     out
 }
 
-fn load(path: &Path, pose: Option<DMat4>) -> Result<AppState, String> {
+pub(super) fn load(path: &Path, pose: Option<DMat4>) -> Result<AppState, String> {
     load_with(path, pose, |_| {})
 }
 
@@ -261,7 +261,7 @@ fn slanted_top_outer_contour_follows_the_vertical_walls() {
 }
 
 /// Dialogs of a headless run: nothing picked, every question answered yes.
-struct NoDialogs;
+pub(super) struct NoDialogs;
 impl crate::app::commands::FileDialogs for NoDialogs {
     fn pick_step(&mut self) -> Option<PathBuf> {
         None
@@ -496,7 +496,7 @@ fn inner_contour_depth_matches_pocket_of_same_floor() {
 
 /// Auto plan of `path` (default library + `extra` tools, stock from spec,
 /// paths computed); returns the state.
-fn plan_with(path: &Path, extra: &[serde_json::Value]) -> AppState {
+pub(super) fn plan_with(path: &Path, extra: &[serde_json::Value]) -> AppState {
     plan_with_ex(path, extra, false)
 }
 
@@ -1146,7 +1146,7 @@ fn bore_on_pocket_wall_pocket_is_machined() {
     assert_eq!(s.cam.pocket_export_gate(op.toolpath_id.unwrap()), Some(true));
 }
 
-struct SaveNc(PathBuf);
+pub(super) struct SaveNc(pub(super) PathBuf);
 impl crate::app::commands::FileDialogs for SaveNc {
     fn pick_step(&mut self) -> Option<PathBuf> { None }
     fn pick_toolpath(&mut self) -> Option<PathBuf> { None }
@@ -1163,7 +1163,7 @@ fn bar_on_rotary(deg: f64, center_wcs: Option<DVec3>) -> AppState {
 }
 
 /// Any part (repo path) on the 3+1 machine of [`bar_on_rotary`].
-fn part_on_rotary(rel: &str, deg: f64, center_wcs: Option<DVec3>) -> AppState {
+pub(super) fn part_on_rotary(rel: &str, deg: f64, center_wcs: Option<DVec3>) -> AppState {
     part_on_rotary_with(rel, deg, center_wcs, |_| {})
 }
 

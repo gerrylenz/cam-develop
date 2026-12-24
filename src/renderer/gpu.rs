@@ -904,7 +904,7 @@ impl CadGpuRenderer {
             } else {
                 0.0
             };
-            let faces = !(compare_on && matches!(obj.kind, ObjectKind::Workpiece));
+            let faces = !(compare_on && obj.is_finished_body());
             let patches = scene.mesh_patches.get(&mesh_id).into_iter().flatten().copied();
             for id in std::iter::once(mesh_id).chain(patches).filter(|id| self.meshes.contains_key(id)) {
                 draws.push((id, model, albedo, metallic, roughness, push, faces));
