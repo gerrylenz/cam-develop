@@ -370,6 +370,11 @@ be edited, excluded or added by hand in the browser.
 
 - A single toolpath in world or work coordinates, the whole program, or one
   setup.
+- **File extension for LinuxCNC and Probe Basic:** the file must end in
+  `.ngc` (proposed that way). Probe Basic does not open `.nc`; other
+  extensions work only if they are listed as `PROGRAM_EXTENSION` under
+  `[FILTER]` in the machine's INI file. For the other controls `.nc` is
+  proposed.
 - **Program structure:**
   - first line: name of the loaded file (DXF/STL, not the STEP file made of
     it) and the export date

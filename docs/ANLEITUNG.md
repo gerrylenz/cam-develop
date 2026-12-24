@@ -989,6 +989,11 @@ taucht.
 3. Wähle Ordner und Dateiname. Für LinuxCNC schlägt das Programm die
    Endung `.ngc` vor.
 
+> **Wichtig für LinuxCNC und Probe Basic:** Die Datei muss auf `.ngc` enden.
+> Lass die vorgeschlagene Endung stehen. Eine Datei mit `.nc` öffnet
+> Probe Basic nicht. Andere Endungen gehen nur, wenn sie in der INI-Datei
+> deiner Maschine unter `[FILTER]` als `PROGRAM_EXTENSION` eingetragen sind.
+
 Das Programm schreibt die Datei. Dann liest es die Datei wieder ein und
 vergleicht sie mit den geprüften Bahnen. Nur wenn alles übereinstimmt, ist
 der Export fertig. Die Statuszeile meldet:
@@ -1351,6 +1356,7 @@ Projekt, das du nicht gespeichert hast, geht verloren.
 | „kein Kugelfräser zum Schlichten …“ | Einen Kugelfräser mit längerer Schneide in die Werkzeugtabelle legen und neu planen. |
 | „1 von 2 Operationen fehlen (ohne Bahn)“ | Eine Operation hat keine Bahn. Das Programm wird trotzdem geschrieben, ohne diese Operation. Der Kopf des Programms nennt sie. |
 | „Arbeitsraum nicht eingetragen (Setup) — nicht geprüft“ | Setup → Arbeitsraum (Soft-Limits) ausfüllen. |
+| LinuxCNC oder Probe Basic zeigt oder öffnet die Datei nicht | Die Datei muss auf `.ngc` enden. Umbenennen oder neu exportieren, siehe [Schritt 9](#schritt-9-nc-programm-schreiben). |
 | Operation ist „veraltet“ | Etwas an Rohteil, Werkzeug oder Maschine hat sich geändert. Klicke auf **Bahnen**. |
 
 Was das Programm grundsätzlich nicht kann, steht in

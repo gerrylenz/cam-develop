@@ -385,6 +385,11 @@ anlegen.
 
 - Einzelne Bahn in Welt- oder Werkstückkoordinaten, das ganze Programm oder
   eine Aufspannung.
+- **Dateiendung bei LinuxCNC und Probe Basic:** Die Datei muss auf `.ngc`
+  enden (wird so vorgeschlagen). `.nc` öffnet Probe Basic nicht; andere
+  Endungen gehen nur, wenn sie in der INI-Datei der Maschine unter `[FILTER]`
+  als `PROGRAM_EXTENSION` eingetragen sind. Für die anderen Steuerungen wird
+  `.nc` vorgeschlagen.
 - **Programmaufbau:**
   - erste Zeile: Name der geladenen Datei (DXF/STL, nicht die daraus
     erzeugte STEP-Datei) und Exportdatum
