@@ -74,6 +74,70 @@ pub(crate) fn clears_over_island_tops(job: &ToolpathJobSpec) -> bool {
         && job.feature.kind == crate::cam::feature::FeatureKind::PlanarFace
 }
 
+/// Share of an obstacle past the face outline that makes it a neighbour.
+const BESIDE_SHARE: f64 = 0.05;
+
+/// An obstacle of a clearing bound to its face that reaches out past the face
+/// outline: the part beside it (a wall, a higher face), no island on it. It
+/// holds at every height, so the stock on top of it is left standing — with
+/// 2 mm on top of the part the corner face of a gallery part cleared the
+/// top beside it too (2026-12-24).
+fn beside_the_face(job: &ToolpathJobSpec, frame: &CutFrame, obstacle: &[(f64, f64)]) -> bool {
+    clears_over_island_tops(job) && job.feature_bound_region && reaches_past_face(job, frame, obstacle)
+}
+
+fn reaches_past_face(job: &ToolpathJobSpec, frame: &CutFrame, obstacle: &[(f64, f64)]) -> bool {
+    use super::adaptive as ad;
+    if job.feature.boundary_polyline.len() < 3 {
+        return false;
+    }
+    let ccw = |mut ring: Vec<(f64, f64)>| {
+        if super::poly_offset::signed_area(&ring) < 0.0 {
+            ring.reverse();
+        }
+        ring
+    };
+    let face = face_outline(job, frame);
+    let area = |rings: &[Vec<(f64, f64)>]| rings.iter().map(|r| super::poly_offset::signed_area(r)).sum::<f64>();
+    let own = ccw(obstacle.to_vec());
+    let past = ad::difference(std::slice::from_ref(&own), &ad::offset(&[ccw(face)], 0.2, true));
+    area(&past) > BESIDE_SHARE * area(&[own])
+}
+
+/// Outline of the job's face in cut XY.
+pub(crate) fn face_outline(job: &ToolpathJobSpec, frame: &CutFrame) -> Vec<(f64, f64)> {
+    outline_local(&job.feature.boundary_polyline, frame)
+}
+
+fn outline_local(points: &[glam::DVec3], frame: &CutFrame) -> Vec<(f64, f64)> {
+    points
+        .iter()
+        .map(|p| {
+            let d = *p - frame.origin;
+            (d.dot(frame.x), d.dot(frame.y))
+        })
+        .collect()
+}
+
+/// Outlines (cut XY, counter-clockwise, not grown) of the obstacles
+/// [`beside_the_face`]; for the Stufenfräsen the terraces of the part that
+/// reach past the face.
+pub(crate) fn neighbours_beside_face(job: &ToolpathJobSpec, frame: &CutFrame) -> Vec<Vec<(f64, f64)>> {
+    let steps = job.steps && job.feature_bound_region;
+    job.facing_obstacle_polys
+        .iter()
+        .filter(|p| p.height > crate::cam::material_side::FACE_HEIGHT_EPS_MM && p.points_world.len() >= 3)
+        .map(|p| outline_local(&p.points_world, frame))
+        .filter(|o| if steps { reaches_past_face(job, frame, o) } else { beside_the_face(job, frame, o) })
+        .map(|mut o| {
+            if super::poly_offset::signed_area(&o) < 0.0 {
+                o.reverse();
+            }
+            o
+        })
+        .collect()
+}
+
 /// Adaptive clearing of a planar face: the distance to islands is its wall
 /// finishing allowance (core stock-to-leave, at least
 /// `FinishPasses::ISLAND_MIN_MM`), and the wall finishing passes go to the
@@ -195,15 +259,11 @@ pub(crate) fn keepouts_xy_frame_bands(job: &ToolpathJobSpec, frame: &CutFrame) -
             if poly.points_world.len() < 3 {
                 continue;
             }
-            let local: Vec<(f64, f64)> = poly
-                .points_world
-                .iter()
-                .map(|p| {
-                    let d = *p - frame.origin;
-                    (d.dot(frame.x), d.dot(frame.y))
-                })
-                .collect();
+            let local = outline_local(&poly.points_world, frame);
             let h = if crate::i18n::contains_key(&poly.name, crate::cam::validation::INNER_CONTOUR_KEY) { f64::INFINITY } else { known_height(poly.height) };
+            // The part beside a chosen face: what stands on it belongs to
+            // the neighbours, not to that face.
+            let h = if beside_the_face(job, frame, &local) { f64::INFINITY } else { h };
             let bottom = poly.bottom.unwrap_or(f64::NEG_INFINITY);
             // 3D-Schruppen: the terraces grown round (exactly terrace ⊕ R).
             // Mitred, the acute corners where a terrace is cut at a hole

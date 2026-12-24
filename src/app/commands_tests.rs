@@ -3711,6 +3711,51 @@ fn slanted_face_is_milled_in_steps() {
     }
 }
 
+/// Stufenfräsen keeps to its face as Stock-Räumen does: the allowance on the
+/// sides and on top of the part beside the face stays (2026-12-24).
+#[test]
+fn step_milling_leaves_the_allowance_of_its_neighbours() {
+    use crate::cam::toolpath::MotionType;
+    let path_with = |sides: f64, top: f64| {
+        let mut s = headless_state();
+        load_gallery(&mut s);
+        assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+        let spec = &mut s.stock_spec;
+        (spec.x_neg, spec.x_pos, spec.y_neg, spec.y_pos, spec.z_neg, spec.z_pos) = (sides, sides, sides, sides, 0.0, top);
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        let face = s
+            .cam_engine
+            .features
+            .iter()
+            .find(|f| f.kind == crate::cam::feature::FeatureKind::PlanarFace && (f.dimensions.primary - 22.7).abs() < 0.2)
+            .cloned()
+            .expect("slanted face");
+        s.cam_engine.select_feature_only(face.id);
+        assert_eq!(run(&mut s, "strat.steps").0, Dispatch::Ran);
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let op = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::StepMilling).unwrap();
+        let r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
+        let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).expect("path");
+        let feeds: Vec<_> = tp
+            .points
+            .windows(2)
+            .filter(|w| w[1].motion == MotionType::Feed && (w[1].position.z - w[0].position.z).abs() < 1e-6)
+            .map(|w| (w[0].position, w[1].position))
+            .collect();
+        (feeds, face, r)
+    };
+    let length = |f: &[(glam::DVec3, glam::DVec3)], z: f64| {
+        f.iter().filter(|(_, p)| (p.z - z).abs() < 0.01).map(|(a, b)| (*b - *a).length()).sum::<f64>()
+    };
+    let (feeds, face, r) = path_with(1.0, 2.0);
+    let b = face.bounds.unwrap();
+    // The face falls towards +x at the corner x 220 / y 140 of the part.
+    let bad = feeds.iter().find(|(_, p)| p.x < b.min.x - r - 1.5 || p.y < b.min.y - r - 0.5);
+    assert!(bad.is_none(), "over the neighbours at {bad:?}");
+    let (under, over) = (length(&feeds, b.max.z - 1.0), length(&feeds, b.max.z + 1.0));
+    assert!(under > 100.0 && over < 1.2 * under, "{over:.0} mm over the part's top, {under:.0} mm below it");
+}
+
 /// 2026-12-23: after the Stufenfräsen of the slanted face the auto-plan
 /// smooths its stairs with a ball (3D-Schlichten) on that face only, down to
 /// its low edge; the tile 3D-Schlichten on the face keeps the steps.

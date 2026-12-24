@@ -438,6 +438,10 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
     let lf = with_intermediate(&lv, (sd * STEP_LEVEL_SHARE).max(MIN_STEP_LEVEL_MM));
     let locals: Vec<f64> = lf.iter().skip(1).map(|l| l.0).collect();
     // regions[j − 1]: the terrace of level lf[j].
+    // Stufenfräsen: above the top edge of the face the terrace there holds on,
+    // so the stock on top of the part beside the face stays (2026-12-24).
+    let face_top = if job.steps && job.feature_bound_region { fb.max.z - floor_z + a - 0.02 } else { f64::INFINITY };
+    let locals: Vec<f64> = locals.into_iter().map(|l| l.min(face_top)).collect();
     let regions = terrace_regions(&locals, floor_z, a, &section, stock.max.z);
     // Closed by a bit more than the tool radius: a notch the tool cannot
     // enter is filled. The keep-out (terrace grown by the radius, mitred)
@@ -507,13 +511,19 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
             max: DVec3::new(x1, y1, floor_z),
         });
     }
-    j.feature.boundary_polyline = vec![
-        DVec3::new(x0, y0, floor_z),
-        DVec3::new(x1, y0, floor_z),
-        DVec3::new(x1, y1, floor_z),
-        DVec3::new(x0, y1, floor_z),
-        DVec3::new(x0, y0, floor_z),
-    ];
+    let mut outline = vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+    // Stufenfräsen: the outline of the face itself, not the box around it
+    // (a face turned about the spindle, a triangle).
+    if job.steps && job.feature_bound_region {
+        if let Some(own) = face_in_box(&job.feature.boundary_polyline, &outline) {
+            let r = job.tool.diameter * 0.5;
+            let grown = ad::offset(std::slice::from_ref(&own), 1.5 * r, true);
+            centre_region = centre_region.map(|c| largest(ad::intersect(&[c.clone()], &grown)).unwrap_or(c));
+            outline = own;
+        }
+    }
+    outline.push(outline[0]);
+    j.feature.boundary_polyline = outline.into_iter().map(|(x, y)| DVec3::new(x, y, floor_z)).collect();
     j.feature.inner_boundary_polylines.clear();
     j.inner_void_mask.clear();
     j.islands.clear();
@@ -527,6 +537,30 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
     j.approach = DVec3::Z;
     j.facing_obstacle_polys = polys;
     Ok(Prepared { job: j, coarse, steps, stock_top: stock.max.z, centre_region })
+}
+
+fn largest(rings: Vec<Ring>) -> Option<Ring> {
+    rings
+        .into_iter()
+        .max_by(|a, b| super::poly_offset::signed_area(a).total_cmp(&super::poly_offset::signed_area(b)))
+        .filter(|r| r.len() >= 3 && super::poly_offset::signed_area(r) > 0.0)
+}
+
+/// Outline of a face from above (counter-clockwise), cut to `limits`; `None`
+/// for a face without an outline there.
+fn face_in_box(boundary: &[DVec3], limits: &Ring) -> Option<Ring> {
+    let mut ring: Ring = boundary.iter().map(|p| (p.x, p.y)).collect();
+    ring.dedup_by(|a, b| (a.0 - b.0).hypot(a.1 - b.1) < 1e-6);
+    if ring.len() > 1 && (ring[0].0 - ring[ring.len() - 1].0).hypot(ring[0].1 - ring[ring.len() - 1].1) < 1e-6 {
+        ring.pop();
+    }
+    if ring.len() < 3 {
+        return None;
+    }
+    if super::poly_offset::signed_area(&ring) < 0.0 {
+        ring.reverse();
+    }
+    largest(ad::intersect(&[ring], std::slice::from_ref(limits))).filter(|r| super::poly_offset::signed_area(r) > 1.0)
 }
 
 /// Total area of a region (outer rings CCW, holes CW) [mm²].

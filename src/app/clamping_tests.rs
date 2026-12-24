@@ -726,3 +726,76 @@ fn the_corner_setup_1_left_is_cleared_in_setup_2() {
     let near = feeds.iter().filter(|p| p.z > z_floor + 0.05).map(|p| (*p - wall.position).dot(n)).fold(f64::MAX, f64::min);
     assert!(near < r + 1.0, "{near} off F12 (r {r})");
 }
+
+/// Stock-Räumen of a chosen face keeps to that face: the feature gallery on
+/// its side, the corner face F13 with a wall beside it. An allowance on the
+/// sides and on top made the path run round the part and clear the top, on
+/// three times the length (2026-12-24).
+#[test]
+fn clearing_a_face_leaves_the_allowance_of_its_neighbours() {
+    use crate::cam::toolpath::MotionType;
+    let path_with = |sides: f64, top: f64| {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        s.last_path = Some(p.to_path_buf());
+        s.apply_import(doc, scene, None);
+        let y = part_box(&s).min.y;
+        let mut side = None;
+        for b in &s.document.as_ref().unwrap().bodies {
+            let w = crate::app::part_pose::world_of_body(&s, b.id);
+            for f in &b.faces {
+                let Some(m) = f.mesh_id.and_then(|id| s.scene.render_meshes.get(&id)) else { continue };
+                if m.vertices.len() >= 3 && m.vertices.iter().all(|p| (w.transform_point3(*p).y - y).abs() < 1e-6) {
+                    side = Some(f.id);
+                }
+            }
+        }
+        let lay = crate::app::part_pose::lay_face_pose(&s, side.unwrap()).unwrap();
+        assert!(s.request_repose(lay, |_| true), "{}", s.status);
+        run_queued_import(&mut s);
+        let spec = &mut s.stock_spec;
+        (spec.x_neg, spec.x_pos, spec.y_neg, spec.y_pos, spec.z_neg, spec.z_pos) = (sides, sides, sides, sides, 0.0, top);
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        let f = s.cam_engine.features.iter().find(|f| f.name.ends_with("F13")).unwrap().clone();
+        s.cam_engine.select_feature_only(f.id);
+        super::commands::add_strategy_op(&mut s, crate::cam::OperationKind::StockClearing);
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f.id).unwrap();
+        let r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
+        let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{sides} no path: {:?}", op.strategy_notes));
+        let feeds: Vec<_> = tp
+            .points
+            .windows(2)
+            .filter(|w| w[1].motion == MotionType::Feed)
+            .map(|w| (w[0].position, w[1].position))
+            .collect();
+        (feeds, f.bounds.unwrap(), r)
+    };
+    let length = |feeds: &[(DVec3, DVec3)]| feeds.iter().map(|(a, b)| (*b - *a).length()).sum::<f64>();
+    let bare = length(&path_with(0.0, 0.0).0);
+    let (feeds, face, r) = path_with(1.0, 2.0);
+    for (_, p) in &feeds {
+        assert!(p.x > face.min.x - r - 0.5 && p.y < face.max.y + r + 0.5, "beside the neighbours at {p}");
+    }
+    assert!(length(&feeds) < 2.0 * bare, "{} mm, without allowance {bare} mm", length(&feeds));
+    // The face itself is cleared, but for the wall's margin (0.5 mm) and the corner there.
+    let floor: Vec<_> = feeds.iter().filter(|(a, b)| a.z.max(b.z) < face.min.z + 0.05).collect();
+    let (dx, dy) = (face.max.x - face.min.x, face.max.y - face.min.y);
+    for i in 1..20 {
+        for j in 1..20 {
+            let (x, y) = (face.min.x + dx * i as f64 / 20.0, face.min.y + dy * j as f64 / 20.0);
+            let off_wall = ((x - face.min.x) * dy - (y - face.min.y) * dx) / dx.hypot(dy);
+            if off_wall < 1.0 {
+                continue;
+            }
+            let near = floor.iter().map(|(a, b)| {
+                let (d, q) = (b.truncate() - a.truncate(), glam::DVec2::new(x, y) - a.truncate());
+                let t = if d.length_squared() > 1e-12 { (q.dot(d) / d.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                (q - d * t).length()
+            });
+            assert!(near.fold(f64::MAX, f64::min) < r + 0.1, "not cleared at {x:.1} {y:.1}");
+        }
+    }
+}

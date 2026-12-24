@@ -910,6 +910,11 @@ den Vorschub, die Zustellung oder das Aufmaß. Klicke danach auf
 Browser. Klicke dann eine Strategie an, zum Beispiel **Tasche**, **Bohren**
 oder **Kontur**.
 
+Stock-Räumen und Stufenfräsen einer ausgewählten Fläche bleiben bei dieser
+Fläche. Das Aufmaß auf den Nachbarseiten und auf der Oberseite daneben bleibt
+stehen, bis auf einen Streifen von etwa einem Fräserradius. Den Rest nehmen
+die Operationen der Nachbarflächen weg, etwa Planfräsen oder die Kontur.
+
 ### Schritt 6: Bahnen berechnen
 
 Klicke im Reiter PLANEN auf **Bahnen** (die erste Kachel). Die Berechnung

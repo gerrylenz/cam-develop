@@ -367,7 +367,7 @@ fn face_rough_adaptive(
     b: &mut PathBuilder,
     rest: Option<&HeightField>,
 ) -> Result<(), ToolpathGenError> {
-    let region = face_region_polygon(rj, &b.frame);
+    let region = face_clearing_region(rj, &b.frame);
     let region = match stock_region_polygon(rj, &b.frame) {
         Some(sp) if rj.lead_in != crate::cam::operations::LeadStrategy::Helix && region.len() >= 3 => {
             room_beside_stock(&region, &sp, outside_entry_radius(rj) + 1.0, tool_radius(rj) + 1.0)
@@ -1162,7 +1162,7 @@ pub(crate) fn adaptive_clear_engaged(
     if job.feature.boundary_polyline.len() < 3 {
         return Err(ToolpathGenError::InvalidGeometry);
     }
-    let mut region = face_region_polygon(job, &b.frame);
+    let mut region = face_clearing_region(job, &b.frame);
     // Room beside the stock for an entry from outside (not for „Nur Helix“,
     // which never enters there).
     if job.lead_in != crate::cam::operations::LeadStrategy::Helix {
@@ -1170,7 +1170,93 @@ pub(crate) fn adaptive_clear_engaged(
             region = room_beside_stock(&region, &sp, outside_entry_radius(job) + 1.0, tool_radius(job) + 1.0);
         }
     }
-    adaptive_clear_region(job, b, rest, region)
+    let near = off_the_neighbours(job, &b.frame, region.clone());
+    if near == region {
+        return adaptive_clear_region(job, b, rest, region);
+    }
+    // The wall finishing may need the wider room for its way in.
+    let (points, notes) = (b.points.len(), b.notes.len());
+    adaptive_clear_region(job, b, rest, near).or_else(|_| {
+        b.points.truncate(points);
+        b.notes.truncate(notes);
+        adaptive_clear_region(job, b, rest, region)
+    })
+}
+
+/// Tool-centre region for clearing a face: [`face_region_polygon`] with its
+/// spikes cut off. Mitred, a corner of 28° ran out four tool radii past the
+/// face, over its neighbours; a square corner (1.41 R) stays as it is.
+fn face_clearing_region(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<(f64, f64)> {
+    use super::adaptive as ad;
+    let region = face_region_polygon(job, frame);
+    let r = tool_radius(job);
+    let ccw = |mut ring: Vec<(f64, f64)>| {
+        if ring.len() > 1 && ring.first() == ring.last() {
+            ring.pop();
+        }
+        if super::poly_offset::signed_area(&ring) < 0.0 {
+            ring.reverse();
+        }
+        ring
+    };
+    let mitred = ccw(region.clone());
+    // The face itself: the region without its lead.
+    let (hx, hy) = super::half_extents(job, frame);
+    let face = ccw(super::region::feature_silhouette_cut_xy(
+        job.feature.bounds.as_ref(),
+        &job.feature.boundary_polyline,
+        frame,
+        hx,
+        hy,
+    ));
+    let near = ad::offset(&[face], 1.5 * r, true);
+    if mitred.len() < 3 || near.is_empty() || ad::difference(std::slice::from_ref(&mitred), &near).is_empty() {
+        return region;
+    }
+    ad::intersect(&[mitred], &near)
+        .into_iter()
+        .max_by(|a, b| super::poly_offset::signed_area(a).total_cmp(&super::poly_offset::signed_area(b)))
+        .filter(|ring| ring.len() >= 3)
+        .unwrap_or(region)
+}
+
+/// Clearing bound to a face with the part standing beside it: the tool-centre
+/// `region` without the places where the tool edge takes the allowance on the
+/// sides of that neighbour (the room beside the stock let it run round the
+/// whole part there, on every level, 2026-12-24). Stock up to one tool radius
+/// past the face is still taken, so the face itself is cleared as before.
+pub(crate) fn off_the_neighbours(job: &ToolpathJobSpec, frame: &super::CutFrame, region: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    use super::adaptive as ad;
+    let neighbours = super::keepout::neighbours_beside_face(job, frame);
+    let r = tool_radius(job);
+    let (Some(stock), false) = (super::stock_region_polygon(job, frame), neighbours.is_empty() || region.len() < 3) else {
+        return region;
+    };
+    let ccw = |mut ring: Vec<(f64, f64)>| {
+        if ring.len() > 1 && ring.first() == ring.last() {
+            ring.pop();
+        }
+        if super::poly_offset::signed_area(&ring) < 0.0 {
+            ring.reverse();
+        }
+        ring
+    };
+    let face = ad::offset(&[ccw(super::keepout::face_outline(job, frame))], r, true);
+    let skin = ad::intersect(&[ccw(stock)], &ad::offset(&neighbours, 2.0 * r, true));
+    // Not the part itself: its keep-outs hold already.
+    let skin = ad::difference(&skin, &[face, neighbours].concat());
+    if skin.is_empty() {
+        return region;
+    }
+    let out = ad::difference(&[ccw(region.clone())], &ad::offset(&skin, r - 0.05, true));
+    // An outline cannot hold a hole: the region stays as it was then.
+    if out.iter().any(|ring| super::poly_offset::signed_area(ring) < -1.0) {
+        return region;
+    }
+    out.into_iter()
+        .max_by(|a, b| super::poly_offset::signed_area(a).total_cmp(&super::poly_offset::signed_area(b)))
+        .filter(|ring| ring.len() >= 3)
+        .unwrap_or(region)
 }
 
 /// The face region (tool centres, face ⊕ R) ends ~R beside the stock, too
@@ -1251,7 +1337,7 @@ pub(crate) fn stock_clear_islands_adaptive(
     }
     // The same region as the rows: the face with its lead, or the stock.
     let region = if job.feature_bound_region {
-        face_region_polygon(job, &b.frame)
+        face_clearing_region(job, &b.frame)
     } else {
         super::region::offset_region(&stock_region_polygon(job, &b.frame)?, tool_radius(job))
     };
@@ -1262,6 +1348,7 @@ pub(crate) fn stock_clear_islands_adaptive(
         }
         _ => region,
     };
+    let region = off_the_neighbours(job, &b.frame, region);
     if region.len() < 3 {
         return None;
     }
