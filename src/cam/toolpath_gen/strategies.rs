@@ -1170,17 +1170,8 @@ pub(crate) fn adaptive_clear_engaged(
             region = room_beside_stock(&region, &sp, outside_entry_radius(job) + 1.0, tool_radius(job) + 1.0);
         }
     }
-    let near = off_the_neighbours(job, &b.frame, region.clone());
-    if near == region {
-        return adaptive_clear_region(job, b, rest, region);
-    }
-    // The wall finishing may need the wider room for its way in.
-    let (points, notes) = (b.points.len(), b.notes.len());
-    adaptive_clear_region(job, b, rest, near).or_else(|_| {
-        b.points.truncate(points);
-        b.notes.truncate(notes);
-        adaptive_clear_region(job, b, rest, region)
-    })
+    let region = off_the_neighbours(job, &b.frame, region);
+    adaptive_clear_region(job, b, rest, region)
 }
 
 /// Tool-centre region for clearing a face: [`face_region_polygon`] with its
@@ -1703,14 +1694,29 @@ fn adaptive_clear_region(
         emit_wall_finish(
             b,
             &paths,
-            WallFinish { r, passes: fin.wall_passes, step: fin.wall_step, z_top, z_final, sd, retract },
+            WallFinish { r, passes: fin.wall_passes, step: fin.wall_step, z_top, z_final, sd, retract, r_clear: outside_entry_radius(job) },
             stock_poly.as_deref(),
             &keepouts_now,
             &wall_top,
             wall_guard.as_ref(),
+            &walls_of_the_face(job, &b.frame),
         )?;
     }
     Ok(())
+}
+
+/// Area (cut XY) the wall foot must lie in for a wall finishing of a face with
+/// the part standing beside it: the face and one tool radius around it. Empty:
+/// everywhere.
+fn walls_of_the_face(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<Vec<(f64, f64)>> {
+    if super::keepout::neighbours_beside_face(job, frame).is_empty() {
+        return Vec::new();
+    }
+    let mut face = super::keepout::face_outline(job, frame);
+    if super::poly_offset::signed_area(&face) < 0.0 {
+        face.reverse();
+    }
+    super::adaptive::offset(&[face], tool_radius(job), true)
 }
 
 struct WallFinish {
@@ -1721,6 +1727,8 @@ struct WallFinish {
     z_final: f64,
     sd: f64,
     retract: f64,
+    /// Tool radius + safety distance for a descent beside the stock.
+    r_clear: f64,
 }
 
 /// Wall finishing after an adaptive clearing that left `passes × step` on the
@@ -1741,9 +1749,10 @@ fn emit_wall_finish(
     keepouts: &[KeepOut],
     wall_top: &dyn Fn((f64, f64)) -> f64,
     guard: Option<&WallGuard>,
+    own_walls: &[Vec<(f64, f64)>],
 ) -> Result<(), ToolpathGenError> {
     use super::adaptive as ad;
-    let WallFinish { r, passes, step, z_top: z_max, z_final, sd, retract } = wf;
+    let WallFinish { r, passes, step, z_top: z_max, z_final, sd, retract, r_clear } = wf;
     // Wall foot of `p`: its nearest boundary point.
     let foot_of = |p: (f64, f64)| -> (f64, f64) {
         let mut foot = p;
@@ -1807,6 +1816,38 @@ fn emit_wall_finish(
     };
     // Material the clearing left standing beside the wall: no ring there.
     let has_wall = |p: (f64, f64)| -> bool { has_wall(p) && guard.is_none_or(|g| !g.blocks(p, r)) };
+    // Only the walls of the face, not round the corner along its neighbours.
+    let has_wall = |p: (f64, f64)| -> bool {
+        let own = |foot: (f64, f64)| own_walls.is_empty() || own_walls.iter().any(|w| super::region::point_in_poly(foot.0, foot.1, w));
+        has_wall(p) && own(foot_of(p))
+    };
+    // The tool edge along the stock's side cuts nothing.
+    const TOUCH_MM: f64 = 0.02;
+    // Wholly beside the stock, but nearer than a descent there may be.
+    let too_close = |q: (f64, f64)| -> bool {
+        stock_poly.is_some_and(|sp| {
+            let d = super::poly_offset::dist_point_to_poly_boundary(q.0, q.1, sp);
+            !super::region::point_in_poly(q.0, q.1, sp) && d >= r - TOUCH_MM && d < r_clear
+        })
+    };
+    // A stretch running out beside the stock ends in the air, away from the
+    // cleared area: the way in or out there leads straight off the stock, to
+    // the safety distance a descent beside it needs.
+    let air_point = |p: (f64, f64)| -> Option<(f64, f64)> {
+        let sp = stock_poly?;
+        let near = nearest_on_poly(p.0, p.1, sp);
+        let d = (p.0 - near.0).hypot(p.1 - near.1);
+        if super::region::point_in_poly(p.0, p.1, sp) || d < r - TOUCH_MM {
+            return None;
+        }
+        let t = (r_clear + 0.1).max(d) / d;
+        let q = (near.0 + (p.0 - near.0) * t, near.1 + (p.1 - near.1) * t);
+        (super::poly_offset::dist_point_to_poly_boundary(q.0, q.1, sp) >= r_clear
+            && !super::region::point_in_poly(q.0, q.1, sp)
+            && !inside_keepout(q.0, q.1, keepouts)
+            && segment_hits_keepout(q, p, keepouts).is_none())
+        .then_some(q)
+    };
     for k in (0..passes).rev() {
         let reach = aw - k as f64 * step + gap + r;
         for ring in ad::offset(edge, -(r + k as f64 * step), true) {
@@ -1868,8 +1909,12 @@ fn emit_wall_finish(
                 if z_top <= z_final + 1e-6 {
                     continue;
                 }
-                let q_in = clear_point(first, reach_at(first, reach)).ok_or_else(no_entry)?;
-                let q_out = clear_point(last, reach_at(last, reach)).ok_or_else(no_entry)?;
+                let q_in = clear_point(first, reach_at(first, reach))
+                    .filter(|&q| !too_close(q))
+                    .or_else(|| air_point(first))
+                    .or_else(|| clear_point(first, reach_at(first, reach)))
+                    .ok_or_else(no_entry)?;
+                let q_out = clear_point(last, reach_at(last, reach)).or_else(|| air_point(last)).ok_or_else(no_entry)?;
                 let mut z = z_top;
                 b.rapid_clear_xy(q_in.0, q_in.1, retract);
                 b.rapid_local(DVec3::new(q_in.0, q_in.1, z_top + 0.2));

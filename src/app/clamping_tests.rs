@@ -733,6 +733,17 @@ fn the_corner_setup_1_left_is_cleared_in_setup_2() {
 /// three times the length (2026-12-24).
 #[test]
 fn clearing_a_face_leaves_the_allowance_of_its_neighbours() {
+    keeps_to_the_corner_face(crate::cam::OperationKind::StockClearing);
+}
+
+/// Adaptive clearing of the same face: the wall finishing ran round the corner
+/// along the part and found no way in there, so there was no path at all.
+#[test]
+fn adaptive_clearing_of_a_corner_face_gets_its_path() {
+    keeps_to_the_corner_face(crate::cam::OperationKind::AdaptiveClearing);
+}
+
+fn keeps_to_the_corner_face(kind: crate::cam::OperationKind) {
     use crate::cam::toolpath::MotionType;
     let path_with = |sides: f64, top: f64| {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
@@ -760,7 +771,7 @@ fn clearing_a_face_leaves_the_allowance_of_its_neighbours() {
         crate::app::commands::create_stock_from_spec(&mut s).unwrap();
         let f = s.cam_engine.features.iter().find(|f| f.name.ends_with("F13")).unwrap().clone();
         s.cam_engine.select_feature_only(f.id);
-        super::commands::add_strategy_op(&mut s, crate::cam::OperationKind::StockClearing);
+        super::commands::add_strategy_op(&mut s, kind);
         run(&mut s, "plan.toolpaths");
         let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f.id).unwrap();
         let r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
@@ -776,7 +787,9 @@ fn clearing_a_face_leaves_the_allowance_of_its_neighbours() {
     let length = |feeds: &[(DVec3, DVec3)]| feeds.iter().map(|(a, b)| (*b - *a).length()).sum::<f64>();
     let bare = length(&path_with(0.0, 0.0).0);
     let (feeds, face, r) = path_with(1.0, 2.0);
-    for (_, p) in &feeds {
+    // The gallery on its side is 220 x 25 mm about the origin, the stock 1 mm more all round.
+    let in_stock = |p: DVec3| (p.x.abs() - 111.0).max(0.0).hypot((p.y.abs() - 13.5).max(0.0)) < r - 0.1;
+    for (_, p) in feeds.iter().filter(|(_, p)| in_stock(*p)) {
         assert!(p.x > face.min.x - r - 0.5 && p.y < face.max.y + r + 0.5, "beside the neighbours at {p}");
     }
     assert!(length(&feeds) < 2.0 * bare, "{} mm, without allowance {bare} mm", length(&feeds));
