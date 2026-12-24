@@ -1518,7 +1518,8 @@ impl CamEngine {
         } else {
             let order = crate::cam::planning::order_operations_ex(&self.operations, false, &outer, self.outer_contour_order, &drill_first);
             self.operation_order = order;
-            self.order_drilling_from_wcs();
+            let edges = crate::cam::planning::build_edges_ex(&self.operations, &outer, self.outer_contour_order, &drill_first);
+            self.shorten_travel(&edges);
         }
         for (i, id) in self.operation_order.iter().enumerate() {
             if let Some(op) = self.operations.iter_mut().find(|o| o.id == *id) {
@@ -1580,7 +1581,7 @@ impl CamEngine {
         Ok(first)
     }
 
-    /// Back to the computed order (kind priority, holes from the work zero).
+    /// Back to the computed order (kind priority, short ways from the work zero).
     /// Returns the first position whose operation changed.
     pub fn automatic_order(&mut self) -> usize {
         let old = self.operation_order.clone();
@@ -1593,58 +1594,21 @@ impl CamEngine {
         old.iter().zip(&self.operation_order).position(|(a, b)| a != b).unwrap_or(old.len().min(self.operation_order.len()))
     }
 
-    /// Paths start at the WCS: within a run of consecutive drilling
-    /// operations with the same tool and setup, the hole nearest to the work
-    /// zero comes first, then always the nearest remaining one.
-    fn order_drilling_from_wcs(&mut self) {
-        let key = |e: &Self, id: OperationId| {
-            e.operations
-                .iter()
-                .find(|o| o.id == id)
-                .filter(|o| o.kind == OperationKind::Drilling)
-                .map(|o| (o.tool_id, o.setup_id))
+    /// Short ways between operations with the same tool, from the work zero
+    /// on ([`crate::cam::planning::shorten_travel`]).
+    fn shorten_travel(&mut self, edges: &[crate::cam::planning::DependencyEdge]) {
+        use crate::cam::planning::WorkPlace;
+        let mut order = std::mem::take(&mut self.operation_order);
+        let place = |o: &CamOperation| match self.feature(o.feature_id) {
+            Some(f) if f.kind == FeatureKind::Hole => WorkPlace { at: f.position, bounds: f.bounds },
+            Some(f) => WorkPlace { at: f.bounds.map_or(f.position, |b| b.center()), bounds: f.bounds },
+            None => WorkPlace { at: DVec3::ZERO, bounds: None },
         };
-        let pos = |e: &Self, id: OperationId| {
-            e.operations
-                .iter()
-                .find(|o| o.id == id)
-                .and_then(|o| e.feature(o.feature_id))
-                .map(|f| f.position)
-                .unwrap_or(DVec3::ZERO)
+        let zero = |o: &CamOperation| {
+            o.setup_id.and_then(|sid| self.setup(sid)).map_or_else(|| self.wcs.active_frame().origin, |s| s.frame.origin)
         };
-        let mut i = 0;
-        while i < self.operation_order.len() {
-            let Some(k) = key(self, self.operation_order[i]) else {
-                i += 1;
-                continue;
-            };
-            let mut j = i + 1;
-            while j < self.operation_order.len() && key(self, self.operation_order[j]) == Some(k) {
-                j += 1;
-            }
-            if j - i > 1 {
-                let mut at = k
-                    .1
-                    .and_then(|sid| self.setup(sid))
-                    .map(|s| s.frame.origin)
-                    .unwrap_or_else(|| self.wcs.active_frame().origin);
-                let mut rest: Vec<OperationId> = self.operation_order[i..j].to_vec();
-                let mut sorted = Vec::with_capacity(rest.len());
-                while !rest.is_empty() {
-                    let (n, _) = rest
-                        .iter()
-                        .enumerate()
-                        .map(|(n, id)| (n, (pos(self, *id) - at).length()))
-                        .min_by(|a, b| a.1.total_cmp(&b.1))
-                        .unwrap();
-                    let id = rest.remove(n);
-                    at = pos(self, id);
-                    sorted.push(id);
-                }
-                self.operation_order[i..j].copy_from_slice(&sorted);
-            }
-            i = j;
-        }
+        crate::cam::planning::shorten_travel(&mut order, &self.operations, edges, &place, &zero);
+        self.operation_order = order;
     }
 
     pub fn add_operation(

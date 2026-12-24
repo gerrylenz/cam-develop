@@ -892,8 +892,9 @@ Die 18 Operationen stehen im Browser in der Reihenfolge, in der sie laufen:
 |---|---|---|
 | 1 | Stufenfräsen der schrägen Fläche F12 | Schaftfräser Ø12 |
 | 2 | Planfräsen der Fläche F5 | Schaftfräser Ø12 |
-| 3–4 | Nutfräsen der beiden Nuten | Schaftfräser Ø7 und Ø8 |
-| 5–6 | Taschenfräsen der beiden Senkstufen | Schaftfräser Ø8 |
+| 3 | Nutfräsen der ersten Nut | Schaftfräser Ø7 |
+| 4–5 | Taschenfräsen der beiden Senkstufen | Schaftfräser Ø8 |
+| 6 | Nutfräsen der zweiten Nut | Schaftfräser Ø8 |
 | 7 | Taschenfräsen der Tasche 50 × 40 × 10 mm mit Insel | Schaftfräser Ø8 |
 | 8–11 | Taschenfräsen der übrigen Taschen und der runden Tasche | Schaftfräser D12 VHM |
 | 12 | 3D-Schlichten der schrägen Fläche F12 | Kugelfräser Ø6 |
@@ -902,6 +903,14 @@ Die 18 Operationen stehen im Browser in der Reihenfolge, in der sie laufen:
 | 15 | Bohrungsgrund des Sacklochs Ø8 plan fräsen | Schaftfräser Ø6 |
 | 16–17 | Bohren der beiden Bohrungen Ø6 | Bohrer Ø6 |
 | 18 | Konturfräsen der Außenkontur | Schaftfräser Ø12 |
+
+**Kurze Wege:** Operationen mit demselben Werkzeug laufen hintereinander.
+Unter ihnen kommt immer die nächstgelegene als nächste, damit der Fräskopf
+nicht hin und her fährt. Zusätzliche Werkzeugwechsel entstehen dadurch nicht.
+Das gilt für Taschen, Nuten, Konturen, Bohrungen, Gewinde, Gravuren und
+Fasen. Liegen zwei Features übereinander, zum Beispiel eine Tasche in einer
+Tasche, bleibt ihre Reihenfolge. Eine Reihenfolge, die du von Hand festgelegt
+hast, ändert das Programm nicht.
 
 Drei Dinge fallen auf:
 

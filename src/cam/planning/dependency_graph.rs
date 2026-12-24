@@ -2,6 +2,8 @@
 
 use crate::cam::operations::{CamOperation, OperationKind, RoughFinish, RoughRegion};
 use crate::scene::object_id::OperationId;
+use crate::geometry::bounding_box::Aabb;
+use glam::DVec3;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Where the part's outer contour goes in the order (machine profile,
@@ -389,6 +391,181 @@ pub fn order_operations_ex(
     out
 }
 
+/// Where an operation works, for [`shorten_travel`].
+#[derive(Clone, Copy, Debug)]
+pub struct WorkPlace {
+    /// Hole position, else the middle of the feature.
+    pub at: DVec3,
+    /// `None`: unknown extent, the operation keeps its place among the others.
+    pub bounds: Option<Aabb>,
+}
+
+/// Features closer than this beside each other keep their order [mm].
+const TOUCH_MM: f64 = 0.5;
+/// Turning the part or the head counts as this much travel [mm]: operations
+/// of one direction stay together.
+const TURN_MM: f64 = 10_000.0;
+
+fn makes_hole(k: OperationKind) -> bool {
+    matches!(
+        k,
+        OperationKind::Drilling
+            | OperationKind::CenterDrilling
+            | OperationKind::Reaming
+            | OperationKind::Tapping
+            | OperationKind::ThreadMilling
+    )
+}
+
+/// Work on one place of the part, free to change places with its like.
+/// Clearing, facing and 3D work reach over the part: they keep their order.
+fn is_local(k: OperationKind) -> bool {
+    makes_hole(k)
+        || matches!(
+            k,
+            OperationKind::PocketMilling
+                | OperationKind::SlotMilling
+                | OperationKind::ContourMilling
+                | OperationKind::Engraving
+                | OperationKind::VCarving
+                | OperationKind::Chamfering
+        )
+}
+
+fn axis(o: &CamOperation) -> DVec3 {
+    let a = o.approach.normalize_or_zero();
+    if a.length_squared() < 0.5 { DVec3::Z } else { a }
+}
+
+/// One above, inside or against the other, seen along `dir`.
+fn overlap_along(a: &Aabb, b: &Aabb, dir: DVec3) -> bool {
+    let u = dir.any_orthonormal_vector();
+    let span = |x: &Aabb, d: DVec3| {
+        let (c, h) = ((x.min + x.max) * 0.5, (x.max - x.min) * 0.5);
+        let r = h.dot(d.abs());
+        (c.dot(d) - r, c.dot(d) + r)
+    };
+    // The box's own axes too: a turned `u` alone would call neighbours of an
+    // upright part overlapping.
+    let mut dirs = vec![u, dir.cross(u)];
+    dirs.extend([DVec3::X, DVec3::Y, DVec3::Z].into_iter().filter(|d| d.dot(dir).abs() < 1e-6));
+    dirs.into_iter().all(|d| {
+        let ((a0, a1), (b0, b1)) = (span(a, d), span(b, d));
+        a0 <= b1 + TOUCH_MM && b0 <= a1 + TOUCH_MM
+    })
+}
+
+/// Short ways between the operations (2026-12-24): within a run of
+/// consecutive operations with the same tool, setup and rank, the next is the
+/// nearest one, then the run is straightened (2-opt). The
+/// tool changes stay as they are. `edges` hold, and features that lie over or
+/// against each other keep their order (a pocket in a pocket: the upper one
+/// first). A run starts from the operation before it, after a tool change
+/// from `zero` (the work zero of the setup).
+pub fn shorten_travel(
+    order: &mut [OperationId],
+    ops: &[CamOperation],
+    edges: &[DependencyEdge],
+    place: &dyn Fn(&CamOperation) -> WorkPlace,
+    zero: &dyn Fn(&CamOperation) -> DVec3,
+) {
+    let by_id: HashMap<OperationId, &CamOperation> = ops.iter().map(|o| (o.id, o)).collect();
+    if order.iter().any(|id| !by_id.contains_key(id)) {
+        return;
+    }
+    let edges: HashSet<(OperationId, OperationId)> = edges.iter().map(|e| (e.prerequisite, e.dependent)).collect();
+    let key = |id: OperationId| {
+        let o = by_id[&id];
+        is_local(o.kind).then(|| (o.tool_id, o.setup_id, priority(o)))
+    };
+    let mut i = 0;
+    while i < order.len() {
+        let Some(k) = key(order[i]) else {
+            i += 1;
+            continue;
+        };
+        let mut j = i + 1;
+        while j < order.len() && key(order[j]) == Some(k) {
+            j += 1;
+        }
+        if j - i > 1 {
+            let run: Vec<&CamOperation> = order[i..j].iter().map(|id| by_id[id]).collect();
+            let places: Vec<WorkPlace> = run.iter().map(|o| place(o)).collect();
+            let start = match i.checked_sub(1).map(|p| by_id[&order[p]]) {
+                Some(p) if p.tool_id == k.0 && p.setup_id == k.1 => place(p).at,
+                _ => zero(run[0]),
+            };
+            for (n, m) in short_way(&run, &places, &edges, start).into_iter().enumerate() {
+                order[i + n] = run[m].id;
+            }
+        }
+        i = j;
+    }
+}
+
+/// The run's indices in the order they are cut.
+fn short_way(
+    run: &[&CamOperation],
+    places: &[WorkPlace],
+    edges: &HashSet<(OperationId, OperationId)>,
+    start: DVec3,
+) -> Vec<usize> {
+    let n = run.len();
+    // before[b]: what must be cut before b (always an earlier index, or an edge).
+    let bound = |a: usize, b: usize| {
+        if edges.contains(&(run[a].id, run[b].id)) {
+            return true;
+        }
+        if a > b || edges.contains(&(run[b].id, run[a].id)) || (makes_hole(run[a].kind) && makes_hole(run[b].kind)) {
+            return false;
+        }
+        match (&places[a].bounds, &places[b].bounds) {
+            (Some(x), Some(y)) => overlap_along(x, y, axis(run[a])) || overlap_along(x, y, axis(run[b])),
+            _ => true,
+        }
+    };
+    let before: Vec<Vec<usize>> = (0..n).map(|b| (0..n).filter(|&a| a != b && bound(a, b)).collect()).collect();
+    let way = |a: usize, b: usize| {
+        (places[a].at - places[b].at).length() + if axis(run[a]).dot(axis(run[b])) < 0.9999 { TURN_MM } else { 0.0 }
+    };
+    let mut out: Vec<usize> = Vec::with_capacity(n);
+    let mut done = vec![false; n];
+    while out.len() < n {
+        let next = (0..n)
+            .filter(|&b| !done[b] && before[b].iter().all(|&a| done[a]))
+            .map(|b| (b, out.last().map_or((places[b].at - start).length(), |&l| way(l, b))))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        // A circle in the rules: leave the run as it is.
+        let Some((b, _)) = next else { return (0..n).collect() };
+        done[b] = true;
+        out.push(b);
+    }
+    // Nearest-first leaves far ones for the end: turn a stretch round where
+    // that is shorter. A run of holes keeps the one nearest to its start first.
+    let first = usize::from(run.iter().all(|o| makes_hole(o.kind)));
+    let from = |out: &[usize], a: usize, b: usize| match a {
+        0 => (places[b].at - start).length(),
+        _ => way(out[a - 1], b),
+    };
+    for _ in 0..20 {
+        let mut better = false;
+        for a in first..n {
+            for b in a + 1..n {
+                let old = from(&out, a, out[a]) + out.get(b + 1).map_or(0.0, |&x| way(out[b], x));
+                let new = from(&out, a, out[b]) + out.get(b + 1).map_or(0.0, |&x| way(out[a], x));
+                if new < old - 1e-6 && !(a..=b).any(|y| before[out[y]].iter().any(|x| out[a..y].contains(x))) {
+                    out[a..=b].reverse();
+                    better = true;
+                }
+            }
+        }
+        if !better {
+            break;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,5 +728,36 @@ mod tests {
         let order = order_operations(&[finish, rough]);
         assert_eq!(order[0], OperationId(1));
         assert_eq!(order[1], OperationId(2));
+    }
+
+    /// Pockets with one tool lying left, right, left, right are cut left then
+    /// right; the tool changes and a pocket within a pocket keep their order.
+    #[test]
+    fn operations_with_one_tool_take_short_ways() {
+        // id, tool, x, half width; y = 0.
+        let list = [(1, 8, 0.0, 5.0), (2, 8, 100.0, 5.0), (3, 8, 20.0, 5.0), (4, 8, 80.0, 5.0), (5, 12, 0.0, 5.0), (6, 12, 60.0, 5.0)];
+        let ops: Vec<CamOperation> = list
+            .iter()
+            .map(|&(id, tool, ..)| {
+                let mut o = CamOperation::base(OperationId(id), OperationKind::PocketMilling, "O", FeatureId(id));
+                (o.tool_id, o.setup_id, o.sequence, o.approach) = (Some(ToolId(tool)), Some(SetupId(1)), id as u32, DVec3::Z);
+                o
+            })
+            .collect();
+        let run = |wide: u64, zero: DVec3| {
+            let place = |o: &CamOperation| {
+                let (id, _, x, r) = list[o.id.0 as usize - 1];
+                let r = if id == wide { 30.0 } else { r };
+                let (c, h) = (DVec3::new(x, 0.0, 0.0), DVec3::new(r, 5.0, 5.0));
+                WorkPlace { at: c, bounds: Some(Aabb { min: c - h, max: c + h }) }
+            };
+            let mut order = order_operations(&ops);
+            shorten_travel(&mut order, &ops, &[], &place, &|_| zero);
+            order.iter().map(|o| o.0).collect::<Vec<_>>()
+        };
+        assert_eq!(run(0, DVec3::ZERO), [1, 3, 4, 2, 5, 6]);
+        assert_eq!(run(0, DVec3::X * 110.0), [2, 4, 3, 1, 6, 5]);
+        // Pocket 2 reaches over pocket 4: it stays before it.
+        assert_eq!(run(2, DVec3::ZERO), [1, 3, 2, 4, 5, 6]);
     }
 }
