@@ -310,7 +310,7 @@ mod tests {
         let ops: Vec<_> = engine.operations.iter().filter(|o| o.feature_id == fid).collect();
         assert_eq!(
             ops.iter().map(|o| o.kind).collect::<Vec<_>>(),
-            [OperationKind::StepMilling]
+            [OperationKind::StepMilling, OperationKind::ThreeDFinishing]
         );
         assert!((ops[0].approach - DVec3::Z).length() < 1e-9, "{:?}", ops[0].approach);
     }

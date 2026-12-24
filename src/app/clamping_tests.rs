@@ -654,3 +654,75 @@ fn a_rim_far_off_does_not_block_the_rest_pocket_of_setup_2() {
     assert_eq!(s.check_path_inputs(), 0, "{}", s.status);
     assert_eq!(s.cam.toolpaths.len(), paths_2);
 }
+
+/// 2026-12-23: Setup 1 without the Stufenfräsen of the slanted face F12
+/// leaves the corner over F13 standing. Laid on its −Y side for Setup 2,
+/// F12 is a wall square to the table and F13 the floor of a corner open to
+/// the side: the auto plan clears the stock over F13 (Stock-Räumen, not
+/// Planfräsen, which found nothing to face) along the wall, not into it.
+#[test]
+fn the_corner_setup_1_left_is_cleared_in_setup_2() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    s.last_path = Some(p.to_path_buf());
+    s.apply_import(doc, scene, None);
+    (s.stock_spec.x_neg, s.stock_spec.x_pos, s.stock_spec.y_neg, s.stock_spec.y_pos, s.stock_spec.z_neg, s.stock_spec.z_pos) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    run(&mut s, "plan.auto");
+    let f12 = s.cam_engine.features.iter().find(|f| f.name.ends_with("F12")).unwrap().id;
+    let gone: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == f12).map(|o| o.id).collect();
+    assert!(!gone.is_empty());
+    s.cam_engine.operations.retain(|o| !gone.contains(&o.id));
+    for st in &mut s.cam_engine.setups {
+        st.operation_ids.retain(|id| !gone.contains(id));
+    }
+    s.cam_engine.recompute_order();
+    run(&mut s, "plan.toolpaths");
+    run(&mut s, "clamping.add");
+    run_queued_import(&mut s);
+    let y = part_box(&s).min.y;
+    let doc = s.document.as_ref().unwrap();
+    let mut side = None;
+    for b in &doc.bodies {
+        let w = crate::app::part_pose::world_of_body(&s, b.id);
+        for f in &b.faces {
+            let Some(m) = f.mesh_id.and_then(|id| s.scene.render_meshes.get(&id)) else { continue };
+            let v: Vec<DVec3> = m.vertices.iter().map(|p| w.transform_point3(*p)).collect();
+            if v.len() >= 3 && v.iter().all(|p| (p.y - y).abs() < 1e-6) {
+                side = Some(f.id);
+            }
+        }
+    }
+    let lay = crate::app::part_pose::lay_face_pose(&s, side.expect("side face")).unwrap();
+    assert!(s.request_repose(lay, |_| true), "{}", s.status);
+    run_queued_import(&mut s);
+    run(&mut s, "plan.auto");
+    let feat = |n: &str| s.cam_engine.features.iter().find(|f| f.name.ends_with(n)).cloned().unwrap();
+    let (wall, floor) = (feat("F12"), feat("F13"));
+    assert!(wall.orientation.z.abs() < 1e-6, "F12 stands square to the table: {:?}", wall.orientation);
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == floor.id).map(|o| o.kind).collect();
+    assert_eq!(ops, vec![crate::cam::OperationKind::StockClearing], "{}", s.status);
+    run(&mut s, "plan.toolpaths");
+    let op = s.cam_engine.operations.iter().find(|o| o.feature_id == floor.id).unwrap();
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.expect("path")).unwrap();
+    let r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
+    let z_floor = floor.bounds.unwrap().min.z;
+    let feeds: Vec<DVec3> = tp.points.iter().filter(|p| p.motion != crate::cam::toolpath::MotionType::Rapid).map(|p| p.position).collect();
+    let low = feeds.iter().map(|p| p.z).fold(f64::MAX, f64::min);
+    assert!((low - z_floor).abs() < 0.05, "down to F13: {low} · {z_floor}");
+    // The wall: no cutter flank past it (above the floor, over its length).
+    let n = wall.orientation.normalize();
+    let b = wall.bounds.unwrap();
+    let into: Vec<_> = feeds
+        .iter()
+        .filter(|p| p.z > z_floor + 0.05 && (b.min.x - r..=b.max.x + r).contains(&p.x) && (b.min.y - r..=b.max.y + r).contains(&p.y))
+        .filter(|p| (**p - wall.position).dot(n) < r - 0.05)
+        .collect();
+    assert!(into.is_empty(), "into F12 at {:?} (r {r})", into.first());
+    // And up to it: the clearing keeps less than a millimetre off the
+    // wall (its island margin), the corner is not left standing.
+    let near = feeds.iter().filter(|p| p.z > z_floor + 0.05).map(|p| (*p - wall.position).dot(n)).fold(f64::MAX, f64::min);
+    assert!(near < r + 1.0, "{near} off F12 (r {r})");
+}

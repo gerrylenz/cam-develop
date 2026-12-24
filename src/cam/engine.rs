@@ -892,7 +892,7 @@ impl CamEngine {
                 ) || o.kind == strategy
             })
             // The 3D finishing follows a 3D roughing of the same surface.
-            .filter(|o| !(strategy == OperationKind::ThreeDFinishing && o.kind == OperationKind::ThreeDRoughing))
+            .filter(|o| !(strategy == OperationKind::ThreeDFinishing && matches!(o.kind, OperationKind::ThreeDRoughing | OperationKind::StepMilling)))
             // The roughing of the whole part only hangs on this feature.
             .filter(|o| !o.roughs_whole_part())
             .map(|o| o.id)
@@ -1381,6 +1381,19 @@ impl CamEngine {
             if let Some(op) = self.operation_mut(oid) {
                 op.strategy_notes.push(t!("engine.steps_note").into());
                 op.strategy_notes.push(t!("engine.steps_auto", strategy = old.label(), tilt = format!("{tilt:.1}")));
+            }
+            // The steps stand on the face: a 3D finishing with a ball
+            // follows them, on this face only.
+            use crate::cam::planning::automatic_planner as planner;
+            let choice = planner::choose_finish_ball(tools, Some(&self.reliefs), &feat);
+            if let Some(ball) = choice.ball.and_then(|id| tools.iter().find(|t| t.id == id)) {
+                let oid = self.add_operation(fid, OperationKind::ThreeDFinishing, Some(ball.id), setup);
+                if let Some(op) = self.operation_mut(oid) {
+                    planner::apply_tool_defaults(op, ball);
+                    op.rough_finish = crate::cam::operations::RoughFinish::Finish;
+                    op.strategy_notes = vec![t!("engine.steps_finish_note").into()];
+                    op.strategy_notes.extend(choice.note);
+                }
             }
             self.machine_findings.retain(|f| f.feature_id != fid || f.from_path);
             names.push(feat.name.clone());
@@ -2798,6 +2811,10 @@ pub struct AutoPlanJob {
     rest: Vec<RestFeature>,
 }
 
+/// A planar face this far below the part's top in a later clamping has
+/// stock over it to clear, not a skin to face [mm].
+const LATER_FACE_BELOW_TOP_MM: f64 = 0.5;
+
 /// A feature an earlier clamping milled that still holds its stock
 /// (2026-12-23): a rest for a tool smaller than `below` [mm].
 #[derive(Debug, Clone)]
@@ -2850,7 +2867,34 @@ impl AutoPlanJob {
         let rest = std::mem::take(&mut self.rest);
         let all = std::mem::take(&mut self.features);
         let (rest_feats, main): (Vec<CamFeature>, Vec<CamFeature>) = all.into_iter().partition(|f| rest.iter().any(|r| r.id == f.id));
-        let mut result = self.plan(&main, None, progress);
+        let mut result = self.plan(&main, None, None, progress);
+        // A later clamping: a planar face below the part's top has the
+        // stock an earlier clamping left over it (a corner it could not
+        // reach) — Stock-Räumen clears it down to the face along the part's
+        // walls, where Planfräsen finds nothing to face. The top face keeps
+        // Planfräsen (the skin over it).
+        if self.reachable_only {
+            let top = main.iter().chain(&rest_feats).filter_map(|f| f.bounds).map(|b| b.max.z).reduce(f64::max);
+            let under: Vec<FeatureId> = result
+                .operations
+                .iter()
+                .filter(|o| o.kind == OperationKind::FaceMilling && (o.approach.normalize_or_zero().z - 1.0).abs() < 1e-6)
+                .filter_map(|o| main.iter().find(|f| f.id == o.feature_id))
+                .filter(|f| f.kind == crate::cam::feature::FeatureKind::PlanarFace)
+                .filter(|f| top.zip(f.bounds).is_some_and(|(top, b)| b.max.z < top - LATER_FACE_BELOW_TOP_MM))
+                .map(|f| f.id)
+                .collect();
+            if !under.is_empty() {
+                let scope = crate::cam::planning::PlanScope { features: under.clone(), strategy: OperationKind::StockClearing };
+                let feats: Vec<CamFeature> = main.iter().filter(|f| under.contains(&f.id)).cloned().collect();
+                let r = self.plan(&feats, None, Some(&scope), None);
+                if !r.operations.is_empty() {
+                    let cleared: Vec<FeatureId> = r.operations.iter().map(|o| o.feature_id).collect();
+                    result.operations.retain(|o| !(o.kind == OperationKind::FaceMilling && cleared.contains(&o.feature_id)));
+                    result.operations.extend(r.operations);
+                }
+            }
+        }
         // The rests, by the tool they must stay below: a plan of their own
         // with the smaller tools only.
         let mut belows: Vec<f64> = rest.iter().map(|r| r.below).collect();
@@ -2870,7 +2914,7 @@ impl AutoPlanJob {
                 result.excluded += feats.len();
                 continue;
             }
-            let r = self.plan(&feats, Some(&tools), progress);
+            let r = self.plan(&feats, Some(&tools), None, progress);
             for mut op in r.operations {
                 if let Some(of) = group.iter().find(|g| g.id == op.feature_id) {
                     op.rest_of = Some(of.of.clone());
@@ -2893,6 +2937,7 @@ impl AutoPlanJob {
         &mut self,
         features: &[CamFeature],
         tools: Option<&[CuttingToolSpec]>,
+        scope: Option<&crate::cam::planning::PlanScope>,
         progress: Option<&std::sync::atomic::AtomicUsize>,
     ) -> crate::cam::planning::automatic_planner::AutoPlanResult {
         let tools = tools.unwrap_or(&self.tools);
@@ -2906,7 +2951,7 @@ impl AutoPlanJob {
                 setups: &mut self.setups,
                 origin_hint: self.origin_hint,
                 stock: self.stock.as_ref(),
-                scope: None,
+                scope,
                 progress,
                 center_drill: self.center_drill,
                 reachable_only: self.reachable_only,

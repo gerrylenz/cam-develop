@@ -1014,7 +1014,8 @@ fn gallery_plan_bundles_operations_by_tool() {
     // The two slots take different cutters since slot milling uses the next
     // smaller one (2026-12-18): Nutfräsen T9, then T10 with the Senkstufen
     // after it, the helix bore T9 again (bundled within each strategy) — 8.
-    assert_eq!(loads, 8, "{tools:?}");
+    // The ball for the stairs of F12 after the pockets (2026-12-23) — 9.
+    assert_eq!(loads, 9, "{tools:?}");
 }
 
 /// Accepted 2026-12-05: the open sides of the gallery pockets — 35×20 at the

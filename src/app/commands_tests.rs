@@ -3672,7 +3672,9 @@ fn slanted_face_is_milled_in_steps() {
         let face = face_of(&s);
         s.cam_engine.select_feature_only(face.id);
         assert_eq!(run(&mut s, cmd).0, Dispatch::Ran);
-        let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == face.id).cloned().collect();
+        // The steps, and after them (from the auto-plan's stairs rule) at
+        // most a 3D finishing of the face.
+        let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == face.id && o.kind != K::ThreeDFinishing).cloned().collect();
         assert_eq!(ops.len(), 1, "{cmd}: {}", s.status);
         let op = &ops[0];
         assert_eq!(op.kind, K::StepMilling, "{cmd}: {}", s.status);
@@ -3707,6 +3709,50 @@ fn slanted_face_is_milled_in_steps() {
         assert!(levels.iter().any(|z| (*z as f64 / 100.0 - b.min.z).abs() < 0.05), "down to the low edge: {levels:?}");
         assert!(levels.contains(&2200) && levels.contains(&2100), "{levels:?}");
     }
+}
+
+/// 2026-12-23: after the Stufenfräsen of the slanted face the auto-plan
+/// smooths its stairs with a ball (3D-Schlichten) on that face only, down to
+/// its low edge; the tile 3D-Schlichten on the face keeps the steps.
+#[test]
+fn the_stairs_of_a_slanted_face_are_finished() {
+    use crate::cam::OperationKind as K;
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let face = s
+        .cam_engine
+        .features
+        .iter()
+        .find(|f| f.kind == crate::cam::feature::FeatureKind::PlanarFace && (f.dimensions.primary - 22.7).abs() < 0.2)
+        .cloned()
+        .expect("slanted face");
+    let kinds = |s: &AppState| {
+        s.cam_engine.operation_order.iter().filter_map(|id| s.cam_engine.operation(*id)).filter(|o| o.feature_id == face.id).map(|o| o.kind).collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(&s), vec![K::StepMilling, K::ThreeDFinishing], "{}", s.status);
+    let fin = s.cam_engine.operations.iter().find(|o| o.feature_id == face.id && o.kind == K::ThreeDFinishing).unwrap().id;
+    let op = s.cam_engine.operation(fin).unwrap();
+    assert_eq!(s.cam.tools[&op.tool_id.unwrap()].kind, crate::cam::tool::ToolKind::BallMill);
+    assert_ne!(op.feasibility, crate::cam::FeasibilityStatus::Limited, "{:?}", op.strategy_notes);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(fin).unwrap();
+    let tp = s.cam.toolpaths.get(&op.toolpath_id.expect("path")).unwrap();
+    let b = face.bounds.unwrap();
+    let feeds: Vec<_> = tp.points.iter().filter(|p| p.motion != crate::cam::toolpath::MotionType::Rapid).map(|p| p.position).collect();
+    assert!(!feeds.is_empty());
+    // On the face only (the ball's radius around it), not over the part.
+    let r = s.cam.tools[&op.tool_id.unwrap()].diameter * 0.5;
+    let out: Vec<_> = feeds.iter().filter(|p| p.x < b.min.x - r || p.x > b.max.x + r || p.y < b.min.y - r || p.y > b.max.y + r).collect();
+    assert!(out.is_empty(), "off the face at {:?}", out.first());
+    let z_min = feeds.iter().map(|p| p.z).fold(f64::MAX, f64::min);
+    assert!(z_min < b.min.z + 1.0, "down to the low edge: {z_min} · {b:?}");
+    // The tile on the face replaces the finishing, not the steps.
+    s.cam_engine.select_feature_only(face.id);
+    assert_eq!(run(&mut s, "strat.3d").0, Dispatch::Ran);
+    assert_eq!(kinds(&s), vec![K::StepMilling, K::ThreeDFinishing], "{}", s.status);
 }
 
 /// 2026-12-19: without a stock the planning commands are greyed out (auto

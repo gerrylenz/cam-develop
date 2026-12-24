@@ -2446,11 +2446,11 @@ impl CamSession {
             crate::cam::toolpath_gen::rough3d::set_region(job, op.rough_region, part, op.rough_depth);
         }
         // 3D finishing of a free-form feature: only its faces (accepted
-        // 2026-12-08). Face order of the B-Rep = the body's face order.
+        // 2026-12-08); of a planar face (after Stufenfräsen): that face. Face order of the B-Rep = the body's face order.
         if let Some(doc) = doc {
             for job in jobs.iter_mut().filter(|j| {
                 j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
-                    && j.feature.kind == crate::cam::feature::FeatureKind::Freeform
+                    && matches!(j.feature.kind, crate::cam::feature::FeatureKind::Freeform | crate::cam::feature::FeatureKind::PlanarFace)
             }) {
                 let locals: Vec<i32> = doc
                     .bodies

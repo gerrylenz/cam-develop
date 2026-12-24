@@ -384,7 +384,8 @@ mod tests {
         // Taschenfräsen in one operation (no separate finishing): 17.
         // The Ø8 blind hole owns its floor (2026-12-05): no Planfräsen for it — 16.
         // Its flat floor is milled after the drilling (2026-12-08) — 17.
-        assert_eq!(engine.operations.len(), 17);
+        // The stairs of the Stufenfräsen on F12 are finished (2026-12-23) — 18.
+        assert_eq!(engine.operations.len(), 18);
         // M36: Innenkontur 26 is rejected by the engagement guard (its outward
         // offset cut 8 mm into the F10 pocket wall, below the floor) — 22 → 21.
         // M57: no end-mill plunge for the Ø6 bore under the Ø14 step — 20.

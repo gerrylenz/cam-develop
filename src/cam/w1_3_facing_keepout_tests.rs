@@ -389,8 +389,8 @@ mod tests {
             .find(|f| f.kind == FeatureKind::PlanarFace && f.name.ends_with("F10"))
             .expect("F10");
         let ops: Vec<_> = engine.operations.iter().filter(|o| o.feature_id == face.id).collect();
-        assert_eq!(ops.len(), 1, "{:?}", ops.iter().map(|o| o.kind).collect::<Vec<_>>());
-        assert_eq!(ops[0].kind, OperationKind::StepMilling);
+        // And a 3D finishing of its stairs after it (2026-12-23).
+        assert_eq!(ops.iter().map(|o| o.kind).collect::<Vec<_>>(), [OperationKind::StepMilling, OperationKind::ThreeDFinishing]);
         assert!((ops[0].approach - DVec3::Z).length() < 1e-9, "{:?}", ops[0].approach);
     }
 
@@ -409,8 +409,8 @@ mod tests {
         // 28° to the 3-axis spindle: step milled with a vertical spindle
         // (2026-12-18) instead of faced along its normal (export refused),
         // no Stock-Räumen ahead of it.
-        assert_eq!(ops.len(), 1, "{:?}", ops.iter().map(|o| o.kind).collect::<Vec<_>>());
-        assert_eq!(ops[0].kind, OperationKind::StepMilling);
+        // And a 3D finishing of its stairs after it (2026-12-23).
+        assert_eq!(ops.iter().map(|o| o.kind).collect::<Vec<_>>(), [OperationKind::StepMilling, OperationKind::ThreeDFinishing]);
         assert!((ops[0].approach - DVec3::Z).length() < 1e-9, "{:?}", ops[0].approach);
         // M33: +Senkstufe Ø14 rough/finish + its bore (was 19).
         // M36: −Innenkontur 26 (rejected by the engagement guard: wall cut).

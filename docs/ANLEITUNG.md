@@ -869,11 +869,11 @@ einer Opferplatte dürfen die Bahnen ein kleines Stück hineinfahren.
 Der Plan läuft im Hintergrund. Eine Karte zeigt den Fortschritt. Danach
 meldet die Statuszeile zum Beispiel:
 
-> Plan: 17 Operationen · 2 ausgeschlossen · 17 mit Werkzeug · 1 Setups neu ·
+> Plan: 18 Operationen · 2 ausgeschlossen · 18 mit Werkzeug · 1 Setups neu ·
 > 24 Features · 35 Werkzeuge · schräge Fläche(n) Planfläche F12 als
 > Stufenfräsen (Maschine kann nicht schwenken)
 
-Die 17 Operationen stehen im Browser in der Reihenfolge, in der sie laufen:
+Die 18 Operationen stehen im Browser in der Reihenfolge, in der sie laufen:
 
 | Nr. | Operation | Werkzeug |
 |---|---|---|
@@ -883,11 +883,12 @@ Die 17 Operationen stehen im Browser in der Reihenfolge, in der sie laufen:
 | 5–6 | Taschenfräsen der beiden Senkstufen | Schaftfräser Ø8 |
 | 7 | Taschenfräsen der Tasche 50 × 40 × 10 mm mit Insel | Schaftfräser Ø8 |
 | 8–11 | Taschenfräsen der übrigen Taschen und der runden Tasche | Schaftfräser D12 VHM |
-| 12 | Helixbohren der Bohrung Ø10 | Schaftfräser Ø7 |
-| 13 | Bohren Ø8 | Bohrer Ø8 |
-| 14 | Bohrungsgrund des Sacklochs Ø8 plan fräsen | Schaftfräser Ø6 |
-| 15–16 | Bohren der beiden Bohrungen Ø6 | Bohrer Ø6 |
-| 17 | Konturfräsen der Außenkontur | Schaftfräser Ø12 |
+| 12 | 3D-Schlichten der schrägen Fläche F12 | Kugelfräser Ø6 |
+| 13 | Helixbohren der Bohrung Ø10 | Schaftfräser Ø7 |
+| 14 | Bohren Ø8 | Bohrer Ø8 |
+| 15 | Bohrungsgrund des Sacklochs Ø8 plan fräsen | Schaftfräser Ø6 |
+| 16–17 | Bohren der beiden Bohrungen Ø6 | Bohrer Ø6 |
+| 18 | Konturfräsen der Außenkontur | Schaftfräser Ø12 |
 
 Drei Dinge fallen auf:
 
@@ -896,7 +897,9 @@ Drei Dinge fallen auf:
 - Das Sackloch Ø8 soll einen flachen Boden haben. Nach dem Bohren fräst ein
   Schaftfräser die Bohrerspitze plan.
 - Die Fläche F12 ist schräg. Die Maschine kann nicht schwenken. Deshalb
-  fräst der Plan sie in waagerechten Stufen.
+  fräst der Plan sie in waagerechten Stufen. Zwischen den Stufen bleiben
+  kleine Treppen stehen. Ein Kugelfräser fährt sie danach glatt
+  (3D-Schlichten). Er fräst nur auf dieser Fläche.
 
 **Eine Operation ändern:** Doppelklicke die Operation im Browser. Das
 Operationsfenster öffnet sich. Dort änderst du zum Beispiel das Werkzeug,
@@ -912,7 +915,7 @@ oder **Kontur**.
 Klicke im Reiter PLANEN auf **Bahnen** (die erste Kachel). Die Berechnung
 läuft im Hintergrund. Danach meldet die Statuszeile:
 
-> Bahnen erzeugt: 17/17 · 4 × Eingriff größer als geplant
+> Bahnen erzeugt: 18/18 · 4 × Eingriff größer als geplant
 
 Die Bahnen erscheinen farbig in der Ansicht. Der Hinweis „Eingriff größer als
 geplant“ ist eine Warnung. An einigen Stellen nimmt der Fräser mehr Material
@@ -926,7 +929,7 @@ dann den Grund.
 1. Wähle den Reiter **PRÜFEN**.
 2. Klicke auf **Prüfen** (Machbarkeit). Die Statuszeile meldet:
 
-   > Machbarkeit: 16 ok · 1 eingeschränkt · 0 unmöglich
+   > Machbarkeit: 17 ok · 1 eingeschränkt · 0 unmöglich
 
 3. Klicke auf **Befunde**. Das Fenster zeigt, was eingeschränkt ist und
    warum. Hier ist es die Tasche 50 × 40 mm mit ihrer Insel.
@@ -1238,7 +1241,7 @@ Ein Programm für LinuxCNC beginnt so (gekürzt):
 
 ```
 (Teil: feature_gallery.step  Datum: 2026-12-22 22:41)
-( cam-develop program: 17 operations, LinuxCNC )
+( cam-develop program: 18 operations, LinuxCNC )
 (cam-develop section 1: Stufenfraesen )
 G21 (mm)
 G90 (absolute)
