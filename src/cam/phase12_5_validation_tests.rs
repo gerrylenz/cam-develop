@@ -371,11 +371,13 @@ mod tests {
             );
             // pocket_tilt_20: Taschenfräsen roughs and finishes in one
             // operation (floor + wall passes, 35 m feed), so its seek takes
-            // longer than the others'. The time depends on the machine: one
-            // binary took 451-966 ms on a Core Ultra 9 285H (2026-12-22),
-            // depending on load and throttling; multi_orient 276-426 ms. The
-            // limits leave room for that; they catch a gross slowdown only.
-            let limit = if name == "pocket_tilt_20" { 1600.0 } else { 800.0 };
+            // longer than the others'. multi_orient: the 20° tilted path comes
+            // before the one sought (operations go the short way), so the seek
+            // carves it too. The time depends on the machine: 560-620 ms and
+            // 830-900 ms on an idle i7-12700H (2026-12-25), up to 1310 ms
+            // under load. The limits leave room for that; they catch a gross
+            // slowdown only.
+            let limit = if matches!(name, "pocket_tilt_20" | "multi_orient") { 1600.0 } else { 800.0 };
             assert!(
                 off_ms < limit,
                 "{name} seek without demand must stay fast ({off_ms} ms, limit {limit} ms)"
