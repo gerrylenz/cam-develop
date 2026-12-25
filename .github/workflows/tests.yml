@@ -40,11 +40,25 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: OCCT (cached)
-        uses: actions/cache@v4
+      # Restored and saved on its own: a cache saved at the end of the job
+      # would be lost whenever a later step fails (OCCT takes ~40 min).
+      - name: OCCT from the cache
+        id: occt
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/cam-develop/occt-${{ env.OCCT_TAG }}
           key: occt-${{ env.OCCT_TAG }}-${{ runner.os }}-${{ hashFiles('scripts/build-occt.sh') }}
+
+      - name: OCCT
+        if: steps.occt.outputs.cache-hit != 'true'
+        run: OCCT_PREFIX="$HOME/.cache/cam-develop/occt-$OCCT_TAG" bash scripts/build-occt.sh
+
+      - name: OCCT into the cache
+        if: steps.occt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/cam-develop/occt-${{ env.OCCT_TAG }}
+          key: ${{ steps.occt.outputs.cache-primary-key }}
 
       - name: Cargo (cached)
         uses: actions/cache@v4
@@ -59,10 +73,13 @@ jobs:
             cargo-${{ runner.os }}-
 
       - name: Build
+        env:
+          # Plain output: the path of the test binary is read from it.
+          CARGO_TERM_COLOR: never
         run: |
           source scripts/occt-env.sh
           out="$(cargo test --release --no-run 2>&1 | tee /dev/stderr)"
-          bin="$(printf '%s\n' "$out" | sed -n 's/.*Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)"
+          bin="$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g' | sed -n 's/.*Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)"
           test -x "$bin"
           mkdir -p dist
           cp "$bin" dist/cam-develop-tests
