@@ -178,6 +178,37 @@ fn a1_every_body_of_a_multi_body_step_is_the_part() {
     assert!(let_through(&s, &line(dvec3(-10.0, 8.0, 20.0), dvec3(110.0, 8.0, 20.0))));
 }
 
+/// tasche.step is a frame with an opening and a floor plate set flush into
+/// it, two bodies. Their features are found one body at a time: every path
+/// that runs into the other body is refused saying so, and the summary names
+/// the two (2026-12-25; before: only „Bauteilverletzung … 50 mm“). With a
+/// long cutter the frame's pocket runs through the plate's bosses: the same.
+#[test]
+fn a_path_into_a_touching_body_says_the_bodies_touch() {
+    let p = testdata("tasche.step");
+    let long = serde_json::json!({
+        "number": 77, "name": "Schaftfräser D10 lang", "kind": "end_mill", "diameter": 10.0,
+        "flutes": 3, "flute_length": 60.0, "overall_length": 100.0
+    });
+    for extra in [vec![], vec![long]] {
+        let s = plan_with(&p, &extra);
+        let refused: Vec<_> = s
+            .cam_engine
+            .operations
+            .iter()
+            .filter_map(|o| o.strategy_notes.iter().find(|n| n.contains("Bauteilverletzung")).map(|n| (o.name.clone(), n.clone())))
+            .collect();
+        assert!(!refused.is_empty(), "nothing cuts into the part: {:?}", s.status);
+        for (op, n) in &refused {
+            assert!(n.contains("anliegt") && n.contains("im CAD zu einem Körper vereinigen"), "{op}: {n}");
+        }
+        assert!(s.status.contains("Körper berühren sich"), "{}", s.status);
+    }
+    // One body: nothing about touching.
+    let s = plan_with(&testdata("tasche_1.step"), &[]);
+    assert!(!s.status.contains("Körper berühren sich"), "{}", s.status);
+}
+
 /// Deepest cut of the released paths into the box `b` (tip and radius only,
 /// 0.3 mm less all round): independent of the part check.
 pub(super) fn deepest_in_box(s: &AppState, b: (DVec3, DVec3)) -> Option<(String, DVec3)> {

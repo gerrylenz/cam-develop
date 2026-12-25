@@ -2634,6 +2634,14 @@ impl CamSession {
             Ok(c) => (c, None),
             Err(why) => (None, Some(why)),
         };
+        // Part bodies that touch: their features are found one body at a
+        // time, a cut into the neighbour is told as such.
+        let touching = if gouge_checker.is_some() {
+            crate::cam::touching_bodies::TouchingBodies::of_parts(scene, doc)
+        } else {
+            Default::default()
+        };
+        let mut cuts_in_neighbour = 0usize;
         // M48 — the 3D rest volume follows the whole plan (was: only up to the
         // last pocket); Z-axis rest-top queries read its exact Z-dexels.
         let mut plan_rest3d: Option<RestVolume3D> = self.stock.as_ref().map(|stock| {
@@ -3313,7 +3321,13 @@ impl CamSession {
                                 RemovalProfile::from_tool(&job.tool),
                                 job.tool.flute_length,
                             )
-                            .map(|h| h.message_de())
+                            .map(|h| match touching.cut_in_neighbour(job.feature.body_id, h.at) {
+                                Some((other, own)) if h.kind == crate::cam::part_gouge::GougeKind::Cut => {
+                                    cuts_in_neighbour += 1;
+                                    t!("session.cut_in_touching_body", other = other, own = own, gouge = h.message_de())
+                                }
+                                _ => h.message_de(),
+                            })
                         })
                     });
                     // Around a boss: the usual cause is material nobody cleared.
@@ -3804,6 +3818,10 @@ impl CamSession {
         }
         if err > 0 {
             msg.push_str(&t!("session.paths_errors", n = err, e = last_err));
+        }
+        if cuts_in_neighbour > 0 {
+            let pairs: Vec<String> = touching.pairs().into_iter().map(|(a, b)| t!("session.touching_pair", a = a, b = b)).collect();
+            msg.push_str(&t!("session.paths_touching_bodies", pairs = pairs.join(", ")));
         }
         Ok(msg)
     }
