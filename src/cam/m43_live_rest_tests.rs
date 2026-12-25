@@ -433,42 +433,6 @@ fn m47_gallery_plan_has_no_gouge_refusals() {
     assert!(bore.toolpath_id.is_some(), "{:?}", bore.strategy_notes);
 }
 
-/// M49: pocket rough / finish tools are weighed; prints the choices and the
-/// number of tool changes in plan order.
-#[test]
-fn m49_gallery_tool_weighing_report() {
-    let p = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/feature_gallery.step"));
-    let (mut doc, mut scene) = StepImporter::new(OcctKernel::new()).import(p, 0.2).unwrap();
-    let mut engine = CamEngine::new();
-    engine.run_recognition(&mut doc).unwrap();
-    let mut cam = CamSession::new();
-    cam.run_gui_plan_pipeline(&mut engine, &mut scene, doc.bounding_box, true)
-        .unwrap();
-    let order: Vec<_> = if engine.operation_order.is_empty() {
-        engine.operations.iter().map(|o| o.id).collect()
-    } else {
-        engine.operation_order.clone()
-    };
-    let mut changes = 0;
-    let mut last = None;
-    for id in &order {
-        let op = engine.operation(*id).unwrap();
-        if op.toolpath_id.is_none() {
-            continue;
-        }
-        let d = op.tool_id.and_then(|t| cam.tools.get(&t)).map(|t| t.diameter);
-        if last.is_some() && last != op.tool_id {
-            changes += 1;
-        }
-        last = op.tool_id;
-        if op.name.contains("Tasche") || op.name.contains("Senkstufe") {
-            let note = op.strategy_notes.iter().find(|n| n.contains("Werkzeugabwägung")).cloned().unwrap_or_default();
-            eprintln!("M49 {} Ø{:?} | {note}", op.name, d);
-        }
-    }
-    eprintln!("M49 tool changes {changes}");
-}
-
 fn m55_gallery() -> (crate::cad::geometry::CadDocument, crate::scene::scene::Scene, CamEngine, CamSession, Vec<crate::cam::tool::CuttingToolSpec>) {
     let p = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/feature_gallery.step"));
     let (mut doc, mut scene) = StepImporter::new(OcctKernel::new()).import(p, 0.2).unwrap();

@@ -536,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn perf_component_extract() {
+    fn component_cells_are_the_remaining_cells() {
         let finished = Shape::box_from_corners(dvec3(5.0, 5.0, 0.0), dvec3(25.0, 25.0, 10.0));
         let (doc, scene) = import_shape(&finished);
         let stock = stock_aabb(dvec3(0.0, 0.0, 0.0), dvec3(30.0, 30.0, 12.0));
@@ -553,6 +553,12 @@ mod tests {
                 rep.cell_list_bytes
             ),
         );
-        assert!(rep.extract_ms >= 0.0);
+        // The part stands on the stock's floor: one shell of rest around it.
+        assert_eq!(rep.components.len(), 1);
+        let mut cells = rep.components[0].cell_indices.clone();
+        cells.sort_unstable();
+        cells.dedup();
+        assert_eq!(cells.len(), cmp.remaining_material_cells);
+        assert_eq!(rep.components[0].cell_count, cells.len());
     }
 }

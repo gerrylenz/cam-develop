@@ -24,7 +24,6 @@ mod tests {
     use glam::dvec3;
     use std::fs;
     use std::path::PathBuf;
-    use std::time::Instant;
 
     const SEED: u64 = 132_900;
 
@@ -328,61 +327,5 @@ mod tests {
         assert!(md.contains("save_prepared_export"));
         assert!(md.contains("ExportSafetyPermit"));
         write_line("EXPORT_PATH_AUDIT_COPY.md", md);
-    }
-
-    #[test]
-    fn perf() {
-        let mut rows = Vec::new();
-        let t = tool();
-        let p = prep();
-        let v = evaluate_coverage_policy(
-            classical_unrestricted_fixture_entries(&t),
-            CollisionStatus::Clear,
-        );
-        let permit = issue_classical_export_permit(&v, Some(&p)).unwrap();
-        let path = art().join("perf_out.nc");
-        for label in ["classical_eval", "issue_permit", "serialize", "save"] {
-            let mut times = Vec::new();
-            for _ in 0..30 {
-                let t0 = Instant::now();
-                match label {
-                    "classical_eval" => {
-                        let a = ClassicalExportAssessment {
-                            tool: Some(t.clone()),
-                            tool_coverage:
-                                crate::cam::export_safety::ClassicalToolCoverageKind::HeuristicCatalogue,
-                            workpiece_brep_present: true,
-                            machine_table: None,
-                            fixtures: vec![],
-                            collision: None,
-                            machine_axis_ok: true,
-                        };
-                        let _ = evaluate_classical_export_safety(&a);
-                    }
-                    "issue_permit" => {
-                        let _ = issue_classical_export_permit(&v, Some(&p));
-                    }
-                    "serialize" => {
-                        let _ = p.format_gcode();
-                    }
-                    "save" => {
-                        let _ = save_prepared_export(&path, &p, &permit);
-                    }
-                    _ => {}
-                }
-                times.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
-            let avg = times.iter().sum::<f64>() / times.len() as f64;
-            rows.push(format!("{label}: avg_ms={avg:.4}"));
-        }
-        let _ = fs::remove_file(&path);
-        write_line("perf/export_safety_perf.txt", &rows.join("\n"));
-        write_line(
-            "EXPORT_SAFETY_PERFORMANCE.md",
-            &format!(
-                "# Export Safety Performance (13.29)\n\n```\n{}\n```\n",
-                rows.join("\n")
-            ),
-        );
     }
 }

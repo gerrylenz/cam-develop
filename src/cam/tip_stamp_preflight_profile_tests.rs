@@ -287,42 +287,4 @@ mod tests {
             ),
         );
     }
-
-    #[test]
-    fn c_write_audits() {
-        let _ = std::fs::write(
-            art().join("ARCHITECTURE_AUDIT.md"),
-            "# ARCHITECTURE_AUDIT — Phase 13.17\n\n\
-             Preflight: generate → engage-ref (Adaptive) → validate → accessibility → \
-             COW probe → simulate Tip-Stamps → incremental diagnose → gate.\n\n\
-             Occupancy updates: FlatEnd tip stamps via `carve_flat_cylinder` → \
-             `carve_finite_cylinder_segment` (CenterInside, finite cylinder).\n\
-             Rapid: no carve. Shaft/holder: not in carve path.\n\
-             SDF/Octree: not_in_path.\n",
-        );
-        let _ = std::fs::write(
-            art().join("STAMP_AUDIT.md"),
-            "# STAMP_AUDIT — Phase 13.17\n\n\
-             Tip-Stamp = FlatEnd finite cylinder tip→tip−flute·axis, R = tool radius \
-             (CenterInside: cell center test).\n\
-             Feed sampling: step = min(½·cell, max(0.2·R, 0.15)).\n\
-             Per stamp: AABB pad = R+cell_max; skip empty cells; clear on hit.\n\
-             Union of clears is order-independent for final occupied[].\n\
-             Optimization: one `Arc::make_mut` per stamp AABB walk (not per cleared cell).\n\
-             No merging of neighbouring stamps without geometric identity proof.\n",
-        );
-        let _ = std::fs::write(
-            art().join("OCCUPANCY_AUDIT.md"),
-            "# OCCUPANCY_AUDIT — Phase 13.17\n\n\
-             Authoritative: occupied[]. Writes only on COW copy during preflight.\n\
-             make_mut-once changes borrow organisation only — A/B snapshot identical.\n",
-        );
-        let _ = std::fs::write(
-            art().join("OPTIMIZATION.md"),
-            "# OPTIMIZATION — Phase 13.17\n\n\
-             **Implemented:** stamp `Arc::make_mut` once per AABB walk (`set_stamp_make_mut_once`).\n\
-             **Not implemented:** multi-tip batch merge (no identity proof without O(tips×cells) risk).\n\
-             Diagnose reuse from 13.16 retained.\n",
-        );
-    }
 }

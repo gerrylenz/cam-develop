@@ -325,7 +325,7 @@ mod tests {
         cam.show_octree = true;
         assert!(cam.request_octree_async());
         cam.clear_octree_pending();
-        assert!(!cam.octree_lifecycle().is_building() || true);
+        assert!(!cam.octree_lifecycle().is_building());
         // Drain any cancelled result.
         drain_pending(&mut cam, 5_000);
         assert!(

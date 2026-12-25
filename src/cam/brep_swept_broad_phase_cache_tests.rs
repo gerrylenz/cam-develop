@@ -524,20 +524,6 @@ mod tests {
     }
 
     #[test]
-    fn perf_comparison_file() {
-        let before =
-            std::fs::read_to_string(art().join("PROFILE_BEFORE_raw.txt")).unwrap_or_default();
-        let after =
-            std::fs::read_to_string(art().join("PROFILE_AFTER_raw.txt")).unwrap_or_default();
-        let _ = std::fs::write(
-            art().join("PERFORMANCE_COMPARISON.md"),
-            format!(
-                "# PERFORMANCE_COMPARISON\n\n## Before (legacy)\n```\n{before}\n```\n\n## After (optimised)\n```\n{after}\n```\n"
-            ),
-        );
-    }
-
-    #[test]
     fn shape_cache_hits() {
         let _g = OCCT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         set_shape_cache_enabled(true);

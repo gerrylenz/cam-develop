@@ -962,10 +962,23 @@ mod tests {
             min: dvec3(0.0, 0.0, 0.0),
             max: dvec3(1.0, 1.0, 1.0),
         };
-        let _ = resolve_cad_bounds_world(&p, bb, DVec3::ZERO, 1, 1);
-        let _ = resolve_cad_bounds_world(&p, bb, DVec3::ZERO, 1, 1);
+        let moved = Aabb {
+            min: dvec3(5.0, 0.0, 0.0),
+            max: dvec3(6.0, 1.0, 1.0),
+        };
+        let bounds = |b: Aabb, geometry: u64, transform: u64| {
+            let r = resolve_cad_bounds_world(&p, b, DVec3::ZERO, geometry, transform).unwrap();
+            (r.min, r.max)
+        };
+        assert_eq!(bounds(bb, 1, 1), (bb.min, bb.max));
+        // Same key: answered from the cache.
+        assert_eq!(bounds(moved, 1, 1), (bb.min, bb.max), "cache not used");
+        // Another geometry or transform version never gets the old bounds.
+        assert_eq!(bounds(moved, 2, 1), (moved.min, moved.max));
+        assert_eq!(bounds(moved, 1, 2), (moved.min, moved.max));
+        // A new session epoch drops everything cached.
         bump_collision_session_epoch();
-        let _ = resolve_cad_bounds_world(&p, bb, DVec3::ZERO, 1, 1);
+        assert_eq!(bounds(moved, 1, 1), (moved.min, moved.max), "stale bounds");
         write_line(
             "cache_validation.txt",
             "bounding cache hit + epoch invalidate ok",

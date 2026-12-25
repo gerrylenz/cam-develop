@@ -10,11 +10,11 @@ mod tests {
     use crate::cam::heightfield::RemovalProfile;
     use crate::cam::stock::StockBox;
     use crate::cam::threed_finishing::quality::{
-        FinishingQualityInput, SURFACE_NORM_QUALITY_VERSION, assess_finishing_quality,
+        FinishingQualityInput, assess_finishing_quality,
     };
     use crate::cam::threed_finishing::refine::{
         RefineOutcome, RefinementLimits, RegionPlanPriority, adaptive_local_stepover,
-        build_quality_map, compare_regional_quality, extract_refinement_targets,
+        build_quality_map, extract_refinement_targets,
         plan_refinement_targets, quality_report_fingerprint,
     };
     use crate::cam::threed_finishing::surface_domain::{DomainPlanInput, plan_surface_domain};
@@ -342,12 +342,5 @@ mod tests {
                 || sphere.contains("mean"),
             "sphere line missing: {sphere}"
         );
-    }
-
-    #[test]
-    fn regional_gates_unchanged() {
-        // Smoke: planning must not bypass regional compare API.
-        let _ = compare_regional_quality;
-        let _ = SURFACE_NORM_QUALITY_VERSION;
     }
 }

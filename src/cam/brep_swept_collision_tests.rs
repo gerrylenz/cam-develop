@@ -6,7 +6,7 @@ mod tests {
         BrepDistStatus, BrepPointClass, BrepValidation, classify_brep_point, dist_brep_brep,
         validate_brep,
     };
-    use crate::cam::machine::{fixture_cad_from_aabb, machine_table_cad, tisch_brep_path};
+    use crate::cam::machine::{fixture_cad_from_aabb, machine_table_cad, table_step_path, tisch_brep_path};
     use crate::cam::rest_machining::{
         AccessibilityContext, BrepCollisionResult, CollisionStatus, GeometryQuality, ObstacleKind,
         analytic_aabb_distance, assess_swept_assembly_collision, collect_obstacles,
@@ -487,14 +487,16 @@ mod tests {
 
     #[test]
     fn o_step_roundtrip() {
-        let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/tisch.step");
-        if !step.is_file() {
-            write_line("o_step.txt", "SKIP");
-            return;
-        }
+        let step = table_step_path("").expect("table STEP");
+        assert!(step.is_file(), "{} is missing", step.display());
         let out = testdata().join("tisch_roundtrip.brep");
         let _g = OCCT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = std::fs::remove_file(&out);
         step_to_brep_file(&step, &out).expect("step→brep");
+        match validate_brep(&out) {
+            BrepValidation::Ok { solids, faces } => assert!(solids >= 1 && faces >= 6),
+            other => panic!("converted table invalid: {other:?}"),
+        }
         write_line(
             "o_step.txt",
             &format!("ok bytes={}", std::fs::metadata(&out).unwrap().len()),

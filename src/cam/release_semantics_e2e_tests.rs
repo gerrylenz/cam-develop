@@ -4,11 +4,10 @@
 #[cfg(test)]
 mod tests {
     use crate::cam::geometry_coverage_policy::{
-        CoverageVerdict, ReleaseClass, SafetyAssessment, aabb_obstacle_entry,
+        CoverageVerdict, ReleaseClass, aabb_obstacle_entry,
         assert_commit_permitted, assert_gcode_export_permitted, evaluate_coverage_policy,
         release_class_for, tool_assembly_coverage_entry, workpiece_brep_entry,
     };
-    use crate::cam::job_identity::IdentityDigest;
     use crate::cam::rest_machining::accessibility::CollisionStatus;
     use crate::cam::rest_machining::obstacles::GeometryQuality;
     use crate::cam::rest_machining::preflight::RestMachiningPreflightStatus;
@@ -16,7 +15,6 @@ mod tests {
     use crate::scene::object_id::ToolId;
     use std::fs;
     use std::path::PathBuf;
-    use std::time::Instant;
 
     const SEED: u64 = 132_800;
 
@@ -323,86 +321,5 @@ mod tests {
         let st = RestMachiningPreflightStatus::AcceptedLimitedCoverage;
         assert!(assert_commit_permitted(st, Some(&v)).is_ok());
         assert!(assert_gcode_export_permitted(st, Some(&v)).is_err());
-    }
-
-    #[test]
-    fn perf_release_layer() {
-        let mut rows = Vec::new();
-        let t = tool();
-        for label in [
-            "evaluate",
-            "digest",
-            "release_class",
-            "gcode_gate",
-            "commit_gate",
-        ] {
-            let mut times = Vec::new();
-            for _ in 0..40 {
-                let t0 = Instant::now();
-                match label {
-                    "evaluate" => {
-                        let _ = evaluate_coverage_policy(
-                            vec![
-                                tool_assembly_coverage_entry(&t),
-                                workpiece_brep_entry("s", true),
-                            ],
-                            CollisionStatus::Clear,
-                        );
-                    }
-                    "digest" => {
-                        let v = evaluate_coverage_policy(
-                            vec![tool_assembly_coverage_entry(&t)],
-                            CollisionStatus::Clear,
-                        );
-                        let _ = CoverageVerdict::compute_digest(
-                            &v.entries,
-                            v.assessment,
-                            v.collision_status,
-                        );
-                    }
-                    "release_class" => {
-                        let v = evaluate_coverage_policy(
-                            vec![tool_assembly_coverage_entry(&t)],
-                            CollisionStatus::Clear,
-                        );
-                        let _ = v.release_class();
-                    }
-                    "gcode_gate" => {
-                        let v = evaluate_coverage_policy(
-                            vec![tool_assembly_coverage_entry(&t)],
-                            CollisionStatus::Clear,
-                        );
-                        let _ = assert_gcode_export_permitted(
-                            RestMachiningPreflightStatus::AcceptedLimitedCoverage,
-                            Some(&v),
-                        );
-                    }
-                    "commit_gate" => {
-                        let v = evaluate_coverage_policy(
-                            vec![tool_assembly_coverage_entry(&t)],
-                            CollisionStatus::Clear,
-                        );
-                        let _ = assert_commit_permitted(
-                            RestMachiningPreflightStatus::AcceptedLimitedCoverage,
-                            Some(&v),
-                        );
-                    }
-                    _ => {}
-                }
-                times.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
-            let avg = times.iter().sum::<f64>() / times.len() as f64;
-            rows.push(format!("{label}: avg_ms={avg:.4}"));
-        }
-        write_line("perf/release_perf.txt", &rows.join("\n"));
-        write_line(
-            "RELEASE_PERFORMANCE.md",
-            &format!(
-                "# Release-layer Performance (Phase 13.28)\n\nNo extra B-Rep collision — O(entries) only.\n\n```\n{}\n```\n",
-                rows.join("\n")
-            ),
-        );
-        let _ = IdentityDigest::ZERO;
-        let _ = SafetyAssessment::FullyCleared;
     }
 }

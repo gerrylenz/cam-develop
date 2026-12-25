@@ -455,7 +455,23 @@ mod tests {
             20.0,
             step,
         );
-        assert!(plan.envelope_ms >= 0.0);
+        // The report carries what the envelope found, and gaps are a reason to reject.
+        let (env, _) = assess_ballnose_envelope(
+            &boxp,
+            &tp2,
+            &frame,
+            RemovalProfile::BallNose,
+            r,
+            20.0,
+            step,
+            0.18,
+            EnvelopeLimits::default(),
+            true,
+        );
+        assert!(env.n_samples > 0);
+        assert_eq!(plan.envelope_n_uncovered, env.n_uncovered);
+        assert!((plan.envelope_max_residual_mm - env.max_residual_mm).abs() < 1e-12);
+        assert_eq!(plan.reject_reasons.len(), usize::from(env.n_uncovered > 0));
 
         let adv = format!(
             "# Adversarial 14.17\n\n\

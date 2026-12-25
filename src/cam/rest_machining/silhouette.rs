@@ -8,7 +8,6 @@ use crate::cam::rest_machining::components::RestMaterialComponent;
 use crate::cam::rest_volume3d::RestVolume3D;
 use glam::DVec3;
 use std::collections::HashMap;
-use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PocketContourStatus {
@@ -42,7 +41,6 @@ pub struct RestRegion2D {
     pub inners: Vec<Vec<DVec3>>,
     pub status: PocketContourStatus,
     pub notes: Vec<String>,
-    pub extract_ms: f64,
     /// Signed area of outer loop in cut-XY (mm²); sign encodes orientation.
     #[cfg_attr(not(test), allow(dead_code))]
     pub outer_area_mm2: f64,
@@ -62,7 +60,6 @@ pub fn extract_rest_region(
     rest: &RestVolume3D,
     frame: &CutFrame,
 ) -> RestRegion2D {
-    let t0 = Instant::now();
     let mut notes = Vec::new();
     let (mask, x0, y0, mx, my) = column_mask(comp, rest, frame);
     if mx == 0 || my == 0 {
@@ -71,7 +68,6 @@ pub fn extract_rest_region(
             inners: Vec::new(),
             status: PocketContourStatus::PocketGeometryInsufficient,
             notes: vec![t!("rest.silhouette.empty_mask").into()],
-            extract_ms: t0.elapsed().as_secs_f64() * 1000.0,
             outer_area_mm2: 0.0,
             concave: false,
             fill_factor: 0.0,
@@ -94,7 +90,6 @@ pub fn extract_rest_region(
             inners: Vec::new(),
             status: PocketContourStatus::PocketGeometryInsufficient,
             notes: vec![t!("rest.silhouette.no_loops").into()],
-            extract_ms: t0.elapsed().as_secs_f64() * 1000.0,
             outer_area_mm2: 0.0,
             concave: false,
             fill_factor: 0.0,
@@ -168,7 +163,6 @@ pub fn extract_rest_region(
         inners,
         status,
         notes,
-        extract_ms: t0.elapsed().as_secs_f64() * 1000.0,
         outer_area_mm2: outer_area,
         concave,
         fill_factor,

@@ -16,7 +16,6 @@ mod tests {
     use glam::{DMat3, DQuat, DVec3, dvec3};
     use std::fs;
     use std::path::PathBuf;
-    use std::time::Instant;
 
     const SEED: u64 = 132_500;
 
@@ -289,66 +288,6 @@ mod tests {
         assert_ne!(p0, p1);
         let p2 = PreflightFingerprint::compute(job, 0xABC, 3);
         assert_eq!(p0, p2);
-    }
-
-    #[test]
-    fn perf_fingerprints() {
-        let tp = sample_tp();
-        // enlarge path for timing
-        let mut pts = Vec::new();
-        for i in 0..50_000 {
-            pts.push(
-                ToolpathPoint::xyz(dvec3(i as f64 * 0.01, 0.0, 1.0), MotionType::Feed)
-                    .with_rates(Some(200.0), None),
-            );
-        }
-        let big = Toolpath::new(ToolpathId(SEED + 1), "big", pts);
-        let tool = tool();
-        let wcs = WcsFrame::default();
-        let mut rows = Vec::new();
-        for label in ["toolpath", "job", "prepared", "preflight"] {
-            let t0 = Instant::now();
-            match label {
-                "toolpath" => {
-                    let _ = ToolpathFingerprint::compute(&big).unwrap();
-                }
-                "job" => {
-                    let _ = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
-                }
-                "prepared" => {
-                    let prep = PreparedExport::prepare(&big, &wcs).unwrap();
-                    let _ = prep.prepared_export_fingerprint();
-                }
-                "preflight" => {
-                    let job = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
-                    let _ = PreflightFingerprint::compute(job, 1, 1);
-                }
-                _ => {}
-            }
-            let ms = t0.elapsed().as_secs_f64() * 1000.0;
-            rows.push(format!(
-                "{label}: n={} ms={ms:.3}",
-                big.points.len()
-            ));
-        }
-        // also time full prepare+seal
-        let t0 = Instant::now();
-        let mut prep = PreparedExport::prepare(&big, &wcs).unwrap();
-        prep.validate_roundtrip().unwrap();
-        let seal_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        rows.push(format!("prepare+seal: ms={seal_ms:.3}"));
-        write_line("perf/fingerprint_perf.txt", &rows.join("\n"));
-        write_line(
-            "CAM_JOB_FINGERPRINT_PERFORMANCE.md",
-            &format!(
-                "# CAM Job Fingerprint Performance\n\n\
-                 Vergleich Phase 13.24: Identity-Hashes O(n) ohne Extra-Geometriekopie.\n\n\
-                 ## Messung (50 000 Punkte, Release)\n\n```\n{}\n```\n\n\
-                 Siegelkosten (`prepare+seal`) entsprechen Phase 13.24; Stale-/Commit-FP ≪ Kollision/Sim.\n",
-                rows.join("\n")
-            ),
-        );
-        let _ = tp;
     }
 
     #[test]

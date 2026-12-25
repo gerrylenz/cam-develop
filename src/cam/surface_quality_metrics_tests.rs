@@ -793,6 +793,14 @@ mod tests {
                 sn.uncertain_area_estimate_mm2
             ),
         );
-        assert!(sn.timings_ms.total_ms >= 0.0);
+        // What the panel shows must be numbers that fit each other.
+        for v in [sn.max_scallop_mm, sn.area_weighted_mean_mm, sn.area_weighted_rms_mm, sn.uncertain_area_estimate_mm2] {
+            assert!(v.is_finite() && v >= 0.0, "{v}");
+        }
+        assert!(sn.machinable_ref_area_mm2 > 0.0);
+        assert!(sn.area_weighted_mean_mm <= sn.area_weighted_rms_mm + 1e-9);
+        assert!(sn.area_weighted_rms_mm <= sn.max_scallop_mm + 1e-9);
+        assert!(sn.largest_error_region_area_mm2 <= sn.scallop_exceeded_area_estimate + 1e-9);
+        assert!((0.0..=1.0).contains(&sn.exceeded_area_fraction));
     }
 }

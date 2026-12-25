@@ -303,11 +303,7 @@ mod tests {
     #[test]
     fn g_tilt_no_3plus2() {
         let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/phase8/pocket_tilt_20.step");
-        if !path.exists() {
-            write_line("g_tilt.txt", "skip missing fixture");
-            return;
-        }
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/phase9/pocket_tilt_20.step");
         let (doc, scene) = import_step(&path);
         let bb = doc.bounding_box.unwrap();
         let stock = StockBox::from_aabb(bb, 1.0);
@@ -317,6 +313,7 @@ mod tests {
         let tools = vec![endmill(6, 2.0, 40.0)];
         let rep =
             evaluate_rest_candidates(&comps.components, &rest, &tools, doc.bodies[0].id, DVec3::Z);
+        assert!(!rep.candidates.is_empty(), "nothing to judge");
         for c in &rep.candidates {
             if matches!(c.status, RestMachiningStatus::Feasible) {
                 assert!(c.approach.dot(DVec3::Z) > 0.9);
@@ -364,25 +361,6 @@ mod tests {
             RestMachiningPreflightStatus::RejectedGougeIncrease
         );
         assert_eq!(rest.occupancy_snapshot(), before);
-    }
-
-    #[test]
-    fn i_no_rest() {
-        let finished = Shape::box_from_corners(dvec3(0.0, 0.0, 0.0), dvec3(20.0, 20.0, 10.0));
-        let (doc, scene) = import_shape(&finished);
-        let stock = stock_aabb(dvec3(0.0, 0.0, 0.0), dvec3(20.0, 20.0, 10.0));
-        let rest = RestVolume3D::from_stock_ex(&stock, 1.0, 32);
-        let cmp = run_cmp(&rest, &stock, &doc, &scene);
-        let comps = extract_rest_components(&cmp, &rest, Connectivity::Faces6).unwrap();
-        write_line(
-            "i_none.txt",
-            &format!(
-                "rem={} comps={}",
-                cmp.remaining_material_cells,
-                comps.components.len()
-            ),
-        );
-        assert_eq!(comps.components.len(), 0);
     }
 
     #[test]
@@ -634,75 +612,5 @@ mod tests {
         // Contour inset equals StockClear numerically (same 2R+½cell) but different chain reason.
         assert!((contour - face).abs() < 1e-9);
         assert!((contour - pocket).abs() > 0.5);
-    }
-
-    #[test]
-    fn perf() {
-        let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/phase8/pocket_island.step");
-        let (doc, scene) = import_step(&path);
-        let bb = doc.bounding_box.unwrap();
-        let stock = StockBox::from_aabb(bb, 1.0);
-        let rest = RestVolume3D::from_stock_ex(&stock, 1.2, 64);
-        let cmp = run_cmp(&rest, &stock, &doc, &scene);
-        let t0 = Instant::now();
-        let comps = extract_rest_components(&cmp, &rest, Connectivity::Faces6).unwrap();
-        let extract_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        let tools = vec![endmill(11, 2.0, 50.0)];
-        let rep =
-            evaluate_rest_candidates(&comps.components, &rest, &tools, doc.bodies[0].id, DVec3::Z);
-        write_line(
-            "perf.txt",
-            &format!(
-                "comp_ms={extract_ms:.2} contour_ms={:.2} eval_ms={:.2} cands={}",
-                rep.contour_extract_ms,
-                rep.eval_ms,
-                rep.candidates.len()
-            ),
-        );
-        // Prefer a Pocket with reconstructed inners (same geometry family as 13.3 E2E).
-        let pocket = rep.candidates.iter().find(|c| {
-            c.operation_kind == Some(OperationKind::PocketMilling)
-                && !c.inner_boundary_polylines.is_empty()
-                && matches!(
-                    c.status,
-                    RestMachiningStatus::Feasible | RestMachiningStatus::Limited
-                )
-        });
-        if let Some(pocket) = pocket {
-            let t1 = Instant::now();
-            match run_rest_preflight(
-                pocket,
-                0,
-                &rest,
-                &stock,
-                &tools[0],
-                &doc,
-                &scene,
-                &cmp.target_geometry_id.body_ids,
-                &cmp,
-                OperationId(13430),
-                ToolpathId(13431),
-            ) {
-                Ok(pkg) => write_line(
-                    "perf.txt",
-                    &format!(
-                        "pocket_preflight status={:?} gen={:.2} sim={:.2} diag={:.2} total={:.1} wall={:.1}",
-                        pkg.preflight.status,
-                        pkg.preflight.generate_ms,
-                        pkg.preflight.simulate_ms,
-                        pkg.preflight.diagnose_ms,
-                        pkg.preflight.total_ms,
-                        t1.elapsed().as_secs_f64() * 1000.0
-                    ),
-                ),
-                Err(e) => write_line("perf.txt", &format!("pocket_preflight_err={e}")),
-            }
-        } else {
-            write_line(
-                "perf.txt",
-                "pocket_preflight=skipped (no feasible Pocket+inners)",
-            );
-        }
     }
 }

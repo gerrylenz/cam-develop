@@ -301,40 +301,4 @@ mod tests {
             ),
         );
     }
-
-    #[test]
-    fn c_docs() {
-        // Do not clobber fuller hand-written artefacts if already present.
-        for (name, body) in [
-            (
-                "STAMP_GEOMETRY.md",
-                "# STAMP_GEOMETRY — Phase 13.18\n\n\
-                 FlatEnd: finite cylinder tip→tip−flute·Â, CenterInside on cell centres.\n\
-                 Predicate: `point_in_finite_cylinder` (`rest_volume3d.rs`).\n\
-                 Legacy search pad: R+cell_max. Tight: R+1e-9 (centres ⊆ segment⊕ball).\n\
-                 Z-aligned: XY circle scanline on centres; still runs exact predicate.\n\
-                 See full audit in this file if expanded by the phase run.\n",
-            ),
-            (
-                "CANDIDATE_GENERATION.md",
-                "# CANDIDATE_GENERATION — Phase 13.18\n\n\
-                 Proof: centre ∈ cylinder ⇒ centre ∈ AABB(a,b) expanded by R.\n\
-                 `cell_range_for_aabb` inclusive + monotonic ⇒ no missed centres.\n\
-                 Z-scan: omit iy/ix only when centre radial² > R²(+ulp).\n\
-                 Flag: `set_stamp_tight_candidates`.\n",
-            ),
-            (
-                "ARCHITECTURE_AUDIT.md",
-                "# ARCHITECTURE_AUDIT — Phase 13.18\n\n\
-                 Only candidate generation for FlatEnd finite-cylinder stamps changed.\n\
-                 Engage decision unchanged. Diagnose 13.16 unchanged. SDF/Octree not_in_path.\n",
-            ),
-        ] {
-            let p = art().join(name);
-            if p.exists() {
-                continue;
-            }
-            let _ = std::fs::write(p, body);
-        }
-    }
 }

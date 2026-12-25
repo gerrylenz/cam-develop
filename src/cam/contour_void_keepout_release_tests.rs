@@ -97,44 +97,6 @@ mod tests {
     }
 
     #[test]
-    fn architecture_audit_root_cause() {
-        let dir = out_dir();
-        let md = r#"# Phase 14.25 – Root Cause & Architektur-Audit (Contour Void)
-
-## Root Cause
-
-In `CamEngine::toolpath_jobs` (Phase 14.21) wurde `facing_inner_void_mask` **nur** für
-`OperationKind::FaceMilling` gesetzt. Contour/Pocket erhielten `inner_void_mask = []`.
-
-`keepouts_xy_frame` behandelt leere Masken fail-closed: **jeder** innere Kreis wird
-Keep-out (zusätzlich zu `job.islands`). Dadurch bleiben bestätigte Bohrungsmündungen
-beim Contourfräsen Werkzeug-Ausschlusszonen → unnötige Umfahrungen / Safe-Z, obwohl
-die Querschnitte freie Hohlräume sind.
-
-## Datenfluss
-
-1. Innere Face-Grenzen: Feature Recognition → `CamFeature.inner_boundary_polylines`
-2. Bohrungen: `FeatureKind::Hole` (+ `hole_kind`, `hole_steps`)
-3. Klassifikation: `classify_facing_inner` / `hole_match_radii` / `match_hole_circle`
-4. FaceMilling-Void: `facing_inner_void_mask` → Job.inner_void_mask (unverändert)
-5. Contour-Void (neu): `contour_inner_void_mask(tool_d, depth)` → Job.inner_void_mask
-6. Keepouts: `keepouts_xy_frame` skippt `inner_void_mask[i]==true`; Inseln bleiben
-7. Contour-Pfad: `contour_pass` + `validate_toolpath_keepouts`
-8. Werkzeugradius: einmal in `keepout_clearance_mm` = tool_r + 0.75; Contour-Freigabe
-   verlangt mouth/step free_r ≥ tool_r + **dieselbe** 0.75-Marge
-
-## Nicht geändert
-
-FaceMilling-Maske, Accept-Gate, quality.surface_norm.v2, Occupancy, Pocket fail-closed.
-"#;
-        let _ = fs::write(dir.join("audit/ARCHITECTURE.md"), md);
-        let _ = fs::write(
-            dir.join("audit/ROOT_CAUSE.md"),
-            "engine void_mask FaceMilling-only → Contour keepouts on holes\n",
-        );
-    }
-
-    #[test]
     fn contour_vs_face_and_tool_radius_gate() {
         let dir = out_dir();
         let mouth = circle_poly(dvec3(0.0, 0.0, 10.0), 8.0, 32); // Ø16

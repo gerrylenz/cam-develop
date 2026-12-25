@@ -122,16 +122,6 @@ mod tests {
     static OCCT_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
-    fn a_inventory_apis() {
-        write_line(
-            "inventory.txt",
-            "reuse: RemainingMaterial → extract_rest_region → evaluate_contour \
-             (parallel inset) → contour_pass → run_rest_preflight → commit_rest_preflight",
-        );
-        write_ppm("a_inv.ppm", (60, 90, 70));
-    }
-
-    #[test]
     fn b_parallel_offset_not_centroid() {
         let frame = CutFrame::from_approach(dvec3(0.0, 0.0, 0.0), DVec3::Z);
         let outer = vec![

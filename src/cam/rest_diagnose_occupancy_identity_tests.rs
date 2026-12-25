@@ -332,42 +332,4 @@ mod tests {
         );
         set_incremental_diagnose(true);
     }
-
-    #[test]
-    fn c_write_audits() {
-        let _ = std::fs::write(
-            art().join("OCCUPANCY_AUDIT.md"),
-            "# OCCUPANCY_AUDIT — Phase 13.16\n\n\
-             Sim: `apply_toolpath_append` → lokale AABB Tip-Stamps (Cutting only).\n\
-             Source Occupancy unverändert; Mutation nur auf COW-Kopie.\n\
-             SDF/Octree: **not_in_path**.\n\
-             Inkrementelle Sim-Hülle: bereits lokal; keine weitere Verkleinerung ohne Beweis.\n",
-        );
-        let _ = std::fs::write(
-            art().join("SIMULATION_AUDIT.md"),
-            "# SIMULATION_AUDIT — Phase 13.16\n\n\
-             FlatEnd flute capped to ½·cell_z (`rest_simulation_flute_mm`).\n\
-             Tip sampling step ≤ ½·cell. Overlapping AABB walks — correct, redundant work OK.\n\
-             Engage-Carve (Adaptive) ist separat und nicht bit-identisch zur Sim-Flute.\n\
-             Optimierung Schwerpunkt: Diagnose-Reuse, nicht Stamp-Semantik ändern.\n",
-        );
-        let _ = std::fs::write(
-            art().join("OPTIMIZATION.md"),
-            "# OPTIMIZATION — Phase 13.16\n\n\
-             **Inkrementelle RestMaterialComparison** (Default on):\n\
-             - B-Rep aus Prior-Klassen rekonstruiert (`brep_class_implied_by_deviation`)\n\
-             - Exterior-Insufficient aus Prior\n\
-             - Zelllokale `classify_cell` mit neuer Occupancy\n\n\
-             Invariant: `cell_classes` und Occupancy bit-identisch zu Full-Diagnose.\n\
-             SDF/Octree unberührt (`not_in_path`).\n",
-        );
-        let _ = std::fs::write(
-            art().join("PERFORMANCE_BASELINE.md"),
-            "# PERFORMANCE_BASELINE — Phase 13.16\n\n\
-             13.15 GUI: Preflight 33366 ms · subdiv 0.\n\
-             13.14.3 GUI: 47166 ms · subdiv 5.37e6.\n\
-             Kosten nach 13.15: Simulation + Diagnose + Accessibility.\n\
-             Messwerte: `logs/ab_preflight.txt`, GUI sync.\n",
-        );
-    }
 }

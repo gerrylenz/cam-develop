@@ -373,34 +373,4 @@ mod tests {
             "analytic path must be faster on GUI-like context"
         );
     }
-
-    #[test]
-    fn c_docs_stubs() {
-        for (name, body) in [
-            (
-                "GUI_PIPELINE_AUDIT.md",
-                "# GUI_PIPELINE_AUDIT — Phase 13.19\n\n\
-                 Path: application `--demo-rest-adaptive` → `preflight_rest_candidate` → \
-                 `run_rest_preflight_ex`.\n\
-                 Exclusive stages in `RestPreflightVolumeMetrics` (Phase 13.19).\n",
-            ),
-            (
-                "ENGAGE_AUDIT.md",
-                "# ENGAGE_AUDIT — Phase 13.19\n\n\
-                 `independent_engage_crescent_along_tips` sequential FlatEnd carve + samples.\n\
-                 Timed as `stage_engage_gate_ms` (nested `engage_ref_ms`).\n",
-            ),
-            (
-                "SIMULATION_AUDIT.md",
-                "# SIMULATION_AUDIT — Phase 13.19\n\n\
-                 Phase 13.18 tight pad + Z-scanline unchanged.\n\
-                 Timed as `stage_simulate_ms` / nested `sim_carve_geom_ms`.\n",
-            ),
-        ] {
-            let p = art().join(name);
-            if !p.exists() {
-                let _ = std::fs::write(p, body);
-            }
-        }
-    }
 }

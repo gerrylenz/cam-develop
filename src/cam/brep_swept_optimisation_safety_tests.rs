@@ -409,11 +409,13 @@ mod tests {
         let s2 = brep_cache_stats();
         assert_eq!(r1.result, r2.result);
         assert!(s2.hits >= s1.hits);
-        // Different tol → distinct query key (must not silently reuse).
-        let r3 = classify_cylinder_vs_brep(&p, dvec3(-4.0, 3.0, 0.0), DVec3::Z, 1.0, 4.0, 0.25);
-        assert!(
-            !matches!(r3.result, BrepCollisionResult::Clear) || r3.distance_mm.is_some() || true
-        );
+        // The gap is 3 mm: clear at a small contact tolerance, a hit at 4 mm. A cached
+        // Clear reused for the wider tolerance would be a missed collision.
+        assert_eq!(r1.result, BrepCollisionResult::Clear);
+        let r3 = classify_cylinder_vs_brep(&p, dvec3(-4.0, 3.0, 0.0), DVec3::Z, 1.0, 4.0, 4.0);
+        assert_eq!(r3.result, BrepCollisionResult::Collision);
+        let gap = r3.distance_mm.expect("distance");
+        assert!((gap - 3.0).abs() < 1e-6, "gap {gap}");
         bump_collision_session_epoch();
         let r4 = classify_cylinder_vs_brep(&p, dvec3(-4.0, 3.0, 0.0), DVec3::Z, 1.0, 4.0, 1e-3);
         assert_eq!(r4.result, r1.result);
@@ -462,7 +464,7 @@ mod tests {
                 r
             );
             let cls = classify_brep_point(p, dvec3(0.0, 0.0, 0.0), 1e-7);
-            assert!(matches!(cls, BrepPointClass::Unknown) || true, "{cls:?}");
+            assert_eq!(cls, BrepPointClass::Unknown, "{p:?}");
         }
         write_line("errors.txt", "empty+junk → never Clear");
         write_ppm("e_errors.ppm", (140, 40, 40));

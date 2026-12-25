@@ -412,19 +412,6 @@ mod tests {
         );
     }
 
-    /// F4 — Island (MaterialIsland) under target_z released.
-    #[test]
-    fn f4_island_below_released() {
-        // Same geometry path as F1 (below-plane matched boss → MaterialIsland).
-        f1_boss_below_target_z_released();
-    }
-
-    /// F5 — Island above → keepout (same as F2 raised).
-    #[test]
-    fn f5_island_above_keepout() {
-        f2_boss_above_target_z_keepout();
-    }
-
     /// F6 — Pocket floor deep below: opening is void-skip (no island); facing depth only.
     #[test]
     fn f6_pocket_floor_deep_below() {

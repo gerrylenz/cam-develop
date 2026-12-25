@@ -39,59 +39,6 @@ mod tests {
     }
 
     #[test]
-    fn architecture_audit() {
-        let dir = out_dir();
-        let md = r#"# Phase 14.23 – GUI-/Viewport-Architektur-Audit
-
-## Render-Pipeline (STEP)
-
-| Stufe | Modul | Rolle |
-|---|---|---|
-| Import | `cad/step_importer.rs` + OCCT-Worker | Tessellation → Scene-Meshes |
-| GPU | `renderer/gpu.rs` | wgpu Mesh-Pass (Depth + Color) |
-| Viewport | `viewport/viewport.rs` | egui-Region + Camera; ruft GPU + Overlays |
-
-## Werkzeugbahn → Overlay
-
-| Stufe | Modul | Rolle |
-|---|---|---|
-| Erzeugung | `CamEngine::toolpath_jobs` → `toolpath_gen::generate` | autoritative Punkte inkl. `MotionType` |
-| Session | `cam/session.rs` | speichert Toolpaths; keine Neuklassifikation |
-| Overlay | `viewport/overlays.rs::draw_toolpath` | Feed orange/dick, Rapid cyan/dünn |
-| Toggle | `viewport.show_toolpaths` (Toolbar) | Ein-/Ausblenden ohne Recompute |
-
-## Feed vs Rapid
-
-- Farbe: Feed ≈ orange `(255,140,40)`, Rapid ≈ cyan `(40,180,220)`
-- Linienstärke: Feed 2.0, Rapid 1.2
-- Quelle: `ToolpathPoint.motion` aus CAM — Renderer berechnet MotionType **nicht** neu
-
-## Keepouts / Islands
-
-- Autoritative Keepouts: `keepouts_xy_frame` / `IslandObstacle` am Job
-- **Viewport:** kein dediziertes Keepout-Overlay (Stand Phase 14.23)
-- Boss-Hindernis sichtbar über STEP-Mesh + Werkzeugbahn-Abstand (Feed meidet Hub)
-- Void-Klassifikation (`FacingInnerClass`) wird **nicht** im Renderer wiederholt
-
-## Werkzeugvorschau
-
-- `draw_tool_cylinder` aus Playback-Pose + `CuttingToolSpec` (Durchmesser/Flöte aus Session)
-
-## Screenshot-Automation
-
-- egui `ViewportCommand::Screenshot` (`pending_gui_screenshot`)
-- CLI: `--open` / `--auto-plan` / `--select-ops` / `--camera-view` / `--auto-exit-ms` / `--seek-playback`
-- Extern: `spectacle` Fenster-/Root-Capture (`scripts/phase14_23_shots.sh`)
-
-## Sicherheitsregeln (unverändert)
-
-Keine Occupancy-/RestVolume-/Accept-Gate-/Klassifikations-Änderung in der GUI.
-Toggle von Overlays erzeugt keine neuen Toolpaths und ändert keine Occupancy.
-"#;
-        let _ = fs::write(dir.join("audit/ARCHITECTURE_GUI.md"), md);
-    }
-
-    #[test]
     fn bolted_flange_display_consistency() {
         let dir = out_dir();
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/bolted_flange.step");
@@ -317,21 +264,5 @@ Toggle von Overlays erzeugt keine neuen Toolpaths und ändert keine Occupancy.
             kos.len()
         );
         let _ = fs::write(dir.join("visual/CHECKLIST.md"), checklist);
-    }
-
-    #[test]
-    fn overlay_motion_colors_documented() {
-        let dir = out_dir();
-        // Document authoritative overlay palette (must match overlays.rs)
-        let md = "# Overlay motion palette (viewport/overlays.rs)\n\n\
-                  | Motion | RGB | Width |\n\
-                  |---|---|---|\n\
-                  | Feed (unselected) | 255,140,40 | 2.0 |\n\
-                  | Rapid (unselected) | 40,180,220 | 1.2 |\n\
-                  | Feed (selected) | 255,180,40 | 2.0 |\n\
-                  | Rapid (selected) | 80,220,255 | 1.2 |\n\
-                  \n\
-                  Source of truth: `ToolpathPoint.motion` — no renderer reclassification.\n";
-        let _ = fs::write(dir.join("audit/OVERLAY_PALETTE.md"), md);
     }
 }

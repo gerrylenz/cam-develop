@@ -6,14 +6,13 @@ mod tests {
         CoverageVerdict, SafetyAssessment, aabb_obstacle_entry, evaluate_coverage_policy,
         tool_assembly_coverage_entry, workpiece_brep_entry,
     };
-    use crate::cam::job_identity::{GeometryCoverage, IdentityDigest};
+    use crate::cam::job_identity::GeometryCoverage;
     use crate::cam::rest_machining::accessibility::CollisionStatus;
     use crate::cam::rest_machining::obstacles::GeometryQuality;
     use crate::cam::tool::{CuttingToolSpec, ToolKind};
     use crate::scene::object_id::ToolId;
     use std::fs;
     use std::path::PathBuf;
-    use std::time::Instant;
 
     const SEED: u64 = 132_700;
 
@@ -209,59 +208,5 @@ mod tests {
                 v.assessment.allows_unrestricted_accept()
             ),
         );
-    }
-
-    #[test]
-    fn perf_coverage() {
-        let mut rows = Vec::new();
-        let t = tool();
-        for label in ["tool_entry", "aabb_entry", "evaluate", "digest"] {
-            let mut times = Vec::new();
-            for _ in 0..20 {
-                let t0 = Instant::now();
-                match label {
-                    "tool_entry" => {
-                        let _ = tool_assembly_coverage_entry(&t);
-                    }
-                    "aabb_entry" => {
-                        let _ = aabb_obstacle_entry("f", "Fixture", true, false, None);
-                    }
-                    "evaluate" => {
-                        let _ = evaluate_coverage_policy(
-                            vec![
-                                tool_assembly_coverage_entry(&t),
-                                workpiece_brep_entry("s", true),
-                                aabb_obstacle_entry("f", "Fixture", true, false, None),
-                            ],
-                            CollisionStatus::Clear,
-                        );
-                    }
-                    "digest" => {
-                        let v = evaluate_coverage_policy(
-                            vec![tool_assembly_coverage_entry(&t)],
-                            CollisionStatus::Clear,
-                        );
-                        let _ = CoverageVerdict::compute_digest(
-                            &v.entries,
-                            v.assessment,
-                            v.collision_status,
-                        );
-                    }
-                    _ => {}
-                }
-                times.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
-            let avg = times.iter().sum::<f64>() / times.len() as f64;
-            rows.push(format!("{label}: avg_ms={avg:.4}"));
-        }
-        write_line("perf/coverage_perf.txt", &rows.join("\n"));
-        write_line(
-            "COVERAGE_PERFORMANCE.md",
-            &format!(
-                "# Coverage Performance (Phase 13.27)\n\nvs 13.26: Coverage evaluation is O(entries), no B-Rep re-serialization.\n\n```\n{}\n```\n",
-                rows.join("\n")
-            ),
-        );
-        let _ = IdentityDigest::ZERO;
     }
 }

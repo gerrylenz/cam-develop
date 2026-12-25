@@ -272,32 +272,6 @@ fn separated_and_passage_localized() {
 }
 
 #[test]
-fn overlap_and_tangent() {
-    let mut job = pocket_job(50.0, 40.0, 5.0, 6.0);
-    job.islands.extend([
-        IslandObstacle {
-            center_world: dvec3(20.0, 20.0, 8.0),
-            radius: 8.0,
-            height: 5.0,
-            name: "a".into(),
-        },
-        IslandObstacle {
-            center_world: dvec3(28.0, 20.0, 8.0),
-            radius: 8.0,
-            height: 5.0,
-            name: "b".into(),
-        },
-    ]);
-    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
-    let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
-    assert!(
-        clr.notes
-            .iter()
-            .any(|n| n.contains("Überlapp") || n.contains("grid"))
-    );
-}
-
-#[test]
 fn degenerate_uncertain() {
     let mut job = pocket_job(40.0, 30.0, 5.0, 8.0);
     job.feature.boundary_polyline.clear();

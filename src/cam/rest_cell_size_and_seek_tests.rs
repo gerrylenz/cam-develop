@@ -241,68 +241,6 @@ mod tests {
         assert!(rows >= 12, "expected ≥12 cell×fixture rows, got {rows}");
     }
 
-    #[test]
-    fn empty_stock_multires_plan_rect_circle() {
-        let _ = std::fs::remove_file(out_dir().join("empty_stock.txt"));
-        for (name, step) in [
-            ("plan_rect", phase8().join("plan_rect.step")),
-            ("plan_circle", phase8().join("plan_circle.step")),
-        ] {
-            let mut class_notes = Vec::new();
-            for &cell in &[2.5_f64, 1.25, 0.625] {
-                let (mut cam, engine, mut scene) = run_pipeline(&step, cell);
-                activate_end(&mut cam, &engine, 1.0);
-                let _ = cam.rebuild_rest_material_profiled(&mut scene, true);
-                let r3 = cam.rest3d.as_ref().unwrap();
-                let empty = r3.occupied_count() == 0;
-                let kind = classify_rest_volume(Some(r3));
-                // Classification (not "geometrically exact"):
-                // 1) discrete empty if occupied==0
-                // 2) residual possible below cell if empty at coarse but not fine
-                class_notes.push((cell, empty, r3.remaining_volume_mm3(), kind));
-                write_line(
-                    "empty_stock.txt",
-                    &format!(
-                        "{name} cell={cell} empty={empty} remain_mm3={:.1} kind={:?} \
-                         virgin={:.1} grid={}x{}x{}",
-                        r3.remaining_volume_mm3(),
-                        kind,
-                        r3.virgin_volume_mm3(),
-                        r3.nx,
-                        r3.ny,
-                        r3.nz
-                    ),
-                );
-            }
-            let empty_all = class_notes.iter().all(|(_, e, _, _)| *e);
-            let empty_coarse_only = class_notes[0].1 && !class_notes[2].1;
-            write_line(
-                "empty_stock.txt",
-                &format!(
-                    "{name} discrete_empty_all_resolutions={empty_all} \
-                     coarse_empty_fine_residual={empty_coarse_only} \
-                     note=occupancy_self_consistency_only_not_geometric_exact"
-                ),
-            );
-            if empty_all {
-                write_line(
-                    "empty_stock.txt",
-                    &format!("{name} class=1_discrete_fully_cleared_at_all_tested_cells"),
-                );
-            } else if empty_coarse_only {
-                write_line(
-                    "empty_stock.txt",
-                    &format!("{name} class=2_residual_below_coarse_raster"),
-                );
-            } else {
-                write_line(
-                    "empty_stock.txt",
-                    &format!("{name} class=mixed_or_never_fully_empty"),
-                );
-            }
-        }
-    }
-
     // ── B) Independent references ───────────────────────────────────────────
 
     #[test]

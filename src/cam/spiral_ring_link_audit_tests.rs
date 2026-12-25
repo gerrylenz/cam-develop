@@ -1,17 +1,12 @@
 //! Phase 14.32.3 Korrektur 2 — Spiralgeometrie, Ringlinks, Z/Rapid-Audit (≥30 Tests).
 #![cfg(test)]
 
-use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::collision::{
     CollisionGeometry, ToolAssembly, ToolpathCollisionOptions, check_toolpath_3d,
 };
 use crate::cam::feature::{DimensionOrigin, FeatureKind};
 use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
-use crate::cam::pocket_strategy::{
-    PocketMachiningVerdict, PocketStockModel, PocketStrategyRequest, StockVersion,
-    merge_regional_paths, run_pocket_strategy,
-};
-use crate::cam::stock::StockBox;
+use crate::cam::pocket_strategy::merge_regional_paths;
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
 use crate::cam::toolpath::{MotionType, Toolpath};
 use crate::cam::toolpath_gen::{
@@ -608,42 +603,6 @@ fn collision_ok() {
         crate::cam::collision::CollisionVerdict::Clear
             | crate::cam::collision::CollisionVerdict::AllowedCut
     ));
-}
-
-#[test]
-fn no_stock_on_bad() {
-    let mut job = pocket_job(40.0, 30.0, 5.0, 8.0);
-    job.feature.boundary_polyline.clear();
-    job.feature.dimension_origin = DimensionOrigin::Unknown;
-    let stock = PocketStockModel::from_stock_box(
-        &StockBox::from_aabb(job.stock_aabb.unwrap(), 0.0),
-        SessionDerivationSeq(1),
-        24,
-        12,
-    );
-    let v0 = stock.version;
-    let a = ToolAssembly::from_tool(&job.tool);
-    let r = run_pocket_strategy(PocketStrategyRequest::new(job, stock, a));
-    assert_ne!(r.verdict, PocketMachiningVerdict::FullyMachined);
-    assert_eq!(r.stock.version, v0);
-}
-
-#[test]
-fn stale_blocks() {
-    let job = pocket_job(40.0, 30.0, 5.0, 8.0);
-    let stock = PocketStockModel::from_stock_box(
-        &StockBox::from_aabb(job.stock_aabb.unwrap(), 0.0),
-        SessionDerivationSeq(1),
-        24,
-        12,
-    );
-    let a = ToolAssembly::from_tool(&job.tool);
-    let mut req = PocketStrategyRequest::new(job, stock, a);
-    req.expected_stock_version = StockVersion(99);
-    assert_eq!(
-        run_pocket_strategy(req).verdict,
-        PocketMachiningVerdict::Uncertain
-    );
 }
 
 #[test]

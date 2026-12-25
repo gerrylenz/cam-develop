@@ -262,15 +262,3 @@ fn audit_rect_spiral_raw() {
     assert!(a.nan_count == 0);
     assert!(a.n_feed > 0);
 }
-
-#[test]
-fn audit_gallery_scale() {
-    // Large planar-like pocket similar to gallery face extents
-    let job = pocket_job(160.0, 110.0, 5.0, 12.0);
-    let tp = generate_with_pocket_mode(&job, ToolpathId(9002), PocketPathMode::SpiralOnly)
-        .expect("spiral large");
-    let a = audit_path(&tp, 160.0_f64.hypot(110.0));
-    let report = format!("large 160x110 tool12\n{a:?}\n");
-    fs::write(out_dir().join("large_spiral_audit.txt"), &report).unwrap();
-    eprintln!("{report}");
-}

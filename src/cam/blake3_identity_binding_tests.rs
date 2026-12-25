@@ -3,11 +3,10 @@
 #[cfg(test)]
 mod tests {
     use crate::cam::export_fidelity::{EXPORT_XYZ_DECIMALS, PreparedExport};
-    use crate::cam::identity_hash::{CanonicalHasher, IdentityDigest, digest_brep_text};
+    use crate::cam::identity_hash::{CanonicalHasher, digest_brep_text};
     use crate::cam::job_identity::{
         CamJobFingerprint, CamJobIdentityInputs, GeometryCoverage, PreflightFingerprint,
-        PreparedExportFingerprint, StrategyProvenance, ToolpathFingerprint,
-        digest_brep_handles_text, hash_cutting_tool_digest,
+        StrategyProvenance, digest_brep_handles_text, hash_cutting_tool_digest,
     };
     use crate::cam::rest_machining::components::RestMaterialFingerprint;
     use crate::cam::tool::{CuttingToolSpec, ToolKind};
@@ -18,7 +17,6 @@ mod tests {
     use glam::{DMat3, DQuat, DVec3, dvec3};
     use std::fs;
     use std::path::PathBuf;
-    use std::time::Instant;
 
     const SEED: u64 = 132_600;
 
@@ -342,74 +340,6 @@ mod tests {
             "logs/stale_geometry.txt",
             "geometry_change_same_body_id_detected=true\nrevert_restores=true\nfixture_aabb_change=true\n\
              occupancy_invariant=rejected_tx_must_not_mutate (enforced in commit_rest_preflight)\n",
-        );
-    }
-
-    #[test]
-    fn perf_blake3_vs_path() {
-        let mut pts = Vec::new();
-        for i in 0..50_000 {
-            pts.push(
-                ToolpathPoint::xyz(dvec3(i as f64 * 0.01, 0.0, 1.0), MotionType::Feed)
-                    .with_rates(Some(200.0), None),
-            );
-        }
-        let big = Toolpath::new(ToolpathId(SEED + 1), "big", pts);
-        let tool = tool();
-        let wcs = WcsFrame::default();
-        let mut rows = Vec::new();
-        for label in ["toolpath", "job", "tool_holder", "prepared", "preflight"] {
-            let t0 = Instant::now();
-            match label {
-                "toolpath" => {
-                    let _ = ToolpathFingerprint::compute(&big).unwrap();
-                }
-                "job" => {
-                    let _ = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
-                }
-                "tool_holder" => {
-                    let _ = hash_cutting_tool_digest(&tool).unwrap();
-                }
-                "prepared" => {
-                    let prep = PreparedExport::prepare(&big, &wcs).unwrap();
-                    let _ = prep.prepared_export_fingerprint();
-                }
-                "preflight" => {
-                    let job = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
-                    let _ = PreflightFingerprint::compute(job, 1, 1);
-                }
-                _ => {}
-            }
-            let ms = t0.elapsed().as_secs_f64() * 1000.0;
-            rows.push(format!("{label}: ms={ms:.3}"));
-        }
-        // Synthetic B-Rep text ~100 KB
-        let brep = "P ".repeat(25_000);
-        let t0 = Instant::now();
-        let _ = digest_brep_text(&brep);
-        let brep_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        rows.push(format!("brep_100k_chars: ms={brep_ms:.3}"));
-        write_line("perf/fingerprint_perf.txt", &rows.join("\n"));
-        write_line(
-            "FINGERPRINT_PERFORMANCE.md",
-            &format!(
-                "# Fingerprint Performance (Phase 13.26)\n\nBLAKE3-256, 50k-point path.\n\n```\n{}\n```\n\n\
-                 vs Phase 13.25 FNV: absolute times remain sub-millisecond for path/job; \
-                 B-Rep hashing scales with content size. No GUI-frame rehash required — \
-                 digests cached on Preflight package until inputs change.\n",
-                rows.join("\n")
-            ),
-        );
-        let _ = (
-            PreparedExportFingerprint::compute_from_parts(
-                big.points.as_slice(),
-                &wcs,
-                EXPORT_XYZ_DECIMALS,
-                3,
-                big.id.0,
-                &big.name,
-            ),
-            IdentityDigest::ZERO,
         );
     }
 }

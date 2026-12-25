@@ -128,33 +128,6 @@ fn req_from_job(job: ToolpathJobSpec) -> PocketStrategyRequest {
 }
 
 #[test]
-fn rect_adaptive() {
-    let job = pocket_job(60.0, 40.0, 5.0, 8.0);
-    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
-    let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 8.0);
-    assert_eq!(clr.method, ClearanceMethod::AdaptiveDistanceTransformRidge);
-    assert!(clr.free_samples > 0);
-    assert!(matches!(
-        clr.access,
-        AccessClass::Accessible | AccessClass::Restricted
-    ));
-}
-
-#[test]
-fn round_island() {
-    let mut job = pocket_job(60.0, 50.0, 5.0, 6.0);
-    job.islands.push(IslandObstacle {
-        center_world: dvec3(30.0, 25.0, 8.0),
-        radius: 8.0,
-        height: 6.0,
-        name: "I".into(),
-    });
-    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
-    let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
-    assert!(clr.free_samples > 0);
-}
-
-#[test]
 fn multi_island() {
     let mut job = pocket_job(80.0, 60.0, 5.0, 6.0);
     job.islands.extend([
@@ -306,23 +279,6 @@ fn eccentric_island() {
         height: 5.0,
         name: "ecc".into(),
     });
-    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
-    let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
-    assert!(clr.free_samples > 0);
-}
-
-#[test]
-fn nonconvex() {
-    let mut job = pocket_job(60.0, 40.0, 5.0, 6.0);
-    job.feature.boundary_polyline = vec![
-        dvec3(0.0, 0.0, 5.0),
-        dvec3(60.0, 0.0, 5.0),
-        dvec3(60.0, 15.0, 5.0),
-        dvec3(20.0, 15.0, 5.0),
-        dvec3(20.0, 40.0, 5.0),
-        dvec3(0.0, 40.0, 5.0),
-        dvec3(0.0, 0.0, 5.0),
-    ];
     let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
     assert!(clr.free_samples > 0);

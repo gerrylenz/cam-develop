@@ -28,7 +28,6 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::sync::Mutex;
-    use std::time::Instant;
 
     static OCCT_LOCK: Mutex<()> = Mutex::new(());
     const SEED: u64 = 133_000;
@@ -348,73 +347,5 @@ mod tests {
             assert!(permit.assert_matches_prepared(&other).is_err());
         }
         write_line("logs/missing_stale.txt", "missing_geo+axis+stale ok\n");
-    }
-
-    #[test]
-    fn perf_and_audit() {
-        let stock = stock();
-        let rest = RestVolume3D::from_stock_ex(&stock, 2.0, 16);
-        let cmp = stub_cmp(&rest);
-        let t = tool();
-        let tp = path(&[
-            (0.0, 0.0, 20.0, MotionType::Rapid),
-            (0.0, 0.0, 8.0, MotionType::Feed),
-            (15.0, 0.0, 8.0, MotionType::Feed),
-        ]);
-        let prep = prep_for(&tp);
-        let ctx = AccessibilityContext {
-            stock: Some(&stock),
-            ..AccessibilityContext::default()
-        };
-        let mut rows = Vec::new();
-        for label in ["prepare", "swept_assess", "permit"] {
-            let mut times = Vec::new();
-            for _ in 0..10 {
-                let t0 = Instant::now();
-                match label {
-                    "prepare" => {
-                        let _ = prep_for(&tp);
-                    }
-                    "swept_assess" => {
-                        let _ = assess_classical_export_with_swept(
-                            &prep,
-                            &t,
-                            DVec3::Z,
-                            &rest,
-                            &cmp,
-                            &ctx,
-                            base_assessment(&t),
-                        );
-                    }
-                    "permit" => {
-                        let d = assess_classical_export_with_swept(
-                            &prep,
-                            &t,
-                            DVec3::Z,
-                            &rest,
-                            &cmp,
-                            &ctx,
-                            base_assessment(&t),
-                        );
-                        let _ = issue_classical_export_permit_from_diagnosis(&d, &prep);
-                    }
-                    _ => {}
-                }
-                times.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
-            let avg = times.iter().sum::<f64>() / times.len() as f64;
-            rows.push(format!("{label}: avg_ms={avg:.3}"));
-        }
-        write_line("perf/classical_swept.txt", &rows.join("\n"));
-        let audit = r#"# Classical Collision Engine Audit (13.30)
-
-Reused: `assess_swept_assembly_collision` (accessibility.rs)
-Inputs: Toolpath (PreparedExport world), CuttingToolSpec, axis, RestVolume3D, RestMaterialComparison, AccessibilityContext
-Toolassembly: ToolAssemblyProfile cylinders (cutting/shaft/holder)
-Obstacles: stock, table, fixtures, keepouts (+ CAD Exact when present)
-Motion: G1 polyline; Rapid no material removal; Feed swept
-Coverage: evaluate_classical_export_safety after Swept
-"#;
-        write_line("COLLISION_ENGINE_AUDIT.md", audit);
     }
 }

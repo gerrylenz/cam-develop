@@ -37,36 +37,6 @@ mod tests {
     }
 
     #[test]
-    fn architecture_audit() {
-        let dir = out_dir();
-        let md = r#"# Phase 14.24 – Architektur-Audit (Keepout → Viewport)
-
-## Autoritative Quellen
-
-| Quelle | Modul | Rolle |
-|---|---|---|
-| `IslandObstacle` | `toolpath_job` | Boss / Uncertain-Kreis (Materialradius) |
-| `KeepOut` | `toolpath_gen/keepout` | Tool-Zentrum-Ausschluss (+ tool_r + 0.75) |
-| `FacingInnerClass` | `island_validation` | Void / BossFootprint / Uncertain / … |
-| `inner_void_mask` | Job | Skip Void-Inners beim KeepOut-Bau |
-| `keepouts_xy_frame` | keepout.rs | autoritative KeepOut-Liste |
-
-## Datenfluss
-
-1. Engine `toolpath_jobs` → islands + void_mask (FaceMilling)
-2. `CamSafetyOverlay::from_job` liest Job + `classify_facing_inners` (nur Labels)
-3. Session speichert Overlay bei Op-Aktivierung / Playback-Prep
-4. `overlays::draw_safety_overlay` zeichnet World-mm-Geometrie
-5. Toggles `show_keepouts` / `show_material_islands` / `show_uncertain` — **nur Sichtbarkeit**
-
-## Nicht geändert
-
-Occupancy, RestVolume3D, Accept-Gate, Klassifikation, Keepout-Berechnung, Void-Maske, Strategien.
-"#;
-        let _ = fs::write(dir.join("audit/ARCHITECTURE.md"), md);
-    }
-
-    #[test]
     fn bolted_flange_overlay_consistency() {
         let dir = out_dir();
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/bolted_flange.step");

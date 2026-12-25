@@ -518,37 +518,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn perf() {
-        let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/phase8/pocket_island.step");
-        let (doc, scene) = import_step(&path);
-        let bb = doc.bounding_box.unwrap();
-        let stock = StockBox::from_aabb(bb, 1.0);
-        let rest = RestVolume3D::from_stock_ex(&stock, 1.2, 64);
-        let cmp = run_cmp(&rest, &stock, &doc, &scene);
-        let t0 = Instant::now();
-        let comps = extract_rest_components(&cmp, &rest, Connectivity::Faces6).unwrap();
-        let extract_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        let tools = vec![endmill(50, 2.0, 50.0)];
-        let rep =
-            evaluate_rest_candidates(&comps.components, &rest, &tools, doc.bodies[0].id, DVec3::Z);
-        write_line(
-            "perf.txt",
-            &format!(
-                "comp_ms={extract_ms:.2} contour_ms={:.2} eval_ms={:.2} cands={} list_bytes={}",
-                rep.contour_extract_ms,
-                rep.eval_ms,
-                rep.candidates.len(),
-                comps
-                    .components
-                    .iter()
-                    .map(|c| c.cell_indices.len() * std::mem::size_of::<usize>())
-                    .sum::<usize>()
-            ),
-        );
-    }
-
     /// GUI workflow: Diagnose → Komponenten → Kandidaten → Vorabprüfung → Übernehmen
     /// → erneute Diagnose. Mirrors cam_panel Restbearbeitung buttons on CamSession.
     #[test]

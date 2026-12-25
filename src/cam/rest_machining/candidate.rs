@@ -185,7 +185,6 @@ pub struct RestMachiningCandidate {
 pub struct CandidateEvalReport {
     pub candidates: Vec<RestMachiningCandidate>,
     pub eval_ms: f64,
-    pub contour_extract_ms: f64,
     /// One feature profile per component (Phase 13.6).
     pub component_features: Vec<RestComponentFeatures3D>,
     pub classify_ms: f64,
@@ -220,7 +219,6 @@ pub fn evaluate_rest_candidates(
 ) -> CandidateEvalReport {
     let t0 = Instant::now();
     let mut candidates = Vec::new();
-    let mut contour_ms = 0.0;
     let mut classify_ms = 0.0;
     let mut component_features = Vec::new();
     let axis = spindle_axis.normalize_or_zero();
@@ -242,7 +240,6 @@ pub fn evaluate_rest_candidates(
         let origin = DVec3::new(comp.centroid.x, comp.centroid.y, comp.z_min);
         let frame = CutFrame::from_approach(origin, axis);
         let region = extract_rest_region(comp, rest, &frame);
-        contour_ms += region.extract_ms;
 
         let features = extract_component_features(comp, rest, Some(&region));
         classify_ms += features.classify_ms;
@@ -284,7 +281,6 @@ pub fn evaluate_rest_candidates(
     CandidateEvalReport {
         candidates,
         eval_ms: t0.elapsed().as_secs_f64() * 1000.0,
-        contour_extract_ms: contour_ms,
         component_features,
         classify_ms,
         adaptive_filter,

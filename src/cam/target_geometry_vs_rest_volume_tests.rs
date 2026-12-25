@@ -503,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn perf_smoke() {
+    fn every_cell_gets_exactly_one_class() {
         let finished = Shape::box_from_corners(dvec3(5.0, 5.0, 0.0), dvec3(25.0, 25.0, 10.0));
         let (doc, scene) = import_shape(&finished);
         let stock = stock_aabb(dvec3(0.0, 0.0, 0.0), dvec3(30.0, 30.0, 12.0));
@@ -523,7 +523,18 @@ mod tests {
                 (cmp.classify_ms * 1000.0) / cells
             ),
         );
-        assert!(cmp.total_ms > 0.0);
+        assert_eq!(cmp.classified_cells, rest.nx * rest.ny * rest.nz);
+        let sum = cmp.remaining_material_cells
+            + cmp.gouge_cells
+            + cmp.correct_material_cells
+            + cmp.correctly_removed_cells
+            + cmp.insufficient_stock_cells
+            + cmp.boundary_uncertain_cells
+            + cmp.outside_original_stock_cells;
+        assert_eq!(sum, cmp.classified_cells);
+        // Full stock around the part: rest to cut, nothing gouged.
+        assert!(cmp.remaining_material_cells > 0);
+        assert_eq!(cmp.gouge_cells, 0);
     }
 
     /// Occupancy carve path still works after Phase 13.0 (regression smoke).
