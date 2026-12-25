@@ -1,4 +1,5 @@
-//! M47 — part gouge check before a toolpath is released.
+//! M47 — part gouge check before a toolpath is released. What it is
+//! responsible for beside the other checks: `docs/PRUEFVERTRAG.md`.
 //!
 //! The finished part (its calculation mesh, [`crate::cad::calc_mesh`], never
 //! the display's) is sampled once per plan along vertical rays (≈ 0.5 mm

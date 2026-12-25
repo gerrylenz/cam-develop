@@ -8,6 +8,7 @@
 //! separate piece again. [`plate_shapes`] extrudes that with OCCT — it runs
 //! in the import child process (`--dxf-worker`), like every OCCT step.
 
+use crate::geometry::polygon;
 use glam::{DMat2, DVec2, DVec3};
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::TAU;
@@ -138,15 +139,7 @@ impl Contour {
         self.area.abs()
     }
     fn contains(&self, p: DVec2) -> bool {
-        let mut inside = false;
-        let n = self.poly.len();
-        for i in 0..n {
-            let (a, b) = (self.poly[i], self.poly[(i + 1) % n]);
-            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
-                inside = !inside;
-            }
-        }
-        inside
+        polygon::contains(&self.poly, p)
     }
 }
 

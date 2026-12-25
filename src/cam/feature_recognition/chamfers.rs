@@ -17,6 +17,7 @@
 //! part of the chamfer (transition pieces between arc and line); a top face
 //! split into coplanar pieces is taken as their union.
 
+use crate::geometry::polygon;
 use crate::cad::geometry::{CadBody, CadDocument, CadFace, CadSurfaceKind};
 use crate::cad::topology_query::face_wire_polylines;
 use crate::cam::feature::{CamFeature, ChamferGeom, FeatureKind, RecognitionStatus};
@@ -311,9 +312,9 @@ fn group_features_opt(
             let delta = if part_inside { b } else { -b };
             let rings = crate::cam::toolpath_gen::poly_offset::offset_closed_xy_multi(&xy, delta);
             let ring = rings.into_iter().max_by(|a, c| {
-                crate::cam::toolpath_gen::poly_offset::signed_area(a)
+                polygon::signed_area(a)
                     .abs()
-                    .total_cmp(&crate::cam::toolpath_gen::poly_offset::signed_area(c).abs())
+                    .total_cmp(&polygon::signed_area(c).abs())
             })?;
             if ring.len() < 3 {
                 return None;
@@ -327,7 +328,7 @@ fn group_features_opt(
             let mut xy: Vec<(f64, f64)> = run.iter().map(|p| (p.x, p.y)).collect();
             // Part on the right: the outer wire counter-clockwise has the
             // face (part) on its left, an inner one has the opening there.
-            let ccw = crate::cam::toolpath_gen::poly_offset::signed_area(
+            let ccw = polygon::signed_area(
                 &wire.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>(),
             ) > 0.0;
             if ccw == part_inside {
@@ -371,7 +372,7 @@ fn cone_contains(f: &CadFace, p: &DVec3) -> Option<(bool, bool)> {
 /// outlines (faces not joined to it) are left out.
 pub(crate) fn top_union_wires(body: &CadBody, tops: &[&CadFace], z: f64) -> Option<(Vec<DVec3>, Vec<Vec<DVec3>>)> {
     use crate::cam::toolpath_gen::adaptive::{difference, offset};
-    use crate::cam::toolpath_gen::poly_offset::signed_area;
+    use crate::geometry::polygon::signed_area;
     let xy = |w: &[DVec3]| -> Vec<(f64, f64)> { w.iter().map(|p| (p.x, p.y)).collect() };
     let mut outers = Vec::new();
     let mut holes = Vec::new();

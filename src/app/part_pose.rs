@@ -622,11 +622,6 @@ fn relief_marked_face(state: &AppState, body: &crate::cad::geometry::CadBody) ->
         .and_then(|m| m.cad_face_id)
 }
 
-/// Where the body stands in the scene.
-fn body_world(state: &AppState, body: crate::scene::object_id::BodyId) -> DMat4 {
-    state.scene.objects.iter().find(|o| o.cad_body_id == Some(body)).and_then(|o| state.scene.world_matrix(o.id)).unwrap_or(DMat4::IDENTITY)
-}
-
 /// Lettering cut into a relief bar clamped on the rotary axis
 /// (2026-12-20): read from its mesh ([`crate::cam::relief_grooves`]) and
 /// made wrapped features — radial walls and V-flanks apart — in place of
@@ -639,7 +634,7 @@ pub fn relief_lettering(state: &mut AppState) -> Option<String> {
     let body = doc.bodies.first()?;
     let mesh = body.relief.as_ref()?;
     let face = relief_marked_face(state, body)?;
-    let tris = mesh.world_triangles(body_world(state, body.id));
+    let tris = mesh.world_triangles(world_of_body(state, body.id));
     let (mut lo, mut hi, mut top) = (f64::INFINITY, f64::NEG_INFINITY, 0.0f64);
     for p in tris.iter().flatten() {
         let (u, _, r) = axis.cylindrical(*p);
@@ -738,7 +733,7 @@ pub fn round_mesh_part(state: &AppState) -> Result<RoundMeshPart, String> {
         .or_else(|| body.faces.iter().max_by(|a, b| a.area.total_cmp(&b.area)).map(|f| f.id))
         .ok_or(t!("round_mesh.no_mesh"))?;
     let tris: Vec<[DVec3; 3]> = match body.relief.as_ref() {
-        Some(mesh) => mesh.world_triangles(body_world(state, body.id)),
+        Some(mesh) => mesh.world_triangles(world_of_body(state, body.id)),
         None => {
             let breps = crate::cam::session::body_breps(Some(doc), &state.scene);
             let path = breps.map.get(&body.id).ok_or(t!("round_mesh.no_mesh"))?;

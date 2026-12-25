@@ -2,6 +2,7 @@
 //!
 //! Straight and D-shaped slots: elongated recessed floor + partial end-cylinder(s).
 
+use super::pockets::{aabb_overlaps_xy, lateral_area, lateral_extents, project_max, project_min};
 use crate::cad::geometry::{CadBody, CadDocument, CadFace};
 use crate::cad::surface_query::classify_document_surfaces;
 use crate::cad::topology_query::face_wire_polylines;
@@ -315,7 +316,7 @@ fn has_walls_rising_from_floor(floor: &CadFace, body: &CadBody, up: DVec3) -> bo
         let Some(wbb) = f.bounding_box else {
             continue;
         };
-        if !aabb_overlaps_lateral(floor_bb, wbb, up) {
+        if !aabb_overlaps_xy(floor_bb, wbb, up) {
             continue;
         }
         let wlo = project_min(wbb, up);
@@ -426,23 +427,12 @@ fn slot_depth(floor: &CadFace, body: &CadBody, up: DVec3, end_cyls: &[&CadFace])
         let Some(tbb) = f.bounding_box else {
             continue;
         };
-        if !aabb_overlaps_lateral(floor_bb, tbb, up) {
+        if !aabb_overlaps_xy(floor_bb, tbb, up) {
             continue;
         }
         best = best.max(h - floor_h);
     }
     best
-}
-
-fn aabb_overlaps_lateral(a: Aabb, b: Aabb, up: DVec3) -> bool {
-    let u = up.abs();
-    if u.z >= u.x && u.z >= u.y {
-        a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
-    } else if u.y >= u.x {
-        a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.z <= b.max.z && a.max.z >= b.min.z
-    } else {
-        a.min.y <= b.max.y && a.max.y >= b.min.y && a.min.z <= b.max.z && a.max.z >= b.min.z
-    }
 }
 
 fn major_lateral_axis(bb: Aabb, up: DVec3) -> DVec3 {
@@ -474,23 +464,6 @@ fn slot_confidence(aspect: f64, depth: f64, width: f64, n_ends: usize) -> f64 {
     (0.4_f64 + 0.2 * aspect_s + 0.2 * depth_s + 0.2 * end_s).clamp(0.55, 0.92)
 }
 
-fn lateral_extents(bb: Aabb, up: DVec3) -> (f64, f64) {
-    let s = bb.size();
-    let u = up.abs();
-    if u.z >= u.x && u.z >= u.y {
-        (s.x.max(s.y), s.x.min(s.y))
-    } else if u.y >= u.x {
-        (s.x.max(s.z), s.x.min(s.z))
-    } else {
-        (s.y.max(s.z), s.y.min(s.z))
-    }
-}
-
-fn lateral_area(bb: Aabb, up: DVec3) -> f64 {
-    let (l, w) = lateral_extents(bb, up);
-    l * w
-}
-
 fn laterally_inset(face_bb: Aabb, body_bb: Aabb, up: DVec3, margin: f64) -> bool {
     let u = up.abs();
     if u.z >= u.x && u.z >= u.y {
@@ -509,44 +482,6 @@ fn laterally_inset(face_bb: Aabb, body_bb: Aabb, up: DVec3, margin: f64) -> bool
             && face_bb.min.z > body_bb.min.z + margin
             && face_bb.max.z < body_bb.max.z - margin
     }
-}
-
-fn project_min(bb: Aabb, axis: DVec3) -> f64 {
-    let a = axis.normalize_or_zero();
-    if a.length_squared() < 1e-12 {
-        return bb.min.z;
-    }
-    let xs = [bb.min.x, bb.max.x];
-    let ys = [bb.min.y, bb.max.y];
-    let zs = [bb.min.z, bb.max.z];
-    let mut best = f64::INFINITY;
-    for &x in &xs {
-        for &y in &ys {
-            for &z in &zs {
-                best = best.min(a.dot(DVec3::new(x, y, z)));
-            }
-        }
-    }
-    best
-}
-
-fn project_max(bb: Aabb, axis: DVec3) -> f64 {
-    let a = axis.normalize_or_zero();
-    if a.length_squared() < 1e-12 {
-        return bb.max.z;
-    }
-    let xs = [bb.min.x, bb.max.x];
-    let ys = [bb.min.y, bb.max.y];
-    let zs = [bb.min.z, bb.max.z];
-    let mut best = f64::NEG_INFINITY;
-    for &x in &xs {
-        for &y in &ys {
-            for &z in &zs {
-                best = best.max(a.dot(DVec3::new(x, y, z)));
-            }
-        }
-    }
-    best
 }
 
 #[cfg(test)]

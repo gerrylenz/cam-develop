@@ -30,6 +30,7 @@
 //! ones included; each terrace holds from its level up to the level above
 //! (below it the larger terrace of the next level stands in).
 
+use crate::geometry::polygon;
 use super::ToolpathGenError;
 use super::adaptive as ad;
 use crate::cam::toolpath_job::{FacingObstaclePoly, ToolpathJobSpec};
@@ -235,7 +236,7 @@ fn union(a: &[Vec<(f64, f64)>], b: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
 
 /// Outer rings only (holes filled).
 fn outers(rings: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
-    rings.iter().filter(|r| super::poly_offset::signed_area(r) > 0.0).cloned().collect()
+    rings.iter().filter(|r| polygon::signed_area(r) > 0.0).cloned().collect()
 }
 
 /// A region (outer rings CCW, holes CW) as simple polygons without holes
@@ -243,7 +244,7 @@ fn outers(rings: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
 /// the middle of each hole (it crosses the hole's inside, so no hole lies
 /// whole in a slab). Without holes the outer rings as they are.
 pub(crate) fn split_holes(region: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
-    let holes: Vec<&Vec<(f64, f64)>> = region.iter().filter(|r| super::poly_offset::signed_area(r) < 0.0).collect();
+    let holes: Vec<&Vec<(f64, f64)>> = region.iter().filter(|r| polygon::signed_area(r) < 0.0).collect();
     if holes.is_empty() {
         return outers(region);
     }
@@ -542,8 +543,8 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
 fn largest(rings: Vec<Ring>) -> Option<Ring> {
     rings
         .into_iter()
-        .max_by(|a, b| super::poly_offset::signed_area(a).total_cmp(&super::poly_offset::signed_area(b)))
-        .filter(|r| r.len() >= 3 && super::poly_offset::signed_area(r) > 0.0)
+        .max_by(|a, b| polygon::signed_area(a).total_cmp(&polygon::signed_area(b)))
+        .filter(|r| r.len() >= 3 && polygon::signed_area(r) > 0.0)
 }
 
 /// Outline of a face from above (counter-clockwise), cut to `limits`; `None`
@@ -557,15 +558,15 @@ fn face_in_box(boundary: &[DVec3], limits: &Ring) -> Option<Ring> {
     if ring.len() < 3 {
         return None;
     }
-    if super::poly_offset::signed_area(&ring) < 0.0 {
+    if polygon::signed_area(&ring) < 0.0 {
         ring.reverse();
     }
-    largest(ad::intersect(&[ring], std::slice::from_ref(limits))).filter(|r| super::poly_offset::signed_area(r) > 1.0)
+    largest(ad::intersect(&[ring], std::slice::from_ref(limits))).filter(|r| polygon::signed_area(r) > 1.0)
 }
 
 /// Total area of a region (outer rings CCW, holes CW) [mm²].
 fn area(region: &[Ring]) -> f64 {
-    region.iter().map(|r| super::poly_offset::signed_area(r)).sum()
+    region.iter().map(|r| polygon::signed_area(r)).sum()
 }
 
 /// Tool-centre rings of one intermediate level, outermost first; the first
@@ -898,7 +899,7 @@ fn tilted_free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePoly> 
         .filter_map(|t| {
             let part = fg::cut_polygon(&t, |p| p.dot(a) - floor - FACE_HEIGHT_EPS_MM);
             let mut r: Vec<(f64, f64)> = part.iter().map(|p| (p.dot(u), p.dot(v))).collect();
-            let area = super::poly_offset::signed_area(&r);
+            let area = polygon::signed_area(&r);
             if area < 0.0 {
                 r.reverse();
             }
@@ -948,7 +949,7 @@ fn uncovered(job: &ToolpathJobSpec, sil: &[Vec<(f64, f64)>], (u, v): (DVec3, DVe
     let rest = if known.is_empty() { sil.to_vec() } else { ad::difference(sil, &known) };
     // Opening: slivers along an obstacle's edge are no material of their own.
     let rest = ad::offset(&ad::offset(&rest, -0.5, true), 0.5, true);
-    split_holes(&rest).into_iter().filter(|r| super::poly_offset::signed_area(r).abs() >= FREE_FORM_MIN_AREA_MM2).collect()
+    split_holes(&rest).into_iter().filter(|r| polygon::signed_area(r).abs() >= FREE_FORM_MIN_AREA_MM2).collect()
 }
 
 #[cfg(test)]
@@ -998,7 +999,7 @@ mod tests {
         };
         let sil = silhouettes(&[7.0, 3.0, 1.0], 0.0, &section, 10.0);
         for s in &sil {
-            let a: f64 = s.iter().map(|r| super::super::poly_offset::signed_area(r)).sum();
+            let a: f64 = s.iter().map(|r| polygon::signed_area(r)).sum();
             assert!((a - 256.0).abs() < 1.0, "area {a}");
         }
     }
@@ -1017,12 +1018,12 @@ mod tests {
             }
         };
         let sil = silhouettes(&[2.0], 0.0, &section, 5.0);
-        let a: f64 = sil[0].iter().map(|r| super::super::poly_offset::signed_area(r)).sum();
+        let a: f64 = sil[0].iter().map(|r| polygon::signed_area(r)).sum();
         assert!((a - (144.0 - 36.0)).abs() < 1.0, "area {a}");
         // The same with a solid roof from 5 to 6: filled.
         let roofed = |z: f64| if (5.0..6.0).contains(&z) { vec![square((0.0, 0.0), 6.0)] } else { section(z) };
         let sil = silhouettes(&[2.0], 0.0, &roofed, 6.0);
-        let a: f64 = sil[0].iter().map(|r| super::super::poly_offset::signed_area(r)).sum();
+        let a: f64 = sil[0].iter().map(|r| polygon::signed_area(r)).sum();
         assert!((a - 144.0).abs() < 1.0, "area {a}");
     }
 
@@ -1037,9 +1038,9 @@ mod tests {
         let region = vec![square((0.0, 0.0), 10.0), h1, h2];
         let pieces = split_holes(&region);
         assert!(pieces.len() >= 3, "{}", pieces.len());
-        let area: f64 = pieces.iter().map(|r| super::super::poly_offset::signed_area(r)).sum();
+        let area: f64 = pieces.iter().map(|r| polygon::signed_area(r)).sum();
         assert!((area - (400.0 - 16.0 - 9.0)).abs() < 1e-6, "area {area}");
-        assert!(pieces.iter().all(|r| super::super::poly_offset::signed_area(r) > 0.0));
+        assert!(pieces.iter().all(|r| polygon::signed_area(r) > 0.0));
         let inside = |p: (f64, f64)| pieces.iter().any(|r| super::super::region::point_in_poly(p.0, p.1, r));
         assert!(!inside((-5.0, 3.0)) && !inside((4.0, -4.0)) && inside((0.0, 0.0)) && inside((8.0, 8.0)));
     }

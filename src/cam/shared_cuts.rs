@@ -5,7 +5,8 @@
 //! while everything still hangs in the sheet, last the frame round the group.
 //! (The copies of a rectangle in a grid do the same, [`super::plasma`].)
 
-use crate::cam::plasma::{PlasmaCut, PlasmaMaterial, PlasmaSettings, PlateContour, bounds, contains, cut_ring, dist_to, perimeter};
+use crate::geometry::polygon;
+use crate::cam::plasma::{PlasmaCut, PlasmaMaterial, PlasmaSettings, PlateContour, bounds, cut_ring, dist_to, perimeter};
 use crate::cam::toolpath_gen::adaptive::offset;
 use glam::DVec2;
 
@@ -99,7 +100,7 @@ pub fn groups(plates: &[Vec<PlateContour>], kerf: f64) -> Groups {
 
 /// `p` is at least `d` from every plate and in none.
 fn clear(plates: &[Vec<PlateContour>], p: DVec2, d: f64) -> bool {
-    plates.iter().all(|c| c.iter().filter(|c| contains(&c.points, p)).count() % 2 == 0 && c.iter().all(|c| dist_to(&c.points, p) >= d))
+    plates.iter().all(|c| c.iter().filter(|c| polygon::contains(&c.points, p)).count() % 2 == 0 && c.iter().all(|c| dist_to(&c.points, p) >= d))
 }
 
 /// Pieces of one straight line joined, over crossings with another kerf.
@@ -202,7 +203,7 @@ pub fn group_of(plates: &[Vec<PlateContour>], i: usize, s: &PlasmaSettings, m: &
         .flat_map(|j| plates[*j].iter().filter(|c| !c.is_hole()))
         .map(|c| {
             let mut r: Vec<(f64, f64)> = c.points[..c.points.len() - 1].iter().map(|p| (p.x, p.y)).collect();
-            if area(&r) < 0.0 {
+            if polygon::signed_area(&r) < 0.0 {
                 r.reverse();
             }
             r
@@ -210,10 +211,10 @@ pub fn group_of(plates: &[Vec<PlateContour>], i: usize, s: &PlasmaSettings, m: &
         .collect();
     let grown = offset(&offset(&outlines, 0.5 * k + JOIN, false), -JOIN, false);
     let mut rings: Vec<Vec<(f64, f64)>> = grown.into_iter().filter(|r| r.len() >= 3).collect();
-    rings.sort_by(|a, b| area(a).total_cmp(&area(b)));
+    rings.sort_by(|a, b| polygon::signed_area(a).total_cmp(&polygon::signed_area(b)));
     let free = |p: DVec2, d: f64| clear(plates, p, d);
     for r in rings {
-        let hole = area(&r) < 0.0;
+        let hole = polygon::signed_area(&r) < 0.0;
         let path: Vec<DVec2> = r.into_iter().map(|(x, y)| DVec2::new(x, y)).collect();
         let (lo, hi) = bounds(&path);
         match cut_ring(path, hole, None, (hi - lo).max_element(), s, m, Some(&free)) {
@@ -227,11 +228,6 @@ pub fn group_of(plates: &[Vec<PlateContour>], i: usize, s: &PlasmaSettings, m: &
 fn bounds_meet(plate: &[PlateContour], lo: DVec2, hi: DVec2, d: f64) -> bool {
     let (a, b) = bounds(&plate.iter().flat_map(|c| c.points.iter().copied()).collect::<Vec<_>>());
     (a - DVec2::splat(d)).cmple(hi).all() && (lo - DVec2::splat(d)).cmple(b).all()
-}
-
-fn area(r: &[(f64, f64)]) -> f64 {
-    let n = r.len();
-    (0..n).map(|i| r[i].0 * r[(i + 1) % n].1 - r[(i + 1) % n].0 * r[i].1).sum::<f64>() * 0.5
 }
 
 #[cfg(test)]

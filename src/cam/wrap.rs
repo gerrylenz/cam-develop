@@ -12,6 +12,7 @@
 //! (the machine's `axis_machine`, as the 3+1 rotary positions); after the
 //! turn by θ the radial direction of the point stands on machine +Z.
 
+use crate::geometry::polygon;
 use glam::{DQuat, DVec3};
 
 /// The rotary axis in the part frame (as the part is mounted at θ = 0).
@@ -376,11 +377,6 @@ pub enum WrapError {
 
 type P = (f64, f64);
 
-fn ring_area(r: &[P]) -> f64 {
-    let n = r.len();
-    (0..n).map(|i| r[i].0 * r[(i + 1) % n].1 - r[(i + 1) % n].0 * r[i].1).sum::<f64>() * 0.5
-}
-
 /// The rings (u, φ) of a feature with several outlines side by side, one set
 /// for each (its holes with it), on a short way; else all as they are.
 fn letters(rings: Vec<Vec<P>>, full_round: bool, r: f64, endless: bool) -> Vec<Vec<Vec<P>>> {
@@ -484,12 +480,12 @@ pub fn wrap_fit(job: &WrapJob, r: f64) -> WrapFit {
     if layer_chains(&outline, r, r).is_empty() {
         return WrapFit::No;
     }
-    let area = |x: &[Vec<P>]| x.iter().map(|r| ring_area(r)).sum::<f64>().abs();
+    let area = |x: &[Vec<P>]| x.iter().map(|r| polygon::signed_area(r)).sum::<f64>().abs();
     // Rings merged and oriented as the difference gives them.
     let whole = offset(&outline, 0.0, true);
     let reached = offset(&offset(&whole, -SLACK * r, true), SLACK * r, true);
     let left = difference(&whole, &reached);
-    let stroke = offset(&left, -STROKE * r, true).iter().any(|x| x.len() >= 3 && ring_area(x).abs() > 1e-6);
+    let stroke = offset(&left, -STROKE * r, true).iter().any(|x| x.len() >= 3 && polygon::signed_area(x).abs() > 1e-6);
     if stroke || area(&left) > LEFT * area(&whole) { WrapFit::Part } else { WrapFit::All }
 }
 
@@ -517,7 +513,7 @@ fn layer_chains(outline: &[Vec<P>], r: f64, ae: f64) -> Vec<Vec<P>> {
         for _ in 0..500 {
             let off: Vec<Vec<P>> = crate::cam::toolpath_gen::adaptive::offset(&ch, -d, true)
                 .into_iter()
-                .filter(|x| x.len() >= 3 && ring_area(x).abs() > 1e-6)
+                .filter(|x| x.len() >= 3 && polygon::signed_area(x).abs() > 1e-6)
                 .collect();
             if off.is_empty() {
                 break;
@@ -698,7 +694,7 @@ pub fn wrap_vcarve_toolpath(
                 continue;
             }
             // A net of lines is as wide as its strokes, not as its box.
-            let area: f64 = ch.iter().map(|r| ring_area(r)).sum();
+            let area: f64 = ch.iter().map(|r| polygon::signed_area(r)).sum();
             let edge: f64 = ch.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))).map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1)).sum();
             width = width.min(2.0 * area.abs() / edge.max(1e-9));
         }
@@ -1790,7 +1786,7 @@ mod tests {
         let pi = std::f64::consts::PI;
         for window in [None, Some((-pi, pi)), Some((0.0, tau))] {
             let c = WrapCut { top_radius: r, clear_radius: r, phi_window: window, ..cut() };
-            let g = crate::cam::feature::WrapGeom { rings: g.rings.iter().map(|x| if super::ring_area(x) < 0.0 { x.iter().rev().copied().collect() } else { x.clone() }).collect(), ..g.clone() };
+            let g = crate::cam::feature::WrapGeom { rings: g.rings.iter().map(|x| if crate::geometry::polygon::signed_area(x) < 0.0 { x.iter().rev().copied().collect() } else { x.clone() }).collect(), ..g.clone() };
             let (pts, deepest) = wrap_vcarve_toolpath(&g, &w, &c, cone, 1.0, 0.1, None).unwrap();
             assert!((deepest - 1.0).abs() < 0.01, "{deepest}");
             let feeds: Vec<(f64, f64, f64)> =

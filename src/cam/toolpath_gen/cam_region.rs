@@ -6,7 +6,7 @@
 //! region is the same on every level, the obstacles are taken off it per band.
 
 use super::adaptive as ad;
-use super::poly_offset::signed_area;
+use crate::geometry::polygon::signed_area;
 
 pub(crate) type Ring = Vec<(f64, f64)>;
 

@@ -14,6 +14,7 @@
 //! hard limit: a step never meets more than φ(ae); where no direction keeps
 //! it, the pass ends and a new one starts at the edge of the cleared area.
 
+use crate::geometry::polygon;
 use super::adaptive::{
     AdaptiveParams, AdaptivePath, AdaptiveRegion, MT_CUTTING, MT_LINK_CLEAR, MT_LINK_NOT_CLEAR, offset,
 };
@@ -841,11 +842,6 @@ fn path(motion: i32, q: &[P]) -> AdaptivePath {
     AdaptivePath { motion, xy: q.iter().flat_map(|&(x, y)| [x, y]).collect() }
 }
 
-fn ring_area(r: &[P]) -> f64 {
-    let n = r.len();
-    (0..n).map(|i| r[i].0 * r[(i + 1) % n].1 - r[(i + 1) % n].0 * r[i].1).sum::<f64>() * 0.5
-}
-
 /// Plan one level. `stock`: where material is (outer rings, holes by
 /// orientation); `paths`: machining boundary (outer rings counter-clockwise,
 /// islands clockwise) — the tool keeps R + stock_to_leave off it. With
@@ -862,7 +858,7 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
         let mut reg: Vec<Vec<P>> = offset(stock, 2.0 * r + 1.0, false)
             .into_iter()
             .map(|mut q| {
-                if ring_area(&q) < 0.0 {
+                if polygon::signed_area(&q) < 0.0 {
                     q.reverse();
                 }
                 q
@@ -870,7 +866,7 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
             .collect();
         for p in paths {
             let mut q = p.clone();
-            if ring_area(&q) > 0.0 {
+            if polygon::signed_area(&q) > 0.0 {
                 q.reverse();
             }
             reg.push(q);

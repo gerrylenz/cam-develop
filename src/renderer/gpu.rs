@@ -474,7 +474,7 @@ impl CadGpuRenderer {
         let (step, n) = crate::renderer::camera::screen_grid(camera.view_proj(aspect), centre, view_px)
             .unwrap_or_else(|| {
                 let span = (camera.view_scale() * 2.0).clamp(10.0, 500.0);
-                let step = nice_grid_step(span / 5.0);
+                let step = crate::viewport::overlays::nice_step(span / 5.0);
                 (step, (span / step).ceil() as i32)
             });
         let span = step * n as f64;
@@ -1352,22 +1352,6 @@ pub const GRID_Z_UNDER_TABLE: f64 = -0.5;
 /// Z 0 plane the part stands on (0.1 mm under it, so the part's underside
 /// covers the grid instead of flickering with it).
 pub const GRID_Z_MACHINE_ZERO: f64 = -0.1;
-
-fn nice_grid_step(raw: f64) -> f64 {
-    let exp = raw.log10().floor();
-    let base = 10f64.powf(exp);
-    let frac = raw / base;
-    let nice = if frac < 1.5 {
-        1.0
-    } else if frac < 3.5 {
-        2.0
-    } else if frac < 7.5 {
-        5.0
-    } else {
-        10.0
-    };
-    nice * base
-}
 
 #[cfg(test)]
 mod split_tests {

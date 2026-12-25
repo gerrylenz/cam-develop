@@ -107,7 +107,7 @@ pub fn check_material_above_face(
     report
 }
 
-fn aabb_max_along(bb: &Aabb, axis: DVec3) -> f64 {
+pub(crate) fn aabb_max_along(bb: &Aabb, axis: DVec3) -> f64 {
     let a = axis.normalize_or_zero();
     let corners = [
         DVec3::new(bb.min.x, bb.min.y, bb.min.z),

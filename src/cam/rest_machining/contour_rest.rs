@@ -90,7 +90,7 @@ pub fn parallel_inset_outer_world(
             xy.push(a);
         }
     }
-    let orig_area = signed_area(&xy).abs();
+    let orig_area = super::silhouette::signed_area_xy(&xy).abs();
     if orig_area < 1e-2 {
         return None;
     }
@@ -103,16 +103,16 @@ pub fn parallel_inset_outer_world(
     // Negative delta = inward for CCW rings in poly_offset.
     let rings = offset_closed_xy_multi(&xy, -inset_mm);
     let best = rings.into_iter().max_by(|a, b| {
-        signed_area(a)
+        super::silhouette::signed_area_xy(a)
             .abs()
-            .partial_cmp(&signed_area(b).abs())
+            .partial_cmp(&super::silhouette::signed_area_xy(b).abs())
             .unwrap_or(std::cmp::Ordering::Equal)
     })?;
     if best.len() < 4 {
         return None;
     }
     // Reject if area collapsed too far (absolute or relative).
-    let new_area = signed_area(&best).abs();
+    let new_area = super::silhouette::signed_area_xy(&best).abs();
     if new_area < 1e-2 || new_area < 0.05 * orig_area {
         return None;
     }
@@ -164,9 +164,9 @@ pub fn parallel_grow_inner_world(
     // in material terms → for CW ring, positive delta grows the hole (poly_offset sign).
     let rings = offset_closed_xy_multi(&xy, grow_mm.abs());
     let best = rings.into_iter().max_by(|a, b| {
-        signed_area(a)
+        super::silhouette::signed_area_xy(a)
             .abs()
-            .partial_cmp(&signed_area(b).abs())
+            .partial_cmp(&super::silhouette::signed_area_xy(b).abs())
             .unwrap_or(std::cmp::Ordering::Equal)
     })?;
     if best.len() < 4 {
@@ -477,17 +477,6 @@ pub fn topology_counts(region: &RestRegion2D) -> (usize, usize, usize) {
     let outer = if region.outer.len() >= 3 { 1 } else { 0 };
     let inners = region.inners.len();
     (outer, inners, inners)
-}
-
-fn signed_area(poly: &[(f64, f64)]) -> f64 {
-    if poly.len() < 3 {
-        return 0.0;
-    }
-    let mut a = 0.0;
-    for i in 0..poly.len() - 1 {
-        a += poly[i].0 * poly[i + 1].1 - poly[i + 1].0 * poly[i].1;
-    }
-    a * 0.5
 }
 
 fn aabb_xy(poly: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {

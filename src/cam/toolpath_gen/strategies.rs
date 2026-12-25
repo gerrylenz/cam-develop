@@ -1,12 +1,13 @@
 //! Concrete 2.5D cutting strategies.
 
+use crate::geometry::polygon;
 use super::keepout::{
     KeepOut, clip_hline_around_keepouts, clip_vline_around_keepouts, inside_keepout, keepouts_xy,
     segment_hits_keepout,
 };
 use super::links::PocketLinker;
 use super::poly_offset::{
-    offset_closed_xy, offset_closed_xy_inward_multi, offset_closed_xy_multi, signed_area,
+    offset_closed_xy, offset_closed_xy_inward_multi, offset_closed_xy_multi,
 };
 
 /// M45: largest ring by absolute area (one connected region; the others stay
@@ -16,9 +17,9 @@ fn largest_ring(rings: Vec<Vec<(f64, f64)>>) -> Vec<(f64, f64)> {
         .into_iter()
         .filter(|r| r.len() >= 4)
         .max_by(|a, b| {
-            signed_area(a)
+            polygon::signed_area(a)
                 .abs()
-                .partial_cmp(&signed_area(b).abs())
+                .partial_cmp(&polygon::signed_area(b).abs())
                 .unwrap_or(std::cmp::Ordering::Equal)
         })
         .unwrap_or_default()
@@ -515,7 +516,7 @@ fn face_spiral_levels(
     r: f64,
 ) -> Option<Vec<Vec<Vec<(f64, f64)>>>> {
     use super::adaptive as ad;
-    let area = |p: &[(f64, f64)]| super::poly_offset::signed_area(p);
+    let area = |p: &[(f64, f64)]| polygon::signed_area(p);
     let mut reg = region.to_vec();
     if reg.len() > 1 && reg.first() == reg.last() {
         reg.pop();
@@ -618,7 +619,7 @@ fn face_spiral_emit(
     approach_z: f64,
 ) {
     let so = stepover(job);
-    let area = |p: &[(f64, f64)]| super::poly_offset::signed_area(p);
+    let area = |p: &[(f64, f64)]| polygon::signed_area(p);
     // Nearest point on a ring, inserted as its start.
     let start_near = |ring: &[(f64, f64)], q: (f64, f64)| -> Vec<(f64, f64)> {
         let n = ring.len();
@@ -1217,7 +1218,7 @@ fn taken_by_the_neighbours(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Ve
         if ring.len() > 1 && ring.first() == ring.last() {
             ring.pop();
         }
-        if super::poly_offset::signed_area(&ring) < 0.0 {
+        if polygon::signed_area(&ring) < 0.0 {
             ring.reverse();
         }
         ring
@@ -1484,7 +1485,7 @@ fn adaptive_clear_region(
     let outer: Vec<Vec<(f64, f64)>> = outer_rings
         .into_iter()
         .map(|ring| {
-            let ccw = super::poly_offset::signed_area(&ring) > 0.0;
+            let ccw = polygon::signed_area(&ring) > 0.0;
             oriented(ring, ccw)
         })
         .collect();
@@ -1519,7 +1520,7 @@ fn adaptive_clear_region(
                 // all of them are the island.
                 let rings: Vec<_> = ad::offset(&[ccw.clone()], -d, false)
                     .into_iter()
-                    .filter(|c| super::poly_offset::signed_area(c) > 0.0)
+                    .filter(|c| polygon::signed_area(c) > 0.0)
                     .collect();
                 if rings.is_empty() { vec![ccw] } else { rings }
             }
@@ -1742,7 +1743,7 @@ fn walls_of_the_face(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<Vec<
         return Vec::new();
     }
     let mut face = super::keepout::face_outline(job, frame);
-    if super::poly_offset::signed_area(&face) < 0.0 {
+    if polygon::signed_area(&face) < 0.0 {
         face.reverse();
     }
     const OUTLINE_TOL_MM: f64 = 0.3;
@@ -2056,7 +2057,7 @@ pub(crate) fn adaptive_profile_engaged(
         if ring.len() > 1 && ring.first() == ring.last() {
             ring.pop();
         }
-        if (super::poly_offset::signed_area(&ring) > 0.0) != ccw {
+        if (polygon::signed_area(&ring) > 0.0) != ccw {
             ring.reverse();
         }
         ring
@@ -3487,7 +3488,7 @@ pub(crate) fn pocket_spiral_adaptive(
     };
 
     let (ox0, ox1, oy0, oy1) = poly_xy_bounds(&local);
-    let outer_area = signed_area(&local).abs();
+    let outer_area = polygon::signed_area(&local).abs();
     if !ox0.is_finite() || outer_area < 1e-3 {
         return Err(ToolpathGenError::InvalidGeometry);
     }
@@ -3550,7 +3551,7 @@ pub(crate) fn pocket_spiral_adaptive(
 /// first: a neck narrower than the tool splits it. A part that clears
 /// nothing the larger ones leave is none. Rings closed, turning as `local`.
 fn pocket_parts(local: &[(f64, f64)], inset: f64, r_tool: f64) -> Vec<Ring> {
-    let cw = signed_area(local) < 0.0;
+    let cw = polygon::signed_area(local) < 0.0;
     CamRegion::from_outlines(offset_closed_xy_inward_multi(local, -inset), RegionOrigin::Pocket)
         .parts_reaching(&[oriented(local.to_vec(), true)], r_tool)
         .parts
@@ -3686,7 +3687,7 @@ impl SpiralRun {
                     .rev()
                     .map(|r| {
                         let mut r = r.clone();
-                        if signed_area(&r) < 0.0 {
+                        if polygon::signed_area(&r) < 0.0 {
                             r.reverse();
                         }
                         r
@@ -3964,7 +3965,7 @@ fn rotate_ring_near(ring: &[(f64, f64)], near: (f64, f64)) -> Vec<(f64, f64)> {
 }
 
 fn polygon_abs_area(pts: &[(f64, f64)]) -> f64 {
-    signed_area(pts).abs()
+    polygon::signed_area(pts).abs()
 }
 
 fn poly_xy_bounds(pts: &[(f64, f64)]) -> (f64, f64, f64, f64) {
@@ -4071,7 +4072,7 @@ fn island_ring(k: &KeepOut, d: f64, chord: f64) -> Vec<(f64, f64)> {
             g
         }
     };
-    if ring.len() >= 3 && signed_area(&ring) > 0.0 {
+    if ring.len() >= 3 && polygon::signed_area(&ring) > 0.0 {
         ring.reverse();
     }
     ring
@@ -4643,7 +4644,7 @@ impl RowsRun {
                 let (k, s) = segments
                     .iter()
                     .enumerate()
-                    .map(|(k, &(sy, sx, ex))| (k, links_closest((sx, sy), (ex, sy), p)))
+                    .map(|(k, &(sy, sx, ex))| (k, polygon::closest_on_segment((sx, sy), (ex, sy), p)))
                     .filter(|(_, s)| segment_inside_region(p, *s, region, (x0, x1, y0, y1))
                         && segment_hits_keepout(p, *s, &keepouts).is_none())
                     .min_by(|a, b| {
@@ -4882,17 +4883,6 @@ fn outside_entries(job: &ToolpathJobSpec, b: &PathBuilder) -> Vec<LocalEntry> {
         .collect()
 }
 
-/// Closest point on the segment a–b to q.
-fn links_closest(a: (f64, f64), b: (f64, f64), q: (f64, f64)) -> (f64, f64) {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let l2 = dx * dx + dy * dy;
-    if l2 < 1e-18 {
-        return a;
-    }
-    let t = (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / l2).clamp(0.0, 1.0);
-    (a.0 + dx * t, a.1 + dy * t)
-}
-
 /// Taschenfräsen: the keep-outs of the islands at a cut layer `z` (local,
 /// floor origin). An island blocks only layers below its top plus the floor
 /// allowance (the roughing leaves that on the island top as on the floor);
@@ -5006,7 +4996,7 @@ pub(crate) fn contour_pass(
     // no arc into it, the ramp along the path.
     let inner = job.feature.inner_contour;
     let arc_leads = job.lead_in == crate::cam::operations::LeadStrategy::Arc && !inner;
-    let outward_sign = if super::poly_offset::signed_area(&loop_xy) >= 0.0 { 1.0 } else { -1.0 };
+    let outward_sign = if polygon::signed_area(&loop_xy) >= 0.0 { 1.0 } else { -1.0 };
     // Away from the part: inward for an opening.
     let outward_sign = if inner { -outward_sign } else { outward_sign };
     let stock_poly = super::stock_region_polygon(job, &b.frame);
@@ -5996,7 +5986,7 @@ fn slot_wall_rings(job: &ToolpathJobSpec, frame: &crate::cam::cut_frame::CutFram
         .map(|&d| largest_ring(offset_closed_xy_inward_multi(&local, -d)))
         .filter(|ring| !ring.is_empty())
         .map(|mut ring| {
-            if signed_area(&ring) < 0.0 {
+            if polygon::signed_area(&ring) < 0.0 {
                 ring.reverse();
             }
             ring
@@ -6511,7 +6501,7 @@ mod face_layer_tests {
     #[test]
     fn room_beside_stock_never_wraps_the_stock() {
         let rect = |x0: f64, y0: f64, x1: f64, y1: f64| vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
-        let area = |r: &[(f64, f64)]| crate::cam::toolpath_gen::poly_offset::signed_area(r).abs();
+        let area = |r: &[(f64, f64)]| crate::geometry::polygon::signed_area(r).abs();
         let stock = rect(-22.0, -22.0, 22.0, 22.0);
         let room = |region: Vec<(f64, f64)>, extra: f64| {
             let region = super::CamRegion::from_outline(region, super::RegionOrigin::Face).unwrap();
@@ -6524,7 +6514,7 @@ mod face_layer_tests {
         let edge = room(rect(10.0, -8.0, 28.0, 8.0), 40.0);
         assert!(area(&edge) > 18.0 * 16.0 + 1.0, "no room beside the stock: {}", area(&edge));
         let in_stock = crate::cam::toolpath_gen::adaptive::difference(&[stock.clone()], &[edge]);
-        let left: f64 = in_stock.iter().map(|r| crate::cam::toolpath_gen::poly_offset::signed_area(r)).sum();
+        let left: f64 = in_stock.iter().map(|r| crate::geometry::polygon::signed_area(r)).sum();
         assert!((left - (44.0 * 44.0 - 12.0 * 16.0)).abs() < 1.0, "{left}");
     }
 

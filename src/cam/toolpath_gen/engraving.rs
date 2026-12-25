@@ -11,6 +11,7 @@
 //! the stroke). A tool smaller than the stroke also runs rings at the
 //! tool radius inside the outline (Clipper2) until the width is cleared.
 
+use crate::geometry::polygon;
 use std::collections::HashMap;
 
 use glam::DVec3;
@@ -22,45 +23,19 @@ use crate::cam::toolpath_job::ToolpathJobSpec;
 
 type P = (f64, f64);
 
-pub(crate) fn area(r: &[P]) -> f64 {
-    let n = r.len();
-    (0..n).map(|i| r[i].0 * r[(i + 1) % n].1 - r[(i + 1) % n].0 * r[i].1).sum::<f64>() * 0.5
-}
-
 pub(crate) fn inside(rings: &[Vec<P>], p: P) -> bool {
-    let mut c = false;
-    for r in rings {
-        let n = r.len();
-        for i in 0..n {
-            let (a, b) = (r[i], r[(i + 1) % n]);
-            if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) * (b.0 - a.0) / (b.1 - a.1) {
-                c = !c;
-            }
-        }
-    }
-    c
-}
-
-fn seg_dist(p: P, a: P, b: P) -> f64 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let l2 = dx * dx + dy * dy;
-    let t = if l2 < 1e-18 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) };
-    (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+    rings.iter().filter(|r| polygon::contains(r, p)).count() % 2 == 1
 }
 
 /// Distance from `p` to the nearest outline segment.
 pub(crate) fn edge_dist(rings: &[Vec<P>], p: P) -> f64 {
-    rings
-        .iter()
-        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
-        .map(|(a, b)| seg_dist(p, a, b))
-        .fold(f64::INFINITY, f64::min)
+    rings.iter().map(|r| polygon::edge_distance(r, p)).fold(f64::INFINITY, f64::min)
 }
 
 /// Characters of the job: each outer ring (CCW in the frame) with the holes
 /// inside it.
 pub(crate) fn characters(rings: &[Vec<P>]) -> Vec<Vec<Vec<P>>> {
-    let (outers, holes): (Vec<&Vec<P>>, Vec<&Vec<P>>) = rings.iter().filter(|r| r.len() >= 3).partition(|r| area(r) > 0.0);
+    let (outers, holes): (Vec<&Vec<P>>, Vec<&Vec<P>>) = rings.iter().filter(|r| r.len() >= 3).partition(|r| polygon::signed_area(r) > 0.0);
     outers
         .iter()
         .map(|o| {
@@ -365,7 +340,7 @@ pub(crate) fn engraving(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<()
             let mut d = r;
             for _ in 0..50 {
                 let off = super::adaptive::offset(&ch, -d, true);
-                let off: Vec<Vec<P>> = off.into_iter().filter(|x| x.len() >= 3 && area(x).abs() > 1e-6).collect();
+                let off: Vec<Vec<P>> = off.into_iter().filter(|x| x.len() >= 3 && polygon::signed_area(x).abs() > 1e-6).collect();
                 if off.is_empty() {
                     break;
                 }
@@ -413,7 +388,7 @@ pub(crate) fn anyway_rings(job: &ToolpathJobSpec) -> &[Vec<DVec3>] {
 fn anyway_characters(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<Vec<Vec<P>>> {
     let mut rings = local_rings(anyway_rings(job), frame);
     if job.operation_kind == crate::cam::operations::OperationKind::PocketMilling {
-        rings.iter_mut().filter(|r| area(r) < 0.0).for_each(|r| r.reverse());
+        rings.iter_mut().filter(|r| polygon::signed_area(r) < 0.0).for_each(|r| r.reverse());
     }
     characters(&rings)
 }
@@ -453,7 +428,7 @@ pub(crate) fn anyway_groove(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Resul
         let mut d = half;
         for _ in 0..1000 {
             let rings: Vec<Vec<P>> =
-                super::adaptive::offset(&ch, -d, true).into_iter().filter(|x| x.len() >= 3 && area(x).abs() > 1e-6).collect();
+                super::adaptive::offset(&ch, -d, true).into_iter().filter(|x| x.len() >= 3 && polygon::signed_area(x).abs() > 1e-6).collect();
             if rings.is_empty() {
                 break;
             }

@@ -1,5 +1,6 @@
 //! Phase 14.31 — versioned PocketStockModel on HeightField + OccupancyGrid.
 
+use crate::geometry::polygon;
 use crate::cam::heightfield::{HeightField, RemovalProfile};
 use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::occupancy::OccupancyGrid;
@@ -271,7 +272,7 @@ impl<'a> PocketFootprint<'a> {
     /// Inside the outer wire and outside every island.
     pub fn contains(&self, x: f64, y: f64) -> bool {
         let (x0, x1, y0, y1) = self.bbox;
-        if x < x0 || x > x1 || y < y0 || y > y1 || !point_in_ring(&self.xy, x, y) {
+        if x < x0 || x > x1 || y < y0 || y > y1 || !polygon::contains(&self.xy, (x, y)) {
             return false;
         }
         !self
@@ -282,7 +283,7 @@ impl<'a> PocketFootprint<'a> {
     }
 
     fn clearance(&self, x: f64, y: f64) -> f64 {
-        if !point_in_ring(&self.xy, x, y) {
+        if !polygon::contains(&self.xy, (x, y)) {
             return -1.0;
         }
         let margin = crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
@@ -314,22 +315,6 @@ impl<'a> PocketFootprint<'a> {
         }
         false
     }
-}
-
-/// Even-odd point-in-ring test (closing duplicate tolerated).
-pub(super) fn point_in_ring(poly: &[(f64, f64)], x: f64, y: f64) -> bool {
-    let n = poly.len();
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (xi, yi) = poly[i];
-        let (xj, yj) = poly[j];
-        if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
 }
 
 /// Distance from (x, y) to the ring boundary.

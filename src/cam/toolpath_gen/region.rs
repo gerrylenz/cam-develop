@@ -3,6 +3,7 @@
 //! Used by FaceMilling / StockClearing path generation. Scan AABBs are only coarse
 //! outer bounds; machining regions are polygons in cut-local XY.
 
+use crate::geometry::polygon;
 use super::CutFrame;
 use super::poly_offset::offset_closed_xy;
 use crate::geometry::bounding_box::Aabb;
@@ -20,14 +21,14 @@ pub fn stock_silhouette_cut_xy(bb: &Aabb, frame: &CutFrame) -> Vec<(f64, f64)> {
         DVec3::new(bb.max.x, bb.max.y, bb.min.z),
         DVec3::new(bb.max.x, bb.max.y, bb.max.z),
     ];
-    let mut pts: Vec<(f64, f64)> = corners
+    let pts: Vec<(f64, f64)> = corners
         .iter()
         .map(|c| {
             let d = *c - frame.origin;
             (d.dot(frame.x), d.dot(frame.y))
         })
         .collect();
-    convex_hull_xy(&mut pts)
+    convex_hull_xy(&pts)
 }
 
 /// Feature region as cut-XY polygon: ordered boundary if ≥3 pts (keeps notches),
@@ -97,51 +98,12 @@ pub fn polygon_aabb(poly: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {
 }
 
 /// Monotone-chain convex hull. Output closed (first==last) when ≥1 point.
-pub fn convex_hull_xy(pts: &mut [(f64, f64)]) -> Vec<(f64, f64)> {
-    if pts.len() < 2 {
-        return pts.to_vec();
+pub fn convex_hull_xy(pts: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut hull = polygon::convex_hull(pts);
+    if hull.len() > 1 {
+        hull.push(hull[0]);
     }
-    let mut pts: Vec<(f64, f64)> = pts.to_vec();
-    pts.sort_by(|a, b| {
-        a.0.partial_cmp(&b.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-    });
-    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12);
-    if pts.len() < 2 {
-        return pts;
-    }
-    let cross = |o: (f64, f64), a: (f64, f64), b: (f64, f64)| {
-        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
-    };
-    let mut lower = Vec::new();
-    for &p in pts.iter() {
-        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 0.0 {
-            lower.pop();
-        }
-        lower.push(p);
-    }
-    let mut upper = Vec::new();
-    for &p in pts.iter().rev() {
-        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 0.0 {
-            upper.pop();
-        }
-        upper.push(p);
-    }
-    lower.pop();
-    upper.pop();
-    lower.extend(upper);
-    if !lower.is_empty() {
-        let first = lower[0];
-        if lower
-            .last()
-            .map(|l| (l.0 - first.0).hypot(l.1 - first.1) > 1e-9)
-            != Some(false)
-        {
-            lower.push(first);
-        }
-    }
-    lower
+    hull
 }
 
 /// Clip horizontal line `y = y_const`, x in [x_lo, x_hi], to polygon. Returns (x_start, x_end) segments.
@@ -193,23 +155,7 @@ pub fn clip_hline_to_polygon(x_lo: f64, x_hi: f64, y: f64, poly: &[(f64, f64)]) 
 }
 
 pub(crate) fn point_in_poly(x: f64, y: f64, poly: &[(f64, f64)]) -> bool {
-    let n = if (poly[0].0 - poly[poly.len() - 1].0).hypot(poly[0].1 - poly[poly.len() - 1].1) < 1e-9
-    {
-        poly.len() - 1
-    } else {
-        poly.len()
-    };
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (xi, yi) = poly[i];
-        let (xj, yj) = poly[j];
-        if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi + 1e-30) + xi) {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
+    polygon::contains(poly, (x, y))
 }
 
 #[cfg(test)]

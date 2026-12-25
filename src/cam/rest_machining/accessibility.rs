@@ -1769,6 +1769,7 @@ fn refine_segment(
 }
 
 /// Phase 13.8 — conservative swept-volume Occupancy + machine check along the full toolpath.
+/// Its place among the checks: `docs/PRUEFVERTRAG.md`.
 pub fn assess_swept_assembly_collision(
     tp: &Toolpath,
     tool: &CuttingToolSpec,

@@ -13,6 +13,7 @@
 //! core, and parts put edge to edge a kerf apart, so that they share the cut
 //! ([`super::shared_cuts`]).
 
+use crate::geometry::polygon;
 use crate::cam::shared_cuts::{MIN_SHARED_MM, shared_edge, straight_edges};
 use crate::cam::toolpath_gen::adaptive::offset;
 use glam::DVec2;
@@ -80,20 +81,7 @@ pub struct Nesting {
 
 /// Area of the part [mm²]: outlines less openings.
 pub fn area(rings: &[Vec<DVec2>]) -> f64 {
-    oriented(rings).iter().map(|r| signed(r)).sum()
-}
-
-fn signed(r: &[(f64, f64)]) -> f64 {
-    let n = r.len();
-    (0..n).map(|i| r[i].0 * r[(i + 1) % n].1 - r[(i + 1) % n].0 * r[i].1).sum::<f64>() * 0.5
-}
-
-fn inside(poly: &[(f64, f64)], p: (f64, f64)) -> bool {
-    let n = poly.len();
-    (0..n).filter(|&i| {
-        let (a, b) = (poly[i], poly[(i + 1) % n]);
-        (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0)
-    }).count() % 2 == 1
+    oriented(rings).iter().map(|r| polygon::signed_area(r)).sum()
 }
 
 /// Outlines counter-clockwise, openings clockwise (by how many rings a ring
@@ -111,9 +99,9 @@ fn oriented(rings: &[Vec<DVec2>]) -> Vec<Vec<(f64, f64)>> {
         })
         .filter(|r| r.len() >= 3)
         .collect();
-    let hole: Vec<bool> = (0..out.len()).map(|i| (0..out.len()).filter(|&j| j != i && inside(&out[j], out[i][0])).count() % 2 == 1).collect();
+    let hole: Vec<bool> = (0..out.len()).map(|i| (0..out.len()).filter(|&j| j != i && polygon::contains(&out[j], out[i][0])).count() % 2 == 1).collect();
     for (r, hole) in out.iter_mut().zip(hole) {
-        if (signed(r) < 0.0) != hole {
+        if (polygon::signed_area(r) < 0.0) != hole {
             r.reverse();
         }
     }
@@ -702,7 +690,7 @@ pub fn optimise(parts: &[NestPart], sheet: &SheetSettings, s: &Search, progress:
         .map(|p| {
             let mut e: Vec<(DVec2, DVec2)> = oriented(&p.rings)
                 .iter()
-                .filter(|r| signed(r) > 0.0)
+                .filter(|r| polygon::signed_area(r) > 0.0)
                 .flat_map(|r| straight_edges(&r.iter().map(|q| DVec2::from(*q)).collect::<Vec<_>>()))
                 .filter(|e| e.0.distance(e.1) >= MIN_SHARED_MM)
                 .collect();
@@ -855,7 +843,7 @@ mod tests {
                 let e = s.margin - 1e-3;
                 assert!(r.0 >= e && r.1 >= e && r.0 <= s.width - e && r.1 <= s.height - e, "{r:?} off the sheet");
             }
-            let solid = |rs: &[Vec<(f64, f64)>], p| rs.iter().filter(|r| inside(r, p)).count() % 2 == 1;
+            let solid = |rs: &[Vec<(f64, f64)>], p| rs.iter().filter(|r| polygon::contains(r, p)).count() % 2 == 1;
             let seg = |a: (f64, f64), b: (f64, f64), p: (f64, f64)| {
                 let (a, b, p) = (DVec2::from(a), DVec2::from(b), DVec2::from(p));
                 let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-18)).clamp(0.0, 1.0);

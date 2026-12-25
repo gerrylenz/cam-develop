@@ -1,5 +1,6 @@
 //! B-Rep face inventory from OCCT topology (Phase 14.4).
 
+use crate::geometry::polygon;
 use crate::cad::geometry::CadSurfaceKind;
 use crate::cad::occt_cyl::{
     CamFaceWirePoly, brep_face_normal_samples, query_brep_cones, query_brep_cylinders,
@@ -284,26 +285,9 @@ pub fn analyze_brep_surfaces(brep: &Path, uv_frac: f64, wire_chord: f64) -> Surf
 
 /// Point-in-polygon (XY of points projected to plane with normal ≈ +Z in local frame).
 pub fn point_in_loop_xy(loop_pts: &[DVec3], p: DVec3, x_axis: DVec3, y_axis: DVec3) -> bool {
-    if loop_pts.len() < 3 {
-        return false;
-    }
-    let px = p.dot(x_axis);
-    let py = p.dot(y_axis);
-    let mut inside = false;
-    let n = loop_pts.len();
-    for i in 0..n {
-        let j = (i + 1) % n;
-        let xi = loop_pts[i].dot(x_axis);
-        let yi = loop_pts[i].dot(y_axis);
-        let xj = loop_pts[j].dot(x_axis);
-        let yj = loop_pts[j].dot(y_axis);
-        let intersect =
-            ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi + 1e-30) + xi);
-        if intersect {
-            inside = !inside;
-        }
-    }
-    inside
+    let at = |q: &DVec3| (q.dot(x_axis), q.dot(y_axis));
+    let ring: Vec<(f64, f64)> = loop_pts.iter().map(at).collect();
+    polygon::contains(&ring, at(&p))
 }
 
 /// True if world point lies in outer loop and outside all inner holes (face UV/world trim).

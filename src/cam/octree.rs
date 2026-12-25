@@ -973,7 +973,7 @@ impl AdaptiveOctree {
     }
 
     pub fn find_leaf_id(&self, point: DVec3) -> Option<NodeId> {
-        if !aabb_contains_inclusive(&self.aabb, point) {
+        if !crate::geometry::spatial_query::aabb_contains(&self.aabb, point) {
             return None;
         }
         Some(self.find_leaf_id_node(self.root, point))
@@ -1304,15 +1304,6 @@ fn octant_index(bb: &Aabb, point: DVec3) -> usize {
     ix | (iy << 1) | (iz << 2)
 }
 
-fn aabb_contains_inclusive(bb: &Aabb, p: DVec3) -> bool {
-    p.x >= bb.min.x
-        && p.x <= bb.max.x
-        && p.y >= bb.min.y
-        && p.y <= bb.max.y
-        && p.z >= bb.min.z
-        && p.z <= bb.max.z
-}
-
 #[cfg(test)]
 fn point_on_aabb_boundary(p: DVec3, bb: &Aabb) -> bool {
     let eps = face_contact_eps_for_bounds(bb, bb);
@@ -1380,7 +1371,7 @@ fn classify_from_sdf_samples(sdf: &impl SignedDistanceField, bb: &Aabb) -> NodeS
     }
 }
 
-fn push_aabb_edges(segs: &mut Vec<(DVec3, DVec3)>, bb: &Aabb) {
+pub(crate) fn push_aabb_edges(segs: &mut Vec<(DVec3, DVec3)>, bb: &Aabb) {
     let c = [
         dvec3(bb.min.x, bb.min.y, bb.min.z),
         dvec3(bb.max.x, bb.min.y, bb.min.z),

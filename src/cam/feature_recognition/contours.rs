@@ -1,5 +1,6 @@
 //! Outer / inner contour features (Phase 51 / Prompt 8 §6.4).
 
+use crate::geometry::polygon;
 use crate::cad::geometry::CadDocument;
 use crate::cad::occt_cyl::query_brep_faces_topo;
 use crate::cad::surface_query::classify_document_surfaces;
@@ -8,48 +9,6 @@ use crate::cam::feature::CamFeature;
 use crate::cam::feature_recognition::wire_poly::closed_loops_from_edge_ids;
 use crate::scene::object_id::{FeatureId, IdGenerator};
 use glam::DVec3;
-
-/// Extents (u,v) and polyline perimeter in the plane of `normal`.
-fn wire_extents_and_perimeter(poly: &[DVec3], normal: DVec3) -> Option<(f64, f64, f64)> {
-    if poly.len() < 3 {
-        return None;
-    }
-    let n = normal.normalize_or_zero();
-    if n.length_squared() < 1e-12 {
-        return None;
-    }
-    let x_hat = if n.z.abs() < 0.9 {
-        n.cross(DVec3::Z).normalize_or_zero()
-    } else {
-        n.cross(DVec3::X).normalize_or_zero()
-    };
-    if x_hat.length_squared() < 1e-12 {
-        return None;
-    }
-    let y_hat = n.cross(x_hat).normalize_or_zero();
-    let origin = poly[0];
-    let mut u_min = f64::INFINITY;
-    let mut u_max = f64::NEG_INFINITY;
-    let mut v_min = f64::INFINITY;
-    let mut v_max = f64::NEG_INFINITY;
-    let mut peri = 0.0;
-    for w in poly.windows(2) {
-        peri += (w[1] - w[0]).length();
-    }
-    for p in poly {
-        let d = *p - origin;
-        let u = d.dot(x_hat);
-        let v = d.dot(y_hat);
-        u_min = u_min.min(u);
-        u_max = u_max.max(u);
-        v_min = v_min.min(v);
-        v_max = v_max.max(v);
-    }
-    if !u_min.is_finite() || peri < 1e-9 {
-        return None;
-    }
-    Some((u_max - u_min, v_max - v_min, peri))
-}
 
 /// Height over which the outer contour is cut: from the carrier face down to
 /// the body bottom, but only as far as no part of the body lies outside the
@@ -388,7 +347,7 @@ fn section_outline_at(
     let origin = DVec3::new(face.center.x, face.center.y, z);
     let pieces = crate::cad::occt_cyl::brep_plane_section(&path, origin, DVec3::Z, 0.05).ok()?;
     let loops = join_loops(pieces.into_iter().map(|p| p.points).collect());
-    let area = |l: &[DVec3]| crate::cam::toolpath_gen::poly_offset::signed_area(&l.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()).abs();
+    let area = |l: &[DVec3]| polygon::signed_area(&l.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()).abs();
     let walls = loops.into_iter().filter(|l| l.len() >= 3).max_by(|a, b| area(a).total_cmp(&area(b)))?;
     Some(walls.into_iter().map(|p| DVec3::new(p.x, p.y, bb.max.z)).collect())
 }
@@ -478,7 +437,7 @@ pub fn recognize_contours(
                     let ring: Vec<(f64, f64)> = o.iter().map(|p| (p.x, p.y)).collect();
                     let holds_carrier = outer_poly.iter().all(|p| inside_or_on(&ring, (p.x, p.y), 0.06));
                     let area = |r: &[DVec3]| {
-                        crate::cam::toolpath_gen::poly_offset::signed_area(&r.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()).abs()
+                        polygon::signed_area(&r.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()).abs()
                     };
                     if holds_carrier && area(&o) > area(&outer_poly) + 1e-3 {
                         outer_poly = o;
@@ -559,7 +518,7 @@ pub fn recognize_contours(
             }
         }
         let (length, width, contour_len, dims_from_wire) =
-            if let Some((l, w, p)) = wire_extents_and_perimeter(&outer_poly, frame_n) {
+            if let Some((l, w, p)) = super::wire_poly::plane_extents_and_perimeter(&outer_poly, frame_n) {
                 (l, w, p, true)
             } else {
                 (

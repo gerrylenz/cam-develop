@@ -77,12 +77,7 @@ pub fn angle_deg(ae: f64, d: f64) -> f64 {
 
 /// Maximum chip thickness [mm] at radial width `ae` (Sandvik).
 pub fn hex_at(fz: f64, ae: f64, d: f64) -> f64 {
-    let r = (ae / d.max(1e-9)).clamp(0.0, 1.0);
-    if r < 0.5 {
-        fz * 2.0 * (r - r * r).sqrt()
-    } else {
-        fz
-    }
+    crate::cam::cutting_data::hex_of(fz, d, ae)
 }
 
 impl EngagementReport {

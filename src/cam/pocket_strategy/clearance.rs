@@ -3,6 +3,7 @@
 //! Extends the 14.32.2 DT-ridge with local spatial refinement and a documented
 //! conservative error bound. No second clearance engine.
 
+use crate::geometry::polygon;
 use crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
 use crate::geometry::bounding_box::Aabb;
 
@@ -86,53 +87,6 @@ pub struct ClearanceEval {
     pub notes: Vec<String>,
 }
 
-fn dist_point_seg(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
-    let ab = (b.0 - a.0, b.1 - a.1);
-    let ap = (p.0 - a.0, p.1 - a.1);
-    let ab2 = ab.0 * ab.0 + ab.1 * ab.1;
-    if ab2 < 1e-18 {
-        return ap.0.hypot(ap.1);
-    }
-    let t = ((ap.0 * ab.0 + ap.1 * ab.1) / ab2).clamp(0.0, 1.0);
-    let q = (a.0 + t * ab.0, a.1 + t * ab.1);
-    (p.0 - q.0).hypot(p.1 - q.1)
-}
-
-fn dist_point_poly_boundary(p: (f64, f64), poly: &[(f64, f64)]) -> f64 {
-    if poly.len() < 2 {
-        return f64::INFINITY;
-    }
-    let mut best = f64::INFINITY;
-    for w in poly.windows(2) {
-        best = best.min(dist_point_seg(p, w[0], w[1]));
-    }
-    if let (Some(&a), Some(&b)) = (poly.first(), poly.last()) {
-        if (a.0 - b.0).hypot(a.1 - b.1) > 1e-9 {
-            best = best.min(dist_point_seg(p, b, a));
-        }
-    }
-    best
-}
-
-fn point_in_poly(p: (f64, f64), poly: &[(f64, f64)]) -> bool {
-    if poly.len() < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let pi = poly[i];
-        let pj = poly[j];
-        if ((pi.1 > p.1) != (pj.1 > p.1))
-            && (p.0 < (pj.0 - pi.0) * (p.1 - pi.1) / (pj.1 - pi.1 + 1e-30) + pi.0)
-        {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
 fn outer_poly_xy(pocket: &PocketRegion) -> Option<Vec<(f64, f64)>> {
     if pocket.outer_polyline.len() >= 3 {
         let pts: Vec<_> = pocket.outer_polyline.iter().map(|p| (p.x, p.y)).collect();
@@ -145,7 +99,7 @@ fn outer_poly_xy(pocket: &PocketRegion) -> Option<Vec<(f64, f64)>> {
 }
 
 fn clearance_radius_at(p: (f64, f64), outer: &[(f64, f64)], islands: &[PocketIsland]) -> f64 {
-    let mut d = dist_point_poly_boundary(p, outer);
+    let mut d = polygon::edge_distance(outer, p);
     for isl in islands {
         if !isl.center.x.is_finite() || !isl.radius.is_finite() {
             return f64::NAN;
@@ -244,7 +198,7 @@ pub fn evaluate_cluster_clearance(
             let x = cluster.min.x + (ix as f64 + 0.5) * dx;
             let y = cluster.min.y + (iy as f64 + 0.5) * dy;
             let p = (x, y);
-            if !point_in_poly(p, &outer) || inside_island(p, &pocket.islands) {
+            if !polygon::contains(&outer, p) || inside_island(p, &pocket.islands) {
                 continue;
             }
             let r = clearance_radius_at(p, &outer, &pocket.islands);
@@ -289,7 +243,7 @@ pub fn evaluate_cluster_clearance(
             let x = cx + ox * cell;
             let y = cy + oy * cell;
             let p = (x, y);
-            if !point_in_poly(p, &outer) || inside_island(p, &pocket.islands) {
+            if !polygon::contains(&outer, p) || inside_island(p, &pocket.islands) {
                 continue;
             }
             let r = clearance_radius_at(p, &outer, &pocket.islands);
@@ -334,7 +288,7 @@ pub fn evaluate_cluster_clearance(
             let x = cluster.min.x + (ix as f64 + 0.5) * dx;
             let y = cluster.min.y + (iy as f64 + 0.5) * dy;
             let p = (x, y);
-            if !point_in_poly(p, &outer) || inside_island(p, &pocket.islands) {
+            if !polygon::contains(&outer, p) || inside_island(p, &pocket.islands) {
                 continue;
             }
             let r = clearance_radius_at(p, &outer, &pocket.islands);
@@ -546,7 +500,7 @@ fn saddle_analysis(
     let mut order = Vec::new();
     for i in 0..n {
         let p = centre(i);
-        if !point_in_poly(p, outer) || inside_island(p, islands) {
+        if !polygon::contains(outer, p) || inside_island(p, islands) {
             continue;
         }
         let r = clearance_radius_at(p, outer, islands);

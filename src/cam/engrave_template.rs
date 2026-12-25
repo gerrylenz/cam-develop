@@ -9,6 +9,7 @@
 //! outline inside one other is a hole (the inside of an "O"), inside two
 //! again a region (a dot in the "O"). Open lines are skipped.
 
+use crate::geometry::polygon;
 use std::path::Path;
 
 use glam::{DVec2, DVec3};
@@ -214,27 +215,10 @@ fn curve_steps(len: f64) -> usize {
     ((len / 0.1).ceil() as usize).clamp(8, 2000)
 }
 
-fn signed_area(r: &[DVec2]) -> f64 {
-    let n = r.len();
-    (0..n).map(|i| r[i].perp_dot(r[(i + 1) % n])).sum::<f64>() * 0.5
-}
-
-fn contains(r: &[DVec2], p: DVec2) -> bool {
-    let mut c = false;
-    let n = r.len();
-    for i in 0..n {
-        let (a, b) = (r[i], r[(i + 1) % n]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) {
-            c = !c;
-        }
-    }
-    c
-}
-
 /// Even–odd nesting: a ring inside an even number of others is a region
 /// (counter-clockwise), inside an odd number a hole (clockwise).
 fn orient(rings: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
-    let rings: Vec<Vec<DVec2>> = rings.into_iter().filter(|r| r.len() >= 3 && signed_area(r).abs() > 1e-9).collect();
+    let rings: Vec<Vec<DVec2>> = rings.into_iter().filter(|r| r.len() >= 3 && polygon::signed_area(r).abs() > 1e-9).collect();
     let depth: Vec<usize> = rings
         .iter()
         .enumerate()
@@ -245,7 +229,7 @@ fn orient(rings: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
             rings
                 .iter()
                 .enumerate()
-                .filter(|(j, o)| *j != i && signed_area(o).abs() > signed_area(r).abs() && contains(o, p))
+                .filter(|(j, o)| *j != i && polygon::signed_area(o).abs() > polygon::signed_area(r).abs() && polygon::contains(o, p))
                 .count()
         })
         .collect();
@@ -253,7 +237,7 @@ fn orient(rings: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
         .into_iter()
         .zip(depth)
         .map(|(mut r, d)| {
-            let ccw = signed_area(&r) > 0.0;
+            let ccw = polygon::signed_area(&r) > 0.0;
             if ccw != (d % 2 == 0) {
                 r.reverse();
             }
@@ -307,7 +291,7 @@ pub fn feature(id: FeatureId, body: BodyId, name: &str, key: &str, rings: &[Vec<
     f.face_ids.clear();
     f.dimensions = FeatureDimensions { primary: size.max_element(), secondary: width, depth };
     f.stable_key = key.to_string();
-    let outer = rings.iter().max_by(|a, b| signed_area(a).partial_cmp(&signed_area(b)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
+    let outer = rings.iter().max_by(|a, b| polygon::signed_area(a).partial_cmp(&polygon::signed_area(b)).unwrap_or(std::cmp::Ordering::Equal)).unwrap();
     f.boundary_polyline = ring3(outer);
     f.inner_boundary_polylines = rings.iter().map(ring3).collect();
     Ok(f)
@@ -335,7 +319,7 @@ mod tests {
         assert_eq!(t.rings.len(), 3, "{:?}", t.rings.len());
         let s = t.size();
         assert!((s.x - 20.0).abs() < 1e-3 && (s.y - 10.0).abs() < 1e-3, "{s:?}");
-        let mut areas: Vec<f64> = t.rings.iter().map(|r| signed_area(r)).collect();
+        let mut areas: Vec<f64> = t.rings.iter().map(|r| polygon::signed_area(r)).collect();
         areas.sort_by(|a, b| a.partial_cmp(b).unwrap());
         // Hole (clockwise) 14 × 4, outer 20 × 10, dot π·1².
         assert!((areas[0] + 56.0).abs() < 0.01, "{areas:?}");
@@ -382,7 +366,7 @@ mod tests {
         ] {
             let t = read(&dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(t.rings.len(), n, "{name}");
-            assert_eq!(t.rings.iter().filter(|r| signed_area(r) < 0.0).count(), holes, "{name}");
+            assert_eq!(t.rings.iter().filter(|r| polygon::signed_area(r) < 0.0).count(), holes, "{name}");
             assert!(t.notes.is_empty(), "{name}: {:?}", t.notes);
             let s = t.size();
             assert!((s.x - w).abs() < 1e-3 && (s.y - h).abs() < 1e-3, "{name}: {s:?}");
@@ -402,10 +386,10 @@ mod tests {
         let d = crate::cad::dxf::parse_dxf(dxf).unwrap();
         let t = from_dxf(&d).unwrap();
         assert_eq!(t.rings.len(), 2);
-        let outer = t.rings.iter().find(|r| signed_area(r) > 0.0).unwrap();
-        let hole = t.rings.iter().find(|r| signed_area(r) < 0.0).unwrap();
-        assert!((signed_area(outer) - 900.0).abs() < 1e-6);
+        let outer = t.rings.iter().find(|r| polygon::signed_area(r) > 0.0).unwrap();
+        let hole = t.rings.iter().find(|r| polygon::signed_area(r) < 0.0).unwrap();
+        assert!((polygon::signed_area(outer) - 900.0).abs() < 1e-6);
         // Chords of ≤ 0.01 mm lose about ⅔ · circumference · 0.01 mm².
-        assert!((signed_area(hole) + std::f64::consts::PI * 25.0).abs() < 0.25, "{}", signed_area(hole));
+        assert!((polygon::signed_area(hole) + std::f64::consts::PI * 25.0).abs() < 0.25, "{}", polygon::signed_area(hole));
     }
 }

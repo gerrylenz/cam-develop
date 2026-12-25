@@ -198,7 +198,7 @@ pub fn extract_rest_components(
     })
 }
 
-fn decode(linear: usize, nx: usize, ny: usize) -> (usize, usize, usize) {
+pub(super) fn decode(linear: usize, nx: usize, ny: usize) -> (usize, usize, usize) {
     let plane = nx * ny;
     let iz = linear / plane;
     let rem = linear % plane;

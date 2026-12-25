@@ -775,7 +775,7 @@ fn sample_exterior_insufficient(
                 );
                 // Only points outside the RestVolume3D search bounds matter here;
                 // interior !virgin && Inside is already counted on the Occupancy grid.
-                if point_in_aabb(p, &rest.bounds) {
+                if crate::geometry::spatial_query::aabb_contains(&rest.bounds, p) {
                     continue;
                 }
                 pts.push(p);
@@ -796,15 +796,6 @@ fn sample_exterior_insufficient(
         }
     }
     Ok(n)
-}
-
-fn point_in_aabb(p: DVec3, bb: &Aabb) -> bool {
-    p.x >= bb.min.x
-        && p.x <= bb.max.x
-        && p.y >= bb.min.y
-        && p.y <= bb.max.y
-        && p.z >= bb.min.z
-        && p.z <= bb.max.z
 }
 
 #[cfg(test)]

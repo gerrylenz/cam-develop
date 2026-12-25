@@ -162,7 +162,7 @@ impl OccupancyGrid {
                         continue;
                     }
                     let bb = self.cell_aabb(ix, iy, iz);
-                    push_aabb_edges(&mut segs, &bb);
+                    crate::cam::octree::push_aabb_edges(&mut segs, &bb);
                     drawn += 1;
                     if drawn >= max_cells {
                         return segs;
@@ -171,35 +171,6 @@ impl OccupancyGrid {
             }
         }
         segs
-    }
-}
-
-fn push_aabb_edges(segs: &mut Vec<(DVec3, DVec3)>, bb: &Aabb) {
-    let c = [
-        dvec3(bb.min.x, bb.min.y, bb.min.z),
-        dvec3(bb.max.x, bb.min.y, bb.min.z),
-        dvec3(bb.max.x, bb.max.y, bb.min.z),
-        dvec3(bb.min.x, bb.max.y, bb.min.z),
-        dvec3(bb.min.x, bb.min.y, bb.max.z),
-        dvec3(bb.max.x, bb.min.y, bb.max.z),
-        dvec3(bb.max.x, bb.max.y, bb.max.z),
-        dvec3(bb.min.x, bb.max.y, bb.max.z),
-    ];
-    for (i, j) in [
-        (0, 1),
-        (1, 2),
-        (2, 3),
-        (3, 0),
-        (4, 5),
-        (5, 6),
-        (6, 7),
-        (7, 4),
-        (0, 4),
-        (1, 5),
-        (2, 6),
-        (3, 7),
-    ] {
-        segs.push((c[i], c[j]));
     }
 }
 

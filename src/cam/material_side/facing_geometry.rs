@@ -7,6 +7,7 @@
 //! Both Face keepout channels (void-skip mask and Island/KeepOut build) must consume
 //! [`FacingRegionDecision`] from this module.
 
+use crate::geometry::polygon;
 use super::entry::MaterialSideEntry;
 use super::height_relation::{
     FACE_HEIGHT_EPS_MM, MaterialHeightRelation, facing_target_z, feature_axial_span,
@@ -678,10 +679,10 @@ pub(crate) fn planar_material_inside_outline(
     }
     let tol = OUTLINE_TOUCH_TOL_MM;
     let strictly_inside = |p: (f64, f64), poly: &[(f64, f64)]| -> bool {
-        poly.len() >= 3 && ring_contains(poly, p) && ring_distance(poly, p) > tol
+        poly.len() >= 3 && polygon::contains(poly, p) && polygon::edge_distance(poly, p) > tol
     };
     let strictly_outside = |p: (f64, f64), poly: &[(f64, f64)]| -> bool {
-        poly.len() < 3 || (!ring_contains(poly, p) && ring_distance(poly, p) > tol)
+        poly.len() < 3 || (!polygon::contains(poly, p) && polygon::edge_distance(poly, p) > tol)
     };
     // 1) A material vertex strictly inside the target.
     if outer.iter().any(|&p| strictly_inside(p, &target)) {
@@ -808,7 +809,7 @@ pub(crate) fn planar_obstacle_footprint(
             height,
         };
     }
-    let hull = convex_hull_2d(&ring);
+    let hull = polygon::convex_hull(&ring);
     if hull.len() >= 3 && area(&hull) > FOOTPRINT_MIN_AREA_MM2 {
         return PlanarFootprint::Polygon {
             points_world: hull.into_iter().map(to3).collect(),
@@ -869,9 +870,9 @@ fn opening_around_face(face: &CamFeature, solid: &CamFeature, axis: DVec3) -> Op
             return false;
         }
         let hole = ring_across(w, a);
-        target.iter().all(|p| ring_contains(&hole, *p) || ring_distance(&hole, *p) <= tol)
+        target.iter().all(|p| polygon::contains(&hole, *p) || polygon::edge_distance(&hole, *p) <= tol)
             // No corner of the opening's edge reaches into the face.
-            && hole.iter().all(|p| !ring_contains(&target, *p) || ring_distance(&target, *p) <= tol)
+            && hole.iter().all(|p| !polygon::contains(&target, *p) || polygon::edge_distance(&target, *p) <= tol)
             && (0..target.len()).all(|i| {
                 let (p, q) = (target[i], target[(i + 1) % target.len()]);
                 (0..hole.len()).all(|j| !segments_cross_properly(p, q, hole[j], hole[(j + 1) % hole.len()], tol))
@@ -888,7 +889,8 @@ pub(crate) fn lies_in_an_opening(face: &CamFeature, approach: DVec3, all: &[CamF
 /// `solid` across `axis` without its opening `open`, as simple outlines. Its
 /// other openings stay blocked.
 fn footprint_round_opening(solid: &CamFeature, open: usize, axis: DVec3) -> Vec<Vec<DVec3>> {
-    use crate::cam::toolpath_gen::{poly_offset::signed_area, rough3d::split_holes};
+    use crate::cam::toolpath_gen::rough3d::split_holes;
+    use crate::geometry::polygon::signed_area;
     let a = axis.normalize_or_zero();
     let (u, v) = across(a);
     let height = solid.boundary_polyline[0].dot(a);
@@ -919,37 +921,6 @@ fn ring_across(w: &[DVec3], a: DVec3) -> Vec<(f64, f64)> {
     out
 }
 
-/// Andrew monotone chain (counter-clockwise, no duplicate end point).
-fn convex_hull_2d(pts: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let mut p: Vec<(f64, f64)> = pts.to_vec();
-    p.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    p.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12);
-    if p.len() < 3 {
-        return p;
-    }
-    let cross = |o: (f64, f64), a: (f64, f64), b: (f64, f64)| {
-        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
-    };
-    let mut lower: Vec<(f64, f64)> = Vec::new();
-    for &q in &p {
-        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], q) <= 0.0 {
-            lower.pop();
-        }
-        lower.push(q);
-    }
-    let mut upper: Vec<(f64, f64)> = Vec::new();
-    for &q in p.iter().rev() {
-        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], q) <= 0.0 {
-            upper.pop();
-        }
-        upper.push(q);
-    }
-    lower.pop();
-    upper.pop();
-    lower.extend(upper);
-    lower
-}
-
 /// Sutherland–Hodgman clip of a (closed or open) 3D polygon to the half-space
 /// `p · axis >= level`. Returns the clipped ring without a closing duplicate.
 fn clip_polygon_above(poly: &[DVec3], axis: DVec3, level: f64) -> Vec<DVec3> {
@@ -973,41 +944,6 @@ fn clip_polygon_above(poly: &[DVec3], axis: DVec3, level: f64) -> Vec<DVec3> {
         }
     }
     out
-}
-
-fn ring_contains(poly: &[(f64, f64)], p: (f64, f64)) -> bool {
-    let n = poly.len();
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (xi, yi) = poly[i];
-        let (xj, yj) = poly[j];
-        if ((yi > p.1) != (yj > p.1)) && (p.0 < (xj - xi) * (p.1 - yi) / (yj - yi) + xi) {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
-fn ring_distance(poly: &[(f64, f64)], p: (f64, f64)) -> f64 {
-    let n = poly.len();
-    let mut best = f64::INFINITY;
-    for i in 0..n {
-        best = best.min(segment_distance(poly[i], poly[(i + 1) % n], p));
-    }
-    best
-}
-
-fn segment_distance(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> f64 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let len2 = dx * dx + dy * dy;
-    let t = if len2 < 1e-24 {
-        0.0
-    } else {
-        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
-    };
-    (p.0 - (a.0 + t * dx)).hypot(p.1 - (a.1 + t * dy))
 }
 
 /// Interior crossing of two segments (no touching, no collinear overlap).
@@ -1342,7 +1278,7 @@ fn brep_obstacle(
     // Convex hull (never smaller than the material), grown by the deflection
     // of the tessellation on every side.
     let grow = CHORD_MM / (std::f64::consts::PI / 8.0).cos();
-    let grown: Vec<(f64, f64)> = convex_hull_2d(&above)
+    let grown: Vec<(f64, f64)> = polygon::convex_hull(&above)
         .iter()
         .flat_map(|&(u, v)| {
             (0..8).map(move |k| {
@@ -1352,7 +1288,7 @@ fn brep_obstacle(
         })
         .collect();
     let base = solid.position + a * (plane - solid.position.dot(a));
-    let ring: Vec<DVec3> = convex_hull_2d(&grown).iter().map(|&(u, v)| base + x * u + y * v).collect();
+    let ring: Vec<DVec3> = polygon::convex_hull(&grown).iter().map(|&(u, v)| base + x * u + y * v).collect();
     if ring.len() < 3 {
         return BrepObstacle::Unknown;
     }

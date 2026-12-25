@@ -395,15 +395,6 @@ fn select_setup_now(state: &mut AppState, id: crate::scene::object_id::SetupId) 
     }
 }
 
-/// Full machining order (operation ids).
-fn operation_order(state: &AppState) -> Vec<crate::scene::object_id::OperationId> {
-    if state.cam_engine.operation_order.is_empty() {
-        state.cam_engine.operations.iter().map(|o| o.id).collect()
-    } else {
-        state.cam_engine.operation_order.clone()
-    }
-}
-
 /// Show / hide the paths of the given operations; returns how many changed.
 fn set_paths_visible(
     state: &mut AppState,
@@ -445,7 +436,7 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
         );
         return;
     }
-    let order = operation_order(state);
+    let order = crate::ui::process_bar::ordered_ops(state);
     let groups = crate::app::op_status::group_operations(&state.cam, &state.cam_engine, &order);
     let fid = egui::Id::new("browser_op_filter");
     let mut filter = ui

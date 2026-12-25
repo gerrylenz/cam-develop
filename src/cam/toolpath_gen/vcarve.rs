@@ -18,9 +18,10 @@
 //! follows the V up and down — as V-Carving does; the entry guard allows it
 //! for this operation with a pointed tool, its stepdown rule still holds.
 
+use crate::geometry::polygon;
 use glam::DVec3;
 
-use super::engraving::{area, centre_lines, characters, edge_dist, inside};
+use super::engraving::{centre_lines, characters, edge_dist, inside};
 use super::{PathBuilder, ToolpathGenError, stepdown};
 use crate::cam::toolpath_job::ToolpathJobSpec;
 
@@ -201,7 +202,7 @@ fn layer_rings(ch: &[Vec<P>], r: f64, so: f64) -> Vec<Vec<P>> {
     let mut out = Vec::new();
     let mut d = r + RING_SLACK_MM;
     let ring_of = |d: f64| -> Vec<Vec<P>> {
-        super::adaptive::offset(ch, -d, true).into_iter().filter(|x| x.len() >= 3 && area(x).abs() > 1e-6).collect()
+        super::adaptive::offset(ch, -d, true).into_iter().filter(|x| x.len() >= 3 && polygon::signed_area(x).abs() > 1e-6).collect()
     };
     let mut any = false;
     for _ in 0..10_000 {

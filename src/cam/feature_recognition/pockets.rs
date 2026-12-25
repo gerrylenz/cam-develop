@@ -135,7 +135,7 @@ pub fn recognize_pockets(
     Ok(features)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 fn approach_axis(body_size: DVec3) -> DVec3 {
     // Prefer the thinnest body extent as milling approach (typical plate).
     if body_size.z <= body_size.x && body_size.z <= body_size.y {
@@ -692,7 +692,7 @@ fn aabb_lateral_overlap_with_floor(floor: Aabb, wall: Aabb, up: DVec3, min_frac:
     overlap / wall_area >= min_frac
 }
 
-fn aabb_overlaps_xy(a: Aabb, b: Aabb, up: DVec3) -> bool {
+pub(super) fn aabb_overlaps_xy(a: Aabb, b: Aabb, up: DVec3) -> bool {
     let u = up.abs();
     if u.z >= u.x && u.z >= u.y {
         a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
@@ -884,7 +884,7 @@ fn centre_is_material(body: &CadBody, centre: DVec3, up: DVec3, hi: f64, lo: f64
     classify_brep_points(&path, &pts, 1e-7).iter().any(|c| *c == BrepPointClass::Inside)
 }
 
-fn lateral_area(bb: Aabb, up: DVec3) -> f64 {
+pub(super) fn lateral_area(bb: Aabb, up: DVec3) -> f64 {
     let (l, w) = lateral_extents(bb, up);
     l * w
 }
@@ -909,7 +909,7 @@ fn is_outer_vertical_wall(face_bb: Aabb, body_bb: Aabb, normal: DVec3) -> bool {
     }
 }
 
-fn project_min(bb: Aabb, axis: DVec3) -> f64 {
+pub(super) fn project_min(bb: Aabb, axis: DVec3) -> f64 {
     let a = axis.normalize_or_zero();
     if a.length_squared() < 1e-12 {
         return bb.min.z;
@@ -929,7 +929,7 @@ fn project_min(bb: Aabb, axis: DVec3) -> f64 {
     best
 }
 
-fn project_max(bb: Aabb, axis: DVec3) -> f64 {
+pub(super) fn project_max(bb: Aabb, axis: DVec3) -> f64 {
     let a = axis.normalize_or_zero();
     if a.length_squared() < 1e-12 {
         return bb.max.z;
@@ -983,7 +983,7 @@ fn lateral_inset_flags(face_bb: Aabb, body_bb: Aabb, up: DVec3, margin: f64) -> 
     }
 }
 
-fn lateral_extents(bb: Aabb, up: DVec3) -> (f64, f64) {
+pub(super) fn lateral_extents(bb: Aabb, up: DVec3) -> (f64, f64) {
     let s = bb.size();
     let a = up.abs();
     let (u, v) = if a.z >= a.x && a.z >= a.y {

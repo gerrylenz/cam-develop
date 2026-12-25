@@ -7,7 +7,8 @@
 //!
 //! Complements Phase 14.28, whose stock is the full box (it would reject a
 //! retract out of the tool's own hole). Resolution is the cell size: a graze
-//! below half a cell can stay unseen.
+//! below half a cell can stay unseen. All checks and what each is responsible
+//! for: `docs/PRUEFVERTRAG.md`.
 
 use std::collections::HashSet;
 

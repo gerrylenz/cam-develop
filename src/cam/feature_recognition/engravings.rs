@@ -14,6 +14,7 @@
 //! rings counter-clockwise, holes clockwise seen from +Z), at floor height;
 //! `dimensions` = (extent, stroke width, depth).
 
+use crate::geometry::polygon;
 use std::collections::HashSet;
 
 use glam::DVec3;
@@ -40,30 +41,20 @@ struct Char {
     bb: (f64, f64, f64, f64),
 }
 
-fn signed_area(r: &[(f64, f64)]) -> f64 {
-    let n = r.len();
-    (0..n).map(|i| {
-        let (a, b) = (r[i], r[(i + 1) % n]);
-        a.0 * b.1 - b.0 * a.1
-    })
-    .sum::<f64>()
-        * 0.5
-}
-
 /// Rings oriented for Clipper (outer CCW, holes CW): the ring of largest
 /// area is the outer one.
 fn oriented(rings: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
     let outer = rings
         .iter()
         .enumerate()
-        .max_by(|a, b| signed_area(a.1).abs().partial_cmp(&signed_area(b.1).abs()).unwrap_or(std::cmp::Ordering::Equal))
+        .max_by(|a, b| polygon::signed_area(a.1).abs().partial_cmp(&polygon::signed_area(b.1).abs()).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(i, _)| i);
     rings
         .iter()
         .enumerate()
         .map(|(i, r)| {
             let mut r = r.clone();
-            let ccw = signed_area(&r) > 0.0;
+            let ccw = polygon::signed_area(&r) > 0.0;
             if (Some(i) == outer) != ccw {
                 r.reverse();
             }
@@ -147,7 +138,7 @@ fn character(
     }
     let merged: Vec<Vec<(f64, f64)>> = crate::cam::toolpath_gen::adaptive::offset(&all, 0.0, true)
         .into_iter()
-        .filter(|r| r.len() >= 3 && signed_area(r).abs() > 1e-6)
+        .filter(|r| r.len() >= 3 && polygon::signed_area(r).abs() > 1e-6)
         .collect();
     if merged.is_empty() {
         return None;

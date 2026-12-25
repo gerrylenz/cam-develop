@@ -9,7 +9,6 @@ use crate::cam::tolerance::dirs_codirectional;
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
 use crate::cam::validation::max_facing_tool_diameter;
 use crate::cam::wcs::WcsFrame;
-use crate::geometry::bounding_box::Aabb;
 use crate::scene::object_id::{FeatureId, IdGenerator, OperationId, SetupId, ToolId};
 use glam::DVec3;
 
@@ -2456,7 +2455,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             if let Some(stock) = input.stock {
                 let approach_n = cut_approach.normalize_or_zero();
                 let face_h = feat.position.dot(approach_n);
-                let stock_hi = aabb_max_along(&stock.aabb, approach_n);
+                let stock_hi = crate::cam::validation::aabb_max_along(&stock.aabb, approach_n);
                 let overhang = stock_hi - face_h;
                 // A chosen clearing tile plans the clearing and nothing else; the
                 // facing pass is added on request (operation window).
@@ -2824,24 +2823,6 @@ pub(crate) fn choose_face_clearing(
             Some(t!("planning.trochoid_rejected", why = r)),
         ),
     }
-}
-
-fn aabb_max_along(bb: &Aabb, axis: DVec3) -> f64 {
-    let a = axis.normalize_or_zero();
-    let corners = [
-        DVec3::new(bb.min.x, bb.min.y, bb.min.z),
-        DVec3::new(bb.min.x, bb.min.y, bb.max.z),
-        DVec3::new(bb.min.x, bb.max.y, bb.min.z),
-        DVec3::new(bb.min.x, bb.max.y, bb.max.z),
-        DVec3::new(bb.max.x, bb.min.y, bb.min.z),
-        DVec3::new(bb.max.x, bb.min.y, bb.max.z),
-        DVec3::new(bb.max.x, bb.max.y, bb.min.z),
-        DVec3::new(bb.max.x, bb.max.y, bb.max.z),
-    ];
-    corners
-        .iter()
-        .map(|c| c.dot(a))
-        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 #[cfg(test)]

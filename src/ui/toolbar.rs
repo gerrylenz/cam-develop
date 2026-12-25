@@ -486,7 +486,7 @@ pub const HELP_MENU: &[&str] = &["app.search", "help.shortcuts", "help.update", 
 
 /// M52 — commands deliberately reachable only via the command search
 /// (S / Strg+K), not from the ribbon.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub const SEARCH_ONLY: &[&str] = &["feature.recognize", "stock.from_model", "plan.auto", "machine.chuck_align", "setup.add", "clamping.turn_over"];
 
 /// M51 — the view-orientation section of the „Ansicht“ tab is drawn as one

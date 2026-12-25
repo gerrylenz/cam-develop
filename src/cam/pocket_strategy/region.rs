@@ -1,5 +1,6 @@
 //! Phase 14.31 — PocketRegion from job polylines + islands (AABB = broadphase only).
 
+use crate::geometry::polygon;
 use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::toolpath_job::{FacingObstaclePoly, IslandObstacle, ToolpathJobSpec};
 use crate::geometry::bounding_box::Aabb;
@@ -54,7 +55,7 @@ impl PocketIsland {
             return f64::NAN;
         }
         let d = super::stock::ring_boundary_distance(ring, x, y);
-        if super::stock::point_in_ring(ring, x, y) { -d } else { d }
+        if polygon::contains(ring, (x, y)) { -d } else { d }
     }
 }
 

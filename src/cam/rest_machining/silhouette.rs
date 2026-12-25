@@ -2,6 +2,7 @@
 //!
 //! Phase 13.3: outer + inner contour extraction with topology validation.
 
+use crate::geometry::polygon;
 use crate::cam::cut_frame::CutFrame;
 use crate::cam::rest_machining::components::RestMaterialComponent;
 use crate::cam::rest_volume3d::RestVolume3D;
@@ -136,7 +137,7 @@ pub fn extract_rest_region(
             continue;
         }
         let c = centroid_xy(loop_xy);
-        if !point_in_poly(c.0, c.1, &outer_xy) {
+        if !polygon::contains(&outer_xy, c) {
             notes.push(t!("rest.silhouette.loop_outside", i = i));
             continue;
         }
@@ -286,7 +287,7 @@ fn segments_intersect(a1: (f64, f64), a2: (f64, f64), b1: (f64, f64), b2: (f64, 
     false
 }
 
-fn signed_area_xy(poly: &[(f64, f64)]) -> f64 {
+pub(super) fn signed_area_xy(poly: &[(f64, f64)]) -> f64 {
     if poly.len() < 3 {
         return 0.0;
     }
@@ -312,25 +313,6 @@ fn centroid_xy(poly: &[(f64, f64)]) -> (f64, f64) {
         sy += p.1;
     }
     (sx / n as f64, sy / n as f64)
-}
-
-fn point_in_poly(x: f64, y: f64, poly: &[(f64, f64)]) -> bool {
-    let n = if is_closed_xy(poly) {
-        poly.len() - 1
-    } else {
-        poly.len()
-    };
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (xi, yi) = poly[i];
-        let (xj, yj) = poly[j];
-        if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi + 1e-30) + xi) {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
 }
 
 fn is_concave_xy(poly: &[(f64, f64)]) -> bool {
@@ -384,7 +366,7 @@ fn column_mask(
     // over the densest top-of-stock slab that fills holes.
     let mut per_z: HashMap<usize, Vec<(i32, i32)>> = HashMap::new();
     for &lin in &comp.cell_indices {
-        let (ix, iy, iz) = decode(lin, rest.nx, rest.ny);
+        let (ix, iy, iz) = super::components::decode(lin, rest.nx, rest.ny);
         let c = rest.cell_center(ix, iy, iz);
         let l = frame.local(c);
         let jx = (l.x / hx).floor() as i32;
@@ -555,15 +537,6 @@ fn consume_edge(
     if let Some(c) = remaining.get_mut(&key) {
         *c = c.saturating_sub(1);
     }
-}
-
-fn decode(linear: usize, nx: usize, ny: usize) -> (usize, usize, usize) {
-    let plane = nx * ny;
-    let iz = linear / plane;
-    let rem = linear % plane;
-    let iy = rem / nx;
-    let ix = rem % nx;
-    (ix, iy, iz)
 }
 
 /// Pocket outer safety inset before the planner's additional −R.

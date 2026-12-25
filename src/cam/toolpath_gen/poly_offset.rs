@@ -5,6 +5,8 @@
 //! so concave / pinched contours stay geometrically valid without shrinking the
 //! forbidden area.
 
+use crate::geometry::polygon;
+
 /// Offset a closed XY polyline by `delta` (positive = outward / grow, negative = inward).
 /// Input may be open or closed; output is a single closed ring (≥3 pts + repeat of first).
 /// Self-intersections are **not** resolved here — prefer [`offset_closed_xy_multi`] for keep-outs.
@@ -27,10 +29,10 @@ pub fn offset_closed_xy_multi(poly: &[(f64, f64)], delta: f64) -> Vec<Vec<(f64, 
     if raw.len() < 3 {
         return Vec::new();
     }
-    let target_sign = signed_area(&raw).signum();
+    let target_sign = polygon::signed_area(&raw).signum();
     let mut rings = extract_simple_rings(&raw);
     rings.retain(|r| {
-        let a = signed_area(r);
+        let a = polygon::signed_area(r);
         a.abs() > 1e-4 && (target_sign == 0.0 || a.signum() == target_sign)
     });
     if rings.is_empty() {
@@ -53,7 +55,7 @@ pub fn offset_closed_xy_inward_multi(poly: &[(f64, f64)], delta: f64) -> Vec<Vec
     if delta >= 0.0 {
         return Vec::new();
     }
-    let outer_area = signed_area(poly).abs();
+    let outer_area = polygon::signed_area(poly).abs();
     if outer_area < 1e-6 {
         return Vec::new();
     }
@@ -77,23 +79,23 @@ pub fn offset_closed_xy_inward_multi(poly: &[(f64, f64)], delta: f64) -> Vec<Vec
     // former vertex miter shot spikes out of reflex corners (wall meeting a
     // bore notch: 3.3 mm past the offset wall, into the part). Convex
     // corners stay sharp (no join on the shrinking side).
-    let target_sign = signed_area(poly).signum();
+    let target_sign = polygon::signed_area(poly).signum();
     let mut ring = open_ring(poly);
-    if signed_area(&ring) < 0.0 {
+    if polygon::signed_area(&ring) < 0.0 {
         ring.reverse();
     }
     let rings = super::adaptive::offset(&[ring], delta, true);
     rings
         .into_iter()
         .map(|mut r| {
-            if target_sign != 0.0 && signed_area(&r).signum() != target_sign {
+            if target_sign != 0.0 && polygon::signed_area(&r).signum() != target_sign {
                 r.reverse();
             }
             close_ring(r)
         })
         .filter(|r| {
             r.len() >= 4 && {
-                let a = signed_area(r).abs();
+                let a = polygon::signed_area(r).abs();
                 a > 1e-3 && a < outer_area * 0.999
             }
         })
@@ -113,7 +115,7 @@ pub fn offset_closed_xy_inward_multi_miter(poly: &[(f64, f64)], delta: f64) -> V
     if delta >= 0.0 {
         return Vec::new();
     }
-    let outer_area = signed_area(poly).abs();
+    let outer_area = polygon::signed_area(poly).abs();
     if outer_area < 1e-6 {
         return Vec::new();
     }
@@ -136,11 +138,11 @@ pub fn offset_closed_xy_inward_multi_miter(poly: &[(f64, f64)], delta: f64) -> V
     if raw.len() < 3 {
         return Vec::new();
     }
-    let target_sign = signed_area(poly).signum();
+    let target_sign = polygon::signed_area(poly).signum();
     let candidates: Vec<Vec<(f64, f64)>> = if has_self_intersection(&raw) {
         let mut rings = extract_simple_rings(&raw);
         rings.retain(|r| {
-            let a = signed_area(r);
+            let a = polygon::signed_area(r);
             a.abs() > 1e-3 && (target_sign == 0.0 || a.signum() == target_sign)
         });
         rings.into_iter().map(|r| close_ring(r)).collect()
@@ -151,7 +153,7 @@ pub fn offset_closed_xy_inward_multi_miter(poly: &[(f64, f64)], delta: f64) -> V
         .into_iter()
         .filter(|r| {
             r.len() >= 4 && {
-                let a = signed_area(r).abs();
+                let a = polygon::signed_area(r).abs();
                 a > 1e-3 && a < outer_area * 0.999
             }
         })
@@ -175,7 +177,7 @@ fn offset_raw_miter(poly: &[(f64, f64)], delta: f64) -> Vec<(f64, f64)> {
     }
 
     let n = pts.len();
-    let area = signed_area(&pts);
+    let area = polygon::signed_area(&pts);
     let sign = if area >= 0.0 { -1.0 } else { 1.0 };
     let miter_limit = 4.0_f64;
     let mut out = Vec::with_capacity(n);
@@ -256,21 +258,6 @@ fn open_ring(poly: &[(f64, f64)]) -> Vec<(f64, f64)> {
         }
     }
     pts
-}
-
-pub(crate) fn signed_area(pts: &[(f64, f64)]) -> f64 {
-    let pts = open_ring(pts);
-    let n = pts.len();
-    if n < 3 {
-        return 0.0;
-    }
-    let mut a = 0.0;
-    for i in 0..n {
-        let (x0, y0) = pts[i];
-        let (x1, y1) = pts[(i + 1) % n];
-        a += x0 * y1 - x1 * y0;
-    }
-    a * 0.5
 }
 
 /// True when the closed polyline has a proper self-intersection.
@@ -410,29 +397,7 @@ fn extract_simple_rings(poly: &[(f64, f64)]) -> Vec<Vec<(f64, f64)>> {
 
 /// Distance from point to closed polygon boundary (min edge distance).
 pub fn dist_point_to_poly_boundary(x: f64, y: f64, poly: &[(f64, f64)]) -> f64 {
-    let pts = open_ring(poly);
-    let n = pts.len();
-    if n < 2 {
-        return f64::INFINITY;
-    }
-    let mut best = f64::INFINITY;
-    for i in 0..n {
-        let (x0, y0) = pts[i];
-        let (x1, y1) = pts[(i + 1) % n];
-        best = best.min(dist_point_to_segment(x, y, x0, y0, x1, y1));
-    }
-    best
-}
-
-fn dist_point_to_segment(px: f64, py: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
-    let (dx, dy) = (x1 - x0, y1 - y0);
-    let len2 = dx * dx + dy * dy;
-    if len2 < 1e-18 {
-        return (px - x0).hypot(py - y0);
-    }
-    let t = ((px - x0) * dx + (py - y0) * dy) / len2;
-    let t = t.clamp(0.0, 1.0);
-    (px - (x0 + t * dx)).hypot(py - (y0 + t * dy))
+    polygon::edge_distance(poly, (x, y))
 }
 
 /// True if open segment a→b intersects the interior/boundary of a closed polygon.
@@ -464,7 +429,7 @@ pub fn segment_hits_circle(a: (f64, f64), b: (f64, f64), cx: f64, cy: f64, r: f6
     if (a.0 - cx).hypot(a.1 - cy) < r - 1e-12 || (b.0 - cx).hypot(b.1 - cy) < r - 1e-12 {
         return true;
     }
-    dist_point_to_segment(cx, cy, a.0, a.1, b.0, b.1) < r - 1e-12
+    polygon::segment_distance(a, b, (cx, cy)) < r - 1e-12
 }
 
 /// Offset an **open** XY polyline by `d` (≥ 0) to its left. Where the
@@ -730,7 +695,7 @@ mod exact_inward_tests {
         assert_eq!(corners, vec![(5000, 5000), (5000, 15000), (35000, 5000), (35000, 15000)]);
         // Orientation follows the input; past the collapse: empty.
         let cw: Vec<(f64, f64)> = rect.iter().rev().cloned().collect();
-        assert!(signed_area(&offset_closed_xy_inward_multi(&cw, -5.0)[0]) < 0.0);
+        assert!(polygon::signed_area(&offset_closed_xy_inward_multi(&cw, -5.0)[0]) < 0.0);
         assert!(offset_closed_xy_inward_multi(&rect, -10.0).is_empty());
     }
 }

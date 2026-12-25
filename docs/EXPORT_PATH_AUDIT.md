@@ -2,6 +2,9 @@
 
 Inventur aller Wege, über die G-Code erzeugt, vorbereitet, gespeichert oder exportiert wird.
 
+Welche Prüfung wofür zuständig ist und in welcher Reihenfolge sie laufen, steht
+im [Prüfvertrag](PRUEFVERTRAG.md). Diese Seite hält den Stand der Phase 13 fest.
+
 ## Aufrufgraph (produktiv)
 
 ```
@@ -73,4 +76,3 @@ Diagnose/Test (kein produktiver Export):
 | Rejected | gesperrt |
 
 Keine zweite Freigabetypologie — `ReleaseClass` aus Phase 13.28.  
-Phase-13.35-Audit: siehe `/home/gerry/.cache/cam-develop/phase13_35/PHASE_13_35_ABSCHLUSSBERICHT.md`.

@@ -3,6 +3,7 @@
 //! Does **not** replace Occupancy authority or weaken collision checks.
 //! Phase 13.14.3: crescent/immersion Occupancy reference — not guide_spacing/1.6.
 
+use crate::geometry::polygon;
 use crate::cam::heightfield::HeightField;
 use crate::cam::operations::OperationKind;
 use crate::cam::rest_machining::candidate::{RestMachiningCandidate, RestMachiningStatus};
@@ -699,8 +700,8 @@ pub fn band_region_has_occupancy(
                 if c.x < xmin || c.x > xmax || c.y < ymin || c.y > ymax {
                     continue;
                 }
-                if point_in_poly_xy(c.x, c.y, outer_xy)
-                    || dist_to_poly_xy(c.x, c.y, outer_xy) <= pad_xy
+                if polygon::contains(outer_xy, (c.x, c.y))
+                    || polygon::edge_distance(outer_xy, (c.x, c.y)) <= pad_xy
                 {
                     return true;
                 }
@@ -708,47 +709,6 @@ pub fn band_region_has_occupancy(
         }
     }
     false
-}
-
-fn point_in_poly_xy(x: f64, y: f64, poly: &[(f64, f64)]) -> bool {
-    let n = poly.len();
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (xi, yi) = poly[i];
-        let (xj, yj) = poly[j];
-        if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi + 1e-30) + xi) {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
-fn dist_to_poly_xy(x: f64, y: f64, poly: &[(f64, f64)]) -> f64 {
-    let mut d = f64::INFINITY;
-    for w in poly.windows(2) {
-        d = d.min(dist_point_seg(x, y, w[0].0, w[0].1, w[1].0, w[1].1));
-    }
-    if poly.len() >= 2 {
-        let a = poly[poly.len() - 1];
-        let b = poly[0];
-        d = d.min(dist_point_seg(x, y, a.0, a.1, b.0, b.1));
-    }
-    d
-}
-
-fn dist_point_seg(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
-    let abx = bx - ax;
-    let aby = by - ay;
-    let t = ((px - ax) * abx + (py - ay) * aby) / (abx * abx + aby * aby + 1e-30);
-    let t = t.clamp(0.0, 1.0);
-    let qx = ax + t * abx;
-    let qy = ay + t * aby;
-    (px - qx).hypot(py - qy)
 }
 
 /// HF column empty for band floor (suggests skip). None → uncertain → do not skip.

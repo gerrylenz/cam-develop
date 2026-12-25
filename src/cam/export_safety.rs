@@ -3,6 +3,7 @@
 //! Productive file writes require an [`ExportSafetyPermit`] issued only for
 //! [`ReleaseClass::Unrestricted`]. Serialization helpers without a permit remain
 //! diagnostic / test-only and must not be used as a productive export API.
+//! The checks before a permit, in order: `docs/PRUEFVERTRAG.md`.
 
 use crate::cam::export_fidelity::PreparedExport;
 use crate::cam::geometry_coverage_policy::{

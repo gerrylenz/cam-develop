@@ -217,7 +217,9 @@ impl Default for ToolpathCollisionOptions {
     }
 }
 
-/// Walk every toolpath edge with continuous/adaptive assembly checks.
+/// Walk every toolpath edge with continuous/adaptive assembly checks, against
+/// the bodies in `geometry` only. Not the last word on its own: what the other
+/// checks are responsible for is in `docs/PRUEFVERTRAG.md`.
 pub fn check_toolpath_3d(
     path: &Toolpath,
     assembly: &ToolAssembly,

@@ -417,7 +417,7 @@ fn draw_grid(painter: &egui::Painter, rect: egui::Rect, vp: DMat4, camera: &Came
     }
 }
 
-fn nice_step(raw: f64) -> f64 {
+pub(crate) fn nice_step(raw: f64) -> f64 {
     let exp = raw.log10().floor();
     let base = 10f64.powf(exp);
     let frac = raw / base;

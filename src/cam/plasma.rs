@@ -22,6 +22,7 @@
 //! ([`qtplasmac_program`]) drops Z: the control probes the plate and sets
 //! pierce and cut height from the material.
 
+use crate::geometry::polygon;
 use crate::cam::toolpath::{MotionType, MoveRole, Toolpath, ToolpathPoint};
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -929,7 +930,7 @@ fn round_tube_toolpath(
         }
         c.overcut = over;
     }
-    let h = PlasmaHeights { top: t.outer, cut_z: t.outer - t.wall - THROUGH_MM, clearance: t.outer + job.clearance.max(1.0) };
+    let h = PlasmaHeights { cut_z: t.outer - t.wall - THROUGH_MM, clearance: t.outer + job.clearance.max(1.0) };
     let flat = cuts_points(&cuts, h, |p, z| DVec3::new(p.x, p.y, z));
     let mut pts: Vec<ToolpathPoint> = Vec::with_capacity(flat.len());
     let mut put = |q: DVec3, p: &ToolpathPoint| {
@@ -1255,7 +1256,7 @@ impl ContourItem {
             let mid = 0.5 * (bounds(&self.points).0.y + bounds(&self.points).1.y);
             let y = -phi * r;
             let q = DVec2::new(u, y - ((y - mid) / turn).round() * turn);
-            return Some(if contains(&self.points, q) { 0.0 } else { dist_to(&self.points, q) });
+            return Some(if polygon::contains(&self.points, q) { 0.0 } else { dist_to(&self.points, q) });
         }
         let normal = self.key.normal;
         if n.normalize_or_zero().dot(normal).abs() > 0.5 {
@@ -1266,7 +1267,7 @@ impl ContourItem {
             return None;
         }
         let q = DVec2::new(d.dot(self.ux), d.dot(self.uy));
-        if self.key.hole && contains(&self.points, q) {
+        if self.key.hole && polygon::contains(&self.points, q) {
             return Some(0.0);
         }
         Some(dist_to(&self.points, q))
@@ -1438,7 +1439,7 @@ fn rectangular_outline(contours: &[PlateContour]) -> Option<(DVec2, DVec2)> {
     }
     let (lo, hi) = bounds(&o.points);
     let a = (hi - lo).x * (hi - lo).y;
-    (a > 0.0 && (signed_area(&o.points).abs() - a).abs() <= a * 1e-3).then_some((lo, hi))
+    (a > 0.0 && (polygon::signed_area(&o.points).abs() - a).abs() <= a * 1e-3).then_some((lo, hi))
 }
 
 /// The part's outline lies on all four sides of its box along straight
@@ -1497,19 +1498,19 @@ fn chain_cuts(outline: &PlateContour, layout: &NestLayout, n: usize, s: &PlasmaS
     let k = m.kerf;
     let half = 0.5 * k;
     let mut ring: Vec<(f64, f64)> = outline.points[..outline.points.len() - 1].iter().map(|p| (p.x, p.y)).collect();
-    if signed_area_xy(&ring) < 0.0 {
+    if polygon::signed_area(&ring) < 0.0 {
         ring.reverse();
     }
     let Some(mut path) = crate::cam::toolpath_gen::adaptive::offset(&[ring], half, true)
         .into_iter()
-        .max_by(|a, b| signed_area_xy(a).abs().total_cmp(&signed_area_xy(b).abs()))
+        .max_by(|a, b| polygon::signed_area(a).abs().total_cmp(&polygon::signed_area(b).abs()))
         .filter(|r| r.len() >= 3)
         .map(|r| r.into_iter().map(|(x, y)| DVec2::new(x, y)).collect::<Vec<_>>())
     else {
         return (Vec::new(), vec![t!("plasma.no_contour").into()]);
     };
     // Clockwise: the scrap on the left.
-    if signed_area(&path) > 0.0 {
+    if polygon::signed_area(&path) > 0.0 {
         path.reverse();
     }
     let grid = layout.grid;
@@ -1727,7 +1728,7 @@ pub fn opening_depths(plates: &[Vec<PlateContour>]) -> Vec<usize> {
         .enumerate()
         .map(|(i, p)| {
             let Some(q) = p.iter().find(|c| !c.is_hole()).map(|c| c.points[0]) else { return 0 };
-            let within = |o: &Vec<PlateContour>| o.iter().any(|c| c.is_hole() && contains(&c.points, q));
+            let within = |o: &Vec<PlateContour>| o.iter().any(|c| c.is_hole() && polygon::contains(&c.points, q));
             plates.iter().enumerate().filter(|(j, o)| *j != i && within(o)).count()
         })
         .collect()
@@ -1738,11 +1739,11 @@ pub fn opening_depths(plates: &[Vec<PlateContour>]) -> Vec<usize> {
 pub fn plate_contours(polylines: &[Vec<DVec2>]) -> Vec<PlateContour> {
     let loops = chain_loops(polylines, 0.05, |a, b| a.distance(b));
     let n = loops.len();
-    let areas: Vec<f64> = loops.iter().map(|l| signed_area(l).abs()).collect();
+    let areas: Vec<f64> = loops.iter().map(|l| polygon::signed_area(l).abs()).collect();
     let depth: Vec<usize> = (0..n)
         .map(|i| {
             let p = loops[i][0];
-            (0..n).filter(|&j| j != i && areas[j] > areas[i] && contains(&loops[j], p)).count()
+            (0..n).filter(|&j| j != i && areas[j] > areas[i] && polygon::contains(&loops[j], p)).count()
         })
         .collect();
     loops.into_iter().zip(depth).map(|(points, depth)| PlateContour { points, depth }).collect()
@@ -1828,14 +1829,14 @@ fn plan_one(c: &PlateContour, s: &PlasmaSettings, m: &PlasmaMaterial, half: f64)
     let size = c.size();
     // CCW ring: outlines grow by half the kerf, holes shrink.
     let mut ring: Vec<(f64, f64)> = c.points[..c.points.len() - 1].iter().map(|p| (p.x, p.y)).collect();
-    if signed_area_xy(&ring) < 0.0 {
+    if polygon::signed_area(&ring) < 0.0 {
         ring.reverse();
     }
     let delta = if hole { -half } else { half };
     let rings = crate::cam::toolpath_gen::adaptive::offset(&[ring], delta, true);
     let Some(path) = rings
         .into_iter()
-        .max_by(|a, b| signed_area_xy(a).abs().total_cmp(&signed_area_xy(b).abs()))
+        .max_by(|a, b| polygon::signed_area(a).abs().total_cmp(&polygon::signed_area(b).abs()))
         .filter(|r| r.len() >= 3)
         .map(|r| r.into_iter().map(|(x, y)| DVec2::new(x, y)).collect::<Vec<_>>())
     else {
@@ -1860,7 +1861,7 @@ pub(crate) fn cut_ring(
     free: Option<Free>,
 ) -> Result<PlasmaCut, String> {
     // Outlines clockwise, holes counter-clockwise: scrap on the left.
-    let ccw = signed_area(&path) > 0.0;
+    let ccw = polygon::signed_area(&path) > 0.0;
     if hole != ccw {
         path.reverse();
     }
@@ -1919,7 +1920,7 @@ pub(crate) fn cut_ring(
         // contour (it meets it along the cut).
         let mid = points[..points.len() - 1].iter().copied().sum::<DVec2>() / (points.len() - 1) as f64;
         let arc = half_circle_in(mid, start, tangent);
-        if contains(poly, arc[0]) && dist_to(poly, arc[0]) >= m.kerf && arc[..arc.len() - 1].iter().all(|q| contains(poly, *q)) {
+        if polygon::contains(poly, arc[0]) && dist_to(poly, arc[0]) >= m.kerf && arc[..arc.len() - 1].iter().all(|q| polygon::contains(poly, *q)) {
             arc
         } else {
             vec![start]
@@ -1939,7 +1940,7 @@ pub(crate) fn cut_ring(
         let mut r = if hole { s.lead_out.min(size * 0.25) } else { s.lead_out };
         // In a hole the lead-out stays in it (into the scrap), else none.
         if hole {
-            while r > 0.2 && !quarter_arc_out(start, end_t, r).iter().skip(1).all(|p| contains(poly, *p)) {
+            while r > 0.2 && !quarter_arc_out(start, end_t, r).iter().skip(1).all(|p| polygon::contains(poly, *p)) {
                 r *= 0.7;
             }
             if r <= 0.2 {
@@ -1973,7 +1974,7 @@ fn lead_in_fits(poly: &[DVec2], start: DVec2, t: DVec2, r: f64, kerf: f64) -> bo
     let arc = quarter_arc_in(start, t, r);
     let p = arc[0];
     // The whole arc in the hole (not only its pierce point).
-    contains(poly, p) && dist_to(poly, p) >= kerf && arc[..arc.len() - 1].iter().all(|q| contains(poly, *q))
+    polygon::contains(poly, p) && dist_to(poly, p) >= kerf && arc[..arc.len() - 1].iter().all(|q| polygon::contains(poly, *q))
 }
 
 /// Quarter arc of radius `r` on the left of the travel, ending at `start`
@@ -2034,28 +2035,6 @@ pub(crate) fn bounds(p: &[DVec2]) -> (DVec2, DVec2) {
     p.iter().fold((DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)), |(lo, hi), q| (lo.min(*q), hi.max(*q)))
 }
 
-fn signed_area(p: &[DVec2]) -> f64 {
-    let n = p.len();
-    (0..n).map(|i| p[i].perp_dot(p[(i + 1) % n])).sum::<f64>() * 0.5
-}
-
-fn signed_area_xy(p: &[(f64, f64)]) -> f64 {
-    let n = p.len();
-    (0..n).map(|i| p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1).sum::<f64>() * 0.5
-}
-
-pub(crate) fn contains(poly: &[DVec2], p: DVec2) -> bool {
-    let mut inside = false;
-    let n = poly.len();
-    for i in 0..n {
-        let (a, b) = (poly[i], poly[(i + 1) % n]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
-            inside = !inside;
-        }
-    }
-    inside
-}
-
 pub(crate) fn dist_to(poly: &[DVec2], p: DVec2) -> f64 {
     poly.windows(2)
         .map(|w| {
@@ -2069,9 +2048,6 @@ pub(crate) fn dist_to(poly: &[DVec2], p: DVec2) -> f64 {
 /// Heights of the path in the part frame.
 #[derive(Debug, Clone, Copy)]
 pub struct PlasmaHeights {
-    /// Plate top [mm].
-    #[allow(dead_code)]
-    pub top: f64,
     /// The torch "tip" while cutting: below the plate underside, so the
     /// simulation cuts through.
     pub cut_z: f64,
@@ -2541,7 +2517,7 @@ pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::
         return Err(notes.first().cloned().unwrap_or_else(|| t!("plasma.no_contour").into()));
     }
     let top = job.stock_aabb.map(|b| b.max.z).unwrap_or(hi.z).max(hi.z);
-    let h = PlasmaHeights { top, cut_z: lo.z - THROUGH_MM, clearance: top + job.clearance.max(1.0) };
+    let h = PlasmaHeights { cut_z: lo.z - THROUGH_MM, clearance: top + job.clearance.max(1.0) };
     let mut tp = cuts_toolpath(id, &format!("{} · {}", t!("operations.kind.plasma"), m.name), &cuts, h);
     tp.notes = notes;
     Ok(tp)
@@ -2592,7 +2568,7 @@ fn tube_toolpath(
         let theta = theta + 360.0 * turns_into(tube.limits_deg, theta, theta)?;
         let (cuts, more) = plan_cuts(&holes, s, m);
         notes.extend(more);
-        let h = PlasmaHeights { top: side.outer, cut_z: side.outer - side.wall - THROUGH_MM, clearance: side.outer + job.clearance.max(1.0) };
+        let h = PlasmaHeights { cut_z: side.outer - side.wall - THROUGH_MM, clearance: side.outer + job.clearance.max(1.0) };
         let at = |p: DVec2, z: f64| ax.point + ax.dir * p.x + y * p.y + o * z;
         let side_pts: Vec<ToolpathPoint> = cuts_points(&cuts, h, at).into_iter().map(|p| p.with_rotary(Some(theta))).collect();
         // Up out of the swing before turning; turned with the torch standing
@@ -2870,7 +2846,7 @@ mod tests {
             let (cuts, notes) = plan_cuts(&[hole], &s, &m);
             assert!(notes.is_empty() && cuts.len() == 1, "{w}: {notes:?}");
             for p in cuts[0].cut.iter().chain(&cuts[0].overcut) {
-                assert!(contains(&ring, *p) && dist_to(&ring, *p) >= 0.5 * m.kerf - 1e-6, "{w}: {p:?} out of the slot");
+                assert!(polygon::contains(&ring, *p) && dist_to(&ring, *p) >= 0.5 * m.kerf - 1e-6, "{w}: {p:?} out of the slot");
             }
         }
         // The narrow one: pierced on its cut, no arc in or out.
@@ -3016,7 +2992,7 @@ mod tests {
             for c in &outline[1..] {
                 for p in &c.cut {
                     assert!((near(*p) - 0.5).abs() < 0.05, "{n}: {p:?} {}", near(*p));
-                    assert!(!outlines.iter().any(|o| contains(o, *p)), "{n}: {p:?} inside a part");
+                    assert!(!outlines.iter().any(|o| polygon::contains(o, *p)), "{n}: {p:?} inside a part");
                 }
             }
             // The later pieces begin in a kerf already cut.
@@ -3025,7 +3001,7 @@ mod tests {
             }
             // The first: pierced outside every copy.
             let first = &outline[0];
-            assert!(outlines.iter().all(|o| dist_to(o, first.pierce) > 0.9 && !contains(o, first.pierce)), "{n}: {:?}", first.pierce);
+            assert!(outlines.iter().all(|o| dist_to(o, first.pierce) > 0.9 && !polygon::contains(o, first.pierce)), "{n}: {:?}", first.pierce);
             // Every copy cut all round: each point of its outline has a cut
             // half a kerf away.
             for o in &outlines {
@@ -3082,14 +3058,14 @@ mod tests {
         // Outline: 0.5 outside, clockwise, pierce outside the part.
         let outer = &cuts[2];
         let ring = &outer.cut[9..outer.cut.len() - 8];
-        assert!(signed_area(ring) < 0.0, "outline clockwise");
+        assert!(polygon::signed_area(ring) < 0.0, "outline clockwise");
         let (lo, hi) = bounds(ring);
         assert!((lo - DVec2::splat(-0.5)).abs().max_element() < 1e-6 && (hi - DVec2::new(120.5, 80.5)).abs().max_element() < 1e-6, "{lo} {hi}");
         let p = outer.pierce;
         assert!(p.x < 0.0 || p.y < 0.0 || p.x > 120.0 || p.y > 80.0, "pierce in the scrap: {p}");
         // Holes counter-clockwise, pierce inside the hole.
         for h in cuts.iter().filter(|c| c.hole) {
-            assert!(signed_area(&h.cut[9..]) > 0.0 || h.cut.len() < 12);
+            assert!(polygon::signed_area(&h.cut[9..]) > 0.0 || h.cut.len() < 12);
         }
         assert!(small.pierce.distance(DVec2::new(30.0, 40.0)) < 4.5 - 1.0);
     }
@@ -3099,7 +3075,7 @@ mod tests {
         let s = PlasmaSettings::default();
         let m = PlasmaMaterial::example();
         let (cuts, _) = plan_cuts(&plate(), &s, &m);
-        let tp = cuts_toolpath(crate::scene::object_id::ToolpathId(1), "Plasma", &cuts, PlasmaHeights { top: 5.0, cut_z: -0.5, clearance: 15.0 });
+        let tp = cuts_toolpath(crate::scene::object_id::ToolpathId(1), "Plasma", &cuts, PlasmaHeights { cut_z: -0.5, clearance: 15.0 });
         // A title with umlauts: the program is still plain ASCII (QtPlasmaC
         // reads Latin-1).
         let g = qtplasmac_program(&[&tp], &m, |p| p, "Träger · Größe", None);
@@ -3180,7 +3156,7 @@ mod tests {
         let mut m = PlasmaMaterial::example();
         m.rules = CutRules { corner_pct: 70.0, end_pct: 50.0, ..Default::default() };
         let cuts = plan_cuts(&[PlateContour { points: rect(0.0, 0.0, 100.0, 80.0), depth: 0 }], &s, &m).0;
-        let tp = cuts_toolpath(crate::scene::object_id::ToolpathId(1), "Plasma", &cuts, PlasmaHeights { top: 5.0, cut_z: -0.5, clearance: 15.0 });
+        let tp = cuts_toolpath(crate::scene::object_id::ToolpathId(1), "Plasma", &cuts, PlasmaHeights { cut_z: -0.5, clearance: 15.0 });
         let g = qtplasmac_program(&[&tp], &m, |p| p, "Test", None);
         assert_eq!(g.matches("M67 E3 Q70\nM62 P2\nG1 ").count(), 4, "{g}");
         assert_eq!(g.matches("M67 E3 Q0\nM63 P2\nG1 ").count(), 4, "{g}");

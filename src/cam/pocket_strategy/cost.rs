@@ -1,7 +1,7 @@
 //! Phase 14.32.1 — measurable Zigzag/Spiral candidate costs + selection.
 
 
-use crate::cam::collision::{CollisionVerdict, ToolpathCollisionOptions, check_toolpath_3d};
+use crate::cam::collision::{CollisionVerdict, check_toolpath_3d};
 use crate::cam::toolpath::{MotionType, Toolpath};
 use crate::cam::toolpath_gen::{PocketPathMode, generate_with_pocket_mode};
 use crate::scene::object_id::ToolpathId;
@@ -172,14 +172,6 @@ pub struct RegionStrategyProtocol {
     pub selection_reason: String,
 }
 
-fn collision_opts(req: &PocketStrategyRequest) -> ToolpathCollisionOptions {
-    ToolpathCollisionOptions {
-        tolerances: req.tolerances,
-        default_axis: req.axis,
-        allow_cutting_engagement: true,
-    }
-}
-
 fn center_blocked(sub: &MachiningSubRegion, pocket: &PocketRegion) -> bool {
     let c = (sub.bounds.min + sub.bounds.max) * 0.5;
     pocket.islands.iter().any(|isl| isl.distance(c.x, c.y) <= 1e-6)
@@ -348,7 +340,7 @@ fn build_candidate(
         &path,
         &req.assembly,
         &req.collision_geometry,
-        &collision_opts(req),
+        &super::engine::collision_opts(req),
     );
     if !matches!(
         col.verdict,

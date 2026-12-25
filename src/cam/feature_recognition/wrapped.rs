@@ -15,6 +15,7 @@
 //! unrolled to (u, φ); `boundary_polyline` / `inner_boundary_polylines` are
 //! the floor's rings in 3D (display).
 
+use crate::geometry::polygon;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use glam::DVec3;
@@ -60,11 +61,6 @@ impl Axis {
         let pick = if self.dir.z.abs() < 0.9 { DVec3::Z } else { DVec3::Y };
         (pick - self.dir * pick.dot(self.dir)).normalize()
     }
-}
-
-fn signed_area(r: &[P]) -> f64 {
-    let n = r.len();
-    (0..n).map(|i| r[i].0 * r[(i + 1) % n].1 - r[(i + 1) % n].0 * r[i].1).sum::<f64>() * 0.5
 }
 
 /// A wall of a floor at radius `r` on `axis`: a plane square to the axis or
@@ -380,7 +376,7 @@ fn feature(
     for ring in &rings {
         let mut r2 = ring.clone();
         // Orientation per face: the largest ring of a face is its outer.
-        if signed_area(&r2) < 0.0 {
+        if polygon::signed_area(&r2) < 0.0 {
             r2.reverse();
         }
         all.push(r2);
@@ -403,7 +399,7 @@ fn feature(
         let depth = snapshot
             .iter()
             .enumerate()
-            .filter(|(j, o)| *j != i && signed_area(o).abs() > signed_area(ring).abs() && inside(probe, o))
+            .filter(|(j, o)| *j != i && polygon::signed_area(o).abs() > polygon::signed_area(ring).abs() && inside(probe, o))
             .count();
         if depth % 2 == 1 {
             ring.reverse();
@@ -411,7 +407,7 @@ fn feature(
     }
     let merged: Vec<Vec<P>> = crate::cam::toolpath_gen::adaptive::offset(&all, 0.0, true)
         .into_iter()
-        .filter(|x| x.len() >= 3 && signed_area(x).abs() > 1e-6)
+        .filter(|x| x.len() >= 3 && polygon::signed_area(x).abs() > 1e-6)
         .collect();
     if merged.is_empty() {
         return None;

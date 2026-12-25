@@ -27,6 +27,7 @@ pub(crate) use region::{
 };
 
 /// Phase 13.13 — Contour rest prep reuses planner parallel offset (no centroid shrink).
+use crate::geometry::polygon;
 pub use poly_offset::{offset_closed_xy_inward_multi_miter, offset_closed_xy_multi};
 #[cfg(test)]
 pub use poly_offset::offset_closed_xy_inward_multi;
@@ -556,14 +557,14 @@ pub(crate) fn stock_region_polygon(
     let bb = job.stock_aabb.as_ref()?;
     // Round stock: the hull of its circle (both ends) in cut XY.
     if let Some(pts) = stock_round_points(job) {
-        let mut uv: Vec<(f64, f64)> = pts
+        let uv: Vec<(f64, f64)> = pts
             .iter()
             .map(|c| {
                 let d = *c - frame.origin;
                 (d.dot(frame.x), d.dot(frame.y))
             })
             .collect();
-        let poly = region::convex_hull_xy(&mut uv);
+        let poly = region::convex_hull_xy(&uv);
         return if poly.len() < 3 { None } else { Some(poly) };
     }
     let poly = stock_silhouette_cut_xy(bb, frame);
@@ -1584,7 +1585,7 @@ pub(crate) fn dogbone_corners_local(
     if n < 3 || r <= 1e-6 {
         return Vec::new();
     }
-    let ccw = poly_offset::signed_area(&ring) > 0.0;
+    let ccw = polygon::signed_area(&ring) > 0.0;
     let mut out = Vec::new();
     for i in 0..n {
         let (a, p, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);

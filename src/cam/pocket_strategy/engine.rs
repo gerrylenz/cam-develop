@@ -20,7 +20,7 @@ use super::residual::ResidualLedger;
 use super::result::{PocketPassRecord, PocketStrategyResult, RegionDecisionRecord};
 use super::types::PocketMachiningVerdict;
 
-fn collision_opts(req: &PocketStrategyRequest) -> ToolpathCollisionOptions {
+pub(super) fn collision_opts(req: &PocketStrategyRequest) -> ToolpathCollisionOptions {
     ToolpathCollisionOptions {
         tolerances: req.tolerances,
         default_axis: req.axis,

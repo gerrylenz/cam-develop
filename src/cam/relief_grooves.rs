@@ -18,6 +18,7 @@
 //! Walls: lettering with walls radial to the axis has most of its area at
 //! its floor; V-flanks (V-carved) have their depth only along the middle.
 
+use crate::geometry::polygon;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -429,7 +430,7 @@ fn simplify(
             continue;
         }
         let (pa, pb) = (ext[a], ext[b]);
-        let (k, d) = (a + 1..b).map(|k| (k, seg_dist(ext[k], pa, pb))).max_by(|x, y| x.1.total_cmp(&y.1)).unwrap_or((a, 0.0));
+        let (k, d) = (a + 1..b).map(|k| (k, polygon::segment_distance(pa, pb, ext[k]))).max_by(|x, y| x.1.total_cmp(&y.1)).unwrap_or((a, 0.0));
         if d > tol {
             keep[k] = true;
             stack.push((a, k));
@@ -441,13 +442,6 @@ fn simplify(
 
 fn dist2(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)
-}
-
-fn seg_dist(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let l2 = dx * dx + dy * dy;
-    let t = if l2 > 1e-18 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-    ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
 }
 
 #[cfg(test)]

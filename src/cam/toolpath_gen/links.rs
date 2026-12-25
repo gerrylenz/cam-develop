@@ -21,6 +21,7 @@
 //! Tool body / holder are still checked by 14.28 on the final path (non-cutting
 //! parts never get AllowedCut), so nothing here weakens that check.
 
+use crate::geometry::polygon;
 use super::keepout::{KeepOut, inside_keepout, segment_hits_keepout};
 use super::{PathBuilder, tool_radius};
 use crate::cam::toolpath::{MotionType, MoveRole};
@@ -444,7 +445,7 @@ impl PocketLinker {
         self.current
             .iter()
             .map(|&(a, c)| {
-                let q = closest_on_seg(a, c, (x, y));
+                let q = polygon::closest_on_segment(a, c, (x, y));
                 (q.0 - x).hypot(q.1 - y)
             })
             .fold(f64::INFINITY, f64::min)
@@ -457,7 +458,7 @@ impl PocketLinker {
     pub(crate) fn side_entry_point(&self, x: f64, y: f64, max_engage: f64) -> Option<(f64, f64)> {
         let mut best: Option<((f64, f64), f64)> = None;
         for &(s0, s1) in &self.current {
-            let q = closest_on_seg(s0, s1, (x, y));
+            let q = polygon::closest_on_segment(s0, s1, (x, y));
             let d = (q.0 - x).hypot(q.1 - y);
             if d <= max_engage + 1e-9
                 && best.is_none_or(|(_, bd)| d < bd)
@@ -562,30 +563,9 @@ fn disk_sweep_covered(a: (f64, f64), b: (f64, f64), r: f64, cuts: &[Seg]) -> boo
     true
 }
 
-fn closest_on_seg(a: (f64, f64), b: (f64, f64), q: (f64, f64)) -> (f64, f64) {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let l2 = dx * dx + dy * dy;
-    if l2 < 1e-18 {
-        return a;
-    }
-    let t = (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / l2).clamp(0.0, 1.0);
-    (a.0 + dx * t, a.1 + dy * t)
-}
-
 fn covered(q: (f64, f64), r: f64, cuts: &[Seg]) -> bool {
     let lim = r + COVER_TOL_MM;
-    cuts.iter().any(|&(s0, s1)| seg_dist(s0, s1, q) <= lim)
-}
-
-fn seg_dist(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> f64 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let l2 = dx * dx + dy * dy;
-    let t = if l2 < 1e-24 {
-        0.0
-    } else {
-        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0)
-    };
-    (p.0 - (a.0 + t * dx)).hypot(p.1 - (a.1 + t * dy))
+    cuts.iter().any(|&(s0, s1)| polygon::segment_distance(s0, s1, q) <= lim)
 }
 
 /// Lowest local Z at `(x, y)` where the (possibly tilted) tool disk of radius

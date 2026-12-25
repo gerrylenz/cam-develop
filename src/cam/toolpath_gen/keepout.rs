@@ -11,6 +11,7 @@
 //! Keep-out distance is applied **once** at build time; scanline clip and the
 //! post-path collision check both operate on tool-centre exclusion zones.
 
+use crate::geometry::polygon;
 use super::poly_offset::{
     has_self_intersection, offset_closed_xy_multi, segment_hits_circle, segment_hits_polygon,
 };
@@ -92,13 +93,13 @@ fn reaches_past_face(job: &ToolpathJobSpec, frame: &CutFrame, obstacle: &[(f64, 
         return false;
     }
     let ccw = |mut ring: Vec<(f64, f64)>| {
-        if super::poly_offset::signed_area(&ring) < 0.0 {
+        if polygon::signed_area(&ring) < 0.0 {
             ring.reverse();
         }
         ring
     };
     let face = face_outline(job, frame);
-    let area = |rings: &[Vec<(f64, f64)>]| rings.iter().map(|r| super::poly_offset::signed_area(r)).sum::<f64>();
+    let area = |rings: &[Vec<(f64, f64)>]| rings.iter().map(|r| polygon::signed_area(r)).sum::<f64>();
     let own = ccw(obstacle.to_vec());
     let past = ad::difference(std::slice::from_ref(&own), &ad::offset(&[ccw(face)], 0.2, true));
     area(&past) > BESIDE_SHARE * area(&[own])
@@ -130,7 +131,7 @@ pub(crate) fn neighbours_beside_face(job: &ToolpathJobSpec, frame: &CutFrame) ->
         .map(|p| outline_local(&p.points_world, frame))
         .filter(|o| if steps { reaches_past_face(job, frame, o) } else { beside_the_face(job, frame, o) })
         .map(|mut o| {
-            if super::poly_offset::signed_area(&o) < 0.0 {
+            if polygon::signed_area(&o) < 0.0 {
                 o.reverse();
             }
             o
@@ -389,14 +390,14 @@ pub(crate) fn polygon_keepouts_round(local: &[(f64, f64)], grow: f64) -> Vec<Kee
     if ring.len() > 1 && ring.first() == ring.last() {
         ring.pop();
     }
-    if super::poly_offset::signed_area(&ring) < 0.0 {
+    if polygon::signed_area(&ring) < 0.0 {
         ring.reverse();
     }
     let rings = super::adaptive::offset(&[ring], grow, true);
     // Outer rings only: a hole closed by the growth is part of the keep-out.
     let out: Vec<KeepOut> = rings
         .into_iter()
-        .filter(|r| r.len() >= 3 && super::poly_offset::signed_area(r) > 0.0)
+        .filter(|r| r.len() >= 3 && polygon::signed_area(r) > 0.0)
         .map(|pts| KeepOut::Polygon { pts })
         .collect();
     if out.is_empty() { polygon_keepouts_from_local(local, grow) } else { out }
