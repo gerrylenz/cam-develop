@@ -848,6 +848,17 @@ Eine Datei mit nur einem Körper ist sofort Fertigteil. Eine geänderte Rolle
 löscht die Bahnen, weil sie gegen die alten Rollen geprüft waren. Das Projekt
 speichert die Rollen mit.
 
+**Körper, die sich berühren:** Die Features erkennt das Programm Körper für
+Körper. Ist ein Teil in zwei Körper aufgeteilt, die aneinanderliegen, etwa
+ein Rahmen und eine Bodenplatte, die genau in seinem Durchbruch sitzt, plant
+es jeden für sich: Die Bahnen der Platte laufen dann außen um die Platte
+herum, also durch die Wand des Rahmens. Das Programm verwirft solche Bahnen
+und schreibt dazu „Bahn läuft in den Körper „…“, der an „…“ anliegt: jeder
+Körper wird für sich geplant — die beiden im CAD zu einem Körper vereinigen“.
+Vereinige die Körper im CAD (meist „Kombinieren“ oder „Vereinigen“) und lade
+die Datei neu. Als berührend gilt ein Körper, dessen Ecke auf der Oberfläche
+des anderen liegt (bis 0,01 mm) oder in ihm.
+
 ### Schritt 2: Rohteil anlegen
 
 1. Wähle den Reiter **VORBEREITEN**.
@@ -1397,6 +1408,7 @@ Projekt, das du nicht gespeichert hast, geht verloren.
 | „Export verweigert: … der Postprozessor gibt die Drehachse nicht aus“ | Setup → Maschine und Achsen → Drehachse: „NC-Programm gibt die Drehachse aus“ einschalten. |
 | „Export gesperrt: Kollision: Halterkollision“ | Der Halter trifft ein Spannmittel. Spannmittel versetzen, die Einspannlänge kürzen oder ein Werkzeug mit längerer Auskragung wählen. |
 | „Bauteilverletzung: Werkzeug schneidet … mm ins Bauteil“ | Ein kleineres Werkzeug wählen und die Bahnen neu berechnen. |
+| „Bahn läuft in den Körper „…“, der an „…“ anliegt“ | Zwei Körper der Datei liegen aneinander und werden getrennt geplant. Im CAD zu einem Körper vereinigen und die Datei neu laden, siehe [Schritt 1](#schritt-1-datei-öffnen). |
 | „kein Kugelfräser zum Schlichten …“ | Einen Kugelfräser mit längerer Schneide in die Werkzeugtabelle legen und neu planen. |
 | „1 von 2 Operationen fehlen (ohne Bahn)“ | Eine Operation hat keine Bahn. Das Programm wird trotzdem geschrieben, ohne diese Operation. Der Kopf des Programms nennt sie. |
 | „Arbeitsraum nicht eingetragen (Setup) — nicht geprüft“ | Setup → Arbeitsraum (Soft-Limits) ausfüllen. |

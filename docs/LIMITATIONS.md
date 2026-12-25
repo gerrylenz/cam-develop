@@ -122,6 +122,10 @@ This page lists every limitation the code shows.
 - Faces no recognition takes (such as the outer cylinders of a turned part)
   are grouped as "Face …" features: selectable, but without a strategy; the
   automatic plan leaves them out.
+- Features are recognized one body at a time. Bodies that touch (a floor
+  plate in the opening of a frame) are not joined: each is planned on its
+  own, and paths that run into the neighbouring body are refused with the
+  advice to join the bodies in CAD.
 
 ## Toolpaths and tools
 

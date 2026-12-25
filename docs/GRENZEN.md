@@ -124,6 +124,10 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Flächen, die keine Erkennung nimmt (etwa die Außenzylinder eines
   Drehteils), werden als „Fläche …“ zusammengefasst: auswählbar, aber ohne
   Strategie; die automatische Planung lässt sie aus.
+- Features werden Körper für Körper erkannt. Körper, die sich berühren (eine
+  Bodenplatte im Durchbruch eines Rahmens), vereinigt das Programm nicht: Es
+  plant jeden für sich und verwirft die Bahnen, die in den Nachbarkörper
+  laufen, mit dem Hinweis, die Körper im CAD zu vereinigen.
 
 ## Bahnen und Werkzeuge
 
