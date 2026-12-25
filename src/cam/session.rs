@@ -1783,7 +1783,7 @@ impl CamSession {
         // POCKET_RETOOL_ROUNDS times smaller.
         let mut retooled: Vec<String> = Vec::new();
         for _ in 0..POCKET_RETOOL_ROUNDS {
-            let changed = self.retool_refused_pockets(engine);
+            let changed = self.retool_refused_pockets(engine, &body_breps(doc, scene).map);
             if changed.is_empty() {
                 break;
             }
@@ -1851,7 +1851,11 @@ impl CamSession {
     /// Pockets without a path because the engagement guard refused it: the
     /// next smaller cutter that fits (as the plan chooses), its cutting
     /// values, a note with the reason. Returns „name: Ø8 → Ø6“ per change.
-    fn retool_refused_pockets(&self, engine: &mut CamEngine) -> Vec<String> {
+    fn retool_refused_pockets(
+        &self,
+        engine: &mut CamEngine,
+        breps: &std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>,
+    ) -> Vec<String> {
         use crate::cam::operations::OperationKind as K;
         const GUARD_KEYS: [&str; 5] = [
             "engagement.plunge",
@@ -1881,6 +1885,7 @@ impl CamSession {
                 feat,
                 op.approach,
                 &features,
+                breps.get(&feat.body_id).map(|p| p.as_path()),
                 self.stock.as_ref(),
                 cur.diameter,
             ) else {

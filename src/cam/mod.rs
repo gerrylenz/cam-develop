@@ -6,10 +6,6 @@
 //! Prompt 8: [`engine`] + [`feature_recognition`] + planning / setups / validation.
 
 pub mod cancel;
-#[cfg(test)]
-pub mod adaptive_mesh_validate;
-#[cfg(test)]
-pub mod adaptive_rest_mesh;
 pub mod chamfer;
 pub mod nest;
 pub mod plasma;
@@ -28,8 +24,6 @@ pub mod entry_calc;
 pub mod engine;
 pub mod export_fidelity;
 pub mod export_safety;
-#[cfg(test)]
-pub mod face_deviation;
 pub mod face_mapped_mesh;
 pub mod feasibility;
 pub mod feature;
@@ -54,18 +48,12 @@ pub mod machine_kinematics;
 #[cfg(test)]
 mod machine_kinematics_tests;
 pub mod material_side;
-#[cfg(test)]
-pub mod mesh_deviation;
 pub mod occupancy;
-#[cfg(test)]
-pub mod occupancy_leaf_index;
 pub mod octree;
 pub mod octree_async;
 pub mod operations;
 pub mod path_check;
 pub mod pocket_open_sides;
-#[cfg(test)]
-pub mod path_repair;
 pub mod center_drilling;
 pub mod reaming;
 pub mod tapping;
@@ -89,14 +77,6 @@ mod phase11_0_spec_tests;
 mod phase11_2_validation_tests;
 #[cfg(test)]
 mod phase11_3_query_tests;
-#[cfg(test)]
-mod phase11_4_mesh_tests;
-#[cfg(test)]
-mod phase11_5_validation_tests;
-#[cfg(test)]
-mod phase11_6_perf_tests;
-#[cfg(test)]
-mod phase11_7_index_tests;
 #[cfg(test)]
 mod phase12_0_e2e_tests;
 #[cfg(test)]
@@ -218,13 +198,7 @@ mod phase1416_validation_tests;
 #[cfg(test)]
 mod phase1417_validation_tests;
 #[cfg(test)]
-mod phase1418_validation_tests;
-#[cfg(test)]
-mod phase1419_validation_tests;
-#[cfg(test)]
 mod phase141_validation_tests;
-#[cfg(test)]
-mod phase1420_validation_tests;
 #[cfg(test)]
 mod phase1421_validation_tests;
 #[cfg(test)]
@@ -243,11 +217,7 @@ mod phase1426_validation_tests;
 mod phase1427_validation_tests;
 mod phase1428_validation_tests;
 #[cfg(test)]
-mod phase1429_validation_tests;
-#[cfg(test)]
 mod phase142_validation_tests;
-#[cfg(test)]
-mod phase1430_validation_tests;
 #[cfg(test)]
 mod phase1431_validation_tests;
 #[cfg(test)]
@@ -354,8 +324,6 @@ pub mod holder_catalog;
 pub mod nc_program;
 pub mod thread;
 pub mod strategy;
-#[cfg(test)]
-pub mod strategy_replan;
 pub mod threed_finishing;
 pub mod tolerance;
 pub mod tool;
@@ -404,3 +372,5 @@ pub fn cache_dir() -> std::path::PathBuf {
         .unwrap_or_else(std::env::temp_dir)
         .join("cam-develop")
 }
+#[cfg(test)]
+mod mesh_measure_tests;

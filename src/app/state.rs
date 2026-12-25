@@ -936,9 +936,6 @@ impl AppState {
                 }
             }
         }
-        if let Some(open) = self.unclassified_notice() {
-            out.push_str(&format!(" · {open}"));
-        }
         // Re-posed part (clamped, laid down, turned): its stock again, now
         // that the part sits where it goes.
         if let Some(origin) = self.pending_restock.take() {

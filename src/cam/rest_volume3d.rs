@@ -991,19 +991,6 @@ impl RestVolume3D {
         self.dexel_max_repair_mm = repair;
     }
 
-    #[cfg(test)]
-    /// Reset to virgin snapshot (re-sample stock).
-    pub fn reset_from_stock(&mut self, stock: &StockBox) {
-        let cell = self
-            .cell_size()
-            .x
-            .min(self.cell_size().y)
-            .min(self.cell_size().z);
-        let class = self.carve_class;
-        *self = Self::from_stock(stock, cell);
-        self.carve_class = class;
-    }
-
     /// Feed-path sample spacing [mm]: `min(½·cell_min, max(0.2·R, 0.15))`.
     ///
     /// Always ≤ half the smallest cell edge so midpoint classification cannot

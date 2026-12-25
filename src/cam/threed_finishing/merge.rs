@@ -539,27 +539,8 @@ fn near_duplicate(a: &[DVec3], b: &[DVec3], tol: f64) -> bool {
     (len_a - len_b).abs() < tol * 4.0 && len_a > 1e-6
 }
 
-#[cfg(test)]
-pub fn merge_finishing_passes(
-    id: ToolpathId,
-    name: &str,
-    frame: &CutFrame,
-    zlevel: &ZLevelResult,
-    parallel: &ParallelResult,
-    retract_z_local: f64,
-    feed: f64,
-    spindle: f64,
-    tool_number: Option<u32>,
-    overlap_tol: f64,
-    entry_slope: Option<f64>,
-) -> MergedFinishingPath {
-    merge_finishing_passes_ex(
-        id, name, frame, zlevel, parallel, retract_z_local, feed, spindle, tool_number, overlap_tol, entry_slope, None,
-    )
-}
-
-/// [`merge_finishing_passes`] with the material a 3D roughing left above the
-/// part (entries start above it; `None`: [`ENTRY_RAMP_HEIGHT_MM`] above the
+/// Z-level and parallel passes as one path. `entry_floor`: the material a 3D
+/// roughing left above the part (entries start above it; `None`: [`ENTRY_RAMP_HEIGHT_MM`] above the
 /// surface).
 #[allow(clippy::too_many_arguments)]
 pub fn merge_finishing_passes_ex(

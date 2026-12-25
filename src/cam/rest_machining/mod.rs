@@ -13,8 +13,6 @@ pub mod components;
 pub mod contour_rest;
 pub mod execute;
 pub mod global_plan;
-#[cfg(test)]
-pub mod motion_coverage;
 pub mod obstacles;
 pub mod preflight;
 pub mod prismatic_analytic;

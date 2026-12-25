@@ -362,7 +362,8 @@ fn roles_are_saved_and_loaded() {
         let s = plate_and_block(dir.path(), BodyRole::FinishedPart, r);
         crate::cam::project::save_cam_project(&at, &s.project_for_save(&at)).unwrap();
         let p = crate::cam::project::load_cam_project(&at).unwrap();
-        assert_eq!(p.version, 4);
+        // Only a body that is not the part keeps an older program out.
+        assert_eq!(p.version, if r == BodyRole::FinishedPart { 3 } else { 4 });
         assert_eq!(p.body_roles.len(), 2);
         // Into an empty program, and onto the model loaded without roles.
         let t = load_into(fresh(), &at, p.clone(), true);

@@ -80,7 +80,9 @@ impl AppState {
         // Without a record of its part the model is whatever is loaded.
         let Some(w) = &project.workpiece else { return before };
         let now = self.body_role_records();
+        // (Version 3 with roles: written by this program, every body the part.)
         let old_file = project.version < CAM_PROJECT_VERSION_ROLES
+            && project.body_roles.is_empty()
             && self.workpiece_placement(std::path::Path::new("")).is_some_and(|n| n.step_blake3 == w.step_blake3 && n.step_size == w.step_size);
         for (k, id) in &bodies {
             let stored = || {

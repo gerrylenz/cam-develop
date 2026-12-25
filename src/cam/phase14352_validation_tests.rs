@@ -15,13 +15,10 @@ mod phase14352 {
     use crate::cad::step_importer::StepImporter;
     use crate::cad::tessellation::{TessellationQuality, mesh_shape};
     use crate::cam::derived_mesh::{
-        DeviationMethod, DeviationStatus, MeshValidity, TessellationProfile,
+        DeviationStatus, MeshValidity, TessellationProfile,
         derive_mesh_from_handle,
     };
     use crate::cam::engine::CamEngine;
-    use crate::cam::face_deviation::{
-        FaceDeviationConfig, FaceDeviationError, evaluate_face_mapped_deviation_checked,
-    };
     use crate::cam::face_mapped_mesh::{
         FaceMappedDerivedMesh, FaceMeshError, FaceOrientation, TessellationParamError,
         TessellationParams, TessellationProfileV2, assemble, assemble_legacy_layout,
@@ -358,36 +355,16 @@ mod phase14352 {
         assert_eq!((boundary, nonmanifold), (0, 0));
         assert!(signed_volume(&m.geometry) > 0.0);
 
-        // Face without triangulation (test hook) → mapping incomplete, consumers refuse.
+        // Face without triangulation (test hook) → mapping incomplete.
         let stripped = derive_face_mapped_mesh_impl(&snap, h, &prof, MeshId(11), Some(5)).unwrap();
         assert_eq!(stripped.mapping.untriangulated_faces, 1);
         assert!(!stripped.mapping.complete);
         assert!(!stripped.faces[5].triangulated);
-        assert!(matches!(
-            evaluate_face_mapped_deviation_checked(
-                &stripped,
-                &snap,
-                h,
-                &FaceDeviationConfig::default()
-            ),
-            Err(FaceDeviationError::MappingIncomplete(_))
-        ));
 
         // Changed B-Rep identity → mapping not transferable.
         let mut changed = snap.clone();
         changed.brep_content_id = BrepContentId::from_brep_text("other brep");
         assert_eq!(m.assess_validity(&changed, &prof), MeshValidity::StaleBrep);
-        assert!(matches!(
-            evaluate_face_mapped_deviation_checked(
-                &m,
-                &changed,
-                h,
-                &FaceDeviationConfig::default()
-            ),
-            Err(FaceDeviationError::ProvenanceMismatch(
-                MeshValidity::StaleBrep
-            ))
-        ));
 
         // TopLoc_Location + orientation: located box vs. plain box.
         let tmp = tempfile::tempdir().unwrap();
@@ -714,61 +691,6 @@ mod phase14352 {
             "e1_identity.json",
             &serde_json::json!({ "profile_ids": ids,
             "legacy_equivalent_medium": TessellationProfileV2::legacy_equivalent(TessellationQuality::Medium).unwrap().profile_id.0.to_hex() }),
-        );
-    }
-
-    /// 9 — own-face deviation vs nearest-face (14.35.1) on the gallery.
-    #[test]
-    fn f1_face_deviation() {
-        let (engine, doc) = load_gallery();
-        let snap = snapshot(&engine, &doc);
-        let h = &doc.bodies[0].occt_shape;
-        let prof = TessellationProfileV2::legacy_equivalent(TessellationQuality::Medium).unwrap();
-        let m = derive_face_mapped_mesh(&snap, h, &prof, MeshId(30)).unwrap();
-        let cfg = FaceDeviationConfig::default();
-        let a = evaluate_face_mapped_deviation_checked(&m, &snap, h, &cfg).unwrap();
-        let b = evaluate_face_mapped_deviation_checked(&m, &snap, h, &cfg).unwrap();
-        assert_eq!(a.without_timing(), b.without_timing(), "deterministic");
-        let q = &a.quality;
-        assert_eq!(q.deviation_status, DeviationStatus::Estimated);
-        assert_eq!(q.deviation_method, DeviationMethod::OwnFaceSampling);
-        assert_eq!((q.measured_deviation, q.bounded_deviation), (None, None));
-        assert!(a.failure.is_none(), "{:?}", a.failure);
-        assert_eq!(a.per_face.len(), 49);
-        assert!(a.per_face_complete);
-        assert_eq!(a.mesh_to_face.failed, 0);
-        let vmax = a.vertex_to_face.unwrap().max.unwrap();
-        assert!(vmax < 1e-6, "vertices lie on their own face: {vmax}");
-        let cmp = a.nearest_comparison.unwrap();
-        assert!(cmp.compared_samples > 0);
-        assert!(
-            cmp.min_own_minus_nearest.unwrap() >= -1e-7,
-            "own ≥ nearest: {cmp:?}"
-        );
-        assert!(cmp.own_max.unwrap() >= cmp.nearest_max.unwrap() - 1e-7);
-        let tmpc = tempfile::tempdir().unwrap();
-        let cpath = tmpc.path().join("g.brep");
-        fs::write(&cpath, h.brep_bytes()).unwrap();
-        let cyls = query_brep_cylinders(&cpath);
-        let cyl_of = |f: u32| {
-            cyls.iter()
-                .find(|c| c.face_index == f as i32)
-                .map(|c| (c.is_cylinder, c.radius))
-        };
-        let per_face: Vec<_> = a.per_face.iter().map(|f| serde_json::json!({
-            "face": f.face_index, "orientation": format!("{:?}", f.orientation), "triangles": f.triangle_count, "vertices": f.vertex_count, "is_cylinder": cyl_of(f.face_index).map(|c| c.0), "cyl_radius": cyl_of(f.face_index).filter(|c| c.0).map(|c| c.1),
-            "m2f_count": f.mesh_to_face.count, "m2f_failed": f.mesh_to_face.failed, "m2f_max": f.mesh_to_face.max, "m2f_mean": f.mesh_to_face.mean,
-            "f2m_count": f.face_to_mesh.map(|s| s.count), "f2m_max": f.face_to_mesh.and_then(|s| s.max),
-            "v2f_max": f.vertex_to_face.and_then(|s| s.max), "status": format!("{:?}", f.deviation_status),
-        })).collect();
-        write_json(
-            "f1_face_deviation.json",
-            &serde_json::json!({
-                "profile_id": m.profile.profile_id.0.to_hex(), "brep_content_id": m.source_brep_content_id.to_hex(),
-                "quality": a.quality, "mesh_to_face": a.mesh_to_face, "face_to_mesh": a.face_to_mesh, "vertex_to_face": a.vertex_to_face,
-                "nearest_comparison": cmp, "evaluated_triangles": a.evaluated_triangles, "total_triangles": a.total_triangles,
-                "reverse_note": a.reverse_note, "elapsed_ms": a.elapsed_ms, "elapsed_ms_run2": b.elapsed_ms, "per_face": per_face,
-            }),
         );
     }
 

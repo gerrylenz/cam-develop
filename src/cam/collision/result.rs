@@ -16,6 +16,7 @@ pub struct CollisionHitDetail {
     pub partner_name: String,
     pub tool_part: AssemblyPart,
     pub position_mm: Option<DVec3>,
+    #[allow(dead_code)]
     pub pose: Option<ToolPose3d>,
     pub segment_index: Option<usize>,
     pub min_distance_mm: Option<f64>,
@@ -30,6 +31,7 @@ pub struct CollisionResult {
     pub hits: Vec<CollisionHitDetail>,
     pub checked_samples: usize,
     pub checked_subdivisions: usize,
+    #[allow(dead_code)]
     pub motion: MotionContext,
     pub message: String,
     pub analyze_ms: f64,

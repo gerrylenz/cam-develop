@@ -9,7 +9,6 @@ use crate::cam::collision::{
 use crate::cam::feature::{DimensionOrigin, FeatureKind};
 use crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
 use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
-use crate::cam::path_repair::{PathRepairRequest, repair_toolpath};
 use crate::cam::pocket_strategy::{
     ASPECT_SPIRAL_MAX, AccessClass, CandidateKind, OccupancyCoverage, PocketBudget,
     PocketMachiningVerdict, PocketRegion, PocketStockModel, PocketStrategyRequest, ResidualLedger,
@@ -17,7 +16,6 @@ use crate::cam::pocket_strategy::{
     measure_path_metrics, required_free_width_mm, run_pocket_strategy,
 };
 use crate::cam::stock::StockBox;
-use crate::cam::strategy_replan::{StrategyReplanRequest, replan_strategy};
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
 use crate::cam::toolpath::{MotionType, Toolpath, ToolpathPoint};
 use crate::cam::toolpath_job::{FeatureJobSnapshot, IslandObstacle, ToolpathJobSpec};
@@ -601,24 +599,6 @@ fn phase14321_30_regressions_28_32() {
         check_toolpath_3d(&tp, &a, &wall, &ToolpathCollisionOptions::default()).verdict,
         CollisionVerdict::Collision
     );
-    let tp2 = Toolpath::new(
-        ToolpathId(2),
-        "r",
-        vec![
-            ToolpathPoint::xyz(dvec3(0.0, 0.0, 10.0), MotionType::Rapid),
-            ToolpathPoint::xyz(dvec3(20.0, 0.0, 10.0), MotionType::Rapid),
-        ],
-    );
-    let _ = repair_toolpath(&PathRepairRequest::new(tp2, a.clone(), wall.clone()));
-    let tp3 = Toolpath::new(
-        ToolpathId(3),
-        "f",
-        vec![
-            ToolpathPoint::xyz(dvec3(0.0, 0.0, 10.0), MotionType::Feed),
-            ToolpathPoint::xyz(dvec3(20.0, 0.0, 10.0), MotionType::Feed),
-        ],
-    );
-    let _ = replan_strategy(&StrategyReplanRequest::new(tp3, a, wall));
     let r = run_pocket_strategy(req_from_job(pocket_job(40.0, 30.0, 5.0, 8.0)));
     assert!(matches!(
         r.verdict,

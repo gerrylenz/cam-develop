@@ -111,9 +111,42 @@ fn a_thin_wall_does_not_limit_the_tool_like_a_disc() {
         .iter()
         .find(|f| f.kind == FeatureKind::PlanarFace && f.orientation.z > 0.99 && f.bounds.is_some_and(|b| b.size().x > 100.0))
         .expect("top face");
-    let d = crate::cam::validation::max_facing_tool_diameter(face, DVec3::Z, &s.cam_engine.features).expect("the wall limits it");
+    let d = crate::cam::validation::max_facing_tool_diameter(face, DVec3::Z, &s.cam_engine.features, None).expect("the wall limits it");
     // Beside the wall 28 mm stay free on each side (less 0.5 reserve).
     assert!((d - 27.5).abs() < 0.2, "Ø {d}");
+}
+
+/// A cone standing in a ring groove is Ø 60 at its foot, Ø 40 where the face
+/// is: the tool choice sees it there, as the path does, not its foot.
+#[test]
+fn a_conical_boss_limits_the_tool_where_the_face_is() {
+    use crate::cam::validation::max_facing_tool_diameter;
+    use crate::geometry::bounding_box::Aabb;
+    use crate::scene::object_id::{BodyId, FaceId, FeatureId};
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cone.brep");
+    let plate = Shape::box_from_corners(dvec3(-60.0, -60.0, 0.0), dvec3(60.0, 60.0, 15.0));
+    let groove = Shape::cylinder(dvec3(0.0, 0.0, 5.0), 35.0, DVec3::Z, 11.0);
+    let cone = Shape::cone().at(dvec3(0.0, 0.0, 5.0)).bottom_radius(30.0).top_radius(10.0).height(20.0).z_angle(std::f64::consts::TAU).build();
+    let part: Shape = plate.subtract(&groove).union(&cone).into();
+    part.write_brep_text(&path).unwrap();
+    let planar = |id: u64, z: f64, half: f64| {
+        let b = Aabb { min: dvec3(-half, -half, z), max: dvec3(half, half, z) };
+        crate::cam::feature::CamFeature::planar_face(FeatureId(id), "f", BodyId(1), FaceId(id), dvec3(0.0, 0.0, z), DVec3::Z, 100.0, Some(b), 1.0)
+    };
+    let face = planar(1, 15.0, 60.0);
+    let mut boss = planar(2, 5.0, 30.0);
+    boss.kind = FeatureKind::Boss;
+    boss.name = "Zapfen".into();
+    boss.dimensions = crate::cam::feature::FeatureDimensions { primary: 60.0, secondary: 0.0, depth: 20.0 };
+    boss.bounds = Some(Aabb { min: dvec3(-30.0, -30.0, 5.0), max: dvec3(30.0, 30.0, 25.0) });
+    let all = [face.clone(), boss];
+    let foot = max_facing_tool_diameter(&face, DVec3::Z, &all, None).expect("limited");
+    let seen = max_facing_tool_diameter(&face, DVec3::Z, &all, Some(&path)).expect("limited");
+    // 60 - 30 - 0.5 beside the foot, 60 - 20 - 0.5 beside the cone at the face.
+    assert!((foot - 29.5).abs() < 0.2, "Ø {foot}");
+    assert!((seen - 39.5).abs() < 0.8, "Ø {seen}");
 }
 
 /// A shape on a tilted face that is no feature is an obstacle there too, as

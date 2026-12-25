@@ -1786,6 +1786,10 @@ impl CamApplication {
                     Some(n) => format!("{n} · {msg}"),
                     None => format!("{} · {msg}", self.state.status),
                 };
+                // In front: the end of a long message is cut off.
+                if let Some(open) = self.state.unclassified_notice() {
+                    self.state.status = format!("{open} · {}", self.state.status);
+                }
                 if let Some(path) = self.state.last_path.clone() {
                     self.state.stock_from_sheet(&path);
                 }

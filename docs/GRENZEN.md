@@ -287,7 +287,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - Spannmittel aus der Datei bewegen sich mit dem Modell, auch beim Umspannen
   - eine Hilfsgeometrie wird nirgends geprüft; ob der Körper auf der Maschine
     wirklich fehlt, weißt nur du
-  - Projekte mit Rollen öffnet eine ältere Programmversion nicht
+  - hat ein Körper eine andere Rolle als Fertigteil (oder keine), öffnet eine
+    ältere Programmversion das Projekt nicht
 - Die Werte für langsameres Schneiden hängen von der Plasmaquelle ab; ab Werk
   sind diese Regeln aus.
 - Gemeinsamer Schnitt beim Vervielfältigen nur bei Teilen mit geraden Kanten

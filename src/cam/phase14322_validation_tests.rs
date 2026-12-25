@@ -9,14 +9,12 @@ use crate::cam::collision::{
 use crate::cam::feature::{DimensionOrigin, FeatureKind};
 use crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
 use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
-use crate::cam::path_repair::{PathRepairRequest, repair_toolpath};
 use crate::cam::pocket_strategy::{
     AccessClass, CandidateKind, ClearanceMethod, OccupancyCoverage, PocketMachiningVerdict,
     PocketRegion, PocketStockModel, PocketStrategyRequest, ResidualLedger, StockVersion,
     classify_subregions, evaluate_cluster_clearance, required_free_width_mm, run_pocket_strategy,
 };
 use crate::cam::stock::StockBox;
-use crate::cam::strategy_replan::{StrategyReplanRequest, replan_strategy};
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
 use crate::cam::toolpath::{MotionType, Toolpath, ToolpathPoint};
 use crate::cam::toolpath_gen::{PocketPathMode, generate_with_pocket_mode};
@@ -529,30 +527,6 @@ fn phase14322_32_regressions() {
         check_toolpath_3d(&tp, &a, &wall, &ToolpathCollisionOptions::default()).verdict,
         CollisionVerdict::Collision
     );
-    let _ = repair_toolpath(&PathRepairRequest::new(
-        Toolpath::new(
-            ToolpathId(2),
-            "r",
-            vec![
-                ToolpathPoint::xyz(dvec3(0.0, 0.0, 10.0), MotionType::Rapid),
-                ToolpathPoint::xyz(dvec3(20.0, 0.0, 10.0), MotionType::Rapid),
-            ],
-        ),
-        a.clone(),
-        wall.clone(),
-    ));
-    let _ = replan_strategy(&StrategyReplanRequest::new(
-        Toolpath::new(
-            ToolpathId(3),
-            "f",
-            vec![
-                ToolpathPoint::xyz(dvec3(0.0, 0.0, 10.0), MotionType::Feed),
-                ToolpathPoint::xyz(dvec3(20.0, 0.0, 10.0), MotionType::Feed),
-            ],
-        ),
-        a,
-        wall,
-    ));
     let r = run_pocket_strategy(req_from_job(pocket_job(40.0, 30.0, 5.0, 8.0)));
     assert!(matches!(
         r.verdict,

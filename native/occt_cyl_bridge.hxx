@@ -470,16 +470,6 @@ inline rust::Vec<double> mesh_local_refine_experiment_flat(rust::Str path, doubl
       std::string(path), linear_base, angular_base, linear_fine, angular_fine, face_index));
 }
 
-inline rust::Vec<double> dist_points_to_faces_flat(rust::Str path, rust::Slice<const double> xyz,
-                                                   rust::Slice<const std::int32_t> face_idx) {
-  const std::size_t n = std::min(xyz.size() / 3, face_idx.size());
-  std::vector<int> faces(n);
-  for (std::size_t i = 0; i < n; ++i) {
-    faces[i] = face_idx[i];
-  }
-  return cam_vec_to_rust(cam_dist_points_to_faces(std::string(path), xyz.data(), faces.data(), n));
-}
-
 inline bool write_located_box_brep(rust::Str path, double dx, double dy, double dz, double tx,
                                    double ty, double tz, double rot_deg) {
   return cam_write_located_box_brep(std::string(path), dx, dy, dz, tx, ty, tz, rot_deg);

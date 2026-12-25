@@ -651,11 +651,6 @@ impl FaceMappedDerivedMesh {
     }
 
     #[cfg(test)]
-    pub fn is_face_mapping_complete(&self) -> bool {
-        self.mapping.complete
-    }
-
-    #[cfg(test)]
     /// Same rules as [`crate::cam::derived_mesh::DerivedMesh::assess_validity`];
     /// profile comparison by V2 identity. `SessionDerivationSeq` is ignored.
     pub fn assess_validity(
@@ -863,7 +858,7 @@ pub fn build_face_mapped_mesh(
 ///
 /// Fail-closed: requires `BrepContentId` and that `handle` hashes to it.
 /// An incomplete mapping is **returned** (with `mapping.complete == false`) so
-/// it can be diagnosed; consumers must check [`FaceMappedDerivedMesh::is_face_mapping_complete`].
+/// it can be diagnosed; consumers must check `mapping.complete`.
 pub fn derive_face_mapped_mesh(
     source: &GeometrySnapshot,
     handle: &OcctShapeHandle,

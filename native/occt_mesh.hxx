@@ -263,55 +263,6 @@ inline std::vector<double> cam_mesh_local_refine_experiment(const std::string &p
   }
 }
 
-/// Exact distance of each point to ONE given face (by explorer index) of the BREP,
-/// via BRepExtrema_DistShapeShape(vertex, face) — honours trimming (face interior,
-/// edges, vertices). Output: [status, n, (ok, dist, px, py, pz)*].
-inline std::vector<double> cam_dist_points_to_faces(const std::string &path, const double *xyz,
-                                                    const int *face_idx, std::size_t n) {
-  std::vector<double> out{2.0, 0.0};
-  try {
-    TopoDS_Shape root = cam_read_brep(path);
-    if (root.IsNull()) {
-      out[0] = 1.0;
-      return out;
-    }
-    std::vector<TopoDS_Face> faces;
-    for (TopExp_Explorer ex(root, TopAbs_FACE); ex.More(); ex.Next()) {
-      faces.push_back(TopoDS::Face(ex.Current()));
-    }
-    out[0] = 0.0;
-    out[1] = static_cast<double>(n);
-    for (std::size_t i = 0; i < n; ++i) {
-      const int f = face_idx[i];
-      bool ok = false;
-      double d = -1.0;
-      gp_Pnt q(0, 0, 0);
-      if (f >= 0 && static_cast<std::size_t>(f) < faces.size()) {
-        try {
-          const gp_Pnt p(xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]);
-          TopoDS_Vertex v = BRepBuilderAPI_MakeVertex(p);
-          BRepExtrema_DistShapeShape dss(v, faces[static_cast<std::size_t>(f)]);
-          if (dss.IsDone() && dss.NbSolution() > 0) {
-            ok = true;
-            d = dss.Value();
-            q = dss.PointOnShape2(1);
-          }
-        } catch (...) {
-          ok = false;
-        }
-      }
-      out.push_back(ok ? 1.0 : 0.0);
-      out.push_back(d);
-      out.push_back(q.X());
-      out.push_back(q.Y());
-      out.push_back(q.Z());
-    }
-  } catch (...) {
-    out = {2.0, 0.0};
-  }
-  return out;
-}
-
 /// Test fixture: axis-aligned box placed via a TopLoc_Location (rotation about Z by
 /// `rot_deg` around origin, then translation), i.e. located geometry, not transformed copy.
 inline bool cam_write_located_box_brep(const std::string &path, double dx, double dy, double dz,

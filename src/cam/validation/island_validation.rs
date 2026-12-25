@@ -621,17 +621,19 @@ pub fn check_islands(
 }
 
 /// Max tool Ø that still leaves an annular facing path around islands (mm).
-/// `None` = no island constraint.
+/// `None` = no island constraint. `brep_path`: the part as the path asks it
+/// (a conical boss is no disc of its foot).
 pub fn max_facing_tool_diameter(
     feature: &CamFeature,
     approach: DVec3,
     all: &[CamFeature],
+    brep_path: Option<&std::path::Path>,
 ) -> Option<f64> {
     use crate::cam::material_side::IslandKeepout;
     // U2: only central obstacles need an annular ring around them. Edge walls
     // (material above the plane only beside the face / on its outline) stay
     // keep-outs for path generation and 14.28, but do not limit Ø here.
-    let set = facing_obstacle_set_ex(feature, approach, all, 10.0, None);
+    let set = facing_obstacle_set_ex(feature, approach, all, 10.0, brep_path);
     // In a pocket the cutter runs out over the edge between face and wall.
     let room = pocket_around_face(feature, approach, all)
         .map(|(_, gap)| (gap - 2.0 * crate::cam::toolpath_gen::keepout::KEEP_MARGIN_MM).max(0.5));

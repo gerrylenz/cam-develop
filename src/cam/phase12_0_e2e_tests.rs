@@ -8,7 +8,7 @@ mod tests {
     use crate::app::state::AppState;
     use crate::cad::kernel::OcctKernel;
     use crate::cad::step_importer::StepImporter;
-    use crate::cam::adaptive_mesh_validate::geometric_topology;
+    use crate::cam::mesh_measure_tests::geometric_topology;
     use crate::cam::engine::CamEngine;
     use crate::cam::feasibility::FeasibilityStatus;
     use crate::cam::heightfield::RemovalProfile;

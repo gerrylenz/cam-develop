@@ -11,13 +11,11 @@ use crate::cam::material_side::{
     ClearancePolicy, GeometryEpoch, MaterialSideKind, VOID_RADIAL_MARGIN_MM,
 };
 use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
-use crate::cam::path_repair::{PathRepairRequest, repair_toolpath};
 use crate::cam::pocket_strategy::{
     OccupancyCoverage, PocketBudget, PocketMachiningVerdict, PocketStockModel,
     PocketStrategyRequest, StockVersion, run_pocket_strategy,
 };
 use crate::cam::stock::StockBox;
-use crate::cam::strategy_replan::{StrategyReplanRequest, replan_strategy};
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
 use crate::cam::toolpath::{MotionType, Toolpath, ToolpathPoint};
 use crate::cam::toolpath_job::{FeatureJobSnapshot, IslandObstacle, ToolpathJobSpec};
@@ -351,7 +349,7 @@ fn phase1431_46_version_mismatch() {
 }
 
 #[test]
-fn phase1431_47_48_49_regressions_28_29_30() {
+fn phase1431_47_regression_28() {
     // 14.28 mid-path
     let tp = Toolpath::new(
         ToolpathId(1),
@@ -366,38 +364,6 @@ fn phase1431_47_48_49_regressions_28_29_30() {
     let a = ToolAssembly::from_tool(&CuttingToolSpec::end_mill(ToolId(1), "E", 10.0));
     let c = check_toolpath_3d(&tp, &a, &wall, &ToolpathCollisionOptions::default());
     assert_eq!(c.verdict, CollisionVerdict::Collision);
-
-    // 14.29 rapid repair
-    let tp2 = Toolpath::new(
-        ToolpathId(2),
-        "r",
-        vec![
-            ToolpathPoint::xyz(dvec3(0.0, 0.0, 10.0), MotionType::Rapid),
-            ToolpathPoint::xyz(dvec3(20.0, 0.0, 10.0), MotionType::Rapid),
-        ],
-    );
-    let rr = repair_toolpath(&PathRepairRequest::new(tp2, a.clone(), wall.clone()));
-    assert!(
-        matches!(
-            rr.verdict,
-            crate::cam::path_repair::RepairVerdict::Repaired
-                | crate::cam::path_repair::RepairVerdict::Unrepairable
-        ),
-        "{}",
-        rr.message
-    );
-
-    // 14.30 feed replan API
-    let tp3 = Toolpath::new(
-        ToolpathId(3),
-        "f",
-        vec![
-            ToolpathPoint::xyz(dvec3(0.0, 0.0, 10.0), MotionType::Feed),
-            ToolpathPoint::xyz(dvec3(20.0, 0.0, 10.0), MotionType::Feed),
-        ],
-    );
-    let sr = replan_strategy(&StrategyReplanRequest::new(tp3, a, wall));
-    assert!(sr.verdict != crate::cam::strategy_replan::ReplanVerdict::Unsupported || true);
 }
 
 #[test]

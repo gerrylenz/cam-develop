@@ -11,7 +11,6 @@ use crate::cam::material_side::{
     ClearancePolicy, MaterialSideKind, VOID_RADIAL_MARGIN_MM,
 };
 use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
-use crate::cam::path_repair::{PathRepairRequest, repair_toolpath};
 use crate::cam::pocket_strategy::{
     ASPECT_SPIRAL_MAX, CLEARANCE_MARGIN_MM, OccupancyCoverage, PocketBudget,
     PocketMachiningVerdict, PocketRegion, PocketStockModel, PocketStrategyRequest, RegionPlanKind,
@@ -19,7 +18,6 @@ use crate::cam::pocket_strategy::{
     run_pocket_strategy,
 };
 use crate::cam::stock::StockBox;
-use crate::cam::strategy_replan::{StrategyReplanRequest, replan_strategy};
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
 use crate::cam::toolpath::{MotionType, Toolpath, ToolpathPoint};
 use crate::cam::toolpath_job::{FeatureJobSnapshot, IslandObstacle, ToolpathJobSpec};
@@ -449,7 +447,7 @@ fn phase1432_22_two_pass_budget() {
 }
 
 #[test]
-fn phase1432_23_24_25_regressions_28_29_30_31() {
+fn phase1432_23_25_regressions_28_31() {
     // 14.28
     let tp = Toolpath::new(
         ToolpathId(1),
@@ -464,33 +462,6 @@ fn phase1432_23_24_25_regressions_28_29_30_31() {
     let a = ToolAssembly::from_tool(&CuttingToolSpec::end_mill(ToolId(1), "E", 10.0));
     let c = check_toolpath_3d(&tp, &a, &wall, &ToolpathCollisionOptions::default());
     assert_eq!(c.verdict, CollisionVerdict::Collision);
-
-    // 14.29
-    let tp2 = Toolpath::new(
-        ToolpathId(2),
-        "r",
-        vec![
-            ToolpathPoint::xyz(dvec3(0.0, 0.0, 10.0), MotionType::Rapid),
-            ToolpathPoint::xyz(dvec3(20.0, 0.0, 10.0), MotionType::Rapid),
-        ],
-    );
-    let rr = repair_toolpath(&PathRepairRequest::new(tp2, a.clone(), wall.clone()));
-    assert!(matches!(
-        rr.verdict,
-        crate::cam::path_repair::RepairVerdict::Repaired
-            | crate::cam::path_repair::RepairVerdict::Unrepairable
-    ));
-
-    // 14.30
-    let tp3 = Toolpath::new(
-        ToolpathId(3),
-        "f",
-        vec![
-            ToolpathPoint::xyz(dvec3(0.0, 0.0, 10.0), MotionType::Feed),
-            ToolpathPoint::xyz(dvec3(20.0, 0.0, 10.0), MotionType::Feed),
-        ],
-    );
-    let _ = replan_strategy(&StrategyReplanRequest::new(tp3, a, wall));
 
     // 14.31 simple pocket still runs
     let job = pocket_job(40.0, 30.0, 5.0, 8.0);

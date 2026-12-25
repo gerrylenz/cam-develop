@@ -203,7 +203,7 @@ mod tests {
         let zapfen = boss(2, 58.0, 45.0, 8.0, 14.0, 6.0);
         let all = vec![p.clone(), zapfen];
         let lib = tools(&[16.0, 12.0, 10.0, 8.0, 6.0]);
-        let ch = pick_pocket_tool_by_clearance(&lib, &p, DVec3::Z, &all, None).expect("choice");
+        let ch = pick_pocket_tool_by_clearance(&lib, &p, DVec3::Z, &all, None, None).expect("choice");
         // Ø12 needs 13.5 mm > 12 mm gap → not chosen; largest accessible wins.
         assert!(ch.diameter < 12.0, "{ch:?}");
         assert!(required_free_width_mm(ch.diameter) <= 12.0, "{ch:?}");
@@ -215,7 +215,7 @@ mod tests {
     fn c_wide_pocket_keeps_large_tool() {
         let p = pocket_feature(rect(0.0, 0.0, 60.0, 50.0, 10.0), 10.0);
         let lib = tools(&[16.0, 12.0, 8.0]);
-        let ch = pick_pocket_tool_by_clearance(&lib, &p, DVec3::Z, &[p.clone()], None).expect("choice");
+        let ch = pick_pocket_tool_by_clearance(&lib, &p, DVec3::Z, &[p.clone()], None, None).expect("choice");
         assert_eq!(ch.diameter, 16.0, "{ch:?}");
         assert_eq!(ch.access, AccessClass::Accessible);
     }
@@ -241,7 +241,7 @@ mod tests {
         ];
         let p = pocket_feature(poly, 10.0);
         let lib = tools(&[12.0, 10.0]);
-        let ch = pick_pocket_tool_by_clearance(&lib, &p, DVec3::Z, &[p.clone()], None).expect("choice");
+        let ch = pick_pocket_tool_by_clearance(&lib, &p, DVec3::Z, &[p.clone()], None, None).expect("choice");
         assert_eq!(ch.access, AccessClass::Restricted, "{ch:?}");
         assert_eq!(ch.diameter, 12.0);
         assert!(ch.note.contains("Restmaterial"), "{}", ch.note);
@@ -269,7 +269,7 @@ mod tests {
         ];
         let lib = tools(&[12.0, 8.0, 6.0]);
         let flat = pocket_feature(poly.clone(), 10.0);
-        let f = pick_pocket_tool_by_clearance(&lib, &flat, DVec3::Z, &[flat.clone()], None).expect("flat choice");
+        let f = pick_pocket_tool_by_clearance(&lib, &flat, DVec3::Z, &[flat.clone()], None, None).expect("flat choice");
         let axis = dvec3(0.0, 0.342, 0.94).normalize();
         let q = glam::DQuat::from_rotation_arc(DVec3::Z, axis);
         let c = flat.position;
@@ -277,7 +277,7 @@ mod tests {
         let mut tilted = pocket_feature(tilted_poly, 10.0);
         tilted.position = c;
         tilted.orientation = axis;
-        let t = pick_pocket_tool_by_clearance(&lib, &tilted, axis, &[tilted.clone()], None).expect("tilted choice");
+        let t = pick_pocket_tool_by_clearance(&lib, &tilted, axis, &[tilted.clone()], None, None).expect("tilted choice");
         assert_eq!((t.diameter, t.access), (f.diameter, f.access), "{t:?} vs {f:?}");
         // No tool passes the channel: the largest restricted one, as flat.
         assert_eq!(t.access, AccessClass::Restricted, "{t:?}");
@@ -333,7 +333,7 @@ mod tests {
                 p.name
             );
             // C: chosen tool never needs more than the pocket offers.
-            let ch = pick_pocket_tool_by_clearance(&lib, p, DVec3::Z, &feats, None).expect("tool choice");
+            let ch = pick_pocket_tool_by_clearance(&lib, p, DVec3::Z, &feats, None, None).expect("tool choice");
             let region = PocketRegion::from_feature(p, &isl, &[], DVec3::Z);
             let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, ch.diameter);
             assert_eq!(clr.access, ch.access);

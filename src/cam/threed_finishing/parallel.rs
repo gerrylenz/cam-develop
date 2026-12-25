@@ -2,25 +2,12 @@
 
 use super::classify::{SlopeClassification, class_near, parallel_eligible};
 use super::params::ThreeDFinishingParams;
-use super::refine::{
-    RefinementLimits, analyze_curvature_at, curvature_adaptive_stepover, summarize_region_curvature,
-};
+use super::refine::RefinementLimits;
 use super::zlevel::cutter_tip_from_contact;
 use crate::cad::occt_cyl::brep_project_along_axis;
 use crate::cam::cut_frame::CutFrame;
 use glam::DVec3;
 use std::path::Path;
-
-/// Phase 14.18 — lateral step policy for Parallel passes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(not(test), allow(dead_code))]
-pub enum ParallelStepMode {
-    /// Global `effective_stepover` (baseline A).
-    #[default]
-    Fixed,
-    /// Local step from B-Rep curvature at each line mid-seed (mode B).
-    CurvatureLocal,
-}
 
 /// A ball's tip is lifted onto the dropped cutter above this [mm] (the
 /// height map stands proud of steep faces by its cells).
@@ -63,35 +50,6 @@ pub fn generate_parallel(
     xy_min: (f64, f64),
     xy_max: (f64, f64),
     z_seed_local: f64,
-) -> ParallelResult {
-    generate_parallel_ex(
-        brep,
-        frame,
-        classification,
-        params,
-        tool_radius,
-        xy_min,
-        xy_max,
-        z_seed_local,
-        ParallelStepMode::Fixed,
-        &RefinementLimits::default(),
-        params.scallop_mm.unwrap_or(0.05),
-    )
-}
-
-/// Phase 14.18 — Parallel with optional curvature-local stepover.
-pub fn generate_parallel_ex(
-    brep: &Path,
-    frame: &CutFrame,
-    classification: &SlopeClassification,
-    params: &ThreeDFinishingParams,
-    tool_radius: f64,
-    xy_min: (f64, f64),
-    xy_max: (f64, f64),
-    z_seed_local: f64,
-    step_mode: ParallelStepMode,
-    limits: &RefinementLimits,
-    quality_tol: f64,
 ) -> ParallelResult {
     let mut notes = Vec::new();
     let mut passes = Vec::new();
@@ -140,8 +98,6 @@ pub fn generate_parallel_ex(
 
     let mut line_i = 0i32;
     let mut s = s_min;
-    let mut n_curv_queries = 0usize;
-    let mut n_uncertain_steps = 0usize;
     const MAX_LINES: usize = 2_500;
     while s <= s_max + 1e-9 {
         if line_i as usize >= MAX_LINES {
@@ -237,56 +193,13 @@ pub fn generate_parallel_ex(
         }
 
         // Next lateral position.
-        let mut step = base_step;
-        if matches!(step_mode, ParallelStepMode::CurvatureLocal) {
-            // Probe mid-line seed for local curvature → densify step only.
-            let t_mid = 0.5 * (t_min + t_max);
-            let local = DVec3::new(
-                dir.x * t_mid + perp.x * s,
-                dir.y * t_mid + perp.y * s,
-                z_seed_local,
-            );
-            let seed = frame.world(local);
-            if let Ok(hits) = brep_project_along_axis(brep, &[seed], spindle) {
-                if let Some(h) = hits.first().filter(|h| h.ok) {
-                    n_curv_queries += 1;
-                    let (samples, _) = analyze_curvature_at(brep, &[h.point]);
-                    let summary = summarize_region_curvature(&samples);
-                    let local_s = curvature_adaptive_stepover(
-                        base_step,
-                        quality_tol,
-                        quality_tol,
-                        tool_radius,
-                        &summary,
-                        limits,
-                        true,
-                    );
-                    if summary.reliability
-                        == crate::cam::threed_finishing::refine::CurvatureReliability::CurvatureUncertain
-                        || samples.first().map(|s| !s.material_side.unambiguous()).unwrap_or(true)
-                    {
-                        n_uncertain_steps += 1;
-                        // Fail-closed: never enlarge; prefer denser or base.
-                        step = local_s.min(base_step);
-                    } else {
-                        step = local_s.clamp(limits.min_local_stepover, base_step);
-                    }
-                }
-            }
-        }
-
         line_i += 1;
         if s >= s_max - 1e-12 {
             break;
         }
-        s = (s + step.max(limits.min_local_stepover)).min(s_max);
+        s = (s + base_step.max(RefinementLimits::default().min_local_stepover)).min(s_max);
     }
 
-    if matches!(step_mode, ParallelStepMode::CurvatureLocal) {
-        notes.push(format!(
-            "14.18 CurvatureLocal: curv_queries={n_curv_queries} uncertain_steps={n_uncertain_steps} base_step={base_step:.4}"
-        ));
-    }
     if passes.is_empty() {
         notes.push(t!("finish3d.parallel.no_projections").into());
     }

@@ -145,7 +145,7 @@ fn dexel_volume(rv: &RestVolume3D) -> f64 {
 /// tops on the exact cut height; never less material than the voxel authority.
 #[test]
 fn m42_display_mesh_is_the_dexel_solid() {
-    use crate::cam::adaptive_rest_mesh::mesh_signed_volume_mm3;
+    use crate::cam::mesh_measure_tests::mesh_signed_volume_mm3;
     use crate::scene::object_id::MeshId;
     let mut rv = block();
     for z in [19.4, 18.8, 18.2] {
@@ -191,7 +191,7 @@ fn m42_display_mesh_is_the_dexel_solid() {
 /// groove), flat floors are merged, and the mesh stays the exact dexel solid.
 #[test]
 fn m44_mesh_smooth_groove_and_merged_floors() {
-    use crate::cam::adaptive_rest_mesh::mesh_signed_volume_mm3;
+    use crate::cam::mesh_measure_tests::mesh_signed_volume_mm3;
     use crate::scene::object_id::MeshId;
     let mut rv = block();
     // Flat pocket floor at 15.0 and a ball-nose groove along X.
@@ -255,7 +255,7 @@ fn m44_mesh_smooth_groove_and_merged_floors() {
 /// not only ±X / ±Y), with the same mesh volume as the dexel solid.
 #[test]
 fn fine_display_and_smooth_round_walls() {
-    use crate::cam::adaptive_rest_mesh::mesh_signed_volume_mm3;
+    use crate::cam::mesh_measure_tests::mesh_signed_volume_mm3;
     use crate::scene::object_id::MeshId;
     assert_eq!(RestVolume3D::plan_dexel_k_for(50, 50, 9), 9);
     let big = RestVolume3D::plan_dexel_k_for(500, 500, 9);

@@ -16,8 +16,10 @@ use std::path::{Path, PathBuf};
 /// Current write version. Version 1 files still load (plan fields default empty);
 /// version 2 files have no workpiece placement (the STEP is not re-imported);
 /// files before version 4 know no body roles: every body is the finished part,
-/// as it was checked then. (An older program refuses version 4: it would take
-/// a fixture for the part or lose the roles.)
+/// as it was checked then. An older program refuses version 4, as it must: it
+/// would take a fixture for the part. Where every body is the finished part it
+/// checks the same as this one, and the file is written as version 3
+/// ([`CamProjectFile::version_for_roles`]).
 pub const CAM_PROJECT_VERSION: u32 = 4;
 /// First version with [`CamProjectFile::body_roles`].
 pub const CAM_PROJECT_VERSION_ROLES: u32 = 4;
@@ -60,6 +62,14 @@ pub struct CamProjectFile {
     /// Which of [`Self::clampings`] the project itself is.
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub active_clamping: usize,
+}
+
+impl CamProjectFile {
+    /// The lowest version that says what the roles in it mean.
+    pub fn version_for_roles(&self) -> u32 {
+        let all_part = self.body_roles.iter().all(|r| r.role == crate::scene::object::BodyRole::FinishedPart);
+        if all_part { CAM_PROJECT_VERSION_ROLES - 1 } else { CAM_PROJECT_VERSION }
+    }
 }
 
 /// The role of one body, with what tells the body apart: another body in its

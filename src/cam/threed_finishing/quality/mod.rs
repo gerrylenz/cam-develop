@@ -24,11 +24,9 @@ pub use adjacency::AdjacencyClass;
 pub use assess::{FinishingQualityInput, FinishingQualityReport, assess_finishing_quality};
 pub use coverage::{CoverageClass, CoverageSample};
 #[cfg(test)]
-pub use envelope::EnvelopeReport;
-#[cfg(test)]
 pub use envelope::{EnvelopeLimits, assess_ballnose_envelope};
 #[cfg(test)]
-pub use envelope::{ENVELOPE_DIAGNOSTIC_VERSION, EnvelopeCoverageClass, ballnose_envelope_supported, geometric_residual_mm, residual_at_point, residual_discrete_tips_only};
+pub use envelope::{ENVELOPE_DIAGNOSTIC_VERSION, EnvelopeCoverageClass, ballnose_envelope_supported, residual_at_point, residual_discrete_tips_only};
 pub use scallop::ScallopStatus;
 #[cfg(test)]
 pub use scallop::{assess_scallop_continuous, theory_scallop_mm};
@@ -39,4 +37,4 @@ pub use tracks::{ToolTrack, TrackId, nearest_tip_on_track, reconstruct_tracks, s
 #[cfg(test)]
 pub use tracks::count_feed_segments;
 #[cfg(test)]
-pub use tracks::{closest_on_segment, min_dist_to_ball_center_path};
+pub use tracks::closest_on_segment;

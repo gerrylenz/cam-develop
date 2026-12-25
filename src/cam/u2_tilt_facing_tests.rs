@@ -126,7 +126,7 @@ mod tests {
             facing_islands(&face, DVec3::Z, &all).len(),
             set.islands.len()
         );
-        assert_eq!(max_facing_tool_diameter(&face, DVec3::Z, &all), None);
+        assert_eq!(max_facing_tool_diameter(&face, DVec3::Z, &all, None), None);
     }
 
     #[test]
@@ -138,7 +138,7 @@ mod tests {
         let central: Vec<_> = set.central_islands().map(|(i, _)| i.name.clone()).collect();
         assert_eq!(central.len(), 1, "only the pad is central: {central:?}");
         assert!(central[0].starts_with("Absatz"));
-        let d = max_facing_tool_diameter(&face, DVec3::Z, &all).expect("limited");
+        let d = max_facing_tool_diameter(&face, DVec3::Z, &all, None).expect("limited");
         let pad_r = set.central_islands().next().unwrap().0.radius;
         // Ring formula unchanged: D = face_r − r_obstacle − 0.5 (face_r = 20).
         assert!((d - (20.0 - pad_r - 0.5).max(0.5)).abs() < 1e-9, "d={d}");
@@ -149,8 +149,8 @@ mod tests {
         let face = target();
         let mut all = vec![face.clone(), central_boss()];
         all.extend(edge_wall());
-        let d = max_facing_tool_diameter(&face, DVec3::Z, &all).expect("boss limits Ø");
-        let only_boss = max_facing_tool_diameter(&face, DVec3::Z, &[face.clone(), central_boss()])
+        let d = max_facing_tool_diameter(&face, DVec3::Z, &all, None).expect("boss limits Ø");
+        let only_boss = max_facing_tool_diameter(&face, DVec3::Z, &[face.clone(), central_boss()], None)
             .expect("boss alone");
         // Edge walls add no constraint on top of the boss.
         assert!((d - only_boss).abs() < 1e-12, "d={d} boss={only_boss}");
@@ -163,12 +163,12 @@ mod tests {
         // 0.5 mm floor — no real tool is released.
         let face = target();
         let all = vec![face.clone(), central_pad(4, 0.5, 0.5, 59.5, 39.5)];
-        let d = max_facing_tool_diameter(&face, DVec3::Z, &all).expect("limited");
+        let d = max_facing_tool_diameter(&face, DVec3::Z, &all, None).expect("limited");
         assert!(d <= 0.5 + 1e-12, "d={d}");
         // A ring of 2 mm (less the 0.5 mm reserve): the outline counts, not
         // the disc round it.
         let all = vec![face.clone(), central_pad(4, 2.0, 2.0, 58.0, 38.0)];
-        let d = max_facing_tool_diameter(&face, DVec3::Z, &all).expect("limited");
+        let d = max_facing_tool_diameter(&face, DVec3::Z, &all, None).expect("limited");
         assert!((d - 1.5).abs() < 1e-9, "d={d}");
     }
 
@@ -183,7 +183,7 @@ mod tests {
         let set = facing_obstacle_set_ex(&face, DVec3::Z, &all, 10.0, None);
         assert!(!set.islands.is_empty());
         assert!(set.island_central.iter().all(|c| *c));
-        assert!(max_facing_tool_diameter(&face, DVec3::Z, &all).is_some());
+        assert!(max_facing_tool_diameter(&face, DVec3::Z, &all, None).is_some());
     }
 
     // ---- Fixture: tilt_45 (U2) and tilt_30 -------------------------------
@@ -219,7 +219,7 @@ mod tests {
             "tilt {deg}: only the end block beside the face rises above it"
         );
         assert_eq!(
-            max_facing_tool_diameter(&face, face.orientation, &engine.features),
+            max_facing_tool_diameter(&face, face.orientation, &engine.features, None),
             None
         );
         let mut cam = CamSession::new();

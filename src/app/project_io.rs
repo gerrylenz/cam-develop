@@ -77,6 +77,7 @@ impl AppState {
         proj.cam_plan = Some(self.cam_engine.snapshot());
         proj.workpiece = self.workpiece_placement(project_path);
         proj.body_roles = self.body_role_records();
+        proj.version = proj.version_for_roles();
         proj.clampings = self.clampings.clone();
         proj.active_clamping = self.active_clamping;
         proj
@@ -256,7 +257,8 @@ impl AppState {
                 }
                 self.cam.record_loaded_origins(&self.cam_engine, &self.scene);
                 if let Some(open) = self.unclassified_notice() {
-                    self.status.push_str(&format!(" · {open}"));
+                    // In front: the end of a long message is cut off.
+                    self.status = format!("{open} · {}", self.status);
                 }
                 if let Some(warn) = warning {
                     self.status.push_str(&format!(" — {warn}"));
@@ -387,7 +389,8 @@ mod tests {
         std::fs::rename(&a, &b).unwrap();
         let pp = b.join("p.camproj");
         let loaded = crate::cam::load_cam_project(&pp).unwrap();
-        assert_eq!(loaded.version, crate::cam::project::CAM_PROJECT_VERSION);
+        // One body, the finished part: the released program reads it too.
+        assert_eq!(loaded.version, 3);
 
         let mut t = fresh();
         let mut d = fake(true);

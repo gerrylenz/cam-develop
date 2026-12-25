@@ -171,8 +171,6 @@ mod ffi {
             angular_fine: f64,
             face_index: i32,
         ) -> Vec<f64>;
-        /// Phase 14.35.2 — [status, n, (ok, dist, px,py,pz)*] distance to one given face.
-        fn dist_points_to_faces_flat(path: &str, xyz: &[f64], face_idx: &[i32]) -> Vec<f64>;
         /// Phase 14.35.2 — test fixture: box placed via TopLoc_Location.
         fn write_located_box_brep(
             path: &str,
@@ -1447,44 +1445,6 @@ pub fn mesh_local_refine_experiment_raw(
         linear_fine,
         angular_fine,
         face_index,
-    )
-}
-
-/// Distance of each point to one specific B-Rep face (explorer index), honouring trims.
-/// Returns `None` on kernel failure; per point `Some((dist, foot))` or `None`.
-#[cfg(test)]
-pub fn dist_points_to_faces(
-    path: &std::path::Path,
-    points: &[DVec3],
-    face_idx: &[i32],
-) -> Option<Vec<Option<(f64, DVec3)>>> {
-    let mut xyz = Vec::with_capacity(points.len() * 3);
-    for p in points {
-        xyz.extend([p.x, p.y, p.z]);
-    }
-    let flat = {
-        let _guard = occt_lock();
-        ffi::dist_points_to_faces_flat(&path.to_string_lossy(), &xyz, face_idx)
-    };
-    if flat.len() < 2 || flat[0] != 0.0 {
-        return None;
-    }
-    let n = flat[1] as usize;
-    if flat.len() != 2 + 5 * n || n != points.len().min(face_idx.len()) {
-        return None;
-    }
-    Some(
-        (0..n)
-            .map(|i| {
-                let b = 2 + 5 * i;
-                (flat[b] >= 0.5).then(|| {
-                    (
-                        flat[b + 1],
-                        DVec3::new(flat[b + 2], flat[b + 3], flat[b + 4]),
-                    )
-                })
-            })
-            .collect(),
     )
 }
 

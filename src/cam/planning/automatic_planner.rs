@@ -419,6 +419,14 @@ fn pick_tool(
     best.map(|(id, _)| id)
 }
 
+/// The B-Rep of the feature's body, where the plan was given one.
+fn brep_of<'a>(
+    map: Option<&'a std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
+    feature: &CamFeature,
+) -> Option<&'a std::path::Path> {
+    map?.get(&feature.body_id).map(|p| p.as_path())
+}
+
 /// W1.3 (accepted 2026-12-04) — a pocket as seen along its tool axis: for a
 /// tilted axis the feature (outline, inner wires, position, bounds) and its
 /// islands are rotated rigidly about the pocket position so the axis becomes
@@ -428,9 +436,10 @@ fn pocket_seen_along_axis(
     feature: &CamFeature,
     a: DVec3,
     all: &[CamFeature],
+    brep: Option<&std::path::Path>,
 ) -> (CamFeature, PocketObstacles, DVec3) {
     // What the pocket's path keeps off: outlines, not the discs round them.
-    let islands = crate::cam::validation::facing_obstacle_set_ex(feature, a, all, 10.0, None).path_keepouts();
+    let islands = crate::cam::validation::facing_obstacle_set_ex(feature, a, all, 10.0, brep).path_keepouts();
     if 1.0 - a.z.abs() <= 1e-6 {
         return (feature.clone(), islands, a);
     }
@@ -467,6 +476,33 @@ fn pocket_seen_along_axis(
     (f, (circles, polygons), DVec3::Z)
 }
 
+/// A pocket for the tool choice: what its path keeps off is asked once for
+/// all tools (with the B-Rep `brep`, as the path itself asks).
+struct SeenPocket<'a> {
+    /// As it stands in the part.
+    feature: &'a CamFeature,
+    /// Along its axis ([`pocket_seen_along_axis`], W1.3, accepted 2026-12-04).
+    seen: CamFeature,
+    islands: PocketObstacles,
+    axis: DVec3,
+}
+
+impl<'a> SeenPocket<'a> {
+    /// `None`: no usable outline or axis.
+    fn new(feature: &'a CamFeature, approach: DVec3, all: &[CamFeature], brep: Option<&std::path::Path>) -> Option<Self> {
+        let a = approach.normalize_or_zero();
+        if feature.boundary_polyline.len() < 3 || a.length_squared() < 0.5 {
+            return None;
+        }
+        let (seen, islands, axis) = pocket_seen_along_axis(feature, a, all, brep);
+        Some(Self { feature, seen, islands, axis })
+    }
+
+    fn region(&self) -> crate::cam::pocket_strategy::PocketRegion {
+        crate::cam::pocket_strategy::PocketRegion::from_feature(&self.seen, &self.islands.0, &self.islands.1, self.axis)
+    }
+}
+
 /// Circles and outlines a pocket's path keeps off.
 type PocketObstacles = (Vec<crate::cam::toolpath_job::IslandObstacle>, Vec<crate::cam::toolpath_job::FacingObstaclePoly>);
 
@@ -496,15 +532,27 @@ pub(crate) fn pick_pocket_tool_by_clearance(
     feature: &CamFeature,
     approach: DVec3,
     all: &[CamFeature],
+    brep: Option<&std::path::Path>,
     stock: Option<&crate::cam::stock::StockBox>,
 ) -> Option<PocketToolChoice> {
+    let pocket = SeenPocket::new(feature, approach, all, brep)?;
+    pick_for_seen_pocket(tools, &pocket, approach, stock)
+}
+
+fn pick_for_seen_pocket(
+    tools: &[CuttingToolSpec],
+    pocket: &SeenPocket<'_>,
+    approach: DVec3,
+    stock: Option<&crate::cam::stock::StockBox>,
+) -> Option<PocketToolChoice> {
+    let feature = pocket.feature;
     let deep = pocket_tools_reaching(tools, feature, pocket_wall_depth(feature, approach, stock));
     if !deep.is_empty() {
-        if let Some(c) = pick_pocket_tool_by_clearance_any(&deep, feature, approach, all) {
+        if let Some(c) = pick_pocket_tool_by_clearance_any(&deep, pocket) {
             return Some(c);
         }
     }
-    pick_pocket_tool_by_clearance_any(tools, feature, approach, all)
+    pick_pocket_tool_by_clearance_any(tools, pocket)
 }
 
 /// Depth of a pocket's walls from the stock [mm]: the stock's reach along
@@ -550,21 +598,11 @@ fn pocket_tools_reaching(tools: &[CuttingToolSpec], feature: &CamFeature, wall: 
 
 fn pick_pocket_tool_by_clearance_any(
     tools: &[CuttingToolSpec],
-    feature: &CamFeature,
-    approach: DVec3,
-    all: &[CamFeature],
+    pocket: &SeenPocket<'_>,
 ) -> Option<PocketToolChoice> {
-    use crate::cam::pocket_strategy::{
-        AccessClass, PocketRegion, evaluate_cluster_clearance, required_free_width_mm,
-    };
-    let a = approach.normalize_or_zero();
-    if feature.boundary_polyline.len() < 3 || a.length_squared() < 0.5 {
-        return None;
-    }
-    // A tilted pocket is seen along its axis (W1.3, accepted 2026-12-04).
-    let (seen, islands, a) = pocket_seen_along_axis(feature, a, all);
-    let feature = &seen;
-    let region = PocketRegion::from_feature(feature, &islands.0, &islands.1, a);
+    use crate::cam::pocket_strategy::{AccessClass, evaluate_cluster_clearance, required_free_width_mm};
+    let feature = &pocket.seen;
+    let region = pocket.region();
     let width = feature.dimensions.secondary.min(feature.dimensions.primary);
     let depth = feature.dimensions.depth;
     let mut cands: Vec<&CuttingToolSpec> = tools
@@ -812,43 +850,37 @@ pub(crate) fn pocket_tool_plan(
     feature: &CamFeature,
     approach: DVec3,
     all: &[CamFeature],
+    brep: Option<&std::path::Path>,
     used: &[ToolId],
     stock: Option<&crate::cam::stock::StockBox>,
     outside: OutsideEntryCheck<'_>,
 ) -> Option<PocketToolPlan> {
+    let pocket = SeenPocket::new(feature, approach, all, brep)?;
     let deep = pocket_tools_reaching(tools, feature, pocket_wall_depth(feature, approach, stock));
     if !deep.is_empty() {
-        if let Some(p) = pocket_tool_plan_any(&deep, feature, approach, all, used, outside) {
+        if let Some(p) = pocket_tool_plan_any(&deep, &pocket, used, outside) {
             return Some(p);
         }
     }
-    pocket_tool_plan_any(tools, feature, approach, all, used, outside)
+    pocket_tool_plan_any(tools, &pocket, used, outside)
 }
 
 fn pocket_tool_plan_any(
     tools: &[CuttingToolSpec],
-    feature: &CamFeature,
-    approach: DVec3,
-    all: &[CamFeature],
+    pocket: &SeenPocket<'_>,
     used: &[ToolId],
     outside: OutsideEntryCheck<'_>,
 ) -> Option<PocketToolPlan> {
     use crate::cam::pocket_strategy::AccessClass;
-    let a = approach.normalize_or_zero();
-    if feature.boundary_polyline.len() < 3 || a.length_squared() < 0.5 {
-        return None;
-    }
-    // A tilted pocket is seen along its axis (W1.3, accepted 2026-12-04);
-    // the per-tool picks below rotate it themselves.
-    let (seen, islands, a) = pocket_seen_along_axis(feature, a, all);
+    let feature = pocket.feature;
     // Candidates with their access class (same rules as the clearance pick).
     // Roughing may only use tools the free-width clearance (14.36, Ø + margin)
     // accepts: a tool restricted there cannot enter (helix room) — only a tool
     // restricted solely by an unreachable dead-end leg (M45) may rough.
-    let region = crate::cam::pocket_strategy::PocketRegion::from_feature(&seen, &islands.0, &islands.1, a);
+    let region = pocket.region();
     let mut access: Vec<(&CuttingToolSpec, AccessClass)> = Vec::new();
     for t in tools {
-        if let Some(c) = pick_pocket_tool_by_clearance_any(std::slice::from_ref(t), feature, approach, all)
+        if let Some(c) = pick_pocket_tool_by_clearance_any(std::slice::from_ref(t), pocket)
         {
             let clr = crate::cam::pocket_strategy::evaluate_cluster_clearance(
                 &region,
@@ -863,7 +895,7 @@ fn pocket_tool_plan_any(
     if access.is_empty() {
         return None;
     }
-    let finish_choice = pick_pocket_tool_by_clearance_any(tools, feature, approach, all)?;
+    let finish_choice = pick_pocket_tool_by_clearance_any(tools, pocket)?;
     // Finish: prefer an already-used accessible tool close in size.
     let mut finish = finish_choice.clone();
     if matches!(finish.access, AccessClass::Accessible) {
@@ -910,7 +942,7 @@ fn pocket_tool_plan_any(
             if outside(feature, t) {
                 return true;
             }
-            match pocket_entry_helix_rejection(&seen, t) {
+            match pocket_entry_helix_rejection(&pocket.seen, t) {
                 Some(n) => {
                     entry_rejected.push(n);
                     false
@@ -933,13 +965,13 @@ fn pocket_tool_plan_any(
             continue;
         }
         let frac = if region.islands.is_empty() {
-            match pocket_reach_fraction(&seen, t.diameter * 0.5 + POCKET_ROUGH_WALL_MM) {
+            match pocket_reach_fraction(&pocket.seen, t.diameter * 0.5 + POCKET_ROUGH_WALL_MM) {
                 Some(f) => f,
                 None => continue,
             }
         } else if matches!(ac, AccessClass::Accessible) {
             // Its share beside the islands: a gap too narrow for it stays.
-            match pocket_reach_fraction_with_islands(&seen, &region.islands, t.diameter * 0.5 + POCKET_ROUGH_WALL_MM) {
+            match pocket_reach_fraction_with_islands(&pocket.seen, &region.islands, t.diameter * 0.5 + POCKET_ROUGH_WALL_MM) {
                 Some(f) => f,
                 None => continue,
             }
@@ -1023,21 +1055,19 @@ pub(crate) fn next_smaller_pocket_tool(
     feature: &CamFeature,
     approach: DVec3,
     all: &[CamFeature],
+    brep: Option<&std::path::Path>,
     stock: Option<&crate::cam::stock::StockBox>,
     below_d: f64,
 ) -> Option<ToolId> {
-    let a = approach.normalize_or_zero();
-    if a.length_squared() < 0.5 {
-        return None;
-    }
-    let (seen, islands, _) = pocket_seen_along_axis(feature, a, all);
+    let pocket = SeenPocket::new(feature, approach, all, brep)?;
+    let (seen, islands) = (&pocket.seen, &pocket.islands);
     let mut pool: Vec<CuttingToolSpec> = tools.iter().filter(|t| t.diameter < below_d - 1e-6).cloned().collect();
     let mut first: Option<ToolId> = None;
     while !pool.is_empty() {
-        let Some(c) = pick_pocket_tool_by_clearance(&pool, feature, approach, all, stock) else { break };
+        let Some(c) = pick_for_seen_pocket(&pool, &pocket, approach, stock) else { break };
         let Some(t) = pool.iter().find(|t| t.id == c.tool_id).cloned() else { break };
         first.get_or_insert(t.id);
-        if !(islands.0.is_empty() && islands.1.is_empty()) || pocket_entry_helix_rejection(&seen, &t).is_none() {
+        if !(islands.0.is_empty() && islands.1.is_empty()) || pocket_entry_helix_rejection(seen, &t).is_none() {
             return Some(t.id);
         }
         pool.retain(|x| x.id != t.id);
@@ -1158,6 +1188,7 @@ fn reweigh_pocket_tools(
     operations: &mut [CamOperation],
     features: &[CamFeature],
     tools: &[CuttingToolSpec],
+    body_brep: Option<&std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
     stock: Option<&crate::cam::stock::StockBox>,
     outside: OutsideEntryCheck<'_>,
 ) {
@@ -1183,7 +1214,7 @@ fn reweigh_pocket_tools(
             .filter(|o| o.feature_id != fid)
             .filter_map(|o| o.tool_id)
             .collect();
-        let Some(plan) = pocket_tool_plan(tools, feat, approach, features, &used, stock, outside) else {
+        let Some(plan) = pocket_tool_plan(tools, feat, approach, features, brep_of(body_brep, feat), &used, stock, outside) else {
             continue;
         };
         for op in operations.iter_mut().filter(|o| {
@@ -1918,7 +1949,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
 
         // Island-aware facing: Ø must fit the ring outside the boss keep-out.
         let max_d = if kind == OperationKind::FaceMilling {
-            max_facing_tool_diameter(feat, cut_approach, input.features)
+            max_facing_tool_diameter(feat, cut_approach, input.features, brep_of(brep_map, feat))
         } else if kind == OperationKind::ContourMilling && feat.inner_contour {
             // Inside an opening: the cutter must fit its narrowest width.
             Some(inner_contour_max_tool_d(feat))
@@ -1975,13 +2006,13 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         if kind == OperationKind::PocketMilling {
             let used: Vec<ToolId> = operations.iter().filter_map(|o: &CamOperation| o.tool_id).collect();
             if let Some(plan) =
-                pocket_tool_plan(input.tools, feat, cut_approach, input.features, &used, input.stock, &outside)
+                pocket_tool_plan(input.tools, feat, cut_approach, input.features, brep_of(brep_map, feat), &used, input.stock, &outside)
             {
                 tool_id = Some(plan.rough.tool_id);
                 clearance_note = Some(format!("{} · {}", plan.rough.note, plan.note));
                 finish_tool = Some((plan.finish.tool_id, plan.finish.note));
             } else if let Some(choice) =
-                pick_pocket_tool_by_clearance(input.tools, feat, cut_approach, input.features, input.stock)
+                pick_pocket_tool_by_clearance(input.tools, feat, cut_approach, input.features, brep_of(brep_map, feat), input.stock)
             {
                 tool_id = Some(choice.tool_id);
                 clearance_note = Some(choice.note);
@@ -2707,7 +2738,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
 
     // M49 — second pass: weigh every pocket again knowing all tools the rest of
     // the plan uses (the first pass sees only features planned before it).
-    reweigh_pocket_tools(&mut operations, input.features, input.tools, input.stock, &outside);
+    reweigh_pocket_tools(&mut operations, input.features, input.tools, brep_map, input.stock, &outside);
     pocket_flute_findings(&mut operations, input.features, input.tools, input.stock, &mut findings);
 
     let assigned = operations.iter().filter(|o| o.tool_id.is_some()).count();
@@ -2971,11 +3002,11 @@ mod tests {
         };
         let tools = [tool(1, 12.0, 2000.0), tool(2, 8.0, 1500.0)];
         let all = [notch.clone()];
-        let plan = pocket_tool_plan(&tools, &notch, DVec3::Z, &all, &[], None, &no_outside_entry).unwrap();
+        let plan = pocket_tool_plan(&tools, &notch, DVec3::Z, &all, None, &[], None, &no_outside_entry).unwrap();
         assert_eq!(plan.rough.tool_id, ToolId(1), "{}", plan.rough.note);
         assert_eq!(plan.finish.tool_id, ToolId(2), "{}", plan.finish.note);
         let sq = pocket_with(&[(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0), (0.0, 0.0)]);
-        let plan = pocket_tool_plan(&tools, &sq, DVec3::Z, &[sq.clone()], &[], None, &no_outside_entry).unwrap();
+        let plan = pocket_tool_plan(&tools, &sq, DVec3::Z, &[sq.clone()], None, &[], None, &no_outside_entry).unwrap();
         assert_eq!(plan.rough.tool_id, plan.finish.tool_id);
     }
 
@@ -3003,26 +3034,26 @@ mod tests {
             t
         };
         let tools = [tool(1, 10.0), tool(2, 8.0)];
-        let plan = pocket_tool_plan(&tools, &f, DVec3::Z, &[f.clone()], &[], None, &no_outside_entry).unwrap();
+        let plan = pocket_tool_plan(&tools, &f, DVec3::Z, &[f.clone()], None, &[], None, &no_outside_entry).unwrap();
         assert_eq!(plan.rough.tool_id, ToolId(2), "{}", plan.note);
         assert!(plan.note.contains("Ø10.0 verworfen — Helix-Einfahrt passt nicht (Dh 12.9 mm = 129 % < 130 %"), "{}", plan.note);
         let mut sheet = tools.clone();
         sheet[0].entry_limits.helix_min_pct = Some(120.0);
-        let plan = pocket_tool_plan(&sheet, &f, DVec3::Z, &[f.clone()], &[], None, &no_outside_entry).unwrap();
+        let plan = pocket_tool_plan(&sheet, &f, DVec3::Z, &[f.clone()], None, &[], None, &no_outside_entry).unwrap();
         assert_eq!(plan.rough.tool_id, ToolId(1), "{}", plan.note);
         // Only Ø10: the plan stays and says so.
-        let plan = pocket_tool_plan(&tools[..1], &f, DVec3::Z, &[f.clone()], &[], None, &no_outside_entry).unwrap();
+        let plan = pocket_tool_plan(&tools[..1], &f, DVec3::Z, &[f.clone()], None, &[], None, &no_outside_entry).unwrap();
         assert_eq!(plan.rough.tool_id, ToolId(1));
         assert!(plan.note.contains("kein Werkzeug mit passender Helix-Einfahrt"), "{}", plan.note);
         let mut long = pocket_with(&[(0.0, 0.0), (40.0, 0.0), (40.0, 14.0), (0.0, 14.0), (0.0, 0.0)]);
         long.dimensions.primary = 40.0;
         long.dimensions.secondary = 14.0;
-        let plan = pocket_tool_plan(&tools, &long, DVec3::Z, &[long.clone()], &[], None, &no_outside_entry).unwrap();
+        let plan = pocket_tool_plan(&tools, &long, DVec3::Z, &[long.clone()], None, &[], None, &no_outside_entry).unwrap();
         assert!(!plan.note.contains("verworfen"), "{}", plan.note);
         // Entry from outside certain (2026-12-05): the helix room of Ø10
         // does not count any more.
         let outside = |_: &CamFeature, t: &CuttingToolSpec| t.diameter > 9.0;
-        let plan = pocket_tool_plan(&tools, &f, DVec3::Z, &[f.clone()], &[], None, &outside).unwrap();
+        let plan = pocket_tool_plan(&tools, &f, DVec3::Z, &[f.clone()], None, &[], None, &outside).unwrap();
         assert_eq!(plan.rough.tool_id, ToolId(1), "{}", plan.note);
         assert!(!plan.note.contains("verworfen"), "{}", plan.note);
     }
@@ -3076,12 +3107,12 @@ mod tests {
         let short = held(tool(1, 0.0, None));
         let reach = held(tool(2, 30.0, Some(9.5)));
         let all = [deep.clone()];
-        let pick = pick_pocket_tool_by_clearance(&[short.clone(), reach], &deep, DVec3::Z, &all, None)
+        let pick = pick_pocket_tool_by_clearance(&[short.clone(), reach], &deep, DVec3::Z, &all, None, None)
             .expect("a tool reaching 25 mm");
         assert_eq!(pick.tool_id, ToolId(2));
-        assert!(pick_pocket_tool_by_clearance(&[short], &deep, DVec3::Z, &all, None).is_none());
+        assert!(pick_pocket_tool_by_clearance(&[short], &deep, DVec3::Z, &all, None, None).is_none());
         // Without a holder there is no length limit.
-        assert!(pick_pocket_tool_by_clearance(&[tool(1, 0.0, None)], &deep, DVec3::Z, &all, None).is_some());
+        assert!(pick_pocket_tool_by_clearance(&[tool(1, 0.0, None)], &deep, DVec3::Z, &all, None, None).is_some());
     }
 
     #[test]
