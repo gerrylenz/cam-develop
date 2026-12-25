@@ -615,7 +615,7 @@ bash scripts/run.sh --open part.step     # start with a file
 ```
 
 The title bar shows the version: major and minor version from `Cargo.toml`,
-followed by the running build number (e.g. `0.4.207`).
+followed by the running build number (e.g. `0.5.12`).
 Each machine counts on its own; `build-appimage.sh` and
 `build-windows-zip.sh` check the number against the GitHub releases before
 building. `bash scripts/release.sh <notes.md>` publishes the newest AppImage

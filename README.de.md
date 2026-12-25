@@ -651,7 +651,7 @@ packt sie als portables ZIP (`cam-develop-<version>-windows-x86_64.zip`):
 entpacken und `cam-develop.exe` starten, ohne Installation und ohne MinGW.
 
 In der Titelleiste steht die Version: Haupt- und Nebenversion aus
-`Cargo.toml`, dahinter die fortlaufende Build-Nummer (z. B. `0.4.207`).
+`Cargo.toml`, dahinter die fortlaufende Build-Nummer (z. B. `0.5.12`).
 Jeder Rechner zählt selbst; `build-appimage.sh` und `build-windows-zip.sh`
 gleichen die Nummer vor dem Bau mit den Releases auf GitHub ab.
 `bash scripts/release.sh <notizen.md>` veröffentlicht das zuletzt gebaute
