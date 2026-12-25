@@ -1,12 +1,13 @@
 //! M47 — part gouge check before a toolpath is released.
 //!
-//! The finished part (workpiece render mesh) is sampled once per plan along
-//! vertical rays (≈ 0.5 mm grid). Every motion of a candidate toolpath sweeps
-//! the tool's cutting body; where that swept body overlaps part material the
-//! path would cut into the finished part and is refused.
+//! The finished part (its calculation mesh, [`crate::cad::calc_mesh`], never
+//! the display's) is sampled once per plan along vertical rays (≈ 0.5 mm
+//! grid). Every motion of a candidate toolpath sweeps the tool's cutting body;
+//! where that swept body overlaps part material the path would cut into the
+//! finished part and is refused.
 //!
 //! Tolerances: the swept body is checked with the radius reduced by
-//! [`PART_LATERAL_TOL_MM`] (chord error of the part tessellation — round walls
+//! [`PART_LATERAL_TOL_MM`] (chord error of the part's mesh — round walls
 //! are meshed slightly inside the true circle, the tool runs on the true
 //! circle) and the tip raised by [`PART_AXIAL_TOL_MM`]. Lateral gouges below
 //! the lateral tolerance are not seen.
@@ -27,13 +28,15 @@ use crate::cam::heightfield::RemovalProfile;
 use crate::cam::part_details::{DetailRay, RayBlock};
 use crate::cam::rest_dexel::{Column, cylinder_interval, flat_sweep_interval, stadium_row_x};
 use crate::cam::toolpath::Toolpath;
-use crate::cad::geometry::{CadDocument, RenderMeshData};
+use crate::cad::calc_mesh::CalcMesh;
+use crate::cad::geometry::CadDocument;
 use crate::geometry::bounding_box::Aabb;
 use crate::scene::object::{ObjectKind, SceneObject};
 use crate::scene::scene::Scene;
 use glam::DVec3;
 
-/// Lateral tolerance [mm]: part tessellation chord error (import 0.2 mm) + margin.
+/// Lateral tolerance [mm]: half a ray spacing; the chord error of the part's
+/// mesh ([`crate::cad::calc_mesh::CALC_DEFLECTION_MM`]) lies well within it.
 pub const PART_LATERAL_TOL_MM: f64 = 0.25;
 /// Axial tolerance [mm] (as the target/actual comparison).
 pub const PART_AXIAL_TOL_MM: f64 = 0.05;
@@ -245,9 +248,26 @@ pub fn part_objects(scene: &Scene) -> impl Iterator<Item = &SceneObject> {
         .filter(|o| part_kind(o.kind) && o.is_part() && (o.cad_body_id.is_some() || (o.mesh_id.is_some() && o.kind != ObjectKind::Other)))
 }
 
+/// The mesh the part object `o` is checked by: a relief's own, else the
+/// calculation mesh of its B-Rep. Only an object no document knows is
+/// checked by its scene mesh: it has no other shape. `None`: it cannot be
+/// checked (also when the scene has no mesh of it).
+pub(crate) fn part_mesh(scene: &Scene, doc: Option<&CadDocument>, o: &SceneObject) -> Option<std::sync::Arc<CalcMesh>> {
+    let shown = o.mesh_id.and_then(|id| scene.render_meshes.get(&id)).filter(|m| m.indices.len() >= 3)?;
+    let body = doc.and_then(|d| d.bodies.iter().find(|b| Some(b.id) == o.cad_body_id));
+    let mesh = match body {
+        Some(b) => match &b.relief {
+            Some(r) => std::sync::Arc::new(CalcMesh::of_relief(r)),
+            None => b.occt_shape.calc_mesh().ok()?,
+        },
+        None => std::sync::Arc::new(CalcMesh { vertices: shown.vertices.clone(), indices: shown.indices.clone(), faces: Vec::new() }),
+    };
+    (mesh.indices.len() >= 3).then_some(mesh)
+}
+
 /// Gaps of a mesh: the open edges (met by an odd number of triangles),
 /// grouped where they touch, as their points; and how many edges there are.
-fn open_edges(m: &RenderMeshData) -> (Vec<Vec<DVec3>>, usize, usize) {
+pub(crate) fn open_edges(m: &CalcMesh) -> (Vec<Vec<DVec3>>, usize, usize) {
     use std::collections::HashMap;
     type Key = [i64; 3];
     // Points within a micrometre are one; a second grid for those that fall
@@ -383,11 +403,7 @@ impl PartGougeChecker {
         let mut bodies: Vec<Body> = Vec::new();
         for o in part_objects(scene) {
             let name = &o.name;
-            let m = o
-                .mesh_id
-                .and_then(|id| scene.render_meshes.get(&id))
-                .filter(|m| m.indices.len() >= 3)
-                .ok_or_else(|| t!("gouge.no_mesh", name = name))?;
+            let m = part_mesh(scene, doc, o).ok_or_else(|| t!("gouge.no_mesh", name = name))?;
             let w = scene.world_matrix(o.id).unwrap_or(glam::DMat4::IDENTITY);
             let sound = m.indices.len() % 3 == 0
                 && m.indices.iter().all(|&i| (i as usize) < m.vertices.len())
@@ -400,7 +416,7 @@ impl PartGougeChecker {
             let gaps = if relief.is_some() {
                 Vec::new()
             } else {
-                let (gaps, open, all) = open_edges(m);
+                let (gaps, open, all) = open_edges(&m);
                 if all == 0 || open as f64 > MAX_OPEN_EDGE_SHARE * all as f64 {
                     return Err(t!("gouge.open_mesh", name = name, open = open, all = all));
                 }

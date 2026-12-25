@@ -307,7 +307,7 @@ fn rest_display_mesh(
     mesh_id: MeshId,
     compare: bool,
     cache: &mut Option<(PartDexelKey, std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>)>,
-    part_compare: &mut PartCompareMeshes,
+    part_compare: &PartCompareMeshes,
 ) -> (crate::cad::geometry::RenderMeshData, Option<Vec<[f32; 4]>>) {
     let part = if compare { rest_part_dexels(rv, scene, cache, part_compare) } else { None };
     build_rest_display_mesh(rv, mesh_id, part.as_deref())
@@ -327,81 +327,61 @@ fn build_rest_display_mesh(
     }
 }
 
-/// Linear deflection [mm] of the part as the comparison sees it: well below
-/// [`REST_COMPARE_TOL_MM`], whatever the display tessellation (its chords lie
-/// up to its deflection off the surface and read as gouges).
-pub const COMPARE_DEFLECTION_MM: f64 = 0.01;
-
-/// M44c — the part for the target/actual comparison: each body tessellated
-/// from its B-Rep at [`COMPARE_DEFLECTION_MM`] (once, when first compared),
-/// in the body's coordinates like its display mesh.
+/// M44c — the part for the target/actual comparison: each body by its
+/// calculation mesh ([`crate::cad::calc_mesh`]), whatever the display
+/// tessellation (its chords lie up to its deflection off the surface and
+/// read as gouges).
 #[derive(Debug, Default)]
 pub struct PartCompareMeshes {
     shapes: Vec<(crate::scene::object_id::BodyId, crate::cad::geometry::OcctShapeHandle)>,
-    fine: HashMap<crate::scene::object_id::BodyId, std::sync::Arc<Vec<[DVec3; 3]>>>,
     /// Relief bodies: the part is their mesh, the B-Rep only a box round it.
-    reliefs: crate::cam::planning::relief_detail::Reliefs,
+    reliefs: HashMap<crate::scene::object_id::BodyId, std::sync::Arc<crate::cad::calc_mesh::CalcMesh>>,
 }
 
 impl PartCompareMeshes {
-    /// The bodies of a new model (the fine meshes are made when needed).
+    /// The bodies of a new model (the meshes are made when needed).
     pub fn set_bodies(&mut self, doc: Option<&CadDocument>) {
         self.shapes = doc.map(|d| d.bodies.iter().map(|b| (b.id, b.occt_shape.clone())).collect()).unwrap_or_default();
-        self.reliefs = doc.map(crate::cam::planning::relief_detail::reliefs_of).unwrap_or_default();
-        self.fine.clear();
+        self.reliefs = doc
+            .iter()
+            .flat_map(|d| &d.bodies)
+            .filter_map(|b| Some((b.id, std::sync::Arc::new(crate::cad::calc_mesh::CalcMesh::of_relief(b.relief.as_ref()?)))))
+            .collect();
     }
 
-    /// The fine triangles of `body`; `None` without its B-Rep or when OCCT
-    /// cannot mesh it (then the display mesh stands in).
-    fn triangles(&mut self, body: crate::scene::object_id::BodyId) -> Option<std::sync::Arc<Vec<[DVec3; 3]>>> {
-        if let Some(t) = self.fine.get(&body) {
-            return Some(t.clone());
-        }
+    /// The mesh of `body`; `Ok(None)` for a body without a B-Rep (its scene
+    /// mesh is all there is), `Err` when its B-Rep cannot be meshed.
+    fn mesh(&self, body: crate::scene::object_id::BodyId) -> Result<Option<std::sync::Arc<crate::cad::calc_mesh::CalcMesh>>, String> {
         if let Some(mesh) = self.reliefs.get(&body) {
-            let tris = std::sync::Arc::new(mesh.world_triangles(glam::DMat4::IDENTITY));
-            self.fine.insert(body, tris.clone());
-            return Some(tris);
+            return Ok(Some(mesh.clone()));
         }
-        let handle = self.shapes.iter().find(|(b, _)| *b == body).map(|(_, h)| h).filter(|h| h.is_present())?;
-        let mesh = handle.to_shape().ok()?.mesh_with_tolerance(COMPARE_DEFLECTION_MM).ok()?;
-        let tris: Vec<[DVec3; 3]> = mesh
-            .indices
-            .chunks_exact(3)
-            .filter_map(|t| Some([*mesh.vertices.get(t[0])?, *mesh.vertices.get(t[1])?, *mesh.vertices.get(t[2])?]))
-            .collect();
-        if tris.is_empty() {
-            return None;
-        }
-        let tris = std::sync::Arc::new(tris);
-        self.fine.insert(body, tris.clone());
-        Some(tris)
+        let handle = self.shapes.iter().find(|(b, _)| *b == body).map(|(_, h)| h).filter(|h| h.is_present());
+        handle.map(|h| h.calc_mesh()).transpose()
     }
 }
 
 /// A body of the part as the comparison sees it.
 struct ComparePart {
     mesh: MeshId,
-    /// Its mesh's size (the fine one's triangles, or vertices and indices of
-    /// the display mesh).
+    /// Its mesh's size (the calculation mesh's triangles, or vertices and
+    /// indices of the scene mesh).
     size: (usize, usize),
-    /// The fine mesh of its body; the display mesh without one.
-    fine: Option<std::sync::Arc<Vec<[DVec3; 3]>>>,
+    /// The calculation mesh of its body; the scene mesh without a B-Rep.
+    fine: Option<std::sync::Arc<crate::cad::calc_mesh::CalcMesh>>,
     world: glam::DMat4,
 }
 
-fn compare_parts(scene: &Scene, compare: &mut PartCompareMeshes) -> Vec<ComparePart> {
-    scene
-        .objects
-        .iter()
-        .filter(|o| o.is_finished_body())
-        .filter_map(|o| {
-            let mesh = o.mesh_id?;
-            let m = scene.render_meshes.get(&mesh)?;
-            let fine = o.cad_body_id.and_then(|b| compare.triangles(b));
-            let size = fine.as_ref().map_or((m.vertices.len(), m.indices.len()), |t| (t.len(), usize::MAX));
-            Some(ComparePart { mesh, size, fine, world: scene.world_matrix(o.id).unwrap_or(glam::DMat4::IDENTITY) })
-        })
-        .collect()
+/// The bodies the comparison takes in; none when one of them cannot be
+/// meshed (no comparison rather than one with half the part).
+fn compare_parts(scene: &Scene, compare: &PartCompareMeshes) -> Vec<ComparePart> {
+    let mut parts = Vec::new();
+    for o in scene.objects.iter().filter(|o| o.is_finished_body()) {
+        let Some((mesh, m)) = o.mesh_id.and_then(|id| Some((id, scene.render_meshes.get(&id)?))) else { continue };
+        let Ok(fine) = o.cad_body_id.map_or(Ok(None), |b| compare.mesh(b)) else { return Vec::new() };
+        let size = fine.as_ref().map_or((m.vertices.len(), m.indices.len()), |t| (t.triangle_count(), usize::MAX));
+        parts.push(ComparePart { mesh, size, fine, world: scene.world_matrix(o.id).unwrap_or(glam::DMat4::IDENTITY) });
+    }
+    parts
 }
 
 /// Their triangles where the part stands.
@@ -409,7 +389,7 @@ fn compare_triangles(scene: &Scene, parts: &[ComparePart]) -> Vec<[DVec3; 3]> {
     let mut tris = Vec::new();
     for p in parts {
         match (&p.fine, scene.render_meshes.get(&p.mesh)) {
-            (Some(t), _) => tris.extend(t.iter().map(|t| t.map(|v| p.world.transform_point3(v)))),
+            (Some(t), _) => tris.extend(t.triangles(p.world)),
             (None, Some(m)) => {
                 let v = |i: u32| p.world.transform_point3(m.vertices[i as usize]);
                 tris.extend(m.indices.chunks_exact(3).map(|t| [v(t[0]), v(t[1]), v(t[2])]));
@@ -426,7 +406,7 @@ fn rest_part_dexels(
     rv: &RestVolume3D,
     scene: &Scene,
     cache: &mut Option<(PartDexelKey, std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>)>,
-    compare: &mut PartCompareMeshes,
+    compare: &PartCompareMeshes,
 ) -> Option<std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>> {
     use crate::cam::rest_dexel_mesh as rm;
     let parts = compare_parts(scene, compare);
@@ -5352,7 +5332,7 @@ impl CamSession {
         scene: &Scene,
         doc: Option<&CadDocument>,
     ) -> Result<Option<std::sync::Arc<crate::cam::part_gouge::PartGougeChecker>>, String> {
-        use crate::cam::part_gouge::{PartGougeChecker, part_objects};
+        use crate::cam::part_gouge::{PartGougeChecker, part_mesh, part_objects};
         use std::hash::{Hash, Hasher};
         let window = self.stock.as_ref().map(|s| s.aabb);
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -5361,7 +5341,10 @@ impl CamSession {
         for o in part_objects(scene) {
             (o.id, o.cad_body_id, o.mesh_id).hash(&mut h);
             scene.world_matrix(o.id).map(|m| m.to_cols_array().map(f64::to_bits)).hash(&mut h);
-            if let Some(m) = o.mesh_id.and_then(|id| scene.render_meshes.get(&id)) {
+            // The mesh it is checked by, not the display's.
+            let mesh = part_mesh(scene, doc, o);
+            mesh.is_some().hash(&mut h);
+            if let Some(m) = mesh {
                 m.vertices.len().hash(&mut h);
                 m.vertices.iter().for_each(|v| bits(*v).hash(&mut h));
                 m.indices.hash(&mut h);
@@ -7547,7 +7530,7 @@ impl CamSession {
         }
         // The part to compare with.
         if self.rest_compare_colors {
-            let found = compare_parts(scene, &mut self.part_compare);
+            let found = compare_parts(scene, &self.part_compare);
             let key: RadialPartKey = found.iter().map(|p| (p.mesh, p.size.0, p.size.1, p.world.to_cols_array().map(f64::to_bits))).collect();
             if !found.is_empty() && v.part.as_ref().is_none_or(|(k, _)| *k != key) {
                 let tris = compare_triangles(scene, &found);
@@ -7800,7 +7783,7 @@ impl CamSession {
             // The volume shares its storage (`Arc`): the copy is cheap, the
             // carving goes on in `live.vol`.
             let vol = live.vol.clone();
-            let part = if self.rest_compare_colors { rest_part_dexels(&vol, scene, &mut self.part_dexels, &mut self.part_compare) } else { None };
+            let part = if self.rest_compare_colors { rest_part_dexels(&vol, scene, &mut self.part_dexels, &self.part_compare) } else { None };
             let (tx, rx) = std::sync::mpsc::channel();
             let spawned = std::thread::Builder::new().name("rest-mesh".into()).spawn(move || {
                 let _ = tx.send(build_rest_display_mesh(&vol, mesh_id, part.as_deref()));
@@ -10201,7 +10184,7 @@ impl CamSession {
                     mesh_id,
                     self.rest_compare_colors,
                     &mut self.part_dexels,
-                    &mut self.part_compare,
+                    &self.part_compare,
                 );
                 colors = c;
                 (m, Some(r3.bounds), occ)

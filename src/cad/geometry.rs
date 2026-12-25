@@ -24,7 +24,12 @@ pub struct CadDocument {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct OcctShapeHandle {
     brep_text: String,
+    /// See [`Self::calc_mesh`]; shared by the copies of this handle.
+    #[serde(skip)]
+    calc: std::sync::Arc<std::sync::OnceLock<CalcMeshResult>>,
 }
+
+type CalcMeshResult = Result<std::sync::Arc<crate::cad::calc_mesh::CalcMesh>, String>;
 
 impl OcctShapeHandle {
     pub fn from_shape(shape: &Shape) -> Result<Self, CadError> {
@@ -35,7 +40,7 @@ impl OcctShapeHandle {
             .map_err(|e| CadError::Other(e.to_string()))?;
         let brep_text =
             std::fs::read_to_string(&path).map_err(|e| CadError::Other(e.to_string()))?;
-        Ok(Self { brep_text })
+        Ok(Self { brep_text, calc: Default::default() })
     }
 
     pub fn to_shape(&self) -> Result<Shape, CadError> {
@@ -47,6 +52,18 @@ impl OcctShapeHandle {
 
     pub fn is_present(&self) -> bool {
         !self.brep_text.is_empty()
+    }
+
+    /// The body's calculation mesh ([`crate::cad::calc_mesh`]), made once;
+    /// `Err`: why there is none.
+    pub fn calc_mesh(&self) -> CalcMeshResult {
+        self.calc.get_or_init(|| crate::cad::calc_mesh::of_text(&self.brep_text)).clone()
+    }
+
+    /// Another calculation mesh in its place (damaged meshes in tests).
+    #[cfg(test)]
+    pub(crate) fn set_calc_mesh(&mut self, mesh: CalcMeshResult) {
+        self.calc = std::sync::Arc::new(std::sync::OnceLock::from(mesh));
     }
 
     /// Raw BREP text for OCCT sys helpers (surface classify, explode).

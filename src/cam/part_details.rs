@@ -53,6 +53,54 @@ pub struct RayBlock<'a> {
     pub rays: &'a [Option<Column>],
 }
 
+/// The triangles of a cell by the place in it they lie over: a cell of a fine
+/// mesh holds thousands, a single line meets a few.
+struct Places {
+    corner: (f64, f64),
+    /// Side of a place [mm].
+    side: f64,
+    /// Empty for a cell with few triangles: each line asks all of them.
+    tris: Vec<Vec<[DVec3; 3]>>,
+}
+
+impl Places {
+    /// Places per axis.
+    const N: usize = 8;
+    /// The lines asked for at a point stand this far from it at most [mm].
+    const REACH: f64 = 0.005;
+
+    fn of(near: &[[DVec3; 3]], corner: (f64, f64), d: f64) -> Self {
+        let mut out = Self { corner, side: d / Self::N as f64, tris: Vec::new() };
+        if near.len() <= 32 {
+            return out;
+        }
+        out.tris = vec![Vec::new(); Self::N * Self::N];
+        for t in near {
+            let lo = t[0].min(t[1]).min(t[2]) - DVec3::splat(Self::REACH);
+            let hi = t[0].max(t[1]).max(t[2]) + DVec3::splat(Self::REACH);
+            let ((a, b), (c, e)) = (out.place(lo.x, lo.y), out.place(hi.x, hi.y));
+            for iy in b..=e {
+                for ix in a..=c {
+                    out.tris[ix + iy * Self::N].push(*t);
+                }
+            }
+        }
+        out
+    }
+
+    /// The place of a point; one beside the cell counts to its border.
+    fn place(&self, x: f64, y: f64) -> (usize, usize) {
+        let i = |v: f64, o: f64| (((v - o) / self.side).max(0.0) as usize).min(Self::N - 1);
+        (i(x, self.corner.0), i(y, self.corner.1))
+    }
+
+    /// Every triangle a line at the point can meet, in the order of `near`.
+    fn at<'a>(&'a self, near: &'a [[DVec3; 3]], x: f64, y: f64) -> &'a [[DVec3; 3]] {
+        let (ix, iy) = self.place(x, y);
+        self.tris.get(ix + iy * Self::N).map_or(near, |t| t)
+    }
+}
+
 /// The part of a convex polygon where `axis` (0 = x, 1 = y) is in `lo..=hi`.
 fn clip(poly: &[DVec3], axis: usize, lo: f64, hi: f64) -> Vec<DVec3> {
     let half = |poly: &[DVec3], keep: &dyn Fn(f64) -> f64| {
@@ -173,11 +221,13 @@ impl RayBlock<'_> {
             if i < self.nx && j < self.ny { self.rays[i + j * self.nx].as_ref() } else { None }
         };
         let corners = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| (a as f64 * self.d, b as f64 * self.d, corner(a, b)));
+        let places = Places::of(&near, (x, y), self.d);
         // One exact column. A line through an edge of the mesh may miss a
         // surface or meet it twice: a second one a hair beside must agree.
         let ray = |px: f64, py: f64| {
             const W: f64 = 1e-4;
-            let cast = |o: f64| cast_vertical_rays(px + o - W * 0.5, py + 0.7 * o - W * 0.5, W, W, 1, 1, &near).pop().flatten();
+            let there = places.at(&near, px, py);
+            let cast = |o: f64| cast_vertical_rays(px + o - W * 0.5, py + 0.7 * o - W * 0.5, W, W, 1, 1, there).pop().flatten();
             [0.0, 1.3e-3, -1.7e-3].into_iter().find_map(|o| cast(o).filter(|a| cast(o + 2.3e-4).is_some_and(|b| alike(a, &b))))
         };
         let unknown_to_corners = |px: f64, py: f64, col: Column| -> Column {
@@ -318,6 +368,24 @@ mod tests {
                 at.sort_by(f64::total_cmp);
                 let gap = at.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
                 assert!(gap < 0.75, "{w} mm at {deg}°: {gap:.2} mm unseen");
+            }
+        }
+    }
+
+    /// The places leave out no triangle a line meets.
+    #[test]
+    fn a_place_holds_every_triangle_over_it() {
+        // Some hundred slivers over one cell, reaching beyond it.
+        let at = |i: usize, k: usize| ((i * 37 + k * 101) % 97) as f64 / 97.0 * 0.7 - 0.1;
+        let near: Vec<[DVec3; 3]> = (0..400).map(|i| [0, 1, 2].map(|k| dvec3(3.0 + at(i, k), -2.0 + at(i, k + 5), at(i, k + 9)))).collect();
+        let places = Places::of(&near, (3.0, -2.0), 0.5);
+        for i in 0..53 {
+            for k in 0..53 {
+                let (x, y) = (2.99 + 0.01 * i as f64, -2.01 + 0.01 * k as f64);
+                let cast = |t: &[[DVec3; 3]]| crate::cam::rest_dexel_mesh::cast_vertical_tops(x + 1.5e-3, y - 1.5e-3, 1e-4, 1e-4, 1, 1, t);
+                assert_eq!(cast(&near), cast(places.at(&near, x, y)), "{x} {y}");
+                let closed = |t: &[[DVec3; 3]]| cast_vertical_rays(x, y, 1e-4, 1e-4, 1, 1, t);
+                assert_eq!(closed(&near), closed(places.at(&near, x, y)), "{x} {y}");
             }
         }
     }

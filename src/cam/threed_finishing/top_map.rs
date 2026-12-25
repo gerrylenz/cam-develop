@@ -35,20 +35,14 @@ pub fn profile_height(d: f64, r: f64, rc: f64) -> f64 {
 
 /// Triangles of the B-Rep file per face, in its face order (world).
 pub fn brep_triangles(brep: &Path) -> Option<Vec<Vec<[DVec3; 3]>>> {
-    let flat = crate::cad::occt_cyl::mesh_brep_faces_raw(brep, 0.01, 0.1, false, true, -1);
-    let mesh = crate::cam::face_mapped_mesh::decode_bridge_mesh(&flat).ok()?;
-    let of = |f: &crate::cam::face_mapped_mesh::BridgeFaceRaw| {
-        let get = |i: i64| f.nodes.get((i - 1) as usize).copied();
-        f.raw_triangles.iter().filter_map(|t| Some([get(t[0])?, get(t[1])?, get(t[2])?])).collect()
-    };
-    Some(mesh.faces.iter().map(of).collect())
+    crate::cad::calc_mesh::of_file(brep).ok().map(|m| m.triangles_by_face())
 }
 
 impl TopMap {
     /// Map of the B-Rep in `frame`; cells about 0.1 mm (coarser on large
     /// parts, at most ~2000 per side). `None` when it cannot be tessellated.
     pub fn from_brep(brep: &Path, frame: &CutFrame) -> Option<Self> {
-        let tris: Vec<[DVec3; 3]> = brep_triangles(brep)?.into_iter().flatten().map(|t| t.map(|p| frame.local(p))).collect();
+        let tris: Vec<[DVec3; 3]> = crate::cad::calc_mesh::of_file(brep).ok()?.triangles(glam::DMat4::IDENTITY).map(|t| t.map(|p| frame.local(p))).collect();
         Self::from_triangles(&tris)
     }
 

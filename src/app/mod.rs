@@ -26,6 +26,8 @@ mod export_collision_tests;
 #[cfg(test)]
 mod body_role_tests;
 #[cfg(test)]
+mod calc_mesh_tests;
+#[cfg(test)]
 mod fail_closed_tests;
 #[cfg(test)]
 mod one_obstacle_set_tests;

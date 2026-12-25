@@ -78,7 +78,7 @@ fn part_out_of_the_way(s: &mut AppState) {
     let (a, b) = (dvec3(50.0, 50.0, -200.0), dvec3(51.0, 51.0, -199.0));
     let c = |i: usize| dvec3([a.x, b.x][i & 1], [a.y, b.y][i >> 1 & 1], [a.z, b.z][i >> 2]);
     let quads = [[0u32, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
-    for (i, body) in s.document.as_ref().unwrap().bodies.iter().enumerate() {
+    for (i, body) in s.document.as_mut().unwrap().bodies.iter_mut().enumerate() {
         let mesh = crate::cad::geometry::RenderMeshData {
             id: MeshId(990_000 + i as u64),
             cad_body_id: body.id,
@@ -87,6 +87,8 @@ fn part_out_of_the_way(s: &mut AppState) {
             normals: vec![glam::DVec3::Z; 8],
             indices: quads.iter().flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]]).collect(),
         };
+        let calc = crate::cad::calc_mesh::CalcMesh { vertices: mesh.vertices.clone(), indices: mesh.indices.clone(), faces: Vec::new() };
+        body.occt_shape.set_calc_mesh(Ok(std::sync::Arc::new(calc)));
         let object = SceneObject::new(CadObjectId(990_000 + i as u64), "part", ObjectKind::Workpiece).with_cad_body(body.id).with_mesh(mesh.id);
         s.scene.render_meshes.insert(mesh.id, mesh);
         s.scene.add(object).unwrap();

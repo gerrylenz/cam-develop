@@ -7,6 +7,7 @@
 
 use super::pose_survey_tests::{NoDialogs, SaveNc, load, part_on_rotary, plan_with};
 use crate::app::state::AppState;
+use crate::cad::calc_mesh::CalcMesh;
 use crate::cam::feature::{CamFeature, FeatureKind};
 use crate::cam::heightfield::RemovalProfile;
 use crate::cam::part_gouge::{PART_RAY_SPACING_MM, PartGougeChecker};
@@ -244,9 +245,22 @@ fn plate_planned(spoil: impl FnOnce(&mut AppState)) -> AppState {
     s
 }
 
-fn part_mesh(s: &mut AppState) -> &mut crate::cad::geometry::RenderMeshData {
-    let id = s.scene.objects.iter().find(|o| o.kind == ObjectKind::Workpiece).and_then(|o| o.mesh_id).unwrap();
-    s.scene.render_meshes.get_mut(&id).unwrap()
+/// The B-Rep of the plate.
+fn part_shape(s: &mut AppState) -> &mut crate::cad::geometry::OcctShapeHandle {
+    let id = s.scene.objects.iter().find(|o| o.kind == ObjectKind::Workpiece).and_then(|o| o.cad_body_id).unwrap();
+    &mut s.document.as_mut().unwrap().bodies.iter_mut().find(|b| b.id == id).unwrap().occt_shape
+}
+
+/// Change the mesh the plate is checked by.
+fn spoil_mesh(s: &mut AppState, how: impl FnOnce(&mut CalcMesh)) {
+    let shape = part_shape(s);
+    let mut m = (*shape.calc_mesh().unwrap()).clone();
+    how(&mut m);
+    shape.set_calc_mesh(Ok(std::sync::Arc::new(m)));
+}
+
+fn no_calc_mesh(s: &mut AppState) {
+    part_shape(s).set_calc_mesh(Err("kernel".into()));
 }
 
 fn drop_mesh(s: &mut AppState) {
@@ -257,15 +271,14 @@ fn drop_mesh(s: &mut AppState) {
 /// Without the triangles of the top: every ray through the part meets one
 /// surface only.
 fn open_the_top(s: &mut AppState) {
-    let m = part_mesh(s);
-    let top = m.vertices.iter().map(|v| v.z).fold(f64::NEG_INFINITY, f64::max);
-    let keep: Vec<u32> = m
-        .indices
-        .chunks_exact(3)
-        .filter(|t| !t.iter().all(|&i| (m.vertices[i as usize].z - top).abs() < 1e-6))
-        .flatten()
-        .copied()
-        .collect();
+    spoil_mesh(s, |m| without_plane(m, f64::max));
+}
+
+/// Without the triangles in the highest (lowest) plane.
+fn without_plane(m: &mut CalcMesh, end: fn(f64, f64) -> f64) {
+    let z = m.vertices.iter().map(|v| v.z).reduce(end).unwrap();
+    let v = &m.vertices;
+    let keep: Vec<u32> = m.indices.chunks_exact(3).filter(|t| !t.iter().all(|&i| (v[i as usize].z - z).abs() < 1e-6)).flatten().copied().collect();
     assert!(keep.len() < m.indices.len());
     m.indices = keep;
 }
@@ -273,10 +286,7 @@ fn open_the_top(s: &mut AppState) {
 /// Without the top and the bottom: every ray misses the mesh altogether.
 fn open_top_and_bottom(s: &mut AppState) {
     open_the_top(s);
-    let m = part_mesh(s);
-    let low = m.vertices.iter().map(|v| v.z).fold(f64::INFINITY, f64::min);
-    let v = m.vertices.clone();
-    m.indices = m.indices.chunks_exact(3).filter(|t| !t.iter().all(|&i| (v[i as usize].z - low).abs() < 1e-6)).flatten().copied().collect();
+    spoil_mesh(s, |m| without_plane(m, f64::min));
 }
 
 fn paths(s: &AppState) -> usize {
@@ -289,11 +299,12 @@ fn paths(s: &AppState) -> usize {
 fn a2_no_path_without_a_usable_part_mesh() {
     let whole = plate_planned(|_| {});
     assert!(paths(&whole) > 0, "the plate as it is gets paths");
-    let ways: [(&str, fn(&mut AppState)); 4] = [
+    let ways: [(&str, fn(&mut AppState)); 5] = [
         ("no mesh", drop_mesh),
+        ("no calculation mesh", no_calc_mesh),
         ("open top", open_the_top),
         ("open top and bottom", open_top_and_bottom),
-        ("not a number", |s| part_mesh(s).vertices[0].x = f64::NAN),
+        ("not a number", |s| spoil_mesh(s, |m| m.vertices[0].x = f64::NAN)),
     ];
     let mut bad = Vec::new();
     for (name, spoil) in ways {
@@ -318,10 +329,11 @@ fn a2_no_export_without_a_usable_part_mesh() {
     let id = s.cam_engine.operations.iter().find(|o| o.toolpath_id.is_some()).unwrap().toolpath_id;
     s.cam.active_toolpath = id;
     exported(&mut s, "export.wcs").expect("the plate as it is");
-    let ways: [(&str, fn(&mut AppState)); 3] = [("no mesh", drop_mesh), ("open top", open_the_top), ("open top and bottom", open_top_and_bottom)];
+    let ways: [(&str, fn(&mut AppState)); 4] = [("no mesh", drop_mesh), ("no calculation mesh", no_calc_mesh), ("open top", open_the_top), ("open top and bottom", open_top_and_bottom)];
     let mut bad = Vec::new();
     for (name, spoil) in ways {
-        let mesh = part_mesh(&mut s).clone();
+        let shape = part_shape(&mut s).clone();
+        let meshes = s.scene.render_meshes.clone();
         spoil(&mut s);
         for cmd in ["export.wcs", "export.program"] {
             match exported(&mut s, cmd) {
@@ -330,7 +342,8 @@ fn a2_no_export_without_a_usable_part_mesh() {
                 Err(_) => {}
             }
         }
-        s.scene.render_meshes.insert(mesh.id, mesh);
+        *part_shape(&mut s) = shape;
+        s.scene.render_meshes = meshes;
     }
     exported(&mut s, "export.wcs").expect("the plate as it was");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -674,7 +687,7 @@ fn a2_a_ray_through_two_gaps_is_unknown() {
     let mut s = plate_planned(|_| {});
     // The top and the bottom as a net of 40 x 24 squares, one square missing.
     let o = shift(&s);
-    let m = part_mesh(&mut s);
+    let mut m = (*part_shape(&mut s).calc_mesh().unwrap()).clone();
     let (lo, hi) = m.vertices.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| (l.min(*p), h.max(*p)));
     let (nx, ny) = (40usize, 24usize);
     let at = |i: usize, j: usize, z: f64| dvec3(lo.x + (hi.x - lo.x) * i as f64 / nx as f64, lo.y + (hi.y - lo.y) * j as f64 / ny as f64, z);
@@ -700,6 +713,7 @@ fn a2_a_ray_through_two_gaps_is_unknown() {
     }
     m.vertices = quads.iter().flatten().copied().collect();
     m.indices = (0..quads.len() as u32).flat_map(|q| [0, 1, 2, 0, 2, 3].map(|k| 4 * q + k)).collect();
+    part_shape(&mut s).set_calc_mesh(Ok(std::sync::Arc::new(m)));
     let win = Aabb { min: lo + o, max: hi + o };
     let c = PartGougeChecker::of_parts(&s.scene, s.document.as_ref(), Some(&win), 2.0).expect("usable but for the gap").unwrap();
     let gap = (at(20, 12, 0.0) + at(21, 13, 0.0)) * 0.5 + dvec3(o.x, o.y, 0.0);
