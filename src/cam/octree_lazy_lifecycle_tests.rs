@@ -493,7 +493,13 @@ mod tests {
                             rep.total_ms
                         ),
                     );
-                    assert!(s.unaccounted_ms < (5.0_f64).max(0.05 * s.total_ms));
+                    let slack_ms = crate::cam::rest_volume_deviation_seek_budget_tests::unaccounted_slack_ms();
+                    assert!(
+                        s.unaccounted_ms < slack_ms.max(0.05 * s.total_ms),
+                        "{name} p={p}: unaccounted={:.2} total={:.2}",
+                        s.unaccounted_ms,
+                        s.total_ms
+                    );
                     if !demand {
                         assert!(
                             s.octree_skipped || (s.octree_cache_hit && !s.octree_built),
