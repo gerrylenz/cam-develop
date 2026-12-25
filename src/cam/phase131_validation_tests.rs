@@ -469,6 +469,25 @@ mod tests {
         let t0 = Instant::now();
         let (_op, job) =
             build_rest_toolpath_job(cand, &tool, Some(stock.aabb), OperationId(9001)).unwrap();
+        // B6: a boss of the part standing in the rest is an obstacle.
+        let f = cand.feature.as_ref().unwrap();
+        let up = f.position + cand.approach.normalize() * 5.0;
+        let boss = crate::cam::feature::CamFeature::boss(
+            crate::scene::object_id::FeatureId(77),
+            "Zapfen",
+            f.body_id,
+            vec![],
+            up,
+            cand.approach,
+            4.0,
+            4.0,
+            10.0,
+            Some(Aabb { min: up - DVec3::new(2.0, 2.0, 5.0), max: up + DVec3::new(2.0, 2.0, 5.0) }),
+            0.9,
+        );
+        let (_, with_boss) = crate::cam::rest_machining::execute::build_rest_toolpath_job_ex(cand, &tool, Some(stock.aabb), OperationId(9001), &[boss]).unwrap();
+        assert!(with_boss.islands.iter().any(|i| i.name.contains("Zapfen")), "{:?}", with_boss.islands);
+        assert!(!job.islands.iter().any(|i| i.name.contains("Zapfen")));
         let (tp, gen_ms) = generate_rest_toolpath(&job, ToolpathId(9002)).unwrap();
         assert!(
             tp.points

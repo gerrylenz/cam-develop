@@ -623,6 +623,8 @@ pub struct CamSession {
     pub rest_components: Vec<RestMaterialComponent>,
     /// Phase 13.1 — strategy/tool candidates for rest components.
     pub rest_candidates: Vec<RestMachiningCandidate>,
+    /// Recognised features of the part, for the obstacles of the rest paths.
+    pub rest_part_features: Vec<crate::cam::feature::CamFeature>,
     /// Phase 13.2 — last isolated preflight (commit only when Accepted).
     pub last_rest_preflight: Option<RestPreflightPackage>,
     /// Phase 13.30 — last classical Swept/Coverage export diagnosis (GUI).
@@ -1166,6 +1168,7 @@ impl CamSession {
             show_deviation_overlay: false,
             rest_components: Vec::new(),
             rest_candidates: Vec::new(),
+            rest_part_features: Vec::new(),
             last_rest_preflight: None,
             selected_rest_candidate: None,
             show_rest_components: false,
@@ -8705,6 +8708,7 @@ impl CamSession {
             sample_count: 96,
             table_cad: table_cad.as_ref(),
             fixture_cads: &fixture_cads,
+            part_features: &self.rest_part_features,
             ..AccessibilityContext::default()
         };
         let session_setup_ms = t_setup.elapsed().as_secs_f64() * 1000.0;

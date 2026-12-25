@@ -135,11 +135,11 @@ mod tests {
         let mut all = vec![face.clone(), central_pad(4, 25.0, 15.0, 35.0, 25.0)];
         all.extend(edge_wall());
         let set = facing_obstacle_set_ex(&face, DVec3::Z, &all, 10.0, None);
-        let central: Vec<_> = set.central_islands().map(|i| i.name.clone()).collect();
+        let central: Vec<_> = set.central_islands().map(|(i, _)| i.name.clone()).collect();
         assert_eq!(central.len(), 1, "only the pad is central: {central:?}");
         assert!(central[0].starts_with("Absatz"));
         let d = max_facing_tool_diameter(&face, DVec3::Z, &all).expect("limited");
-        let pad_r = set.central_islands().next().unwrap().radius;
+        let pad_r = set.central_islands().next().unwrap().0.radius;
         // Ring formula unchanged: D = face_r − r_obstacle − 0.5 (face_r = 20).
         assert!((d - (20.0 - pad_r - 0.5).max(0.5)).abs() < 1e-9, "d={d}");
     }
@@ -162,9 +162,14 @@ mod tests {
         // A pad covering nearly the whole face leaves no ring: Ø collapses to the
         // 0.5 mm floor — no real tool is released.
         let face = target();
-        let all = vec![face.clone(), central_pad(4, 2.0, 2.0, 58.0, 38.0)];
+        let all = vec![face.clone(), central_pad(4, 0.5, 0.5, 59.5, 39.5)];
         let d = max_facing_tool_diameter(&face, DVec3::Z, &all).expect("limited");
         assert!(d <= 0.5 + 1e-12, "d={d}");
+        // A ring of 2 mm (less the 0.5 mm reserve): the outline counts, not
+        // the disc round it.
+        let all = vec![face.clone(), central_pad(4, 2.0, 2.0, 58.0, 38.0)];
+        let d = max_facing_tool_diameter(&face, DVec3::Z, &all).expect("limited");
+        assert!((d - 1.5).abs() < 1e-9, "d={d}");
     }
 
     #[test]

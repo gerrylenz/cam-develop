@@ -430,8 +430,9 @@ fn pocket_seen_along_axis(
     feature: &CamFeature,
     a: DVec3,
     all: &[CamFeature],
-) -> (CamFeature, Vec<crate::cam::toolpath_job::IslandObstacle>, DVec3) {
-    let islands = crate::cam::validation::facing_islands(feature, a, all);
+) -> (CamFeature, PocketObstacles, DVec3) {
+    // What the pocket's path keeps off: outlines, not the discs round them.
+    let islands = crate::cam::validation::facing_obstacle_set_ex(feature, a, all, 10.0, None).path_keepouts();
     if 1.0 - a.z.abs() <= 1e-6 {
         return (feature.clone(), islands, a);
     }
@@ -458,15 +459,18 @@ fn pocket_seen_along_axis(
             max: DVec3::new(hi.x, hi.y, hi.z + d),
         });
     }
-    let islands = islands
-        .into_iter()
-        .map(|mut i| {
-            i.center_world = rot(i.center_world);
-            i
-        })
-        .collect();
-    (f, islands, DVec3::Z)
+    let (mut circles, mut polygons) = islands;
+    for i in &mut circles {
+        i.center_world = rot(i.center_world);
+    }
+    for q in polygons.iter_mut().flat_map(|p| p.points_world.iter_mut()) {
+        *q = rot(*q);
+    }
+    (f, (circles, polygons), DVec3::Z)
 }
+
+/// Circles and outlines a pocket's path keeps off.
+type PocketObstacles = (Vec<crate::cam::toolpath_job::IslandObstacle>, Vec<crate::cam::toolpath_job::FacingObstaclePoly>);
 
 /// Result of the clearance-based pocket tool choice (Phase 14.36 C).
 #[derive(Debug, Clone)]
@@ -478,7 +482,7 @@ pub(crate) struct PocketToolChoice {
 }
 
 /// Largest pocket tool whose required free width (Ø + 2·0.75 mm) fits the real
-/// passages of the pocket (saddles, islands from `facing_islands`).
+/// passages of the pocket (saddles, islands as its path sees them).
 ///
 /// Order: largest `Accessible` tool; otherwise the largest `Restricted` one
 /// (tool-feasible areas machined, too narrow passages stay rest material).
@@ -562,7 +566,7 @@ fn pick_pocket_tool_by_clearance_any(
     // A tilted pocket is seen along its axis (W1.3, accepted 2026-12-04).
     let (seen, islands, a) = pocket_seen_along_axis(feature, a, all);
     let feature = &seen;
-    let region = PocketRegion::from_feature(feature, &islands, a);
+    let region = PocketRegion::from_feature(feature, &islands.0, &islands.1, a);
     let width = feature.dimensions.secondary.min(feature.dimensions.primary);
     let depth = feature.dimensions.depth;
     let mut cands: Vec<&CuttingToolSpec> = tools
@@ -610,7 +614,7 @@ fn pick_pocket_tool_by_clearance_any(
         // M45: a dead-end leg narrower than the tool is no "passage" for the
         // cluster clearance but stays unreachable — such a tool is Restricted.
         let access = if matches!(clr.access, AccessClass::Accessible)
-            && islands.is_empty()
+            && region.islands.is_empty()
             && pocket_area_unreachable(feature, t.diameter * 0.5 + POCKET_ROUGH_WALL_MM)
         {
             AccessClass::Restricted
@@ -621,10 +625,10 @@ fn pick_pocket_tool_by_clearance_any(
             AccessClass::Accessible => return Some(make(AccessClass::Accessible)),
             AccessClass::Restricted => {
                 let r = t.diameter * 0.5 + POCKET_ROUGH_WALL_MM;
-                let frac = if islands.is_empty() {
+                let frac = if region.islands.is_empty() {
                     pocket_reach_fraction(feature, r)
                 } else {
-                    pocket_reach_fraction_with_islands(feature, &islands, r)
+                    pocket_reach_fraction_with_islands(feature, &region.islands, r)
                 };
                 restricted.push((make(AccessClass::Restricted), frac.unwrap_or(0.0)));
             }
@@ -650,7 +654,7 @@ fn pick_pocket_tool_by_clearance_any(
 /// `None` when the outline is unusable.
 pub(crate) fn pocket_reach_fraction_with_islands(
     feature: &CamFeature,
-    islands: &[crate::cam::toolpath_job::IslandObstacle],
+    islands: &[crate::cam::pocket_strategy::PocketIsland],
     r: f64,
 ) -> Option<f64> {
     use crate::cam::toolpath_gen::adaptive as ad;
@@ -671,14 +675,23 @@ pub(crate) fn pocket_reach_fraction_with_islands(
     let margin = crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
     let disks: Vec<Vec<(f64, f64)>> = islands
         .iter()
-        .map(|i| {
+        .flat_map(|i| {
+            if let Some(ring) = &i.outline {
+                let mut ring = ring.clone();
+                if signed(&ring) < 0.0 {
+                    ring.reverse();
+                }
+                return ad::offset(&[ring], margin, true);
+            }
             let rr = (i.radius + margin) / (std::f64::consts::PI / 64.0).cos();
-            (0..64)
-                .map(|k| {
-                    let a = std::f64::consts::TAU * k as f64 / 64.0;
-                    (i.center_world.x + rr * a.cos(), i.center_world.y + rr * a.sin())
-                })
-                .collect()
+            vec![
+                (0..64)
+                    .map(|k| {
+                        let a = std::f64::consts::TAU * k as f64 / 64.0;
+                        (i.center.x + rr * a.cos(), i.center.y + rr * a.sin())
+                    })
+                    .collect(),
+            ]
         })
         .collect();
     let free = if disks.is_empty() { vec![xy] } else { ad::difference(&[xy], &disks) };
@@ -834,7 +847,7 @@ fn pocket_tool_plan_any(
     // Roughing may only use tools the free-width clearance (14.36, Ø + margin)
     // accepts: a tool restricted there cannot enter (helix room) — only a tool
     // restricted solely by an unreachable dead-end leg (M45) may rough.
-    let region = crate::cam::pocket_strategy::PocketRegion::from_feature(&seen, &islands, a);
+    let region = crate::cam::pocket_strategy::PocketRegion::from_feature(&seen, &islands.0, &islands.1, a);
     let mut access: Vec<(&CuttingToolSpec, AccessClass)> = Vec::new();
     for t in tools {
         if let Some(c) = pick_pocket_tool_by_clearance_any(std::slice::from_ref(t), feature, approach, all)
@@ -892,7 +905,7 @@ fn pocket_tool_plan_any(
     let entry_ok: Vec<bool> = access
         .iter()
         .map(|(t, _)| {
-            if !islands.is_empty() {
+            if !region.islands.is_empty() {
                 return true;
             }
             // Entry from outside through an open side (2026-12-05): no helix.
@@ -921,13 +934,17 @@ fn pocket_tool_plan_any(
         if any_entry && !entry_ok[k] {
             continue;
         }
-        let frac = if islands.is_empty() {
+        let frac = if region.islands.is_empty() {
             match pocket_reach_fraction(&seen, t.diameter * 0.5 + POCKET_ROUGH_WALL_MM) {
                 Some(f) => f,
                 None => continue,
             }
         } else if matches!(ac, AccessClass::Accessible) {
-            1.0
+            // Its share beside the islands: a gap too narrow for it stays.
+            match pocket_reach_fraction_with_islands(&seen, &region.islands, t.diameter * 0.5 + POCKET_ROUGH_WALL_MM) {
+                Some(f) => f,
+                None => continue,
+            }
         } else {
             continue; // islands + restricted: reach unknown → not for roughing
         };
@@ -1022,7 +1039,7 @@ pub(crate) fn next_smaller_pocket_tool(
         let Some(c) = pick_pocket_tool_by_clearance(&pool, feature, approach, all, stock) else { break };
         let Some(t) = pool.iter().find(|t| t.id == c.tool_id).cloned() else { break };
         first.get_or_insert(t.id);
-        if !islands.is_empty() || pocket_entry_helix_rejection(&seen, &t).is_none() {
+        if !(islands.0.is_empty() && islands.1.is_empty()) || pocket_entry_helix_rejection(&seen, &t).is_none() {
             return Some(t.id);
         }
         pool.retain(|x| x.id != t.id);

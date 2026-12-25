@@ -67,7 +67,7 @@ mod tests {
                 name: "I".into(),
             })
             .collect();
-        PocketRegion::from_feature(&f, &isl, approach)
+        PocketRegion::from_feature(&f, &isl, &[], approach)
     }
 
     /// Stock 0..60 × 0..40 × 0..20, 1 mm voxels.

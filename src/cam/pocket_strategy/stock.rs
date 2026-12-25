@@ -268,7 +268,7 @@ impl<'a> PocketFootprint<'a> {
         })
     }
 
-    /// Inside the outer wire and outside every island disk.
+    /// Inside the outer wire and outside every island.
     pub fn contains(&self, x: f64, y: f64) -> bool {
         let (x0, x1, y0, y1) = self.bbox;
         if x < x0 || x > x1 || y < y0 || y > y1 || !point_in_ring(&self.xy, x, y) {
@@ -278,7 +278,7 @@ impl<'a> PocketFootprint<'a> {
             .region
             .islands
             .iter()
-            .any(|i| (x - i.center.x).hypot(y - i.center.y) <= i.radius)
+            .any(|i| i.distance(x, y) <= 0.0)
     }
 
     fn clearance(&self, x: f64, y: f64) -> f64 {
@@ -288,7 +288,7 @@ impl<'a> PocketFootprint<'a> {
         let margin = crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
         let mut d = ring_boundary_distance(&self.xy, x, y);
         for i in &self.region.islands {
-            d = d.min((x - i.center.x).hypot(y - i.center.y) - i.radius - margin);
+            d = d.min(i.distance(x, y) - margin);
         }
         d
     }
@@ -317,7 +317,7 @@ impl<'a> PocketFootprint<'a> {
 }
 
 /// Even-odd point-in-ring test (closing duplicate tolerated).
-fn point_in_ring(poly: &[(f64, f64)], x: f64, y: f64) -> bool {
+pub(super) fn point_in_ring(poly: &[(f64, f64)], x: f64, y: f64) -> bool {
     let n = poly.len();
     let mut inside = false;
     let mut j = n - 1;
@@ -333,7 +333,7 @@ fn point_in_ring(poly: &[(f64, f64)], x: f64, y: f64) -> bool {
 }
 
 /// Distance from (x, y) to the ring boundary.
-fn ring_boundary_distance(poly: &[(f64, f64)], x: f64, y: f64) -> f64 {
+pub(super) fn ring_boundary_distance(poly: &[(f64, f64)], x: f64, y: f64) -> f64 {
     let n = poly.len();
     let mut best = f64::INFINITY;
     for i in 0..n {

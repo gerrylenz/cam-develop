@@ -2288,42 +2288,24 @@ impl CamEngine {
             .and_then(|m| m.get(&feature.body_id))
             .map(|p| p.as_path());
         // Phase 14.33.1/2: Face obstacles from facing_geometry (+ optional B-Rep).
-        let (islands, facing_polys) = if matches!(op.kind, OperationKind::FaceMilling) {
-            let set = crate::cam::validation::facing_obstacle_set_ex(
-                feature,
-                op.approach,
-                &self.features,
-                tool.diameter,
-                brep,
-            );
-            // W1.3: precise planar-face footprints replace AABB circles
-            // for the path; bosses / inner contours keep their circles.
-            set.path_keepouts()
-        } else if matches!(op.kind, OperationKind::StockClearing | OperationKind::PocketMilling)
-            || (op.kind == OperationKind::AdaptiveClearing
-                && feature.kind == crate::cam::feature::FeatureKind::PlanarFace)
+        let (islands, facing_polys) = if matches!(
+            op.kind,
+            OperationKind::FaceMilling | OperationKind::StockClearing | OperationKind::PocketMilling
+        ) || (op.kind == OperationKind::AdaptiveClearing
+            && feature.kind == crate::cam::feature::FeatureKind::PlanarFace)
         {
-            // Taschenfräsen (accepted 2026-12-04): the same W1.3 keep-outs —
-            // planar obstacle faces by their footprint, not a circle.
-            // M78: adaptive clearing of a planar face uses the stock-clearing
-            // obstacle set (voids over open holes are no keep-outs).
-            // W1.3: same obstacle set as `facing_islands` (Ø10, no B-Rep),
-            // with precise planar-face footprints for the path.
-            crate::cam::validation::facing_obstacle_set_ex(
-                feature,
-                op.approach,
-                &self.features,
-                10.0,
-                None,
-            )
-            .path_keepouts()
+            // One obstacle set for all strategies that clear a face or a
+            // pocket (2026-12-25): the same tool, the same B-Rep. W1.3: planar
+            // faces by their outline, not a circle; M78: voids over open holes
+            // are no keep-outs.
+            crate::cam::validation::facing_obstacle_set_ex(feature, op.approach, &self.features, tool.diameter, brep).path_keepouts()
         } else if let Some((pocket, _)) =
             (op.kind == OperationKind::ContourMilling).then(|| crate::cam::validation::pocket_around_boss(feature, &self.features)).flatten()
         {
             // Round a boss in a pocket: what stands in the pocket. (The faces
             // round the pocket, each a disc over all of it, left no way.)
             let (circles, mut polys) =
-                crate::cam::validation::facing_obstacle_set_ex(pocket, op.approach, &self.features, 10.0, None).path_keepouts();
+                crate::cam::validation::facing_obstacle_set_ex(pocket, op.approach, &self.features, tool.diameter, brep).path_keepouts();
             let a = feature.orientation.normalize_or_zero();
             let r = feature.dimensions.primary * 0.5 + 0.05;
             polys.retain(|p| {

@@ -836,10 +836,11 @@ const FREE_FORM_MIN_AREA_MM2: f64 = 1.0;
 /// (sections from the stock top down), less the islands and obstacle
 /// polygons the job already has; slivers narrower than 1 mm and pieces
 /// under [`FREE_FORM_MIN_AREA_MM2`] are dropped. Height: up to the stock
-/// top (the tool never passes over it). Vertical approach only.
+/// top (the tool never passes over it). A tilted approach takes the
+/// triangles of the B-Rep instead of the sections (2026-12-25).
 pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePoly> {
     if job.approach.normalize_or_zero().dot(DVec3::Z) < 0.999 {
-        return Vec::new();
+        return tilted_free_form_obstacles(job);
     }
     let (Some(brep), Some(stock), Some(fb)) = (job.brep_path.as_ref(), job.stock_aabb, job.feature.bounds) else {
         return Vec::new();
@@ -856,6 +857,73 @@ pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePo
     if sil.is_empty() {
         return Vec::new();
     }
+    uncovered(job, &sil, (DVec3::X, DVec3::Y))
+        .iter()
+        .map(|ring| FacingObstaclePoly {
+            name: t!("rough3d.free_form").into(),
+            height: stock.max.z - floor_z,
+            points_world: ring.iter().map(|&(x, y)| DVec3::new(x, y, floor_z)).collect(),
+            bottom: None,
+        })
+        .collect()
+}
+
+/// [`free_form_obstacles`] along a tilted axis: the silhouette of the B-Rep's
+/// triangles above the face's plane. Without triangles none, as before: the
+/// part check judges the path.
+fn tilted_free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePoly> {
+    use crate::cam::material_side::{FACE_HEIGHT_EPS_MM, facing_geometry as fg};
+    let a = job.approach.normalize_or_zero();
+    let ring = &job.feature.boundary_polyline;
+    let (Some(brep), Some(stock)) = (job.brep_path.as_ref(), job.stock_aabb) else {
+        return Vec::new();
+    };
+    if a.length_squared() < 0.5 || ring.len() < 3 {
+        return Vec::new();
+    }
+    let floor = ring.iter().map(|p| p.dot(a)).fold(f64::NEG_INFINITY, f64::max);
+    let half = stock.size() * 0.5;
+    let top = stock.center().dot(a) + half.dot(a.abs());
+    if !floor.is_finite() || top <= floor + 0.05 {
+        return Vec::new();
+    }
+    let Some(mesh) = fg::brep_triangles(brep) else {
+        return Vec::new();
+    };
+    let u = a.any_orthonormal_vector();
+    let v = a.cross(u);
+    let above: Vec<Vec<(f64, f64)>> = mesh
+        .triangles
+        .iter()
+        .filter(|t| t.iter().any(|p| p.dot(a) > floor + FACE_HEIGHT_EPS_MM))
+        .filter_map(|t| {
+            let part = fg::cut_polygon(t, |p| p.dot(a) - floor - FACE_HEIGHT_EPS_MM);
+            let mut r: Vec<(f64, f64)> = part.iter().map(|p| (p.dot(u), p.dot(v))).collect();
+            let area = super::poly_offset::signed_area(&r);
+            if area < 0.0 {
+                r.reverse();
+            }
+            (r.len() >= 3 && area.abs() > 1e-6).then_some(r)
+        })
+        .collect();
+    if above.is_empty() {
+        return Vec::new();
+    }
+    let sil = ad::from_paths64(&clipper2_rust::union_subjects_64(&ad::to_paths64(&above), clipper2_rust::FillRule::NonZero));
+    uncovered(job, &sil, (u, v))
+        .iter()
+        .map(|ring| FacingObstaclePoly {
+            name: t!("rough3d.free_form").into(),
+            height: top - floor,
+            points_world: ring.iter().map(|&(x, y)| u * x + v * y + a * floor).collect(),
+            bottom: None,
+        })
+        .collect()
+}
+
+/// The parts of a silhouette (coordinates along `u` and `v`) none of the job's
+/// obstacles covers, without holes.
+fn uncovered(job: &ToolpathJobSpec, sil: &[Vec<(f64, f64)>], (u, v): (DVec3, DVec3)) -> Vec<Vec<(f64, f64)>> {
     let mut known: Vec<Vec<(f64, f64)>> = job
         .islands
         .iter()
@@ -866,7 +934,7 @@ pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePo
                     let t = k as f64 * std::f64::consts::TAU / 72.0;
                     // Circumscribed: the polygon covers the whole circle.
                     let r = i.radius / (std::f64::consts::PI / 72.0).cos();
-                    (i.center_world.x + r * t.cos(), i.center_world.y + r * t.sin())
+                    (i.center_world.dot(u) + r * t.cos(), i.center_world.dot(v) + r * t.sin())
                 })
                 .collect()
         })
@@ -875,25 +943,13 @@ pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePo
         job.facing_obstacle_polys
             .iter()
             .filter(|p| p.points_world.len() >= 3)
-            .map(|p| p.points_world.iter().map(|q| (q.x, q.y)).collect::<Vec<_>>()),
+            .map(|p| p.points_world.iter().map(|q| (q.dot(u), q.dot(v))).collect::<Vec<_>>()),
     );
     let known = ad::offset(&known, 0.05, true);
-    let rest = if known.is_empty() { sil } else { ad::difference(&sil, &known) };
+    let rest = if known.is_empty() { sil.to_vec() } else { ad::difference(sil, &known) };
     // Opening: slivers along an obstacle's edge are no material of their own.
     let rest = ad::offset(&ad::offset(&rest, -0.5, true), 0.5, true);
-    let mut out = Vec::new();
-    for ring in split_holes(&rest) {
-        if super::poly_offset::signed_area(&ring).abs() < FREE_FORM_MIN_AREA_MM2 {
-            continue;
-        }
-        out.push(FacingObstaclePoly {
-            name: t!("rough3d.free_form").into(),
-            height: stock.max.z - floor_z,
-            points_world: ring.iter().map(|&(x, y)| DVec3::new(x, y, floor_z)).collect(),
-            bottom: None,
-        });
-    }
-    out
+    split_holes(&rest).into_iter().filter(|r| super::poly_offset::signed_area(r).abs() >= FREE_FORM_MIN_AREA_MM2).collect()
 }
 
 #[cfg(test)]

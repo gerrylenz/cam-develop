@@ -182,14 +182,7 @@ fn collision_opts(req: &PocketStrategyRequest) -> ToolpathCollisionOptions {
 
 fn center_blocked(sub: &MachiningSubRegion, pocket: &PocketRegion) -> bool {
     let c = (sub.bounds.min + sub.bounds.max) * 0.5;
-    for isl in &pocket.islands {
-        let dx = c.x - isl.center.x;
-        let dy = c.y - isl.center.y;
-        if dx * dx + dy * dy <= (isl.radius + 1e-6) * (isl.radius + 1e-6) {
-            return true;
-        }
-    }
-    false
+    pocket.islands.iter().any(|isl| isl.distance(c.x, c.y) <= 1e-6)
 }
 
 /// Evaluate Zigzag and (if suitable) Spiral for one region; pick by coverage then cost.

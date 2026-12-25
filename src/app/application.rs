@@ -586,6 +586,7 @@ impl CamApplication {
         eprintln!("cam-develop: rest-preflight-demo: 3 Kandidaten");
         let cand_msg = {
             let doc = self.state.document.as_ref().unwrap();
+            self.state.cam.rest_part_features = self.state.cam_engine.features.clone();
             match self.state.cam.evaluate_rest_machining_candidates(doc) {
                 Ok(m) => m,
                 Err(e) => {
@@ -783,6 +784,7 @@ impl CamApplication {
                     }
                 };
                 self.append_sync_log(&format!("{tag} components: {comp}"));
+                self.state.cam.rest_part_features = self.state.cam_engine.features.clone();
                 let cand_msg = match self.state.cam.evaluate_rest_machining_candidates(doc) {
                     Ok(m) => m,
                     Err(e) => {
@@ -986,6 +988,7 @@ impl CamApplication {
                     }
                 }
                 let _ = self.state.cam.extract_rest_material_components();
+                self.state.cam.rest_part_features = self.state.cam_engine.features.clone();
                 let _ = self.state.cam.evaluate_rest_machining_candidates(doc);
                 // Select a rejected oversized candidate for GUI reject display.
                 let reject_idx = self.state.cam.rest_candidates.iter().position(|c| {
@@ -1148,6 +1151,7 @@ impl CamApplication {
                         return;
                     }
                 }
+                self.state.cam.rest_part_features = self.state.cam_engine.features.clone();
                 match self.state.cam.plan_global_rest_machining(
                     doc,
                     crate::cam::rest_machining::RestPlanScoreWeights::default(),

@@ -10,19 +10,36 @@ use crate::cam::tool::CuttingToolSpec;
 use crate::cam::toolpath::Toolpath;
 use crate::cam::toolpath_gen::{ToolpathGenError, generate};
 use crate::cam::toolpath_job::{IslandObstacle, ToolpathJobSpec};
-use crate::cam::validation::facing_islands;
+use crate::cam::feature::{CamFeature, FeatureKind};
+use crate::cam::validation::facing_obstacle_set_ex;
 use crate::cam::wcs::WcsFrame;
 use crate::geometry::bounding_box::Aabb;
 use crate::scene::object_id::{OperationId, ToolpathId};
 use glam::DVec3;
 use std::time::Instant;
 
-/// Build a [`ToolpathJobSpec`] for a feasible rest candidate (StockClearing or Pocket).
+/// [`build_rest_toolpath_job_ex`] without the part's features.
+#[cfg(test)]
 pub fn build_rest_toolpath_job(
     candidate: &RestMachiningCandidate,
     tool: &CuttingToolSpec,
     stock_aabb: Option<Aabb>,
     op_id: OperationId,
+) -> Result<(CamOperation, ToolpathJobSpec), String> {
+    build_rest_toolpath_job_ex(candidate, tool, stock_aabb, op_id, &[])
+}
+
+/// Build a [`ToolpathJobSpec`] for a feasible rest candidate (StockClearing or
+/// Pocket). `part`: the recognised features; its bosses are obstacles as for
+/// the planned operations (B6, 2026-12-25; the list was empty). Not its planar
+/// faces: rest material lies against them, the candidate's own outline keeps
+/// the path off them.
+pub fn build_rest_toolpath_job_ex(
+    candidate: &RestMachiningCandidate,
+    tool: &CuttingToolSpec,
+    stock_aabb: Option<Aabb>,
+    op_id: OperationId,
+    part: &[CamFeature],
 ) -> Result<(CamOperation, ToolpathJobSpec), String> {
     if !matches!(
         candidate.status,
@@ -51,6 +68,8 @@ pub fn build_rest_toolpath_job(
     op.feed_rate = tool.default_feed.max(100.0);
     op.spindle_rpm = tool.default_rpm.max(500.0);
 
+    let bosses: Vec<CamFeature> = part.iter().filter(|f| f.kind == FeatureKind::Boss).cloned().collect();
+    let (circles, polygons) = facing_obstacle_set_ex(feature, candidate.approach, &bosses, tool.diameter, None).path_keepouts();
     let islands = match kind {
         OperationKind::PocketMilling => {
             // Full clear: no rough wall stock left in rest machining.
@@ -60,7 +79,7 @@ pub fn build_rest_toolpath_job(
             if !feature.inner_boundary_polylines.is_empty() {
                 op.lead_in = LeadStrategy::Plunge;
             }
-            let mut islands = facing_islands(feature, candidate.approach, &[]);
+            let mut islands = circles;
             // Circumscribed keep-out disks for every inner wire (belt-and-braces).
             // keepouts_xy adds R+0.75 again on IslandObstacle.radius.
             for (i, inner) in feature.inner_boundary_polylines.iter().enumerate() {
@@ -93,7 +112,7 @@ pub fn build_rest_toolpath_job(
                 op.lead_in = LeadStrategy::Plunge;
             }
             // Keep-outs from feature inners / bosses (no Pocket island-grow disks).
-            facing_islands(feature, candidate.approach, &[])
+            circles
         }
         OperationKind::AdaptiveClearing => {
             // Trochoid planner: stepover ≡ planned radial engagement. U4 (a):
@@ -109,7 +128,7 @@ pub fn build_rest_toolpath_job(
             if !feature.inner_boundary_polylines.is_empty() {
                 op.lead_in = LeadStrategy::Plunge;
             }
-            let mut islands = facing_islands(feature, candidate.approach, &[]);
+            let mut islands = circles;
             for (i, inner) in feature.inner_boundary_polylines.iter().enumerate() {
                 if inner.len() < 3 {
                     continue;
@@ -132,7 +151,7 @@ pub fn build_rest_toolpath_job(
         }
         OperationKind::StockClearing => {
             op.feature_bound_region = true;
-            Vec::new()
+            if bosses.is_empty() { Vec::new() } else { circles }
         }
         _ => {
             op.feature_bound_region = false;
@@ -141,8 +160,11 @@ pub fn build_rest_toolpath_job(
     };
 
     let wcs = WcsFrame::from_origin_z(candidate.cut_frame_origin, candidate.approach);
-    let job = ToolpathJobSpec::from_parts(&op, feature, tool, wcs, stock_aabb, islands)
+    let mut job = ToolpathJobSpec::from_parts(&op, feature, tool, wcs, stock_aabb, islands)
         .ok_or_else(|| t!("rest.execute.job_failed").to_string())?;
+    if !bosses.is_empty() {
+        job.facing_obstacle_polys = polygons;
+    }
     Ok((op, job))
 }
 

@@ -429,15 +429,16 @@ impl FacingObstacleSet {
         (circles, polys)
     }
 
-    /// Islands that constrain the tool diameter (central obstacles only).
+    /// Islands that constrain the tool diameter (central obstacles only), with
+    /// what the path keeps off.
     pub fn central_islands(
         &self,
-    ) -> impl Iterator<Item = &crate::cam::toolpath_job::IslandObstacle> {
+    ) -> impl Iterator<Item = (&crate::cam::toolpath_job::IslandObstacle, &IslandKeepout)> {
         self.islands
             .iter()
             .enumerate()
             .filter(|(i, _)| self.island_central.get(*i).copied().unwrap_or(true))
-            .map(|(_, isl)| isl)
+            .map(|(i, isl)| (isl, self.island_keepout.get(i).unwrap_or(&IslandKeepout::Circle)))
     }
 }
 
@@ -486,8 +487,9 @@ pub fn facing_obstacles_from_geometry(
             continue;
         }
 
-        let shape =
-            local_obstacle_keepout(face, solid, axis, target_z, tool_r, margin, None, brep_path);
+        // The circle sizes and names the obstacle; what the path keeps off is
+        // `island_keepout`, the same for every strategy and tool.
+        let shape = local_obstacle_keepout(face, solid, axis, target_z, tool_r, margin, None, None);
         // Height unknown: 0, and the name says so — a keep-out at every
         // height (no number to retract to, the stock top decides there).
         let known = super::height_relation::protrusion_height_mm(face, solid, axis);
@@ -499,15 +501,42 @@ pub fn facing_obstacles_from_geometry(
         match shape {
             FacingKeepoutShape::Circle { center, radius } => {
                 let material_r = (radius - tool_r - margin).max(0.5);
+                let poly = |tag: &str, height: f64, points_world: Vec<DVec3>| {
+                    IslandKeepout::Polygon(FacingObstaclePoly { name: format!("{label} [{tag}]"), height, points_world, bottom: None })
+                };
+                let by_brep = || {
+                    let Some(path) = brep_path.filter(|_| known.is_some()) else {
+                        return IslandKeepout::Circle;
+                    };
+                    match brep_obstacle(path, face, solid, axis, target_z, facing_sample_pitch_mm(tool_diameter_mm)) {
+                        // A round boss as it is: its circle, not a polygon round it.
+                        BrepObstacle::Outline(ring) if is_the_circle(&ring, center, material_r, axis) => IslandKeepout::Circle,
+                        BrepObstacle::Outline(ring) => poly("14.33.2 poly", h, ring),
+                        BrepObstacle::NothingAbove => IslandKeepout::NotAbove,
+                        BrepObstacle::Unknown => IslandKeepout::Circle,
+                    }
+                };
+                // A planar face: its own outline above the plane, from the
+                // B-Rep already. Else the B-Rep over its place; without an
+                // answer the cautious circle.
+                let keepout = if solid.kind == FeatureKind::PlanarFace {
+                    match planar_obstacle_footprint(face, solid, axis) {
+                        PlanarFootprint::NotAbove => IslandKeepout::NotAbove,
+                        PlanarFootprint::Polygon { points_world, height } => poly("W1.3 poly", height, points_world),
+                        PlanarFootprint::Unknown => by_brep(),
+                    }
+                } else {
+                    by_brep()
+                };
                 if diag {
+                    let shape = match &keepout {
+                        IslandKeepout::Circle => "Circle".to_string(),
+                        IslandKeepout::Polygon(p) => format!("Polygon n={}", p.points_world.len()),
+                        IslandKeepout::NotAbove => "NotAbove".to_string(),
+                    };
                     eprintln!(
-                        "CAM_FACING_DIAG obstacle={} path={} shape=Circle r_mat={material_r:.3} h={h:.3} brep={}",
+                        "CAM_FACING_DIAG obstacle={} shape={shape} r_mat={material_r:.3} h={h:.3} brep={}",
                         solid.name,
-                        if brep_path.is_some() {
-                            "narrow"
-                        } else {
-                            "broad"
-                        },
                         brep_path.is_some()
                     );
                 }
@@ -524,42 +553,11 @@ pub fn facing_obstacles_from_geometry(
                     solid.kind != FeatureKind::PlanarFace
                         || planar_material_inside_outline(face, solid, axis),
                 );
-                out.island_keepout
-                    .push(if solid.kind == FeatureKind::PlanarFace {
-                        match planar_obstacle_footprint(face, solid, axis) {
-                            PlanarFootprint::NotAbove => IslandKeepout::NotAbove,
-                            PlanarFootprint::Polygon {
-                                points_world,
-                                height,
-                            } => IslandKeepout::Polygon(FacingObstaclePoly {
-                                name: format!("{label} [W1.3 poly]"),
-                                height,
-                                points_world,
-                                bottom: None,
-                            }),
-                            // Not robustly projectable: keep the conservative circle.
-                            PlanarFootprint::Unknown => IslandKeepout::Circle,
-                        }
-                    } else {
-                        IslandKeepout::Circle
-                    });
+                out.island_keepout.push(keepout);
             }
             FacingKeepoutShape::Polygon { points } => {
                 if points.len() < 3 {
                     continue;
-                }
-                if diag {
-                    eprintln!(
-                        "CAM_FACING_DIAG obstacle={} path={} shape=Polygon n={} h={h:.3} brep={}",
-                        solid.name,
-                        if brep_path.is_some() {
-                            "narrow"
-                        } else {
-                            "broad"
-                        },
-                        points.len(),
-                        brep_path.is_some()
-                    );
                 }
                 // Prefer polygon — do not collapse to Circumdisk.
                 out.polygons.push(FacingObstaclePoly {
@@ -573,6 +571,25 @@ pub fn facing_obstacles_from_geometry(
         }
     }
     out
+}
+
+/// Is `ring` the circle about `center` (radius `r`) as [`brep_obstacle`] shows
+/// it, within its own accuracy? Then the circle is the exact outline.
+fn is_the_circle(ring: &[DVec3], center: DVec3, r: f64, axis: DVec3) -> bool {
+    const OUT_MM: f64 = 0.13;
+    const IN_MM: f64 = 0.05;
+    let a = axis.normalize_or_zero();
+    let flat = |p: DVec3| {
+        let d = p - center;
+        d - a * d.dot(a)
+    };
+    let n = ring.len();
+    n >= 8
+        && ring.iter().all(|p| flat(*p).length() <= r + OUT_MM)
+        && (0..n).all(|i| {
+            // Middle of an edge: the nearest the outline comes to the centre.
+            ((flat(ring[i]) + flat(ring[(i + 1) % n])) * 0.5).length() >= r - IN_MM
+        })
 }
 
 /// Tolerance for "on the outline" when relating projected wires [mm].
@@ -1258,7 +1275,7 @@ fn brep_obstacle(
 }
 
 /// The part of a convex polygon where `inside` is not negative.
-fn cut_polygon(p: &[DVec3], inside: impl Fn(DVec3) -> f64) -> Vec<DVec3> {
+pub(crate) fn cut_polygon(p: &[DVec3], inside: impl Fn(DVec3) -> f64) -> Vec<DVec3> {
     let mut out = Vec::with_capacity(p.len() + 1);
     for (i, &b) in p.iter().enumerate() {
         let c = p[(i + 1) % p.len()];
@@ -1403,16 +1420,16 @@ fn anything_over(tris: &[[DVec3; 3]], (u, v, a): (DVec3, DVec3, DVec3), limit: f
 }
 
 /// Tessellation of a B-Rep file along its trims.
-struct BrepTriangles {
-    triangles: Vec<[DVec3; 3]>,
+pub(crate) struct BrepTriangles {
+    pub(crate) triangles: Vec<[DVec3; 3]>,
     /// Every face gave triangles.
-    complete: bool,
+    pub(crate) complete: bool,
 }
 
 /// Triangles of a B-Rep file for [`brep_opening_is_clear`] and
 /// [`brep_obstacle`]; the last file is kept (every opening and obstacle of a
 /// face asks the same one).
-fn brep_triangles(path: &std::path::Path) -> Option<std::sync::Arc<BrepTriangles>> {
+pub(crate) fn brep_triangles(path: &std::path::Path) -> Option<std::sync::Arc<BrepTriangles>> {
     type Kept = (std::path::PathBuf, u64, std::time::SystemTime, std::sync::Arc<BrepTriangles>);
     static LAST: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
     let meta = std::fs::metadata(path).ok()?;

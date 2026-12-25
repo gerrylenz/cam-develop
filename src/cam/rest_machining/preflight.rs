@@ -19,7 +19,7 @@ use crate::cam::rest_machining::candidate::{
     RestMachiningCandidate, RestMachiningStatus, adaptive_max_engage_mm,
 };
 use crate::cam::rest_machining::components::RestMaterialFingerprint;
-use crate::cam::rest_machining::execute::{build_rest_toolpath_job, generate_rest_toolpath, generate_rest_toolpath_with_hf, optimize_rest_toolpath_duplicates, rest_simulation_flute_mm, simulate_rest_toolpath_profiled};
+use crate::cam::rest_machining::execute::{build_rest_toolpath_job_ex, generate_rest_toolpath, generate_rest_toolpath_with_hf, optimize_rest_toolpath_duplicates, rest_simulation_flute_mm, simulate_rest_toolpath_profiled};
 #[cfg(test)]
 use crate::cam::rest_machining::execute::simulate_rest_toolpath;
 use crate::cam::rest_machining::{
@@ -575,7 +575,8 @@ pub fn run_rest_preflight_with_export_wcs(
     }
 
     let t_gen = Instant::now();
-    let (op, job) = build_rest_toolpath_job(candidate, tool, Some(stock.aabb), op_id)?;
+    let part = access_ctx.map_or(&[][..], |c| c.part_features);
+    let (op, job) = build_rest_toolpath_job_ex(candidate, tool, Some(stock.aabb), op_id, part)?;
     let band_floor = candidate.z_band_z_min_mm;
     let use_hf = matches!(
         candidate.operation_kind,

@@ -493,6 +493,9 @@ pub struct AccessibilityContext<'a> {
     /// holder on feeds, everything on rapids) — the untouched stock box is
     /// then no obstacle here (a shank in the tool's own bore is free).
     pub stock_by_rest_material: bool,
+    /// Recognised features of the part: the rest paths keep off its bosses
+    /// (no obstacle of this check, which has the geometry itself).
+    pub part_features: &'a [crate::cam::feature::CamFeature],
 }
 
 impl<'a> Default for AccessibilityContext<'a> {
@@ -515,6 +518,7 @@ impl<'a> Default for AccessibilityContext<'a> {
             keepout_cads: &[],
             tool_axis_end: None,
             stock_by_rest_material: false,
+            part_features: &[],
         }
     }
 }

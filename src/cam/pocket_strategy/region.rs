@@ -1,16 +1,61 @@
 //! Phase 14.31 — PocketRegion from job polylines + islands (AABB = broadphase only).
 
 use crate::cam::material_side::GeometryEpoch;
-use crate::cam::toolpath_job::{IslandObstacle, ToolpathJobSpec};
+use crate::cam::toolpath_job::{FacingObstaclePoly, IslandObstacle, ToolpathJobSpec};
 use crate::geometry::bounding_box::Aabb;
 use glam::DVec3;
 
 #[derive(Debug, Clone)]
 pub struct PocketIsland {
     pub center: DVec3,
+    /// Radius of the circle; with an outline that of the circle round it.
     pub radius: f64,
     pub height: f64,
     pub name: String,
+    /// World XY outline of an island that is no circle (B3, 2026-12-25).
+    pub outline: Option<Vec<(f64, f64)>>,
+}
+
+impl PocketIsland {
+    fn circle(i: &IslandObstacle) -> Self {
+        Self { center: i.center_world, radius: i.radius, height: i.height, name: i.name.clone(), outline: None }
+    }
+
+    /// The outline of an obstacle the path keeps off; `None` for one that does
+    /// not stand above the floor (as in the path's keep-outs).
+    fn polygon(p: &FacingObstaclePoly) -> Option<Self> {
+        let stands = p.height > crate::cam::material_side::FACE_HEIGHT_EPS_MM || crate::cam::validation::holds_at_every_height(&p.name);
+        if !stands || p.points_world.len() < 3 {
+            return None;
+        }
+        let center = p.points_world.iter().copied().sum::<DVec3>() / p.points_world.len() as f64;
+        let radius = p.points_world.iter().map(|q| (q.x - center.x).hypot(q.y - center.y)).fold(0.0, f64::max);
+        Some(Self {
+            center,
+            radius,
+            height: p.height,
+            name: p.name.clone(),
+            outline: Some(p.points_world.iter().map(|q| (q.x, q.y)).collect()),
+        })
+    }
+
+    /// The islands of a pocket: circles and outlines.
+    fn all(circles: &[IslandObstacle], polygons: &[FacingObstaclePoly]) -> Vec<Self> {
+        circles.iter().map(Self::circle).chain(polygons.iter().filter_map(Self::polygon)).collect()
+    }
+
+    /// Distance of a world XY point from the island, negative inside; not
+    /// finite when its geometry is not.
+    pub fn distance(&self, x: f64, y: f64) -> f64 {
+        let Some(ring) = &self.outline else {
+            return (x - self.center.x).hypot(y - self.center.y) - self.radius;
+        };
+        if ring.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
+            return f64::NAN;
+        }
+        let d = super::stock::ring_boundary_distance(ring, x, y);
+        if super::stock::point_in_ring(ring, x, y) { -d } else { d }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -36,16 +81,7 @@ impl PocketRegion {
         if !boundary_from_polyline {
             notes.push(t!("pocket.region.no_outer").into());
         }
-        let islands: Vec<_> = job
-            .islands
-            .iter()
-            .map(|i: &IslandObstacle| PocketIsland {
-                center: i.center_world,
-                radius: i.radius,
-                height: i.height,
-                name: i.name.clone(),
-            })
-            .collect();
+        let islands = PocketIsland::all(&job.islands, &job.facing_obstacle_polys);
         for isl in &islands {
             notes.push(t!(
                 "pocket.region.island",
@@ -80,10 +116,11 @@ impl PocketRegion {
     }
 
     /// Planning-time region from a recognized pocket feature and its islands
-    /// (same island authority as the job: `facing_islands`). Phase 14.36 C.
+    /// (the same obstacle set as the job's). Phase 14.36 C.
     pub fn from_feature(
         feature: &crate::cam::feature::CamFeature,
         islands: &[IslandObstacle],
+        polygons: &[FacingObstaclePoly],
         approach: DVec3,
     ) -> Self {
         let poly = feature.boundary_polyline.clone();
@@ -103,15 +140,7 @@ impl PocketRegion {
         };
         Self {
             outer_polyline: poly,
-            islands: islands
-                .iter()
-                .map(|i| PocketIsland {
-                    center: i.center_world,
-                    radius: i.radius,
-                    height: i.height,
-                    name: i.name.clone(),
-                })
-                .collect(),
+            islands: PocketIsland::all(islands, polygons),
             approach: approach.normalize_or_zero(),
             broadphase_aabb,
             geometry_epoch: GeometryEpoch(0),

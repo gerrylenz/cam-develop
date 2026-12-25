@@ -82,7 +82,7 @@ mod tests {
                 name: "I".into(),
             })
             .collect();
-        PocketRegion::from_feature(&f, &isl, DVec3::Z)
+        PocketRegion::from_feature(&f, &isl, &[], DVec3::Z)
     }
 
     fn eval(r: &PocketRegion, d: f64) -> crate::cam::pocket_strategy::clearance::ClearanceEval {
@@ -333,7 +333,7 @@ mod tests {
             );
             // C: chosen tool never needs more than the pocket offers.
             let ch = pick_pocket_tool_by_clearance(&lib, p, DVec3::Z, &feats, None).expect("tool choice");
-            let region = PocketRegion::from_feature(p, &isl, DVec3::Z);
+            let region = PocketRegion::from_feature(p, &isl, &[], DVec3::Z);
             let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, ch.diameter);
             assert_eq!(clr.access, ch.access);
             assert_ne!(ch.access, AccessClass::Inaccessible);

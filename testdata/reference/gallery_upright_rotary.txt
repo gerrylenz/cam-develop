@@ -50,7 +50,7 @@ FaceMilling | Planfläche F7 | A 180.0 | Feasible
   note: Nichts zu fräsen: kein Material im Bereich der Operation
   no path
 FaceMilling | Planfläche F13 | A 90.0 | Limited
-  path: 5374 points, 7653.8 mm, 2dc0d9b81979e248
+  path: 6391 points, 8245.1 mm, 492fedc5a52b37f6
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
 StepMilling | Planfläche F12 | A - | Feasible
   path: 6874 points, 8116.0 mm, ed11d8883a003669
@@ -58,4 +58,4 @@ StepMilling | Planfläche F12 | A - | Feasible
 ThreeDFinishing | Planfläche F12 | A - | Feasible
   path: 462 points, 330.1 mm, f99a34641122d57e
   alone: released, 486 lines, 02443791920abe39
-program: released, 59123 lines, 3c06916fe0de4bac
+program: released, 60140 lines, 51cedd1fbc01b806

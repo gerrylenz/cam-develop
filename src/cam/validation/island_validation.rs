@@ -449,7 +449,8 @@ pub fn facing_obstacle_set_ex(
         // the silhouette of all above the face, up to the stock top
         // (`rough3d::free_form_obstacles`, from above). No second, coarser one.
         let shown = d.class == crate::cam::material_side::facing_geometry::FacingLocalClass::ObstacleAbove;
-        if shown && brep_path.is_some() && approach.z > 0.999 && feature.bounds.is_some() {
+        let silhouette = feature.kind == FeatureKind::PlanarFace && brep_path.is_some() && feature.bounds.is_some();
+        if shown && silhouette && approach.z > 0.999 {
             continue;
         }
         if let Some((c, r)) =
@@ -579,8 +580,14 @@ pub fn check_islands(
         return report;
     }
 
-    for isl in facing_islands(feature, op.approach, all)
-        .into_iter()
+    let set = facing_obstacle_set_ex(feature, op.approach, all, 10.0, None);
+    for isl in set
+        .islands
+        .iter()
+        .enumerate()
+        // Shown not to stand above the plane: no path keeps off it either.
+        .filter(|(i, _)| !matches!(set.island_keepout.get(*i), Some(crate::cam::material_side::IslandKeepout::NotAbove)))
+        .map(|(_, isl)| isl)
         .filter(|i| !has_inside_outer_contour_tag(&i.name))
     {
         let msg = if isl.height > 1e-3 {
@@ -618,23 +625,54 @@ pub fn max_facing_tool_diameter(
     approach: DVec3,
     all: &[CamFeature],
 ) -> Option<f64> {
+    use crate::cam::material_side::IslandKeepout;
     // U2: only central obstacles need an annular ring around them. Edge walls
     // (material above the plane only beside the face / on its outline) stay
     // keep-outs for path generation and 14.28, but do not limit Ø here.
     let set = facing_obstacle_set_ex(feature, approach, all, 10.0, None);
-    let islands: Vec<_> = set.central_islands().collect();
     // In a pocket the cutter runs out over the edge between face and wall.
     let room = pocket_around_face(feature, approach, all)
         .map(|(_, gap)| (gap - 2.0 * crate::cam::toolpath_gen::keepout::KEEP_MARGIN_MM).max(0.5));
-    if islands.is_empty() {
-        return room;
-    }
     let face_r = face_half_extent(feature, approach);
-    let boss_r = islands.iter().map(|i| i.radius).fold(0.0_f64, f64::max);
     // keep_out = boss_r + D/2 + 0.5 must stay inside face_r − D/2
     // ⇒ D < face_r − boss_r − 0.5
-    let ring = (face_r - boss_r - 0.5).max(0.5);
-    Some(room.map_or(ring, |r| r.min(ring)))
+    // The outline the path keeps off, where there is one: a long thin wall is
+    // no disc of its length (B4, 2026-12-25).
+    let ring = set
+        .central_islands()
+        .filter_map(|(isl, keepout)| match keepout {
+            IslandKeepout::NotAbove => None,
+            IslandKeepout::Circle => Some(face_r - isl.radius),
+            IslandKeepout::Polygon(p) => Some(gap_beside_outline(feature, approach, &p.points_world).unwrap_or(face_r - isl.radius)),
+        })
+        .reduce(f64::min)
+        .map(|gap| (gap - 0.5).max(0.5));
+    match (ring, room) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Half width of the face less that of the outline, the smaller one of the
+/// two directions in the face (for a circle: the face's half width less its
+/// radius). `None` without the face's bounds.
+fn gap_beside_outline(feature: &CamFeature, approach: DVec3, outline: &[DVec3]) -> Option<f64> {
+    let size = feature.bounds?.size() * 0.5;
+    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+    for p in outline {
+        lo = lo.min(*p);
+        hi = hi.max(*p);
+    }
+    let gap = size - (hi - lo) * 0.5;
+    let ax = approach.normalize_or_zero().abs();
+    let gap = if ax.z >= ax.x && ax.z >= ax.y {
+        gap.x.min(gap.y)
+    } else if ax.y >= ax.x {
+        gap.x.min(gap.z)
+    } else {
+        gap.y.min(gap.z)
+    };
+    gap.is_finite().then_some(gap)
 }
 
 fn face_half_extent(feature: &CamFeature, approach: DVec3) -> f64 {

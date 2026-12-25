@@ -150,21 +150,17 @@ fn clearance_radius_at(p: (f64, f64), outer: &[(f64, f64)], islands: &[PocketIsl
         if !isl.center.x.is_finite() || !isl.radius.is_finite() {
             return f64::NAN;
         }
-        let gap = (p.0 - isl.center.x).hypot(p.1 - isl.center.y) - isl.radius;
+        let gap = isl.distance(p.0, p.1);
+        if !gap.is_finite() {
+            return f64::NAN;
+        }
         d = d.min(gap);
     }
     d
 }
 
 fn inside_island(p: (f64, f64), islands: &[PocketIsland]) -> bool {
-    for isl in islands {
-        let dx = p.0 - isl.center.x;
-        let dy = p.1 - isl.center.y;
-        if dx * dx + dy * dy <= isl.radius * isl.radius + 1e-9 {
-            return true;
-        }
-    }
-    false
+    islands.iter().any(|isl| isl.distance(p.0, p.1) <= 1e-9)
 }
 
 #[derive(Clone)]
@@ -224,7 +220,7 @@ pub fn evaluate_cluster_clearance(
             let b = &pocket.islands[j];
             let gap =
                 (a.center.x - b.center.x).hypot(a.center.y - b.center.y) - a.radius - b.radius;
-            if gap < 0.0 {
+            if gap < 0.0 && a.outline.is_none() && b.outline.is_none() {
                 notes.push(t!("pocket.clearance.islands_overlap", a = a.name, b = b.name));
             }
         }

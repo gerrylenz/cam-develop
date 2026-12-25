@@ -63,14 +63,7 @@ fn region_id(epoch: GeometryEpoch, stock: StockVersion, bounds: &Aabb, cells: us
 }
 
 fn inside_island_xy(p: DVec3, islands: &[PocketIsland]) -> bool {
-    for isl in islands {
-        let dx = p.x - isl.center.x;
-        let dy = p.y - isl.center.y;
-        if dx * dx + dy * dy <= (isl.radius + 1e-6) * (isl.radius + 1e-6) {
-            return true;
-        }
-    }
-    false
+    islands.iter().any(|isl| isl.distance(p.x, p.y) <= 1e-6)
 }
 
 /// Flood-fill Occupancy XY columns that still have material in the pocket broadphase.

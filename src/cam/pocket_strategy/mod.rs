@@ -36,7 +36,7 @@ pub use material_balance::{PocketMaterialBalance, pocket_volume_above_floor_rest
 pub use material_balance::release_verdict;
 #[cfg(test)]
 pub use planner::{ASPECT_SPIRAL_MAX, CLEARANCE_MARGIN_MM, RegionPlanKind, merge_regional_paths, plan_region};
-pub use region::PocketRegion;
+pub use region::{PocketIsland, PocketRegion};
 #[cfg(test)]
 pub use request::PocketStrategyRequest;
 #[cfg(test)]

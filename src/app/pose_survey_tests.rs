@@ -858,7 +858,11 @@ fn restricted_pocket_takes_the_tool_that_reaches_enough() {
         .expect("pocket op");
     let t = op.tool_id.and_then(|id| s.cam.tools.get(&id)).expect("tool");
     assert_eq!(t.diameter, 6.0, "{:?}", op.strategy_notes);
-    assert!(op.strategy_notes.iter().any(|n| n.contains("eingeschränkt") && n.contains("erreicht")), "{:?}", op.strategy_notes);
+    // Round the D-shaped island 7.9 mm are free: the Ø6 gets everywhere but
+    // into the narrow gap itself, which stays and is said (2026-12-25; the
+    // disc round that island had closed the way, „eingeschränkt“).
+    assert!(op.strategy_notes.iter().any(|n| n.contains("Ø6.0 — erreicht 9")), "{:?}", op.strategy_notes);
+    assert!(op.strategy_notes.iter().any(|n| n.contains("Restmaterial (nicht erreichbar)")), "{:?}", op.strategy_notes);
     let tid = op.toolpath_id.expect("path");
     assert_eq!(s.cam.pocket_export_gate(tid), Some(true), "{:?}", op.strategy_notes);
 }
