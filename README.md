@@ -45,6 +45,30 @@ states the reason instead of silently choosing a fallback.
 Linux x86_64 (glibc ≥ 2.39, e.g. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 `chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
 Older versions and checksums are under
+[Releases](https://github.com/gerrylenz/cam-develop/releases). A portable ZIP
+for Windows is usually added there shortly after a release: unpack it and
+start `cam-develop.exe`. The program is developed and tested on Linux.
+
+### New in version 0.5 (since 0.4)
+
+- **Several bodies:** every body counts in the check against the finished
+  part, not only the first, and has a role (finished part, stock, fixture,
+  reference geometry).
+- **Stricter checks:** if a part cannot be checked completely, toolpath and
+  export are blocked. Narrow webs and pins are found. When a feature changes,
+  its toolpaths count as outdated.
+- **A calculation mesh of its own:** the display quality no longer affects any
+  toolpath or check.
+- **Better toolpaths:** islands and bosses count with their true outline, which
+  allows larger tools. Pockets with narrow passages are cleared completely,
+  steps at a pocket wall get a facing path of their own.
+- **STL without a question:** loaded in the unit of the setup; the program
+  recognizes reliefs by itself.
+
+**Coming from 0.4:** please calculate the toolpaths of existing projects
+again. The export may now be blocked where it used to go through; the message
+gives the reason. A project in which a body has a role other than finished
+part, or none, can no longer be opened with 0.4. All changes are listed under
 [Releases](https://github.com/gerrylenz/cam-develop/releases).
 
 ⭐ **Like cam-develop?** A star at the top right of this page helps others
@@ -136,10 +160,15 @@ be edited, excluded or added by hand in the browser.
   underside on the table top. The table stands with its front
   left corner and its underside in the machine zero (X0 Y0 Z0). This can be switched off in Setup; the
   part then stays at the coordinates of the file.
+- **Roles of the bodies:** if the file holds several bodies, you say what they
+  are with a right-click in the part tree: finished part, stock, fixture or
+  reference geometry. A body without a role is protected like the finished
+  part; as long as one is open, there is no NC program.
 - **Orient the part:** "Face on table" puts a face down;
   the part can also be turned ±90° about Z or clamped in the chuck of the A
   axis. If the program recognizes a shaft on import and a chuck stands on the
-  table, it asks whether to clamp it on the rotary axis. The chuck holds the
+  table, it asks whether to clamp it on the rotary axis. It does not ask for
+  flat, long parts. The chuck holds the
   stock: the jaws open to its size and the clamping length counts from its end
   (without stock, both apply to the part). Clicking a face chooses the
   clamping axis while the chuck is in view.
@@ -174,6 +203,9 @@ be edited, excluded or added by hand in the browser.
   - runs in the background with a progress display
   - if no tool fits, a finding with alternatives appears instead of a
     makeshift solution
+- **Strategy not planned:** when a strategy you chose cannot plan anything, a
+  window shows the reason large, below it what to do about it (such as which
+  tool is missing) and the features concerned.
 - **Order:** roughing before finishing, facing before pockets, drilling on
   the finished face, chamfers last. The outer contour comes after drilling
   (default), at the very end (only chamfers after it) or freely by its kind
@@ -306,7 +338,7 @@ be edited, excluded or added by hand in the browser.
   either end; with limits (at least 360°) each ring goes there and back. By
   the chuck and jaws the path lifts the cutter far enough for its holder to
   clear them and says how much is left there. After the import the program
-  offers to clamp a long mesh on the rotary axis; the auto plan then mills a
+  offers to clamp a long mesh, about as thick as it is wide, on the rotary axis; the auto plan then mills a
   clamped mesh all round instead of from above, otherwise use the "All round"
   tile.
 - **Wrapping (simultaneous 4-axis):** slots, pockets and ring grooves on the
@@ -343,6 +375,10 @@ be edited, excluded or added by hand in the browser.
   toolpath (plunge, helix, stepdown), it is computed again with the next
   smaller cutter that fits and its cutting values, up to three times. The
   operation names the change and the reason.
+- **Bodies that touch:** every body is planned by itself. If a path therefore
+  runs into the body beside it, say with a floor plate set into a frame, it is
+  rejected. The message names both bodies and advises joining them into one
+  body in CAD.
 - **Export lock:** a file is written only with unrestricted release. The
   written file is read back and compared with the toolpaths.
 - **Confirmations:** the user confirms tool installation and clamping; the
@@ -665,7 +701,8 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 1. In LinuxCNC the rotary axis is a true angular axis (A, B or C, in degrees),
    not a linear axis scaled to the circumference.
 2. **Setup → Machine and axes:** enter the rotary axis and the chuck. If it
-   turns the wrong way, choose **reversed** here.
+   turns the wrong way, choose **reversed** here. The travel limits always
+   hold for the angle the control gets, also when the axis is reversed.
 3. **Setup → Plasma → Tubes on the rotary axis:** tube mode for LinuxCNC 2.10
    and later, otherwise "Height by QtPlasmaC" (a stopgap only: with an angular
    axis the QtPlasmaC manual requires Z in the program).
@@ -795,7 +832,7 @@ in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 |---|---|
 | Processes | turning with a lathe tool, wire EDM, bending |
 | Axes | 5-axis milling, a second rotary axis |
-| Milling | undercuts; 3D roughing with a tilted tool axis |
+| Milling | undercuts; 3D roughing with a tilted tool axis; planning touching bodies together |
 | Tapping | left-hand threads, tapered threads |
 | Plasma | bevels and other cuts with a tilted torch; shaped ends on square and rectangular tubes; moving nested parts by hand |
 | Import | IGES, OBJ, native CAD formats, DXF as a 3D model; recognizing holes and pockets in open or very fine STL meshes; reading fits (H7) from STEP |

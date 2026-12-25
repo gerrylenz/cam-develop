@@ -42,11 +42,35 @@ Programm gibt dann den Grund an, statt still eine Ersatzlösung zu wählen.
 Linux x86_64 (glibc ≥ 2.39, z. B. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 `chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
 Ältere Versionen und Prüfsummen stehen unter
-[Releases](https://github.com/gerrylenz/cam-develop/releases).
+[Releases](https://github.com/gerrylenz/cam-develop/releases). Für Windows
+liegt dort meist kurz nach dem Release ein portables ZIP: entpacken und
+`cam-develop.exe` starten. Entwickelt und getestet wird unter Linux.
 
 **Anleitung:** [`docs/ANLEITUNG.md`](docs/ANLEITUNG.md) erklärt in einfachen
 Sätzen jede Einstellung im Setup und führt an zwei Beispielen vom ersten
 Start bis zum fertigen NC-Programm.
+
+### Neu in Version 0.5 (gegenüber 0.4)
+
+- **Mehrere Körper:** Jeder Körper zählt in der Prüfung gegen das Fertigteil,
+  nicht nur der erste, und bekommt eine Rolle (Fertigteil, Rohteil,
+  Spannmittel, Hilfsgeometrie).
+- **Strengere Prüfung:** Lässt sich ein Teil nicht vollständig prüfen, sind
+  Bahn und Export gesperrt. Schmale Stege und Stifte werden erkannt. Ändert
+  sich ein Feature, gelten seine Bahnen als veraltet.
+- **Eigenes Rechennetz:** Die Anzeigequalität beeinflusst keine Bahn und
+  keine Prüfung mehr.
+- **Bessere Bahnen:** Inseln und Zapfen zählen mit ihrem echten Umriss, das
+  erlaubt größere Werkzeuge. Taschen mit Engstellen werden ganz geräumt,
+  Absätze an der Taschenwand bekommen ihre eigene Planfräsbahn.
+- **STL ohne Rückfrage:** geladen in der Einheit aus dem Setup, Reliefs
+  erkennt das Programm selbst.
+
+**Umstieg von 0.4:** Bitte die Bahnen in bestehenden Projekten neu berechnen.
+Der Export kann jetzt gesperrt sein, wo er früher durchging; die Meldung nennt
+den Grund. Ein Projekt, in dem ein Körper eine andere Rolle als Fertigteil
+oder gar keine hat, lässt sich mit 0.4 nicht mehr öffnen. Alle Änderungen
+stehen bei den [Releases](https://github.com/gerrylenz/cam-develop/releases).
 
 ⭐ **Gefällt dir cam-develop?** Ein Stern oben rechts auf dieser Seite hilft
 anderen, das Projekt zu finden, und zeigt mir, dass sich die Weiterentwicklung
@@ -143,10 +167,15 @@ anlegen.
   auf die Tischoberseite. Der Tisch steht mit der vorderen
   linken Ecke und der Unterseite im Maschinennullpunkt (X0 Y0 Z0). Im Setup abschaltbar, dann bleibt es an den
   Koordinaten der Datei.
+- **Rollen der Körper:** Enthält die Datei mehrere Körper, legst du im
+  Bauteilbaum per Rechtsklick fest, was sie sind: Fertigteil, Rohteil,
+  Spannmittel oder Hilfsgeometrie. Ein Körper ohne Rolle wird wie das
+  Fertigteil geschützt; solange einer offen ist, gibt es kein NC-Programm.
 - **Teil ausrichten:** „Seite auf Tisch“ legt eine Fläche nach unten,
   außerdem ±90° um Z drehen oder ins Futter der 4. Achse spannen. Erkennt das
   Programm beim Import eine Welle und steht ein Futter auf dem Tisch, fragt
-  es, ob sie auf die 4. Achse soll. Das Futter hält das Rohteil: Die Backen
+  es, ob sie auf die 4. Achse soll. Bei flachen, länglichen Teilen fragt es
+  nicht. Das Futter hält das Rohteil: Die Backen
   öffnen auf dessen Maß, die Einspannlänge zählt ab dessen Ende (ohne Rohteil
   gilt beides für das Teil). Ein Klick auf eine Fläche wählt die Spannachse,
   solange das Futter zu sehen ist.
@@ -184,6 +213,9 @@ anlegen.
   - läuft im Hintergrund mit Fortschrittsanzeige
   - wenn kein Werkzeug passt, erscheint ein Befund mit Alternativen statt
     einer Notlösung
+- **Strategie nicht geplant:** Kann eine von Hand gewählte Strategie nichts
+  planen, zeigt ein Fenster groß den Grund, darunter die Abhilfe (etwa
+  welches Werkzeug fehlt) und die betroffenen Features.
 - **Reihenfolge:** Schruppen vor Schlichten, Planfräsen vor Taschen, Bohren
   auf der fertigen Fläche, Fasen zuletzt. Die Außenkontur kommt wahlweise
   nach dem Bohren (Standard), ganz zum Schluss (nur Fasen danach) oder frei
@@ -321,7 +353,7 @@ anlegen.
   mit einem vollen Ring an beiden Enden; mit Grenzen (mindestens 360°) geht
   jeder Ring hin und zurück. Vor Futter und Backen hebt die Bahn den Fräser so
   weit an, dass der Halter frei bleibt, und sagt, wie viel dort stehen
-  bleibt. Nach dem Import bietet das Programm für ein langes Netz das
+  bleibt. Nach dem Import bietet das Programm für ein langes, etwa so dickes wie breites Netz das
   Einspannen auf der 4. Achse an; der Auto-Plan fräst ein eingespanntes Netz
   dann rundum statt von oben, sonst über die Kachel „Rundum“.
 - **Abwickeln (4-Achs-simultan):** Nuten, Taschen und Ringnuten auf dem Mantel
@@ -357,6 +389,10 @@ anlegen.
   Tasche (Eintauchen, Helix, Zustellung), rechnet die Bahnerzeugung sie mit dem
   nächstkleineren passenden Fräser und dessen Schnittwerten neu, bis zu dreimal.
   Die Operation nennt den Wechsel und den Grund.
+- **Körper, die sich berühren:** Jeder Körper wird für sich geplant. Läuft
+  eine Bahn deshalb in den Nachbarkörper, etwa bei einer Bodenplatte im
+  Rahmen, wird sie verworfen. Die Meldung nennt beide Körper und rät, sie im
+  CAD zu einem Körper zu vereinigen.
 - **Exportsperre:** Geschrieben wird nur bei uneingeschränkter Freigabe. Die
   geschriebene Datei wird zurückgelesen und mit den Bahnen verglichen.
 - **Bestätigungen:** Werkzeugeinbau und Spannung bestätigt der Nutzer; das
@@ -702,7 +738,8 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 1. Die Drehachse ist in LinuxCNC eine echte Winkelachse (A, B oder C, in
    Grad), keine lineare Achse mit umgerechnetem Umfang.
 2. **Setup → Maschine und Achsen:** Drehachse und Futter eintragen. Dreht sie
-   verkehrt herum, hier **umgekehrt** wählen.
+   verkehrt herum, hier **umgekehrt** wählen. Die Verfahrgrenzen gelten immer
+   für den Winkel, den die Steuerung bekommt, auch bei umgekehrtem Drehsinn.
 3. **Setup → Plasma → Rohre auf der Drehachse:** Tube-Modus für LinuxCNC ab
    2.10, sonst „Höhe durch QtPlasmaC“ (nur ein Notbehelf: Das Handbuch von
    QtPlasmaC verlangt bei einer Winkelachse Z im Programm).
@@ -832,7 +869,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
 |---|---|
 | Verfahren | Drehen mit Drehmeißel, Drahterodieren, Biegen |
 | Achsen | 5-Achs-Fräsen, eine zweite Drehachse |
-| Fräsen | Hinterschnitte; 3D-Schruppen mit geneigter Werkzeugachse |
+| Fräsen | Hinterschnitte; 3D-Schruppen mit geneigter Werkzeugachse; sich berührende Körper gemeinsam planen |
 | Gewindebohren | Linksgewinde, kegelige Gewinde |
 | Plasma | Fasen und andere Schnitte mit gekipptem Brenner; geformte Enden an Vierkant- und Rechteckrohren; verschachtelte Teile von Hand verschieben |
 | Import | IGES, OBJ, native CAD-Formate, DXF als 3D-Modell; Bohrungen und Taschen in offenen oder sehr feinen STL-Netzen erkennen; Passungen (H7) aus STEP lesen |
