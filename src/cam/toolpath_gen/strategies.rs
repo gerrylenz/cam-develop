@@ -370,14 +370,10 @@ fn face_rough_adaptive(
     b: &mut PathBuilder,
     rest: Option<&HeightField>,
 ) -> Result<(), ToolpathGenError> {
-    let region = face_clearing_region(rj, &b.frame);
-    let region = match stock_region_polygon(rj, &b.frame) {
-        Some(sp) if rj.lead_in != crate::cam::operations::LeadStrategy::Helix && region.len() >= 3 => {
-            room_beside_stock(&region, &sp, outside_entry_radius(rj) + 1.0, tool_radius(rj) + 1.0)
-        }
-        _ => region,
-    };
-    adaptive_clear_outline(rj, b, rest, region)
+    // The sides of the neighbours stay in the region: the finishing rows run
+    // there too and must find them roughed.
+    let region = region_with_room(rj, &b.frame, RegionOrigin::Face).map_err(region_error)?;
+    adaptive_clear_region(rj, b, rest, &region)
 }
 
 /// Spiral / zig-zag rows of Planfräsen on the given layers (cut-local Z,
@@ -390,13 +386,17 @@ fn face_emit_layers(
     z_top: f64,
     z_prev0: f64,
 ) -> Result<(), ToolpathGenError> {
-    let region = face_region_polygon(job, &b.frame);
+    // One part (a grown outline does not fall apart); its holes are closed to
+    // the tool like an obstacle.
+    let part = face_region(job, &b.frame).ok().and_then(|r| r.parts.into_iter().next());
+    let (region, holes) = part.map_or_else(Default::default, |p| (p.outer, p.holes));
     let (x0, x1, y0, y1) = face_xy_tool_center_bounds(job, &b.frame);
     let so = stepover(job);
     let z_stock = stock_overhang_local(job, &b.frame);
     let retract = retract_z_with_stock(job, z_top.max(z_stock));
     let approach_z = z_top.max(0.0) + 0.2;
-    let keepouts = keepouts_xy(job, b);
+    let mut keepouts = keepouts_xy(job, b);
+    keepouts.extend(holes.into_iter().map(|h| KeepOut::Polygon { pts: oriented(h, true) }));
     let hx = x1.max(-x0);
 
     // Face mill larger than the pad: center pass(es).
@@ -1169,41 +1169,36 @@ pub(crate) fn adaptive_clear_engaged(
     adaptive_clear_region(job, b, rest, &region)
 }
 
-/// Tool-centre region for clearing a face: [`face_region_polygon`] with its
+/// [`face_region_polygon`] as a region. A bay of the face with a neck narrower
+/// than the tool closes when the lead is added: its outline crosses itself
+/// there, the middle of the bay is a hole.
+fn face_region(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Result<CamRegion, RegionUnknown> {
+    let region = CamRegion::from_outline(face_region_polygon(job, frame), RegionOrigin::Face)?;
+    let resolved = region.without_crossings();
+    // One plain outline stays as it is, point by point.
+    Ok(if resolved.parts.iter().map(|p| 1 + p.holes.len()).sum::<usize>() > 1 { resolved } else { region })
+}
+
+/// Tool-centre region for clearing a face: [`face_region`] with its
 /// spikes cut off. Mitred, a corner of 28° ran out four tool radii past the
 /// face, over its neighbours; a square corner (1.41 R) stays as it is.
-fn face_clearing_region(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<(f64, f64)> {
+fn face_clearing_region(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Result<CamRegion, RegionUnknown> {
     use super::adaptive as ad;
-    let region = face_region_polygon(job, frame);
+    let region = face_region(job, frame)?;
     let r = tool_radius(job);
-    let ccw = |mut ring: Vec<(f64, f64)>| {
-        if ring.len() > 1 && ring.first() == ring.last() {
-            ring.pop();
-        }
-        if super::poly_offset::signed_area(&ring) < 0.0 {
-            ring.reverse();
-        }
-        ring
-    };
-    let mitred = ccw(region.clone());
+    let mitred = region.rings();
     // The face itself: the region without its lead.
     let (hx, hy) = super::half_extents(job, frame);
-    let face = ccw(super::region::feature_silhouette_cut_xy(
-        job.feature.bounds.as_ref(),
-        &job.feature.boundary_polyline,
-        frame,
-        hx,
-        hy,
-    ));
+    let face = oriented(
+        super::region::feature_silhouette_cut_xy(job.feature.bounds.as_ref(), &job.feature.boundary_polyline, frame, hx, hy),
+        true,
+    );
     let near = ad::offset(&[face], 1.5 * r, true);
-    if mitred.len() < 3 || near.is_empty() || ad::difference(std::slice::from_ref(&mitred), &near).is_empty() {
-        return region;
+    if near.is_empty() || ad::difference(&mitred, &near).is_empty() {
+        return Ok(region);
     }
-    ad::intersect(&[mitred], &near)
-        .into_iter()
-        .max_by(|a, b| super::poly_offset::signed_area(a).total_cmp(&super::poly_offset::signed_area(b)))
-        .filter(|ring| ring.len() >= 3)
-        .unwrap_or(region)
+    let cut = CamRegion::from_rings(ad::intersect(&mitred, &near), RegionOrigin::Face);
+    Ok(if cut.is_empty() { region } else { cut })
 }
 
 /// Clearing bound to a face with the part standing beside it: what is taken
@@ -1282,7 +1277,7 @@ fn taken_by_the_neighbours(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Ve
 /// around stock outside the region (a small stock: the ring around it is one
 /// outline, the stock a hole in it that an outline cannot hold, so all of it
 /// was cleared), less of it is taken.
-fn room_beside_stock(region: &[(f64, f64)], stock: &[(f64, f64)], extra: f64, band: f64) -> Vec<(f64, f64)> {
+fn room_beside_stock(region: &CamRegion, stock: &[(f64, f64)], extra: f64, band: f64) -> CamRegion {
     let mut extra = extra;
     while extra > 0.5 {
         if let Some(out) = room_beside_stock_by(region, stock, extra, band) {
@@ -1290,23 +1285,15 @@ fn room_beside_stock(region: &[(f64, f64)], stock: &[(f64, f64)], extra: f64, ba
         }
         extra *= 0.5;
     }
-    region.to_vec()
+    region.clone()
 }
 
 /// [`room_beside_stock`] with the region grown by `extra`; `None` when the
-/// result has a hole.
-fn room_beside_stock_by(region: &[(f64, f64)], stock: &[(f64, f64)], extra: f64, band: f64) -> Option<Vec<(f64, f64)>> {
+/// result has a hole the region does not have.
+fn room_beside_stock_by(region: &CamRegion, stock: &[(f64, f64)], extra: f64, band: f64) -> Option<CamRegion> {
     use super::adaptive as ad;
-    let ccw = |mut ring: Vec<(f64, f64)>| {
-        if ring.len() > 1 && ring.first() == ring.last() {
-            ring.pop();
-        }
-        if super::poly_offset::signed_area(&ring) < 0.0 {
-            ring.reverse();
-        }
-        ring
-    };
-    let reg = vec![ccw(region.to_vec())];
+    use super::cam_region::area;
+    let reg = region.rings();
     let grown = ad::offset(&reg, extra, true);
     // Only a band beside the stock (`band`, tool centres): the core's entry
     // ring lies within one tool radius of the stock edge, and the wall
@@ -1315,7 +1302,7 @@ fn room_beside_stock_by(region: &[(f64, f64)], stock: &[(f64, f64)], extra: f64,
     // the air map, not bound to the region. A wider ring was cleared by the
     // core as if it were material — circles up to 24 mm beside a square
     // stock around a round face, on every level.
-    let st = vec![ccw(stock.to_vec())];
+    let st = vec![oriented(stock.to_vec(), true)];
     let band = ad::offset(&st, band, true);
     let lim = ad::difference(&grown, &ad::difference(&grown, &band));
     // Never less than the face region itself (union).
@@ -1323,18 +1310,15 @@ fn room_beside_stock_by(region: &[(f64, f64)], stock: &[(f64, f64)], extra: f64,
     let grown = if grown.is_empty() { reg.clone() } else { grown };
     let stock_not_region = ad::difference(&st, &reg);
     let out = if stock_not_region.is_empty() { grown } else { ad::difference(&grown, &stock_not_region) };
-    if out.iter().any(|ring| super::poly_offset::signed_area(ring) < -1.0) {
+    let mut out = CamRegion::from_rings(out, region.origin);
+    let own: Vec<_> = region.holes().map(|h| oriented(h.clone(), true)).collect();
+    let wraps_stock = out.holes().any(|h| area(&ad::difference(&[oriented(h.clone(), true)], &own)) > 1.0);
+    if wraps_stock {
         return None;
     }
-    // The piece with the region: air beside another edge is of no use.
-    let ring = out.into_iter().max_by(|a, b| {
-        let held = |ring: &Vec<(f64, f64)>| {
-            let rest = ad::difference(&reg, std::slice::from_ref(ring));
-            -rest.iter().map(|p| super::poly_offset::signed_area(p)).sum::<f64>()
-        };
-        held(a).total_cmp(&held(b))
-    });
-    Some(ring.filter(|r| r.len() >= 3).unwrap_or_else(|| region.to_vec()))
+    // The pieces of the region: air beside another edge is of no use.
+    out.parts.retain(|p| area(&ad::intersect(&p.rings(), &reg)) > 1.0);
+    Some(if out.is_empty() { region.clone() } else { out })
 }
 
 /// Stock clearing around islands: row by row, the first row past an island
@@ -1363,39 +1347,42 @@ fn region_error(why: RegionUnknown) -> ToolpathGenError {
 }
 
 /// The region (tool centres) Stock-Räumen around islands and the adaptive
-/// clearing clear: the face with its lead or the stock ⊕ R, room beside the
-/// stock for an entry from outside, off the sides of the neighbours. With
-/// obstacles in it the stock must be known.
+/// clearing clear: [`region_with_room`] off the sides of the neighbours.
 fn clearing_region(job: &ToolpathJobSpec, frame: &super::CutFrame, origin: RegionOrigin) -> Result<CamRegion, RegionUnknown> {
     use super::adaptive as ad;
+    let region = region_with_room(job, frame, origin)?;
+    let taken = taken_by_the_neighbours(job, frame);
+    if taken.is_empty() {
+        return Ok(region);
+    }
+    // Neighbours are taken off within the stock only: it is known here.
+    let stock = oriented(stock_region_polygon(job, frame).ok_or(RegionUnknown::NoStock)?, true);
+    let target = match origin {
+        RegionOrigin::Face => ad::intersect(&[stock], &[oriented(super::keepout::face_outline(job, frame), true)]),
+        RegionOrigin::Stock => vec![stock],
+    };
+    Ok(region.without(&taken).parts_reaching(&target, tool_radius(job)))
+}
+
+/// The face with its lead or the stock ⊕ R, with room beside the stock for an
+/// entry from outside. With obstacles in it the stock must be known.
+fn region_with_room(job: &ToolpathJobSpec, frame: &super::CutFrame, origin: RegionOrigin) -> Result<CamRegion, RegionUnknown> {
     let r = tool_radius(job);
     let Some(stock) = stock_region_polygon(job, frame) else {
         if origin == RegionOrigin::Stock || !super::keepout::keepouts_xy_frame(job, frame).is_empty() {
             return Err(RegionUnknown::NoStock);
         }
-        return CamRegion::from_outline(face_clearing_region(job, frame), origin);
+        return face_clearing_region(job, frame);
     };
-    let outline = match origin {
-        RegionOrigin::Face => face_clearing_region(job, frame),
-        RegionOrigin::Stock => super::region::offset_region(&stock, r),
+    let region = match origin {
+        RegionOrigin::Face => face_clearing_region(job, frame)?,
+        RegionOrigin::Stock => CamRegion::from_outline(super::region::offset_region(&stock, r), origin)?,
     };
     // Not for „Nur Helix“, which never enters there.
-    let outline = if job.lead_in != crate::cam::operations::LeadStrategy::Helix && outline.len() >= 3 {
-        room_beside_stock(&outline, &stock, outside_entry_radius(job) + 1.0, r + 1.0)
-    } else {
-        outline
-    };
-    let region = CamRegion::from_outline(outline, origin)?;
-    let taken = taken_by_the_neighbours(job, frame);
-    if taken.is_empty() {
+    if job.lead_in == crate::cam::operations::LeadStrategy::Helix {
         return Ok(region);
     }
-    let stock = oriented(stock, true);
-    let target = match origin {
-        RegionOrigin::Face => ad::intersect(&[stock], &[oriented(super::keepout::face_outline(job, frame), true)]),
-        RegionOrigin::Stock => vec![stock],
-    };
-    Ok(region.without(&taken).parts_reaching(&target, r))
+    Ok(room_beside_stock(&region, &stock, outside_entry_radius(job) + 1.0, r + 1.0))
 }
 
 /// Chosen entry side (`job.entry.side`, `Auto` resolved by the session) as a
@@ -1413,17 +1400,6 @@ fn entry_side_hint(job: &ToolpathJobSpec, frame: &super::CutFrame, r: f64) -> Op
     let w = DVec3::new(c.x + dx * (h.x + 10.0 * r), c.y + dy * (h.y + 10.0 * r), bb.max.z);
     let l = frame.local(w);
     Some((l.x, l.y))
-}
-
-/// [`adaptive_clear_region`] of one outline without holes.
-fn adaptive_clear_outline(
-    job: &ToolpathJobSpec,
-    b: &mut PathBuilder,
-    rest: Option<&HeightField>,
-    outline: Vec<(f64, f64)>,
-) -> Result<(), ToolpathGenError> {
-    let region = CamRegion::from_outline(outline, RegionOrigin::Face).map_err(|_| ToolpathGenError::InvalidGeometry)?;
-    adaptive_clear_region(job, b, rest, &region)
 }
 
 /// Adaptive clearing of `region` (tool-centre region, cut XY).
@@ -6220,9 +6196,15 @@ mod face_layer_tests {
         let rect = |x0: f64, y0: f64, x1: f64, y1: f64| vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
         let area = |r: &[(f64, f64)]| crate::cam::toolpath_gen::poly_offset::signed_area(r).abs();
         let stock = rect(-22.0, -22.0, 22.0, 22.0);
-        let inside = super::room_beside_stock(&rect(-8.6, -8.6, 8.6, 8.6), &stock, 30.0, 7.0);
+        let room = |region: Vec<(f64, f64)>, extra: f64| {
+            let region = super::CamRegion::from_outline(region, super::RegionOrigin::Face).unwrap();
+            let mut out = super::room_beside_stock(&region, &stock, extra, 7.0);
+            assert!(out.parts.len() == 1 && out.parts[0].holes.is_empty(), "{out:?}");
+            out.parts.remove(0).outer
+        };
+        let inside = room(rect(-8.6, -8.6, 8.6, 8.6), 30.0);
         assert!((area(&inside) - 17.2 * 17.2).abs() < 1.0, "{}", area(&inside));
-        let edge = super::room_beside_stock(&rect(10.0, -8.0, 28.0, 8.0), &stock, 40.0, 7.0);
+        let edge = room(rect(10.0, -8.0, 28.0, 8.0), 40.0);
         assert!(area(&edge) > 18.0 * 16.0 + 1.0, "no room beside the stock: {}", area(&edge));
         let in_stock = crate::cam::toolpath_gen::adaptive::difference(&[stock.clone()], &[edge]);
         let left: f64 = in_stock.iter().map(|r| crate::cam::toolpath_gen::poly_offset::signed_area(r)).sum();

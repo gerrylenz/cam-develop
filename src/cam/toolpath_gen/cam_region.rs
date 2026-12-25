@@ -40,7 +40,7 @@ pub(crate) struct RegionPart {
 }
 
 impl RegionPart {
-    fn rings(&self) -> Vec<Ring> {
+    pub fn rings(&self) -> Vec<Ring> {
         std::iter::once(self.outer.clone()).chain(self.holes.iter().cloned()).collect()
     }
 }
@@ -108,6 +108,15 @@ impl CamRegion {
     /// All rings: outer ones counter-clockwise, holes clockwise.
     pub fn rings(&self) -> Vec<Ring> {
         self.parts.iter().flat_map(RegionPart::rings).collect()
+    }
+
+    pub fn holes(&self) -> impl Iterator<Item = &Ring> {
+        self.parts.iter().flat_map(|p| p.holes.iter())
+    }
+
+    /// Outlines that cross themselves resolved into parts and holes.
+    pub fn without_crossings(&self) -> Self {
+        Self::from_rings(ad::difference(&self.rings(), &[]), self.origin)
     }
 
     /// The region without `taken`. All parts and holes stay.

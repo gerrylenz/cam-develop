@@ -3788,18 +3788,35 @@ mod tests {
     /// hold it, the path ran round the tower on every level.
     #[test]
     fn clearing_keeps_a_hole_in_its_region() {
-        let face = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (54.0, 100.0), (54.0, 80.0), (80.0, 80.0), (80.0, 20.0), (20.0, 20.0), (20.0, 80.0), (46.0, 80.0), (46.0, 100.0), (0.0, 100.0)]
-            .iter()
-            .map(|&(x, y)| dvec3(x, y, 10.0))
-            .collect();
-        let mut job = clearing_around(face, 100.0, [35.0, 35.0, 65.0, 65.0]);
-        for kind in [OperationKind::StockClearing, OperationKind::AdaptiveClearing] {
-            job.operation_kind = kind;
-            let cut = cut_on_the_floor(&job);
-            // The face stretches 20 mm round the bay; the tool reaches R past it.
-            let at_the_tower = cut.iter().filter(|p| (25.3..74.7).contains(&p.x) && (25.3..74.7).contains(&p.y)).count();
-            assert_eq!(at_the_tower, 0, "{kind:?}: of {} points", cut.len());
-            assert!(cut.iter().any(|p| p.x < 10.0) && cut.iter().any(|p| p.x > 90.0) && cut.iter().any(|p| p.y > 90.0) && cut.iter().any(|p| p.y < 10.0));
+        let bay = [(54.0, 100.0), (54.0, 80.0), (80.0, 80.0), (80.0, 20.0), (20.0, 20.0), (20.0, 80.0), (46.0, 80.0), (46.0, 100.0)];
+        // Square, and with an acute corner: its spike is cut off the region.
+        let square: Vec<_> = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)].into_iter().chain(bay).chain([(0.0, 100.0)]).collect();
+        let acute: Vec<_> = [(0.0, 0.0), (140.0, 0.0), (100.0, 18.0), (100.0, 100.0)].into_iter().chain(bay).chain([(0.0, 100.0)]).collect();
+        for outline in [square, acute] {
+            let face: Vec<DVec3> = outline.iter().map(|&(x, y)| dvec3(x, y, 10.0)).collect();
+            let width = outline.iter().map(|p| p.0).fold(0.0, f64::max);
+            let mut job = clearing_around(face, 100.0, [35.0, 35.0, 65.0, 65.0]);
+            job.stock_aabb = Some(Aabb { min: dvec3(0.0, 0.0, 0.0), max: dvec3(width, 100.0, 16.0) });
+            for kind in [OperationKind::StockClearing, OperationKind::AdaptiveClearing, OperationKind::FaceMilling] {
+                job.operation_kind = kind;
+                job.face_rough_job = None;
+                if kind == OperationKind::FaceMilling {
+                    job.face_floor_at_plane = true;
+                    job.finish.floor_passes = 1;
+                    job.finish.floor_step = 0.5;
+                    let mut rough = job.clone();
+                    rough.operation_kind = OperationKind::StockClearing;
+                    job.face_rough_job = Some(Box::new(rough));
+                }
+                let tp = generate(&job, ToolpathId(41)).unwrap();
+                let cut: Vec<DVec3> =
+                    tp.points.iter().filter(|p| p.motion != MotionType::Rapid && p.position.z < 15.9).map(|p| p.position).collect();
+                // The face stretches 20 mm round the bay, the tool reaches R past it
+                // (a little more in the bay's corners). At the tower it is at 29.2.
+                let at_the_tower = cut.iter().filter(|p| (28.0..72.0).contains(&p.x) && (28.0..72.0).contains(&p.y)).count();
+                assert_eq!(at_the_tower, 0, "{kind:?}, {width} wide: of {} points", cut.len());
+                assert!(cut.iter().any(|p| p.x < 10.0) && cut.iter().any(|p| p.x > 90.0) && cut.iter().any(|p| p.y > 90.0) && cut.iter().any(|p| p.y < 10.0));
+            }
         }
     }
 
