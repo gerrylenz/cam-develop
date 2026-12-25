@@ -1122,25 +1122,22 @@ impl RestVolume3D {
                     }
                 }
             }
-            // M42: the display rays, each cut once per piece by the exact
-            // interval of the swept body.
-            if !self.dexel_defer {
-                // Every point of the body lies above the plane of the end
-                // face (⊥ axis through the tip); over the motion the lower of
-                // the two planes bounds the body from below on each ray (a
-                // floor milled square to the axis is skipped there).
-                let floor = |x: f64, y: f64| {
-                    if axis.z < 0.05 {
-                        return min.z;
-                    }
-                    let plane = |t: DVec3| t.z - ((x - t.x) * axis.x + (y - t.y) * axis.y) / axis.z;
-                    plane(pa).min(plane(pb)).max(min.z) - 1e-6
-                };
-                let sweep = crate::cam::rest_dexel::SweptCylinder::new(pa, s, axis, flute_len, er2);
-                self.dexel_carve_rows_floor(min, max, floor, |y| footprint_row_x(y, &[pa, pb, top_a, top_b], er), |x, y| {
-                    [sweep.interval(x, y), None]
-                });
-            }
+        }
+        // M42: the display rays, each cut once by the exact interval of the
+        // body swept over the whole motion (the pieces only keep the boxes of
+        // the cells small).
+        if !self.dexel_defer {
+            let (top_a, top_b) = (ta + axis * flute_len, tb + axis * flute_len);
+            let min = ta.min(tb).min(top_a).min(top_b) - ext;
+            let max = ta.max(tb).max(top_a).max(top_b) + ext;
+            let sweep = crate::cam::rest_dexel::SweptCylinder::new(ta, tb - ta, axis, flute_len, er2);
+            self.dexel_carve_rows_floor(
+                min,
+                max,
+                |x, y| end_face_floor(x, y, ta, tb, axis, min.z),
+                |y| footprint_row_x(y, &[ta, tb, top_a, top_b], er),
+                |x, y| [sweep.interval(x, y), None],
+            );
         }
         self.note_cells_cleared(n);
         n
@@ -1892,14 +1889,7 @@ impl RestVolume3D {
             let (top_a, top_b) = (pa + axis * flute_len, pb + axis * flute_len);
             let min = pa.min(pb).min(top_a).min(top_b) - ext;
             let max = pa.max(pb).max(top_a).max(top_b) + ext;
-            // The body lies above the plane of its end face.
-            let floor = |x: f64, y: f64| {
-                if axis.z < 0.05 {
-                    return min.z;
-                }
-                let plane = |t: DVec3| t.z - ((x - t.x) * axis.x + (y - t.y) * axis.y) / axis.z;
-                plane(pa).min(plane(pb)).max(min.z) - 1e-6
-            };
+            let floor = |x: f64, y: f64| end_face_floor(x, y, pa, pb, axis, min.z);
             let s = pb - pa;
             self.dexel_carve_rows_floor(min, max, floor, |y| footprint_row_x(y, &[pa, pb, top_a, top_b], er), |x, y| {
                 [body.swept_interval(x, y, pa, s, axis, places), None]
@@ -2338,6 +2328,22 @@ pub struct MeshTopologyStats {
     pub indices_valid: bool,
 }
 
+/// Up to here nothing is left to cut on the ray at (`x`, `y`) by a body that
+/// moves from tip `a` to tip `b`. Every point of the body lies above the plane
+/// of its end face (⊥ `axis` through the tip); over the motion the lower of
+/// the two planes bounds it from below. A floor milled square to the axis ends
+/// on that plane, give or take the rounding: the 1e-9 mm take it in, else every
+/// further pass over a finished floor cuts all its rays again. `min_z` (the
+/// box) for an axis that lies too flat.
+#[inline]
+fn end_face_floor(x: f64, y: f64, a: DVec3, b: DVec3, axis: DVec3, min_z: f64) -> f64 {
+    if axis.z < 0.05 {
+        return min_z;
+    }
+    let plane = |t: DVec3| t.z - ((x - t.x) * axis.x + (y - t.y) * axis.y) / axis.z;
+    plane(a).min(plane(b)).max(min_z) + 1e-9
+}
+
 /// Flat-ended finite cylinder: axial slab `[0,L]` × disk radius (no hemispherical caps).
 /// x-range on the row `y` of the xy hull of `pts` grown by `r` (a
 /// conservative footprint of a body around them): the hull's points within
@@ -2607,6 +2613,90 @@ mod tests {
             assert_eq!(only_dense, 0, "{a:?}→{b:?}: sweep left cells the stamps cleared");
             assert!(only_swept <= n_s / 1000 + 2, "{a:?}→{b:?}: {only_swept} extra cells of {n_s}");
         }
+    }
+
+    /// Rays skipped on a finished floor, and rays cut once per motion, are the
+    /// rays of the plain way: every ray, every 3 mm of the motion, no floor.
+    /// Two passes over a tilted floor, a climb and a plunge along the axis.
+    #[test]
+    fn tilted_sweep_skips_only_rays_with_nothing_to_cut() {
+        let stock = box_stock();
+        for deg in [5.0f64, 20.0, 60.0, 88.0] {
+            let axis = dvec3(0.3 * deg.to_radians().sin(), deg.to_radians().sin(), deg.to_radians().cos()).normalize();
+            let u = axis.cross(DVec3::X).normalize();
+            let w = axis.cross(u);
+            let o = dvec3(20.0, 20.0, 12.0);
+            let at = |i: f64, j: f64, h: f64| o + u * i + w * j + axis * h;
+            let mut tips = vec![at(-12.0, -12.0, 20.0)];
+            for h in [2.0, 0.0, 0.0] {
+                for k in 0..7 {
+                    let (i, j) = (if k % 2 == 0 { -12.0 } else { 12.0 }, -12.0 + 4.0 * k as f64);
+                    tips.extend([at(i, j, h), at(-i, j, h)]);
+                }
+            }
+            tips.extend([at(0.0, 0.0, 6.0), at(9.0, 3.0, -4.0)]);
+            let (r, flute) = (4.0, 15.0);
+            let mut fast = RestVolume3D::from_stock(&stock, 1.0);
+            let mut plain = fast.clone();
+            for t in tips.windows(2) {
+                fast.carve_flat_cylinder_sweep(t[0], t[1], axis, r, flute);
+                // The cells alone, then every ray.
+                plain.dexel_defer = true;
+                plain.carve_flat_cylinder_sweep(t[0], t[1], axis, r, flute);
+                plain.dexel_defer = false;
+                let n = ((t[1] - t[0]).length() / 3.0).ceil().max(1.0) as usize;
+                let er = plain.effective_radius(r);
+                for k in 0..n {
+                    let p = |k: usize| t[0] + (t[1] - t[0]) * (k as f64 / n as f64);
+                    let body = crate::cam::rest_dexel::SweptCylinder::new(p(k), p(k + 1) - p(k), axis, flute, er * er);
+                    let all = (plain.bounds.min, plain.bounds.max);
+                    plain.dexel_carve_rows_floor(all.0, all.1, |_, _| f64::NEG_INFINITY, |_| Some((all.0.x, all.1.x)), |x, y| {
+                        [body.interval(x, y), None]
+                    });
+                }
+            }
+            assert!(fast.occupied == plain.occupied, "{deg}°: cells");
+            let mut cut = 0usize;
+            for (i, (a, b)) in fast.dexels.iter().zip(plain.dexels.iter()).enumerate() {
+                let long = |c: &crate::cam::rest_dexel::Column| c.iter().filter(|iv| iv[1] - iv[0] > 1e-6).copied().collect::<Vec<_>>();
+                let (a, b) = (long(a), long(b));
+                assert_eq!(a.len(), b.len(), "{deg}° ray {i}: {a:?} / {b:?}");
+                for (p, q) in a.iter().zip(&b) {
+                    assert!((p[0] - q[0]).abs() < 1e-6 && (p[1] - q[1]).abs() < 1e-6, "{deg}° ray {i}: {p:?} / {q:?}");
+                }
+                cut += usize::from(a.iter().map(|iv| iv[1] - iv[0]).sum::<f64>() < 19.0);
+            }
+            assert!(cut > 500, "{deg}°: only {cut} rays cut");
+        }
+    }
+
+    /// No body of a tilted cutter reaches below the floor its rays are
+    /// skipped at, whichever way it moves.
+    #[test]
+    fn no_tilted_body_reaches_below_its_end_face() {
+        use crate::cam::rest_dexel::{SweptCylinder, TurnedBody};
+        let (r, flute) = (5.0, 20.0);
+        let cone = crate::cam::heightfield::ConeShape { tip_r: 0.5, tan_half: 30f64.to_radians().tan() };
+        let torus = crate::cam::heightfield::TorusShape { corner_r: 1.5 };
+        let bodies = [TurnedBody::cone(r, 0.0, cone, flute), TurnedBody::torus(r, 0.3, torus, flute)];
+        let mut seen = 0usize;
+        for deg in [3.0f64, 20.0, 45.0, 86.0] {
+            let axis = dvec3(0.4 * deg.to_radians().sin(), -deg.to_radians().sin(), deg.to_radians().cos()).normalize();
+            for s in [dvec3(9.0, 2.0, 0.0), dvec3(0.0, 7.0, 3.0), axis * -6.0, axis.cross(DVec3::X) * 8.0] {
+                let a = dvec3(1.0, 2.0, 10.0);
+                let swept = SweptCylinder::new(a, s, axis, flute, r * r);
+                for i in 0..3600 {
+                    let (x, y) = ((i % 60) as f64 - 30.0, (i / 60) as f64 - 30.0);
+                    let floor = end_face_floor(x, y, a, a + s, axis, -1e3);
+                    let of = bodies.iter().map(|b| b.swept_interval(x, y, a, s, axis, 6)).chain([swept.interval(x, y)]);
+                    for iv in of.flatten() {
+                        assert!(iv.0 >= floor - 2e-9, "{deg}° {s:?} at {x}, {y}: {} below {floor}", iv.0);
+                        seen += 1;
+                    }
+                }
+            }
+        }
+        assert!(seen > 5000, "{seen}");
     }
 
     #[test]
