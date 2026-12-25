@@ -18,6 +18,7 @@
 //! (ISO 965-1 / DIN 13). The model's wall is the minor cylinder of a
 //! tapped hole (the core drill) and the major cylinder of a threaded boss.
 
+#[cfg(test)]
 use crate::geometry::portable::PlaneLength;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};

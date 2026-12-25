@@ -1,5 +1,6 @@
 //! Top-level ThreeD_Finishing generation (Phase 14.0).
 
+#[cfg(test)]
 use crate::geometry::portable::PlaneLength;
 use super::classify::{SlopeClass, SlopeClassification, classify_brep_slopes};
 use super::merge::{MergedFinishingPath, merge_finishing_passes_ex};

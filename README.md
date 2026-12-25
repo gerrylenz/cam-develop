@@ -37,6 +37,12 @@ mantle and mill the wrapped grooves and pocket, simulated with the axis turning.
 Auto-Plan → profile turning (roughing and finishing, the axis turning one way
 throughout) → facing the sides of the square ends.*
 
+![Round bar with lettering on the 4th axis: clamping, stock, wrapped V-carving, simulation](docs/demo_berlin.gif)
+
+*Lettering on a round bar from an STL file: clamp the bar in the chuck → the
+lettering and pictures are read from the mesh → V-carving wrapped round the
+mantle with a 90° chamfer mill, simulated with the axis turning.*
+
 One principle runs through the whole program: if a check cannot say for
 certain that a toolpath is fine, the toolpath is blocked. The program then
 states the reason instead of silently choosing a fallback.

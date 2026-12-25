@@ -10,6 +10,9 @@
 #   bash scripts/record-demo.sh testdata/wrap_cylinder.step docs/demo_wrap.gif 960 16
 # Stock allowance on the chuck side [mm] (default 20), e.g. the baluster:
 #   CAM_DEMO_CHUCK_STOCK=40 bash scripts/record-demo.sh testdata/baluster.step docs/demo_baluster.gif 960 16
+# Only the lettering in the mantle of a shaft, with the V-bit of that diameter [mm]
+# (the STL as a copy: loading it writes two files beside it):
+#   CAM_DEMO_LETTERING=4 bash scripts/record-demo.sh /tmp/rundstab_berlin.stl docs/demo_berlin.gif
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL="${1:-$ROOT/testdata/fig8.step}"

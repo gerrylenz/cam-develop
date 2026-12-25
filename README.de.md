@@ -34,6 +34,12 @@ abtragen und Nuten und Tasche abwickeln, Simulation mit drehender Achse.*
 Auto-Plan → Profil drehfräsen (schruppen und schlichten, die Achse dreht
 durchgehend in eine Richtung) → Seiten der Vierkante planfräsen.*
 
+![Rundstab mit Schrift auf der 4. Achse: einspannen, Rohteil, V-Carving abgewickelt, Simulation](docs/demo_berlin.gif)
+
+*Schrift auf einem Rundstab aus einer STL-Datei: Stab ins Futter spannen →
+Schrift und Bilder werden aus dem Netz gelesen → V-Carving abgewickelt mit
+einem Fasenfräser 90°, Simulation mit drehender Achse.*
+
 Ein Grundsatz zieht sich durch das ganze Programm: Wenn eine Prüfung nicht
 sicher sagen kann, dass eine Bahn in Ordnung ist, wird sie gesperrt. Das
 Programm gibt dann den Grund an, statt still eine Ersatzlösung zu wählen.

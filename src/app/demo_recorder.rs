@@ -3,6 +3,8 @@
 //! Bahnen → simulation — and writes a frame every 1/[`FPS`] s as a PPM
 //! (half size) into `<dir>`. `scripts/record-demo.sh` makes a GIF of them.
 //! A shaft is clamped on the rotary axis first and gets a round stock.
+//! With `CAM_DEMO_LETTERING=<Ø of the V-bit, mm>` only the lettering in the
+//! mantle of a shaft is planned and cut, in a stock of the bar's own size.
 //! Nothing is saved: settings stay as they are.
 
 use std::path::PathBuf;
@@ -20,6 +22,9 @@ const SIM_SECS: f64 = 14.0;
 /// With 4-axis paths: the simulation in all [s], half of it shared equally —
 /// by length alone the small wrapped features would flash past.
 const SIM_SECS_ROTARY: f64 = 44.0;
+/// The same with the lettering alone [s]: the fine mesh of such a bar leaves
+/// only a few frames per second.
+const SIM_SECS_LETTERING: f64 = 80.0;
 /// Give up waiting for a step after this long [s].
 const STEP_TIMEOUT_SECS: f64 = 120.0;
 
@@ -47,6 +52,8 @@ pub struct DemoRecorder {
     /// Playback speed of each path [mm/s].
     speeds: Vec<(ToolpathId, f64)>,
     sim_secs: f64,
+    /// Only the lettering, with the V-bit of this diameter [mm].
+    lettering: Option<f64>,
 }
 
 /// What the recorder needs from the app this frame.
@@ -60,7 +67,7 @@ pub struct AppView {
 impl DemoRecorder {
     pub fn new(dir: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
-        Self { dir, stage: Stage::WaitImport, t0: 0.0, last_shot: f64::NEG_INFINITY, shot_pending: false, frame: 0, speeds: Vec::new(), sim_secs: SIM_SECS }
+        Self { dir, stage: Stage::WaitImport, t0: 0.0, last_shot: f64::NEG_INFINITY, shot_pending: false, frame: 0, speeds: Vec::new(), sim_secs: SIM_SECS, lettering: number_from_env("CAM_DEMO_LETTERING") }
     }
 
     /// The recording has ended (the app may close).
@@ -78,6 +85,34 @@ impl DemoRecorder {
         let mut dialogs = crate::app::commands::NativeDialogs;
         let mut ctx = crate::app::commands::CommandCtx::new(&mut dialogs, false);
         crate::app::commands::run(id, state, &mut ctx);
+    }
+
+    /// Marks the lettering read from the mantle, plans it alone and gives it
+    /// the V-bit of diameter `d` (as in the operation's dialog).
+    fn plan_lettering(state: &mut AppState, d: f64) {
+        use crate::cam::tool::ToolKind;
+        let letters: Vec<_> = state.cam_engine.features.iter().filter(|f| f.kind == crate::cam::FeatureKind::Wrapped).map(|f| f.id).collect();
+        let Some(&first) = letters.first() else {
+            eprintln!("cam-develop: record-demo: no lettering in the mantle");
+            return;
+        };
+        state.cam_engine.select_feature_only(first);
+        state.cam_engine.selected_features = letters;
+        Self::run(state, "strat.vcarve");
+        let bit = state.cam.tools.iter().find(|(_, t)| t.kind == ToolKind::ChamferMill && (t.diameter - d).abs() < 1e-6).map(|(id, _)| *id);
+        let ops: Vec<_> = state.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::WrappedVCarving).map(|o| o.id).collect();
+        for id in ops {
+            if bit.is_some() && state.open_op_dialog(id) {
+                if let Some(dlg) = state.op_dialog.as_mut() {
+                    dlg.draft.tool_id = bit;
+                }
+                state.op_dialog_tool_defaults();
+                state.apply_op_dialog();
+                state.op_dialog = None;
+            }
+        }
+        state.ribbon_tab = RibbonTab::Planen;
+        eprintln!("cam-develop: record-demo: {}", state.status);
     }
 
     /// Advance the workflow and take the frames. Call once per frame.
@@ -122,8 +157,9 @@ impl DemoRecorder {
                     // Longer than the part, so the jaws hold the stock; the
                     // allowance on the chuck side from `CAM_DEMO_CHUCK_STOCK`
                     // [mm] (default 20: a square end beside the jaws needs more).
-                    let chuck = std::env::var("CAM_DEMO_CHUCK_STOCK").ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v >= 0.0).unwrap_or(20.0);
-                    state.stock_spec = StockSpec { form: StockForm::Round, radial: 2.0, z_neg: 2.0, z_pos: chuck, ..Default::default() };
+                    let chuck = number_from_env("CAM_DEMO_CHUCK_STOCK").unwrap_or(20.0);
+                    let over = if self.lettering.is_some() { 0.0 } else { 2.0 };
+                    state.stock_spec = StockSpec { form: StockForm::Round, radial: over, z_neg: over, z_pos: chuck, ..Default::default() };
                     if let Err(e) = crate::app::commands::create_stock_from_spec(state) {
                         eprintln!("cam-develop: record-demo: {e}");
                     }
@@ -135,17 +171,26 @@ impl DemoRecorder {
                 self.next(Stage::Stock, now);
             }
             Stage::Stock if held => {
-                Self::run(state, "plan.auto");
+                match self.lettering {
+                    Some(d) => Self::plan_lettering(state, d),
+                    None => Self::run(state, "plan.auto"),
+                }
                 self.next(Stage::Plan, now);
             }
             // The card takes a frame to start and stays until it has faded.
-            Stage::Plan if (now - self.t0 > 0.5 && !app.plan_busy && !state.plan_requested) || timed_out => {
+            Stage::Plan if (now - self.t0 > if self.lettering.is_some() { HOLD_SECS } else { 0.5 } && !app.plan_busy && !state.plan_requested) || timed_out => {
                 Self::run(state, "plan.toolpaths");
                 self.next(Stage::Paths, now);
             }
             Stage::Paths if (now - self.t0 > 0.5 && !app.paths_busy && !state.paths_requested && held) || timed_out => {
                 eprintln!("cam-develop: record-demo: {}", state.status);
                 self.start_simulation(state);
+                if self.lettering.is_some() {
+                    // Close to the letters, without the frame round them.
+                    Self::run(state, "zoom.toolpath");
+                    state.cam_engine.selected_feature = None;
+                    state.cam_engine.selected_features.clear();
+                }
                 self.next(Stage::Sim, now);
             }
             Stage::Sim => {
@@ -176,7 +221,7 @@ impl DemoRecorder {
             .collect();
         let length: f64 = lengths.iter().map(|(_, l)| l).sum();
         let rotary = order.iter().filter_map(|t| state.cam.toolpaths.get(t)).any(|tp| tp.is_simultaneous());
-        self.sim_secs = if rotary { SIM_SECS_ROTARY } else { SIM_SECS };
+        self.sim_secs = if self.lettering.is_some() { SIM_SECS_LETTERING } else if rotary { SIM_SECS_ROTARY } else { SIM_SECS };
         let n = lengths.len() as f64;
         self.speeds = lengths
             .iter()
@@ -225,6 +270,11 @@ impl DemoRecorder {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
     }
+}
+
+/// A number ≥ 0 from the environment.
+fn number_from_env(name: &str) -> Option<f64> {
+    std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v >= 0.0)
 }
 
 /// The image at half size (2×2 average) as a binary PPM.
