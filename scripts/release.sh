@@ -11,9 +11,12 @@
 #   - HEAD is not the state of origin/main,
 #   - the AppImage was not built from HEAD, or its checksum does not match.
 #
-# The release holds the AppImage, its .sha256 and .zsync, and a copy under the
-# fixed name cam-develop-x86_64.AppImage (download link in the README). A
-# Windows ZIP of the same version is added when it lies next to them.
+# The release holds the AppImage, its .sha256 and .zsync, and two copies: one
+# named after the system it was built on, with its .sha256
+# (cam-develop-0.5.4-debian13-x86_64.AppImage), and one under the fixed name
+# cam-develop-x86_64.AppImage (download link in the README). The plain name
+# stays: the update search of every version out there asks for it. A Windows
+# ZIP of the same version is added when it lies next to them.
 # Needs gh, logged in.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,6 +37,16 @@ BUILD="$(find "$DIST" -maxdepth 1 -name "cam-develop-$SERIES.*-x86_64.AppImage" 
 [[ -n "$BUILD" ]] || fail "kein AppImage $SERIES.x unter $DIST (scripts/build-appimage.sh)."
 VERSION="$SERIES.$BUILD"
 APPIMAGE="cam-develop-$VERSION-x86_64.AppImage"
+
+# The system this machine builds on, as in debian13 or ubuntu24.04.
+build_system() {
+  local name
+  name="$(. /etc/os-release 2>/dev/null && printf '%s%s' "${ID:-}" "${VERSION_ID:-}")" || name=""
+  tr -cd 'a-z0-9.' <<<"$name"
+}
+SYSTEM="$(build_system)"
+[[ -n "$SYSTEM" ]] || fail "Bausystem unbekannt (/etc/os-release)."
+NAMED="cam-develop-$VERSION-$SYSTEM-x86_64.AppImage"
 
 check_number() {
   local published
@@ -65,11 +78,13 @@ FILES=("$DIST/$APPIMAGE" "$DIST/$APPIMAGE.sha256" "$DIST/$APPIMAGE.zsync")
 ZIP="$DIST/cam-develop-$VERSION-windows-x86_64.zip"
 [[ -s "$ZIP" && -s "$ZIP.sha256" ]] && FILES+=("$ZIP" "$ZIP.sha256")
 
-echo "v$VERSION geprüft: Commit ${HEAD_SHA:0:7}, höher als alle Releases auf GitHub."
+echo "v$VERSION geprüft: Commit ${HEAD_SHA:0:7}, höher als alle Releases auf GitHub, gebaut unter $SYSTEM."
 [[ "$NOTES" == --check ]] && exit 0
 
 cp -f "$DIST/$APPIMAGE" "$TMP/cam-develop-x86_64.AppImage"
-FILES+=("$TMP/cam-develop-x86_64.AppImage")
+cp -f "$DIST/$APPIMAGE" "$TMP/$NAMED"
+(cd "$TMP" && sha256sum "$NAMED" >"$NAMED.sha256")
+FILES+=("$TMP/$NAMED" "$TMP/$NAMED.sha256" "$TMP/cam-develop-x86_64.AppImage")
 # Once more right before publishing: another machine may have been faster.
 check_number
 gh release create "v$VERSION" --repo "$RELEASE_REPO" --latest --target "$HEAD_SHA" \
