@@ -42,7 +42,7 @@ pub(crate) const RAMP_SLOPE: f64 = 0.1;
 /// the ramp starts in air (absorbs height-field quantisation, e.g. tilted frames).
 pub(crate) const ENTRY_CLEARANCE_MM: f64 = 0.2;
 /// M36 — longest ramp pass along the first cut segment [mm].
-const RAMP_MAX_PASS_MM: f64 = 20.0;
+pub(crate) const RAMP_MAX_PASS_MM: f64 = 20.0;
 /// M36 — a ramp pass must be at least this share of the tool radius long;
 /// shorter back-and-forth "ramps" are plunges in disguise and not emitted.
 const RAMP_MIN_PASS_RADIUS_SHARE: f64 = 1.0;
@@ -437,6 +437,17 @@ impl PocketLinker {
     /// layer [mm] (see `ramp_down_along`).
     pub(crate) fn min_ramp_pass(&self) -> f64 {
         self.r_tool * RAMP_MIN_PASS_RADIUS_SHARE
+    }
+
+    /// Distance of `(x, y)` from the nearest cut of this layer.
+    pub(crate) fn distance_to_cuts(&self, x: f64, y: f64) -> f64 {
+        self.current
+            .iter()
+            .map(|&(a, c)| {
+                let q = closest_on_seg(a, c, (x, y));
+                (q.0 - x).hypot(q.1 - y)
+            })
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// A point of this layer's cuts from which `(x, y)` can be reached

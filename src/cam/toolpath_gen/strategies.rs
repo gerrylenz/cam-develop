@@ -23,7 +23,7 @@ fn largest_ring(rings: Vec<Vec<(f64, f64)>>) -> Vec<(f64, f64)> {
         })
         .unwrap_or_default()
 }
-use super::cam_region::{CamRegion, RegionOrigin, RegionUnknown, oriented};
+use super::cam_region::{CamRegion, RegionOrigin, RegionUnknown, Ring, oriented};
 use super::region::clip_hline_to_polygon;
 use super::{
     PathBuilder, ToolpathGenError, clearance, cut_depth, face_region_polygon,
@@ -1358,7 +1358,7 @@ fn clearing_region(job: &ToolpathJobSpec, frame: &super::CutFrame, origin: Regio
     // Neighbours are taken off within the stock only: it is known here.
     let stock = oriented(stock_region_polygon(job, frame).ok_or(RegionUnknown::NoStock)?, true);
     let target = match origin {
-        RegionOrigin::Face => ad::intersect(&[stock], &[oriented(super::keepout::face_outline(job, frame), true)]),
+        RegionOrigin::Face | RegionOrigin::Pocket => ad::intersect(&[stock], &[oriented(super::keepout::face_outline(job, frame), true)]),
         RegionOrigin::Stock => vec![stock],
     };
     Ok(region.without(&taken).parts_reaching(&target, tool_radius(job)))
@@ -1377,6 +1377,8 @@ fn region_with_room(job: &ToolpathJobSpec, frame: &super::CutFrame, origin: Regi
     let region = match origin {
         RegionOrigin::Face => face_clearing_region(job, frame)?,
         RegionOrigin::Stock => CamRegion::from_outline(super::region::offset_region(&stock, r), origin)?,
+        // Pockets have their own (`pocket_parts`), never room beside the stock.
+        RegionOrigin::Pocket => return Err(RegionUnknown::NoOutline),
     };
     // Not for „Nur Helix“, which never enters there.
     if job.lead_in == crate::cam::operations::LeadStrategy::Helix {
@@ -3492,215 +3494,48 @@ pub(crate) fn pocket_spiral_adaptive(
     let half_min = ((ox1 - ox0).min(oy1 - oy0) * 0.5).max(0.0);
     let inset_limit = (half_min - r_tool * 0.25).max(inset0);
 
-    let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
-    let mut prev_area = outer_area;
+    let mut levels: Vec<Vec<Ring>> = Vec::new();
     let mut inset = inset0;
-    for _ in 0..48 {
+    for k in 0..48 {
         if inset > inset_limit + 1e-9 {
             break;
         }
-        let comps = offset_closed_xy_inward_multi(&local, -inset);
-        if comps.is_empty() {
-            break;
-        }
-        // Multiple free components: take largest only — never invent a bridge.
-        let candidate = if comps.len() > 1 {
-            comps
-                .into_iter()
-                .max_by(|a, b| {
-                    polygon_abs_area(a)
-                        .partial_cmp(&polygon_abs_area(b))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .unwrap_or_default()
+        let mut rings = if k == 0 {
+            pocket_parts(&local, inset, r_tool)
         } else {
-            comps.into_iter().next().unwrap_or_default()
+            offset_closed_xy_inward_multi(&local, -inset)
         };
-        if candidate.len() < 4 {
-            break;
-        }
-        let area = polygon_abs_area(&candidate);
-        if area < 1e-3 || area > prev_area * 1.001 || area > outer_area * 1.001 {
-            break;
-        }
-        if !ring_inside_bounds(&candidate, ox0, ox1, oy0, oy1, 1e-3) {
-            break;
-        }
-        if candidate
-            .iter()
-            .any(|(x, y)| !x.is_finite() || !y.is_finite())
-        {
+        if rings.iter().flatten().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
             return Err(ToolpathGenError::InvalidGeometry);
         }
-        rings.push(candidate);
-        prev_area = area;
+        rings.retain(|r| {
+            let area = polygon_abs_area(r);
+            r.len() >= 4 && area >= 1e-3 && area <= outer_area * 1.001 && ring_inside_bounds(r, ox0, ox1, oy0, oy1, 1e-3)
+        });
+        if rings.is_empty() {
+            break;
+        }
+        levels.push(rings);
         inset += so;
     }
+    // A side lobe the ring around it clears already needs no rings.
+    let mut chains = ring_chains(&levels, &|r| r_tool <= so || !offset_closed_xy_inward_multi(r, so - r_tool).is_empty());
     // No silent Archimedes claim as adaptive spiral — fail closed to Archimedes only
     // as documented fallback when rings cannot be built.
-    if rings.is_empty() {
+    if chains.is_empty() {
         return pocket_spiral(job, b);
     }
-
-    // Rotate each ring so its start is near previous end (minimise link length).
-    // Moves between cuts go through [`PocketLinker`]: proven feed link through
-    // already-cleared space, else controlled retract out of the stock.
-    let mut linker = PocketLinker::new(job, retract, z_top, keepouts.clone());
-    let mut last_xy = (0.0_f64, 0.0_f64);
-    let mut any = false;
-    let mut rest_pieces = 0usize;
-
-    for z in pocket_layers(job, z_top, z_final, sd) {
-        linker.begin_layer(z);
-        let keepouts = pocket_layer_keepouts(job, &kh, z);
-        linker.set_keepouts(keepouts.clone());
-        let mut deferred: Vec<Vec<(f64, f64)>> = Vec::new();
-
-        // Inside out (accepted 2026-12-04): the layer starts on the innermost
-        // ring and works outward, each ring at the stepover — a full slot
-        // only on that first ring, the wall last (Sandvik / Harvey). Rings
-        // counter-clockwise: material outside = right of the way = climb
-        // with M3. Only when the innermost ring is free of keep-outs and long
-        // enough for the ramp entry; else the layer runs outside in as before.
-        let inside_out = rings.last().is_some_and(|inner| {
-            ring_pieces(inner, &keepouts).len() == 1
-                && inner.iter().all(|&(x, y)| !inside_keepout(x, y, &keepouts))
-                && 2.0 * closed_len(inner) >= linker.ramp_need(b) - 1e-9
-        });
-        let order: Vec<Vec<(f64, f64)>> = if inside_out {
-            rings
-                .iter()
-                .rev()
-                .map(|r| {
-                    let mut r = r.clone();
-                    if signed_area(&r) < 0.0 {
-                        r.reverse();
-                    }
-                    r
-                })
-                .collect()
-        } else {
-            rings.clone()
-        };
-
-        for ring_src in order.iter() {
-            let mut ring = rotate_ring_near(ring_src, last_xy);
-            // Drop closing duplicate for traversal; re-close by returning to start.
-            if ring.len() >= 2 {
-                let a = ring[0];
-                let b0 = *ring.last().unwrap();
-                if (a.0 - b0.0).hypot(a.1 - b0.1) < 1e-9 {
-                    ring.pop();
-                }
-            }
-            let Some(&(sx, sy)) = ring
-                .iter()
-                .find(|(x, y)| !inside_keepout(*x, *y, &keepouts))
-            else {
-                continue;
-            };
-            // Align start to first free point.
-            if let Some(idx) = ring
-                .iter()
-                .position(|&(x, y)| (x - sx).hypot(y - sy) < 1e-12)
-            {
-                ring.rotate_left(idx);
-            }
-
-            // The ring's free pieces between the keep-outs (the first starts
-            // at the ring start).
-            let pieces = ring_pieces(&ring, &keepouts);
-            for (pi, piece) in pieces.iter().enumerate() {
-                let (sx, sy) = piece[0];
-                // Adjacent ring / next layer at (nearly) the same XY: a genuine
-                // cutting move (the material in between belongs to this layer).
-                // Everything else is a link.
-                let near_cut = pi == 0
-                    && any
-                    && b.last_local().is_some_and(|p| {
-                        (p.x - sx).hypot(p.y - sy) <= so * 2.5
-                            && p.z >= z - 1e-9
-                            && p.z <= z + sd + 1e-9
-                    })
-                    && segment_hits_keepout(last_xy, (sx, sy), &keepouts).is_none()
-                    && !inside_keepout(sx, sy, &keepouts);
-                // M36: enter the layer by ramping along the piece (the first:
-                // the ring's free prefix, around the ring when it is whole).
-                let ramp_path: Vec<(f64, f64)> = if pi == 0 {
-                    // A whole ring free of keep-outs: as many laps as the
-                    // depth needs at the ramp slope (a helical ramp along the
-                    // ring, at most 20; accepted 2026-12-05); else two.
-                    let laps = if pieces.len() == 1 {
-                        let per = closed_len(&ring).max(1e-6);
-                        ((linker.ramp_need(b) / per).ceil() as usize + 1).clamp(2, 20)
-                    } else {
-                        2
-                    };
-                    let mut prefix: Vec<(f64, f64)> = Vec::new();
-                    for &(x, y) in ring.iter().cycle().take(ring.len() * laps + 1) {
-                        if inside_keepout(x, y, &keepouts)
-                            || prefix
-                                .last()
-                                .is_some_and(|&l| segment_hits_keepout(l, (x, y), &keepouts).is_some())
-                        {
-                            break;
-                        }
-                        prefix.push((x, y));
-                    }
-                    prefix
-                } else {
-                    piece.clone()
-                };
-                // Too short for a ramp along it or back and forth on its first
-                // segment (between two islands' keep-outs): cut at
-                // the end of the layer, entered sideways from its cleared area
-                // (accepted 2026-12-04).
-                let first_seg = piece.get(1).map_or(0.0, |q| (q.0 - sx).hypot(q.1 - sy));
-                if !near_cut
-                    && polyline_len(&ramp_path) < linker.ramp_need(b) - 1e-9
-                    && first_seg < linker.min_ramp_pass() - 1e-9
-                {
-                    deferred.push(piece.clone());
-                    continue;
-                }
-                if near_cut {
-                    let p = b.last_local().unwrap_or(DVec3::new(sx, sy, z));
-                    if (p.z - z).abs() < 1e-9 {
-                        linker.cut_to(b, sx, sy);
-                    } else {
-                        // M36: next layer at (nearly) the same XY — move over at the
-                        // cleared previous level, then ramp into the new layer.
-                        b.push_local_role(DVec3::new(sx, sy, p.z), MotionType::Feed, MoveRole::Link);
-                        linker.enter_layer_here(b, p.z);
-                    }
-                } else {
-                    linker.move_to_cut_start(b, job, sx, sy);
-                }
-                linker.ramp_along_pending(b, &ramp_path);
-                for &(x, y) in piece.iter().skip(1) {
-                    linker.cut_to(b, x, y);
-                }
-                last_xy = *piece.last().unwrap_or(&(sx, sy));
-                any = true;
-            }
-        }
-        // Short pieces: sideways from this layer's cuts (radial engagement ≤
-        // stepover), else they stay as rest material.
-        for piece in deferred.drain(..) {
-            let fwd = linker.side_entry_point(piece[0].0, piece[0].1, so).map(|p| (p, false));
-            let end = *piece.last().unwrap_or(&piece[0]);
-            let Some((p, rev)) = fwd.or_else(|| linker.side_entry_point(end.0, end.1, so).map(|p| (p, true))) else {
-                rest_pieces += 1;
-                continue;
-            };
-            let pts: Vec<(f64, f64)> = if rev { piece.iter().rev().copied().collect() } else { piece };
-            linker.enter_sideways(b, job, p, pts[0].0, pts[0].1);
-            for &(x, y) in pts.iter().skip(1) {
-                linker.cut_to(b, x, y);
-            }
-            last_xy = *pts.last().unwrap_or(&pts[0]);
-            any = true;
-        }
+    // The part with the most rings as ever; every other part of the pocket,
+    // and every lobe behind a neck, only where the tool gets in for sure.
+    let main = chains.remove(0);
+    let run = SpiralRun { retract, z_top, z_final, sd, so, kh, keepouts };
+    let (mut any, _, mut rest_pieces) = run.chain(job, b, &main, false);
+    for part in &chains {
+        let (fed, _, rest) = run.chain(job, b, part, true);
+        any |= fed;
+        // Not a part an island fills.
+        let open = part.rings[0].iter().any(|&(x, y)| !inside_keepout(x, y, &run.keepouts));
+        rest_pieces += rest + usize::from(!fed && open);
     }
     if !any {
         return pocket_spiral(job, b);
@@ -3708,8 +3543,350 @@ pub(crate) fn pocket_spiral_adaptive(
     if rest_pieces > 0 {
         b.notes.push(t!("toolpath_gen.rest_pieces_skipped", n = rest_pieces));
     }
-    linker.retract_out(b, job);
     Ok(())
+}
+
+/// The parts of a pocket for tool centres `inset` off its outline, largest
+/// first: a neck narrower than the tool splits it. A part that clears
+/// nothing the larger ones leave is none. Rings closed, turning as `local`.
+fn pocket_parts(local: &[(f64, f64)], inset: f64, r_tool: f64) -> Vec<Ring> {
+    let cw = signed_area(local) < 0.0;
+    CamRegion::from_outlines(offset_closed_xy_inward_multi(local, -inset), RegionOrigin::Pocket)
+        .parts_reaching(&[oriented(local.to_vec(), true)], r_tool)
+        .parts
+        .into_iter()
+        .map(|p| {
+            let mut ring = p.outer;
+            if cw {
+                ring.reverse();
+            }
+            ring.push(ring[0]);
+            ring
+        })
+        .collect()
+}
+
+/// Rings inside one another, outermost first, and the lobes beside them
+/// where the pocket splits.
+struct RingChain {
+    rings: Vec<Ring>,
+    sides: Vec<RingChain>,
+}
+
+/// The rings of successive insets as chains, one per ring of the first
+/// level, the one with the most rings (then the largest) first. A chain goes
+/// on with the lobe that has the most rings; the others are its `sides`
+/// when they are `wanted`.
+fn ring_chains(levels: &[Vec<Ring>], wanted: &dyn Fn(&Ring) -> bool) -> Vec<RingChain> {
+    fn build(levels: &[Vec<Ring>], ring: &Ring, wanted: &dyn Fn(&Ring) -> bool) -> RingChain {
+        let mut out = RingChain { rings: vec![ring.clone()], sides: Vec::new() };
+        if let Some((next, rest)) = levels.split_first() {
+            let inner = next.iter().filter(|r| r.first().is_some_and(|q| super::region::point_in_poly(q.0, q.1, ring)));
+            let mut lobes: Vec<RingChain> = inner.map(|r| build(rest, r, wanted)).collect();
+            sort_chains(&mut lobes);
+            let mut lobes = lobes.into_iter();
+            if let Some(main) = lobes.next() {
+                out.rings.extend(main.rings);
+                out.sides.extend(main.sides);
+            }
+            out.sides.extend(lobes.filter(|c| wanted(&c.rings[0])));
+        }
+        out
+    }
+    fn sort_chains(c: &mut [RingChain]) {
+        c.sort_by(|a, b| {
+            b.rings.len().cmp(&a.rings.len()).then(polygon_abs_area(&b.rings[0]).total_cmp(&polygon_abs_area(&a.rings[0])))
+        });
+    }
+    let Some((first, rest)) = levels.split_first() else { return Vec::new() };
+    let mut out: Vec<RingChain> = first.iter().map(|r| build(rest, r, wanted)).collect();
+    sort_chains(&mut out);
+    out
+}
+
+/// Whether a ramp or helix along the closed ring `pts` gets one stepdown deep
+/// for sure: the helix Ø of the tool, and the length the entry guard asks for
+/// ([`MAX_ENTRY_SLOPE`]).
+fn ring_has_entry_room(job: &ToolpathJobSpec, pts: &[(f64, f64)]) -> bool {
+    let (x0, x1, y0, y1) = poly_xy_bounds(pts);
+    let (w, h) = (x1 - x0, y1 - y0);
+    let room = w.min(h).max(0.5 * w.max(h));
+    room >= min_entry_run(job) && room >= 1.02 * 2.0 * crate::cam::entry_calc::min_helix_path_r(&job.tool)
+}
+
+/// Shortest straight run on which a ramp gets one stepdown deep for sure [mm].
+fn min_entry_run(job: &ToolpathJobSpec) -> f64 {
+    (1.1 * stepdown(job) / crate::cam::engagement_guard::MAX_ENTRY_SLOPE).max(tool_radius(job))
+}
+
+/// What the chains of one spiral pocket have in common.
+struct SpiralRun {
+    retract: f64,
+    z_top: f64,
+    z_final: f64,
+    sd: f64,
+    so: f64,
+    kh: Vec<(KeepOut, f64)>,
+    keepouts: Vec<KeepOut>,
+}
+
+impl SpiralRun {
+    /// Clears one chain of rings, its side lobes before it: their material is
+    /// gone when the common rings around them come. `strict`: only entries that
+    /// fit for sure (a further part must not cost the pocket its path); a lobe
+    /// without one is cut sideways from the ring around it, layer by layer.
+    /// Returns whether anything was cut, the rings of the lobes that were not,
+    /// and the pieces left as rest material.
+    fn chain(&self, job: &ToolpathJobSpec, b: &mut PathBuilder, chain: &RingChain, strict: bool) -> (bool, Vec<Vec<Ring>>, usize) {
+        let Self { retract, z_top, z_final, sd, so, .. } = *self;
+        let (kh, keepouts, rings) = (&self.kh, &self.keepouts, &chain.rings);
+        let mut lobes: Vec<Vec<Ring>> = Vec::new();
+        let mut lobe_rest = 0usize;
+        for side in &chain.sides {
+            let (fed, open, rest) = self.chain(job, b, side, true);
+            lobe_rest += rest;
+            if !fed {
+                lobes.push(side.rings.clone());
+            }
+            lobes.extend(open);
+        }
+        let mut lobe_left = vec![false; lobes.len()];
+
+        // Rotate each ring so its start is near previous end (minimise link length).
+        // Moves between cuts go through [`PocketLinker`]: proven feed link through
+        // already-cleared space, else controlled retract out of the stock.
+        let mut linker = PocketLinker::new(job, retract, z_top, keepouts.clone());
+        let mut last_xy = (0.0_f64, 0.0_f64);
+        let mut any = false;
+        let mut rest_pieces = 0usize;
+
+        for z in pocket_layers(job, z_top, z_final, sd) {
+            linker.begin_layer(z);
+            let mut layer_fed = false;
+            let keepouts = pocket_layer_keepouts(job, kh, z);
+            linker.set_keepouts(keepouts.clone());
+            let mut deferred: Vec<Vec<(f64, f64)>> = Vec::new();
+            let mut sideways: Vec<(Option<usize>, Vec<(f64, f64)>)> = Vec::new();
+
+            // Inside out (accepted 2026-12-04): the layer starts on the innermost
+            // ring and works outward, each ring at the stepover — a full slot
+            // only on that first ring, the wall last (Sandvik / Harvey). Rings
+            // counter-clockwise: material outside = right of the way = climb
+            // with M3. Only when the innermost ring is free of keep-outs and long
+            // enough for the ramp entry; else the layer runs outside in as before.
+            let inside_out = rings.last().is_some_and(|inner| {
+                ring_pieces(inner, &keepouts).len() == 1
+                    && inner.iter().all(|&(x, y)| !inside_keepout(x, y, &keepouts))
+                    && 2.0 * closed_len(inner) >= linker.ramp_need(b) - 1e-9
+                    && (!strict || ring_has_entry_room(job, inner))
+            });
+            let order: Vec<Vec<(f64, f64)>> = if inside_out {
+                rings
+                    .iter()
+                    .rev()
+                    .map(|r| {
+                        let mut r = r.clone();
+                        if signed_area(&r) < 0.0 {
+                            r.reverse();
+                        }
+                        r
+                    })
+                    .collect()
+            } else {
+                rings.clone()
+            };
+
+            for ring_src in order.iter() {
+                let mut ring = rotate_ring_near(ring_src, last_xy);
+                // Drop closing duplicate for traversal; re-close by returning to start.
+                if ring.len() >= 2 {
+                    let a = ring[0];
+                    let b0 = *ring.last().unwrap();
+                    if (a.0 - b0.0).hypot(a.1 - b0.1) < 1e-9 {
+                        ring.pop();
+                    }
+                }
+                let Some(&(sx, sy)) = ring
+                    .iter()
+                    .find(|(x, y)| !inside_keepout(*x, *y, &keepouts))
+                else {
+                    continue;
+                };
+                // Align start to first free point.
+                if let Some(idx) = ring
+                    .iter()
+                    .position(|&(x, y)| (x - sx).hypot(y - sy) < 1e-12)
+                {
+                    ring.rotate_left(idx);
+                }
+
+                // The ring's free pieces between the keep-outs (the first starts
+                // at the ring start).
+                let pieces = ring_pieces(&ring, &keepouts);
+                for (pi, piece) in pieces.iter().enumerate() {
+                    let (sx, sy) = piece[0];
+                    // Adjacent ring / next layer at (nearly) the same XY: a genuine
+                    // cutting move (the material in between belongs to this layer).
+                    // Everything else is a link.
+                    let near_cut = pi == 0
+                        && any
+                        && b.last_local().is_some_and(|p| {
+                            (p.x - sx).hypot(p.y - sy) <= so * 2.5
+                                && p.z >= z - 1e-9
+                                && p.z <= z + sd + 1e-9
+                        })
+                        && segment_hits_keepout(last_xy, (sx, sy), &keepouts).is_none()
+                        && !inside_keepout(sx, sy, &keepouts);
+                    // M36: enter the layer by ramping along the piece (the first:
+                    // the ring's free prefix, around the ring when it is whole).
+                    let ramp_path: Vec<(f64, f64)> = if pi == 0 {
+                        // A whole ring free of keep-outs: as many laps as the
+                        // depth needs at the ramp slope (a helical ramp along the
+                        // ring, at most 20; accepted 2026-12-05); else two.
+                        let laps = if pieces.len() == 1 {
+                            let per = closed_len(&ring).max(1e-6);
+                            ((linker.ramp_need(b) / per).ceil() as usize + 1).clamp(2, 20)
+                        } else {
+                            2
+                        };
+                        let mut prefix: Vec<(f64, f64)> = Vec::new();
+                        for &(x, y) in ring.iter().cycle().take(ring.len() * laps + 1) {
+                            if inside_keepout(x, y, &keepouts)
+                                || prefix
+                                    .last()
+                                    .is_some_and(|&l| segment_hits_keepout(l, (x, y), &keepouts).is_some())
+                            {
+                                break;
+                            }
+                            prefix.push((x, y));
+                        }
+                        prefix
+                    } else {
+                        piece.clone()
+                    };
+                    // Too short for a ramp along it or back and forth on its first
+                    // segment (between two islands' keep-outs): cut at
+                    // the end of the layer, entered sideways from its cleared area
+                    // (accepted 2026-12-04).
+                    let first_seg = piece.get(1).map_or(0.0, |q| (q.0 - sx).hypot(q.1 - sy));
+                    if !near_cut
+                        && polyline_len(&ramp_path) < linker.ramp_need(b) - 1e-9
+                        && first_seg < linker.min_ramp_pass() - 1e-9
+                    {
+                        deferred.push(piece.clone());
+                        continue;
+                    }
+                    let at_layer = near_cut && b.last_local().is_some_and(|p| (p.z - z).abs() < 1e-9);
+                    if strict && !at_layer && !(pieces.len() == 1 && ring_has_entry_room(job, &ring)) {
+                        sideways.push((None, piece.clone()));
+                        continue;
+                    }
+                    layer_fed = true;
+                    if near_cut {
+                        let p = b.last_local().unwrap_or(DVec3::new(sx, sy, z));
+                        if (p.z - z).abs() < 1e-9 {
+                            linker.cut_to(b, sx, sy);
+                        } else {
+                            // M36: next layer at (nearly) the same XY — move over at the
+                            // cleared previous level, then ramp into the new layer.
+                            b.push_local_role(DVec3::new(sx, sy, p.z), MotionType::Feed, MoveRole::Link);
+                            linker.enter_layer_here(b, p.z);
+                        }
+                    } else {
+                        linker.move_to_cut_start(b, job, sx, sy);
+                    }
+                    linker.ramp_along_pending(b, &ramp_path);
+                    for &(x, y) in piece.iter().skip(1) {
+                        linker.cut_to(b, x, y);
+                    }
+                    last_xy = *piece.last().unwrap_or(&(sx, sy));
+                    any = true;
+                }
+            }
+            // Short pieces: sideways from this layer's cuts (radial engagement ≤
+            // stepover), else they stay as rest material.
+            for piece in deferred.drain(..) {
+                let fwd = linker.side_entry_point(piece[0].0, piece[0].1, so).map(|p| (p, false));
+                let end = *piece.last().unwrap_or(&piece[0]);
+                let Some((p, rev)) = fwd.or_else(|| linker.side_entry_point(end.0, end.1, so).map(|p| (p, true))) else {
+                    rest_pieces += 1;
+                    continue;
+                };
+                let pts: Vec<(f64, f64)> = if rev { piece.iter().rev().copied().collect() } else { piece };
+                linker.enter_sideways(b, job, p, pts[0].0, pts[0].1);
+                for &(x, y) in pts.iter().skip(1) {
+                    linker.cut_to(b, x, y);
+                }
+                last_xy = *pts.last().unwrap_or(&pts[0]);
+                any = true;
+                layer_fed = true;
+            }
+            if !layer_fed && strict {
+                // Nothing cut here: the layers below have no way in either.
+                break;
+            }
+            // Lobes and pieces without an entry of their own: sideways, from the
+            // ring around them inwards, as long as one is in reach.
+            for (k, lobe) in lobes.iter().enumerate() {
+                for ring in lobe {
+                    let mut ring = oriented(ring.clone(), true);
+                    let Some(free) = ring.iter().position(|&(x, y)| !inside_keepout(x, y, &keepouts)) else { continue };
+                    ring.rotate_left(free);
+                    sideways.extend(ring_pieces(&ring, &keepouts).into_iter().map(|p| (Some(k), p)));
+                }
+            }
+            loop {
+                let before = sideways.len();
+                sideways.retain(|(_, piece)| {
+                    let reach = so + SIDE_ENTRY_TOL_MM;
+                    let Some((at, p)) = (0..piece.len()).find_map(|i| linker.side_entry_point(piece[i].0, piece[i].1, reach).map(|p| (i, p))) else {
+                        return true;
+                    };
+                    let pts = piece_from(piece, at);
+                    linker.enter_sideways(b, job, p, pts[0].0, pts[0].1);
+                    for &(x, y) in pts.iter().skip(1) {
+                        linker.cut_to(b, x, y);
+                    }
+                    last_xy = pts[pts.len() - 1];
+                    false
+                });
+                if sideways.is_empty() || sideways.len() == before {
+                    break;
+                }
+            }
+            for (lobe, _) in &sideways {
+                match lobe {
+                    Some(k) => lobe_left[*k] = true,
+                    None => rest_pieces += 1,
+                }
+            }
+        }
+        if !any {
+            return (false, lobes, 0);
+        }
+        linker.retract_out(b, job);
+        (true, Vec::new(), rest_pieces + lobe_rest + lobe_left.iter().filter(|&&l| l).count())
+    }
+}
+
+/// A lobe's ring lies one stepover off the ring around it, up to the
+/// rounding of the polygon offsets [mm].
+const SIDE_ENTRY_TOL_MM: f64 = 0.01;
+
+/// All of `piece` cut from its point `at` on: round a closed one, else on to
+/// its end and back over the whole of it.
+fn piece_from(piece: &[(f64, f64)], at: usize) -> Vec<(f64, f64)> {
+    let n = piece.len();
+    if at == 0 || n < 2 {
+        return piece.to_vec();
+    }
+    if piece[0] == piece[n - 1] {
+        return piece[at..].iter().chain(&piece[1..=at]).copied().collect();
+    }
+    if at == n - 1 {
+        return piece.iter().rev().copied().collect();
+    }
+    piece[at..].iter().chain(piece[..n - 1].iter().rev()).copied().collect()
 }
 
 /// Free pieces of a closed ring between keep-outs (ring start first, as the
@@ -3943,6 +4120,11 @@ pub(crate) fn pocket_layers(job: &ToolpathJobSpec, z_top: f64, z_final: f64, sd:
     out
 }
 
+/// Farthest the points of `run` get from its start [mm].
+fn run_reach(run: &[(f64, f64)]) -> f64 {
+    run.iter().map(|q| (q.0 - run[0].0).hypot(q.1 - run[0].1)).fold(0.0, f64::max)
+}
+
 /// Wall finishing of a pocket: `job.finish.wall_passes` rings along the
 /// outer wall, each `wall_step` closer, the last on the wall (tool radius
 /// off it); in layers of at most the stepdown, climb milling
@@ -3972,29 +4154,39 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
     let r = tool_radius(job);
     // Exact keep-outs (tool radius off the island) with their heights.
     let kh = super::keepout::keepouts_xy_heights(job, b);
+    // The rings of every pass, outermost (on the wall) first; a neck may
+    // split them.
+    let mut levels: Vec<Vec<Ring>> = Vec::new();
+    for k in 0..passes {
+        let inset = r + k as f64 * step;
+        let mut rings = if k == 0 { pocket_parts(&local, inset, r) } else { offset_closed_xy_inward_multi(&local, -inset) };
+        rings.retain(|ring| ring.len() >= 4);
+        if rings.is_empty() {
+            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.tool_not_fit_wall").into()));
+        }
+        levels.push(rings);
+    }
+    // The first part as ever; a further one only where all passes fit and the
+    // tool gets in for sure, as in the clearing. Lobes behind a neck run
+    // before the rings they have in common with the rest.
+    let mut wall_rings: Vec<(Vec<Ring>, bool)> = Vec::new();
     // Tool-centre region of the pocket: island rings stay inside it.
-    let centre_region = offset_closed_xy_inward_multi(&local, -r)
-        .into_iter()
-        .max_by(|a, c| polygon_abs_area(a).total_cmp(&polygon_abs_area(c)))
-        .unwrap_or_default();
-    // Rings from the outermost allowance left to the wall itself.
-    let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
-    for k in 1..=passes {
-        let rem = (passes - k) as f64 * step;
-        let comps = offset_closed_xy_inward_multi(&local, -(r + rem));
-        let Some(mut ring) = comps.into_iter().max_by(|a, c| polygon_abs_area(a).total_cmp(&polygon_abs_area(c))) else {
-            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.tool_not_fit_wall").into()));
-        };
-        if ring.len() > 1 && ring.first() == ring.last() {
-            ring.pop();
+    let mut centre_region: Vec<Ring> = Vec::new();
+    fn lobes_first(chain: RingChain, strict: bool, job: &ToolpathJobSpec, out: &mut Vec<(Vec<Ring>, bool)>) {
+        for side in chain.sides {
+            lobes_first(side, true, job, out);
         }
-        if ring.len() < 3 {
-            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.tool_not_fit_wall").into()));
+        let rings: Vec<Ring> = chain.rings.into_iter().rev().map(|r| oriented(r, true)).collect();
+        if !strict || ring_has_entry_room(job, &rings[0]) {
+            out.push((rings, strict));
         }
-        if signed_area(&ring) < 0.0 {
-            ring.reverse();
+    }
+    for (k, chain) in ring_chains(&levels, &|_| true).into_iter().enumerate() {
+        if k > 0 && (chain.rings.len() < passes as usize || !ring_has_entry_room(job, &chain.rings[chain.rings.len() - 1])) {
+            continue;
         }
-        rings.push(ring);
+        centre_region.push(chain.rings[0].clone());
+        lobes_first(chain, k > 0, job, &mut wall_rings);
     }
     let (z_top, z_final) = floor_origin_axial_range(job, b);
     let retract = floor_origin_retract(job, b);
@@ -4044,22 +4236,22 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
     // its top (as the clearing: plus the floor allowance).
     let allow = job.floor_allowance.max(0.0);
     let chord = (stepover(job) * 0.5).max(0.5);
-    let mut groups: Vec<(Vec<Vec<(f64, f64)>>, Option<f64>)> = vec![(rings, None)];
+    let mut groups: Vec<(Vec<Ring>, Option<f64>, bool)> = wall_rings.into_iter().map(|(rings, strict)| (rings, None, strict)).collect();
     for (ko, h) in &kh {
         let island: Vec<Vec<(f64, f64)>> = (1..=passes)
             .map(|k| island_ring(ko, (passes - k) as f64 * step + ISLAND_CONTOUR_EPS_MM, chord))
             .filter(|ring| ring.len() >= 3)
             .collect();
         if !island.is_empty() {
-            groups.push((island, Some(*h)));
+            groups.push((island, Some(*h), false));
         }
     }
     let in_centre_region = |q: (f64, f64)| {
-        centre_region.len() < 3
-            || super::region::point_in_poly(q.0, q.1, &centre_region)
-            || super::poly_offset::dist_point_to_poly_boundary(q.0, q.1, &centre_region) <= 1e-6
+        centre_region.iter().any(|r| {
+            super::region::point_in_poly(q.0, q.1, r) || super::poly_offset::dist_point_to_poly_boundary(q.0, q.1, r) <= 1e-6
+        })
     };
-    for (rings, top) in groups {
+    for (rings, top, strict) in groups {
         let is_island = top.is_some();
         // `true` while the tool stands on the current layer at the last ring.
         let mut at_layer = false;
@@ -4117,7 +4309,7 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
                         }
                         run.push(loop_xy[i + 1]);
                     }
-                    if (!seg_ok(i) || t == n) && run.len() >= 2 {
+                    if (!seg_ok(i) || t == n) && run.len() >= 2 && (!strict || run_reach(&run) >= min_entry_run(job)) {
                         enter(b, &run, z_prev, z)?;
                         for &(x, y) in run.iter().skip(1) {
                             b.feed_local(DVec3::new(x, y, z));
@@ -4196,271 +4388,54 @@ fn pocket_clear_area(
         return Err(ToolpathGenError::InvalidGeometry);
     }
 
-    let (x0, x1, y0, y1) = pocket_clear_bounds(job, b, inset);
     // Islands block only the layers below their top (accepted 2026-12-04);
     // the clearing keeps the wall allowance off them.
     let kh = pocket_clearing_keepouts(job, b);
-    let keepouts: Vec<KeepOut> = kh.iter().map(|(k, _)| k.clone()).collect();
-    // Offset outer wire in CutFrame XY — clip feeds to the real pocket, not AABB.
-    let region = pocket_clear_region(job, b, inset);
-
-    if x1 <= x0 + 1e-6 || y1 <= y0 + 1e-6 {
-        if inside_keepout(0.0, 0.0, &keepouts) {
-            return Err(ToolpathGenError::InvalidGeometry);
-        }
-        b.rapid_local(DVec3::new(0.0, 0.0, retract));
-        for z in pocket_layers(job, z_top, z_final, sd) {
-            b.feed_local(DVec3::new(0.0, 0.0, z));
-        }
-        return Ok(());
+    // The parts of the outline for the tool centre, largest first — feeds are
+    // clipped to the real pocket, not its box. Sizes typed without an
+    // outline: the box itself.
+    let mut parts: Vec<(Ring, (f64, f64, f64, f64))> = Vec::new();
+    if job.feature.boundary_polyline.len() >= 3 {
+        let local: Vec<(f64, f64)> = job.feature.boundary_polyline.iter().map(|p| b.frame.local_xy(*p)).collect();
+        parts = pocket_parts(&local, inset, r)
+            .into_iter()
+            .map(|ring| {
+                let bounds = poly_xy_bounds(&ring);
+                (ring, bounds)
+            })
+            .filter(|(_, (x0, x1, y0, y1))| *x1 > x0 + 1e-3 && *y1 > y0 + 1e-3)
+            .collect();
     }
-
-    let mut linker = PocketLinker::new(job, retract, z_top, keepouts.clone());
+    if parts.is_empty() {
+        let (hx, hy) = half_extents(job, &b.frame);
+        let (x0, x1, y0, y1) = (-hx + inset, hx - inset, -hy + inset, hy - inset);
+        if x1 <= x0 + 1e-6 || y1 <= y0 + 1e-6 {
+            if kh.iter().any(|(k, _)| inside_keepout(0.0, 0.0, std::slice::from_ref(k))) {
+                return Err(ToolpathGenError::InvalidGeometry);
+            }
+            b.rapid_local(DVec3::new(0.0, 0.0, retract));
+            for z in pocket_layers(job, z_top, z_final, sd) {
+                b.feed_local(DVec3::new(0.0, 0.0, z));
+            }
+            return Ok(());
+        }
+        // The box of an outline the tool does not fit into is not the pocket.
+        if job.feature.boundary_polyline.len() >= 3 {
+            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.tool_not_fit_wall").into()));
+        }
+        parts.push((Ring::new(), (x0, x1, y0, y1)));
+    }
+    let entries = outside_entries(job, b);
+    let run = RowsRun { retract, z_top, z_final, sd, so, kh, entries, parts };
     let mut any_feed = false;
     let mut rest_segments = 0usize;
-    let entries = outside_entries(job, b);
     let mut outside_layers = 0usize;
-    for z in pocket_layers(job, z_top, z_final, sd) {
-        linker.begin_layer(z);
-        let keepouts = pocket_layer_keepouts(job, &kh, z);
-        linker.set_keepouts(keepouts.clone());
-
-        // Collect this layer's zigzag segments (row order, alternating direction).
-        // The outermost rows lie exactly on an edge of the offset region; a
-        // scan line on a polygon edge clips to nothing, which dropped the first
-        // and last row (a stepover-wide band stayed at those walls). Nudge the
-        // scan range inside by ROW_EDGE_EPS_MM.
-        let (ry0, ry1) = if y1 - y0 > 2.0 * ROW_EDGE_EPS_MM {
-            (y0 + ROW_EDGE_EPS_MM, y1 - ROW_EDGE_EPS_MM)
-        } else {
-            (y0, y1)
-        };
-        let mut segments: Vec<(f64, f64, f64)> = Vec::new(); // (y, x_start, x_end)
-        let mut y = ry0;
-        let mut left_to_right = true;
-        while y <= ry1 + 1e-9 {
-            let (xa, xb) = if left_to_right { (x0, x1) } else { (x1, x0) };
-            let segs = if region.len() >= 3 {
-                clip_hline_to_region_and_keepouts(xa, xb, y, &region, &keepouts)
-            } else {
-                clip_hline_around_keepouts(xa, xb, y, &keepouts)
-            };
-            for (sx, ex) in segs {
-                segments.push((y, sx, ex));
-            }
-            left_to_right = !left_to_right;
-            if y >= ry1 - 1e-9 {
-                break;
-            }
-            y = (y + so).min(ry1);
-        }
-
-        // Phase 14.36.2: order segments nearest-first, preferring a genuine
-        // stepover cut (short, inside the region, off keep-outs). Rows split by
-        // an island are then finished side by side instead of retracting on
-        // every row.
-        let step_ok = |a: (f64, f64), c: (f64, f64)| {
-            (a.0 - c.0).hypot(a.1 - c.1) <= so * 2.5
-                && segment_inside_region(a, c, &region, (x0, x1, y0, y1))
-                && segment_hits_keepout(a, c, &keepouts).is_none()
-        };
-        // Two row ends on the same island keep-out circle: cut along the short
-        // arc just outside the circle instead of a chord through it.
-        let arc_link = |a: (f64, f64), c: (f64, f64)| -> Option<Vec<(f64, f64)>> {
-            for ko in &keepouts {
-                let KeepOut::Circle { cx, cy, r: rk } = *ko else {
-                    continue;
-                };
-                let (da, dc) = ((a.0 - cx).hypot(a.1 - cy), (c.0 - cx).hypot(c.1 - cy));
-                if (da - rk).abs() > 0.05 || (dc - rk).abs() > 0.05 {
-                    continue;
-                }
-                let rc = rk + ISLAND_CONTOUR_EPS_MM;
-                let a0 = (a.1 - cy).atan2(a.0 - cx);
-                let mut d = (c.1 - cy).atan2(c.0 - cx) - a0;
-                while d > std::f64::consts::PI {
-                    d -= std::f64::consts::TAU;
-                }
-                while d < -std::f64::consts::PI {
-                    d += std::f64::consts::TAU;
-                }
-                if (d.abs() * rc) > so * 4.0 {
-                    return None;
-                }
-                let n = ((d.abs() * rc / 0.5).ceil() as usize).max(2);
-                let mut pts = Vec::with_capacity(n + 1);
-                for i in 0..=n {
-                    let t = a0 + d * i as f64 / n as f64;
-                    pts.push((cx + rc * t.cos(), cy + rc * t.sin()));
-                }
-                let ok = pts.iter().all(|&q| {
-                    segment_inside_region(q, q, &region, (x0, x1, y0, y1))
-                        && !inside_keepout(q.0, q.1, &keepouts)
-                }) && pts
-                    .windows(2)
-                    .all(|w| segment_hits_keepout(w[0], w[1], &keepouts).is_none());
-                return ok.then_some(pts);
-            }
-            None
-        };
-        let mut done = vec![false; segments.len()];
-        let mut deferred: Vec<usize> = Vec::new();
-        let mut layer_feed = false;
-        // Entry from outside (accepted 2026-12-05): the layer starts beside
-        // the pocket — down through air, in along the corridor to the first
-        // point inside the region, across to the nearest row, to its nearer
-        // end; the rows follow from there.
-        if let Some((e, p, s, end)) = entries.iter().find_map(|en| {
-            let p = en.first_inside(&region, (x0, x1, y0, y1))?;
-            let (k, s) = segments
-                .iter()
-                .enumerate()
-                .map(|(k, &(sy, sx, ex))| (k, links_closest((sx, sy), (ex, sy), p)))
-                .filter(|(_, s)| segment_inside_region(p, *s, &region, (x0, x1, y0, y1))
-                    && segment_hits_keepout(p, *s, &keepouts).is_none())
-                .min_by(|a, b| {
-                    let da = (a.1.0 - p.0).hypot(a.1.1 - p.1);
-                    let db = (b.1.0 - p.0).hypot(b.1.1 - p.1);
-                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-                })?;
-            let (sy, sx, ex) = segments[k];
-            let end = if (sx - s.0).abs() <= (ex - s.0).abs() { (sx, sy) } else { (ex, sy) };
-            Some((en.e, p, s, end))
-        }) {
-            linker.enter_from_outside(b, job, e, p);
-            linker.cut_to(b, s.0, s.1);
-            linker.cut_to(b, end.0, end.1);
-            layer_feed = true;
-            any_feed = true;
-            outside_layers += 1;
-        }
-        for _ in 0..segments.len() {
-            let cur = b
-                .last_local()
-                .filter(|p| (p.z - z).abs() < 1e-9 && layer_feed);
-            // (index, reversed, is_step, distance, arc)
-            let mut best: Option<(usize, bool, bool, f64, Option<Vec<(f64, f64)>>)> = None;
-            for (k, &(sy, sx, ex)) in segments.iter().enumerate() {
-                if done[k] {
-                    continue;
-                }
-                for rev in [false, true] {
-                    let start = if rev { (ex, sy) } else { (sx, sy) };
-                    let (d, step, arc) = match cur {
-                        Some(p) => {
-                            let d = (p.x - start.0).hypot(p.y - start.1);
-                            if step_ok((p.x, p.y), start) {
-                                (d, true, None)
-                            } else if let Some(arc) = arc_link((p.x, p.y), start) {
-                                let len: f64 = arc
-                                    .windows(2)
-                                    .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
-                                    .sum();
-                                (len, true, Some(arc))
-                            } else {
-                                (d, false, None)
-                            }
-                        }
-                        // Layer start: keep the row order (first segment first).
-                        None => (k as f64 + if rev { 0.5 } else { 0.0 }, false, None),
-                    };
-                    let better = match &best {
-                        None => true,
-                        Some((_, _, bs, bd, _)) => (step && !bs) || (step == *bs && d < bd - 1e-9),
-                    };
-                    if better {
-                        best = Some((k, rev, step, d, arc));
-                    }
-                }
-            }
-            let Some((k, rev, step, _, arc)) = best else {
-                break;
-            };
-            done[k] = true;
-            // Too short to ramp into (between islands' keep-outs): at the end
-            // of the layer, entered sideways (accepted 2026-12-04).
-            if !step && (segments[k].2 - segments[k].1).abs() < linker.min_ramp_pass() - 1e-9 {
-                deferred.push(k);
-                continue;
-            }
-            let (sy, sx0, ex0) = segments[k];
-            let (sx, ex) = if rev { (ex0, sx0) } else { (sx0, ex0) };
-            if step {
-                for q in arc.iter().flatten() {
-                    linker.cut_to(b, q.0, q.1);
-                }
-                linker.cut_to(b, sx, sy);
-            } else {
-                linker.move_to_cut_start(b, job, sx, sy);
-            }
-            layer_feed = true;
-            any_feed = true;
-            linker.cut_to(b, ex, sy);
-        }
-        // Short segments: sideways from this layer's cuts (radial engagement
-        // ≤ stepover), else they stay as rest material.
-        for k in deferred {
-            let (sy, sx, ex) = segments[k];
-            let entry = linker
-                .side_entry_point(sx, sy, so)
-                .map(|p| (p, sx, ex))
-                .or_else(|| linker.side_entry_point(ex, sy, so).map(|p| (p, ex, sx)));
-            let Some((p, a, c)) = entry else {
-                rest_segments += 1;
-                continue;
-            };
-            linker.enter_sideways(b, job, p, a, sy);
-            linker.cut_to(b, c, sy);
-            any_feed = true;
-        }
-
-        // Phase 14.36.2: contour pass around circular islands (tool centre just
-        // outside the keep-out circle) removes the cusps the zigzag leaves
-        // between rows at the island; the safety margin stays untouched.
-        // Polygon islands (W1.3 footprints, accepted 2026-12-04): along the
-        // grown outline, just outside it.
-        let island_rings: Vec<Vec<(f64, f64)>> = keepouts
-            .iter()
-            .flat_map(|ko| match ko {
-                KeepOut::Circle { cx, cy, r: rk } => {
-                    let rc = rk + ISLAND_CONTOUR_EPS_MM;
-                    let n = ((std::f64::consts::TAU * rc / (so * 0.5).max(0.5)).ceil() as usize)
-                        .clamp(24, 720)
-                        .max(super::circle_steps(rc, std::f64::consts::TAU, 24));
-                    vec![(0..=n)
-                        .map(|i| {
-                            let a = std::f64::consts::TAU * i as f64 / n as f64;
-                            (cx + rc * a.cos(), cy + rc * a.sin())
-                        })
-                        .collect()]
-                }
-                KeepOut::Polygon { pts } => super::poly_offset::offset_closed_xy_multi(pts, ISLAND_CONTOUR_EPS_MM)
-                    .into_iter()
-                    .filter(|r| r.len() >= 3)
-                    .map(|r| densify_closed(&r, (so * 0.5).max(0.5)))
-                    .collect(),
-            })
-            .collect();
-        for pts in island_rings {
-            let ok = |q: (f64, f64)| {
-                segment_inside_region(q, q, &region, (x0, x1, y0, y1))
-                    && !inside_keepout(q.0, q.1, &keepouts)
-            };
-            let mut run_open = false;
-            for w in pts.windows(2) {
-                let (a, c) = (w[0], w[1]);
-                if !ok(a) || !ok(c) || segment_hits_keepout(a, c, &keepouts).is_some() {
-                    run_open = false;
-                    continue;
-                }
-                if !run_open {
-                    linker.move_to_cut_start(b, job, a.0, a.1);
-                    run_open = true;
-                }
-                linker.cut_to(b, c.0, c.1);
-                any_feed = true;
-            }
-        }
+    for part in 0..run.parts.len() {
+        let (fed, rest, outside) = run.part(job, b, part);
+        any_feed |= fed;
+        // A further part the tool does not get into stays as rest material.
+        rest_segments += if fed || part == 0 { rest } else { rest.min(1) };
+        outside_layers += outside;
     }
     if !any_feed {
         b.rapid_local(DVec3::new(0.0, 0.0, retract));
@@ -4472,10 +4447,384 @@ fn pocket_clear_area(
     if outside_layers > 0 {
         b.notes.push(t!("toolpath_gen.outside_entry_layers", n = outside_layers));
     }
-    linker.retract_out(b, job);
     Ok(())
 }
 
+/// The stretches of the wall line `region` (tool centres, `r` off the wall)
+/// where the cuts of the layer leave a strip: more than twice the cusps
+/// between two row ends on a wall across the rows. Counter-clockwise (climb),
+/// each from where the wall is clean to where it is clean again. Nothing
+/// through a keep-out.
+fn walls_off_the_rows(region: &[(f64, f64)], r: f64, so: f64, linker: &PocketLinker, keepouts: &[KeepOut]) -> Vec<Vec<(f64, f64)>> {
+    let mut pts = densify_closed(&oriented(region.to_vec(), true), (so * 0.25).max(0.1));
+    pts.dedup_by(|a, b| (a.0 - b.0).hypot(a.1 - b.1) < 1e-9);
+    pts.pop();
+    let n = pts.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    let limit = (2.0 * (r.hypot(0.5 * so) - r)).max(0.1 * so);
+    // Material left at the wall beside point `i`, seen from the edge `a`–`c`.
+    let left_at = |q: (f64, f64), a: (f64, f64), c: (f64, f64)| {
+        let l = (c.0 - a.0).hypot(c.1 - a.1);
+        linker.distance_to_cuts(q.0 + r * (c.1 - a.1) / l, q.1 - r * (c.0 - a.0) / l) - r
+    };
+    let left: Vec<Option<f64>> = (0..n)
+        .map(|i| {
+            let (a, q, c) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+            (!inside_keepout(q.0, q.1, keepouts)).then(|| left_at(q, a, q).max(left_at(q, q, c)))
+        })
+        .collect();
+    // From the cleanest point once around.
+    let Some(first) = (0..n).filter(|&i| left[i].is_some()).min_by(|&a, &b| left[a].partial_cmp(&left[b]).unwrap_or(std::cmp::Ordering::Equal)) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut run: Vec<(f64, f64)> = Vec::new();
+    let mut strip = false;
+    for k in 0..=n {
+        let i = (first + k) % n;
+        let q = pts[i];
+        let cut_off = left[i].is_none() || run.last().is_some_and(|&l| segment_hits_keepout(l, q, keepouts).is_some());
+        let clean = left[i].is_some_and(|d| d <= limit);
+        if !cut_off {
+            run.push(q);
+            strip |= !clean;
+        }
+        if cut_off || clean || k == n {
+            if strip && run.len() >= 2 {
+                out.push(std::mem::take(&mut run));
+            }
+            run.clear();
+            strip = false;
+            if left[i].is_some() {
+                run.push(q);
+                strip = cut_off && !clean;
+            }
+        }
+    }
+    out
+}
+
+/// What the parts of one pocket cleared in rows have in common.
+struct RowsRun {
+    retract: f64,
+    z_top: f64,
+    z_final: f64,
+    sd: f64,
+    so: f64,
+    kh: Vec<(KeepOut, f64)>,
+    entries: Vec<LocalEntry>,
+    /// Region of the tool centre (empty: the bounds) and its bounds.
+    parts: Vec<(Ring, (f64, f64, f64, f64))>,
+}
+
+impl RowsRun {
+    /// Clears one part of the pocket in rows. A part after the first is only
+    /// entered where the ramp fits for sure. Returns whether anything was cut,
+    /// the rows left as rest material and the layers entered from outside.
+    fn part(&self, job: &ToolpathJobSpec, b: &mut PathBuilder, part: usize) -> (bool, usize, usize) {
+        let Self { retract, z_top, z_final, sd, so, .. } = *self;
+        let (kh, entries) = (&self.kh, &self.entries);
+        let (region, (x0, x1, y0, y1)) = &self.parts[part];
+        let (x0, x1, y0, y1) = (*x0, *x1, *y0, *y1);
+        let strict = part > 0;
+        let keepouts: Vec<KeepOut> = kh.iter().map(|(k, _)| k.clone()).collect();
+        let mut linker = PocketLinker::new(job, retract, z_top, keepouts.clone());
+        let mut any_feed = false;
+        let mut rest_segments = 0usize;
+        // Shortest row entered from above.
+        let min_row = |linker: &PocketLinker| {
+            if !strict {
+                linker.min_ramp_pass() - 1e-9
+            } else if min_entry_run(job) <= super::links::RAMP_MAX_PASS_MM {
+                min_entry_run(job)
+            } else {
+                f64::INFINITY
+            }
+        };
+        let mut outside_layers = 0usize;
+        for z in pocket_layers(job, z_top, z_final, sd) {
+            linker.begin_layer(z);
+            let keepouts = pocket_layer_keepouts(job, kh, z);
+            linker.set_keepouts(keepouts.clone());
+
+            // Collect this layer's zigzag segments (row order, alternating direction).
+            // The outermost rows lie exactly on an edge of the offset region; a
+            // scan line on a polygon edge clips to nothing, which dropped the first
+            // and last row (a stepover-wide band stayed at those walls). Nudge the
+            // scan range inside by ROW_EDGE_EPS_MM.
+            let (ry0, ry1) = if y1 - y0 > 2.0 * ROW_EDGE_EPS_MM {
+                (y0 + ROW_EDGE_EPS_MM, y1 - ROW_EDGE_EPS_MM)
+            } else {
+                (y0, y1)
+            };
+            let mut segments: Vec<(f64, f64, f64)> = Vec::new(); // (y, x_start, x_end)
+            let mut y = ry0;
+            let mut left_to_right = true;
+            while y <= ry1 + 1e-9 {
+                let (xa, xb) = if left_to_right { (x0, x1) } else { (x1, x0) };
+                let segs = if region.len() >= 3 {
+                    clip_hline_to_region_and_keepouts(xa, xb, y, region, &keepouts)
+                } else {
+                    clip_hline_around_keepouts(xa, xb, y, &keepouts)
+                };
+                for (sx, ex) in segs {
+                    segments.push((y, sx, ex));
+                }
+                left_to_right = !left_to_right;
+                if y >= ry1 - 1e-9 {
+                    break;
+                }
+                y = (y + so).min(ry1);
+            }
+
+            // Phase 14.36.2: order segments nearest-first, preferring a genuine
+            // stepover cut (short, inside the region, off keep-outs). Rows split by
+            // an island are then finished side by side instead of retracting on
+            // every row.
+            let step_ok = |a: (f64, f64), c: (f64, f64)| {
+                (a.0 - c.0).hypot(a.1 - c.1) <= so * 2.5
+                    && segment_inside_region(a, c, region, (x0, x1, y0, y1))
+                    && segment_hits_keepout(a, c, &keepouts).is_none()
+            };
+            // Two row ends on the same island keep-out circle: cut along the short
+            // arc just outside the circle instead of a chord through it.
+            let arc_link = |a: (f64, f64), c: (f64, f64)| -> Option<Vec<(f64, f64)>> {
+                for ko in &keepouts {
+                    let KeepOut::Circle { cx, cy, r: rk } = *ko else {
+                        continue;
+                    };
+                    let (da, dc) = ((a.0 - cx).hypot(a.1 - cy), (c.0 - cx).hypot(c.1 - cy));
+                    if (da - rk).abs() > 0.05 || (dc - rk).abs() > 0.05 {
+                        continue;
+                    }
+                    let rc = rk + ISLAND_CONTOUR_EPS_MM;
+                    let a0 = (a.1 - cy).atan2(a.0 - cx);
+                    let mut d = (c.1 - cy).atan2(c.0 - cx) - a0;
+                    while d > std::f64::consts::PI {
+                        d -= std::f64::consts::TAU;
+                    }
+                    while d < -std::f64::consts::PI {
+                        d += std::f64::consts::TAU;
+                    }
+                    if (d.abs() * rc) > so * 4.0 {
+                        return None;
+                    }
+                    let n = ((d.abs() * rc / 0.5).ceil() as usize).max(2);
+                    let mut pts = Vec::with_capacity(n + 1);
+                    for i in 0..=n {
+                        let t = a0 + d * i as f64 / n as f64;
+                        pts.push((cx + rc * t.cos(), cy + rc * t.sin()));
+                    }
+                    let ok = pts.iter().all(|&q| {
+                        segment_inside_region(q, q, region, (x0, x1, y0, y1))
+                            && !inside_keepout(q.0, q.1, &keepouts)
+                    }) && pts
+                        .windows(2)
+                        .all(|w| segment_hits_keepout(w[0], w[1], &keepouts).is_none());
+                    return ok.then_some(pts);
+                }
+                None
+            };
+            let mut done = vec![false; segments.len()];
+            let mut deferred: Vec<usize> = Vec::new();
+            let mut layer_feed = false;
+            // Entry from outside (accepted 2026-12-05): the layer starts beside
+            // the pocket — down through air, in along the corridor to the first
+            // point inside the region, across to the nearest row, to its nearer
+            // end; the rows follow from there.
+            if let Some((e, p, s, end)) = entries.iter().find_map(|en| {
+                let p = en.first_inside(region, (x0, x1, y0, y1))?;
+                // Not through another part (and the wall between them).
+                if self.parts.iter().enumerate().any(|(k, (r, bb))| k != part && en.first_inside(r, *bb).is_some_and(|q| en.along(q) > en.along(p))) {
+                    return None;
+                }
+                let (k, s) = segments
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &(sy, sx, ex))| (k, links_closest((sx, sy), (ex, sy), p)))
+                    .filter(|(_, s)| segment_inside_region(p, *s, region, (x0, x1, y0, y1))
+                        && segment_hits_keepout(p, *s, &keepouts).is_none())
+                    .min_by(|a, b| {
+                        let da = (a.1.0 - p.0).hypot(a.1.1 - p.1);
+                        let db = (b.1.0 - p.0).hypot(b.1.1 - p.1);
+                        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                    })?;
+                let (sy, sx, ex) = segments[k];
+                let end = if (sx - s.0).abs() <= (ex - s.0).abs() { (sx, sy) } else { (ex, sy) };
+                Some((en.e, p, s, end))
+            }) {
+                linker.enter_from_outside(b, job, e, p);
+                linker.cut_to(b, s.0, s.1);
+                linker.cut_to(b, end.0, end.1);
+                layer_feed = true;
+                any_feed = true;
+                outside_layers += 1;
+            }
+            for _ in 0..segments.len() {
+                let cur = b
+                    .last_local()
+                    .filter(|p| (p.z - z).abs() < 1e-9 && layer_feed);
+                // (index, reversed, is_step, distance, arc)
+                let mut best: Option<(usize, bool, bool, f64, Option<Vec<(f64, f64)>>)> = None;
+                for (k, &(sy, sx, ex)) in segments.iter().enumerate() {
+                    if done[k] {
+                        continue;
+                    }
+                    for rev in [false, true] {
+                        let start = if rev { (ex, sy) } else { (sx, sy) };
+                        let (d, step, arc) = match cur {
+                            Some(p) => {
+                                let d = (p.x - start.0).hypot(p.y - start.1);
+                                if step_ok((p.x, p.y), start) {
+                                    (d, true, None)
+                                } else if let Some(arc) = arc_link((p.x, p.y), start) {
+                                    let len: f64 = arc
+                                        .windows(2)
+                                        .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+                                        .sum();
+                                    (len, true, Some(arc))
+                                } else {
+                                    (d, false, None)
+                                }
+                            }
+                            // Layer start: keep the row order (first segment first).
+                            None => (k as f64 + if rev { 0.5 } else { 0.0 }, false, None),
+                        };
+                        let better = match &best {
+                            None => true,
+                            Some((_, _, bs, bd, _)) => (step && !bs) || (step == *bs && d < bd - 1e-9),
+                        };
+                        if better {
+                            best = Some((k, rev, step, d, arc));
+                        }
+                    }
+                }
+                let Some((k, rev, step, _, arc)) = best else {
+                    break;
+                };
+                done[k] = true;
+                // Too short to ramp into (between islands' keep-outs): at the end
+                // of the layer, entered sideways (accepted 2026-12-04).
+                if !step && (segments[k].2 - segments[k].1).abs() < min_row(&linker) {
+                    deferred.push(k);
+                    continue;
+                }
+                let (sy, sx0, ex0) = segments[k];
+                let (sx, ex) = if rev { (ex0, sx0) } else { (sx0, ex0) };
+                if step {
+                    for q in arc.iter().flatten() {
+                        linker.cut_to(b, q.0, q.1);
+                    }
+                    linker.cut_to(b, sx, sy);
+                } else {
+                    linker.move_to_cut_start(b, job, sx, sy);
+                }
+                layer_feed = true;
+                any_feed = true;
+                linker.cut_to(b, ex, sy);
+            }
+            if strict && !layer_feed {
+                // Nothing cut here: the layers below have no way in either.
+                rest_segments += deferred.len();
+                break;
+            }
+            // Short segments: sideways from this layer's cuts (radial engagement
+            // ≤ stepover), else they stay as rest material. In a further part
+            // again as long as one comes into reach.
+            loop {
+                let before = deferred.len();
+                deferred.retain(|&k| {
+                    let (sy, sx, ex) = segments[k];
+                    let entry = linker
+                        .side_entry_point(sx, sy, so)
+                        .map(|p| (p, sx, ex))
+                        .or_else(|| linker.side_entry_point(ex, sy, so).map(|p| (p, ex, sx)));
+                    let Some((p, a, c)) = entry else {
+                        return true;
+                    };
+                    linker.enter_sideways(b, job, p, a, sy);
+                    linker.cut_to(b, c, sy);
+                    any_feed = true;
+                    false
+                });
+                if !strict || deferred.is_empty() || deferred.len() == before {
+                    break;
+                }
+            }
+            rest_segments += deferred.len();
+
+            // A wall that runs (nearly) along the rows without one on it keeps
+            // a strip: cut along the wall, sideways from the rows.
+            if layer_feed && region.len() >= 3 {
+                for run in walls_off_the_rows(region, tool_radius(job) + pocket_wall_stock(job), so, &linker, &keepouts) {
+                    let (sx, sy) = run[0];
+                    let Some(p) = linker.side_entry_point(sx, sy, so + SIDE_ENTRY_TOL_MM) else {
+                        rest_segments += 1;
+                        continue;
+                    };
+                    linker.enter_sideways(b, job, p, sx, sy);
+                    for &(x, y) in run.iter().skip(1) {
+                        linker.cut_to(b, x, y);
+                    }
+                }
+            }
+
+            // Phase 14.36.2: contour pass around circular islands (tool centre just
+            // outside the keep-out circle) removes the cusps the zigzag leaves
+            // between rows at the island; the safety margin stays untouched.
+            // Polygon islands (W1.3 footprints, accepted 2026-12-04): along the
+            // grown outline, just outside it.
+            let island_rings: Vec<Vec<(f64, f64)>> = keepouts
+                .iter()
+                .flat_map(|ko| match ko {
+                    KeepOut::Circle { cx, cy, r: rk } => {
+                        let rc = rk + ISLAND_CONTOUR_EPS_MM;
+                        let n = ((std::f64::consts::TAU * rc / (so * 0.5).max(0.5)).ceil() as usize)
+                            .clamp(24, 720)
+                            .max(super::circle_steps(rc, std::f64::consts::TAU, 24));
+                        vec![(0..=n)
+                            .map(|i| {
+                                let a = std::f64::consts::TAU * i as f64 / n as f64;
+                                (cx + rc * a.cos(), cy + rc * a.sin())
+                            })
+                            .collect()]
+                    }
+                    KeepOut::Polygon { pts } => super::poly_offset::offset_closed_xy_multi(pts, ISLAND_CONTOUR_EPS_MM)
+                        .into_iter()
+                        .filter(|r| r.len() >= 3)
+                        .map(|r| densify_closed(&r, (so * 0.5).max(0.5)))
+                        .collect(),
+                })
+                .collect();
+            for pts in island_rings {
+                let ok = |q: (f64, f64)| {
+                    segment_inside_region(q, q, region, (x0, x1, y0, y1))
+                        && !inside_keepout(q.0, q.1, &keepouts)
+                };
+                let mut run_open = false;
+                for w in pts.windows(2) {
+                    let (a, c) = (w[0], w[1]);
+                    if !ok(a) || !ok(c) || segment_hits_keepout(a, c, &keepouts).is_some() {
+                        run_open = false;
+                        continue;
+                    }
+                    if !run_open {
+                        linker.move_to_cut_start(b, job, a.0, a.1);
+                        run_open = true;
+                    }
+                    linker.cut_to(b, c.0, c.1);
+                    any_feed = true;
+                }
+            }
+        }
+        if any_feed {
+            linker.retract_out(b, job);
+        }
+        (any_feed, rest_segments, outside_layers)
+    }
+}
 
 /// An entry from outside in the cut frame (see `pocket_open_sides`).
 struct LocalEntry {
@@ -4491,6 +4840,11 @@ struct LocalEntry {
 impl LocalEntry {
     /// First point of the corridor (from `e` straight inward along the
     /// side's middle line) that lies in the clearing region.
+    /// How far out along the way in `q` lies.
+    fn along(&self, q: (f64, f64)) -> f64 {
+        (q.0 - self.m.0) * self.u.0 + (q.1 - self.m.1) * self.u.1
+    }
+
     fn first_inside(&self, region: &[(f64, f64)], bounds: (f64, f64, f64, f64)) -> Option<(f64, f64)> {
         let mut t = self.d;
         while t >= -self.d {
@@ -5498,43 +5852,6 @@ fn explicit_pocket_rect_allowed(job: &ToolpathJobSpec) -> bool {
             job.feature.secondary,
             job.feature.depth,
         )
-}
-
-/// Inward-offset pocket region in CutFrame XY (empty when no usable wire).
-fn pocket_clear_region(job: &ToolpathJobSpec, b: &PathBuilder, inset: f64) -> Vec<(f64, f64)> {
-    let poly = &job.feature.boundary_polyline;
-    if poly.len() < 3 {
-        return Vec::new();
-    }
-    let local: Vec<(f64, f64)> = poly
-        .iter()
-        .map(|p| {
-            let d = *p - b.frame.origin;
-            (d.dot(b.frame.x), d.dot(b.frame.y))
-        })
-        .collect();
-    // M45: cleaned inward offset — a leg narrower than the tool collapses and
-    // is dropped (the raw miter offset crossed the opposite wall: F42, 2.3 mm).
-    let off = largest_ring(offset_closed_xy_inward_multi(&local, -inset));
-    if off.len() >= 3 { off } else { Vec::new() }
-}
-
-/// Pocket clearable scan AABB from offset outer polyline, else half-extents inset.
-fn pocket_clear_bounds(job: &ToolpathJobSpec, b: &PathBuilder, inset: f64) -> (f64, f64, f64, f64) {
-    let off = pocket_clear_region(job, b, inset);
-    if off.len() >= 3 {
-        let xs: Vec<f64> = off.iter().map(|p| p.0).collect();
-        let ys: Vec<f64> = off.iter().map(|p| p.1).collect();
-        let x0 = xs.iter().cloned().fold(f64::INFINITY, f64::min);
-        let x1 = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        let y0 = ys.iter().cloned().fold(f64::INFINITY, f64::min);
-        let y1 = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        if x1 > x0 + 1e-3 && y1 > y0 + 1e-3 {
-            return (x0, x1, y0, y1);
-        }
-    }
-    let (hx, hy) = half_extents(job, &b.frame);
-    (-hx + inset, hx - inset, -hy + inset, hy - inset)
 }
 
 /// Slot: passes along primary length at stepdowns (floor-origin axial).

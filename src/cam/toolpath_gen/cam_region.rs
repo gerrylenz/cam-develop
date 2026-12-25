@@ -20,12 +20,14 @@ pub(crate) enum RegionOrigin {
     Face,
     /// The whole stock as seen along the tool axis.
     Stock,
+    /// The outline of a pocket less the tool radius and the wall allowance.
+    Pocket,
 }
 
 /// Why there is no region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RegionUnknown {
-    /// The face has no closed outline.
+    /// The feature has no closed outline.
     NoOutline,
     /// The stock is not known.
     NoStock,
@@ -74,7 +76,7 @@ impl CamRegion {
         let outer = oriented(outline, true);
         if outer.len() < 3 {
             return Err(match origin {
-                RegionOrigin::Face => RegionUnknown::NoOutline,
+                RegionOrigin::Face | RegionOrigin::Pocket => RegionUnknown::NoOutline,
                 RegionOrigin::Stock => RegionUnknown::NoStock,
             });
         }
@@ -98,6 +100,17 @@ impl CamRegion {
                 p.holes.push(h);
             }
         }
+        Self { parts, origin }
+    }
+
+    /// Separate outlines without holes, however small, largest first.
+    pub fn from_outlines(outlines: Vec<Ring>, origin: RegionOrigin) -> Self {
+        let mut parts: Vec<RegionPart> = outlines
+            .into_iter()
+            .map(|r| RegionPart { outer: oriented(r, true), holes: Vec::new() })
+            .filter(|p| p.outer.len() >= 3)
+            .collect();
+        parts.sort_by(|a, b| signed_area(&b.outer).total_cmp(&signed_area(&a.outer)));
         Self { parts, origin }
     }
 

@@ -3707,6 +3707,168 @@ mod tests {
         }
     }
 
+    /// A pocket of rooms joined by necks (x0, x1, half height; about y = 0).
+    fn pocket_of_rooms(rooms: &[(f64, f64, f64)]) -> ToolpathJobSpec {
+        let mut job = pocket_job_with_outline();
+        let upper: Vec<DVec3> = rooms.iter().flat_map(|&(x0, x1, h)| [dvec3(x0, h, 2.0), dvec3(x1, h, 2.0)]).collect();
+        let mut outline: Vec<DVec3> = upper.iter().map(|p| dvec3(p.x, -p.y, p.z)).collect();
+        outline.extend(upper.iter().rev());
+        outline.push(outline[0]);
+        let (w, h) = (rooms[rooms.len() - 1].1, rooms.iter().map(|r| r.2).fold(0.0, f64::max));
+        job.feature.boundary_polyline = outline;
+        job.feature.bounds = Some(Aabb { min: dvec3(0.0, -h, 2.0), max: dvec3(w, h, 10.0) });
+        job.feature.position = dvec3(w * 0.5, 0.0, 10.0);
+        job.feature.primary = w;
+        job.feature.secondary = 2.0 * h;
+        job.stock_aabb = Some(Aabb { min: dvec3(-10.0, -h - 10.0, 0.0), max: dvec3(w + 10.0, h + 10.0, 10.0) });
+        job.lead_in = LeadStrategy::None;
+        job
+    }
+
+    /// The path stays off the walls (5 µm: chords of the offset's arcs), passes
+    /// the entry guard, and `rooms` are cleared down to the floor.
+    fn assert_rooms_cleared(job: &ToolpathJobSpec, tp: &Toolpath, rooms: &[(f64, f64, f64)], what: &str) {
+        use crate::cam::engagement_guard::{GuardParams, check_toolpath_engagement};
+        use crate::cam::heightfield::{HeightField, RemovalProfile};
+        let r = job.tool.diameter * 0.5;
+        let outline: Vec<(f64, f64)> = job.feature.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
+        for w in tp.points.windows(2).filter(|w| w[1].position.z.min(w[0].position.z) < 10.0 - 1e-6) {
+            for i in 0..=8 {
+                let q = w[0].position.lerp(w[1].position, i as f64 / 8.0);
+                let d = poly_offset::dist_point_to_poly_boundary(q.x, q.y, &outline);
+                assert!(region::point_in_poly(q.x, q.y, &outline) && d > r - 5e-3, "{what}: into the wall at {q:?}, {d:.3} off it");
+            }
+        }
+        let hf = HeightField::from_stock(&crate::cam::stock::StockBox::from_aabb(job.stock_aabb.unwrap(), 0.0), 320);
+        let p = GuardParams {
+            tool_radius: r,
+            stepdown: job.stepdown,
+            profile: RemovalProfile::FlatEnd,
+            tool_axis_world: DVec3::Z,
+            removal_step: 0.25,
+            allow_plunge: false,
+            max_ramp_tan: 0.0,
+            helix_min_ratio: 0.0,
+            helix_max_ratio: None,
+            outside_clearance: 0.0,
+            thread_ring: None,
+            row_depth: None,
+            strip_depth: None,
+        }
+        .with_tool_limits(&job.tool);
+        let v = check_toolpath_engagement(tp, &hf, &p);
+        assert!(v.is_none(), "{what}: {}", v.unwrap().message_de());
+        let floor: Vec<(DVec3, DVec3)> = tp.points.windows(2).map(|w| (w[0].position, w[1].position)).filter(|(a, c)| a.z.max(c.z) < 2.0 + 1e-6).collect();
+        for &(x0, x1, h) in rooms {
+            for i in 0..=12 {
+                for k in 0..=12 {
+                    // Off the walls by the allowance; the corners stay round.
+                    let (x, y) = (x0 + 1.2 + (x1 - x0 - 2.4) * i as f64 / 12.0, (h - 1.2) * (k as f64 / 6.0 - 1.0));
+                    if (x - x0).min(x1 - x) < r && h - y.abs() < r {
+                        continue;
+                    }
+                    let q = dvec3(x, y, 2.0);
+                    let d = floor.iter().map(|&(a, c)| {
+                        let e = c - a;
+                        let t = if e.length_squared() > 1e-12 { ((q - a).dot(e) / e.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                        (a + e * t - q).truncate().length()
+                    }).fold(f64::MAX, f64::min);
+                    assert!(d < r + 0.05, "{what}: ({x:.1}, {y:.1}) stays, nearest cut {d:.2} off");
+                }
+            }
+        }
+    }
+
+    /// A pocket with a neck: every room is cleared, whether the tool gets
+    /// through the neck or not. Only the largest was.
+    #[test]
+    fn pocket_clears_every_room_behind_a_neck() {
+        for neck in [4.0, 7.0] {
+            let rooms = [(0.0, 60.0, 25.0), (60.0, 70.0, neck), (70.0, 110.0, 18.0), (110.0, 120.0, neck), (120.0, 165.0, 20.0)];
+            for walls in [0, 2] {
+                let mut job = pocket_of_rooms(&rooms);
+                job.rough_finish = RoughFinish::Single;
+                job.finish = crate::cam::operations::FinishPasses { floor_passes: 0, floor_step: 0.0, wall_passes: walls, wall_step: 0.4 };
+                for mode in [PocketPathMode::SpiralOnly, PocketPathMode::ZigzagOnly] {
+                    let what = format!("neck {neck}, {walls} wall passes, {mode:?}");
+                    let tp = generate_with_pocket_mode(&job, ToolpathId(51), mode).unwrap();
+                    assert_rooms_cleared(&job, &tp, &[rooms[0], rooms[2], rooms[4]], &what);
+                }
+            }
+        }
+    }
+
+    /// Rows leave no strip at a wall that runs nearly along them (sloped 4°,
+    /// or the crown of a round pocket); beside a wall across them, and along
+    /// one a row lies on, nothing is added.
+    #[test]
+    fn pocket_rows_leave_no_strip_at_a_wall_along_them() {
+        let sloped = vec![(0.0, -20.0), (90.0, -20.0), (90.0, 14.0), (0.0, 20.0)];
+        let round: Vec<(f64, f64)> = (0..180).map(|i| (i as f64 * 2.0).to_radians()).map(|a| (45.0 + 30.0 * a.cos(), 30.0 * a.sin())).collect();
+        for (what, outline) in [("sloped", sloped), ("round", round)] {
+            let mut job = pocket_of_rooms(&[(0.0, 90.0, 30.0)]);
+            job.feature.boundary_polyline = outline.iter().chain(&outline[..1]).map(|&(x, y)| dvec3(x, y, 2.0)).collect();
+            let tp = generate_with_pocket_mode(&job, ToolpathId(55), PocketPathMode::ZigzagOnly).unwrap();
+            assert_rooms_cleared(&job, &tp, &[], what);
+            let floor: Vec<(DVec3, DVec3)> =
+                tp.points.windows(2).map(|w| (w[0].position, w[1].position)).filter(|(a, c)| a.z.max(c.z) < 2.0 + 1e-6).collect();
+            // Along the wall, off the corners: what stands between it and the cuts.
+            let corners: &[(f64, f64)] = if what == "round" { &[] } else { &outline };
+            for (k, a) in outline.iter().enumerate() {
+                let c = outline[(k + 1) % outline.len()];
+                for i in 0..60 {
+                    let t = i as f64 / 60.0;
+                    let q = dvec3(a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t, 2.0);
+                    if corners.iter().any(|p| (p.0 - q.x).hypot(p.1 - q.y) < 6.0) {
+                        continue;
+                    }
+                    let d = floor.iter().map(|&(a, c)| {
+                        let e = c - a;
+                        let t = if e.length_squared() > 1e-12 { ((q - a).dot(e) / e.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                        (a + e * t - q).truncate().length()
+                    }).fold(f64::MAX, f64::min) - 5.0;
+                    // Twice the cusps of rows 4 mm apart (0.39 mm), and the wall sampled at 1 mm.
+                    assert!(d < 1.0, "{what}: {d:.2} mm left at the wall, ({:.1}, {:.1})", q.x, q.y);
+                }
+            }
+        }
+        // Rows on both long walls (24 mm at 4 mm): seven, and none along a wall again.
+        let job = pocket_of_rooms(&[(0.0, 50.0, 17.0)]);
+        let tp = generate_with_pocket_mode(&job, ToolpathId(56), PocketPathMode::ZigzagOnly).unwrap();
+        let long = tp.points.windows(2).filter(|w| (w[0].position.z - 2.0).abs() < 1e-6 && (w[1].position.z - 2.0).abs() < 1e-6 && (w[1].position.x - w[0].position.x).abs() > 39.0).count();
+        assert_eq!(long, 7, "rows on the floor");
+    }
+
+    /// A lobe without room for a helix is cut sideways from the ring beside
+    /// it; a part the tool cannot get into stays, and says so.
+    #[test]
+    fn pocket_lobes_without_room_for_an_entry() {
+        let mut job = pocket_of_rooms(&[(0.0, 60.0, 25.0), (60.0, 63.0, 5.5), (63.0, 80.0, 8.5)]);
+        let lobe = [(0.0, 60.0, 25.0), (63.0, 80.0, 8.5)];
+        job.stepover = 3.0;
+        let tp = generate_with_pocket_mode(&job, ToolpathId(52), PocketPathMode::SpiralOnly).unwrap();
+        assert_rooms_cleared(&job, &tp, &lobe, "small lobe");
+        for mode in [PocketPathMode::SpiralOnly, PocketPathMode::ZigzagOnly] {
+            let job = pocket_of_rooms(&[(0.0, 60.0, 25.0), (60.0, 63.0, 3.0), (63.0, 75.0, 6.0)]);
+            let tp = generate_with_pocket_mode(&job, ToolpathId(53), mode).unwrap();
+            assert_rooms_cleared(&job, &tp, &lobe[..1], "closed part");
+            assert!(tp.points.iter().all(|p| p.position.x < 60.0), "{mode:?}");
+            assert!(!tp.notes.is_empty(), "{mode:?}: the part left is not mentioned");
+        }
+    }
+
+    /// An outline the tool does not fit into is refused, its box is not milled.
+    #[test]
+    fn pocket_narrower_than_the_tool_is_refused() {
+        // An L of 8 mm wide legs in a 60 × 60 box.
+        let mut job = pocket_of_rooms(&[(0.0, 60.0, 30.0)]);
+        job.feature.boundary_polyline = [(0.0, -30.0), (60.0, -30.0), (60.0, -22.0), (8.0, -22.0), (8.0, 30.0), (0.0, 30.0), (0.0, -30.0)]
+            .iter()
+            .map(|&(x, y)| dvec3(x, y, 2.0))
+            .collect();
+        assert!(generate_with_pocket_mode(&job, ToolpathId(54), PocketPathMode::ZigzagOnly).is_err());
+    }
+
     /// „Wand schlichten“: only rings at the wall (3 × 0.5 → 1.0 … 0 off the
     /// wall), no clearing in the middle.
     #[test]
