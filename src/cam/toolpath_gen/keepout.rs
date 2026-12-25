@@ -1028,7 +1028,7 @@ mod tests {
     // --- Phase 5.1 ---
 
     #[test]
-    fn phase51_margin_is_075_once() {
+    fn margin_is_075_once() {
         let job = job_with_inner(closed_circle(0.0, 0.0, 10.0, 48), 10.0); // r_tool=5
         assert!((keepout_clearance_mm(&job) - 5.75).abs() < 1e-9);
         let frame = CutFrame::from_approach(DVec3::ZERO, DVec3::Z);
@@ -1040,7 +1040,7 @@ mod tests {
     }
 
     #[test]
-    fn phase51_strong_concave_offset_simple() {
+    fn strong_concave_offset_simple() {
         let inner = vec![
             dvec3(0.0, 0.0, 0.0),
             dvec3(30.0, 0.0, 0.0),
@@ -1066,7 +1066,7 @@ mod tests {
     }
 
     #[test]
-    fn phase51_sharp_corner_keepout() {
+    fn sharp_corner_keepout() {
         let inner = vec![
             dvec3(0.0, 0.0, 0.0),
             dvec3(20.0, 0.05, 0.0),
@@ -1084,7 +1084,7 @@ mod tests {
     }
 
     #[test]
-    fn phase51_circle_beside_polygon() {
+    fn circle_beside_polygon() {
         let feat = planar_feat(vec![
             closed_rect(-15.0, 0.0, 5.0, 4.0),
             closed_circle(15.0, 0.0, 5.0, 48),
@@ -1100,7 +1100,7 @@ mod tests {
     }
 
     #[test]
-    fn phase51_two_close_keepouts_gap_closes() {
+    fn two_close_keepouts_gap_closes() {
         // Gap 3 mm; Ø4 + 0.75 cannot pass.
         let feat = planar_feat(vec![
             closed_rect(-4.0, 0.0, 2.5, 8.0),
@@ -1113,7 +1113,7 @@ mod tests {
     }
 
     #[test]
-    fn phase51_segment_midpoint_collision_detected() {
+    fn segment_midpoint_collision_detected() {
         let ko = KeepOut::Circle {
             cx: 0.0,
             cy: 0.0,
@@ -1125,7 +1125,7 @@ mod tests {
     }
 
     #[test]
-    fn phase51_validate_rejects_feed_through_keepout() {
+    fn validate_rejects_feed_through_keepout() {
         use crate::cam::toolpath::ToolpathPoint;
         let ko = KeepOut::Polygon {
             pts: vec![
@@ -1146,7 +1146,7 @@ mod tests {
     }
 
     #[test]
-    fn phase51_validate_rejects_low_rapid_through_keepout() {
+    fn validate_rejects_low_rapid_through_keepout() {
         use crate::cam::toolpath::ToolpathPoint;
         let ko = KeepOut::Circle {
             cx: 0.0,
@@ -1162,7 +1162,7 @@ mod tests {
     }
 
     #[test]
-    fn phase51_validate_allows_high_rapid_over_keepout() {
+    fn validate_allows_high_rapid_over_keepout() {
         use crate::cam::toolpath::ToolpathPoint;
         let ko = KeepOut::Circle {
             cx: 0.0,
@@ -1216,7 +1216,7 @@ mod tests {
     }
 
     #[test]
-    fn phase51_clip_endpoints_outside_keepout() {
+    fn clip_endpoints_outside_keepout() {
         let poly = vec![
             (-4.0, -2.0),
             (4.0, -2.0),
@@ -1239,7 +1239,7 @@ mod tests {
     }
 
     #[test]
-    fn phase51_tool_diameter_scales_clearance() {
+    fn tool_diameter_scales_clearance() {
         let small = job_with_inner(closed_rect(0.0, 0.0, 5.0, 5.0), 2.0); // r=1
         let large = job_with_inner(closed_rect(0.0, 0.0, 5.0, 5.0), 20.0); // r=10
         assert!((keepout_clearance_mm(&small) - 1.75).abs() < 1e-9);

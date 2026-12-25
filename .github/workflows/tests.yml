@@ -1,0 +1,98 @@
+# The whole test suite as scripts/test.sh runs it (release, one thread: OCCT
+# is process-global), on every push to main and by hand.
+#
+# Serially the suite takes hours, longer than the 6 h a job may run. So one
+# job builds OCCT (cached) and the test binary, and 8 jobs run one eighth of
+# the tests each (scripts/test-shard.sh), serially like test.sh.
+#
+# A push while a run is going waits for it; of several waiting pushes only
+# the newest runs.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: tests
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  OCCT_TAG: V8_0_2
+  SHARDS: 8
+
+jobs:
+  build:
+    name: Build the test binary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ make pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: OCCT (cached)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/cam-develop/occt-${{ env.OCCT_TAG }}
+          key: occt-${{ env.OCCT_TAG }}-${{ runner.os }}-${{ hashFiles('scripts/build-occt.sh') }}
+
+      - name: Cargo (cached)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/cam-develop/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            cargo-${{ runner.os }}-
+
+      - name: Build
+        run: |
+          source scripts/occt-env.sh
+          out="$(cargo test --release --no-run 2>&1 | tee /dev/stderr)"
+          bin="$(printf '%s\n' "$out" | sed -n 's/.*Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)"
+          test -x "$bin"
+          mkdir -p dist
+          cp "$bin" dist/cam-develop-tests
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-binary
+          path: dist/cam-develop-tests
+          retention-days: 1
+
+  test:
+    name: Tests ${{ matrix.shard }}/8
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-binary
+          path: dist
+
+      - name: Tests
+        env:
+          CARGO_MANIFEST_DIR: ${{ github.workspace }}
+        run: |
+          chmod +x dist/cam-develop-tests
+          bash scripts/test-shard.sh dist/cam-develop-tests ${{ matrix.shard }} ${{ env.SHARDS }}

@@ -2352,7 +2352,7 @@ mod tests {
     /// Practical STEP validation: import box.step → Occupancy stock → HF mill → remap.
     /// This is geometric (not viewport screenshots); see `testdata/phase3_visual_checklist.md`.
     #[test]
-    fn phase4_step_box_occupancy_and_remap_validation() {
+    fn step_box_occupancy_and_remap_validation() {
         use crate::cad::kernel::OcctKernel;
         use crate::cad::step_importer::StepImporter;
         use crate::cam::session::CamSession;

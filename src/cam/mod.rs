@@ -59,222 +59,222 @@ pub mod tapping;
 pub mod drill_cycle;
 pub mod arc_fit;
 #[cfg(test)]
-mod phase10_1_sweep_tests;
+mod tool_sweep_accuracy_tests;
 #[cfg(test)]
-mod phase10_2_profile_tests;
+mod ball_nose_sweep_completeness_tests;
 #[cfg(test)]
-mod phase10_3_validation_tests;
+mod flute_and_bull_mill_sweep_tests;
 #[cfg(test)]
-mod phase10_4_gpu_tests;
+mod rest_mesh_gpu_upload_tests;
 #[cfg(test)]
-mod phase10_5_validation_tests;
+mod frame_sync_world_fixed_rest_tests;
 #[cfg(test)]
-mod phase10_rest3d_tests;
+mod rest_volume_vs_heightfield_tests;
 #[cfg(test)]
-mod phase11_0_spec_tests;
+mod adaptive_octree_spec_measurement_tests;
 #[cfg(test)]
-mod phase11_2_validation_tests;
+mod occupancy_conservative_integrity_tests;
 #[cfg(test)]
-mod phase11_3_query_tests;
+mod octree_query_semantics_tests;
 #[cfg(test)]
-mod phase12_0_e2e_tests;
+mod rest_material_3d_e2e_tests;
 #[cfg(test)]
-mod phase12_1_validation_tests;
+mod rest_cell_size_and_seek_tests;
 #[cfg(test)]
-mod phase12_2_validation_tests;
+mod sweep_reference_and_seek_profile_tests;
 #[cfg(test)]
-mod phase12_3_validation_tests;
+mod rest_volume_deviation_seek_budget_tests;
 #[cfg(test)]
-mod phase12_4_validation_tests;
+mod octree_lazy_lifecycle_tests;
 #[cfg(test)]
-mod phase12_5_validation_tests;
+mod octree_async_build_tests;
 #[cfg(test)]
-mod phase12_6_validation_tests;
+mod octree_request_generation_tests;
 #[cfg(test)]
-mod phase12_7_validation_tests;
+mod raster_resolution_error_bound_tests;
 #[cfg(test)]
-mod phase12_8_validation_tests;
+mod rest_resolution_profile_budget_tests;
 #[cfg(test)]
-mod phase130_validation_tests;
+mod target_geometry_vs_rest_volume_tests;
 #[cfg(test)]
-mod phase1310_validation_tests;
+mod brep_swept_collision_tests;
 #[cfg(test)]
-mod phase13111_validation_tests;
+mod brep_swept_optimisation_safety_tests;
 #[cfg(test)]
-mod phase13112_validation_tests;
+mod swept_geometry_preflight_identity_tests;
 #[cfg(test)]
-mod phase1311_validation_tests;
+mod brep_swept_broad_phase_cache_tests;
 #[cfg(test)]
-mod phase13121_validation_tests;
+mod broad_phase_cylinder_enclosure_tests;
 #[cfg(test)]
-mod phase1312_validation_tests;
+mod broad_phase_vs_narrow_reference_tests;
 #[cfg(test)]
-mod phase13131_validation_tests;
+mod contour_rest_multi_band_tests;
 #[cfg(test)]
-mod phase1313_validation_tests;
+mod contour_rest_machining_3d_tests;
 #[cfg(test)]
-mod phase13141_validation_tests;
+mod occupancy_remaining_balance_tests;
 #[cfg(test)]
-mod phase13142_validation_tests;
+mod rest_engage_matrix_filter_tests;
 #[cfg(test)]
-mod phase13143_validation_tests;
+mod rest_engage_reference_filter_tests;
 #[cfg(test)]
-mod phase1314_validation_tests;
+mod adaptive_rest_machining_3d_tests;
 #[cfg(test)]
-mod phase1315_validation_tests;
+mod swept_lazy_subdivision_safety_tests;
 #[cfg(test)]
-mod phase1316_validation_tests;
+mod rest_diagnose_occupancy_identity_tests;
 #[cfg(test)]
-mod phase1317_validation_tests;
+mod tip_stamp_preflight_profile_tests;
 #[cfg(test)]
-mod phase1318_validation_tests;
+mod center_inside_candidates_scanline_tests;
 #[cfg(test)]
-mod phase1319_validation_tests;
+mod gui_preflight_stage_profile_tests;
 #[cfg(test)]
-mod phase131_validation_tests;
+mod rest_components_machining_tests;
 #[cfg(test)]
-mod phase1320_validation_tests;
+mod geometry_hardening_occt_differential_tests;
 #[cfg(test)]
-mod phase1321_validation_tests;
+mod motion_chain_coverage_tests;
 #[cfg(test)]
-mod phase1322_validation_tests;
+mod gcode_export_fidelity_tests;
 #[cfg(test)]
-mod phase1323_validation_tests;
+mod wcs_consistent_export_tests;
 #[cfg(test)]
-mod phase1324_validation_tests;
+mod prepared_export_unified_tests;
 #[cfg(test)]
-mod phase1325_validation_tests;
+mod job_identity_seal_stale_tests;
 #[cfg(test)]
-mod phase1326_validation_tests;
+mod blake3_identity_binding_tests;
 #[cfg(test)]
-mod phase1327_validation_tests;
+mod geometry_coverage_policy_tests;
 #[cfg(test)]
-mod phase1328_validation_tests;
+mod release_semantics_e2e_tests;
 #[cfg(test)]
-mod phase1329_validation_tests;
+mod gcode_export_safety_all_paths_tests;
 #[cfg(test)]
-mod phase132_validation_tests;
+mod transactional_preflight_gate_tests;
 #[cfg(test)]
-mod phase1330_validation_tests;
+mod classical_swept_export_clearance_tests;
 #[cfg(test)]
-mod phase1331_validation_tests;
+mod tool_assembly_coverage_stock_tests;
 #[cfg(test)]
-mod phase1332_validation_tests;
+mod exact_brep_tool_envelope_tests;
 #[cfg(test)]
-mod phase1333_validation_tests;
+mod certified_cad_enclosure_tests;
 #[cfg(test)]
-mod phase1334_validation_tests;
+mod release_certificate_adversarial_tests;
 #[cfg(test)]
-mod phase1335_validation_tests;
+mod classical_export_realistic_tools_e2e_tests;
 #[cfg(test)]
-mod phase1336_validation_tests;
+mod coverage_provenance_export_api_tests;
 #[cfg(test)]
-mod phase133_validation_tests;
+mod pocket_rest_machining_tests;
 #[cfg(test)]
-mod phase134_validation_tests;
+mod contour_rest_strategy_flute_tests;
 #[cfg(test)]
-mod phase135_validation_tests;
+mod global_rest_planning_tests;
 #[cfg(test)]
-mod phase136_validation_tests;
+mod rest_classification_reachability_tests;
 #[cfg(test)]
-mod phase137_validation_tests;
+mod tool_assembly_access_preflight_tests;
 #[cfg(test)]
-mod phase138_validation_tests;
+mod swept_volume_collision_shaft_tests;
 #[cfg(test)]
-mod phase139_validation_tests;
+mod machine_space_obstacles_tests;
 #[cfg(test)]
-mod phase140_validation_tests;
-mod phase1411_validation_tests;
-mod phase1412_validation_tests;
+mod finishing_3d_zlevel_parallel_tests;
+mod region_correspondence_tests;
+mod quality_map_candidate_tests;
 #[cfg(test)]
-mod phase1413_validation_tests;
+mod ball_nose_curvature_stepover_tests;
 #[cfg(test)]
-mod phase1414_validation_tests;
+mod curvature_material_side_tests;
 #[cfg(test)]
-mod phase1415_validation_tests;
+mod material_side_probe_robustness_tests;
 #[cfg(test)]
-mod phase1416_validation_tests;
+mod multi_solid_material_side_tests;
 #[cfg(test)]
-mod phase1417_validation_tests;
+mod ball_nose_scallop_envelope_tests;
 #[cfg(test)]
-mod phase141_validation_tests;
+mod brep_finishing_quality_tests;
 #[cfg(test)]
-mod phase1421_validation_tests;
+mod facing_void_island_classification_tests;
 #[cfg(test)]
-mod phase1422_validation_tests;
+mod facing_material_side_robustness_tests;
 #[cfg(test)]
-mod phase1423_validation_tests;
+mod face_milling_viewport_tests;
 #[cfg(test)]
-mod phase1424_validation_tests;
+mod keepout_overlay_tests;
 #[cfg(test)]
-mod phase1425_validation_tests;
+mod contour_void_keepout_release_tests;
 #[cfg(test)]
-mod phase14261_validation_tests;
+mod geometry_epoch_cache_tests;
 #[cfg(test)]
-mod phase1426_validation_tests;
+mod material_side_authority_tests;
 #[cfg(test)]
-mod phase1427_validation_tests;
-mod phase1428_validation_tests;
+mod pocket_clearance_material_side_tests;
+mod tool_holder_motion_collision_tests;
 #[cfg(test)]
-mod phase142_validation_tests;
+mod finishing_track_scallop_tests;
 #[cfg(test)]
-mod phase1431_validation_tests;
+mod adaptive_pocket_coverage_tests;
 #[cfg(test)]
-mod phase14321_validation_tests;
+mod pocket_clearance_cost_selection_tests;
 #[cfg(test)]
-mod phase14322_validation_tests;
+mod pocket_ridge_clearance_generators_tests;
 #[cfg(test)]
-mod phase14323_korrektur2_validation_tests;
+mod spiral_ring_link_audit_tests;
 #[cfg(test)]
-mod phase14323_korrektur_audit_tests;
+mod offset_ring_raw_audit_tests;
 #[cfg(test)]
-mod phase14323_korrektur_validation_tests;
+mod spiral_path_geometry_tests;
 #[cfg(test)]
-mod phase14323_validation_tests;
-mod phase14325_validation_tests;
+mod offset_ring_spiral_tests;
+mod gui_pocket_strategy_path_tests;
 #[cfg(test)]
-mod phase1432_validation_tests;
+mod regional_pocket_orchestration_tests;
 #[cfg(test)]
-mod phase14331_validation_tests;
+mod face_milling_material_clearance_tests;
 #[cfg(test)]
-mod phase14332_validation_tests;
+mod brep_facing_path_coverage_tests;
 #[cfg(test)]
-mod phase14333_validation_tests;
+mod face_coverage_keepout_origin_tests;
 #[cfg(test)]
-mod phase1433_validation_tests;
+mod face_milling_height_keepout_tests;
 #[cfg(test)]
-mod phase14341_validation_tests;
-mod phase1436_validation_tests;
+mod geometry_snapshot_identity_tests;
+mod pocket_topology_tests;
 #[cfg(test)]
-mod phase143_validation_tests;
+mod local_finishing_refinement_tests;
 #[cfg(test)]
-mod phase144_validation_tests;
+mod surface_domain_partition_tests;
 #[cfg(test)]
-mod phase145_validation_tests;
+mod surface_quality_metrics_tests;
 #[cfg(test)]
-mod phase146_validation_tests;
+mod jacobian_surface_integration_tests;
 #[cfg(test)]
-mod phase147_validation_tests;
-mod phase148_validation_tests;
-mod phase149_validation_tests;
+mod jacobian_quadrature_adversarial_tests;
+mod quality_map_refinement_tests;
+mod regional_quality_balance_tests;
 #[cfg(test)]
-mod phase6_tilt_tests;
+mod tilted_face_facing_tests;
 #[cfg(test)]
-mod phase7_1_validation_tests;
+mod countersink_uncertain_gate_tests;
 #[cfg(test)]
-mod phase7_geometry_tests;
+mod cone_ellipse_recognition_tests;
 #[cfg(test)]
-mod phase8_1_gui_flow_tests;
+mod gui_plan_data_path_tests;
 #[cfg(test)]
-mod phase8_verification_tests;
+mod step_import_removal_tests;
 #[cfg(test)]
-mod phase9_2_playback_tests;
+mod playback_heightfield_sync_tests;
 #[cfg(test)]
-mod phase9_3_metrics_tests;
+mod removal_metrics_tests;
 #[cfg(test)]
-mod phase9_4_cell_metrics_tests;
+mod cell_removal_metrics_tests;
 #[cfg(test)]
-mod phase9_verification_tests;
+mod inclined_feature_frame_tests;
 pub mod planning;
 pub mod playback;
 mod pocket_links_validation_tests;

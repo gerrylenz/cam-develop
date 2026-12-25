@@ -2687,7 +2687,7 @@ mod tests {
     }
 
     #[test]
-    fn phase10_volume_matches_aabb_stock() {
+    fn volume_matches_aabb_stock() {
         let stock = box_stock();
         let v = RestVolume3D::from_stock(&stock, 2.0);
         let expect = 40.0 * 40.0 * 20.0;
@@ -2701,7 +2701,7 @@ mod tests {
     }
 
     #[test]
-    fn phase10_flat_carve_removes_volume_and_side_wall() {
+    fn flat_carve_removes_volume_and_side_wall() {
         let stock = box_stock();
         let mut v = RestVolume3D::from_stock(&stock, 1.5);
         let before = v.remaining_volume_mm3();
@@ -2732,7 +2732,7 @@ mod tests {
     }
 
     #[test]
-    fn phase10_rapid_does_not_carve() {
+    fn rapid_does_not_carve() {
         let stock = box_stock();
         let mut v = RestVolume3D::from_stock(&stock, 2.0);
         let before = v.occupied_count();
@@ -2750,7 +2750,7 @@ mod tests {
     }
 
     #[test]
-    fn phase10_tilted_axis_carve_is_world_stable() {
+    fn tilted_axis_carve_is_world_stable() {
         let stock = box_stock();
         let mut v = RestVolume3D::from_stock(&stock, 2.0);
         let axis = dvec3(0.0, 0.342, 0.940).normalize();
@@ -2763,7 +2763,7 @@ mod tests {
     }
 
     #[test]
-    fn phase101_sweep_step_never_exceeds_half_cell() {
+    fn sweep_step_never_exceeds_half_cell() {
         let stock = box_stock();
         let v = RestVolume3D::from_stock(&stock, 1.25);
         let cell_min = v.cell_size().x.min(v.cell_size().y).min(v.cell_size().z);

@@ -1547,7 +1547,7 @@ mod tests {
     }
 
     #[test]
-    fn phase111_occupancy_classification_no_understate() {
+    fn occupancy_classification_no_understate() {
         let mut vol = RestVolume3D::from_stock(&box_stock(), 2.5);
         vol.carve_flat_cylinder(dvec3(20.0, 20.0, 10.0), DVec3::Z, 5.0, 10.0);
         let tree = AdaptiveOctree::from_rest_volume3d(&vol, 5);
@@ -1578,7 +1578,7 @@ mod tests {
     }
 
     #[test]
-    fn phase111_children_cover_parent_no_overlap() {
+    fn children_cover_parent_no_overlap() {
         let vol = RestVolume3D::from_stock(&box_stock(), 2.5);
         let tree = AdaptiveOctree::from_rest_volume3d(&vol, 4);
         assert!(tree.validate_partitions());
@@ -1586,7 +1586,7 @@ mod tests {
     }
 
     #[test]
-    fn phase111_deterministic_fingerprint() {
+    fn deterministic_fingerprint() {
         let mut vol = RestVolume3D::from_stock(&box_stock(), 1.25);
         let tp = Toolpath::new(
             ToolpathId(1),
@@ -1617,7 +1617,7 @@ mod tests {
     }
 
     #[test]
-    fn phase111_face_balance_2to1() {
+    fn face_balance_2to1() {
         let mut vol = RestVolume3D::from_stock(&box_stock(), 1.25);
         vol.carve_flat_cylinder(dvec3(20.0, 20.0, 10.0), DVec3::Z, 5.0, 10.0);
         let unbalanced = AdaptiveOctree::from_rest_volume3d_ex(&vol, 6, false);
@@ -1650,7 +1650,7 @@ mod tests {
     }
 
     #[test]
-    fn phase111_non_cubic_root_partition() {
+    fn non_cubic_root_partition() {
         let vol = RestVolume3D::from_stock(&box_stock(), 2.5);
         assert!((vol.bounds.size().x - vol.bounds.size().z).abs() > 1.0);
         let tree = AdaptiveOctree::from_rest_volume3d(&vol, 3);
@@ -1658,7 +1658,7 @@ mod tests {
     }
 
     #[test]
-    fn phase111_metrics_separate_authoritative_memory() {
+    fn metrics_separate_authoritative_memory() {
         let _ = std::fs::remove_file(out_dir().join("metrics.txt"));
         let mut vol = RestVolume3D::from_stock(&box_stock(), 0.625);
         vol.carve_ball_nose(dvec3(20.0, 20.0, 10.0), DVec3::Z, 5.0, 5.0);

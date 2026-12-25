@@ -4537,7 +4537,7 @@ mod tests {
 
     /// Phase 5: rectangular inner contour → polygon keep-out; Face/Pocket/Stock/Contour avoid it.
     #[test]
-    fn phase5_rectangular_inner_face_avoids_keepout() {
+    fn rectangular_inner_face_avoids_keepout() {
         use super::keepout::{KeepOut, inside_keepout, keepouts_xy_frame};
 
         let mut job = sample_job(OperationKind::FaceMilling, FeatureKind::PlanarFace);
@@ -4577,7 +4577,7 @@ mod tests {
     }
 
     #[test]
-    fn phase5_rectangular_inner_stock_pocket_contour() {
+    fn rectangular_inner_stock_pocket_contour() {
         use super::keepout::keepouts_xy_frame;
 
         let inners = vec![vec![
@@ -4639,7 +4639,7 @@ mod tests {
     }
 
     #[test]
-    fn phase5_circle_inner_regression_still_circle() {
+    fn circle_inner_regression_still_circle() {
         use super::keepout::{KeepOut, keepouts_xy_frame};
         use std::f64::consts::TAU;
 
@@ -4668,7 +4668,7 @@ mod tests {
     }
 
     #[test]
-    fn phase5_e2e_bolted_flange_hub_keepout_holes_are_voids() {
+    fn e2e_bolted_flange_hub_keepout_holes_are_voids() {
         use super::keepout::{inside_keepout, keepouts_xy_frame};
 
         let path =
