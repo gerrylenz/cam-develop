@@ -53,7 +53,8 @@ Linux x86_64 (glibc ≥ 2.39, e.g. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 Older versions and checksums are under
 [Releases](https://github.com/gerrylenz/cam-develop/releases). A portable ZIP
 for Windows is usually added there shortly after a release: unpack it and
-start `cam-develop.exe`. The program is developed and tested on Linux.
+start `cam-develop.exe`. The program is developed and tested on Linux; the
+comparison tests on the reference part also run on Windows.
 
 ### New in version 0.5 (since 0.4)
 
@@ -68,6 +69,13 @@ start `cam-develop.exe`. The program is developed and tested on Linux.
 - **Better toolpaths:** islands and bosses count with their true outline, which
   allows larger tools. Pockets with narrow passages are cleared completely,
   steps at a pocket wall get a facing path of their own.
+- **Fewer refused toolpaths:** a contour passes a notch narrower than the
+  cutter and says what stays in it. Through openings and slots with a
+  chamfered or rounded rim are milled, and so are pockets below a face that
+  has already been milled and narrow pockets without room for a helix in the
+  middle.
+- **Linux and Windows alike:** for the reference part of the tests both
+  systems produce the same NC program.
 - **STL without a question:** loaded in the unit of the setup; the program
   recognizes reliefs by itself.
 
@@ -812,6 +820,7 @@ with the line.
 |---|---|
 | `src/cad` | Open CASCADE binding, STEP import (separate process), STL and DXF import, tessellation |
 | `src/cam` | features, planning, strategies, toolpaths, material removal, checks, export (`linuxcnc_post.rs`, `nc_program.rs`; post processors, events and read-back in `nc_post/`) |
+| `src/geometry` | geometry types, tolerances and calculation helpers without the CAD kernel, including rounding that is the same on every system (`portable.rs`) |
 | `src/scene` | scene graph, independent of CAD kernel and graphics |
 | `src/renderer`, `src/viewport` | wgpu rendering, camera, picking |
 | `src/ui`, `src/app` | user interface (egui), state, commands |
@@ -828,7 +837,9 @@ bash scripts/test-parallel.sh -j 8    # in parallel, one process per test
 
 Both scripts take filters like `cargo test`. Test data and the test models the
 tests need are in [`testdata/`](testdata/); where they come from is described
-in [`testdata/SOURCES.md`](testdata/SOURCES.md).
+in [`testdata/SOURCES.md`](testdata/SOURCES.md). After a push to `main` all
+tests also run on GitHub, in eight groups side by side
+([`tests.yml`](.github/workflows/tests.yml)).
 
 ---
 

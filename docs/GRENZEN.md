@@ -220,11 +220,11 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 ## NC-Export
 
 - **Postprozessoren als JavaScript** im Datenordner (`posts`): mitgeliefert
-  LinuxCNC, Fanuc, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4, UCCNC und
+  LinuxCNC, Fanuc, Haas, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4, UCCNC und
   QtPlasmaC; kein Skript für Heidenhain, Siemens oder WinPC-NC.
-  Gewindebohren gibt es nur für LinuxCNC, UCCNC und Fanuc (dort nur starr
-  mit M29), 4-Achs-simultan nur für LinuxCNC und UCCNC, die Drehachse nicht für die
-  Grbl-Familie und M6 nicht für Grbl und FluidNC. Die Ausgabe eines Skripts
+  Gewindebohren gibt es nur für LinuxCNC, UCCNC, Fanuc (dort nur starr mit
+  M29) und Haas (nur starr, ohne M29), 4-Achs-simultan nur für LinuxCNC, Haas
+  und UCCNC, die Drehachse nicht für die Grbl-Familie und M6 nicht für Grbl und FluidNC. Die Ausgabe eines Skripts
   muss beim Zurücklesen dasselbe tun wie das geprüfte Programm; Zeilen mit
   Parametern, Ausdrücken oder Bedingungen (QtPlasmaC-Tube-Modus) müssen
   dafür wörtlich gleich bleiben. Der Rückleser kennt keine Makros (`G65`),
@@ -333,9 +333,10 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 ## Plattform
 
-- **Entwickelt und getestet unter Linux** (x86-64). Windows ist im Prinzip
-  möglich, aber nicht getestet; die Skripte sind Bash. macOS wird nicht
-  unterstützt.
+- **Entwickelt und getestet unter Linux** (x86-64). Für Windows gibt es ein
+  portables ZIP; dort laufen die Vergleichstests am Referenzteil, aber nicht
+  bei jeder Änderung alle Tests. Die Skripte sind Bash (unter Windows in Git
+  Bash). macOS wird nicht unterstützt.
 - Unter Wayland läuft das Fenster über XWayland. Mit `CAM_DEVELOP_WAYLAND=1`
   läuft es nativ unter Wayland.
 - Der CAD-Kern (Open CASCADE) ist nicht threadsicher. Deshalb laufen der

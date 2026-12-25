@@ -214,10 +214,10 @@ This page lists every limitation the code shows.
 ## NC export
 
 - **Post processors as JavaScript** in the data folder (`posts`): shipped are
-  LinuxCNC, Fanuc, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4, UCCNC and
+  LinuxCNC, Fanuc, Haas, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4, UCCNC and
   QtPlasmaC; no script for Heidenhain, Siemens or WinPC-NC. Tapping exists
-  for LinuxCNC, UCCNC and Fanuc (there rigid with M29 only), simultaneous
-  4-axis for LinuxCNC and UCCNC, the rotary axis not for the Grbl family, and M6
+  for LinuxCNC, UCCNC, Fanuc (there rigid with M29 only) and Haas (rigid
+  only, without M29), simultaneous 4-axis for LinuxCNC, Haas and UCCNC, the rotary axis not for the Grbl family, and M6
   not for Grbl and FluidNC. Read back, the output of a script must do the
   same as the checked program; lines with parameters, expressions or
   conditions (QtPlasmaC tube mode) must stay word for word the same for
@@ -316,8 +316,10 @@ This page lists every limitation the code shows.
 
 ## Platform
 
-- **Developed and tested on Linux** (x86-64). Windows is possible in
-  principle but untested; the scripts are Bash. macOS is not supported.
+- **Developed and tested on Linux** (x86-64). For Windows there
+  is a portable ZIP; the comparison tests on the reference part run there, but
+  not all tests with every change. The scripts are Bash (Git Bash on Windows).
+  macOS is not supported.
 - Under Wayland the window runs through XWayland. With
   `CAM_DEVELOP_WAYLAND=1` it runs natively on Wayland.
 - The CAD kernel (Open CASCADE) is not thread-safe. That is why the import

@@ -50,7 +50,8 @@ Linux x86_64 (glibc ≥ 2.39, z. B. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 Ältere Versionen und Prüfsummen stehen unter
 [Releases](https://github.com/gerrylenz/cam-develop/releases). Für Windows
 liegt dort meist kurz nach dem Release ein portables ZIP: entpacken und
-`cam-develop.exe` starten. Entwickelt und getestet wird unter Linux.
+`cam-develop.exe` starten. Entwickelt und getestet wird unter Linux; die
+Vergleichstests am Referenzteil laufen auch unter Windows.
 
 **Anleitung:** [`docs/ANLEITUNG.md`](docs/ANLEITUNG.md) erklärt in einfachen
 Sätzen jede Einstellung im Setup und führt an zwei Beispielen vom ersten
@@ -69,6 +70,13 @@ Start bis zum fertigen NC-Programm.
 - **Bessere Bahnen:** Inseln und Zapfen zählen mit ihrem echten Umriss, das
   erlaubt größere Werkzeuge. Taschen mit Engstellen werden ganz geräumt,
   Absätze an der Taschenwand bekommen ihre eigene Planfräsbahn.
+- **Weniger abgelehnte Bahnen:** An einer Kerbe, die schmaler als der Fräser
+  ist, fährt die Kontur vorbei und nennt, was darin stehen bleibt.
+  Durchgehende Öffnungen und Nuten mit gefastem oder gerundetem Rand werden
+  gefräst, ebenso Taschen unter einer schon plan gefrästen Fläche und schmale
+  Taschen ohne Platz für eine Helix in der Mitte.
+- **Linux und Windows gleich:** Für das Referenzteil der Tests entsteht auf
+  beiden Systemen dasselbe NC-Programm.
 - **STL ohne Rückfrage:** geladen in der Einheit aus dem Setup, Reliefs
   erkennt das Programm selbst.
 
@@ -849,6 +857,7 @@ Meldung mit der Zeile.
 |---|---|
 | `src/cad` | Open-CASCADE-Anbindung, STEP-Import (eigener Prozess), STL- und DXF-Import, Tessellation |
 | `src/cam` | Features, Planung, Strategien, Bahnen, Abtrag, Prüfungen, Export (`linuxcnc_post.rs`, `nc_program.rs`; Postprozessoren, Ereignisse und Rückleser in `nc_post/`) |
+| `src/geometry` | Geometrietypen, Toleranzen und Rechenhilfen ohne CAD-Kern, darunter das auf allen Systemen gleiche Runden (`portable.rs`) |
 | `src/scene` | Szenengraph, unabhängig von CAD-Kern und Grafik |
 | `src/renderer`, `src/viewport` | wgpu-Darstellung, Kamera, Picking |
 | `src/ui`, `src/app` | Oberfläche (egui), Zustand, Befehle |
@@ -865,7 +874,9 @@ bash scripts/test-parallel.sh -j 8    # parallel, ein Prozess je Test
 
 Beide Skripte nehmen Filter wie `cargo test`. Testdaten und die Testmodelle,
 die die Tests brauchen, liegen in [`testdata/`](testdata/); ihre Herkunft
-steht in [`testdata/SOURCES.md`](testdata/SOURCES.md).
+steht in [`testdata/SOURCES.md`](testdata/SOURCES.md). Nach einem Push auf
+`main` laufen alle Tests auch auf GitHub, in acht Gruppen nebeneinander
+([`tests.yml`](.github/workflows/tests.yml)).
 
 ---
 
