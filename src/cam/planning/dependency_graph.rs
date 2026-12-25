@@ -540,8 +540,12 @@ fn short_way(
     short_tour(&before, first, &|b| (places[b].at - start).length(), &way)
 }
 
+/// Ways that differ by less than this [mm] count as equally long: rounding,
+/// which differs between systems, must not decide the order.
+const SAME_WAY_MM: f64 = 1e-3;
+
 /// Order in which the places 0…n are visited on a short way: the nearest
-/// next one, then stretches turned round where that is shorter (2-opt, from
+/// next one (of equally near ones the first), then stretches turned round where that is shorter (2-opt, from
 /// position `first` on). `before[b]`: what must come before b; `start`: the
 /// way to the first one; `way`: between two, the same both ways.
 pub(crate) fn short_tour(
@@ -554,12 +558,14 @@ pub(crate) fn short_tour(
     let mut out: Vec<usize> = Vec::with_capacity(n);
     let mut done = vec![false; n];
     while out.len() < n {
-        let next = (0..n)
+        let ways: Vec<(usize, f64)> = (0..n)
             .filter(|&b| !done[b] && before[b].iter().all(|&a| done[a]))
             .map(|b| (b, out.last().map_or_else(|| start(b), |&l| way(l, b))))
-            .min_by(|a, b| a.1.total_cmp(&b.1));
+            .collect();
+        let least = ways.iter().map(|w| w.1).min_by(f64::total_cmp);
+        let next = least.and_then(|m| ways.iter().find(|w| w.1 <= m + SAME_WAY_MM).or(ways.first()));
         // A circle in the rules: leave the order as it is.
-        let Some((b, _)) = next else { return (0..n).collect() };
+        let Some(&(b, _)) = next else { return (0..n).collect() };
         done[b] = true;
         out.push(b);
     }
@@ -571,7 +577,7 @@ pub(crate) fn short_tour(
             for b in a + 1..n {
                 let old = from(&out, a, out[a]) + out.get(b + 1).map_or(0.0, |&x| way(out[b], x));
                 let new = from(&out, a, out[b]) + out.get(b + 1).map_or(0.0, |&x| way(out[a], x));
-                if new < old - 1e-6 && !(a..=b).any(|y| before[out[y]].iter().any(|x| out[a..y].contains(x))) {
+                if new < old - SAME_WAY_MM && !(a..=b).any(|y| before[out[y]].iter().any(|x| out[a..y].contains(x))) {
                     out[a..=b].reverse();
                     better = true;
                 }
@@ -777,6 +783,30 @@ mod tests {
         assert_eq!(run(0, DVec3::X * 110.0), [2, 4, 3, 1, 6, 5]);
         // Pocket 2 reaches over pocket 4: it stays before it.
         assert_eq!(run(2, DVec3::ZERO), [1, 3, 2, 4, 5, 6]);
+    }
+
+    /// Equally long ways, off by rounding one way or the other: the order is
+    /// the same, the earlier place first. A really shorter way still wins.
+    #[test]
+    fn rounding_does_not_decide_the_order() {
+        // The corners of a square: from each one two others are equally near.
+        let at = [DVec3::ZERO, DVec3::X * 50.0, DVec3::Y * 50.0, DVec3::new(50.0, 50.0, 0.0)];
+        let free = vec![Vec::new(); 4];
+        let tour = |off: [f64; 4]| {
+            let p = |i: usize| at[i] * (1.0 + off[i]);
+            short_tour(&free, 0, &|b| (p(b) - DVec3::new(25.0, 25.0, 0.0)).length(), &|a, b| (p(a) - p(b)).length())
+        };
+        let exact = tour([0.0; 4]);
+        assert_eq!(exact, [0, 1, 3, 2]);
+        for i in 0..4 {
+            for d in [-1e-12, 1e-12, -1e-7, 1e-7] {
+                let mut off = [0.0; 4];
+                off[i] = d;
+                assert_eq!(tour(off), exact, "place {i} off by {d}");
+            }
+        }
+        // Place 2 nearer by 0.05 mm than place 1: taken first.
+        assert_eq!(tour([0.0, 0.0, -1e-3, 0.0])[..2], [2, 0]);
     }
 
     /// Letters round a shaft (2026-12-24): sorted like the rest although they
