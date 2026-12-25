@@ -4690,7 +4690,7 @@ impl CamSession {
             _ => Vec::new(),
         };
         let limits_deg = match self.tool_library.machine.kinematics.rotary {
-            crate::cam::machine_kinematics::RotaryConfig::Configured(a) => a.limits_deg,
+            crate::cam::machine_kinematics::RotaryConfig::Configured(a) => a.travel_theta(),
             _ => None,
         };
         (!sides.is_empty() || round.is_some()).then(|| crate::cam::plasma::PlasmaTube {

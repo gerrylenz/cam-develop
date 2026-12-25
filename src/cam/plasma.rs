@@ -345,7 +345,9 @@ pub struct PlasmaTube {
     /// A round tube (then without `sides`).
     #[serde(default)]
     pub round: Option<RoundTube>,
-    /// Travel of the rotary axis [deg]; `None`: endless.
+    /// Travel of the rotary axis in the turn θ [deg]
+    /// ([`crate::cam::machine_kinematics::RotaryAxis::travel_theta`]);
+    /// `None`: endless.
     #[serde(default)]
     pub limits_deg: Option<(f64, f64)>,
     /// How far the tube reaches into the jaws, behind `axis.point` [mm].

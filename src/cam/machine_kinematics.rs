@@ -1,10 +1,11 @@
 //! Central machine kinematics: at most 3 + 1 axes.
 //!
-//! - Three linear axes X, Y, Z — the only axes that move **simultaneously**
-//!   while cutting.
-//! - At most **one** rotary axis, used **only for positioning** and then
-//!   clamped (positioned 3+1). No second rotary axis, no simultaneous 4/5-axis
-//!   motion.
+//! - Three linear axes X, Y, Z.
+//! - At most **one** rotary axis: for positioning and then clamped (3+1), or
+//!   turning while cutting for the strategies about that axis
+//!   ([`AxisRequirement::WRAPPED`]). No second rotary axis.
+//! - Angles inside the program are the turn θ of the part, right-handed about
+//!   the axis; the control may count the other way ([`RotaryAxis::reversed`]).
 //!
 //! Nothing about the rotary axis is invented: its direction, limits and the
 //! postprocessor's ability to output it are explicit data. Missing data is
@@ -47,8 +48,10 @@ pub struct RotaryAxis {
     pub name: RotaryAxisName,
     /// Rotation axis direction in machine coordinates (unit).
     pub axis_machine: DVec3,
-    /// Travel limits [deg] (min, max). `None` = no limits: the axis turns
-    /// endlessly, every rotary position is reachable.
+    /// Travel limits [deg] (min, max) as entered: in the control's angle, the
+    /// one the program writes. For the turn θ take [`Self::travel_theta`].
+    /// `None` = no limits: the axis turns endlessly, every rotary position is
+    /// reachable.
     pub limits_deg: Option<(f64, f64)>,
     /// A point on the rotary axis in the coordinates of the base work
     /// offset (G54 of the setup without rotation). Known: one work offset
@@ -65,6 +68,20 @@ pub struct RotaryAxis {
     /// on the axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chuck: Option<RotaryChuck>,
+}
+
+impl RotaryAxis {
+    /// The control's angle for the turn θ, and the other way round.
+    pub fn program_angle(&self, theta: f64) -> f64 {
+        if self.reversed { -theta } else { theta }
+    }
+
+    /// The travel in the turn θ (min, max); `None`: endless.
+    pub fn travel_theta(&self) -> Option<(f64, f64)> {
+        let (a, b) = self.limits_deg?;
+        let (a, b) = (self.program_angle(a), self.program_angle(b));
+        Some((a.min(b), a.max(b)))
+    }
 }
 
 /// Three-jaw chuck of the rotary axis, in table coordinates (as the work
@@ -411,7 +428,8 @@ pub enum OrientationReach {
     NoRotaryAxis { tilt_deg: f64 },
     /// Not reachable with one rotary axis (would need a second one).
     NeedsSecondRotary { tilt_deg: f64, residual_deg: f64 },
-    /// Reachable only outside the rotary travel limits.
+    /// Reachable only outside the rotary travel limits. Angle and limits as
+    /// the control counts them.
     OutOfLimits {
         axis: RotaryAxisName,
         angle_deg: f64,
@@ -545,7 +563,7 @@ pub fn orientation_reach(
     // Workpiece rotation R(u, θ) with R·a = s.
     let ang = ap.cross(sp).dot(u).atan2(ap.dot(sp)).to_degrees();
     // No limits: an endless axis reaches every angle (shortest way, ±180°).
-    let Some((lo, hi)) = axis.limits_deg else {
+    let Some((lo, hi)) = axis.travel_theta() else {
         return Some(OrientationReach::Positioned {
             axis: axis.name,
             angle_deg: ang,
@@ -564,8 +582,8 @@ pub fn orientation_reach(
     }
     Some(OrientationReach::OutOfLimits {
         axis: axis.name,
-        angle_deg: ang,
-        limits_deg: (lo, hi),
+        angle_deg: axis.program_angle(ang),
+        limits_deg: axis.limits_deg.unwrap_or((lo, hi)),
     })
 }
 

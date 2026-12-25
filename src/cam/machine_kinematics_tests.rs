@@ -198,6 +198,33 @@ mod tests {
         assert!(matches!(r, OrientationReach::Positioned { .. }), "{r:?}");
     }
 
+    /// A control that counts the other way: the limits hold for its angle, so
+    /// exactly the other side of the part is in reach; the message names the
+    /// angle and the limits as the control counts them.
+    #[test]
+    fn mk_limits_hold_for_the_angle_of_a_reversed_control() {
+        let limits = Some((0.0, 120.0));
+        let kin = |reversed| MachineKinematics::three_plus_one(RotaryAxis { reversed, ..a_axis(limits) }, true).unwrap();
+        for a in [tilted_yz(90.0), tilted_yz(-90.0)] {
+            let reach = |reversed| orientation_reach(a, DVec3::Z, Some(DQuat::IDENTITY), &kin(reversed)).unwrap();
+            let (plain, other) = (reach(false), reach(true));
+            assert_ne!(plain.is_executable(), other.is_executable(), "{plain:?} {other:?}");
+            for (r, reversed) in [(plain, false), (other, true)] {
+                match r {
+                    OrientationReach::Positioned { angle_deg, .. } => {
+                        let axis = RotaryAxis { reversed, ..a_axis(limits) };
+                        assert!((axis.program_angle(angle_deg) - 90.0).abs() < 1e-9, "{r:?}");
+                        assert!((DQuat::from_axis_angle(DVec3::X, angle_deg.to_radians()) * a - DVec3::Z).length() < 1e-9);
+                    }
+                    OrientationReach::OutOfLimits { angle_deg, limits_deg, .. } => {
+                        assert!((angle_deg + 90.0).abs() < 1e-9 && limits_deg == (0.0, 120.0), "{r:?}");
+                    }
+                    _ => panic!("{r:?}"),
+                }
+            }
+        }
+    }
+
     #[test]
     fn mk_unreachable_orientations_are_detected() {
         let kin = kin_a(Some((-120.0, 120.0)), false);

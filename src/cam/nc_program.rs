@@ -59,7 +59,8 @@ pub struct ProgramSection {
 pub struct ProgramFrame {
     pub retract_g53_z: f64,
     pub rotary_axis: Option<RotaryAxisName>,
-    pub limits_deg: Option<(f64, f64)>,
+    /// Travel in the turn θ [deg] (not in the control's angle); `None`: endless.
+    pub travel_theta: Option<(f64, f64)>,
     /// Program angle = −θ (axis turns against the right-hand rule).
     pub reversed: bool,
     pub clamp: String,
@@ -81,10 +82,14 @@ pub fn offset_frame_on_axis(base: &WcsFrame, axis_machine: DVec3, center_wcs: DV
 }
 
 impl ProgramFrame {
+    /// The control's angle for the turn θ, and the other way round.
+    fn program_angle(&self, theta: f64) -> f64 {
+        if self.reversed { -theta } else { theta }
+    }
+
     fn a_word(&self, theta: f64) -> Option<String> {
         let name = self.rotary_axis?;
-        let a = if self.reversed { -theta } else { theta };
-        Some(format!("{}{:.3}", name.label(), a + 0.0))
+        Some(format!("{}{:.3}", name.label(), self.program_angle(theta) + 0.0))
     }
 
     fn retract(&self) -> String {
@@ -97,7 +102,7 @@ impl ProgramFrame {
 /// (the same orientation, the shortest way); otherwise `theta` itself.
 fn endless_target(frame: &ProgramFrame, s: &ProgramSection, theta: f64, a_now: Option<f64>) -> f64 {
     match a_now {
-        Some(a) if frame.limits_deg.is_none() && !s.simultaneous => theta + 360.0 * ((a - theta) / 360.0).round(),
+        Some(a) if frame.travel_theta.is_none() && !s.simultaneous => theta + 360.0 * ((a - theta) / 360.0).round(),
         _ => theta,
     }
 }
@@ -119,11 +124,13 @@ pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Res
     // The axis is clamped (after a positioned move); unknown at the start.
     let mut clamped = false;
     let outside = |theta: f64| -> Result<(), String> {
-        if let Some((lo, hi)) = frame.limits_deg {
+        if let Some((lo, hi)) = frame.travel_theta {
             if theta < lo - 1e-9 || theta > hi + 1e-9 {
+                // Named as the control counts: as the limits were entered.
+                let (lo, hi) = if frame.reversed { (-hi, -lo) } else { (lo, hi) };
                 return Err(t!(
                     "nc.rotary_outside_limits",
-                    theta = format!("{theta:.3}"),
+                    theta = format!("{:.3}", frame.program_angle(theta) + 0.0),
                     lo = format!("{lo:.1}"),
                     hi = format!("{hi:.1}")
                 ));
@@ -398,10 +405,10 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
             if !sim_section || g53 || arc.is_some() || cycle.is_some() || tap {
                 return Err(err(t!("nc.rotary_move_unsafe").into()));
             }
-            let theta = if frame.reversed { -a } else { a };
-            if let Some((lo, hi)) = frame.limits_deg {
+            let theta = frame.program_angle(a);
+            if let Some((lo, hi)) = frame.travel_theta {
                 if theta < lo - 1e-9 || theta > hi + 1e-9 {
-                    return Err(err(t!("nc.rotary_outside", theta = format!("{theta:.3}"))));
+                    return Err(err(t!("nc.rotary_outside", theta = format!("{a:.3}"))));
                 }
             }
             a_now = Some(theta);
@@ -410,11 +417,11 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
             if xyz || motion != MotionType::Rapid || spindle_on || !retracted {
                 return Err(err(t!("nc.rotary_move_unsafe").into()));
             }
-            let theta = if frame.reversed { -a } else { a };
+            let theta = frame.program_angle(a);
             // No limits: endless axis, every angle allowed.
-            if let Some((lo, hi)) = frame.limits_deg {
+            if let Some((lo, hi)) = frame.travel_theta {
                 if theta < lo - 1e-9 || theta > hi + 1e-9 {
-                    return Err(err(t!("nc.rotary_outside", theta = format!("{theta:.3}"))));
+                    return Err(err(t!("nc.rotary_outside", theta = format!("{a:.3}"))));
                 }
             }
             a_now = Some(theta);
@@ -551,7 +558,7 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         if s.slot.is_some() && p.slot != s.slot {
             return Err(t!("nc.section_offset", n = n, got = format!("{:?}", p.slot), want = format!("{:?}", s.slot)));
         }
-        let endless = frame.limits_deg.is_none() && !s.simultaneous;
+        let endless = frame.travel_theta.is_none() && !s.simultaneous;
         match (s.rotary, p.a) {
             (Some(t), Some(a)) if (t - a).abs() <= 1e-9 => {}
             // Endless axis: a positioned angle may stand whole turns away.
@@ -591,7 +598,7 @@ mod tests {
         ProgramFrame {
             retract_g53_z: 0.0,
             rotary_axis: Some(RotaryAxisName::A),
-            limits_deg: Some((-120.0, 120.0)),
+            travel_theta: Some((-120.0, 120.0)),
             reversed: false,
             clamp: "M64 P0".into(),
             unclamp: "M65 P0".into(),
@@ -702,12 +709,52 @@ mod tests {
         assert!(compose_program(&far, &f).is_err());
     }
 
+    /// A control that counts the other way (A = −θ) with a travel of 0…180°:
+    /// θ −90° is A90 and inside, θ 90° is A-90 and refused — for positioned
+    /// and simultaneous sections, when written and when read back.
+    #[test]
+    fn a_reversed_axis_keeps_to_the_travel_of_the_control() {
+        let axis = crate::cam::machine_kinematics::RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: Some((0.0, 180.0)),
+            center_wcs: None,
+            reversed: true,
+            chuck: None,
+        };
+        assert_eq!(axis.travel_theta(), Some((-180.0, 0.0)));
+        let f = ProgramFrame { travel_theta: axis.travel_theta(), reversed: true, ..frame(true) };
+        let turning = |deg: f64| {
+            let pts = vec![
+                ToolpathPoint::xyz(DVec3::new(0.0, 0.0, 30.0), MotionType::Rapid).with_rotary(Some(0.0)),
+                ToolpathPoint::xyz(DVec3::new(0.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(0.0)),
+                ToolpathPoint::xyz(DVec3::new(1.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(deg)),
+            ];
+            let text = format!("( cam-develop export: Wickeln )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A{:.3} F38.1\nG94\nM5\nM2\n", -deg);
+            ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2) }
+        };
+        let at = |deg: f64| section("Fase", 5.0, WcsSlot::G54, Some(deg), 1, true);
+        for (inside, word) in [([at(-90.0)], "G0 A90.000\n"), ([turning(-170.0)], " A170.000 F38.1")] {
+            let prog = compose_program(&inside, &f).unwrap_or_else(|e| panic!("{e}"));
+            assert!(prog.contains(word), "{prog}");
+            verify_program(&prog, &inside, &f).unwrap_or_else(|e| panic!("{e}\n{prog}"));
+        }
+        for (outside, says) in [([at(90.0)], "-90.000"), ([turning(170.0)], "-170.000")] {
+            let e = compose_program(&outside, &f).unwrap_err();
+            assert!(e.contains(says) && e.contains("0.0") && e.contains("180.0"), "{e}");
+            // Written without the limits, read back with them: refused too.
+            let prog = compose_program(&outside, &ProgramFrame { travel_theta: None, ..f.clone() }).unwrap();
+            let e = verify_program(&prog, &outside, &f).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
+    }
+
     /// An axis without limits is endless (accepted 2026-12-11): a positioned
     /// section runs without travel limits and is taken there the shortest
     /// way, whole turns from its released angle; the read-back accepts that.
     #[test]
     fn endless_axis_positions_the_shortest_way() {
-        let f = ProgramFrame { limits_deg: None, ..frame(true) };
+        let f = ProgramFrame { travel_theta: None, ..frame(true) };
         let a = section("Planen", 0.0, WcsSlot::G54, Some(-170.0), 1, true);
         let pts = vec![
             ToolpathPoint::xyz(DVec3::new(0.0, 0.0, 30.0), MotionType::Rapid).with_rotary(Some(0.0)),

@@ -4114,7 +4114,7 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
     let frame = ProgramFrame {
         retract_g53_z: machine.retract_g53_z,
         rotary_axis: rotary.map(|a| a.name),
-        limits_deg: rotary.and_then(|a| a.limits_deg),
+        travel_theta: rotary.and_then(|a| a.travel_theta()),
         reversed: rotary.is_some_and(|a| a.reversed),
         clamp: machine.rotary_clamp.clone(),
         unclamp: machine.rotary_unclamp.clone(),

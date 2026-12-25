@@ -1982,8 +1982,7 @@ impl CamEngine {
                 .fold(0.0, f64::max),
             None => 0.0,
         };
-        // Program angle = −θ on a reversed axis: the travel in θ.
-        let limits_deg = a.limits_deg.map(|(lo, hi)| if a.reversed { (-hi, -lo) } else { (lo, hi) });
+        let limits_deg = a.travel_theta();
         // Where a block (not a bar round about the axis) really stands.
         let material = stock.and_then(|s| match &s.shape {
             crate::cam::stock::StockShape::Occupancy { .. } | crate::cam::stock::StockShape::Columns { .. } => None,

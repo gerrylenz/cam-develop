@@ -4779,6 +4779,17 @@ fn a_round_tube_keeps_to_the_travel_of_the_axis() {
         let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{:?}", op.strategy_notes))];
         assert!(tp.points.iter().filter_map(|p| p.rotary_deg).all(|a| (20.0..=400.0).contains(&a)), "{}", op.name);
     }
+    // A control that counts the other way: its angles in the same travel.
+    let mut s = clamped_for_plasma(round_tube_with_openings(), dir.path(), Some((20.0, 400.0)));
+    if let crate::cam::machine_kinematics::RotaryConfig::Configured(a) = &mut s.cam_engine.machine_kinematics.rotary {
+        a.reversed = true;
+    }
+    s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+    run_commands(&mut s, &["plan.auto", "plan.toolpaths"]);
+    for op in &s.cam_engine.operations {
+        let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{:?}", op.strategy_notes))];
+        assert!(tp.points.iter().filter_map(|p| p.rotary_deg).all(|a| (20.0..=400.0).contains(&-a)), "{}", op.name);
+    }
     let mut s = clamped_for_plasma(round_tube_with_openings(), dir.path(), Some((-5.0, 5.0)));
     run_commands(&mut s, &["plan.auto", "plan.toolpaths"]);
     assert!(s.cam_engine.operations.iter().all(|o| o.toolpath_id.is_none()), "{}", s.status);
