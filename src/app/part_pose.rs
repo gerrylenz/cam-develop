@@ -798,12 +798,10 @@ pub fn shaft_mount_offer(state: &AppState) -> Option<f64> {
         .max_by(|a, b| a.area.partial_cmp(&b.area).unwrap_or(std::cmp::Ordering::Equal))
         .is_some_and(|f| f.cylinder_axis.is_some_and(|a| a.length_squared() > 0.5));
     // An elongated STL relief (a bar, a figure lying along an axis): all
-    // round with Rundum 3D; a flat one (a rosette) stays from above.
+    // round with Rundum 3D; a flat one (a rosette, a plaque) stays from above.
     let relief = doc.bodies.iter().filter_map(|b| b.relief.as_ref()).any(|m| {
         let (lo, hi) = m.bounds();
-        let mut e = (hi - lo).to_array();
-        e.sort_by(f64::total_cmp);
-        e[2] >= 1.5 * e[1]
+        is_bar(hi - lo)
     });
     if !(wrapped || round || relief) {
         return None;
@@ -811,6 +809,14 @@ pub fn shaft_mount_offer(state: &AppState) -> Option<f64> {
     [state.mount_clamp_len, chuck.jaw_len, 0.5 * chuck.jaw_len]
         .into_iter()
         .find(|&l| mount_on_rotary_pose(state, l, state.mount_flip).is_ok())
+}
+
+/// A box of this size is a bar: longer than wide, and about as thick as wide.
+/// Longer than wide alone also holds for a flat plaque.
+fn is_bar(size: DVec3) -> bool {
+    let mut e = size.to_array();
+    e.sort_by(f64::total_cmp);
+    e[2] >= 1.5 * e[1] && e[1] <= 1.5 * e[0]
 }
 
 #[cfg(test)]
@@ -865,6 +871,17 @@ mod tests {
     fn bbox(s: &AppState) -> (DVec3, DVec3) {
         let p = model_points(s).unwrap().points;
         p.iter().fold((DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)), |(lo, hi), q| (lo.min(*q), hi.max(*q)))
+    }
+
+    /// The question for the rotary axis: a round bar and a figure along an
+    /// axis, not a long flat relief (a boar of 163 × 84 × 8 mm was asked for).
+    #[test]
+    fn a_flat_relief_is_no_bar() {
+        assert!(is_bar(DVec3::new(160.0, 50.0, 50.0)));
+        assert!(is_bar(DVec3::new(40.0, 120.0, 30.0)));
+        assert!(!is_bar(DVec3::new(162.8, 84.2, 8.3)));
+        assert!(!is_bar(DVec3::new(50.0, 50.0, 50.0)));
+        assert!(!is_bar(DVec3::new(100.0, 100.0, 5.0)));
     }
 
     /// Every side of a box down: that side lies at Z 0 with its outward
