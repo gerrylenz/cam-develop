@@ -12,6 +12,7 @@
 
 use crate::app::state::AppState;
 use crate::cad::tessellation::TessellationQuality;
+use crate::cam::refusal::Refusal;
 use crate::geometry::bounding_box::Aabb;
 use crate::ui::chrome::IconKind;
 use crate::viewport::navigation::{DisplayMode, StandardView};
@@ -1533,6 +1534,7 @@ pub(crate) fn plan_strategy_for(
     s.cam_engine.chuck_outline = s.cam.chuck_outline(&s.scene);
     s.cam_engine.center_drill_first = s.cam.tool_library.machine.center_drill_first;
     s.cam_engine.outer_contour_order = s.cam.tool_library.machine.outer_contour_order;
+    s.cam_engine.last_refusals.clear();
     let msg = s.cam_engine.run_scoped_plan_ex(
         &tools,
         origin,
@@ -1548,7 +1550,7 @@ pub(crate) fn plan_strategy_for(
     let new: Vec<_> = op_ids(s).into_iter().filter(|id| !before.contains(id)).collect();
     // Nothing planned: the reason in a window, not only the status line.
     if new.is_empty() {
-        s.show_notice(t!("commands.strategy_refused_title", strategy = kind.label()), msg.clone());
+        s.show_refused(kind.label(), &msg);
     }
     s.status = t!("commands.strategy_planned", msg = msg);
     new
@@ -1574,6 +1576,7 @@ fn r_strat_mantle(s: &mut AppState, _: &mut CommandCtx) {
     s.meshes_dirty = true;
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let before = op_ids(s);
+    s.cam_engine.last_refusals.clear();
     match crate::app::part_pose::plan_mantles(s, &tools) {
         Ok(msg) => {
             apply_formula_cuts_to_new(s, &before);
@@ -1583,7 +1586,7 @@ fn r_strat_mantle(s: &mut AppState, _: &mut CommandCtx) {
         }
         Err(e) => {
             let name = crate::cam::OperationKind::MantleClearing.label();
-            s.show_notice(t!("commands.strategy_refused_title", strategy = name), e.clone());
+            s.show_refused(name, &e);
             s.status = format!("{name}: {e}");
         }
     }
@@ -1598,6 +1601,7 @@ fn r_strat_turning(s: &mut AppState, _: &mut CommandCtx) {
     s.meshes_dirty = true;
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let before = op_ids(s);
+    s.cam_engine.last_refusals.clear();
     match crate::app::part_pose::plan_turning(s, &tools) {
         Ok(msg) => {
             apply_formula_cuts_to_new(s, &before);
@@ -1607,7 +1611,7 @@ fn r_strat_turning(s: &mut AppState, _: &mut CommandCtx) {
         }
         Err(e) => {
             let name = crate::cam::OperationKind::ProfileTurning.label();
-            s.show_notice(t!("commands.strategy_refused_title", strategy = name), e.clone());
+            s.show_refused(name, &e);
             s.status = format!("{name}: {e}");
         }
     }
@@ -1622,6 +1626,7 @@ fn r_strat_round_mesh(s: &mut AppState, _: &mut CommandCtx) {
     s.meshes_dirty = true;
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let before = op_ids(s);
+    s.cam_engine.last_refusals.clear();
     match crate::app::part_pose::plan_round_mesh(s, &tools) {
         Ok(msg) => {
             apply_formula_cuts_to_new(s, &before);
@@ -1631,7 +1636,7 @@ fn r_strat_round_mesh(s: &mut AppState, _: &mut CommandCtx) {
         }
         Err(e) => {
             let name = crate::cam::OperationKind::RotaryMesh.label();
-            s.show_notice(t!("commands.strategy_refused_title", strategy = name), e.clone());
+            s.show_refused(name, &e);
             s.status = format!("{name}: {e}");
         }
     }
@@ -1664,6 +1669,7 @@ fn r_strat_rough3d_part(s: &mut AppState, _: &mut CommandCtx) {
     s.meshes_dirty = true;
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let before = op_ids(s);
+    s.cam_engine.last_refusals.clear();
     let several = s.document.as_ref().is_some_and(|d| d.bodies.len() > 1);
     let planned = match s.cam.stock.clone() {
         _ if several => Err(t!("rough3d.several_bodies").to_string()),
@@ -1679,7 +1685,7 @@ fn r_strat_rough3d_part(s: &mut AppState, _: &mut CommandCtx) {
         }
         Err(e) => {
             let name = t!("rough3d.part_name");
-            s.show_notice(t!("commands.strategy_refused_title", strategy = name), e.clone());
+            s.show_refused(name, &e);
             s.status = format!("{name}: {e}");
         }
     }
@@ -1760,14 +1766,17 @@ fn r_strat_chamfer(s: &mut AppState, _: &mut CommandCtx) {
     }
     let (ids, refused) = s.cam_engine.chamfer_features_for(&marked);
     if ids.is_empty() {
-        s.status = t!("commands.chamfer_refused", list = refused.join(" · "));
+        let list = Refusal::list(&refused);
+        s.cam_engine.last_refusals = refused;
+        s.show_refused(crate::cam::OperationKind::Chamfering.label(), &list);
+        s.status = t!("commands.chamfer_refused", list = list);
         return;
     }
     s.cam_engine.selected_features = ids.clone();
     s.cam_engine.selected_feature = ids.first().copied();
     add_strategy_op(s, crate::cam::OperationKind::Chamfering);
     if !refused.is_empty() {
-        s.status = t!("commands.with_refused", status = &s.status, list = refused.join(" · "));
+        s.status = t!("commands.with_refused", status = &s.status, list = Refusal::list(&refused));
     }
 }
 fn r_op_remove(s: &mut AppState, _: &mut CommandCtx) {

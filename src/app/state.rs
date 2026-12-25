@@ -186,6 +186,9 @@ pub struct AppState {
     /// Title of the modal for a planning notice (not an import error):
     /// `None` shows the import wording.
     pub error_title: Option<String>,
+    /// The notice is a refused strategy: its reasons, laid out in the modal
+    /// instead of the text in `error`.
+    pub notice_refused: Vec<crate::cam::refusal::Refusal>,
     /// M52 — „Features neu erkennen“ waits for confirmation because it
     /// discards the existing plan (operations would point to old features).
     pub confirm_rerecognize: bool,
@@ -330,6 +333,7 @@ impl AppState {
             error: None,
             show_error_modal: false,
             error_title: None,
+            notice_refused: Vec::new(),
             confirm_rerecognize: false,
             confirm_remove_model: false,
             tool_question: None,
@@ -1563,7 +1567,18 @@ impl AppState {
     pub fn show_notice(&mut self, title: impl Into<String>, msg: impl Into<String>) {
         self.error = Some(msg.into());
         self.error_title = Some(title.into());
+        self.notice_refused.clear();
         self.show_error_modal = true;
+    }
+
+    /// Nothing was planned for `strategy`: the reasons of the last plan in
+    /// the modal; `why` when it gave none.
+    pub fn show_refused(&mut self, strategy: &str, why: &str) {
+        self.show_notice(t!("commands.strategy_refused_title", strategy = strategy), why);
+        self.notice_refused = std::mem::take(&mut self.cam_engine.last_refusals);
+        if self.notice_refused.is_empty() {
+            self.notice_refused.push(crate::cam::refusal::Refusal::new("", why));
+        }
     }
 }
 

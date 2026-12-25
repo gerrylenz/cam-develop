@@ -299,6 +299,7 @@ pub mod rest_volume3d;
 pub mod rest_motion_check;
 pub mod confirmation;
 pub mod sacrificial_plate;
+pub mod refusal;
 pub mod relief_grooves;
 pub mod rotary_mesh;
 pub mod turning;

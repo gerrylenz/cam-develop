@@ -23,7 +23,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         .open(&mut open)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            if notice.is_some() {
+            if notice.is_some() && !state.notice_refused.is_empty() {
+                refused_body(ui, &state.notice_refused);
+            } else if notice.is_some() {
                 ui.label(&message);
             } else {
                 ui.colored_label(
@@ -53,6 +55,35 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             state.error = None;
         }
     }
+}
+
+/// Why nothing was planned: each reason large, what to do below it, the
+/// features it is about small.
+fn refused_body(ui: &mut egui::Ui, refused: &[crate::cam::refusal::Refusal]) {
+    const NAMES: usize = 5;
+    let units = |s: &str| crate::i18n::units::text(s).into_owned();
+    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+        for (k, g) in crate::cam::refusal::Refusal::grouped(refused).iter().enumerate() {
+            if k > 0 {
+                ui.separator();
+            }
+            let n = g.features.len();
+            let reason = units(&g.reason);
+            let reason = if n > 1 { t!("error_modal.refused_count", reason = reason, n = n) } else { reason };
+            ui.label(egui::RichText::new(reason).size(17.0).strong().color(egui::Color32::from_rgb(220, 80, 80)));
+            for a in &g.advice {
+                ui.label(units(a));
+            }
+            if n > 0 {
+                let mut names = units(&g.features[..n.min(NAMES)].join(", "));
+                if n > NAMES {
+                    names = t!("error_modal.refused_more", names = names, n = n - NAMES);
+                }
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(t!("error_modal.refused_features", names = names)).small().weak());
+            }
+        }
+    });
 }
 
 /// M52 — confirmation before „Features neu erkennen“ discards the plan.
@@ -429,5 +460,40 @@ mod tests {
         s.dxf_thickness = 12.0;
         s.dxf_import = Some(import);
         assert_eq!(click(&ctx, &mut s, show_dxf_import, &t!("dxf.import")), Some(Some(12.0)));
+    }
+
+    /// A refused strategy: equal reasons once with their count, what to do,
+    /// the features below; not the status line's sentence.
+    #[test]
+    fn a_refused_strategy_is_laid_out() {
+        use crate::cam::refusal::Refusal;
+        let mut s = AppState::default();
+        let no_tool = |n: usize| Refusal::new(format!("Schrift {n}"), "kein Werkzeug").advise("eines anlegen");
+        s.cam_engine.last_refusals = (1..=7).map(no_tool).chain([Refusal::new("Tasche", "zu schmal")]).collect();
+        s.show_refused("Abwickeln", "0 Operationen");
+        let ctx = egui::Context::default();
+        let show_it: Dialog<()> = |ctx, s| {
+            show(ctx, s);
+            None
+        };
+        for _ in 0..3 {
+            frame(&ctx, &mut s, show_it, Vec::new());
+        }
+        let (_, found) = frame(&ctx, &mut s, show_it, Vec::new());
+        let names = t!("error_modal.refused_more", names = "Schrift 1, Schrift 2, Schrift 3, Schrift 4, Schrift 5", n = 2);
+        for text in [
+            t!("commands.strategy_refused_title", strategy = "Abwickeln"),
+            t!("error_modal.refused_count", reason = "Kein Werkzeug", n = 7),
+            "Eines anlegen".to_string(),
+            t!("error_modal.refused_features", names = names),
+            "Zu schmal".to_string(),
+        ] {
+            assert_eq!(found.iter().filter(|t| t.0 == text).count(), 1, "{text}: {found:?}");
+        }
+        assert!(!found.iter().any(|t| t.0.contains("0 Operationen")), "{found:?}");
+        // An ordinary notice afterwards shows its own text.
+        s.show_notice("Titel", "Hinweis");
+        let (_, found) = frame(&ctx, &mut s, show_it, Vec::new());
+        assert!(found.iter().any(|t| t.0 == "Hinweis"), "{found:?}");
     }
 }

@@ -5585,6 +5585,24 @@ fn lettering_in_a_mesh_bar_is_read_when_clamped() {
     g.orientation = tool_axis;
     assert_eq!(evaluate_strategy(&g, K::WrappedVCarving, tool_axis).verdict, StrategyVerdict::Suitable);
     let (mut s, vid) = (s, v.id);
+    // Without a pointed tool: the reason and what to do about it in the
+    // window, the feature named once; the status line keeps the full text.
+    {
+        let all = s.cam.tool_library.tools.clone();
+        s.cam.tool_library.tools.retain(|t| t.kind == crate::cam::tool::ToolKind::EndMill);
+        s.cam_engine.select_feature_only(vid);
+        crate::app::commands::run("strat.vcarve", &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        assert!(s.show_error_modal, "{}", s.status);
+        let g = crate::cam::refusal::Refusal::grouped(&s.notice_refused);
+        assert_eq!(g.len(), 1, "{g:?}");
+        assert!(g[0].reason.to_lowercase() == t!("wrap.no_vcarve_tool_brief").to_lowercase(), "{g:?}");
+        assert_eq!(g[0].advice, [t!("wrap.add_vcarve_tool").to_string()]);
+        assert_eq!(g[0].features.len(), 1);
+        let full: &str = t!("wrap.no_vcarve_tool").as_ref();
+        assert!(s.status.contains(full), "{}", s.status);
+        s.cam.tool_library.tools = all;
+        (s.error, s.error_title, s.show_error_modal) = (None, None, false);
+    }
     {
         use crate::cam::tool::ToolKind;
         let lib = &mut s.cam.tool_library;

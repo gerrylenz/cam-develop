@@ -8,6 +8,7 @@ use crate::cam::feature::{CamFeature, FeatureKind, MachiningStatus, RecognitionS
 use crate::cam::feature_recognition::{RecognitionReport, recognize_features};
 use crate::cam::operations::{CamOperation, OperationKind};
 use crate::cam::planning::{AutoPlanInput, ManualPlanner, plan_automatic};
+use crate::cam::refusal::Refusal;
 use crate::cam::setup::CamSetup;
 use crate::cam::stock::StockBox;
 use crate::cam::tool::CuttingToolSpec;
@@ -94,6 +95,9 @@ pub struct CamEngine {
     /// Findings of the last plan: feature + concrete reason + alternatives.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machine_findings: Vec<crate::cam::machine_kinematics::MachineFinding>,
+    /// What the last scoped plan refused; taken by the notice window.
+    #[serde(skip)]
+    pub last_refusals: Vec<Refusal>,
 }
 
 /// Serializable subset of recognition report counts.
@@ -580,7 +584,7 @@ impl CamEngine {
     /// opening: its floor outline lifted by the depth, part outside). A
     /// chamfer feature is kept as it is. The same source gives the same
     /// chamfer feature. Returns the chamfer features and the refused ones.
-    pub fn chamfer_features_for(&mut self, marked: &[FeatureId]) -> (Vec<FeatureId>, Vec<String>) {
+    pub fn chamfer_features_for(&mut self, marked: &[FeatureId]) -> (Vec<FeatureId>, Vec<Refusal>) {
         let mut out = Vec::new();
         let mut refused = Vec::new();
         for &fid in marked {
@@ -601,12 +605,12 @@ impl CamEngine {
                 FeatureKind::Contour => (true, 0.0),
                 FeatureKind::Pocket => (false, src.dimensions.depth.max(0.0)),
                 k => {
-                    refused.push(t!("engine.chamfer_only_contour_pocket", name = src.name, kind = k.label()));
+                    refused.push(Refusal::new(&src.name, t!("engine.chamfer_only_contour_pocket", kind = k.label())));
                     continue;
                 }
             };
             if src.boundary_polyline.len() < 3 {
-                refused.push(t!("engine.no_edge_chain", name = src.name));
+                refused.push(Refusal::new(&src.name, t!("engine.no_edge_chain")));
                 continue;
             }
             let key = format!("chamfer.{}", if src.stable_key.is_empty() { fid.0.to_string() } else { src.stable_key.clone() });
@@ -632,7 +636,7 @@ impl CamEngine {
             });
             match made {
                 Ok(id) => out.push(id),
-                Err(e) => refused.push(format!("{}: {e}", src.name)),
+                Err(e) => refused.push(Refusal::new(&src.name, e)),
             }
         }
         (out, refused)
@@ -912,7 +916,7 @@ impl CamEngine {
             .iter()
             .filter_map(|id| self.feature(*id).map(|f| f.name.clone()))
             .collect();
-        let mut refused: Vec<String> = Vec::new();
+        let mut refused: Vec<Refusal> = Vec::new();
         let mut notes_extra: Vec<String> = Vec::new();
         let mut created = 0usize;
         if matches!(strategy, OperationKind::ThreeDRoughing | OperationKind::StepMilling) {
@@ -929,7 +933,7 @@ impl CamEngine {
                         if matches!(d.verdict, crate::cam::strategy::StrategyVerdict::Unsuitable) { Err(d.messages.join(" · ")) } else { Ok(()) }
                     });
                     if let Err(e) = fit {
-                        refused.push(format!("{}: {e}", f.name));
+                        refused.push(Refusal::new(&f.name, e));
                         continue;
                     }
                 }
@@ -950,7 +954,7 @@ impl CamEngine {
                 let tool = pick(&fitting, depth).or_else(|| pick(tools, depth));
                 let Some(tool) = tool else {
                     let name = self.feature(fid).map(|f| f.name.clone()).unwrap_or_default();
-                    refused.push(format!("{name}: {}", t!("rough3d.no_tool")));
+                    refused.push(Refusal::new(name.as_str(), t!("rough3d.no_tool")).advise(t!("planning.alt.add_mill")));
                     continue;
                 };
                 let region = self.feature(fid).map(|f| crate::cam::operations::RoughRegion::feature_only(f.kind)).unwrap_or_default();
@@ -993,7 +997,7 @@ impl CamEngine {
                     }
                 });
                 if let Err(e) = fit {
-                    refused.push(format!("{}: {e}", feat.name));
+                    refused.push(Refusal::new(&feat.name, e));
                     continue;
                 }
                 let depth = stock
@@ -1001,7 +1005,7 @@ impl CamEngine {
                     .unwrap_or(0.0);
                 let Some(tool) = crate::cam::toolpath_gen::rough3d::pick_tool(&mills, depth) else {
                     let name = self.feature(fid).map(|f| f.name.clone()).unwrap_or_default();
-                    refused.push(format!("{name}: {}", t!("side_face.no_tool")));
+                    refused.push(Refusal::new(name.as_str(), t!("side_face.no_tool")).advise(t!("planning.alt.add_mill")));
                     continue;
                 };
                 // The flank must not run into the part beyond the face plane.
@@ -1042,7 +1046,7 @@ impl CamEngine {
                 let job = match fit {
                     Ok(j) => j,
                     Err(e) => {
-                        refused.push(format!("{}: {e}", feat.name));
+                        refused.push(Refusal::new(&feat.name, e));
                         continue;
                     }
                 };
@@ -1098,13 +1102,16 @@ impl CamEngine {
                 };
                 let Some((tool, held)) = tool else {
                     let why = if strategy == OperationKind::WrappedVCarving {
-                        t!("wrap.no_vcarve_tool").to_string()
+                        Refusal {
+                            brief: Some(t!("wrap.no_vcarve_tool_brief").into()),
+                            ..Refusal::new(&feat.name, t!("wrap.no_vcarve_tool")).advise(t!("wrap.add_vcarve_tool"))
+                        }
                     } else {
                         // Rounded down: a tool of that Ø has a path.
                         let w = if strategy == OperationKind::Wrapping { width.min(crate::cam::wrap::widest_stroke(&job)) } else { width };
-                        t!("wrap.no_tool", w = format!("{:.1}", (w * 10.0 + 1e-6).floor() / 10.0), depth = format!("{depth:.1}"))
+                        Refusal::new(&feat.name, t!("wrap.no_tool", w = format!("{:.1}", (w * 10.0 + 1e-6).floor() / 10.0), depth = format!("{depth:.1}"))).advise(t!("wrap.add_mill"))
                     };
-                    refused.push(format!("{}: {why}", feat.name));
+                    refused.push(why);
                     continue;
                 };
                 let tid = tool.id;
@@ -1142,19 +1149,19 @@ impl CamEngine {
                 let (field, room) = match field {
                     Ok(f) => f,
                     Err(e) => {
-                        refused.push(format!("{}: {e}", feat.name));
+                        refused.push(Refusal::new(&feat.name, e));
                         continue;
                     }
                 };
                 let name = feat.name.clone();
                 let (rough, finish) = crate::cam::turning::pick_tools(&field, &room, tools);
                 let Some(rough) = rough else {
-                    refused.push(format!("{name}: {}", t!("turning.no_rough_tool")));
+                    refused.push(Refusal::new(name.as_str(), t!("turning.no_rough_tool")).advise(t!("planning.alt.add_mill")));
                     continue;
                 };
                 for (tool, rf) in [(Some(rough), crate::cam::operations::RoughFinish::Rough), (finish, crate::cam::operations::RoughFinish::Finish)] {
                     let Some(tool) = tool else {
-                        refused.push(format!("{name}: {}", t!("turning.no_finish_tool")));
+                        refused.push(Refusal::new(name.as_str(), t!("turning.no_finish_tool")).advise(t!("planning.alt.add_ball_mill")));
                         continue;
                     };
                     let tight = (!tool.1).then(|| t!("wrap.holder_tight", tool = tool.0.name));
@@ -1188,7 +1195,7 @@ impl CamEngine {
                 let job = match job {
                     Ok(j) => j,
                     Err(e) => {
-                        refused.push(format!("{}: {e}", feat.name));
+                        refused.push(Refusal::new(&feat.name, e));
                         continue;
                     }
                 };
@@ -1228,7 +1235,7 @@ impl CamEngine {
                         None
                     }
                     None if stock_over => {
-                        refused.push(format!("{name}: {}", t!("round_mesh.no_rough_tool")));
+                        refused.push(Refusal::new(name.as_str(), t!("round_mesh.no_rough_tool")).advise(t!("planning.alt.add_mill")));
                         continue;
                     }
                     None => None,
@@ -1236,7 +1243,7 @@ impl CamEngine {
                 let ops = [(rough, crate::cam::operations::RoughFinish::Rough), (finish, crate::cam::operations::RoughFinish::Finish)];
                 for (tool, rf) in ops.into_iter().filter(|(t, rf)| t.is_some() || *rf == crate::cam::operations::RoughFinish::Finish) {
                     let Some(tool) = tool else {
-                        refused.push(format!("{name}: {}", t!("round_mesh.no_finish_tool")));
+                        refused.push(Refusal::new(name.as_str(), t!("round_mesh.no_finish_tool")).advise(t!("planning.alt.add_ball_mill")));
                         continue;
                     };
                     // A holder that does not pass: the path keeps it off
@@ -1263,7 +1270,7 @@ impl CamEngine {
                 let spec = |id: ToolId| tools.iter().find(|t| t.id == id);
                 let Some(ball) = choice.ball.and_then(spec) else {
                     let why = t!("planning.no_ball_mill", depth = format!("{:.1}", feat.dimensions.depth));
-                    refused.push(format!("{}: {why}", feat.name));
+                    refused.push(Refusal::new(&feat.name, why).advise(t!("planning.alt.add_ball_mill")));
                     continue;
                 };
                 let oid = self.add_operation(fid, strategy, Some(ball.id), setup);
@@ -1312,7 +1319,7 @@ impl CamEngine {
                 .findings
                 .iter()
                 .filter(|f| f.blocked)
-                .map(|f| format!("{}: {}", f.feature_name, f.reason))
+                .map(|f| Refusal { advice: f.alternatives.clone(), ..Refusal::new(&f.feature_name, &f.reason) })
                 .collect();
             // Findings of these features are replaced, others stay.
             self.machine_findings.retain(|f| !features.contains(&f.feature_id));
@@ -1321,7 +1328,7 @@ impl CamEngine {
             // A slanted face the machine cannot tilt to: in stairs.
             let stepped = self.steps_for_slanted_faces(tools, stock);
             if !stepped.is_empty() {
-                refused.retain(|r| !stepped.iter().any(|n| r.starts_with(&format!("{n}:"))));
+                refused.retain(|r| !stepped.contains(&r.feature));
                 notes_extra.push(t!("engine.steps_instead", strategy = strategy.label(), names = stepped.join(", ")));
             }
         }
@@ -1341,12 +1348,13 @@ impl CamEngine {
             replaced = removed.len()
         );
         if !refused.is_empty() {
-            msg.push_str(&t!("engine.scoped_plan_refused", list = refused.join(" · ")));
+            msg.push_str(&t!("engine.scoped_plan_refused", list = Refusal::list(&refused)));
         }
         for n in notes_extra {
             msg.push_str(" · ");
             msg.push_str(&n);
         }
+        self.last_refusals = refused;
         msg
     }
 
