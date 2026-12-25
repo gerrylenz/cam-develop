@@ -8,6 +8,7 @@
 //! the roughing left more than the finishing may take (a groove its cutters
 //! did not reach), the row first goes back and forth there ([`row_legs`]).
 
+use crate::geometry::portable::PlaneLength;
 use super::{PathBuilder, ToolpathGenError};
 use crate::cam::threed_finishing::top_map::TopMap;
 use crate::cam::toolpath::{MotionType, MoveRole};
@@ -148,7 +149,7 @@ fn rows_by_slope(y0: f64, y1: f64, so: f64, row: impl Fn(f64) -> Vec<Option<f64>
             let dz = here.iter().zip(&next).filter_map(|(a, b)| Some((a.as_ref()? - b.as_ref()?).abs())).fold(0.0, f64::max);
             // The first and the last row lie close to the region's border.
             let border = here.iter().any(Option::is_some) != next.iter().any(Option::is_some);
-            if step <= MIN_ROW_SHARE * so + 1e-9 || (!border && step.hypot(dz) <= so * 1.001) {
+            if step <= MIN_ROW_SHARE * so + 1e-9 || (!border && step.plane_len(dz) <= so * 1.001) {
                 y = (y + step).min(y1);
                 here = next;
                 break;
@@ -588,7 +589,7 @@ fn material_under(
     for j in -ny..=ny {
         for i in -nx..=nx {
             let (ox, oy) = (i as f64 * cx, j as f64 * cy);
-            if ox.hypot(oy) > r + 0.5 * cx.max(cy) {
+            if ox.plane_len(oy) > r + 0.5 * cx.max(cy) {
                 continue;
             }
             if let Some(t) = hf.sample_z(f0.x + ox, f0.y + oy) {
@@ -696,7 +697,7 @@ pub(crate) fn rough(
         let q = frame.local(DVec3::new(x, y, stock.min.z));
         (sx0, sy0, sx1, sy1) = (sx0.min(q.x), sy0.min(q.y), sx1.max(q.x), sy1.max(q.y));
     }
-    let on_stock = move |x: f64, y: f64| (x - x.clamp(sx0, sx1)).hypot(y - y.clamp(sy0, sy1)) < r;
+    let on_stock = move |x: f64, y: f64| (x - x.clamp(sx0, sx1)).plane_len(y - y.clamp(sy0, sy1)) < r;
     let (lowest, pad) = (&lowest, pad);
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).max(1);
     let per = nrows.div_ceil(threads).max(1);
@@ -835,7 +836,7 @@ pub(crate) fn rough(
                         .iter()
                         .enumerate()
                         .flat_map(|(n, &(k, s0, e0))| {
-                            let d = |i: usize| (xs[i] - p.x).hypot(ys[k] - p.y);
+                            let d = |i: usize| (xs[i] - p.x).plane_len(ys[k] - p.y);
                             [(d(s0), n, true), (d(e0), n, false)]
                         })
                         .collect();
@@ -1110,7 +1111,7 @@ mod tests {
         assert!(round.cut(&mut b, &mut None, &hf, &emit));
         let pieces = pieces.into_inner();
         // Distance of a point from the stock seen from above.
-        let off = |q: &DVec3| (q.x.abs() - 10.0).max(0.0).hypot((q.y.abs() - 10.0).max(0.0));
+        let off = |q: &DVec3| (q.x.abs() - 10.0).max(0.0).plane_len((q.y.abs() - 10.0).max(0.0));
         for piece in &pieces {
             for q in [piece[0], piece[piece.len() - 1]] {
                 assert!(off(&q) < 3.0, "{q:?} is beside the stock");

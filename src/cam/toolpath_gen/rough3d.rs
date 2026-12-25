@@ -30,6 +30,7 @@
 //! ones included; each terrace holds from its level up to the level above
 //! (below it the larger terrace of the next level stands in).
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use super::ToolpathGenError;
 use super::adaptive as ad;
@@ -551,8 +552,8 @@ fn largest(rings: Vec<Ring>) -> Option<Ring> {
 /// for a face without an outline there.
 fn face_in_box(boundary: &[DVec3], limits: &Ring) -> Option<Ring> {
     let mut ring: Ring = boundary.iter().map(|p| (p.x, p.y)).collect();
-    ring.dedup_by(|a, b| (a.0 - b.0).hypot(a.1 - b.1) < 1e-6);
-    if ring.len() > 1 && (ring[0].0 - ring[ring.len() - 1].0).hypot(ring[0].1 - ring[ring.len() - 1].1) < 1e-6 {
+    ring.dedup_by(|a, b| (a.0 - b.0).plane_len(a.1 - b.1) < 1e-6);
+    if ring.len() > 1 && (ring[0].0 - ring[ring.len() - 1].0).plane_len(ring[0].1 - ring[ring.len() - 1].1) < 1e-6 {
         ring.pop();
     }
     if ring.len() < 3 {
@@ -664,7 +665,7 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
     // Footprint for "material to cut" and "free": the guard's (one cell
     // diagonal in from the rim) and the full disk.
     let (fx, fy) = fine.cell_size_xy();
-    let shrink = fx.hypot(fy);
+    let shrink = fx.plane_len(fy);
     let mut left_out = 0;
     for st in &p.steps {
         let material = if st.terrace.is_empty() { st.below.clone() } else { ad::difference(&st.below, &st.terrace) };
@@ -758,7 +759,7 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
                             && (on_field(hf, e) || material_top(hf, e, r + clearance).is_none_or(|t| t <= z + 1e-3))
                     };
                     let path_ok = |hf: &HeightField, e: (f64, f64)| {
-                        let l = (q0.0 - e.0).hypot(q0.1 - e.1);
+                        let l = (q0.0 - e.0).plane_len(q0.1 - e.1);
                         let n = (l / (0.5 * cell).max(0.1)).ceil().max(1.0) as usize;
                         (0..=n).all(|i| {
                             let t = i as f64 / n as f64;
@@ -801,7 +802,7 @@ pub(crate) fn clear_steps(p: &Prepared, b: &mut super::PathBuilder) -> usize {
                     // (at most 1:4 where it is long enough) — the guard's
                     // field may still see a little material at the entry.
                     let (dx, dy) = (q0.0 - e.0, q0.1 - e.1);
-                    let run = dx.hypot(dy);
+                    let run = dx.plane_len(dy);
                     if run > 1e-6 {
                         let h = (z + 1.0).min(retract) - z;
                         let l = (ENTRY_RAMP_RUN * h).min(run);
@@ -1159,7 +1160,7 @@ mod tests {
             let gap = p.truncate().length() - r - rs(p.z);
             // Above the sphere top (the steps there): the flat end mill's
             // distance in space, horizontal beside the sphere.
-            let gap = if p.z >= 20.0 { (p.truncate().length() - r).max(0.0).hypot(p.z) - 20.0 } else { gap };
+            let gap = if p.z >= 20.0 { (p.truncate().length() - r).max(0.0).plane_len(p.z) - 20.0 } else { gap };
             assert!(gap >= a - 0.15, "tool at {p:?} {gap:.3} mm off the sphere");
             if p.z < a + 0.01 {
                 closest = closest.min(gap);
@@ -1198,7 +1199,7 @@ mod tests {
         for i in -14..=14 {
             for j in -14..=14 {
                 let (x, y) = (i as f64, j as f64);
-                let rho = x.hypot(y);
+                let rho = x.plane_len(y);
                 if rho > 14.0 {
                     continue;
                 }

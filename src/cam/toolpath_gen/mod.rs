@@ -6,6 +6,7 @@
 pub(crate) mod adaptive_core;
 pub(crate) mod adaptive;
 pub(crate) mod engraving;
+use crate::geometry::portable::PlaneLength;
 pub(crate) use engraving::axis_distances as engraving_axis_distances;
 pub(crate) mod keepout;
 pub(crate) mod links;
@@ -342,7 +343,7 @@ impl PathBuilder {
             if lz < retract_z - 1e-6 {
                 self.rapid_local(DVec3::new(lx, ly, retract_z));
             }
-            if (lx - x).hypot(ly - y) > 1e-6 {
+            if (lx - x).plane_len(ly - y) > 1e-6 {
                 self.rapid_local(DVec3::new(x, y, retract_z));
             }
         } else {
@@ -517,7 +518,7 @@ pub(crate) fn within_round_stock(job_round: Option<(f64, f64, f64)>, tip: DVec3,
     let (ax, ay, dx, dy) = (tip.x, tip.y, top.x - tip.x, top.y - tip.y);
     let l2 = dx * dx + dy * dy;
     let t = if l2 > 1e-12 { (((cx - ax) * dx + (cy - ay) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-    (ax + t * dx - cx).hypot(ay + t * dy - cy) <= r + radius + ENGAGE_EPS_MM
+    (ax + t * dx - cx).plane_len(ay + t * dy - cy) <= r + radius + ENGAGE_EPS_MM
 }
 
 /// Stock top above the cut-plane origin along approach [mm]. Zero if no stock.
@@ -1600,7 +1601,7 @@ pub(crate) fn dogbone_corners_local(
     for i in 0..n {
         let (a, p, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
         let (u1, u2) = ((a.0 - p.0, a.1 - p.1), (c.0 - p.0, c.1 - p.1));
-        let (l1, l2) = (u1.0.hypot(u1.1), u2.0.hypot(u2.1));
+        let (l1, l2) = (u1.0.plane_len(u1.1), u2.0.plane_len(u2.1));
         if l1 < 1e-9 || l2 < 1e-9 {
             continue;
         }
@@ -1615,7 +1616,7 @@ pub(crate) fn dogbone_corners_local(
             continue;
         }
         let (bx, by) = (u1.0 / l1 + u2.0 / l2, u1.1 / l1 + u2.1 / l2);
-        let bl = bx.hypot(by);
+        let bl = bx.plane_len(by);
         if bl < 1e-9 {
             continue;
         }
@@ -1651,7 +1652,7 @@ pub(crate) fn apply_dogbones(
         }
         for (k, &(c, d)) in corners.iter().enumerate() {
             let key = (k, (l.z * 1000.0).round() as i64);
-            if (l.x - c.0).hypot(l.y - c.1) <= 0.1 && !done.contains(&key) {
+            if (l.x - c.0).plane_len(l.y - c.1) <= 0.1 && !done.contains(&key) {
                 done.insert(key);
                 let mut q = p.clone();
                 q.position = frame.world(DVec3::new(d.0, d.1, l.z));
@@ -2049,7 +2050,7 @@ mod tests {
         let feeds: Vec<_> = tp.points.iter().filter(|p| p.motion == MotionType::Feed).collect();
         let mut far = 0.0_f64;
         for p in &feeds {
-            let d = (p.position.x - cx).hypot(p.position.y - cy);
+            let d = (p.position.x - cx).plane_len(p.position.y - cy);
             assert!(d <= r + rt + 0.5, "feed at {:?}, {d:.2} from the axis", p.position);
             far = far.max(d);
         }
@@ -2058,7 +2059,7 @@ mod tests {
         job.stock_round = None;
         let tp = generate(&job, ToolpathId(20)).unwrap();
         assert!(tp.points.iter().any(|p| p.motion == MotionType::Feed
-            && (p.position.x - cx).hypot(p.position.y - cy) > r + rt + 0.5));
+            && (p.position.x - cx).plane_len(p.position.y - cy) > r + rt + 0.5));
     }
 
     /// Adaptive clearing honours the entry: „Nur Helix“ plans from inside
@@ -2166,7 +2167,7 @@ mod tests {
                 let (dx, dy) = (c.x - a.x, c.y - a.y);
                 let l2 = dx * dx + dy * dy;
                 let t = if l2 > 1e-12 { (((x - a.x) * dx + (y - a.y) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                (a.x + t * dx - x).hypot(a.y + t * dy - y) <= r - 0.02
+                (a.x + t * dx - x).plane_len(a.y + t * dy - y) <= r - 0.02
             })
         };
         for i in 0..=80 {
@@ -3358,7 +3359,7 @@ mod tests {
         // Top layer: distance from the centre grows from its first to its last cut.
         let z0 = cuts.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
         let layer: Vec<DVec3> = cuts.iter().copied().filter(|p| (p.z - z0).abs() < 1e-6).collect();
-        let r = |p: &DVec3| (p.x - c.x).hypot(p.y - c.y);
+        let r = |p: &DVec3| (p.x - c.x).plane_len(p.y - c.y);
         let n = layer.len();
         let first = layer[..n / 4].iter().map(r).sum::<f64>() / (n / 4) as f64;
         let last = layer[n - n / 4..].iter().map(r).sum::<f64>() / (n / 4) as f64;
@@ -3430,7 +3431,7 @@ mod tests {
             let mut best = f64::INFINITY;
             let mut at = Vec::new();
             for p in tp.points.iter().filter(|p| p.motion == MotionType::Feed && p.position.z < top - 1e-6) {
-                let d = (p.position.x - cx).hypot(p.position.y - cy);
+                let d = (p.position.x - cx).plane_len(p.position.y - cy);
                 best = best.min(d);
                 if (d - (ri + r)).abs() < 0.05 {
                     at.push(p.position);
@@ -3830,7 +3831,7 @@ mod tests {
                 for i in 0..60 {
                     let t = i as f64 / 60.0;
                     let q = dvec3(a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t, 2.0);
-                    if corners.iter().any(|p| (p.0 - q.x).hypot(p.1 - q.y) < 6.0) {
+                    if corners.iter().any(|p| (p.0 - q.x).plane_len(p.1 - q.y) < 6.0) {
                         continue;
                     }
                     let d = floor.iter().map(|&(a, c)| {
@@ -4044,7 +4045,7 @@ mod tests {
             let i = tp.points.iter().position(|p| p.motion == MotionType::Feed).unwrap();
             let p = tp.points[i - 1].position;
             let r = job.tool.diameter * 0.5;
-            assert!((p.x - wx).hypot(p.y - wy) < r + 2.0, "contour WCS ({wx}, {wy}): first feed {p:?}");
+            assert!((p.x - wx).plane_len(p.y - wy) < r + 2.0, "contour WCS ({wx}, {wy}): first feed {p:?}");
         }
         // Slot along X through the feature centre (20, 15): nearer end first.
         let mut job = sample_job(OperationKind::SlotMilling, FeatureKind::Slot);
@@ -4188,14 +4189,14 @@ mod tests {
             tp.points
                 .windows(2)
                 .filter(|w| w[1].motion == MotionType::Feed && w[1].position.z < w[0].position.z - 1e-6)
-                .filter(|w| (w[1].position.x - w[0].position.x).hypot(w[1].position.y - w[0].position.y) < 1e-6)
+                .filter(|w| (w[1].position.x - w[0].position.x).plane_len(w[1].position.y - w[0].position.y) < 1e-6)
                 .map(|w| w[1].position)
                 .collect()
         };
         let edge_gap = |p: DVec3| {
             let dx = (stock.min.x - p.x).max(p.x - stock.max.x).max(0.0);
             let dy = (stock.min.y - p.y).max(p.y - stock.max.y).max(0.0);
-            dx.hypot(dy)
+            dx.plane_len(dy)
         };
         // Stock clearing, rows entered from outside.
         let mut job = sample_job(OperationKind::StockClearing, FeatureKind::PlanarFace);
@@ -4788,7 +4789,7 @@ mod tests {
             }
             let (a, c) = (frame.local(w[0].position), frame.local(w[1].position));
             if a.z - c.z > 1e-9 {
-                let lat = (c.x - a.x).hypot(c.y - a.y);
+                let lat = (c.x - a.x).plane_len(c.y - a.y);
                 assert!(lat < 1e-9, "a ramp although „von außen“ was chosen");
                 let wc = w[1].position;
                 assert!(
@@ -4831,7 +4832,7 @@ mod tests {
                 continue;
             }
             let (a, c) = (w[0].position, w[1].position);
-            let lat = (c.x - a.x).hypot(c.y - a.y);
+            let lat = (c.x - a.x).plane_len(c.y - a.y);
             let dz = a.z - c.z;
             if dz > 1e-9 && lat > 1e-9 {
                 assert!(dz <= 0.05 * lat + 1e-6, "steeper than 1:20: {dz} over {lat}");
@@ -4868,7 +4869,7 @@ mod tests {
         for w in default_clear.points.windows(2) {
             let (a, c) = (w[0].position, w[1].position);
             if w[1].motion == MotionType::Feed && a.z - c.z > 1e-9 {
-                assert!((c.x - a.x).hypot(c.y - a.y) < 1e-9, "ramp instead of the arc lead");
+                assert!((c.x - a.x).plane_len(c.y - a.y) < 1e-9, "ramp instead of the arc lead");
                 assert!(
                     // 0.05 mm: the stock silhouette is that much finer than its box.
                     c.x < -2.0 - rd + 0.05 || c.x > 42.0 + rd - 0.05 || c.y < -2.0 - rd + 0.05 || c.y > 32.0 + rd - 0.05,
@@ -4896,7 +4897,7 @@ mod tests {
                 continue;
             }
             let (a, c) = (w[0].position, w[1].position);
-            let lat = (c.x - a.x).hypot(c.y - a.y);
+            let lat = (c.x - a.x).plane_len(c.y - a.y);
             let dz = a.z - c.z;
             if dz > 1e-9 {
                 assert!(lat < 1e-9, "ramp with arc leads: {dz} over {lat}");
@@ -4928,7 +4929,7 @@ mod tests {
         for w in tp.points.windows(2) {
             let (a, c) = (w[0].position, w[1].position);
             if w[1].motion == MotionType::Feed && a.z - c.z > 1e-9 {
-                assert!((c.x - a.x).hypot(c.y - a.y) < 1e-9, "ramp instead of the arc lead");
+                assert!((c.x - a.x).plane_len(c.y - a.y) < 1e-9, "ramp instead of the arc lead");
                 assert!(
                     c.x.abs() > 26.0 + rd - 0.05 || c.y.abs() > 26.0 + rd - 0.05,
                     "descent at ({:.2},{:.2}) within the safety distance",
@@ -4963,7 +4964,7 @@ mod tests {
             if m != MotionType::Feed {
                 continue;
             }
-            let lat = (c.x - a.x).hypot(c.y - a.y);
+            let lat = (c.x - a.x).plane_len(c.y - a.y);
             let dz = a.z - c.z;
             if dz > 1e-9 {
                 if lat < 1e-9 {
@@ -4972,7 +4973,7 @@ mod tests {
                     assert!(dz <= 0.1 * lat + 1e-6, "helix steeper than 1:10: {dz} over {lat}");
                 }
             }
-            assert!(c.x.hypot(c.y) <= 5.0 - 3.0 + 1e-6, "tool centre beyond the wall");
+            assert!(c.x.plane_len(c.y) <= 5.0 - 3.0 + 1e-6, "tool centre beyond the wall");
             zmin = zmin.min(c.z);
         }
         assert!((zmin + 12.0).abs() < 1e-6, "full depth: {zmin}");

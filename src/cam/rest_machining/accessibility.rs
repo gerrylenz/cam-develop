@@ -13,6 +13,7 @@
 //! Phase 13.10: optional ExactKnown BREP narrow phase (DistShapeShape + classify);
 //! AABB remains broad phase / fallback. Occupancy authority unchanged.
 
+use crate::geometry::portable::PlaneLength;
 use crate::cam::collision::{CollisionKind, cylinder_hits_aabb};
 use crate::cam::heightfield::HeightField;
 use crate::cam::path_check::{PathCollisionReport, scan_toolpath_collisions};
@@ -938,7 +939,7 @@ pub fn assess_axis_occupancy_clearance(
                 return;
             }
             let radial = (w - axis * t).length();
-            let half = 0.5 * cell.x.hypot(cell.y);
+            let half = 0.5 * cell.x.plane_len(cell.y);
             if radial <= seg.radius_mm + tol + half {
                 if class == StockDeviationClass::BoundaryUncertain {
                     hit = Some((CollisionStatus::Unknown, c, t));
@@ -1059,7 +1060,7 @@ fn probe_swept_leaf(
     }
     let query = swept_segment_aabb(tip0, tip1, axis, seg, tol);
     let cell = rest.cell_size();
-    let half = 0.5 * (cell.x.hypot(cell.y).hypot(cell.z));
+    let half = 0.5 * (cell.x.plane_len(cell.y).plane_len(cell.z));
     let o0 = tip0 + axis * ((seg.z0_mm + seg.z1_mm) * 0.5);
     let o1 = tip1 + axis * ((seg.z0_mm + seg.z1_mm) * 0.5);
     let mut found: Option<(CollisionStatus, DVec3)> = None;

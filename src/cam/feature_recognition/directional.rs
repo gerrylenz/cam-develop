@@ -76,8 +76,11 @@ struct Mapped {
 }
 
 /// Rank of a pool candidate: depth, floor area.
+/// Rounded: of two pockets equally deep the larger one comes first, not the one
+/// whose depth is less by the last digits of a calculation.
 fn depth_area(f: &CamFeature) -> (f64, f64) {
-    (f.dimensions.depth.max(0.0), f.dimensions.primary.max(0.0) * f.dimensions.secondary.max(0.0))
+    let r = |v: f64| crate::geometry::portable::round_to(v, 5);
+    (r(f.dimensions.depth.max(0.0)), r(f.dimensions.primary.max(0.0) * f.dimensions.secondary.max(0.0)))
 }
 
 fn faces_of(f: &CamFeature) -> impl Iterator<Item = &FaceId> {

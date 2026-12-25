@@ -1,5 +1,6 @@
 //! Phase 14.31 — versioned PocketStockModel on HeightField + OccupancyGrid.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use crate::cam::heightfield::{HeightField, RemovalProfile};
 use crate::cam::geometry_snapshot::SessionDerivationSeq;
@@ -330,7 +331,7 @@ pub(super) fn ring_boundary_distance(poly: &[(f64, f64)], x: f64, y: f64) -> f64
         } else {
             (((x - a.0) * dx + (y - a.1) * dy) / l2).clamp(0.0, 1.0)
         };
-        best = best.min((x - a.0 - t * dx).hypot(y - a.1 - t * dy));
+        best = best.min((x - a.0 - t * dx).plane_len(y - a.1 - t * dy));
     }
     best
 }

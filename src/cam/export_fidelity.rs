@@ -63,11 +63,7 @@ pub fn export_max_point_error_mm() -> f64 {
 }
 
 pub fn quantize_mm(v: f64, decimals: u32) -> f64 {
-    if !v.is_finite() {
-        return v;
-    }
-    let s = 10f64.powi(decimals as i32);
-    (v * s).round() / s
+    crate::geometry::portable::round_to(v, decimals)
 }
 
 pub fn quantize_point_xyz(p: DVec3) -> DVec3 {

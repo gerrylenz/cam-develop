@@ -18,6 +18,7 @@
 //! follows the V up and down — as V-Carving does; the entry guard allows it
 //! for this operation with a pointed tool, its stepdown rule still holds.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use glam::DVec3;
 
@@ -81,7 +82,7 @@ fn corner_branches(ch: &[Vec<P>]) -> Vec<Vec<P>> {
         for i in 0..n {
             let (a, v, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
             let (ia, oa) = ((v.0 - a.0, v.1 - a.1), (c.0 - v.0, c.1 - v.1));
-            let (li, lo) = (ia.0.hypot(ia.1), oa.0.hypot(oa.1));
+            let (li, lo) = (ia.0.plane_len(ia.1), oa.0.plane_len(oa.1));
             if li < 1e-9 || lo < 1e-9 {
                 continue;
             }
@@ -93,7 +94,7 @@ fn corner_branches(ch: &[Vec<P>]) -> Vec<Vec<P>> {
                 continue;
             }
             let (bx, by) = (eo.0 - ei.0, eo.1 - ei.1);
-            let bl = bx.hypot(by);
+            let bl = bx.plane_len(by);
             if bl < 1e-9 {
                 continue;
             }
@@ -136,7 +137,7 @@ fn sample_line(ch: &[Vec<P>], line: &[P], cone: VCone) -> Vec<(P, f64)> {
     let mut out: Vec<(P, f64)> = Vec::new();
     for w in line.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let l = (b.0 - a.0).hypot(b.1 - a.1);
+        let l = (b.0 - a.0).plane_len(b.1 - a.1);
         let k = (l / SAMPLE_MM).ceil().max(1.0) as usize;
         let mut prev = (a, depth(a));
         if out.is_empty() {
@@ -282,7 +283,7 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
                 let l = b.frame.local(*p);
                 (l.x, l.y)
             }).collect();
-            if v.len() > 1 && (v[0].0 - v[v.len() - 1].0).hypot(v[0].1 - v[v.len() - 1].1) < 1e-9 {
+            if v.len() > 1 && (v[0].0 - v[v.len() - 1].0).plane_len(v[0].1 - v[v.len() - 1].1) < 1e-9 {
                 v.pop();
             }
             v
@@ -326,7 +327,7 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
                     let i = (0..ring.len())
                         .min_by(|&i, &j| {
                             let (p, q) = (ring[i], ring[j]);
-                            (p.0 - a.0).hypot(p.1 - a.1).partial_cmp(&(q.0 - a.0).hypot(q.1 - a.1)).unwrap_or(std::cmp::Ordering::Equal)
+                            (p.0 - a.0).plane_len(p.1 - a.1).partial_cmp(&(q.0 - a.0).plane_len(q.1 - a.1)).unwrap_or(std::cmp::Ordering::Equal)
                         })
                         .unwrap_or(0);
                     ring.rotate_left(i);
@@ -335,7 +336,7 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
                 let ring = &ring;
                 let start = ring[0];
                 let linked = at.is_some_and(|a| {
-                    let l = (start.0 - a.0).hypot(start.1 - a.1);
+                    let l = (start.0 - a.0).plane_len(start.1 - a.1);
                     let n = (l / SAMPLE_MM).ceil().max(1.0) as usize;
                     (0..=n).all(|j| {
                         let t = j as f64 / n as f64;
@@ -374,7 +375,7 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
                     .iter()
                     .enumerate()
                     .flat_map(|(i, p)| [(i, false, p[0].0), (i, true, p.last().unwrap().0)])
-                    .map(|(i, rev, q)| ((i, rev), (q.0 - cur.0).hypot(q.1 - cur.1)))
+                    .map(|(i, rev, q)| ((i, rev), (q.0 - cur.0).plane_len(q.1 - cur.1)))
                     .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
                     .map(|x| x.0)
                     .unwrap();
@@ -440,7 +441,7 @@ mod tests {
         let near = cone.tr / 45f64.to_radians().sin() + SAMPLE_MM + 1e-6;
         for c in &ch[0] {
             assert!(
-                l.pieces.iter().flatten().any(|p| (p.0.0 - c.0).hypot(p.0.1 - c.1) < near),
+                l.pieces.iter().flatten().any(|p| (p.0.0 - c.0).plane_len(p.0.1 - c.1) < near),
                 "corner {c:?} not reached"
             );
         }

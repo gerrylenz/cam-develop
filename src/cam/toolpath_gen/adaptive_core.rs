@@ -14,6 +14,7 @@
 //! hard limit: a step never meets more than φ(ae); where no direction keeps
 //! it, the pass ends and a new one starts at the edge of the cleared area.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use super::adaptive::{
     AdaptiveParams, AdaptivePath, AdaptiveRegion, MT_CUTTING, MT_LINK_CLEAR, MT_LINK_NOT_CLEAR, offset,
@@ -71,7 +72,7 @@ fn capsule_row(y: f64, a: P, c: P, r: f64) -> Option<(f64, f64)> {
         }
     }
     let (dx, dy) = (c.0 - a.0, c.1 - a.1);
-    let l = dx.hypot(dy);
+    let l = dx.plane_len(dy);
     if l > 1e-12 {
         let (nx, ny) = (-dy / l * r, dx / l * r);
         let quad = [(a.0 + nx, a.1 + ny), (c.0 + nx, c.1 + ny), (c.0 - nx, c.1 - ny), (a.0 - nx, a.1 - ny)];
@@ -366,7 +367,7 @@ impl Planner {
     /// cutter newly removes per distance (the quantity the engagement check
     /// measures; for a straight cut beside a wall it is ae).
     fn removal(&self, p: P, q: P) -> f64 {
-        let l = (q.0 - p.0).hypot(q.1 - p.1).max(1e-9);
+        let l = (q.0 - p.0).plane_len(q.1 - p.1).max(1e-9);
         self.g.count(p, q, self.r) as f64 * self.g.h * self.g.h / l
     }
 
@@ -393,7 +394,7 @@ impl Planner {
                     continue;
                 }
                 let (x, y) = self.g.at(kk);
-                let d = (x - p.0).hypot(y - p.1);
+                let d = (x - p.0).plane_len(y - p.1);
                 if d > reach {
                     continue;
                 }
@@ -404,7 +405,7 @@ impl Planner {
                 best = best.min(d);
             }
         }
-        (best < f64::MAX && sx.hypot(sy) > 1e-12).then(|| sy.atan2(sx))
+        (best < f64::MAX && sx.plane_len(sy) > 1e-12).then(|| sy.atan2(sx))
     }
 
     /// One pass from `start` (heading `a0`, material on the right — climb
@@ -423,7 +424,7 @@ impl Planner {
         // From an air point: straight to the edge point found first.
         if let Some(t) = target {
             loop {
-                let d = (t.0 - p.0).hypot(t.1 - p.1);
+                let d = (t.0 - p.0).plane_len(t.1 - p.1);
                 if d < 1e-9 {
                     break;
                 }
@@ -504,7 +505,7 @@ impl Planner {
         if self.g.count(a, c, self.r - 0.5 * self.g.h) > 0 {
             return false;
         }
-        let l = (c.0 - a.0).hypot(c.1 - a.1);
+        let l = (c.0 - a.0).plane_len(c.1 - a.1);
         let n = (l / self.g.h).ceil().max(1.0) as usize;
         (0..=n).all(|i| {
             let t = i as f64 / n as f64;
@@ -522,7 +523,7 @@ impl Planner {
     fn resolve_link(&self, a: P, c: P, limit: f64) -> Option<Vec<P>> {
         use std::cmp::Reverse;
         use std::collections::{BinaryHeap, HashMap};
-        if (c.0 - a.0).hypot(c.1 - a.1) > limit {
+        if (c.0 - a.0).plane_len(c.1 - a.1) > limit {
             return None;
         }
         let g = &self.g;
@@ -569,7 +570,7 @@ impl Planner {
         }
         let hd = |k: usize| {
             let p = g.nat(k);
-            (p.0 - c.0).hypot(p.1 - c.1)
+            (p.0 - c.0).plane_len(p.1 - c.1)
         };
         let key = |v: f64| (v * 1e4) as i64;
         let mut best: HashMap<usize, f64> = HashMap::new();
@@ -577,7 +578,7 @@ impl Planner {
         let mut open = BinaryHeap::new();
         for &k in &starts {
             let p = g.nat(k);
-            let d = (p.0 - a.0).hypot(p.1 - a.1);
+            let d = (p.0 - a.0).plane_len(p.1 - a.1);
             best.insert(k, d);
             open.push(Reverse((key(d + hd(k)), k)));
         }
@@ -627,7 +628,7 @@ impl Planner {
             out.push(raw[j]);
             i = j;
         }
-        let len: f64 = out.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+        let len: f64 = out.windows(2).map(|w| (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1)).sum();
         (len <= limit).then_some(out)
     }
 
@@ -636,7 +637,7 @@ impl Planner {
     /// instead of lifting. The cells it takes are cleared (`log` for undo);
     /// `false` leaves the raster as it was.
     fn cut_link(&mut self, a: P, c: P, log: &mut Vec<(usize, u64)>) -> bool {
-        let l = (c.0 - a.0).hypot(c.1 - a.1);
+        let l = (c.0 - a.0).plane_len(c.1 - a.1);
         if l > 2.0 * self.r {
             return false;
         }
@@ -647,7 +648,7 @@ impl Planner {
             let t = i as f64 / n as f64;
             let q = (a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t);
             let inside = self.g.ok_at(q.0, q.1) || self.area_tol.iter().filter(|ring| super::region::point_in_poly(q.0, q.1, ring)).count() % 2 == 1;
-            let d = (q.0 - p.0).hypot(q.1 - p.1).max(self.step);
+            let d = (q.0 - p.0).plane_len(q.1 - p.1).max(self.step);
             if !inside || self.g.count(p, q, self.r) as f64 * self.g.h * self.g.h / d > self.phi_t {
                 for &(at, old) in log[mark..].iter().rev() {
                     self.g.mat[at] = old;
@@ -718,7 +719,7 @@ impl Planner {
             let n = ring.len();
             for t in 0..n {
                 let (a, c) = (ring[t], ring[(t + 1) % n]);
-                let l = (c.0 - a.0).hypot(c.1 - a.1);
+                let l = (c.0 - a.0).plane_len(c.1 - a.1);
                 if l < 1e-9 || self.g.count(a, c, self.r + 2.0 * self.g.h) == 0 {
                     continue;
                 }
@@ -727,13 +728,13 @@ impl Planner {
                 for u in 0..m {
                     let f = u as f64 / m as f64;
                     let p = (a.0 + (c.0 - a.0) * f, a.1 + (c.1 - a.1) * f);
-                    cand.push(((p.0 - near.0).hypot(p.1 - near.1), p, hd));
+                    cand.push(((p.0 - near.0).plane_len(p.1 - near.1), p, hd));
                 }
             }
         }
         cand.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         cand.into_iter()
-            .find(|&(_, p, hd)| !banned.iter().any(|b| (b.0 - p.0).hypot(b.1 - p.1) < 2.0 * self.g.h) && self.start_ok(p, hd))
+            .find(|&(_, p, hd)| !banned.iter().any(|b| (b.0 - p.0).plane_len(b.1 - p.1) < 2.0 * self.g.h) && self.start_ok(p, hd))
             .map(|(_, p, hd)| (p, hd, Vec::new()))
     }
 
@@ -754,14 +755,14 @@ impl Planner {
                 let (i0, d) = ring
                     .iter()
                     .enumerate()
-                    .map(|(i, q)| (i, (q.0 - from.0).hypot(q.1 - from.1)))
+                    .map(|(i, q)| (i, (q.0 - from.0).plane_len(q.1 - from.1)))
                     .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
                     .unwrap();
                 (d, i0, ring)
             })
             .collect();
         rings.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        let near_banned = |p: P| banned.iter().any(|b| (b.0 - p.0).hypot(b.1 - p.1) < 2.0 * self.g.h);
+        let near_banned = |p: P| banned.iter().any(|b| (b.0 - p.0).plane_len(b.1 - p.1) < 2.0 * self.g.h);
         for (_, i0, ring) in rings {
             let n = ring.len();
             // The way walked along the edge (clear: r + ½ cell off the material).
@@ -771,7 +772,7 @@ impl Planner {
                 if t > 0 {
                     walk.push(a);
                 }
-                let l = (c.0 - a.0).hypot(c.1 - a.1);
+                let l = (c.0 - a.0).plane_len(c.1 - a.1);
                 if l < 1e-9 {
                     continue;
                 }
@@ -824,7 +825,7 @@ fn simplify(p: &[P], tol: f64) -> Vec<P> {
         for (i, q) in p.iter().enumerate().take(c).skip(a + 1) {
             // Distance to the segment (not the line: a pass may turn back).
             let t = if l2 > 0.0 { (((q.0 - ax) * dx + (q.1 - ay) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            let d = (ax + t * dx - q.0).hypot(ay + t * dy - q.1);
+            let d = (ax + t * dx - q.0).plane_len(ay + t * dy - q.1);
             if d > best {
                 (best, bi) = (d, i);
             }
@@ -1083,11 +1084,11 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
             // The way there (decided before the pass): at depth over cleared
             // area — straight, along the edge of the cleared area, or back
             // along the last pass (keep-tool-down ratio) — else a lift.
-            let limit = cur.map_or(0.0, |from| keep_ratio * (from.0 - s.0).hypot(from.1 - s.1));
+            let limit = cur.map_or(0.0, |from| keep_ratio * (from.0 - s.0).plane_len(from.1 - s.1));
             let mut link_log: Vec<(usize, u64)> = Vec::new();
             let mut way_cut = false;
             let way: Option<Vec<P>> = cur.and_then(|from| {
-                let l = (from.0 - s.0).hypot(from.1 - s.1);
+                let l = (from.0 - s.0).plane_len(from.1 - s.1);
                 if l <= 1e-9 {
                     return Some(Vec::new());
                 }
@@ -1097,7 +1098,7 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
                 if walk.len() >= 2 && pl.clear_line(from, walk[0]) {
                     let mut w = vec![from];
                     w.extend_from_slice(&walk);
-                    let len: f64 = w.windows(2).map(|q| (q[1].0 - q[0].0).hypot(q[1].1 - q[0].1)).sum();
+                    let len: f64 = w.windows(2).map(|q| (q[1].0 - q[0].0).plane_len(q[1].1 - q[0].1)).sum();
                     if len <= limit {
                         let sw = simplify(&w, tol);
                         if sw.windows(2).all(|q| pl.clear_line(q[0], q[1])) {
@@ -1108,17 +1109,17 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
                         }
                     }
                 }
-                if last_pass.len() >= 2 && last_pass.last().is_some_and(|e| (e.0 - from.0).hypot(e.1 - from.1) < 1e-6) {
+                if last_pass.len() >= 2 && last_pass.last().is_some_and(|e| (e.0 - from.0).plane_len(e.1 - from.1) < 1e-6) {
                     let mut back = 0.0;
                     let mut k = last_pass.len() - 1;
                     while k > 0 {
-                        back += (last_pass[k].0 - last_pass[k - 1].0).hypot(last_pass[k].1 - last_pass[k - 1].1);
+                        back += (last_pass[k].0 - last_pass[k - 1].0).plane_len(last_pass[k].1 - last_pass[k - 1].1);
                         k -= 1;
                         if back > limit {
                             break;
                         }
                         let q = last_pass[k];
-                        if back + (q.0 - s.0).hypot(q.1 - s.1) <= limit && pl.clear_line(q, s) {
+                        if back + (q.0 - s.0).plane_len(q.1 - s.1) <= limit && pl.clear_line(q, s) {
                             let mut w: Vec<P> = last_pass[k..].iter().rev().copied().collect();
                             w.push(s);
                             return Some(simplify(&w, tol));
@@ -1157,7 +1158,7 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
                         }
                         last = Some(e);
                     }
-                    last.filter(|e| (e.0 - s.0).hypot(e.1 - s.1) >= 4.0 && pl.clear_line(*e, s))
+                    last.filter(|e| (e.0 - s.0).plane_len(e.1 - s.1) >= 4.0 && pl.clear_line(*e, s))
                 } else {
                     None
                 };
@@ -1254,7 +1255,7 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
                     let n = ring.len();
                     for i in 0..n {
                         let (a, b) = (ring[i], ring[(i + 1) % n]);
-                        let l = (b.0 - a.0).hypot(b.1 - a.1);
+                        let l = (b.0 - a.0).plane_len(b.1 - a.1);
                         let m = (l / st).ceil().max(1.0) as usize;
                         for t in 0..m {
                             let u = t as f64 / m as f64;
@@ -1276,13 +1277,13 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
                 let n_max = (2.0 * r / ae).ceil() as usize;
                 let n_app = if worst > ae { ((worst / ae).ceil() as usize).saturating_sub(1).min(n_max) } else { 0 };
                 let link = |pl: &mut Planner, region: &mut AdaptiveRegion, from: P, to: P| {
-                    if (from.0 - to.0).hypot(from.1 - to.1) < 1e-9 {
+                    if (from.0 - to.0).plane_len(from.1 - to.1) < 1e-9 {
                         return;
                     }
                     let mut log = Vec::new();
                     if pl.clear_line(from, to) {
                         region.paths.push(path(MT_LINK_CLEAR, &[from, to]));
-                    } else if let Some(w) = pl.resolve_link(from, to, keep_ratio * (from.0 - to.0).hypot(from.1 - to.1)) {
+                    } else if let Some(w) = pl.resolve_link(from, to, keep_ratio * (from.0 - to.0).plane_len(from.1 - to.1)) {
                         region.paths.push(path(MT_LINK_CLEAR, &w));
                     } else if pl.cut_link(from, to, &mut log) {
                         region.paths.push(path(MT_CUTTING, &[from, to]));
@@ -1351,8 +1352,8 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
                     let from = cur.unwrap_or(ring[0]);
                     let i0 = (0..ring.len())
                         .min_by(|&a, &b| {
-                            let da = (ring[a].0 - from.0).hypot(ring[a].1 - from.1);
-                            let db = (ring[b].0 - from.0).hypot(ring[b].1 - from.1);
+                            let da = (ring[a].0 - from.0).plane_len(ring[a].1 - from.1);
+                            let db = (ring[b].0 - from.0).plane_len(ring[b].1 - from.1);
                             da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
                         })
                         .unwrap_or(0);
@@ -1474,7 +1475,7 @@ mod tests {
                 }
                 let mut win: std::collections::VecDeque<(f64, f64)> = std::collections::VecDeque::new();
                 for w in q.windows(2) {
-                    let l = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+                    let l = (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
                     let n = (l / (window / 4.0)).ceil().max(1.0) as usize;
                     for k in 0..n {
                         let a = (w[0].0 + (w[1].0 - w[0].0) * k as f64 / n as f64, w[0].1 + (w[1].1 - w[0].1) * k as f64 / n as f64);

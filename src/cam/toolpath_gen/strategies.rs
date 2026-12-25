@@ -1,5 +1,6 @@
 //! Concrete 2.5D cutting strategies.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use super::keepout::{
     KeepOut, clip_hline_around_keepouts, clip_vline_around_keepouts, inside_keepout, keepouts_xy,
@@ -231,7 +232,7 @@ fn sample_polyline(pts: &[(f64, f64)], step: f64) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
     for w in pts.windows(2) {
         let (a, c) = (w[0], w[1]);
-        let l = (c.0 - a.0).hypot(c.1 - a.1);
+        let l = (c.0 - a.0).plane_len(c.1 - a.1);
         let n = ((l / step.max(0.05)).ceil() as usize).max(1);
         for i in 0..n {
             let t = i as f64 / n as f64;
@@ -630,7 +631,7 @@ fn face_spiral_emit(
             let l2 = dx * dx + dy * dy;
             let t = if l2 > 1e-18 { (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
             let p = (a.0 + t * dx, a.1 + t * dy);
-            let d = (p.0 - q.0).hypot(p.1 - q.1);
+            let d = (p.0 - q.0).plane_len(p.1 - q.1);
             if d < best.0 {
                 best = (d, i, p);
             }
@@ -688,8 +689,8 @@ fn face_spiral_emit(
                     None => {
                         // The nearest remaining ring of this level.
                         let Some(j) = (0..todo.len()).min_by(|&a, &c| {
-                            let da = lv[todo[a]].iter().map(|p| (p.0 - pos.0).hypot(p.1 - pos.1)).fold(f64::MAX, f64::min);
-                            let dc = lv[todo[c]].iter().map(|p| (p.0 - pos.0).hypot(p.1 - pos.1)).fold(f64::MAX, f64::min);
+                            let da = lv[todo[a]].iter().map(|p| (p.0 - pos.0).plane_len(p.1 - pos.1)).fold(f64::MAX, f64::min);
+                            let dc = lv[todo[c]].iter().map(|p| (p.0 - pos.0).plane_len(p.1 - pos.1)).fold(f64::MAX, f64::min);
                             da.partial_cmp(&dc).unwrap_or(std::cmp::Ordering::Equal)
                         }) else {
                             break;
@@ -703,7 +704,7 @@ fn face_spiral_emit(
                             .iter()
                             .map(|c: &Vec<(f64, f64)>| {
                                 let q = nearest_on_poly(s.0, s.1, c);
-                                ((q.0 - s.0).hypot(q.1 - s.1), q)
+                                ((q.0 - s.0).plane_len(q.1 - s.1), q)
                             })
                             .min_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal));
                         if row_link_ok(Some(pos), s, so, region, keepouts) {
@@ -807,7 +808,7 @@ fn row_link_ok(
     let Some(pe) = prev_end else {
         return false;
     };
-    let d = (pe.0 - start.0).hypot(pe.1 - start.1);
+    let d = (pe.0 - start.0).plane_len(pe.1 - start.1);
     if d > 1.5 * so + 1e-6 {
         return false;
     }
@@ -1016,8 +1017,8 @@ pub(crate) fn adaptive_clear_trochoid_ex(
                 // Next to a loop of this level: march there in circles, each
                 // shifted by at most the engagement, from the cleared side. No
                 // retract and no helix per loop.
-                let march = prev.filter(|p| (x - p.0).hypot(y - p.1) <= 1.5 * so).and_then(|p| {
-                    let d = (x - p.0).hypot(y - p.1);
+                let march = prev.filter(|p| (x - p.0).plane_len(y - p.1) <= 1.5 * so).and_then(|p| {
+                    let d = (x - p.0).plane_len(y - p.1);
                     let n = (d / engage).ceil().max(1.0) as usize;
                     let centres: Vec<(f64, f64)> = (1..=n)
                         .map(|k| {
@@ -1230,7 +1231,7 @@ fn taken_by_the_neighbours(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Ve
     // path hooked round the corner there, cutting nothing.
     let dir = |i: usize| -> (f64, f64, f64) {
         let (a, c) = (outline[i], outline[(i + 1) % outline.len()]);
-        let l = (c.0 - a.0).hypot(c.1 - a.1).max(1e-9);
+        let l = (c.0 - a.0).plane_len(c.1 - a.1).max(1e-9);
         ((c.0 - a.0) / l, (c.1 - a.1) / l, l)
     };
     // The outline turns into the face there (counter-clockwise, over 17°).
@@ -1709,7 +1710,7 @@ fn adaptive_clear_region(
             kh.iter()
                 .filter(|(k, _)| {
                     let d = match k {
-                        KeepOut::Circle { cx, cy, r: kr } => ((foot.0 - cx).hypot(foot.1 - cy) - (kr - r)).abs(),
+                        KeepOut::Circle { cx, cy, r: kr } => ((foot.0 - cx).plane_len(foot.1 - cy) - (kr - r)).abs(),
                         KeepOut::Polygon { pts } => {
                             (super::poly_offset::dist_point_to_poly_boundary(foot.0, foot.1, pts) - r).abs()
                         }
@@ -1790,7 +1791,7 @@ fn emit_wall_finish(
         let mut best = f64::INFINITY;
         for e in edge {
             let q = nearest_on_poly(p.0, p.1, e);
-            let d = (q.0 - p.0).hypot(q.1 - p.1);
+            let d = (q.0 - p.0).plane_len(q.1 - p.1);
             if d < best {
                 best = d;
                 foot = q;
@@ -1811,7 +1812,7 @@ fn emit_wall_finish(
         let mut best: Option<(f64, (f64, f64))> = None;
         for c in &clear {
             let q = nearest_on_poly(p.0, p.1, c);
-            let d = (q.0 - p.0).hypot(q.1 - p.1);
+            let d = (q.0 - p.0).plane_len(q.1 - p.1);
             if best.is_none_or(|bb| d < bb.0)
                 && !inside_keepout(q.0, q.1, keepouts)
                 && segment_hits_keepout(q, p, keepouts).is_none()
@@ -1867,7 +1868,7 @@ fn emit_wall_finish(
     let air_point = |p: (f64, f64)| -> Option<(f64, f64)> {
         let sp = stock_poly?;
         let near = nearest_on_poly(p.0, p.1, sp);
-        let d = (p.0 - near.0).hypot(p.1 - near.1);
+        let d = (p.0 - near.0).plane_len(p.1 - near.1);
         if super::region::point_in_poly(p.0, p.1, sp) || d < r - TOUCH_MM {
             return None;
         }
@@ -1884,7 +1885,7 @@ fn emit_wall_finish(
     // stretch before it).
     let run_off = |p: (f64, f64), inner: (f64, f64)| -> Option<(f64, f64)> {
         let sp = stock_poly.filter(|_| !own_walls.is_empty())?;
-        let l = (p.0 - inner.0).hypot(p.1 - inner.1);
+        let l = (p.0 - inner.0).plane_len(p.1 - inner.1);
         if l < 1e-6 {
             return None;
         }
@@ -1904,7 +1905,7 @@ fn emit_wall_finish(
             let mut pts: Vec<(f64, f64)> = Vec::new();
             for i in 0..ring.len() {
                 let (a, c) = (ring[i], ring[(i + 1) % ring.len()]);
-                let n = ((c.0 - a.0).hypot(c.1 - a.1) / 0.5).ceil().max(1.0) as usize;
+                let n = ((c.0 - a.0).plane_len(c.1 - a.1) / 0.5).ceil().max(1.0) as usize;
                 for s in 0..n {
                     let t = s as f64 / n as f64;
                     pts.push((a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t));
@@ -1954,7 +1955,7 @@ fn emit_wall_finish(
                 // rounded): that arc cuts nothing, the wall ends before it.
                 if !own_walls.is_empty() && st.first() != st.last() {
                     const CORNER_MM: f64 = 1.0;
-                    let dist = |a: (f64, f64), c: (f64, f64)| (a.0 - c.0).hypot(a.1 - c.1);
+                    let dist = |a: (f64, f64), c: (f64, f64)| (a.0 - c.0).plane_len(a.1 - c.1);
                     let arc_len = |s: &[(f64, f64)]| {
                         let end = foot_of(s[0]);
                         (0..s.len() - 2)
@@ -1996,7 +1997,7 @@ fn emit_wall_finish(
                 loop {
                     let above = z;
                     z = next_layer(z, sd, z_final);
-                    let closed = (q_out.0 - q_in.0).hypot(q_out.1 - q_in.1) < 1e-6;
+                    let closed = (q_out.0 - q_in.0).plane_len(q_out.1 - q_in.1) < 1e-6;
                     if above < z_top && !closed {
                         // Back to the entry above the level just cut: over the
                         // cut stretch the way is free only at retract height.
@@ -2227,7 +2228,7 @@ fn emit_adaptive_levels(
                 b.rapid_clear_xy(ex, ey, retract);
                 b.rapid_local(DVec3::new(ex, ey, start_h));
                 b.feed_local(DVec3::new(ex, ey, z));
-                if (ex - hx).hypot(ey - hy) > 1e-6 {
+                if (ex - hx).plane_len(ey - hy) > 1e-6 {
                     b.feed_local(DVec3::new(hx, hy, z));
                 }
             } else {
@@ -2275,13 +2276,13 @@ fn emit_adaptive_levels(
                     reenter = false;
                     let need = (start_h - z) / b.slope_or(super::links::RAMP_SLOPE);
                     let pass_len: f64 =
-                        q.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+                        q.windows(2).map(|w| (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1)).sum();
                     // M80: the backward ramp must also satisfy the guard's 1:4
                     // over its straight extent (ramp start → pass start).
                     let ramp_ok = pass_len >= need && {
                         let walk = ramp_walk(&q, need);
                         let e = q[*walk.last().unwrap()];
-                        let chord = (e.0 - q[0].0).hypot(e.1 - q[0].1);
+                        let chord = (e.0 - q[0].0).plane_len(e.1 - q[0].1);
                         (start_h - z) <= 0.25 * chord - 0.15
                     };
                     if !ramp_ok {
@@ -2302,12 +2303,12 @@ fn emit_adaptive_levels(
                     b.rapid_local(DVec3::new(sx, sy, start_h));
                     let total: f64 = walk
                         .windows(2)
-                        .map(|w| (q[w[1]].0 - q[w[0]].0).hypot(q[w[1]].1 - q[w[0]].1))
+                        .map(|w| (q[w[1]].0 - q[w[0]].0).plane_len(q[w[1]].1 - q[w[0]].1))
                         .sum();
                     let mut dist = total;
                     for k in (0..walk.len().saturating_sub(1)).rev() {
                         let (a, c) = (q[walk[k + 1]], q[walk[k]]);
-                        dist -= (a.0 - c.0).hypot(a.1 - c.1);
+                        dist -= (a.0 - c.0).plane_len(a.1 - c.1);
                         let zz = z + (start_h - z) * (dist.max(0.0) / total.max(1e-9));
                         feed_outside_keepouts_z(b, c, zz, keepouts_now);
                     }
@@ -2375,7 +2376,7 @@ impl WallGuard {
         for j in cj - k..=cj + k {
             for i in ci - k..=ci + k {
                 let (x, y) = (m.x0 + i as f64 * m.h, m.y0 + j as f64 * m.h);
-                if (x - p.0).hypot(y - p.1) > r || i < 0 || j < 0 || i as usize >= m.nx || j as usize >= m.ny {
+                if (x - p.0).plane_len(y - p.1) > r || i < 0 || j < 0 || i as usize >= m.nx || j as usize >= m.ny {
                     continue;
                 }
                 let c = j as usize * m.nx + i as usize;
@@ -2464,7 +2465,7 @@ impl AirMap {
             .collect();
         let cell = rest.map_or(0.0, |hf| {
             let (cx, cy) = hf.cell_size_xy();
-            cx.hypot(cy)
+            cx.plane_len(cy)
         });
         Self { x0, y0, h, nx, ny, air, stock: stock.map(|s| s.to_vec()), margin: AIR_MARGIN_MM + cell, from_rest }
     }
@@ -2513,7 +2514,7 @@ impl AirMap {
         for j in cj - k..=cj + k {
             for i in ci - k..=ci + k {
                 let (px, py) = (self.x0 + i as f64 * self.h, self.y0 + j as f64 * self.h);
-                if (px - x).hypot(py - y) > rad {
+                if (px - x).plane_len(py - y) > rad {
                     continue;
                 }
                 if i < 0 || j < 0 || i as usize >= self.nx || j as usize >= self.ny || !self.air[j as usize * self.nx + i as usize] {
@@ -2534,7 +2535,7 @@ impl AirMap {
         for j in cj - k..=cj + k {
             for i in ci - k..=ci + k {
                 let (px, py) = (self.x0 + i as f64 * self.h, self.y0 + j as f64 * self.h);
-                if (px - p.0).hypot(py - p.1) > rad {
+                if (px - p.0).plane_len(py - p.1) > rad {
                     continue;
                 }
                 if i < 0 || j < 0 || i as usize >= self.nx || j as usize >= self.ny || !self.air[j as usize * self.nx + i as usize] {
@@ -2608,7 +2609,7 @@ fn plan_air_entries(
             {
                 return false;
             }
-            let l = (s.0 - e.0).hypot(s.1 - e.1);
+            let l = (s.0 - e.0).plane_len(s.1 - e.1);
             let n = (l / air.h).ceil().max(1.0) as usize;
             (1..n).all(|k| {
                 let t = k as f64 / n as f64;
@@ -2622,7 +2623,7 @@ fn plan_air_entries(
         if let Some(sp) = air.stock.as_deref().filter(|sp| !super::region::point_in_poly(s.0, s.1, sp)) {
             let q = nearest_on_poly(s.0, s.1, sp);
             let (dx, dy) = (s.0 - q.0, s.1 - q.1);
-            let l = dx.hypot(dy);
+            let l = dx.plane_len(dy);
             if l > 1e-9 {
                 let e = (q.0 + dx / l * (r_clear + 0.1), q.1 + dy / l * (r_clear + 0.1));
                 if ok(e) {
@@ -2683,7 +2684,7 @@ fn resample_closed(ring: &[(f64, f64)], step: f64) -> Vec<(f64, f64)> {
     let n = ring.len();
     for i in 0..n {
         let (a, c) = (ring[i], ring[(i + 1) % n]);
-        let l = (c.0 - a.0).hypot(c.1 - a.1);
+        let l = (c.0 - a.0).plane_len(c.1 - a.1);
         let k = (l / step).ceil().max(1.0) as usize;
         for j in 0..k {
             let t = j as f64 / k as f64;
@@ -2700,7 +2701,7 @@ fn inside_rings(x: f64, y: f64, rings: &[Vec<(f64, f64)>]) -> bool {
 
 /// Path is a closed ring on the tool-centre boundary `f` (within `tol`).
 fn on_rings(q: &[(f64, f64)], f: &[Vec<(f64, f64)>], tol: f64) -> bool {
-    if q.len() < 4 || (q[0].0 - q[q.len() - 1].0).hypot(q[0].1 - q[q.len() - 1].1) > tol {
+    if q.len() < 4 || (q[0].0 - q[q.len() - 1].0).plane_len(q[0].1 - q[q.len() - 1].1) > tol {
         return false;
     }
     let d = |p: (f64, f64)| -> f64 {
@@ -2710,7 +2711,7 @@ fn on_rings(q: &[(f64, f64)], f: &[Vec<(f64, f64)>], tol: f64) -> bool {
                 let (dx, dy) = (c.0 - a.0, c.1 - a.1);
                 let l2 = dx * dx + dy * dy;
                 let t = if l2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                (a.0 + t * dx - p.0).hypot(a.1 + t * dy - p.1)
+                (a.0 + t * dx - p.0).plane_len(a.1 + t * dy - p.1)
             })
             .fold(f64::MAX, f64::min)
     };
@@ -2757,7 +2758,7 @@ fn add_wedge_rings(
     let mut map = air.clone();
     // A straight move at depth meets no material (and so no wall).
     let clear = |map: &AirMap, a: (f64, f64), c: (f64, f64)| -> bool {
-        let l = (c.0 - a.0).hypot(c.1 - a.1);
+        let l = (c.0 - a.0).plane_len(c.1 - a.1);
         let n = (l / map.h).ceil().max(1.0) as usize;
         (0..=n).all(|k| {
             let t = k as f64 / n as f64;
@@ -2801,7 +2802,7 @@ fn add_wedge_rings(
                 .step_by((m / 16).max(1))
                 .filter(|&i| {
                     let (a, c) = (s[i], s[(i + 1) % m]);
-                    let l = (c.0 - a.0).hypot(c.1 - a.1).max(1e-12);
+                    let l = (c.0 - a.0).plane_len(c.1 - a.1).max(1e-12);
                     inside_rings(a.0 - (c.1 - a.1) / l * 0.5, a.1 + (c.0 - a.0) / l * 0.5, &f_all)
                 })
                 .count()
@@ -2809,7 +2810,7 @@ fn add_wedge_rings(
                 >= m.div_ceil((m / 16).max(1));
             for i in 0..m {
                 let (a, c) = (s[(i + m - 1) % m], s[(i + 1) % m]);
-                let l = (c.0 - a.0).hypot(c.1 - a.1).max(1e-12);
+                let l = (c.0 - a.0).plane_len(c.1 - a.1).max(1e-12);
                 let (tx, ty) = ((c.0 - a.0) / l, (c.1 - a.1) / l);
                 let nrm = if left { (-ty, tx) } else { (ty, -tx) };
                 if let Some(d) = map.reach(s[i], rr, nrm) {
@@ -2828,7 +2829,7 @@ fn add_wedge_rings(
         }
         let n = ((ae_max / ae).ceil() as usize).saturating_sub(1).min(64);
         let near = |p: (f64, f64)| -> f64 {
-            fin_pts.iter().map(|q| (q.0 - p.0).hypot(q.1 - p.1)).fold(f64::MAX, f64::min)
+            fin_pts.iter().map(|q| (q.0 - p.0).plane_len(q.1 - p.1)).fold(f64::MAX, f64::min)
         };
         let mut cur = {
             let q = pts(&rg.paths[fin - 1]);
@@ -2983,7 +2984,7 @@ fn ramp_walk(q: &[(f64, f64)], need: f64) -> Vec<usize> {
     if q.len() < 2 {
         return walk;
     }
-    let len: f64 = q.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+    let len: f64 = q.windows(2).map(|w| (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1)).sum();
     if len < 1e-3 {
         return walk;
     }
@@ -2996,7 +2997,7 @@ fn ramp_walk(q: &[(f64, f64)], need: f64) -> Vec<usize> {
             continue;
         }
         let j = j as usize;
-        acc += (q[j].0 - q[i].0).hypot(q[j].1 - q[i].1);
+        acc += (q[j].0 - q[i].0).plane_len(q[j].1 - q[i].1);
         walk.push(j);
         i = j;
     }
@@ -3013,7 +3014,7 @@ fn push_out_of_keepouts(mut p: (f64, f64), keepouts: &[KeepOut]) -> (f64, f64) {
             match k {
                 KeepOut::Circle { cx, cy, r } => {
                     let (dx, dy) = (p.0 - cx, p.1 - cy);
-                    let d = dx.hypot(dy);
+                    let d = dx.plane_len(dy);
                     if d <= *r + 1e-9 {
                         let (ux, uy) = if d > 1e-9 { (dx / d, dy / d) } else { (1.0, 0.0) };
                         p = (cx + ux * (r + OUT), cy + uy * (r + OUT));
@@ -3037,7 +3038,7 @@ fn push_out_of_keepouts(mut p: (f64, f64), keepouts: &[KeepOut]) -> (f64, f64) {
                             0.0
                         };
                         let q = (a.0 + ex * t, a.1 + ey * t);
-                        let d = (q.0 - p.0).hypot(q.1 - p.1);
+                        let d = (q.0 - p.0).plane_len(q.1 - p.1);
                         if d < best.0 {
                             best = (d, q);
                         }
@@ -3050,7 +3051,7 @@ fn push_out_of_keepouts(mut p: (f64, f64), keepouts: &[KeepOut]) -> (f64, f64) {
                         let m = pts.len() as f64;
                         let c = pts.iter().fold((0.0, 0.0), |s, v| (s.0 + v.0 / m, s.1 + v.1 / m));
                         let (vx, vy) = (q.0 - c.0, q.1 - c.1);
-                        let l = vx.hypot(vy).max(1e-9);
+                        let l = vx.plane_len(vy).max(1e-9);
                         (vx / l, vy / l)
                     };
                     p = (q.0 + ux * OUT, q.1 + uy * OUT);
@@ -3084,13 +3085,13 @@ fn detour_point(a: (f64, f64), c: (f64, f64), k: &KeepOut, all: &[KeepOut]) -> (
                 .iter()
                 .copied()
                 .min_by(|p, q| {
-                    let dp = (p.0 - mid.0).hypot(p.1 - mid.1);
-                    let dq = (q.0 - mid.0).hypot(q.1 - mid.1);
+                    let dp = (p.0 - mid.0).plane_len(p.1 - mid.1);
+                    let dq = (q.0 - mid.0).plane_len(q.1 - mid.1);
                     dp.partial_cmp(&dq).unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .unwrap();
             let (dx, dy) = (v.0 - cen.0, v.1 - cen.1);
-            let l = dx.hypot(dy).max(1e-9);
+            let l = dx.plane_len(dy).max(1e-9);
             let cand = (v.0 + dx / l * 0.05, v.1 + dy / l * 0.05);
             let free = |p: (f64, f64)| {
                 !inside_keepout(p.0, p.1, all)
@@ -3208,7 +3209,7 @@ fn nearest_on_poly(x: f64, y: f64, poly: &[(f64, f64)]) -> (f64, f64) {
         let l2 = dx * dx + dy * dy;
         let t = if l2 > 1e-18 { (((x - a.0) * dx + (y - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
         let q = (a.0 + t * dx, a.1 + t * dy);
-        let d = (q.0 - x).hypot(q.1 - y);
+        let d = (q.0 - x).plane_len(q.1 - y);
         if d < best.0 {
             best = (d, q);
         }
@@ -3703,7 +3704,7 @@ impl SpiralRun {
                 if ring.len() >= 2 {
                     let a = ring[0];
                     let b0 = *ring.last().unwrap();
-                    if (a.0 - b0.0).hypot(a.1 - b0.1) < 1e-9 {
+                    if (a.0 - b0.0).plane_len(a.1 - b0.1) < 1e-9 {
                         ring.pop();
                     }
                 }
@@ -3716,7 +3717,7 @@ impl SpiralRun {
                 // Align start to first free point.
                 if let Some(idx) = ring
                     .iter()
-                    .position(|&(x, y)| (x - sx).hypot(y - sy) < 1e-12)
+                    .position(|&(x, y)| (x - sx).plane_len(y - sy) < 1e-12)
                 {
                     ring.rotate_left(idx);
                 }
@@ -3732,7 +3733,7 @@ impl SpiralRun {
                     let near_cut = pi == 0
                         && any
                         && b.last_local().is_some_and(|p| {
-                            (p.x - sx).hypot(p.y - sy) <= so * 2.5
+                            (p.x - sx).plane_len(p.y - sy) <= so * 2.5
                                 && p.z >= z - 1e-9
                                 && p.z <= z + sd + 1e-9
                         })
@@ -3769,7 +3770,7 @@ impl SpiralRun {
                     // segment (between two islands' keep-outs): cut at
                     // the end of the layer, entered sideways from its cleared area
                     // (accepted 2026-12-04).
-                    let first_seg = piece.get(1).map_or(0.0, |q| (q.0 - sx).hypot(q.1 - sy));
+                    let first_seg = piece.get(1).map_or(0.0, |q| (q.0 - sx).plane_len(q.1 - sy));
                     if !near_cut
                         && polyline_len(&ramp_path) < linker.ramp_need(b) - 1e-9
                         && first_seg < linker.min_ramp_pass() - 1e-9
@@ -3919,7 +3920,7 @@ fn ring_pieces(ring: &[(f64, f64)], keepouts: &[KeepOut]) -> Vec<Vec<(f64, f64)>
         last = (x, y);
     }
     if cutting
-        && (last.0 - start.0).hypot(last.1 - start.1) > 1e-6
+        && (last.0 - start.0).plane_len(last.1 - start.1) > 1e-6
         && segment_hits_keepout(last, start, keepouts).is_none()
         && !inside_keepout(start.0, start.1, keepouts)
     {
@@ -3936,13 +3937,13 @@ fn closed_len(ring: &[(f64, f64)]) -> f64 {
     (0..n)
         .map(|i| {
             let (a, c) = (ring[i], ring[(i + 1) % n]);
-            (c.0 - a.0).hypot(c.1 - a.1)
+            (c.0 - a.0).plane_len(c.1 - a.1)
         })
         .sum()
 }
 
 fn polyline_len(pts: &[(f64, f64)]) -> f64 {
-    pts.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum()
+    pts.windows(2).map(|w| (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1)).sum()
 }
 
 /// Rotate closed ring so its first vertex is nearest to `near`.
@@ -3953,7 +3954,7 @@ fn rotate_ring_near(ring: &[(f64, f64)], near: (f64, f64)) -> Vec<(f64, f64)> {
     let mut best_i = 0usize;
     let mut best_d = f64::INFINITY;
     for (i, &(x, y)) in ring.iter().enumerate() {
-        let d = (x - near.0).hypot(y - near.1);
+        let d = (x - near.0).plane_len(y - near.1);
         if d < best_d {
             best_d = d;
             best_i = i;
@@ -4123,7 +4124,7 @@ pub(crate) fn pocket_layers(job: &ToolpathJobSpec, z_top: f64, z_final: f64, sd:
 
 /// Farthest the points of `run` get from its start [mm].
 fn run_reach(run: &[(f64, f64)]) -> f64 {
-    run.iter().map(|q| (q.0 - run[0].0).hypot(q.1 - run[0].1)).fold(0.0, f64::max)
+    run.iter().map(|q| (q.0 - run[0].0).plane_len(q.1 - run[0].1)).fold(0.0, f64::max)
 }
 
 /// Wall finishing of a pocket: `job.finish.wall_passes` rings along the
@@ -4458,16 +4459,16 @@ fn pocket_clear_area(
 /// through a keep-out.
 fn walls_off_the_rows(region: &[(f64, f64)], r: f64, so: f64, linker: &PocketLinker, keepouts: &[KeepOut]) -> Vec<Vec<(f64, f64)>> {
     let mut pts = densify_closed(&oriented(region.to_vec(), true), (so * 0.25).max(0.1));
-    pts.dedup_by(|a, b| (a.0 - b.0).hypot(a.1 - b.1) < 1e-9);
+    pts.dedup_by(|a, b| (a.0 - b.0).plane_len(a.1 - b.1) < 1e-9);
     pts.pop();
     let n = pts.len();
     if n < 3 {
         return Vec::new();
     }
-    let limit = (2.0 * (r.hypot(0.5 * so) - r)).max(0.1 * so);
+    let limit = (2.0 * (r.plane_len(0.5 * so) - r)).max(0.1 * so);
     // Material left at the wall beside point `i`, seen from the edge `a`–`c`.
     let left_at = |q: (f64, f64), a: (f64, f64), c: (f64, f64)| {
-        let l = (c.0 - a.0).hypot(c.1 - a.1);
+        let l = (c.0 - a.0).plane_len(c.1 - a.1);
         linker.distance_to_cuts(q.0 + r * (c.1 - a.1) / l, q.1 - r * (c.0 - a.0) / l) - r
     };
     let left: Vec<Option<f64>> = (0..n)
@@ -4585,7 +4586,7 @@ impl RowsRun {
             // an island are then finished side by side instead of retracting on
             // every row.
             let step_ok = |a: (f64, f64), c: (f64, f64)| {
-                (a.0 - c.0).hypot(a.1 - c.1) <= so * 2.5
+                (a.0 - c.0).plane_len(a.1 - c.1) <= so * 2.5
                     && segment_inside_region(a, c, region, (x0, x1, y0, y1))
                     && segment_hits_keepout(a, c, &keepouts).is_none()
             };
@@ -4596,7 +4597,7 @@ impl RowsRun {
                     let KeepOut::Circle { cx, cy, r: rk } = *ko else {
                         continue;
                     };
-                    let (da, dc) = ((a.0 - cx).hypot(a.1 - cy), (c.0 - cx).hypot(c.1 - cy));
+                    let (da, dc) = ((a.0 - cx).plane_len(a.1 - cy), (c.0 - cx).plane_len(c.1 - cy));
                     if (da - rk).abs() > 0.05 || (dc - rk).abs() > 0.05 {
                         continue;
                     }
@@ -4648,8 +4649,8 @@ impl RowsRun {
                     .filter(|(_, s)| segment_inside_region(p, *s, region, (x0, x1, y0, y1))
                         && segment_hits_keepout(p, *s, &keepouts).is_none())
                     .min_by(|a, b| {
-                        let da = (a.1.0 - p.0).hypot(a.1.1 - p.1);
-                        let db = (b.1.0 - p.0).hypot(b.1.1 - p.1);
+                        let da = (a.1.0 - p.0).plane_len(a.1.1 - p.1);
+                        let db = (b.1.0 - p.0).plane_len(b.1.1 - p.1);
                         da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
                     })?;
                 let (sy, sx, ex) = segments[k];
@@ -4677,13 +4678,13 @@ impl RowsRun {
                         let start = if rev { (ex, sy) } else { (sx, sy) };
                         let (d, step, arc) = match cur {
                             Some(p) => {
-                                let d = (p.x - start.0).hypot(p.y - start.1);
+                                let d = (p.x - start.0).plane_len(p.y - start.1);
                                 if step_ok((p.x, p.y), start) {
                                     (d, true, None)
                                 } else if let Some(arc) = arc_link((p.x, p.y), start) {
                                     let len: f64 = arc
                                         .windows(2)
-                                        .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+                                        .map(|w| (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1))
                                         .sum();
                                     (len, true, Some(arc))
                                 } else {
@@ -4877,7 +4878,7 @@ fn outside_entries(job: &ToolpathJobSpec, b: &PathBuilder) -> Vec<LocalEntry> {
             }
             let (e, m) = (b.frame.local(pw), b.frame.local(en.mid));
             let (ux, uy) = (e.x - m.x, e.y - m.y);
-            let l = ux.hypot(uy);
+            let l = ux.plane_len(uy);
             (l > 1e-9).then(|| LocalEntry { e: (e.x, e.y), m: (m.x, m.y), u: (ux / l, uy / l), d })
         })
         .collect()
@@ -4901,7 +4902,7 @@ fn densify_closed(ring: &[(f64, f64)], step: f64) -> Vec<(f64, f64)> {
     for i in 0..ring.len() {
         let a = ring[i];
         let c = ring[(i + 1) % ring.len()];
-        let n = (((c.0 - a.0).hypot(c.1 - a.1) / step).ceil() as usize).max(1);
+        let n = (((c.0 - a.0).plane_len(c.1 - a.1) / step).ceil() as usize).max(1);
         for k in 0..n {
             let t = k as f64 / n as f64;
             out.push((a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t));
@@ -4928,7 +4929,7 @@ fn segment_inside_region(
     region: &[(f64, f64)],
     bounds: (f64, f64, f64, f64),
 ) -> bool {
-    let len = (b.0 - a.0).hypot(b.1 - a.1);
+    let len = (b.0 - a.0).plane_len(b.1 - a.1);
     let n = ((len / 0.25).ceil() as usize).max(1);
     (0..=n).all(|i| {
         let t = i as f64 / n as f64;
@@ -5163,14 +5164,14 @@ pub(crate) fn contour_pass(
                     let segs = if gapped {
                         segs.into_iter()
                             .flat_map(|(ax, ay, bx, by)| {
-                                let off = s0 + (ax - x0).hypot(ay - y0);
+                                let off = s0 + (ax - x0).plane_len(ay - y0);
                                 cut_by_gaps(off, (ax, ay), (bx, by), &gaps)
                             })
                             .collect()
                     } else {
                         segs
                     };
-                    s0 += (x1 - x0).hypot(y1 - y0);
+                    s0 += (x1 - x0).plane_len(y1 - y0);
                     segs_all.extend(segs);
                 }
                 // M45: contiguous pieces → chains; each chain is entered by a ramp along
@@ -5179,7 +5180,7 @@ pub(crate) fn contour_pass(
                 let mut chains: Vec<Vec<(f64, f64)>> = Vec::new();
                 for (sx, sy, ex, ey) in segs_all {
                     match chains.last_mut() {
-                        Some(c) if c.last().is_some_and(|p| (p.0 - sx).hypot(p.1 - sy) <= 1e-3) => {
+                        Some(c) if c.last().is_some_and(|p| (p.0 - sx).plane_len(p.1 - sy) <= 1e-3) => {
                             c.push((ex, ey));
                         }
                         _ => chains.push(vec![(sx, sy), (ex, ey)]),
@@ -5187,7 +5188,7 @@ pub(crate) fn contour_pass(
                 }
                 for chain in chains {
                     let (sx, sy) = chain[0];
-                    let continuous = any && (last_xy.0 - sx).hypot(last_xy.1 - sy) <= 1e-3;
+                    let continuous = any && (last_xy.0 - sx).plane_len(last_xy.1 - sy) <= 1e-3;
                     // M71: tangential arc lead-in where its start is free of material.
                     // Arc start beside the stock closer than the safety
                     // distance (the arc radius is only R): a straight lead
@@ -5380,7 +5381,7 @@ fn contour_outer_rings(
             pieces[0] = joined;
         }
         chains.extend(pieces.into_iter().filter(|c| {
-            c.len() >= 2 && c.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>() >= 0.5
+            c.len() >= 2 && c.windows(2).map(|w| (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1)).sum::<f64>() >= 0.5
         }));
         o -= so;
     }
@@ -5423,7 +5424,7 @@ fn tab_gaps(
     }
     let mut cum = vec![0.0_f64];
     for w in loop_xy.windows(2) {
-        cum.push(cum.last().unwrap() + (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1));
+        cum.push(cum.last().unwrap() + (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1));
     }
     let total = *cum.last().unwrap();
     let gap = tabs.width + 2.0 * r;
@@ -5478,7 +5479,7 @@ fn cut_by_gaps(
     b: (f64, f64),
     gaps: &[(f64, f64)],
 ) -> Vec<(f64, f64, f64, f64)> {
-    let len = (b.0 - a.0).hypot(b.1 - a.1);
+    let len = (b.0 - a.0).plane_len(b.1 - a.1);
     let at = |s: f64| {
         let f = if len > 1e-12 { (s - s0) / len } else { 0.0 };
         (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)
@@ -5513,7 +5514,7 @@ fn lead_arc(chain: &[(f64, f64)], lead_in: bool, rl: f64, outward_sign: f64) -> 
     }
     let (p, q) = if lead_in { (chain[0], chain[1]) } else { (chain[chain.len() - 1], chain[chain.len() - 2]) };
     let (dx, dy) = if lead_in { (q.0 - p.0, q.1 - p.1) } else { (p.0 - q.0, p.1 - q.1) };
-    let l = dx.hypot(dy);
+    let l = dx.plane_len(dy);
     if l < 1e-9 {
         return None;
     }
@@ -5554,7 +5555,7 @@ fn extend_lead_arc(
     }
     let (s, n) = (arc[0], arc[1]);
     let (dx, dy) = (s.0 - n.0, s.1 - n.1);
-    let l = dx.hypot(dy);
+    let l = dx.plane_len(dy);
     if l < 1e-9 {
         return None;
     }
@@ -5562,7 +5563,7 @@ fn extend_lead_arc(
     let (x0, x1, y0, y1) = sp.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |a, p| {
         (a.0.min(p.0), a.1.max(p.0), a.2.min(p.1), a.3.max(p.1))
     });
-    let reach = (x1 - x0).hypot(y1 - y0) + 6.0 * r_clear;
+    let reach = (x1 - x0).plane_len(y1 - y0) + 6.0 * r_clear;
     let mut d = 0.5;
     while d <= reach {
         let p = (s.0 + dir.0 * d, s.1 + dir.1 * d);
@@ -5636,7 +5637,7 @@ fn ramp_into_chain_inner(
 ) -> bool {
     let mut cum = vec![0.0_f64];
     for w in chain.windows(2) {
-        let l = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+        let l = (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
         cum.push(cum.last().unwrap() + l);
     }
     let total = *cum.last().unwrap();
@@ -5723,7 +5724,7 @@ pub(crate) fn start_loop_near(loop_xy: &[(f64, f64)], p: (f64, f64)) -> Vec<(f64
         let l2 = dx * dx + dy * dy;
         let t = if l2 > 1e-18 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
         let q = (a.0 + t * dx, a.1 + t * dy);
-        let d = (q.0 - p.0).hypot(q.1 - p.1);
+        let d = (q.0 - p.0).plane_len(q.1 - p.1);
         if d < best.0 - 1e-9 {
             best = (d, i, q);
         }
@@ -5732,7 +5733,7 @@ pub(crate) fn start_loop_near(loop_xy: &[(f64, f64)], p: (f64, f64)) -> Vec<(f64
     let mut out = vec![q];
     for k in 1..=n {
         let v = ring[(i + k) % n];
-        if (v.0 - q.0).hypot(v.1 - q.1) > 1e-9 {
+        if (v.0 - q.0).plane_len(v.1 - q.1) > 1e-9 {
             out.push(v);
         }
     }
@@ -5822,7 +5823,7 @@ pub(crate) fn contour_notch_left(job: &ToolpathJobSpec, b: &PathBuilder) -> Opti
     let n = local.len();
     (0..n)
         .map(|i| (local[i], local[(i + 1) % n]))
-        .filter(|(p, q)| (q.0 - p.0).hypot(q.1 - p.1) >= MIN_EDGE_MM)
+        .filter(|(p, q)| (q.0 - p.0).plane_len(q.1 - p.1) >= MIN_EDGE_MM)
         .map(|(p, q)| super::poly_offset::dist_point_to_poly_boundary(0.5 * (p.0 + q.0), 0.5 * (p.1 + q.1), &lp) - reach + TOL_MM)
         .filter(|d| *d > TOL_MM)
         .reduce(f64::max)
@@ -5844,7 +5845,7 @@ fn polyline_max_sagitta(pts: &[(f64, f64)]) -> f64 {
     for i in 0..n {
         let (a, p, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
         let (e1, e2) = ((p.0 - a.0, p.1 - a.1), (c.0 - p.0, c.1 - p.1));
-        let (l1, l2) = (e1.0.hypot(e1.1), e2.0.hypot(e2.1));
+        let (l1, l2) = (e1.0.plane_len(e1.1), e2.0.plane_len(e2.1));
         if l1 < 1e-9 || l2 < 1e-9 {
             continue;
         }
@@ -6038,8 +6039,8 @@ fn ring_from_nearest(ring: &[(f64, f64)], x: f64, y: f64) -> Vec<(f64, f64)> {
     }
     let start = (0..pts.len())
         .min_by(|&a, &b| {
-            let da = (pts[a].0 - x).hypot(pts[a].1 - y);
-            let db = (pts[b].0 - x).hypot(pts[b].1 - y);
+            let da = (pts[a].0 - x).plane_len(pts[a].1 - y);
+            let db = (pts[b].0 - x).plane_len(pts[b].1 - y);
             da.total_cmp(&db)
         })
         .unwrap_or(0);
@@ -6747,7 +6748,7 @@ fn open_right_turn_sagitta(pts: &[(f64, f64)]) -> f64 {
     for w in pts.windows(3) {
         let (a, p, c) = (w[0], w[1], w[2]);
         let (e1, e2) = ((p.0 - a.0, p.1 - a.1), (c.0 - p.0, c.1 - p.1));
-        let (l1, l2) = (e1.0.hypot(e1.1), e2.0.hypot(e2.1));
+        let (l1, l2) = (e1.0.plane_len(e1.1), e2.0.plane_len(e2.1));
         if l1 < 1e-9 || l2 < 1e-9 || e1.0 * e2.1 - e1.1 * e2.0 >= 0.0 {
             continue;
         }

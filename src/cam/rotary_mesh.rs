@@ -18,6 +18,7 @@
 //! helix following the part where it rises above the level. Points in the
 //! part frame with their rotary angle ([`crate::cam::wrap::Emit`]).
 
+use crate::geometry::portable::PlaneLength;
 use glam::DVec3;
 use std::f64::consts::TAU;
 
@@ -217,7 +218,7 @@ impl RadialMap {
                     }
                     let cu = self.u0 + (i as f64 + 0.5) * self.du;
                     let lu = ((cu - u).abs() - hu).max(0.0);
-                    let lat = lu.hypot(rho * sn);
+                    let lat = lu.plane_len(rho * sn);
                     if lat > r {
                         continue;
                     }
@@ -261,7 +262,7 @@ pub struct MeshCut {
 /// Sample points of a helix from (u_a, φ_a) to (u_b, φ_b) at most
 /// [`SAMPLE_MM`] apart round radius `rho`.
 fn helix(a: (f64, f64), b: (f64, f64), rho: f64) -> Vec<(f64, f64)> {
-    let len = (b.0 - a.0).hypot((b.1 - a.1) * rho);
+    let len = (b.0 - a.0).plane_len((b.1 - a.1) * rho);
     let n = (len / SAMPLE_MM).ceil().max(1.0) as usize;
     (0..=n).map(|k| {
         let t = k as f64 / n as f64;
@@ -417,7 +418,7 @@ fn material_pieces(run: &[(f64, f64, f64)], above: f64, gap: f64, r_ref: f64) ->
             Some(last) if {
                 let len: f64 = (last.end.max(1) - 1..a.max(last.end - 1)).map(|k| {
                     let (p, q) = (run[k], run[k + 1]);
-                    (q.0 - p.0).hypot(r_ref * (q.1 - p.1))
+                    (q.0 - p.0).plane_len(r_ref * (q.1 - p.1))
                 }).sum();
                 len <= gap
             } => last.end = b,
@@ -570,7 +571,7 @@ pub fn check_mesh_path(tp: &crate::cam::toolpath::Toolpath, clear: f64) -> Optio
         }
         if let (Some((u0, phi0, r0)), MotionType::Rapid) = (prev, p.motion) {
             let dphi = (phi - phi0 + std::f64::consts::PI).rem_euclid(TAU) - std::f64::consts::PI;
-            let lateral = (u - u0).hypot(0.5 * (rho + r0) * dphi);
+            let lateral = (u - u0).plane_len(0.5 * (rho + r0) * dphi);
             if lateral > Q && rho.min(r0) < clear + 0.5 - Q && p.role != MoveRole::Approach {
                 return Some(t!("wrap.check.rapid_in_stock", at = at(p.position)));
             }
@@ -664,7 +665,7 @@ pub(crate) mod tests {
         let (pu, pphi, pr) = w.cylindrical(p);
         let d = pphi - phi;
         let (lat_y, h) = (pr * d.sin(), pr * d.cos());
-        let lat = (pu - u).hypot(lat_y);
+        let lat = (pu - u).plane_len(lat_y);
         if lat > c.r {
             return f64::NEG_INFINITY;
         }

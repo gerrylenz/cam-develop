@@ -1,5 +1,6 @@
 //! Phase 14.32.2 — Sub-Jobs without aspect-forced generator dispatch.
 
+use crate::geometry::portable::PlaneLength;
 use crate::cam::toolpath::{Toolpath, ToolpathPoint};
 use crate::cam::toolpath_job::ToolpathJobSpec;
 use crate::geometry::bounding_box::Aabb;
@@ -231,7 +232,7 @@ pub fn merge_regional_paths(paths: &[Toolpath], id: ToolpathId, name: &str) -> O
                     up.motion = crate::cam::toolpath::MotionType::Rapid;
                     points.push(up);
                 }
-                if (lx - fx).hypot(ly - fy) > 1e-6 {
+                if (lx - fx).plane_len(ly - fy) > 1e-6 {
                     let mut across = first.clone();
                     across.position.x = fx;
                     across.position.y = fy;

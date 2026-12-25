@@ -14,6 +14,7 @@
 //! rings counter-clockwise, holes clockwise seen from +Z), at floor height;
 //! `dimensions` = (extent, stroke width, depth).
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use std::collections::HashSet;
 
@@ -127,7 +128,7 @@ fn character(
             .iter()
             .map(|l| {
                 let mut r: Vec<(f64, f64)> = l.iter().map(|p| (p.x, p.y)).collect();
-                if r.len() > 1 && (r[0].0 - r[r.len() - 1].0).hypot(r[0].1 - r[r.len() - 1].1) < 1e-9 {
+                if r.len() > 1 && (r[0].0 - r[r.len() - 1].0).plane_len(r[0].1 - r[r.len() - 1].1) < 1e-9 {
                     r.pop();
                 }
                 r
@@ -241,7 +242,7 @@ pub fn recognize_engravings(doc: &CadDocument, ids: &mut IdGenerator, graphs: &[
                 let h = (a.bb.1 - a.bb.0).max(a.bb.3 - a.bb.2).max((b.bb.1 - b.bb.0).max(b.bb.3 - b.bb.2));
                 let gx = (b.bb.0 - a.bb.1).max(a.bb.0 - b.bb.1).max(0.0);
                 let gy = (b.bb.2 - a.bb.3).max(a.bb.2 - b.bb.3).max(0.0);
-                if gx.hypot(gy) <= 2.0 * h {
+                if gx.plane_len(gy) <= 2.0 * h {
                     let (ra, rb) = (find(&mut parent, i), find(&mut parent, j));
                     parent[ra] = rb;
                 }

@@ -1,6 +1,7 @@
 //! Abwickeln (4-axis simultaneous, accepted 2026-12-09): the job's wrapped
 //! feature cut about the machine's rotary axis by [`crate::cam::wrap`].
 
+use crate::geometry::portable::PlaneLength;
 use super::{ToolpathGenError, apply_entry_feed, clearance, stepdown, stepover, tool_radius};
 use crate::cam::toolpath::{MotionType, SpindleState, Toolpath};
 use crate::cam::toolpath_job::ToolpathJobSpec;
@@ -142,7 +143,7 @@ fn keep_cone_on_mesh(
         if p.motion != MotionType::Rapid {
             if let Some((a, deg)) = before {
                 let dphi = (c.1 - a.1 + 0.5 * tau).rem_euclid(tau) - 0.5 * tau;
-                let n = ((c.0 - a.0).hypot(dphi * outer) / ON_MESH_STEP_MM).ceil().max(1.0) as usize;
+                let n = ((c.0 - a.0).plane_len(dphi * outer) / ON_MESH_STEP_MM).ceil().max(1.0) as usize;
                 let at = |k: usize| {
                     let t = k as f64 / n as f64;
                     (a.0 + t * (c.0 - a.0), a.1 + t * dphi, a.2 + t * (c.2 - a.2), t)

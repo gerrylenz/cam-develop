@@ -3,6 +3,7 @@
 //! Extends the 14.32.2 DT-ridge with local spatial refinement and a documented
 //! conservative error bound. No second clearance engine.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
 use crate::geometry::bounding_box::Aabb;
@@ -173,7 +174,7 @@ pub fn evaluate_cluster_clearance(
             let a = &pocket.islands[i];
             let b = &pocket.islands[j];
             let gap =
-                (a.center.x - b.center.x).hypot(a.center.y - b.center.y) - a.radius - b.radius;
+                (a.center.x - b.center.x).plane_len(a.center.y - b.center.y) - a.radius - b.radius;
             if gap < 0.0 && a.outline.is_none() && b.outline.is_none() {
                 notes.push(t!("pocket.clearance.islands_overlap", a = a.name, b = b.name));
             }
@@ -187,7 +188,7 @@ pub fn evaluate_cluster_clearance(
     let ny = ((sy / coarse).ceil() as usize).clamp(6, 32);
     let dx = sx / nx as f64;
     let dy = sy / ny as f64;
-    let coarse_cell = dx.hypot(dy);
+    let coarse_cell = dx.plane_len(dy);
 
     let mut samples: Vec<Sample> = Vec::new();
     let mut refine_q: Vec<(f64, f64, f64, u32)> = Vec::new(); // cx,cy,cell,level
@@ -488,7 +489,7 @@ fn saddle_analysis(
     let ny = ((sy / SADDLE_CELL_MM).ceil() as usize).clamp(4, SADDLE_MAX_CELLS_PER_AXIS);
     let dx = sx / nx as f64;
     let dy = sy / ny as f64;
-    let diag = dx.hypot(dy);
+    let diag = dx.plane_len(dy);
     let n = nx * ny;
     let mut width = vec![f64::NAN; n];
     let centre = |i: usize| {

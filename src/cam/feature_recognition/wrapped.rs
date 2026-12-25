@@ -15,6 +15,7 @@
 //! unrolled to (u, φ); `boundary_polyline` / `inner_boundary_polylines` are
 //! the floor's rings in 3D (display).
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -134,7 +135,7 @@ fn radial_on_floor(axis: &Axis, r: f64, wall: &[DVec3], floor: &[Vec<DVec3>], to
             let (dx, dy) = (bx - ax, by - ay);
             let l2 = dx * dx + dy * dy;
             let t = if l2 > 1e-18 { (((q.0 - ax) * dx + (pa - ay) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            (q.0 - ax - t * dx).hypot(pa - ay - t * dy) <= tol
+            (q.0 - ax - t * dx).plane_len(pa - ay - t * dy) <= tol
         })
     })
 }

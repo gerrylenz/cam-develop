@@ -2,6 +2,7 @@
 //!
 //! Phase 13.3: outer + inner contour extraction with topology validation.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use crate::cam::cut_frame::CutFrame;
 use crate::cam::rest_machining::components::RestMaterialComponent;
@@ -227,12 +228,12 @@ fn is_closed_xy(poly: &[(f64, f64)]) -> bool {
     }
     let a = poly[0];
     let b = poly[poly.len() - 1];
-    (a.0 - b.0).hypot(a.1 - b.1) < 1e-6
+    (a.0 - b.0).plane_len(a.1 - b.1) < 1e-6
 }
 
 fn has_degenerate_segments(poly: &[(f64, f64)]) -> bool {
     for w in poly.windows(2) {
-        if (w[0].0 - w[1].0).hypot(w[0].1 - w[1].1) < 1e-9 {
+        if (w[0].0 - w[1].0).plane_len(w[0].1 - w[1].1) < 1e-9 {
             return true;
         }
     }

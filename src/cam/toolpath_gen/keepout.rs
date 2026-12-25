@@ -11,6 +11,7 @@
 //! Keep-out distance is applied **once** at build time; scanline clip and the
 //! post-path collision check both operate on tool-centre exclusion zones.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use super::poly_offset::{
     has_self_intersection, offset_closed_xy_multi, segment_hits_circle, segment_hits_polygon,
@@ -308,7 +309,7 @@ pub(crate) fn keepouts_xy_frame_bands(job: &ToolpathJobSpec, frame: &CutFrame) -
                     cx: ox,
                     cy: oy,
                     r: or,
-                } => (ox - cx).hypot(oy - cy) < 0.5 && (or - (rad + grow)).abs() < 1.0,
+                } => (ox - cx).plane_len(oy - cy) < 0.5 && (or - (rad + grow)).abs() < 1.0,
                 _ => false,
             });
             if !already {
@@ -342,7 +343,7 @@ pub(crate) fn keepouts_xy_frame_bands(job: &ToolpathJobSpec, frame: &CutFrame) -
 const TINY_EDGE_MM: f64 = 0.01;
 
 fn without_tiny_edges(local: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let far = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) > TINY_EDGE_MM;
+    let far = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).plane_len(a.1 - b.1) > TINY_EDGE_MM;
     let mut out: Vec<(f64, f64)> = Vec::with_capacity(local.len());
     for &q in local {
         if out.last().is_none_or(|l| far(*l, q)) {
@@ -425,7 +426,7 @@ fn circum_disk_xy(pts: &[(f64, f64)]) -> Option<(f64, f64, f64)> {
     cy /= n;
     let mut r = 0.0_f64;
     for &(x, y) in pts {
-        r = r.max((x - cx).hypot(y - cy));
+        r = r.max((x - cx).plane_len(y - cy));
     }
     if r < 1e-9 { None } else { Some((cx, cy, r)) }
 }
@@ -437,7 +438,7 @@ pub(crate) fn inside_keepout(x: f64, y: f64, keepouts: &[KeepOut]) -> bool {
 fn point_in_keepout(x: f64, y: f64, ko: &KeepOut) -> bool {
     match ko {
         // Boundary counts as inside so clip endpoints on the rim are rejected by validation.
-        KeepOut::Circle { cx, cy, r } => (x - cx).hypot(y - cy) <= *r + 1e-9,
+        KeepOut::Circle { cx, cy, r } => (x - cx).plane_len(y - cy) <= *r + 1e-9,
         KeepOut::Polygon { pts } => {
             point_in_poly(x, y, pts)
                 || super::poly_offset::dist_point_to_poly_boundary(x, y, pts) <= 1e-6
@@ -514,7 +515,7 @@ pub(crate) fn validate_toolpath_keepouts_bands(
         let (x0, y0, z0) = (d0.dot(frame.x), d0.dot(frame.y), d0.dot(frame.z));
         let (x1, y1, z1) = (d1.dot(frame.x), d1.dot(frame.y), d1.dot(frame.z));
         // Pure axial move — no XY travel.
-        if (x0 - x1).hypot(y0 - y1) < 1e-9 {
+        if (x0 - x1).plane_len(y0 - y1) < 1e-9 {
             continue;
         }
         match motion {
@@ -850,7 +851,7 @@ mod tests {
         assert_eq!(kos.len(), 1);
         let KeepOut::Polygon { pts } = &kos[0] else { panic!("{kos:?}") };
         for p in pts {
-            assert!((9.3..9.36).contains(&p.0.hypot(p.1)), "{p:?}");
+            assert!((9.3..9.36).contains(&p.0.plane_len(p.1)), "{p:?}");
         }
     }
 

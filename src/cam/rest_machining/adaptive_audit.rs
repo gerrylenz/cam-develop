@@ -3,6 +3,7 @@
 //! Does **not** replace Occupancy authority or weaken collision checks.
 //! Phase 13.14.3: crescent/immersion Occupancy reference — not guide_spacing/1.6.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use crate::cam::heightfield::HeightField;
 use crate::cam::operations::OperationKind;
@@ -357,7 +358,7 @@ fn crescent_immersion_ae(
                 continue;
             }
             *hits += 1;
-            let dist_prev = (p.x - prev.x).hypot(p.y - prev.y);
+            let dist_prev = (p.x - prev.x).plane_len(p.y - prev.y);
             if dist_prev > tool_radius_mm + 1e-9 {
                 hit[ia] = true;
                 break;
@@ -369,7 +370,7 @@ fn crescent_immersion_ae(
         return 0.0;
     }
     if arc >= n_ang {
-        let step = (tip.x - prev.x).hypot(tip.y - prev.y);
+        let step = (tip.x - prev.x).plane_len(tip.y - prev.y);
         return step.min(2.0 * tool_radius_mm);
     }
     let alpha = 0.5 * (arc as f64) * std::f64::consts::TAU / n_ang as f64;
@@ -485,7 +486,7 @@ pub fn independent_engage_crescent_along_tips(
     for w in tips.windows(2) {
         let prev = w[0];
         let tip = w[1];
-        let step = (tip.x - prev.x).hypot(tip.y - prev.y);
+        let step = (tip.x - prev.x).plane_len(tip.y - prev.y);
         if step < 1e-6 {
             working.carve_flat_cylinder(tip, axis, tool_radius_mm, flute);
             continue;
@@ -898,7 +899,7 @@ pub fn estimate_trochoid_guide_spacing_capped_mm(tp: &Toolpath, max_local_mm: f6
     }
     let mut local = Vec::new();
     for w in centres.windows(2) {
-        let d = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+        let d = (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
         if d > 0.15 && d <= max_local_mm {
             local.push(d);
         }

@@ -1,5 +1,6 @@
 //! Feature → operation mapping and tool/setup assignment.
 
+use crate::geometry::portable::PlaneLength;
 use crate::cam::feature::{CamFeature, FeatureKind};
 use crate::cam::operations::{self, CamOperation, OperationKind, RoughFinish};
 use crate::cam::setup::CamSetup;
@@ -273,7 +274,7 @@ fn inner_corner_count(poly: &[DVec3], axis: DVec3) -> usize {
         .filter(|&i| {
             let (a, p, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
             let (e1, e2) = ((p.0 - a.0, p.1 - a.1), (c.0 - p.0, c.1 - p.1));
-            let (l1, l2) = (e1.0.hypot(e1.1), e2.0.hypot(e2.1));
+            let (l1, l2) = (e1.0.plane_len(e1.1), e2.0.plane_len(e2.1));
             if l1 < 1e-9 || l2 < 1e-9 {
                 return false;
             }
@@ -736,7 +737,7 @@ pub(crate) fn pocket_reach_fraction_with_islands(
 ) -> Option<f64> {
     use crate::cam::toolpath_gen::adaptive as ad;
     let mut xy: Vec<(f64, f64)> = feature.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
-    if xy.len() >= 2 && (xy[0].0 - xy[xy.len() - 1].0).hypot(xy[0].1 - xy[xy.len() - 1].1) < 1e-9 {
+    if xy.len() >= 2 && (xy[0].0 - xy[xy.len() - 1].0).plane_len(xy[0].1 - xy[xy.len() - 1].1) < 1e-9 {
         xy.pop();
     }
     if xy.len() < 3 {
@@ -804,7 +805,7 @@ pub(crate) fn pocket_reach_fraction(feature: &CamFeature, r: f64) -> Option<f64>
     let mut xy: Vec<(f64, f64)> = feature.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
     if xy.len() >= 2 {
         let (a, b) = (xy[0], xy[xy.len() - 1]);
-        if (a.0 - b.0).hypot(a.1 - b.1) < 1e-9 {
+        if (a.0 - b.0).plane_len(a.1 - b.1) < 1e-9 {
             xy.pop();
         }
     }
@@ -824,7 +825,7 @@ pub(crate) fn pocket_reach_fraction(feature: &CamFeature, r: f64) -> Option<f64>
     };
     let open_ring = |p: &[(f64, f64)]| -> Vec<(f64, f64)> {
         let mut v = p.to_vec();
-        if v.len() >= 2 && (v[0].0 - v[v.len() - 1].0).hypot(v[0].1 - v[v.len() - 1].1) < 1e-9 {
+        if v.len() >= 2 && (v[0].0 - v[v.len() - 1].0).plane_len(v[0].1 - v[v.len() - 1].1) < 1e-9 {
             v.pop();
         }
         v
@@ -1141,7 +1142,7 @@ fn pocket_entry_helix_rejection(seen: &CamFeature, t: &CuttingToolSpec) -> Optio
     let mut xy: Vec<(f64, f64)> = seen.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
     if xy.len() >= 2 {
         let (a, b) = (xy[0], xy[xy.len() - 1]);
-        if (a.0 - b.0).hypot(a.1 - b.1) < 1e-9 {
+        if (a.0 - b.0).plane_len(a.1 - b.1) < 1e-9 {
             xy.pop();
         }
     }
@@ -1603,7 +1604,7 @@ fn xy_distance_to_ring(q: (f64, f64), poly: &[DVec3]) -> f64 {
             let (dx, dy) = (b.x - a.x, b.y - a.y);
             let l2 = dx * dx + dy * dy;
             let t = if l2 > 1e-18 { (((q.0 - a.x) * dx + (q.1 - a.y) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            (q.0 - a.x - t * dx).hypot(q.1 - a.y - t * dy)
+            (q.0 - a.x - t * dx).plane_len(q.1 - a.y - t * dy)
         })
         .fold(f64::INFINITY, f64::min)
 }

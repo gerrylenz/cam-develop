@@ -3,6 +3,7 @@
 //! No second CAM engine. Z-bands come from authoritative `occupied[]` cell sets.
 //! Adjacent iz-layers merge only when XY footprints are similar (IoU rule).
 
+use crate::geometry::portable::PlaneLength;
 use crate::cam::cut_frame::CutFrame;
 use crate::cam::rest_machining::components::RestMaterialComponent;
 use crate::cam::rest_machining::silhouette::{RestRegion2D, extract_rest_region};
@@ -86,7 +87,7 @@ pub fn parallel_inset_outer_world(
         })
         .collect();
     if let (Some(a), Some(b)) = (xy.first().copied(), xy.last().copied()) {
-        if (a.0 - b.0).hypot(a.1 - b.1) > 1e-6 {
+        if (a.0 - b.0).plane_len(a.1 - b.1) > 1e-6 {
             xy.push(a);
         }
     }
@@ -156,7 +157,7 @@ pub fn parallel_grow_inner_world(
         })
         .collect();
     if let (Some(a), Some(b)) = (xy.first().copied(), xy.last().copied()) {
-        if (a.0 - b.0).hypot(a.1 - b.1) > 1e-6 {
+        if (a.0 - b.0).plane_len(a.1 - b.1) > 1e-6 {
             xy.push(a);
         }
     }

@@ -2,6 +2,7 @@
 //! hull. A ring is closed by itself; a last point equal to the first does no
 //! harm. Points are `(f64, f64)` or `DVec2`.
 
+use crate::geometry::portable::PlaneLength;
 /// Signed area of a ring, counter-clockwise positive.
 pub fn signed_area<P: Copy + Into<(f64, f64)>>(ring: &[P]) -> f64 {
     let n = ring.len();
@@ -44,7 +45,7 @@ pub fn closest_on_segment(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> (f64, 
 /// Distance of `p` from the segment `a`–`b`.
 pub fn segment_distance(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> f64 {
     let c = closest_on_segment(a, b, p);
-    (p.0 - c.0).hypot(p.1 - c.1)
+    (p.0 - c.0).plane_len(p.1 - c.1)
 }
 
 /// Distance of `p` from the edge of the ring; infinite without a point.

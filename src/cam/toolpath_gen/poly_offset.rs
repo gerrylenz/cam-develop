@@ -5,6 +5,7 @@
 //! so concave / pinched contours stay geometrically valid without shrinking the
 //! forbidden area.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 
 /// Offset a closed XY polyline by `delta` (positive = outward / grow, negative = inward).
@@ -206,7 +207,7 @@ fn offset_raw_miter(poly: &[(f64, f64)], delta: f64) -> Vec<(f64, f64)> {
         return Vec::new();
     }
     if let (Some(&a), Some(&b)) = (pts.first(), pts.last()) {
-        if (a.0 - b.0).hypot(a.1 - b.1) < 1e-6 {
+        if (a.0 - b.0).plane_len(a.1 - b.1) < 1e-6 {
             pts.pop();
         }
     }
@@ -229,8 +230,8 @@ fn offset_raw_miter(poly: &[(f64, f64)], delta: f64) -> Vec<(f64, f64)> {
 
         let e0 = (cur.0 - prev.0, cur.1 - prev.1);
         let e1 = (next.0 - cur.0, next.1 - cur.1);
-        let l0 = e0.0.hypot(e0.1);
-        let l1 = e1.0.hypot(e1.1);
+        let l0 = e0.0.plane_len(e0.1);
+        let l1 = e1.0.plane_len(e1.1);
         if l0 < 1e-9 || l1 < 1e-9 {
             continue;
         }
@@ -240,7 +241,7 @@ fn offset_raw_miter(poly: &[(f64, f64)], delta: f64) -> Vec<(f64, f64)> {
         let n1 = (-u1.1 * sign, u1.0 * sign);
 
         let bis = (n0.0 + n1.0, n0.1 + n1.1);
-        let bl = bis.0.hypot(bis.1);
+        let bl = bis.0.plane_len(bis.1);
         let (ox, oy) = if bl < 1e-8 {
             ((n0.0 + n1.0) * 0.5, (n0.1 + n1.1) * 0.5)
         } else {
@@ -261,14 +262,14 @@ fn collapse_short_edges(pts: &[(f64, f64)], min_len: f64) -> Vec<(f64, f64)> {
     let mut out = vec![pts[0]];
     for &p in &pts[1..] {
         let last = *out.last().unwrap();
-        if (p.0 - last.0).hypot(p.1 - last.1) >= min_len {
+        if (p.0 - last.0).plane_len(p.1 - last.1) >= min_len {
             out.push(p);
         }
     }
     if out.len() >= 2 {
         let first = out[0];
         let last = *out.last().unwrap();
-        if (first.0 - last.0).hypot(first.1 - last.1) < min_len {
+        if (first.0 - last.0).plane_len(first.1 - last.1) < min_len {
             out.pop();
         }
     }
@@ -281,7 +282,7 @@ fn close_ring(mut pts: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     }
     let first = pts[0];
     if let Some(&last) = pts.last() {
-        if (last.0 - first.0).hypot(last.1 - first.1) > 1e-9 {
+        if (last.0 - first.0).plane_len(last.1 - first.1) > 1e-9 {
             pts.push(first);
         }
     }
@@ -293,7 +294,7 @@ fn open_ring(poly: &[(f64, f64)]) -> Vec<(f64, f64)> {
     if pts.len() >= 2 {
         let a = pts[0];
         let b = *pts.last().unwrap();
-        if (a.0 - b.0).hypot(a.1 - b.1) < 1e-9 {
+        if (a.0 - b.0).plane_len(a.1 - b.1) < 1e-9 {
             pts.pop();
         }
     }
@@ -330,7 +331,7 @@ pub fn has_self_intersection(poly: &[(f64, f64)]) -> bool {
 }
 
 fn near(a: (f64, f64), b: (f64, f64)) -> bool {
-    (a.0 - b.0).hypot(a.1 - b.1) < 1e-7
+    (a.0 - b.0).plane_len(a.1 - b.1) < 1e-7
 }
 
 /// Proper intersection of open segments a0→a1 and b0→b1 (excluding pure endpoint touches).
@@ -466,7 +467,7 @@ pub fn segment_hits_polygon(a: (f64, f64), b: (f64, f64), poly: &[(f64, f64)]) -
 
 /// True if open segment comes within radius `r` of circle centre (or endpoints inside).
 pub fn segment_hits_circle(a: (f64, f64), b: (f64, f64), cx: f64, cy: f64, r: f64) -> bool {
-    if (a.0 - cx).hypot(a.1 - cy) < r - 1e-12 || (b.0 - cx).hypot(b.1 - cy) < r - 1e-12 {
+    if (a.0 - cx).plane_len(a.1 - cy) < r - 1e-12 || (b.0 - cx).plane_len(b.1 - cy) < r - 1e-12 {
         return true;
     }
     polygon::segment_distance(a, b, (cx, cy)) < r - 1e-12
@@ -480,7 +481,7 @@ pub fn segment_hits_circle(a: (f64, f64), b: (f64, f64), cx: f64, cy: f64, r: f6
 pub fn offset_open_left_xy(poly: &[(f64, f64)], d: f64) -> Vec<(f64, f64)> {
     let mut p: Vec<(f64, f64)> = Vec::with_capacity(poly.len());
     for &q in poly {
-        if p.last().is_none_or(|l: &(f64, f64)| (l.0 - q.0).hypot(l.1 - q.1) > 1e-9) {
+        if p.last().is_none_or(|l: &(f64, f64)| (l.0 - q.0).plane_len(l.1 - q.1) > 1e-9) {
             p.push(q);
         }
     }
@@ -489,7 +490,7 @@ pub fn offset_open_left_xy(poly: &[(f64, f64)], d: f64) -> Vec<(f64, f64)> {
     }
     let left = |a: (f64, f64), b: (f64, f64)| {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = dx.hypot(dy);
+        let l = dx.plane_len(dy);
         (-dy / l, dx / l)
     };
     let mut out = Vec::with_capacity(p.len() + 8);
@@ -528,7 +529,7 @@ pub fn extend_open_xy(poly: &[(f64, f64)], ext: f64) -> Vec<(f64, f64)> {
     }
     let dir = |a: (f64, f64), b: (f64, f64)| {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = dx.hypot(dy).max(1e-12);
+        let l = dx.plane_len(dy).max(1e-12);
         (dx / l, dy / l)
     };
     let m = poly.len() - 1;
@@ -552,7 +553,7 @@ mod open_tests {
         assert_eq!(o.first(), Some(&(0.0, 1.0)));
         assert_eq!(o.last(), Some(&(11.0, -10.0)));
         for q in &o[1..o.len() - 1] {
-            assert!(((q.0 - 10.0).hypot(q.1) - 1.0).abs() < 1e-9, "{q:?}");
+            assert!(((q.0 - 10.0).plane_len(q.1) - 1.0).abs() < 1e-9, "{q:?}");
         }
     }
 
@@ -737,7 +738,7 @@ mod exact_inward_tests {
                 let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                 let l2 = dx * dx + dy * dy;
                 let t = if l2 < 1e-18 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) };
-                (a.0 + dx * t - p.0).hypot(a.1 + dy * t - p.1)
+                (a.0 + dx * t - p.0).plane_len(a.1 + dy * t - p.1)
             })
             .fold(f64::INFINITY, f64::min)
     }

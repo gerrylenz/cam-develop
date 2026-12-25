@@ -16,6 +16,7 @@
 //! session picks the entry point from the material state just before the
 //! path ([`OpenSideEntry::d`]), the generator uses it.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::tolerances::PART_AXIAL_TOL_MM;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -189,7 +190,7 @@ fn ccw_ring(poly: &[DVec3]) -> Option<Vec<DVec3>> {
 /// Outward unit normal of the CCW side a → b (in XY).
 fn outward(a: DVec3, b: DVec3) -> Option<(f64, f64)> {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let l = dx.hypot(dy);
+    let l = dx.plane_len(dy);
     (l > 1e-9).then(|| (dy / l, -dx / l))
 }
 

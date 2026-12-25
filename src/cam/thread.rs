@@ -18,6 +18,7 @@
 //! (ISO 965-1 / DIN 13). The model's wall is the minor cylinder of a
 //! tapped hole (the core drill) and the major cylinder of a threaded boss.
 
+use crate::geometry::portable::PlaneLength;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, TAU};
@@ -1081,7 +1082,7 @@ mod tests {
         let pts = ride(&t, &site, &tl, 5.0).unwrap();
         let (mut on, mut worst) = (0, f64::NEG_INFINITY);
         for p in pts.iter().filter(|p| p.feed) {
-            let e = p.p.x.hypot(p.p.y) - (r_top + p.p.z / 32.0);
+            let e = p.p.x.plane_len(p.p.y) - (r_top + p.p.z / 32.0);
             worst = worst.max(e);
             on += (e.abs() < 1e-9) as usize;
         }
@@ -1102,7 +1103,7 @@ mod tests {
         assert!((ext.taper + 1.0 / 32.0).abs() < 1e-12);
         let r_top = 0.5 * ext.d - ext.depth + 3.0;
         let pe = ride(&ext, &boss, &tl, 5.0).unwrap();
-        let inner = pe.iter().filter(|p| p.feed).map(|p| p.p.x.hypot(p.p.y) - (r_top - p.p.z / 32.0)).fold(f64::INFINITY, f64::min);
+        let inner = pe.iter().filter(|p| p.feed).map(|p| p.p.x.plane_len(p.p.y) - (r_top - p.p.z / 32.0)).fold(f64::INFINITY, f64::min);
         assert!(inner > -1e-6, "{inner}");
         // A hole that fits no NPT size.
         let bad = ThreadSpec { series: ThreadSeries::Npt, nominal_d: 0.540 * 25.4, ..Default::default() }

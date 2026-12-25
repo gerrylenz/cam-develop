@@ -1,6 +1,6 @@
 Drilling | Bohrung Ø10.000 Durchgang F19 | A - | Feasible
-  path: 9466 points, 2073.8 mm, 2df8538e2fcf5e8c
-  alone: released, 9490 lines, 65a89535441f17b8
+  path: 9466 points, 2073.8 mm, 861f438fc1ec224c
+  alone: released, 9490 lines, 7dc1a4eeaecb8c5e
 Drilling | Bohrung Ø8.000 Sackloch F20 | A - | Feasible
   path: 23 points, 124.0 mm, 9af3aa638b173690
   alone: released, 47 lines, dfc6c3db29d681fe
@@ -14,16 +14,16 @@ Drilling | Bohrung Ø6.000 Durchgang (unter Senkstufe Ø14.0×3.0) | A - | Feasi
   path: 47 points, 383.0 mm, 1fe7aa1b85f12880
   alone: released, 71 lines, 9b11b2d695e9e3f1
 SlotMilling | Nut 53.0×8.0×6.0 | A - | Feasible
-  path: 1444 points, 3696.0 mm, 6690a83c9215c4d3
+  path: 1444 points, 3696.0 mm, 44828dea4690577b
   alone: released, 1468 lines, 80180e06bc2fd451
 SlotMilling | Nut 40.0×10.0×6.0 | A - | Feasible
-  path: 739 points, 2360.7 mm, 8425096b7721d720
+  path: 739 points, 2360.7 mm, 5e58b8384c1819da
   alone: released, 763 lines, f64881274fceb92b
 PocketMilling | Senkstufe Ø12.0×4.0 (Flachsenkung über Ø6.0) | A - | Feasible
-  path: 6330 points, 838.6 mm, e21525a89f524944
+  path: 6330 points, 838.6 mm, 5186af2aa1787d34
   alone: released, 6354 lines, 00c764e4d9592287
 PocketMilling | Senkstufe Ø14.0×3.0 (Flachsenkung über Ø6.0) | A - | Feasible
-  path: 3907 points, 766.1 mm, 34fa61353bb24582
+  path: 3907 points, 766.1 mm, ca9253cdf6505be6
   alone: released, 3931 lines, b8e246a7642a90da
 PocketMilling | Tasche 35.0×20.0×8.0 F10 | A - | Feasible
   path: 397 points, 4723.0 mm, 4113b7895f050b20
@@ -38,24 +38,24 @@ PocketMilling | Tasche 25.0×25.0×3.0 F49 | A - | Feasible
   path: 125 points, 1306.3 mm, 40f30b8366306ca2
   alone: released, 149 lines, d4da1486e32e3de9
 PocketMilling | Rundtasche Ø32.0×6.0 | A - | Feasible
-  path: 9554 points, 2802.3 mm, d914324527c637a7
+  path: 9554 points, 2802.3 mm, 5babb86fce4202c3
   alone: released, 9578 lines, 33947f8cf75603fe
 ContourMilling | Außenkontur 140×220 | A - | Feasible
   path: 382 points, 33740.5 mm, 8efec133d1b6598b
   alone: released, 406 lines, dca32f51286984aa
 FaceMilling | Planfläche F5 | A - | Feasible
-  path: 2476 points, 19458.8 mm, 57c471781dd22a35
+  path: 2476 points, 19458.8 mm, 1b91b4f1795a6ce5
   alone: released, 2500 lines, e9d0916b0c0d73c3
 FaceMilling | Planfläche F7 | A 180.0 | Feasible
   note: Nichts zu fräsen: kein Material im Bereich der Operation
   no path
 FaceMilling | Planfläche F13 | A 90.0 | Limited
-  path: 6391 points, 8245.1 mm, 492fedc5a52b37f6
+  path: 6382 points, 8245.1 mm, c8c1a854fae2332c
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
 StepMilling | Planfläche F12 | A - | Feasible
-  path: 6874 points, 8116.0 mm, ed11d8883a003669
-  alone: released, 6898 lines, a15925a54d0c0a4f
+  path: 6874 points, 8116.0 mm, 3922d9ce3bdf1076
+  alone: released, 6898 lines, e0af3829a3996149
 ThreeDFinishing | Planfläche F12 | A - | Feasible
   path: 462 points, 330.1 mm, f99a34641122d57e
-  alone: released, 486 lines, 02443791920abe39
-program: released, 61288 lines, 0e0a7406da7c5f0b
+  alone: released, 486 lines, 5409081ac3f1ed19
+program: released, 61279 lines, 66df64dc6a0f237e

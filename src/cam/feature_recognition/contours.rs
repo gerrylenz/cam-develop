@@ -1,5 +1,6 @@
 //! Outer / inner contour features (Phase 51 / Prompt 8 §6.4).
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use crate::cad::geometry::CadDocument;
 use crate::cad::occt_cyl::query_brep_faces_topo;
@@ -76,7 +77,7 @@ fn depth_limit(wires: &[Vec<DVec3>], center: DVec3, n: DVec3, outline: &[DVec3])
             }
             let (dx, dy) = (bx - ax, by - ay);
             let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
-            near = near.min((x - ax - t * dx).hypot(y - ay - t * dy));
+            near = near.min((x - ax - t * dx).plane_len(y - ay - t * dy));
         }
         inside || near <= ON_OUTLINE_MM
     };
@@ -140,7 +141,7 @@ fn broken_edge_outline(
             }
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
             let t = (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
-            near = near.min((q.0 - a.0 - t * dx).hypot(q.1 - a.1 - t * dy));
+            near = near.min((q.0 - a.0 - t * dx).plane_len(q.1 - a.1 - t * dy));
         }
         !ins && near > 0.06
     };
@@ -198,7 +199,7 @@ fn broken_edge_outline(
             }
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
             let t = (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
-            near = near.min((q.0 - a.0 - t * dx).hypot(q.1 - a.1 - t * dy));
+            near = near.min((q.0 - a.0 - t * dx).plane_len(q.1 - a.1 - t * dy));
         }
         ins || near <= 0.06
     };
@@ -219,7 +220,7 @@ pub(super) fn inside_or_on(poly: &[(f64, f64)], q: (f64, f64), tol: f64) -> bool
         }
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let t = (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
-        near = near.min((q.0 - a.0 - t * dx).hypot(q.1 - a.1 - t * dy));
+        near = near.min((q.0 - a.0 - t * dx).plane_len(q.1 - a.1 - t * dy));
     }
     ins || near <= tol
 }
@@ -266,13 +267,13 @@ fn notched_top_silhouette(
             let (a, b) = (top_poly[i], top_poly[(i + 1) % top_poly.len()]);
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
             let t = (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
-            (q.0 - a.0 - t * dx).hypot(q.1 - a.1 - t * dy) <= ON_MM
+            (q.0 - a.0 - t * dx).plane_len(q.1 - a.1 - t * dy) <= ON_MM
         })
     };
     let (mut total, mut shared) = (0.0, 0.0);
     for i in 0..sil.len() {
         let (a, b) = (sil[i], sil[(i + 1) % sil.len()]);
-        let len = (b.0 - a.0).hypot(b.1 - a.1);
+        let len = (b.0 - a.0).plane_len(b.1 - a.1);
         let k = (len / STEP_MM).ceil().max(1.0) as usize;
         for j in 0..k {
             let t = (j as f64 + 0.5) / k as f64;

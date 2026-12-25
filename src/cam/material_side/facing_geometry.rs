@@ -7,6 +7,7 @@
 //! Both Face keepout channels (void-skip mask and Island/KeepOut build) must consume
 //! [`FacingRegionDecision`] from this module.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use super::entry::MaterialSideEntry;
 use super::height_relation::{
@@ -649,7 +650,7 @@ pub(crate) fn planar_material_inside_outline(
         let mut out: Vec<(f64, f64)> = w.iter().map(|p| (p.dot(u), p.dot(v))).collect();
         if out.len() > 1 {
             let (f, l) = (out[0], out[out.len() - 1]);
-            if (f.0 - l.0).hypot(f.1 - l.1) < 1e-9 {
+            if (f.0 - l.0).plane_len(f.1 - l.1) < 1e-9 {
                 out.pop();
             }
         }
@@ -820,7 +821,7 @@ pub(crate) fn planar_obstacle_footprint(
     let (mut best, mut pa, mut pb) = (0.0_f64, ring[0], ring[0]);
     for i in 0..ring.len() {
         for j in (i + 1)..ring.len() {
-            let d = (ring[i].0 - ring[j].0).hypot(ring[i].1 - ring[j].1);
+            let d = (ring[i].0 - ring[j].0).plane_len(ring[i].1 - ring[j].1);
             if d > best {
                 best = d;
                 pa = ring[i];
@@ -915,7 +916,7 @@ fn across(a: DVec3) -> (DVec3, DVec3) {
 fn ring_across(w: &[DVec3], a: DVec3) -> Vec<(f64, f64)> {
     let (u, v) = across(a);
     let mut out: Vec<(f64, f64)> = w.iter().map(|p| (p.dot(u), p.dot(v))).collect();
-    while out.len() > 1 && (out[0].0 - out[out.len() - 1].0).hypot(out[0].1 - out[out.len() - 1].1) < 1e-9 {
+    while out.len() > 1 && (out[0].0 - out[out.len() - 1].0).plane_len(out[0].1 - out[out.len() - 1].1) < 1e-9 {
         out.pop();
     }
     out
@@ -957,8 +958,8 @@ fn segments_cross_properly(
     let cross = |o: (f64, f64), p: (f64, f64), q: (f64, f64)| {
         (p.0 - o.0) * (q.1 - o.1) - (p.1 - o.1) * (q.0 - o.0)
     };
-    let la = (a1.0 - a0.0).hypot(a1.1 - a0.1);
-    let lb = (b1.0 - b0.0).hypot(b1.1 - b0.1);
+    let la = (a1.0 - a0.0).plane_len(a1.1 - a0.1);
+    let lb = (b1.0 - b0.0).plane_len(b1.1 - b0.1);
     if la < tol || lb < tol {
         return false;
     }
@@ -1261,7 +1262,7 @@ fn brep_obstacle(
     for ix in -n..=n {
         for iy in -n..=n {
             let (u, v) = (at(ix, 0.0), at(iy, 0.0));
-            let inside = u.hypot(v) <= radius + 1e-6
+            let inside = u.plane_len(v) <= radius + 1e-6
                 && own.is_none_or(|[(cu, ru), (cv, rv)]| (u - cu).abs() <= ru && (v - cv).abs() <= rv);
             if inside && passed[(ix + n) as usize * side + (iy + n) as usize] % 2 == 1 {
                 // Up to the next lines round it.
@@ -1272,7 +1273,7 @@ fn brep_obstacle(
 
     if above.is_empty() {
         // The disc has to cover the solid, or it may stand up beside it.
-        let covered = own.is_some_and(|[(cu, ru), (cv, rv)]| (cu.abs() + ru).hypot(cv.abs() + rv) <= radius + CHORD_MM);
+        let covered = own.is_some_and(|[(cu, ru), (cv, rv)]| (cu.abs() + ru).plane_len(cv.abs() + rv) <= radius + CHORD_MM);
         return if covered { BrepObstacle::NothingAbove } else { BrepObstacle::Unknown };
     }
     // Convex hull (never smaller than the material), grown by the deflection
@@ -1385,7 +1386,7 @@ fn anything_over(tris: &[[DVec3; 3]], (u, v, a): (DVec3, DVec3, DVec3), limit: f
             && edges().all(|(p, q)| {
                 let (dx, dy) = (q.0 - p.0, q.1 - p.1);
                 let t = (((x - p.0) * dx + (y - p.1) * dy) / (dx * dx + dy * dy).max(1e-18)).clamp(0.0, 1.0);
-                (x - p.0 - t * dx).hypot(y - p.1 - t * dy) > RIM_MM
+                (x - p.0 - t * dx).plane_len(y - p.1 - t * dy) > RIM_MM
             })
     };
     // Places inside the outline: for a face that covers it all, whose own
@@ -1393,7 +1394,7 @@ fn anything_over(tris: &[[DVec3; 3]], (u, v, a): (DVec3, DVec3, DVec3), limit: f
     let inner: Vec<(f64, f64)> = edges()
         .flat_map(|(p, q)| {
             let (dx, dy) = (q.0 - p.0, q.1 - p.1);
-            let l = dx.hypot(dy).max(1e-9);
+            let l = dx.plane_len(dy).max(1e-9);
             let (mx, my, s) = ((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5, 1.5 * RIM_MM / l);
             [(mx - dy * s, my + dx * s), (mx + dy * s, my - dx * s)]
         })

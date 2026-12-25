@@ -1,5 +1,6 @@
 //! Top-level ThreeD_Finishing generation (Phase 14.0).
 
+use crate::geometry::portable::PlaneLength;
 use super::classify::{SlopeClass, SlopeClassification, classify_brep_slopes};
 use super::merge::{MergedFinishingPath, merge_finishing_passes_ex};
 use super::parallel::generate_parallel;
@@ -446,7 +447,7 @@ mod tests {
             return (dh - r).max(0.0);
         }
         let out = (dh - (r - rc)).max(0.0);
-        out.hypot(zc - c.z) - rc
+        out.plane_len(zc - c.z) - rc
     }
 
     /// 3D finishing of a sphere R20 with a bull nose Ø10 r2, a flat end mill

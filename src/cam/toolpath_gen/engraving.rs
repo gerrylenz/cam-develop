@@ -11,6 +11,7 @@
 //! the stroke). A tool smaller than the stroke also runs rings at the
 //! tool radius inside the outline (Clipper2) until the width is cleared.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use std::collections::HashMap;
 
@@ -64,7 +65,7 @@ pub(crate) fn on_a_short_way(chars: Vec<Vec<Vec<P>>>, turn: Option<f64>) -> Vec<
         .collect();
     let dist = |a: P, b: P| {
         let dv = b.1 - a.1;
-        (b.0 - a.0).hypot(turn.map_or(dv, |t| dv - (dv / t).round() * t))
+        (b.0 - a.0).plane_len(turn.map_or(dv, |t| dv - (dv / t).round() * t))
     };
     let order = crate::cam::planning::short_tour(
         &vec![Vec::new(); chars.len()],
@@ -81,7 +82,7 @@ fn densify(r: &[P], step: f64) -> Vec<P> {
     let mut out = Vec::new();
     for i in 0..n {
         let (a, b) = (r[i], r[(i + 1) % n]);
-        let l = (b.0 - a.0).hypot(b.1 - a.1);
+        let l = (b.0 - a.0).plane_len(b.1 - a.1);
         let k = (l / step).ceil().max(1.0) as usize;
         for j in 0..k {
             let t = j as f64 / k as f64;
@@ -145,7 +146,7 @@ pub(crate) fn centre_lines(rings: &[Vec<P>], r: f64, width: f64) -> Vec<Vec<P>> 
     let mut kept: Vec<(P, P)> = Vec::new();
     for (a, b) in segs {
         match (ok(a), ok(b)) {
-            (true, true) if (a.0 - b.0).hypot(a.1 - b.1) > 1e-9 => kept.push((a, b)),
+            (true, true) if (a.0 - b.0).plane_len(a.1 - b.1) > 1e-9 => kept.push((a, b)),
             (true, true) => {}
             (false, false) => {}
             (ka, _) => {
@@ -161,7 +162,7 @@ pub(crate) fn centre_lines(rings: &[Vec<P>], r: f64, width: f64) -> Vec<Vec<P>> 
                     }
                 }
                 let cut = (good.0 + lo * (bad.0 - good.0), good.1 + lo * (bad.1 - good.1));
-                if (cut.0 - good.0).hypot(cut.1 - good.1) > 1e-3 {
+                if (cut.0 - good.0).plane_len(cut.1 - good.1) > 1e-3 {
                     kept.push((good, cut));
                 }
             }
@@ -182,7 +183,7 @@ fn prune_spurs(segs: &[(P, P)], r: f64) -> Vec<Vec<P>> {
             *deg.entry(key(*b)).or_default() += 1;
         }
         let lines = chain(&segs);
-        let len = |l: &Vec<P>| l.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>();
+        let len = |l: &Vec<P>| l.windows(2).map(|w| (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1)).sum::<f64>();
         let spur = |l: &Vec<P>| {
             let (a, b) = (deg[&key(l[0])], deg[&key(*l.last().unwrap())]);
             ((a == 1 && b >= 3) || (a >= 3 && b == 1)) && len(l) < r
@@ -245,7 +246,7 @@ fn chain(segs: &[(P, P)]) -> Vec<Vec<P>> {
 /// Pendulum ramp along the polyline from its start, z_from → z, slope ≤
 /// `slope`; returns to the start at z.
 fn ramp_along(b: &mut PathBuilder, line: &[P], z_from: f64, z: f64, slope: f64) {
-    let len: f64 = line.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+    let len: f64 = line.windows(2).map(|w| (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1)).sum();
     if z_from <= z + 1e-9 || len < 1e-6 {
         b.feed_local(DVec3::new(line[0].0, line[0].1, z));
         return;
@@ -253,7 +254,7 @@ fn ramp_along(b: &mut PathBuilder, line: &[P], z_from: f64, z: f64, slope: f64) 
     let at = |s: f64| -> P {
         let mut acc = 0.0;
         for w in line.windows(2) {
-            let l = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+            let l = (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
             if acc + l >= s - 1e-12 {
                 let t = if l < 1e-12 { 0.0 } else { ((s - acc) / l).clamp(0.0, 1.0) };
                 return (w[0].0 + t * (w[1].0 - w[0].0), w[0].1 + t * (w[1].1 - w[0].1));
@@ -267,7 +268,7 @@ fn ramp_along(b: &mut PathBuilder, line: &[P], z_from: f64, z: f64, slope: f64) 
         let mut m = vec![0.0];
         let mut acc = 0.0;
         for w in line.windows(2) {
-            acc += (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+            acc += (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
             m.push(acc);
         }
         m
@@ -367,7 +368,7 @@ fn local_rings(rings: &[Vec<DVec3>], frame: &super::CutFrame) -> Vec<Vec<P>> {
                     (l.x, l.y)
                 })
                 .collect();
-            if v.len() > 1 && (v[0].0 - v[v.len() - 1].0).hypot(v[0].1 - v[v.len() - 1].1) < 1e-9 {
+            if v.len() > 1 && (v[0].0 - v[v.len() - 1].0).plane_len(v[0].1 - v[v.len() - 1].1) < 1e-9 {
                 v.pop();
             }
             v
@@ -458,7 +459,7 @@ fn cut_chains(job: &ToolpathJobSpec, b: &mut PathBuilder, mut chains: Vec<Vec<P>
             .iter()
             .enumerate()
             .flat_map(|(i, c)| [(i, false, c[0]), (i, true, *c.last().unwrap())])
-            .map(|(i, rev, p)| ((i, rev), (p.0 - cur.0).hypot(p.1 - cur.1)))
+            .map(|(i, rev, p)| ((i, rev), (p.0 - cur.0).plane_len(p.1 - cur.1)))
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
             .map(|x| x.0)
             .unwrap();
@@ -497,11 +498,11 @@ fn cut_chains(job: &ToolpathJobSpec, b: &mut PathBuilder, mut chains: Vec<Vec<P>
         let mut reach: f64 = 0.0;
         let mut walked = 0.0;
         for w in c.windows(2) {
-            walked += (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+            walked += (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
             if walked > 20.0 {
                 break;
             }
-            reach = reach.max((w[1].0 - p0.0).hypot(w[1].1 - p0.1));
+            reach = reach.max((w[1].0 - p0.0).plane_len(w[1].1 - p0.1));
         }
         if reach < 1e-3 {
             continue;

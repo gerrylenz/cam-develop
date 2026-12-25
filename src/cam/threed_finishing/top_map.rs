@@ -6,6 +6,7 @@
 //! plane continues beyond the part), so it cannot tell where a cutter stands;
 //! the tessellation holds only the real faces.
 
+use crate::geometry::portable::PlaneLength;
 use crate::cam::cut_frame::CutFrame;
 use glam::DVec3;
 use std::path::Path;
@@ -141,7 +142,7 @@ impl TopMap {
                     continue;
                 }
                 let cx = self.x0 + (i as f64 + 0.5) * self.cell;
-                let d = ((cx - x).hypot(cy - y) - half_diag).max(0.0);
+                let d = ((cx - x).plane_len(cy - y) - half_diag).max(0.0);
                 if d > r {
                     continue;
                 }
@@ -210,7 +211,7 @@ impl TopMap {
                     continue;
                 }
                 let cx = self.x0 + (i as f64 + 0.5) * self.cell;
-                let d = (cx - x).hypot(cy - y);
+                let d = (cx - x).plane_len(cy - y);
                 if d > reach {
                     continue;
                 }

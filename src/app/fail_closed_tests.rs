@@ -71,7 +71,7 @@ fn record(s: &mut AppState) -> String {
             let _ = writeln!(out, "  no path");
             continue;
         };
-        let um = |v: f64| (v * 1000.0).round() as i64;
+        let um = |v: f64| (crate::geometry::portable::round_to(v, 3) * 1000.0).round() as i64;
         let bytes = tp.points.iter().flat_map(|p| {
             let q = p.position;
             [um(q.x), um(q.y), um(q.z), p.motion as i64].into_iter().flat_map(i64::to_le_bytes)

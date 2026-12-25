@@ -1,5 +1,6 @@
 //! Phase 14.31 — PocketRegion from job polylines + islands (AABB = broadphase only).
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::toolpath_job::{FacingObstaclePoly, IslandObstacle, ToolpathJobSpec};
@@ -30,7 +31,7 @@ impl PocketIsland {
             return None;
         }
         let center = p.points_world.iter().copied().sum::<DVec3>() / p.points_world.len() as f64;
-        let radius = p.points_world.iter().map(|q| (q.x - center.x).hypot(q.y - center.y)).fold(0.0, f64::max);
+        let radius = p.points_world.iter().map(|q| (q.x - center.x).plane_len(q.y - center.y)).fold(0.0, f64::max);
         Some(Self {
             center,
             radius,
@@ -49,7 +50,7 @@ impl PocketIsland {
     /// finite when its geometry is not.
     pub fn distance(&self, x: f64, y: f64) -> f64 {
         let Some(ring) = &self.outline else {
-            return (x - self.center.x).hypot(y - self.center.y) - self.radius;
+            return (x - self.center.x).plane_len(y - self.center.y) - self.radius;
         };
         if ring.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
             return f64::NAN;

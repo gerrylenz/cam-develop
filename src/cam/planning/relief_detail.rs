@@ -3,6 +3,7 @@
 //! valleys it is too wide for — is measured, and a smaller ball is taken
 //! only where it brings the part noticeably closer to the model.
 
+use crate::geometry::portable::PlaneLength;
 use crate::cam::threed_finishing::top_map::{TopMap, profile_height};
 use crate::cad::relief::ReliefMesh;
 use crate::scene::object_id::BodyId;
@@ -94,7 +95,7 @@ fn left_by_ball(map: &TopMap, r: f64) -> f64 {
     let disc: Vec<(isize, isize, f64)> = (-n..=n)
         .flat_map(|dj| (-n..=n).map(move |di| (di, dj)))
         .filter_map(|(di, dj)| {
-            let d = (di as f64).hypot(dj as f64) * step;
+            let d = (di as f64).plane_len(dj as f64) * step;
             (d <= r).then(|| (di, dj, profile_height(d, r, r)))
         })
         .collect();

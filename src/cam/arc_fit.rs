@@ -15,6 +15,7 @@
 //! (`interp_arc.cc`, `arc_data_ijk`: 0.028 mm by default, at least
 //! 0.001 mm); [`RADIUS_DIFF_MM`] is kept. No full circles (no `P` word).
 
+use crate::geometry::portable::PlaneLength;
 use glam::DVec3;
 use std::f64::consts::TAU;
 
@@ -43,7 +44,7 @@ pub struct Arc {
 }
 
 fn round4(v: f64) -> f64 {
-    (v * 1e4).round() / 1e4
+    crate::geometry::portable::round_to(v, 4)
 }
 
 /// Centre of the circle through three XY points.
@@ -62,7 +63,7 @@ impl Arc {
     }
 
     fn radius_at(&self, p: DVec3) -> f64 {
-        (p.x - self.center.0).hypot(p.y - self.center.1)
+        (p.x - self.center.0).plane_len(p.y - self.center.1)
     }
 
     /// Swept angle from the start [rad, ≥ 0 in the arc's direction] of

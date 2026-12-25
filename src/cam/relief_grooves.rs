@@ -18,6 +18,7 @@
 //! Walls: lettering with walls radial to the axis has most of its area at
 //! its floor; V-flanks (V-carved) have their depth only along the middle.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -321,7 +322,7 @@ fn flank_angle(
             }
             let gu = (at(i + 1, j) - at(i - 1, j)) / (2.0 * du);
             let gv = (at(i, n) - at(i, s)) / (2.0 * arc);
-            slopes.push(gu.hypot(gv));
+            slopes.push(gu.plane_len(gv));
         }
     }
     if slopes.len() < 8 {

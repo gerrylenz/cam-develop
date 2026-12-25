@@ -12,6 +12,7 @@
 //! (the machine's `axis_machine`, as the 3+1 rotary positions); after the
 //! turn by θ the radial direction of the point stands on machine +Z.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use glam::{DQuat, DVec3};
 
@@ -256,7 +257,7 @@ fn chains_over_material(chains: Vec<Vec<P>>, m: &MaterialMap, rho: f64, reach: f
         // helix however finely it is split).
         let mut pts: Vec<P> = vec![c[0]];
         for s in c.windows(2) {
-            let l = (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1);
+            let l = (s[1].0 - s[0].0).plane_len(s[1].1 - s[0].1);
             let k = l.ceil().max(1.0) as usize;
             for t in 1..=k {
                 let t = t as f64 / k as f64;
@@ -274,13 +275,13 @@ fn chains_over_material(chains: Vec<Vec<P>>, m: &MaterialMap, rho: f64, reach: f
         }
         let first = pts[0];
         let last = *pts.last().unwrap();
-        let closed = (first.0 - last.0).hypot(first.1 - last.1) < 1e-6 && pts.len() > 2;
+        let closed = (first.0 - last.0).plane_len(first.1 - last.1) < 1e-6 && pts.len() > 2;
         if closed {
             pts.pop();
             keep.pop();
         }
         let n = pts.len();
-        let dist = |a: usize, b: usize| (pts[a].0 - pts[b].0).hypot(pts[a].1 - pts[b].1);
+        let dist = |a: usize, b: usize| (pts[a].0 - pts[b].0).plane_len(pts[a].1 - pts[b].1);
         // Widen each kept point by `pad` along the chain (around for a ring).
         let mut wide = keep.clone();
         for i in (0..n).filter(|&i| keep[i]) {
@@ -695,7 +696,7 @@ pub fn wrap_vcarve_toolpath(
             }
             // A net of lines is as wide as its strokes, not as its box.
             let area: f64 = ch.iter().map(|r| polygon::signed_area(r)).sum();
-            let edge: f64 = ch.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))).map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1)).sum();
+            let edge: f64 = ch.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))).map(|(a, b)| (b.0 - a.0).plane_len(b.1 - a.1)).sum();
             width = width.min(2.0 * area.abs() / edge.max(1e-9));
         }
         let mut layers = crate::cam::toolpath_gen::vcarve::plan_layers(&ch, cone, max_depth, cut.stepdown, ring_step, width, top - outer);
@@ -735,14 +736,14 @@ pub fn wrap_vcarve_toolpath(
                 let mut ring = ring.clone();
                 if let Some(a) = at {
                     ring.pop();
-                    let d = |q: &P| (q.0 - a.0).hypot(q.1 - a.1);
+                    let d = |q: &P| (q.0 - a.0).plane_len(q.1 - a.1);
                     let i = (0..ring.len()).min_by(|&i, &j| d(&ring[i]).total_cmp(&d(&ring[j]))).unwrap_or(0);
                     ring.rotate_left(i);
                     ring.push(ring[0]);
                 }
                 let start = ring[0];
                 let linked = at.is_some_and(|a| {
-                    let l = (start.0 - a.0).hypot(start.1 - a.1);
+                    let l = (start.0 - a.0).plane_len(start.1 - a.1);
                     let n = (l / 0.1).ceil().max(1.0) as usize;
                     (0..=n).all(|j| {
                         let t = j as f64 / n as f64;
@@ -769,7 +770,7 @@ pub fn wrap_vcarve_toolpath(
             let mut tip: Option<P> = at;
             let mut cur = at.or(e.at.map(|(u, phi, _)| (u, (phi - shift) * outer))).unwrap_or((0.0, 0.0));
             while !pieces.is_empty() {
-                let d = |q: P| (q.0 - cur.0).hypot(q.1 - cur.1);
+                let d = |q: P| (q.0 - cur.0).plane_len(q.1 - cur.1);
                 let (i, rev) = pieces
                     .iter()
                     .enumerate()
@@ -860,7 +861,7 @@ const VCARVE_LINK_STEP_MM: f64 = 0.05;
 /// [`VCARVE_LINK_MM`] or leaving the character.
 fn vcarve_link(ch: &[Vec<P>], cone: crate::cam::toolpath_gen::vcarve::VCone, a: P, b: P, depth: f64) -> Option<Vec<(P, f64)>> {
     use crate::cam::toolpath_gen::engraving::{edge_dist, inside};
-    let l = (b.0 - a.0).hypot(b.1 - a.1);
+    let l = (b.0 - a.0).plane_len(b.1 - a.1);
     if l > VCARVE_LINK_MM {
         return None;
     }
@@ -899,7 +900,7 @@ fn cut_layer(e: &mut Emit, mut chains: Vec<Vec<P>>, rho: f64, rho_prev: f64, saf
             .enumerate()
             .flat_map(|(i, c)| [(i, false, c[0]), (i, true, *c.last().unwrap())])
             .filter(|x| !(one_way && x.1))
-            .map(|(i, rev, p)| ((i, rev), (p.0 - cur.0).hypot(p.1 - cur.1)))
+            .map(|(i, rev, p)| ((i, rev), (p.0 - cur.0).plane_len(p.1 - cur.1)))
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
             .map(|x| x.0)
             .unwrap();
@@ -951,7 +952,7 @@ fn cut_layer(e: &mut Emit, mut chains: Vec<Vec<P>>, rho: f64, rho_prev: f64, saf
         let mut lead: Vec<P> = vec![c[0]];
         let mut len = 0.0;
         for s in c.windows(2) {
-            let l = (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1);
+            let l = (s[1].0 - s[0].0).plane_len(s[1].1 - s[0].1);
             if len + l >= 10.0 {
                 let t = (10.0 - len) / l;
                 lead.push((s[0].0 + t * (s[1].0 - s[0].0), s[0].1 + t * (s[1].1 - s[0].1)));
@@ -973,7 +974,7 @@ fn cut_layer(e: &mut Emit, mut chains: Vec<Vec<P>>, rho: f64, rho_prev: f64, saf
                 let out: Vec<P> = lead.iter().skip(1).copied().collect();
                 let mut prev = lead[0];
                 for q in out.into_iter().chain(back) {
-                    r_now -= per * (q.0 - prev.0).hypot(q.1 - prev.1);
+                    r_now -= per * (q.0 - prev.0).plane_len(q.1 - prev.1);
                     e.move_to(q.0, q.1 / rho, r_now.max(rho), false, MoveRole::Plunge, cut.plunge_feed);
                     prev = q;
                 }
@@ -1165,7 +1166,7 @@ pub fn check_wrapped_path(
         }
         if let Some((u0, phi0, r0)) = prev {
             let dphi = (phi - phi0 + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
-            let lateral = (u - u0).hypot(0.5 * (rho + r0) * dphi);
+            let lateral = (u - u0).plane_len(0.5 * (rho + r0) * dphi);
             match p.motion {
                 // Released points are rounded (0.0001 mm, 0.001°): a radial
                 // move keeps a sideways rest of that size.
@@ -1386,7 +1387,7 @@ mod tests {
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
             let l2 = dx * dx + dy * dy;
             let t = if l2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+            (p.0 - a.0 - t * dx).plane_len(p.1 - a.1 - t * dy)
         };
         // Floor reachable by a radius-3 tool: inset by r; sample it.
         let mut worst: f64 = 0.0;
@@ -1651,7 +1652,7 @@ mod tests {
                             let (u, phi) = (-20.0 + i as f64, j as f64 * tau / 72.0);
                             let hit = last.iter().any(|q| {
                                 let d = (q.1 - phi + 0.5 * tau).rem_euclid(tau) - 0.5 * tau;
-                                (q.0 - u).hypot(25.0 * d) <= r + 0.05
+                                (q.0 - u).plane_len(25.0 * d) <= r + 0.05
                             });
                             assert!(hit, "x {u}, {:.0}° left standing", phi.to_degrees());
                         }
@@ -1808,7 +1809,7 @@ mod tests {
                 let stroke = if u > 0.0 { (1.0 - s).min(8.0 - u) } else { 0.0 };
                 // At the foot both open into each other: as far as the
                 // two corners between them.
-                let foot = if u.abs() < 1.0 && s < 1.0 { (u + 1.0).min((1.0 - u).hypot(1.0 - s)) } else { 0.0 };
+                let foot = if u.abs() < 1.0 && s < 1.0 { (u + 1.0).min((1.0 - u).plane_len(1.0 - s)) } else { 0.0 };
                 assert!(r - rho <= line.max(stroke).max(foot).max(0.0) + 0.01, "u {u:.3} s {s:.3} {:.3} deep", r - rho);
             }
             if let Some((a, b)) = window {

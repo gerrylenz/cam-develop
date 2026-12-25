@@ -3,6 +3,7 @@
 //! Used by FaceMilling / StockClearing path generation. Scan AABBs are only coarse
 //! outer bounds; machining regions are polygons in cut-local XY.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use super::CutFrame;
 use super::poly_offset::offset_closed_xy;
@@ -53,7 +54,7 @@ pub fn feature_silhouette_cut_xy(
             let first = pts[0];
             if pts
                 .last()
-                .map(|l| (l.0 - first.0).hypot(l.1 - first.1) > 1e-9)
+                .map(|l| (l.0 - first.0).plane_len(l.1 - first.1) > 1e-9)
                 != Some(false)
             {
                 pts.push(first);
@@ -112,7 +113,7 @@ pub fn clip_hline_to_polygon(x_lo: f64, x_hi: f64, y: f64, poly: &[(f64, f64)]) 
         return Vec::new();
     }
     let mut xs = Vec::new();
-    let n = if (poly[0].0 - poly[poly.len() - 1].0).hypot(poly[0].1 - poly[poly.len() - 1].1) < 1e-9
+    let n = if (poly[0].0 - poly[poly.len() - 1].0).plane_len(poly[0].1 - poly[poly.len() - 1].1) < 1e-9
     {
         poly.len() - 1
     } else {

@@ -3,6 +3,7 @@
 //! Edges shared by two faces are tagged convex / concave / smooth using
 //! outward face normals (Joshi & Chang style).
 
+use crate::geometry::portable::PlaneLength;
 use crate::cad::geometry::{CadBody, CadFace};
 use crate::scene::object_id::FaceId;
 use glam::DVec3;
@@ -242,7 +243,7 @@ pub fn walls_rise_above(face: &CadFace, body: &CadBody, g: &FaceGraph) -> Option
         } else {
             continue;
         };
-        let width = (bb.max.x - bb.min.x).hypot(bb.max.y - bb.min.y);
+        let width = (bb.max.x - bb.min.x).plane_len(bb.max.y - bb.min.y);
         if outer.is_none_or(|(w, _)| width > w + 1e-6) {
             outer = Some((width, side));
         }

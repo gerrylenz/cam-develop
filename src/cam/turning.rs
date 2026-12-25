@@ -9,6 +9,7 @@
 //! than the one in it. So tool, part and stock are curves over `u`, and tip
 //! heights, engagement and what is left are exact on them.
 
+use crate::geometry::portable::PlaneLength;
 use crate::cam::threed_finishing::top_map::profile_height;
 use crate::cam::toolpath::{MotionType, MoveRole, Toolpath, ToolpathPoint};
 use crate::cam::wrap::{Emit, WrapCut, WrapError, WrapJob};
@@ -767,7 +768,7 @@ impl Turner<'_> {
             let mut left = step;
             for (w, s) in order.windows(2).enumerate() {
                 let (p, q) = ((f.u(s[0]), tips[s[0]]), (f.u(s[1]), tips[s[1]]));
-                let len = (q.0 - p.0).hypot(q.1 - p.1);
+                let len = (q.0 - p.0).plane_len(q.1 - p.1);
                 let mut done = 0.0;
                 while len - done >= left {
                     done += left;
@@ -931,7 +932,7 @@ pub fn check_turned_path(tp: &Toolpath, c: Cutter, stepdown: f64, slope: f64, fi
         }
         let (lateral, r0) = prev.map_or((0.0, rho), |(u0, p0, r0)| {
             let d = (th - p0).to_radians().abs();
-            ((u - u0).hypot(r0.min(rho) * d), r0)
+            ((u - u0).plane_len(r0.min(rho) * d), r0)
         });
         let cut = if !inside {
             f64::NEG_INFINITY

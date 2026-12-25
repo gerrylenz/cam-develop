@@ -21,6 +21,7 @@
 //! Tool body / holder are still checked by 14.28 on the final path (non-cutting
 //! parts never get AllowedCut), so nothing here weakens that check.
 
+use crate::geometry::portable::PlaneLength;
 use crate::geometry::polygon;
 use super::keepout::{KeepOut, inside_keepout, segment_hits_keepout};
 use super::{PathBuilder, tool_radius};
@@ -140,7 +141,7 @@ impl PocketLinker {
             self.ramp_down_along(b, h0, x, y);
         }
         if let Some(p) = b.last_local() {
-            if (p.z - self.z).abs() < 1e-6 && (p.x - x).hypot(p.y - y) > 1e-9 {
+            if (p.z - self.z).abs() < 1e-6 && (p.x - x).plane_len(p.y - y) > 1e-9 {
                 self.current.push(((p.x, p.y), (x, y)));
             }
         }
@@ -161,7 +162,7 @@ impl PocketLinker {
             self.approach_from_safe(b, job, x, y);
             return;
         };
-        if (cur.x - x).hypot(cur.y - y) < 1e-9 && (cur.z - self.z).abs() < 1e-9 {
+        if (cur.x - x).plane_len(cur.y - y) < 1e-9 && (cur.z - self.z).abs() < 1e-9 {
             return;
         }
         // Already at/above Safe-Z: plain approach.
@@ -286,7 +287,7 @@ impl PocketLinker {
         let need = (h0 - self.z) / slope;
         let mut total = 0.0;
         for w in path.windows(2) {
-            total += (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+            total += (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
         }
         if total < need.max(self.r_tool * RAMP_MIN_PASS_RADIUS_SHARE) {
             return false;
@@ -298,7 +299,7 @@ impl PocketLinker {
             if h <= self.z + 1e-9 {
                 break;
             }
-            let seg = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+            let seg = (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
             let need_here = (h - self.z) / slope;
             let (px, py, nh) = if seg <= need_here {
                 (w[1].0, w[1].1, h - seg * slope)
@@ -344,7 +345,7 @@ impl PocketLinker {
         };
         let (sx, sy) = (p.x, p.y);
         let (dx, dy) = (tx - sx, ty - sy);
-        let len = dx.hypot(dy);
+        let len = dx.plane_len(dy);
         if h0 <= self.z + 1e-9 {
             b.push_local_role(
                 DVec3::new(sx, sy, self.z),
@@ -446,7 +447,7 @@ impl PocketLinker {
             .iter()
             .map(|&(a, c)| {
                 let q = polygon::closest_on_segment(a, c, (x, y));
-                (q.0 - x).hypot(q.1 - y)
+                (q.0 - x).plane_len(q.1 - y)
             })
             .fold(f64::INFINITY, f64::min)
     }
@@ -459,7 +460,7 @@ impl PocketLinker {
         let mut best: Option<((f64, f64), f64)> = None;
         for &(s0, s1) in &self.current {
             let q = polygon::closest_on_segment(s0, s1, (x, y));
-            let d = (q.0 - x).hypot(q.1 - y);
+            let d = (q.0 - x).plane_len(q.1 - y);
             if d <= max_engage + 1e-9
                 && best.is_none_or(|(_, bd)| d < bd)
                 && !inside_keepout(q.0, q.1, &self.keepouts)
@@ -540,7 +541,7 @@ fn disk_sweep_covered(a: (f64, f64), b: (f64, f64), r: f64, cuts: &[Seg]) -> boo
     if cuts.is_empty() || r <= 0.0 {
         return false;
     }
-    let len = (b.0 - a.0).hypot(b.1 - a.1);
+    let len = (b.0 - a.0).plane_len(b.1 - a.1);
     let step = (r * 0.25).clamp(0.1, 1.0);
     let n = ((len / step).ceil() as usize).max(1);
     const RING: usize = 16;
