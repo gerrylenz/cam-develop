@@ -1,0 +1,3 @@
+# Byte for byte as committed, on Windows too: appdata/manifest.json holds the
+# size and SHA-256 of these files.
+appdata/** -text
