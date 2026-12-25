@@ -1156,7 +1156,8 @@ fn brep_obstacle(
     target_z: f64,
     pitch: f64,
 ) -> BrepObstacle {
-    /// Deflection of the tessellation: a round wall may lie this far outside.
+    /// A round wall may lie this far outside its chords (cautious: the mesh is
+    /// finer, [`crate::cad::calc_mesh::CALC_DEFLECTION_MM`]).
     const CHORD_MM: f64 = 0.1;
     const SIDES: usize = 32;
     let a = axis.normalize_or_zero();
@@ -1170,9 +1171,12 @@ fn brep_obstacle(
     {
         return BrepObstacle::Unknown;
     }
-    let Some(mesh) = brep_triangles(path).filter(|m| m.complete) else {
+    let Ok(mesh) = crate::cad::calc_mesh::of_file(path) else {
         return BrepObstacle::Unknown;
     };
+    if !mesh.is_complete() {
+        return BrepObstacle::Unknown;
+    }
     let tmp = if a.z.abs() < 0.9 { DVec3::Z } else { DVec3::X };
     let x = a.cross(tmp).normalize_or_zero();
     let y = a.cross(x).normalize_or_zero();
@@ -1188,7 +1192,7 @@ fn brep_obstacle(
     let (hx, hy) = (1.234e-5, 2.345e-5);
 
     let mut above: Vec<(f64, f64)> = Vec::new();
-    for t in mesh.triangles.iter() {
+    for t in mesh.triangles(glam::DMat4::IDENTITY) {
         let p = t.map(|q| {
             let d = q - solid.position;
             DVec3::new(d.dot(x), d.dot(y), q.dot(a))
@@ -1310,8 +1314,8 @@ fn brep_opening_is_clear(
     if !center.is_finite() || !target_z.is_finite() || a.length_squared() < 0.5 {
         return None;
     }
-    let mesh = brep_triangles(path)?;
-    let tris = &mesh.triangles;
+    let mesh = crate::cad::calc_mesh::of_file(path).ok()?;
+    let tris: &[[DVec3; 3]] = &mesh.triangles(glam::DMat4::IDENTITY).collect::<Vec<_>>();
     let tmp = if a.z.abs() < 0.9 { DVec3::Z } else { DVec3::X };
     let u = a.cross(tmp).normalize_or_zero();
     let v = a.cross(u);
@@ -1417,46 +1421,6 @@ fn anything_over(tris: &[[DVec3; 3]], (u, v, a): (DVec3, DVec3, DVec3), limit: f
                 (0..m).all(|i| side(i) > 0.0) || (0..m).all(|i| side(i) < 0.0)
             })
     })
-}
-
-/// Tessellation of a B-Rep file along its trims.
-pub(crate) struct BrepTriangles {
-    pub(crate) triangles: Vec<[DVec3; 3]>,
-    /// Every face gave triangles.
-    pub(crate) complete: bool,
-}
-
-/// Triangles of a B-Rep file for [`brep_opening_is_clear`] and
-/// [`brep_obstacle`]; the last file is kept (every opening and obstacle of a
-/// face asks the same one).
-pub(crate) fn brep_triangles(path: &std::path::Path) -> Option<std::sync::Arc<BrepTriangles>> {
-    type Kept = (std::path::PathBuf, u64, std::time::SystemTime, std::sync::Arc<BrepTriangles>);
-    static LAST: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
-    let meta = std::fs::metadata(path).ok()?;
-    let (len, time) = (meta.len(), meta.modified().ok()?);
-    if let Ok(last) = LAST.lock() {
-        if let Some(k) = last.as_ref().filter(|k| k.0 == path && k.1 == len && k.2 == time) {
-            return Some(k.3.clone());
-        }
-    }
-    let flat = crate::cad::occt_cyl::mesh_brep_faces_raw(path, 0.1, 0.3, false, true, -1);
-    let mesh = crate::cam::face_mapped_mesh::decode_bridge_mesh(&flat).ok()?;
-    let mut triangles = Vec::new();
-    for f in &mesh.faces {
-        for t in &f.raw_triangles {
-            let get = |i: i64| usize::try_from(i - 1).ok().and_then(|i| f.nodes.get(i)).copied().filter(|p| p.is_finite());
-            triangles.push([get(t[0])?, get(t[1])?, get(t[2])?]);
-        }
-    }
-    if triangles.is_empty() {
-        return None;
-    }
-    let complete = mesh.faces.iter().all(|f| !f.raw_triangles.is_empty());
-    let kept = std::sync::Arc::new(BrepTriangles { triangles, complete });
-    if let Ok(mut last) = LAST.lock() {
-        *last = Some((path.to_path_buf(), len, time, kept.clone()));
-    }
-    Some(kept)
 }
 
 #[cfg(test)]

@@ -20,11 +20,11 @@ SlotMilling | Nut 40.0×10.0×6.0 | A - | Feasible
   path: 739 points, 2360.7 mm, 8425096b7721d720
   alone: released, 763 lines, f64881274fceb92b
 PocketMilling | Senkstufe Ø12.0×4.0 (Flachsenkung über Ø6.0) | A - | Feasible
-  path: 6046 points, 838.5 mm, f8eeb4c11923755e
-  alone: released, 6070 lines, bd36fae76e4e0952
+  path: 6330 points, 838.6 mm, e21525a89f524944
+  alone: released, 6354 lines, 00c764e4d9592287
 PocketMilling | Senkstufe Ø14.0×3.0 (Flachsenkung über Ø6.0) | A - | Feasible
-  path: 3723 points, 766.0 mm, b7767920f2da8594
-  alone: released, 3747 lines, a571fc8e9dfca6fc
+  path: 3907 points, 766.1 mm, 34fa61353bb24582
+  alone: released, 3931 lines, b8e246a7642a90da
 PocketMilling | Tasche 35.0×20.0×8.0 F10 | A - | Feasible
   path: 397 points, 4723.0 mm, 4113b7895f050b20
   alone: released, 421 lines, 5ec3d47df6250349
@@ -38,8 +38,8 @@ PocketMilling | Tasche 25.0×25.0×3.0 F49 | A - | Feasible
   path: 125 points, 1306.3 mm, 40f30b8366306ca2
   alone: released, 149 lines, d4da1486e32e3de9
 PocketMilling | Rundtasche Ø32.0×6.0 | A - | Feasible
-  path: 8874 points, 2802.1 mm, 405c305f43c17ebe
-  alone: released, 8898 lines, 6213bf3cfd9b1e58
+  path: 9554 points, 2802.3 mm, d914324527c637a7
+  alone: released, 9578 lines, 33947f8cf75603fe
 ContourMilling | Außenkontur 140×220 | A - | Feasible
   path: 382 points, 33740.5 mm, 8efec133d1b6598b
   alone: released, 406 lines, dca32f51286984aa
@@ -58,4 +58,4 @@ StepMilling | Planfläche F12 | A - | Feasible
 ThreeDFinishing | Planfläche F12 | A - | Feasible
   path: 462 points, 330.1 mm, f99a34641122d57e
   alone: released, 486 lines, 02443791920abe39
-program: released, 60140 lines, 51cedd1fbc01b806
+program: released, 61288 lines, 0e0a7406da7c5f0b

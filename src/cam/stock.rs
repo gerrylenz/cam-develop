@@ -24,7 +24,7 @@
 
 use crate::geometry::bounding_box::Aabb;
 use crate::geometry::mesh_metrics::triangle_mesh_volume;
-use crate::geometry::spatial_query::{point_inside_triangle_mesh, triangle_mesh_usable_as_solid};
+use crate::geometry::spatial_query::{InsideMesh, triangle_mesh_usable_as_solid};
 use glam::{DVec3, dvec3};
 use serde::{Deserialize, Serialize};
 
@@ -724,11 +724,8 @@ impl StockBox {
                 (nx, ny, nz, cell, capped, Some(max_cell_mm))
             }
         };
-        let stock = Self::from_occupancy_sample_dims(bounds, nx, ny, nz, |p| {
-            prepared
-                .iter()
-                .any(|(v, i)| point_inside_triangle_mesh(p, v, i))
-        });
+        let bodies: Vec<InsideMesh> = prepared.iter().map(|(v, i)| InsideMesh::new(v, i)).collect();
+        let stock = Self::from_occupancy_sample_dims(bounds, nx, ny, nz, |p| bodies.iter().any(|b| b.contains(p)));
         match &stock.shape {
             StockShape::Occupancy { occupied, .. } => {
                 if !occupied.iter().any(|&o| o) {

@@ -5,6 +5,7 @@ use super::fail_closed_tests::testdata;
 use crate::app::state::AppState;
 use crate::cad::kernel::OcctKernel;
 use crate::cad::step_importer::StepImporter;
+use crate::cam::collision::Obstacle as _;
 use crate::cam::heightfield::RemovalProfile;
 use crate::cam::part_gouge::PartGougeChecker;
 use crate::cam::toolpath::{MotionType, Toolpath, ToolpathPoint};
@@ -86,6 +87,76 @@ fn the_calculation_mesh_does_not_follow_the_display() {
         let (_, open, _) = crate::cam::part_gouge::open_edges(m);
         assert_eq!(open, 0, "{rel}");
     }
+}
+
+/// What is measured and recognized on a part, the stock made of it, and how it
+/// lies: the same at every display quality.
+#[test]
+fn features_stock_and_place_do_not_follow_the_display() {
+    for rel in ["fig8.step", "bolted_flange.step", "feature_gallery.step", "tasche.step", "Sample Plate.step"] {
+        let made: Vec<Vec<String>> = DISPLAY_MM
+            .iter()
+            .map(|mm| {
+                let mut s = shown_at(&testdata(rel), *mm);
+                let mut out: Vec<String> = s.cam_engine.features.iter().map(|f| format!("{:?} {} {} {:?} {:?} {:?}", f.kind, f.name, f.stable_key, f.position, f.dimensions, f.bounds)).collect();
+                out.push(format!("{:?}", s.body_role_records()));
+                out.push(format!("{:?}", crate::app::part_pose::rotate_z_pose(&s, 1).unwrap().pose));
+                s.scene.selection = s.scene.model_object_ids();
+                s.cam.set_stock_from_selection(&mut s.scene, 1.0).unwrap();
+                assert!(s.cam.stock_aabb_fallback_reason.is_none(), "{rel}");
+                out.push(format!("{:?}", s.cam.stock.as_ref().unwrap()));
+                for id in s.scene.model_object_ids() {
+                    s.scene.set_body_role(id, crate::scene::object::BodyRole::Fixture);
+                }
+                // Where a tool would touch the body were it a fixture.
+                let bb = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.scene.model_object_ids()).unwrap();
+                let shapes = s.cam.fixture_shapes(&s.scene);
+                let touches = |i: usize| {
+                    let at = bb.min + bb.size() * dvec3((i % 12) as f64 / 11.0, (i / 12 % 12) as f64 / 11.0, (i / 144) as f64 / 3.0);
+                    shapes.iter().any(|f| f.cylinder_contact(at, DVec3::Z, 5.0, 2.0).is_some())
+                };
+                out.push((0..576).map(|i| if touches(i) { '1' } else { '0' }).collect());
+                out
+            })
+            .collect();
+        for (m, mm) in made.iter().zip(DISPLAY_MM) {
+            assert_eq!(m.len(), made[1].len(), "{rel} at {mm}");
+            let other = m.iter().zip(&made[1]).find(|(a, b)| a != b).map(|(a, b)| (a.chars().take(300).collect::<String>(), b.chars().take(300).collect::<String>()));
+            assert_eq!(other, None, "{rel} at {mm}");
+        }
+    }
+}
+
+/// A body the kernel cannot mesh is not left out: the part gets no other place
+/// from the others alone, the stock is the box of all, a fixture its box.
+#[test]
+fn a_body_that_cannot_be_meshed_is_not_left_out() {
+    let mut s = shown_at(&testdata("tasche.step"), 0.2);
+    let ids = s.scene.model_object_ids();
+    s.document.as_mut().unwrap().bodies[0].occt_shape.set_calc_mesh(Err("kernel".into()));
+    s.cam.part_compare.set_bodies(s.document.as_ref());
+    assert!(crate::app::part_pose::rotate_z_pose(&s, 1).is_err());
+    assert!(PartGougeChecker::of_parts(&s.scene, s.document.as_ref(), None, 2.0).is_err());
+    let bb = crate::cam::CamSession::union_cad_aabb(&s.scene, &ids).unwrap();
+    s.scene.selection = ids.clone();
+    s.cam.set_stock_from_selection(&mut s.scene, 0.0).unwrap();
+    assert!(s.cam.stock_aabb_fallback_reason.is_some());
+    let stock = s.cam.stock.as_ref().unwrap().aabb;
+    assert!((stock.min - bb.min).length() < 1e-6 && (stock.max - bb.max).length() < 1e-6, "{stock:?} {bb:?}");
+    let far = s.cam.workpiece_vertices_world(&s.scene).iter().fold(DVec3::NEG_INFINITY, |a, p| a.max(*p));
+    assert!((far - bb.max).length() < 1e-6);
+    s.scene.set_body_role(ids[0], crate::scene::object::BodyRole::Fixture);
+    assert!(matches!(s.cam.fixture_shapes(&s.scene).last(), Some(crate::cam::collision::FixtureShape::Box(_))));
+}
+
+/// The import runs in a process of its own: the mesh comes over with the body.
+#[test]
+fn the_calculation_mesh_comes_with_the_document() {
+    let s = shown_at(&testdata("tasche.step"), 0.2);
+    let shape = &s.document.as_ref().unwrap().bodies[0].occt_shape;
+    let over: crate::cad::geometry::OcctShapeHandle = bincode::deserialize(&bincode::serialize(shape).unwrap()).unwrap();
+    assert!(over.has_calc_mesh());
+    assert_eq!(*over.calc_mesh().unwrap(), *shape.calc_mesh().unwrap());
 }
 
 /// A B-Rep the kernel cannot mesh gives no mesh, not an empty one.

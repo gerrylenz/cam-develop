@@ -33,15 +33,34 @@ pub(crate) fn world_of_body(state: &AppState, body: crate::scene::object_id::Bod
         .unwrap_or(DMat4::IDENTITY)
 }
 
+/// The triangles of a face, moved by `w`: those of the body's calculation
+/// mesh. The faces of a relief's box and its marking are scene meshes. `None`:
+/// the face has none, or the kernel cannot mesh the body.
+fn face_triangles(state: &AppState, body: &crate::cad::geometry::CadBody, f: &crate::cad::geometry::CadFace, w: DMat4) -> Option<Vec<[DVec3; 3]>> {
+    let tris: Vec<[DVec3; 3]> = if body.relief.is_some() || !body.occt_shape.is_present() {
+        let m = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id))?;
+        m.indices.chunks_exact(3).map(|t| [0, 1, 2].map(|k| w.transform_point3(m.vertices[t[k] as usize]))).collect()
+    } else {
+        let mesh = body.occt_shape.calc_mesh().ok().filter(|m| m.faces.len() == body.faces.len())?;
+        let k = body.faces.iter().position(|x| x.id == f.id)?;
+        mesh.face_triangles(k).map(|t| t.map(|p| w.transform_point3(p))).collect()
+    };
+    (!tris.is_empty()).then_some(tris)
+}
+
+/// Every body gives its triangles: none is left out of an extent or an
+/// envelope because the kernel cannot mesh it.
+fn all_meshed(doc: &crate::cad::geometry::CadDocument) -> bool {
+    doc.bodies.iter().all(|b| b.relief.is_some() || !b.occt_shape.is_present() || b.occt_shape.calc_mesh().is_ok())
+}
+
 fn model_points(state: &AppState) -> Option<ModelPoints> {
-    let doc = state.document.as_ref()?;
+    let doc = state.document.as_ref().filter(|d| all_meshed(d))?;
     let mut points = Vec::new();
     for b in &doc.bodies {
         let w = world_of_body(state, b.id);
         for f in &b.faces {
-            if let Some(m) = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id)) {
-                points.extend(m.vertices.iter().map(|v| w.transform_point3(*v)));
-            }
+            points.extend(face_triangles(state, b, f, w).into_iter().flatten().flatten());
         }
     }
     (!points.is_empty()).then_some(ModelPoints { points })
@@ -96,16 +115,10 @@ fn rotation_text(r: DQuat) -> String {
 
 /// Outward normal of a face in the world: area-weighted over its
 /// triangles (their winding is the face's outward orientation).
-fn face_normal_world(state: &AppState, f: &crate::cad::geometry::CadFace, w: DMat4) -> Option<(Vec<DVec3>, DVec3)> {
-    let mesh = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id))?;
-    let v: Vec<DVec3> = mesh.vertices.iter().map(|p| w.transform_point3(*p)).collect();
-    let mut n = DVec3::ZERO;
-    for t in mesh.indices.chunks_exact(3) {
-        let (a, b, c) = (v[t[0] as usize], v[t[1] as usize], v[t[2] as usize]);
-        n += (b - a).cross(c - a);
-    }
-    let n = n.normalize_or_zero();
-    (n != DVec3::ZERO && !v.is_empty()).then_some((v, n))
+fn face_normal_world(state: &AppState, body: &crate::cad::geometry::CadBody, f: &crate::cad::geometry::CadFace, w: DMat4) -> Option<(Vec<DVec3>, DVec3)> {
+    let tris = face_triangles(state, body, f, w)?;
+    let n = tris.iter().map(|[a, b, c]| (*b - *a).cross(*c - *a)).sum::<DVec3>().normalize_or_zero();
+    (n != DVec3::ZERO).then(|| (tris.into_iter().flatten().collect(), n))
 }
 
 /// The clamping axis a clicked face gives for „4. Achse“ (accepted
@@ -134,7 +147,7 @@ pub fn selected_clamp_axis(state: &AppState) -> Option<ClampAxis> {
     if f.surface_kind != crate::cad::geometry::CadSurfaceKind::Plane {
         return None;
     }
-    let (v, n) = face_normal_world(state, f, w)?;
+    let (v, n) = face_normal_world(state, body, f, w)?;
     let point = v.iter().copied().sum::<DVec3>() / v.len() as f64;
     Some(ClampAxis { point, dir: n, clamped_face: true })
 }
@@ -193,20 +206,11 @@ pub fn lay_face_pose(state: &AppState, face: FaceId) -> Result<PoseChange, Strin
         .iter()
         .find_map(|b| b.faces.iter().find(|f| f.id == face).map(|f| (b, f)))
         .ok_or(t!("part_pose.face_no_body"))?;
-    let mesh = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id)).ok_or(t!("part_pose.face_no_mesh"))?;
     let w = world_of_body(state, body.id);
-    let v: Vec<DVec3> = mesh.vertices.iter().map(|p| w.transform_point3(*p)).collect();
-    // Area-weighted normal of the triangles (their winding is the face's
-    // outward orientation).
-    let mut n = DVec3::ZERO;
-    for t in mesh.indices.chunks_exact(3) {
-        let (a, b, c) = (v[t[0] as usize], v[t[1] as usize], v[t[2] as usize]);
-        n += (b - a).cross(c - a);
+    if face_triangles(state, body, f, w).is_none() {
+        return Err(t!("part_pose.face_no_mesh").into());
     }
-    let n = n.normalize_or_zero();
-    if n == DVec3::ZERO {
-        return Err(t!("part_pose.face_no_normal").into());
-    }
+    let (v, n) = face_normal_world(state, body, f, w).ok_or(t!("part_pose.face_no_normal"))?;
     // Plane: every vertex on the plane through the first one.
     let off = v.iter().map(|p| (*p - v[0]).dot(n).abs()).fold(0.0, f64::max);
     if off > PLANE_TOL {
@@ -381,17 +385,21 @@ pub fn plan_mantles(state: &mut AppState, tools: &[crate::cam::tool::CuttingTool
     let floors: std::collections::HashSet<_> =
         eng.features.iter().filter(|f| f.kind == crate::cam::FeatureKind::Wrapped).flat_map(|f| f.face_ids.iter().copied()).collect();
     let doc = state.document.as_ref().ok_or(t!("part_pose.no_model"))?;
+    if !all_meshed(doc) {
+        return Err(t!("part_pose.model_no_mesh").into());
+    }
     let mut tris = Vec::new();
     let mut cyl = Vec::new();
     let mut faces = Vec::new();
     for b in &doc.bodies {
         let w = world_of_body(state, b.id);
         for f in &b.faces {
-            let Some(m) = f.mesh_id.and_then(|id| state.scene.render_meshes.get(&id)) else {
+            let Some(of_face) = face_triangles(state, b, f, w) else {
                 continue;
             };
-            let pts: Vec<(f64, f64)> = m.vertices.iter().map(|v| seen(w.transform_point3(*v))).collect();
-            tris.extend(m.indices.chunks_exact(3).map(|t| [pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]]));
+            let of_face: Vec<[(f64, f64); 3]> = of_face.into_iter().map(|t| t.map(seen)).collect();
+            let pts: Vec<(f64, f64)> = of_face.iter().flatten().copied().collect();
+            tris.extend(of_face);
             let (Some(r), Some(d)) = (f.cylinder_radius, f.cylinder_axis) else {
                 continue;
             };
@@ -481,29 +489,23 @@ pub fn turned_part(state: &AppState) -> Result<TurnedPart, String> {
         (u, (d - axis.dir * u).length())
     };
     let doc = state.document.as_ref().ok_or(t!("part_pose.no_model"))?;
+    if !all_meshed(doc) {
+        return Err(t!("turning.no_mesh").into());
+    }
     let breps = crate::cam::session::body_breps(Some(doc), &state.scene);
     let mut tris = Vec::new();
     // Per face: its points seen from the axis.
     let mut faces: Vec<(crate::scene::object_id::BodyId, crate::scene::object_id::FaceId, S, Vec<(f64, f64)>)> = Vec::new();
     for b in &doc.bodies {
         let Some(path) = breps.map.get(&b.id) else { continue };
-        let flat = crate::cad::occt_cyl::mesh_brep_faces_raw(path, 0.01, 0.1, false, true, -1);
-        let Ok(mesh) = crate::cam::face_mapped_mesh::decode_bridge_mesh(&flat) else { continue };
-        for (k, f) in mesh.faces.iter().enumerate() {
+        let mesh = crate::cad::calc_mesh::of_file(path).map_err(|_| t!("turning.no_mesh"))?;
+        for k in 0..mesh.faces.len() {
             // Corners, and the middles of the triangles and their edges (a
             // plane's mesh has its corners only).
-            let mut pts: Vec<(f64, f64)> = f.nodes.iter().map(|p| seen(*p)).collect();
-            for t in &f.raw_triangles {
-                let get = |i: i64| pts.get((i - 1) as usize).copied();
-                if let (Some(a), Some(b), Some(c)) = (get(t[0]), get(t[1]), get(t[2])) {
-                    tris.push([a, b, c]);
-                }
-            }
-            for t in &f.raw_triangles {
-                let get = |i: i64| f.nodes.get((i - 1) as usize).copied();
-                if let (Some(a), Some(b), Some(c)) = (get(t[0]), get(t[1]), get(t[2])) {
-                    pts.extend([(a + b + c) / 3.0, 0.5 * (a + b), 0.5 * (b + c), 0.5 * (c + a)].map(seen));
-                }
+            let mut pts: Vec<(f64, f64)> = mesh.face_vertices(k).iter().map(|p| seen(*p)).collect();
+            for [a, b, c] in mesh.face_triangles(k) {
+                tris.push([a, b, c].map(seen));
+                pts.extend([(a + b + c) / 3.0, 0.5 * (a + b), 0.5 * (b + c), 0.5 * (c + a)].map(seen));
             }
             if let Some(cf) = b.faces.get(k) {
                 faces.push((b.id, cf.id, cf.surface_kind, pts));

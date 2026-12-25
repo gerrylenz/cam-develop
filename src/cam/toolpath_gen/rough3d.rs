@@ -887,17 +887,16 @@ fn tilted_free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePoly> 
     if !floor.is_finite() || top <= floor + 0.05 {
         return Vec::new();
     }
-    let Some(mesh) = fg::brep_triangles(brep) else {
+    let Ok(mesh) = crate::cad::calc_mesh::of_file(brep) else {
         return Vec::new();
     };
     let u = a.any_orthonormal_vector();
     let v = a.cross(u);
     let above: Vec<Vec<(f64, f64)>> = mesh
-        .triangles
-        .iter()
+        .triangles(glam::DMat4::IDENTITY)
         .filter(|t| t.iter().any(|p| p.dot(a) > floor + FACE_HEIGHT_EPS_MM))
         .filter_map(|t| {
-            let part = fg::cut_polygon(t, |p| p.dot(a) - floor - FACE_HEIGHT_EPS_MM);
+            let part = fg::cut_polygon(&t, |p| p.dot(a) - floor - FACE_HEIGHT_EPS_MM);
             let mut r: Vec<(f64, f64)> = part.iter().map(|p| (p.dot(u), p.dot(v))).collect();
             let area = super::poly_offset::signed_area(&r);
             if area < 0.0 {

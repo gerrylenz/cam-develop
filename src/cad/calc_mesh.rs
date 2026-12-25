@@ -23,7 +23,7 @@ pub const CALC_ANGLE_RAD: f64 = 0.1;
 
 /// Triangles of one body, in the body's coordinates, turned outward as its
 /// faces are.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CalcMesh {
     pub vertices: Vec<DVec3>,
     pub indices: Vec<u32>,
@@ -52,6 +52,28 @@ impl CalcMesh {
         [0, 1, 2].map(|k| self.vertices[t[k] as usize])
     }
 
+    /// Every face of the B-Rep gave triangles: nothing of it is missing.
+    pub fn is_complete(&self) -> bool {
+        !self.indices.is_empty() && self.faces.iter().all(|f| !f.is_empty())
+    }
+
+    /// The triangles of face `k`.
+    pub fn face_triangles(&self, k: usize) -> impl Iterator<Item = [DVec3; 3]> + '_ {
+        let r = self.faces.get(k).cloned().unwrap_or(0..0);
+        self.indices[3 * r.start..3 * r.end].chunks_exact(3).map(|t| self.triangle(t))
+    }
+
+    /// The corners of face `k`'s triangles, each once (the vertices of a face
+    /// stand together).
+    pub fn face_vertices(&self, k: usize) -> &[DVec3] {
+        let r = self.faces.get(k).cloned().unwrap_or(0..0);
+        let of = &self.indices[3 * r.start..3 * r.end];
+        match (of.iter().min(), of.iter().max()) {
+            (Some(&a), Some(&b)) => &self.vertices[a as usize..=b as usize],
+            _ => &[],
+        }
+    }
+
     /// All triangles, moved by `world`.
     pub fn triangles(&self, world: DMat4) -> impl Iterator<Item = [DVec3; 3]> + '_ {
         self.indices.chunks_exact(3).map(move |t| self.triangle(t).map(|p| world.transform_point3(p)))
@@ -59,7 +81,7 @@ impl CalcMesh {
 
     /// The triangles of every face.
     pub fn triangles_by_face(&self) -> Vec<Vec<[DVec3; 3]>> {
-        self.faces.iter().map(|r| self.indices[3 * r.start..3 * r.end].chunks_exact(3).map(|t| self.triangle(t)).collect()).collect()
+        (0..self.faces.len()).map(|k| self.face_triangles(k).collect()).collect()
     }
 
     /// From the kernel's buffer. Any inconsistency is an error.

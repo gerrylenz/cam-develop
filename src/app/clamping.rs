@@ -191,10 +191,14 @@ impl AppState {
         let Some(stock) = self.cam.stock.as_ref() else { return Default::default() };
         let mut tris = Vec::new();
         for id in self.scene.part_body_ids() {
-            let Some(m) = self.scene.get(id).and_then(|o| o.mesh_id).and_then(|m| self.scene.render_meshes.get(&m)) else { continue };
+            let m = match self.cam.body_mesh(&self.scene, id) {
+                Ok(Some(m)) => m,
+                Ok(None) => continue,
+                // Nobody knows what is left on it: everything is planned.
+                Err(_) => return Default::default(),
+            };
             let w = self.scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
-            let v = |i: u32| w.transform_point3(m.vertices[i as usize]);
-            tris.extend(m.indices.chunks_exact(3).map(|t| [v(t[0]), v(t[1]), v(t[2])]));
+            tris.extend(m.triangles(w));
         }
         let earlier = self.milled_before();
         let (mut done, mut rest) = (Vec::new(), Vec::new());

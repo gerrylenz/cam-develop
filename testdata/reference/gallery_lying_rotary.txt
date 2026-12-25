@@ -20,7 +20,7 @@ PocketMilling | Tasche 25.0×25.0×3.0 F49 | A -90.0 | Feasible
   path: 349 points, 1860.5 mm, a2b00dbb30bcd0db
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
 PocketMilling | Rundtasche Ø32.0×6.0 | A -90.0 | Feasible
-  path: 12324 points, 3873.4 mm, 6fc4a8d02535d845
+  path: 13268 points, 3873.7 mm, ec56a4284d7bd8a7
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
 SlotMilling | Nut 53.0×8.0×6.0 | A -90.0 | Feasible
   path: 1444 points, 3696.0 mm, 4f0c372511ad3786
@@ -50,12 +50,12 @@ Drilling | Bohrung Ø6.000 Durchgang (unter Senkstufe Ø12.0×4.0) | A -90.0 | F
   path: 47 points, 381.5 mm, 4aac3bc3ec17f25d
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
 PocketMilling | Senkstufe Ø12.0×4.0 (Flachsenkung über Ø6.0) | A -90.0 | Feasible
-  path: 9099 points, 1237.9 mm, 2b5ee10f368d82be
+  path: 9519 points, 1238.1 mm, 201feecb016151bb
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
 Drilling | Bohrung Ø6.000 Durchgang (unter Senkstufe Ø14.0×3.0) | A -90.0 | Feasible
   path: 47 points, 383.0 mm, a893f869049529e5
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
 PocketMilling | Senkstufe Ø14.0×3.0 (Flachsenkung über Ø6.0) | A -90.0 | Feasible
-  path: 6102 points, 1227.5 mm, e4138ca3572f35a5
+  path: 6406 points, 1227.7 mm, c011a3a18f3f504c
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
-program: released, 74001 lines, f6375cd831acac01
+program: released, 75669 lines, 7004852e6c025162

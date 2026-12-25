@@ -172,11 +172,64 @@ pub fn point_inside_triangle_mesh(point: DVec3, vertices: &[DVec3], indices: &[u
     if indices.len() < 3 || vertices.is_empty() {
         return false;
     }
-    let ray = Ray {
-        origin: point,
-        direction: DVec3::new(1.0, 1e-4, 1.7e-5).normalize(),
-    };
+    let ray = Ray { origin: point, direction: INSIDE_RAY.normalize() };
     ray_triangle_mesh_hit_count(ray, vertices, indices, 1e-8) % 2 == 1
+}
+
+/// Direction of the ray of [`point_inside_triangle_mesh`] (not normalized).
+const INSIDE_RAY: DVec3 = DVec3::new(1.0, 1e-4, 1.7e-5);
+
+/// A mesh for many questions of [`point_inside_triangle_mesh`]: its triangles
+/// sorted into squares seen along the ray, so that each question asks only
+/// those the ray can meet. The answers are the same.
+pub struct InsideMesh<'a> {
+    vertices: &'a [DVec3],
+    indices: &'a [u32],
+    min: DVec3,
+    /// Length of the mesh along X [mm].
+    long: f64,
+    /// Side of a square in Y and Z [mm].
+    side: [f64; 2],
+    squares: Vec<Vec<u32>>,
+}
+
+impl<'a> InsideMesh<'a> {
+    /// Squares per axis.
+    const N: usize = 128;
+
+    pub fn new(vertices: &'a [DVec3], indices: &'a [u32]) -> Self {
+        let (min, max) = vertices.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
+        let size = (max - min).max(DVec3::splat(1e-6));
+        let side = [size.y, size.z].map(|s| s / Self::N as f64);
+        let mut out = Self { vertices, indices, min, long: size.x, side, squares: vec![Vec::new(); Self::N * Self::N] };
+        // So far a ray from a mesh length before the mesh rises on its way.
+        let rise = INSIDE_RAY * (2.0 * size.x) + DVec3::splat(1e-3);
+        for tri in indices.chunks_exact(3) {
+            let Some([a, b, c]) = (|| Some([*vertices.get(tri[0] as usize)?, *vertices.get(tri[1] as usize)?, *vertices.get(tri[2] as usize)?]))() else { continue };
+            let (y0, z0) = out.square(a.min(b).min(c) - rise);
+            let (y1, z1) = out.square(a.max(b).max(c) + DVec3::splat(1e-3));
+            for z in z0..=z1 {
+                for y in y0..=y1 {
+                    out.squares[y + z * Self::N].extend_from_slice(tri);
+                }
+            }
+        }
+        out
+    }
+
+    /// The square of a point; one beside the mesh counts to its border.
+    fn square(&self, p: DVec3) -> (usize, usize) {
+        let at = |v: f64, side: f64| ((v / side).max(0.0) as usize).min(Self::N - 1);
+        (at(p.y - self.min.y, self.side[0]), at(p.z - self.min.z, self.side[1]))
+    }
+
+    pub fn contains(&self, point: DVec3) -> bool {
+        if point.x < self.min.x - self.long {
+            return point_inside_triangle_mesh(point, self.vertices, self.indices);
+        }
+        let (y, z) = self.square(point);
+        point_inside_triangle_mesh(point, self.vertices, &self.squares[y + z * Self::N])
+    }
 }
 
 /// Every undirected edge appears in exactly two triangles (manifold closed shell).
@@ -202,18 +255,31 @@ pub fn boundary_edge_count(indices: &[u32]) -> usize {
 
 /// Weld vertices closer than `eps` and remap indices (helps OCCT tessellation seams).
 pub fn weld_triangle_mesh(vertices: &[DVec3], indices: &[u32], eps: f64) -> (Vec<DVec3>, Vec<u32>) {
+    // The points kept, by cells of the size of `eps`: one within `eps` lies in
+    // the same cell or beside it. Of several the first kept counts.
     let eps2 = eps * eps;
+    let cell = eps.max(1e-9);
+    let key = |v: DVec3| (v / cell).floor().to_array().map(|c| c as i64);
+    let mut cells: std::collections::HashMap<[i64; 3], Vec<u32>> = std::collections::HashMap::with_capacity(vertices.len());
     let mut out_v: Vec<DVec3> = Vec::new();
     let mut map = vec![0u32; vertices.len()];
-    'outer: for (i, &v) in vertices.iter().enumerate() {
-        for (j, o) in out_v.iter().enumerate() {
-            if (*o - v).length_squared() <= eps2 {
-                map[i] = j as u32;
-                continue 'outer;
+    for (i, &v) in vertices.iter().enumerate() {
+        let k = key(v);
+        let mut found: Option<u32> = None;
+        for d in 0..27 {
+            let near = [k[0].saturating_add(d % 3 - 1), k[1].saturating_add(d / 3 % 3 - 1), k[2].saturating_add(d / 9 - 1)];
+            for &j in cells.get(&near).into_iter().flatten() {
+                if (out_v[j as usize] - v).length_squared() <= eps2 && found.is_none_or(|f| j < f) {
+                    found = Some(j);
+                }
             }
         }
-        map[i] = out_v.len() as u32;
-        out_v.push(v);
+        map[i] = found.unwrap_or_else(|| {
+            let j = out_v.len() as u32;
+            cells.entry(k).or_default().push(j);
+            out_v.push(v);
+            j
+        });
     }
     let mut out_i = Vec::with_capacity(indices.len());
     for tri in indices.chunks_exact(3) {
@@ -265,6 +331,66 @@ mod tests {
         };
         assert!(aabb_contains(&bb, dvec3(0.5, 0.5, 0.5)));
         assert!(!aabb_contains(&bb, dvec3(2.0, 0.0, 0.0)));
+    }
+
+    /// A bumpy ball of `n` x `n` quads about `c`.
+    fn ball(c: DVec3, n: usize) -> (Vec<DVec3>, Vec<u32>) {
+        let at = |i: usize, k: usize| {
+            let (a, b) = ((i % n) as f64 / n as f64 * std::f64::consts::TAU, k as f64 / n as f64 * std::f64::consts::PI);
+            let r = 10.0 + if k == 0 || k == n { 0.0 } else { (3.0 * a).sin() * (5.0 * b).sin() };
+            c + r * dvec3(b.sin() * a.cos(), b.sin() * a.sin(), b.cos())
+        };
+        let mut v = Vec::new();
+        for i in 0..n {
+            for k in 0..n {
+                v.extend([at(i, k), at(i, k + 1), at(i + 1, k + 1), at(i, k), at(i + 1, k + 1), at(i + 1, k)]);
+            }
+        }
+        let i = (0..v.len() as u32).collect();
+        (v, i)
+    }
+
+    /// The sorted mesh answers as the whole one, in it, round it and far off.
+    #[test]
+    fn a_sorted_mesh_answers_the_same() {
+        let (v, i) = ball(dvec3(3.0, -7.0, 40.0), 48);
+        let sorted = InsideMesh::new(&v, &i);
+        let mut inside = 0;
+        for k in 0..9000 {
+            let f = |p: usize| ((k * p + 11) % 1009) as f64 / 1009.0 * 30.0 - 15.0;
+            let far = if k % 7 == 0 { dvec3(-60.0, 0.0, 0.0) } else { DVec3::ZERO };
+            let p = dvec3(3.0, -7.0, 40.0) + dvec3(f(37), f(101), f(233)) + far;
+            let whole = point_inside_triangle_mesh(p, &v, &i);
+            assert_eq!(whole, sorted.contains(p), "{p}");
+            inside += whole as usize;
+        }
+        assert!(inside > 500, "{inside}");
+    }
+
+    /// Welding by cells joins what comparing every pair joins.
+    #[test]
+    fn welding_joins_what_every_pair_would() {
+        let eps = 1e-2;
+        let (mut v, i) = ball(dvec3(-1.0, 2.0, 0.5), 20);
+        // Off by up to more than `eps`: some join, some do not.
+        for (k, p) in v.iter_mut().enumerate() {
+            *p += dvec3((k % 5) as f64, (k % 3) as f64, (k % 7) as f64) * 0.0021;
+        }
+        let mut kept: Vec<DVec3> = Vec::new();
+        let map: Vec<u32> = v
+            .iter()
+            .map(|p| {
+                let j = kept.iter().position(|o| (*o - *p).length_squared() <= eps * eps).unwrap_or(kept.len());
+                if j == kept.len() {
+                    kept.push(*p);
+                }
+                j as u32
+            })
+            .collect();
+        let want: Vec<u32> = i.chunks_exact(3).map(|t| [0, 1, 2].map(|k| map[t[k] as usize])).filter(|[a, b, c]| a != b && b != c && c != a).flatten().collect();
+        let (got_v, got_i) = weld_triangle_mesh(&v, &i, eps);
+        assert_eq!((got_v, got_i), (kept.clone(), want));
+        assert!(kept.len() < v.len() / 2);
     }
 
     #[test]

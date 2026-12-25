@@ -26,7 +26,7 @@ impl StockDialog {
     /// from the workpiece.
     pub fn open(state: &AppState, part: Aabb) -> Self {
         let mut spec = state.stock_spec.clone();
-        let verts = crate::cam::CamSession::workpiece_vertices_world(&state.scene);
+        let verts = state.cam.workpiece_vertices_world(&state.scene);
         if spec.len_x <= 0.0 || spec.len_y <= 0.0 || spec.diameter <= 0.0 || spec.height <= 0.0 {
             spec.prefill_exact(&part, &verts);
         }

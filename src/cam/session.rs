@@ -4666,7 +4666,9 @@ impl CamSession {
         for b in &doc.bodies {
             let object = scene.objects.iter().find(|o| o.cad_body_id == Some(b.id));
             let w = object.and_then(|o| scene.world_matrix(o.id)).unwrap_or(glam::DMat4::IDENTITY);
-            if let Some(mesh) = object.and_then(|o| o.mesh_id).and_then(|id| scene.render_meshes.get(&id)) {
+            // A body nobody can measure: no tube.
+            let mesh = object.map_or(Ok(None), |o| self.body_mesh(scene, o.id)).ok()?;
+            if let Some(mesh) = mesh {
                 for v in &mesh.vertices {
                     let d = w.transform_point3(*v) - axis.point;
                     reach = reach.max((d - axis.dir * d.dot(axis.dir)).length());
@@ -5113,6 +5115,21 @@ impl CamSession {
         Some(hit)
     }
 
+    /// The mesh calculations take of the scene object `id` (its coordinates):
+    /// the calculation mesh of its body ([`crate::cad::calc_mesh`]), else — no
+    /// body of the model — its scene mesh. `Ok(None)`: it has none; `Err`: its
+    /// B-Rep cannot be meshed.
+    pub(crate) fn body_mesh(&self, scene: &Scene, id: CadObjectId) -> Result<Option<std::sync::Arc<crate::cad::calc_mesh::CalcMesh>>, String> {
+        let Some((o, shown)) = scene.get(id).and_then(|o| Some((o, scene.render_meshes.get(&o.mesh_id?)?))) else { return Ok(None) };
+        // (A face of a body drawn on its own is no body.)
+        if let Some(b) = o.cad_body_id.filter(|_| shown.cad_face_id.is_none()) {
+            if let Some(m) = self.part_compare.mesh(b)? {
+                return Ok(Some(m));
+            }
+        }
+        Ok(Some(std::sync::Arc::new(crate::cad::calc_mesh::CalcMesh { vertices: shown.vertices.clone(), indices: shown.indices.clone(), faces: Vec::new() })))
+    }
+
     /// How far the bodies reach out from the rotary axis (part frame) [mm];
     /// `None` when the stock stands out of them across the axis.
     fn part_circle(&self, scene: &Scene, ax: &crate::cam::wrap::WrapAxis) -> Option<f64> {
@@ -5120,7 +5137,7 @@ impl CamSession {
         let mut reach: Option<f64> = None;
         for o in bodies() {
             let w = scene.world_matrix(o.id)?;
-            for v in &scene.render_meshes.get(&o.mesh_id?)?.vertices {
+            for v in &self.body_mesh(scene, o.id).ok()??.vertices {
                 let d = w.transform_point3(*v) - ax.point;
                 reach = Some(reach.unwrap_or(0.0).max((d - ax.dir * d.dot(ax.dir)).length()));
             }
@@ -5409,7 +5426,7 @@ impl CamSession {
         if matches!(stock.shape, StockShape::Columns { .. }) {
             return true;
         }
-        let Some(m) = scene.get(id).and_then(|o| o.mesh_id).and_then(|m| scene.render_meshes.get(&m)) else { return false };
+        let Ok(Some(m)) = self.body_mesh(scene, id) else { return false };
         let Some(w) = scene.world_matrix(id) else { return false };
         // Voxels made of the body itself miss its skin by up to a cell.
         let cell = match &stock.shape {
@@ -6315,7 +6332,7 @@ impl CamSession {
         let bb = Self::union_cad_aabb(scene, &ids).ok_or_else(|| {
             t!("session.selection_no_bbox").to_string()
         })?;
-        let meshes = Self::collect_workpiece_body_meshes_world(scene, &ids);
+        let meshes = self.collect_workpiece_body_meshes_world(scene, &ids);
         let request = if self.stock_occupancy_max_cell_mm > 0.0 {
             OccupancyBuildRequest::MaxCellMm {
                 max_cell_mm: self.stock_occupancy_max_cell_mm,
@@ -6365,8 +6382,11 @@ impl CamSession {
         self.heightfield_resolution = want.clamp(8, cap);
     }
 
-    /// Body meshes (not face patches) in world coordinates for selected CAD ids.
+    /// Body meshes (not face patches) in world coordinates for selected CAD
+    /// ids; none when one of the bodies cannot be meshed (the stock is then
+    /// the box of them all, not one without that body).
     pub fn collect_workpiece_body_meshes_world(
+        &self,
         scene: &Scene,
         ids: &[CadObjectId],
     ) -> Vec<(Vec<glam::DVec3>, Vec<u32>)> {
@@ -6388,6 +6408,11 @@ impl CamSession {
             if mesh.cad_face_id.is_some() {
                 continue;
             }
+            let mesh = match self.body_mesh(scene, id) {
+                Ok(Some(m)) => m,
+                Ok(None) => continue,
+                Err(_) => return Vec::new(),
+            };
             if mesh.vertices.is_empty() || mesh.indices.len() < 12 {
                 continue;
             }
@@ -6526,14 +6551,20 @@ impl CamSession {
 
     /// World vertices of every workpiece mesh (bodies and face patches) —
     /// for the radius of a round stock.
-    pub fn workpiece_vertices_world(scene: &Scene) -> Vec<glam::DVec3> {
+    /// A body that cannot be meshed counts by the corners of its box.
+    pub fn workpiece_vertices_world(&self, scene: &Scene) -> Vec<glam::DVec3> {
         let mut out = Vec::new();
         for obj in &scene.objects {
             if !Self::is_stock_source_kind(obj.kind) {
                 continue;
             }
-            let Some(mesh) = obj.mesh_id.and_then(|m| scene.render_meshes.get(&m)) else {
-                continue;
+            let mesh = match self.body_mesh(scene, obj.id) {
+                Ok(Some(m)) => m,
+                Ok(None) => continue,
+                Err(_) => {
+                    out.extend(world_aabb_of(scene, obj.id).iter().flat_map(|b| (0..8).map(|i| DVec3::new([b.min.x, b.max.x][i & 1], [b.min.y, b.max.y][i >> 1 & 1], [b.min.z, b.max.z][i >> 2]))));
+                    continue;
+                }
             };
             let world = scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY);
             out.extend(mesh.vertices.iter().map(|v| world.transform_point3(*v)));
@@ -6549,7 +6580,7 @@ impl CamSession {
         part: Aabb,
         spec: &crate::cam::stock_spec::StockSpec,
     ) -> Result<CadObjectId, String> {
-        let verts = Self::workpiece_vertices_world(scene);
+        let verts = self.workpiece_vertices_world(scene);
         // Round stock along the rotary axis when the part is clamped on it,
         // and centred on that axis (not on the box of the part's mesh).
         let mut part = part;
@@ -7319,7 +7350,10 @@ impl CamSession {
         let shapes: Vec<FixtureShape> = sources
             .iter()
             .filter_map(|(oid, m)| {
-                let body = m.and_then(|m| scene.render_meshes.get(&m).map(|mesh| (m, mesh))).and_then(|(mid, mesh)| {
+                // A body of the file by its calculation mesh; one that cannot
+                // be meshed by its box.
+                let mesh = self.body_mesh(scene, *oid).ok().flatten();
+                let body = m.zip(mesh).and_then(|(mid, mesh)| {
                     let world = scene.world_matrix(*oid).unwrap_or(glam::DMat4::IDENTITY);
                     // How far the mesh may be off the body: the generated box
                     // jaws are exact, the chuck (and anything else) is

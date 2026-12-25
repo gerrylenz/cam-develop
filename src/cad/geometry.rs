@@ -25,11 +25,33 @@ pub struct CadDocument {
 pub struct OcctShapeHandle {
     brep_text: String,
     /// See [`Self::calc_mesh`]; shared by the copies of this handle.
-    #[serde(skip)]
-    calc: std::sync::Arc<std::sync::OnceLock<CalcMeshResult>>,
+    /// The import worker hands it over with the document.
+    #[serde(default, with = "calc_mesh_cell")]
+    calc: CalcMeshCell,
 }
 
 type CalcMeshResult = Result<std::sync::Arc<crate::cad::calc_mesh::CalcMesh>, String>;
+type CalcMeshCell = std::sync::Arc<std::sync::OnceLock<CalcMeshResult>>;
+
+/// The mesh when it is made already; an error is not kept (asked again).
+mod calc_mesh_cell {
+    use super::{CalcMeshCell, CalcMeshResult};
+    use crate::cad::calc_mesh::CalcMesh;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(cell: &CalcMeshCell, s: S) -> Result<S::Ok, S::Error> {
+        let made: Option<&CalcMesh> = cell.get().and_then(|m: &CalcMeshResult| m.as_deref().ok());
+        made.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<CalcMeshCell, D::Error> {
+        let cell = CalcMeshCell::default();
+        if let Some(m) = Option::<CalcMesh>::deserialize(d)? {
+            let _ = cell.set(Ok(std::sync::Arc::new(m)));
+        }
+        Ok(cell)
+    }
+}
 
 impl OcctShapeHandle {
     pub fn from_shape(shape: &Shape) -> Result<Self, CadError> {
@@ -58,6 +80,11 @@ impl OcctShapeHandle {
     /// `Err`: why there is none.
     pub fn calc_mesh(&self) -> CalcMeshResult {
         self.calc.get_or_init(|| crate::cad::calc_mesh::of_text(&self.brep_text)).clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_calc_mesh(&self) -> bool {
+        self.calc.get().is_some()
     }
 
     /// Another calculation mesh in its place (damaged meshes in tests).

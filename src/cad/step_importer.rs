@@ -112,9 +112,13 @@ impl StepImporter {
             let body_bb = certified_box(&occt_shape).or(body_bb);
             let tri_count = body_mesh.indices.len() / 3;
             let vertex_count = body_mesh.vertices.len();
-            let surface_area = triangle_surface_area(&body_mesh.vertices, &body_mesh.indices);
+            // What is measured on the body comes from its calculation mesh, not
+            // from the display's: the same at every display quality.
+            import_stage(&format!("body{body_index}_calc_mesh"));
+            let calc = occt_shape.calc_mesh().ok();
+            let surface_area = calc.as_ref().map_or(0.0, |m| triangle_surface_area(&m.vertices, &m.indices));
             let volume = {
-                let v = triangle_mesh_volume(&body_mesh.vertices, &body_mesh.indices);
+                let v = calc.as_ref().map_or(0.0, |m| triangle_mesh_volume(&m.vertices, &m.indices));
                 if v > 1e-12 {
                     Some(v)
                 } else {
@@ -124,6 +128,11 @@ impl StepImporter {
                     })
                 }
             };
+            if let Some(m) = calc.filter(|m| m.faces.len() == faces.len()) {
+                for (k, face) in faces.iter_mut().enumerate() {
+                    measure_face(face, m.face_vertices(k), m.face_triangles(k));
+                }
+            }
             scene.render_meshes.insert(body_mesh_id, body_mesh);
             // M39: B-Rep edges for the viewport. Display only — a failure leaves
             // the triangle wireframe as fallback.
@@ -136,7 +145,7 @@ impl StepImporter {
                 Err(e) => import_stage(&format!("body{body_index}_edge_lines_failed: {e}")),
             }
 
-            // Per-face meshes optional — fill face area from triangle metrics.
+            // Per-face meshes optional (display).
             if !faces.is_empty() {
                 import_stage(&format!("body{body_index}_mesh_faces"));
                 let face_ids: Vec<_> = faces.iter().map(|f| f.id).collect();
@@ -151,28 +160,6 @@ impl StepImporter {
                         if let Some(face) = faces.iter_mut().find(|f| f.id == *face_id) {
                             face.mesh_id = Some(mesh.id);
                             face.triangle_count = mesh.indices.len() / 3;
-                            face.area = triangle_surface_area(&mesh.vertices, &mesh.indices);
-                            if let (Some(a), Some(b), Some(c)) = (
-                                mesh.vertices.first(),
-                                mesh.vertices.get(1),
-                                mesh.vertices.get(2),
-                            ) {
-                                let n = (*b - *a).cross(*c - *a);
-                                if n.length() > 1e-12 {
-                                    face.normal = n.normalize();
-                                }
-                                let mut csum = glam::DVec3::ZERO;
-                                let mut mn = *a;
-                                let mut mx = *a;
-                                for v in &mesh.vertices {
-                                    csum += *v;
-                                    mn = mn.min(*v);
-                                    mx = mx.max(*v);
-                                }
-                                face.center = csum / mesh.vertices.len().max(1) as f64;
-                                face.bounding_box =
-                                    Some(crate::geometry::bounding_box::Aabb { min: mn, max: mx });
-                            }
                         }
                         scene.render_meshes.insert(mesh.id, mesh.clone());
                     }
@@ -346,6 +333,18 @@ fn certified_box(shape: &OcctShapeHandle) -> Option<crate::geometry::bounding_bo
     std::fs::write(&path, shape.brep_bytes()).ok()?;
     let (min, max) = crate::cad::occt_cyl::brep_certified_aabb(&path)?;
     min.cmple(max).all().then_some(crate::geometry::bounding_box::Aabb { min, max })
+}
+
+/// Area, normal, middle and box of a face from its triangles; a face without
+/// any keeps what the topology said.
+fn measure_face(face: &mut crate::cad::geometry::CadFace, vertices: &[glam::DVec3], triangles: impl Iterator<Item = [glam::DVec3; 3]>) {
+    let crosses: Vec<glam::DVec3> = triangles.map(|[a, b, c]| (b - a).cross(c - a)).collect();
+    let Some(first) = crosses.iter().find(|n| n.length() > 1e-12) else { return };
+    face.area = crosses.iter().map(|n| 0.5 * n.length()).sum();
+    face.normal = first.normalize();
+    face.center = vertices.iter().copied().sum::<glam::DVec3>() / vertices.len() as f64;
+    let (min, max) = vertices.iter().fold((glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
+    face.bounding_box = Some(crate::geometry::bounding_box::Aabb { min, max });
 }
 
 #[cfg(test)]
