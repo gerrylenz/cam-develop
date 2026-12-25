@@ -24,7 +24,7 @@ mod tests {
     use crate::cam::session::CamSession;
     use crate::cam::stock::StockBox;
     use crate::cam::tool::{CuttingToolSpec, ToolKind};
-    use crate::cam::toolpath::MotionType;
+    use crate::cam::toolpath::{MotionType, Toolpath};
     use crate::geometry::bounding_box::Aabb;
     use crate::scene::object_id::{OperationId, ToolId, ToolpathId};
     use crate::scene::scene::Scene;
@@ -33,7 +33,6 @@ mod tests {
     use std::io::Write;
     use std::path::PathBuf;
     use std::sync::Mutex;
-    use std::time::Instant;
 
     fn art() -> PathBuf {
         crate::cam::cache_dir().join("phase13_14_1")
@@ -379,8 +378,11 @@ mod tests {
         }
     }
 
+    /// The height field filter and the duplicate removal change no feed move on virgin
+    /// stock; the preflight is accepted with the engagement proven, leaves the source
+    /// alone, and is committed exactly once and exactly as simulated.
     #[test]
-    fn d_e2e_perf_variants_and_commit() {
+    fn d_filter_variants_preflight_and_commit() {
         let _g = OCCT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (doc, scene, stock, rest) = side_slab_fine();
         let before_fp = rest.occupancy_content_fingerprint();
@@ -395,52 +397,21 @@ mod tests {
         let _ = op;
         let floor = cand.z_band_z_min_mm;
 
-        // A: no HF
-        let t0 = Instant::now();
-        let (mut tp_a, gen_a) = generate_rest_toolpath(&job, ToolpathId(1410)).unwrap();
-        let rm_a = optimize_rest_toolpath_duplicates(&mut tp_a);
-        let ms_a = t0.elapsed().as_secs_f64() * 1000.0;
-        let feed_a = tp_a
-            .points
-            .iter()
-            .filter(|p| p.motion == MotionType::Feed)
-            .count();
-        let rapid_a = tp_a
-            .points
-            .iter()
-            .filter(|p| p.motion == MotionType::Rapid)
-            .count();
-
-        // B: with HF
-        let t1 = Instant::now();
-        let (mut tp_b, gen_b, q_b, sk_b) =
+        let feeds = |tp: &Toolpath| {
+            tp.points
+                .iter()
+                .filter(|p| p.motion == MotionType::Feed)
+                .count()
+        };
+        let (tp_a, _) = generate_rest_toolpath(&job, ToolpathId(1410)).unwrap();
+        let (mut tp_b, ..) =
             generate_rest_toolpath_with_hf(&job, ToolpathId(1411), Some(&rest), floor, 64).unwrap();
-        let rm_b = optimize_rest_toolpath_duplicates(&mut tp_b);
-        let ms_b = t1.elapsed().as_secs_f64() * 1000.0;
-        let feed_b = tp_b
-            .points
-            .iter()
-            .filter(|p| p.motion == MotionType::Feed)
-            .count();
-        let rapid_b = tp_b
-            .points
-            .iter()
-            .filter(|p| p.motion == MotionType::Rapid)
-            .count();
+        let feed_b = feeds(&tp_b);
+        assert!(feed_b > 0);
+        assert_eq!(feeds(&tp_a), feed_b, "virgin HF must not change feed count");
+        optimize_rest_toolpath_duplicates(&mut tp_b);
+        assert_eq!(feeds(&tp_b), feed_b, "dup-opt must not change feeds");
 
-        // C: HF + already-optimized path (same as B after dup collapse)
-        let feed_c = feed_b;
-        let rapid_c = rapid_b;
-
-        let perf = format!(
-            "A noHF feed={feed_a} rapid={rapid_a} gen={gen_a:.1}ms wall={ms_a:.1} dup_rm={rm_a}\n\
-             B HF feed={feed_b} rapid={rapid_b} gen={gen_b:.1}ms wall={ms_b:.1} q={q_b} skip={sk_b} dup_rm={rm_b}\n\
-             C HF+opt feed={feed_c} rapid={rapid_c}"
-        );
-        write_line("perf_variants.txt", &perf);
-        let _ = std::fs::write(art().join("perf").join("variants.txt"), &perf);
-
-        let t_pf = Instant::now();
         let pkg = run_rest_preflight(
             cand,
             0,
@@ -455,48 +426,23 @@ mod tests {
             ToolpathId(1413),
         )
         .unwrap();
-        let pf_ms = t_pf.elapsed().as_secs_f64() * 1000.0;
         let vm = &pkg.preflight.volume_metrics;
-        write_line(
-            "e2e_preflight.txt",
-            &format!(
-                "status={:?} occ {:.1}→{:.1} rem {:.1}→{:.1} ΔΔ={:.1} gouge {:.1}→{:.1} \
-                 feed={} rapid={} HF {}/{} pf_ms={pf_ms:.1}",
-                pkg.preflight.status,
-                vm.occupancy_before_mm3,
-                vm.occupancy_after_sim_mm3,
-                pkg.preflight.remaining_before_mm3,
-                pkg.preflight.remaining_after_mm3,
-                vm.occupancy_minus_remaining_delta_mm3,
-                pkg.preflight.gouge_before_mm3,
-                pkg.preflight.gouge_after_mm3,
-                pkg.preflight.feed_points,
-                pkg.preflight.rapid_points,
-                vm.hf_filter_skips,
-                vm.hf_filter_queries
-            ),
-        );
         assert!(
             pkg.preflight.status.is_accepted(),
             "{:?}",
             pkg.preflight.notes
         );
+        assert_eq!(vm.engage_accepted, Some(true));
         assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
 
         let after = pkg.after_volume.as_ref().unwrap();
-        // Explain ΔΔ on the real Adaptive carve using class transitions.
-        let cell_vol = rest.cell_volume_mm3();
-        let occ_delta = vm.occupancy_removed_mm3;
-        let rem_delta = pkg.preflight.removed_remaining_mm3;
-        write_line(
-            "volume_balance_e2e.txt",
-            &format!(
-                "occ_delta={occ_delta:.3} rem_delta={rem_delta:.3} ΔΔ={:.3} cell_vol={cell_vol:.6} \
-                 carved={}",
-                vm.occupancy_minus_remaining_delta_mm3, pkg.preflight.carved_cells
-            ),
-        );
-
+        // The volumes of the report balance.
+        assert!((vm.occupancy_before_mm3 - rest.remaining_volume_mm3()).abs() < 1e-9);
+        assert!(vm.occupancy_removed_mm3 > 0.0);
+        let removed = vm.occupancy_before_mm3 - vm.occupancy_after_sim_mm3;
+        assert!((vm.occupancy_removed_mm3 - removed).abs() < 1e-6);
+        let delta = vm.occupancy_removed_mm3 - pkg.preflight.removed_remaining_mm3;
+        assert!((vm.occupancy_minus_remaining_delta_mm3 - delta).abs() < 1e-6);
         let mut cam = CamSession::new();
         cam.rest3d = Some(rest.clone());
         cam.last_rest_material_comparison = Some(cmp.clone());
@@ -508,13 +454,6 @@ mod tests {
             after.occupancy_snapshot()
         );
         let occ_commit = cam.rest3d.as_ref().unwrap().remaining_volume_mm3();
-        write_line(
-            "commit.txt",
-            &format!(
-                "occupancy_after_commit={occ_commit:.3} == after_sim={:.3}",
-                vm.occupancy_after_sim_mm3
-            ),
-        );
         assert!((occ_commit - vm.occupancy_after_sim_mm3).abs() < 1e-9);
         assert!(cam.commit_rest_preflight(&mut sc).is_err());
     }

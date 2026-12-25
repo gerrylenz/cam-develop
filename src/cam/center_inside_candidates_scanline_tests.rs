@@ -8,7 +8,7 @@ mod tests {
     use crate::cam::operations::OperationKind;
     use crate::cam::rest_machining::{
         Connectivity, RestMachiningStatus, evaluate_rest_candidates, extract_rest_components,
-        generate_rest_toolpath_with_hf, run_rest_preflight, simulate_rest_toolpath_profiled,
+        generate_rest_toolpath_with_hf, simulate_rest_toolpath_profiled,
     };
     use crate::cam::rest_material_compare::{
         BREP_CLASSIFY_TOL_MM, CompareOptions, TargetGeometryResolve,
@@ -17,7 +17,6 @@ mod tests {
     use crate::cam::rest_volume3d::{
         RestVolume3D, set_stamp_make_mut_once, set_stamp_tight_candidates,
     };
-    use crate::cam::session::CamSession;
     use crate::cam::stock::StockBox;
     use crate::cam::tool::{CuttingToolSpec, ToolKind};
     use crate::geometry::bounding_box::Aabb;
@@ -219,86 +218,5 @@ mod tests {
             ),
         );
         set_stamp_tight_candidates(true);
-    }
-
-    #[test]
-    fn b_preflight_profile_cow() {
-        let _g = OCCT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        set_incremental_diagnose(true);
-        set_stamp_tight_candidates(true);
-        set_stamp_make_mut_once(true);
-        let (doc, scene, stock, rest) = side_slab();
-        let before_fp = rest.occupancy_content_fingerprint();
-        let cmp = run_cmp(&rest, &stock, &doc, &scene);
-        let comps = extract_rest_components(&cmp, &rest, Connectivity::Faces6).unwrap();
-        let tools = vec![endmill(181, 2.0, 40.0)];
-        let rep =
-            evaluate_rest_candidates(&comps.components, &rest, &tools, doc.bodies[0].id, DVec3::Z);
-        let cand = pick_adaptive(&rep.candidates).expect("adaptive");
-        let t0 = Instant::now();
-        let pkg = run_rest_preflight(
-            cand,
-            0,
-            &rest,
-            &stock,
-            &tools[0],
-            &doc,
-            &scene,
-            &cmp.target_geometry_id.body_ids,
-            &cmp,
-            OperationId(1810),
-            ToolpathId(1811),
-        )
-        .unwrap();
-        let wall = t0.elapsed().as_secs_f64() * 1000.0;
-        let pf = &pkg.preflight;
-        write_line(
-            "logs",
-            "preflight_profile.txt",
-            &format!(
-                "status={:?} wall={wall:.1} engage={:.1} access={:.1} sim={:.1} \
-                 diag={:.1} tips={} visited={} cleared={} make_mut={} carve_geom={:.1}",
-                pf.status,
-                pf.volume_metrics.engage_ref_ms,
-                pf.accessibility_ms,
-                pf.simulate_ms,
-                pf.diagnose_ms,
-                pf.volume_metrics.sim_tip_stamps,
-                pf.volume_metrics.sim_cells_visited,
-                pf.volume_metrics.sim_cells_cleared,
-                pf.volume_metrics.sim_make_mut_calls,
-                pf.volume_metrics.sim_carve_geom_ms
-            ),
-        );
-        assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
-        if pkg.preflight.status.is_accepted() {
-            let mut cam = CamSession::new();
-            cam.rest3d = Some(rest.clone());
-            cam.last_rest_material_comparison = Some(cmp.clone());
-            cam.last_rest_preflight = Some(pkg.clone());
-            let mut sc = Scene::new();
-            cam.commit_rest_preflight(&mut sc).unwrap();
-            assert_eq!(
-                cam.rest3d.as_ref().unwrap().occupancy_snapshot(),
-                pkg.after_volume.as_ref().unwrap().occupancy_snapshot()
-            );
-            write_line("logs", "cow.txt", "Accepted commit bit-identical OK");
-        }
-        write_line(
-            "logs",
-            "preflight_profile.txt",
-            &format!("wall={:.1}", wall),
-        );
-        let _ = std::fs::write(
-            art().join("PERFORMANCE_PROFILE.md"),
-            format!(
-                "# PERFORMANCE_PROFILE — Phase 13.18\n\n\
-                 Debug side_slab preflight wall={:.1} ms.\n\
-                 See `logs/preflight_profile.txt`, `logs/ab_candidates.txt`.\n\
-                 Engage measured separately; not modified.\n\
-                 SDF/Octree: not_in_path.\n",
-                wall
-            ),
-        );
     }
 }

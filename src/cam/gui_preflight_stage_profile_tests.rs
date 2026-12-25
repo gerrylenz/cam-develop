@@ -9,7 +9,7 @@ mod tests {
     use crate::cam::rest_machining::preflight::write_preflight_stage_profile;
     use crate::cam::rest_machining::{
         AccessibilityContext, Connectivity, RestMachiningStatus, evaluate_rest_candidates,
-        extract_rest_components, run_rest_preflight, run_rest_preflight_ex,
+        extract_rest_components, run_rest_preflight_ex,
         set_envelope_endpoint_check, set_prismatic_analytic_narrow,
     };
     use crate::cam::rest_material_compare::{
@@ -101,128 +101,13 @@ mod tests {
         (doc, scene, stock, rest)
     }
 
-    fn pick_adaptive_em2<'a>(
-        cands: &'a [crate::cam::rest_machining::RestMachiningCandidate],
-        tool_name: &str,
-    ) -> Option<&'a crate::cam::rest_machining::RestMachiningCandidate> {
-        cands.iter().find(|c| {
-            c.operation_kind == Some(OperationKind::AdaptiveClearing)
-                && c.tool_name.as_deref() == Some(tool_name)
-                && matches!(
-                    c.status,
-                    RestMachiningStatus::Feasible | RestMachiningStatus::Limited
-                )
-        })
-    }
-
     static OCCT_LOCK: Mutex<()> = Mutex::new(());
 
+    /// One end-to-end run on plan_rect with table and work envelope, once with the
+    /// table as B-Rep (OCCT) and once analytically: same verdict and same material,
+    /// the source stays untouched, and the commit takes over exactly the simulation.
     #[test]
-    fn a_headless_stage_profile() {
-        let _g = OCCT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        set_incremental_diagnose(true);
-        set_stamp_make_mut_once(true);
-        set_stamp_tight_candidates(true);
-        let (doc, scene, stock, rest) = plan_rect_gui_fixture();
-        let before_fp = rest.occupancy_content_fingerprint();
-        let cmp = run_cmp(&rest, &stock, &doc, &scene);
-        let comps = extract_rest_components(&cmp, &rest, Connectivity::Faces6).unwrap();
-        let tools = vec![endmill(190, 2.0, 80.0)];
-        // Match GUI Demo-EM2 name so pick is unambiguous when library tools exist.
-        let mut tools = tools;
-        tools[0].name = "Demo-EM2".into();
-        let rep =
-            evaluate_rest_candidates(&comps.components, &rest, &tools, doc.bodies[0].id, DVec3::Z);
-        let cand = pick_adaptive_em2(&rep.candidates, "Demo-EM2")
-            .or_else(|| {
-                rep.candidates.iter().find(|c| {
-                    c.operation_kind == Some(OperationKind::AdaptiveClearing)
-                        && matches!(
-                            c.status,
-                            RestMachiningStatus::Feasible | RestMachiningStatus::Limited
-                        )
-                })
-            })
-            .expect("adaptive");
-        let t0 = Instant::now();
-        let pkg = run_rest_preflight(
-            cand,
-            0,
-            &rest,
-            &stock,
-            &tools[0],
-            &doc,
-            &scene,
-            &cmp.target_geometry_id.body_ids,
-            &cmp,
-            OperationId(1900),
-            ToolpathId(1901),
-        )
-        .unwrap();
-        let wall = t0.elapsed().as_secs_f64() * 1000.0;
-        let pf = &pkg.preflight;
-        let vm = &pf.volume_metrics;
-        write_preflight_stage_profile(pf, "headless_debug_t0");
-        write_line(
-            "logs",
-            "headless_debug_profile.txt",
-            &format!(
-                "status={:?} wall={wall:.1} total={:.1} {}",
-                pf.status,
-                pf.total_ms,
-                vm.format_exclusive_stages()
-            ),
-        );
-        assert!(
-            pf.status.is_accepted(),
-            "expected Accepted, got {:?}",
-            pf.status
-        );
-        assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
-        if pkg.preflight.status.is_accepted() {
-            let mut cam = CamSession::new();
-            cam.rest3d = Some(rest.clone());
-            cam.last_rest_material_comparison = Some(cmp.clone());
-            cam.last_rest_preflight = Some(pkg.clone());
-            let mut sc = Scene::new();
-            cam.commit_rest_preflight(&mut sc).unwrap();
-            assert_eq!(
-                cam.rest3d.as_ref().unwrap().occupancy_snapshot(),
-                pkg.after_volume.as_ref().unwrap().occupancy_snapshot()
-            );
-            write_line("logs", "cow.txt", "Accepted commit bit-identical OK");
-        }
-        let vm = &pkg.preflight.volume_metrics;
-        write_line(
-            "logs",
-            "headless_debug_profile.txt",
-            &format!(
-                "wall={:.1} exclusive_sum={:.1} residual={:.1} \
-                 dominant_hint gen={:.1} engage={:.1} access={:.1} sim={:.1}",
-                wall,
-                vm.stage_exclusive_sum_ms,
-                vm.stage_residual_ms,
-                vm.stage_generate_ms,
-                vm.stage_engage_gate_ms,
-                vm.stage_accessibility_ms,
-                vm.stage_simulate_ms
-            ),
-        );
-        let _ = std::fs::write(
-            art().join("PERFORMANCE_PROFILE.md"),
-            format!(
-                "# PERFORMANCE_PROFILE — Phase 13.19 (headless debug seed)\n\n\
-                 plan_rect Adaptive wall={:.1} ms\n\
-                 {}\n\
-                 See `logs/headless_debug_profile.txt`, `perf/stage_profiles.jsonl`.\n",
-                wall,
-                vm.format_exclusive_stages()
-            ),
-        );
-    }
-
-    #[test]
-    fn b_envelope_endpoint_ab() {
+    fn table_brep_and_analytic_agree_and_commit_matches() {
         let _g = OCCT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         set_incremental_diagnose(true);
         set_stamp_make_mut_once(true);
@@ -314,6 +199,11 @@ mod tests {
         .unwrap();
         let b_ms = t1.elapsed().as_secs_f64() * 1000.0;
 
+        assert!(
+            b.preflight.status.is_accepted(),
+            "expected Accepted, got {:?}",
+            b.preflight.status
+        );
         assert_eq!(a.preflight.status, b.preflight.status);
         assert_eq!(a.preflight.collision_status, b.preflight.collision_status);
         assert_eq!(a.preflight.swept_segments, b.preflight.swept_segments);
@@ -367,6 +257,33 @@ mod tests {
         );
         set_prismatic_analytic_narrow(true);
         set_envelope_endpoint_check(true);
+
+        let mut cam = CamSession::new();
+        cam.rest3d = Some(rest.clone());
+        cam.last_rest_material_comparison = Some(cmp.clone());
+        cam.last_rest_preflight = Some(b.clone());
+        cam.commit_rest_preflight(&mut Scene::new()).unwrap();
+        assert_eq!(
+            cam.rest3d.as_ref().unwrap().occupancy_snapshot(),
+            b.after_volume.as_ref().unwrap().occupancy_snapshot()
+        );
+
+        let vm = &b.preflight.volume_metrics;
+        let occt = &a.preflight.volume_metrics;
+        assert!(vm.analytic_narrow_calls > 0 && occt.brep_queries > 0);
+        assert_eq!(
+            vm.analytic_unknown, 0,
+            "analytic Unknown on the GUI path would fall back to OCCT"
+        );
+        // Judged per query and against OCCT measured in the same run: the total
+        // grows with the path (0.05 µs × 300 000 queries ≈ 15 ms), so a limit on
+        // the sum is a limit on the path length.
+        let per_query_us = vm.analytic_narrow_ms * 1000.0 / vm.analytic_narrow_calls as f64;
+        let occt_us = occt.brep_distance_ms * 1000.0 / occt.brep_queries as f64;
+        assert!(
+            per_query_us < 0.5 && per_query_us < 0.01 * occt_us,
+            "analytic narrow {per_query_us:.4} µs per query lost the gain over OCCT ({occt_us:.1} µs)"
+        );
         assert!(
             b.preflight.accessibility_ms + 50.0 < a.preflight.accessibility_ms
                 || b_ms + 50.0 < a_ms,

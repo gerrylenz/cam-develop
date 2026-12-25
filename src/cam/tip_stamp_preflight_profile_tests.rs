@@ -14,7 +14,9 @@ mod tests {
         BREP_CLASSIFY_TOL_MM, CompareOptions, TargetGeometryResolve, compare_rest_to_target,
         set_incremental_diagnose,
     };
-    use crate::cam::rest_volume3d::{RestVolume3D, set_stamp_make_mut_once};
+    use crate::cam::rest_volume3d::{
+        RestVolume3D, set_stamp_make_mut_once, set_stamp_tight_candidates,
+    };
     use crate::cam::session::CamSession;
     use crate::cam::stock::StockBox;
     use crate::cam::tool::{CuttingToolSpec, ToolKind};
@@ -189,11 +191,14 @@ mod tests {
         set_stamp_make_mut_once(true);
     }
 
+    /// The same check on a coarse 0.5 mm grid (the fine one:
+    /// occupancy_remaining_balance_tests).
     #[test]
-    fn b_preflight_profile_and_cow() {
+    fn b_coarse_preflight_and_commit() {
         let _g = OCCT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         set_incremental_diagnose(true);
         set_stamp_make_mut_once(true);
+        set_stamp_tight_candidates(true);
         let (doc, scene, stock, rest) = side_slab();
         let before_fp = rest.occupancy_content_fingerprint();
         let cmp = run_cmp(&rest, &stock, &doc, &scene);
@@ -202,7 +207,6 @@ mod tests {
         let rep =
             evaluate_rest_candidates(&comps.components, &rest, &tools, doc.bodies[0].id, DVec3::Z);
         let cand = pick_adaptive(&rep.candidates).expect("adaptive");
-        let t0 = Instant::now();
         let pkg = run_rest_preflight(
             cand,
             0,
@@ -217,74 +221,22 @@ mod tests {
             ToolpathId(1711),
         )
         .unwrap();
-        let wall = t0.elapsed().as_secs_f64() * 1000.0;
-        let pf = &pkg.preflight;
-        let vm = &pf.volume_metrics;
-        write_line(
-            "logs",
-            "preflight_profile.txt",
-            &format!(
-                "status={:?} wall={wall:.1} gen={:.1} val={:.1} engage_ref={:.1} access={:.1} \
-                 cow={:.1} sim={:.1} diag={:.1} total={:.1} mode={:?} \
-                 tips={} visited={} cleared={} make_mut={} carve_geom={:.1} \
-                 feed={} rapid={} carved={} subdiv={:?} sdf=not_in_path octree=not_in_path",
-                pf.status,
-                pf.generate_ms,
-                pf.validate_ms,
-                vm.engage_ref_ms,
-                pf.accessibility_ms,
-                pf.cow_snapshot_ms,
-                pf.simulate_ms,
-                pf.diagnose_ms,
-                pf.total_ms,
-                vm.diagnose_mode,
-                vm.sim_tip_stamps,
-                vm.sim_cells_visited,
-                vm.sim_cells_cleared,
-                vm.sim_make_mut_calls,
-                vm.sim_carve_geom_ms,
-                pf.feed_points,
-                pf.rapid_points,
-                pf.carved_cells,
-                pf.swept_subdivisions
-            ),
+        assert!(
+            pkg.preflight.status.is_accepted(),
+            "{:?}",
+            pkg.preflight.notes
         );
+        assert!(pkg.preflight.volume_metrics.sim_make_mut_calls > 0);
         assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
 
-        if pf.status.is_accepted() {
-            let mut cam = CamSession::new();
-            cam.rest3d = Some(rest.clone());
-            cam.last_rest_material_comparison = Some(cmp.clone());
-            cam.last_rest_preflight = Some(pkg.clone());
-            let mut sc = Scene::new();
-            cam.commit_rest_preflight(&mut sc).unwrap();
-            assert_eq!(
-                cam.rest3d.as_ref().unwrap().occupancy_snapshot(),
-                pkg.after_volume.as_ref().unwrap().occupancy_snapshot()
-            );
-            write_line("logs", "cow.txt", "Accepted commit bit-identical OK");
-        }
-
-        let _ = std::fs::write(
-            art().join("PERFORMANCE_PROFILE.md"),
-            format!(
-                "# PERFORMANCE_PROFILE — Phase 13.16/17 debug side_slab\n\n\
-                 See `logs/preflight_profile.txt`.\n\n\
-                 wall={wall:.1} ms status={:?}\n\
-                 generate={:.1} engage_ref={:.1} accessibility={:.1} simulate={:.1} diagnose={:.1}\n\
-                 tips={} visited={} cleared={} make_mut={}\n\
-                 SDF/Octree: not_in_path\n",
-                pf.status,
-                pf.generate_ms,
-                vm.engage_ref_ms,
-                pf.accessibility_ms,
-                pf.simulate_ms,
-                pf.diagnose_ms,
-                vm.sim_tip_stamps,
-                vm.sim_cells_visited,
-                vm.sim_cells_cleared,
-                vm.sim_make_mut_calls
-            ),
+        let mut cam = CamSession::new();
+        cam.rest3d = Some(rest.clone());
+        cam.last_rest_material_comparison = Some(cmp.clone());
+        cam.last_rest_preflight = Some(pkg.clone());
+        cam.commit_rest_preflight(&mut Scene::new()).unwrap();
+        assert_eq!(
+            cam.rest3d.as_ref().unwrap().occupancy_snapshot(),
+            pkg.after_volume.as_ref().unwrap().occupancy_snapshot()
         );
     }
 }

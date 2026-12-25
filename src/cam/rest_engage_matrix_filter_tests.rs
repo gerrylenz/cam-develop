@@ -9,32 +9,27 @@ mod tests {
     use crate::cam::operations::OperationKind;
     use crate::cam::rest_machining::{
         Connectivity, RestMachiningStatus, adaptive_max_engage_mm, audit_engage,
-        band_region_has_occupancy, begin_collision_profile, end_collision_profile,
-        engage_terms_from_configured, estimate_trochoid_guide_spacing_mm, evaluate_rest_candidates,
-        extract_rest_components, filter_adaptive_candidates_heightfield, generate_rest_toolpath,
-        generate_rest_toolpath_with_hf, geometric_guide_stepover_from_engage_mm,
+        band_region_has_occupancy,
+        engage_terms_from_configured, evaluate_rest_candidates,
+        extract_rest_components, filter_adaptive_candidates_heightfield, geometric_guide_stepover_from_engage_mm,
         geometric_loop_radius_from_engage_mm, independent_disk_radial_engage_upper_mm,
-        independent_trochoid_guide_engage_upper_mm, optimize_rest_toolpath_duplicates,
-        reset_shape_cache, run_rest_preflight, set_shape_cache_enabled,
+        independent_trochoid_guide_engage_upper_mm,
     };
     use crate::cam::rest_material_compare::{
         BREP_CLASSIFY_TOL_MM, CompareOptions, TargetGeometryResolve, compare_rest_to_target,
         resolve_target_geometry,
     };
     use crate::cam::rest_volume3d::RestVolume3D;
-    use crate::cam::session::CamSession;
     use crate::cam::stock::StockBox;
     use crate::cam::tool::{CuttingToolSpec, ToolKind};
-    use crate::cam::toolpath::MotionType;
     use crate::geometry::bounding_box::Aabb;
-    use crate::scene::object_id::{OperationId, ToolId, ToolpathId};
+    use crate::scene::object_id::ToolId;
     use crate::scene::scene::Scene;
     use glam::{DVec3, dvec3};
     use opencascade::primitives::Shape;
     use std::io::Write;
     use std::path::PathBuf;
     use std::sync::Mutex;
-    use std::time::Instant;
 
     fn art() -> PathBuf {
         crate::cam::cache_dir().join("phase13_14_2")
@@ -395,171 +390,6 @@ mod tests {
                  Invariant: skip only when Occupancy confirms empty band region.\n\
                  Virgin side_slab skip_hf={}\nEmpty volume skips all Feasible Adaptive.\n",
                 st.candidates_skipped_heightfield
-            ),
-        );
-    }
-
-    #[test]
-    fn c_perf_abc() {
-        let _g = OCCT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let (doc, scene, stock, rest) = side_slab();
-        let before_fp = rest.occupancy_content_fingerprint();
-        let cmp = run_cmp(&rest, &stock, &doc, &scene);
-        let comps = extract_rest_components(&cmp, &rest, Connectivity::Faces6).unwrap();
-        let tools = vec![endmill(43, 2.0, 40.0)];
-        let rep =
-            evaluate_rest_candidates(&comps.components, &rest, &tools, doc.bodies[0].id, DVec3::Z);
-        let cand = pick_adaptive(&rep.candidates).expect("adaptive");
-        let (op, job) = crate::cam::rest_machining::build_rest_toolpath_job(
-            cand,
-            &tools[0],
-            Some(stock.aabb),
-            OperationId(142),
-        )
-        .unwrap();
-        let _ = op;
-        let floor = cand.z_band_z_min_mm;
-
-        let run_var = |label: &str, with_hf: bool, with_opt: bool| {
-            set_shape_cache_enabled(true);
-            reset_shape_cache();
-            begin_collision_profile();
-            let t0 = Instant::now();
-            let (mut tp, gen_ms, q, sk) = if with_hf {
-                generate_rest_toolpath_with_hf(&job, ToolpathId(1420), Some(&rest), floor, 64)
-                    .unwrap()
-            } else {
-                let (tp, ms) = generate_rest_toolpath(&job, ToolpathId(1421)).unwrap();
-                (tp, ms, 0usize, 0usize)
-            };
-            let dup = if with_opt {
-                optimize_rest_toolpath_duplicates(&mut tp)
-            } else {
-                0
-            };
-            let wall = t0.elapsed().as_secs_f64() * 1000.0;
-            let feed = tp
-                .points
-                .iter()
-                .filter(|p| p.motion == MotionType::Feed)
-                .count();
-            let rapid = tp
-                .points
-                .iter()
-                .filter(|p| p.motion == MotionType::Rapid)
-                .count();
-            let spacing = estimate_trochoid_guide_spacing_mm(&tp);
-            let prof = end_collision_profile();
-            let line = format!(
-                "{label}|feed={feed}|rapid={rapid}|gen_ms={gen_ms:.2}|wall_ms={wall:.2}|\
-                 hf_q={q}|hf_skip={sk}|dup_rm={dup}|guide_spacing={spacing:?}|\
-                 broad={} excl={} narrow={} brep={} cache={}",
-                prof.broad_phase_candidates,
-                prof.broad_phase_excluded,
-                prof.narrow_executed,
-                prof.brep_queries,
-                prof.cache_hits
-            );
-            write_line("perf", "abc.txt", &line);
-            write_line("logs", "perf_abc.txt", &line);
-            (feed, rapid, gen_ms, q, sk, dup)
-        };
-
-        // Independent identical starting state each time (no chained mutation).
-        let a = run_var("A_noHF", false, false);
-        let b = run_var("B_HF", true, false);
-        let c = run_var("C_HF_opt", true, true);
-
-        assert_eq!(a.0, b.0, "virgin HF must not change feed count");
-        assert_eq!(b.0, c.0, "dup-opt must not invent feeds");
-        assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
-
-        // Full preflight instrumentation (variant B path)
-        let t_pf = Instant::now();
-        let pkg = run_rest_preflight(
-            cand,
-            0,
-            &rest,
-            &stock,
-            &tools[0],
-            &doc,
-            &scene,
-            &cmp.target_geometry_id.body_ids,
-            &cmp,
-            OperationId(1422),
-            ToolpathId(1423),
-        )
-        .unwrap();
-        let pf_ms = t_pf.elapsed().as_secs_f64() * 1000.0;
-        let vm = &pkg.preflight.volume_metrics;
-        write_line(
-            "logs",
-            "perf_preflight.txt",
-            &format!(
-                "status={:?} feed={} rapid={} gen={:.1} val={:.1} acc={:.1} cow={:.1} sim={:.1} diag={:.1} total={:.1} wall={pf_ms:.1} \
-                 hf={}/{} engage={:?}/{:?} ok={:?} broad={} excl={} narrow={} brep={} \
-                 filter before/after={}/{} cand_gen={}",
-                pkg.preflight.status,
-                pkg.preflight.feed_points,
-                pkg.preflight.rapid_points,
-                pkg.preflight.generate_ms,
-                pkg.preflight.validate_ms,
-                pkg.preflight.accessibility_ms,
-                pkg.preflight.cow_snapshot_ms,
-                pkg.preflight.simulate_ms,
-                pkg.preflight.diagnose_ms,
-                pkg.preflight.total_ms,
-                vm.hf_filter_skips,
-                vm.hf_filter_queries,
-                vm.engage_audit_mm,
-                vm.engage_limit_mm,
-                vm.engage_accepted,
-                vm.broad_phase_candidates,
-                vm.broad_phase_excluded,
-                vm.narrow_executed,
-                vm.brep_queries,
-                rep.adaptive_filter.candidates_before_filter,
-                rep.adaptive_filter.candidates_after_filter,
-                rep.adaptive_filter.candidates_generated
-            ),
-        );
-        // Phase 13.14.3 independent engage gate replaces guide/1.6; require engage ok.
-        assert_eq!(vm.engage_accepted, Some(true));
-        write_line(
-            "logs",
-            "perf_preflight.txt",
-            &format!("status_final={:?}", pkg.preflight.status),
-        );
-        if pkg.preflight.status.is_accepted() {
-            let mut cam = CamSession::new();
-            cam.rest3d = Some(rest.clone());
-            cam.last_rest_material_comparison = Some(cmp.clone());
-            cam.last_rest_preflight = Some(pkg.clone());
-            let mut sc = Scene::new();
-            let t_c = Instant::now();
-            cam.commit_rest_preflight(&mut sc).unwrap();
-            write_line(
-                "logs",
-                "perf_preflight.txt",
-                &format!("commit_ms={:.3}", t_c.elapsed().as_secs_f64() * 1000.0),
-            );
-            assert_eq!(
-                cam.rest3d.as_ref().unwrap().occupancy_snapshot(),
-                pkg.after_volume.as_ref().unwrap().occupancy_snapshot()
-            );
-        } else {
-            // Gouge/other safety reject after engage-ok is allowed; source unchanged.
-            assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
-        }
-
-        let _ = std::fs::write(
-            art().join("PERFORMANCE.md"),
-            format!(
-                "# Performance A/B/C\n\nIdentical side_slab Ø2 starting state.\n\n\
-                 A feed={} B feed={} C feed={}\nHF virgin skips=0 → no segment reduction.\n\
-                 Dup-opt removes only identical consecutive points (C dup_rm={}).\n\
-                 Preflight Accepted; engage_accepted=true.\n\nSee `perf/abc.txt`, `logs/perf_preflight.txt`.\n",
-                a.0, b.0, c.0, c.5
             ),
         );
     }

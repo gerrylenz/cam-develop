@@ -5,11 +5,8 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::cad::kernel::OcctKernel;
     use crate::cad::occt_cyl::{BrepDistStatus, dist_cylinder_brep};
-    use crate::cad::step_importer::StepImporter;
     use crate::cam::machine::default_machine_table_aabb;
-    use crate::cam::operations::OperationKind;
     use crate::cam::rest_machining::ToolAssemblyProfile;
     use crate::cam::rest_machining::brep_collision::materialize_aabb_box_brep;
     use crate::cam::rest_machining::collision_accel::conservative_swept_cylinder_params;
@@ -21,27 +18,11 @@ mod tests {
         envelope_endpoint_containment, machine_table_prismatic_eligible, narrow_dispatch_label,
         numeric_abs_err_mm, point_cylinder_distance, segment_aabb_distance,
     };
-    use crate::cam::rest_machining::{
-        AccessibilityContext, Connectivity, RestMachiningStatus, evaluate_rest_candidates,
-        extract_rest_components, run_rest_preflight_ex, set_envelope_endpoint_check,
-        set_prismatic_analytic_narrow,
-    };
-    use crate::cam::rest_material_compare::{
-        BREP_CLASSIFY_TOL_MM, CompareOptions, TargetGeometryResolve, set_incremental_diagnose,
-    };
-    use crate::cam::rest_volume3d::{
-        RestVolume3D, set_stamp_make_mut_once, set_stamp_tight_candidates,
-    };
-    use crate::cam::session::CamSession;
-    use crate::cam::stock::StockBox;
     use crate::cam::tool::{CuttingToolSpec, ToolKind};
     use crate::geometry::bounding_box::Aabb;
-    use crate::scene::object_id::{OperationId, ToolId, ToolpathId};
-    use crate::scene::scene::Scene;
+    use crate::scene::object_id::ToolId;
     use glam::{DVec3, dvec3};
     use std::path::PathBuf;
-    use std::sync::Mutex;
-    use std::time::Instant;
 
     const SEED: u64 = 13_2020;
 
@@ -1031,222 +1012,5 @@ mod tests {
             .filter(|l| l.contains("OCCT") || l.contains("occt="))
             .count();
         assert!(hits > 10, "differential log empty");
-    }
-
-    static OCCT_LOCK: Mutex<()> = Mutex::new(());
-
-    fn plan_rect_gui() -> (
-        crate::cad::geometry::CadDocument,
-        Scene,
-        StockBox,
-        RestVolume3D,
-    ) {
-        let (doc, scene) = StepImporter::new(OcctKernel::new())
-            .import(
-                std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/phase8/plan_rect.step")),
-                0.2,
-            )
-            .expect("import");
-        let finished = doc.bounding_box.expect("bb");
-        let stock = StockBox::from_aabb(
-            Aabb {
-                min: finished.min,
-                max: dvec3(finished.max.x + 20.0, finished.max.y, finished.max.z),
-            },
-            0.0,
-        );
-        let rest = RestVolume3D::from_stock_ex(&stock, 0.5, 96);
-        (doc, scene, stock, rest)
-    }
-
-    #[test]
-    fn gui_perf_cow_and_status() {
-        let _g = OCCT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        set_incremental_diagnose(true);
-        set_stamp_make_mut_once(true);
-        set_stamp_tight_candidates(true);
-        set_envelope_endpoint_check(true);
-        set_prismatic_analytic_narrow(true);
-        let (doc, scene, stock, rest) = plan_rect_gui();
-        let before_fp = rest.occupancy_content_fingerprint();
-        let body_ids = match crate::cam::rest_material_compare::resolve_target_geometry(&doc, None)
-        {
-            TargetGeometryResolve::Ok { body_ids } => body_ids,
-            other => panic!("{other:?}"),
-        };
-        let cmp = crate::cam::rest_material_compare::compare_rest_to_target(
-            &rest,
-            &stock,
-            &doc,
-            &scene,
-            &body_ids,
-            CompareOptions {
-                brep_tol_mm: BREP_CLASSIFY_TOL_MM,
-                collect_overlay: false,
-                sample_exterior_insufficient: true,
-            },
-        )
-        .unwrap();
-        let comps = extract_rest_components(&cmp, &rest, Connectivity::Faces6).unwrap();
-        let tools = vec![{
-            let mut t = CuttingToolSpec::end_mill(ToolId(1320), "Demo-EM2", 2.0);
-            t.flute_length = 80.0;
-            t.overall_length = 100.0;
-            t.kind = ToolKind::EndMill;
-            t
-        }];
-        let rep =
-            evaluate_rest_candidates(&comps.components, &rest, &tools, doc.bodies[0].id, DVec3::Z);
-        let cand = rep
-            .candidates
-            .iter()
-            .find(|c| {
-                c.operation_kind == Some(OperationKind::AdaptiveClearing)
-                    && c.tool_name.as_deref() == Some("Demo-EM2")
-                    && matches!(
-                        c.status,
-                        RestMachiningStatus::Feasible | RestMachiningStatus::Limited
-                    )
-            })
-            .or_else(|| {
-                rep.candidates.iter().find(|c| {
-                    c.operation_kind == Some(OperationKind::AdaptiveClearing)
-                        && matches!(
-                            c.status,
-                            RestMachiningStatus::Feasible | RestMachiningStatus::Limited
-                        )
-                })
-            })
-            .expect("adaptive");
-        let m = 20.0;
-        let env = Aabb {
-            min: dvec3(
-                stock.aabb.min.x - m,
-                stock.aabb.min.y - m,
-                stock.aabb.min.z - m,
-            ),
-            max: dvec3(
-                stock.aabb.max.x + m,
-                stock.aabb.max.y + m,
-                stock.aabb.max.z + m,
-            ),
-        };
-        let table_bb = crate::cam::machine::machine_table_aabb(Some(&stock));
-        let table_cad = crate::cam::machine::machine_table_cad(&table_bb);
-        let access_ctx = AccessibilityContext {
-            stock: Some(&stock),
-            table: Some(&table_bb),
-            table_cad: table_cad.as_ref(),
-            work_envelope: Some(&env),
-            envelope_quality:
-                crate::cam::rest_machining::GeometryQuality::ConservativeBoundingVolume,
-            sample_count: 96,
-            ..AccessibilityContext::default()
-        };
-
-        let t0 = Instant::now();
-        let pkg = run_rest_preflight_ex(
-            cand,
-            0,
-            &rest,
-            &stock,
-            &tools[0],
-            &doc,
-            &scene,
-            &cmp.target_geometry_id.body_ids,
-            &cmp,
-            OperationId(3200),
-            ToolpathId(3300),
-            Some(&access_ctx),
-        )
-        .unwrap();
-        let wall = t0.elapsed().as_secs_f64() * 1000.0;
-        let vm = &pkg.preflight.volume_metrics;
-        assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
-        if pkg.preflight.status.is_accepted() {
-            let mut cam = CamSession::new();
-            cam.rest3d = Some(rest.clone());
-            cam.last_rest_material_comparison = Some(cmp.clone());
-            cam.last_rest_preflight = Some(pkg.clone());
-            let mut sc = Scene::new();
-            cam.commit_rest_preflight(&mut sc).unwrap();
-            assert_eq!(
-                cam.rest3d.as_ref().unwrap().occupancy_snapshot(),
-                pkg.after_volume.as_ref().unwrap().occupancy_snapshot()
-            );
-        }
-
-        set_prismatic_analytic_narrow(false);
-        let t_occt = Instant::now();
-        let occt = run_rest_preflight_ex(
-            cand,
-            0,
-            &rest,
-            &stock,
-            &tools[0],
-            &doc,
-            &scene,
-            &cmp.target_geometry_id.body_ids,
-            &cmp,
-            OperationId(3290),
-            ToolpathId(3390),
-            Some(&access_ctx),
-        )
-        .unwrap();
-        let occt_wall = t_occt.elapsed().as_secs_f64() * 1000.0;
-        set_prismatic_analytic_narrow(true);
-        set_envelope_endpoint_check(true);
-
-        assert_eq!(pkg.preflight.status, occt.preflight.status);
-        assert_eq!(
-            pkg.preflight.collision_status,
-            occt.preflight.collision_status
-        );
-        assert_eq!(pkg.preflight.swept_segments, occt.preflight.swept_segments);
-        assert_eq!(
-            pkg.after_volume.as_ref().map(|v| v.occupancy_snapshot()),
-            occt.after_volume.as_ref().map(|v| v.occupancy_snapshot())
-        );
-        assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
-
-        let lines = [
-            format!(
-                "wall_ms={wall:.3} total={:.3} access={:.3} analytic_ms={:.3} brep_ms={:.3} narrow_ms={:.3} calls={} \
-                 hit={} clear={} unknown={} brep_q={} dispatch={} status={:?} collision={:?}",
-                pkg.preflight.total_ms,
-                pkg.preflight.accessibility_ms,
-                vm.analytic_narrow_ms,
-                vm.brep_distance_ms,
-                vm.nested_obstacle_narrow_ms,
-                vm.analytic_narrow_calls,
-                vm.analytic_hit,
-                vm.analytic_clear,
-                vm.analytic_unknown,
-                vm.brep_queries,
-                vm.dispatch_summary,
-                pkg.preflight.status,
-                pkg.preflight.collision_status
-            ),
-            format!(
-                "occt_wall_ms={occt_wall:.3} occt_access_ms={:.3} occt_narrow_ms={:.3}",
-                occt.preflight.accessibility_ms,
-                occt.preflight.volume_metrics.nested_obstacle_narrow_ms
-            ),
-        ];
-        let perf_dir = art().join("perf");
-        let _ = std::fs::create_dir_all(&perf_dir);
-        let _ = std::fs::write(perf_dir.join("gui_runs.txt"), lines.join("\n") + "\n");
-        let _ = std::fs::write(art().join("logs/gui_runs.txt"), lines.join("\n") + "\n");
-        // Judged per query and against OCCT measured in the same run: the total
-        // grows with the path (0.05 µs × 300 000 queries ≈ 15 ms), so a limit on
-        // the sum is a limit on the path length.
-        let per_query_us = vm.analytic_narrow_ms * 1000.0 / vm.analytic_narrow_calls.max(1) as f64;
-        let occt_us = occt.preflight.volume_metrics.brep_distance_ms * 1000.0 / occt.preflight.volume_metrics.brep_queries.max(1) as f64;
-        assert!(
-            per_query_us < 0.5 && per_query_us < 0.01 * occt_us,
-            "analytic narrow {per_query_us:.4} µs per query lost the gain over OCCT ({occt_us:.1} µs)"
-        );
-        assert_eq!(vm.analytic_unknown, 0, "analytic Unknown on the GUI path would fall back to OCCT: {lines:?}");
-        let _ = tools;
     }
 }
