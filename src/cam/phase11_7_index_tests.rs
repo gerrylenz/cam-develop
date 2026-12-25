@@ -51,13 +51,6 @@ mod tests {
         )
     }
 
-    fn median_p95(v: &mut [f64]) -> (f64, f64) {
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let med = v[v.len() / 2];
-        let p95 = v[((v.len() as f64) * 0.95).floor() as usize].min(*v.last().unwrap());
-        (med, p95)
-    }
-
     fn cases() -> Vec<(&'static str, RestVolume3D)> {
         vec![
             ("full", RestVolume3D::from_stock(&box_stock(), 1.25)),
@@ -261,107 +254,52 @@ mod tests {
 
     #[test]
     fn phase117_performance_index_vs_mesh() {
-        const WARMUP: usize = 5;
-        const RUNS: usize = 30;
         let mut rows = Vec::new();
 
         for (name, vol) in cases() {
-            let mut oct_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let _ = AdaptiveOctree::from_rest_volume3d(&vol, 5);
-            }
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let _ = AdaptiveOctree::from_rest_volume3d(&vol, 5);
-                oct_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
+            let t0 = Instant::now();
+            let _ = AdaptiveOctree::from_rest_volume3d(&vol, 5);
+            let oct_ms = t0.elapsed().as_secs_f64() * 1000.0;
             let tree = AdaptiveOctree::from_rest_volume3d(&vol, 5);
-
-            let mut idx_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let _ = OccupancyToLeafIndex::build(&vol, &tree);
-            }
-            let mut idx_bytes = 0usize;
-            let mut multi = 0usize;
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let idx = OccupancyToLeafIndex::build(&vol, &tree);
-                idx_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-                idx_bytes = idx.approx_bytes;
-                multi = idx.multi_leaf_cells;
-            }
+            let t0 = Instant::now();
+            let idx = OccupancyToLeafIndex::build(&vol, &tree);
+            let idx_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let idx_bytes = idx.approx_bytes;
+            let multi = idx.multi_leaf_cells;
             let index = OccupancyToLeafIndex::build(&vol, &tree);
-
-            let mut mesh_with_idx_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let _ = to_adaptive_render_mesh_with_index(&vol, &tree, &index, MeshId(1), false);
-            }
-            let mut ada_tris = 0usize;
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let (m, _) =
-                    to_adaptive_render_mesh_with_index(&vol, &tree, &index, MeshId(1), false);
-                mesh_with_idx_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-                ada_tris = m.indices.len() / 3;
-            }
-
-            let mut mesh_incl_build_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let _ = to_adaptive_render_mesh(&vol, &tree, MeshId(2));
-            }
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let _ = to_adaptive_render_mesh(&vol, &tree, MeshId(2));
-                mesh_incl_build_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
-
-            let mut uni_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let _ = vol.to_render_mesh(MeshId(3));
-            }
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let _ = vol.to_render_mesh(MeshId(3));
-                uni_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
-
-            let mut oct_idx_mesh_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let t = AdaptiveOctree::from_rest_volume3d(&vol, 5);
-                let i = OccupancyToLeafIndex::build(&vol, &t);
-                let _ = to_adaptive_render_mesh_with_index(&vol, &t, &i, MeshId(4), false);
-            }
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let t = AdaptiveOctree::from_rest_volume3d(&vol, 5);
-                let i = OccupancyToLeafIndex::build(&vol, &t);
-                let _ = to_adaptive_render_mesh_with_index(&vol, &t, &i, MeshId(4), false);
-                oct_idx_mesh_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
-
-            let (o_med, o_p95) = median_p95(&mut oct_ms);
-            let (i_med, i_p95) = median_p95(&mut idx_ms);
-            let (mw_med, mw_p95) = median_p95(&mut mesh_with_idx_ms);
-            let (mi_med, mi_p95) = median_p95(&mut mesh_incl_build_ms);
-            let (u_med, u_p95) = median_p95(&mut uni_ms);
-            let (all_med, all_p95) = median_p95(&mut oct_idx_mesh_ms);
+            let t0 = Instant::now();
+            let (m, _) =
+                to_adaptive_render_mesh_with_index(&vol, &tree, &index, MeshId(1), false);
+            let mesh_with_idx_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let ada_tris = m.indices.len() / 3;
+            let t0 = Instant::now();
+            let _ = to_adaptive_render_mesh(&vol, &tree, MeshId(2));
+            let mesh_incl_build_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let t0 = Instant::now();
+            let _ = vol.to_render_mesh(MeshId(3));
+            let uni_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let t0 = Instant::now();
+            let t = AdaptiveOctree::from_rest_volume3d(&vol, 5);
+            let i = OccupancyToLeafIndex::build(&vol, &t);
+            let _ = to_adaptive_render_mesh_with_index(&vol, &t, &i, MeshId(4), false);
+            let oct_idx_mesh_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
             rows.push(format!(
-                "{name} oct_med={o_med:.3}/{o_p95:.3} \
-                 idx_med={i_med:.3}/{i_p95:.3} idx_bytes={idx_bytes} multi_leaf={multi} \
-                 mesh_prebuilt_idx_med={mw_med:.3}/{mw_p95:.3} \
-                 mesh_incl_idx_build_med={mi_med:.3}/{mi_p95:.3} \
-                 uni_med={u_med:.3}/{u_p95:.3} \
-                 oct_idx_mesh_med={all_med:.3}/{all_p95:.3} ada_tris={ada_tris} \
+                "{name} oct_ms={oct_ms:.3} \
+                 idx_ms={idx_ms:.3} idx_bytes={idx_bytes} multi_leaf={multi} \
+                 mesh_prebuilt_idx_ms={mesh_with_idx_ms:.3} \
+                 mesh_incl_idx_build_ms={mesh_incl_build_ms:.3} \
+                 uni_ms={uni_ms:.3} \
+                 oct_idx_mesh_ms={oct_idx_mesh_ms:.3} ada_tris={ada_tris} \
                  mesh_prebuilt_slower_than_uni={}",
-                mw_med > u_med
+                mesh_with_idx_ms > uni_ms
             ));
         }
 
         write_report(
             "performance.txt",
             &format!(
-                "warmup={WARMUP} runs={RUNS} release\n{}\n\
+                "runs=1 release\n{}\n\
                  NOTE=idx_build_measured_separately; mesh_prebuilt_idx excludes index build; \
                  mesh_incl_idx_build includes OccupancyToLeafIndex::build inside to_adaptive_render_mesh",
                 rows.join("\n")

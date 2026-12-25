@@ -291,9 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn phase115_performance_median_p95() {
-        const WARMUP: usize = 5;
-        const RUNS: usize = 30;
+    fn phase115_performance_report() {
 
         let cases: Vec<(&str, RestVolume3D)> = vec![
             ("full", RestVolume3D::from_stock(&box_stock(), 1.25)),
@@ -323,72 +321,43 @@ mod tests {
 
         let mut rows = Vec::new();
         for (name, vol) in &cases {
-            let mut oct_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let _ = AdaptiveOctree::from_rest_volume3d(vol, 5);
-            }
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let _ = AdaptiveOctree::from_rest_volume3d(vol, 5);
-                oct_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
+            let t0 = Instant::now();
+            let _ = AdaptiveOctree::from_rest_volume3d(vol, 5);
+            let oct_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
             let tree = AdaptiveOctree::from_rest_volume3d(vol, 5);
-            let mut uni_ms = Vec::new();
-            let mut ada_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let _ = vol.to_render_mesh(MeshId(1));
-                let _ = to_adaptive_render_mesh(vol, &tree, MeshId(2));
-            }
-            let mut uni_tris = 0usize;
-            let mut ada_tris = 0usize;
-            let mut uni_bytes = 0usize;
-            let mut ada_bytes = 0usize;
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let u = vol.to_render_mesh(MeshId(1));
-                uni_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-                uni_tris = u.indices.len() / 3;
-                uni_bytes = u.vertices.len() * 24 + u.indices.len() * 4;
+            let t0 = Instant::now();
+            let u = vol.to_render_mesh(MeshId(1));
+            let uni_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let uni_tris = u.indices.len() / 3;
+            let uni_bytes = u.vertices.len() * 24 + u.indices.len() * 4;
 
-                let t1 = Instant::now();
-                let (a, m) = to_adaptive_render_mesh(vol, &tree, MeshId(2));
-                ada_ms.push(t1.elapsed().as_secs_f64() * 1000.0);
-                ada_tris = a.indices.len() / 3;
-                ada_bytes = m.approx_bytes;
-            }
-
-            let (u_med, u_p95) = median_p95(&mut uni_ms);
-            let (a_med, a_p95) = median_p95(&mut ada_ms);
-            let (o_med, o_p95) = median_p95(&mut oct_ms);
+            let t1 = Instant::now();
+            let (a, m) = to_adaptive_render_mesh(vol, &tree, MeshId(2));
+            let ada_ms = t1.elapsed().as_secs_f64() * 1000.0;
+            let ada_tris = a.indices.len() / 3;
+            let ada_bytes = m.approx_bytes;
             rows.push(format!(
-                "{name} oct_med_ms={o_med:.3} oct_p95_ms={o_p95:.3} \
-                 uni_med_ms={u_med:.3} uni_p95_ms={u_p95:.3} \
-                 ada_med_ms={a_med:.3} ada_p95_ms={a_p95:.3} \
+                "{name} oct_ms={oct_ms:.3} \
+                 uni_ms={uni_ms:.3} \
+                 ada_ms={ada_ms:.3} \
                  uni_tris={uni_tris} ada_tris={ada_tris} \
                  uni_bytes={uni_bytes} ada_bytes={ada_bytes} \
                  mesh_size_reduction={:.3} mesh_build_slower={}",
                 1.0 - (ada_tris as f64 / uni_tris.max(1) as f64),
-                a_med > u_med
+                ada_ms > uni_ms
             ));
         }
 
         write_report(
             "performance.txt",
             &format!(
-                "warmup={WARMUP} runs={RUNS} profile=release\n{}\n\
+                "runs=1 profile=release\n{}\n\
                  NOTE=mesh_size_reduction≠render_speedup; ada_build_often_slower; \
                  GPU_upload_bytes≈vertex+index payload above; no_dedicated_GPU_timing",
                 rows.join("\n")
             ),
         );
-    }
-
-    fn median_p95(v: &mut [f64]) -> (f64, f64) {
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let med = v[v.len() / 2];
-        let p95 = v[((v.len() as f64) * 0.95).floor() as usize].min(*v.last().unwrap());
-        (med, p95)
     }
 
     #[test]

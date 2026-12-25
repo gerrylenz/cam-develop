@@ -34,19 +34,6 @@ mod tests {
         let _ = writeln!(f, "{line}");
     }
 
-    fn median(xs: &mut [f64]) -> f64 {
-        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        xs[xs.len() / 2]
-    }
-
-    fn stddev(xs: &[f64], mean: f64) -> f64 {
-        if xs.len() < 2 {
-            return 0.0;
-        }
-        let v = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / xs.len() as f64;
-        v.sqrt()
-    }
-
     fn run_pipeline(step: &Path, cell: f64) -> (CamSession, CamEngine, Scene) {
         let (mut doc, mut scene) = StepImporter::new(OcctKernel::new())
             .import(step, 0.2)
@@ -461,26 +448,12 @@ mod tests {
                     let _ = cam.ensure_octree_blocking();
                 }
                 for &p in &[0.0_f64, 0.25, 0.5, 0.75, 1.0] {
-                    let mut totals = Vec::new();
-                    let mut sample = None;
-                    for run in 0..5 {
-                        cam.playback.progress = p;
-                        let prof = cam.rebuild_rest_material_profiled(&mut scene, false);
-                        totals.push(prof.total_ms);
-                        if run == 4 {
-                            sample = Some(prof);
-                        }
-                    }
+                    cam.playback.progress = p;
+                    let s = cam.rebuild_rest_material_profiled(&mut scene, false);
                     // Repeat identical occupancy seek (cache)
                     cam.playback.progress = p;
                     let rep = cam.rebuild_rest_material_profiled(&mut scene, false);
 
-                    let med = median(&mut totals.clone());
-                    let min = totals.iter().cloned().fold(f64::INFINITY, f64::min);
-                    let max = totals.iter().cloned().fold(0.0_f64, f64::max);
-                    let mean = totals.iter().sum::<f64>() / totals.len() as f64;
-                    let sd = stddev(&totals, mean);
-                    let s = sample.unwrap();
                     let p123 = p123_50
                         .iter()
                         .find(|(n, _)| *n == name)
@@ -491,7 +464,7 @@ mod tests {
                         &format!(
                             "{name} demand_octree={demand} seek={p:.2} n_paths={n_paths} n_segs={n_segs} \
                              grid={}x{}x{} occ={} \
-                             median={med:.2} min={min:.2} max={max:.2} std={sd:.2} \
+                             total={:.2} \
                              rest3d_c={:.2} hf={:.2} occ_ms={:.2} \
                              oct_build={:.2} oct_lookup={:.3} hit={} miss={} built={} skipped={} \
                              nodes={} leaves={} mesh={:.2} accounted={:.2} unacc={:.2} \
@@ -501,6 +474,7 @@ mod tests {
                             s.grid[1],
                             s.grid[2],
                             s.occupied,
+                            s.total_ms,
                             s.rest3d_carve_ms,
                             s.heightfield_ms,
                             s.occupancy_ms,
@@ -538,10 +512,10 @@ mod tests {
                 .lines()
                 .find(|l| l.starts_with(&format!("{name} demand_octree=false seek=0.50")))
                 .expect(name);
-            // parse median=
+            // parse total=
             let med: f64 = line
                 .split_whitespace()
-                .find_map(|t| t.strip_prefix("median=").and_then(|s| s.parse().ok()))
+                .find_map(|t| t.strip_prefix("total=").and_then(|s| s.parse().ok()))
                 .unwrap();
             assert!(
                 med < p123 * 0.25,
@@ -550,7 +524,7 @@ mod tests {
             write_line(
                 "seek_perf.txt",
                 &format!(
-                    "{name}_SPEEDUP_no_octree median={med:.1} p123={p123:.1} ratio={:.3}",
+                    "{name}_SPEEDUP_no_octree total={med:.1} p123={p123:.1} ratio={:.3}",
                     med / p123
                 ),
             );

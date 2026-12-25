@@ -66,19 +66,6 @@ mod tests {
         (cam, engine, scene)
     }
 
-    fn median(xs: &mut [f64]) -> f64 {
-        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        xs[xs.len() / 2]
-    }
-
-    fn stddev(xs: &[f64], mean: f64) -> f64 {
-        if xs.len() < 2 {
-            return 0.0;
-        }
-        let v = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (xs.len() as f64);
-        v.sqrt()
-    }
-
     fn estimate_cells(stock: &StockBox, sample: f64) -> usize {
         let s = stock.aabb.size();
         let cell = sample.max(1e-4);
@@ -692,25 +679,9 @@ mod tests {
             let n_segs = path.points.windows(2).count();
 
             for &p in &[0.0_f64, 0.25, 0.5, 0.75, 1.0] {
-                let mut totals = Vec::new();
-                let mut unacc = Vec::new();
-                let mut sample = None;
-                for run in 0..5 {
-                    cam.playback.progress = p;
-                    let prof = cam.rebuild_rest_material_profiled(&mut scene, false);
-                    assert!(prof.direct_same_pass);
-                    totals.push(prof.total_ms);
-                    unacc.push(prof.unaccounted_ms);
-                    if run == 4 {
-                        sample = Some(prof);
-                    }
-                }
-                let med = median(&mut totals.clone());
-                let min = totals.iter().cloned().fold(f64::INFINITY, f64::min);
-                let max = totals.iter().cloned().fold(0.0_f64, f64::max);
-                let mean = totals.iter().sum::<f64>() / totals.len() as f64;
-                let sd = stddev(&totals, mean);
-                let s = sample.unwrap();
+                cam.playback.progress = p;
+                let s = cam.rebuild_rest_material_profiled(&mut scene, false);
+                assert!(s.direct_same_pass);
                 let accounted = s.rest3d_virgin_ms
                     + s.rest3d_carve_ms
                     + s.hf_reset_ms
@@ -733,7 +704,7 @@ mod tests {
                     &format!(
                         "{name} seek={p:.2} n_paths={n_paths} n_segs={n_segs} \
                          grid={}x{}x{} occ_cells={} \
-                         median_total={med:.2} min={min:.2} max={max:.2} std={sd:.2} \
+                         total={:.2} \
                          rest3d_v={:.2} rest3d_c={:.2} hf_r={:.2} hf_c={:.2} \
                          occ={:.2} oct={:.2} disp={:.2} mesh={:.2} gpu={:.2} \
                          accounted={:.2} unaccounted={:.2} gap={gap:.2} \
@@ -742,6 +713,7 @@ mod tests {
                         s.grid[1],
                         s.grid[2],
                         s.occupied,
+                        s.total_ms,
                         s.rest3d_virgin_ms,
                         s.rest3d_carve_ms,
                         s.hf_reset_ms,

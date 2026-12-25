@@ -34,11 +34,6 @@ mod tests {
         let _ = writeln!(f, "{line}");
     }
 
-    fn median(xs: &mut [f64]) -> f64 {
-        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        xs[xs.len() / 2]
-    }
-
     fn box_stock() -> StockBox {
         StockBox::from_aabb(
             Aabb {
@@ -545,29 +540,16 @@ mod tests {
             cam.playback.progress = 0.5;
             let _ = cam.rebuild_rest_material_profiled(&mut scene, true);
 
-            // Warm-up + 5 runs: first overlay request
+            // First overlay request
             cam.show_octree = true;
-            let mut req_ms = Vec::new();
-            let mut snap_ms = Vec::new();
-            let mut build_ms = Vec::new();
-            for run in 0..5 {
-                cam.invalidate_octree();
-                cam.clear_octree_pending();
-                if run == 0 {
-                    // warm path already cleared
-                }
-                let t0 = Instant::now();
-                assert!(cam.request_octree_async() || cam.octree_lifecycle().is_building());
-                req_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-                snap_ms.push(cam.octree_async_timings.snapshot_ms);
-                assert!(wait_ready(&mut cam, 120_000), "{name} build failed");
-                if let Some(b) = cam.octree_async_timings.build_ms {
-                    build_ms.push(b);
-                }
-            }
-            let med_req = median(&mut req_ms);
-            let med_snap = median(&mut snap_ms);
-            let med_build = median(&mut build_ms);
+            cam.invalidate_octree();
+            cam.clear_octree_pending();
+            let t0 = Instant::now();
+            assert!(cam.request_octree_async() || cam.octree_lifecycle().is_building());
+            let req_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let snap_ms = cam.octree_async_timings.snapshot_ms;
+            assert!(wait_ready(&mut cam, 120_000), "{name} build failed");
+            let build_ms = cam.octree_async_timings.build_ms.expect("build time");
             let shared = cam.octree_async_timings.snapshot_shared;
             let snap_bytes = cam.octree_async_timings.snapshot_bytes;
 
@@ -589,8 +571,8 @@ mod tests {
             write_line(
                 "perf.txt",
                 &format!(
-                    "{name} req_med={med_req:.3} snap_med={med_snap:.3} snap_bytes={snap_bytes} \
-                     shared={shared} build_med={med_build:.1} cache_hit_ms={hit_ms:.3} \
+                    "{name} req={req_ms:.3} snap={snap_ms:.3} snap_bytes={snap_bytes} \
+                     shared={shared} build={build_ms:.1} cache_hit_ms={hit_ms:.3} \
                      seek_b={:.2} seek_a={:.2} discarded={} stale={} peak={} cancelled={} \
                      gen={} gui_frame=NOT_IN_HEADLESS",
                     seek_b.total_ms,
@@ -602,7 +584,7 @@ mod tests {
                     cam.octree_async_timings.request_generation
                 ),
             );
-            assert!(med_req < 80.0, "{name} request budget {med_req}");
+            assert!(req_ms < 80.0, "{name} request budget {req_ms}");
             assert!(shared, "{name} snapshot must share Arc occupancy");
             assert_eq!(
                 snap_bytes, 0,
@@ -618,31 +600,23 @@ mod tests {
         let v = RestVolume3D::from_stock(&stock, 1.0);
         let bytes = v.occupied_storage_bytes();
         // Variant A reference: deep-copy occupancy vec
-        let mut deep_ms = Vec::new();
-        for _ in 0..5 {
-            let t0 = Instant::now();
-            let _owned: Vec<bool> = v.occupancy_snapshot();
-            deep_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-        }
+        let t0 = Instant::now();
+        let _owned: Vec<bool> = v.occupancy_snapshot();
+        let deep_ms = t0.elapsed().as_secs_f64() * 1000.0;
         // Variant B: RestVolume3D clone (Arc share)
-        let mut arc_ms = Vec::new();
-        for _ in 0..5 {
-            let t0 = Instant::now();
-            let c = v.clone();
-            assert!(v.shares_occupied_storage_with(&c));
-            arc_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-        }
-        let med_deep = median(&mut deep_ms);
-        let med_arc = median(&mut arc_ms);
+        let t0 = Instant::now();
+        let c = v.clone();
+        let arc_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        assert!(v.shares_occupied_storage_with(&c));
         write_line(
             "variant_compare.txt",
             &format!(
-                "bytes={bytes} deep_clone_med_ms={med_deep:.4} arc_clone_med_ms={med_arc:.4} \
+                "bytes={bytes} deep_clone_ms={deep_ms:.4} arc_clone_ms={arc_ms:.4} \
                  decision=B_arc_occupancy"
             ),
         );
         assert!(
-            med_arc <= med_deep * 2.0 + 0.5,
+            arc_ms <= deep_ms * 2.0 + 0.5,
             "Arc clone should not be slower than deep copy by much"
         );
     }

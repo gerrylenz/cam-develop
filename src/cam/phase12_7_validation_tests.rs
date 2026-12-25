@@ -283,22 +283,18 @@ mod tests {
                 Some(0.5),
             );
             let rel = (sim_rem - ref0.removed_mm3).abs() / ref0.removed_mm3;
-            // Seek-like rebuild timings (5 runs)
-            let mut seek_ms = Vec::new();
-            for _ in 0..5 {
-                let mut vv = RestVolume3D::from_stock_ex(&stock, want, max_n);
-                let ts = Instant::now();
-                vv.apply_toolpath_append(&path, 0.5, r, axis, RemovalProfile::FlatEnd, flute);
-                seek_ms.push(ts.elapsed().as_secs_f64() * 1000.0);
-            }
-            let med_seek = median(&mut seek_ms);
+            // Seek-like rebuild timing
+            let mut vv = RestVolume3D::from_stock_ex(&stock, want, max_n);
+            let ts = Instant::now();
+            vv.apply_toolpath_append(&path, 0.5, r, axis, RemovalProfile::FlatEnd, flute);
+            let seek_ms = ts.elapsed().as_secs_f64() * 1000.0;
             write_line(
                 "axis_limit.txt",
                 &format!(
                     "max_n={max_n} req={want} actual={:.4}/{:.4}/{:.4} grid={}x{}x{} capped={} \
                      e_max={:.4} occ_bytes={} init_ms={init_ms:.2} carve_ms={carve_ms:.2} \
                      mesh_ms={mesh_ms:.2} verts={} oct_ms={oct_ms:.2} nodes={} \
-                     sim_mm3={sim_rem:.1} ref_mm3={:.1} rel={rel:.4} seek50_med={med_seek:.2} \
+                     sim_mm3={sim_rem:.1} ref_mm3={:.1} rel={rel:.4} seek50={seek_ms:.2} \
                      before={before} after={}",
                     info.actual_hx_mm,
                     info.actual_hy_mm,

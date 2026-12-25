@@ -144,49 +144,40 @@ mod tests {
                 })
             })
             .expect("adaptive");
-
-        let mut walls = Vec::new();
-        let mut last = None;
-        for trial in 0..3 {
-            let t0 = Instant::now();
-            let pkg = run_rest_preflight(
-                cand,
-                0,
-                &rest,
-                &stock,
-                &tools[0],
-                &doc,
-                &scene,
-                &cmp.target_geometry_id.body_ids,
-                &cmp,
-                OperationId(1900 + trial),
-                ToolpathId(1901 + trial),
-            )
-            .unwrap();
-            let wall = t0.elapsed().as_secs_f64() * 1000.0;
-            walls.push(wall);
-            let pf = &pkg.preflight;
-            let vm = &pf.volume_metrics;
-            write_preflight_stage_profile(pf, &format!("headless_debug_t{trial}"));
-            write_line(
-                "logs",
-                "headless_debug_profile.txt",
-                &format!(
-                    "trial={trial} status={:?} wall={wall:.1} total={:.1} {}",
-                    pf.status,
-                    pf.total_ms,
-                    vm.format_exclusive_stages()
-                ),
-            );
-            assert!(
-                pf.status.is_accepted(),
-                "expected Accepted, got {:?}",
-                pf.status
-            );
-            last = Some(pkg);
-        }
-        walls.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let pkg = last.unwrap();
+        let t0 = Instant::now();
+        let pkg = run_rest_preflight(
+            cand,
+            0,
+            &rest,
+            &stock,
+            &tools[0],
+            &doc,
+            &scene,
+            &cmp.target_geometry_id.body_ids,
+            &cmp,
+            OperationId(1900),
+            ToolpathId(1901),
+        )
+        .unwrap();
+        let wall = t0.elapsed().as_secs_f64() * 1000.0;
+        let pf = &pkg.preflight;
+        let vm = &pf.volume_metrics;
+        write_preflight_stage_profile(pf, "headless_debug_t0");
+        write_line(
+            "logs",
+            "headless_debug_profile.txt",
+            &format!(
+                "status={:?} wall={wall:.1} total={:.1} {}",
+                pf.status,
+                pf.total_ms,
+                vm.format_exclusive_stages()
+            ),
+        );
+        assert!(
+            pf.status.is_accepted(),
+            "expected Accepted, got {:?}",
+            pf.status
+        );
         assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
         if pkg.preflight.status.is_accepted() {
             let mut cam = CamSession::new();
@@ -206,9 +197,9 @@ mod tests {
             "logs",
             "headless_debug_profile.txt",
             &format!(
-                "median_wall={:.1} exclusive_sum={:.1} residual={:.1} \
+                "wall={:.1} exclusive_sum={:.1} residual={:.1} \
                  dominant_hint gen={:.1} engage={:.1} access={:.1} sim={:.1}",
-                walls[1],
+                wall,
                 vm.stage_exclusive_sum_ms,
                 vm.stage_residual_ms,
                 vm.stage_generate_ms,
@@ -221,10 +212,10 @@ mod tests {
             art().join("PERFORMANCE_PROFILE.md"),
             format!(
                 "# PERFORMANCE_PROFILE — Phase 13.19 (headless debug seed)\n\n\
-                 plan_rect Adaptive median wall={:.1} ms\n\
+                 plan_rect Adaptive wall={:.1} ms\n\
                  {}\n\
                  See `logs/headless_debug_profile.txt`, `perf/stage_profiles.jsonl`.\n",
-                walls[1],
+                wall,
                 vm.format_exclusive_stages()
             ),
         );

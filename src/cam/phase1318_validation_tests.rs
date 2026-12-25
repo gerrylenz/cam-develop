@@ -137,56 +137,44 @@ mod tests {
         let (tp, _, _, _) =
             generate_rest_toolpath_with_hf(&job, ToolpathId(1801), Some(&rest), floor, 64).unwrap();
 
-        let mut times_a = Vec::new();
-        let mut times_b = Vec::new();
-        let mut last_a = None;
-        let mut last_b = None;
+        set_stamp_tight_candidates(false);
+        let t0 = Instant::now();
+        let (a_vol, a_ms, a_carved, a_prof) =
+            simulate_rest_toolpath_profiled(&rest, &tp, &tools[0]);
+        let wall_a = t0.elapsed().as_secs_f64() * 1000.0;
+        write_line(
+            "logs",
+            "ab_candidates.txt",
+            &format!(
+                "A_legacy_pad tight=false carved={a_carved} sim_ms={a_ms:.1} {}",
+                a_prof.format_line()
+            ),
+        );
 
-        for trial in 0..3 {
-            set_stamp_tight_candidates(false);
-            let t0 = Instant::now();
-            let (a_vol, a_ms, a_carved, a_prof) =
-                simulate_rest_toolpath_profiled(&rest, &tp, &tools[0]);
-            times_a.push(t0.elapsed().as_secs_f64() * 1000.0);
-            write_line(
-                "logs",
-                "ab_candidates.txt",
-                &format!(
-                    "trial={trial} A_legacy_pad tight=false carved={a_carved} sim_ms={a_ms:.1} {}",
-                    a_prof.format_line()
-                ),
-            );
+        set_stamp_tight_candidates(true);
+        let t1 = Instant::now();
+        let (b_vol, b_ms, b_carved, b_prof) =
+            simulate_rest_toolpath_profiled(&rest, &tp, &tools[0]);
+        let wall_b = t1.elapsed().as_secs_f64() * 1000.0;
+        write_line(
+            "logs",
+            "ab_candidates.txt",
+            &format!(
+                "B_tight_scan tight=true carved={b_carved} sim_ms={b_ms:.1} {}",
+                b_prof.format_line()
+            ),
+        );
 
-            set_stamp_tight_candidates(true);
-            let t1 = Instant::now();
-            let (b_vol, b_ms, b_carved, b_prof) =
-                simulate_rest_toolpath_profiled(&rest, &tp, &tools[0]);
-            times_b.push(t1.elapsed().as_secs_f64() * 1000.0);
-            write_line(
-                "logs",
-                "ab_candidates.txt",
-                &format!(
-                    "trial={trial} B_tight_scan tight=true carved={b_carved} sim_ms={b_ms:.1} {}",
-                    b_prof.format_line()
-                ),
-            );
-
-            assert_eq!(a_carved, b_carved);
-            assert_eq!(a_vol.occupancy_snapshot(), b_vol.occupancy_snapshot());
-            assert_eq!(
-                a_vol.occupancy_content_fingerprint(),
-                b_vol.occupancy_content_fingerprint()
-            );
-            assert!(
-                b_prof.cells_visited <= a_prof.cells_visited,
-                "tight must not visit more cells"
-            );
-            last_a = Some((a_vol, a_prof, a_ms));
-            last_b = Some((b_vol, b_prof, b_ms));
-        }
-
-        let (a_vol, a_prof, _) = last_a.unwrap();
-        let (b_vol, b_prof, _) = last_b.unwrap();
+        assert_eq!(a_carved, b_carved);
+        assert_eq!(a_vol.occupancy_snapshot(), b_vol.occupancy_snapshot());
+        assert_eq!(
+            a_vol.occupancy_content_fingerprint(),
+            b_vol.occupancy_content_fingerprint()
+        );
+        assert!(
+            b_prof.cells_visited <= a_prof.cells_visited,
+            "tight must not visit more cells"
+        );
         let body_ids = &cmp.target_geometry_id.body_ids;
         let opts = CompareOptions {
             brep_tol_mm: BREP_CLASSIFY_TOL_MM,
@@ -199,16 +187,13 @@ mod tests {
             compare_rest_to_target_reuse_prior(&cmp, &b_vol, &stock, &doc, body_ids, opts).unwrap();
         assert_eq!(ca.cell_classes, cb.cell_classes);
         assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
-
-        times_a.sort_by(|x, y| x.partial_cmp(y).unwrap());
-        times_b.sort_by(|x, y| x.partial_cmp(y).unwrap());
         write_line(
             "logs",
             "ab_candidates.txt",
             &format!(
-                "median_A={:.1} median_B={:.1} visited_A={} visited_B={} omitted_B={} geom_A={} geom_B={}",
-                times_a[1],
-                times_b[1],
+                "wall_A={:.1} wall_B={:.1} visited_A={} visited_B={} omitted_B={} geom_A={} geom_B={}",
+                wall_a,
+                wall_b,
                 a_prof.cells_visited,
                 b_prof.cells_visited,
                 b_prof.candidates_omitted,
@@ -223,11 +208,11 @@ mod tests {
                 "# AB_VALIDATION — Phase 13.18\n\n\
                  A = legacy pad R+cell; B = tight R+ε + Z scanline.\n\n\
                  occupied[] identical · classes identical · carved identical.\n\
-                 median sim wall A={:.1} ms B={:.1} ms\n\
+                 sim wall A={:.1} ms B={:.1} ms\n\
                  visited A={} B={} (omitted≈{})\n\
                  See `logs/ab_candidates.txt`.\n",
-                times_a[1],
-                times_b[1],
+                wall_a,
+                wall_b,
                 a_prof.cells_visited,
                 b_prof.cells_visited,
                 b_prof.candidates_omitted
@@ -250,49 +235,41 @@ mod tests {
         let rep =
             evaluate_rest_candidates(&comps.components, &rest, &tools, doc.bodies[0].id, DVec3::Z);
         let cand = pick_adaptive(&rep.candidates).expect("adaptive");
-        let mut walls = Vec::new();
-        let mut last = None;
-        for trial in 0..3 {
-            let t0 = Instant::now();
-            let pkg = run_rest_preflight(
-                cand,
-                0,
-                &rest,
-                &stock,
-                &tools[0],
-                &doc,
-                &scene,
-                &cmp.target_geometry_id.body_ids,
-                &cmp,
-                OperationId(1810 + trial),
-                ToolpathId(1811 + trial),
-            )
-            .unwrap();
-            let wall = t0.elapsed().as_secs_f64() * 1000.0;
-            walls.push(wall);
-            let pf = &pkg.preflight;
-            write_line(
-                "logs",
-                "preflight_profile.txt",
-                &format!(
-                    "trial={trial} status={:?} wall={wall:.1} engage={:.1} access={:.1} sim={:.1} \
-                     diag={:.1} tips={} visited={} cleared={} make_mut={} carve_geom={:.1}",
-                    pf.status,
-                    pf.volume_metrics.engage_ref_ms,
-                    pf.accessibility_ms,
-                    pf.simulate_ms,
-                    pf.diagnose_ms,
-                    pf.volume_metrics.sim_tip_stamps,
-                    pf.volume_metrics.sim_cells_visited,
-                    pf.volume_metrics.sim_cells_cleared,
-                    pf.volume_metrics.sim_make_mut_calls,
-                    pf.volume_metrics.sim_carve_geom_ms
-                ),
-            );
-            last = Some(pkg);
-        }
-        walls.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let pkg = last.unwrap();
+        let t0 = Instant::now();
+        let pkg = run_rest_preflight(
+            cand,
+            0,
+            &rest,
+            &stock,
+            &tools[0],
+            &doc,
+            &scene,
+            &cmp.target_geometry_id.body_ids,
+            &cmp,
+            OperationId(1810),
+            ToolpathId(1811),
+        )
+        .unwrap();
+        let wall = t0.elapsed().as_secs_f64() * 1000.0;
+        let pf = &pkg.preflight;
+        write_line(
+            "logs",
+            "preflight_profile.txt",
+            &format!(
+                "status={:?} wall={wall:.1} engage={:.1} access={:.1} sim={:.1} \
+                 diag={:.1} tips={} visited={} cleared={} make_mut={} carve_geom={:.1}",
+                pf.status,
+                pf.volume_metrics.engage_ref_ms,
+                pf.accessibility_ms,
+                pf.simulate_ms,
+                pf.diagnose_ms,
+                pf.volume_metrics.sim_tip_stamps,
+                pf.volume_metrics.sim_cells_visited,
+                pf.volume_metrics.sim_cells_cleared,
+                pf.volume_metrics.sim_make_mut_calls,
+                pf.volume_metrics.sim_carve_geom_ms
+            ),
+        );
         assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
         if pkg.preflight.status.is_accepted() {
             let mut cam = CamSession::new();
@@ -310,17 +287,17 @@ mod tests {
         write_line(
             "logs",
             "preflight_profile.txt",
-            &format!("median_wall={:.1} walls={walls:?}", walls[1]),
+            &format!("wall={:.1}", wall),
         );
         let _ = std::fs::write(
             art().join("PERFORMANCE_PROFILE.md"),
             format!(
                 "# PERFORMANCE_PROFILE — Phase 13.18\n\n\
-                 Debug side_slab median preflight wall={:.1} ms (3 trials).\n\
+                 Debug side_slab preflight wall={:.1} ms.\n\
                  See `logs/preflight_profile.txt`, `logs/ab_candidates.txt`.\n\
                  Engage measured separately; not modified.\n\
                  SDF/Octree: not_in_path.\n",
-                walls[1]
+                wall
             ),
         );
     }

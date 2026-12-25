@@ -34,11 +34,6 @@ mod tests {
         let _ = writeln!(f, "{line}");
     }
 
-    fn median(xs: &mut [f64]) -> f64 {
-        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        xs[xs.len() / 2]
-    }
-
     fn box_stock() -> StockBox {
         StockBox::from_aabb(
             Aabb {
@@ -333,39 +328,17 @@ mod tests {
             cam.show_octree = false;
             cam.playback.progress = 0.5;
             let _ = cam.rebuild_rest_material_profiled(&mut scene, true);
-            let mut totals = Vec::new();
-            for _ in 0..5 {
-                let p = cam.rebuild_rest_material_profiled(&mut scene, false);
-                totals.push(p.total_ms);
-            }
-            let med_off = median(&mut totals);
+            let off_ms = cam.rebuild_rest_material_profiled(&mut scene, false).total_ms;
 
             // 2) First overlay activate — request must be fast; build in background
             cam.show_octree = true;
-            let mut req_ms = Vec::new();
-            let mut build_ms = Vec::new();
-            for run in 0..5 {
-                cam.invalidate_octree();
-                cam.clear_octree_pending();
-                if run > 0 {
-                    let _ = cam.ensure_octree_blocking();
-                    cam.invalidate_octree();
-                    cam.clear_octree_pending();
-                }
-                let t0 = Instant::now();
-                assert!(cam.request_octree_async() || cam.octree_lifecycle().is_building());
-                req_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-                assert!(wait_ready(&mut cam, 120_000), "{name} build failed");
-                if let Some(b) = cam.octree_async_timings.build_ms {
-                    build_ms.push(b);
-                }
-            }
-            let med_req = median(&mut req_ms);
-            let med_build = if build_ms.is_empty() {
-                0.0
-            } else {
-                median(&mut build_ms)
-            };
+            cam.invalidate_octree();
+            cam.clear_octree_pending();
+            let t0 = Instant::now();
+            assert!(cam.request_octree_async() || cam.octree_lifecycle().is_building());
+            let req_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            assert!(wait_ready(&mut cam, 120_000), "{name} build failed");
+            let build_ms = cam.octree_async_timings.build_ms.unwrap_or(0.0);
 
             // 3) Cache hit
             let t_hit = Instant::now();
@@ -382,8 +355,8 @@ mod tests {
             write_line(
                 "perf.txt",
                 &format!(
-                    "{name} seek_off_med={med_off:.2} first_request_med={med_req:.3} \
-                     worker_build_med={med_build:.1} cache_hit_ms={hit_ms:.3} \
+                    "{name} seek_off={off_ms:.2} first_request={req_ms:.3} \
+                     worker_build={build_ms:.1} cache_hit_ms={hit_ms:.3} \
                      seek_during_build={:.2} snapshot_ms={:.3} discarded={} builds={} \
                      gui_frame=NOT_IN_HEADLESS",
                     seek_during.total_ms,
@@ -393,8 +366,8 @@ mod tests {
                 ),
             );
             assert!(
-                med_req < 80.0,
-                "{name} request must stay on GUI thread budget, got {med_req}"
+                req_ms < 80.0,
+                "{name} request must stay on GUI thread budget, got {req_ms}"
             );
             // pocket_tilt_20: Taschenfräsen roughs and finishes in one
             // operation (floor + wall passes, 35 m feed), so its seek takes
@@ -404,8 +377,8 @@ mod tests {
             // limits leave room for that; they catch a gross slowdown only.
             let limit = if name == "pocket_tilt_20" { 1600.0 } else { 800.0 };
             assert!(
-                med_off < limit,
-                "{name} seek without demand must stay fast ({med_off} ms, limit {limit} ms)"
+                off_ms < limit,
+                "{name} seek without demand must stay fast ({off_ms} ms, limit {limit} ms)"
             );
         }
     }

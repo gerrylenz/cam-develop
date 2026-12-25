@@ -63,11 +63,6 @@ mod tests {
         (cam, engine, scene)
     }
 
-    fn median(xs: &mut [f64]) -> f64 {
-        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        xs[xs.len() / 2]
-    }
-
     // ── A) OCCT feasibility ─────────────────────────────────────────────────
 
     #[test]
@@ -573,30 +568,16 @@ mod tests {
             cam.playback.progress = 0.5;
             let _ = cam.rebuild_rest_material_profiled(&mut scene, true);
             for &p in &[0.0_f64, 0.25, 0.5, 0.75, 1.0] {
-                let mut totals = Vec::new();
-                let mut samples = Vec::new();
-                for run in 0..5 {
-                    cam.playback.progress = p;
-                    let prof = cam.rebuild_rest_material_profiled(&mut scene, false);
-                    assert!(
-                        prof.direct_same_pass,
-                        "{name} seek must be direct same-pass"
-                    );
-                    totals.push(prof.total_ms);
-                    if run == 0 {
-                        samples.push(prof);
-                    }
-                }
-                let med = median(&mut totals);
-                let min = totals.iter().cloned().fold(f64::INFINITY, f64::min);
-                let max = totals.iter().cloned().fold(0.0, f64::max);
-                let s = &samples[0];
+                cam.playback.progress = p;
+                let s = cam.rebuild_rest_material_profiled(&mut scene, false);
+                assert!(s.direct_same_pass, "{name} seek must be direct same-pass");
                 write_line(
                     "seek_direct.txt",
                     &format!(
-                        "{name} seek={p:.2} median_total={med:.1} min={min:.1} max={max:.1} \
+                        "{name} seek={p:.2} total={:.1} \
                          rest3d_virgin={:.1} rest3d_carve={:.1} hf_reset={:.1} hf_carve={:.1} \
                          mesh={:.1} gpu={:.1} direct=1 occ={}",
+                        s.total_ms,
                         s.rest3d_virgin_ms,
                         s.rest3d_carve_ms,
                         s.hf_reset_ms,

@@ -47,13 +47,6 @@ mod tests {
         )
     }
 
-    fn median_p95(v: &mut [f64]) -> (f64, f64) {
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let med = v[v.len() / 2];
-        let p95 = v[((v.len() as f64) * 0.95).floor() as usize].min(*v.last().unwrap());
-        (med, p95)
-    }
-
     fn cases() -> Vec<(&'static str, RestVolume3D)> {
         vec![
             ("full", RestVolume3D::from_stock(&box_stock(), 1.25)),
@@ -159,74 +152,38 @@ mod tests {
 
     /// Scenario A (octree ready) vs B (octree rebuild) + uniform reference.
     #[test]
-    fn phase116_release_scenarios_median_p95() {
-        const WARMUP: usize = 5;
-        const RUNS: usize = 30;
+    fn phase116_release_scenarios_report() {
         let mut rows = Vec::new();
 
         set_tjunction_naive_mode(false);
 
         for (name, vol) in cases() {
             // Octree alone
-            let mut oct_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let _ = AdaptiveOctree::from_rest_volume3d(&vol, 5);
-            }
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let _ = AdaptiveOctree::from_rest_volume3d(&vol, 5);
-                oct_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
+            let t0 = Instant::now();
+            let _ = AdaptiveOctree::from_rest_volume3d(&vol, 5);
+            let oct_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
             let tree = AdaptiveOctree::from_rest_volume3d(&vol, 5);
 
             // Uniform
-            let mut uni_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let _ = vol.to_render_mesh(MeshId(1));
-            }
-            let mut uni_tris = 0usize;
-            let mut uni_bytes = 0usize;
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let u = vol.to_render_mesh(MeshId(1));
-                uni_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-                uni_tris = u.indices.len() / 3;
-                uni_bytes = u.vertices.len() * 24 + u.indices.len() * 4;
-            }
+            let t0 = Instant::now();
+            let u = vol.to_render_mesh(MeshId(1));
+            let uni_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let uni_tris = u.indices.len() / 3;
+            let uni_bytes = u.vertices.len() * 24 + u.indices.len() * 4;
 
             // Scenario A: adaptive with existing octree
-            let mut ada_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let _ = to_adaptive_render_mesh_ex(&vol, &tree, MeshId(2), false);
-            }
-            let mut ada_tris = 0usize;
-            let mut ada_bytes = 0usize;
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let (a, m) = to_adaptive_render_mesh_ex(&vol, &tree, MeshId(2), false);
-                ada_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-                ada_tris = a.indices.len() / 3;
-                ada_bytes = m.approx_bytes;
-            }
+            let t0 = Instant::now();
+            let (a, m) = to_adaptive_render_mesh_ex(&vol, &tree, MeshId(2), false);
+            let ada_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let ada_tris = a.indices.len() / 3;
+            let ada_bytes = m.approx_bytes;
 
             // Scenario B: octree rebuild + adaptive
-            let mut both_ms = Vec::new();
-            for _ in 0..WARMUP {
-                let t = AdaptiveOctree::from_rest_volume3d(&vol, 5);
-                let _ = to_adaptive_render_mesh_ex(&vol, &t, MeshId(3), false);
-            }
-            for _ in 0..RUNS {
-                let t0 = Instant::now();
-                let t = AdaptiveOctree::from_rest_volume3d(&vol, 5);
-                let _ = to_adaptive_render_mesh_ex(&vol, &t, MeshId(3), false);
-                both_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-            }
-
-            let (o_med, o_p95) = median_p95(&mut oct_ms);
-            let (u_med, u_p95) = median_p95(&mut uni_ms);
-            let (a_med, a_p95) = median_p95(&mut ada_ms);
-            let (b_med, b_p95) = median_p95(&mut both_ms);
+            let t0 = Instant::now();
+            let t = AdaptiveOctree::from_rest_volume3d(&vol, 5);
+            let _ = to_adaptive_render_mesh_ex(&vol, &t, MeshId(3), false);
+            let both_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
             // Phase 11.5 baseline adaptive medians (scenario A)
             let base_ada: f64 = match name {
@@ -238,24 +195,24 @@ mod tests {
             };
 
             rows.push(format!(
-                "{name} oct_med={o_med:.3} oct_p95={o_p95:.3} \
-                 uni_med={u_med:.3} uni_p95={u_p95:.3} \
-                 ada_A_med={a_med:.3} ada_A_p95={a_p95:.3} \
-                 oct_plus_ada_B_med={b_med:.3} oct_plus_ada_B_p95={b_p95:.3} \
+                "{name} oct_ms={oct_ms:.3} \
+                 uni_ms={uni_ms:.3} \
+                 ada_A_ms={ada_ms:.3} \
+                 oct_plus_ada_B_ms={both_ms:.3} \
                  uni_tris={uni_tris} ada_tris={ada_tris} \
                  uni_bytes={uni_bytes} ada_bytes={ada_bytes} \
                  phase115_ada_baseline={base_ada:.3} \
                  ada_A_vs_baseline_ratio={:.3} \
                  ada_A_slower_than_uni={}",
-                a_med / base_ada.max(1e-9_f64),
-                a_med > u_med
+                ada_ms / base_ada.max(1e-9_f64),
+                ada_ms > uni_ms
             ));
         }
 
         write_report(
             "scenarios.txt",
             &format!(
-                "warmup={WARMUP} runs={RUNS} profile=release tj=rail_index\n\
+                "runs=1 profile=release tj=rail_index\n\
                  baseline_phase115_ada_medians: full=1.812 flat=2.387 ball=2.769 thin=0.214\n\
                  {}\n\
                  NOTE=scenario_A=ada_with_existing_octree; scenario_B=octree_rebuild+ada; \
