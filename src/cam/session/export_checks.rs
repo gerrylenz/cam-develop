@@ -611,7 +611,7 @@ impl CamSession {
                 top = top.max(frame.local_from_world(p).z);
             }
         }
-        let safe = ((top + crate::cam::linuxcnc_post::APPROACH_CLEARANCE_MM) * 1e4).ceil() / 1e4;
+        let safe = crate::geometry::portable::round_up_to(top + crate::cam::linuxcnc_post::APPROACH_CLEARANCE_MM, 4);
         // Same id: the same earlier operations count as done.
         let down = Toolpath::new(
             path.id,

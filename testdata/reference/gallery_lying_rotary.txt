@@ -58,4 +58,4 @@ Drilling | Bohrung Ø6.000 Durchgang (unter Senkstufe Ø14.0×3.0) | A -90.0 | F
 PocketMilling | Senkstufe Ø14.0×3.0 (Flachsenkung über Ø6.0) | A -90.0 | Feasible
   path: 6406 points, 1227.7 mm, c011a3a18f3f504c
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
-program: released, 75669 lines, f671098e3b5ccd0d
+program: released, 75669 lines, c3af36b1dc1e57fd

@@ -3170,7 +3170,7 @@ fn simultaneous_safe_z(state: &AppState, prep: &crate::cam::export_fidelity::Pre
     let axis_z = base.world_to_wcs(w.point).z;
     let first = prep.wcs_points().first().ok_or(t!("session.export_empty_path"))?.position.z;
     let top = (axis_z + reach).max(first);
-    Ok(((top + crate::cam::linuxcnc_post::APPROACH_CLEARANCE_MM) * 1e4).ceil() / 1e4)
+    Ok(crate::geometry::portable::round_up_to(top + crate::cam::linuxcnc_post::APPROACH_CLEARANCE_MM, 4))
 }
 
 /// The checks cover one tool: every T word of the path must belong
