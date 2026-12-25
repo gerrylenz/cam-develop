@@ -496,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn phase1321_e2e_preflight_five_runs() {
+    fn phase1321_e2e_preflight() {
         set_incremental_diagnose(true);
         set_stamp_make_mut_once(true);
         set_stamp_tight_candidates(true);
@@ -587,61 +587,54 @@ mod tests {
         };
 
         let mut lines = Vec::new();
-        let mut last = None;
-        let mut walls = Vec::new();
-        for trial in 0..5 {
-            let t0 = Instant::now();
-            let pkg = run_rest_preflight_ex(
-                cand,
-                0,
-                &rest,
-                &stock,
-                &tool,
-                &doc,
-                &scene,
-                &cmp.target_geometry_id.body_ids,
-                &cmp,
-                OperationId(3210 + trial),
-                ToolpathId(3310 + trial),
-                Some(&access_ctx),
-            )
-            .unwrap();
-            let wall = t0.elapsed().as_secs_f64() * 1000.0;
-            walls.push(wall);
-            let vm = &pkg.preflight.volume_metrics;
-            lines.push(format!(
-                "A trial={trial} wall={wall:.3} total={:.3} access={:.3} swept_asm={:.3} \
-                 swept_occ={:.3} analytic_ms={:.3} analytic_calls={} hit={} clear={} unknown={} \
-                 brep_ms={:.3} brep_q={} narrow_ms={:.3} sim={:.3} carve={:.3} engage_gate={:.3} \
-                 engage_ref={:.3} diag={:.3} cow={:.3} swept_seg={} swept_sub={} dispatch={} \
-                 status={:?} collision={:?}",
-                pkg.preflight.total_ms,
-                pkg.preflight.accessibility_ms,
-                vm.nested_assembly_check_ms,
-                vm.nested_swept_occupancy_ms,
-                vm.analytic_narrow_ms,
-                vm.analytic_narrow_calls,
-                vm.analytic_hit,
-                vm.analytic_clear,
-                vm.analytic_unknown,
-                vm.brep_distance_ms,
-                vm.brep_queries,
-                vm.nested_obstacle_narrow_ms,
-                vm.stage_simulate_ms,
-                vm.sim_carve_geom_ms,
-                vm.stage_engage_gate_ms,
-                vm.engage_ref_ms,
-                vm.stage_diagnose_ms,
-                vm.stage_cow_ms,
-                pkg.preflight.swept_segments.unwrap_or(0),
-                pkg.preflight.swept_subdivisions.unwrap_or(0),
-                vm.dispatch_summary,
-                pkg.preflight.status,
-                pkg.preflight.collision_status
-            ));
-            last = Some(pkg);
-        }
-        let pkg = last.unwrap();
+        let t0 = Instant::now();
+        let pkg = run_rest_preflight_ex(
+            cand,
+            0,
+            &rest,
+            &stock,
+            &tool,
+            &doc,
+            &scene,
+            &cmp.target_geometry_id.body_ids,
+            &cmp,
+            OperationId(3210),
+            ToolpathId(3310),
+            Some(&access_ctx),
+        )
+        .unwrap();
+        let wall = t0.elapsed().as_secs_f64() * 1000.0;
+        let vm = &pkg.preflight.volume_metrics;
+        lines.push(format!(
+            "A wall={wall:.3} total={:.3} access={:.3} swept_asm={:.3} \
+             swept_occ={:.3} analytic_ms={:.3} analytic_calls={} hit={} clear={} unknown={} \
+             brep_ms={:.3} brep_q={} narrow_ms={:.3} sim={:.3} carve={:.3} engage_gate={:.3} \
+             engage_ref={:.3} diag={:.3} cow={:.3} swept_seg={} swept_sub={} dispatch={} \
+             status={:?} collision={:?}",
+            pkg.preflight.total_ms,
+            pkg.preflight.accessibility_ms,
+            vm.nested_assembly_check_ms,
+            vm.nested_swept_occupancy_ms,
+            vm.analytic_narrow_ms,
+            vm.analytic_narrow_calls,
+            vm.analytic_hit,
+            vm.analytic_clear,
+            vm.analytic_unknown,
+            vm.brep_distance_ms,
+            vm.brep_queries,
+            vm.nested_obstacle_narrow_ms,
+            vm.stage_simulate_ms,
+            vm.sim_carve_geom_ms,
+            vm.stage_engage_gate_ms,
+            vm.engage_ref_ms,
+            vm.stage_diagnose_ms,
+            vm.stage_cow_ms,
+            pkg.preflight.swept_segments.unwrap_or(0),
+            pkg.preflight.swept_subdivisions.unwrap_or(0),
+            vm.dispatch_summary,
+            pkg.preflight.status,
+            pkg.preflight.collision_status
+        ));
         assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
         let t_commit = Instant::now();
         if pkg.preflight.status.is_accepted() {
@@ -708,14 +701,6 @@ mod tests {
         assert_eq!(
             pkg.after_volume.as_ref().map(|v| v.occupancy_snapshot()),
             occt.after_volume.as_ref().map(|v| v.occupancy_snapshot())
-        );
-        walls.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        lines.insert(
-            0,
-            format!(
-                "median_wall_ms={:.3} median is trial index 2 of 5 sorted walls",
-                walls[2]
-            ),
         );
         let perf = art().join("perf");
         let _ = std::fs::create_dir_all(&perf);

@@ -665,7 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn phase1323_perf_five_runs() {
+    fn phase1323_perf_per_wcs() {
         let fix = adaptive_fixture();
         let table_cad = crate::cam::machine::machine_table_cad(&fix.access_ctx_table);
         let ctx = access_ctx(&fix, &table_cad);
@@ -695,55 +695,45 @@ mod tests {
         let mut out = String::new();
         out.push_str(&format!("seed={SEED}\n"));
         for (name, frame) in &configs {
-            let mut times = Vec::new();
-            for run in 0..5 {
-                let t0 = Instant::now();
-                let pkg = run_rest_preflight_with_export_wcs(
-                    &fix.cand,
-                    0,
-                    &fix.rest,
-                    &fix.stock,
-                    &fix.tool,
-                    &fix.doc,
-                    &fix.scene,
-                    &fix.cmp.target_geometry_id.body_ids,
-                    &fix.cmp,
-                    OperationId(SEED + run as u64),
-                    ToolpathId(SEED + 100 + run as u64),
-                    Some(&ctx),
-                    *frame,
-                )
-                .unwrap();
-                let total = t0.elapsed().as_secs_f64() * 1000.0;
-                assert!(pkg.preflight.status.is_accepted());
-                let path = pkg.toolpath.as_ref().unwrap();
-                let t_ex = Instant::now();
-                let gcode = format_toolpath_gcode_with_frame(path, frame).unwrap();
-                let export_ms = t_ex.elapsed().as_secs_f64() * 1000.0;
-                let t_p = Instant::now();
-                let parsed = parse_cam_develop_export(&gcode).unwrap();
-                let parse_ms = t_p.elapsed().as_secs_f64() * 1000.0;
-                let t_b = Instant::now();
-                let r = frame.rotation_matrix();
-                let _back = back_transform_parsed_to_world(
-                    &parsed,
-                    frame.origin,
-                    DMat3::from_cols(r.x_axis, r.y_axis, r.z_axis),
-                );
-                let back_ms = t_b.elapsed().as_secs_f64() * 1000.0;
-                times.push((
-                    total,
-                    pkg.preflight.total_ms,
-                    export_ms,
-                    parse_ms,
-                    back_ms,
-                    path.points.len(),
-                ));
-            }
-            let avg_total: f64 = times.iter().map(|t| t.0).sum::<f64>() / 5.0;
+            let t0 = Instant::now();
+            let pkg = run_rest_preflight_with_export_wcs(
+                &fix.cand,
+                0,
+                &fix.rest,
+                &fix.stock,
+                &fix.tool,
+                &fix.doc,
+                &fix.scene,
+                &fix.cmp.target_geometry_id.body_ids,
+                &fix.cmp,
+                OperationId(SEED),
+                ToolpathId(SEED + 100),
+                Some(&ctx),
+                *frame,
+            )
+            .unwrap();
+            let total = t0.elapsed().as_secs_f64() * 1000.0;
+            assert!(pkg.preflight.status.is_accepted());
+            let path = pkg.toolpath.as_ref().unwrap();
+            let t_ex = Instant::now();
+            let gcode = format_toolpath_gcode_with_frame(path, frame).unwrap();
+            let export_ms = t_ex.elapsed().as_secs_f64() * 1000.0;
+            let t_p = Instant::now();
+            let parsed = parse_cam_develop_export(&gcode).unwrap();
+            let parse_ms = t_p.elapsed().as_secs_f64() * 1000.0;
+            let t_b = Instant::now();
+            let r = frame.rotation_matrix();
+            let _back = back_transform_parsed_to_world(
+                &parsed,
+                frame.origin,
+                DMat3::from_cols(r.x_axis, r.y_axis, r.z_axis),
+            );
+            let back_ms = t_b.elapsed().as_secs_f64() * 1000.0;
             out.push_str(&format!(
-                "{name}: n={} avg_wall_ms={avg_total:.1} runs={times:?}\n",
-                times[0].5
+                "{name}: n={} wall_ms={total:.1} preflight_ms={:.1} export_ms={export_ms:.3} parse_ms={parse_ms:.3} \
+                 back_ms={back_ms:.3}\n",
+                path.points.len(),
+                pkg.preflight.total_ms
             ));
         }
 

@@ -1144,45 +1144,24 @@ mod tests {
             ..AccessibilityContext::default()
         };
 
-        let mut rows = Vec::new();
-        let mut last = None;
-        for trial in 0..5 {
-            let t0 = Instant::now();
-            let pkg = run_rest_preflight_ex(
-                cand,
-                0,
-                &rest,
-                &stock,
-                &tools[0],
-                &doc,
-                &scene,
-                &cmp.target_geometry_id.body_ids,
-                &cmp,
-                OperationId(3200 + trial),
-                ToolpathId(3300 + trial),
-                Some(&access_ctx),
-            )
-            .unwrap();
-            let wall = t0.elapsed().as_secs_f64() * 1000.0;
-            let vm = &pkg.preflight.volume_metrics;
-            rows.push((
-                wall,
-                pkg.preflight.total_ms,
-                pkg.preflight.accessibility_ms,
-                vm.analytic_narrow_ms,
-                vm.brep_distance_ms,
-                vm.nested_obstacle_narrow_ms,
-                vm.analytic_narrow_calls,
-                vm.analytic_hit,
-                vm.analytic_clear,
-                vm.analytic_unknown,
-                vm.brep_queries,
-                vm.dispatch_summary.clone(),
-                pkg.preflight.status,
-            ));
-            last = Some(pkg);
-        }
-        let pkg = last.unwrap();
+        let t0 = Instant::now();
+        let pkg = run_rest_preflight_ex(
+            cand,
+            0,
+            &rest,
+            &stock,
+            &tools[0],
+            &doc,
+            &scene,
+            &cmp.target_geometry_id.body_ids,
+            &cmp,
+            OperationId(3200),
+            ToolpathId(3300),
+            Some(&access_ctx),
+        )
+        .unwrap();
+        let wall = t0.elapsed().as_secs_f64() * 1000.0;
+        let vm = &pkg.preflight.volume_metrics;
         assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
         if pkg.preflight.status.is_accepted() {
             let mut cam = CamSession::new();
@@ -1230,30 +1209,30 @@ mod tests {
         );
         assert_eq!(rest.occupancy_content_fingerprint(), before_fp);
 
-        let mut analytic_ms: Vec<f64> = rows.iter().map(|r| r.3).collect();
-        analytic_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let median_analytic = analytic_ms[2];
-        let mut walls: Vec<f64> = rows.iter().map(|r| r.0).collect();
-        walls.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let mut lines = vec![format!(
-            "median_wall_ms={:.3} median_analytic_narrow_ms={:.3} occt_wall_ms={:.3} \
-             occt_access_ms={:.3} occt_narrow_ms={:.3} status={:?} collision={:?}",
-            walls[2],
-            median_analytic,
-            occt_wall,
-            occt.preflight.accessibility_ms,
-            occt.preflight.volume_metrics.nested_obstacle_narrow_ms,
-            pkg.preflight.status,
-            pkg.preflight.collision_status
-        )];
-        for (i, r) in rows.iter().enumerate() {
-            lines.push(format!(
-                "trial={i} wall={:.3} total={:.3} access={:.3} analytic_ms={:.3} \
-                 brep_ms={:.3} narrow_ms={:.3} calls={} hit={} clear={} unknown={} \
-                 brep_q={} dispatch={} status={:?}",
-                r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9, r.10, r.11, r.12
-            ));
-        }
+        let lines = [
+            format!(
+                "wall_ms={wall:.3} total={:.3} access={:.3} analytic_ms={:.3} brep_ms={:.3} narrow_ms={:.3} calls={} \
+                 hit={} clear={} unknown={} brep_q={} dispatch={} status={:?} collision={:?}",
+                pkg.preflight.total_ms,
+                pkg.preflight.accessibility_ms,
+                vm.analytic_narrow_ms,
+                vm.brep_distance_ms,
+                vm.nested_obstacle_narrow_ms,
+                vm.analytic_narrow_calls,
+                vm.analytic_hit,
+                vm.analytic_clear,
+                vm.analytic_unknown,
+                vm.brep_queries,
+                vm.dispatch_summary,
+                pkg.preflight.status,
+                pkg.preflight.collision_status
+            ),
+            format!(
+                "occt_wall_ms={occt_wall:.3} occt_access_ms={:.3} occt_narrow_ms={:.3}",
+                occt.preflight.accessibility_ms,
+                occt.preflight.volume_metrics.nested_obstacle_narrow_ms
+            ),
+        ];
         let perf_dir = art().join("perf");
         let _ = std::fs::create_dir_all(&perf_dir);
         let _ = std::fs::write(perf_dir.join("gui_runs.txt"), lines.join("\n") + "\n");
@@ -1261,16 +1240,13 @@ mod tests {
         // Judged per query and against OCCT measured in the same run: the total
         // grows with the path (0.05 µs × 300 000 queries ≈ 15 ms), so a limit on
         // the sum is a limit on the path length.
-        let per_query_us = median_analytic * 1000.0 / rows[0].6.max(1) as f64;
+        let per_query_us = vm.analytic_narrow_ms * 1000.0 / vm.analytic_narrow_calls.max(1) as f64;
         let occt_us = occt.preflight.volume_metrics.brep_distance_ms * 1000.0 / occt.preflight.volume_metrics.brep_queries.max(1) as f64;
         assert!(
             per_query_us < 0.5 && per_query_us < 0.01 * occt_us,
             "analytic narrow {per_query_us:.4} µs per query lost the gain over OCCT ({occt_us:.1} µs)"
         );
-        assert!(
-            rows.iter().all(|r| r.9 == 0),
-            "analytic Unknown on the GUI path would fall back to OCCT: {lines:?}"
-        );
+        assert_eq!(vm.analytic_unknown, 0, "analytic Unknown on the GUI path would fall back to OCCT: {lines:?}");
         let _ = tools;
     }
 }

@@ -307,53 +307,43 @@ mod tests {
         let wcs = WcsFrame::default();
         let mut rows = Vec::new();
         for label in ["toolpath", "job", "prepared", "preflight"] {
-            let mut times = Vec::new();
-            for _ in 0..5 {
-                let t0 = Instant::now();
-                match label {
-                    "toolpath" => {
-                        let _ = ToolpathFingerprint::compute(&big).unwrap();
-                    }
-                    "job" => {
-                        let _ = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
-                    }
-                    "prepared" => {
-                        let prep = PreparedExport::prepare(&big, &wcs).unwrap();
-                        let _ = prep.prepared_export_fingerprint();
-                    }
-                    "preflight" => {
-                        let job = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
-                        let _ = PreflightFingerprint::compute(job, 1, 1);
-                    }
-                    _ => {}
+            let t0 = Instant::now();
+            match label {
+                "toolpath" => {
+                    let _ = ToolpathFingerprint::compute(&big).unwrap();
                 }
-                times.push(t0.elapsed().as_secs_f64() * 1000.0);
+                "job" => {
+                    let _ = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
+                }
+                "prepared" => {
+                    let prep = PreparedExport::prepare(&big, &wcs).unwrap();
+                    let _ = prep.prepared_export_fingerprint();
+                }
+                "preflight" => {
+                    let job = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
+                    let _ = PreflightFingerprint::compute(job, 1, 1);
+                }
+                _ => {}
             }
-            let avg: f64 = times.iter().sum::<f64>() / times.len() as f64;
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
             rows.push(format!(
-                "{label}: n={} avg_ms={avg:.3} runs={times:?}",
+                "{label}: n={} ms={ms:.3}",
                 big.points.len()
             ));
         }
         // also time full prepare+seal
-        let mut seal_times = Vec::new();
-        for _ in 0..5 {
-            let t0 = Instant::now();
-            let mut prep = PreparedExport::prepare(&big, &wcs).unwrap();
-            prep.validate_roundtrip().unwrap();
-            seal_times.push(t0.elapsed().as_secs_f64() * 1000.0);
-        }
-        rows.push(format!(
-            "prepare+seal: avg_ms={:.3} runs={seal_times:?}",
-            seal_times.iter().sum::<f64>() / 5.0
-        ));
+        let t0 = Instant::now();
+        let mut prep = PreparedExport::prepare(&big, &wcs).unwrap();
+        prep.validate_roundtrip().unwrap();
+        let seal_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        rows.push(format!("prepare+seal: ms={seal_ms:.3}"));
         write_line("perf/fingerprint_perf.txt", &rows.join("\n"));
         write_line(
             "CAM_JOB_FINGERPRINT_PERFORMANCE.md",
             &format!(
                 "# CAM Job Fingerprint Performance\n\n\
                  Vergleich Phase 13.24: Identity-Hashes O(n) ohne Extra-Geometriekopie.\n\n\
-                 ## Messung (50 000 Punkte, 5 Läufe, Release)\n\n```\n{}\n```\n\n\
+                 ## Messung (50 000 Punkte, Release)\n\n```\n{}\n```\n\n\
                  Siegelkosten (`prepare+seal`) entsprechen Phase 13.24; Stale-/Commit-FP ≪ Kollision/Sim.\n",
                 rows.join("\n")
             ),

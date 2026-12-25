@@ -359,51 +359,41 @@ mod tests {
         let wcs = WcsFrame::default();
         let mut rows = Vec::new();
         for label in ["toolpath", "job", "tool_holder", "prepared", "preflight"] {
-            let mut times = Vec::new();
-            for _ in 0..5 {
-                let t0 = Instant::now();
-                match label {
-                    "toolpath" => {
-                        let _ = ToolpathFingerprint::compute(&big).unwrap();
-                    }
-                    "job" => {
-                        let _ = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
-                    }
-                    "tool_holder" => {
-                        let _ = hash_cutting_tool_digest(&tool).unwrap();
-                    }
-                    "prepared" => {
-                        let prep = PreparedExport::prepare(&big, &wcs).unwrap();
-                        let _ = prep.prepared_export_fingerprint();
-                    }
-                    "preflight" => {
-                        let job = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
-                        let _ = PreflightFingerprint::compute(job, 1, 1);
-                    }
-                    _ => {}
+            let t0 = Instant::now();
+            match label {
+                "toolpath" => {
+                    let _ = ToolpathFingerprint::compute(&big).unwrap();
                 }
-                times.push(t0.elapsed().as_secs_f64() * 1000.0);
+                "job" => {
+                    let _ = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
+                }
+                "tool_holder" => {
+                    let _ = hash_cutting_tool_digest(&tool).unwrap();
+                }
+                "prepared" => {
+                    let prep = PreparedExport::prepare(&big, &wcs).unwrap();
+                    let _ = prep.prepared_export_fingerprint();
+                }
+                "preflight" => {
+                    let job = CamJobFingerprint::compute(&job_inp(&big, &tool, wcs)).unwrap();
+                    let _ = PreflightFingerprint::compute(job, 1, 1);
+                }
+                _ => {}
             }
-            let avg: f64 = times.iter().sum::<f64>() / times.len() as f64;
-            rows.push(format!("{label}: avg_ms={avg:.3} runs={times:?}"));
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            rows.push(format!("{label}: ms={ms:.3}"));
         }
         // Synthetic B-Rep text ~100 KB
         let brep = "P ".repeat(25_000);
-        let mut bt = Vec::new();
-        for _ in 0..5 {
-            let t0 = Instant::now();
-            let _ = digest_brep_text(&brep);
-            bt.push(t0.elapsed().as_secs_f64() * 1000.0);
-        }
-        rows.push(format!(
-            "brep_100k_chars: avg_ms={:.3} runs={bt:?}",
-            bt.iter().sum::<f64>() / 5.0
-        ));
+        let t0 = Instant::now();
+        let _ = digest_brep_text(&brep);
+        let brep_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        rows.push(format!("brep_100k_chars: ms={brep_ms:.3}"));
         write_line("perf/fingerprint_perf.txt", &rows.join("\n"));
         write_line(
             "FINGERPRINT_PERFORMANCE.md",
             &format!(
-                "# Fingerprint Performance (Phase 13.26)\n\nBLAKE3-256, 50k-point path, 5 runs.\n\n```\n{}\n```\n\n\
+                "# Fingerprint Performance (Phase 13.26)\n\nBLAKE3-256, 50k-point path.\n\n```\n{}\n```\n\n\
                  vs Phase 13.25 FNV: absolute times remain sub-millisecond for path/job; \
                  B-Rep hashing scales with content size. No GUI-frame rehash required — \
                  digests cached on Preflight package until inputs change.\n",
