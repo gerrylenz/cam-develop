@@ -10,6 +10,7 @@ pub(crate) use engraving::axis_distances as engraving_axis_distances;
 pub(crate) mod keepout;
 pub(crate) mod links;
 pub(crate) mod poly_offset;
+pub(crate) mod cam_region;
 pub(crate) mod region;
 pub(crate) mod rough3d;
 pub(crate) mod side_facing;
@@ -3725,6 +3726,82 @@ mod tests {
         // Without passes it is refused.
         job.finish.wall_passes = 0;
         assert!(generate(&job, ToolpathId(34)).is_err());
+    }
+
+    /// A face 0…100 × 0…`h` at z 10 under 6 mm of stock, cleared around the
+    /// obstacle `wall` with Ø10.
+    fn clearing_around(face: Vec<DVec3>, h: f64, wall: [f64; 4]) -> ToolpathJobSpec {
+        let mut job = sample_job(OperationKind::StockClearing, FeatureKind::PlanarFace);
+        job.feature_bound_region = true;
+        job.depth = 0.0;
+        job.stepdown = 3.0;
+        job.lead_in = LeadStrategy::Ramp;
+        job.feature.position = dvec3(50.0, h * 0.5, 10.0);
+        job.feature.primary = 100.0;
+        job.feature.secondary = h;
+        job.feature.bounds = Some(Aabb { min: dvec3(0.0, 0.0, 10.0), max: dvec3(100.0, h, 10.0) });
+        job.feature.boundary_polyline = face;
+        job.stock_aabb = Some(Aabb { min: dvec3(0.0, 0.0, 0.0), max: dvec3(100.0, h, 16.0) });
+        let [x0, y0, x1, y1] = wall;
+        job.facing_obstacle_polys = vec![crate::cam::toolpath_job::FacingObstaclePoly {
+            name: "wall".into(),
+            height: 6.0,
+            points_world: vec![dvec3(x0, y0, 10.0), dvec3(x1, y0, 10.0), dvec3(x1, y1, 10.0), dvec3(x0, y1, 10.0)],
+            bottom: None,
+        }];
+        job
+    }
+
+    fn cut_on_the_floor(job: &ToolpathJobSpec) -> Vec<DVec3> {
+        let tp = generate(job, ToolpathId(41)).unwrap();
+        tp.points.iter().filter(|p| p.motion != MotionType::Rapid && p.position.z < 10.01).map(|p| p.position).collect()
+    }
+
+    /// A wall across the face leaves two parts: both are cleared to the ends.
+    #[test]
+    fn stock_clearing_clears_both_parts_of_a_split_face() {
+        let face = vec![dvec3(0.0, 0.0, 10.0), dvec3(100.0, 0.0, 10.0), dvec3(100.0, 40.0, 10.0), dvec3(0.0, 40.0, 10.0)];
+        let cut = cut_on_the_floor(&clearing_around(face, 40.0, [58.0, 0.0, 66.0, 40.0]));
+        // Every spot of the face more than the keep-out off the wall is reached.
+        for (x0, x1) in [(1.0, 50.0), (74.0, 99.0)] {
+            for i in 0..=10 {
+                for y in [1.0, 10.0, 20.0, 30.0, 39.0] {
+                    let x = x0 + (x1 - x0) * i as f64 / 10.0;
+                    let d = cut.windows(2).map(|w| {
+                        let (a, e) = (w[0], w[1] - w[0]);
+                        let q = dvec3(x, y, a.z);
+                        let t = if e.length_squared() > 1e-12 { ((q - a).dot(e) / e.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                        (a + e * t - q).truncate().length()
+                    }).fold(f64::MAX, f64::min);
+                    assert!(d < 5.3, "({x:.0}, {y:.0}) stays: {d:.2}");
+                }
+            }
+        }
+    }
+
+    /// A tower in a bay of the face, the bay closed but for a narrow neck: the
+    /// room at the tower's sides is a hole in the region. An outline could not
+    /// hold it, the path ran round the tower on every level.
+    #[test]
+    fn stock_clearing_keeps_a_hole_in_its_region() {
+        let face = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (54.0, 100.0), (54.0, 80.0), (80.0, 80.0), (80.0, 20.0), (20.0, 20.0), (20.0, 80.0), (46.0, 80.0), (46.0, 100.0), (0.0, 100.0)]
+            .iter()
+            .map(|&(x, y)| dvec3(x, y, 10.0))
+            .collect();
+        let cut = cut_on_the_floor(&clearing_around(face, 100.0, [35.0, 35.0, 65.0, 65.0]));
+        // The face stretches 20 mm round the bay; the tool reaches R past it.
+        let at_the_tower = cut.iter().filter(|p| (25.3..74.7).contains(&p.x) && (25.3..74.7).contains(&p.y)).count();
+        assert_eq!(at_the_tower, 0, "of {} points", cut.len());
+        assert!(cut.iter().any(|p| p.x < 10.0) && cut.iter().any(|p| p.x > 90.0) && cut.iter().any(|p| p.y > 90.0) && cut.iter().any(|p| p.y < 10.0));
+    }
+
+    /// Obstacles, but no stock: no path instead of a guessed one.
+    #[test]
+    fn stock_clearing_around_obstacles_needs_the_stock() {
+        let face = vec![dvec3(0.0, 0.0, 10.0), dvec3(100.0, 0.0, 10.0), dvec3(100.0, 40.0, 10.0), dvec3(0.0, 40.0, 10.0)];
+        let mut job = clearing_around(face, 40.0, [58.0, 0.0, 66.0, 40.0]);
+        job.stock_aabb = None;
+        assert!(generate(&job, ToolpathId(42)).is_err());
     }
 
     /// Paths start at the WCS: stock clearing rows begin at the stock corner

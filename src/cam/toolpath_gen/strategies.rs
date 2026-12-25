@@ -23,6 +23,7 @@ fn largest_ring(rings: Vec<Vec<(f64, f64)>>) -> Vec<(f64, f64)> {
         })
         .unwrap_or_default()
 }
+use super::cam_region::{CamRegion, RegionOrigin, RegionUnknown, oriented};
 use super::region::clip_hline_to_polygon;
 use super::{
     PathBuilder, ToolpathGenError, clearance, cut_depth, face_region_polygon,
@@ -376,7 +377,7 @@ fn face_rough_adaptive(
         }
         _ => region,
     };
-    adaptive_clear_region(rj, b, rest, region)
+    adaptive_clear_outline(rj, b, rest, region)
 }
 
 /// Spiral / zig-zag rows of Planfräsen on the given layers (cut-local Z,
@@ -1173,7 +1174,7 @@ pub(crate) fn adaptive_clear_engaged(
         }
     }
     let region = off_the_neighbours(job, &b.frame, region);
-    adaptive_clear_region(job, b, rest, region)
+    adaptive_clear_outline(job, b, rest, region)
 }
 
 /// Tool-centre region for clearing a face: [`face_region_polygon`] with its
@@ -1218,12 +1219,31 @@ fn face_clearing_region(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<(
 /// sides of that neighbour (the room beside the stock let it run round the
 /// whole part there, on every level, 2026-12-24). Stock up to one tool radius
 /// past the face is still taken, so the face itself is cleared as before.
+///
+/// One outline without holes (adaptive clearing, not on [`CamRegion`] yet).
 pub(crate) fn off_the_neighbours(job: &ToolpathJobSpec, frame: &super::CutFrame, region: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    let taken = taken_by_the_neighbours(job, frame);
+    if taken.is_empty() || region.len() < 3 {
+        return region;
+    }
+    let out = super::adaptive::difference(&[super::cam_region::oriented(region.clone(), true)], &taken);
+    // An outline cannot hold a hole: the region stays as it was then.
+    if out.iter().any(|ring| super::poly_offset::signed_area(ring) < -1.0) {
+        return region;
+    }
+    out.into_iter()
+        .max_by(|a, b| super::poly_offset::signed_area(a).total_cmp(&super::poly_offset::signed_area(b)))
+        .filter(|ring| ring.len() >= 3)
+        .unwrap_or(region)
+}
+
+/// What [`off_the_neighbours`] takes off a region.
+fn taken_by_the_neighbours(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<Vec<(f64, f64)>> {
     use super::adaptive as ad;
     let neighbours = super::keepout::neighbours_beside_face(job, frame);
     let r = tool_radius(job);
-    let (Some(stock), false) = (super::stock_region_polygon(job, frame), neighbours.is_empty() || region.len() < 3) else {
-        return region;
+    let (Some(stock), false) = (super::stock_region_polygon(job, frame), neighbours.is_empty()) else {
+        return Vec::new();
     };
     let ccw = |mut ring: Vec<(f64, f64)>| {
         if ring.len() > 1 && ring.first() == ring.last() {
@@ -1277,19 +1297,7 @@ pub(crate) fn off_the_neighbours(job: &ToolpathJobSpec, frame: &super::CutFrame,
     }
     // Not the part itself: its keep-outs hold already.
     let skin = ad::difference(&skin, &[face, neighbours].concat());
-    if skin.is_empty() && behind.is_empty() {
-        return region;
-    }
-    let taken = [if skin.is_empty() { skin } else { ad::offset(&skin, r - 0.05, true) }, behind].concat();
-    let out = ad::difference(&[ccw(region.clone())], &taken);
-    // An outline cannot hold a hole: the region stays as it was then.
-    if out.iter().any(|ring| super::poly_offset::signed_area(ring) < -1.0) {
-        return region;
-    }
-    out.into_iter()
-        .max_by(|a, b| super::poly_offset::signed_area(a).total_cmp(&super::poly_offset::signed_area(b)))
-        .filter(|ring| ring.len() >= 3)
-        .unwrap_or(region)
+    [if skin.is_empty() { skin } else { ad::offset(&skin, r - 0.05, true) }, behind].concat()
 }
 
 /// The face region (tool centres, face ⊕ R) ends ~R beside the stock, too
@@ -1368,24 +1376,47 @@ pub(crate) fn stock_clear_islands_adaptive(
     if keepouts_xy(job, b).is_empty() || job.feature.boundary_polyline.len() < 3 {
         return None;
     }
-    // The same region as the rows: the face with its lead, or the stock.
-    let region = if job.feature_bound_region {
-        face_clearing_region(job, &b.frame)
+    let region = match stock_clearing_region(job, &b.frame) {
+        Ok(region) => region,
+        // Obstacles in a region nobody knows: no path.
+        Err(why) => {
+            return Some(Err(match why {
+                RegionUnknown::NoOutline => ToolpathGenError::InvalidGeometry,
+                RegionUnknown::NoStock => ToolpathGenError::InvalidContour(t!("toolpath_gen.region_no_stock").into()),
+            }));
+        }
+    };
+    Some(adaptive_clear_region(job, b, None, &region))
+}
+
+/// The region of [`stock_clear_islands_adaptive`], the same as the rows': the
+/// face with its lead, or the stock ⊕ R.
+fn stock_clearing_region(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Result<CamRegion, RegionUnknown> {
+    use super::adaptive as ad;
+    let stock = stock_region_polygon(job, frame).ok_or(RegionUnknown::NoStock)?;
+    let r = tool_radius(job);
+    let (outline, origin) = if job.feature_bound_region {
+        (face_clearing_region(job, frame), RegionOrigin::Face)
     } else {
-        super::region::offset_region(&stock_region_polygon(job, &b.frame)?, tool_radius(job))
+        (super::region::offset_region(&stock, r), RegionOrigin::Stock)
     };
     // Room beside the stock for an entry from outside, as in adaptive clearing.
-    let region = match stock_region_polygon(job, &b.frame) {
-        Some(sp) if job.lead_in != crate::cam::operations::LeadStrategy::Helix && region.len() >= 3 => {
-            room_beside_stock(&region, &sp, outside_entry_radius(job) + 1.0, tool_radius(job) + 1.0)
-        }
-        _ => region,
+    let outline = if job.lead_in != crate::cam::operations::LeadStrategy::Helix && outline.len() >= 3 {
+        room_beside_stock(&outline, &stock, outside_entry_radius(job) + 1.0, r + 1.0)
+    } else {
+        outline
     };
-    let region = off_the_neighbours(job, &b.frame, region);
-    if region.len() < 3 {
-        return None;
+    let region = CamRegion::from_outline(outline, origin)?;
+    let taken = taken_by_the_neighbours(job, frame);
+    if taken.is_empty() {
+        return Ok(region);
     }
-    Some(adaptive_clear_region(job, b, None, region))
+    let stock = oriented(stock, true);
+    let target = match origin {
+        RegionOrigin::Face => ad::intersect(&[stock], &[oriented(super::keepout::face_outline(job, frame), true)]),
+        RegionOrigin::Stock => vec![stock],
+    };
+    Ok(region.without(&taken).parts_reaching(&target, r))
 }
 
 /// Chosen entry side (`job.entry.side`, `Auto` resolved by the session) as a
@@ -1405,16 +1436,27 @@ fn entry_side_hint(job: &ToolpathJobSpec, frame: &super::CutFrame, r: f64) -> Op
     Some((l.x, l.y))
 }
 
+/// [`adaptive_clear_region`] of one outline without holes.
+fn adaptive_clear_outline(
+    job: &ToolpathJobSpec,
+    b: &mut PathBuilder,
+    rest: Option<&HeightField>,
+    outline: Vec<(f64, f64)>,
+) -> Result<(), ToolpathGenError> {
+    let region = CamRegion::from_outline(outline, RegionOrigin::Face).map_err(|_| ToolpathGenError::InvalidGeometry)?;
+    adaptive_clear_region(job, b, rest, &region)
+}
+
 /// Adaptive clearing of `region` (tool-centre region, cut XY).
 fn adaptive_clear_region(
     job: &ToolpathJobSpec,
     b: &mut PathBuilder,
     rest: Option<&HeightField>,
-    region: Vec<(f64, f64)>,
+    region: &CamRegion,
 ) -> Result<(), ToolpathGenError> {
     use super::adaptive as ad;
     let r = tool_radius(job);
-    if region.len() < 3 || r <= 1e-6 {
+    if region.is_empty() || r <= 1e-6 {
         return Err(ToolpathGenError::InvalidGeometry);
     }
     let z_stock = stock_overhang_local(job, &b.frame);
@@ -1477,17 +1519,8 @@ fn adaptive_clear_region(
     // Boundary for the tool *edge*: the tool-centre region grown by R; islands:
     // keep-outs (tool-centre exclusion, grown by R + margin) shrunk by R — the
     // margin stays. Orientation: outer CCW, holes CW.
-    let orient = |mut ring: Vec<(f64, f64)>, ccw: bool| {
-        if ring.len() > 1 && ring.first() == ring.last() {
-            ring.pop();
-        }
-        if (super::poly_offset::signed_area(&ring) > 0.0) != ccw {
-            ring.reverse();
-        }
-        ring
-    };
     // Robust (Clipper) round offset: the tool edge reaches region ⊕ R.
-    let outer_rings = ad::offset(&[orient(region.clone(), true)], r - 0.05, true);
+    let outer_rings = ad::offset(&region.rings(), r - 0.05, true);
     if outer_rings.is_empty() {
         return Err(ToolpathGenError::InvalidGeometry);
     }
@@ -1495,7 +1528,7 @@ fn adaptive_clear_region(
         .into_iter()
         .map(|ring| {
             let ccw = super::poly_offset::signed_area(&ring) > 0.0;
-            orient(ring, ccw)
+            oriented(ring, ccw)
         })
         .collect();
     // The core keeps the tool edge outside an island within its tolerance;
@@ -1504,37 +1537,34 @@ fn adaptive_clear_region(
     // path cut across the chords).
     const CORE_PAD_MM: f64 = 0.05;
     let pad = CORE_PAD_MM;
-    let island_ring = |k: &KeepOut| -> Vec<(f64, f64)> {
+    let island_rings = |k: &KeepOut| -> Vec<Vec<(f64, f64)>> {
         match k {
             KeepOut::Circle { cx, cy, r: kr } => {
                 let n = 48usize;
                 let rr = ((kr - r).max(0.05) + pad) / (PI / n as f64).cos();
-                (0..n)
+                let ring = (0..n)
                     .map(|i| {
                         let a = 2.0 * PI * i as f64 / n as f64;
                         (cx + rr * a.cos(), cy + rr * a.sin())
                     })
-                    .collect()
+                    .collect();
+                vec![ring]
             }
             KeepOut::Polygon { pts } => {
-                let ccw = orient(pts.clone(), true);
+                let ccw = oriented(pts.clone(), true);
                 // Keep-out polygons have mitred corners while the core keeps a
                 // round tool distance: sides are shrunk exactly by R; points
                 // the core puts into a corner are pushed out on emission
                 // (`feed_outside_keepouts_z`).
                 let d = (r - pad).max(0.0);
-                // Clipper mitred inset (sides exact, robust for concave rings);
-                // the largest resulting ring is the island.
-                ad::offset(&[ccw.clone()], -d, false)
+                // Clipper mitred inset (sides exact, robust for concave
+                // rings); a keep-out with a narrow waist gives several rings,
+                // all of them are the island.
+                let rings: Vec<_> = ad::offset(&[ccw.clone()], -d, false)
                     .into_iter()
-                    .map(|c| orient(c, true))
-                    .max_by(|a, b| {
-                        super::poly_offset::signed_area(a)
-                            .abs()
-                            .partial_cmp(&super::poly_offset::signed_area(b).abs())
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    })
-                    .unwrap_or(ccw)
+                    .filter(|c| super::poly_offset::signed_area(c) > 0.0)
+                    .collect();
+                if rings.is_empty() { vec![ccw] } else { rings }
             }
         }
     };
@@ -1585,10 +1615,7 @@ fn adaptive_clear_region(
         let mut paths = outer.clone();
         let n_outer = paths.len();
         for k in kos {
-            let ring = island_ring(k);
-            if ring.len() >= 3 {
-                paths.push(orient(ring, false));
-            }
+            paths.extend(island_rings(k).into_iter().filter(|ring| ring.len() >= 3).map(|ring| oriented(ring, false)));
         }
         // One valid topology for the core and the coverage check: keep-outs
         // reaching over the boundary (their lowest point below every outer
@@ -1602,7 +1629,7 @@ fn adaptive_clear_region(
         // operations cleared the rest), else the stock silhouette.
         let stock_paths = match (air.material_rings(), &stock_poly) {
             (Some(m), _) => m,
-            (None, Some(sp)) => vec![orient(sp.clone(), true)],
+            (None, Some(sp)) => vec![oriented(sp.clone(), true)],
             (None, None) => paths[..1].to_vec(),
         };
         if stock_paths.is_empty() {

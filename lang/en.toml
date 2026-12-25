@@ -4974,6 +4974,7 @@ tabs_adaptive = "Holding tabs: adaptive profiling also clears the material that 
 face_spiral_tilted = "Facing: spiral not possible in a tilted setup — zigzag"
 face_spiral_no_region = "Facing: spiral not possible (no region after the offset) — zigzag"
 adaptive_uncut = "Adaptive: the core does not clear the region completely — {uncut} mm² of {target} mm² remain (e.g. at X {x} Y {y} in the machining plane)"
+region_no_stock = "Stock clearing: the stock is not known, so no path is made around the obstacles"
 outside_only_left = "From outside only: a part is reachable only from inside and remains (e.g. at X {x} Y {y} Z {z}) — entry “From outside, else helix” clears it"
 wall_no_entry = "Wall finishing: no free entry in the cleared area"
 adaptive_profile_uncut = "Adaptive profiling: the adaptive core leaves {uncut} mm² of {target} mm² (narrow material band) — normal contour toolpath"
