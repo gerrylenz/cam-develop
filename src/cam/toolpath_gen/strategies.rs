@@ -1165,16 +1165,8 @@ pub(crate) fn adaptive_clear_engaged(
     if job.feature.boundary_polyline.len() < 3 {
         return Err(ToolpathGenError::InvalidGeometry);
     }
-    let mut region = face_clearing_region(job, &b.frame);
-    // Room beside the stock for an entry from outside (not for „Nur Helix“,
-    // which never enters there).
-    if job.lead_in != crate::cam::operations::LeadStrategy::Helix {
-        if let Some(sp) = super::stock_region_polygon(job, &b.frame) {
-            region = room_beside_stock(&region, &sp, outside_entry_radius(job) + 1.0, tool_radius(job) + 1.0);
-        }
-    }
-    let region = off_the_neighbours(job, &b.frame, region);
-    adaptive_clear_outline(job, b, rest, region)
+    let region = clearing_region(job, &b.frame, RegionOrigin::Face).map_err(region_error)?;
+    adaptive_clear_region(job, b, rest, &region)
 }
 
 /// Tool-centre region for clearing a face: [`face_region_polygon`] with its
@@ -1214,30 +1206,11 @@ fn face_clearing_region(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<(
         .unwrap_or(region)
 }
 
-/// Clearing bound to a face with the part standing beside it: the tool-centre
-/// `region` without the places where the tool edge takes the allowance on the
-/// sides of that neighbour (the room beside the stock let it run round the
+/// Clearing bound to a face with the part standing beside it: what is taken
+/// off the tool-centre region, the places where the tool edge takes the
+/// allowance on the sides of that neighbour (the room beside the stock let it run round the
 /// whole part there, on every level, 2026-12-24). Stock up to one tool radius
 /// past the face is still taken, so the face itself is cleared as before.
-///
-/// One outline without holes (adaptive clearing, not on [`CamRegion`] yet).
-pub(crate) fn off_the_neighbours(job: &ToolpathJobSpec, frame: &super::CutFrame, region: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
-    let taken = taken_by_the_neighbours(job, frame);
-    if taken.is_empty() || region.len() < 3 {
-        return region;
-    }
-    let out = super::adaptive::difference(&[super::cam_region::oriented(region.clone(), true)], &taken);
-    // An outline cannot hold a hole: the region stays as it was then.
-    if out.iter().any(|ring| super::poly_offset::signed_area(ring) < -1.0) {
-        return region;
-    }
-    out.into_iter()
-        .max_by(|a, b| super::poly_offset::signed_area(a).total_cmp(&super::poly_offset::signed_area(b)))
-        .filter(|ring| ring.len() >= 3)
-        .unwrap_or(region)
-}
-
-/// What [`off_the_neighbours`] takes off a region.
 fn taken_by_the_neighbours(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Vec<Vec<(f64, f64)>> {
     use super::adaptive as ad;
     let neighbours = super::keepout::neighbours_beside_face(job, frame);
@@ -1376,31 +1349,37 @@ pub(crate) fn stock_clear_islands_adaptive(
     if keepouts_xy(job, b).is_empty() || job.feature.boundary_polyline.len() < 3 {
         return None;
     }
-    let region = match stock_clearing_region(job, &b.frame) {
-        Ok(region) => region,
-        // Obstacles in a region nobody knows: no path.
-        Err(why) => {
-            return Some(Err(match why {
-                RegionUnknown::NoOutline => ToolpathGenError::InvalidGeometry,
-                RegionUnknown::NoStock => ToolpathGenError::InvalidContour(t!("toolpath_gen.region_no_stock").into()),
-            }));
-        }
-    };
-    Some(adaptive_clear_region(job, b, None, &region))
+    // The same region as the rows': the face with its lead, or the stock ⊕ R.
+    let origin = if job.feature_bound_region { RegionOrigin::Face } else { RegionOrigin::Stock };
+    Some(clearing_region(job, &b.frame, origin).map_err(region_error).and_then(|region| adaptive_clear_region(job, b, None, &region)))
 }
 
-/// The region of [`stock_clear_islands_adaptive`], the same as the rows': the
-/// face with its lead, or the stock ⊕ R.
-fn stock_clearing_region(job: &ToolpathJobSpec, frame: &super::CutFrame) -> Result<CamRegion, RegionUnknown> {
+/// A region nobody knows: no path.
+fn region_error(why: RegionUnknown) -> ToolpathGenError {
+    match why {
+        RegionUnknown::NoOutline => ToolpathGenError::InvalidGeometry,
+        RegionUnknown::NoStock => ToolpathGenError::InvalidContour(t!("toolpath_gen.region_no_stock").into()),
+    }
+}
+
+/// The region (tool centres) Stock-Räumen around islands and the adaptive
+/// clearing clear: the face with its lead or the stock ⊕ R, room beside the
+/// stock for an entry from outside, off the sides of the neighbours. With
+/// obstacles in it the stock must be known.
+fn clearing_region(job: &ToolpathJobSpec, frame: &super::CutFrame, origin: RegionOrigin) -> Result<CamRegion, RegionUnknown> {
     use super::adaptive as ad;
-    let stock = stock_region_polygon(job, frame).ok_or(RegionUnknown::NoStock)?;
     let r = tool_radius(job);
-    let (outline, origin) = if job.feature_bound_region {
-        (face_clearing_region(job, frame), RegionOrigin::Face)
-    } else {
-        (super::region::offset_region(&stock, r), RegionOrigin::Stock)
+    let Some(stock) = stock_region_polygon(job, frame) else {
+        if origin == RegionOrigin::Stock || !super::keepout::keepouts_xy_frame(job, frame).is_empty() {
+            return Err(RegionUnknown::NoStock);
+        }
+        return CamRegion::from_outline(face_clearing_region(job, frame), origin);
     };
-    // Room beside the stock for an entry from outside, as in adaptive clearing.
+    let outline = match origin {
+        RegionOrigin::Face => face_clearing_region(job, frame),
+        RegionOrigin::Stock => super::region::offset_region(&stock, r),
+    };
+    // Not for „Nur Helix“, which never enters there.
     let outline = if job.lead_in != crate::cam::operations::LeadStrategy::Helix && outline.len() >= 3 {
         room_beside_stock(&outline, &stock, outside_entry_radius(job) + 1.0, r + 1.0)
     } else {

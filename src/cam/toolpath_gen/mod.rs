@@ -3759,21 +3759,25 @@ mod tests {
 
     /// A wall across the face leaves two parts: both are cleared to the ends.
     #[test]
-    fn stock_clearing_clears_both_parts_of_a_split_face() {
+    fn clearing_clears_both_parts_of_a_split_face() {
         let face = vec![dvec3(0.0, 0.0, 10.0), dvec3(100.0, 0.0, 10.0), dvec3(100.0, 40.0, 10.0), dvec3(0.0, 40.0, 10.0)];
-        let cut = cut_on_the_floor(&clearing_around(face, 40.0, [58.0, 0.0, 66.0, 40.0]));
-        // Every spot of the face more than the keep-out off the wall is reached.
-        for (x0, x1) in [(1.0, 50.0), (74.0, 99.0)] {
-            for i in 0..=10 {
-                for y in [1.0, 10.0, 20.0, 30.0, 39.0] {
-                    let x = x0 + (x1 - x0) * i as f64 / 10.0;
-                    let d = cut.windows(2).map(|w| {
-                        let (a, e) = (w[0], w[1] - w[0]);
-                        let q = dvec3(x, y, a.z);
-                        let t = if e.length_squared() > 1e-12 { ((q - a).dot(e) / e.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
-                        (a + e * t - q).truncate().length()
-                    }).fold(f64::MAX, f64::min);
-                    assert!(d < 5.3, "({x:.0}, {y:.0}) stays: {d:.2}");
+        let mut job = clearing_around(face, 40.0, [58.0, 0.0, 66.0, 40.0]);
+        for kind in [OperationKind::StockClearing, OperationKind::AdaptiveClearing] {
+            job.operation_kind = kind;
+            let cut = cut_on_the_floor(&job);
+            // Every spot of the face more than the keep-out off the wall is reached.
+            for (x0, x1) in [(1.0, 50.0), (74.0, 99.0)] {
+                for i in 0..=10 {
+                    for y in [1.0, 10.0, 20.0, 30.0, 39.0] {
+                        let x = x0 + (x1 - x0) * i as f64 / 10.0;
+                        let d = cut.windows(2).map(|w| {
+                            let (a, e) = (w[0], w[1] - w[0]);
+                            let q = dvec3(x, y, a.z);
+                            let t = if e.length_squared() > 1e-12 { ((q - a).dot(e) / e.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                            (a + e * t - q).truncate().length()
+                        }).fold(f64::MAX, f64::min);
+                        assert!(d < 5.3, "{kind:?}: ({x:.0}, {y:.0}) stays: {d:.2}");
+                    }
                 }
             }
         }
@@ -3783,25 +3787,32 @@ mod tests {
     /// room at the tower's sides is a hole in the region. An outline could not
     /// hold it, the path ran round the tower on every level.
     #[test]
-    fn stock_clearing_keeps_a_hole_in_its_region() {
+    fn clearing_keeps_a_hole_in_its_region() {
         let face = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (54.0, 100.0), (54.0, 80.0), (80.0, 80.0), (80.0, 20.0), (20.0, 20.0), (20.0, 80.0), (46.0, 80.0), (46.0, 100.0), (0.0, 100.0)]
             .iter()
             .map(|&(x, y)| dvec3(x, y, 10.0))
             .collect();
-        let cut = cut_on_the_floor(&clearing_around(face, 100.0, [35.0, 35.0, 65.0, 65.0]));
-        // The face stretches 20 mm round the bay; the tool reaches R past it.
-        let at_the_tower = cut.iter().filter(|p| (25.3..74.7).contains(&p.x) && (25.3..74.7).contains(&p.y)).count();
-        assert_eq!(at_the_tower, 0, "of {} points", cut.len());
-        assert!(cut.iter().any(|p| p.x < 10.0) && cut.iter().any(|p| p.x > 90.0) && cut.iter().any(|p| p.y > 90.0) && cut.iter().any(|p| p.y < 10.0));
+        let mut job = clearing_around(face, 100.0, [35.0, 35.0, 65.0, 65.0]);
+        for kind in [OperationKind::StockClearing, OperationKind::AdaptiveClearing] {
+            job.operation_kind = kind;
+            let cut = cut_on_the_floor(&job);
+            // The face stretches 20 mm round the bay; the tool reaches R past it.
+            let at_the_tower = cut.iter().filter(|p| (25.3..74.7).contains(&p.x) && (25.3..74.7).contains(&p.y)).count();
+            assert_eq!(at_the_tower, 0, "{kind:?}: of {} points", cut.len());
+            assert!(cut.iter().any(|p| p.x < 10.0) && cut.iter().any(|p| p.x > 90.0) && cut.iter().any(|p| p.y > 90.0) && cut.iter().any(|p| p.y < 10.0));
+        }
     }
 
     /// Obstacles, but no stock: no path instead of a guessed one.
     #[test]
-    fn stock_clearing_around_obstacles_needs_the_stock() {
+    fn clearing_around_obstacles_needs_the_stock() {
         let face = vec![dvec3(0.0, 0.0, 10.0), dvec3(100.0, 0.0, 10.0), dvec3(100.0, 40.0, 10.0), dvec3(0.0, 40.0, 10.0)];
         let mut job = clearing_around(face, 40.0, [58.0, 0.0, 66.0, 40.0]);
         job.stock_aabb = None;
-        assert!(generate(&job, ToolpathId(42)).is_err());
+        for kind in [OperationKind::StockClearing, OperationKind::AdaptiveClearing] {
+            job.operation_kind = kind;
+            assert!(generate(&job, ToolpathId(42)).is_err(), "{kind:?}");
+        }
     }
 
     /// Paths start at the WCS: stock clearing rows begin at the stock corner
