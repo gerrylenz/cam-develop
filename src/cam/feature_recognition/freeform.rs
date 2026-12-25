@@ -162,6 +162,13 @@ pub fn relief_feature(ids: &mut IdGenerator, body: &crate::cad::geometry::CadBod
     Some(feat)
 }
 
+/// A free-form face of its own? A torus between circular edges is the
+/// rounding of a corner or a rim: selectable with the faces left over, no
+/// surface to finish in 3D by itself.
+fn is_free_form_face(f: &crate::cad::geometry::CadFace) -> bool {
+    is_free_form_surface(f.surface_kind) && !(f.surface_kind == CadSurfaceKind::Torus && f.cylinder_radius.is_some())
+}
+
 fn group_faces(
     doc: &CadDocument,
     ids: &mut IdGenerator,
@@ -176,7 +183,7 @@ fn group_faces(
         let faces: HashMap<FaceId, &crate::cad::geometry::CadFace> = body
             .faces
             .iter()
-            .filter(|f| (kind != FeatureKind::Freeform || is_free_form_surface(f.surface_kind)) && !owned.contains(&f.id))
+            .filter(|f| (kind != FeatureKind::Freeform || is_free_form_face(f)) && !owned.contains(&f.id))
             .map(|f| (f.id, f))
             .collect();
         if faces.is_empty() {

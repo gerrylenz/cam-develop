@@ -485,6 +485,8 @@ struct SeenPocket<'a> {
     seen: CamFeature,
     islands: PocketObstacles,
     axis: DVec3,
+    /// See [`pocket_wall_depth_after_facing`].
+    faced_wall: Option<f64>,
 }
 
 impl<'a> SeenPocket<'a> {
@@ -495,7 +497,8 @@ impl<'a> SeenPocket<'a> {
             return None;
         }
         let (seen, islands, axis) = pocket_seen_along_axis(feature, a, all, brep);
-        Some(Self { feature, seen, islands, axis })
+        let faced_wall = pocket_wall_depth_after_facing(feature, approach, all, &|_| true);
+        Some(Self { feature, seen, islands, axis, faced_wall })
     }
 
     fn region(&self) -> crate::cam::pocket_strategy::PocketRegion {
@@ -525,7 +528,8 @@ pub(crate) struct PocketToolChoice {
 /// ([`pocket_seen_along_axis`], W1.3).
 ///
 /// Tools whose usable length (flute / relieved neck) reaches the wall depth
-/// from the stock top come first; only when none of them fits, the others
+/// from the stock top come first, then those that reach it once the face
+/// round the pocket is milled; only when none of them fits, the others
 /// (their shank would run below the stock top — the planner says so).
 pub(crate) fn pick_pocket_tool_by_clearance(
     tools: &[CuttingToolSpec],
@@ -549,6 +553,11 @@ fn pick_for_seen_pocket(
     let deep = pocket_tools_reaching(tools, feature, pocket_wall_depth(feature, approach, stock));
     if !deep.is_empty() {
         if let Some(c) = pick_pocket_tool_by_clearance_any(&deep, pocket) {
+            return Some(c);
+        }
+    }
+    if let Some(wall) = pocket.faced_wall {
+        if let Some(c) = pick_pocket_tool_by_clearance_any(&pocket_tools_reaching(tools, feature, wall + SHANK_CLEAR_MM), pocket) {
             return Some(c);
         }
     }
@@ -582,6 +591,38 @@ pub(crate) fn pocket_wall_depth(feature: &CamFeature, approach: DVec3, stock: Op
         _ => d,
     }
 }
+
+/// The wall depth left once the face round the pocket's mouth is milled [mm]:
+/// `Some` when a flat face of the part, seen from the tool, lies at the
+/// height of the mouth and its outline holds the whole pocket — its facing
+/// comes before the pockets and takes the stock above. (A path that needs it
+/// is checked against the material really left there.)
+fn pocket_wall_depth_after_facing(feature: &CamFeature, approach: DVec3, all: &[CamFeature], faced: &dyn Fn(&CamFeature) -> bool) -> Option<f64> {
+    /// The face's height may differ this much from the pocket's mouth [mm].
+    const SAME_HEIGHT_MM: f64 = 0.05;
+    let depth = feature.dimensions.depth;
+    if approach.try_normalize()?.z < 1.0 - 1e-6 || depth <= 0.0 || feature.boundary_polyline.len() < 3 {
+        return None;
+    }
+    let mouth = feature.bounds?.min.z + depth;
+    all.iter()
+        .filter(|f| {
+            f.kind == FeatureKind::PlanarFace
+                && f.body_id == feature.body_id
+                && f.orientation.normalize_or_zero().z > 1.0 - 1e-6
+                && f.boundary_polyline.len() >= 3
+                && (f.position.z - mouth).abs() <= SAME_HEIGHT_MM
+        })
+        .any(|f| {
+            let ring: Vec<(f64, f64)> = f.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
+            feature.boundary_polyline.iter().all(|p| crate::cam::toolpath_gen::region::point_in_poly(p.x, p.y, &ring)) && faced(f)
+        })
+        .then_some(depth)
+}
+
+/// Reserve on the length a tool needs in a pocket whose stock above the
+/// mouth is milled away [mm]: a shank ending exactly at the mouth touches it.
+const SHANK_CLEAR_MM: f64 = 0.01;
 
 /// Pocket tools whose usable length (flute, or the length of a relieved
 /// neck) reaches `wall` [mm]: only their shank stays above the stock top —
@@ -862,6 +903,17 @@ pub(crate) fn pocket_tool_plan(
             return Some(p);
         }
     }
+    if let Some(wall) = pocket.faced_wall {
+        let long = pocket_tools_reaching(tools, feature, wall + SHANK_CLEAR_MM);
+        if let Some(p) = pocket_tool_plan_any(&long, &pocket, used, outside) {
+            return Some(p);
+        }
+        // One of them fits, if only just: it stays the choice, no weighing of
+        // tools too short.
+        if pick_pocket_tool_by_clearance_any(&long, &pocket).is_some() {
+            return None;
+        }
+    }
     pocket_tool_plan_any(tools, &pocket, used, outside)
 }
 
@@ -1139,6 +1191,11 @@ fn pocket_flute_findings(
     stock: Option<&crate::cam::stock::StockBox>,
     findings: &mut Vec<crate::cam::machine_kinematics::MachineFinding>,
 ) {
+    let faced: std::collections::HashSet<FeatureId> = operations
+        .iter()
+        .filter(|o| o.kind == OperationKind::FaceMilling && o.enabled && o.tool_id.is_some())
+        .map(|o| o.feature_id)
+        .collect();
     for op in operations.iter_mut().filter(|o| o.kind == OperationKind::PocketMilling) {
         let Some(feat) = features.iter().find(|f| f.id == op.feature_id) else {
             continue;
@@ -1146,7 +1203,9 @@ fn pocket_flute_findings(
         let Some(t) = op.tool_id.and_then(|id| tools.iter().find(|t| t.id == id)) else {
             continue;
         };
-        let wall = pocket_wall_depth(feat, op.approach, stock);
+        let wall = pocket_wall_depth_after_facing(feat, op.approach, features, &|f| faced.contains(&f.id))
+            .map(|w| w + SHANK_CLEAR_MM)
+            .unwrap_or_else(|| pocket_wall_depth(feat, op.approach, stock));
         if wall <= 0.0 || t.usable_depth() + 1e-6 >= wall {
             continue;
         }

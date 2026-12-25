@@ -294,6 +294,8 @@ mod m42_dexel_tests;
 #[cfg(test)]
 mod m43_live_rest_tests;
 #[cfg(test)]
+mod rim_notch_faced_pocket_tests;
+#[cfg(test)]
 mod m45_tool_reach_tests;
 pub mod rest_volume3d;
 pub mod rest_motion_check;

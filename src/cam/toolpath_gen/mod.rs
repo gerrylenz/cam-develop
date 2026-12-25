@@ -1295,6 +1295,11 @@ fn generate_with_rest_ex_mode(
             } else {
                 contour_pass(job, &mut b, rest)?;
             }
+            if let Some(left) = strategies::contour_notch_left(job, &b) {
+                b.notes.push(
+                    t!("toolpath_gen.contour_notch_left", dc = format!("{:.1}", job.tool.diameter), d = format!("{left:.1}")).into(),
+                );
+            }
         }
         OperationKind::SlotMilling => slot_pass(job, &mut b, rest)?,
         // M70: helix boring with a milling cutter instead of the drill cycle.
@@ -1525,6 +1530,11 @@ fn lead_in(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), ToolpathGen
     if matches!(lead, LeadStrategy::Helix | LeadStrategy::Ramp)
         && center_blocked_by_island(job, b)
     {
+        return Ok(());
+    }
+    // A pocket too narrow for the helix in its middle (its cutter would run
+    // into the walls): the rings of the clearing bring their own entry.
+    if lead == LeadStrategy::Helix && job.operation_kind == OperationKind::PocketMilling && !strategies::helix_fits_pocket(job, b) {
         return Ok(());
     }
     // Floor-origin (pocket/slot): first cut plane is below stock top, still ≥ floor (0).

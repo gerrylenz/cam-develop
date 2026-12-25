@@ -340,6 +340,12 @@ impl CamSession {
                 self.rest3d_max_cells_per_axis.max(8),
             )
         });
+        // The same without the paths along a normal the spindle cannot take
+        // (shown, never milled); `None` as long as there are none: then
+        // `plan_rest3d` is it.
+        let mut spindle_rest3d: Option<RestVolume3D> = None;
+        let mut spindle_cut = false;
+        let spindle_tilt = crate::cam::machine_kinematics::MACHINE_PARALLEL_MAX_DEG.to_radians().cos();
         // Through features end in the plate, when there is one.
         let mut plate_refusals = HashMap::new();
         for job in &mut jobs {
@@ -636,63 +642,86 @@ impl CamSession {
                             .and_then(|sid| engine.setup(sid))
                             .and_then(|st| st.rotary_position)
                             .is_some_and(|p| p.angle_deg.abs() >= 1e-9);
-                        let pocket_gen_for = |j: &crate::cam::toolpath_job::ToolpathJobSpec| {
-                            let pocket_gen_fn = if turned {
-                                crate::cam::pocket_strategy::gui_bridge::generate_pocket_in_rotary_position
-                            } else {
-                                crate::cam::pocket_strategy::generate_pocket_for_gui
+                        let attempt = |stock_box: &crate::cam::stock::StockBox| {
+                            let pocket_gen_for = |j: &crate::cam::toolpath_job::ToolpathJobSpec| {
+                                let pocket_gen_fn = if turned {
+                                    crate::cam::pocket_strategy::gui_bridge::generate_pocket_in_rotary_position
+                                } else {
+                                    crate::cam::pocket_strategy::generate_pocket_for_gui
+                                };
+                                pocket_gen_fn(
+                                    j,
+                                    id,
+                                    j.operation_id,
+                                    stock_box,
+                                    rest_arg,
+                                    epoch,
+                                    table_bb.as_ref(),
+                                    &fixture_bbs,
+                                )
                             };
-                            pocket_gen_fn(
-                                j,
-                                id,
-                                j.operation_id,
-                                stock_box,
-                                rest_arg,
-                                epoch,
-                                table_bb.as_ref(),
-                                &fixture_bbs,
-                            )
-                        };
-                        // Entry from outside through open sides (accepted
-                        // 2026-12-05): entry points from the material state
-                        // now; the path is kept only when the regional engine
-                        // (collision incl. table / fixtures), the entry guard
-                        // and the part check accept it — else the path as
-                        // before (helix / ramp inside).
-                        let outside = guard_hf
-                            .as_ref()
-                            .and_then(|ghf| open_side_entry_job(job, ghf))
-                            .and_then(|je| match pocket_gen_for(&je) {
-                                o @ (crate::cam::pocket_strategy::PocketPathOutcome::Accepted { .. }
-                                | crate::cam::pocket_strategy::PocketPathOutcome::ClassicFallback { .. }) => {
-                                    let tp = match &o {
-                                        crate::cam::pocket_strategy::PocketPathOutcome::Accepted { toolpath, .. }
-                                        | crate::cam::pocket_strategy::PocketPathOutcome::ClassicFallback { toolpath, .. } => toolpath,
-                                        _ => unreachable!(),
-                                    };
-                                    let params = self.guard_params(&je, false);
-                                    let guard_ok = guard_hf.as_ref().is_some_and(|ghf| {
-                                        crate::cam::engagement_guard::check_toolpath_engagement(tp, ghf, &params).is_none()
-                                    });
-                                    let zones = crate::cam::toolpath_gen::dogbone_zones_world(&je);
-                                    let part_ok = gouge_checker.as_ref().is_none_or(|c| {
-                                        let check = |c: &crate::cam::part_gouge::PartGougeChecker| {
-                                            c.check(
-                                                tp,
-                                                je.tool.diameter * 0.5,
-                                                crate::cam::toolpath_gen::cut_approach_for_job(&je),
-                                                RemovalProfile::from_tool(&je.tool),
-                                                je.tool.flute_length,
-                                            )
-                                            .is_none()
+                            // Entry from outside through open sides (accepted
+                            // 2026-12-05): entry points from the material state
+                            // now; the path is kept only when the regional engine
+                            // (collision incl. table / fixtures), the entry guard
+                            // and the part check accept it — else the path as
+                            // before (helix / ramp inside).
+                            let outside = guard_hf
+                                .as_ref()
+                                .and_then(|ghf| open_side_entry_job(job, ghf))
+                                .and_then(|je| match pocket_gen_for(&je) {
+                                    o @ (crate::cam::pocket_strategy::PocketPathOutcome::Accepted { .. }
+                                    | crate::cam::pocket_strategy::PocketPathOutcome::ClassicFallback { .. }) => {
+                                        let tp = match &o {
+                                            crate::cam::pocket_strategy::PocketPathOutcome::Accepted { toolpath, .. }
+                                            | crate::cam::pocket_strategy::PocketPathOutcome::ClassicFallback { toolpath, .. } => toolpath,
+                                            _ => unreachable!(),
                                         };
-                                        if zones.is_empty() { check(c) } else { check(&c.without_disks(&zones)) }
-                                    });
-                                    (guard_ok && part_ok).then_some(o)
-                                }
-                                _ => None,
-                            });
-                        match outside.unwrap_or_else(|| pocket_gen_for(job)) {
+                                        let params = self.guard_params(&je, false);
+                                        let guard_ok = guard_hf.as_ref().is_some_and(|ghf| {
+                                            crate::cam::engagement_guard::check_toolpath_engagement(tp, ghf, &params).is_none()
+                                        });
+                                        let zones = crate::cam::toolpath_gen::dogbone_zones_world(&je);
+                                        let part_ok = gouge_checker.as_ref().is_none_or(|c| {
+                                            let check = |c: &crate::cam::part_gouge::PartGougeChecker| {
+                                                c.check(
+                                                    tp,
+                                                    je.tool.diameter * 0.5,
+                                                    crate::cam::toolpath_gen::cut_approach_for_job(&je),
+                                                    RemovalProfile::from_tool(&je.tool),
+                                                    je.tool.flute_length,
+                                                )
+                                                .is_none()
+                                            };
+                                            if zones.is_empty() { check(c) } else { check(&c.without_disks(&zones)) }
+                                        });
+                                        (guard_ok && part_ok).then_some(o)
+                                    }
+                                    _ => None,
+                                });
+                            outside.unwrap_or_else(|| pocket_gen_for(job))
+                        };
+                        let mut outcome = attempt(stock_box);
+                        // Refused against the whole stock: once more against
+                        // the material the operations before really left (a
+                        // facing that took the stock above the pocket). Not
+                        // known: the refusal stands.
+                        if matches!(outcome, crate::cam::pocket_strategy::PocketPathOutcome::Rejected { .. })
+                            && spindle_cut
+                            && !turned
+                            && self.rotary_mount.is_none()
+                            && job_frame.z.dot(DVec3::Z) > 0.999_999
+                        {
+                            let plate = self.stock.as_ref().map(|s| [stock_box.aabb.min.z, s.aabb.min.z]);
+                            let left = spindle_rest3d
+                                .as_ref()
+                                .or(plan_rest3d.as_ref())
+                                .and_then(|vol| Self::stock_of_rest(vol, plate));
+                            if let Some(left) = left {
+                                outcome = attempt(&left);
+                            }
+                        }
+                        match outcome {
                             crate::cam::pocket_strategy::PocketPathOutcome::Accepted {
                                 toolpath: tp,
                                 diagnosis,
@@ -1245,6 +1274,17 @@ impl CamSession {
                             // the faces after it start at the material the
                             // guard counts.
                             if let Some(path) = self.toolpaths.get(&id).filter(|p| !p.is_simultaneous()) {
+                                let flute = job.tool.flute_length.max(0.0);
+                                if turned || job_frame.z.dot(DVec3::Z) >= spindle_tilt {
+                                    spindle_cut = true;
+                                    if let Some(s) = spindle_rest3d.as_mut() {
+                                        s.apply_toolpath_append(path, 1.0, radius, job_frame.z, profile, flute);
+                                    }
+                                } else if spindle_rest3d.is_none()
+                                    && jobs[job_i + 1..].iter().any(|j| j.operation_kind == crate::cam::operations::OperationKind::PocketMilling)
+                                {
+                                    spindle_rest3d = Some(vol.clone());
+                                }
                                 vol.apply_toolpath_append(
                                     path,
                                     1.0,

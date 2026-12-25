@@ -209,7 +209,7 @@ fn broken_edge_outline(
 const NOTCHED_SHARE: f64 = 0.5;
 
 /// Point `q` inside the closed polygon `poly` or within `tol` of it.
-fn inside_or_on(poly: &[(f64, f64)], q: (f64, f64), tol: f64) -> bool {
+pub(super) fn inside_or_on(poly: &[(f64, f64)], q: (f64, f64), tol: f64) -> bool {
     let mut ins = false;
     let mut near = f64::INFINITY;
     for i in 0..poly.len() {

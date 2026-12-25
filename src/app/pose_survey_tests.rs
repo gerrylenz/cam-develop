@@ -521,9 +521,9 @@ fn plan_with_ex(path: &Path, extra: &[serde_json::Value], no_balls: bool) -> App
     s
 }
 
-/// The 48 mm deep pocket of tasche_1 (accepted 2026-12-04), 50 mm from the
-/// stock top (2 mm allowance): no default tool has a flute ≥ 50 mm (Ø12:
-/// 42 mm) — the pocket operation says so first, with a blocking finding;
+/// The 48 mm deep pocket of tasche_1 (accepted 2026-12-04); the 2 mm
+/// allowance above it goes with the facing before (2026-12-25), so 48 mm of
+/// flute are needed, not 50: no default tool has them (Ø12: 42 mm) — the pocket operation says so first, with a blocking finding;
 /// with a Ø10 of 55 mm flute in the library the planner takes it and the
 /// pocket gets a path.
 #[test]
@@ -549,10 +549,10 @@ fn deep_pocket_needs_flute_or_neck_length() {
     assert!(!ops.is_empty(), "no pocket op");
     for o in &ops {
         let n = &o.strategy_notes[0];
-        assert!(n.starts_with("Kein Werkzeug mit Schneiden-/Halslänge ≥ 50.0 mm") && n.contains("42.0 mm"), "{:?}", o.strategy_notes);
+        assert!(n.starts_with("Kein Werkzeug mit Schneiden-/Halslänge ≥ 48.0 mm") && n.contains("42.0 mm"), "{:?}", o.strategy_notes);
     }
     let fnd: Vec<_> = s.cam_engine.machine_findings.iter().filter(|m| m.feature_id == f.id).collect();
-    assert!(fnd.iter().any(|m| m.blocked && m.reason.contains("≥ 50.0 mm")), "{:?}", fnd.iter().map(|m| &m.reason).collect::<Vec<_>>());
+    assert!(fnd.iter().any(|m| m.blocked && m.reason.contains("≥ 48.0 mm")), "{:?}", fnd.iter().map(|m| &m.reason).collect::<Vec<_>>());
 
     let long = serde_json::json!({
         "number": 77, "name": "Schaftfräser D10 lang", "kind": "end_mill", "diameter": 10.0,

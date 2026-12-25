@@ -34,9 +34,12 @@ pub fn classify_body_surfaces(body: &mut CadBody) -> Result<usize, CadError> {
             // must not be swallowed by the cylinder circle-edge fallback.
             face.surface_kind = if cone.is_some() {
                 CadSurfaceKind::Cone
-            } else if cyl.is_some() {
+            } else if cyl.is_some() && info.kind != CadSurfaceKind::Torus {
                 CadSurfaceKind::Cylinder
             } else {
+                // A torus with circular edges (the rounded rim of a bore or of
+                // a slot's end) keeps the circle's radius and axis below, but
+                // it is no bore wall.
                 info.kind
             };
             face.plane_origin = info.plane_origin;

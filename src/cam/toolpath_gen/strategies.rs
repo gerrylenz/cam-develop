@@ -5796,6 +5796,38 @@ fn contour_loop_xy(job: &ToolpathJobSpec, b: &PathBuilder, offset: f64) -> Resul
     Ok(vec![(ox, -oy), (ox, oy), (-ox, oy), (-ox, -oy), (ox, -oy)])
 }
 
+/// Stock an outer contour leaves in notches of the outline too narrow for the
+/// cutter [mm]: how far the middle of an outline edge stays from the tool on
+/// its loop. (The round in a corner the tool reaches from both sides is no
+/// notch: both edges are cut.)
+pub(crate) fn contour_notch_left(job: &ToolpathJobSpec, b: &PathBuilder) -> Option<f64> {
+    /// Shorter edges are chords of a curve or a fillet [mm].
+    const MIN_EDGE_MM: f64 = 0.5;
+    const TOL_MM: f64 = 0.1;
+    if job.feature.inner_contour || job.feature.boundary_polyline.len() < 3 {
+        return None;
+    }
+    let local: Vec<(f64, f64)> = job
+        .feature
+        .boundary_polyline
+        .iter()
+        .map(|p| {
+            let d = *p - b.frame.origin;
+            (d.dot(b.frame.x), d.dot(b.frame.y))
+        })
+        .collect();
+    let r = tool_radius(job);
+    let lp = contour_loop_xy(job, b, r).ok()?;
+    let reach = r + polyline_max_sagitta(&local) + TOL_MM;
+    let n = local.len();
+    (0..n)
+        .map(|i| (local[i], local[(i + 1) % n]))
+        .filter(|(p, q)| (q.0 - p.0).hypot(q.1 - p.1) >= MIN_EDGE_MM)
+        .map(|(p, q)| super::poly_offset::dist_point_to_poly_boundary(0.5 * (p.0 + q.0), 0.5 * (p.1 + q.1), &lp) - reach + TOL_MM)
+        .filter(|d| *d > TOL_MM)
+        .reduce(f64::max)
+}
+
 /// M69 — largest chord sagitta of a closed polyline sampled from a curve:
 /// at gently turning vertices (turn < 30°; sharper ones are real corners)
 /// the local radius is ρ ≈ c / (2·sin(θ/2)), the sagitta c²/(8ρ) = c·sin(θ/2)/4.
@@ -6371,6 +6403,30 @@ pub(crate) fn tap_pass(
     Ok(())
 }
 
+/// Radius of the tool centre's helix of [`helix_entry`] [mm].
+fn helix_entry_radius(job: &ToolpathJobSpec) -> f64 {
+    (tool_radius(job) * 0.6).max(0.5)
+}
+
+/// Does the cutter on the helix of [`helix_entry`] stay within the walls of
+/// the pocket (as closely as the part check looks)? `true` without outline.
+pub(crate) fn helix_fits_pocket(job: &ToolpathJobSpec, b: &PathBuilder) -> bool {
+    let ring: Vec<(f64, f64)> = job
+        .feature
+        .boundary_polyline
+        .iter()
+        .map(|p| {
+            let d = *p - b.frame.origin;
+            (d.dot(b.frame.x), d.dot(b.frame.y))
+        })
+        .collect();
+    if ring.len() < 3 {
+        return true;
+    }
+    let need = tool_radius(job) + helix_entry_radius(job) - crate::geometry::tolerances::PART_LATERAL_TOL_MM;
+    super::region::point_in_poly(0.0, 0.0, &ring) && super::poly_offset::dist_point_to_poly_boundary(0.0, 0.0, &ring) >= need
+}
+
 /// Helix entry into pocket center down to `z_target`.
 pub(crate) fn helix_entry(
     job: &ToolpathJobSpec,
@@ -6378,7 +6434,7 @@ pub(crate) fn helix_entry(
     z_target: f64,
 ) -> Result<(), ToolpathGenError> {
     b.begin_entry();
-    b.begin_circle((tool_radius(job) * 0.6).max(0.5));
+    b.begin_circle(helix_entry_radius(job));
     let r = helix_entry_inner(job, b, z_target);
     b.end_circle();
     b.end_entry();
@@ -6391,7 +6447,7 @@ fn helix_entry_inner(
     z_target: f64,
 ) -> Result<(), ToolpathGenError> {
     let (z_start, clear) = entry_start_levels(job, b);
-    let r = (tool_radius(job) * 0.6).max(0.5);
+    let r = helix_entry_radius(job);
     // M81: pitch = π(Dh − Dc)·tan α = 2πr·tan α (Tungaloy) at the tool's
     // ramping angle.
     let slope = b.slope_or(super::links::RAMP_SLOPE);

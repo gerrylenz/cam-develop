@@ -24,6 +24,9 @@ pub fn offset_closed_xy(poly: &[(f64, f64)], delta: f64) -> Vec<(f64, f64)> {
 /// - Multiple components (e.g. peanut pinch) are returned as separate rings.
 /// - Never invents a smaller keep-out than the raw miter envelope: if cleanup yields
 ///   nothing usable, falls back to the largest raw same-winding ring or the raw ring.
+/// - A grown ring that comes closer to the outline than `delta` (a notch narrower
+///   than twice `delta`: its loop lies along the ring and crosses nothing) is
+///   replaced by the exact offset (Clipper2, round joins).
 pub fn offset_closed_xy_multi(poly: &[(f64, f64)], delta: f64) -> Vec<Vec<(f64, f64)>> {
     let raw = offset_raw_miter(poly, delta);
     if raw.len() < 3 {
@@ -35,6 +38,12 @@ pub fn offset_closed_xy_multi(poly: &[(f64, f64)], delta: f64) -> Vec<Vec<(f64, 
         let a = polygon::signed_area(r);
         a.abs() > 1e-4 && (target_sign == 0.0 || a.signum() == target_sign)
     });
+    if delta > 0.0 && (rings.is_empty() || rings.iter().any(|r| closer_than(r, poly, delta - GROW_TOL_MM))) {
+        let exact = grow_exact(poly, delta, target_sign);
+        if !exact.is_empty() {
+            return exact;
+        }
+    }
     if rings.is_empty() {
         // Cleanup removed everything — keep raw closed ring (never shrink keep-out).
         return vec![close_ring(raw)];
@@ -43,6 +52,37 @@ pub fn offset_closed_xy_multi(poly: &[(f64, f64)], delta: f64) -> Vec<Vec<(f64, 
         .into_iter()
         .map(|r| close_ring(r))
         .filter(|r| r.len() >= 4)
+        .collect()
+}
+
+/// A grown ring may come this much closer to its outline than asked [mm]
+/// (rounding of the offset, chords of its arcs).
+const GROW_TOL_MM: f64 = 1e-3;
+
+/// Does the closed ring `ring` come closer than `d` to the closed `poly`?
+/// (Two outlines that do not cross are nearest at a vertex of one of them.)
+fn closer_than(ring: &[(f64, f64)], poly: &[(f64, f64)], d: f64) -> bool {
+    ring.iter().any(|p| dist_point_to_poly_boundary(p.0, p.1, poly) < d)
+        || poly.iter().any(|p| dist_point_to_poly_boundary(p.0, p.1, ring) < d)
+}
+
+/// Outward offset by `delta` > 0, exact: every point of it is `delta` away
+/// from the outline. Outer rings only (a hole the growth closes belongs to
+/// it), wound as `sign` says.
+fn grow_exact(poly: &[(f64, f64)], delta: f64, sign: f64) -> Vec<Vec<(f64, f64)>> {
+    let mut ring = open_ring(poly);
+    if polygon::signed_area(&ring) < 0.0 {
+        ring.reverse();
+    }
+    super::adaptive::offset(&[ring], delta, true)
+        .into_iter()
+        .filter(|r| r.len() >= 3 && polygon::signed_area(r) > 1e-4)
+        .map(|mut r| {
+            if sign < 0.0 {
+                r.reverse();
+            }
+            close_ring(r)
+        })
         .collect()
 }
 
@@ -605,6 +645,41 @@ mod tests {
                 "offset ring self-intersects: {r:?}"
             );
             assert!(r.len() >= 4);
+        }
+    }
+
+    /// 100 × 56 plate with a notch 8 wide and 4 deep in both long edges: a
+    /// cutter wider than the notch passes it, its centre never closer to the
+    /// outline than its radius (the raw miter dipped to 2.83 mm for Ø12).
+    #[test]
+    fn a_cutter_wider_than_a_notch_stays_out_of_it() {
+        let notched = |w: f64| {
+            vec![
+                (-50.0, -28.0), (-w, -28.0), (-w, -24.0), (w, -24.0), (w, -28.0), (50.0, -28.0),
+                (50.0, 28.0), (w, 28.0), (w, 24.0), (-w, 24.0), (-w, 28.0), (-50.0, 28.0),
+            ]
+        };
+        for (w, r) in [(4.0, 6.0), (4.0, 5.0), (4.0, 4.5), (4.0, 8.0), (4.0, 6.3), (5.0, 6.0), (3.0, 6.0), (4.0, 3.0)] {
+            for reversed in [false, true] {
+                let mut p = notched(w);
+                if reversed {
+                    p.reverse();
+                }
+                let rings = offset_closed_xy_multi(&p, r);
+                assert_eq!(rings.len(), 1, "notch {w}, r {r}");
+                let ring = &rings[0];
+                assert_eq!(polygon::signed_area(ring) > 0.0, polygon::signed_area(&p) > 0.0);
+                let mut near = f64::INFINITY;
+                for s in ring.windows(2) {
+                    for k in 0..=100 {
+                        let t = k as f64 / 100.0;
+                        let q = (s[0].0 + t * (s[1].0 - s[0].0), s[0].1 + t * (s[1].1 - s[0].1));
+                        near = near.min(dist_point_to_poly_boundary(q.0, q.1, &p));
+                    }
+                }
+                // The chords of the corner arcs (as for the inward offset).
+                assert!((near - r).abs() < super::super::CIRCLE_SAGITTA_MM + 1e-3, "notch {w}, r {r}: {near}");
+            }
         }
     }
 

@@ -910,6 +910,13 @@ impl CamSession {
         for tid in order.into_iter().filter(cut) {
             self.carve_path_into(&mut vol, tid, 1.0);
         }
+        Self::stock_of_rest(&vol, None).ok_or_else(|| t!("session.finished_empty").to_string())
+    }
+
+    /// The material of `vol` as a column stock (see [`Self::finished_stock`]);
+    /// `plate_z`: the span of a sacrificial plate under it, material as well.
+    /// `None` without any material.
+    pub(super) fn stock_of_rest(vol: &RestVolume3D, plate_z: Option<[f64; 2]>) -> Option<StockBox> {
         let (fnx, fny) = vol.dexel_dims();
         let step = ((fnx * fny) as f64 / FINISHED_STOCK_COLUMNS as f64).sqrt().ceil().max(1.0) as usize;
         let (nx, ny) = (fnx.div_ceil(step), fny.div_ceil(step));
@@ -926,7 +933,12 @@ impl CamSession {
                 }
             }
         }
-        StockBox::from_columns(b, nx, ny, cols).ok_or_else(|| t!("session.finished_empty").to_string())
+        if let Some([lo, hi]) = plate_z.filter(|p| p[1] > p[0]) {
+            for col in &mut cols {
+                crate::cam::rest_dexel::add(col, lo, hi);
+            }
+        }
+        StockBox::from_columns(b, nx, ny, cols)
     }
 
     pub fn rebuild_rest3d_timed(&mut self) -> (f64, f64, bool, [f64; 3], [usize; 3]) {
