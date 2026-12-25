@@ -14,7 +14,7 @@ use super::region::PocketRegion;
 /// Diagnostic only — not selection or generator authority (14.32.2).
 pub const ASPECT_SPIRAL_MAX: f64 = 1.15;
 #[cfg(test)]
-pub const CLEARANCE_MARGIN_MM: f64 = 0.75;
+pub const CLEARANCE_MARGIN_MM: f64 = crate::geometry::tolerances::VOID_RADIAL_MARGIN_MM;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegionPlanKind {

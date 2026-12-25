@@ -1238,7 +1238,7 @@ mod unit_tests {
             mesh_id: MeshId(1),
             source_body_id: BodyId(1),
             source_brep_content_id: BrepContentId::from_brep_text("x").unwrap(),
-            source_feature_epoch: crate::cam::material_side::identity::GeometryEpoch(1),
+            source_feature_epoch: crate::cam::material_side::identity::GeometryEpoch::of_test(1),
             source_session_derivation_seq: SessionDerivationSeq(1),
             source_tolerance_profile_id: crate::cam::geometry_snapshot::ToleranceProfile::current()
                 .profile_id,

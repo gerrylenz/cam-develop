@@ -1,12 +1,13 @@
 //! Phase 14.32.2 — DT-ridge clearance + independent Zigzag/Spiral generators.
 #![cfg(test)]
 
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::collision::{
     CollisionGeometry, CollisionSolid, CollisionVerdict, ToolAssembly, ToolpathCollisionOptions,
     check_toolpath_3d,
 };
 use crate::cam::feature::{DimensionOrigin, FeatureKind};
-use crate::cam::material_side::{GeometryEpoch, VOID_RADIAL_MARGIN_MM};
+use crate::cam::material_side::VOID_RADIAL_MARGIN_MM;
 use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
 use crate::cam::path_repair::{PathRepairRequest, repair_toolpath};
 use crate::cam::pocket_strategy::{
@@ -123,7 +124,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
 fn stock_for_job(job: &ToolpathJobSpec) -> PocketStockModel {
     PocketStockModel::from_stock_box(
         &StockBox::from_aabb(job.stock_aabb.unwrap(), 0.0),
-        GeometryEpoch(1),
+        SessionDerivationSeq(1),
         32,
         16,
     )
@@ -138,7 +139,7 @@ fn req_from_job(job: ToolpathJobSpec) -> PocketStrategyRequest {
 #[test]
 fn phase14322_01_rect_no_island_dt() {
     let job = pocket_job(60.0, 40.0, 5.0, 8.0);
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 8.0);
     assert_eq!(clr.method, ClearanceMethod::AdaptiveDistanceTransformRidge);
     assert!(clr.free_samples > 0);
@@ -157,7 +158,7 @@ fn phase14322_02_one_island() {
         height: 6.0,
         name: "I".into(),
     });
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
     assert!(clr.free_samples > 0);
 }
@@ -179,7 +180,7 @@ fn phase14322_03_multi_island() {
             name: "B".into(),
         },
     ]);
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
     assert!(
         clr.notes
@@ -191,12 +192,12 @@ fn phase14322_03_multi_island() {
 #[test]
 fn phase14322_04_05_narrow_passages() {
     let ok = pocket_job(40.0, 20.0, 4.0, 6.0);
-    let region = PocketRegion::from_job(&ok, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&ok, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
     assert!(clr.min_free_width_mm + 1e-6 >= 6.0 || clr.access != AccessClass::Accessible);
 
     let bad = pocket_job(20.0, 8.0, 4.0, 10.0);
-    let region2 = PocketRegion::from_job(&bad, GeometryEpoch(1));
+    let region2 = PocketRegion::from_job(&bad, SessionDerivationSeq(1));
     let clr2 = evaluate_cluster_clearance(&region2, &region2.broadphase_aabb, 10.0);
     assert_ne!(clr2.access, AccessClass::Accessible);
 }
@@ -210,7 +211,7 @@ fn phase14322_06_07_island_near_and_close() {
         height: 5.0,
         name: "n".into(),
     });
-    let r1 = PocketRegion::from_job(&near, GeometryEpoch(1));
+    let r1 = PocketRegion::from_job(&near, SessionDerivationSeq(1));
     let c1 = evaluate_cluster_clearance(&r1, &r1.broadphase_aabb, 8.0);
     assert!(c1.min_free_width_mm.is_finite());
 
@@ -229,7 +230,7 @@ fn phase14322_06_07_island_near_and_close() {
             name: "R".into(),
         },
     ]);
-    let r2 = PocketRegion::from_job(&close, GeometryEpoch(1));
+    let r2 = PocketRegion::from_job(&close, SessionDerivationSeq(1));
     let c2 = evaluate_cluster_clearance(&r2, &r2.broadphase_aabb, 8.0);
     assert!(
         c2.access != AccessClass::Accessible
@@ -251,7 +252,7 @@ fn phase14322_08_nonconvex() {
         dvec3(0.0, 40.0, 5.0),
         dvec3(0.0, 0.0, 5.0),
     ];
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
     assert!(clr.free_samples > 0);
 }
@@ -265,7 +266,7 @@ fn phase14322_09_10_separated_and_passage_localized() {
         height: 5.0,
         name: "mid".into(),
     });
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
     // Passages may or may not exist depending on ridge; method must be DT-ridge.
     assert_eq!(clr.method, ClearanceMethod::AdaptiveDistanceTransformRidge);
@@ -289,7 +290,7 @@ fn phase14322_11_12_overlap_and_tangent() {
             name: "b".into(),
         },
     ]);
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
     assert!(
         clr.notes
@@ -302,7 +303,7 @@ fn phase14322_11_12_overlap_and_tangent() {
 fn phase14322_13_14_15_degenerate_uncertain() {
     let mut job = pocket_job(40.0, 30.0, 5.0, 8.0);
     job.feature.boundary_polyline.clear();
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 8.0);
     assert_eq!(clr.access, AccessClass::Uncertain);
 
@@ -312,7 +313,7 @@ fn phase14322_13_14_15_degenerate_uncertain() {
         dvec3(1.0, 0.0, 5.0),
         dvec3(1.0, 1.0, 5.0),
     ];
-    let region2 = PocketRegion::from_job(&bad, GeometryEpoch(1));
+    let region2 = PocketRegion::from_job(&bad, SessionDerivationSeq(1));
     let clr2 = evaluate_cluster_clearance(&region2, &region2.broadphase_aabb, 8.0);
     assert_eq!(clr2.access, AccessClass::Uncertain);
     assert_ne!(clr2.access, AccessClass::Accessible);
@@ -463,7 +464,7 @@ fn phase14322_27_28_29_stock_gates() {
     );
 
     let mut r3 = req_from_job(pocket_job(40.0, 30.0, 5.0, 8.0));
-    r3.expected_epoch = GeometryEpoch(99);
+    r3.expected_seq = SessionDerivationSeq(99);
     assert_eq!(
         run_pocket_strategy(r3).verdict,
         PocketMachiningVerdict::Uncertain
@@ -488,7 +489,7 @@ fn phase14322_30_reject_no_stock_mutation() {
     }
     let _ = ResidualLedger::new();
     let _ = classify_subregions(
-        &PocketRegion::from_job(&pocket_job(40.0, 30.0, 5.0, 8.0), GeometryEpoch(1)),
+        &PocketRegion::from_job(&pocket_job(40.0, 30.0, 5.0, 8.0), SessionDerivationSeq(1)),
         &stock_for_job(&pocket_job(40.0, 30.0, 5.0, 8.0)),
         8.0,
         0.85,
@@ -565,7 +566,7 @@ fn phase14322_32_regressions() {
 #[test]
 fn phase14322_04_narrow_ok() {
     let ok = pocket_job(40.0, 20.0, 4.0, 6.0);
-    let region = PocketRegion::from_job(&ok, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&ok, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
     assert!(clr.max_free_width_mm + 1e-6 >= 6.0);
 }
@@ -573,7 +574,7 @@ fn phase14322_04_narrow_ok() {
 #[test]
 fn phase14322_05_narrow_below() {
     let bad = pocket_job(20.0, 8.0, 4.0, 10.0);
-    let region = PocketRegion::from_job(&bad, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&bad, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 10.0);
     assert_ne!(clr.access, AccessClass::Accessible);
 }
@@ -587,7 +588,7 @@ fn phase14322_06_island_near_outer() {
         height: 5.0,
         name: "n".into(),
     });
-    let r1 = PocketRegion::from_job(&near, GeometryEpoch(1));
+    let r1 = PocketRegion::from_job(&near, SessionDerivationSeq(1));
     let c1 = evaluate_cluster_clearance(&r1, &r1.broadphase_aabb, 8.0);
     assert!(c1.min_free_width_mm.is_finite());
 }
@@ -609,7 +610,7 @@ fn phase14322_07_close_islands() {
             name: "R".into(),
         },
     ]);
-    let r2 = PocketRegion::from_job(&close, GeometryEpoch(1));
+    let r2 = PocketRegion::from_job(&close, SessionDerivationSeq(1));
     let c2 = evaluate_cluster_clearance(&r2, &r2.broadphase_aabb, 8.0);
     assert!(
         c2.access != AccessClass::Accessible
@@ -627,7 +628,7 @@ fn phase14322_10_passage_has_location() {
         height: 5.0,
         name: "mid".into(),
     });
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
     assert_eq!(clr.method, ClearanceMethod::AdaptiveDistanceTransformRidge);
     // If passages exist, they carry XY location.
@@ -654,7 +655,7 @@ fn phase14322_11_overlap_islands() {
             name: "b".into(),
         },
     ]);
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let clr = evaluate_cluster_clearance(&region, &region.broadphase_aabb, 6.0);
     assert!(
         clr.notes
@@ -671,7 +672,7 @@ fn phase14322_14_nan_contour_uncertain() {
         dvec3(1.0, 0.0, 5.0),
         dvec3(1.0, 1.0, 5.0),
     ];
-    let region2 = PocketRegion::from_job(&bad, GeometryEpoch(1));
+    let region2 = PocketRegion::from_job(&bad, SessionDerivationSeq(1));
     let clr2 = evaluate_cluster_clearance(&region2, &region2.broadphase_aabb, 8.0);
     assert_eq!(clr2.access, AccessClass::Uncertain);
 }
@@ -734,7 +735,7 @@ fn phase14322_28_stale_stock() {
 #[test]
 fn phase14322_29_stale_epoch() {
     let mut r3 = req_from_job(pocket_job(40.0, 30.0, 5.0, 8.0));
-    r3.expected_epoch = GeometryEpoch(99);
+    r3.expected_seq = SessionDerivationSeq(99);
     assert_eq!(
         run_pocket_strategy(r3).verdict,
         PocketMachiningVerdict::Uncertain

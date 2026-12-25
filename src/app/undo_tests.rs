@@ -729,3 +729,51 @@ fn the_automatic_order_is_undone() {
     assert_eq!(plan(&s), computed);
     assert!(!s.undo(), "a refused move is no step");
 }
+
+/// The running program compares the features by content: one changed without
+/// touching an operation takes every path away, and the export refuses it by
+/// itself. Excluded only, the paths stay; undone, they come back.
+#[test]
+fn a_changed_feature_outdates_the_paths_and_blocks_their_export() {
+    use crate::ui::feature_branch::{apply, FeatureEdit};
+    let mut s = with_paths();
+    let before = paths(&s);
+    let (mid, _) = middle(&s);
+    let feature = s.cam_engine.operation(mid).unwrap().feature_id;
+    let ids: Vec<_> = s.cam_engine.operations.iter().filter_map(|o| o.toolpath_id).collect();
+    let released = |s: &AppState| ids.iter().filter(|t| s.cam.assert_path_features(&s.cam_engine, **t).is_ok()).count();
+    assert_eq!((s.check_path_inputs(), released(&s)), (0, before.len()));
+
+    // Status only.
+    apply(&mut s, feature, FeatureEdit::Exclude);
+    assert_eq!((s.check_path_inputs(), released(&s)), (0, before.len()));
+    assert!(s.undo());
+    assert_eq!((s.check_path_inputs(), released(&s)), (0, before.len()));
+
+    // The content: refused at once, removed at the next look, back by undo.
+    apply(&mut s, feature, FeatureEdit::ReverseDirection);
+    assert_eq!(released(&s), 0);
+    assert_eq!(s.check_path_inputs(), before.len(), "{}", s.status);
+    assert!(paths(&s).is_empty());
+    assert!(s.undo());
+    assert_eq!(paths(&s), before);
+    assert_eq!((s.check_path_inputs(), released(&s)), (0, before.len()));
+
+    // The least change of a feature no matter whose operation.
+    let was = s.cam_engine.features[0].position.x;
+    s.cam_engine.features[0].position.x = was.next_up();
+    assert_eq!(released(&s), 0);
+    s.cam_engine.features[0].position.x = was;
+    assert_eq!(released(&s), before.len());
+
+    // A feature the paths were made without is another one when it is on.
+    let i = s.cam_engine.features.iter().position(|f| f.id == feature).unwrap();
+    s.cam_engine.features[i].enabled = false;
+    s.cam.path_features = Some(crate::cam::session::parked::feature_keys(&s.cam_engine));
+    s.cam_engine.features[i].enabled = true;
+    assert_eq!(released(&s), 0);
+
+    // Not known: not released.
+    s.cam.path_features = None;
+    assert_eq!(released(&s), 0);
+}

@@ -242,7 +242,7 @@ fn outers(rings: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
 /// whose union is the region: cut into horizontal slabs along a line through
 /// the middle of each hole (it crosses the hole's inside, so no hole lies
 /// whole in a slab). Without holes the outer rings as they are.
-fn split_holes(region: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
+pub(crate) fn split_holes(region: &[Vec<(f64, f64)>]) -> Vec<Vec<(f64, f64)>> {
     let holes: Vec<&Vec<(f64, f64)>> = region.iter().filter(|r| super::poly_offset::signed_area(r) < 0.0).collect();
     if holes.is_empty() {
         return outers(region);

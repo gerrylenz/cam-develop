@@ -66,9 +66,9 @@ fn axis_is_world_z(axis: glam::DVec3) -> bool {
 pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResult {
     let t0 = Instant::now();
     let ms = || t0.elapsed().as_secs_f64() * 1000.0;
-    let region = PocketRegion::from_job(&req.job, req.geometry_epoch);
+    let region = PocketRegion::from_job(&req.job, req.derivation_seq);
 
-    if !req.epoch_fresh() {
+    if !req.seq_fresh() {
         return early(
             PocketMachiningVerdict::Uncertain,
             region,
@@ -293,7 +293,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
     };
 
     // Final full-path collision (14.28) before any stock commit.
-    if !req.epoch_fresh() || !req.stock_fresh() {
+    if !req.seq_fresh() || !req.stock_fresh() {
         return early(
             PocketMachiningVerdict::Uncertain,
             region,
@@ -361,7 +361,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
             req.axis,
             &region,
             &req.budget,
-            req.geometry_epoch,
+            req.derivation_seq,
         ) {
             Ok(cov) => {
                 let ver = req.stock.version;
@@ -438,7 +438,7 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
                         req.axis,
                         &region,
                         &req.budget,
-                        req.geometry_epoch,
+                        req.derivation_seq,
                     ) {
                         let ver = req.stock.version;
                         coverage = Some(cov);

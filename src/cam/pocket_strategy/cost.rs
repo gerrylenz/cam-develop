@@ -377,7 +377,7 @@ fn build_candidate(
         req.axis,
         pocket,
         &req.budget,
-        req.geometry_epoch,
+        req.derivation_seq,
     ) {
         Ok(c) => c,
         Err(e) => {

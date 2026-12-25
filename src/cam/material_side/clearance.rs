@@ -14,10 +14,7 @@ use crate::cam::operations::OperationKind;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
-/// Single radial safety margin shared with keep-out build (`KEEP_MARGIN_MM`).
-/// Contour void release and keep-out growth must use **this** value — never invent
-/// a second margin, never add it twice on the same decision axis.
-pub const VOID_RADIAL_MARGIN_MM: f64 = 0.75;
+pub use crate::geometry::tolerances::VOID_RADIAL_MARGIN_MM;
 
 /// Alias retained for Phase 14.25 call sites.
 #[cfg(test)]

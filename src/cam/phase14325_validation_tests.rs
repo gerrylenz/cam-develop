@@ -1,9 +1,9 @@
 //! Phase 14.32.5 — productive GUI pocket path uses `run_pocket_strategy`.
 #![cfg(test)]
 
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::collision::{CollisionGeometry, ToolAssembly};
 use crate::cam::feature::{DimensionOrigin, FeatureKind};
-use crate::cam::material_side::GeometryEpoch;
 use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
 use crate::cam::pocket_strategy::{
     PocketEngineMode, PocketMachiningVerdict, PocketPathOutcome, PocketStockModel,
@@ -131,7 +131,7 @@ fn phase14325_01_gui_bridge_uses_regional_engine() {
         OperationId(10),
         &stock,
         None,
-        GeometryEpoch(1),
+        SessionDerivationSeq(1),
         None,
         &[],
     );
@@ -157,7 +157,7 @@ fn phase14325_01_gui_bridge_uses_regional_engine() {
 #[test]
 fn phase14325_02_session_export_gate() {
     let mut session = CamSession::new();
-    session.geometry_epoch = GeometryEpoch(3);
+    session.session_derivation_seq = SessionDerivationSeq(3);
     let job = pocket_job(36.0, 24.0, 4.0, 6.0);
     let stock = stock_box_for(&job);
     let out = generate_pocket_for_gui(
@@ -166,7 +166,7 @@ fn phase14325_02_session_export_gate() {
         OperationId(7),
         &stock,
         None,
-        session.geometry_epoch,
+        session.session_derivation_seq,
         None,
         &[],
     );
@@ -206,7 +206,7 @@ fn phase14325_03_parameters_preserved() {
     let d = job.tool.diameter;
     let flute = job.tool.flute_length;
     let step = job.stepdown;
-    let stock = PocketStockModel::from_stock_box(&stock_box_for(&job), GeometryEpoch(1), 32, 16);
+    let stock = PocketStockModel::from_stock_box(&stock_box_for(&job), SessionDerivationSeq(1), 32, 16);
     let a = ToolAssembly::from_tool(&job.tool);
     let req = PocketStrategyRequest::new(job.clone(), stock, a);
     assert!((req.job.tool.diameter - d).abs() < 1e-9);
@@ -219,10 +219,10 @@ fn phase14325_03_parameters_preserved() {
 #[test]
 fn phase14325_04_stale_epoch_fail_closed() {
     let job = pocket_job(40.0, 30.0, 5.0, 8.0);
-    let stock = PocketStockModel::from_stock_box(&stock_box_for(&job), GeometryEpoch(1), 32, 16);
+    let stock = PocketStockModel::from_stock_box(&stock_box_for(&job), SessionDerivationSeq(1), 32, 16);
     let a = ToolAssembly::from_tool(&job.tool);
     let mut req =
-        PocketStrategyRequest::new(job, stock, a).with_epochs(GeometryEpoch(1), GeometryEpoch(99));
+        PocketStrategyRequest::new(job, stock, a).with_seqs(SessionDerivationSeq(1), SessionDerivationSeq(99));
     req.collision_geometry = CollisionGeometry::new();
     let r = run_pocket_strategy(req);
     assert_eq!(r.verdict, PocketMachiningVerdict::Uncertain);
@@ -232,7 +232,7 @@ fn phase14325_04_stale_epoch_fail_closed() {
 #[test]
 fn phase14325_05_stale_stock_version_fail_closed() {
     let job = pocket_job(40.0, 30.0, 5.0, 8.0);
-    let stock = PocketStockModel::from_stock_box(&stock_box_for(&job), GeometryEpoch(1), 32, 16);
+    let stock = PocketStockModel::from_stock_box(&stock_box_for(&job), SessionDerivationSeq(1), 32, 16);
     let a = ToolAssembly::from_tool(&job.tool);
     let mut req = PocketStrategyRequest::new(job, stock, a);
     req.expected_stock_version = StockVersion(9);
@@ -273,7 +273,7 @@ fn phase14325_08_classic_fallback_only_on_unsupported() {
         OperationId(3),
         &stock,
         None,
-        GeometryEpoch(1),
+        SessionDerivationSeq(1),
         None,
         &[],
     );
@@ -309,7 +309,7 @@ fn phase14325_09_blocking_fixture_not_export_clear() {
         OperationId(8),
         &stock,
         None,
-        GeometryEpoch(1),
+        SessionDerivationSeq(1),
         None,
         &[wall.into()],
     );
@@ -334,7 +334,7 @@ fn phase14325_10_elongated_pocket_bridge() {
         OperationId(11),
         &stock,
         None,
-        GeometryEpoch(2),
+        SessionDerivationSeq(2),
         None,
         &[],
     );
@@ -364,5 +364,5 @@ fn phase14325_12_session_fields_default() {
     let session = CamSession::new();
     let _scene = Scene::new();
     assert!(session.pocket_diagnoses.is_empty());
-    assert_eq!(session.geometry_epoch.0, 0);
+    assert_eq!(session.session_derivation_seq.0, 0);
 }

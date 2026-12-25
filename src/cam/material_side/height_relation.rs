@@ -7,8 +7,7 @@ use crate::cam::feature::CamFeature;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
-/// Axial clearance / protrusion tolerance [mm] relative to `target_z`.
-pub const FACE_HEIGHT_EPS_MM: f64 = 0.35;
+pub use crate::geometry::tolerances::FACE_HEIGHT_EPS_MM;
 
 /// Where material sits relative to the facing cut plane (`target_z`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

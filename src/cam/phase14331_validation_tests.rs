@@ -372,7 +372,7 @@ mod phase14331 {
             free_radii_mm: vec![],
             proven_depth_mm: None,
             confidence: 0.0,
-            epoch: GeometryEpoch(1),
+            epoch: GeometryEpoch::of_test(1),
             notes: vec![],
         };
         let d = classify_facing_inner_region(

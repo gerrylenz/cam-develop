@@ -87,7 +87,7 @@ fn part_out_of_the_way(s: &mut AppState) {
             normals: vec![glam::DVec3::Z; 8],
             indices: quads.iter().flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]]).collect(),
         };
-        let calc = crate::cad::calc_mesh::CalcMesh { vertices: mesh.vertices.clone(), indices: mesh.indices.clone(), faces: Vec::new() };
+        let calc = crate::cad::calc_mesh::CalcMesh { vertices: mesh.vertices.clone(), indices: mesh.indices.clone(), faces: Vec::new(), sheets: Vec::new() };
         body.occt_shape.set_calc_mesh(Ok(std::sync::Arc::new(calc)));
         let object = SceneObject::new(CadObjectId(990_000 + i as u64), "part", ObjectKind::Workpiece).with_cad_body(body.id).with_mesh(mesh.id);
         s.scene.render_meshes.insert(mesh.id, mesh);
@@ -159,6 +159,8 @@ fn state_with_path(pts: &[(MotionType, f64, f64, f64)]) -> AppState {
     s.cam
         .add_toolpath(Toolpath::new(tid, "Test", points), &mut s.scene)
         .unwrap();
+    // As the generation notes it: made from the features as they are.
+    s.cam.path_features = Some(crate::cam::session::parked::feature_keys(&s.cam_engine));
     // Nothing is released without a part to check against: a small block in
     // place of the part, below the stock, where no path of these tests goes.
     part_out_of_the_way(&mut s);
@@ -2424,6 +2426,8 @@ fn open_hole_steps_block_export() {
         .clone();
     let fi = s.cam_engine.features.iter().position(|f| f.id == o.feature_id).unwrap();
     s.cam_engine.features[fi].hole_steps.push(HoleStep { diameter: 14.0, depth: 3.0 });
+    // Only the step is asked for here, not that the path was made without it.
+    s.cam.path_features = Some(crate::cam::session::parked::feature_keys(&s.cam_engine));
     let why = s.cam.open_hole_steps(&s.cam_engine, &o).unwrap();
     assert!(why.contains("Ø14.00×3.00"), "{why}");
     s.cam.active_toolpath = o.toolpath_id;

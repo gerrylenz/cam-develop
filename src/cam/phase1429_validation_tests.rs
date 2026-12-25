@@ -1,6 +1,7 @@
 //! Phase 14.29 — collision-aware path repair (MVP) validation matrix.
 #![cfg(test)]
 
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::collision::{
     CollisionGeometry, CollisionSolid, CollisionVerdict, ToolAssembly, ToolpathCollisionOptions,
     check_toolpath_3d,
@@ -463,11 +464,11 @@ fn phase1429_25_26_epoch_stale() {
         (dvec3(10.0, 0.0, 50.0), MotionType::Rapid),
     ]);
     let mut request = req(tp, CollisionGeometry::new());
-    request.geometry_epoch = GeometryEpoch(1);
-    request.expected_epoch = GeometryEpoch(2);
+    request.derivation_seq = SessionDerivationSeq(1);
+    request.expected_seq = SessionDerivationSeq(2);
     let r = repair_toolpath(&request);
     assert_eq!(r.verdict, RepairVerdict::Uncertain);
-    assert!(r.message.contains("Epoch"));
+    assert!(r.message.contains(t!("repair.epoch_stale")));
 }
 
 #[test]

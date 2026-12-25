@@ -1,6 +1,6 @@
 //! Phase 14.31 — PocketRegion from job polylines + islands (AABB = broadphase only).
 
-use crate::cam::material_side::GeometryEpoch;
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::toolpath_job::{FacingObstaclePoly, IslandObstacle, ToolpathJobSpec};
 use crate::geometry::bounding_box::Aabb;
 use glam::DVec3;
@@ -67,14 +67,14 @@ pub struct PocketRegion {
     pub approach: DVec3,
     /// Broadphase only — never sole geometric authority.
     pub broadphase_aabb: Aabb,
-    pub geometry_epoch: GeometryEpoch,
+    pub derivation_seq: SessionDerivationSeq,
     /// True when outer came from real polyline, not invented from AABB.
     pub boundary_from_polyline: bool,
     pub classification_notes: Vec<String>,
 }
 
 impl PocketRegion {
-    pub fn from_job(job: &ToolpathJobSpec, epoch: GeometryEpoch) -> Self {
+    pub fn from_job(job: &ToolpathJobSpec, seq: SessionDerivationSeq) -> Self {
         let mut notes = Vec::new();
         let poly = job.feature.boundary_polyline.clone();
         let boundary_from_polyline = poly.len() >= 3;
@@ -109,7 +109,7 @@ impl PocketRegion {
             islands,
             approach: job.approach.normalize_or_zero(),
             broadphase_aabb,
-            geometry_epoch: epoch,
+            derivation_seq: seq,
             boundary_from_polyline,
             classification_notes: notes,
         }
@@ -143,7 +143,7 @@ impl PocketRegion {
             islands: PocketIsland::all(islands, polygons),
             approach: approach.normalize_or_zero(),
             broadphase_aabb,
-            geometry_epoch: GeometryEpoch(0),
+            derivation_seq: SessionDerivationSeq(0),
             boundary_from_polyline,
             classification_notes: Vec::new(),
         }

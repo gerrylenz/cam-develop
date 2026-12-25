@@ -519,7 +519,16 @@ pub fn facing_obstacles_from_geometry(
                 // A planar face: its own outline above the plane, from the
                 // B-Rep already. Else the B-Rep over its place; without an
                 // answer the cautious circle.
-                let keepout = if solid.kind == FeatureKind::PlanarFace {
+                let opening = opening_around_face(face, solid, axis);
+                let keepout = if let Some(open) = opening {
+                    // The face lies in an opening of this one (the ledge of a
+                    // pocket under the top): its material round the opening,
+                    // not the opening too.
+                    for points_world in footprint_round_opening(solid, open, axis) {
+                        out.polygons.push(FacingObstaclePoly { name: format!("{label} [W1.3 poly]"), height: h, points_world, bottom: None });
+                    }
+                    IslandKeepout::NotAbove
+                } else if solid.kind == FeatureKind::PlanarFace {
                     match planar_obstacle_footprint(face, solid, axis) {
                         PlanarFootprint::NotAbove => IslandKeepout::NotAbove,
                         PlanarFootprint::Polygon { points_world, height } => poly("W1.3 poly", height, points_world),
@@ -836,6 +845,78 @@ pub(crate) fn planar_obstacle_footprint(
         points_world: rect.into_iter().map(to3).collect(),
         height,
     }
+}
+
+/// The opening of `solid`, a flat face across `axis` above `face`, in whose
+/// outline `face` lies whole, up to its edge at most: index of the inner wire.
+/// The top of a ledge against a pocket's wall lies so in the opening of the
+/// top face. `None` wherever that is not shown: the opening stays blocked.
+fn opening_around_face(face: &CamFeature, solid: &CamFeature, axis: DVec3) -> Option<usize> {
+    let a = axis.normalize_or_zero();
+    if face.kind != FeatureKind::PlanarFace || solid.kind != FeatureKind::PlanarFace || face.boundary_polyline.len() < 3 || solid.boundary_polyline.len() < 3 {
+        return None;
+    }
+    let level = facing_target_z(face, a) + FACE_HEIGHT_EPS_MM;
+    let height = solid.boundary_polyline[0].dot(a);
+    let flat = |w: &[DVec3]| w.iter().all(|p| p.is_finite() && (p.dot(a) - height).abs() <= OUTLINE_TOUCH_TOL_MM);
+    if height <= level || !flat(&solid.boundary_polyline) || !face.boundary_polyline.iter().all(|p| p.is_finite()) {
+        return None;
+    }
+    let target = ring_across(&face.boundary_polyline, a);
+    let tol = OUTLINE_TOUCH_TOL_MM;
+    solid.inner_boundary_polylines.iter().position(|w| {
+        if w.len() < 3 || !flat(w) {
+            return false;
+        }
+        let hole = ring_across(w, a);
+        target.iter().all(|p| ring_contains(&hole, *p) || ring_distance(&hole, *p) <= tol)
+            // No corner of the opening's edge reaches into the face.
+            && hole.iter().all(|p| !ring_contains(&target, *p) || ring_distance(&target, *p) <= tol)
+            && (0..target.len()).all(|i| {
+                let (p, q) = (target[i], target[(i + 1) % target.len()]);
+                (0..hole.len()).all(|j| !segments_cross_properly(p, q, hole[j], hole[(j + 1) % hole.len()], tol))
+            })
+    })
+}
+
+/// Does `face` lie in an opening of a face above it? There the walls of the
+/// opening stand round the tool.
+pub(crate) fn lies_in_an_opening(face: &CamFeature, approach: DVec3, all: &[CamFeature]) -> bool {
+    all.iter().any(|s| s.enabled && s.body_id == face.body_id && s.id != face.id && opening_around_face(face, s, approach).is_some())
+}
+
+/// `solid` across `axis` without its opening `open`, as simple outlines. Its
+/// other openings stay blocked.
+fn footprint_round_opening(solid: &CamFeature, open: usize, axis: DVec3) -> Vec<Vec<DVec3>> {
+    use crate::cam::toolpath_gen::{poly_offset::signed_area, rough3d::split_holes};
+    let a = axis.normalize_or_zero();
+    let (u, v) = across(a);
+    let height = solid.boundary_polyline[0].dot(a);
+    let mut outer = ring_across(&solid.boundary_polyline, a);
+    let mut hole = ring_across(&solid.inner_boundary_polylines[open], a);
+    if signed_area(&outer) < 0.0 {
+        outer.reverse();
+    }
+    if signed_area(&hole) > 0.0 {
+        hole.reverse();
+    }
+    split_holes(&[outer, hole]).into_iter().map(|r| r.into_iter().map(|(x, y)| u * x + v * y + a * height).collect()).collect()
+}
+
+/// Two directions across the unit vector `a`.
+fn across(a: DVec3) -> (DVec3, DVec3) {
+    let tmp = if a.z.abs() < 0.9 { DVec3::Z } else { DVec3::X };
+    let u = a.cross(tmp).normalize_or_zero();
+    (u, a.cross(u).normalize_or_zero())
+}
+
+fn ring_across(w: &[DVec3], a: DVec3) -> Vec<(f64, f64)> {
+    let (u, v) = across(a);
+    let mut out: Vec<(f64, f64)> = w.iter().map(|p| (p.dot(u), p.dot(v))).collect();
+    while out.len() > 1 && (out[0].0 - out[out.len() - 1].0).hypot(out[0].1 - out[out.len() - 1].1) < 1e-9 {
+        out.pop();
+    }
+    out
 }
 
 /// Andrew monotone chain (counter-clockwise, no duplicate end point).
@@ -1553,7 +1634,7 @@ mod tests {
             free_radii_mm: vec![],
             proven_depth_mm: Some(8.0),
             confidence: 1.0,
-            epoch: GeometryEpoch(1),
+            epoch: GeometryEpoch::of_test(1),
             notes: vec![],
         };
         let d = classify_facing_inner_region(
@@ -1603,7 +1684,7 @@ mod tests {
             free_radii_mm: vec![],
             proven_depth_mm: Some(12.0),
             confidence: 1.0,
-            epoch: GeometryEpoch(1),
+            epoch: GeometryEpoch::of_test(1),
             notes: vec![],
         };
         let d = classify_facing_inner_region(

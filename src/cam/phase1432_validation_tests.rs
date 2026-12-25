@@ -1,13 +1,14 @@
 //! Phase 14.32 — regional pocket Zigzag/Spiral orchestration validation.
 #![cfg(test)]
 
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::collision::{
     CollisionGeometry, CollisionSolid, CollisionVerdict, ToolAssembly, ToolpathCollisionOptions,
     check_toolpath_3d,
 };
 use crate::cam::feature::{DimensionOrigin, FeatureKind};
 use crate::cam::material_side::{
-    ClearancePolicy, GeometryEpoch, MaterialSideKind, VOID_RADIAL_MARGIN_MM,
+    ClearancePolicy, MaterialSideKind, VOID_RADIAL_MARGIN_MM,
 };
 use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
 use crate::cam::path_repair::{PathRepairRequest, repair_toolpath};
@@ -127,7 +128,7 @@ fn stock_for_job(job: &ToolpathJobSpec) -> PocketStockModel {
         .stock_aabb
         .unwrap_or(aabb(dvec3(-5.0, -5.0, -2.0), dvec3(50.0, 40.0, 20.0)));
     let stock = StockBox::from_aabb(bb, 0.0);
-    PocketStockModel::from_stock_box(&stock, GeometryEpoch(1), 32, 16)
+    PocketStockModel::from_stock_box(&stock, SessionDerivationSeq(1), 32, 16)
 }
 
 fn req_from_job(job: ToolpathJobSpec) -> PocketStrategyRequest {
@@ -140,7 +141,7 @@ fn req_from_job(job: ToolpathJobSpec) -> PocketStrategyRequest {
 fn phase1432_01_open_rect_classifies_open_or_compact() {
     let job = pocket_job(60.0, 25.0, 5.0, 8.0);
     let stock = stock_for_job(&job);
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let subs = classify_subregions(&region, &stock, 8.0, 0.85);
     assert!(!subs.is_empty());
     assert!(subs.iter().any(|s| matches!(
@@ -263,7 +264,7 @@ fn phase1432_07_08_island_keepout_not_material() {
 fn phase1432_09_region_id_stable_for_same_stock() {
     let job = pocket_job(40.0, 30.0, 5.0, 8.0);
     let stock = stock_for_job(&job);
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let a = classify_subregions(&region, &stock, 8.0, 0.85);
     let b = classify_subregions(&region, &stock, 8.0, 0.85);
     assert_eq!(a.len(), b.len());
@@ -286,7 +287,7 @@ fn phase1432_10_residual_skip_same_id_version() {
 #[test]
 fn phase1432_11_aabb_is_broadphase_only() {
     let job = pocket_job(40.0, 30.0, 5.0, 8.0);
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     assert!(region.boundary_from_polyline);
     assert!(region.broadphase_aabb.max.x > region.broadphase_aabb.min.x);
 }
@@ -336,7 +337,7 @@ fn phase1432_14_stale_stock_uncertain() {
 fn phase1432_15_stale_epoch_uncertain() {
     let job = pocket_job(40.0, 30.0, 5.0, 8.0);
     let mut request = req_from_job(job);
-    request.expected_epoch = GeometryEpoch(99);
+    request.expected_seq = SessionDerivationSeq(99);
     let r = run_pocket_strategy(request);
     assert_eq!(r.verdict, PocketMachiningVerdict::Uncertain);
 }
@@ -395,7 +396,7 @@ fn phase1432_19_merged_path_single_collision_check() {
 fn phase1432_20_plan_region_gates_unit() {
     let job = pocket_job(60.0, 20.0, 5.0, 6.0);
     let stock = stock_for_job(&job);
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let subs = classify_subregions(&region, &stock, 6.0, 0.85);
     for sub in &subs {
         let plan = plan_region(sub, &region, 6.0);
@@ -543,8 +544,8 @@ fn small_pocket_on_one_grid_column_is_not_uncertain_geometry() {
     // (7, 5.5) lies over the pocket 0..12 × 0..12.
     let bb = aabb(dvec3(-70.0, -44.0, -2.0), dvec3(154.0, 100.0, 9.0));
     job.stock_aabb = Some(bb);
-    let stock = PocketStockModel::from_stock_box(&StockBox::from_aabb(bb, 0.0), GeometryEpoch(1), 64, 16);
-    let region = PocketRegion::from_job(&job, GeometryEpoch(1));
+    let stock = PocketStockModel::from_stock_box(&StockBox::from_aabb(bb, 0.0), SessionDerivationSeq(1), 64, 16);
+    let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let subs = classify_subregions(&region, &stock, 8.0, 0.85);
     assert_eq!(subs.len(), 1, "{subs:#?}");
     assert_eq!(subs[0].occupied_cells, 1, "{subs:#?}");

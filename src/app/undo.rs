@@ -22,7 +22,7 @@ use crate::app::state::AppState;
 use crate::cam::engine::CamEngineSnapshot;
 use crate::cam::feature::CamFeature;
 use crate::cam::machine_kinematics::MachineFinding;
-use crate::cam::session::{nothing_to_cut_note, parked::feature_keys};
+use crate::cam::session::{nothing_to_cut_note, parked::{feature_keys, FeatureKey}};
 use crate::scene::object_id::OperationId;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -385,8 +385,10 @@ impl AppState {
             self.put_place(&to.place);
         }
         let same_features = stays && {
-            let old: HashMap<_, _> = self.cam_engine.features.iter().map(|f| (f.id, f)).collect();
-            to.features.iter().all(|f| old.get(&f.id).is_none_or(|o| json(*o) == json(f)))
+            // The paths of now were made from these; an edit of this very
+            // frame is not in them.
+            let old = self.cam.path_features.clone().unwrap_or_else(|| feature_keys(&self.cam_engine));
+            to.features.iter().all(|f| old.get(&f.id).is_none_or(|o| o.fits(&FeatureKey::of(f))))
         };
 
         let mut plan = to.plan;
@@ -484,6 +486,13 @@ impl AppState {
         let ids: HashSet<_> = self.cam_engine.operations.iter().map(|o| o.id).collect();
         self.cam.outdated_ops.retain(|id| ids.contains(id));
         self.cam.path_inputs.retain(|id, _| ids.contains(id));
+        // What came back was made from the features as they are now; what
+        // stayed keeps what it was made from.
+        let mut made_from = feature_keys(&self.cam_engine);
+        if let Some(old) = self.cam.path_features.take().filter(|_| same_features) {
+            Arc::make_mut(&mut made_from).extend(old.iter().map(|(id, k)| (*id, *k)));
+        }
+        self.cam.path_features = Some(made_from);
         self.cam.pocket_diagnoses.retain(|id, _| ids.contains(id));
         self.cam.engagement_reports.retain(|id, _| ids.contains(id));
         // A clamping is confirmed for the setup the user saw.

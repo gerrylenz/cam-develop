@@ -222,8 +222,7 @@ fn tool_kind_ok(want: ToolKind, tool_kind: ToolKind, feature: &CamFeature) -> bo
     }
 }
 
-/// Free room beside the cutter inside an opening, each side [mm].
-const INNER_CONTOUR_CLEARANCE_MM: f64 = 0.75;
+use crate::geometry::tolerances::INNER_CONTOUR_CLEARANCE_MM;
 
 /// Largest cutter Ø for Konturfräsen inside an opening: the widest circle
 /// that still runs round inside its outline, less the room on both sides

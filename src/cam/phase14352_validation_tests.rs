@@ -98,7 +98,7 @@ mod phase14352 {
         GeometrySnapshot {
             body_id: body,
             brep_content_id: BrepContentId::from_brep_text(handle.brep_bytes()),
-            feature_epoch: GeometryEpoch(1),
+            feature_epoch: GeometryEpoch::of_test(1),
             session_derivation_seq: SessionDerivationSeq(1),
             tolerance_profile_id: crate::cam::geometry_snapshot::ToleranceProfile::current()
                 .profile_id,
@@ -683,7 +683,7 @@ mod phase14352 {
             assert!(v.is_geometrically_current());
             // Feature epoch change → stale.
             let mut ep = snap.clone();
-            ep.feature_epoch = GeometryEpoch(snap.feature_epoch.0 ^ 1);
+            ep.feature_epoch = GeometryEpoch::of_test(snap.feature_epoch.value() ^ 1);
             assert_eq!(
                 a.assess_validity(&ep, &prof),
                 MeshValidity::StaleFeatureEpoch

@@ -5,6 +5,7 @@
 mod tests {
     use crate::cad::kernel::OcctKernel;
     use crate::cad::step_importer::StepImporter;
+    use crate::cam::geometry_snapshot::SessionDerivationSeq;
     use crate::cam::feature::{CamFeature, FeatureKind};
     use crate::cam::feature_recognition::recognize_features;
     use crate::cam::planning::pick_pocket_tool_by_clearance;
@@ -362,7 +363,6 @@ mod tests {
 
     // ── 14.36.1: coverage = HeightField volume above the floor ─────────────
 
-    use crate::cam::material_side::GeometryEpoch;
     use crate::cam::pocket_strategy::{
         CoverageBasis, PocketBudget, PocketStockModel, PocketVolumeSample,
     };
@@ -379,7 +379,7 @@ mod tests {
             },
             0.0,
         );
-        let model = PocketStockModel::from_stock_box(&stock, GeometryEpoch(1), 100, 16);
+        let model = PocketStockModel::from_stock_box(&stock, SessionDerivationSeq(1), 100, 16);
         (model, region(rect(30.0, 25.0, 70.0, 55.0, 20.0), islands))
     }
 
@@ -434,7 +434,7 @@ mod tests {
                 DVec3::Z,
                 &r,
                 &PocketBudget::default(),
-                GeometryEpoch(1),
+                SessionDerivationSeq(1),
             )
             .expect("carve");
         assert_eq!(cov.basis, CoverageBasis::VolumeAboveFloor);
@@ -454,7 +454,7 @@ mod tests {
                 DVec3::Z,
                 &r,
                 &PocketBudget::default(),
-                GeometryEpoch(1),
+                SessionDerivationSeq(1),
             )
             .expect("carve");
         assert!(!cov.meets_full_tolerance(), "{cov:?}");
@@ -472,14 +472,14 @@ mod tests {
         let tp = raster(34.0, 66.0, 29.0, 51.0, 2.0, 20.0);
         let b = PocketBudget::default();
         let _ = model
-            .apply_validated_carve(&tp, &tool, DVec3::Z, &r, &b, GeometryEpoch(1))
+            .apply_validated_carve(&tp, &tool, DVec3::Z, &r, &b, SessionDerivationSeq(1))
             .unwrap();
         // Reachable material for the Ø8 tool (inner corners < r are rest, not "left").
         let v = model
             .pocket_volume_above_floor_reach(&r, Some(4.0))
             .unwrap();
         let second = model
-            .apply_validated_carve(&tp, &tool, DVec3::Z, &r, &b, GeometryEpoch(1))
+            .apply_validated_carve(&tp, &tool, DVec3::Z, &r, &b, SessionDerivationSeq(1))
             .unwrap();
         if v.occupied_samples == 0 {
             assert!(second.already_cleared, "{second:?}");
@@ -500,7 +500,7 @@ mod tests {
             },
             0.0,
         );
-        let mut model = PocketStockModel::from_stock_box(&stock, GeometryEpoch(1), 8, 16);
+        let mut model = PocketStockModel::from_stock_box(&stock, SessionDerivationSeq(1), 8, 16);
         let r = region(rect(47.0, 37.0, 53.0, 43.0, 20.0), &[]);
         let v = model.pocket_volume_above_floor(&r).expect("attempted");
         assert!(!v.resolution_sufficient(), "{v:?}");
@@ -513,7 +513,7 @@ mod tests {
                 DVec3::Z,
                 &r,
                 &PocketBudget::default(),
-                GeometryEpoch(1),
+                SessionDerivationSeq(1),
             )
             .unwrap();
         assert_eq!(cov.basis, CoverageBasis::VolumeAboveFloorInsufficient);
@@ -539,7 +539,7 @@ mod tests {
         let tp = raster(34.0, 66.0, 29.0, 51.0, 2.0, 20.0);
         let b = PocketBudget::default();
         let cov = model
-            .apply_validated_carve(&tp, &tool, DVec3::Z, &r, &b, GeometryEpoch(1))
+            .apply_validated_carve(&tp, &tool, DVec3::Z, &r, &b, SessionDerivationSeq(1))
             .unwrap();
         // Only the four r=4 inner corners stay: reachable material is cleared.
         assert!(cov.coverage_ratio >= 0.95, "{cov:?}");
@@ -562,7 +562,7 @@ mod tests {
             },
             0.0,
         );
-        let mut model = PocketStockModel::from_stock_box(&stock, GeometryEpoch(1), 100, 16);
+        let mut model = PocketStockModel::from_stock_box(&stock, SessionDerivationSeq(1), 100, 16);
         let poly = vec![
             dvec3(30.0, 25.0, 20.0),
             dvec3(70.0, 25.0, 20.0),
@@ -584,7 +584,7 @@ mod tests {
                 DVec3::Z,
                 &r,
                 &PocketBudget::default(),
-                GeometryEpoch(1),
+                SessionDerivationSeq(1),
             )
             .unwrap();
         // The arm (~20×4×10 = 800 mm³) is reported as unreachable rest material.

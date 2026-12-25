@@ -23,7 +23,7 @@ fn collision_opts(req: &StrategyReplanRequest) -> ToolpathCollisionOptions {
 /// Main entry: localize feed collision → candidates → 14.28 full revalidation → verdict.
 pub fn replan_strategy(req: &StrategyReplanRequest) -> StrategyReplanResult {
 
-    if !req.epoch_fresh() {
+    if !req.seq_fresh() {
         let col = check_toolpath_3d(
             &req.original,
             &req.assembly,

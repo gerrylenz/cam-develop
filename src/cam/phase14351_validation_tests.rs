@@ -168,7 +168,7 @@ mod phase14351 {
                 "gallery_size": GALLERY_SIZE,
                 "bodies": doc.bodies.len(),
                 "brep_content_id": snap.brep_content_id.map(|b| b.to_hex()),
-                "feature_epoch": snap.feature_epoch.0,
+                "feature_epoch": snap.feature_epoch.value(),
                 "medium_profile_id": m.tessellation.profile_id.0,
                 "vertices": m.quality.vertex_count,
                 "triangles": m.quality.triangle_count,
@@ -232,7 +232,7 @@ mod phase14351 {
 
         // (4) Changed FeatureEpoch.
         let mut ep = snap.clone();
-        ep.feature_epoch = GeometryEpoch(snap.feature_epoch.0 ^ 1);
+        ep.feature_epoch = GeometryEpoch::of_test(snap.feature_epoch.value() ^ 1);
         assert_eq!(
             mesh.assess_validity(&ep, &mesh.tessellation),
             MeshValidity::StaleFeatureEpoch

@@ -3,7 +3,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use crate::cam::material_side::GeometryEpoch;
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::geometry::bounding_box::Aabb;
 use glam::DVec3;
 
@@ -50,9 +50,9 @@ fn quantize(v: f64) -> i64 {
     (v * 100.0).round() as i64
 }
 
-fn region_id(epoch: GeometryEpoch, stock: StockVersion, bounds: &Aabb, cells: usize) -> u64 {
+fn region_id(seq: SessionDerivationSeq, stock: StockVersion, bounds: &Aabb, cells: usize) -> u64 {
     let mut h = DefaultHasher::new();
-    epoch.0.hash(&mut h);
+    seq.0.hash(&mut h);
     stock.0.hash(&mut h);
     quantize(bounds.min.x).hash(&mut h);
     quantize(bounds.min.y).hash(&mut h);
@@ -113,7 +113,7 @@ pub fn classify_subregions(
     if total_cols == 0 {
         return vec![MachiningSubRegion {
             id: region_id(
-                pocket.geometry_epoch,
+                pocket.derivation_seq,
                 stock.version,
                 &pocket.broadphase_aabb,
                 0,
@@ -214,7 +214,7 @@ pub fn classify_subregions(
                 notes.push(t!("pocket.classifier.no_polyline").into());
             }
             out.push(MachiningSubRegion {
-                id: region_id(pocket.geometry_epoch, stock.version, &bounds, cells.len()),
+                id: region_id(pocket.derivation_seq, stock.version, &bounds, cells.len()),
                 situation,
                 bounds,
                 occupied_cells: cells.len(),

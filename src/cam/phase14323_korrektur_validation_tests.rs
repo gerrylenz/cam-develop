@@ -1,11 +1,11 @@
 //! Phase 14.32.3 Korrektur — geometrische Spiralbahn-Validierung (≥18 Tests).
 #![cfg(test)]
 
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::collision::{
     CollisionGeometry, ToolAssembly, ToolpathCollisionOptions, check_toolpath_3d,
 };
 use crate::cam::feature::{DimensionOrigin, FeatureKind};
-use crate::cam::material_side::GeometryEpoch;
 use crate::cam::operations::{LeadStrategy, OperationKind, RoughFinish};
 use crate::cam::pocket_strategy::{
     PocketMachiningVerdict, PocketStockModel, PocketStrategyRequest, StockVersion,
@@ -415,7 +415,7 @@ fn phase14323k_16_no_stock_on_invalid() {
     job.feature.dimension_origin = DimensionOrigin::Unknown;
     let stock = PocketStockModel::from_stock_box(
         &StockBox::from_aabb(job.stock_aabb.unwrap(), 0.0),
-        GeometryEpoch(1),
+        SessionDerivationSeq(1),
         24,
         12,
     );
@@ -448,7 +448,7 @@ fn phase14323k_18_stale_stock_blocks_commit() {
     let job = pocket_job(40.0, 30.0, 5.0, 8.0);
     let stock = PocketStockModel::from_stock_box(
         &StockBox::from_aabb(job.stock_aabb.unwrap(), 0.0),
-        GeometryEpoch(1),
+        SessionDerivationSeq(1),
         24,
         12,
     );

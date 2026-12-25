@@ -181,7 +181,7 @@ mod phase14350 {
 
         // Changed FeatureEpoch
         let mut stale_ep = snap.clone();
-        stale_ep.feature_epoch = GeometryEpoch(snap.feature_epoch.0 ^ 0xABC);
+        stale_ep.feature_epoch = GeometryEpoch::of_test(snap.feature_epoch.value() ^ 0xABC);
         assert_eq!(
             derived.assess_validity(&stale_ep, &profile),
             MeshValidity::StaleFeatureEpoch
@@ -321,7 +321,7 @@ mod phase14350 {
                 b.quality.triangle_count,
                 c.quality.triangle_count,
                 a.source_brep_content_id.to_hex(),
-                a.source_feature_epoch.0,
+                a.source_feature_epoch.value(),
                 doc.bodies.len()
             ),
         )

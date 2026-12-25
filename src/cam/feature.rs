@@ -61,16 +61,6 @@ impl HoleKind {
             Self::Blind => t!("feature.hole.blind"),
         }
     }
-
-    /// Stable text hashed into the material-side identity (never translated:
-    /// the identity must not change with the language).
-    pub fn ident(self) -> &'static str {
-        match self {
-            Self::Unknown => "unbekannt",
-            Self::Through => "Durchgang",
-            Self::Blind => "Sackloch",
-        }
-    }
 }
 
 impl FeatureKind {
@@ -90,27 +80,6 @@ impl FeatureKind {
             Self::Turned => t!("feature.kind.turned"),
             Self::RoundMesh => t!("feature.kind.round_mesh"),
             Self::Other => t!("feature.kind.other"),
-        }
-    }
-
-    /// Stable text hashed into the material-side identity (never translated:
-    /// the identity must not change with the language).
-    pub fn ident(self) -> &'static str {
-        match self {
-            Self::PlanarFace => "Planfläche",
-            Self::Pocket => "Tasche",
-            Self::Hole => "Bohrung",
-            Self::Slot => "Nut",
-            Self::Boss => "Zapfen",
-            Self::Contour => "Kontur",
-            Self::Chamfer => "Fase",
-            Self::Engraving => "Gravur",
-            Self::Freeform => "Freiform",
-            Self::Wrapped => "Abgewickelt",
-            Self::Mantle => "Mantel",
-            Self::Turned => "Drehprofil",
-            Self::RoundMesh => "Rundum",
-            Self::Other => "Sonstiges",
         }
     }
 }

@@ -533,6 +533,9 @@ pub struct CamSession {
     /// M79 — input fingerprint of every operation at its last path generation
     /// (operation, tool, setup, stock, chained over the machining order).
     pub path_inputs: HashMap<crate::scene::object_id::OperationId, u64>,
+    /// The features the paths were made from, by content hash (`None`: not
+    /// known, no path of an operation is exported).
+    pub path_features: Option<parked::FeatureKeys>,
     /// What each path was made from (undo brings back only the same).
     path_origins: HashMap<ToolpathId, parked::PathOrigin>,
     /// Removed paths, for undo / redo.
@@ -610,17 +613,11 @@ pub struct CamSession {
     /// Phase 13.30 — last classical Swept/Coverage export diagnosis (GUI).
     pub last_classical_export_diagnosis:
         Option<crate::cam::export_safety::ClassicalExportDiagnosis>,
-    /// Phase 14.32.5 — GeometryEpoch for pocket Occupancy / Coverage gating.
-    ///
-    /// **Note (14.34.1):** This field continues to act as a **session derivation
-    /// counter** for pocket gating (incremented on plan/generate). The
-    /// feature-set fingerprint lives in [`Self::feature_epoch`]
-    /// (`GeometryEpoch::from_features`). Prefer [`Self::session_derivation_seq`]
-    /// when referring to derivation sequencing in new code.
-    pub geometry_epoch: crate::cam::material_side::GeometryEpoch,
-    /// Phase 14.34.1 — session-local derivation sequence (mirrors `geometry_epoch.0`).
+    /// Counts the derivation passes of this session (plan / generate); the
+    /// pocket stock and its diagnoses belong to one of them. No geometry: the
+    /// version of the features is [`Self::feature_epoch`].
     pub session_derivation_seq: crate::cam::geometry_snapshot::SessionDerivationSeq,
-    /// Phase 14.34.1 — last known feature-set fingerprint (`from_features`).
+    /// Phase 14.34.1 — version of the feature set by content (`from_features`).
     pub feature_epoch: crate::cam::geometry_snapshot::FeatureEpoch,
     /// Phase 14.34.1 — per-body geometry snapshots (identity only; no CAM effect).
     pub body_geometry_snapshots: std::collections::HashMap<
@@ -1197,15 +1194,9 @@ impl CamSession {
         self.table_base = self.table_top();
     }
 
-    /// Phase 14.34.1 — bump session derivation counter (legacy `geometry_epoch` + seq).
-    /// Does not change feature_epoch / B-Rep identities.
+    /// Next derivation pass. Does not change feature_epoch / B-Rep identities.
     pub fn bump_session_derivation_only(&mut self) {
-        self.geometry_epoch = crate::cam::material_side::GeometryEpoch(
-            self.geometry_epoch.0.saturating_add(1).max(1),
-        );
-        // Lockstep with legacy pocket gating field (same numeric value).
-        self.session_derivation_seq =
-            crate::cam::geometry_snapshot::SessionDerivationSeq(self.geometry_epoch.0);
+        self.session_derivation_seq = self.session_derivation_seq.bump();
     }
 
     /// Phase 14.34.1 — bump derivation + refresh feature epoch and per-body snapshots.
@@ -2140,6 +2131,7 @@ impl CamSession {
             .filter(|o| o.toolpath_id.is_some() || nothing_to_cut_note(o).is_some())
             .filter_map(|o| fps.get(&o.id).map(|f| (o.id, *f)))
             .collect();
+        self.path_features = Some(parked::feature_keys(engine));
         if let Some(env) = self.pass_environment.take() {
             self.record_origins(engine, env);
         }
@@ -2934,7 +2926,7 @@ impl CamSession {
                             .checked_table_object()
                             .and_then(|oid| world_aabb_of(scene, oid));
                         let fixture_bbs = self.fixture_shapes(scene);
-                        let epoch = self.geometry_epoch;
+                        let epoch = self.session_derivation_seq;
                         // 3+1: a setup in a rotary position runs its pocket in
                         // the cut frame (accepted 2026-12-06).
                         let turned = job
@@ -5127,7 +5119,7 @@ impl CamSession {
                 return Ok(Some(m));
             }
         }
-        Ok(Some(std::sync::Arc::new(crate::cad::calc_mesh::CalcMesh { vertices: shown.vertices.clone(), indices: shown.indices.clone(), faces: Vec::new() })))
+        Ok(Some(std::sync::Arc::new(crate::cad::calc_mesh::CalcMesh { vertices: shown.vertices.clone(), indices: shown.indices.clone(), faces: Vec::new(), sheets: Vec::new() })))
     }
 
     /// How far the bodies reach out from the rotary axis (part frame) [mm];
@@ -11947,7 +11939,8 @@ fn buried_below_reach(job: &crate::cam::toolpath_job::ToolpathJobSpec, tp: &Tool
     let applies = matches!(job.operation_kind, K::ContourMilling | K::Chamfering) || (job.operation_kind == K::Drilling && job.helix_bore)
         || (matches!(job.operation_kind, K::FaceMilling | K::StockClearing | K::AdaptiveClearing)
             && all.iter().find(|f| f.id == job.feature.feature_id).is_some_and(|f| {
-                crate::cam::validation::pocket_around_face(f, crate::cam::toolpath_gen::cut_approach_for_job(job), all).is_some()
+                let up = crate::cam::toolpath_gen::cut_approach_for_job(job);
+                crate::cam::validation::pocket_around_face(f, up, all).is_some() || crate::cam::material_side::facing_geometry::lies_in_an_opening(f, up, all)
             }));
     let reach = job.tool.reach_depth();
     if !applies || !reach.is_finite() || rest.field_height_axis().dot(crate::cam::toolpath_gen::cut_approach_for_job(job)) < 0.999_999 {

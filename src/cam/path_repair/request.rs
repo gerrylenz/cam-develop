@@ -1,7 +1,7 @@
 //! Phase 14.29 — PathRepairRequest.
 
 use crate::cam::collision::{CollisionGeometry, CollisionTolerances, ToolAssembly};
-use crate::cam::material_side::GeometryEpoch;
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::toolpath::Toolpath;
 use glam::DVec3;
 
@@ -14,7 +14,7 @@ pub enum RepairStrategyKind {
     Unknown,
 }
 
-/// Input for a repair attempt. GeometryEpoch must match the live document.
+/// Input for a repair attempt. Both passes must be the same.
 #[derive(Debug, Clone)]
 pub struct PathRepairRequest {
     pub original: Toolpath,
@@ -24,15 +24,15 @@ pub struct PathRepairRequest {
     pub tolerances: CollisionTolerances,
     pub allow_cutting_engagement: bool,
     pub strategy: RepairStrategyKind,
-    pub geometry_epoch: GeometryEpoch,
+    pub derivation_seq: SessionDerivationSeq,
     /// Epoch expected by the caller; mismatch → Uncertain (stale).
-    pub expected_epoch: GeometryEpoch,
+    pub expected_seq: SessionDerivationSeq,
     pub budget: RepairBudget,
 }
 
 impl PathRepairRequest {
     pub fn new(original: Toolpath, assembly: ToolAssembly, geometry: CollisionGeometry) -> Self {
-        let epoch = GeometryEpoch(0);
+        let seq = SessionDerivationSeq(0);
         Self {
             original,
             assembly,
@@ -41,8 +41,8 @@ impl PathRepairRequest {
             tolerances: CollisionTolerances::default(),
             allow_cutting_engagement: true,
             strategy: RepairStrategyKind::Unknown,
-            geometry_epoch: epoch,
-            expected_epoch: epoch,
+            derivation_seq: seq,
+            expected_seq: seq,
             budget: RepairBudget::default(),
         }
     }
@@ -60,7 +60,7 @@ impl PathRepairRequest {
         self
     }
 
-    pub fn epoch_is_fresh(&self) -> bool {
-        self.geometry_epoch.is_compatible(self.expected_epoch)
+    pub fn seq_is_fresh(&self) -> bool {
+        self.derivation_seq.is_compatible(self.expected_seq)
     }
 }

@@ -7,10 +7,9 @@
 mod phase14341 {
     use crate::cad::kernel::OcctKernel;
     use crate::cad::step_importer::StepImporter;
-    use crate::cad::tessellation::TessellationQuality;
     use crate::cam::engine::CamEngine;
     use crate::cam::geometry_snapshot::{
-        BrepContentId, ENGAGE_EPS_MM_DOCUMENTED, FeatureEpoch, GeometrySnapshot,
+        BrepContentId, FeatureEpoch, GeometrySnapshot,
         SessionDerivationSeq, ToleranceProfile,
     };
     use crate::cam::material_side::{FACE_HEIGHT_EPS_MM, VOID_RADIAL_MARGIN_MM};
@@ -148,10 +147,6 @@ mod phase14341 {
             "derivation bump must not change FeatureEpoch"
         );
         assert_ne!(session.session_derivation_seq, seq0);
-        assert_eq!(
-            session.session_derivation_seq.0, session.geometry_epoch.0,
-            "lockstep with legacy pocket field"
-        );
         // Simulated "mesh/region derivation" = another bump
         session.bump_session_derivation_only();
         assert_eq!(session.feature_epoch, e0);
@@ -176,23 +171,17 @@ mod phase14341 {
     #[test]
     fn c1_tolerance_profile_matches_sources() {
         let p = ToleranceProfile::current();
-        assert_eq!(p.face_height_eps_mm, FACE_HEIGHT_EPS_MM);
-        assert_eq!(p.void_radial_margin_mm, VOID_RADIAL_MARGIN_MM);
-        assert_eq!(p.engage_eps_mm, ENGAGE_EPS_MM_DOCUMENTED);
-        assert_eq!(
-            p.mesh_linear_deflection_mm,
-            TessellationQuality::Medium.linear_deflection()
-        );
+        let of = |name: &str| crate::geometry::tolerances::ALL.iter().find(|t| t.0 == name).map(|t| t.1);
+        assert_eq!(of("FACE_HEIGHT_EPS_MM"), Some(FACE_HEIGHT_EPS_MM));
+        assert_eq!(of("VOID_RADIAL_MARGIN_MM"), Some(VOID_RADIAL_MARGIN_MM));
+        assert_eq!(of("CALC_DEFLECTION_MM"), Some(crate::cad::calc_mesh::CALC_DEFLECTION_MM));
         assert_eq!(p.profile_id, ToleranceProfile::current().profile_id);
         fs::write(
             out_dir().join("c1_tolerance.txt"),
             format!(
-                "profile_id={:?}\nface_eps={}\nvoid_margin={}\nengage={}\nmesh_defl={}\n",
+                "profile_id={:?}\n{:?}\n",
                 p.profile_id,
-                p.face_height_eps_mm,
-                p.void_radial_margin_mm,
-                p.engage_eps_mm,
-                p.mesh_linear_deflection_mm
+                crate::geometry::tolerances::ALL
             ),
         )
         .unwrap();
@@ -232,7 +221,7 @@ mod phase14341 {
                     .as_ref()
                     .map(|b| b.to_hex())
                     .unwrap_or_else(|| "NONE".into()),
-                snap.feature_epoch.0,
+                snap.feature_epoch.value(),
                 snap.session_derivation_seq.0
             ));
         }
@@ -320,7 +309,7 @@ mod phase14341 {
             .unwrap();
         let mut changed = snap.clone();
         changed.feature_epoch =
-            crate::cam::material_side::identity::GeometryEpoch(snap.feature_epoch.0 ^ 0xDEAD);
+            crate::cam::material_side::identity::GeometryEpoch::of_test(snap.feature_epoch.value() ^ 0xDEAD);
         assert!(!snap.is_geometry_compatible(&changed));
         let mut seq_only = snap.clone();
         seq_only.session_derivation_seq = SessionDerivationSeq(snap.session_derivation_seq.0 + 10);

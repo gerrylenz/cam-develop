@@ -85,7 +85,7 @@ pub fn check_material_above_face(
         return report;
     }
     let overhang = material_hi - face_h;
-    let skin = op.depth.max(0.5) + 0.35;
+    let skin = op.depth.max(0.5) + crate::geometry::tolerances::FACE_HEIGHT_EPS_MM;
     if overhang <= skin {
         return report;
     }

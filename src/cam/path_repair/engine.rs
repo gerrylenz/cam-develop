@@ -15,7 +15,7 @@ use super::validator::{revalidate_full_path, revalidation_accepts};
 /// Run collision analysis + candidate generation + full revalidation.
 pub fn repair_toolpath(req: &PathRepairRequest) -> PathRepairResult {
 
-    if !req.epoch_is_fresh() {
+    if !req.seq_is_fresh() {
         let opts = ToolpathCollisionOptions {
             tolerances: req.tolerances,
             default_axis: req.axis,

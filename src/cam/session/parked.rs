@@ -11,13 +11,35 @@
 
 use super::*;
 use crate::cam::feasibility::FeasibilityStatus;
+use crate::cam::feature::CamFeature;
+use crate::cam::material_side::GeometryEpoch;
 use crate::scene::object_id::FeatureId;
 use std::sync::Arc;
 
 /// Memory of all kept paths together.
 pub const PARKED_MAX_BYTES: usize = 500 * 1024 * 1024;
 
-pub type FeatureKeys = Arc<HashMap<FeatureId, u64>>;
+/// A feature as a path was made from it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FeatureKey {
+    content: GeometryEpoch,
+    enabled: bool,
+}
+
+impl FeatureKey {
+    pub fn of(f: &CamFeature) -> Self {
+        Self { content: GeometryEpoch::of_feature(f), enabled: f.enabled }
+    }
+
+    /// A path made from `self` is still good with the feature as `now`: the
+    /// content is the same. Excluded since then it keeps its path until the
+    /// next plan; one the path knew nothing of (excluded then) is new to it.
+    pub fn fits(&self, now: &Self) -> bool {
+        self.content == now.content && (self.enabled || !now.enabled)
+    }
+}
+
+pub type FeatureKeys = Arc<HashMap<FeatureId, FeatureKey>>;
 
 /// What the generation wrote into the operation of a path.
 #[derive(Debug, Clone)]
@@ -77,9 +99,10 @@ pub struct ParkedPaths {
     list: Vec<ParkedPath>,
 }
 
-/// The features both know are the same (as undo asks of the paths it keeps).
-fn features_fit(a: &FeatureKeys, b: &FeatureKeys) -> bool {
-    a.iter().all(|(id, k)| b.get(id).is_none_or(|o| o == k))
+/// The features both know are the same for a path made from
+/// `a` (as undo asks of the paths it keeps).
+pub fn features_fit(a: &FeatureKeys, b: &FeatureKeys) -> bool {
+    a.iter().all(|(id, k)| b.get(id).is_none_or(|now| k.fits(now)))
 }
 
 impl ParkedPaths {
@@ -137,24 +160,31 @@ impl ParkedPaths {
     }
 }
 
-/// Every feature by its content.
+/// The features as they are, each by its content hash.
 pub fn feature_keys(engine: &CamEngine) -> FeatureKeys {
-    use std::hash::{Hash, Hasher};
-    Arc::new(
-        engine
-            .features
-            .iter()
-            .map(|f| {
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                // Through a value: its maps are sorted.
-                serde_json::to_value(f).map(|v| v.to_string()).unwrap_or_default().hash(&mut h);
-                (f.id, h.finish())
-            })
-            .collect(),
-    )
+    Arc::new(engine.features.iter().map(|f| (f.id, FeatureKey::of(f))).collect())
 }
 
 impl CamSession {
+    /// A feature the paths were made from is another one now. Features added
+    /// since then changed nothing about them.
+    pub fn path_features_changed(&self, engine: &CamEngine) -> bool {
+        self.path_features.as_ref().is_some_and(|made| !features_fit(made, &feature_keys(engine)))
+    }
+
+    /// Before an export: the path of an operation is released only when the
+    /// features it was made from are known and still the same.
+    pub fn assert_path_features(&self, engine: &CamEngine, path: ToolpathId) -> Result<(), String> {
+        let Some(op) = engine.operations.iter().find(|o| o.toolpath_id == Some(path)) else {
+            return Ok(());
+        };
+        let known = self.path_features.as_ref().is_some_and(|made| made.contains_key(&op.feature_id));
+        if !known || engine.feature(op.feature_id).is_none() || self.path_features_changed(engine) {
+            return Err(t!("session.path_features_changed", name = op.name.clone()));
+        }
+        Ok(())
+    }
+
     /// Fingerprint of what a path is made with beside the plan (which
     /// [`Self::path_input_fingerprints`] covers): the whole stock, plate,
     /// zero, axes and chuck, spindle and holder, process, safety distances,
@@ -216,6 +246,7 @@ impl CamSession {
     pub(super) fn record_origins(&mut self, engine: &CamEngine, env: u64) {
         let fps = self.path_input_fingerprints(engine);
         let features = feature_keys(engine);
+        self.path_features = Some(Arc::clone(&features));
         self.path_origins.clear();
         for op in &engine.operations {
             let Some(inputs) = fps.get(&op.id).copied() else { continue };

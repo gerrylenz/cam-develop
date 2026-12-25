@@ -145,7 +145,7 @@ pub struct PocketVolumeSample {
 
 impl PocketVolumeSample {
     /// Material thickness that counts as "material present" [mm].
-    pub const MATERIAL_EPS_MM: f64 = 0.05;
+    pub const MATERIAL_EPS_MM: f64 = crate::geometry::tolerances::POCKET_MATERIAL_EPS_MM;
     /// Minimum HeightField cells inside the outline for a coverage proof.
     pub const MIN_SAMPLES: usize = 8;
 

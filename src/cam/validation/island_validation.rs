@@ -271,7 +271,9 @@ pub fn pocket_around_boss<'a>(boss: &CamFeature, all: &'a [CamFeature]) -> Optio
 /// the pocket's wall), and the room between the face's outline and the wall
 /// [mm]. `None`: the face is not inside a pocket, or is its floor.
 pub fn pocket_around_face<'a>(face: &CamFeature, approach: DVec3, all: &'a [CamFeature]) -> Option<(&'a CamFeature, f64)> {
-    const ABOVE_FLOOR_MM: f64 = 0.1;
+    /// Higher than this it is no longer the floor itself.
+    const ABOVE_FLOOR_MM: f64 = crate::geometry::tolerances::MODEL_TOL_MM;
+    const BELOW_TOP_MM: f64 = 0.1;
     if face.kind != FeatureKind::PlanarFace || face.boundary_polyline.len() < 3 {
         return None;
     }
@@ -289,7 +291,7 @@ pub fn pocket_around_face<'a>(face: &CamFeature, approach: DVec3, all: &'a [CamF
         .filter(|p| p.orientation.normalize_or_zero().dot(a) > 0.999)
         .filter(|p| {
             let floor = p.boundary_polyline.iter().map(|q| q.dot(a)).fold(f64::INFINITY, f64::min);
-            floor + ABOVE_FLOOR_MM < h && h + ABOVE_FLOOR_MM < floor + p.dimensions.depth
+            floor + ABOVE_FLOOR_MM < h && h + BELOW_TOP_MM < floor + p.dimensions.depth
         })
         .filter_map(|p| {
             let wall: Vec<(f64, f64)> = p.boundary_polyline.iter().map(uv).collect();

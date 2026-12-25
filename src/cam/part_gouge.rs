@@ -35,13 +35,7 @@ use crate::scene::object::{ObjectKind, SceneObject};
 use crate::scene::scene::Scene;
 use glam::DVec3;
 
-/// Lateral tolerance [mm]: half a ray spacing; the chord error of the part's
-/// mesh ([`crate::cad::calc_mesh::CALC_DEFLECTION_MM`]) lies well within it.
-pub const PART_LATERAL_TOL_MM: f64 = 0.25;
-/// Axial tolerance [mm] (as the target/actual comparison).
-pub const PART_AXIAL_TOL_MM: f64 = 0.05;
-/// Ray grid spacing [mm].
-pub const PART_RAY_SPACING_MM: f64 = 0.5;
+pub use crate::geometry::tolerances::{PART_AXIAL_TOL_MM, PART_LATERAL_TOL_MM, PART_RAY_SPACING_MM};
 
 /// Most rays per axis; what lies beyond them is unknown.
 const MAX_RAYS_PER_AXIS: usize = 4000;
@@ -258,9 +252,9 @@ pub(crate) fn part_mesh(scene: &Scene, doc: Option<&CadDocument>, o: &SceneObjec
     let mesh = match body {
         Some(b) => match &b.relief {
             Some(r) => std::sync::Arc::new(CalcMesh::of_relief(r)),
-            None => b.occt_shape.calc_mesh().ok()?,
+            None => b.occt_shape.calc_mesh().ok()?.material(),
         },
-        None => std::sync::Arc::new(CalcMesh { vertices: shown.vertices.clone(), indices: shown.indices.clone(), faces: Vec::new() }),
+        None => std::sync::Arc::new(CalcMesh { vertices: shown.vertices.clone(), indices: shown.indices.clone(), faces: Vec::new(), sheets: Vec::new() }),
     };
     (mesh.indices.len() >= 3).then_some(mesh)
 }

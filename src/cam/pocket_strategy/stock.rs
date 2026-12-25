@@ -1,7 +1,7 @@
 //! Phase 14.31 — versioned PocketStockModel on HeightField + OccupancyGrid.
 
 use crate::cam::heightfield::{HeightField, RemovalProfile};
-use crate::cam::material_side::GeometryEpoch;
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::occupancy::OccupancyGrid;
 use crate::cam::stock::StockBox;
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
@@ -17,7 +17,7 @@ pub struct StockVersion(pub u64);
 #[derive(Debug, Clone)]
 pub struct PocketStockModel {
     pub version: StockVersion,
-    pub geometry_epoch: GeometryEpoch,
+    pub derivation_seq: SessionDerivationSeq,
     pub heightfield: HeightField,
     pub occupancy: OccupancyGrid,
     pub notes: Vec<String>,
@@ -26,7 +26,7 @@ pub struct PocketStockModel {
 impl PocketStockModel {
     pub fn from_stock_box(
         stock: &StockBox,
-        epoch: GeometryEpoch,
+        seq: SessionDerivationSeq,
         hf_res: usize,
         occ_res: usize,
     ) -> Self {
@@ -34,15 +34,15 @@ impl PocketStockModel {
         let occupancy = OccupancyGrid::from_heightfield(&hf, occ_res);
         Self {
             version: StockVersion(1),
-            geometry_epoch: epoch,
+            derivation_seq: seq,
             heightfield: hf,
             occupancy,
             notes: vec![t!("pocket.stock.from_box").into()],
         }
     }
 
-    pub fn is_compatible(&self, epoch: GeometryEpoch, expected_version: StockVersion) -> bool {
-        self.geometry_epoch.is_compatible(epoch) && self.version == expected_version
+    pub fn is_compatible(&self, seq: SessionDerivationSeq, expected_version: StockVersion) -> bool {
+        self.derivation_seq.is_compatible(seq) && self.version == expected_version
     }
 
     /// Count occupied cells whose centers lie in the pocket broadphase XY.
@@ -154,9 +154,9 @@ impl PocketStockModel {
         axis: DVec3,
         region: &PocketRegion,
         budget: &PocketBudget,
-        epoch: GeometryEpoch,
+        seq: SessionDerivationSeq,
     ) -> Result<OccupancyCoverage, String> {
-        if !self.geometry_epoch.is_compatible(epoch) {
+        if !self.derivation_seq.is_compatible(seq) {
             return Err(t!("pocket.stock.epoch_mismatch").into());
         }
         let profile = Self::removal_profile(tool);

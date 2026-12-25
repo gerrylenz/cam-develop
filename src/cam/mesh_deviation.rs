@@ -1312,7 +1312,7 @@ mod unit_tests {
             mesh_id: MeshId(1),
             source_body_id: BodyId(7),
             source_brep_content_id: BrepContentId::from_brep_text("synthetic").unwrap(),
-            source_feature_epoch: GeometryEpoch(1),
+            source_feature_epoch: GeometryEpoch::of_test(1),
             source_session_derivation_seq: SessionDerivationSeq(1),
             source_tolerance_profile_id: ToleranceProfile::current().profile_id,
             tessellation: TessellationProfile::medium(),

@@ -1,6 +1,7 @@
 //! Phase 14.30 — local feed strategy replan validation matrix.
 #![cfg(test)]
 
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::collision::{
     CollisionGeometry, CollisionSolid, CollisionVerdict, ToolAssembly, ToolpathCollisionOptions,
     check_toolpath_3d,
@@ -311,8 +312,8 @@ fn phase1430_21_epoch_change() {
         (dvec3(10.0, 0.0, 50.0), MotionType::Feed),
     ]);
     let mut request = req_contour(tp, CollisionGeometry::new());
-    request.geometry_epoch = GeometryEpoch(1);
-    request.expected_epoch = GeometryEpoch(99);
+    request.derivation_seq = SessionDerivationSeq(1);
+    request.expected_seq = SessionDerivationSeq(99);
     let r = replan_strategy(&request);
     assert_eq!(r.verdict, ReplanVerdict::Uncertain);
 }

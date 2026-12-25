@@ -606,7 +606,7 @@ pub(crate) fn stock_xy_tool_center_bounds(
     polygon_aabb(&stock_region_polygon(job, frame)?)
 }
 
-const ENGAGE_EPS_MM: f64 = 0.05;
+use crate::geometry::tolerances::ENGAGE_EPS_MM;
 
 /// Max spatial sample spacing along a feed segment [mm].
 /// Scales with tool radius so long segments get proportionally more samples

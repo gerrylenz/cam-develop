@@ -3192,6 +3192,7 @@ fn export_prechecks(
     bound_tool: Option<&crate::cam::tool::CuttingToolSpec>,
 ) -> Result<(), String> {
     state.cam.assert_body_roles(&state.cam_engine, &state.scene, state.document.as_ref(), active_id)?;
+    state.cam.assert_path_features(&state.cam_engine, active_id)?;
     if let Some(op) = state.cam_engine.operations.iter().find(|o| o.toolpath_id == Some(active_id)) {
         let setup = op.setup_id.and_then(|sid| state.cam_engine.setup(sid));
         let setup_axis = setup.map_or(glam::DVec3::Z, |s| s.tool_axis());
@@ -3801,6 +3802,7 @@ fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String
             continue;
         }
         if let Some(tp) = op.toolpath_id.and_then(|t| state.cam.toolpaths.get(&t)) {
+            state.cam.assert_path_features(&state.cam_engine, tp.id)?;
             paths.push(tp.clone());
         }
     }

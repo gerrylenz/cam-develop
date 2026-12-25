@@ -119,7 +119,7 @@ mod tests {
         match planar_obstacle_footprint(&target(), &inclined, DVec3::Z) {
             PlanarFootprint::Polygon { points_world, .. } => {
                 let (x0, x1, y0, y1) = xy_bounds(&points_world);
-                assert!((x0 - 20.7).abs() < 1e-6, "clip at z=10.35 ⇒ x=20.7: {x0}");
+                assert!((x0 - 20.1).abs() < 1e-6, "clip at z=10.05 ⇒ x=20.1: {x0}");
                 assert!((x1 - 40.0).abs() < 1e-9 && y0.abs() < 1e-9 && (y1 - 10.0).abs() < 1e-9);
             }
             other => panic!("expected polygon, got {other:?}"),
@@ -167,7 +167,7 @@ mod tests {
             PlanarFootprint::NotAbove
         ));
         // Within FACE_HEIGHT_EPS_MM of the plane: still no obstacle.
-        let flush = planar(6, "buendig", rect_z(60.0, 0.0, 80.0, 40.0, 10.3), DVec3::Z);
+        let flush = planar(6, "buendig", rect_z(60.0, 0.0, 80.0, 40.0, 10.04), DVec3::Z);
         assert!(matches!(
             planar_obstacle_footprint(&target(), &flush, DVec3::Z),
             PlanarFootprint::NotAbove

@@ -16,6 +16,7 @@
 //! session picks the entry point from the material state just before the
 //! path ([`OpenSideEntry::d`]), the generator uses it.
 
+use crate::geometry::tolerances::PART_AXIAL_TOL_MM;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
@@ -72,20 +73,26 @@ pub struct OpenSides {
     pub entries: Vec<OpenSideEntry>,
 }
 
-/// Probe heights of a pocket from `floor` to `top`.
+/// Probe heights of a pocket from `floor` to `top`. The lowest is where the
+/// check against the finished part begins: a step on the floor lower than the
+/// next one (0.5 mm) is a wall too, a path over it was made and refused.
 fn probe_heights(floor: f64, top: f64) -> Vec<f64> {
     let depth = (top - floor).max(0.0);
-    if depth > 1.0 {
+    let mut out = if depth > 1.0 {
         vec![floor + 0.5, floor + 0.5 * depth, top - 0.5]
     } else {
         vec![floor + 0.5 * depth]
+    };
+    if out[0] > floor + PART_AXIAL_TOL_MM {
+        out.insert(0, floor + PART_AXIAL_TOL_MM);
     }
+    out
 }
 
 /// Entry corridors in front of the open sides (`ext[i] > 0`) of the CCW
 /// `ring`: a side at least one tool Ø (+1 mm) long, the corridor of tool
 /// width in front of its middle probed outward in 1 mm steps (5 lateral
-/// positions × 3 heights) up to `max_centre_d` + `tool_r`. Material, `On`
+/// positions × 4 heights) up to `max_centre_d` + `tool_r`. Material, `On`
 /// or `Unknown` ends the corridor. Only corridors where the tool can stand
 /// fully beyond the side (+1 mm) are kept.
 pub fn entry_corridors(
@@ -189,8 +196,8 @@ fn outward(a: DVec3, b: DVec3) -> Option<(f64, f64)> {
 /// How far each side of the ring (CCW, side i = point i → i+1) may be moved
 /// outward: 0 for a side with material behind it (wall), else the air reach
 /// behind it up to `want` [mm]. `is_air(points)` classifies probe points
-/// (true = no part material). Heights: just above the floor, half way and
-/// just below the top of the pocket (`floor`, `top` along +Z).
+/// (true = no part material). Heights: at the floor, just above it, half way
+/// and just below the top of the pocket (`floor`, `top` along +Z).
 pub fn open_side_reach(
     ring: &[DVec3],
     floor: f64,

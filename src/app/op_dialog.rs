@@ -443,6 +443,22 @@ impl AppState {
     /// viewport: the first changed operation in machining order and every
     /// later one with a path. Returns the number of removed paths.
     pub fn check_path_inputs(&mut self) -> usize {
+        let made = |o: &crate::cam::operations::CamOperation| {
+            o.toolpath_id.is_some() || crate::cam::session::nothing_to_cut_note(o).is_some()
+        };
+        if !self.cam_engine.operations.iter().any(made) {
+            return 0;
+        }
+        // A changed feature: it may bound any path (island, wall, floor), not
+        // only those of its own operations.
+        if self.cam.path_features_changed(&self.cam_engine) {
+            let n = self.invalidate_all_paths();
+            self.cam.path_inputs.clear();
+            if n > 0 {
+                self.status = t!("op_dialog.features_changed", n = n);
+            }
+            return n;
+        }
         if self.cam.path_inputs.is_empty() {
             return 0;
         }
@@ -453,9 +469,7 @@ impl AppState {
             self.cam_engine.operation_order.clone()
         };
         let first_changed = order.iter().position(|id| {
-            self.cam_engine.operation(*id).is_some_and(|o| {
-                o.toolpath_id.is_some() || crate::cam::session::nothing_to_cut_note(o).is_some()
-            })
+            self.cam_engine.operation(*id).is_some_and(made)
                 && self.cam.path_inputs.get(id) != now.get(id)
         });
         let Some(p) = first_changed else {

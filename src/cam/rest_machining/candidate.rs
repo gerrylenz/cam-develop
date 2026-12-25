@@ -853,8 +853,7 @@ pub fn adaptive_max_engage_mm(tool_diameter_mm: f64) -> f64 {
     (tool_diameter_mm * 0.30).clamp(0.4, tool_diameter_mm.max(0.5) * 0.45)
 }
 
-/// Tolerance of the preflight engage gate [mm] (`preflight_adaptive_engage_gate`).
-pub const ADAPTIVE_ENGAGE_GATE_TOL_MM: f64 = 0.05;
+pub use crate::geometry::tolerances::ADAPTIVE_ENGAGE_GATE_TOL_MM;
 
 /// U4 (a) — planned Adaptive rest engagement (= trochoid stepover input) [mm].
 ///

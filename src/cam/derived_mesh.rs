@@ -630,7 +630,7 @@ mod unit_tests {
         let snap = GeometrySnapshot {
             body_id: BodyId(1),
             brep_content_id: Some(BrepContentId::from_brep_text("BREP").unwrap()),
-            feature_epoch: GeometryEpoch(42),
+            feature_epoch: GeometryEpoch::of_test(42),
             session_derivation_seq: SessionDerivationSeq(1),
             tolerance_profile_id: tol.profile_id,
         };
@@ -667,7 +667,7 @@ mod unit_tests {
             MeshValidity::Current
         );
 
-        derived.source_feature_epoch = GeometryEpoch(7);
+        derived.source_feature_epoch = GeometryEpoch::of_test(7);
         assert_eq!(
             derived.assess_validity(&snap2, &profile),
             MeshValidity::StaleFeatureEpoch
@@ -680,7 +680,7 @@ mod unit_tests {
         let snap = GeometrySnapshot {
             body_id: BodyId(1),
             brep_content_id: None,
-            feature_epoch: GeometryEpoch(1),
+            feature_epoch: GeometryEpoch::of_test(1),
             session_derivation_seq: SessionDerivationSeq(0),
             tolerance_profile_id: tol.profile_id,
         };
@@ -689,7 +689,7 @@ mod unit_tests {
             mesh_id: MeshId(1),
             source_body_id: BodyId(1),
             source_brep_content_id: BrepContentId::from_brep_text("x").unwrap(),
-            source_feature_epoch: GeometryEpoch(1),
+            source_feature_epoch: GeometryEpoch::of_test(1),
             source_session_derivation_seq: SessionDerivationSeq(0),
             source_tolerance_profile_id: tol.profile_id,
             tessellation: profile,

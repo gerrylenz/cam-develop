@@ -204,9 +204,7 @@ pub fn fit_jaw_mesh(mesh: &mut RenderMeshData, bb: &Aabb, toward_neg_x: bool) {
     }
 }
 
-/// Tessellation tolerance of the chuck model: its mesh is at most this far
-/// off the real chuck (the collision checks add it to their margin) [mm].
-pub const CHUCK_MESH_TOL_MM: f64 = 0.2;
+pub use crate::geometry::tolerances::CHUCK_MESH_TOL_MM;
 
 /// Tessellated chuck STEP in its own coordinates, cached until the file
 /// changes (another one, a download over it).

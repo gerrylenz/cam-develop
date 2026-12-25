@@ -506,6 +506,11 @@ mod tests {
         let tid = op.toolpath_id.expect("path restored");
         let err = t.cam.assert_pocket_export_allowed(tid, Some(&t.cam_engine)).expect_err("no release after load");
         assert!(err.contains("Bahnen neu berechnen"), "{err}");
+        // Its features are known from here on: a change is found.
+        assert!(t.cam.assert_path_features(&t.cam_engine, tid).is_ok());
+        t.cam_engine.feature_mut(op.feature_id).unwrap().dimensions.depth += 0.001;
+        assert!(t.cam.assert_path_features(&t.cam_engine, tid).is_err());
+        assert!(t.check_path_inputs() > 0 && t.cam.toolpaths.is_empty(), "{}", t.status);
     }
 
     /// Version 2 (no workpiece record): applied to the scene as before.

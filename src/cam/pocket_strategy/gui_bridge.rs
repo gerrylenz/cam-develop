@@ -6,7 +6,7 @@ use crate::cam::collision::{
     ToolpathCollisionOptions, check_toolpath_3d,
 };
 use crate::cam::heightfield::HeightField;
-use crate::cam::material_side::GeometryEpoch;
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::occupancy::OccupancyGrid;
 use crate::cam::stock::StockBox;
 use crate::cam::toolpath::Toolpath;
@@ -58,7 +58,7 @@ pub struct PocketGuiDiagnosis {
     pub regions_uncertain: usize,
     pub coverage_ratio: Option<f64>,
     pub stock_version: u64,
-    pub geometry_epoch: u64,
+    pub derivation_seq: u64,
     pub collision_status: String,
     /// Verdict of the pocket engine on its planning HeightField (planning aid;
     /// never the release authority since W1.2).
@@ -97,7 +97,7 @@ impl PocketGuiDiagnosis {
             t!(
                 "pocket.gui.stock_version",
                 version = self.stock_version,
-                epoch = self.geometry_epoch,
+                epoch = self.derivation_seq,
                 collision = self.collision_status
             ),
             if self.exportable {
@@ -201,7 +201,7 @@ impl PocketGuiDiagnosis {
             regions_uncertain: uncertain,
             coverage_ratio: result.final_coverage.map(|c| c.coverage_ratio),
             stock_version: result.stock.version.0,
-            geometry_epoch: result.region.geometry_epoch.0,
+            derivation_seq: result.region.derivation_seq.0,
             collision_status,
             engine_verdict: result.verdict,
             release_preconditions_ok: preconditions_ok,
@@ -265,20 +265,20 @@ pub enum PocketPathOutcome {
 fn stock_model_from_session(
     stock_box: &StockBox,
     rest_hf: Option<&HeightField>,
-    epoch: GeometryEpoch,
+    seq: SessionDerivationSeq,
     budget: &PocketBudget,
 ) -> PocketStockModel {
     if let Some(hf) = rest_hf {
         let occupancy = OccupancyGrid::from_heightfield(hf, budget.occupancy_resolution);
         PocketStockModel {
             version: StockVersion(1),
-            geometry_epoch: epoch,
+            derivation_seq: seq,
             heightfield: hf.clone(),
             occupancy,
             notes: vec![t!("pocket.gui.occupancy_from_session").into()],
         }
     } else {
-        PocketStockModel::from_stock_box(stock_box, epoch, 64, budget.occupancy_resolution)
+        PocketStockModel::from_stock_box(stock_box, seq, 64, budget.occupancy_resolution)
     }
 }
 
@@ -315,7 +315,7 @@ fn diagnosis_rejected(
     message: impl Into<String>,
     fallback_reason: Option<String>,
     stock: &PocketStockModel,
-    epoch: GeometryEpoch,
+    seq: SessionDerivationSeq,
 ) -> PocketGuiDiagnosis {
     PocketGuiDiagnosis {
         toolpath_id: None,
@@ -332,7 +332,7 @@ fn diagnosis_rejected(
         regions_uncertain: 0,
         coverage_ratio: None,
         stock_version: stock.version.0,
-        geometry_epoch: epoch.0,
+        derivation_seq: seq.0,
         collision_status: "—".into(),
         engine_verdict: verdict,
         release_preconditions_ok: false,
@@ -402,7 +402,7 @@ pub fn generate_pocket_in_rotary_position(
     op_id: OperationId,
     stock_box: &StockBox,
     rest_hf: Option<&HeightField>,
-    epoch: GeometryEpoch,
+    seq: SessionDerivationSeq,
     table: Option<&Aabb>,
     fixtures: &[crate::cam::collision::FixtureShape],
 ) -> PocketPathOutcome {
@@ -436,7 +436,7 @@ pub fn generate_pocket_in_rotary_position(
             op_id,
             &local_stock,
             local_hf.as_ref(),
-            epoch,
+            seq,
             local_table.as_ref(),
             &local_fixtures,
         );
@@ -461,7 +461,7 @@ pub fn generate_pocket_in_rotary_position(
             r @ PocketPathOutcome::Rejected { .. } => r,
         };
     }
-    generate_pocket_for_gui(job, id, op_id, stock_box, rest_hf, epoch, table, fixtures)
+    generate_pocket_for_gui(job, id, op_id, stock_box, rest_hf, seq, table, fixtures)
 }
 
 /// Productive GUI pocket path: regional engine first; classic only on Unsupported.
@@ -471,19 +471,19 @@ pub fn generate_pocket_for_gui(
     op_id: OperationId,
     stock_box: &StockBox,
     rest_hf: Option<&HeightField>,
-    epoch: GeometryEpoch,
+    seq: SessionDerivationSeq,
     table: Option<&Aabb>,
     fixtures: &[crate::cam::collision::FixtureShape],
 ) -> PocketPathOutcome {
     let budget = PocketBudget::default();
-    let stock = stock_model_from_session(stock_box, rest_hf, epoch, &budget);
+    let stock = stock_model_from_session(stock_box, rest_hf, seq, &budget);
     let assembly = ToolAssembly::from_tool(&job.tool);
     let geom = collision_geometry(Some(stock_box), table, fixtures);
     let axis = axis_from_job(job);
 
     let req = PocketStrategyRequest::new(job.clone(), stock.clone(), assembly.clone())
         .with_collision_geometry(geom.clone())
-        .with_epochs(epoch, epoch);
+        .with_seqs(seq, seq);
     let mut req = req;
     req.axis = axis;
     req.tolerances = CollisionTolerances::default();
@@ -491,7 +491,7 @@ pub fn generate_pocket_for_gui(
 
     eprintln!(
         "POCKET_ENGINE_CALL=run_pocket_strategy op={} toolpath={} epoch={} stock_v={}",
-        op_id.0, id.0, epoch.0, stock.version.0
+        op_id.0, id.0, seq.0, stock.version.0
     );
 
     let result = run_pocket_strategy(req);
@@ -504,7 +504,7 @@ pub fn generate_pocket_for_gui(
             op_id,
             rest_hf,
             stock_box,
-            epoch,
+            seq,
             &assembly,
             &geom,
             axis,
@@ -560,7 +560,7 @@ fn classic_fallback_with_gates(
     op_id: OperationId,
     rest_hf: Option<&HeightField>,
     stock_box: &StockBox,
-    epoch: GeometryEpoch,
+    seq: SessionDerivationSeq,
     assembly: &ToolAssembly,
     geom: &CollisionGeometry,
     axis: DVec3,
@@ -571,7 +571,7 @@ fn classic_fallback_with_gates(
         op_id.0
     );
     let budget = PocketBudget::default();
-    let mut stock = stock_model_from_session(stock_box, rest_hf, epoch, &budget);
+    let mut stock = stock_model_from_session(stock_box, rest_hf, seq, &budget);
 
     let tp = match generate_with_rest(job, id, rest_hf) {
         Ok(t) => t,
@@ -583,7 +583,7 @@ fn classic_fallback_with_gates(
                     t!("pocket.gui.classic_gen_failed", e = e),
                     Some(unsupported_msg),
                     &stock,
-                    epoch,
+                    seq,
                 ),
             };
         }
@@ -621,7 +621,7 @@ fn classic_fallback_with_gates(
                 regions_uncertain: 0,
                 coverage_ratio: None,
                 stock_version: stock.version.0,
-                geometry_epoch: epoch.0,
+                derivation_seq: seq.0,
                 collision_status: col.verdict.label_de().to_string(),
                 engine_verdict: PocketMachiningVerdict::Unmachined,
                 release_preconditions_ok: false,
@@ -632,8 +632,8 @@ fn classic_fallback_with_gates(
         };
     }
 
-    let region = super::region::PocketRegion::from_job(job, epoch);
-    let coverage = match stock.apply_validated_carve(&tp, &job.tool, axis, &region, &budget, epoch)
+    let region = super::region::PocketRegion::from_job(job, seq);
+    let coverage = match stock.apply_validated_carve(&tp, &job.tool, axis, &region, &budget, seq)
     {
         Ok(c) => Some(c),
         Err(e) => {
@@ -644,7 +644,7 @@ fn classic_fallback_with_gates(
                     t!("pocket.gui.classic_carve_rejected", e = e),
                     Some(unsupported_msg),
                     &stock,
-                    epoch,
+                    seq,
                 ),
             };
         }
@@ -693,7 +693,7 @@ fn classic_fallback_with_gates(
             regions_uncertain: 0,
             coverage_ratio: coverage.map(|c: OccupancyCoverage| c.coverage_ratio),
             stock_version: stock.version.0,
-            geometry_epoch: epoch.0,
+            derivation_seq: seq.0,
             collision_status: col.verdict.label_de().to_string(),
             engine_verdict: verdict,
             release_preconditions_ok: coverage.is_some(),

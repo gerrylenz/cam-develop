@@ -16,10 +16,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-/// Largest distance of a chord from the surface [mm].
-pub const CALC_DEFLECTION_MM: f64 = 0.01;
-/// Largest angle between neighbouring chords [rad].
-pub const CALC_ANGLE_RAD: f64 = 0.1;
+pub use crate::geometry::tolerances::{CALC_ANGLE_RAD, CALC_DEFLECTION_MM};
 
 /// Triangles of one body, in the body's coordinates, turned outward as its
 /// faces are.
@@ -30,6 +27,9 @@ pub struct CalcMesh {
     /// Triangles of every B-Rep face, in the order of the faces in the shape;
     /// empty for a face without any.
     pub faces: Vec<Range<usize>>,
+    /// Faces that are loose sheets lying on the surface of the closed rest
+    /// (marks on the part): they bound no material ([`Self::material`]).
+    pub sheets: Vec<usize>,
 }
 
 impl std::fmt::Debug for CalcMesh {
@@ -41,7 +41,7 @@ impl std::fmt::Debug for CalcMesh {
 impl CalcMesh {
     /// A mesh that is the body itself (a relief), without faces.
     pub fn of_relief(mesh: &crate::cad::relief::ReliefMesh) -> Self {
-        Self { vertices: mesh.verts.clone(), indices: mesh.tris.iter().flatten().copied().collect(), faces: Vec::new() }
+        Self { vertices: mesh.verts.clone(), indices: mesh.tris.iter().flatten().copied().collect(), faces: Vec::new(), sheets: Vec::new() }
     }
 
     pub fn triangle_count(&self) -> usize {
@@ -74,9 +74,15 @@ impl CalcMesh {
         }
     }
 
-    /// All triangles, moved by `world`.
+    /// The triangles that bound the material (no [`Self::sheets`]), moved by
+    /// `world`.
     pub fn triangles(&self, world: DMat4) -> impl Iterator<Item = [DVec3; 3]> + '_ {
-        self.indices.chunks_exact(3).map(move |t| self.triangle(t).map(|p| world.transform_point3(p)))
+        let skip: Vec<Range<usize>> = self.sheets.iter().filter_map(|k| self.faces.get(*k).cloned()).collect();
+        self.indices
+            .chunks_exact(3)
+            .enumerate()
+            .filter(move |(i, _)| !skip.iter().any(|r| r.contains(i)))
+            .map(move |(_, t)| self.triangle(t).map(|p| world.transform_point3(p)))
     }
 
     /// The triangles of every face.
@@ -112,8 +118,134 @@ impl CalcMesh {
         if out.indices.is_empty() {
             return Err("no triangles".into());
         }
+        out.sheets = out.sheets_on_the_surface();
         Ok(out)
     }
+
+    /// The mesh that bounds the material: without its [`Self::sheets`]. Their
+    /// free rim made a closed body look open there.
+    pub fn material(self: &Arc<Self>) -> Arc<Self> {
+        if self.sheets.is_empty() {
+            return self.clone();
+        }
+        let mut out = Self { vertices: self.vertices.clone(), ..Self::default() };
+        for (k, r) in self.faces.iter().enumerate() {
+            let first = out.triangle_count();
+            if !self.sheets.contains(&k) {
+                out.indices.extend(&self.indices[3 * r.start..3 * r.end]);
+            }
+            out.faces.push(first..out.triangle_count());
+        }
+        Arc::new(out)
+    }
+
+    /// Faces that hang together with no closed surface and lie flat on the
+    /// rest, which is closed without them. Anything else with a free edge
+    /// stays what it is: a gap.
+    fn sheets_on_the_surface(&self) -> Vec<usize> {
+        use std::collections::HashMap;
+        type Key = [i64; 3];
+        let key = |i: u32| self.vertices[i as usize].to_array().map(|v| (v * 1000.0).round() as i64);
+        // The faces at every edge, one entry for each triangle.
+        let mut edges: HashMap<(Key, Key), Vec<usize>> = HashMap::with_capacity(self.indices.len() / 2);
+        for (f, r) in self.faces.iter().enumerate() {
+            for t in self.indices[3 * r.start..3 * r.end].chunks_exact(3) {
+                let k = [key(t[0]), key(t[1]), key(t[2])];
+                if k[0] == k[1] || k[1] == k[2] || k[0] == k[2] {
+                    continue;
+                }
+                for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                    edges.entry((k[i].min(k[j]), k[i].max(k[j]))).or_default().push(f);
+                }
+            }
+        }
+        if edges.values().all(|e| e.len() % 2 == 0) {
+            return Vec::new();
+        }
+        // Faces joined where exactly two triangles meet belong together.
+        let mut of: Vec<usize> = (0..self.faces.len()).collect();
+        fn root(of: &mut [usize], mut i: usize) -> usize {
+            while of[i] != i {
+                of[i] = of[of[i]];
+                i = of[i];
+            }
+            i
+        }
+        for e in edges.values().filter(|e| e.len() == 2) {
+            let (a, b) = (root(&mut of, e[0]), root(&mut of, e[1]));
+            of[a.max(b)] = a.min(b);
+        }
+        let of: Vec<usize> = (0..of.len()).map(|i| root(&mut of, i)).collect();
+        let mut open: Vec<usize> = edges.values().filter(|e| e.len() % 2 == 1).flatten().map(|f| of[*f]).collect();
+        open.sort_unstable();
+        open.dedup();
+        // At an edge of the body itself the sheet's rim makes three: the
+        // closed rest is no sheet, it is not flat.
+        let flat = |g: usize| {
+            let mut n: Option<(DVec3, f64)> = None;
+            (0..self.faces.len()).filter(|f| of[*f] == g).flat_map(|f| self.face_triangles(f)).all(|t| match (n, plane(&t)) {
+                (_, None) => true,
+                (None, p) => {
+                    n = p;
+                    true
+                }
+                (Some((n, d)), _) => t.iter().all(|p| (p.dot(n) - d).abs() <= SHEET_TOL_MM),
+            })
+        };
+        open.retain(|g| flat(*g));
+        // Closed without them?
+        if open.is_empty() || !edges.values().all(|e| e.iter().filter(|f| !open.contains(&of[**f])).count() % 2 == 0) {
+            return Vec::new();
+        }
+        let (sheets, rest): (Vec<usize>, Vec<usize>) = (0..self.faces.len()).partition(|f| open.contains(&of[*f]));
+        let rest: Vec<[DVec3; 3]> = rest.iter().flat_map(|f| self.face_triangles(*f)).collect();
+        // One that does not lie on the rest: none is taken away.
+        let on = |t: &[DVec3; 3]| lies_on(t, &rest);
+        if sheets.iter().flat_map(|f| self.face_triangles(*f)).all(|t| on(&t)) { sheets } else { Vec::new() }
+    }
+}
+
+/// A sheet this near the surface lies on it [mm].
+const SHEET_TOL_MM: f64 = 1e-4;
+
+/// Unit normal and distance of the triangle's plane; `None` without area.
+fn plane(t: &[DVec3; 3]) -> Option<(DVec3, f64)> {
+    let n = (t[1] - t[0]).cross(t[2] - t[0]);
+    (n.length() > 1e-12).then(|| {
+        let n = n.normalize();
+        (n, n.dot(t[0]))
+    })
+}
+
+/// Is the triangle covered, to its full area and once, by triangles of `rest`
+/// in its plane?
+fn lies_on(t: &[DVec3; 3], rest: &[[DVec3; 3]]) -> bool {
+    use crate::cam::material_side::facing_geometry::cut_polygon;
+    let Some((n, d)) = plane(t) else { return true };
+    let area = |p: &[DVec3]| (1..p.len().saturating_sub(1)).map(|i| (p[i] - p[0]).cross(p[i + 1] - p[0]).dot(n)).sum::<f64>().abs();
+    let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+    let tol = DVec3::splat(SHEET_TOL_MM);
+    let mut covered = 0.0;
+    for r in rest {
+        if !r.iter().all(|p| (p.dot(n) - d).abs() <= SHEET_TOL_MM)
+            || r[0].max(r[1]).max(r[2]).cmplt(lo - tol).any()
+            || r[0].min(r[1]).min(r[2]).cmpgt(hi + tol).any()
+        {
+            continue;
+        }
+        // The part of `r` within the three sides of `t`.
+        let mut part = r.to_vec();
+        for i in 0..3 {
+            let inward = n.cross(t[(i + 1) % 3] - t[i]);
+            part = cut_polygon(&part, |p| (p - t[i]).dot(inward));
+            if part.len() < 3 {
+                break;
+            }
+        }
+        covered += area(&part);
+    }
+    let own = area(t);
+    (covered - own).abs() <= 1e-3 * own.max(1e-6)
 }
 
 /// The calculation mesh of the B-Rep file `path`. The last few are kept by
@@ -148,4 +280,67 @@ pub(crate) fn of_text(brep: &str) -> Result<Arc<CalcMesh>, String> {
     let file = tempfile::Builder::new().prefix("cam_calc_").suffix(".brep").tempfile().map_err(|e| e.to_string())?;
     std::fs::write(file.path(), brep).map_err(|e| e.to_string())?;
     of_file(file.path())
+}
+
+#[cfg(test)]
+mod sheet_tests {
+    use super::*;
+
+    /// A closed 10 mm cube; faces in the order -z, +z, and the four sides.
+    fn cube() -> CalcMesh {
+        let vertices = [0.0, 10.0].iter().flat_map(|z| [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| DVec3::new(x, y, *z))).collect();
+        let mut m = CalcMesh { vertices, ..Default::default() };
+        for q in [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]] {
+            let first = m.triangle_count();
+            m.indices.extend([q[0], q[1], q[2], q[0], q[2], q[3]]);
+            m.faces.push(first..first + 2);
+        }
+        m
+    }
+
+    /// `cube` with one more square face.
+    fn with_square(mut m: CalcMesh, corners: [DVec3; 4]) -> CalcMesh {
+        let n = m.vertices.len() as u32;
+        let first = m.triangle_count();
+        m.vertices.extend(corners);
+        m.indices.extend([n, n + 1, n + 2, n, n + 2, n + 3]);
+        m.faces.push(first..first + 2);
+        m
+    }
+
+    fn square(lo: f64, hi: f64, z: f64) -> [DVec3; 4] {
+        [(lo, lo), (hi, lo), (hi, hi), (lo, hi)].map(|(x, y)| DVec3::new(x, y, z))
+    }
+
+    /// A mark on a face of a closed body bounds nothing (nist_ctc_04: a disc
+    /// Ø35 on the underside made all below it unknown).
+    #[test]
+    fn a_mark_on_the_surface_is_no_gap() {
+        assert!(cube().sheets_on_the_surface().is_empty());
+        let mut m = with_square(cube(), square(3.0, 7.0, 10.0));
+        m.sheets = m.sheets_on_the_surface();
+        assert_eq!(m.sheets, [6]);
+        assert_eq!(m.triangles(DMat4::IDENTITY).count(), 12);
+        let body = Arc::new(m).material();
+        assert_eq!((body.triangle_count(), body.faces.len(), body.faces[6].len()), (12, 7, 0));
+        assert_eq!(crate::cam::part_gouge::open_edges(&body).1, 0);
+    }
+
+    /// Everything else with a free edge stays a gap.
+    #[test]
+    fn a_real_gap_stays_one() {
+        // Off the surface, inside the body, and past its edge.
+        for sheet in [square(3.0, 7.0, 10.01), square(3.0, 7.0, 5.0), square(7.0, 12.0, 10.0)] {
+            assert!(with_square(cube(), sheet).sheets_on_the_surface().is_empty(), "{sheet:?}");
+        }
+        // A face is missing, with and without a mark elsewhere; and a patch
+        // that does not close the hole.
+        let mut open = cube();
+        let r = open.faces.remove(1);
+        open.indices.drain(3 * r.start..3 * r.end);
+        open.faces.iter_mut().skip(1).for_each(|f| *f = f.start - 2..f.end - 2);
+        assert!(open.sheets_on_the_surface().is_empty());
+        assert!(with_square(open.clone(), square(3.0, 7.0, 0.0)).sheets_on_the_surface().is_empty());
+        assert!(with_square(open, square(0.1, 9.9, 10.0)).sheets_on_the_surface().is_empty());
+    }
 }

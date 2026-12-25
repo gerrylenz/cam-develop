@@ -1,7 +1,7 @@
 //! Phase 14.30 — StrategyReplanRequest.
 
 use crate::cam::collision::{CollisionGeometry, CollisionTolerances, ToolAssembly};
-use crate::cam::material_side::GeometryEpoch;
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::path_repair::RepairStrategyKind;
 use crate::cam::toolpath::Toolpath;
 use glam::DVec3;
@@ -17,8 +17,8 @@ pub struct StrategyReplanRequest {
     pub tolerances: CollisionTolerances,
     pub allow_cutting_engagement: bool,
     pub strategy: RepairStrategyKind,
-    pub geometry_epoch: GeometryEpoch,
-    pub expected_epoch: GeometryEpoch,
+    pub derivation_seq: SessionDerivationSeq,
+    pub expected_seq: SessionDerivationSeq,
     /// When false, rest/occupancy claims are forbidden (conservative).
     pub occupancy_authoritative: bool,
     pub budget: ReplanBudget,
@@ -26,7 +26,7 @@ pub struct StrategyReplanRequest {
 
 impl StrategyReplanRequest {
     pub fn new(original: Toolpath, assembly: ToolAssembly, geometry: CollisionGeometry) -> Self {
-        let e = GeometryEpoch(0);
+        let e = SessionDerivationSeq(0);
         Self {
             original,
             assembly,
@@ -35,8 +35,8 @@ impl StrategyReplanRequest {
             tolerances: CollisionTolerances::default(),
             allow_cutting_engagement: true,
             strategy: RepairStrategyKind::Unknown,
-            geometry_epoch: e,
-            expected_epoch: e,
+            derivation_seq: e,
+            expected_seq: e,
             occupancy_authoritative: false,
             budget: ReplanBudget::default(),
         }
@@ -57,7 +57,7 @@ impl StrategyReplanRequest {
         self
     }
 
-    pub fn epoch_fresh(&self) -> bool {
-        self.geometry_epoch.is_compatible(self.expected_epoch)
+    pub fn seq_fresh(&self) -> bool {
+        self.derivation_seq.is_compatible(self.expected_seq)
     }
 }

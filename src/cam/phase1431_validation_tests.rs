@@ -1,6 +1,7 @@
 //! Phase 14.31 — adaptive pocket + Occupancy stock/coverage validation.
 #![cfg(test)]
 
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::collision::{
     CollisionGeometry, CollisionSolid, CollisionVerdict, ToolAssembly, ToolpathCollisionOptions,
     check_toolpath_3d,
@@ -125,7 +126,7 @@ fn stock_for_job(job: &ToolpathJobSpec) -> PocketStockModel {
         .stock_aabb
         .unwrap_or(aabb(dvec3(-5.0, -5.0, -2.0), dvec3(50.0, 40.0, 20.0)));
     let stock = StockBox::from_aabb(bb, 0.0);
-    PocketStockModel::from_stock_box(&stock, GeometryEpoch(1), 32, 16)
+    PocketStockModel::from_stock_box(&stock, SessionDerivationSeq(1), 32, 16)
 }
 
 fn req_from_job(job: ToolpathJobSpec) -> PocketStrategyRequest {
@@ -260,7 +261,7 @@ fn phase1431_23_24_stale_stock_epoch() {
 
     let job2 = pocket_job(40.0, 30.0, 5.0, 8.0);
     let mut request2 = req_from_job(job2);
-    request2.expected_epoch = GeometryEpoch(99);
+    request2.expected_seq = SessionDerivationSeq(99);
     let r2 = run_pocket_strategy(request2);
     assert_eq!(r2.verdict, PocketMachiningVerdict::Uncertain);
 }

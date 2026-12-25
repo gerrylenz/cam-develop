@@ -99,9 +99,9 @@ pub struct CollisionTolerances {
 impl Default for CollisionTolerances {
     fn default() -> Self {
         Self {
-            model_tol_mm: 1e-3,
-            collision_tol_mm: 1e-4,
-            tool_geom_tol_mm: 1e-3,
+            model_tol_mm: crate::geometry::tolerances::MODEL_TOL_MM,
+            collision_tol_mm: crate::geometry::tolerances::COLLISION_TOL_MM,
+            tool_geom_tol_mm: crate::geometry::tolerances::TOOL_GEOM_TOL_MM,
         }
     }
 }

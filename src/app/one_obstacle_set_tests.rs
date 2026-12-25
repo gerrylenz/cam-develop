@@ -75,7 +75,7 @@ fn a_pocket_knows_the_outline_of_its_island() {
     let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let job = s.cam_engine.jobs_of(Some(op.id), &tools, s.cam.stock.as_ref(), Some(&breps.map)).pop().expect("job");
-    let region = crate::cam::pocket_strategy::PocketRegion::from_job(&job, crate::cam::material_side::GeometryEpoch(0));
+    let region = crate::cam::pocket_strategy::PocketRegion::from_job(&job, crate::cam::geometry_snapshot::SessionDerivationSeq(0));
     let footprint = crate::cam::pocket_strategy::stock::PocketFootprint::from_region(&region).expect("footprint");
     // The part lies with its middle on the origin: the block is ±20 × ±4.
     // On the block, beside its long side, and past its end.
@@ -142,4 +142,117 @@ fn a_free_form_on_a_tilted_face_is_an_obstacle() {
     assert_eq!(found.len(), 1, "{found:?}");
     let far = found[0].points_world.iter().map(|p| (*p - c - a * (*p - c).dot(a)).length()).fold(0.0, f64::max);
     assert!((far - 6.0).abs() < 0.3, "radius {far}");
+}
+
+/// Where a low pad stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Pad {
+    /// In the middle of a plate.
+    Middle,
+    /// At its edge.
+    Edge,
+    /// A step over its whole width.
+    Step,
+    /// Round, in the middle.
+    Round,
+    /// On the floor of a pocket, in the middle.
+    Pocket,
+    /// On the floor of a pocket, against its wall.
+    PocketWall,
+    /// On the floor of a round pocket, against its wall.
+    RoundPocketWall,
+    /// A lip along the open side of a pocket, on its floor.
+    Lip,
+}
+
+/// A pad of height `h` on a plate.
+pub(super) fn low_pad(dir: &std::path::Path, h: f64, at: Pad) -> AppState {
+    use opencascade::primitives::Shape;
+    let plate = Shape::box_from_corners(dvec3(0.0, 0.0, 0.0), dvec3(120.0, 80.0, 20.0));
+    let pocket = matches!(at, Pad::Pocket | Pad::PocketWall | Pad::RoundPocketWall | Pad::Lip);
+    let (base, floor): (Shape, f64) = if at == Pad::RoundPocketWall {
+        (plate.subtract(&Shape::cylinder(dvec3(60.0, 40.0, 10.0), 30.0, DVec3::Z, 11.0)).into(), 10.0)
+    } else if pocket {
+        (plate.subtract(&Shape::box_from_corners(dvec3(15.0, 15.0, 10.0), dvec3(if at == Pad::Lip { 121.0 } else { 105.0 }, 65.0, 21.0))).into(), 10.0)
+    } else {
+        (plate, 20.0)
+    };
+    let block = |x0: f64, y0: f64, x1: f64, y1: f64| Shape::box_from_corners(dvec3(x0, y0, floor - 1.0), dvec3(x1, y1, floor + h));
+    let pad = match at {
+        Pad::Middle | Pad::Pocket => block(45.0, 30.0, 75.0, 50.0),
+        Pad::Edge => block(90.0, 30.0, 120.0, 50.0),
+        Pad::Step => block(90.0, 0.0, 120.0, 80.0),
+        Pad::PocketWall => block(80.0, 30.0, 105.0, 50.0),
+        // Up to the round wall: what lies past it is the plate itself.
+        Pad::RoundPocketWall => block(80.0, 30.0, 95.0, 50.0),
+        Pad::Lip => block(110.0, 15.0, 120.0, 65.0),
+        Pad::Round => Shape::cylinder(dvec3(60.0, 40.0, floor - 1.0), 12.0, DVec3::Z, h + 1.0),
+    };
+    let part: Shape = base.union(&pad).into();
+    let step = dir.join(format!("pad_{h}_{at:?}.step"));
+    crate::cad::step_io::write_step(&part, &step).unwrap();
+    plan_with(&step, &[])
+}
+
+/// What the check against the finished part does not let a path cut is an
+/// obstacle when the path is planned: no height between the two at which a
+/// path is made only to be refused (until 2026-12-25: 0.05 to 0.35 mm over a
+/// face, to 0.5 mm beside a pocket's floor).
+#[test]
+fn a_low_pad_is_planned_round_not_cut_and_refused() {
+    let wrong = std::sync::Mutex::new(Vec::new());
+    let dir = tempfile::tempdir().unwrap();
+    let check = |at: Pad| {
+        for h in [0.04, 0.06, 0.2, 0.34, 0.45, 0.6] {
+            let mut s = low_pad(dir.path(), h, at);
+            for o in s.cam_engine.operations.iter().filter(|o| o.enabled && o.toolpath_id.is_none()) {
+                // The pad's own face may be cut already, on the way over it.
+                let why = o.strategy_notes.last().cloned().unwrap_or_default();
+                if crate::cam::session::nothing_to_cut_note(o).is_none() {
+                    wrong.lock().unwrap().push(format!("pad {h} {at:?}: {} has no path: {why}", o.name));
+                }
+            }
+            if let Err(e) = exported(&mut s, "export.program") {
+                wrong.lock().unwrap().push(format!("pad {h} {at:?}: {e}"));
+            }
+        }
+    };
+    std::thread::scope(|t| {
+        for some in [&[Pad::Middle, Pad::Edge][..], &[Pad::Step, Pad::Round], &[Pad::Pocket, Pad::PocketWall], &[Pad::RoundPocketWall, Pad::Lip]] {
+            t.spawn(|| some.iter().for_each(|at| check(*at)));
+        }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The top of a ledge against a pocket's wall lies in no pocket floor's
+/// outline: the top face round the pocket was an obstacle with its opening
+/// filled, and the ledge got no path (2026-12-25).
+#[test]
+fn a_ledge_at_the_pocket_wall_is_faced() {
+    let dir = tempfile::tempdir().unwrap();
+    for (at, h) in [(Pad::PocketWall, 5.0), (Pad::RoundPocketWall, 5.0), (Pad::PocketWall, 0.6)] {
+        let mut s = low_pad(dir.path(), h, at);
+        // Part on z = 0..20 with its middle on the origin of the plane.
+        let bottom = s.cam_engine.features.iter().filter_map(|f| f.bounds).map(|b| b.min.z).fold(f64::INFINITY, f64::min);
+        let level = bottom + 10.0 + h;
+        let f = s.cam_engine.features.iter().find(|f| f.kind == FeatureKind::PlanarFace && f.orientation.z > 0.99 && (f.position.z - level).abs() < 0.01).expect("ledge top").clone();
+        assert!(crate::cam::validation::pocket_around_face(&f, DVec3::Z, &s.cam_engine.features).is_none());
+        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f.id && o.kind == OperationKind::FaceMilling).expect("operation on the ledge").clone();
+        // It is cut: by its own path, or already on the way over it.
+        let Some(tid) = op.toolpath_id else {
+            assert!(h < 1.0 && crate::cam::session::nothing_to_cut_note(&op).is_some(), "{at:?} {h}: {:?}", op.strategy_notes);
+            continue;
+        };
+        let r = s.cam.tools.values().find(|t| Some(t.id) == op.tool_id).unwrap().diameter * 0.5;
+        let low: Vec<_> = s.cam.toolpaths[&tid].points.iter().map(|p| p.position).filter(|p| p.z < bottom + 19.9).collect();
+        assert!(low.iter().any(|p| (p.z - level).abs() < 0.01), "{at:?} {h}: reaches the ledge");
+        for p in low {
+            let free = if at == Pad::PocketWall { (45.0 - p.x.abs()).min(25.0 - p.y.abs()) } else { 30.0 - p.x.hypot(p.y) };
+            assert!(free >= r - 0.02, "{at:?} {h}: tool Ø{} at {p} in the wall", 2.0 * r);
+        }
+        run(&mut s, "plan.toolpaths");
+        exported(&mut s, "export.program").unwrap();
+    }
 }

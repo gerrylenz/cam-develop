@@ -1,7 +1,7 @@
 //! Phase 14.31 — PocketStrategyRequest.
 
 use crate::cam::collision::{CollisionGeometry, CollisionTolerances, ToolAssembly};
-use crate::cam::material_side::GeometryEpoch;
+use crate::cam::geometry_snapshot::SessionDerivationSeq;
 use crate::cam::toolpath_job::ToolpathJobSpec;
 use glam::DVec3;
 
@@ -18,8 +18,8 @@ pub struct PocketStrategyRequest {
     pub collision_geometry: CollisionGeometry,
     pub axis: DVec3,
     pub tolerances: CollisionTolerances,
-    pub geometry_epoch: GeometryEpoch,
-    pub expected_epoch: GeometryEpoch,
+    pub derivation_seq: SessionDerivationSeq,
+    pub expected_seq: SessionDerivationSeq,
     pub budget: PocketBudget,
     /// Optional second tool for 2-pass (smaller).
     pub finish_job: Option<ToolpathJobSpec>,
@@ -29,7 +29,7 @@ pub struct PocketStrategyRequest {
 impl PocketStrategyRequest {
     pub fn new(job: ToolpathJobSpec, stock: PocketStockModel, assembly: ToolAssembly) -> Self {
         let ver = stock.version;
-        let epoch = stock.geometry_epoch;
+        let seq = stock.derivation_seq;
         Self {
             job,
             stock,
@@ -38,8 +38,8 @@ impl PocketStrategyRequest {
             collision_geometry: CollisionGeometry::new(),
             axis: DVec3::Z,
             tolerances: CollisionTolerances::default(),
-            geometry_epoch: epoch,
-            expected_epoch: epoch,
+            derivation_seq: seq,
+            expected_seq: seq,
             budget: PocketBudget::default(),
             finish_job: None,
             finish_assembly: None,
@@ -51,9 +51,9 @@ impl PocketStrategyRequest {
         self
     }
 
-    pub fn with_epochs(mut self, cur: GeometryEpoch, exp: GeometryEpoch) -> Self {
-        self.geometry_epoch = cur;
-        self.expected_epoch = exp;
+    pub fn with_seqs(mut self, cur: SessionDerivationSeq, exp: SessionDerivationSeq) -> Self {
+        self.derivation_seq = cur;
+        self.expected_seq = exp;
         self
     }
 
@@ -64,12 +64,12 @@ impl PocketStrategyRequest {
         self
     }
 
-    pub fn epoch_fresh(&self) -> bool {
-        self.geometry_epoch.is_compatible(self.expected_epoch)
+    pub fn seq_fresh(&self) -> bool {
+        self.derivation_seq.is_compatible(self.expected_seq)
     }
 
     pub fn stock_fresh(&self) -> bool {
         self.stock
-            .is_compatible(self.expected_epoch, self.expected_stock_version)
+            .is_compatible(self.expected_seq, self.expected_stock_version)
     }
 }

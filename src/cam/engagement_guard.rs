@@ -19,8 +19,7 @@ use crate::cam::heightfield::{HeightField, RemovalProfile};
 use crate::cam::toolpath::{MotionType, MoveRole, Toolpath};
 use glam::DVec3;
 
-/// Height tolerance [mm] (numerical slack of the continuous field height).
-pub const DEPTH_TOL_MM: f64 = 0.1;
+pub use crate::geometry::tolerances::ENGAGE_DEPTH_TOL_MM as DEPTH_TOL_MM;
 /// Sampling pitch along feed moves [mm].
 const SAMPLE_PITCH_MM: f64 = 0.5;
 /// A descent into material is a plunge when it is steeper than this: depth below
