@@ -207,62 +207,6 @@ inline std::vector<double> cam_mesh_brep_faces(const std::string &path, double l
   }
 }
 
-/// Experiment (Phase 14.35.2 LOCAL_REFINEMENT_FEASIBILITY): mesh the whole shape with
-/// (linear_base, angular_base), then remove the triangulation of `face_index` only and
-/// re-mesh that single face with (linear_fine, angular_fine). Returns the full shape
-/// encoding (same layout as cam_mesh_brep_faces; header params = base mesher).
-inline std::vector<double> cam_mesh_local_refine_experiment(const std::string &path,
-                                                            double linear_base,
-                                                            double angular_base,
-                                                            double linear_fine,
-                                                            double angular_fine, int face_index) {
-  if (!cam_mesh_params_valid(linear_base, angular_base) ||
-      !cam_mesh_params_valid(linear_fine, angular_fine)) {
-    return cam_mesh_header(3.0);
-  }
-  try {
-    TopoDS_Shape shape = cam_read_brep_uncached(path);
-    if (shape.IsNull()) {
-      return cam_mesh_header(1.0);
-    }
-    BRepTools::Clean(shape);
-    BRepMesh_IncrementalMesh base(shape, linear_base, Standard_False, angular_base,
-                                  Standard_False);
-    std::vector<double> out = cam_mesh_header(base.IsDone() ? 0.0 : 4.0);
-    TopoDS_Face target;
-    Standard_Integer fi = 0;
-    std::size_t n_faces = 0;
-    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next(), ++fi) {
-      ++n_faces;
-      if (fi == face_index) {
-        target = TopoDS::Face(ex.Current());
-      }
-    }
-    if (target.IsNull()) {
-      return cam_mesh_header(3.0);
-    }
-    BRep_Builder bb;
-    bb.UpdateFace(target, Handle(Poly_Triangulation)());
-    BRepMesh_IncrementalMesh fine(target, linear_fine, Standard_False, angular_fine,
-                                  Standard_False);
-    out[5] = (base.IsDone() && fine.IsDone()) ? 1.0 : 0.0;
-    out[6] = static_cast<double>(base.GetStatusFlags() | fine.GetStatusFlags());
-    out[7] = static_cast<double>(n_faces);
-    out[8] = 0.0;
-    out[9] = 1.0;
-    std::vector<double> params;
-    cam_mesh_push_params(base.Parameters(), params);
-    for (std::size_t i = 0; i < params.size(); ++i) {
-      out[10 + i] = params[i];
-    }
-    std::vector<bool> none;
-    cam_mesh_encode_faces(shape, none, out);
-    return out;
-  } catch (...) {
-    return cam_mesh_header(2.0);
-  }
-}
-
 /// Test fixture: axis-aligned box placed via a TopLoc_Location (rotation about Z by
 /// `rot_deg` around origin, then translation), i.e. located geometry, not transformed copy.
 inline bool cam_write_located_box_brep(const std::string &path, double dx, double dy, double dz,

@@ -461,15 +461,6 @@ inline rust::Vec<double> mesh_brep_faces_flat(rust::Str path, double linear, dou
                                              clean_first, strip_face));
 }
 
-inline rust::Vec<double> mesh_local_refine_experiment_flat(rust::Str path, double linear_base,
-                                                           double angular_base,
-                                                           double linear_fine,
-                                                           double angular_fine,
-                                                           std::int32_t face_index) {
-  return cam_vec_to_rust(cam_mesh_local_refine_experiment(
-      std::string(path), linear_base, angular_base, linear_fine, angular_fine, face_index));
-}
-
 inline bool write_located_box_brep(rust::Str path, double dx, double dy, double dz, double tx,
                                    double ty, double tz, double rot_deg) {
   return cam_write_located_box_brep(std::string(path), dx, dy, dz, tx, ty, tz, rot_deg);

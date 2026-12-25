@@ -162,15 +162,6 @@ mod ffi {
             clean_first: bool,
             strip_face: i32,
         ) -> Vec<f64>;
-        /// Phase 14.35.2 — local single-face re-mesh experiment.
-        fn mesh_local_refine_experiment_flat(
-            path: &str,
-            linear_base: f64,
-            angular_base: f64,
-            linear_fine: f64,
-            angular_fine: f64,
-            face_index: i32,
-        ) -> Vec<f64>;
         /// Phase 14.35.2 — test fixture: box placed via TopLoc_Location.
         fn write_located_box_brep(
             path: &str,
@@ -1424,27 +1415,6 @@ pub fn mesh_brep_faces_raw(
         relative,
         clean_first,
         strip_face,
-    )
-}
-
-#[cfg(test)]
-/// Raw flat output of the single-face re-mesh experiment (same layout).
-pub fn mesh_local_refine_experiment_raw(
-    path: &std::path::Path,
-    linear_base: f64,
-    angular_base: f64,
-    linear_fine: f64,
-    angular_fine: f64,
-    face_index: i32,
-) -> Vec<f64> {
-    let _guard = occt_lock();
-    ffi::mesh_local_refine_experiment_flat(
-        &path.to_string_lossy(),
-        linear_base,
-        angular_base,
-        linear_fine,
-        angular_fine,
-        face_index,
     )
 }
 

@@ -344,3 +344,75 @@ mod sheet_tests {
         assert!(with_square(open, square(0.1, 9.9, 10.0)).sheets_on_the_surface().is_empty());
     }
 }
+
+#[cfg(test)]
+mod kernel_tests {
+    use super::*;
+    use crate::cad::occt_cyl::{mesh_brep_faces_raw, write_box_solid_brep, write_compound_two_brep, write_located_box_brep};
+
+    fn volume(m: &CalcMesh) -> f64 {
+        m.triangles(DMat4::IDENTITY).map(|[a, b, c]| a.dot(b.cross(c)) / 6.0).sum()
+    }
+
+    /// A body that stands where it is by a location in the B-Rep: moved
+    /// once, turned outward on every face.
+    #[test]
+    fn a_located_body_is_meshed_where_it_stands() {
+        let dir = tempfile::tempdir().unwrap();
+        let (plain, placed) = (dir.path().join("plain.brep"), dir.path().join("placed.brep"));
+        let (size, t) = (DVec3::new(10.0, 20.0, 30.0), DVec3::new(100.0, -50.0, 7.0));
+        assert!(write_located_box_brep(&plain, size, DVec3::ZERO, 0.0) && write_located_box_brep(&placed, size, t, 30.0));
+        let (a, b) = (of_file(&plain).unwrap(), of_file(&placed).unwrap());
+        let m = DMat4::from_translation(t) * DMat4::from_rotation_z(30f64.to_radians());
+        assert_eq!(a.vertices.len(), b.vertices.len());
+        assert!(a.vertices.iter().zip(&b.vertices).all(|(p, q)| (m.transform_point3(*p) - *q).length() < 1e-9));
+        for (mesh, mid) in [(&a, 0.5 * size), (&b, m.transform_point3(0.5 * size))] {
+            assert!(mesh.is_complete() && mesh.faces.len() == 6);
+            assert!((volume(mesh) - 6000.0).abs() < 1e-6);
+            for [p, q, r] in (0..6).flat_map(|k| mesh.face_triangles(k)) {
+                assert!((q - p).cross(r - p).dot(p - mid) > 0.0);
+            }
+        }
+    }
+
+    /// Two solids in one shape: the faces of both, each on its own solid.
+    #[test]
+    fn a_compound_gives_the_faces_of_every_solid() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b, ab] = ["a.brep", "b.brep", "ab.brep"].map(|n| dir.path().join(n));
+        assert!(write_box_solid_brep(&a, DVec3::ZERO, DVec3::splat(10.0)));
+        assert!(write_box_solid_brep(&b, DVec3::new(20.0, 0.0, 0.0), DVec3::new(30.0, 10.0, 10.0)));
+        assert!(write_compound_two_brep(&ab, &a, &b));
+        let m = of_file(&ab).unwrap();
+        assert!(m.is_complete() && m.faces.len() == 12);
+        let on = |lo: f64, hi: f64| (0..12).filter(|k| m.face_vertices(*k).iter().all(|p| p.x >= lo - 1e-9 && p.x <= hi + 1e-9)).count();
+        assert_eq!((on(0.0, 10.0), on(20.0, 30.0)), (6, 6));
+        assert!((volume(&m) - 2000.0).abs() < 1e-6);
+    }
+
+    /// Triangles stored in the B-Rep (by the display) are not taken over.
+    #[test]
+    fn a_stored_triangulation_is_not_taken_over() {
+        use crate::cad::geometry::OcctShapeHandle;
+        let shape = opencascade::primitives::Shape::cylinder(DVec3::ZERO, 40.0, DVec3::Z, 10.0);
+        let bare = OcctShapeHandle::from_shape(&shape).unwrap();
+        let (mesh, body) = (crate::scene::object_id::MeshId(1), crate::scene::object_id::BodyId(1));
+        let _ = crate::cad::tessellation::mesh_shape(&shape, 5.0, mesh, body, None).unwrap();
+        let shown = OcctShapeHandle::from_shape(&shape).unwrap();
+        assert_ne!(bare.brep_bytes(), shown.brep_bytes(), "the display's triangles are stored");
+        assert!(*of_text(shown.brep_bytes()).unwrap() == *of_text(bare.brep_bytes()).unwrap());
+    }
+
+    /// A face the kernel gave no triangles is missing in the mesh and seen.
+    #[test]
+    fn a_face_without_triangles_is_a_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("box.brep");
+        assert!(write_box_solid_brep(&file, DVec3::ZERO, DVec3::splat(10.0)));
+        let flat = |strip| mesh_brep_faces_raw(&file, CALC_DEFLECTION_MM, CALC_ANGLE_RAD, false, true, strip);
+        assert!(CalcMesh::decode(&flat(-1)).unwrap().is_complete());
+        let m = CalcMesh::decode(&flat(3)).unwrap();
+        assert!(!m.is_complete() && m.faces.len() == 6 && m.faces[3].is_empty());
+        assert!(crate::cam::part_gouge::open_edges(&m).1 > 0);
+    }
+}
