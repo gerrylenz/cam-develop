@@ -92,10 +92,12 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 ## Import
 
 - **Kein IGES, OBJ, Parasolid** und kein natives CAD-Format.
-- Eine STL speichert keine Einheit: Beim Öffnen wird mm oder Zoll gewählt, von
-  der Befehlszeile geladen gilt mm. Zum Volumenkörper wird nur ein geschlossenes Netz,
+- Eine STL speichert keine Einheit: Ihre Zahlen gelten in der Maßeinheit aus dem
+  Setup (Sprache → Maßeinheit). Passt die nicht zur Datei, ist das Teil 25,4-mal
+  zu klein oder zu groß. Zum Volumenkörper wird nur ein geschlossenes Netz,
   das nach dem Ausdünnen (Abweichung bis 0,02 mm) höchstens 400 Flächen hat.
-  Jedes andere wird als Relief geladen: nur 3D-Schruppen und 3D-Schlichten von
+  Jedes andere, dazu kantige Reliefs und lange Figuren ohne Bohrung oder runde
+  Wand, wird als Relief geladen: nur 3D-Schruppen und 3D-Schlichten von
   oben oder Rundum 3D auf der 4. Achse, keine Bohrungen oder Taschen.
 - DXF nur als ASCII-Datei und nur als 2D-Zeichnung, aus der eine Platte
   wird. Offene Linienzüge werden ignoriert, Text, Maße und Schraffuren nicht

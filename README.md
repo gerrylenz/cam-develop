@@ -78,10 +78,11 @@ find the project and tells me the work on it is worth continuing.
   - An open mesh, or one with too many faces (more than 400 after thinning
     out), is loaded as a **relief** and milled in 3D from above, or all
     round when clamped on the rotary axis (all-round 3D).
-  - On opening, the program asks whether to load the STL as a solid or
-    **straight as a mesh** (a relief, without trying the conversion).
-  - It also asks for the unit, because an STL stores none: the dialog shows
-    the part's size read in millimetres and in inches.
+  - A closed mesh of few faces becomes a relief too when it has no hole or
+    other round wall and its top consists of many sharp facets, or when it is
+    a long figure.
+  - The program decides this itself, without asking. An STL stores no unit;
+    its numbers are read in the unit set under Setup → Language → Unit.
 - **Toolpaths and G-code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …) to
   view and check toolpaths from elsewhere. Supported: G0/G1, G2/G3 in the XY
   plane, F, S, T, M3–M5, M7–M9, M0/M1 and plain XYZ tables. Programs in

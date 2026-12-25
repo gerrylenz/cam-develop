@@ -37,6 +37,15 @@ pub enum StlUnit {
 }
 
 impl StlUnit {
+    /// The file stores no unit: its numbers are in the unit the program is
+    /// set to (Setup → Language → Unit).
+    pub fn from_setup() -> Self {
+        match crate::i18n::units::unit() {
+            crate::i18n::units::Unit::Mm => Self::Mm,
+            crate::i18n::units::Unit::Inch => Self::Inch,
+        }
+    }
+
     pub fn mm(self) -> f64 {
         match self {
             Self::Mm => 1.0,
@@ -63,6 +72,28 @@ pub struct StlSummary {
     pub planes: usize,
     pub cylinders: usize,
     pub solids: usize,
+    /// The solid could be made, but the mesh is machined better as a relief.
+    pub relief: Option<ReliefShape>,
+}
+
+/// Why a closed mesh of few faces is loaded as a relief all the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReliefShape {
+    /// Slanted facets at sharp angles: feature recognition joins only facets
+    /// that meet smoothly, each of these would be a face of its own.
+    Edgy,
+    /// A long free-form figure: all-round 3D is planned for a relief only.
+    LongFigure,
+}
+
+impl ReliefShape {
+    fn why(self) -> String {
+        match self {
+            Self::Edgy => t!("stl.edgy_relief"),
+            Self::LongFigure => t!("stl.long_figure"),
+        }
+        .into()
+    }
 }
 
 /// The triangles of an STL file (binary or ASCII) in mm; at least one.
@@ -78,13 +109,6 @@ pub(crate) fn read_triangles(path: &Path, unit: StlUnit) -> Result<Vec<[DVec3; 3
         }
     }
     Ok(raw)
-}
-
-/// Length, width and height as the numbers stand in the file.
-pub fn extent(path: &Path) -> Result<DVec3, String> {
-    let raw = read_triangles(path, StlUnit::Mm)?;
-    let (lo, hi) = raw.iter().flatten().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| (l.min(*p), h.max(*p)));
-    Ok(hi - lo)
 }
 
 /// Reads an STL file (binary or ASCII) as a closed mesh.
@@ -1007,13 +1031,148 @@ struct EdgeDef {
     path: Vec<u32>,
 }
 
-/// Converts the STL at `stl` into a STEP solid at `out`.
+/// Converts the STL at `stl` into a STEP solid at `out`. Refused, and nothing
+/// written, too when the mesh is better loaded as a relief.
 pub fn stl_to_step(stl: &Path, out: &Path, unit: StlUnit) -> Result<StlSummary, String> {
     let mesh = read_stl(stl, unit)?;
     let name = stl.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "stl".into());
     let (text, summary) = mesh_to_step(&mesh, &name)?;
+    if let Some(shape) = summary.relief {
+        return Err(shape.why());
+    }
     std::fs::write(out, text).map_err(|e| t!("stl.write_failed", e = e))?;
     Ok(summary)
+}
+
+/// Facets of one curved surface meet at no more than this angle, and it has
+/// at least so many (as `recognize_faceted` joins them).
+const SMOOTH_DEG: f64 = 30.0;
+const SMOOTH_MIN: usize = 12;
+/// An edgy relief has at least so many slanted facets with three slanted
+/// neighbours (the double chamfer round a rectangle has eight) …
+const EDGY_MIN: usize = 9;
+/// … and they take at least this share of the part seen from above.
+const EDGY_SHARE: f64 = 0.2;
+/// So many slanted faces in a row without such neighbours (ridges side by
+/// side): this share.
+const RIDGES_SHARE: f64 = 0.5;
+/// A free-form figure: this share of its surface is facets.
+const FIGURE_SHARE: f64 = 0.5;
+/// A round wall has at least so many facets: three or four sharp ones lie on
+/// one cylinder by chance.
+const ROUND_MIN: usize = 5;
+
+/// Whether a mesh cut into `surfs` is better machined as a relief. Only
+/// without any round wall: a bore, a boss or a fillet speaks for a part, whose
+/// features a relief would lose. A few slopes and chamfers stay a solid: they
+/// have few slanted neighbours, or take little of the part.
+fn relief_shape(topo: &Topo, region: &[usize], surfs: &[Surf]) -> Option<ReliefShape> {
+    let n = surfs.len();
+    let mut sums = vec![DVec3::ZERO; n];
+    let mut round: HashMap<usize, Vec<DVec3>> = HashMap::new();
+    let cos_same = 0.3f64.to_radians().cos();
+    for (t, tri) in topo.mesh.tris.iter().enumerate() {
+        let r = region[t];
+        let [a, b, c] = tri.map(|v| topo.p(v));
+        sums[r] += (b - a).cross(c - a);
+        if matches!(surfs[r], Surf::Cyl { .. }) {
+            let dirs = round.entry(r).or_default();
+            if dirs.iter().all(|d| d.dot(topo.normal[t]) < cos_same) {
+                dirs.push(topo.normal[t]);
+            }
+        }
+    }
+    if round.values().any(|dirs| dirs.len() >= ROUND_MIN) {
+        return None;
+    }
+    let normals: Vec<DVec3> = (0..n)
+        .map(|r| match surfs[r] {
+            Surf::Plane { normal, .. } => normal,
+            Surf::Cyl { .. } => sums[r].normalize_or_zero(),
+        })
+        .collect();
+    let mut area = vec![0.0; n];
+    let mut near: Vec<HashSet<usize>> = vec![HashSet::new(); n];
+    for (t, tri) in topo.mesh.tris.iter().enumerate() {
+        let [a, b, c] = tri.map(|v| topo.p(v));
+        area[region[t]] += 0.5 * (b - a).cross(c - a).length();
+        for (a, b) in topo.edges(t) {
+            let q = region[topo.other(t, a, b)];
+            if q != region[t] {
+                near[region[t]].insert(q);
+            }
+        }
+    }
+    // Connected faces from `start` on, over neighbours that `step` allows.
+    let grow = |start: usize, seen: &mut [bool], step: &dyn Fn(usize, usize) -> bool| {
+        let mut group = vec![start];
+        seen[start] = true;
+        let mut i = 0;
+        while i < group.len() {
+            for &q in &near[group[i]] {
+                if !seen[q] && step(group[i], q) {
+                    seen[q] = true;
+                    group.push(q);
+                }
+            }
+            i += 1;
+        }
+        group
+    };
+
+    // Curved surfaces: facets in a row, each meeting the next smoothly.
+    let cos_smooth = SMOOTH_DEG.to_radians().cos();
+    let facet = |f: usize| near[f].len() <= 4;
+    let mut smooth = vec![false; n];
+    let mut seen = vec![false; n];
+    for f in 0..n {
+        if seen[f] || !facet(f) {
+            continue;
+        }
+        let group = grow(f, &mut seen, &|a, b| facet(b) && normals[a].dot(normals[b]) >= cos_smooth);
+        // Upright facets only are a wall.
+        if group.len() >= SMOOTH_MIN && group.iter().any(|&f| normals[f].z.abs() >= 0.02) {
+            group.iter().for_each(|&f| smooth[f] = true);
+        }
+    }
+
+    // Slanted facets left over, joined at any angle.
+    let slanted = |f: usize| !smooth[f] && (0.02..0.9998).contains(&normals[f].z.abs());
+    let mut edgy = vec![false; n];
+    let mut share = EDGY_SHARE;
+    let mut seen = vec![false; n];
+    for f in 0..n {
+        if seen[f] || !slanted(f) {
+            continue;
+        }
+        let group = grow(f, &mut seen, &|_, b| slanted(b));
+        let inner = group.iter().filter(|&&f| near[f].iter().filter(|&&q| slanted(q)).count() >= 3).count();
+        if group.len() >= EDGY_MIN {
+            group.iter().for_each(|&f| edgy[f] = true);
+            if inner < EDGY_MIN {
+                share = RIDGES_SHARE;
+            }
+        }
+    }
+
+    let (lo, hi) = topo.mesh.verts.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| (l.min(*p), h.max(*p)));
+    let mut size = (hi - lo).to_array();
+    size.sort_by(f64::total_cmp);
+    let facets: f64 = (0..n).filter(|&f| smooth[f] || edgy[f]).map(|f| area[f]).sum();
+    // As long as the rotary axis is offered for a relief, and no flat plate.
+    if size[2] >= 1.5 * size[1] && size[1] <= 2.0 * size[0] && facets >= FIGURE_SHARE * area.iter().sum::<f64>() {
+        return Some(ReliefShape::LongFigure);
+    }
+    // A relief is machined from above: the edgy facets must look there.
+    let seen_from = |d: DVec3, which: &dyn Fn(usize) -> bool| -> f64 {
+        (0..n).filter(|&f| which(f)).map(|f| area[f] * normals[f].dot(d).max(0.0)).sum()
+    };
+    let up = seen_from(DVec3::Z, &|f| edgy[f]);
+    let aside = [DVec3::X, -DVec3::X, DVec3::Y, -DVec3::Y, -DVec3::Z]
+        .into_iter()
+        .map(|d| seen_from(d, &|f| edgy[f]))
+        .fold(0.0, f64::max);
+    (up > 0.0 && up >= share * seen_from(DVec3::Z, &|_| true) && up >= 0.5 * aside).then_some(ReliefShape::Edgy)
 }
 
 /// The STEP text of a closed, outward mesh.
@@ -1226,7 +1385,7 @@ pub fn mesh_to_step(mesh: &Mesh, name: &str) -> Result<(String, StlSummary), Str
         };
         edge_ids.push(w.add(format!("EDGE_CURVE('',#{vs},#{ve},#{curve},{})", flag(sense))));
     }
-    let mut summary = StlSummary { triangles, solids: solids.len(), ..Default::default() };
+    let mut summary = StlSummary { triangles, solids: solids.len(), relief: relief_shape(&topo, &region, &surfs), ..Default::default() };
     let mut breps = Vec::new();
     for list in &solids {
         let mut faces = Vec::new();
@@ -1361,6 +1520,25 @@ pub fn step_path(stl: &Path, unit: StlUnit) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The unit set in the setup says how an STL is read.
+    #[test]
+    fn an_stl_is_read_in_the_unit_of_the_setup() {
+        use crate::i18n::units::{Unit, set_unit};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("teil.stl");
+        let mesh = weld(&[[DVec3::ZERO, DVec3::X * 4.0, DVec3::Y]]);
+        crate::cad::relief::write_binary_stl(&path, &mesh).unwrap();
+        let length = || {
+            let t = read_triangles(&path, StlUnit::from_setup()).unwrap();
+            t.iter().flatten().fold(0.0_f64, |m, p| m.max(p.x))
+        };
+        set_unit(Unit::Inch);
+        let inch = length();
+        set_unit(Unit::Mm);
+        assert!((inch - 101.6).abs() < 1e-4, "{inch}");
+        assert!((length() - 4.0).abs() < 1e-6);
+    }
 
     fn tetra() -> Vec<[DVec3; 3]> {
         let (a, b, c, d) = (DVec3::ZERO, DVec3::X * 10.0, DVec3::Y * 10.0, DVec3::Z * 10.0);
@@ -1533,6 +1711,134 @@ mod tests {
         let smooth = field_block(150, |x, y| 10.0 + 0.001 * (x * (100.0 - x) + y * (100.0 - y)));
         let (n, _) = estimate(&smooth);
         assert!(n <= MAX_FACES * SAMPLE_MARGIN, "{n}");
+    }
+
+    /// Rings of corners one over the other, closed at both ends.
+    fn loft(rings: &[Vec<DVec3>]) -> Mesh {
+        let m = rings[0].len();
+        let mut raw = Vec::new();
+        for w in rings.windows(2) {
+            for k in 0..m {
+                let l = (k + 1) % m;
+                raw.extend([[w[0][k], w[0][l], w[1][l]], [w[0][k], w[1][l], w[1][k]]]);
+            }
+        }
+        let last = &rings[rings.len() - 1];
+        for k in 1..m - 1 {
+            raw.extend([[rings[0][0], rings[0][k + 1], rings[0][k]], [last[0], last[k], last[k + 1]]]);
+        }
+        let mut mesh = weld(&raw);
+        orient(&mut mesh).unwrap();
+        mesh
+    }
+
+    fn relief_of(mesh: &Mesh) -> (Option<ReliefShape>, StlSummary) {
+        let (_, sum) = mesh_to_step(mesh, "teil").unwrap();
+        assert!(sum.planes + sum.cylinders <= MAX_FACES);
+        (sum.relief, sum)
+    }
+
+    /// Few faces, but sharp facets all over: a relief; nothing is written as
+    /// a solid. Standing on its side or upside down it stays a solid, a
+    /// relief is machined from above.
+    #[test]
+    fn an_edgy_relief_of_few_faces_is_a_relief() {
+        // Ridges side by side: every face has two slanted neighbours only.
+        let ridges = field_block(10, |x, _| if (x * 0.1).round() as i64 % 2 == 0 { 10.0 } else { 20.0 });
+        let (shape, sum) = relief_of(&ridges);
+        assert_eq!(shape, Some(ReliefShape::Edgy), "{sum:?}");
+        let mesh = field_block(6, crystal);
+        let (shape, sum) = relief_of(&mesh);
+        assert_eq!(shape, Some(ReliefShape::Edgy), "{sum:?}");
+        let dir = tempfile::tempdir().unwrap();
+        let (stl, step) = (dir.path().join("k.stl"), dir.path().join("k.step"));
+        crate::cad::relief::write_binary_stl(&stl, &mesh).unwrap();
+        assert_eq!(stl_to_step(&stl, &step, StlUnit::Mm).unwrap_err(), ReliefShape::Edgy.why());
+        assert!(!step.exists());
+        for turn in [glam::DQuat::from_rotation_y(std::f64::consts::PI), glam::DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2)] {
+            let mut turned = mesh.clone();
+            turned.verts.iter_mut().for_each(|p| *p = turn * *p);
+            assert_eq!(relief_of(&turned).0, None, "{turn:?}");
+        }
+    }
+
+    /// A round wall keeps the crystal a solid: a relief would lose it.
+    #[test]
+    fn a_round_wall_in_an_edgy_part_keeps_the_solid() {
+        let crystal = field_block(6, crystal);
+        let ring = |z: f64, r: f64| (0..24).map(|k| std::f64::consts::TAU * k as f64 / 24.0).map(|a| DVec3::new(150.0 + r * a.cos(), r * a.sin(), z)).collect::<Vec<_>>();
+        let pin = loft(&[ring(0.0, 5.0), ring(20.0, 5.0)]);
+        // A round boss beside it, in the same file.
+        let n = crystal.verts.len() as u32;
+        let mut both = crystal.clone();
+        both.verts.extend(&pin.verts);
+        both.tris.extend(pin.tris.iter().map(|t| t.map(|v| v + n)));
+        let (shape, sum) = relief_of(&both);
+        assert_eq!((shape, sum.solids), (None, 2), "{sum:?}");
+    }
+
+    /// Heights of a crystal on a 6 × 6 grid of 100 mm.
+    fn crystal(x: f64, y: f64) -> f64 {
+        let (i, j) = ((x * 0.06).round() as i64, (y * 0.06).round() as i64);
+        10.0 + 6.0 * ((3 * i * i + 7 * j * j + i * j) % 5) as f64
+    }
+
+    /// A long figure (an oval spindle) is a relief, a short one is not.
+    #[test]
+    fn a_long_figure_of_few_faces_is_a_relief() {
+        let spindle = |length: f64| {
+            let rings: Vec<Vec<DVec3>> = (0..=10)
+                .map(|i| {
+                    let t = i as f64 / 10.0;
+                    let r = 6.0 + 9.0 * (std::f64::consts::PI * t).sin();
+                    (0..16)
+                        .map(|k| std::f64::consts::TAU * k as f64 / 16.0)
+                        .map(|a| DVec3::new(length * t, 1.2 * r * a.cos(), r * a.sin()))
+                        .collect()
+                })
+                .collect();
+            relief_of(&loft(&rings))
+        };
+        let (long, sum) = spindle(120.0);
+        assert_eq!(long, Some(ReliefShape::LongFigure), "{sum:?}");
+        let (short, sum) = spindle(40.0);
+        assert_eq!(short, None, "{sum:?}");
+    }
+
+    /// The example parts with bores and pockets are loaded as solids.
+    #[test]
+    fn the_example_parts_stay_solids() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["kreuzbohrung", "langloch", "platte_bohrung_tasche", "platte_kuppe", "rohr_fenster"] {
+            let stl = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("testdata/stl/{name}.stl"));
+            stl_to_step(&stl, &dir.path().join("teil.step"), StlUnit::Mm).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+
+    /// Simple parts with slopes stay solids: a box, a wedge, a pyramid's
+    /// stump, a double chamfer all round, a long hexagon bar, a dome.
+    #[test]
+    fn simple_parts_with_slopes_stay_solids() {
+        let square = |inset: f64, z: f64| {
+            vec![
+                DVec3::new(inset, inset, z),
+                DVec3::new(100.0 - inset, inset, z),
+                DVec3::new(100.0 - inset, 100.0 - inset, z),
+                DVec3::new(inset, 100.0 - inset, z),
+            ]
+        };
+        let bar = |x: f64| (0..6).map(|k| std::f64::consts::TAU * k as f64 / 6.0).map(|a| DVec3::new(x, 10.0 * a.cos(), 10.0 * a.sin())).collect();
+        for (name, mesh) in [
+            ("box", loft(&[square(0.0, 0.0), square(0.0, 10.0)])),
+            ("wedge", field_block(4, |x, _| 5.0 + 0.2 * x)),
+            ("stump", loft(&[square(0.0, 0.0), square(30.0, 30.0)])),
+            ("double chamfer", loft(&[square(0.0, 0.0), square(0.0, 10.0), square(10.0, 20.0), square(30.0, 25.0)])),
+            ("hexagon bar", loft(&[bar(0.0), bar(80.0)])),
+            ("dome", field_block(12, |x, y| 10.0 + 0.003 * (x * (100.0 - x) + y * (100.0 - y)))),
+        ] {
+            let (shape, sum) = relief_of(&mesh);
+            assert_eq!(shape, None, "{name}: {sum:?}");
+        }
     }
 
     /// 2026-12-16: a smooth surface of 127 000 triangles took 74 s (every

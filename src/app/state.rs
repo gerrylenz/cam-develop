@@ -101,30 +101,6 @@ pub enum ToolAnswer {
     Cancel,
 }
 
-/// An STL picked in the UI, being asked about.
-#[derive(Debug, Clone)]
-pub struct StlImport {
-    pub path: std::path::PathBuf,
-    /// Extent in the numbers of the file, once read (a large file takes a
-    /// moment, so beside the UI thread).
-    pub size: std::sync::Arc<std::sync::OnceLock<Result<glam::DVec3, String>>>,
-    /// mm for every new file: 25.4 times too large must be a choice.
-    pub unit: crate::cad::stl::StlUnit,
-}
-
-impl StlImport {
-    /// Starts measuring the file; `done` runs when the size is there.
-    pub fn new(path: std::path::PathBuf, done: impl FnOnce() + Send + 'static) -> Self {
-        let size = std::sync::Arc::new(std::sync::OnceLock::new());
-        let (p, s) = (path.clone(), size.clone());
-        std::thread::spawn(move || {
-            let _ = s.set(crate::cad::stl::extent(&p));
-            done();
-        });
-        Self { path, size, unit: Default::default() }
-    }
-}
-
 /// A yes / no question and what goes on with its answer
 /// ([`AppState::answer_question`]).
 #[derive(Debug, Clone)]
@@ -172,11 +148,6 @@ pub struct AppState {
     pub dxf_import: Option<DxfImport>,
     /// Plate thickness last used for a DXF [mm].
     pub dxf_thickness: f64,
-    /// An STL was picked: asked whether as a solid or straight as a mesh
-    /// (`ui::error_modal::show_stl_import`).
-    pub stl_import: Option<StlImport>,
-    /// Last choice there: straight as a mesh (relief).
-    pub stl_as_mesh: bool,
     pub mount_flip: bool,
     /// Setup → named setup last loaded or saved (kept in the program
     /// settings; empty: none).
@@ -340,8 +311,6 @@ impl AppState {
             mount_offer: None,
             dxf_import: None,
             dxf_thickness: 10.0,
-            stl_import: None,
-            stl_as_mesh: false,
             mount_flip: false,
             setup_preset: String::new(),
             chuck_align: false,

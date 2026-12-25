@@ -5,7 +5,7 @@ use crate::renderer::gpu::CadGpuRenderer;
 use crate::scene::scene::Scene;
 use crate::ui::window_prefs::WindowPrefs;
 use crate::ui::{
-    cam_panel, dialogs, error_modal, model_tree, properties, shell, shortcuts, status_bar, theme,
+    cam_panel, error_modal, model_tree, properties, shell, shortcuts, status_bar, theme,
     toolbar,
 };
 use crate::viewport;
@@ -1639,9 +1639,9 @@ impl CamApplication {
     }
 
     /// STL → solid STEP beside it (planes, cylinders, facets; in a worker
-    /// thread) → the usual import of that STEP. `as_mesh`: straight to a
-    /// relief, without trying the solid. `unit`: how its numbers are read.
-    fn start_stl_import(&mut self, stl: std::path::PathBuf, as_mesh: bool, unit: crate::cad::stl::StlUnit) {
+    /// thread), a relief where that fails → the usual import of that STEP.
+    fn start_stl_import(&mut self, stl: std::path::PathBuf) {
+        let unit = crate::cad::stl::StlUnit::from_setup();
         if self.importing {
             return;
         }
@@ -1658,7 +1658,7 @@ impl CamApplication {
             let step = crate::cad::stl::step_path(&stl, unit);
             // No solid of a few faces (open, or free-form with thousands of
             // facets): a relief, machined from above on its mesh.
-            let solid = if as_mesh { Err(t!("stl.as_mesh_chosen").to_string()) } else { crate::cad::stl::stl_to_step(&stl, &step, unit) };
+            let solid = crate::cad::stl::stl_to_step(&stl, &step, unit);
             let made = match solid {
                 Ok(sum) => Ok((
                     step,
@@ -1952,7 +1952,6 @@ impl eframe::App for CamApplication {
         self.frame_pending_seek(ctx);
         self.frame_playback(ctx);
         self.frame_gpu_sync();
-        self.frame_open_request(ctx);
         let full = ctx.screen_rect();
         let (layout, blocked) = self.frame_layout(ctx, full);
         self.frame_viewport(ctx, frame, full, blocked);
@@ -2160,12 +2159,10 @@ impl CamApplication {
     /// Imports, auto-plan, demos and auto-exit queued from the command line / UI.
     fn frame_pending_jobs(&mut self, ctx: &egui::Context) {
         if let Some(path) = self.pending_open.take() {
-            if is_dxf(&path) {
-                self.open_dxf(path);
-            } else if is_stl(&path) {
-                self.start_stl_import(path, false, Default::default());
-            } else {
-                self.start_import(path);
+            match ModelFile::of(&path) {
+                ModelFile::Dxf => self.open_dxf(path),
+                ModelFile::Stl => self.start_stl_import(path),
+                ModelFile::Step => self.start_import(path),
             }
         }
         if !self.importing {
@@ -2385,20 +2382,6 @@ impl CamApplication {
                 }
                 self.state.meshes_dirty = false;
             }
-        }
-    }
-
-    fn frame_open_request(&mut self, ctx: &egui::Context) {
-        if let Some(path) = dialogs::consume_open_request() {
-            // An STL picked in the UI: solid or mesh is asked first (from the
-            // command line it is loaded as a solid, as before).
-            if is_stl(&path) {
-                let ctx = ctx.clone();
-                self.state.stl_import = Some(crate::app::state::StlImport::new(path, move || ctx.request_repaint()));
-            } else {
-                self.pending_open = Some(path);
-            }
-            ctx.request_repaint();
         }
     }
 
@@ -2750,12 +2733,6 @@ impl CamApplication {
                 }
             }
         }
-        if let Some(answer) = error_modal::show_stl_import(ctx, &mut self.state) {
-            if let (Some(d), Some(as_mesh)) = (self.state.stl_import.take(), answer) {
-                self.state.stl_as_mesh = as_mesh;
-                self.start_stl_import(d.path, as_mesh, d.unit);
-            }
-        }
         if let Some(yes) = error_modal::show_mount_offer(ctx, &mut self.state) {
             let offer = self.state.mount_offer.take();
             if yes {
@@ -2981,13 +2958,26 @@ fn save_color_image_ppm(
     std::fs::write(path, out)
 }
 
-/// A DXF drawing (by extension).
-fn is_stl(path: &std::path::Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("stl"))
+/// How a model file is loaded: its extension alone decides, the same from the
+/// menu and from the command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelFile {
+    /// A drawing: becomes a plate.
+    Dxf,
+    /// A mesh: becomes a solid, or a relief where that fails.
+    Stl,
+    /// STEP, and any other extension (its import names the fault).
+    Step,
 }
 
-fn is_dxf(path: &std::path::Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dxf"))
+impl ModelFile {
+    fn of(path: &std::path::Path) -> Self {
+        match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+            Some("dxf") => Self::Dxf,
+            Some("stl") => Self::Stl,
+            _ => Self::Step,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3004,5 +2994,27 @@ mod restart_tests {
         assert!(!s.restart_prompt);
         assert!(s.async_plan);
         assert!(s.cam.machine_table_mesh_id_public().is_some(), "{}", s.status);
+    }
+}
+
+#[cfg(test)]
+mod model_file_tests {
+    use super::ModelFile;
+
+    /// The extension alone decides how a file is loaded, however it is written.
+    #[test]
+    fn the_extension_decides_how_a_file_is_loaded() {
+        for (name, kind) in [
+            ("teil.stl", ModelFile::Stl),
+            ("TEIL.STL", ModelFile::Stl),
+            ("teil.dxf", ModelFile::Dxf),
+            ("Teil.Dxf", ModelFile::Dxf),
+            ("teil.step", ModelFile::Step),
+            ("teil.STP", ModelFile::Step),
+            ("teil.stl.step", ModelFile::Step),
+            ("stl", ModelFile::Step),
+        ] {
+            assert_eq!(ModelFile::of(std::path::Path::new(name)), kind, "{name}");
+        }
     }
 }

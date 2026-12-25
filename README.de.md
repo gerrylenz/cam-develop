@@ -81,11 +81,12 @@ lohnt.
   - Ein offenes Netz oder eines mit zu vielen Flächen (mehr als 400 nach dem
     Ausdünnen) wird als **Relief** geladen und von oben in 3D gefräst,
     auf der 4. Achse gespannt auch rundum (Rundum 3D).
-  - Beim Öffnen fragt das Programm, ob die STL als Volumenkörper oder
-    **direkt als Netz** (Relief, ohne den Umwandlungsversuch) geladen werden
-    soll.
-  - Es fragt auch nach der Einheit, denn eine STL speichert keine: Der Dialog
-    zeigt die Größe des Teils in Millimetern und in Zoll gelesen.
+  - Auch ein geschlossenes Netz mit wenigen Flächen wird ein Relief, wenn es
+    keine Bohrung oder andere runde Wand hat und seine Oberseite aus vielen
+    kantigen Facetten besteht oder es eine lange Figur ist.
+  - Das entscheidet das Programm selbst, ohne Nachfrage. Eine STL speichert
+    keine Einheit; ihre Zahlen gelten in der Einheit, die unter Setup →
+    Sprache → Maßeinheit eingestellt ist.
 - **Werkzeugbahnen und G-Code** (`.nc`, `.ngc`, `.gcode`, `.cnc`, `.txt`, …)
   zum Anzeigen und Prüfen fremder Bahnen. Unterstützt werden G0/G1, G2/G3 in
   der XY-Ebene, F, S, T, M3–M5, M7–M9, M0/M1 und reine XYZ-Tabellen.

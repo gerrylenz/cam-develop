@@ -1,11 +1,8 @@
 use std::cell::Cell;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use winit::raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WindowHandle,
 };
-
-static PENDING_OPEN: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// The program's window, the parent of every native dialog. Without one the
 /// dialog could open behind the maximized window, and the program, waiting
@@ -158,18 +155,6 @@ pub fn pick_cam_project_file() -> Option<PathBuf> {
         .add_filter(t!("dialogs.all_files"), &["*"])
         .set_title(t!("dialogs.load_project"))
         .pick_file()
-}
-
-pub fn consume_open_request() -> Option<PathBuf> {
-    PENDING_OPEN.lock().ok()?.take()
-}
-
-/// Optional: queue a path from outside the UI thread (tests / future CLI).
-#[allow(dead_code)]
-pub fn request_open(path: PathBuf) {
-    if let Ok(mut g) = PENDING_OPEN.lock() {
-        *g = Some(path);
-    }
 }
 
 #[cfg(test)]

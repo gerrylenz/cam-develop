@@ -535,7 +535,8 @@ Diese Seite zeigt Befunde. Du stellst hier nichts ein.
   erzeugte Meldungen bleiben in der alten Sprache, bis sie neu entstehen.
 - **Maßeinheit:** Millimeter oder Zoll für Felder und Texte. Bei Zoll stehen
   Vorschübe in Zoll je Minute und Schnittgeschwindigkeiten in ft/min.
-  Gewindenamen wie M8 bleiben. Intern rechnet das Programm in mm. Die Einheit
+  Gewindenamen wie M8 bleiben. Auch eine STL wird in dieser Einheit gelesen,
+  denn sie speichert selbst keine. Intern rechnet das Programm in mm. Die Einheit
   des NC-Programms stellst du unter **Maschine und Achsen** ein.
 - **Sprachdateien:** Im Ordner `lang` des Datenordners kannst du eigene Texte
   ablegen. Eine Datei `de.toml` ersetzt die Texte, die sie enthält. Eine Datei
@@ -1182,12 +1183,12 @@ größer sein, sonst stehen die Backen im Tisch.
 
 1. Klicke auf **Projekt → STEP / DXF öffnen…** und wähle
    `rundstab_berlin.stl`.
-2. Das Fenster „STL laden“ öffnet sich. Eine STL-Datei speichert keine
-   Einheit. Das Fenster zeigt deshalb die Größe in Millimetern und in Zoll.
-   Wähle **Millimeter**. Das Teil misst dann 160 × 50 × 50 mm.
-3. Wähle **Direkt als Netz (Relief)**. Das Netz ist sehr fein und hat keine
-   Bohrungen oder Taschen. Als Netz lädt es am schnellsten.
-4. Klicke auf **Laden**.
+2. Das Programm erkennt an der Endung `.stl`, dass es ein Netz ist, und lädt
+   es ohne Nachfrage. Eine STL speichert keine Einheit. Ihre Zahlen
+   gelten in der Einheit unter **Setup → Sprache → Maßeinheit**. Dort muss hier
+   **Millimeter** stehen: Das Teil misst dann 160 × 50 × 50 mm.
+3. Das Netz ist sehr fein und hat keine Bohrungen oder Taschen. Das Programm
+   lädt es deshalb als Relief.
 
 Das Programm speichert neben der STL zwei Dateien:
 `rundstab_berlin_relief.step` und `rundstab_berlin_relief.stl`. Lösch sie

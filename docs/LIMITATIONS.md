@@ -91,10 +91,12 @@ This page lists every limitation the code shows.
 ## Import
 
 - **No IGES, OBJ, Parasolid** and no native CAD format.
-- An STL stores no unit: mm or inches is chosen when opening it, loaded from
-  the command line it is mm. Only a closed mesh with at most 400 faces after
-  thinning out (deviation up to 0.02 mm) becomes a solid. Any other is loaded
-  as a relief: only 3D roughing and 3D finishing from above or all-round 3D on
+- An STL stores no unit: its numbers are read in the unit of the setup
+  (Language → Unit). If that is not the file's, the part is 25.4 times too small
+  or too large. Only a closed mesh with at most 400 faces after
+  thinning out (deviation up to 0.02 mm) becomes a solid. Any other, and
+  edgy reliefs and long figures without a hole or round wall, is loaded as a
+  relief: only 3D roughing and 3D finishing from above or all-round 3D on
   the rotary axis, no holes or pockets.
 - DXF only as an ASCII file and only as a 2D drawing that becomes a plate.
   Open chains are ignored; text, dimensions and hatches are not read.

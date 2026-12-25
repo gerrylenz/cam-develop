@@ -3095,6 +3095,51 @@ fn a_rubber_band_on_a_tube_takes_the_near_side() {
     assert!(fs.iter().all(|f| f.position.z < 19.0), "nothing of the top: {names:?}");
 }
 
+/// A closed crystal of 72 sharp facets: as a solid 23 of its
+/// 37 operations had no path (2026-12-25), so it is loaded as a relief, roughed and finished in 3D.
+#[test]
+fn an_edgy_closed_stl_is_planned_as_a_relief() {
+    use crate::cad::stl::{Mesh, StlUnit, orient, step_path, stl_to_step, weld};
+    use glam::DVec3;
+    let n = 6i64;
+    let top = |i: i64, j: i64| DVec3::new(10.0 * i as f64, 10.0 * j as f64, 8.0 + 3.0 * ((3 * i * i + 7 * j * j + i * j) % 5) as f64);
+    let foot = |p: DVec3| DVec3::new(p.x, p.y, 0.0);
+    let mut raw = Vec::new();
+    for i in 0..n {
+        for j in 0..n {
+            let (a, b, c, d) = (top(i, j), top(i + 1, j), top(i + 1, j + 1), top(i, j + 1));
+            raw.extend([[a, b, c], [a, c, d], [foot(a), foot(c), foot(b)], [foot(a), foot(d), foot(c)]]);
+        }
+        for (p, q) in [(top(i, 0), top(i + 1, 0)), (top(n, i), top(n, i + 1)), (top(i + 1, n), top(i, n)), (top(0, i + 1), top(0, i))] {
+            raw.extend([[foot(p), foot(q), q], [foot(p), q, p]]);
+        }
+    }
+    let mut mesh: Mesh = weld(&raw);
+    orient(&mut mesh).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let stl = dir.path().join("kristall.stl");
+    crate::cad::relief::write_binary_stl(&stl, &mesh).unwrap();
+    assert!(stl_to_step(&stl, &step_path(&stl, StlUnit::Mm), StlUnit::Mm).is_err());
+    let relief = crate::cad::relief::step_path(&stl, StlUnit::Mm);
+    crate::cad::relief::stl_to_relief(&stl, &relief, StlUnit::Mm).unwrap();
+    let plan = |step: &std::path::Path| {
+        let mut s = headless_state();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(step, 0.2).unwrap();
+        s.apply_import(doc, scene, None);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        s
+    };
+    let s = plan(&relief);
+    use crate::cam::OperationKind as K;
+    let kinds: Vec<K> = s.cam_engine.operations.iter().map(|o| o.kind).collect();
+    assert!(kinds.contains(&K::ThreeDRoughing) && kinds.contains(&K::ThreeDFinishing), "{kinds:?} · {}", s.status);
+    for o in &s.cam_engine.operations {
+        assert!(o.toolpath_id.is_some_and(|t| s.cam.toolpaths.contains_key(&t)), "{}: {:?}", o.name, o.strategy_notes);
+    }
+}
+
 /// 2026-12-14: an open free-form STL (a dome of facets without underside)
 /// loads as a relief: one free-form feature, roughed and finished from
 /// above on its mesh; the finishing never cuts below the surface.

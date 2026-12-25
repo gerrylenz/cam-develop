@@ -1,6 +1,5 @@
 use crate::i18n::units::UnitField;
 use crate::app::state::AppState;
-use crate::cad::stl::StlUnit;
 use eframe::egui;
 
 /// Modal dialog for the last import / runtime error.
@@ -338,66 +337,6 @@ pub fn show_dxf_import(ctx: &egui::Context, state: &mut AppState) -> Option<Opti
     answer
 }
 
-/// An STL was picked: as a solid (planes and cylinders recognised, tried
-/// first, a relief only if that fails) or straight as a mesh (relief), and
-/// its numbers in mm or inches (the file does not say: both sizes shown).
-/// `Some(Some(as_mesh))` to load, `Some(None)` cancelled.
-pub fn show_stl_import(ctx: &egui::Context, state: &mut AppState) -> Option<Option<bool>> {
-    let d = state.stl_import.as_ref()?;
-    let mut unit = d.unit;
-    let mut answer = None;
-    let mut as_mesh = state.stl_as_mesh;
-    let name = d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    // How large the part is when the numbers are read as `u`.
-    let size = |u: StlUnit| match d.size.get() {
-        Some(Ok(s)) => {
-            let mm = |v: f64| format!("{:.2}", v * u.mm());
-            t!("stl.size", x = mm(s.x), y = mm(s.y), z = mm(s.z)).to_string()
-        }
-        Some(Err(_)) => String::new(),
-        None => t!("stl.size_pending").to_string(),
-    };
-    egui::Window::new(t!("stl.dialog_title"))
-        .id(egui::Id::new("stl_import"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_max_width(440.0);
-            ui.label(t!("stl.dialog_file", name = name));
-            ui.add_space(6.0);
-            ui.radio_value(&mut as_mesh, false, t!("stl.as_solid"));
-            ui.label(egui::RichText::new(t!("stl.as_solid_hint")).small());
-            ui.radio_value(&mut as_mesh, true, t!("stl.as_mesh"));
-            ui.label(egui::RichText::new(t!("stl.as_mesh_hint")).small());
-            ui.add_space(8.0);
-            ui.label(t!("stl.unit"));
-            for (u, text) in [(StlUnit::Mm, t!("stl.unit_mm")), (StlUnit::Inch, t!("stl.unit_inch"))] {
-                ui.radio_value(&mut unit, u, format!("{text}{}", size(u)));
-            }
-            if let Some(Err(e)) = d.size.get() {
-                ui.colored_label(egui::Color32::from_rgb(220, 160, 40), e);
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button(t!("stl.load")).clicked() {
-                    answer = Some(Some(as_mesh));
-                }
-                if ui.button(t!("dxf.cancel")).clicked() {
-                    answer = Some(None);
-                }
-            });
-        });
-    state.stl_as_mesh = as_mesh;
-    if let Some(d) = state.stl_import.as_mut() {
-        d.unit = unit;
-    }
-    if answer == Some(None) {
-        state.stl_import = None;
-    }
-    answer
-}
-
 /// After importing a shaft: clamp it on the rotary axis? `Some(answer)`
 /// once answered (the caller takes `state.mount_offer`).
 pub fn show_mount_offer(ctx: &egui::Context, state: &mut AppState) -> Option<bool> {
@@ -461,39 +400,6 @@ mod tests {
         frame(ctx, s, show, vec![egui::Event::PointerMoved(pos)]);
         let a = frame(ctx, s, show, vec![button(true)]).0;
         a.or(frame(ctx, s, show, vec![button(false)]).0)
-    }
-
-    /// The STL dialog shows the part's size read in mm and in inches; every
-    /// file starts in mm, the choice stands when it is loaded.
-    #[test]
-    fn the_stl_dialog_asks_for_the_unit() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("teil.stl");
-        let v = |x: f64, y: f64, z: f64| glam::DVec3::new(x, y, z);
-        let mesh = crate::cad::stl::weld(&[[v(1.0, 0.0, 0.0), v(3.0, 0.0, 0.0), v(1.0, 1.0, 0.5)]]);
-        crate::cad::relief::write_binary_stl(&path, &mesh).unwrap();
-        let mut s = AppState::default();
-        let ctx = egui::Context::default();
-        let open = |s: &mut AppState| {
-            let (tx, rx) = std::sync::mpsc::channel();
-            s.stl_import = Some(crate::app::state::StlImport::new(path.clone(), move || tx.send(()).unwrap()));
-            rx.recv().unwrap();
-        };
-        open(&mut s);
-        for _ in 0..3 {
-            frame(&ctx, &mut s, show_stl_import, Vec::new());
-        }
-        let (_, found) = frame(&ctx, &mut s, show_stl_import, Vec::new());
-        for size in ["2.00 × 1.00 × 0.50 mm", "50.80 × 25.40 × 12.70 mm"] {
-            assert!(found.iter().any(|t| t.0.contains(size)), "{size}: {found:?}");
-        }
-        assert_eq!(s.stl_import.as_ref().unwrap().unit, StlUnit::Mm);
-        assert!(click(&ctx, &mut s, show_stl_import, &t!("stl.unit_inch")).is_none());
-        assert_eq!(click(&ctx, &mut s, show_stl_import, &t!("stl.load")), Some(Some(false)));
-        assert_eq!(s.stl_import.as_ref().unwrap().unit, StlUnit::Inch);
-        open(&mut s);
-        assert_eq!(click(&ctx, &mut s, show_stl_import, &t!("stl.load")), Some(Some(false)));
-        assert_eq!(s.stl_import.as_ref().unwrap().unit, StlUnit::Mm);
     }
 
     /// 2026-12-17: under the plasma the DXF dialog offers the cut chart's

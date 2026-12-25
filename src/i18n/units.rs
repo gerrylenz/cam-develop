@@ -386,12 +386,13 @@ mod tests {
     #[test]
     fn translated_texts_follow_the_unit() {
         set_unit(Unit::Inch);
-        let filled = t!("stl.size", x = "2.00", y = "1.00", z = "0.50");
+        let filled = t!("stl.relief_summary", triangles = 12, x = "2.00", y = "1.00", z = "0.50", why = "");
         let fixed = crate::i18n::tr("op_window.floor_ap_hint");
         let chuck = crate::i18n::tr("app.chuck_align_hint");
         set_unit(Unit::Mm);
         assert!(filled.contains("0.0787 × 0.0394 × 0.0197 in"), "{filled}");
-        assert!(!t!("stl.size", x = "2.00", y = "1.00", z = "0.50").contains(" in"));
+        let mm = t!("stl.relief_summary", triangles = 12, x = "2.00", y = "1.00", z = "0.50", why = "");
+        assert!(mm.contains("2.00 × 1.00 × 0.50 mm"), "{mm}");
         assert!(fixed.contains("0,020 … 0,039 in"), "{fixed}");
         assert!(chuck.contains("Raster 0.04 in, Shift 0,004 in"), "{chuck}");
     }
