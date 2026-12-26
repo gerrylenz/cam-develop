@@ -477,7 +477,8 @@ fn m55_scoped_pocket_plan_replaces_only_marked() {
         .filter(|o| !marked.contains(&o.feature_id))
         .map(|o| o.id)
         .collect();
-    let hole_ops_before = engine.operations.iter().filter(|o| o.feature_id == hole).count();
+    let hole_ops = |e: &CamEngine| -> Vec<_> { e.operations.iter().filter(|o| o.feature_id == hole).map(|o| (o.id, o.kind)).collect() };
+    let hole_ops_before = hole_ops(&engine);
     let old_marked: Vec<_> = engine
         .operations
         .iter()
@@ -501,9 +502,13 @@ fn m55_scoped_pocket_plan_replaces_only_marked() {
         assert!(ops.iter().all(|o| o.kind == K::PocketMilling && !old_marked.contains(&o.id)));
         assert!(ops.iter().all(|o| o.rough_finish == RoughFinish::Single && o.finish.wall_passes > 0));
     }
-    // Hole refused (strategy does not fit), its old operations are replaced by none.
-    assert!(hole_ops_before > 0);
-    assert_eq!(engine.operations.iter().filter(|o| o.feature_id == hole).count(), 0);
+    // Hole refused (strategy does not fit): its operations stay as they are,
+    // in their setup too.
+    assert!(!hole_ops_before.is_empty());
+    assert_eq!(hole_ops(&engine), hole_ops_before);
+    for (id, _) in &hole_ops_before {
+        assert_eq!(engine.setups.iter().flat_map(|s| &s.operation_ids).filter(|o| *o == id).count(), 1);
+    }
     assert!(msg.contains("abgelehnt") && msg.contains("passt nicht"), "{msg}");
     // Order covers every operation exactly once.
     assert_eq!(engine.operation_order.len(), engine.operations.len());
@@ -511,7 +516,8 @@ fn m55_scoped_pocket_plan_replaces_only_marked() {
 
 /// M55: „Adaptiv“ on the top face with 2 mm stock above → adaptive clearing
 /// bounded to that face and nothing else; the same for Stock-Räumen. Too little
-/// stock above: refused with a reason, no facing instead.
+/// stock above: refused with a reason, no facing instead, the clearing planned
+/// before stays.
 #[test]
 fn m55_scoped_clearing_on_face_plans_only_the_clearing() {
     use crate::cam::operations::OperationKind as K;
@@ -525,8 +531,10 @@ fn m55_scoped_clearing_on_face_plans_only_the_clearing() {
     }
     let mut thin = cam.stock.clone().unwrap();
     thin.aabb.max.z -= 1.7;
+    let before: Vec<_> = engine.operations.iter().map(|o| (o.id, o.kind)).collect();
     let msg = engine.run_scoped_plan(&tools, cam.wcs_origin, Some(&thin), &[f5], K::AdaptiveClearing);
-    assert!(engine.operations.is_empty() && msg.contains("Aufmaß"), "{msg}");
+    let after: Vec<_> = engine.operations.iter().map(|o| (o.id, o.kind)).collect();
+    assert!(after == before && msg.contains("Aufmaß"), "{msg}");
 }
 
 /// M55: a scoped pocket plan without prior facing still removes the stock

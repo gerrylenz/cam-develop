@@ -1578,11 +1578,14 @@ pub(crate) fn plan_strategy_for(
         kind,
         (!breps.map.is_empty()).then_some(&breps.map),
     );
-    apply_formula_cuts_to_new(s, &before);
-    let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
-    s.cam_engine
-        .validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
     let new: Vec<_> = op_ids(s).into_iter().filter(|id| !before.contains(id)).collect();
+    // Refused, the plan is as it was: also what the paths said about it.
+    if op_ids(s) != before {
+        apply_formula_cuts_to_new(s, &before);
+        let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
+        s.cam_engine
+            .validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+    }
     // Nothing planned: the reason in a window, not only the status line.
     if new.is_empty() {
         s.show_refused(kind.label(), &msg);

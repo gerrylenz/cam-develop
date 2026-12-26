@@ -517,10 +517,13 @@ fn m54_strategy_tiles_create_operations() {
         assert!(matches!(run(&mut s, id).0, Dispatch::Refused(_)), "{id} without feature");
     }
     assert!(s.cam_engine.operations.is_empty());
-    // A pocket: only „Tasche“ and „3D-Schlicht“ plan it, the others refuse.
+    // A pocket: only „Tasche“ and „3D-Schlicht“ plan it, the others refuse
+    // and leave its operations as they are.
     let f = s.cam_engine.features.iter().find(|f| f.name.contains("F10")).unwrap().id;
     s.cam_engine.select_feature_only(f);
+    let ops_of = |s: &AppState| -> Vec<_> { s.cam_engine.operations.iter().filter(|o| o.feature_id == f).map(|o| (o.id, o.kind)).collect() };
     for (id, kind) in tiles {
+        let before = ops_of(&s);
         assert_eq!(run(&mut s, id).0, Dispatch::Ran, "{id}");
         let kinds: Vec<_> = s
             .cam_engine
@@ -534,8 +537,9 @@ fn m54_strategy_tiles_create_operations() {
             K::PocketMilling => assert_eq!(kinds, vec![K::PocketMilling], "{}", s.status),
             // 3D-Schlichten keeps the 3D roughing of the tile before.
             K::ThreeDFinishing => assert_eq!(kinds, vec![K::ThreeDRoughing, K::ThreeDFinishing], "{}", s.status),
-            // 3D-Schruppen: any feature with an extent.
-            K::ThreeDRoughing => assert_eq!(kinds, vec![K::ThreeDRoughing], "{}", s.status),
+            // 3D-Schruppen: any feature with an extent; replaces only its own
+            // kind (the pocket of its tile is still there).
+            K::ThreeDRoughing => assert_eq!(kinds, vec![K::PocketMilling, K::ThreeDRoughing], "{}", s.status),
             // Fasen: the pocket's rim becomes a chamfer feature of its own.
             K::Chamfering => {
                 // The pocket's own operations stay as they are.
@@ -555,7 +559,7 @@ fn m54_strategy_tiles_create_operations() {
                 assert!(s.status.contains("passt nicht"), "{id}: {}", s.status);
             }
             _ => {
-                assert!(kinds.is_empty(), "{id}: {kinds:?}");
+                assert_eq!(ops_of(&s), before, "{id}");
                 assert!(s.status.contains("passt nicht"), "{id}: {}", s.status);
             }
         }

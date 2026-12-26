@@ -438,11 +438,29 @@ impl AppState {
         ids.into_iter().filter(|id| self.invalidate_path(*id)).count()
     }
 
+    /// Paths no operation has any more (it was replaced or left the plan)
+    /// leave the viewport and the simulation, with what else was kept for it.
+    pub fn drop_loose_paths(&mut self) {
+        let linked: std::collections::HashSet<_> = self.cam_engine.operations.iter().filter_map(|o| o.toolpath_id).collect();
+        let mut loose: Vec<_> = self.cam.toolpaths.keys().copied().filter(|t| !linked.contains(t)).collect();
+        if loose.is_empty() {
+            return;
+        }
+        loose.sort_unstable_by_key(|t| t.0);
+        self.cam.remove_toolpaths(&mut self.scene, &loose);
+        let there: std::collections::HashSet<_> = self.cam_engine.operations.iter().map(|o| o.id).collect();
+        self.cam.outdated_ops.retain(|id| there.contains(id));
+        self.cam.pocket_diagnoses.retain(|id, _| there.contains(id));
+        self.cam.engagement_reports.retain(|id, _| there.contains(id));
+        self.meshes_dirty = true;
+    }
+
     /// M79 — paths whose inputs changed since their generation (stock, tool
     /// table, setup / WCS, operation, or any earlier operation) leave the
     /// viewport: the first changed operation in machining order and every
     /// later one with a path. Returns the number of removed paths.
     pub fn check_path_inputs(&mut self) -> usize {
+        self.drop_loose_paths();
         let made = |o: &crate::cam::operations::CamOperation| {
             o.toolpath_id.is_some() || crate::cam::session::nothing_to_cut_note(o).is_some()
         };

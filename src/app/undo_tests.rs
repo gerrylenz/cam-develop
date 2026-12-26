@@ -777,3 +777,52 @@ fn a_changed_feature_outdates_the_paths_and_blocks_their_export() {
     s.cam.path_features = None;
     assert_eq!(released(&s), 0);
 }
+
+/// 2026-12-26 (3D finishing, then V-carving on the same surface: the plan was
+/// empty, its paths stayed in the view). A strategy refused for a feature
+/// replaces nothing: plan, paths and selection stay, no step is made. One
+/// that replaces the last operation with a path takes the path along, and
+/// undo brings both back.
+#[test]
+fn a_refused_strategy_leaves_the_plan_and_no_path_stays_without_an_operation() {
+    use crate::cam::OperationKind as K;
+    let loose = |s: &AppState| {
+        let linked: std::collections::HashSet<_> = s.cam_engine.operations.iter().filter_map(|o| o.toolpath_id).collect();
+        s.cam.toolpaths.keys().filter(|t| !linked.contains(t)).count()
+    };
+    let mut s = with_paths();
+    let pocket = s.cam_engine.operations.iter().find(|o| o.kind == K::PocketMilling && o.toolpath_id.is_some()).expect("a pocket").clone();
+    // Among the others, then alone in the plan.
+    for alone in [false, true] {
+        if alone {
+            let others: Vec<_> = s.cam_engine.operations.iter().map(|o| o.id).filter(|id| *id != pocket.id).collect();
+            s.delete_operations(&others);
+            if s.cam_engine.operation(pocket.id).unwrap().toolpath_id.is_none() {
+                assert_eq!(run(&mut s, "plan.toolpaths"), Dispatch::Ran);
+            }
+            assert_eq!(s.cam.toolpaths.len(), 1);
+        }
+        s.history.clear();
+        s.cam_engine.select_feature_only(pocket.feature_id);
+        s.cam_engine.selected_operation = Some(pocket.id);
+        let (before, paths_before) = (plan(&s), paths(&s));
+        assert_eq!(run(&mut s, "strat.vcarve"), Dispatch::Ran);
+        assert!(!s.notice_refused.is_empty(), "{}", s.status);
+        assert_eq!(plan(&s), before, "alone {alone}: {}", s.status);
+        assert_eq!(s.cam_engine.selected_operation, Some(pocket.id));
+        assert_eq!(s.check_path_inputs(), 0, "{}", s.status);
+        assert_eq!(paths(&s), paths_before);
+        assert_eq!(loose(&s), 0);
+        paths_sound(&s);
+        assert!(s.undo_label().is_err(), "nothing changed, no step");
+    }
+    let (before, paths_before) = (plan(&s), paths(&s));
+    assert_eq!(run(&mut s, "strat.3d"), Dispatch::Ran);
+    assert!(s.cam_engine.operation(pocket.id).is_none(), "{}", s.status);
+    assert!(s.cam_engine.operations.iter().any(|o| o.kind == K::ThreeDFinishing), "{}", s.status);
+    assert!(s.cam.toolpaths.is_empty(), "a path without its operation");
+    assert!(s.cam.active_toolpath.is_none());
+    assert!(s.undo());
+    assert_eq!((plan(&s), paths(&s)), (before, paths_before));
+    paths_sound(&s);
+}

@@ -134,6 +134,14 @@ impl From<&RecognitionReport> for RecognitionReportSnapshot {
 /// share of its width (room for the helix entry and the allowance).
 const ROUGH_TOOL_SHARE: f64 = 0.6;
 
+/// The plan before a strategy replaces operations in it.
+struct PlanBefore {
+    operations: Vec<CamOperation>,
+    by_setup: Vec<(crate::scene::object_id::SetupId, Vec<OperationId>)>,
+    selected: Option<OperationId>,
+    findings: Vec<crate::cam::machine_kinematics::MachineFinding>,
+}
+
 impl CamEngine {
 
     pub fn new() -> Self {
@@ -905,6 +913,12 @@ impl CamEngine {
             .filter(|o| !o.roughs_whole_part())
             .map(|o| o.id)
             .collect();
+        let before = PlanBefore {
+            operations: self.operations.clone(),
+            by_setup: self.setups.iter().map(|s| (s.id, s.operation_ids.clone())).collect(),
+            selected: self.selected_operation,
+            findings: self.machine_findings.clone(),
+        };
         self.operations.retain(|o| !removed.contains(&o.id));
         for s in &mut self.setups {
             s.operation_ids.retain(|id| !removed.contains(id));
@@ -1332,6 +1346,7 @@ impl CamEngine {
                 notes_extra.push(t!("engine.steps_instead", strategy = strategy.label(), names = stepped.join(", ")));
             }
         }
+        let kept = self.keep_where_refused(before, &removed, features);
         for feat in &mut self.features {
             if features.contains(&feat.id)
                 && self.operations.iter().any(|o| o.feature_id == feat.id)
@@ -1345,7 +1360,7 @@ impl CamEngine {
             strategy = strategy.label(),
             n = created,
             names = names.join(", "),
-            replaced = removed.len()
+            replaced = removed.len() - kept
         );
         if !refused.is_empty() {
             msg.push_str(&t!("engine.scoped_plan_refused", list = Refusal::list(&refused)));
@@ -1356,6 +1371,38 @@ impl CamEngine {
         }
         self.last_refusals = refused;
         msg
+    }
+
+    /// A strategy refused for a feature replaces nothing there: its removed
+    /// operations come back as they were, at their place, with the findings
+    /// of the feature. Returns how many.
+    fn keep_where_refused(&mut self, before: PlanBefore, removed: &[OperationId], features: &[FeatureId]) -> usize {
+        let was = |id: OperationId| before.operations.iter().position(|o| o.id == id);
+        let kept: Vec<FeatureId> = features
+            .iter()
+            .copied()
+            .filter(|f| before.operations.iter().any(|o| o.feature_id == *f && removed.contains(&o.id)))
+            .filter(|f| !self.operations.iter().any(|o| o.feature_id == *f && was(o.id).is_none()))
+            .collect();
+        if kept.is_empty() {
+            return 0;
+        }
+        let back: Vec<CamOperation> =
+            before.operations.iter().filter(|o| removed.contains(&o.id) && kept.contains(&o.feature_id)).cloned().collect();
+        let ids: Vec<OperationId> = back.iter().map(|o| o.id).collect();
+        self.operations.extend(back);
+        self.operations.sort_by_key(|o| was(o.id).unwrap_or(usize::MAX));
+        for (sid, list) in &before.by_setup {
+            let Some(s) = self.setups.iter_mut().find(|s| s.id == *sid) else { continue };
+            s.operation_ids.extend(list.iter().filter(|id| ids.contains(id)));
+            s.operation_ids.sort_by_key(|id| list.iter().position(|o| o == id).unwrap_or(usize::MAX));
+        }
+        if self.selected_operation.is_none() {
+            self.selected_operation = before.selected.filter(|id| ids.contains(id));
+        }
+        self.machine_findings.retain(|f| !kept.contains(&f.feature_id));
+        self.machine_findings.extend(before.findings.into_iter().filter(|f| kept.contains(&f.feature_id)));
+        ids.len()
     }
 
     /// Stufenfräsen instead of Planfräsen / Stock-Räumen / Adaptiv on a

@@ -203,6 +203,7 @@ impl AppState {
         self.history.depth += 1;
         let r = action(self);
         self.history.depth -= 1;
+        self.drop_loose_paths();
         self.take_step(label, before);
         r
     }
