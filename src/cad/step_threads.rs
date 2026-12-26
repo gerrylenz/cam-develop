@@ -23,7 +23,7 @@ use glam::DVec3;
 use std::collections::{HashMap, HashSet};
 
 /// A thread as the file specifies it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StepThreadSpec {
     pub series: ThreadSeries,
     /// Nominal Ø [mm] (NPT: the pipe OD).
@@ -43,7 +43,7 @@ pub struct StepThreadSpec {
 }
 
 /// Where a thread sits (file coordinates, mm).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StepThreadSite {
     pub point: DVec3,
     pub dir: DVec3,
@@ -53,13 +53,13 @@ pub struct StepThreadSite {
     pub length: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StepThread {
     pub spec: StepThreadSpec,
     pub sites: Vec<StepThreadSite>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StepThreadScan {
     pub threads: Vec<StepThread>,
     /// What was found but not read, with the reason.
@@ -69,6 +69,17 @@ pub struct StepThreadScan {
 }
 
 impl StepThreadScan {
+    /// Another scan's threads as well (a reason is listed once).
+    pub fn take_in(&mut self, other: StepThreadScan) {
+        self.threads.extend(other.threads);
+        for s in other.skipped {
+            if !self.skipped.contains(&s) {
+                self.skipped.push(s);
+            }
+        }
+        self.assembly |= other.assembly;
+    }
+
     /// Sites into model coordinates (the pose the part was imported with).
     pub fn transform(&mut self, m: glam::DMat4) {
         for t in &mut self.threads {
@@ -80,12 +91,17 @@ impl StepThreadScan {
     }
 }
 
-/// Scan a STEP file. `None`: not readable as text.
+/// Scan a STEP file (parts arranged by this program: with the threads of
+/// their own files, [`crate::cad::arrange`]). `None`: not readable as text.
 pub fn scan_file(path: &std::path::Path) -> Option<StepThreadScan> {
     let bytes = std::fs::read(path).ok()?;
     // STEP is ISO 8859-1 / ASCII; non-ASCII bytes only appear in strings.
     let text: String = bytes.iter().map(|&b| b as char).collect();
-    Some(scan_text(&text))
+    let mut scan = scan_text(&text);
+    if let Some(r) = crate::cad::arrange::record_of(path) {
+        scan.take_in(r.threads);
+    }
+    Some(scan)
 }
 
 /// One entity: its type (`(` for a complex entity) and raw body.

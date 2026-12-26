@@ -1,3 +1,4 @@
+pub mod arrange;
 pub mod cam_panel;
 pub mod chrome;
 pub mod chuck_menu;

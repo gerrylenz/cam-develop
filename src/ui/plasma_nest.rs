@@ -256,7 +256,7 @@ impl NestWindow {
         let v = ui.visuals();
         painter.rect_filled(rect, 0.0, v.extreme_bg_color);
         painter.rect_stroke(rect, 0.0, v.widgets.noninteractive.fg_stroke, egui::StrokeKind::Inside);
-        let line = egui::Stroke::new(1.0_f32, v.selection.stroke.color);
+        let line = egui::Stroke::new(1.0_f32, crate::ui::theme::tokens().select);
         for p in sheet {
             for r in &self.rows[p.part].plate.rings {
                 let pts = r

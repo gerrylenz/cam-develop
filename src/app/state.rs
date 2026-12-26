@@ -110,6 +110,8 @@ pub enum Question {
     Repose { change: crate::app::part_pose::PoseChange, mount: Option<crate::app::part_pose::MountRequest> },
     /// The STEP file of the project is not the one it was saved with.
     StepChanged { project: Box<crate::cam::project::CamProjectFile>, project_path: PathBuf, step: PathBuf },
+    /// Files put beside the part: plan, stock and clampings go.
+    AddParts { files: Vec<PathBuf> },
 }
 
 /// Shared application state owned by the UI thread.
@@ -239,6 +241,8 @@ pub struct AppState {
     pub plasma_copies_open: bool,
     /// Plasma: laying out different parts on sheets (window).
     pub plasma_nest: crate::ui::plasma_nest::NestWindow,
+    /// The window „Teile anordnen“ (milling).
+    pub arrange: crate::ui::arrange::ArrangeWindow,
     /// The sheet of a laid out STEP being imported: its size and the corner
     /// of the plates on it [mm].
     pub pending_sheet: Option<(std::path::PathBuf, glam::DVec2, glam::DVec2)>,
@@ -362,6 +366,7 @@ impl AppState {
             setup_open_page: None,
             plasma_copies_open: false,
             plasma_nest: Default::default(),
+            arrange: Default::default(),
             pending_sheet: None,
             sheet_kerf: None,
             plasma_replan: false,
@@ -1297,6 +1302,13 @@ impl AppState {
                     self.load_project_with(&project_path, *project, step);
                 } else {
                     self.status = t!("project.load_aborted").into();
+                }
+            }
+            Some(Question::AddParts { files }) => {
+                if yes {
+                    self.arrange.add_files(files);
+                } else {
+                    self.status = t!("arrange.add_aborted").into();
                 }
             }
             None => {}

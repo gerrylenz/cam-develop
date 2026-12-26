@@ -62,8 +62,18 @@ pub fn load_step_assembly_posed(path: &Path, pose: Option<glam::DMat4>) -> Resul
     })
 }
 
-/// Explode solids from a BREP snapshot of `root` (no second STEP parse).
+/// Explode solids from a BREP snapshot of `root` (no second STEP parse). A
+/// single one comes with whatever else the root holds.
 fn try_explode_solids_via_brep(root: &Shape) -> Result<Vec<Shape>, CadError> {
+    let mut solids = solids_of(root)?;
+    if solids.len() == 1 {
+        solids = vec![root_duplicate_via_brep(root)?];
+    }
+    Ok(solids)
+}
+
+/// The solids of a shape alone, in the order of the import's bodies.
+pub fn solids_of(root: &Shape) -> Result<Vec<Shape>, CadError> {
     if shape_kind_of(root) == CadShapeKind::Solid {
         return Ok(vec![root_duplicate_via_brep(root)?]);
     }
@@ -82,9 +92,6 @@ fn try_explode_solids_via_brep(root: &Shape) -> Result<Vec<Shape>, CadError> {
     let solids = collect_solid_ptrs(raw.as_ref().expect("brep root"));
     if solids.is_empty() {
         return Ok(vec![]);
-    }
-    if solids.len() == 1 {
-        return Ok(vec![root_duplicate_via_brep(root)?]);
     }
 
     solids

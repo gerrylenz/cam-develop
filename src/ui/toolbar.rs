@@ -474,6 +474,7 @@ pub fn show(
 pub const PROJECT_MENU: &[&str] = &[
     "file.new",
     "file.open_step",
+    "file.add_parts",
     "file.load_project",
     "file.save_project",
     "path.load",
@@ -681,7 +682,7 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
                     "wcs.reset",
                 ],
             ),
-            ("toolbar.section.placement", &["part.lay_face", "part.rot_z_ccw", "part.rot_z_cw", "part.mount_rotary"]),
+            ("toolbar.section.placement", &["part.arrange", "part.lay_face", "part.rot_z_ccw", "part.rot_z_cw", "part.mount_rotary"]),
             (
                 "toolbar.section.machine",
                 &[

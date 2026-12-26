@@ -33,7 +33,7 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         // Planen
         "plan.auto" | "plan.dialog" | "plasma.plan" => "plan_auto",
         "process.milling" => "strat_pocket",
-        "plasma.copies" | "plasma.nest" => "nest",
+        "plasma.copies" | "plasma.nest" | "part.arrange" => "nest",
         "process.plasma" | "plasma.chart" => "strat_contour",
         "setup.add" => "setup_add",
         "clamping.turn_over" => "clamping_turn",

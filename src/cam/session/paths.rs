@@ -14,6 +14,7 @@ impl CamSession {
     ) -> Result<String, ToolpathGenError> {
         // M56: every path is rebuilt below — nothing stays outdated.
         self.outdated_ops.clear();
+        self.note_parts(scene);
         self.pass_environment = None;
         // Refusals of the previous run are judged again below; findings of the
         // planner stay.
@@ -172,8 +173,22 @@ impl CamSession {
         }
         // Free-form part material above a cleared planar face (no feature of
         // its own): polygonal obstacles like a boss's.
+        // So are other parts that stand higher beside it.
+        let unmachined = scene.unmachined_bodies();
+        let parts: Vec<_> = doc
+            .iter()
+            .flat_map(|d| &d.bodies)
+            .filter(|b| !unmachined.contains(&b.id))
+            .filter_map(|b| Some((b.id, body_brep.get(&b.id)?.clone())))
+            .collect();
+        let mut silhouettes = Default::default();
         for job in jobs.iter_mut().filter(|j| clears_over_planar_face(j)) {
-            let extra = crate::cam::toolpath_gen::rough3d::free_form_obstacles(job);
+            let mut extra = crate::cam::toolpath_gen::rough3d::free_form_obstacles(job);
+            if parts.len() > 1 {
+                let mut own = job.clone();
+                own.facing_obstacle_polys.extend(extra.iter().cloned());
+                extra.extend(crate::cam::toolpath_gen::rough3d::neighbour_obstacles(&own, &parts, &mut silhouettes));
+            }
             // Planfräsen roughs with its own job: the same obstacles.
             if let Some(rj) = job.face_rough_job.as_mut() {
                 rj.facing_obstacle_polys.extend(extra.iter().cloned());

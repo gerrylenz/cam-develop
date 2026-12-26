@@ -1,0 +1,685 @@
+//! Milling: different parts side by side on the table — the list of parts
+//! with their numbers and a top view in which the pieces are moved and turned
+//! with the mouse. Loading writes the arrangement as one STEP and imports
+//! that: planning, simulation, collision check and export then run over all
+//! parts as over one ([`crate::cad::arrange`]). The window starts with what
+//! lies on the table; „Datei hinzufügen“ does all of it without the window
+//! ([`ArrangeWindow::add_files`]).
+
+use crate::app::state::AppState;
+use crate::cad::arrange::{self, HULL_SLACK_MM, PartAt, PartShape, hull_distance};
+use crate::cam::nest::{self, NestPart, Nesting, SheetSettings};
+use crate::i18n::units::UnitField;
+use crate::scene::object::BodyRole;
+use eframe::egui;
+use glam::{DMat4, DQuat, DVec2};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+const RED: egui::Color32 = egui::Color32::from_rgb(230, 90, 80);
+
+struct Row {
+    file: PathBuf,
+    turn: DQuat,
+    part: PartShape,
+}
+
+impl Row {
+    fn name(&self) -> String {
+        self.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+    fn bounds(&self) -> (DVec2, DVec2) {
+        bounds(self.part.hull.iter().map(|p| DVec2::from(*p)))
+    }
+    /// Middle of the outline as it stands in the file: a piece turns about it.
+    fn middle(&self) -> DVec2 {
+        let (lo, hi) = self.bounds();
+        (lo + hi) * 0.5
+    }
+}
+
+fn bounds(p: impl Iterator<Item = DVec2>) -> (DVec2, DVec2) {
+    p.fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Piece {
+    row: usize,
+    angle_deg: f64,
+    /// Where the middle of its outline lies on the area.
+    middle: DVec2,
+    /// Its first body in the loaded model, if it lies there already.
+    was: Option<usize>,
+}
+
+enum Job {
+    /// The parts of files; one more piece of each, or (in the window) of the
+    /// new ones only.
+    Read(Receiver<(PathBuf, Result<PartShape, String>)>, bool),
+    /// What lies on the table.
+    Model(Receiver<Result<Vec<(PartAt, PartShape)>, String>>),
+    Nest(Receiver<Nesting>),
+    Write(Receiver<Result<PathBuf, String>>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Drag {
+    /// From the pointer to the middle of the piece.
+    Move(DVec2),
+    Turn,
+}
+
+pub struct ArrangeWindow {
+    pub open: bool,
+    rows: Vec<Row>,
+    pieces: Vec<Piece>,
+    selected: Option<usize>,
+    drag: Option<Drag>,
+    /// The area the pieces lie on (none: the machine's table).
+    area: Option<DVec2>,
+    gap: f64,
+    job: Option<Job>,
+    message: Option<String>,
+    /// What the top view shows; stays while a piece is dragged.
+    view: (DVec2, DVec2),
+    /// The model the pieces stand for, and its pose (none: no model).
+    model: Option<(PathBuf, DMat4)>,
+    /// The pieces as they were loaded.
+    loaded: Vec<Piece>,
+    /// Read the model again before anything else.
+    stale: bool,
+    /// Files to put beside the model, and whether that is under way.
+    add: Vec<PathBuf>,
+    adding: bool,
+    /// The arrangement written last that no saved project needs: the next
+    /// one takes its place.
+    pub own: Option<PathBuf>,
+    /// Roles the bodies had before, for the file just written.
+    pub roles: Option<(PathBuf, Vec<Option<BodyRole>>)>,
+}
+
+impl Default for ArrangeWindow {
+    fn default() -> Self {
+        Self {
+            open: false,
+            rows: Vec::new(),
+            pieces: Vec::new(),
+            selected: None,
+            drag: None,
+            area: None,
+            gap: 15.0,
+            job: None,
+            message: None,
+            view: (DVec2::ZERO, DVec2::ONE),
+            model: None,
+            loaded: Vec::new(),
+            stale: false,
+            add: Vec::new(),
+            adding: false,
+            own: None,
+            roles: None,
+        }
+    }
+}
+
+/// `work` on a thread of its own, its answers through the channel.
+fn spawn<T: Send + 'static>(ctx: &egui::Context, work: impl FnOnce(&Sender<T>, &egui::Context) + Send + 'static) -> Receiver<T> {
+    let (tx, rx) = channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        work(&tx, &ctx);
+        drop(tx);
+        ctx.request_repaint();
+    });
+    rx
+}
+
+impl ArrangeWindow {
+    fn place(&self, p: &Piece, q: [f64; 2]) -> DVec2 {
+        DVec2::from_angle(p.angle_deg.to_radians()).rotate(DVec2::from(q) - self.rows[p.row].middle()) + p.middle
+    }
+
+    fn hull(&self, p: &Piece) -> Vec<DVec2> {
+        self.rows[p.row].part.hull.iter().map(|q| self.place(p, *q)).collect()
+    }
+
+    fn count(&self, row: usize) -> usize {
+        self.pieces.iter().filter(|p| p.row == row).count()
+    }
+
+    fn read(&mut self, files: Vec<PathBuf>, more: bool, ctx: &egui::Context) {
+        if files.is_empty() || self.job.is_some() {
+            return;
+        }
+        self.message = None;
+        // A file that lies there already: laid as its pieces are.
+        let files: Vec<(PathBuf, DQuat)> = files
+            .into_iter()
+            .map(|f| f.canonicalize().unwrap_or(f))
+            .map(|f| {
+                let turn = self.rows.iter().find(|r| r.file == f).map_or(DQuat::IDENTITY, |r| r.turn);
+                (f, turn)
+            })
+            .collect();
+        self.job = Some(Job::Read(spawn(ctx, move |tx, ctx| {
+            for (f, turn) in files {
+                let part = arrange::read_part(&f, turn);
+                if tx.send((f, part)).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+        }), more));
+    }
+
+    /// Takes what the worker sent; a written arrangement is returned.
+    fn poll(&mut self, area: DVec2) -> Option<PathBuf> {
+        use std::sync::mpsc::TryRecvError::{Disconnected, Empty};
+        loop {
+            // Taken out, so that the rest of the window can be changed.
+            match self.job.take()? {
+                Job::Read(rx, more) => match rx.try_recv() {
+                    Ok((file, Ok(part))) => {
+                        match self.rows.iter().position(|r| r.file == file) {
+                            // Read again: the pieces stay where they are.
+                            Some(i) => {
+                                self.rows[i].part = part;
+                                if more {
+                                    self.set_count(i, self.count(i) + 1, area);
+                                }
+                            }
+                            None => {
+                                self.rows.push(Row { file, turn: DQuat::IDENTITY, part });
+                                self.set_count(self.rows.len() - 1, 1, area);
+                            }
+                        }
+                        self.job = Some(Job::Read(rx, more));
+                    }
+                    Ok((file, Err(e))) => {
+                        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let all = self.message.take().map(|m| format!("{m}\n")).unwrap_or_default();
+                        self.message = Some(format!("{all}{name}: {e}"));
+                        self.job = Some(Job::Read(rx, more));
+                    }
+                    Err(Empty) => {
+                        self.job = Some(Job::Read(rx, more));
+                        return None;
+                    }
+                    Err(Disconnected) => return None,
+                },
+                Job::Model(rx) => {
+                    match rx.try_recv() {
+                        Ok(Ok(p)) => self.take_model(p, area),
+                        Ok(Err(e)) => self.message = Some(e),
+                        Err(Empty) => self.job = Some(Job::Model(rx)),
+                        Err(Disconnected) => self.message = Some(t!("plasma.nest.failed").into()),
+                    }
+                    return None;
+                }
+                Job::Nest(rx) => {
+                    match rx.try_recv() {
+                        Ok(n) => self.take_layout(&n, area),
+                        Err(Empty) => self.job = Some(Job::Nest(rx)),
+                        Err(Disconnected) => self.message = Some(t!("plasma.nest.failed").into()),
+                    }
+                    return None;
+                }
+                Job::Write(rx) => {
+                    match rx.try_recv() {
+                        Ok(Ok(path)) => return Some(path),
+                        Ok(Err(e)) => self.message = Some(e),
+                        Err(Empty) => self.job = Some(Job::Write(rx)),
+                        Err(Disconnected) => self.message = Some(t!("plasma.nest.failed").into()),
+                    }
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// Room a piece needs: other pieces' outlines at least so far away.
+    fn clear(&self) -> f64 {
+        self.gap + 2.0 * HULL_SLACK_MM
+    }
+
+    /// Per piece: beyond the area, or too close to another one.
+    fn in_conflict(&self, area: DVec2) -> Vec<bool> {
+        let hulls: Vec<Vec<DVec2>> = self.pieces.iter().map(|p| self.hull(p)).collect();
+        let boxes: Vec<(DVec2, DVec2)> = hulls.iter().map(|h| bounds(h.iter().copied())).collect();
+        // 1 µm: rounding of what lies exactly at the limit.
+        let (clear, tiny) = (self.clear() - 1e-3, 1e-3);
+        let mut bad: Vec<bool> = boxes.iter().map(|(lo, hi)| lo.min_element() < HULL_SLACK_MM - tiny || (area - *hi).min_element() < HULL_SLACK_MM - tiny).collect();
+        for i in 0..hulls.len() {
+            for j in 0..i {
+                let apart = (boxes[i].0 - boxes[j].1).max(boxes[j].0 - boxes[i].1);
+                if apart.max_element() < clear && hull_distance(&hulls[i], &hulls[j]) < clear {
+                    (bad[i], bad[j]) = (true, true);
+                }
+            }
+        }
+        bad
+    }
+
+    /// Pieces of `row` added at free places (or beside the area, where there
+    /// is none) or taken away, the last ones first.
+    fn set_count(&mut self, row: usize, n: usize, area: DVec2) {
+        while self.count(row) > n {
+            let last = self.pieces.iter().rposition(|p| p.row == row).unwrap();
+            self.pieces.remove(last);
+            self.selected = None;
+        }
+        while self.count(row) < n {
+            let half = {
+                let (lo, hi) = self.rows[row].bounds();
+                (hi - lo) * 0.5
+            };
+            let boxes: Vec<(DVec2, DVec2)> = self.pieces.iter().map(|p| bounds(self.hull(p).into_iter())).collect();
+            let clear = self.clear();
+            // Beside or behind a piece, or at the edge of the area.
+            let starts = |k: usize| std::iter::once(HULL_SLACK_MM).chain(boxes.iter().map(move |b| b.1[k] + clear)).collect::<Vec<f64>>();
+            let (xs, mut ys) = (starts(0), starts(1));
+            ys.sort_by(f64::total_cmp);
+            let mut free: Option<DVec2> = None;
+            for (y, x) in ys.iter().flat_map(|y| xs.iter().map(move |x| (*y, *x))) {
+                let (lo, hi) = (DVec2::new(x, y), DVec2::new(x, y) + 2.0 * half);
+                let fits = (area - hi).min_element() >= HULL_SLACK_MM && boxes.iter().all(|b| (lo - b.1).max(b.0 - hi).max_element() >= clear - 1e-9);
+                if fits && free.is_none_or(|f| (y, x) < (f.y, f.x)) {
+                    free = Some(lo);
+                }
+            }
+            let beside = boxes.iter().map(|b| b.1.x).fold(area.x, f64::max) + clear;
+            let middle = free.unwrap_or(DVec2::new(beside, 0.0)) + half;
+            self.pieces.push(Piece { row, angle_deg: 0.0, middle, was: None });
+        }
+    }
+
+    fn remove_row(&mut self, row: usize) {
+        self.rows.remove(row);
+        self.pieces.retain(|p| p.row != row);
+        for p in &mut self.pieces {
+            p.row -= usize::from(p.row > row);
+        }
+        self.selected = None;
+    }
+
+    fn start_layout(&mut self, area: DVec2, ctx: &egui::Context) {
+        let parts: Vec<NestPart> =
+            self.rows.iter().enumerate().map(|(i, r)| NestPart { rings: vec![r.part.hull.iter().map(|p| DVec2::from(*p)).collect()], count: self.count(i) }).collect();
+        let sheet = SheetSettings { width: area.x, height: area.y, margin: HULL_SLACK_MM, step_deg: 90.0, share: false };
+        let clear = self.clear();
+        self.message = None;
+        self.job = Some(Job::Nest(spawn(ctx, move |tx, _| {
+            let _ = tx.send(nest::nest(&parts, &sheet, clear));
+        })));
+    }
+
+    /// The first area of the layout; what found no room there lies beside it.
+    fn take_layout(&mut self, n: &Nesting, area: DVec2) {
+        let want: Vec<usize> = (0..self.rows.len()).map(|i| self.count(i)).collect();
+        self.selected = None;
+        // Pieces of one part look the same: each keeps what it was.
+        let mut was: Vec<Vec<Option<usize>>> = (0..self.rows.len()).map(|i| self.pieces.iter().filter(|p| p.row == i).map(|p| p.was).rev().collect()).collect();
+        self.pieces = n
+            .sheets
+            .first()
+            .into_iter()
+            .flatten()
+            .map(|p| Piece { row: p.part, angle_deg: p.angle_deg, middle: p.apply(self.rows[p.part].middle()), was: was[p.part].pop().flatten() })
+            .collect();
+        let left: Vec<String> = want.iter().enumerate().filter(|(i, n)| self.count(*i) < **n).map(|(i, n)| format!("{} × {}", n - self.count(i), self.rows[i].name())).collect();
+        if !left.is_empty() {
+            self.message = Some(t!("arrange.left", list = left.join(", ")).into());
+        }
+        for (i, n) in want.into_iter().enumerate() {
+            let k = self.pieces.len();
+            self.set_count(i, n, area);
+            for p in &mut self.pieces[k..] {
+                p.was = was[i].pop().flatten();
+            }
+        }
+    }
+
+    /// Everything as it lies on the table.
+    fn take_model(&mut self, parts: Vec<(PartAt, PartShape)>, area: DVec2) {
+        let mut first = 0;
+        for (p, part) in parts {
+            let row = self.rows.iter().position(|r| r.file == p.file && r.turn == p.turn).unwrap_or_else(|| {
+                self.rows.push(Row { file: p.file.clone(), turn: p.turn, part });
+                self.rows.len() - 1
+            });
+            let middle = DVec2::from_angle(p.angle_deg.to_radians()).rotate(self.rows[row].middle()) + DVec2::from(p.at);
+            self.pieces.push(Piece { row, angle_deg: turned(p.angle_deg), middle, was: Some(first) });
+            first += self.rows[row].part.bodies;
+        }
+        // Moved together onto the area, where they do not lie on it.
+        let (lo, hi) = bounds(self.pieces.iter().flat_map(|p| self.hull(p)));
+        let by = (DVec2::splat(HULL_SLACK_MM) - lo).max(DVec2::ZERO) - (hi - (area - DVec2::splat(HULL_SLACK_MM))).max(DVec2::ZERO);
+        for p in &mut self.pieces {
+            p.middle += by;
+        }
+        self.loaded = self.pieces.clone();
+    }
+
+    /// Reads what lies on the table; the pieces there were are gone.
+    fn start_model(&mut self, model: Option<(PathBuf, DMat4)>, ctx: &egui::Context) {
+        (self.rows, self.pieces, self.loaded) = Default::default();
+        (self.selected, self.drag, self.message, self.stale) = (None, None, None, false);
+        self.model = model.clone();
+        if let Some((file, pose)) = model {
+            self.job = Some(Job::Model(spawn(ctx, move |tx, _| {
+                let _ = tx.send(arrange::model_pieces(&file, pose));
+            })));
+        }
+    }
+
+    /// Puts files beside the model and loads all of it; with the window open
+    /// they only come into its list.
+    pub fn add_files(&mut self, files: Vec<PathBuf>) {
+        self.add.extend(files);
+        self.adding = !self.open;
+        // Moved about in the window but not loaded: what lies on the table counts.
+        self.stale |= self.adding && self.model.is_some() && self.pieces != self.loaded;
+    }
+
+    pub fn busy(&self) -> bool {
+        self.job.is_some() || self.adding || !self.add.is_empty()
+    }
+
+    /// The next step of what goes on by itself. An error ends it.
+    fn go_on(&mut self, model: Option<(PathBuf, DMat4)>, area: DVec2, ctx: &egui::Context) -> Result<(), String> {
+        if self.job.is_some() || !(self.open || self.adding) {
+            return Ok(());
+        }
+        if self.stale || self.model != model {
+            self.start_model(model, ctx);
+        } else if self.adding && self.message.is_some() {
+            (self.adding, self.stale) = (false, true);
+            self.add.clear();
+            return Err(self.message.take().unwrap_or_default());
+        } else if !self.add.is_empty() {
+            let files = std::mem::take(&mut self.add);
+            self.read(files, true, ctx);
+        } else if self.adding {
+            if self.in_conflict(area).contains(&true) {
+                (self.adding, self.open) = (false, true);
+                self.message = Some(t!("arrange.no_room").into());
+            } else {
+                self.start_writing(area, ctx);
+            }
+        }
+        ctx.request_repaint();
+        Ok(())
+    }
+
+    /// The arrangement at `path` was written: it is the model now. `before`:
+    /// the roles of the bodies of the model it was made from.
+    fn take_written(&mut self, path: &std::path::Path, before: &[BodyRole]) {
+        let known: usize = self.loaded.iter().map(|p| self.rows[p.row].part.bodies).sum();
+        let mut roles = Vec::new();
+        for p in &mut self.pieces {
+            let n = self.rows[p.row].part.bodies;
+            let was = p.was.replace(roles.len());
+            roles.extend((0..n).map(|k| was.filter(|_| before.len() == known).and_then(|w| before.get(w + k)).copied()));
+        }
+        self.roles = Some((path.to_path_buf(), roles));
+        self.model = Some((path.to_path_buf(), DMat4::IDENTITY));
+        self.own = Some(path.to_path_buf());
+        self.loaded = self.pieces.clone();
+        self.adding = false;
+    }
+
+    fn placed(&self) -> Vec<PartAt> {
+        self.pieces
+            .iter()
+            .map(|p| PartAt { file: self.rows[p.row].file.clone(), hash: self.rows[p.row].part.hash.clone(), turn: self.rows[p.row].turn, angle_deg: p.angle_deg, at: self.place(p, [0.0, 0.0]).to_array() })
+            .collect()
+    }
+
+    /// Writes the arrangement; not while a piece lies wrong.
+    fn start_writing(&mut self, area: DVec2, ctx: &egui::Context) {
+        if self.job.is_some() || self.pieces.is_empty() || self.in_conflict(area).contains(&true) {
+            return;
+        }
+        let pieces = self.placed();
+        // Only the one loaded: another may be needed yet.
+        let instead = self.own.clone().filter(|o| self.model.as_ref().is_some_and(|m| m.0 == *o));
+        self.message = None;
+        self.job = Some(Job::Write(spawn(ctx, move |tx, _| {
+            let _ = tx.send(arrange::write_parts(pieces, instead));
+        })));
+    }
+
+    /// The top view; pieces are picked, moved, and turned by the handle of
+    /// the selected one.
+    fn top_view(&mut self, ui: &mut egui::Ui, area: DVec2, busy: bool) {
+        if self.drag.is_none() {
+            let all = self.pieces.iter().flat_map(|p| self.hull(p)).chain([DVec2::ZERO, area]);
+            let (lo, hi) = bounds(all);
+            let edge = (hi - lo).max_element() * 0.04;
+            self.view = (lo - edge, hi + edge);
+        }
+        let (lo, size) = (self.view.0, self.view.1 - self.view.0);
+        let w = ui.available_width().clamp(260.0, 760.0) as f64;
+        let scale = (w / size.x).min(420.0 / size.y);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2((size.x * scale) as f32, (size.y * scale) as f32), egui::Sense::click_and_drag());
+        let to_screen = |q: DVec2| egui::pos2(rect.left() + ((q.x - lo.x) * scale) as f32, rect.bottom() - ((q.y - lo.y) * scale) as f32);
+        let to_area = |p: egui::Pos2| lo + DVec2::new((p.x - rect.left()) as f64, (rect.bottom() - p.y) as f64) / scale;
+        // The handle stands a little outside the piece, on its own +Y side.
+        let handle = |s: &Self, p: &Piece| {
+            let (a, b) = s.rows[p.row].bounds();
+            let up = DVec2::from_angle(p.angle_deg.to_radians()).perp();
+            to_screen(p.middle + up * ((b.y - a.y) * 0.5)) + egui::vec2(up.x as f32, -up.y as f32) * 16.0
+        };
+        if !busy {
+            let hit = |s: &Self, at: egui::Pos2| {
+                let q = to_area(at);
+                s.pieces.iter().rposition(|p| crate::geometry::polygon::contains(&s.hull(p).iter().map(|v| (v.x, v.y)).collect::<Vec<_>>(), (q.x, q.y)))
+            };
+            if resp.drag_started_by(egui::PointerButton::Primary) {
+                if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
+                    if self.selected.is_some_and(|i| handle(self, &self.pieces[i]).distance(at) < 9.0) {
+                        self.drag = Some(Drag::Turn);
+                    } else {
+                        self.selected = hit(self, at);
+                        self.drag = self.selected.map(|i| Drag::Move(self.pieces[i].middle - to_area(at)));
+                    }
+                }
+            } else if resp.clicked() {
+                self.selected = resp.interact_pointer_pos().and_then(|at| hit(self, at));
+            }
+            if let (Some(d), Some(i), Some(at)) = (self.drag, self.selected, resp.interact_pointer_pos()) {
+                match d {
+                    Drag::Move(off) => self.pieces[i].middle = to_area(at) + off,
+                    Drag::Turn => {
+                        let v = to_area(at) - self.pieces[i].middle;
+                        if v.length() * scale > 4.0 {
+                            self.pieces[i].angle_deg = snapped(v.y.atan2(v.x).to_degrees() - 90.0);
+                        }
+                    }
+                }
+            }
+        }
+        if !resp.dragged() || busy {
+            self.drag = None;
+        }
+        let painter = ui.painter_at(rect);
+        let v = ui.visuals();
+        painter.rect_filled(rect, 0.0, v.extreme_bg_color);
+        let table = egui::Rect::from_two_pos(to_screen(DVec2::ZERO), to_screen(area));
+        painter.rect_stroke(table, 0.0, v.widgets.noninteractive.fg_stroke, egui::StrokeKind::Inside);
+        let bad = self.in_conflict(area);
+        for (i, p) in self.pieces.iter().enumerate() {
+            let picked = self.selected == Some(i);
+            let color = if bad[i] { RED } else { crate::ui::theme::tokens().select };
+            let hull: Vec<egui::Pos2> = self.hull(p).into_iter().map(to_screen).collect();
+            painter.add(egui::Shape::convex_polygon(hull, color.gamma_multiply(if picked { 0.30 } else { 0.12 }), egui::Stroke::new(if picked { 2.0_f32 } else { 1.0 }, color)));
+            for l in &self.rows[p.row].part.lines {
+                painter.add(egui::Shape::line(l.iter().map(|q| to_screen(self.place(p, *q))).collect(), egui::Stroke::new(1.0_f32, color.gamma_multiply(0.7))));
+            }
+            if picked {
+                let at = handle(self, p);
+                painter.line_segment([to_screen(p.middle), at], egui::Stroke::new(1.0_f32, color));
+                painter.circle_filled(at, 5.0, color);
+            }
+        }
+        if let Some(i) = resp.hover_pos().filter(|_| self.drag.is_none()).and_then(|at| {
+            let q = to_area(at);
+            self.pieces.iter().rposition(|p| crate::geometry::polygon::contains(&self.hull(p).iter().map(|v| (v.x, v.y)).collect::<Vec<_>>(), (q.x, q.y)))
+        }) {
+            resp.on_hover_text(self.rows[self.pieces[i].row].name());
+        }
+    }
+
+    /// Place and angle of the selected piece as numbers.
+    fn selected_fields(&mut self, ui: &mut egui::Ui) {
+        let Some(i) = self.selected.filter(|i| *i < self.pieces.len()) else {
+            ui.label(egui::RichText::new(t!("arrange.hint")).small().weak());
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(self.rows[self.pieces[i].row].name()).strong());
+            let lo = bounds(self.hull(&self.pieces[i]).into_iter()).0;
+            for (k, name) in ["X", "Y"].into_iter().enumerate() {
+                ui.label(name);
+                let mut v = lo[k];
+                if ui.add(egui::DragValue::new(&mut v).unit(" mm").speed(0.5)).on_hover_text(t!("arrange.corner")).changed() {
+                    self.pieces[i].middle[k] += v - lo[k];
+                }
+            }
+            let p = &mut self.pieces[i];
+            ui.label("∠");
+            ui.add(egui::DragValue::new(&mut p.angle_deg).range(-360.0..=360.0).suffix("°").speed(0.5));
+            for (label, by) in [("⟲ 90°", 90.0), ("⟳ 90°", -90.0)] {
+                if ui.button(label).clicked() {
+                    p.angle_deg = snapped(p.angle_deg + by);
+                }
+            }
+        });
+    }
+}
+
+/// Whole degrees, held at the quarter turns; −180 < angle ≤ 180.
+fn snapped(deg: f64) -> f64 {
+    let quarter = (deg / 90.0).round() * 90.0;
+    turned(if (deg - quarter).abs() <= 3.0 { quarter } else { deg.round() })
+}
+
+/// −180 < angle ≤ 180.
+fn turned(deg: f64) -> f64 {
+    let d = deg.rem_euclid(360.0);
+    if d > 180.0 { d - 360.0 } else { d }
+}
+
+/// The window. Returns the STEP of the arrangement to import.
+pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Option<PathBuf> {
+    let table = state.cam.tool_library.machine.table_size;
+    let table = DVec2::new(table[0], table[1]);
+    let area = state.arrange.area.unwrap_or(table);
+    let model = state.arranged_model();
+    if let Some(path) = state.arrange.poll(area) {
+        // Another model came in the meantime: that one stays.
+        if importing || state.arrange.model != model {
+            (state.arrange.adding, state.arrange.stale) = (false, true);
+            state.status = t!("arrange.other_model").into();
+            return None;
+        }
+        let before: Vec<BodyRole> = state.body_role_records().iter().map(|r| r.role).collect();
+        state.arrange.take_written(&path, &before);
+        state.arrange.open = false;
+        return Some(path);
+    }
+    if !importing {
+        if state.arrange.adding {
+            state.status = t!("arrange.adding").into();
+        }
+        if let Err(e) = state.arrange.go_on(model, area, ctx) {
+            state.status = t!("arrange.not_added", err = e.clone());
+            state.error_title = Some(t!("arrange.not_added_title").into());
+            state.error = Some(e);
+            state.show_error_modal = true;
+        }
+    }
+    if !state.arrange.open {
+        return None;
+    }
+    let mut w = std::mem::take(&mut state.arrange);
+    let mut open = true;
+    let busy = w.job.is_some() || importing;
+    egui::Window::new(t!("arrange.title")).id(egui::Id::new("arrange_window")).open(&mut open).collapsible(false).default_width(760.0).show(ctx, |ui| {
+        let mut remove = None;
+        egui::ScrollArea::vertical().id_salt("arrange_parts").max_height(140.0).show(ui, |ui| {
+            egui::Grid::new("arrange_list").num_columns(5).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
+                for i in 0..w.rows.len() {
+                    let mut n = w.count(i);
+                    if ui.add_enabled(!busy, egui::DragValue::new(&mut n).range(0..=99).speed(0.1)).changed() {
+                        w.set_count(i, n, area);
+                    }
+                    let (r, (lo, hi)) = (&w.rows[i], w.rows[i].bounds());
+                    ui.label(r.name()).on_hover_text(r.file.display().to_string());
+                    ui.label(crate::i18n::units::shown(format!("{:.1} × {:.1} × {:.1} mm", hi.x - lo.x, hi.y - lo.y, r.part.height)));
+                    ui.label(if r.part.bodies > 1 { t!("arrange.bodies", n = r.part.bodies).to_string() } else { String::new() });
+                    if ui.add_enabled(!busy, egui::Button::new("✕").small()).on_hover_text(t!("plasma.nest.remove")).clicked() {
+                        remove = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        if let Some(i) = remove {
+            w.remove_row(i);
+        }
+        if w.rows.is_empty() {
+            ui.label(egui::RichText::new(t!("arrange.empty")).weak());
+        }
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!busy, egui::Button::new(t!("arrange.add"))).clicked() {
+                w.read(crate::ui::dialogs::pick_part_files(), false, ctx);
+            }
+            if ui.add_enabled(!busy && !w.pieces.is_empty(), egui::Button::new(t!("arrange.auto"))).on_hover_text(t!("arrange.auto_note")).clicked() {
+                w.start_layout(area, ctx);
+            }
+            if w.job.is_some() {
+                ui.spinner();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(t!("arrange.area"));
+            let mut a = area;
+            let mut changed = ui.add_enabled(!busy, egui::DragValue::new(&mut a.x).range(20.0..=12_000.0).unit(" mm").speed(1.0)).changed();
+            ui.label("×");
+            changed |= ui.add_enabled(!busy, egui::DragValue::new(&mut a.y).range(20.0..=6_000.0).unit(" mm").speed(1.0)).changed();
+            if changed {
+                w.area = Some(a);
+            }
+            if w.area.is_some() && ui.add_enabled(!busy, egui::Button::new(t!("arrange.as_table")).small()).clicked() {
+                w.area = None;
+            }
+            ui.separator();
+            ui.label(t!("arrange.gap"));
+            ui.add_enabled(!busy, egui::DragValue::new(&mut w.gap).range(0.5..=500.0).unit(" mm").speed(0.2)).on_hover_text(t!("arrange.gap_note"));
+        });
+        if let Some(m) = &w.message {
+            ui.colored_label(RED, m);
+        }
+        if w.rows.is_empty() {
+            return;
+        }
+        w.top_view(ui, area, busy);
+        ui.add_enabled_ui(!busy, |ui| w.selected_fields(ui));
+        let wrong = w.in_conflict(area).contains(&true);
+        if wrong {
+            ui.colored_label(RED, t!("arrange.conflict"));
+        }
+        if ui.add_enabled(!busy && !wrong && !w.pieces.is_empty(), egui::Button::new(egui::RichText::new(t!("arrange.load")).strong())).clicked() {
+            w.start_writing(area, ctx);
+        }
+        ui.label(egui::RichText::new(t!("arrange.load_note")).small().weak());
+    });
+    w.open = open;
+    state.arrange = w;
+    None
+}
+
+#[cfg(test)]
+#[path = "arrange_tests.rs"]
+mod tests;

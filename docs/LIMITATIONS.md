@@ -107,6 +107,17 @@ This page lists every limitation the code shows.
   - no cycles, no variables and subprograms
 - The STEP file is not embedded in the project; it must stay at the saved
   location.
+- **Arranging parts:**
+  - only STEP files with closed solids, no reliefs from STL
+  - added parts stand as in their files and are turned about Z only; only the
+    one loaded first keeps a side you laid it on
+  - all parts share one stock, one zero and one plan. A block of its own per
+    part, and an auto plan for one part only, are not possible
+  - the distance counts between the outlines without their recesses: no second
+    part fits into the corner of an L-shaped one
+  - over a low part beside a high one the stock is cleared down to its height;
+    with large differences that takes long
+  - after arranging again the plan has to be computed again
 
 ## Recognition
 

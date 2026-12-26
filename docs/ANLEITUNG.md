@@ -863,6 +863,42 @@ Vereinige die Körper im CAD (meist „Kombinieren“ oder „Vereinigen“) und
 die Datei neu. Als berührend gilt ein Körper, dessen Ecke auf der Oberfläche
 des anderen liegt (bis 0,01 mm) oder in ihm.
 
+**Mehrere verschiedene Teile auf einmal fräsen:** So liegen sie nebeneinander
+auf dem Tisch und bekommen ein gemeinsames Programm.
+
+1. Lade das erste Teil mit **Projekt → STEP / DXF öffnen…**.
+2. Klicke auf **Projekt → Datei hinzufügen…** und wähle eine oder mehrere
+   STEP-Dateien. Die Teile kommen an freie Plätze neben dem ersten. Dieselbe
+   Datei noch einmal ergibt ein zweites Stück.
+3. Lege Rohteil, Nullpunkt und Plan wie gewohnt an. Gab es sie schon, fragt
+   das Programm vor dem Hinzufügen und entfernt sie.
+
+Das Programm speichert alle Teile zusammen als STEP-Datei neben dem ersten
+Teil, zum Beispiel `halter_anordnung1.step`. Beim nächsten Hinzufügen
+aktualisiert es diese Datei. Hast du das Projekt gespeichert oder das Programm
+neu gestartet, legt es eine neue an.
+
+**Teile verschieben, drehen oder mehr Stücke einstellen:**
+
+1. Wähle den Reiter **VORBEREITEN** und klicke in der Gruppe „Lage“ auf
+   **Anordnen**.
+   Die Teile auf dem Tisch stehen schon im Fenster.
+2. Mit **Teile hinzufügen…** kommen weitere STEP-Dateien dazu. Links in der
+   Liste stellst du ein, wie oft jedes Teil gefräst wird.
+3. Stelle den **Mindestabstand** ein. Er muss größer sein als der Fräser, der
+   zwischen den Teilen hindurch soll.
+4. Ziehe die Teile in der Draufsicht an ihren Platz. Am Punkt über dem
+   gewählten Teil drehst du es. **Automatisch anordnen** legt alle dicht
+   nebeneinander. Rot heißt: zu nah an einem anderen Teil oder nicht auf der
+   Fläche.
+5. Klicke auf **Anordnung laden**. Ein vorhandener Plan wird dabei entfernt.
+
+Danach geht es weiter wie mit einem einzelnen Teil: Rohteil, Nullpunkt,
+Auto-Plan. Alle gelten für alle Teile zusammen. Jedes Teil steht so, wie es in
+seiner Datei steht. Soll eines auf einer anderen Seite liegen, drehe es vorher
+im CAD. Willst du später anders anordnen, öffne das Fenster
+wieder; der Plan wird danach neu berechnet.
+
 ### Schritt 2: Rohteil anlegen
 
 1. Wähle den Reiter **VORBEREITEN**.

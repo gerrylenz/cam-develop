@@ -1241,6 +1241,10 @@ short = "Neu"
 label = "STEP / DXF öffnen…"
 short = "STEP"
 
+[cmd."file.add_parts"]
+label = "Datei hinzufügen… (weiteres Teil auf den Tisch)"
+short = "Hinzu"
+
 [cmd."file.load_project"]
 label = "CAM-Projekt laden…"
 short = "CAM laden"
@@ -1633,6 +1637,10 @@ short = "Zeigen"
 [cmd."op.deselect"]
 label = "Operation abwählen"
 short = "Schließen"
+
+[cmd."part.arrange"]
+label = "Teile anordnen (verschiedene Teile nebeneinander auf dem Tisch, in einem Durchgang)"
+short = "Anordnen"
 
 [cmd."part.lay_face"]
 label = "Seite auf Tisch (gewählte ebene Fläche nach unten)"
@@ -2582,6 +2590,38 @@ common_note = "Für Teile mit geraden Kanten an allen vier Seiten (Ecken dürfen
 layout = "Anordnung {cols} × {rows}, Block ca. {w} × {h} mm"
 apply = "Übernehmen und planen"
 close = "Schließen"
+
+[arrange]
+add_title = "Datei hinzufügen"
+add_question = "Plan, Bahnen, Rohteil und Aufspannungen gehören zum bisherigen Stand und werden entfernt, weil sich mit dem neuen Teil alles ändert. Lege sie danach neu an. Datei hinzufügen?"
+add_yes = "Hinzufügen"
+add_aborted = "Hinzufügen abgebrochen: Es bleibt alles, wie es war"
+adding = "Teile werden hinzugefügt …"
+not_added = "Nichts hinzugefügt: {err}"
+not_added_title = "Datei nicht hinzugefügt"
+no_room = "Auf dem Tisch ist kein Platz mehr frei. Verschiebe die Teile oder verkleinere den Mindestabstand."
+other_model = "Nichts hinzugefügt: Inzwischen ist ein anderes Modell geladen"
+why_plasma = "Beim Plasmaschneiden: Teile verschachteln verwenden"
+why_on_axis = "Das Teil ist auf der Drehachse gespannt"
+title = "Teile anordnen"
+add = "Teile hinzufügen…"
+empty = "Noch keine Teile. STEP-Dateien hinzufügen; mehrere auf einmal sind möglich."
+area = "Fläche"
+as_table = "wie Tisch"
+gap = "Mindestabstand"
+gap_note = "Freier Abstand zwischen den Teilen. Soll ein Fräser zwischen ihnen hindurch, muss er größer sein als der Fräser."
+auto = "Automatisch anordnen"
+auto_note = "Legt alle Teile dicht nebeneinander auf die Fläche, in Vierteldrehungen."
+bodies = "{n} Körper"
+hint = "Teil anklicken und ziehen: verschieben. Am Punkt über dem gewählten Teil ziehen: drehen."
+corner = "Linke untere Ecke des Teils auf der Fläche"
+conflict = "Rot: zu nah an einem anderen Teil oder nicht auf der Fläche."
+left = "Passt nicht auf die Fläche: {list}"
+load = "Anordnung laden"
+load_note = "Die Anordnung wird als STEP-Datei neben dem ersten Teil gespeichert und als ein Modell geladen. Jedes Teil steht so, wie es in seiner Datei steht, mit der Unterseite auf dem Tisch. Danach Rohmaterial und Plan wie gewohnt, für alle Teile zusammen. Ein vorhandener Plan wird beim Laden entfernt."
+relief = "Ein Relief aus einer STL-Datei lässt sich nicht mit anordnen."
+no_solid = "Die Datei enthält keinen geschlossenen Körper."
+not_as_placed = "Die geschriebene Anordnung stimmt nicht mit den Teilen überein und wurde verworfen."
 
 [plasma.nest]
 any_turn = "beliebig"
@@ -5138,6 +5178,7 @@ depth_auto = "automatisch"
 depth_hint = "Gemessen ab Oberkante Rohteil. 0 = automatisch: bis zum tiefsten Punkt des Features oder des Teils, das Aufmaß bleibt stehen."
 terrace = "3D-Schruppen: Teil über der Ebene"
 free_form = "Freiform-Teil über der Fläche"
+neighbour = "Nachbarteil über der Fläche"
 vertical_only = "3D-Schruppen nur mit senkrechter Werkzeugachse (Z)"
 no_brep = "3D-Schruppen braucht das B-Rep des Teils"
 no_stock = "3D-Schruppen braucht ein Rohteil"

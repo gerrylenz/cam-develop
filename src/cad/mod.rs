@@ -14,6 +14,7 @@
 //!   cannot take down the egui/wgpu UI.
 //! - Kernel trait: [`kernel::CadKernel`] (austauschbar).
 
+pub mod arrange;
 pub mod assembly;
 pub mod calc_mesh;
 pub mod dxf;

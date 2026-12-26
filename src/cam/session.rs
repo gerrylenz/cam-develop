@@ -525,6 +525,10 @@ struct LiveRest {
 /// Widest cell [mm] of the fields path generation works in (the default
 /// raster of 64 cells keeps parts up to 256 mm below it).
 pub const PLAN_FIELD_MAX_CELL_MM: f64 = 4.0;
+/// The same with several parts on the table: their common stock is large, their
+/// holes are not (a Ø 5 bore between other parts was refused at 4 mm, alone it
+/// passed).
+const SEVERAL_PARTS_MAX_CELL_MM: f64 = 2.0;
 
 /// Most columns of the stock taken over from an earlier clamping.
 pub const FINISHED_STOCK_COLUMNS: usize = 250_000;
@@ -790,6 +794,8 @@ pub struct CamSession {
     /// Optionen): fewer than at rest keep the cutter moving on large parts.
     pub live_rest_rays: usize,
     pub heightfield_resolution: usize,
+    /// Several parts are planned at once ([`CamSession::plan_field_resolution`]).
+    several_parts: bool,
     /// Target HeightField cell edge [mm] (drives resolution from stock size when > 0).
     pub heightfield_max_cell_mm: f64,
     /// Hard cap on HeightField cells per axis (8…128). Kept as legacy fixed-n when
@@ -1133,6 +1139,7 @@ impl CamSession {
             rest_fine_display: true,
             live_rest_rays: crate::cam::rest_volume3d::DEXEL_RAYS_PER_CELL_COARSE,
             heightfield_resolution: 64,
+            several_parts: false,
             heightfield_max_cell_mm: 1.0,
             stock_occupancy_resolution: 96,
             stock_occupancy_max_cell_mm: 1.0,

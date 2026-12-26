@@ -831,6 +831,10 @@ pub fn shaft_mount_offer(state: &AppState) -> Option<f64> {
     }
     let chuck = axis.chuck.filter(|c| c.is_valid() && c.on_table)?;
     let doc = state.document.as_ref()?;
+    // Parts side by side do not go into the chuck.
+    if doc.bodies.len() > 1 && crate::cad::arrange::record_of(&doc.source_path).is_some() {
+        return None;
+    }
     let wrapped = state.cam_engine.features.iter().any(|f| f.kind == crate::cam::FeatureKind::Wrapped);
     let round = doc
         .bodies

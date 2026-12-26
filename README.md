@@ -178,6 +178,21 @@ be edited, excluded or added by hand in the browser.
   are with a right-click in the part tree: finished part, stock, fixture or
   reference geometry. A body without a role is protected like the finished
   part; as long as one is open, there is no NC program.
+- **Add file** (**Project → Add file…**): another part from a STEP file goes
+  beside the loaded one on the table, to a free place at a distance. The same
+  file again makes a second piece.
+- **Arrange parts** (Prepare → **Arrange**): different parts from STEP files,
+  each with its number, lie side by side on the table and are milled in one
+  run.
+  - The window starts with what lies on the table already.
+  - In the top view you move and turn every part with the mouse, or enter
+    place and angle as numbers. "Arrange automatically" puts all close
+    together.
+  - Parts closer together than the minimum distance, or beside the area, turn
+    red; the arrangement cannot be loaded then.
+  - The arrangement is loaded as one model. Auto plan, simulation, collision
+    check and NC program cover all parts together. Thread callouts and names
+    from the files are kept.
 - **Orient the part:** "Face on table" puts a face down;
   the part can also be turned ±90° about Z or clamped in the chuck of the A
   axis. If the program recognizes a shaft on import and a chuck stands on the

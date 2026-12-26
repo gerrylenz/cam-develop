@@ -201,6 +201,7 @@ pub fn show_question(ctx: &egui::Context, state: &mut AppState) {
     let (title, body, yes) = match &state.question {
         Some(Question::Repose { .. }) => (t!("state.repose_title"), t!("state.repose_confirm"), t!("state.repose_yes")),
         Some(Question::StepChanged { .. }) => (t!("project.step_changed_title"), t!("project.step_changed_question"), t!("project.step_changed_yes")),
+        Some(Question::AddParts { .. }) => (t!("arrange.add_title"), t!("arrange.add_question"), t!("arrange.add_yes")),
         None => return,
     };
     let mut answer = None;

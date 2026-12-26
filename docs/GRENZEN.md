@@ -109,6 +109,17 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - keine Zyklen, keine Variablen und Unterprogramme
 - Die STEP-Datei wird nicht ins Projekt eingebettet; sie muss am
   gespeicherten Ort liegen.
+- **Teile anordnen:**
+  - nur STEP-Dateien mit geschlossenen Körpern, keine Reliefs aus STL
+  - hinzugefügte Teile stehen wie in ihrer Datei und werden nur um Z gedreht;
+    nur das zuerst geladene behält eine Seite, auf die du es gelegt hast
+  - alle Teile haben ein gemeinsames Rohteil, einen Nullpunkt und einen Plan.
+    Ein eigener Rohblock je Teil und ein Auto-Plan für nur ein Teil gehen nicht
+  - der Abstand zählt zwischen den Umrissen ohne Einbuchtungen: In die Ecke
+    eines L-förmigen Teils passt kein zweites
+  - über einem niedrigen Teil neben einem hohen wird das Rohmaterial bis auf
+    seine Höhe abgetragen; das dauert bei großen Unterschieden lange
+  - wird neu angeordnet, ist der Plan neu zu berechnen
 
 ## Erkennung
 

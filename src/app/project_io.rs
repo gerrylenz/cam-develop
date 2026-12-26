@@ -52,6 +52,11 @@ impl AppState {
         self.last_path.clone().or_else(|| self.document.as_ref().map(|d| d.source_path.clone()))
     }
 
+    /// The model with its pose, as [`crate::ui::arrange`] takes it apart.
+    pub(crate) fn arranged_model(&self) -> Option<(PathBuf, DMat4)> {
+        Some((self.model_path()?, self.model_pose))
+    }
+
     /// The workpiece record for a project saved at `project_path`
     /// (`None`: no model loaded or its file cannot be read).
     pub fn workpiece_placement(&self, project_path: &Path) -> Option<WorkpiecePlacement> {
@@ -182,6 +187,8 @@ impl AppState {
         let before = if switched.is_none() { self.take_project_roles(&project) } else { Vec::new() };
         match self.cam.apply_project(&mut self.scene, &project) {
             Ok(()) => {
+                // Its STEP file stays as it is.
+                self.arrange.own = None;
                 // A project file brings its clampings; a stored clamping
                 // switched to keeps the list it was switched in.
                 let switched_to = switched.as_ref().map(|(list, k)| list[*k].name.clone());

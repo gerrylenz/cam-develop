@@ -2775,7 +2775,9 @@ impl CamApplication {
         crate::ui::tool_table::show(ctx, &mut self.state);
         crate::ui::setup_window::show(ctx, &mut self.state);
         crate::ui::plasma_copies::show(ctx, &mut self.state);
-        if let Some(path) = crate::ui::plasma_nest::show(ctx, &mut self.state, self.importing) {
+        let laid_out = crate::ui::plasma_nest::show(ctx, &mut self.state, self.importing);
+        let arranged = crate::ui::arrange::show(ctx, &mut self.state, self.importing);
+        if let Some(path) = laid_out.or(arranged) {
             self.start_import(path);
         }
         crate::ui::stock_dialog::show(ctx, &mut self.state);

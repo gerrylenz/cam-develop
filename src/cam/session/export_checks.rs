@@ -687,6 +687,7 @@ impl CamSession {
         let envelope = self.work_envelope_active().copied().and_then(|bb| machine_box_in_part(&placement, bb));
         let fixture_bbs = self.fixture_shapes(scene);
 
+        self.note_parts(scene);
         // The material before this path (prior paths of the plan carved), the
         // path's own feeds carved along the scan — not the playback state,
         // which is wherever the slider stands.

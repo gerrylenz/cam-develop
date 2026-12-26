@@ -186,6 +186,22 @@ anlegen.
   Bauteilbaum per Rechtsklick fest, was sie sind: Fertigteil, Rohteil,
   Spannmittel oder Hilfsgeometrie. Ein Körper ohne Rolle wird wie das
   Fertigteil geschützt; solange einer offen ist, gibt es kein NC-Programm.
+- **Datei hinzufügen** (**Projekt → Datei hinzufügen…**): Ein weiteres Teil aus
+  einer STEP-Datei kommt neben das geladene auf den Tisch, an einen freien
+  Platz mit Abstand. Dieselbe Datei noch einmal ergibt ein zweites Stück.
+- **Teile anordnen** (Vorbereiten → **Anordnen**): Verschiedene Teile aus
+  STEP-Dateien, je mit Stückzahl, liegen nebeneinander auf dem Tisch und
+  werden in einem Durchgang gefräst.
+  - Das Fenster beginnt mit dem, was schon auf dem Tisch liegt.
+  - In der Draufsicht schiebst und drehst du jedes Teil mit der Maus oder
+    gibst Lage und Winkel als Zahl ein. „Automatisch anordnen“ legt alle dicht
+    nebeneinander.
+  - Teile, die näher als der eingestellte Mindestabstand beieinander oder
+    neben der Fläche liegen, werden rot; laden lässt sich die Anordnung dann
+    nicht.
+  - Die Anordnung wird als ein Modell geladen. Auto-Plan, Simulation,
+    Kollisionsprüfung und NC-Programm gelten für alle Teile zusammen.
+    Gewindeangaben und Namen aus den Dateien bleiben erhalten.
 - **Teil ausrichten:** „Seite auf Tisch“ legt eine Fläche nach unten,
   außerdem ±90° um Z drehen oder ins Futter der 4. Achse spannen. Erkennt das
   Programm beim Import eine Welle und steht ein Futter auf dem Tisch, fragt

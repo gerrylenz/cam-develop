@@ -103,10 +103,12 @@ fn write_sheet(job: &WriteJob, out: &Path) -> Result<(), String> {
 pub fn run_worker_if_asked() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (flag, file, out) = match args.as_slice() {
-        [flag, file, out, ..] if flag == "--nest-read" || flag == "--nest-write" => (flag, PathBuf::from(file), PathBuf::from(out)),
+        [flag, file, out, ..] if ["--nest-read", "--nest-write", "--arrange-read", "--arrange-write"].contains(&flag.as_str()) => (flag, PathBuf::from(file), PathBuf::from(out)),
         _ => return,
     };
-    let result = if flag == "--nest-read" {
+    let result = if flag.starts_with("--arrange") {
+        crate::cad::arrange::worker(flag, &file, &out, args.get(3).map(String::as_str))
+    } else if flag == "--nest-read" {
         let thickness = args.get(3).and_then(|t| t.parse().ok()).unwrap_or(1.0);
         flat_plates(&file, thickness).and_then(|p| {
             let p: Vec<PlateShape> = p.into_iter().map(|p| p.1).collect();
@@ -128,7 +130,7 @@ pub fn run_worker_if_asked() {
     unsafe { libc::_exit(code) }
 }
 
-fn run_child(args: &[&std::ffi::OsStr], out: &Path) -> Result<(), String> {
+pub(super) fn run_child(args: &[&std::ffi::OsStr], out: &Path) -> Result<(), String> {
     let err = out.with_extension("err");
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let null = std::process::Stdio::null;

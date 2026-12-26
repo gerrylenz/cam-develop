@@ -1,0 +1,423 @@
+use super::*;
+use crate::cad::arrange::record_of;
+use crate::cad::step_threads::{StepThread, StepThreadSite, StepThreadSpec};
+use glam::DVec3;
+use opencascade::primitives::Shape;
+
+const AREA: DVec2 = DVec2::new(400.0, 300.0);
+
+fn wait(w: &mut ArrangeWindow) -> Option<PathBuf> {
+    for _ in 0..12_000 {
+        if let Some(p) = w.poll(AREA) {
+            return Some(p);
+        }
+        if w.job.is_none() {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("the worker hangs");
+}
+
+/// A plate with a pocket, standing below Z 0 away from its file's zero, and a
+/// lower one with a hole.
+fn two_parts(dir: &std::path::Path) -> Vec<PathBuf> {
+    let (a, b) = (dir.join("halter.step"), dir.join("deckel.step"));
+    let body = Shape::box_from_corners(DVec3::new(50.0, 20.0, -20.0), DVec3::new(130.0, 70.0, 0.0));
+    let body: Shape = body.subtract(&Shape::box_from_corners(DVec3::new(65.0, 32.0, -8.0), DVec3::new(115.0, 58.0, 1.0))).into();
+    Shape::write_all_step(&[body], &a).unwrap();
+    let body = Shape::box_from_corners(DVec3::ZERO, DVec3::new(60.0, 40.0, 12.0));
+    let body: Shape = body.subtract(&Shape::cylinder(DVec3::new(15.0, 20.0, -1.0), 4.0, DVec3::Z, 14.0)).into();
+    Shape::write_all_step(&[body], &b).unwrap();
+    vec![a, b]
+}
+
+fn import(path: &std::path::Path) -> AppState {
+    let importer = crate::cad::step_importer::StepImporter::new(crate::cad::kernel::OcctKernel::new());
+    let (doc, scene) = importer.import_posed(path, 0.2, None).unwrap();
+    let mut s = AppState::default();
+    s.apply_import(doc, scene, None);
+    s
+}
+
+fn run(s: &mut AppState, cmd: &str) {
+    crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut crate::app::commands::NativeDialogs, false));
+}
+
+/// Two files, one of them twice and turned → one STEP → import: every body is
+/// a part with its name; one plan, its paths and one program for all, and no
+/// path runs into any part.
+#[test]
+fn arranged_parts_are_planned_in_one_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut w = ArrangeWindow::default();
+    w.read(two_parts(dir.path()), false, &ctx);
+    wait(&mut w);
+    assert_eq!((w.rows.len(), w.pieces.len(), w.message.clone()), (2, 2, None));
+    assert!((w.rows[0].part.height - 20.0).abs() < 1e-3);
+    w.set_count(1, 2, AREA);
+    assert!(!w.in_conflict(AREA).contains(&true), "new pieces go to free places");
+    w.pieces[2].angle_deg = 30.0;
+    w.pieces[2].middle = DVec2::new(200.0, 150.0);
+    let hulls: Vec<_> = w.pieces.iter().map(|p| bounds(w.hull(p).into_iter())).collect();
+    w.start_writing(AREA, &ctx);
+    let path = wait(&mut w).unwrap_or_else(|| panic!("{:?}", w.message));
+    assert!(path.ends_with("halter_anordnung1.step"));
+
+    let mut s = import(&path);
+    let doc = s.document.as_ref().unwrap();
+    let names: Vec<&str> = doc.bodies.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["halter", "deckel (1)", "deckel (2)"]);
+    // All stand on one level, as far apart as in the window.
+    let boxes: Vec<_> = doc.bodies.iter().map(|b| b.bounding_box.unwrap()).collect();
+    for (b, h) in boxes.iter().zip(&hulls) {
+        assert!((b.min.z - boxes[0].min.z).abs() < 0.02, "{boxes:?}");
+        assert!(((b.min - boxes[0].min).truncate() - (h.0 - hulls[0].0)).length() < 0.05, "{boxes:?} {hulls:?}");
+    }
+    assert_eq!(s.unclassified_notice(), None, "every arranged file of one body is a part");
+    assert_eq!(s.scene.part_body_ids().len(), 3);
+
+    let mut part = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+    part.min -= DVec3::new(15.0, 15.0, 0.0);
+    part.max += DVec3::new(15.0, 15.0, 1.0);
+    s.cam.set_stock_from_aabb(&mut s.scene, part, 0.0).unwrap();
+    s.after_stock_change(None);
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    let ops: Vec<_> = s.cam_engine.operation_order.iter().filter_map(|o| s.cam_engine.operation(*o)).cloned().collect();
+    let planned = |k: usize| {
+        let id = s.document.as_ref().unwrap().bodies[k].id;
+        ops.iter().filter(|o| o.toolpath_id.is_some() && s.cam_engine.feature(o.feature_id).is_some_and(|f| f.body_id == id)).count()
+    };
+    // Facing, pocket / hole and contour of each: also the lower ones beside
+    // the higher part, whose top facing has to keep off it.
+    assert!(ops.iter().all(|o| o.toolpath_id.is_some()), "{}: {:?}", s.status, ops.iter().map(|o| (&o.name, o.toolpath_id, o.strategy_notes.last())).collect::<Vec<_>>());
+    assert_eq!((0..3).map(planned).collect::<Vec<_>>(), [3, 3, 3]);
+    // Measured on the paths themselves: no cutter in another part.
+    let shift = {
+        let b = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+        b.min.truncate() - hulls.iter().fold(DVec2::INFINITY, |a, h| a.min(h.0))
+    };
+    let outlines: Vec<Vec<(f64, f64)>> = w.pieces.iter().map(|p| w.hull(p).iter().map(|q| (q.x + shift.x, q.y + shift.y)).collect()).collect();
+    let floor = crate::app::commands::stock_aabb_from_model(&s).unwrap().min.z;
+    for o in &ops {
+        let r = s.cam.tools[&o.tool_id.unwrap()].diameter * 0.5;
+        for q in &s.cam.toolpaths[&o.toolpath_id.unwrap()].points {
+            for (k, ring) in outlines.iter().enumerate() {
+                let own = s.cam_engine.feature(o.feature_id).unwrap().body_id == s.document.as_ref().unwrap().bodies[k].id;
+                let top = floor + w.rows[w.pieces[k].row].part.height;
+                let at = (q.position.x, q.position.y);
+                if own || q.position.z > top - 0.01 {
+                    continue;
+                }
+                let d = if crate::geometry::polygon::contains(ring, at) { 0.0 } else { crate::geometry::polygon::edge_distance(ring, at) };
+                assert!(d > r - 0.02, "{} at {:?}: {d} from part {k}", o.name, q.position);
+            }
+        }
+    }
+    for o in ops.iter().filter(|o| o.toolpath_id.is_some()) {
+        s.cam.active_toolpath = o.toolpath_id;
+        let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+        // (Pecking in its own hole, and on the bare table round the parts: as
+        // for a single part.)
+        use crate::cam::collision::CollisionKind as K;
+        let odd: Vec<_> = report.hits.iter().filter(|h| !matches!(h.kind, K::RapidGougeSurface | K::TipInMachineTable)).collect();
+        assert!(odd.is_empty(), "{}: {}: {odd:?}", o.name, report.summary());
+    }
+    let g = crate::app::commands::build_program(&mut s, false).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(g.lines().count() > 50);
+    // The next one gets a name of its own.
+    w.start_writing(AREA, &ctx);
+    assert!(wait(&mut w).unwrap().ends_with("halter_anordnung2.step"));
+}
+
+/// Too close, crossing or off the area: marked and not written. Laid out by
+/// itself all are right; what finds no room lies beside the area.
+#[test]
+fn a_wrong_arrangement_is_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut w = ArrangeWindow::default();
+    w.read(two_parts(dir.path()), false, &ctx);
+    wait(&mut w);
+    let good = w.pieces.clone();
+    let (a, b) = (w.rows[0].bounds(), w.rows[1].bounds());
+    let touch = (a.1.x - a.0.x + b.1.x - b.0.x) * 0.5;
+    for (off, bad) in [(0.0, true), (touch + 14.9, true), (touch + 15.1, false)] {
+        w.pieces[0].middle = DVec2::new(100.0, 100.0);
+        w.pieces[1].middle = DVec2::new(100.0 + off, 100.0);
+        assert_eq!(w.in_conflict(AREA), [bad; 2], "{off}");
+    }
+    w.pieces[1].middle = DVec2::new(AREA.x, 200.0);
+    assert_eq!(w.in_conflict(AREA), [false, true]);
+    w.start_writing(AREA, &ctx);
+    assert!(w.job.is_none() && !dir.path().join("halter_anordnung1.step").exists());
+    w.pieces = good;
+    w.set_count(0, 4, AREA);
+    w.start_layout(AREA, &ctx);
+    wait(&mut w);
+    assert_eq!((w.count(0), w.count(1), w.message.clone()), (4, 1, None));
+    assert!(!w.in_conflict(AREA).contains(&true), "{:?}", w.pieces);
+    w.set_count(0, 40, AREA);
+    w.start_layout(AREA, &ctx);
+    wait(&mut w);
+    assert!(w.count(0) == 40 && w.in_conflict(AREA).contains(&true) && w.message.is_some());
+    // A file changed after it was read is not taken.
+    w.set_count(0, 1, AREA);
+    w.start_layout(AREA, &ctx);
+    wait(&mut w);
+    std::fs::copy(dir.path().join("deckel.step"), dir.path().join("halter.step")).unwrap();
+    w.start_writing(AREA, &ctx);
+    assert!(wait(&mut w).is_none() && w.message.as_ref().is_some_and(|m| m.contains("halter.step")), "{:?}", w.message);
+    assert!(!dir.path().join("halter_anordnung1.step").exists());
+    w.remove_row(0);
+    assert_eq!((w.rows.len(), w.count(0), w.pieces.len()), (1, 1, 1));
+}
+
+/// Thread callouts of the files come along to where the parts lie; bodies of
+/// a file with several stay for the user to say; an arrangement can itself be
+/// arranged; a relief is refused.
+#[test]
+fn an_arrangement_keeps_threads_and_open_roles() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = two_parts(dir.path());
+    let pair = dir.path().join("paar.step");
+    Shape::write_all_step(&[Shape::box_from_corners(DVec3::ZERO, DVec3::splat(10.0)), Shape::box_from_corners(DVec3::new(20.0, 0.0, 0.0), DVec3::new(30.0, 10.0, 10.0))], &pair).unwrap();
+    let part = |f: &PathBuf, angle_deg: f64, at: [f64; 2]| PartAt { file: f.clone(), hash: arrange::read_part(f, DQuat::IDENTITY).unwrap().hash, turn: DQuat::IDENTITY, angle_deg, at };
+    let inner = arrange::write_parts(vec![part(&files[1], 0.0, [0.0, 0.0])], None).unwrap();
+    // A callout as a source file brings it (here in the record of one).
+    let mut r = record_of(&inner).unwrap();
+    r.threads.threads.push(StepThread {
+        spec: StepThreadSpec { series: Default::default(), nominal_d: 8.0, pitch: 1.25, pitch_assumed: false, count: 1, text: Some("M8*/ ü".into()), class: None, right_hand: false },
+        sites: vec![StepThreadSite { point: DVec3::new(15.0, 20.0, 12.0), dir: DVec3::Z, radius: 4.0, length: None }],
+    });
+    let text = std::fs::read_to_string(&inner).unwrap();
+    let plain = format!("ISO-10303-21;\n{}", text.split_once("*/\n").unwrap().1);
+    std::fs::write(&inner, arrange::with_record(&plain, &r).unwrap()).unwrap();
+    assert_eq!(record_of(&inner), Some(r));
+
+    let out = arrange::write_parts(vec![part(&inner, 90.0, [200.0, 100.0]), part(&pair, 0.0, [0.0, 0.0])], None).unwrap();
+    let scan = crate::cad::step_threads::scan_file(&out).unwrap();
+    assert_eq!(scan.threads.len(), 1);
+    assert!((scan.threads[0].sites[0].point - DVec3::new(180.0, 115.0, 12.0)).length() < 1e-9 && !scan.threads[0].spec.right_hand);
+    let s = import(&out);
+    assert!(s.cam_engine.features.iter().any(|f| f.step_thread.as_ref().is_some_and(|t| t.nominal_d == 8.0 && !t.right_hand)));
+    assert_eq!(s.scene.bodies_with_role(crate::scene::object::BodyRole::Unclassified).len(), 2, "the pair");
+    // Every other STEP has no record.
+    assert_eq!(record_of(&pair), None);
+
+    // A part in an assembly's shell, with thread callouts of its own.
+    let nist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/nist/nist_ctc_04_asme1_ap242-e1.stp");
+    let own = crate::cad::step_threads::scan_file(&nist).unwrap().threads;
+    let copy = dir.path().join("nist.stp");
+    std::fs::copy(&nist, &copy).unwrap();
+    let out = arrange::write_parts(vec![part(&copy, 30.0, [0.0, 0.0]), part(&copy, 0.0, [2000.0, 0.0])], None).unwrap();
+    assert!(!own.is_empty());
+    assert_eq!(crate::cad::step_threads::scan_file(&out).unwrap().threads.len(), 2 * own.len());
+    let r = record_of(&out).unwrap();
+    assert!(r.bodies.len() == 2 && r.bodies.iter().all(|b| b.part) && r.bodies[1].name == "nist (2)", "{:?}", r.bodies);
+
+    let relief = dir.path().join("bild_relief.step");
+    std::fs::copy(&pair, &relief).unwrap();
+    std::fs::write(dir.path().join("bild_relief.stl"), b"solid").unwrap();
+    assert_eq!(arrange::read_part(&relief, DQuat::IDENTITY).unwrap_err(), t!("arrange.relief").to_string());
+}
+
+/// Dragged with the mouse, a piece follows the pointer; by its handle it
+/// turns; the window asks for nothing by itself.
+#[test]
+fn pieces_are_moved_and_turned_with_the_mouse() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    crate::ui::theme::apply(&ctx);
+    let mut s = AppState::default();
+    s.arrange.read(two_parts(dir.path()), false, &ctx);
+    wait(&mut s.arrange);
+    s.arrange.open = true;
+    s.arrange.area = Some(AREA);
+    s.arrange.pieces[0].middle = DVec2::new(150.0, 150.0);
+    s.arrange.pieces[1].middle = DVec2::new(330.0, 250.0);
+    let frame = |s: &mut AppState, events: Vec<egui::Event>| {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0))), events, ..Default::default() };
+        let mut shapes = Vec::new();
+        let out = ctx.run(input, |ctx| assert!(show(ctx, s, false).is_none()));
+        shapes.extend(out.shapes);
+        shapes
+    };
+    for _ in 0..3 {
+        frame(&mut s, vec![]);
+    }
+    // Where the pieces are drawn: their filled outlines, in order.
+    let drawn = |shapes: &[egui::epaint::ClippedShape]| -> Vec<egui::Rect> {
+        shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Path(p) if p.closed && p.points.len() == 4 && p.fill != egui::Color32::TRANSPARENT => Some(egui::Rect::from_points(&p.points)),
+                _ => None,
+            })
+            .collect()
+    };
+    let shapes = frame(&mut s, vec![]);
+    // The outlines stand out from the ground they are drawn on.
+    let ground = ctx.style().visuals.extreme_bg_color;
+    let light = |c: egui::Color32| c.r().max(c.g()).max(c.b()) as i32;
+    let outlines: Vec<egui::Color32> = shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Path(p) if p.closed && p.points.len() == 4 && p.fill != egui::Color32::TRANSPARENT => match p.stroke.color {
+                egui::epaint::ColorMode::Solid(c) => Some(c),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert!(outlines.len() >= 2 && outlines.iter().all(|c| light(*c) - light(ground) > 100), "{outlines:?} on {ground:?}");
+    let at = drawn(&shapes);
+    let big = at.iter().copied().max_by(|a, b| a.area().total_cmp(&b.area())).unwrap();
+    let per_mm = big.width() / 80.0;
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let drag = |s: &mut AppState, from: egui::Pos2, to: egui::Pos2| {
+        frame(s, vec![egui::Event::PointerMoved(from)]);
+        frame(s, vec![button(from, true)]);
+        for k in 1..=5 {
+            frame(s, vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 5.0))]);
+        }
+        frame(s, vec![button(to, false)]);
+        frame(s, vec![]);
+    };
+    drag(&mut s, big.center(), big.center() + egui::vec2(20.0, -10.0) * per_mm);
+    let p = s.arrange.pieces[0];
+    assert!((p.middle - DVec2::new(170.0, 160.0)).length() < 0.5 && s.arrange.selected == Some(0), "{p:?}");
+    let big = big.translate(egui::vec2(20.0, -10.0) * per_mm);
+    drag(&mut s, big.center_top() - egui::vec2(0.0, 16.0), big.center() - egui::vec2(90.0, 1.0));
+    let q = s.arrange.pieces[0];
+    assert!((q.angle_deg - 90.0).abs() < 1e-9 && q.middle == p.middle, "{q:?}");
+    // Beside the pieces: nothing moves.
+    let before = s.arrange.pieces.clone();
+    drag(&mut s, big.center() + egui::vec2(0.0, 100.0) * per_mm, big.center());
+    assert_eq!((s.arrange.pieces.clone(), s.arrange.selected), (before, None));
+    assert!(s.arrange.open && s.arrange.job.is_none());
+}
+
+/// „Datei hinzufügen“ without the window: a free place beside the part, one
+/// file that is written again, roles and the side laid down kept, a second
+/// piece of the same file; a file that cannot be read changes nothing.
+#[test]
+fn a_file_is_added_beside_the_part() {
+    struct Pick(Vec<PathBuf>, crate::app::commands::Answer);
+    impl crate::app::commands::FileDialogs for Pick {
+        fn pick_step(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn pick_parts(&mut self) -> Vec<PathBuf> {
+            self.0.clone()
+        }
+        fn pick_toolpath(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn save_toolpath(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn save_collision_report(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn pick_project(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn save_project(&mut self) -> Option<PathBuf> {
+            None
+        }
+        fn confirm(&mut self, _: &str) -> crate::app::commands::Answer {
+            self.1
+        }
+    }
+    use crate::app::commands::{Answer, CommandCtx, UiRequest};
+    let dir = tempfile::tempdir().unwrap();
+    let files: Vec<PathBuf> = two_parts(dir.path()).iter().map(|f| f.canonicalize().unwrap()).collect();
+    let ctx = egui::Context::default();
+    let importer = crate::cad::step_importer::StepImporter::new(crate::cad::kernel::OcctKernel::new());
+    let load = |s: &mut AppState, path: &std::path::Path, pose: Option<DMat4>| {
+        let (doc, scene) = importer.import_posed(path, 0.2, pose).unwrap();
+        s.last_path = Some(path.to_path_buf());
+        s.apply_import(doc, scene, pose);
+    };
+    let add = |s: &mut AppState, file: &PathBuf, a: Answer| {
+        let mut d = Pick(vec![file.clone()], a);
+        let mut c = CommandCtx::new(&mut d, false);
+        crate::app::commands::run("file.add_parts", s, &mut c);
+        c.requests
+    };
+    // The frames of the program until all is done.
+    let frames = |s: &mut AppState| -> Option<PathBuf> {
+        for _ in 0..12_000 {
+            let mut out = None;
+            let _ = ctx.run(Default::default(), |ctx| out = out.take().or(show(ctx, s, false)));
+            if out.is_some() || !s.arrange.busy() {
+                return out;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the worker hangs");
+    };
+    let names = |s: &AppState| s.document.as_ref().unwrap().bodies.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+    let mut s = AppState::default();
+    // Nothing loaded: just opened.
+    assert!(matches!(add(&mut s, &files[0], Answer::Yes).as_slice(), [UiRequest::OpenStep(p)] if *p == files[0]));
+
+    // Laid on a side: 80 × 50 × 20 stands 80 × 20 × 50.
+    let side = DMat4::from_rotation_x(std::f64::consts::FRAC_PI_2);
+    load(&mut s, &files[0], Some(side));
+    s.scene.set_body_role(s.scene.objects.iter().find(|o| o.cad_body_id.is_some()).unwrap().id, BodyRole::Fixture);
+    assert!(add(&mut s, &files[1], Answer::Yes).is_empty());
+    let first = frames(&mut s).unwrap_or_else(|| panic!("{}", s.status));
+    assert!(first.ends_with("halter_anordnung1.step") && !s.arrange.open);
+    load(&mut s, &first, None);
+    assert_eq!(names(&s), ["halter", "deckel"]);
+    let boxes: Vec<_> = s.document.as_ref().unwrap().bodies.iter().map(|b| b.bounding_box.unwrap()).collect();
+    assert!((boxes[0].max - boxes[0].min - DVec3::new(80.0, 20.0, 50.0)).length() < 0.05, "{boxes:?}");
+    let apart = (boxes[0].min - boxes[1].max).max(boxes[1].min - boxes[0].max);
+    assert!(apart.x.max(apart.y) > 14.99 && (boxes[0].min.z - boxes[1].min.z).abs() < 0.02, "{boxes:?}");
+    let roles = |s: &AppState| s.body_role_records().iter().map(|r| r.role).collect::<Vec<_>>();
+    assert_eq!(roles(&s), [BodyRole::Fixture, BodyRole::FinishedPart]);
+
+    // With a stock it asks. Then the same file again, over the same arrangement.
+    run(&mut s, "stock.from_model");
+    assert!(s.cam.stock.is_some());
+    add(&mut s, &files[1], Answer::No);
+    assert!(!s.arrange.busy() && s.question.is_none());
+    add(&mut s, &files[1], Answer::Ask);
+    assert!(!s.arrange.busy() && s.question.is_some());
+    s.answer_question(true);
+    assert_eq!(frames(&mut s), Some(first.clone()));
+    load(&mut s, &first, None);
+    assert_eq!(names(&s), ["halter", "deckel (1)", "deckel (2)"]);
+    assert_eq!(roles(&s), [BodyRole::Fixture, BodyRole::FinishedPart, BodyRole::FinishedPart]);
+
+    // A file that is none: the error is shown, nothing written.
+    let bad = dir.path().join("kaputt.step");
+    std::fs::write(&bad, "nichts").unwrap();
+    let before = std::fs::read(&first).unwrap();
+    add(&mut s, &bad, Answer::Yes);
+    assert_eq!(frames(&mut s), None);
+    assert!(s.show_error_modal && s.error.as_ref().is_some_and(|e| e.contains("kaputt.step")), "{:?}", s.error);
+    assert_eq!(std::fs::read(&first).unwrap(), before);
+
+    // Another session, the arrangement turned a quarter: its pieces come back
+    // from the file; that one is not this session's and stays.
+    let mut s = AppState::default();
+    load(&mut s, &first, Some(DMat4::from_rotation_z(std::f64::consts::FRAC_PI_2)));
+    s.arrange.open = true;
+    assert_eq!(frames(&mut s), None);
+    while s.arrange.job.is_some() {
+        assert_eq!(frames(&mut s), None);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(s.arrange.rows.iter().map(|r| r.file.clone()).collect::<Vec<_>>(), files);
+    assert_eq!(s.arrange.pieces.iter().map(|p| (p.row, p.was)).collect::<Vec<_>>(), [(0, Some(0)), (1, Some(1)), (1, Some(2))]);
+    assert!(s.arrange.pieces.iter().all(|p| (p.angle_deg - 90.0).abs() < 1e-6));
+    s.arrange.open = false;
+    add(&mut s, &files[0], Answer::Yes);
+    assert!(frames(&mut s).unwrap().ends_with("halter_anordnung2.step"));
+    assert_eq!(std::fs::read(&first).unwrap(), before);
+}

@@ -109,14 +109,19 @@ impl CamSession {
         }
     }
 
+    pub(super) fn note_parts(&mut self, scene: &Scene) {
+        self.several_parts = scene.objects.iter().filter(|o| o.cad_body_id.is_some() && o.is_part()).count() > 1;
+    }
+
     /// Cells per axis of the fields path generation and its checks work in:
     /// the display raster (Setup → Anzeige), but no cell wider than
     /// [`PLAN_FIELD_MAX_CELL_MM`] — a coarse display (16 cells, 14 mm on a
     /// 220 mm part) made the guard see material long milled away and reject
-    /// paths (2026-12-23).
+    /// paths (2026-12-23). Several parts: half of that.
     pub fn plan_field_resolution(&self) -> usize {
         let extent = self.stock.as_ref().map_or(0.0, |s| s.aabb.size().x.max(s.aabb.size().y));
-        let fine = (extent / PLAN_FIELD_MAX_CELL_MM).ceil().clamp(0.0, 128.0) as usize;
+        let (cell, most) = if self.several_parts { (SEVERAL_PARTS_MAX_CELL_MM, 256.0) } else { (PLAN_FIELD_MAX_CELL_MM, 128.0) };
+        let fine = (extent / cell).ceil().clamp(0.0, most) as usize;
         self.heightfield_resolution.max(fine)
     }
 

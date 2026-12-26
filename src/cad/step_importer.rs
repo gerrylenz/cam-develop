@@ -52,6 +52,8 @@ impl StepImporter {
             .unwrap_or_else(|| "Model".into());
 
         let root_bb = aabb_of(&assembly.root);
+        // Parts this program arranged keep the names of their files.
+        let named = crate::cad::arrange::record_of(path).map(|r| r.bodies).filter(|b| b.len() == assembly.bodies.len());
         let multi = assembly.bodies.len() > 1;
         let role = BodyRole::of_import(assembly.bodies.len());
         let assembly_id = if multi {
@@ -78,7 +80,9 @@ impl StepImporter {
 
         for (body_index, body_shape) in assembly.bodies.into_iter().enumerate() {
             let body_id = BodyId(ids.next());
-            let body_name = if multi {
+            let body_name = if let Some(n) = &named {
+                n[body_index].name.clone()
+            } else if multi {
                 format!("{stem} / Solid {}", body_index + 1)
             } else {
                 stem.clone()

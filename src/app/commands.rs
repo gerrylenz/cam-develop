@@ -26,6 +26,10 @@ pub trait FileDialogs {
     fn pick_model(&mut self) -> Option<PathBuf> {
         self.pick_step()
     }
+    /// STEP files to put beside the part.
+    fn pick_parts(&mut self) -> Vec<PathBuf> {
+        self.pick_step().into_iter().collect()
+    }
     fn pick_toolpath(&mut self) -> Option<PathBuf>;
     fn save_toolpath(&mut self) -> Option<PathBuf>;
     /// The NC program to write, proposed as `stem.ext` (`ngc` / `nc`).
@@ -71,6 +75,9 @@ impl FileDialogs for NativeDialogs {
     }
     fn pick_model(&mut self) -> Option<PathBuf> {
         crate::ui::dialogs::pick_model_file()
+    }
+    fn pick_parts(&mut self) -> Vec<PathBuf> {
+        crate::ui::dialogs::pick_part_files()
     }
     /// No native message box: on Linux it needs `zenity`; without it the
     /// question was never shown and counted as „no“ (2026-12-24).
@@ -239,6 +246,18 @@ fn always(_: &AppState, _: bool) -> Availability {
 fn not_importing(_: &AppState, importing: bool) -> Availability {
     if importing {
         Err(t!("commands.why.step_importing"))
+    } else {
+        Ok(())
+    }
+}
+fn can_add_parts(s: &AppState, importing: bool) -> Availability {
+    not_importing(s, importing)?;
+    if s.cam.is_plasma() {
+        Err(t!("arrange.why_plasma"))
+    } else if s.cam.rotary_mount.is_some() {
+        Err(t!("arrange.why_on_axis"))
+    } else if s.arrange.busy() {
+        Err(t!("arrange.adding"))
     } else {
         Ok(())
     }
@@ -453,6 +472,25 @@ fn r_open_step(state: &mut AppState, ctx: &mut CommandCtx) {
         ctx.requests.push(UiRequest::OpenStep(path));
     }
 }
+/// More parts beside the one loaded, at free places.
+fn r_add_parts(state: &mut AppState, ctx: &mut CommandCtx) {
+    let mut files = ctx.dialogs.pick_parts();
+    if files.is_empty() {
+        return;
+    }
+    if state.document.is_none() && files.len() == 1 {
+        ctx.requests.push(UiRequest::OpenStep(files.remove(0)));
+        return;
+    }
+    let made = !state.cam_engine.operations.is_empty() || state.cam.stock.is_some() || !state.clampings.is_empty();
+    // The open window only lists them: nothing goes yet.
+    let answer = if made && !state.arrange.open { ctx.dialogs.confirm(t!("arrange.add_question")) } else { Answer::Yes };
+    match answer {
+        Answer::Yes => state.arrange.add_files(files),
+        Answer::No => state.status = t!("arrange.add_aborted").into(),
+        Answer::Ask => state.question = Some(crate::app::state::Question::AddParts { files }),
+    }
+}
 fn repose(state: &mut AppState, ctx: &mut CommandCtx, change: Result<crate::app::part_pose::PoseChange, String>) {
     match change {
         Ok(c) => {
@@ -461,6 +499,9 @@ fn repose(state: &mut AppState, ctx: &mut CommandCtx, change: Result<crate::app:
         }
         Err(e) => state.status = e,
     }
+}
+fn r_part_arrange(s: &mut AppState, _: &mut CommandCtx) {
+    s.arrange.open = true;
 }
 fn r_part_lay_face(state: &mut AppState, ctx: &mut CommandCtx) {
     let Some(&face) = state.cam_engine.selected_face_ids.first() else { return };
@@ -2254,6 +2295,7 @@ static REGISTRY: &[CommandSpec] = &[
         not_importing,
         r_open_step
     ),
+    cmd!("file.add_parts", Open, None, can_add_parts, r_add_parts),
     cmd!(
         "file.load_project",
         Folder,
@@ -2763,6 +2805,7 @@ static REGISTRY: &[CommandSpec] = &[
         one_face_selected,
         r_part_lay_face
     ),
+    cmd!("part.arrange", Stock, None, not_importing, r_part_arrange),
     cmd!("part.rot_z_ccw", Stock, None, model_idle, r_part_rot_ccw),
     cmd!(
         "part.mount_rotary",
@@ -2931,6 +2974,8 @@ fn save_cam_project(state: &mut AppState, ctx: &mut CommandCtx) {
         let proj = state.project_for_save(&out);
         match crate::cam::save_cam_project(&out, &proj) {
             Ok(()) => {
+                // The project needs its STEP file as it is.
+                state.arrange.own = None;
                 state.status = t!("commands.project_saved", path = out.display());
             }
             Err(err) => {

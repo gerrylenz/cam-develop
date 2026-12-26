@@ -55,15 +55,23 @@ impl AppState {
 
     /// Roles right after an import: those of the same bodies before
     /// (`kept`; all of them or none), a sheet the program laid out is parts
-    /// only, else what the import says.
+    /// only, so are arranged files of one body each, else what the import says.
     pub(crate) fn take_import_roles(&mut self, kept: &[BodyRoleRecord]) {
         let laid_out = self.document.as_ref().is_some_and(|d| self.pending_sheet.as_ref().is_some_and(|s| s.0 == d.source_path));
         let now = self.body_role_records();
+        let arranged = self
+            .document
+            .as_ref()
+            .and_then(|d| crate::cad::arrange::record_of(&d.source_path).filter(|r| r.bodies.len() == d.bodies.len()))
+            .map_or(Vec::new(), |r| r.bodies);
+        // Put together from the model before: its bodies keep their roles.
+        let before = self.arrange.roles.take().filter(|r| self.document.as_ref().is_some_and(|d| d.source_path == r.0 && d.bodies.len() == r.1.len()));
         let same = now.len() == kept.len() && now.iter().zip(kept).all(|(n, w)| is_the_body(n, w, false));
         for (k, id) in self.body_objects() {
             let role = match kept.iter().find(|w| same && w.body == k) {
+                _ if before.as_ref().is_some_and(|b| b.1[k].is_some()) => before.as_ref().and_then(|b| b.1[k]).unwrap(),
                 Some(w) => w.role,
-                None if laid_out => BodyRole::FinishedPart,
+                None if laid_out || arranged.get(k).is_some_and(|b| b.part) => BodyRole::FinishedPart,
                 None => continue,
             };
             self.scene.set_body_role(id, role);

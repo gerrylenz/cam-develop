@@ -1241,6 +1241,10 @@ short = "New"
 label = "Open STEP / DXF…"
 short = "STEP"
 
+[cmd."file.add_parts"]
+label = "Add file… (another part on the table)"
+short = "Add"
+
 [cmd."file.load_project"]
 label = "Load CAM project…"
 short = "Load CAM"
@@ -1633,6 +1637,10 @@ short = "Show"
 [cmd."op.deselect"]
 label = "Deselect operation"
 short = "Close"
+
+[cmd."part.arrange"]
+label = "Arrange parts (different parts side by side on the table, in one run)"
+short = "Arrange"
 
 [cmd."part.lay_face"]
 label = "Face on table (selected planar face down)"
@@ -2582,6 +2590,38 @@ common_note = "For parts with straight edges on all four sides (corners may be r
 layout = "Layout {cols} × {rows}, block approx. {w} × {h} mm"
 apply = "Apply and plan"
 close = "Close"
+
+[arrange]
+add_title = "Add file"
+add_question = "Plan, toolpaths, stock and clampings belong to what is loaded now and will be removed, because the new part changes everything. Make them again afterwards. Add the file?"
+add_yes = "Add"
+add_aborted = "Adding cancelled: everything stays as it was"
+adding = "Adding parts …"
+not_added = "Nothing added: {err}"
+not_added_title = "File not added"
+no_room = "There is no free place left on the table. Move the parts or reduce the minimum distance."
+other_model = "Nothing added: another model was loaded in the meantime"
+why_plasma = "For plasma cutting use: nest parts"
+why_on_axis = "The part is clamped on the rotary axis"
+title = "Arrange parts"
+add = "Add parts…"
+empty = "No parts yet. Add STEP files; several at once are possible."
+area = "Area"
+as_table = "as the table"
+gap = "Minimum distance"
+gap_note = "Free distance between the parts. If a cutter is to pass between them, it must be larger than the cutter."
+auto = "Arrange automatically"
+auto_note = "Puts all parts close together on the area, in quarter turns."
+bodies = "{n} bodies"
+hint = "Click a part and drag: move it. Drag the dot above the selected part: turn it."
+corner = "Lower left corner of the part on the area"
+conflict = "Red: too close to another part or not on the area."
+left = "Does not fit on the area: {list}"
+load = "Load arrangement"
+load_note = "The arrangement is saved as a STEP file beside the first part and loaded as one model. Every part stands as it does in its file, with its underside on the table. Then stock and plan as usual, for all parts together. A plan there is goes when it is loaded."
+relief = "A relief from an STL file cannot be arranged with other parts."
+no_solid = "The file contains no closed solid."
+not_as_placed = "The written arrangement does not match the parts and was discarded."
 
 [plasma.nest]
 any_turn = "freely"
@@ -5138,6 +5178,7 @@ depth_auto = "automatic"
 depth_hint = "Measured from the stock top. 0 = automatic: down to the lowest point of the feature or the part, the allowance stays."
 terrace = "3D roughing: part above the level"
 free_form = "free-form part above the face"
+neighbour = "neighbouring part above the face"
 vertical_only = "3D roughing only with a vertical tool axis (Z)"
 no_brep = "3D roughing needs the part's B-rep"
 no_stock = "3D roughing needs a stock"

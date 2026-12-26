@@ -842,7 +842,7 @@ const FREE_FORM_MIN_AREA_MM2: f64 = 1.0;
 /// triangles of the B-Rep instead of the sections (2026-12-25).
 pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePoly> {
     if job.approach.normalize_or_zero().dot(DVec3::Z) < 0.999 {
-        return tilted_free_form_obstacles(job);
+        return tilted_free_form_obstacles(job, false);
     }
     let (Some(brep), Some(stock), Some(fb)) = (job.brep_path.as_ref(), job.stock_aabb, job.feature.bounds) else {
         return Vec::new();
@@ -854,26 +854,65 @@ pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePo
     if stock.max.z <= floor_z + 0.05 {
         return Vec::new();
     }
-    let section = |z: f64| section_region(brep, z);
-    let sil = silhouettes(&[floor_z], floor_z, &section, stock.max.z).pop().unwrap_or_default();
+    obstacles_over(job, &silhouette_above(brep, floor_z, stock.max.z), (floor_z, stock.max.z), t!("rough3d.free_form"))
+}
+
+/// What of the B-Rep stands above `floor_z`, seen from above.
+fn silhouette_above(brep: &std::path::Path, floor_z: f64, top_z: f64) -> Vec<Vec<(f64, f64)>> {
+    silhouettes(&[floor_z], floor_z, &|z: f64| section_region(brep, z), top_z).pop().unwrap_or_default()
+}
+
+fn obstacles_over(job: &ToolpathJobSpec, sil: &[Vec<(f64, f64)>], (floor_z, top_z): (f64, f64), name: &str) -> Vec<FacingObstaclePoly> {
     if sil.is_empty() {
         return Vec::new();
     }
-    uncovered(job, &sil, (DVec3::X, DVec3::Y))
+    uncovered(job, sil, (DVec3::X, DVec3::Y))
         .iter()
         .map(|ring| FacingObstaclePoly {
-            name: t!("rough3d.free_form").into(),
-            height: stock.max.z - floor_z,
+            name: name.into(),
+            height: top_z - floor_z,
             points_world: ring.iter().map(|&(x, y)| DVec3::new(x, y, floor_z)).collect(),
             bottom: None,
         })
         .collect()
 }
 
+/// Silhouettes already made of a run's bodies: body, floor and stock top.
+pub(crate) type Silhouettes = std::collections::HashMap<(crate::scene::object_id::BodyId, u64, u64), Vec<Vec<(f64, f64)>>>;
+
+/// The other parts standing above a planar face that is cleared, as obstacles
+/// like free-form material of its own body ([`free_form_obstacles`]): the
+/// clearing of a low part reaches over the stock round it, where a higher part
+/// may stand beside it. Without them that path was refused by the part check.
+pub(crate) fn neighbour_obstacles(job: &ToolpathJobSpec, others: &[(crate::scene::object_id::BodyId, std::path::PathBuf)], made: &mut Silhouettes) -> Vec<FacingObstaclePoly> {
+    let mut job = job.clone();
+    let mut out = Vec::new();
+    for (id, brep) in others.iter().filter(|o| o.0 != job.feature.body_id) {
+        let found = if job.approach.normalize_or_zero().dot(DVec3::Z) < 0.999 {
+            job.brep_path = Some(brep.clone());
+            tilted_free_form_obstacles(&job, true)
+        } else {
+            let (Some(stock), Some(fb)) = (job.stock_aabb, job.feature.bounds) else { continue };
+            let (floor, top) = (fb.max.z, stock.max.z);
+            if top <= floor + 0.05 {
+                continue;
+            }
+            let sil = made.entry((*id, floor.to_bits(), top.to_bits())).or_insert_with(|| silhouette_above(brep, floor, top));
+            obstacles_over(&job, &without_openings(&job, sil, (DVec3::X, DVec3::Y)), (floor, top), "")
+        };
+        // Known to the next ones, so none is listed twice.
+        let named = found.into_iter().map(|p| FacingObstaclePoly { name: t!("rough3d.neighbour").into(), ..p });
+        let from = out.len();
+        out.extend(named);
+        job.facing_obstacle_polys.extend(out[from..].iter().cloned());
+    }
+    out
+}
+
 /// [`free_form_obstacles`] along a tilted axis: the silhouette of the B-Rep's
 /// triangles above the face's plane. Without triangles none, as before: the
 /// part check judges the path.
-fn tilted_free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePoly> {
+fn tilted_free_form_obstacles(job: &ToolpathJobSpec, neighbour: bool) -> Vec<FacingObstaclePoly> {
     use crate::cam::material_side::{FACE_HEIGHT_EPS_MM, facing_geometry as fg};
     let a = job.approach.normalize_or_zero();
     let ring = &job.feature.boundary_polyline;
@@ -911,6 +950,7 @@ fn tilted_free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePoly> 
         return Vec::new();
     }
     let sil = ad::from_paths64(&clipper2_rust::union_subjects_64(&ad::to_paths64(&above), clipper2_rust::FillRule::NonZero));
+    let sil = if neighbour { without_openings(job, &sil, (u, v)) } else { sil };
     uncovered(job, &sil, (u, v))
         .iter()
         .map(|ring| FacingObstaclePoly {
@@ -920,6 +960,13 @@ fn tilted_free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePoly> 
             bottom: None,
         })
         .collect()
+}
+
+/// A neighbour's silhouette without its openings: its pockets and holes are its
+/// own operations' to clear. The one the face itself stands in stays open.
+fn without_openings(job: &ToolpathJobSpec, sil: &[Vec<(f64, f64)>], (u, v): (DVec3, DVec3)) -> Vec<Vec<(f64, f64)>> {
+    let holds_face = |ring: &Vec<(f64, f64)>| job.feature.boundary_polyline.iter().any(|p| polygon::contains(ring, (p.dot(u), p.dot(v))));
+    sil.iter().filter(|r| polygon::signed_area(r) > 0.0 || holds_face(r)).cloned().collect()
 }
 
 /// The parts of a silhouette (coordinates along `u` and `v`) none of the job's

@@ -102,6 +102,15 @@ pub fn pick_plate_files() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// Native file picker for parts to arrange on the table: several STEP files.
+pub fn pick_part_files() -> Vec<PathBuf> {
+    file_dialog()
+        .add_filter(t!("dialogs.cad_files"), &["step", "stp", "STEP", "STP"])
+        .set_title(t!("arrange.add"))
+        .pick_files()
+        .unwrap_or_default()
+}
+
 /// Native file picker for toolpaths (G-code / XYZ tables).
 pub fn pick_toolpath_file() -> Option<PathBuf> {
     file_dialog()
