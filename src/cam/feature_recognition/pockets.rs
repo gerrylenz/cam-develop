@@ -3,6 +3,7 @@
 //! - Closed pockets: recessed planar floors, laterally inset.
 //! - Open / through pockets: large top opening + inner vertical walls (no floor).
 
+use super::own_axes::OwnAxes;
 use crate::cad::geometry::{CadBody, CadDocument, CadFace};
 use crate::cad::surface_query::classify_document_surfaces;
 use crate::cad::topology_query::face_wire_polylines;
@@ -742,7 +743,12 @@ fn through_pocket_from_body(
     up: DVec3,
     ids: &mut IdGenerator,
 ) -> Option<CamFeature> {
-    let footprint = lateral_area(body_bb, up);
+    // Measured as the body lies itself: turned on the table, its box is no
+    // footprint, an outer wall not flush with it and the cavity not as large
+    // as the box round it.
+    let own = OwnAxes::of(body, up)?;
+    let own_bb = if own.along_the_table() { body_bb } else { own.body_box(body)? };
+    let footprint = lateral_area(own_bb, up);
     if footprint < 50.0 {
         return None;
     }
@@ -797,13 +803,13 @@ fn through_pocket_from_body(
         if n.dot(up).abs() > 0.35 {
             continue;
         }
-        let Some(bb) = face.bounding_box else {
+        let Some(bb) = own.face_box(face) else {
             continue;
         };
-        if is_outer_vertical_wall(bb, body_bb, n) {
+        if is_outer_vertical_wall(bb, own_bb, own.straightened(n)) {
             continue;
         }
-        let c = face.center;
+        let c = if own.along_the_table() { face.center } else { bb.center() };
         // Expand a thin slab around the wall center in-plane.
         let half = bb.size() * 0.5;
         xs.push(c.x - half.x.max(0.05));
@@ -837,7 +843,7 @@ fn through_pocket_from_body(
         return None;
     }
     let depth = span;
-    let center = cav.center();
+    let center = own.in_place(cav.center());
     // An opening is air: material at the box's centre just below the top or
     // half way down means the walls belong to other features (an upright
     // part seen from above — NIST STC 10), not to one open cavity.
@@ -863,7 +869,7 @@ fn through_pocket_from_body(
         length,
         width,
         depth,
-        Some(cav),
+        Some(own.box_in_place(cav)),
         confidence,
     ))
 }

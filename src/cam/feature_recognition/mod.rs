@@ -16,6 +16,7 @@ pub mod freeform;
 pub mod gallery_tests;
 pub mod graph;
 pub mod holes;
+pub mod own_axes;
 pub mod planar_faces;
 pub mod pockets;
 pub mod slots;

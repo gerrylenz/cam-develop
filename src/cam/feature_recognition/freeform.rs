@@ -11,9 +11,11 @@
 use crate::cad::geometry::{CadDocument, CadSurfaceKind};
 use crate::cam::feature::{CamFeature, FeatureDimensions, FeatureKind, feature_stable_key};
 use crate::cam::feature_recognition::graph::FaceGraph;
+use crate::cam::feature_recognition::own_axes::OwnAxes;
 use crate::geometry::bounding_box::Aabb;
 use crate::scene::object_id::{FaceId, FeatureId, IdGenerator};
 use glam::DVec3;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 /// Surface kinds that make a free-form face.
@@ -59,6 +61,7 @@ pub fn recognize_faceted(doc: &CadDocument, ids: &mut IdGenerator, graphs: &[Fac
             next.filter(|nb| faces.contains_key(nb) && smooth(id, *nb)).collect()
         };
         let is_facet = |id: FaceId| matches!(faces[&id].edge_ids.len(), 3 | 4);
+        let own = OnceCell::new();
         let mut seen: HashSet<FaceId> = HashSet::new();
         for start in body.faces.iter().map(|f| f.id).filter(|id| faces.contains_key(id) && is_facet(*id)) {
             if !seen.insert(start) {
@@ -99,7 +102,7 @@ pub fn recognize_faceted(doc: &CadDocument, ids: &mut IdGenerator, graphs: &[Fac
                 i += 1;
             }
             group.sort_by_key(|id| faces[id].local_index);
-            let mut feat = feature(FeatureId(ids.next()), out.len() + 1, body.id, &group, &faces, FeatureKind::Freeform);
+            let mut feat = feature(FeatureId(ids.next()), out.len() + 1, (body, &own), &group, &faces, FeatureKind::Freeform);
             feat.name = t!("recognition.faceted", n = out.len() + 1, count = group.len());
             out.push(feat);
         }
@@ -190,6 +193,7 @@ fn group_faces(
             continue;
         }
         let graph = graphs.get(bi);
+        let own = OnceCell::new();
         let mut seen: HashSet<FaceId> = HashSet::new();
         // Faces in body order: deterministic groups and names.
         for start in body.faces.iter().map(|f| f.id).filter(|id| faces.contains_key(id)) {
@@ -210,7 +214,7 @@ fn group_faces(
             }
             group.sort_by_key(|id| faces[id].local_index);
             n += 1;
-            out.push(feature(FeatureId(ids.next()), n, body.id, &group, &faces, kind));
+            out.push(feature(FeatureId(ids.next()), n, (body, &own), &group, &faces, kind));
         }
     }
     out
@@ -219,7 +223,7 @@ fn group_faces(
 fn feature(
     id: FeatureId,
     n: usize,
-    body_id: crate::scene::object_id::BodyId,
+    (body, own): (&crate::cad::geometry::CadBody, &OnceCell<Option<OwnAxes>>),
     group: &[FaceId],
     faces: &HashMap<FaceId, &crate::cad::geometry::CadFace>,
     kind: FeatureKind,
@@ -241,7 +245,10 @@ fn feature(
     // Machined from the spindle side its faces look to (3-axis from above,
     // or from below after turning the part over).
     let up = if normal.z >= 0.0 { DVec3::Z } else { DVec3::NEG_Z };
-    let size = bounds.map(|b| b.size()).unwrap_or(DVec3::ZERO);
+    // Sizes as the body lies itself, not along the table (without a mesh to
+    // measure on: the box).
+    let own = own.get_or_init(|| OwnAxes::of(body, DVec3::Z)).as_ref().and_then(|o| o.faces_box(group.iter().map(|id| faces[id])));
+    let size = own.or(bounds).map(|b| b.size()).unwrap_or(DVec3::ZERO);
     let center = bounds.map(|b| b.center()).unwrap_or(DVec3::ZERO);
     let first = faces[&group[0]];
     let name = match (kind, group.len()) {
@@ -250,11 +257,11 @@ fn feature(
         (_, 1) => t!("recognition.leftover_one", face = first.id.0),
         _ => t!("recognition.leftover_many", n = n, count = group.len()),
     };
-    let mut feat = CamFeature::planar_face(id, name, body_id, first.id, center, up, area, bounds, 0.9);
+    let mut feat = CamFeature::planar_face(id, name, body.id, first.id, center, up, area, bounds, 0.9);
     feat.kind = kind;
     feat.face_ids = group.to_vec();
     feat.dimensions = FeatureDimensions { primary: size.x, secondary: size.y, depth: size.z };
     let locals: Vec<u32> = group.iter().map(|id| faces[id].local_index).collect();
-    feat.stable_key = feature_stable_key(body_id, &locals);
+    feat.stable_key = feature_stable_key(body.id, &locals);
     feat
 }

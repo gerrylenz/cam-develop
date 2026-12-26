@@ -2936,6 +2936,10 @@ const AIR_MARGIN_MM: f64 = 0.5;
 /// Raster cell of the cleared-area test [mm].
 const AIR_CELL_MM: f64 = 0.25;
 
+/// A squeezed helix steeper than its slope by more than this share goes down
+/// by its way instead of its angle (the entry guard allows 5 %).
+const HELIX_STEEP_SLACK: f64 = 1.04;
+
 /// M80 — helix entry down from `from_h` to `to_z` about `c` (radius `hr`,
 /// starting at angle 0 on the circle) in steps: the entry guard allows a
 /// descent of ¼ of the lateral extent (here the helix Ø) per run, so each
@@ -2955,17 +2959,53 @@ fn stepped_helix_down(
     // M81: the guard judges a helix by the accepted criteria (ramping angle,
     // helix Ø), so it goes down to the level in one run (≤ stepdown).
     let max_step = f64::INFINITY;
+    let on_circle = |i: usize| {
+        let ang = 2.0 * PI * i as f64 / per_turn as f64;
+        (c.0 + hr * ang.cos(), c.1 + hr * ang.sin())
+    };
+    // A circle that reaches into a keep-out is squeezed at its edge: the
+    // points lie closer together there, and a descent by angle became steeper
+    // than the tool's ramping angle (a slanted face turned on the table).
+    // Then the way travelled after each point of a turn [mm].
+    let pushed: Vec<(f64, f64)> = (0..=per_turn).map(|i| push_out_of_keepouts(on_circle(i), keepouts)).collect();
+    let moved = pushed.iter().enumerate().any(|(i, p)| (p.0 - on_circle(i).0).plane_len(p.1 - on_circle(i).1) > 1e-9);
+    let squeezed: Option<Vec<f64>> = moved
+        .then(|| {
+            pushed
+                .windows(2)
+                .scan(0.0, |way, w| {
+                    *way += (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
+                    Some(*way)
+                })
+                .collect::<Vec<f64>>()
+        })
+        // (Squeezed to nearly nothing: no helix, the guard refuses it.)
+        .filter(|way| way.last().is_some_and(|w| *w > hr));
     let mut h = from_h;
     b.begin_circle(hr);
     while h > to_z + 1e-9 {
         let next = (h - max_step).max(to_z);
         let drop = h - next;
-        let turns = (drop / slope / (2.0 * PI * hr)).ceil().max(1.0);
-        let steps = turns as usize * per_turn;
-        for i in 1..=steps {
-            let t = i as f64 / steps as f64;
-            let ang = 2.0 * PI * i as f64 / per_turn as f64;
-            feed_outside_keepouts_z(b, (c.0 + hr * ang.cos(), c.1 + hr * ang.sin()), h - drop * t, keepouts);
+        let by_angle = (drop / slope / (2.0 * PI * hr)).ceil().max(1.0) * per_turn as f64;
+        let too_steep = |way: &&Vec<f64>| {
+            let shortest = way.windows(2).map(|w| w[1] - w[0]).fold(way[0], f64::min);
+            drop / by_angle > HELIX_STEEP_SLACK * slope * shortest
+        };
+        if let Some(way) = squeezed.as_ref().filter(too_steep) {
+            // Down by the way travelled, whole turns of it.
+            let turn = *way.last().unwrap_or(&0.0);
+            let turns = (drop / slope / turn).ceil().max(1.0);
+            for n in 0..turns as usize {
+                for (i, w) in way.iter().enumerate() {
+                    let gone = (n as f64 + w / turn) / turns;
+                    feed_outside_keepouts_z(b, on_circle(i + 1), h - drop * gone, keepouts);
+                }
+            }
+        } else {
+            let steps = by_angle as usize;
+            for i in 1..=steps {
+                feed_outside_keepouts_z(b, on_circle(i), h - drop * (i as f64 / steps as f64), keepouts);
+            }
         }
         // Flat full turn at this depth.
         for i in 1..=per_turn {

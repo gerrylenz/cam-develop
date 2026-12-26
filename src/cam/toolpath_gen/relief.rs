@@ -409,6 +409,7 @@ pub(crate) fn finish(
     };
     let mut last: Option<DVec3> = None;
     let mut any = false;
+    let mut left_out = 0usize;
     for (k, row) in rows.iter().enumerate() {
         let y = ys[k];
         let forward = k % 2 == 0;
@@ -430,6 +431,13 @@ pub(crate) fn finish(
             pieces.push(cur);
         }
         for (piece, touch) in pieces {
+            // A single place at the region's border (the row grazes a corner
+            // of a surface turned on the table) with more over it than the
+            // limit: no way to go down in layers there, a plunge.
+            if region.is_some() && piece.len() == 1 && touch[0] - piece[0].z > limit {
+                left_out += 1;
+                continue;
+            }
             emit(b, &mut last, rest, piece, touch);
             any = true;
         }
@@ -440,6 +448,9 @@ pub(crate) fn finish(
     }
     if !any {
         return Err(ToolpathGenError::EmptyPath);
+    }
+    if left_out > 0 {
+        b.notes.push(t!("toolpath_gen.border_points_left", n = left_out).into());
     }
     if let Some(p) = last {
         b.rapid_local(DVec3::new(p.x, p.y, safe));

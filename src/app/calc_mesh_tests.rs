@@ -316,3 +316,94 @@ fn outline_sizes_do_not_depend_on_the_angle() {
         assert!(report.features.iter().any(|f| (f.dimensions.primary - 96.0).abs() < 0.05 && (f.dimensions.secondary - 46.0).abs() < 0.05), "{deg}°");
     }
 }
+
+/// Curved and other left-over faces keep their sizes when the part is turned
+/// on the table (they were as large as the box round them).
+#[test]
+fn curved_faces_keep_their_sizes_at_every_angle() {
+    use crate::cam::feature::FeatureKind;
+    for part in ["fig8.step", "tasche_2.step", "Milling-test.step", "phase8/ellipse_inner.step"] {
+        let mut straight: Option<Vec<[f64; 3]>> = None;
+        for deg in [0.0_f64, 30.0, -45.0, 100.0] {
+            let pose = glam::DMat4::from_rotation_z(deg.to_radians());
+            let (mut doc, _) = StepImporter::new(OcctKernel::new()).import_posed(&testdata(part), 0.1, Some(pose)).unwrap();
+            let report = crate::cam::feature_recognition::recognize_features(&mut doc, &mut crate::scene::object_id::IdGenerator::new()).unwrap();
+            let sizes: Vec<[f64; 3]> = report
+                .features
+                .iter()
+                .filter(|f| matches!(f.kind, FeatureKind::Freeform | FeatureKind::Other))
+                .map(|f| (f.dimensions.primary, f.dimensions.secondary, f.dimensions.depth))
+                .map(|(a, b, d)| [a.max(b), a.min(b), d])
+                .collect();
+            assert!(!sizes.is_empty(), "{part}");
+            let want = straight.get_or_insert_with(|| sizes.clone());
+            assert_eq!(want.len(), sizes.len(), "{part} {deg}°");
+            for (a, b) in want.iter().zip(&sizes) {
+                assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.1), "{part} {deg}°: {b:?} for {a:?}");
+            }
+        }
+    }
+}
+
+/// A pocket open to one side and without a floor keeps its size when the
+/// part is turned; a corner cut out is no pocket at any angle.
+#[test]
+fn open_pockets_keep_their_sizes_at_every_angle() {
+    use crate::cam::feature::FeatureKind;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let cut = |a: [f64; 3], b: [f64; 3], name: &str| {
+        let solid = |a: [f64; 3], b: [f64; 3]| Shape::box_from_corners(DVec3::from_array(a), DVec3::from_array(b));
+        let part: Shape = solid([0.0; 3], [100.0, 60.0, 20.0]).subtract(&solid(a, b)).into();
+        let file = dir.path().join(name);
+        crate::cad::step_io::write_step(&part, &file).unwrap();
+        file
+    };
+    let parts = [
+        (cut([20.0, 15.0, -1.0], [101.0, 45.0, 21.0], "c.step"), Some([80.0, 30.0]), DVec3::new(60.0, 30.0, 10.0)),
+        (cut([20.0, 15.0, -1.0], [80.0, 61.0, 21.0], "u.step"), Some([60.0, 45.0]), DVec3::new(50.0, 37.5, 10.0)),
+        (cut([30.0, 20.0, -1.0], [101.0, 61.0, 21.0], "l.step"), None, DVec3::ZERO),
+    ];
+    for (file, want, middle) in &parts {
+        for deg in [0.0_f64, 20.0, 30.0, 45.0, -60.0, 90.0] {
+            let pose = glam::DMat4::from_rotation_z(deg.to_radians());
+            let (mut doc, _) = StepImporter::new(OcctKernel::new()).import_posed(file, 0.1, Some(pose)).unwrap();
+            let report = crate::cam::feature_recognition::recognize_features(&mut doc, &mut crate::scene::object_id::IdGenerator::new()).unwrap();
+            let pockets: Vec<_> = report.features.iter().filter(|f| f.kind == FeatureKind::Pocket).collect();
+            let Some([l, w]) = want else {
+                assert!(pockets.is_empty(), "{file:?} {deg}°: {}", pockets[0].name);
+                continue;
+            };
+            assert_eq!(pockets.len(), 1, "{file:?} {deg}°");
+            let (d, at) = (&pockets[0].dimensions, pockets[0].position);
+            assert!((d.primary - l).abs() < 0.15 && (d.secondary - w).abs() < 0.15, "{file:?} {deg}°: {} × {}", d.primary, d.secondary);
+            let there = pose.transform_point3(*middle);
+            assert!((at - there).length() < 0.1, "{file:?} {deg}°: {at:?} for {there:?}");
+        }
+    }
+}
+
+/// The slanted face of the gallery gets its steps and its 3D finishing at
+/// every angle: the helix was squeezed too steep at a keep-out, and a row
+/// that only grazed a corner of the face plunged there.
+#[test]
+fn slanted_face_is_finished_at_every_angle() {
+    use crate::cam::OperationKind as K;
+    for deg in [7.0_f64, 30.0] {
+        let pose = glam::DMat4::from_rotation_z(deg.to_radians());
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&testdata("feature_gallery.step"), 0.1, Some(pose)).unwrap();
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        s.apply_import(doc, scene, Some(pose));
+        let block = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+        s.cam.set_stock_from_aabb(&mut s.scene, block, 0.0).unwrap();
+        s.after_stock_change(None);
+        for cmd in ["plan.auto", "plan.toolpaths"] {
+            crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut crate::app::commands::NativeDialogs, false));
+        }
+        for kind in [K::StepMilling, K::ThreeDFinishing] {
+            let op = s.cam_engine.operations.iter().find(|o| o.kind == kind).unwrap();
+            assert!(op.toolpath_id.is_some(), "{deg}° {kind:?}: {:?}", op.strategy_notes.last());
+        }
+    }
+}
