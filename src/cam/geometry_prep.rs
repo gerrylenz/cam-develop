@@ -7,16 +7,14 @@
 //! provides an adaptive 3D occupancy / coarse SDF derived from that field.
 //! Mesh ray/distance helpers prepare for later OCCT kernel queries.
 
+use crate::cad::calc_mesh::CalcMesh;
 use crate::cad::geometry::RenderMeshData;
 use crate::geometry::spatial_query::{self, Ray, RayHit};
 use crate::scene::object::ObjectKind;
+use crate::scene::object_id::CadObjectId;
 use crate::scene::scene::Scene;
 use glam::{DMat4, DVec3};
-
-/// Mesh-based nearest-hit distance (display mesh — not exact B-Rep).
-pub fn mesh_point_distance(mesh: &RenderMeshData, point: DVec3) -> Option<f64> {
-    spatial_query::point_to_triangle_mesh_distance(point, &mesh.vertices, &mesh.indices)
-}
+use std::sync::Arc;
 
 /// Closest ray hit against a display mesh (Phase 16).
 pub fn mesh_raycast(mesh: &RenderMeshData, ray: Ray) -> Option<RayHit> {
@@ -32,7 +30,14 @@ fn is_cad_part(kind: ObjectKind) -> bool {
 
 /// Minimum tip→selected CAD-mesh distance (Phase 16).
 /// Requires a selected Solid/Part/…; uses inverse world transform (local mesh).
-pub fn tip_distance_to_cad(scene: &Scene, tip: DVec3) -> Option<f64> {
+/// `mesh_of` gives the mesh calculations take of an object
+/// ([`crate::cam::CamSession::body_mesh`]): the display quality does not
+/// change the distance. `None` also when a body cannot be meshed.
+pub fn tip_distance_to_cad(
+    scene: &Scene,
+    tip: DVec3,
+    mesh_of: impl Fn(CadObjectId) -> Result<Option<Arc<CalcMesh>>, String>,
+) -> Option<f64> {
     let mut best = None::<f64>;
     let mut any_selected = false;
     for obj in &scene.objects {
@@ -46,10 +51,8 @@ pub fn tip_distance_to_cad(scene: &Scene, tip: DVec3) -> Option<f64> {
         let Some(mid) = obj.mesh_id else {
             continue;
         };
-        let Some(mesh) = scene.render_meshes.get(&mid) else {
-            continue;
-        };
-        if mesh.cad_face_id.is_some() {
+        // A face drawn on its own is no body.
+        if scene.render_meshes.get(&mid).is_none_or(|m| m.cad_face_id.is_some()) {
             continue;
         }
 
@@ -68,7 +71,10 @@ pub fn tip_distance_to_cad(scene: &Scene, tip: DVec3) -> Option<f64> {
             }
         }
 
-        if let Some(d) = mesh_point_distance(mesh, local) {
+        let Some(mesh) = mesh_of(obj.id).ok()? else {
+            continue;
+        };
+        if let Some(d) = spatial_query::point_to_triangle_mesh_distance(local, &mesh.vertices, &mesh.indices) {
             best = Some(best.map_or(d, |b| b.min(d)));
         }
     }
@@ -171,7 +177,9 @@ mod tests {
                 indices: vec![0, 1, 2],
             },
         );
-        let d = tip_distance_to_cad(&scene, dvec3(0.5, 0.5, 5.0)).unwrap();
+        let d = tip_distance_to_cad(&scene, dvec3(0.5, 0.5, 5.0), |id| crate::cam::CamSession::default().body_mesh(&scene, id)).unwrap();
         assert!((d - 5.0).abs() < 1e-6);
+        // A body the kernel cannot mesh: no distance rather than one without it.
+        assert_eq!(tip_distance_to_cad(&scene, dvec3(0.5, 0.5, 5.0), |_| Err(String::new())), None);
     }
 }

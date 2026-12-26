@@ -89,6 +89,32 @@ fn the_calculation_mesh_does_not_follow_the_display() {
     }
 }
 
+/// The distance of the tool tip to the part, as the setup window shows it:
+/// the same at every display quality, and the true one.
+#[test]
+fn the_shown_tip_distance_does_not_follow_the_display() {
+    let dir = tempfile::tempdir().unwrap();
+    let step = round_plate(dir.path());
+    let found = DISPLAY_MM.map(|mm| {
+        let mut s = shown_at(&step, mm);
+        let id = s.scene.model_object_ids()[0];
+        s.scene.set_selection(Some(id));
+        let o = s.scene.world_matrix(id).unwrap().transform_point3(DVec3::ZERO);
+        // 7 mm beside the round outside, at no corner of a coarse mesh.
+        let (sin, cos) = 0.123_f64.sin_cos();
+        let tip = o + dvec3(87.0 * cos, 87.0 * sin, 10.0);
+        let points = [tip, tip + DVec3::Z].map(|p| ToolpathPoint::xyz(p, MotionType::Feed)).to_vec();
+        s.cam.toolpaths.insert(ToolpathId(1), Toolpath::new(ToolpathId(1), "t", points));
+        s.cam.active_toolpath = Some(ToolpathId(1));
+        s.cam.playback.progress = 0.0;
+        s.cam.playback.playing = false;
+        s.cam.sync_tool_pose(&mut s.scene);
+        s.cam.tip_part_distance.expect("a distance")
+    });
+    assert!(found.iter().all(|d| *d == found[0]), "{found:?}");
+    assert!((found[0] - 7.0).abs() < 0.02, "{found:?}");
+}
+
 /// What is measured and recognized on a part, the stock made of it, and how it
 /// lies: the same at every display quality.
 #[test]

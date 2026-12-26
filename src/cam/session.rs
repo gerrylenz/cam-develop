@@ -601,7 +601,7 @@ pub struct CamSession {
     pub show_collision_zone: bool,
     /// Signed distance of the tip to remaining stock (Phase 15); ≤0 = in material.
     pub tip_clearance: Option<f64>,
-    /// Unsigned tip→CAD-mesh distance (Phase 16); prefers selection.
+    /// Unsigned distance of the tip to the part's calculation mesh (Phase 16); prefers selection.
     pub tip_part_distance: Option<f64>,
     /// Ray hit distance along −tool axis into remaining-stock mesh (Phase 16).
     pub tip_axis_hit: Option<f64>,

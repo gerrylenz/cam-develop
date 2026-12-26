@@ -388,7 +388,7 @@ impl CamSession {
             }
             _ => None,
         };
-        // Dense CAD mesh distance / remaining-mesh raycast freeze the UI at play
+        // Dense calculation mesh distance / remaining-mesh raycast freeze the UI at play
         // frame rate (scrub is event-driven so it still felt fine). Skip while playing.
         if self.playback.playing {
             self.tip_part_distance = None;
@@ -396,7 +396,7 @@ impl CamSession {
         } else {
             self.tip_part_distance = pose
                 .as_ref()
-                .and_then(|p| tip_distance_to_cad(scene, p.position));
+                .and_then(|p| tip_distance_to_cad(scene, p.position, |id| self.body_mesh(scene, id)));
             self.tip_axis_hit = pose.as_ref().and_then(|p| {
                 let mid = self.remaining_mesh_id?;
                 let patches = scene.mesh_patches.get(&mid).into_iter().flatten().copied();
