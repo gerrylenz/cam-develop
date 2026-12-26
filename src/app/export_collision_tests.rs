@@ -1121,6 +1121,22 @@ fn nc_export_for_other_controls() {
     let m6 = run(&mut s, "export.program").unwrap_or_else(|| panic!("uccnc: {}", s.status));
     assert!(m6.contains("T7\nM6\nG43 H7\n"), "{m6}");
     s.cam.tool_library.machine.tool_change = ToolChangeMode::ManualTouchOff;
+    // Heidenhain: Klartext with the same moves; only with M6 and the lengths
+    // of the tool table, only in mm.
+    s.cam.tool_library.machine.post = "heidenhain".into();
+    assert!(run(&mut s, "export.program").is_none());
+    assert!(s.status.contains("M6"), "{}", s.status);
+    s.cam.tool_library.machine.tool_change = ToolChangeMode::M6ToolTable;
+    let klartext = run(&mut s, "export.program").unwrap_or_else(|| panic!("heidenhain: {}", s.status));
+    assert!(klartext.starts_with("0 BEGIN PGM TOOLPATH MM\n1 BLK FORM 0.1 Z X") && klartext.contains(" TOOL CALL 7 Z") && klartext.contains("S4000\n"), "{klartext}");
+    assert!(s.status.contains("Dateiendung"), "o.nc is no Klartext name: {}", s.status);
+    let cuts = |t: &str, w: &str| t.lines().filter(|l| l.contains(w)).count();
+    assert!(cuts(&klartext, " L X") >= moves(&linuxcnc).len(), "{klartext}");
+    assert!(run(&mut s, "export.wcs").is_some_and(|t| t.ends_with(" END PGM TOOLPATH MM\n")), "{}", s.status);
+    s.cam.tool_library.machine.nc_unit = NcUnit::Inch;
+    assert!(run(&mut s, "export.program").is_none());
+    s.cam.tool_library.machine.nc_unit = NcUnit::Mm;
+    s.cam.tool_library.machine.tool_change = ToolChangeMode::ManualTouchOff;
     // A script that is not there: refused by name.
     s.cam.tool_library.machine.post = "gibt_es_nicht".into();
     assert!(run(&mut s, "export.program").is_none());

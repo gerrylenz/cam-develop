@@ -13,7 +13,7 @@
 CAM-Programm für Fräsmaschinen und Plasmaschneider, geschrieben in Rust. Es
 lädt ein STEP- oder STL-Modell, erkennt die Bearbeitungsfeatures, plant die
 Bearbeitung, erzeugt Werkzeugbahnen, prüft und simuliert sie und schreibt ein
-NC-Programm für LinuxCNC, Fanuc, Haas, Grbl, grblHAL, FluidNC, Mach3, Mach4
+NC-Programm für LinuxCNC, Fanuc, Haas, Heidenhain, Grbl, grblHAL, FluidNC, Mach3, Mach4
 oder UCCNC. Für den Plasmaschneider plant es Platten aus STEP oder DXF sowie
 runde und rechteckige Rohre auf der Drehachse und schreibt ein Programm für
 QtPlasmaC.
@@ -496,7 +496,7 @@ anlegen.
 - **Postprozessoren als JavaScript** (Setup → Maschine und Achsen →
   Steuerung, für Plasma Setup → Plasma → Steuerung): Jede Steuerung ist eine
   Datei im Ordner `posts` des Datenordners. Mitgeliefert werden
-  `linuxcnc.js`, `fanuc.js`, `haas.js`, `grbl.js` (Grbl 1.1), `grblhal.js`,
+  `linuxcnc.js`, `fanuc.js`, `haas.js`, `heidenhain.js`, `grbl.js` (Grbl 1.1), `grblhal.js`,
   `fluidnc.js`, `mach3.js`, `mach4.js`, `uccnc.js` (UCCNC, etwa Stepcraft)
   und `qtplasmac.js`; eigene Dateien
   erscheinen in der Auswahl, ohne dass das Programm neu gebaut wird.
@@ -524,6 +524,16 @@ anlegen.
     Späneförderer, Kühlung (`M8`, `M88`, `M83`, `M73`), Bögen mit `R`, Gewinde
     mit `G95`. Nicht dabei: Messtaster, Werkzeugvermessung, 5 Achsen. Noch
     nicht an einer Maschine gelaufen.
+  - `heidenhain.js` (iTNC 530, TNC 320/620/640, TNC 7) schreibt Klartext
+    (`.h`) statt G-Code: `TOOL CALL`, `L … FMAX`, Kreise als `CC`/`C`,
+    Schraubenlinien als `CP IPA`, Bohren als Zyklus 200, Gewindebohren als
+    Zyklus 207, Rückzug mit `M91`. G54 bis G59 sind die Zeilen 1 bis 6 der
+    Preset-Tabelle (Zyklus 247). Nötig ist Werkzeugwechsel M6 mit `G43 H…`,
+    denn `TOOL CALL` nimmt die Länge immer aus der Werkzeugtabelle. Nur in
+    Millimetern und dreiachsig; Drehachse, 4-Achs-simultan und
+    Ausgleichsfutter werden abgelehnt. Einstellungen: Hinweise,
+    Werkzeugliste, `M1`, `TOOL DEF`, Bahntoleranz mit Zyklus 32. Noch nicht
+    an einer Maschine gelaufen.
   - Ein Skript kann eigene Einstellungen nennen (`properties`, gelesen mit
     `property(id)`); sie stehen dort und bleiben im Maschinenprofil.
   - `uccnc.js` schreibt `G4 P` in Millisekunden (Voreinstellung von UCCNC),
@@ -550,7 +560,7 @@ anlegen.
     G0/G1, höchstens 79 Zeichen je Zeile. grblHAL: `T… M6` ohne `G43`,
     Bohrzyklen G81/G83. Mach3 und Mach4: `T… M6` mit `G43 H…`, Bohrzyklen,
     Drehachse positioniert, `G64` ohne Toleranz. Gewindebohren
-    geht mit LinuxCNC, Fanuc, Haas und UCCNC, 4-Achs-simultan mit LinuxCNC,
+    geht mit LinuxCNC, Fanuc, Haas, Heidenhain und UCCNC, 4-Achs-simultan mit LinuxCNC,
     Haas und UCCNC.
   - Fehlt das gewählte Skript im Datenordner, gibt es keinen Export, bis die
     App-Daten geladen sind (siehe [Daten](#daten)).

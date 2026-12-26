@@ -101,6 +101,11 @@
       "size": 19942
     },
     {
+      "path": "posts/heidenhain.js",
+      "sha256": "3f33d51aa9c6e7e233e4b2b639c82e979542f15e86b638c472aa024d1ae57d53",
+      "size": 12741
+    },
+    {
       "path": "posts/linuxcnc.js",
       "sha256": "8b82c8346d23e6d3802c93406852b4bba5706bebc46c620a5f21cd91e34ee6d3",
       "size": 3330

@@ -131,7 +131,7 @@ pub fn save_toolpath_file(ext: &str) -> Option<PathBuf> {
 /// Save dialog for an NC program, proposed as `stem.ext`.
 pub fn save_program_file(stem: &str, ext: &str) -> Option<PathBuf> {
     file_dialog()
-        .add_filter("NC / G-code", &["ngc", "nc", "gcode"])
+        .add_filter("NC / G-code", &["ngc", "nc", "gcode", "h"])
         .add_filter(t!("dialogs.all_files"), &["*"])
         .set_file_name(format!("{stem}.{ext}"))
         .set_title(t!("dialogs.export_toolpath"))

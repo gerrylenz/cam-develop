@@ -245,11 +245,11 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 ## NC-Export
 
 - **Postprozessoren als JavaScript** im Datenordner (`posts`): mitgeliefert
-  LinuxCNC, Fanuc, Haas, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4, UCCNC und
-  QtPlasmaC; kein Skript für Heidenhain, Siemens oder WinPC-NC.
+  LinuxCNC, Fanuc, Haas, Heidenhain, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4,
+  UCCNC und QtPlasmaC; kein Skript für Siemens oder WinPC-NC.
   Gewindebohren gibt es nur für LinuxCNC, UCCNC, Fanuc (dort nur starr mit
-  M29) und Haas (nur starr, ohne M29), 4-Achs-simultan nur für LinuxCNC, Haas
-  und UCCNC, die Drehachse nicht für die Grbl-Familie und M6 nicht für Grbl und FluidNC. Die Ausgabe eines Skripts
+  M29), Haas (nur starr, ohne M29) und Heidenhain (nur starr, Zyklus 207), 4-Achs-simultan nur für LinuxCNC, Haas
+  und UCCNC, die Drehachse nicht für die Grbl-Familie und Heidenhain und M6 nicht für Grbl und FluidNC. Die Ausgabe eines Skripts
   muss beim Zurücklesen dasselbe tun wie das geprüfte Programm; Zeilen mit
   Parametern, Ausdrücken oder Bedingungen (QtPlasmaC-Tube-Modus) müssen
   dafür wörtlich gleich bleiben. Der Rückleser kennt keine Makros (`G65`),
@@ -257,6 +257,14 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   und G84 als starres Gewindebohren nach Fanuc-Art.
   Außer LinuxCNC und QtPlasmaC ist keines der Skripte an einer Maschine
   erprobt.
+- **Heidenhain:** nur Klartext, nur Millimeter, nur drei Achsen (kein
+  `PLANE`, kein `M128`), nur mit M6 und Werkzeuglänge aus der
+  Werkzeugtabelle. Die Nullpunkte liegen fest in den Zeilen 1 bis 6 der
+  Preset-Tabelle. Beim Tiefbohren mit Zyklus 200 endet der erste Hub wie im
+  geprüften Programm, die weiteren sind bis zu 0,2 mm kürzer. Der Rückzug
+  mit `M91` rechnet ab dem Maschinennullpunkt; ob er oben liegt, hängt von
+  der Maschine ab. Das Programm trägt den vorgeschlagenen Dateinamen, nicht
+  einen im Speicherfenster geänderten.
 - **G0/G1**, dazu `G33.1` beim Gewindebohren mit Spindelgeber; `G2`/`G3`
   und `G81`/`G83`, wenn das im Maschinenprofil eingeschaltet ist. Keine
   Fräserradiuskorrektur (G41/G42).

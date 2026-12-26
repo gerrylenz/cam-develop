@@ -24,6 +24,7 @@
 
 pub mod engine;
 pub mod events;
+pub mod klartext;
 pub mod reader;
 pub mod units;
 
@@ -111,6 +112,8 @@ pub enum Control {
     Common,
     Haas,
     Fanuc,
+    /// Klartext of a TNC, no G-code: read by [`klartext`].
+    Heidenhain,
 }
 
 impl Capabilities {
@@ -269,6 +272,11 @@ pub struct SectionInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ProgramInfo {
     pub machine: String,
+    /// Name of the program: the proposed file name without its ending.
+    pub name: String,
+    /// Box of the raw stock in the first operation's work offset (lowest and
+    /// highest corner), for the graphics of the control; `None`: not known.
+    pub stock: Option<[[f64; 3]; 2]>,
     /// Unit of every length and feed the script sees (`mm`, `inch`).
     pub unit: NcUnit,
     /// Machine Z of the retracts [G53].
@@ -309,6 +317,9 @@ pub fn post(script: &Script, canonical: &str, info: &ProgramInfo) -> Result<Stri
     seen.options = script.properties.iter().map(|p| (p.id.clone(), p.chosen(&info.options))).collect();
     if inches {
         seen.retract_z /= units::MM_PER_INCH;
+        for v in seen.stock.iter_mut().flatten().flatten() {
+            *v /= units::MM_PER_INCH;
+        }
         for t in seen.sections.iter_mut().filter_map(|s| s.tool.as_mut()) {
             t.diameter /= units::MM_PER_INCH;
         }
@@ -339,11 +350,16 @@ pub fn post(script: &Script, canonical: &str, info: &ProgramInfo) -> Result<Stri
     }
     let want = reader::read(canonical, &info.clamp, &info.unclamp, letter).map_err(|e| t!("nc_post.canonical_unread", e = e))?;
     let dialect = reader::Dialect { m6_alias: alias, dwell_ms: script.caps.dwell_milliseconds, control: script.caps.control() };
-    let mut got = reader::read_with(&out, &info.clamp, &info.unclamp, letter, dialect).map_err(|e| t!("nc_post.output_unread", name = name, e = e))?;
+    let heidenhain = script.caps.control() == Control::Heidenhain;
+    let read = if heidenhain { klartext::read(&out) } else { reader::read_with(&out, &info.clamp, &info.unclamp, letter, dialect) };
+    let mut got = read.map_err(|e| t!("nc_post.output_unread", name = name, e = e))?;
     if script.caps.control() != Control::Common {
         got = reader::without_additions(&want, got, &out);
     }
-    if script.caps.rapid_feed > 0.0 {
+    if heidenhain {
+        // FMAX has no feed of its own to compare; NaN: no feed counts as rapid.
+        reader::rapids_at_feed(&want, &mut got, f64::NAN);
+    } else if script.caps.rapid_feed > 0.0 {
         reader::rapids_at_feed(&want, &mut got, script.caps.rapid_feed);
     }
     if let Some(line) = reader::compare(&want, &got) {

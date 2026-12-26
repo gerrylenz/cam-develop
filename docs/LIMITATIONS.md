@@ -239,10 +239,10 @@ This page lists every limitation the code shows.
 ## NC export
 
 - **Post processors as JavaScript** in the data folder (`posts`): shipped are
-  LinuxCNC, Fanuc, Haas, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4, UCCNC and
-  QtPlasmaC; no script for Heidenhain, Siemens or WinPC-NC. Tapping exists
-  for LinuxCNC, UCCNC, Fanuc (there rigid with M29 only) and Haas (rigid
-  only, without M29), simultaneous 4-axis for LinuxCNC, Haas and UCCNC, the rotary axis not for the Grbl family, and M6
+  LinuxCNC, Fanuc, Haas, Heidenhain, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4,
+  UCCNC and QtPlasmaC; no script for Siemens or WinPC-NC. Tapping exists
+  for LinuxCNC, UCCNC, Fanuc (there rigid with M29 only), Haas (rigid
+  only, without M29) and Heidenhain (rigid only, cycle 207), simultaneous 4-axis for LinuxCNC, Haas and UCCNC, the rotary axis not for the Grbl family and Heidenhain, and M6
   not for Grbl and FluidNC. Read back, the output of a script must do the
   same as the checked program; lines with parameters, expressions or
   conditions (QtPlasmaC tube mode) must stay word for word the same for
@@ -250,6 +250,13 @@ This page lists every limitation the code shows.
   compensation and no cycles except G81/G83 and G84 as Fanuc-style rigid
   tapping. Apart from LinuxCNC and
   QtPlasmaC none of the scripts has been tried on a machine.
+- **Heidenhain:** Klartext only, millimetres only, three axes only (no
+  `PLANE`, no `M128`), only with M6 and the tool length from the tool table.
+  The work offsets are fixed to rows 1 to 6 of the preset table. In deep
+  drilling with cycle 200 the first peck ends as in the checked program, the
+  later ones are up to 0.2 mm shorter. The retract with `M91` counts from the
+  machine datum; whether that is at the top depends on the machine. The
+  program carries the proposed file name, not one changed in the save dialog.
 - **G0/G1**, plus `G33.1` for tapping with a spindle encoder; `G2`/`G3`
   and `G81`/`G83` when switched on in the machine profile. No cutter radius
   compensation (G41/G42).

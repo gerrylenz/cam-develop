@@ -21,7 +21,7 @@ fn program(m6: bool) -> String {
 }
 
 fn info() -> ProgramInfo {
-    ProgramInfo { machine: "Test".into(), unit: NcUnit::Mm, retract_z: 0.0, rotary_axis: Some("A".into()), clamp: "M64 P0".into(), unclamp: "M65 P0".into(), sections: Vec::new(), tool_change_code: "M6".into(), options: Default::default() }
+    ProgramInfo { machine: "Test".into(), name: "teil 1".into(), stock: None, unit: NcUnit::Mm, retract_z: 0.0, rotary_axis: Some("A".into()), clamp: "M64 P0".into(), unclamp: "M65 P0".into(), sections: Vec::new(), tool_change_code: "M6".into(), options: Default::default() }
 }
 
 fn shipped(name: &str) -> Script {
@@ -31,7 +31,7 @@ fn shipped(name: &str) -> Script {
 #[test]
 fn every_shipped_script_loads_with_its_capabilities() {
     let names: Vec<String> = list().into_iter().map(|s| s.unwrap_or_else(|(n, e)| panic!("{n}: {e}")).name).collect();
-    for n in ["fanuc", "fluidnc", "grbl", "grblhal", "haas", "linuxcnc", "mach3", "mach4", "uccnc"] {
+    for n in ["fanuc", "fluidnc", "grbl", "grblhal", "haas", "heidenhain", "linuxcnc", "mach3", "mach4", "uccnc"] {
         assert!(names.iter().any(|x| x == n), "{n} missing: {names:?}");
     }
     let l = shipped("linuxcnc");
@@ -704,4 +704,164 @@ fn an_own_tool_change_code_replaces_m6() {
     }
     assert_eq!(crate::cam::tool_library::m6_code_number(" M106 "), Ok(106));
     assert_eq!(crate::cam::tool_library::m6_code_number("M6"), Ok(6));
+}
+
+/// 2026-12-26: Heidenhain Klartext: its own frame, tool call with length and
+/// speed, FMAX, pole and arc, cycles 200 and 207, the retract at the machine
+/// datum; read back by a reader of its own and the same as the checked
+/// program.
+#[test]
+fn heidenhain_writes_klartext_that_does_the_same() {
+    let h = shipped("heidenhain");
+    assert!(h.caps.m6 && h.caps.length_offset && !h.caps.manual_tool_change && !h.caps.rotary && !h.caps.floating_tapping);
+    let info = ProgramInfo { stock: Some([[0.0, 0.0, -20.0], [100.0, 50.5, 0.0]]), ..info() };
+    let p = program(true)
+        .replace("M5\nM9\n", "G98 G83 X20.0000 Y5.0000 Z-8.0000 R0.5000 Q3.0000\nG80\nF15000.000\nG33.1 X20.0000 Y6.0000 Z-6.0000 K1.2500\nM5\nM9\n");
+    let out = post(&h, &p, &info).unwrap_or_else(|e| panic!("{e}"));
+    for t in [
+        "0 BEGIN PGM TEIL_1 MM\n1 BLK FORM 0.1 Z X+0 Y+0 Z-20\n2 BLK FORM 0.2 X+100 Y+50.5 Z+0\n",
+        " CYCL DEF 247 DATUM SETTING ~\n    Q339=+1 ;DATUM NUMBER\n",
+        " TOOL CALL 3 Z S12000\n",
+        " M3\n",
+        " CYCL DEF 9.1 DWELL 5\n",
+        " L Z+20 R0 FMAX\n",
+        " L X+10 Y+5 Z-1 R0 F300\n",
+        " CC X+8 Y+5\n",
+        " C X+6 Y+5 DR+ R0\n",
+        " Q200=+0.2 ;SET-UP CLEARANCE ~\n    Q201=-8.3 ;DEPTH ~\n    Q206=120 ;FEED RATE FOR PLNGNG ~\n    Q202=+8.3 ;PLUNGING DEPTH ~\n",
+        " Q203=+0.3 ;SURFACE COORDINATE ~\n    Q204=+19.7 ;2ND SET-UP CLEARANCE ~\n",
+        " L X+10 Y+5 R0 FMAX M99\n",
+        // The peck from R: 0.2 of it above the surface the TNC counts from.
+        " Q202=+2.8 ;PLUNGING DEPTH ~\n",
+        " CYCL DEF 207 RIGID TAPPING NEW ~\n",
+        " Q239=+1.25 ;THREAD PITCH ~\n",
+        " L Z+0 R0 FMAX M91\n",
+    ] {
+        assert!(out.contains(t), "{t:?} missing\n{out}");
+    }
+    assert!(out.ends_with(" END PGM TEIL_1 MM\n") && out.is_ascii(), "{out}");
+    assert!(!out.contains("G0") && !out.contains("LinuxCNC") && !out.contains("(MSG"), "{out}");
+    // Every setting, with two tools and a section without a change.
+    let (two, base) = two_tools();
+    let run = |set: &[(&str, serde_json::Value)]| post(&h, &two, &haas_with(base.clone(), set)).unwrap_or_else(|e| panic!("{set:?}: {e}"));
+    let d = run(&[]);
+    assert!(d.contains(" TOOL CALL 5 Z S1000\n") && d.contains(" TOOL CALL S1000\n"), "{d}");
+    // After the tap the spindle runs again.
+    assert!(d.contains(" R0 FMAX M99\n") && d.split("CYCL DEF 207").nth(1).unwrap().split("M99\n").nth(1).unwrap().split_once(' ').unwrap().1.starts_with("M3\n"), "{d}");
+    assert!(!d.contains("TOOL DEF") && !d.contains("CYCL DEF 32") && !d.contains(" M1\n"));
+    assert!(run(&[("optionalStop", true.into())]).contains(" M1\n"));
+    assert!(run(&[("preloadTool", true.into())]).contains(" TOOL DEF 5\n"));
+    assert!(run(&[("tolerance", true.into())]).contains(" CYCL DEF 32.1 T0.01\n"));
+    assert!(run(&[("toolList", true.into())]).contains(" ; T3 D=6 Fraeser D3\n"));
+    assert!(!run(&[("notes", false.into())]).contains("cam-develop program"));
+    // The approach before the speed, as the export writes it.
+    let late = p.replace("S12000\nM3\n", "").replace("G0 X10.0000 Y5.0000\n", "G0 X10.0000 Y5.0000\nS12000\nM3\n");
+    let l = post(&h, &late, &info).unwrap_or_else(|e| panic!("{e}"));
+    assert!(l.contains(" TOOL CALL 3 Z\n") && l.contains(" TOOL CALL S12000\n"), "{l}");
+    // What it cannot do is refused by name.
+    let refused = |p: &str, i: &ProgramInfo, what: &str| {
+        let e = post(&h, p, i).unwrap_err();
+        assert!(e.contains(what), "{what}: {e}");
+    };
+    refused(&p, &ProgramInfo { unit: NcUnit::Inch, ..info.clone() }, "millimetres");
+    refused(&program(false), &info, "M6");
+    refused(&p.replace("G43 H3\n", ""), &info, "G43");
+    refused(&p.replace("G43 H3\n", "G43 H4\n"), &info, "length");
+    refused(&p, &ProgramInfo { tool_change_code: "M106".into(), ..info.clone() }, "TOOL CALL");
+    refused(&p.replace("G54\n", "G54\nM65 P0\nG0 A90.000\nM64 P0\n"), &info, "rotary");
+}
+
+/// Helices (thread milling): the TNC reckons their end from the angle; over
+/// many turns the end stays where the checked program has it.
+#[test]
+fn heidenhain_helices_keep_their_place() {
+    let h = shipped("heidenhain");
+    for (cw, r) in [(false, 3.217_f64), (true, 41.533)] {
+        let at = |k: usize| {
+            let a = k as f64 * if cw { -2.1 } else { 2.1 };
+            (10.0 + r * a.cos(), 5.0 + r * a.sin(), -1.0 - 0.0373 * k as f64)
+        };
+        let mut moves = format!("G0 X{:.4} Y{:.4} Z20.0000\nG1 X{:.4} Y{:.4} Z-1.0000 F300.000\n", at(0).0, at(0).1, at(0).0, at(0).1);
+        for k in 0..60 {
+            let (a, b) = (at(k), at(k + 1));
+            moves += &format!("{} X{:.4} Y{:.4} Z{:.4} I{:.4} J{:.4}\n", if cw { "G2" } else { "G3" }, b.0, b.1, b.2, 10.0 - a.0, 5.0 - a.1);
+        }
+        let p = program(true);
+        let (head, rest) = p.split_once("G0 X10.0000 Y5.0000 Z20.0000\n").unwrap();
+        let tail = rest.split_once("F120.000\n").unwrap().1;
+        let end = at(60);
+        let p = format!("{head}{moves}G0 X{:.4} Y{:.4} Z20.0000\nF120.000\n{tail}", end.0, end.1);
+        let out = post(&h, &p, &info()).unwrap_or_else(|e| panic!("cw {cw}: {e}"));
+        assert_eq!(out.matches(" CP IPA").count(), 60, "{out}");
+        assert!(out.contains(if cw { " CP IPA-" } else { " CP IPA+" }) && out.contains(" IZ-0.0373 "), "{out}");
+    }
+}
+
+/// The Klartext reader vouches for nothing it does not know, and a changed
+/// program is found.
+#[test]
+fn heidenhain_reader_refuses_what_it_does_not_know() {
+    let h = shipped("heidenhain");
+    let p = program(true).replace("M5\nM9\n", "G98 G83 X20.0000 Y5.0000 Z-8.0000 R0.5000 Q3.0000\nG80\nF15000.000\nG33.1 X20.0000 Y6.0000 Z-6.0000 K1.2500\nM5\nM9\n");
+    let good = post(&h, &p, &info()).unwrap();
+    let want = klartext::read(&good).unwrap_or_else(|e| panic!("{e}"));
+    let same = |t: &str| klartext::read(t).is_ok_and(|g| reader::compare(&want, &g).is_none());
+    assert!(same(&good));
+    for (a, b) in [
+        ("Z-1 R0 F300", "Z-1.001 R0 F300"),
+        ("Z-1 R0 F300", "Z-1 R0 F3000"),
+        ("Z-1 R0 F300", "Z-1 R0"),
+        ("Z-1 R0 F300", "Z-1 R0 FMAX"),
+        ("Z-1 R0 F300", "Z-1 RL F300"),
+        ("Z-1 R0 F300", "IZ-1 R0 F300"),
+        ("DR+", "DR-"),
+        ("CC X+8", "CC X+8.1"),
+        ("S12000", "S1200"),
+        ("TOOL CALL 3", "TOOL CALL 4"),
+        ("FMAX M91", "FMAX"),
+        ("FMAX M91", "FMAX M92"),
+        ("FMAX M91", "F500 M91"),
+        ("Q339=+1", "Q339=+2"),
+        ("Q339=+1", "Q339=Q1"),
+        ("Q201=-8.3", "Q201=+8.3"),
+        ("Q202=+2.8", "Q202=+3.8"),
+        ("Q203=+0.3", "Q203=+1.3"),
+        ("Q204=+19.7", "Q204=+9.7"),
+        ("Q239=+1.25", "Q239=-1.25"),
+        ("Q239=+1.25", "Q239=+1.5"),
+        ("DWELL 5", "DWELL 1"),
+        ("BEGIN PGM TEIL_1 MM", "BEGIN PGM TEIL_1 INCH"),
+        ("END PGM TEIL_1", "END PGM TEIL_2"),
+        (" M8\n", " M7\n"),
+        (" M3\n", " M4\n"),
+        (" M5\n", " M136\n"),
+        ("L Z+20 R0 FMAX", "FN 0: Q1 = +5"),
+        ("L Z+20 R0 FMAX", "L Z+Q1 R0 FMAX"),
+        ("L Z+20 R0 FMAX", "LP PR+3 PA+270"),
+    ] {
+        assert!(good.contains(a), "{a}");
+        assert!(!same(&good.replacen(a, b, 1)), "{a} -> {b} not noticed");
+    }
+    // A block gone: the numbers tell; numbered anew: the moves do.
+    let line = good.lines().find(|l| l.ends_with(" L X+10 Y+5 R0 FMAX")).unwrap();
+    assert!(!same(&good.replace(&format!("{line}\n"), "")));
+    let mut n = 0;
+    let anew: String = good.lines().filter(|l| *l != line).map(|l| {
+        if l.starts_with("    ") { return format!("{l}\n"); }
+        n += 1;
+        format!("{} {}\n", n - 1, l.split_once(' ').unwrap().1)
+    }).collect();
+    assert!(klartext::read(&anew).is_ok() && !same(&anew));
+    // The spindle not started again after the tap.
+    let tap = good.split("CYCL DEF 207").nth(1).unwrap().lines().find(|l| l.ends_with(" M3")).unwrap();
+    let still = good.replace(tap, &tap.replace("M3", "; M3"));
+    let after = |t: &str| klartext::read(t).unwrap().last().unwrap().state.spindle;
+    assert_eq!((after(&good), after(&still)), (0, 0));
+    assert!(klartext::read("0 BEGIN PGM A MM\n1 L X+1 R0 FMAX\n2 M30\n3 END PGM A MM\n").is_err(), "no datum chosen");
+    // The end of an arc off its circle, a helix against its direction.
+    let head = "0 BEGIN PGM A MM\n1 CYCL DEF 247 X ~\n Q339=1\n2 L X+0 Y+0 Z+0 FMAX\n3 CC X+5 Y+0\n";
+    let end = "\n5 M30\n6 END PGM A MM\n";
+    assert!(klartext::read(&format!("{head}4 C X+10 Y+0 DR+ F100{end}")).is_ok());
+    assert!(klartext::read(&format!("{head}4 C X+10.1 Y+0 DR+ F100{end}")).is_err());
+    assert!(klartext::read(&format!("{head}4 CP IPA-90 IZ+1 DR+ F100{end}")).is_err());
 }

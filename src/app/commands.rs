@@ -3696,13 +3696,21 @@ fn resolve_simultaneous_export(
 
 /// File ending proposed for the NC program: `ngc` for LinuxCNC and its
 /// QtPlasmaC (its GUIs list `.ngc` by default — Probe Basic did not open
-/// `.nc`), `nc` for the other controls.
+/// `.nc`), `h` for Heidenhain's Klartext, `nc` for the other controls.
 pub(crate) fn nc_extension(m: &crate::cam::tool_library::MachineProfile) -> &'static str {
     if m.process == crate::cam::plasma::MachineProcess::Plasma || m.post.eq_ignore_ascii_case("linuxcnc") {
         "ngc"
+    } else if is_heidenhain(m) {
+        "h"
     } else {
         "nc"
     }
+}
+
+/// A Heidenhain knows Klartext by the ending `.h` (also for a script the user
+/// made from the shipped one, under a name beginning like it).
+fn is_heidenhain(m: &crate::cam::tool_library::MachineProfile) -> bool {
+    m.process != crate::cam::plasma::MachineProcess::Plasma && m.post.to_ascii_lowercase().starts_with("heidenhain")
 }
 
 /// Why the control may not open the written NC program: LinuxCNC, Probe
@@ -3710,6 +3718,10 @@ pub(crate) fn nc_extension(m: &crate::cam::tool_library::MachineProfile) -> &'st
 /// other endings (PROGRAM_EXTENSION). `None`: the ending fits.
 pub(crate) fn nc_ending_note(m: &crate::cam::tool_library::MachineProfile, out: &std::path::Path) -> Option<String> {
     let ending = out.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    if is_heidenhain(m) && !ending.eq_ignore_ascii_case("h") {
+        let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return Some(t!("commands.export.ending_h", name = name));
+    }
     (nc_extension(m) == "ngc" && !ending.eq_ignore_ascii_case("ngc")).then(|| {
         let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         t!("commands.export.ending", name = name)
@@ -4404,12 +4416,34 @@ fn unit_suffix(state: &AppState) -> &'static str {
     }
 }
 
+/// The raw stock's box in the work offset of the first operation; `None`
+/// without one, with raw blocks of their own zeros, or on the rotary axis.
+fn stock_in_program(state: &AppState, sections: &[crate::cam::nc_post::SectionInfo]) -> Option<[[f64; 3]; 2]> {
+    let first = sections.first()?;
+    let stock = state.cam.stock.as_ref()?;
+    if first.rotary.is_some() || crate::cam::part_zero::own_zeros(&state.cam_engine, Some(stock)).is_some() {
+        return None;
+    }
+    let slot = *crate::cam::wcs::WcsSlot::ALL.get(first.work_offset.checked_sub(1)? as usize)?;
+    let frame = state.cam_engine.wcs.frame(slot);
+    let b = stock.aabb;
+    let (mut lo, mut hi) = (glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY);
+    for i in 0..8 {
+        let pick = |bit: usize, a: f64, c: f64| if i & bit == 0 { a } else { c };
+        let p = frame.world_to_wcs(glam::DVec3::new(pick(1, b.min.x, b.max.x), pick(2, b.min.y, b.max.y), pick(4, b.min.z, b.max.z)));
+        (lo, hi) = (lo.min(p), hi.max(p));
+    }
+    (lo.is_finite() && hi.is_finite()).then(|| [lo.to_array(), hi.to_array()])
+}
+
 /// The program as the post script sees it.
 fn program_info(state: &AppState, sections: Vec<crate::cam::nc_post::SectionInfo>) -> crate::cam::nc_post::ProgramInfo {
     use crate::cam::machine_kinematics::RotaryConfig;
     let m = &state.cam.tool_library.machine;
     crate::cam::nc_post::ProgramInfo {
         machine: m.name.clone(),
+        name: program_stem(state),
+        stock: stock_in_program(state, &sections),
         unit: nc_unit(state),
         retract_z: m.retract_g53_z,
         rotary_axis: match state.cam_engine.machine_kinematics.rotary {

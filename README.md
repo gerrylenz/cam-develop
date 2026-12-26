@@ -12,7 +12,7 @@
 CAM program for milling machines and plasma cutters, written in Rust. It
 loads a STEP or STL model, recognizes the machining features, plans the
 machining, generates toolpaths, checks and simulates them, and writes an NC
-program for LinuxCNC, Fanuc, Haas, Grbl, grblHAL, FluidNC, Mach3, Mach4 or
+program for LinuxCNC, Fanuc, Haas, Heidenhain, Grbl, grblHAL, FluidNC, Mach3, Mach4 or
 UCCNC. For the plasma cutter it plans plates from STEP or DXF and round and
 rectangular tubes on the rotary axis, and writes a program for QtPlasmaC.
 
@@ -477,7 +477,7 @@ be edited, excluded or added by hand in the browser.
   one.
 - **Post processors as JavaScript** (Setup → Machine and axes → Control,
   for plasma Setup → Plasma → Control): each control is a file in the
-  `posts` folder of the data folder. Shipped are `linuxcnc.js`, `fanuc.js`, `haas.js`,
+  `posts` folder of the data folder. Shipped are `linuxcnc.js`, `fanuc.js`, `haas.js`, `heidenhain.js`,
   `grbl.js` (Grbl 1.1), `grblhal.js`, `fluidnc.js`, `mach3.js`, `mach4.js`,
   `uccnc.js` (UCCNC, e.g. Stepcraft) and `qtplasmac.js`; own files show up in the choice without rebuilding the
   program.
@@ -502,6 +502,15 @@ be edited, excluded or added by hand in the browser.
     `G187`, chip conveyor, coolant (`M8`, `M88`, `M83`, `M73`), arcs with `R`,
     tapping with `G95`. Not there: probing, tool measuring, 5 axes. Not yet
     run on a machine.
+  - `heidenhain.js` (iTNC 530, TNC 320/620/640, TNC 7) writes Klartext (`.h`)
+    instead of G-code: `TOOL CALL`, `L … FMAX`, circles as `CC`/`C`, helices as
+    `CP IPA`, drilling as cycle 200, tapping as cycle 207, the retract with
+    `M91`. G54 to G59 are rows 1 to 6 of the preset table (cycle 247). It
+    needs tool change M6 with `G43 H…`, since `TOOL CALL` always takes the
+    length from the tool table. Millimetres and three axes only; the rotary
+    axis, simultaneous 4-axis and the floating tap holder are refused.
+    Settings: notes, tool list, `M1`, `TOOL DEF`, path tolerance with
+    cycle 32. Not yet run on a machine.
   - A script may declare settings of its own (`properties`, read with
     `property(id)`); they are shown there and kept in the machine profile.
   - `uccnc.js` writes `G4 P` in milliseconds (UCCNC's default), a plain
@@ -526,7 +535,7 @@ be edited, excluded or added by hand in the browser.
     79 characters a line. grblHAL: `T… M6` without `G43`, drilling cycles
     G81/G83. Mach3 and Mach4: `T… M6` with `G43 H…`, drilling cycles,
     positioned rotary axis, `G64` without tolerance. Tapping works
-    with LinuxCNC, Fanuc, Haas and UCCNC, simultaneous 4-axis with LinuxCNC,
+    with LinuxCNC, Fanuc, Haas, Heidenhain and UCCNC, simultaneous 4-axis with LinuxCNC,
     Haas and UCCNC.
   - If the chosen script is missing in the data folder, there is no export
     until the app data are loaded (see [Data](#data)).

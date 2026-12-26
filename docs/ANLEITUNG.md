@@ -102,7 +102,7 @@ Schnittwerte, das NC-Programm und die Kollisionsprüfung.
 **Steuerung und NC-Programm**
 
 - **Steuerung:** Der Postprozessor. Er schreibt das NC-Programm für deine
-  Steuerung. Mitgeliefert sind LinuxCNC, Fanuc, Haas, Grbl 1.1, grblHAL,
+  Steuerung. Mitgeliefert sind LinuxCNC, Fanuc, Haas, Heidenhain, Grbl 1.1, grblHAL,
   FluidNC, Mach3, Mach4 und UCCNC. Es sind JavaScript-Dateien im Ordner
   `posts`. Eigene Dateien dort erscheinen auch in der Liste.
   - Unter der Auswahl steht, was die Steuerung kann. Was sie nicht kann,
@@ -110,8 +110,14 @@ Schnittwerte, das NC-Programm und die Kollisionsprüfung.
   - Das Programm liest jede Ausgabe zurück. Sie muss genau dasselbe tun wie
     das geprüfte Programm. Sonst wird der Export gesperrt.
   - `G53` setzt voraus, dass die Maschine referenziert ist.
+  - **Heidenhain** bekommt Klartext in einer Datei mit der Endung `.h`.
+    Stelle dafür den Werkzeugwechsel auf M6 mit `G43 H…` und die Einheit auf
+    Millimeter. Setze den Nullpunkt an der Steuerung in der Preset-Tabelle:
+    G54 ist Zeile 1, G55 ist Zeile 2 und so weiter bis G59 in Zeile 6. Der
+    Rückzug fährt mit `M91` auf die Rückzugshöhe aus dem Setup. Prüfe, dass
+    diese Höhe an deiner Maschine oben liegt.
 - **Einstellungen für …:** Manche Steuerungen haben eigene Einstellungen,
-  zum Beispiel Fanuc und Haas: Programmnummer, Satznummern, Endlage und mehr.
+  zum Beispiel Fanuc, Haas und Heidenhain: Programmnummer, Satznummern, Endlage und mehr.
   Sie stehen direkt unter der Steuerung. **Alle auf Standard** setzt sie
   zurück. Ab Werk sind sie aus.
 - **Einheit im NC-Programm:** Millimeter oder Zoll. Das betrifft nur die
@@ -773,7 +779,7 @@ Hier stehen nur die wichtigsten. Alle Einstellungen erklärt der
 Klicke oben auf **Setup** und wähle links **Maschine und Achsen**.
 
 1. **Steuerung:** Wähle deine Steuerung. Mitgeliefert sind LinuxCNC, Fanuc,
-   Haas, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4 und UCCNC. Unter der Auswahl
+   Haas, Heidenhain, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4 und UCCNC. Unter der Auswahl
    steht, was die Steuerung kann.
 2. **Werkzeugwechsel:**
    - „Manuell: anhalten, einspannen, Z antasten“: Das Programm hält mit `M0`
