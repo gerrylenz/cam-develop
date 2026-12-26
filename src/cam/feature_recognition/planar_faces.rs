@@ -6,52 +6,6 @@ use crate::cad::topology_query::face_wire_polylines;
 use crate::cam::feature::CamFeature;
 use crate::cam::feature_recognition::wire_poly::{DEFAULT_CHORD_TOL_MM, fit_circle_polyline};
 use crate::scene::object_id::{FeatureId, IdGenerator};
-use glam::DVec3;
-
-/// Project polyline into the face plane and return (extent_u, extent_v) from real points.
-fn polyline_plane_extents(poly: &[DVec3], normal: DVec3) -> Option<(f64, f64)> {
-    if poly.len() < 3 {
-        return None;
-    }
-    let n = normal.normalize_or_zero();
-    if n.length_squared() < 1e-12 {
-        return None;
-    }
-    let origin = poly[0];
-    let mut x_hat = if n.z.abs() < 0.9 {
-        n.cross(DVec3::Z).normalize_or_zero()
-    } else {
-        n.cross(DVec3::X).normalize_or_zero()
-    };
-    if x_hat.length_squared() < 1e-12 {
-        return None;
-    }
-    let y_hat = n.cross(x_hat).normalize_or_zero();
-    if y_hat.length_squared() < 1e-12 {
-        x_hat = n.cross(DVec3::Y).normalize_or_zero();
-        if x_hat.length_squared() < 1e-12 {
-            return None;
-        }
-    }
-    let y_hat = n.cross(x_hat).normalize_or_zero();
-    let mut u_min = f64::INFINITY;
-    let mut u_max = f64::NEG_INFINITY;
-    let mut v_min = f64::INFINITY;
-    let mut v_max = f64::NEG_INFINITY;
-    for p in poly {
-        let d = *p - origin;
-        let u = d.dot(x_hat);
-        let v = d.dot(y_hat);
-        u_min = u_min.min(u);
-        u_max = u_max.max(u);
-        v_min = v_min.min(v);
-        v_max = v_max.max(v);
-    }
-    if !u_min.is_finite() || !v_min.is_finite() {
-        return None;
-    }
-    Some((u_max - u_min, v_max - v_min))
-}
 
 /// Classify surfaces and emit one planar-face feature per planar B-Rep face.
 pub fn recognize_planar_faces(
@@ -113,9 +67,7 @@ pub fn recognize_planar_faces(
                         feat.dimensions.primary = 2.0 * r;
                         feat.dimensions.secondary = 2.0 * r;
                     }
-                } else if let Some((a, b)) =
-                    polyline_plane_extents(&feat.boundary_polyline, face.normal)
-                {
+                } else if let Some((_, a, b)) = super::wire_poly::outline_box(&feat.boundary_polyline, face.normal) {
                     // Extents from actual wire geometry — not face AABB (Phase 7 / F8).
                     feat.dimensions.primary = a.max(b);
                     feat.dimensions.secondary = a.min(b);

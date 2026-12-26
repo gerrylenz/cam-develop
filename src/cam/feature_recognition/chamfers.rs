@@ -269,9 +269,11 @@ fn group_features_opt(
     let make = |edge: Vec<DVec3>, part_inside: bool, open: bool, key: String, ids: &mut IdGenerator| {
         let n = edge.len() as f64;
         let centre = edge.iter().fold(DVec3::ZERO, |s, p| s + *p / n);
-        let (x0, x1, y0, y1) = edge.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |m, p| {
-            (m.0.min(p.x), m.1.max(p.x), m.2.min(p.y), m.3.max(p.y))
-        });
+        // Two points (a straight open edge) have a length only.
+        let (length, width) = super::wire_poly::outline_box(&edge, DVec3::Z).map_or_else(
+            || (edge.first().zip(edge.last()).map_or(0.0, |(a, b)| (*b - *a).length()), 0.0),
+            |(_, l, w)| (l, w),
+        );
         let mut feat = CamFeature::contour(
             FeatureId(ids.next()),
             name.clone(),
@@ -279,15 +281,15 @@ fn group_features_opt(
             group.to_vec(),
             centre,
             DVec3::Z,
-            (x1 - x0).max(y1 - y0),
+            length,
             !open,
             body.bounding_box,
             0.9,
         );
         feat.kind = FeatureKind::Chamfer;
         feat.recognition = RecognitionStatus::Auto;
-        feat.dimensions.primary = (x1 - x0).max(y1 - y0);
-        feat.dimensions.secondary = (x1 - x0).min(y1 - y0);
+        feat.dimensions.primary = length;
+        feat.dimensions.secondary = width;
         feat.dimensions.depth = h;
         feat.boundary_polyline = edge;
         feat.stable_key = key;

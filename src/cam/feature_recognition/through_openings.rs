@@ -201,10 +201,9 @@ pub fn through_openings(
                 None => continue,
             },
         };
-        let size = flat(top.hi - top.lo, up);
-        let mut ext = [size.x, size.y, size.z];
-        ext.sort_by(f64::total_cmp);
-        let (length, width) = (ext[2], ext[1]);
+        let Some((_, length, width)) = super::wire_poly::outline_box(&top.pts, up) else {
+            continue;
+        };
         if width < MIN_WIDTH_MM {
             continue;
         }

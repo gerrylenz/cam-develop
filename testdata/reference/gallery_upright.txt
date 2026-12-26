@@ -40,7 +40,7 @@ PocketMilling | Tasche 25.0×25.0×3.0 F49 | A - | Feasible
 PocketMilling | Rundtasche Ø32.0×6.0 | A - | Feasible
   path: 10145 points, 2964.6 mm, 7fcebe6d488f6bee
   alone: released, 10168 lines, 32fb456e7cc21812
-ContourMilling | Außenkontur 140×220 | A - | Feasible
+ContourMilling | Außenkontur 220×140 | A - | Feasible
   path: 382 points, 33740.5 mm, 8efec133d1b6598b
   alone: released, 405 lines, 1382ff0ec7da147c
 FaceMilling | Planfläche F5 | A - | Feasible

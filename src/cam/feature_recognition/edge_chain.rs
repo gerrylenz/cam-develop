@@ -429,15 +429,7 @@ pub fn contour_from_chain(
         return Err(t!("recognition.chain_no_depth").into());
     }
     let position = centroid + up * (top - centroid.dot(up));
-    // Extents in the plane.
-    let x_hat = if up.z.abs() < 0.9 { up.cross(DVec3::Z) } else { up.cross(DVec3::X) }.normalize_or_zero();
-    let y_hat = up.cross(x_hat).normalize_or_zero();
-    let (mut u0, mut u1, mut v0, mut v1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
-    for p in &outline {
-        let (u, v) = ((*p - position).dot(x_hat), (*p - position).dot(y_hat));
-        (u0, u1, v0, v1) = (u0.min(u), u1.max(u), v0.min(v), v1.max(v));
-    }
-    let (a, b) = (u1 - u0, v1 - v0);
+    let (_, a, b) = super::wire_poly::outline_box(&outline, up).ok_or_else(|| t!("recognition.chain_no_depth").to_string())?;
     let (big, small) = (format!("{:.0}", a.max(b)), format!("{:.0}", a.min(b)));
     let name = if opening {
         t!("recognition.inner_contour_selection", a = big, b = small)

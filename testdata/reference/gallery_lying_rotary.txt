@@ -1,4 +1,4 @@
-ContourMilling | Außenkontur 25×220 | A - | Feasible
+ContourMilling | Außenkontur 220×25 | A - | Feasible
   path: 304 points, 17244.3 mm, d3e4773814055397
   alone: released, 328 lines, dbbb6489b6bbd7d4
 FaceMilling | Planfläche F4 | A -180.0 | Feasible

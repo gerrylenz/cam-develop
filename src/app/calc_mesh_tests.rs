@@ -238,3 +238,81 @@ fn slots_are_milled_along_their_length_however_they_lie() {
         }
     }
 }
+
+/// Pockets, slots, faces and the outer contour keep their sizes when the part
+/// is turned on the table, and every pocket gets its path.
+#[test]
+fn sizes_are_the_parts_own_at_every_angle() {
+    use crate::cam::feature::FeatureKind;
+    let mut straight: Option<Vec<(String, [f64; 3])>> = None;
+    for deg in [0.0_f64, 90.0, 30.0, -45.0, 7.0] {
+        let pose = glam::DMat4::from_rotation_z(deg.to_radians());
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&testdata("feature_gallery.step"), 0.1, Some(pose)).unwrap();
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        s.apply_import(doc, scene, Some(pose));
+        let block = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+        s.cam.set_stock_from_aabb(&mut s.scene, block, 0.0).unwrap();
+        s.after_stock_change(None);
+        let mut sizes: Vec<(String, [f64; 3])> = s
+            .cam_engine
+            .features
+            .iter()
+            .map(|f| (format!("{:?}", f.kind), [f.dimensions.primary, f.dimensions.secondary, f.dimensions.depth]))
+            .collect();
+        sizes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.iter().zip(&b.1).map(|(x, y)| ((x * 10.0).round()).total_cmp(&(y * 10.0).round())).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal)));
+        let want = straight.get_or_insert_with(|| sizes.clone());
+        assert_eq!(want.len(), sizes.len(), "{deg}°");
+        let off: Vec<_> = want.iter().zip(&sizes).filter(|(a, b)| a.0 != b.0 || a.1.iter().zip(&b.1).any(|(x, y)| (x - y).abs() > 0.05)).collect();
+        assert!(off.is_empty(), "{deg}°: {off:#?}");
+        let pockets: Vec<_> = s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Pocket).cloned().collect();
+        for [l, w] in [[50.0, 40.0], [40.0, 30.0], [35.0, 20.0], [25.0, 25.0]] {
+            assert!(pockets.iter().any(|f| (f.dimensions.primary - l).abs() < 0.05 && (f.dimensions.secondary - w).abs() < 0.05), "{deg}°: {l} × {w}");
+        }
+        s.cam_engine.selected_features = pockets.iter().map(|f| f.id).collect();
+        s.cam_engine.selected_feature = Some(pockets[0].id);
+        for cmd in ["plan.auto", "plan.toolpaths"] {
+            crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut crate::app::commands::NativeDialogs, false));
+        }
+        for f in &pockets {
+            assert!(s.cam_engine.operations.iter().any(|o| o.feature_id == f.id && o.toolpath_id.is_some()), "{deg}° {}: {}", f.name, s.status);
+        }
+    }
+}
+
+/// The size of an outline is its own at every angle: a rectangle, a short slot
+/// with hardly any straight edge, an L with equal legs, a circle; and the
+/// opening right through a part.
+#[test]
+fn outline_sizes_do_not_depend_on_the_angle() {
+    use crate::cam::feature_recognition::wire_poly::{outline_box, slot_box};
+    let arc = |cx: f64, r: f64, from: f64, to: f64| (0..=24).map(move |i| {
+        let a = (from + (to - from) * i as f64 / 24.0).to_radians();
+        DVec3::new(cx + r * a.cos(), r * a.sin(), 0.0)
+    });
+    let corners = |c: &[(f64, f64)]| c.iter().map(|&(x, y)| DVec3::new(x, y, 0.0)).collect::<Vec<_>>();
+    let slot: Vec<DVec3> = arc(1.0, 5.0, -90.0, 90.0).chain(arc(-1.0, 5.0, 90.0, 270.0)).collect();
+    let shapes = [
+        ("rectangle", corners(&[(0.0, 0.0), (50.0, 0.0), (50.0, 40.0), (0.0, 40.0)]), 50.0, 40.0),
+        ("short slot", slot, 12.0, 10.0),
+        ("L", corners(&[(0.0, 0.0), (60.0, 0.0), (60.0, 10.0), (10.0, 10.0), (10.0, 60.0), (0.0, 60.0)]), 60.0, 60.0),
+        ("circle", arc(0.0, 20.0, 0.0, 360.0).collect(), 40.0, 40.0),
+    ];
+    for (name, mut poly, length, width) in shapes {
+        poly.push(poly[0]);
+        for deg in [0.0_f64, 7.0, 30.0, 45.0, 90.0, -60.0] {
+            let turn = glam::DMat4::from_rotation_z(deg.to_radians());
+            let turned: Vec<DVec3> = poly.iter().map(|p| turn.transform_point3(*p)).collect();
+            let (_, l, w) = if name == "short slot" { slot_box(&turned, DVec3::Z) } else { outline_box(&turned, DVec3::Z) }.unwrap();
+            // A circle of 24 chords is up to 1 % short between its corners.
+            let tol = if name == "circle" { 0.4 } else { 0.02 };
+            assert!((l - length).abs() < tol && (w - width).abs() < tol, "{name} {deg}°: {l} × {w}");
+        }
+    }
+    for deg in [0.0_f64, 30.0] {
+        let pose = glam::DMat4::from_rotation_z(deg.to_radians());
+        let (mut doc, _) = StepImporter::new(OcctKernel::new()).import_posed(&testdata("tasche.step"), 0.1, Some(pose)).unwrap();
+        let report = crate::cam::feature_recognition::recognize_features(&mut doc, &mut crate::scene::object_id::IdGenerator::new()).unwrap();
+        assert!(report.features.iter().any(|f| (f.dimensions.primary - 96.0).abs() < 0.05 && (f.dimensions.secondary - 46.0).abs() < 0.05), "{deg}°");
+    }
+}

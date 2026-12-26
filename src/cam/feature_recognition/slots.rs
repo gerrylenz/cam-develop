@@ -9,7 +9,7 @@ use crate::cad::topology_query::face_wire_polylines;
 use crate::cam::feature::CamFeature;
 use crate::cam::feature_recognition::graph::FaceGraph;
 use crate::cam::feature_recognition::wire_poly::{
-    DEFAULT_CHORD_TOL_MM, narrowest_rectangle,
+    DEFAULT_CHORD_TOL_MM, slot_box,
 };
 use crate::geometry::bounding_box::Aabb;
 use crate::scene::object_id::{FaceId, FeatureId, IdGenerator};
@@ -108,7 +108,7 @@ fn slot_from_floor(
     }
 
     // Measured along the slot itself: it may lie at any angle on the table.
-    let rect = narrowest_rectangle(&outer, approach);
+    let rect = slot_box(&outer, approach);
     let (mut length, mut width, dims_from_wire) =
         if let Some((_, l, w)) = rect {
             (l, w, true)

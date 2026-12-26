@@ -393,77 +393,117 @@ pub fn plane_normal_from_polyline(poly: &[DVec3]) -> Option<DVec3> {
     }
 }
 
-/// Project polyline into the plane of `normal` → `(extent_u, extent_v, perimeter)`.
+/// `(length, width, perimeter)` of a plane outline ([`outline_box`]).
 /// Used for pocket/slot/contour dimensions — never invent from AABB.
 pub fn plane_extents_and_perimeter(poly: &[DVec3], normal: DVec3) -> Option<(f64, f64, f64)> {
-    if poly.len() < 3 {
-        return None;
-    }
-    let n = normal.normalize_or_zero();
-    if n.length_squared() < 1e-12 {
-        return None;
-    }
-    let x_hat = if n.z.abs() < 0.9 {
-        n.cross(DVec3::Z).normalize_or_zero()
-    } else {
-        n.cross(DVec3::X).normalize_or_zero()
-    };
-    if x_hat.length_squared() < 1e-12 {
-        return None;
-    }
-    let y_hat = n.cross(x_hat).normalize_or_zero();
-    let origin = poly[0];
-    let mut u_min = f64::INFINITY;
-    let mut u_max = f64::NEG_INFINITY;
-    let mut v_min = f64::INFINITY;
-    let mut v_max = f64::NEG_INFINITY;
-    let mut peri = 0.0;
-    for w in poly.windows(2) {
-        peri += (w[1] - w[0]).length();
-    }
-    for p in poly {
-        let d = *p - origin;
-        let u = d.dot(x_hat);
-        let v = d.dot(y_hat);
-        u_min = u_min.min(u);
-        u_max = u_max.max(u);
-        v_min = v_min.min(v);
-        v_max = v_max.max(v);
-    }
-    if !u_min.is_finite() || peri < 1e-9 {
-        return None;
-    }
-    Some((u_max - u_min, v_max - v_min, peri))
+    let (_, length, width) = outline_box(poly, normal)?;
+    let perimeter: f64 = poly.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    (perimeter >= 1e-9).then_some((length, width, perimeter))
 }
 
-/// The narrowest rectangle round a plane outline, however it lies:
-/// (unit direction of its length, length, width).
-pub fn narrowest_rectangle(poly: &[DVec3], normal: DVec3) -> Option<(DVec3, f64, f64)> {
+/// Share of an outline's length along (or square to) one direction that makes
+/// it a main direction of the outline.
+const MAIN_DIRECTION_SHARE: f64 = 0.3;
+
+/// The rectangle round a plane outline as the outline itself lies, not the
+/// table: (unit direction of its length, length, width). The smallest one that
+/// lies along an edge of the outline, so a part has the same sizes at every
+/// angle; of equally large ones the one along the table's axes, then the more
+/// compact one. A circle has no direction of its own.
+pub fn outline_box(poly: &[DVec3], normal: DVec3) -> Option<(DVec3, f64, f64)> {
+    box_along_edges(poly, normal, 0.01)
+}
+
+/// [`outline_box`] of a slot: exactly along its sides, however short they are,
+/// for its path runs in that direction.
+pub fn slot_box(poly: &[DVec3], normal: DVec3) -> Option<(DVec3, f64, f64)> {
+    box_along_edges(poly, normal, 1e-6)
+}
+
+/// `side_gain`: share of the area a direction that is no main one must save.
+fn box_along_edges(poly: &[DVec3], normal: DVec3, side_gain: f64) -> Option<(DVec3, f64, f64)> {
     let n = normal.normalize_or_zero();
     if poly.len() < 3 || n.length_squared() < 1e-12 {
         return None;
     }
+    let u = if n.z.abs() < 0.9 { n.cross(DVec3::Z) } else { n.cross(DVec3::X) }.normalize_or_zero();
+    if u.length_squared() < 1e-12 {
+        return None;
+    }
+    let v = n.cross(u);
     let extent = |d: DVec3| {
         let (lo, hi) = poly.iter().map(|p| (*p - poly[0]).dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), t| (a.min(t), b.max(t)));
         hi - lo
     };
-    let mut best: Option<(DVec3, f64, f64)> = None;
-    // It lies along one of the outline's edges.
-    for w in poly.windows(2) {
-        let e = w[1] - w[0];
-        let d = (e - n * e.dot(n)).normalize_or_zero();
-        if d.length_squared() < 0.5 || e.length() < 1e-6 {
-            continue;
-        }
+    let sized = |d: DVec3| {
         let side = n.cross(d);
         let (along, across) = (extent(d), extent(side));
-        let r = if along >= across { (d, along, across) } else { (side, across, along) };
-        // Noticeably narrower only: of equal ones the first.
-        if best.is_none_or(|b| r.2 < b.2 - 1e-6) {
-            best = Some(r);
+        if along >= across { (d, along, across) } else { (side, across, along) }
+    };
+    let mut best = sized(u);
+    if !best.1.is_finite() {
+        return None;
+    }
+    if is_round(poly, n) {
+        return Some(best);
+    }
+    // Directions of the edges, square ones together: [0°, 90°), each with
+    // its longest edge (whose angle counts) and the length of all.
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let mut runs: Vec<(f64, f64, f64)> = Vec::new();
+    let mut total = 0.0;
+    for w in poly.windows(2) {
+        let (x, y) = ((w[1] - w[0]).dot(u), (w[1] - w[0]).dot(v));
+        let len = (x * x + y * y).sqrt();
+        if len < 1e-6 {
+            continue;
+        }
+        total += len;
+        let a = y.atan2(x).rem_euclid(quarter);
+        let near = |b: f64| {
+            let d = (a - b).abs();
+            d.min(quarter - d) < 1e-3
+        };
+        match runs.iter_mut().find(|r| near(r.0)) {
+            Some(r) => {
+                if len > r.1 {
+                    (r.0, r.1) = (a, len);
+                }
+                r.2 += len;
+            }
+            None => runs.push((a, len, len)),
         }
     }
-    best
+    // The outline's main directions first; a chord of a curve or a short edge
+    // counts for a clear gain only.
+    let main = |r: &(f64, f64, f64)| r.2 >= MAIN_DIRECTION_SHARE * total;
+    runs.sort_by_key(|r| !main(r));
+    for run in &runs {
+        let r = sized(u * run.0.cos() + v * run.0.sin());
+        let (now, was) = (r.1 * r.2, best.1 * best.2);
+        let gain = if main(run) { 1e-6 } else { side_gain };
+        if now < was * (1.0 - gain) || (main(run) && now < was * (1.0 + 1e-6) && r.1 + r.2 < (best.1 + best.2) * (1.0 - 1e-6)) {
+            best = r;
+        }
+    }
+    Some(best)
+}
+
+/// Whether all points of a plane outline lie on one circle, all the way round.
+fn is_round(poly: &[DVec3], n: DVec3) -> bool {
+    let flat = |p: DVec3| p - n * (p - poly[0]).dot(n);
+    // Centre by length: the points need not be evenly spaced.
+    let (sum, total) = poly.windows(2).fold((DVec3::ZERO, 0.0), |(s, t), w| {
+        let len = (w[1] - w[0]).length();
+        (s + (flat(w[0]) + flat(w[1])) * (0.5 * len), t + len)
+    });
+    if total < 1e-9 {
+        return false;
+    }
+    let c = sum / total;
+    let (lo, hi) = poly.iter().map(|p| (flat(*p) - c).length()).fold((f64::INFINITY, 0.0_f64), |(a, b), r| (a.min(r), b.max(r)));
+    // A regular polygon has its corners on a circle too: many edges only.
+    poly.len() > 12 && hi - lo < 0.005 * hi
 }
 
 /// Fit a circle to a closed polyline; returns (center, radius) when residuals are small.

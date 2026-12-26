@@ -1193,7 +1193,7 @@ pub(crate) fn slot_frame(job: &ToolpathJobSpec, frame: CutFrame) -> CutFrame {
     }
     let poly = &job.feature.boundary_polyline;
     let flat = |d: DVec3| (d - frame.z * d.dot(frame.z)).normalize_or_zero();
-    let along = match crate::cam::feature_recognition::wire_poly::narrowest_rectangle(poly, frame.z) {
+    let along = match crate::cam::feature_recognition::wire_poly::slot_box(poly, frame.z) {
         Some((d, l, w)) if l > w + 1e-6 => flat(d),
         Some(_) => return frame,
         // Without an outline: the length direction a slot is recognised with.
