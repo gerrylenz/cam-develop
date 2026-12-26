@@ -409,7 +409,6 @@ pub(crate) fn finish(
     };
     let mut last: Option<DVec3> = None;
     let mut any = false;
-    let mut left_out = 0usize;
     for (k, row) in rows.iter().enumerate() {
         let y = ys[k];
         let forward = k % 2 == 0;
@@ -433,11 +432,29 @@ pub(crate) fn finish(
         for (piece, touch) in pieces {
             // A single place at the region's border (the row grazes a corner
             // of a surface turned on the table) with more over it than the
-            // limit: no way to go down in layers there, a plunge.
-            if region.is_some() && piece.len() == 1 && touch[0] - piece[0].z > limit {
-                left_out += 1;
-                continue;
-            }
+            // limit: no way to go down in layers there. The row gets a
+            // run-up on both sides, never below that place nor in the part.
+            let (piece, touch) = if region.is_some() && piece.len() == 1 && touch[0] - piece[0].z > limit {
+                let at = piece[0];
+                let n = (LAYER_PAD_MM / dx).ceil() as i32;
+                let run: Vec<DVec3> = (-n..=n)
+                    .map(|i| {
+                        let x = at.x + i as f64 * dx;
+                        DVec3::new(x, at.y, if i == 0 { at.z } else { drop(x, at.y).map_or(at.z, |z| z.max(at.z)) })
+                    })
+                    .collect();
+                let mut touch: Vec<f64> = run.iter().map(|q| touches(*q).max(q.z)).collect();
+                // What stands between two samples counts for both.
+                for i in 1..run.len() {
+                    let mid = run[i - 1].lerp(run[i], 0.5);
+                    let over = touches(mid) - mid.z;
+                    touch[i - 1] = touch[i - 1].max(run[i - 1].z + over);
+                    touch[i] = touch[i].max(run[i].z + over);
+                }
+                (run, touch)
+            } else {
+                (piece, touch)
+            };
             emit(b, &mut last, rest, piece, touch);
             any = true;
         }
@@ -448,9 +465,6 @@ pub(crate) fn finish(
     }
     if !any {
         return Err(ToolpathGenError::EmptyPath);
-    }
-    if left_out > 0 {
-        b.notes.push(t!("toolpath_gen.border_points_left", n = left_out).into());
     }
     if let Some(p) = last {
         b.rapid_local(DVec3::new(p.x, p.y, safe));

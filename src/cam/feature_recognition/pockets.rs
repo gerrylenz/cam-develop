@@ -852,6 +852,10 @@ fn through_pocket_from_body(
     }
     let face_id = seed_face.unwrap();
     let confidence = 0.72;
+    // With an outline from the edges of the part it can be planned; without
+    // one it is shown only.
+    let proven = super::through_openings::open_notch(body, &own, own_bb, up);
+    let (length, width) = proven.as_ref().map_or((length, width), |o| (o.length, o.width));
     let id = FeatureId(ids.next());
     let name = t!(
         "recognition.open_pocket",
@@ -859,19 +863,17 @@ fn through_pocket_from_body(
         width = format!("{width:.1}"),
         depth = format!("{depth:.1}")
     );
-    Some(CamFeature::pocket(
-        id,
-        name,
-        body.id,
-        face_id,
-        center,
-        up,
-        length,
-        width,
-        depth,
-        Some(own.box_in_place(cav)),
-        confidence,
-    ))
+    let Some(o) = proven else {
+        let bounds = Some(own.box_in_place(cav));
+        return Some(CamFeature::pocket(id, name, body.id, face_id, center, up, length, width, depth, bounds, confidence));
+    };
+    let (lo, hi) = o.outline.iter().flat_map(|p| [*p, *p + up * depth]).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(a, b), p| (a.min(p), b.max(p)));
+    let bounds = Some(Aabb { min: lo, max: hi });
+    let mut feat = CamFeature::pocket(id, name, body.id, o.walls[0].id, o.centre, up, length, width, depth, bounds, 0.9);
+    feat.face_ids = o.walls.iter().map(|f| f.id).collect();
+    feat.boundary_polyline = o.outline;
+    feat.note_imported_dimensions(crate::cam::feature::DimensionOrigin::Wire);
+    Some(feat)
 }
 
 /// The column through `centre` along `up` holds material just below the top

@@ -9,6 +9,7 @@
 use crate::cad::geometry::{CadBody, CadFace};
 use crate::cam::feature::{CamFeature, DimensionOrigin};
 use crate::cad::topology_query::face_wire_polylines;
+use crate::cam::feature_recognition::own_axes::OwnAxes;
 use crate::cam::feature_recognition::wire_poly::{DEFAULT_CHORD_TOL_MM, fit_circle_polyline};
 use crate::geometry::bounding_box::Aabb;
 use crate::scene::object_id::{FeatureId, IdGenerator};
@@ -70,12 +71,13 @@ fn inner_wires(body: &CadBody, face: &CadFace, up: DVec3) -> Vec<Wire> {
 }
 
 /// Side faces of the opening; `None` when one of them is not a straight wall.
-fn straight_walls<'a>(body: &'a CadBody, w: &Wire, floor: f64, up: DVec3) -> Option<Vec<&'a CadFace>> {
+/// `box_of`: the box of a face in the coordinates of `w`.
+fn straight_walls<'a>(body: &'a CadBody, w: &Wire, floor: f64, up: DVec3, box_of: impl Fn(&CadFace) -> Option<Aabb>) -> Option<Vec<&'a CadFace>> {
     // Face boxes of curved walls are slightly inflated.
     let tol = DVec3::splat(0.5);
     let mut walls = Vec::new();
     for f in &body.faces {
-        let Some(bb) = f.bounding_box else {
+        let Some(bb) = box_of(f) else {
             continue;
         };
         let (flo, fhi) = (bb.min.dot(up), bb.max.dot(up));
@@ -193,7 +195,7 @@ pub fn through_openings(
         if top.height <= floor + MIN_WIDTH_MM || fit_circle_polyline(&top.pts, 0.02).is_some() {
             continue;
         }
-        let plain = bottom.iter().any(|b| same_wire(&top, b, up)).then(|| straight_walls(body, &top, floor, up)).flatten();
+        let plain = bottom.iter().any(|b| same_wire(&top, b, up)).then(|| straight_walls(body, &top, floor, up, |f| f.bounding_box)).flatten();
         let (top, walls) = match plain {
             Some(walls) => (top, walls),
             None => match bottom.iter().find_map(|b| broken_rim_opening(body, &top, b, floor, up)) {
@@ -239,4 +241,75 @@ pub fn through_openings(
         out.push(feat);
     }
     out
+}
+
+/// The outline of a pocket open to one side and without a floor.
+pub(super) struct OpenOutline<'a> {
+    /// Closed across the open side, at the height of the floor.
+    pub outline: Vec<DVec3>,
+    pub walls: Vec<&'a CadFace>,
+    pub length: f64,
+    pub width: f64,
+    pub centre: DVec3,
+}
+
+/// The notch in the outline of a plate: the stretch of the wire of its only
+/// upper face that leaves one side of the body's own box (`own_box`) and
+/// comes back to the same side. `None` unless there is exactly one, the lower
+/// face has the same wire and every wall in there goes straight through.
+pub(super) fn open_notch<'a>(body: &'a CadBody, own: &OwnAxes, own_box: Aabb, up: DVec3) -> Option<OpenOutline<'a>> {
+    let (lo, hi) = (own_box.min.dot(up), own_box.max.dot(up));
+    let (floor, top) = (lo.min(hi), lo.max(hi));
+    let only_wire = |dir: f64, height: f64| {
+        let mut at = body.faces.iter().filter(|f| {
+            f.surface_kind.is_planar() && f.normal.normalize_or_zero().dot(up) * dir > 0.9998 && (f.center.dot(up) - height).abs() <= MATCH_TOL_MM
+        });
+        let face = at.next()?;
+        if at.next().is_some() {
+            return None;
+        }
+        let (outer, _) = face_wire_polylines(body, face.local_index, DEFAULT_CHORD_TOL_MM).ok()?;
+        wire(outer, up)
+    };
+    let upper = only_wire(1.0, top)?;
+    if !same_wire(&upper, &only_wire(-1.0, floor)?, up) {
+        return None;
+    }
+    let mut ring = upper.pts;
+    if ring.len() > 1 && ring[0].distance(ring[ring.len() - 1]) < 1e-6 {
+        ring.pop();
+    }
+    // Sides of the box a point lies on, one bit each.
+    let sides = |p: DVec3| {
+        let q = own.straightened(p);
+        (0..3).filter(|&k| up[k].abs() < 0.5).fold(0u8, |s, k| {
+            s | u8::from((q[k] - own_box.min[k]).abs() <= MATCH_TOL_MM) << (2 * k) | u8::from((q[k] - own_box.max[k]).abs() <= MATCH_TOL_MM) << (2 * k + 1)
+        })
+    };
+    let start = ring.iter().position(|p| sides(*p) != 0)?;
+    ring.rotate_left(start);
+    ring.push(ring[0]);
+    let mut notches: Vec<Vec<DVec3>> = Vec::new();
+    let mut from = 0;
+    for i in 1..ring.len() {
+        if sides(ring[i]) == 0 {
+            continue;
+        }
+        if i > from + 1 && sides(ring[from]) & sides(ring[i]) != 0 {
+            notches.push(ring[from..=i].to_vec());
+        }
+        from = i;
+    }
+    let [mut outline] = <[Vec<DVec3>; 1]>::try_from(notches).ok()?;
+    let walls = straight_walls(body, &wire(outline.iter().map(|p| own.straightened(*p)).collect(), up)?, floor, up, |f| own.face_box(f))?;
+    outline.push(outline[0]);
+    let (dir, length, width) = super::wire_poly::outline_box(&outline, up)?;
+    let side = up.cross(dir);
+    let mid = |d: DVec3| {
+        let (a, b) = outline.iter().map(|p| p.dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), t| (a.min(t), b.max(t)));
+        d * 0.5 * (a + b)
+    };
+    let centre = mid(dir) + mid(side) + up * floor;
+    outline.iter_mut().for_each(|p| *p += up * (floor - p.dot(up)));
+    (width >= MIN_WIDTH_MM).then_some(OpenOutline { outline, walls, length, width, centre })
 }

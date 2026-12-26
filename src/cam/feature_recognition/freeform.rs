@@ -260,7 +260,8 @@ fn feature(
     let mut feat = CamFeature::planar_face(id, name, body.id, first.id, center, up, area, bounds, 0.9);
     feat.kind = kind;
     feat.face_ids = group.to_vec();
-    feat.dimensions = FeatureDimensions { primary: size.x, secondary: size.y, depth: size.z };
+    // Length first, however the part lies.
+    feat.dimensions = FeatureDimensions { primary: size.x.max(size.y), secondary: size.x.min(size.y), depth: size.z };
     let locals: Vec<u32> = group.iter().map(|id| faces[id].local_index).collect();
     feat.stable_key = feature_stable_key(body.id, &locals);
     feat

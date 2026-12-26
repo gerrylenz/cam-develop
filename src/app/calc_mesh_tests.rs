@@ -332,8 +332,7 @@ fn curved_faces_keep_their_sizes_at_every_angle() {
                 .features
                 .iter()
                 .filter(|f| matches!(f.kind, FeatureKind::Freeform | FeatureKind::Other))
-                .map(|f| (f.dimensions.primary, f.dimensions.secondary, f.dimensions.depth))
-                .map(|(a, b, d)| [a.max(b), a.min(b), d])
+                .map(|f| [f.dimensions.primary, f.dimensions.secondary, f.dimensions.depth])
                 .collect();
             assert!(!sizes.is_empty(), "{part}");
             let want = straight.get_or_insert_with(|| sizes.clone());
@@ -346,7 +345,9 @@ fn curved_faces_keep_their_sizes_at_every_angle() {
 }
 
 /// A pocket open to one side and without a floor keeps its size when the
-/// part is turned; a corner cut out is no pocket at any angle.
+/// part is turned and is planned: with the outline from the part's edges, and
+/// cut through into the plate under it. A corner cut out is no pocket at any
+/// angle.
 #[test]
 fn open_pockets_keep_their_sizes_at_every_angle() {
     use crate::cam::feature::FeatureKind;
@@ -360,14 +361,14 @@ fn open_pockets_keep_their_sizes_at_every_angle() {
         file
     };
     let parts = [
-        (cut([20.0, 15.0, -1.0], [101.0, 45.0, 21.0], "c.step"), Some([80.0, 30.0]), DVec3::new(60.0, 30.0, 10.0)),
-        (cut([20.0, 15.0, -1.0], [80.0, 61.0, 21.0], "u.step"), Some([60.0, 45.0]), DVec3::new(50.0, 37.5, 10.0)),
+        (cut([20.0, 15.0, -1.0], [101.0, 45.0, 21.0], "c.step"), Some([80.0, 30.0]), DVec3::new(60.0, 30.0, 0.0)),
+        (cut([20.0, 15.0, -1.0], [80.0, 61.0, 21.0], "u.step"), Some([60.0, 45.0]), DVec3::new(50.0, 37.5, 0.0)),
         (cut([30.0, 20.0, -1.0], [101.0, 61.0, 21.0], "l.step"), None, DVec3::ZERO),
     ];
     for (file, want, middle) in &parts {
         for deg in [0.0_f64, 20.0, 30.0, 45.0, -60.0, 90.0] {
             let pose = glam::DMat4::from_rotation_z(deg.to_radians());
-            let (mut doc, _) = StepImporter::new(OcctKernel::new()).import_posed(file, 0.1, Some(pose)).unwrap();
+            let (mut doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(file, 0.1, Some(pose)).unwrap();
             let report = crate::cam::feature_recognition::recognize_features(&mut doc, &mut crate::scene::object_id::IdGenerator::new()).unwrap();
             let pockets: Vec<_> = report.features.iter().filter(|f| f.kind == FeatureKind::Pocket).collect();
             let Some([l, w]) = want else {
@@ -376,9 +377,27 @@ fn open_pockets_keep_their_sizes_at_every_angle() {
             };
             assert_eq!(pockets.len(), 1, "{file:?} {deg}°");
             let (d, at) = (&pockets[0].dimensions, pockets[0].position);
-            assert!((d.primary - l).abs() < 0.15 && (d.secondary - w).abs() < 0.15, "{file:?} {deg}°: {} × {}", d.primary, d.secondary);
+            assert!((d.primary - l).abs() < 0.01 && (d.secondary - w).abs() < 0.01, "{file:?} {deg}°: {} × {}", d.primary, d.secondary);
             let there = pose.transform_point3(*middle);
-            assert!((at - there).length() < 0.1, "{file:?} {deg}°: {at:?} for {there:?}");
+            assert!((at - there).length() < 0.01, "{file:?} {deg}°: {at:?} for {there:?}");
+            if ![0.0, 30.0].contains(&deg) {
+                continue;
+            }
+            let mut s = AppState::new();
+            s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+            s.apply_import(doc, scene, Some(pose));
+            let block = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+            s.cam.set_stock_from_aabb(&mut s.scene, block, 0.0).unwrap();
+            s.after_stock_change(None);
+            s.cam.set_plate(&mut s.scene, Some(Default::default())).unwrap();
+            s.seat_on_table();
+            for cmd in ["plan.auto", "plan.toolpaths"] {
+                crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut crate::app::commands::NativeDialogs, false));
+            }
+            let place = |kind| s.cam_engine.operation_order.iter().position(|id| s.cam_engine.operation(*id).is_some_and(|o| o.kind == kind));
+            let op = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::PocketMilling).unwrap();
+            assert!(op.toolpath_id.is_some(), "{file:?} {deg}°: {:?}", op.strategy_notes.last());
+            assert!(place(crate::cam::OperationKind::PocketMilling) < place(crate::cam::OperationKind::ContourMilling), "{file:?} {deg}°");
         }
     }
 }
