@@ -80,6 +80,8 @@ impl TopMap {
         for [a, b, c] in tris {
             let n = (((*b - *a).length().max((*c - *a).length()).max((*c - *b).length())) / step).ceil().max(1.0) as usize;
             for i in 0..=n {
+                // Seconds on a large face: „Abbrechen“ reaches in here too.
+                crate::cam::cancel::check();
                 for j in 0..=(n - i) {
                     let (u, v) = (i as f64 / n as f64, j as f64 / n as f64);
                     let p = *a + (*b - *a) * u + (*c - *a) * v;

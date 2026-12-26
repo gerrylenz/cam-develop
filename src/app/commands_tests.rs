@@ -3664,6 +3664,18 @@ fn cancelling_the_paths_keeps_a_consistent_plan() {
     assert!(all > 3);
     let had: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).map(|o| o.id).collect();
 
+    // Cleaning up carves the rest material again: not cancelled itself
+    // (failed now and then, when a path was there to carve, 2026-12-26).
+    let last = *had.last().unwrap();
+    s.select_operation_gui(last);
+    s.cam.forget_kept_rest();
+    let removed = s.cam.rest3d.take().unwrap().removed_volume_mm3();
+    assert!(removed > 0.0);
+    s.cam.clean_up_cancelled(&mut s.cam_engine, &mut s.scene);
+    assert_eq!(s.cam.rest3d.as_ref().unwrap().removed_volume_mm3(), removed);
+
+    // As in the application, the material follows in the background.
+    s.cam.background_rest = true;
     let progress = std::sync::Arc::new(crate::cam::session::GenProgress::default());
     s.cam.gen_progress = Some(std::sync::Arc::clone(&progress));
     let flag = std::sync::Arc::clone(&progress.cancel);
@@ -3679,7 +3691,8 @@ fn cancelling_the_paths_keeps_a_consistent_plan() {
     s.cam.gen_progress = None;
     let made = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).count();
     assert!(made < all, "stopped early: {made} of {all} · {msg}");
-    assert!(done.saturating_duration_since(asked).as_secs_f64() < 1.0, "stops quickly");
+    let took = done.saturating_duration_since(asked).as_secs_f64();
+    assert!(took < 1.0, "stopped {took:.2} s after it was asked to");
     // Consistent: every link has its path, every path its operation.
     for o in &s.cam_engine.operations {
         if let Some(t) = o.toolpath_id {

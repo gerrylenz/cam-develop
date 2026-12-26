@@ -375,6 +375,10 @@ impl CamSession {
         scene: &mut Scene,
         had_path: &std::collections::HashSet<crate::scene::object_id::OperationId>,
     ) -> String {
+        // The run is over: cleaning up is not cancelled. The flag still set
+        // unwound out of the rebuild below, past the catch of the run — the
+        // rest of the clean-up was left out and an internal error reported.
+        let _uncancelled = crate::cam::cancel::scope(None);
         // Left in the middle of an operation: links to paths never stored,
         // paths no operation took.
         for o in &mut engine.operations {
@@ -386,7 +390,7 @@ impl CamSession {
         let loose: Vec<_> = self.toolpaths.keys().copied().filter(|t| !linked.contains(t)).collect();
         if loose.is_empty() {
             self.heightfield_path_cached = None;
-            self.rebuild_heightfield(true);
+            self.follow_playback(true);
             if self.show_remaining_mesh {
                 let _ = self.push_remaining_mesh(scene);
             }
@@ -404,6 +408,13 @@ impl CamSession {
         }
         let made = ops.iter().filter(|o| o.toolpath_id.is_some()).count();
         t!("session.paths_cancelled", made = made, ops = ops.len())
+    }
+
+    #[cfg(test)]
+    /// [`Self::after_cancel`] with the flag still set, as in a cancelled run.
+    pub fn clean_up_cancelled(&mut self, engine: &mut CamEngine, scene: &mut Scene) -> String {
+        let _cancel = crate::cam::cancel::scope(Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))));
+        self.after_cancel(engine, scene, &std::collections::HashSet::new())
     }
 
     /// M79 — record the input fingerprints of the operations that got a path.
@@ -665,6 +676,7 @@ impl CamSession {
                     drop.extend(op.toolpath_id.take());
                 }
             }
+            let _uncancelled = crate::cam::cancel::scope(None);
             self.remove_toolpaths(scene, &drop);
             return Ok(self.after_cancel(engine, scene, had_path));
         }
