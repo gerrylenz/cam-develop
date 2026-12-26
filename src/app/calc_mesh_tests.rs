@@ -192,3 +192,49 @@ fn a_body_that_cannot_be_meshed_has_no_calculation_mesh() {
     assert!(crate::cad::calc_mesh::of_text("").is_err());
     assert!(crate::cad::calc_mesh::of_file(Path::new("/nowhere.brep")).is_err());
 }
+
+/// A slot is milled along its length however the part lies on the table: its
+/// path once ran along X only, across a slot turned by 90°, and was refused;
+/// a slot at an angle was taken for a wide pocket.
+#[test]
+fn slots_are_milled_along_their_length_however_they_lie() {
+    use crate::cam::feature::FeatureKind;
+    use crate::cam::operations::OperationKind;
+    for deg in [0.0_f64, 90.0, 30.0, -45.0, 180.0] {
+        let pose = glam::DMat4::from_rotation_z(deg.to_radians());
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&testdata("feature_gallery.step"), 0.1, Some(pose)).unwrap();
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        s.apply_import(doc, scene, Some(pose));
+        let block = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+        s.cam.set_stock_from_aabb(&mut s.scene, block, 0.0).unwrap();
+        s.after_stock_change(None);
+        let slots: Vec<_> = s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Slot).cloned().collect();
+        let mut sizes: Vec<_> = slots.iter().map(|f| [f.dimensions.primary, f.dimensions.secondary, f.dimensions.depth].map(|v| (v * 100.0).round() / 100.0)).collect();
+        sizes.sort_by(|a, b| b[0].total_cmp(&a[0]));
+        assert_eq!(sizes, [[53.0, 8.0, 6.0], [40.0, 10.0, 6.0]], "{deg}°");
+        s.cam_engine.selected_features = slots.iter().map(|f| f.id).collect();
+        s.cam_engine.selected_feature = Some(slots[0].id);
+        for cmd in ["strat.slot", "plan.toolpaths"] {
+            crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut crate::app::commands::NativeDialogs, false));
+        }
+        let long = pose.transform_vector3(DVec3::X);
+        for f in &slots {
+            let o = s.cam_engine.operations.iter().find(|o| o.feature_id == f.id && o.kind == OperationKind::SlotMilling).unwrap_or_else(|| panic!("{deg}°: {}", s.status));
+            let tp = o.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{deg}° {}: {:?}", f.name, o.strategy_notes));
+            let r = 0.5 * s.cam.tools[&o.tool_id.unwrap()].diameter;
+            // Of all feeds, or of those that go down.
+            let extent = |d: DVec3, entry: bool| {
+                let feeds = tp.points.windows(2).filter(|w| w[1].motion == MotionType::Feed && (!entry || w[1].position.z < w[0].position.z - 1e-6));
+                let t = feeds.flatten().map(|p| p.position.dot(d));
+                let (lo, hi) = t.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+                hi - lo
+            };
+            // It goes down along the slot and clears it to its walls.
+            assert!(extent(long, true) > 5.0 && extent(DVec3::Z.cross(long), true) < 0.01, "{deg}° {}: entry {} × {}", f.name, extent(long, true), extent(DVec3::Z.cross(long), true));
+            let cut = [extent(long, false), extent(DVec3::Z.cross(long), false)];
+            let want = [f.dimensions.primary, f.dimensions.secondary].map(|v| v - 2.0 * r);
+            assert!((cut[0] - want[0]).abs() < 0.05 && (cut[1] - want[1]).abs() < 0.05, "{deg}° {}: {cut:?} for {want:?}", f.name);
+        }
+    }
+}

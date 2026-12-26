@@ -436,6 +436,36 @@ pub fn plane_extents_and_perimeter(poly: &[DVec3], normal: DVec3) -> Option<(f64
     Some((u_max - u_min, v_max - v_min, peri))
 }
 
+/// The narrowest rectangle round a plane outline, however it lies:
+/// (unit direction of its length, length, width).
+pub fn narrowest_rectangle(poly: &[DVec3], normal: DVec3) -> Option<(DVec3, f64, f64)> {
+    let n = normal.normalize_or_zero();
+    if poly.len() < 3 || n.length_squared() < 1e-12 {
+        return None;
+    }
+    let extent = |d: DVec3| {
+        let (lo, hi) = poly.iter().map(|p| (*p - poly[0]).dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), t| (a.min(t), b.max(t)));
+        hi - lo
+    };
+    let mut best: Option<(DVec3, f64, f64)> = None;
+    // It lies along one of the outline's edges.
+    for w in poly.windows(2) {
+        let e = w[1] - w[0];
+        let d = (e - n * e.dot(n)).normalize_or_zero();
+        if d.length_squared() < 0.5 || e.length() < 1e-6 {
+            continue;
+        }
+        let side = n.cross(d);
+        let (along, across) = (extent(d), extent(side));
+        let r = if along >= across { (d, along, across) } else { (side, across, along) };
+        // Noticeably narrower only: of equal ones the first.
+        if best.is_none_or(|b| r.2 < b.2 - 1e-6) {
+            best = Some(r);
+        }
+    }
+    best
+}
+
 /// Fit a circle to a closed polyline; returns (center, radius) when residuals are small.
 pub fn fit_circle_polyline(poly: &[DVec3], relative_tol: f64) -> Option<(DVec3, f64)> {
     if poly.len() < 4 {

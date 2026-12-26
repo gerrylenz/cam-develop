@@ -9,7 +9,7 @@ use crate::cad::topology_query::face_wire_polylines;
 use crate::cam::feature::CamFeature;
 use crate::cam::feature_recognition::graph::FaceGraph;
 use crate::cam::feature_recognition::wire_poly::{
-    DEFAULT_CHORD_TOL_MM, plane_extents_and_perimeter,
+    DEFAULT_CHORD_TOL_MM, narrowest_rectangle,
 };
 use crate::geometry::bounding_box::Aabb;
 use crate::scene::object_id::{FaceId, FeatureId, IdGenerator};
@@ -107,9 +107,10 @@ fn slot_from_floor(
         return None;
     }
 
+    // Measured along the slot itself: it may lie at any angle on the table.
+    let rect = narrowest_rectangle(&outer, approach);
     let (mut length, mut width, dims_from_wire) =
-        if let Some((a, b, _)) = plane_extents_and_perimeter(&outer, approach) {
-            let (l, w) = if a >= b { (a, b) } else { (b, a) };
+        if let Some((_, l, w)) = rect {
             (l, w, true)
         } else if near_horizontal {
             let (l, w) = lateral_extents(bb, up);
@@ -140,8 +141,8 @@ fn slot_from_floor(
         return None;
     }
     // Thin rings around holes.
-    let rect = length * width;
-    if rect > 1e-6 && area / rect < 0.2 {
+    let box_area = length * width;
+    if box_area > 1e-6 && area / box_area < 0.2 {
         return None;
     }
 
@@ -159,7 +160,14 @@ fn slot_from_floor(
         return None;
     }
 
-    let length_dir = major_lateral_axis(bb, approach);
+    // Along a world axis as that axis itself, on its positive side.
+    let length_dir = match rect {
+        Some((d, _, _)) => {
+            let near = major_lateral_axis(bb, approach);
+            if d.dot(near).abs() > 1.0 - 1e-9 { near } else { d * d.dot(near).signum() }
+        }
+        None => major_lateral_axis(bb, approach),
+    };
     let mut face_ids: Vec<FaceId> = vec![face.id];
     face_ids.extend(end_cyls.iter().map(|c| c.id));
 

@@ -1184,6 +1184,38 @@ pub fn generate_with_rest_ex(
     generate_with_rest_ex_mode(job, id, rest, hf_mode, PocketPathMode::Auto)
 }
 
+/// Nutfräsen runs along the frame's X: `frame` turned about its Z until X is
+/// the slot's length, centred in the slot. The frame of the job itself
+/// ([`cut_frame_for_job`]) stays along the table, as the material fields do.
+pub(crate) fn slot_frame(job: &ToolpathJobSpec, frame: CutFrame) -> CutFrame {
+    if job.operation_kind != OperationKind::SlotMilling {
+        return frame;
+    }
+    let poly = &job.feature.boundary_polyline;
+    let flat = |d: DVec3| (d - frame.z * d.dot(frame.z)).normalize_or_zero();
+    let along = match crate::cam::feature_recognition::wire_poly::narrowest_rectangle(poly, frame.z) {
+        Some((d, l, w)) if l > w + 1e-6 => flat(d),
+        Some(_) => return frame,
+        // Without an outline: the length direction a slot is recognised with.
+        None if job.feature.orientation.normalize_or_zero().dot(frame.z).abs() < 0.1 => flat(job.feature.orientation),
+        None => return frame,
+    };
+    let (cx, cy) = (along.dot(frame.x), along.dot(frame.y));
+    if along.length_squared() < 0.5 || cx.abs() > 1.0 - 1e-12 {
+        return frame;
+    }
+    let x = if cx > 1e-9 || (cx.abs() <= 1e-9 && cy > 0.0) { along } else { -along };
+    let mut f = CutFrame { origin: frame.origin, x, y: frame.z.cross(x), z: frame.z };
+    if poly.len() >= 3 {
+        let mid = |d: DVec3| {
+            let (lo, hi) = poly.iter().map(|p| (*p - frame.origin).dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), t| (a.min(t), b.max(t)));
+            0.5 * (lo + hi)
+        };
+        f.origin = frame.origin + f.x * mid(f.x) + f.y * mid(f.y);
+    }
+    f
+}
+
 /// Paths start at the WCS: the zigzag strategies (Planfräsen, Stock-Räumen in
 /// rows) begin at their region's local −X/−Y corner, so the frame is mirrored
 /// until the corner nearest the work zero is that corner. Rows are cut both
@@ -1238,7 +1270,7 @@ fn generate_with_rest_ex_mode(
         prepared = None;
         job
     };
-    let frame = wcs_start_frame(job, cut_frame_for_job(job));
+    let frame = slot_frame(job, wcs_start_frame(job, cut_frame_for_job(job)));
     let mut b = PathBuilder::new(job, frame);
     let name = format!(
         "{} · {}",

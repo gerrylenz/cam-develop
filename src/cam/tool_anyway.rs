@@ -143,6 +143,7 @@ pub fn zone(job: &ToolpathJobSpec) -> Option<AnywayZone> {
     let cut = job.tool_anyway?;
     let frame = crate::cam::toolpath_gen::cut_frame_for_job(job);
     let r = 0.5 * job.tool.diameter;
+    let frame = crate::cam::toolpath_gen::slot_frame(job, frame);
     let (rings, overhang) = if job.operation_kind == OperationKind::SlotMilling {
         let (hx, hy) = crate::cam::toolpath_gen::half_extents(job, &frame);
         let at = |x: f64, y: f64| frame.world(DVec3::new(x, y, 0.0));
