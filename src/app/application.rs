@@ -43,6 +43,8 @@ pub struct CamApplication {
     paths_run: Option<crate::app::plan_progress::PathsRun>,
     /// `--record-demo`: plays the workflow and writes frames.
     recorder: Option<crate::app::demo_recorder::DemoRecorder>,
+    /// Started with a position or operations to show (screenshots).
+    automation: bool,
     /// A recording ran in this process: settings are not saved.
     recording: bool,
     gpu: Option<CadGpuRenderer>,
@@ -116,6 +118,7 @@ impl CamApplication {
             plan_run: None,
             paths_run: None,
             recorder: None,
+            automation: false,
             recording: false,
             importing: false,
             pending_open: None,
@@ -325,6 +328,7 @@ impl CamApplication {
 
     /// Seek playback progress after `--auto-plan` prepares the feature view (0=start, 1=end).
     pub fn set_seek_playback_after_plan(&mut self, progress: Option<f64>) {
+        self.automation |= progress.is_some();
         self.seek_playback_after_plan = progress.map(|p| p.clamp(0.0, 1.0));
     }
 
@@ -340,6 +344,7 @@ impl CamApplication {
 
     /// Phase 10.5: queue 1-based operation indices to select via GUI callback after plan/demo.
     pub fn queue_select_ops(&mut self, indices: Vec<usize>) {
+        self.automation |= !indices.is_empty();
         self.pending_select_ops = indices;
     }
 
@@ -2263,11 +2268,16 @@ impl CamApplication {
             .as_secs_f64()
             .clamp(0.0, 0.1);
         self.last_playback_instant = now;
-        self.state.cam.tick_playback(dt);
+        // Screenshots and recordings take the material at once.
+        self.state.cam.background_rest = !self.recording && !self.automation;
+        // The cutter waits for the material it starts from.
+        if !self.state.cam.rest_is_behind() {
+            self.state.cam.tick_playback(dt);
+        }
         if std::mem::take(&mut self.state.cam.playback.reached_end) {
             self.state.play_next_operation();
         }
-        if self.state.cam.playback.playing {
+        if self.state.cam.playback.playing && !self.state.cam.rest_is_behind() {
             let p = self.state.cam.playback.progress * 100.0;
             self.state.status = format!("Play {p:.0}%");
         }
@@ -2282,8 +2292,12 @@ impl CamApplication {
             }
         }
         // Rest material first: the collision check reads the current field.
+        let behind = self.state.cam.rest_is_behind();
         if self.state.cam.sync_heightfield(&mut self.state.scene) {
             self.state.meshes_dirty = true;
+        }
+        if behind && !self.state.cam.rest_is_behind() && [t!("cam_panel.rebuild"), t!("cam_panel.pause_rebuild")].contains(&self.state.status.as_str()) {
+            self.state.status = t!("commands.pause").into();
         }
         self.state.cam.sync_tool_pose_in(&mut self.state.scene, Some(&self.state.cam_engine));
         // 3+1: the Simulation view turns into the active setup's machine position.

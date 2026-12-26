@@ -457,7 +457,7 @@ impl CamSession {
     pub(super) fn paths_changed(&mut self, scene: &mut Scene) {
         self.heightfield_path_cached = None;
         self.safety_overlay.clear();
-        self.rebuild_heightfield(true);
+        self.follow_playback(true);
         if self.show_remaining_mesh {
             let _ = self.push_remaining_mesh(scene);
         }

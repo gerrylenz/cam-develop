@@ -269,6 +269,7 @@ impl PathsRun {
         state.scene = scene;
         state.document = doc;
         state.meshes_dirty = true;
+        state.cam.warm_rest();
         let ok = r.is_ok();
         if ok {
             // The Setup tab lists the operations with their paths.

@@ -204,7 +204,7 @@ impl CamSession {
         let prog = path.progress_at_point(index);
         self.playback.progress = prog;
         self.playback.playing = false;
-        self.rebuild_heightfield(false);
+        self.follow_playback(false);
         let which = stops.iter().position(|&i| i == index).unwrap_or(0) + 1;
         Some(t!(
             "session.program_stop",
@@ -250,7 +250,7 @@ impl CamSession {
             return None;
         }
         self.playback.reset();
-        self.rebuild_heightfield(false);
+        self.follow_playback(false);
         Some(t!("session.path_start").into())
     }
 
@@ -261,7 +261,7 @@ impl CamSession {
         }
         self.playback.progress = 1.0;
         self.playback.playing = false;
-        self.rebuild_heightfield(false);
+        self.follow_playback(false);
         Some(t!("session.path_end").into())
     }
 
@@ -271,7 +271,7 @@ impl CamSession {
         let last = path.points.len().saturating_sub(1);
         self.playback.progress = prog;
         self.playback.playing = false;
-        self.rebuild_heightfield(false);
+        self.follow_playback(false);
         Some(t!("session.point_jump", kind = kind, index = index, last = last, pct = format!("{:.0}", prog * 100.0)))
     }
 
@@ -314,7 +314,7 @@ impl CamSession {
         let prog = path.progress_at_point(index);
         self.playback.progress = prog;
         self.playback.playing = false;
-        self.rebuild_heightfield(false);
+        self.follow_playback(false);
         let which = changes.iter().position(|&i| i == index).unwrap_or(0) + 1;
         Some(t!(
             "session.tool_change",

@@ -153,7 +153,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                             ui.monospace(t);
                         }
                         let w = (ui.available_width() - 8.0).max(80.0);
-                        if state.cam.playback.playing {
+                        if state.cam.playback.playing && !state.cam.rest_is_behind() {
                             // No interactive slider while playing (egui could write the
                             // pre-tick value back and freeze progress).
                             let p = state.cam.playback.progress as f32;

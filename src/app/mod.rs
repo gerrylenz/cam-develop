@@ -32,6 +32,8 @@ mod fail_closed_tests;
 #[cfg(test)]
 mod one_obstacle_set_tests;
 #[cfg(test)]
+mod rest_follow_tests;
+#[cfg(test)]
 mod commands_tests;
 pub mod state;
 pub mod undo;

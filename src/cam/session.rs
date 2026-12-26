@@ -72,6 +72,7 @@ mod paths;
 mod persist;
 mod plan;
 mod playback;
+mod rest_cache;
 mod rest_plan;
 mod rest_view;
 mod seek_octree;
@@ -847,6 +848,11 @@ pub struct CamSession {
     pub remaining_mesh_gpu_dirty: bool,
     /// Phase 12.1 — Occupancy/mesh display is not yet matching requested seek.
     pub rest_material_stale: bool,
+    /// The rest material follows the playback off the UI thread (set by the
+    /// application; tests and the command line get it at once).
+    pub background_rest: bool,
+    /// Rest material after the paths of the plan, to start from.
+    rest_cache: rest_cache::RestCache,
     /// Deferred seek progress (applied on next flush; avoids treating stale mesh as current).
     pub pending_seek_progress: Option<f64>,
     /// Last profiled Seek / rest rebuild (Phase 12.1 / 12.2).
@@ -1170,6 +1176,8 @@ impl CamSession {
             rest_component_features: Vec::new(),
             last_rest_classify_ms: 0.0,
             rest_material_stale: false,
+            background_rest: false,
+            rest_cache: rest_cache::RestCache::default(),
             pending_seek_progress: None,
             last_seek_profile: None,
             show_stock_wire_reference: true,
@@ -1445,7 +1453,7 @@ impl CamSession {
         if let Some(f) = frame {
             self.heightfield_frame = Some(f);
         }
-        self.rebuild_heightfield(true);
+        self.follow_playback(true);
         if self.show_remaining_mesh {
             let _ = self.push_remaining_mesh(scene);
         }

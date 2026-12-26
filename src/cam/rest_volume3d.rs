@@ -309,6 +309,10 @@ pub fn set_fine_display(fine: bool) {
         std::sync::atomic::Ordering::Relaxed,
     );
 }
+/// The display rays per cell volumes are built with from now on.
+pub fn display_rays_setting() -> usize {
+    DISPLAY_RAYS_PER_CELL.load(std::sync::atomic::Ordering::Relaxed)
+}
 /// M44: cap on display rays (memory / mesh size); `k` shrinks (odd) to fit.
 pub const DEXEL_MAX_RAYS: usize = 1_500_000;
 
@@ -723,6 +727,18 @@ impl RestVolume3D {
             }
         }
         out
+    }
+
+    /// The same material as a volume of its own: whoever noted the revision
+    /// of an earlier one sees another (as after a rebuild from the stock).
+    pub fn with_new_revision(&self) -> Self {
+        Self { occupancy_revision: fresh_occupancy_revision(), ..self.clone() }
+    }
+
+    /// Memory of the volume, roughly (cells and display rays).
+    pub fn memory_estimate_bytes(&self) -> usize {
+        // A ray: its list, one or two intervals on the heap, its top.
+        self.occupied.len() + self.dexels.len() * 72
     }
 
     /// Display rays per cell and axis.

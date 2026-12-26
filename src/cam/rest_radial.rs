@@ -185,10 +185,16 @@ impl RadialRest {
         let (nphi, dphi, top) = (grid.nphi, grid.dphi(), self.top);
         let (pu, pp) = grid.patches();
         let marks: std::sync::Mutex<&mut [bool]> = std::sync::Mutex::new(touched);
+        // The threads below do not carry the flag of this one.
+        let stop = crate::cam::cancel::token();
+        let stopped = || stop.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
         let cut = |i0: usize, rows: &mut [f32]| {
             let mut mine = vec![false; pu * pp];
             let n = rows.len() / nphi;
             for p in &places {
+                if stopped() {
+                    return;
+                }
                 // Nothing of the body lies within the stock beyond this
                 // height over the tip: its reach there.
                 let h = top - p.rho * turn(p.dir, p.phi).cos();
@@ -259,6 +265,7 @@ impl RadialRest {
         } else {
             in_rows(&mut self.rho, nphi, cut);
         }
+        crate::cam::cancel::check();
     }
 
     /// The tool's places on the feed moves of that stretch.

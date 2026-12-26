@@ -213,6 +213,11 @@ pub fn run(id: &str, state: &mut AppState, ctx: &mut CommandCtx) -> Dispatch {
         state.status = t!("commands.not_available", label = cmd.label(), why = why);
         return Dispatch::Refused(why);
     }
+    // Checks and the export work on the material at the playback position,
+    // not on one still being carved.
+    if ["check.", "export.", "plan.validate"].iter().any(|p| id.starts_with(p)) {
+        state.cam.settle_rest(&mut state.scene);
+    }
     // Not in the undo history: the history itself, files (a loaded project
     // starts anew), and what only shows something.
     const PLAIN: [&str; 9] = ["edit.", "file.", "export.", "sim.", "view.", "zoom.", "show.", "display.", "tess."];
@@ -658,7 +663,7 @@ fn r_export_program_setup(s: &mut AppState, ctx: &mut CommandCtx) {
 /// up, it is skipped while playing).
 pub(crate) fn pause_playback(s: &mut AppState) {
     s.cam.playback.playing = false;
-    s.cam.rebuild_heightfield(false);
+    s.cam.follow_playback(false);
     refresh_after_jump(s);
     s.status = t!("commands.pause").into();
 }

@@ -3,6 +3,12 @@
 use super::*;
 
 impl CamSession {
+    #[cfg(test)]
+    /// Volume of the all-round display and the progress it is cut to.
+    pub fn radial_volume(&self) -> Option<(f64, f64)> {
+        self.radial.as_ref().map(|v| (v.rest.volume(), v.progress))
+    }
+
     /// Whether the rest material can be shown all round the rotary axis: the
     /// paths cut so far (the active one last) are all 4-axis simultaneous
     /// about one axis.
@@ -90,9 +96,17 @@ impl CamSession {
         };
         if done != v.done || content != v.active || progress + 1e-12 < v.progress {
             if done != v.done {
+                let keys = self.rest_keys(before);
+                let kept = self.rest_cache.round_best(&keys, &v.rest.grid);
                 // On from the path before when it is the last one cut.
                 let next = v.active != 0 && done.len() == v.done.len() + 1 && done.starts_with(&v.done) && done.last() == Some(&v.active);
-                if next {
+                if let Some((n, rest)) = kept.filter(|k| k.0 == before.len() || !next) {
+                    v.rest = (*rest).clone();
+                    for t in &before[n..] {
+                        v.rest.carve(&self.toolpaths[t], 0.0, 1.0, self.radial_tool(*t), &mut v.touched);
+                    }
+                    v.touched.fill(true);
+                } else if next {
                     let last = before[before.len() - 1];
                     v.rest.carve(&self.toolpaths[&last], v.progress, 1.0, self.radial_tool(last), &mut v.touched);
                 } else {
@@ -110,6 +124,15 @@ impl CamSession {
             }
             v.active = content;
             v.progress = 0.0;
+        }
+        // Made in the background up to here.
+        if !keep && progress > v.progress {
+            let keys = self.rest_keys(&ids);
+            if let Some(rest) = self.rest_cache.round_at(&keys, progress, &v.rest.grid) {
+                v.rest = (*rest).clone();
+                v.touched.fill(true);
+                v.progress = progress;
+            }
         }
         if progress > v.progress {
             v.rest.carve(&self.toolpaths[&active], v.progress, progress, self.radial_tool(active), &mut v.touched);
@@ -193,6 +216,9 @@ impl CamSession {
             self.clear_remaining_mesh(scene);
             return false;
         }
+        if let Some(changed) = self.frame_rest(scene) {
+            return changed;
+        }
         if !self.show_remaining_mesh
             && !self.show_heightfield_wire
             && !self.show_occupancy
@@ -221,6 +247,10 @@ impl CamSession {
             || self.heightfield_path_cached != self.active_toolpath
             || self.heightfield_cumulative_cached != self.playback_cumulative;
         if needs_rebuild {
+            if self.background_rest && self.active_toolpath.is_some() {
+                self.follow_playback(false);
+                return self.frame_rest(scene).unwrap_or(false);
+            }
             self.rebuild_heightfield(false);
             if self.show_remaining_mesh {
                 return self.push_remaining_mesh(scene);
@@ -500,6 +530,7 @@ impl CamSession {
     }
 
     pub fn rebuild_heightfield(&mut self, force_new_grid: bool) {
+        self.rest_caught_up();
         let Some(stock) = self.stock.clone() else {
             self.heightfield = None;
             self.rest3d = None;
@@ -508,6 +539,7 @@ impl CamSession {
             self.invalidate_octree();
             return;
         };
+        self.bind_rest_cache();
         let progress = self.playback.progress.clamp(0.0, 1.0);
         let active = self.active_toolpath;
         let step = (stock.size().x / self.heightfield_resolution as f64).max(0.2);
@@ -528,7 +560,15 @@ impl CamSession {
                 .unwrap_or(0);
             let mut built: Option<HeightField> = None;
             let mut kept: Vec<HeightField> = Vec::new();
-            for (i, tid) in self.toolpath_playback_order[..=end_idx].iter().enumerate() {
+            // On from the field after the paths before, when it is kept.
+            let ids = self.toolpath_playback_order[..=end_idx].to_vec();
+            let keys = self.rest_keys(&ids);
+            let mut start = 0;
+            if let Some((n, f)) = self.rest_cache.field(&keys[..=end_idx]) {
+                (start, built, kept) = (n, f.built, f.kept);
+                self.heightfield_frame = f.frame;
+            }
+            for (i, tid) in ids.iter().enumerate().skip(start) {
                 let Some(path) = self.toolpaths.get(tid).cloned() else {
                     continue;
                 };
@@ -610,6 +650,10 @@ impl CamSession {
                         hf_carve_ms += t1.elapsed().as_secs_f64() * 1000.0;
                         self.heightfield_frame = None;
                     }
+                }
+                if i < end_idx {
+                    let state = super::rest_cache::FieldState { built: built.clone(), kept: kept.clone(), frame: self.heightfield_frame };
+                    self.rest_cache.keep_field(keys[i + 1], state);
                 }
             }
             self.heightfield = built;
@@ -952,42 +996,12 @@ impl CamSession {
         let max_n = self.rest3d_max_cells_per_axis.max(8);
         let (_, _, _, _planned_cell, capped) =
             StockBox::plan_occupancy_dims(&stock.aabb, self.rest3d_max_cell_mm.max(0.25), max_n);
-        let t_v = Instant::now();
-        let mut vol = RestVolume3D::from_stock_ex(&stock, self.rest3d_max_cell_mm, max_n);
-        let virgin_ms = t_v.elapsed().as_secs_f64() * 1000.0;
+        self.bind_rest_cache();
+        let progress = self.playback.progress.clamp(0.0, 1.0);
+        let (paths, _) = self.rest_paths();
+        let (vol, virgin_ms, carve_ms) = self.carve_rest(&stock, &paths, progress);
         let grid = [vol.nx, vol.ny, vol.nz];
         let actual_cell = [vol.cell_size().x, vol.cell_size().y, vol.cell_size().z];
-
-        let progress = self.playback.progress.clamp(0.0, 1.0);
-        let active = self.active_toolpath;
-        let use_cumulative = self.playback_cumulative
-            && active.is_some()
-            && !self.toolpath_playback_order.is_empty();
-
-        let paths: Vec<ToolpathId> = if use_cumulative {
-            let active_id = active.unwrap();
-            let end_idx = self
-                .toolpath_playback_order
-                .iter()
-                .position(|id| *id == active_id)
-                .unwrap_or(0);
-            self.toolpath_playback_order[..=end_idx].to_vec()
-        } else if let Some(tid) = active {
-            vec![tid]
-        } else {
-            Vec::new()
-        };
-
-        let t_c = Instant::now();
-        for (i, tid) in paths.iter().enumerate() {
-            let prog = if use_cumulative && i + 1 < paths.len() {
-                1.0
-            } else {
-                progress
-            };
-            self.carve_path_into(&mut vol, *tid, prog);
-        }
-        let carve_ms = t_c.elapsed().as_secs_f64() * 1000.0;
         self.rest3d = Some(vol);
         self.invalidate_rest_material_comparison();
         self.last_direct_rest3d_virgin_ms = virgin_ms;
@@ -1003,6 +1017,10 @@ impl CamSession {
     /// Empty Occupancy → empty mesh (no dummy vertices). GPU upload is skipped for
     /// empty buffers. Visibility is suppressed while [`Self::rest_material_stale`].
     pub fn push_remaining_mesh(&mut self, scene: &mut Scene) -> bool {
+        // Behind the playback position: made when it is there.
+        if self.rest_is_behind() {
+            return true;
+        }
         scene.ensure_default_materials();
         let mesh_id = self
             .remaining_mesh_id

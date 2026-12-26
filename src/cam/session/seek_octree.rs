@@ -23,6 +23,10 @@ impl CamSession {
         };
         self.playback.progress = p;
         self.playback.playing = false;
+        if self.background_rest {
+            self.follow_playback(false);
+            return false;
+        }
         let t0 = Instant::now();
         let t_hf = Instant::now();
         self.rebuild_heightfield(false);

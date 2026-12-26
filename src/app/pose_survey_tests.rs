@@ -3519,7 +3519,7 @@ fn baluster_mounted() -> AppState {
 
 /// [`baluster_mounted`] with the stock's allowances at the ends (`z_neg`,
 /// `z_pos` of the round stock).
-fn baluster_mounted_with(z_neg: f64, z_pos: f64) -> AppState {
+pub(super) fn baluster_mounted_with(z_neg: f64, z_pos: f64) -> AppState {
     bar_mounted("testdata/baluster.step", z_neg, z_pos)
 }
 

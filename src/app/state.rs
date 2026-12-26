@@ -766,7 +766,7 @@ impl AppState {
             self.cam.set_only_active_toolpath_visible(&mut self.scene);
         }
         if activated && rebuild {
-            self.cam.rebuild_heightfield(true);
+            self.cam.follow_playback(true);
             if self.cam.show_remaining_mesh {
                 let _ = self.cam.push_remaining_mesh(&mut self.scene);
                 self.meshes_dirty = true;
@@ -877,7 +877,7 @@ impl AppState {
         if let Some(f) = self.cam.toolpath_cut_frame(tid) {
             self.cam.heightfield_frame = Some(f);
         }
-        self.cam.rebuild_heightfield(true);
+        self.cam.follow_playback(true);
         if self.cam.show_remaining_mesh {
             let _ = self.cam.push_remaining_mesh(&mut self.scene);
             self.meshes_dirty = true;

@@ -275,7 +275,7 @@ impl CamSession {
         self.occupancy_resolution = v.occupancy_resolution.clamp(8, 32);
         self.octree_max_depth = v.octree_max_depth.clamp(2, 7);
 
-        self.rebuild_heightfield(true);
+        self.follow_playback(true);
         if self.show_remaining_mesh {
             let _ = self.push_remaining_mesh(scene);
         }

@@ -93,7 +93,7 @@ impl CamSession {
     pub fn set_rest_fine_display(&mut self, scene: &mut Scene, fine: bool) -> bool {
         self.rest_fine_display = fine;
         crate::cam::rest_volume3d::set_fine_display(fine);
-        self.rebuild_heightfield(true);
+        self.follow_playback(true);
         self.show_remaining_mesh && self.push_remaining_mesh(scene)
     }
 
@@ -101,7 +101,7 @@ impl CamSession {
     pub fn set_remaining_visible(&mut self, scene: &mut Scene, vis: bool) -> bool {
         self.show_remaining_mesh = vis;
         if vis {
-            self.rebuild_heightfield(false);
+            self.follow_playback(false);
             return self.push_remaining_mesh(scene);
         }
         if let Some(oid) = self.remaining_object_id() {
