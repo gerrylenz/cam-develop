@@ -117,7 +117,7 @@ fn plan_key(s: &CamEngineSnapshot) -> u64 {
             op.remove(k);
         }
     }
-    hash(&format!("{ops}|{}|{}|{}|{}|{}", json(&s.setups), json(&s.wcs), json(&s.operation_order), s.manual_order, s.part_by_part))
+    hash(&format!("{ops}|{}|{}|{}|{}|{}|{}", json(&s.setups), json(&s.wcs), json(&s.operation_order), s.manual_order, s.part_by_part, s.zero_per_block))
 }
 
 impl AppState {

@@ -111,8 +111,15 @@ This page lists every limitation the code shows.
   - only STEP files with closed solids, no reliefs from STL
   - added parts stand as in their files and are turned about Z only; only the
     one loaded first keeps a side you laid it on
-  - all parts share one stock, one zero and one NC program. A block of its own
-    per part is not possible
+  - all parts share one NC program. With "One block per part" in the stock
+    window the same allowance applies to all blocks. Parts that lie in one
+    another seen from above come from one block
+  - own zero points per block: six at most (G54 to G59) over all blocks and
+    setup directions, not with a position of the rotary axis. With several
+    setups they apply in the first one only; after it there is one common zero
+    point again
+  - the checks take the blocks as they are drawn. If they stand closer together
+    on the machine, the tool can hit the neighbour
   - an auto plan for one part only works when milling on the table, not on the
     rotary axis and not for plasma cutting
   - with "part by part" the program does not check whether a part already cut

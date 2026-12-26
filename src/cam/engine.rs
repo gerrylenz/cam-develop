@@ -56,6 +56,9 @@ pub struct CamEngine {
     /// Several parts: one after the other, else by tool over all of them.
     #[serde(default)]
     pub part_by_part: bool,
+    /// Raw blocks of their own: each with its own zero (G54, G55 …).
+    #[serde(default)]
+    pub zero_per_block: bool,
     /// Faces selected for manual feature definition.
     #[serde(default)]
     pub selected_face_ids: Vec<FaceId>,
@@ -201,6 +204,7 @@ impl CamEngine {
         self.operation_order = snap.operation_order;
         self.manual_order = snap.manual_order;
         self.part_by_part = snap.part_by_part;
+        self.zero_per_block = snap.zero_per_block;
         self.last_report = snap.last_report;
         self.bump_ids_from_state();
     }
@@ -217,6 +221,7 @@ impl CamEngine {
             operation_order: self.operation_order.clone(),
             manual_order: self.manual_order,
             part_by_part: self.part_by_part,
+            zero_per_block: self.zero_per_block,
             last_report: self.last_report.clone(),
         }
     }
@@ -1045,7 +1050,7 @@ impl CamEngine {
                     continue;
                 }
                 let depth = stock
-                    .map(|s| crate::cam::toolpath_gen::side_facing::stock_height(s, feat.position, axis))
+                    .map(|s| crate::cam::toolpath_gen::side_facing::stock_height(s.of_body(feat.body_id), feat.position, axis))
                     .unwrap_or(0.0);
                 let Some(tool) = crate::cam::toolpath_gen::rough3d::pick_tool(&mills, depth) else {
                     let name = self.feature(fid).map(|f| f.name.clone()).unwrap_or_default();
@@ -1055,7 +1060,7 @@ impl CamEngine {
                 // The flank must not run into the part beyond the face plane.
                 let outermost = self.feature(fid).is_some_and(|f| {
                     let n = f.orientation - axis * f.orientation.dot(axis);
-                    face_is_outermost_with_stock(f, n, &self.features, stock.map(|s| &s.aabb))
+                    face_is_outermost_with_stock(f, n, &self.features, stock.map(|s| &s.of_body(f.body_id).aabb))
                 });
                 let oid = self.add_operation(fid, strategy, Some(tool.id), setup);
                 if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
@@ -1993,6 +1998,8 @@ impl CamEngine {
                     continue;
                 }
             }
+            // Each part from its own raw block: only that one is worked on.
+            let stock = stock.map(|s| s.of_body(feature.body_id));
             let Some(mut job) = self.job_for_op(op, feature, tool, stock, body_brep) else {
                 continue;
             };
@@ -2803,6 +2810,8 @@ pub struct CamEngineSnapshot {
     pub manual_order: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub part_by_part: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub zero_per_block: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_report: Option<RecognitionReportSnapshot>,
 }

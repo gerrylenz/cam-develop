@@ -206,6 +206,9 @@ anlegen.
     (Rechtsklick auf das Teil im Browser).
   - Die Reihenfolge geht nach Werkzeug über alle Teile (wenige
     Werkzeugwechsel) oder Teil für Teil.
+  - Die Teile kommen aus einer gemeinsamen Platte oder aus einzelnen
+    Rohblöcken mit Luft dazwischen. Jeder Block bekommt seine eigenen
+    Spannbacken und auf Wunsch seinen eigenen Nullpunkt (G54, G55 …).
 - **Teil ausrichten:** „Seite auf Tisch“ legt eine Fläche nach unten,
   außerdem ±90° um Z drehen oder ins Futter der 4. Achse spannen. Erkennt das
   Programm beim Import eine Welle und steht ein Futter auf dem Tisch, fragt

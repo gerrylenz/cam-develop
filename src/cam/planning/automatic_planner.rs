@@ -587,7 +587,7 @@ pub(crate) fn pocket_wall_depth(feature: &CamFeature, approach: DVec3, stock: Op
                     .dot(n)
                 })
                 .fold(f64::INFINITY, f64::min);
-            d.max(s.extent_along(n) - floor)
+            d.max(s.of_body(feature.body_id).extent_along(n) - floor)
         }
         _ => d,
     }
@@ -1671,9 +1671,9 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
     // with radius + safety distance (Dc). Cached per pocket and tool.
     let outside_cache: std::cell::RefCell<std::collections::HashMap<(FeatureId, ToolId), bool>> =
         Default::default();
-    let (brep_map, stock_aabb) = (input.body_brep, input.stock.map(|s| s.aabb));
+    let (brep_map, whole_stock) = (input.body_brep, input.stock);
     let outside = |f: &CamFeature, t: &CuttingToolSpec| -> bool {
-        let (Some(map), Some(bb)) = (brep_map, stock_aabb) else {
+        let (Some(map), Some(bb)) = (brep_map, whole_stock.map(|s| s.of_body(f.body_id).aabb)) else {
             return false;
         };
         let Some(path) = map.get(&f.body_id) else {
@@ -2564,7 +2564,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             if let Some(stock) = input.stock {
                 let approach_n = cut_approach.normalize_or_zero();
                 let face_h = feat.position.dot(approach_n);
-                let stock_hi = crate::cam::validation::aabb_max_along(&stock.aabb, approach_n);
+                let stock_hi = crate::cam::validation::aabb_max_along(&stock.of_body(feat.body_id).aabb, approach_n);
                 let overhang = stock_hi - face_h;
                 // A chosen clearing tile plans the clearing and nothing else; the
                 // facing pass is added on request (operation window).

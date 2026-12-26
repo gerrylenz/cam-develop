@@ -878,6 +878,27 @@ Teil, zum Beispiel `halter_anordnung1.step`. Beim nächsten Hinzufügen
 aktualisiert es diese Datei. Hast du das Projekt gespeichert oder das Programm
 neu gestartet, legt es eine neue an.
 
+**Jedes Teil aus einem eigenen Rohblock:** Liegen auf dem Tisch einzelne Blöcke
+statt einer Platte, stelle das im Rohteil-Fenster (Schritt 2) ein.
+
+1. Wähle bei „Teile“ **Ein Block je Teil**. Jedes Teil bekommt einen Block mit
+   dem eingestellten Aufmaß. Unten im Fenster stehen die Maße aller Blöcke.
+   Überschneiden sich zwei Blöcke, lege die Teile mit **Anordnen** weiter
+   auseinander.
+2. Lass **Eigener Nullpunkt je Block** eingeschaltet, wenn du jeden Block
+   einzeln antastest. Der erste Block hat dann G54, der zweite G55 und so
+   weiter. Setze den Nullpunkt wie gewohnt einmal, zum Beispiel auf eine Ecke:
+   Er gilt an derselben Stelle jedes Blocks. Im Browser und am Anfang des
+   NC-Programms steht, welcher Nullpunkt zu welchem Teil gehört.
+   Ohne den Haken zählen alle Teile von einem gemeinsamen Nullpunkt aus.
+3. Die Spannbacken kommen an jeden Block, links und rechts. Steht dort der
+   Nachbar im Weg, kommen sie vorn und hinten hin. Ist auch da kein Platz,
+   meldet das Programm, wie viel Abstand nötig ist.
+
+Stelle die Blöcke auf der Maschine so auf, wie sie in der Ansicht stehen, oder
+weiter auseinander, nie enger: Die Kollisionsprüfung rechnet mit dem
+gezeichneten Abstand.
+
 **Ein Teil wieder entfernen:** Klicke im Browser unter „Modell“ mit der rechten
 Maustaste auf das Teil und wähle **Dieses Teil entfernen…**. Die anderen bleiben
 liegen; Rohteil und Plan legst du danach neu an. **Alle Teile löschen…**

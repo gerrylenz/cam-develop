@@ -184,7 +184,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                             MotionType::Feed => "Feed",
                             MotionType::Rapid => "Rapid",
                         };
-                        let p = state.cam.shown_tool_position(pose.position);
+                        let mut p = state.cam.shown_tool_position(pose.position);
+                        // As the program counts: from the zero of its raw block.
+                        let own = state.cam.active_toolpath.filter(|_| state.cam.show_wcs).and_then(|id| crate::app::commands::block_zero_of_path(state, id).ok().flatten());
+                        if let Some(z) = own {
+                            p += state.cam.wcs_origin - z.frame.origin;
+                        }
                         let mut line = format!("{mode:<5} X {:>8.2}  Y {:>8.2}  Z {:>7.2}", p.x, p.y, p.z);
                         if let Some(f) = pose.feed_rate {
                             line.push_str(&format!("  F {f:.0}"));

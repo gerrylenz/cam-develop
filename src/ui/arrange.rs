@@ -78,6 +78,9 @@ pub struct ArrangeWindow {
     /// The area the pieces lie on (none: the machine's table).
     area: Option<DVec2>,
     gap: f64,
+    /// How much wider than its part a raw block is (blocks of their own):
+    /// new places are that much further apart.
+    block: f64,
     job: Option<Job>,
     message: Option<String>,
     /// What the top view shows; stays while a piece is dragged.
@@ -112,6 +115,7 @@ impl Default for ArrangeWindow {
             drag: None,
             area: None,
             gap: 15.0,
+            block: 0.0,
             job: None,
             message: None,
             view: (DVec2::ZERO, DVec2::ONE),
@@ -248,6 +252,11 @@ impl ArrangeWindow {
         self.gap + 2.0 * HULL_SLACK_MM
     }
 
+    /// Distance new places keep: raw blocks of their own stand free as well.
+    fn apart(&self) -> f64 {
+        self.clear() + self.block
+    }
+
     /// Per piece: beyond the area, or too close to another one.
     fn in_conflict(&self, area: DVec2) -> Vec<bool> {
         let hulls: Vec<Vec<DVec2>> = self.pieces.iter().map(|p| self.hull(p)).collect();
@@ -280,7 +289,7 @@ impl ArrangeWindow {
                 (hi - lo) * 0.5
             };
             let boxes: Vec<(DVec2, DVec2)> = self.pieces.iter().map(|p| bounds(self.hull(p).into_iter())).collect();
-            let clear = self.clear();
+            let clear = self.apart();
             // Beside or behind a piece, or at the edge of the area.
             let starts = |k: usize| std::iter::once(HULL_SLACK_MM).chain(boxes.iter().map(move |b| b.1[k] + clear)).collect::<Vec<f64>>();
             let (xs, mut ys) = (starts(0), starts(1));
@@ -312,7 +321,7 @@ impl ArrangeWindow {
         let parts: Vec<NestPart> =
             self.rows.iter().enumerate().map(|(i, r)| NestPart { rings: vec![r.part.hull.iter().map(|p| DVec2::from(*p)).collect()], count: self.count(i) }).collect();
         let sheet = SheetSettings { width: area.x, height: area.y, margin: HULL_SLACK_MM, step_deg: 90.0, share: false };
-        let clear = self.clear();
+        let clear = self.apart();
         self.message = None;
         self.job = Some(Job::Nest(spawn(ctx, move |tx, _| {
             let _ = tx.send(nest::nest(&parts, &sheet, clear));
@@ -621,6 +630,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     let table = DVec2::new(table[0], table[1]);
     let area = state.arrange.area.unwrap_or(table);
     let model = state.arranged_model();
+    state.arrange.block = state.block_over_part();
     if let Some(path) = state.arrange.poll(area) {
         // Another model came in the meantime: that one stays.
         if importing || state.arrange.model != model {

@@ -14,6 +14,8 @@ use eframe::egui;
 pub struct StockDialog {
     pub spec: StockSpec,
     pub part: Aabb,
+    /// How many raw blocks one per part would be (1: no choice to make).
+    pub parts: usize,
     /// Workpiece vertices (world) for the round radius, taken on opening.
     pub verts: Vec<glam::DVec3>,
     /// Workpiece material (all operations take their cutting values from it).
@@ -30,7 +32,11 @@ impl StockDialog {
         if spec.len_x <= 0.0 || spec.len_y <= 0.0 || spec.diameter <= 0.0 || spec.height <= 0.0 {
             spec.prefill_exact(&part, &verts);
         }
-        Self { spec, part, verts, material: state.cam.library_material, error: None }
+        let parts = match state.cam.rotary_mount {
+            Some(_) => 1,
+            None => crate::cam::CamSession::stock_groups(&state.scene).map_or(1, |g| g.len()),
+        };
+        Self { spec, part, parts, verts, material: state.cam.library_material, error: None }
     }
 }
 
@@ -219,6 +225,15 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         material_picker(ui, &mut dlg.material);
         ui.separator();
         let spec = &mut dlg.spec;
+        if dlg.parts > 1 {
+            ui.horizontal(|ui| {
+                ui.label(t!("stock_dialog.parts"));
+                ui.selectable_value(&mut spec.per_part, false, t!("stock_dialog.one_plate"));
+                ui.selectable_value(&mut spec.per_part, true, t!("stock_dialog.block_each")).on_hover_text(t!("stock_dialog.block_each_hint"));
+                ui.add_enabled(spec.per_part, egui::Checkbox::new(&mut spec.own_zero, t!("stock_dialog.own_zero")))
+                    .on_hover_text(t!("stock_dialog.own_zero_hint"));
+            });
+        }
         ui.horizontal(|ui| {
             ui.label(t!("stock_dialog.form"));
             ui.selectable_value(&mut spec.form, StockForm::Rect, t!("stock_dialog.rect"));
@@ -277,7 +292,18 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             );
         }
         // Preview of the result (same rule as „Anlegen“).
-        match spec.build_ex(&dlg.part, &dlg.verts, clamped) {
+        let made = if dlg.parts > 1 && spec.per_part {
+            state.cam.blocks_from_spec(&state.scene, spec)
+        } else {
+            spec.build_ex(&dlg.part, &dlg.verts, clamped)
+        };
+        match made {
+            Ok(st) if st.blocks().is_some() => {
+                for b in st.blocks().unwrap_or_default() {
+                    let (z, name) = (b.stock.size(), crate::app::commands::block_name(state, b));
+                    ui.label(t!("stock_dialog.result_block", name = name, x = format!("{:.2}", z.x), y = format!("{:.2}", z.y), z = format!("{:.2}", z.z)));
+                }
+            }
             Ok(st) => {
                 let z = st.size();
                 let txt = match st.shape {

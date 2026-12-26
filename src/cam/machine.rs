@@ -90,6 +90,57 @@ pub fn fixture_aabbs(stock: &StockBox) -> [(Aabb, &'static str); 2] {
     [(left, t!("machine.jaw_neg_x")), (right, t!("machine.jaw_pos_x"))]
 }
 
+/// Which side of its block a jaw stands on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct JawSide {
+    pub name: &'static str,
+    /// At ±Y, else at ±X.
+    pub along_y: bool,
+    /// On the minus side.
+    pub neg: bool,
+}
+
+fn swap_xy(b: &Aabb) -> Aabb {
+    Aabb { min: dvec3(b.min.y, b.min.x, b.min.z), max: dvec3(b.max.y, b.max.x, b.max.z) }
+}
+
+/// The two jaws of one block, at ±X or ±Y.
+fn jaw_pair(stock: &StockBox, along_y: bool) -> [(Aabb, JawSide); 2] {
+    if !along_y {
+        let [(a, an), (b, bn)] = fixture_aabbs(stock);
+        return [(a, JawSide { name: an, along_y, neg: true }), (b, JawSide { name: bn, along_y, neg: false })];
+    }
+    let [(a, _), (b, _)] = fixture_aabbs(&StockBox::from_aabb(swap_xy(&stock.aabb), 0.0));
+    [
+        (swap_xy(&a), JawSide { name: t!("machine.jaw_neg_y"), along_y, neg: true }),
+        (swap_xy(&b), JawSide { name: t!("machine.jaw_pos_y"), along_y, neg: false }),
+    ]
+}
+
+/// The jaws of a stock: two on ±X, or two for each raw block — on ±X, where
+/// a neighbour stands in the way on ±Y. `Err`: no room on either side.
+pub fn stock_jaws(stock: &StockBox) -> Result<Vec<(Aabb, JawSide)>, String> {
+    let Some(blocks) = stock.blocks() else { return Ok(jaw_pair(stock, false).to_vec()) };
+    let meet = |a: &Aabb, b: &Aabb| (a.max.min(b.max) - a.min.max(b.min)).min_element() > 1e-6;
+    let mut out: Vec<(Aabb, JawSide)> = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        let free = |pair: &[(Aabb, JawSide); 2]| {
+            pair.iter().all(|(j, _)| {
+                !out.iter().any(|(o, _)| meet(j, o)) && !blocks.iter().enumerate().any(|(k, n)| k != i && meet(j, &n.stock.aabb))
+            })
+        };
+        let pair = [false, true].into_iter().map(|y| jaw_pair(&b.stock, y)).find(free).ok_or_else(|| {
+            let need = |y: bool| {
+                let s = jaw_pair(&b.stock, y)[0].0.size();
+                if y { s.y } else { s.x }
+            };
+            t!("machine.no_room_for_jaws", n = i + 1, need = format!("{:.0}", (2.0 * need(false).min(need(true))).ceil()))
+        })?;
+        out.extend(pair);
+    }
+    Ok(out)
+}
+
 /// The table model (2026-12-21): `own`, a file name in the `fixtures`
 /// folder of the data folder, else `tisch.step` there. Never from elsewhere;
 /// `None` when it is not there (the table is then drawn as a plain plate).
@@ -184,7 +235,7 @@ pub fn jaw_mesh_template() -> Option<RenderMeshData> {
 /// The jaw `mesh` (model frame) fitted into the jaw box `bb`, its contact
 /// face against the stock: `toward_neg_x` for the jaw on −X (mirrored, the
 /// contact face at `bb.max.x`).
-pub fn fit_jaw_mesh(mesh: &mut RenderMeshData, bb: &Aabb, toward_neg_x: bool) {
+fn fit_jaw_mesh(mesh: &mut RenderMeshData, bb: &Aabb, toward_neg_x: bool) {
     let s = bb.size();
     let k = dvec3(s.x / JAW_W, s.y / JAW_L, s.z / JAW_H);
     for v in &mut mesh.vertices {
@@ -201,6 +252,21 @@ pub fn fit_jaw_mesh(mesh: &mut RenderMeshData, bb: &Aabb, toward_neg_x: bool) {
         for t in mesh.indices.chunks_mut(3) {
             t.swap(1, 2);
         }
+    }
+}
+
+/// The jaw model fitted into `bb` on its side of the block.
+pub fn fit_jaw_mesh_at(mesh: &mut RenderMeshData, bb: &Aabb, side: JawSide) {
+    if !side.along_y {
+        return fit_jaw_mesh(mesh, bb, side.neg);
+    }
+    fit_jaw_mesh(mesh, &swap_xy(bb), side.neg);
+    for v in mesh.vertices.iter_mut().chain(mesh.normals.iter_mut()) {
+        *v = dvec3(v.y, v.x, v.z);
+    }
+    // Mirrored: the triangles turn the other way round.
+    for t in mesh.indices.chunks_mut(3) {
+        t.swap(1, 2);
     }
 }
 
@@ -623,6 +689,38 @@ mod tests {
             let out = if neg { -1.0 } else { 1.0 };
             let ok = m.vertices.iter().zip(&m.normals).filter(|(v, _)| (v.x - back_x).abs() < 1e-6).all(|(_, n)| n.x * out > -1e-6);
             assert!(ok, "{neg}");
+        }
+    }
+
+    /// Raw blocks: jaws on ±X with room there, on ±Y in a tight row; none
+    /// where neither side is free. The model turned to ±Y fills its box.
+    #[test]
+    fn every_raw_block_gets_its_jaws_where_there_is_room() {
+        let at = |x: f64, y: f64| crate::cam::stock::StockBlock {
+            bodies: vec![],
+            stock: StockBox::from_aabb(Aabb { min: dvec3(x, y, 0.0), max: dvec3(x + 60.0, y + 40.0, 20.0) }, 0.0),
+        };
+        let jaws = |at: Vec<crate::cam::stock::StockBlock>| stock_jaws(&StockBox::from_blocks(at).unwrap());
+        assert!(jaws(vec![at(0.0, 0.0), at(80.0, 0.0)]).unwrap().iter().all(|j| !j.1.along_y));
+        let row = jaws(vec![at(0.0, 0.0), at(65.0, 0.0), at(130.0, 0.0)]).unwrap();
+        assert_eq!(row.len(), 6);
+        assert!(row.iter().all(|j| j.1.along_y), "{row:?}");
+        let grid: Vec<_> = (0..9).map(|i| at(65.0 * (i % 3) as f64, 45.0 * (i / 3) as f64)).collect();
+        assert!(jaws(grid).is_err());
+        assert!(StockBox::from_blocks(vec![at(0.0, 0.0), at(59.0, 39.0)]).is_err());
+
+        let mesh = jaw_mesh_template().expect("jaw model");
+        for (bb, side) in &row[..2] {
+            let mut m = mesh.clone();
+            fit_jaw_mesh_at(&mut m, bb, *side);
+            let (lo, hi) = m.vertices.iter().fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(a, b), v| (a.min(*v), b.max(*v)));
+            assert!((lo - bb.min).abs().max_element() < 1e-6 && (hi - bb.max).abs().max_element() < 1e-6, "{side:?}");
+            let face = if side.neg { bb.max.y } else { bb.min.y };
+            assert!(m.vertices.iter().filter(|v| (v.y - face).abs() < 1e-6).count() > 8, "{side:?}");
+            // The triangles look outwards: the volume counts positive.
+            let v: f64 = m.indices.chunks(3).map(|t| m.vertices[t[0] as usize].dot(m.vertices[t[1] as usize].cross(m.vertices[t[2] as usize]))).sum();
+            let v0: f64 = mesh.indices.chunks(3).map(|t| mesh.vertices[t[0] as usize].dot(mesh.vertices[t[1] as usize].cross(mesh.vertices[t[2] as usize]))).sum();
+            assert!(v * v0 > 0.0, "{side:?}");
         }
     }
 

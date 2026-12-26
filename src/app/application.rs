@@ -2835,12 +2835,15 @@ fn build_overlay_opts<'a>(
         active_toolpath_id: cam.active_toolpath,
         stock_aabb: cam.stock.as_ref().map(|s| s.aabb),
         wcs_nodes: &[],
-        stock_cylinder: cam.stock.as_ref().and_then(|s| match s.shape {
-            crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis } => {
-                Some((center - axis * half_len, radius, 2.0 * half_len, axis))
-            }
-            _ => None,
-        }),
+        stock_blocks: cam.stock.as_ref().and_then(|s| s.blocks()).unwrap_or_default(),
+        block_zeros: if cam.show_wcs {
+            crate::cam::part_zero::block_zeros(engine, cam.stock.as_ref())
+                .map(|z| z.iter().map(|z| z.frame.origin).collect())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        },
+        stock_cylinder: cam.stock.as_ref().and_then(crate::viewport::overlays::round_of),
         heightfield: cam.heightfield.as_ref(),
         occupancy: cam.occupancy.as_ref(),
         // Only publish a Ready, identity-current tree (never Building/stale).

@@ -51,10 +51,17 @@ impl CamSession {
     /// face centres of a box stock; for a round stock the centres of top and
     /// bottom and the ±X / ±Y points of both rims.
     pub fn wcs_nodes(&self) -> Vec<glam::DVec3> {
-        use glam::DVec3;
         let Some(st) = &self.stock else {
             return Vec::new();
         };
+        if let Some(blocks) = st.blocks() {
+            return blocks.iter().flat_map(|b| Self::nodes_of(&b.stock)).collect();
+        }
+        Self::nodes_of(st)
+    }
+
+    fn nodes_of(st: &StockBox) -> Vec<glam::DVec3> {
+        use glam::DVec3;
         if let crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis } = st.shape {
             // End faces and four rim points each, about the stock's axis.
             let (e1, e2) = crate::cam::stock::cylinder_basis(axis);

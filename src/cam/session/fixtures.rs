@@ -563,6 +563,10 @@ impl CamSession {
         let s = self.stock.as_ref()?;
         push(s.aabb.min);
         push(s.aabb.max);
+        for b in s.blocks().unwrap_or_default() {
+            push(b.stock.aabb.min);
+            push(b.stock.aabb.max);
+        }
         for oid in &self.fixture_ids(scene) {
             let bb = world_aabb_of(scene, *oid)?;
             push(bb.min);
@@ -616,23 +620,26 @@ impl CamSession {
     /// Place / refresh two fixture jaws on ±X of the stock.
     pub fn add_fixtures(&mut self, scene: &mut Scene) -> Result<(), String> {
         // Part on the rotary axis: chuck body and jaws (turning with it).
-        let boxes: Vec<(Aabb, &'static str)> = match (self.rotary_mount, self.stock.clone()) {
+        let boxes: Result<Vec<(Aabb, crate::cam::machine::JawSide)>, String> = match (self.rotary_mount, self.stock.clone()) {
             (Some(m), _) => {
-                m.chuck.boxes(m.base, m.axis).to_vec()
+                Ok(m.chuck.boxes(m.base, m.axis).iter().map(|(b, name)| (*b, crate::cam::machine::JawSide { name: *name, along_y: false, neg: false })).collect())
             }
-            (None, Some(stock)) => fixture_aabbs(&stock)
-                .into_iter()
-                .map(|(mut bb, name)| {
-                    // The jaws stand on the table, beside the plate.
-                    bb.min.z -= self.plate.map_or(0.0, |p| p.thickness);
-                    (bb, name)
-                })
-                .collect(),
+            (None, Some(stock)) => crate::cam::machine::stock_jaws(&stock).map(|jaws| {
+                jaws.into_iter()
+                    .map(|(mut bb, side)| {
+                        // The jaws stand on the table, beside the plate.
+                        bb.min.z -= self.plate.map_or(0.0, |p| p.thickness);
+                        (bb, side)
+                    })
+                    .collect()
+            }),
             (None, None) => return Err(t!("session.no_stock_create_first").into()),
         };
         scene.ensure_default_materials();
 
+        // Also where there is no room for them: the ones before clamp nothing.
         self.drop_fixtures(scene);
+        let boxes = boxes?;
 
         // Part on the rotary axis: the chuck is shown as a machine part
         // (`sync_chuck_object`); its boxes here are collision geometry only.
@@ -640,12 +647,12 @@ impl CamSession {
         // The vise jaw model of the fixtures folder fitted into each box
         // (the first on −X); without it a plain box (2026-12-18).
         let jaw = if mounted { None } else { crate::cam::machine::jaw_mesh_template() };
-        for (i, (bb, name)) in boxes.into_iter().enumerate() {
+        for (bb, side) in boxes {
             let mesh = (!mounted).then(|| {
                 let id = MeshId(9_200_000 + self.ids.next());
                 match jaw.clone() {
                     Some(mut m) => {
-                        crate::cam::machine::fit_jaw_mesh(&mut m, &bb, i == 0);
+                        crate::cam::machine::fit_jaw_mesh_at(&mut m, &bb, side);
                         m.id = id;
                         m
                     }
@@ -653,7 +660,7 @@ impl CamSession {
                 }
             });
             let oid = Self::alloc_scene_id(scene);
-            let mut obj = SceneObject::new(oid, name, ObjectKind::Fixture)
+            let mut obj = SceneObject::new(oid, side.name, ObjectKind::Fixture)
                 .with_bounds(Some(bb))
                 .with_material(Scene::default_material_for(ObjectKind::Fixture));
             if let Some(m) = mesh {

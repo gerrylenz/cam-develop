@@ -1989,6 +1989,7 @@ pub(crate) fn create_stock_from_spec(s: &mut AppState) -> Result<(), String> {
     let spec = s.stock_spec.clone();
     let old = s.cam.stock.clone();
     s.cam.set_stock_from_spec(&mut s.scene, bb, &spec)?;
+    s.cam_engine.zero_per_block = spec.per_part && spec.own_zero;
     s.stock_origin = Some(crate::app::state::StockOrigin::Dialog(spec));
     s.meshes_dirty = true;
     s.status = stock_status(s, t!("commands.stock_created"), t!("commands.stock_created"));
@@ -3785,8 +3786,19 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                 let result = {
                     // Phase 13.24/13.30 — PreparedExport + Swept + zentrale Freigabe.
                     // WCS: the operation's own setup (the selected one only for
-                    // a path without setup) decides frame and offset word.
-                    let (requested, slot) = if wcs {
+                    // a path without setup) decides frame and offset word; with
+                    // a zero per raw block that of its block.
+                    let own = match wcs.then(|| block_zero_of_path(state, id)).transpose() {
+                        Ok(z) => z.flatten(),
+                        Err(msg) => {
+                            state.show_notice(t!("commands.export.blocked"), msg.clone());
+                            state.status = msg;
+                            return;
+                        }
+                    };
+                    let (requested, slot) = if let Some(z) = own {
+                        (z.frame, Some(z.slot))
+                    } else if wcs {
                         state
                             .cam_engine
                             .operations
@@ -3804,7 +3816,7 @@ fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
                         (crate::cam::wcs::WcsFrame::default(), None)
                     };
                     // One offset word cannot stand for two different zero points.
-                    if let Some(slot) = slot {
+                    if let Some(slot) = slot.filter(|_| own.is_none()) {
                         let shared = state.cam_engine.setups.iter().find(|s| {
                             s.wcs_slot == slot
                                 && ((s.frame.origin - requested.origin).length() > 1e-6
@@ -4162,10 +4174,12 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
         export_prechecks(state, id, Some(&tool)).map_err(named)?;
         let pos = setup.as_ref().and_then(|s| s.rotary_position);
         let simultaneous = tp.is_simultaneous();
+        let own = block_zero_of_path(state, id).map_err(named)?;
         // Frame and offset: one offset on the axis (centre known) or the
         // setup's own; 4-axis simultaneous: the base offset (each block
         // turned by its angle).
         let (frame, slot) = match (pos, rotary.and_then(|a| a.center_wcs.map(|c| (a, c)))) {
+            _ if own.is_some() => own.map(|z| (z.frame, z.slot)).unwrap_or_default(),
             _ if simultaneous => (*state.cam_engine.wcs.frame(WcsSlot::G54), WcsSlot::G54),
             (Some(p), Some((a, c))) => {
                 let base = *state.cam_engine.wcs.frame(WcsSlot::G54);
@@ -4188,7 +4202,7 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
                 }
             },
         };
-        if !simultaneous && rotary.is_none_or(|a| a.center_wcs.is_none() || pos.is_none()) {
+        if own.is_none() && !simultaneous && rotary.is_none_or(|a| a.center_wcs.is_none() || pos.is_none()) {
             // One offset word cannot stand for two different zero points.
             if let Some(o) = state.cam_engine.setups.iter().find(|s| {
                 s.wcs_slot == slot
@@ -4292,6 +4306,7 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
     for (name, _) in missing.iter().rev() {
         confirmations.insert(0, t!("commands.export.missing_op_comment", name = name));
     }
+    confirmations.splice(0..0, block_zero_lines(state)?);
     let mut head = format!("({})\n", crate::cam::export_fidelity::comment_text(&program_header(state)));
     for c in &confirmations {
         head.push_str(&format!("({})\n", crate::cam::export_fidelity::comment_text(c)));
@@ -4299,6 +4314,44 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
     // Written by the control's post script, read back and compared.
     let info = program_info(state, infos);
     crate::cam::nc_post::post(&script, &format!("{head}{text}"), &info)
+}
+
+/// The zero of the raw block the path's operation works on (a zero per block).
+pub(crate) fn block_zero_of_path(state: &AppState, id: crate::scene::object_id::ToolpathId) -> Result<Option<crate::cam::part_zero::BlockZero>, String> {
+    let engine = &state.cam_engine;
+    match engine.operations.iter().find(|o| o.toolpath_id == Some(id)) {
+        Some(op) => crate::cam::part_zero::zero_of_op(engine, state.cam.stock.as_ref(), op),
+        None if crate::cam::part_zero::own_zeros(engine, state.cam.stock.as_ref()).is_some() => Err(t!("block_zero.no_operation").into()),
+        None => Ok(None),
+    }
+}
+
+/// Names of the parts a raw block is for.
+pub(crate) fn block_name(state: &AppState, block: &crate::cam::stock::StockBlock) -> String {
+    let name = |b: &crate::scene::object_id::BodyId| state.scene.objects.iter().find(|o| o.cad_body_id == Some(*b)).map(|o| o.name.clone());
+    block.bodies.iter().filter_map(name).collect::<Vec<_>>().join(", ")
+}
+
+/// Per offset word the block it is the zero of, and where it lies seen from
+/// the first one; empty with one zero for all.
+pub(crate) fn block_zero_lines(state: &AppState) -> Result<Vec<String>, String> {
+    let stock = state.cam.stock.as_ref();
+    let zeros = crate::cam::part_zero::block_zeros(&state.cam_engine, stock)?;
+    let blocks = stock.and_then(|s| s.blocks()).unwrap_or_default();
+    Ok(zeros
+        .iter()
+        .map(|z| {
+            let name = blocks.get(z.block).map(|b| block_name(state, b)).unwrap_or_default();
+            match zeros.iter().find(|a| a.setup == z.setup && a.block == 0).filter(|_| z.block > 0) {
+                Some(a) => {
+                    let d = a.frame.local_from_world(z.frame.origin);
+                    let v = |v: f64| format!("{:.3}", v + 0.0);
+                    t!("block_zero.line_from", slot = z.slot.label(), name = name, x = v(d.x), y = v(d.y), z = v(d.z), first = a.slot.label())
+                }
+                None => t!("block_zero.line", slot = z.slot.label(), name = name),
+            }
+        })
+        .collect())
 }
 
 /// The post script of the machine profile (data folder `posts`): the

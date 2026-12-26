@@ -225,6 +225,7 @@ counts = "Features: {features} · Ops: {ops}"
 activate_wcs = "WCS aktivieren"
 
 [tree]
+stock_block = "Block {n}, {name}: {x} × {y} × {z} mm"
 order = "Reihenfolge:"
 by_tool = "nach Werkzeug"
 by_tool_tip = "Gleiche Arbeiten aller Teile hintereinander: wenige Werkzeugwechsel"
@@ -2037,6 +2038,13 @@ stickout = "Auskraglänge (LPR)"
 overall_length = "Gesamtlänge (l1)"
 
 [stock_dialog]
+parts = "Teile:"
+one_plate = "Gemeinsame Platte"
+block_each = "Ein Block je Teil"
+block_each_hint = "Jedes Teil bekommt seinen eigenen Rohblock mit dem eingestellten Aufmaß, dazwischen ist Luft. Teile, die von oben gesehen ineinander liegen, kommen aus einem Block."
+own_zero = "Eigener Nullpunkt je Block"
+own_zero_hint = "Der gewählte Nullpunkt gilt an derselben Stelle jedes Blocks: G54 am ersten, G55 am zweiten und so weiter. Jeder Block wird einzeln angetastet. Höchstens sechs."
+result_block = "{name}: {x} × {y} × {z} mm"
 title = "Rohteil anlegen"
 workpiece = "Werkstück"
 part_size = "Werkstück {x} × {y} × {z} mm"
@@ -2850,6 +2858,8 @@ io = "Datei lesen/schreiben: {e}"
 version = "Nicht unterstützte Projektversion {v} (erwartet {expected})"
 
 [session]
+stock_blocks = "{n} Blöcke"
+no_block_for_part = "für dieses Teil gibt es keinen Rohblock"
 rest_out_of_reach = "das Werkzeug erreicht den Rest nicht"
 nothing_to_cut_earlier_clamping = "schon in der Einspannung davor gefräst"
 done_in_clamping = "schon fertig: {what}"
@@ -3861,6 +3871,9 @@ rotary_unconfigured = "Rotationsachsen-Kinematik (Lage, Richtung, Verfahrgrenzen
 machine_frame = "Maschinen-Koordinatenrahmen der Aufspannung nicht eindeutig"
 not_mounted = "Teil nicht im Futter der Drehachse gespannt (liegt auf dem Tisch) — Umspannen nötig"
 [machine]
+jaw_neg_y = "Spannbacke −Y"
+jaw_pos_y = "Spannbacke +Y"
+no_room_for_jaws = "Neben Rohblock {n} ist kein Platz für die Spannbacken. Zwischen den Blöcken müssen {need} mm frei sein."
 jaw_neg_x = "Spannbacke −X"
 jaw_pos_x = "Spannbacke +X"
 chuck_cache_locked = "Futter-Cache gesperrt"
@@ -3869,6 +3882,7 @@ chuck_step_axis = "Futter-STEP: Achse +X, Planfläche bei X 0 erwartet (nichts h
 table_step_empty = "Tisch-STEP ohne Körper: {path}"
 step_read = "STEP lesen {path}: {e}"
 [stock_spec]
+blocks_overlap = "Zwei Rohblöcke überschneiden sich um {by} mm. Die Teile weiter auseinander legen oder weniger Aufmaß nehmen."
 auto = "automatisch"
 must_be_non_negative = "{what} muss ≥ 0 sein"
 box_sizes_positive = "Länge, Breite und Höhe müssen > 0 sein"
@@ -5385,3 +5399,12 @@ tree_title = "Einspannungen"
 tree_tip = "Jedes Setup hat seine eigene Lage, sein eigenes Rohteil, seinen eigenen Plan und sein eigenes NC-Programm. Klicken, um an ihm weiterzuarbeiten."
 file_stem = "setup_{n}"
 program_comment = "{name} von {total}"
+
+[block_zero]
+line = "{slot}: Nullpunkt von {name}"
+line_from = "{slot}: Nullpunkt von {name}, X {x} Y {y} Z {z} von {first} aus"
+rotary = "Eigene Nullpunkte je Rohblock gehen nicht zusammen mit einer Stellung der Drehachse."
+shared = "{slot} ist schon vergeben. Jeder Rohblock braucht in jeder Aufspannrichtung einen eigenen Nullpunkt."
+too_many = "{need} Nullpunkte nötig ({blocks} Rohblöcke, {setups} Aufspannrichtungen), G54 bis G59 sind nur sechs. Im Rohteil-Fenster einen gemeinsamen Nullpunkt wählen."
+no_block = "Für „{name}“ gibt es keinen Rohblock und damit keinen Nullpunkt."
+no_operation = "Diese Bahn gehört zu keiner Bearbeitung. Mit eigenen Nullpunkten je Rohblock ist nicht bekannt, zu welchem Block sie gehört."

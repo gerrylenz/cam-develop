@@ -326,9 +326,7 @@ impl CamSession {
         // The plate is material for planning and guard: floors below the stock
         // underside exist, and the stepdown limit holds in it too.
         let plan_stock = self.stock.clone().map(|mut s| {
-            if matches!(s.shape, crate::cam::stock::StockShape::Aabb) {
-                s.aabb.min.z -= self.plate.map_or(0.0, |p| p.thickness);
-            }
+            s.lowered(self.plate.map_or(0.0, |p| p.thickness));
             s
         });
         // W1.2 — productive material state in plan order (`RestVolume3D`, same
@@ -977,9 +975,7 @@ impl CamSession {
                                 sub.min[k] = sub.min[k].max(fb.min[k] - m);
                                 sub.max[k] = sub.max[k].min(fb.max[k] + m);
                             }
-                            let mut local = stock.clone();
-                            local.aabb = sub;
-                            local.shape = crate::cam::stock::StockShape::Aabb;
+                            let local = stock.window(sub);
                             let mut fine = HeightField::from_stock_in_frame(&local, 128, &job_frame);
                             mantles.iter().for_each(|m| fine.limit_to_mantle(m));
                             let mut params = self.guard_params(job, drilling);

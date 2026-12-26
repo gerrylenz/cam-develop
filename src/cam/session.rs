@@ -8,7 +8,7 @@ use crate::cam::engine::CamEngine;
 use crate::cam::geometry_prep::{tip_axis_hit_remaining, tip_distance_to_cad};
 use crate::cam::heightfield::{HeightField, RemovalProfile};
 use crate::cam::machine::{
-    box_mesh, fixture_aabbs, fixture_cad_from_aabb, machine_table_cad,
+    box_mesh, fixture_cad_from_aabb, machine_table_cad,
 };
 use crate::cam::occupancy::OccupancyGrid;
 use crate::cam::octree::AdaptiveOctree;
@@ -297,9 +297,7 @@ fn fine_guard_field(
     let extent = sub.size().max_element();
     let cells = ((extent / fine_cell_mm(tool_d)).ceil() as usize).clamp(64, FINE_GUARD_MAX_CELLS);
     let step = (extent / cells as f64).max(0.02);
-    let mut local = stock.clone();
-    local.aabb = sub;
-    local.shape = crate::cam::stock::StockShape::Aabb;
+    let local = stock.window(sub);
     let mut fine = HeightField::from_stock_in_frame_cells(&local, cells, frame);
     mantles.iter().for_each(|m| fine.limit_to_mantle(m));
     for (path, r, profile, a) in priors {

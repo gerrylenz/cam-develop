@@ -48,13 +48,13 @@ pub fn validate_operation(ctx: ValidationContext<'_>) -> FeasibilityReport {
     let t = check_tool(ctx.feature, ctx.operation, ctx.tool);
     report.absorb(t);
 
-    let s = check_stock(ctx.feature, ctx.stock, ctx.body_bounds);
+    let s = check_stock(ctx.feature, ctx.stock.map(|s| s.of_body(ctx.feature.body_id)), ctx.body_bounds);
     report.absorb(s);
 
     let above = check_material_above_face(
         ctx.feature,
         ctx.operation,
-        ctx.stock,
+        ctx.stock.map(|s| s.of_body(ctx.feature.body_id)),
         ctx.body_bounds,
         ctx.tool,
     );

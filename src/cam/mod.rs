@@ -8,6 +8,7 @@
 pub mod cancel;
 pub mod chamfer;
 pub mod nest;
+pub mod part_zero;
 pub mod plasma;
 pub mod shared_cuts;
 pub mod chuck_model;

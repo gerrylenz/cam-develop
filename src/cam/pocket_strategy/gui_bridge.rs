@@ -410,9 +410,7 @@ pub fn generate_pocket_in_rotary_position(
     if axis.z.abs() < 1.0 - 1e-6 {
         let frame = crate::cam::toolpath_gen::cut_frame_for_job(job);
         let local_job = job_in_frame(job, &frame);
-        let mut local_stock = stock_box.clone();
-        local_stock.aabb = local_aabb(&stock_box.aabb, &frame);
-        local_stock.shape = crate::cam::stock::StockShape::Aabb;
+        let local_stock = stock_box.boxed(|b| local_aabb(b, &frame));
         let local_hf = rest_hf.filter(|h| h.frame_matches(&frame)).map(|h| {
             let mut h = h.clone();
             h.frame = None;

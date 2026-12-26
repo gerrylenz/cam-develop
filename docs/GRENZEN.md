@@ -113,8 +113,15 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - nur STEP-Dateien mit geschlossenen Körpern, keine Reliefs aus STL
   - hinzugefügte Teile stehen wie in ihrer Datei und werden nur um Z gedreht;
     nur das zuerst geladene behält eine Seite, auf die du es gelegt hast
-  - alle Teile haben ein gemeinsames Rohteil, einen Nullpunkt und ein
-    NC-Programm. Ein eigener Rohblock je Teil geht nicht
+  - alle Teile haben ein gemeinsames NC-Programm. Wählst du im Rohteil-Fenster
+    „Ein Block je Teil“, gilt für alle Blöcke dasselbe Aufmaß. Teile, die von
+    oben gesehen ineinander liegen, kommen aus einem Block
+  - eigene Nullpunkte je Block: höchstens sechs (G54 bis G59) über alle Blöcke
+    und Aufspannrichtungen, nicht mit einer Stellung der Drehachse. Bestehen
+    mehrere Setups, gelten sie nur im ersten; danach gibt es wieder einen
+    gemeinsamen Nullpunkt
+  - die Prüfungen rechnen mit den Blöcken so, wie sie gezeichnet sind. Stehen
+    sie auf der Maschine enger, kann das Werkzeug den Nachbarn treffen
   - Auto-Plan für nur ein Teil gibt es beim Fräsen auf dem Tisch, nicht auf der
     Drehachse und nicht beim Plasmaschneiden
   - bei „Teil für Teil“ prüft das Programm nicht, ob ein schon freigefrästes

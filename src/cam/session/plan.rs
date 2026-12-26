@@ -543,6 +543,9 @@ impl CamSession {
         let mut base = std::collections::hash_map::DefaultHasher::new();
         if let Some(st) = &self.stock {
             format!("{:?}|{}|{}", st.aabb, st.margin, st.shape_kind_label()).hash(&mut base);
+            if let Some(b) = st.blocks() {
+                format!("{b:?}").hash(&mut base);
+            }
         }
         if let Some(p) = &self.plate {
             format!("Opferplatte {:?}", (p.thickness, p.margin)).hash(&mut base);

@@ -79,6 +79,10 @@ pub struct StockSpec {
     pub height: f64,
     /// Round: axis of the cylinder.
     pub round_axis: RoundAxis,
+    /// Several parts: a raw block for each, else one for all of them.
+    pub per_part: bool,
+    /// With them: a zero of its own for each block (G54, G55 …).
+    pub own_zero: bool,
 }
 
 impl Default for StockSpec {
@@ -100,6 +104,8 @@ impl Default for StockSpec {
             diameter: 0.0,
             height: 0.0,
             round_axis: RoundAxis::Auto,
+            per_part: false,
+            own_zero: true,
         }
     }
 }

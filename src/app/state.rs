@@ -1386,6 +1386,18 @@ impl AppState {
         true
     }
 
+    /// How much longer or wider than its part a raw block is at most [mm];
+    /// 0 with one stock for all.
+    pub fn block_over_part(&self) -> f64 {
+        let blocks = self.cam.stock.as_ref().and_then(|s| s.blocks()).unwrap_or_default();
+        let over = |b: &crate::cam::stock::StockBlock| {
+            let ids: Vec<_> = self.scene.objects.iter().filter(|o| o.cad_body_id.is_some_and(|x| b.bodies.contains(&x))).map(|o| o.id).collect();
+            let d = b.stock.size() - crate::cam::CamSession::union_cad_aabb(&self.scene, &ids)?.size();
+            Some(d.x.max(d.y))
+        };
+        blocks.iter().filter_map(over).fold(0.0, f64::max)
+    }
+
     /// Make the stock of `origin` again round the part as it lies now.
     /// Returns the status addition.
     fn restock(&mut self, origin: StockOrigin) -> String {
@@ -1393,7 +1405,10 @@ impl AppState {
             return t!("state.restock_failed", err = t!("commands.no_model_aabb"));
         };
         let made = match &origin {
-            StockOrigin::Dialog(spec) => self.cam.set_stock_from_spec(&mut self.scene, bb, spec).map(|_| ()),
+            StockOrigin::Dialog(spec) => {
+                self.cam_engine.zero_per_block = spec.per_part && spec.own_zero;
+                self.cam.set_stock_from_spec(&mut self.scene, bb, spec).map(|_| ())
+            }
             // The selection belonged to the old model: the whole part instead.
             StockOrigin::Model { margin } | StockOrigin::Selection { margin } => {
                 self.cam.set_stock_from_aabb(&mut self.scene, bb, *margin).map(|_| ()).map_err(|e| e.to_string())

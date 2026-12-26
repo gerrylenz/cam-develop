@@ -554,3 +554,127 @@ fn one_part_is_planned_and_the_parts_go_one_after_the_other() {
     let seen = texts(&mut s, vec![]);
     assert_eq!((count(&seen, &heading), count(&seen, "deckel (3)"), count(&seen, "halter · ")), (1, 1, 0), "{seen:?}");
 }
+
+/// A raw block per part: air between them, each operation stays at its own
+/// block, jaws on every block, and with a zero per block each is written in
+/// its own offset, counted from its own corner.
+#[test]
+fn every_part_comes_from_its_own_block_with_its_own_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = two_parts(dir.path());
+    let part = |f: &PathBuf, at: [f64; 2]| PartAt { file: f.clone(), hash: arrange::read_part(f, DQuat::IDENTITY).unwrap().hash, turn: DQuat::IDENTITY, angle_deg: 0.0, at };
+    let path = arrange::write_parts(vec![part(&files[0], [-50.0, -20.0]), part(&files[1], [105.0, 20.0])], None).unwrap();
+    let mut s = import(&path);
+    // Allowances that make the blocks meet: refused, no stock.
+    s.stock_spec = crate::cam::stock_spec::StockSpec { per_part: true, x_neg: 15.0, x_pos: 15.0, ..Default::default() };
+    let e = crate::app::commands::create_stock_from_spec(&mut s).unwrap_err();
+    assert!(e.contains("5.0") && s.cam.stock.is_none(), "{e}");
+    s.stock_spec = crate::cam::stock_spec::StockSpec { per_part: true, ..Default::default() };
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    let stock = s.cam.stock.clone().unwrap();
+    let blocks = stock.blocks().expect("blocks").to_vec();
+    assert_eq!(blocks.len(), 2);
+    let size = |k: usize| blocks[k].stock.size();
+    assert!((size(0) - DVec3::new(84.0, 54.0, 22.0)).length() < 1e-6 && (size(1) - DVec3::new(64.0, 44.0, 14.0)).length() < 1e-6, "{blocks:?}");
+    assert!((s.block_over_part() - 4.0).abs() < 1e-6);
+    let again: crate::cam::stock::StockBox = serde_json::from_str(&serde_json::to_string(&stock).unwrap()).unwrap();
+    assert_eq!(again.blocks().unwrap().len(), 2);
+
+    // The rest material starts as the two blocks, not as the box round them.
+    let rest = crate::cam::rest_volume3d::RestVolume3D::from_stock(&stock, 0.5);
+    let c = rest.cell_size();
+    let mut cells = 0;
+    rest.for_each_overlapping_cell(&stock.aabb, |_, _, _, full| cells += usize::from(full));
+    let volume = cells as f64 * c.x * c.y * c.z;
+    assert!((volume / stock.volume() - 1.0).abs() < 0.03, "{volume} {}", stock.volume());
+    let gap = DVec3::new(0.5 * (blocks[0].stock.aabb.max.x + blocks[1].stock.aabb.min.x), 0.5 * (stock.aabb.min.y + stock.aabb.max.y), stock.aabb.min.z + 5.0);
+    assert!(!rest.contains_world(gap) && !stock.contains_world(gap));
+
+    run(&mut s, "wcs.stock_min");
+    assert!((s.cam.wcs_origin - stock.aabb.min).length() < 1e-9, "{}", s.status);
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    let ops: Vec<_> = s.cam_engine.operation_order.iter().map(|o| s.cam_engine.operation(*o).unwrap().clone()).collect();
+    assert!(ops.len() >= 6 && ops.iter().all(|o| o.toolpath_id.is_some()), "{}: {:?}", s.status, ops.iter().map(|o| (&o.name, o.toolpath_id, o.strategy_notes.last())).collect::<Vec<_>>());
+    let block_of = |o: &crate::cam::operations::CamOperation| {
+        let b = s.cam_engine.feature(o.feature_id).unwrap().body_id;
+        blocks.iter().position(|x| x.bodies.contains(&b)).unwrap()
+    };
+    for o in &ops {
+        let other = blocks[1 - block_of(o)].stock.aabb;
+        let r = 0.5 * s.cam.tools[&o.tool_id.unwrap()].diameter;
+        let feeds = s.cam.toolpaths[&o.toolpath_id.unwrap()].points.iter().filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed);
+        for p in feeds.map(|p| p.position) {
+            let out = (other.min - p).max(p - other.max);
+            assert!(out.x.max(out.y) > r - 1e-6 || out.z > 0.0, "{}: {p} runs into the other block", o.name);
+        }
+    }
+
+    // Each block its own zero.
+    let slots: Vec<usize> = ops.iter().map(block_of).collect();
+    let program = crate::app::commands::build_program(&mut s, false).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(program.contains("G54") && program.contains("G55") && !program.contains("G56"), "{program}");
+    let line = program.lines().find(|l| l.contains("G55") && l.contains("deckel")).unwrap_or_else(|| panic!("{}", &program[..600]));
+    assert!(line.contains("X 105.000 Y 20.000"), "{line}");
+    let largest_x = |program: &str| -> Vec<(u32, f64)> {
+        let (mut slot, mut out) = (0, Vec::new());
+        for l in program.lines().filter(|l| !l.starts_with('(') && !l.contains("G53")) {
+            for w in l.split_whitespace() {
+                match w.split_at(1) {
+                    ("G", n) if matches!(n.parse::<u32>(), Ok(54..=59)) => slot = n.parse().unwrap(),
+                    ("X", n) => out.push((slot, n.parse::<f64>().unwrap())),
+                    _ => {}
+                }
+            }
+        }
+        let max = |k: u32| out.iter().filter(|x| x.0 == k).map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
+        [54, 55].map(|k| (k, max(k))).to_vec()
+    };
+    let x = largest_x(&program);
+    assert!(x[0].1 > 60.0 && x[0].1 < 105.0 && x[1].1 > 40.0 && x[1].1 < 85.0, "{x:?}");
+    assert!(slots.contains(&0) && slots.contains(&1));
+    // One common zero: the second part counted from the same corner.
+    s.cam_engine.zero_per_block = false;
+    let program = crate::app::commands::build_program(&mut s, false).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(!program.contains("G55") && largest_x(&program)[0].1 > 145.0, "{:?}", largest_x(&program));
+    s.cam_engine.zero_per_block = true;
+    assert!(s.cam_engine.snapshot().zero_per_block);
+
+    // Jaws on both blocks, none in the other block.
+    s.cam.add_fixtures(&mut s.scene).unwrap();
+    let jaws: Vec<_> = s.cam.fixture_object_ids().iter().map(|id| s.scene.get(*id).unwrap().bounding_box.unwrap()).collect();
+    assert_eq!(jaws.len(), 4);
+    let meet = |a: &crate::geometry::bounding_box::Aabb, b: &crate::geometry::bounding_box::Aabb| (a.max.min(b.max) - a.min.max(b.min)).min_element() > 1e-6;
+    assert!(jaws.iter().all(|j| blocks.iter().all(|b| !meet(j, &b.stock.aabb))));
+    assert!((0..4).all(|i| (0..i).all(|j| !meet(&jaws[i], &jaws[j]))));
+
+    // The window: the choice, and what each block measures; the browser names
+    // the blocks and their zeros.
+    let ctx = egui::Context::default();
+    crate::ui::theme::apply(&ctx);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 1000.0));
+    s.stock_dialog = Some(crate::ui::stock_dialog::StockDialog::open(&s, stock.aabb));
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let out = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| crate::ui::stock_dialog::show(ctx, &mut s));
+        seen = out.shapes.into_iter().filter_map(|c| if let egui::Shape::Text(t) = c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+    }
+    for want in [t!("stock_dialog.block_each"), t!("stock_dialog.own_zero"), "halter: 84", "deckel: 64"] {
+        assert!(seen.iter().any(|t| t.contains(want)), "{want}: {seen:?}");
+    }
+    s.stock_dialog = None;
+    let lines = crate::app::commands::block_zero_lines(&s).unwrap();
+    assert!(lines.len() == 2 && lines[0].contains("G54") && lines[1].contains("G55"), "{lines:?}");
+
+    // More blocks than offset words: refused.
+    let mut many = blocks.clone();
+    for k in 1..=5 {
+        let mut b = blocks[1].clone();
+        b.bodies = vec![];
+        b.stock.translate(DVec3::X * 100.0 * k as f64);
+        many.push(b);
+    }
+    let many = crate::cam::stock::StockBox::from_blocks(many).unwrap();
+    let e = crate::cam::part_zero::block_zeros(&s.cam_engine, Some(&many)).unwrap_err();
+    assert!(e.contains('7'), "{e}");
+}

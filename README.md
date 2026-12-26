@@ -196,6 +196,9 @@ be edited, excluded or added by hand in the browser.
   - A single part can be planned anew while the others keep their plan (right
     click on the part in the browser).
   - The order goes by tool over all parts (few tool changes) or part by part.
+  - The parts come from one common plate or from single raw blocks with air
+    between them. Every block gets its own vise jaws and, if you want, its own
+    zero point (G54, G55 …).
 - **Orient the part:** "Face on table" puts a face down;
   the part can also be turned ±90° about Z or clamped in the chuck of the A
   axis. If the program recognizes a shaft on import and a chuck stands on the

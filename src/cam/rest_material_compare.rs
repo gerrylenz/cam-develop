@@ -177,6 +177,7 @@ pub fn source_stock_id(stock: &StockBox) -> SourceStockId {
             "OrientedBox" => 1,
             "Occupancy" => 2,
             "Cylinder" => 3,
+            "Blocks" => 4,
             _ => 255,
         },
     }

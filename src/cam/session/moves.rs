@@ -159,6 +159,10 @@ impl CamSession {
         let Some(bb) = Self::union_cad_aabb(scene, &cad_ids) else {
             return;
         };
+        // Raw blocks went with their parts; there is no one margin round all.
+        if self.stock.as_ref().is_some_and(|s| s.blocks().is_some()) {
+            return;
+        }
         let margin = self.stock.as_ref().map(|s| s.margin).unwrap_or(0.0);
         let m = glam::DVec3::splat(margin.max(0.0));
         let mut new_aabb = Aabb {

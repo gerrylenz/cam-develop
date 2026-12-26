@@ -189,7 +189,8 @@ impl CamSession {
     ) -> Result<CadObjectId, SceneError> {
         // M59: the workpiece must lie inside the Rohteil — refuse otherwise
         // (nothing is installed, the previous Rohteil stays).
-        if let Some(reason) = Self::stock_part_containment_error(scene, &stock.aabb) {
+        let block_error = stock.blocks().and_then(|b| Self::part_outside_its_block(scene, b));
+        if let Some(reason) = block_error.or_else(|| Self::stock_part_containment_error(scene, &stock.aabb)) {
             return Err(SceneError::Rejected(reason));
         }
         self.put_stock(scene, stock)
@@ -211,7 +212,10 @@ impl CamSession {
                 x = format!("{:.1}", size.x),
                 y = format!("{:.1}", size.y),
                 z = format!("{:.1}", size.z),
-                kind = stock.shape_kind_label()
+                kind = match stock.blocks() {
+                    Some(b) => t!("session.stock_blocks", n = b.len()),
+                    None => stock.shape_kind_label().to_string(),
+                }
             ),
         };
         scene.add(
@@ -247,8 +251,26 @@ impl CamSession {
     /// M59 — reason why `stock` does not enclose the workpiece, per axis and
     /// side with the missing millimetres; `None` when it does (or no workpiece).
     pub fn stock_part_containment_error(scene: &Scene, stock: &Aabb) -> Option<String> {
-        const TOL: f64 = 0.01;
         let part = Self::workpiece_world_aabb(scene)?;
+        Self::missing_stock(&part, stock)
+    }
+
+    /// The same for raw blocks: every part inside its own one, and none
+    /// without a block.
+    fn part_outside_its_block(scene: &Scene, blocks: &[crate::cam::stock::StockBlock]) -> Option<String> {
+        scene.part_body_ids().into_iter().find_map(|id| {
+            let o = scene.get(id)?;
+            let body = o.cad_body_id?;
+            let why = match (blocks.iter().find(|b| b.bodies.contains(&body)), Self::union_cad_aabb(scene, &[id])) {
+                (Some(b), Some(part)) => Self::missing_stock(&part, &b.stock.aabb)?,
+                _ => t!("session.no_block_for_part").to_string(),
+            };
+            Some(format!("{}: {why}", o.name))
+        })
+    }
+
+    fn missing_stock(part: &Aabb, stock: &Aabb) -> Option<String> {
+        const TOL: f64 = 0.01;
         let mut miss = Vec::new();
         for (axis, i) in [("X", 0usize), ("Y", 1), ("Z", 2)] {
             let lo = stock.min[i] - part.min[i];
@@ -310,21 +332,75 @@ impl CamSession {
     pub fn workpiece_vertices_world(&self, scene: &Scene) -> Vec<glam::DVec3> {
         let mut out = Vec::new();
         for obj in &scene.objects {
-            if !Self::is_stock_source_kind(obj.kind) {
-                continue;
-            }
-            let mesh = match self.body_mesh(scene, obj.id) {
-                Ok(Some(m)) => m,
-                Ok(None) => continue,
-                Err(_) => {
-                    out.extend(world_aabb_of(scene, obj.id).iter().flat_map(|b| (0..8).map(|i| DVec3::new([b.min.x, b.max.x][i & 1], [b.min.y, b.max.y][i >> 1 & 1], [b.min.z, b.max.z][i >> 2]))));
-                    continue;
-                }
-            };
-            let world = scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY);
-            out.extend(mesh.vertices.iter().map(|v| world.transform_point3(*v)));
+            out.extend(self.vertices_world_of(scene, obj.id));
         }
         out
+    }
+
+    fn vertices_world_of(&self, scene: &Scene, id: CadObjectId) -> Vec<glam::DVec3> {
+        if !scene.get(id).is_some_and(|o| Self::is_stock_source_kind(o.kind)) {
+            return Vec::new();
+        }
+        let mesh = match self.body_mesh(scene, id) {
+            Ok(Some(m)) => m,
+            Ok(None) => return Vec::new(),
+            Err(_) => {
+                return world_aabb_of(scene, id)
+                    .iter()
+                    .flat_map(|b| (0..8).map(|i| DVec3::new([b.min.x, b.max.x][i & 1], [b.min.y, b.max.y][i >> 1 & 1], [b.min.z, b.max.z][i >> 2])))
+                    .collect();
+            }
+        };
+        let world = scene.world_matrix(id).unwrap_or(glam::DMat4::IDENTITY);
+        mesh.vertices.iter().map(|v| world.transform_point3(*v)).collect()
+    }
+
+    /// The parts that need a raw block each: the bodies a stock is made for,
+    /// those that share room seen from above together (they lie in one
+    /// another, no two blocks could hold them), in the order of the file.
+    /// With the box round each; `Err` names a body without one.
+    pub fn stock_groups(scene: &Scene) -> Result<Vec<(Vec<CadObjectId>, Aabb)>, String> {
+        let mut out: Vec<(Vec<CadObjectId>, Aabb)> = Vec::new();
+        for id in scene.stock_source_ids() {
+            let Some(o) = scene.get(id).filter(|o| o.cad_body_id.is_some()) else { continue };
+            let bb = Self::union_cad_aabb(scene, &[id]).ok_or_else(|| format!("{}: {}", o.name, t!("session.selection_no_bbox")))?;
+            let (mut ids, mut all) = (vec![id], bb);
+            // What joins may reach over another one.
+            while let Some(k) = out.iter().position(|(_, b)| {
+                let over = all.max.min(b.max) - all.min.max(b.min);
+                over.x > 1e-6 && over.y > 1e-6
+            }) {
+                let (more, b) = out.remove(k);
+                ids.extend(more);
+                all = Aabb { min: all.min.min(b.min), max: all.max.max(b.max) };
+            }
+            out.push((ids, all));
+        }
+        let first = |ids: &[CadObjectId]| ids.iter().filter_map(|i| scene.get(*i)?.cad_body_id).map(|b| b.0).min();
+        out.sort_by_key(|(ids, _)| first(ids));
+        Ok(out)
+    }
+
+    /// A raw block of `spec` for every part. They all stand on the table:
+    /// from the lowest underside up.
+    pub fn blocks_from_spec(&self, scene: &Scene, spec: &crate::cam::stock_spec::StockSpec) -> Result<StockBox, String> {
+        let groups = Self::stock_groups(scene)?;
+        let floor = groups.iter().map(|g| g.1.min.z).fold(f64::INFINITY, f64::min);
+        let mut blocks = Vec::new();
+        for (ids, mut part) in groups {
+            part.min.z = floor;
+            let verts: Vec<DVec3> = ids.iter().flat_map(|id| self.vertices_world_of(scene, *id)).collect();
+            let name = || ids.iter().filter_map(|i| scene.get(*i)).map(|o| o.name.as_str()).collect::<Vec<_>>().join(", ");
+            let stock = spec.build_ex(&part, &verts, None).map_err(|e| format!("{}: {e}", name()))?;
+            blocks.push(crate::cam::stock::StockBlock { bodies: ids.iter().filter_map(|i| scene.get(*i)?.cad_body_id).collect(), stock });
+        }
+        StockBox::from_blocks(blocks)
+    }
+
+    /// Whether `spec` gives a raw block per part here: asked for, more than
+    /// one part, and not on the rotary axis (the chuck holds one piece).
+    pub fn wants_blocks(&self, scene: &Scene, spec: &crate::cam::stock_spec::StockSpec) -> bool {
+        spec.per_part && self.rotary_mount.is_none() && Self::stock_groups(scene).map_or(true, |g| g.len() > 1)
     }
 
     /// Rohteil-Dialog: build the stock for the workpiece envelope `part`
@@ -335,6 +411,12 @@ impl CamSession {
         part: Aabb,
         spec: &crate::cam::stock_spec::StockSpec,
     ) -> Result<CadObjectId, String> {
+        if self.wants_blocks(scene, spec) {
+            let stock = self.blocks_from_spec(scene, spec)?;
+            let id = self.set_stock_box(scene, stock).map_err(|e| e.to_string())?;
+            self.stock_aabb_fallback_reason = None;
+            return Ok(id);
+        }
         let verts = self.workpiece_vertices_world(scene);
         // Round stock along the rotary axis when the part is clamped on it,
         // and centred on that axis (not on the box of the part's mesh).
@@ -522,10 +604,12 @@ impl CamSession {
     pub fn flush_stock_bottom(&mut self, scene: &mut Scene) -> Result<(), String> {
         let part = Self::workpiece_world_aabb(scene).ok_or(t!("session.no_part"))?;
         let mut stock = self.stock.clone().ok_or(t!("session.no_stock"))?;
-        if !matches!(stock.shape, crate::cam::stock::StockShape::Aabb) {
+        let boxes = |s: &StockBox| matches!(s.shape, crate::cam::stock::StockShape::Aabb);
+        if !boxes(&stock) && !stock.blocks().is_some_and(|b| b.iter().all(|b| boxes(&b.stock))) {
             return Err(t!("session.box_stock_only").into());
         }
-        stock.aabb.min.z = part.min.z;
+        // The blocks all stand on the table, at the same height.
+        stock.lowered(stock.aabb.min.z - part.min.z);
         stock.bottom_flush = true;
         self.set_stock_box(scene, stock).map_err(|e| e.to_string())?;
         self.refresh_fixtures(scene)

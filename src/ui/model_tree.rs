@@ -361,8 +361,21 @@ fn show_stock_info(ui: &mut egui::Ui, state: &AppState) {
                     .small()
                     .weak(),
             );
-            if let Some(a) = allow {
+            // The allowance round all of them says nothing about one block.
+            if let Some(a) = allow.filter(|_| stock.blocks().is_none()) {
                 ui.label(egui::RichText::new(a).small().weak());
+            }
+            for (i, b) in stock.blocks().unwrap_or_default().iter().enumerate() {
+                let (s, name) = (b.stock.size(), crate::app::commands::block_name(state, b));
+                ui.label(egui::RichText::new(t!("tree.stock_block", n = i + 1, name = name, x = format!("{:.1}", s.x), y = format!("{:.1}", s.y), z = format!("{:.1}", s.z))).small().weak());
+            }
+            match crate::app::commands::block_zero_lines(state) {
+                Ok(lines) => lines.into_iter().for_each(|l| {
+                    ui.label(egui::RichText::new(l).small().weak());
+                }),
+                Err(why) => {
+                    ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(why).small());
+                }
             }
             // The part as a setup before left it: the box reaches as far as
             // its farthest material (a rim, say), not all round (2026-12-23).
@@ -1176,7 +1189,9 @@ pub fn op_branch_rows(
         .setup_id
         .and_then(|sid| state.cam_engine.setup(sid))
         .map(|s| {
-            let slot = s.wcs_slot.label();
+            // With a zero per raw block that of its block.
+            let own = crate::cam::part_zero::zero_of_op(&state.cam_engine, state.cam.stock.as_ref(), op).ok().flatten();
+            let slot = own.map_or(s.wcs_slot, |z| z.slot).label();
             if s.name.contains(slot) {
                 s.name.clone()
             } else {

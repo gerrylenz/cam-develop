@@ -158,7 +158,7 @@ pub fn check_tip(
     // voxel stock stays its box: its cells are coarser than a rapid's
     // clearance.
     let inside = match stock.shape {
-        StockShape::Cylinder { .. } | StockShape::OrientedBox { .. } => stock.contains_world(p),
+        StockShape::Cylinder { .. } | StockShape::OrientedBox { .. } | StockShape::Blocks(_) => stock.contains_world(p),
         _ => aabb_contains(&bb, p),
     };
     match pose.motion {

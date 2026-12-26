@@ -58,6 +58,8 @@ pub struct CamOverlayOpts<'a> {
     pub work_envelope: Option<Aabb>,
     pub show_wcs: bool,
     pub wcs_origin: Option<DVec3>,
+    /// The zeros of the raw blocks, instead of the one for all.
+    pub block_zeros: Vec<DVec3>,
     pub show_collision_zone: bool,
     pub collision_zone: Option<Aabb>,
     pub collision_tip: Option<DVec3>,
@@ -65,6 +67,8 @@ pub struct CamOverlayOpts<'a> {
     pub path_progress: f64,
     pub active_toolpath_id: Option<crate::scene::object_id::ToolpathId>,
     pub stock_aabb: Option<Aabb>,
+    /// Raw blocks, drawn one by one instead of the box round them.
+    pub stock_blocks: &'a [crate::cam::stock::StockBlock],
     /// Round stock (centre of the underside, radius, height): drawn as a
     /// cylinder instead of its envelope box.
     /// Round stock: base point, radius, length, axis.
@@ -144,7 +148,15 @@ pub fn draw(
     }
     // With the GPU pass the outline is drawn there, depth-tested.
     if opts.show_stock && !opts.toolpaths_in_gpu {
-        if let Some((base, r, h, axis)) = opts.stock_cylinder {
+        for b in opts.stock_blocks {
+            match round_of(&b.stock) {
+                Some((base, r, h, axis)) => draw_stock_cylinder(&painter, rect, vp, base, r, h, axis),
+                None => draw_stock_aabb(&painter, rect, vp, &b.stock.aabb),
+            }
+        }
+        if !opts.stock_blocks.is_empty() {
+            // Drawn above.
+        } else if let Some((base, r, h, axis)) = opts.stock_cylinder {
             draw_stock_cylinder(&painter, rect, vp, base, r, h, axis);
         } else if let Some(bb) = opts.stock_aabb {
             draw_stock_aabb(&painter, rect, vp, &bb);
@@ -241,7 +253,10 @@ pub fn draw(
         }
     }
     if opts.show_wcs {
-        if let Some(origin) = opts.wcs_origin {
+        for origin in &opts.block_zeros {
+            draw_wcs_axes(&painter, rect, vp, *origin);
+        }
+        if let Some(origin) = opts.wcs_origin.filter(|_| opts.block_zeros.is_empty()) {
             draw_wcs_axes(&painter, rect, vp, origin);
         }
     }
@@ -1435,7 +1450,24 @@ pub fn stock_outline_gpu(opts: &CamOverlayOpts<'_>) -> Option<(u64, Vec<crate::r
     if !opts.show_stock {
         return None;
     }
-    let segs: Vec<(DVec3, DVec3)> = if let Some((base, r, h, axis)) = opts.stock_cylinder {
+    let segs = if opts.stock_blocks.is_empty() {
+        outline_segments(opts.stock_cylinder, opts.stock_aabb)?
+    } else {
+        opts.stock_blocks.iter().filter_map(|b| outline_segments(round_of(&b.stock), Some(b.stock.aabb))).flatten().collect()
+    };
+    Some(lines_gpu(&segs, STOCK_FRONT, 2.0, DMat4::IDENTITY))
+}
+
+/// Base point, radius, length and axis of a round stock.
+pub fn round_of(s: &crate::cam::stock::StockBox) -> Option<(DVec3, f64, f64, DVec3)> {
+    match s.shape {
+        crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis } => Some((center - axis * half_len, radius, 2.0 * half_len, axis)),
+        _ => None,
+    }
+}
+
+fn outline_segments(round: Option<(DVec3, f64, f64, DVec3)>, bb: Option<Aabb>) -> Option<Vec<(DVec3, DVec3)>> {
+    Some(if let Some((base, r, h, axis)) = round {
         let n = 64;
         let (e1, e2) = crate::cam::stock::cylinder_basis(axis);
         let at = |k: usize, z: f64| {
@@ -1449,9 +1481,8 @@ pub fn stock_outline_gpu(opts: &CamOverlayOpts<'_>) -> Option<(u64, Vec<crate::r
             })
             .collect()
     } else {
-        envelope_edges(&opts.stock_aabb?).to_vec()
-    };
-    Some(lines_gpu(&segs, STOCK_FRONT, 2.0, DMat4::IDENTITY))
+        envelope_edges(&bb?).to_vec()
+    })
 }
 
 fn draw_cross_3d(

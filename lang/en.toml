@@ -225,6 +225,7 @@ counts = "Features: {features} · ops: {ops}"
 activate_wcs = "Activate WCS"
 
 [tree]
+stock_block = "Block {n}, {name}: {x} × {y} × {z} mm"
 order = "Order:"
 by_tool = "by tool"
 by_tool_tip = "The same work on all parts one after the other: few tool changes"
@@ -2037,6 +2038,13 @@ stickout = "Stickout (LPR)"
 overall_length = "Overall length (l1)"
 
 [stock_dialog]
+parts = "Parts:"
+one_plate = "One common plate"
+block_each = "One block per part"
+block_each_hint = "Every part gets its own raw block with the allowance set here, with air between them. Parts that lie in one another seen from above come from one block."
+own_zero = "Own zero point per block"
+own_zero_hint = "The chosen zero point applies at the same place of every block: G54 on the first, G55 on the second and so on. Each block is touched off on its own. Six at most."
+result_block = "{name}: {x} × {y} × {z} mm"
 title = "Create stock"
 workpiece = "Part"
 part_size = "Part {x} × {y} × {z} mm"
@@ -2850,6 +2858,8 @@ io = "File read/write: {e}"
 version = "Unsupported project version {v} (expected {expected})"
 
 [session]
+stock_blocks = "{n} blocks"
+no_block_for_part = "there is no raw block for this part"
 rest_out_of_reach = "the tool does not reach the rest"
 nothing_to_cut_earlier_clamping = "milled in the clamping before already"
 done_in_clamping = "finished already: {what}"
@@ -3861,6 +3871,9 @@ rotary_unconfigured = "Rotary axis kinematics (position, direction, travel limit
 machine_frame = "Machine coordinate frame of the setup not unique"
 not_mounted = "Part not clamped in the chuck of the rotary axis (lies on the table) — re-clamping needed"
 [machine]
+jaw_neg_y = "Vise jaw −Y"
+jaw_pos_y = "Vise jaw +Y"
+no_room_for_jaws = "There is no room for the vise jaws beside raw block {n}. {need} mm must be free between the blocks."
 jaw_neg_x = "Vise jaw −X"
 jaw_pos_x = "Vise jaw +X"
 chuck_cache_locked = "Chuck cache locked"
@@ -3869,6 +3882,7 @@ chuck_step_axis = "Chuck STEP: axis +X and face at X 0 expected (nothing behind 
 table_step_empty = "Table STEP without a body: {path}"
 step_read = "Reading STEP {path}: {e}"
 [stock_spec]
+blocks_overlap = "Two raw blocks overlap by {by} mm. Lay the parts further apart or use less allowance."
 auto = "automatic"
 must_be_non_negative = "{what} must be ≥ 0"
 box_sizes_positive = "Length, width and height must be > 0"
@@ -5385,3 +5399,12 @@ tree_title = "Clampings"
 tree_tip = "Each setup has its own pose, stock, plan and NC program. Click to work on it."
 file_stem = "setup_{n}"
 program_comment = "{name} of {total}"
+
+[block_zero]
+line = "{slot}: zero point of {name}"
+line_from = "{slot}: zero point of {name}, X {x} Y {y} Z {z} from {first}"
+rotary = "Own zero points per raw block cannot be combined with a position of the rotary axis."
+shared = "{slot} is already taken. Every raw block needs a zero point of its own in every setup direction."
+too_many = "{need} zero points needed ({blocks} raw blocks, {setups} setup directions), G54 to G59 are only six. Choose one common zero point in the stock window."
+no_block = "There is no raw block for “{name}” and so no zero point."
+no_operation = "This path belongs to no operation. With own zero points per raw block it is not known which block it belongs to."

@@ -21,7 +21,7 @@ impl StockBody {
     /// The stock's real shape where the box around it would say too much
     /// (`None`: the shape is a solid its box describes well enough).
     pub fn of(stock: &StockBox) -> Option<Self> {
-        matches!(stock.shape, StockShape::Columns { .. } | StockShape::Occupancy { .. }).then(|| Self(stock.clone()))
+        matches!(stock.shape, StockShape::Columns { .. } | StockShape::Occupancy { .. } | StockShape::Blocks(_)).then(|| Self(stock.clone()))
     }
 }
 
@@ -96,6 +96,7 @@ impl Obstacle for StockBody {
                 }
                 None
             }
+            StockShape::Blocks(b) => b.iter().find_map(|b| hit(b.stock.aabb)),
             _ => super::heuristics::cylinder_hits_aabb(origin, axis, length, radius, &self.0.aabb).then_some(self.0.aabb),
         }
     }
@@ -131,5 +132,32 @@ mod tests {
         assert!(body.cylinder_contact(dvec3(-5.0, 20.0, 100.0), DVec3::X, 50.0, 3.0).is_some());
         // A plain box stock stays its box.
         assert!(StockBody::of(&StockBox::from_aabb(bounds, 0.0)).is_none());
+    }
+
+    /// Two raw blocks: a holder down in the air between them is clear, over
+    /// a block it is not, and the tip above neither meets the box round both.
+    #[test]
+    fn the_air_between_raw_blocks_is_free() {
+        let at = |x: f64| crate::cam::stock::StockBlock {
+            bodies: vec![],
+            stock: StockBox::from_aabb(Aabb { min: dvec3(x, 0.0, 0.0), max: dvec3(x + 50.0, 50.0, 20.0) }, 0.0),
+        };
+        let stock = StockBox::from_blocks(vec![at(0.0), at(90.0)]).unwrap();
+        let body = StockBody::of(&stock).expect("blocks");
+        assert!(body.cylinder_contact(dvec3(70.0, 25.0, 5.0), DVec3::Z, 50.0, 19.0).is_none());
+        assert!(body.cylinder_contact(dvec3(70.0, 25.0, 5.0), DVec3::Z, 50.0, 21.0).is_some());
+        assert_eq!(stock.ray_solid_interval(dvec3(70.0, 25.0, 0.0), DVec3::Z), None);
+        assert_eq!(stock.ray_solid_interval(dvec3(100.0, 25.0, 0.0), DVec3::Z), Some((0.0, 20.0)));
+        // From the side: the first to the last material.
+        assert_eq!(stock.ray_solid_interval(dvec3(0.0, 25.0, 5.0), DVec3::X), Some((0.0, 140.0)));
+        let field = crate::cam::heightfield::HeightField::from_stock(&stock, 128);
+        assert_eq!((field.sample_z(25.0, 25.0), field.sample_z(70.0, 25.0), field.sample_z(115.0, 25.0)), (Some(20.0), Some(0.0), Some(20.0)));
+        // Cut down to a window: only what stands in it.
+        let w = stock.window(Aabb { min: dvec3(40.0, 0.0, 0.0), max: dvec3(80.0, 50.0, 20.0) });
+        assert!(w.contains_world(dvec3(45.0, 25.0, 5.0)) && !w.contains_world(dvec3(60.0, 25.0, 5.0)));
+        let mut low = stock.clone();
+        low.lowered(3.0);
+        assert_eq!((low.aabb.min.z, low.of_body(crate::scene::object_id::BodyId(9)).aabb.min.z), (-3.0, -3.0));
+        assert!(low.contains_world(dvec3(100.0, 25.0, -2.0)) && !low.contains_world(dvec3(70.0, 25.0, -2.0)));
     }
 }

@@ -114,6 +114,16 @@ pub enum StockShape {
         nz: usize,
         occupied: Vec<bool>,
     },
+    /// Raw blocks of their own side by side, one per part, air between them;
+    /// the envelope is the box round them all. Each is a box or a bar.
+    Blocks(Vec<StockBlock>),
+}
+
+/// One raw block of [`StockShape::Blocks`] and the bodies it is for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockBlock {
+    pub bodies: Vec<crate::scene::object_id::BodyId>,
+    pub stock: StockBox,
 }
 
 fn cylinder_axis_default() -> DVec3 {
@@ -148,10 +158,85 @@ pub struct StockBox {
 }
 
 impl StockBox {
+    /// Several raw blocks; refused where two of them would share room seen
+    /// from above (blocks cannot stand in or on each other).
+    pub fn from_blocks(blocks: Vec<StockBlock>) -> Result<Self, String> {
+        const TOL: f64 = 1e-6;
+        for (i, a) in blocks.iter().enumerate() {
+            for b in &blocks[i + 1..] {
+                let (a, b) = (&a.stock.aabb, &b.stock.aabb);
+                let over = a.max.min(b.max) - a.min.max(b.min);
+                if over.x > TOL && over.y > TOL {
+                    return Err(t!("stock_spec.blocks_overlap", by = format!("{:.1}", over.x.min(over.y))));
+                }
+            }
+        }
+        Self::of_blocks(blocks).ok_or_else(|| t!("commands.no_model_aabb").to_string())
+    }
+
+    fn of_blocks(blocks: Vec<StockBlock>) -> Option<Self> {
+        let aabb = blocks.iter().map(|b| b.stock.aabb).reduce(|a, b| Aabb { min: a.min.min(b.min), max: a.max.max(b.max) })?;
+        Some(Self {
+            aabb,
+            margin: blocks.iter().map(|b| b.stock.margin).fold(f64::INFINITY, f64::min),
+            bottom_flush: blocks.iter().all(|b| b.stock.bottom_flush),
+            shape: StockShape::Blocks(blocks),
+        })
+    }
+
+    /// The raw blocks, when every part has its own.
+    pub fn blocks(&self) -> Option<&[StockBlock]> {
+        match &self.shape {
+            StockShape::Blocks(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// The raw block of a body; the whole stock where it is one piece (or
+    /// the body has none: never less than there is).
+    pub fn of_body(&self, body: crate::scene::object_id::BodyId) -> &StockBox {
+        self.blocks().and_then(|b| b.iter().find(|b| b.bodies.contains(&body))).map_or(self, |b| &b.stock)
+    }
+
+    /// The stock as boxes, each mapped by `f`: one round the whole stock,
+    /// or one round each raw block. Never less than there is.
+    pub fn boxed(&self, f: impl Fn(&Aabb) -> Aabb) -> Self {
+        let solid = |s: &StockBox| Self { aabb: f(&s.aabb), margin: s.margin, bottom_flush: s.bottom_flush, shape: StockShape::Aabb };
+        self.blocks()
+            .and_then(|b| Self::of_blocks(b.iter().map(|b| StockBlock { bodies: b.bodies.clone(), stock: solid(&b.stock) }).collect()))
+            .unwrap_or_else(|| solid(self))
+    }
+
+    /// The stock within `sub` as solid boxes (see [`Self::boxed`]); all of
+    /// `sub` where no raw block reaches into it.
+    pub fn window(&self, sub: Aabb) -> Self {
+        let mut out = self.boxed(|b| Aabb { min: b.min.max(sub.min), max: b.max.min(sub.max) });
+        if let StockShape::Blocks(b) = &mut out.shape {
+            b.retain(|b| b.stock.aabb.size().min_element() > 1e-9);
+            if let Some(o) = Self::of_blocks(std::mem::take(b)) {
+                return o;
+            }
+        }
+        Self { aabb: sub, shape: StockShape::Aabb, ..self.clone() }
+    }
+
+    /// A box stock (or raw blocks that are boxes) reaching `dz` further down.
+    pub fn lowered(&mut self, dz: f64) {
+        match &mut self.shape {
+            StockShape::Aabb => self.aabb.min.z -= dz,
+            StockShape::Blocks(b) => {
+                b.iter_mut().for_each(|b| b.stock.lowered(dz));
+                self.aabb.min.z = b.iter().map(|b| b.stock.aabb.min.z).fold(f64::INFINITY, f64::min);
+            }
+            _ => {}
+        }
+    }
+
     /// Furthest reach of the material along `n` (unit): max of `s · n` over
     /// its solid — exact for box, oriented box and cylinder.
     pub fn extent_along(&self, n: DVec3) -> f64 {
         match self.shape {
+            StockShape::Blocks(ref b) => b.iter().map(|b| b.stock.extent_along(n)).fold(f64::NEG_INFINITY, f64::max),
             StockShape::OrientedBox { center, x, y, z, half_extents: h } => {
                 center.dot(n) + h.x.abs() * x.dot(n).abs() + h.y.abs() * y.dot(n).abs() + h.z.abs() * z.dot(n).abs()
             }
@@ -214,6 +299,7 @@ impl StockBox {
         self.aabb.max += delta;
         match &mut self.shape {
             StockShape::Aabb => {}
+            StockShape::Blocks(b) => b.iter_mut().for_each(|b| b.stock.translate(delta)),
             StockShape::OrientedBox { center, .. } | StockShape::Cylinder { center, .. } => *center += delta,
             StockShape::Occupancy { bounds, .. } => {
                 bounds.min += delta;
@@ -371,6 +457,9 @@ impl StockBox {
         let aabb = Aabb { min: lo, max: hi };
         match &self.shape {
             StockShape::Aabb => Some(Self { aabb, shape: StockShape::Aabb, ..self.clone() }),
+            StockShape::Blocks(b) => Self::of_blocks(
+                b.iter().map(|b| Some(StockBlock { bodies: b.bodies.clone(), stock: b.stock.moved_square(m, max_cols)? })).collect::<Option<_>>()?,
+            ),
             StockShape::Columns { bounds, nx, ny, cols } => {
                 let (onx, ony) = (*nx, *ny);
                 let (odx, ody) = (bounds.size().x / onx as f64, bounds.size().y / ony as f64);
@@ -772,6 +861,7 @@ impl StockBox {
             StockShape::Cylinder { .. } => "Cylinder",
             StockShape::Occupancy { .. } => "Occupancy",
             StockShape::Columns { .. } => "Columns",
+            StockShape::Blocks(_) => "Blocks",
         }
     }
 
@@ -782,6 +872,7 @@ impl StockBox {
     #[cfg(test)]
     pub fn volume(&self) -> f64 {
         match &self.shape {
+            StockShape::Blocks(b) => b.iter().map(|b| b.stock.volume()).sum(),
             StockShape::Aabb => {
                 let s = self.size();
                 s.x * s.y * s.z
@@ -815,6 +906,7 @@ impl StockBox {
     pub fn contains_world(&self, p: DVec3) -> bool {
         match &self.shape {
             StockShape::Aabb => point_in_aabb(p, &self.aabb),
+            StockShape::Blocks(b) => b.iter().any(|b| b.stock.contains_world(p)),
             StockShape::OrientedBox {
                 center,
                 x,
@@ -874,6 +966,7 @@ impl StockBox {
     pub fn solid_corners(&self) -> Vec<DVec3> {
         match &self.shape {
             StockShape::Aabb => aabb_corners(&self.aabb).to_vec(),
+            StockShape::Blocks(b) => b.iter().flat_map(|b| b.stock.solid_corners()).collect(),
             StockShape::OrientedBox {
                 center,
                 x,
@@ -941,6 +1034,12 @@ impl StockBox {
     pub fn ray_solid_interval(&self, origin: DVec3, dir: DVec3) -> Option<(f64, f64)> {
         match &self.shape {
             StockShape::Aabb => ray_aabb_interval(origin, dir, &self.aabb),
+            // Through several blocks: from the first to the last material (air
+            // between counts as material, never less). From above it is one.
+            StockShape::Blocks(b) => b
+                .iter()
+                .filter_map(|b| b.stock.ray_solid_interval(origin, dir))
+                .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))),
             StockShape::OrientedBox {
                 center,
                 x,
