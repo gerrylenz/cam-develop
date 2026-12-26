@@ -7,6 +7,8 @@
 //! are cut from the largest to the smallest. The stretch in the chuck's jaws
 //! is left out. Path: [`crate::cam::wrap::mantle_toolpath`].
 
+use glam::DVec3;
+
 /// A point of the part seen from the axis: (position along it, distance).
 pub type AxisPoint = (f64, f64);
 
@@ -75,6 +77,72 @@ pub fn spans(cyl: &[AxisCylinder], tris: &[[AxisPoint; 3]], jaws: Option<f64>) -
     out
 }
 
+/// What the path of a Mantel abtragen leaves, kept with the path (about its
+/// rotary axis, `Toolpath::rotary`).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MantleStretch {
+    pub radius: f64,
+    /// Stretch along the axis from its point [mm]; `None`: over a free end,
+    /// as far as stock stands there.
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+}
+
+impl MantleStretch {
+    /// The mantle `geom` asks for, seen along `axis` (the same line).
+    pub fn of(geom: &crate::cam::feature::WrapGeom, axis: &crate::cam::wrap::WrapAxis) -> Option<Self> {
+        let free = geom.mantle.filter(|_| geom.profile.is_none() && geom.axis_dir.dot(axis.dir) > 1.0 - 1e-9)?;
+        let shift = (geom.axis_point - axis.point).dot(axis.dir);
+        let (from, to) = geom.rings.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        (to > from).then(|| Self {
+            radius: geom.floor_radius,
+            from: (!free.0).then_some(from + shift),
+            to: (!free.1).then_some(to + shift),
+        })
+    }
+}
+
+/// A mantle an earlier operation cut all round: no material stands further
+/// out over its stretch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CutMantle {
+    pub axis_point: DVec3,
+    /// Unit vector along the axis.
+    pub axis_dir: DVec3,
+    pub radius: f64,
+    /// Stretch along the axis from `axis_point` [mm]; endless over a free end.
+    pub from: f64,
+    pub to: f64,
+}
+
+impl CutMantle {
+    /// Highest material on the line through `p` along `z` (as point · `z`);
+    /// `half`: the stretch must go on that far beyond `p`. Beside the shaft
+    /// up to the axis (what lies under it is not looked at). `None`: the
+    /// mantle does not reach there, or `z` is not square to the axis.
+    pub fn top_at(&self, p: DVec3, z: DVec3, half: f64) -> Option<f64> {
+        if self.axis_dir.dot(z).abs() > 1e-6 {
+            return None;
+        }
+        let d = p - self.axis_point;
+        let u = d.dot(self.axis_dir);
+        if u - half < self.from || u + half > self.to {
+            return None;
+        }
+        let side = d.dot(self.axis_dir.cross(z));
+        Some(self.axis_point.dot(z) + (self.radius * self.radius - side * side).max(0.0).sqrt())
+    }
+
+    /// Highest point of the mantle over `b` and `reach` [mm] beyond it.
+    pub fn top_over(&self, b: &crate::geometry::bounding_box::Aabb, z: DVec3, reach: f64) -> Option<f64> {
+        let corners = (0..8).map(|i| DVec3::select(glam::BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), b.max, b.min));
+        for c in corners {
+            self.top_at(c, z, reach)?;
+        }
+        Some(self.axis_point.dot(z) + self.radius)
+    }
+}
+
 /// A cylindrical face about the axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AxisCylinder {
@@ -125,5 +193,23 @@ mod tests {
         assert_eq!(spans(&cyl, &tris, Some(-3.0))[0], Span { radius: 25.0, from: 0.0, to: 100.0, free: (false, true) });
         // Nothing left beside the jaws.
         assert!(spans(&cyl[1..2], &tris, Some(79.9)).is_empty());
+    }
+
+    /// Ø50 about X cut from x −70 on over the free end: its height across the
+    /// axis, nothing known beside the stretch, along the axis or for a line
+    /// whose cell reaches over the jaws' end.
+    #[test]
+    fn a_cut_mantle_limits_the_material_over_its_stretch() {
+        let m = CutMantle { axis_point: DVec3::new(0.0, 0.0, 80.0), axis_dir: DVec3::X, radius: 25.0, from: -70.0, to: f64::INFINITY };
+        let at = |x: f64, y: f64, half: f64| m.top_at(DVec3::new(x, y, 0.0), DVec3::Z, half);
+        assert!((at(0.0, 0.0, 1.0).unwrap() - 105.0).abs() < 1e-9);
+        assert!((at(500.0, 15.0, 1.0).unwrap() - 100.0).abs() < 1e-9);
+        assert!((at(0.0, 26.0, 1.0).unwrap() - 80.0).abs() < 1e-9);
+        assert_eq!((at(-69.5, 0.0, 1.0), at(-80.0, 0.0, 0.0)), (None, None));
+        assert_eq!(m.top_at(DVec3::ZERO, DVec3::X, 0.0), None);
+        // From the side: the height along Y.
+        assert!((m.top_at(DVec3::new(0.0, 0.0, 80.0), DVec3::Y, 1.0).unwrap() - 25.0).abs() < 1e-9);
+        let b = |x: f64| crate::geometry::bounding_box::Aabb { min: DVec3::new(x, -3.0, 104.0), max: DVec3::new(x + 10.0, 3.0, 105.0) };
+        assert_eq!((m.top_over(&b(0.0), DVec3::Z, 1.5), m.top_over(&b(-69.0), DVec3::Z, 1.5)), (Some(105.0), None));
     }
 }

@@ -279,6 +279,7 @@ fn fine_guard_field(
     stock: &crate::cam::stock::StockBox,
     frame: &crate::cam::cut_frame::CutFrame,
     priors: &[(Toolpath, f64, RemovalProfile, DVec3)],
+    mantles: &[crate::cam::mantle::CutMantle],
 ) -> Option<FineGuardField> {
     let fb = bounds?;
     if !priors.iter().all(|(_, _, _, a)| a.dot(frame.z) > 1.0 - 1e-9) {
@@ -300,6 +301,7 @@ fn fine_guard_field(
     local.aabb = sub;
     local.shape = crate::cam::stock::StockShape::Aabb;
     let mut fine = HeightField::from_stock_in_frame_cells(&local, cells, frame);
+    mantles.iter().for_each(|m| fine.limit_to_mantle(m));
     for (path, r, profile, a) in priors {
         fine.apply_toolpath_append_with_profile_ex(path, 1.0, *r, step, *profile, Some(*a));
     }
@@ -2792,7 +2794,7 @@ mod fine_guard_tests {
         let prior = |x: f64| (line(dvec3(x - 6.0, -10.0, 27.0), dvec3(x - 6.0, 110.0, 27.0)), 6.0, RemovalProfile::FlatEnd, DVec3::Z);
         // The finishing cutter runs `ae` into the step.
         let verdict = |ae: f64| {
-            let f = fine_guard_field(Some(bb), 3.0, &stock, &frame, &[prior(100.0)]).unwrap();
+            let f = fine_guard_field(Some(bb), 3.0, &stock, &frame, &[prior(100.0)], &[]).unwrap();
             assert!(f.field.aabb.size().x / f.field.nx as f64 <= 0.3 + 1e-9, "{} cells", f.field.nx);
             let x = 100.0 - 1.5 + ae;
             let p = GuardParams {

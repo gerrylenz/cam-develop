@@ -1775,6 +1775,7 @@ select_feature = "Select a feature"
 op_added = "Operation added ({id})"
 strategy_planned = "{msg} · Plan → Toolpaths for toolpaths"
 strategy_refused_title = "{strategy} not planned"
+mantle_clamp_first = "Stock over the shaft not planned: first “Clamp on 4th axis”, then Auto-Plan or “Mantle clearing”"
 wrap_clamp_first = "{n} wrapped feature(s) not planned: first “Clamp on 4th axis”, then Auto-Plan or Wrapping"
 wrap_needs_rotary = "{n} wrapped feature(s) not planned: wrapping needs a rotary axis (Setup → Machine → Axes: “4 (X/Y/Z + rotary axis)”)"
 select_chamfer_target = "Select a contour, pocket or chamfer"
@@ -3219,7 +3220,7 @@ drill = "Drill on the finished surface — facing, clearing, pocket and slot mil
 outer = "Outer contour after drilling — drill first, while the part is still held firmly"
 outer_last = "Outer contour last — until then the stock holds the part (Setup → Machine and axes → Outer contour)"
 wall_bore = "Hole at the pocket wall before the pocket — drill on the flat top, not on the step"
-mantle = "The excess on the mantle must go before the grooves and pockets in it"
+mantle = "The excess on the mantle must go first: everything else starts at the finished mantle"
 turned = "The turned profile first, then what is milled into it"
 
 [planning.outer_order]

@@ -330,8 +330,9 @@ be edited, excluded or added by hand in the browser.
   a stepped shaft step by step. With box-shaped stock the corners go first; the
   last level runs all round. Without axis limits every level that runs all
   round is one helix, and the axis turns one way only. The stretch at the
-  chuck jaws is left standing. The auto plan puts it before wrapping; the
-  grooves then start at the finished surface.
+  chuck jaws is left standing. Where stock stands over the shaft, the
+  auto plan always puts it first; all other operations then start at the
+  finished surface.
 - **Profile turning (simultaneous 4-axis):** for turned parts such as
   balusters, spindles and knobs. The part turns, the cutter stands radial and
   follows the profile ring by ring: roughing in levels with an end mill

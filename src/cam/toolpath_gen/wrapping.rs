@@ -43,6 +43,7 @@ pub(super) fn wrapping(job: &ToolpathJobSpec, id: crate::scene::object_id::Toolp
     let top = cut.top_radius;
     let n = ((top - w.geom.floor_radius) / cut.stepdown - 1e-6).ceil().max(1.0) as usize;
     if mantle {
+        tp.mantle = crate::cam::mantle::MantleStretch::of(&w.geom, &w.axis);
         tp.notes.push(t!(
             "mantle.note",
             levels = n,

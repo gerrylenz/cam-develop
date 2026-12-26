@@ -1224,7 +1224,8 @@ fn on_profile(f: &crate::cam::feature::CamFeature, t: &crate::app::part_pose::Tu
 
 /// Wrapped features (grooves and pockets in a shaft's mantle) the auto plan
 /// left out: planned with Abwickeln when the part is clamped on the rotary
-/// axis, else a hint to clamp it first. `None` when there are none.
+/// axis, else a hint to clamp it first. The stock over the shaft comes off
+/// before them, also where there are none ([`plan_shaft_mantle`]).
 fn plan_wrapped_features(
     s: &mut AppState,
     tools: &[crate::cam::tool::CuttingToolSpec],
@@ -1241,7 +1242,7 @@ fn plan_wrapped_features(
         .map(|f| f.id)
         .collect();
     if wrapped.is_empty() {
-        return None;
+        return if turned.is_some() { None } else { plan_shaft_mantle(s, tools) };
     }
     let kin = &eng.machine_kinematics;
     if !matches!(kin.rotary, RotaryConfig::Configured(_)) {
@@ -1287,6 +1288,35 @@ fn plan_wrapped_features(
         Some(m) => format!("{m} · {msg}"),
         None => msg,
     })
+}
+
+/// A shaft without wrapped features (plain, drilled, engraved from several
+/// rotary positions): the stock over it taken off first, or a hint to clamp
+/// it on the rotary axis. `None`: no shaft, no stock over it, nothing to say.
+fn plan_shaft_mantle(s: &mut AppState, tools: &[crate::cam::tool::CuttingToolSpec]) -> Option<String> {
+    use crate::cam::machine_kinematics::RotaryConfig;
+    let kin = &s.cam_engine.machine_kinematics;
+    // A relief goes all round by Rundum 3D; the stock of a later clamping is
+    // the rest of the one before, its mantle is cut.
+    if !matches!(kin.rotary, RotaryConfig::Configured(_)) || round_mesh_for_auto_plan(s) || s.later_clamping() {
+        return None;
+    }
+    let off_axis = kin.part_off_axis;
+    let over = crate::app::part_pose::stock_over_shaft(s);
+    // A mantle planned before goes with the stock it was for.
+    let before = s.cam_engine.features.iter().any(|f| f.kind == crate::cam::FeatureKind::Mantle);
+    if !over && !before {
+        return None;
+    }
+    if off_axis {
+        return over.then(|| t!("commands.mantle_clamp_first").into());
+    }
+    match crate::app::part_pose::plan_mantles(s, tools) {
+        Ok(m) => Some(m),
+        Err(_) if !over => None,
+        Err(e) if e == t!("mantle.no_stock") => None,
+        Err(e) => Some(format!("{}: {e}", crate::cam::OperationKind::MantleClearing.label())),
+    }
 }
 
 /// Take the plan: cutting values of the new operations, feasibility, status.

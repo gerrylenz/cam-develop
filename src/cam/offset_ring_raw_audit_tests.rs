@@ -75,6 +75,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
             chamfer: None,
             open_side_entries: Vec::new(),
             material_top_axis: None,
+            cleared_top_axis: None,
         },
         tool_id: ToolId(1),
         tool,

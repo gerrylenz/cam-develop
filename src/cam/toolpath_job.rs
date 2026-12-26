@@ -59,6 +59,11 @@ pub struct FeatureJobSnapshot {
     /// first layer starts below it. `None`: from the stock top.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material_top_axis: Option<f64>,
+    /// An operation before took the stock over the feature off down to
+    /// here, exactly (a mantle cut all round; height as
+    /// [`Self::material_top_axis`]). Engravings start here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_top_axis: Option<f64>,
 }
 
 impl FeatureJobSnapshot {
@@ -86,6 +91,7 @@ impl FeatureJobSnapshot {
             chamfer: f.chamfer,
             open_side_entries: Vec::new(),
             material_top_axis: None,
+            cleared_top_axis: None,
         }
     }
 }

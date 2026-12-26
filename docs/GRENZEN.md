@@ -16,8 +16,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - an den Futterbacken bleiben rund 4 mm Abstand; was dort und in den Backen
     steht, wird nicht abgetragen
   - nur mit Schaftfräser, ohne Schlichtgang
-  - der Auto-Plan setzt es nur ein, wenn die Welle Abwickel-Features hat;
-    sonst über die Kachel
+  - der Auto-Plan setzt es bei einer Welle ohne Abwickel-Features nur ein,
+    wenn einer ihrer Zylinder das ganze Teil umschließt, und nicht in einer
+    weiteren Aufspannung; sonst über die Kachel
   - ein Rohr gilt als voller Stab
   - nur ohne Achsgrenzen dreht die Achse immer in eine Richtung, und nur in
     den Lagen, die rundum gehen; die Lagen über den Ecken eines Quaders

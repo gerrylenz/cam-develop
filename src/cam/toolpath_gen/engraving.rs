@@ -473,13 +473,13 @@ fn cut_chains(job: &ToolpathJobSpec, b: &mut PathBuilder, mut chains: Vec<Vec<P>
     // Start at the stock top, not at the material left: over a curved
     // surface the coarse material field lies up to a cell below the real
     // top, the first layer would enter it vertically (the layers above the
-    // material run in air).
+    // material run in air). A mantle cut before is known exactly.
     let (_, z_floor) = floor_origin_axial_range(job, b);
     // A point engraves less deep than the model (V floor).
     let z_final = z_floor + (job.feature.depth - depth).max(0.0);
     let z_top = {
         let mut j = job.clone();
-        j.feature.material_top_axis = None;
+        j.feature.material_top_axis = job.feature.cleared_top_axis;
         floor_origin_axial_range(&j, b).0
     };
     let retract = super::strategies::floor_origin_retract(job, b);

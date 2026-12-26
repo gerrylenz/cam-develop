@@ -355,6 +355,47 @@ pub fn mount_on_rotary_pose(
     ))
 }
 
+/// The part is a lying shaft (one of its cylinders, its axis level, holds
+/// all of it) and stock stands over that cylinder.
+pub fn stock_over_shaft(state: &AppState) -> bool {
+    /// Less over it is no stock to take off [mm] (as `CamEngine::plan_mantles`).
+    const MIN_OVER: f64 = 0.05;
+    let (Some(stock), Some(doc)) = (state.cam.stock.as_ref(), state.document.as_ref()) else {
+        return false;
+    };
+    if !all_meshed(doc) {
+        return false;
+    }
+    let mut points = Vec::new();
+    let mut cylinders = Vec::new();
+    for b in &doc.bodies {
+        let w = world_of_body(state, b.id);
+        for f in &b.faces {
+            points.extend(face_triangles(state, b, f, w).into_iter().flatten().flatten());
+            if let (Some(r), Some(d)) = (f.cylinder_radius, f.cylinder_axis) {
+                let d = w.transform_vector3(d).normalize_or_zero();
+                if d.length() > 0.5 && d.z.abs() < 1e-6 {
+                    cylinders.push((r, w.transform_point3(f.center), d));
+                }
+            }
+        }
+    }
+    cylinders.sort_by(|a, b| b.0.total_cmp(&a.0));
+    cylinders.iter().any(|&(r, c, d)| {
+        let inside = |p: &DVec3| (*p - c).reject_from_normalized(d).length() <= r + 1e-3;
+        if !points.iter().all(inside) {
+            return false;
+        }
+        // Across the axis in the middle of the part.
+        let (lo, hi) = points.iter().map(|p| (*p - c).dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |a, u| (a.0.min(u), a.1.max(u)));
+        let mid = c + d * (0.5 * (lo + hi));
+        let side = d.cross(DVec3::Z);
+        [DVec3::Z, -DVec3::Z, side, -side]
+            .into_iter()
+            .any(|o| stock.ray_solid_interval(mid, o).is_some_and(|(_, out)| out > r + MIN_OVER))
+    })
+}
+
 /// Mantel abtragen: the outer cylinders of the part about the rotary axis
 /// (not the floors of wrapped features), planned where stock stands over
 /// them; the stretch in the jaws is left out.

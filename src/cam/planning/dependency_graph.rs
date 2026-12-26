@@ -172,10 +172,12 @@ pub fn build_edges_ex(
                     edges.push(DependencyEdge { prerequisite: f.id, dependent: r.id, reason: R_REST_FINISH });
                 }
             }
-            // The stock over the mantle before the grooves in it (they start
-            // at the finished mantle).
+            // The stock over the mantle before everything else (it all
+            // starts at the finished mantle), whatever the setup.
             for (m, w) in [(a, b), (b, a)] {
-                if m.kind == OperationKind::MantleClearing && matches!(w.kind, OperationKind::Wrapping | OperationKind::WrappedVCarving) {
+                if m.kind == OperationKind::MantleClearing
+                    && !matches!(w.kind, OperationKind::MantleClearing | OperationKind::ProfileTurning | OperationKind::RotaryMesh)
+                {
                     edges.push(DependencyEdge { prerequisite: m.id, dependent: w.id, reason: R_MANTLE });
                 }
             }

@@ -494,6 +494,7 @@ impl CamSession {
         };
         let mut hf: Option<HeightField> = None;
         let mut kept: Vec<HeightField> = Vec::new();
+        let mut mantles = Vec::new();
         if self.playback_cumulative {
             if let Some(end) = self.toolpath_playback_order.iter().position(|id| *id == active) {
                 for tid in &self.toolpath_playback_order[..end] {
@@ -514,6 +515,8 @@ impl CamSession {
                         None if h.frame.is_some() => break,
                         None => h.apply_toolpath_append_with_profile_ex(path, 1.0, radius, step, profile, None),
                     }
+                    mantles.extend(path.cut_mantle());
+                    mantles.iter().for_each(|m| h.limit_to_mantle(m));
                 }
             }
         }
@@ -521,12 +524,20 @@ impl CamSession {
         Some(match (hf, frame) {
             (Some(mut h), Some(f)) if !h.frame_matches(&f) => {
                 h.switch_frame(&stock, &f, res, &mut kept);
+                mantles.iter().for_each(|m| h.limit_to_mantle(m));
                 h
             }
             (Some(h), Some(_)) => h,
             (Some(h), None) if h.frame.is_none() => h,
             (_, f) => fresh(f),
         })
+    }
+
+    /// The mantles the paths `ids` cut whole (Mantel abtragen) in `hf`.
+    fn limit_to_mantles(&self, hf: &mut HeightField, ids: &[ToolpathId]) {
+        for m in ids.iter().filter_map(|id| self.toolpaths.get(id)?.cut_mantle()) {
+            hf.limit_to_mantle(&m);
+        }
     }
 
     pub fn rebuild_heightfield(&mut self, force_new_grid: bool) {
@@ -650,6 +661,11 @@ impl CamSession {
                         hf_carve_ms += t1.elapsed().as_secs_f64() * 1000.0;
                         self.heightfield_frame = None;
                     }
+                }
+                // After a frame change too: a field seen from the side knows
+                // no more than half of the turned cut.
+                if let Some(hf) = built.as_mut() {
+                    self.limit_to_mantles(hf, &ids[..if prog >= 1.0 { i + 1 } else { i }]);
                 }
                 if i < end_idx {
                     let state = super::rest_cache::FieldState { built: built.clone(), kept: kept.clone(), frame: self.heightfield_frame };

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The guard's fine field round an engraving goes this far beyond the tool [mm].
+const ENGRAVING_FIELD_MARGIN_MM: f64 = 1.0;
+
 impl CamSession {
     pub(super) fn generate_planned_toolpaths_pass(
         &mut self,
@@ -300,6 +303,9 @@ impl CamSession {
         let mut engagement_priors: Vec<crate::cam::engagement_angle::PriorCut> = Vec::new();
         // Accepted paths with their removal profile: replayed on the fine
         // guard field of a 3D finishing (accepted 2026-12-08).
+        // The mantles cut so far (Mantel abtragen, the rotary axis turning):
+        // everything after them starts at the finished mantle.
+        let mut mantles: Vec<crate::cam::mantle::CutMantle> = Vec::new();
         let mut guard_priors: Vec<(Toolpath, f64, RemovalProfile, DVec3)> = Vec::new();
         let mut engagement_warned = 0usize;
         // The plate is material for planning and guard: floors below the stock
@@ -544,6 +550,9 @@ impl CamSession {
                     }
                 }
             }
+            if let Some(hf) = guard_hf.as_mut() {
+                mantles.iter().for_each(|m| hf.limit_to_mantle(m));
+            }
             // Taschen / Nut / Taschen-Kontur start below the material left in
             // their outline (accepted 2026-12-05): the cumulative material of
             // the guard, its highest point (M36 — no layer more than ap).
@@ -554,6 +563,21 @@ impl CamSession {
                     j.feature.material_top_axis = Some(s);
                     job_lowered = j;
                     &job_lowered
+                }
+                None => job,
+            };
+            // Gravieren / V-Carving start at the stock top, not at the coarse
+            // field's; a mantle cut before is known exactly.
+            let on_mantle;
+            let job = match job.feature.bounds.and_then(|b| {
+                let reach = job.tool.diameter * 0.5 + ENGRAVING_FIELD_MARGIN_MM;
+                mantles.iter().filter_map(|m| m.top_over(&b, job_frame.z, reach)).min_by(f64::total_cmp)
+            }) {
+                Some(top) => {
+                    let mut j = job.clone();
+                    j.feature.cleared_top_axis = Some(top);
+                    on_mantle = j;
+                    &on_mantle
                 }
                 None => job,
             };
@@ -581,6 +605,9 @@ impl CamSession {
                     }
                 }
             }
+            if let Some(hf) = rest_hf.as_mut() {
+                mantles.iter().for_each(|m| hf.limit_to_mantle(m));
+            }
             // M48 — Z-axis face / slot / contour / drill jobs read the remaining
             // material top from the plan's 3D rest volume (exact Z per dexel,
             // max over each field cell); other jobs keep the planning field.
@@ -596,12 +623,12 @@ impl CamSession {
                 && job_frame.z.dot(DVec3::Z) > 0.999_999
             {
                 match (plan_rest3d.as_ref(), self.stock.as_ref()) {
-                    (Some(vol), Some(stock)) => Some(rest3d_top_field(
-                        vol,
-                        stock,
-                        self.plan_field_resolution(),
-                        &job_frame,
-                    )),
+                    (Some(vol), Some(stock)) => {
+                        let mut hf = rest3d_top_field(vol, stock, self.plan_field_resolution(), &job_frame);
+                        // Its cells beside the turned cut stand over it.
+                        mantles.iter().for_each(|m| hf.limit_to_mantle(m));
+                        Some(hf)
+                    }
                     _ => None,
                 }
             } else {
@@ -611,7 +638,7 @@ impl CamSession {
             let relief_fine = plan_stock
                 .as_ref()
                 .filter(|_| job.relief.is_some() && job.operation_kind != crate::cam::operations::OperationKind::WrappedVCarving)
-                .and_then(|st| fine_guard_field(job.feature.bounds, job.tool.diameter, st, &job_frame, &guard_priors));
+                .and_then(|st| fine_guard_field(job.feature.bounds, job.tool.diameter, st, &job_frame, &guard_priors, &mantles));
             let rest_arg = if use_rest {
                 relief_fine.as_ref().map(|f| &f.field).or(rest3d_field.as_ref()).or(rest_hf.as_ref())
             } else {
@@ -925,7 +952,7 @@ impl CamSession {
                         {
                             let stock = plan_stock.as_ref().unwrap();
                             let fb = job.feature.bounds.unwrap();
-                            let m = job.tool.diameter * 0.5 + 1.0;
+                            let m = job.tool.diameter * 0.5 + ENGRAVING_FIELD_MARGIN_MM;
                             let axis = job_frame.z;
                             let mut sub = stock.aabb;
                             for k in 0..3 {
@@ -938,7 +965,8 @@ impl CamSession {
                             let mut local = stock.clone();
                             local.aabb = sub;
                             local.shape = crate::cam::stock::StockShape::Aabb;
-                            let fine = HeightField::from_stock_in_frame(&local, 128, &job_frame);
+                            let mut fine = HeightField::from_stock_in_frame(&local, 128, &job_frame);
+                            mantles.iter().for_each(|m| fine.limit_to_mantle(m));
                             let mut params = self.guard_params(job, drilling);
                             params.removal_step = (sub.size().max_element() / 128.0).max(0.02);
                             crate::cam::engagement_guard::check_toolpath_engagement(&tp, &fine, &params)
@@ -986,7 +1014,7 @@ impl CamSession {
                         {
                             let stock = plan_stock.as_ref().unwrap();
                             let FineGuardField { field: fine, step, covers: sub } =
-                                fine_guard_field(job.feature.bounds, job.tool.diameter, stock, &job_frame, &guard_priors)
+                                fine_guard_field(job.feature.bounds, job.tool.diameter, stock, &job_frame, &guard_priors, &mantles)
                                     .expect("bounds and axis checked above");
                             let mut params = self.guard_params(job, drilling);
                             params.removal_step = step;
@@ -1272,8 +1300,9 @@ impl CamSession {
                             // A turning tool axis (4-axis simultaneous): its
                             // material stays, as for the guard's prior cuts —
                             // the faces after it start at the material the
-                            // guard counts.
-                            if let Some(path) = self.toolpaths.get(&id).filter(|p| !p.is_simultaneous()) {
+                            // guard counts. A mantle the guard knows
+                            // (`mantles`): it is taken off here too.
+                            if let Some(path) = self.toolpaths.get(&id).filter(|p| p.mantle.is_some() || !p.is_simultaneous()) {
                                 let flute = job.tool.flute_length.max(0.0);
                                 if turned || job_frame.z.dot(DVec3::Z) >= spindle_tilt {
                                     spindle_cut = true;
@@ -1474,6 +1503,7 @@ impl CamSession {
                             Some(crate::cam::toolpath_gen::cut_approach_for_job(job)),
                         );
                     }
+                    mantles.extend(guard_tp.cut_mantle());
                     if let Some(op) = engine.operation_mut(job.operation_id) {
                         op.toolpath_id = Some(id);
                     }

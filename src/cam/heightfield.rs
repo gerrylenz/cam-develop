@@ -471,6 +471,25 @@ impl HeightField {
         }
     }
 
+    /// A mantle cut before this field's paths, with the rotary axis turning:
+    /// no path of this field's one axis can show it. As if the stock had
+    /// been a bar of that diameter there.
+    pub fn limit_to_mantle(&mut self, m: &crate::cam::mantle::CutMantle) {
+        let z = self.field_height_axis();
+        let base = self.field_point_to_world(DVec3::ZERO).dot(z);
+        let (cx, cy) = self.cell_size_xy();
+        let half = 0.5 * cx.hypot(cy);
+        for iy in 0..self.ny {
+            for ix in 0..self.nx {
+                let (u, v) = self.cell_center(ix, iy);
+                if let Some(top) = m.top_at(self.field_point_to_world(dvec3(u, v, 0.0)), z, half) {
+                    let h = &mut self.heights[iy * self.nx + ix];
+                    *h = h.min((top - base).max(self.z_bottom));
+                }
+            }
+        }
+    }
+
     /// Field XY cell size [mm] (local UV when framed).
     pub fn cell_size_xy(&self) -> (f64, f64) {
         (

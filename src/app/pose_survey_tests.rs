@@ -3307,6 +3307,189 @@ fn auto_plan_clears_the_mantle_before_the_grooves() {
     assert!(!s.cam_engine.features.iter().any(|f| f.kind == FeatureKind::Mantle));
 }
 
+/// `engraved_cylinder` on the A axis in a bar `radial` thicker, with a Ø1
+/// end mill in the tool table.
+fn engraved_in_a_bar(radial: f64) -> AppState {
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    part_on_rotary_with("testdata/engraved_cylinder.step", 0.0, Some(DVec3::ZERO), |s| {
+        s.stock_spec = StockSpec { form: StockForm::Round, radial, ..Default::default() };
+        let lib = &mut s.cam.tool_library;
+        let mut t = lib.tools.iter().find(|t| t.kind == crate::cam::tool::ToolKind::EndMill).expect("end mill").clone();
+        (t.number, t.name, t.diameter, t.corner_radius) = (99, "VHM Ø1".into(), 1.0, 0.0);
+        t.flute_length = 3.0;
+        t.overall_length = 40.0;
+        lib.tools.push(t);
+    })
+}
+
+/// 2026-12-26: a shaft with engravings only (no wrapped feature) in a bar
+/// 2 mm thicker got no Mantel abtragen, and the Ø1 cutter went through the
+/// 2 mm. The Auto-Plan takes the stock off first, the four engravings start
+/// at the finished mantle (Ø50); without the mantle's path they do not go
+/// out, and planned again they start at the bar.
+#[test]
+fn auto_plan_clears_the_mantle_before_the_engravings() {
+    use crate::cam::OperationKind as K;
+    use crate::cam::toolpath::MotionType;
+    // Highest sideways feed of each engraving, along its approach.
+    let tops = |s: &AppState| -> Vec<f64> {
+        let ops = s.cam_engine.operations.iter().filter(|o| o.kind == K::Engraving);
+        ops.map(|o| {
+            let up = s.cam_engine.feature(o.feature_id).unwrap().orientation;
+            let tp = &s.cam.toolpaths[&o.toolpath_id.unwrap_or_else(|| panic!("no path {:?}", o.strategy_notes))];
+            tp.points
+                .windows(2)
+                .filter(|w| w[1].motion == MotionType::Feed && (w[1].position - w[0].position).reject_from_normalized(up).length() > 1e-6)
+                .map(|w| w[1].position.dot(up).max(w[0].position.dot(up)))
+                .fold(f64::NEG_INFINITY, f64::max)
+        })
+        .collect()
+    };
+    let mut s = engraved_in_a_bar(2.0);
+    let order: Vec<_> = s.cam_engine.operation_order.iter().filter_map(|i| s.cam_engine.operation(*i)).map(|o| (o.id, o.kind)).collect();
+    let kinds: Vec<_> = order.iter().map(|o| o.1).collect();
+    assert_eq!(kinds, [K::MantleClearing, K::Engraving, K::Engraving, K::Engraving, K::Engraving], "{}", s.status);
+    let on_mantle = tops(&s);
+    assert!(on_mantle.iter().all(|t| *t <= 25.0 + 1e-6 && *t > 24.5), "{on_mantle:?}");
+    let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused: {}", s.status));
+    assert!(prog.lines().any(|l| l.starts_with("G1 ") && l.contains(" A")), "the mantle turns the axis");
+    // The mantle's path gone: the engravings stay in.
+    s.cam.outdated_ops.insert(order[0].0);
+    assert!(export_program(&mut s).is_none());
+    // Without the mantle: from the bar again.
+    s.cam_engine.operation_mut(order[0].0).unwrap().enabled = false;
+    s.cam_engine.recompute_order();
+    let mut d = NoDialogs;
+    crate::app::commands::run("plan.toolpaths", &mut s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    let from_bar = tops(&s);
+    assert!(from_bar.iter().all(|t| *t > 26.5), "{from_bar:?}");
+}
+
+/// A bar of the finished diameter needs no mantle. Not clamped on the
+/// rotary axis: the Auto-Plan says so where stock stands over the shaft,
+/// and says nothing where none does.
+#[test]
+fn auto_plan_tells_to_clamp_a_shaft_with_stock_over_it() {
+    use crate::cam::OperationKind as K;
+    let hint: String = t!("commands.mantle_clamp_first").into();
+    let mut s = engraved_in_a_bar(0.0);
+    let mantle = |s: &AppState| s.cam_engine.operations.iter().any(|o| o.kind == K::MantleClearing);
+    assert!(!mantle(&s) && !s.cam_engine.features.iter().any(|f| f.kind == FeatureKind::Mantle), "{}", s.status);
+    s.cam_engine.machine_kinematics.part_off_axis = true;
+    for (radial, told) in [(0.0, false), (2.0, true)] {
+        s.stock_spec.radial = radial;
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        let mut d = NoDialogs;
+        crate::app::commands::run("plan.auto", &mut s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+        assert!(!mantle(&s));
+        assert_eq!(s.status.contains(&hint), told, "{radial}: {}", s.status);
+    }
+}
+
+/// The same shaft held in the chuck of the A axis: the Auto-Plan plans the
+/// mantle beside the jaws before the engravings, all paths made, the
+/// program goes out.
+#[test]
+fn auto_plan_clears_the_mantle_of_an_engraved_shaft_in_the_chuck() {
+    use crate::cam::OperationKind as K;
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
+    let mut s = load_with(&p, None, |s| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: DVec3::X,
+            limits_deg: Some((-180.0, 180.0)),
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        let lib = &mut s.cam.tool_library;
+        let mut t = lib.tools.iter().find(|t| t.kind == crate::cam::tool::ToolKind::EndMill).expect("end mill").clone();
+        (t.number, t.name, t.diameter, t.corner_radius) = (99, "VHM Ø1".into(), 1.0, 0.0);
+        t.flute_length = 3.0;
+        t.overall_length = 40.0;
+        lib.tools.push(t);
+    })
+    .unwrap();
+    s.mount_clamp_len = 12.0;
+    let mut d = NoDialogs;
+    let mut run = |c: &str, s: &mut AppState| crate::app::commands::run(c, s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+    run("part.mount_rotary", &mut s);
+    let (path, pose, _) = s.pending_reimport.take().expect("re-pose queued");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+    s.apply_import(doc, scene, Some(pose));
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+    s.stock_spec = crate::cam::stock_spec::StockSpec { form: crate::cam::stock_spec::StockForm::Round, radial: 2.0, ..Default::default() };
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    run("plan.auto", &mut s);
+    run("plan.toolpaths", &mut s);
+    let ops: Vec<_> = s.cam_engine.operation_order.iter().filter_map(|i| s.cam_engine.operation(*i)).cloned().collect();
+    let kinds: Vec<_> = ops.iter().map(|o| o.kind).collect();
+    assert_eq!(kinds, [K::MantleClearing, K::Engraving, K::Engraving, K::Engraving, K::Engraving], "{}", s.status);
+    for o in &ops {
+        assert!(o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes);
+    }
+    // Rapids of the engravings stay out of the rest, the program goes out.
+    assert!(export_program(&mut s).is_some(), "export refused: {}", s.status);
+}
+
+/// Not only engravings (2026-12-26): everything on a bar 2 mm thicker comes
+/// after the mantle and starts at the finished diameter, as on a bar without
+/// that stock — the same operations with a path, each from the same height.
+#[test]
+fn auto_plan_clears_the_mantle_before_the_cross_holes() {
+    use crate::cam::OperationKind as K;
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    use crate::cam::toolpath::MotionType;
+    // Highest feed of each operation along its approach (`None`: no path).
+    let starts = |radial: f64| -> Vec<(K, i64, Option<f64>)> {
+        let mut s = part_on_rotary_with("testdata/bar_cross_holes.step", 0.0, Some(DVec3::ZERO), |s| {
+            s.stock_spec = StockSpec { form: StockForm::Round, radial, ..Default::default() };
+        });
+        let ops: Vec<_> = s.cam_engine.operation_order.iter().filter_map(|i| s.cam_engine.operation(*i)).cloned().collect();
+        assert_eq!(ops[0].kind == K::MantleClearing, radial > 0.0, "{}", s.status);
+        assert_eq!(ops.iter().filter(|o| o.kind == K::MantleClearing).count(), usize::from(radial > 0.0));
+        let mut out: Vec<_> = ops
+            .iter()
+            .filter(|o| o.kind != K::MantleClearing)
+            .map(|o| {
+                let up = o.approach.normalize();
+                let at = s.cam_engine.feature(o.feature_id).unwrap().position;
+                let top = o.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).map(|tp| {
+                    tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position.dot(up)).fold(f64::NEG_INFINITY, f64::max)
+                });
+                (o.kind, (at.x * 1e3 + at.y * 10.0 + at.z).round() as i64, top)
+            })
+            .collect();
+        out.sort_by(|a, b| (a.0 as u8, a.1).cmp(&(b.0 as u8, b.1)));
+        assert!(export_program(&mut s).is_some(), "{radial}: export refused: {}", s.status);
+        out
+    };
+    let (bar, thick) = (starts(0.0), starts(2.0));
+    assert!(bar.iter().any(|o| o.2.is_some()));
+    assert_eq!(bar.len(), thick.len());
+    for (b, t) in bar.iter().zip(&thick) {
+        assert_eq!((b.0, b.1, b.2.is_some()), (t.0, t.1, t.2.is_some()));
+        assert!(t.2.unwrap_or(0.0) <= b.2.unwrap_or(0.0) + 0.1, "bar {b:?}, thicker {t:?}");
+    }
+}
+
+/// Parts that are no shaft about a level axis get neither the mantle nor
+/// the hint.
+#[test]
+fn auto_plan_says_nothing_about_a_mantle_on_other_parts() {
+    for rel in ["testdata/feature_gallery.step", "testdata/bolted_flange.step"] {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
+        let mut s = load(&p, None).unwrap();
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        assert!(s.cam.stock.is_some());
+        assert!(!crate::app::part_pose::stock_over_shaft(&s), "{rel}");
+    }
+}
+
 /// Mantel abtragen in the chuck: the tile needs no marked feature, the
 /// stretch in the jaws stays, the path clears them and goes out; a second
 /// click replaces the operation.

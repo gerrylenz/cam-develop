@@ -16,8 +16,9 @@ This page lists every limitation the code shows.
   - about 4 mm distance is kept from the chuck jaws; what stands there and in
     the jaws is not removed
   - end mills only, no finishing pass
-  - the auto plan uses it only if the shaft has wrapped features; otherwise use
-    the tile
+  - on a shaft without wrapped features the auto plan uses it only if one of
+    its cylinders encloses the whole part, and not in a further clamping;
+    otherwise use the tile
   - a tube counts as a solid bar
   - only without axis limits does the axis turn one way only, and only in the
     levels that run all round; the levels over the corners of a box run along

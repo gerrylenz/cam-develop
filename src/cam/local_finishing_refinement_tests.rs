@@ -166,6 +166,7 @@ mod tests {
             source_path: None,
             notes: Vec::new(),
             rotary: None,
+            mantle: None,
             segment_origins: vec![
                 SegmentOrigin {
                     start_index: 0,

@@ -296,7 +296,7 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
     // cell below the real top (as the engraving).
     let z_top = {
         let mut j = job.clone();
-        j.feature.material_top_axis = None;
+        j.feature.material_top_axis = job.feature.cleared_top_axis;
         super::strategies::floor_origin_axial_range(&j, b).0
     };
     let z_s = if model > 1e-6 { model } else { max_depth };

@@ -261,6 +261,9 @@ pub struct Toolpath {
     /// (part frame); the tool axis at a point is [`Self::tool_axis_at`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotary: Option<crate::cam::wrap::WrapAxis>,
+    /// Mantel abtragen: what the whole path leaves (see [`Self::cut_mantle`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mantle: Option<crate::cam::mantle::MantleStretch>,
 }
 
 /// Default rapid rate [units/min] when estimating cycle time without F on G0.
@@ -286,7 +289,21 @@ impl Toolpath {
             segment_origins: Vec::new(),
             notes: Vec::new(),
             rotary: None,
+            mantle: None,
         }
+    }
+
+    /// The mantle this path cut, once it ran to its end: a height field
+    /// (one tool axis) cannot follow the turning axis that cut it.
+    pub fn cut_mantle(&self) -> Option<crate::cam::mantle::CutMantle> {
+        let (m, a) = (self.mantle?, self.rotary?);
+        Some(crate::cam::mantle::CutMantle {
+            axis_point: a.point,
+            axis_dir: a.dir,
+            radius: m.radius,
+            from: m.from.unwrap_or(f64::NEG_INFINITY),
+            to: m.to.unwrap_or(f64::INFINITY),
+        })
     }
 
     /// Tool axis (out of the material) at point `i`: from its rotary angle

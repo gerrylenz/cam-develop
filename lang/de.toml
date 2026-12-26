@@ -1775,6 +1775,7 @@ select_feature = "Feature auswählen"
 op_added = "Operation angelegt ({id})"
 strategy_planned = "{msg} · Planen → Bahnen für Werkzeugwege"
 strategy_refused_title = "{strategy} nicht geplant"
+mantle_clamp_first = "Rohmaterial über dem Mantel nicht geplant: zuerst „Auf 4. Achse spannen“, dann Auto-Plan oder „Mantel abtragen“"
 wrap_clamp_first = "{n} Abwickel-Feature(s) nicht geplant: zuerst „Auf 4. Achse spannen“, dann Auto-Plan oder Abwickeln"
 wrap_needs_rotary = "{n} Abwickel-Feature(s) nicht geplant: Abwickeln braucht eine Drehachse (Setup → Maschine → Achsen: „4 (X/Y/Z + Drehachse)“)"
 select_chamfer_target = "Kontur, Tasche oder Fase auswählen"
@@ -3219,7 +3220,7 @@ drill = "Bohren auf der fertigen Oberfläche — Plan-, Räum-, Taschen- und Nut
 outer = "Außenkontur nach dem Bohren — vorher bohren, solange das Teil fest gespannt ist"
 outer_last = "Außenkontur zum Schluss — bis dahin hält das Rohteil das Teil (Setup → Maschine und Achsen → Außenkontur)"
 wall_bore = "Bohrung an der Taschenwand vor der Tasche — auf der ebenen Oberseite bohren, nicht auf der Stufe"
-mantle = "Das Übermaß auf dem Mantel muss vor den Nuten und Taschen darin weg"
+mantle = "Das Übermaß auf dem Mantel muss zuerst weg: Alles andere beginnt am fertigen Mantel"
 turned = "Erst das gedrehte Profil, dann was hineingefräst wird"
 
 [planning.outer_order]
