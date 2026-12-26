@@ -2616,6 +2616,7 @@ impl CamApplication {
                         .max(frame_ms),
                 );
                 self.after_viewport(changed);
+                model_tree::view_part_menu(&mut self.state);
                 if let Some(g) = self.state.viewport.chuck_gesture.take() {
                     crate::app::sim_machine_pose::chuck_gesture(&mut self.state, g);
                     ctx.request_repaint();
@@ -2835,6 +2836,7 @@ fn build_overlay_opts<'a>(
         active_toolpath_id: cam.active_toolpath,
         stock_aabb: cam.stock.as_ref().map(|s| s.aabb),
         wcs_nodes: &[],
+        part_copies: cam.part_copies(),
         stock_blocks: cam.stock.as_ref().and_then(|s| s.blocks()).unwrap_or_default(),
         block_zeros: if cam.show_wcs {
             crate::cam::part_zero::block_zeros(engine, cam.stock.as_ref())

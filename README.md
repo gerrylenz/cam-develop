@@ -754,6 +754,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 | Input | Effect |
 |---|---|
 | right-drag | rotate the view |
+| right-click on a part | menu of the part, as in the browser (role, plan only this part, remove) |
 | middle-drag | pan |
 | mouse wheel | zoom towards the mouse pointer |
 | click | select face/feature; Ctrl or Shift extends the selection |

@@ -794,6 +794,7 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 | Eingabe | Wirkung |
 |---|---|
 | rechte Taste ziehen | Ansicht drehen |
+| Rechtsklick auf ein Teil | Menü des Teils, wie im Browser (Rolle, nur dieses Teil planen, entfernen) |
 | mittlere Taste ziehen | verschieben |
 | Mausrad | zum Mauszeiger hin zoomen |
 | Klick | Fläche/Feature wählen; Strg oder Shift erweitert die Auswahl |

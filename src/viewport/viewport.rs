@@ -71,6 +71,10 @@ pub struct Viewport {
     /// Viewport rect and the part of it not covered by the floating cards
     /// (set by the application each frame): framing centres there.
     pub framing: Option<Framing>,
+    /// The part last clicked with the right button (`None`: beside every
+    /// part), and the view's response its menu hangs on, for the application.
+    pub menu_object: Option<CadObjectId>,
+    pub response: Option<egui::Response>,
     /// Height of the ground grid (set by the application each frame: under
     /// the table, or in the machine's Z 0 plane when no table is shown).
     pub grid_z: f64,
@@ -107,6 +111,19 @@ fn chuck_under(scene: &Scene, ray: Ray, chuck: CadObjectId) -> bool {
     let before = |d: f64| d < hit.distance - 1e-6;
     !pick_face(scene, ray, &world_of).is_some_and(|f| before(f.distance))
         && !pick_scene(scene, ray, &world_of).is_some_and(|o| o.object_id != chuck && before(o.distance))
+}
+
+/// The nearest body of the model, or copy of one on the sheet, under the ray.
+/// Stock, table and clamping do not hide it, as for the click on a face.
+pub(crate) fn part_under(scene: &Scene, ray: Ray, copies: &[CadObjectId]) -> Option<CadObjectId> {
+    let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
+    scene
+        .objects
+        .iter()
+        .filter(|o| (o.cad_body_id.is_some() && o.kind != crate::scene::object::ObjectKind::Assembly) || copies.contains(&o.id))
+        .filter_map(|o| crate::renderer::picking::pick_object(scene, ray, &world_of, o.id))
+        .min_by(|a, b| a.distance.total_cmp(&b.distance))
+        .map(|h| h.object_id)
 }
 
 /// Pick radius around an edge on screen [points].
@@ -192,6 +209,8 @@ impl Default for Viewport {
             gizmo_drag: None,
             gizmo_output: None,
             chuck_object: None,
+            menu_object: None,
+            response: None,
             clamp_axis: None,
             box_drag: None,
             pending_box_pick: None,
@@ -588,6 +607,11 @@ pub fn show(
             _ => None,
         };
 
+        // Right click (not a drag, that turns the view): the menu of the part.
+        if response.secondary_clicked() {
+            viewport.menu_object = response.interact_pointer_pos().and_then(|p| part_under(scene, make_ray(p), overlay_opts.part_copies));
+        }
+
         let on_chuck = response.clicked_by(egui::PointerButton::Primary)
             && viewport.chuck_object.zip(response.interact_pointer_pos()).is_some_and(|(cid, p)| chuck_under(scene, make_ray(p), cid));
         if on_chuck {
@@ -707,6 +731,7 @@ pub fn show(
         );
     }
 
+    viewport.response = Some(response);
     let mut overlay_opts = overlay_opts;
     // Grid is the bottom GPU layer (depth-tested); skip the egui overlay grid.
     if grid_in_gpu {

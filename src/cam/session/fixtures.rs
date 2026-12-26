@@ -401,6 +401,11 @@ impl CamSession {
         }
     }
 
+    /// The copies of the part on the plasma sheet (drawn only).
+    pub fn part_copies(&self) -> &[CadObjectId] {
+        &self.part_copy_objects
+    }
+
     /// A copy of the part on the plasma sheet (drawn only).
     pub fn is_part_copy(&self, id: CadObjectId) -> bool {
         self.part_copy_objects.contains(&id)

@@ -678,3 +678,78 @@ fn every_part_comes_from_its_own_block_with_its_own_zero() {
     let e = crate::cam::part_zero::block_zeros(&s.cam_engine, Some(&many)).unwrap_err();
     assert!(e.contains('7'), "{e}");
 }
+
+/// Right click on a part in the view: the menu of its browser row, for the
+/// part nearest under the pointer; beside the parts no menu.
+#[test]
+fn a_right_click_in_the_view_opens_the_menu_of_the_part() {
+    use crate::geometry::spatial_query::Ray;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut w = ArrangeWindow::default();
+    w.read(two_parts(dir.path()), false, &ctx);
+    wait(&mut w);
+    w.start_writing(AREA, &ctx);
+    let path = wait(&mut w).unwrap_or_else(|| panic!("{:?}", w.message));
+    let mut s = import(&path);
+    let down = |x: f64, y: f64| Ray { origin: DVec3::new(x, y, 500.0), direction: DVec3::NEG_Z };
+    let ids: Vec<_> = s.scene.part_object_ids().into_iter().filter(|id| s.scene.get(*id).unwrap().kind != crate::scene::object::ObjectKind::Assembly).collect();
+    assert_eq!(ids.len(), 2);
+    let edges: Vec<_> = ids.iter().map(|id| s.scene.world_matrix(*id).unwrap().transform_point3(s.scene.get(*id).unwrap().bounding_box.unwrap().min)).collect();
+    for (id, b) in ids.iter().zip(&edges) {
+        assert_eq!(crate::viewport::viewport::part_under(&s.scene, down(b.x + 3.0, b.y + 3.0), &[]), Some(*id));
+    }
+    assert_eq!(crate::viewport::viewport::part_under(&s.scene, down(edges[0].x - 50.0, 0.0), &[]), None);
+
+    // One frame of the view: what it finds under a right click, and the menu.
+    let ctx = egui::Context::default();
+    let frame = |s: &mut AppState, target: Option<crate::scene::object_id::CadObjectId>, events: Vec<egui::Event>| {
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0)));
+        let out = ctx.run(egui::RawInput { events, screen_rect, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let r = ui.allocate_response(ui.available_size(), egui::Sense::click_and_drag());
+                if r.secondary_clicked() {
+                    s.viewport.menu_object = target;
+                }
+                s.viewport.response = Some(r);
+            });
+            crate::ui::model_tree::view_part_menu(s);
+        });
+        fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect().center())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        out.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+        found
+    };
+    let click = |s: &mut AppState, target, pos: egui::Pos2, button| {
+        let press = |pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        frame(s, target, vec![egui::Event::PointerMoved(pos)]);
+        frame(s, target, vec![press(true)]);
+        frame(s, target, vec![press(false)]);
+        frame(s, target, Vec::new());
+        frame(s, target, Vec::new())
+    };
+    let at = egui::pos2(300.0, 200.0);
+    let has = |found: &[(String, egui::Pos2)], text: &str| found.iter().any(|t| t.0 == text);
+    let found = click(&mut s, Some(ids[1]), at, egui::PointerButton::Secondary);
+    for text in ["deckel", t!("tree.plan_part"), t!("roles.title"), t!("tree.model.remove_part"), t!("tree.model.remove_all")] {
+        assert!(has(&found, text), "{text}: {found:?}");
+    }
+    // Beside the parts: the open menu goes, none comes.
+    let beside = click(&mut s, None, egui::pos2(900.0, 700.0), egui::PointerButton::Secondary);
+    assert!(beside.is_empty(), "{beside:?}");
+    // Chosen: asked for this part, the menu is gone.
+    let found = click(&mut s, Some(ids[1]), at, egui::PointerButton::Secondary);
+    let pos = found.iter().find(|t| t.0 == t!("tree.model.remove_part")).unwrap().1;
+    let after = click(&mut s, None, pos, egui::PointerButton::Primary);
+    assert!(after.is_empty(), "{after:?}");
+    match &s.question {
+        Some(crate::app::state::Question::DropParts { bodies, names, .. }) => assert_eq!((bodies.as_slice(), names.as_str()), ([1].as_slice(), "deckel")),
+        _ => panic!("no question"),
+    }
+}

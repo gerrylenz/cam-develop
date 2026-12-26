@@ -1751,20 +1751,10 @@ fn show_node(
         return;
     }
 
-    // A part of the model: right click removes the model.
-    let is_model = state.document.is_some() && state.scene.model_object_ids().contains(&id);
-    let mut remove_model = false;
-    let mut remove_part = false;
     // Roles of a body, or of all bodies below an assembly.
     let role = state.scene.get(id).filter(|o| o.cad_body_id.is_some()).and_then(|o| o.body_role());
-    let has_bodies = role.is_some() || (kind == ObjectKind::Assembly && state.document.is_some());
     let several = state.document.as_ref().is_some_and(|d| d.bodies.len() > 1);
-    let mut new_role = None;
-    let mut plan_part = false;
-    // A copy on the plasma sheet: one copy fewer, or none.
-    let is_copy = state.cam.is_part_copy(id);
-    let copies = state.cam.tool_library.machine.plasma.copies.max(1);
-    let mut new_copies: Option<u32> = None;
+    let mut pick = None;
     let collapse_id = ui.make_persistent_id(("tree_node", id.0));
     let default_open = depth < 2 && has_branch;
     CollapsingState::load_with_default_open(ui.ctx(), collapse_id, default_open)
@@ -1787,49 +1777,8 @@ fn show_node(
                 *select = Some((id, false));
                 *fit_id = Some(id);
             }
-            if is_copy {
-                label.context_menu(|ui| {
-                    if ui.button(t!("tree.copy.remove")).on_hover_text(t!("tree.copy.remove_tip")).clicked() {
-                        new_copies = Some(copies - 1);
-                        ui.close_menu();
-                    }
-                    if ui.button(t!("tree.copy.remove_all")).on_hover_text(t!("tree.copy.remove_all_tip")).clicked() {
-                        new_copies = Some(1);
-                        ui.close_menu();
-                    }
-                });
-            }
-            if is_model || has_bodies {
-                label.context_menu(|ui| {
-                    if several && role == Some(BodyRole::FinishedPart) {
-                        plan_part |= part_plan_button(ui, state);
-                        ui.separator();
-                    }
-                    if let Some(r) = role_buttons(ui, role) {
-                        new_role = Some(r);
-                        ui.close_menu();
-                    }
-                    if !is_model {
-                        return;
-                    }
-                    ui.separator();
-                    // Arranged parts: one of them can go, the others stay.
-                    let arranged = several && role.is_some() && state.document.as_ref().is_some_and(|d| crate::cad::arrange::record_of(&d.source_path).is_some());
-                    if arranged {
-                        let can = crate::app::commands::can_add_parts(state, false);
-                        let r = ui.add_enabled(can.is_ok(), egui::Button::new(t!("tree.model.remove_part"))).on_hover_text(t!("tree.model.remove_part_tip"));
-                        let r = if let Err(why) = can { r.on_disabled_hover_text(why) } else { r };
-                        if r.clicked() {
-                            remove_part = true;
-                            ui.close_menu();
-                        }
-                    }
-                    let all = if arranged { t!("tree.model.remove_all") } else { t!("tree.model.remove") };
-                    if ui.button(all).on_hover_text(t!("tree.model.remove_tip")).clicked() {
-                        remove_model = true;
-                        ui.close_menu();
-                    }
-                });
+            if has_part_menu(state, id) {
+                label.context_menu(|ui| pick = part_menu(ui, state, id));
             }
             match role {
                 Some(r @ BodyRole::Unclassified) => {
@@ -1879,25 +1828,117 @@ fn show_node(
                 show_feature_children(ui, state, body_id, feat_select, feat_toggle, feat_edit);
             }
         });
-    if let Some(b) = body_id.filter(|_| plan_part) {
-        crate::app::commands::run_part_plan(state, &[b]);
+    if let Some(p) = pick {
+        apply_part_pick(state, id, p);
     }
-    if let Some(r) = new_role {
-        // On one of several selected bodies: all of them.
-        let ids = if selected { state.scene.selection.clone() } else { vec![id] };
-        state.set_body_role(&ids, r);
+}
+
+/// What was chosen in the menu of a part ([`part_menu`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PartPick {
+    Plan,
+    Role(BodyRole),
+    RemovePart,
+    RemoveModel,
+    Copies(u32),
+}
+
+/// A body, an assembly or a copy on the plasma sheet: right click opens
+/// [`part_menu`], in the browser and in the view.
+pub(crate) fn has_part_menu(state: &AppState, id: CadObjectId) -> bool {
+    state.cam.is_part_copy(id)
+        || state.scene.get(id).is_some_and(|o| {
+            (o.cad_body_id.is_some() && o.body_role().is_some())
+                || (state.document.is_some() && (o.kind == ObjectKind::Assembly || state.scene.model_object_ids().contains(&id)))
+        })
+}
+
+/// The menu of a part, the same in the browser and in the view.
+pub(crate) fn part_menu(ui: &mut egui::Ui, state: &AppState, id: CadObjectId) -> Option<PartPick> {
+    let mut pick = None;
+    // A copy on the plasma sheet: one copy fewer, or none.
+    if state.cam.is_part_copy(id) {
+        let copies = state.cam.tool_library.machine.plasma.copies.max(1);
+        if ui.button(t!("tree.copy.remove")).on_hover_text(t!("tree.copy.remove_tip")).clicked() {
+            pick = Some(PartPick::Copies(copies - 1));
+        }
+        if ui.button(t!("tree.copy.remove_all")).on_hover_text(t!("tree.copy.remove_all_tip")).clicked() {
+            pick = Some(PartPick::Copies(1));
+        }
+    } else {
+        let several = state.document.as_ref().is_some_and(|d| d.bodies.len() > 1);
+        let role = state.scene.get(id).filter(|o| o.cad_body_id.is_some()).and_then(|o| o.body_role());
+        if several && role == Some(BodyRole::FinishedPart) {
+            if part_plan_button(ui, state) {
+                pick = Some(PartPick::Plan);
+            }
+            ui.separator();
+        }
+        if let Some(r) = role_buttons(ui, role) {
+            pick = Some(PartPick::Role(r));
+        }
+        if state.document.is_some() && state.scene.model_object_ids().contains(&id) {
+            ui.separator();
+            // Arranged parts: one of them can go, the others stay.
+            let arranged = several && role.is_some() && state.document.as_ref().is_some_and(|d| crate::cad::arrange::record_of(&d.source_path).is_some());
+            if arranged {
+                let can = crate::app::commands::can_add_parts(state, false);
+                let r = ui.add_enabled(can.is_ok(), egui::Button::new(t!("tree.model.remove_part"))).on_hover_text(t!("tree.model.remove_part_tip"));
+                let r = if let Err(why) = can { r.on_disabled_hover_text(why) } else { r };
+                if r.clicked() {
+                    pick = Some(PartPick::RemovePart);
+                }
+            }
+            let all = if arranged { t!("tree.model.remove_all") } else { t!("tree.model.remove") };
+            if ui.button(all).on_hover_text(t!("tree.model.remove_tip")).clicked() {
+                pick = Some(PartPick::RemoveModel);
+            }
+        }
     }
-    if remove_part {
-        // On one of several selected bodies: all of them.
-        let ids = if selected { state.scene.selection.clone() } else { vec![id] };
-        let bodies: Vec<_> = ids.iter().filter_map(|i| state.scene.get(*i)?.cad_body_id).collect();
-        state.ask_drop_parts(&bodies);
+    if pick.is_some() {
+        ui.close_menu();
     }
-    if remove_model {
-        state.confirm_remove_model = true;
+    pick
+}
+
+/// Does what was chosen for the part `id`.
+pub(crate) fn apply_part_pick(state: &mut AppState, id: CadObjectId, pick: PartPick) {
+    // On one of several selected bodies: all of them.
+    let ids = if state.scene.selection.contains(&id) { state.scene.selection.clone() } else { vec![id] };
+    match pick {
+        PartPick::Plan => {
+            if let Some(b) = state.scene.get(id).and_then(|o| o.cad_body_id) {
+                crate::app::commands::run_part_plan(state, &[b]);
+            }
+        }
+        PartPick::Role(r) => state.set_body_role(&ids, r),
+        PartPick::RemovePart => {
+            let bodies: Vec<_> = ids.iter().filter_map(|i| state.scene.get(*i)?.cad_body_id).collect();
+            state.ask_drop_parts(&bodies);
+        }
+        PartPick::RemoveModel => state.confirm_remove_model = true,
+        PartPick::Copies(n) => set_copies(state, n),
     }
-    if let Some(n) = new_copies {
-        set_copies(state, n);
+}
+
+/// Right click on a workpiece in the view: the menu of its browser row, with
+/// the name of the part above it.
+pub(crate) fn view_part_menu(state: &mut AppState) {
+    let Some(resp) = state.viewport.response.take() else { return };
+    let Some(id) = state.viewport.menu_object else { return };
+    let Some(name) = state.scene.get(id).map(|o| o.name.clone()).filter(|_| has_part_menu(state, id)) else {
+        state.viewport.menu_object = None;
+        return;
+    };
+    let mut pick = None;
+    resp.context_menu(|ui| {
+        ui.strong(name);
+        ui.separator();
+        pick = part_menu(ui, state, id);
+    });
+    if let Some(p) = pick {
+        state.viewport.menu_object = None;
+        apply_part_pick(state, id, p);
     }
 }
 

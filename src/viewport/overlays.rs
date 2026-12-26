@@ -75,6 +75,8 @@ pub struct CamOverlayOpts<'a> {
     pub stock_cylinder: Option<(DVec3, f64, f64, DVec3)>,
     /// Vorbereiten: Rohteil nodes that set the WCS on click.
     pub wcs_nodes: &'a [DVec3],
+    /// Copies of the part on the plasma sheet: right click finds them.
+    pub part_copies: &'a [crate::scene::object_id::CadObjectId],
     pub heightfield: Option<&'a HeightField>,
     pub occupancy: Option<&'a OccupancyGrid>,
     pub octree: Option<&'a AdaptiveOctree>,

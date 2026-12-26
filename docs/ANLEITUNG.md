@@ -739,6 +739,7 @@ speichert es beim Beenden.
 | Eingabe | Wirkung |
 |---|---|
 | rechte Taste ziehen | Ansicht drehen |
+| Rechtsklick auf ein Teil | Menü des Teils, dasselbe wie im Browser |
 | mittlere Taste ziehen | Ansicht verschieben |
 | Mausrad | zum Mauszeiger hin zoomen |
 | Klick auf eine Fläche | Fläche oder Feature wählen |
@@ -899,8 +900,8 @@ Stelle die Blöcke auf der Maschine so auf, wie sie in der Ansicht stehen, oder
 weiter auseinander, nie enger: Die Kollisionsprüfung rechnet mit dem
 gezeichneten Abstand.
 
-**Ein Teil wieder entfernen:** Klicke im Browser unter „Modell“ mit der rechten
-Maustaste auf das Teil und wähle **Dieses Teil entfernen…**. Die anderen bleiben
+**Ein Teil wieder entfernen:** Klicke in der Ansicht oder im Browser unter „Modell“
+mit der rechten Maustaste auf das Teil und wähle **Dieses Teil entfernen…**. Die anderen bleiben
 liegen; Rohteil und Plan legst du danach neu an. **Alle Teile löschen…**
 entfernt das ganze Modell.
 
@@ -1028,8 +1029,8 @@ den Vorschub, die Zustellung oder das Aufmaß. Klicke danach auf
 
 **Mehrere Teile auf dem Tisch:** Auto-Plan plant alle zusammen.
 
-- **Nur ein Teil planen:** Klicke im Browser unter „Modell“ mit der rechten
-  Maustaste auf das Teil und wähle **Auto-Plan nur für dieses Teil**. Die
+- **Nur ein Teil planen:** Klicke in der Ansicht oder im Browser unter
+  „Modell“ mit der rechten Maustaste auf das Teil und wähle **Auto-Plan nur für dieses Teil**. Die
   Operationen der anderen Teile bleiben. Bahnen, die danach gefräst werden,
   sind veraltet: Klicke noch einmal auf **Bahnen**.
 - **Reihenfolge:** Über der Liste der Operationen wählst du „nach Werkzeug“
