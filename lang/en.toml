@@ -3175,6 +3175,7 @@ too_little_stock = "{op}: only {have} mm stock above the face (needed: more than
 no_stock = "{op}: no stock"
 summary = "Plan: {ops} operations · {excluded} excluded · {assigned} with tool · {setups} new setups · {features} features · {tools} tools"
 no_tap = "No tap {des} long enough in the tool table"
+left_hand_thread = "{des}: left-hand thread — no tap, only the core hole is drilled"
 no_thread_for_tap = "Hole Ø{d} is no core hole of a table thread — enter the thread in the operation"
 
 [planning.alt]
@@ -3208,6 +3209,7 @@ from_back = "mill from the back in a second setup"
 choose_facing = "Choose facing"
 create_stock = "Create stock"
 add_tap = "Add a tap of the nominal Ø and pitch to the tool table (or mill the thread)"
+mill_the_thread = "Mill the thread (thread milling cuts left-hand threads)"
 
 [planning.dep]
 center = "Centre drilling before drilling the same hole"

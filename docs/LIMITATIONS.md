@@ -284,8 +284,11 @@ This page lists every limitation the code shows.
   - an older program version does not open projects with roles
 - The values for cutting slower depend on the plasma source; these rules are off
   by default.
-- Common cut only for rectangular parts; otherwise the copies are laid out
-  with a web.
+- Common cut when making copies only for parts with straight edges on all four
+  sides (corners may be rounded, chamfered or notched); otherwise the copies
+  are laid out with a web. For such parts that are not rectangles, the further
+  cuts begin in the kerf already cut (pierce in the kerf), and the leftover
+  corners between four parts fall out.
 - Holes smaller than the kerf are not cut.
 - The program is for QtPlasmaC (LinuxCNC) only. QtPlasmaC controls height
   and THC; the program has no Z. The exception is tubes in tube mode (LinuxCNC

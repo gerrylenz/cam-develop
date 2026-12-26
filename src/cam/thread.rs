@@ -188,6 +188,12 @@ pub fn designation(series: ThreadSeries, d: f64, pitch: f64) -> String {
     }
 }
 
+/// [`designation`], a left-hand thread marked: „M12×1.75 LH“.
+pub fn designation_of(series: ThreadSeries, d: f64, pitch: f64, right_hand: bool) -> String {
+    let des = designation(series, d, pitch);
+    if right_hand { des } else { format!("{des} LH") }
+}
+
 /// Thread to mill (stored with the operation).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSpec {
@@ -322,7 +328,7 @@ pub struct ResolvedThread {
 impl ResolvedThread {
     /// „M12×1.75“, „1/4-20 UNC“.
     pub fn designation(&self) -> String {
-        designation(self.series, self.nominal, self.pitch)
+        designation_of(self.series, self.nominal, self.pitch, self.right_hand)
     }
 }
 
@@ -665,7 +671,7 @@ pub fn assign_step_threads(features: &mut [crate::cam::feature::CamFeature], sca
     let mut names: Vec<String> = Vec::new();
     for t in &scan.threads {
         let sp = &t.spec;
-        let des = designation(sp.series, sp.nominal_d, sp.pitch);
+        let des = designation_of(sp.series, sp.nominal_d, sp.pitch, sp.right_hand);
         for site in &t.sites {
             let dir = site.dir.normalize_or_zero();
             let hit = features.iter_mut().find(|f| {
@@ -711,6 +717,7 @@ pub fn assign_step_threads(features: &mut [crate::cam::feature::CamFeature], sca
                 text: sp.text.clone().unwrap_or_default(),
                 class: sp.class.clone().unwrap_or_default(),
                 modeled_d,
+                right_hand: sp.right_hand,
             });
             matched += 1;
             if !names.contains(&des) {

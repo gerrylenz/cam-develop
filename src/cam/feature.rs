@@ -319,6 +319,23 @@ pub struct FeatureThread {
     /// The hole is modelled at the nominal Ø (this value): the feature's Ø
     /// was set to the core hole that is drilled.
     pub modeled_d: Option<f64>,
+    /// `false`: the callout names a left-hand thread (`LH`).
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub right_hand: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+fn is_yes(b: &bool) -> bool {
+    *b
+}
+
+impl FeatureThread {
+    /// „M12×1.75“, „M12×1.75 LH“.
+    pub fn designation(&self) -> String {
+        crate::cam::thread::designation_of(self.series, self.nominal_d, self.pitch, self.right_hand)
+    }
 }
 
 /// Geometry of an edge to be chamfered. The feature's `boundary_polyline`

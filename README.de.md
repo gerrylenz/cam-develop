@@ -101,7 +101,8 @@ lohnt.
   Oberfläche offen.
 - **Gewindeangaben aus STEP:** AP242-PMI wie `4X M12x1.75-6H` und
   kosmetische Gewinde ohne Text. Bei Letzteren nimmt das Programm
-  Regelgewinde an und weist darauf hin.
+  Regelgewinde an und weist darauf hin. `LH` im Text ergibt ein
+  Linksgewinde.
 - **DXF** (ASCII, R12 bis aktuell): Eine 2D-Zeichnung wird zur Platte.
   - Gelesen werden Linien, Bögen, Kreise, Polylinien mit Bögen, Ellipsen und
     Splines, auch in Blöcken.
@@ -295,7 +296,8 @@ anlegen.
   = Drehzahl × Steigung. Mit Spindelgeber als `G33.1`, sonst im
   Ausgleichsfutter (G1, M4, G1); das wird im Maschinenprofil eingestellt.
   Nennt die STEP-Datei das Gewinde und ist ein passender Gewindebohrer da,
-  bohrt der Planer das Kernloch und danach das Gewinde.
+  bohrt der Planer das Kernloch und danach das Gewinde. Bei Linksgewinde
+  bohrt er nur das Kernloch und weist auf Gewindefräsen hin.
 - **Fasen:** geschlossene und offene Kantenzüge, außen und an Öffnungen.
 - **Gravieren:**
   - auf der Mittellinie der Schrift, mit Pendelrampe je Lage
@@ -888,7 +890,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md). Nach einem Push auf
 | Verfahren | Drehen mit Drehmeißel, Drahterodieren, Biegen |
 | Achsen | 5-Achs-Fräsen, eine zweite Drehachse |
 | Fräsen | Hinterschnitte; 3D-Schruppen mit geneigter Werkzeugachse; sich berührende Körper gemeinsam planen |
-| Gewindebohren | Linksgewinde, kegelige Gewinde |
+| Gewindebohren | Linksgewinde, kegelige Gewinde (Gewindefräsen kann beides) |
 | Plasma | Fasen und andere Schnitte mit gekipptem Brenner; geformte Enden an Vierkant- und Rechteckrohren; verschachtelte Teile von Hand verschieben |
 | Import | IGES, OBJ, native CAD-Formate, DXF als 3D-Modell; Bohrungen und Taschen in offenen oder sehr feinen STL-Netzen erkennen; Passungen (H7) aus STEP lesen |
 | NC-Export | Plasmaprogramme in Zoll, Radiuskorrektur (G41/G42) |

@@ -38,6 +38,8 @@ pub struct StepThreadSpec {
     pub text: Option<String>,
     /// Tolerance class such as `6H` (shown only).
     pub class: Option<String>,
+    /// `false`: a left-hand thread („LH“ in the callout).
+    pub right_hand: bool,
 }
 
 /// Where a thread sits (file coordinates, mm).
@@ -713,7 +715,7 @@ pub fn scan_text(text: &str) -> StepThreadScan {
             scan.skipped.push(t!("cad.thread.no_pitch", d = format!("{d:.3}")));
             continue;
         };
-        let spec = StepThreadSpec { series, nominal_d: d, pitch, pitch_assumed: true, count: 1, text: None, class: None };
+        let spec = StepThreadSpec { series, nominal_d: d, pitch, pitch_assumed: true, count: 1, text: None, class: None, right_hand: true };
         let same = |t: &StepThread| t.spec.text.is_none() && t.spec.pitch_assumed && t.spec.series == series && t.spec.nominal_d == d;
         let placed = match placed_sites(&m, id, site, &edges, scan.assembly) {
             Ok(v) => v,
@@ -763,6 +765,27 @@ fn class_after(s: &str) -> Option<String> {
     (c.len() >= 2 && c.chars().any(|c| c.is_ascii_alphabetic()) && c.chars().next().is_some_and(|c| c.is_ascii_digit())).then_some(c)
 }
 
+/// The callout names a left-hand thread: „LH“, „LEFT HAND“ or „LINKS…“
+/// behind the designation (`M8x1.25-6H-LH`; up to the next thread in the
+/// same text) or right before it (`LH M8`).
+fn left_hand(before: &str, after: &str) -> bool {
+    let words = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_uppercase).collect() };
+    let named = |w: &[String]| {
+        w.iter().any(|w| w == "LH" || w == "LEFTHAND" || w == "LINKS" || w == "LINKSGEWINDE")
+            || w.windows(2).any(|p| p[0] == "LEFT" && p[1].starts_with("HAND"))
+    };
+    let next_thread = |w: &String| {
+        let size = w.strip_prefix('M').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+        size || matches!(w.as_str(), "UNC" | "UNF" | "NPT")
+    };
+    let mut behind = words(after);
+    if let Some(i) = behind.iter().position(next_thread) {
+        behind.truncate(i);
+    }
+    let front = words(before);
+    named(&behind) || named(&front[front.len().saturating_sub(1)..]) || (front.len() >= 2 && named(&front[front.len() - 2..]) && front[front.len() - 2] == "LEFT")
+}
+
 /// A thread designation inside a callout text: metric `M12x1.75` / `M12`
 /// (coarse), Unified `1/4-20 UNC`, `#10-32 UNF`, pipe `1/8-27 NPT`.
 pub fn parse_designation(raw: &str) -> Option<StepThreadSpec> {
@@ -791,6 +814,7 @@ pub fn parse_designation(raw: &str) -> Option<StepThreadSpec> {
             count: count_before(&before[..tok_start]),
             text,
             class: class_after(&s[i + word.len()..]),
+            right_hand: !left_hand(&before[..tok_start], &s[i + word.len()..]),
         });
     }
     // Metric: „M“ + Ø, not inside a word (an X of „2 XM3“ may precede).
@@ -823,6 +847,7 @@ pub fn parse_designation(raw: &str) -> Option<StepThreadSpec> {
             count: count_before(head),
             text,
             class: class_after(after),
+            right_hand: !left_hand(head, after),
         });
     }
     None
@@ -847,6 +872,13 @@ mod tests {
         let n = parse_designation("1/8-27 NPT").unwrap();
         assert_eq!(n.series, ThreadSeries::Npt);
         assert!((n.nominal_d - 0.405 * 25.4).abs() < 1e-9);
+        // Left-hand threads, and what only looks like one.
+        for t in ["M8x1.25-LH", "M8x1.25-6H-LH", "4X M8 LH", "M8x1.25LH", "1/4-20 UNC-2B-LH", "M10 LEFT HAND", "LH M8", "M8 LINKSGEWINDE"] {
+            assert!(!parse_designation(t).unwrap().right_hand, "{t}");
+        }
+        for t in ["M8x1.25-6H", "1/4-20 UNC-2B", "M8 LEFT SIDE", "M8x1.25 / M10-LH", "M8 THRU", "1/8-27 NPT"] {
+            assert!(parse_designation(t).unwrap().right_hand, "{t}");
+        }
         // Not threads: words with M, plain diameters, unknown sizes.
         for t in ["MATERIAL: 6061", "Ø6 ±0.15", "NOTES (UNLESS OTHERWISE SPECIFIED)", "3/16-20 UNC", "SUM 3"] {
             assert!(parse_designation(t).is_none(), "{t}");

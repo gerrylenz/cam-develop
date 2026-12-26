@@ -282,6 +282,7 @@ fn thread_in_core_hole(state: &mut AppState, f: &CamFeature, series: crate::cam:
     let step = f.step_thread.as_ref().filter(|t| t.series == series && t.nominal_d == d && t.pitch == p);
     let internal = step.map_or(f.kind != crate::cam::feature::FeatureKind::Boss, |t| t.internal);
     (op.thread.series, op.thread.nominal_d, op.thread.pitch, op.thread.internal) = (series, d, p, internal);
+    op.thread.right_hand = step.is_none_or(|t| t.right_hand);
     if let Some(t) = step.filter(|t| t.length > 0.0) {
         op.thread.length = t.length;
     }
@@ -290,7 +291,7 @@ fn thread_in_core_hole(state: &mut AppState, f: &CamFeature, series: crate::cam:
         .cam_engine
         .machine_findings
         .retain(|m| !(m.feature_id == f.id && m.operation == Some(OperationKind::ThreadMilling)));
-    let des = crate::cam::thread::designation(series, d, p);
+    let des = crate::cam::thread::designation_of(series, d, p, op.thread.right_hand);
     match crate::cam::thread::pick_tool(&op.thread, &site, &tools) {
         Some(t) => {
             if let Some(tool) = state.cam.tools.get(&t) {
@@ -329,7 +330,7 @@ fn tap_in_core_hole(
     use crate::cam::OperationKind;
     use crate::cam::planning::automatic_planner as ap;
     let step = f.step_thread.as_ref().filter(|t| t.series == series && t.nominal_d == d && t.pitch == p);
-    if f.kind != crate::cam::feature::FeatureKind::Hole || series == crate::cam::thread::ThreadSeries::Npt || step.is_some_and(|t| !t.internal) {
+    if f.kind != crate::cam::feature::FeatureKind::Hole || series == crate::cam::thread::ThreadSeries::Npt || step.is_some_and(|t| !t.internal || !t.right_hand) {
         return false;
     }
     let spec = crate::cam::thread::ThreadSpec {

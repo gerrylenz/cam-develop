@@ -99,7 +99,7 @@ find the project and tells me the work on it is worth continuing.
   interface stays open.
 - **Thread callouts from STEP:** AP242 PMI such as `4X M12x1.75-6H`, and
   cosmetic threads without text. For the latter the program assumes a coarse
-  thread and says so.
+  thread and says so. `LH` in the text makes it a left-hand thread.
 - **DXF** (ASCII, R12 to current): a 2D drawing becomes a plate.
   - Read: lines, arcs, circles, polylines with bulges, ellipses and splines,
     also inside blocks.
@@ -282,7 +282,8 @@ be edited, excluded or added by hand in the browser.
   pitch. With a spindle encoder as `G33.1`, otherwise in a tension-compression
   holder (G1, M4, G1); this is set in the machine profile. If the STEP file
   names the thread and a matching tap is available, the planner drills the
-  core hole and then taps it.
+  core hole and then taps it. For a left-hand thread it drills only the core
+  hole and points to thread milling.
 - **Chamfering:** closed and open edge chains, outside and on openings.
 - **Engraving:**
   - along the centre line of the lettering, with a zigzag ramp per level
@@ -851,7 +852,7 @@ tests also run on GitHub, in eight groups side by side
 | Processes | turning with a lathe tool, wire EDM, bending |
 | Axes | 5-axis milling, a second rotary axis |
 | Milling | undercuts; 3D roughing with a tilted tool axis; planning touching bodies together |
-| Tapping | left-hand threads, tapered threads |
+| Tapping | left-hand threads, tapered threads (thread milling can do both) |
 | Plasma | bevels and other cuts with a tilted torch; shaped ends on square and rectangular tubes; moving nested parts by hand |
 | Import | IGES, OBJ, native CAD formats, DXF as a 3D model; recognizing holes and pockets in open or very fine STL meshes; reading fits (H7) from STEP |
 | NC export | plasma programs in inches, cutter compensation (G41/G42) |

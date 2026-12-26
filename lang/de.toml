@@ -3175,6 +3175,7 @@ too_little_stock = "{op}: nur {have} mm Aufmaß über der Fläche (nötig: mehr 
 no_stock = "{op}: kein Rohteil"
 summary = "Plan: {ops} Operationen · {excluded} ausgeschlossen · {assigned} mit Werkzeug · {setups} Setups neu · {features} Features · {tools} Werkzeuge"
 no_tap = "Kein Gewindebohrer {des} mit ausreichender Länge in der Werkzeugtabelle"
+left_hand_thread = "{des}: Linksgewinde — kein Gewindebohrer, nur das Kernloch wird gebohrt"
 no_thread_for_tap = "Bohrung Ø{d} ist kein Kernloch eines Tabellengewindes — Gewinde in der Operation angeben"
 
 [planning.alt]
@@ -3208,6 +3209,7 @@ from_back = "von der Rückseite in einer zweiten Aufspannung fräsen"
 choose_facing = "Planfräsen wählen"
 create_stock = "Rohteil anlegen"
 add_tap = "Gewindebohrer mit Nenn-Ø und Steigung in die Werkzeugtabelle aufnehmen (oder Gewinde fräsen)"
+mill_the_thread = "Gewinde fräsen (Gewindefräsen kann Linksgewinde)"
 
 [planning.dep]
 center = "Zentrieren vor dem Bohren derselben Bohrung"

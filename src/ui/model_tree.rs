@@ -1478,7 +1478,7 @@ fn feature_row(
                 .any(|o| o.feature_id == f.id && matches!(o.kind, crate::cam::OperationKind::ThreadMilling | crate::cam::OperationKind::Tapping));
             // The STEP file names the thread: that first.
             if let Some(t) = f.step_thread.as_ref().filter(|_| !has_thread_op) {
-                let des = crate::cam::thread::designation(t.series, t.nominal_d, t.pitch);
+                let des = t.designation();
                 let mut hover = if t.text.is_empty() {
                     t!("tree.thread.cylinder", d = format!("{:.3}", t.nominal_d))
                 } else {

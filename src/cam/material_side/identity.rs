@@ -159,13 +159,17 @@ fn hash_feature<H: Hasher>(h: &mut H, f: &CamFeature) {
         hash_opt(h, model_half_angle_deg, |h, v| hash_f64(h, *v));
     });
     hash_opt(h, step_thread, |h, t| {
-        let FeatureThread { series, nominal_d, pitch, pitch_assumed, internal, length, text, class, modeled_d } = t;
+        let FeatureThread { series, nominal_d, pitch, pitch_assumed, internal, length, text, class, modeled_d, right_hand } = t;
         std::mem::discriminant(series).hash(h);
         (pitch_assumed, internal, text, class).hash(h);
         hash_f64(h, *nominal_d);
         hash_f64(h, *pitch);
         hash_f64(h, *length);
         hash_opt(h, modeled_d, |h, v| hash_f64(h, *v));
+        // Only where it differs: the identity of all others stays.
+        if !right_hand {
+            right_hand.hash(h);
+        }
     });
     hash_opt(h, wrap, |h, w| {
         let WrapGeom { axis_point, axis_dir, e1, floor_radius, outer_radius, full_round, rings, mantle, profile, flanks, flank_deg } = w;
@@ -459,6 +463,7 @@ mod tests {
             text: "M8".into(),
             class: "6H".into(),
             modeled_d: Some(8.0),
+            right_hand: false,
         });
         f.round_bottom_radius = Some(3.0);
         f.flat_floor = true;

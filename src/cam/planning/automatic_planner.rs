@@ -1351,14 +1351,19 @@ pub fn tap_thread_of(feat: &CamFeature) -> Option<crate::cam::thread::ThreadSpec
         nominal_d: d,
         pitch: p,
         internal: true,
+        right_hand: feat.step_thread.as_ref().is_none_or(|t| t.right_hand),
         length: length.min(feat.dimensions.depth.max(0.0)),
         ..ThreadSpec::default()
     })
 }
 
 /// The tap for thread `spec` in `feat` (its length, else the hole depth,
-/// plus the lead).
+/// plus the lead). None for a left-hand thread: the taps of the table are
+/// right-hand ones.
 pub fn tap_for<'a>(tools: &'a [CuttingToolSpec], feat: &CamFeature, spec: &crate::cam::thread::ThreadSpec) -> Option<&'a CuttingToolSpec> {
+    if !spec.right_hand {
+        return None;
+    }
     let len = if spec.length > 0.0 { spec.length } else { feat.dimensions.depth };
     // A blind hole: the tap goes at most to its bottom anyway.
     let len = if feat.hole_kind == crate::cam::feature::HoleKind::Blind {
@@ -2176,11 +2181,19 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                     op.strategy_notes.push(t!(
                         "planning.core_hole_note",
                         core = format!("{:.2}", feat.dimensions.primary),
-                        des = crate::cam::thread::designation(t.series, t.nominal_d, t.pitch),
+                        des = t.designation(),
                         nominal = format!("{m:.2}"),
                         rule = if t.series == crate::cam::thread::ThreadSeries::Npt { "ASME B1.20.1, E0 − 0,8·P" } else { "DIN 336: D − P" }
                     ));
                 }
+            }
+        }
+        // A left-hand thread: never tapped, the core hole only.
+        if kind == OperationKind::Drilling && input.scope.is_none() {
+            if let Some(t) = feat.step_thread.as_ref().filter(|t| t.internal && !t.right_hand) {
+                let reason = t!("planning.left_hand_thread", des = t.designation());
+                op.strategy_notes.push(reason.clone());
+                findings.push(finding(reason, vec![t!("planning.alt.mill_the_thread").into()], false));
             }
         }
         // Fasen of a model chamfer: its width is the operation's.
@@ -2193,6 +2206,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         // thread mill → a finding.
         if kind == OperationKind::ThreadMilling {
             op.thread.internal = feat.kind != crate::cam::feature::FeatureKind::Boss;
+            op.thread.right_hand = feat.step_thread.as_ref().is_none_or(|t| t.right_hand);
             if op.tool_id.is_none() {
                 let site = crate::cam::thread::site_of(feat.kind, feat.dimensions.primary, feat.dimensions.depth, feat.hole_kind);
                 let reason = match op.thread.resolve(&site) {
@@ -2216,9 +2230,13 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             }
             if op.tool_id.is_none() && tap_thread_of(feat).is_some() {
                 let des = crate::cam::thread::designation(op.thread.series, op.thread.nominal_d, op.thread.pitch);
-                let reason = t!("planning.no_tap", des = des);
+                let (reason, way_out) = if op.thread.right_hand {
+                    (t!("planning.no_tap", des = des), t!("planning.alt.add_tap"))
+                } else {
+                    (t!("tapping.left_hand").to_string(), t!("planning.alt.mill_the_thread"))
+                };
                 op.strategy_notes.push(reason.clone());
-                findings.push(finding(reason, vec![t!("planning.alt.add_tap").into()], true));
+                findings.push(finding(reason, vec![way_out.into()], true));
             }
         }
         // Zentrieren without a centre drill: say so.

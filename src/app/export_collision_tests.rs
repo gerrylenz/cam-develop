@@ -2153,6 +2153,7 @@ fn tapping_after_core_drilling() {
         text: "M9x1".into(),
         class: String::new(),
         modeled_d: None,
+        right_hand: true,
     });
     s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
     let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
@@ -2240,6 +2241,63 @@ fn tapping_after_core_drilling() {
     let r = s.cam_engine.operation(tap.id).unwrap().clone();
     assert_eq!(r.feasibility, FeasibilityStatus::Infeasible);
     assert!(r.strategy_notes.iter().any(|n| n.contains("Kernloch")), "{:?}", r.strategy_notes);
+}
+
+/// The STEP file names a left-hand thread (`M9x1-LH`) and a right-hand
+/// M9×1 tap is in the table: the auto plan drills the core hole only and
+/// says why; the thread button mills the thread left-hand, it does not tap.
+#[test]
+fn left_hand_thread_from_step_is_milled_not_tapped() {
+    let mut s = gallery_state();
+    for t in [
+        serde_json::json!({ "number": 162, "name": "GB M9x1", "kind": "tap", "diameter": 9.0, "thread_pitch": 1.0,
+            "flutes": 3, "flute_length": 40.0, "overall_length": 90.0 }),
+        serde_json::json!({ "number": 161, "name": "GF Ø6", "kind": "thread_mill", "diameter": 6.0,
+            "flutes": 3, "flute_length": 30.0, "overall_length": 70.0 }),
+    ] {
+        s.cam.tool_library.tools.push(serde_json::from_value(t).unwrap());
+    }
+    let doc = s.document.as_mut().unwrap();
+    s.cam_engine.run_recognition(doc).unwrap();
+    let bounds = doc.bounding_box;
+    let id = s.cam_engine.features.iter().find(|f| f.name.contains("Ø8.000")).expect("Ø8 hole").id;
+    let series = crate::cam::thread::ThreadSeries::Metric;
+    let thread = crate::cam::feature::FeatureThread {
+        series,
+        nominal_d: 9.0,
+        pitch: 1.0,
+        pitch_assumed: false,
+        internal: true,
+        length: 0.0,
+        text: "M9x1-LH".into(),
+        class: String::new(),
+        modeled_d: None,
+        right_hand: false,
+    };
+    // Projects saved before keep a right-hand thread; the side is stored.
+    let mut json = serde_json::to_value(&thread).unwrap();
+    assert_eq!(serde_json::from_value::<crate::cam::feature::FeatureThread>(json.clone()).unwrap(), thread);
+    json.as_object_mut().unwrap().remove("right_hand");
+    assert!(serde_json::from_value::<crate::cam::feature::FeatureThread>(json).unwrap().right_hand);
+    s.cam_engine.features.iter_mut().find(|x| x.id == id).unwrap().step_thread = Some(thread);
+    s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == id).cloned().collect();
+    assert!(!ops.iter().any(|o| o.kind == OperationKind::Tapping), "{ops:?}");
+    let drill = ops.iter().find(|o| o.kind == OperationKind::Drilling).unwrap_or_else(|| panic!("{ops:?}"));
+    assert!(drill.strategy_notes.iter().any(|n| n.contains("M9×1 LH") && n.contains("Linksgewinde")), "{:?}", drill.strategy_notes);
+    assert!(s.cam_engine.machine_findings.iter().any(|m| m.feature_id == id && !m.blocked && m.reason.contains("Linksgewinde")));
+    crate::ui::feature_branch::apply(&mut s, id, crate::ui::feature_branch::FeatureEdit::ThreadInCoreHole(series, 9.0, 1.0));
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == id).cloned().collect();
+    assert!(!ops.iter().any(|o| o.kind == OperationKind::Tapping), "{ops:?}");
+    let mill = ops.iter().find(|o| o.kind == OperationKind::ThreadMilling).unwrap_or_else(|| panic!("{}", s.status));
+    assert!(!mill.thread.right_hand);
+    assert!(s.status.contains("M9×1 LH"), "{}", s.status);
+    // The tapping operation added by hand gets no tap either.
+    let f = s.cam_engine.feature(id).unwrap().clone();
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let spec = crate::cam::planning::automatic_planner::tap_thread_of(&f).unwrap();
+    assert!(crate::cam::planning::automatic_planner::tap_for(&tools, &f, &spec).is_none());
+    assert!(crate::cam::planning::automatic_planner::tap_for(&tools, &f, &crate::cam::thread::ThreadSpec { right_hand: true, ..spec }).is_some());
 }
 
 /// „Kernloch …?“ in the feature tree: the gallery Ø8 hole is no metric core
