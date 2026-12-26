@@ -500,6 +500,17 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
             state.automatic_operation_order();
         }
     });
+    if state.cam_engine.parts_in_plan() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(t!("tree.order")).small().weak());
+            let now = state.cam_engine.part_by_part;
+            for (on, label, tip) in [(false, t!("tree.by_tool"), t!("tree.by_tool_tip")), (true, t!("tree.by_part"), t!("tree.by_part_tip"))] {
+                if ui.selectable_label(now == on, egui::RichText::new(label).small()).on_hover_text(tip).clicked() && now != on {
+                    state.order_part_by_part(on);
+                }
+            }
+        });
+    }
     let shown: Vec<(usize, crate::scene::object_id::OperationId)> = match filter {
         OpFilter::All => order.iter().copied().enumerate().collect(),
         OpFilter::Machinable => groups[0].clone(),
@@ -703,6 +714,29 @@ fn op_row_text(ui: &egui::Ui, title: &str, details: &str, enabled: bool) -> egui
     job
 }
 
+/// Per row the part it works on (`None`: over the stock of all) and its
+/// name; empty where the plan is for one part.
+fn part_names(state: &AppState, rows: &[(usize, crate::scene::object_id::OperationId)]) -> Vec<(Option<crate::scene::object_id::BodyId>, String)> {
+    let Some(doc) = state.document.as_ref().filter(|_| state.cam_engine.parts_in_plan() > 1) else { return Vec::new() };
+    rows.iter()
+        .map(|(_, id)| {
+            let body = state.cam_engine.operation(*id).and_then(|o| state.cam_engine.part_of_op(o));
+            (body, body.and_then(|b| doc.find_body(b)).map_or(t!("tree.whole_stock").to_string(), |b| b.name.clone()))
+        })
+        .collect()
+}
+
+/// Menu entry „Auto-Plan for this part only“, greyed with the reason.
+fn part_plan_button(ui: &mut egui::Ui, state: &AppState) -> bool {
+    let can = crate::app::commands::can_plan_parts(state);
+    let r = ui.add_enabled(can.is_ok(), egui::Button::new(t!("tree.plan_part"))).on_hover_text(t!("tree.plan_part_tip"));
+    let r = if let Err(why) = can { r.on_disabled_hover_text(why) } else { r };
+    if r.clicked() {
+        ui.close_menu();
+    }
+    r.clicked()
+}
+
 /// Operation rows: status dot, path visibility, strategy icon, number + name,
 /// tool tag. Click selects, double click opens the dialog, right click menu.
 fn show_operation_rows(
@@ -756,10 +790,35 @@ fn show_operation_rows(
         .filter(|id| state.cam_engine.operation(*id).is_some())
         .collect();
     let modifiers = ui.input(|i| i.modifiers);
-    for (i, oid) in rows.iter().map(|(i, id)| (*i, id)) {
+    // Several parts: a heading where the next one starts; by tool the part
+    // stands in each row instead.
+    let parts = part_names(state, rows);
+    let by_part = state.cam_engine.part_by_part;
+    let mut heading: Option<&str> = None;
+    let mut plan_part = None;
+    for (n, (i, oid)) in rows.iter().map(|(i, id)| (*i, id)).enumerate() {
         let Some(op) = state.cam_engine.operation(*oid) else {
             continue;
         };
+        let part = parts.get(n).map(|p| p.1.as_str());
+        if by_part && part.is_some() && part != heading {
+            heading = part;
+            let body = parts[n].0;
+            let of: Vec<_> = rows.iter().zip(&parts).filter(|(_, p)| p.0 == body).map(|(r, _)| r.1).collect();
+            let times: Vec<f64> = of.iter().filter(|o| state.cam_engine.operation(**o).is_some_and(|o| o.enabled)).filter_map(|o| op_run_seconds(ui.ctx(), state, *o)).collect();
+            let mut text = format!("{} ({})", parts[n].1, of.len());
+            if !times.is_empty() {
+                text.push_str(&format!(" · {}", run_time_text(times.iter().sum())));
+            }
+            let label = ui.label(egui::RichText::new(text).strong());
+            if let Some(b) = body {
+                label.interact(Sense::click()).context_menu(|ui| {
+                    if part_plan_button(ui, state) {
+                        plan_part = Some(b);
+                    }
+                });
+            }
+        }
         let selected = if marked.is_empty() {
             state.cam_engine.selected_operation == Some(op.id)
         } else {
@@ -795,6 +854,7 @@ fn show_operation_rows(
         };
         let details: Vec<&str> = feature
             .into_iter()
+            .chain(part.filter(|_| !by_part))
             .chain(suffix)
             .chain(std::iter::once(tool_tag.as_str()))
             .collect();
@@ -957,6 +1017,10 @@ fn show_operation_rows(
                 action = Some(RowAction::Edit(op_id));
             }
         });
+    }
+    if let Some(b) = plan_part {
+        crate::app::commands::run_part_plan(state, &[b]);
+        return;
     }
     // Drag & drop within these rows (one setup): a line where the operation
     // lands; released → move.
@@ -1675,11 +1739,13 @@ fn show_node(
     // A part of the model: right click removes the model.
     let is_model = state.document.is_some() && state.scene.model_object_ids().contains(&id);
     let mut remove_model = false;
+    let mut remove_part = false;
     // Roles of a body, or of all bodies below an assembly.
     let role = state.scene.get(id).filter(|o| o.cad_body_id.is_some()).and_then(|o| o.body_role());
     let has_bodies = role.is_some() || (kind == ObjectKind::Assembly && state.document.is_some());
     let several = state.document.as_ref().is_some_and(|d| d.bodies.len() > 1);
     let mut new_role = None;
+    let mut plan_part = false;
     // A copy on the plasma sheet: one copy fewer, or none.
     let is_copy = state.cam.is_part_copy(id);
     let copies = state.cam.tool_library.machine.plasma.copies.max(1);
@@ -1720,6 +1786,10 @@ fn show_node(
             }
             if is_model || has_bodies {
                 label.context_menu(|ui| {
+                    if several && role == Some(BodyRole::FinishedPart) {
+                        plan_part |= part_plan_button(ui, state);
+                        ui.separator();
+                    }
                     if let Some(r) = role_buttons(ui, role) {
                         new_role = Some(r);
                         ui.close_menu();
@@ -1728,7 +1798,19 @@ fn show_node(
                         return;
                     }
                     ui.separator();
-                    if ui.button(t!("tree.model.remove")).on_hover_text(t!("tree.model.remove_tip")).clicked() {
+                    // Arranged parts: one of them can go, the others stay.
+                    let arranged = several && role.is_some() && state.document.as_ref().is_some_and(|d| crate::cad::arrange::record_of(&d.source_path).is_some());
+                    if arranged {
+                        let can = crate::app::commands::can_add_parts(state, false);
+                        let r = ui.add_enabled(can.is_ok(), egui::Button::new(t!("tree.model.remove_part"))).on_hover_text(t!("tree.model.remove_part_tip"));
+                        let r = if let Err(why) = can { r.on_disabled_hover_text(why) } else { r };
+                        if r.clicked() {
+                            remove_part = true;
+                            ui.close_menu();
+                        }
+                    }
+                    let all = if arranged { t!("tree.model.remove_all") } else { t!("tree.model.remove") };
+                    if ui.button(all).on_hover_text(t!("tree.model.remove_tip")).clicked() {
                         remove_model = true;
                         ui.close_menu();
                     }
@@ -1782,10 +1864,19 @@ fn show_node(
                 show_feature_children(ui, state, body_id, feat_select, feat_toggle, feat_edit);
             }
         });
+    if let Some(b) = body_id.filter(|_| plan_part) {
+        crate::app::commands::run_part_plan(state, &[b]);
+    }
     if let Some(r) = new_role {
         // On one of several selected bodies: all of them.
         let ids = if selected { state.scene.selection.clone() } else { vec![id] };
         state.set_body_role(&ids, r);
+    }
+    if remove_part {
+        // On one of several selected bodies: all of them.
+        let ids = if selected { state.scene.selection.clone() } else { vec![id] };
+        let bodies: Vec<_> = ids.iter().filter_map(|i| state.scene.get(*i)?.cad_body_id).collect();
+        state.ask_drop_parts(&bodies);
     }
     if remove_model {
         state.confirm_remove_model = true;

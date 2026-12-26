@@ -48,6 +48,7 @@ pub struct PlanRun {
     total: usize,
     names: Vec<String>,
     prep: Option<(Vec<crate::scene::object_id::OperationId>, Vec<crate::cam::tool::CuttingToolSpec>, crate::cam::session::BodyBreps)>,
+    parts: Vec<crate::scene::object_id::BodyId>,
     setups_before: usize,
     t0: f64,
     outcome: Option<Outcome>,
@@ -58,8 +59,8 @@ impl PlanRun {
     /// Prepare on the main thread and start the worker; `None` when the plan
     /// cannot start (reason in the status).
     pub fn start(state: &mut AppState, now: f64) -> Option<Self> {
-        let AutoPlanPrep { job, before, tools, breps } = auto_plan_prepare(state)?;
-        let names = state.cam_engine.features.iter().filter(|f| f.enabled).map(|f| f.name.clone()).collect();
+        let AutoPlanPrep { job, before, tools, breps, parts } = auto_plan_prepare(state)?;
+        let names = job.feature_names();
         let total = job.feature_count();
         let counter = Arc::new(AtomicUsize::new(0));
         let (tx, rx) = mpsc::channel();
@@ -75,6 +76,7 @@ impl PlanRun {
             total,
             names,
             prep: Some((before, tools, breps)),
+            parts,
             setups_before: state.cam_engine.setups.len(),
             t0: now,
             outcome: None,
@@ -95,7 +97,7 @@ impl PlanRun {
                 self.rx = None;
                 state.history.hold = false;
                 if let Some((before, tools, _breps)) = self.prep.take() {
-                    auto_plan_finish(state, before, &tools, done);
+                    auto_plan_finish(state, before, &tools, done, &self.parts);
                 }
                 use crate::cam::FeasibilityStatus as F;
                 let ops = &state.cam_engine.operations;

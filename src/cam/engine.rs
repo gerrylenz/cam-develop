@@ -53,6 +53,9 @@ pub struct CamEngine {
     /// operations the dependencies leave free (not the kind priority).
     #[serde(default)]
     pub manual_order: bool,
+    /// Several parts: one after the other, else by tool over all of them.
+    #[serde(default)]
+    pub part_by_part: bool,
     /// Faces selected for manual feature definition.
     #[serde(default)]
     pub selected_face_ids: Vec<FaceId>,
@@ -197,6 +200,7 @@ impl CamEngine {
         self.selected_operation = snap.selected_operation;
         self.operation_order = snap.operation_order;
         self.manual_order = snap.manual_order;
+        self.part_by_part = snap.part_by_part;
         self.last_report = snap.last_report;
         self.bump_ids_from_state();
     }
@@ -212,6 +216,7 @@ impl CamEngine {
             selected_operation: self.selected_operation,
             operation_order: self.operation_order.clone(),
             manual_order: self.manual_order,
+            part_by_part: self.part_by_part,
             last_report: self.last_report.clone(),
         }
     }
@@ -794,18 +799,42 @@ impl CamEngine {
             ids: self.ids.clone(),
             reachable_only: false,
             rest: Vec::new(),
+            parts: Vec::new(),
         }
     }
 
     /// Take a finished auto plan: operations, setups, findings, feature
     /// status, order. Returns the summary.
     pub fn apply_auto_plan(&mut self, done: AutoPlanDone) -> String {
-        let AutoPlanDone { result, setups, ids, tools, stock } = done;
+        let AutoPlanDone { result, setups, ids, tools, stock, parts } = done;
+        // Only some parts planned: what the others have stays as it is.
+        let mut other = Vec::new();
+        let mut other_findings = Vec::new();
+        let order = self.operation_order.clone();
+        if !parts.is_empty() {
+            let planned = |id: FeatureId| self.feature(id).is_some_and(|f| parts.contains(&f.body_id));
+            other = self.operations.iter().filter(|o| o.roughs_whole_part() || !planned(o.feature_id)).cloned().collect::<Vec<_>>();
+            other_findings = self.machine_findings.iter().filter(|f| !planned(f.feature_id)).cloned().collect();
+        }
         self.setups = setups;
         self.ids = ids;
         self.operations = result.operations;
         self.machine_findings = result.findings;
         let stepped = self.steps_for_slanted_faces(&tools, stock.as_ref());
+        let first_new = self.operations.first().map(|o| o.id);
+        if !parts.is_empty() {
+            // Behind the ones there are, where the order is the user's.
+            let last = other.iter().map(|o| o.sequence + 1).max().unwrap_or(0);
+            for (i, o) in self.operations.iter_mut().enumerate() {
+                o.sequence = last + i as u32;
+            }
+            self.operation_order = order.into_iter().filter(|id| other.iter().any(|o| o.id == *id)).chain(self.operations.iter().map(|o| o.id)).collect();
+            self.operations.splice(0..0, other);
+            self.machine_findings.splice(0..0, other_findings);
+            for s in &mut self.setups {
+                s.operation_ids.retain(|id| self.operations.iter().any(|o| o.id == *id));
+            }
+        }
         for feat in &mut self.features {
             if !feat.enabled {
                 feat.machining = MachiningStatus::Skipped;
@@ -814,8 +843,9 @@ impl CamEngine {
             }
         }
         self.recompute_order();
-        if let Some(first) = self.operation_order.first() {
-            self.selected_operation = Some(*first);
+        let first = if parts.is_empty() { self.operation_order.first().copied() } else { first_new };
+        if first.is_some() {
+            self.selected_operation = first;
         }
         if stepped.is_empty() {
             result.summary
@@ -1556,7 +1586,58 @@ impl CamEngine {
         }
     }
 
+    /// The parts in the order of the file.
+    fn part_order(&self) -> Vec<crate::scene::object_id::BodyId> {
+        // Bodies are numbered as the file is read; the features are sorted.
+        let mut out: Vec<_> = self.features.iter().map(|f| f.body_id).collect();
+        out.sort_unstable_by_key(|b| b.0);
+        out.dedup();
+        out
+    }
+
+    /// The part an operation works on; `None`: it reaches over the stock of
+    /// all of them.
+    pub fn part_of_op(&self, o: &CamOperation) -> Option<crate::scene::object_id::BodyId> {
+        let f = self.feature(o.feature_id)?;
+        let whole = match o.kind {
+            OperationKind::StockClearing | OperationKind::AdaptiveClearing => {
+                !o.feature_bound_region && !matches!(f.kind, FeatureKind::Pocket | FeatureKind::Slot | FeatureKind::Hole)
+            }
+            OperationKind::ThreeDRoughing => !o.rough_region.is_feature_only(f.kind),
+            OperationKind::MantleClearing | OperationKind::ProfileTurning | OperationKind::RotaryMesh => true,
+            _ => false,
+        };
+        (!whole).then_some(f.body_id)
+    }
+
+    /// How many parts the plan works on.
+    pub fn parts_in_plan(&self) -> usize {
+        self.operations.iter().filter_map(|o| self.feature(o.feature_id)).map(|f| f.body_id).collect::<std::collections::HashSet<_>>().len()
+    }
+
+    /// Per operation its place among the parts, for the order; nothing where
+    /// it goes by tool.
+    fn op_parts(&self) -> std::collections::HashMap<OperationId, usize> {
+        if !self.part_by_part {
+            return Default::default();
+        }
+        let parts = self.part_order();
+        let place = |o: &CamOperation| {
+            self.part_of_op(o).and_then(|b| parts.iter().position(|p| *p == b)).map_or(crate::cam::planning::WHOLE_STOCK, |i| i + 1)
+        };
+        self.operations.iter().map(|o| (o.id, place(o))).collect()
+    }
+
+    /// One part after the other, or by tool over all parts: the computed
+    /// order. Returns the first position whose operation changed.
+    pub fn set_part_by_part(&mut self, on: bool) -> usize {
+        self.part_by_part = on;
+        self.automatic_order()
+    }
+
     pub fn recompute_order(&mut self) {
+        let parts = self.op_parts();
+        let part = |o: &CamOperation| parts.get(&o.id).copied().unwrap_or(crate::cam::planning::WHOLE_STOCK);
         let outer = self.outer_contour_ops();
         let outer = |o: &crate::cam::operations::CamOperation| outer.contains(&o.id);
         let pairs = self.wall_bore_pairs();
@@ -1572,13 +1653,13 @@ impl CamEngine {
                     next += 1;
                 }
             }
-            let order = crate::cam::planning::order_operations_ex(&self.operations, true, &outer, self.outer_contour_order, &drill_first);
+            let order = crate::cam::planning::order_operations_ex(&self.operations, true, &outer, self.outer_contour_order, &drill_first, &part);
             self.operation_order = order;
         } else {
-            let order = crate::cam::planning::order_operations_ex(&self.operations, false, &outer, self.outer_contour_order, &drill_first);
+            let order = crate::cam::planning::order_operations_ex(&self.operations, false, &outer, self.outer_contour_order, &drill_first, &part);
             self.operation_order = order;
-            let edges = crate::cam::planning::build_edges_ex(&self.operations, &outer, self.outer_contour_order, &drill_first);
-            self.shorten_travel(&edges);
+            let edges = crate::cam::planning::build_edges_ex(&self.operations, &outer, self.outer_contour_order, &drill_first, &part);
+            self.shorten_travel(&edges, &part);
         }
         for (i, id) in self.operation_order.iter().enumerate() {
             if let Some(op) = self.operations.iter_mut().find(|o| o.id == *id) {
@@ -1621,7 +1702,9 @@ impl CamEngine {
         let drill_first = |d: &crate::cam::operations::CamOperation, p: &crate::cam::operations::CamOperation| {
             self.drill_before_pocket(d, p)
         };
-        for e in crate::cam::planning::build_edges_ex(&self.operations, &|o| outer.contains(&o.id), self.outer_contour_order, &drill_first) {
+        let parts = self.op_parts();
+        let part = |o: &CamOperation| parts.get(&o.id).copied().unwrap_or(crate::cam::planning::WHOLE_STOCK);
+        for e in crate::cam::planning::build_edges_ex(&self.operations, &|o| outer.contains(&o.id), self.outer_contour_order, &drill_first, &part) {
             if let (Some(a), Some(b)) = (pos(e.prerequisite), pos(e.dependent)) {
                 if a > b {
                     return Err(t!("engine.must_come_after", a = name(e.dependent), b = name(e.prerequisite), why = crate::i18n::tr(e.reason)));
@@ -1655,7 +1738,7 @@ impl CamEngine {
 
     /// Short ways between operations with the same tool, from the work zero
     /// on ([`crate::cam::planning::shorten_travel`]).
-    fn shorten_travel(&mut self, edges: &[crate::cam::planning::DependencyEdge]) {
+    fn shorten_travel(&mut self, edges: &[crate::cam::planning::DependencyEdge], part: &dyn Fn(&CamOperation) -> usize) {
         use crate::cam::planning::WorkPlace;
         let mut order = std::mem::take(&mut self.operation_order);
         let place = |o: &CamOperation| match self.feature(o.feature_id) {
@@ -1677,7 +1760,7 @@ impl CamEngine {
         let zero = |o: &CamOperation| {
             o.setup_id.and_then(|sid| self.setup(sid)).map_or_else(|| self.wcs.active_frame().origin, |s| s.frame.origin)
         };
-        crate::cam::planning::shorten_travel(&mut order, &self.operations, edges, &place, &zero);
+        crate::cam::planning::shorten_travel(&mut order, &self.operations, edges, &place, &zero, part);
         self.operation_order = order;
     }
 
@@ -2718,6 +2801,8 @@ pub struct CamEngineSnapshot {
     pub operation_order: Vec<OperationId>,
     #[serde(default)]
     pub manual_order: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part_by_part: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_report: Option<RecognitionReportSnapshot>,
 }
@@ -2854,6 +2939,8 @@ pub struct AutoPlanJob {
     /// A later clamping: features an earlier one milled that still hold
     /// stock — planned apart, with tools smaller than it took.
     rest: Vec<RestFeature>,
+    /// Only these parts are planned (none given: all).
+    parts: Vec<crate::scene::object_id::BodyId>,
 }
 
 /// A planar face this far below the part's top in a later clamping has
@@ -2877,6 +2964,17 @@ impl AutoPlanJob {
         self.features.retain(|f| !out(f));
     }
 
+    /// Plan these parts only; the operations of the others stay.
+    pub fn only_parts(&mut self, parts: &[crate::scene::object_id::BodyId]) {
+        self.features.retain(|f| parts.contains(&f.body_id));
+        self.parts = parts.to_vec();
+    }
+
+    /// Names of the features worked through, for the progress display.
+    pub fn feature_names(&self) -> Vec<String> {
+        self.features.iter().filter(|f| f.enabled).map(|f| f.name.clone()).collect()
+    }
+
     /// A later clamping: features the spindle cannot reach as the part
     /// lies are left for another one (no path along their normal).
     pub fn reachable_only(&mut self) {
@@ -2898,6 +2996,8 @@ pub struct AutoPlanDone {
     /// For the Stufenfräsen of slanted faces after the plan.
     tools: Vec<CuttingToolSpec>,
     stock: Option<StockBox>,
+    /// Only these parts were planned (none given: all).
+    parts: Vec<crate::scene::object_id::BodyId>,
 }
 
 impl AutoPlanJob {
@@ -2974,7 +3074,7 @@ impl AutoPlanJob {
         if planned > 0 {
             result.summary = format!("{} · {}", result.summary, t!("clamping.rest_planned", n = planned));
         }
-        AutoPlanDone { result, setups: self.setups, ids: self.ids, tools: self.tools, stock: self.stock }
+        AutoPlanDone { result, setups: self.setups, ids: self.ids, tools: self.tools, stock: self.stock, parts: self.parts }
     }
 
     /// One planner run over `features`, with `tools` (else the job's).

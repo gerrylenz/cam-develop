@@ -103,6 +103,10 @@ fn priority(op: &CamOperation) -> u32 {
     kind_rank * 10 + rf
 }
 
+/// The part of an operation that works on all of them, and of every one where
+/// the order does not go by parts.
+pub const WHOLE_STOCK: usize = 0;
+
 /// Dependency edges: same-feature rough→finish; facing before pocket/contour/slot on
 /// the same setup; drilling after the operations that change the surface it starts on
 /// (facing, clearing, pockets, slots, 3D finishing), not after contours. `outer`:
@@ -112,11 +116,15 @@ fn priority(op: &CamOperation) -> u32 {
 /// `drill_first(drill, pocket)`: a bore on that
 /// pocket's wall (accepted 2026-12-06) — drilled before the pocket, the
 /// usual „pocket before drilling“ is reversed for that pair only.
+/// `part`: the part an operation belongs to where the plan goes part by part
+/// ([`WHOLE_STOCK`]: it reaches over all of them) — what lies on different
+/// parts does not wait for each other then.
 pub fn build_edges_ex(
     ops: &[CamOperation],
     outer: &dyn Fn(&CamOperation) -> bool,
     outer_order: OuterContourOrder,
     drill_first: &dyn Fn(&CamOperation, &CamOperation) -> bool,
+    part: &dyn Fn(&CamOperation) -> usize,
 ) -> Vec<DependencyEdge> {
     let mut edges = Vec::new();
     for (i, a) in ops.iter().enumerate() {
@@ -125,6 +133,10 @@ pub fn build_edges_ex(
         }
         for b in ops.iter().skip(i + 1) {
             if !b.enabled {
+                continue;
+            }
+            let (pa, pb) = (part(a), part(b));
+            if pa != pb && pa != WHOLE_STOCK && pb != WHOLE_STOCK {
                 continue;
             }
             // Same feature: rough before finish.
@@ -290,20 +302,22 @@ pub fn order_operations_with(
     manual: bool,
     outer: &dyn Fn(&CamOperation) -> bool,
 ) -> Vec<OperationId> {
-    order_operations_ex(ops, manual, outer, OuterContourOrder::default(), &|_, _| false)
+    order_operations_ex(ops, manual, outer, OuterContourOrder::default(), &|_, _| false, &|_| WHOLE_STOCK)
 }
 
 /// [`order_operations_with`] with the bores drilled before their pocket
-/// (see [`build_edges_ex`]).
+/// and part by part (see [`build_edges_ex`]): what reaches over all parts
+/// first, then all of one part, then the next.
 pub fn order_operations_ex(
     ops: &[CamOperation],
     manual: bool,
     outer: &dyn Fn(&CamOperation) -> bool,
     outer_order: OuterContourOrder,
     drill_first: &dyn Fn(&CamOperation, &CamOperation) -> bool,
+    part: &dyn Fn(&CamOperation) -> usize,
 ) -> Vec<OperationId> {
     let enabled: Vec<&CamOperation> = ops.iter().filter(|o| o.enabled).collect();
-    let edges = build_edges_ex(ops, outer, outer_order, drill_first);
+    let edges = build_edges_ex(ops, outer, outer_order, drill_first, part);
     let mut indeg: HashMap<OperationId, usize> = HashMap::new();
     let mut adj: HashMap<OperationId, Vec<OperationId>> = HashMap::new();
     for o in &enabled {
@@ -335,7 +349,7 @@ pub fn order_operations_ex(
         let mut v: Vec<_> = q.drain(..).collect();
         v.sort_by_key(|id| {
             let o = by_id[id];
-            (if manual { 0 } else { priority(o) }, o.sequence, id.0)
+            (if manual { (0, 0) } else { (part(o), priority(o)) }, o.sequence, id.0)
         });
         for id in v {
             q.push_back(id);
@@ -351,10 +365,11 @@ pub fn order_operations_ex(
     while !ready.is_empty() {
         let at = match (manual, last_tool) {
             (false, Some(t)) => {
-                let p = priority(by_id[&ready[0]]);
+                let rank = |id: &OperationId| (part(by_id[id]), priority(by_id[id]));
+                let p = rank(&ready[0]);
                 ready
                     .iter()
-                    .position(|id| priority(by_id[id]) == p && by_id[id].tool_id == Some(t))
+                    .position(|id| rank(id) == p && by_id[id].tool_id == Some(t))
                     .unwrap_or(0)
             }
             _ => 0,
@@ -386,7 +401,7 @@ pub fn order_operations_ex(
             .collect();
         rest.sort_by_key(|id| {
             let o = by_id[id];
-            (if manual { 0 } else { priority(o) }, o.sequence, id.0)
+            (if manual { (0, 0) } else { (part(o), priority(o)) }, o.sequence, id.0)
         });
         out.extend(rest);
     }
@@ -476,6 +491,7 @@ pub fn shorten_travel(
     edges: &[DependencyEdge],
     place: &dyn Fn(&CamOperation) -> WorkPlace,
     zero: &dyn Fn(&CamOperation) -> DVec3,
+    part: &dyn Fn(&CamOperation) -> usize,
 ) {
     let by_id: HashMap<OperationId, &CamOperation> = ops.iter().map(|o| (o.id, o)).collect();
     if order.iter().any(|id| !by_id.contains_key(id)) {
@@ -484,7 +500,7 @@ pub fn shorten_travel(
     let edges: HashSet<(OperationId, OperationId)> = edges.iter().map(|e| (e.prerequisite, e.dependent)).collect();
     let key = |id: OperationId| {
         let o = by_id[&id];
-        is_local(o.kind).then(|| (o.tool_id, o.setup_id, priority(o)))
+        is_local(o.kind).then(|| (o.tool_id, o.setup_id, priority(o), part(o)))
     };
     let mut i = 0;
     while i < order.len() {
@@ -595,6 +611,50 @@ pub(crate) fn short_tour(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two equal parts. By tool: no more tool changes than one part has.
+    /// Part by part: the second starts when the first is done, what clears
+    /// the whole stock stays in front, the rules within a part hold.
+    #[test]
+    fn two_parts_by_tool_or_one_after_the_other() {
+        let op = |id: u64, kind: OperationKind, tool: u64| {
+            let mut o = CamOperation::base(OperationId(id), kind, "O", FeatureId(id));
+            o.tool_id = Some(ToolId(tool));
+            o.setup_id = Some(SetupId(1));
+            o
+        };
+        // Facing Ø12, pocket Ø8, hole Ø5, chamfer.
+        let one = |k: u64| {
+            vec![
+                op(k + 4, OperationKind::Chamfering, 9),
+                op(k + 3, OperationKind::Drilling, 5),
+                op(k + 2, OperationKind::PocketMilling, 8),
+                op(k + 1, OperationKind::FaceMilling, 12),
+            ]
+        };
+        let mut ops = [one(20), one(10)].concat();
+        ops.push(op(30, OperationKind::StockClearing, 12));
+        let part = |o: &CamOperation| match o.id.0 {
+            30 => WHOLE_STOCK,
+            i => (i / 10) as usize,
+        };
+        let order = |ops: &[CamOperation], part: &dyn Fn(&CamOperation) -> usize| {
+            order_operations_ex(ops, false, &|_| false, OuterContourOrder::default(), &|_, _| false, part)
+        };
+        let changes = |ops: &[CamOperation], v: &[OperationId]| {
+            let tool = |id: &OperationId| ops.iter().find(|o| o.id == *id).unwrap().tool_id;
+            v.windows(2).filter(|w| tool(&w[0]) != tool(&w[1])).count()
+        };
+        let by_tool = order(&ops, &|_| WHOLE_STOCK);
+        assert_eq!(changes(&ops, &by_tool), changes(&one(10), &order(&one(10), &|_| WHOLE_STOCK)), "{by_tool:?}");
+        let ids = |v: &[u64]| v.iter().map(|i| OperationId(*i)).collect::<Vec<_>>();
+        assert_eq!(order(&ops, &part), ids(&[30, 11, 12, 13, 14, 21, 22, 23, 24]));
+        let edges = |part: &dyn Fn(&CamOperation) -> usize| build_edges_ex(&ops, &|_| false, OuterContourOrder::default(), &|_, _| false, part);
+        // Facing one part no longer waits for by the pocket of the other.
+        let has = |e: &[DependencyEdge], a: u64, b: u64| e.iter().any(|e| (e.prerequisite.0, e.dependent.0) == (a, b));
+        assert!(has(&edges(&|_| WHOLE_STOCK), 21, 12) && !has(&edges(&part), 21, 12));
+        assert!(has(&edges(&part), 11, 12) && has(&edges(&part), 30, 13));
+    }
     use crate::cam::operations::CamOperation;
     use crate::scene::object_id::{FeatureId, OperationId, SetupId, ToolId};
 
@@ -653,9 +713,9 @@ mod tests {
         ];
         let ids = |v: &[u64]| v.iter().map(|i| OperationId(*i)).collect::<Vec<_>>();
         let wall = |d: &CamOperation, p: &CamOperation| d.id == OperationId(5) && p.id == OperationId(2);
-        assert_eq!(order_operations_ex(&ops, false, &|_| false, OuterContourOrder::default(), &wall), ids(&[1, 5, 2, 6]));
+        assert_eq!(order_operations_ex(&ops, false, &|_| false, OuterContourOrder::default(), &wall, &|_| WHOLE_STOCK), ids(&[1, 5, 2, 6]));
         assert_eq!(order_operations(&ops), ids(&[1, 2, 5, 6]));
-        let edges = build_edges_ex(&ops, &|_| false, OuterContourOrder::default(), &wall);
+        let edges = build_edges_ex(&ops, &|_| false, OuterContourOrder::default(), &wall, &|_| WHOLE_STOCK);
         assert!(edges.iter().any(|e| e.prerequisite == OperationId(5) && e.dependent == OperationId(2) && e.reason == R_WALL_BORE));
         assert!(!edges.iter().any(|e| e.prerequisite == OperationId(2) && e.dependent == OperationId(5)));
         assert!(edges.iter().any(|e| e.prerequisite == OperationId(1) && e.dependent == OperationId(5)));
@@ -702,16 +762,16 @@ mod tests {
         ];
         let outer = |o: &CamOperation| o.id == OperationId(3);
         let ids = |v: &[u64]| v.iter().map(|i| OperationId(*i)).collect::<Vec<_>>();
-        let order = |w| order_operations_ex(&ops, false, &outer, w, &|_, _| false);
+        let order = |w| order_operations_ex(&ops, false, &outer, w, &|_, _| false, &|_| WHOLE_STOCK);
         assert_eq!(order(OuterContourOrder::AfterDrilling), ids(&[1, 2, 4, 3, 5, 7, 6]));
         assert_eq!(order(OuterContourOrder::Last), ids(&[1, 2, 4, 5, 7, 3, 6]));
         assert_eq!(order(OuterContourOrder::Free), ids(&[1, 2, 3, 4, 5, 7, 6]));
         // The user's own order keeps the rule: engraving after the contour
         // is refused with its reason when the contour is to come last.
-        let last = build_edges_ex(&ops, &outer, OuterContourOrder::Last, &|_, _| false);
+        let last = build_edges_ex(&ops, &outer, OuterContourOrder::Last, &|_, _| false, &|_| WHOLE_STOCK);
         assert!(last.iter().any(|e| e.prerequisite == OperationId(5) && e.dependent == OperationId(3) && e.reason == R_OUTER_LAST));
         assert!(!last.iter().any(|e| e.prerequisite == OperationId(6) && e.dependent == OperationId(3)));
-        let free = build_edges_ex(&ops, &outer, OuterContourOrder::Free, &|_, _| false);
+        let free = build_edges_ex(&ops, &outer, OuterContourOrder::Free, &|_, _| false, &|_| WHOLE_STOCK);
         assert!(!free.iter().any(|e| e.dependent == OperationId(3) && matches!(e.reason, R_OUTER | R_OUTER_LAST)));
     }
 
@@ -778,7 +838,7 @@ mod tests {
                 WorkPlace { at: c, bounds: Some(Aabb { min: c - h, max: c + h }) }
             };
             let mut order = order_operations(&ops);
-            shorten_travel(&mut order, &ops, &[], &place, &|_| zero);
+            shorten_travel(&mut order, &ops, &[], &place, &|_| zero, &|_| WHOLE_STOCK);
             order.iter().map(|o| o.0).collect::<Vec<_>>()
         };
         assert_eq!(run(0, DVec3::ZERO), [1, 3, 4, 2, 5, 6]);
@@ -826,7 +886,7 @@ mod tests {
                 .collect();
             let place = |o: &CamOperation| WorkPlace { at: DVec3::X * u[o.id.0 as usize - 1], bounds: None };
             let mut order = order_operations(&ops);
-            shorten_travel(&mut order, &ops, &[], &place, &|_| DVec3::ZERO);
+            shorten_travel(&mut order, &ops, &[], &place, &|_| DVec3::ZERO, &|_| WHOLE_STOCK);
             assert_eq!(order.iter().map(|o| o.0).collect::<Vec<_>>(), [1, 3, 4, 2], "{kind:?}");
         }
     }

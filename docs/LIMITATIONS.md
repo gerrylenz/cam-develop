@@ -111,13 +111,19 @@ This page lists every limitation the code shows.
   - only STEP files with closed solids, no reliefs from STL
   - added parts stand as in their files and are turned about Z only; only the
     one loaded first keeps a side you laid it on
-  - all parts share one stock, one zero and one plan. A block of its own per
-    part, and an auto plan for one part only, are not possible
+  - all parts share one stock, one zero and one NC program. A block of its own
+    per part is not possible
+  - an auto plan for one part only works when milling on the table, not on the
+    rotary axis and not for plasma cutting
+  - with "part by part" the program does not check whether a part already cut
+    free is still held while the next one is machined
   - the distance counts between the outlines without their recesses: no second
     part fits into the corner of an L-shaped one
   - over a low part beside a high one the stock is cleared down to its height;
     with large differences that takes long
-  - after arranging again the plan has to be computed again
+  - after arranging again or removing a part, stock and plan have to be made
+    again
+  - bodies from one common file can only be removed together
 
 ## Recognition
 

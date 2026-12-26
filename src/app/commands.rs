@@ -250,7 +250,7 @@ fn not_importing(_: &AppState, importing: bool) -> Availability {
         Ok(())
     }
 }
-fn can_add_parts(s: &AppState, importing: bool) -> Availability {
+pub(crate) fn can_add_parts(s: &AppState, importing: bool) -> Availability {
     not_importing(s, importing)?;
     if s.cam.is_plasma() {
         Err(t!("arrange.why_plasma"))
@@ -821,6 +821,46 @@ fn r_plan_auto(s: &mut AppState, _: &mut CommandCtx) {
 /// the app it runs on a worker thread with a progress card
 /// (`app::plan_progress`); headless at once.
 pub(crate) fn run_auto_plan(s: &mut AppState) {
+    s.plan_parts.clear();
+    start_auto_plan(s);
+}
+
+/// The parts among the selected bodies.
+fn selected_parts(s: &AppState) -> Vec<crate::scene::object_id::BodyId> {
+    let ids: Vec<_> = s.scene.selection.iter().flat_map(|id| s.scene.subtree_ids(*id)).collect();
+    s.scene.part_body_ids().into_iter().filter(|id| ids.contains(id)).filter_map(|id| s.scene.get(id)?.cad_body_id).collect()
+}
+
+/// Auto-Plan for these parts only: their operations are planned anew, those
+/// of the other parts stay.
+pub(crate) fn run_part_plan(s: &mut AppState, parts: &[crate::scene::object_id::BodyId]) {
+    if parts.is_empty() {
+        return;
+    }
+    s.plan_parts = parts.to_vec();
+    start_auto_plan(s);
+}
+
+fn r_plan_part(s: &mut AppState, _: &mut CommandCtx) {
+    let parts = selected_parts(s);
+    run_part_plan(s, &parts);
+}
+
+/// Whether single parts can be planned here.
+pub(crate) fn can_plan_parts(s: &AppState) -> Availability {
+    can_plan_features(s, false)?;
+    if s.cam.is_plasma() || s.cam.rotary_mount.is_some() {
+        Err(t!("commands.why.part_plan_table"))
+    } else {
+        Ok(())
+    }
+}
+fn can_plan_selected_parts(s: &AppState, _: bool) -> Availability {
+    can_plan_parts(s)?;
+    if selected_parts(s).is_empty() { Err(t!("commands.why.select_part")) } else { Ok(()) }
+}
+
+fn start_auto_plan(s: &mut AppState) {
     if s.cam.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma {
         s.status = plan_plasma(s);
         return;
@@ -831,7 +871,7 @@ pub(crate) fn run_auto_plan(s: &mut AppState) {
     }
     if let Some(prep) = auto_plan_prepare(s) {
         let done = prep.job.run(None);
-        auto_plan_finish(s, prep.before, &prep.tools, done);
+        auto_plan_finish(s, prep.before, &prep.tools, done, &prep.parts);
     }
 }
 
@@ -1177,10 +1217,13 @@ pub(crate) struct AutoPlanPrep {
     pub before: Vec<crate::scene::object_id::OperationId>,
     pub tools: Vec<crate::cam::tool::CuttingToolSpec>,
     pub breps: crate::cam::session::BodyBreps,
+    /// Only these parts (none: all).
+    pub parts: Vec<crate::scene::object_id::BodyId>,
 }
 
 /// Tool table and B-Rep for the planner; `None` with the reason in the status.
 pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
+    let parts = std::mem::take(&mut s.plan_parts);
     // A plasma cutter is planned by `plan_plasma`, never by the milling planner.
     if s.cam.is_plasma() {
         s.status = plan_plasma(s);
@@ -1228,7 +1271,10 @@ pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
         job.reachable_only();
         job.rest_of_earlier(rest);
     }
-    Some(AutoPlanPrep { job, before, tools, breps })
+    if !parts.is_empty() {
+        job.only_parts(&parts);
+    }
+    Some(AutoPlanPrep { job, before, tools, breps, parts })
 }
 
 /// Share of the part's length with curved turned faces from which the auto
@@ -1271,6 +1317,7 @@ fn plan_wrapped_features(
     s: &mut AppState,
     tools: &[crate::cam::tool::CuttingToolSpec],
     turned: Option<&crate::app::part_pose::TurnedPart>,
+    parts: &[crate::scene::object_id::BodyId],
 ) -> Option<String> {
     use crate::cam::machine_kinematics::RotaryConfig;
     let eng = &s.cam_engine;
@@ -1280,10 +1327,11 @@ fn plan_wrapped_features(
         .filter(|f| f.kind == crate::cam::FeatureKind::Wrapped)
         .filter(|f| turned.is_none_or(|t| !on_profile(f, t)))
         .filter(|f| !eng.operations.iter().any(|o| o.feature_id == f.id))
+        .filter(|f| parts.is_empty() || parts.contains(&f.body_id))
         .map(|f| f.id)
         .collect();
     if wrapped.is_empty() {
-        return if turned.is_some() { None } else { plan_shaft_mantle(s, tools) };
+        return if turned.is_some() || !parts.is_empty() { None } else { plan_shaft_mantle(s, tools) };
     }
     let kin = &eng.machine_kinematics;
     if !matches!(kin.rotary, RotaryConfig::Configured(_)) {
@@ -1366,8 +1414,9 @@ pub(crate) fn auto_plan_finish(
     before: Vec<crate::scene::object_id::OperationId>,
     tools: &[crate::cam::tool::CuttingToolSpec],
     done: crate::cam::engine::AutoPlanDone,
+    parts: &[crate::scene::object_id::BodyId],
 ) {
-    s.undoable(crate::i18n::tr("cmd.plan.auto.label"), |s| auto_plan_take(s, before, tools, done));
+    s.undoable(crate::i18n::tr("cmd.plan.auto.label"), |s| auto_plan_take(s, before, tools, done, parts));
 }
 
 fn auto_plan_take(
@@ -1375,7 +1424,9 @@ fn auto_plan_take(
     before: Vec<crate::scene::object_id::OperationId>,
     tools: &[crate::cam::tool::CuttingToolSpec],
     done: crate::cam::engine::AutoPlanDone,
+    parts: &[crate::scene::object_id::BodyId],
 ) {
+    let order = s.cam_engine.operation_order.clone();
     let mut msg = s.cam_engine.apply_auto_plan(done);
     let turned = turned_for_auto_plan(s);
     if round_mesh_for_auto_plan(s) {
@@ -1390,12 +1441,31 @@ fn auto_plan_take(
             Err(e) => format!("{msg} · {}: {e}", crate::cam::OperationKind::ProfileTurning.label()),
         };
     }
-    if let Some(m) = plan_wrapped_features(s, tools, turned.as_ref()) {
+    if let Some(m) = plan_wrapped_features(s, tools, turned.as_ref(), parts) {
         msg = format!("{msg} · {m}");
     }
     apply_formula_cuts_to_new(s, &before);
+    // One part planned: from the first change on the others start from other
+    // material. What comes before keeps its path and what that path said.
+    let mut kept = Vec::new();
+    if !parts.is_empty() {
+        let new = &s.cam_engine.operation_order;
+        let first = order.iter().zip(new).position(|(a, b)| a != b).unwrap_or(order.len().min(new.len()));
+        let n = s.invalidate_from(first);
+        if n > 0 {
+            msg = format!("{msg} · {}", t!("commands.part_plan_outdated", n = n));
+        }
+        kept = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).cloned().collect();
+        let names: Vec<&str> = s.document.iter().flat_map(|d| &d.bodies).filter(|b| parts.contains(&b.id)).map(|b| b.name.as_str()).collect();
+        msg = format!("{}: {msg}", names.join(", "));
+    }
     let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
     s.cam_engine.validate_all(tools, s.cam.stock.as_ref(), body_bb.as_ref());
+    for k in kept {
+        if let Some(o) = s.cam_engine.operation_mut(k.id) {
+            (o.feasibility, o.feasibility_before_paths, o.strategy_notes) = (k.feasibility, k.feasibility_before_paths, k.strategy_notes);
+        }
+    }
     // Auto-Plan only creates ops; Bahnen emits visible paths.
     let n_ops = s.cam_engine.operations.len();
     let n_paths = s.cam.toolpaths.len();
@@ -2713,6 +2783,7 @@ static REGISTRY: &[CommandSpec] = &[
         can_plan_features,
         r_plan_auto
     ),
+    cmd!("plan.part", Path, None, can_plan_selected_parts, r_plan_part),
     cmd!(
         "plan.validate",
         Scan,

@@ -225,6 +225,14 @@ counts = "Features: {features} · Ops: {ops}"
 activate_wcs = "WCS aktivieren"
 
 [tree]
+order = "Reihenfolge:"
+by_tool = "nach Werkzeug"
+by_tool_tip = "Gleiche Arbeiten aller Teile hintereinander: wenige Werkzeugwechsel"
+by_part = "Teil für Teil"
+by_part_tip = "Ein Teil ganz fertig, dann das nächste. Mehr Werkzeugwechsel. Ein fertiges Teil ist womöglich schon freigefräst, während das nächste bearbeitet wird: Es muss dann noch sicher halten."
+whole_stock = "Ganzes Rohteil"
+plan_part = "Auto-Plan nur für dieses Teil"
+plan_part_tip = "Plant dieses Teil neu. Die Operationen der anderen Teile bleiben."
 title = "Browser"
 bodies = "{n} Körper"
 no_document = "Kein Dokument geladen."
@@ -382,6 +390,7 @@ hole = "Bohrung"
 
 
 [op_dialog]
+part_order = "Reihenfolge {how} · {n} Bahnen veraltet"
 note_3d_finish = "3D Finishing: Z-Level (steil) + Parallel (flach) auf B-Rep"
 note_3d_finish_params = "Winkelgrenzen / Parallelrichtung / Sehne über Zustellung·Schrittwärts·Safe-Z"
 applied_outdated = "{name} übernommen · {n} Bahnen veraltet und entfernt — Planen → Bahnen"
@@ -1494,6 +1503,10 @@ short = "Neu erkennen"
 label = "Auto-Plan… (Schlichtaufmaß Planflächen abfragen)"
 short = "Auto-Plan"
 
+[cmd."plan.part"]
+label = "Auto-Plan nur für die gewählten Teile"
+short = "Teil planen"
+
 [cmd."plan.auto"]
 label = "Automatisch planen"
 short = "Auto-Plan"
@@ -1757,6 +1770,7 @@ label = "Bahnen automatisch an WCS legen (an/aus)"
 short = "Auto WCS"
 
 [commands]
+part_plan_outdated = "{n} Bahnen anderer Teile veraltet"
 tool_question_cancelled = "Keine Bahnen erzeugt: Werkzeug passt nicht"
 unknown_command = "unbekannter Befehl"
 not_available = "{label}: nicht verfügbar — {why}"
@@ -1842,6 +1856,8 @@ report_saved = "Kollisionsbericht gespeichert: {path}"
 report_failed = "Bericht-Export fehlgeschlagen: {err}"
 
 [commands.why]
+part_plan_table = "Nur beim Fräsen auf dem Tisch"
+select_part = "Zuerst ein Teil im Browser oder in der Ansicht wählen"
 nothing_to_undo = "nichts rückgängig zu machen"
 nothing_to_redo = "nichts wiederherzustellen"
 undo_busy = "erst den Auto-Plan oder die Bahnen fertig rechnen lassen"
@@ -2592,15 +2608,21 @@ apply = "Übernehmen und planen"
 close = "Schließen"
 
 [arrange]
+drop_title = "Teil entfernen"
+drop_question = "Vom Tisch entfernt wird: {names}. Die anderen Teile bleiben liegen. Plan, Bahnen, Rohteil und Aufspannungen werden für alle Teile entfernt und sind danach neu anzulegen. Die ursprünglichen Dateien bleiben unverändert. Entfernen?"
+drop_yes = "Entfernen"
+drop_aborted = "Entfernen abgebrochen: Es bleibt alles, wie es war"
+removing = "Teil wird entfernt …"
+not_removed_title = "Teil nicht entfernt"
+one_file = "„{file}“ enthält mehrere Körper und lässt sich nur als Ganzes entfernen: Wähle alle ihre Körper aus."
 add_title = "Datei hinzufügen"
 add_question = "Plan, Bahnen, Rohteil und Aufspannungen gehören zum bisherigen Stand und werden entfernt, weil sich mit dem neuen Teil alles ändert. Lege sie danach neu an. Datei hinzufügen?"
 add_yes = "Hinzufügen"
 add_aborted = "Hinzufügen abgebrochen: Es bleibt alles, wie es war"
 adding = "Teile werden hinzugefügt …"
-not_added = "Nichts hinzugefügt: {err}"
-not_added_title = "Datei nicht hinzugefügt"
+not_added_title = "Nichts hinzugefügt"
 no_room = "Auf dem Tisch ist kein Platz mehr frei. Verschiebe die Teile oder verkleinere den Mindestabstand."
-other_model = "Nichts hinzugefügt: Inzwischen ist ein anderes Modell geladen"
+other_model = "Nichts geändert: Inzwischen ist ein anderes Modell geladen"
 why_plasma = "Beim Plasmaschneiden: Teile verschachteln verwenden"
 why_on_axis = "Das Teil ist auf der Drehachse gespannt"
 title = "Teile anordnen"
@@ -5297,6 +5319,9 @@ load_error = "Setup „{name}“ nicht geladen: {e}"
 delete_error = "Setup „{name}“ nicht gelöscht: {e}"
 
 [tree.model]
+remove_part = "Dieses Teil entfernen…"
+remove_part_tip = "Nur dieses Teil kommt vom Tisch, die anderen bleiben (fragt nach)"
+remove_all = "Alle Teile löschen…"
 remove = "Modell löschen…"
 remove_tip = "Entfernt das Modell überall, mit Features, Plan, Bahnen und Rohteil (fragt nach)"
 

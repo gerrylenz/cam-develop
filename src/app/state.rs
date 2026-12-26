@@ -112,6 +112,8 @@ pub enum Question {
     StepChanged { project: Box<crate::cam::project::CamProjectFile>, project_path: PathBuf, step: PathBuf },
     /// Files put beside the part: plan, stock and clampings go.
     AddParts { files: Vec<PathBuf> },
+    /// Parts taken off the table, the others stay: their bodies in the file.
+    DropParts { model: PathBuf, bodies: Vec<usize>, names: String },
 }
 
 /// Shared application state owned by the UI thread.
@@ -169,6 +171,8 @@ pub struct AppState {
     pub async_plan: bool,
     /// Auto-Plan asked for; the app starts the worker.
     pub plan_requested: bool,
+    /// The auto plan asked for is for these parts only (none: all).
+    pub plan_parts: Vec<crate::scene::object_id::BodyId>,
     /// „Bahnen berechnen“ asked for; the app starts the worker.
     pub paths_requested: bool,
     /// Ribbon commands not pinned as tiles: only in their group's menu
@@ -330,6 +334,7 @@ impl AppState {
             view_turn_drag: None,
             async_plan: false,
             plan_requested: false,
+            plan_parts: Vec::new(),
             paths_requested: false,
             ribbon_unpinned: Default::default(),
             ribbon_order: Default::default(),
@@ -1290,6 +1295,18 @@ impl AppState {
         self.repose_or_ask(change, Some(mount), confirm)
     }
 
+    /// Asks whether the parts of these bodies go off the table; the others
+    /// stay. Every part: the whole model goes (asked as such).
+    pub fn ask_drop_parts(&mut self, ids: &[crate::scene::object_id::BodyId]) {
+        let (Some(doc), Some((model, _))) = (self.document.as_ref(), self.arranged_model()) else { return };
+        let (bodies, names): (Vec<usize>, Vec<&str>) = doc.bodies.iter().enumerate().filter(|(_, b)| ids.contains(&b.id)).map(|(k, b)| (k, b.name.as_str())).unzip();
+        if bodies.len() == doc.bodies.len() {
+            self.confirm_remove_model = true;
+        } else if !bodies.is_empty() {
+            self.question = Some(Question::DropParts { model, bodies, names: names.join(", ") });
+        }
+    }
+
     /// The answer to the question shown in the program's window: what waited
     /// for it goes on, or is called off.
     pub fn answer_question(&mut self, yes: bool) {
@@ -1302,6 +1319,13 @@ impl AppState {
                     self.load_project_with(&project_path, *project, step);
                 } else {
                     self.status = t!("project.load_aborted").into();
+                }
+            }
+            Some(Question::DropParts { model, bodies, .. }) => {
+                if yes {
+                    self.arrange.drop_bodies(bodies, model);
+                } else {
+                    self.status = t!("arrange.drop_aborted").into();
                 }
             }
             Some(Question::AddParts { files }) => {

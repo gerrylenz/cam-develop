@@ -198,10 +198,11 @@ pub fn show_delete_setup_confirm(ctx: &egui::Context, state: &mut AppState) {
 /// it count as „no“.
 pub fn show_question(ctx: &egui::Context, state: &mut AppState) {
     use crate::app::state::Question;
-    let (title, body, yes) = match &state.question {
-        Some(Question::Repose { .. }) => (t!("state.repose_title"), t!("state.repose_confirm"), t!("state.repose_yes")),
-        Some(Question::StepChanged { .. }) => (t!("project.step_changed_title"), t!("project.step_changed_question"), t!("project.step_changed_yes")),
-        Some(Question::AddParts { .. }) => (t!("arrange.add_title"), t!("arrange.add_question"), t!("arrange.add_yes")),
+    let (title, body, yes): (&str, std::borrow::Cow<str>, &str) = match &state.question {
+        Some(Question::Repose { .. }) => (t!("state.repose_title"), t!("state.repose_confirm").into(), t!("state.repose_yes")),
+        Some(Question::StepChanged { .. }) => (t!("project.step_changed_title"), t!("project.step_changed_question").into(), t!("project.step_changed_yes")),
+        Some(Question::AddParts { .. }) => (t!("arrange.add_title"), t!("arrange.add_question").into(), t!("arrange.add_yes")),
+        Some(Question::DropParts { names, .. }) => (t!("arrange.drop_title"), t!("arrange.drop_question", names = names).into(), t!("arrange.drop_yes")),
         None => return,
     };
     let mut answer = None;
@@ -209,7 +210,7 @@ pub fn show_question(ctx: &egui::Context, state: &mut AppState) {
         ui.set_max_width(460.0);
         ui.heading(title);
         ui.add_space(6.0);
-        ui.label(body);
+        ui.label(&*body);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if crate::ui::chrome::icon_button(ui, "warning", yes).clicked() {

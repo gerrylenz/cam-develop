@@ -418,6 +418,139 @@ fn a_file_is_added_beside_the_part() {
     assert!(s.arrange.pieces.iter().all(|p| (p.angle_deg - 90.0).abs() < 1e-6));
     s.arrange.open = false;
     add(&mut s, &files[0], Answer::Yes);
-    assert!(frames(&mut s).unwrap().ends_with("halter_anordnung2.step"));
+    let second = frames(&mut s).unwrap();
+    assert!(second.ends_with("halter_anordnung2.step"));
     assert_eq!(std::fs::read(&first).unwrap(), before);
+
+    // One part goes, the others stay in their places with their roles.
+    load(&mut s, &second, None);
+    assert_eq!(names(&s), ["halter (1)", "deckel (1)", "deckel (2)", "halter (2)"]);
+    let ids: Vec<_> = s.document.as_ref().unwrap().bodies.iter().map(|b| b.id).collect();
+    s.scene.set_body_role(s.scene.objects.iter().find(|o| o.cad_body_id == Some(ids[2])).unwrap().id, BodyRole::Fixture);
+    let places: Vec<_> = s.arrange.pieces.iter().map(|p| p.middle).collect();
+    s.ask_drop_parts(&ids[..1]);
+    s.answer_question(false);
+    assert!(!s.arrange.busy() && s.document.is_some());
+    s.ask_drop_parts(&ids[..1]);
+    assert!(matches!(&s.question, Some(crate::app::state::Question::DropParts { names, .. }) if names == "halter (1)"));
+    s.answer_question(true);
+    assert_eq!(frames(&mut s), Some(second.clone()));
+    load(&mut s, &second, None);
+    assert_eq!(names(&s), ["deckel (1)", "deckel (2)", "halter"]);
+    assert_eq!(roles(&s), [BodyRole::FinishedPart, BodyRole::Fixture, BodyRole::FinishedPart]);
+    assert_eq!(s.arrange.pieces.iter().map(|p| p.middle).collect::<Vec<_>>(), places[1..]);
+    // All of them: the question for the whole model.
+    let ids: Vec<_> = s.document.as_ref().unwrap().bodies.iter().map(|b| b.id).collect();
+    s.ask_drop_parts(&ids);
+    assert!(s.confirm_remove_model && s.question.is_none());
+}
+
+/// One part planned anew leaves the operations of the others (also the ones
+/// changed by hand) and the paths before the first change; part by part the
+/// paths are made and exported like by tool.
+#[test]
+fn one_part_is_planned_and_the_parts_go_one_after_the_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = two_parts(dir.path());
+    let part = |f: &PathBuf, at: [f64; 2]| PartAt { file: f.clone(), hash: arrange::read_part(f, DQuat::IDENTITY).unwrap().hash, turn: DQuat::IDENTITY, angle_deg: 0.0, at };
+    let path = arrange::write_parts(vec![part(&files[0], [0.0, 0.0]), part(&files[1], [160.0, 20.0])], None).unwrap();
+    let mut s = import(&path);
+    let mut stock = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+    stock.min -= DVec3::new(15.0, 15.0, 0.0);
+    stock.max += DVec3::new(15.0, 15.0, 1.0);
+    s.cam.set_stock_from_aabb(&mut s.scene, stock, 0.0).unwrap();
+    s.after_stock_change(None);
+    let bodies: Vec<_> = s.document.as_ref().unwrap().bodies.iter().map(|b| b.id).collect();
+    let body_of = |s: &AppState, o: crate::scene::object_id::OperationId| s.cam_engine.feature(s.cam_engine.operation(o).unwrap().feature_id).unwrap().body_id;
+    let of = |s: &AppState, k: usize| s.cam_engine.operation_order.iter().copied().filter(|o| body_of(s, *o) == bodies[k]).collect::<Vec<_>>();
+    let select = |s: &mut AppState, k: usize| {
+        let id = s.scene.objects.iter().find(|o| o.cad_body_id == Some(bodies[k])).unwrap().id;
+        s.scene.selection = vec![id];
+    };
+
+    // Nothing selected: nothing planned. Then only the second part.
+    s.scene.selection.clear();
+    run(&mut s, "plan.part");
+    assert!(s.cam_engine.operations.is_empty());
+    select(&mut s, 1);
+    run(&mut s, "plan.part");
+    assert_eq!((of(&s, 0).len(), of(&s, 1).len()), (0, 3), "{}", s.status);
+    assert_eq!(s.cam_engine.parts_in_plan(), 1);
+    select(&mut s, 0);
+    run(&mut s, "plan.part");
+    assert_eq!((of(&s, 0).len(), of(&s, 1).len()), (3, 3), "{}", s.status);
+    assert!(s.cam_engine.setups.iter().map(|x| x.operation_ids.len()).sum::<usize>() == 6);
+
+    // By tool the parts take turns; part by part they do not.
+    let turns = |s: &AppState| s.cam_engine.operation_order.windows(2).filter(|w| body_of(s, w[0]) != body_of(s, w[1])).count();
+    assert!(turns(&s) > 1);
+    s.order_part_by_part(true);
+    assert_eq!(turns(&s), 1);
+    let kept = s.cam_engine.snapshot();
+    assert!(kept.part_by_part);
+    run(&mut s, "plan.toolpaths");
+    assert!(s.cam_engine.operations.iter().all(|o| o.toolpath_id.is_some()), "{}: {:?}", s.status, s.cam_engine.operations.iter().map(|o| (&o.name, o.toolpath_id, o.strategy_notes.last())).collect::<Vec<_>>());
+    assert_eq!(body_of(&s, s.cam_engine.operation_order[0]), bodies[0], "in the order of the file");
+    let program = crate::app::commands::build_program(&mut s, false).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(program.lines().count() > 50);
+
+    // The second part anew: the first one, cut before it, keeps operations,
+    // changed values and paths.
+    let first = of(&s, 0);
+    let old = of(&s, 1);
+    s.cam_engine.operation_mut(first[1]).unwrap().feed_rate = 123.0;
+    let paths: Vec<_> = first.iter().map(|o| s.cam_engine.operation(*o).unwrap().toolpath_id).collect();
+    select(&mut s, 1);
+    run(&mut s, "plan.part");
+    assert_eq!(of(&s, 0), first);
+    assert_eq!(first.iter().map(|o| s.cam_engine.operation(*o).unwrap().toolpath_id).collect::<Vec<_>>(), paths);
+    assert_eq!(s.cam_engine.operation(first[1]).unwrap().feed_rate, 123.0);
+    let new = of(&s, 1);
+    assert!(new.len() == 3 && new.iter().all(|o| !old.contains(o) && s.cam_engine.operation(*o).unwrap().toolpath_id.is_none()));
+    // The first part anew: the paths of the one after it are outdated.
+    run(&mut s, "plan.toolpaths");
+    assert!(new.iter().all(|o| s.cam_engine.operation(*o).unwrap().toolpath_id.is_some()), "{}", s.status);
+    select(&mut s, 0);
+    run(&mut s, "plan.part");
+    assert_eq!(of(&s, 1), new);
+    assert!(new.iter().all(|o| s.cam_engine.operation(*o).unwrap().toolpath_id.is_none()), "{}", s.status);
+    // Moved by hand, the parts stay one after the other.
+    let last = *s.cam_engine.operation_order.last().unwrap();
+    let up = of(&s, 1)[1];
+    if s.cam_engine.move_operation(last, Some(up)).is_ok() {
+        assert!(s.cam_engine.manual_order && turns(&s) == 1);
+    }
+    s.order_part_by_part(false);
+    assert!(!s.cam_engine.manual_order && turns(&s) > 1);
+
+    // In the browser: by tool each row names its part; a click on „Teil für
+    // Teil“ puts the rows below a heading per part.
+    let ctx = egui::Context::default();
+    crate::ui::theme::apply(&ctx);
+    s.browser_tab = crate::app::state::BrowserTab::Setup;
+    let card = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 1100.0));
+    let texts = |s: &mut AppState, events: Vec<egui::Event>| {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 1200.0))), events, ..Default::default() };
+        let out = ctx.run(input, |ctx| crate::ui::model_tree::show(ctx, s, card, 1100.0, card));
+        out.shapes
+            .into_iter()
+            .filter_map(|c| match c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    texts(&mut s, vec![]);
+    let seen = texts(&mut s, vec![]);
+    let count = |seen: &[(String, egui::Rect)], what: &str| seen.iter().filter(|t| t.0.contains(what)).count();
+    let heading = format!("halter ({})", of(&s, 0).len());
+    assert_eq!((count(&seen, "halter · "), count(&seen, "deckel · "), count(&seen, &heading)), (3, 3, 0), "{seen:?}");
+    let pos = seen.iter().find(|t| t.0 == t!("tree.by_part")).unwrap_or_else(|| panic!("{seen:?}")).1.center();
+    let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    texts(&mut s, vec![egui::Event::PointerMoved(pos)]);
+    texts(&mut s, vec![button(true)]);
+    texts(&mut s, vec![button(false)]);
+    assert!(s.cam_engine.part_by_part && turns(&s) == 1);
+    let seen = texts(&mut s, vec![]);
+    assert_eq!((count(&seen, &heading), count(&seen, "deckel (3)"), count(&seen, "halter · ")), (1, 1, 0), "{seen:?}");
 }

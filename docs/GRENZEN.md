@@ -113,13 +113,19 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - nur STEP-Dateien mit geschlossenen Körpern, keine Reliefs aus STL
   - hinzugefügte Teile stehen wie in ihrer Datei und werden nur um Z gedreht;
     nur das zuerst geladene behält eine Seite, auf die du es gelegt hast
-  - alle Teile haben ein gemeinsames Rohteil, einen Nullpunkt und einen Plan.
-    Ein eigener Rohblock je Teil und ein Auto-Plan für nur ein Teil gehen nicht
+  - alle Teile haben ein gemeinsames Rohteil, einen Nullpunkt und ein
+    NC-Programm. Ein eigener Rohblock je Teil geht nicht
+  - Auto-Plan für nur ein Teil gibt es beim Fräsen auf dem Tisch, nicht auf der
+    Drehachse und nicht beim Plasmaschneiden
+  - bei „Teil für Teil“ prüft das Programm nicht, ob ein schon freigefrästes
+    Teil noch hält, während das nächste bearbeitet wird
   - der Abstand zählt zwischen den Umrissen ohne Einbuchtungen: In die Ecke
     eines L-förmigen Teils passt kein zweites
   - über einem niedrigen Teil neben einem hohen wird das Rohmaterial bis auf
     seine Höhe abgetragen; das dauert bei großen Unterschieden lange
-  - wird neu angeordnet, ist der Plan neu zu berechnen
+  - wird neu angeordnet oder ein Teil entfernt, sind Rohteil und Plan neu
+    anzulegen
+  - Körper aus einer gemeinsamen Datei lassen sich nur zusammen entfernen
 
 ## Erkennung
 

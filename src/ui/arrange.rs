@@ -86,11 +86,15 @@ pub struct ArrangeWindow {
     model: Option<(PathBuf, DMat4)>,
     /// The pieces as they were loaded.
     loaded: Vec<Piece>,
+    /// How many bodies those have.
+    known: usize,
     /// Read the model again before anything else.
     stale: bool,
     /// Files to put beside the model, and whether that is under way.
     add: Vec<PathBuf>,
     adding: bool,
+    /// Bodies of the model at this path to take away, the same way.
+    drop: Option<(PathBuf, Vec<usize>)>,
     /// The arrangement written last that no saved project needs: the next
     /// one takes its place.
     pub own: Option<PathBuf>,
@@ -113,9 +117,11 @@ impl Default for ArrangeWindow {
             view: (DVec2::ZERO, DVec2::ONE),
             model: None,
             loaded: Vec::new(),
+            known: 0,
             stale: false,
             add: Vec::new(),
             adding: false,
+            drop: None,
             own: None,
             roles: None,
         }
@@ -358,11 +364,12 @@ impl ArrangeWindow {
             p.middle += by;
         }
         self.loaded = self.pieces.clone();
+        self.known = first;
     }
 
     /// Reads what lies on the table; the pieces there were are gone.
     fn start_model(&mut self, model: Option<(PathBuf, DMat4)>, ctx: &egui::Context) {
-        (self.rows, self.pieces, self.loaded) = Default::default();
+        (self.rows, self.pieces, self.loaded, self.known) = Default::default();
         (self.selected, self.drag, self.message, self.stale) = (None, None, None, false);
         self.model = model.clone();
         if let Some((file, pose)) = model {
@@ -381,6 +388,35 @@ impl ArrangeWindow {
         self.stale |= self.adding && self.model.is_some() && self.pieces != self.loaded;
     }
 
+    /// Takes the parts with these bodies (by their place in the file) off the
+    /// table and loads what is left.
+    pub fn drop_bodies(&mut self, bodies: Vec<usize>, model: PathBuf) {
+        self.drop = Some((model, bodies));
+        (self.open, self.adding) = (false, true);
+        self.stale |= self.model.is_some() && self.pieces != self.loaded;
+    }
+
+    /// The pieces with these bodies go. A piece of several bodies only whole.
+    fn take_away(&mut self, bodies: &[usize]) -> Result<(), String> {
+        let of = |p: &Piece| p.was.map_or(0..0, |w| w..w + self.rows[p.row].part.bodies);
+        let goes: Vec<bool> = self.pieces.iter().map(|p| of(p).any(|b| bodies.contains(&b))).collect();
+        if let Some(p) = self.pieces.iter().zip(&goes).find(|(p, g)| **g && !of(p).all(|b| bodies.contains(&b))).map(|p| p.0) {
+            return Err(t!("arrange.one_file", file = self.rows[p.row].name()));
+        }
+        if goes.iter().all(|g| *g) || !goes.contains(&true) {
+            return Err(t!("arrange.other_model").into());
+        }
+        let mut goes = goes.into_iter();
+        self.pieces.retain(|_| !goes.next().unwrap_or(false));
+        for row in (0..self.rows.len()).rev() {
+            if self.count(row) == 0 {
+                self.remove_row(row);
+            }
+        }
+        self.selected = None;
+        Ok(())
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some() || self.adding || !self.add.is_empty()
     }
@@ -395,7 +431,15 @@ impl ArrangeWindow {
         } else if self.adding && self.message.is_some() {
             (self.adding, self.stale) = (false, true);
             self.add.clear();
+            self.drop = None;
             return Err(self.message.take().unwrap_or_default());
+        } else if let Some((path, bodies)) = self.drop.take() {
+            // Another model by now: its bodies are others.
+            let same = self.model.as_ref().is_some_and(|m| m.0 == path);
+            if let Err(e) = if same { self.take_away(&bodies) } else { Err(t!("arrange.other_model").into()) } {
+                (self.adding, self.stale) = (false, true);
+                return Err(e);
+            }
         } else if !self.add.is_empty() {
             let files = std::mem::take(&mut self.add);
             self.read(files, true, ctx);
@@ -414,7 +458,7 @@ impl ArrangeWindow {
     /// The arrangement at `path` was written: it is the model now. `before`:
     /// the roles of the bodies of the model it was made from.
     fn take_written(&mut self, path: &std::path::Path, before: &[BodyRole]) {
-        let known: usize = self.loaded.iter().map(|p| self.rows[p.row].part.bodies).sum();
+        let known = self.known;
         let mut roles = Vec::new();
         for p in &mut self.pieces {
             let n = self.rows[p.row].part.bodies;
@@ -425,6 +469,7 @@ impl ArrangeWindow {
         self.model = Some((path.to_path_buf(), DMat4::IDENTITY));
         self.own = Some(path.to_path_buf());
         self.loaded = self.pieces.clone();
+        self.known = self.pieces.iter().map(|p| self.rows[p.row].part.bodies).sum();
         self.adding = false;
     }
 
@@ -589,12 +634,16 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         return Some(path);
     }
     if !importing {
-        if state.arrange.adding {
+        let removing = state.arrange.drop.is_some();
+        if removing {
+            state.status = t!("arrange.removing").into();
+        } else if state.arrange.adding {
             state.status = t!("arrange.adding").into();
         }
         if let Err(e) = state.arrange.go_on(model, area, ctx) {
-            state.status = t!("arrange.not_added", err = e.clone());
-            state.error_title = Some(t!("arrange.not_added_title").into());
+            let title = if removing { t!("arrange.not_removed_title") } else { t!("arrange.not_added_title") };
+            state.status = format!("{title}: {e}");
+            state.error_title = Some(title.into());
             state.error = Some(e);
             state.show_error_modal = true;
         }

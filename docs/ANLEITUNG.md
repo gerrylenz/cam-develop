@@ -878,6 +878,11 @@ Teil, zum Beispiel `halter_anordnung1.step`. Beim nächsten Hinzufügen
 aktualisiert es diese Datei. Hast du das Projekt gespeichert oder das Programm
 neu gestartet, legt es eine neue an.
 
+**Ein Teil wieder entfernen:** Klicke im Browser unter „Modell“ mit der rechten
+Maustaste auf das Teil und wähle **Dieses Teil entfernen…**. Die anderen bleiben
+liegen; Rohteil und Plan legst du danach neu an. **Alle Teile löschen…**
+entfernt das ganze Modell.
+
 **Teile verschieben, drehen oder mehr Stücke einstellen:**
 
 1. Wähle den Reiter **VORBEREITEN** und klicke in der Gruppe „Lage“ auf
@@ -999,6 +1004,18 @@ Drei Dinge fallen auf:
 Operationsfenster öffnet sich. Dort änderst du zum Beispiel das Werkzeug,
 den Vorschub, die Zustellung oder das Aufmaß. Klicke danach auf
 **Anwenden**.
+
+**Mehrere Teile auf dem Tisch:** Auto-Plan plant alle zusammen.
+
+- **Nur ein Teil planen:** Klicke im Browser unter „Modell“ mit der rechten
+  Maustaste auf das Teil und wähle **Auto-Plan nur für dieses Teil**. Die
+  Operationen der anderen Teile bleiben. Bahnen, die danach gefräst werden,
+  sind veraltet: Klicke noch einmal auf **Bahnen**.
+- **Reihenfolge:** Über der Liste der Operationen wählst du „nach Werkzeug“
+  oder „Teil für Teil“. Nach Werkzeug laufen gleiche Arbeiten aller Teile
+  hintereinander, das spart Werkzeugwechsel. Bei „Teil für Teil“ ist ein Teil
+  ganz fertig, bevor das nächste beginnt. Spanne dann so, dass ein schon
+  freigefrästes Teil weiter hält.
 
 **Selbst planen statt Auto-Plan:** Markiere Features in der Ansicht oder im
 Browser. Klicke dann eine Strategie an, zum Beispiel **Tasche**, **Bohren**

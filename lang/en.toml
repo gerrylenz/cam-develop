@@ -225,6 +225,14 @@ counts = "Features: {features} · ops: {ops}"
 activate_wcs = "Activate WCS"
 
 [tree]
+order = "Order:"
+by_tool = "by tool"
+by_tool_tip = "The same work on all parts one after the other: few tool changes"
+by_part = "part by part"
+by_part_tip = "One part all done, then the next. More tool changes. A finished part may be cut free already while the next one is machined: it must still be held safely then."
+whole_stock = "Whole stock"
+plan_part = "Auto plan for this part only"
+plan_part_tip = "Plans this part anew. The operations of the other parts stay."
 title = "Browser"
 bodies = "{n} bodies"
 no_document = "No document loaded."
@@ -382,6 +390,7 @@ hole = "Hole"
 
 
 [op_dialog]
+part_order = "Order {how} · {n} toolpaths outdated"
 note_3d_finish = "3D finishing: Z-level (steep) + parallel (flat) on B-rep"
 note_3d_finish_params = "Angle limits / parallel direction / chord via stepdown·stepover·safe Z"
 applied_outdated = "{name} applied · {n} toolpaths outdated and removed — Plan → Toolpaths"
@@ -1494,6 +1503,10 @@ short = "Re-recognize"
 label = "Auto plan… (ask for finishing allowance on faces)"
 short = "Auto plan"
 
+[cmd."plan.part"]
+label = "Auto plan for the selected parts only"
+short = "Plan part"
+
 [cmd."plan.auto"]
 label = "Plan automatically"
 short = "Auto plan"
@@ -1757,6 +1770,7 @@ label = "Place toolpaths on WCS automatically (on/off)"
 short = "Auto WCS"
 
 [commands]
+part_plan_outdated = "{n} toolpaths of other parts outdated"
 tool_question_cancelled = "No toolpaths created: the tool does not fit"
 unknown_command = "unknown command"
 not_available = "{label}: not available — {why}"
@@ -1842,6 +1856,8 @@ report_saved = "Collision report saved: {path}"
 report_failed = "Report export failed: {err}"
 
 [commands.why]
+part_plan_table = "Only when milling on the table"
+select_part = "Select a part in the browser or in the view first"
 nothing_to_undo = "nothing to undo"
 nothing_to_redo = "nothing to redo"
 undo_busy = "let the auto plan or the toolpaths finish first"
@@ -2592,15 +2608,21 @@ apply = "Apply and plan"
 close = "Close"
 
 [arrange]
+drop_title = "Remove part"
+drop_question = "Taken off the table: {names}. The other parts stay where they are. Plan, toolpaths, stock and clampings are removed for all parts and have to be made again. The original files are not changed. Remove?"
+drop_yes = "Remove"
+drop_aborted = "Removing cancelled: everything stays as it was"
+removing = "Removing the part …"
+not_removed_title = "Part not removed"
+one_file = "\"{file}\" contains several bodies and can only be removed as a whole: select all of its bodies."
 add_title = "Add file"
 add_question = "Plan, toolpaths, stock and clampings belong to what is loaded now and will be removed, because the new part changes everything. Make them again afterwards. Add the file?"
 add_yes = "Add"
 add_aborted = "Adding cancelled: everything stays as it was"
 adding = "Adding parts …"
-not_added = "Nothing added: {err}"
-not_added_title = "File not added"
+not_added_title = "Nothing added"
 no_room = "There is no free place left on the table. Move the parts or reduce the minimum distance."
-other_model = "Nothing added: another model was loaded in the meantime"
+other_model = "Nothing changed: another model was loaded in the meantime"
 why_plasma = "For plasma cutting use: nest parts"
 why_on_axis = "The part is clamped on the rotary axis"
 title = "Arrange parts"
@@ -5297,6 +5319,9 @@ load_error = "Setup “{name}” not loaded: {e}"
 delete_error = "Setup “{name}” not deleted: {e}"
 
 [tree.model]
+remove_part = "Remove this part…"
+remove_part_tip = "Only this part leaves the table, the others stay (asks first)"
+remove_all = "Delete all parts…"
 remove = "Delete model…"
 remove_tip = "Removes the model everywhere, with features, plan, toolpaths and stock (asks first)"
 

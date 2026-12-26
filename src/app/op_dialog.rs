@@ -334,6 +334,16 @@ impl AppState {
         }
     }
 
+    /// Several parts: one after the other, or by tool over all of them.
+    pub fn order_part_by_part(&mut self, on: bool) {
+        self.undoable(t!("undo.what.order"), |s| {
+            let first = s.cam_engine.set_part_by_part(on);
+            let n = s.invalidate_from(first);
+            let how = if on { t!("tree.by_part") } else { t!("tree.by_tool") };
+            s.status = t!("op_dialog.part_order", how = how, n = n);
+        });
+    }
+
     /// Back to the computed order; paths from the first change are outdated.
     pub fn automatic_operation_order(&mut self) {
         self.undoable(t!("undo.what.order"), Self::automatic_order_now);
@@ -351,7 +361,7 @@ impl AppState {
 
     /// Removes the paths of the operations from position `first` of the
     /// order on; returns how many.
-    fn invalidate_from(&mut self, first: usize) -> usize {
+    pub(crate) fn invalidate_from(&mut self, first: usize) -> usize {
         let order = self.cam_engine.operation_order.clone();
         let mut n = 0;
         for id in order.iter().skip(first) {

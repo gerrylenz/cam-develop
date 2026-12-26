@@ -31,7 +31,7 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "tools.table" => "tool",
         "app.setup" => "settings",
         // Planen
-        "plan.auto" | "plan.dialog" | "plasma.plan" => "plan_auto",
+        "plan.auto" | "plan.part" | "plan.dialog" | "plasma.plan" => "plan_auto",
         "process.milling" => "strat_pocket",
         "plasma.copies" | "plasma.nest" | "part.arrange" => "nest",
         "process.plasma" | "plasma.chart" => "strat_contour",

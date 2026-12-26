@@ -193,6 +193,9 @@ be edited, excluded or added by hand in the browser.
   - The arrangement is loaded as one model. Auto plan, simulation, collision
     check and NC program cover all parts together. Thread callouts and names
     from the files are kept.
+  - A single part can be planned anew while the others keep their plan (right
+    click on the part in the browser).
+  - The order goes by tool over all parts (few tool changes) or part by part.
 - **Orient the part:** "Face on table" puts a face down;
   the part can also be turned ±90° about Z or clamped in the chuck of the A
   axis. If the program recognizes a shaft on import and a chuck stands on the
