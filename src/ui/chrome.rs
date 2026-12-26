@@ -191,7 +191,9 @@ pub fn ribbon_tab_pill(ui: &mut Ui, rect: Rect, label: &str, active: bool) -> bo
 }
 
 /// One ribbon command tile (icon above, caption below) with tooltip
-/// (command label + key / refusal reason).
+/// (command label + key / refusal reason). `movable`: it can be dragged,
+/// also while the command is not available; `lifted`: it is just being
+/// dragged. The click counts only when `enabled`.
 pub fn ribbon_tile_tip(
     ui: &mut Ui,
     rect: Rect,
@@ -200,15 +202,18 @@ pub fn ribbon_tile_tip(
     label: &str,
     enabled: bool,
     tip: &str,
-) -> bool {
+    (movable, lifted): (bool, bool),
+) -> egui::Response {
     let t = theme::tokens();
-    let sense = if enabled {
+    let sense = if movable {
+        Sense::click_and_drag()
+    } else if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
     let resp = ui.interact(rect, ui.id().with(("rtile", label)), sense);
-    let fill = if !enabled {
+    let fill = if !enabled || lifted {
         Color32::TRANSPARENT
     } else if resp.is_pointer_button_down_on() {
         t.accent_soft
@@ -231,11 +236,17 @@ pub fn ribbon_tile_tip(
             StrokeKind::Inside,
         );
     }
-    let alpha = if enabled { 1.0 } else { 0.35 };
+    paint_ribbon_tile(ui.painter(), rect, icon, svg, label, if enabled && !lifted { 1.0 } else { 0.35 });
+    resp.on_hover_text(tip)
+}
+
+/// Icon and caption of a ribbon tile.
+fn paint_ribbon_tile(painter: &egui::Painter, rect: Rect, icon: IconKind, svg: Option<&'static str>, label: &str, alpha: f32) {
+    let t = theme::tokens();
     let icon_c = Pos2::new(rect.center().x, rect.top() + 16.0);
     let drawn = svg.is_some_and(|name| {
         crate::ui::svg_icons::paint(
-            ui.painter(),
+            painter,
             Rect::from_center_size(icon_c, Vec2::splat(metrics::ICON_SVG)),
             name,
             alpha,
@@ -243,20 +254,30 @@ pub fn ribbon_tile_tip(
     });
     if !drawn {
         paint_icon(
-            ui.painter(),
+            painter,
             Rect::from_center_size(icon_c, Vec2::splat(metrics::ICON)),
             icon,
             t.text.gamma_multiply(alpha),
         );
     }
-    ui.painter().text(
+    painter.text(
         Pos2::new(rect.center().x, rect.top() + 40.0),
         Align2::CENTER_TOP,
         label,
         FontId::proportional(metrics::FONT_CAPTION),
         t.text_dim.gamma_multiply(alpha),
     );
-    resp.on_hover_text(tip).clicked() && enabled
+}
+
+/// What happened in a ribbon section this frame.
+pub struct SectionHit {
+    /// The clicked tile.
+    pub clicked: Option<usize>,
+    /// Title of the section; with a menu its click opens it.
+    pub footer: egui::Response,
+    /// A tile was dropped: its index and the gap it goes to (0 = before the
+    /// first tile, number of tiles = behind the last).
+    pub moved: Option<(usize, usize)>,
 }
 
 /// Height of a window / dialog button with icon above its caption.
@@ -450,9 +471,9 @@ pub fn ribbon_dropdown_section(
     (clicked, tr)
 }
 
-/// Ribbon section: tiles with icon, label, enabled flag and tooltip. Returns the clicked index.
-/// A ribbon section; with `menu` its footer (title with a chevron) opens
-/// the group's menu: returns the clicked tile and the footer's response.
+/// A ribbon section: tiles with icon, label, enabled flag and tooltip; with
+/// `menu` its footer (title with a chevron) opens the group's menu. A tile
+/// is dragged to another place in its section (Esc: stays where it was).
 pub fn ribbon_section_tips(
     ui: &mut Ui,
     group_rect: Rect,
@@ -460,7 +481,7 @@ pub fn ribbon_section_tips(
     title: &str,
     tiles: &[(IconKind, Option<&'static str>, &str, bool, &str)],
     menu: bool,
-) -> (Option<usize>, egui::Response) {
+) -> SectionHit {
     let n = tiles.len().max(1) as f32;
     // Wide enough for the title and its chevron, also with few tiles.
     let title_w = ui
@@ -482,18 +503,75 @@ pub fn ribbon_section_tips(
         ),
     );
     let mut clicked = None;
-    for (i, (icon, svg, label, enabled, tip)) in tiles.iter().enumerate() {
-        let tr = Rect::from_min_size(
+    let mut moved = None;
+    let pitch = metrics::TILE_W + metrics::TILE_GAP;
+    let tile_rect = |i: usize| {
+        Rect::from_min_size(
             Pos2::new(
-                tile_row.left() + i as f32 * (metrics::TILE_W + metrics::TILE_GAP),
+                tile_row.left() + i as f32 * pitch,
                 tile_row.top() + (tile_row.height() - metrics::TILE_H) * 0.5,
             ),
             Vec2::new(metrics::TILE_W, metrics::TILE_H),
-        );
-        if ribbon_tile_tip(ui, tr, *icon, *svg, label, *enabled, tip) {
+        )
+    };
+    let movable = tiles.len() > 1;
+    // The tile being dragged and where in it the pointer took hold.
+    let drag_key = ui.id().with(("rsec_drag", title));
+    let mut drag = ui.ctx().memory(|m| m.data.get_temp::<(usize, f32)>(drag_key)).filter(|d| d.0 < tiles.len());
+    for (i, (icon, svg, label, enabled, tip)) in tiles.iter().enumerate() {
+        let tr = tile_rect(i);
+        let lifted = drag.is_some_and(|d| d.0 == i);
+        let resp = ribbon_tile_tip(ui, tr, *icon, *svg, label, *enabled, tip, (movable, lifted));
+        if resp.clicked() && *enabled {
             clicked = Some(i);
         }
+        if movable && resp.drag_started_by(egui::PointerButton::Primary) {
+            let hold = ui.input(|inp| inp.pointer.press_origin()).map_or(0.5 * metrics::TILE_W, |p| p.x - tr.left());
+            drag = Some((i, hold));
+        }
     }
+    if let Some((from, hold)) = drag {
+        let (pointer, down, esc) =
+            ui.input(|inp| (inp.pointer.latest_pos(), inp.pointer.primary_down(), inp.key_pressed(egui::Key::Escape)));
+        // The tile follows the pointer sideways, within its section.
+        let home = tile_rect(from);
+        let last = tile_rect(tiles.len() - 1).left();
+        let left = pointer.map_or(home.left(), |p| (p.x - hold).clamp(tile_row.left(), last));
+        // It takes the place it covers most.
+        let to = (((left - tile_row.left()) / pitch).round() as usize).min(tiles.len() - 1);
+        let gap = if to >= from { to + 1 } else { to };
+        let stays = to == from;
+        if !esc && down {
+            let t = theme::tokens();
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if !stays {
+                let line = tile_row.left() + gap as f32 * pitch - 0.5 * metrics::TILE_GAP;
+                ui.painter().line_segment(
+                    [Pos2::new(line, home.top() + 2.0), Pos2::new(line, home.bottom() - 2.0)],
+                    Stroke::new(2.0_f32, t.accent),
+                );
+            }
+            let painter = ui
+                .ctx()
+                .layer_painter(egui::LayerId::new(egui::Order::Tooltip, drag_key))
+                .with_clip_rect(ui.clip_rect());
+            let r = Rect::from_min_size(Pos2::new(left, home.top()), home.size());
+            painter.rect(r, CornerRadius::same(metrics::RADIUS_SM), t.hover, Stroke::new(1.0_f32, t.accent), StrokeKind::Inside);
+            let (icon, svg, label, ..) = &tiles[from];
+            paint_ribbon_tile(&painter, r, *icon, *svg, label, 1.0);
+        } else {
+            if !esc && !stays {
+                moved = Some((from, gap));
+            }
+            drag = None;
+        }
+    }
+    ui.ctx().memory_mut(|m| match drag {
+        Some(d) => {
+            m.data.insert_temp(drag_key, d);
+        }
+        None => m.data.remove::<(usize, f32)>(drag_key),
+    });
     let foot = Rect::from_min_size(
         Pos2::new(
             section.left() + 2.0,
@@ -510,7 +588,7 @@ pub fn ribbon_section_tips(
     );
     panel_separator(ui, sep);
     *x += 6.0;
-    (clicked, footer)
+    SectionHit { clicked, footer, moved }
 }
 
 /// Section footer that opens the group's menu: the title and a drawn

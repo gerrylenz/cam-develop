@@ -172,6 +172,9 @@ pub struct AppState {
     /// Ribbon commands not pinned as tiles: only in their group's menu
     /// (saved with the window settings).
     pub ribbon_unpinned: std::collections::BTreeSet<String>,
+    /// Order of the tiles in the ribbon groups the user moved tiles in, by
+    /// tab and group (saved with the window settings).
+    pub ribbon_order: crate::ui::toolbar::RibbonOrder,
     /// With `paths_requested`: only this operation's path (browser menu).
     pub paths_only: Option<crate::scene::object_id::OperationId>,
     /// Chuck data at the start of a gizmo drag (offset applied to them).
@@ -325,6 +328,7 @@ impl AppState {
             plan_requested: false,
             paths_requested: false,
             ribbon_unpinned: Default::default(),
+            ribbon_order: Default::default(),
             paths_only: None,
             chuck_drag_start: None,
             pending_project: None,

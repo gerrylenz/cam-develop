@@ -697,7 +697,8 @@ Statuszeile meldet „Tisch geladen“. Der Tisch steht mit seiner vorderen
 linken Ecke und seiner Unterseite im Maschinennullpunkt (X0 Y0 Z0).
 
 Alle Einstellungen speichert das Programm in `~/.config/cam-develop`. Beim
-nächsten Start sind sie wieder da.
+nächsten Start sind sie wieder da. Fensteraufteilung, Anzeige und Kacheln
+speichert es beim Beenden.
 
 ---
 
@@ -713,7 +714,10 @@ nächsten Start sind sie wieder da.
 - **Prozesskarte** links unter der Titelleiste: Sie zeigt **Fräsen** oder
   **Plasma**. Ein Klick wechselt den Prozess.
 - **Reiter** daneben: VORBEREITEN, PLANEN, PRÜFEN, SIMULATION, EXPORT und
-  ANSICHT. Jeder Reiter hat seine Kacheln.
+  ANSICHT. Jeder Reiter hat seine Kacheln. Innerhalb ihrer Gruppe kannst du
+  sie mit gedrückter Maustaste verschieben; Esc bricht ab. Die Reihenfolge
+  bleibt gespeichert. Zurücksetzen kannst du sie im Menü der Gruppe (Klick
+  auf den Gruppennamen, bei Gruppen mit mehr als zwei Befehlen).
 - **Browser** links: Er zeigt das Teil mit seinen Features, den Tisch, das
   Rohteil, das Futter und später die Operationen. Neben dem Reiter
   „Modell“ hat jedes Setup seinen eigenen Reiter: „Setup 1“, „Setup 2“ und

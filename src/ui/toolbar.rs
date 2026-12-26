@@ -372,6 +372,8 @@ pub fn show(
                 let mut tess_tol: Option<f64> = None;
                 // Pins changed in a group menu this frame.
                 let mut unpinned = state.ribbon_unpinned.clone();
+                // Tiles moved in their group this frame.
+                let mut order = state.ribbon_order.clone();
                 ui.scope(|ui| {
                     ui.set_clip_rect(view.intersect(ui.clip_rect()));
                     for (key, ids) in ribbon_layout_for(state.ribbon_tab, state.cam.tool_library.machine.process) {
@@ -387,7 +389,7 @@ pub fn show(
                             tess_tol = tol;
                             hit
                         } else {
-                            command_section(ui, group, &mut x, (key, title), ids, state, importing, &mut unpinned)
+                            command_section(ui, group, &mut x, (key, title), ids, state, importing, &mut unpinned, &mut order)
                         };
                         if let Some(id) = hit {
                             clicked = Some(id);
@@ -396,6 +398,7 @@ pub fn show(
                 });
                 scroll.end(ui, x - start);
                 state.ribbon_unpinned = unpinned;
+                state.ribbon_order = order;
                 if let Some(t) = tess_tol {
                     state.tessellation_tolerance = t;
                     state.set_tessellation_quality(
@@ -800,7 +803,8 @@ pub fn command_tooltip(id: &str, state: &AppState, importing: bool) -> String {
 /// A group of command tiles. With more than two commands only the pinned
 /// ones stand as tiles and the footer (title with a chevron) opens the menu
 /// of all of them, where each can be pinned or not (`unpinned`: commands
-/// only in the menu); a group of one or two shows its tiles, no menu.
+/// only in the menu); a group of one or two shows its tiles, no menu. A tile
+/// is dragged to another place in its group (`order`), the menu follows.
 #[allow(clippy::too_many_arguments)]
 fn command_section(
     ui: &mut egui::Ui,
@@ -811,7 +815,10 @@ fn command_section(
     state: &AppState,
     importing: bool,
     unpinned: &mut std::collections::BTreeSet<String>,
+    order: &mut RibbonOrder,
 ) -> Option<&'static str> {
+    let order_key = RibbonOrder::key(state.ribbon_tab, key);
+    let ids = order.of(&order_key, ids);
     let all: Vec<_> = ids.iter().filter_map(|id| commands::find(id)).collect();
     let menu = all.len() > MENU_MIN_COMMANDS;
     let specs: Vec<_> = all.iter().copied().filter(|c| !menu || !unpinned.contains(c.id)).collect();
@@ -834,9 +841,63 @@ fn command_section(
             )
         })
         .collect();
-    let (hit, footer) = chrome::ribbon_section_tips(ui, group, x, title, &tiles, menu);
-    let chosen = if menu { group_menu(ui, (key, title), &footer, &all, state, importing, unpinned) } else { None };
-    hit.map(|i| specs[i].id).or(chosen)
+    let hit = chrome::ribbon_section_tips(ui, group, x, title, &tiles, menu);
+    let chosen = if menu { group_menu(ui, (key, title), &hit.footer, &all, state, importing, unpinned, (&order_key, &mut *order)) } else { None };
+    if let Some((from, gap)) = hit.moved {
+        let shown: Vec<_> = specs.iter().map(|c| c.id).collect();
+        order.moved(&order_key, &ids, &shown, from, gap);
+    }
+    hit.clicked.map(|i| specs[i].id).or(chosen)
+}
+
+/// The order of the tiles in the groups where the user moved some: command
+/// ids by tab and group. Groups not listed stand as the program has them.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct RibbonOrder(std::collections::BTreeMap<String, Vec<String>>);
+
+impl RibbonOrder {
+    fn key(tab: RibbonTab, group: &str) -> String {
+        format!("{tab:?}/{group}")
+    }
+
+    /// `ids` of the group in the user's order. A command the stored order
+    /// does not know (new in the program) stands behind the one before it in
+    /// `ids`; stored ones the group does not have are left out.
+    fn of(&self, key: &str, ids: &[&'static str]) -> Vec<&'static str> {
+        let Some(saved) = self.0.get(key) else { return ids.to_vec() };
+        let mut out: Vec<&'static str> = Vec::with_capacity(ids.len());
+        for s in saved {
+            if let Some(id) = ids.iter().find(|id| *id == s).filter(|id| !out.contains(id)) {
+                out.push(id);
+            }
+        }
+        for (i, id) in ids.iter().enumerate() {
+            if !out.contains(id) {
+                let at = i.checked_sub(1).and_then(|p| out.iter().position(|o| *o == ids[p])).map_or(0, |p| p + 1);
+                out.insert(at, id);
+            }
+        }
+        out
+    }
+
+    /// Tile `from` of the `shown` ones was dropped at `gap`; `ids`: the whole
+    /// group in its order, those only in the menu included.
+    fn moved(&mut self, key: &str, ids: &[&'static str], shown: &[&'static str], from: usize, gap: usize) {
+        let Some(id) = shown.get(from) else { return };
+        let mut new: Vec<&str> = ids.iter().copied().filter(|i| i != id).collect();
+        let place = |of: &str| new.iter().position(|i| *i == of);
+        let at = match shown.get(gap) {
+            Some(next) => place(next),
+            None => shown.iter().rev().find(|i| *i != id).and_then(|l| place(l)).map(|p| p + 1),
+        };
+        let Some(at) = at else { return };
+        new.insert(at, id);
+        // The same group under the other process has commands of its own.
+        let others: Vec<String> =
+            self.0.get(key).into_iter().flatten().filter(|s| !ids.contains(&s.as_str())).cloned().collect();
+        self.0.insert(key.to_string(), new.into_iter().map(str::to_string).chain(others).collect());
+    }
 }
 
 /// Sideways scrolling of the ribbon's tiles when they need more room than
@@ -913,7 +974,9 @@ const MENU_MIN_COMMANDS: usize = 2;
 
 /// The menu of a ribbon group under its footer: every command with icon and
 /// name (greyed when not available, the reason as tooltip) and a check box
-/// „in der Leiste“. Returns the chosen command.
+/// „in der Leiste“; below them the way back to the program's order when
+/// tiles were moved. Returns the chosen command.
+#[allow(clippy::too_many_arguments)]
 fn group_menu(
     ui: &mut egui::Ui,
     (key, title): (&str, &str),
@@ -922,6 +985,7 @@ fn group_menu(
     state: &AppState,
     importing: bool,
     unpinned: &mut std::collections::BTreeSet<String>,
+    (order_key, order): (&str, &mut RibbonOrder),
 ) -> Option<&'static str> {
     let open_key = egui::Id::new(("ribbon_group_menu", key, state.ribbon_tab as u8));
     let mut open = ui.ctx().memory(|m| m.data.get_temp::<bool>(open_key)).unwrap_or(false);
@@ -966,6 +1030,11 @@ fn group_menu(
                             ui.end_row();
                         }
                     });
+                    ui.separator();
+                    ui.label(egui::RichText::new(t!("toolbar.order_hint")).small().weak());
+                    if order.0.contains_key(order_key) && ui.button(t!("toolbar.order_reset")).clicked() {
+                        order.0.remove(order_key);
+                    }
                 });
             });
         let outside_click = ui.ctx().input(|i| i.pointer.any_click())
@@ -1534,6 +1603,111 @@ mod tests {
         ctx.memory_mut(|m| m.data.insert_temp(menu, false));
         s.ribbon_unpinned.insert("op.remove".into());
         assert!(paint(&mut s).contains(&crate::i18n::tr("cmd.op.remove.short").to_string()), "two tiles stay");
+    }
+
+    /// The stored order of a group: moves with hidden tiles between, commands
+    /// new in the program, and those of the other process kept.
+    #[test]
+    fn ribbon_order_keeps_hidden_new_and_foreign_commands() {
+        let mut o = RibbonOrder::default();
+        let ids = ["a", "b", "c", "d"];
+        assert_eq!(o.of("k", &ids), ids);
+        // „b“ only in the menu: „d“ dropped before „c“ (gap 1 of a c d).
+        o.moved("k", &ids, &["a", "c", "d"], 2, 1);
+        assert_eq!(o.of("k", &ids), ["a", "b", "d", "c"]);
+        // „a“ behind the last tile.
+        o.moved("k", &["a", "b", "d", "c"], &["a", "d", "c"], 0, 3);
+        assert_eq!(o.of("k", &ids), ["b", "d", "c", "a"]);
+        // „n“ came with an update, behind „c“; „b“ is gone.
+        assert_eq!(o.of("k", &["a", "c", "n", "d"]), ["d", "c", "n", "a"]);
+        // Moved among other commands: these keep their order.
+        o.moved("k", &["x", "y"], &["x", "y"], 0, 2);
+        assert_eq!(o.of("k", &["x", "y"]), ["y", "x"]);
+        assert_eq!(o.of("k", &ids), ["b", "d", "c", "a"]);
+        assert_eq!(o.of("other", &ids), ids);
+    }
+
+    /// A tile dragged with the mouse stands at its new place in its group,
+    /// also one whose command is not available, and never leaves the group;
+    /// Esc and a click move nothing; the group's menu resets the order.
+    #[test]
+    fn a_tile_is_dragged_within_its_group() {
+        let mut s = AppState::new();
+        s.ribbon_tab = RibbonTab::Planen;
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let time = std::cell::Cell::new(0.0);
+        let frame = |s: &mut AppState, events: Vec<egui::Event>| {
+            time.set(time.get() + 0.05);
+            let full = Rect::from_min_size(Pos2::ZERO, Vec2::new(2400.0, 800.0));
+            let out = ctx.run(egui::RawInput { screen_rect: Some(full), time: Some(time.get()), events, ..Default::default() }, |ctx| {
+                let bar = Rect::from_min_size(Pos2::ZERO, Vec2::new(2400.0, 40.0));
+                let card = Rect::from_min_size(Pos2::new(8.0, 48.0), Vec2::new(2380.0, 110.0));
+                show(ctx, s, false, bar, card, full);
+            });
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((t.galley.job.text.clone(), t.pos + t.galley.rect.center().to_vec2())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let short = |id: &str| commands::find(id).unwrap().short().to_string();
+        let group = ["strat.face", "strat.stock", "strat.adaptive", "strat.pocket", "strat.slot", "strat.contour"];
+        let at = |s: &mut AppState, id: &str| {
+            let (t, want) = (frame(s, vec![]), short(id));
+            t.iter().find(|(x, _)| *x == want).unwrap_or_else(|| panic!("{want} not shown")).1
+        };
+        let shown = |s: &mut AppState, ids: &[&'static str]| {
+            let mut v: Vec<_> = ids.iter().map(|id| (at(s, id).x, *id)).collect();
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+            v.into_iter().map(|p| p.1).collect::<Vec<_>>()
+        };
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let drag = |s: &mut AppState, from: Pos2, to: Pos2, esc: bool| {
+            frame(s, vec![egui::Event::PointerMoved(from)]);
+            frame(s, vec![button(from, true)]);
+            for k in 1..=4 {
+                frame(s, vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0))]);
+            }
+            if esc {
+                frame(s, vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            }
+            frame(s, vec![button(to, false)]);
+            frame(s, vec![egui::Event::PointerMoved(Pos2::new(1200.0, 600.0))]);
+        };
+        // The first frame only measures.
+        frame(&mut s, vec![]);
+        assert_eq!(shown(&mut s, &group), group);
+        // (No part loaded: the strategies are not available.)
+        let (face, slot) = (at(&mut s, "strat.face"), at(&mut s, "strat.slot"));
+        drag(&mut s, face, slot, true);
+        assert_eq!(shown(&mut s, &group), group, "Esc");
+        drag(&mut s, face, face, false);
+        assert_eq!(shown(&mut s, &group), group, "a click");
+        assert_eq!(s.ribbon_order, RibbonOrder::default());
+        drag(&mut s, face, slot, false);
+        let new = ["strat.stock", "strat.adaptive", "strat.pocket", "strat.slot", "strat.face", "strat.contour"];
+        assert_eq!(shown(&mut s, &group), new);
+        // To the left, and far past the group's end: first in its own group.
+        let slot = at(&mut s, "strat.slot");
+        drag(&mut s, slot, Pos2::new(10.0, 700.0), false);
+        let new = ["strat.slot", "strat.stock", "strat.adaptive", "strat.pocket", "strat.face", "strat.contour"];
+        assert_eq!(shown(&mut s, &group), new);
+        let holes = ["strat.center", "strat.drill", "strat.ream", "strat.thread", "strat.tap"];
+        assert_eq!(shown(&mut s, &holes), holes);
+        // Kept over a restart as the settings store it.
+        let text = serde_json::to_string(&s.ribbon_order).unwrap();
+        assert_eq!(serde_json::from_str::<RibbonOrder>(&text).unwrap(), s.ribbon_order);
+        // The menu of the group: back to the program's order.
+        let menu = egui::Id::new(("ribbon_group_menu", "toolbar.section.milling_2d", RibbonTab::Planen as u8));
+        ctx.memory_mut(|m| m.data.insert_temp(menu, true));
+        frame(&mut s, vec![]);
+        let reset = frame(&mut s, vec![]).into_iter().find(|(t, _)| t == t!("toolbar.order_reset")).expect("reset in the menu").1;
+        drag(&mut s, reset, reset, false);
+        ctx.memory_mut(|m| m.data.insert_temp(menu, false));
+        assert_eq!(shown(&mut s, &group), group);
     }
 
     /// Every tile caption fits its tile with a margin to the next one, every

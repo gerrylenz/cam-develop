@@ -491,13 +491,33 @@ fn download_and_replace(
     result
 }
 
-/// Start the new program and close this one.
+/// The new program, started once this one has ended.
+static RESTART: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Close this program and start the new one after it ([`start_new_program`]):
+/// the settings are saved as it ends, the new one reads them at its start.
 pub fn restart(ctx: &egui::Context, path: &Path) -> Result<(), String> {
-    std::process::Command::new(path)
-        .spawn()
-        .map_err(|e| t!("update.restart_failed", error = e))?;
+    let file = std::fs::metadata(path).map_err(|e| t!("update.restart_failed", error = e))?;
+    if !file.is_file() {
+        return Err(t!("update.restart_failed", error = path.display()));
+    }
+    *RESTART.lock().unwrap() = Some(path.to_path_buf());
     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     Ok(())
+}
+
+/// Quitting was cancelled: no new program either.
+pub fn cancel_restart() {
+    RESTART.lock().unwrap().take();
+}
+
+/// The window is closed and the settings are saved: start the new program if
+/// one was asked for.
+pub fn start_new_program() {
+    let Some(path) = RESTART.lock().unwrap().take() else { return };
+    if let Err(e) = std::process::Command::new(&path).spawn() {
+        eprintln!("cam-develop: {}", t!("update.restart_failed", error = e));
+    }
 }
 
 #[cfg(test)]

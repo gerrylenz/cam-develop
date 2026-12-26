@@ -170,6 +170,9 @@ impl CamApplication {
             if let Some(v) = eframe::get_value(storage, "ui.ribbon_unpinned") {
                 state.ribbon_unpinned = v;
             }
+            if let Some(v) = eframe::get_value(storage, "ui.ribbon_order") {
+                state.ribbon_order = v;
+            }
             if let Some(offsets) = eframe::get_value(storage, "ui.card_offsets") {
                 state.card_offsets = offsets;
             }
@@ -1860,6 +1863,7 @@ impl eframe::App for CamApplication {
         }
         eframe::set_value(storage, "ui.card_offsets", &self.state.card_offsets);
         eframe::set_value(storage, "ui.ribbon_unpinned", &self.state.ribbon_unpinned);
+        eframe::set_value(storage, "ui.ribbon_order", &self.state.ribbon_order);
         eframe::set_value(storage, "ui.browser_width", &self.state.browser_width);
         eframe::set_value(storage, "ui.props_width", &self.state.props_width);
         eframe::set_value(
@@ -1890,8 +1894,9 @@ impl eframe::App for CamApplication {
     }
 
     fn auto_save_interval(&self) -> Duration {
-        // Default 30s is too slow when the process exits via `_exit` after OCCT work.
-        Duration::from_secs(3)
+        // Only when the program ends (eframe saves as the window closes and
+        // waits for the file) and on „Neu beginnen“, not every few seconds.
+        Duration::MAX
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -2018,6 +2023,7 @@ impl CamApplication {
                 Err(e) => {
                     self.state.status = t!("app.tools_not_saved", e = e);
                     self.quit_prompt = false;
+                    crate::app::updater::cancel_restart();
                 }
             }
         } else if discard {
@@ -2025,6 +2031,7 @@ impl CamApplication {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if cancel {
             self.quit_prompt = false;
+            crate::app::updater::cancel_restart();
         }
     }
 

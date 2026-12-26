@@ -159,6 +159,8 @@ fn main() {
             1
         }
     };
+    // The settings are saved: now the new program after an update.
+    app::updater::start_new_program();
     // Avoid OCCT atexit throwing Standard_OutOfRange during process teardown.
     unsafe { libc::_exit(code) }
 }
