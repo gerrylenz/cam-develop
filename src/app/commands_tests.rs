@@ -3209,6 +3209,7 @@ fn an_open_stl_relief_is_roughed_and_finished_on_its_mesh() {
         body.relief.as_ref().unwrap().world_triangles(m)
     };
     let map = crate::cam::threed_finishing::top_map::TopMap::from_triangles(&world).unwrap();
+    let ball = crate::cam::threed_finishing::ball_drop::BallDrop::new(&world).unwrap();
     for o in &s.cam_engine.operations {
         let tp = o.toolpath_id.and_then(|id| s.cam.toolpaths.get(&id));
         eprintln!("{} {:?}: {:?} points · {:?}", o.name, o.kind, tp.map(|t| t.points.len()), o.strategy_notes);
@@ -3224,8 +3225,11 @@ fn an_open_stl_relief_is_roughed_and_finished_on_its_mesh() {
         let tool = &s.cam.tools[&o.tool_id.unwrap()];
         let (r, rc) = (tool.diameter * 0.5, if tool.kind == crate::cam::tool::ToolKind::BallMill { tool.diameter * 0.5 } else { tool.corner_radius });
         for p in &tp.points {
-            if let Some(z) = map.drop_cutter(p.position.x, p.position.y, r, rc) {
-                assert!(p.position.z >= z - 0.02, "{}: below the surface at {:?} (surface {z})", o.name, p.position);
+            // A ball comes down to the mesh itself (2026-12-27); the map it is
+            // measured by otherwise is up to 0.1 mm above that.
+            let (z, tol) = if rc == r { (ball.tip(p.position.truncate(), r, p.position.truncate()), 1e-3) } else { (map.drop_cutter(p.position.x, p.position.y, r, rc), 0.02) };
+            if let Some(z) = z {
+                assert!(p.position.z >= z - tol, "{}: below the surface at {:?} (surface {z})", o.name, p.position);
             }
         }
     }
@@ -3283,6 +3287,41 @@ fn the_finished_surface_is_measured_in_figures() {
     s.cam.surface.open = false;
     let out = ctx.run(Default::default(), |ctx| crate::ui::surface_window::show(ctx, &mut s));
     assert!(out.shapes.iter().all(|c| !matches!(&c.shape, eframe::egui::Shape::Text(_))));
+}
+
+/// 2026-12-27: the finishing of a relief stood 0.03 to 0.1 mm above it (the
+/// height map's safe side). Now the ball comes down to it to hundredths, and
+/// neither at a point nor between two of them goes into the mesh.
+#[test]
+fn a_ball_finishes_a_relief_down_to_the_mesh() {
+    let (_dir, mut s) = grooved_relief();
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let world: Vec<_> = {
+        let body = &s.document.as_ref().unwrap().bodies[0];
+        let m = s.scene.objects.iter().find(|o| o.cad_body_id == Some(body.id)).and_then(|o| s.scene.world_matrix(o.id)).unwrap();
+        body.relief.as_ref().unwrap().world_triangles(m)
+    };
+    let ball = crate::cam::threed_finishing::ball_drop::BallDrop::new(&world).unwrap();
+    let floor = world.iter().flatten().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    let mut seen = 0;
+    for o in s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing) {
+        let r = 0.5 * s.cam.tools[&o.tool_id.unwrap()].diameter;
+        let tp = &s.cam.toolpaths[&o.toolpath_id.unwrap()];
+        let above = |p: glam::DVec3| Some(p.z - ball.tip(p.truncate(), r, p.truncate())?.max(floor));
+        let cut = || tp.points.windows(2).filter(|w| w[1].role == crate::cam::toolpath::MoveRole::Cut);
+        let low = cut()
+            .flat_map(|w| {
+                let n = (w[0].position.distance(w[1].position) / 0.05).ceil().max(1.0) as usize;
+                (0..=n).filter_map(move |k| above(w[0].position.lerp(w[1].position, k as f64 / n as f64)))
+            })
+            .fold(f64::INFINITY, f64::min);
+        let mut at: Vec<f64> = cut().filter_map(|w| above(w[1].position)).collect();
+        at.sort_by(f64::total_cmp);
+        eprintln!("{} Ø{}: lowest {low:.4}, middle {:.4}", o.name, 2.0 * r, at[at.len() / 2]);
+        assert!(low > -1e-3 && at[at.len() / 2] < 0.025, "{}: {low} · {}", o.name, at[at.len() / 2]);
+        seen += 1;
+    }
+    assert_eq!(seen, 3);
 }
 
 /// 2026-12-16: a relief finer than the large balls is finished with a

@@ -212,6 +212,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - Restschlichten: Der Automatikplan legt es nach der Form der Fläche an;
     Rillen zwischen den Zeilen davor (bis 0,3 mm) zählen nicht als Rest. An
     Wänden steiler als etwa 80° wird kein Rest berechnet
+  - auf Reliefs kommt ein Kugelfräser bis auf Hundertstel an das Modell heran;
+    neben steilen Wänden und an STEP-Flächen mit Zeilen steht die Bahn 0,03 bis
+    0,1 mm höher, ebenso mit Schaft- und Torusfräser oder Stichel
   - Zeilenrichtung: ein anderer Winkel als 0° oder der Durchgang quer dazu
     fährt an einer STEP-Fläche Zeilen statt Z-Ebenen; der Auto-Plan lässt die
     Zeilen immer entlang X laufen. Der Abstand der Zeilen gilt von oben

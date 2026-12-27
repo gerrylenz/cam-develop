@@ -10,6 +10,7 @@
 
 use crate::geometry::portable::PlaneLength;
 use super::{PathBuilder, ToolpathGenError};
+use crate::cam::threed_finishing::ball_drop::BallDrop;
 use crate::cam::threed_finishing::top_map::{Cutter, TopMap};
 use crate::cam::toolpath::{MotionType, MoveRole};
 use crate::cam::toolpath_job::ToolpathJobSpec;
@@ -320,6 +321,36 @@ fn lift_over_crests(row: &mut [Option<f64>], tip: impl Fn(f64) -> Option<f64>) {
     }
 }
 
+/// Between two samples the ball stands higher than the straight line from one
+/// to the other by at most this over a crest; by more the part jumps there
+/// (a wall) [mm].
+const CREST_MM: f64 = 0.05;
+
+/// Tip heights `z` by the height map → the exact ones (`exact(i)` at the
+/// fraction `i` of a sample). Over a crest between two samples both stand
+/// higher; where the part jumps between them they keep the map's height.
+fn settle(z: &mut [Option<f64>], exact: impl Fn(f64) -> Option<f64>) {
+    let own: Vec<Option<f64>> = z.iter().enumerate().map(|(i, z)| z.and_then(|_| exact(i as f64))).collect();
+    let mut lift: Vec<Option<f64>> = own.iter().map(|z| z.map(|_| 0.0)).collect();
+    for i in 1..z.len() {
+        let (Some(a), Some(b)) = (own[i - 1], own[i]) else { continue };
+        let low = (1..CONE_CHECKS)
+            .filter_map(|k| {
+                let t = k as f64 / CONE_CHECKS as f64;
+                Some(exact((i - 1) as f64 + t)? - (a + (b - a) * t))
+            })
+            .fold(0.0, f64::max);
+        for l in &mut lift[i - 1..=i] {
+            *l = l.filter(|_| low <= CREST_MM).map(|l| l.max(low));
+        }
+    }
+    for ((z, own), lift) in z.iter_mut().zip(own).zip(lift) {
+        if let (Some(z), Some(own), Some(lift)) = (z, own, lift) {
+            *z = own + lift;
+        }
+    }
+}
+
 /// The finishing in rows along the operation's direction ([`finish_rows`]),
 /// then, where it asks for that, once more across them over what they left.
 pub(crate) fn finish(
@@ -432,6 +463,19 @@ fn finish_rows(
     let drop = |x: f64, y: f64| {
         map.drop_shape(x, y, &cutter).map(|z| z.max(if map.height(x, y).is_some() { floor } else { ground }) + allow)
     };
+    // The map finds rows and edges; how low a ball goes on them is reckoned
+    // on the triangles themselves. (The points left out of a straight
+    // stretch may lie this far above it.)
+    let ball = match cutter {
+        Cutter::Round { r, rc } if r == rc && region.is_none() => BallDrop::new(&local).map(|d| (d, r)),
+        _ => None,
+    };
+    let exact = |x: f64, y: f64| {
+        let (ball, r) = ball.as_ref()?;
+        let near = map.drop_contact(x, y, &cutter)?.1;
+        let z = ball.tip(glam::DVec2::new(x, y), *r, near)? + SIMPLIFY_MM;
+        Some(z.max(if map.height(x, y).is_some() { floor } else { ground }) + allow)
+    };
     // Turned rows end at the relief's own box, as those along it do.
     let own_box = match pass {
         Pass::First(plain) | Pass::Last(plain, _) if region.is_none() => {
@@ -463,7 +507,15 @@ fn finish_rows(
         for l in found {
             // Only what lies on the region (a closed line stays whole).
             for part in l.split(|q| on_row(q.x, q.y).is_none() || map.height(q.x, q.y).is_none()).filter(|p| p.len() > 1) {
-                lines.push(part.to_vec());
+                let mut z: Vec<Option<f64>> = part.iter().map(|p| Some(p.z)).collect();
+                if ball.is_some() {
+                    settle(&mut z, |i| {
+                        let k = (i as usize).min(part.len() - 1);
+                        let q = part[k].lerp(part[(k + 1).min(part.len() - 1)], i - k as f64);
+                        exact(q.x, q.y)
+                    });
+                }
+                lines.push(part.iter().zip(z).map(|(p, z)| p.truncate().extend(z.unwrap_or(p.z))).collect());
             }
         }
         if lines.is_empty() {
@@ -489,7 +541,7 @@ fn finish_rows(
         for (ci, chunk) in rows.chunks_mut(nrows.div_ceil(threads).max(1)).enumerate() {
             let base = ci * nrows.div_ceil(threads).max(1);
             let ys = &ys;
-            let on_row = &on_row;
+            let (on_row, exact, precise) = (&on_row, &exact, ball.is_some());
             let stopped = &stopped;
             s.spawn(move || {
                 for (k, row) in chunk.iter_mut().enumerate() {
@@ -500,6 +552,9 @@ fn finish_rows(
                     *row = (0..nxs).map(|i| on_row(x0 + i as f64 * dx, y)).collect();
                     if pointed {
                         lift_over_crests(row, |i| drop(x0 + i * dx, y));
+                    }
+                    if precise {
+                        settle(row, |i| exact(x0 + i * dx, y));
                     }
                 }
             });
@@ -1708,5 +1763,22 @@ mod tests {
                 assert!(pieces.iter().flatten().any(|q| q.distance(at) < 0.5), "not round at {}", m + d);
             }
         }
+    }
+
+    /// Exact heights on a row: over a crest between two samples both stand as
+    /// much higher as the straight line would cut it; at a wall they keep
+    /// the map's height; gaps stay gaps.
+    #[test]
+    fn exact_heights_keep_off_crests_and_walls() {
+        // A crest of 0.02 at 1.5, a wall up to 5 at 4.6, nothing at 7.
+        let tip = |i: f64| (i < 6.5).then(|| if i > 4.6 { 5.0 } else { 0.02 * (1.0 - 2.0 * (i - 1.5).abs()).max(0.0) });
+        let mut z = [Some(0.1), Some(0.1), Some(0.1), Some(0.1), Some(0.1), Some(5.1), Some(5.1), None];
+        settle(&mut z, tip);
+        let want = [Some(0.0), Some(0.02), Some(0.02), Some(0.0), Some(0.1), Some(5.1), Some(5.0), None];
+        assert!(z.iter().zip(&want).all(|(a, b)| match (a, b) { (Some(a), Some(b)) => (a - b).abs() < 1e-9, _ => a.is_none() && b.is_none() }), "{z:?}");
+        // Where nothing exact is known the map's height stays.
+        let mut z = [Some(0.1), Some(0.2)];
+        settle(&mut z, |_| None);
+        assert_eq!(z, [Some(0.1), Some(0.2)]);
     }
 }
