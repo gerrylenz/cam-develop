@@ -194,7 +194,12 @@ fn keep_cone_on_mesh(
         if rho >= outer {
             return None;
         }
-        map.cone_tip(u, phi, cone.tr, cone.k, r).map(|t| (t - slack).min(outer)).filter(|low| rho < *low)
+        let flank = map.cone_tip(u, phi, cone.tr, cone.k, r).map(|t| t - slack);
+        // Under the flat of the tip a cell taken too near changes no height:
+        // only the map's own raise comes off there.
+        // (None on a tip as fine as a cell.)
+        let flat = Some(cone.tr - 0.5 * du).filter(|f| *f > 0.0).and_then(|f| map.cone_tip(u, phi, r, cone.k, f)).map(|t| t - map.raised_by());
+        flank.into_iter().chain(flat).reduce(f64::max).map(|t| t.min(outer)).filter(|low| rho < *low)
     };
     let tau = std::f64::consts::TAU;
     let mut out: Vec<crate::cam::toolpath::ToolpathPoint> = Vec::with_capacity(pts.len());
@@ -311,5 +316,26 @@ mod tests {
         assert!(cyl.iter().filter(|c| (14.2..15.8).contains(&c.0)).count() > 10, "{}", cyl.len());
         assert!(cyl.iter().filter(|c| (14.2..15.8).contains(&c.0)).all(|c| c.2 > 9.6), "{cyl:?}");
         assert!(cyl.iter().filter(|c| c.0 < 12.9 || c.0 > 17.1).all(|c| (c.2 - 9.1).abs() < 1e-9), "{cyl:?}");
+    }
+
+    /// 2026-12-28 (reported: lettering refused with a larger chamfer mill,
+    /// 0.07 mm into the part): a narrow ridge under the flat of the tip holds
+    /// it at its own height, not up to the map's lateral slack below it.
+    #[test]
+    fn a_ridge_under_the_flat_of_the_tip_is_not_cut() {
+        // A groove 3 wide, 1 deep; along its middle a ridge 0.3 wide, 0.5 high.
+        let shape = |_: f64, th: f64| {
+            let s = 10.0 * ((th + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI).abs();
+            if s < 0.15 { 9.5 } else if s < 1.5 { 9.0 } else { 10.0 }
+        };
+        let map = RadialMap::from_triangles(&bar(30.0, 1440, 301, shape), &axis(), 0.1).unwrap();
+        let ax = axis();
+        let g = ax.cylindrical(glam::DVec3::new(15.0, 10.0, 0.0)).1;
+        for tr in [0.15, 0.25, 0.3] {
+            let mut pts = vec![ToolpathPoint::xyz(ax.point_at(15.0, g, 9.1), MotionType::Feed)];
+            keep_cone_on_mesh(&mut pts, &map, &ax, super::super::vcarve::VCone { tr, k: 1.0 }, 4.0, 10.0);
+            let rho = ax.cylindrical(pts[0].position).2;
+            assert!(rho > 9.49 && rho < 9.56, "tip {tr}: {rho}");
+        }
     }
 }

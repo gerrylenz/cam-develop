@@ -1358,7 +1358,7 @@ Klicke im Reiter PLANEN auf **Auto-Plan**. Der Plan legt zwei Operationen an:
 | Nr. | Operation | Werkzeug |
 |---|---|---|
 | 1 | Rundum 3D (Schruppen) | Schaftfräser Ø12 |
-| 2 | V-Carving abgewickelt | Fasenfräser 90° |
+| 2 | V-Carving abgewickelt | Fasenfräser D4 90° |
 
 - **Rundum 3D** fräst den Stab rundum auf seine Form. Das Teil dreht sich.
   Der Fräser steht radial und fährt die Form in Ebenen ab.
@@ -1397,14 +1397,18 @@ Das Schlichten mit einem Kugelfräser fehlt also. Die Kugelfräser der
 Standardtabelle sind dafür zu kurz. Lege für ein geschlichtetes Teil einen
 Kugelfräser mit längerer Schneide in die Werkzeugtabelle und plane neu.
 
-### Schritt 6: Werkzeug für die Schrift wählen
+### Schritt 6: Werkzeug für die Schrift prüfen
 
-Der Auto-Plan nimmt für die Schrift den Fasenfräser D10. Mit ihm würde die
-Bahn das Bauteil an einer Stelle um 0,07 mm verletzen. Das Programm sperrt
-die Bahn dann. Nimm deshalb einen kleineren Fasenfräser:
+Der Auto-Plan nimmt aus der mitgelieferten Tabelle den „Fasenfräser D4
+90 Grad Z3 VHM“. Du kannst ihn so lassen. Prüfe nur, ob der **Spitzen-Ø** in
+der Werkzeugtabelle zu deinem Fräser passt: Ist die echte Spitze breiter als
+eingetragen, werden die Buchstaben zu breit.
+
+Willst du ein anderes Werkzeug nehmen:
 
 1. Doppelklicke im Browser die Operation **V-Carving abgewickelt**.
-2. Wähle im Bereich **Werkzeug** den „Fasenfräser D4 90 Grad Z3 VHM“.
+2. Wähle im Bereich **Werkzeug** den Fräser oder Gravierstichel. Je spitzer
+   das Werkzeug, desto länger wird die Bahn.
 3. Klicke auf **Werkzeugwerte übernehmen** und dann auf **OK**.
 
 ### Schritt 7: Bahnen berechnen

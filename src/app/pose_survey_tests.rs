@@ -5698,6 +5698,20 @@ fn auto_plan_of_the_lettered_bar_without_stock_over_it() {
         assert_eq!(kinds.contains(&K::RotaryMesh), round, "over {over}: {kinds:?} · {}", s.status);
         assert!(kinds.contains(&K::WrappedVCarving), "over {over}: {kinds:?} · {}", s.status);
     }
+    // With the tools of a new installation the one picked gets its path, and
+    // so does a wider flat tip (2026-12-28: refused 0.07 mm into the part).
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/standard/cam_tools.json");
+    let lib: crate::cam::tool_library::ToolLibrary = serde_json::from_str(&std::fs::read_to_string(std).unwrap()).unwrap();
+    s.cam.tool_library.tools = lib.tools;
+    run_commands(&mut s, &["plan.auto", "plan.toolpaths"]);
+    let o = s.cam_engine.operations.iter().find(|o| o.kind == K::WrappedVCarving).unwrap_or_else(|| panic!("{}", s.status)).clone();
+    assert!(o.toolpath_id.is_some(), "{:?} · {}", o.strategy_notes, s.status);
+    let wide = s.cam.tools.values().filter(|t| t.engraving_cone().is_some()).max_by(|a, b| a.tip_diameter.total_cmp(&b.tip_diameter)).unwrap();
+    assert!(wide.tip_diameter > 0.5, "{}", wide.name);
+    s.cam_engine.operation_mut(o.id).unwrap().tool_id = Some(wide.id);
+    run_commands(&mut s, &["plan.toolpaths"]);
+    let o = s.cam_engine.operation(o.id).unwrap();
+    assert!(o.toolpath_id.is_some(), "{:?} · {}", o.strategy_notes, s.status);
 }
 
 /// 2026-12-21 (reported: a red bar with a band along its middle): a round bar
