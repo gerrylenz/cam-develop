@@ -2034,6 +2034,8 @@ guessed_pivot = "Drehlage {axis}={deg}° (Achsmitte unbekannt — Ansicht um Roh
 
 
 [tool_sketch]
+tip_angle = "Spitzenwinkel"
+tip_diameter = "Spitze (Ø)"
 diameter = "Durchmesser (Ø)"
 shank_diameter = "Schaftdurchmesser (DMM)"
 flute_length = "Schneidenlänge (l2)"

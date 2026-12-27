@@ -19,6 +19,10 @@ pub struct ToolSketch {
     pub helix_deg: f64,
     /// Tip → lower edge of the holder (None: no holder known).
     pub stickout: Option<f64>,
+    /// Engraving point: a round shank ground to a cone, half of it cut away.
+    pub engraving: bool,
+    /// Its flat tip.
+    pub tip_dia: f64,
 }
 
 impl ToolSketch {
@@ -37,6 +41,8 @@ impl ToolSketch {
             tip_deg: 0.0,
             helix_deg: 30.0,
             stickout: Some(stickout),
+            engraving: false,
+            tip_dia: 0.0,
         };
         let neck = |mut t: ToolSketch| {
             t.shoulder_len = 30.0;
@@ -60,6 +66,33 @@ impl ToolSketch {
         }
     }
 
+    /// The picture drawn for this tool: that of its kind; an engraving point
+    /// with its own angle and tip, on which its shape hangs.
+    pub fn picture(&self) -> Self {
+        if !self.engraving {
+            return Self::template(self.kind.normalize(self.corner));
+        }
+        let d = 8.0;
+        let deg = if self.tip_deg > 1.0 { self.tip_deg.clamp(8.0, 150.0) } else { 90.0 };
+        let tip = (self.tip_dia * d / self.diameter.max(0.1)).clamp(0.0, 0.9 * d);
+        let cone = 0.5 * (d - tip) / (deg.to_radians() * 0.5).tan();
+        ToolSketch {
+            kind: self.kind,
+            diameter: d,
+            corner: 0.0,
+            flute_len: cone,
+            overall: cone + 34.0,
+            shoulder_len: 0.0,
+            neck_dia: 0.0,
+            shank_dia: d,
+            tip_deg: deg,
+            helix_deg: 0.0,
+            stickout: Some(cone + 20.0),
+            engraving: true,
+            tip_dia: tip,
+        }
+    }
+
     fn r(&self) -> f64 {
         (self.diameter * 0.5).max(0.05)
     }
@@ -72,6 +105,10 @@ impl ToolSketch {
         self.overall.max(self.flute_len).max(self.shoulder_len).max(0.5)
     }
 
+    fn tip_r(&self) -> f64 {
+        if self.engraving { (self.tip_dia * 0.5).clamp(0.0, self.r()) } else { 0.0 }
+    }
+
     /// Height of the tip geometry (end of the pointed / round end).
     fn tip_height(&self) -> f64 {
         let r = self.r();
@@ -81,7 +118,7 @@ impl ToolSketch {
             ToolKind::Drill | ToolKind::CenterDrill | ToolKind::ChamferMill | ToolKind::TaperMill => {
                 let def = if self.kind.is_drill() { 118.0 } else { 90.0 };
                 let a = if self.tip_deg > 1.0 && self.tip_deg < 179.0 { self.tip_deg } else { def };
-                r / (a.to_radians() * 0.5).tan()
+                (r - self.tip_r()) / (a.to_radians() * 0.5).tan()
             }
             _ => 0.0,
         }
@@ -107,6 +144,9 @@ impl ToolSketch {
                 }
             }
             ToolKind::Drill | ToolKind::CenterDrill | ToolKind::ChamferMill | ToolKind::TaperMill => {
+                if self.tip_r() > 1e-9 {
+                    p.push((self.tip_r(), 0.0));
+                }
                 p.push((r, th));
             }
             _ => p.push((r, 0.0)),
@@ -141,7 +181,7 @@ const H: f32 = 400.0;
 /// Draw the picture of the tool kind of `t` (allocates `W`×`H`); the
 /// dimension boxes show the values of `t`.
 pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
-    let g = ToolSketch::template(t.kind.normalize(t.corner));
+    let g = t.picture();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(W, H), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     let vis = ui.visuals();
@@ -160,7 +200,7 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
     let (bottom, top) = (58.0_f32, 46.0_f32);
     let s = ((H - bottom - top) / l1 as f32).min(38.0 / max_r as f32);
     // Room on the left for the horizontal diameter names.
-    let names_w = [t!("tool_sketch.diameter"), t!("tool_sketch.shank_diameter")]
+    let names_w = [t!("tool_sketch.diameter"), t!("tool_sketch.shank_diameter"), t!("tool_sketch.tip_angle"), t!("tool_sketch.tip_diameter")]
         .iter()
         .map(|n| painter.layout_no_wrap(n.to_string(), egui::FontId::proportional(11.0), Color32::WHITE).size().x)
         .fold(0.0_f32, f32::max);
@@ -185,7 +225,7 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
     let rise = 2.0 * r * helix.to_radians().tan();
     let pitch = (l2 / 6.0).clamp(r * 0.6, r * 2.5).max(0.2);
     let mut y = th - rise;
-    while y < l2 {
+    while y < l2 && !g.engraving {
         // Segment from (-r, y) to (r, y + rise), clipped to [th, l2].
         let (ya, yb) = (y.max(th), (y + rise).min(l2));
         if yb > ya {
@@ -194,6 +234,15 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
             painter.line_segment([at(xa, ya), at(xb, yb)], Stroke::new(2.0_f32, flute));
         }
         y += pitch;
+    }
+    // Engraving point: the flat along its middle, running out in the shank.
+    if g.engraving {
+        let top = th + 6.0;
+        let mut flat = vec![at(-r, th), at(-g.tip_r(), 0.0), at(g.tip_r(), 0.0), at(r, th)];
+        let arc: Vec<Pos2> = (0..=16).map(|i| std::f64::consts::PI * i as f64 / 16.0).map(|a| at(r * a.cos(), top + 0.8 * r * a.sin())).collect();
+        flat.extend(&arc);
+        painter.add(egui::Shape::convex_polygon(flat, flute, Stroke::NONE));
+        painter.add(egui::Shape::line(arc, Stroke::new(1.0_f32, outline)));
     }
     // Outline.
     let mut out: Vec<Pos2> = prof.iter().map(|&(x, y)| at(x, y)).collect();
@@ -234,7 +283,7 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
         if v <= 0.0 {
             return "—".to_string();
         }
-        let t = format!("{v:.2}");
+        let t = format!("{v:.3}");
         let t = t.trim_end_matches('0').trim_end_matches('.');
         crate::i18n::units::shown(format!("{t} mm"))
     };
@@ -298,7 +347,23 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
         painter.galley(rr.min + Vec2::new(4.0, 2.0), gv, ink);
         painter.line_segment([Pos2::new(rr.right(), y_line), Pos2::new(xl - 6.0, y_line)], Stroke::new(0.6_f32, dim));
     };
-    hdim(0.0, r, tip_y + 30.0, t!("tool_sketch.diameter"), t.diameter);
+    hdim(if g.engraving { th } else { 0.0 }, r, tip_y + 30.0, t!("tool_sketch.diameter"), t.diameter);
+    if g.engraving {
+        // Value boxes on the left, a line to the place each belongs to.
+        let mid = th * 0.5;
+        let angle = if t.tip_deg > 0.0 { format!("{:.1}", t.tip_deg).trim_end_matches(".0").to_string() + "°" } else { "—".into() };
+        let marks = [(tip_y - 14.0, at(-g.tip_r(), 0.0), t!("tool_sketch.tip_diameter"), fmt(t.tip_dia)), (tip_y - 56.0, at(-(g.tip_r() + r) * 0.5, mid), t!("tool_sketch.tip_angle"), angle)];
+        for (y, to, name, value) in marks {
+            let n = painter.layout_no_wrap(name.to_string(), font.clone(), dim);
+            painter.galley(Pos2::new(rect.left() + 2.0, y - n.size().y - 10.0), n, dim);
+            let gv = painter.layout_no_wrap(value, font.clone(), ink);
+            let rr = Rect::from_min_size(Pos2::new(rect.left() + 2.0, y - 8.0), gv.size() + Vec2::new(8.0, 4.0));
+            painter.rect_filled(rr, 2.0_f32, vis.extreme_bg_color);
+            painter.rect_stroke(rr, 2.0_f32, Stroke::new(1.0_f32, dim), egui::StrokeKind::Inside);
+            painter.galley(rr.min + Vec2::new(4.0, 2.0), gv, ink);
+            painter.line_segment([Pos2::new(rr.right(), y), to], Stroke::new(0.6_f32, dim));
+        }
+    }
     // Shank diameter between the flutes and the holder (or the shank end).
     let shank_top = g.stickout.filter(|&v| v > 0.0 && v < l1).unwrap_or(l1);
     // The point before (rs, l1) is where the full shank begins.
@@ -327,6 +392,8 @@ mod tests {
             tip_deg: 0.0,
             helix_deg: 30.0,
             stickout: Some(35.0),
+            engraving: false,
+            tip_dia: 0.0,
         }
     }
 
@@ -345,6 +412,20 @@ mod tests {
         }
         let ball = ToolSketch::template(ToolKind::BallMill).profile();
         assert!(ball.iter().any(|&(x, y)| (x - 5.0).abs() < 1e-9 && (y - 5.0).abs() < 1e-9));
+    }
+
+    /// An engraving point is drawn with its own angle and tip, not as the
+    /// 90° chamfer mill.
+    #[test]
+    fn an_engraving_point_has_its_own_shape() {
+        for (deg, tip) in [(20.0_f64, 0.1), (30.0, 0.2), (60.0, 0.2), (90.0, 0.2)] {
+            let t = ToolSketch { diameter: 3.175, tip_deg: deg, tip_dia: tip, engraving: true, ..sketch(ToolKind::ChamferMill) };
+            let p = t.picture().profile();
+            let ((r0, y0), (r1, y1)) = (p[1], p[2]);
+            assert!((r0 / r1 - tip / 3.175).abs() < 1e-9 && y0 == 0.0, "{p:?}");
+            assert!((2.0 * ((r1 - r0) / (y1 - y0)).atan().to_degrees() - deg).abs() < 1e-9, "{p:?}");
+            assert!(p[3..p.len() - 1].iter().all(|q| q.0 == r1), "a round shank above: {p:?}");
+        }
     }
 
     /// Every kind has its own fixed picture, valid for all its tools.

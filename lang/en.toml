@@ -2034,6 +2034,8 @@ guessed_pivot = "Rotary position {axis}={deg}° (axis centre unknown — view ab
 
 
 [tool_sketch]
+tip_angle = "Tip angle"
+tip_diameter = "Tip (Ø)"
 diameter = "Diameter (Ø)"
 shank_diameter = "Shank diameter (DMM)"
 flute_length = "Flute length (l2)"

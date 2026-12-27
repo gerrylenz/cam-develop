@@ -213,7 +213,8 @@ pub fn cutter_profile(tool: &CuttingToolSpec) -> Vec<(f64, f64)> {
     let cone = |p: &mut Vec<(f64, f64)>, angle: f64, tip_r: f64| {
         let tip_r = tip_r.clamp(0.0, r);
         let half = (angle * 0.5).to_radians();
-        let ch = ((r - tip_r) / half.tan()).min(h);
+        // Its angle counts, also where the flutes are given a little shorter.
+        let ch = ((r - tip_r) / half.tan()).min(h.max(tool.overall_length));
         if tip_r > 1e-9 {
             p.push((tip_r, 0.0));
         }
@@ -243,6 +244,7 @@ pub fn cutter_profile(tool: &CuttingToolSpec) -> Vec<(f64, f64)> {
         ),
         _ => p.push((r, 0.0)),
     }
+    let h = h.max(p.last().map_or(0.0, |q| q.1));
     p.push((r, h));
     let neck = tool.usable_depth();
     if neck > h + 1e-6 {

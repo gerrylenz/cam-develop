@@ -1156,6 +1156,8 @@ fn tool_sketch_of(state: &AppState) -> crate::ui::tool_sketch::ToolSketch {
         tip_deg: tt.edit_tip,
         helix_deg: tt.edit_helix,
         stickout,
+        engraving: Section::at(tt.edit_kind).is_some_and(|s| s.engraving),
+        tip_dia: tt.edit_tip_dia,
     }
 }
 
