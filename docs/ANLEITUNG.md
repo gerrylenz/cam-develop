@@ -601,7 +601,7 @@ chmod +x cam-develop-x86_64.AppImage
 ```
 
 Eine Installation ist nicht nötig. Die Version steht oben links in der
-Titelleiste, zum Beispiel `0.5.12`.
+Titelleiste, zum Beispiel `0.6.12`.
 
 ---
 
