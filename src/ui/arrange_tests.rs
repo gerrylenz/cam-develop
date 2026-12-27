@@ -753,3 +753,214 @@ fn a_right_click_in_the_view_opens_the_menu_of_the_part() {
         _ => panic!("no question"),
     }
 }
+
+/// The program's frames without its window: the view with the mouse, what
+/// follows it, and the arrangement being written and imported.
+struct View {
+    ctx: egui::Context,
+    s: AppState,
+    path: PathBuf,
+}
+
+impl View {
+    fn new(path: PathBuf) -> Self {
+        let mut v = Self { ctx: egui::Context::default(), s: AppState::default(), path };
+        v.load();
+        v.frame(Vec::new(), false);
+        v.s.viewport.camera.set_standard_view(crate::viewport::navigation::StandardView::Top, 900.0);
+        v.frame(Vec::new(), false);
+        v
+    }
+
+    fn load(&mut self) {
+        let importer = crate::cad::step_importer::StepImporter::new(crate::cad::kernel::OcctKernel::new());
+        let (doc, scene) = importer.import_posed(&self.path, 0.2, None).unwrap();
+        self.s.last_path = Some(self.path.clone());
+        self.s.apply_import(doc, scene, None);
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>, shift: bool) -> egui::Rect {
+        let modifiers = egui::Modifiers { shift, ..Default::default() };
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0)));
+        let (s, mut rect) = (&mut self.s, egui::Rect::NOTHING);
+        s.viewport.part_drag = s.part_drag(false);
+        let _ = self.ctx.run(egui::RawInput { events, screen_rect, modifiers, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let opts = crate::app::application::build_overlay_opts(&s.cam, &s.cam_engine, &s.viewport, &[], None);
+                crate::viewport::viewport::show(ui, &mut s.viewport, &mut s.scene, &mut s.cam_engine, &[], None, opts, &mut None, &eframe::Frame::_new_kittest(), true);
+                rect = s.viewport.response.as_ref().unwrap().rect;
+            });
+        });
+        let by = std::mem::take(&mut s.viewport.pending_move_delta_xy);
+        let dropped = s.viewport.move_end_object.take();
+        s.drag_on_table(by, dropped);
+        s.drag_piece(false);
+        rect
+    }
+
+    /// The part of body `k` dragged by about `by`; how it was shown last.
+    fn drag(&mut self, k: usize, by: DVec2, shift: bool) -> Option<crate::scene::scene::ShownMoved> {
+        let b = self.boxes()[k];
+        // Beside the pocket and the hole.
+        let from = DVec3::new(b.0.x + 4.0, b.0.y + 4.0, b.1.z);
+        let rect = self.frame(Vec::new(), shift);
+        let vp = self.s.viewport.camera.view_proj((rect.width() / rect.height()) as f64);
+        let at = |p: DVec3| crate::viewport::overlays::project(vp, p, rect).unwrap();
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers { shift, ..Default::default() } };
+        self.frame(vec![egui::Event::PointerMoved(at(from))], shift);
+        self.frame(vec![button(at(from), true)], shift);
+        for t in [0.25, 0.5, 1.0] {
+            self.frame(vec![egui::Event::PointerMoved(at(from + (by * t).extend(0.0)))], shift);
+        }
+        let shown = self.s.scene.shown_moved.clone();
+        self.frame(vec![button(at(from + by.extend(0.0)), false)], shift);
+        shown
+    }
+
+    /// Box of every body on the table.
+    fn boxes(&self) -> Vec<(DVec3, DVec3)> {
+        let ids: Vec<_> = self.s.document.as_ref().unwrap().bodies.iter().map(|b| b.id).collect();
+        ids.iter()
+            .map(|id| {
+                let o = self.s.scene.objects.iter().find(|o| o.cad_body_id == Some(*id) && o.kind != crate::scene::object::ObjectKind::Assembly).unwrap();
+                let b = crate::cam::CamSession::union_cad_aabb(&self.s.scene, &[o.id]).unwrap();
+                (b.min, b.max)
+            })
+            .collect()
+    }
+
+    /// Written and imported; false: it ended without.
+    fn finish(&mut self) -> bool {
+        for _ in 0..6_000 {
+            let mut out = None;
+            let s = &mut self.s;
+            let _ = self.ctx.run(Default::default(), |ctx| out = out.take().or(show(ctx, s, false)));
+            if let Some(p) = out {
+                self.path = p;
+                self.load();
+                self.frame(Vec::new(), false);
+                return true;
+            }
+            if !self.s.arrange.busy() {
+                self.frame(Vec::new(), false);
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the worker hangs");
+    }
+
+    fn assert_moved(&self, before: &[(DVec3, DVec3)], moved: &[usize], by: DVec3) {
+        for (k, (a, b)) in before.iter().zip(self.boxes()).enumerate() {
+            let d = if moved.contains(&k) { by } else { DVec3::ZERO };
+            assert!((b.0 - a.0 - d).abs().max_element() < 0.05 && (b.1 - a.1 - d).abs().max_element() < 0.05, "body {k}: {a:?} -> {b:?}, by {d:?}");
+        }
+    }
+}
+
+fn arranged(files: Vec<PathBuf>) -> PathBuf {
+    let ctx = egui::Context::default();
+    let mut w = ArrangeWindow::default();
+    w.read(files, false, &ctx);
+    wait(&mut w);
+    w.start_writing(AREA, &ctx);
+    wait(&mut w).unwrap_or_else(|| panic!("{:?}", w.message))
+}
+
+/// Dragged in the view, only the part grabbed moves; with Shift all of them.
+/// Too close to another part or off the table it goes back; with a stock or a
+/// plan it asks first.
+#[test]
+fn one_part_is_dragged_in_the_view() {
+    use crate::app::state::Question;
+    let dir = tempfile::tempdir().unwrap();
+    let files = two_parts(dir.path());
+    let mut v = View::new(arranged(files.clone()));
+    assert_eq!(v.s.viewport.pieces.len(), 2);
+    let start = v.boxes();
+    let camera = v.s.viewport.camera.eye_in_part();
+
+    let shown = v.drag(1, DVec2::new(45.0, 70.0), false).expect("shown while dragged");
+    assert!(!shown.wrong && shown.by.length() > 50.0, "{shown:?}");
+    // Nothing in the scene moved yet.
+    v.assert_moved(&start, &[], DVec3::ZERO);
+    assert!(v.s.arrange.busy() && v.s.question.is_none() && v.s.scene.shown_moved.is_some());
+    // Meanwhile nothing can be dragged.
+    assert_eq!(v.drag(0, DVec2::new(0.0, 60.0), true), Some(shown.clone()));
+    v.assert_moved(&start, &[], DVec3::ZERO);
+    assert!(v.finish(), "{}", v.s.status);
+    v.assert_moved(&start, &[1], shown.by);
+    assert!(v.s.scene.shown_moved.is_none());
+    assert!((v.s.viewport.camera.eye_in_part() - camera).length() < 1e-9, "the view stays");
+
+    // Onto the other part, and off the table: red, and back.
+    let now = v.boxes();
+    for by in [now[0].0 - now[1].0, DVec3::new(0.0, -5000.0, 0.0)] {
+        let shown = v.drag(1, by.truncate(), false).unwrap();
+        assert!(shown.wrong && !v.s.arrange.busy() && v.s.scene.shown_moved.is_none(), "{shown:?}");
+        v.assert_moved(&now, &[], DVec3::ZERO);
+    }
+
+    // With Shift the whole workpiece, at once.
+    assert_eq!(v.drag(1, DVec2::new(30.0, 20.0), true), None);
+    let all = v.boxes()[0].0 - now[0].0;
+    assert!(all.length() > 20.0 && !v.s.arrange.busy());
+    v.assert_moved(&now, &[0, 1], all);
+
+    // A stock: asked first. No: all stays. Yes: moved, from where all lie now.
+    run(&mut v.s, "stock.from_model");
+    assert!(v.s.cam.stock.is_some());
+    let now = v.boxes();
+    v.s.cam.show_stock = false;
+    v.drag(0, DVec2::new(-60.0, 10.0), false).unwrap();
+    assert!(matches!(&v.s.question, Some(Question::MovePart { bodies, names, .. }) if bodies == &[0] && names == "halter"));
+    assert!(v.s.scene.shown_moved.is_some() && !v.s.arrange.busy());
+    v.s.answer_question(false);
+    v.frame(Vec::new(), false);
+    assert!(v.s.scene.shown_moved.is_none() && !v.s.arrange.busy() && v.s.cam.stock.is_some());
+    v.assert_moved(&now, &[], DVec3::ZERO);
+    let shown = v.drag(0, DVec2::new(-60.0, 10.0), false).unwrap();
+    v.s.answer_question(true);
+    assert!(v.finish(), "{}", v.s.status);
+    assert!(v.s.cam.stock.is_none());
+    // Without the stock they stand on the table itself again.
+    let down = DVec3::Z * (v.boxes()[1].0.z - now[1].0.z);
+    let now: Vec<_> = now.iter().map(|b| (b.0 + down, b.1 + down)).collect();
+    v.assert_moved(&now, &[0], shown.by);
+
+    // A file changed since: said so, nothing moved.
+    let now = v.boxes();
+    std::fs::copy(&files[0], &files[1]).unwrap();
+    let mut fresh = View::new(v.path.clone());
+    let before = fresh.boxes();
+    fresh.drag(0, DVec2::new(-40.0, 0.0), false).unwrap();
+    assert!(!fresh.finish());
+    assert_eq!(fresh.s.error.as_deref(), Some(t!("arrange.move_unknown")));
+    assert!(fresh.s.scene.shown_moved.is_none());
+    fresh.assert_moved(&before, &[], DVec3::ZERO);
+    assert_eq!(now.len(), before.len());
+}
+
+/// The bodies of one file move together, whichever of them is grabbed. Parts
+/// closer together than the minimum distance now set do not stop another one.
+#[test]
+fn bodies_of_one_file_are_dragged_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut files = two_parts(dir.path());
+    let pair = dir.path().join("paar.step");
+    let plate = |x: f64| Shape::box_from_corners(DVec3::new(x, 0.0, 0.0), DVec3::new(x + 30.0, 40.0, 10.0));
+    Shape::write_all_step(&[plate(0.0), plate(45.0)], &pair).unwrap();
+    files.push(pair);
+    let ctx = egui::Context::default();
+    let mut w = ArrangeWindow { gap: 5.0, ..Default::default() };
+    w.read(files, false, &ctx);
+    wait(&mut w);
+    w.start_writing(AREA, &ctx);
+    let mut v = View::new(wait(&mut w).unwrap_or_else(|| panic!("{:?}", w.message)));
+    assert_eq!(v.s.viewport.pieces.iter().map(|p| (p.bodies.clone(), p.objects.len())).collect::<Vec<_>>(), [(0..1, 1), (1..2, 1), (2..4, 2)]);
+    let start = v.boxes();
+    let shown = v.drag(3, DVec2::new(40.0, 90.0), false).unwrap();
+    assert!(!shown.wrong && shown.objects.len() == 2, "{shown:?} {}", v.s.status);
+    assert!(v.finish(), "{} {:?}", v.s.status, v.s.error);
+    v.assert_moved(&start, &[2, 3], shown.by);
+}

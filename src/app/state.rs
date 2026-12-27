@@ -114,6 +114,8 @@ pub enum Question {
     AddParts { files: Vec<PathBuf> },
     /// Parts taken off the table, the others stay: their bodies in the file.
     DropParts { model: PathBuf, bodies: Vec<usize>, names: String },
+    /// One part moved on the table with the mouse, the others stay.
+    MovePart { model: PathBuf, bodies: Vec<usize>, names: String, by: glam::DVec2 },
 }
 
 /// Shared application state owned by the UI thread.
@@ -944,6 +946,7 @@ impl AppState {
                             if let Some(placed) = self.place_model_on_table() {
                                 out.push_str(&format!(" · {placed}"));
                             }
+                            self.lay_as_moved();
                         }
                     }
                     self.meshes_dirty = true;
@@ -954,6 +957,7 @@ impl AppState {
                 }
             }
         }
+        self.find_pieces();
         // Re-posed part (clamped, laid down, turned): its stock again, now
         // that the part sits where it goes.
         if let Some(origin) = self.pending_restock.take() {
@@ -1326,6 +1330,13 @@ impl AppState {
                     self.arrange.drop_bodies(bodies, model);
                 } else {
                     self.status = t!("arrange.drop_aborted").into();
+                }
+            }
+            Some(Question::MovePart { model, bodies, by, .. }) => {
+                if yes {
+                    self.arrange.move_bodies(bodies, model, by);
+                } else {
+                    self.status = t!("arrange.move_aborted").into();
                 }
             }
             Some(Question::AddParts { files }) => {

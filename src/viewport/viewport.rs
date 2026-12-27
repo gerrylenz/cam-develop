@@ -33,6 +33,11 @@ pub struct Viewport {
     pub move_end_object: Option<CadObjectId>,
     /// XY delta this frame; session WCS + Rohteil follow in `application` after overlays drop.
     pub pending_move_delta_xy: DVec2,
+    /// The parts of an arrangement (fewer than two: none), what a drag on one
+    /// moves (set by the application each frame), and the one being dragged.
+    pub pieces: Vec<crate::app::part_move::TablePiece>,
+    pub part_drag: crate::app::part_move::PartDrag,
+    pub piece_drag: Option<crate::app::part_move::PieceDrag>,
     /// A click on a Rohteil node (Vorbereiten): put the WCS there.
     pub pending_wcs_node: Option<DVec3>,
     /// Chain under the pointer (an outline edge): drawn as a preview.
@@ -200,6 +205,9 @@ impl Default for Viewport {
             last_face_pick_additive: false,
             move_end_object: None,
             pending_move_delta_xy: DVec2::ZERO,
+            pieces: Vec::new(),
+            part_drag: Default::default(),
+            piece_drag: None,
             pending_wcs_node: None,
             hover_chain: None,
             hover_face: None,
@@ -514,6 +522,7 @@ pub fn show(
                     }
                 }
             }
+            use crate::app::part_move::{PartDrag, PieceDrag};
             let table_z = table_top_z(scene);
             if let Some((a, _)) = viewport.box_drag {
                 if let Some(pos) = response.interact_pointer_pos() {
@@ -522,16 +531,22 @@ pub fn show(
             } else if let Some(pos) = response.interact_pointer_pos() {
                 let ray = make_ray(pos);
                 let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
-                if viewport.orbit.drag != DragMode::MoveOnTable {
-                    if let Some(hit) = pick_scene(scene, ray, &world_of) {
+                if viewport.orbit.drag != DragMode::MoveOnTable && viewport.part_drag != PartDrag::Nothing {
+                    // What lay under the pointer when the button went down.
+                    let start = ui.input(|i| i.pointer.press_origin()).map_or(ray, make_ray);
+                    if let Some(hit) = pick_scene(scene, start, &world_of) {
                         if scene
                             .get(hit.object_id)
                             .is_some_and(|o| o.kind.movable_on_table())
                         {
-                            if let Some(plane_hit) = ray_hit_z_plane(ray, table_z) {
+                            if let Some(plane_hit) = ray_hit_z_plane(start, table_z) {
                                 scene.set_selection(Some(hit.object_id));
                                 selection_changed = true;
-                                viewport.orbit.begin_table_move(hit.object_id, plane_hit);
+                                // One of several parts by itself; with Shift all of them.
+                                let single = viewport.part_drag == PartDrag::Piece && !ui.input(|i| i.modifiers.shift);
+                                let piece = viewport.pieces.iter().position(|p| single && p.objects.contains(&hit.object_id));
+                                viewport.piece_drag = piece.map(|piece| PieceDrag { piece, by: DVec2::ZERO, dropped: false });
+                                viewport.orbit.begin_table_move(hit.object_id, plane_hit, piece);
                             }
                         }
                     }
@@ -540,18 +555,16 @@ pub fn show(
                     if let Some(plane_hit) = ray_hit_z_plane(ray, table_z) {
                         if let Some(mv) = viewport.orbit.table_move {
                             let delta = plane_hit - mv.last_hit;
-                            translate_object_xy(
-                                scene,
-                                cam_engine,
-                                viewport,
-                                mv.object_id,
-                                delta.x,
-                                delta.y,
-                            );
+                            if mv.piece.is_none() {
+                                translate_object_xy(scene, cam_engine, viewport, mv.object_id, delta.x, delta.y);
+                            } else if let Some(d) = &mut viewport.piece_drag {
+                                d.by += delta.truncate();
+                            }
                             viewport.orbit.table_move =
                                 Some(crate::viewport::orbit::TableMoveDrag {
                                     object_id: mv.object_id,
                                     last_hit: plane_hit,
+                                    piece: mv.piece,
                                 });
                         }
                     }
@@ -570,7 +583,10 @@ pub fn show(
                 }
             }
             if viewport.orbit.drag == DragMode::MoveOnTable {
-                viewport.move_end_object = viewport.orbit.table_move.map(|m| m.object_id);
+                viewport.move_end_object = viewport.orbit.table_move.filter(|m| m.piece.is_none()).map(|m| m.object_id);
+                if let Some(d) = &mut viewport.piece_drag {
+                    d.dropped = true;
+                }
             }
             viewport.orbit.end();
         }

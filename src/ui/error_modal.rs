@@ -203,6 +203,7 @@ pub fn show_question(ctx: &egui::Context, state: &mut AppState) {
         Some(Question::StepChanged { .. }) => (t!("project.step_changed_title"), t!("project.step_changed_question").into(), t!("project.step_changed_yes")),
         Some(Question::AddParts { .. }) => (t!("arrange.add_title"), t!("arrange.add_question").into(), t!("arrange.add_yes")),
         Some(Question::DropParts { names, .. }) => (t!("arrange.drop_title"), t!("arrange.drop_question", names = names).into(), t!("arrange.drop_yes")),
+        Some(Question::MovePart { names, .. }) => (t!("arrange.move_title"), t!("arrange.move_question", names = names).into(), t!("arrange.move_yes")),
         None => return,
     };
     let mut answer = None;

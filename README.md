@@ -768,7 +768,8 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 | mouse wheel | zoom towards the mouse pointer |
 | click | select face/feature; Ctrl or Shift extends the selection |
 | click on an edge | select an edge chain (with Alt single edges, for chamfers) |
-| left-drag on the part | move the workpiece on the table |
+| left-drag on the part | move the workpiece on the table; of several arranged parts only the one grabbed |
+| Shift + left-drag on the part | move all parts together |
 | left-drag beside the part | draw a frame and mark features; Ctrl or Shift extends the selection |
 | click / drag on the chuck | turn the rotary axis (see Simulation) |
 

@@ -33,6 +33,14 @@ impl std::fmt::Display for SceneError {
 
 impl std::error::Error for SceneError {}
 
+/// Objects drawn `by` [mm] beside their place; red where they must not lie.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownMoved {
+    pub objects: Vec<CadObjectId>,
+    pub by: glam::DVec3,
+    pub wrong: bool,
+}
+
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Scene {
     pub objects: Vec<SceneObject>,
@@ -60,6 +68,10 @@ pub struct Scene {
     /// chain preview). Display only, not saved.
     #[serde(skip)]
     pub hover_faces: Vec<crate::scene::object_id::FaceId>,
+    /// Objects drawn beside their place (a part being dragged). Display
+    /// only, not saved.
+    #[serde(skip)]
+    pub shown_moved: Option<ShownMoved>,
     pub selection: Vec<CadObjectId>,
     pub root_ids: Vec<CadObjectId>,
 }
@@ -362,6 +374,15 @@ impl Scene {
 
     pub fn world_matrix(&self, id: CadObjectId) -> Option<DMat4> {
         self.world_transform(id).map(|t| t.matrix())
+    }
+
+    /// Where the object is drawn ([`Self::shown_moved`]).
+    pub fn shown_matrix(&self, id: CadObjectId) -> DMat4 {
+        let world = self.world_matrix(id).unwrap_or(DMat4::IDENTITY);
+        match &self.shown_moved {
+            Some(m) if m.objects.contains(&id) => DMat4::from_translation(m.by) * world,
+            _ => world,
+        }
     }
 
     pub fn selected_object(&self) -> Option<&SceneObject> {

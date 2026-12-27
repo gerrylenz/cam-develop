@@ -62,6 +62,22 @@ enum Job {
     Write(Receiver<Result<PathBuf, String>>),
 }
 
+/// What goes on by itself, for its messages.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Doing {
+    #[default]
+    Add,
+    Remove,
+    Move,
+}
+
+/// Bodies of the model at this path to take away, or to move.
+struct Change {
+    model: PathBuf,
+    bodies: Vec<usize>,
+    by: Option<DVec2>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
     /// From the pointer to the middle of the piece.
@@ -96,8 +112,14 @@ pub struct ArrangeWindow {
     /// Files to put beside the model, and whether that is under way.
     add: Vec<PathBuf>,
     adding: bool,
-    /// Bodies of the model at this path to take away, the same way.
-    drop: Option<(PathBuf, Vec<usize>)>,
+    /// Parts to take away or to move, the same way.
+    change: Option<Change>,
+    doing: Doing,
+    /// Where a body of the file just written lies on the table (its lower
+    /// left corner): one part was moved, the others stay in their places.
+    pub lies: Option<(PathBuf, usize, DVec2)>,
+    /// First body of the part being moved, and how far.
+    moved: Option<(usize, DVec2)>,
     /// The arrangement written last that no saved project needs: the next
     /// one takes its place.
     pub own: Option<PathBuf>,
@@ -125,7 +147,10 @@ impl Default for ArrangeWindow {
             stale: false,
             add: Vec::new(),
             adding: false,
-            drop: None,
+            change: None,
+            doing: Doing::Add,
+            lies: None,
+            moved: None,
             own: None,
             roles: None,
         }
@@ -248,8 +273,12 @@ impl ArrangeWindow {
     }
 
     /// Room a piece needs: other pieces' outlines at least so far away.
-    fn clear(&self) -> f64 {
+    pub(crate) fn clear(&self) -> f64 {
         self.gap + 2.0 * HULL_SLACK_MM
+    }
+
+    pub(crate) fn gap(&self) -> f64 {
+        self.gap
     }
 
     /// Distance new places keep: raw blocks of their own stand free as well.
@@ -366,14 +395,18 @@ impl ArrangeWindow {
             self.pieces.push(Piece { row, angle_deg: turned(p.angle_deg), middle, was: Some(first) });
             first += self.rows[row].part.bodies;
         }
-        // Moved together onto the area, where they do not lie on it.
+        self.onto_area(area);
+        self.loaded = self.pieces.clone();
+        self.known = first;
+    }
+
+    /// All moved together onto the area, where they do not lie on it.
+    fn onto_area(&mut self, area: DVec2) {
         let (lo, hi) = bounds(self.pieces.iter().flat_map(|p| self.hull(p)));
         let by = (DVec2::splat(HULL_SLACK_MM) - lo).max(DVec2::ZERO) - (hi - (area - DVec2::splat(HULL_SLACK_MM))).max(DVec2::ZERO);
         for p in &mut self.pieces {
             p.middle += by;
         }
-        self.loaded = self.pieces.clone();
-        self.known = first;
     }
 
     /// Reads what lies on the table; the pieces there were are gone.
@@ -392,7 +425,7 @@ impl ArrangeWindow {
     /// they only come into its list.
     pub fn add_files(&mut self, files: Vec<PathBuf>) {
         self.add.extend(files);
-        self.adding = !self.open;
+        (self.adding, self.doing) = (!self.open, Doing::Add);
         // Moved about in the window but not loaded: what lies on the table counts.
         self.stale |= self.adding && self.model.is_some() && self.pieces != self.loaded;
     }
@@ -400,9 +433,35 @@ impl ArrangeWindow {
     /// Takes the parts with these bodies (by their place in the file) off the
     /// table and loads what is left.
     pub fn drop_bodies(&mut self, bodies: Vec<usize>, model: PathBuf) {
-        self.drop = Some((model, bodies));
+        self.start_change(Change { model, bodies, by: None }, Doing::Remove);
+    }
+
+    /// Moves the part with these bodies by `by` [mm]; the others stay.
+    pub fn move_bodies(&mut self, bodies: Vec<usize>, model: PathBuf, by: DVec2) {
+        self.start_change(Change { model, bodies, by: Some(by) }, Doing::Move);
+    }
+
+    fn start_change(&mut self, change: Change, doing: Doing) {
+        (self.change, self.doing) = (Some(change), doing);
         (self.open, self.adding) = (false, true);
         self.stale |= self.model.is_some() && self.pieces != self.loaded;
+    }
+
+    /// The piece of exactly these bodies lies `by` further on. Refused where
+    /// that brings it, or another one, into conflict; what was too close to
+    /// each other before may stay so.
+    fn shift(&mut self, bodies: &[usize], by: DVec2, area: DVec2) -> Result<(), String> {
+        let of = |p: &Piece| p.was.map_or(0..0, |w| w..w + self.rows[p.row].part.bodies);
+        // The files changed since: read as one part.
+        let i = self.pieces.iter().position(|p| of(p).eq(bodies.iter().copied())).ok_or_else(|| t!("arrange.move_unknown").to_string())?;
+        let before = self.in_conflict(area);
+        self.pieces[i].middle += by;
+        self.onto_area(area);
+        let after = self.in_conflict(area);
+        if after[i] || after.iter().zip(&before).any(|(a, b)| *a && !*b) {
+            return Err(t!("arrange.move_wrong", gap = crate::i18n::units::shown(format!("{:.1} mm", self.gap))));
+        }
+        Ok(())
     }
 
     /// The pieces with these bodies go. A piece of several bodies only whole.
@@ -440,14 +499,24 @@ impl ArrangeWindow {
         } else if self.adding && self.message.is_some() {
             (self.adding, self.stale) = (false, true);
             self.add.clear();
-            self.drop = None;
+            self.change = None;
             return Err(self.message.take().unwrap_or_default());
-        } else if let Some((path, bodies)) = self.drop.take() {
+        } else if let Some(c) = self.change.take() {
             // Another model by now: its bodies are others.
-            let same = self.model.as_ref().is_some_and(|m| m.0 == path);
-            if let Err(e) = if same { self.take_away(&bodies) } else { Err(t!("arrange.other_model").into()) } {
+            let done = if self.model.as_ref().is_none_or(|m| m.0 != c.model) {
+                Err(t!("arrange.other_model").into())
+            } else if let Some(by) = c.by {
+                self.shift(&c.bodies, by, area)
+            } else {
+                self.take_away(&c.bodies)
+            };
+            if let Err(e) = done {
                 (self.adding, self.stale) = (false, true);
                 return Err(e);
+            }
+            if let Some(by) = c.by {
+                self.moved = c.bodies.first().map(|b| (*b, by));
+                self.write(ctx);
             }
         } else if !self.add.is_empty() {
             let files = std::mem::take(&mut self.add);
@@ -494,6 +563,10 @@ impl ArrangeWindow {
         if self.job.is_some() || self.pieces.is_empty() || self.in_conflict(area).contains(&true) {
             return;
         }
+        self.write(ctx);
+    }
+
+    fn write(&mut self, ctx: &egui::Context) {
         let pieces = self.placed();
         // Only the one loaded: another may be needed yet.
         let instead = self.own.clone().filter(|o| self.model.as_ref().is_some_and(|m| m.0 == *o));
@@ -638,20 +711,25 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             state.status = t!("arrange.other_model").into();
             return None;
         }
+        // Not into the middle of the table again.
+        let lies = state.arrange.moved.take().and_then(|(body, by)| Some((path.clone(), body, state.body_corner(body)? + by)));
+        state.arrange.lies = lies;
         let before: Vec<BodyRole> = state.body_role_records().iter().map(|r| r.role).collect();
         state.arrange.take_written(&path, &before);
         state.arrange.open = false;
         return Some(path);
     }
     if !importing {
-        let removing = state.arrange.drop.is_some();
-        if removing {
-            state.status = t!("arrange.removing").into();
-        } else if state.arrange.adding {
-            state.status = t!("arrange.adding").into();
+        let (doing, title) = match state.arrange.doing {
+            Doing::Add => (t!("arrange.adding"), t!("arrange.not_added_title")),
+            Doing::Remove => (t!("arrange.removing"), t!("arrange.not_removed_title")),
+            Doing::Move => (t!("arrange.moving"), t!("arrange.not_moved_title")),
+        };
+        if state.arrange.adding {
+            state.status = doing.into();
         }
         if let Err(e) = state.arrange.go_on(model, area, ctx) {
-            let title = if removing { t!("arrange.not_removed_title") } else { t!("arrange.not_added_title") };
+            state.arrange.moved = None;
             state.status = format!("{title}: {e}");
             state.error_title = Some(title.into());
             state.error = Some(e);

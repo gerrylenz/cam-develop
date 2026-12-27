@@ -750,7 +750,8 @@ speichert es beim Beenden.
 | Mausrad | zum Mauszeiger hin zoomen |
 | Klick auf eine Fläche | Fläche oder Feature wählen |
 | Strg oder Shift beim Klick | Auswahl erweitern |
-| linke Taste am Teil ziehen | Teil auf dem Tisch verschieben |
+| linke Taste am Teil ziehen | Teil auf dem Tisch verschieben; liegen mehrere Teile da, nur das angefasste |
+| Shift und linke Taste am Teil ziehen | alle Teile gemeinsam verschieben |
 | linke Taste neben dem Teil ziehen | Rahmen aufziehen und Features markieren |
 
 ### 5.3 Nützliche Tasten
@@ -911,7 +912,15 @@ mit der rechten Maustaste auf das Teil und wähle **Dieses Teil entfernen…**. 
 liegen; Rohteil und Plan legst du danach neu an. **Alle Teile löschen…**
 entfernt das ganze Modell.
 
-**Teile verschieben, drehen oder mehr Stücke einstellen:**
+**Ein Teil verschieben:** Ziehe es in der Ansicht mit der linken Maustaste an
+seinen neuen Platz. Die anderen bleiben liegen; Körper aus derselben Datei
+bewegen sich zusammen. Wird das Teil rot, liegt es zu nah an einem anderen
+oder nicht auf dem Tisch, und beim Loslassen springt es zurück. Gibt es schon
+Rohteil oder Plan, fragt das Programm vorher, denn beide sind danach neu
+anzulegen. Mit gedrückter Umschalttaste bewegst du alle Teile gemeinsam; dabei
+bleiben Rohteil und Plan erhalten.
+
+**Teile genau anordnen, drehen oder mehr Stücke einstellen:**
 
 1. Wähle den Reiter **VORBEREITEN** und klicke in der Gruppe „Lage“ auf
    **Anordnen**.

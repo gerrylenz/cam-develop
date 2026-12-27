@@ -111,6 +111,35 @@ pub fn record_of(step: &Path) -> Option<Record> {
     None
 }
 
+/// The bodies of each piece of an arrangement, by their place in the file;
+/// empty for every other file, one laid on another side since, and where the
+/// names do not tell the pieces apart.
+pub fn bodies_of_pieces(step: &Path, pose: DMat4) -> Vec<std::ops::Range<usize>> {
+    let Some(r) = record_of(step).filter(|_| about_z(DQuat::from_mat4(&pose).normalize()).is_some()) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut at = 0;
+    for i in 0..r.pieces.len() {
+        let name = piece_name(&r.pieces, i);
+        let inner = format!("{name} / ");
+        let left = &r.bodies[at..];
+        let n = if left.first().is_some_and(|b| b.name == name) { 1 } else { left.iter().take_while(|b| b.name.starts_with(&inner)).count() };
+        if n == 0 {
+            return Vec::new();
+        }
+        out.push(at..at + n);
+        at += n;
+    }
+    if at == r.bodies.len() { out } else { Vec::new() }
+}
+
+/// The name of a piece; pieces of one file are numbered.
+fn piece_name(pieces: &[PartAt], i: usize) -> String {
+    let file = &pieces[i].file;
+    let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let same = |q: &&PartAt| q.file == *file;
+    if pieces.iter().filter(same).count() > 1 { format!("{stem} ({})", pieces[..=i].iter().filter(same).count()) } else { stem }
+}
+
 fn fingerprint(file: &Path) -> Result<String, String> {
     Ok(blake3::hash(&std::fs::read(file).map_err(|e| e.to_string())?).to_hex().to_string())
 }
@@ -194,10 +223,7 @@ fn write_step(pieces: &[PartAt], out: &Path) -> Result<(), String> {
         let s = &read[&key(p)];
         let angle = p.angle_deg.to_radians();
         let to = DVec3::new(p.at[0], p.at[1], -s.z);
-        // Pieces of one file are numbered.
-        let stem = p.file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let same = |q: &&PartAt| q.file == p.file;
-        let name = if pieces.iter().filter(same).count() > 1 { format!("{stem} ({})", pieces[..=i].iter().filter(same).count()) } else { stem };
+        let name = piece_name(pieces, i);
         for (k, b) in s.bodies.iter().enumerate() {
             let b = b.rotated(DVec3::Z, angle).translated(to);
             boxes.push(boxed(&b)?);

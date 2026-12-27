@@ -482,7 +482,7 @@ fn r_add_parts(state: &mut AppState, ctx: &mut CommandCtx) {
         ctx.requests.push(UiRequest::OpenStep(files.remove(0)));
         return;
     }
-    let made = !state.cam_engine.operations.is_empty() || state.cam.stock.is_some() || !state.clampings.is_empty();
+    let made = state.something_made();
     // The open window only lists them: nothing goes yet.
     let answer = if made && !state.arrange.open { ctx.dialogs.confirm(t!("arrange.add_question")) } else { Answer::Yes };
     match answer {

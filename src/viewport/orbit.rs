@@ -17,6 +17,8 @@ pub struct TableMoveDrag {
     pub object_id: CadObjectId,
     /// Last ray∩table hit (world XY at table top Z).
     pub last_hit: DVec3,
+    /// Only this piece of the arrangement ([`crate::app::part_move`]).
+    pub piece: Option<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -36,11 +38,12 @@ impl OrbitController {
         self.table_move = None;
     }
 
-    pub fn begin_table_move(&mut self, object_id: CadObjectId, hit: DVec3) {
+    pub fn begin_table_move(&mut self, object_id: CadObjectId, hit: DVec3, piece: Option<usize>) {
         self.drag = DragMode::MoveOnTable;
         self.table_move = Some(TableMoveDrag {
             object_id,
             last_hit: hit,
+            piece,
         });
     }
 

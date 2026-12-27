@@ -880,7 +880,7 @@ impl CadGpuRenderer {
             let Some(mesh_id) = obj.mesh_id else {
                 continue;
             };
-            let mut model = scene.world_matrix(obj.id).unwrap_or(DMat4::IDENTITY);
+            let mut model = scene.shown_matrix(obj.id);
             if matches!(obj.kind, ObjectKind::MachineTable) {
                 model = fixed_inv * model;
             } else if matches!(obj.kind, ObjectKind::MachineComponent) {
@@ -890,7 +890,10 @@ impl CadGpuRenderer {
                 // its tip (part frame) but stands vertical on the machine.
                 model = camera.spindle_model(model);
             }
-            let (albedo, metallic, roughness) = if obj.selected {
+            let wrong = scene.shown_moved.as_ref().is_some_and(|m| m.wrong && m.objects.contains(&obj.id));
+            let (albedo, metallic, roughness) = if wrong {
+                ([0.9, 0.12, 0.1, 1.0], 0.1, 0.45)
+            } else if obj.selected {
                 ([0.95, 0.75, 0.2, 1.0], 0.15, 0.35)
             } else if let Some(m) = scene.material_of(obj.id) {
                 (m.albedo, m.metallic, m.roughness)
@@ -931,7 +934,7 @@ impl CadGpuRenderer {
                 }) else {
                     continue;
                 };
-                let model = scene.world_matrix(obj.id).unwrap_or(DMat4::IDENTITY);
+                let model = scene.shown_matrix(obj.id);
                 draws.push((
                     *mesh_id,
                     model,

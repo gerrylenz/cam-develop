@@ -1789,7 +1789,10 @@ impl CamApplication {
                 // A fresh import (not a re-pose: those carry their note).
                 let fresh = note.is_none();
                 let msg = self.state.apply_import(document, scene, pose);
-                self.state.viewport.fit_scene(&self.state.scene);
+                // One part moved with the mouse: the view stays as it is.
+                if !self.state.viewport.fitted_once {
+                    self.state.viewport.fit_scene(&self.state.scene);
+                }
                 self.state.status = match note {
                     Some(n) => format!("{n} · {msg}"),
                     None => format!("{} · {msg}", self.state.status),
@@ -2591,6 +2594,7 @@ impl CamApplication {
                     && crate::app::sim_machine_pose::view_axis(&self.state).is_some())
                 .then(|| self.state.cam.chuck_object_id())
                 .flatten();
+                self.state.viewport.part_drag = self.state.part_drag(self.importing || self.pending_open.is_some());
                 let changed = viewport::viewport::show(
                     &mut viewport_ui,
                     &mut self.state.viewport,
@@ -2685,6 +2689,8 @@ impl CamApplication {
                 };
             }
         }
+        // Last: its message counts, not the selection's.
+        self.state.drag_piece(self.importing || self.pending_open.is_some());
     }
 
     /// Title bar, ribbon, side cards, process bar, status bar and windows.
@@ -2787,7 +2793,7 @@ impl CamApplication {
 }
 
 /// Viewport overlay switches and data for one frame (moved unchanged from `update`).
-fn build_overlay_opts<'a>(
+pub(crate) fn build_overlay_opts<'a>(
     cam: &'a crate::cam::CamSession,
     engine: &crate::cam::CamEngine,
     vp: &crate::viewport::Viewport,
