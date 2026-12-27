@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Build numbers against the published releases; sourced by build-appimage.sh,
+# Build numbers against the published releases; sourced by build.sh, build-appimage.sh,
 # build-windows-zip.sh and release.sh.
 #
 # Every machine counts its builds itself. The update search compares version

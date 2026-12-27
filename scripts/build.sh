@@ -14,9 +14,14 @@ cd "$ROOT"
 
 # Build number (local cache only — never the NFS source tree): counts up with
 # every build and starts again at 0 when major.minor in Cargo.toml changes
-# (0.3.x → 0.4.0). build.rs counts the same way.
+# (0.3.x → 0.4.0). build.rs counts the same way. First it moves up to
+# the highest release published on GitHub, or a newer build would look older to
+# the update search; offline it only warns.
 BUILD_COUNTER_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cam-develop"
 mkdir -p "$BUILD_COUNTER_DIR"
+# shellcheck source=release-number.sh
+source "$SCRIPT_DIR/release-number.sh"
+raise_build_number "$ROOT" "$BUILD_COUNTER_DIR"
 BUILD_COUNTER_FILE="$BUILD_COUNTER_DIR/build_number"
 BUILD_STAMP_FILE="$BUILD_COUNTER_DIR/build_number.stamp"
 BUILD_SERIES_FILE="$BUILD_COUNTER_DIR/build_number.series"
