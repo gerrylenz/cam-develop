@@ -208,9 +208,9 @@ This page lists every limitation the code shows.
   - rest finishing: the auto plan adds it by the shape of the surface; ridges
     between the rows before (up to 0.3 mm) are no rest. On walls steeper than
     about 80° no rest is calculated
-  - on reliefs a ball mill comes down to the model to hundredths of a
-    millimetre; beside steep walls and in rows on STEP surfaces the path stays
-    0.03 to 0.1 mm higher, and so it does with end mills, bull nose mills and
+  - on reliefs and STEP surfaces a ball mill comes down to the model to a few
+    hundredths of a millimetre; beside steep walls the path stays 0.03 to
+    0.1 mm higher, and so it does with end mills, bull nose mills and
     engraving points
   - direction of the rows: an angle other than 0° or the pass across them runs
     rows instead of Z levels on a STEP surface; the auto plan always runs the

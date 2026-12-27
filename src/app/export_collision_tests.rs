@@ -4963,6 +4963,44 @@ fn the_pencil_tile_follows_the_valley() {
     assert_eq!(s.cam_engine.operations.iter().filter(|o| o.kind == OperationKind::ThreeDFinishing).count(), 3);
 }
 
+/// Every 3D finishing of [`wavy_block`] against the surface's own formula,
+/// not its triangles: neither at a point nor between two does the ball go
+/// into it, and it comes down to hundredths.
+fn balls_come_down_to_the_wavy_surface(s: &AppState) {
+    let top = (-300..=300).map(|i| wavy_height(0.1 * i as f64)).fold(f64::NEG_INFINITY, f64::max);
+    for op in s.cam_engine.operations.iter().filter(|o| o.kind == OperationKind::ThreeDFinishing) {
+        let r = 0.5 * s.cam.tools[&op.tool_id.unwrap()].diameter;
+        let b = s.cam_engine.feature(op.feature_id).unwrap().bounds.unwrap();
+        let (x0, z0) = (0.5 * (b.min.x + b.max.x), b.max.z - top);
+        // (Beside the block, over its front and back edge, the ball may roll
+        // down: the formula knows no end there.)
+        let above = |p: glam::DVec3| {
+            if p.y < b.min.y || p.y > b.max.y {
+                return None;
+            }
+            let on = (-200..=200)
+                .map(|i| r * i as f64 / 200.0)
+                .filter(|e| (p.x + e - x0).abs() <= 30.0)
+                .map(|e| wavy_height(p.x + e - x0) + (r * r - e * e).max(0.0).sqrt() - r)
+                .fold(f64::NEG_INFINITY, f64::max);
+            Some(p.z - z0 - on)
+        };
+        let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap()];
+        let cut: Vec<_> = tp.points.windows(2).filter(|w| w[1].role == crate::cam::toolpath::MoveRole::Cut).map(|w| (w[0].position, w[1].position)).collect();
+        let few = (cut.len() / 4000).max(1);
+        let (mut low, mut at) = (f64::INFINITY, Vec::new());
+        for (a, b) in cut.iter().step_by(few) {
+            let n = (a.distance(*b) / 0.1).ceil().clamp(1.0, 40.0) as usize;
+            low = (0..=n).filter_map(|k| above(a.lerp(*b, k as f64 / n as f64))).fold(low, f64::min);
+            at.extend(above(*b));
+        }
+        at.sort_by(f64::total_cmp);
+        let part = |q: f64| at[(q * (at.len() - 1) as f64) as usize];
+        eprintln!("{} Ø{}: {} cuts, lowest {low:.4}, a quarter {:.4}, half {:.4}", op.name, 2.0 * r, cut.len(), part(0.25), part(0.5));
+        assert!(low > -1e-3 && part(0.5) < 0.03, "{}: {low} · {}", op.name, part(0.5));
+    }
+}
+
 /// The rows of a STEP surface at an angle, then across: over its triangles.
 #[test]
 fn rows_at_an_angle_on_a_step_surface() {
@@ -4975,6 +5013,7 @@ fn rows_at_an_angle_on_a_step_surface() {
     }
     let op = s.cam_engine.operation(id).unwrap();
     assert!(op.toolpath_id.is_some() && op.strategy_notes.iter().any(|n| n.contains("45° zu X, danach noch einmal quer")), "{:?}", op.strategy_notes);
+    balls_come_down_to_the_wavy_surface(&s);
     assert!(dir.path().join("wavy.nc").is_file(), "{}", s.status);
 }
 

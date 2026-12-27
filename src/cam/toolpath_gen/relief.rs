@@ -465,15 +465,18 @@ fn finish_rows(
     };
     // The map finds rows and edges; how low a ball goes on them is reckoned
     // on the triangles themselves. (The points left out of a straight
-    // stretch may lie this far above it.)
+    // stretch may lie this far above it.) The triangles of a STEP surface
+    // are chords of it: a ball larger by their error, so that it stays off
+    // the surface itself. A relief is its mesh.
+    let chord = if region.is_some() { crate::geometry::tolerances::CALC_DEFLECTION_MM } else { 0.0 };
     let ball = match cutter {
-        Cutter::Round { r, rc } if r == rc && region.is_none() => BallDrop::new(&local).map(|d| (d, r)),
+        Cutter::Round { r, rc } if r == rc => BallDrop::new(&local).map(|d| (d, r + chord)),
         _ => None,
     };
     let exact = |x: f64, y: f64| {
         let (ball, r) = ball.as_ref()?;
         let near = map.drop_contact(x, y, &cutter)?.1;
-        let z = ball.tip(glam::DVec2::new(x, y), *r, near)? + SIMPLIFY_MM;
+        let z = ball.tip(glam::DVec2::new(x, y), *r, near)? + chord + SIMPLIFY_MM;
         Some(z.max(if map.height(x, y).is_some() { floor } else { ground }) + allow)
     };
     // Turned rows end at the relief's own box, as those along it do.
