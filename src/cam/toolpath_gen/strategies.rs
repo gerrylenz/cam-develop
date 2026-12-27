@@ -6,6 +6,7 @@ use super::keepout::{
     KeepOut, clip_hline_around_keepouts, clip_vline_around_keepouts, inside_keepout, keepouts_xy,
     segment_hits_keepout,
 };
+use super::detour::{Boxed, push_out_of_keepouts};
 use super::links::PocketLinker;
 use super::poly_offset::{
     offset_closed_xy, offset_closed_xy_inward_multi, offset_closed_xy_multi,
@@ -3052,6 +3053,7 @@ fn stepped_helix_down(
     to_z: f64,
     keepouts: &[KeepOut],
 ) {
+    let keepouts = &Boxed::new(keepouts);
     let per_turn = super::circle_steps(hr, 2.0 * PI, 24);
     let slope = b.slope_or(super::links::RAMP_SLOPE);
     // M81: the guard judges a helix by the accepted criteria (ramping angle,
@@ -3065,7 +3067,7 @@ fn stepped_helix_down(
     // points lie closer together there, and a descent by angle became steeper
     // than the tool's ramping angle (a slanted face turned on the table).
     // Then the way travelled after each point of a turn [mm].
-    let pushed: Vec<(f64, f64)> = (0..=per_turn).map(|i| push_out_of_keepouts(on_circle(i), keepouts)).collect();
+    let pushed: Vec<(f64, f64)> = (0..=per_turn).map(|i| keepouts.push_out(on_circle(i))).collect();
     let moved = pushed.iter().enumerate().any(|(i, p)| (p.0 - on_circle(i).0).plane_len(p.1 - on_circle(i).1) > 1e-9);
     let squeezed: Option<Vec<f64>> = moved
         .then(|| {
@@ -3096,19 +3098,19 @@ fn stepped_helix_down(
             for n in 0..turns as usize {
                 for (i, w) in way.iter().enumerate() {
                     let gone = (n as f64 + w / turn) / turns;
-                    feed_outside_keepouts_z(b, on_circle(i + 1), h - drop * gone, keepouts);
+                    feed_outside(b, on_circle(i + 1), h - drop * gone, keepouts);
                 }
             }
         } else {
             let steps = by_angle as usize;
             for i in 1..=steps {
-                feed_outside_keepouts_z(b, on_circle(i), h - drop * (i as f64 / steps as f64), keepouts);
+                feed_outside(b, on_circle(i), h - drop * (i as f64 / steps as f64), keepouts);
             }
         }
         // Flat full turn at this depth.
         for i in 1..=per_turn {
             let ang = 2.0 * PI * i as f64 / per_turn as f64;
-            feed_outside_keepouts_z(b, (c.0 + hr * ang.cos(), c.1 + hr * ang.sin()), next, keepouts);
+            feed_outside(b, (c.0 + hr * ang.cos(), c.1 + hr * ang.sin()), next, keepouts);
         }
         h = next;
     }
@@ -3142,151 +3144,27 @@ fn ramp_walk(q: &[(f64, f64)], need: f64) -> Vec<usize> {
     walk
 }
 
-/// M68 — move a tool-centre point that lies inside a keep-out onto its
-/// boundary (+0.02 mm outwards). Only ever increases the distance to the part.
-fn push_out_of_keepouts(mut p: (f64, f64), keepouts: &[KeepOut]) -> (f64, f64) {
-    const OUT: f64 = 0.02;
-    for _ in 0..4 {
-        let mut moved = false;
-        for k in keepouts {
-            match k {
-                KeepOut::Circle { cx, cy, r } => {
-                    let (dx, dy) = (p.0 - cx, p.1 - cy);
-                    let d = dx.plane_len(dy);
-                    if d <= *r + 1e-9 {
-                        let (ux, uy) = if d > 1e-9 { (dx / d, dy / d) } else { (1.0, 0.0) };
-                        p = (cx + ux * (r + OUT), cy + uy * (r + OUT));
-                        moved = true;
-                    }
-                }
-                KeepOut::Polygon { pts } => {
-                    if !inside_keepout(p.0, p.1, std::slice::from_ref(k)) {
-                        continue;
-                    }
-                    // Nearest boundary point; leave along the direction to it.
-                    let n = pts.len();
-                    let mut best = (f64::INFINITY, p);
-                    for i in 0..n {
-                        let (a, c) = (pts[i], pts[(i + 1) % n]);
-                        let (ex, ey) = (c.0 - a.0, c.1 - a.1);
-                        let l2 = ex * ex + ey * ey;
-                        let t = if l2 > 1e-12 {
-                            (((p.0 - a.0) * ex + (p.1 - a.1) * ey) / l2).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        let q = (a.0 + ex * t, a.1 + ey * t);
-                        let d = (q.0 - p.0).plane_len(q.1 - p.1);
-                        if d < best.0 {
-                            best = (d, q);
-                        }
-                    }
-                    let (d, q) = best;
-                    let (ux, uy) = if d > 1e-6 {
-                        ((q.0 - p.0) / d, (q.1 - p.1) / d)
-                    } else {
-                        // On the rim: leave away from the keep-out centre.
-                        let m = pts.len() as f64;
-                        let c = pts.iter().fold((0.0, 0.0), |s, v| (s.0 + v.0 / m, s.1 + v.1 / m));
-                        let (vx, vy) = (q.0 - c.0, q.1 - c.1);
-                        let l = vx.plane_len(vy).max(1e-9);
-                        (vx / l, vy / l)
-                    };
-                    p = (q.0 + ux * OUT, q.1 + uy * OUT);
-                    moved = true;
-                }
-            }
-        }
-        if !moved {
-            break;
-        }
-    }
-    p
-}
-
 /// M68 — feed to `to` at local `z`, keeping the tool centre out of every
 /// keep-out (see [`feed_outside_keepouts_z`]).
 fn feed_outside_keepouts(b: &mut PathBuilder, to: (f64, f64), z: f64, keepouts: &[KeepOut]) {
     feed_outside_keepouts_z(b, to, z, keepouts);
 }
 
-/// M68 — split point for a segment that crosses keep-out `k`: just outside
-/// the keep-out vertex nearest to the segment (around a mitred corner), else
-/// the pushed-out midpoint.
-fn detour_point(a: (f64, f64), c: (f64, f64), k: &KeepOut, all: &[KeepOut]) -> (f64, f64) {
-    let mid = ((a.0 + c.0) * 0.5, (a.1 + c.1) * 0.5);
-    match k {
-        KeepOut::Polygon { pts } if pts.len() >= 3 => {
-            let n = pts.len() as f64;
-            let cen = pts.iter().fold((0.0, 0.0), |s, p| (s.0 + p.0 / n, s.1 + p.1 / n));
-            let v = pts
-                .iter()
-                .copied()
-                .min_by(|p, q| {
-                    let dp = (p.0 - mid.0).plane_len(p.1 - mid.1);
-                    let dq = (q.0 - mid.0).plane_len(q.1 - mid.1);
-                    dp.partial_cmp(&dq).unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .unwrap();
-            let (dx, dy) = (v.0 - cen.0, v.1 - cen.1);
-            let l = dx.plane_len(dy).max(1e-9);
-            let cand = (v.0 + dx / l * 0.05, v.1 + dy / l * 0.05);
-            let free = |p: (f64, f64)| {
-                !inside_keepout(p.0, p.1, all)
-                    && segment_hits_keepout(a, p, all).is_none()
-                    && segment_hits_keepout(p, c, all).is_none()
-            };
-            if free(cand) {
-                return cand;
-            }
-            // Concave keep-outs (the centroid direction points wrong): the
-            // first point around the vertex from which both parts are free.
-            for dist in [0.05, 0.1, 0.2] {
-                for i in 0..16 {
-                    let ang = i as f64 * PI / 8.0;
-                    let q = (v.0 + dist * ang.cos(), v.1 + dist * ang.sin());
-                    if free(q) {
-                        return q;
-                    }
-                }
-            }
-            if !inside_keepout(cand.0, cand.1, all) {
-                return cand;
-            }
-            push_out_of_keepouts(mid, all)
-        }
-        _ => push_out_of_keepouts(mid, all),
-    }
-}
-
 /// M68 — feed to `to` (local XY, end height `z`; height interpolated on
 /// splits), the tool centre never entering a keep-out: the target is pushed
 /// out, a segment that still crosses a keep-out is split around it.
 fn feed_outside_keepouts_z(b: &mut PathBuilder, to: (f64, f64), z: f64, keepouts: &[KeepOut]) {
-    let to = push_out_of_keepouts(to, keepouts);
+    feed_outside(b, to, z, &Boxed::new(keepouts));
+}
+
+/// [`feed_outside_keepouts_z`] with the boxes of the keep-outs at hand.
+fn feed_outside(b: &mut PathBuilder, to: (f64, f64), z: f64, keepouts: &Boxed) {
+    let to = keepouts.push_out(to);
     let Some(from) = b.last_local() else {
         b.feed_local(DVec3::new(to.0, to.1, z));
         return;
     };
-    fn rec(
-        b: &mut PathBuilder,
-        a: (f64, f64, f64),
-        c: (f64, f64, f64),
-        k: &[KeepOut],
-        depth: u32,
-    ) {
-        if depth < 10 {
-            if let Some(i) = segment_hits_keepout((a.0, a.1), (c.0, c.1), k) {
-                let m = detour_point((a.0, a.1), (c.0, c.1), &k[i], k);
-                let mz = 0.5 * (a.2 + c.2);
-                rec(b, a, (m.0, m.1, mz), k, depth + 1);
-                rec(b, (m.0, m.1, mz), c, k, depth + 1);
-                return;
-            }
-        }
-        b.feed_local(DVec3::new(c.0, c.1, c.2));
-    }
-    rec(b, (from.x, from.y, from.z), (to.0, to.1, z), keepouts, 0);
+    keepouts.way_around(from, DVec3::new(to.0, to.1, z), &mut |p| b.feed_local(p));
 }
 
 /// M65 — helix about `(cx, cy)` with radius `rh` from `z_from` down to `z_to`

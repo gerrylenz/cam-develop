@@ -16,6 +16,7 @@ pub(crate) mod region;
 pub(crate) mod rough3d;
 pub(crate) mod side_facing;
 pub(crate) mod vcarve;
+mod detour;
 mod wrapping;
 pub mod profile_turning;
 pub mod rotary_mesh;
