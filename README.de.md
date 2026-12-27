@@ -409,6 +409,11 @@ anlegen.
   Grenzen der Drehachse; bei einem Quader als Rohteil nur dort, wo noch
   Material steht. Der Auto-Plan setzt das Abwickeln ein, sobald die Welle auf
   der 4. Achse gespannt ist.
+- **Gravieren abgewickelt (4-Achs-simultan):** fährt einmal die Mittellinie der
+  Schrift im Mantel einer Welle ab, in der Tiefe, die du einstellst; breite
+  Stellen werden nicht ausgeräumt. Mit Fasenfräser, Gravierstichel, Schaft-
+  oder Kugelfräser. Nur von Hand; der Auto-Plan bleibt beim Abwickeln und beim
+  V-Carving abgewickelt.
 - **Bahnen berechnen** läuft im Hintergrund mit Fortschrittsanzeige.
 
 ### Prüfungen

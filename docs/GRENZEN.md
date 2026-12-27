@@ -10,7 +10,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - **In der Regel 3+1 Achsen.** Beim Schneiden bewegen sich nur X, Y und Z. Die
   eine Drehachse (A, B oder C) positioniert nur und wird dann geklemmt.
 - **4-Achs-simultan nur um die Drehachse**, mit Mantel abtragen, Profil
-  drehfräsen, Rundum 3D und Abwickeln.
+  drehfräsen, Rundum 3D, Abwickeln, V-Carving abgewickelt und Gravieren
+  abgewickelt.
 - **Mantel abtragen:**
   - nur Zylinder um die Drehachse; Kegel und freie Formen bleiben stehen
   - an den Futterbacken bleiben rund 4 mm Abstand; was dort und in den Backen
@@ -74,7 +75,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     tief, mit einem Boden konzentrisch zur Achse
   - Wände nur radial zur Achse (Ebenen quer zur Achse oder durch die Achse,
     bei Schrift gekrümmte Flächen aus Strahlen von der Achse); schräge oder
-    V-förmige Flanken werden nicht erkannt
+    V-förmige Flanken werden an einem STEP-Teil nicht erkannt, nur an einem
+    eingespannten Rundstab aus STL (siehe V-Carving abgewickelt)
   - nur mit Schaftfräser, die Werkzeugachse zeigt immer durch die Drehachse
   - an den Seitenwänden (längs der Achse) bleibt etwas Material stehen: in der
     Ecke am Boden bei einer Welle Ø50 rund 0,75 mm hoch mit Fräser Ø12, 0,2 mm
@@ -83,6 +85,22 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - die Welle muss auf der Drehachse gespannt und die Achsmitte bekannt sein
   - ist die Welle nicht gespannt, plant der Auto-Plan diese Features nicht und
     weist darauf hin
+- **V-Carving abgewickelt:**
+  - nur mit spitzem Werkzeug (Gravierstichel, Fasen-, V- oder Kegelfräser mit
+    Winkel bis 150°); die Tiefe folgt der Breite der Striche und reicht
+    höchstens so weit, wie der Kegel des Werkzeugs breit ist
+  - an radialen Wänden entstehen V-Flanken; für gerade Wände Abwickeln nehmen
+  - der Auto-Plan nimmt es nur für Schrift und Bilder mit V-Flanken, also nur
+    an einem Rundstab aus STL
+- **Gravieren abgewickelt:**
+  - fährt jeden Strich nur einmal in der Mitte ab; breite Stellen und das
+    Übermaß über dem Mantel werden nicht ausgeräumt
+  - die Tiefe ist überall gleich; bei spitzem Werkzeug wird sie flacher, wo
+    der Strich schmaler ist als die Rille; Schaft- und Kugelfräser müssen in
+    den Strich passen, sonst fragt das Programm nach
+  - der Auto-Plan setzt es nicht ein, nur die Kachel „G-Wickeln“
+- Für V-Carving und Gravieren abgewickelt muss die Welle ebenso auf der
+  Drehachse gespannt sein.
 - **Keine 5-Achs-Bearbeitung** und keine zweite Drehachse. Lagen, die nur mit
   einer zweiten Drehachse erreichbar wären, werden abgelehnt.
 - **Kein Drehen, kein Drahterodieren, kein Biegen.**

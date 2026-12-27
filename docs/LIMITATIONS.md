@@ -10,7 +10,8 @@ This page lists every limitation the code shows.
 - **3+1 axes as a rule.** While cutting, only X, Y and Z move. The single
   rotary axis (A, B or C) only positions and is then clamped.
 - **Simultaneous 4-axis only about the rotary axis**, with mantle clearing,
-  profile turning, all-round 3D and wrapping.
+  profile turning, all-round 3D, wrapping, wrapped V-carving and wrapped
+  engraving.
 - **Mantle clearing:**
   - only cylinders about the rotary axis; cones and free shapes are left
   - about 4 mm distance is kept from the chuck jaws; what stands there and in
@@ -73,7 +74,8 @@ This page lists every limitation the code shows.
     deep, with a floor concentric with the axis
   - walls radial to the axis only (planes square to the axis or through it,
     for text curved faces made of rays from the axis); sloped or V-shaped
-    flanks are not recognised
+    flanks are not recognised on a STEP part, only on a clamped round bar from
+    STL (see wrapped V-carving)
   - end mills only; the tool axis always points through the rotary axis
   - some material is left at the side walls (along the axis): in the corner at
     the floor, on a Ø50 shaft, about 0.75 mm high with a Ø12 cutter, 0.2 mm
@@ -82,6 +84,22 @@ This page lists every limitation the code shows.
   - the shaft must be clamped on the rotary axis and the axis centre known
   - if the shaft is not clamped, the auto plan leaves these features out and
     says so
+- **Wrapped V-carving:**
+  - only with a pointed tool (engraving point, chamfer mill, V-bit or taper
+    mill with an angle up to 150°); the depth follows the width of the strokes
+    and goes at most as far as the cone of the tool is wide
+  - radial walls become V flanks; use wrapping for straight walls
+  - the auto plan takes it only for lettering and pictures with V flanks, that
+    is only on a round bar from STL
+- **Wrapped engraving:**
+  - runs along the middle of each stroke only once; wide places and the stock
+    standing over the mantle are not cleared
+  - the depth is the same everywhere; with a pointed tool it gets less where
+    the stroke is narrower than the groove; end and ball mills must fit into
+    the stroke, otherwise the program asks
+  - the auto plan does not use it, only the "Wrap E" tile
+- For wrapped V-carving and wrapped engraving the shaft must be clamped on the
+  rotary axis too.
 - **No 5-axis machining** and no second rotary axis.
   Orientations that only a second rotary axis could reach are rejected.
 - **No turning, no wire EDM, no bending.**
