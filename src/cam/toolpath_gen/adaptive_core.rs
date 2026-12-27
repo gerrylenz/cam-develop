@@ -262,6 +262,22 @@ impl Grid {
         (i1 >= i0).then_some((i0 as usize, i1 as usize))
     }
 
+    /// Columns no capsule `a` → `c` (radius `r`) reaches beyond, on any row
+    /// (one cell more than it needs): a row without material there needs no
+    /// [`Self::row_span`]. `None`: beside the raster.
+    #[inline]
+    fn columns(&self, a: P, c: P, r: f64) -> Option<(usize, usize)> {
+        let i0 = ((a.0.min(c.0) - r - self.x0) / self.h).floor() - 1.0;
+        let i1 = (((a.0.max(c.0) + r - self.x0) / self.h).ceil() + 1.0).min(self.nx as f64 - 1.0);
+        (i1 >= i0.max(0.0)).then(|| (i0.max(0.0) as usize, i1 as usize))
+    }
+
+    /// Row `j` holds material in the words of the columns `i0..=i1`.
+    #[inline]
+    fn row_has_material(&self, j: usize, i0: usize, i1: usize) -> bool {
+        self.mat[j * self.w + i0 / 64..=j * self.w + i1 / 64].iter().any(|&word| word != 0)
+    }
+
     /// Navigation cell size.
     #[inline]
     fn hn(&self) -> f64 {
@@ -319,8 +335,12 @@ impl Grid {
         let h = self.h;
         let j0 = (((a.1.min(c.1) - r - self.y0) / h).floor().max(0.0)) as usize;
         let j1 = ((((a.1.max(c.1) + r - self.y0) / h).ceil()).max(0.0) as usize).min(self.ny - 1);
+        let Some((c0, c1)) = self.columns(a, c, r) else { return 0 };
         let mut n = 0;
         for j in j0..=j1 {
+            if !self.row_has_material(j, c0, c1) {
+                continue;
+            }
             if let Some((i0, i1)) = self.row_span(j, a, c, r) {
                 n += self.clear_row(j, i0, i1, log) as usize;
             }
@@ -333,8 +353,12 @@ impl Grid {
         let h = self.h;
         let j0 = (((a.1.min(c.1) - r - self.y0) / h).floor().max(0.0)) as usize;
         let j1 = ((((a.1.max(c.1) + r - self.y0) / h).ceil()).max(0.0) as usize).min(self.ny - 1);
+        let Some((c0, c1)) = self.columns(a, c, r) else { return 0 };
         let mut n = 0;
         for j in j0..=j1 {
+            if !self.row_has_material(j, c0, c1) {
+                continue;
+            }
             if let Some((i0, i1)) = self.row_span(j, a, c, r) {
                 n += self.count_row(j, i0, i1) as usize;
             }
@@ -670,12 +694,19 @@ impl Planner {
         if !self.g.ok_at(p.0, p.1) || self.g.count(p, p, rr) > 0 {
             return false;
         }
+        // Too little material in reach of every probe below (all of them lie
+        // in this disc): no start, whatever the direction. Most points
+        // beside thin rests end here.
+        let probe = self.step + 1.5 * self.g.h;
+        let most = self.g.count(p, p, r_probe(self.r, probe)) as f64 * self.g.h * self.g.h / self.step;
+        if most * (1.0 + 1e-6) < self.phi_min {
+            return false;
+        }
         // Some allowed direction keeps the engagement (beside a wall the
         // way straight away from the material may leave the area).
         if !(-2..=4).any(|k| self.step_phi(p, a + k as f64 * 0.25 * FRAC_PI_2) <= self.phi_t) {
             return false;
         }
-        let probe = self.step + 1.5 * self.g.h;
         (0..=8).any(|i| {
             let d = a - FRAC_PI_2 + i as f64 * PI / 8.0;
             let q = (p.0 + probe * d.cos(), p.1 + probe * d.sin());
@@ -708,14 +739,18 @@ impl Planner {
         None
     }
 
+    /// Edge of the cleared area: the tool centres just clear of the material.
+    fn edge(&self, mat: &[Vec<P>], safe: &[Vec<P>]) -> Edge {
+        let grown = offset(mat, self.r + 0.5 * self.g.h, true);
+        Edge { rings: super::adaptive::difference(safe, &grown), no_start: Default::default() }
+    }
+
     /// The start nearest to `near` over all edges of the cleared area of
     /// this component (the first entry, from the chosen side).
-    fn engage_nearest(&self, mat: &[Vec<P>], safe: &[Vec<P>], comp: u32, near: P, banned: &[P]) -> Option<(P, f64, Vec<P>)> {
-        let grown = offset(mat, self.r + 0.5 * self.g.h, true);
-        let free = super::adaptive::difference(safe, &grown);
+    fn engage_nearest(&self, edge: &Edge, comp: u32, near: P, banned: &[P]) -> Option<(P, f64, Vec<P>)> {
         let in_comp = |q: &P| self.g.idx(q.0, q.1).is_some_and(|k| self.g.comp[k] == comp);
         let mut cand: Vec<(f64, P, f64)> = Vec::new();
-        for ring in free.iter().filter(|ring| ring.len() >= 3 && ring.iter().any(in_comp)) {
+        for ring in edge.rings.iter().filter(|ring| ring.len() >= 3 && ring.iter().any(in_comp)) {
             let n = ring.len();
             for t in 0..n {
                 let (a, c) = (ring[t], ring[(t + 1) % n]);
@@ -734,7 +769,7 @@ impl Planner {
         }
         cand.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         cand.into_iter()
-            .find(|&(_, p, hd)| !banned.iter().any(|b| (b.0 - p.0).plane_len(b.1 - p.1) < 2.0 * self.g.h) && self.start_ok(p, hd))
+            .find(|&(_, p, hd)| !banned.iter().any(|b| (b.0 - p.0).plane_len(b.1 - p.1) < 2.0 * self.g.h) && edge.start_ok(self, p, hd))
             .map(|(_, p, hd)| (p, hd, Vec::new()))
     }
 
@@ -744,11 +779,10 @@ impl Planner {
     /// on the left, material on the right: climb milling), the first
     /// position where a pass can start. Edges of this component only,
     /// nearest first.
-    fn engage(&self, mat: &[Vec<P>], safe: &[Vec<P>], comp: u32, from: P, banned: &[P]) -> Option<(P, f64, Vec<P>)> {
-        let grown = offset(mat, self.r + 0.5 * self.g.h, true);
-        let free = super::adaptive::difference(safe, &grown);
+    fn engage(&self, edge: &Edge, comp: u32, from: P, banned: &[P]) -> Option<(P, f64, Vec<P>)> {
         let in_comp = |q: &P| self.g.idx(q.0, q.1).is_some_and(|k| self.g.comp[k] == comp);
-        let mut rings: Vec<(f64, usize, &Vec<P>)> = free
+        let mut rings: Vec<(f64, usize, &Vec<P>)> = edge
+            .rings
             .iter()
             .filter(|ring| ring.len() >= 3 && ring.iter().any(in_comp))
             .map(|ring| {
@@ -786,7 +820,7 @@ impl Planner {
                 for u in 0..m {
                     let f = u as f64 / m as f64;
                     let p = (a.0 + (c.0 - a.0) * f, a.1 + (c.1 - a.1) * f);
-                    if !near_banned(p) && self.start_ok(p, hd) {
+                    if !near_banned(p) && edge.start_ok(self, p, hd) {
                         walk.push(p);
                         return Some((p, hd, walk));
                     }
@@ -800,6 +834,36 @@ impl Planner {
     fn material_left(&self, reach: &[bool]) -> usize {
         let n = (0..self.g.nx * self.g.ny).filter(|&k| reach[k] && self.g.m(k)).count();
         n
+    }
+}
+
+/// Radius about a point that holds the disc of radius `r` moved by `probe`
+/// from it in any direction.
+fn r_probe(r: f64, probe: f64) -> f64 {
+    r + probe + 1e-6
+}
+
+/// The edge of the cleared area ([`Planner::edge`]) and the places on it no
+/// pass can start at. Both hold while the material and the smallest
+/// engagement stay as they are: a refused pass puts its material back, the
+/// next search meets the same edge again.
+struct Edge {
+    rings: Vec<Vec<P>>,
+    no_start: std::cell::RefCell<std::collections::HashSet<[u64; 3]>>,
+}
+
+impl Edge {
+    /// [`Planner::start_ok`], asked once per place and heading.
+    fn start_ok(&self, pl: &Planner, p: P, hd: f64) -> bool {
+        let key = [p.0.to_bits(), p.1.to_bits(), hd.to_bits()];
+        if self.no_start.borrow().contains(&key) {
+            return false;
+        }
+        let ok = pl.start_ok(p, hd);
+        if !ok {
+            self.no_start.borrow_mut().insert(key);
+        }
+        ok
     }
 }
 
@@ -1011,15 +1075,16 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
         let mut cur: Option<P> = None;
         let mut rg: Option<AdaptiveRegion> = None;
         let mut regions_c: Vec<AdaptiveRegion> = Vec::new();
+        let mut edge: Option<Edge> = None;
         loop {
             // Next pass start: along the edge of the cleared area, from the
             // current point — or, at the start, from outside (beside the
             // material, nearest to the chosen entry side).
             let found = match cur {
-                Some(p) => pl.engage(&mat_poly, &safe, c, p, &banned),
+                Some(p) => pl.engage(edge.get_or_insert_with(|| pl.edge(&mat_poly, &safe)), c, p, &banned),
                 None if !params.force_inside_out => {
                     let hint = if params.use_entry_hint { (params.entry_hint_x, params.entry_hint_y) } else { (x0, y0) };
-                    pl.engage_nearest(&mat_poly, &safe, c, hint, &banned)
+                    pl.engage_nearest(edge.get_or_insert_with(|| pl.edge(&mat_poly, &safe)), c, hint, &banned)
                 }
                 None => None,
             };
@@ -1030,6 +1095,9 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
                     // stacks up over the levels and bands below.
                     cleanup = true;
                     pl.phi_min = (0.25 * h).min(phi_min0);
+                    if let Some(e) = &edge {
+                        e.no_start.borrow_mut().clear();
+                    }
                     banned.clear();
                     continue;
                 }
@@ -1067,6 +1135,7 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
                     // The helix bore: disc of hr + r about the centre.
                     pl.g.stamp(ctr, ctr, hr + r, &mut log);
                     mat_poly = super::adaptive::difference(&mat_poly, &super::adaptive::sweep(&[vec![ctr]], hr + r));
+                    edge = None;
                     if let Some(done) = rg.take() {
                         regions_c.push(done);
                     }
@@ -1223,6 +1292,7 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
             }
             let sw = super::adaptive::sweep(&pieces, r);
             mat_poly = super::adaptive::difference(&mat_poly, &sw);
+            edge = None;
             cur = pts.last().copied();
             last_pass = pts;
             if budget == 0 {
@@ -1415,6 +1485,48 @@ pub fn run(params: &AdaptiveParams, stock: &[Vec<P>], paths: &[Vec<P>]) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rows without material are passed over: the count stays the one of every
+    /// cell in the capsule, at the raster's edges too.
+    #[test]
+    fn count_is_the_cells_in_the_capsule() {
+        let (nx, ny, h) = (150, 90, 0.1);
+        // Thin rests: a bar, a dot and a slanting line.
+        let mat: Vec<bool> = (0..nx * ny)
+            .map(|k| {
+                let (i, j) = (k % nx, k / nx);
+                (j == 40 && i > 20) || (i == 63 && j == 10) || i == j + 60
+            })
+            .collect();
+        let (bits, w) = Grid::bits_of(&mat, nx, ny);
+        let g = Grid {
+            x0: 0.0, y0: 0.0, h, nx, ny, mat: bits, w, ok: Vec::new(), comp: Vec::new(), f: 1, nnx: nx, nny: ny,
+            nok: Vec::new(), ncomp: Vec::new(), edt: Vec::new(),
+        };
+        let brute = |a: P, c: P, r: f64| -> usize {
+            (0..nx * ny)
+                .filter(|&k| {
+                    let (x, y) = g.at(k);
+                    let (dx, dy) = (c.0 - a.0, c.1 - a.1);
+                    let l2 = dx * dx + dy * dy;
+                    let t = if l2 > 0.0 { (((x - a.0) * dx + (y - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                    mat[k] && (a.0 + t * dx - x).plane_len(a.1 + t * dy - y) <= r
+                })
+                .count()
+        };
+        let mut hits = 0;
+        for i in 0..400 {
+            let t = i as f64;
+            let a = (7.5 + 9.03 * (t * 0.71).sin(), 4.5 + 6.07 * (t * 1.13).cos());
+            let c = (a.0 + 0.513 * (t * 0.37).cos(), a.1 + 0.513 * (t * 0.37).sin());
+            for c in [a, c] {
+                let n = brute(a, c, 1.507);
+                assert_eq!(g.count(a, c, 1.507), n, "{a:?} {c:?}");
+                hits += (n > 0) as usize;
+            }
+        }
+        assert!(hits > 100 && hits < 800, "{hits}");
+    }
 
     fn params(d: f64, ae: f64, inside_out: bool) -> AdaptiveParams {
         AdaptiveParams {

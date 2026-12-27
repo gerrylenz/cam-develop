@@ -1153,6 +1153,47 @@ fn without_way_in(region: &[Vec<(f64, f64)>], material: &[Vec<(f64, f64)>], inse
         .collect()
 }
 
+/// Up to this many plans at once (each holds its raster of the level).
+const PLANS_AT_ONCE: usize = 8;
+
+/// `f(0)`, …, `f(n − 1)` side by side, the results in this order; the error
+/// is the one of the lowest index, as one after the other. „Abbrechen“
+/// reaches the threads and leaves here as [`crate::cam::cancel::check`] does.
+fn side_by_side<T: Send, E: Send>(n: usize, f: impl Fn(usize) -> Result<T, E> + Sync) -> Result<Vec<T>, E> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(PLANS_AT_ONCE).min(n);
+    if threads < 2 {
+        return (0..n).map(f).collect();
+    }
+    let (next, failed) = (AtomicUsize::new(0), AtomicUsize::new(usize::MAX));
+    let stop = crate::cam::cancel::token();
+    let work = || {
+        let _cancel = crate::cam::cancel::scope(stop.clone());
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            // Behind a failed one nothing is asked for any more.
+            if i >= n || i > failed.load(Ordering::Relaxed) {
+                return done;
+            }
+            let r = f(i);
+            if r.is_err() {
+                failed.fetch_min(i, Ordering::Relaxed);
+            }
+            done.push((i, r));
+        }
+    };
+    let mut all: Vec<(usize, Result<T, E>)> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        jobs.into_iter().map(|j| j.join()).collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flat_map(|j| j.unwrap_or_else(|p| std::panic::resume_unwind(p)))
+    .collect();
+    all.sort_by_key(|(i, _)| *i);
+    all.into_iter().map(|(_, r)| r).collect()
+}
+
 /// Says how many narrow places a 3D roughing left standing.
 fn note_narrow(b: &mut PathBuilder, n: usize) {
     if n > 0 {
@@ -1599,8 +1640,7 @@ fn adaptive_clear_region(
     // descent beside the material (the bottom of a hollow), stays standing for
     // a smaller cutter; it took the whole path with it (2026-12-27).
     let leaves_narrow = job.operation_kind == OperationKind::ThreeDRoughing;
-    let narrow = std::cell::Cell::new(0usize);
-    let plan = |kos: &[KeepOut], air: &AirMap| -> Result<(Vec<Vec<(f64, f64)>>, Vec<ad::AdaptiveRegion>), ToolpathGenError> {
+    let plan = |kos: &[KeepOut], air: &AirMap, narrow: &mut usize| -> Result<(Vec<Vec<(f64, f64)>>, Vec<ad::AdaptiveRegion>), ToolpathGenError> {
         let mut paths = outer.clone();
         let n_outer = paths.len();
         for k in kos {
@@ -1630,7 +1670,7 @@ fn adaptive_clear_region(
         if leaves_narrow && cov.incomplete(r) {
             let closed = without_way_in(&paths, &stock_paths, r + aw, r, 0.5 * helix_d);
             if !closed.is_empty() {
-                narrow.set(narrow.get() + closed.len());
+                *narrow += closed.len();
                 paths = ad::difference(&paths, &ad::offset(&closed.concat(), r + aw + 0.02, true));
                 let target = ad::reachable(&paths, r, aw);
                 if target.is_empty() {
@@ -1681,16 +1721,33 @@ fn adaptive_clear_region(
     // bottom of a bowl) is left out, not the path with the levels above it.
     // Around the whole part there is always air beside the stock.
     let skips = job.operation_kind == OperationKind::ThreeDRoughing && job.feature_bound_region;
-    let plan = |kos: &[KeepOut], air: &AirMap| match plan(kos, air) {
-        Err(ToolpathGenError::EmptyPath) if skips => Ok(None),
-        other => other.map(Some),
+    // One plan per band, its keep-outs and its air: none needs another's, nor
+    // the path so far, so they are made side by side; written in their order.
+    // The last one serves the floor finishing too: material down to the floor.
+    let lowest = tops.last().copied().unwrap_or(z_top);
+    let mut bands: Vec<(f64, Vec<KeepOut>)> = tops
+        .iter()
+        .map(|&h| (h, kb.iter().filter(|(_, top, bottom)| *top > h + 1e-3 && *bottom <= h + 1e-3).map(|(k, _, _)| k.clone()).collect()))
+        .collect();
+    bands.push((z_final, kb.iter().filter(|(_, _, bottom)| *bottom < lowest - 1e-3).map(|(k, _, _)| k.clone()).collect()));
+    let mut plans = {
+        let b = &*b;
+        side_by_side(bands.len(), |i| {
+            let (z, kos) = &bands[i];
+            let air = air_at(b, *z);
+            let mut narrow = 0usize;
+            match plan(kos, &air, &mut narrow) {
+                Err(ToolpathGenError::EmptyPath) if skips => Ok((air, None, narrow)),
+                other => other.map(|p| (air, Some(p), narrow)),
+            }
+        })?
     };
+    let narrow: usize = plans.iter().map(|(_, _, n)| n).sum();
+    let (air, last_plan, _) = plans.pop().ok_or(ToolpathGenError::EmptyPath)?;
+    let keepouts_now = bands.pop().map(|(_, k)| k).unwrap_or_default();
     let mut cut_any = false;
-    for &h in &tops {
-        let active: Vec<KeepOut> =
-            kb.iter().filter(|(_, top, bottom)| *top > h + 1e-3 && *bottom <= h + 1e-3).map(|(k, _, _)| k.clone()).collect();
-        let air = air_at(b, h);
-        let Some((_, regions)) = plan(&active, &air)? else {
+    for ((h, active), (air, planned, _)) in bands.into_iter().zip(plans) {
+        let Some((_, regions)) = planned else {
             hi = h;
             continue;
         };
@@ -1699,11 +1756,8 @@ fn adaptive_clear_region(
         left_out = left_out.or(e.left_out.map(|p| (p, h)));
         hi = h;
     }
-    let keepouts_now: Vec<KeepOut> = kb.iter().filter(|(_, _, bottom)| *bottom < hi - 1e-3).map(|(k, _, _)| k.clone()).collect();
-    // The last plan serves the floor finishing too: material down to the floor.
-    let air = air_at(b, z_final);
-    let Some((paths, regions)) = plan(&keepouts_now, &air)? else {
-        note_narrow(b, narrow.get());
+    let Some((paths, regions)) = last_plan else {
+        note_narrow(b, narrow);
         return if cut_any { Ok(()) } else { Err(ToolpathGenError::EmptyPath) };
     };
     let mut last = Emitted::default();
@@ -1719,7 +1773,7 @@ fn adaptive_clear_region(
             last = e;
         }
     }
-    note_narrow(b, narrow.get());
+    note_narrow(b, narrow);
     left_out = left_out.or(last.left_out.map(|p| (p, z_final)));
     if let Some(((x, y), z)) = left_out {
         let w = b.frame.world(DVec3::new(x, y, z));
@@ -6856,4 +6910,30 @@ fn open_right_turn_sagitta(pts: &[(f64, f64)]) -> f64 {
         best = best.max(0.5 * l1.min(l2) * (0.25 * theta).tan());
     }
     best
+}
+
+#[cfg(test)]
+mod side_by_side_tests {
+    use super::side_by_side;
+    use crate::cam::cancel;
+
+    /// In order, the first error counts, and „Abbrechen“ leaves as anywhere else.
+    #[test]
+    fn as_one_after_the_other() {
+        assert_eq!(side_by_side(40, |i| Ok::<_, usize>(i * i)), Ok((0..40).map(|i| i * i).collect()));
+        assert_eq!(side_by_side(0, |i| Ok::<_, usize>(i)), Ok(Vec::new()));
+        for _ in 0..50 {
+            let r = side_by_side(40, |i| if i % 7 == 5 { Err(i) } else { Ok(i) });
+            assert_eq!(r, Err(5));
+        }
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let _s = cancel::scope(Some(flag));
+        let r = std::panic::catch_unwind(|| {
+            side_by_side(4, |i| {
+                cancel::check();
+                Ok::<_, usize>(i)
+            })
+        });
+        assert!(r.is_err_and(|p| cancel::is_cancelled(p.as_ref())));
+    }
 }
