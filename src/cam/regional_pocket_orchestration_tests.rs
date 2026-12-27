@@ -506,9 +506,10 @@ fn no_path_length_as_coverage() {
     }
 }
 
-/// A small pocket that covers a single column of the coarse occupancy grid
-/// (12 × 12 under 14 × 9 mm cells, like the gallery's Ø12 counterbore) is no
-/// residual fragment: it is classified by its clearance and gets a path.
+/// A small pocket that covers a single column of the occupancy grid over the
+/// whole stock (12 × 12 under 14 × 9 mm cells, like the gallery's Ø12
+/// counterbore) is no residual fragment: its own cells lie over the pocket, it
+/// is classified by its clearance and gets a path.
 #[test]
 fn small_pocket_on_one_grid_column_is_not_uncertain_geometry() {
     let mut job = pocket_job(12.0, 12.0, 4.0, 8.0);
@@ -520,9 +521,30 @@ fn small_pocket_on_one_grid_column_is_not_uncertain_geometry() {
     let region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
     let subs = classify_subregions(&region, &stock, 8.0, 0.85);
     assert_eq!(subs.len(), 1, "{subs:#?}");
-    assert_eq!(subs[0].occupied_cells, 1, "{subs:#?}");
+    assert_eq!(stock.occupied_in_region(&region) / stock.occupancy.nz, 1, "one column of the whole grid");
+    assert_eq!(subs[0].occupied_cells, 16 * 16, "{subs:#?}");
     assert_ne!(subs[0].situation, RegionSituation::UncertainGeometry, "{subs:#?}");
     let assembly = ToolAssembly::from_tool(&job.tool);
     let r = run_pocket_strategy(PocketStrategyRequest::new(job, stock, assembly));
     assert!(r.region_decisions.iter().all(|d| d.plan != RegionPlanKind::Uncertain), "{:#?}", r.region_decisions);
+}
+
+/// A large pocket round an island with 12 mm left on every side: the Ø8 tool
+/// gets round it, so it is one region. (16 cells over 400 × 300 are 25 × 19 mm
+/// wide: none lies in the passages on the left and right.)
+#[test]
+fn a_narrow_way_round_an_island_keeps_a_large_pocket_in_one_piece() {
+    let job = pocket_job(400.0, 300.0, 5.0, 8.0);
+    let stock = stock_for_job(&job);
+    let mut region = PocketRegion::from_job(&job, SessionDerivationSeq(1));
+    region.islands = vec![crate::cam::pocket_strategy::region::PocketIsland {
+        center: dvec3(200.0, 150.0, 5.0),
+        radius: DVec3::new(188.0, 138.0, 0.0).length(),
+        height: 5.0,
+        name: "island".into(),
+        outline: Some(vec![(12.0, 12.0), (388.0, 12.0), (388.0, 288.0), (12.0, 288.0)]),
+    }];
+    let subs = classify_subregions(&region, &stock, 8.0, 0.85);
+    assert_eq!(subs.len(), 1, "{subs:#?}");
+    assert_ne!(subs[0].situation, RegionSituation::UncertainGeometry, "{subs:#?}");
 }

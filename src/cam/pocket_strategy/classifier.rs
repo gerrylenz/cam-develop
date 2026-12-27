@@ -73,7 +73,7 @@ pub fn classify_subregions(
     tool_diameter_mm: f64,
     coverage_tol: f64,
 ) -> Vec<MachiningSubRegion> {
-    let occ = &stock.occupancy;
+    let occ = &stock.occupancy_over_pocket(pocket, tool_diameter_mm);
     let nx = occ.nx;
     let ny = occ.ny;
     // Column occupied if any Z cell occupied and XY in pocket, not in island.
@@ -169,8 +169,12 @@ pub fn classify_subregions(
             // Phase 14.36.1: cells are admitted by their centre, so the union of
             // admitted cells can stop up to one cell short of the pocket walls.
             // Pad by one cell; sub-jobs clip the real outline to these bounds.
+            // At an open side the cells end at the edge of the stock: at least
+            // a tool radius more, so the tool's centre gets to that edge, but
+            // not further out beside the stock.
             let c0 = occ.cell_aabb(0, 0, 0);
-            let pad = DVec3::new(c0.max.x - c0.min.x, c0.max.y - c0.min.y, 0.0);
+            let r = tool_diameter_mm * 0.5;
+            let pad = DVec3::new((c0.max.x - c0.min.x).max(r), (c0.max.y - c0.min.y).max(r), 0.0);
             let bounds = Aabb {
                 min: min - pad,
                 max: max + pad,

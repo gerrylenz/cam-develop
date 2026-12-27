@@ -47,6 +47,26 @@ impl PocketStockModel {
         self.derivation_seq.is_compatible(seq) && self.version == expected_version
     }
 
+    /// The material as cells laid over the pocket itself (its box in XY, the
+    /// stock's height), at most half a tool wide: a passage the tool fits
+    /// through always holds cells, also in a large pocket. A grid over the whole stock depends on what else lies
+    /// on the table: with several parts a cell is wider than an island's
+    /// distance to the wall, and the same pocket fell apart in one part and
+    /// not in the other.
+    pub(super) fn occupancy_over_pocket(&self, region: &PocketRegion, tool_diameter_mm: f64) -> OccupancyGrid {
+        const MAX_CELLS: f64 = 256.0;
+        let whole = &self.occupancy;
+        let (mut over, pocket) = (whole.aabb, &region.broadphase_aabb);
+        (over.min.x, over.min.y) = (pocket.min.x, pocket.min.y);
+        (over.max.x, over.max.y) = (pocket.max.x, pocket.max.y);
+        let size = over.size();
+        if !(size.x > 1e-6 && size.y > 1e-6 && size.is_finite()) {
+            return whole.clone();
+        }
+        let cells = |size: f64, least: usize| ((size / (tool_diameter_mm * 0.5).max(0.05)).ceil().min(MAX_CELLS) as usize).max(least);
+        OccupancyGrid::from_heightfield_in(&self.heightfield, over, [cells(size.x, whole.nx), cells(size.y, whole.ny), whole.nz])
+    }
+
     /// Count occupied cells whose centers lie in the pocket broadphase XY.
     pub fn occupied_in_region(&self, region: &PocketRegion) -> usize {
         let mut n = 0usize;

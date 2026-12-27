@@ -25,28 +25,32 @@ pub struct OccupancyGrid {
 impl OccupancyGrid {
     /// Sample `HeightField` SDF onto an `n³` grid (clamped 8…32).
     pub fn from_heightfield(hf: &HeightField, resolution: usize) -> Self {
-        let n = resolution.clamp(8, 32);
         // World domain so tilted CutFrame HFs still sample via signed_distance.
-        let aabb = hf.world_aabb();
-        let mut occupied = vec![false; n * n * n];
+        let n = resolution.clamp(8, 32);
+        Self::from_heightfield_in(hf, hf.world_aabb(), [n, n, n])
+    }
+
+    /// Sample `HeightField` SDF onto `[nx, ny, nz]` cells over `aabb` only.
+    pub fn from_heightfield_in(hf: &HeightField, aabb: Aabb, [nx, ny, nz]: [usize; 3]) -> Self {
+        let mut occupied = vec![false; nx * ny * nz];
         let size = aabb.size();
-        for iz in 0..n {
-            for iy in 0..n {
-                for ix in 0..n {
+        for iz in 0..nz {
+            for iy in 0..ny {
+                for ix in 0..nx {
                     let p = dvec3(
-                        aabb.min.x + (ix as f64 + 0.5) * size.x / n as f64,
-                        aabb.min.y + (iy as f64 + 0.5) * size.y / n as f64,
-                        aabb.min.z + (iz as f64 + 0.5) * size.z / n as f64,
+                        aabb.min.x + (ix as f64 + 0.5) * size.x / nx as f64,
+                        aabb.min.y + (iy as f64 + 0.5) * size.y / ny as f64,
+                        aabb.min.z + (iz as f64 + 0.5) * size.z / nz as f64,
                     );
-                    occupied[Self::index(n, n, ix, iy, iz)] = hf.signed_distance(p) <= 0.0;
+                    occupied[Self::index(nx, ny, ix, iy, iz)] = hf.signed_distance(p) <= 0.0;
                 }
             }
         }
         Self {
             aabb,
-            nx: n,
-            ny: n,
-            nz: n,
+            nx,
+            ny,
+            nz,
             occupied,
         }
     }

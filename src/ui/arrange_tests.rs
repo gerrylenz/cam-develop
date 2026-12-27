@@ -985,3 +985,50 @@ fn bodies_of_one_file_are_dragged_together() {
     assert!(v.finish(), "{} {:?}", v.s.status, v.s.error);
     v.assert_moved(&start, &[2, 3], shown.by);
 }
+
+/// The same pocket with an island in two equal parts: both get a path whatever
+/// the distance of the parts, and the same one (the cells its material was
+/// divided in lay over all parts: up to 20 mm the pocket of the first one was
+/// refused).
+#[test]
+fn a_pocket_with_an_island_is_milled_in_both_of_two_equal_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("platte.step");
+    let plate = Shape::box_from_corners(DVec3::ZERO, DVec3::new(220.0, 140.0, 25.0));
+    let pocket = Shape::box_from_corners(DVec3::new(130.0, 85.0, 15.0), DVec3::new(180.0, 125.0, 26.0));
+    let pocket: Shape = pocket
+        .subtract(&Shape::cylinder(DVec3::new(155.0, 105.0, 14.0), 8.0, DVec3::Z, 13.0))
+        .into();
+    let body: Shape = plate.subtract(&pocket).into();
+    Shape::write_all_step(&[body], &file).unwrap();
+    let hash = arrange::read_part(&file, DQuat::IDENTITY).unwrap().hash;
+    for gap in [10.0, 15.0, 20.0, 30.0] {
+        let part = |x: f64| PartAt { file: file.clone(), hash: hash.clone(), turn: DQuat::IDENTITY, angle_deg: 0.0, at: [x, 0.0] };
+        let mut s = import(&arrange::write_parts(vec![part(0.0), part(220.0 + gap)], None).unwrap());
+        s.stock_spec = crate::cam::stock_spec::StockSpec { per_part: true, ..Default::default() };
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        run(&mut s, "wcs.stock_min");
+        run(&mut s, "plan.auto");
+        run(&mut s, "plan.toolpaths");
+        let mut paths = Vec::new();
+        for body in &s.document.as_ref().unwrap().bodies {
+            let left = body.bounding_box.unwrap().min;
+            for o in s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::operations::OperationKind::PocketMilling) {
+                if s.cam_engine.feature(o.feature_id).unwrap().body_id != body.id {
+                    continue;
+                }
+                let id = o.toolpath_id.unwrap_or_else(|| panic!("{gap} mm: {} has no path: {}", body.name, s.status));
+                paths.push(s.cam.toolpaths[&id].points.iter().map(|p| p.position - left).collect::<Vec<_>>());
+            }
+        }
+        assert_eq!(paths.len(), 2, "{gap} mm: one pocket per part");
+        // Closer than this the facing of one part is refused beside the other:
+        // its pocket starts at the raw top.
+        if gap < 20.0 {
+            continue;
+        }
+        assert_eq!(paths[0].len(), paths[1].len(), "{gap} mm");
+        let off = paths[0].iter().zip(&paths[1]).map(|(a, b)| (*a - *b).length()).fold(0.0, f64::max);
+        assert!(off < 1e-3, "{gap} mm: the paths differ by {off}");
+    }
+}
