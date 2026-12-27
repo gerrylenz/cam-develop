@@ -292,6 +292,19 @@ impl Finder<'_> {
     }
 }
 
+/// Length [mm] of the inner edges a ball Ø `d` finds on the part `map`;
+/// with `own` only where it touches those faces.
+pub(crate) fn length_on(map: &TopMap, own: Option<&TopMap>, d: f64) -> f64 {
+    let cutter = Cutter::Round { r: 0.5 * d, rc: 0.5 * d };
+    let tip = |x: f64, y: f64| map.drop_shape(x, y, &cutter);
+    let (x0, y0, x1, y1, cell) = map.extent();
+    let on = |p: &DVec3| {
+        map.height(p.x, p.y).is_some() && own.is_none_or(|m| m.drop_shape(p.x, p.y, &cutter).is_some_and(|z| z >= p.z - super::relief::TOUCH_MM))
+    };
+    let edges = Finder { map, cutter: &cutter, tip: &tip, dx: 0.4_f64.max(cell) }.edges(DVec2::new(x0, y0), DVec2::new(x1, y1));
+    edges.iter().flat_map(|l| l.windows(2)).filter(|w| on(&w[0]) && on(&w[1])).map(|w| w[0].distance(w[1])).sum()
+}
+
 /// `row(0..n)` on all cores, in order.
 fn by_rows<T: Send>(n: usize, row: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).max(1);

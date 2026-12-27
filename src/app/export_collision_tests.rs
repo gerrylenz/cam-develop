@@ -4850,8 +4850,9 @@ fn a_step_surface_gets_a_rest_finishing_in_its_valley() {
     let mut s = planned_wavy_block(dir.path());
     let order = s.cam_engine.operation_order.clone();
     let fin: Vec<_> = order.iter().filter_map(|id| s.cam_engine.operation(*id)).filter(|o| o.kind == OperationKind::ThreeDFinishing).collect();
-    let d: Vec<_> = fin.iter().map(|o| (s.cam.tools[&o.tool_id.unwrap()].diameter, o.rest_finish)).collect();
-    assert_eq!(d, [(8.0, false), (2.0, true)], "{}", s.status);
+    let d: Vec<_> = fin.iter().map(|o| (s.cam.tools[&o.tool_id.unwrap()].diameter, o.rest_finish, o.pencil)).collect();
+    // (Kehlen nachfahren: 30 mm along the valley's bottom.)
+    assert_eq!(d, [(8.0, false, false), (2.0, true, false), (2.0, false, true)], "{}", s.status);
     for o in &s.cam_engine.operations {
         assert!(o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes);
     }
@@ -4938,6 +4939,7 @@ fn the_pencil_tile_follows_the_valley() {
     let d: Vec<_> = fin.iter().map(|o| (s.cam.tools[&o.tool_id.unwrap()].diameter, o.rest_finish, o.pencil)).collect();
     assert_eq!(d, [(8.0, false, false), (2.0, true, false), (2.0, false, true)], "{}", s.status);
     let op = fin[2];
+    let pencil = op.id;
     let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
     let b = s.cam_engine.feature(f).unwrap().bounds.unwrap();
     let (x0, top) = (0.5 * (b.min.x + b.max.x), (-300..=300).map(|i| wavy_height(0.1 * i as f64)).fold(f64::NEG_INFINITY, f64::max));
@@ -4951,6 +4953,28 @@ fn the_pencil_tile_follows_the_valley() {
         assert!(deep < 0.05, "{p}: {deep} into the surface");
     }
     run(&mut s, "export.program");
+    assert!(dir.path().join("wavy.nc").is_file(), "{}", s.status);
+    // The 3D finishing planned anew leaves it, last as before.
+    s.cam_engine.select_feature_only(f);
+    run(&mut s, "strat.3d");
+    let last = *s.cam_engine.operation_order.last().unwrap();
+    assert_eq!(last, pencil, "{}", s.status);
+    assert_eq!(s.cam_engine.operations.iter().filter(|o| o.pencil).count(), 1);
+    assert_eq!(s.cam_engine.operations.iter().filter(|o| o.kind == OperationKind::ThreeDFinishing).count(), 3);
+}
+
+/// The rows of a STEP surface at an angle, then across: over its triangles.
+#[test]
+fn rows_at_an_angle_on_a_step_surface() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = planned_wavy_block(dir.path());
+    let id = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
+    s.cam_engine.operation_mut(id).unwrap().rows = crate::cam::operations::RowDirection { angle_deg: 45.0, cross: true };
+    for cmd in ["plan.toolpaths", "export.program"] {
+        commands::run(cmd, &mut s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
+    }
+    let op = s.cam_engine.operation(id).unwrap();
+    assert!(op.toolpath_id.is_some() && op.strategy_notes.iter().any(|n| n.contains("45° zu X, danach noch einmal quer")), "{:?}", op.strategy_notes);
     assert!(dir.path().join("wavy.nc").is_file(), "{}", s.status);
 }
 

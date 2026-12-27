@@ -191,7 +191,7 @@ const CORNER_SHARE: f64 = 0.7;
 const TURN_LEFT_OUT_MM: f64 = 0.1;
 
 /// The cutter touches the region when it stands on it within this [mm].
-const TOUCH_MM: f64 = 0.02;
+pub(super) const TOUCH_MM: f64 = 0.02;
 /// Rows of a region stand no closer than this share of the step-over.
 const MIN_ROW_SHARE: f64 = 0.25;
 
@@ -320,10 +320,72 @@ fn lift_over_crests(row: &mut [Option<f64>], tip: impl Fn(f64) -> Option<f64>) {
     }
 }
 
+/// The finishing in rows along the operation's direction ([`finish_rows`]),
+/// then, where it asks for that, once more across them over what they left.
 pub(crate) fn finish(
     job: &ToolpathJobSpec,
     b: &mut PathBuilder,
     rest: Option<&crate::cam::heightfield::HeightField>,
+) -> Result<(), ToolpathGenError> {
+    if job.pencil || job.rows.is_default() {
+        return finish_rows(job, b, rest, Pass::Only);
+    }
+    let plain = b.frame;
+    let (from, notes) = (b.points.len(), b.notes.len());
+    let angle = job.rows.angle_deg;
+    let turned = |deg: f64| {
+        let (s, c) = deg.to_radians().sin_cos();
+        super::CutFrame { x: plain.x * c + plain.y * s, y: plain.y * c - plain.x * s, ..plain }
+    };
+    b.frame = turned(angle);
+    let mut done = finish_rows(job, b, rest, if job.rows.cross { Pass::First(plain) } else { Pass::Last(plain, false) });
+    if done.is_ok() && job.rows.cross {
+        // What the rows before cut is gone.
+        let left = rest.map(|hf| {
+            let mut hf = hf.clone();
+            let tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(0), "", b.points[from..].to_vec());
+            let profile = crate::cam::heightfield::RemovalProfile::from_tool(&job.tool);
+            hf.apply_toolpath_append_with_profile_ex(&tp, 1.0, 0.5 * job.tool.diameter, hf.cell_size_xy().0.max(0.02), profile, Some(plain.z));
+            hf
+        });
+        b.frame = turned(angle + 90.0);
+        done = match finish_rows(job, b, left.as_ref(), Pass::Last(plain, true)) {
+            // The rest finishing found nothing left for them.
+            Err(_) if job.rest_finish => Ok(()),
+            r => r,
+        };
+    }
+    b.frame = plain;
+    done?;
+    let mut seen = Vec::new();
+    for n in b.notes.split_off(notes) {
+        if !seen.contains(&n) {
+            seen.push(n);
+        }
+    }
+    b.notes.extend(seen);
+    let angle = format!("{angle:.0}");
+    b.notes.push(if job.rows.cross { t!("toolpath_gen.relief_rows_cross", angle = angle) } else { t!("toolpath_gen.relief_rows", angle = angle) });
+    Ok(())
+}
+
+/// Which rows of a finishing these are; turned ones with the frame along the
+/// part's own box.
+#[derive(Clone, Copy)]
+enum Pass {
+    /// The only ones, along the frame's X.
+    Only,
+    /// More follow across them.
+    First(super::CutFrame),
+    /// The last ones (`true`: over what the ones before left).
+    Last(super::CutFrame, bool),
+}
+
+fn finish_rows(
+    job: &ToolpathJobSpec,
+    b: &mut PathBuilder,
+    rest: Option<&crate::cam::heightfield::HeightField>,
+    pass: Pass,
 ) -> Result<(), ToolpathGenError> {
     let tris = job.relief.as_ref().ok_or(ToolpathGenError::InvalidGeometry)?;
     let frame = b.frame;
@@ -370,10 +432,24 @@ pub(crate) fn finish(
     let drop = |x: f64, y: f64| {
         map.drop_shape(x, y, &cutter).map(|z| z.max(if map.height(x, y).is_some() { floor } else { ground }) + allow)
     };
+    // Turned rows end at the relief's own box, as those along it do.
+    let own_box = match pass {
+        Pass::First(plain) | Pass::Last(plain, _) if region.is_none() => {
+            let (lo, hi) = tris.iter().flatten().map(|p| plain.local(*p)).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| (l.min(p), h.max(p)));
+            Some((plain, lo - DVec3::splat(0.5 * dx), hi + DVec3::splat(0.5 * dx)))
+        }
+        _ => None,
+    };
+    let in_box = |x: f64, y: f64| {
+        own_box.as_ref().is_none_or(|(plain, lo, hi)| {
+            let q = plain.local(frame.world(DVec3::new(x, y, 0.0)));
+            q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y
+        })
+    };
     // The tip on a row: with a region only where the cutter touches it, and
     // not rolling over its border to below it.
     let on_row = |x: f64, y: f64| match &region_map {
-        None => drop(x, y),
+        None => in_box(x, y).then(|| drop(x, y)).flatten(),
         Some(m) => {
             let z = map.drop_shape(x, y, &cutter)?;
             let on = m.drop_shape(x, y, &cutter).is_some_and(|q| q >= z - TOUCH_MM);
@@ -442,7 +518,7 @@ pub(crate) fn finish(
     let slope = if job.pencil { CORNER_SHARE * slope } else { slope };
     // Highest material left under the cutter at a local point (the rest the
     // paths before left; without it the stock top).
-    let stock_top = super::stock_overhang_local(job, &frame);
+    let stock_top = if matches!(pass, Pass::Last(_, true)) { top } else { super::stock_overhang_local(job, &frame) };
     // Axial limit of the finishing: what the guard allows, at most Dc.
     let limit = LAYER_SHARE * job.stepdown.min(job.tool.diameter).max(0.05);
     // A pointed tool in thin layers: its rows go down the flanks steeper than
@@ -747,7 +823,7 @@ pub(crate) fn finish(
             emit(b, &mut last, rest, line, touch);
             any = true;
         }
-        if let Some(hf) = rest.filter(|_| region.is_none() && !job.pencil) {
+        if let Some(hf) = rest.filter(|_| region.is_none() && !job.pencil && !matches!(pass, Pass::First(_))) {
             // A cone beside the outline: its flank clears the relief's top.
             let beside = match cutter {
                 Cutter::Cone { cone, .. } => cone.radius_at(top - (ground + allow), r),

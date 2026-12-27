@@ -208,8 +208,13 @@ This page lists every limitation the code shows.
   - rest finishing: the auto plan adds it by the shape of the surface; ridges
     between the rows before (up to 0.3 mm) are no rest. On walls steeper than
     about 80° no rest is calculated
+  - direction of the rows: an angle other than 0° or the pass across them runs
+    rows instead of Z levels on a STEP surface; the auto plan always runs the
+    rows along X. The stepover counts as seen from above, on steep flanks of
+    a relief it gets wider on the surface
   - pencil finishing: only on features that 3D finishing takes too (free-form,
-    relief, pocket, slanted face); only through the tile, not in the auto plan.
+    relief, pocket, slanted face). The auto plan adds it only on free-form
+    surfaces and reliefs, from 20 mm of inner edges on.
     Flanks that bend by less than about 20° are no inner edge, nor is one
     shorter than 1 mm. The outline of a relief is followed by the 3D
     finishing. About 0.1 mm is kept from vertical walls, more on large parts.

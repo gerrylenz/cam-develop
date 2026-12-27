@@ -690,6 +690,14 @@ PLANEN → 3D-Fräsen auf **Kehlen**. Der Fräser fährt dann nach dem Schlichte
 entlang der Kanten, an denen er auf zwei Seiten zugleich anliegt. Das geht
 viel schneller als feine Zeilen über die ganze Fläche. Ein kleinerer
 Kugelfräser ist voreingestellt, du kannst auch einen Gravierstichel wählen.
+Der Auto-Plan legt **Kehlen nachfahren** selbst an, wenn es genug Innenkanten
+gibt.
+
+Die Zeilen des 3D-Schlichtens laufen entlang X. Sind die Rillen an Flanken
+grob, die längs dazu liegen, öffne die Operation und stelle auf der Seite
+**Durchgänge** unter **Zeilen** eine andere Richtung ein, zum Beispiel 45° oder
+90°. Mit **Danach noch einmal quer dazu** folgt ein zweiter Durchgang
+rechtwinklig dazu. Die Bahn wird dadurch länger.
 
 Die Standardtabelle wird nur übernommen, solange deine Tabelle noch die
 eingebaute ist. Eine Tabelle, die du geändert hast, bleibt immer, wie sie ist.

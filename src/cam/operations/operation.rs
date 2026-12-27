@@ -230,6 +230,21 @@ impl Default for HoldingTabs {
     }
 }
 
+/// Direction of the rows of a 3D finishing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct RowDirection {
+    /// Angle of the rows to X, about the tool axis [°].
+    pub angle_deg: f64,
+    /// Then once more at right angles to them.
+    pub cross: bool,
+}
+
+impl RowDirection {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Editable machining operation — parameters for Phase-9 toolpath generation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CamOperation {
@@ -294,6 +309,9 @@ pub struct CamOperation {
     /// sides (Kehlen nachfahren / pencil, 2026-12-27).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pencil: bool,
+    /// 3D finishing in rows: their direction (2026-12-27).
+    #[serde(default, skip_serializing_if = "RowDirection::is_default")]
+    pub rows: RowDirection,
     /// Rest of a later clamping (2026-12-23): what an earlier clamping
     /// milled here with a larger tool left standing ("Einspannung 1:
     /// Taschenfräsen … (Ø6)"); its path cuts only where that stock is.
@@ -668,6 +686,7 @@ impl CamOperation {
             helix_bore: false,
             rest_finish: false,
             pencil: false,
+            rows: Default::default(),
             rest_of: None,
             tool_anyway: None,
             bore_floor: false,

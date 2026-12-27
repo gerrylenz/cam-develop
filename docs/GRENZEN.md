@@ -212,9 +212,13 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - Restschlichten: Der Automatikplan legt es nach der Form der Fläche an;
     Rillen zwischen den Zeilen davor (bis 0,3 mm) zählen nicht als Rest. An
     Wänden steiler als etwa 80° wird kein Rest berechnet
+  - Zeilenrichtung: ein anderer Winkel als 0° oder der Durchgang quer dazu
+    fährt an einer STEP-Fläche Zeilen statt Z-Ebenen; der Auto-Plan lässt die
+    Zeilen immer entlang X laufen. Der Abstand der Zeilen gilt von oben
+    gesehen, an steilen Flanken eines Reliefs wird er auf der Fläche größer
   - Kehlen nachfahren: nur auf Features, die auch das 3D-Schlichten nimmt
-    (Freiform, Relief, Tasche, schräge Fläche); nur über die Kachel, nicht
-    im Auto-Plan. Flanken, die sich um weniger als etwa 20° knicken,
+    (Freiform, Relief, Tasche, schräge Fläche). Der Auto-Plan legt es nur auf
+    Freiformflächen und Reliefs an, ab 20 mm Innenkanten. Flanken, die sich um weniger als etwa 20° knicken,
     zählen nicht als Kehle, auch keine Kehle kürzer als 1 mm. Den Umriss
     eines Reliefs fährt das 3D-Schlichten ab. Neben senkrechten Wänden
     bleibt rund 0,1 mm Abstand, auf großen Teilen mehr. Kurze, steile

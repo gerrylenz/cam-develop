@@ -370,11 +370,13 @@ anlegen.
 - **Kehlen nachfahren (Pencil):** fährt nach dem Schlichten einmal entlang der
   Innenkanten, an denen der Fräser auf zwei Seiten zugleich anliegt, zum
   Beispiel am Fuß einer Wand oder im Grund einer engen Rille. Auf
-  Freiformflächen und Reliefs, über die Kachel „Kehlen“; steht dort noch
-  Material, geht es in Lagen hinunter.
+  Freiformflächen und Reliefs, über die Kachel „Kehlen“; der Auto-Plan
+  ergänzt es, wenn es sich lohnt. Steht dort noch Material, geht es in Lagen
+  hinunter.
 - **Reliefs:** geschruppt wird in Ebenen, geschlichtet in parallelen Zeilen
   mit einem Kugelfräser, hin und her ohne unnötiges Abheben; zuletzt fährt er
-  um den Umriss. Der Auto-Plan wählt die Kugel nach der Feinheit des Reliefs
+  um den Umriss. Die Richtung der Zeilen ist wählbar, auf Wunsch folgt ein
+  zweiter Durchgang quer dazu. Der Auto-Plan wählt die Kugel nach der Feinheit des Reliefs
   und ergänzt bei Bedarf ein Restschlichten mit einer kleineren.
 - **Mantel abtragen (4-Achs-simultan):** fräst das Übermaß rund um eine Welle
   auf der 4. Achse ab, Lage für Lage bis auf den Fertigdurchmesser, bei

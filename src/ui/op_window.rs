@@ -1455,6 +1455,16 @@ fn page_content(
                     slot_finish_card(ui, op, tool.as_ref(), width);
                 }
             }
+            // 3D-Schlichten in rows: their direction.
+            if op.kind == crate::cam::operations::OperationKind::ThreeDFinishing && !op.pencil {
+                card(ui, IconKind::Strat3D, t!("op_window.rows.title"), |ui| {
+                    row(ui, t!("op_window.rows.angle"), |ui| {
+                        ui.add(egui::DragValue::new(&mut op.rows.angle_deg).speed(1.0).range(0.0..=179.0).max_decimals(0).suffix("°"))
+                            .on_hover_text(t!("op_window.rows.angle_hint"));
+                    });
+                    ui.checkbox(&mut op.rows.cross, t!("op_window.rows.cross")).on_hover_text(t!("op_window.rows.cross_hint"));
+                });
+            }
             // 3D-Schruppen: the allowance kept on the part (radial and axial).
             if op.kind == crate::cam::operations::OperationKind::ThreeDRoughing {
                 card(ui, IconKind::Strat3D, t!("rough3d.allowance_title"), |ui| {

@@ -1479,6 +1479,29 @@ pub(crate) fn pencil_ball(tools: &[CuttingToolSpec], choice: &FinishBall, feat: 
     Some(choice.rest.as_ref().map(|(id, _)| *id).or(smaller.map(|t| t.id)).unwrap_or(first.id))
 }
 
+/// Kehlen nachfahren in the auto plan: the ball and the length of the inner
+/// edges [mm], where they are worth it — the ball is the one that takes the
+/// rest, or no smaller one is there.
+fn pencil_worth(
+    tools: &[CuttingToolSpec],
+    reliefs: Option<&super::relief_detail::Reliefs>,
+    parts: Option<(&super::relief_detail::PartMaps, DVec3)>,
+    feat: &CamFeature,
+    choice: &FinishBall,
+) -> Option<(ToolId, f64)> {
+    let id = pencil_ball(tools, choice, feat)?;
+    if choice.rest.is_none() && choice.ball != Some(id) {
+        return None;
+    }
+    let d = tools.iter().find(|t| t.id == id)?.diameter;
+    let length = if crate::cam::feature_recognition::freeform::is_relief(feat) {
+        super::relief_detail::relief_edges(&reliefs?.get(&feat.body_id)?.world_triangles(glam::DMat4::IDENTITY), d)
+    } else {
+        parts.and_then(|(p, axis)| p.edges(feat, axis, d))
+    };
+    Some((id, length?))
+}
+
 /// Tool table values → operation (F, S, stepdown, stepover).
 pub fn apply_tool_defaults(op: &mut CamOperation, tool: &CuttingToolSpec) {
     op.feed_rate = tool.default_feed;
@@ -2511,7 +2534,9 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             }
             let rough_d = op.tool_id.and_then(|tid| input.tools.iter().find(|t| t.id == tid)).map(|t| t.diameter);
             operations.push(op);
-            let FinishBall { ball, note: detail_note, rest: rest_ball } = choose_finish_ball(input.tools, input.reliefs, part_maps.as_ref().map(|m| (m, cut_approach)), feat);
+            let choice = choose_finish_ball(input.tools, input.reliefs, part_maps.as_ref().map(|m| (m, cut_approach)), feat);
+            let pencil = pencil_worth(input.tools, input.reliefs, part_maps.as_ref().map(|m| (m, cut_approach)), feat, &choice);
+            let FinishBall { ball, note: detail_note, rest: rest_ball } = choice;
             // 3D-Restschruppen (accepted 2026-12-08): a roughing cutter wider
             // than the ball leaves hollows and steps the ball would take in
             // one go — a smaller cutter (at most the ball's Ø) roughs them
@@ -2594,6 +2619,25 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                     s.operation_ids.push(rest.id);
                 }
                 operations.push(rest);
+            }
+            // Kehlen nachfahren: last, along the inner edges.
+            if let Some((tool, length)) = pencil.and_then(|(tid, l)| Some((input.tools.iter().find(|t| t.id == tid)?, l))) {
+                let mut last = operations::defaults_for_feature_as(
+                    OperationId(ids.next()),
+                    feat,
+                    OperationKind::ThreeDFinishing,
+                    Some(tool.id),
+                    Some(setup_id),
+                );
+                last.approach = cut_approach;
+                as_pencil(&mut last, feat, tool);
+                last.strategy_notes.push(t!("planning.pencil_worth", length = format!("{length:.0}")));
+                last.sequence = seq;
+                seq += 1;
+                if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {
+                    s.operation_ids.push(last.id);
+                }
+                operations.push(last);
             }
             continue;
         }

@@ -351,11 +351,12 @@ be edited, excluded or added by hand in the browser.
 - **Pencil finishing:** after the finishing, runs once along the inner edges
   where the cutter touches on two sides at once, for example at the foot of a
   wall or along the bottom of a narrow groove. On free-form surfaces and
-  reliefs, through the "Pencil" tile; where material is still left it goes
-  down in layers.
+  reliefs, through the "Pencil" tile; the auto plan adds it when it is worth
+  it. Where material is still left it goes down in layers.
 - **Reliefs:** roughed in levels, then finished in parallel rows with a ball
   end mill, back and forth without needless lifts; at the end it follows the
-  outline. The auto plan picks the ball by how fine the relief is and, where
+  outline. The direction of the rows can be chosen, with a second pass across
+  them if wanted. The auto plan picks the ball by how fine the relief is and, where
   needed, adds a rest finishing with a smaller one.
 - **Mantle clearing (simultaneous 4-axis):** mills off the excess stock around
   a shaft on the rotary axis, level by level down to the finished diameter, on

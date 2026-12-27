@@ -3242,7 +3242,7 @@ fn a_fine_relief_gets_a_rest_finishing() {
     let order = s.cam_engine.operation_order.clone();
     let fin: Vec<_> = order.iter().filter_map(|id| s.cam_engine.operation(*id)).filter(|o| o.kind == K::ThreeDFinishing).collect();
     let d: Vec<f64> = fin.iter().map(|o| s.cam.tools[&o.tool_id.unwrap()].diameter).collect();
-    assert_eq!((d.as_slice(), fin.iter().map(|o| o.rest_finish).collect::<Vec<_>>()), ([4.0, 2.0].as_slice(), vec![false, true]), "{}", s.status);
+    assert_eq!((d.as_slice(), fin.iter().map(|o| (o.rest_finish, o.pencil)).collect::<Vec<_>>()), ([4.0, 2.0, 2.0].as_slice(), vec![(false, false), (true, false), (false, true)]), "{}", s.status);
     let path = |i: usize| s.cam.toolpaths.get(&fin[i].toolpath_id.unwrap_or_else(|| panic!("{}: {:?}", fin[i].name, fin[i].strategy_notes))).unwrap();
     // The rest lies in the grooves: no cut on the flat half.
     let x0 = path(0).points.iter().map(|p| p.position.x).fold(f64::INFINITY, f64::min);
@@ -3366,6 +3366,67 @@ fn a_pencil_pass_follows_a_pockets_walls() {
     let (x0, x1, y1) = low.iter().fold((f64::MAX, f64::MIN, f64::MIN), |(a, c, d), p| (a.min(p.x), c.max(p.x), d.max(p.y)));
     for gap in [x0 - b.min.x, b.max.x - x1, b.max.y - y1] {
         assert!(gap > r && gap < r + 0.2, "{gap} mm from a wall, R{r}");
+    }
+}
+
+/// 2026-12-27: the rows of a relief's finishing in a chosen direction, and
+/// once more across them: every path is made, stays off the surface, covers
+/// the whole relief and no more, with few lifts.
+#[test]
+fn the_rows_of_a_relief_run_in_the_chosen_direction() {
+    use crate::cam::toolpath::{MotionType, MoveRole};
+    let (_dir, mut s) = grooved_relief();
+    // The finishing alone after the roughing.
+    let id = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
+    let gone: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.rest_finish || o.pencil).map(|o| o.id).collect();
+    s.cam_engine.operations.retain(|o| !gone.contains(&o.id));
+    for setup in &mut s.cam_engine.setups {
+        setup.operation_ids.retain(|o| !gone.contains(o));
+    }
+    s.cam_engine.recompute_order();
+    for (angle, cross) in [(90.0, false), (30.0, false), (0.0, true), (30.0, true)] {
+        s.cam_engine.operation_mut(id).unwrap().rows = crate::cam::operations::RowDirection { angle_deg: angle, cross };
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let op = s.cam_engine.operation(id).unwrap();
+        assert_ne!(op.feasibility, crate::cam::FeasibilityStatus::Infeasible, "{:?}", op.strategy_notes);
+        let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{angle} {cross}: {:?}", op.strategy_notes));
+        assert_eq!(op.strategy_notes.iter().filter(|n| n.contains("Zeilen im Winkel")).count(), 1, "{:?}", op.strategy_notes);
+        let b = s.cam_engine.feature(op.feature_id).unwrap().bounds.unwrap();
+        let (z0, r) = (b.max.z - 5.8, 0.5 * s.cam.tools[&op.tool_id.unwrap()].diameter);
+        // Length of the cuts along the rows and across them, over the relief.
+        let (sn, cs) = angle.to_radians().sin_cos();
+        let (mut along, mut across, mut all, mut worst) = (0.0, 0.0, 0.0, f64::NEG_INFINITY);
+        let (mut lo, mut hi) = (glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY);
+        for w in tp.points.windows(2).filter(|w| w[1].motion != MotionType::Rapid) {
+            let d = w[1].position - w[0].position;
+            if w[1].role == MoveRole::Cut {
+                let (u, v, l) = ((d.x * cs + d.y * sn).abs(), (d.y * cs - d.x * sn).abs(), d.truncate().length());
+                all += l;
+                along += if v < 0.01 * l { l } else { 0.0 };
+                across += if u < 0.01 * l { l } else { 0.0 };
+                (lo, hi) = (lo.min(w[1].position), hi.max(w[1].position));
+            }
+            let n = (d.length() / 0.2).ceil().max(1.0) as usize;
+            for k in 0..=n {
+                let q = w[0].position.lerp(w[1].position, k as f64 / n as f64);
+                for i in -10..=10 {
+                    let e = 0.098 * r * i as f64;
+                    let x = q.x + e - b.min.x;
+                    if (0.0..=60.0).contains(&x) && q.y > b.min.y && q.y < b.max.y {
+                        worst = worst.max(z0 + grooved_height(x) - (q.z + r - (r * r - e * e).sqrt()));
+                    }
+                }
+            }
+        }
+        let rapids = tp.points.iter().filter(|p| p.motion == MotionType::Rapid).count();
+        eprintln!("{angle} {cross}: {along:.0} along, {across:.0} across of {all:.0} mm, {worst:.3} into the relief, {rapids} rapids, {lo:.1} {hi:.1} in {:.1} {:.1}", b.min, b.max);
+        assert!(worst < 0.03, "{angle} {cross}: {worst} into the relief");
+        assert!(along > 0.3 * all && (across > 0.3 * all) == cross, "{angle} {cross}: {along} and {across} of {all}");
+        for (l, h, bl, bh) in [(lo.x, hi.x, b.min.x, b.max.x), (lo.y, hi.y, b.min.y, b.max.y)] {
+            // Up to its edges; beyond them only the way round the outline.
+            assert!(l < bl + 0.9 && h > bh - 0.9 && l > bl - 2.0 * r && h < bh + 2.0 * r, "{l} – {h} in {bl} – {bh}");
+        }
+        assert!(rapids < 40, "{rapids} rapids");
     }
 }
 

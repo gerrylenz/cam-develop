@@ -349,6 +349,7 @@ mod tests {
             helix_bore: false,
             rest_finish: false,
             pencil: false,
+            rows: Default::default(),
             tool_anyway: None,
             start_depth: None,
             dogbone: false,

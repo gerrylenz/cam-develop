@@ -141,7 +141,7 @@ impl CamSession {
                 .collect();
             for job in jobs.iter_mut().filter(|j| {
                 j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
-                    && (j.pencil || matches!(j.feature.kind, crate::cam::feature::FeatureKind::Freeform | crate::cam::feature::FeatureKind::PlanarFace))
+                    && (j.pencil || !j.rows.is_default() || matches!(j.feature.kind, crate::cam::feature::FeatureKind::Freeform | crate::cam::feature::FeatureKind::PlanarFace))
             }) {
                 let locals: Vec<i32> = doc
                     .bodies
@@ -174,7 +174,8 @@ impl CamSession {
                         p.rest_min_mm = ridges.iter().filter(|(f, _)| *f == job.feature.feature_id).map(|(_, h)| *h).reduce(f64::max);
                     }
                     job.threed_finish = Some(p);
-                    if faceted || job.rest_finish || job.pencil || pointed {
+                    // And rows in a chosen direction.
+                    if faceted || job.rest_finish || job.pencil || pointed || !job.rows.is_default() {
                         finish_over_triangles(job);
                     }
                 }
@@ -293,6 +294,8 @@ impl CamSession {
             // Drop prior path-reject notes so a re-run does not accumulate duplicates.
             op.strategy_notes.retain(|n| {
                 !crate::i18n::starts_with_key(n, PATH_REJECTED_NOTE)
+                    && !crate::i18n::starts_with_key(n, "toolpath_gen.inner_edges_left_out")
+                    && !crate::i18n::starts_with_key(n, "toolpath_gen.relief_rows")
                     && !crate::i18n::starts_with_key(n, NOTHING_TO_CUT_NOTE)
                     && !crate::i18n::starts_with_key(n, UNDERSIZED_NOTE)
                     && !crate::i18n::starts_with_key(n, FREE_PART_NOTE)

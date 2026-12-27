@@ -22,6 +22,7 @@ pub mod rotary_mesh;
 mod strategies;
 mod inner_edges;
 mod relief;
+pub(crate) use inner_edges::length_on as inner_edge_length;
 pub(crate) use relief::{REST_MIN_MM, cone_ridge, cone_stepover, finishing_cutter};
 mod relief_outline;
 
@@ -1367,7 +1368,7 @@ fn generate_with_rest_ex_mode(
         // Relief: rows over its mesh's height map (the B-Rep is a box).
         OperationKind::ThreeDFinishing if job.relief.is_some() => relief::finish(job, &mut b, rest)?,
         // The part could not be read: never the whole surface instead of the rest.
-        OperationKind::ThreeDFinishing if job.rest_finish || job.pencil => return Err(ToolpathGenError::InvalidGeometry),
+        OperationKind::ThreeDFinishing if job.rest_finish || job.pencil || job.rows != Default::default() => return Err(ToolpathGenError::InvalidGeometry),
         OperationKind::ThreeDFinishing => {
             // Handled below via dedicated generator (needs B-Rep path).
             return generate_threed_finishing_job(job, id);
@@ -1750,6 +1751,7 @@ mod tests {
             helix_bore: false,
             rest_finish: false,
             pencil: false,
+            rows: Default::default(),
             tool_anyway: None,
             start_depth: None,
             dogbone: false,

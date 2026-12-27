@@ -1002,6 +1002,8 @@ impl CamEngine {
             .filter(|o| !(strategy == OperationKind::ThreeDFinishing && matches!(o.kind, OperationKind::ThreeDRoughing | OperationKind::StepMilling)))
             // The roughing of the whole part only hangs on this feature.
             .filter(|o| !o.roughs_whole_part())
+            // Kehlen nachfahren stands beside them: its own tile replaces it.
+            .filter(|o| !o.pencil)
             .map(|o| o.id)
             .collect();
         let before = PlanBefore {

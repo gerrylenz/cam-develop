@@ -92,6 +92,25 @@ impl<'a> PartMaps<'a> {
         let region: Vec<_> = locals.iter().map(|&i| part.faces.get(i as usize)).collect::<Option<Vec<_>>>()?.into_iter().flatten().copied().collect();
         rest_ball(&part.map, &region, before, smaller)
     }
+
+    /// [`relief_edges`] on the faces of `feat`, the tool along `axis`.
+    pub fn edges(&self, feat: &crate::cam::feature::CamFeature, axis: DVec3, d: f64) -> Option<f64> {
+        let locals = feat.face_locals()?;
+        let part = self.of(feat.body_id, axis)?;
+        let region: Vec<_> = locals.iter().map(|&i| part.faces.get(i as usize)).collect::<Option<Vec<_>>>()?.into_iter().flatten().copied().collect();
+        Some(crate::cam::toolpath_gen::inner_edge_length(&part.map, Some(&part.map.same_cells(&region)), d)).filter(|l| *l >= WORTH_EDGE_MM)
+    }
+}
+
+/// Kehlen nachfahren is worth its own operation from this length of inner
+/// edges on [mm].
+const WORTH_EDGE_MM: f64 = 20.0;
+
+/// The inner edges of a relief (tool along +Z) for a ball Ø `d` [mm], when
+/// they are worth a pass.
+pub(crate) fn relief_edges(tris: &[[DVec3; 3]], d: f64) -> Option<f64> {
+    let map = TopMap::from_triangles(tris)?;
+    Some(crate::cam::toolpath_gen::inner_edge_length(&map, None, d)).filter(|l| *l >= WORTH_EDGE_MM)
 }
 
 /// See [`PartMaps::rest_ball`]: `map` of the whole part, `region` its faces.
