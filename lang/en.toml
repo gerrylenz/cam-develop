@@ -2103,6 +2103,7 @@ material_hint = "Stock material; sets the cutting data of all operations."
 no_kc = "no kc (stepdown from the tool table)"
 
 [tool_table]
+engraving_points = "Engraving points"
 standard_taken = "Standard tool table loaded: {tools} tools, {holders} holders"
 imported = "{n} of {total} tools imported"
 imported_holders = ", {n} holders"

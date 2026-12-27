@@ -2103,6 +2103,7 @@ material_hint = "Werkstoff des Rohteils; bestimmt die Schnittwerte aller Operati
 no_kc = "kein kc (Zustellung aus der Werkzeugtabelle)"
 
 [tool_table]
+engraving_points = "Gravierstichel"
 standard_taken = "Standard-Werkzeugtabelle geladen: {tools} Werkzeuge, {holders} Halter"
 imported = "{n} von {total} Werkzeugen importiert"
 imported_holders = ", {n} Halter"

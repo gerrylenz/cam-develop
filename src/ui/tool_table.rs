@@ -50,7 +50,7 @@ pub struct ToolTableState {
     /// Thread mill: fixed pitch (0 = single profile) and tooth rows.
     pub edit_thread_pitch: f64,
     pub edit_thread_rows: u32,
-    pub folder_open: [bool; ToolKind::ALL.len()],
+    pub folder_open: [bool; ToolKind::ALL.len() + 1],
     pub confirm_delete: bool,
     /// Open import selection.
     pub import: Option<ImportState>,
@@ -87,7 +87,7 @@ impl Default for ToolTableState {
             edit_tip_dia: 0.0,
             edit_thread_pitch: 0.0,
             edit_thread_rows: 1,
-            folder_open: [true; ToolKind::ALL.len()],
+            folder_open: [true; ToolKind::ALL.len() + 1],
             confirm_delete: false,
             import: None,
         }
@@ -309,11 +309,39 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
     }
 }
 
-fn kind_idx(kind: ToolKind) -> usize {
-    ToolKind::ALL
-        .iter()
-        .position(|k| *k == kind.normalize(0.0))
-        .unwrap_or(1)
+/// A section of the table: the tools of a kind; the engraving points, chamfer
+/// mills by their shape, have one of their own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Section {
+    kind: ToolKind,
+    engraving: bool,
+}
+
+impl Section {
+    /// [`ToolKind::ALL`], the engraving points behind the chamfer mills.
+    fn all() -> impl Iterator<Item = Section> {
+        ToolKind::ALL.into_iter().flat_map(|kind| {
+            let own = Section { kind, engraving: false };
+            std::iter::once(own).chain((kind == ToolKind::ChamferMill).then_some(Section { engraving: true, ..own }))
+        })
+    }
+
+    fn at(i: usize) -> Option<Section> {
+        Self::all().nth(i)
+    }
+
+    fn of(t: &LibraryTool) -> Section {
+        Section { kind: t.kind.normalize(t.corner_radius), engraving: t.is_engraving_point() }
+    }
+
+    fn label(self) -> &'static str {
+        if self.engraving { t!("tool_table.engraving_points") } else { self.kind.short_label() }
+    }
+}
+
+/// The kind chosen in the editor.
+fn kind_at(i: usize) -> Option<ToolKind> {
+    Section::at(i).map(|s| s.kind)
 }
 
 /// Open the table from an operation dialog: the operation's tool is shown
@@ -341,7 +369,7 @@ impl ToolTableState {
             let t = &lib.tools[self.pick];
             self.edit_number = t.number.to_string();
             self.edit_name = t.name.clone();
-            self.edit_kind = kind_idx(t.kind);
+            self.edit_kind = Section::all().position(|s| s == Section::of(t)).unwrap_or(1);
             self.edit_diameter = t.diameter;
             self.edit_corner = t.corner_radius;
             self.edit_flutes = t.flutes.max(1);
@@ -379,10 +407,8 @@ impl ToolTableState {
             self.edit_thread_rows = t.thread_rows.max(1);
             self.confirm_delete = false;
         } else {
-            let kind = ToolKind::ALL
-                .get(self.new_kind)
-                .copied()
-                .unwrap_or(ToolKind::EndMill);
+            let section = Section::at(self.new_kind).unwrap_or(Section { kind: ToolKind::EndMill, engraving: false });
+            let kind = section.kind;
             let n = lib.next_free_for_kind(kind);
             self.edit_number = n.to_string();
             self.edit_name = format!("{} Ø6", kind.short_label());
@@ -406,6 +432,11 @@ impl ToolTableState {
             self.edit_tip_dia = 0.0;
             self.edit_thread_pitch = 0.0;
             self.edit_thread_rows = 1;
+            if section.engraving {
+                self.edit_name = format!("{} Ø3.175", section.label());
+                (self.edit_diameter, self.edit_tip, self.edit_tip_dia) = (3.175, 30.0, 0.2);
+                (self.edit_flutes, self.edit_flute_len, self.edit_overall) = (1, 5.5, 38.0);
+            }
             self.confirm_delete = false;
         }
     }
@@ -601,22 +632,22 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .auto_shrink([false, false])
                     .max_height(full_h)
                     .show(ui, |ui| {
-                        for (ki, kind) in ToolKind::ALL.iter().enumerate() {
+                        for (ki, section) in Section::all().enumerate() {
                             let count = tools_snapshot
                                 .iter()
-                                .filter(|t| t.kind.normalize(t.corner_radius) == *kind)
+                                .filter(|t| Section::of(t) == section)
                                 .count();
                             let open = &mut state.tool_table.folder_open[ki];
                             egui::CollapsingHeader::new(format!(
                                 "{} ({count})",
-                                kind.short_label()
+                                section.label()
                             ))
                             .id_salt(("tt_folder", ki))
                             .default_open(*open)
                             .show(ui, |ui| {
                                 *open = true;
                                 for (i, tool) in tools_snapshot.iter().enumerate().filter(|(_, t)| {
-                                    t.kind.normalize(t.corner_radius) == *kind
+                                    Section::of(t) == section
                                 }) {
                                     let selected = i == next_pick;
                                     if ui
@@ -690,17 +721,16 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                             ui.label(t!("tool_table.kind")).on_hover_text(t!("tool_table.kind_hint"));
                             egui::ComboBox::from_id_salt("tt_kind")
                                 .selected_text(
-                                    ToolKind::ALL
-                                        .get(state.tool_table.edit_kind)
-                                        .map(|k| k.short_label())
+                                    Section::at(state.tool_table.edit_kind)
+                                        .map(|k| k.label())
                                         .unwrap_or("?"),
                                 )
                                 .show_ui(ui, |ui| {
-                                    for (i, k) in ToolKind::ALL.iter().enumerate() {
+                                    for (i, k) in Section::all().enumerate() {
                                         ui.selectable_value(
                                             &mut state.tool_table.edit_kind,
                                             i,
-                                            k.short_label(),
+                                            k.label(),
                                         );
                                     }
                                 })
@@ -758,8 +788,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                 ui.label(egui::RichText::new(t!("tool_table.eq_shank_dia")).small().weak());
                             }
                         });
-                        let is_drill = ToolKind::ALL
-                            .get(state.tool_table.edit_kind)
+                        let is_drill = kind_at(state.tool_table.edit_kind)
                             .is_some_and(|k| k.is_axial());
                         if !is_drill {
                             // M81: entry limits from the manufacturer's data sheet.
@@ -823,7 +852,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                     .range(0.0..=150.0)
                                     .suffix(" °"),
                             ).on_hover_text(t!("tool_table.tip_hint"));
-                            if ToolKind::ALL.get(state.tool_table.edit_kind) == Some(&ToolKind::ChamferMill) {
+                            if kind_at(state.tool_table.edit_kind) == Some(ToolKind::ChamferMill) {
                                 let tip = t!("tool_table.tip_dia_hint");
                                 ui.label(t!("tool_table.tip_dia")).on_hover_text(tip);
                                 ui.add(
@@ -833,7 +862,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                         .unit(" mm"),
                                 ).on_hover_text(tip);
                             }
-                            if ToolKind::ALL.get(state.tool_table.edit_kind) == Some(&ToolKind::Tap) {
+                            if kind_at(state.tool_table.edit_kind) == Some(ToolKind::Tap) {
                                 let tip = t!("tool_table.tap_pitch_hint");
                                 ui.label(t!("tool_table.pitch")).on_hover_text(tip);
                                 ui.add(
@@ -843,7 +872,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                         .unit(" mm"),
                                 ).on_hover_text(tip);
                             }
-                            if ToolKind::ALL.get(state.tool_table.edit_kind) == Some(&ToolKind::ThreadMill) {
+                            if kind_at(state.tool_table.edit_kind) == Some(ToolKind::ThreadMill) {
                                 let tip = t!("tool_table.thread_hint");
                                 ui.label(t!("tool_table.pitch")).on_hover_text(tip);
                                 ui.add(
@@ -1116,7 +1145,7 @@ fn tool_sketch_of(state: &AppState) -> crate::ui::tool_sketch::ToolSketch {
     let stickout = mount.as_ref().map(|m| m.stickout);
     let shank = if tt.edit_shank > 0.0 { tt.edit_shank } else { mount.map_or(0.0, |m| m.shank_diameter) };
     crate::ui::tool_sketch::ToolSketch {
-        kind: ToolKind::ALL.get(tt.edit_kind).copied().unwrap_or_default(),
+        kind: kind_at(tt.edit_kind).unwrap_or_default(),
         diameter: tt.edit_diameter,
         corner: tt.edit_corner,
         flute_len: tt.edit_flute_len,
@@ -1136,10 +1165,7 @@ fn build_preview_tool(tt: &ToolTableState) -> Result<LibraryTool, String> {
         .trim()
         .parse()
         .map_err(|_| t!("tool_table.bad_number").to_string())?;
-    let kind = ToolKind::ALL
-        .get(tt.edit_kind)
-        .copied()
-        .unwrap_or(ToolKind::EndMill);
+    let kind = kind_at(tt.edit_kind).unwrap_or(ToolKind::EndMill);
     let base = tt.edit_base.as_ref();
     let text = |f: fn(&LibraryTool) -> &String| base.map(|b| f(b).clone()).unwrap_or_default();
     // Manufacturer cutting data belong to one cutter geometry.
@@ -1160,9 +1186,9 @@ fn build_preview_tool(tt: &ToolTableState) -> Result<LibraryTool, String> {
         overall_length: tt.edit_overall,
         helix_angle_deg: tt.edit_helix,
         tip_angle_deg: tt.edit_tip,
-        tip_diameter: if ToolKind::ALL.get(tt.edit_kind) == Some(&ToolKind::ChamferMill) { tt.edit_tip_dia.max(0.0) } else { 0.0 },
-        thread_pitch: if matches!(ToolKind::ALL.get(tt.edit_kind), Some(&ToolKind::ThreadMill | &ToolKind::Tap)) { tt.edit_thread_pitch.max(0.0) } else { 0.0 },
-        thread_rows: if ToolKind::ALL.get(tt.edit_kind) == Some(&ToolKind::ThreadMill) { tt.edit_thread_rows.max(1) } else { 1 },
+        tip_diameter: if kind_at(tt.edit_kind) == Some(ToolKind::ChamferMill) { tt.edit_tip_dia.max(0.0) } else { 0.0 },
+        thread_pitch: if matches!(kind_at(tt.edit_kind), Some(ToolKind::ThreadMill | ToolKind::Tap)) { tt.edit_thread_pitch.max(0.0) } else { 0.0 },
+        thread_rows: if kind_at(tt.edit_kind) == Some(ToolKind::ThreadMill) { tt.edit_thread_rows.max(1) } else { 1 },
         tool_material: text(|b| &b.tool_material),
         vendor: text(|b| &b.vendor),
         description: text(|b| &b.description),
@@ -1178,6 +1204,7 @@ fn build_preview_tool(tt: &ToolTableState) -> Result<LibraryTool, String> {
         stickout: tt.edit_stickout.max(0.0),
         shank_diameter: tt.edit_shank.max(0.0),
         spindle_rpm: tt.edit_rpm.max(0.0),
+        engraving: Section::at(tt.edit_kind).filter(|s| s.kind == ToolKind::ChamferMill).map(|s| s.engraving),
     })
 }
 
@@ -1298,6 +1325,45 @@ mod tests {
         reload_editor(&mut s);
         let new = build_preview_tool(&s.tool_table).unwrap();
         assert!(new.vendor.is_empty() && new.product_id.is_empty() && new.vendor_cuts.is_none());
+    }
+
+    /// Engraving points stand in a section of their own, also those of tables
+    /// from before; what is chosen in the editor stays after saving.
+    #[test]
+    fn engraving_points_have_their_section() {
+        let mut s = AppState::new();
+        let in_section = |s: &AppState, i: usize| s.cam.tool_library.tools.iter().filter(|t| Some(Section::of(t)) == Section::at(i)).map(|t| t.number).collect::<Vec<_>>();
+        let engraving = Section::all().position(|s| s.engraving).unwrap();
+        assert_eq!(kind_at(engraving - 1), Some(ToolKind::ChamferMill));
+        assert_eq!(Section::all().count(), ToolKind::ALL.len() + 1);
+        let old = |n: u32, flutes: u32| -> LibraryTool {
+            serde_json::from_value(serde_json::json!({ "number": n, "name": format!("T{n}"), "kind": "chamfer_mill", "diameter": 3.175, "tip_angle_deg": 60.0, "tip_diameter": 0.2, "flutes": flutes })).unwrap()
+        };
+        s.cam.tool_library.tools = vec![old(82, 1), old(83, 3)];
+        assert_eq!((in_section(&s, engraving), in_section(&s, engraving - 1)), (vec![82], vec![83]));
+        // A new one from the section.
+        s.tool_table.pick = 2;
+        s.tool_table.new_kind = engraving;
+        reload_editor(&mut s);
+        apply_edits(&mut s).unwrap();
+        let new = in_section(&s, engraving);
+        assert_eq!(new.len(), 2);
+        let new = new.into_iter().find(|n| *n != 82).unwrap();
+        let t = s.cam.tool_library.find(new).unwrap();
+        assert_eq!((t.kind, t.flutes, t.tip_angle_deg, t.tip_diameter), (ToolKind::ChamferMill, 1, 30.0, 0.2));
+        // Two flutes: still one. Chosen as a chamfer mill: no more; also saved and read.
+        s.tool_table.pick = s.cam.tool_library.tools.iter().position(|t| t.number == 82).unwrap();
+        reload_editor(&mut s);
+        s.tool_table.edit_flutes = 2;
+        apply_edits(&mut s).unwrap();
+        assert!(in_section(&s, engraving).contains(&82));
+        s.tool_table.edit_flutes = 1;
+        s.tool_table.edit_kind = engraving - 1;
+        apply_edits(&mut s).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        s.cam.tool_library.save_to_path(&dir.path().join("t.json")).unwrap();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::load_from_path(&dir.path().join("t.json")).unwrap();
+        assert_eq!((in_section(&s, engraving), in_section(&s, engraving - 1)), (vec![new], vec![82, 83]));
     }
 
     /// The import takes over the selection only, replaces nothing and names

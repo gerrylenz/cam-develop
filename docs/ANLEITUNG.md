@@ -673,6 +673,11 @@ Darin sind unter anderem:
 
 Der Standardhalter ist „Spindel ER20 (Spannmutter)“.
 
+Gravierstichel stehen in der Werkzeugtabelle in einem eigenen Abschnitt
+**Gravierstichel**. Einen neuen legst du dort mit **+ Neu** an. Fasenfräser mit
+nur einer Schneide zeigt das Programm von selbst dort; über den **Typ** im
+Editor stellst du es um. Zum Rechnen sind beide gleich: ein Kegel mit Spitze.
+
 Die Standardtabelle wird nur übernommen, solange deine Tabelle noch die
 eingebaute ist. Eine Tabelle, die du geändert hast, bleibt immer, wie sie ist.
 

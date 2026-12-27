@@ -808,6 +808,10 @@ pub struct LibraryTool {
     /// Fixed spindle speed of this tool [1/min]; 0 = from vc.
     #[serde(default)]
     pub spindle_rpm: f64,
+    /// Chamfer mill that is an engraving point: listed in a section of its
+    /// own, cuts like every other cone. Not said: one with a single flute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engraving: Option<bool>,
 }
 
 /// The standard table for new installations (`appdata/standard/cam_tools.json`):
@@ -836,6 +840,10 @@ fn default_helix() -> f64 {
 }
 
 impl LibraryTool {
+    pub fn is_engraving_point(&self) -> bool {
+        self.kind == ToolKind::ChamferMill && self.engraving.unwrap_or(self.flutes == 1)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         validate_number(self.number)?;
         if self.name.trim().is_empty() || self.name.len() > 128 {
@@ -853,7 +861,7 @@ impl LibraryTool {
 
     pub fn tree_label(&self) -> String {
         let kind = self.kind.normalize(self.corner_radius);
-        if self.vendor.trim().is_empty() {
+        if self.vendor.trim().is_empty() || self.is_engraving_point() {
             format!("{} · Ø{}", self.name, trim_float(self.diameter))
         } else {
             format!(
@@ -1614,7 +1622,8 @@ fn migrate_library_json(value: Value) -> ToolLibrary {
                 holder: String::new(),
                 stickout: 0.0,
                 shank_diameter: 0.0,
-        spindle_rpm: 0.0,
+                spindle_rpm: 0.0,
+                engraving: None,
             };
             if entry.validate().is_ok() {
                 lib.tools.push(entry);
@@ -1820,6 +1829,7 @@ fn fusion_tool_from_json(item: &Value) -> Option<LibraryTool> {
         stickout: 0.0,
         shank_diameter,
         spindle_rpm: 0.0,
+        engraving: None,
     })
 }
 
@@ -2046,6 +2056,7 @@ fn mill_tool(number: u32, diameter: f64) -> LibraryTool {
         stickout: 0.0,
         shank_diameter: 0.0,
         spindle_rpm: 0.0,
+        engraving: None,
     }
 }
 
@@ -2096,6 +2107,7 @@ fn drill_tool(number: u32, name: &str, diameter: f64, kind: ToolKind) -> Library
         stickout: 0.0,
         shank_diameter: 0.0,
         spindle_rpm: 0.0,
+        engraving: None,
     }
 }
 
