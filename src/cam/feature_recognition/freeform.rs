@@ -169,7 +169,9 @@ pub fn relief_feature(ids: &mut IdGenerator, body: &crate::cad::geometry::CadBod
 /// rounding of a corner or a rim: selectable with the faces left over, no
 /// surface to finish in 3D by itself.
 fn is_free_form_face(f: &crate::cad::geometry::CadFace) -> bool {
-    is_free_form_surface(f.surface_kind) && !(f.surface_kind == CadSurfaceKind::Torus && f.cylinder_radius.is_some())
+    // The domes of a lying turned part are its profile, seen from the side.
+    let lying = f.cylinder_axis.is_some_and(|a| a.normalize_or_zero().z.abs() < 0.5);
+    is_free_form_surface(f.surface_kind) && !(f.cylinder_radius.is_some() && (f.surface_kind == CadSurfaceKind::Torus || lying))
 }
 
 fn group_faces(

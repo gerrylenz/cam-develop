@@ -65,7 +65,8 @@ struct CamCylFaceRaw {
   double ox, oy, oz;
   double depth;
   // +1 outward normal away from the axis (outer wall), -1 towards it (bore),
-  // 0 unknown.
+  // 0 unknown; +2 a dome: outward too, but no cylinder ([`cam_is_hollow`]),
+  // radius and axis are those of its round rim.
   std::int32_t side;
 };
 
@@ -336,8 +337,8 @@ inline std::int32_t cam_cyl_face_side(const TopoDS_Face &face, const gp_Pnt &loc
   return c > min_cos ? 1 : (c < -min_cos ? -1 : 0);
 }
 
-/// A hollow with a round rim (a spherical or turned dish), not the wall of a
-/// bore: the face comes far in from the circle of its rim (axis `loc`/`dir`,
+/// A hollow or a dome with a round rim (a spherical or turned dish), not the
+/// wall of a bore or a pin: the face comes far in from the circle of its rim (axis `loc`/`dir`,
 /// radius `r`) towards the axis. The rim is at least half a turn of circle;
 /// the arcs of a rounded corner are shorter, and a sphere of the circle's own
 /// radius with less than a full turn is the round end of a slot or bore.
@@ -473,7 +474,12 @@ inline CamCylFaceRaw cam_classify_cyl_face(const TopoDS_Face &face, std::int32_t
         // A wall of revolution (B-spline, torus …): its normal leans along
         // the axis, the side is still where it points across it.
         out.side = cam_cyl_face_side(face, loc, dir, 0.1);
-        if (out.side <= 0 && cam_is_hollow(face, surf, r, loc, dir)) {
+        if (cam_is_hollow(face, surf, r, loc, dir)) {
+          if (out.side > 0) {
+            // Turned parts look for their axis and steps by these values.
+            out.side = 2;
+            return out;
+          }
           CamCylFaceRaw none{};
           none.face_index = index;
           return none;

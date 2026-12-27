@@ -15,7 +15,8 @@ pub struct CamCylFace {
     pub oz: f64,
     pub depth: f64,
     /// +1 the face's outward normal points away from the axis (outer wall),
-    /// −1 towards it (bore), 0 unknown.
+    /// −1 towards it (bore), 0 unknown; +2 a dome with a round rim: no
+    /// cylinder, radius and axis are its rim's.
     pub side: f64,
 }
 
