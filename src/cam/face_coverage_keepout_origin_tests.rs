@@ -191,15 +191,7 @@ mod tests {
     fn a0_gallery_identity() {
         let path = gallery_step();
         let meta = fs::metadata(&path).unwrap();
-        let o = std::process::Command::new("sha256sum")
-            .arg(&path)
-            .output()
-            .unwrap();
-        let sha = String::from_utf8_lossy(&o.stdout)
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .to_string();
+        let sha = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(fs::read(&path).unwrap()));
         let report = format!(
             "path={}\nsize={}\nsha256={}\n",
             path.display(),

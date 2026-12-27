@@ -105,16 +105,7 @@ mod tests {
         let bytes = fs::read(&path).unwrap();
         let hasher = std::collections::hash_map::DefaultHasher::new();
 
-        // Document SHA256 via sha2 if available — fallback write size + blake via sha256sum file.
-        let sha = {
-            use std::process::Command;
-            let o = Command::new("sha256sum").arg(&path).output().unwrap();
-            String::from_utf8_lossy(&o.stdout)
-                .split_whitespace()
-                .next()
-                .unwrap_or("?")
-                .to_string()
-        };
+        let sha = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes));
         let report = format!(
             "path={}\nsize={}\nsha256={}\nbytes_len={}\n",
             path.display(),

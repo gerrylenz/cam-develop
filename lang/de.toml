@@ -1743,7 +1743,7 @@ short = "Null"
 
 [cmd."path.place_wcs"]
 label = "Bahn an WCS legen"
-short = "Bahn→WCS"
+short = "An WCS"
 
 [cmd."path.unplace_wcs"]
 label = "Bahn von WCS lösen"
