@@ -4765,6 +4765,160 @@ fn finishing_counts_on_the_steps_the_roughing_left_out() {
     assert!(allowed >= want, "{allowed}");
 }
 
+/// Height of the top of [`wavy_block`] at `x`: gentle waves the large ball
+/// follows, and a valley at 0 that is narrower than it.
+fn wavy_height(x: f64) -> f64 {
+    18.0 + (x / 25.0 * std::f64::consts::PI).cos() - 2.5 * (-(x / 1.8).powi(2)).exp()
+}
+
+/// A block 60 × 30 whose whole top is one spline surface ([`wavy_height`]
+/// along X), with the ball mills Ø8, Ø4 and Ø2 in the table.
+fn wavy_block(dir: &std::path::Path) -> AppState {
+    use opencascade::primitives::{Edge, Face, Shape, Wire};
+    let v = |x: f64, z: f64| glam::DVec3::new(x, -15.0, z);
+    let step = dir.join("wavy.step");
+    let top = Edge::spline_from_points((0..=120).map(|i| -30.0 + 0.5 * i as f64).map(|x| v(x, wavy_height(x))), None);
+    let (a, b) = (v(-30.0, wavy_height(-30.0)), v(30.0, wavy_height(30.0)));
+    let (c, d) = (v(30.0, 0.0), v(-30.0, 0.0));
+    let outline = Wire::from_edges(&[top, Edge::segment(b, c), Edge::segment(c, d), Edge::segment(d, a)]);
+    let shape: Shape = Face::from_wire(&outline).extrude(glam::DVec3::new(0.0, 30.0, 0.0)).into();
+    crate::cad::step_io::write_step(&shape, &step).unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).expect("import");
+    let mut s = AppState::new();
+    s.cam.tool_library = ToolLibrary::default();
+    let balls = |t: &crate::cam::tool_library::LibraryTool| t.kind == crate::cam::tool::ToolKind::BallMill;
+    let mut ball = s.cam.tool_library.tools.iter().find(|t| balls(t)).expect("a ball mill").clone();
+    s.cam.tool_library.tools.retain(|t| !balls(t));
+    for (n, d) in [(901, 8.0), (902, 4.0), (903, 2.0)] {
+        (ball.number, ball.diameter, ball.corner_radius, ball.flute_length) = (n, d, 0.5 * d, 10.0);
+        ball.name = format!("Kugel {d}");
+        s.cam.tool_library.tools.push(ball.clone());
+    }
+    s.scene = scene;
+    s.document = Some(doc);
+    s
+}
+
+/// Plans [`wavy_block`] with the auto plan and generates the paths.
+fn planned_wavy_block(dir: &std::path::Path) -> AppState {
+    let mut s = wavy_block(dir);
+    for cmd in ["feature.recognize", "stock.from_model", "plan.auto", "plan.toolpaths"] {
+        commands::run(cmd, &mut s, &mut CommandCtx::new(&mut SaveTo(dir.join("wavy.nc")), false));
+    }
+    s
+}
+
+/// The rest finishing's path in [`wavy_block`]: cuts, how many of them
+/// lie beside the valley, how deep `below(distance from the axis)` cuts
+/// into the surface, and the lowest tip over the block's underside.
+fn rest_in_the_valley(s: &AppState, below: impl Fn(f64) -> f64, r: f64) -> (usize, usize, f64, f64) {
+    let op = s.cam_engine.operations.iter().find(|o| o.rest_finish).expect("a rest finishing");
+    let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
+    let b = s.cam_engine.feature(op.feature_id).unwrap().bounds.unwrap();
+    // The surface where it lies now (highest point: a wave's crest).
+    let top = (-300..=300).map(|i| wavy_height(0.1 * i as f64)).fold(f64::NEG_INFINITY, f64::max);
+    let (x0, z0) = (0.5 * (b.min.x + b.max.x), b.max.z - top);
+    let (mut n, mut beside, mut worst, mut lowest) = (0, 0, f64::NEG_INFINITY, f64::INFINITY);
+    for w in tp.points.windows(2).filter(|w| w[1].motion != MotionType::Rapid) {
+        for k in 0..=4 {
+            let q = w[0].position.lerp(w[1].position, 0.25 * k as f64);
+            for i in -20..=20 {
+                let d = r * i as f64 / 20.0;
+                let x = q.x + d - x0;
+                if x.abs() <= 30.0 {
+                    worst = worst.max(z0 + wavy_height(x) - (q.z + below(d.abs())));
+                }
+            }
+        }
+        if w[1].role == crate::cam::toolpath::MoveRole::Cut {
+            n += 1;
+            beside += usize::from((w[1].position.x - x0).abs() > 6.0);
+            lowest = lowest.min(w[1].position.z - z0);
+        }
+    }
+    eprintln!("{n} cuts, {beside} beside the valley, {worst:.3} into the surface, down to {lowest:.3}");
+    (n, beside, worst, lowest)
+}
+
+/// 2026-12-27: the 3D rest finishing on a spline surface of a STEP part. The
+/// large ball follows the waves and stands over a valley narrower than it;
+/// the smaller one goes only there, down to its bottom, nowhere into the
+/// part. The program is written.
+#[test]
+fn a_step_surface_gets_a_rest_finishing_in_its_valley() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = planned_wavy_block(dir.path());
+    let order = s.cam_engine.operation_order.clone();
+    let fin: Vec<_> = order.iter().filter_map(|id| s.cam_engine.operation(*id)).filter(|o| o.kind == OperationKind::ThreeDFinishing).collect();
+    let d: Vec<_> = fin.iter().map(|o| (s.cam.tools[&o.tool_id.unwrap()].diameter, o.rest_finish)).collect();
+    assert_eq!(d, [(8.0, false), (2.0, true)], "{}", s.status);
+    for o in &s.cam_engine.operations {
+        assert!(o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes);
+    }
+    let (n, beside, worst, lowest) = rest_in_the_valley(&s, |d| 1.0 - (1.0 - d * d).max(0.0).sqrt(), 1.0);
+    assert!(n > 100 && beside == 0, "{n} cuts, {beside} beside the valley");
+    assert!(worst < 0.05, "{worst} into the surface");
+    // (The bottom is narrower than R 1: the ball rests on the valley's sides.)
+    assert!(lowest < wavy_height(0.0) + 0.25, "only down to {lowest}, bottom {}", wavy_height(0.0));
+    commands::run("export.program", &mut s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
+    assert!(dir.path().join("wavy.nc").is_file(), "{}", s.status);
+    // The large ball once more finds nothing: said, no path.
+    let first = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::ThreeDFinishing && !o.rest_finish).unwrap().tool_id;
+    let id = s.cam_engine.operations.iter().find(|o| o.rest_finish).unwrap().id;
+    s.cam_engine.operation_mut(id).unwrap().tool_id = first;
+    commands::run("plan.toolpaths", &mut s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
+    let op = s.cam_engine.operation(id).unwrap();
+    assert!(op.toolpath_id.is_none() && op.strategy_notes.iter().any(|n| n.contains("Nichts mehr zu schlichten")), "{:?}", op.strategy_notes);
+}
+
+/// 2026-12-27: an engraving point chosen by hand for that rest finishing gets
+/// its path too, by its cone.
+#[test]
+fn an_engraving_point_takes_the_rest_on_a_step_surface() {
+    use crate::cam::tool::{CuttingToolSpec, ToolKind};
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = planned_wavy_block(dir.path());
+    let tid = crate::scene::object_id::ToolId(9001);
+    let tool = CuttingToolSpec {
+        kind: ToolKind::ChamferMill,
+        tip_angle_deg: Some(30.0),
+        tip_diameter: 0.2,
+        default_feed: 600.0,
+        default_rpm: 18000.0,
+        ..CuttingToolSpec::end_mill(tid, "Stichel", 4.0)
+    };
+    s.cam.tools.insert(tid, tool.clone());
+    let id = s.cam_engine.operations.iter().find(|o| o.rest_finish).expect("a rest finishing").id;
+    let (machine, material) = (s.cam.tool_library.machine.clone(), s.cam.library_material);
+    crate::cam::cutting_data::change_tool(s.cam_engine.operation_mut(id).unwrap(), &tool, &machine, material);
+    commands::run("plan.toolpaths", &mut s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
+    let cone = crate::cam::heightfield::RemovalProfile::from_tool(&tool).cone_shape().unwrap();
+    let (n, _, worst, lowest) = rest_in_the_valley(&s, |d| cone.height_at(d), 2.0);
+    assert!(n > 100 && worst < 0.05, "{n} cuts, {worst} into the surface");
+    assert!(lowest < wavy_height(0.0) + 0.15, "only down to {lowest}");
+}
+
+/// 2026-12-27: the 3D finishing tile adds the rest finishing on a STEP
+/// surface as the auto plan does; without the valley's need none.
+#[test]
+fn the_3d_finishing_tile_adds_the_rest_on_a_step_surface() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = wavy_block(dir.path());
+    let run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
+    run(&mut s, "feature.recognize");
+    run(&mut s, "stock.from_model");
+    let f = s.cam_engine.features.iter().find(|f| f.kind == crate::cam::feature::FeatureKind::Freeform).expect("the spline surface").id;
+    let made = |s: &AppState| s.cam_engine.operations.iter().map(|o| (s.cam.tools[&o.tool_id.unwrap()].diameter, o.rest_finish)).collect::<Vec<_>>();
+    s.cam_engine.select_feature_only(f);
+    run(&mut s, "strat.3d");
+    assert_eq!(made(&s), [(8.0, false), (2.0, true)], "{}", s.status);
+    // Ø2 as the only ball: no smaller one, no rest finishing.
+    s.cam.tool_library.tools.retain(|t| t.kind != crate::cam::tool::ToolKind::BallMill || t.diameter < 3.0);
+    s.cam_engine.select_feature_only(f);
+    run(&mut s, "strat.3d");
+    assert_eq!(made(&s), [(2.0, false)], "{}", s.status);
+}
+
 /// 2026-12-22: Zentrieren before drilling (Setup → Machine): the gallery
 /// part's drilled holes are centre drilled first, all in a row with the
 /// library's centre drill, before the first drilling; holes milled for want

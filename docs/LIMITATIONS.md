@@ -142,8 +142,8 @@ This page lists every limitation the code shows.
 - Engravings only as flat grooves with straight walls (up to 3 mm wide, 2 mm
   deep).
 - Freeform surfaces (B-spline, sphere, torus) are only recognized as
-  connected "free-form" features; there is only 3D roughing and 3D finishing
-  for them.
+  connected "free-form" features; there is only 3D roughing, 3D finishing
+  and 3D rest finishing for them.
 - Faces no recognition takes (such as the outer cylinders of a turned part)
   are grouped as "Face …" features: selectable, but without a strategy; the
   automatic plan leaves them out.
@@ -170,9 +170,10 @@ This page lists every limitation the code shows.
     (⅓ stepdown apart) with rings around the part; steps of up to ⅓ stepdown
     remain for the 3D finishing. Where the clearing finds no entry (free from
     above, beside the stock with the safety distance) or the levels left more
-    than one stepdown, the full step stays (with a note). If the stepdown
-    of the finishing is smaller than the steps plus the allowance, the
-    engagement guard rejects the finishing path
+    than one stepdown, the full step stays (with a note). If more is
+    left than one finishing pass may take, the finishing runs parallel rows in
+    layers; if that does not work either, the engagement guard rejects the
+    finishing path
   - an undercut between two sections (every 0.5 mm) may be approached closer
     than the allowance; the part check verifies the path afterwards
   - auto plan adds it only for free-form features (with 3D finishing);
@@ -180,7 +181,11 @@ This page lists every limitation the code shows.
 - **3D finishing is 3-axis only:**
   - ball and bull nose mills follow the surface; a flat end mill does too,
     but leaves steps between the passes on slopes
-  - other tools are rejected
+  - engraving points and taper mills with a known angle work too, in parallel
+    rows; other tools are rejected
+  - rest finishing: the auto plan adds it by the shape of the surface; ridges
+    between the rows before (up to 0.3 mm) are no rest. On walls steeper than
+    about 80° no rest is calculated
   - undercuts count as unreachable and are left out
   - after a 3D roughing, at most one intermediate step (⅓ stepdown) plus
     the allowance (and 0.6 mm) is assumed to be left on the part; the

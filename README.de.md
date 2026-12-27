@@ -358,7 +358,14 @@ anlegen.
 - **3D-Schlichten:** Z-Ebenen in steilen und parallele Bahnen in flachen
   Bereichen; Zustellung auch aus der Rauhtiefe. Mit Kugel-, Torus- oder
   Schaftfräser. Nach einem 3D-Schruppen fährt es über dem Material ein, das
-  das Schruppen stehen gelassen hat.
+  das Schruppen stehen gelassen hat. Hat das Schruppen in einer engen Mulde
+  mehr stehen lassen, als ein Durchgang nehmen darf, fährt es stattdessen
+  parallele Zeilen in Lagen.
+- **3D-Restschlichten:** ein kleinerer Kugelfräser fährt nur dort, wo der
+  große Material stehen ließ, zum Beispiel in Innenecken und engen Mulden.
+  Auto-Plan und Kachel „3D-Schlichten“ ergänzen es bei Freiformflächen und
+  Reliefs, wenn es sich lohnt. Von Hand gehen auch Gravierstichel und
+  Kegelfräser.
 - **Reliefs:** geschruppt wird in Ebenen, geschlichtet in parallelen Zeilen
   mit einem Kugelfräser, hin und her ohne unnötiges Abheben; zuletzt fährt er
   um den Umriss. Der Auto-Plan wählt die Kugel nach der Feinheit des Reliefs

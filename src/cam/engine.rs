@@ -1322,6 +1322,8 @@ impl CamEngine {
             }
         } else if strategy == OperationKind::ThreeDFinishing {
             let setup = self.selected_setup;
+            let axis = setup.and_then(|s| self.setup(s)).map_or(DVec3::Z, |s| s.tool_axis());
+            let parts = body_brep.map(crate::cam::planning::relief_detail::PartMaps::new);
             for &fid in features {
                 use crate::cam::planning::automatic_planner as planner;
                 let Some(feat) = self.feature(fid).cloned() else { continue };
@@ -1329,7 +1331,7 @@ impl CamEngine {
                 let faceted = crate::cam::feature_recognition::freeform::is_faceted(&feat);
                 // The ball as the Auto-Plan takes it (without one the
                 // operation never got a path and did not say why).
-                let choice = planner::choose_finish_ball(tools, Some(&self.reliefs), &feat);
+                let choice = planner::choose_finish_ball(tools, Some(&self.reliefs), parts.as_ref().map(|p| (p, axis)), &feat);
                 let spec = |id: ToolId| tools.iter().find(|t| t.id == id);
                 let Some(ball) = choice.ball.and_then(spec) else {
                     let why = t!("planning.no_ball_mill", depth = format!("{:.1}", feat.dimensions.depth));
@@ -1347,10 +1349,10 @@ impl CamEngine {
                     op.strategy_notes.extend(choice.note);
                 }
                 created += 1;
-                if let Some((tool, before, left)) = choice.rest.and_then(|(id, before, left)| Some((spec(id)?, before, left))) {
+                if let Some((tool, note)) = choice.rest.and_then(|(id, note)| Some((spec(id)?, note))) {
                     let oid = self.add_operation(fid, strategy, Some(tool.id), setup);
                     if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
-                        planner::as_rest_finishing(op, &feat, tool, before, left);
+                        planner::as_rest_finishing(op, &feat, tool, note);
                     }
                     created += 1;
                 }
@@ -1510,7 +1512,7 @@ impl CamEngine {
             // The steps stand on the face: a 3D finishing with a ball
             // follows them, on this face only.
             use crate::cam::planning::automatic_planner as planner;
-            let choice = planner::choose_finish_ball(tools, Some(&self.reliefs), &feat);
+            let choice = planner::choose_finish_ball(tools, Some(&self.reliefs), None, &feat);
             if let Some(ball) = choice.ball.and_then(|id| tools.iter().find(|t| t.id == id)) {
                 let oid = self.add_operation(fid, OperationKind::ThreeDFinishing, Some(ball.id), setup);
                 if let Some(op) = self.operation_mut(oid) {

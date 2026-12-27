@@ -144,8 +144,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Gravuren nur als flache Rillen mit geraden Wänden (bis 3 mm breit, 2 mm
   tief).
 - Freiformflächen (B-Spline, Kugel, Torus) werden nur als zusammenhängende
-  „Freiform“-Features erkannt; dafür gibt es nur das 3D-Schruppen und das
-  3D-Schlichten.
+  „Freiform“-Features erkannt; dafür gibt es nur das 3D-Schruppen, das
+  3D-Schlichten und das 3D-Restschlichten.
 - Flächen, die keine Erkennung nimmt (etwa die Außenzylinder eines
   Drehteils), werden als „Fläche …“ zusammengefasst: auswählbar, aber ohne
   Strategie; die automatische Planung lässt sie aus.
@@ -173,8 +173,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     bis zu ⅓ Zustellung stehen, die das 3D-Schlichten nimmt. Wo der
     Nachräumgang keine Einfahrt findet (frei von oben, neben dem Rohteil mit
     dem Sicherheitsabstand) oder die Ebenen mehr als eine Zustellung haben
-    stehen lassen, bleibt die volle Stufe stehen (mit Hinweis). Ist die
-    Zustellung des Schlichtens kleiner als die Stufen plus Aufmaß, lehnt die
+    stehen lassen, bleibt die volle Stufe stehen (mit Hinweis). Steht mehr
+    da, als ein Durchgang des Schlichtens nehmen darf, fährt das Schlichten
+    parallele Zeilen in Lagen; geht auch das nicht, lehnt die
     Eingriffsprüfung die Schlichtbahn ab
   - ein Hinterschnitt zwischen zwei Schnitten (alle 0,5 mm) kann um weniger
     als das Aufmaß angefahren werden; die Bauteilprüfung prüft das danach
@@ -183,7 +184,11 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - **3D-Schlichten nur 3-achsig:**
   - Kugel- und Torusfräser folgen der Fläche; ein Schaftfräser auch, lässt
     aber auf Schrägen Stufen zwischen den Bahnen stehen
-  - andere Werkzeuge werden abgelehnt
+  - Gravierstichel und Kegelfräser mit bekanntem Winkel gehen auch, in
+    parallelen Zeilen; andere Werkzeuge werden abgelehnt
+  - Restschlichten: Der Automatikplan legt es nach der Form der Fläche an;
+    Rillen zwischen den Zeilen davor (bis 0,3 mm) zählen nicht als Rest. An
+    Wänden steiler als etwa 80° wird kein Rest berechnet
   - Hinterschnitte gelten als unerreichbar und werden ausgelassen
   - nach einem 3D-Schruppen wird angenommen, dass höchstens eine
     Zwischenstufe (⅓ Zustellung) plus Aufmaß (und 0,6 mm) über dem Teil

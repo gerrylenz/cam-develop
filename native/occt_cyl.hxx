@@ -26,7 +26,9 @@
 #include <Geom_ConicalSurface.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_Curve.hxx>
+#include <Geom_SphericalSurface.hxx>
 #include <Geom_Surface.hxx>
+#include <Geom_ToroidalSurface.hxx>
 #include <Message_ProgressRange.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
@@ -334,6 +336,49 @@ inline std::int32_t cam_cyl_face_side(const TopoDS_Face &face, const gp_Pnt &loc
   return c > min_cos ? 1 : (c < -min_cos ? -1 : 0);
 }
 
+/// A hollow with a round rim (a spherical or turned dish), not the wall of a
+/// bore: the face comes far in from the circle of its rim (axis `loc`/`dir`,
+/// radius `r`) towards the axis. The rim is at least half a turn of circle;
+/// the arcs of a rounded corner are shorter, and a sphere of the circle's own
+/// radius with less than a full turn is the round end of a slot or bore.
+inline bool cam_is_hollow(const TopoDS_Face &face, const Handle(Geom_Surface) &surf, double r,
+                          const gp_Pnt &loc, const gp_Dir &dir) {
+  // A torus keeps the circle of its rim (the caller knows it as a torus).
+  if (surf.IsNull() || !Handle(Geom_ToroidalSurface)::DownCast(surf).IsNull()) {
+    return false;
+  }
+  double turn = 0.0;
+  for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+    const TopoDS_Edge edge = TopoDS::Edge(ex.Current());
+    double er = 0.0;
+    gp_Ax1 ax;
+    if (cam_circle_from_edge(edge, er, ax) && std::abs(er - r) <= 1e-3 * r) {
+      Standard_Real first = 0.0, last = 0.0;
+      BRep_Tool::Range(edge, first, last);
+      turn += std::abs(last - first);
+    }
+  }
+  const double pi = 3.14159265358979323846;
+  Handle(Geom_SphericalSurface) sphere = Handle(Geom_SphericalSurface)::DownCast(surf);
+  const bool own_radius = !sphere.IsNull() && std::abs(sphere->Radius() - r) <= 1e-3 * r;
+  if (turn < (own_radius ? 1.95 : 0.95) * pi) {
+    return false;
+  }
+  double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+  BRepTools::UVBounds(face, u0, u1, v0, v1);
+  const int n = 8;
+  double nearest = r;
+  for (int i = 0; i <= n; ++i) {
+    for (int j = 0; j <= n; ++j) {
+      const gp_Pnt p = surf->Value(u0 + (u1 - u0) * i / n, v0 + (v1 - v0) * j / n);
+      const gp_Vec d(loc, p);
+      const gp_Vec a(dir);
+      nearest = std::min(nearest, (d - a * d.Dot(a)).Magnitude());
+    }
+  }
+  return nearest < 0.6 * r;
+}
+
 inline CamCylFaceRaw cam_classify_cyl_face(const TopoDS_Face &face, std::int32_t index) {
   CamCylFaceRaw out{};
   out.face_index = index;
@@ -428,6 +473,11 @@ inline CamCylFaceRaw cam_classify_cyl_face(const TopoDS_Face &face, std::int32_t
         // A wall of revolution (B-spline, torus …): its normal leans along
         // the axis, the side is still where it points across it.
         out.side = cam_cyl_face_side(face, loc, dir, 0.1);
+        if (out.side <= 0 && cam_is_hollow(face, surf, r, loc, dir)) {
+          CamCylFaceRaw none{};
+          none.face_index = index;
+          return none;
+        }
       }
     }
   }

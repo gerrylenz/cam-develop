@@ -164,16 +164,16 @@ fn row_legs(z: &[f64], c: &mut [f64], dx: f64, limit: f64, slope: f64, pad: f64,
 
 /// 3D-Restschlichten: material lower than this above the tip is none [mm]
 /// (the rows of the finishing before stand in ridges of a few hundredths).
-const REST_MIN_MM: f64 = 0.1;
+pub(crate) const REST_MIN_MM: f64 = 0.1;
 /// It goes this far beyond such a place [mm].
 const REST_PAD_MM: f64 = 0.8;
 
 /// Takes the samples out of `row` that lie further than `pad` [mm] from
-/// one with more than [`REST_MIN_MM`] (`over`) above the tip.
-fn keep_rest(row: &mut [Option<f64>], over: &[f64], dx: f64, pad: f64) {
+/// one with more than `min` (`over`) above the tip.
+fn keep_rest(row: &mut [Option<f64>], over: &[f64], dx: f64, pad: f64, min: f64) {
     let pad = (pad / dx).ceil() as usize;
     let mut keep = vec![false; row.len()];
-    for i in (0..row.len()).filter(|&i| row[i].is_some() && over[i] > REST_MIN_MM) {
+    for i in (0..row.len()).filter(|&i| row[i].is_some() && over[i] > min) {
         let end = (i + pad + 1).min(row.len());
         keep[i.saturating_sub(pad)..end].fill(true);
     }
@@ -485,9 +485,10 @@ pub(crate) fn finish(
         });
         crate::cam::cancel::check();
     }
+    let rest_min = job.threed_finish.as_ref().and_then(|p| p.rest_min_mm).map_or(REST_MIN_MM, |m| m.max(REST_MIN_MM));
     if job.rest_finish && rest.is_some() {
         for (row, over) in rows.iter_mut().zip(&over) {
-            keep_rest(row, over, dx, if pointed { POINT_PAD_MM } else { REST_PAD_MM });
+            keep_rest(row, over, dx, if pointed { POINT_PAD_MM } else { REST_PAD_MM }, rest_min);
         }
     }
     {
@@ -676,7 +677,7 @@ pub(crate) fn finish(
     }
     if !any {
         return Err(if job.rest_finish && rest.is_some() {
-            ToolpathGenError::InvalidContour(t!("toolpath_gen.relief_no_rest", name = job.tool.name, min = format!("{REST_MIN_MM:.1}")))
+            ToolpathGenError::InvalidContour(t!("toolpath_gen.relief_no_rest", name = job.tool.name, min = format!("{rest_min:.1}")))
         } else {
             ToolpathGenError::EmptyPath
         });
@@ -754,7 +755,7 @@ impl Outline<'_> {
                 }
                 let mut z: Vec<Option<f64>> = vec![Some(self.z); pts.len()];
                 if self.rest_only {
-                    keep_rest(&mut z, &over, self.dx, REST_PAD_MM);
+                    keep_rest(&mut z, &over, self.dx, REST_PAD_MM, REST_MIN_MM);
                 }
                 // A piece begins and ends over the stock: beside it there is
                 // nothing to cut, and no descent next to its edge.
@@ -1318,7 +1319,7 @@ mod tests {
         row[11] = None;
         let mut over = vec![0.05; 20];
         over[10] = 0.3;
-        keep_rest(&mut row, &over, 0.4, REST_PAD_MM);
+        keep_rest(&mut row, &over, 0.4, REST_PAD_MM, REST_MIN_MM);
         let kept: Vec<usize> = (0..20).filter(|&i| row[i].is_some()).collect();
         assert_eq!(kept, [8, 9, 10, 12]);
     }

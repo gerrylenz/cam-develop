@@ -342,7 +342,12 @@ be edited, excluded or added by hand in the browser.
 - **3D finishing:** Z levels in steep areas and parallel passes in flat ones;
   stepover can also come from the surface roughness. With a ball nose, bull
   nose or flat end mill. After a 3D roughing it enters above the material
-  the roughing left.
+  the roughing left. Where the roughing left more in a narrow hollow than one
+  pass may take, it runs parallel rows in layers instead.
+- **3D rest finishing:** a smaller ball end mill goes only where the large one
+  left material, for example in inner corners and narrow hollows. The auto
+  plan and the 3D finishing tile add it on free-form surfaces and reliefs
+  when it is worth it. Engraving points and taper mills can be chosen by hand.
 - **Reliefs:** roughed in levels, then finished in parallel rows with a ball
   end mill, back and forth without needless lifts; at the end it follows the
   outline. The auto plan picks the ball by how fine the relief is and, where

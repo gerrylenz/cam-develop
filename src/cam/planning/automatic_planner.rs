@@ -1402,33 +1402,45 @@ pub(crate) struct FinishBall {
     pub ball: Option<ToolId>,
     /// Why this Ø (relief).
     pub note: Option<String>,
-    /// 3D-Restschlichten: the smallest ball, the Ø before it, what it leaves.
-    pub rest: Option<(ToolId, f64, f64)>,
+    /// 3D-Restschlichten: a smaller ball, and what for (note).
+    pub rest: Option<(ToolId, String)>,
 }
 
 /// The largest ball; on a relief the largest that still shows it, and the
-/// smallest one for what that leaves.
+/// smallest one for what that leaves. On a free-form surface of a part
+/// (`parts`, tool along the axis) a smaller one for the inner corners and
+/// hollows the largest does not reach (accepted 2026-12-27).
 pub(crate) fn choose_finish_ball(
     tools: &[CuttingToolSpec],
     reliefs: Option<&super::relief_detail::Reliefs>,
+    parts: Option<(&super::relief_detail::PartMaps, DVec3)>,
     feat: &CamFeature,
 ) -> FinishBall {
     let mut out = FinishBall { ball: pick_tool(tools, OperationKind::ThreeDFinishing, feat, None), note: None, rest: None };
-    let mesh = reliefs.and_then(|r| r.get(&feat.body_id)).filter(|_| crate::cam::feature_recognition::freeform::is_relief(feat));
-    let (Some(mesh), Some(t)) = (mesh, out.ball.and_then(|tid| tools.iter().find(|t| t.id == tid))) else {
-        return out;
-    };
-    // Smaller ones must cut down to the relief's lowest point.
+    let Some(t) = out.ball.and_then(|tid| tools.iter().find(|t| t.id == tid)) else { return out };
+    // Smaller ones must cut down to the surface's lowest point.
     let reaches = |s: &&CuttingToolSpec| s.kind == ToolKind::BallMill && s.usable_depth() + 1e-6 >= feat.dimensions.depth;
     let of = |d: f64| tools.iter().filter(reaches).filter(|s| (s.diameter - d).abs() < 1e-6).min_by_key(|s| s.id.0).map(|s| s.id);
+    let smaller = tools.iter().filter(reaches).map(|s| s.diameter).filter(|d| *d < t.diameter - 1e-6);
+    if !crate::cam::feature_recognition::freeform::is_relief(feat) {
+        out.rest = parts
+            .filter(|_| feat.kind == FeatureKind::Freeform)
+            .and_then(|(p, axis)| p.rest_ball(feat, axis, t.diameter, smaller.collect()))
+            .and_then(|r| {
+                let (area, high) = (format!("{:.0}", r.area), format!("{:.1}", r.height));
+                Some((of(r.diameter)?, t!("planning.rest_finish3d_part_note", d = format!("{}", t.diameter), area = area, high = high)))
+            });
+        return out;
+    }
+    let Some(mesh) = reliefs.and_then(|r| r.get(&feat.body_id)) else { return out };
     let mut ds = vec![t.diameter];
-    ds.extend(tools.iter().filter(reaches).map(|s| s.diameter).filter(|d| *d < t.diameter - 1e-6));
+    ds.extend(smaller);
     if let Some(c) = super::relief_detail::choose_ball(&mesh.world_triangles(glam::DMat4::IDENTITY), ds) {
         if c.diameter < t.diameter - 1e-6 {
             out.ball = of(c.diameter).or(out.ball);
         }
         let (d, left) = (format!("{}", c.diameter), format!("{:.2}", c.left));
-        out.rest = c.finest.and_then(|(fd, fl)| Some((of(fd)?, c.diameter, fl)));
+        out.rest = c.finest.and_then(|(fd, fl)| Some((of(fd)?, t!("planning.rest_finish3d_note", d = format!("{}", c.diameter), left = format!("{fl:.2}")))));
         out.note = Some(match c.finest {
             Some((fd, _)) => t!("planning.relief_ball_rest", d = d, left = left, fd = format!("{fd}")),
             None => t!("planning.relief_ball", d = d, left = left),
@@ -1438,12 +1450,12 @@ pub(crate) fn choose_finish_ball(
 }
 
 /// Turns a 3D finishing into the 3D-Restschlichten with `tool`: only where
-/// the ball Ø `before` left material (`left`: what stays after it).
-pub(crate) fn as_rest_finishing(op: &mut CamOperation, feat: &CamFeature, tool: &CuttingToolSpec, before: f64, left: f64) {
+/// the ball before left material (`note`).
+pub(crate) fn as_rest_finishing(op: &mut CamOperation, feat: &CamFeature, tool: &CuttingToolSpec, note: String) {
     op.name = t!("planning.op_name", op = t!("planning.rest_finish3d_op"), feature = feat.name);
     op.rough_finish = RoughFinish::Finish;
     op.rest_finish = true;
-    op.strategy_notes = vec![t!("planning.rest_finish3d_note", d = format!("{before}"), left = format!("{left:.2}"))];
+    op.strategy_notes = vec![note];
     apply_tool_defaults(op, tool);
 }
 
@@ -1680,6 +1692,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
     let outside_cache: std::cell::RefCell<std::collections::HashMap<(FeatureId, ToolId), bool>> =
         Default::default();
     let (brep_map, whole_stock) = (input.body_brep, input.stock);
+    let part_maps = brep_map.map(super::relief_detail::PartMaps::new);
     let outside = |f: &CamFeature, t: &CuttingToolSpec| -> bool {
         let (Some(map), Some(bb)) = (brep_map, whole_stock.map(|s| s.of_body(f.body_id).aabb)) else {
             return false;
@@ -2478,7 +2491,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             }
             let rough_d = op.tool_id.and_then(|tid| input.tools.iter().find(|t| t.id == tid)).map(|t| t.diameter);
             operations.push(op);
-            let FinishBall { ball, note: detail_note, rest: rest_ball } = choose_finish_ball(input.tools, input.reliefs, feat);
+            let FinishBall { ball, note: detail_note, rest: rest_ball } = choose_finish_ball(input.tools, input.reliefs, part_maps.as_ref().map(|m| (m, cut_approach)), feat);
             // 3D-Restschruppen (accepted 2026-12-08): a roughing cutter wider
             // than the ball leaves hollows and steps the ball would take in
             // one go — a smaller cutter (at most the ball's Ø) roughs them
@@ -2543,11 +2556,9 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 s.operation_ids.push(fin.id);
             }
             operations.push(fin);
-            // 3D-Restschlichten (accepted 2026-12-16): the smallest ball only
+            // 3D-Restschlichten (accepted 2026-12-16): a smaller ball only
             // where the one before left material.
-            if let Some((tool, (before, left))) =
-                rest_ball.and_then(|(tid, before, left)| Some((input.tools.iter().find(|t| t.id == tid)?, (before, left))))
-            {
+            if let Some((tool, note)) = rest_ball.and_then(|(tid, note)| Some((input.tools.iter().find(|t| t.id == tid)?, note))) {
                 let mut rest = operations::defaults_for_feature_as(
                     OperationId(ids.next()),
                     feat,
@@ -2556,7 +2567,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                     Some(setup_id),
                 );
                 rest.approach = cut_approach;
-                as_rest_finishing(&mut rest, feat, tool, before, left);
+                as_rest_finishing(&mut rest, feat, tool, note);
                 rest.sequence = seq;
                 seq += 1;
                 if let Some(s) = input.setups.iter_mut().find(|s| s.id == setup_id) {

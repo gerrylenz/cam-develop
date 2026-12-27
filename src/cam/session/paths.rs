@@ -134,6 +134,11 @@ impl CamSession {
         // 3D finishing of a free-form feature: only its faces (accepted
         // 2026-12-08); of a planar face (after Stufenfräsen): that face. Face order of the B-Rep = the body's face order.
         if let Some(doc) = doc {
+            let ridges: Vec<_> = jobs
+                .iter()
+                .filter(|j| j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing && !j.rest_finish)
+                .map(|j| (j.feature.feature_id, row_ridge_mm(j)))
+                .collect();
             for job in jobs.iter_mut().filter(|j| {
                 j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
                     && matches!(j.feature.kind, crate::cam::feature::FeatureKind::Freeform | crate::cam::feature::FeatureKind::PlanarFace)
@@ -160,15 +165,18 @@ impl CamSession {
                     let faceted = doc.bodies.iter().find(|b| b.id == job.feature.body_id).is_some_and(|b| {
                         b.faces.iter().filter(|f| job.feature.face_ids.contains(&f.id)).all(|f| f.surface_kind.is_planar())
                     });
-                    if job.relief.is_none() && faceted {
-                        if let Some(faces) = job.brep_path.as_deref().and_then(crate::cam::threed_finishing::top_map::brep_triangles) {
-                            let region = locals.iter().filter_map(|&i| faces.get(i as usize)).flatten().copied().collect();
-                            p.region_mesh = Some(std::sync::Arc::new(region));
-                            job.relief = Some(std::sync::Arc::new(faces.into_iter().flatten().collect()));
-                        }
-                    }
+                    // So does a rest finishing (only where material is left)
+                    // and a pointed tool (its cone), on any surface.
+                    let pointed = job.tool.engraving_cone().is_some();
                     p.region_faces = locals;
+                    // The ridges between the rows before are no rest.
+                    if job.rest_finish && job.relief.is_none() {
+                        p.rest_min_mm = ridges.iter().filter(|(f, _)| *f == job.feature.feature_id).map(|(_, h)| *h).reduce(f64::max);
+                    }
                     job.threed_finish = Some(p);
+                    if faceted || job.rest_finish || pointed {
+                        finish_over_triangles(job);
+                    }
                 }
             }
         }
@@ -387,6 +395,7 @@ impl CamSession {
         let mut floored: std::collections::HashSet<crate::scene::object_id::FeatureId> = std::collections::HashSet::new();
         let mut bore_job;
         let mut turn_job;
+        let mut mesh_job;
         for (job_i, job) in jobs.iter().enumerate() {
             // Finished in an earlier clamping (a bore drilled through): no
             // path again.
@@ -648,6 +657,41 @@ impl CamSession {
             } else {
                 None
             };
+            // 3D finishing of a part's surface: where the roughing left more
+            // than one pass may take (a hollow narrower than its cutter), or
+            // the B-Rep passes find no way, rows over the triangles go down
+            // in layers instead (2026-12-27). Checked like every path.
+            let mut brep_finish = None;
+            let mut job = job;
+            if job.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
+                && job.relief.is_none()
+                && !job.rest_finish
+                && use_rest
+                && job.threed_finish.as_ref().is_some_and(|p| !p.region_faces.is_empty())
+            {
+                let made = crate::cam::toolpath_gen::generate_with_rest(job, id, rest_hf.as_ref());
+                let fine = plan_stock.as_ref().and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles));
+                let refused = match (&made, &fine) {
+                    (Ok(tp), Some(f)) => {
+                        use crate::cam::engagement_guard::{GuardRules, check_toolpath_engagement_rules, strip_depth_mm};
+                        let mut params = self.guard_params(job, false);
+                        params.removal_step = f.step;
+                        params.strip_depth = Some(strip_depth_mm(&job.tool));
+                        check_toolpath_engagement_rules(tp, &f.field, &params, GuardRules::STEPDOWN).is_some()
+                    }
+                    (Err(ToolpathGenError::EmptyPath), Some(_)) => true,
+                    _ => false,
+                };
+                mesh_job = job.clone();
+                if refused && finish_over_triangles(&mut mesh_job) {
+                    job = &mesh_job;
+                    if let Some(op) = engine.operation_mut(job.operation_id) {
+                        op.strategy_notes.push(t!("session.finish_over_triangles").into());
+                    }
+                } else {
+                    brep_finish = Some(made);
+                }
+            }
             // A relief: its fine field (generation and guard alike).
             let relief_fine = plan_stock
                 .as_ref()
@@ -807,7 +851,7 @@ impl CamSession {
                     }
                 }
             } else {
-                crate::cam::toolpath_gen::generate_with_rest(job, id, rest_arg)
+                brep_finish.unwrap_or_else(|| crate::cam::toolpath_gen::generate_with_rest(job, id, rest_arg))
             };
             // A rest of an earlier clamping (2026-12-23): its path cuts
             // only where the stock that clamping left still is.
@@ -1596,4 +1640,34 @@ impl CamSession {
         }
         Ok(msg)
     }
+}
+
+/// Material the rows of a 3D finishing leave between them, as it stands over
+/// a tip on a slope up to about 45° [mm]; at most [`MAX_RIDGE_MM`].
+fn row_ridge_mm(job: &crate::cam::toolpath_job::ToolpathJobSpec) -> f64 {
+    let r = match job.tool.kind.normalize(job.tool.corner_radius) {
+        crate::cam::tool::ToolKind::BallMill => 0.5 * job.tool.diameter,
+        _ => job.tool.corner_radius,
+    };
+    let half = 0.5 * job.stepover.max(0.0);
+    let ridge = if half < r { r - (r * r - half * half).sqrt() } else { MAX_RIDGE_MM };
+    (1.5 * ridge).min(MAX_RIDGE_MM)
+}
+
+/// More than this is a rest, however far apart the rows were [mm].
+const MAX_RIDGE_MM: f64 = 0.3;
+
+/// Gives a 3D finishing the part's triangles and those of its faces: rows
+/// over them, as on a relief, instead of the B-Rep passes. `false`: the part
+/// or one of the faces could not be read, the job stays as it is.
+fn finish_over_triangles(job: &mut crate::cam::toolpath_job::ToolpathJobSpec) -> bool {
+    if job.relief.is_some() {
+        return true;
+    }
+    let Some(p) = job.threed_finish.as_mut() else { return false };
+    let Some(faces) = job.brep_path.as_deref().and_then(crate::cam::threed_finishing::top_map::brep_triangles) else { return false };
+    let Some(region) = p.region_faces.iter().map(|&i| faces.get(i as usize)).collect::<Option<Vec<_>>>() else { return false };
+    p.region_mesh = Some(std::sync::Arc::new(region.into_iter().flatten().copied().collect()));
+    job.relief = Some(std::sync::Arc::new(faces.into_iter().flatten().collect()));
+    true
 }

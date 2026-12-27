@@ -21,7 +21,7 @@ pub mod profile_turning;
 pub mod rotary_mesh;
 mod strategies;
 mod relief;
-pub(crate) use relief::{cone_ridge, cone_stepover, finishing_cutter};
+pub(crate) use relief::{REST_MIN_MM, cone_ridge, cone_stepover, finishing_cutter};
 mod relief_outline;
 
 pub(crate) use region::{
@@ -1365,6 +1365,8 @@ fn generate_with_rest_ex_mode(
         }
         // Relief: rows over its mesh's height map (the B-Rep is a box).
         OperationKind::ThreeDFinishing if job.relief.is_some() => relief::finish(job, &mut b, rest)?,
+        // The part could not be read: never the whole surface instead of the rest.
+        OperationKind::ThreeDFinishing if job.rest_finish => return Err(ToolpathGenError::InvalidGeometry),
         OperationKind::ThreeDFinishing => {
             // Handled below via dedicated generator (needs B-Rep path).
             return generate_threed_finishing_job(job, id);

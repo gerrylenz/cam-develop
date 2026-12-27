@@ -75,6 +75,9 @@ pub struct ThreeDFinishingParams {
     /// ([`crate::cam::toolpath_gen::relief`]) and keeps to these. Set per job.
     #[serde(skip)]
     pub region_mesh: Option<std::sync::Arc<Vec<[DVec3; 3]>>>,
+    /// 3D-Restschlichten: material over the tip that counts as a rest [mm]
+    /// (`None`: the usual least height).
+    pub rest_min_mm: Option<f64>,
 }
 
 fn default_true() -> bool {
@@ -89,6 +92,7 @@ impl Default for ThreeDFinishingParams {
             rest_above_part_mm: None,
             region_faces: Vec::new(),
             region_mesh: None,
+            rest_min_mm: None,
             thresholds: SlopeThresholds::default(),
             parallel_dir_local: DVec3::X,
             stepover_mm: Some(0.5),

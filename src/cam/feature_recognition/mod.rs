@@ -24,3 +24,6 @@ pub mod through_openings;
 pub mod wire_poly;
 
 pub use analyzer::{RecognitionReport, recognize_features};
+
+#[cfg(test)]
+mod sphere_tests;

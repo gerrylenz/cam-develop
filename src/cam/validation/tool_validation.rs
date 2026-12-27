@@ -321,8 +321,9 @@ pub fn check_tool(
                     t!("validation.flat_end_3d"),
                 );
             }
-            // On the mesh of a relief a cone is calculated as it is.
-            ToolKind::ChamferMill | ToolKind::TaperMill if crate::cam::feature_recognition::freeform::is_relief(feature) => {
+            // On a mesh (a relief's, a surface's of the part) a cone is
+            // calculated as it is.
+            ToolKind::ChamferMill | ToolKind::TaperMill if matches!(feature.kind, FeatureKind::Freeform | FeatureKind::PlanarFace) => {
                 if let Err(e) = crate::cam::toolpath_gen::finishing_cutter(tool) {
                     report.push(FeasibilityStatus::Infeasible, e);
                 }

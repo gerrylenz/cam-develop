@@ -800,6 +800,15 @@ impl CamFeature {
     }
 }
 
+impl CamFeature {
+    /// The local face indices of the stable key ([`feature_stable_key`]);
+    /// `None` without any (made by hand) or for a key of another form.
+    pub fn face_locals(&self) -> Option<Vec<u32>> {
+        let list = self.stable_key.strip_prefix(&format!("b{}.f{{", self.body_id.0))?.strip_suffix('}')?;
+        list.split(',').map(|i| i.parse().ok()).collect()
+    }
+}
+
 /// Positive, finite, shop-floor sizes. Rejects empty and absurd values.
 pub(crate) fn explicit_dims_plausible(primary: f64, secondary: f64, depth: f64) -> bool {
     let ok = |v: f64, lo: f64, hi: f64| v.is_finite() && v >= lo && v <= hi;
