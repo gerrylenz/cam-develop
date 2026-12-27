@@ -4545,3 +4545,64 @@ fn start_over_asks_the_app_to_restart() {
     assert!(matches!(reqs.as_slice(), [UiRequest::Restart]), "{}", reqs.len());
     assert_eq!(crate::ui::toolbar::PROJECT_MENU.first(), Some(&"file.new"));
 }
+
+/// 2026-12-27: rows of a flat cutter over a ridge with 60° flanks were refused:
+/// down a flank they went into what the roughing left there steeper than an
+/// entry may. Now each flank is cut going up; the path is `most` metres long at
+/// the most and nowhere below the surface.
+fn over_the_ridge(rc: f64, dia: f64, angle: f64, most: f64) {
+    let (_dir, mut s) = ridge_relief(1.0, None);
+    let id = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
+    let mut tool = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "E", dia);
+    if rc > 0.0 {
+        tool.kind = crate::cam::tool::ToolKind::BullNose;
+        tool.corner_radius = rc;
+    }
+    s.cam.tools.insert(tool.id, tool.clone());
+    let (machine, material) = (s.cam.tool_library.machine.clone(), s.cam.library_material);
+    let op = s.cam_engine.operation_mut(id).unwrap();
+    crate::cam::cutting_data::change_tool(op, &tool, &machine, material);
+    op.stepover = 0.25 * dia;
+    op.rows.angle_deg = angle;
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(id).unwrap().clone();
+    let t = op.toolpath_id.unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
+    let cut: f64 = s.cam.toolpaths[&t].points.windows(2).filter(|w| w[1].motion != crate::cam::toolpath::MotionType::Rapid).map(|w| w[0].position.distance(w[1].position)).sum::<f64>() / 1000.0;
+    s.cam.active_toolpath = Some(t);
+    s.cam.playback_cumulative = true;
+    s.cam.playback.progress = 1.0;
+    s.cam.rebuild_heightfield(true);
+    assert_eq!(run(&mut s, "check.surface").0, Dispatch::Ran);
+    let f = s.cam.surface.now.as_ref().unwrap().rows[0].1.clone().unwrap();
+    eprintln!("RIDGE R{rc} Ø{dia} at {angle}°: {cut:.1} m · {f:?}");
+    assert!(f.gouged == 0.0 && f.max < op.stepover, "{f:?}");
+    assert!(cut < most, "{cut} m");
+}
+
+#[test]
+fn an_end_mill_goes_over_a_steep_ridge_along_it() {
+    over_the_ridge(0.0, 6.0, 0.0, 5.0);
+}
+
+#[test]
+fn an_end_mill_goes_over_a_steep_ridge_at_an_angle() {
+    over_the_ridge(0.0, 6.0, 45.0, 9.0);
+}
+
+#[test]
+fn a_large_end_mill_goes_over_a_steep_ridge_at_a_small_angle() {
+    over_the_ridge(0.0, 10.0, 10.0, 6.0);
+}
+
+#[test]
+fn a_bull_nose_goes_over_a_steep_ridge_at_an_angle() {
+    over_the_ridge(1.0, 6.0, 70.0, 9.0);
+}
+
+/// Up the wall in layers a point between two samples is left out: the way
+/// back down cut 0.19 mm into its edge.
+#[test]
+fn an_end_mill_goes_up_a_high_wall_in_rows_at_an_angle() {
+    let tool = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "E6", 6.0);
+    into_the_wall(tool, 20.0, 1.0, 12.0);
+}

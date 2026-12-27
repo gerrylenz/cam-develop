@@ -361,8 +361,10 @@ fn settle(z: &mut [Option<f64>], exact: impl Fn(f64) -> Option<f64>) {
 /// nowhere lower than the straight way. `None`: no wall there.
 fn over_wall(a: DVec3, c: DVec3, dx: f64, tip: &impl Fn(f64, f64) -> Option<f64>) -> Option<Vec<DVec3>> {
     let long = (c - a).truncate().length();
-    // (A longer stretch is straight in all its samples.)
-    if (c.z - a.z).abs() <= CREST_MM || long <= WALL_STEP_MM || long >= 1.01 * dx {
+    // (A longer stretch is straight in all its samples; up a wall one between
+    // may have been left out, close to the line sideways only.)
+    let steep = (c.z - a.z).abs() > long;
+    if (c.z - a.z).abs() <= CREST_MM || long <= WALL_STEP_MM || (long >= 1.01 * dx && !steep) {
         return None;
     }
     let n = (long / WALL_STEP_MM).ceil() as usize;
@@ -379,13 +381,40 @@ fn over_wall(a: DVec3, c: DVec3, dx: f64, tip: &impl Fn(f64, f64) -> Option<f64>
 }
 
 /// A way whose samples lie `dx` apart, beside the walls ([`over_wall`]).
-fn up_walls(way: Vec<DVec3>, dx: f64, tip: impl Fn(f64, f64) -> Option<f64>) -> Vec<DVec3> {
+/// `even_down`: down again without the steps of the map (each would be a new
+/// way down for the guard), above them.
+fn up_walls(way: Vec<DVec3>, dx: f64, even_down: bool, tip: impl Fn(f64, f64) -> Option<f64>) -> Vec<DVec3> {
     let mut out = vec![way[0]];
     for w in way.windows(2) {
         match over_wall(w[0], w[1], dx, &tip) {
+            Some(steps) if even_down && w[1].z < w[0].z => {
+                let mut steps = hull_over(&steps);
+                // Nowhere level: that too would begin a new one.
+                for i in (0..steps.len() - 1).rev() {
+                    steps[i].z = steps[i].z.max(steps[i + 1].z + 1e-4);
+                }
+                out.pop();
+                out.extend(steps);
+            }
             Some(steps) => out.extend(simplify(&steps, SIMPLIFY_MM).into_iter().skip(1)),
             None => out.push(w[1]),
         }
+    }
+    out
+}
+
+/// The points of a way that lie on the convex line over it (seen from the side).
+fn hull_over(way: &[DVec3]) -> Vec<DVec3> {
+    let mut out: Vec<DVec3> = Vec::new();
+    for &p in way {
+        while let [.., a, b] = out[..] {
+            let at = |q: DVec3| (q - way[0]).truncate().length();
+            if (b.z - a.z) * (at(p) - at(a)) > (p.z - a.z) * (at(b) - at(a)) {
+                break;
+            }
+            out.pop();
+        }
+        out.push(p);
     }
     out
 }
@@ -400,6 +429,9 @@ struct Part {
     behind: Vec<DVec3>,
     /// From its last point on up the wall before it.
     before: Vec<DVec3>,
+    /// It goes up a flank: all that stands there at once, down again only the
+    /// thin layer.
+    climbs: bool,
 }
 
 /// Beside a wall it comes down a piece begins at most this many samples off.
@@ -809,6 +841,8 @@ fn finish_rows(
     // an entry into the material may, so never with more over the tip than
     // the guard takes for none.
     let thin = limit.min(LAYER_SHARE * crate::cam::engagement_guard::DEPTH_TOL_MM);
+    // A flat cutter's flanks: its field and the map's cells take their share.
+    let climb = CORNER_SHARE * thin;
     // (layer up and on the level, layer, over high places on ramps) one after
     // the other, until the guard takes the path. Along an inner edge, up and
     // down with the part, the plain layers first; ramps where a cutter left a
@@ -817,9 +851,14 @@ fn finish_rows(
         (true, false) => vec![(Some(limit.min(POINT_LAYER_MM)), thin, false), (None, thin, false)],
         (true, true) => vec![(Some(limit.min(POINT_LAYER_MM)), thin, false), (None, thin, false), (None, thin, true)],
         (false, true) => vec![(None, limit, false), (None, limit, true), (Some(limit), thin, false), (None, thin, false)],
+        // Steep flanks refused: gone up from their foot, first only where a
+        // row has some.
+        (false, false) if ball.is_none() => vec![(None, limit, false), (None, limit, false), (Some(limit), 0.5 * climb, false), (None, climb, false)],
         (false, false) => vec![(None, limit, false)],
     };
     let stage = std::cell::Cell::new(0);
+    // On the way round the outline (it keeps off the part by itself).
+    let on_outline = std::cell::Cell::new(false);
     let limit = if pointed { limit.min(LAYER_SHARE * crate::cam::engagement_guard::DEPTH_TOL_MM) } else { limit };
     // Per sample what stands above the tip on the row there and half way to
     // its neighbours (the steps between two samples included).
@@ -901,7 +940,7 @@ fn finish_rows(
     // A piece (its tip points, and where the tip touches the material there)
     // with the way onto it; `now`: the material as it is.
     let emit_part = |b: &mut PathBuilder, last: &mut Option<DVec3>, now: Option<&crate::cam::heightfield::HeightField>, part: Part| {
-        let Part { pts, mut touch, behind, before } = part;
+        let Part { pts, mut touch, behind, before, climbs } = part;
         let piece = steady_descents(pts);
         let zs: Vec<f64> = piece.iter().map(|p| p.z).collect();
         // The points of an inner edge lie closer together here and there: the
@@ -909,11 +948,15 @@ fn finish_rows(
         let run = if job.pencil { piece.windows(2).map(|w| (w[1] - w[0]).truncate().length()).fold(dx, f64::min) } else { dx };
         // It begins where the tip touches what stands there, strips too.
         touch[0] = touch[0].max(touches_in(now, piece[0]));
+        let (point, layer, _) = if climbs { (Some(limit), climb, false) } else { ways[stage.get()] };
+        let slope = if stage.get() > 0 && !pointed && !job.pencil { CORNER_SHARE * slope } else { slope };
+        // (Where a way down begins counts there: hardly simplified.)
+        let tol = if stage.get() > 0 && !pointed && !job.pencil { 0.1 * SIMPLIFY_MM } else { SIMPLIFY_MM };
         // The legs end to end, each simplified on its own (a turn stays).
         let mut way: Vec<DVec3> = Vec::new();
-        for leg in row_legs(&zs, &mut touch, run, ways[stage.get()].1, slope, if pointed { POINT_PAD_MM } else { LAYER_PAD_MM }, ways[stage.get()].0) {
+        for leg in row_legs(&zs, &mut touch, run, layer, slope, if pointed { POINT_PAD_MM } else { LAYER_PAD_MM }, point) {
             let pts: Vec<DVec3> = leg.iter().map(|&(i, z)| piece[i].truncate().extend(z)).collect();
-            for q in simplify(&pts, SIMPLIFY_MM) {
+            for q in simplify(&pts, tol) {
                 if way.last().is_none_or(|w| w.distance(q) > 1e-9) {
                     way.push(q);
                 }
@@ -928,7 +971,8 @@ fn finish_rows(
         if !before.is_empty() {
             way.extend(simplify(&before, SIMPLIFY_MM));
         }
-        let piece = if pointed { way } else { up_walls(way, dx, tip_at) };
+        let even_down = stage.get() > 0 && !job.pencil;
+        let piece = if pointed || on_outline.get() { way } else { up_walls(way, dx, even_down, tip_at) };
         let start = piece[0];
         // Short step on the part to the next row where nothing is left to
         // cut, neither at its end (it would step down into the allowance
@@ -996,6 +1040,48 @@ fn finish_rows(
         if pointed || ball.is_some() || job.pencil {
             return emit_part(b, last, now, Part { pts: piece, touch, ..Default::default() });
         }
+        if stage.get() > 0 {
+            // A strip at the rim counts here with its full height: going down
+            // into it is an entry too.
+            let mut touch = touch;
+            for i in 0..piece.len() {
+                touch[i] = touch[i].max(touches_in(now, piece[i]));
+                if i > 0 {
+                    let mid = piece[i - 1].lerp(piece[i], 0.5);
+                    let over = touches_in(now, mid) - mid.z;
+                    touch[i - 1] = touch[i - 1].max(piece[i - 1].z + over);
+                    touch[i] = touch[i].max(piece[i].z + over);
+                }
+            }
+            let over: Vec<f64> = piece.iter().zip(&touch).map(|(q, t)| t - q.z).collect();
+            let slope = CORNER_SHARE * slope;
+            let mut turns = turns_to_climb(&piece, &over, slope);
+            // No short piece of its own: there is no room on it to get down.
+            if let Some(t) = &mut turns {
+                let room = 2 * (LAYER_PAD_MM / dx).ceil() as usize;
+                while let Some(k) = (1..t.len()).find(|&k| t.len() > 2 && t[k] - t[k - 1] < room) {
+                    let n = t.len();
+                    match k {
+                        1 => t.drain(1..2),
+                        k if k + 1 == n => t.drain(k - 1..k),
+                        k => t.drain(k - 1..=k),
+                    };
+                }
+            }
+            // Layers follow what stands there: they too go down its steps.
+            let layered = |i: usize| i * 2 <= (LAYER_PAD_MM / dx).ceil() as usize || touch[i] - piece[i].z > limit;
+            let stepped = (1..piece.len()).any(|i| layered(i) && touch[i] - piece[i].z > START_LEFT_MM && (touch[i] - touch[i - 1]).abs() > slope * dx);
+            let climbs = (turns.is_some() || stepped) && stage.get() == 1;
+            for w in turns.unwrap_or_else(|| vec![0, piece.len() - 1]).windows(2) {
+                let (mut pts, mut touch) = (piece[w[0]..=w[1]].to_vec(), touch[w[0]..=w[1]].to_vec());
+                if (climbs || stage.get() > 1) && w[1] - w[0] + 1 < piece.len() && pts[0].z > pts[pts.len() - 1].z {
+                    pts.reverse();
+                    touch.reverse();
+                }
+                emit_part(b, last, now, Part { pts, touch, climbs, ..Default::default() });
+            }
+            return;
+        }
         for part in part_at_walls(&piece, &touch, dx, limit, tip_at, |q| touches_in(now, q) - q.z) {
             emit_part(b, last, now, part);
         }
@@ -1031,6 +1117,7 @@ fn finish_rows(
     // An inner edge refused in thin layers too (no room on it to go down
     // through what stands there) is left out.
     let mut dropped = 0;
+    let mut given_up = false;
     loop {
         // Pieces between the rows: the nearest next, from its nearer end.
         let mut loose: Vec<(Vec<DVec3>, Vec<f64>)> = Vec::new();
@@ -1066,15 +1153,19 @@ fn finish_rows(
                 // On a relief a flat cutter needs one at its corner too (rows
                 // at an angle): it has no way to ramp down there.
                 let most = if region.is_some() { limit } else if ball.is_none() && !pointed { START_LEFT_MM } else { f64::INFINITY };
-                let (piece, touch) = if piece.len() == 1 && touch[0] - piece[0].z > most {
-                    let at = piece[0];
-                    let n = (LAYER_PAD_MM / dx).ceil() as i32;
-                    let run: Vec<DVec3> = (-n..=n)
-                        .map(|i| {
-                            let x = at.x + i as f64 * dx;
-                            DVec3::new(x, at.y, if i == 0 { at.z } else { drop(x, at.y).map_or(at.z, |z| z.max(at.z)) })
-                        })
-                        .collect();
+                // Refused there, a row of a few places as well.
+                let n = (LAYER_PAD_MM / dx).ceil() as usize;
+                let few = if stage.get() > 0 && ball.is_none() && !pointed { n } else { 1 };
+                let (piece, touch) = if piece.len() <= few && touch[0] - piece[0].z > most {
+                    let on = if piece[0].x > piece[piece.len() - 1].x { -dx } else { dx };
+                    let beyond = |at: DVec3, by: f64| {
+                        let x = at.x + by * on;
+                        DVec3::new(x, at.y, drop(x, at.y).map_or(at.z, |z| z.max(at.z)))
+                    };
+                    let (first, end) = (piece[0], piece[piece.len() - 1]);
+                    let mut run: Vec<DVec3> = (1..=n).rev().map(|i| beyond(first, -(i as f64))).collect();
+                    run.extend(&piece);
+                    run.extend((1..=n).map(|i| beyond(end, i as f64)));
                     let mut touch: Vec<f64> = run.iter().map(|q| touches(*q).max(q.z)).collect();
                     // What stands between two samples counts for both.
                     for i in 1..run.len() {
@@ -1161,7 +1252,9 @@ fn finish_rows(
                 Cutter::Round { .. } => r,
             };
             let round = Outline { map: &map, r, beside, stepover: so, dx, z: ground + allow, lim, rest_only: job.rest_finish };
+            on_outline.set(ball.is_none() && !pointed && stage.get() > 0);
             any |= round.cut(b, &mut last, hf, &emit);
+            on_outline.set(false);
         }
         let refused = |b: &PathBuilder| {
             rest.and_then(|hf| {
@@ -1186,10 +1279,17 @@ fn finish_rows(
             })
         };
         let more = stage.get() + 1 < ways.len();
-        let at = if any && (more || !lines.is_empty()) { refused(b) } else { None };
-        if let Some(at) = at.filter(|_| more || (dropped < MAX_LEFT_OUT && !lines.is_empty())) {
+        // A flat cutter's row: refused every way, the plain rows stand (the
+        // check afterwards decides).
+        let flat = ball.is_none() && !pointed && !job.pencil;
+        let judged = if flat { !given_up } else { more || !lines.is_empty() };
+        let at = if any && judged { refused(b) } else { None };
+        given_up |= flat && at.is_some() && !more;
+        if let Some(at) = at.filter(|_| more || given_up || (dropped < MAX_LEFT_OUT && !lines.is_empty())) {
             if more {
                 stage.set(stage.get() + 1);
+            } else if given_up {
+                stage.set(0);
             } else {
                 // The edge whose cut comes closest to the refused place.
                 let near = b.points[begin.0..].iter().enumerate().min_by(|p, q| p.1.position.distance_squared(at).total_cmp(&q.1.position.distance_squared(at)));
@@ -1231,13 +1331,30 @@ fn finish_rows(
 /// steeply than an entry may (`slope`), in pieces from their lower end up
 /// (`true`).
 fn uphill(line: Vec<DVec3>, over: &[f64], slope: f64) -> Vec<(Vec<DVec3>, bool)> {
+    let Some(turns) = turns_to_climb(&line, over, slope) else { return vec![(line, false)] };
+    turns
+        .windows(2)
+        .map(|w| {
+            let mut l = line[w[0]..=w[1]].to_vec();
+            if l[0].z > l[l.len() - 1].z {
+                l.reverse();
+            }
+            (l, true)
+        })
+        .collect()
+}
+
+/// Where a line with a steep stretch in the material is parted so that each
+/// piece goes only up or only down (its ends included). `None`: no such
+/// stretch.
+fn turns_to_climb(line: &[DVec3], over: &[f64], slope: f64) -> Option<Vec<usize>> {
     let left = 0.5 * crate::cam::engagement_guard::DEPTH_TOL_MM;
     let steep = |i: usize| {
         let d = line[i] - line[i - 1];
         over[i].max(over[i - 1]) > left && d.z.abs() > slope * d.truncate().length()
     };
     if !(1..line.len()).any(steep) {
-        return vec![(line, false)];
+        return None;
     }
     // The turns between up and down, small ones left out.
     let mut turns = vec![0];
@@ -1260,16 +1377,7 @@ fn uphill(line: Vec<DVec3>, over: &[f64], slope: f64) -> Vec<(Vec<DVec3>, bool)>
     }
     turns.push(line.len() - 1);
     turns.dedup();
-    turns
-        .windows(2)
-        .map(|w| {
-            let mut l = line[w[0]..=w[1]].to_vec();
-            if l[0].z > l[l.len() - 1].z {
-                l.reverse();
-            }
-            (l, true)
-        })
-        .collect()
+    Some(turns)
 }
 
 /// The way round a relief's outline after the rows ([`super::relief_outline`]).

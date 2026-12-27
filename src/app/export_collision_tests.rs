@@ -5017,6 +5017,42 @@ fn rows_at_an_angle_on_a_step_surface() {
     assert!(dir.path().join("wavy.nc").is_file(), "{}", s.status);
 }
 
+/// 2026-12-27: rows of an end mill at an angle over the wavy surface were
+/// refused where they go down a flank; now each is cut going up.
+#[test]
+fn an_end_mill_goes_over_a_step_surface_at_an_angle() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = planned_wavy_block(dir.path());
+    let id = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
+    let tool = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "E8", 8.0);
+    s.cam.tools.insert(tool.id, tool.clone());
+    let (machine, material) = (s.cam.tool_library.machine.clone(), s.cam.library_material);
+    let op = s.cam_engine.operation_mut(id).unwrap();
+    crate::cam::cutting_data::change_tool(op, &tool, &machine, material);
+    op.stepover = 2.0;
+    op.rows.angle_deg = 45.0;
+    commands::run("plan.toolpaths", &mut s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
+    let op = s.cam_engine.operation(id).unwrap();
+    let t = op.toolpath_id.unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
+    // Nowhere below the surface under its flat end.
+    let b = s.cam_engine.feature(op.feature_id).unwrap().bounds.unwrap();
+    let top = (-300..=300).map(|i| wavy_height(0.1 * i as f64)).fold(f64::NEG_INFINITY, f64::max);
+    let (x0, z0) = (0.5 * (b.min.x + b.max.x), b.max.z - top);
+    let mut worst = f64::NEG_INFINITY;
+    for w in s.cam.toolpaths[&t].points.windows(2) {
+        for k in 0..=4 {
+            let q = w[0].position.lerp(w[1].position, 0.25 * k as f64);
+            for i in -40..=40 {
+                let x = q.x + 0.1 * i as f64 - x0;
+                if x.abs() <= 30.0 && q.y >= b.min.y && q.y <= b.max.y {
+                    worst = worst.max(z0 + wavy_height(x) - q.z);
+                }
+            }
+        }
+    }
+    assert!(worst < 0.01, "{worst} into the surface");
+}
+
 /// Without any finishing before, the pencil pass goes down in layers; on a
 /// surface without an inner edge it says so.
 #[test]
