@@ -74,9 +74,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - Nuten, Taschen und Ringnuten auf dem Mantel einer Welle, höchstens 10 mm
     tief, mit einem Boden konzentrisch zur Achse
   - Wände nur radial zur Achse (Ebenen quer zur Achse oder durch die Achse,
-    bei Schrift gekrümmte Flächen aus Strahlen von der Achse); schräge oder
-    V-förmige Flanken werden an einem STEP-Teil nicht erkannt, nur an einem
-    eingespannten Rundstab aus STL (siehe V-Carving abgewickelt)
+    bei Schrift gekrümmte Flächen aus Strahlen von der Achse); Rillen mit
+    V-förmigen Flanken fräst V-Carving abgewickelt, andere schräge Wände
+    werden nicht erkannt
   - nur mit Schaftfräser, die Werkzeugachse zeigt immer durch die Drehachse
   - an den Seitenwänden (längs der Achse) bleibt etwas Material stehen: in der
     Ecke am Boden bei einer Welle Ø50 rund 0,75 mm hoch mit Fräser Ø12, 0,2 mm
@@ -90,8 +90,11 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     Winkel bis 150°); die Tiefe folgt der Breite der Striche und reicht
     höchstens so weit, wie der Kegel des Werkzeugs breit ist
   - an radialen Wänden entstehen V-Flanken; für gerade Wände Abwickeln nehmen
-  - der Auto-Plan nimmt es nur für Schrift und Bilder mit V-Flanken, also nur
-    an einem Rundstab aus STL
+  - der Auto-Plan nimmt es nur für Rillen, Schrift und Bilder mit
+    V-Flanken: am STEP-Teil und an einem eingespannten Rundstab aus STL
+  - am STEP-Teil müssen beide Flanken gleich steil sein (höchstens 10 mm
+    tief); ein Werkzeug, das spitzer ist als die Rille, fährt nur bis auf
+    deren Tiefe, die Flanken schneidet es dann nicht fertig (mit Hinweis)
 - **Gravieren abgewickelt:**
   - fährt jeden Strich nur einmal in der Mitte ab; breite Stellen und das
     Übermaß über dem Mantel werden nicht ausgeräumt
@@ -163,7 +166,7 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   tief).
 - Freiformflächen (B-Spline, Kugel, Torus) werden nur als zusammenhängende
   „Freiform“-Features erkannt; dafür gibt es nur das 3D-Schruppen, das
-  3D-Schlichten und das 3D-Restschlichten.
+  3D-Schlichten, das 3D-Restschlichten und das Kehlen nachfahren.
 - Flächen, die keine Erkennung nimmt (etwa die Außenzylinder eines
   Drehteils), werden als „Fläche …“ zusammengefasst: auswählbar, aber ohne
   Strategie; die automatische Planung lässt sie aus.
@@ -209,6 +212,14 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - Restschlichten: Der Automatikplan legt es nach der Form der Fläche an;
     Rillen zwischen den Zeilen davor (bis 0,3 mm) zählen nicht als Rest. An
     Wänden steiler als etwa 80° wird kein Rest berechnet
+  - Kehlen nachfahren: nur auf Features, die auch das 3D-Schlichten nimmt
+    (Freiform, Relief, Tasche, schräge Fläche); nur über die Kachel, nicht
+    im Auto-Plan. Flanken, die sich um weniger als etwa 20° knicken,
+    zählen nicht als Kehle, auch keine Kehle kürzer als 1 mm. Den Umriss
+    eines Reliefs fährt das 3D-Schlichten ab. Neben senkrechten Wänden
+    bleibt rund 0,1 mm Abstand, auf großen Teilen mehr. Kurze, steile
+    Kehlen, in denen noch zu viel Material für eine Einfahrt steht, bleiben
+    aus (mit Hinweis)
   - Hinterschnitte gelten als unerreichbar und werden ausgelassen
   - nach einem 3D-Schruppen wird angenommen, dass höchstens eine
     Zwischenstufe (⅓ Zustellung) plus Aufmaß (und 0,6 mm) über dem Teil

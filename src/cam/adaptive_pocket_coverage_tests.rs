@@ -47,6 +47,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
         adaptive_profile: false,
         helix_bore: false,
         rest_finish: false,
+        pencil: false,
         tool_anyway: None,
         start_depth: None,
         dogbone: false,

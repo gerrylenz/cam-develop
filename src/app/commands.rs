@@ -1851,6 +1851,33 @@ fn r_strat_steps(s: &mut AppState, _: &mut CommandCtx) {
 fn r_strat_3d(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::ThreeDFinishing);
 }
+/// Kehlen nachfahren (pencil): once along the inner edges of the marked
+/// surfaces, beside the finishing they have.
+fn r_strat_pencil(s: &mut AppState, _: &mut CommandCtx) {
+    let marked = s.cam_engine.marked_features();
+    if marked.is_empty() {
+        s.status = t!("commands.select_feature").into();
+        return;
+    }
+    if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
+        s.status = t!("commands.tool_table_error", e = e);
+        return;
+    }
+    s.meshes_dirty = true;
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let before = op_ids(s);
+    let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
+    s.cam_engine.last_refusals.clear();
+    let msg = s.cam_engine.plan_pencil(&tools, &marked, (!breps.map.is_empty()).then_some(&breps.map));
+    if op_ids(s) == before {
+        s.show_refused(&t!("planning.pencil_op"), &msg);
+    } else {
+        apply_formula_cuts_to_new(s, &before);
+        let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
+        s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+    }
+    s.status = t!("commands.strategy_planned", msg = msg);
+}
 /// Gravieren; on wrapped features (lettering in a shaft's mantle) Gravieren
 /// abgewickelt about the rotary axis.
 fn r_strat_engrave(s: &mut AppState, _: &mut CommandCtx) {
@@ -2833,6 +2860,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.rough3d_part", Stock, None, has_stock_and_features, r_strat_rough3d_part),
     cmd!("strat.steps", Strat3D, None, can_plan_marked, r_strat_steps),
     cmd!("strat.3d", Strat3D, None, can_plan_marked, r_strat_3d),
+    cmd!("strat.pencil", Strat3D, None, can_plan_marked, r_strat_pencil),
     cmd!("strat.chamfer", StratContour, None, can_plan_marked, r_strat_chamfer),
     cmd!("strat.thread", StratDrill, None, can_plan_marked, r_strat_thread),
     cmd!("strat.ream", StratDrill, None, can_plan_marked, r_strat_ream),

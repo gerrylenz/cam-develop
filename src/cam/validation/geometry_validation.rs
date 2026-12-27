@@ -30,8 +30,8 @@ pub fn check_geometry_with_body(
     };
     let decision = evaluate_strategy(feature, op.kind, tool_axis);
     let strat = decision.to_feasibility_report();
-    // (The B-Rep passes are not how a rest finishing runs; its note says it.)
-    for m in strat.messages.into_iter().filter(|m| !(op.rest_finish && m == t!("strategy.threed.ok"))) {
+    // (The B-Rep passes are not how a rest finishing or a pencil pass runs; its note says it.)
+    for m in strat.messages.into_iter().filter(|m| !((op.rest_finish || op.pencil) && m == t!("strategy.threed.ok"))) {
         report.messages.push(m);
     }
     report.status = report.status.merge(strat.status);

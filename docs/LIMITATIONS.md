@@ -73,9 +73,9 @@ This page lists every limitation the code shows.
   - slots, pockets and ring grooves on the surface of a shaft, at most 10 mm
     deep, with a floor concentric with the axis
   - walls radial to the axis only (planes square to the axis or through it,
-    for text curved faces made of rays from the axis); sloped or V-shaped
-    flanks are not recognised on a STEP part, only on a clamped round bar from
-    STL (see wrapped V-carving)
+    for text curved faces made of rays from the axis); grooves with V-shaped
+    flanks are milled by wrapped V-carving, other sloped walls are not
+    recognised
   - end mills only; the tool axis always points through the rotary axis
   - some material is left at the side walls (along the axis): in the corner at
     the floor, on a Ø50 shaft, about 0.75 mm high with a Ø12 cutter, 0.2 mm
@@ -89,8 +89,11 @@ This page lists every limitation the code shows.
     mill with an angle up to 150°); the depth follows the width of the strokes
     and goes at most as far as the cone of the tool is wide
   - radial walls become V flanks; use wrapping for straight walls
-  - the auto plan takes it only for lettering and pictures with V flanks, that
-    is only on a round bar from STL
+  - the auto plan takes it only for grooves, lettering and pictures with V
+    flanks: on a STEP part and on a clamped round bar from STL
+  - on a STEP part both flanks must be equally steep (at most 10 mm deep); a
+    tool more pointed than the groove goes only down to the groove's depth and
+    then does not finish the flanks (with a note)
 - **Wrapped engraving:**
   - runs along the middle of each stroke only once; wide places and the stock
     standing over the mantle are not cleared
@@ -161,7 +164,7 @@ This page lists every limitation the code shows.
   deep).
 - Freeform surfaces (B-spline, sphere, torus) are only recognized as
   connected "free-form" features; there is only 3D roughing, 3D finishing
-  and 3D rest finishing for them.
+  3D rest finishing and pencil finishing for them.
 - Faces no recognition takes (such as the outer cylinders of a turned part)
   are grouped as "Face …" features: selectable, but without a strategy; the
   automatic plan leaves them out.
@@ -205,6 +208,13 @@ This page lists every limitation the code shows.
   - rest finishing: the auto plan adds it by the shape of the surface; ridges
     between the rows before (up to 0.3 mm) are no rest. On walls steeper than
     about 80° no rest is calculated
+  - pencil finishing: only on features that 3D finishing takes too (free-form,
+    relief, pocket, slanted face); only through the tile, not in the auto plan.
+    Flanks that bend by less than about 20° are no inner edge, nor is one
+    shorter than 1 mm. The outline of a relief is followed by the 3D
+    finishing. About 0.1 mm is kept from vertical walls, more on large parts.
+    Short, steep inner edges with too much material left for an entry are
+    left out (with a note)
   - undercuts count as unreachable and are left out
   - after a 3D roughing, at most one intermediate step (⅓ stepdown) plus
     the allowance (and 0.6 mm) is assumed to be left on the part; the

@@ -290,6 +290,10 @@ pub struct CamOperation {
     /// material.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rest_finish: bool,
+    /// 3D finishing only along the inner edges the cutter touches on two
+    /// sides (Kehlen nachfahren / pencil, 2026-12-27).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pencil: bool,
     /// Rest of a later clamping (2026-12-23): what an earlier clamping
     /// milled here with a larger tool left standing ("Einspannung 1:
     /// Taschenfräsen … (Ø6)"); its path cuts only where that stock is.
@@ -663,6 +667,7 @@ impl CamOperation {
             adaptive_profile: false,
             helix_bore: false,
             rest_finish: false,
+            pencil: false,
             rest_of: None,
             tool_anyway: None,
             bore_floor: false,

@@ -4919,6 +4919,68 @@ fn the_3d_finishing_tile_adds_the_rest_on_a_step_surface() {
     assert_eq!(made(&s), [(2.0, false)], "{}", s.status);
 }
 
+/// 2026-12-27: Kehlen nachfahren on a STEP surface: the valley narrower than
+/// the cutter is followed once along its bottom, after both finishings, which
+/// stay; the path is checked and written. A second click replaces it.
+#[test]
+fn the_pencil_tile_follows_the_valley() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = planned_wavy_block(dir.path());
+    let run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
+    let f = s.cam_engine.features.iter().find(|f| f.kind == crate::cam::feature::FeatureKind::Freeform).expect("the spline surface").id;
+    for _ in 0..2 {
+        s.cam_engine.select_feature_only(f);
+        run(&mut s, "strat.pencil");
+    }
+    run(&mut s, "plan.toolpaths");
+    let order = s.cam_engine.operation_order.clone();
+    let fin: Vec<_> = order.iter().filter_map(|id| s.cam_engine.operation(*id)).filter(|o| o.kind == OperationKind::ThreeDFinishing).collect();
+    let d: Vec<_> = fin.iter().map(|o| (s.cam.tools[&o.tool_id.unwrap()].diameter, o.rest_finish, o.pencil)).collect();
+    assert_eq!(d, [(8.0, false, false), (2.0, true, false), (2.0, false, true)], "{}", s.status);
+    let op = fin[2];
+    let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
+    let b = s.cam_engine.feature(f).unwrap().bounds.unwrap();
+    let (x0, top) = (0.5 * (b.min.x + b.max.x), (-300..=300).map(|i| wavy_height(0.1 * i as f64)).fold(f64::NEG_INFINITY, f64::max));
+    let cuts: Vec<_> = tp.points.windows(2).filter(|w| w[1].role == crate::cam::toolpath::MoveRole::Cut).flat_map(|w| [w[0].position, w[1].position]).collect();
+    let (lo, hi) = cuts.iter().fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
+    assert!(!cuts.is_empty() && hi - lo > 28.0, "{} cuts over {} mm", cuts.len(), hi - lo);
+    for p in &cuts {
+        assert!((p.x - x0).abs() < 0.15, "{p} beside the bottom at {x0}");
+        // Resting on both sides: nowhere into the surface.
+        let deep = (-20..=20).map(|i| 0.05 * i as f64).map(|e| b.max.z - top + wavy_height(p.x + e - x0) - (p.z + 1.0 - (1.0 - e * e).max(0.0).sqrt())).fold(f64::MIN, f64::max);
+        assert!(deep < 0.05, "{p}: {deep} into the surface");
+    }
+    run(&mut s, "export.program");
+    assert!(dir.path().join("wavy.nc").is_file(), "{}", s.status);
+}
+
+/// Without any finishing before, the pencil pass goes down in layers; on a
+/// surface without an inner edge it says so.
+#[test]
+fn a_pencil_pass_alone_and_one_without_an_edge() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = wavy_block(dir.path());
+    let run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
+    run(&mut s, "feature.recognize");
+    run(&mut s, "stock.from_model");
+    let f = s.cam_engine.features.iter().find(|f| f.kind == crate::cam::feature::FeatureKind::Freeform).expect("the spline surface").id;
+    s.cam_engine.select_feature_only(f);
+    run(&mut s, "strat.pencil");
+    run(&mut s, "plan.toolpaths");
+    let op = &s.cam_engine.operations[0];
+    assert!(op.pencil && op.toolpath_id.is_some(), "{:?}", op.strategy_notes);
+    // The Ø0.5 ball fits into the valley's bottom: no two sides.
+    let id = op.id;
+    let tid = op.tool_id.unwrap();
+    let t = s.cam.tool_library.tools.iter_mut().find(|t| t.number == 903).unwrap();
+    (t.diameter, t.corner_radius) = (0.5, 0.25);
+    let tool = s.cam.tools.get_mut(&tid).unwrap();
+    (tool.diameter, tool.corner_radius) = (0.5, 0.25);
+    run(&mut s, "plan.toolpaths");
+    let op = s.cam_engine.operation(id).unwrap();
+    assert!(op.toolpath_id.is_none() && op.strategy_notes.iter().any(|n| n.contains("Keine Innenkanten")), "{:?}", op.strategy_notes);
+}
+
 /// 2026-12-22: Zentrieren before drilling (Setup → Machine): the gallery
 /// part's drilled holes are centre drilled first, all in a row with the
 /// library's centre drill, before the first drilling; holes milled for want

@@ -685,6 +685,12 @@ Programm beim Werkzeugwechsel passend zur Spitze ein, zum Beispiel 0,11 mm bei
 20° und 0,1 mm Spitze. So feine Zeilen dauern lange. Der Auto-Plan nimmt zum
 Schlichten weiter nur Kugelfräser.
 
+Sollen nur die Innenkanten sauber werden, markiere die Fläche und klicke unter
+PLANEN → 3D-Fräsen auf **Kehlen**. Der Fräser fährt dann nach dem Schlichten einmal
+entlang der Kanten, an denen er auf zwei Seiten zugleich anliegt. Das geht
+viel schneller als feine Zeilen über die ganze Fläche. Ein kleinerer
+Kugelfräser ist voreingestellt, du kannst auch einen Gravierstichel wählen.
+
 Die Standardtabelle wird nur übernommen, solange deine Tabelle noch die
 eingebaute ist. Eine Tabelle, die du geändert hast, bleibt immer, wie sie ist.
 

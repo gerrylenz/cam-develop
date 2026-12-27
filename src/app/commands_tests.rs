@@ -505,6 +505,8 @@ fn m54_strategy_tiles_create_operations() {
         .flat_map(|(_, ids)| ids.iter().copied())
         // These find what they cut themselves (no marked feature).
         .filter(|id| id.starts_with("strat.") && !["strat.mantle", "strat.turning", "strat.round_mesh", "strat.rough3d_part"].contains(id))
+        // (Beside the operations a feature has: its own test.)
+        .filter(|id| *id != "strat.pencil")
         .collect();
     assert_eq!(strat.len(), tiles.len());
     let mut s = headless_state();
@@ -3246,6 +3248,125 @@ fn a_fine_relief_gets_a_rest_finishing() {
     let x0 = path(0).points.iter().map(|p| p.position.x).fold(f64::INFINITY, f64::min);
     let cut: Vec<f64> = path(1).points.iter().filter(|p| p.role == crate::cam::toolpath::MoveRole::Cut).map(|p| p.position.x - x0).collect();
     assert!(!cut.is_empty() && cut.iter().all(|x| *x < 27.0), "{:?}", cut.iter().copied().reduce(f64::max));
+}
+
+/// 2026-12-27: Kehlen nachfahren on a relief: round the foot of a cross with
+/// steep flanks on a floor, by a ball, a flat end mill and an engraving point,
+/// each chosen by hand. Every path is made, stays off the surface and comes by
+/// the foot of all its corners; no engagement is refused.
+#[test]
+fn pencil_passes_go_round_a_cross_on_a_relief() {
+    use crate::cam::tool::{CuttingToolSpec, ToolKind};
+    use glam::DVec3;
+    let dir = tempfile::tempdir().unwrap();
+    let stl = dir.path().join("kreuz.stl");
+    // A cross 28 long and 8 wide, 3 high, its flanks at 72°.
+    let h = |x: f64, y: f64| {
+        let bar = |x: f64, y: f64| (14.0 - x.abs()).min(4.0 - y.abs());
+        2.0 + (3.0 * (bar(x, y).max(bar(y, x)) + 1.0)).clamp(0.0, 3.0)
+    };
+    let mut raw = Vec::new();
+    let p = |i: i32, j: i32| DVec3::new(0.25 * i as f64, 0.25 * j as f64, h(0.25 * i as f64, 0.25 * j as f64));
+    for i in -88..88 {
+        for j in -88..88 {
+            raw.push([p(i, j), p(i + 1, j), p(i + 1, j + 1)]);
+            raw.push([p(i, j), p(i + 1, j + 1), p(i, j + 1)]);
+        }
+    }
+    crate::cad::relief::write_binary_stl(&stl, &crate::cad::stl::weld(&raw)).unwrap();
+    let step = crate::cad::relief::step_path(&stl, crate::cad::stl::StlUnit::Mm);
+    crate::cad::relief::stl_to_relief(&stl, &step, crate::cad::stl::StlUnit::Mm).unwrap();
+    let mut s = headless_state();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+    s.apply_import(doc, scene, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    let f = s.cam_engine.features[0].id;
+    s.cam_engine.select_feature_only(f);
+    assert_eq!(run(&mut s, "strat.pencil").0, Dispatch::Ran);
+    let id = s.cam_engine.operations.iter().find(|o| o.pencil).unwrap_or_else(|| panic!("{}", s.status)).id;
+    let mill = |n: u64, kind, d: f64, rc: f64| CuttingToolSpec { kind, corner_radius: rc, flute_length: 8.0, ..CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(n), "Hand", d) };
+    let tools = [
+        mill(9001, ToolKind::BallMill, 3.0, 1.5),
+        mill(9002, ToolKind::EndMill, 3.0, 0.0),
+        CuttingToolSpec { tip_angle_deg: Some(30.0), tip_diameter: 0.2, ..mill(9003, ToolKind::ChamferMill, 4.0, 0.0) },
+    ];
+    for tool in tools {
+        s.cam.tools.insert(tool.id, tool.clone());
+        let (machine, material) = (s.cam.tool_library.machine.clone(), s.cam.library_material);
+        crate::cam::cutting_data::change_tool(s.cam_engine.operation_mut(id).unwrap(), &tool, &machine, material);
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let op = s.cam_engine.operation(id).unwrap();
+        assert_ne!(op.feasibility, crate::cam::FeasibilityStatus::Infeasible, "{:?}", op.strategy_notes);
+        let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{:?}: {:?}", tool.kind, op.strategy_notes));
+        assert!(!op.strategy_notes.iter().any(|n| n.contains("Eingriff größer")), "{:?}", op.strategy_notes);
+        let b = s.cam_engine.feature(f).unwrap().bounds.unwrap();
+        let (mid, z0) = (0.5 * (b.min + b.max), b.max.z - 5.0);
+        let profile = crate::cam::heightfield::RemovalProfile::from_tool(&tool);
+        let r = 0.5 * tool.diameter;
+        let below = |d: f64| match (tool.kind, profile.cone_shape()) {
+            (ToolKind::BallMill, _) => r - (r * r - d * d).max(0.0).sqrt(),
+            (_, Some(c)) => c.height_at(d),
+            _ => 0.0,
+        };
+        let cut: Vec<_> = tp.points.windows(2).filter(|w| w[1].motion != crate::cam::toolpath::MotionType::Rapid).map(|w| (w[0].position - mid, w[1].position - mid)).collect();
+        let mut worst = f64::NEG_INFINITY;
+        let mut near = [f64::INFINITY; 12];
+        // The cross's corners at its foot: eight outer, four inner ones.
+        let corners: Vec<(f64, f64)> = [(15.0, 5.0), (5.0, 15.0), (5.0, 5.0)].into_iter().flat_map(|(x, y)| [(x, y), (-x, y), (x, -y), (-x, -y)]).collect();
+        for (a, c) in &cut {
+            let n = (a.distance(*c) / 0.2).ceil().max(1.0) as usize;
+            for k in 0..=n {
+                let q = a.lerp(*c, k as f64 / n as f64);
+                let tip = q.z + mid.z - z0;
+                for i in 0..16 {
+                    let (sn, cs) = (i as f64 * std::f64::consts::TAU / 16.0).sin_cos();
+                    for d in [0.0, 0.5 * r, 0.8 * r, 0.98 * r] {
+                        worst = worst.max(h(q.x + d * cs, q.y + d * sn) - tip - below(d));
+                    }
+                }
+                if tip < 2.2 {
+                    for (m, c) in near.iter_mut().zip(&corners) {
+                        *m = m.min((q.x - c.0).hypot(q.y - c.1));
+                    }
+                }
+            }
+        }
+        eprintln!("{:?}: {} moves, {worst:.3} into the relief, corners {near:.2?}", tool.kind, cut.len());
+        assert!(worst < 0.12, "{:?}: {worst} into the relief", tool.kind);
+        assert!(near.iter().all(|d| *d < 1.6 * r), "{:?}: {near:?}", tool.kind);
+    }
+}
+
+/// Kehlen nachfahren in a pocket of a STEP part: once along the foot of its
+/// walls, beside the pocket's own operations, which stay.
+#[test]
+fn a_pencil_pass_follows_a_pockets_walls() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    s.cam_engine.selected_feature = None;
+    assert!(matches!(run(&mut s, "strat.pencil").0, Dispatch::Refused(_)), "without a feature");
+    let f = s.cam_engine.features.iter().find(|f| f.name.contains("F10")).unwrap().id;
+    s.cam_engine.select_feature_only(f);
+    assert_eq!(run(&mut s, "strat.pocket").0, Dispatch::Ran);
+    let before: Vec<_> = s.cam_engine.operations.iter().map(|o| o.id).collect();
+    s.cam_engine.select_feature_only(f);
+    assert_eq!(run(&mut s, "strat.pencil").0, Dispatch::Ran);
+    assert!(before.iter().all(|id| s.cam_engine.operation(*id).is_some()));
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operations.iter().find(|o| o.pencil).unwrap_or_else(|| panic!("{}", s.status));
+    assert_eq!(s.cam_engine.operation_order.last(), Some(&op.id));
+    let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
+    let b = s.cam_engine.feature(f).unwrap().bounds.unwrap();
+    let low: Vec<_> = tp.points.iter().map(|p| p.position).filter(|p| p.z < b.min.z + 0.1).collect();
+    // (The pocket is open to −Y: three walls.)
+    let r = 0.5 * s.cam.tools[&op.tool_id.unwrap()].diameter;
+    let (x0, x1, y1) = low.iter().fold((f64::MAX, f64::MIN, f64::MIN), |(a, c, d), p| (a.min(p.x), c.max(p.x), d.max(p.y)));
+    for gap in [x0 - b.min.x, b.max.x - x1, b.max.y - y1] {
+        assert!(gap > r && gap < r + 0.2, "{gap} mm from a wall, R{r}");
+    }
 }
 
 /// Height of [`grooved_relief`]: grooves 6 mm apart on one half, flat on the

@@ -6157,3 +6157,39 @@ fn wrapped_letters_take_a_tool_that_fits_their_strokes() {
         }
     }
 }
+
+/// 2026-12-27: V grooves in a shaft from STEP, clamped on the rotary axis:
+/// the Auto-Plan cuts them with V-Carving abgewickelt, as deep as they are,
+/// the part stays whole and the program goes out. A pointed tool narrower
+/// than the groove goes no deeper than its flanks.
+#[test]
+fn v_grooves_in_a_step_shaft_are_v_carved() {
+    use crate::cam::OperationKind as K;
+    use crate::cam::tool::ToolKind;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("shaft.step");
+    crate::cam::feature_recognition::wrapped::v_tests::lettered_shaft(&step);
+    for angle in [90.0, 60.0] {
+        let mut s = part_on_rotary_with(step.to_str().unwrap(), 0.0, Some(DVec3::ZERO), |s| {
+            let lib = &mut s.cam.tool_library;
+            let mut t = lib.tools.iter().find(|t| t.kind == ToolKind::EndMill).expect("end mill").clone();
+            lib.tools.retain(|t| matches!(t.kind, ToolKind::EndMill | ToolKind::BallMill));
+            (t.number, t.name, t.kind, t.diameter) = (90, "V-Fräser".into(), ToolKind::ChamferMill, 6.0);
+            (t.tip_angle_deg, t.tip_diameter, t.corner_radius, t.flute_length, t.overall_length) = (angle, 0.1, 0.0, 4.0, 60.0);
+            lib.tools.push(t);
+        });
+        let v: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == K::WrappedVCarving).cloned().collect();
+        assert_eq!(v.len(), 5, "{angle}: {} · {:?}", s.status, s.cam_engine.features.iter().map(|f| &f.name).collect::<Vec<_>>());
+        for o in &v {
+            let id = o.toolpath_id.unwrap_or_else(|| panic!("{angle}: {}: {:?} · {}", o.name, o.strategy_notes, s.status));
+            let tp = &s.cam.toolpaths[&id];
+            let w = tp.rotary.unwrap();
+            let lowest = tp.points.iter().map(|p| w.cylindrical(p.position).2).fold(f64::INFINITY, f64::min);
+            assert!((0.8..=1.03).contains(&(15.0 - lowest)), "{angle}: {:.3} deep", 15.0 - lowest);
+            let narrow = o.strategy_notes.iter().any(|n| crate::i18n::starts_with_key(n, "wrap.vcarve_narrow"));
+            assert_eq!(narrow, angle < 90.0, "{:?}", o.strategy_notes);
+        }
+        let prog = export_program(&mut s).unwrap_or_else(|| panic!("{angle}: export refused: {}", s.status));
+        assert!(prog.contains("G93"));
+    }
+}

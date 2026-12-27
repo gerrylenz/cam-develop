@@ -914,6 +914,62 @@ impl CamEngine {
         self.run_scoped_plan_ex(tools, origin_hint, stock, features, strategy, None)
     }
 
+    /// Kehlen nachfahren: one pass along the inner edges of each of these
+    /// surfaces, beside the operations they have (an earlier one like it is
+    /// replaced).
+    pub fn plan_pencil(
+        &mut self,
+        tools: &[CuttingToolSpec],
+        features: &[FeatureId],
+        body_brep: Option<&std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
+    ) -> String {
+        use crate::cam::planning::automatic_planner as planner;
+        let setup = self.selected_setup;
+        let axis = setup.and_then(|s| self.setup(s)).map_or(DVec3::Z, |s| s.tool_axis());
+        let parts = body_brep.map(crate::cam::planning::relief_detail::PartMaps::new);
+        let (mut names, mut refused, mut replaced) = (Vec::new(), Vec::new(), 0);
+        for &fid in features {
+            let Some(feat) = self.feature(fid).cloned() else { continue };
+            let d = crate::cam::strategy::evaluate_strategy(&feat, OperationKind::ThreeDFinishing, axis);
+            if matches!(d.verdict, crate::cam::strategy::StrategyVerdict::Unsuitable) {
+                refused.push(Refusal::new(&feat.name, d.messages.join(" · ")));
+                continue;
+            }
+            let choice = planner::choose_finish_ball(tools, Some(&self.reliefs), parts.as_ref().map(|p| (p, axis)), &feat);
+            let Some(ball) = planner::pencil_ball(tools, &choice, &feat).and_then(|id| tools.iter().find(|t| t.id == id)) else {
+                let why = t!("planning.no_ball_mill", depth = format!("{:.1}", feat.dimensions.depth));
+                refused.push(Refusal::new(&feat.name, why).advise(t!("planning.alt.add_ball_mill")));
+                continue;
+            };
+            let old: Vec<OperationId> = self.operations.iter().filter(|o| o.feature_id == fid && o.pencil).map(|o| o.id).collect();
+            self.operations.retain(|o| !old.contains(&o.id));
+            for s in &mut self.setups {
+                s.operation_ids.retain(|id| !old.contains(id));
+            }
+            if self.selected_operation.is_some_and(|id| old.contains(&id)) {
+                self.selected_operation = None;
+            }
+            replaced += old.len();
+            // Where the surface's finishing is, else in the selected setup.
+            let setup = self.setups.iter().find(|s| self.operations.iter().any(|o| o.feature_id == fid && s.operation_ids.contains(&o.id))).map(|s| s.id).or(setup);
+            let oid = self.add_operation(fid, OperationKind::ThreeDFinishing, Some(ball.id), setup);
+            if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                planner::as_pencil(op, &feat, ball);
+            }
+            if let Some(f) = self.features.iter_mut().find(|f| f.id == fid) {
+                f.machining = MachiningStatus::Planned;
+            }
+            names.push(feat.name);
+        }
+        self.recompute_order();
+        let mut msg = t!("engine.scoped_plan_done", strategy = t!("planning.pencil_op"), n = names.len(), names = names.join(", "), replaced = replaced);
+        if !refused.is_empty() {
+            msg.push_str(&t!("engine.scoped_plan_refused", list = Refusal::list(&refused)));
+        }
+        self.last_refusals = refused;
+        msg
+    }
+
     /// [`Self::run_scoped_plan`] with the bodies' B-Rep (see
     /// [`Self::run_automatic_plan_ex`]).
     pub fn run_scoped_plan_ex(

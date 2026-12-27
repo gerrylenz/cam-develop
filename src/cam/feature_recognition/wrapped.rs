@@ -11,6 +11,11 @@
 //! floor radius, its whole outline lies on the floor's outline.
 //! Touching floors of one radius form one feature.
 //!
+//! V grooves (2026-12-27, [`flanked`]): faces sunk into the mantle, bounded
+//! by it alone, that slope down at one angle — V-carved lettering. No floor
+//! to clear to; their outline is the one on the mantle, as for lettering
+//! read from a mesh ([`crate::cam::relief_grooves`]).
+//!
 //! Feature data in [`CamFeature::wrap`]: axis, radii and the floor outline
 //! unrolled to (u, φ); `boundary_polyline` / `inner_boundary_polylines` are
 //! the floor's rings in 3D (display).
@@ -166,7 +171,10 @@ fn faces_floor(w: &CadFace, axis: &Axis, floor: &[DVec3]) -> bool {
 pub fn recognize_wrapped(doc: &CadDocument, ids: &mut IdGenerator, graphs: &[FaceGraph]) -> Vec<CamFeature> {
     let mut out = Vec::new();
     for (body, g) in doc.bodies.iter().zip(graphs) {
-        out.extend(recognize_body(body, g, ids));
+        let floored = recognize_body(body, g, ids);
+        let taken: HashSet<FaceId> = floored.iter().flat_map(|f| f.face_ids.iter().copied()).collect();
+        out.extend(floored);
+        out.extend(flanked(body, g, &taken, ids));
     }
     out
 }
@@ -413,17 +421,6 @@ fn feature(
     if merged.is_empty() {
         return None;
     }
-    let u0 = merged.iter().flatten().map(|p| p.0).fold(f64::INFINITY, f64::min);
-    let u1 = merged.iter().flatten().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-    let p0 = merged.iter().flatten().map(|p| p.1).fold(f64::INFINITY, f64::min);
-    let p1 = merged.iter().flatten().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
-    let depth = outer - r;
-    let length = u1 - u0;
-    let arc = if full_round { tau } else { p1 - p0 };
-    let mid_phi = if full_round { 0.0 } else { 0.5 * (p0 + p1) };
-    let radial = e1 * mid_phi.cos() + e2 * mid_phi.sin();
-    let um = 0.5 * (u0 + u1);
-    let position = axis.point + axis.dir * um + radial * outer;
     // Walls: every neighbour that is no floor.
     let fl: HashSet<FaceId> = fs.iter().map(|f| f.id).collect();
     let mut face_ids: Vec<FaceId> = fs.iter().map(|f| f.id).collect();
@@ -436,6 +433,43 @@ fn feature(
     }
     face_ids.sort_by_key(|x| x.0);
     face_ids.dedup();
+    Some(assemble(body, by_id, Wrapped { axis, r, outer, full_round, rings: merged, rings3, face: fs[0].id, face_ids, flanks: None }, ids))
+}
+
+/// What [`assemble`] makes a feature of.
+struct Wrapped {
+    axis: Axis,
+    /// Radius of the floor / the deepest point, radius of the mantle.
+    r: f64,
+    outer: f64,
+    full_round: bool,
+    /// Outline unrolled (u, φ), and the outlines of the faces in 3D (display).
+    rings: Vec<Vec<P>>,
+    rings3: Vec<Vec<DVec3>>,
+    face: FaceId,
+    face_ids: Vec<FaceId>,
+    /// A V groove: the angle its flanks enclose [deg].
+    flanks: Option<f64>,
+}
+
+fn assemble(body: &CadBody, by_id: &HashMap<FaceId, &CadFace>, w: Wrapped, ids: &mut IdGenerator) -> CamFeature {
+    let tau = std::f64::consts::TAU;
+    let Wrapped { axis, r, outer, full_round, rings: merged, rings3, face, face_ids, flanks } = w;
+    let e1 = axis.e1();
+    let e2 = axis.dir.cross(e1);
+    let u0 = merged.iter().flatten().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let u1 = merged.iter().flatten().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+    let p0 = merged.iter().flatten().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let p1 = merged.iter().flatten().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+    let depth = outer - r;
+    let length = u1 - u0;
+    let arc = if full_round { tau } else { p1 - p0 };
+    let mid_phi = if full_round { 0.0 } else { 0.5 * (p0 + p1) };
+    let radial = e1 * mid_phi.cos() + e2 * mid_phi.sin();
+    let um = 0.5 * (u0 + u1);
+    let position = axis.point + axis.dir * um + radial * outer;
+    // Where the outline lies: on the floor, that of a V groove on the mantle.
+    let at_r = if flanks.is_some() { outer } else { r };
     let bounds = {
         let mut lo = DVec3::splat(f64::INFINITY);
         let mut hi = DVec3::splat(f64::NEG_INFINITY);
@@ -451,18 +485,28 @@ fn feature(
         FeatureId(ids.next()),
         "Abgewickelt",
         body.id,
-        fs[0].id,
+        face,
         position,
         radial,
         length,
-        arc * r,
+        arc * at_r,
         depth,
         bounds,
         0.85,
     );
     f.kind = FeatureKind::Wrapped;
-    f.dimensions = FeatureDimensions { primary: length, secondary: arc * r, depth };
-    f.name = if full_round {
+    f.dimensions = FeatureDimensions { primary: length, secondary: arc * at_r, depth };
+    f.name = if let Some(angle) = flanks {
+        t!(
+            "recognition.wrapped_flanks",
+            length = format!("{length:.1}"),
+            arc = format!("{:.0}", arc.to_degrees()),
+            depth = format!("{depth:.2}"),
+            d = format!("{:.1}", 2.0 * outer),
+            angle = format!("{angle:.0}")
+        )
+        .to_string()
+    } else if full_round {
         t!(
             "recognition.wrapped_ring",
             length = format!("{length:.1}"),
@@ -493,10 +537,397 @@ fn feature(
         rings: merged,
         mantle: None,
         profile: None,
-        flanks: false,
-        flank_deg: None,
+        flanks: flanks.is_some(),
+        flank_deg: flanks,
     });
-    Some(f)
+    f
+}
+
+/// Slope of a V flank: the angle between its normal and the ray from the
+/// axis [deg]. Steeper is a wall, flatter a floor or a flat.
+const FLANK_DEG: std::ops::RangeInclusive<f64> = 15.0..=85.0;
+/// The flanks of a V groove slope alike: this share of their area within
+/// so much of the median [deg] (a stroke along the axis differs by its half
+/// width over the radius). A round groove spreads over all slopes.
+const ALIKE: (f64, f64) = (0.8, 10.0);
+/// Share of the sunk faces (floors apart) that may be walls (the square ends
+/// of a stroke), and that may be neither wall nor flank.
+const WALLS_MAX: f64 = 0.35;
+const OTHER_MAX: f64 = 0.05;
+/// An outline this near to a circle (perimeter² / 4π·area) is a centre mark
+/// or a countersink, no stroke.
+const ROUND: f64 = 1.1;
+
+/// V grooves in the mantles of a body: faces joined with each other that
+/// border on nothing but one mantle, at most [`MAX_DEPTH_MM`] below it,
+/// most of them flanks of one slope. `taken`: faces of floored features.
+fn flanked(body: &CadBody, g: &FaceGraph, taken: &HashSet<FaceId>, ids: &mut IdGenerator) -> Vec<CamFeature> {
+    let by_id: HashMap<FaceId, &CadFace> = body.faces.iter().map(|f| (f.id, f)).collect();
+    let mut mantles: Vec<(Axis, f64)> = Vec::new();
+    for (a, r) in body.faces.iter().filter(|f| f.cylinder_convex == Some(true)).filter_map(Axis::of) {
+        if !mantles.iter().any(|m| m.0.same(&a) && (m.1 - r).abs() < 1e-6) {
+            mantles.push((a, r));
+        }
+    }
+    let mut sunk: Vec<(Axis, f64, Vec<FaceId>)> = Vec::new();
+    for &(axis, outer) in &mantles {
+        let on = |f: &CadFace| f.cylinder_convex == Some(true) && Axis::of(f).is_some_and(|(a, r)| a.same(&axis) && (r - outer).abs() < 1e-6);
+        let mut seen: HashSet<FaceId> = body.faces.iter().filter(|f| on(f)).map(|f| f.id).collect();
+        let starts: Vec<FaceId> = body.faces.iter().filter(|f| on(f)).flat_map(|f| g.neighbors.get(&f.id).into_iter().flatten().copied()).collect();
+        for start in starts {
+            if !seen.insert(start) {
+                continue;
+            }
+            let (mut set, mut i) = (vec![start], 0);
+            while i < set.len() {
+                for &n in g.neighbors.get(&set[i]).into_iter().flatten() {
+                    if seen.insert(n) {
+                        set.push(n);
+                    }
+                }
+                i += 1;
+            }
+            set.sort_by_key(|f| f.0);
+            // Another cylinder about this axis outside the groove's reach
+            // (a step of the shaft, a bore): no groove.
+            let steps = set.iter().any(|f| {
+                by_id.get(f).and_then(|f| Axis::of(f)).is_some_and(|(a, r)| a.same(&axis) && !(outer - MAX_DEPTH_MM..=outer).contains(&r))
+            });
+            if !steps && !set.iter().any(|f| taken.contains(f)) {
+                sunk.push((axis, outer, set));
+            }
+        }
+    }
+    if sunk.is_empty() {
+        return Vec::new();
+    }
+    let Ok(mesh) = body.occt_shape.calc_mesh() else {
+        return Vec::new();
+    };
+    let v: Vec<(Axis, f64, f64, f64, Vec<FaceId>)> = sunk
+        .into_iter()
+        .filter_map(|(axis, outer, set)| {
+            let faces: Vec<&CadFace> = set.iter().map(|f| by_id.get(f).copied()).collect::<Option<_>>()?;
+            let (r, angle) = v_groove(&mesh, &axis, outer, &faces)?;
+            Some((axis, outer, r, angle, set))
+        })
+        .collect();
+    if v.is_empty() {
+        return Vec::new();
+    }
+    let Ok(wires) = crate::cad::topology_query::body_face_wires(body, super::wire_poly::DEFAULT_CHORD_TOL_MM) else {
+        return Vec::new();
+    };
+    v.into_iter()
+        .filter_map(|(axis, outer, r, angle, set)| {
+            let faces: Vec<_> = set.iter().map(|f| wires.get(&by_id.get(f)?.local_index)).collect::<Option<_>>()?;
+            let tris: Vec<[DVec3; 3]> = set.iter().filter_map(|f| by_id.get(f)).flat_map(|f| mesh.face_triangles(f.local_index as usize)).collect();
+            let (rings, full_round) = opening(&axis, outer, &tris)?;
+            let rings3 = faces.iter().flat_map(|(o, i)| std::iter::once(o).chain(i)).filter(|q| q.len() >= 3).cloned().collect();
+            let w = Wrapped { axis, r, outer, full_round, rings, rings3, face: set[0], face_ids: set, flanks: Some(angle) };
+            Some(assemble(body, &by_id, w, ids))
+        })
+        .collect()
+}
+
+/// The faces are a V groove under the mantle `outer`: its deepest radius and
+/// the angle its flanks enclose [deg].
+fn v_groove(mesh: &crate::cad::calc_mesh::CalcMesh, axis: &Axis, outer: f64, faces: &[&CadFace]) -> Option<(f64, f64)> {
+    let mut deep = outer;
+    let (mut flanks, mut walls, mut other): (Vec<(f64, f64)>, f64, f64) = (Vec::new(), 0.0, 0.0);
+    for f in faces {
+        let k = f.local_index as usize;
+        let points = mesh.face_vertices(k);
+        if points.is_empty() {
+            return None;
+        }
+        for p in points {
+            let r = axis.dist(*p);
+            if r < outer - MAX_DEPTH_MM - 1e-6 || r > outer + 0.01 {
+                return None;
+            }
+            deep = deep.min(r);
+        }
+        if Axis::of(f).is_some_and(|(a, _)| a.same(axis)) {
+            continue; // a floor: the bottom of wide strokes
+        }
+        for t in mesh.face_triangles(k) {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            let area = 0.5 * n.length();
+            if area < 1e-12 {
+                continue;
+            }
+            let d = (t[0] + t[1] + t[2]) / 3.0 - axis.point;
+            let ray = (d - axis.dir * d.dot(axis.dir)).normalize_or_zero();
+            let slope = (n.normalize().dot(ray)).clamp(-1.0, 1.0).acos().to_degrees();
+            if FLANK_DEG.contains(&slope) {
+                flanks.push((slope, area));
+            } else if slope > *FLANK_DEG.end() && slope < 95.0 {
+                walls += area;
+            } else {
+                other += area;
+            }
+        }
+    }
+    let area: f64 = flanks.iter().map(|f| f.1).sum();
+    let all = area + walls + other;
+    if area <= 0.0 || walls > WALLS_MAX * all || other > OTHER_MAX * all || outer - deep < 0.05 {
+        return None;
+    }
+    flanks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut sum = 0.0;
+    let mid = flanks.iter().find(|f| { sum += f.1; sum >= 0.5 * area })?.0;
+    let alike: f64 = flanks.iter().filter(|f| (f.0 - mid).abs() <= ALIKE.1).map(|f| f.1).sum();
+    (alike >= ALIKE.0 * area).then_some((deep, 180.0 - 2.0 * mid))
+}
+
+/// The outline of sunk faces on the mantle, unrolled (u, φ), and whether it
+/// goes all round: their triangles along their rays, joined (a face about
+/// the axis has no outline of its own that closes unrolled).
+fn opening(axis: &Axis, outer: f64, tris: &[[DVec3; 3]]) -> Option<(Vec<Vec<P>>, bool)> {
+    use crate::cam::toolpath_gen::adaptive::{intersect, offset};
+    let tau = std::f64::consts::TAU;
+    let e1 = axis.e1();
+    let e2 = axis.dir.cross(e1);
+    let flat: Vec<Vec<P>> = tris.iter().map(|t| unroll(axis, e1, e2, t)).filter(|q| q.len() == 3).collect();
+    let span = |q: &[P]| q.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+    // Cut open in the middle of the widest gap; all round (no gap): where
+    // the fewest triangles lie.
+    let mut held: Vec<(f64, f64)> = flat.iter().map(|q| span(q)).map(|t| (t.0.rem_euclid(tau), t.1 - t.0)).collect();
+    held.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut to = held.iter().map(|t| t.0 + t.1 - tau).fold(f64::NEG_INFINITY, f64::max).max(held.first()?.0 - tau);
+    let mut gap: Option<(f64, f64)> = None;
+    for &(from, len) in &held {
+        if from - to > 1e-6 && gap.is_none_or(|g| from - to > g.0) {
+            gap = Some((from - to, 0.5 * (to + from)));
+        }
+        to = to.max(from + len);
+    }
+    let last = held[0].0 + tau - to;
+    if last > 1e-6 && gap.is_none_or(|g| last > g.0) {
+        gap = Some((last, to + 0.5 * last));
+    }
+    let full_round = gap.is_none();
+    let start = match gap {
+        Some(g) => g.1,
+        None => {
+            const TRIES: usize = 72;
+            let at = |i: usize| (i as f64 + 0.5) * tau / TRIES as f64;
+            let over = |a: f64| held.iter().filter(|t| (a - t.0).rem_euclid(tau) <= t.1).count();
+            at((0..TRIES).min_by_key(|&i| over(at(i)))?)
+        }
+    };
+    // Lengths on the mantle; within the one turn from there.
+    let mut parts: Vec<Vec<P>> = Vec::new();
+    for q in &flat {
+        let (lo, hi) = span(q);
+        let k = ((start - lo) / tau).ceil();
+        for k in [k - 1.0, k] {
+            if hi + k * tau <= start || lo + k * tau >= start + tau {
+                continue;
+            }
+            let mut t: Vec<P> = q.iter().map(|p| (p.0, (p.1 + k * tau) * outer)).collect();
+            if polygon::signed_area(&t) < 0.0 {
+                t.reverse();
+            }
+            parts.push(t);
+        }
+    }
+    // Neighbours share their edges but for the chords: closed over that.
+    const SEAM_MM: f64 = 0.01;
+    let mut joined = offset(&offset(&parts, SEAM_MM, false), -SEAM_MM, false);
+    if full_round {
+        let (u0, u1) = joined.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        let (v0, v1) = (start * outer, (start + tau) * outer);
+        joined = intersect(&joined, &[vec![(u0 - 1.0, v0), (u1 + 1.0, v0), (u1 + 1.0, v1), (u0 - 1.0, v1)]]);
+    }
+    // (Points of the triangles along straight edges are not needed.)
+    let joined: Vec<Vec<P>> = joined.into_iter().map(|q| straightened(&q, 0.002)).filter(|q| q.len() >= 3).collect();
+    let area: f64 = joined.iter().map(|q| polygon::signed_area(q)).sum();
+    if area <= 1e-3 {
+        return None;
+    }
+    let edge: f64 = joined.iter().flat_map(|q| (0..q.len()).map(move |i| (q[i], q[(i + 1) % q.len()]))).map(|(a, b)| (b.0 - a.0).plane_len(b.1 - a.1)).sum();
+    if !full_round && edge * edge / (4.0 * std::f64::consts::PI * area) < ROUND {
+        return None;
+    }
+    Some((joined.into_iter().map(|q| q.into_iter().map(|p| (p.0, p.1 / outer)).collect()).collect(), full_round))
+}
+
+/// A closed ring without the points nearer than `tol` to the line between
+/// the points kept beside them (none of those left out lies farther off).
+fn straightened(ring: &[P], tol: f64) -> Vec<P> {
+    let n = ring.len();
+    // From a corner on: the point farthest from the ring's first.
+    let Some(from) = (0..n).max_by(|&a, &b| {
+        let d = |i: usize| (ring[i].0 - ring[0].0).plane_len(ring[i].1 - ring[0].1);
+        d(a).total_cmp(&d(b))
+    }) else {
+        return Vec::new();
+    };
+    let at = |i: usize| ring[(from + i) % n];
+    let mut out = vec![at(0)];
+    let mut a = 0;
+    while a < n {
+        let mut b = a + 1;
+        while b < n {
+            let (p, q) = (at(a), at(b + 1));
+            let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+            let l2 = dx * dx + dy * dy;
+            let near = |c: P| {
+                let t = if l2 > 0.0 { (((c.0 - p.0) * dx + (c.1 - p.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                (p.0 + t * dx - c.0).plane_len(p.1 + t * dy - c.1) <= tol
+            };
+            if !(a + 1..=b).all(|i| near(at(i))) {
+                break;
+            }
+            b += 1;
+        }
+        if b < n {
+            out.push(at(b));
+        }
+        a = b;
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod v_tests {
+    use crate::cad::kernel::OcctKernel;
+    use crate::cad::step_importer::StepImporter;
+    use crate::cam::feature::CamFeature;
+    use glam::{DVec3, dvec3};
+    use opencascade::primitives::{Face, Shape, Solid, Wire};
+
+    const R: f64 = 15.0;
+
+    fn features(shape: &Shape) -> Vec<CamFeature> {
+        let dir = tempfile::tempdir().unwrap();
+        let step = dir.path().join("shaft.step");
+        crate::cad::step_io::write_step(shape, &step).unwrap();
+        let (mut doc, _) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+        let mut ids = crate::scene::object_id::IdGenerator::new();
+        crate::cam::feature_recognition::recognize_features(&mut doc, &mut ids).unwrap().features
+    }
+
+    fn shaft() -> Shape {
+        Shape::cylinder(dvec3(-30.0, 0.0, 0.0), R, DVec3::X, 60.0)
+    }
+
+    fn cut(from: Shape, tool: &Shape) -> Shape {
+        from.subtract(tool).into()
+    }
+
+    /// A V stroke with sloping ends: a pyramid, its base 2·`half` wide and
+    /// `len` long at the mantle's top, flanks 45°, turned by `deg` about X.
+    fn stroke(x: f64, len: f64, half: f64, deg: f64) -> Shape {
+        let up = 2.0;
+        let at = |x: f64, y: f64, z: f64| glam::DQuat::from_rotation_x(deg.to_radians()) * dvec3(x, y, z);
+        let ring = |h: f64, z: f64| {
+            let l = 0.5 * len - half + h;
+            Wire::from_ordered_points([at(x - l, -h, z), at(x + l, -h, z), at(x + l, h, z), at(x - l, h, z)]).unwrap()
+        };
+        Solid::loft([&ring(1e-3, R - half + 1e-3), &ring(half + up, R + up)]).into()
+    }
+
+    fn prism(pts: &[DVec3], along: DVec3) -> Shape {
+        Face::from_wire(&Wire::from_ordered_points(pts.iter().copied()).unwrap()).extrude(along).into()
+    }
+
+    fn v_of(f: &[CamFeature]) -> Vec<&CamFeature> {
+        f.iter().filter(|f| f.wrap.as_ref().is_some_and(|w| w.flanks)).collect()
+    }
+
+    /// Shaft Ø30 × 60 along X: strokes 90° wide and 1 deep at 0°, 90°, 200°
+    /// and 270° (one over the cylinder's seam), and a groove all round.
+    pub(crate) fn lettered_shaft(step: &std::path::Path) {
+        let ring = {
+            let tri = Wire::from_ordered_points([dvec3(5.0, 0.0, R - 1.0), dvec3(8.0, 0.0, R + 2.0), dvec3(2.0, 0.0, R + 2.0)]).unwrap();
+            Shape::from(Face::from_wire(&tri).revolve(DVec3::ZERO, DVec3::X, None))
+        };
+        let part = [0.0, 90.0, 200.0, 270.0].into_iter().fold(cut(shaft(), &ring), |s, deg| cut(s, &stroke(-6.0, 12.0, 1.0, deg)));
+        crate::cad::step_io::write_step(&part, step).unwrap();
+    }
+
+    /// Strokes with sloping ends, one of them over the cylinder's seam, and
+    /// one with square ends: a V groove each, outline on the mantle.
+    #[test]
+    fn v_strokes_in_a_step_shaft_have_flanks() {
+        let square = prism(&[dvec3(12.0, 0.0, -R + 1.0), dvec3(12.0, 3.0, -R - 2.0), dvec3(12.0, -3.0, -R - 2.0)], DVec3::X * 10.0);
+        let mut part = shaft();
+        for deg in [0.0, 90.0, 200.0, 270.0] {
+            part = cut(part, &stroke(-10.0, 12.0, 1.0, deg));
+        }
+        let f = features(&cut(part, &square));
+        let v = v_of(&f);
+        assert_eq!(v.len(), 5, "{:?}", f.iter().map(|f| &f.name).collect::<Vec<_>>());
+        for f in v {
+            let w = f.wrap.as_ref().unwrap();
+            assert!((w.outer_radius - R).abs() < 1e-6 && (w.floor_radius - (R - 1.0)).abs() < 0.02, "{}", f.name);
+            assert!((w.flank_deg.unwrap() - 90.0).abs() < 8.0, "{}", f.name);
+            assert!(!w.full_round && w.rings.len() == 1, "{}: {} rings", f.name, w.rings.len());
+            assert!((f.dimensions.primary - if f.position.x > 0.0 { 10.0 } else { 12.0 }).abs() < 0.1, "{}", f.name);
+            assert!((f.dimensions.secondary - 2.0).abs() < 0.1, "{}: {}", f.name, f.dimensions.secondary);
+        }
+    }
+
+    /// A groove all round with V flanks, and a frame of V strokes with the
+    /// mantle standing inside it.
+    #[test]
+    fn a_v_ring_and_a_v_frame() {
+        let ring = {
+            let tri = Wire::from_ordered_points([dvec3(5.0, 0.0, R - 1.0), dvec3(8.0, 0.0, R + 2.0), dvec3(2.0, 0.0, R + 2.0)]).unwrap();
+            let turned: Shape = Face::from_wire(&tri).revolve(DVec3::ZERO, DVec3::X, None).into();
+            turned
+        };
+        let f = features(&cut(shaft(), &ring));
+        let v = v_of(&f);
+        assert_eq!(v.len(), 1, "{:?}", f.iter().map(|f| &f.name).collect::<Vec<_>>());
+        let w = v[0].wrap.as_ref().unwrap();
+        assert!(w.full_round && (w.floor_radius - (R - 1.0)).abs() < 0.02 && (v[0].dimensions.primary - 2.0).abs() < 0.05, "{w:?}");
+        let mut part = shaft();
+        // Two strokes along, two short ones across, over each other's ends.
+        for deg in [-15.0, 15.0] {
+            part = cut(part, &stroke(-10.0, 12.0, 0.8, deg));
+        }
+        for x in [-15.0, -5.0] {
+            let tri = [dvec3(x, 0.0, R - 0.8), dvec3(x + 2.8, 0.0, R + 2.0), dvec3(x - 2.8, 0.0, R + 2.0)];
+            let turned = Face::from_wire(&Wire::from_ordered_points(tri.map(|p| glam::DQuat::from_rotation_x((-15f64).to_radians()) * p)).unwrap());
+            part = cut(part, &turned.revolve(DVec3::ZERO, DVec3::X, Some(opencascade::angle::Angle::Degrees(30.0))).into());
+        }
+        let f = features(&part);
+        let v = v_of(&f);
+        assert_eq!(v.len(), 1, "{:?}", f.iter().map(|f| &f.name).collect::<Vec<_>>());
+        assert_eq!(v[0].wrap.as_ref().unwrap().rings.len(), 2, "the mantle inside stays");
+    }
+
+    /// What is sunk into a shaft otherwise is no V groove: a round groove, a
+    /// keyway, a flat, a cross bore, a centre mark, a step with a chamfer.
+    #[test]
+    fn other_places_in_a_shaft_have_no_flanks() {
+        let ball_end = |x: f64| Shape::sphere(3.0).at(dvec3(x, 0.0, R + 1.0)).build();
+        let round = Shape::from(Shape::from(Shape::cylinder(dvec3(-10.0, 0.0, R + 1.0), 3.0, DVec3::X, 20.0)).union(&ball_end(-10.0))).union(&ball_end(10.0));
+        let cone = {
+            let tri = Wire::from_ordered_points([dvec3(0.0, 0.0, R - 1.5), dvec3(3.5, 0.0, R + 2.0), dvec3(0.0, 0.0, R + 2.0)]).unwrap();
+            Shape::from(Face::from_wire(&tri).revolve(DVec3::ZERO, DVec3::Z, None))
+        };
+        let thick = {
+            let q = [dvec3(0.0, 0.0, 0.0), dvec3(0.0, 0.0, 20.0), dvec3(10.0, 0.0, 20.0), dvec3(15.0, 0.0, R), dvec3(15.0, 0.0, 0.0)];
+            Shape::from(Face::from_wire(&Wire::from_ordered_points(q).unwrap()).revolve(DVec3::ZERO, DVec3::X, None))
+        };
+        let cases: [(&str, Shape); 6] = [
+            ("round groove", cut(shaft(), &round.into())),
+            ("keyway", cut(shaft(), &Shape::box_from_corners(dvec3(-8.0, -2.5, R - 3.0), dvec3(8.0, 2.5, R + 5.0)))),
+            ("flat", cut(shaft(), &Shape::box_from_corners(dvec3(-8.0, -20.0, R - 1.0), dvec3(8.0, 20.0, R + 5.0)))),
+            ("cross bore", cut(shaft(), &Shape::cylinder(dvec3(0.0, 0.0, -20.0), 3.0, DVec3::Z, 40.0))),
+            ("centre mark", cut(shaft(), &cone)),
+            ("step", shaft().union(&thick).into()),
+        ];
+        for (name, part) in cases {
+            let f = features(&part);
+            assert!(v_of(&f).is_empty(), "{name}: {:?}", f.iter().map(|f| &f.name).collect::<Vec<_>>());
+        }
+    }
 }
 
 #[cfg(test)]

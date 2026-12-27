@@ -136,12 +136,12 @@ impl CamSession {
         if let Some(doc) = doc {
             let ridges: Vec<_> = jobs
                 .iter()
-                .filter(|j| j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing && !j.rest_finish)
+                .filter(|j| j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing && !j.rest_finish && !j.pencil)
                 .map(|j| (j.feature.feature_id, row_ridge_mm(j)))
                 .collect();
             for job in jobs.iter_mut().filter(|j| {
                 j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
-                    && matches!(j.feature.kind, crate::cam::feature::FeatureKind::Freeform | crate::cam::feature::FeatureKind::PlanarFace)
+                    && (j.pencil || matches!(j.feature.kind, crate::cam::feature::FeatureKind::Freeform | crate::cam::feature::FeatureKind::PlanarFace))
             }) {
                 let locals: Vec<i32> = doc
                     .bodies
@@ -174,7 +174,7 @@ impl CamSession {
                         p.rest_min_mm = ridges.iter().filter(|(f, _)| *f == job.feature.feature_id).map(|(_, h)| *h).reduce(f64::max);
                     }
                     job.threed_finish = Some(p);
-                    if faceted || job.rest_finish || pointed {
+                    if faceted || job.rest_finish || job.pencil || pointed {
                         finish_over_triangles(job);
                     }
                 }
@@ -666,6 +666,7 @@ impl CamSession {
             if job.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
                 && job.relief.is_none()
                 && !job.rest_finish
+                && !job.pencil
                 && use_rest
                 && job.threed_finish.as_ref().is_some_and(|p| !p.region_faces.is_empty())
             {

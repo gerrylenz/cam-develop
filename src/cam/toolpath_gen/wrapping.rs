@@ -81,11 +81,11 @@ fn wrapped_vcarving(
     w: &crate::cam::wrap::WrapJob,
     cut: WrapCut,
 ) -> Result<Toolpath, ToolpathGenError> {
-    use super::vcarve::{RIDGE_MM, VCone};
+    use super::vcarve::RIDGE_MM;
     let Some((tr, k)) = job.tool.engraving_cone().filter(|c| c.1 > 1e-6) else {
         return Err(ToolpathGenError::InvalidContour(t!("vcarve.need_cone", tool = job.tool.name)));
     };
-    let cone = VCone { tr, k };
+    let (cone, narrow) = cone_in_groove(job, w, tr, k);
     let model = w.geom.outer_radius - w.geom.floor_radius;
     let wanted = if job.depth > 1e-6 { job.depth.min(model) } else { model };
     let by_tool = ((0.5 * job.tool.diameter - tr) / k).max(0.0);
@@ -111,8 +111,23 @@ fn wrapped_vcarving(
     if by_tool < wanted - 1e-6 {
         tp.notes.push(t!("vcarve.tool_limits", depth = format!("{by_tool:.2}"), want = format!("{wanted:.2}")));
     }
+    tp.notes.extend(narrow);
     tp.notes.push(t!("wrap.vcarve_note", d = format!("{:.1}", 2.0 * w.geom.outer_radius), depth = format!("{deepest:.2}")));
     Ok(tp)
+}
+
+/// The cone a pointed tool is planned with in a groove of `w`: its own, in a
+/// V groove from a STEP part that is wider than the tool that of the groove
+/// (the tool stands inside it): with its own it would go below the groove's
+/// bottom. (Lettering read from a mesh is held on the mesh instead.) The
+/// second value: a note that material stays beside the line.
+fn cone_in_groove(job: &ToolpathJobSpec, w: &crate::cam::wrap::WrapJob, tr: f64, k: f64) -> (super::vcarve::VCone, Option<String>) {
+    let groove = w.geom.flank_deg.filter(|_| w.geom.flanks && job.relief.is_none()).map_or(0.0, |a| (0.5 * a).to_radians().tan());
+    let cone = super::vcarve::VCone { tr, k: k.max(groove) };
+    let angle = |k: f64| format!("{:.0}", 2.0 * k.atan().to_degrees());
+    // (The angle read from the part is a degree or two off.)
+    let narrower = groove.atan().to_degrees() - k.atan().to_degrees() > 2.5;
+    (cone, narrower.then(|| t!("wrap.vcarve_narrow", tool = angle(k), groove = angle(groove)).into()))
 }
 
 /// Gravieren abgewickelt: once along the centre lines at the operation's
@@ -134,7 +149,7 @@ fn wrapped_engraving(
     };
     let (pts, deepest) = match plan {
         WrappedPlan::Point { depth, tip, tan } => {
-            let cone = super::vcarve::VCone { tr: tip, k: tan };
+            let (cone, _) = cone_in_groove(job, w, tip, tan);
             let hop = w.cleared.map(|_| cut.top_radius + cut.safe.clamp(1.0, 2.0));
             let (mut pts, deepest) = crate::cam::wrap::wrap_point_toolpath(g, &w.axis, &cut, cone, depth, None, hop).map_err(wrap_error)?;
             if job.relief.is_some() {

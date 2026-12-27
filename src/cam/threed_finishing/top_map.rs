@@ -158,6 +158,13 @@ impl TopMap {
 
     /// [`Self::drop_cutter`] for any [`Cutter`].
     pub fn drop_shape(&self, x: f64, y: f64, cutter: &Cutter) -> Option<f64> {
+        self.drop_contact(x, y, cutter).map(|c| c.0)
+    }
+
+    /// [`Self::drop_shape`] with the place that holds the cutter up: tip
+    /// height, centre of that cell, and its distance from the axis (as it
+    /// counts).
+    pub fn drop_contact(&self, x: f64, y: f64, cutter: &Cutter) -> Option<(f64, glam::DVec2, f64)> {
         let r = cutter.radius();
         crate::cam::cancel::check();
         let half_diag = self.cell * std::f64::consts::FRAC_1_SQRT_2;
@@ -169,7 +176,7 @@ impl TopMap {
         if i1 < 0 || j1 < 0 {
             return None;
         }
-        let mut best = f64::NEG_INFINITY;
+        let mut best = (f64::NEG_INFINITY, glam::DVec2::ZERO, 0.0);
         for j in j0..=j1 as usize {
             let cy = self.y0 + (j as f64 + 0.5) * self.cell;
             for i in i0..=i1 as usize {
@@ -182,10 +189,34 @@ impl TopMap {
                 if d > r {
                     continue;
                 }
-                best = best.max(z - cutter.height(d));
+                let tip = z - cutter.height(d);
+                if tip > best.0 {
+                    best = (tip, glam::DVec2::new(cx, cy), d);
+                }
             }
         }
-        best.is_finite().then_some(best)
+        best.0.is_finite().then_some(best)
+    }
+
+    /// Middle of the cells a cutter's flat bottom stands on (within `tol`
+    /// below its tip `z`) at the local point; `None`: it stands on none.
+    pub fn stands_on(&self, x: f64, y: f64, z: f64, cutter: &Cutter, tol: f64) -> Option<glam::DVec2> {
+        let half_diag = self.cell * std::f64::consts::FRAC_1_SQRT_2;
+        let reach = cutter.radius() + half_diag;
+        let from = |v: f64, v0: f64| ((v - reach - v0) / self.cell).floor().max(0.0) as usize;
+        let to = |v: f64, v0: f64, n: usize| (((v + reach - v0) / self.cell).ceil().max(0.0) as usize).min(n - 1);
+        let (mut sum, mut n) = (glam::DVec2::ZERO, 0);
+        for j in from(y, self.y0)..=to(y, self.y0, self.ny) {
+            for i in from(x, self.x0)..=to(x, self.x0, self.nx) {
+                let c = glam::DVec2::new(self.x0 + (i as f64 + 0.5) * self.cell, self.y0 + (j as f64 + 0.5) * self.cell);
+                let d = ((c.x - x).plane_len(c.y - y) - half_diag).max(0.0);
+                if d <= cutter.radius() && cutter.height(d) <= 1e-9 && self.z[j * self.nx + i] >= z - tol {
+                    sum += c;
+                    n += 1;
+                }
+            }
+        }
+        (n > 0).then(|| sum / n as f64)
     }
 
     /// [`Self::penetration`] without the map's own height on slopes: a cell

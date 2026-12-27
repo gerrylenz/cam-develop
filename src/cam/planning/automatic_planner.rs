@@ -1459,6 +1459,26 @@ pub(crate) fn as_rest_finishing(op: &mut CamOperation, feat: &CamFeature, tool: 
     apply_tool_defaults(op, tool);
 }
 
+/// Turns a 3D finishing into the pass along the inner edges with `tool`.
+pub(crate) fn as_pencil(op: &mut CamOperation, feat: &CamFeature, tool: &CuttingToolSpec) {
+    op.name = t!("planning.op_name", op = t!("planning.pencil_op"), feature = feat.name);
+    op.rough_finish = RoughFinish::Finish;
+    op.pencil = true;
+    op.strategy_notes = vec![t!("planning.pencil_note").into()];
+    apply_tool_defaults(op, tool);
+}
+
+/// The ball for the inner edges of `feat`: the one that takes the rest there,
+/// else the largest smaller than the finishing's that reaches, else that one.
+pub(crate) fn pencil_ball(tools: &[CuttingToolSpec], choice: &FinishBall, feat: &CamFeature) -> Option<ToolId> {
+    let first = tools.iter().find(|t| Some(t.id) == choice.ball)?;
+    let smaller = tools
+        .iter()
+        .filter(|t| t.kind == ToolKind::BallMill && t.diameter < first.diameter - 1e-6 && t.usable_depth() + 1e-6 >= feat.dimensions.depth)
+        .max_by(|a, b| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0)));
+    Some(choice.rest.as_ref().map(|(id, _)| *id).or(smaller.map(|t| t.id)).unwrap_or(first.id))
+}
+
 /// Tool table values → operation (F, S, stepdown, stepover).
 pub fn apply_tool_defaults(op: &mut CamOperation, tool: &CuttingToolSpec) {
     op.feed_rate = tool.default_feed;

@@ -189,6 +189,8 @@ pub struct ToolpathJobSpec {
     /// material.
     #[serde(default)]
     pub rest_finish: bool,
+    /// 3D finishing: only along the inner edges (pencil).
+    pub pencil: bool,
     /// The tool does not fit the feature, its cut is wanted all the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_anyway: Option<crate::cam::tool_anyway::AnywayCut>,
@@ -311,6 +313,7 @@ impl ToolpathJobSpec {
             adaptive_profile: op.adaptive_profile,
             helix_bore: op.helix_bore,
             rest_finish: op.rest_finish,
+            pencil: op.pencil,
             tool_anyway: crate::cam::tool_anyway::accepted(op, feature, tool),
             start_depth: None,
             dogbone: op.dogbone,

@@ -153,7 +153,8 @@ Das Programm erkennt die Features aus der exakten B-Rep des Modells:
   einer STL, und **Reliefs**
 - **Auf dem Mantel einer Welle:** Nuten, Taschen und Ringnuten bis 10 mm tief,
   deren Boden konzentrisch zur Achse liegt, auch Schrift, die sich um die
-  Welle wickelt (Wände radial zur Achse)
+  Welle wickelt (Wände radial zur Achse); ebenso Rillen und Schrift mit
+  V-förmigen Flanken
 
 Mit eingerichteter Drehachse erkennt es Features auch auf den Seiten des
 Teils, also aus jeder Richtung, die die Achse erreicht (3+1). Erkannte
@@ -366,6 +367,11 @@ anlegen.
   Auto-Plan und Kachel „3D-Schlichten“ ergänzen es bei Freiformflächen und
   Reliefs, wenn es sich lohnt. Von Hand gehen auch Gravierstichel und
   Kegelfräser.
+- **Kehlen nachfahren (Pencil):** fährt nach dem Schlichten einmal entlang der
+  Innenkanten, an denen der Fräser auf zwei Seiten zugleich anliegt, zum
+  Beispiel am Fuß einer Wand oder im Grund einer engen Rille. Auf
+  Freiformflächen und Reliefs, über die Kachel „Kehlen“; steht dort noch
+  Material, geht es in Lagen hinunter.
 - **Reliefs:** geschruppt wird in Ebenen, geschlichtet in parallelen Zeilen
   mit einem Kugelfräser, hin und her ohne unnötiges Abheben; zuletzt fährt er
   um den Umriss. Der Auto-Plan wählt die Kugel nach der Feinheit des Reliefs

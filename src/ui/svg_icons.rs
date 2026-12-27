@@ -53,6 +53,7 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "strat.slot" => "strat_slot",
         "strat.drill" => "strat_drill",
         "strat.3d" => "strat_3d",
+        "strat.pencil" => "strat_pencil",
         "strat.rough3d" => "strat_rough_feature",
         "strat.rough3d_part" => "strat_rough_part",
         "strat.steps" => "strat_steps",

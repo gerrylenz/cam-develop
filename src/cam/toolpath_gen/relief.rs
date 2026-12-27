@@ -182,6 +182,14 @@ fn keep_rest(row: &mut [Option<f64>], over: &[f64], dx: f64, pad: f64, min: f64)
     }
 }
 
+/// At most this many inner edges are left out for want of an entry.
+const MAX_LEFT_OUT: usize = 60;
+/// Straight across a right angle, as a share of the way round it.
+const CORNER_SHARE: f64 = 0.7;
+
+/// An inner edge that goes up and down by less than this goes on [mm].
+const TURN_LEFT_OUT_MM: f64 = 0.1;
+
 /// The cutter touches the region when it stands on it within this [mm].
 const TOUCH_MM: f64 = 0.02;
 /// Rows of a region stand no closer than this share of the step-over.
@@ -372,7 +380,23 @@ pub(crate) fn finish(
             (on && z >= floor - TOUCH_MM).then_some(z + allow)
         }
     };
-    let ys: Vec<f64> = if region.is_some() {
+    // Pencil: only along the inner edges, no rows.
+    let mut lines: Vec<Vec<DVec3>> = Vec::new();
+    if job.pencil {
+        let found = super::inner_edges::Finder { map: &map, cutter: &cutter, tip: &drop, dx }.edges(glam::DVec2::new(mx0, my0), glam::DVec2::new(mx1, my1));
+        for l in found {
+            // Only what lies on the region (a closed line stays whole).
+            for part in l.split(|q| on_row(q.x, q.y).is_none() || map.height(q.x, q.y).is_none()).filter(|p| p.len() > 1) {
+                lines.push(part.to_vec());
+            }
+        }
+        if lines.is_empty() {
+            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.no_inner_edges", name = job.tool.name)));
+        }
+    }
+    let ys: Vec<f64> = if job.pencil {
+        Vec::new()
+    } else if region.is_some() {
         rows_by_slope(my0, my1, so, |y| (0..nxs).step_by(2).map(|i| on_row(x0 + i as f64 * dx, y)).collect())
     } else {
         (0..((my1 - my0) / so).ceil() as usize + 1).map(|k| (my0 + k as f64 * so).min(my1)).collect()
@@ -413,6 +437,9 @@ pub(crate) fn finish(
     // (the rows themselves run steeper over the relief than a tool's ramp
     // angle; at 2° each step to the next row rode some 15 mm above it).
     let slope = (1.0 / ENTRY_RUN_PER_DEPTH).max(crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0);
+    // The guard measures a way down straight across: round a corner of an
+    // inner edge that is shorter than the way.
+    let slope = if job.pencil { CORNER_SHARE * slope } else { slope };
     // Highest material left under the cutter at a local point (the rest the
     // paths before left; without it the stock top).
     let stock_top = super::stock_overhang_local(job, &frame);
@@ -421,7 +448,18 @@ pub(crate) fn finish(
     // A pointed tool in thin layers: its rows go down the flanks steeper than
     // an entry into the material may, so never with more over the tip than
     // the guard takes for none.
-    let point = std::cell::Cell::new(pointed.then_some(limit.min(POINT_LAYER_MM)));
+    let thin = limit.min(LAYER_SHARE * crate::cam::engagement_guard::DEPTH_TOL_MM);
+    // (layer up and on the level, layer, over high places on ramps) one after
+    // the other, until the guard takes the path. Along an inner edge, up and
+    // down with the part, the plain layers first; ramps where a cutter left a
+    // column in a corner.
+    let ways: Vec<(Option<f64>, f64, bool)> = match (pointed, job.pencil) {
+        (true, false) => vec![(Some(limit.min(POINT_LAYER_MM)), thin, false), (None, thin, false)],
+        (true, true) => vec![(Some(limit.min(POINT_LAYER_MM)), thin, false), (None, thin, false), (None, thin, true)],
+        (false, true) => vec![(None, limit, false), (None, limit, true), (Some(limit), thin, false), (None, thin, false)],
+        (false, false) => vec![(None, limit, false)],
+    };
+    let stage = std::cell::Cell::new(0);
     let limit = if pointed { limit.min(LAYER_SHARE * crate::cam::engagement_guard::DEPTH_TOL_MM) } else { limit };
     // Per sample what stands above the tip on the row there and half way to
     // its neighbours (the steps between two samples included).
@@ -502,11 +540,14 @@ pub(crate) fn finish(
     let emit = |b: &mut PathBuilder, last: &mut Option<DVec3>, now: Option<&crate::cam::heightfield::HeightField>, piece: Vec<DVec3>, mut touch: Vec<f64>| {
         let piece = steady_descents(piece);
         let zs: Vec<f64> = piece.iter().map(|p| p.z).collect();
+        // The points of an inner edge lie closer together here and there: the
+        // way down counts by the shortest step.
+        let run = if job.pencil { piece.windows(2).map(|w| (w[1] - w[0]).truncate().length()).fold(dx, f64::min) } else { dx };
         // It begins where the tip touches what stands there, strips too.
         touch[0] = touch[0].max(touches_in(now, piece[0]));
         // The legs end to end, each simplified on its own (a turn stays).
         let mut way: Vec<DVec3> = Vec::new();
-        for leg in row_legs(&zs, &mut touch, dx, limit, slope, if pointed { POINT_PAD_MM } else { LAYER_PAD_MM }, point.get()) {
+        for leg in row_legs(&zs, &mut touch, run, ways[stage.get()].1, slope, if pointed { POINT_PAD_MM } else { LAYER_PAD_MM }, ways[stage.get()].0) {
             let pts: Vec<DVec3> = leg.iter().map(|&(i, z)| piece[i].truncate().extend(z)).collect();
             for q in simplify(&pts, SIMPLIFY_MM) {
                 if way.last().is_none_or(|w| w.distance(q) > 1e-9) {
@@ -577,12 +618,37 @@ pub(crate) fn finish(
         }
         *last = piece.last().copied();
     };
+    // What stands above the tip on an inner edge, there and half way to the
+    // next point, for layers of `limit`.
+    let over_line = |l: &[DVec3], limit: f64| {
+        let above = |q: DVec3| match rest {
+            Some(hf) => over_tip(hf, hf.world_tip_to_field(frame.world(q)), r, &Limits { limit, ..lim }),
+            None => stock_top - q.z,
+        };
+        let mut over: Vec<f64> = l.iter().map(|q| above(*q).max(0.0)).collect();
+        for i in 1..l.len() {
+            let m = above(l[i - 1].lerp(l[i], 0.5));
+            over[i - 1] = over[i - 1].max(m);
+            over[i] = over[i].max(m);
+        }
+        over
+    };
+    let mut lines: Vec<(Vec<DVec3>, bool)> = lines
+        .into_iter()
+        .flat_map(|l| {
+            let over = over_line(&l, limit);
+            uphill(l, &over, slope)
+        })
+        .collect();
     let begin = (b.points.len(), b.notes.len(), b.in_entry);
     let mut last: Option<DVec3> = None;
     let mut any = false;
     // A pointed tool first goes up the flanks through all that stands there.
     // What the engagement guard refuses in that (the field shows more on a
     // steep flank than the row's samples) is cut in thin layers instead.
+    // An inner edge refused in thin layers too (no room on it to go down
+    // through what stands there) is left out.
+    let mut dropped = 0;
     loop {
         for (k, row) in rows.iter().enumerate() {
             let y = ys[k];
@@ -634,7 +700,54 @@ pub(crate) fn finish(
                 any = true;
             }
         }
-        if let Some(hf) = rest.filter(|_| region.is_none()) {
+        // The nearest inner edge next, from its nearer end (a closed one from
+        // its nearest point).
+        let layer = ways[stage.get()].1;
+        let mut left: Vec<_> = lines.iter().cloned().enumerate().map(|(n, (l, up))| (over_line(&l, layer), l, up, n)).map(|(o, l, up, n)| (l, o, up, n)).collect();
+        if left.iter().flat_map(|l| &l.1).filter(|o| **o > layer).map(|o| o / layer).sum::<f64>() > MAX_LAYER_SAMPLES {
+            left.iter_mut().flat_map(|l| &mut l.1).for_each(|o| *o = 0.0);
+        }
+        let mut starts: Vec<(usize, usize)> = Vec::new();
+        while !left.is_empty() {
+            let from = last.unwrap_or(left[0].0[0]).truncate();
+            let closed = |l: &[DVec3]| l.len() > 3 && l[0].truncate().distance(l[l.len() - 1].truncate()) < 1e-6;
+            let (k, i) = (0..left.len())
+                .flat_map(|k| {
+                    let (l, up) = (&left[k].0, left[k].2);
+                    let all = !up && closed(l);
+                    (0..l.len()).filter(move |i| all || *i == 0 || (!up && *i + 1 == l.len())).map(move |i| (k, i))
+                })
+                .min_by(|a, b| left[a.0].0[a.1].truncate().distance_squared(from).total_cmp(&left[b.0].0[b.1].truncate().distance_squared(from)))
+                .unwrap_or((0, 0));
+            let (mut line, mut over, up, n) = left.swap_remove(k);
+            starts.push((b.points.len(), n));
+            if !up && closed(&line) {
+                line.pop();
+                let end = over.pop().unwrap_or(0.0);
+                over[0] = over[0].max(end);
+                let at = i % line.len();
+                line.rotate_left(at);
+                over.rotate_left(at);
+                line.push(line[0]);
+                over.push(over[0]);
+            } else if i > 0 {
+                line.reverse();
+                over.reverse();
+            }
+            let mut touch: Vec<f64> = line.iter().zip(&over).map(|(q, o)| q.z + o).collect();
+            if ways[stage.get()].2 {
+                let step = |i: usize| slope * (line[i] - line[i - 1]).truncate().length();
+                for i in 1..line.len() {
+                    touch[i] = touch[i].max(touch[i - 1] - step(i));
+                }
+                for i in (1..line.len()).rev() {
+                    touch[i - 1] = touch[i - 1].max(touch[i] - step(i));
+                }
+            }
+            emit(b, &mut last, rest, line, touch);
+            any = true;
+        }
+        if let Some(hf) = rest.filter(|_| region.is_none() && !job.pencil) {
             // A cone beside the outline: its flank clears the relief's top.
             let beside = match cutter {
                 Cutter::Cone { cone, .. } => cone.radius_at(top - (ground + allow), r),
@@ -644,7 +757,7 @@ pub(crate) fn finish(
             any |= round.cut(b, &mut last, hf, &emit);
         }
         let refused = |b: &PathBuilder| {
-            rest.is_some_and(|hf| {
+            rest.and_then(|hf| {
                 let tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(0), "", b.points[begin.0..].to_vec());
                 let guard = crate::cam::engagement_guard::GuardParams {
                     tool_radius: r,
@@ -662,11 +775,23 @@ pub(crate) fn finish(
                     strip_depth: Some(lim.strip),
                 }
                 .with_tool_limits(&job.tool);
-                crate::cam::engagement_guard::check_toolpath_engagement(&tp, hf, &guard).is_some()
+                crate::cam::engagement_guard::check_toolpath_engagement(&tp, hf, &guard).map(|v| v.at_world)
             })
         };
-        if any && point.get().is_some() && refused(b) {
-            point.set(None);
+        let more = stage.get() + 1 < ways.len();
+        let at = if any && (more || !lines.is_empty()) { refused(b) } else { None };
+        if let Some(at) = at.filter(|_| more || (dropped < MAX_LEFT_OUT && !lines.is_empty())) {
+            if more {
+                stage.set(stage.get() + 1);
+            } else {
+                // The edge whose cut comes closest to the refused place.
+                let near = b.points[begin.0..].iter().enumerate().min_by(|p, q| p.1.position.distance_squared(at).total_cmp(&q.1.position.distance_squared(at)));
+                let k = near.map_or(0, |(k, _)| begin.0 + k);
+                let n = starts.iter().rev().find(|s| s.0 <= k).or(starts.first()).map_or(0, |s| s.1);
+                lines.remove(n);
+                dropped += 1;
+                stage.set(0);
+            }
             b.points.truncate(begin.0);
             b.notes.truncate(begin.1);
             b.in_entry = begin.2;
@@ -674,6 +799,12 @@ pub(crate) fn finish(
             continue;
         }
         break;
+    }
+    if dropped > 0 {
+        if !any {
+            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.inner_edges_no_entry", name = job.tool.name)));
+        }
+        b.notes.push(t!("toolpath_gen.inner_edges_left_out", n = dropped));
     }
     if !any {
         return Err(if job.rest_finish && rest.is_some() {
@@ -686,6 +817,52 @@ pub(crate) fn finish(
         b.rapid_local(DVec3::new(p.x, p.y, safe));
     }
     Ok(())
+}
+
+/// An inner edge (tip points, material above them) as it is cut: whole, in
+/// either direction (`false`), or where it goes down through material more
+/// steeply than an entry may (`slope`), in pieces from their lower end up
+/// (`true`).
+fn uphill(line: Vec<DVec3>, over: &[f64], slope: f64) -> Vec<(Vec<DVec3>, bool)> {
+    let left = 0.5 * crate::cam::engagement_guard::DEPTH_TOL_MM;
+    let steep = |i: usize| {
+        let d = line[i] - line[i - 1];
+        over[i].max(over[i - 1]) > left && d.z.abs() > slope * d.truncate().length()
+    };
+    if !(1..line.len()).any(steep) {
+        return vec![(line, false)];
+    }
+    // The turns between up and down, small ones left out.
+    let mut turns = vec![0];
+    let (mut high, mut low) = (0, 0);
+    let mut going = 0;
+    for i in 1..line.len() {
+        if line[i].z > line[high].z {
+            high = i;
+        }
+        if line[i].z < line[low].z {
+            low = i;
+        }
+        if going <= 0 && line[i].z - line[low].z > TURN_LEFT_OUT_MM {
+            turns.push(low);
+            (going, high) = (1, i);
+        } else if going >= 0 && line[high].z - line[i].z > TURN_LEFT_OUT_MM {
+            turns.push(high);
+            (going, low) = (-1, i);
+        }
+    }
+    turns.push(line.len() - 1);
+    turns.dedup();
+    turns
+        .windows(2)
+        .map(|w| {
+            let mut l = line[w[0]..=w[1]].to_vec();
+            if l[0].z > l[l.len() - 1].z {
+                l.reverse();
+            }
+            (l, true)
+        })
+        .collect()
 }
 
 /// The way round a relief's outline after the rows ([`super::relief_outline`]).
@@ -1311,6 +1488,21 @@ mod tests {
         }
         assert!(left.iter().zip(&z).all(|(l, z)| (l - z).abs() <= limit + 1e-9), "all taken");
         assert!(left.iter().zip(&z).filter(|(l, z)| *l - *z > 1e-9).count() <= 4, "{left:?}");
+    }
+
+    /// A V-shaped edge full of material is cut from the bottom up on both
+    /// sides, a finished or gentle one in one go.
+    #[test]
+    fn steep_edges_are_cut_going_up() {
+        let v: Vec<DVec3> = (-10..=10_i32).map(|i| DVec3::new(0.4 * i as f64, 0.0, 0.4 * i.abs() as f64)).collect();
+        let up = uphill(v.clone(), &[1.0; 21], 0.24);
+        assert_eq!(up.len(), 2);
+        for (l, fixed) in &up {
+            assert!(*fixed && l.len() == 11 && l[0].z == 0.0 && l[10].z == 4.0, "{l:?}");
+        }
+        assert_eq!(uphill(v, &[0.0; 21], 0.24).len(), 1);
+        let flat: Vec<DVec3> = (0..20).map(|i| DVec3::new(0.4 * i as f64, 0.0, 0.05 * i as f64)).collect();
+        assert_eq!(uphill(flat, &[1.0; 20], 0.24).len(), 1);
     }
 
     #[test]

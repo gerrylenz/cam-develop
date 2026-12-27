@@ -135,6 +135,7 @@ mod tests {
             adaptive_profile: false,
             helix_bore: false,
             rest_finish: false,
+            pencil: false,
             tool_anyway: None,
             start_depth: None,
             dogbone: false,

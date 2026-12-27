@@ -148,7 +148,7 @@ The program recognizes features from the exact B-rep of the model:
   facets, and **reliefs**
 - **On the surface of a shaft:** slots, pockets, ring grooves and text wrapped
   round it (walls radial to the axis) up to 10 mm deep whose floor is
-  concentric with the axis
+  concentric with the axis; also grooves and text with V-shaped flanks
 
 With a rotary axis set up, it also recognizes features on the sides of the
 part, from every direction the axis can reach (3+1). Recognized features can
@@ -348,6 +348,11 @@ be edited, excluded or added by hand in the browser.
   left material, for example in inner corners and narrow hollows. The auto
   plan and the 3D finishing tile add it on free-form surfaces and reliefs
   when it is worth it. Engraving points and taper mills can be chosen by hand.
+- **Pencil finishing:** after the finishing, runs once along the inner edges
+  where the cutter touches on two sides at once, for example at the foot of a
+  wall or along the bottom of a narrow groove. On free-form surfaces and
+  reliefs, through the "Pencil" tile; where material is still left it goes
+  down in layers.
 - **Reliefs:** roughed in levels, then finished in parallel rows with a ball
   end mill, back and forth without needless lifts; at the end it follows the
   outline. The auto plan picks the ball by how fine the relief is and, where

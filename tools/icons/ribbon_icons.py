@@ -405,6 +405,14 @@ for y in (-8, 0, 8):
     ic.stroke(poly([pr.p(x, y, zf(x)) for x in xs], False), A3, AW * 0.7)
 add('strat_3d', svg_of(ic))
 
+# Kehlen nachfahren: one pass along the inner edge at the foot of two walls.
+ic = Icon('strat_pencil', 'Kehlen nachfahren'); pr = box(30, 30, 20)
+pr.box(ic, -15, -15, 0, 15, 15, 5)
+pr.box(ic, -15, -15, 5, 15, -7, 20)
+pr.box(ic, -15, -7, 5, -7, 15, 20)
+ic.stroke(poly([pr.p(15, -7, 5), pr.p(-7, -7, 5), pr.p(-7, 15, 5)], False), A3, AW * 1.3)
+add('strat_pencil', svg_of(ic))
+
 # ------------------------------------------------------------- planning ----
 
 ic = Icon('cube'); pr = box(24, 24, 24, 50); pr.box(ic, -12, -12, 0, 12, 12, 24)
