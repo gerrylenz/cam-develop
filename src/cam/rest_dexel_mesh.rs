@@ -121,6 +121,20 @@ pub struct PartDexels {
     slopes: Vec<Vec<[f32; 2]>>,
 }
 
+impl PartDexels {
+    /// Where ray `i` leaves the part at its upper (`lower`: lower) end, and
+    /// how level the surface is there.
+    pub fn end(&self, i: usize, lower: bool) -> Option<(f64, f32)> {
+        let (ray, slopes) = (self.rays.get(i)?.as_ref()?, self.slopes.get(i)?);
+        if lower { Some((ray.first()?[0], slopes.first()?[0])) } else { Some((ray.last()?[1], slopes.last()?[1])) }
+    }
+
+    /// Part material along ray `i` [mm].
+    pub fn thickness(&self, i: usize) -> f64 {
+        self.rays.get(i).and_then(Option::as_ref).map_or(0.0, |c| c.iter().map(|iv| iv[1] - iv[0]).sum())
+    }
+}
+
 /// Comparison of the display rays with the part ([`ray_classes`]).
 #[derive(Debug, Clone, Default)]
 pub struct RayClasses {
@@ -243,7 +257,7 @@ pub fn cast_vertical_tops(x0: f64, y0: f64, dx: f64, dy: f64, fnx: usize, fny: u
 
 /// Heights at which each of those rays meets a triangle (unsorted), and how
 /// level the triangle is there (|z| of its unit normal).
-fn vertical_hits(
+pub(crate) fn vertical_hits(
     (x0, y0): (f64, f64),
     dx: f64,
     dy: f64,

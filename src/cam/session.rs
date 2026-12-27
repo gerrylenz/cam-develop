@@ -77,6 +77,7 @@ mod rest_plan;
 mod rest_view;
 mod seek_octree;
 mod stock;
+pub mod surface;
 mod tools;
 mod wcs;
 
@@ -683,6 +684,8 @@ pub struct CamSession {
     part_dexels: Option<(PartDexelKey, std::sync::Arc<crate::cam::rest_dexel_mesh::PartDexels>)>,
     /// M44c — the part tessellated finely for the comparison.
     pub part_compare: PartCompareMeshes,
+    /// „Oberfläche messen“: the last figures. Display only.
+    pub surface: surface::SurfaceMeasure,
     /// Rest material after the paths before one in the order, for the
     /// motion check (collision scan, export): see [`RestPrefixCache`].
     rest_prefix: RestPrefixCache,
@@ -1165,6 +1168,7 @@ impl CamSession {
             radial: None,
             dirty_rest_patches: Vec::new(),
             part_compare: PartCompareMeshes::default(),
+            surface: Default::default(),
             rest_prefix: RestPrefixCache::default(),
             rest3d_max_cell_mm: 2.0,
             rest3d_max_cells_per_axis: 128,

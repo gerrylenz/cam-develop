@@ -3232,6 +3232,59 @@ fn an_open_stl_relief_is_roughed_and_finished_on_its_mesh() {
 }
 
 
+/// „Oberfläche messen“ on that relief: after the rest finishing and the
+/// inner edges closer to the model than after the large ball alone; the
+/// measurement before stays beside the new one, one repeated on the same
+/// material does not take its place.
+#[test]
+fn the_finished_surface_is_measured_in_figures() {
+    let (_dir, mut s) = grooved_relief();
+    assert!(matches!(run(&mut s, "check.surface").0, Dispatch::Refused(_)), "without a path");
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let fin: Vec<_> = s
+        .cam_engine
+        .operation_order
+        .iter()
+        .filter_map(|id| s.cam_engine.operation(*id))
+        .filter(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing)
+        .map(|o| o.toolpath_id.unwrap())
+        .collect();
+    let at = |s: &mut AppState, t| {
+        s.cam.active_toolpath = Some(t);
+        s.cam.playback_cumulative = true;
+        s.cam.playback.progress = 1.0;
+        s.cam.rebuild_heightfield(true);
+        assert_eq!(run(s, "check.surface").0, Dispatch::Ran);
+        let r = s.cam.surface.now.clone().unwrap_or_else(|| panic!("{}", s.status));
+        assert_eq!(r.rows.len(), 1);
+        eprintln!("{} · ray {:.2} mm · {:?}", s.status, r.ray_mm, r.rows[0].1);
+        r.rows[0].1.clone().unwrap()
+    };
+    let first = at(&mut s, fin[0]);
+    assert!(s.cam.surface.before.is_none() && s.cam.surface.open);
+    let last = at(&mut s, *fin.last().unwrap());
+    let before = |s: &AppState| s.cam.surface.before.as_ref().unwrap().rows[0].1.clone().unwrap();
+    assert_eq!(before(&s), first);
+    assert!(last.within[1] > first.within[1] + 0.02 && last.most < first.most, "{first:?}\n{last:?}");
+    assert_eq!(last.gouged, 0.0, "{last:?}");
+    assert_eq!(run(&mut s, "check.surface").0, Dispatch::Ran);
+    assert_eq!(before(&s), first);
+    // The window shows both columns; closed it stays closed.
+    let ctx = eframe::egui::Context::default();
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run(Default::default(), |ctx| crate::ui::surface_window::show(ctx, &mut s));
+        texts = out.shapes.iter().filter_map(|c| if let eframe::egui::Shape::Text(t) = &c.shape { Some(t.galley.job.text.clone()) } else { None }).collect();
+    }
+    for want in [t!("surface.now"), t!("surface.before"), t!("surface.max")] {
+        assert!(texts.iter().any(|x| x == want), "{want}: {texts:?}");
+    }
+    eprintln!("{texts:?}");
+    s.cam.surface.open = false;
+    let out = ctx.run(Default::default(), |ctx| crate::ui::surface_window::show(ctx, &mut s));
+    assert!(out.shapes.iter().all(|c| !matches!(&c.shape, eframe::egui::Shape::Text(_))));
+}
+
 /// 2026-12-16: a relief finer than the large balls is finished with a
 /// smaller one, then the smallest goes only over what that left.
 #[test]

@@ -514,6 +514,18 @@ add('tool', TOOL)
 add('report', badge(INTERF, EXPORT, 'Kollisionsbericht'))
 add('collision_next', badge(INTERF, mark_arrow(1), 'Nächste Kollision'))
 
+
+# Oberfläche messen: the rows a ball leaves, and a probe on their top.
+def _surface(ic):
+    ic.stroke('M6 56L6 40A9 9 0 0 0 23 40A9 9 0 0 0 41 40A9 9 0 0 0 58 40L58 56Z', INK, OW, fill=P2)
+    ic.stroke(poly([(8, 46.5), (56, 46.5)], False), A3, AW * 0.8)
+    ic.stroke(rrect(27, 6, 37, 24, 2), INK, OW, fill=A2)
+    ic.stroke(poly([(32, 24), (32, 46)], False), A3, AW)
+    arrow(ic, (32, 34), (32, 46), A3, length=9, width=12)
+
+
+add('surface', flat('surface', 'Oberfläche messen', _surface))
+
 # ------------------------------------------------------------ simulation ----
 
 

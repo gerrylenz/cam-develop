@@ -139,6 +139,28 @@ fn the_display_all_round_is_the_same_in_the_background() {
     assert!(seen[0].iter().zip(&at).all(|(v, a)| v.1 == a.1), "{seen:?}");
 }
 
+/// „Oberfläche messen“ round the rotary axis: the mantle in figures, less
+/// standing on it after the second turning path than after the first.
+#[test]
+fn the_turned_mantle_is_measured_in_figures() {
+    let mut s = planned(baluster_mounted_with(2.0, 40.0));
+    let ops = ops_with_path(&s);
+    let mut seen = Vec::new();
+    for op in [ops[0], ops[1]] {
+        show(&mut s, op, 1.0);
+        frames(&mut s);
+        let _ = s.cam.push_remaining_mesh(&mut s.scene);
+        assert!(s.cam.radial_volume().is_some());
+        s.cam.measure_surface(&mut s.scene, &s.cam_engine).unwrap();
+        let r = s.cam.surface.now.clone().unwrap();
+        assert_eq!((r.rows.len(), r.rows[0].0.as_str()), (1, t!("session.surface_mantle")));
+        eprintln!("{} {:?}", r.after, r.rows[0].1);
+        seen.push(r.rows[0].1.clone().unwrap());
+    }
+    assert!(s.cam.surface.before.is_some());
+    assert!(seen[1].most < seen[0].most && seen[1].within[3] > seen[0].within[3], "{seen:?}");
+}
+
 /// A path made anew: nothing kept from the old one is taken.
 #[test]
 fn a_changed_path_or_tool_does_not_keep_the_old_material() {

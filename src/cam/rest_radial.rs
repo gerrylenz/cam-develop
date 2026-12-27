@@ -310,6 +310,25 @@ impl RadialRest {
         self.rho.iter().map(|r| 0.5 * (*r as f64).powi(2)).sum::<f64>() * self.grid.dphi() * self.grid.du
     }
 
+    /// The mantle between `along.0` and `along.1` (along the axis) against
+    /// `part`, for the figures of its surface.
+    pub fn samples(&self, part: &RadialPart, along: (f64, f64)) -> Vec<crate::cam::surface_measure::Sample> {
+        let g = &self.grid;
+        let mut out = Vec::new();
+        for i in (0..g.nu).filter(|i| (along.0..=along.1).contains(&g.u_at(*i))) {
+            for j in 0..g.nphi {
+                let k = i * g.nphi + j;
+                let (want, level) = (part.rho[k] as f64, part.slope[k] as f64);
+                if want <= 0.0 || level < crate::cam::surface_measure::STEEP_COS {
+                    continue;
+                }
+                let at = g.axis.point + g.axis.dir * g.u_at(i) + g.axis.radial(g.phi_at(j)) * want;
+                out.push(crate::cam::surface_measure::Sample { over: (self.rho[k] as f64 - want) * level, area: want * g.dphi() * g.du / level, at });
+            }
+        }
+        out
+    }
+
     /// Comparison class of a cell: excess and gouge square to the part's
     /// surface, like [`crate::cam::rest_dexel_mesh::ray_classes`].
     fn class(&self, part: Option<&RadialPart>, k: usize, tol: f64) -> u8 {
@@ -672,6 +691,11 @@ mod tests {
                 let c = r.class(Some(&part), i * r.grid.nphi + j, 0.05);
                 assert!(want.map_or(c != class::DONE && c != class::GOUGE, |w| c == w), "ρ {rho} φ {}: class {c}", r.grid.phi_at(j));
             }
+            // The same in figures, over the 4 mm the flat end was sure to cut.
+            let f = crate::cam::surface_measure::SurfaceFigures::of(r.samples(&part, (18.0, 22.0)), 0.0).unwrap();
+            let over = rho - 19.0;
+            assert!((f.max - over.max(0.0)).abs() < 0.01 && (f.deepest - (-over).max(0.0)).abs() < 0.01, "ρ {rho}: {f:?}");
+            assert!((f.area - TAU * 19.0 * 4.0).abs() < TAU * 19.0 * 0.25, "{f:?}");
         }
     }
 

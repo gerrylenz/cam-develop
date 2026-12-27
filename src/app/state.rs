@@ -1528,6 +1528,7 @@ impl AppState {
         let _ = self.cam.reset_for_new_document(&mut self.scene);
         // The comparison colours measure against the B-Rep, finely meshed.
         self.cam.part_compare.set_bodies(self.document.as_ref());
+        self.cam.surface = Default::default();
         self.stock_origin = None;
         self.cam_engine.clear();
         self.history.clear();
@@ -1615,6 +1616,7 @@ impl AppState {
         self.cam.clamping.clear();
         let _ = self.cam.reset_for_new_document(&mut self.scene);
         self.cam.part_compare.set_bodies(None);
+        self.cam.surface = Default::default();
         self.stock_origin = None;
         self.cam_engine.clear();
         self.history.clear();

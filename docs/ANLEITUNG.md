@@ -1512,10 +1512,33 @@ liegen, werden die Rillen gröber. Dann hilft eine andere Richtung:
    dazu**. Ein zweiter Durchgang läuft dann rechtwinklig zum ersten. Die Bahn
    wird dadurch länger.
 5. Klicke auf **Anwenden** und dann auf **Bahnen**.
-6. Vergleiche die Oberfläche in der Simulation.
+6. Vergleiche die Oberfläche: in der Simulation mit dem Auge oder in Zahlen
+   mit Schritt 6.
 
 Dasselbe geht auf Freiformflächen eines STEP-Teils. Dort fährt das Schlichten
 dann Zeilen statt Z-Ebenen.
+
+### Schritt 6: Oberfläche messen (wahlweise)
+
+Das Programm sagt dir in Zahlen, wie viel Material nach dem Schlichten noch
+über dem Modell steht. So vergleichst du zwei Einstellungen:
+
+1. Wähle im Reiter **SIMULATION** die letzte Operation und spiele sie bis zum
+   Ende ab. Gemessen wird immer an der Stelle, an der die Simulation steht.
+2. Klicke im Reiter **PRÜFEN** auf **Messen** (Oberfläche). Ein Fenster zeigt:
+   - wie viel Prozent der Fläche höchstens 0,05, 0,1, 0,2 und 0,5 mm zu viel
+     haben
+   - wie viel auf 90 % der Fläche höchstens stehen bleibt
+   - den größten Rest und wo er liegt
+   - ob irgendwo zu tief gefräst wurde
+3. Ändere etwas, zum Beispiel die Richtung der Zeilen, und berechne die Bahnen
+   neu.
+4. Spiele wieder bis zum Ende ab und klicke auf **Neu messen**. Die alten Werte
+   stehen dann unter „zuvor“ daneben.
+
+Gemessen wird quer zur Fläche. Wände über 80° bleiben außen vor, ihre Größe
+steht unter „zu steil, nicht gemessen“. Wo das Material steht, zeigen die
+**Soll-Ist-Farben** in der Ansicht.
 
 Danach prüfst du und schreibst das NC-Programm wie in
 [Beispiel 1](#schritt-7-prüfen).

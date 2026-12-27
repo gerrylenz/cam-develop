@@ -718,6 +718,7 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
                 "toolbar.section.collision",
                 &["check.collision", "check.next_hit", "report.collision"],
             ),
+            ("toolbar.section.surface", &["check.surface"]),
         ],
         RibbonTab::Simulation => &[
             (

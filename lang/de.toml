@@ -1100,6 +1100,7 @@ key_stops = "[ / ]        voriger / nächster Halt"
 key_tools = ", / .        voriger / nächster T-Wechsel"
 
 [toolbar.section]
+surface = "Oberfläche"
 plasma = "Plasma"
 stock = "Rohteil"
 wcs = "WCS"
@@ -1431,6 +1432,10 @@ short = "Nächster"
 [cmd."report.collision"]
 label = "Kollisionsbericht exportieren…"
 short = "Bericht"
+
+[cmd."check.surface"]
+label = "Oberfläche messen: wie viel Material nach dem Schlichten noch über dem Modell steht"
+short = "Messen"
 
 [cmd."sim.play_pause"]
 label = "Wiedergabe / Pause"
@@ -3018,6 +3023,11 @@ clamping_incomplete = "Aufspannung unvollständig (Rohteil oder Spannmittel ohne
 no_stock_create_first = "Kein Rohteil — zuerst Rohteil-Box anlegen"
 rest_stale_seek_pending = "Restmaterial ist veraltet (Seek ausstehend) — Diagnose nicht veröffentlicht"
 no_rest_volume = "Kein RestVolume3D"
+surface_wait = "Das Restmaterial wird noch berechnet oder die Wiedergabe läuft: danach messen"
+surface_no_path = "Keine Bahn gewählt: zuerst planen und simulieren"
+surface_no_part = "Kein Teil zum Vergleichen geladen"
+surface_mantle = "Mantel rund um die Drehachse"
+surface_whole = "Ganzes Teil von oben"
 no_rest_volume_seek = "Kein RestVolume3D — zuerst Simulation/Seek"
 no_stock_set = "Kein Rohteil (Stock) gesetzt"
 target_ambiguous = "Sollgeometrie mehrdeutig ({n} Körper) — explizit wählen: {list}"
@@ -3854,6 +3864,25 @@ shallower = ", Tiefe {d} statt {depth} mm"
 approx_note = "Gravur nur annähernd mit dem vorhandenen Werkzeug"
 taper_note = "{prefix}: Kegelfräser {tool} — Wände {angle}° schräg{shallow}"
 point_note = "{prefix}: Stichel {tool} — V-Grund{shallow}"
+[surface]
+title = "Oberfläche messen"
+after = "nach „{op}“ ({pct} %)"
+now_line = "Jetzt: {state}"
+before_line = "Zuvor: {state}"
+now = "jetzt"
+before = "zuvor"
+stale = "Das Restmaterial hat sich geändert: neu messen. Diese Werte stehen dann unter „zuvor“."
+within = "höchstens {limit} zu viel"
+most = "90 % der Fläche: höchstens"
+max = "größter Rest"
+gouged = "zu tief gefräst"
+steep = "zu steil, nicht gemessen"
+max_at = "Größter Rest bei X {x}  Y {y}  Z {z}"
+not_seen = "Von hier aus nicht messbar: Die Fläche liegt zu steil oder verdeckt."
+note = "Material über dem Modell, quer zur Fläche gemessen, alle {ray} ein Messpunkt. Wände über 80° bleiben außen vor."
+again = "Neu messen"
+status = "{name}: {share} % der Fläche höchstens 0.1 mm über dem Modell, größter Rest {max} mm"
+
 [template]
 title = "Gravurvorlage laden"
 natural = "Originalgröße {w} × {h} mm · {n} Konturen"

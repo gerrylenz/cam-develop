@@ -2789,6 +2789,7 @@ impl CamApplication {
         }
         crate::ui::stock_dialog::show(ctx, &mut self.state);
         crate::ui::template_window::show(ctx, &mut self.state);
+        crate::ui::surface_window::show(ctx, &mut self.state);
     }
 }
 

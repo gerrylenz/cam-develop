@@ -401,6 +401,13 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     0,5-mm-Rasters; niedriger als 0,1 mm zählen sie als Flächenkrümmung
   - seitliche Schnitte in eine Wand meldet sie erst ab rund 0,25 mm
   - Reliefs aus STL prüft sie nur im 0,5-mm-Raster
+- **Oberfläche messen:**
+  - gemessen wird entlang der senkrechten Strahlen der Simulation (rund 0,2 mm
+    Abstand, bei großen Teilen gröber), bei Stäben auf der Drehachse quer zur
+    Achse
+  - Flächen, die steiler als 80° dazu stehen, und verdeckte Flächen werden
+    nicht gemessen
+  - die Zahlen dienen dem Vergleich, der Export hängt nicht davon ab
 - Für die Zustellungsprüfung späterer Operationen gilt das beim Abwickeln
   entfernte Material als noch vorhanden (sichere Seite).
 

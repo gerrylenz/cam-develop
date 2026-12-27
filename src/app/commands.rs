@@ -686,6 +686,26 @@ fn r_check_next_hit(s: &mut AppState, _: &mut CommandCtx) {
 fn r_report_collision(s: &mut AppState, ctx: &mut CommandCtx) {
     export_collision_report(s, ctx);
 }
+/// „Oberfläche messen“: the figures into the window and the status line.
+pub(crate) fn measure_surface(s: &mut AppState) {
+    match s.cam.measure_surface(&mut s.scene, &s.cam_engine) {
+        Ok(()) => {
+            s.cam.surface.open = true;
+            let lines = s.cam.surface.now.iter().flat_map(|r| &r.rows).filter_map(|(name, f)| {
+                let f = f.as_ref()?;
+                Some(t!("surface.status", name = name, share = format!("{:.1}", (f.within[1] * 1000.0).floor() / 10.0), max = format!("{:.2}", f.max)))
+            });
+            s.status = lines.collect::<Vec<_>>().join(" · ");
+            if s.status.is_empty() {
+                s.status = t!("surface.not_seen").into();
+            }
+        }
+        Err(e) => s.status = e,
+    }
+}
+fn r_check_surface(s: &mut AppState, _: &mut CommandCtx) {
+    measure_surface(s);
+}
 fn r_export_world(s: &mut AppState, ctx: &mut CommandCtx) {
     export_toolpath(s, ctx, false);
 }
@@ -2689,6 +2709,7 @@ static REGISTRY: &[CommandSpec] = &[
         always,
         r_report_collision
     ),
+    cmd!("check.surface", Scan, None, has_toolpaths, r_check_surface),
     cmd!(
         "sim.play_pause",
         Play,

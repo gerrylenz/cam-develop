@@ -385,6 +385,11 @@ This page lists every limitation the code shows.
     lower than 0.1 mm they count as curvature of the surface
   - sideways cuts into a wall are reported from about 0.25 mm on only
   - reliefs from STL are checked in the 0.5 mm grid only
+- **Measure surface:**
+  - it measures along the vertical rays of the simulation (about 0.2 mm apart,
+    coarser on large parts), on bars on the rotary axis square to the axis
+  - surfaces steeper than 80° to them and covered ones are not measured
+  - it is for comparing, the export does not depend on it
 - For the stepdown check of later operations the material removed by wrapping
   counts as still present (the safe side).
 

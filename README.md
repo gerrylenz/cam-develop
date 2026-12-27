@@ -443,6 +443,10 @@ be edited, excluded or added by hand in the browser.
 - Tool and holder to scale.
 - Colour display of feed, progress and collision zones.
 - Rest material coarse or fine.
+- **Measure surface:** shows after 3D finishing in figures how much material
+  still stands above the model (shares up to 0.05, 0.1, 0.2 and 0.5 mm, the
+  largest rest and where it is, surface cut too deep), beside the measurement
+  before.
 - **Bars on the rotary axis:** while only 4-axis simultaneous paths have cut,
   the simulation shows the rest material equally fine all round (0.1 mm,
   coarse 0.2 mm; coarser on large parts). The target/actual colours are then

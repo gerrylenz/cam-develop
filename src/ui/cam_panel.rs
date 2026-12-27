@@ -184,12 +184,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                             MotionType::Feed => "Feed",
                             MotionType::Rapid => "Rapid",
                         };
-                        let mut p = state.cam.shown_tool_position(pose.position);
-                        // As the program counts: from the zero of its raw block.
-                        let own = state.cam.active_toolpath.filter(|_| state.cam.show_wcs).and_then(|id| crate::app::commands::block_zero_of_path(state, id).ok().flatten());
-                        if let Some(z) = own {
-                            p += state.cam.wcs_origin - z.frame.origin;
-                        }
+                        let p = shown_position(state, pose.position);
                         let mut line = format!("{mode:<5} X {:>8.2}  Y {:>8.2}  Z {:>7.2}", p.x, p.y, p.z);
                         if let Some(f) = pose.feed_rate {
                             line.push_str(&format!("  F {f:.0}"));
@@ -284,6 +279,13 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                 });
             });
         });
+}
+
+/// A place as the program counts it: from the zero of its raw block.
+pub(crate) fn shown_position(state: &AppState, at: glam::DVec3) -> glam::DVec3 {
+    let p = state.cam.shown_tool_position(at);
+    let own = state.cam.active_toolpath.filter(|_| state.cam.show_wcs).and_then(|id| crate::app::commands::block_zero_of_path(state, id).ok().flatten());
+    own.map_or(p, |z| p + state.cam.wcs_origin - z.frame.origin)
 }
 
 /// The collision warning on top of the viewport, below the ribbon: white

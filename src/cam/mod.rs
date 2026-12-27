@@ -288,6 +288,7 @@ pub mod rest_material_display;
 pub mod rest_dexel;
 pub mod rest_dexel_mesh;
 pub mod rest_radial;
+pub mod surface_measure;
 pub mod part_details;
 pub mod part_gouge;
 #[cfg(test)]

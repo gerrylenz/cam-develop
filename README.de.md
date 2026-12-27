@@ -466,6 +466,9 @@ anlegen.
 - Werkzeug und Halter maßstäblich.
 - Farbige Anzeige von Vorschub, Fortschritt und Kollisionszonen.
 - Restmaterial grob oder fein.
+- **Oberfläche messen:** zeigt nach dem 3D-Schlichten in Zahlen, wie viel
+  Material noch über dem Modell steht (Anteile bis 0,05, 0,1, 0,2 und 0,5 mm,
+  größter Rest mit Ort, zu tief gefräste Fläche), daneben die Messung davor.
 - **Stäbe auf der Drehachse:** Solange nur 4-Achs-simultan gefräst wurde,
   zeigt die Simulation das Restmaterial rundum gleich fein (0,1 mm, grob
   0,2 mm; große Teile gröber). Auch die Soll/Ist-Farben sind dann quer zur

@@ -66,6 +66,7 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "check.collision" => "interference",
         "check.next_hit" => "collision_next",
         "report.collision" => "report",
+        "check.surface" => "surface",
         // Simulation
         "sim.play_pause" => "play",
         "sim.start" => "sim_start",

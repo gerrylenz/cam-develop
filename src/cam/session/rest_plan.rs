@@ -16,6 +16,7 @@ impl CamSession {
     /// Drop a stale Phase 13.0 diagnosis (Occupancy / Seek / stock change).
     pub fn invalidate_rest_material_comparison(&mut self) {
         self.last_rest_material_comparison = None;
+        self.surface.stale = true;
         self.invalidate_rest_machining();
     }
 
