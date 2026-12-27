@@ -1135,6 +1135,31 @@ pub(crate) fn adaptive_clear_trochoid_ex(
     Ok(())
 }
 
+/// Pieces of the tool-centre room of `region` (its rings shrunk by `inset`)
+/// without a way in for a cutter of radius `r`: no circle of the entry helix
+/// (radius `helix`) fits, and the cutter stands nowhere beside `material`.
+fn without_way_in(region: &[Vec<(f64, f64)>], material: &[Vec<(f64, f64)>], inset: f64, r: f64, helix: f64) -> Vec<Vec<Vec<(f64, f64)>>> {
+    use super::adaptive as ad;
+    // (Not as a `CamRegion`, which drops the smallest pieces.)
+    let (outer, holes): (Vec<_>, Vec<_>) = ad::offset(region, -inset, true).into_iter().filter(|q| q.len() >= 3).partition(|q| polygon::signed_area(q) > 0.0);
+    let blocked = ad::offset(material, r, true);
+    outer
+        .into_iter()
+        .map(|o| {
+            let inside: Vec<_> = holes.iter().filter(|h| super::region::point_in_poly(h[0].0, h[0].1, &o)).cloned().collect();
+            [vec![o], inside].concat()
+        })
+        .filter(|p| ad::offset(p, -helix, true).is_empty() && ad::difference(p, &blocked).is_empty())
+        .collect()
+}
+
+/// Says how many narrow places a 3D roughing left standing.
+fn note_narrow(b: &mut PathBuilder, n: usize) {
+    if n > 0 {
+        b.notes.push(t!("rough3d.narrow_left", n = n).into());
+    }
+}
+
 /// Reachable stock the adaptive core left uncut (after its retry entering
 /// inside): an error with where and how much, never a silently incomplete
 /// clearing.
@@ -1570,6 +1595,11 @@ fn adaptive_clear_region(
         (x0 - pad, y0 - pad, x1 + pad, y1 + pad)
     };
     let air_at = |b: &PathBuilder, z: f64| AirMap::new(map_bounds, stock_poly.as_deref(), b, rest, z);
+    // 3D roughing: a place of a level the cutter fits in, but no helix and no
+    // descent beside the material (the bottom of a hollow), stays standing for
+    // a smaller cutter; it took the whole path with it (2026-12-27).
+    let leaves_narrow = job.operation_kind == OperationKind::ThreeDRoughing;
+    let narrow = std::cell::Cell::new(0usize);
     let plan = |kos: &[KeepOut], air: &AirMap| -> Result<(Vec<Vec<(f64, f64)>>, Vec<ad::AdaptiveRegion>), ToolpathGenError> {
         let mut paths = outer.clone();
         let n_outer = paths.len();
@@ -1583,7 +1613,7 @@ fn adaptive_clear_region(
         if clean.is_empty() {
             return Err(ToolpathGenError::EmptyPath);
         }
-        let paths = clean;
+        let mut paths = clean;
         // Material: what still stands at the band's lowest level (earlier
         // operations cleared the rest), else the stock silhouette.
         let stock_paths = match (air.material_rings(), &stock_poly) {
@@ -1595,8 +1625,20 @@ fn adaptive_clear_region(
             return Err(ToolpathGenError::EmptyPath);
         }
         let target = ad::reachable(&paths, r, aw);
-        let (regions, cov) = ad::run_checked(&params, &stock_paths, &paths, &target)
+        let (mut regions, mut cov) = ad::run_checked(&params, &stock_paths, &paths, &target)
             .map_err(|_| ToolpathGenError::InvalidGeometry)?;
+        if leaves_narrow && cov.incomplete(r) {
+            let closed = without_way_in(&paths, &stock_paths, r + aw, r, 0.5 * helix_d);
+            if !closed.is_empty() {
+                narrow.set(narrow.get() + closed.len());
+                paths = ad::difference(&paths, &ad::offset(&closed.concat(), r + aw + 0.02, true));
+                let target = ad::reachable(&paths, r, aw);
+                if target.is_empty() {
+                    return Err(ToolpathGenError::EmptyPath);
+                }
+                (regions, cov) = ad::run_checked(&params, &stock_paths, &paths, &target).map_err(|_| ToolpathGenError::InvalidGeometry)?;
+            }
+        }
         uncut_error(&cov, r)?;
         let any_cut = regions
             .iter()
@@ -1661,6 +1703,7 @@ fn adaptive_clear_region(
     // The last plan serves the floor finishing too: material down to the floor.
     let air = air_at(b, z_final);
     let Some((paths, regions)) = plan(&keepouts_now, &air)? else {
+        note_narrow(b, narrow.get());
         return if cut_any { Ok(()) } else { Err(ToolpathGenError::EmptyPath) };
     };
     let mut last = Emitted::default();
@@ -1676,6 +1719,7 @@ fn adaptive_clear_region(
             last = e;
         }
     }
+    note_narrow(b, narrow.get());
     left_out = left_out.or(last.left_out.map(|p| (p, z_final)));
     if let Some(((x, y), z)) = left_out {
         let w = b.frame.world(DVec3::new(x, y, z));
@@ -6587,6 +6631,19 @@ fn ramp_entry_inner(
 #[cfg(test)]
 mod face_layer_tests {
     use super::{FaceLayer, face_layers};
+
+    /// Three rooms Ø13, Ø20 and Ø13 for a cutter Ø12 with a helix of radius 3:
+    /// only the first has no way in; the last stands open to the air.
+    #[test]
+    fn a_narrow_place_has_no_way_in() {
+        let ring = |x: f64, d: f64| -> Vec<(f64, f64)> {
+            (0..64).map(|i| i as f64 * std::f64::consts::TAU / 64.0).map(|a| (x + 0.5 * d * a.cos(), 0.5 * d * a.sin())).collect()
+        };
+        let region = [ring(0.0, 13.0), ring(40.0, 20.0), ring(80.0, 13.0)];
+        let material = [vec![(-20.0, -20.0), (60.0, -20.0), (60.0, 20.0), (-20.0, 20.0)]];
+        let closed = super::without_way_in(&region, &material, 6.0, 6.0, 3.0);
+        assert!(closed.len() == 1 && closed[0][0].iter().all(|q| q.0.abs() < 1.0), "{closed:?}");
+    }
 
     fn zs(l: &[FaceLayer]) -> Vec<(f64, bool)> {
         l.iter().map(|l| ((l.z * 1e6).round() / 1e6, l.finish)).collect()

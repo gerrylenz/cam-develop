@@ -686,7 +686,10 @@ impl CamSession {
                 if refused && finish_over_triangles(&mut mesh_job) {
                     job = &mesh_job;
                     if let Some(op) = engine.operation_mut(job.operation_id) {
-                        op.strategy_notes.push(t!("session.finish_over_triangles").into());
+                        let note: String = t!("session.finish_over_triangles").into();
+                        if !op.strategy_notes.contains(&note) {
+                            op.strategy_notes.push(note);
+                        }
                     }
                 } else {
                     brep_finish = Some(made);

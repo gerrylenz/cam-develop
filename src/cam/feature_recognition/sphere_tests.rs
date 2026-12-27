@@ -85,7 +85,7 @@ fn round_ends_and_rounded_corners_stay() {
 }
 
 /// The dish planned by the auto plan: nothing is bored (the helix boring Ø43
-/// was refused by the part check), and the finishing gets its path.
+/// was refused by the part check), and roughing and finishing get their paths.
 #[test]
 fn the_dish_with_hollows_is_finished_not_bored() {
     let dir = tempfile::tempdir().unwrap();
@@ -100,6 +100,12 @@ fn the_dish_with_hollows_is_finished_not_bored() {
     let _ = cam.generate_planned_toolpaths_ex(&mut engine, &mut scene, Some(&doc));
     let ops = || engine.operations.iter().map(|o| (o.name.clone(), o.toolpath_id.is_some(), &o.strategy_notes));
     assert!(!engine.operations.iter().any(|o| o.kind == crate::cam::OperationKind::Drilling), "{:#?}", ops().collect::<Vec<_>>());
-    let fin = engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing).expect("a 3D finishing");
-    assert!(fin.toolpath_id.is_some(), "{:#?}", fin.strategy_notes);
+    // The bottom of the dish has no room for the entry helix: that place stays
+    // standing, not the whole roughing (2026-12-27).
+    for o in &engine.operations {
+        assert!(o.toolpath_id.is_some(), "{}: {:#?}", o.name, o.strategy_notes);
+    }
+    let rough: Vec<_> = engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::ThreeDRoughing).collect();
+    assert!(rough.len() == 2 && rough.iter().all(|o| o.strategy_notes.iter().any(|n| crate::i18n::starts_with_key(n, "rough3d.narrow_left"))));
+    assert!(engine.operations.iter().any(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing));
 }

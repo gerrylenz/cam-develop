@@ -5263,6 +5263,7 @@ allowance_title = "Aufmaß auf dem Teil"
 allowance = "Aufmaß"
 allowance_hint = "Bleibt seitlich und nach unten auf dem Teil stehen, für das 3D-Schlichten (mindestens 0,3 mm)"
 steps_left = "Stufen zwischen den Ebenen: {n} Ringstücke ohne Einfahrt in Reichweite ausgelassen, dort bleibt die volle Stufe stehen"
+narrow_left = "Enge Stellen auf den Ebenen ohne Platz zum Eintauchen: {n}. Dort bleibt Material für einen kleineren Fräser oder das 3D-Schlichten stehen"
 
 
 [tapping.mode]

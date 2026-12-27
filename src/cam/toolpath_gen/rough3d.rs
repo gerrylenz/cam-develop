@@ -133,7 +133,7 @@ pub(crate) fn set_region(
 
 /// Did the 3D roughing path clear every step (no note about pieces left)?
 pub(crate) fn steps_cleared(tp: &crate::cam::toolpath::Toolpath) -> bool {
-    !tp.notes.iter().any(|n| crate::i18n::starts_with_key(n, "rough3d.steps_left"))
+    !tp.notes.iter().any(|n| crate::i18n::starts_with_key(n, "rough3d.steps_left") || crate::i18n::starts_with_key(n, "rough3d.narrow_left"))
 }
 
 /// Roughing cutter for a 3D roughing `depth` deep (stock top to the lowest

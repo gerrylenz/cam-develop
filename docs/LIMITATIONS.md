@@ -170,7 +170,8 @@ This page lists every limitation the code shows.
     (⅓ stepdown apart) with rings around the part; steps of up to ⅓ stepdown
     remain for the 3D finishing. Where the clearing finds no entry (free from
     above, beside the stock with the safety distance) or the levels left more
-    than one stepdown, the full step stays (with a note). If more is
+    than one stepdown, the full step stays (with a note). So does a narrow
+    place without room to enter (such as the bottom of a hollow). If more is
     left than one finishing pass may take, the finishing runs parallel rows in
     layers; if that does not work either, the engagement guard rejects the
     finishing path

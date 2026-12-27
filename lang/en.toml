@@ -5263,6 +5263,7 @@ allowance_title = "Allowance on the part"
 allowance = "Allowance"
 allowance_hint = "Stays on the part sideways and downwards, for the 3D finishing (at least 0.3 mm)"
 steps_left = "Steps between the levels: {n} ring pieces without an entry within reach left out; the full step stays there"
+narrow_left = "Narrow places on the levels without room to enter: {n}. Material stays there for a smaller cutter or the 3D finishing"
 
 
 [tapping.mode]

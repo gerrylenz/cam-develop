@@ -173,7 +173,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     bis zu ⅓ Zustellung stehen, die das 3D-Schlichten nimmt. Wo der
     Nachräumgang keine Einfahrt findet (frei von oben, neben dem Rohteil mit
     dem Sicherheitsabstand) oder die Ebenen mehr als eine Zustellung haben
-    stehen lassen, bleibt die volle Stufe stehen (mit Hinweis). Steht mehr
+    stehen lassen, bleibt die volle Stufe stehen (mit Hinweis). Auch eine
+    enge Stelle ohne Platz zum Eintauchen (etwa der Grund einer Mulde) bleibt
+    mit Hinweis stehen. Steht mehr
     da, als ein Durchgang des Schlichtens nehmen darf, fährt das Schlichten
     parallele Zeilen in Lagen; geht auch das nicht, lehnt die
     Eingriffsprüfung die Schlichtbahn ab
