@@ -390,7 +390,7 @@ fn can_plan(s: &AppState, _: bool) -> Availability {
         Err(t!("commands.why.plan_no_stock"))
     }
 }
-fn can_plan_features(s: &AppState, i: bool) -> Availability {
+pub(crate) fn can_plan_features(s: &AppState, i: bool) -> Availability {
     has_features(s, i).and_then(|_| can_plan(s, i))
 }
 fn can_plan_marked(s: &AppState, i: bool) -> Availability {
@@ -1977,6 +1977,9 @@ fn r_stock_model(s: &mut AppState, _: &mut CommandCtx) {
     }
 }
 fn r_stock_dialog(s: &mut AppState, _: &mut CommandCtx) {
+    open_stock_dialog(s);
+}
+pub(crate) fn open_stock_dialog(s: &mut AppState) {
     let Some(bb) = stock_aabb_from_model(s) else {
         s.status = t!("commands.no_model_aabb").into();
         return;

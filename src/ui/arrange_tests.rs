@@ -740,6 +740,18 @@ fn a_right_click_in_the_view_opens_the_menu_of_the_part() {
     for text in ["deckel", t!("tree.plan_part"), t!("roles.title"), t!("tree.model.remove_part"), t!("tree.model.remove_all")] {
         assert!(has(&found, text), "{text}: {found:?}");
     }
+    // No stock yet: said in the menu, with the way to one; then planned.
+    assert!(has(&found, t!("tree.plan_all")) && has(&found, t!("commands.why.plan_no_stock")), "{found:?}");
+    let pos = found.iter().find(|t| t.0 == t!("tree.make_stock")).unwrap().1;
+    click(&mut s, None, pos, egui::PointerButton::Primary);
+    assert!(s.stock_dialog.take().is_some());
+    run(&mut s, "stock.from_model");
+    let found = click(&mut s, Some(ids[1]), at, egui::PointerButton::Secondary);
+    assert!(!has(&found, t!("tree.make_stock")) && !has(&found, t!("commands.why.plan_no_stock")), "{found:?}");
+    let pos = found.iter().find(|t| t.0 == t!("tree.plan_all")).unwrap().1;
+    click(&mut s, None, pos, egui::PointerButton::Primary);
+    let planned: std::collections::HashSet<_> = s.cam_engine.operations.iter().filter_map(|o| s.cam_engine.part_of_op(o)).collect();
+    assert_eq!(planned.len(), 2, "{}", s.status);
     // Beside the parts: the open menu goes, none comes.
     let beside = click(&mut s, None, egui::pos2(900.0, 700.0), egui::PointerButton::Secondary);
     assert!(beside.is_empty(), "{beside:?}");
@@ -752,6 +764,15 @@ fn a_right_click_in_the_view_opens_the_menu_of_the_part() {
         Some(crate::app::state::Question::DropParts { bodies, names, .. }) => assert_eq!((bodies.as_slice(), names.as_str()), ([1].as_slice(), "deckel")),
         _ => panic!("no question"),
     }
+    // A single part has the entry as well.
+    let mut s = import(&two_parts(dir.path())[0]);
+    run(&mut s, "stock.from_model");
+    let id = s.scene.part_body_ids()[0];
+    let found = click(&mut s, Some(id), at, egui::PointerButton::Secondary);
+    assert!(!has(&found, t!("tree.plan_all")), "{found:?}");
+    let pos = found.iter().find(|t| t.0 == t!("tree.plan_auto")).unwrap().1;
+    click(&mut s, None, pos, egui::PointerButton::Primary);
+    assert!(!s.cam_engine.operations.is_empty(), "{}", s.status);
 }
 
 /// The program's frames without its window: the view with the mouse, what

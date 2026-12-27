@@ -1836,7 +1836,11 @@ fn show_node(
 /// What was chosen in the menu of a part ([`part_menu`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PartPick {
+    /// This part only.
     Plan,
+    PlanAll,
+    /// The stock dialog: nothing is planned without a stock.
+    Stock,
     Role(BodyRole),
     RemovePart,
     RemoveModel,
@@ -1868,9 +1872,21 @@ pub(crate) fn part_menu(ui: &mut egui::Ui, state: &AppState, id: CadObjectId) ->
     } else {
         let several = state.document.as_ref().is_some_and(|d| d.bodies.len() > 1);
         let role = state.scene.get(id).filter(|o| o.cad_body_id.is_some()).and_then(|o| o.body_role());
-        if several && role == Some(BodyRole::FinishedPart) {
-            if part_plan_button(ui, state) {
+        if state.document.is_some() && state.scene.model_object_ids().contains(&id) {
+            if several && role == Some(BodyRole::FinishedPart) && part_plan_button(ui, state) {
                 pick = Some(PartPick::Plan);
+            }
+            let can = crate::app::commands::can_plan_features(state, false);
+            let all = if several { t!("tree.plan_all") } else { t!("tree.plan_auto") };
+            if ui.add_enabled(can.is_ok(), egui::Button::new(all)).clicked() {
+                pick = Some(PartPick::PlanAll);
+            }
+            // Greyed: why, and the way on.
+            if let Err(why) = can {
+                ui.label(egui::RichText::new(why).small().weak());
+                if !state.cam.is_plasma() && state.cam.stock.is_none() && ui.button(t!("tree.make_stock")).clicked() {
+                    pick = Some(PartPick::Stock);
+                }
             }
             ui.separator();
         }
@@ -1911,6 +1927,8 @@ pub(crate) fn apply_part_pick(state: &mut AppState, id: CadObjectId, pick: PartP
                 crate::app::commands::run_part_plan(state, &[b]);
             }
         }
+        PartPick::PlanAll => crate::app::commands::run_auto_plan(state),
+        PartPick::Stock => crate::app::commands::open_stock_dialog(state),
         PartPick::Role(r) => state.set_body_role(&ids, r),
         PartPick::RemovePart => {
             let bodies: Vec<_> = ids.iter().filter_map(|i| state.scene.get(*i)?.cad_body_id).collect();

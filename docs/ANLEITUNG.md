@@ -745,7 +745,7 @@ speichert es beim Beenden.
 | Eingabe | Wirkung |
 |---|---|
 | rechte Taste ziehen | Ansicht drehen |
-| Rechtsklick auf ein Teil | Menü des Teils, dasselbe wie im Browser |
+| Rechtsklick auf ein Teil | Menü des Teils, dasselbe wie im Browser: Auto-Plan, Rolle, Entfernen; fehlt das Rohteil noch, auch **Rohteil anlegen…** |
 | mittlere Taste ziehen | Ansicht verschieben |
 | Mausrad | zum Mauszeiger hin zoomen |
 | Klick auf eine Fläche | Fläche oder Feature wählen |
