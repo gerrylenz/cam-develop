@@ -25,10 +25,11 @@ Beide Dateien liegen im Repository im Ordner `testdata`.
 6. [Einmal einrichten: Maschine und Werkzeuge](#6-einmal-einrichten-maschine-und-werkzeuge)
 7. [Beispiel 1: ein eckiges Werkstück](#7-beispiel-1-ein-eckiges-werkstück)
 8. [Beispiel 2: ein rundes Werkstück auf der 4. Achse](#8-beispiel-2-ein-rundes-werkstück-auf-der-4-achse)
-9. [Das NC-Programm lesen](#9-das-nc-programm-lesen)
-10. [Projekt speichern und neu beginnen](#10-projekt-speichern-und-neu-beginnen)
-11. [Wenn etwas nicht geht](#11-wenn-etwas-nicht-geht)
-12. [Wo die Dateien liegen](#12-wo-die-dateien-liegen)
+9. [Beispiel 3: ein Relief](#9-beispiel-3-ein-relief)
+10. [Das NC-Programm lesen](#10-das-nc-programm-lesen)
+11. [Projekt speichern und neu beginnen](#11-projekt-speichern-und-neu-beginnen)
+12. [Wenn etwas nicht geht](#12-wenn-etwas-nicht-geht)
+13. [Wo die Dateien liegen](#13-wo-die-dateien-liegen)
 
 ---
 
@@ -685,19 +686,8 @@ Programm beim Werkzeugwechsel passend zur Spitze ein, zum Beispiel 0,11 mm bei
 20° und 0,1 mm Spitze. So feine Zeilen dauern lange. Der Auto-Plan nimmt zum
 Schlichten weiter nur Kugelfräser.
 
-Sollen nur die Innenkanten sauber werden, markiere die Fläche und klicke unter
-PLANEN → 3D-Fräsen auf **Kehlen**. Der Fräser fährt dann nach dem Schlichten einmal
-entlang der Kanten, an denen er auf zwei Seiten zugleich anliegt. Das geht
-viel schneller als feine Zeilen über die ganze Fläche. Ein kleinerer
-Kugelfräser ist voreingestellt, du kannst auch einen Gravierstichel wählen.
-Der Auto-Plan legt **Kehlen nachfahren** selbst an, wenn es genug Innenkanten
-gibt.
-
-Die Zeilen des 3D-Schlichtens laufen entlang X. Sind die Rillen an Flanken
-grob, die längs dazu liegen, öffne die Operation und stelle auf der Seite
-**Durchgänge** unter **Zeilen** eine andere Richtung ein, zum Beispiel 45° oder
-90°. Mit **Danach noch einmal quer dazu** folgt ein zweiter Durchgang
-rechtwinklig dazu. Die Bahn wird dadurch länger.
+Wie du ein Relief Schritt für Schritt schlichtest, steht in
+[Abschnitt 9](#9-beispiel-3-ein-relief).
 
 Die Standardtabelle wird nur übernommen, solange deine Tabelle noch die
 eingebaute ist. Eine Tabelle, die du geändert hast, bleibt immer, wie sie ist.
@@ -1177,7 +1167,7 @@ Der zweite Teil erscheint nur, solange der Arbeitsraum fehlt (siehe
 Das Programm hat für dieses Teil rund 55 000 Zeilen. Mit der Grundeinstellung
 „Werkzeugwechsel von Hand“ steht vor jedem neuen Werkzeug ein Halt mit `M0`.
 Hier sind es 9. Wie du das Programm liest, steht in
-[Abschnitt 9](#9-das-nc-programm-lesen).
+[Abschnitt 10](#10-das-nc-programm-lesen).
 
 ### Schritt 10: Umspannen (wahlweise)
 
@@ -1459,7 +1449,80 @@ Bahnen mit Grund.
 
 ---
 
-## 9. Das NC-Programm lesen
+## 9. Beispiel 3: ein Relief
+
+Ein Relief ist eine Form auf einer Platte, zum Beispiel ein Tierkopf oder ein
+Ornament aus einer STL-Datei. Dieses Beispiel zeigt, wie du es schlichtest,
+Innenkanten sauber bekommst und die Oberfläche glatter machst.
+
+### Schritt 1: Datei öffnen und Rohteil anlegen
+
+1. Öffne die STL-Datei wie in [Beispiel 1](#schritt-1-datei-öffnen). Das
+   Programm erkennt sie als Relief.
+2. Klicke im Reiter VORBEREITEN auf **Modell** und lege ein rechteckiges
+   Rohteil an.
+
+### Schritt 2: Auto-Plan
+
+Klicke im Reiter PLANEN auf **Auto-Plan**. Je nach Relief legt er diese
+Operationen an:
+
+| Operation | Was sie macht |
+|---|---|
+| 3D-Schruppen | räumt das Rohteil in Ebenen |
+| 3D-Restschruppen | räumt mit einem kleineren Fräser, wo der große nicht hinkam |
+| 3D-Schlichten | fährt mit einem Kugelfräser in Zeilen über das ganze Relief |
+| 3D-Restschlichten | fährt mit einem kleineren Kugelfräser nur dort, wo noch Material steht |
+| Kehlen nachfahren | fährt einmal entlang der Innenkanten |
+
+Die beiden Reste und **Kehlen nachfahren** kommen nur dazu, wenn sie sich
+lohnen. An **Kehlen nachfahren** steht dann ein Hinweis, wie viele Millimeter
+Innenkanten das Programm gefunden hat.
+
+### Schritt 3: Bahnen berechnen und ansehen
+
+1. Klicke auf **Bahnen**. Bei einem feinen Relief dauert das einen Moment.
+2. Sieh dir die Oberfläche im Reiter **SIMULATION** an.
+
+### Schritt 4: Kehlen von Hand (wahlweise)
+
+Eine Kehle ist eine Innenkante, an der der Fräser auf zwei Seiten zugleich
+anliegt, zum Beispiel am Fuß einer Wand oder im Grund einer engen Rille. Hat
+der Auto-Plan **Kehlen nachfahren** nicht angelegt, geht es auch von Hand:
+
+1. Markiere das Relief.
+2. Klicke unter PLANEN → 3D-Fräsen auf **Kehlen**.
+3. Klicke auf **Bahnen**.
+
+Ein kleinerer Kugelfräser ist voreingestellt. Du kannst in der Operation auch
+einen Gravierstichel wählen. Die Bahn läuft nach dem Schlichten und ist viel
+kürzer als feine Zeilen über die ganze Fläche. Planst du das 3D-Schlichten mit
+seiner Kachel neu, bleibt sie stehen. Ein neuer Auto-Plan legt alles neu an.
+
+### Schritt 5: Richtung der Zeilen ändern (wahlweise)
+
+Die Zeilen des 3D-Schlichtens laufen entlang X. An Flanken, die längs dazu
+liegen, werden die Rillen gröber. Dann hilft eine andere Richtung:
+
+1. Doppelklicke im Browser die Operation **3D-Schlichten**.
+2. Öffne die Seite **Durchgänge**.
+3. Stelle unter **Zeilen** die **Richtung zu X** ein, zum Beispiel 45° oder
+   90°.
+4. Soll es glatter werden, setze den Haken bei **Danach noch einmal quer
+   dazu**. Ein zweiter Durchgang läuft dann rechtwinklig zum ersten. Die Bahn
+   wird dadurch länger.
+5. Klicke auf **Anwenden** und dann auf **Bahnen**.
+6. Vergleiche die Oberfläche in der Simulation.
+
+Dasselbe geht auf Freiformflächen eines STEP-Teils. Dort fährt das Schlichten
+dann Zeilen statt Z-Ebenen.
+
+Danach prüfst du und schreibst das NC-Programm wie in
+[Beispiel 1](#schritt-7-prüfen).
+
+---
+
+## 10. Das NC-Programm lesen
 
 Ein Programm für LinuxCNC beginnt so (gekürzt):
 
@@ -1508,7 +1571,7 @@ eingespannt, wie im Abschnitt davor“.
 
 ---
 
-## 10. Projekt speichern und neu beginnen
+## 11. Projekt speichern und neu beginnen
 
 ### Projekt speichern
 
@@ -1534,7 +1597,7 @@ Projekt, das du nicht gespeichert hast, geht verloren.
 
 ---
 
-## 11. Wenn etwas nicht geht
+## 12. Wenn etwas nicht geht
 
 | Meldung | Was tun |
 |---|---|
@@ -1554,7 +1617,7 @@ Was das Programm grundsätzlich nicht kann, steht in
 
 ---
 
-## 12. Wo die Dateien liegen
+## 13. Wo die Dateien liegen
 
 | Was | Wo |
 |---|---|
