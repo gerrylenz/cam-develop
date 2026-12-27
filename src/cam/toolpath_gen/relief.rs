@@ -10,7 +10,7 @@
 
 use crate::geometry::portable::PlaneLength;
 use super::{PathBuilder, ToolpathGenError};
-use crate::cam::threed_finishing::top_map::TopMap;
+use crate::cam::threed_finishing::top_map::{Cutter, TopMap};
 use crate::cam::toolpath::{MotionType, MoveRole};
 use crate::cam::toolpath_job::ToolpathJobSpec;
 use glam::DVec3;
@@ -47,12 +47,17 @@ const MAX_LAYER_SAMPLES: f64 = 6.0e6;
 /// A row over the part heights `z` (samples `dx` apart) where the tip touches
 /// the material at `c`, as legs (sample, height) in alternating directions.
 /// Where more than `limit` stands, the row goes back and forth over that
-/// stretch, `limit` deeper at most each time and entered into the material
+/// stretch (and `pad` [mm] beyond), `limit` deeper at most each time and entered into the material
 /// with `slope` (so is its first sample wherever something stands there), until the rest is within the limit; then it goes on. No
 /// lift: each leg begins where the one before ended.
-fn row_legs(z: &[f64], c: &mut [f64], dx: f64, limit: f64, slope: f64) -> Vec<Vec<(usize, f64)>> {
+///
+/// `point`: a pointed tool. Up and on the level it takes up to `point` at
+/// once, going in sideways; only where it goes down the guard's rule for
+/// entries counts (no more than `limit`, or `slope` times the way since it
+/// began to go down). There and back each flank is gone up once.
+fn row_legs(z: &[f64], c: &mut [f64], dx: f64, limit: f64, slope: f64, pad: f64, point: Option<f64>) -> Vec<Vec<(usize, f64)>> {
     let n = z.len();
-    let pad = (LAYER_PAD_MM / dx).ceil().max(1.0) as usize;
+    let pad = (pad / dx).ceil().max(1.0) as usize;
     let deep = |c: &[f64], k: usize| c[k] - z[k] > if k == 0 { START_LEFT_MM } else { limit + 1e-6 };
     let mut pairs = 0;
     let mut legs: Vec<Vec<(usize, f64)>> = Vec::new();
@@ -61,6 +66,12 @@ fn row_legs(z: &[f64], c: &mut [f64], dx: f64, limit: f64, slope: f64) -> Vec<Ve
     while i < n {
         let Some(first) = (i..n).find(|&k| deep(c, k)) else {
             leg.extend((i..n).map(|k| (k, z[k])));
+            if point.is_some() && !legs.is_empty() {
+                leg[0].1 = c[i];
+            }
+            if point.is_some() && !legs.is_empty() && leg.len() > 1 {
+                leg[1].1 = leg[1].1.max(leg[0].1 + TURN_RISE_MM);
+            }
             break;
         };
         let s = first.saturating_sub(pad).max(i);
@@ -73,11 +84,19 @@ fn row_legs(z: &[f64], c: &mut [f64], dx: f64, limit: f64, slope: f64) -> Vec<Ve
         // that is not deep itself).
         for k in i..=s {
             if !deep(c, k) {
-                leg.push((k, z[k]));
-                c[k] = z[k];
+                // A pointed tool goes on from where it stands: no way down
+                // at the turn.
+                if k > i || point.is_none() || legs.is_empty() {
+                    c[k] = z[k];
+                }
+                leg.push((k, c[k]));
             }
         }
         if !leg.is_empty() {
+            if point.is_some() && !legs.is_empty() && leg.len() > 1 {
+                leg[1].1 = leg[1].1.max(leg[0].1 + TURN_RISE_MM);
+                c[leg[1].0] = leg[1].1;
+            }
             legs.push(std::mem::take(&mut leg));
         }
         // There and back; then what is still deep is looked at anew (the
@@ -87,6 +106,37 @@ fn row_legs(z: &[f64], c: &mut [f64], dx: f64, limit: f64, slope: f64) -> Vec<Ve
             // Depth below the touching height: from 0 at the turn.
             let mut u = 0.0_f64;
             let mut pass = Vec::with_capacity(order.len());
+            if let Some(point) = point {
+                // Height the present descent began at, its length and its
+                // lowest point so far: ended by any rise, and by one that
+                // [`simplify`] cannot take out. Both have to pass.
+                let mut down: [Option<(f64, f64, f64)>; 2] = [None; 2];
+                let mut p = c[order[0]];
+                for (j, &k) in order.iter().enumerate() {
+                    if j > 0 {
+                        let runs = down.map(|d| d.map_or((p, dx, p), |(z0, run, low)| (z0, run + dx, low)));
+                        // Down a flank only the thin layer: the field's cells
+                        // still show there what the leg before took.
+                        let entry = |&(z0, run, _): &(f64, f64, f64)| {
+                            c[k].min(z0) - if z0 - c[k] < limit { limit.max(slope * run) } else { limit }
+                        };
+                        let entry = runs.iter().map(entry).fold(f64::NEG_INFINITY, f64::max);
+                        let q = entry.max(c[k] - point).max(z[k]);
+                        // Turned round: a small step up ends the descent
+                        // before (the guard would measure both as one).
+                        let q = if j == 1 { q.max(p + TURN_RISE_MM) } else { q };
+                        for ((d, (z0, run, low)), rise) in down.iter_mut().zip(runs).zip([0.0, 3.0 * SIMPLIFY_MM]) {
+                            let low = low.min(q);
+                            *d = (q < p || q - low < rise).then_some((z0, run, low));
+                        }
+                        p = q;
+                    }
+                    c[k] = c[k].min(p);
+                    pass.push((k, p));
+                }
+                legs.push(pass);
+                continue;
+            }
             for (j, &k) in order.iter().enumerate() {
                 if j > 0 {
                     u += slope * dx;
@@ -118,10 +168,10 @@ const REST_MIN_MM: f64 = 0.1;
 /// It goes this far beyond such a place [mm].
 const REST_PAD_MM: f64 = 0.8;
 
-/// Takes the samples out of `row` that lie further than [`REST_PAD_MM`] from
+/// Takes the samples out of `row` that lie further than `pad` [mm] from
 /// one with more than [`REST_MIN_MM`] (`over`) above the tip.
-fn keep_rest(row: &mut [Option<f64>], over: &[f64], dx: f64) {
-    let pad = (REST_PAD_MM / dx).ceil() as usize;
+fn keep_rest(row: &mut [Option<f64>], over: &[f64], dx: f64, pad: f64) {
+    let pad = (pad / dx).ceil() as usize;
     let mut keep = vec![false; row.len()];
     for i in (0..row.len()).filter(|&i| row[i].is_some() && over[i] > REST_MIN_MM) {
         let end = (i + pad + 1).min(row.len());
@@ -161,6 +211,107 @@ fn rows_by_slope(y0: f64, y1: f64, so: f64, row: impl Fn(f64) -> Vec<Option<f64>
     ys
 }
 
+/// Between two samples of a row a pointed cutter is looked at this often: a
+/// crest there rises far above a straight line between them.
+const CONE_CHECKS: usize = 4;
+/// Ridge a pointed tool leaves between two rows on level ground [mm].
+const CONE_RIDGE_MM: f64 = 0.05;
+
+/// The shape a tool finishes a relief with, or why it cannot. Engraving
+/// points and taper mills by their cone (2026-12-27; taken for a flat cutter
+/// of their full Ø they stood far too high).
+pub(crate) fn finishing_cutter(tool: &crate::cam::tool::CuttingToolSpec) -> Result<Cutter, String> {
+    use crate::cam::tool::ToolKind as K;
+    let r = (0.5 * tool.diameter).max(0.05);
+    let kind = tool.kind.normalize(tool.corner_radius);
+    match kind {
+        K::BallMill => Ok(Cutter::Round { r, rc: r }),
+        K::EndMill | K::FaceMill | K::BullNose => Ok(Cutter::Round { r, rc: tool.corner_radius.clamp(0.0, r) }),
+        K::ChamferMill | K::TaperMill => {
+            let Some(cone) = crate::cam::heightfield::RemovalProfile::from_tool(tool).cone_shape() else {
+                return Err(t!("toolpath_gen.relief_cone_angle", name = tool.name));
+            };
+            // Wider above than its Ø: what it would touch there is not known.
+            if cone.tip_r > r || (kind == K::TaperMill && !crate::cam::collision::assembly::taper_in_its_cylinder(tool)) {
+                return Err(t!("toolpath_gen.relief_cone_wider", name = tool.name, d = format!("{:.3}", tool.diameter)));
+            }
+            Ok(Cutter::Cone { r, cone })
+        }
+        _ => Err(t!("toolpath_gen.relief_tool", kind = kind.label())),
+    }
+}
+
+/// Step-over at which a pointed tool leaves ridges of [`CONE_RIDGE_MM`] on
+/// level ground: its tip and the cone at that height; a rounded tip by its
+/// radius. `None` for other tools.
+pub(crate) fn cone_stepover(tool: &crate::cam::tool::CuttingToolSpec) -> Option<f64> {
+    let Ok(Cutter::Cone { cone, .. }) = finishing_cutter(tool) else { return None };
+    let flat = 2.0 * (cone.tip_r + CONE_RIDGE_MM * cone.tan_half);
+    let rc = tool.corner_radius;
+    let so = if rc > CONE_RIDGE_MM { flat.min(2.0 * (2.0 * rc * CONE_RIDGE_MM - CONE_RIDGE_MM * CONE_RIDGE_MM).sqrt()) } else { flat };
+    Some(((so * 100.0).floor() / 100.0).max(0.05))
+}
+
+/// Ridge a pointed tool leaves on level ground with the step-over `so`, when
+/// that is wider than [`cone_stepover`]: (ridge [mm], that step-over).
+pub(crate) fn cone_ridge(tool: &crate::cam::tool::CuttingToolSpec, so: f64) -> Option<(f64, f64)> {
+    let best = cone_stepover(tool)?;
+    let Ok(Cutter::Cone { cone, .. }) = finishing_cutter(tool) else { return None };
+    (so > best + 1e-6).then(|| (cone.height_at(0.5 * so).max(CONE_RIDGE_MM), best))
+}
+
+/// Of the material at its tip a pointed tool takes at most this much at once
+/// [mm] (assumption: a few times the width of a fine tip).
+const POINT_LAYER_MM: f64 = 0.5;
+/// Beyond the deep material a pointed tool's way back and forth reaches this
+/// far, and its rest finishing beyond such a place [mm].
+const POINT_PAD_MM: f64 = 0.4;
+
+/// Step up of a pointed tool where it turns round in the material [mm].
+const TURN_RISE_MM: f64 = 0.02;
+
+/// Material above the tip `f` (field) as the guard measures it; under a
+/// pointed tool also what stands at the tip itself (the guard allows for the
+/// field's cells, on a steep cone that is more than a millimetre).
+fn over_tip(hf: &crate::cam::heightfield::HeightField, f: DVec3, r: f64, lim: &Limits) -> f64 {
+    let d = crate::cam::engagement_guard::deep_material(hf, f, r, lim.profile, lim.limit, lim.strip);
+    match lim.profile.cone_shape().and_then(|_| hf.sample_z(f.x, f.y)) {
+        Some(z) => d.max(z - f.z),
+        None => d,
+    }
+}
+
+/// How much material a finishing takes at once.
+#[derive(Clone, Copy)]
+struct Limits {
+    profile: crate::cam::heightfield::RemovalProfile,
+    /// One layer, as the guard measures it [mm].
+    limit: f64,
+    /// A strip at the rim may stand this high [mm].
+    strip: f64,
+}
+
+/// Raises the samples of a row so that a pointed cutter going straight from
+/// one to the next stays above the surface between them too.
+fn lift_over_crests(row: &mut [Option<f64>], tip: impl Fn(f64) -> Option<f64>) {
+    let low: Vec<f64> = (1..row.len())
+        .map(|i| {
+            let (Some(a), Some(b)) = (row[i - 1], row[i]) else { return 0.0 };
+            (1..CONE_CHECKS)
+                .filter_map(|k| {
+                    let t = k as f64 / CONE_CHECKS as f64;
+                    Some(tip((i - 1) as f64 + t)? - (a + (b - a) * t))
+                })
+                .fold(0.0, f64::max)
+        })
+        .collect();
+    for (i, d) in low.into_iter().enumerate().filter(|(_, d)| *d > 0.0) {
+        for z in row[i..=i + 1].iter_mut().flatten() {
+            *z += d;
+        }
+    }
+}
+
 pub(crate) fn finish(
     job: &ToolpathJobSpec,
     b: &mut PathBuilder,
@@ -170,15 +321,16 @@ pub(crate) fn finish(
     let frame = b.frame;
     let local: Vec<[DVec3; 3]> = tris.iter().map(|t| t.map(|p| frame.local(p))).collect();
     let map = TopMap::from_triangles(&local).ok_or(ToolpathGenError::EmptyPath)?;
-    let r = super::tool_radius(job);
-    let rc = match job.tool.kind {
-        crate::cam::tool::ToolKind::BallMill => r,
-        _ => job.tool.corner_radius.clamp(0.0, r),
-    };
+    let cutter = finishing_cutter(&job.tool).map_err(ToolpathGenError::InvalidContour)?;
+    let r = cutter.radius();
+    let pointed = matches!(cutter, Cutter::Cone { .. });
     let allow = job.floor_allowance.max(0.0);
     let so = job.stepover.max(0.05);
     let (mut mx0, mut my0, mut mx1, mut my1, cell) = map.extent();
-    let dx = SAMPLE_MM.max(cell);
+    let dx = if pointed { cell } else { SAMPLE_MM.max(cell) };
+    if let Some((ridge, best)) = cone_ridge(&job.tool, so) {
+        b.notes.push(t!("toolpath_gen.relief_cone_ridge", so = format!("{so:.2}"), ridge = format!("{ridge:.2}"), best = format!("{best:.2}")));
+    }
     // Only a part of the mesh (a surface of facets on a part): rows where the
     // cutter standing on the whole part touches that surface.
     let region: Option<Vec<[DVec3; 3]>> = job
@@ -208,15 +360,15 @@ pub(crate) fn finish(
     // (2026-12-16).
     let ground = rest.filter(|_| region.is_none()).map_or(floor, |hf| ground_beside(&map, hf, &frame, floor));
     let drop = |x: f64, y: f64| {
-        map.drop_cutter(x, y, r, rc).map(|z| z.max(if map.height(x, y).is_some() { floor } else { ground }) + allow)
+        map.drop_shape(x, y, &cutter).map(|z| z.max(if map.height(x, y).is_some() { floor } else { ground }) + allow)
     };
     // The tip on a row: with a region only where the cutter touches it, and
     // not rolling over its border to below it.
     let on_row = |x: f64, y: f64| match &region_map {
         None => drop(x, y),
         Some(m) => {
-            let z = map.drop_cutter(x, y, r, rc)?;
-            let on = m.drop_cutter(x, y, r, rc).is_some_and(|q| q >= z - TOUCH_MM);
+            let z = map.drop_shape(x, y, &cutter)?;
+            let on = m.drop_shape(x, y, &cutter).is_some_and(|q| q >= z - TOUCH_MM);
             (on && z >= floor - TOUCH_MM).then_some(z + allow)
         }
     };
@@ -246,6 +398,9 @@ pub(crate) fn finish(
                     }
                     let y = ys[base + k];
                     *row = (0..nxs).map(|i| on_row(x0 + i as f64 * dx, y)).collect();
+                    if pointed {
+                        lift_over_crests(row, |i| drop(x0 + i * dx, y));
+                    }
                 }
             });
         }
@@ -261,21 +416,35 @@ pub(crate) fn finish(
     // Highest material left under the cutter at a local point (the rest the
     // paths before left; without it the stock top).
     let stock_top = super::stock_overhang_local(job, &frame);
-    let material = |x: f64, y: f64| material_under(rest, &frame, stock_top, r, x, y);
     // Axial limit of the finishing: what the guard allows, at most Dc.
     let limit = LAYER_SHARE * job.stepdown.min(job.tool.diameter).max(0.05);
+    // A pointed tool in thin layers: its rows go down the flanks steeper than
+    // an entry into the material may, so never with more over the tip than
+    // the guard takes for none.
+    let point = std::cell::Cell::new(pointed.then_some(limit.min(POINT_LAYER_MM)));
+    let limit = if pointed { limit.min(LAYER_SHARE * crate::cam::engagement_guard::DEPTH_TOL_MM) } else { limit };
     // Per sample what stands above the tip on the row there and half way to
     // its neighbours (the steps between two samples included).
     let profile = crate::cam::heightfield::RemovalProfile::from_tool(&job.tool);
-    let strip = crate::cam::engagement_guard::strip_depth_mm(&job.tool);
+    let lim = Limits { profile, limit, strip: crate::cam::engagement_guard::strip_depth_mm(&job.tool) };
     let touches_in = |hf: Option<&crate::cam::heightfield::HeightField>, q: DVec3| match hf {
         Some(hf) => {
             let f = hf.world_tip_to_field(frame.world(q));
-            crate::cam::engagement_guard::touch_height(hf, f.x, f.y, r, profile).map_or(q.z, |t| q.z + t - f.z)
+            let t = crate::cam::engagement_guard::touch_height(hf, f.x, f.y, r, profile);
+            let t = if pointed { t.into_iter().chain(hf.sample_z(f.x, f.y)).reduce(f64::max) } else { t };
+            t.map_or(q.z, |t| q.z + t - f.z)
         }
         None => stock_top,
     };
     let touches = |q: DVec3| touches_in(rest, q);
+    // A pointed tool goes over it with its cone, not with its whole Ø.
+    let material = |x: f64, y: f64| {
+        if pointed && rest.is_some() {
+            touches(DVec3::new(x, y, stock_top))
+        } else {
+            material_under(rest, &frame, stock_top, r, x, y)
+        }
+    };
     let mut over: Vec<Vec<f64>> = match rest {
         Some(_) => rows.iter().map(|r| vec![0.0; r.len()]).collect(),
         None => rows.iter().map(|r| r.iter().map(|z| z.map_or(0.0, |z| stock_top - z)).collect()).collect(),
@@ -291,7 +460,7 @@ pub(crate) fn finish(
                     // Material above the tip at a local point.
                     let above = |x: f64, y: f64, z: f64| {
                         let f = hf.world_tip_to_field(frame.world(DVec3::new(x, y, z)));
-                        crate::cam::engagement_guard::deep_material(hf, f, r, profile, limit, strip)
+                        over_tip(hf, f, r, &lim)
                     };
                     for (k, o) in chunk.iter_mut().enumerate() {
                         if stopped() {
@@ -318,7 +487,7 @@ pub(crate) fn finish(
     }
     if job.rest_finish && rest.is_some() {
         for (row, over) in rows.iter_mut().zip(&over) {
-            keep_rest(row, over, dx);
+            keep_rest(row, over, dx, if pointed { POINT_PAD_MM } else { REST_PAD_MM });
         }
     }
     {
@@ -336,7 +505,7 @@ pub(crate) fn finish(
         touch[0] = touch[0].max(touches_in(now, piece[0]));
         // The legs end to end, each simplified on its own (a turn stays).
         let mut way: Vec<DVec3> = Vec::new();
-        for leg in row_legs(&zs, &mut touch, dx, limit, slope) {
+        for leg in row_legs(&zs, &mut touch, dx, limit, slope, if pointed { POINT_PAD_MM } else { LAYER_PAD_MM }, point.get()) {
             let pts: Vec<DVec3> = leg.iter().map(|&(i, z)| piece[i].truncate().extend(z)).collect();
             for q in simplify(&pts, SIMPLIFY_MM) {
                 if way.last().is_none_or(|w| w.distance(q) > 1e-9) {
@@ -407,64 +576,110 @@ pub(crate) fn finish(
         }
         *last = piece.last().copied();
     };
+    let begin = (b.points.len(), b.notes.len(), b.in_entry);
     let mut last: Option<DVec3> = None;
     let mut any = false;
-    for (k, row) in rows.iter().enumerate() {
-        let y = ys[k];
-        let forward = k % 2 == 0;
-        let order: Vec<usize> = if forward { (0..nxs).collect() } else { (0..nxs).rev().collect() };
-        // Pieces of the row with part under the cutter.
-        let mut pieces: Vec<(Vec<DVec3>, Vec<f64>)> = Vec::new();
-        let mut cur: (Vec<DVec3>, Vec<f64>) = Default::default();
-        for &i in &order {
-            match row[i] {
-                Some(z) => {
-                    cur.0.push(DVec3::new(x0 + i as f64 * dx, y, z));
-                    cur.1.push(z + over[k][i].max(0.0));
+    // A pointed tool first goes up the flanks through all that stands there.
+    // What the engagement guard refuses in that (the field shows more on a
+    // steep flank than the row's samples) is cut in thin layers instead.
+    loop {
+        for (k, row) in rows.iter().enumerate() {
+            let y = ys[k];
+            let forward = k % 2 == 0;
+            let order: Vec<usize> = if forward { (0..nxs).collect() } else { (0..nxs).rev().collect() };
+            // Pieces of the row with part under the cutter.
+            let mut pieces: Vec<(Vec<DVec3>, Vec<f64>)> = Vec::new();
+            let mut cur: (Vec<DVec3>, Vec<f64>) = Default::default();
+            for &i in &order {
+                match row[i] {
+                    Some(z) => {
+                        cur.0.push(DVec3::new(x0 + i as f64 * dx, y, z));
+                        cur.1.push(z + over[k][i].max(0.0));
+                    }
+                    None if !cur.0.is_empty() => pieces.push(std::mem::take(&mut cur)),
+                    None => {}
                 }
-                None if !cur.0.is_empty() => pieces.push(std::mem::take(&mut cur)),
-                None => {}
+            }
+            if !cur.0.is_empty() {
+                pieces.push(cur);
+            }
+            for (piece, touch) in pieces {
+                // A single place at the region's border (the row grazes a corner
+                // of a surface turned on the table) with more over it than the
+                // limit: no way to go down in layers there. The row gets a
+                // run-up on both sides, never below that place nor in the part.
+                let (piece, touch) = if region.is_some() && piece.len() == 1 && touch[0] - piece[0].z > limit {
+                    let at = piece[0];
+                    let n = (LAYER_PAD_MM / dx).ceil() as i32;
+                    let run: Vec<DVec3> = (-n..=n)
+                        .map(|i| {
+                            let x = at.x + i as f64 * dx;
+                            DVec3::new(x, at.y, if i == 0 { at.z } else { drop(x, at.y).map_or(at.z, |z| z.max(at.z)) })
+                        })
+                        .collect();
+                    let mut touch: Vec<f64> = run.iter().map(|q| touches(*q).max(q.z)).collect();
+                    // What stands between two samples counts for both.
+                    for i in 1..run.len() {
+                        let mid = run[i - 1].lerp(run[i], 0.5);
+                        let over = touches(mid) - mid.z;
+                        touch[i - 1] = touch[i - 1].max(run[i - 1].z + over);
+                        touch[i] = touch[i].max(run[i].z + over);
+                    }
+                    (run, touch)
+                } else {
+                    (piece, touch)
+                };
+                emit(b, &mut last, rest, piece, touch);
+                any = true;
             }
         }
-        if !cur.0.is_empty() {
-            pieces.push(cur);
-        }
-        for (piece, touch) in pieces {
-            // A single place at the region's border (the row grazes a corner
-            // of a surface turned on the table) with more over it than the
-            // limit: no way to go down in layers there. The row gets a
-            // run-up on both sides, never below that place nor in the part.
-            let (piece, touch) = if region.is_some() && piece.len() == 1 && touch[0] - piece[0].z > limit {
-                let at = piece[0];
-                let n = (LAYER_PAD_MM / dx).ceil() as i32;
-                let run: Vec<DVec3> = (-n..=n)
-                    .map(|i| {
-                        let x = at.x + i as f64 * dx;
-                        DVec3::new(x, at.y, if i == 0 { at.z } else { drop(x, at.y).map_or(at.z, |z| z.max(at.z)) })
-                    })
-                    .collect();
-                let mut touch: Vec<f64> = run.iter().map(|q| touches(*q).max(q.z)).collect();
-                // What stands between two samples counts for both.
-                for i in 1..run.len() {
-                    let mid = run[i - 1].lerp(run[i], 0.5);
-                    let over = touches(mid) - mid.z;
-                    touch[i - 1] = touch[i - 1].max(run[i - 1].z + over);
-                    touch[i] = touch[i].max(run[i].z + over);
-                }
-                (run, touch)
-            } else {
-                (piece, touch)
+        if let Some(hf) = rest.filter(|_| region.is_none()) {
+            // A cone beside the outline: its flank clears the relief's top.
+            let beside = match cutter {
+                Cutter::Cone { cone, .. } => cone.radius_at(top - (ground + allow), r),
+                Cutter::Round { .. } => r,
             };
-            emit(b, &mut last, rest, piece, touch);
-            any = true;
+            let round = Outline { map: &map, r, beside, stepover: so, dx, z: ground + allow, lim, rest_only: job.rest_finish };
+            any |= round.cut(b, &mut last, hf, &emit);
         }
-    }
-    if let Some(hf) = rest.filter(|_| region.is_none()) {
-        let round = Outline { map: &map, r, stepover: so, dx, z: ground + allow, limit, strip, profile, rest_only: job.rest_finish };
-        any |= round.cut(b, &mut last, hf, &emit);
+        let refused = |b: &PathBuilder| {
+            rest.is_some_and(|hf| {
+                let tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(0), "", b.points[begin.0..].to_vec());
+                let guard = crate::cam::engagement_guard::GuardParams {
+                    tool_radius: r,
+                    stepdown: job.stepdown,
+                    profile,
+                    tool_axis_world: frame.z,
+                    removal_step: hf.cell_size_xy().0.max(0.02),
+                    allow_plunge: false,
+                    max_ramp_tan: 0.0,
+                    helix_min_ratio: 0.0,
+                    helix_max_ratio: None,
+                    outside_clearance: job.entry.outside_clearance_mm(job.tool.diameter),
+                    thread_ring: None,
+                    row_depth: None,
+                    strip_depth: Some(lim.strip),
+                }
+                .with_tool_limits(&job.tool);
+                crate::cam::engagement_guard::check_toolpath_engagement(&tp, hf, &guard).is_some()
+            })
+        };
+        if any && point.get().is_some() && refused(b) {
+            point.set(None);
+            b.points.truncate(begin.0);
+            b.notes.truncate(begin.1);
+            b.in_entry = begin.2;
+            (last, any) = (None, false);
+            continue;
+        }
+        break;
     }
     if !any {
-        return Err(ToolpathGenError::EmptyPath);
+        return Err(if job.rest_finish && rest.is_some() {
+            ToolpathGenError::InvalidContour(t!("toolpath_gen.relief_no_rest", name = job.tool.name, min = format!("{REST_MIN_MM:.1}")))
+        } else {
+            ToolpathGenError::EmptyPath
+        });
     }
     if let Some(p) = last {
         b.rapid_local(DVec3::new(p.x, p.y, safe));
@@ -476,13 +691,13 @@ pub(crate) fn finish(
 struct Outline<'a> {
     map: &'a TopMap,
     r: f64,
+    /// Distance of the innermost loop from the outline.
+    beside: f64,
     stepover: f64,
     dx: f64,
     /// Tip height: the ground beside the relief.
     z: f64,
-    limit: f64,
-    strip: f64,
-    profile: crate::cam::heightfield::RemovalProfile,
+    lim: Limits,
     rest_only: bool,
 }
 
@@ -510,13 +725,13 @@ impl Outline<'_> {
             // What was cut so far is gone.
             let from = seen.max(1) - 1;
             let done = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(0), "", b.points[from..].to_vec());
-            hf.apply_toolpath_append_with_profile_ex(&done, 1.0, self.r, hf.cell_size_xy().0.max(0.02), self.profile, Some(frame.z));
+            hf.apply_toolpath_append_with_profile_ex(&done, 1.0, self.r, hf.cell_size_xy().0.max(0.02), self.lim.profile, Some(frame.z));
             seen = b.points.len();
             let above = |q: DVec3| {
                 let f = hf.world_tip_to_field(frame.world(q));
-                crate::cam::engagement_guard::deep_material(&hf, f, self.r, self.profile, self.limit, self.strip)
+                over_tip(&hf, f, self.r, &self.lim)
             };
-            let mut left = field.loops(self.r + k as f64 * width, self.dx);
+            let mut left = field.loops(self.beside + k as f64 * width, self.dx);
             while !left.is_empty() {
                 // The nearest loop, begun at its nearest point.
                 let p = last.map_or(left[0][0], |p| p.truncate());
@@ -534,18 +749,18 @@ impl Outline<'_> {
                     over[i - 1] = over[i - 1].max(m);
                     over[i] = over[i].max(m);
                 }
-                if over.iter().all(|o| *o <= REST_MIN_MM) || over.iter().map(|o| o / self.limit).sum::<f64>() > MAX_OUTLINE_SAMPLES {
+                if over.iter().all(|o| *o <= REST_MIN_MM) || over.iter().map(|o| o / self.lim.limit).sum::<f64>() > MAX_OUTLINE_SAMPLES {
                     continue;
                 }
                 let mut z: Vec<Option<f64>> = vec![Some(self.z); pts.len()];
                 if self.rest_only {
-                    keep_rest(&mut z, &over, self.dx);
+                    keep_rest(&mut z, &over, self.dx, REST_PAD_MM);
                 }
                 // A piece begins and ends over the stock: beside it there is
                 // nothing to cut, and no descent next to its edge.
                 let on_stock = |q: &DVec3| {
                     let f = hf.world_tip_to_field(frame.world(*q));
-                    crate::cam::engagement_guard::touch_height(&hf, f.x, f.y, self.r, self.profile).is_some()
+                    crate::cam::engagement_guard::touch_height(&hf, f.x, f.y, self.r, self.lim.profile).is_some()
                 };
                 let mut i = 0;
                 while i < pts.len() {
@@ -1024,7 +1239,7 @@ mod tests {
         let z: Vec<f64> = (0..=50).map(|i| if (20..=30).contains(&i) { -6.0 } else { 0.0 }).collect();
         let c0: Vec<f64> = z.iter().map(|z| if *z < -1.0 { 0.0 } else { 0.2 }).collect();
         let mut c = c0.clone();
-        let legs = row_legs(&z, &mut c, dx, 1.0, 0.24);
+        let legs = row_legs(&z, &mut c, dx, 1.0, 0.24, LAYER_PAD_MM, None);
         assert!(legs.len() > 6, "{}", legs.len());
         let mut left = c0;
         let mut at: Option<(usize, f64)> = None;
@@ -1043,7 +1258,7 @@ mod tests {
         assert_eq!(at.unwrap().0, 50);
         // Nothing deep: the plain row.
         let mut c: Vec<f64> = z.iter().enumerate().map(|(i, z)| if i == 0 { *z } else { z + 0.5 }).collect();
-        let legs = row_legs(&z, &mut c, dx, 1.0, 0.24);
+        let legs = row_legs(&z, &mut c, dx, 1.0, 0.24, LAYER_PAD_MM, None);
         assert_eq!(legs.len(), 1);
         assert_eq!(legs[0], z.iter().copied().enumerate().collect::<Vec<_>>());
     }
@@ -1064,13 +1279,46 @@ mod tests {
         assert_eq!(out[4], 0.9);
     }
 
+    /// 2026-12-27: a pointed tool takes a groove's rest going up its flanks,
+    /// down them only in thin layers — few legs, no steep way in.
+    #[test]
+    fn a_pointed_tool_takes_the_rest_going_up() {
+        let (dx, limit, slope, point) = (0.1, 0.09, 0.238, 0.5);
+        let z: Vec<f64> = (0..=60).map(|i| (i as f64 * dx - 3.0).abs()).collect();
+        let was: Vec<f64> = z.iter().enumerate().map(|(i, z)| z + if (20..=40).contains(&i) { 0.45 } else { 0.0 }).collect();
+        let mut c = was.clone();
+        let legs = row_legs(&z, &mut c, dx, limit, slope, POINT_PAD_MM, Some(point));
+        let thin = row_legs(&z, &mut was.clone(), dx, limit, slope, POINT_PAD_MM, None).len();
+        assert!(legs.len() < thin, "{} legs, {thin} in thin layers", legs.len());
+        eprintln!("{} legs, {thin} in thin layers", legs.len());
+        let mut left = was;
+        for leg in &legs {
+            let mut run: Option<(f64, usize)> = None;
+            let before = left.clone();
+            for w in leg.windows(2) {
+                let ((i, a), (k, b)) = (w[0], w[1]);
+                assert!(b >= z[k] - 1e-9 && before[k] - b <= point + 1e-9);
+                if b < a - 1e-9 {
+                    let (z0, s) = *run.get_or_insert((a, i));
+                    let d = before[k].min(z0) - b;
+                    assert!(d <= limit + 1e-9 || d <= 0.25 * dx * k.abs_diff(s) as f64, "{d} at {k}");
+                } else {
+                    run = None;
+                }
+            }
+            leg.iter().for_each(|&(k, h)| left[k] = left[k].min(h));
+        }
+        assert!(left.iter().zip(&z).all(|(l, z)| (l - z).abs() <= limit + 1e-9), "all taken");
+        assert!(left.iter().zip(&z).filter(|(l, z)| *l - *z > 1e-9).count() <= 4, "{left:?}");
+    }
+
     #[test]
     fn rest_rows_keep_only_what_stands() {
         let mut row = vec![Some(1.0); 20];
         row[11] = None;
         let mut over = vec![0.05; 20];
         over[10] = 0.3;
-        keep_rest(&mut row, &over, 0.4);
+        keep_rest(&mut row, &over, 0.4, REST_PAD_MM);
         let kept: Vec<usize> = (0..20).filter(|&i| row[i].is_some()).collect();
         assert_eq!(kept, [8, 9, 10, 12]);
     }
@@ -1080,6 +1328,49 @@ mod tests {
         let pts: Vec<DVec3> = (0..=10).map(|i| DVec3::new(i as f64, 0.0, if i <= 5 { 0.0 } else { (i - 5) as f64 })).collect();
         let s = simplify(&pts, 1e-6);
         assert_eq!(s, vec![pts[0], pts[5], pts[10]]);
+    }
+
+    /// 2026-12-27: a crest between two samples: a 20° point led straight from
+    /// one to the next would cut its top off.
+    #[test]
+    fn a_pointed_cutter_goes_over_a_crest_between_two_samples() {
+        let tip = |i: f64| Some(5.0 - (i - 2.5).abs() * 0.1 / 0.176);
+        let mut row: Vec<Option<f64>> = (0..6).map(|i| tip(i as f64)).collect();
+        lift_over_crests(&mut row, tip);
+        for k in 0..=50 {
+            let (i, t) = ((k / 10).min(4), k as f64 / 10.0 - (k / 10).min(4) as f64);
+            let z = row[i].unwrap() * (1.0 - t) + row[i + 1].unwrap() * t;
+            assert!(z >= tip(i as f64 + t).unwrap() - 1e-9, "{k}: {z}");
+        }
+        assert!((row[0].unwrap() - tip(0.0).unwrap()).abs() < 1e-9, "a straight flank stays");
+    }
+
+    /// 2026-12-27: which tools finish a relief, and how far apart a pointed
+    /// one's rows lie.
+    #[test]
+    fn a_pointed_tool_is_taken_by_its_cone() {
+        use crate::cam::tool::{CuttingToolSpec, ToolKind as K};
+        let tool = |kind, angle: Option<f64>, tip: f64, rc: f64, flute: f64| CuttingToolSpec {
+            kind,
+            tip_angle_deg: angle,
+            tip_diameter: tip,
+            corner_radius: rc,
+            flute_length: flute,
+            ..CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "T", 3.175)
+        };
+        let point = tool(K::ChamferMill, Some(20.0), 0.1, 0.0, 8.5);
+        let Ok(Cutter::Cone { r, cone }) = finishing_cutter(&point) else { panic!("a cone") };
+        assert!((r - 1.5875).abs() < 1e-9 && (cone.height_at(1.05) - 1.0 / 10.0_f64.to_radians().tan()).abs() < 1e-3);
+        assert_eq!(cone_stepover(&point), Some(0.11));
+        assert!(cone_ridge(&point, 0.79).is_some_and(|(h, so)| h > 1.5 && so == 0.11) && cone_ridge(&point, 0.11).is_none());
+        let taper = tool(K::TaperMill, Some(5.0), 0.0, 0.25, 15.0);
+        assert!(matches!(finishing_cutter(&taper), Ok(Cutter::Cone { .. })));
+        assert_eq!(cone_stepover(&taper), Some(0.3));
+        // Wider than its Ø above, no angle, no milling cutter.
+        assert!(finishing_cutter(&tool(K::TaperMill, Some(5.0), 0.0, 0.25, 40.0)).is_err());
+        assert!(finishing_cutter(&tool(K::ChamferMill, None, 0.1, 0.0, 8.5)).is_err());
+        assert!(finishing_cutter(&tool(K::Drill, Some(118.0), 0.0, 0.0, 20.0)).is_err());
+        assert_eq!(cone_stepover(&tool(K::BallMill, None, 0.0, 1.5, 10.0)), None);
     }
 
     /// A button (radius 10, 4 high) in a stock that ends at its rim: the ring
@@ -1125,12 +1416,11 @@ mod tests {
         let round = Outline {
             map: &map,
             r: 3.0,
+            beside: 3.0,
             stepover: 1.0,
             dx: 0.4,
             z: 0.0,
-            limit: 1.0,
-            strip: 12.0,
-            profile: RemovalProfile::BallNose,
+            lim: Limits { profile: RemovalProfile::BallNose, limit: 1.0, strip: 12.0 },
             rest_only: false,
         };
         assert!(round.cut(&mut b, &mut None, &hf, &emit));

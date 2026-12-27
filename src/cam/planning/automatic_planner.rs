@@ -1457,6 +1457,12 @@ pub fn apply_tool_defaults(op: &mut CamOperation, tool: &CuttingToolSpec) {
             .stepover
             .filter(|v| *v > 0.0)
             .unwrap_or((tool.diameter * 0.4).max(0.1));
+        // A pointed tool finishes with its tip: rows by that, not by its Ø.
+        if op.kind == OperationKind::ThreeDFinishing {
+            if let Some(so) = crate::cam::toolpath_gen::cone_stepover(tool) {
+                op.stepover = op.stepover.min(so);
+            }
+        }
     }
 }
 

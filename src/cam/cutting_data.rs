@@ -1024,6 +1024,16 @@ pub fn cut_warnings(
             ));
         }
     }
+    if op.kind == OperationKind::ThreeDFinishing {
+        if let Some((ridge, best)) = crate::cam::toolpath_gen::cone_ridge(tool, op.stepover) {
+            out.push(t!(
+                "toolpath_gen.relief_cone_ridge",
+                so = format!("{:.2}", op.stepover),
+                ridge = format!("{ridge:.2}"),
+                best = format!("{best:.2}")
+            ));
+        }
+    }
     out
 }
 

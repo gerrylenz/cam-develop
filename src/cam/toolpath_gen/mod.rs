@@ -21,6 +21,7 @@ pub mod profile_turning;
 pub mod rotary_mesh;
 mod strategies;
 mod relief;
+pub(crate) use relief::{cone_ridge, cone_stepover, finishing_cutter};
 mod relief_outline;
 
 pub(crate) use region::{

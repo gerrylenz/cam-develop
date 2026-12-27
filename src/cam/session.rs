@@ -268,14 +268,14 @@ struct FineGuardField {
 }
 
 /// Fine field of the stock over a 3D job's feature (`bounds`, a cutter of
-/// Ø `tool_d` and two mm beyond it), every accepted path replayed on it; `None` without
+/// `tool`'s Ø and two mm beyond it), every accepted path replayed on it; `None` without
 /// bounds or with paths from another tool axis. The shared field's cells (the
 /// stock over 64: 6 mm on a 400 mm relief) are wider than the cutters: a
 /// cell a pass ran beside stayed as it was (2026-12-14), and on a large part
 /// the rest a small cutter meets stayed hidden (2026-12-15).
 fn fine_guard_field(
     bounds: Option<Aabb>,
-    tool_d: f64,
+    tool: &crate::cam::tool::CuttingToolSpec,
     stock: &crate::cam::stock::StockBox,
     frame: &crate::cam::cut_frame::CutFrame,
     priors: &[(Toolpath, f64, RemovalProfile, DVec3)],
@@ -285,7 +285,7 @@ fn fine_guard_field(
     if !priors.iter().all(|(_, _, _, a)| a.dot(frame.z) > 1.0 - 1e-9) {
         return None;
     }
-    let m = tool_d + 2.0;
+    let m = tool.diameter + 2.0;
     let mut sub = stock.aabb;
     for k in 0..3 {
         if frame.z[k].abs() > 0.5 {
@@ -295,7 +295,9 @@ fn fine_guard_field(
         sub.max[k] = sub.max[k].min(fb.max[k] + m);
     }
     let extent = sub.size().max_element();
-    let cells = ((extent / fine_cell_mm(tool_d)).ceil() as usize).clamp(64, FINE_GUARD_MAX_CELLS);
+    // A pointed tool cuts with its tip: the finest cells.
+    let cuts = tool.engraving_cone().map_or(tool.diameter, |(tip_r, _)| 2.0 * tip_r);
+    let cells = ((extent / fine_cell_mm(cuts)).ceil() as usize).clamp(64, FINE_GUARD_MAX_CELLS);
     let step = (extent / cells as f64).max(0.02);
     let local = stock.window(sub);
     let mut fine = HeightField::from_stock_in_frame_cells(&local, cells, frame);
@@ -2799,7 +2801,7 @@ mod fine_guard_tests {
         let prior = |x: f64| (line(dvec3(x - 6.0, -10.0, 27.0), dvec3(x - 6.0, 110.0, 27.0)), 6.0, RemovalProfile::FlatEnd, DVec3::Z);
         // The finishing cutter runs `ae` into the step.
         let verdict = |ae: f64| {
-            let f = fine_guard_field(Some(bb), 3.0, &stock, &frame, &[prior(100.0)], &[]).unwrap();
+            let f = fine_guard_field(Some(bb), &crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "t", 3.0), &stock, &frame, &[prior(100.0)], &[]).unwrap();
             assert!(f.field.aabb.size().x / f.field.nx as f64 <= 0.3 + 1e-9, "{} cells", f.field.nx);
             let x = 100.0 - 1.5 + ae;
             let p = GuardParams {

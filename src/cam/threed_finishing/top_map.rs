@@ -34,6 +34,34 @@ pub fn profile_height(d: f64, r: f64, rc: f64) -> f64 {
     rc - (rc * rc - e * e).max(0.0).sqrt()
 }
 
+/// Shape of a cutter from its tip up, as it is dropped onto a [`TopMap`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cutter {
+    /// Flat bottom and a corner arc ([`profile_height`]): end mill (`rc` 0),
+    /// bull nose, ball (`rc` = `r`).
+    Round { r: f64, rc: f64 },
+    /// Cone from a flat tip up to the radius `r`, cylinder above: engraving
+    /// point, taper mill.
+    Cone { r: f64, cone: crate::cam::heightfield::ConeShape },
+}
+
+impl Cutter {
+    /// Its largest radius [mm].
+    pub fn radius(&self) -> f64 {
+        match self {
+            Self::Round { r, .. } | Self::Cone { r, .. } => *r,
+        }
+    }
+
+    /// Height of its surface above the tip at radial distance `d` ≤ radius.
+    pub fn height(&self, d: f64) -> f64 {
+        match self {
+            Self::Round { r, rc } => profile_height(d, *r, *rc),
+            Self::Cone { cone, .. } => cone.height_at(d),
+        }
+    }
+}
+
 /// Triangles of the B-Rep file per face, in its face order (world).
 pub fn brep_triangles(brep: &Path) -> Option<Vec<Vec<[DVec3; 3]>>> {
     crate::cad::calc_mesh::of_file(brep).ok().map(|m| m.triangles_by_face())
@@ -125,6 +153,12 @@ impl TopMap {
     /// the part at the local point (`x`, `y`); `None` where nothing of the
     /// part is under it. Each cell counts at its point nearest the axis.
     pub fn drop_cutter(&self, x: f64, y: f64, r: f64, rc: f64) -> Option<f64> {
+        self.drop_shape(x, y, &Cutter::Round { r, rc })
+    }
+
+    /// [`Self::drop_cutter`] for any [`Cutter`].
+    pub fn drop_shape(&self, x: f64, y: f64, cutter: &Cutter) -> Option<f64> {
+        let r = cutter.radius();
         crate::cam::cancel::check();
         let half_diag = self.cell * std::f64::consts::FRAC_1_SQRT_2;
         let reach = r + half_diag;
@@ -148,7 +182,7 @@ impl TopMap {
                 if d > r {
                     continue;
                 }
-                best = best.max(z - profile_height(d, r, rc));
+                best = best.max(z - cutter.height(d));
             }
         }
         best.is_finite().then_some(best)

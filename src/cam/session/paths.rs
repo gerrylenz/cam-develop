@@ -651,7 +651,7 @@ impl CamSession {
             let relief_fine = plan_stock
                 .as_ref()
                 .filter(|_| job.relief.is_some() && job.operation_kind != crate::cam::operations::OperationKind::WrappedVCarving)
-                .and_then(|st| fine_guard_field(job.feature.bounds, job.tool.diameter, st, &job_frame, &guard_priors, &mantles));
+                .and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles));
             let rest_arg = if use_rest {
                 relief_fine.as_ref().map(|f| &f.field).or(rest3d_field.as_ref()).or(rest_hf.as_ref())
             } else {
@@ -1025,7 +1025,7 @@ impl CamSession {
                         {
                             let stock = plan_stock.as_ref().unwrap();
                             let FineGuardField { field: fine, step, covers: sub } =
-                                fine_guard_field(job.feature.bounds, job.tool.diameter, stock, &job_frame, &guard_priors, &mantles)
+                                fine_guard_field(job.feature.bounds, &job.tool, stock, &job_frame, &guard_priors, &mantles)
                                     .expect("bounds and axis checked above");
                             let mut params = self.guard_params(job, drilling);
                             params.removal_step = step;

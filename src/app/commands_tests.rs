@@ -3234,6 +3234,28 @@ fn an_open_stl_relief_is_roughed_and_finished_on_its_mesh() {
 #[test]
 fn a_fine_relief_gets_a_rest_finishing() {
     use crate::cam::OperationKind as K;
+    let (_dir, mut s) = grooved_relief();
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let order = s.cam_engine.operation_order.clone();
+    let fin: Vec<_> = order.iter().filter_map(|id| s.cam_engine.operation(*id)).filter(|o| o.kind == K::ThreeDFinishing).collect();
+    let d: Vec<f64> = fin.iter().map(|o| s.cam.tools[&o.tool_id.unwrap()].diameter).collect();
+    assert_eq!((d.as_slice(), fin.iter().map(|o| o.rest_finish).collect::<Vec<_>>()), ([4.0, 2.0].as_slice(), vec![false, true]), "{}", s.status);
+    let path = |i: usize| s.cam.toolpaths.get(&fin[i].toolpath_id.unwrap_or_else(|| panic!("{}: {:?}", fin[i].name, fin[i].strategy_notes))).unwrap();
+    // The rest lies in the grooves: no cut on the flat half.
+    let x0 = path(0).points.iter().map(|p| p.position.x).fold(f64::INFINITY, f64::min);
+    let cut: Vec<f64> = path(1).points.iter().filter(|p| p.role == crate::cam::toolpath::MoveRole::Cut).map(|p| p.position.x - x0).collect();
+    assert!(!cut.is_empty() && cut.iter().all(|x| *x < 27.0), "{:?}", cut.iter().copied().reduce(f64::max));
+}
+
+/// Height of [`grooved_relief`]: grooves 6 mm apart on one half, flat on the
+/// other.
+fn grooved_height(x: f64) -> f64 {
+    if x < 24.0 { 5.0 + 0.8 * (x * std::f64::consts::TAU / 6.0).cos() } else { 5.8 }
+}
+
+/// A relief 60 × 30 with [`grooved_height`], planned with ball mills Ø8, Ø4
+/// and Ø2.
+fn grooved_relief() -> (tempfile::TempDir, AppState) {
     use glam::DVec3;
     let dir = tempfile::tempdir().unwrap();
     let stl = dir.path().join("rillen.stl");
@@ -3262,16 +3284,123 @@ fn a_fine_relief_gets_a_rest_finishing() {
     s.apply_import(doc, scene, None);
     commands::create_stock_from_spec(&mut s).unwrap();
     assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    (dir, s)
+}
+
+/// The rest finishing of [`grooved_relief`] with a pointed tool (accepted
+/// 2026-12-27): it gets a path, rows by its tip; nowhere does the cone reach
+/// into the relief, and it comes down into the grooves.
+fn a_pointed_rest_finishing(tool: crate::cam::tool::CuttingToolSpec) {
+    use crate::cam::toolpath::MoveRole;
+    let (_dir, mut s) = grooved_relief();
+    let id = s.cam_engine.operations.iter().find(|o| o.rest_finish).expect("a rest finishing").id;
+    s.cam.tools.insert(tool.id, tool.clone());
+    let (machine, material) = (s.cam.tool_library.machine.clone(), s.cam.library_material);
+    crate::cam::cutting_data::change_tool(s.cam_engine.operation_mut(id).unwrap(), &tool, &machine, material);
+    let so = s.cam_engine.operation(id).unwrap().stepover;
+    assert!(so <= 0.3 + 1e-9, "rows {so} apart");
     assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
-    let order = s.cam_engine.operation_order.clone();
-    let fin: Vec<_> = order.iter().filter_map(|id| s.cam_engine.operation(*id)).filter(|o| o.kind == K::ThreeDFinishing).collect();
-    let d: Vec<f64> = fin.iter().map(|o| s.cam.tools[&o.tool_id.unwrap()].diameter).collect();
-    assert_eq!((d.as_slice(), fin.iter().map(|o| o.rest_finish).collect::<Vec<_>>()), ([4.0, 2.0].as_slice(), vec![false, true]), "{}", s.status);
-    let path = |i: usize| s.cam.toolpaths.get(&fin[i].toolpath_id.unwrap_or_else(|| panic!("{}: {:?}", fin[i].name, fin[i].strategy_notes))).unwrap();
-    // The rest lies in the grooves: no cut on the flat half.
-    let x0 = path(0).points.iter().map(|p| p.position.x).fold(f64::INFINITY, f64::min);
-    let cut: Vec<f64> = path(1).points.iter().filter(|p| p.role == crate::cam::toolpath::MoveRole::Cut).map(|p| p.position.x - x0).collect();
-    assert!(!cut.is_empty() && cut.iter().all(|x| *x < 27.0), "{:?}", cut.iter().copied().reduce(f64::max));
+    let op = s.cam_engine.operation(id).unwrap();
+    assert_ne!(op.feasibility, crate::cam::FeasibilityStatus::Infeasible, "{:?}", op.strategy_notes);
+    let tp = op.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)).unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
+    let b = s.cam_engine.features.iter().find(|f| f.id == op.feature_id).unwrap().bounds.unwrap();
+    let (x0, z0) = (b.min.x, b.max.z - 5.8);
+    let cone = crate::cam::heightfield::RemovalProfile::from_tool(&tool).cone_shape().unwrap();
+    let r = 0.5 * tool.diameter;
+    let (mut worst, mut deepest, mut n) = (0.0_f64, f64::INFINITY, 0);
+    for w in tp.points.windows(2) {
+        let steps = (w[0].position.distance(w[1].position) / 0.05).ceil().clamp(1.0, 400.0) as usize;
+        for k in 0..=steps {
+            let q = w[0].position.lerp(w[1].position, k as f64 / steps as f64);
+            for i in -40..=40 {
+                let d = r * i as f64 / 40.0;
+                let x = q.x + d - x0;
+                if (0.0..=60.0).contains(&x) {
+                    worst = worst.max(z0 + grooved_height(x) - (q.z + cone.height_at(d.abs())));
+                }
+            }
+        }
+        if w[1].role == MoveRole::Cut {
+            n += 1;
+            deepest = deepest.min(w[1].position.z - z0);
+        }
+    }
+    eprintln!("{}: {n} cuts, {worst:.3} into the relief, down to {deepest:.3}", tool.name);
+    assert!(n > 100 && worst < 0.03, "{n} cuts, {worst} into the relief");
+    // As deep as its tip fits between the flanks, and a cell of the map.
+    assert!(deepest < grooved_height(3.0 + cone.tip_r) + 0.1, "only down to {deepest}");
+}
+
+/// 2026-12-27: a tool chosen by hand gets its path: the engraving point in
+/// the finishing of the whole relief too. The Auto-Plan takes ball mills.
+#[test]
+fn an_engraving_point_chosen_by_hand_finishes_the_whole_relief() {
+    use crate::cam::tool::{CuttingToolSpec, ToolKind};
+    let (_dir, mut s) = grooved_relief();
+    let fin: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing).map(|o| (o.id, o.rest_finish, s.cam.tools[&o.tool_id.unwrap()].kind)).collect();
+    assert!(fin.iter().all(|f| f.2 == ToolKind::BallMill), "{fin:?}");
+    let id = fin.iter().find(|f| !f.1).unwrap().0;
+    let tool = CuttingToolSpec {
+        kind: ToolKind::ChamferMill,
+        tip_angle_deg: Some(60.0),
+        tip_diameter: 0.2,
+        flute_length: 2.0,
+        ..CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "60°", 3.175)
+    };
+    s.cam.tools.insert(tool.id, tool.clone());
+    let (machine, material) = (s.cam.tool_library.machine.clone(), s.cam.library_material);
+    crate::cam::cutting_data::change_tool(s.cam_engine.operation_mut(id).unwrap(), &tool, &machine, material);
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let op = s.cam_engine.operation(id).unwrap();
+    assert!(op.toolpath_id.is_some(), "{:?}", op.strategy_notes);
+}
+
+#[test]
+fn an_engraving_point_finishes_a_relief() {
+    a_pointed_rest_finishing(crate::cam::tool::CuttingToolSpec {
+        kind: crate::cam::tool::ToolKind::ChamferMill,
+        tip_angle_deg: Some(20.0),
+        tip_diameter: 0.1,
+        flute_length: 8.5,
+        ..crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "20°", 3.175)
+    });
+}
+
+#[test]
+fn a_taper_mill_finishes_a_relief() {
+    a_pointed_rest_finishing(crate::cam::tool::CuttingToolSpec {
+        kind: crate::cam::tool::ToolKind::TaperMill,
+        tip_angle_deg: Some(5.0),
+        corner_radius: 0.25,
+        flute_length: 15.0,
+        ..crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "5° R0,25", 3.175)
+    });
+}
+
+/// 2026-12-27: a tool that does not suit the finishing says so, and a rest
+/// finishing without a rest too (both read „keine Punkte erzeugt“).
+#[test]
+fn a_relief_finishing_says_why_there_is_no_path() {
+    use crate::cam::tool::{CuttingToolSpec, ToolKind};
+    let (_dir, mut s) = grooved_relief();
+    let rest = s.cam_engine.operations.iter().find(|o| o.rest_finish).expect("a rest finishing").clone();
+    let notes = |s: &mut AppState| {
+        assert_eq!(run(s, "plan.toolpaths").0, Dispatch::Ran);
+        let o = s.cam_engine.operation(rest.id).unwrap();
+        assert!(o.toolpath_id.is_none(), "{:?}", o.strategy_notes);
+        o.strategy_notes.join("\n")
+    };
+    // A chamfer mill without an angle in the table.
+    let id = crate::scene::object_id::ToolId(9001);
+    s.cam.tools.insert(id, CuttingToolSpec { kind: ToolKind::ChamferMill, tip_angle_deg: None, ..CuttingToolSpec::end_mill(id, "Ohne Winkel", 3.0) });
+    s.cam_engine.operation_mut(rest.id).unwrap().tool_id = Some(id);
+    let n = notes(&mut s);
+    assert!(n.contains("Winkel der Spitze fehlt"), "{n}");
+    // The large ball once more finds nothing that the one before left.
+    let first = s.cam_engine.operations.iter().find(|o| o.kind == rest.kind && !o.rest_finish).unwrap().tool_id;
+    s.cam_engine.operation_mut(rest.id).unwrap().tool_id = first;
+    let n = notes(&mut s);
+    assert!(n.contains("Nichts mehr zu schlichten"), "{n}");
 }
 
 /// 2026-12-16: beside a relief that does not fill its box the finishing

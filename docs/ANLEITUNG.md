@@ -678,6 +678,13 @@ Gravierstichel stehen in der Werkzeugtabelle in einem eigenen Abschnitt
 nur einer Schneide zeigt das Programm von selbst dort; über den **Typ** im
 Editor stellst du es um. Zum Rechnen sind beide gleich: ein Kegel mit Spitze.
 
+Auf einem Relief kannst du Gravierstichel und Kegelfräser auch für das
+3D-Restschlichten wählen: Sie fahren dann nur dort, wo der Kugelfräser davor
+Material stehen ließ, mit ihrer echten Kegelform. Die Schrittweite stellt das
+Programm beim Werkzeugwechsel passend zur Spitze ein, zum Beispiel 0,11 mm bei
+20° und 0,1 mm Spitze. So feine Zeilen dauern lange. Der Auto-Plan nimmt zum
+Schlichten weiter nur Kugelfräser.
+
 Die Standardtabelle wird nur übernommen, solange deine Tabelle noch die
 eingebaute ist. Eine Tabelle, die du geändert hast, bleibt immer, wie sie ist.
 

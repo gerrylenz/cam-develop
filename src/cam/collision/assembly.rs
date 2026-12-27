@@ -48,7 +48,7 @@ impl SupportedCutterFamily {
 /// A taper mill of known angle whose cone stays within its Ø over the whole
 /// flutes: the cylinder of that Ø encloses it. (Some tables give the tip's Ø
 /// of a taper mill as its diameter: wider above, not enclosed.)
-fn taper_in_its_cylinder(tool: &CuttingToolSpec) -> bool {
+pub(crate) fn taper_in_its_cylinder(tool: &CuttingToolSpec) -> bool {
     tool.kind.normalize(tool.corner_radius) == ToolKind::TaperMill
         && tool.engraving_cone().is_some_and(|(tip_r, tan)| tip_r + tool.flute_length * tan <= 0.5 * tool.diameter + 0.01)
 }
