@@ -41,6 +41,25 @@ const SIMPLIFY_MM: f64 = 0.005;
 /// the outline closes along the seam itself.
 const BESIDE: f64 = 1e9;
 
+/// Depth a cell of lettering may differ from what its cutter leaves
+/// ([`Grooves::cut_share`]) [mm].
+const PLAIN_MM: f64 = 0.12;
+/// Share of a groove's cells that has to agree within [`PLAIN_MM`] (letters
+/// of a real bar: 0.94 and more; domes and bowls: 0.76 and less).
+const PLAIN_SHARE: f64 = 0.88;
+
+/// What a map shows of grooves.
+#[derive(Debug, Clone)]
+pub struct Reading {
+    /// Radius most of the part stands at [mm].
+    pub mantle: f64,
+    /// Those with radial walls and those with flanks apart.
+    pub grooves: Vec<Grooves>,
+    /// Stretches (u) with places off the mantle that are no lettering: a
+    /// chamfer at an end, specks, holes through the part.
+    pub others: Vec<(f64, f64)>,
+}
+
 /// Grooves of one kind of wall.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grooves {
@@ -59,22 +78,33 @@ pub struct Grooves {
     /// One of them goes all round: the rings span one turn from their seam,
     /// repeat every 2π and their edges along the seam are no walls.
     pub full_round: bool,
+    /// Least share, of all these grooves, of a groove's cells as deep as the cutter of their kind leaves them:
+    /// one flat floor, or flanks of one angle rising from the middle (down
+    /// to the common floor at most).
+    pub cut_share: f64,
+}
+
+impl Grooves {
+    /// Lettering a cutter leaves so, no relief sunk into the mantle.
+    pub fn plain(&self) -> bool {
+        self.cut_share >= PLAIN_SHARE
+    }
 }
 
 /// What the map shows of grooves: the mantle radius and the grooves,
 /// those with radial walls and those with flanks apart (each may be
-/// empty). `None`: no bar (no radius most of the part stands at).
-/// `mesh_step`: the spacing of the mesh the map was sampled from [mm]
-/// (0: unknown).
-pub fn grooves(map: &RadialMap, mesh_step: f64) -> Option<(f64, Vec<Grooves>)> {
+/// empty), and where else it lies off the mantle. `None`: no bar (no
+/// radius most of the part stands at). `mesh_step`: the spacing of the mesh
+/// the map was sampled from [mm] (0: unknown).
+pub fn read(map: &RadialMap, mesh_step: f64) -> Option<Reading> {
     let (u0, du, nu, nphi, rho) = map.cells();
     if nu < 3 || nphi < 3 {
         return None;
     }
     let raised = map.raised_by();
     let (mantle, noise) = mantle(rho)?;
-    let tol = MIN_DEPTH_MM.max(4.0 * noise);
-    let level = mantle - tol;
+    let tol_depth = MIN_DEPTH_MM.max(4.0 * noise);
+    let level = mantle - tol_depth;
     let idx = |i: usize, j: usize| i * nphi + j;
     // Groove cells, joined into grooves (round the seam too).
     let below = |k: usize| rho[k] > 0.0 && (rho[k] as f64) < level;
@@ -85,7 +115,7 @@ pub fn grooves(map: &RadialMap, mesh_step: f64) -> Option<(f64, Vec<Grooves>)> {
             continue;
         }
         let id = groups.len() as u32;
-        let mut g = Group { cells: 0, deep: f64::INFINITY, at_end: false, depths: Vec::new() };
+        let mut g = Group { cells: 0, deep: f64::INFINITY, at_end: false, depths: Vec::new(), rows: (start / nphi, start / nphi) };
         let mut stack = vec![start];
         comp[start] = id;
         while let Some(k) = stack.pop() {
@@ -93,6 +123,7 @@ pub fn grooves(map: &RadialMap, mesh_step: f64) -> Option<(f64, Vec<Grooves>)> {
             g.cells += 1;
             g.deep = g.deep.min(rho[k] as f64);
             g.depths.push(mantle - rho[k] as f64);
+            g.rows = (g.rows.0.min(i), g.rows.1.max(i));
             if i == 0 || i == nu - 1 {
                 g.at_end = true;
             }
@@ -123,6 +154,10 @@ pub fn grooves(map: &RadialMap, mesh_step: f64) -> Option<(f64, Vec<Grooves>)> {
             (floor as f64) < FLOOR_SHARE * g.depths.len() as f64
         })
         .collect();
+    let along = |a: usize, b: usize| (u0 + a as f64 * du, u0 + (b + 1) as f64 * du);
+    let mut others: Vec<(f64, f64)> = groups.iter().zip(&kept).filter(|(_, k)| !**k).map(|(g, _)| along(g.rows.0, g.rows.1)).collect();
+    // No part at all under a cell (the end rows may lie beyond the part).
+    others.extend((1..nu - 1).filter(|&i| rho[idx(i, 0)..idx(i + 1, 0)].iter().any(|r| *r <= 0.0)).map(|i| along(i, i)));
     let mut out = Vec::new();
     for want in [false, true] {
         let take = |c: u32| c != u32::MAX && kept[c as usize] && flanks[c as usize] == want;
@@ -158,9 +193,79 @@ pub fn grooves(map: &RadialMap, mesh_step: f64) -> Option<(f64, Vec<Grooves>)> {
         let ids: Vec<usize> = (0..groups.len()).filter(|&c| take(c as u32)).collect();
         let floor = ids.iter().map(|&c| groups[c].deep).fold(f64::INFINITY, f64::min) - raised;
         let flank_deg = if want { flank_angle(&ids, &groups, &comp, rho, mantle, (nu, nphi), (du, arc)) } else { None };
-        out.push(Grooves { rings, floor, flanks: want, count: ids.len(), flank_deg, full_round });
+        let slope = if want { flank_deg.map(|a| 1.0 / (0.5 * a).to_radians().tan()) } else { Some(f64::INFINITY) };
+        let deep = mantle - raised - floor;
+        let cut_share = slope.map_or(0.0, |k| share_as_cut(&take, &comp, rho, mantle, (nu, nphi), (du, arc), (k, tol_depth, deep), mesh_step));
+        out.push(Grooves { rings, floor, flanks: want, count: ids.len(), flank_deg, full_round, cut_share });
     }
-    Some((mantle - raised, out))
+    Some(Reading { mantle: mantle - raised, grooves: out, others })
+}
+
+/// Least share of a groove's cells, of the grooves taken, that are as deep
+/// as a cutter leaves them: from
+/// `edge` at the outline down with `slope` (depth per distance from the
+/// nearest place outside, infinite: a radial wall) to `deep` at most.
+#[allow(clippy::too_many_arguments)]
+fn share_as_cut(
+    take: &dyn Fn(u32) -> bool,
+    comp: &[u32],
+    rho: &[f32],
+    mantle: f64,
+    (nu, nphi): (usize, usize),
+    (du, arc): (f64, f64),
+    (slope, edge, deep): (f64, f64, f64),
+    mesh_step: f64,
+) -> f64 {
+    // Distance to the nearest cell outside, handed on from cell to cell
+    // with that cell's offset (rows, columns).
+    let mut near: HashMap<usize, (i32, i32)> = HashMap::new();
+    let len = |o: (i32, i32)| (o.0 as f64 * du).plane_len(o.1 as f64 * arc);
+    let around = [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)];
+    let step = |k: usize, d: (i32, i32)| {
+        let i = (k / nphi) as i32 + d.0;
+        let j = ((k % nphi) as i32 + d.1).rem_euclid(nphi as i32);
+        (i >= 0 && i < nu as i32).then(|| i as usize * nphi + j as usize)
+    };
+    let cells: Vec<usize> = (0..nu * nphi).filter(|&k| take(comp[k])).collect();
+    let mut queue = std::collections::VecDeque::new();
+    for &k in &cells {
+        let o = around.iter().filter(|d| step(k, **d).is_some_and(|n| !take(comp[n]))).min_by(|a, b| len(**a).total_cmp(&len(**b)));
+        if let Some(o) = o {
+            near.insert(k, *o);
+            queue.push_back(k);
+        }
+    }
+    while let Some(k) = queue.pop_front() {
+        let o = near[&k];
+        for d in around {
+            let Some(n) = step(k, d).filter(|n| take(comp[*n])) else { continue };
+            let to = (o.0 - d.0, o.1 - d.1);
+            if near.get(&n).is_none_or(|had| len(to) < len(*had) - 1e-9) {
+                near.insert(n, to);
+                queue.push_back(n);
+            }
+        }
+    }
+    // The outline runs about half a cell before the cell outside. A radial
+    // wall slopes over a cell and over a row of the mesh.
+    let half = 0.5 * du.max(arc);
+    let wall = 2.0 * du.max(arc) + mesh_step;
+    // Each groove by itself: a small relief among much lettering counts.
+    let mut of: HashMap<u32, (usize, usize)> = HashMap::new();
+    for k in &cells {
+        let s = near.get(k).map_or(f64::INFINITY, |o| len(*o));
+        let want = if slope.is_finite() {
+            (edge + slope * (s - half).max(0.0)).min(deep)
+        } else if s > wall {
+            deep
+        } else {
+            continue;
+        };
+        let (n, good) = of.entry(comp[*k]).or_default();
+        *n += 1;
+        *good += usize::from((mantle - rho[*k] as f64 - want).abs() <= PLAIN_MM);
+    }
+    of.values().map(|(n, good)| *good as f64 / *n as f64).fold(1.0, f64::min)
 }
 
 struct Group {
@@ -168,6 +273,8 @@ struct Group {
     deep: f64,
     at_end: bool,
     depths: Vec<f64>,
+    /// First and last row (along u).
+    rows: (usize, usize),
 }
 
 /// The radius most cells stand at and the spread of the cells there.
@@ -450,6 +557,34 @@ mod tests {
     use super::*;
     use crate::cam::wrap::WrapAxis;
     use glam::DVec3;
+
+    fn grooves(map: &RadialMap, mesh_step: f64) -> Option<(f64, Vec<Grooves>)> {
+        read(map, mesh_step).map(|r| (r.mantle, r.grooves))
+    }
+
+    /// 2026-12-27: letters are what their cutter leaves, a dome sunk into
+    /// the mantle and one standing in a flat recess are not; a chamfer at
+    /// the end is no lettering.
+    #[test]
+    fn a_relief_sunk_into_the_mantle_is_no_plain_lettering() {
+        let letters = |x: f64, s: f64| {
+            let flat = (5.0..=15.0).contains(&x) && (-5.0..=5.0).contains(&s);
+            // Its ends as the V-bit leaves them.
+            let v = (1.0 - (((x - 27.0).abs() - 4.0).max(0.0).powi(2) + (s - 10.0).powi(2)).sqrt()).max(0.0);
+            if flat { 1.0 } else { v }
+        };
+        let of = |d: &dyn Fn(f64, f64) -> f64| read(&RadialMap::from_triangles(&bar(40.0, d), &axis(), 0.1).unwrap(), 0.1).unwrap();
+        let r = of(&letters);
+        assert!(r.grooves.len() == 2 && r.grooves.iter().all(|g| g.plain()), "{:?}", r.grooves);
+        assert!(r.others.is_empty(), "{:?}", r.others);
+        let from = |x: f64, s: f64| ((x - 20.0).powi(2) + s * s).sqrt();
+        let bowl = of(&|x, s| (1.5 * (1.0 - (from(x, s) / 8.0).powi(2))).max(0.0));
+        assert!(bowl.grooves.len() == 1 && !bowl.grooves[0].plain(), "{:?}", bowl.grooves);
+        let dome = of(&|x, s| if from(x, s) < 8.0 { 1.5 - (1.0 - (from(x, s) / 5.0).powi(2)).max(0.0) } else { 0.0 });
+        assert!(dome.grooves.len() == 1 && !dome.grooves[0].plain(), "{:?}", dome.grooves);
+        let end = of(&|x, s| letters(x, s).max(x - 39.0));
+        assert!(end.grooves.iter().all(|g| g.plain()) && end.others.len() == 1 && end.others[0].0 > 38.5, "{:?}", end.others);
+    }
 
     fn area(r: &[(f64, f64)], scale: f64) -> f64 {
         let n = r.len();

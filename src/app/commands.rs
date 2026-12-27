@@ -1449,7 +1449,11 @@ fn auto_plan_take(
     let order = s.cam_engine.operation_order.clone();
     let mut msg = s.cam_engine.apply_auto_plan(done);
     let turned = turned_for_auto_plan(s);
-    if round_mesh_for_auto_plan(s) {
+    // Nothing over the mantle and only lettering in it: no Rundum 3D, the
+    // lettering's own operations cut all there is (looked at below).
+    let round_mesh = round_mesh_for_auto_plan(s);
+    let lettering_only = round_mesh && crate::app::part_pose::only_lettering_to_cut(s);
+    if round_mesh && !lettering_only {
         msg = match crate::app::part_pose::plan_round_mesh(s, tools) {
             Ok(m) => format!("{msg} · {m}"),
             Err(e) => format!("{msg} · {}: {e}", crate::cam::OperationKind::RotaryMesh.label()),
@@ -1463,6 +1467,20 @@ fn auto_plan_take(
     }
     if let Some(m) = plan_wrapped_features(s, tools, turned.as_ref(), parts) {
         msg = format!("{msg} · {m}");
+    }
+    if lettering_only {
+        let eng = &s.cam_engine;
+        let planned = |f: &crate::cam::feature::CamFeature| eng.operations.iter().any(|o| o.enabled && o.feature_id == f.id);
+        if eng.features.iter().filter(|f| f.kind == crate::cam::FeatureKind::Wrapped).all(planned) {
+            s.cam_engine.drop_round_mesh();
+            msg = format!("{msg} · {}", t!("round_mesh.only_lettering"));
+        } else {
+            // Lettering without an operation: Rundum 3D as ever.
+            msg = match crate::app::part_pose::plan_round_mesh(s, tools) {
+                Ok(m) => format!("{msg} · {m}"),
+                Err(e) => format!("{msg} · {}: {e}", crate::cam::OperationKind::RotaryMesh.label()),
+            };
+        }
     }
     apply_formula_cuts_to_new(s, &before);
     // One part planned: from the first change on the others start from other

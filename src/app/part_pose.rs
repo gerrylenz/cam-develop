@@ -669,6 +669,55 @@ fn relief_marked_face(state: &AppState, body: &crate::cad::geometry::CadBody) ->
 /// those read before. Returns their names; `None` without a relief clamped
 /// on the axis or without lettering.
 pub fn relief_lettering(state: &mut AppState) -> Option<String> {
+    let (axis, body_id, face, map, step) = relief_map(state)?;
+    let read = crate::cam::relief_grooves::read(&map, step)?;
+    let mut features = Vec::new();
+    for g in read.grooves {
+        features.push(lettering_feature(&axis, read.mantle, &g, body_id, face));
+    }
+    let names: Vec<String> = features.iter().map(|f| f.name.clone()).collect();
+    state.cam_engine.replace_relief_lettering(body_id, features);
+    (!names.is_empty()).then(|| names.join(" · "))
+}
+
+/// All the relief bar on the rotary axis needs is its lettering
+/// (2026-12-27): no stock stands over its mantle, and off the mantle it has
+/// nothing beside the lettering its wrapped features stand for. Then
+/// Rundum 3D would only run over a finished mantle. In doubt `false`.
+pub fn only_lettering_to_cut(state: &AppState) -> bool {
+    /// More than this over or under the mantle is something to cut [mm].
+    const MORE_MM: f64 = 0.1;
+    let (Some(stock), Some(body)) = (state.cam.stock.as_ref(), state.document.as_ref().and_then(|d| d.bodies.first())) else {
+        return false;
+    };
+    let eng = &state.cam_engine;
+    let features: Vec<_> = eng.features.iter().filter(|f| f.kind == crate::cam::FeatureKind::Wrapped && f.body_id == body.id).collect();
+    let no_stock_over = |f: &crate::cam::feature::CamFeature| {
+        eng.wrap_job(f, Some(stock)).is_ok_and(|j| j.stock_radius > 0.0 && j.stock_radius <= j.geom.outer_radius + MORE_MM)
+    };
+    if features.is_empty() || !features.iter().all(|f| f.enabled && no_stock_over(f)) {
+        return false;
+    }
+    let (Ok(part), Some((_, _, _, map, step))) = (round_mesh_part(state), relief_map(state)) else {
+        return false;
+    };
+    let Some(read) = crate::cam::relief_grooves::read(&map, step) else { return false };
+    let same = |g: &crate::cam::relief_grooves::Grooves| {
+        features.iter().filter_map(|f| f.wrap.as_ref()).any(|w| {
+            w.flanks == g.flanks
+                && w.rings.len() == g.rings.len()
+                && (w.floor_radius - g.floor).abs() < 1e-2
+                && (w.outer_radius - read.mantle).abs() < 1e-2
+        })
+    };
+    part.radii.1 <= read.mantle + MORE_MM
+        && read.grooves.iter().all(|g| g.plain() && same(g))
+        && !read.others.iter().any(|o| o.1 > part.band.0 && o.0 < part.band.1)
+}
+
+/// The radial map of the relief clamped on the rotary axis: the axis, its
+/// body and marked face, the map and the mesh's spacing [mm].
+fn relief_map(state: &AppState) -> Option<(crate::cam::wrap::WrapAxis, crate::scene::object_id::BodyId, FaceId, crate::cam::rotary_mesh::RadialMap, f64)> {
     state.cam.rotary_mount?;
     let axis = rotary_axis(state).ok()?;
     let doc = state.document.as_ref()?;
@@ -689,15 +738,7 @@ pub fn relief_lettering(state: &mut AppState) -> Option<String> {
     let mut edges: Vec<f64> = tris.iter().map(|t| (t[0] - t[1]).length().max((t[1] - t[2]).length()).max((t[2] - t[0]).length())).collect();
     let mid = edges.len() / 2;
     let step = if edges.is_empty() { 0.0 } else { *edges.select_nth_unstable_by(mid, f64::total_cmp).1 };
-    let (outer, grooves) = crate::cam::relief_grooves::grooves(&map, step)?;
-    let body_id = body.id;
-    let mut features = Vec::new();
-    for g in grooves {
-        features.push(lettering_feature(&axis, outer, &g, body_id, face));
-    }
-    let names: Vec<String> = features.iter().map(|f| f.name.clone()).collect();
-    state.cam_engine.replace_relief_lettering(body_id, features);
-    (!names.is_empty()).then(|| names.join(" · "))
+    Some((axis, body.id, face, map, step))
 }
 
 /// A wrapped feature of the grooves `g` in a mantle of radius `outer`.

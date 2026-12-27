@@ -5486,8 +5486,6 @@ fn mesh_bar_mounted() -> (AppState, tempfile::TempDir) {
 /// [`mesh_bar_mounted`] of a bar `len` long, radius `r(x, θ)`, `ns` facets
 /// round and `nx` rows.
 fn mesh_bar_mounted_with(len: f64, ns: usize, nx: usize, r: impl Fn(f64, f64) -> f64) -> (AppState, tempfile::TempDir) {
-    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
-    use crate::cam::stock_spec::{StockForm, StockSpec};
     use std::f64::consts::TAU;
     let dir = tempfile::tempdir().unwrap();
     let stl = dir.path().join("stab.stl");
@@ -5509,8 +5507,16 @@ fn mesh_bar_mounted_with(len: f64, ns: usize, nx: usize, r: impl Fn(f64, f64) ->
         raw.push([c1, at(i, nx - 1), at(i + 1, nx - 1)]);
     }
     crate::cad::relief::write_binary_stl(&stl, &crate::cad::stl::weld(&raw)).unwrap();
-    let step = crate::cad::relief::step_path(&stl, crate::cad::stl::StlUnit::Mm);
-    crate::cad::relief::stl_to_relief(&stl, &step, crate::cad::stl::StlUnit::Mm).unwrap();
+    mesh_bar_mounted_from(&stl, dir)
+}
+
+/// The bar along X in the file `stl` (in `dir`) loaded and clamped on the
+/// rotary axis, round stock 2 mm over it.
+fn mesh_bar_mounted_from(stl: &Path, dir: tempfile::TempDir) -> (AppState, tempfile::TempDir) {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    let step = crate::cad::relief::step_path(stl, crate::cad::stl::StlUnit::Mm);
+    crate::cad::relief::stl_to_relief(stl, &step, crate::cad::stl::StlUnit::Mm).unwrap();
     let chuck = RotaryChuck { axis_height: 50.0, axis_cross: 0.0, face_pos: -395.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
     let mut s = load_with(&step, None, |s| {
         let lib = &mut s.cam.tool_library;
@@ -5607,6 +5613,91 @@ fn a_mesh_bar_without_stock_over_it_is_only_finished() {
     use crate::cam::operations::RoughFinish;
     let ops: Vec<RoughFinish> = s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::OperationKind::RotaryMesh).map(|o| o.rough_finish).collect();
     assert_eq!(ops, vec![RoughFinish::Finish], "{}", s.status);
+}
+
+/// A 90° point (tip Ø0.1) in the tool table.
+fn add_v_point(s: &mut AppState) {
+    use crate::cam::tool::ToolKind;
+    let lib = &mut s.cam.tool_library;
+    let mut t = lib.tools.iter().find(|t| t.kind == ToolKind::EndMill).expect("end mill").clone();
+    (t.number, t.name, t.kind, t.diameter) = (90, "V-Fräser 90°".into(), ToolKind::ChamferMill, 6.0);
+    (t.tip_angle_deg, t.tip_diameter, t.corner_radius, t.flute_length, t.overall_length) = (90.0, 0.1, 0.0, 4.0, 40.0);
+    lib.tools.push(t);
+}
+
+/// 2026-12-27 (reported: Rundum 3D on a bar whose stock is no thicker): with
+/// only lettering in the mantle the auto plan leaves it out and takes out the
+/// one planned before; with stock over it, a recess that is no lettering or
+/// lettering without a tool it stays; asked for, it is always planned.
+#[test]
+fn auto_plan_leaves_rundum_3d_out_where_only_lettering_is_cut() {
+    use crate::cam::OperationKind as K;
+    let r0 = 15.0;
+    let bar = |chamfer: bool, bowl: bool| {
+        mesh_bar_mounted_with(60.0, 1000, 301, move |x, th| {
+            let sv = ((th + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI) * r0;
+            let v = (1.0 - (((x - 40.0).abs() - 4.0).max(0.0).powi(2) + (sv - 12.0).powi(2)).sqrt()).max(0.0);
+            // At both ends: one of them is in the chuck.
+            let end = if chamfer { (x - 59.0).max(1.0 - x).max(0.0) } else { 0.0 };
+            let d2 = ((x - 25.0).powi(2) + sv * sv) / 36.0;
+            r0 - v.max(end).max(if bowl { 1.5 * (1.0 - d2).max(0.0) } else { 0.0 })
+        })
+    };
+    let stock = |s: &mut AppState, over: f64| {
+        s.stock_spec.radial = over;
+        crate::app::commands::create_stock_from_spec(s).unwrap();
+    };
+    let plan = |s: &mut AppState| -> (usize, usize) {
+        run_commands(s, &["plan.auto"]);
+        let n = |k: K| s.cam_engine.operations.iter().filter(|o| o.kind == k).count();
+        (n(K::RotaryMesh), n(K::WrappedVCarving))
+    };
+    let (mut s, _dir) = bar(false, false);
+    add_v_point(&mut s);
+    let (round, v) = plan(&mut s);
+    assert!(round > 0 && v == 1, "stock over it: {}", s.status);
+    stock(&mut s, 0.0);
+    assert_eq!(plan(&mut s), (0, 1), "{}", s.status);
+    assert!(!s.cam_engine.features.iter().any(|f| f.kind == crate::cam::FeatureKind::RoundMesh));
+    let said: &str = t!("round_mesh.only_lettering").as_ref();
+    assert!(s.status.contains(said), "{}", s.status);
+    run_commands(&mut s, &["plan.toolpaths"]);
+    assert!(s.cam_engine.operations.iter().all(|o| o.toolpath_id.is_some()), "{}", s.status);
+    run_commands(&mut s, &["strat.round_mesh"]);
+    assert!(s.cam_engine.operations.iter().any(|o| o.kind == K::RotaryMesh), "asked for: {}", s.status);
+    // No pointed tool: nothing cuts the lettering, Rundum 3D goes over it.
+    s.cam.tool_library.tools.retain(|t| matches!(t.kind, crate::cam::tool::ToolKind::EndMill | crate::cam::tool::ToolKind::BallMill));
+    assert_eq!(plan(&mut s), (1, 0), "no tool: {}", s.status);
+    for (chamfer, bowl) in [(true, false), (false, true)] {
+        let (mut s, _dir) = bar(chamfer, bowl);
+        add_v_point(&mut s);
+        stock(&mut s, 0.0);
+        assert_eq!(plan(&mut s).0, 1, "chamfer {chamfer}, bowl {bowl}: {}", s.status);
+    }
+}
+
+/// 2026-12-27: the reported bar itself (`rundstab_berlin.stl`, 144 letters
+/// 1 mm deep): stock of its own diameter, only the lettering is planned.
+#[test]
+fn auto_plan_of_the_lettered_bar_without_stock_over_it() {
+    use crate::cam::OperationKind as K;
+    let dir = tempfile::tempdir().unwrap();
+    let stl = dir.path().join("stab.stl");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/stl/rundstab_berlin.stl"), &stl).unwrap();
+    let (mut s, _dir) = mesh_bar_mounted_from(&stl, dir);
+    add_v_point(&mut s);
+    for (over, round) in [(2.0, true), (0.0, false)] {
+        s.stock_spec.radial = over;
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        let t = std::time::Instant::now();
+        let only = crate::app::part_pose::only_lettering_to_cut(&s);
+        eprintln!("over {over}: only lettering {only} in {:?}", t.elapsed());
+        run_commands(&mut s, &["plan.auto"]);
+        let kinds: Vec<K> = s.cam_engine.operations.iter().map(|o| o.kind).collect();
+        eprintln!("{kinds:?} · {}", s.status);
+        assert_eq!(kinds.contains(&K::RotaryMesh), round, "over {over}: {kinds:?} · {}", s.status);
+        assert!(kinds.contains(&K::WrappedVCarving), "over {over}: {kinds:?} · {}", s.status);
+    }
 }
 
 /// 2026-12-21 (reported: a red bar with a band along its middle): a round bar

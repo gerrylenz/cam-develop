@@ -53,6 +53,10 @@ This page lists every limitation the code shows.
     part's diameter), finishing with the largest ball mill up to 10 % of the
     part's diameter, otherwise the smallest; without a ball mill there is
     roughing only
+  - the auto plan leaves it out when at most 0.1 mm of stock stands over the
+    mantle and all recesses belong to recognised lettering that has its own
+    operation. With a chamfer at the free end, a sunk relief or lettering
+    without a suitable tool it is planned as usual
   - finishing does not know the material the roughing left: where the
     roughing stayed higher by the jaws than the finishing, the ball mill
     takes the rest in one go

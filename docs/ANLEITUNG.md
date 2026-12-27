@@ -1055,8 +1055,9 @@ Drei Dinge fallen auf:
 
 **Eine Operation ändern:** Doppelklicke die Operation im Browser. Das
 Operationsfenster öffnet sich. Dort änderst du zum Beispiel das Werkzeug,
-den Vorschub, die Zustellung oder das Aufmaß. Klicke danach auf
-**Anwenden**.
+den Vorschub, die Zustellung oder das Aufmaß. Klicke danach auf **OK**: Das
+übernimmt die Änderungen und schließt das Fenster. **Anwenden** übernimmt sie
+auch, lässt das Fenster aber offen.
 
 **Mehrere Teile auf dem Tisch:** Auto-Plan plant alle zusammen.
 
@@ -1361,6 +1362,9 @@ Klicke im Reiter PLANEN auf **Auto-Plan**. Der Plan legt zwei Operationen an:
 
 - **Rundum 3D** fräst den Stab rundum auf seine Form. Das Teil dreht sich.
   Der Fräser steht radial und fährt die Form in Ebenen ab.
+  Ist das Rohteil nicht dicker als das Teil (**Aufmaß Radius** 0) und liegt
+  unter dem Mantel nur die Schrift, lässt der Auto-Plan Rundum 3D weg. Die
+  Statuszeile sagt das. Über die Kachel **Rundum 3D** legst du es trotzdem an.
 - **V-Carving abgewickelt** fräst die Schrift. Die Spitze des Fasenfräsers
   steht radial. Die Tiefe folgt der Breite der Buchstaben.
 
@@ -1401,7 +1405,7 @@ die Bahn dann. Nimm deshalb einen kleineren Fasenfräser:
 
 1. Doppelklicke im Browser die Operation **V-Carving abgewickelt**.
 2. Wähle im Bereich **Werkzeug** den „Fasenfräser D4 90 Grad Z3 VHM“.
-3. Klicke auf **Werkzeugwerte übernehmen** und dann auf **Anwenden**.
+3. Klicke auf **Werkzeugwerte übernehmen** und dann auf **OK**.
 
 ### Schritt 7: Bahnen berechnen
 
@@ -1509,7 +1513,7 @@ Zeilenabstand aus dem Material des Rohteils und dem Fräser aus:
    **Durchgänge**.
 3. Wähle unter **Oberfläche** die Stufe **Grob**, **Gut** oder **Fein**. Fährst
    du mit der Maus über eine Stufe, siehst du ihre Werte.
-4. Klicke auf **Anwenden** und dann auf **Bahnen**.
+4. Klicke auf **OK** und dann auf **Bahnen**.
 
 Auf einem Relief legt die Stufe auch die Zeilen so, dass sie die meisten
 Schrägen hinauf und hinunter laufen. Wechselst du später Fräser oder Material,
@@ -1533,7 +1537,7 @@ liegen, werden die Rillen gröber. Dann hilft eine andere Richtung:
    **Gleichmäßiger Abstand auch an Flanken**. Zeilen kommen dann nur dort
    dazwischen, wo sie auf der Fläche zu weit auseinander liegen. Das geht nur
    mit einem Kugelfräser.
-6. Klicke auf **Anwenden** und dann auf **Bahnen**.
+6. Klicke auf **OK** und dann auf **Bahnen**.
 7. Vergleiche die Oberfläche: in der Simulation mit dem Auge oder in Zahlen
    mit Schritt 6.
 

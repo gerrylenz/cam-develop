@@ -2412,6 +2412,18 @@ impl CamEngine {
         Ok(msg)
     }
 
+    /// Take out Rundum 3D: its feature and operations.
+    pub fn drop_round_mesh(&mut self) {
+        let old: Vec<FeatureId> = self.features.iter().filter(|f| f.kind == FeatureKind::RoundMesh).map(|f| f.id).collect();
+        let gone: Vec<OperationId> = self.operations.iter().filter(|o| old.contains(&o.feature_id)).map(|o| o.id).collect();
+        self.operations.retain(|o| !gone.contains(&o.id));
+        for s in &mut self.setups {
+            s.operation_ids.retain(|id| !gone.contains(id));
+        }
+        self.features.retain(|f| !old.contains(&f.id));
+        self.recompute_order();
+    }
+
     /// Rundum 3D: one feature for the part all round about `axis` (u from
     /// `axis.point`), the tool allowed over `band`, the part between the
     /// `radii` there; roughing and finishing planned on it. Such features
@@ -2428,14 +2440,7 @@ impl CamEngine {
         body: crate::scene::object_id::BodyId,
         face: FaceId,
     ) -> Result<String, String> {
-        let old: Vec<FeatureId> = self.features.iter().filter(|f| f.kind == FeatureKind::RoundMesh).map(|f| f.id).collect();
-        let gone: Vec<OperationId> = self.operations.iter().filter(|o| old.contains(&o.feature_id)).map(|o| o.id).collect();
-        self.operations.retain(|o| !gone.contains(&o.id));
-        for s in &mut self.setups {
-            s.operation_ids.retain(|id| !gone.contains(id));
-        }
-        self.features.retain(|f| !old.contains(&f.id));
-        self.recompute_order();
+        self.drop_round_mesh();
         let tau = std::f64::consts::TAU;
         let (lo, hi) = radii;
         let geom = crate::cam::feature::WrapGeom {

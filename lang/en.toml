@@ -3507,6 +3507,7 @@ wrong_feature = "All-round 3D only on a part on the rotary axis (all round) — 
 no_stretch = "All-round 3D: the stretch along the rotary axis is missing"
 
 [round_mesh]
+only_lettering = "All-round 3D left out: no stock over the mantle, and all recesses belong to the lettering, which has an operation of its own"
 no_stock_over = "{name}: no stock over the part — finishing only, no roughing"
 name = "All round Ø{d} × {length}"
 no_mesh = "All-round 3D: there are no triangles of the part (STL mesh or meshed CAD model)"

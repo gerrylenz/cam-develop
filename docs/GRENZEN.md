@@ -52,6 +52,10 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - Schruppen mit Schaft- oder Torusfräser bis Ø16 (höchstens 40 % des
     Teildurchmessers), Schlichten mit dem größten Kugelfräser bis 10 % des
     Teildurchmessers, sonst dem kleinsten; ohne Kugelfräser nur Schruppen
+  - der Auto-Plan lässt es weg, wenn höchstens 0,1 mm Rohmaterial über dem
+    Mantel steht und alle Vertiefungen zu einer erkannten Schrift mit eigener
+    Operation gehören. Eine Fase am freien Ende, ein versenktes Relief oder
+    eine Schrift ohne passendes Werkzeug: dann plant er es wie sonst
   - das Schlichten kennt das Restmaterial des Schruppens nicht: wo das
     Schruppen vor den Backen höher blieb als das Schlichten, nimmt der
     Kugelfräser den Rest in einem Zug

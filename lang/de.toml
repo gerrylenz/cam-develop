@@ -3507,6 +3507,7 @@ wrong_feature = "Rundum 3D nur an einem Teil auf der Drehachse (Rundum) — Feat
 no_stretch = "Rundum 3D: Bereich entlang der Drehachse fehlt"
 
 [round_mesh]
+only_lettering = "Rundum 3D weggelassen: kein Rohmaterial über dem Mantel, und alle Vertiefungen gehören zur Schrift, die eine eigene Operation hat"
 no_stock_over = "{name}: kein Rohmaterial über dem Teil — nur Schlichten, kein Schruppen"
 name = "Rundum Ø{d} × {length}"
 no_mesh = "Rundum 3D: vom Teil liegen keine Dreiecke vor (STL-Netz oder vernetztes CAD-Modell)"
