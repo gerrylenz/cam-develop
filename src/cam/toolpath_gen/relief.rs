@@ -355,31 +355,107 @@ fn settle(z: &mut [Option<f64>], exact: impl Fn(f64) -> Option<f64>) {
     }
 }
 
-/// A way whose samples lie `dx` apart, where it goes up or down a wall between
-/// two of them: straight on it would cut into the wall. There every
-/// [`WALL_STEP_MM`] a point, each as high as `exact` has it beside it too;
-/// nowhere lower than the way was.
-fn up_walls(way: Vec<DVec3>, dx: f64, exact: impl Fn(f64, f64) -> Option<f64>) -> Vec<DVec3> {
+/// The way from one sample to the next, `dx` further at most, where a wall
+/// stands between the two: straight on it would cut into the wall. Every
+/// [`WALL_STEP_MM`] a point, each as high as `tip` has it beside it too;
+/// nowhere lower than the straight way. `None`: no wall there.
+fn over_wall(a: DVec3, c: DVec3, dx: f64, tip: &impl Fn(f64, f64) -> Option<f64>) -> Option<Vec<DVec3>> {
+    let long = (c - a).truncate().length();
+    // (A longer stretch is straight in all its samples.)
+    if (c.z - a.z).abs() <= CREST_MM || long <= WALL_STEP_MM || long >= 1.01 * dx {
+        return None;
+    }
+    let n = (long / WALL_STEP_MM).ceil() as usize;
+    let at = |s: usize| a.lerp(c, s as f64 / n as f64);
+    let tip: Vec<f64> = (0..=n).map(at).map(|q| tip(q.x, q.y).unwrap_or(q.z)).collect();
+    if !(1..n).any(|s| tip[s] > at(s).z + SIMPLIFY_MM) {
+        return None;
+    }
+    let high = |s: usize| at(s).z.max(tip[s - 1]).max(tip[s]).max(tip[s + 1]);
+    let mut steps = vec![a];
+    steps.extend((1..n).map(|s| at(s).truncate().extend(high(s))));
+    steps.push(c);
+    Some(steps)
+}
+
+/// A way whose samples lie `dx` apart, beside the walls ([`over_wall`]).
+fn up_walls(way: Vec<DVec3>, dx: f64, tip: impl Fn(f64, f64) -> Option<f64>) -> Vec<DVec3> {
     let mut out = vec![way[0]];
     for w in way.windows(2) {
-        let (a, c) = (w[0], w[1]);
-        let long = (c - a).truncate().length();
-        // (A longer stretch is straight in all its samples.)
-        if (c.z - a.z).abs() > CREST_MM && long > WALL_STEP_MM && long < 1.01 * dx {
-            let n = (long / WALL_STEP_MM).ceil() as usize;
-            let at = |s: usize| a.lerp(c, s as f64 / n as f64);
-            let tip: Vec<f64> = (0..=n).map(at).map(|q| exact(q.x, q.y).unwrap_or(q.z)).collect();
-            if (1..n).any(|s| tip[s] > at(s).z + SIMPLIFY_MM) {
-                let high = |s: usize| at(s).z.max(tip[s - 1]).max(tip[s]).max(tip[s + 1]);
-                let mut steps = vec![a];
-                steps.extend((1..n).map(|s| at(s).truncate().extend(high(s))));
-                steps.push(c);
-                out.extend(simplify(&steps, SIMPLIFY_MM).into_iter().skip(1));
-                continue;
-            }
+        match over_wall(w[0], w[1], dx, &tip) {
+            Some(steps) => out.extend(simplify(&steps, SIMPLIFY_MM).into_iter().skip(1)),
+            None => out.push(w[1]),
         }
-        out.push(c);
     }
+    out
+}
+
+/// A piece of a row between two walls.
+#[derive(Default)]
+struct Part {
+    pts: Vec<DVec3>,
+    /// Where the tip touches the material at each of them.
+    touch: Vec<f64>,
+    /// From its first point back up the wall behind it.
+    behind: Vec<DVec3>,
+    /// From its last point on up the wall before it.
+    before: Vec<DVec3>,
+}
+
+/// Beside a wall it comes down a piece begins at most this many samples off.
+const WALL_OFF: usize = 4;
+
+/// Parts a piece of a row at its walls ([`over_wall`]), so that each is cut
+/// from its foot up. Where the row comes down one and something still stands
+/// there (`over`: above a tip point) the cutter would plunge into it: the next
+/// part begins where at most `limit` stands, entered like any row, and first
+/// goes back up the wall. Where it goes up one the layers of [`row_legs`]
+/// close by end before it.
+fn part_at_walls(pts: &[DVec3], touch: &[f64], dx: f64, limit: f64, tip: impl Fn(f64, f64) -> Option<f64>, over: impl Fn(DVec3) -> f64) -> Vec<Part> {
+    let n = pts.len();
+    let wall = |i: usize, up: bool| {
+        let (a, c) = (*pts.get(i - 1)?, *pts.get(i)?);
+        if (c.z > a.z) == up { over_wall(a, c, dx, &tip) } else { None }
+    };
+    let near = 2 * (LAYER_PAD_MM / dx).ceil() as usize;
+    let mut out = Vec::new();
+    let mut part = Part { pts: vec![pts[0]], touch: vec![touch[0]], ..Default::default() };
+    let mut i = 1;
+    while i < n {
+        let up = pts[i].z > pts[i - 1].z;
+        let layers = || (i.saturating_sub(near)..n.min(i + near)).any(|k| touch[k] - pts[k].z > limit);
+        let Some(mut steps) = wall(i, up).filter(|_| if up { layers() } else { over(pts[i]) > START_LEFT_MM }) else {
+            part.pts.push(pts[i]);
+            part.touch.push(touch[i]);
+            i += 1;
+            continue;
+        };
+        // All of the wall, a rounded cutter comes over its edge by degrees.
+        while let Some(more) = wall(i + 1, up) {
+            steps.extend(more.into_iter().skip(1));
+            i += 1;
+        }
+        let mut next = Part::default();
+        if up {
+            part.before = steps.split_off(1);
+        } else {
+            // Not beyond the next wall.
+            let end = (i + 1..n.min(i + 1 + WALL_OFF)).find(|&k| (pts[k].z - pts[k - 1].z).abs() > dx).unwrap_or(n.min(i + 1 + WALL_OFF));
+            let stands: Vec<f64> = (i..end).map(|k| over(pts[k])).collect();
+            let least = || (0..stands.len()).min_by(|p, q| stands[*p].total_cmp(&stands[*q])).unwrap_or(0);
+            let off = stands.iter().position(|o| *o <= limit).unwrap_or_else(least);
+            steps.extend(&pts[i + 1..=i + off]);
+            steps.pop();
+            steps.reverse();
+            next.behind = steps;
+            i += off;
+        }
+        out.push(std::mem::replace(&mut part, next));
+        part.pts.push(pts[i]);
+        part.touch.push(touch[i]);
+        i += 1;
+    }
+    out.push(part);
     out
 }
 
@@ -819,10 +895,14 @@ fn finish_rows(
             over.iter_mut().flatten().for_each(|o| *o = 0.0);
         }
     }
+    // How low the cutter goes at a place: a ball by the triangles, others by
+    // the map.
+    let tip_at = |x: f64, y: f64| if ball.is_some() { exact(x, y) } else { drop(x, y) };
     // A piece (its tip points, and where the tip touches the material there)
     // with the way onto it; `now`: the material as it is.
-    let emit = |b: &mut PathBuilder, last: &mut Option<DVec3>, now: Option<&crate::cam::heightfield::HeightField>, piece: Vec<DVec3>, mut touch: Vec<f64>| {
-        let piece = steady_descents(piece);
+    let emit_part = |b: &mut PathBuilder, last: &mut Option<DVec3>, now: Option<&crate::cam::heightfield::HeightField>, part: Part| {
+        let Part { pts, mut touch, behind, before } = part;
+        let piece = steady_descents(pts);
         let zs: Vec<f64> = piece.iter().map(|p| p.z).collect();
         // The points of an inner edge lie closer together here and there: the
         // way down counts by the shortest step.
@@ -839,7 +919,16 @@ fn finish_rows(
                 }
             }
         }
-        let piece = if ball.is_some() { up_walls(way, dx, |x, y| exact(x, y)) } else { way };
+        // Down at its first point: back up the wall behind it and down again.
+        if let Some(k) = way.iter().position(|q| q.distance(piece[0]) < 1e-6).filter(|_| !behind.is_empty()) {
+            let there = simplify(&[&[piece[0]], &behind[..]].concat(), SIMPLIFY_MM);
+            let back: Vec<DVec3> = there.iter().rev().skip(1).copied().collect();
+            way.splice(k + 1..k + 1, there.into_iter().skip(1).chain(back));
+        }
+        if !before.is_empty() {
+            way.extend(simplify(&before, SIMPLIFY_MM));
+        }
+        let piece = if pointed { way } else { up_walls(way, dx, tip_at) };
         let start = piece[0];
         // Short step on the part to the next row where nothing is left to
         // cut, neither at its end (it would step down into the allowance
@@ -900,6 +989,16 @@ fn finish_rows(
             b.push_local_role(*q, MotionType::Feed, MoveRole::Cut);
         }
         *last = piece.last().copied();
+    };
+    let emit = |b: &mut PathBuilder, last: &mut Option<DVec3>, now: Option<&crate::cam::heightfield::HeightField>, piece: Vec<DVec3>, touch: Vec<f64>| {
+        // (A ball gets down beside a wall as it is; a pointed tool's samples
+        // lie close enough.)
+        if pointed || ball.is_some() || job.pencil {
+            return emit_part(b, last, now, Part { pts: piece, touch, ..Default::default() });
+        }
+        for part in part_at_walls(&piece, &touch, dx, limit, tip_at, |q| touches_in(now, q) - q.z) {
+            emit_part(b, last, now, part);
+        }
     };
     // What stands above the tip on an inner edge, there and half way to the
     // next point, for layers of `limit`.
@@ -964,7 +1063,10 @@ fn finish_rows(
                 // of a surface turned on the table) with more over it than the
                 // limit: no way to go down in layers there. The row gets a
                 // run-up on both sides, never below that place nor in the part.
-                let (piece, touch) = if region.is_some() && piece.len() == 1 && touch[0] - piece[0].z > limit {
+                // On a relief a flat cutter needs one at its corner too (rows
+                // at an angle): it has no way to ramp down there.
+                let most = if region.is_some() { limit } else if ball.is_none() && !pointed { START_LEFT_MM } else { f64::INFINITY };
+                let (piece, touch) = if piece.len() == 1 && touch[0] - piece[0].z > most {
                     let at = piece[0];
                     let n = (LAYER_PAD_MM / dx).ceil() as i32;
                     let run: Vec<DVec3> = (-n..=n)

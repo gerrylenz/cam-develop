@@ -3325,8 +3325,9 @@ fn a_ball_finishes_a_relief_down_to_the_mesh() {
 }
 
 /// A relief of 40 × 50 with a ridge along X, its flanks at 60°, planned by the
-/// auto plan. `wall`: it runs into an upright wall that stands higher.
-fn ridge_relief(wall: bool) -> (tempfile::TempDir, AppState) {
+/// auto plan. `share` of its height of 8; `wall`: it runs into an upright wall
+/// up to there.
+fn ridge_relief(share: f64, wall: Option<f64>) -> (tempfile::TempDir, AppState) {
     use glam::DVec3;
     let dir = tempfile::tempdir().unwrap();
     let stl = dir.path().join("grat.stl");
@@ -3338,16 +3339,16 @@ fn ridge_relief(wall: bool) -> (tempfile::TempDir, AppState) {
     let h = |y: f64| {
         let d = y.abs() - 3.0;
         let z = if d <= 0.0 { 8.0 } else if d <= reach { 8.0 - round(d) } else if d <= reach + wide { 8.0 - rise - (d - reach) * slope.tan() } else if d <= 2.0 * reach + wide { round(2.0 * reach + wide - d) } else { 0.0 };
-        2.0 + z
+        2.0 + share * z
     };
     let mut raw = Vec::new();
-    let end = if wall { 30.13 } else { 40.0 };
+    let end = if wall.is_some() { 30.13 } else { 40.0 };
     for j in -125..125 {
         let p = |x: f64, j: i32| DVec3::new(x, 0.2 * j as f64, h(0.2 * j as f64));
-        let up = |x: f64, j: i32| DVec3::new(x, 0.2 * j as f64, 12.0);
         let mut face = |a: DVec3, b: DVec3, c: DVec3, d: DVec3| raw.extend([[a, b, c], [a, c, d]]);
         face(p(0.0, j), p(end, j), p(end, j + 1), p(0.0, j + 1));
-        if wall {
+        if let Some(top) = wall {
+            let up = |x: f64, j: i32| DVec3::new(x, 0.2 * j as f64, top);
             face(p(end, j), up(end, j), up(end, j + 1), p(end, j + 1));
             face(up(end, j), up(40.0, j), up(40.0, j + 1), up(end, j + 1));
         }
@@ -3369,7 +3370,7 @@ fn ridge_relief(wall: bool) -> (tempfile::TempDir, AppState) {
 /// leave are as low as on level ground.
 #[test]
 fn rows_lie_evenly_on_a_reliefs_flanks() {
-    let (_dir, mut s) = ridge_relief(false);
+    let (_dir, mut s) = ridge_relief(1.0, None);
     let id = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
     let mut seen = Vec::new();
     for even in [false, true] {
@@ -3397,7 +3398,7 @@ fn rows_lie_evenly_on_a_reliefs_flanks() {
 /// them too. Now no place of the path lies in the mesh.
 #[test]
 fn rows_go_up_a_wall_beside_it() {
-    let (_dir, mut s) = ridge_relief(true);
+    let (_dir, mut s) = ridge_relief(1.0, Some(12.0));
     let id = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
     let body = &s.document.as_ref().unwrap().bodies[0];
     let m = s.scene.objects.iter().find(|o| o.cad_body_id == Some(body.id)).and_then(|o| s.scene.world_matrix(o.id)).unwrap();
@@ -3423,6 +3424,107 @@ fn rows_go_up_a_wall_beside_it() {
         eprintln!("even {even}: lowest {low:.4}");
         assert!(low > -1e-3, "even {even}: {low}");
     }
+}
+
+/// 2026-12-27: the same with any cutter: how far it reaches into the wall, by
+/// its own shape. An end mill cut 0.06 mm into it, or had no path at all (down
+/// the wall into what the roughing left, or with rows at an angle).
+fn into_the_wall(tool: crate::cam::tool::CuttingToolSpec, angle: f64, share: f64, top: f64) {
+    let (_dir, mut s) = ridge_relief(share, Some(top));
+    let id = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
+    let r = 0.5 * tool.diameter;
+    let cutter = match crate::cam::heightfield::RemovalProfile::from_tool(&tool).cone_shape() {
+        Some(cone) => crate::cam::threed_finishing::top_map::Cutter::Cone { r, cone },
+        None => crate::cam::threed_finishing::top_map::Cutter::Round { r, rc: tool.corner_radius },
+    };
+    s.cam.tools.insert(tool.id, tool.clone());
+    let (machine, material) = (s.cam.tool_library.machine.clone(), s.cam.library_material);
+    let op = s.cam_engine.operation_mut(id).unwrap();
+    crate::cam::cutting_data::change_tool(op, &tool, &machine, material);
+    op.stepover = 1.5;
+    op.rows.angle_deg = angle;
+    assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+    let body = &s.document.as_ref().unwrap().bodies[0];
+    let m = s.scene.objects.iter().find(|o| o.cad_body_id == Some(body.id)).and_then(|o| s.scene.world_matrix(o.id)).unwrap();
+    let world = body.relief.as_ref().unwrap().world_triangles(m);
+    let top = world.iter().flatten().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+    let wall = world.iter().flatten().filter(|p| p.z > top - 1e-3).map(|p| p.x).fold(f64::INFINITY, f64::min);
+    let o = s.cam_engine.operation(id).unwrap();
+    let t = o.toolpath_id.unwrap_or_else(|| panic!("{:?}", o.strategy_notes));
+    // Largest radius of the cutter that stands below the wall's top.
+    let wide = |h: f64| (0..=400).map(|k| cutter.radius() * k as f64 / 400.0).filter(|d| cutter.height(*d) < h - 1e-3).fold(0.0, f64::max);
+    let (mut deep, mut near, mut at) = (f64::NEG_INFINITY, 0, glam::DVec3::ZERO);
+    for w in s.cam.toolpaths[&t].points.windows(2) {
+        let n = (w[0].position.distance(w[1].position) / 0.02).ceil().max(1.0) as usize;
+        for k in 0..=n {
+            let p = w[0].position.lerp(w[1].position, k as f64 / n as f64);
+            if p.x < wall && p.z < top && p.y.abs() < 25.0 {
+                let d = p.x + wide(top - p.z) - wall;
+                near += usize::from(d > -0.3);
+                if d > deep {
+                    (deep, at) = (d, p);
+                }
+            }
+        }
+    }
+    eprintln!("WALL {} Ø{} at {angle}°: {deep:.4} mm into the wall at {at:.3} (wall {wall:.3}, top {top:.3}), {near} near it", tool.name, tool.diameter);
+    assert!(near > 100 && deep < 0.006, "{}: {deep}", tool.name);
+}
+
+#[test]
+fn a_ball_goes_up_a_wall_beside_it() {
+    let tool = crate::cam::tool::CuttingToolSpec {
+        kind: crate::cam::tool::ToolKind::BallMill,
+        corner_radius: 3.0,
+        ..crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "K6", 6.0)
+    };
+    into_the_wall(tool, 45.0, 1.0, 12.0);
+}
+
+#[test]
+fn an_end_mill_goes_up_a_wall_beside_it() {
+    let tool = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "E6", 6.0);
+    into_the_wall(tool, 0.0, 0.25, 5.0);
+}
+
+#[test]
+fn an_end_mill_goes_up_a_wall_in_rows_at_an_angle() {
+    let tool = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "E6", 6.0);
+    into_the_wall(tool, 45.0, 0.0, 3.0);
+}
+
+#[test]
+fn a_bull_nose_goes_up_a_wall_beside_it() {
+    let tool = crate::cam::tool::CuttingToolSpec {
+        kind: crate::cam::tool::ToolKind::BullNose,
+        corner_radius: 1.0,
+        ..crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "R1", 6.0)
+    };
+    into_the_wall(tool, 0.0, 0.25, 5.0);
+}
+
+#[test]
+fn an_engraving_point_goes_up_a_wall_beside_it() {
+    let tool = crate::cam::tool::CuttingToolSpec {
+        kind: crate::cam::tool::ToolKind::ChamferMill,
+        tip_angle_deg: Some(20.0),
+        tip_diameter: 0.1,
+        flute_length: 8.5,
+        ..crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "20°", 3.175)
+    };
+    into_the_wall(tool, 45.0, 0.0, 3.0);
+}
+
+#[test]
+fn a_taper_mill_goes_up_a_wall_beside_it() {
+    let tool = crate::cam::tool::CuttingToolSpec {
+        kind: crate::cam::tool::ToolKind::TaperMill,
+        tip_angle_deg: Some(5.0),
+        corner_radius: 0.25,
+        flute_length: 15.0,
+        ..crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "5° R0,25", 3.175)
+    };
+    into_the_wall(tool, 0.0, 1.0, 12.0);
 }
 
 /// 2026-12-16: a relief finer than the large balls is finished with a

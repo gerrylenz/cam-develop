@@ -215,6 +215,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - auf Reliefs und STEP-Flächen kommt ein Kugelfräser bis auf wenige
     Hundertstel an das Modell heran; neben steilen Wänden steht die Bahn 0,03
     bis 0,1 mm höher, ebenso mit Schaft- und Torusfräser oder Stichel
+  - Schaft- und Torusfräser schlichten ein Relief mit steilen Flanken oft
+    nicht: Die Prüfung verwirft die Bahn, weil sie dort zu steil ins Material
+    ginge. Dafür ist der Kugelfräser da
   - Zeilenrichtung: ein anderer Winkel als 0° oder der Durchgang quer dazu
     fährt an einer STEP-Fläche Zeilen statt Z-Ebenen; der Auto-Plan lässt die
     Zeilen immer entlang X laufen. Der Abstand der Zeilen gilt von oben

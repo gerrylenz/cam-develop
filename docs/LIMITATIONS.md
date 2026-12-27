@@ -212,6 +212,9 @@ This page lists every limitation the code shows.
     hundredths of a millimetre; beside steep walls the path stays 0.03 to
     0.1 mm higher, and so it does with end mills, bull nose mills and
     engraving points
+  - end mills and bull nose mills often do not finish a relief with steep
+    flanks: the check refuses the path because it would go into the material
+    too steeply there. Use a ball end mill for that
   - direction of the rows: an angle other than 0° or the pass across them runs
     rows instead of Z levels on a STEP surface; the auto plan always runs the
     rows along X. The stepover counts as seen from above, on steep flanks of
