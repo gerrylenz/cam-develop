@@ -115,7 +115,7 @@ pub fn entry_options(kind: OperationKind, tool: Option<&CuttingToolSpec>) -> Vec
             t!("operations.entry.thread"),
             t!("operations.entry.thread_detail"),
         ),
-        K::Engraving | K::VCarving | K::WrappedVCarving => one(
+        K::Engraving | K::VCarving | K::WrappedVCarving | K::WrappedEngraving => one(
             t!("operations.entry.engrave"),
             t!("operations.entry.engrave_detail"),
         ),

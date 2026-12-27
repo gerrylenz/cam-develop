@@ -1072,12 +1072,13 @@ impl CamEngine {
                 }
                 created += 1;
             }
-        } else if matches!(strategy, OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::WrappedVCarving) {
+        } else if matches!(strategy, OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::WrappedVCarving | OperationKind::WrappedEngraving) {
             // Abwickeln: about the machine's rotary axis, with the largest
             // end mill that gets through every stroke of the outline and
             // reaches the depth (none does: the smallest with a path);
             // V-Carving abgewickelt: the pointed tool the flat V-Carving
-            // would take (full depth, engraving point, finer tip).
+            // would take (full depth, engraving point, finer tip); Gravieren
+            // abgewickelt: that one too, else the widest mill in its strokes.
             let setup = self.selected_setup;
             let up = self.wcs.frame(crate::cam::wcs::WcsSlot::G54).orientation * DVec3::Z;
             for &fid in features {
@@ -1115,7 +1116,9 @@ impl CamEngine {
                     OperationKind::Wrapping => *fits.entry(t.diameter.to_bits()).or_insert_with(|| crate::cam::wrap::wrap_fit(&job, 0.5 * t.diameter)),
                     _ => WrapFit::All,
                 };
-                let tool = if strategy == OperationKind::WrappedVCarving {
+                let engrave = strategy == OperationKind::WrappedEngraving;
+                let along = |t: &CuttingToolSpec| feat.wrap.as_ref().and_then(|g| crate::cam::engraving_tool::wrapped_depth(t, g).ok());
+                let tool = if strategy == OperationKind::WrappedVCarving || engrave {
                     // Flanks read from a mesh: the angle nearest to theirs
                     // (the V cut as it is) among those reaching the depth.
                     let flank = feat.wrap.as_ref().and_then(|g| g.flank_deg);
@@ -1128,11 +1131,20 @@ impl CamEngine {
                         .iter()
                         .filter_map(|t| crate::cam::engraving_tool::vcarve_rank(t, depth).map(|r| (t, r)))
                         .filter(|(t, _)| t.reach_depth() + 1e-6 >= crate::cam::engraving_tool::vcarve_depth(t, depth).unwrap_or(0.0))
+                        .filter(|(t, _)| !engrave || along(t).is_some())
                         .map(|(t, r)| (t, held(t), full(t), off(t), r))
                         .max_by(|(a, ha, fa, oa, ra), (b, hb, fb, ob, rb)| {
                             ha.cmp(hb).then(fa.cmp(fb)).then(ob.total_cmp(oa)).then(ra.total_cmp(rb)).then(b.id.0.cmp(&a.id.0))
                         })
                         .map(|(t, h, ..)| (t, h))
+                        .or_else(|| {
+                            let mill = |t: &&CuttingToolSpec| matches!(t.kind.normalize(t.corner_radius), crate::cam::tool::ToolKind::EndMill | crate::cam::tool::ToolKind::BallMill);
+                            tools
+                                .iter()
+                                .filter(|t| engrave && mill(t) && along(t).is_some_and(|d| t.reach_depth() + 1e-6 >= d))
+                                .map(|t| (t, held(t)))
+                                .max_by(|(a, ha), (b, hb)| ha.cmp(hb).then(a.diameter.total_cmp(&b.diameter)).then(b.id.0.cmp(&a.id.0)))
+                        })
                 } else {
                     tools
                         .iter()
@@ -1150,7 +1162,7 @@ impl CamEngine {
                         .map(|(t, h, _)| (t, h))
                 };
                 let Some((tool, held)) = tool else {
-                    let why = if strategy == OperationKind::WrappedVCarving {
+                    let why = if strategy == OperationKind::WrappedVCarving || engrave {
                         Refusal {
                             brief: Some(t!("wrap.no_vcarve_tool_brief").into()),
                             ..Refusal::new(&feat.name, t!("wrap.no_vcarve_tool")).advise(t!("wrap.add_vcarve_tool"))
@@ -1165,11 +1177,13 @@ impl CamEngine {
                 };
                 let tid = tool.id;
                 let tight = (!held).then(|| t!("wrap.holder_tight", tool = tool.name));
+                let even = along(tool).filter(|_| engrave);
                 let partly = (fit(tool) == WrapFit::Part).then(|| t!("wrap.partly", d = format!("{:.1}", tool.diameter)));
                 let oid = self.add_operation(fid, strategy, Some(tid), setup);
                 // The spindle axis: the rotary axis turns each point under it.
                 if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
                     op.approach = up.normalize();
+                    op.depth = even.unwrap_or(op.depth);
                     op.strategy_notes.extend(tight);
                     op.strategy_notes.extend(partly);
                 }
@@ -2491,7 +2505,7 @@ impl CamEngine {
             }
             if matches!(
                 op.kind,
-                OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::ProfileTurning | OperationKind::RotaryMesh | OperationKind::WrappedVCarving
+                OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::ProfileTurning | OperationKind::RotaryMesh | OperationKind::WrappedVCarving | OperationKind::WrappedEngraving
             ) {
                 job.wrap = self.wrap_job(feature, stock).ok();
             }

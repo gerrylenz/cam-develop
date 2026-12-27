@@ -1611,6 +1611,10 @@ short = "Wrapping"
 label = "Wrapped V-carving: lettering in a shaft's mantle with an engraving point/V-bit, 4-axis simultaneous — the point stands radial, the depth follows the width, the V flanks stay"
 short = "Wrap V"
 
+[cmd."strat.wrap_engrave"]
+label = "Wrapped engraving: once along the centre line of lettering in a shaft's mantle, 4-axis simultaneous — the tool stands radial, the depth is fixed (less only where the stroke is narrower than the cut), nothing is cleared"
+short = "Wrap E"
+
 [cmd."strat.mantle"]
 label = "Mantle clearing: mill off the excess stock around a shaft on the rotary axis, level by level down to the finished diameter — the rotary axis turns, the stretch in the chuck jaws is left out"
 short = "Mantle"
@@ -3172,6 +3176,7 @@ wrap_detail = "Rapid radially outside the stock, then per level back and forth a
 [operations.kind]
 center = "Centre drilling"
 wrap_vcarve = "Wrapped V-carving"
+wrap_engrave = "Wrapped engraving"
 turning = "Profile turning"
 round_mesh = "All-round 3D"
 plasma = "Plasma cutting"
@@ -3332,7 +3337,7 @@ boss = "Contour milling, Thread milling"
 chamfer = "Chamfer"
 engrave = "Engrave, V-Carving"
 freeform = "3D roughing, 3D finishing"
-wrapped = "Wrapping, wrapped V-carving"
+wrapped = "Wrapping, wrapped V-carving, wrapped engraving"
 mantle = "Mantle clearing"
 other = "no strategy tile"
 
@@ -3502,6 +3507,9 @@ wrong_feature = "Wrapping only on a wrapped feature (groove/pocket in a shaft ma
 no_outline = "Wrapping: unrolled outline missing"
 flanks = "Wrapping: the walls slope (V-flanks) — cleared to the floor the flanks would be cut away; use wrapped V-carving"
 
+[strategy.wrap_engrave]
+ok = "Wrapped engraving: once along the unrolled centre lines, tool radial, fixed depth; wide places are not cleared"
+
 [strategy.wrap_vcarve]
 ok = "Wrapped V-carving: point radial along the unrolled centre lines, depth follows the width — the V flanks stay"
 walls = "Wrapped V-carving: the walls stand radial, the point makes them V flanks (for straight walls: Wrapping)"
@@ -3513,6 +3521,9 @@ add_vcarve_tool = "Add an engraving point / V-bit or a taper mill with an angle 
 add_mill = "Add an end mill of a fitting diameter with enough flute length to the tool table"
 no_vcarve_tool = "no pointed tool (engraving point / V-bit or taper mill with an angle) in the tool table"
 vcarve_note = "Wrapped V-carving: depth follows the width (down to {depth} mm) in the mantle Ø{d}, point radial, rotary axis turning simultaneously"
+engrave_note = "Wrapped engraving: centre line in the mantle Ø{d}, down to {depth} mm; narrow places shallower or left out, rotary axis turning simultaneously"
+engrave_stock = "{over} mm of stock still stand over the mantle, and engraving cuts only a groove into it: clear the mantle first"
+engrave_limits = "Wrapped engraving only {depth} mm deep instead of {want} mm: deeper the cone would be wider than the tool"
 holder_tight = "The holder of {tool} comes too close to chuck, jaws or standing stock, no suitable tool with more stickout in the table — the export will probably be refused"
 axis_travel = "Wrapping: the path needs {need}° of turn, more than the rotary axis travels"
 no_axis = "Wrapping: no rotary axis for the path (needs a machine with a rotary axis whose centre is known)"

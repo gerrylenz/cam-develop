@@ -727,8 +727,9 @@ impl PartGougeChecker {
     /// top along the tool axis (any direction). Deeper, further out or higher
     /// the part is checked as ever.
     pub fn without_anyway_zone(&self, zone: &crate::cam::tool_anyway::AnywayZone) -> Self {
-        // Finer than the axial tolerance, so no sliver is left to be found.
-        const STEP: f64 = 0.04;
+        if let Some(g) = &zone.wrapped {
+            return self.without_wrapped_zone(g, zone);
+        }
         let mut c = self.clone();
         let f = &zone.frame;
         let pts: Vec<DVec3> = zone.rings.iter().flatten().copied().collect();
@@ -759,25 +760,48 @@ impl PartGougeChecker {
             if x < lo.x || x > hi.x || y < lo.y || y > hi.y {
                 return;
             }
-            let n = ((hi.z - lo.z) / STEP).ceil() as usize;
-            let mut run: Option<(f64, f64)> = None;
-            for k in 0..=n + 1 {
-                let z = lo.z + k as f64 * STEP;
+            cut_out(col, lo.z, hi.z, &|z| {
                 let l = f.local(DVec3::new(x, y, z));
-                let free = k <= n && l.z >= floor - 1e-6 && l.z <= top && {
+                l.z >= floor - 1e-6 && l.z <= top && {
                     use crate::cam::toolpath_gen::engraving::{edge_dist, inside};
                     inside(&flat, (l.x, l.y)) || edge_dist(&flat, (l.x, l.y)) <= m
-                };
-                if free {
-                    run = Some((run.map_or(z, |r| r.0), z));
-                } else if let Some((a, b)) = run.take() {
-                    *col = col
-                        .iter()
-                        .flat_map(|iv| [[iv[0], iv[1].min(a)], [iv[0].max(b), iv[1]]])
-                        .filter(|iv| iv[1] > iv[0])
-                        .collect();
                 }
+            });
+        });
+        c
+    }
+
+    /// [`Self::without_anyway_zone`] of a wrapped feature: between its mantle
+    /// and the depth below it, over the outlines widened by the overhang.
+    fn without_wrapped_zone(&self, g: &crate::cam::feature::WrapGeom, zone: &crate::cam::tool_anyway::AnywayZone) -> Self {
+        let mut c = self.clone();
+        let (outer, floor) = (g.outer_radius, g.outer_radius - zone.depth);
+        let top = outer + PART_LATERAL_TOL_MM;
+        if !(floor > 1e-3) {
+            return c;
+        }
+        // Unrolled at the mantle: a width at the floor is that much more there.
+        let m = (zone.overhang + PART_AXIAL_TOL_MM) * outer / floor;
+        let flat: Vec<Vec<(f64, f64)>> = g.rings.iter().map(|r| r.iter().map(|p| (p.0, p.1 * outer)).collect()).collect();
+        let rows = Rows::of(&crate::cam::toolpath_gen::adaptive::offset(&flat, m, true));
+        let Some((u0, u1)) = rows.reach() else { return c };
+        let e2 = g.axis_dir.cross(g.e1);
+        let (a, b) = (g.axis_point + g.axis_dir * u0, g.axis_point + g.axis_dir * u1);
+        // The box about the turning circle, by the axis' direction.
+        let side = |d: f64| top * (1.0 - d * d).max(0.0).sqrt();
+        let half = DVec3::new(side(g.axis_dir.x), side(g.axis_dir.y), side(g.axis_dir.z));
+        let (lo, hi) = (a.min(b) - half, a.max(b) + half);
+        c.each_column(|x, y, col| {
+            if x < lo.x || x > hi.x || y < lo.y || y > hi.y {
+                return;
             }
+            cut_out(col, lo.z, hi.z, &|z| {
+                let d = DVec3::new(x, y, z) - g.axis_point;
+                let u = d.dot(g.axis_dir);
+                let r = d - g.axis_dir * u;
+                let rho = r.length();
+                rho >= floor - 1e-6 && rho <= top && rows.hold(u, r.dot(e2).atan2(r.dot(g.e1)) * outer, outer * std::f64::consts::TAU)
+            });
         });
         c
     }
@@ -1134,6 +1158,91 @@ impl PartGougeChecker {
             worst = deeper(worst, hit);
         }
         worst
+    }
+}
+
+/// Takes out of a column what is `free` between `lo` and `hi`.
+fn cut_out(col: &mut Column, lo: f64, hi: f64, free: &dyn Fn(f64) -> bool) {
+    // Finer than the axial tolerance, so no sliver is left to be found.
+    const STEP: f64 = 0.04;
+    let n = ((hi - lo) / STEP).ceil() as usize;
+    let mut run: Option<(f64, f64)> = None;
+    for k in 0..=n + 1 {
+        let z = lo + k as f64 * STEP;
+        if k <= n && free(z) {
+            run = Some((run.map_or(z, |r| r.0), z));
+        } else if let Some((a, b)) = run.take() {
+            *col = col
+                .iter()
+                .flat_map(|iv| [[iv[0], iv[1].min(a)], [iv[0].max(b), iv[1]]])
+                .filter(|iv| iv[1] > iv[0])
+                .collect();
+        }
+    }
+}
+
+/// Outlines (even–odd) as stretches of u in rows of v, for many quick
+/// questions whether a point lies inside.
+struct Rows {
+    v0: f64,
+    rows: Vec<Vec<(f64, f64)>>,
+}
+
+impl Rows {
+    const STEP: f64 = 0.02;
+
+    fn of(rings: &[Vec<(f64, f64)>]) -> Self {
+        let (v0, v1) = rings.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+        if !(v1 > v0) {
+            return Self { v0: 0.0, rows: Vec::new() };
+        }
+        let n = ((v1 - v0) / Self::STEP).ceil() as usize;
+        let mut hits: Vec<Vec<f64>> = vec![Vec::new(); n];
+        for r in rings {
+            for i in 0..r.len() {
+                let (a, b) = (r[i], r[(i + 1) % r.len()]);
+                let (a, b) = if a.1 <= b.1 { (a, b) } else { (b, a) };
+                // Rows whose middle lies in [a, b).
+                let first = ((a.1 - v0) / Self::STEP - 0.5).ceil().max(0.0) as usize;
+                for (k, h) in hits.iter_mut().enumerate().skip(first) {
+                    let v = v0 + (k as f64 + 0.5) * Self::STEP;
+                    if v >= b.1 {
+                        break;
+                    }
+                    h.push(a.0 + (v - a.1) / (b.1 - a.1) * (b.0 - a.0));
+                }
+            }
+        }
+        let rows = hits
+            .into_iter()
+            .map(|mut h| {
+                h.sort_by(f64::total_cmp);
+                h.chunks_exact(2).map(|p| (p[0], p[1])).collect()
+            })
+            .collect();
+        Self { v0, rows }
+    }
+
+    /// Smallest and largest u.
+    fn reach(&self) -> Option<(f64, f64)> {
+        let all = || self.rows.iter().flatten();
+        all().next()?;
+        Some(all().fold((f64::INFINITY, f64::NEG_INFINITY), |a, s| (a.0.min(s.0), a.1.max(s.1))))
+    }
+
+    /// Whether (u, v), or the same place whole turns (`turn` long) on, lies inside.
+    fn hold(&self, u: f64, v: f64, turn: f64) -> bool {
+        let end = self.v0 + self.rows.len() as f64 * Self::STEP;
+        let mut v = v + ((self.v0 - v) / turn).ceil() * turn;
+        while v < end {
+            let row = &self.rows[(((v - self.v0) / Self::STEP) as usize).min(self.rows.len() - 1)];
+            let k = row.partition_point(|s| s.1 < u);
+            if row.get(k).is_some_and(|s| s.0 <= u) {
+                return true;
+            }
+            v += turn;
+        }
+        false
     }
 }
 

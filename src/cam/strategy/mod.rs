@@ -331,6 +331,17 @@ pub fn evaluate_strategy_with(
             }
             _ => d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.wrong_feature", kind = feature.kind.label())),
         },
+        // Gravieren abgewickelt: once along the centre lines, at one depth.
+        OperationKind::WrappedEngraving => match feature.wrap.as_ref() {
+            Some(w) if feature.kind == FeatureKind::Wrapped => {
+                if w.axis_dir.dot(tool_axis.normalize_or_zero()).abs() > SIDE_FACE_MAX_COS {
+                    d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.axis"));
+                } else {
+                    d.push(StrategyVerdict::Suitable, t!("strategy.wrap_engrave.ok"));
+                }
+            }
+            _ => d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.wrong_feature", kind = feature.kind.label())),
+        },
         // Mantel abtragen: as Abwickeln, on a mantle.
         OperationKind::MantleClearing => match feature.wrap.as_ref() {
             Some(w) if feature.kind == FeatureKind::Mantle => {

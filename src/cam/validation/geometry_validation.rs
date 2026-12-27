@@ -63,7 +63,7 @@ pub fn check_geometry_with_body(
         | (FeatureKind::PlanarFace, OperationKind::StepMilling)
         // The stairs of a step milling smoothed on the face.
         | (FeatureKind::PlanarFace, OperationKind::ThreeDFinishing)
-        | (FeatureKind::Wrapped, OperationKind::Wrapping | OperationKind::WrappedVCarving)
+        | (FeatureKind::Wrapped, OperationKind::Wrapping | OperationKind::WrappedVCarving | OperationKind::WrappedEngraving)
         | (FeatureKind::Mantle, OperationKind::MantleClearing)
         | (FeatureKind::Pocket, OperationKind::AdaptiveClearing)
         | (FeatureKind::Contour | FeatureKind::Boss, OperationKind::ContourMilling)

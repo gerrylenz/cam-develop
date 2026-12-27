@@ -5727,6 +5727,81 @@ fn a_new_stock_in_the_chuck_outdates_the_paths_and_is_clamped() {
     }
 }
 
+/// 2026-12-27: Gravieren on lettering in a bar on the rotary axis: once along
+/// the centre line at one depth, the set one; the program is written. An end
+/// mill wider than the stroke is asked about and then cuts its groove there,
+/// deep as set — the part check lets that pass and no wider cut.
+#[test]
+fn wrapped_engraving_follows_the_centre_line_with_any_tool() {
+    use crate::cam::OperationKind as K;
+    use crate::cam::feature::FeatureKind;
+    use crate::cam::tool::ToolKind;
+    let r0 = 15.0;
+    let (mut s, _dir) = mesh_bar_mounted_with(60.0, 1000, 301, |x, th| {
+        let sv = ((th + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI) * r0;
+        let flat = (20.0..=30.0).contains(&x) && (-1.5..=1.5).contains(&sv);
+        let v = if (35.0..=45.0).contains(&x) { (1.0 - (sv - 12.0).abs()).max(0.0) } else { 0.0 };
+        r0 - if flat { 1.0 } else { v }
+    });
+    let point = {
+        let lib = &mut s.cam.tool_library;
+        let mut t = lib.tools.iter().find(|t| t.kind == ToolKind::EndMill).expect("end mill").clone();
+        (t.number, t.name, t.kind, t.diameter) = (90, "V-Fräser 90°".into(), ToolKind::ChamferMill, 6.0);
+        (t.tip_angle_deg, t.tip_diameter, t.corner_radius, t.flute_length, t.overall_length) = (90.0, 0.1, 0.0, 4.0, 40.0);
+        lib.tools.push(t);
+        "V-Fräser 90°"
+    };
+    let ids: Vec<_> = s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Wrapped).map(|f| (f.id, f.wrap.as_ref().unwrap().flanks)).collect();
+    assert_eq!(ids.len(), 2, "{}", s.status);
+    for (fid, flanks) in ids {
+        s.cam_engine.operations.clear();
+        s.cam_engine.recompute_order();
+        s.cam_engine.select_feature_only(fid);
+        run_commands(&mut s, &["strat.engrave"]);
+        let o = s.cam_engine.operations.iter().find(|o| o.feature_id == fid).unwrap_or_else(|| panic!("no op: {}", s.status)).clone();
+        assert_eq!(o.kind, K::WrappedEngraving);
+        assert_eq!(s.cam.tools[&o.tool_id.unwrap()].name, point);
+        assert!(o.depth > 0.5 && o.depth <= 1.1, "{}", o.depth);
+        // Shallower by hand: that deep and no deeper, all along.
+        s.cam_engine.operation_mut(o.id).unwrap().depth = 0.4;
+        let wide = s.cam.tools.values().filter(|t| t.kind == ToolKind::EndMill && t.diameter >= 4.0).min_by(|a, b| a.diameter.total_cmp(&b.diameter)).unwrap().clone();
+        for tool in [None, Some(&wide)] {
+            if let Some(t) = tool {
+                s.cam_engine.operation_mut(o.id).unwrap().tool_id = Some(t.id);
+                s.cam_engine.operation_mut(o.id).unwrap().stepdown = 0.5;
+                let ask = crate::app::commands::tools_to_ask(&s, None);
+                assert_eq!(ask.len(), 1, "a Ø{} mill in a stroke", t.diameter);
+                assert!((ask[0].cut.groove - t.diameter).abs() < 1e-9, "{:?}", ask[0].cut);
+                s.tool_question = Some(crate::app::state::ToolQuestion { ops: ask, only: None });
+                crate::app::commands::answer_tool_question(&mut s, crate::app::state::ToolAnswer::Anyway);
+            } else {
+                assert!(crate::app::commands::tools_to_ask(&s, None).is_empty());
+                run_commands(&mut s, &["plan.toolpaths"]);
+            }
+            let now = s.cam_engine.operation(o.id).unwrap().clone();
+            let id = now.toolpath_id.unwrap_or_else(|| panic!("no path ({flanks}, {:?}): {:?} · {}", tool.map(|t| t.diameter), now.strategy_notes, s.status));
+            let tp = s.cam.toolpaths[&id].clone();
+            let w = tp.rotary.unwrap();
+            let lowest = tp.points.iter().map(|p| w.cylindrical(p.position).2).fold(f64::INFINITY, f64::min);
+            assert!((r0 - lowest - 0.4).abs() < 0.06, "{flanks}: {:.3} deep", r0 - lowest);
+            s.select_toolpath_gui(id);
+            let prog = export_program(&mut s).unwrap_or_else(|| panic!("export refused ({flanks}, {:?}): {}", tool.map(|t| t.diameter), s.status));
+            assert!(prog.contains("G93"));
+            if let Some(t) = tool {
+                // Beside the line the part is held as ever.
+                let mut off = tp.clone();
+                for p in off.points.iter_mut() {
+                    let (u, phi, rho) = w.cylindrical(p.position);
+                    p.position = w.point_at(u, phi + 3.0 / r0, rho);
+                    p.rotary_deg = p.rotary_deg.map(|d| d + w.angle_for(phi + 3.0 / r0) - w.angle_for(phi));
+                }
+                let e = s.cam.assert_part_intact(&s.cam_engine, &s.scene, s.document.as_ref(), &off, t, w.up);
+                assert!(e.is_err(), "a groove 3 mm beside the stroke passed");
+            }
+        }
+    }
+}
+
 /// 2026-12-20: lettering cut into a bar given as a mesh, clamped on the
 /// rotary axis: read as wrapped features — a flat-floored letter (radial
 /// walls) and a V-stroke (flanks) apart; Abwickeln does not clear the

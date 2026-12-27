@@ -102,6 +102,7 @@ pub fn defaults_for_kind(
         OperationKind::SideFacing => side_facing_defaults(id, feature_id),
         OperationKind::Wrapping => wrapping_defaults(id, feature_id),
         OperationKind::WrappedVCarving => wrapped_vcarving_defaults(id, feature_id),
+        OperationKind::WrappedEngraving => wrapped_engraving_defaults(id, feature_id),
         OperationKind::MantleClearing => mantle_defaults(id, feature_id),
         OperationKind::ProfileTurning => turning_defaults(id, feature_id, RoughFinish::Rough),
         OperationKind::RotaryMesh => round_mesh_defaults(id, feature_id, RoughFinish::Rough),
@@ -304,6 +305,14 @@ pub fn wrapped_vcarving_defaults(id: OperationId, feature_id: FeatureId) -> CamO
     let mut op = vcarving_defaults(id, feature_id);
     op.kind = OperationKind::WrappedVCarving;
     op.name = OperationKind::WrappedVCarving.label().to_string();
+    op
+}
+
+/// Gravieren abgewickelt: as engraving, about the rotary axis.
+pub fn wrapped_engraving_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = engraving_defaults(id, feature_id);
+    op.kind = OperationKind::WrappedEngraving;
+    op.name = OperationKind::WrappedEngraving.label().to_string();
     op
 }
 

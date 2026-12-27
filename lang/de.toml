@@ -1611,6 +1611,10 @@ short = "Abwickeln"
 label = "V-Carving abgewickelt: Schrift im Mantel einer Welle mit Stichel/V-Fräser 4-achsig simultan — die Spitze steht radial, die Tiefe folgt der Breite, die V-Flanken bleiben"
 short = "V-Wickeln"
 
+[cmd."strat.wrap_engrave"]
+label = "Gravieren abgewickelt: einmal die Mittellinie der Schrift im Mantel einer Welle abfahren, 4-achsig simultan — das Werkzeug steht radial, die Tiefe ist fest (flacher nur, wo der Strich schmaler ist als der Schnitt), nichts wird ausgeräumt"
+short = "G-Wickeln"
+
 [cmd."strat.mantle"]
 label = "Mantel abtragen: das Übermaß rund um eine Welle auf der 4. Achse abfräsen, Lage für Lage bis auf den Fertigdurchmesser — die Drehachse dreht, der Bereich der Futterbacken bleibt frei"
 short = "Mantel"
@@ -3172,6 +3176,7 @@ wrap_detail = "Eilgang radial außerhalb des Rohteils, dann je Ebene hin und her
 [operations.kind]
 center = "Zentrieren"
 wrap_vcarve = "V-Carving abgewickelt"
+wrap_engrave = "Gravieren abgewickelt"
 turning = "Profil drehfräsen"
 round_mesh = "Rundum 3D"
 plasma = "Plasmaschneiden"
@@ -3332,7 +3337,7 @@ boss = "Konturfräsen, Gewindefräsen"
 chamfer = "Fasen"
 engrave = "Gravieren, V-Carving"
 freeform = "3D-Schruppen, 3D-Schlichten"
-wrapped = "Abwickeln, V-Carving abgewickelt"
+wrapped = "Abwickeln, V-Carving abgewickelt, Gravieren abgewickelt"
 mantle = "Mantel abtragen"
 other = "keine Strategie-Kachel"
 
@@ -3502,6 +3507,9 @@ wrong_feature = "Abwickeln nur an einem abgewickelten Feature (Nut/Tasche im Wel
 no_outline = "Abwickeln: abgewickelter Umriss fehlt"
 flanks = "Abwickeln: die Wände laufen schräg (V-Flanken) — ausgeräumt bis zum Boden fielen die Flanken weg; dafür V-Carving abgewickelt"
 
+[strategy.wrap_engrave]
+ok = "Gravieren abgewickelt: einmal entlang der abgewickelten Mittellinien, Werkzeug radial, feste Tiefe; breite Stellen werden nicht ausgeräumt"
+
 [strategy.wrap_vcarve]
 ok = "V-Carving abgewickelt: Spitze radial entlang der abgewickelten Mittellinien, Tiefe folgt der Breite — die V-Flanken bleiben"
 walls = "V-Carving abgewickelt: die Wände stehen radial, mit der Spitze werden sie V-Flanken (für senkrechte Wände: Abwickeln)"
@@ -3513,6 +3521,9 @@ add_vcarve_tool = "Gravierstichel / V-Fräser oder Konusfräser mit Winkel in di
 add_mill = "Schaftfräser mit passendem Durchmesser und genug Schneidenlänge in die Werkzeugtabelle aufnehmen"
 no_vcarve_tool = "kein spitzes Werkzeug (Gravierstichel / V-Fräser oder Konusfräser mit Winkel) in der Werkzeugtabelle"
 vcarve_note = "V-Carving abgewickelt: Tiefe folgt der Breite (bis {depth} mm) im Mantel Ø{d}, Spitze radial, Drehachse dreht simultan"
+engrave_note = "Gravieren abgewickelt: Mittellinie im Mantel Ø{d}, bis {depth} mm tief; schmale Stellen flacher oder ausgelassen, Drehachse dreht simultan"
+engrave_stock = "Über dem Mantel stehen noch {over} mm Rohmaterial, und Gravieren fräst nur eine Rille hinein: vorher Mantel abtragen"
+engrave_limits = "Gravieren abgewickelt nur {depth} mm tief statt {want} mm: tiefer wäre der Kegel breiter als das Werkzeug"
 holder_tight = "Halter von {tool} kommt Futter, Backen oder stehendem Rohmaterial zu nahe, kein passendes Werkzeug mit mehr Auskragung in der Tabelle — der Export wird voraussichtlich gesperrt"
 axis_travel = "Abwickeln: die Bahn braucht {need}° Drehung, mehr als der Weg der Drehachse"
 no_axis = "Abwickeln: keine Drehachse für die Bahn (Maschine mit Drehachse und bekanntem Achsmittelpunkt nötig)"

@@ -46,6 +46,7 @@ impl CamSession {
                         | crate::cam::operations::OperationKind::ThreeDRoughing
                         | crate::cam::operations::OperationKind::RotaryMesh
                         | crate::cam::operations::OperationKind::WrappedVCarving
+                        | crate::cam::operations::OperationKind::WrappedEngraving
                 )
             }) {
                 let Some(mesh) = doc.bodies.iter().find(|b| b.id == job.feature.body_id).and_then(|b| b.relief.as_ref()) else {
@@ -650,7 +651,7 @@ impl CamSession {
             // A relief: its fine field (generation and guard alike).
             let relief_fine = plan_stock
                 .as_ref()
-                .filter(|_| job.relief.is_some() && job.operation_kind != crate::cam::operations::OperationKind::WrappedVCarving)
+                .filter(|_| job.relief.is_some() && !matches!(job.operation_kind, crate::cam::operations::OperationKind::WrappedVCarving | crate::cam::operations::OperationKind::WrappedEngraving))
                 .and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles));
             let rest_arg = if use_rest {
                 relief_fine.as_ref().map(|f| &f.field).or(rest3d_field.as_ref()).or(rest_hf.as_ref())
@@ -929,8 +930,8 @@ impl CamSession {
                                 w.layer_top(crate::cam::toolpath_gen::tool_radius(job)),
                                 w.rapid_radius(job.operation_kind, crate::cam::toolpath_gen::tool_radius(job)),
                                 crate::cam::toolpath_gen::stepdown(job),
-                                // V-Carving abgewickelt: the point is fed in along the V.
-                                if job.operation_kind == crate::cam::operations::OperationKind::WrappedVCarving {
+                                // A point is fed in along the V.
+                                if crate::cam::wrap::fed_along_the_v(job.operation_kind, &job.tool) {
                                     f64::INFINITY
                                 } else {
                                     crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0

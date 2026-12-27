@@ -480,6 +480,7 @@ fn m54_strategy_tiles_create_operations() {
         ("strat.side_face", K::SideFacing),
         ("strat.wrap", K::Wrapping),
         ("strat.wrap_vcarve", K::WrappedVCarving),
+        ("strat.wrap_engrave", K::WrappedEngraving),
         ("strat.stock", K::StockClearing),
         ("strat.pocket", K::PocketMilling),
         ("strat.adaptive", K::AdaptiveClearing),

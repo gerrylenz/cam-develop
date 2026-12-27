@@ -642,6 +642,7 @@ pub fn run_rest_preflight_with_export_wcs(
                     Some(crate::cam::operations::OperationKind::RotaryMesh) => 22,
                     Some(crate::cam::operations::OperationKind::WrappedVCarving) => 23,
                     Some(crate::cam::operations::OperationKind::CenterDrilling) => 24,
+                    Some(crate::cam::operations::OperationKind::WrappedEngraving) => 25,
                     None => 0,
                 };
                 let mut obstacle_cad_digests = Vec::new();

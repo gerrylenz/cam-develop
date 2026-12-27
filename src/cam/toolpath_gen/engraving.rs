@@ -142,7 +142,7 @@ pub(crate) fn centre_lines(rings: &[Vec<P>], r: f64, width: f64) -> Vec<Vec<P>> 
     }
     // Keep only where the tool stays in the stroke (rounding slack only: the
     // centre of a tool as wide as the stroke lies exactly at r).
-    let ok = |p: P| edge_dist(rings, p) >= r - 1e-6;
+    let ok = |p: P| r <= 1e-6 || edge_dist(rings, p) >= r - 1e-6;
     let mut kept: Vec<(P, P)> = Vec::new();
     for (a, b) in segs {
         match (ok(a), ok(b)) {
@@ -168,12 +168,50 @@ pub(crate) fn centre_lines(rings: &[Vec<P>], r: f64, width: f64) -> Vec<Vec<P>> 
             }
         }
     }
-    prune_spurs(&kept, r)
+    prune_spurs(&kept, &|_, _, len| len < r)
 }
 
-/// Chains without short spurs: a line from a free end to a junction shorter
-/// than `r` (towards an outer corner) is dropped and the rest re-chained.
-fn prune_spurs(segs: &[(P, P)], r: f64) -> Vec<Vec<P>> {
+/// The centre lines without their branches towards corners and small steps of
+/// the outline (one read from a mesh is full of them): a line from a free end
+/// that ends within 1.8 × the junction's distance from the outline says
+/// nothing about the stroke. Finely triangulated (a sixth of `width`), so the
+/// line does not waver between the points of its two sides.
+pub(crate) fn plain_centre_lines(rings: &[Vec<P>], r: f64, width: f64) -> Vec<Vec<P>> {
+    let segs: Vec<(P, P)> = centre_lines(rings, r, 0.5 * width).iter().flat_map(|l| l.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()).collect();
+    let key = |p: P| ((p.0 * 1e5).round() as i64, (p.1 * 1e5).round() as i64);
+    let mut deg: HashMap<(i64, i64), usize> = HashMap::new();
+    for (a, b) in &segs {
+        *deg.entry(key(*a)).or_default() += 1;
+        *deg.entry(key(*b)).or_default() += 1;
+    }
+    let mut lines = prune_spurs(&segs, &|j, end, len| len < r || (end.0 - j.0).plane_len(end.1 - j.1) < 1.8 * edge_dist(rings, j));
+    // Where a branch went, its junction stands off the line (drawn towards
+    // the branch): the line runs straight past it.
+    for l in &mut lines {
+        let last = l.len() - 1;
+        let mut i = 0;
+        l.retain(|p| {
+            i += 1;
+            i == 1 || i == last + 1 || deg.get(&key(*p)).is_none_or(|d| *d < 3)
+        });
+    }
+    lines
+}
+
+/// Mean width of the strokes of an outline (outer rings and holes).
+pub(crate) fn mean_width(rings: &[Vec<P>]) -> f64 {
+    let area: f64 = rings.iter().map(|r| polygon::signed_area(r)).sum();
+    let edge: f64 = rings
+        .iter()
+        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+        .map(|(a, b)| (b.0 - a.0).plane_len(b.1 - a.1))
+        .sum();
+    2.0 * area.abs() / edge.max(1e-9)
+}
+
+/// Chains without short spurs: a line from a junction to a free end that is
+/// `short` (junction, end, length: one towards an outer corner) is dropped and the rest re-chained.
+fn prune_spurs(segs: &[(P, P)], short: &dyn Fn(P, P, f64) -> bool) -> Vec<Vec<P>> {
     let key = |p: P| ((p.0 * 1e5).round() as i64, (p.1 * 1e5).round() as i64);
     let mut segs: Vec<(P, P)> = segs.to_vec();
     for _ in 0..8 {
@@ -185,8 +223,9 @@ fn prune_spurs(segs: &[(P, P)], r: f64) -> Vec<Vec<P>> {
         let lines = chain(&segs);
         let len = |l: &Vec<P>| l.windows(2).map(|w| (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1)).sum::<f64>();
         let spur = |l: &Vec<P>| {
-            let (a, b) = (deg[&key(l[0])], deg[&key(*l.last().unwrap())]);
-            ((a == 1 && b >= 3) || (a >= 3 && b == 1)) && len(l) < r
+            let (first, last) = (l[0], *l.last().unwrap());
+            let (a, b) = (deg[&key(first)], deg[&key(last)]);
+            (a == 1 && b >= 3 && short(last, first, len(l))) || (a >= 3 && b == 1 && short(first, last, len(l)))
         };
         if !lines.iter().any(spur) {
             return lines;
@@ -534,6 +573,27 @@ mod tests {
 
     /// A straight stroke 4 × 1: its centre line for Ø1 runs 3 mm along the
     /// middle (accepted 2026-12-06, plan 2).
+    /// The plain lines of a long field, of a stroke with a stepped outline
+    /// (as read from a mesh) and of a T: no branches to corners and steps.
+    #[test]
+    fn plain_lines_have_no_side_branches() {
+        let len = |ls: &[Vec<P>]| ls.iter().flat_map(|l| l.windows(2)).map(|w| (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1)).sum::<f64>();
+        let rect = |l: f64, h: f64| vec![(0.0, 0.0), (l, 0.0), (l, h), (0.0, h)];
+        let mut steps: Vec<P> = Vec::new();
+        for i in 0..100 {
+            let (x, y) = (i as f64 * 0.2, if i % 2 == 0 { 0.0 } else { 0.1 });
+            steps.extend([(x, y), (x + 0.2, y)]);
+        }
+        steps.extend([(20.0, 2.0), (0.0, 2.0)]);
+        let tee = vec![(0.0, 0.0), (2.0, 0.0), (2.0, 10.0), (6.0, 10.0), (6.0, 12.0), (-4.0, 12.0), (-4.0, 10.0), (0.0, 10.0)];
+        for (name, ring, lo, hi) in [("field", rect(40.0, 10.0), 28.0, 41.0), ("stroke", rect(40.0, 2.0), 37.0, 41.0), ("steps", steps, 17.0, 21.0), ("T", tee, 15.0, 21.5)] {
+            let ch = vec![ring];
+            let ls = plain_centre_lines(&ch, 0.0, mean_width(&ch));
+            eprintln!("{name}: width {:.2}, {:.2} mm {:?}", mean_width(&ch), len(&ls), ls.iter().map(|l| (l[0], *l.last().unwrap(), l.len())).collect::<Vec<_>>());
+            assert!((lo..hi).contains(&len(&ls)), "{name}: {} mm", len(&ls));
+        }
+    }
+
     #[test]
     fn straight_stroke_centre_line() {
         let ring = vec![(0.0, 0.0), (4.0, 0.0), (4.0, 1.0), (0.0, 1.0)];

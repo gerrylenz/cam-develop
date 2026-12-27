@@ -37,6 +37,9 @@ pub(super) fn wrapping(job: &ToolpathJobSpec, id: crate::scene::object_id::Toolp
     if job.operation_kind == crate::cam::operations::OperationKind::WrappedVCarving {
         return wrapped_vcarving(job, id, w, cut);
     }
+    if job.operation_kind == crate::cam::operations::OperationKind::WrappedEngraving {
+        return wrapped_engraving(job, id, w, cut);
+    }
     let path = if mantle { mantle_toolpath(w, &cut) } else { wrap_toolpath(&w.geom, &w.axis, &cut, w.material.as_ref()) };
     let pts = path.map_err(wrap_error)?;
     let mut tp = finish(job, id, w, pts)?;
@@ -109,6 +112,49 @@ fn wrapped_vcarving(
         tp.notes.push(t!("vcarve.tool_limits", depth = format!("{by_tool:.2}"), want = format!("{wanted:.2}")));
     }
     tp.notes.push(t!("wrap.vcarve_note", d = format!("{:.1}", 2.0 * w.geom.outer_radius), depth = format!("{deepest:.2}")));
+    Ok(tp)
+}
+
+/// Gravieren abgewickelt: once along the centre lines at the operation's
+/// depth ([`crate::cam::engraving_tool::wrapped_plan`]). A tool that does not
+/// fit, wanted all the same: at the full depth where the line is at least as
+/// far from the outline as [`crate::cam::wrap::anyway_line`] asks.
+fn wrapped_engraving(
+    job: &ToolpathJobSpec,
+    id: crate::scene::object_id::ToolpathId,
+    w: &crate::cam::wrap::WrapJob,
+    cut: WrapCut,
+) -> Result<Toolpath, ToolpathGenError> {
+    use crate::cam::engraving_tool::{WrappedPlan, wrapped_plan};
+    let g = &w.geom;
+    let want = crate::cam::tool_anyway::vcarve_wanted(job.depth, g.outer_radius - g.floor_radius);
+    let plan = match job.tool_anyway {
+        Some(c) => WrappedPlan::Line { depth: c.depth, line: crate::cam::wrap::anyway_line(g, c.groove) },
+        None => wrapped_plan(&job.tool, g, want).map_err(ToolpathGenError::InvalidContour)?,
+    };
+    let (pts, deepest) = match plan {
+        WrappedPlan::Point { depth, tip, tan } => {
+            let cone = super::vcarve::VCone { tr: tip, k: tan };
+            let hop = w.cleared.map(|_| cut.top_radius + cut.safe.clamp(1.0, 2.0));
+            let (mut pts, deepest) = crate::cam::wrap::wrap_point_toolpath(g, &w.axis, &cut, cone, depth, None, hop).map_err(wrap_error)?;
+            if job.relief.is_some() {
+                let map = super::rotary_mesh::job_map(job)?;
+                keep_cone_on_mesh(&mut pts, &map, &w.axis, cone, 0.5 * job.tool.diameter, g.outer_radius);
+            }
+            (pts, deepest)
+        }
+        WrappedPlan::Line { depth, line } => {
+            let pts = crate::cam::wrap::wrap_line_toolpath(g, &w.axis, &cut, line, depth, w.material.as_ref()).map_err(wrap_error)?;
+            (pts, depth)
+        }
+    };
+    let mut tp = finish(job, id, w, pts)?;
+    tp.notes.push(t!("wrap.engrave_note", d = format!("{:.1}", 2.0 * g.outer_radius), depth = format!("{deepest:.2}")));
+    // One groove clears nothing beside it.
+    let over = cut.top_radius - g.outer_radius;
+    if over > 0.05 {
+        tp.notes.push(t!("wrap.engrave_stock", over = format!("{over:.2}")));
+    }
     Ok(tp)
 }
 

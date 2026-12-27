@@ -141,6 +141,63 @@ pub fn vcarve_rank(tool: &CuttingToolSpec, depth: f64) -> Option<f64> {
     Some(100.0 * share + 10.0 * point - tip_r)
 }
 
+/// How a tool engraves a wrapped feature (Gravieren abgewickelt, 2026-12-27).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WrappedPlan {
+    /// A pointed tool: at `depth`, less where the stroke is narrower than
+    /// its cone there (the walls stay whole).
+    Point { depth: f64, tip: f64, tan: f64 },
+    /// Any other cutter: at `depth` wherever the outline is at least `line`
+    /// away, narrower places are left out.
+    Line { depth: f64, line: f64 },
+}
+
+impl WrappedPlan {
+    pub fn depth(&self) -> f64 {
+        match *self {
+            Self::Point { depth, .. } | Self::Line { depth, .. } => depth,
+        }
+    }
+}
+
+/// The way `tool` engraves `geom` along its centre lines `depth` deep.
+/// Err: it does not fit into the strokes, or does not mill along a line.
+pub fn wrapped_plan(tool: &CuttingToolSpec, geom: &crate::cam::feature::WrapGeom, depth: f64) -> Result<WrappedPlan, String> {
+    let half = 0.5 * crate::cam::wrap::stroke_width(geom);
+    let width = format!("{:.2}", 2.0 * half);
+    if let Some((tip, tan)) = tool.engraving_cone().filter(|c| c.1 > 1e-6) {
+        if tip + MIN_APPROX_DEPTH_MM.min(depth) * tan > half + 1e-6 {
+            return Err(t!("engraving_tool.tip_wider", d = format!("{:.2}", 2.0 * tip), width = width));
+        }
+        return Ok(WrappedPlan::Point { depth: vcarve_depth(tool, depth)?, tip, tan });
+    }
+    let Some(r) = crate::cam::tool_anyway::radius_at(tool, depth) else {
+        return Err(t!("engraving_tool.not_engraving_tool", tool = &tool.name));
+    };
+    // Sloping walls: the stroke is that much narrower at the depth (their
+    // slope unknown: nothing says that it fits).
+    let slope = match (geom.flanks, geom.flank_deg) {
+        (false, _) => 0.0,
+        (true, Some(a)) => (0.5 * a).to_radians().tan(),
+        (true, None) => f64::INFINITY,
+    };
+    let line = r + depth * slope;
+    if line > half + 1e-6 {
+        return Err(t!("engraving_tool.tool_wider", d = format!("{:.2}", 2.0 * r), width = width));
+    }
+    Ok(WrappedPlan::Line { depth, line })
+}
+
+/// The depth a new Gravieren abgewickelt starts with: the feature's, at most
+/// as deep as the groove of `tool` is as wide as the strokes (one even depth
+/// nearly everywhere). Err as [`wrapped_plan`].
+pub fn wrapped_depth(tool: &CuttingToolSpec, geom: &crate::cam::feature::WrapGeom) -> Result<f64, String> {
+    Ok(match wrapped_plan(tool, geom, geom.outer_radius - geom.floor_radius)? {
+        WrappedPlan::Point { depth, tip, tan } => depth.min((0.5 * crate::cam::wrap::stroke_width(geom) - tip) / tan),
+        WrappedPlan::Line { depth, .. } => depth,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

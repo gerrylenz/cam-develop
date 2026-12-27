@@ -82,6 +82,11 @@ pub enum OperationKind {
     /// the local width, the rotary axis turning. See
     /// [`crate::cam::wrap::wrap_vcarve_toolpath`].
     WrappedVCarving,
+    /// Gravieren abgewickelt (4-axis simultaneous, 2026-12-27): once along
+    /// the centre line of a wrapped feature at one depth (`depth`), less only
+    /// where the stroke is narrower than the cut; nothing is cleared. See
+    /// [`crate::cam::engraving_tool::wrapped_plan`].
+    WrappedEngraving,
     /// Zentrieren (2026-12-22): a hole spotted with a centre drill before it
     /// is drilled, so the drill does not wander: rapid over the hole, at
     /// feed down until the cone is as wide as the hole (or the centre
@@ -116,6 +121,7 @@ impl OperationKind {
             Self::StepMilling => t!("operations.kind.steps"),
             Self::VCarving => t!("operations.kind.vcarve"),
             Self::WrappedVCarving => t!("operations.kind.wrap_vcarve"),
+            Self::WrappedEngraving => t!("operations.kind.wrap_engrave"),
             Self::CenterDrilling => t!("operations.kind.center"),
         }
     }

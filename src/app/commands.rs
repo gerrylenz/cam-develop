@@ -1851,8 +1851,20 @@ fn r_strat_steps(s: &mut AppState, _: &mut CommandCtx) {
 fn r_strat_3d(s: &mut AppState, _: &mut CommandCtx) {
     add_strategy_op(s, crate::cam::OperationKind::ThreeDFinishing);
 }
+/// Gravieren; on wrapped features (lettering in a shaft's mantle) Gravieren
+/// abgewickelt about the rotary axis.
 fn r_strat_engrave(s: &mut AppState, _: &mut CommandCtx) {
-    add_strategy_op(s, crate::cam::OperationKind::Engraving);
+    let kind = if only_wrapped_marked(s) { crate::cam::OperationKind::WrappedEngraving } else { crate::cam::OperationKind::Engraving };
+    add_strategy_op(s, kind);
+}
+/// Gravieren abgewickelt: once along the centre lines in a shaft's mantle.
+fn r_strat_wrap_engrave(s: &mut AppState, _: &mut CommandCtx) {
+    add_strategy_op(s, crate::cam::OperationKind::WrappedEngraving);
+}
+/// Features are marked, all of them in a shaft's mantle.
+fn only_wrapped_marked(s: &AppState) -> bool {
+    let marked = s.cam_engine.marked_features();
+    !marked.is_empty() && marked.iter().all(|id| s.cam_engine.feature(*id).is_some_and(|f| f.kind == crate::cam::FeatureKind::Wrapped))
 }
 /// Gravurvorlage laden…: a DXF / SVG drawing, then its window (size, depth).
 fn r_engrave_template(s: &mut AppState, ctx: &mut CommandCtx) {
@@ -1878,10 +1890,7 @@ pub fn open_engrave_template(s: &mut AppState, path: &std::path::Path) {
 /// On wrapped features (lettering in a shaft's mantle): V-Carving
 /// abgewickelt about the rotary axis.
 fn r_strat_vcarve(s: &mut AppState, _: &mut CommandCtx) {
-    let marked = s.cam_engine.marked_features();
-    let wrapped = !marked.is_empty()
-        && marked.iter().all(|id| s.cam_engine.feature(*id).is_some_and(|f| f.kind == crate::cam::FeatureKind::Wrapped));
-    let kind = if wrapped { crate::cam::OperationKind::WrappedVCarving } else { crate::cam::OperationKind::VCarving };
+    let kind = if only_wrapped_marked(s) { crate::cam::OperationKind::WrappedVCarving } else { crate::cam::OperationKind::VCarving };
     add_strategy_op(s, kind);
 }
 /// V-Carving abgewickelt: lettering in a shaft's mantle with a pointed
@@ -2834,6 +2843,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.vcarve", StratSlot, None, can_plan_marked, r_strat_vcarve),
     cmd!("strat.wrap", StratSlot, None, can_plan_marked, r_strat_wrap),
     cmd!("strat.wrap_vcarve", StratSlot, None, can_plan_marked, r_strat_wrap_vcarve),
+    cmd!("strat.wrap_engrave", StratSlot, None, can_plan_marked, r_strat_wrap_engrave),
     cmd!("strat.mantle", StratSlot, None, has_stock, r_strat_mantle),
     cmd!("strat.turning", Strat3D, None, has_stock, r_strat_turning),
     cmd!("strat.round_mesh", Strat3D, None, has_stock, r_strat_round_mesh),
@@ -3648,8 +3658,8 @@ fn resolve_simultaneous_export(
     }
     // The wrapped path's rules on the points as released.
     let stepdown = if op.stepdown > 1e-6 { op.stepdown } else { 1.0 };
-    // V-Carving abgewickelt: the point is fed in along the V.
-    let slope = if op.kind == crate::cam::OperationKind::WrappedVCarving {
+    // A point is fed in along the V.
+    let slope = if crate::cam::wrap::fed_along_the_v(op.kind, tool) {
         f64::INFINITY
     } else {
         crate::cam::entry_calc::effective_entry_slope(op.entry.slope, tool).0

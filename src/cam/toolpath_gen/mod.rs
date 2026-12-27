@@ -1376,7 +1376,7 @@ fn generate_with_rest_ex_mode(
             return Ok(tp);
         }
         // About the rotary axis, own links (rapids round the axis).
-        OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::WrappedVCarving => return wrapping::wrapping(job, id),
+        OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::WrappedVCarving | OperationKind::WrappedEngraving => return wrapping::wrapping(job, id),
         OperationKind::ProfileTurning => return profile_turning::profile_turning(job, id),
         OperationKind::RotaryMesh => return rotary_mesh::rotary_mesh(job, id),
         OperationKind::PlasmaCutting => {

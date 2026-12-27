@@ -90,7 +90,7 @@ fn priority(op: &CamOperation) -> u32 {
         // One operation cuts the whole plate.
         OperationKind::PlasmaCutting => 3,
         // In the finished mantle, as engraving.
-        OperationKind::Wrapping | OperationKind::WrappedVCarving => 5,
+        OperationKind::Wrapping | OperationKind::WrappedVCarving | OperationKind::WrappedEngraving => 5,
     };
     let rf = match op.rough_finish {
         // Zentrieren just before the drilling of the same rank: all holes
@@ -436,7 +436,7 @@ fn makes_hole(k: OperationKind) -> bool {
 
 /// Cut round the rotary axis, each from the mantle down on its own.
 fn is_wrapped(k: OperationKind) -> bool {
-    matches!(k, OperationKind::Wrapping | OperationKind::WrappedVCarving)
+    matches!(k, OperationKind::Wrapping | OperationKind::WrappedVCarving | OperationKind::WrappedEngraving)
 }
 
 /// Work on one place of the part, free to change places with its like.

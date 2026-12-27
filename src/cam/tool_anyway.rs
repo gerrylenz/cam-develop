@@ -44,7 +44,7 @@ pub struct Refusal {
 
 /// Radius [mm] the cut of `tool` has at the height `t` above its tip; `None`
 /// for a tool that does not mill along a line (drill, tap, torch, …).
-fn radius_at(tool: &CuttingToolSpec, t: f64) -> Option<f64> {
+pub(crate) fn radius_at(tool: &CuttingToolSpec, t: f64) -> Option<f64> {
     let r = 0.5 * tool.diameter;
     let round = |c: f64| {
         let u = (c - t).clamp(0.0, c);
@@ -76,6 +76,12 @@ pub fn refusal(op: &CamOperation, feature: &CamFeature, tool: &CuttingToolSpec) 
         OperationKind::VCarving => {
             let want = vcarve_wanted(op.depth, d.depth);
             (vcarve_depth(tool, want).err()?, d.secondary, want, true)
+        }
+        OperationKind::WrappedEngraving => {
+            let g = feature.wrap.as_ref()?;
+            let want = vcarve_wanted(op.depth, g.outer_radius - g.floor_radius);
+            let why = crate::cam::engraving_tool::wrapped_plan(tool, g, want).err()?;
+            (why, crate::cam::wrap::stroke_width(g), want, true)
         }
         OperationKind::SlotMilling if feature.round_bottom_radius.is_some() => {
             let w = 2.0 * feature.round_bottom_radius.unwrap_or(0.0);
@@ -136,6 +142,9 @@ pub struct AnywayZone {
     pub depth: f64,
     /// How far the tool reaches beyond the outlines [mm].
     pub overhang: f64,
+    /// A wrapped feature: its outlines about their axis instead of `rings`,
+    /// `depth` down from its mantle.
+    pub wrapped: Option<crate::cam::feature::WrapGeom>,
 }
 
 /// The zone of `job` (`None`: its tool fits).
@@ -143,6 +152,11 @@ pub fn zone(job: &ToolpathJobSpec) -> Option<AnywayZone> {
     let cut = job.tool_anyway?;
     let frame = crate::cam::toolpath_gen::cut_frame_for_job(job);
     let r = 0.5 * job.tool.diameter;
+    if job.operation_kind == OperationKind::WrappedEngraving {
+        let g = job.wrap.as_ref()?.geom.clone();
+        let overhang = (r - crate::cam::wrap::anyway_line(&g, cut.groove)).max(0.0);
+        return Some(AnywayZone { rings: Vec::new(), frame, depth: cut.depth, overhang, wrapped: Some(g) });
+    }
     let frame = crate::cam::toolpath_gen::slot_frame(job, frame);
     let (rings, overhang) = if job.operation_kind == OperationKind::SlotMilling {
         let (hx, hy) = crate::cam::toolpath_gen::half_extents(job, &frame);
@@ -152,7 +166,7 @@ pub fn zone(job: &ToolpathJobSpec) -> Option<AnywayZone> {
         let line = crate::cam::toolpath_gen::engraving::anyway_line_radius(job, &frame);
         (crate::cam::toolpath_gen::engraving::anyway_rings(job).to_vec(), r - line)
     };
-    Some(AnywayZone { rings, frame, depth: job.feature.depth.max(cut.depth), overhang: overhang.max(0.0) })
+    Some(AnywayZone { rings, frame, depth: job.feature.depth.max(cut.depth), overhang: overhang.max(0.0), wrapped: None })
 }
 
 #[cfg(test)]

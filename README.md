@@ -384,6 +384,10 @@ be edited, excluded or added by hand in the browser.
   within the limits of the rotary axis; with box-shaped stock only where
   material is left. The auto plan uses wrapping once the shaft is clamped on
   the rotary axis.
+- **Wrapped engraving (simultaneous 4-axis):** runs once along the centre line
+  of lettering in the surface of a shaft, at a depth you set; wide places are
+  not cleared. With a V-bit, engraving bit, end mill or ball mill. Chosen by
+  hand; the auto plan keeps to wrapping and wrapped V-carving.
 - **Calculate toolpaths** runs in the background with a
   progress display.
 

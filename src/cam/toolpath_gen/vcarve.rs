@@ -229,9 +229,15 @@ fn layer_rings(ch: &[Vec<P>], r: f64, so: f64) -> Vec<Vec<P>> {
 /// deepest the cone goes, `sd` the stepdown, `so` the ring spacing,
 /// `width` the stroke width (pitch of the centre line), `above` how far the
 /// material stands above the surface at the start.
-pub(crate) fn plan_layers(ch: &[Vec<P>], cone: VCone, max_depth: f64, sd: f64, so: f64, width: f64, above: f64) -> Vec<VLayer> {
-    let mut lines = centre_lines(ch, 0.0, width);
-    lines.extend(corner_branches(ch));
+/// `so` `None`: the centre line alone — no rings, no branches into the corners.
+pub(crate) fn plan_layers(ch: &[Vec<P>], cone: VCone, max_depth: f64, sd: f64, so: Option<f64>, width: f64, above: f64) -> Vec<VLayer> {
+    let mut lines = match so {
+        Some(_) => centre_lines(ch, 0.0, width),
+        None => super::engraving::plain_centre_lines(ch, 0.0, super::engraving::mean_width(ch)),
+    };
+    if so.is_some() {
+        lines.extend(corner_branches(ch));
+    }
     let sampled: Vec<Vec<(P, f64)>> = lines.iter().filter(|l| l.len() >= 2).map(|l| sample_line(ch, l, cone)).collect();
     let deepest = sampled.iter().flatten().map(|q| q.1).fold(0.0_f64, f64::max).min(max_depth);
     if deepest < 1e-3 {
@@ -246,7 +252,7 @@ pub(crate) fn plan_layers(ch: &[Vec<P>], cone: VCone, max_depth: f64, sd: f64, s
         let depth = (top + i as f64 * sd).min(deepest);
         // Above the surface (stock standing over it) the whole character is
         // cleared at the layer's height: rings from the tip radius in.
-        let rings = layer_rings(ch, cone.radius_at(depth).max(cone.tr), so);
+        let rings = so.map(|so| layer_rings(ch, cone.radius_at(depth).max(cone.tr), so)).unwrap_or_default();
         let pieces = sampled.iter().flat_map(|l| layer_pieces(l, prev.max(0.0), depth)).collect();
         out.push(VLayer { depth, rings, pieces });
         prev = depth;
@@ -312,7 +318,7 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
     let mut cut_any = false;
     let mut deepest: f64 = 0.0;
     for ch in super::engraving::on_a_short_way(characters(&rings), None) {
-        let layers = plan_layers(&ch, cone, max_depth, sd, so, width, above);
+        let layers = plan_layers(&ch, cone, max_depth, sd, Some(so), width, above);
         for layer in &layers {
             let z = z_s - layer.depth;
             deepest = deepest.max(layer.depth);
@@ -426,7 +432,7 @@ mod tests {
     fn narrow_stroke_v_depth_follows_the_width() {
         let ch = vec![rect(10.0, 2.0)];
         let cone = v60();
-        let layers = plan_layers(&ch, cone, 5.0, 10.0, 0.2, 2.0, 0.0);
+        let layers = plan_layers(&ch, cone, 5.0, 10.0, Some(0.2), 2.0, 0.0);
         assert_eq!(layers.len(), 1);
         let l = &layers[0];
         let want = cone.depth_at(1.0);
@@ -453,7 +459,7 @@ mod tests {
     fn wide_field_flat_floor_in_layers() {
         let ch = vec![rect(20.0, 10.0)];
         let cone = v60();
-        let layers = plan_layers(&ch, cone, 1.0, 0.4, 0.2, 10.0, 0.0);
+        let layers = plan_layers(&ch, cone, 1.0, 0.4, Some(0.2), 10.0, 0.0);
         assert_eq!(layers.len(), 3);
         let depths: Vec<f64> = layers.iter().map(|l| l.depth).collect();
         assert!((depths[0] - 0.4).abs() < 1e-9 && (depths[1] - 0.8).abs() < 1e-9 && (depths[2] - 1.0).abs() < 1e-9, "{depths:?}");

@@ -89,6 +89,20 @@ pub fn check_tool(
                 Ok(_) => {}
             }
         }
+        OperationKind::WrappedEngraving => match feature.wrap.as_ref() {
+            None => report.push(FeasibilityStatus::Unknown, t!("strategy.wrap.no_outline")),
+            Some(g) => {
+                let want = crate::cam::tool_anyway::vcarve_wanted(op.depth, g.outer_radius - g.floor_radius);
+                match crate::cam::engraving_tool::wrapped_plan(tool, g, want) {
+                    Err(e) => report.push(FeasibilityStatus::Infeasible, e),
+                    Ok(p) if p.depth() < want - 1e-6 => report.push(
+                        FeasibilityStatus::Limited,
+                        t!("wrap.engrave_limits", depth = format!("{:.2}", p.depth()), want = format!("{want:.2}")),
+                    ),
+                    Ok(_) => {}
+                }
+            }
+        },
         OperationKind::Engraving => {
             // Gravieren (accepted 2026-12-06): end mill Ø ≤ stroke width,
             // taper mill fitting at depth, or engraving point (V groove).

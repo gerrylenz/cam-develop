@@ -1366,6 +1366,20 @@ durch alle seine Striche passt. Ist keiner schmal genug für alle Striche,
 nimmt der Plan den kleinsten, der eine Bahn hat, und ein Hinweis an der
 Operation sagt, dass schmale Stellen stehen bleiben.
 
+**Nur die Mittellinie gravieren:** Markiere die Schrift und klicke unter
+PLANEN → 4. Achse auf **G-Wickeln** (Gravieren abgewickelt). Das Werkzeug fährt
+jeden Strich einmal in der Mitte ab, breite Stellen räumt es nicht aus.
+
+- Die Tiefe stellst du in der Operation ein. Sie ist überall gleich. Nur wo
+  der Strich schmaler ist als die Rille, bleibt eine Spitze flacher.
+- Ist die eingestellte Zustellung kleiner als die Tiefe, fährt das Werkzeug
+  die Linie mehrmals ab.
+- Passt ein selbst gewähltes Werkzeug nicht in den Strich, fragt das Programm
+  vor dem Berechnen, ob es die Bahn trotzdem anlegen soll.
+- Trage vorher das Übermaß rundum ab (Rundum 3D oder Mantel abtragen). Sonst
+  fräst das Gravieren nur eine Rille in das Rohmaterial.
+- Der Auto-Plan legt diese Operation nicht von selbst an.
+
 Die Statuszeile meldet außerdem:
 
 > abgelehnt: Rundum Ø50.0 × 141.0: kein Kugelfräser zum Schlichten, dessen

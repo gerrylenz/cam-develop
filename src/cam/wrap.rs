@@ -144,7 +144,7 @@ impl WrapJob {
     /// abgewickelt hops over a mantle cut all round before (its first and
     /// last moves still outside the stock), all else [`Self::clear_radius`].
     pub fn rapid_radius(&self, kind: crate::cam::operations::OperationKind, tool_radius: f64) -> f64 {
-        if kind == crate::cam::operations::OperationKind::WrappedVCarving && self.cleared.is_some() {
+        if matches!(kind, crate::cam::operations::OperationKind::WrappedVCarving | crate::cam::operations::OperationKind::WrappedEngraving) && self.cleared.is_some() {
             self.layer_top(tool_radius)
         } else {
             self.clear_radius()
@@ -499,6 +499,72 @@ pub fn widest_stroke(job: &WrapJob) -> f64 {
     2.0 * characters(&outline).iter().flat_map(|c| axis_distances(c)).fold(0.0, f64::max)
 }
 
+/// The width of the strokes of a wrapped feature [mm]: a quarter of its area
+/// lies in narrower places (thin strokes, the ends). At the floor for radial
+/// walls, at the mantle for sloping ones.
+pub fn stroke_width(geom: &crate::cam::feature::WrapGeom) -> f64 {
+    use std::hash::{Hash, Hasher};
+    // Long lettering takes a while and is asked about often: the last ones kept.
+    static KNOWN: std::sync::Mutex<Vec<(u64, f64)>> = std::sync::Mutex::new(Vec::new());
+    let r = if geom.flanks { geom.outer_radius } else { geom.floor_radius };
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    r.to_bits().hash(&mut h);
+    for ring in &geom.rings {
+        ring.len().hash(&mut h);
+        ring.iter().for_each(|p| (p.0.to_bits(), p.1.to_bits()).hash(&mut h));
+    }
+    let key = h.finish();
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(w) = known().iter().find(|k| k.0 == key) {
+        return w.1;
+    }
+    let w = measure_strokes(geom, r);
+    let mut k = known();
+    if k.len() >= 256 {
+        k.remove(0);
+    }
+    k.push((key, w));
+    w
+}
+
+fn measure_strokes(geom: &crate::cam::feature::WrapGeom, r: f64) -> f64 {
+    use crate::cam::toolpath_gen::engraving::{characters, edge_dist, mean_width, plain_centre_lines};
+    let flat: Vec<Vec<P>> = geom.rings.iter().map(|g| g.iter().map(|p| (p.0, p.1 * r)).collect()).collect();
+    // Along the line: half width, area it stands for.
+    let mut d: Vec<(f64, f64)> = Vec::new();
+    for c in characters(&flat) {
+        for l in plain_centre_lines(&c, 0.0, 2.0 * mean_width(&c)) {
+            for s in l.windows(2) {
+                let h = edge_dist(&c, (0.5 * (s[0].0 + s[1].0), 0.5 * (s[0].1 + s[1].1)));
+                d.push((h, h * (s[1].0 - s[0].0).plane_len(s[1].1 - s[0].1)));
+            }
+        }
+    }
+    d.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let quarter = 0.25 * d.iter().map(|x| x.1).sum::<f64>();
+    let mut sum = 0.0;
+    2.0 * d
+        .iter()
+        .find(|x| {
+            sum += x.1;
+            sum >= quarter
+        })
+        .map_or(0.0, |x| x.0)
+}
+
+/// How near the centre of a tool that does not fit, cutting `groove` wide,
+/// comes to the outline [mm] (a little under half the stroke: its width
+/// varies by the tessellation).
+pub fn anyway_line(geom: &crate::cam::feature::WrapGeom, groove: f64) -> f64 {
+    (0.45 * stroke_width(geom)).min(0.5 * groove)
+}
+
+/// A pointed tool is fed in along the V, at any steepness.
+pub fn fed_along_the_v(kind: crate::cam::operations::OperationKind, tool: &crate::cam::tool::CuttingToolSpec) -> bool {
+    use crate::cam::operations::OperationKind as K;
+    kind == K::WrappedVCarving || (kind == K::WrappedEngraving && tool.engraving_cone().is_some_and(|c| c.1 > 1e-6))
+}
+
 /// Cut chains of one layer in (u, v): every character's centre line and,
 /// when the tool is narrower, rings at r, r + ae, … inside the outline.
 fn layer_chains(outline: &[Vec<P>], r: f64, ae: f64) -> Vec<Vec<P>> {
@@ -662,12 +728,26 @@ pub fn wrap_vcarve_toolpath(
     ring_step: f64,
     hop: Option<f64>,
 ) -> Result<(Vec<crate::cam::toolpath::ToolpathPoint>, f64), WrapError> {
+    wrap_point_toolpath(geom, w, cut, cone, max_depth, Some(ring_step), hop)
+}
+
+/// As [`wrap_vcarve_toolpath`]; `ring_step` `None`: once along the centre
+/// lines only, wide places are not cleared (Gravieren abgewickelt).
+pub(crate) fn wrap_point_toolpath(
+    geom: &crate::cam::feature::WrapGeom,
+    w: &WrapAxis,
+    cut: &WrapCut,
+    cone: crate::cam::toolpath_gen::vcarve::VCone,
+    max_depth: f64,
+    ring_step: Option<f64>,
+    hop: Option<f64>,
+) -> Result<(Vec<crate::cam::toolpath::ToolpathPoint>, f64), WrapError> {
     use crate::cam::toolpath::MoveRole;
     use crate::cam::toolpath_gen::engraving::{characters, edge_dist, inside, on_a_short_way};
     let tau = std::f64::consts::TAU;
     let rings = rings_on_axis(geom, w)?;
     let outer = geom.outer_radius;
-    if !(outer > cone.tr) || max_depth <= 1e-3 || cut.stepdown <= 0.0 || ring_step <= 0.0 {
+    if !(outer > cone.tr) || max_depth <= 1e-3 || cut.stepdown <= 0.0 || ring_step.is_some_and(|s| s <= 0.0) {
         return Err(WrapError::InvalidGeometry);
     }
     let top = cut.top_radius.max(outer);
@@ -783,7 +863,10 @@ pub fn wrap_vcarve_toolpath(
                     piece.reverse();
                 }
                 let (p0, d0) = piece[0];
-                match tip.and_then(|a| vcarve_link(&ch, cone, a, p0, layer.depth)) {
+                // The centre line alone: no short cut beside it, only on from
+                // the very end of the piece before.
+                let near = |a: &P| ring_step.is_some() || (a.0 - p0.0).plane_len(a.1 - p0.1) < ON_THE_LINE_MM;
+                match tip.filter(near).and_then(|a| vcarve_link(&ch, cone, a, p0, layer.depth)) {
                     Some(link) => {
                         for (q, dq) in link {
                             e.move_to(q.0, phi_of(q.1), outer - dq, false, MoveRole::Cut, cut.feed);
@@ -810,6 +893,67 @@ pub fn wrap_vcarve_toolpath(
     };
     e.push(u, phi, safe_r, true, MoveRole::RapidTraverse, 0.0);
     Ok((e.out, deepest))
+}
+
+/// Gravieren abgewickelt with a cutter that is no point: once along the
+/// centre lines where the outline is at least `line` away, `depth` below the
+/// mantle, in layers from the material down, each entered by a ramp.
+pub fn wrap_line_toolpath(
+    geom: &crate::cam::feature::WrapGeom,
+    w: &WrapAxis,
+    cut: &WrapCut,
+    line: f64,
+    depth: f64,
+    material: Option<&MaterialMap>,
+) -> Result<Vec<crate::cam::toolpath::ToolpathPoint>, WrapError> {
+    use crate::cam::toolpath::MoveRole;
+    use crate::cam::toolpath_gen::engraving::{characters, mean_width, plain_centre_lines};
+    let rings = rings_on_axis(geom, w)?;
+    let (outer, floor) = (geom.outer_radius, geom.outer_radius - depth);
+    if !(depth > 1e-3 && line > 0.0 && floor > line) || cut.stepdown <= 0.0 {
+        return Err(WrapError::InvalidGeometry);
+    }
+    let top = cut.top_radius.max(outer);
+    let n = ((top - floor) / cut.stepdown - 1e-6).ceil().max(1.0) as usize;
+    let safe_r = top.max(cut.clear_radius) + cut.safe.max(1.0);
+    let mut e = Emit { w, cut, out: Vec::new(), at: None };
+    // All round: planned past the seam (the lines stop short of the
+    // outline's ends) and cut to one turn.
+    let start = cut.phi_window.map(|w| w.0).unwrap_or_else(|| rings.iter().flatten().map(|p| p.1).fold(f64::INFINITY, f64::min));
+    let lap = 2.0 * (line + stroke_width(geom));
+    let length = |c: &Vec<P>| c.windows(2).map(|s| (s[1].0 - s[0].0).plane_len(s[1].1 - s[0].1)).sum::<f64>();
+    for rings in letters(rings, geom.full_round, outer, cut.phi_window.is_none()) {
+        for k in 1..=n {
+            let at = |k: usize| if k == n { floor } else { top - k as f64 * (top - floor) / n as f64 };
+            let rho = at(k);
+            let outline = layer_outline(&rings, geom.full_round, rho, lap, Some(start));
+            let mut chains: Vec<Vec<P>> = characters(&outline).iter().flat_map(|ch| plain_centre_lines(ch, line, mean_width(ch))).collect();
+            if geom.full_round {
+                let (v0, v1) = (rho * start, rho * (start + std::f64::consts::TAU));
+                chains = chains
+                    .iter()
+                    .flat_map(|c| within_turn(&c.iter().map(|p| (*p, 0.0)).collect::<Vec<_>>(), v0, v1))
+                    .map(|c| c.into_iter().map(|p| p.0).collect())
+                    .collect();
+            }
+            chains.retain(|c| c.len() >= 2 && length(c) > 0.05);
+            if chains.is_empty() {
+                continue;
+            }
+            if let Some(m) = material {
+                let over = chains_over_material(chains.clone(), m, rho, cut.tool_radius + MATERIAL_MARGIN, cut.tool_radius);
+                if !over.is_empty() {
+                    chains = over;
+                }
+            }
+            cut_layer(&mut e, chains, rho, at(k - 1), safe_r, false)?;
+        }
+    }
+    let Some((u, phi, _)) = e.at else {
+        return Err(WrapError::ToolTooWide);
+    };
+    e.push(u, phi, safe_r, true, MoveRole::RapidTraverse, 0.0);
+    Ok(e.out)
 }
 
 /// The stretches of a piece (points with their depths) between `v0` and
@@ -847,6 +991,8 @@ fn within_turn(piece: &[(P, f64)], v0: f64, v1: f64) -> Vec<Vec<(P, f64)>> {
     out
 }
 
+/// Two ends of centre lines this near are one place [mm].
+const ON_THE_LINE_MM: f64 = 0.05;
 /// Longest link between two pieces of centre line fed inside a character
 /// [mm]; farther, the tool goes out and over.
 const VCARVE_LINK_MM: f64 = 5.0;
@@ -1761,6 +1907,62 @@ mod tests {
             // The field's floor in rings, the stroke none.
             assert_eq!(rings_at_floor > 0, floor > 18.5, "{rings_at_floor}");
         }
+    }
+
+    /// Gravieren abgewickelt: once along the centre line at one depth, also in
+    /// a field ten times as wide; less only near the ends, where the outline
+    /// is nearer than the cone is wide. An end mill the same, by a ramp.
+    #[test]
+    fn wrapped_engraving_runs_once_along_the_centre_line() {
+        use crate::cam::toolpath::{MotionType, MoveRole};
+        use crate::cam::toolpath_gen::vcarve::VCone;
+        let w = axis();
+        let r = 20.0;
+        let cone = VCone { tr: 0.1, k: 45f64.to_radians().tan() };
+        for half in [1.0, 5.0] {
+            let (a, b) = (0.5 - half / r, 0.5 + half / r);
+            let g = crate::cam::feature::WrapGeom {
+                floor_radius: r - 1.0,
+                outer_radius: r,
+                rings: vec![vec![(-20.0, a), (20.0, a), (20.0, b), (-20.0, b)]],
+                ..pocket_geom()
+            };
+            assert!((stroke_width(&g) - 2.0 * half * (r - 1.0) / r).abs() < 0.25 * half, "{}", stroke_width(&g));
+            let c = WrapCut { top_radius: r, clear_radius: r, tool_radius: 0.5, ..cut() };
+            let point = wrap_point_toolpath(&g, &w, &c, cone, 0.3, None, None).unwrap();
+            assert!((point.1 - 0.3).abs() < 1e-9);
+            let mill = wrap_line_toolpath(&g, &w, &c, 0.5, 0.3, None).unwrap();
+            for (pts, slope) in [(point.0, f64::INFINITY), (mill, c.ramp_slope)] {
+                let mut tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(1), "g", pts.clone());
+                tp.rotary = Some(w);
+                assert_eq!(check_wrapped_path(&tp, r - 0.3, r, r, c.stepdown, slope), None);
+                let at: Vec<_> = pts.iter().map(|p| w.cylindrical(p.position)).collect();
+                let cuts: f64 = (1..pts.len())
+                    .filter(|&i| pts[i].motion == MotionType::Feed && pts[i].role == MoveRole::Cut)
+                    .map(|i| (at[i].0 - at[i - 1].0).plane_len(r * (at[i].1 - at[i - 1].1)))
+                    .sum();
+                // One line, no branches towards the corners.
+                assert!(cuts > 39.0 - 2.0 * half && cuts < 41.0, "{cuts} mm of line, half width {half}");
+                // Along the middle: at the full depth, on the line.
+                for (p, q) in pts.iter().zip(&at).filter(|(p, q)| p.role == MoveRole::Cut && q.0.abs() < 14.0) {
+                    assert!((r - q.2 - 0.3).abs() < 1e-6 && (r * (q.1 - 0.5)).abs() < 0.3 * half, "{:?} {q:?}", p.position);
+                }
+            }
+        }
+        // All round in a 360° window: closed at the seam, once.
+        let tau = std::f64::consts::TAU;
+        let g = crate::cam::feature::WrapGeom {
+            floor_radius: r - 1.0,
+            outer_radius: r,
+            full_round: true,
+            rings: vec![vec![(-1.0, 0.0), (1.0, 0.0), (1.0, tau), (-1.0, tau)]],
+            ..pocket_geom()
+        };
+        let c = WrapCut { top_radius: r, clear_radius: r, tool_radius: 0.5, phi_window: Some((0.0, tau)), ..cut() };
+        let pts = wrap_line_toolpath(&g, &w, &c, 0.5, 0.3, None).unwrap();
+        let degs: Vec<f64> = pts.iter().filter(|p| p.role == MoveRole::Cut).filter_map(|p| p.rotary_deg).collect();
+        let (lo, hi) = degs.iter().fold((f64::MAX, f64::MIN), |m, d| (m.0.min(*d), m.1.max(*d)));
+        assert!(hi - lo > 359.0 && hi - lo <= 360.0 + 1e-6, "{lo}…{hi}");
     }
 
     /// 2026-12-21: a V line all round (a ground line) with a stroke

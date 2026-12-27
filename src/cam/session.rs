@@ -1437,6 +1437,7 @@ impl CamSession {
                 OperationKind::RotaryMesh => 21,
                 OperationKind::WrappedVCarving => 22,
                 OperationKind::CenterDrilling => 23,
+                OperationKind::WrappedEngraving => 24,
             }
         };
         engine
