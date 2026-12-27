@@ -321,6 +321,10 @@ pub struct CamOperation {
     /// 3D finishing in rows: their direction (2026-12-27).
     #[serde(default, skip_serializing_if = "RowDirection::is_default")]
     pub rows: RowDirection,
+    /// 3D finishing: the surface chosen in levels (2026-12-28); the step-over
+    /// follows it with every tool and material.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_level: Option<crate::cam::surface_level::SurfaceLevel>,
     /// Rest of a later clamping (2026-12-23): what an earlier clamping
     /// milled here with a larger tool left standing ("Einspannung 1:
     /// Taschenfräsen … (Ø6)"); its path cuts only where that stock is.
@@ -696,6 +700,7 @@ impl CamOperation {
             rest_finish: false,
             pencil: false,
             rows: Default::default(),
+            surface_level: None,
             rest_of: None,
             tool_anyway: None,
             bore_floor: false,

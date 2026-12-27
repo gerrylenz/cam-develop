@@ -219,6 +219,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     hin und zurück, die Bahn wird dadurch länger; an den Flanken bleiben
     Stufen stehen. In seltenen Fällen verwirft die Prüfung so eine Bahn
     weiterhin. Besser geeignet ist dafür der Kugelfräser
+  - Stufen Grob / Gut / Fein: Die Rillenhöhen je Material sind
+    Erfahrungswerte und gelten auf ebener Fläche; Drehzahl, Vorschub und
+    Fräser wählt die Stufe nicht aus. Nur mit Kugel- und Torusfräser
   - Zeilenrichtung: ein anderer Winkel als 0° oder der Durchgang quer dazu
     fährt an einer STEP-Fläche Zeilen statt Z-Ebenen; der Auto-Plan lässt die
     Zeilen immer entlang X laufen. Der Abstand der Zeilen gilt von oben

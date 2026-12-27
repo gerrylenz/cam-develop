@@ -11,6 +11,7 @@ pub mod nest;
 pub mod part_zero;
 pub mod plasma;
 pub mod shared_cuts;
+pub mod surface_level;
 pub mod chuck_model;
 pub mod engraving_tool;
 pub mod engrave_template;

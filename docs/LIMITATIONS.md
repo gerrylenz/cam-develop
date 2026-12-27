@@ -216,6 +216,9 @@ This page lists every limitation the code shows.
     forth there, which makes the path longer; on the flanks they leave
     steps. In rare cases the check still refuses such a path. A ball end mill
     is the better tool for it
+  - levels coarse / good / fine: the heights of the ridges for each material
+    are rules of thumb and hold on level ground; a level does not choose
+    speed, feed or tool. Only with ball and bull nose end mills
   - direction of the rows: an angle other than 0° or the pass across them runs
     rows instead of Z levels on a STEP surface; the auto plan always runs the
     rows along X. The stepover counts as seen from above, on steep flanks of

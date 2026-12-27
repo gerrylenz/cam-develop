@@ -617,6 +617,17 @@ even = "Even spacing on flanks too"
 even_hint = "Where the relief falls away sideways the rows lie further apart than set. With this ticked more rows go in between there. Ball end mill only, the path gets somewhat longer"
 even_cross = "The second pass across them already takes the ridges on the flanks"
 
+[surface_level]
+title = "Surface"
+level = "How smooth"
+coarse = "Coarse"
+good = "Good"
+fine = "Fine"
+values = "Stepover {so} mm, ridges up to {ridge} mm"
+note = "Calculated from material and tool, and again when either changes. The height of the ridges holds on level ground; the values are rules of thumb. On a relief the direction and the even spacing of the rows are set to suit as well. Speed and feed come from the tool table. A rest finishing has its own level"
+none = "Choose a level: the program calculates the stepover from material and tool, and on a relief sets the rows to suit its shape"
+other_tool = "Only with a ball or bull nose end mill: others leave steps on slopes whose height cannot be set this way"
+
 [op_window.steps]
 height = "Step height"
 height_hint = "Distance of the horizontal steps (= stepdown). Smaller: finer stairs, longer run time"

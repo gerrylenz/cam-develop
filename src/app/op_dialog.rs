@@ -403,6 +403,14 @@ impl AppState {
         n
     }
 
+    /// The triangles of the operation's relief where it lies, seen along +Z.
+    pub fn relief_from_above(&self, op: &crate::cam::operations::CamOperation) -> Option<Vec<[glam::DVec3; 3]>> {
+        let f = self.cam_engine.feature(op.feature_id).filter(|f| crate::cam::feature_recognition::freeform::is_relief(f))?;
+        let body = self.document.as_ref()?.bodies.iter().find(|b| b.id == f.body_id)?;
+        let place = self.scene.objects.iter().find(|o| o.cad_body_id == Some(body.id)).and_then(|o| self.scene.world_matrix(o.id))?;
+        Some(body.relief.as_ref()?.world_triangles(place))
+    }
+
     /// „Werkzeugwerte übernehmen“: F, S, Zustellung, Schrittweite from the
     /// draft's tool (draft only; nothing is applied until Anwenden / OK).
     pub fn op_dialog_tool_defaults(&mut self) -> bool {

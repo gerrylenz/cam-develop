@@ -617,6 +617,17 @@ even = "Gleichmäßiger Abstand auch an Flanken"
 even_hint = "Fällt das Relief seitlich ab, liegen die Zeilen dort weiter auseinander als eingestellt. Mit dem Haken kommen an solchen Stellen Zeilen dazwischen. Nur mit Kugelfräser, die Bahn wird etwas länger"
 even_cross = "Der zweite Durchgang quer dazu nimmt die Rillen an den Flanken bereits"
 
+[surface_level]
+title = "Oberfläche"
+level = "Wie glatt"
+coarse = "Grob"
+good = "Gut"
+fine = "Fein"
+values = "Zeilenabstand {so} mm, Rillen bis {ridge} mm"
+note = "Berechnet aus Material und Fräser; wechselt eins davon, wird neu gerechnet. Die Rillenhöhe gilt auf ebener Fläche, die Werte sind Erfahrungswerte. Auf einem Relief sind auch Richtung und gleichmäßiger Abstand der Zeilen passend eingestellt. Drehzahl und Vorschub kommen aus der Werkzeugtabelle. Ein Restschlichten hat seine eigene Stufe"
+none = "Eine Stufe wählen: Das Programm rechnet den Zeilenabstand aus Material und Fräser aus und richtet auf einem Relief die Zeilen nach der Form aus"
+other_tool = "Nur mit Kugel- oder Torusfräser: Andere Fräser hinterlassen an Schrägen Stufen, deren Höhe sich so nicht festlegen lässt"
+
 [op_window.steps]
 height = "Stufenhöhe"
 height_hint = "Abstand der waagerechten Stufen (= Zustellung). Kleiner: feinere Treppe, längere Laufzeit"

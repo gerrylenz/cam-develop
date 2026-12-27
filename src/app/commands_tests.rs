@@ -4606,3 +4606,39 @@ fn an_end_mill_goes_up_a_high_wall_in_rows_at_an_angle() {
     let tool = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "E6", 6.0);
     into_the_wall(tool, 20.0, 1.0, 12.0);
 }
+
+/// 2026-12-28: the surface of a 3D finishing in three levels: on a ridge along
+/// X the rows go across it, each finer level leaves less standing, no more
+/// than its ridges on the average, and has a longer path.
+#[test]
+fn the_surface_levels_of_a_relief() {
+    use crate::cam::surface_level::{SurfaceLevel, choose};
+    let (_dir, mut s) = ridge_relief(0.5, None);
+    let material = s.cam.library_material;
+    let id = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
+    let mut seen: Vec<(f64, f64)> = Vec::new();
+    for level in SurfaceLevel::ALL {
+        let mut op = s.cam_engine.operation(id).unwrap().clone();
+        let tool = s.cam.tools[&op.tool_id.unwrap()].clone();
+        let relief = s.relief_from_above(&op).expect("a relief");
+        assert!(choose(&mut op, level, &tool, material, Some(&relief)));
+        assert!(op.rows.angle_deg == 90.0, "{:?}", op.rows);
+        *s.cam_engine.operation_mut(id).unwrap() = op;
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let op = s.cam_engine.operation(id).unwrap().clone();
+        let t = op.toolpath_id.unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
+        let cut: f64 = s.cam.toolpaths[&t].points.windows(2).filter(|w| w[1].motion != crate::cam::toolpath::MotionType::Rapid).map(|w| w[0].position.distance(w[1].position)).sum();
+        s.cam.active_toolpath = Some(t);
+        s.cam.playback_cumulative = true;
+        s.cam.playback.progress = 1.0;
+        s.cam.rebuild_heightfield(true);
+        assert_eq!(run(&mut s, "check.surface").0, Dispatch::Ran);
+        let f = s.cam.surface.now.as_ref().unwrap().rows[0].1.clone().unwrap();
+        eprintln!("LEVEL {level:?} {material:?} Ø{} ae {} ridge {}: {cut:.0} mm · {f:?}", tool.diameter, op.stepover, level.ridge_mm(material));
+        assert_eq!(f.gouged, 0.0);
+        if let Some((most, short)) = seen.last() {
+            assert!(f.most <= *most + 1e-3 && cut > 1.2 * short, "{f:?}");
+        }
+        seen.push((f.most, cut));
+    }
+}

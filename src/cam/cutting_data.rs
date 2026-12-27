@@ -189,6 +189,7 @@ const HEM_NOTE_KEY: &str = "cutting.prefix.hem";
 /// their [`formula_ae`] with the operation's feed and speed. Drilling and
 /// 3D finishing keep theirs.
 pub fn apply_formula_cut(op: &mut CamOperation, tool: &CuttingToolSpec, machine: &MachineProfile, material: Material) {
+    crate::cam::surface_level::follow(op, tool, material);
     if op.kind == OperationKind::AdaptiveClearing {
         apply_adaptive_cut(op, tool, machine, material);
         return;

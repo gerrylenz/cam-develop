@@ -286,6 +286,10 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                                 ui.add_space(12.0);
                                 ui.set_max_width(content_w - 16.0);
                                 page_content(ui, state, &mut dlg);
+                                // Another step-over entered on any page.
+                                if let Some(t) = dlg.draft.tool_id.and_then(|t| state.cam.tools.get(&t)) {
+                                    crate::cam::surface_level::drop_if_changed(&mut dlg.draft, t, state.cam.library_material);
+                                }
                             });
                     },
                 );
@@ -1455,6 +1459,9 @@ fn page_content(
                     slot_finish_card(ui, op, tool.as_ref(), width);
                 }
             }
+            if op.kind == crate::cam::operations::OperationKind::ThreeDFinishing && !op.pencil {
+                surface_level_card(ui, state, op);
+            }
             // 3D-Schlichten in rows: their direction.
             if op.kind == crate::cam::operations::OperationKind::ThreeDFinishing && !op.pencil {
                 card(ui, IconKind::Strat3D, t!("op_window.rows.title"), |ui| {
@@ -1941,6 +1948,41 @@ fn thread_power_card(
     });
 }
 
+/// 3D-Schlichten: the surface in three levels; the values follow from the
+/// material, the tool and the shape ([`crate::cam::surface_level`]).
+fn surface_level_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operations::CamOperation) {
+    use crate::cam::surface_level::{SurfaceLevel, choose, stepover_for};
+    let material = state.cam.library_material;
+    let Some(tool) = op.tool_id.and_then(|t| state.cam.tools.get(&t)) else { return };
+    let shown = |l: SurfaceLevel, so: f64| {
+        crate::i18n::units::shown(t!("surface_level.values", so = format!("{so:.2}"), ridge = format!("{:.3}", l.ridge_mm(material))))
+    };
+    card(ui, IconKind::Scan, t!("surface_level.title"), |ui| {
+        row(ui, t!("surface_level.level"), |ui| {
+            for l in SurfaceLevel::ALL {
+                let so = stepover_for(l, tool, material);
+                let r = ui.add_enabled(so.is_some(), egui::SelectableLabel::new(op.surface_level == Some(l), l.label()));
+                let r = match so {
+                    Some(so) => r.on_hover_text(shown(l, so)),
+                    None => r.on_disabled_hover_text(t!("surface_level.other_tool")),
+                };
+                if r.clicked() {
+                    choose(op, l, tool, material, state.relief_from_above(op).as_deref());
+                }
+            }
+        });
+        let text = match (op.surface_level, stepover_for(SurfaceLevel::Good, tool, material)) {
+            (_, None) => t!("surface_level.other_tool").to_string(),
+            (Some(l), _) => {
+                info(ui, material.label(), shown(l, op.stepover));
+                t!("surface_level.note").to_string()
+            }
+            (None, _) => t!("surface_level.none").to_string(),
+        };
+        ui.label(egui::RichText::new(text).small().weak());
+    });
+}
+
 /// Kienzle rows of the cutting values: ISO group and kc, power at the
 /// cutter and at the spindle (η), torque, the force on one tooth, and the
 /// reserve a worn edge needs (K_ver).
@@ -2000,10 +2042,17 @@ mod tests {
         use crate::scene::object_id::{FeatureId, OperationId};
         let mut s = AppState::default();
         let tool = s.cam.add_default_end_mill(&mut s.scene, 6.0).unwrap();
-        let kinds = [K::PocketMilling, K::ContourMilling, K::Drilling, K::FaceMilling, K::SlotMilling, K::AdaptiveClearing, K::StockClearing, K::ThreeDRoughing, K::Chamfering, K::ThreadMilling, K::Tapping, K::Engraving, K::CenterDrilling];
+        let kinds = [K::PocketMilling, K::ContourMilling, K::Drilling, K::FaceMilling, K::SlotMilling, K::AdaptiveClearing, K::StockClearing, K::ThreeDRoughing, K::Chamfering, K::ThreadMilling, K::Tapping, K::Engraving, K::CenterDrilling, K::ThreeDFinishing];
+        let mut ball = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9001), "K6", 6.0);
+        (ball.kind, ball.corner_radius) = (crate::cam::tool::ToolKind::BallMill, 3.0);
+        s.cam.tools.insert(ball.id, ball.clone());
         for (i, k) in kinds.iter().enumerate() {
             let mut op = crate::cam::operations::defaults_for_kind(OperationId(100 + i as u64), FeatureId(1), *k);
             op.tool_id = Some(tool);
+            if *k == K::ThreeDFinishing {
+                op.tool_id = Some(ball.id);
+                assert!(crate::cam::surface_level::choose(&mut op, crate::cam::surface_level::SurfaceLevel::Good, &ball, s.cam.library_material, None));
+            }
             s.cam_engine.operations.push(op);
         }
         let ctx = egui::Context::default();
@@ -2040,6 +2089,8 @@ mod tests {
         };
         let mm = texts(&mut s).into_iter().filter(|t| mm_number(t)).count();
         assert!(mm > 30, "{mm}");
+        let level = t!("surface_level.values", so = "0.69", ridge = "0.020");
+        assert!(texts(&mut s).contains(&level), "the surface level's values");
         set_unit(Unit::Inch);
         let found = texts(&mut s);
         set_unit(Unit::Mm);

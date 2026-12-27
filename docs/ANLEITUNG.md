@@ -1501,6 +1501,24 @@ seiner Kachel neu, bleibt sie stehen. Ein neuer Auto-Plan legt alles neu an.
 
 ### Schritt 5: Richtung der Zeilen ändern (wahlweise)
 
+Am schnellsten geht es mit einer Stufe. Das Programm rechnet dann den
+Zeilenabstand aus dem Material des Rohteils und dem Fräser aus:
+
+1. Stelle das Material des Rohteils ein.
+2. Doppelklicke im Browser die Operation **3D-Schlichten** und öffne die Seite
+   **Durchgänge**.
+3. Wähle unter **Oberfläche** die Stufe **Grob**, **Gut** oder **Fein**. Fährst
+   du mit der Maus über eine Stufe, siehst du ihre Werte.
+4. Klicke auf **Anwenden** und dann auf **Bahnen**.
+
+Auf einem Relief legt die Stufe auch die Zeilen so, dass sie die meisten
+Schrägen hinauf und hinunter laufen. Wechselst du später Fräser oder Material,
+wird der Zeilenabstand neu gerechnet. Gibst du selbst einen anderen Abstand
+ein, gilt deiner und die Stufe ist aus. Ein Restschlichten hat seine eigene
+Stufe. Die Stufen gibt es nur mit Kugel- und Torusfräser.
+
+Du kannst die Zeilen auch von Hand einstellen.
+
 Die Zeilen des 3D-Schlichtens laufen entlang X. An Flanken, die längs dazu
 liegen, werden die Rillen gröber. Dann hilft eine andere Richtung:
 
