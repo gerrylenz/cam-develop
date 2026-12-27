@@ -3324,6 +3324,107 @@ fn a_ball_finishes_a_relief_down_to_the_mesh() {
     assert_eq!(seen, 3);
 }
 
+/// A relief of 40 × 50 with a ridge along X, its flanks at 60°, planned by the
+/// auto plan. `wall`: it runs into an upright wall that stands higher.
+fn ridge_relief(wall: bool) -> (tempfile::TempDir, AppState) {
+    use glam::DVec3;
+    let dir = tempfile::tempdir().unwrap();
+    let stl = dir.path().join("grat.stl");
+    // 40 × 50, the ridge 8 high, round over top and foot (R 6).
+    let slope = 60f64.to_radians();
+    let round = |d: f64| 6.0 - (36.0 - d * d).max(0.0).sqrt();
+    let (reach, rise) = (6.0 * slope.sin(), 6.0 - 6.0 * slope.cos());
+    let wide = (8.0 - 2.0 * rise) / slope.tan();
+    let h = |y: f64| {
+        let d = y.abs() - 3.0;
+        let z = if d <= 0.0 { 8.0 } else if d <= reach { 8.0 - round(d) } else if d <= reach + wide { 8.0 - rise - (d - reach) * slope.tan() } else if d <= 2.0 * reach + wide { round(2.0 * reach + wide - d) } else { 0.0 };
+        2.0 + z
+    };
+    let mut raw = Vec::new();
+    let end = if wall { 30.13 } else { 40.0 };
+    for j in -125..125 {
+        let p = |x: f64, j: i32| DVec3::new(x, 0.2 * j as f64, h(0.2 * j as f64));
+        let up = |x: f64, j: i32| DVec3::new(x, 0.2 * j as f64, 12.0);
+        let mut face = |a: DVec3, b: DVec3, c: DVec3, d: DVec3| raw.extend([[a, b, c], [a, c, d]]);
+        face(p(0.0, j), p(end, j), p(end, j + 1), p(0.0, j + 1));
+        if wall {
+            face(p(end, j), up(end, j), up(end, j + 1), p(end, j + 1));
+            face(up(end, j), up(40.0, j), up(40.0, j + 1), up(end, j + 1));
+        }
+    }
+    crate::cad::relief::write_binary_stl(&stl, &crate::cad::stl::weld(&raw)).unwrap();
+    let step = crate::cad::relief::step_path(&stl, crate::cad::stl::StlUnit::Mm);
+    crate::cad::relief::stl_to_relief(&stl, &step, crate::cad::stl::StlUnit::Mm).unwrap();
+    let mut s = headless_state();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+    s.apply_import(doc, scene, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    (dir, s)
+}
+
+/// 2026-12-27: a ridge along the rows, its flanks at 60°: seen from above the
+/// rows lie a step-over apart, on the flanks twice that. With the step-over
+/// held on the surface more rows go there, and only there; the ridges they
+/// leave are as low as on level ground.
+#[test]
+fn rows_lie_evenly_on_a_reliefs_flanks() {
+    let (_dir, mut s) = ridge_relief(false);
+    let id = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
+    let mut seen = Vec::new();
+    for even in [false, true] {
+        s.cam_engine.operation_mut(id).unwrap().rows.even = even;
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let op = s.cam_engine.operation(id).unwrap().clone();
+        let t = op.toolpath_id.unwrap_or_else(|| panic!("{:?}", op.strategy_notes));
+        let cut: f64 = s.cam.toolpaths[&t].points.windows(2).filter(|w| w[1].motion != crate::cam::toolpath::MotionType::Rapid).map(|w| w[0].position.distance(w[1].position)).sum();
+        s.cam.active_toolpath = Some(t);
+        s.cam.playback_cumulative = true;
+        s.cam.playback.progress = 1.0;
+        s.cam.rebuild_heightfield(true);
+        assert_eq!(run(&mut s, "check.surface").0, Dispatch::Ran);
+        let f = s.cam.surface.now.as_ref().unwrap().rows[0].1.clone().unwrap();
+        eprintln!("even {even}: Ø{} ae {} · {cut:.0} mm · {f:?}", s.cam.tools[&op.tool_id.unwrap()].diameter, op.stepover);
+        seen.push((f, cut));
+    }
+    let ((plain, short), (even, long)) = (&seen[0], &seen[1]);
+    assert!(plain.max > 0.3 && even.max < 0.15 && even.gouged == 0.0, "{plain:?}\n{even:?}");
+    assert!(*long > 1.1 * short && *long < 1.6 * short, "{short} → {long} mm");
+}
+
+/// 2026-12-27: rows that run against an upright wall went up it at a slant
+/// between two samples, up to 0.6 mm too deep at its foot; the rows between
+/// them too. Now no place of the path lies in the mesh.
+#[test]
+fn rows_go_up_a_wall_beside_it() {
+    let (_dir, mut s) = ridge_relief(true);
+    let id = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
+    let body = &s.document.as_ref().unwrap().bodies[0];
+    let m = s.scene.objects.iter().find(|o| o.cad_body_id == Some(body.id)).and_then(|o| s.scene.world_matrix(o.id)).unwrap();
+    let world = body.relief.as_ref().unwrap().world_triangles(m);
+    let ball = crate::cam::threed_finishing::ball_drop::BallDrop::new(&world).unwrap();
+    let floor = world.iter().flatten().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    for even in [false, true] {
+        s.cam_engine.operation_mut(id).unwrap().rows.even = even;
+        assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
+        let o = s.cam_engine.operation(id).unwrap();
+        assert_eq!(o.strategy_notes.iter().any(|n| *n == t!("toolpath_gen.relief_even")), even, "{:?}", o.strategy_notes);
+        let r = 0.5 * s.cam.tools[&o.tool_id.unwrap()].diameter;
+        let mut low = f64::INFINITY;
+        for w in s.cam.toolpaths[&o.toolpath_id.unwrap()].points.windows(2) {
+            let n = (w[0].position.distance(w[1].position) / 0.05).ceil().max(1.0) as usize;
+            for k in 0..=n {
+                let p = w[0].position.lerp(w[1].position, k as f64 / n as f64);
+                if let Some(z) = ball.tip(p.truncate(), r, p.truncate()) {
+                    low = low.min(p.z - z.max(floor));
+                }
+            }
+        }
+        eprintln!("even {even}: lowest {low:.4}");
+        assert!(low > -1e-3, "even {even}: {low}");
+    }
+}
+
 /// 2026-12-16: a relief finer than the large balls is finished with a
 /// smaller one, then the smallest goes only over what that left.
 #[test]
@@ -3477,7 +3578,7 @@ fn the_rows_of_a_relief_run_in_the_chosen_direction() {
     }
     s.cam_engine.recompute_order();
     for (angle, cross) in [(90.0, false), (30.0, false), (0.0, true), (30.0, true)] {
-        s.cam_engine.operation_mut(id).unwrap().rows = crate::cam::operations::RowDirection { angle_deg: angle, cross };
+        s.cam_engine.operation_mut(id).unwrap().rows = crate::cam::operations::RowDirection { angle_deg: angle, cross, even: false };
         assert_eq!(run(&mut s, "plan.toolpaths").0, Dispatch::Ran);
         let op = s.cam_engine.operation(id).unwrap();
         assert_ne!(op.feasibility, crate::cam::FeasibilityStatus::Infeasible, "{:?}", op.strategy_notes);

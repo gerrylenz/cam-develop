@@ -1463,6 +1463,13 @@ fn page_content(
                             .on_hover_text(t!("op_window.rows.angle_hint"));
                     });
                     ui.checkbox(&mut op.rows.cross, t!("op_window.rows.cross")).on_hover_text(t!("op_window.rows.cross_hint"));
+                    // The pass across them already goes up the flanks.
+                    let relief = state.cam_engine.feature(op.feature_id).is_some_and(crate::cam::feature_recognition::freeform::is_relief);
+                    if relief && !op.rest_finish {
+                        ui.add_enabled(!op.rows.cross, egui::Checkbox::new(&mut op.rows.even, t!("op_window.rows.even")))
+                            .on_hover_text(t!("op_window.rows.even_hint"))
+                            .on_disabled_hover_text(t!("op_window.rows.even_cross"));
+                    }
                 });
             }
             // 3D-Schruppen: the allowance kept on the part (radial and axial).

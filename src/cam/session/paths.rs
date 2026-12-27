@@ -141,7 +141,7 @@ impl CamSession {
                 .collect();
             for job in jobs.iter_mut().filter(|j| {
                 j.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
-                    && (j.pencil || !j.rows.is_default() || matches!(j.feature.kind, crate::cam::feature::FeatureKind::Freeform | crate::cam::feature::FeatureKind::PlanarFace))
+                    && (j.pencil || !j.rows.along_x() || matches!(j.feature.kind, crate::cam::feature::FeatureKind::Freeform | crate::cam::feature::FeatureKind::PlanarFace))
             }) {
                 let locals: Vec<i32> = doc
                     .bodies
@@ -175,7 +175,7 @@ impl CamSession {
                     }
                     job.threed_finish = Some(p);
                     // And rows in a chosen direction.
-                    if faceted || job.rest_finish || job.pencil || pointed || !job.rows.is_default() {
+                    if faceted || job.rest_finish || job.pencil || pointed || !job.rows.along_x() {
                         finish_over_triangles(job);
                     }
                 }
@@ -296,6 +296,9 @@ impl CamSession {
                 !crate::i18n::starts_with_key(n, PATH_REJECTED_NOTE)
                     && !crate::i18n::starts_with_key(n, "toolpath_gen.inner_edges_left_out")
                     && !crate::i18n::starts_with_key(n, "toolpath_gen.relief_rows")
+                    && !crate::i18n::starts_with_key(n, "toolpath_gen.relief_even")
+                    && !crate::i18n::starts_with_key(n, "toolpath_gen.relief_even_none")
+                    && !crate::i18n::starts_with_key(n, "toolpath_gen.relief_even_ball")
                     && !crate::i18n::starts_with_key(n, NOTHING_TO_CUT_NOTE)
                     && !crate::i18n::starts_with_key(n, UNDERSIZED_NOTE)
                     && !crate::i18n::starts_with_key(n, FREE_PART_NOTE)

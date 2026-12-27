@@ -215,7 +215,11 @@ This page lists every limitation the code shows.
   - direction of the rows: an angle other than 0° or the pass across them runs
     rows instead of Z levels on a STEP surface; the auto plan always runs the
     rows along X. The stepover counts as seen from above, on steep flanks of
-    a relief it gets wider on the surface
+    a relief it gets wider on the surface. "Even spacing on flanks too" puts
+    more rows in between there: only on reliefs, with a ball end mill and
+    without the pass across; the auto plan does not switch it on. Rows closer
+    than a quarter of the stepover set are not added. Where the ball is too
+    big for a groove it does not help
   - pencil finishing: only on features that 3D finishing takes too (free-form,
     relief, pocket, slanted face). The auto plan adds it only on free-form
     surfaces and reliefs, from 20 mm of inner edges on.

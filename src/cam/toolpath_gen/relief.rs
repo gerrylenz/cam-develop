@@ -25,6 +25,8 @@ const RAMP_CLEAR_MM: f64 = 0.2;
 /// A piece whose ramp begins at most this far away is reached over what
 /// stands between, not over the safe height [mm].
 const LOCAL_LINK_MM: f64 = 30.0;
+/// Distance between the places looked at on a short step to the next row [mm].
+const LINK_STEP_MM: f64 = 0.1;
 /// Points on a straight stretch closer than this to it are left out [mm].
 const SIMPLIFY_MM: f64 = 0.005;
 
@@ -325,6 +327,8 @@ fn lift_over_crests(row: &mut [Option<f64>], tip: impl Fn(f64) -> Option<f64>) {
 /// to the other by at most this over a crest; by more the part jumps there
 /// (a wall) [mm].
 const CREST_MM: f64 = 0.05;
+/// Distance between the points where a row goes up a wall [mm].
+const WALL_STEP_MM: f64 = 0.02;
 
 /// Tip heights `z` by the height map → the exact ones (`exact(i)` at the
 /// fraction `i` of a sample). Over a crest between two samples both stand
@@ -351,6 +355,34 @@ fn settle(z: &mut [Option<f64>], exact: impl Fn(f64) -> Option<f64>) {
     }
 }
 
+/// A way whose samples lie `dx` apart, where it goes up or down a wall between
+/// two of them: straight on it would cut into the wall. There every
+/// [`WALL_STEP_MM`] a point, each as high as `exact` has it beside it too;
+/// nowhere lower than the way was.
+fn up_walls(way: Vec<DVec3>, dx: f64, exact: impl Fn(f64, f64) -> Option<f64>) -> Vec<DVec3> {
+    let mut out = vec![way[0]];
+    for w in way.windows(2) {
+        let (a, c) = (w[0], w[1]);
+        let long = (c - a).truncate().length();
+        // (A longer stretch is straight in all its samples.)
+        if (c.z - a.z).abs() > CREST_MM && long > WALL_STEP_MM && long < 1.01 * dx {
+            let n = (long / WALL_STEP_MM).ceil() as usize;
+            let at = |s: usize| a.lerp(c, s as f64 / n as f64);
+            let tip: Vec<f64> = (0..=n).map(at).map(|q| exact(q.x, q.y).unwrap_or(q.z)).collect();
+            if (1..n).any(|s| tip[s] > at(s).z + SIMPLIFY_MM) {
+                let high = |s: usize| at(s).z.max(tip[s - 1]).max(tip[s]).max(tip[s + 1]);
+                let mut steps = vec![a];
+                steps.extend((1..n).map(|s| at(s).truncate().extend(high(s))));
+                steps.push(c);
+                out.extend(simplify(&steps, SIMPLIFY_MM).into_iter().skip(1));
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The finishing in rows along the operation's direction ([`finish_rows`]),
 /// then, where it asks for that, once more across them over what they left.
 pub(crate) fn finish(
@@ -358,10 +390,20 @@ pub(crate) fn finish(
     b: &mut PathBuilder,
     rest: Option<&crate::cam::heightfield::HeightField>,
 ) -> Result<(), ToolpathGenError> {
-    if job.pencil || job.rows.is_default() {
-        return finish_rows(job, b, rest, Pass::Only);
-    }
     let plain = b.frame;
+    // Rows across them go up what falls away sideways to the first ones.
+    let ball = matches!(finishing_cutter(&job.tool), Ok(Cutter::Round { r, rc }) if r == rc);
+    let region = job.threed_finish.as_ref().is_some_and(|p| p.region_mesh.is_some());
+    let asked = job.rows.even && !job.rows.cross && !job.pencil && !job.rest_finish && !region;
+    let even = asked && ball;
+    if asked && !ball {
+        b.notes.push(t!("toolpath_gen.relief_even_ball").into());
+    }
+    if job.pencil || job.rows.along_x() {
+        let from = b.points.len();
+        finish_rows(job, b, rest, Pass::Only)?;
+        return if even { between_rows(job, b, rest, plain, from) } else { Ok(()) };
+    }
     let (from, notes) = (b.points.len(), b.notes.len());
     let angle = job.rows.angle_deg;
     let turned = |deg: f64| {
@@ -372,19 +414,16 @@ pub(crate) fn finish(
     let mut done = finish_rows(job, b, rest, if job.rows.cross { Pass::First(plain) } else { Pass::Last(plain, false) });
     if done.is_ok() && job.rows.cross {
         // What the rows before cut is gone.
-        let left = rest.map(|hf| {
-            let mut hf = hf.clone();
-            let tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(0), "", b.points[from..].to_vec());
-            let profile = crate::cam::heightfield::RemovalProfile::from_tool(&job.tool);
-            hf.apply_toolpath_append_with_profile_ex(&tp, 1.0, 0.5 * job.tool.diameter, hf.cell_size_xy().0.max(0.02), profile, Some(plain.z));
-            hf
-        });
+        let left = rest.map(|hf| left_after(job, hf, &b.points[from..], plain.z));
         b.frame = turned(angle + 90.0);
         done = match finish_rows(job, b, left.as_ref(), Pass::Last(plain, true)) {
             // The rest finishing found nothing left for them.
             Err(_) if job.rest_finish => Ok(()),
             r => r,
         };
+    }
+    if done.is_ok() && even {
+        done = between_rows(job, b, rest, plain, from);
     }
     b.frame = plain;
     done?;
@@ -400,6 +439,30 @@ pub(crate) fn finish(
     Ok(())
 }
 
+/// The material `hf` after the points `done` of this operation.
+fn left_after(job: &ToolpathJobSpec, hf: &crate::cam::heightfield::HeightField, done: &[crate::cam::toolpath::ToolpathPoint], axis: DVec3) -> crate::cam::heightfield::HeightField {
+    let mut hf = hf.clone();
+    let tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(0), "", done.to_vec());
+    let profile = crate::cam::heightfield::RemovalProfile::from_tool(&job.tool);
+    hf.apply_toolpath_append_with_profile_ex(&tp, 1.0, 0.5 * job.tool.diameter, hf.cell_size_xy().0.max(0.02), profile, Some(axis));
+    hf
+}
+
+/// After the rows (points from `from` on) the ones between them, where they
+/// lie too far apart on the surface. A relief without such places has none.
+fn between_rows(job: &ToolpathJobSpec, b: &mut PathBuilder, rest: Option<&crate::cam::heightfield::HeightField>, plain: super::CutFrame, from: usize) -> Result<(), ToolpathGenError> {
+    let left = rest.map(|hf| left_after(job, hf, &b.points[from..], plain.z));
+    let at = b.points.len();
+    match finish_rows(job, b, left.as_ref(), Pass::Between(plain)) {
+        Err(ToolpathGenError::EmptyPath) if b.points.len() == at => b.notes.push(t!("toolpath_gen.relief_even_none").into()),
+        r => {
+            r?;
+            b.notes.push(t!("toolpath_gen.relief_even").into());
+        }
+    }
+    Ok(())
+}
+
 /// Which rows of a finishing these are; turned ones with the frame along the
 /// part's own box.
 #[derive(Clone, Copy)]
@@ -410,6 +473,69 @@ enum Pass {
     First(super::CutFrame),
     /// The last ones (`true`: over what the ones before left).
     Last(super::CutFrame, bool),
+    /// Pieces between rows that lie too far apart ([`pieces_between`]).
+    Between(super::CutFrame),
+}
+
+/// A ridge between two rows is too high from this many times the one on level
+/// ground on (the rows 1.15 step-overs apart on a slope).
+const TOO_HIGH: f64 = 1.33;
+/// A piece between two rows reaches this far beyond such a place [mm]; two
+/// closer together than this many of it are one, shorter ones are none.
+const BETWEEN_PAD_MM: f64 = 1.0;
+
+/// What a ball (radius `r`) at the tip height `mid` half way between two rows
+/// `dy` apart with the heights `a` and `b` would take off the ridge between
+/// them, square to the surface [mm].
+fn ridge(dy: f64, a: f64, mid: f64, b: f64, r: f64) -> f64 {
+    use glam::DVec2;
+    // Centres of the ball across the rows, the middle of the two at 0.
+    let half = 0.5 * DVec2::new(dy, b - a);
+    let d = half.length();
+    if d >= r {
+        return r;
+    }
+    // Where the two circles meet below, seen from the third one's centre.
+    let low = DVec2::new(half.y, -half.x) / d * (r * r - d * d).sqrt();
+    (r - low.distance(DVec2::new(0.0, mid - 0.5 * (a + b)))).max(0.0)
+}
+
+/// Rows between two (places `y0`, `y1`, tip heights `a`, `b`) where these
+/// leave a ridge of more than `most`: half way, then again on both sides,
+/// not closer than `least`. `tip(i, y)`: height at sample `i`; `dx`: distance
+/// of the samples; `r`: radius of the ball.
+fn pieces_between(
+    (y0, a): (f64, &[Option<f64>]),
+    (y1, b): (f64, &[Option<f64>]),
+    (most, least): (f64, f64),
+    (dx, r): (f64, f64),
+    tip: &impl Fn(usize, f64) -> Option<f64>,
+    out: &mut Vec<(f64, Vec<Option<f64>>)>,
+) {
+    let dy = y1 - y0;
+    if 0.5 * dy < least - 1e-9 {
+        return;
+    }
+    let (n, y) = (a.len(), 0.5 * (y0 + y1));
+    let pad = (BETWEEN_PAD_MM / dx).ceil() as usize;
+    let mut mid: Vec<Option<f64>> = (0..n).map(|i| if a[i].is_some() && b[i].is_some() { tip(i, y) } else { None }).collect();
+    let high: Vec<usize> = (0..n).filter(|&i| matches!((a[i], mid[i], b[i]), (Some(p), Some(m), Some(q)) if ridge(dy, p, m, q, r) > most)).collect();
+    let mut on = vec![false; n];
+    for group in high.chunk_by(|p, q| q - p <= 3 * pad) {
+        let (lo, hi) = (group[0], group[group.len() - 1]);
+        if hi - lo >= pad {
+            on[lo.saturating_sub(pad)..(hi + pad + 1).min(n)].fill(true);
+        }
+    }
+    if !on.contains(&true) {
+        return;
+    }
+    for (z, _) in mid.iter_mut().zip(&on).filter(|(_, on)| !**on) {
+        *z = None;
+    }
+    pieces_between((y0, a), (y, &mid), (most, least), (dx, r), tip, out);
+    out.push((y, mid.clone()));
+    pieces_between((y, &mid), (y1, b), (most, least), (dx, r), tip, out);
 }
 
 fn finish_rows(
@@ -481,7 +607,7 @@ fn finish_rows(
     };
     // Turned rows end at the relief's own box, as those along it do.
     let own_box = match pass {
-        Pass::First(plain) | Pass::Last(plain, _) if region.is_none() => {
+        Pass::First(plain) | Pass::Last(plain, _) | Pass::Between(plain) if region.is_none() => {
             let (lo, hi) = tris.iter().flatten().map(|p| plain.local(*p)).fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| (l.min(p), h.max(p)));
             Some((plain, lo - DVec3::splat(0.5 * dx), hi + DVec3::splat(0.5 * dx)))
         }
@@ -525,13 +651,33 @@ fn finish_rows(
             return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.no_inner_edges", name = job.tool.name)));
         }
     }
-    let ys: Vec<f64> = if job.pencil {
+    let mut ys: Vec<f64> = if job.pencil {
         Vec::new()
     } else if region.is_some() {
         rows_by_slope(my0, my1, so, |y| (0..nxs).step_by(2).map(|i| on_row(x0 + i as f64 * dx, y)).collect())
     } else {
         (0..((my1 - my0) / so).ceil() as usize + 1).map(|k| (my0 + k as f64 * so).min(my1)).collect()
     };
+    let between = matches!(pass, Pass::Between(_));
+    let mut given: Vec<Vec<Option<f64>>> = Vec::new();
+    if between {
+        let Some((_, r)) = ball else { return Err(ToolpathGenError::EmptyPath) };
+        let tip = |i: usize, y: f64| {
+            let x = x0 + i as f64 * dx;
+            on_row(x, y).map(|z| exact(x, y).unwrap_or(z))
+        };
+        let most = TOO_HIGH * ridge(so, 0.0, 0.0, 0.0, r);
+        let plain = super::inner_edges::by_rows(ys.len(), |k| (0..nxs).map(|i| tip(i, ys[k])).collect::<Vec<_>>());
+        let found = super::inner_edges::by_rows(ys.len().saturating_sub(1), |k| {
+            let mut out = Vec::new();
+            pieces_between((ys[k], &plain[k]), (ys[k + 1], &plain[k + 1]), (most, MIN_ROW_SHARE * so), (dx, r), &tip, &mut out);
+            out
+        });
+        (ys, given) = found.into_iter().flatten().unzip();
+        if ys.is_empty() {
+            return Err(ToolpathGenError::EmptyPath);
+        }
+    }
     let nrows = ys.len();
 
     // Rows in parallel: tip heights per sample.
@@ -544,7 +690,7 @@ fn finish_rows(
         for (ci, chunk) in rows.chunks_mut(nrows.div_ceil(threads).max(1)).enumerate() {
             let base = ci * nrows.div_ceil(threads).max(1);
             let ys = &ys;
-            let (on_row, exact, precise) = (&on_row, &exact, ball.is_some());
+            let (on_row, exact, precise, given) = (&on_row, &exact, ball.is_some(), &given);
             let stopped = &stopped;
             s.spawn(move || {
                 for (k, row) in chunk.iter_mut().enumerate() {
@@ -552,7 +698,11 @@ fn finish_rows(
                         break;
                     }
                     let y = ys[base + k];
-                    *row = (0..nxs).map(|i| on_row(x0 + i as f64 * dx, y)).collect();
+                    *row = match given.get(base + k) {
+                        // (By the map again: beside a wall its height holds.)
+                        Some(r) => r.iter().enumerate().map(|(i, z)| z.and_then(|_| on_row(x0 + i as f64 * dx, y))).collect(),
+                        None => (0..nxs).map(|i| on_row(x0 + i as f64 * dx, y)).collect(),
+                    };
                     if pointed {
                         lift_over_crests(row, |i| drop(x0 + i * dx, y));
                     }
@@ -576,7 +726,7 @@ fn finish_rows(
     let slope = if job.pencil { CORNER_SHARE * slope } else { slope };
     // Highest material left under the cutter at a local point (the rest the
     // paths before left; without it the stock top).
-    let stock_top = if matches!(pass, Pass::Last(_, true)) { top } else { super::stock_overhang_local(job, &frame) };
+    let stock_top = if matches!(pass, Pass::Last(_, true) | Pass::Between(_)) { top } else { super::stock_overhang_local(job, &frame) };
     // Axial limit of the finishing: what the guard allows, at most Dc.
     let limit = LAYER_SHARE * job.stepdown.min(job.tool.diameter).max(0.05);
     // A pointed tool in thin layers: its rows go down the flanks steeper than
@@ -689,7 +839,7 @@ fn finish_rows(
                 }
             }
         }
-        let piece = way;
+        let piece = if ball.is_some() { up_walls(way, dx, |x, y| exact(x, y)) } else { way };
         let start = piece[0];
         // Short step on the part to the next row where nothing is left to
         // cut, neither at its end (it would step down into the allowance
@@ -698,14 +848,13 @@ fn finish_rows(
             if material(start.x, start.y) > start.z.max(p.z) + 0.02 {
                 return None;
             }
-            let n = (((start - p).truncate().length()) / dx).ceil().max(1.0) as usize;
-            let way: Vec<DVec3> = (1..n)
-                .map(|s| {
-                    let q = p.lerp(start, s as f64 / n as f64);
-                    DVec3::new(q.x, q.y, drop(q.x, q.y).map_or(q.z, |z| z.max(q.z)))
-                })
-                .collect();
-            way.iter().all(|q| touches(*q) <= q.z + 0.02).then_some(way)
+            // Every tenth, each point as high as its neighbours need it: a
+            // wall on the way is not cut at a slant.
+            let n = (((start - p).truncate().length()) / LINK_STEP_MM.max(cell)).ceil().max(1.0) as usize;
+            let at = |s: usize| p.lerp(start, s as f64 / n as f64);
+            let high: Vec<f64> = (0..=n).map(|s| at(s)).map(|q| drop(q.x, q.y).map_or(q.z, |z| z.max(q.z))).collect();
+            let way: Vec<DVec3> = (1..n).map(|s| at(s).truncate().extend(high[s - 1].max(high[s]).max(high[s + 1]))).collect();
+            way.iter().all(|q| touches(*q) <= q.z + 0.02).then(|| simplify(&way, SIMPLIFY_MM))
         });
         match step {
             Some(way) => {
@@ -784,6 +933,8 @@ fn finish_rows(
     // through what stands there) is left out.
     let mut dropped = 0;
     loop {
+        // Pieces between the rows: the nearest next, from its nearer end.
+        let mut loose: Vec<(Vec<DVec3>, Vec<f64>)> = Vec::new();
         for (k, row) in rows.iter().enumerate() {
             let y = ys[k];
             let forward = k % 2 == 0;
@@ -803,6 +954,10 @@ fn finish_rows(
             }
             if !cur.0.is_empty() {
                 pieces.push(cur);
+            }
+            if between {
+                loose.extend(pieces.into_iter().filter(|p| p.0.len() > 1));
+                continue;
             }
             for (piece, touch) in pieces {
                 // A single place at the region's border (the row grazes a corner
@@ -833,6 +988,22 @@ fn finish_rows(
                 emit(b, &mut last, rest, piece, touch);
                 any = true;
             }
+        }
+        while !loose.is_empty() {
+            let from = last.unwrap_or(loose[0].0[0]).truncate();
+            let far = |p: &DVec3| p.truncate().distance_squared(from);
+            let ends = |p: &(Vec<DVec3>, Vec<f64>)| (far(&p.0[0]), far(&p.0[p.0.len() - 1]));
+            let k = (0..loose.len()).min_by(|a, b| {
+                let ((a0, a1), (b0, b1)) = (ends(&loose[*a]), ends(&loose[*b]));
+                a0.min(a1).total_cmp(&b0.min(b1))
+            });
+            let (mut piece, mut touch) = loose.swap_remove(k.unwrap_or(0));
+            if far(&piece[piece.len() - 1]) < far(&piece[0]) {
+                piece.reverse();
+                touch.reverse();
+            }
+            emit(b, &mut last, rest, piece, touch);
+            any = true;
         }
         // The nearest inner edge next, from its nearer end (a closed one from
         // its nearest point).
@@ -881,7 +1052,7 @@ fn finish_rows(
             emit(b, &mut last, rest, line, touch);
             any = true;
         }
-        if let Some(hf) = rest.filter(|_| region.is_none() && !job.pencil && !matches!(pass, Pass::First(_))) {
+        if let Some(hf) = rest.filter(|_| region.is_none() && !job.pencil && !matches!(pass, Pass::First(_) | Pass::Between(_))) {
             // A cone beside the outline: its flank clears the relief's top.
             let beside = match cutter {
                 Cutter::Cone { cone, .. } => cone.radius_at(top - (ground + allow), r),

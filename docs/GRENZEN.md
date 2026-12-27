@@ -218,7 +218,12 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - Zeilenrichtung: ein anderer Winkel als 0° oder der Durchgang quer dazu
     fährt an einer STEP-Fläche Zeilen statt Z-Ebenen; der Auto-Plan lässt die
     Zeilen immer entlang X laufen. Der Abstand der Zeilen gilt von oben
-    gesehen, an steilen Flanken eines Reliefs wird er auf der Fläche größer
+    gesehen, an steilen Flanken eines Reliefs wird er auf der Fläche größer.
+    „Gleichmäßiger Abstand auch an Flanken“ legt dort Zeilen dazwischen: nur
+    auf Reliefs, mit Kugelfräser und ohne den Durchgang quer dazu; der
+    Auto-Plan schaltet es nicht ein. Zeilen, die enger als ein Viertel des
+    eingestellten Abstands lägen, kommen nicht dazu. Wo die Kugel zu groß für
+    eine Rille ist, hilft es nicht
   - Kehlen nachfahren: nur auf Features, die auch das 3D-Schlichten nimmt
     (Freiform, Relief, Tasche, schräge Fläche). Der Auto-Plan legt es nur auf
     Freiformflächen und Reliefs an, ab 20 mm Innenkanten. Flanken, die sich um weniger als etwa 20° knicken,

@@ -1511,8 +1511,12 @@ liegen, werden die Rillen gröber. Dann hilft eine andere Richtung:
 4. Soll es glatter werden, setze den Haken bei **Danach noch einmal quer
    dazu**. Ein zweiter Durchgang läuft dann rechtwinklig zum ersten. Die Bahn
    wird dadurch länger.
-5. Klicke auf **Anwenden** und dann auf **Bahnen**.
-6. Vergleiche die Oberfläche: in der Simulation mit dem Auge oder in Zahlen
+5. Auf einem Relief geht es oft auch kürzer: Setze stattdessen den Haken bei
+   **Gleichmäßiger Abstand auch an Flanken**. Zeilen kommen dann nur dort
+   dazwischen, wo sie auf der Fläche zu weit auseinander liegen. Das geht nur
+   mit einem Kugelfräser.
+6. Klicke auf **Anwenden** und dann auf **Bahnen**.
+7. Vergleiche die Oberfläche: in der Simulation mit dem Auge oder in Zahlen
    mit Schritt 6.
 
 Dasselbe geht auf Freiformflächen eines STEP-Teils. Dort fährt das Schlichten

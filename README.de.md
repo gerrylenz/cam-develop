@@ -376,7 +376,8 @@ anlegen.
 - **Reliefs:** geschruppt wird in Ebenen, geschlichtet in parallelen Zeilen
   mit einem Kugelfräser, hin und her ohne unnötiges Abheben; zuletzt fährt er
   um den Umriss. Die Richtung der Zeilen ist wählbar, auf Wunsch folgt ein
-  zweiter Durchgang quer dazu. Der Auto-Plan wählt die Kugel nach der Feinheit des Reliefs
+  zweiter Durchgang quer dazu, oder an steilen Flanken kommen Zeilen
+  dazwischen. Der Auto-Plan wählt die Kugel nach der Feinheit des Reliefs
   und ergänzt bei Bedarf ein Restschlichten mit einer kleineren.
 - **Mantel abtragen (4-Achs-simultan):** fräst das Übermaß rund um eine Welle
   auf der 4. Achse ab, Lage für Lage bis auf den Fertigdurchmesser, bei

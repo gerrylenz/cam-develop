@@ -237,11 +237,20 @@ pub struct RowDirection {
     pub angle_deg: f64,
     /// Then once more at right angles to them.
     pub cross: bool,
+    /// On a relief: more rows between them where it falls away sideways, so
+    /// that the step-over holds on the surface, not only seen from above.
+    #[serde(default)]
+    pub even: bool,
 }
 
 impl RowDirection {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Along X, once.
+    pub fn along_x(&self) -> bool {
+        self.angle_deg == 0.0 && !self.cross
     }
 }
 

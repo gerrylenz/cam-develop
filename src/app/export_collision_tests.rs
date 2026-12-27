@@ -5007,7 +5007,7 @@ fn rows_at_an_angle_on_a_step_surface() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = planned_wavy_block(dir.path());
     let id = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).unwrap().id;
-    s.cam_engine.operation_mut(id).unwrap().rows = crate::cam::operations::RowDirection { angle_deg: 45.0, cross: true };
+    s.cam_engine.operation_mut(id).unwrap().rows = crate::cam::operations::RowDirection { angle_deg: 45.0, cross: true, even: false };
     for cmd in ["plan.toolpaths", "export.program"] {
         commands::run(cmd, &mut s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
     }

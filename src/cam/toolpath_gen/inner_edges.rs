@@ -306,7 +306,7 @@ pub(crate) fn length_on(map: &TopMap, own: Option<&TopMap>, d: f64) -> f64 {
 }
 
 /// `row(0..n)` on all cores, in order.
-fn by_rows<T: Send>(n: usize, row: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(super) fn by_rows<T: Send>(n: usize, row: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).max(1);
     let per = n.div_ceil(threads).max(1);
     let stop = crate::cam::cancel::token();

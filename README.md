@@ -356,7 +356,7 @@ be edited, excluded or added by hand in the browser.
 - **Reliefs:** roughed in levels, then finished in parallel rows with a ball
   end mill, back and forth without needless lifts; at the end it follows the
   outline. The direction of the rows can be chosen, with a second pass across
-  them if wanted. The auto plan picks the ball by how fine the relief is and, where
+  them if wanted, or with more rows in between on steep flanks. The auto plan picks the ball by how fine the relief is and, where
   needed, adds a rest finishing with a smaller one.
 - **Mantle clearing (simultaneous 4-axis):** mills off the excess stock around
   a shaft on the rotary axis, level by level down to the finished diameter, on
