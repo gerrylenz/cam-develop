@@ -1330,6 +1330,14 @@ fn show_about_window(ctx: &egui::Context) {
                 ui.label(t!("toolbar.about_tagline"));
                 ui.label("OCCT · wgpu · egui");
                 ui.label(t!("toolbar.about_author"));
+                ui.add_space(4.0);
+                ui.scope(|ui| {
+                    ui.set_max_width(420.0);
+                    ui.add(egui::Label::new(t!("toolbar.about_story")).wrap());
+                });
+                ui.add_space(4.0);
+                ui.label(t!("toolbar.about_coffee"));
+                ui.add_space(4.0);
                 // Where the AppImage is downloaded (the latest release).
                 let releases = format!("https://github.com/{}/releases/latest", crate::app::updater::REPO);
                 ui.horizontal(|ui| {
@@ -1341,9 +1349,20 @@ fn show_about_window(ctx: &egui::Context) {
                 ui.label(t!("toolbar.about_search"));
                 ui.separator();
                 third_party(ui);
+                ui.separator();
+                own_risk(ui);
             });
         ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("about_open"), about_open));
     }
+}
+
+/// „Benutzung auf eigene Gefahr“ and what to check, as in the README.
+fn own_risk(ui: &mut egui::Ui) {
+    ui.scope(|ui| {
+        ui.set_max_width(460.0);
+        ui.label(egui::RichText::new(t!("risk.title")).strong().color(theme::tokens().warning));
+        ui.add(egui::Label::new(t!("risk.text")).wrap());
+    });
 }
 
 /// About: the third-party components and their licenses (as in the README).

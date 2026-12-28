@@ -1082,6 +1082,8 @@ next_import = "Applies to the next import."
 about_title = "About cam-develop"
 about_tagline = "Native STEP CAD viewer + CAM foundation"
 about_author = "Author: Gernot Lenz and my AI bro"
+about_story = "The moment I love most is when an idea turns into something real. That's how cam-develop came about: a CAM program for CNC machines that helps bring ideas to life. Free for everyone, especially for those who find certain other programs simply too expensive. Greetings to Autodesk ;)"
+about_coffee = "If it helps you, I'd be happy about a coffee!"
 about_download = "Download:"
 about_controls = "Controls: LMB orbit · MMB/RMB pan · wheel zoom"
 about_search = "Command search: S or Ctrl+K"
@@ -2053,6 +2055,10 @@ operation = "OPERATION"
 [state.browser]
 model = "Model"
 setup = "Setup"
+
+[risk]
+title = "Use at your own risk"
+text = "Check every NC program before it runs on the machine: in the simulation, with a dry run above the workpiece and with reduced feed. No liability is accepted for damage to machine, tool, workpiece or persons (sections 7 and 8 of the license)."
 
 [reload]
 title = "Reload model"
