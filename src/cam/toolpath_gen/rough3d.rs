@@ -239,7 +239,10 @@ fn sections_of(brep: &std::path::Path) -> impl Fn(f64) -> (Vec<Ring>, bool) + '_
             return r;
         }
         let r = cut_region(brep, z);
-        if let Ok(mut m) = MADE.lock() {
+        // A failed section is tried again the next time.
+        if r.1
+            && let Ok(mut m) = MADE.lock()
+        {
             let m = m.get_or_insert_default();
             if m.len() >= KEPT {
                 m.clear();
@@ -920,13 +923,26 @@ pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePo
     if stock.max.z <= floor_z + 0.05 {
         return Vec::new();
     }
-    obstacles_over(job, &silhouette_above(brep, floor_z, stock.max.z), (floor_z, stock.max.z), t!("rough3d.free_form"))
+    obstacles_over(job, &silhouette_above(brep, floor_z, stock), (floor_z, stock.max.z), t!("rough3d.free_form"))
 }
 
-/// What of the B-Rep stands above `floor_z`, seen from above.
-fn silhouette_above(brep: &std::path::Path, floor_z: f64, top_z: f64) -> Vec<Vec<(f64, f64)>> {
-    let section = sections_of(brep);
-    silhouettes(&[floor_z], floor_z, &|z: f64| section(z).0, top_z).pop().unwrap_or_default()
+/// What of the B-Rep stands above `floor_z` up to the top of `stock`, seen
+/// from above. Unknown is not free: where a section cannot be made, the whole
+/// stock counts as standing.
+fn silhouette_above(brep: &std::path::Path, floor_z: f64, stock: crate::geometry::bounding_box::Aabb) -> Vec<Vec<(f64, f64)>> {
+    let sections = sections_of(brep);
+    let unknown = std::cell::Cell::new(false);
+    let section = |z: f64| {
+        let (region, whole) = sections(z);
+        unknown.set(unknown.get() || !whole);
+        region
+    };
+    let found = silhouettes(&[floor_z], floor_z, &section, stock.max.z).pop().unwrap_or_default();
+    if unknown.get() {
+        let (a, b) = (stock.min, stock.max);
+        return vec![vec![(a.x, a.y), (b.x, a.y), (b.x, b.y), (a.x, b.y)]];
+    }
+    found
 }
 
 fn obstacles_over(job: &ToolpathJobSpec, sil: &[Vec<(f64, f64)>], (floor_z, top_z): (f64, f64), name: &str) -> Vec<FacingObstaclePoly> {
@@ -964,7 +980,7 @@ pub(crate) fn neighbour_obstacles(job: &ToolpathJobSpec, others: &[(crate::scene
             if top <= floor + 0.05 {
                 continue;
             }
-            let sil = made.entry((*id, floor.to_bits(), top.to_bits())).or_insert_with(|| silhouette_above(brep, floor, top));
+            let sil = made.entry((*id, floor.to_bits(), top.to_bits())).or_insert_with(|| silhouette_above(brep, floor, stock));
             obstacles_over(&job, &without_openings(&job, sil, (DVec3::X, DVec3::Y)), (floor, top), "")
         };
         // Known to the next ones, so none is listed twice.
@@ -1073,6 +1089,20 @@ mod tests {
 
     fn square(c: (f64, f64), h: f64) -> Vec<(f64, f64)> {
         vec![(c.0 - h, c.1 - h), (c.0 + h, c.1 - h), (c.0 + h, c.1 + h), (c.0 - h, c.1 + h)]
+    }
+
+    /// A body whose sections cannot be made: the whole stock stands.
+    #[test]
+    fn a_failed_section_leaves_nothing_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let brep = dir.path().join("broken.brep");
+        std::fs::write(&brep, "not a shape").unwrap();
+        let stock = crate::geometry::bounding_box::Aabb { min: DVec3::new(0.0, 0.0, 0.0), max: DVec3::new(40.0, 30.0, 10.0) };
+        for _ in 0..2 {
+            assert!(!section_region(&brep, 5.0).1);
+            let found = silhouette_above(&brep, 2.0, stock);
+            assert_eq!(found, vec![vec![(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)]]);
+        }
     }
 
     #[test]
