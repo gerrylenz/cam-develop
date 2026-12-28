@@ -1015,10 +1015,13 @@ impl CamSession {
         self.bind_rest_cache();
         let progress = self.playback.progress.clamp(0.0, 1.0);
         let (paths, _) = self.rest_paths();
-        let (vol, virgin_ms, carve_ms) = self.carve_rest(&stock, &paths, progress);
+        let (vol, virgin_ms, mut carve_ms) = self.carve_rest(&stock, &paths, progress);
         let grid = [vol.nx, vol.ny, vol.nz];
         let actual_cell = [vol.cell_size().x, vol.cell_size().y, vol.cell_size().z];
+        // Freeing the volume before takes 5 ms and more under Windows.
+        let t_swap = Instant::now();
         self.rest3d = Some(vol);
+        carve_ms += t_swap.elapsed().as_secs_f64() * 1000.0;
         self.invalidate_rest_material_comparison();
         self.last_direct_rest3d_virgin_ms = virgin_ms;
         self.last_direct_rest3d_carve_ms = carve_ms;
