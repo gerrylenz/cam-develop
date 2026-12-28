@@ -26,7 +26,8 @@ DIST="$CACHE/dist"
 source "$ROOT/scripts/release-number.sh"
 raise_build_number "$ROOT" "$CACHE"
 
-bash "$ROOT/scripts/build.sh"
+# A release is built whole, without parts of earlier builds.
+CARGO_INCREMENTAL=0 bash "$ROOT/scripts/build.sh"
 
 BIN="$DIST/cam-develop.exe"
 [[ -f "$BIN" ]] || { echo "Kein Build unter $BIN" >&2; exit 1; }

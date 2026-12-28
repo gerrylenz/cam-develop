@@ -26,8 +26,12 @@ STAMP="$(date '+%Y%m%d-%H%M%S')"
 OUT="${XDG_CACHE_HOME:-$HOME/.cache}/cam-develop/test-parallel/$STAMP"
 mkdir -p "$OUT/logs"
 
+# Windows: only what changed is compiled again (see build.sh).
+if [[ "$CAM_WINDOWS" == 1 ]]; then
+  export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-1}"
+fi
 echo "cam-develop: building test binary (release)…" >&2
-BIN="$(cargo test --release --no-run 2>&1 | sed -n 's/.*Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)"
+BIN="$(cargo test --release --no-run 2>&1 | sed -n 's/.*Executable unittests src[\\/]main.rs (\(.*\))$/\1/p' | tail -1)"
 if [[ -z "$BIN" || ! -x "$BIN" ]]; then
   echo "test binary not found" >&2
   exit 2

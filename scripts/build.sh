@@ -43,6 +43,12 @@ printf '%s\n' "$CAM_BUILD_NUMBER" >"$BUILD_COUNTER_FILE"
 printf '%s %s\n' "$CAM_BUILD_NUMBER" "$CAM_BUILD_TIME" >"$BUILD_STAMP_FILE"
 echo "cam-develop: build #$CAM_BUILD_NUMBER ($CAM_BUILD_TIME)"
 echo "cam-develop: CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
+# Windows: what did not change is taken from the build before (measured: 51 to
+# 58 s instead of 72 s after a change, 31 s for a new commit id alone; the
+# program calculates as fast). A release is built whole (build-windows-zip.sh).
+if [[ "$CAM_WINDOWS" == 1 ]]; then
+  export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-1}"
+fi
 cargo build --release "$@"
 
 EXE=""
