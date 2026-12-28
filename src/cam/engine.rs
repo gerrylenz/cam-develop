@@ -90,6 +90,11 @@ pub struct CamEngine {
     /// Zentrieren before drilling (machine profile, set before each plan).
     #[serde(skip)]
     pub center_drill_first: bool,
+    /// Tests: a slanted face keeps its operation with a tilted spindle (as
+    /// one too steep for the steps does).
+    #[cfg(test)]
+    #[serde(skip)]
+    pub keep_tilted: bool,
     /// Where the outer contour goes in the order (machine profile; kept in
     /// step with it by the shell).
     #[serde(skip)]
@@ -1527,6 +1532,10 @@ impl CamEngine {
     /// planner's refusal for the face goes. Returns the faces' names.
     pub fn steps_for_slanted_faces(&mut self, tools: &[CuttingToolSpec], stock: Option<&StockBox>) -> Vec<String> {
         use crate::cam::feature::FeatureKind;
+        #[cfg(test)]
+        if self.keep_tilted {
+            return Vec::new();
+        }
         let tilted: Vec<(FeatureId, Option<SetupId>, OperationKind, f64)> = self
             .operations
             .iter()

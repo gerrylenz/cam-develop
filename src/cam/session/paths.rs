@@ -316,6 +316,8 @@ impl CamSession {
         let mut ok = 0usize;
         let mut err = 0usize;
         let mut nothing = 0usize;
+        // Stufenfräsen without a point: its cutter does not get to the face.
+        let mut out_of_reach: Vec<(OperationId, crate::scene::object_id::FeatureId, String)> = Vec::new();
         let mut last_err = String::new();
         let mut first_id: Option<ToolpathId> = None;
         // Cumulative rest stock across Face / Stock / Adaptive / Pocket / Contour.
@@ -665,8 +667,9 @@ impl CamSession {
             };
             // 3D finishing of a part's surface: where the roughing left more
             // than one pass may take (a hollow narrower than its cutter), or
-            // the B-Rep passes find no way, rows over the triangles go down
-            // in layers instead (2026-12-27). Checked like every path.
+            // the B-Rep passes find no way or cut into the part (short
+            // passes on small roundings, straight between their points), rows over the triangles go down in layers
+            // instead (2026-12-27). Checked like every path.
             let mut brep_finish = None;
             let mut job = job;
             if job.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
@@ -677,10 +680,23 @@ impl CamSession {
                 && job.threed_finish.as_ref().is_some_and(|p| !p.region_faces.is_empty())
             {
                 let made = crate::cam::toolpath_gen::generate_with_rest(job, id, rest_hf.as_ref());
+                #[cfg(test)]
+                let made = made.map(|mut tp| {
+                    tp.points.iter_mut().for_each(|p| p.position.z -= self.sink_surface_finish_mm);
+                    tp
+                });
                 let fine = plan_stock.as_ref().and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles));
-                let refused = match (&made, &fine) {
+                let into_part = matches!(&made, Ok(tp) if gouge_checker.as_deref().is_some_and(|c| {
+                    c.check(tp, job.tool.diameter * 0.5, crate::cam::toolpath_gen::cut_approach_for_job(job), RemovalProfile::from_tool(&job.tool), job.tool.flute_length).is_some()
+                }));
+                // (Judged on the field the guard below takes.)
+                let one_axis = guard_priors.iter().all(|(_, _, _, a)| a.dot(job_frame.z) > 1.0 - 1e-9);
+                use crate::cam::engagement_guard::{GuardRules, check_toolpath_engagement_rules, strip_depth_mm};
+                let refused = into_part || match (&made, &fine) {
+                    (Ok(tp), Some(_)) if !one_axis => {
+                        guard_hf.as_ref().is_some_and(|ghf| check_toolpath_engagement_rules(tp, ghf, &self.guard_params(job, false), GuardRules::STEPDOWN).is_some())
+                    }
                     (Ok(tp), Some(f)) => {
-                        use crate::cam::engagement_guard::{GuardRules, check_toolpath_engagement_rules, strip_depth_mm};
                         let mut params = self.guard_params(job, false);
                         params.removal_step = f.step;
                         params.strip_depth = Some(strip_depth_mm(&job.tool));
@@ -693,7 +709,7 @@ impl CamSession {
                 if refused && finish_over_triangles(&mut mesh_job) {
                     job = &mesh_job;
                     if let Some(op) = engine.operation_mut(job.operation_id) {
-                        let note: String = t!("session.finish_over_triangles").into();
+                        let note: String = if into_part { t!("session.finish_over_triangles_part") } else { t!("session.finish_over_triangles") }.into();
                         if !op.strategy_notes.contains(&note) {
                             op.strategy_notes.push(note);
                         }
@@ -1578,6 +1594,12 @@ impl CamSession {
                     }
                     ok += 1;
                 }
+                Err(ToolpathGenError::EmptyPath) if job.steps => {
+                    out_of_reach.push((job.operation_id, job.feature.feature_id, ToolpathGenError::EmptyPath.to_string()));
+                    if let Some(op) = engine.operation_mut(job.operation_id) {
+                        op.toolpath_id = None;
+                    }
+                }
                 Err(e) => {
                     err += 1;
                     last_err = e.to_string();
@@ -1607,6 +1629,26 @@ impl CamSession {
                         }
                     }
                 }
+            }
+        }
+        // A narrow slanted face the steps' cutter does not get to: the 3D
+        // finishing after it took all of it (its path is checked for the depth
+        // in the material) — nothing is missing. Without it the steps are.
+        for (id, feature, e) in out_of_reach {
+            use crate::cam::operations::OperationKind as K;
+            let by = engine.operations.iter().find(|o| o.feature_id == feature && o.kind == K::ThreeDFinishing && !o.rest_finish && !o.pencil && o.toolpath_id.is_some()).map(|o| o.name.clone());
+            let Some(op) = engine.operation_mut(id) else { continue };
+            if let Some(by) = by {
+                nothing += 1;
+                op.strategy_notes.push(t!("session.nothing_to_cut", reason = t!("session.steps_out_of_reach", by = by)));
+            } else {
+                err += 1;
+                op.strategy_notes.push(t!("session.path_rejected", reason = e));
+                use crate::cam::feasibility::FeasibilityStatus;
+                if matches!(op.feasibility, FeasibilityStatus::Feasible | FeasibilityStatus::Unknown) {
+                    op.feasibility = FeasibilityStatus::Limited;
+                }
+                last_err = e;
             }
         }
         self.last_toolpath_gen_failed = err;

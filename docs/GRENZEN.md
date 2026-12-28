@@ -189,7 +189,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 
 - **2,5D-Bahnen** plus 3D-Schruppen und 3D-Schlichten.
 - **Stufenfräsen:** zwischen den Stufen bleibt eine Treppe so hoch wie die
-  Stufenhöhe; glatt wird die schräge Fläche erst mit 3D-Schlichten. Es
+  Stufenhöhe; glatt wird die schräge Fläche erst mit 3D-Schlichten. Beide
+  gehen bis etwa 60° Neigung. Es
   rechnet wie das 3D-Schruppen und braucht dessen B-Rep des Teils.
 - **3D-Schruppen nur in Ebenen:**
   - nur mit senkrechter Werkzeugachse und auf einem Rohteil

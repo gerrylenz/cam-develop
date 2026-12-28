@@ -46,6 +46,9 @@ const SAMPLE_STEP_MM: f64 = 0.5;
 /// Chord tolerance of the B-Rep sections [mm].
 const CHORD_TOL_MM: f64 = 0.02;
 
+/// Crumbs of a section up to this length may stay unjoined [mm].
+const SECTION_LOST_MM: f64 = 0.02;
+
 /// Simplification of the terrace rings [mm] (inside the allowance).
 const SIMPLIFY_MM: f64 = 0.01;
 
@@ -208,19 +211,39 @@ fn flat_heights(brep: &std::path::Path) -> Vec<f64> {
 }
 
 /// Region of one horizontal section of the body at world height `z`
-/// (even-odd over the closed loops; outer rings CCW, holes CW).
-fn section_region(brep: &std::path::Path, z: f64) -> Vec<Vec<(f64, f64)>> {
-    let Ok(pieces) = crate::cad::occt_cyl::brep_plane_section(brep, DVec3::new(0.0, 0.0, z), DVec3::Z, CHORD_TOL_MM)
-    else {
-        return Vec::new();
+/// (even-odd over the closed loops; outer rings CCW, holes CW), and whether
+/// it is whole.
+///
+/// The edges of a part from an inexact CAD system lie apart by more than the
+/// pieces of a section are joined over (up to 1 mm on a real part). The loop
+/// that did not close was left out: without an outline the cutter went into
+/// the part, without a hole its inside stayed full. The section then comes
+/// from the calculation mesh.
+fn section_region(brep: &std::path::Path, z: f64) -> (Vec<Ring>, bool) {
+    let pieces = crate::cad::occt_cyl::brep_plane_section(brep, DVec3::new(0.0, 0.0, z), DVec3::Z, CHORD_TOL_MM);
+    region_of(pieces.ok().map(|p| p.into_iter().map(|p| p.points).collect()), || crate::cad::calc_mesh::of_file(brep).ok()?.section(z))
+}
+
+/// [`section_region`] from the section's pieces (`None`: the kernel gave
+/// none) and, where they do not close, the loops of the mesh.
+fn region_of(pieces: Option<Vec<Vec<DVec3>>>, mesh: impl FnOnce() -> Option<Vec<Vec<DVec3>>>) -> (Vec<Ring>, bool) {
+    let (mut loops, whole) = match pieces {
+        Some(p) => {
+            let (loops, dropped) = crate::cam::feature_recognition::contours::join_loops_told(p);
+            (loops, dropped <= SECTION_LOST_MM)
+        }
+        None => (Vec::new(), false),
     };
-    let loops = crate::cam::feature_recognition::contours::join_loops(pieces.into_iter().map(|p| p.points).collect());
-    let rings: Vec<Vec<(f64, f64)>> =
-        loops.iter().map(|l| l.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()).filter(|r| r.len() >= 3).collect();
-    if rings.is_empty() {
-        return Vec::new();
+    let from_mesh = if whole { None } else { mesh() };
+    let whole = whole || from_mesh.is_some();
+    if let Some(m) = from_mesh {
+        loops = m;
     }
-    ad::from_paths64(&clipper2_rust::union_subjects_64(&ad::to_paths64(&rings), clipper2_rust::FillRule::EvenOdd))
+    let rings: Vec<Ring> = loops.iter().map(|l| l.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()).filter(|r| r.len() >= 3).collect();
+    if rings.is_empty() {
+        return (Vec::new(), whole);
+    }
+    (ad::from_paths64(&clipper2_rust::union_subjects_64(&ad::to_paths64(&rings), clipper2_rust::FillRule::EvenOdd)), whole)
 }
 
 /// Union of two regions (rings of any orientation read non-zero after
@@ -436,7 +459,14 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
     let extra: Vec<f64> = flat_heights(&brep).iter().map(|z| z - floor_z + a).collect();
     let sd = super::stepdown(job).max(0.2);
     let lv = levels(stock.max.z - floor_z, a, sd, &extra);
-    let section = |z: f64| section_region(&brep, z);
+    let open_at = std::cell::Cell::new(None);
+    let section = |z: f64| {
+        let (region, whole) = section_region(&brep, z);
+        if !whole {
+            open_at.set(Some(z));
+        }
+        region
+    };
     let lf = with_intermediate(&lv, (sd * STEP_LEVEL_SHARE).max(MIN_STEP_LEVEL_MM));
     let locals: Vec<f64> = lf.iter().skip(1).map(|l| l.0).collect();
     // regions[j − 1]: the terrace of level lf[j].
@@ -445,6 +475,10 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
     let face_top = if job.steps && job.feature_bound_region { fb.max.z - floor_z + a - 0.02 } else { f64::INFINITY };
     let locals: Vec<f64> = locals.into_iter().map(|l| l.min(face_top)).collect();
     let regions = terrace_regions(&locals, floor_z, a, &section, stock.max.z);
+    // Unknown is not free.
+    if let Some(z) = open_at.get() {
+        return Err(ToolpathGenError::InvalidContour(t!("rough3d.outline_open", z = format!("{z:.2}")).into()));
+    }
     // Closed by a bit more than the tool radius: a notch the tool cannot
     // enter is filled. The keep-out (terrace grown by the radius, mitred)
     // stays as it was, without the self-crossing loop the notch left in it
@@ -859,7 +893,7 @@ pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePo
 
 /// What of the B-Rep stands above `floor_z`, seen from above.
 fn silhouette_above(brep: &std::path::Path, floor_z: f64, top_z: f64) -> Vec<Vec<(f64, f64)>> {
-    silhouettes(&[floor_z], floor_z, &|z: f64| section_region(brep, z), top_z).pop().unwrap_or_default()
+    silhouettes(&[floor_z], floor_z, &|z: f64| section_region(brep, z).0, top_z).pop().unwrap_or_default()
 }
 
 fn obstacles_over(job: &ToolpathJobSpec, sil: &[Vec<(f64, f64)>], (floor_z, top_z): (f64, f64), name: &str) -> Vec<FacingObstaclePoly> {
@@ -1091,6 +1125,65 @@ mod tests {
         assert!(pieces.iter().all(|r| polygon::signed_area(r) > 0.0));
         let inside = |p: (f64, f64)| pieces.iter().any(|r| super::super::region::point_in_poly(p.0, p.1, r));
         assert!(!inside((-5.0, 3.0)) && !inside((4.0, -4.0)) && inside((0.0, 0.0)) && inside((8.0, 8.0)));
+    }
+
+    /// Pieces of a square with a square hole, the outline open by `gap`.
+    fn open_square(gap: f64) -> Vec<Vec<DVec3>> {
+        let p = |x: f64, y: f64| DVec3::new(x, y, 5.0);
+        vec![
+            vec![p(0.0, 0.0), p(20.0, 0.0), p(20.0, 20.0)],
+            vec![p(20.0 - gap, 20.0), p(0.0, 20.0), p(0.0, 0.0)],
+            vec![p(5.0, 5.0), p(5.0, 15.0), p(15.0, 15.0), p(15.0, 5.0), p(5.0, 5.0)],
+        ]
+    }
+
+    fn area_of(r: &[Ring]) -> f64 {
+        r.iter().map(|r| polygon::signed_area(r)).sum()
+    }
+
+    /// An outline that does not close is never left out (a real part with
+    /// edges 0.1 to 1 mm apart: the cutter was sent into the part): the mesh
+    /// gives the section, and without it the section counts as not whole.
+    #[test]
+    fn an_open_outline_comes_from_the_mesh() {
+        // Within the joining distance: as before, the mesh is not asked.
+        let (r, whole) = region_of(Some(open_square(0.005)), || panic!("not needed"));
+        assert!(whole && (area_of(&r) - 300.0).abs() < 0.1, "{}", area_of(&r));
+        let mesh = || Some(open_square(0.0)[2..].iter().cloned().chain([vec![DVec3::ZERO, DVec3::X * 20.0, DVec3::new(20.0, 20.0, 0.0), DVec3::Y * 20.0]]).collect());
+        for pieces in [Some(open_square(0.1)), Some(open_square(1.0)), None] {
+            let (r, whole) = region_of(pieces.clone(), mesh);
+            assert!(whole && (area_of(&r) - 300.0).abs() < 0.1, "{}", area_of(&r));
+            assert!(!region_of(pieces, || None).1);
+        }
+        // Nothing there (above the part).
+        assert_eq!(region_of(None, || Some(Vec::new())), (Vec::new(), true));
+    }
+
+    /// The section of the mesh is that of the B-Rep, at every height of a
+    /// part with bores, pockets and slopes.
+    #[test]
+    fn the_mesh_section_is_that_of_the_part() {
+        use crate::cad::{kernel::OcctKernel, step_importer::StepImporter};
+        let step = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+        let (doc, _) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+        let body = &doc.bodies[0];
+        let dir = tempfile::tempdir().unwrap();
+        let brep = dir.path().join("part.brep");
+        std::fs::write(&brep, body.occt_shape.brep_bytes()).unwrap();
+        let bb = body.bounding_box.unwrap();
+        let mesh = crate::cad::calc_mesh::of_file(&brep).unwrap();
+        let mut z = bb.min.z + 0.137;
+        let mut n = 0;
+        while z < bb.max.z {
+            let (exact, whole) = section_region(&brep, z);
+            let (of_mesh, _) = region_of(None, || mesh.section(z));
+            assert!(whole, "{z}");
+            let off = area_of(&ad::difference(&exact, &of_mesh)) + area_of(&ad::difference(&of_mesh, &exact));
+            assert!(area_of(&exact) > 100.0 && off < 0.002 * area_of(&exact), "z {z:.3}: {off:.3} of {:.1} mm²", area_of(&exact));
+            z += 0.61;
+            n += 1;
+        }
+        assert!(n > 20, "{n}");
     }
 
     /// A 3D roughing job with an Ø10 end mill on the body in `brep`

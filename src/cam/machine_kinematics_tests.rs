@@ -271,11 +271,17 @@ mod tests {
     // ---- Planner / export on fixtures -----------------------------------------
 
     fn plan(path: &Path, kin: MachineKinematics) -> (CamEngine, CamSession) {
+        plan_with(path, kin, false)
+    }
+
+    /// `keep_tilted`: no steps instead of the operation along the normal.
+    fn plan_with(path: &Path, kin: MachineKinematics, keep_tilted: bool) -> (CamEngine, CamSession) {
         let (mut doc, mut scene) = StepImporter::new(OcctKernel::new())
             .import(path, 0.2)
             .unwrap_or_else(|e| panic!("import {}: {e}", path.display()));
         let mut engine = CamEngine::new();
         engine.machine_kinematics = kin;
+        engine.keep_tilted = keep_tilted;
         engine.run_recognition(&mut doc).expect("recognize");
         let mut cam = CamSession::new();
         cam.run_gui_plan_pipeline(&mut engine, &mut scene, doc.bounding_box, true)
@@ -303,7 +309,7 @@ mod tests {
 
     #[test]
     fn mk_tilt45_without_kinematics_stays_limited_and_reports_reason() {
-        let (engine, _cam) = plan(&tilt45(), MachineKinematics::default());
+        let (engine, _cam) = plan_with(&tilt45(), MachineKinematics::default(), true);
         let op = f10_face_op(&engine);
         assert_eq!(op.feasibility, FeasibilityStatus::Limited);
         let setup = engine.setup(op.setup_id.unwrap()).unwrap();
@@ -380,7 +386,7 @@ mod tests {
             true,
         )
         .unwrap();
-        let (engine, _cam) = plan(&tilt45(), kin);
+        let (engine, _cam) = plan_with(&tilt45(), kin, true);
         let op = f10_face_op(&engine);
         assert!(
             engine

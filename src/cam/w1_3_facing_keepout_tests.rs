@@ -249,10 +249,15 @@ mod tests {
     // ---- Fixtures ------------------------------------------------------------
 
     fn plan(path: &Path) -> (CamEngine, CamSession, crate::cam::session::GuiPlanReport) {
+        plan_with(path, false)
+    }
+
+    fn plan_with(path: &Path, keep_tilted: bool) -> (CamEngine, CamSession, crate::cam::session::GuiPlanReport) {
         let (mut doc, mut scene) = StepImporter::new(OcctKernel::new())
             .import(path, 0.2)
             .unwrap_or_else(|e| panic!("import {}: {e}", path.display()));
         let mut engine = CamEngine::new();
+        engine.keep_tilted = keep_tilted;
         engine.run_recognition(&mut doc).expect("recognize");
         let mut cam = CamSession::new();
         let report = cam
@@ -309,7 +314,7 @@ mod tests {
     fn tilted_f10(deg: u32) {
         let p =
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("testdata/phase8/tilt_{deg}.step"));
-        let (engine, cam, _r) = plan(&p);
+        let (engine, cam, _r) = plan_with(&p, true);
         let face = engine
             .features
             .iter()
@@ -376,12 +381,18 @@ mod tests {
         tilted_f10(45);
     }
 
-    /// F10 of the part tilted by 30° is slanted to the 3-axis spindle: it
-    /// is step milled with a vertical spindle (2026-12-18), not faced along
+    /// F10 of the part tilted by 30° or 45° is slanted to the 3-axis spindle:
+    /// it is step milled with a vertical spindle (2026-12-18), not faced along
     /// its normal.
     #[test]
-    fn w13_tilt_30_f10_is_step_milled() {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/phase8/tilt_30.step");
+    fn w13_tilted_f10_is_step_milled() {
+        for deg in [30, 45] {
+            step_milled_f10(deg);
+        }
+    }
+
+    fn step_milled_f10(deg: u32) {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("testdata/phase8/tilt_{deg}.step"));
         let (engine, _cam, _r) = plan(&p);
         let face = engine
             .features

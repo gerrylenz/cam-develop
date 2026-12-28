@@ -269,8 +269,10 @@ struct FineGuardField {
 }
 
 /// Fine field of the stock over a 3D job's feature (`bounds`, a cutter of
-/// `tool`'s Ø and two mm beyond it), every accepted path replayed on it; `None` without
-/// bounds or with paths from another tool axis. The shared field's cells (the
+/// `tool`'s Ø and two mm beyond it), every accepted path replayed on it; `None`
+/// without bounds. What a path from another tool axis took still stands in it
+/// (the safe side; before, four slanted faces milled first left every free-form
+/// surface after them without the field). The shared field's cells (the
 /// stock over 64: 6 mm on a 400 mm relief) are wider than the cutters: a
 /// cell a pass ran beside stayed as it was (2026-12-14), and on a large part
 /// the rest a small cutter meets stayed hidden (2026-12-15).
@@ -283,9 +285,6 @@ fn fine_guard_field(
     mantles: &[crate::cam::mantle::CutMantle],
 ) -> Option<FineGuardField> {
     let fb = bounds?;
-    if !priors.iter().all(|(_, _, _, a)| a.dot(frame.z) > 1.0 - 1e-9) {
-        return None;
-    }
     let m = tool.diameter + 2.0;
     let mut sub = stock.aabb;
     for k in 0..3 {
@@ -303,7 +302,7 @@ fn fine_guard_field(
     let local = stock.window(sub);
     let mut fine = HeightField::from_stock_in_frame_cells(&local, cells, frame);
     mantles.iter().for_each(|m| fine.limit_to_mantle(m));
-    for (path, r, profile, a) in priors {
+    for (path, r, profile, a) in priors.iter().filter(|(_, _, _, a)| a.dot(frame.z) > 1.0 - 1e-9) {
         fine.apply_toolpath_append_with_profile_ex(path, 1.0, *r, step, *profile, Some(*a));
     }
     Some(FineGuardField { field: fine, step, covers: sub })
@@ -847,6 +846,9 @@ pub struct CamSession {
     /// engagement allowed there [mm].
     #[cfg(test)]
     pub last_finish_rest: Option<(f64, f64)>,
+    /// Tests: sinks the path along the surface of a 3D finishing [mm].
+    #[cfg(test)]
+    pub sink_surface_finish_mm: f64,
     /// Last progress used to rebuild the field (dirty tracking).
     heightfield_progress_cached: f64,
     /// Active toolpath id last used for HF rebuild (dirty when selection changes).
@@ -1155,6 +1157,8 @@ impl CamSession {
             last_toolpath_gen_failed: 0,
             #[cfg(test)]
             last_finish_rest: None,
+            #[cfg(test)]
+            sink_surface_finish_mm: 0.0,
             last_finishing_quality: None,
             last_finishing_refinement: None,
             last_surface_domain_faces: None,
@@ -2829,6 +2833,26 @@ mod fine_guard_tests {
         let v = verdict(1.5).expect("3 mm in one go");
         assert!((v.depth_mm - 3.0).abs() < 0.05, "{v:?}");
         assert!(verdict(0.1).is_none(), "{:?}", verdict(0.1));
+    }
+
+    /// A path from another tool axis (a slanted face milled before) does not
+    /// take the field away: the others are replayed, its material stands.
+    #[test]
+    fn a_path_from_another_axis_leaves_the_guard_field() {
+        let bb = Aabb { min: dvec3(0.0, 0.0, 0.0), max: dvec3(60.0, 40.0, 30.0) };
+        let stock = crate::cam::stock::StockBox::from_aabb(bb, 0.0);
+        let frame = CutFrame::from_approach(dvec3(0.0, 0.0, 30.0), DVec3::Z);
+        let tool = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "t", 3.0);
+        let prior = |x: f64, axis: DVec3| {
+            let ends = [dvec3(x, -10.0, 27.0), dvec3(x, 50.0, 27.0)];
+            let points = ends.iter().map(|p| crate::cam::toolpath::ToolpathPoint::xyz(*p, crate::cam::toolpath::MotionType::Feed)).collect();
+            (Toolpath::new(crate::scene::object_id::ToolpathId(1), "", points), 6.0, RemovalProfile::FlatEnd, axis)
+        };
+        let slanted = dvec3(0.0, 1.0, 1.0).normalize();
+        let field = |priors: &[(Toolpath, f64, RemovalProfile, DVec3)]| fine_guard_field(Some(bb), &tool, &stock, &frame, priors, &[]).expect("a field").field;
+        let (both, straight) = (field(&[prior(15.0, DVec3::Z), prior(45.0, slanted)]), field(&[prior(15.0, DVec3::Z)]));
+        assert_eq!(both.heights, straight.heights);
+        assert_ne!(straight.heights, field(&[]).heights);
     }
 }
 

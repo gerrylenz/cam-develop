@@ -56,6 +56,6 @@ StepMilling | Planfläche F12 | A - | Feasible
   path: 6874 points, 8116.0 mm, 3922d9ce3bdf1076
   alone: released, 6898 lines, e0af3829a3996149
 ThreeDFinishing | Planfläche F12 | A - | Feasible
-  path: 124 points, 332.9 mm, e2edc6570b814345
-  alone: released, 148 lines, 4bdb3b3143742712
-program: released, 60941 lines, d43c2c0a5e9204d1
+  path: 225 points, 409.0 mm, 5bf54e303c8bc59a
+  alone: released, 249 lines, 73fbb9b3f44102a9
+program: released, 61042 lines, 0c7a3043501e7682

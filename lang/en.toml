@@ -2988,8 +2988,10 @@ note_export_blocked = "{note} — Export blocked"
 no_jobs = "No jobs (check plan/tools/feasibility)"
 path_rejected = "Toolpath rejected: {reason}"
 finish_over_triangles = "3D finishing: parallel rows over the surface, in layers, because the roughing before left more in places than one pass may take"
+finish_over_triangles_part = "3D finishing: parallel rows over the surface, in layers, because the path along the surface would have cut into the part"
 pocket_no_stock = "Pocket regional: no stock — fail-closed"
 nothing_to_cut = "Nothing to cut: {reason}"
+steps_out_of_reach = "the cutter does not get to the narrow face, {by} after it takes all of it"
 nothing_to_cut_no_material = "no material in the operation's area"
 nothing_to_cut_removed_by = "material already removed by {ops}"
 engagement_no_stock = "Engagement cannot be checked: no stock — toolpath not released"
@@ -5355,6 +5357,7 @@ allowance_too_big = "Reaming: allowance {a} mm too large (at most {max} mm on th
 predrill_short = "Reaming: pre-drilled only {drilled} mm deep, {depth} mm are reamed"
 
 [rough3d]
+outline_open = "The outline of the part at height Z {z} is not closed, in the calculation mesh neither: the model has a gap there. Please repair it in the CAD system and load it again."
 region_auto = "Whole stock down to the feature's depth"
 region_feature = "Feature only"
 region_part = "Whole part"

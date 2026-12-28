@@ -288,10 +288,16 @@ fn notched_top_silhouette(
 
 /// Section pieces joined end to end into closed loops (first point not
 /// repeated); pieces that do not close are dropped.
-pub(crate) fn join_loops(mut pieces: Vec<Vec<DVec3>>) -> Vec<Vec<DVec3>> {
+pub(crate) fn join_loops(pieces: Vec<Vec<DVec3>>) -> Vec<Vec<DVec3>> {
+    join_loops_told(pieces).0
+}
+
+/// [`join_loops`] and the length of what was dropped [mm].
+pub(crate) fn join_loops_told(mut pieces: Vec<Vec<DVec3>>) -> (Vec<Vec<DVec3>>, f64) {
     const JOIN_MM: f64 = 0.01;
     pieces.retain(|p| p.len() >= 2);
     let mut loops = Vec::new();
+    let mut dropped = 0.0;
     while let Some(mut cur) = pieces.pop() {
         loop {
             let (start, end) = (cur[0], *cur.last().unwrap());
@@ -304,6 +310,7 @@ pub(crate) fn join_loops(mut pieces: Vec<Vec<DVec3>>) -> Vec<Vec<DVec3>> {
                 .iter()
                 .position(|p| p[0].distance(end) <= JOIN_MM || p.last().unwrap().distance(end) <= JOIN_MM)
             else {
+                dropped += cur.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
                 break;
             };
             let mut next = pieces.swap_remove(i);
@@ -313,7 +320,7 @@ pub(crate) fn join_loops(mut pieces: Vec<Vec<DVec3>>) -> Vec<Vec<DVec3>> {
             cur.extend(next.into_iter().skip(1));
         }
     }
-    loops
+    (loops, dropped)
 }
 
 /// Outline of the vertical walls under a slanted top `face`: the largest loop

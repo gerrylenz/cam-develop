@@ -4765,6 +4765,77 @@ fn finishing_counts_on_the_steps_the_roughing_left_out() {
     assert!(allowed >= want, "{allowed}");
 }
 
+/// A face at 45° is milled from above in steps and finished with a ball (it
+/// was planned with a tilted spindle: the limit was 41°, and the machine
+/// cannot tilt); the program is written.
+#[test]
+fn a_face_at_45_degrees_is_milled_from_above() {
+    use opencascade::primitives::{Edge, Face, Shape, Wire};
+    let dir = tempfile::tempdir().unwrap();
+    let v = |x: f64, z: f64| glam::DVec3::new(x, -20.0, z);
+    let p = [v(-30.0, 0.0), v(30.0, 0.0), v(30.0, 8.0), v(12.0, 26.0), v(-30.0, 26.0), v(-30.0, 0.0)];
+    let outline = Wire::from_edges(&p.windows(2).map(|w| Edge::segment(w[0], w[1])).collect::<Vec<_>>());
+    let shape: Shape = Face::from_wire(&outline).extrude(glam::DVec3::new(0.0, 40.0, 0.0)).into();
+    let step = dir.path().join("slope.step");
+    crate::cad::step_io::write_step(&shape, &step).unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).expect("import");
+    let mut s = AppState::new();
+    s.cam.tool_library = ToolLibrary::default();
+    s.scene = scene;
+    s.document = Some(doc);
+    for cmd in ["feature.recognize", "stock.from_model", "plan.auto", "plan.toolpaths", "export.program"] {
+        commands::run(cmd, &mut s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("slope.nc")), false));
+    }
+    let slope = |o: &&crate::cam::operations::CamOperation| {
+        s.cam_engine.feature(o.feature_id).and_then(|f| f.bounds).is_some_and(|b| (b.size().x - 18.0).abs() < 0.1 && (b.size().z - 18.0).abs() < 0.1)
+    };
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(slope).collect();
+    assert_eq!(ops.iter().map(|o| o.kind).collect::<Vec<_>>(), [OperationKind::StepMilling, OperationKind::ThreeDFinishing], "{}", s.status);
+    for o in ops {
+        assert!(o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes);
+    }
+    assert!(dir.path().join("slope.nc").is_file(), "{}", s.status);
+}
+
+/// The slope of a notch 8 mm wide: the steps' cutter does not get in. Where
+/// the ball after it takes the whole face, that is no fault; without the
+/// ball's path it is one.
+#[test]
+fn a_slope_in_a_narrow_notch_is_left_to_the_ball() {
+    use opencascade::primitives::{Edge, Face, Shape, Wire};
+    let dir = tempfile::tempdir().unwrap();
+    let v = |x: f64, z: f64| glam::DVec3::new(x, -4.0, z);
+    let p = [v(0.0, 20.0), v(8.0, 12.0), v(8.0, 20.0), v(0.0, 20.0)];
+    let outline = Wire::from_edges(&p.windows(2).map(|w| Edge::segment(w[0], w[1])).collect::<Vec<_>>());
+    let notch: Shape = Face::from_wire(&outline).extrude(glam::DVec3::new(0.0, 8.0, 0.0)).into();
+    let shape: Shape = Shape::box_from_corners(glam::DVec3::new(-30.0, -20.0, 0.0), glam::DVec3::new(30.0, 20.0, 20.0)).subtract(&notch).into();
+    let step = dir.path().join("notch.step");
+    crate::cad::step_io::write_step(&shape, &step).unwrap();
+    for ball in [true, false] {
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).expect("import");
+        let mut s = AppState::new();
+        s.cam.tool_library = ToolLibrary::default();
+        s.cam.tool_library.tools.retain(|t| !matches!(t.kind, crate::cam::tool::ToolKind::EndMill | crate::cam::tool::ToolKind::BullNose) || t.diameter >= 12.0);
+        s.scene = scene;
+        s.document = Some(doc);
+        let run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("notch.nc")), false));
+        for cmd in ["feature.recognize", "stock.from_model", "plan.auto"] {
+            run(&mut s, cmd);
+        }
+        let steps = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::StepMilling).unwrap_or_else(|| panic!("no steps: {}", s.status)).id;
+        let feature = s.cam_engine.operation(steps).unwrap().feature_id;
+        for o in s.cam_engine.operations.iter_mut().filter(|o| o.feature_id == feature && o.kind == OperationKind::ThreeDFinishing) {
+            o.enabled = ball;
+        }
+        run(&mut s, "plan.toolpaths");
+        let notes = &s.cam_engine.operation(steps).unwrap().strategy_notes;
+        let fin: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == feature && o.kind == OperationKind::ThreeDFinishing).map(|o| (o.toolpath_id.is_some(), &o.strategy_notes)).collect();
+        assert!(s.cam_engine.operation(steps).unwrap().toolpath_id.is_none(), "{notes:?}");
+        assert_eq!(notes.iter().any(|n| crate::i18n::starts_with_key(n, "session.nothing_to_cut")), ball, "{notes:?} {fin:?}");
+        assert_eq!(notes.iter().any(|n| crate::i18n::starts_with_key(n, "session.path_rejected")), !ball, "{notes:?} {fin:?}");
+    }
+}
+
 /// Height of the top of [`wavy_block`] at `x`: gentle waves the large ball
 /// follows, and a valley at 0 that is narrower than it.
 fn wavy_height(x: f64) -> f64 {
@@ -4870,6 +4941,25 @@ fn a_step_surface_gets_a_rest_finishing_in_its_valley() {
     commands::run("plan.toolpaths", &mut s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
     let op = s.cam_engine.operation(id).unwrap();
     assert!(op.toolpath_id.is_none() && op.strategy_notes.iter().any(|n| n.contains("Nichts mehr zu schlichten")), "{:?}", op.strategy_notes);
+}
+
+/// A path along the surface that cuts into the part (on a real part: short
+/// passes over small roundings) is not the end of the finishing: rows over
+/// the triangles take its place, checked like every path, and say why.
+#[test]
+fn a_finishing_that_cuts_into_the_part_goes_over_the_triangles() {
+    let dir = tempfile::tempdir().unwrap();
+    for sink in [0.0, 0.6] {
+        let mut s = wavy_block(dir.path());
+        s.cam.sink_surface_finish_mm = sink;
+        for cmd in ["feature.recognize", "stock.from_model", "plan.auto", "plan.toolpaths"] {
+            commands::run(cmd, &mut s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
+        }
+        let op = s.cam_engine.operations.iter().find(|o| o.kind == OperationKind::ThreeDFinishing && !o.rest_finish && !o.pencil).expect("a 3D finishing");
+        assert!(op.toolpath_id.is_some(), "{sink}: {:?}", op.strategy_notes);
+        let said = op.strategy_notes.iter().any(|n| *n == t!("session.finish_over_triangles_part"));
+        assert_eq!(said, sink > 0.0, "{sink}: {:?}", op.strategy_notes);
+    }
 }
 
 /// 2026-12-27: an engraving point chosen by hand for that rest finishing gets

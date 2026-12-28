@@ -85,6 +85,74 @@ impl CalcMesh {
             .map(move |(_, t)| self.triangle(t).map(|p| world.transform_point3(p)))
     }
 
+    /// The outlines of the horizontal section at height `z`: closed loops,
+    /// first point not repeated. They follow the edges the triangles share,
+    /// so nothing has to be joined by distance. `None` where the mesh has a
+    /// gap at this height.
+    pub fn section(&self, z: f64) -> Option<Vec<Vec<DVec3>>> {
+        // Points within a micrometre are one; a second grid for those that
+        // fall on either side of a cell's border.
+        self.section_on(z, 0.0).or_else(|| self.section_on(z, 0.5))
+    }
+
+    fn section_on(&self, z: f64, shift: f64) -> Option<Vec<Vec<DVec3>>> {
+        use std::collections::HashMap;
+        type Key = [i64; 3];
+        let key = |p: DVec3| p.to_array().map(|v| (v * 1000.0 + shift).round() as i64);
+        // Above or below by the grid, the same for every triangle at a point.
+        let level = z * 1000.0 + shift;
+        let above = |k: &Key| k[2] as f64 > level;
+        // Where the section crosses an edge, and the crossings next to it.
+        let mut at: HashMap<(Key, Key), usize> = HashMap::new();
+        let mut nodes: Vec<(DVec3, Vec<usize>)> = Vec::new();
+        for t in self.triangles(DMat4::IDENTITY) {
+            let k = t.map(key);
+            let mut crossed = [0usize; 2];
+            let mut n = 0;
+            for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                if above(&k[i]) == above(&k[j]) {
+                    continue;
+                }
+                let (lo, hi) = if above(&k[j]) { (i, j) } else { (j, i) };
+                let id = *at.entry((k[lo], k[hi])).or_insert_with(|| {
+                    let (a, b) = (t[lo], t[hi]);
+                    let f = if b.z - a.z > 1e-12 { ((z - a.z) / (b.z - a.z)).clamp(0.0, 1.0) } else { 0.5 };
+                    nodes.push((a.lerp(b, f), Vec::with_capacity(2)));
+                    nodes.len() - 1
+                });
+                crossed[n] = id;
+                n += 1;
+            }
+            // (Two corners in one point: there and back on the same edge.)
+            if n == 2 && crossed[0] != crossed[1] {
+                nodes[crossed[0]].1.push(crossed[1]);
+                nodes[crossed[1]].1.push(crossed[0]);
+            }
+        }
+        if nodes.iter().any(|(_, next)| next.len() % 2 == 1) {
+            return None;
+        }
+        let mut loops = Vec::new();
+        for start in 0..nodes.len() {
+            while let Some(mut i) = nodes[start].1.pop() {
+                let mut from = start;
+                let mut ring = vec![nodes[start].0];
+                loop {
+                    let back = nodes[i].1.iter().position(|n| *n == from)?;
+                    nodes[i].1.swap_remove(back);
+                    if i == start {
+                        break;
+                    }
+                    ring.push(nodes[i].0);
+                    from = i;
+                    i = nodes[i].1.pop()?;
+                }
+                loops.push(ring);
+            }
+        }
+        Some(loops)
+    }
+
     /// The triangles of every face.
     pub fn triangles_by_face(&self) -> Vec<Vec<[DVec3; 3]>> {
         (0..self.faces.len()).map(|k| self.face_triangles(k).collect()).collect()
@@ -324,6 +392,29 @@ mod sheet_tests {
         let body = Arc::new(m).material();
         assert_eq!((body.triangle_count(), body.faces.len(), body.faces[6].len()), (12, 7, 0));
         assert_eq!(crate::cam::part_gouge::open_edges(&body).1, 0);
+    }
+
+    /// The section of a closed mesh is closed at every height, also at that of
+    /// its corners; with a gap there is none.
+    #[test]
+    fn the_section_is_closed_or_none() {
+        let area = |l: &[DVec3]| crate::geometry::polygon::signed_area(&l.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()).abs();
+        let m = cube();
+        for z in [0.001, 3.3, 5.0, 9.99] {
+            let s = m.section(z).unwrap();
+            assert_eq!(s.len(), 1, "{z}");
+            assert!((area(&s[0]) - 100.0).abs() < 1e-9 && s[0].iter().all(|p| (p.z - z).abs() < 1e-9), "{z}: {s:?}");
+        }
+        for z in [0.0, 10.0] {
+            assert!(m.section(z).is_some(), "{z}");
+        }
+        assert_eq!(m.section(-1.0), Some(Vec::new()));
+        assert_eq!(m.section(11.0), Some(Vec::new()));
+        // Without one side.
+        let mut open = cube();
+        let r = open.faces.pop().unwrap();
+        open.indices.truncate(3 * r.start);
+        assert_eq!(open.section(5.0), None);
     }
 
     /// Everything else with a free edge stays a gap.

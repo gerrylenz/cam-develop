@@ -188,13 +188,14 @@ mod tests {
 
     // ---- Fixture: tilt_45 (U2) and tilt_30 -------------------------------
 
-    fn tilted_face_ops(deg: f64) -> (CamEngine, CamSession, FeatureId, crate::scene::scene::Scene) {
+    fn tilted_face_ops(deg: f64, keep_tilted: bool) -> (CamEngine, CamSession, FeatureId, crate::scene::scene::Scene) {
         let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join(format!("testdata/phase8/tilt_{deg:.0}.step"));
         let (mut doc, mut scene) = StepImporter::new(OcctKernel::new())
             .import(&p, 0.2)
             .expect("import");
         let mut engine = CamEngine::new();
+        engine.keep_tilted = keep_tilted;
         engine.run_recognition(&mut doc).expect("recognize");
         let face = engine
             .features
@@ -232,7 +233,7 @@ mod tests {
         use crate::cam::collision::{
             CollisionGeometry, ToolAssembly, ToolpathCollisionOptions, check_toolpath_3d,
         };
-        let (engine, mut cam, fid, scene) = tilted_face_ops(deg);
+        let (engine, mut cam, fid, scene) = tilted_face_ops(deg, true);
         let face_op = engine
             .operations
             .iter()
@@ -305,18 +306,20 @@ mod tests {
         assert_limited_blocked_and_visible(45.0);
     }
 
-    /// The 30° face is slanted to the 3-axis spindle: since 2026-12-18 it is
+    /// The 30° and the 45° face are slanted to the 3-axis spindle: each is
     /// step milled with a vertical spindle instead of faced along its normal.
     /// Its neighbours stay edge keep-outs (checked in `tilted_face_ops`), and
     /// no operation with a tilted spindle is left on it.
     #[test]
-    fn u2_tilt_30_tilted_face_keepouts_and_step_milling() {
-        let (engine, _cam, fid, _scene) = tilted_face_ops(30.0);
-        let ops: Vec<_> = engine.operations.iter().filter(|o| o.feature_id == fid).collect();
-        assert_eq!(
-            ops.iter().map(|o| o.kind).collect::<Vec<_>>(),
-            [OperationKind::StepMilling, OperationKind::ThreeDFinishing]
-        );
-        assert!((ops[0].approach - DVec3::Z).length() < 1e-9, "{:?}", ops[0].approach);
+    fn u2_tilted_face_keepouts_and_step_milling() {
+        for deg in [30.0, 45.0] {
+            let (engine, _cam, fid, _scene) = tilted_face_ops(deg, false);
+            let ops: Vec<_> = engine.operations.iter().filter(|o| o.feature_id == fid).collect();
+            assert_eq!(
+                ops.iter().map(|o| o.kind).collect::<Vec<_>>(),
+                [OperationKind::StepMilling, OperationKind::ThreeDFinishing]
+            );
+            assert!((ops[0].approach - DVec3::Z).length() < 1e-9, "{:?}", ops[0].approach);
+        }
     }
 }

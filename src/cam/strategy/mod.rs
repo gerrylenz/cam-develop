@@ -158,6 +158,11 @@ pub fn axis_align_cos(feature_dir: DVec3, tool_axis: DVec3) -> Option<f64> {
 /// (else the flank leaves a step on the face).
 pub const SIDE_FACE_MAX_COS: f64 = 0.0175;
 
+/// 3D strategies: a surface that faces up is milled from above up to about
+/// 60° of slope (the soft limit of the other strategies, 41°, left out the
+/// 45° ones: they were planned with a tilted spindle no 3-axis machine has).
+const STEEP_FACE_MIN_COS: f64 = 0.49;
+
 /// 3D strategies: the marked surface faces away from the spindle. A face
 /// square to it (end face, side wall) gets the hint to Seitenplanen.
 fn away_from_spindle(rough: bool, tilt: Option<f64>, align: f64) -> String {
@@ -279,7 +284,7 @@ pub fn evaluate_strategy_with(
         // 3D-Schruppen / Stufenfräsen: levels along the spindle axis, as the
         // finishing.
         OperationKind::ThreeDRoughing | OperationKind::StepMilling => {
-            if align.abs() < tol.axis_align_soft {
+            if align.abs() < tol.axis_align_soft && align < STEEP_FACE_MIN_COS {
                 d.push(StrategyVerdict::Unsuitable, away_from_spindle(true, tilt, align));
                 d.indexed_setup_suggested = true;
             } else if feature.bounds.is_none() {
@@ -385,7 +390,7 @@ pub fn evaluate_strategy_with(
         },
         OperationKind::ThreeDFinishing => {
             // 3-axis finishing: require spindle-aligned setup; steep walls OK.
-            if align.abs() < tol.axis_align_soft {
+            if align.abs() < tol.axis_align_soft && align < STEEP_FACE_MIN_COS {
                 d.push(StrategyVerdict::Unsuitable, away_from_spindle(false, tilt, align));
                 d.indexed_setup_suggested = true;
             } else if feature.face_ids.is_empty() && feature.boundary_polyline.len() < 3 {
