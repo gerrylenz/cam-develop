@@ -64,9 +64,11 @@ inline bool cam_write_sphere_solid_brep(const std::string &path, double cx, doub
 
 /// Section of `root` with the face `cut` as polylines, into `out`
 /// ([status, n_polylines, (n_pts, x,y,z…)*], see [`cam_brep_plane_section`]).
+/// `parallel`: on several cores; the points are the same.
 inline void cam_section_polylines(const TopoDS_Shape &root, const TopoDS_Face &cut, double chord_tol,
-                                  std::vector<double> &out) {
+                                  bool parallel, std::vector<double> &out) {
   BRepAlgoAPI_Section sec(root, cut, Standard_False);
+  sec.SetRunParallel(parallel);
   sec.ComputePCurveOn1(Standard_True);
   sec.Approximation(Standard_True);
   sec.Build();
@@ -116,7 +118,7 @@ inline void cam_section_polylines(const TopoDS_Shape &root, const TopoDS_Face &c
 /// status: 0=ok, 1=null, 2=error, 3=empty
 inline std::vector<double> cam_brep_plane_section(const std::string &path, double ox, double oy,
                                                    double oz, double nx, double ny, double nz,
-                                                   double chord_tol) {
+                                                   double chord_tol, bool parallel) {
   std::vector<double> out{2.0, 0.0};
   try {
     TopoDS_Shape root = cam_read_brep(path);
@@ -136,7 +138,7 @@ inline std::vector<double> cam_brep_plane_section(const std::string &path, doubl
       out[0] = 2.0;
       return out;
     }
-    cam_section_polylines(root, mkf.Face(), chord_tol, out);
+    cam_section_polylines(root, mkf.Face(), chord_tol, parallel, out);
   } catch (...) {
     out = {2.0, 0.0};
   }
@@ -147,7 +149,8 @@ inline std::vector<double> cam_brep_plane_section(const std::string &path, doubl
 /// a round tube cut in its middle. Flat as [`cam_brep_plane_section`].
 inline std::vector<double> cam_brep_cylinder_section(const std::string &path, double ox, double oy,
                                                       double oz, double dx, double dy, double dz,
-                                                      double radius, double chord_tol) {
+                                                      double radius, double chord_tol,
+                                                      bool parallel) {
   std::vector<double> out{2.0, 0.0};
   try {
     TopoDS_Shape root = cam_read_brep(path);
@@ -177,7 +180,7 @@ inline std::vector<double> cam_brep_cylinder_section(const std::string &path, do
     if (!mkf.IsDone()) {
       return out;
     }
-    cam_section_polylines(root, mkf.Face(), chord_tol, out);
+    cam_section_polylines(root, mkf.Face(), chord_tol, parallel, out);
   } catch (...) {
     out = {2.0, 0.0};
   }

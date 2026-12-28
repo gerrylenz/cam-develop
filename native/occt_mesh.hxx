@@ -161,10 +161,11 @@ inline bool cam_mesh_params_valid(double linear, double angular) {
 
 /// Mesh a BREP file with explicit parameters.
 /// `clean_first`: BRepTools::Clean before meshing (forces fresh triangulation).
+/// `parallel`: the faces on several cores; the mesh is the same.
 /// `strip_face`: test hook — after meshing, remove the triangulation of this face index (-1: none).
 inline std::vector<double> cam_mesh_brep_faces(const std::string &path, double linear,
                                                double angular, bool relative, bool clean_first,
-                                               int strip_face) {
+                                               int strip_face, bool parallel) {
   if (!cam_mesh_params_valid(linear, angular)) {
     return cam_mesh_header(3.0);
   }
@@ -179,7 +180,7 @@ inline std::vector<double> cam_mesh_brep_faces(const std::string &path, double l
     std::size_t n_pre = 0;
     const std::vector<bool> pre = cam_mesh_pre_existing(shape, n_pre);
     BRepMesh_IncrementalMesh mesher(shape, linear, relative ? Standard_True : Standard_False,
-                                    angular, Standard_False);
+                                    angular, parallel);
     std::vector<double> out = cam_mesh_header(mesher.IsDone() ? 0.0 : 4.0);
     out[5] = mesher.IsDone() ? 1.0 : 0.0;
     out[6] = static_cast<double>(mesher.GetStatusFlags());

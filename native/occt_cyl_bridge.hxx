@@ -134,8 +134,8 @@ inline rust::Vec<double> query_brep_face_wire_points_flat(rust::Str path, double
 }
 
 /// M39 display edge lines: [edge, kind, nf, face×nf, n, x,y,z×n] records (see occt_edges.hxx).
-inline rust::Vec<double> query_brep_edge_lines_flat(rust::Str path, double tol) {
-  const auto raw = cam_query_brep_edge_lines(std::string(path), tol);
+inline rust::Vec<double> query_brep_edge_lines_flat(rust::Str path, double tol, bool parallel) {
+  const auto raw = cam_query_brep_edge_lines(std::string(path), tol, parallel);
   rust::Vec<double> out;
   out.reserve(raw.size());
   for (double v : raw) {
@@ -329,9 +329,9 @@ inline bool write_sphere_solid_brep(rust::Str path, double cx, double cy, double
 /// Phase 14.0 — B-Rep plane section polylines.
 inline rust::Vec<double> brep_plane_section_flat(rust::Str path, double ox, double oy, double oz,
                                                  double nx, double ny, double nz,
-                                                 double chord_tol) {
+                                                 double chord_tol, bool parallel) {
   const auto raw =
-      cam_brep_plane_section(std::string(path), ox, oy, oz, nx, ny, nz, chord_tol);
+      cam_brep_plane_section(std::string(path), ox, oy, oz, nx, ny, nz, chord_tol, parallel);
   rust::Vec<double> out;
   out.reserve(raw.size());
   for (double v : raw) {
@@ -343,9 +343,9 @@ inline rust::Vec<double> brep_plane_section_flat(rust::Str path, double ox, doub
 /// Cylinder ∩ shape polylines (see `cam_brep_cylinder_section`).
 inline rust::Vec<double> brep_cylinder_section_flat(rust::Str path, double ox, double oy, double oz,
                                                     double dx, double dy, double dz, double radius,
-                                                    double chord_tol) {
-  const auto raw =
-      cam_brep_cylinder_section(std::string(path), ox, oy, oz, dx, dy, dz, radius, chord_tol);
+                                                    double chord_tol, bool parallel) {
+  const auto raw = cam_brep_cylinder_section(std::string(path), ox, oy, oz, dx, dy, dz, radius,
+                                             chord_tol, parallel);
   rust::Vec<double> out;
   out.reserve(raw.size());
   for (double v : raw) {
@@ -456,9 +456,9 @@ inline rust::Vec<double> cam_vec_to_rust(const std::vector<double> &raw) {
 
 inline rust::Vec<double> mesh_brep_faces_flat(rust::Str path, double linear, double angular,
                                               bool relative, bool clean_first,
-                                              std::int32_t strip_face) {
+                                              std::int32_t strip_face, bool parallel) {
   return cam_vec_to_rust(cam_mesh_brep_faces(std::string(path), linear, angular, relative,
-                                             clean_first, strip_face));
+                                             clean_first, strip_face, parallel));
 }
 
 inline bool write_located_box_brep(rust::Str path, double dx, double dy, double dz, double tx,

@@ -87,7 +87,7 @@ mod ffi {
         fn query_brep_edges_topo_flat(path: &str) -> Vec<f64>;
         fn query_brep_face_edges_flat(path: &str) -> Vec<f64>;
         fn query_brep_face_wire_points_flat(path: &str, chord_tol: f64) -> Vec<f64>;
-        fn query_brep_edge_lines_flat(path: &str, tol: f64) -> Vec<f64>;
+        fn query_brep_edge_lines_flat(path: &str, tol: f64, parallel: bool) -> Vec<f64>;
         fn write_cone_solid_brep(path: &str, r1: f64, r2: f64, h: f64) -> bool;
         fn write_countersink_brep(
             path: &str,
@@ -162,6 +162,7 @@ mod ffi {
             relative: bool,
             clean_first: bool,
             strip_face: i32,
+            parallel: bool,
         ) -> Vec<f64>;
         /// Phase 14.35.2 — test fixture: box placed via TopLoc_Location.
         fn write_located_box_brep(
@@ -201,6 +202,7 @@ mod ffi {
             ny: f64,
             nz: f64,
             chord_tol: f64,
+            parallel: bool,
         ) -> Vec<f64>;
         /// Cylinder section polylines, flat as `brep_plane_section_flat`.
         fn brep_cylinder_section_flat(
@@ -213,6 +215,7 @@ mod ffi {
             dz: f64,
             radius: f64,
             chord_tol: f64,
+            parallel: bool,
         ) -> Vec<f64>;
         /// Phase 14.0 — face normal samples: [status, n, (face_idx, nx,ny,nz, px,py,pz)*]
         fn brep_face_normal_samples_flat(path: &str, uv_frac: f64) -> Vec<f64>;
@@ -392,7 +395,7 @@ pub fn query_brep_edge_lines(
     path: &std::path::Path,
     tol: f64,
 ) -> Vec<crate::cad::geometry::EdgeLine> {
-    parse_edge_lines(&ffi::query_brep_edge_lines_flat(&path.to_string_lossy(), tol))
+    parse_edge_lines(&ffi::query_brep_edge_lines_flat(&path.to_string_lossy(), tol, several_cores()))
 }
 
 /// Parse `[edge, kind, nf, face × nf, n, x,y,z × n]` records; a truncated
@@ -526,6 +529,14 @@ impl BrepPointClass {
 fn occt_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether one OCCT call may use several cores (sections and meshing; OCCT
+/// leaves it off by default). Points and triangles are the same either way.
+/// `CAM_OCCT_ONE_CORE=1` turns it off, to compare or to find a fault.
+fn several_cores() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CAM_OCCT_ONE_CORE").is_none_or(|v| v != "1"))
 }
 
 /// Classify points against a BREP file with `BRepClass3d_SolidClassifier`.
@@ -1011,6 +1022,7 @@ pub fn brep_plane_section(
         normal.y,
         normal.z,
         chord_tol,
+        several_cores(),
     );
     parse_section(&flat)
 }
@@ -1067,6 +1079,7 @@ pub fn brep_cylinder_section(
         dir.z,
         radius,
         chord_tol,
+        several_cores(),
     );
     parse_section(&flat)
 }
@@ -1416,6 +1429,7 @@ pub fn mesh_brep_faces_raw(
         relative,
         clean_first,
         strip_face,
+        several_cores(),
     )
 }
 
@@ -1547,5 +1561,53 @@ mod shape_cache_tests {
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+#[cfg(test)]
+mod several_cores_tests {
+    use super::*;
+
+    /// OCCT on several cores gives the same sections, edge lines and mesh as
+    /// on one, point for point and in the same order: the NC program must
+    /// not depend on the computer.
+    #[test]
+    fn several_cores_give_the_same_points_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["baluster", "feature_gallery", "engraved_cylinder"] {
+            let step = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("testdata/{name}.step"));
+            let shape = crate::cad::step_io::read_step(&step).unwrap();
+            let file = dir.path().join(format!("{name}.brep"));
+            let file = file.to_string_lossy();
+            assert!(shape.write_brep_text(&*file).is_ok(), "{name}");
+            let mesh = |par| {
+                let mut m = ffi::mesh_brep_faces_flat(&file, 0.05, 0.1, false, true, -1, par);
+                assert_eq!((m[0], m[13]), (0.0, f64::from(u8::from(par))), "{name}: status, in parallel");
+                m[13] = 0.0;
+                m
+            };
+            let one = mesh(false);
+            assert!(one == mesh(true), "{name}: mesh");
+            assert!(ffi::query_brep_edge_lines_flat(&file, 0.1, false) == ffi::query_brep_edge_lines_flat(&file, 0.1, true), "{name}: edges");
+            let b = shape_box(&shape);
+            let mut cut = 0;
+            for k in 0..8 {
+                let p = b.0 + (b.1 - b.0) * ((k as f64 + 0.5) / 8.0);
+                for n in [DVec3::X, DVec3::Z] {
+                    let sec = |par| ffi::brep_plane_section_flat(&file, p.x, p.y, p.z, n.x, n.y, n.z, 0.01, par);
+                    let one = sec(false);
+                    cut += usize::from(one[0] == 0.0);
+                    for _ in 0..3 {
+                        assert!(one == sec(true), "{name}: section at {p} along {n}");
+                    }
+                }
+            }
+            assert!(cut >= 12, "{name}: only {cut} sections cut the part");
+        }
+    }
+
+    fn shape_box(s: &opencascade::primitives::Shape) -> (DVec3, DVec3) {
+        let b = opencascade::bounding_box::aabb(s);
+        (b.min(), b.max())
     }
 }

@@ -79,7 +79,8 @@ inline std::vector<gp_Pnt> cam_edge_sampled(const TopoDS_Edge &edge, double tol)
 /// TopExp::MapShapes index of each adjacent face (explorer order of the faces).
 /// `tol` must be the display mesh's linear deflection (same BRepMesh call as
 /// opencascade-rs `mesh_with_tolerance`, so the nodes coincide).
-inline std::vector<double> cam_query_brep_edge_lines(const std::string &path, double tol) {
+inline std::vector<double> cam_query_brep_edge_lines(const std::string &path, double tol,
+                                                     bool parallel) {
   std::vector<double> out;
   // Uncached: meshing and regularity flags must not leak into the shared cache.
   TopoDS_Shape root = cam_read_brep_uncached(path);
@@ -88,7 +89,7 @@ inline std::vector<double> cam_query_brep_edge_lines(const std::string &path, do
   }
   const double defl = std::max(tol, 1e-4);
   try {
-    BRepMesh_IncrementalMesh mesher(root, defl);
+    BRepMesh_IncrementalMesh mesher(root, defl, Standard_False, 0.5, parallel);
     (void)mesher;
   } catch (...) {
   }
