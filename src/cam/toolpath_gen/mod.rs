@@ -1418,6 +1418,10 @@ fn generate_with_rest_ex_mode(
         }
     }
 
+    if job.cutter_comp {
+        crate::cam::cutter_comp::straight_entries(&mut b.points, frame.z);
+    }
+
     if matches!(
         job.operation_kind,
         OperationKind::FaceMilling | OperationKind::StockClearing
@@ -1750,6 +1754,7 @@ mod tests {
         ToolpathJobSpec {
             adaptive_profile: false,
             helix_bore: false,
+            cutter_comp: false,
             rest_finish: false,
             pencil: false,
             rows: Default::default(),

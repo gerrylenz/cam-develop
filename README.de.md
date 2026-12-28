@@ -275,6 +275,8 @@ anlegen.
   - Eintauchen senkrecht, per Rampe oder Helix; An- und Abfahren auf Bogen
     oder von außen
   - Haltestege, Dogbones
+  - Radiuskorrektur (G41/G42) zum Nachstellen des Maßes an der Maschine, bei
+    Außenkonturen und beim Helixbohren, nur LinuxCNC
   - Muster beim Planfräsen: Zickzack, Spirale oder trochoidal
 - **Schnittwerte:**
   - aus Formeln (vc, fz, ae, ap, Zeitspanvolumen, Spanungsdicke)
@@ -681,6 +683,9 @@ anlegen.
 - **Projekt** speichern und laden (`.camproj`): Plan, Bahnen, Werkzeuge,
   Rohteil, Werkstoff und Ansicht. Die STEP-Datei wird in der gespeicherten
   Lage neu eingelesen; hat sie sich geändert, fragt das Programm nach.
+- **Modell neu laden:** Nach einer Änderung im CAD gehen die Operationen auf
+  das neue Teil über; ein Fenster nennt, was geändert, verschoben, entfallen
+  und neu ist. Die Bahnen werden danach neu berechnet.
 - **Setup-Fenster** mit Maschine (darin die Steuerung, für die das
   NC-Programm geschrieben wird), Achsen, Arbeitsraum, Sicherheit,
   Spannmitteln, Nullpunkt, Anzeige und Prüfungen. Jeder Parameter erklärt
@@ -951,7 +956,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md). Nach einem Push auf
 | Gewindebohren | Linksgewinde, kegelige Gewinde (Gewindefräsen kann beides) |
 | Plasma | Fasen und andere Schnitte mit gekipptem Brenner; geformte Enden an Vierkant- und Rechteckrohren; verschachtelte Teile von Hand verschieben |
 | Import | IGES, OBJ, native CAD-Formate, DXF als 3D-Modell; Bohrungen und Taschen in offenen oder sehr feinen STL-Netzen erkennen; Passungen (H7) aus STEP lesen |
-| NC-Export | Plasmaprogramme in Zoll, Radiuskorrektur (G41/G42) |
+| NC-Export | Plasmaprogramme in Zoll, Radiuskorrektur (G41/G42) außer zum Nachstellen des Maßes mit LinuxCNC |
 | Plattform | macOS |
 
 Unsichere Bahnen sperrt das Programm absichtlich, statt sie auszugeben. Alle

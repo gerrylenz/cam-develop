@@ -201,6 +201,7 @@ pub fn show_question(ctx: &egui::Context, state: &mut AppState) {
     let (title, body, yes): (&str, std::borrow::Cow<str>, &str) = match &state.question {
         Some(Question::Repose { .. }) => (t!("state.repose_title"), t!("state.repose_confirm").into(), t!("state.repose_yes")),
         Some(Question::StepChanged { .. }) => (t!("project.step_changed_title"), t!("project.step_changed_question").into(), t!("project.step_changed_yes")),
+        Some(Question::ReloadModel) => (t!("reload.title"), state.reload_question().into(), t!("reload.yes")),
         Some(Question::AddParts { .. }) => (t!("arrange.add_title"), t!("arrange.add_question").into(), t!("arrange.add_yes")),
         Some(Question::DropParts { names, .. }) => (t!("arrange.drop_title"), t!("arrange.drop_question", names = names).into(), t!("arrange.drop_yes")),
         Some(Question::MovePart { names, .. }) => (t!("arrange.move_title"), t!("arrange.move_question", names = names).into(), t!("arrange.move_yes")),

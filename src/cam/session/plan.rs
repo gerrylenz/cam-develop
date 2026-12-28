@@ -577,6 +577,10 @@ impl CamSession {
                 ] {
                     m.remove(k);
                 }
+                // The correction is only written into the program.
+                if op.cutter_comp.is_some() {
+                    m.insert("cutter_comp".into(), true.into());
+                }
             }
             let mut h = std::collections::hash_map::DefaultHasher::new();
             chain.hash(&mut h);

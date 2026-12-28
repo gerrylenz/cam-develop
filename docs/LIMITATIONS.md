@@ -156,6 +156,12 @@ This page lists every limitation the code shows.
   - after arranging again or removing a part, stock and plan have to be made
     again
   - bodies from one common file can only be removed together
+- **Reload model:** STEP files only. Features are matched by kind,
+  direction, place and size. Of several bores of the same size that all moved,
+  the nearest one counts; with equal operations that makes no difference. All
+  toolpaths and the later clampings are dropped, and so are mantle clearing,
+  profile turning, all-round 3D and features put together by hand from faces
+  that have no counterpart.
 
 ## Recognition
 
@@ -316,8 +322,14 @@ This page lists every limitation the code shows.
   machine datum; whether that is at the top depends on the machine. The
   program carries the proposed file name, not one changed in the save dialog.
 - **G0/G1**, plus `G33.1` for tapping with a spindle encoder; `G2`/`G3`
-  and `G81`/`G83` when switched on in the machine profile. No cutter radius
-  compensation (G41/G42).
+  and `G81`/`G83` when switched on in the machine profile.
+- **Cutter compensation (G41/G42)** only to adjust the size, at most 0.2 mm
+  per side, with LinuxCNC and in millimetres only: for outer contours with a
+  lead-in arc and for helical boring. Not for inner contours, pockets, slots,
+  holding tabs and adaptive contour milling. The path still contains the
+  cutter radius. It is checked and simulated with a correction of 0; nothing
+  checks what the value entered shifts. It has not been tried on a machine
+  yet.
 - **Arcs only in XY** (G17), with the centre as `I J`, optionally helical.
   No `R`, no full circle (`P`), no arc over 350°. Internally the toolpaths
   stay polygons. An arc replaces a run of feed moves only when every point

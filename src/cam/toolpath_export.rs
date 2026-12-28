@@ -234,7 +234,15 @@ pub fn checked_export_text(
     }
     // Program frame last: it only adds its own lines around the verified moves.
     if let Some(post) = post {
-        text = post.apply(&text).map_err(ToolpathExportError::Safety)?;
+        let framed = post.apply(&text).map_err(ToolpathExportError::Safety)?;
+        // The compensation only adds its own lines, too.
+        if let Some(c) = &post.comp {
+            let plain = crate::cam::linuxcnc_post::LinuxCncPost { comp: None, ..post.clone() };
+            if crate::cam::cutter_comp::without(&framed, c) != plain.apply(&text).map_err(ToolpathExportError::Safety)? {
+                return Err(ToolpathExportError::Safety(t!("export.text_differs").into()));
+            }
+        }
+        text = framed;
     }
     Ok(text)
 }

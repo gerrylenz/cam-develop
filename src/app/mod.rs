@@ -4,6 +4,7 @@ pub mod application;
 pub mod build_info;
 pub mod chuck_align;
 pub mod body_roles;
+pub mod model_reload;
 pub mod clamping;
 #[cfg(test)]
 mod clamping_tests;

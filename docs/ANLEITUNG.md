@@ -1624,6 +1624,43 @@ eingespannt, wie im Abschnitt davor“.
 
 ---
 
+### Ein Maß an der Maschine nachstellen (G41/G42)
+
+Für eine Passung reicht das gerechnete Maß oft nicht: Der Fräser ist etwas
+dünner als sein Nennmaß oder drückt sich weg. Mit der Radiuskorrektur stellst
+du das Maß an der Maschine nach, ohne neu zu rechnen. Das geht mit LinuxCNC,
+an Außenkonturen und beim Helixbohren.
+
+1. Öffne die Operation, gehe auf die Seite mit den Durchgängen und schalte
+   **Radiuskorrektur (G41/G42)** ein. Bei einer Kontur stellt das Programm die
+   Anfahrt dabei auf „Bogen“.
+2. Klicke auf **Bahnen** und schreibe das NC-Programm. Bei dieser Operation
+   steht jetzt die Zeile `#<korrektur>=0.0000`.
+3. Fräse das Teil und miss es.
+4. Trage die halbe Abweichung in die Zeile ein und lass das Programm noch
+   einmal laufen.
+
+| Gemessen | Eintragen |
+|---|---|
+| Zapfen 0,04 mm zu dick | `#<korrektur>=-0.0200` |
+| Zapfen 0,04 mm zu dünn (nächstes Teil) | `#<korrektur>=0.0200` |
+| Bohrung 0,04 mm zu eng | `#<korrektur>=-0.0200` |
+| Bohrung 0,04 mm zu weit (nächstes Teil) | `#<korrektur>=0.0200` |
+
+Merke: Plus lässt mehr Material stehen, Minus nimmt mehr weg. Denselben Wert
+kannst du auch in der Operation eintragen, dann steht er beim nächsten Export
+schon im Programm. Die Bahn bleibt dabei gültig.
+
+Gut zu wissen:
+
+- Mehr als 0,2 mm je Seite nimmt das Programm nicht an; die Maschine hält dann
+  mit einer Meldung an, bevor sie fährt.
+- Geprüft und simuliert ist die Bahn mit dem Wert 0. Halte zu Spannmitteln
+  deshalb mehr als 0,2 mm Abstand.
+- Hat jede Operation im Programm ihre eigene Zeile, trägst du den Wert bei
+  jeder einzeln ein.
+- Probiere es zuerst über dem Teil in der Luft aus.
+
 ## 11. Projekt speichern und neu beginnen
 
 ### Projekt speichern
@@ -1633,7 +1670,39 @@ Diskettensymbol. Das Projekt (`.camproj`) enthält Plan, Bahnen, Werkzeuge,
 Rohteil, Werkstoff und Ansicht.
 
 Mit **Projekt → CAM-Projekt laden…** öffnest du es wieder. Das Programm
-liest dabei die Modelldatei neu ein. Hat sie sich geändert, fragt es nach.
+liest dabei die Modelldatei neu ein. Hat sie sich geändert, fragt es nach
+und überträgt den Plan auf das neue Teil, wie im nächsten Abschnitt
+beschrieben.
+
+### Das Modell wurde im CAD geändert
+
+Speichere die STEP-Datei im CAD unter demselben Namen und klicke auf
+**Projekt → Modell neu laden**. Du musst den Plan nicht neu anlegen:
+
+- Das Teil bleibt in seiner Lage und an seinem Platz auf dem Tisch.
+- Jede Operation geht auf das passende Feature des neuen Teils über, mit
+  Werkzeug und Schnittwerten. Das gilt auch, wenn eine Bohrung jetzt größer
+  ist, eine Tasche tiefer oder beides an anderer Stelle liegt. Ging eine
+  Operation bis auf den Grund, geht sie bis auf den neuen Grund.
+- Operationen, deren Feature es nicht mehr gibt, fallen weg.
+- Alle Bahnen fallen weg. Klicke danach auf **Bahnen**.
+- Hat sich die Größe des Teils geändert, legt das Programm das Rohteil mit
+  demselben Aufmaß neu an.
+
+Danach zeigt ein Fenster, was geändert, verschoben, entfallen und neu ist.
+Sieh dir die geänderten Features an: Das Programm behält das Werkzeug, auch
+wenn die Bohrung jetzt einen anderen Durchmesser hat. Neue Features haben noch
+keine Operation.
+
+Gut zu wissen:
+
+- Rückgängig geht das Neuladen nicht. Speichere vorher das Projekt, wenn du
+  unsicher bist.
+- Bei mehreren Einspannungen bleibt nur die erste. Das Rohteil der späteren
+  hängt vom alten Teil ab.
+- Mantel abtragen, Profil drehfräsen und Rundum 3D fallen weg und werden mit
+  ihrer Kachel oder dem Auto-Plan neu angelegt.
+- Eine geänderte STL- oder DXF-Datei öffnest du wie bisher neu.
 
 ### Rückgängig
 

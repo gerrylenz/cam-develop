@@ -22,6 +22,7 @@ var capabilities = {
   arcs: true,             // G2 / G3
   rigidTapping: true,     // G33.1 (spindle encoder)
   floatingTapping: true,  // floating holder: M49 .. M48, M4 reversal
+  cutterCompensation: true, // G41.1 / G42.1 D[..] for the wear
   rotary: true,           // positioned rotary axis (G0 A..)
   simultaneous: true,     // 4-axis simultaneous (G93 inverse time)
   maxLineLength: 0,       // 0: no limit
@@ -54,6 +55,11 @@ function onSpindle(e) { out(e); }
 function onDwell(e) { out(e); }
 function onCoolant(e) { out(e); }
 function onOverrides(e) { out(e); }
+// cutterComp {side: "left"/"right"/null}: radius compensation for the wear on
+// or off; its value (parameter {name, value}) and the check of it (condition).
+function onCutterComp(e) { out(e); }
+function onParameter(e) { out(e); }
+function onCondition(e) { out(e); }
 // safeLift {z}: up to z if the tool is lower (z is above stock and fixtures).
 function onSafeLift(e) { out(e); }
 // rapid / linear {x, y, z, a, s, f} (null: not written),

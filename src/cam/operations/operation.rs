@@ -347,6 +347,11 @@ pub struct CamOperation {
     /// smaller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bore_finish: Option<BoreFinish>,
+    /// Contour milling and helical boring: radius compensation at the
+    /// control for the wear (G41/G42), the correction per side in the
+    /// program [mm] ([`crate::cam::cutter_comp`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutter_comp: Option<f64>,
     /// ContourMilling that cuts the part free: holding tabs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tabs: Option<HoldingTabs>,
@@ -660,6 +665,25 @@ impl EntryParams {
 }
 
 impl CamOperation {
+    /// Radius compensation for the wear on or off. A contour gets the lead-in
+    /// arc with it: a ramp runs back and forth, there it cannot go on.
+    pub fn set_cutter_comp(&mut self, on: bool) {
+        self.cutter_comp = on.then_some(0.0);
+        if on && self.kind == OperationKind::ContourMilling {
+            self.lead_in = LeadStrategy::Arc;
+        }
+    }
+
+    /// Operations that can carry the radius compensation for the wear: they
+    /// run along the finished edge with a way in from the side.
+    pub fn can_compensate(&self) -> bool {
+        match self.kind {
+            OperationKind::ContourMilling => !self.adaptive_profile && self.tabs.is_none(),
+            OperationKind::Drilling => self.helix_bore && !self.bore_floor,
+            _ => false,
+        }
+    }
+
     /// 3D-Schruppen of the whole part (no feature's own operation).
     pub fn roughs_whole_part(&self) -> bool {
         self.kind == OperationKind::ThreeDRoughing && self.rough_region == RoughRegion::Part
@@ -704,6 +728,7 @@ impl CamOperation {
             rest_of: None,
             tool_anyway: None,
             bore_floor: false,
+            cutter_comp: None,
             dogbone: false,
             tabs: None,
             steps_elsewhere: false,

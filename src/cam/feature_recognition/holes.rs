@@ -1485,6 +1485,7 @@ mod tests {
         classify_body_surfaces(&mut body).expect("classify");
 
         let mut doc = CadDocument {
+            source_fingerprint: None,
             source_path: std::path::PathBuf::from("test"),
             root_id: CadObjectId(1),
             root_shape_type: CadShapeKind::Solid,
@@ -1523,6 +1524,7 @@ mod tests {
         classify_body_surfaces(&mut body).unwrap();
 
         let mut doc = CadDocument {
+            source_fingerprint: None,
             source_path: std::path::PathBuf::from("test"),
             root_id: CadObjectId(1),
             root_shape_type: CadShapeKind::Solid,
@@ -1547,6 +1549,7 @@ mod tests {
         let shape = &part.shape;
         let body = body_from_shape(shape, "two_holes");
         let mut doc = CadDocument {
+            source_fingerprint: None,
             source_path: std::path::PathBuf::from("test"),
             root_id: CadObjectId(1),
             root_shape_type: CadShapeKind::Solid,
@@ -1584,6 +1587,7 @@ mod tests {
         let handle = body.occt_shape.clone();
         let bb = body.bounding_box;
         let mut doc = CadDocument {
+            source_fingerprint: None,
             source_path: path.to_path_buf(),
             root_id: CadObjectId(1),
             root_shape_type: CadShapeKind::Solid,
@@ -1704,6 +1708,7 @@ mod tests {
             relief: None,
         };
         let mut doc = CadDocument {
+            source_fingerprint: None,
             source_path: std::path::PathBuf::from("test"),
             root_id: CadObjectId(1),
             root_shape_type: CadShapeKind::Solid,

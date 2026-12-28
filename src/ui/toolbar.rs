@@ -474,6 +474,7 @@ pub fn show(
 pub const PROJECT_MENU: &[&str] = &[
     "file.new",
     "file.open_step",
+    "file.reload_model",
     "file.add_parts",
     "file.load_project",
     "file.save_project",

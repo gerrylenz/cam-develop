@@ -58,6 +58,7 @@ pub mod pocket_open_sides;
 pub mod center_drilling;
 pub mod reaming;
 pub mod tapping;
+pub mod cutter_comp;
 pub mod drill_cycle;
 pub mod arc_fit;
 #[cfg(test)]

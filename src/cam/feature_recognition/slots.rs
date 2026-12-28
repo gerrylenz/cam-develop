@@ -578,6 +578,7 @@ mod tests {
             relief: None,
         };
         let mut doc = CadDocument {
+            source_fingerprint: None,
             source_path: std::path::PathBuf::from("test"),
             root_id: CadObjectId(1),
             root_shape_type: CadShapeKind::Solid,

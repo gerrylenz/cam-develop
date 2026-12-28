@@ -26,6 +26,9 @@ pub enum Event {
     Absolute { raw: String },
     /// `G17`.
     Plane { plane: String, raw: String },
+    /// `G41.1 D[2*#<korrektur>]` / `G42.1 …` (`side`: left / right), `G40`
+    /// (`side` absent): radius compensation for the wear.
+    CutterComp { side: Option<String>, raw: String },
     /// `G94 G40 G80`: feed per minute, no compensation, no cycle.
     Modes { raw: String },
     /// `G54` … `G59`.
@@ -233,6 +236,9 @@ pub fn parse(text: &str, clamp: &str, unclamp: &str) -> Result<Vec<Event>, Strin
             "G90 (absolute)" => Event::Absolute { raw: r },
             "G17 (XY)" => Event::Plane { plane: "XY".into(), raw: r },
             "G94 G40 G80" => Event::Modes { raw: r },
+            "G40" => Event::CutterComp { side: None, raw: r },
+            _ if l == crate::cam::cutter_comp::Side::Left.line() => Event::CutterComp { side: Some("left".into()), raw: r },
+            _ if l == crate::cam::cutter_comp::Side::Right.line() => Event::CutterComp { side: Some("right".into()), raw: r },
             "G80" => Event::CycleOff { raw: r },
             "G93" => Event::FeedMode { inverse: true, raw: r },
             "G94" => Event::FeedMode { inverse: false, raw: r },

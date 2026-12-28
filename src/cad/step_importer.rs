@@ -43,6 +43,8 @@ impl StepImporter {
     ) -> Result<(CadDocument, Scene), CadError> {
         validate_step_path(path)?;
 
+        // Before it is read: written meanwhile, it counts as changed.
+        let source_fingerprint = crate::cam::project::file_fingerprint(path).ok();
         let assembly = load_step_assembly_posed(path, pose)?;
         let mut ids = IdGenerator::new();
         let root_id = CadObjectId(ids.next());
@@ -233,6 +235,7 @@ impl StepImporter {
 
         let document = CadDocument {
             source_path: path.to_path_buf(),
+            source_fingerprint,
             root_id,
             root_shape_type: root_kind,
             assemblies,

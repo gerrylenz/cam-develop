@@ -57,6 +57,9 @@ pub struct Capabilities {
     pub rigid_tapping: bool,
     /// Tapping in a floating holder (overrides off, `M4` reversal).
     pub floating_tapping: bool,
+    /// `G41.1` / `G42.1` with a parameter as diameter: the wear corrected
+    /// at the control.
+    pub cutter_compensation: bool,
     /// A positioned rotary axis.
     pub rotary: bool,
     /// 4-axis simultaneous moves (inverse time).
@@ -91,6 +94,7 @@ impl Default for Capabilities {
             arcs: false,
             rigid_tapping: false,
             floating_tapping: false,
+            cutter_compensation: false,
             rotary: false,
             simultaneous: false,
             max_line_length: 0,

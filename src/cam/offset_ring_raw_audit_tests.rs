@@ -43,6 +43,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
     ToolpathJobSpec {
         adaptive_profile: false,
         helix_bore: false,
+        cutter_comp: false,
         rest_finish: false,
         pencil: false,
         rows: Default::default(),

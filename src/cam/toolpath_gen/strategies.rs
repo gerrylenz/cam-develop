@@ -6121,16 +6121,35 @@ pub(crate) fn helix_bore(
     };
     // M81: per level ≤ stepdown (the helix is judged by ramping angle and Ø).
     let dz_max = stepdown(job).max(0.05);
-    let circle = |b: &mut PathBuilder, rr: f64, z: f64| {
+    // Every turn starts on the local X axis; with radius compensation at the
+    // control on alternating ends of it: from ring to ring in a half circle
+    // that touches both (no corner the correction could not follow).
+    let circle = |b: &mut PathBuilder, rr: f64, z: f64, side: f64| {
         let n = super::circle_steps(rr, 2.0 * PI, 24);
         // M81: tool-centre feed of the internal circle.
         b.begin_circle(rr);
         for i in 1..=n {
             let a = 2.0 * PI * i as f64 / n as f64;
-            b.feed_local(DVec3::new(rr * a.cos(), rr * a.sin(), z));
+            b.feed_local(DVec3::new(side * rr * a.cos(), side * rr * a.sin(), z));
         }
         b.end_circle();
     };
+    let to_ring = |b: &mut PathBuilder, from: f64, to: f64, z: f64, side: f64| -> f64 {
+        if !job.cutter_comp {
+            b.feed_local(DVec3::new(to, 0.0, z));
+            return side;
+        }
+        let (c, rr) = (0.5 * (from - to), 0.5 * (from + to));
+        let n = super::circle_steps(rr, PI, 12);
+        b.begin_circle(rr);
+        for i in 1..=n {
+            let a = PI * i as f64 / n as f64;
+            b.feed_local(DVec3::new(side * (c + rr * a.cos()), side * rr * a.sin(), z));
+        }
+        b.end_circle();
+        -side
+    };
+    let mut side = 1.0;
     if opened.is_some() {
         b.rapid_local(DVec3::new(0.0, 0.0, clear));
         b.rapid_local(DVec3::new(0.0, 0.0, z0));
@@ -6154,23 +6173,25 @@ pub(crate) fn helix_bore(
         for i in 1..=steps {
             let t = i as f64 / steps as f64;
             let a = 2.0 * PI * turns * t;
-            b.feed_local(DVec3::new(r1 * a.cos(), r1 * a.sin(), z - drop * t));
+            b.feed_local(DVec3::new(side * r1 * a.cos(), side * r1 * a.sin(), z - drop * t));
         }
         b.end_circle();
         b.end_entry();
         // Flat turn at depth, then rings outwards (each from the last angle 0).
-        circle(b, r1, next);
+        circle(b, r1, next, side);
+        let mut on = r1;
         for &rr in rings.iter().skip(1) {
-            b.feed_local(DVec3::new(rr, 0.0, next));
-            circle(b, rr, next);
+            side = to_ring(b, on, rr, next, side);
+            circle(b, rr, next, side);
+            on = rr;
         }
         if rings.len() > 1 {
-            b.feed_local(DVec3::new(r1, 0.0, next));
+            side = to_ring(b, on, r1, next, side);
         }
         z = next;
     }
     // Leave through the cleared hole.
-    b.feed_local(DVec3::new(0.0, 0.0, z_end));
+    to_ring(b, r1, 0.0, z_end, side);
     b.rapid_local(DVec3::new(0.0, 0.0, clear));
     Ok(())
 }

@@ -44,6 +44,8 @@ pub struct State {
     pub feed: Option<f64>,
     /// QtPlasmaC's `$` (torch / spindle number).
     pub dollar: Option<i64>,
+    /// Radius compensation on (`G41.1` / `G42.1`, compared as written).
+    pub comp: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -210,6 +212,9 @@ pub fn read_with(text: &str, clamp: &str, unclamp: &str, rotary_letter: char, di
             if flat.starts_with('F') || flat.contains("F#") {
                 st.feed = None;
             }
+            if flat.starts_with("G41") || flat.starts_with("G42") {
+                st.comp = true;
+            }
             out.push(Effect { line: no, kind: Kind::Raw(flat), state: st });
             continue;
         }
@@ -341,6 +346,9 @@ pub fn read_with(text: &str, clamp: &str, unclamp: &str, rotary_letter: char, di
                         0 | 10 | 20 | 30 => new_motion = Some((gi / 10) as u32),
                         40 => dwell = true,
                         170 | 400 | 490 | 610 | 640 | 940 => {
+                            if gi == 400 {
+                                st.comp = false;
+                            }
                             if gi == 490 {
                                 st.length = None;
                             }
@@ -753,6 +761,7 @@ fn same_state(a: &State, b: &State, motion: bool) -> bool {
         && a.overrides == b.overrides
         && a.inverse == b.inverse
         && a.dollar == b.dollar
+        && a.comp == b.comp
         && feed
 }
 

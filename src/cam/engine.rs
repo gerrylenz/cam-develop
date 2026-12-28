@@ -180,6 +180,11 @@ impl CamEngine {
         self.operation_order.clear();
     }
 
+    /// Ids given from here on are above `v`.
+    pub(crate) fn bump_ids_at_least(&mut self, v: u64) {
+        self.ids.bump_at_least(v);
+    }
+
     fn bump_ids_from_state(&mut self) {
         for f in &self.features {
             self.ids.bump_at_least(f.id.0);

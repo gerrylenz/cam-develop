@@ -185,6 +185,10 @@ pub struct ToolpathJobSpec {
     pub adaptive_profile: bool,
     /// M70 — Drilling: helix boring with a milling cutter.
     pub helix_bore: bool,
+    /// Radius compensation at the control: the path has a straight way
+    /// in above every cut, helical bores no corners.
+    #[serde(default)]
+    pub cutter_comp: bool,
     /// 3D-Restschlichten of a relief: only where the finishing before left
     /// material.
     #[serde(default)]
@@ -314,6 +318,7 @@ impl ToolpathJobSpec {
             steps: op.kind == OperationKind::StepMilling,
             adaptive_profile: op.adaptive_profile,
             helix_bore: op.helix_bore,
+            cutter_comp: op.cutter_comp.is_some(),
             rest_finish: op.rest_finish,
             pencil: op.pencil,
             rows: op.rows,

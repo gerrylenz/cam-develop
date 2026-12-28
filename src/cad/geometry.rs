@@ -10,6 +10,10 @@ use std::path::PathBuf;
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct CadDocument {
     pub source_path: PathBuf,
+    /// blake3 and size of the file as it was read ([`crate::cam::project::file_fingerprint`]):
+    /// tells a file changed since then.
+    #[serde(default)]
+    pub source_fingerprint: Option<(String, u64)>,
     pub root_id: CadObjectId,
     pub root_shape_type: CadShapeKind,
     pub assemblies: Vec<CadAssembly>,

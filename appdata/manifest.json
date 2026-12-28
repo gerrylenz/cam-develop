@@ -107,8 +107,8 @@
     },
     {
       "path": "posts/linuxcnc.js",
-      "sha256": "8b82c8346d23e6d3802c93406852b4bba5706bebc46c620a5f21cd91e34ee6d3",
-      "size": 3330
+      "sha256": "bf59062573338a5c6c16d1366a589e97d05c001290bece5a70b07dc1dd387132",
+      "size": 3662
     },
     {
       "path": "posts/mach3.js",

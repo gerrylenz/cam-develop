@@ -48,6 +48,8 @@ pub struct LinuxCncPost {
     pub drill_cycles: bool,
     /// Write runs on a circle or helix as G2 / G3.
     pub arcs: bool,
+    /// Radius compensation for the wear round these moves.
+    pub comp: Option<crate::cam::cutter_comp::Plan>,
 }
 
 /// Largest number of moves one arc replaces (bounds the search).
@@ -171,12 +173,40 @@ impl LinuxCncPost {
         let mut last_pos: Option<glam::DVec3> = None;
         let (mut last_s, mut last_f): (Option<f64>, Option<f64>) = (None, None);
         let mut last_spindle = "";
+        // Number of the released move on each line, and the compensation.
+        let is_move = |l: &str| l.starts_with("G0 ") || l.starts_with("G1 ");
+        let mut n_moves = 0usize;
+        let nth: Vec<Option<usize>> = lines
+            .iter()
+            .map(|l| {
+                is_move(l.trim()).then(|| {
+                    n_moves += 1;
+                    n_moves - 1
+                })
+            })
+            .collect();
+        let runs = self.comp.as_ref().map_or(&[][..], |c| &c.runs[..]);
+        let mut comp_on = false;
         for (i, line) in lines.iter().copied().enumerate() {
             if skip > 0 {
                 skip -= 1;
                 continue;
             }
             let body = line.trim();
+            let at_move = nth[i].or((body == "M2").then_some(n_moves));
+            if let Some(m) = at_move {
+                if comp_on && runs.iter().any(|r| r.to == m) {
+                    out.push_str("G40\n");
+                    comp_on = false;
+                }
+                if let Some(r) = runs.iter().find(|r| r.from == m) {
+                    if comp_on || !moved {
+                        return Err(t!("cutter_comp.no_entry").into());
+                    }
+                    out.push_str(&format!("{}\n", r.side.line()));
+                    comp_on = true;
+                }
+            }
             // Modal S and F as written (a tap's feed must be S × pitch).
             if !body.starts_with('(') {
                 for w in body.split_whitespace() {
@@ -337,6 +367,9 @@ impl LinuxCncPost {
                 ));
             }
             out.push_str(line);
+            if let Some(c) = self.comp.as_ref().filter(|_| body == "G94 G40 G80") {
+                out.push_str(&crate::cam::cutter_comp::head(c.value));
+            }
             if line == PLANE_LINE {
                 header = true;
                 out.push_str(&format!("G64 P{PATH_TOLERANCE_MM:.4} Q0\n"));
@@ -363,6 +396,9 @@ impl LinuxCncPost {
                 last_spindle = if body == "M5" { "" } else { body };
             }
         }
+        if comp_on {
+            return Err(t!("post.no_header").into());
+        }
         if !header || !moved {
             return Err(t!("post.no_header").into());
         }
@@ -386,6 +422,7 @@ mod tests {
             tapping: Some((mode, pitch)),
             drill_cycles: false,
             arcs: false,
+            comp: None,
         }
     }
 

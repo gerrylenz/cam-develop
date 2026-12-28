@@ -113,10 +113,17 @@ impl AppState {
         self.new_clamping(false)
     }
 
+    /// Every clamping is of the part as it was loaded: its file is read
+    /// again for each.
+    fn same_file_for_clampings(&self) -> Result<(), String> {
+        if self.model_file_changed()? { Err(t!("clamping.file_changed").into()) } else { Ok(()) }
+    }
+
     fn new_clamping(&mut self, turn_over: bool) -> Result<String, String> {
         if let Some(why) = self.turn_over_refusal() {
             return Err(why);
         }
+        self.same_file_for_clampings()?;
         let path = self.last_path.clone().or_else(|| self.document.as_ref().map(|d| d.source_path.clone())).ok_or_else(|| t!("clamping.no_model").to_string())?;
         let finished = self.finished_part_stock()?;
         let old = crate::app::part_pose::model_world_pose(self).ok_or_else(|| t!("clamping.no_model").to_string())?;
@@ -372,6 +379,7 @@ impl AppState {
         if k == self.active_clamping || k >= self.clampings.len() {
             return Err(t!("clamping.no_such").into());
         }
+        self.same_file_for_clampings()?;
         let target = self.clampings[k].project.clone().ok_or_else(|| t!("clamping.no_such").to_string())?;
         let mut list = self.clampings.clone();
         list[self.active_clamping].project = Some(Box::new(self.clamping_snapshot()));

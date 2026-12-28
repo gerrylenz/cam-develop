@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 pub struct PendingProject {
     pub project: CamProjectFile,
     pub project_path: PathBuf,
+    /// The STEP file is another than the plan was made for: the plan is
+    /// fitted to the new part ([`crate::app::model_reload`]).
+    pub changed: Option<crate::app::model_reload::Changed>,
 }
 
 /// Outcome of [`AppState::begin_project_load`].
@@ -47,7 +50,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 impl AppState {
     /// Path of the loaded STEP model, if any.
-    fn model_path(&self) -> Option<PathBuf> {
+    pub(crate) fn model_path(&self) -> Option<PathBuf> {
         self.document.as_ref()?;
         self.last_path.clone().or_else(|| self.document.as_ref().map(|d| d.source_path.clone()))
     }
@@ -62,7 +65,10 @@ impl AppState {
     pub fn workpiece_placement(&self, project_path: &Path) -> Option<WorkpiecePlacement> {
         let step = self.model_path()?;
         let step = step.canonicalize().unwrap_or(step);
-        let (step_blake3, step_size) = file_fingerprint(&step).ok()?;
+        // As it was read, not as it is now: changed since then, the plan
+        // is not for it.
+        let read = self.document.as_ref().filter(|d| same_file(&d.source_path, &step)).and_then(|d| d.source_fingerprint.clone());
+        let (step_blake3, step_size) = read.or_else(|| file_fingerprint(&step).ok())?;
         let dir = project_path.parent().map(|d| d.canonicalize().unwrap_or_else(|_| d.to_path_buf()));
         let xy = self.cam_engine.workpiece_xy;
         Some(WorkpiecePlacement {
@@ -143,12 +149,19 @@ impl AppState {
             return self.apply_loaded_project(project_path, project, None);
         };
         let pose = pose_of(&w);
-        let loaded = self.model_path().is_some_and(|p| same_file(&p, &step)) && same_pose(self.model_pose, pose);
+        let as_saved = Some((w.step_blake3.clone(), w.step_size));
+        if file_fingerprint(&step).ok() != as_saved {
+            use crate::app::model_reload::{Changed, first_clamping};
+            let (project, clampings) = first_clamping(project);
+            return self.queue_changed(project_path, project, step, Changed { stock: None, part: None, reload: false, clampings });
+        }
+        let loaded = self.document.as_ref().is_some_and(|d| d.source_fingerprint == as_saved)
+            && self.model_path().is_some_and(|p| same_file(&p, &step)) && same_pose(self.model_pose, pose);
         if loaded {
             self.put_model_at(&w);
             return self.apply_loaded_project(project_path, project, None);
         }
-        self.pending_project = Some(PendingProject { project, project_path: project_path.to_path_buf() });
+        self.pending_project = Some(PendingProject { project, project_path: project_path.to_path_buf(), changed: None });
         self.pending_reimport = Some((step, pose, t!("project.part_loaded").into()));
         self.status = t!("project.part_importing").into();
         ProjectLoad::Queued
@@ -157,11 +170,20 @@ impl AppState {
     /// After the queued STEP import: the part to its stored place, then the
     /// project. `None` when no project was waiting.
     pub fn finish_project_load(&mut self) -> Option<ProjectLoad> {
-        let PendingProject { project, project_path } = self.pending_project.take()?;
+        let PendingProject { mut project, project_path, changed } = self.pending_project.take()?;
         if let Some(w) = &project.workpiece {
             self.put_model_at(w);
         }
-        Some(self.apply_loaded_project(&project_path, project, None))
+        let Some(changed) = changed else { return Some(self.apply_loaded_project(&project_path, project, None)) };
+        let placed = crate::cam::CamSession::union_cad_aabb(&self.scene, &self.scene.part_body_ids());
+        let report = self.carry_plan(&mut project);
+        let raw = self.stock_for_changed(&mut project, &changed, placed);
+        let plate = project.machine.plate;
+        let done = self.apply_loaded_project(&project_path, project, None);
+        if done == ProjectLoad::Applied {
+            self.finish_changed(report, changed, placed, raw, plate);
+        }
+        Some(done)
     }
 
     /// Move the loaded model so its XY move since import is the stored one.

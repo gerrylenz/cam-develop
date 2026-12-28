@@ -52,6 +52,8 @@ pub struct ProgramSection {
     /// The tool itself: a section right after one with the same tool gets
     /// no tool change (`None`: always one).
     pub tool_key: Option<u64>,
+    /// Radius compensation for the wear, as released.
+    pub comp: Option<crate::cam::cutter_comp::Plan>,
 }
 
 /// Machine data of the program frame.
@@ -227,7 +229,7 @@ fn without_tool_change(body: &str) -> String {
 /// more than one block in a scope is undefined), so they count up from 100.
 fn number_safe_lifts(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 64);
-    let mut n = 100;
+    let (mut n, mut guard) = (100, 900);
     let mut open = false;
     for line in text.split_inclusive('\n') {
         if let Some(rest) = line.strip_prefix("o100 if [#5422 LT ") {
@@ -237,6 +239,11 @@ fn number_safe_lifts(text: &str) -> String {
             out.push_str(&format!("o{n} endif\n"));
             open = false;
             n += 1;
+        } else if let Some(rest) = line.strip_prefix(crate::cam::cutter_comp::GUARD_LABEL).filter(|r| r.starts_with(" if [ABS[")) {
+            out.push_str(&format!("o{guard}{rest}"));
+        } else if line.trim_end() == format!("{} endif", crate::cam::cutter_comp::GUARD_LABEL) {
+            out.push_str(&format!("o{guard} endif\n"));
+            guard += 1;
         } else {
             out.push_str(line);
         }
@@ -256,6 +263,12 @@ struct Parsed {
     slot: Option<WcsSlot>,
     a: Option<f64>,
     tool: Option<u32>,
+    /// Value line and guard of the compensation as written; the runs, by
+    /// the number of points before them.
+    comp_value: Option<f64>,
+    comp_guard: bool,
+    comp: Vec<crate::cam::cutter_comp::Run>,
+    comp_on: Option<(usize, crate::cam::cutter_comp::Side)>,
 }
 
 fn word(token: &str, letter: char) -> Option<f64> {
@@ -274,6 +287,8 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
     // A drilling cycle stays modal until G80 / G0 / G1: a bare XYZ line
     // would drill again.
     let mut cycle_on = false;
+    // Lines left of the compensation's guard.
+    let mut guard_lines = 0usize;
     let a_letter = frame.rotary_axis.map(|n| n.label().chars().next().unwrap_or('A'));
     for (no, raw) in text.lines().enumerate() {
         let line_no = no + 1;
@@ -281,6 +296,48 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         if raw.trim_start().starts_with(SECTION_MARK) {
             parsed.push(Parsed::default());
             continue;
+        }
+        // Radius compensation: its own lines, each word for word.
+        {
+            use crate::cam::cutter_comp as cc;
+            let l = raw.trim();
+            if let Some(v) = l.strip_prefix(cc::PARAM) {
+                let v = v.strip_prefix('=').and_then(|v| v.parse::<f64>().ok()).filter(|v| v.abs() <= cc::MAX_MM + 1e-9);
+                let (Some(v), Some(p)) = (v, parsed.last_mut().filter(|p| p.comp_value.is_none() && p.points.is_empty())) else {
+                    return Err(err(t!("cutter_comp.line", line = l)));
+                };
+                p.comp_value = Some(v);
+                continue;
+            }
+            if l.starts_with('o') && l.ends_with(&cc::guard_condition()) {
+                let label = l.split_whitespace().next().unwrap_or("");
+                let rest: Vec<&str> = text.lines().skip(no + 1).take(3).map(str::trim).collect();
+                let ok = rest.len() == 3 && rest[0].starts_with("(MSG, ") && rest[1] == "M2" && rest[2] == format!("{label} endif");
+                match parsed.last_mut().filter(|p| ok && p.comp_value.is_some() && !p.comp_guard && p.points.is_empty()) {
+                    Some(p) => p.comp_guard = true,
+                    None => return Err(err(t!("cutter_comp.line", line = l))),
+                }
+                guard_lines = 3;
+                continue;
+            }
+            if guard_lines > 0 {
+                guard_lines -= 1;
+                continue;
+            }
+            let side = [cc::Side::Left, cc::Side::Right].into_iter().find(|s| l == s.line());
+            if side.is_some() || l == "G40" {
+                let p = parsed.last_mut().filter(|p| p.comp_guard && !p.points.is_empty() && p.comp_on.is_some() != side.is_some());
+                let Some(p) = p else { return Err(err(t!("cutter_comp.line", line = l))) };
+                match side {
+                    Some(s) => p.comp_on = Some((p.points.len(), s)),
+                    None => {
+                        if let Some((from, side)) = p.comp_on.take() {
+                            p.comp.push(cc::Run { from, to: p.points.len(), side });
+                        }
+                    }
+                }
+                continue;
+            }
         }
         let lower = raw.trim().to_ascii_lowercase();
         if lower.starts_with('o') {
@@ -505,7 +562,10 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         }
         // Released moves taken so far (an arc takes several).
         let mut j = 0usize;
+        // First released move of each point of the program.
+        let mut first = vec![0usize; p.points.len() + 1];
         for k in 1..p.points.len() {
+            first[k] = j;
             let (a, c) = (&p.points[k], &p.cycle[k]);
             if let Some(arc) = p.arcs[k] {
                 // The run of feeds up to the arc's end point, from the
@@ -555,6 +615,15 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         if j != s.wcs_points.len() {
             return Err(t!("nc.section_moves_differ", n = n));
         }
+        first[p.points.len()] = j;
+        let runs: Vec<_> = p.comp.iter().map(|r| crate::cam::cutter_comp::Run { from: first[r.from], to: first[r.to], side: r.side }).collect();
+        let same_comp = match &s.comp {
+            None => p.comp_value.is_none() && runs.is_empty(),
+            Some(c) => p.comp_value.is_some_and(|v| (v - c.value).abs() <= 5e-5 + 1e-12) && p.comp_guard && runs == c.runs,
+        };
+        if !same_comp || p.comp_on.is_some() {
+            return Err(t!("cutter_comp.section", n = n));
+        }
         if s.slot.is_some() && p.slot != s.slot {
             return Err(t!("nc.section_offset", n = n, got = format!("{:?}", p.slot), want = format!("{:?}", s.slot)));
         }
@@ -591,7 +660,7 @@ mod tests {
             slot.label(),
             x0 + 10.0
         );
-        ProgramSection { title: title.into(), text, wcs_points: pts, slot: Some(slot), rotary, simultaneous: false, tool: Some(tool), tool_key: Some(tool as u64) }
+        ProgramSection { title: title.into(), text, wcs_points: pts, slot: Some(slot), rotary, simultaneous: false, tool: Some(tool), tool_key: Some(tool as u64), comp: None }
     }
 
     fn frame(m6: bool) -> ProgramFrame {
@@ -684,7 +753,7 @@ mod tests {
             ToolpathPoint::xyz(DVec3::new(2.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(60.0)),
         ];
         let text = "( cam-develop export: Wickeln )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A30.000 F38.1\nG1 X2.0000 Y0.0000 Z25.0000 A60.000 F38.1\nG94\nM5\nM2\n".to_string();
-        let b = ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2) };
+        let b = ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None };
         let c = section("Fase", 5.0, WcsSlot::G54, Some(60.0), 3, true);
         let secs = [a, b, c];
         let prog = compose_program(&secs, &f).unwrap();
@@ -731,7 +800,7 @@ mod tests {
                 ToolpathPoint::xyz(DVec3::new(1.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(deg)),
             ];
             let text = format!("( cam-develop export: Wickeln )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A{:.3} F38.1\nG94\nM5\nM2\n", -deg);
-            ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2) }
+            ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None }
         };
         let at = |deg: f64| section("Fase", 5.0, WcsSlot::G54, Some(deg), 1, true);
         for (inside, word) in [([at(-90.0)], "G0 A90.000\n"), ([turning(-170.0)], " A170.000 F38.1")] {
@@ -763,7 +832,7 @@ mod tests {
             ToolpathPoint::xyz(DVec3::new(2.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(400.0)),
         ];
         let text = "( cam-develop export: Drehen )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A200.000 F38.1\nG1 X2.0000 Y0.0000 Z25.0000 A400.000 F38.1\nG94\nM5\nM2\n".to_string();
-        let b = ProgramSection { title: "Drehen".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2) };
+        let b = ProgramSection { title: "Drehen".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None };
         let c = section("Fase", 5.0, WcsSlot::G54, Some(60.0), 3, true);
         let secs = [a, b, c];
         let prog = compose_program(&secs, &f).unwrap_or_else(|e| panic!("{e}"));
@@ -852,5 +921,47 @@ mod tests {
         // Points on the axis do not move.
         assert!((f.world_to_wcs(c) - base.world_to_wcs(c)).length() < 1e-9);
         f.validate_rigid().unwrap();
+    }
+
+    /// Radius compensation: exactly as released. On elsewhere, on the other
+    /// side, not off again, another value or limit: refused.
+    #[test]
+    fn compensation_only_as_released() {
+        use crate::cam::cutter_comp::{head, Plan, Run, Side};
+        let f = frame(false);
+        let mut s = section("Kontur", 0.0, WcsSlot::G54, None, 1, false);
+        let plan = Plan { value: 0.02, runs: vec![Run { from: 0, to: 3, side: Side::Left }] };
+        let first = "G0 X0.0000 Y0.0000 Z5.0000\n";
+        s.text = s.text.replacen("G17 (XY)\n", &format!("G17 (XY)\n{}", head(0.02)), 1);
+        s.text = s.text.replacen(first, &format!("{}\n{first}", Side::Left.line()), 1).replacen("M5\nM2\n", "G40\nM5\nM2\n", 1);
+        s.comp = Some(plan.clone());
+        let secs = [s];
+        let text = compose_program(&secs, &f).unwrap();
+        verify_program(&text, &secs, &f).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let on = format!("{}\n", Side::Left.line());
+        let last = "G1 X10.0000 Y0.0000 Z-1.0000\n";
+        assert!(text.contains(&format!("{on}{first}")) && text.contains(&format!("{last}G40\n")), "{text}");
+        for (what, bad) in [
+            ("side", text.replace("G41.1", "G42.1")),
+            ("radius", text.replace("D[2*#<korrektur>]", "D[20*#<korrektur>]")),
+            ("missing", text.replace(&on, "")),
+            ("later", text.replace(&format!("{on}{first}"), &format!("{first}{on}"))),
+            ("not off", text.replace(&format!("{last}G40\n"), last)),
+            ("off early", text.replace(&format!("{last}G40\n"), &format!("G40\n{last}"))),
+            ("value", text.replace("=0.0200", "=0.0300")),
+            ("limit", text.replace("GT 0.2000", "GT 2.0000")),
+            ("no stop", text.replacen("\nM2\no", "\no", 1)),
+            ("twice", text.replace(&on, &format!("#<korrektur>=0.0200\n{on}"))),
+        ] {
+            assert_ne!(bad, text, "{what}");
+            assert!(verify_program(&bad, &secs, &f).is_err(), "{what}:\n{bad}");
+        }
+        // Not released with it: refused, too.
+        let mut plain = secs.to_vec();
+        plain[0].comp = None;
+        assert!(verify_program(&text, &plain, &f).is_err());
+        let mut other = secs.to_vec();
+        other[0].comp = Some(Plan { runs: vec![Run { to: 2, ..plan.runs[0] }], ..plan });
+        assert!(verify_program(&text, &other, &f).is_err());
     }
 }

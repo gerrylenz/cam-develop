@@ -110,6 +110,8 @@ pub enum Question {
     Repose { change: crate::app::part_pose::PoseChange, mount: Option<crate::app::part_pose::MountRequest> },
     /// The STEP file of the project is not the one it was saved with.
     StepChanged { project: Box<crate::cam::project::CamProjectFile>, project_path: PathBuf, step: PathBuf },
+    /// „Modell neu laden“ drops the paths and later clampings.
+    ReloadModel,
     /// Files put beside the part: plan, stock and clampings go.
     AddParts { files: Vec<PathBuf> },
     /// Parts taken off the table, the others stay: their bodies in the file.
@@ -919,7 +921,10 @@ impl AppState {
         self.cam_engine.step_pose = pose;
         // Rotary positions (and the features they turn up) only for a part
         // clamped in the chuck; on the table the axis cannot turn it.
-        self.cam_engine.machine_kinematics.part_off_axis = self.pending_mount.is_none();
+        // A plan fitted to a changed part brings its mount: the features the
+        // axis turns up are looked for as they were.
+        let mounted = self.pending_project.as_ref().is_some_and(|p| p.changed.is_some() && p.project.view.rotary_mount.is_some());
+        self.cam_engine.machine_kinematics.part_off_axis = self.pending_mount.is_none() && !mounted;
         #[cfg(test)]
         if self.test_part_on_axis {
             self.cam_engine.machine_kinematics.part_off_axis = false;
@@ -1325,6 +1330,9 @@ impl AppState {
                     self.status = t!("project.load_aborted").into();
                 }
             }
+            Some(Question::ReloadModel) => {
+                self.reload_model(|_| if yes { Answer::Yes } else { Answer::No });
+            }
             Some(Question::DropParts { model, bodies, .. }) => {
                 if yes {
                     self.arrange.drop_bodies(bodies, model);
@@ -1411,7 +1419,7 @@ impl AppState {
 
     /// Make the stock of `origin` again round the part as it lies now.
     /// Returns the status addition.
-    fn restock(&mut self, origin: StockOrigin) -> String {
+    pub(crate) fn restock(&mut self, origin: StockOrigin) -> String {
         let Some(bb) = crate::app::commands::stock_aabb_from_model(self) else {
             return t!("state.restock_failed", err = t!("commands.no_model_aabb"));
         };

@@ -5144,3 +5144,102 @@ fn center_drilling_before_the_drilled_holes() {
     assert_eq!(block.matches(" M6\n").count(), 1, "{block}");
     assert_eq!(block.matches(t!("nc.tool_stays")).count(), centers.len() - 1, "{block}");
 }
+
+/// G41/G42 for the wear: contours and helical bores of the gallery leave
+/// the single export and the program with the same moves, arcs included,
+/// and the compensation round the finishing ones; other controls, inches
+/// and a too large value are refused; the value alone keeps the path.
+#[test]
+fn cutter_compensation_in_the_program() {
+    let mut s = gallery_state();
+    let doc = s.document.as_mut().unwrap();
+    s.cam_engine.run_recognition(doc).unwrap();
+    let bounds = doc.bounding_box;
+    s.cam.run_gui_plan_pipeline(&mut s.cam_engine, &mut s.scene, bounds, true).unwrap();
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+    for o in s.cam_engine.operations.iter_mut().filter(|o| o.can_compensate()) {
+        o.set_cutter_comp(true);
+    }
+    let _ = s.cam.generate_planned_toolpaths(&mut s.cam_engine, &mut s.scene);
+    let ids: Vec<_> = s
+        .cam_engine
+        .operations
+        .iter()
+        .filter(|o| o.toolpath_id.is_some() && o.approach.z > 0.999 && o.cutter_comp.is_some())
+        .map(|o| o.id)
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let export = |s: &mut AppState, cmd: &str| -> Result<String, String> {
+        let out = dir.path().join("comp.nc");
+        let _ = std::fs::remove_file(&out);
+        let mut d = SaveTo(out.clone());
+        commands::run(cmd, s, &mut CommandCtx::new(&mut d, false));
+        std::fs::read_to_string(&out).map_err(|_| s.status.clone())
+    };
+    let is_comp = |l: &str| l.starts_with("G41.1") || l.starts_with("G42.1") || l == "G40";
+    let mut good = Vec::new();
+    for id in ids {
+        for o in s.cam_engine.operations.iter_mut() {
+            o.enabled = o.id == id;
+        }
+        let op = s.cam_engine.operation(id).unwrap().clone();
+        s.cam.active_toolpath = op.toolpath_id;
+        s.cam.active_tool = op.tool_id;
+        for arcs in [false, true] {
+            s.cam.tool_library.machine.arcs = arcs;
+            s.cam_engine.operation_mut(id).unwrap().cutter_comp = Some(-0.02);
+            let with = export(&mut s, "export.program");
+            let single = export(&mut s, "export.wcs");
+            s.cam_engine.operation_mut(id).unwrap().cutter_comp = None;
+            let bare = export(&mut s, "export.program");
+            match &with {
+                Ok(t) => {
+                    let on = t.lines().filter(|l| l.starts_with("G41.1") || l.starts_with("G42.1")).count();
+                    eprintln!("{} (arcs {arcs}): {on} runs", op.name);
+                    assert!(on > 0 && on == t.lines().filter(|l| *l == "G40").count(), "{t}");
+                    assert!(t.contains("#<korrektur>=-0.0200\n"));
+                    let single = single.unwrap_or_else(|e| panic!("{e}"));
+                    assert_eq!(on, single.lines().filter(|l| *l == "G40").count());
+                    // On with a straight rapid across, off before one or the end.
+                    let l: Vec<_> = t.lines().collect();
+                    for (i, x) in l.iter().enumerate().filter(|(_, x)| is_comp(x)) {
+                        if *x != "G40" {
+                            assert!(l[i + 1].starts_with("G0 X"), "{:?}", &l[i - 2..i + 3]);
+                        } else {
+                            assert!(!l[i + 1].starts_with("G1 ") && !l[i + 1].starts_with("G2 ") && !l[i + 1].starts_with("G3 "), "{:?}", &l[i - 2..i + 3]);
+                        }
+                    }
+                    let moves = |t: &str| t.lines().filter(|l| ["G0 ", "G1 ", "G2 ", "G3 "].iter().any(|g| l.starts_with(g))).map(str::to_string).collect::<Vec<_>>();
+                    assert_eq!(moves(t), moves(&bare.unwrap()));
+                    good.push((id, op.kind));
+                }
+                Err(e) => eprintln!("{} (arcs {arcs}): {e} | without: {:?}", op.name, bare.map(|t| t.len())),
+            }
+        }
+    }
+    for kind in [OperationKind::ContourMilling, OperationKind::Drilling] {
+        assert!(good.iter().filter(|g| g.1 == kind).count() >= 2, "{kind:?}: {good:?}");
+    }
+    // Two operations in one program: every guard with its own number.
+    let two = [good.iter().find(|g| g.1 == OperationKind::ContourMilling).unwrap().0, good.iter().find(|g| g.1 == OperationKind::Drilling).unwrap().0];
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = two.contains(&o.id);
+        o.cutter_comp = o.enabled.then_some(0.01);
+    }
+    let t = export(&mut s, "export.program").unwrap_or_else(|e| panic!("{e}"));
+    assert!(t.contains("\no900 if [") && t.contains("\no900 endif\n") && t.contains("\no901 if [") && t.contains("\no901 endif\n"), "{t}");
+    assert_eq!(t.matches("#<korrektur>=0.0100\n").count(), 2);
+    // Refused by name.
+    let m = s.cam.tool_library.machine.clone();
+    s.cam.tool_library.machine.nc_unit = crate::cam::nc_post::NcUnit::Inch;
+    let e = export(&mut s, "export.program").unwrap_err();
+    assert!(e.contains("Millimetern"), "{e}");
+    s.cam.tool_library.machine = m.clone();
+    s.cam.tool_library.machine.post = "mach4".into();
+    let e = export(&mut s, "export.program").unwrap_err();
+    assert!(e.contains("G41/G42") && e.contains("LinuxCNC"), "{e}");
+    s.cam.tool_library.machine = m;
+    s.cam_engine.operation_mut(two[0]).unwrap().cutter_comp = Some(0.5);
+    let e = export(&mut s, "export.program").unwrap_err();
+    assert!(e.contains("höchstens 0.2 mm"), "{e}");
+}

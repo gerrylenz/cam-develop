@@ -135,6 +135,7 @@ mod tests {
         ToolpathJobSpec {
             adaptive_profile: false,
             helix_bore: false,
+            cutter_comp: false,
             rest_finish: false,
             pencil: false,
             rows: Default::default(),

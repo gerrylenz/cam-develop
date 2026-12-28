@@ -260,6 +260,8 @@ be edited, excluded or added by hand in the browser.
   - plunge straight, by ramp or by helix; lead-in and lead-out on an arc or
     from outside
   - tabs, dogbones
+  - cutter compensation (G41/G42) to adjust the size at the machine, for outer
+    contours and helical boring, LinuxCNC only
   - facing patterns: zigzag, spiral or trochoidal
 - **Cutting data:**
   - from formulas (vc, fz, ae, ap, material removal rate, chip thickness)
@@ -646,6 +648,9 @@ be edited, excluded or added by hand in the browser.
 - **Project** save and load (`.camproj`): plan, toolpaths, tools, stock,
   material and view. The STEP file is read again in the saved position; if it
   has changed, the program asks.
+- **Reload model:** after a change in the CAD the operations go over to the
+  new part; a window names what changed, moved, is gone and is new. The
+  toolpaths are then calculated again.
 - **Setup window** with machine (including the control the NC program is
   written for), axes, work envelope, safety, fixtures, work offset, display
   and checks. Every parameter explains itself in a tooltip
@@ -906,7 +911,7 @@ tests also run on GitHub, in eight groups side by side
 | Tapping | left-hand threads, tapered threads (thread milling can do both) |
 | Plasma | bevels and other cuts with a tilted torch; shaped ends on square and rectangular tubes; moving nested parts by hand |
 | Import | IGES, OBJ, native CAD formats, DXF as a 3D model; recognizing holes and pockets in open or very fine STL meshes; reading fits (H7) from STEP |
-| NC export | plasma programs in inches, cutter compensation (G41/G42) |
+| NC export | plasma programs in inches, cutter compensation (G41/G42) except to adjust the size with LinuxCNC |
 | Platform | macOS |
 
 The program blocks uncertain toolpaths on purpose instead of writing them out.

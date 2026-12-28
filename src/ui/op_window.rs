@@ -1648,6 +1648,22 @@ fn page_content(
                     }
                 });
             }
+            if op.can_compensate() {
+                card(ui, IconKind::StratContour, t!("op_window.passes.comp"), |ui| {
+                    let mut on = op.cutter_comp.is_some();
+                    if ui.checkbox(&mut on, t!("op_window.passes.comp_on")).on_hover_text(t!("op_window.passes.comp_hint")).changed() {
+                        op.set_cutter_comp(on);
+                    }
+                    if let Some(v) = op.cutter_comp.as_mut() {
+                        let max = crate::cam::cutter_comp::MAX_MM;
+                        ui.horizontal(|ui| {
+                            ui.label(t!("op_window.passes.comp_value"));
+                            ui.add(egui::DragValue::new(v).range(-max..=max).speed(0.001).max_decimals(3).unit(" mm"));
+                        });
+                        ui.label(egui::RichText::new(t!("op_window.passes.comp_note")).small().weak());
+                    }
+                });
+            }
             card(ui, IconKind::Path, t!("op_window.passes.order"), |ui| {
                 let order = &state.cam_engine.operation_order;
                 let pos = order

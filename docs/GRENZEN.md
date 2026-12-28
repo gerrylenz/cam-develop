@@ -158,6 +158,12 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - wird neu angeordnet oder ein Teil entfernt, sind Rohteil und Plan neu
     anzulegen
   - Körper aus einer gemeinsamen Datei lassen sich nur zusammen entfernen
+- **Modell neu laden:** nur STEP-Dateien. Die Features werden nach Art,
+  Richtung, Lage und Größe zugeordnet. Bei mehreren gleich großen Bohrungen,
+  die alle verschoben sind, gilt die nächstgelegene; bei gleichen Operationen
+  ist das ohne Folgen. Alle Bahnen und die späteren Einspannungen fallen weg,
+  ebenso Mantel abtragen, Profil drehfräsen, Rundum 3D und von Hand aus
+  Flächen gebildete Features ohne Gegenstück.
 
 ## Erkennung
 
@@ -325,8 +331,14 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   der Maschine ab. Das Programm trägt den vorgeschlagenen Dateinamen, nicht
   einen im Speicherfenster geänderten.
 - **G0/G1**, dazu `G33.1` beim Gewindebohren mit Spindelgeber; `G2`/`G3`
-  und `G81`/`G83`, wenn das im Maschinenprofil eingeschaltet ist. Keine
-  Fräserradiuskorrektur (G41/G42).
+  und `G81`/`G83`, wenn das im Maschinenprofil eingeschaltet ist.
+- **Radiuskorrektur (G41/G42)** nur zum Nachstellen des Maßes, höchstens
+  0,2 mm je Seite, nur mit LinuxCNC und in Millimetern: für Außenkonturen mit
+  Anfahrbogen und fürs Helixbohren. Nicht für Innenkonturen, Taschen, Nuten,
+  Haltestege und adaptives Konturfräsen. Die Bahn enthält den Fräserradius
+  weiterhin. Geprüft und simuliert wird sie mit der Korrektur 0; was der
+  eingetragene Wert verschiebt, prüft niemand. An einer Maschine ist sie noch
+  nicht erprobt.
 - **Kreisbögen nur in XY** (G17), mit Mittelpunkt `I J`, auf Wunsch
   helikal. Kein `R`, kein voller Kreis (`P`), kein Bogen über 350°. Die
   Bahnen bleiben intern Polygone. Ein Bogen ersetzt eine Folge von

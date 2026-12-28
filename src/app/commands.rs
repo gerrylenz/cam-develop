@@ -250,6 +250,10 @@ fn not_importing(_: &AppState, importing: bool) -> Availability {
         Ok(())
     }
 }
+fn can_reload_model(s: &AppState, importing: bool) -> Availability {
+    not_importing(s, importing)?;
+    if s.document.is_none() { Err(t!("state.no_model")) } else { Ok(()) }
+}
 pub(crate) fn can_add_parts(s: &AppState, importing: bool) -> Availability {
     not_importing(s, importing)?;
     if s.cam.is_plasma() {
@@ -471,6 +475,10 @@ fn r_open_step(state: &mut AppState, ctx: &mut CommandCtx) {
     if let Some(path) = ctx.dialogs.pick_model() {
         ctx.requests.push(UiRequest::OpenStep(path));
     }
+}
+/// The file of the model was changed: read again, the plan stays.
+fn r_reload_model(state: &mut AppState, ctx: &mut CommandCtx) {
+    state.reload_model(|q| ctx.dialogs.confirm(q));
 }
 /// More parts beside the one loaded, at free places.
 fn r_add_parts(state: &mut AppState, ctx: &mut CommandCtx) {
@@ -2443,6 +2451,7 @@ static REGISTRY: &[CommandSpec] = &[
         not_importing,
         r_open_step
     ),
+    cmd!("file.reload_model", Open, None, can_reload_model, r_reload_model),
     cmd!("file.add_parts", Open, None, can_add_parts, r_add_parts),
     cmd!(
         "file.load_project",
@@ -3372,7 +3381,40 @@ fn linuxcnc_post_for(
         // A control without drilling cycles or arcs gets the moves.
         drill_cycles: machine.drill_cycles && caps.drill_cycles && tool.kind.is_drill(),
         arcs: machine.arcs && caps.arcs,
+        comp: cutter_comp_for(state, id, prep, frame, tool, script)?,
     })
+}
+
+/// Radius compensation for the wear where the operation asks for it: round
+/// which of the released moves, or why there is no program with it.
+fn cutter_comp_for(
+    state: &AppState,
+    id: crate::scene::object_id::ToolpathId,
+    prep: &crate::cam::export_fidelity::PreparedExport,
+    frame: &crate::cam::wcs::WcsFrame,
+    tool: &crate::cam::tool::CuttingToolSpec,
+    script: &crate::cam::nc_post::Script,
+) -> Result<Option<crate::cam::cutter_comp::Plan>, String> {
+    use crate::cam::cutter_comp as cc;
+    let Some(op) = state.cam_engine.operations.iter().find(|o| o.toolpath_id == Some(id)) else { return Ok(None) };
+    let Some(value) = op.cutter_comp.filter(|_| op.can_compensate()) else { return Ok(None) };
+    if !script.caps.cutter_compensation {
+        return Err(t!("cutter_comp.not_here", c = script.description.as_str()));
+    }
+    if nc_unit(state) != crate::cam::nc_post::NcUnit::Mm {
+        return Err(t!("cutter_comp.mm_only").into());
+    }
+    let f = state.cam_engine.feature(op.feature_id).ok_or_else(|| t!("cutter_comp.no_edge").to_string())?;
+    // The outline across the tool axis: the frame's Z.
+    if frame.tool_axis().dot(f.orientation.normalize_or_zero()) < 1.0 - 1e-6 {
+        return Err(t!("cutter_comp.no_edge").into());
+    }
+    let edge: Vec<glam::DVec3> = if op.kind == crate::cam::OperationKind::Drilling {
+        cc::circle(frame.world_to_wcs(f.position), 0.5 * f.dimensions.primary)
+    } else {
+        f.boundary_polyline.iter().map(|p| frame.world_to_wcs(*p)).collect()
+    };
+    cc::plan(prep.wcs_points(), &edge, 0.5 * tool.diameter, value).map(Some)
 }
 
 /// First approach height of a 4-axis simultaneous path (program Z in the
@@ -4337,6 +4379,7 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
         sections.push(ProgramSection {
             title: op.name.clone(),
             text,
+            comp: post.comp.clone(),
             wcs_points: prep.wcs_points().to_vec(),
             slot: Some(slot),
             rotary: if simultaneous {
