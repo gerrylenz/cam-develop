@@ -353,7 +353,7 @@ fn hole_from_face(
         (HoleKind::Blind, Some(_)) if point_hi.is_some() => -axis,
         (HoleKind::Blind, Some(_)) if point_lo.is_some() => axis,
         (HoleKind::Blind, Some((lo, hi)))
-            if planar_opening_at(body, axis, lo, radius) && !planar_opening_at(body, axis, hi, radius) =>
+            if planar_opening_at(face, body, axis, lo, radius) && !planar_opening_at(face, body, axis, hi, radius) =>
         {
             -axis
         }
@@ -1342,15 +1342,16 @@ fn classify_through_blind(
         if drill_point_at(face, body, radius, axis, lo).is_some() || drill_point_at(face, body, radius, axis, hi).is_some() {
             return HoleKind::Blind;
         }
-        let open_lo = planar_opening_at(body, axis, lo, radius);
-        let open_hi = planar_opening_at(body, axis, hi, radius);
+        let open_lo = planar_opening_at(face, body, axis, lo, radius);
+        let open_hi = planar_opening_at(face, body, axis, hi, radius);
         if open_lo && open_hi {
             return HoleKind::Through;
         }
         if open_lo || open_hi {
-            // One mouth open + no floor disk → still through on thin plates.
+            // One mouth open + nothing closing the other end → still through
+            // on thin plates (the far side may be curved or slanted).
             let closed = if open_lo { hi } else { lo };
-            if !has_blind_floor(body, axis, closed, radius) && drill_point_at(face, body, radius, axis, closed).is_none() {
+            if !has_blind_floor(face, body, axis, closed, radius) && !material_beyond(face, body, axis, closed, radius) {
                 return HoleKind::Through;
             }
             return HoleKind::Blind;
@@ -1372,7 +1373,12 @@ fn classify_through_blind(
     }
 }
 
-fn planar_opening_at(body: &CadBody, axis: DVec3, height: f64, radius: f64) -> bool {
+/// The bore `cyl` ends in a plane at `height`: a face that lies round its
+/// axis and looks out of it. A face at the same height anywhere else on the
+/// part says nothing (2026-12-28: the floor of a wider bore beside it made
+/// a blind bore „Durchgang“, which is drilled deeper than drawn).
+fn planar_opening_at(cyl: &CadFace, body: &CadBody, axis: DVec3, height: f64, radius: f64) -> bool {
+    let out = if height >= cyl.center.dot(axis) { axis } else { -axis };
     let mouth = std::f64::consts::PI * radius * radius;
     let eps = (radius * 0.15).max(0.4);
     for face in &body.faces {
@@ -1380,10 +1386,18 @@ fn planar_opening_at(body: &CadBody, axis: DVec3, height: f64, radius: f64) -> b
             continue;
         }
         let n = face.normal.normalize_or_zero();
-        if n.dot(axis).abs() < 0.9 {
+        if n.dot(out) < 0.9 {
             continue;
         }
         if (face.center.dot(axis) - height).abs() > eps {
+            continue;
+        }
+        let mouth_at = cyl.center + axis * (height - cyl.center.dot(axis));
+        let round_it = face.bounding_box.map_or(true, |b| {
+            let reach = DVec3::splat(radius + eps);
+            mouth_at.cmpge(b.min - reach).all() && mouth_at.cmple(b.max + reach).all()
+        });
+        if !round_it {
             continue;
         }
         // Outer skin / annulus around the hole — must be clearly larger than the
@@ -1395,7 +1409,9 @@ fn planar_opening_at(body: &CadBody, axis: DVec3, height: f64, radius: f64) -> b
     false
 }
 
-fn has_blind_floor(body: &CadBody, axis: DVec3, height: f64, radius: f64) -> bool {
+/// A disk of the bore's size on its axis at `height`, looking into it.
+fn has_blind_floor(cyl: &CadFace, body: &CadBody, axis: DVec3, height: f64, radius: f64) -> bool {
+    let into = if height >= cyl.center.dot(axis) { -axis } else { axis };
     let full = std::f64::consts::PI * radius * radius;
     let eps = (radius * 0.2).max(0.4);
     for face in &body.faces {
@@ -1406,15 +1422,35 @@ fn has_blind_floor(body: &CadBody, axis: DVec3, height: f64, radius: f64) -> boo
             continue;
         }
         let n = face.normal.normalize_or_zero();
-        if n.dot(axis).abs() < 0.9 {
+        if n.dot(into) < 0.9 {
             continue;
         }
         if (face.center.dot(axis) - height).abs() > eps {
             continue;
         }
+        let d = face.center - cyl.center;
+        if (d - axis * d.dot(axis)).length() > 0.45 * radius {
+            continue;
+        }
         return true;
     }
     false
+}
+
+/// Material on the axis within one radius beyond the end at `height`: a
+/// floor of any other form (rounded corner, ball) closes the bore.
+fn material_beyond(cyl: &CadFace, body: &CadBody, axis: DVec3, height: f64, radius: f64) -> bool {
+    let up = if height >= cyl.center.dot(axis) { 1.0 } else { -1.0 };
+    let end = cyl.center + axis * (height - cyl.center.dot(axis));
+    let probes: Vec<DVec3> = (1..=5).map(|k| end + axis * (up * (0.05 + 0.2 * k as f64 * radius))).collect();
+    // Not readable: closed, a blind bore never cuts deeper than drawn.
+    let Ok(dir) = tempfile::tempdir() else { return true };
+    let path = dir.path().join("body.brep");
+    if std::fs::write(&path, body.occt_shape.brep_bytes()).is_err() {
+        return true;
+    }
+    use crate::cad::occt_cyl::BrepPointClass as C;
+    crate::cad::occt_cyl::classify_brep_points(&path, &probes, 1e-6).iter().any(|c| matches!(c, C::Inside | C::Unknown))
 }
 
 fn hole_confidence(radius: f64, depth: f64, bb: Aabb) -> f64 {
@@ -1515,6 +1551,61 @@ mod tests {
             h.dimensions.depth
         );
         assert_eq!(h.hole_kind, HoleKind::Through);
+    }
+
+    /// 2026-12-28: a blind bore beside a wider one, a pocket or a step of the
+    /// same depth stays blind, from either side; its floor may be rounded.
+    /// A through bore stays one, out of a slanted face too.
+    #[test]
+    fn faces_elsewhere_do_not_open_a_blind_bore() {
+        let bore = |x: f64, y: f64, d: f64, t: f64| Shape::cylinder(dvec3(x, y, -t), d / 2.0, DVec3::Z, t + 1.0);
+        let find = |shape: &Shape| {
+            let mut body = body_from_shape(shape, "plate");
+            classify_body_surfaces(&mut body).unwrap();
+            let mut doc = CadDocument {
+                source_fingerprint: None,
+                source_path: std::path::PathBuf::from("test"),
+                root_id: CadObjectId(1),
+                root_shape_type: CadShapeKind::Solid,
+                assemblies: Vec::new(),
+                bounding_box: body.bounding_box,
+                bodies: vec![body],
+                occt_root: OcctShapeHandle::from_shape(shape).unwrap(),
+            };
+            recognize_holes(&mut doc, &mut IdGenerator::new()).unwrap()
+        };
+        let plate = || Shape::box_from_corners(dvec3(0.0, 0.0, -20.0), dvec3(100.0, 60.0, 0.0));
+        let kind = |holes: &[CamFeature], d: f64| {
+            let h = holes.iter().find(|h| (h.dimensions.primary - d).abs() < 1e-3).unwrap_or_else(|| panic!("Ø{d}: {:?}", holes.iter().map(|h| &h.name).collect::<Vec<_>>()));
+            (h.hole_kind, h.orientation.z.round())
+        };
+        for t in [10.0, 12.0] {
+            let mut s: Shape = plate();
+            for b in [bore(15.0, 15.0, 5.0, t), bore(15.0, 45.0, 8.0, t), bore(85.0, 15.0, 6.0, 21.0)] {
+                s = s.subtract(&b).into();
+            }
+            s = s.subtract(&Shape::box_from_corners(dvec3(40.0, 15.0, -t), dvec3(70.0, 45.0, 1.0))).into();
+            let holes = find(&s);
+            assert_eq!(kind(&holes, 5.0), (HoleKind::Blind, 1.0), "{t}");
+            assert_eq!(kind(&holes, 8.0), (HoleKind::Blind, 1.0), "{t}");
+            assert_eq!(kind(&holes, 6.0).0, HoleKind::Through);
+        }
+        // From below, a wider one from above ending at the same height.
+        let mut s: Shape = plate();
+        s = s.subtract(&Shape::cylinder(dvec3(15.0, 15.0, -21.0), 2.5, DVec3::Z, 11.0)).into();
+        s = s.subtract(&bore(30.0, 15.0, 9.0, 10.0)).into();
+        let holes = find(&s);
+        assert_eq!(kind(&holes, 5.0), (HoleKind::Blind, -1.0));
+        assert_eq!(kind(&holes, 9.0), (HoleKind::Blind, 1.0));
+        // Ball floor.
+        let mut s: Shape = plate().subtract(&bore(15.0, 15.0, 6.0, 10.0)).into();
+        s = s.subtract(&Shape::sphere(3.0).at(dvec3(15.0, 15.0, -10.0)).build()).into();
+        assert_eq!(kind(&find(&s), 6.0), (HoleKind::Blind, 1.0));
+        // Through, out of a slanted underside.
+        let cut = Shape::cylinder(dvec3(-20.0, 30.0, -60.0), 45.0, DVec3::X, 140.0);
+        let s: Shape = plate().subtract(&cut).into();
+        let s: Shape = s.subtract(&bore(50.0, 45.0, 6.0, 30.0)).into();
+        assert_eq!(kind(&find(&s), 6.0).0, HoleKind::Through);
     }
 
     #[test]
