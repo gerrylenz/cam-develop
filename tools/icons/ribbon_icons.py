@@ -929,6 +929,15 @@ def _quit(ic):
     ic.stroke(poly([(32, 8), (32, 30)], False), A3, NW)
 
 
+def _coffee(ic):
+    ic.stroke('M44 28L50 28A8 8 0 0 1 50 44L43 44', LINE_DARK, NW * 0.8, fill=None)
+    ic.stroke('M10 24L46 24L46 42A12 12 0 0 1 34 54L22 54A12 12 0 0 1 10 42Z', A3, OW, fill=A2)
+    for x in (20, 30, 40):
+        ic.stroke('M%d 17Q%d 13 %d 11T%d 5' % (x - 2, x - 5, x - 2, x - 2), LINE_DARK, OW, fill=None)
+    ic.stroke(poly([(8, 60), (48, 60)], False), LINE_DARK, NW * 0.8)
+
+
+add('coffee', flat('coffee', 'Kaffee', _coffee))
 add('file_new', flat('file_new', 'Neu', _file_new))
 add('folder', flat('folder', 'Öffnen', _folder))
 add('project_open', flat('project_open', 'Projekt öffnen', _plan_folder))

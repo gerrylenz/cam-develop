@@ -1340,10 +1340,7 @@ fn show_about_window(ctx: &egui::Context) {
                     ui.add(egui::Label::new(t!("toolbar.about_story")).wrap());
                 });
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(t!("toolbar.about_coffee"));
-                    ui.hyperlink_to("ko-fi.com/gerrylenz", "https://ko-fi.com/gerrylenz");
-                });
+                coffee(ui);
                 ui.add_space(4.0);
                 // Where the AppImage is downloaded (the latest release).
                 let releases = format!("https://github.com/{}/releases/latest", crate::app::updater::REPO);
@@ -1361,6 +1358,30 @@ fn show_about_window(ctx: &egui::Context) {
             });
         ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("about_open"), about_open));
     }
+}
+
+/// The coffee, in a box of its own.
+fn coffee(ui: &mut egui::Ui) {
+    let t = theme::tokens();
+    egui::Frame::new()
+        .fill(t.accent.gamma_multiply(0.12))
+        .stroke(egui::Stroke::new(1.0_f32, t.accent))
+        .corner_radius(metrics::RADIUS_SM)
+        .inner_margin(10.0)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                crate::ui::svg_icons::row_icon(ui, "coffee", 44.0, 1.0);
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(t!("toolbar.about_coffee")).size(17.0).strong());
+                    ui.add_space(4.0);
+                    let link = egui::RichText::new("ko-fi.com/gerrylenz").size(15.0).strong().color(egui::Color32::BLACK);
+                    if ui.add(egui::Button::new(link).fill(t.accent)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab("https://ko-fi.com/gerrylenz"));
+                    }
+                });
+            });
+        });
 }
 
 /// „Benutzung auf eigene Gefahr“ and what to check, as in the README.
