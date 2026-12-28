@@ -477,7 +477,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             paint_panel(ui, state);
         });
     show_import(ctx, state);
-    state.tool_table.open = open;
+    // Closed by its X or from inside („Auswählen“).
+    state.tool_table.open &= open;
     if !state.tool_table.open || state.op_dialog.is_none() {
         state.tool_table.pick_for_op = false;
     }
@@ -1575,4 +1576,42 @@ mod tests {
         assert!((r1.width() - r.width()).abs() < 0.5, "width {r:?} → {r1:?}");
     }
 
+    /// 2026-12-28: „Auswählen“ for an operation hands the tool over and
+    /// closes the window (it stayed open).
+    #[test]
+    fn choosing_a_tool_closes_the_window() {
+        let mut s = AppState::new();
+        s.cam.sync_tools_from_library(&mut s.scene).unwrap();
+        let id = crate::scene::object_id::OperationId(7);
+        let op = crate::cam::operations::defaults_for_kind(id, crate::scene::object_id::FeatureId(1), crate::cam::OperationKind::PocketMilling);
+        s.cam_engine.operations.push(op);
+        assert!(s.open_op_dialog(id));
+        let tool = crate::scene::object_id::ToolId(s.cam.tool_library.tools[0].number as u64);
+        open_for_op(&mut s, Some(tool));
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1800.0, 1000.0));
+        let frame = |s: &mut AppState, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            ctx.run(input, |ctx| show(ctx, s))
+        };
+        for _ in 0..7 {
+            frame(&mut s, vec![]);
+        }
+        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()),
+                egui::Shape::Vec(v) => v.iter().find_map(|x| find(x, text)),
+                _ => None,
+            }
+        }
+        let out = frame(&mut s, vec![]);
+        let at = out.shapes.iter().find_map(|c| find(&c.shape, t!("tool_table.choose"))).expect("the button");
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut s, vec![egui::Event::PointerMoved(at)]);
+        frame(&mut s, vec![button(true)]);
+        assert!(s.tool_table.open);
+        frame(&mut s, vec![button(false)]);
+        assert_eq!(s.tool_table.chosen, Some(tool));
+        assert!(!s.tool_table.open && !s.tool_table.pick_for_op);
+    }
 }
