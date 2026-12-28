@@ -680,7 +680,8 @@ be edited, excluded or added by hand in the browser.
 - **Command search** (S or Ctrl+K): commands that are not available stay grey
   in the list, with the reason.
 - **Browser:** multiple selection of operations with Ctrl/Shift; enable,
-  disable and delete by right-click. It shows the estimated run time of each
+  disable, duplicate (the same work once more, for example with a finer
+  tool) and delete by right-click. It shows the estimated run time of each
   operation and of the setup and switches to the Setup tab once toolpaths
   were made.
 - **Languages:** German and English, chosen in Setup → Language or with

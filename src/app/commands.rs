@@ -1918,6 +1918,10 @@ fn r_strat_pencil(s: &mut AppState, _: &mut CommandCtx) {
     if op_ids(s) == before {
         s.show_refused(&t!("planning.pencil_op"), &msg);
     } else {
+        // What runs after the new ones starts from other rest material.
+        if let Some(i) = s.cam_engine.operation_order.iter().position(|id| !before.contains(id)) {
+            s.invalidate_from(i);
+        }
         apply_formula_cuts_to_new(s, &before);
         let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
         s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());

@@ -624,6 +624,27 @@ impl AppState {
         true
     }
 
+    /// „Duplizieren“ (browser): a second operation like `id` right after it,
+    /// e.g. for another tool; its window opens.
+    pub fn duplicate_operation(&mut self, id: OperationId) -> Option<OperationId> {
+        let name = self.cam_engine.operation(id)?.name.clone();
+        let new = self.undoable(&t!("undo.what.duplicate", name = name), |s| {
+            let new = s.cam_engine.duplicate_operation(id)?;
+            // Later operations start from other rest material.
+            let order = &s.cam_engine.operation_order;
+            let n = order.iter().position(|o| *o == new).map(|i| i + 1).map_or(0, |i| s.invalidate_from(i));
+            s.status = if n > 0 {
+                t!("op_dialog.duplicated_outdated", name = name, n = n)
+            } else {
+                t!("op_dialog.duplicated", name = name)
+            };
+            Some(new)
+        })?;
+        self.meshes_dirty = true;
+        self.open_op_dialog(new);
+        Some(new)
+    }
+
     /// Delete several operations (browser multi-selection), each as
     /// [`Self::delete_operation`]; one status line for all.
     pub fn delete_operations(&mut self, ids: &[crate::scene::object_id::OperationId]) -> usize {

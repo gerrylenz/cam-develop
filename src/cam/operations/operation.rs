@@ -318,6 +318,10 @@ pub struct CamOperation {
     /// sides (Kehlen nachfahren / pencil, 2026-12-27).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pencil: bool,
+    /// Runs after this operation of the same feature and kind: a copy after
+    /// its original, a finer pencil pass after the coarser one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_after: Option<OperationId>,
     /// 3D finishing in rows: their direction (2026-12-27).
     #[serde(default, skip_serializing_if = "RowDirection::is_default")]
     pub rows: RowDirection,
@@ -732,6 +736,7 @@ impl CamOperation {
             dogbone: false,
             tabs: None,
             steps_elsewhere: false,
+            runs_after: None,
             bore_finish: None,
             entry: EntryParams::default(),
             face_pattern: FacePattern::default(),

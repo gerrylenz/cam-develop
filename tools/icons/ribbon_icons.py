@@ -938,6 +938,16 @@ def _coffee(ic):
 
 
 add('coffee', flat('coffee', 'Kaffee', _coffee))
+
+
+def _duplicate(ic):
+    ic.stroke('M10 8L40 8L40 42L10 42Z', INK, OW, fill=P3)
+    ic.stroke('M24 22L54 22L54 56L24 56Z', A3, OW, fill=A2)
+    ic.stroke(poly([(32, 39), (46, 39)], False), LINE_DARK, NW)
+    ic.stroke(poly([(39, 32), (39, 46)], False), LINE_DARK, NW)
+
+
+add('duplicate', flat('duplicate', 'Duplizieren', _duplicate))
 add('file_new', flat('file_new', 'Neu', _file_new))
 add('folder', flat('folder', 'Öffnen', _folder))
 add('project_open', flat('project_open', 'Projekt öffnen', _plan_folder))

@@ -826,3 +826,38 @@ fn a_refused_strategy_leaves_the_plan_and_no_path_stays_without_an_operation() {
     assert_eq!((plan(&s), paths(&s)), (before, paths_before));
     paths_sound(&s);
 }
+
+/// Each operation duplicated: the copy in the plan after its original, with
+/// the same setup and without a path; undo takes it back, the original
+/// deleted leaves the copy.
+#[test]
+fn a_duplicated_operation_and_back() {
+    let mut s = with_paths();
+    let ids = s.cam_engine.operation_order.clone();
+    for id in ids {
+        let (before, n) = (plan(&s), s.cam_engine.operation_order.len());
+        let new = s.duplicate_operation(id).unwrap();
+        let order = &s.cam_engine.operation_order;
+        let at = |id| order.iter().position(|o| *o == id).unwrap();
+        assert_eq!(order.len(), n + 1);
+        assert!(at(new) > at(id), "{}", s.status);
+        let (a, b) = (s.cam_engine.operation(id).unwrap(), s.cam_engine.operation(new).unwrap());
+        assert_eq!((a.tool_id, a.setup_id, a.kind, a.feature_id), (b.tool_id, b.setup_id, b.kind, b.feature_id));
+        assert!(b.toolpath_id.is_none() && b.name == format!("{} (2)", a.name), "{}", b.name);
+        assert!(s.cam_engine.setups.iter().any(|x| x.operation_ids.contains(&new)));
+        paths_sound(&s);
+        s.close_op_dialog(false);
+        assert!(s.undo());
+        assert_eq!(plan(&s), before);
+        paths_sound(&s);
+    }
+    let id = s.cam_engine.operation_order[0];
+    let new = s.duplicate_operation(id).unwrap();
+    let third = s.duplicate_operation(new).unwrap();
+    assert!(s.cam_engine.operation(third).unwrap().name.ends_with(" (3)"));
+    s.delete_operation(new);
+    assert_eq!(s.cam_engine.operation(third).unwrap().runs_after, Some(id));
+    s.delete_operation(id);
+    assert!(s.cam_engine.operation(third).is_some_and(|o| o.runs_after.is_none()));
+    assert!(s.cam_engine.operation_order.contains(&third));
+}

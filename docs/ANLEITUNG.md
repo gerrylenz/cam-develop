@@ -1507,6 +1507,20 @@ einen Gravierstichel wählen. Die Bahn läuft nach dem Schlichten und ist viel
 kürzer als feine Zeilen über die ganze Fläche. Planst du das 3D-Schlichten mit
 seiner Kachel neu, bleibt sie stehen. Ein neuer Auto-Plan legt alles neu an.
 
+Willst du die Kehlen erst mit dem Kugelfräser und danach mit einem Stichel
+nachfahren:
+
+1. Klicke im Browser mit der rechten Maustaste auf **Kehlen nachfahren** und
+   wähle **Duplizieren**. Dahinter steht jetzt eine zweite, gleiche Operation,
+   und ihr Fenster ist offen.
+2. Wähle auf der Seite **Werkzeug** den Stichel und klicke auf **OK**.
+3. Klicke auf **Bahnen**.
+
+**Duplizieren** gibt es für jede Operation. Die Kopie läuft immer nach ihrem
+Original. Klickst du noch einmal auf die Kachel **Kehlen**, ersetzt das nur die
+Operation mit dem vorgeschlagenen Kugelfräser. Kopien und Kehlen-Operationen
+mit einem anderen Werkzeug bleiben stehen.
+
 ### Schritt 5: Richtung der Zeilen ändern (wahlweise)
 
 Am schnellsten geht es mit einer Stufe. Das Programm rechnet dann den

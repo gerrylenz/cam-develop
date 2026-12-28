@@ -622,6 +622,8 @@ enum RowAction {
     PathVisible(CadObjectId, bool),
     Enable(crate::scene::object_id::OperationId, bool),
     Delete(crate::scene::object_id::OperationId),
+    /// A second operation like this one, right after it.
+    Duplicate(crate::scene::object_id::OperationId),
     /// „Bahnen erzeugen“: the path of this operation only.
     MakePath(crate::scene::object_id::OperationId),
     /// Ctrl+click: toggle the row in the multi-selection.
@@ -980,6 +982,14 @@ fn show_operation_rows(
                     ui.close_menu();
                 }
                 if ui
+                    .add(menu_entry(ui.ctx(), Some("duplicate"), t!("tree.op.duplicate")))
+                    .on_hover_text(t!("tree.op.duplicate_tip"))
+                    .clicked()
+                {
+                    action = Some(RowAction::Duplicate(op_id));
+                    ui.close_menu();
+                }
+                if ui
                     .add_enabled(enabled, menu_entry(ui.ctx(), Some("paths"), t!("tree.op.make_path")))
                     .on_hover_text(t!("tree.op.make_path_tip"))
                     .clicked()
@@ -1156,6 +1166,14 @@ fn show_operation_rows(
         Some(RowAction::Delete(id)) => {
             // M76: with its toolpath; later paths become outdated.
             state.delete_operation(id);
+        }
+        Some(RowAction::Duplicate(id)) => {
+            if state.op_dialog_dirty() {
+                state.status = t!("tree.op.dialog_busy").into();
+            } else if let Some(new) = state.duplicate_operation(id) {
+                ui.ctx().memory_mut(|m| m.data.remove::<Option<(crate::scene::object_id::OperationId, f64)>>(pending_key));
+                let _ = state.select_operation_gui(new);
+            }
         }
         Some(RowAction::MakePath(id)) => {
             let _ = state.select_operation_gui(id);

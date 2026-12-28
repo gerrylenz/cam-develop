@@ -5053,6 +5053,56 @@ fn the_pencil_tile_follows_the_valley() {
     assert_eq!(s.cam_engine.operations.iter().filter(|o| o.kind == OperationKind::ThreeDFinishing).count(), 3);
 }
 
+/// 2026-12-28: the inner edges with the ball and then once more with an
+/// engraving point: the pencil pass duplicated, the copy with another tool.
+/// Both get paths; the tile replaces only the pass with the proposed ball,
+/// and the point still runs after it.
+#[test]
+fn a_second_pencil_pass_with_an_engraving_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = planned_wavy_block(dir.path());
+    let run = |s: &mut AppState, cmd: &str| commands::run(cmd, s, &mut CommandCtx::new(&mut SaveTo(dir.path().join("wavy.nc")), false));
+    let f = s.cam_engine.features.iter().find(|f| f.kind == crate::cam::feature::FeatureKind::Freeform).expect("the spline surface").id;
+    if !s.cam_engine.operations.iter().any(|o| o.pencil) {
+        s.cam_engine.select_feature_only(f);
+        run(&mut s, "strat.pencil");
+    }
+    let ball = s.cam_engine.operations.iter().find(|o| o.pencil).unwrap().id;
+    let copy = s.duplicate_operation(ball).expect("a copy");
+    assert_eq!(s.op_dialog.as_ref().map(|d| d.op_id), Some(copy));
+    let mut point = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(9002), "G60", 6.0);
+    (point.kind, point.tip_angle_deg, point.tip_diameter) = (crate::cam::tool::ToolKind::ChamferMill, Some(60.0), 0.2);
+    s.cam.tools.insert(point.id, point.clone());
+    let (machine, material) = (s.cam.tool_library.machine.clone(), s.cam.library_material);
+    crate::cam::cutting_data::change_tool(&mut s.op_dialog.as_mut().unwrap().draft, &point, &machine, material);
+    s.close_op_dialog(true);
+    assert_eq!(s.cam_engine.operation(copy).unwrap().tool_id, Some(point.id));
+    let at = |s: &AppState, id| s.cam_engine.operation_order.iter().position(|o| *o == id).unwrap();
+    assert_eq!(at(&s, copy), at(&s, ball) + 1);
+    run(&mut s, "plan.toolpaths");
+    for id in [ball, copy] {
+        let op = s.cam_engine.operation(id).unwrap();
+        assert!(op.toolpath_id.is_some(), "{}: {:?}", op.name, op.strategy_notes);
+    }
+    run(&mut s, "export.program");
+    assert!(dir.path().join("wavy.nc").is_file(), "{}", s.status);
+    // The tile once more: a new pass with the ball, the point after it.
+    s.cam_engine.select_feature_only(f);
+    run(&mut s, "strat.pencil");
+    let pencils: Vec<_> = s.cam_engine.operation_order.iter().copied().filter(|id| s.cam_engine.operation(*id).unwrap().pencil).collect();
+    assert_eq!(pencils.len(), 2, "{}", s.status);
+    assert!(pencils[0] != ball && pencils[1] == copy, "{pencils:?}");
+    assert!(s.cam_engine.operation(copy).unwrap().toolpath_id.is_none(), "its path is outdated");
+    // The first one changed to the point by hand: it stays, the ball before it.
+    s.delete_operation(copy);
+    let mine = pencils[0];
+    s.cam_engine.operation_mut(mine).unwrap().tool_id = Some(point.id);
+    s.cam_engine.select_feature_only(f);
+    run(&mut s, "strat.pencil");
+    let pencils: Vec<_> = s.cam_engine.operation_order.iter().copied().filter(|id| s.cam_engine.operation(*id).unwrap().pencil).collect();
+    assert!(pencils.len() == 2 && pencils[1] == mine, "{pencils:?}");
+}
+
 /// Every 3D finishing of [`wavy_block`] against the surface's own formula,
 /// not its triangles: neither at a point nor between two does the ball go
 /// into it, and it comes down to hundredths.

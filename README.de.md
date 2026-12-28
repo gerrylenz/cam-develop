@@ -720,7 +720,8 @@ anlegen.
 - **Befehlssuche** (S oder Strg+K): Nicht verfügbare Befehle bleiben grau in
   der Liste, mit Begründung.
 - **Browser:** Mehrfachauswahl von Operationen mit Strg/Shift; Aktivieren,
-  Deaktivieren und Löschen per Rechtsklick. Er zeigt die geschätzte Laufzeit
+  Deaktivieren, Duplizieren (dieselbe Bearbeitung noch einmal, zum Beispiel
+  mit einem feineren Werkzeug) und Löschen per Rechtsklick. Er zeigt die geschätzte Laufzeit
   jeder Operation und der Aufspannung und wechselt nach dem Erzeugen der
   Bahnen in den Tab „Setup“.
 - **Sprachen:** Deutsch und Englisch, umschaltbar unter Setup → Sprache oder

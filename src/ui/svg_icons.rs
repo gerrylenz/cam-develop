@@ -314,7 +314,7 @@ mod tests {
         ids.extend(crate::ui::toolbar::HELP_MENU);
         ids.extend(crate::ui::toolbar::ORIENTATION_IDS);
         let mut names: Vec<&str> = ids.iter().map(|id| for_command(id).unwrap_or_else(|| panic!("no icon for {id}"))).collect();
-        names.extend([VIEW_ORIENT, TESSELLATION, "origin", APP_LOGO, "eye", "part_remove", "coffee"]);
+        names.extend([VIEW_ORIENT, TESSELLATION, "origin", APP_LOGO, "eye", "part_remove", "coffee", "duplicate"]);
         use crate::cam::feature::FeatureKind as F;
         use crate::scene::ObjectKind as O;
         for k in [F::PlanarFace, F::Pocket, F::Hole, F::Slot, F::Boss, F::Contour, F::Other] {

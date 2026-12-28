@@ -925,8 +925,9 @@ impl CamEngine {
     }
 
     /// Kehlen nachfahren: one pass along the inner edges of each of these
-    /// surfaces, beside the operations they have (an earlier one like it is
-    /// replaced).
+    /// surfaces, beside the operations they have. An earlier one with the
+    /// proposed ball is replaced; one with a tool chosen by hand and a copy
+    /// stay, those with a finer tool after the new one.
     pub fn plan_pencil(
         &mut self,
         tools: &[CuttingToolSpec],
@@ -951,7 +952,7 @@ impl CamEngine {
                 refused.push(Refusal::new(&feat.name, why).advise(t!("planning.alt.add_ball_mill")));
                 continue;
             };
-            let old: Vec<OperationId> = self.operations.iter().filter(|o| o.feature_id == fid && o.pencil).map(|o| o.id).collect();
+            let old: Vec<OperationId> = self.operations.iter().filter(|o| o.feature_id == fid && o.pencil && o.runs_after.is_none() && o.tool_id == Some(ball.id)).map(|o| o.id).collect();
             self.operations.retain(|o| !old.contains(&o.id));
             for s in &mut self.setups {
                 s.operation_ids.retain(|id| !old.contains(id));
@@ -965,6 +966,15 @@ impl CamEngine {
             let oid = self.add_operation(fid, OperationKind::ThreeDFinishing, Some(ball.id), setup);
             if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
                 planner::as_pencil(op, &feat, ball);
+            }
+            let finer = |o: &CamOperation| {
+                let t = o.tool_id.and_then(|id| tools.iter().find(|t| t.id == id));
+                t.is_some_and(|t| t.engraving_cone().is_some() || t.diameter < ball.diameter - 1e-6)
+            };
+            for o in self.operations.iter_mut().filter(|o| o.id != oid && o.feature_id == fid && o.pencil) {
+                if o.runs_after.is_some_and(|a| old.contains(&a)) || (o.runs_after.is_none() && finer(o)) {
+                    o.runs_after = Some(oid);
+                }
             }
             if let Some(f) = self.features.iter_mut().find(|f| f.id == fid) {
                 f.machining = MachiningStatus::Planned;
@@ -1930,7 +1940,42 @@ impl CamEngine {
         id
     }
 
+    /// A second operation like `id`, right after it, without its path.
+    pub fn duplicate_operation(&mut self, id: OperationId) -> Option<OperationId> {
+        let mut op = self.operation(id)?.clone();
+        let new = OperationId(self.ids.next());
+        // „Name (2)“, the copy of that one „Name (3)“.
+        let base = match op.name.rsplit_once(" (") {
+            Some((b, n)) if n.strip_suffix(')').is_some_and(|n| n.parse::<u32>().is_ok()) => b,
+            _ => &op.name,
+        };
+        op.name = (2..).map(|n| format!("{base} ({n})")).find(|n| self.operations.iter().all(|o| o.name != *n))?;
+        let _ = crate::cam::session::drop_path_results(&mut op);
+        (op.id, op.runs_after, op.toolpath_id) = (new, Some(id), None);
+        for o in self.operations.iter_mut().filter(|o| o.sequence > op.sequence) {
+            o.sequence += 1;
+        }
+        op.sequence += 1;
+        let after = |ids: &mut Vec<OperationId>| {
+            if let Some(i) = ids.iter().position(|o| *o == id) {
+                ids.insert(i + 1, new);
+            }
+        };
+        for s in &mut self.setups {
+            after(&mut s.operation_ids);
+        }
+        after(&mut self.operation_order);
+        self.operations.push(op);
+        self.recompute_order();
+        Some(new)
+    }
+
     pub fn remove_operation(&mut self, id: OperationId) -> bool {
+        // Its copies go after what it went after.
+        let before = self.operation(id).and_then(|o| o.runs_after);
+        for o in self.operations.iter_mut().filter(|o| o.runs_after == Some(id)) {
+            o.runs_after = before;
+        }
         let ok = ManualPlanner::remove_operation(&mut self.operations, id);
         for s in &mut self.setups {
             s.operation_ids.retain(|oid| *oid != id);
