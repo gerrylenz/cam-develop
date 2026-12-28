@@ -2987,6 +2987,7 @@ free_part_no_tabs = "{note} without tabs — hold the part differently or add ta
 note_export_blocked = "{note} — Export blocked"
 no_jobs = "No jobs (check plan/tools/feasibility)"
 path_rejected = "Toolpath rejected: {reason}"
+rest_finish_without_finish = "3D rest finishing only takes what the 3D finishing leaves — “{name}” before it has no path"
 finish_over_triangles = "3D finishing: parallel rows over the surface, in layers, because the roughing before left more in places than one pass may take"
 finish_over_triangles_part = "3D finishing: parallel rows over the surface, in layers, because the path along the surface would have cut into the part"
 pocket_no_stock = "Pocket regional: no stock — fail-closed"

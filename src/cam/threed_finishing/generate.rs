@@ -276,7 +276,7 @@ pub fn generate_threed_finishing(
         params.entry_ramp_slope,
         params.rest_above_part_mm.and_then(|t| {
             Some(super::merge::EntryFloor {
-                map: std::sync::Arc::new(super::top_map::TopMap::from_brep(brep, frame)?),
+                map: super::top_map::TopMap::from_brep(brep, frame)?,
                 radius: radius + t,
                 above: t,
                 tool_radius: radius,

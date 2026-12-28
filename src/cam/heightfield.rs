@@ -229,6 +229,96 @@ pub struct CellRemovalRecord {
     pub world_z_drop: f64,
 }
 
+/// The cells of a [`HeightField`], without its heights.
+#[derive(Clone, Copy)]
+struct Cells {
+    aabb: Aabb,
+    nx: usize,
+    ny: usize,
+    z_bottom: f64,
+    z_top: f64,
+}
+
+impl Cells {
+    fn center(&self, ix: usize, iy: usize) -> (f64, f64) {
+        let sx = self.aabb.size().x;
+        let sy = self.aabb.size().y;
+        let x = self.aabb.min.x + (ix as f64 + 0.5) * sx / self.nx as f64;
+        let y = self.aabb.min.y + (iy as f64 + 0.5) * sy / self.ny as f64;
+        (x, y)
+    }
+
+    /// Cells (columns, rows) whose centres lie within `margin` of the field
+    /// point in X and in Y, and at most one more around them.
+    fn near(&self, x: f64, y: f64, margin: f64) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let range = |v: f64, min: f64, size: f64, n: usize| {
+            let cell = size / n as f64;
+            let at = |v: f64| ((v - min) / cell - 0.5).clamp(-2.0, n as f64 + 2.0);
+            let lo = (at(v - margin).floor() - 1.0).max(0.0) as usize;
+            let hi = ((at(v + margin).ceil() + 2.0).max(0.0) as usize).min(n);
+            lo.min(hi)..hi
+        };
+        let size = self.aabb.size();
+        (range(x, self.aabb.min.x, size.x, self.nx), range(y, self.aabb.min.y, size.y, self.ny))
+    }
+
+    /// Lowers `heights` — the rows from `first` on — to the cutter standing
+    /// with its tip at `(x, y, tip_z)`: flat disk; ball
+    /// `z = tip_z + R − √(R² − d²)`; chamfer mill, the cone surface from its
+    /// flat tip out; bull nose, flat to `R − r`, then the corner.
+    fn stamp(&self, heights: &mut [f64], first: usize, at: (f64, f64, f64), radius: f64, profile: RemovalProfile) {
+        let tip_z = at.2;
+        let r = radius.max(1e-9);
+        let clamped = |z: f64| z.clamp(self.z_bottom, self.z_top);
+        match profile {
+            RemovalProfile::FlatEnd => {
+                let z = clamped(tip_z);
+                self.lower(heights, first, at, radius, radius * radius, |_| z);
+            }
+            RemovalProfile::BallNose => {
+                let r2 = r * r;
+                self.lower(heights, first, at, r, r2 + 1e-12, |d2| clamped(tip_z + r - (r2 - d2).max(0.0).sqrt()));
+            }
+            RemovalProfile::Cone { .. } => {
+                if let Some(c) = profile.cone_shape() {
+                    self.lower(heights, first, at, r, r * r + 1e-12, |d2| clamped(tip_z + c.height_at(d2.sqrt())));
+                }
+            }
+            RemovalProfile::Torus { .. } => {
+                if let Some(t) = profile.torus_shape() {
+                    self.lower(heights, first, at, r, r * r + 1e-12, |d2| clamped(tip_z + t.height_at(d2.sqrt(), r)));
+                }
+            }
+            RemovalProfile::Unsupported => {}
+        }
+    }
+
+    /// Cells within `most` (distance²) of the point down to `z(distance²)`.
+    fn lower(&self, heights: &mut [f64], first: usize, (x, y, _): (f64, f64, f64), r: f64, most: f64, z: impl Fn(f64) -> f64) {
+        let (sx, sy) = (self.aabb.size().x / self.nx as f64, self.aabb.size().y / self.ny as f64);
+        let margin = r + sx.max(sy);
+        let (xs, ys) = self.near(x, y, margin);
+        let end = first + heights.len() / self.nx;
+        for iy in ys.start.max(first)..ys.end.min(end) {
+            for ix in xs.clone() {
+                let (cx, cy) = self.center(ix, iy);
+                if (cx - x).abs() > margin || (cy - y).abs() > margin {
+                    continue;
+                }
+                let d2 = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+                if d2 > most {
+                    continue;
+                }
+                let h = &mut heights[(iy - first) * self.nx + ix];
+                let to = z(d2);
+                if *h > to && *h > self.z_bottom + 1e-12 {
+                    *h = to;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct HeightField {
     /// Grid domain in **field** coordinates (local UV×Z when framed).
@@ -696,26 +786,13 @@ impl HeightField {
         self.stock_world_aabb
     }
 
+    /// Centre of a cell in field coordinates.
     fn cell_center(&self, ix: usize, iy: usize) -> (f64, f64) {
-        let sx = self.aabb.size().x;
-        let sy = self.aabb.size().y;
-        let x = self.aabb.min.x + (ix as f64 + 0.5) * sx / self.nx as f64;
-        let y = self.aabb.min.y + (iy as f64 + 0.5) * sy / self.ny as f64;
-        (x, y)
+        self.cells().center(ix, iy)
     }
 
-    /// Cells (columns, rows) whose centres lie within `margin` of the field
-    /// point in X and in Y, and at most one more around them.
-    fn cells_near(&self, x: f64, y: f64, margin: f64) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
-        let range = |v: f64, min: f64, size: f64, n: usize| {
-            let cell = size / n as f64;
-            let at = |v: f64| ((v - min) / cell - 0.5).clamp(-2.0, n as f64 + 2.0);
-            let lo = (at(v - margin).floor() - 1.0).max(0.0) as usize;
-            let hi = ((at(v + margin).ceil() + 2.0).max(0.0) as usize).min(n);
-            lo.min(hi)..hi
-        };
-        let size = self.aabb.size();
-        (range(x, self.aabb.min.x, size.x, self.nx), range(y, self.aabb.min.y, size.y, self.ny))
+    fn cells(&self) -> Cells {
+        Cells { aabb: self.aabb, nx: self.nx, ny: self.ny, z_bottom: self.z_bottom, z_top: self.z_top }
     }
 
     /// Top-surface point in **world** coordinates.
@@ -727,29 +804,7 @@ impl HeightField {
 
     /// Flat-end mill in **field** coordinates: disk in field XY, tip field-Z.
     pub fn mill_disk(&mut self, x: f64, y: f64, tip_z: f64, radius: f64) {
-        crate::cam::cancel::check();
-        let tip_z = tip_z.clamp(self.z_bottom, self.z_top);
-        let r2 = radius * radius;
-        let sx = self.aabb.size().x / self.nx as f64;
-        let sy = self.aabb.size().y / self.ny as f64;
-        let margin = radius + sx.max(sy);
-        let (xs, ys) = self.cells_near(x, y, margin);
-        for iy in ys {
-            for ix in xs.clone() {
-                let (cx, cy) = self.cell_center(ix, iy);
-                if (cx - x).abs() > margin || (cy - y).abs() > margin {
-                    continue;
-                }
-                let dx = cx - x;
-                let dy = cy - y;
-                if dx * dx + dy * dy <= r2 {
-                    let i = iy * self.nx + ix;
-                    if self.heights[i] > tip_z && self.heights[i] > self.z_bottom + 1e-12 {
-                        self.heights[i] = tip_z.max(self.z_bottom);
-                    }
-                }
-            }
-        }
+        self.mill_profile(x, y, tip_z, radius, RemovalProfile::FlatEnd);
     }
 
     /// Ball-nose carve in **field** coordinates (tool axis = field +Z).
@@ -758,108 +813,54 @@ impl HeightField {
     /// `z = tip_z + R − √(R² − d²)` for `d ≤ R`. Does **not** lower a flat
     /// cylinder of height above the sphere (no cylindrical side carve beyond R).
     pub fn mill_ball(&mut self, x: f64, y: f64, tip_z: f64, radius: f64) {
-        crate::cam::cancel::check();
-        let r = radius.max(1e-9);
-        let r2 = r * r;
-        let sx = self.aabb.size().x / self.nx as f64;
-        let sy = self.aabb.size().y / self.ny as f64;
-        let margin = r + sx.max(sy);
-        let (xs, ys) = self.cells_near(x, y, margin);
-        for iy in ys {
-            for ix in xs.clone() {
-                let (cx, cy) = self.cell_center(ix, iy);
-                if (cx - x).abs() > margin || (cy - y).abs() > margin {
-                    continue;
-                }
-                let dx = cx - x;
-                let dy = cy - y;
-                let d2 = dx * dx + dy * dy;
-                if d2 > r2 + 1e-12 {
-                    continue;
-                }
-                let z_surf = tip_z + r - (r2 - d2).max(0.0).sqrt();
-                let z_surf = z_surf.clamp(self.z_bottom, self.z_top);
-                let i = iy * self.nx + ix;
-                if self.heights[i] > z_surf && self.heights[i] > self.z_bottom + 1e-12 {
-                    self.heights[i] = z_surf;
-                }
-            }
-        }
-    }
-
-    /// Chamfer mill: the cone surface `z = tip_z + max(0, d − r_tip) / tan α`
-    /// for d ≤ radius (tool axis = field +Z).
-    pub fn mill_cone(&mut self, x: f64, y: f64, tip_z: f64, radius: f64, cone: ConeShape) {
-        crate::cam::cancel::check();
-        let r = radius.max(1e-9);
-        let r2 = r * r;
-        let sx = self.aabb.size().x / self.nx as f64;
-        let sy = self.aabb.size().y / self.ny as f64;
-        let margin = r + sx.max(sy);
-        let (xs, ys) = self.cells_near(x, y, margin);
-        for iy in ys {
-            for ix in xs.clone() {
-                let (cx, cy) = self.cell_center(ix, iy);
-                if (cx - x).abs() > margin || (cy - y).abs() > margin {
-                    continue;
-                }
-                let d2 = (cx - x) * (cx - x) + (cy - y) * (cy - y);
-                if d2 > r2 + 1e-12 {
-                    continue;
-                }
-                let z_surf = (tip_z + cone.height_at(d2.sqrt())).clamp(self.z_bottom, self.z_top);
-                let i = iy * self.nx + ix;
-                if self.heights[i] > z_surf && self.heights[i] > self.z_bottom + 1e-12 {
-                    self.heights[i] = z_surf;
-                }
-            }
-        }
-    }
-
-    /// Bull nose: flat to `R − r`, then the corner (tool axis = field +Z).
-    pub fn mill_torus(&mut self, x: f64, y: f64, tip_z: f64, radius: f64, torus: TorusShape) {
-        crate::cam::cancel::check();
-        let r = radius.max(1e-9);
-        let r2 = r * r;
-        let sx = self.aabb.size().x / self.nx as f64;
-        let sy = self.aabb.size().y / self.ny as f64;
-        let margin = r + sx.max(sy);
-        let (xs, ys) = self.cells_near(x, y, margin);
-        for iy in ys {
-            for ix in xs.clone() {
-                let (cx, cy) = self.cell_center(ix, iy);
-                if (cx - x).abs() > margin || (cy - y).abs() > margin {
-                    continue;
-                }
-                let d2 = (cx - x) * (cx - x) + (cy - y) * (cy - y);
-                if d2 > r2 + 1e-12 {
-                    continue;
-                }
-                let z_surf = (tip_z + torus.height_at(d2.sqrt(), r)).clamp(self.z_bottom, self.z_top);
-                let i = iy * self.nx + ix;
-                if self.heights[i] > z_surf && self.heights[i] > self.z_bottom + 1e-12 {
-                    self.heights[i] = z_surf;
-                }
-            }
-        }
+        self.mill_profile(x, y, tip_z, radius, RemovalProfile::BallNose);
     }
 
     fn mill_profile(&mut self, x: f64, y: f64, tip_z: f64, radius: f64, profile: RemovalProfile) {
-        match profile {
-            RemovalProfile::FlatEnd => self.mill_disk(x, y, tip_z, radius),
-            RemovalProfile::BallNose => self.mill_ball(x, y, tip_z, radius),
-            RemovalProfile::Cone { .. } => {
-                if let Some(c) = profile.cone_shape() {
-                    self.mill_cone(x, y, tip_z, radius, c);
-                }
+        crate::cam::cancel::check();
+        self.cells().stamp(&mut self.heights, 0, (x, y, tip_z), radius, profile);
+    }
+
+    /// The stamps (field coordinates) of one cutter, one after the other;
+    /// many on a fine field: its rows shared out among threads, each doing
+    /// all stamps in their order on its rows — the same heights.
+    fn mill_all(&mut self, stamps: &[(f64, f64, f64)], radius: f64, profile: RemovalProfile) {
+        let cells = self.cells();
+        let (cw, ch) = (cells.aabb.size().x / cells.nx as f64, cells.aabb.size().y / cells.ny as f64);
+        let per_stamp = (2.0 * radius / cw.max(1e-9) + 2.0) * (2.0 * radius / ch.max(1e-9) + 2.0);
+        let threads = if stamps.len() as f64 * per_stamp < 2.0e7 {
+            1
+        } else {
+            std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2)).clamp(1, 14)
+        };
+        if threads == 1 {
+            for &(x, y, z) in stamps {
+                self.mill_profile(x, y, z, radius, profile);
             }
-            RemovalProfile::Torus { .. } => {
-                if let Some(t) = profile.torus_shape() {
-                    self.mill_torus(x, y, tip_z, radius, t);
-                }
-            }
-            RemovalProfile::Unsupported => {}
+            return;
         }
+        // Narrow bands taken in turn: the path rarely covers the field evenly.
+        let rows = cells.ny.div_ceil(4 * threads).max(1);
+        let bands = std::sync::Mutex::new(self.heights.chunks_mut(rows * cells.nx).enumerate());
+        let token = crate::cam::cancel::token();
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    let _scope = crate::cam::cancel::scope(token.clone());
+                    loop {
+                        let band = bands.lock().ok().and_then(|mut b| b.next());
+                        let Some((k, heights)) = band else { return };
+                        for &at in stamps {
+                            if crate::cam::cancel::requested() {
+                                return;
+                            }
+                            cells.stamp(heights, k * rows, at, radius, profile);
+                        }
+                    }
+                });
+            }
+        });
+        crate::cam::cancel::check();
     }
 
     #[cfg(test)]
@@ -963,6 +964,7 @@ impl HeightField {
         let cut_len = progress.clamp(0.0, 1.0) * total;
         let step = step.max(tool_radius * 0.25).max(1e-3);
         let mut walked = 0.0;
+        let mut stamps: Vec<(f64, f64, f64)> = Vec::new();
 
         for w in path.points.windows(2) {
             let a = w[0].position;
@@ -982,7 +984,7 @@ impl HeightField {
                 while t <= t1 + 1e-9 {
                     let p_world = a + (b - a) * t.min(t1);
                     let p = self.world_tip_to_field(p_world);
-                    self.mill_profile(p.x, p.y, p.z, tool_radius, profile);
+                    stamps.push((p.x, p.y, p.z));
                     if t >= t1 {
                         break;
                     }
@@ -994,6 +996,7 @@ impl HeightField {
                 break;
             }
         }
+        self.mill_all(&stamps, tool_radius, profile);
     }
 
     /// Fraction of cells lowered below original top (rough material-removal indicator).
@@ -1993,6 +1996,23 @@ mod tests {
         );
     }
 
+    /// Many stamps shared out among threads leave exactly the heights they
+    /// leave one after the other, whatever the cutter.
+    #[test]
+    fn stamps_on_many_threads_leave_the_same_heights() {
+        let stock = StockBox::from_aabb(Aabb { min: dvec3(0.0, 0.0, 0.0), max: dvec3(100.0, 80.0, 20.0) }, 0.0);
+        let frame = CutFrame::from_approach(dvec3(50.0, 40.0, 20.0), DVec3::Z);
+        let stamps: Vec<(f64, f64, f64)> = (0..9000).map(|k| k as f64).map(|k| (55.0 * (0.013 * k).sin(), 45.0 * (0.0071 * k).cos(), -6.0 - 5.0 * (0.05 * k).sin())).collect();
+        for profile in [RemovalProfile::FlatEnd, RemovalProfile::BallNose, RemovalProfile::torus(1.5), RemovalProfile::Cone { half_angle_mdeg: 45_000, tip_radius_um: 200 }] {
+            let mut many = HeightField::from_stock_in_frame(&stock, 1000, &frame);
+            let mut one = many.clone();
+            many.mill_all(&stamps, 4.0, profile);
+            stamps.iter().for_each(|&(x, y, z)| one.mill_profile(x, y, z, 4.0, profile));
+            assert!(one.changed_cell_count() > 10_000);
+            assert!(one.heights.iter().zip(&many.heights).all(|(a, b)| a.to_bits() == b.to_bits()), "{profile:?}");
+        }
+    }
+
     /// Torusfräser (accepted 2026-12-07): flat to R − r, then the corner.
     #[test]
     fn bull_nose_flat_centre_and_corner() {
@@ -2000,8 +2020,7 @@ mod tests {
         let frame = CutFrame::from_approach(dvec3(20.0, 20.0, 20.0), DVec3::Z);
         let mut hf = HeightField::from_stock_in_frame(&stock, 160, &frame);
         let (tip_z, r, rc) = (-4.0, 5.0, 2.0);
-        let t = RemovalProfile::torus(rc).torus_shape().unwrap();
-        hf.mill_torus(0.0, 0.0, tip_z, r, t);
+        hf.mill_profile(0.0, 0.0, tip_z, r, RemovalProfile::torus(rc));
         // Flat up to R − r = 3.
         for d in [0.0, 1.5, 2.8] {
             assert!((hf.sample_z(d, 0.0).unwrap() - tip_z).abs() < 0.05, "flat at {d}");

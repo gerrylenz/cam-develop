@@ -219,7 +219,38 @@ fn flat_heights(brep: &std::path::Path) -> Vec<f64> {
 /// that did not close was left out: without an outline the cutter went into
 /// the part, without a hole its inside stayed full. The section then comes
 /// from the calculation mesh.
+#[cfg(test)]
 fn section_region(brep: &std::path::Path, z: f64) -> (Vec<Ring>, bool) {
+    sections_of(brep)(z)
+}
+
+/// [`section_region`] of one body at many heights. Every 3D operation asks
+/// for the same ones: they are kept by the body's content.
+fn sections_of(brep: &std::path::Path) -> impl Fn(f64) -> (Vec<Ring>, bool) + '_ {
+    const KEPT: usize = 4096;
+    type Kept = std::collections::HashMap<(blake3::Hash, u64), (Vec<Ring>, bool)>;
+    static MADE: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    let content = std::fs::read(brep).ok().map(|b| blake3::hash(&b));
+    move |z| {
+        let Some(key) = content.map(|c| (c, z.to_bits())) else {
+            return cut_region(brep, z);
+        };
+        if let Some(r) = MADE.lock().ok().and_then(|m| m.as_ref()?.get(&key).cloned()) {
+            return r;
+        }
+        let r = cut_region(brep, z);
+        if let Ok(mut m) = MADE.lock() {
+            let m = m.get_or_insert_default();
+            if m.len() >= KEPT {
+                m.clear();
+            }
+            m.insert(key, r.clone());
+        }
+        r
+    }
+}
+
+fn cut_region(brep: &std::path::Path, z: f64) -> (Vec<Ring>, bool) {
     let pieces = crate::cad::occt_cyl::brep_plane_section(brep, DVec3::new(0.0, 0.0, z), DVec3::Z, CHORD_TOL_MM);
     region_of(pieces.ok().map(|p| p.into_iter().map(|p| p.points).collect()), || crate::cad::calc_mesh::of_file(brep).ok()?.section(z))
 }
@@ -460,8 +491,9 @@ pub(crate) fn prepare(job: &ToolpathJobSpec) -> Result<Prepared, ToolpathGenErro
     let sd = super::stepdown(job).max(0.2);
     let lv = levels(stock.max.z - floor_z, a, sd, &extra);
     let open_at = std::cell::Cell::new(None);
+    let sections = sections_of(&brep);
     let section = |z: f64| {
-        let (region, whole) = section_region(&brep, z);
+        let (region, whole) = sections(z);
         if !whole {
             open_at.set(Some(z));
         }
@@ -893,7 +925,8 @@ pub(crate) fn free_form_obstacles(job: &ToolpathJobSpec) -> Vec<FacingObstaclePo
 
 /// What of the B-Rep stands above `floor_z`, seen from above.
 fn silhouette_above(brep: &std::path::Path, floor_z: f64, top_z: f64) -> Vec<Vec<(f64, f64)>> {
-    silhouettes(&[floor_z], floor_z, &|z: f64| section_region(brep, z).0, top_z).pop().unwrap_or_default()
+    let section = sections_of(brep);
+    silhouettes(&[floor_z], floor_z, &|z: f64| section(z).0, top_z).pop().unwrap_or_default()
 }
 
 fn obstacles_over(job: &ToolpathJobSpec, sil: &[Vec<(f64, f64)>], (floor_z, top_z): (f64, f64), name: &str) -> Vec<FacingObstaclePoly> {

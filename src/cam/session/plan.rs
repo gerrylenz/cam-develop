@@ -131,6 +131,7 @@ impl CamSession {
             self.generate_planned_toolpaths_inner(engine, scene, doc, &had_path)
         }));
         self.making_paths = false;
+        crate::cam::threed_finishing::top_map::TopMap::forget_shared();
         match r {
             Ok(r) => r,
             Err(p) if crate::cam::cancel::is_cancelled(p.as_ref()) => Ok(self.after_cancel(engine, scene, &had_path)),

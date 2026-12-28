@@ -655,7 +655,7 @@ fn finish_rows(
     let tris = job.relief.as_ref().ok_or(ToolpathGenError::InvalidGeometry)?;
     let frame = b.frame;
     let local: Vec<[DVec3; 3]> = tris.iter().map(|t| t.map(|p| frame.local(p))).collect();
-    let map = TopMap::from_triangles(&local).ok_or(ToolpathGenError::EmptyPath)?;
+    let map = TopMap::shared(&local).ok_or(ToolpathGenError::EmptyPath)?;
     let cutter = finishing_cutter(&job.tool).map_err(ToolpathGenError::InvalidContour)?;
     let r = cutter.radius();
     let pointed = matches!(cutter, Cutter::Cone { .. });
@@ -1567,7 +1567,7 @@ pub(crate) fn rough(
     let tris = job.relief.as_ref().ok_or(ToolpathGenError::InvalidGeometry)?;
     let frame = b.frame;
     let local: Vec<[DVec3; 3]> = tris.iter().map(|t| t.map(|p| frame.local(p))).collect();
-    let map = TopMap::from_triangles(&local).ok_or(ToolpathGenError::EmptyPath)?;
+    let map = TopMap::shared(&local).ok_or(ToolpathGenError::EmptyPath)?;
     let r = super::tool_radius(job);
     let rc = match job.tool.kind {
         crate::cam::tool::ToolKind::BallMill => r,

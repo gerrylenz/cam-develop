@@ -2987,6 +2987,7 @@ free_part_no_tabs = "{note} ohne Haltestege — Teil anders halten oder Stege se
 note_export_blocked = "{note} — Export gesperrt"
 no_jobs = "Keine Jobs (Plan/Tools/Machbarkeit prüfen)"
 path_rejected = "Bahn verworfen: {reason}"
+rest_finish_without_finish = "3D-Restschlichten nimmt nur, was das 3D-Schlichten stehen lässt — „{name}“ davor hat keine Bahn"
 finish_over_triangles = "3D-Schlichten: parallele Zeilen über der Fläche, in Lagen, weil das Schruppen davor stellenweise mehr stehen ließ, als ein Durchgang nehmen darf"
 finish_over_triangles_part = "3D-Schlichten: parallele Zeilen über der Fläche, in Lagen, weil die Bahn entlang der Fläche ins Bauteil geschnitten hätte"
 pocket_no_stock = "Pocket regional: kein Rohteil — fail-closed"

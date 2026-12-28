@@ -10,6 +10,7 @@ use crate::geometry::portable::PlaneLength;
 use crate::cam::cut_frame::CutFrame;
 use glam::DVec3;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 /// Highest part point per cell (local Z of the frame), `NEG_INFINITY` where
 /// there is no part.
@@ -22,6 +23,14 @@ pub struct TopMap {
     ny: usize,
     z: Vec<f64>,
 }
+
+/// Maps kept by [`TopMap::shared`], by the content of their triangles.
+static MAPS: Mutex<Vec<(blake3::Hash, Arc<TopMap>)>> = Mutex::new(Vec::new());
+/// Cells kept at most (150 MB).
+const KEPT_CELLS: usize = 20_000_000;
+
+/// Samples of the triangles one thread takes at a time.
+const PIECE_SAMPLES: usize = 200_000;
 
 /// Height of a cutter's profile above its tip at radial distance `d`
 /// (radius `r`, corner `rc`): 0 on the flat bottom, the corner arc outside.
@@ -70,9 +79,9 @@ pub fn brep_triangles(brep: &Path) -> Option<Vec<Vec<[DVec3; 3]>>> {
 impl TopMap {
     /// Map of the B-Rep in `frame`; cells about 0.1 mm (coarser on large
     /// parts, at most ~2000 per side). `None` when it cannot be tessellated.
-    pub fn from_brep(brep: &Path, frame: &CutFrame) -> Option<Self> {
+    pub fn from_brep(brep: &Path, frame: &CutFrame) -> Option<Arc<Self>> {
         let tris: Vec<[DVec3; 3]> = crate::cad::calc_mesh::of_file(brep).ok()?.triangles(glam::DMat4::IDENTITY).map(|t| t.map(|p| frame.local(p))).collect();
-        Self::from_triangles(&tris)
+        Self::shared(&tris)
     }
 
     /// Map of other triangles on the cells of this one (what lies outside
@@ -81,6 +90,43 @@ impl TopMap {
         let mut m = Self { z: vec![f64::NEG_INFINITY; self.z.len()], ..*self };
         m.add(tris);
         m
+    }
+
+    /// [`Self::from_triangles`], the last few kept: the operations on a
+    /// surface and every pass over the plan ask for the same one, seconds
+    /// each on a large part.
+    pub fn shared(tris: &[[DVec3; 3]]) -> Option<Arc<Self>> {
+        let mut h = blake3::Hasher::new();
+        let mut buf: Vec<u8> = Vec::with_capacity(72 * 1024);
+        for part in tris.chunks(1024) {
+            buf.clear();
+            buf.extend(part.iter().flatten().flat_map(|p| p.to_array()).flat_map(|v| v.to_bits().to_le_bytes()));
+            h.update(&buf);
+        }
+        let key = h.finalize();
+        if let Ok(mut last) = MAPS.lock() {
+            if let Some(i) = last.iter().position(|k| k.0 == key) {
+                let k = last.remove(i);
+                let map = k.1.clone();
+                last.push(k);
+                return Some(map);
+            }
+        }
+        let map = Arc::new(Self::from_triangles(tris)?);
+        if let Ok(mut last) = MAPS.lock() {
+            last.push((key, map.clone()));
+            while last.len() > 1 && last.iter().map(|k| k.1.z.len()).sum::<usize>() > KEPT_CELLS {
+                last.remove(0);
+            }
+        }
+        Some(map)
+    }
+
+    /// The kept maps are given back (a run is over).
+    pub fn forget_shared() {
+        if let Ok(mut last) = MAPS.lock() {
+            last.clear();
+        }
     }
 
     /// Map of triangles given in the frame's local coordinates.
@@ -105,18 +151,112 @@ impl TopMap {
         // included): every cell the surface crosses gets its highest point to
         // within half a cell.
         let step = 0.5 * self.cell;
-        for [a, b, c] in tris {
-            let n = (((*b - *a).length().max((*c - *a).length()).max((*c - *b).length())) / step).ceil().max(1.0) as usize;
-            for i in 0..=n {
-                // Seconds on a large face: „Abbrechen“ reaches in here too.
-                crate::cam::cancel::check();
-                for j in 0..=(n - i) {
-                    let (u, v) = (i as f64 / n as f64, j as f64 / n as f64);
-                    let p = *a + (*b - *a) * u + (*c - *a) * v;
-                    self.raise(p.x, p.y, p.z + 0.5 * step);
+        let along = |[a, b, c]: &[DVec3; 3]| (((*b - *a).length().max((*c - *a).length()).max((*c - *b).length())) / step).ceil().max(1.0) as usize;
+        let mut z = std::mem::take(&mut self.z);
+        let cells = &*self;
+        // Row `o` of a triangle's samples (`a + (b − a)·i/n + (c − a)·j/n`),
+        // each cell and height given to `raise`. The row runs along the
+        // shorter edge: there many samples lie in one cell on a sliver.
+        // Along a row x, y and z only rise or only fall (as computed too),
+        // so the samples in one cell follow each other and the highest is
+        // the first or the last: those between are not looked at.
+        let row = |t: &[DVec3; 3], n: usize, o: usize, raise: &mut dyn FnMut(usize, f64)| {
+            let [a, b, c] = *t;
+            let (e1, e2) = (b - a, c - a);
+            let swap = e1.length_squared() < e2.length_squared();
+            let at = |k: usize| {
+                let (i, j) = if swap { (k, o) } else { (o, k) };
+                let p = a + e1 * (i as f64 / n as f64) + e2 * (j as f64 / n as f64);
+                (cells.index(p.x, p.y), p.z + 0.5 * step)
+            };
+            let last = n - o;
+            let mut k = 0;
+            while k <= last {
+                let (cell, z) = at(k);
+                // The last sample in the same cell: doubling steps, then halving.
+                let (mut end, mut z_end) = (k, z);
+                let mut by = usize::from(cell.is_some());
+                while by > 0 {
+                    let next = end + by;
+                    match (next <= last).then(|| at(next)) {
+                        Some((c, z)) if c == cell => {
+                            (end, z_end) = (next, z);
+                            by *= 2;
+                        }
+                        _ => {
+                            by /= 2;
+                            // Going back from here on, only halve.
+                            while by > 0 {
+                                let next = end + by;
+                                if next <= last {
+                                    let (c, z) = at(next);
+                                    if c == cell {
+                                        (end, z_end) = (next, z);
+                                    }
+                                }
+                                by /= 2;
+                            }
+                        }
+                    }
+                }
+                if let Some(cell) = cell {
+                    raise(cell, z.max(z_end));
+                }
+                k = end + 1;
+            }
+        };
+        // Pieces of work: rows of a triangle, a long one in several (millions
+        // of samples on a face of a large part).
+        let mut work: Vec<(usize, usize, std::ops::RangeInclusive<usize>)> = Vec::new();
+        let mut samples = 0usize;
+        for (k, t) in tris.iter().enumerate() {
+            let n = along(t);
+            samples += n * n / 2;
+            let rows = (PIECE_SAMPLES / n).max(1);
+            work.extend((0..=n).step_by(rows).map(|i| (k, n, i..=(i + rows - 1).min(n))));
+        }
+        let threads = if samples < 4 * PIECE_SAMPLES { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2)).clamp(1, 14) };
+        if threads == 1 {
+            for (k, n, rows) in work {
+                for i in rows {
+                    // Seconds on a large face: „Abbrechen“ reaches in here too.
+                    crate::cam::cancel::check();
+                    row(&tris[k], n, i, &mut |c, h| z[c] = if h > z[c] { h } else { z[c] });
                 }
             }
+            self.z = z;
+            return;
         }
+        // The highest point per cell is the same in whatever order they come.
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+        let z: Vec<AtomicU64> = z.into_iter().map(|v| AtomicU64::new(v.to_bits())).collect();
+        let next = AtomicUsize::new(0);
+        let token = crate::cam::cancel::token();
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    let _scope = crate::cam::cancel::scope(token.clone());
+                    while let Some((k, n, rows)) = work.get(next.fetch_add(1, Relaxed)) {
+                        for i in rows.clone() {
+                            if crate::cam::cancel::requested() {
+                                return;
+                            }
+                            row(&tris[*k], *n, i, &mut |c, h| {
+                                let mut was = z[c].load(Relaxed);
+                                while h > f64::from_bits(was) {
+                                    match z[c].compare_exchange_weak(was, h.to_bits(), Relaxed, Relaxed) {
+                                        Ok(_) => break,
+                                        Err(now) => was = now,
+                                    }
+                                }
+                            });
+                        }
+                    }
+                });
+            }
+        });
+        crate::cam::cancel::check();
+        self.z = z.into_iter().map(|v| f64::from_bits(v.into_inner())).collect();
     }
 
     /// Local XY extent of the map (x0, y0, x1, y1) and its cell size.
@@ -139,14 +279,6 @@ impl TopMap {
         let i = ((x - self.x0) / self.cell).floor();
         let j = ((y - self.y0) / self.cell).floor();
         (i >= 0.0 && j >= 0.0 && (i as usize) < self.nx && (j as usize) < self.ny).then(|| j as usize * self.nx + i as usize)
-    }
-
-    fn raise(&mut self, x: f64, y: f64, z: f64) {
-        if let Some(k) = self.index(x, y) {
-            if z > self.z[k] {
-                self.z[k] = z;
-            }
-        }
     }
 
     /// Tip height (local Z) of a cutter (radius `r`, corner `rc`) dropped on
@@ -353,5 +485,37 @@ mod tests {
         let want = r * (1.0 - t.cos());
         assert!((at(0.0) - want).abs() < 0.03, "{} at the foot, want {want}", at(0.0));
         assert!(at(8.0) < 0.03, "{} up the slope", at(8.0));
+    }
+
+    /// The quick map holds in every cell exactly the highest of all samples,
+    /// on one thread as on many: slivers in each order of their corners,
+    /// walls, slanted faces, a face of millions of samples.
+    #[test]
+    fn quick_map_equals_every_sample_looked_at() {
+        let p = |x: f64, y: f64, z: f64| DVec3::new(x, y, z);
+        let mut tris = vec![[p(0.0, 0.0, 0.0), p(180.0, 7.0, 3.0), p(20.0, 90.0, -4.0)], [p(3.0, 2.0, -5.0), p(3.0, 60.0, 9.0), p(3.0, 60.0, -5.0)]];
+        for k in 0..40 {
+            let (x, t) = (0.37 * k as f64, 0.1 * k as f64);
+            let s = [p(x, 1.0 + t, t.sin()), p(x + 0.31, 1.2, t.cos()), p(150.0 + x, 70.0 - t, 2.0 * t.sin())];
+            tris.extend([s, [s[1], s[2], s[0]], [s[2], s[0], s[1]]]);
+        }
+        let step = |m: &TopMap| 0.5 * m.cell;
+        for part in [&tris[..], &tris[1..5]] {
+            let m = TopMap::from_triangles(part).unwrap();
+            let mut z = vec![f64::NEG_INFINITY; m.z.len()];
+            for [a, b, c] in part {
+                let n = ((*b - *a).length().max((*c - *a).length()).max((*c - *b).length()) / step(&m)).ceil().max(1.0) as usize;
+                for i in 0..=n {
+                    for j in 0..=(n - i) {
+                        let q = *a + (*b - *a) * (i as f64 / n as f64) + (*c - *a) * (j as f64 / n as f64);
+                        if let Some(k) = m.index(q.x, q.y) {
+                            z[k] = z[k].max(q.z + 0.5 * step(&m));
+                        }
+                    }
+                }
+            }
+            assert!(z.iter().zip(&m.z).all(|(a, b)| a == b));
+        }
+        assert!(Arc::ptr_eq(&TopMap::shared(&tris).unwrap(), &TopMap::shared(&tris).unwrap()));
     }
 }

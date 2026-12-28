@@ -3237,6 +3237,9 @@ mod tests {
         assert!(!outside_entry_beside_stock(&f, 10.0, 10.0, &stock(-40.0), &mut open));
         let mut closed = |pts: &[DVec3]| -> Vec<bool> { pts.iter().map(|p| inside(p)).collect() };
         assert!(!outside_entry_beside_stock(&f, 10.0, 10.0, &stock(-2.0), &mut closed));
+        // Too far inside the stock for any corridor: the kernel is not asked.
+        let mut unasked = |_: &[DVec3]| -> Vec<bool> { panic!("asked") };
+        assert!(!outside_entry_beside_stock(&f, 10.0, 10.0, &Aabb { min: DVec3::splat(-500.0), max: DVec3::splat(500.0) }, &mut unasked));
     }
 
     /// M45: a pocket deeper than l2 is planned with a relieved tool whose l3

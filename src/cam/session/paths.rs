@@ -339,6 +339,7 @@ impl CamSession {
         // everything after them starts at the finished mantle.
         let mut mantles: Vec<crate::cam::mantle::CutMantle> = Vec::new();
         let mut guard_priors: Vec<(Toolpath, f64, RemovalProfile, DVec3)> = Vec::new();
+        let mut kept_fine = KeptFineField::default();
         let mut engagement_warned = 0usize;
         // The plate is material for planning and guard: floors below the stock
         // underside exist, and the stepdown limit holds in it too.
@@ -685,7 +686,7 @@ impl CamSession {
                     tp.points.iter_mut().for_each(|p| p.position.z -= self.sink_surface_finish_mm);
                     tp
                 });
-                let fine = plan_stock.as_ref().and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles));
+                let fine = plan_stock.as_ref().and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles, &mut kept_fine));
                 let into_part = matches!(&made, Ok(tp) if gouge_checker.as_deref().is_some_and(|c| {
                     c.check(tp, job.tool.diameter * 0.5, crate::cam::toolpath_gen::cut_approach_for_job(job), RemovalProfile::from_tool(&job.tool), job.tool.flute_length).is_some()
                 }));
@@ -722,7 +723,7 @@ impl CamSession {
             let relief_fine = plan_stock
                 .as_ref()
                 .filter(|_| job.relief.is_some() && !matches!(job.operation_kind, crate::cam::operations::OperationKind::WrappedVCarving | crate::cam::operations::OperationKind::WrappedEngraving))
-                .and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles));
+                .and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles, &mut kept_fine));
             let rest_arg = if use_rest {
                 relief_fine.as_ref().map(|f| &f.field).or(rest3d_field.as_ref()).or(rest_hf.as_ref())
             } else {
@@ -876,6 +877,10 @@ impl CamSession {
                         }
                     }
                 }
+            } else if let Some(name) = finishing_without_path(engine, job.operation_id) {
+                // Its rest is all the finishing had to take, far more than
+                // one pass may: minutes for a path that is refused.
+                Err(ToolpathGenError::InvalidContour(t!("session.rest_finish_without_finish", name = name)))
             } else {
                 brep_finish.unwrap_or_else(|| crate::cam::toolpath_gen::generate_with_rest(job, id, rest_arg))
             };
@@ -1116,7 +1121,7 @@ impl CamSession {
                         {
                             let stock = plan_stock.as_ref().unwrap();
                             let FineGuardField { field: fine, step, covers: sub } =
-                                fine_guard_field(job.feature.bounds, &job.tool, stock, &job_frame, &guard_priors, &mantles)
+                                fine_guard_field(job.feature.bounds, &job.tool, stock, &job_frame, &guard_priors, &mantles, &mut kept_fine)
                                     .expect("bounds and axis checked above");
                             let mut params = self.guard_params(job, drilling);
                             params.removal_step = step;
@@ -1742,4 +1747,22 @@ fn finish_over_triangles(job: &mut crate::cam::toolpath_job::ToolpathJobSpec) ->
     p.region_mesh = Some(std::sync::Arc::new(region.into_iter().flatten().copied().collect()));
     job.relief = Some(std::sync::Arc::new(faces.into_iter().flatten().collect()));
     true
+}
+
+/// The refused 3D finishing whose rest the 3D-Restschlichten `id` is for:
+/// the ones before it on the same feature were all refused.
+pub(super) fn finishing_without_path(engine: &CamEngine, id: crate::scene::object_id::OperationId) -> Option<String> {
+    use crate::cam::operations::OperationKind as K;
+    let rest = engine.operation(id).filter(|o| o.kind == K::ThreeDFinishing && o.rest_finish)?;
+    let before: Vec<_> = engine
+        .operation_order
+        .iter()
+        .take_while(|o| **o != id)
+        .filter_map(|o| engine.operation(*o))
+        .filter(|o| o.feature_id == rest.feature_id && o.kind == K::ThreeDFinishing && !o.rest_finish && !o.pencil && o.enabled)
+        .collect();
+    let refused = |o: &&crate::cam::operations::CamOperation| {
+        o.toolpath_id.is_none() && o.strategy_notes.iter().any(|n| crate::i18n::starts_with_key(n, PATH_REJECTED_NOTE))
+    };
+    before.iter().all(refused).then(|| before.last().map(|o| o.name.clone()))?
 }

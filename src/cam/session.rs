@@ -260,12 +260,28 @@ fn fine_cell_mm(d: f64) -> f64 {
 }
 
 /// A 3D job's material around its feature, finely (see [`fine_guard_field`]).
+#[derive(Clone)]
 struct FineGuardField {
     field: HeightField,
     /// Removal stamp step [mm].
     step: f64,
     /// What the field covers (world).
     covers: Aabb,
+}
+
+/// The last [`fine_guard_field`] of a run, how it was laid out and how many of
+/// the accepted paths it holds: the next one on the same cells takes only the
+/// paths since (one job asks for it up to three times).
+#[derive(Default)]
+struct KeptFineField(Option<(FineFieldLayout, usize, FineGuardField)>);
+
+#[derive(PartialEq)]
+struct FineFieldLayout {
+    sub: [DVec3; 2],
+    stock: crate::cam::stock::StockBox,
+    cells: usize,
+    frame: crate::cam::cut_frame::CutFrame,
+    mantles: Vec<crate::cam::mantle::CutMantle>,
 }
 
 /// Fine field of the stock over a 3D job's feature (`bounds`, a cutter of
@@ -283,6 +299,7 @@ fn fine_guard_field(
     frame: &crate::cam::cut_frame::CutFrame,
     priors: &[(Toolpath, f64, RemovalProfile, DVec3)],
     mantles: &[crate::cam::mantle::CutMantle],
+    kept: &mut KeptFineField,
 ) -> Option<FineGuardField> {
     let fb = bounds?;
     let m = tool.diameter + 2.0;
@@ -299,13 +316,21 @@ fn fine_guard_field(
     let cuts = tool.engraving_cone().map_or(tool.diameter, |(tip_r, _)| 2.0 * tip_r);
     let cells = ((extent / fine_cell_mm(cuts)).ceil() as usize).clamp(64, FINE_GUARD_MAX_CELLS);
     let step = (extent / cells as f64).max(0.02);
-    let local = stock.window(sub);
-    let mut fine = HeightField::from_stock_in_frame_cells(&local, cells, frame);
-    mantles.iter().for_each(|m| fine.limit_to_mantle(m));
-    for (path, r, profile, a) in priors.iter().filter(|(_, _, _, a)| a.dot(frame.z) > 1.0 - 1e-9) {
+    let layout = FineFieldLayout { sub: [sub.min, sub.max], stock: stock.clone(), cells, frame: *frame, mantles: mantles.to_vec() };
+    let (done, mut fine) = match kept.0.take() {
+        Some((l, n, f)) if l == layout && n <= priors.len() => (n, f.field),
+        _ => {
+            let mut fine = HeightField::from_stock_in_frame_cells(&stock.window(sub), cells, frame);
+            mantles.iter().for_each(|m| fine.limit_to_mantle(m));
+            (0, fine)
+        }
+    };
+    for (path, r, profile, a) in priors[done..].iter().filter(|(_, _, _, a)| a.dot(frame.z) > 1.0 - 1e-9) {
         fine.apply_toolpath_append_with_profile_ex(path, 1.0, *r, step, *profile, Some(*a));
     }
-    Some(FineGuardField { field: fine, step, covers: sub })
+    let made = FineGuardField { field: fine, step, covers: sub };
+    kept.0 = Some((layout, priors.len(), made.clone()));
+    Some(made)
 }
 
 /// M44c — identity of a part-dexel cache entry (part meshes + ray grid).
@@ -2789,6 +2814,34 @@ mod fine_guard_tests {
     use crate::cam::engagement_guard::{GuardParams, GuardRules, check_toolpath_engagement_rules, strip_depth_mm};
     use glam::dvec3;
 
+    /// The 3D-Restschlichten is refused at once only when the finishing
+    /// before it was refused: not when that has a path, had nothing to cut,
+    /// is switched off or stands on another surface.
+    #[test]
+    fn rest_finishing_needs_the_finishing_before_it() {
+        use crate::cam::operations::{OperationKind, defaults_for_kind};
+        use crate::scene::object_id::{FeatureId, OperationId, ToolpathId};
+        let rejected: String = t!("session.path_rejected", reason = "x");
+        let told = |change: &dyn Fn(&mut crate::cam::operations::CamOperation)| {
+            let mut e = CamEngine::default();
+            let mut first = defaults_for_kind(OperationId(1), FeatureId(1), OperationKind::ThreeDFinishing);
+            first.name = "Schlichten".into();
+            first.strategy_notes.push(rejected.clone());
+            change(&mut first);
+            let mut rest = defaults_for_kind(OperationId(2), FeatureId(1), OperationKind::ThreeDFinishing);
+            rest.rest_finish = true;
+            e.operations = vec![first, rest];
+            e.operation_order = vec![OperationId(1), OperationId(2)];
+            assert_eq!(paths::finishing_without_path(&e, OperationId(1)), None);
+            paths::finishing_without_path(&e, OperationId(2))
+        };
+        assert_eq!(told(&|_| {}).as_deref(), Some("Schlichten"));
+        assert_eq!(told(&|o| o.toolpath_id = Some(ToolpathId(7))), None);
+        assert_eq!(told(&|o| o.strategy_notes.clear()), None);
+        assert_eq!(told(&|o| o.enabled = false), None);
+        assert_eq!(told(&|o| o.feature_id = FeatureId(9)), None);
+    }
+
     /// 3D finishing on a 200 mm part (2026-12-15): the guard's field stays
     /// fine (the height field silently stopped at 128 cells, 1.6 mm), so a
     /// 2 mm wide step that stands higher than the stepdown is seen; a strip
@@ -2810,7 +2863,7 @@ mod fine_guard_tests {
         let prior = |x: f64| (line(dvec3(x - 6.0, -10.0, 27.0), dvec3(x - 6.0, 110.0, 27.0)), 6.0, RemovalProfile::FlatEnd, DVec3::Z);
         // The finishing cutter runs `ae` into the step.
         let verdict = |ae: f64| {
-            let f = fine_guard_field(Some(bb), &crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "t", 3.0), &stock, &frame, &[prior(100.0)], &[]).unwrap();
+            let f = fine_guard_field(Some(bb), &crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "t", 3.0), &stock, &frame, &[prior(100.0)], &[], &mut KeptFineField::default()).unwrap();
             assert!(f.field.aabb.size().x / f.field.nx as f64 <= 0.3 + 1e-9, "{} cells", f.field.nx);
             let x = 100.0 - 1.5 + ae;
             let p = GuardParams {
@@ -2849,7 +2902,7 @@ mod fine_guard_tests {
             (Toolpath::new(crate::scene::object_id::ToolpathId(1), "", points), 6.0, RemovalProfile::FlatEnd, axis)
         };
         let slanted = dvec3(0.0, 1.0, 1.0).normalize();
-        let field = |priors: &[(Toolpath, f64, RemovalProfile, DVec3)]| fine_guard_field(Some(bb), &tool, &stock, &frame, priors, &[]).expect("a field").field;
+        let field = |priors: &[(Toolpath, f64, RemovalProfile, DVec3)]| fine_guard_field(Some(bb), &tool, &stock, &frame, priors, &[], &mut KeptFineField::default()).expect("a field").field;
         let (both, straight) = (field(&[prior(15.0, DVec3::Z), prior(45.0, slanted)]), field(&[prior(15.0, DVec3::Z)]));
         assert_eq!(both.heights, straight.heights);
         assert_ne!(straight.heights, field(&[]).heights);

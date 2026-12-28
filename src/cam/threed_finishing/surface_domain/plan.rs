@@ -299,7 +299,7 @@ pub fn plan_surface_domain(input: DomainPlanInput<'_>) -> Result<SurfaceDomainPl
         input.params.entry_ramp_slope,
         input.params.rest_above_part_mm.and_then(|t| {
             Some(crate::cam::threed_finishing::merge::EntryFloor {
-                map: std::sync::Arc::new(crate::cam::threed_finishing::top_map::TopMap::from_brep(input.brep, input.frame)?),
+                map: crate::cam::threed_finishing::top_map::TopMap::from_brep(input.brep, input.frame)?,
                 radius: radius + t,
                 above: t,
                 tool_radius: radius,

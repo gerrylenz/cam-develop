@@ -38,10 +38,26 @@ fn cell(p: DVec3) -> (i32, i32, i32) {
     ((p.x / CELL_MM).floor() as i32, (p.y / CELL_MM).floor() as i32, (p.z / CELL_MM).floor() as i32)
 }
 
+/// The surface samples of a body, the last ones kept by its content (every
+/// 3D finishing on the part asks for them).
+fn samples_of(brep: &Path) -> Option<std::sync::Arc<crate::cad::occt_cyl::BrepJacSampleSet>> {
+    type Kept = (blake3::Hash, std::sync::Arc<crate::cad::occt_cyl::BrepJacSampleSet>);
+    static LAST: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    let key = blake3::hash(&std::fs::read(brep).ok()?);
+    if let Some(set) = LAST.lock().ok().and_then(|l| l.as_ref().filter(|k| k.0 == key).map(|k| k.1.clone())) {
+        return Some(set);
+    }
+    let set = std::sync::Arc::new(brep_face_jacobian_samples(brep, UV_FRAC).ok()?);
+    if let Ok(mut l) = LAST.lock() {
+        *l = Some((key, set.clone()));
+    }
+    Some(set)
+}
+
 impl RegionFilter {
     /// `None`: no samples on the given faces.
     pub fn from_brep(brep: &Path, faces: &[i32]) -> Option<Self> {
-        let set = brep_face_jacobian_samples(brep, UV_FRAC).ok()?;
+        let set = samples_of(brep)?;
         let mut cells: HashMap<(i32, i32, i32), Vec<(DVec3, bool)>> = HashMap::new();
         let (mut min, mut max) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
         let mut any = false;

@@ -125,32 +125,19 @@ pub fn entry_corridors(
         let lat_max = tool_r.min(0.5 * len - 0.25);
         let lats: Vec<f64> = (0..5).map(|k| -lat_max + 0.5 * lat_max * k as f64).collect();
         let need = max_centre_d + tool_r;
-        let steps: Vec<f64> = {
-            let mut v = Vec::new();
-            let mut q = PROBE_OUT_MM;
-            while q <= need + 1e-9 {
-                v.push(q);
-                q += REACH_STEP_MM;
-            }
-            v
-        };
-        let per = lats.len() * heights.len();
-        let mut pts = Vec::with_capacity(steps.len() * per);
-        for &q in &steps {
-            for &l in &lats {
-                for &z in &heights {
-                    pts.push(DVec3::new(mid.x + nx * q + tx * l, mid.y + ny * q + ty * l, z));
-                }
-            }
-        }
-        let air = is_air(&pts);
+        // Step by step outward, no further than the first material.
         let mut reach = 0.0;
-        for (k, &q) in steps.iter().enumerate() {
-            if air.get(k * per..(k + 1) * per).is_some_and(|c| c.iter().all(|x| *x)) {
-                reach = q;
-            } else {
+        let mut q = PROBE_OUT_MM;
+        while q <= need + 1e-9 {
+            let pts: Vec<DVec3> = lats
+                .iter()
+                .flat_map(|&l| heights.iter().map(move |&z| DVec3::new(mid.x + nx * q + tx * l, mid.y + ny * q + ty * l, z)))
+                .collect();
+            if !is_air(&pts).iter().all(|x| *x) {
                 break;
             }
+            reach = q;
+            q += REACH_STEP_MM;
         }
         let max_d = (reach - tool_r).min(max_centre_d);
         if max_d >= tool_r + 1.0 {
@@ -194,6 +181,19 @@ fn outward(a: DVec3, b: DVec3) -> Option<(f64, f64)> {
     (l > 1e-9).then(|| (dy / l, -dx / l))
 }
 
+/// Probe points `d` outside the side a → b (outward `(nx, ny)`).
+fn side_probes(heights: &[f64], a: DVec3, b: DVec3, (nx, ny): (f64, f64), d: f64) -> Vec<DVec3> {
+    let mut pts = Vec::new();
+    for t in PROBE_ALONG {
+        let x = a.x + (b.x - a.x) * t + nx * d;
+        let y = a.y + (b.y - a.y) * t + ny * d;
+        for &z in heights {
+            pts.push(DVec3::new(x, y, z));
+        }
+    }
+    pts
+}
+
 /// How far each side of the ring (CCW, side i = point i → i+1) may be moved
 /// outward: 0 for a side with material behind it (wall), else the air reach
 /// behind it up to `want` [mm]. `is_air(points)` classifies probe points
@@ -208,17 +208,7 @@ pub fn open_side_reach(
 ) -> Vec<f64> {
     let n = ring.len();
     let heights = probe_heights(floor, top);
-    let probes = |a: DVec3, b: DVec3, (nx, ny): (f64, f64), d: f64| -> Vec<DVec3> {
-        let mut pts = Vec::new();
-        for t in PROBE_ALONG {
-            let x = a.x + (b.x - a.x) * t + nx * d;
-            let y = a.y + (b.y - a.y) * t + ny * d;
-            for &z in &heights {
-                pts.push(DVec3::new(x, y, z));
-            }
-        }
-        pts
-    };
+    let probes = |a: DVec3, b: DVec3, nrm: (f64, f64), d: f64| side_probes(&heights, a, b, nrm, d);
     let mut out = vec![0.0; n];
     for i in 0..n {
         let (a, b) = (ring[i], ring[(i + 1) % n]);
@@ -336,18 +326,22 @@ pub fn outside_entry_beside_stock(
 ) -> bool {
     let r = 0.5 * dc;
     let max_d = r + clearance + ENTRY_EXTRA_MAX_MM;
-    let Some(o) = pocket_open_sides(
-        &pocket.boundary_polyline,
-        pocket.dimensions.depth,
-        pocket.orientation,
-        r,
-        Some(max_d),
-        is_air,
-    ) else {
+    let depth = pocket.dimensions.depth;
+    if pocket.orientation.normalize_or_zero().z < 0.999 || depth <= 0.0 || r <= 0.0 {
+        return false;
+    }
+    let Some(ring) = ccw_ring(&pocket.boundary_polyline) else {
         return false;
     };
-    o.entries.iter().any(|e| {
-        // Distance from the side's middle along `out` to the stock box edge.
+    let n = ring.len();
+    let floor = ring.iter().map(|p| p.z).sum::<f64>() / n as f64;
+    let heights = probe_heights(floor, floor + depth);
+    (0..n).any(|i| {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        let Some((nx, ny)) = outward(a, b) else {
+            return false;
+        };
+        // Distance from the side's middle outward to the stock box edge.
         let exit = |p: f64, u: f64, lo: f64, hi: f64| {
             if u > 1e-9 {
                 (hi - p) / u
@@ -357,10 +351,19 @@ pub fn outside_entry_beside_stock(
                 f64::INFINITY
             }
         };
-        let t = exit(e.mid.x, e.out.x, stock.min.x, stock.max.x)
-            .min(exit(e.mid.y, e.out.y, stock.min.y, stock.max.y))
+        let t = exit(0.5 * (a.x + b.x), nx, stock.min.x, stock.max.x)
+            .min(exit(0.5 * (a.y + b.y), ny, stock.min.y, stock.max.y))
             .max(0.0);
-        t.is_finite() && t + r + clearance <= e.max_d + 1e-9
+        // Most sides lie too far inside the stock for any corridor: no
+        // question to the kernel then (on a 780 mm part these questions took
+        // three quarters of the auto plan).
+        let beside = |reach: f64| t.is_finite() && t + r + clearance <= reach + 1e-9;
+        if !beside(max_d) || !is_air(&side_probes(&heights, a, b, (nx, ny), PROBE_OUT_MM)).iter().all(|x| *x) {
+            return false;
+        }
+        let mut ext = vec![0.0; n];
+        ext[i] = PROBE_OUT_MM;
+        entry_corridors(&ring, &ext, floor, floor + depth, r, max_d, is_air).iter().any(|e| beside(e.max_d))
     })
 }
 
