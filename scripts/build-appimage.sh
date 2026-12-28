@@ -131,4 +131,7 @@ UPDATE_INFO="gh-releases-zsync|gerrylenz|cam-develop|latest-all|cam-develop-*-x8
 ( cd "$DIST" && ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream -u "$UPDATE_INFO" "$APPDIR" "$OUT" )
 [[ -f "$OUT.zsync" ]] || echo "Warnung: keine .zsync-Datei erzeugt ($OUT.zsync)" >&2
 ( cd "$DIST" && sha256sum "$(basename "$OUT")" >"$OUT.sha256" )
+# A name that stays: always the last one built, for programs that start it
+# (a CAD that sends its part).
+ln -sfn "$(basename "$OUT")" "$DIST/cam-develop.AppImage"
 ls -lh "$OUT" "$OUT.sha256" "$OUT.zsync" 2>/dev/null
