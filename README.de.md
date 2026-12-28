@@ -480,7 +480,9 @@ anlegen.
   Operation.
 - Werkzeug und Halter maßstäblich.
 - Farbige Anzeige von Vorschub, Fortschritt und Kollisionszonen.
-- Restmaterial grob oder fein.
+- Restmaterial grob oder fein. Wie fein es beim Abspielen gezeigt wird, stellst
+  du in der Abspielleiste über das Zahnrad ein (grob, mittel, fein);
+  angehalten ist es immer fein.
 - **Oberfläche messen:** zeigt nach dem 3D-Schlichten in Zahlen, wie viel
   Material noch über dem Modell steht (Anteile bis 0,05, 0,1, 0,2 und 0,5 mm,
   größter Rest mit Ort, zu tief gefräste Fläche), daneben die Messung davor.
@@ -731,6 +733,11 @@ anlegen.
   mit einem feineren Werkzeug) und Löschen per Rechtsklick. Er zeigt die geschätzte Laufzeit
   jeder Operation und der Aufspannung und wechselt nach dem Erzeugen der
   Bahnen in den Tab „Setup“.
+- **Eine einzelne Bahn rechnen:** Rechtsklick auf eine Operation → **Bahnen
+  erzeugen** rechnet nur diese Operation. Bahnen danach bleiben stehen,
+  solange sie noch passen, sonst werden sie als veraltet markiert. Nach dem
+  Laden eines Projekts oder einer Änderung davor rechnet es die Operationen
+  davor einmal mit.
 - **Sprachen:** Deutsch und Englisch, umschaltbar unter Setup → Sprache oder
   mit `CAM_DEVELOP_LANG=en`. Die Texte stehen in `lang/de.toml` und
   `lang/en.toml` und sind ins Programm eingebaut. Dateien im Ordner `lang`

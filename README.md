@@ -453,7 +453,9 @@ be edited, excluded or added by hand in the browser.
 - Jump to program stop, tool change, or the previous or next operation.
 - Tool and holder to scale.
 - Colour display of feed, progress and collision zones.
-- Rest material coarse or fine.
+- Rest material coarse or fine. How fine it is shown while playing is set with
+  the gear in the playback bar (coarse, medium, fine); paused it is always
+  fine.
 - **Measure surface:** shows after 3D finishing in figures how much material
   still stands above the model (shares up to 0.05, 0.1, 0.2 and 0.5 mm, the
   largest rest and where it is, surface cut too deep), beside the measurement
@@ -690,6 +692,11 @@ be edited, excluded or added by hand in the browser.
   tool) and delete by right-click. It shows the estimated run time of each
   operation and of the setup and switches to the Setup tab once toolpaths
   were made.
+- **Compute a single toolpath:** right-click on an operation → **Generate
+  toolpaths** computes this operation only. Later toolpaths stay as long as
+  they still fit, otherwise they are marked as outdated. After a project is
+  loaded, or after a change before it, the operations before it are computed
+  once as well.
 - **Languages:** German and English, chosen in Setup → Language or with
   `CAM_DEVELOP_LANG=en`. The texts are in `lang/de.toml` and `lang/en.toml`,
   built into the program. Files in the `lang` folder of the data folder
