@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Build numbers against the published releases; sourced by build.sh, build-appimage.sh,
-# build-windows-zip.sh and release.sh.
+# build-windows-zip.sh, build-macos-app.sh and release.sh.
 #
 # Every machine counts its builds itself. The update search compares version
 # numbers only, so a release from a machine that lags behind would look older
@@ -18,8 +18,10 @@ release_series() { # <project root>
 # Highest published build number of a series, empty when there is none.
 # Fails when the tags cannot be read.
 published_build() { # <major.minor>
-  local tags
-  tags="$(GIT_TERMINAL_PROMPT=0 timeout 30 git ls-remote --tags --refs "$RELEASE_REMOTE" 2>/dev/null)" || return 1
+  local tags limit=()
+  # macOS has no timeout command.
+  command -v timeout >/dev/null && limit=(timeout 30)
+  tags="$(GIT_TERMINAL_PROMPT=0 ${limit[@]+"${limit[@]}"} git ls-remote --tags --refs "$RELEASE_REMOTE" 2>/dev/null)" || return 1
   sed -n "s#^.*refs/tags/v${1/./\\.}\.\([0-9][0-9]*\)\$#\1#p" <<<"$tags" | sort -n | tail -1
 }
 

@@ -41,6 +41,8 @@ cmake -S "$WORK/src" -B "$WORK/build" -G "$GENERATOR" \
   -DUSE_OPENVR=FALSE -DUSE_RAPIDJSON=FALSE -DUSE_TBB=FALSE -DUSE_TCL=FALSE \
   -DUSE_TK=FALSE -DUSE_VTK=FALSE -DUSE_XLIB=FALSE \
   -DINSTALL_DIR_LIB=lib -DINSTALL_DIR_INCLUDE=include >&2
-cmake --build "$WORK/build" -j "$(nproc)" >&2
+# macOS has no nproc of its own.
+JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
+cmake --build "$WORK/build" -j "$JOBS" >&2
 cmake --install "$WORK/build" >&2
 echo "cam-develop: OCCT $OCCT_TAG installed" >&2

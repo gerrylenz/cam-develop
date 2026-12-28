@@ -1,0 +1,86 @@
+# The macOS app (Apple silicon), started by hand: Actions → macOS app → Run
+# workflow. It builds, tries import and planning on a test part, starts the
+# window and keeps the ZIP as an artifact of the run. It publishes nothing.
+name: macOS app
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: macos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  OCCT_TAG: V8_0_2
+
+jobs:
+  app:
+    name: Build the app
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Saved on its own, as in tests.yml: OCCT takes long.
+      - name: OCCT from the cache
+        id: occt
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/cam-develop/occt-${{ env.OCCT_TAG }}
+          key: occt-${{ env.OCCT_TAG }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-occt.sh', 'scripts/occt-env.sh') }}
+
+      - name: OCCT
+        if: steps.occt.outputs.cache-hit != 'true'
+        run: source scripts/occt-env.sh
+
+      - name: OCCT into the cache
+        if: steps.occt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/cam-develop/occt-${{ env.OCCT_TAG }}
+          key: ${{ steps.occt.outputs.cache-primary-key }}
+
+      - name: App
+        run: bash scripts/build-macos-app.sh
+
+      # Before the checks: a build that fails one can still be looked at.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cam-develop-macos
+          path: |
+            ~/.cache/cam-develop/dist/cam-develop-*-macos-*.zip
+            ~/.cache/cam-develop/dist/cam-develop-*-macos-*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Import and planning
+        run: |
+          app="$HOME/.cache/cam-develop/macos-app/cam-develop.app/Contents/MacOS/cam-develop"
+          "$app" --self-test-import testdata/feature_gallery.step
+          "$app" --self-test-plan testdata/feature_gallery.step
+
+      # The runner has a screen but only a virtual graphics card: a failure
+      # here says little about a real Mac.
+      - name: Window
+        id: window
+        continue-on-error: true
+        run: |
+          app="$HOME/.cache/cam-develop/macos-app/cam-develop.app/Contents/MacOS/cam-develop"
+          "$app" --open testdata/feature_gallery.step --auto-exit-ms 40000 &
+          pid=$!
+          sleep 25
+          screencapture -x window.png || true
+          wait "$pid"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.window.outcome != 'skipped'
+        with:
+          name: window
+          path: window.png
+          if-no-files-found: warn
+          retention-days: 14

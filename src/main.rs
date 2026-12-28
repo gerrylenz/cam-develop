@@ -38,14 +38,18 @@ fn attach_parent_console() {
 }
 
 /// The Open CASCADE resource files from an `occt` folder next to the
-/// program (the Windows ZIP; the AppImage sets them in its AppRun). Only
-/// where not set already, and before any thread starts.
+/// program (the Windows ZIP) or in the `Resources` of the macOS app; the
+/// AppImage sets them in its AppRun. Only where not set already, and before
+/// any thread starts.
 fn occt_resources_next_to_exe() {
     if std::env::var_os("CSF_OCCTResourcePath").is_some() {
         return;
     }
-    let Some(occt) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("occt"))).filter(|d| d.is_dir())
-    else {
+    let Some(dir) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf())) else {
+        return;
+    };
+    let places = [dir.join("occt"), dir.join("../Resources/occt")];
+    let Some(occt) = places.into_iter().find(|d| d.is_dir()) else {
         return;
     };
     let vars = [

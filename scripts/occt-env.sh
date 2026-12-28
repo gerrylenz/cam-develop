@@ -39,6 +39,14 @@ if [[ "$CAM_WINDOWS" == 1 ]]; then
     fi
     unset _lld
   fi
+elif [[ "$(uname -s)" == Darwin ]]; then
+  # macOS: clang from the Xcode command line tools, cmake from the PATH; the
+  # Linux sysroot does not apply.
+  export PATH="$HOME/.cargo/bin:$PATH"
+  # Oldest macOS the program runs on, the same for OCCT, the bridges and Rust.
+  export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.3}"
+  # As on Windows: CMake 4 refuses opencascade-sys's OCCT finder otherwise.
+  export CMAKE_POLICY_VERSION_MINIMUM="${CMAKE_POLICY_VERSION_MINIMUM:-3.5}"
 else
   export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$SYS/usr/bin:/usr/bin:/bin"
   export CC="${CC:-gcc}"
