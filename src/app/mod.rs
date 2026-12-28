@@ -43,4 +43,5 @@ pub mod undo;
 mod undo_tests;
 pub mod setup_presets;
 pub mod updater;
+pub mod running;
 pub mod appdata;

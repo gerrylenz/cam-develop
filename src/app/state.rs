@@ -1331,7 +1331,12 @@ impl AppState {
                 }
             }
             Some(Question::ReloadModel) => {
-                self.reload_model(|_| if yes { Answer::Yes } else { Answer::No });
+                // Also asked where nothing is lost (`ask_reload`).
+                if yes {
+                    self.reload_model(|_| Answer::Yes);
+                } else {
+                    self.status = t!("reload.aborted").into();
+                }
             }
             Some(Question::DropParts { model, bodies, .. }) => {
                 if yes {

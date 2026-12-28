@@ -1704,6 +1704,26 @@ Gut zu wissen:
   ihrer Kachel oder dem Auto-Plan neu angelegt.
 - Eine geänderte STL- oder DXF-Datei öffnest du wie bisher neu.
 
+### Das Teil direkt aus dem CAD schicken
+
+Kann dein CAD ein Teil an ein anderes Programm senden, trage dort cam-develop
+mit zwei getrennten Argumenten ein, `--open` und dem Platzhalter für die
+Datei, und als Format STEP. In SolidCraft (ab 0.75) geht das über **Send to
+App… → Add…**, der Platzhalter heißt `{file}`.
+
+- Beim ersten Senden öffnet sich cam-develop mit dem Teil.
+- Sendest du dasselbe Teil nach einer Änderung wieder, kommt das Fenster nach
+  vorn, das es schon offen hat, und fragt, ob es das Modell neu laden soll.
+  Läuft dort gerade eine Berechnung oder ist ein Dialog offen, kommt die
+  Frage danach.
+- Ein anderes Teil öffnet ein eigenes Fenster. Dein offenes Projekt bleibt,
+  wie es ist.
+
+Als „dasselbe Teil“ gilt dieselbe Datei am selben Ort. SolidCraft löscht
+gesendete Dateien nach sieben Tagen aus seinem eigenen Ordner; ein Projekt
+findet sein Modell dann nicht mehr. Lege die Datei deshalb in einem festen
+Ordner ab, wenn du das Projekt länger brauchst.
+
 ### Rückgängig
 
 Fast jeder Schritt lässt sich mit Strg+Z zurücknehmen: Operationen, der

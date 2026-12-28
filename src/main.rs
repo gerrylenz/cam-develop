@@ -111,6 +111,14 @@ fn main() {
     }
 
     let open_path = parse_open_arg();
+    // Only the file was given (as a CAD does that sends its part) and a
+    // window has it open already: that one takes it.
+    if let Some(path) = &open_path
+        && only_open_args()
+        && app::running::hand_over(path)
+    {
+        return;
+    }
     let auto_plan = std::env::args().any(|a| a == "--auto-plan");
     let seek_playback = parse_seek_playback_arg();
     let restmesh_demo = parse_demo_restmesh_arg();
@@ -403,6 +411,9 @@ fn run_gui(
         options,
         Box::new(move |cc| {
             let mut app = CamApplication::new(cc);
+            if auto_exit_ms.is_none() && record_demo.is_none() {
+                app.enter_running(&cc.egui_ctx);
+            }
             app.set_auto_plan_after_import(auto_plan);
             app.set_seek_playback_after_plan(seek_playback);
             if let Some(path) = open_path {
@@ -529,6 +540,12 @@ fn parse_self_test_plan() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// `--open <file>` or `--open=<file>` and nothing else.
+fn only_open_args() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    matches!(&args[..], [open, _] if open == "--open") || matches!(&args[..], [open] if open.starts_with("--open="))
 }
 
 fn parse_open_arg() -> Option<PathBuf> {

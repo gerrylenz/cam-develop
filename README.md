@@ -650,7 +650,9 @@ be edited, excluded or added by hand in the browser.
   has changed, the program asks.
 - **Reload model:** after a change in the CAD the operations go over to the
   new part; a window names what changed, moved, is gone and is new. The
-  toolpaths are then calculated again.
+  toolpaths are then calculated again. When the CAD sends the same file once
+  more (`cam-develop --open part.step`), the window that has it open asks
+  whether to reload.
 - **Setup window** with machine (including the control the NC program is
   written for), axes, work envelope, safety, fixtures, work offset, display
   and checks. Every parameter explains itself in a tooltip

@@ -311,3 +311,30 @@ fn depths_go_with_the_feature() {
     // Facing: depth 0 of the face, the operation's own.
     assert_eq!(new_depth(0.5, 0.0, 0.0), 0.5);
 }
+
+/// Sent again by the CAD: asked even where nothing is lost, „no“ keeps the
+/// part, an unchanged or another file asks nothing.
+#[test]
+fn a_model_sent_again_is_always_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("part.step");
+    plate(&step, SIZE, &[B1], &[]);
+    let mut s = load(&step, None).unwrap();
+    s.last_path = Some(step.clone());
+    assert!(s.can_ask_reload());
+    s.ask_reload(&step);
+    assert!(s.question.is_none(), "unchanged");
+    plate(&step, SIZE, &[B1, B2], &[]);
+    s.ask_reload(&dir.path().join("other.step"));
+    assert!(s.question.is_none(), "another part");
+    s.ask_reload(&step);
+    assert!(s.question.is_some() && !s.can_ask_reload());
+    s.answer_question(false);
+    assert!(s.question.is_none() && s.pending_reimport.is_none(), "{}", s.status);
+    s.ask_reload(&step);
+    s.answer_question(true);
+    import(&mut s);
+    assert_eq!(hole(&s, 8.0).kind, FeatureKind::Hole);
+    s.ask_reload(&step);
+    assert!(s.question.is_none(), "loaded now");
+}

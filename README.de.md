@@ -685,7 +685,9 @@ anlegen.
   Lage neu eingelesen; hat sie sich geändert, fragt das Programm nach.
 - **Modell neu laden:** Nach einer Änderung im CAD gehen die Operationen auf
   das neue Teil über; ein Fenster nennt, was geändert, verschoben, entfallen
-  und neu ist. Die Bahnen werden danach neu berechnet.
+  und neu ist. Die Bahnen werden danach neu berechnet. Schickt das CAD
+  dieselbe Datei noch einmal (`cam-develop --open teil.step`), fragt das
+  schon offene Fenster, ob es neu laden soll.
 - **Setup-Fenster** mit Maschine (darin die Steuerung, für die das
   NC-Programm geschrieben wird), Achsen, Arbeitsraum, Sicherheit,
   Spannmitteln, Nullpunkt, Anzeige und Prüfungen. Jeder Parameter erklärt

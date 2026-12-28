@@ -100,6 +100,10 @@ pub struct CamApplication {
     pending_auto_path_scan: bool,
     /// The automatic update check at start was considered.
     update_check_done: bool,
+    /// Entered among the running programs (not in automation).
+    running: Option<crate::app::running::Running>,
+    /// The model was sent again: ask as soon as nothing else is going on.
+    sent_again: Option<std::path::PathBuf>,
 }
 
 impl CamApplication {
@@ -157,6 +161,8 @@ impl CamApplication {
             sync_log_path: None,
             pending_auto_path_scan: false,
             update_check_done: false,
+            running: None,
+            sent_again: None,
         }
     }
 
@@ -333,6 +339,34 @@ impl CamApplication {
     pub fn set_seek_playback_after_plan(&mut self, progress: Option<f64>) {
         self.automation |= progress.is_some();
         self.seek_playback_after_plan = progress.map(|p| p.clamp(0.0, 1.0));
+    }
+
+    /// A second start with the same model comes to this window.
+    pub fn enter_running(&mut self, ctx: &egui::Context) {
+        let ctx = ctx.clone();
+        self.running = crate::app::running::Running::enter(move || ctx.request_repaint());
+    }
+
+    /// The model was sent again by a second start: this window to the front
+    /// at once, the question when nothing else is going on.
+    fn frame_sent_again(&mut self, ctx: &egui::Context) {
+        let Some(running) = self.running.as_ref() else { return };
+        if let Some(path) = running.asked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            // Where the desktop does not let a window come forward by itself.
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+            self.state.status = t!("reload.waiting").into();
+            self.sent_again = Some(path);
+        }
+        let busy = self.importing
+            || self.pending_open.is_some()
+            || self.pending_auto_plan
+            || self.plan_run.as_ref().is_some_and(|r| r.busy())
+            || self.paths_run.as_ref().is_some_and(|r| r.busy());
+        if !busy && self.state.can_ask_reload() && let Some(path) = self.sent_again.take() {
+            self.state.ask_reload(&path);
+        }
     }
 
     /// Queue a STEP path for import on the next UI tick (e.g. `--open`).
@@ -1906,6 +1940,7 @@ impl eframe::App for CamApplication {
         crate::ui::dialogs::set_parent_window(frame);
         // G6: one call per frame step; each step keeps its previous order.
         self.frame_window_prefs(ctx);
+        self.frame_sent_again(ctx);
         self.frame_gui_screenshot(ctx);
         // Automatic update check (setting, off by default); never in
         // automation or demo recordings.
@@ -1981,6 +2016,14 @@ impl eframe::App for CamApplication {
         // M79: paths whose inputs changed leave the viewport.
         if self.state.check_path_inputs() > 0 {
             ctx.request_repaint();
+        }
+        // The model as it is after this frame; while a worker has the
+        // document, the one told before stays.
+        if !self.plan_run.as_ref().is_some_and(|r| r.busy())
+            && !self.paths_run.as_ref().is_some_and(|r| r.busy())
+            && let Some(running) = self.running.as_mut()
+        {
+            running.tell(self.state.model_path());
         }
     }
 

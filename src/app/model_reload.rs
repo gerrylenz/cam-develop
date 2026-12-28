@@ -326,6 +326,34 @@ impl AppState {
         true
     }
 
+    /// No other question and no half-made input is in the way.
+    pub(crate) fn can_ask_reload(&self) -> bool {
+        self.question.is_none()
+            && self.tool_question.is_none()
+            && self.pending_project.is_none()
+            && self.pending_reimport.is_none()
+            && !self.confirm_remove_model
+            && self.confirm_delete_clamping.is_none()
+            && self.template_dialog.is_none()
+            && self.stock_dialog.is_none()
+            && !self.arrange.busy()
+            && !self.op_dialog_dirty()
+    }
+
+    /// The model `path` was sent again by the CAD: always asks, whatever
+    /// there is to lose — it was not asked for in this window.
+    pub(crate) fn ask_reload(&mut self, path: &std::path::Path) {
+        if !self.model_path().is_some_and(|m| crate::app::running::same_file(&m, path)) {
+            self.status = t!("reload.other_model").into();
+            return;
+        }
+        match self.model_file_changed() {
+            Err(why) => self.status = why,
+            Ok(false) => self.status = t!("reload.unchanged").into(),
+            Ok(true) => self.question = Some(Question::ReloadModel),
+        }
+    }
+
     /// The question of [`Self::reload_model`].
     pub fn reload_question(&self) -> String {
         let mut q = t!("reload.question").to_string();
