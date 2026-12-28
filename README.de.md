@@ -10,6 +10,12 @@
 > Personen wird keine Haftung übernommen (Abschnitte 7 und 8 der
 > [Lizenz](LICENSE)).
 
+*Am schönsten finde ich den Moment, wenn aus einer Idee etwas entsteht. So
+entstand auch cam-develop: ein CAM-Programm für CNC-Maschinen, das dabei
+hilft, Ideen Wirklichkeit werden zu lassen. Frei für alle, besonders für die,
+denen gewisse andere Programme einfach zu teuer sind. Beste Grüße an
+Autodesk ;)*
+
 CAM-Programm für Fräsmaschinen und Plasmaschneider, geschrieben in Rust. Es
 lädt ein STEP- oder STL-Modell, erkennt die Bearbeitungsfeatures, plant die
 Bearbeitung, erzeugt Werkzeugbahnen, prüft und simuliert sie und schreibt ein
@@ -57,34 +63,33 @@ Vergleichstests am Referenzteil laufen auch unter Windows.
 Sätzen jede Einstellung im Setup und führt an zwei Beispielen vom ersten
 Start bis zum fertigen NC-Programm.
 
-### Neu in Version 0.5 (gegenüber 0.4)
+### Neu in Version 0.6 (gegenüber 0.5)
 
-- **Mehrere Körper:** Jeder Körper zählt in der Prüfung gegen das Fertigteil,
-  nicht nur der erste, und bekommt eine Rolle (Fertigteil, Rohteil,
-  Spannmittel, Hilfsgeometrie).
-- **Strengere Prüfung:** Lässt sich ein Teil nicht vollständig prüfen, sind
-  Bahn und Export gesperrt. Schmale Stege und Stifte werden erkannt. Ändert
-  sich ein Feature, gelten seine Bahnen als veraltet.
-- **Eigenes Rechennetz:** Die Anzeigequalität beeinflusst keine Bahn und
-  keine Prüfung mehr.
-- **Bessere Bahnen:** Inseln und Zapfen zählen mit ihrem echten Umriss, das
-  erlaubt größere Werkzeuge. Taschen mit Engstellen werden ganz geräumt,
-  Absätze an der Taschenwand bekommen ihre eigene Planfräsbahn.
-- **Weniger abgelehnte Bahnen:** An einer Kerbe, die schmaler als der Fräser
-  ist, fährt die Kontur vorbei und nennt, was darin stehen bleibt.
-  Durchgehende Öffnungen und Nuten mit gefastem oder gerundetem Rand werden
-  gefräst, ebenso Taschen unter einer schon plan gefrästen Fläche und schmale
-  Taschen ohne Platz für eine Helix in der Mitte.
-- **Linux und Windows gleich:** Für das Referenzteil der Tests entsteht auf
-  beiden Systemen dasselbe NC-Programm.
-- **STL ohne Rückfrage:** geladen in der Einheit aus dem Setup, Reliefs
-  erkennt das Programm selbst.
+- **Mehrere verschiedene Teile auf dem Tisch:** anordnen, mit der Maus
+  verschieben und in einem Durchgang fräsen, nach Werkzeug oder Teil für Teil.
+- **Geändertes Modell neu laden:** Die Operationen gehen auf das neue Teil
+  über. Ab 0.6.50 schickt das CAD ein Teil direkt an cam-develop, zum
+  Beispiel SolidCraft mit „An App senden“; das offene Fenster fragt dann, ob
+  es neu laden soll.
+- **3D-Fräsen für Reliefs und Freiformen:** Restschlichten, Kehlen nachfahren
+  (Pencil), Zeilen in wählbarer Richtung, drei Stufen für die Oberfläche und
+  eine Messung, wie viel Material nach dem Schlichten noch steht. Das
+  Schruppen lässt aus, was frühere Operationen schon weggenommen haben.
+- **Schrift auf der Drehachse:** Gravieren entlang der Mittellinie, und
+  V-förmige Nuten im Mantel erkennt das Programm auch an STEP-Teilen.
+- **Maß an der Maschine nachstellen:** Radiuskorrektur (G41/G42) für
+  Außenkonturen und Helixbohren mit LinuxCNC.
+- **Heidenhain:** Postprozessor für Klartext.
+- **Gravierstichel** haben in der Werkzeugtabelle einen eigenen Abschnitt.
+- **Schneller:** Auto-Plan und Bahnen großer Teile rechnen auf mehreren
+  Kernen (ab 0.6.50).
 
-**Umstieg von 0.4:** Bitte die Bahnen in bestehenden Projekten neu berechnen.
-Der Export kann jetzt gesperrt sein, wo er früher durchging; die Meldung nennt
-den Grund. Ein Projekt, in dem ein Körper eine andere Rolle als Fertigteil
-oder gar keine hat, lässt sich mit 0.4 nicht mehr öffnen. Alle Änderungen
-stehen bei den [Releases](https://github.com/gerrylenz/cam-develop/releases).
+G41/G42 und die 3D-Bahnen sind noch an keiner Maschine erprobt: Sieh sie dir
+in der Simulation an und fahre das Programm zuerst in der Luft.
+
+**Umstieg von 0.5:** Klicke in bestehenden Projekten einmal auf **Bahnen**,
+gespeicherte Bahnen ändern sich nicht von selbst. Alle Änderungen stehen bei
+den [Releases](https://github.com/gerrylenz/cam-develop/releases).
 
 ⭐ **Gefällt dir cam-develop?** Ein Stern oben rechts auf dieser Seite hilft
 anderen, das Projekt zu finden, und zeigt mir, dass sich die Weiterentwicklung
@@ -688,7 +693,9 @@ anlegen.
   und neu ist. Die Bahnen werden danach neu berechnet. Schickt das CAD
   dieselbe Datei noch einmal (`cam-develop teil.step`), fragt das
   schon offene Fenster, ob es neu laden soll. Bei einer anderen Datei fragt
-  es, ob sie ein geänderter Stand ist oder ein eigenes Fenster bekommt.
+  es, ob sie ein geänderter Stand ist oder ein eigenes Fenster bekommt. Wie
+  du das im CAD einrichtest, steht in der
+  [Anleitung](docs/ANLEITUNG.md#das-teil-direkt-aus-dem-cad-schicken).
 - **Setup-Fenster** mit Maschine (darin die Steuerung, für die das
   NC-Programm geschrieben wird), Achsen, Arbeitsraum, Sicherheit,
   Spannmitteln, Nullpunkt, Anzeige und Prüfungen. Jeder Parameter erklärt

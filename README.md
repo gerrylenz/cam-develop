@@ -9,6 +9,11 @@
 > No liability is accepted for damage to machine, tool, workpiece or persons
 > (sections 7 and 8 of the [license](LICENSE)).
 
+*The moment I love most is when an idea turns into something real. That's how
+cam-develop came about: a CAM program for CNC machines that helps bring ideas
+to life. Free for everyone, especially for those who find certain other
+programs simply too expensive. Greetings to Autodesk ;)*
+
 CAM program for milling machines and plasma cutters, written in Rust. It
 loads a STEP or STL model, recognizes the machining features, plans the
 machining, generates toolpaths, checks and simulates them, and writes an NC
@@ -56,33 +61,31 @@ for Windows is usually added there shortly after a release: unpack it and
 start `cam-develop.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
-### New in version 0.5 (since 0.4)
+### New in version 0.6 (since 0.5)
 
-- **Several bodies:** every body counts in the check against the finished
-  part, not only the first, and has a role (finished part, stock, fixture,
-  reference geometry).
-- **Stricter checks:** if a part cannot be checked completely, toolpath and
-  export are blocked. Narrow webs and pins are found. When a feature changes,
-  its toolpaths count as outdated.
-- **A calculation mesh of its own:** the display quality no longer affects any
-  toolpath or check.
-- **Better toolpaths:** islands and bosses count with their true outline, which
-  allows larger tools. Pockets with narrow passages are cleared completely,
-  steps at a pocket wall get a facing path of their own.
-- **Fewer refused toolpaths:** a contour passes a notch narrower than the
-  cutter and says what stays in it. Through openings and slots with a
-  chamfered or rounded rim are milled, and so are pockets below a face that
-  has already been milled and narrow pockets without room for a helix in the
-  middle.
-- **Linux and Windows alike:** for the reference part of the tests both
-  systems produce the same NC program.
-- **STL without a question:** loaded in the unit of the setup; the program
-  recognizes reliefs by itself.
+- **Several different parts on the table:** arrange them, move them with the
+  mouse and mill them in one run, by tool or part by part.
+- **Reload a changed model:** the operations go over to the new part. From
+  0.6.50 on the CAD sends a part straight to cam-develop, for example
+  SolidCraft with "Send to App"; the open window then asks whether to reload.
+- **3D milling of reliefs and free forms:** rest finishing, pencil finishing,
+  rows in a direction you choose, three levels for the surface, and a
+  measurement of how much material still stands after finishing. Roughing
+  leaves out what earlier operations have already taken.
+- **Lettering on the rotary axis:** engraving along the centre line, and V
+  grooves in the mantle are recognized on STEP parts too.
+- **Adjusting the size at the machine:** cutter compensation (G41/G42) for
+  outer contours and helical boring with LinuxCNC.
+- **Heidenhain:** post processor for Klartext.
+- **Engraving points** have a section of their own in the tool table.
+- **Faster:** Auto-Plan and toolpaths of large parts are calculated on several
+  cores (from 0.6.50 on).
 
-**Coming from 0.4:** please calculate the toolpaths of existing projects
-again. The export may now be blocked where it used to go through; the message
-gives the reason. A project in which a body has a role other than finished
-part, or none, can no longer be opened with 0.4. All changes are listed under
+G41/G42 and the 3D toolpaths have not been tried on a machine yet: look at
+them in the simulation and run the program in the air first.
+
+**Coming from 0.5:** click **Toolpaths** once in existing projects,
+saved toolpaths do not change by themselves. All changes are listed under
 [Releases](https://github.com/gerrylenz/cam-develop/releases).
 
 ⭐ **Like cam-develop?** A star at the top right of this page helps others
