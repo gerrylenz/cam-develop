@@ -380,7 +380,7 @@ impl Toolpath {
         Some(Aabb { min, max })
     }
 
-    fn segment_rate(end: &ToolpathPoint, rapid_rate: f64) -> (f64, bool) {
+    pub(crate) fn segment_rate(end: &ToolpathPoint, rapid_rate: f64) -> (f64, bool) {
         match end.motion {
             MotionType::Feed => match end.feed_rate.filter(|f| *f > 1e-9) {
                 Some(f) => (f, false),

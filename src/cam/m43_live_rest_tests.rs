@@ -74,6 +74,38 @@ fn m43_stepwise_ranges_match_full_application() {
     }
 }
 
+/// Begun at the known segment the live display cuts exactly what the walk
+/// from the path's start cuts.
+#[test]
+fn live_cut_begun_at_the_known_segment_is_the_same() {
+    use crate::cam::path_walk::PathWalk;
+    let mut path = zigzag();
+    let ends = path.points.clone();
+    path.points = ends
+        .windows(2)
+        .flat_map(|w| {
+            (0..1_000).map(move |i| {
+                let mut p = w[1].clone();
+                p.position = w[0].position.lerp(w[1].position, i as f64 / 1_000.0);
+                p
+            })
+        })
+        .chain(ends.last().cloned())
+        .collect();
+    let walk = PathWalk::of(&path).expect("long enough to be summed up");
+    let (mut a, mut b) = (block(), block());
+    let mut p = 0.0;
+    while p < 1.0 {
+        let q = (p + 0.0137_f64).min(1.0);
+        a.apply_toolpath_range(&path, p, q, 3.0, DVec3::Z, RemovalProfile::BallNose, 12.0);
+        b.apply_toolpath_range_from(&path, p, q, 3.0, DVec3::Z, RemovalProfile::BallNose, 12.0, Some(walk.start_at(p)));
+        p = q;
+    }
+    assert!(a.removed_volume_mm3() > 0.0);
+    assert_eq!(a.occupancy_snapshot(), b.occupancy_snapshot());
+    assert_eq!(a.removed_volume_mm3().to_bits(), b.removed_volume_mm3().to_bits());
+}
+
 /// Session: while playing only the display copy is carved (authority
 /// untouched); pause hands back to the exact rebuild.
 #[test]
@@ -124,7 +156,7 @@ fn m43_live_rest_while_playing_then_exact_on_pause() {
     }
     // The mesh is built in the background: it comes within a few frames.
     let t_wait = Instant::now();
-    while updates == 0 && t_wait.elapsed().as_secs_f64() < 30.0 {
+    while (updates == 0 || cam.live_rest_progress() != Some(0.7)) && t_wait.elapsed().as_secs_f64() < 30.0 {
         if cam.sync_heightfield(&mut scene) {
             updates += 1;
         }

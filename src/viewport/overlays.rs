@@ -734,7 +734,7 @@ pub fn toolpath_gpu_key(tp: &Toolpath, spec: &ToolpathDrawSpec) -> u64 {
         q.position.y.to_bits().hash(&mut h);
         q.position.z.to_bits().hash(&mut h);
     }
-    tp.total_length().to_bits().hash(&mut h);
+    crate::cam::path_walk::total_length(tp).to_bits().hash(&mut h);
     spec.selected.hash(&mut h);
     spec.feed_colors.hash(&mut h);
     spec.progress.is_some().hash(&mut h);

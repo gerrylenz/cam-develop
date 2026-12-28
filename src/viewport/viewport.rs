@@ -702,7 +702,7 @@ pub fn show(
                 crate::viewport::overlays::toolpath_draw_specs(scene, toolpaths, &overlay_opts)
             {
                 let key = crate::viewport::overlays::toolpath_gpu_key(tp, &spec);
-                let cut = spec.progress.map(|p| p * tp.total_length());
+                let cut = spec.progress.map(|p| p * crate::cam::path_walk::total_length(tp));
                 gpu.push_toolpath(tp.id, key, cut, || {
                     crate::viewport::overlays::toolpath_path_instances(tp, &spec)
                 });

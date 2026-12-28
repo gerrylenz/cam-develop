@@ -279,6 +279,7 @@ mod cell_removal_metrics_tests;
 #[cfg(test)]
 mod inclined_feature_frame_tests;
 pub mod planning;
+pub mod path_walk;
 pub mod playback;
 mod pocket_links_validation_tests;
 pub mod pocket_strategy;

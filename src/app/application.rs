@@ -2356,6 +2356,9 @@ impl CamApplication {
                 self.state.status = t!("app.tool_change", tool = t, dia = format!("{:.1}", spec.diameter));
             }
         }
+        if self.state.cam.mesh_uploader.is_none() {
+            self.state.cam.mesh_uploader = self.gpu.as_ref().map(|g| g.uploader());
+        }
         // Rest material first: the collision check reads the current field.
         let behind = self.state.cam.rest_is_behind();
         if self.state.cam.sync_heightfield(&mut self.state.scene) {

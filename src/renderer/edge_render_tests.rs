@@ -94,6 +94,44 @@ fn diff_pixels(a: &[u8], b: &[u8]) -> usize {
         .count()
 }
 
+/// Buffers filled outside the UI thread draw the same picture; those of a
+/// mesh that is not the one in the scene are not used.
+#[test]
+fn buffers_from_the_background_draw_the_same() {
+    let Some(mut gpu) = try_gpu() else {
+        eprintln!("SKIPPED: no wgpu adapter");
+        return;
+    };
+    let mut scene = box_scene();
+    let mid = MeshId(10);
+    let picture = |gpu: &mut CadGpuRenderer, scene: &Scene| {
+        gpu.forget_mesh(mid);
+        gpu.sync_meshes(scene);
+        gpu.render_offscreen_rgba(scene, &camera(), DisplayMode::ShadedWithEdges, [320, 240])
+    };
+    let plain = picture(&mut gpu, &scene);
+    let up = gpu.uploader();
+    let mut other = scene.render_meshes[&mid].clone();
+    other.vertices.iter_mut().for_each(|v| *v *= 0.5);
+    let wrong = up.prepare(&other, None).unwrap();
+    up.hand_over(mid, wrong);
+    assert!(picture(&mut gpu, &scene) == plain, "the other mesh's buffers were drawn");
+    let small = {
+        let u = up.clone();
+        let (mesh, ready) = std::thread::spawn(move || {
+            let ready = u.prepare(&other, None).unwrap();
+            (other, ready)
+        })
+        .join()
+        .unwrap();
+        scene.render_meshes.insert(mid, mesh);
+        up.hand_over(mid, ready);
+        picture(&mut gpu, &scene)
+    };
+    assert!(small != plain);
+    assert!(picture(&mut gpu, &scene) == small);
+}
+
 #[test]
 fn m39_edges_render_as_wide_lines() {
     let Some(mut gpu) = try_gpu() else {

@@ -537,7 +537,10 @@ fn rest_part_dexels(
 }
 
 /// A display mesh being built off the UI thread (live removal while playing).
-type PendingRestMesh = std::sync::mpsc::Receiver<(crate::cad::geometry::RenderMeshData, Option<Vec<[f32; 4]>>)>;
+type PendingRestMesh = std::sync::mpsc::Receiver<BuiltRestMesh>;
+
+/// The mesh, its colours and (with a window) its graphics buffers.
+type BuiltRestMesh = (crate::cad::geometry::RenderMeshData, Option<Vec<[f32; 4]>>, Option<crate::renderer::gpu::PreparedMesh>);
 
 /// M44c — material of the rest object: neutral white under comparison colours.
 fn set_rest_colors(scene: &mut Scene, oid: Option<CadObjectId>, mesh_id: MeshId, colors: Option<Vec<[f32; 4]>>) {
@@ -596,6 +599,9 @@ struct LiveRest {
     /// The display mesh being built in the background: the tool keeps
     /// moving while a large rest mesh (millions of vertices) is made.
     pending: Option<PendingRestMesh>,
+    /// The mesh shown before: freed by the next background run (giving back
+    /// its 200 MB takes a while).
+    old: Option<(crate::cad::geometry::RenderMeshData, Option<Vec<[f32; 4]>>)>,
 }
 
 /// Widest cell [mm] of the fields path generation works in (the default
@@ -889,6 +895,8 @@ pub struct CamSession {
     /// Display rays per cell of the rest material while playing (Wiedergabe-
     /// Optionen): fewer than at rest keep the cutter moving on large parts.
     pub live_rest_rays: usize,
+    /// Fills graphics buffers in the background (`None` without a window).
+    pub mesh_uploader: Option<crate::renderer::gpu::MeshUploader>,
     pub heightfield_resolution: usize,
     /// Several parts are planned at once ([`CamSession::plan_field_resolution`]).
     several_parts: bool,
@@ -1237,6 +1245,7 @@ impl CamSession {
             show_remaining_mesh: true,
             rest_fine_display: true,
             live_rest_rays: crate::cam::rest_volume3d::DEXEL_RAYS_PER_CELL_COARSE,
+            mesh_uploader: None,
             heightfield_resolution: 64,
             several_parts: false,
             heightfield_max_cell_mm: 1.0,

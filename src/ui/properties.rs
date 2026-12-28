@@ -384,7 +384,7 @@ pub(crate) fn show_object_props(ui: &mut egui::Ui, state: &mut AppState, id: cra
             } else {
                 t!("properties.path.cycle_time", time = &time_lbl)
             });
-            let elapsed = tp.programmed_time_to_progress(state.cam.playback.progress, rapid);
+            let elapsed = crate::cam::path_walk::times(tp, state.cam.playback.progress).0;
             let remain = (est.seconds - elapsed).max(0.0);
             ui.label(t!(
                 "properties.path.elapsed_remaining",

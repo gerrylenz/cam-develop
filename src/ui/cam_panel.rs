@@ -139,9 +139,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
 
                     // Time on the right, the position fills the rest.
                     let time = state.cam.active_toolpath.and_then(|id| state.cam.toolpaths.get(&id)).map(|tp| {
-                        let rapid = crate::cam::DEFAULT_RAPID_RATE;
-                        let total = tp.estimate_cycle_time(rapid).seconds;
-                        let elapsed = tp.programmed_time_to_progress(state.cam.playback.progress, rapid);
+                        let (elapsed, total) = crate::cam::path_walk::times(tp, state.cam.playback.progress);
                         format!(
                             "{} / {}",
                             crate::cam::format_cycle_time(elapsed),
@@ -208,7 +206,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                         ui.monospace(line);
                     }
                     if has_paths {
-                        let has_stops = state.cam.active_path().is_some_and(|p| !p.program_stop_indices().is_empty());
+                        let has_stops = state.cam.active_path().is_some_and(crate::cam::path_walk::has_program_stops);
                         if has_stops {
                             ui.separator();
                             if icon_only_button(ui, true, "stop_prev", t!("cam_panel.prev_stop")).clicked() {
@@ -220,7 +218,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                                 after_jump(state, m);
                             }
                         }
-                        let has_t = state.cam.active_path().is_some_and(|p| !p.tool_change_indices().is_empty());
+                        let has_t = state.cam.active_path().is_some_and(crate::cam::path_walk::names_tools);
                         if has_t {
                             ui.separator();
                             if icon_only_button(ui, true, "tool_prev", t!("cam_panel.prev_tool")).clicked() {

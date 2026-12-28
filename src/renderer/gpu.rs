@@ -1,5 +1,6 @@
 //! Offscreen wgpu renderer for the CAD viewport (depth-buffered).
 
+use crate::cad::geometry::RenderMeshData;
 use crate::renderer::camera::Camera;
 use crate::renderer::camera::Projection;
 use crate::renderer::mesh::{
@@ -16,6 +17,7 @@ use bytemuck::{Pod, Zeroable};
 use eframe::egui;
 use glam::DMat4;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 const UNIFORM_ALIGN: u64 = 256;
 
@@ -105,6 +107,106 @@ pub fn plan_mesh_gpu_upload(
     }
 }
 
+/// Vertex, index and wireframe buffers of a mesh (its B-Rep edges are added
+/// by the caller).
+fn mesh_buffers(device: &wgpu::Device, mesh: &RenderMeshData, colors: Option<&[[f32; 4]]>) -> GpuMesh {
+    use wgpu::util::DeviceExt;
+    let verts = to_gpu_vertices_colored(&mesh.vertices, &mesh.normals, colors);
+    // A mesh larger than one buffer may be (the live rest of a
+    // 400 mm relief: 300 MB of vertices, the device takes 256 MB and
+    // wgpu aborts the app) goes up in parts; no triangle wireframe.
+    let max_bytes = device.limits().max_buffer_size;
+    let chunks = split_for_buffers(&verts, &mesh.indices, max_bytes);
+    let lines = if chunks.is_some() { Vec::new() } else { triangle_edge_lines(&mesh.indices) };
+    let lines = if (lines.len() * 4) as u64 > max_bytes { Vec::new() } else { lines };
+    let mut buffers: Vec<(wgpu::Buffer, wgpu::Buffer, u32)> = Vec::new();
+    let whole = [(verts, mesh.indices.clone())];
+    for (v, i) in chunks.as_deref().unwrap_or(&whole) {
+        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mesh-v"),
+            contents: bytemuck::cast_slice(v),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mesh-i"),
+            contents: bytemuck::cast_slice(i),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        buffers.push((vb, ib, i.len() as u32));
+    }
+    let mut buffers = buffers.into_iter();
+    let (vertex, index, first_count) = buffers.next().expect("one part at least");
+    let parts: Vec<_> = buffers.collect();
+    let line_index = if lines.is_empty() {
+        None
+    } else {
+        Some(
+            device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("mesh-l"),
+                    contents: bytemuck::cast_slice(&lines),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+        )
+    };
+    GpuMesh {
+        vertex,
+        index,
+        line_index,
+        index_count: first_count,
+        line_count: lines.len() as u32,
+        edge_instances: None,
+        edge_instance_count: 0,
+        parts,
+    }
+}
+
+/// The buffers of a mesh made outside the UI thread, and the mesh they
+/// belong to (by where its vertices lie).
+pub struct PreparedMesh {
+    of: (usize, usize, usize),
+    gpu: GpuMesh,
+}
+
+impl PreparedMesh {
+    fn place(mesh: &RenderMeshData) -> (usize, usize, usize) {
+        (mesh.vertices.as_ptr() as usize, mesh.vertices.len(), mesh.indices.len())
+    }
+
+    fn is_of(&self, mesh: &RenderMeshData) -> bool {
+        self.of == Self::place(mesh)
+    }
+}
+
+/// Fills the graphics buffers of large meshes in the background: the fine
+/// rest material shown while playing has millions of vertices, and the
+/// picture stood still while they were handed over.
+#[derive(Clone)]
+pub struct MeshUploader {
+    device: wgpu::Device,
+    ready: Arc<Mutex<HashMap<MeshId, PreparedMesh>>>,
+}
+
+impl std::fmt::Debug for MeshUploader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MeshUploader")
+    }
+}
+
+impl MeshUploader {
+    /// The buffers of `mesh`; `None`: nothing to draw.
+    pub fn prepare(&self, mesh: &RenderMeshData, colors: Option<&[[f32; 4]]>) -> Option<PreparedMesh> {
+        (!mesh.vertices.is_empty() && !mesh.indices.is_empty())
+            .then(|| PreparedMesh { of: PreparedMesh::place(mesh), gpu: mesh_buffers(&self.device, mesh, colors) })
+    }
+
+    /// The mesh is in the scene now: its buffers are taken at the next
+    /// [`CadGpuRenderer::sync_meshes`] (and dropped there if not wanted).
+    pub fn hand_over(&self, id: MeshId, mesh: PreparedMesh) {
+        self.ready.lock().unwrap_or_else(|e| e.into_inner()).insert(id, mesh);
+    }
+}
+
 /// M41: uploaded segments of one toolpath (rebuilt when its key changes).
 struct PathGpu {
     key: u64,
@@ -155,6 +257,7 @@ pub struct CadGpuRenderer {
     size: [u32; 2],
     texture_id: Option<egui::TextureId>,
     meshes: HashMap<MeshId, GpuMesh>,
+    uploader: MeshUploader,
     grid: Option<GridGpu>,
     target_format: wgpu::TextureFormat,
     pub background: [f32; 4],
@@ -425,6 +528,7 @@ impl CadGpuRenderer {
             }],
         });
 
+        let uploader = MeshUploader { device: device.clone(), ready: Default::default() };
         Self {
             device,
             queue,
@@ -449,6 +553,7 @@ impl CadGpuRenderer {
             size: [0, 0],
             texture_id: None,
             meshes: HashMap::new(),
+            uploader,
             grid: None,
             target_format,
             // Linear (sRGB ≈ 62/66/74): dark grey behind the grid.
@@ -555,6 +660,11 @@ impl CadGpuRenderer {
         self.uniform_capacity = new_cap;
     }
 
+    /// For filling the buffers of large meshes outside the UI thread.
+    pub fn uploader(&self) -> MeshUploader {
+        self.uploader.clone()
+    }
+
     pub fn sync_meshes(&mut self, scene: &Scene) {
         let needed: Vec<_> = scene
             .render_meshes
@@ -567,6 +677,7 @@ impl CadGpuRenderer {
             .collect();
 
         self.meshes.retain(|id, _| needed.contains(id));
+        let mut prepared = std::mem::take(&mut *self.uploader.ready.lock().unwrap_or_else(|e| e.into_inner()));
 
         for id in needed {
             let Some(mesh) = scene.render_meshes.get(&id) else {
@@ -590,49 +701,12 @@ impl CadGpuRenderer {
                     }
                 }
             }
-            let verts = to_gpu_vertices_colored(
-                &mesh.vertices,
-                &mesh.normals,
-                scene.mesh_colors.get(&id).map(|c| c.as_slice()),
-            );
-            use wgpu::util::DeviceExt;
-            // A mesh larger than one buffer may be (the live rest of a
-            // 400 mm relief: 300 MB of vertices, the device takes 256 MB and
-            // wgpu aborts the app) goes up in parts; no triangle wireframe.
-            let max_bytes = self.device.limits().max_buffer_size;
-            let chunks = split_for_buffers(&verts, &mesh.indices, max_bytes);
-            let lines = if chunks.is_some() { Vec::new() } else { triangle_edge_lines(&mesh.indices) };
-            let lines = if (lines.len() * 4) as u64 > max_bytes { Vec::new() } else { lines };
-            let mut buffers: Vec<(wgpu::Buffer, wgpu::Buffer, u32)> = Vec::new();
-            let whole = [(verts, mesh.indices.clone())];
-            for (v, i) in chunks.as_deref().unwrap_or(&whole) {
-                let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("mesh-v"),
-                    contents: bytemuck::cast_slice(v),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-                let ib = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("mesh-i"),
-                    contents: bytemuck::cast_slice(i),
-                    usage: wgpu::BufferUsages::INDEX,
-                });
-                buffers.push((vb, ib, i.len() as u32));
-            }
-            let mut buffers = buffers.into_iter();
-            let (vertex, index, first_count) = buffers.next().expect("one part at least");
-            let parts: Vec<_> = buffers.collect();
-            let line_index = if lines.is_empty() {
-                None
-            } else {
-                Some(
-                    self.device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("mesh-l"),
-                            contents: bytemuck::cast_slice(&lines),
-                            usage: wgpu::BufferUsages::INDEX,
-                        }),
-                )
+            let ready = prepared.remove(&id).filter(|p| p.is_of(mesh));
+            let mut gpu = match ready {
+                Some(p) => p.gpu,
+                None => mesh_buffers(&self.device, mesh, scene.mesh_colors.get(&id).map(|c| c.as_slice())),
             };
+            use wgpu::util::DeviceExt;
             let edges = scene
                 .edge_lines
                 .get(&id)
@@ -650,19 +724,9 @@ impl CadGpuRenderer {
                         }),
                 )
             };
-            self.meshes.insert(
-                id,
-                GpuMesh {
-                    vertex,
-                    index,
-                    line_index,
-                    index_count: first_count,
-                    line_count: lines.len() as u32,
-                    edge_instances,
-                    edge_instance_count: edges.len() as u32,
-                    parts,
-                },
-            );
+            gpu.edge_instances = edge_instances;
+            gpu.edge_instance_count = edges.len() as u32;
+            self.meshes.insert(id, gpu);
             self.mesh_buffer_creates += 1;
         }
     }

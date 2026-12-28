@@ -1683,6 +1683,24 @@ impl RestVolume3D {
         profile: RemovalProfile,
         flute_len: f64,
     ) -> usize {
+        self.apply_toolpath_range_from(path, from, to, tool_radius, tool_axis, profile, flute_len, None)
+    }
+
+    /// [`Self::apply_toolpath_range`], begun at `start`: a segment at or
+    /// before `from`, the length before it and the whole length, known to the
+    /// live display ([`crate::cam::path_walk`]); `None`: walked from the start.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_toolpath_range_from(
+        &mut self,
+        path: &Toolpath,
+        from: f64,
+        to: f64,
+        tool_radius: f64,
+        tool_axis: DVec3,
+        profile: RemovalProfile,
+        flute_len: f64,
+        start: Option<(usize, f64, f64)>,
+    ) -> usize {
         if path.segment_count() == 0 || tool_radius <= 0.0 {
             return 0;
         }
@@ -1690,14 +1708,15 @@ impl RestVolume3D {
         if axis.length_squared() < 1e-12 {
             return 0;
         }
-        let total = path.total_length().max(1e-12);
+        let (first, before, total) = start.unwrap_or_else(|| (0, 0.0, path.total_length()));
+        let total = total.max(1e-12);
         let cut_len = to.clamp(0.0, 1.0) * total;
         let start_len = from.clamp(0.0, 1.0) * total;
         if start_len > cut_len {
             return 0;
         }
         let step = self.sweep_step_mm(tool_radius);
-        let mut walked = 0.0;
+        let mut walked = before;
         let mut carved = 0usize;
         let t_carve = Instant::now();
 
@@ -1710,7 +1729,7 @@ impl RestVolume3D {
         };
 
         let fixed_axis = axis;
-        for (k, w) in path.points.windows(2).enumerate() {
+        for (k, w) in path.points.windows(2).enumerate().skip(first) {
             let a = w[0].position;
             let b = w[1].position;
             let seg = (b - a).length();

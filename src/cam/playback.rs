@@ -1,5 +1,6 @@
 //! Toolpath playback — sample pose along polyline by arc-length progress.
 
+use crate::cam::path_walk;
 use crate::cam::toolpath::{
     CoolantState, DEFAULT_FEED_RATE, DEFAULT_RAPID_RATE, MotionType, ProgramStop, SpindleState,
     Toolpath, ToolpathPoint,
@@ -112,7 +113,7 @@ impl ToolpathPlayback {
         if !self.playing || path.segment_count() == 0 {
             return;
         }
-        let total = path.total_length().max(1e-9);
+        let total = path_walk::total_length(path).max(1e-9);
         let before = self.progress;
         let delta = if self.use_feed_time {
             let rate = segment_rate_at_progress(path, self.progress);
@@ -125,9 +126,9 @@ impl ToolpathPlayback {
 
         // Stop at the first M0/M1 crossed in this step.
         if self.pause_on_m0 || self.pause_on_m1 {
-            if let Some(pose_before) = sample_at_progress(path, before) {
+            if let Some(pose_before) = path_walk::sample(path, before) {
                 let start_idx = pose_before.segment_index;
-                if let Some(stop_idx) = path.next_program_stop_after(start_idx.saturating_sub(1)) {
+                if let Some(stop_idx) = path_walk::next_program_stop_after(path, start_idx.saturating_sub(1)) {
                     let stop = path.points[stop_idx].program_stop;
                     let should = match stop {
                         ProgramStop::Mandatory => self.pause_on_m0,
@@ -135,7 +136,7 @@ impl ToolpathPlayback {
                         ProgramStop::None => false,
                     };
                     if should {
-                        let stop_prog = path.progress_at_point(stop_idx);
+                        let stop_prog = path_walk::progress_at_point(path, stop_idx);
                         if stop_prog > before + 1e-9 && stop_prog <= after + 1e-9 {
                             self.progress = stop_prog;
                             self.playing = false;
@@ -158,13 +159,13 @@ impl ToolpathPlayback {
     }
 
     pub fn sample(&self, path: &Toolpath) -> Option<ToolPose> {
-        sample_at_progress(path, self.progress)
+        path_walk::sample(path, self.progress)
     }
 }
 
 /// Programmed travel rate [units/min] for the segment at `progress`.
 pub fn segment_rate_at_progress(path: &Toolpath, progress: f64) -> f64 {
-    let pose = match sample_at_progress(path, progress) {
+    let pose = match path_walk::sample(path, progress) {
         Some(p) => p,
         None => return DEFAULT_FEED_RATE,
     };
@@ -174,6 +175,23 @@ pub fn segment_rate_at_progress(path: &Toolpath, progress: f64) -> f64 {
             .feed_rate
             .filter(|f| *f > 1e-9)
             .unwrap_or(DEFAULT_FEED_RATE),
+    }
+}
+
+/// The tool `along` [mm] into the segment that starts at point `i`.
+pub(crate) fn pose_on_segment(path: &Toolpath, i: usize, along: f64) -> ToolPose {
+    let (a, b) = (&path.points[i], &path.points[i + 1]);
+    let seg = (b.position - a.position).length();
+    let t = if seg < 1e-12 { 0.0 } else { (along / seg).clamp(0.0, 1.0) };
+    let rotary_deg = match (a.rotary_deg, b.rotary_deg) {
+        (Some(p), Some(q)) => Some(p + (q - p) * t),
+        (p, q) => q.or(p),
+    };
+    ToolPose {
+        position: a.position + (b.position - a.position) * t,
+        axis: axis_at(path, rotary_deg),
+        rotary_deg,
+        ..ToolPose::from_point(path, b, i + 1)
     }
 }
 
@@ -199,29 +217,7 @@ pub fn sample_at_progress(path: &Toolpath, progress: f64) -> Option<ToolPose> {
         let b = &pts[i + 1];
         let seg = (b.position - a.position).length();
         if walked + seg >= target || i + 1 == pts.len() - 1 {
-            let t = if seg < 1e-12 {
-                0.0
-            } else {
-                ((target - walked) / seg).clamp(0.0, 1.0)
-            };
-            let position = a.position + (b.position - a.position) * t;
-            let rotary_deg = match (a.rotary_deg, b.rotary_deg) {
-                (Some(p), Some(q)) => Some(p + (q - p) * t),
-                (p, q) => q.or(p),
-            };
-            return Some(ToolPose {
-                position,
-                axis: axis_at(path, rotary_deg),
-                rotary_deg,
-                motion: b.motion,
-                segment_index: i + 1,
-                feed_rate: b.feed_rate,
-                spindle_rpm: b.spindle_rpm,
-                tool_number: b.tool_number,
-                spindle: b.spindle,
-                coolant: b.coolant,
-                program_stop: b.program_stop,
-            });
+            return Some(pose_on_segment(path, i, target - walked));
         }
         walked += seg;
     }

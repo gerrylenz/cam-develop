@@ -3921,7 +3921,14 @@ fn playback_carries_the_live_material_into_the_next_operation() {
     // The raster chosen for playback; coarser on the fly, without a rebuild.
     assert_eq!(s.cam.live_rest_volume().unwrap().display_rays_per_cell(), s.cam.live_rest_rays);
     s.cam.live_rest_rays = 1;
-    let _ = s.cam.sync_heightfield(&mut s.scene);
+    // Cut on as soon as the mesh being built in the background is done.
+    for _ in 0..3_000 {
+        let _ = s.cam.sync_heightfield(&mut s.scene);
+        if s.cam.live_rest_progress() == Some(0.6) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert_eq!(s.cam.live_rest_volume().unwrap().display_rays_per_cell(), 1);
     assert_eq!(s.cam.live_rest_progress(), Some(0.6), "thinned, not built again");
     let live = s.cam.live_rest_volume().unwrap().removed_volume_mm3();

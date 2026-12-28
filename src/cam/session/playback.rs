@@ -339,7 +339,7 @@ impl CamSession {
             self.playback.playing = false;
             return;
         };
-        if path.segment_count() == 0 || path.total_length() < 1e-9 {
+        if path.segment_count() == 0 || crate::cam::path_walk::total_length(path) < 1e-9 {
             self.playback.playing = false;
             return;
         }

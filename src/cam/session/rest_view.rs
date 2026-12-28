@@ -320,6 +320,7 @@ impl CamSession {
                 dirty: true,
                 last_mesh: None,
                 pending: None,
+                old: None,
             });
         }
         let Some(path) = self.toolpaths.get(&active) else {
@@ -344,9 +345,25 @@ impl CamSession {
         let Some(live) = self.live_rest.as_mut() else {
             return false;
         };
+        // A mesh built in the background: shown when ready; until then the
+        // tool moves on over the last one. The material is cut on only then:
+        // while the mesh is built it reads the same storage, and cutting
+        // would copy all of it (a million rays at the finest display).
+        let mut built = None;
+        if let Some(rx) = live.pending.as_ref() {
+            match rx.try_recv() {
+                Ok(m) => {
+                    live.pending = None;
+                    built = Some(m);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => live.pending = None,
+            }
+        }
         if progress > live.progress {
+            let start = crate::cam::path_walk::PathWalk::of(path).map(|w| w.start_at(live.progress));
             live.vol
-                .apply_toolpath_range(path, live.progress, progress, radius, axis, profile, flute);
+                .apply_toolpath_range_from(path, live.progress, progress, radius, axis, profile, flute, start);
             live.progress = progress;
             live.dirty = true;
         }
@@ -375,19 +392,6 @@ impl CamSession {
         let Some(live) = self.live_rest.as_mut() else {
             return false;
         };
-        // A mesh built in the background: shown when ready; until then the
-        // tool moves on over the last one.
-        let mut built = None;
-        if let Some(rx) = live.pending.as_ref() {
-            match rx.try_recv() {
-                Ok(m) => {
-                    live.pending = None;
-                    built = Some(m);
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => live.pending = None,
-            }
-        }
         if built.is_none() {
             let due = live
                 .last_mesh
@@ -402,8 +406,13 @@ impl CamSession {
             let vol = live.vol.clone();
             let part = if self.rest_compare_colors { rest_part_dexels(&vol, scene, &mut self.part_dexels, &self.part_compare) } else { None };
             let (tx, rx) = std::sync::mpsc::channel();
+            let (uploader, old) = (self.mesh_uploader.clone(), live.old.take());
             let spawned = std::thread::Builder::new().name("rest-mesh".into()).spawn(move || {
-                let _ = tx.send(build_rest_display_mesh(&vol, mesh_id, part.as_deref()));
+                drop(old);
+                let (mesh, colors) = build_rest_display_mesh(&vol, mesh_id, part.as_deref());
+                drop(vol);
+                let ready = uploader.and_then(|u| u.prepare(&mesh, colors.as_deref()));
+                let _ = tx.send((mesh, colors, ready));
             });
             match spawned {
                 Ok(_) => {
@@ -411,13 +420,20 @@ impl CamSession {
                     return false;
                 }
                 // No thread: build here.
-                Err(_) => built = Some(build_rest_display_mesh(&live.vol, mesh_id, None)),
+                Err(_) => {
+                    let (mesh, colors) = build_rest_display_mesh(&live.vol, mesh_id, None);
+                    built = Some((mesh, colors, None));
+                }
             }
         }
-        let Some((mesh, colors)) = built else {
+        let Some((mesh, colors, ready)) = built else {
             return false;
         };
-        scene.render_meshes.insert(mesh_id, mesh);
+        let old_colors = scene.mesh_colors.remove(&mesh_id);
+        live.old = scene.render_meshes.insert(mesh_id, mesh).map(|m| (m, old_colors));
+        if let (Some(u), Some(ready)) = (self.mesh_uploader.as_ref(), ready) {
+            u.hand_over(mesh_id, ready);
+        }
         set_rest_colors(scene, Some(oid), mesh_id, colors);
         if let Some(obj) = scene.get_mut(oid) {
             obj.visible = true;
