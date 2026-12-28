@@ -803,6 +803,7 @@ impl HeightField {
     }
 
     /// Flat-end mill in **field** coordinates: disk in field XY, tip field-Z.
+    #[cfg(test)]
     pub fn mill_disk(&mut self, x: f64, y: f64, tip_z: f64, radius: f64) {
         self.mill_profile(x, y, tip_z, radius, RemovalProfile::FlatEnd);
     }
@@ -812,6 +813,7 @@ impl HeightField {
     /// Tip is the south pole; centre at `(x,y, tip_z+R)`. Surface:
     /// `z = tip_z + R − √(R² − d²)` for `d ≤ R`. Does **not** lower a flat
     /// cylinder of height above the sphere (no cylindrical side carve beyond R).
+    #[cfg(test)]
     pub fn mill_ball(&mut self, x: f64, y: f64, tip_z: f64, radius: f64) {
         self.mill_profile(x, y, tip_z, radius, RemovalProfile::BallNose);
     }
