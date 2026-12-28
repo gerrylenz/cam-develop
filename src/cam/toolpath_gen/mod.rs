@@ -4988,6 +4988,40 @@ mod tests {
         assert!(descents >= 3, "one entry per level, got {descents}");
     }
 
+    /// 2026-12-28: 3D roughing went down at rapid to one level above, where
+    /// the levels above had cleared another area: what the path left standing
+    /// under the helix is known, a rib at its rim too.
+    #[test]
+    fn a_helix_knows_what_stands_under_it() {
+        let job = sample_job(OperationKind::ThreeDRoughing, FeatureKind::Freeform);
+        let mut b = PathBuilder::new(&job, crate::cam::toolpath_gen::cut_frame_for_job(&job));
+        let (c, hr, r, top) = ((50.0, 0.0), 2.0, 6.0, 12.0);
+        let stands = |b: &PathBuilder| strategies::stands_under_helix(b, c, hr, r, top);
+        assert_eq!(stands(&b), top);
+        // The same helix one level higher took all of it.
+        let turn = |b: &mut PathBuilder, z: f64| {
+            b.rapid_local(DVec3::new(c.0 + hr, c.1, 30.0));
+            for i in 0..=48 {
+                let (s, k) = (i as f64 / 48.0 * std::f64::consts::TAU).sin_cos();
+                b.feed_local(DVec3::new(c.0 + hr * k, c.1 + hr * s, z));
+            }
+            b.rapid_local(DVec3::new(c.0 + hr, c.1, 30.0));
+        };
+        turn(&mut b, 9.0);
+        assert!((stands(&b) - 9.0).abs() < 1e-9);
+        // Lower beside it only: a rib of the level above is left at the rim.
+        b.rapid_local(DVec3::new(48.5, -20.0, 30.0));
+        b.feed_local(DVec3::new(48.5, -20.0, 3.0));
+        b.feed_local(DVec3::new(48.5, 20.0, 3.0));
+        assert!((stands(&b) - 9.0).abs() < 1e-9);
+        // A rapid takes nothing.
+        b.rapid_local(DVec3::new(53.0, 20.0, 3.0));
+        b.rapid_local(DVec3::new(53.0, -20.0, 3.0));
+        assert!((stands(&b) - 9.0).abs() < 1e-9);
+        turn(&mut b, 3.0);
+        assert!((stands(&b) - 3.0).abs() < 1e-9);
+    }
+
     /// M70: helix boring Ø10 with a Ø6 end mill: no vertical feed into the
     /// hole (only the 0.5 mm air feed to its top), helix slope ≤ 1:10, tool
     /// centre never beyond hole radius − R, reaches the full depth.

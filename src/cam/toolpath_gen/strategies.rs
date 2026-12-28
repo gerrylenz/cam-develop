@@ -1700,6 +1700,7 @@ fn adaptive_clear_region(
         r,
         helix_d,
         r_clear: outside_entry_radius(job),
+        stands_to: leaves_narrow.then_some(z_stock),
     };
     // Bands between the island tops: above an island top its keep-out does
     // not apply, the stock on the island is cleared down to its top (the
@@ -2249,7 +2250,7 @@ pub(crate) fn adaptive_profile_engaged(
     emit_adaptive_levels(
         b,
         &regions,
-        AdaptiveLevels { mode: job.lead_in, z_top, z_final, sd, retract, r, helix_d, r_clear: outside_entry_radius(job) },
+        AdaptiveLevels { mode: job.lead_in, z_top, z_final, sd, retract, r, helix_d, r_clear: outside_entry_radius(job), stands_to: None },
         &air,
         &keepouts_now,
     );
@@ -2277,6 +2278,54 @@ struct AdaptiveLevels {
     helix_d: f64,
     /// Tool radius + safety distance for a descent beside the stock.
     r_clear: f64,
+    /// 3D roughing: top of the stock. Its levels clear different areas; a
+    /// helix goes down from above what the path left standing there.
+    stands_to: Option<f64>,
+}
+
+/// How high the stock (up to `top`) stands anywhere a cutter of radius `r`
+/// sweeps on a helix of radius `hr` about `c`, the path so far cut out of it.
+pub(super) fn stands_under_helix(b: &PathBuilder, c: (f64, f64), hr: f64, r: f64, top: f64) -> f64 {
+    let reach = hr + r;
+    // Feed moves near it: start, way, higher end.
+    let mut near: Vec<((f64, f64), (f64, f64), f64)> = Vec::new();
+    let mut last: Option<DVec3> = None;
+    for p in &b.points {
+        let q = b.frame.local(p.position);
+        if let (Some(a), crate::cam::toolpath::MotionType::Feed) = (last, p.motion) {
+            let beside = |lo: f64, hi: f64, at: f64| lo - r > at + reach || hi + r < at - reach;
+            if !beside(a.x.min(q.x), a.x.max(q.x), c.0) && !beside(a.y.min(q.y), a.y.max(q.y), c.1) {
+                near.push(((a.x, a.y), (q.x - a.x, q.y - a.y), a.z.max(q.z)));
+            }
+        }
+        last = Some(q);
+    }
+    // Samples at most half a millimetre apart, the rim just inside the cut
+    // of the same helix one level higher.
+    let rim = reach - 0.05;
+    let rings = (rim / 0.5).ceil().max(1.0) as usize;
+    let mut stands = f64::NEG_INFINITY;
+    for i in 0..=rings {
+        let rr = rim * i as f64 / rings as f64;
+        let n = ((2.0 * PI * rr / 0.5).ceil() as usize).max(1);
+        for k in 0..n {
+            let (sin, cos) = (2.0 * PI * k as f64 / n as f64).sin_cos();
+            let q = (c.0 + rr * cos, c.1 + rr * sin);
+            let mut h = top;
+            for (a, w, z) in near.iter().filter(|m| m.2 < top) {
+                if *z >= h {
+                    continue;
+                }
+                let (dx, dy) = (q.0 - a.0, q.1 - a.1);
+                let t = ((dx * w.0 + dy * w.1) / (w.0 * w.0 + w.1 * w.1).max(1e-18)).clamp(0.0, 1.0);
+                if (dx - t * w.0).plane_len(dy - t * w.1) <= r {
+                    h = *z;
+                }
+            }
+            stands = stands.max(h);
+        }
+    }
+    stands
 }
 
 fn emit_adaptive_levels(
@@ -2287,7 +2336,7 @@ fn emit_adaptive_levels(
     keepouts_now: &[KeepOut],
 ) -> Emitted {
     use super::adaptive as ad;
-    let AdaptiveLevels { mode, z_top, z_final, sd, retract, r, helix_d, r_clear } = lv;
+    let AdaptiveLevels { mode, z_top, z_final, sd, retract, r, helix_d, r_clear, stands_to } = lv;
     use crate::cam::operations::LeadStrategy as LS;
     let pts = |p: &ad::AdaptivePath| -> Vec<(f64, f64)> {
         p.xy.chunks(2).map(|c| (c[0], c[1])).collect()
@@ -2299,6 +2348,22 @@ fn emit_adaptive_levels(
     // plan is the same on every level and the map holds the material at the
     // band's lowest level, so the points are found once.
     let entries = plan_air_entries(regions, air, r, r_clear, keepouts_now, mode != LS::Helix);
+    // Helix about `c` from `from` to `to`: from above what stands there.
+    let helix = |b: &mut PathBuilder, c: (f64, f64), from: f64, to: f64| {
+        let hr = 0.5 * helix_d;
+        let top = stands_to.map_or(from, |t| stands_under_helix(b, c, hr, r, t) + 0.2);
+        let from = if top > from + 0.05 { top } else { from };
+        let p0 = push_out_of_keepouts((c.0 + hr, c.1), keepouts_now);
+        b.rapid_clear_xy(p0.0, p0.1, retract);
+        b.rapid_local(DVec3::new(p0.0, p0.1, from));
+        let mut h = from;
+        while h > to + 1e-9 {
+            // One stepdown (and the 0.2 mm above it) at a time.
+            let next = if h - sd - 0.2 <= to + 1e-6 { to } else { h - sd };
+            stepped_helix_down(b, c, hr, h, next, keepouts_now);
+            h = next;
+        }
+    };
     let mut emitted = Emitted::default();
     let mut z = z_top;
     let mut first_level = true;
@@ -2331,11 +2396,7 @@ fn emit_adaptive_levels(
                     b.feed_local(DVec3::new(hx, hy, z));
                 }
             } else {
-                let hr = 0.5 * helix_d;
-                let p0 = push_out_of_keepouts((hx + hr, hy), keepouts_now);
-                b.rapid_clear_xy(p0.0, p0.1, retract);
-                b.rapid_local(DVec3::new(p0.0, p0.1, start_h));
-                stepped_helix_down(b, (hx, hy), hr, start_h, z, keepouts_now);
+                helix(b, (hx, hy), start_h, z);
             }
             b.end_entry();
             let mut reenter = false;
@@ -2388,12 +2449,7 @@ fn emit_adaptive_levels(
                         // Too short for a straight backward ramp (a back-and-
                         // forth ramp gains depth without lateral extent): helix
                         // about the pass start instead, then onto it.
-                        let hr = 0.5 * helix_d;
-                        let (cx, cy) = q[0];
-                        let p0 = push_out_of_keepouts((cx + hr, cy), keepouts_now);
-                        b.rapid_clear_xy(p0.0, p0.1, retract);
-                        b.rapid_local(DVec3::new(p0.0, p0.1, start_h));
-                        stepped_helix_down(b, (cx, cy), hr, start_h, z, keepouts_now);
+                        helix(b, q[0], start_h, z);
                         feed_outside_keepouts_z(b, q[0], z, keepouts_now);
                     } else {
                     let walk = ramp_walk(&q, need);
