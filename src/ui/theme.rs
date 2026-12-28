@@ -165,6 +165,9 @@ fn install_symbol_fallback(ctx: &egui::Context) {
 /// egui Visuals + Spacing im Compact-Stil setzen.
 pub fn apply(ctx: &egui::Context) {
     install_symbol_fallback(ctx);
+    // egui keeps a style for light and one for dark and follows the system
+    // (macOS, Windows): what is set below would not hold on a light one.
+    ctx.set_theme(egui::Theme::Dark);
     let t = ThemeTokens::werkstatt();
     let mut visuals = Visuals::dark();
     visuals.override_text_color = Some(t.text);
@@ -233,6 +236,18 @@ pub fn tokens() -> ThemeTokens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A light system (macOS, Windows) does not change the colours.
+    #[test]
+    fn a_light_system_keeps_the_colours() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let input = egui::RawInput { system_theme: Some(egui::Theme::Light), ..Default::default() };
+        let _ = ctx.run(input, |ctx| {
+            assert_eq!(ctx.style().visuals.override_text_color, Some(ThemeTokens::werkstatt().text));
+            assert!(ctx.style().visuals.dark_mode);
+        });
+    }
 
     /// G2: none of the earlier (pre-G2) chrome colours remains.
     #[test]
