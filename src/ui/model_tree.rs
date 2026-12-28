@@ -3,6 +3,7 @@ use crate::scene::object::{BodyRole, ObjectKind};
 use crate::scene::object_id::{CadObjectId, FeatureId};
 use crate::ui::chrome;
 use crate::ui::shell;
+use crate::ui::svg_icons::menu_entry;
 use eframe::egui::{self, Rect, Sense, collapsing_header::CollapsingState};
 
 /// Floating left browser: Struktur-Baum (ein-/ausklappbar) + Setups/Ops.
@@ -742,7 +743,7 @@ fn part_names(state: &AppState, rows: &[(usize, crate::scene::object_id::Operati
 /// Menu entry „Auto-Plan for this part only“, greyed with the reason.
 fn part_plan_button(ui: &mut egui::Ui, state: &AppState) -> bool {
     let can = crate::app::commands::can_plan_parts(state);
-    let r = ui.add_enabled(can.is_ok(), egui::Button::new(t!("tree.plan_part"))).on_hover_text(t!("tree.plan_part_tip"));
+    let r = ui.add_enabled(can.is_ok(), menu_entry(ui.ctx(), Some("plan_auto"), t!("tree.plan_part"))).on_hover_text(t!("tree.plan_part_tip"));
     let r = if let Err(why) = can { r.on_disabled_hover_text(why) } else { r };
     if r.clicked() {
         ui.close_menu();
@@ -957,16 +958,16 @@ fn show_operation_rows(
             if let Some(many) = many {
                 resp.context_menu(|ui| {
                     let n = many.len();
-                    if ui.button(t!("tree.op.enable_n", n = n)).clicked() {
+                    if ui.add(menu_entry(ui.ctx(), Some("suppress"), t!("tree.op.enable_n", n = n))).clicked() {
                         action = Some(RowAction::EnableMany(many.clone(), true));
                         ui.close_menu();
                     }
-                    if ui.button(t!("tree.op.disable_n", n = n)).clicked() {
+                    if ui.add(menu_entry(ui.ctx(), Some("suppress"), t!("tree.op.disable_n", n = n))).clicked() {
                         action = Some(RowAction::EnableMany(many.clone(), false));
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button(t!("tree.op.delete_n", n = n)).clicked() {
+                    if ui.add(menu_entry(ui.ctx(), Some("delete"), t!("tree.op.delete_n", n = n))).clicked() {
                         action = Some(RowAction::DeleteMany(many.clone()));
                         ui.close_menu();
                     }
@@ -974,12 +975,12 @@ fn show_operation_rows(
                 return;
             }
             resp.context_menu(|ui| {
-                if ui.button(t!("tree.op.edit")).clicked() {
+                if ui.add(menu_entry(ui.ctx(), Some("settings"), t!("tree.op.edit"))).clicked() {
                     action = Some(RowAction::Edit(op_id));
                     ui.close_menu();
                 }
                 if ui
-                    .add_enabled(enabled, egui::Button::new(t!("tree.op.make_path")))
+                    .add_enabled(enabled, menu_entry(ui.ctx(), Some("paths"), t!("tree.op.make_path")))
                     .on_hover_text(t!("tree.op.make_path_tip"))
                     .clicked()
                 {
@@ -988,18 +989,18 @@ fn show_operation_rows(
                 }
                 if let Some(sid) = scene_oid {
                     let l = if local_vis { t!("tree.op.hide_path") } else { t!("tree.op.show_path") };
-                    if ui.button(l).clicked() {
+                    if ui.add(menu_entry(ui.ctx(), Some("eye"), l)).clicked() {
                         action = Some(RowAction::PathVisible(sid, !local_vis));
                         ui.close_menu();
                     }
                 }
                 let l = if enabled { t!("tree.op.disable") } else { t!("tree.op.enable") };
-                if ui.button(l).clicked() {
+                if ui.add(menu_entry(ui.ctx(), Some("suppress"), l)).clicked() {
                     action = Some(RowAction::Enable(op_id, !enabled));
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button(t!("common.delete")).clicked() {
+                if ui.add(menu_entry(ui.ctx(), Some("delete"), t!("common.delete"))).clicked() {
                     action = Some(RowAction::Delete(op_id));
                     ui.close_menu();
                 }
@@ -1863,10 +1864,10 @@ pub(crate) fn part_menu(ui: &mut egui::Ui, state: &AppState, id: CadObjectId) ->
     // A copy on the plasma sheet: one copy fewer, or none.
     if state.cam.is_part_copy(id) {
         let copies = state.cam.tool_library.machine.plasma.copies.max(1);
-        if ui.button(t!("tree.copy.remove")).on_hover_text(t!("tree.copy.remove_tip")).clicked() {
+        if ui.add(menu_entry(ui.ctx(), Some("part_remove"), t!("tree.copy.remove"))).on_hover_text(t!("tree.copy.remove_tip")).clicked() {
             pick = Some(PartPick::Copies(copies - 1));
         }
-        if ui.button(t!("tree.copy.remove_all")).on_hover_text(t!("tree.copy.remove_all_tip")).clicked() {
+        if ui.add(menu_entry(ui.ctx(), Some("delete"), t!("tree.copy.remove_all"))).on_hover_text(t!("tree.copy.remove_all_tip")).clicked() {
             pick = Some(PartPick::Copies(1));
         }
     } else {
@@ -1878,13 +1879,13 @@ pub(crate) fn part_menu(ui: &mut egui::Ui, state: &AppState, id: CadObjectId) ->
             }
             let can = crate::app::commands::can_plan_features(state, false);
             let all = if several { t!("tree.plan_all") } else { t!("tree.plan_auto") };
-            if ui.add_enabled(can.is_ok(), egui::Button::new(all)).clicked() {
+            if ui.add_enabled(can.is_ok(), menu_entry(ui.ctx(), Some("plan_auto"), all)).clicked() {
                 pick = Some(PartPick::PlanAll);
             }
             // Greyed: why, and the way on.
             if let Err(why) = can {
                 ui.label(egui::RichText::new(why).small().weak());
-                if !state.cam.is_plasma() && state.cam.stock.is_none() && ui.button(t!("tree.make_stock")).clicked() {
+                if !state.cam.is_plasma() && state.cam.stock.is_none() && ui.add(menu_entry(ui.ctx(), Some("stock_model"), t!("tree.make_stock"))).clicked() {
                     pick = Some(PartPick::Stock);
                 }
             }
@@ -1899,14 +1900,14 @@ pub(crate) fn part_menu(ui: &mut egui::Ui, state: &AppState, id: CadObjectId) ->
             let arranged = several && role.is_some() && state.document.as_ref().is_some_and(|d| crate::cad::arrange::record_of(&d.source_path).is_some());
             if arranged {
                 let can = crate::app::commands::can_add_parts(state, false);
-                let r = ui.add_enabled(can.is_ok(), egui::Button::new(t!("tree.model.remove_part"))).on_hover_text(t!("tree.model.remove_part_tip"));
+                let r = ui.add_enabled(can.is_ok(), menu_entry(ui.ctx(), Some("part_remove"), t!("tree.model.remove_part"))).on_hover_text(t!("tree.model.remove_part_tip"));
                 let r = if let Err(why) = can { r.on_disabled_hover_text(why) } else { r };
                 if r.clicked() {
                     pick = Some(PartPick::RemovePart);
                 }
             }
             let all = if arranged { t!("tree.model.remove_all") } else { t!("tree.model.remove") };
-            if ui.button(all).on_hover_text(t!("tree.model.remove_tip")).clicked() {
+            if ui.add(menu_entry(ui.ctx(), Some("delete"), all)).on_hover_text(t!("tree.model.remove_tip")).clicked() {
                 pick = Some(PartPick::RemoveModel);
             }
         }
@@ -1963,7 +1964,17 @@ pub(crate) fn view_part_menu(state: &mut AppState) {
 /// One entry per role, the current one marked; the one clicked.
 pub(crate) fn role_buttons(ui: &mut egui::Ui, now: Option<BodyRole>) -> Option<BodyRole> {
     ui.weak(t!("roles.title"));
-    BodyRole::ALL.into_iter().filter(|r| ui.selectable_label(now == Some(*r), r.label()).on_hover_text(r.tip()).clicked()).last()
+    let icon = |r: BodyRole| match r {
+        BodyRole::FinishedPart => "obj_part",
+        BodyRole::Stock => "obj_stock",
+        BodyRole::Fixture => "obj_fixture",
+        BodyRole::Reference => "style_hidden",
+        BodyRole::Unclassified => "obj_other",
+    };
+    BodyRole::ALL
+        .into_iter()
+        .filter(|r| ui.add(menu_entry(ui.ctx(), Some(icon(*r)), r.label()).selected(now == Some(*r))).on_hover_text(r.tip()).clicked())
+        .last()
 }
 
 /// The number of copies on the plasma sheet changed in the browser: kept,

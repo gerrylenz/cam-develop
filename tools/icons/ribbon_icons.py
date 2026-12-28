@@ -886,6 +886,86 @@ def _boss(ic):
 add('feat_boss', flat('feat_boss', 'Zapfen', _boss))
 add('feat_other', flat('feat_other', 'Feature', lambda ic: ic.ring(32, 32, 10, A3, OW, fill=A2)))
 
+# ------------------------------------------------------ menu entries ----
+
+
+def _file_new(ic):
+    ic.stroke('M16 6L38 6L50 18L50 58L16 58Z', INK, OW, fill=P1)
+    ic.stroke('M38 6L38 18L50 18Z', INK, OW, fill=P3)
+
+
+def _folder(ic):
+    ic.stroke('M6 14L24 14L30 21L54 21L54 52L6 52Z', INK, OW, fill=P2)
+    ic.stroke('M6 52L14 29L61 29L54 52Z', A3, OW, fill=A2)
+
+
+def _plan_folder(ic):
+    ic.stroke('M6 12L24 12L30 19L58 19L58 54L6 54Z', INK, OW, fill=P2)
+    ic.stroke(poly([(15, 29), (49, 29), (49, 37), (15, 37), (15, 45), (38, 45)], False), A2, AW)
+
+
+def _keyboard(ic):
+    ic.stroke(rrect(4, 16, 60, 48, 5), INK, OW, fill=P2)
+    for y in (25, 33):
+        for x in (13, 22.5, 32, 41.5, 51):
+            ic.dot(x, y, 2.8, LINE_DARK)
+    ic.stroke(poly([(22, 41), (42, 41)], False), A2, AW)
+
+
+def _info(ic):
+    ic.ring(32, 32, 25, A3, OW, fill=A2)
+    ic.dot(32, 20, 3.6, LINE_DARK)
+    ic.stroke(poly([(32, 30), (32, 46)], False), LINE_DARK, NW * 1.2)
+
+
+def _update(ic):
+    ic.ring(32, 32, 25, A3, OW, fill=A2)
+    ic.stroke(poly([(32, 46), (32, 19)], False), LINE_DARK, NW)
+    ic.stroke(poly([(21, 30), (32, 18), (43, 30)], False), LINE_DARK, NW)
+
+
+def _quit(ic):
+    ic.stroke('M21 16A22 22 0 1 0 43 16', LINE_DARK, NW, fill=None)
+    ic.stroke(poly([(32, 8), (32, 30)], False), A3, NW)
+
+
+add('file_new', flat('file_new', 'Neu', _file_new))
+add('folder', flat('folder', 'Öffnen', _folder))
+add('project_open', flat('project_open', 'Projekt öffnen', _plan_folder))
+add('part_reload', badge(CUBE, flat('m', '', _refresh), 'Modell neu laden'))
+add('part_add', badge(CUBE, mark_plus(), 'Teil hinzufügen'))
+add('part_remove', badge(CUBE, mark_minus(), 'Teil entfernen'))
+add('keyboard', flat('keyboard', 'Tastatur', _keyboard))
+add('info', flat('info', 'Über', _info))
+add('update', flat('update', 'Aktualisieren', _update))
+add('quit', flat('quit', 'Beenden', _quit))
+add('eye', EYE)
+
+
+def view_cube(name, title, on):
+    """Cube with the faces looked at in blue; seen from the front right."""
+    def fn(ic):
+        pr = box(24, 24, 24, 54)
+        a, h = 12, 24
+        faces = {
+            'bottom': ((-a, -a, 0), (a, -a, 0), (a, a, 0), (-a, a, 0)),
+            'back': ((-a, -a, 0), (a, -a, 0), (a, -a, h), (-a, -a, h)),
+            'left': ((-a, -a, 0), (-a, a, 0), (-a, a, h), (-a, -a, h)),
+            'top': ((-a, -a, h), (a, -a, h), (a, a, h), (-a, a, h)),
+            'front': ((-a, a, 0), (a, a, 0), (a, a, h), (-a, a, h)),
+            'right': ((a, -a, 0), (a, a, 0), (a, a, h), (a, -a, h)),
+        }
+        for k, c in zip(on, (A1, A2, A3)):
+            ic.fill(pr.poly(*faces[k]), A2 if len(on) == 1 else c)
+        for k in faces:
+            ic.stroke(pr.poly(*faces[k]), LINE_DARK, OW * 0.9)
+    add(name, flat(name, title, fn))
+
+
+view_cube('view_iso', 'Isometrisch', ('top', 'front', 'right'))
+for _k, _t in (('front', 'Vorne'), ('top', 'Oben'), ('right', 'Rechts'), ('back', 'Hinten'), ('left', 'Links'), ('bottom', 'Unten')):
+    view_cube('view_' + _k, _t, (_k,))
+
 # ------------------------------------------------- dark theme and output ----
 
 MAP = {}

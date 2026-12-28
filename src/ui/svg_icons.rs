@@ -91,7 +91,27 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "path.load_wcs" => "path_load_wcs",
         "path.clear" => "path_clear",
         "file.save_project" => "save",
+        // Project and help menu
+        "file.new" => "file_new",
+        "file.open_step" => "folder",
+        "file.reload_model" => "part_reload",
+        "file.add_parts" => "part_add",
+        "file.load_project" => "project_open",
+        "app.quit" => "quit",
+        "app.search" => "zoom",
+        "help.shortcuts" => "keyboard",
+        "help.update" => "update",
+        "help.appdata" => "path_load",
+        "help.about" => "info",
         // Ansicht
+        "view.iso" => "view_iso",
+        "view.front" => "view_front",
+        "view.top" => "view_top",
+        "view.right" => "view_right",
+        "view.back" => "view_back",
+        "view.left" => "view_left",
+        "view.bottom" => "view_bottom",
+        "view.reset" => "home",
         "zoom.model" => "fit",
         "zoom.selection" => "zoom",
         "zoom.toolpath" => "zoom_path",
@@ -228,25 +248,7 @@ struct Cache(HashMap<(&'static str, u32), Option<TextureHandle>>);
 /// Paint icon `name` into `rect` (alpha for disabled tiles). False when the
 /// icon is unknown or cannot be rendered — the caller paints its fallback.
 pub fn paint(painter: &egui::Painter, rect: Rect, name: &'static str, alpha: f32) -> bool {
-    let ctx = painter.ctx();
-    let px = (rect.width().max(rect.height()) * ctx.pixels_per_point()).round().clamp(8.0, 512.0) as u32;
-    let id = egui::Id::new("ribbon_svg_icons");
-    // Look up and insert under the context lock, but load the texture
-    // outside it: `load_texture` takes the same lock (holding it there
-    // deadlocked the first frame).
-    let cached = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(id).0.get(&(name, px)).cloned());
-    let tex = match cached {
-        Some(t) => t,
-        None => {
-            let t = rasterise(name, px)
-                .map(|img| ctx.load_texture(format!("icon:{name}:{px}"), img, TextureOptions::LINEAR));
-            ctx.data_mut(|d| {
-                d.get_temp_mut_or_default::<Cache>(id).0.insert((name, px), t.clone());
-            });
-            t
-        }
-    };
-    let Some(tex) = tex else {
+    let Some(tex) = texture(painter.ctx(), name, rect.width().max(rect.height())) else {
         return false;
     };
     painter.image(
@@ -256,6 +258,36 @@ pub fn paint(painter: &egui::Painter, rect: Rect, name: &'static str, alpha: f32
         Color32::WHITE.gamma_multiply(alpha),
     );
     true
+}
+
+/// A menu entry with its icon in front.
+pub fn menu_entry<'a>(ctx: &egui::Context, name: Option<&'static str>, text: impl Into<egui::WidgetText>) -> egui::Button<'a> {
+    const SIZE: f32 = 18.0;
+    match name.and_then(|n| texture(ctx, n, SIZE)) {
+        Some(tex) => egui::Button::image_and_text((tex.id(), egui::vec2(SIZE, SIZE)), text),
+        None => egui::Button::new(text),
+    }
+}
+
+/// The icon `size` points large.
+fn texture(ctx: &egui::Context, name: &'static str, size: f32) -> Option<TextureHandle> {
+    let px = (size * ctx.pixels_per_point()).round().clamp(8.0, 512.0) as u32;
+    let id = egui::Id::new("ribbon_svg_icons");
+    // Look up and insert under the context lock, but load the texture
+    // outside it: `load_texture` takes the same lock (holding it there
+    // deadlocked the first frame).
+    let cached = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(id).0.get(&(name, px)).cloned());
+    match cached {
+        Some(t) => t,
+        None => {
+            let t = rasterise(name, px)
+                .map(|img| ctx.load_texture(format!("icon:{name}:{px}"), img, TextureOptions::LINEAR));
+            ctx.data_mut(|d| {
+                d.get_temp_mut_or_default::<Cache>(id).0.insert((name, px), t.clone());
+            });
+            t
+        }
+    }
 }
 
 #[cfg(test)]
@@ -278,8 +310,11 @@ mod tests {
             }
         }
         ids.extend(crate::ui::toolbar::PROCESS_TILE);
+        ids.extend(crate::ui::toolbar::PROJECT_MENU);
+        ids.extend(crate::ui::toolbar::HELP_MENU);
+        ids.extend(crate::ui::toolbar::ORIENTATION_IDS);
         let mut names: Vec<&str> = ids.iter().map(|id| for_command(id).unwrap_or_else(|| panic!("no icon for {id}"))).collect();
-        names.extend([VIEW_ORIENT, TESSELLATION, "origin", APP_LOGO]);
+        names.extend([VIEW_ORIENT, TESSELLATION, "origin", APP_LOGO, "eye", "part_remove"]);
         use crate::cam::feature::FeatureKind as F;
         use crate::scene::ObjectKind as O;
         for k in [F::PlanarFace, F::Pocket, F::Hole, F::Slot, F::Boss, F::Contour, F::Other] {

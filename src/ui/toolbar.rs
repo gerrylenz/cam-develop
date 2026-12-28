@@ -1093,6 +1093,7 @@ fn orientation_dropdown(
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(tile.width() * 2.2);
+                    flat_entries(ui);
                     for id in ids {
                         let Some(c) = commands::find(id) else {
                             continue;
@@ -1100,8 +1101,9 @@ fn orientation_dropdown(
                         if *id == "view.reset" {
                             ui.separator();
                         }
-                        let selected = c.id == last;
-                        if ui.selectable_label(selected, c.label()).clicked() {
+                        let icon = crate::ui::svg_icons::for_command(c.id);
+                        let entry = crate::ui::svg_icons::menu_entry(ui.ctx(), icon, c.label()).selected(c.id == last);
+                        if ui.add(entry).clicked() {
                             chosen = Some(c.id);
                         }
                     }
@@ -1213,6 +1215,12 @@ fn tess_dropdown(
     (chosen, tol_changed)
 }
 
+fn flat_entries(ui: &mut egui::Ui) {
+    let w = &mut ui.visuals_mut().widgets.inactive;
+    w.weak_bg_fill = egui::Color32::TRANSPARENT;
+    w.bg_stroke = egui::Stroke::NONE;
+}
+
 pub enum MenuAnchor {
     Left(f32),
     Right(f32),
@@ -1256,11 +1264,7 @@ fn show_menu_popup(
             ui.spacing_mut().item_spacing.y = 1.0;
             // Menu look: entries without a frame at rest; under the pointer
             // the theme's hover colours (theme::apply).
-            {
-                let w = &mut ui.visuals_mut().widgets.inactive;
-                w.weak_bg_fill = egui::Color32::TRANSPARENT;
-                w.bg_stroke = egui::Stroke::NONE;
-            }
+            flat_entries(ui);
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
                 for id in ids {
                     let Some(c) = commands::find(id) else {
@@ -1270,7 +1274,7 @@ fn show_menu_popup(
                         ui.separator();
                     }
                     let avail = (c.available)(state, importing);
-                    let mut btn = egui::Button::new(c.label());
+                    let mut btn = crate::ui::svg_icons::menu_entry(ui.ctx(), crate::ui::svg_icons::for_command(c.id), c.label());
                     if let Some(k) = c.key() {
                         btn = btn.shortcut_text(k);
                     }
