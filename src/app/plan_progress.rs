@@ -155,7 +155,8 @@ impl PlanRun {
         let view = CardView {
             failed: false,
             title: if done { t!("plan_progress.plan_done") } else { t!("plan_progress.auto_plan") }.into(),
-            subtitle: self.subtitle(now),
+            subtitle: self.subtitle(),
+            secs: self.outcome.as_ref().map_or(now - self.t0, |o| o.secs),
             stages,
             chips,
             cancel: None,
@@ -165,7 +166,7 @@ impl PlanRun {
         true
     }
 
-    fn subtitle(&self, now: f64) -> String {
+    fn subtitle(&self) -> String {
         if let (Some(o), true) = (&self.outcome, self.anim.full()) {
             let setups = match o.new_setups {
                 0 => String::new(),
@@ -173,15 +174,14 @@ impl PlanRun {
                 n => t!("plan_progress.new_setups", n = n),
             };
             let ops = if o.ops == 1 { t!("plan_progress.one_op").into() } else { t!("plan_progress.n_ops", n = o.ops) };
-            return format!("{ops}{setups} · {}", secs_de(o.secs));
+            return format!("{ops}{setups}");
         }
         let k = self.counter.load(Ordering::Relaxed).min(self.total);
-        let what = match k.checked_sub(1).and_then(|i| self.names.get(i)) {
+        match k.checked_sub(1).and_then(|i| self.names.get(i)) {
             Some(n) if self.outcome.is_none() => format!("▸ {n}"),
             _ if self.outcome.is_some() => t!("plan_progress.cuts_and_feasibility").into(),
             _ => t!("plan_progress.preparing").into(),
-        };
-        with_elapsed(what, now - self.t0)
+        }
     }
 }
 
@@ -327,14 +327,13 @@ impl PathsRun {
             (t!("plan_progress.stage_paths_check").to_string(), 0.999),
         ];
         let subtitle = match (&self.outcome, done) {
-            (Some(o), true) => t!("plan_progress.paths_made", made = o.made, ops = o.ops, secs = secs_de(o.secs)),
+            (Some(o), true) => t!("plan_progress.paths_made", made = o.made, ops = o.ops),
             _ if self.outcome.is_some() || self.progress.checking.load(Relaxed) => {
-                with_elapsed(t!("plan_progress.checking_plan").into(), now - self.t0)
+                t!("plan_progress.checking_plan").into()
             }
             _ => {
                 let label = self.progress.label.lock().map(|l| l.clone()).unwrap_or_default();
-                let what = if label.is_empty() { t!("plan_progress.preparing").into() } else { format!("▸ {label}") };
-                with_elapsed(what, now - self.t0)
+                if label.is_empty() { t!("plan_progress.preparing").into() } else { format!("▸ {label}") }
             }
         };
         let (title, chips) = match (&self.outcome, done) {
@@ -350,16 +349,12 @@ impl PathsRun {
             _ => title,
         };
         let subtitle = if busy && asked { t!("plan_progress.cancel_waits").to_string() } else { subtitle };
-        let view = CardView { failed, title: title.into(), subtitle, stages, chips, cancel: busy.then_some(asked) };
+        let view = CardView { failed, title: title.into(), subtitle, secs: self.outcome.as_ref().map_or(now - self.t0, |o| o.secs), stages, chips, cancel: busy.then_some(asked) };
         if show_card(ctx, "paths", &mut self.anim, &view, busy, now, alpha) {
             self.progress.cancel.store(true, Relaxed);
         }
         true
     }
-}
-
-fn with_elapsed(what: String, el: f64) -> String {
-    if el > 0.3 { format!("{what} · {}", secs_de(el)) } else { what }
 }
 
 fn feasibility_chips(ok: usize, limited: usize, bad: usize, t: &crate::ui::theme::ThemeTokens) -> Vec<(String, Color32)> {
@@ -422,6 +417,8 @@ struct CardView {
     failed: bool,
     title: String,
     subtitle: String,
+    /// Time taken so far (at the end: in all), under the bar on the left.
+    secs: f64,
     stages: Vec<(String, f32)>,
     chips: Vec<(String, Color32)>,
     /// „Abbrechen“ under the stages while the work runs; `Some(true)`: asked
@@ -483,6 +480,8 @@ fn card(ui: &mut egui::Ui, anim: &Anim, view: &CardView, now: f64, alpha: f32) -
             bar_shape(ui.painter(), bar, anim.shown, now, done, end, &t, alpha);
             ui.add_space(4.0);
             let (pct, _) = ui.allocate_exact_size(vec2(w, 14.0), Sense::hover());
+            // (Beside the name of the operation a long one cut it off.)
+            ui.painter().text(pct.left_center(), Align2::LEFT_CENTER, secs_de(view.secs), FontId::monospace(11.5), fade(t.text_dim));
             ui.painter().text(pct.right_center(), Align2::RIGHT_CENTER, format!("{:.0} %", anim.shown * 100.0), FontId::monospace(11.5), fade(t.text_dim));
             ui.add_space(6.0);
             // Stages.
@@ -624,3 +623,43 @@ fn chip(ui: &mut egui::Ui, text: &str, color: Color32, alpha: f32) {
     ui.painter().galley(r.center() - galley.size() * 0.5, galley, color);
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The time stands under the bar on the left, on the line of the share,
+    /// however long the name of the operation is.
+    #[test]
+    fn the_time_is_always_shown() {
+        let ctx = egui::Context::default();
+        let mut anim = Anim::new(0.0);
+        let view = CardView {
+            failed: false,
+            title: "Bahnen".into(),
+            subtitle: format!("▸ {}", "Kehlen nachfahren ".repeat(6)),
+            secs: 75.31,
+            stages: vec![("Bahnen".into(), 0.9)],
+            chips: Vec::new(),
+            cancel: Some(false),
+        };
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run(Default::default(), |ctx| {
+                show_card(ctx, "test", &mut anim, &view, true, 1.0, 1.0);
+            });
+            texts = out
+                .shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    Shape::Text(t) => Some((t.galley.text().to_string(), t.pos, t.galley.size())),
+                    _ => None,
+                })
+                .collect();
+        }
+        let find = |what: &str| texts.iter().find(|t| t.0 == what).unwrap_or_else(|| panic!("{what}: {texts:?}"));
+        let (time, share) = (find(&secs_de(75.31)), find("0 %"));
+        assert!((time.1.y - share.1.y).abs() < 0.5, "{texts:?}");
+        assert!(time.1.x + time.2.x < share.1.x, "{texts:?}");
+    }
+}
