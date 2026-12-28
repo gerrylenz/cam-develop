@@ -1,5 +1,5 @@
 //! Programs that are running and the model each has open, so a second start
-//! with `--open` of the same file (a CAD sending its part again) goes to the
+//! with the same file (a CAD sending its part again) goes to the
 //! window that has it instead of opening another one.
 //!
 //! Plain files in `running` of the data folder, the same on every system, no

@@ -686,7 +686,7 @@ anlegen.
 - **Modell neu laden:** Nach einer Änderung im CAD gehen die Operationen auf
   das neue Teil über; ein Fenster nennt, was geändert, verschoben, entfallen
   und neu ist. Die Bahnen werden danach neu berechnet. Schickt das CAD
-  dieselbe Datei noch einmal (`cam-develop --open teil.step`), fragt das
+  dieselbe Datei noch einmal (`cam-develop teil.step`), fragt das
   schon offene Fenster, ob es neu laden soll.
 - **Setup-Fenster** mit Maschine (darin die Steuerung, für die das
   NC-Programm geschrieben wird), Achsen, Arbeitsraum, Sicherheit,
@@ -782,7 +782,7 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 
 | Option | Wirkung |
 |---|---|
-| `--open <datei>` | Datei beim Start öffnen |
+| `<datei>` oder `--open <datei>` | Datei beim Start öffnen |
 | `--auto-plan` | nach dem Laden Rohteil, Plan und Bahnen erzeugen |
 | `--self-test-import <step>` | Import ohne Oberfläche prüfen |
 | `--self-test-plan <step>` | Import, Erkennung, Plan und Bahnen ohne Oberfläche |

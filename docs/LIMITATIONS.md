@@ -162,7 +162,7 @@ This page lists every limitation the code shows.
   toolpaths and the later clampings are dropped, and so are mantle clearing,
   profile turning, all-round 3D and features put together by hand from faces
   that have no counterpart.
-- **Sent again:** a second start with `--open` goes to the open window only
+- **Sent again:** a second start with a file goes to the open window only
   when that one has the same STEP file at the same place loaded. Whether the
   window comes to the front or only asks for attention in the task bar is up
   to the desktop.

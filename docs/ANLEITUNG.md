@@ -1707,9 +1707,10 @@ Gut zu wissen:
 ### Das Teil direkt aus dem CAD schicken
 
 Kann dein CAD ein Teil an ein anderes Programm senden, trage dort cam-develop
-mit zwei getrennten Argumenten ein, `--open` und dem Platzhalter für die
-Datei, und als Format STEP. In SolidCraft (ab 0.75) geht das über **Send to
-App… → Add…**, der Platzhalter heißt `{file}`.
+ein, als Argument nur den Platzhalter für die Datei und als Format STEP. In
+SolidCraft (ab 0.75) geht das im Register **Einfügen**, Gruppe **Dateien**,
+mit **An App senden → Neue App…**; der Platzhalter heißt `{file}`. Nimm nicht
+**An Slicer senden**: Von dort kommt meist ein Netz (STL oder 3MF) statt STEP.
 
 - Beim ersten Senden öffnet sich cam-develop mit dem Teil.
 - Sendest du dasselbe Teil nach einer Änderung wieder, kommt das Fenster nach

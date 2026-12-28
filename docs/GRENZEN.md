@@ -164,7 +164,7 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   ist das ohne Folgen. Alle Bahnen und die späteren Einspannungen fallen weg,
   ebenso Mantel abtragen, Profil drehfräsen, Rundum 3D und von Hand aus
   Flächen gebildete Features ohne Gegenstück.
-- **Noch einmal gesendet:** Ein zweiter Start mit `--open` geht nur dann an
+- **Noch einmal gesendet:** Ein zweiter Start mit einer Datei geht nur dann an
   das offene Fenster, wenn es dieselbe STEP-Datei am selben Ort geladen hat.
   Ob das Fenster nach vorn kommt oder nur in der Taskleiste auf sich
   aufmerksam macht, entscheidet der Desktop.

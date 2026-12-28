@@ -651,7 +651,7 @@ be edited, excluded or added by hand in the browser.
 - **Reload model:** after a change in the CAD the operations go over to the
   new part; a window names what changed, moved, is gone and is new. The
   toolpaths are then calculated again. When the CAD sends the same file once
-  more (`cam-develop --open part.step`), the window that has it open asks
+  more (`cam-develop part.step`), the window that has it open asks
   whether to reload.
 - **Setup window** with machine (including the control the NC program is
   written for), axes, work envelope, safety, fixtures, work offset, display
@@ -736,7 +736,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 
 | Option | Effect |
 |---|---|
-| `--open <file>` | open a file at startup |
+| `<file>` or `--open <file>` | open a file at startup |
 | `--auto-plan` | after loading, create stock, plan and toolpaths |
 | `--self-test-import <step>` | check the import without a user interface |
 | `--self-test-plan <step>` | import, recognition, plan and toolpaths without a user interface |

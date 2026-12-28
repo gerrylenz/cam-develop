@@ -542,24 +542,80 @@ fn parse_self_test_plan() -> Option<PathBuf> {
     None
 }
 
-/// `--open <file>` or `--open=<file>` and nothing else.
+/// `--open <file>`, `--open=<file>` or the bare file, and nothing else.
 fn only_open_args() -> bool {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    matches!(&args[..], [open, _] if open == "--open") || matches!(&args[..], [open] if open.starts_with("--open="))
+    only_open_in(&std::env::args().skip(1).collect::<Vec<_>>())
+}
+
+fn only_open_in(args: &[String]) -> bool {
+    match args {
+        [open, _] => open == "--open",
+        [one] => one.starts_with("--open=") || bare_file(one),
+        _ => false,
+    }
 }
 
 fn parse_open_arg() -> Option<PathBuf> {
-    let mut args = std::env::args().skip(1);
-    while let Some(a) = args.next() {
+    open_arg_in(&std::env::args().skip(1).collect::<Vec<_>>())
+}
+
+/// The file to open: after `--open`, or the first argument on its own (a
+/// file manager and a CAD hand it over that way). Later bare arguments are
+/// values of other options, never a file.
+fn open_arg_in(args: &[String]) -> Option<PathBuf> {
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
         if a == "--import-worker" || a == "--self-test-import" || a == "--self-test-plan" {
             return None;
         }
         if a == "--open" {
-            return args.next().map(PathBuf::from);
+            return rest.next().map(PathBuf::from);
         }
         if let Some(path) = a.strip_prefix("--open=") {
             return Some(PathBuf::from(path));
         }
     }
-    None
+    args.first().filter(|a| bare_file(a)).map(PathBuf::from)
+}
+
+fn bare_file(arg: &str) -> bool {
+    !arg.is_empty() && !arg.starts_with('-')
+}
+
+#[cfg(test)]
+mod open_args_tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn a_bare_file_is_opened_like_open() {
+        let file = Some(PathBuf::from("/a b/part.step"));
+        for list in [&["--open", "/a b/part.step"][..], &["--open=/a b/part.step"], &["/a b/part.step"]] {
+            assert_eq!(open_arg_in(&args(list)), file, "{list:?}");
+            assert!(only_open_in(&args(list)), "{list:?}");
+        }
+        let more = args(&["/a b/part.step", "--auto-plan"]);
+        assert_eq!(open_arg_in(&more), file);
+        assert!(!only_open_in(&more));
+    }
+
+    #[test]
+    fn values_of_other_options_are_no_file() {
+        for list in [
+            &[][..],
+            &[""],
+            &["--auto-plan"],
+            &["--record-demo", "/frames"],
+            &["--self-test-import", "part.step"],
+            &["--import-worker", "in.step", "out"],
+        ] {
+            assert_eq!(open_arg_in(&args(list)), None, "{list:?}");
+            assert!(!only_open_in(&args(list)), "{list:?}");
+        }
+        let both = args(&["old.step", "--open", "new.step"]);
+        assert_eq!(open_arg_in(&both), Some(PathBuf::from("new.step")));
+    }
 }
