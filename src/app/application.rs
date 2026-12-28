@@ -360,6 +360,7 @@ impl CamApplication {
             self.sent_again = Some(path);
         }
         let busy = self.importing
+            || self.quit_prompt
             || self.pending_open.is_some()
             || self.pending_auto_plan
             || self.plan_run.as_ref().is_some_and(|r| r.busy())

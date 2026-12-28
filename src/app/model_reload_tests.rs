@@ -338,3 +338,18 @@ fn a_model_sent_again_is_always_asked_about() {
     s.ask_reload(&step);
     assert!(s.question.is_none(), "loaded now");
 }
+
+/// The question of a model sent again waits while another dialog is open.
+#[test]
+fn a_model_sent_again_waits_for_other_dialogs() {
+    let mut s = AppState::new();
+    assert!(s.can_ask_reload());
+    s.confirm_rerecognize = true;
+    assert!(!s.can_ask_reload());
+    s.confirm_rerecognize = false;
+    s.restart_prompt = true;
+    assert!(!s.can_ask_reload());
+    s.restart_prompt = false;
+    s.error = Some("x".into());
+    assert!(!s.can_ask_reload());
+}

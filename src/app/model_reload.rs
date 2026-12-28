@@ -333,6 +333,10 @@ impl AppState {
             && self.pending_project.is_none()
             && self.pending_reimport.is_none()
             && !self.confirm_remove_model
+            && !self.confirm_rerecognize
+            && self.dxf_import.is_none()
+            && self.error.is_none()
+            && !self.restart_prompt
             && self.confirm_delete_clamping.is_none()
             && self.template_dialog.is_none()
             && self.stock_dialog.is_none()
