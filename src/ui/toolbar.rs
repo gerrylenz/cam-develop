@@ -1336,7 +1336,10 @@ fn show_about_window(ctx: &egui::Context) {
                     ui.add(egui::Label::new(t!("toolbar.about_story")).wrap());
                 });
                 ui.add_space(4.0);
-                ui.label(t!("toolbar.about_coffee"));
+                ui.horizontal(|ui| {
+                    ui.label(t!("toolbar.about_coffee"));
+                    ui.hyperlink_to("ko-fi.com/gerrylenz", "https://ko-fi.com/gerrylenz");
+                });
                 ui.add_space(4.0);
                 // Where the AppImage is downloaded (the latest release).
                 let releases = format!("https://github.com/{}/releases/latest", crate::app::updater::REPO);
