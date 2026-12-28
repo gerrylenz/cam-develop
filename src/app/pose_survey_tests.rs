@@ -1212,6 +1212,20 @@ fn part_on_rotary_with(rel: &str, deg: f64, center_wcs: Option<DVec3>, prep: imp
     s
 }
 
+/// The bore of [`bar_on_rotary`] drilled at A = `deg`: the bar has two
+/// blind bores from opposite sides, each its own operation.
+fn bar_bore_at(s: &AppState, deg: f64) -> crate::cam::operations::CamOperation {
+    let bores: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.name.starts_with("Helixbohren")).collect();
+    assert_eq!(bores.len(), 2, "{:?}", bores.iter().map(|o| &o.name).collect::<Vec<_>>());
+    bores
+        .into_iter()
+        .find(|o| {
+            o.setup_id.and_then(|i| s.cam_engine.setup(i)).and_then(|x| x.rotary_position).is_some_and(|p| (p.angle_deg - deg).abs() < 1e-6)
+        })
+        .expect("bore at this angle")
+        .clone()
+}
+
 /// „NC-Programm“ through the real command; `None` = refused (see status).
 fn export_program(s: &mut AppState) -> Option<String> {
     let dir = tempfile::tempdir().unwrap();
@@ -1245,10 +1259,9 @@ fn assert_export_header(text: &str, file: Option<&str>) {
 fn three_plus_one_export_checks_in_machine_pose() {
     // Hole along Y → A=90°; was refused as „outside the work envelope“.
     let mut s = bar_on_rotary(90.0, None);
-    let drill = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::Drilling || o.name.starts_with("Helixbohren")).expect("hole op").clone();
-    let sid = drill.setup_id.expect("setup");
-    let pos = s.cam_engine.setup(sid).and_then(|x| x.rotary_position).expect("rotary position");
-    assert!((pos.angle_deg - 90.0).abs() < 1e-6, "{pos:?}");
+    // The bore of the other side lies at −90°.
+    bar_bore_at(&s, -90.0);
+    let drill = bar_bore_at(&s, 90.0);
     for o in s.cam_engine.operations.iter_mut() {
         o.enabled = o.id == drill.id;
     }
@@ -1282,8 +1295,9 @@ fn three_plus_one_export_checks_in_machine_pose() {
     let mut s = bar_on_rotary(90.0, None);
     let mid = s.cam.stock.as_ref().unwrap().aabb.center();
     set_centre(&mut s, mid);
+    let bore = bar_bore_at(&s, 90.0).id;
     for o in s.cam_engine.operations.iter_mut() {
-        o.enabled = o.name.starts_with("Helixbohren");
+        o.enabled = o.id == bore;
     }
     let prog = export_program(&mut s).unwrap_or_else(|| panic!("{}", s.status));
     assert!(!prog.contains("Achsmitte unbekannt"), "{prog}");
@@ -2728,16 +2742,8 @@ fn simulation_view_turns_into_the_machine_position() {
     use crate::app::state::RibbonTab;
     let c = DVec3::new(0.0, 0.0, 10.0);
     let mut s = bar_on_rotary(90.0, Some(c));
-    let turned = s
-        .cam_engine
-        .operations
-        .iter()
-        .find(|o| {
-            o.toolpath_id.is_some()
-                && o.setup_id.and_then(|sid| s.cam_engine.setup(sid)).and_then(|x| x.rotary_position).is_some_and(|p| p.angle_deg.abs() > 1.0)
-        })
-        .expect("op in a turned setup")
-        .clone();
+    let turned = bar_bore_at(&s, 90.0);
+    assert!(turned.toolpath_id.is_some());
     s.cam.active_toolpath = turned.toolpath_id;
     // Not in the Simulation tab and nothing selected: upright (the active
     // path drives the view only in Simulation).

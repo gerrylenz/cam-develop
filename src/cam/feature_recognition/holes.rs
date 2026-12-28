@@ -352,10 +352,16 @@ fn hole_from_face(
     let axis = match (hole_kind, ends) {
         (HoleKind::Blind, Some(_)) if point_hi.is_some() => -axis,
         (HoleKind::Blind, Some(_)) if point_lo.is_some() => axis,
-        (HoleKind::Blind, Some((lo, hi)))
-            if planar_opening_at(face, body, axis, lo, radius) && !planar_opening_at(face, body, axis, hi, radius) =>
-        {
-            -axis
+        (HoleKind::Blind, Some((lo, hi))) => {
+            match (planar_opening_at(face, body, axis, lo, radius), planar_opening_at(face, body, axis, hi, radius)) {
+                (true, false) => -axis,
+                (false, true) => axis,
+                // No plane square to the axis tells (an oblique bore, a
+                // mouth in a curved face): the mouth is where the material
+                // ends, whatever the sign of the CAD axis.
+                _ if material_beyond(face, body, axis, hi, radius) && !material_beyond(face, body, axis, lo, radius) => -axis,
+                _ => axis,
+            }
         }
         _ => axis,
     };
@@ -1121,6 +1127,15 @@ fn same_axis_hole(a: &CamFeature, b: &CamFeature) -> bool {
     // Radial distance between centers (perp. to axis).
     let delta = b.position - a.position;
     let axial = delta.dot(ax);
+    // Two blind bores from opposite sides with material left between them:
+    // two holes, each drilled from its own mouth.
+    if a.hole_kind == HoleKind::Blind
+        && b.hole_kind == HoleKind::Blind
+        && ax.dot(bx) < 0.0
+        && axial.abs() > (a.dimensions.depth + b.dimensions.depth) * 0.5 + 1e-3
+    {
+        return false;
+    }
     let radial = (delta - ax * axial).length();
     // Allow stepped counterbore (different Ø) on the same axis.
     let max_r = a.dimensions.primary.max(b.dimensions.primary) * 0.5;
@@ -1606,6 +1621,64 @@ mod tests {
         let s: Shape = plate().subtract(&cut).into();
         let s: Shape = s.subtract(&bore(50.0, 45.0, 6.0, 30.0)).into();
         assert_eq!(kind(&find(&s), 6.0).0, HoleKind::Through);
+    }
+
+    /// An oblique blind bore points out of its mouth, drilled from above or
+    /// from below (its mouth lies in no plane square to its axis).
+    #[test]
+    fn an_oblique_blind_bore_points_out_of_its_mouth() {
+        let plate = || Shape::box_from_corners(dvec3(0.0, 0.0, -20.0), dvec3(100.0, 60.0, 0.0));
+        let lean = dvec3(0.5, 0.0, 0.75_f64.sqrt());
+        for (mouth, out) in [(dvec3(50.0, 30.0, 0.0), lean), (dvec3(50.0, 30.0, -20.0), -lean)] {
+            let bore = Shape::cylinder(mouth - out * 10.0, 2.0, out, 14.0);
+            let shape: Shape = plate().subtract(&bore).into();
+            let mut body = body_from_shape(&shape, "plate");
+            classify_body_surfaces(&mut body).unwrap();
+            let mut doc = CadDocument {
+                source_fingerprint: None,
+                source_path: std::path::PathBuf::from("test"),
+                root_id: CadObjectId(1),
+                root_shape_type: CadShapeKind::Solid,
+                assemblies: Vec::new(),
+                bounding_box: body.bounding_box,
+                bodies: vec![body],
+                occt_root: OcctShapeHandle::from_shape(&shape).unwrap(),
+            };
+            let holes = recognize_holes(&mut doc, &mut IdGenerator::new()).unwrap();
+            assert_eq!(holes.len(), 1, "{:?}", holes.iter().map(|h| &h.name).collect::<Vec<_>>());
+            assert_eq!(holes[0].hole_kind, HoleKind::Blind);
+            assert!(holes[0].orientation.dot(out) > 0.99, "{:?}, mouth {out:?}", holes[0].orientation);
+        }
+    }
+
+    /// Two blind bores on one axis from opposite sides of a block are two
+    /// holes, each with its own direction and depth.
+    #[test]
+    fn opposite_blind_bores_stay_two_holes() {
+        let bar = Shape::box_from_corners(dvec3(0.0, -25.0, -25.0), dvec3(40.0, 25.0, 25.0));
+        let up = Shape::cylinder(dvec3(20.0, 0.0, 17.0), 2.5, DVec3::Z, 20.0);
+        let down = Shape::cylinder(dvec3(20.0, 0.0, -17.0), 2.5, -DVec3::Z, 20.0);
+        let cut: Shape = bar.subtract(&up).into();
+        let shape: Shape = cut.subtract(&down).into();
+        let mut body = body_from_shape(&shape, "bar");
+        classify_body_surfaces(&mut body).unwrap();
+        let mut doc = CadDocument {
+            source_fingerprint: None,
+            source_path: std::path::PathBuf::from("test"),
+            root_id: CadObjectId(1),
+            root_shape_type: CadShapeKind::Solid,
+            assemblies: Vec::new(),
+            bounding_box: body.bounding_box,
+            bodies: vec![body],
+            occt_root: OcctShapeHandle::from_shape(&shape).unwrap(),
+        };
+        let holes = recognize_holes(&mut doc, &mut IdGenerator::new()).unwrap();
+        assert_eq!(holes.len(), 2, "{:?}", holes.iter().map(|h| &h.name).collect::<Vec<_>>());
+        for h in &holes {
+            assert_eq!(h.hole_kind, HoleKind::Blind);
+            assert!(h.orientation.dot(DVec3::Z * h.position.z.signum()) > 0.99, "{:?} at {:?}", h.orientation, h.position);
+            assert!(h.dimensions.depth < 9.0, "{}", h.dimensions.depth);
+        }
     }
 
     #[test]
