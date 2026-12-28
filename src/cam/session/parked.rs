@@ -59,6 +59,25 @@ struct Fit {
     features: FeatureKeys,
 }
 
+/// What the generation of a path left beside it: with it the path is taken
+/// over as if it had just been made (all checks run on it again).
+#[derive(Debug, Clone)]
+pub struct Made {
+    /// The generator's own notes (they move from the path to the operation).
+    pub notes: Vec<String>,
+    /// A 3D finishing over the part's triangles instead of its B-Rep.
+    pub over_triangles: bool,
+    /// The planning field after a pocket of the regional engine.
+    pub pocket_rest: Option<HeightField>,
+}
+
+/// A path another pass may take over ([`CamSession::paths_to_take_over`]).
+pub struct TakenOver {
+    pub path: Toolpath,
+    pub made: Arc<Made>,
+    pub diagnosis: Option<crate::cam::pocket_strategy::PocketGuiDiagnosis>,
+}
+
 /// What a path was made from, and what was found out about it.
 #[derive(Debug, Clone)]
 pub struct PathOrigin {
@@ -70,6 +89,8 @@ pub struct PathOrigin {
     /// Pocket release as made: another stock clears it before the path goes.
     export_ok: Option<bool>,
     report: Option<crate::cam::engagement_angle::EngagementReport>,
+    /// `None`: not known (loaded, or changed after it was made).
+    made: Option<Arc<Made>>,
 }
 
 /// A path out of the session with all that belongs to it.
@@ -265,6 +286,7 @@ impl CamSession {
                 diagnosis: self.pocket_diagnoses.get(&op.id).cloned(),
                 export_ok: tid.and_then(|t| self.pocket_export_ok.get(&t).copied()),
                 report: self.engagement_reports.get(&op.id).cloned(),
+                made: tid.and_then(|t| self.path_made.get(&t).cloned()),
             };
             match tid {
                 Some(t) => {
@@ -281,6 +303,29 @@ impl CamSession {
                 }),
             }
         }
+    }
+
+    /// The paths that were made from exactly what is there now (`env`: the
+    /// environment now), of every operation but `target`: those in the plan
+    /// and those kept from before. Anything not known for sure is left out
+    /// and made again.
+    pub(super) fn paths_to_take_over(&self, engine: &CamEngine, env: u64, target: OperationId) -> HashMap<OperationId, TakenOver> {
+        let fps = self.path_input_fingerprints(engine);
+        let features = feature_keys(engine);
+        let good = |o: &PathOrigin| {
+            fps.get(&o.op).is_some_and(|i| o.fits.iter().any(|f| (f.inputs, f.env) == (*i, env) && features_fit(&f.features, &features)))
+        };
+        let mut out = HashMap::new();
+        for op in engine.operations.iter().filter(|o| o.enabled && o.id != target) {
+            let here = op.toolpath_id.and_then(|t| Some((self.path_origins.get(&t)?, self.toolpaths.get(&t)?)));
+            let kept = || self.parked.list.iter().rev().filter_map(|p| Some((&p.origin, p.path.as_ref()?)));
+            let Some((origin, path)) = here.into_iter().chain(kept()).find(|(o, _)| o.op == op.id && o.made.is_some() && good(o)) else { continue };
+            let Some(made) = origin.made.clone() else { continue };
+            let mut path = path.clone();
+            path.notes = made.notes.clone();
+            out.insert(op.id, TakenOver { path, made, diagnosis: origin.diagnosis.clone() });
+        }
+        out
     }
 
     /// Before an action: the paths that are good in the plan as it stands
@@ -319,6 +364,7 @@ impl CamSession {
     /// from what is there now.
     pub fn record_loaded_origins(&mut self, engine: &CamEngine, scene: &Scene) {
         let env = self.path_environment(engine, scene);
+        self.path_made.clear();
         self.record_origins(engine, env);
         let outdated = &self.outdated_ops;
         self.path_origins.retain(|_, o| !outdated.contains(&o.op));
@@ -374,6 +420,7 @@ impl CamSession {
         let profile = self.toolpath_removal_profile.remove(&tid);
         self.pocket_export_ok.remove(&tid);
         self.toolpath_playback_order.retain(|t| *t != tid);
+        self.path_made.remove(&tid);
         let origin = self.path_origins.remove(&tid);
         if let (Some(origin), Some(path), false) = (origin, path, self.making_paths) {
             self.parked.put(ParkedPath { origin, path: Some(path), frame, tool_radius, flute_length, profile });

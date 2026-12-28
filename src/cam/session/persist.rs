@@ -8,6 +8,7 @@ impl CamSession {
     pub fn reset_for_new_document(&mut self, scene: &mut Scene) -> Result<(), SceneError> {
         self.parked.clear();
         self.path_origins.clear();
+        self.path_made.clear();
         self.toolpaths.clear();
         self.toolpath_objects.clear();
         self.active_toolpath = None;

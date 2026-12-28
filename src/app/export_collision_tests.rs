@@ -5079,6 +5079,27 @@ fn a_second_pencil_pass_with_an_engraving_point() {
     assert_eq!(s.cam_engine.operation(copy).unwrap().tool_id, Some(point.id));
     let at = |s: &AppState, id| s.cam_engine.operation_order.iter().position(|o| *o == id).unwrap();
     assert_eq!(at(&s, copy), at(&s, ball) + 1);
+    // Its path only: those before it are taken over, and it is the same as
+    // that of a whole run.
+    let points = |s: &AppState, id| {
+        let op = s.cam_engine.operation(id).unwrap();
+        let t = op.toolpath_id.unwrap_or_else(|| panic!("{}: {:?}", op.name, op.strategy_notes));
+        format!("{:?} {:?}", s.cam.toolpaths[&t].points, op.strategy_notes)
+    };
+    // (Added after the paths were made: a whole run knows all of them.)
+    run(&mut s, "plan.toolpaths");
+    let t0 = std::time::Instant::now();
+    run(&mut s, "plan.toolpaths");
+    let whole = t0.elapsed();
+    let all: Vec<_> = s.cam_engine.operation_order.iter().map(|id| points(&s, *id)).collect();
+    s.invalidate_path(copy);
+    let t0 = std::time::Instant::now();
+    commands::request_toolpaths(&mut s, Some(copy));
+    eprintln!("whole run {whole:?}, the copy alone {:?}, taken over {}", t0.elapsed(), s.cam.taken_over.len());
+    assert_eq!(s.cam.taken_over.len(), at(&s, copy));
+    for (id, before) in s.cam_engine.operation_order.iter().zip(&all) {
+        assert!(points(&s, *id) == *before, "{id:?}");
+    }
     run(&mut s, "plan.toolpaths");
     for id in [ball, copy] {
         let op = s.cam_engine.operation(id).unwrap();

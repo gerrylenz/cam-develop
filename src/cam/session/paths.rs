@@ -238,9 +238,13 @@ impl CamSession {
             p.begin_pass(jobs.len());
         }
         // Replace previous paths so playback/order stay in sync with the plan.
+        let env = self.path_environment(engine, scene);
+        let mut take_over = self.only_path_of.map(|t| self.paths_to_take_over(engine, env, t)).unwrap_or_default();
+        #[cfg(test)]
+        self.taken_over.clear();
         self.clear_toolpaths(scene);
         self.making_paths = true;
-        self.pass_environment = Some(self.path_environment(engine, scene));
+        self.pass_environment = Some(env);
         self.toolpath_playback_order.clear();
         self.toolpath_tool_radius.clear();
         self.toolpath_flute_length.clear();
@@ -405,6 +409,7 @@ impl CamSession {
         let mut bore_job;
         let mut turn_job;
         let mut mesh_job;
+        let mut taken_job;
         for (job_i, job) in jobs.iter().enumerate() {
             // Finished in an earlier clamping (a bore drilled through): no
             // path again.
@@ -672,8 +677,21 @@ impl CamSession {
             // passes on small roundings, straight between their points), rows over the triangles go down in layers
             // instead (2026-12-27). Checked like every path.
             let mut brep_finish = None;
+            let mut over_triangles = false;
             let mut job = job;
-            if job.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
+            // Made from the same inputs before: not made again. Everything
+            // below judges it and takes its material as of a new one.
+            let mut taken = take_over.remove(&job.operation_id);
+            if taken.as_ref().is_some_and(|t| t.made.over_triangles) {
+                taken_job = job.clone();
+                if finish_over_triangles(&mut taken_job) {
+                    job = &taken_job;
+                    over_triangles = true;
+                } else {
+                    taken = None;
+                }
+            }
+            if taken.is_none() && job.operation_kind == crate::cam::operations::OperationKind::ThreeDFinishing
                 && job.relief.is_none()
                 && !job.rest_finish
                 && !job.pencil
@@ -709,6 +727,7 @@ impl CamSession {
                 mesh_job = job.clone();
                 if refused && finish_over_triangles(&mut mesh_job) {
                     job = &mesh_job;
+                    over_triangles = true;
                     if let Some(op) = engine.operation_mut(job.operation_id) {
                         let note: String = if into_part { t!("session.finish_over_triangles_part") } else { t!("session.finish_over_triangles") }.into();
                         if !op.strategy_notes.contains(&note) {
@@ -733,7 +752,24 @@ impl CamSession {
             // Classic generate_with_rest only on explicit Unsupported fallback.
             let mut pocket_rest_already_applied = false;
             // (A cutter wider than the pocket: one groove, no regions.)
-            let pocket_gen = if job.tool_anyway.is_none() && matches!(
+            let is_taken = taken.is_some();
+            let pocket_gen = if let Some(t) = taken {
+                let mut tp = t.path;
+                tp.id = id;
+                if let (Some(rest), Some(mut d)) = (t.made.pocket_rest.clone(), t.diagnosis) {
+                    // As after the regional engine: locked until the balance
+                    // below decides.
+                    (d.toolpath_id, d.derivation_seq) = (Some(id), self.session_derivation_seq.0);
+                    self.pocket_export_ok.insert(id, false);
+                    pending_pocket_diag = Some(d);
+                    rest_hf = Some(rest);
+                    current_rest_frame = Some(job_frame);
+                    pocket_rest_already_applied = true;
+                }
+                #[cfg(test)]
+                self.taken_over.push(job.operation_id);
+                Ok(tp)
+            } else if job.tool_anyway.is_none() && matches!(
                 job.operation_kind,
                 crate::cam::operations::OperationKind::PocketMilling
             ) {
@@ -892,6 +928,8 @@ impl CamSession {
                 && ok > 0
                 && job.wcs.tool_axis().z > 1.0 - 1e-9;
             let pocket_gen = match pocket_gen {
+                // (Trimmed when it was made.)
+                Ok(tp) if is_taken => Ok(tp),
                 Ok(mut tp) if rest_op => {
                     self.trim_to_taken_stock(plan_rest3d.as_ref(), &mut tp, &job.tool);
                     Ok(tp)
@@ -973,6 +1011,7 @@ impl CamSession {
                     // Read before the notes move to the operation (after it
                     // every 3D roughing counted as cleared, 2026-12-15).
                     let steps_cleared = crate::cam::toolpath_gen::rough3d::steps_cleared(&tp);
+                    let made_notes = tp.notes.clone();
                     // Notes of the generator (material left standing, …).
                     if !tp.notes.is_empty() {
                         if let Some(op) = engine.operation_mut(job.operation_id) {
@@ -1344,6 +1383,8 @@ impl CamSession {
                             }
                         }
                     }
+                    // Refined afterwards it is another path than the generator's.
+                    let refined = self.last_finishing_refinement.is_some();
                     if let Err(e) = self.add_toolpath(tp, scene) {
                         err += 1;
                         last_err = e.to_string();
@@ -1356,6 +1397,11 @@ impl CamSession {
                             self.pocket_diagnoses.insert(job.operation_id, d);
                         }
                         continue;
+                    }
+                    if !refined {
+                        let pocket_rest = rest_hf.as_ref().filter(|_| pocket_rest_already_applied).cloned();
+                        let made = parked::Made { notes: made_notes, over_triangles, pocket_rest };
+                        self.path_made.insert(id, std::sync::Arc::new(made));
                     }
                     self.toolpath_frames.insert(id, job_frame);
                     self.toolpath_tool_radius.insert(id, radius);

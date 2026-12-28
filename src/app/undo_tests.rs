@@ -861,3 +861,63 @@ fn a_duplicated_operation_and_back() {
     assert!(s.cam_engine.operation(third).is_some_and(|o| o.runs_after.is_none()));
     assert!(s.cam_engine.operation_order.contains(&third));
 }
+
+/// Everything a run of the paths leaves, but the ids of the paths.
+fn made(s: &AppState) -> Vec<String> {
+    let mut out = Vec::new();
+    for id in &s.cam_engine.operation_order {
+        let o = s.cam_engine.operation(*id).unwrap();
+        // (Each once: lines of a pocket's diagnosis stay from every run
+        // before; one of them counts the runs.)
+        let notes: std::collections::BTreeSet<_> = o.strategy_notes.iter().filter(|n| !crate::i18n::starts_with_key(n, "pocket.gui.stock_version")).collect();
+        out.push(format!("{} {:?} {:?} {:?}", o.name, o.feasibility, o.feasibility_before_paths, notes));
+        if let Some(t) = o.toolpath_id {
+            let p = &s.cam.toolpaths[&t];
+            out.push(format!("{} {} {:?}", p.name, p.points.len(), p.points));
+            out.push(s.cam.path_side_data(t));
+            out.push(format!("{:?}", s.cam.pocket_diagnoses.get(id).map(|d| (d.verdict, d.exportable, d.material_balance, d.toolpath_id == Some(t)))));
+            out.push(format!("{:?}", s.cam.engagement_reports.get(id)));
+        }
+    }
+    out.push(format!("{:?}", s.cam_engine.machine_findings));
+    out
+}
+
+/// 2026-12-28: „Bahnen erzeugen“ of one operation made every path before it
+/// again. Now those made from the same inputs are taken over: the result is
+/// that of a whole run, to the point.
+#[test]
+fn one_path_takes_over_the_others() {
+    let mut s = with_paths();
+    assert_eq!(run(&mut s, "plan.toolpaths"), Dispatch::Ran);
+    let whole = made(&s);
+    let order = s.cam_engine.operation_order.clone();
+    let has = |s: &AppState| -> Vec<_> { order.iter().copied().filter(|id| s.cam_engine.operation(*id).unwrap().toolpath_id.is_some()).collect() };
+    let target = *has(&s).last().unwrap();
+    commands::request_toolpaths(&mut s, Some(target));
+    for (a, b) in whole.iter().zip(&made(&s)) {
+        let i = a.bytes().zip(b.bytes()).position(|(x, y)| x != y).unwrap_or(0).saturating_sub(120);
+        assert!(a == b, "{}\n{}", String::from_utf8_lossy(&a.as_bytes()[i..(i + 300).min(a.len())]), String::from_utf8_lossy(&b.as_bytes()[i..(i + 300).min(b.len())]));
+    }
+    let others: Vec<_> = has(&s).into_iter().filter(|id| *id != target).collect();
+    assert_eq!(s.cam.taken_over, others);
+    paths_sound(&s);
+    // A copy: only its own path is made.
+    let copy = s.duplicate_operation(target).unwrap();
+    s.close_op_dialog(false);
+    commands::request_toolpaths(&mut s, Some(copy));
+    assert!(s.cam.taken_over.contains(&target) && !s.cam.taken_over.contains(&copy), "{:?}", s.cam.taken_over);
+    assert_eq!(s.cam.taken_over.len(), others.len() + 1);
+    // An operation changed: it and what follows is made again, what was
+    // before it is not.
+    let i = others.len() / 2;
+    s.cam_engine.operation_mut(others[i]).unwrap().feed_rate += 10.0;
+    commands::request_toolpaths(&mut s, Some(target));
+    assert_eq!(s.cam.taken_over, others[..i]);
+    // Another zero, or the whole plan asked for: everything.
+    s.cam.wcs_origin.x += 1.0;
+    commands::request_toolpaths(&mut s, Some(target));
+    assert!(s.cam.taken_over.is_empty(), "{:?}", s.cam.taken_over);
+    commands::request_toolpaths(&mut s, None);
+    assert!(s.cam.taken_over.is_empty());
+}

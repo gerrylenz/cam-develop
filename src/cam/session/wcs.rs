@@ -183,6 +183,7 @@ impl CamSession {
         }
         // No longer the path its operation made.
         self.path_origins.remove(&id);
+        self.path_made.remove(&id);
         let bb = tp.aabb();
         if let Some(&oid) = self.toolpath_objects.get(&id) {
             if let Some(obj) = scene.get_mut(oid) {

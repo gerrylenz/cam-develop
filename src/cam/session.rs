@@ -638,6 +638,15 @@ pub struct CamSession {
     pass_environment: Option<u64>,
     /// A generation replaces its own paths: those are not kept.
     making_paths: bool,
+    /// How each path was made, for a path taken over as it is
+    /// ([`parked::Made`]).
+    path_made: HashMap<ToolpathId, std::sync::Arc<parked::Made>>,
+    /// „Bahnen erzeugen“ of this one operation: the others keep a path made
+    /// from the same inputs.
+    only_path_of: Option<OperationId>,
+    /// Operations whose path the last pass took over (tests).
+    #[cfg(test)]
+    pub taken_over: Vec<OperationId>,
     pub toolpaths: HashMap<ToolpathId, Toolpath>,
     /// Sorted by id (T number): the planner and every fallback see the tools
     /// in the same order in each run.
@@ -1736,6 +1745,7 @@ impl CamSession {
             let _ = scene.remove(oid);
         }
         self.path_origins.clear();
+        self.path_made.clear();
         self.toolpath_frames.clear();
         self.toolpath_playback_order.clear();
         self.toolpath_tool_radius.clear();

@@ -131,6 +131,7 @@ impl CamSession {
             self.generate_planned_toolpaths_inner(engine, scene, doc, &had_path)
         }));
         self.making_paths = false;
+        self.only_path_of = None;
         crate::cam::threed_finishing::top_map::TopMap::forget_shared();
         match r {
             Ok(r) => r,
@@ -280,7 +281,9 @@ impl CamSession {
 
     /// The path of operation `target` only (browser: „Bahn erzeugen“). The
     /// operations before it are computed for the rest material it starts
-    /// from; their paths stay only where they had one before. Operations
+    /// from; their paths stay only where they had one before. A path made
+    /// from the very same inputs is taken over, not made again (it goes
+    /// through all checks once more). Operations
     /// after it without a path are skipped; those with one are computed
     /// again (they start from the rest `target` leaves). Paths that were
     /// outdated and are not rebuilt stay outdated.
@@ -316,6 +319,7 @@ impl CamSession {
                 o.enabled = false;
             }
         }
+        self.only_path_of = Some(target);
         let r = self.generate_planned_toolpaths_ex(engine, scene, doc);
         for id in &skipped {
             if let Some(o) = engine.operation_mut(*id) {

@@ -1514,7 +1514,9 @@ nachfahren:
    wähle **Duplizieren**. Dahinter steht jetzt eine zweite, gleiche Operation,
    und ihr Fenster ist offen.
 2. Wähle auf der Seite **Werkzeug** den Stichel und klicke auf **OK**.
-3. Klicke auf **Bahnen**.
+3. Klicke mit der rechten Maustaste auf die Kopie und wähle **Bahnen
+   erzeugen**. Das Programm rechnet dann nur diese Bahn; fertige Bahnen davor
+   übernimmt es.
 
 **Duplizieren** gibt es für jede Operation. Die Kopie läuft immer nach ihrem
 Original. Klickst du noch einmal auf die Kachel **Kehlen**, ersetzt das nur die
