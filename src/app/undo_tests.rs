@@ -883,41 +883,66 @@ fn made(s: &AppState) -> Vec<String> {
     out
 }
 
-/// 2026-12-28: „Bahnen erzeugen“ of one operation made every path before it
-/// again. Now those made from the same inputs are taken over: the result is
-/// that of a whole run, to the point.
+/// 2026-12-28: „Bahnen erzeugen“ of one operation computes that one only, from
+/// the material kept after the one before it. The result is that of a whole
+/// run, to the point; the others are not touched.
 #[test]
-fn one_path_takes_over_the_others() {
+fn one_path_leaves_the_others_alone() {
     let mut s = with_paths();
     assert_eq!(run(&mut s, "plan.toolpaths"), Dispatch::Ran);
     let whole = made(&s);
+    let same = |s: &AppState, what: &str| {
+        for (a, b) in whole.iter().zip(&made(s)) {
+            let i = a.bytes().zip(b.bytes()).position(|(x, y)| x != y).unwrap_or(0).saturating_sub(120);
+            assert!(a == b, "{what}\n{}\n{}", String::from_utf8_lossy(&a.as_bytes()[i..(i + 300).min(a.len())]), String::from_utf8_lossy(&b.as_bytes()[i..(i + 300).min(b.len())]));
+        }
+    };
     let order = s.cam_engine.operation_order.clone();
-    let has = |s: &AppState| -> Vec<_> { order.iter().copied().filter(|id| s.cam_engine.operation(*id).unwrap().toolpath_id.is_some()).collect() };
-    let target = *has(&s).last().unwrap();
-    commands::request_toolpaths(&mut s, Some(target));
-    for (a, b) in whole.iter().zip(&made(&s)) {
-        let i = a.bytes().zip(b.bytes()).position(|(x, y)| x != y).unwrap_or(0).saturating_sub(120);
-        assert!(a == b, "{}\n{}", String::from_utf8_lossy(&a.as_bytes()[i..(i + 300).min(a.len())]), String::from_utf8_lossy(&b.as_bytes()[i..(i + 300).min(b.len())]));
+    let ids = |s: &AppState| -> Vec<_> { order.iter().map(|id| s.cam_engine.operation(*id).unwrap().toolpath_id).collect() };
+    let has: Vec<_> = order.iter().copied().filter(|id| s.cam_engine.operation(*id).unwrap().toolpath_id.is_some()).collect();
+    assert!(has.len() > 3);
+    for target in &has {
+        let before = ids(&s);
+        commands::request_toolpaths(&mut s, Some(*target));
+        assert_eq!((&s.cam.computed, s.cam.taken_over.len()), (&vec![*target], 0), "{}", s.status);
+        for ((id, a), b) in order.iter().zip(before).zip(ids(&s)) {
+            assert_eq!(a == b, id != target || a.is_none(), "{id:?}");
+        }
+        assert!(s.cam.outdated_ops.is_empty());
+        same(&s, &format!("{target:?}"));
+        assert_eq!(s.check_path_inputs(), 0);
+        paths_sound(&s);
     }
-    let others: Vec<_> = has(&s).into_iter().filter(|id| *id != target).collect();
-    assert_eq!(s.cam.taken_over, others);
+    // The material not known: the paths before it are taken over, those
+    // after it stay.
+    let (mid, last) = (has[has.len() / 2], *has.last().unwrap());
+    s.cam.parked.forget_states();
+    commands::request_toolpaths(&mut s, Some(mid));
+    assert_eq!(s.cam.taken_over, has[..has.len() / 2]);
+    assert!(!s.cam.computed.contains(&last));
+    same(&s, "without the material");
     paths_sound(&s);
-    // A copy: only its own path is made.
-    let copy = s.duplicate_operation(target).unwrap();
+    // A copy at the end: only its own path.
+    commands::request_toolpaths(&mut s, None);
+    let copy = s.duplicate_operation(last).unwrap();
     s.close_op_dialog(false);
     commands::request_toolpaths(&mut s, Some(copy));
-    assert!(s.cam.taken_over.contains(&target) && !s.cam.taken_over.contains(&copy), "{:?}", s.cam.taken_over);
-    assert_eq!(s.cam.taken_over.len(), others.len() + 1);
-    // An operation changed: it and what follows is made again, what was
-    // before it is not.
-    let i = others.len() / 2;
-    s.cam_engine.operation_mut(others[i]).unwrap().feed_rate += 10.0;
-    commands::request_toolpaths(&mut s, Some(target));
-    assert_eq!(s.cam.taken_over, others[..i]);
-    // Another zero, or the whole plan asked for: everything.
+    assert_eq!(s.cam.computed, [copy]);
+    // An operation changed: from it on, and what follows is outdated.
+    let i = has.len() / 2;
+    s.cam_engine.operation_mut(mid).unwrap().feed_rate += 10.0;
+    commands::request_toolpaths(&mut s, Some(mid));
+    assert_eq!(s.cam.computed, [mid]);
+    for id in &has[i + 1..] {
+        assert!(s.cam_engine.operation(*id).unwrap().toolpath_id.is_none() && s.cam.outdated_ops.contains(id), "{id:?}");
+    }
+    assert!(has[..=i].iter().all(|id| s.cam_engine.operation(*id).unwrap().toolpath_id.is_some()));
+    paths_sound(&s);
+    // Another zero: nothing before it is known any more.
     s.cam.wcs_origin.x += 1.0;
-    commands::request_toolpaths(&mut s, Some(target));
-    assert!(s.cam.taken_over.is_empty(), "{:?}", s.cam.taken_over);
+    commands::request_toolpaths(&mut s, Some(mid));
+    assert!(s.cam.taken_over.is_empty() && has[..=i].iter().all(|id| s.cam.computed.contains(id)), "{:?}", s.cam.computed);
+    // The whole plan asked for: everything.
     commands::request_toolpaths(&mut s, None);
-    assert!(s.cam.taken_over.is_empty());
+    assert!(s.cam.taken_over.is_empty() && has.iter().all(|id| s.cam.computed.contains(id)));
 }

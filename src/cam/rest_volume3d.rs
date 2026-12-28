@@ -287,6 +287,15 @@ pub struct RestVolume3D {
     pub dexel_max_repair_mm: f64,
 }
 
+impl RestVolume3D {
+    /// Memory it takes, about.
+    pub fn bytes(&self) -> usize {
+        self.occupied.len()
+            + self.dexels.iter().map(|c| std::mem::size_of_val(c) + c.capacity() * 16).sum::<usize>()
+            + self.dexel_top.len() * 8
+    }
+}
+
 /// M44: top of the material of one ray (−∞ when empty).
 fn col_top(c: &[[f64; 2]]) -> f64 {
     c.last().map(|iv| iv[1]).unwrap_or(f64::NEG_INFINITY)

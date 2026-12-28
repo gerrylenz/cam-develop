@@ -183,7 +183,8 @@ impl CamSession {
             .operations
             .iter()
             .filter(|o| {
-                o.kind == crate::cam::operations::OperationKind::AdaptiveClearing
+                self.pass_redone.as_ref().is_none_or(|r| r.contains(&o.id))
+                    && o.kind == crate::cam::operations::OperationKind::AdaptiveClearing
                     && o.strategy_notes
                         .first()
                         .is_some_and(|n| crate::cam::planning::is_trochoid_chosen_note(n))
@@ -246,7 +247,7 @@ impl CamSession {
         let mut out = Vec::new();
         for op in engine.operations.iter_mut() {
             // (A cutter the user insisted on stays.)
-            if op.kind != K::PocketMilling || !op.enabled || op.toolpath_id.is_some() || op.tool_anyway.is_some_and(|a| Some(a.tool_id) == op.tool_id) {
+            if self.pass_redone.as_ref().is_some_and(|r| !r.contains(&op.id)) || op.kind != K::PocketMilling || !op.enabled || op.toolpath_id.is_some() || op.tool_anyway.is_some_and(|a| Some(a.tool_id) == op.tool_id) {
                 continue;
             }
             let Some(reason) = op.strategy_notes.iter().rev().find_map(|n| path_rejected_reason(n)).map(str::to_string) else {
@@ -279,14 +280,14 @@ impl CamSession {
         out
     }
 
-    /// The path of operation `target` only (browser: „Bahn erzeugen“). The
-    /// operations before it are computed for the rest material it starts
-    /// from; their paths stay only where they had one before. A path made
-    /// from the very same inputs is taken over, not made again (it goes
-    /// through all checks once more). Operations
-    /// after it without a path are skipped; those with one are computed
-    /// again (they start from the rest `target` leaves). Paths that were
-    /// outdated and are not rebuilt stay outdated.
+    /// The path of operation `target` only (browser: „Bahn erzeugen“), from
+    /// the material the operations before it left (kept from the pass that
+    /// made them). Nothing else is computed or touched. Without that
+    /// material (a project just loaded, something before it changed) the
+    /// operations since the last known one are computed first: a path made
+    /// from the very same inputs is taken over and checked again, and their
+    /// paths stay only where they had one before. A path after it stays when
+    /// it still fits, else it leaves and is outdated.
     pub fn generate_toolpath_for(
         &mut self,
         engine: &mut CamEngine,
@@ -319,6 +320,15 @@ impl CamSession {
                 o.enabled = false;
             }
         }
+        // What stood in the plan, and what was refused.
+        let before: HashMap<_, _> = engine
+            .operations
+            .iter()
+            .map(|o| {
+                let refused = o.strategy_notes.iter().any(|n| crate::i18n::starts_with_key(n, PATH_REJECTED_NOTE));
+                (o.id, (o.toolpath_id.and_then(|t| self.toolpaths.get(&t)).map(parked::path_sum), refused))
+            })
+            .collect();
         self.only_path_of = Some(target);
         let r = self.generate_planned_toolpaths_ex(engine, scene, doc);
         for id in &skipped {
@@ -327,6 +337,24 @@ impl CamSession {
             }
         }
         r?;
+        // The paths after it start from what it leaves: another path (or
+        // none any more) takes them out.
+        let other = self.pass_redone.iter().flatten().any(|id| {
+            let now = engine.operation(*id).and_then(|o| self.toolpaths.get(&o.toolpath_id?)).map(parked::path_sum);
+            match before.get(id) {
+                Some((Some(was), _)) => now != Some(*was),
+                Some((None, refused)) => *refused && now.is_some(),
+                None => true,
+            }
+        });
+        let later = self.later_paths_that_do_not_fit(engine, target, other);
+        let mut gone = Vec::new();
+        for id in later {
+            gone.extend(engine.operation_mut(id).and_then(|o| o.toolpath_id.take()));
+            self.path_inputs.remove(&id);
+            self.outdated_ops.insert(id);
+        }
+        self.remove_toolpaths(scene, &gone);
         // Paths computed only for the rest material leave again.
         let mut drop = Vec::new();
         for o in &mut engine.operations {
@@ -335,6 +363,7 @@ impl CamSession {
             }
         }
         self.remove_toolpaths(scene, &drop);
+        self.paths_changed(scene);
         // Outdated stays what was outdated and still has no new path.
         for id in outdated_before {
             if engine.operation(id).is_some_and(|o| o.toolpath_id.is_none()) {
@@ -346,7 +375,14 @@ impl CamSession {
             return Ok(t!("session.single_path_cancelled", name = name));
         }
         Ok(match op.filter(|o| o.toolpath_id.is_some()) {
-            Some(_) => t!("session.single_path_done", name = name),
+            Some(_) => {
+                let with = self.pass_redone.as_ref().map_or(0, |r| r.iter().filter(|id| **id != target).count());
+                let mut msg: String = if with == 0 { t!("session.single_path_done", name = name) } else { t!("session.single_path_done_with", name = name, n = with) };
+                if !gone.is_empty() {
+                    msg.push_str(&t!("session.single_path_later", n = gone.len()));
+                }
+                msg
+            }
             None => {
                 let reason = op
                     .and_then(|o| o.strategy_notes.iter().rev().find_map(|n| path_rejected_reason(n)))
@@ -526,7 +562,12 @@ impl CamSession {
             .operations
             .iter()
             .filter(|o| o.toolpath_id.is_some() || nothing_to_cut_note(o).is_some())
-            .filter_map(|o| fps.get(&o.id).map(|f| (o.id, *f)))
+            .filter_map(|o| {
+                // What the pass left alone was made from what it was.
+                let stayed = self.pass_redone.as_ref().is_some_and(|r| !r.contains(&o.id));
+                let made_from = if stayed { &self.path_inputs } else { &fps };
+                made_from.get(&o.id).map(|f| (o.id, *f))
+            })
             .collect();
         self.path_features = Some(parked::feature_keys(engine));
         if let Some(env) = self.pass_environment.take() {
@@ -628,7 +669,8 @@ impl CamSession {
             .operations
             .iter()
             .filter(|o| {
-                o.kind == K::AdaptiveClearing
+                self.pass_redone.as_ref().is_none_or(|r| r.contains(&o.id))
+                    && o.kind == K::AdaptiveClearing
                     && o.toolpath_id.is_some()
                     && o.strategy_notes
                         .first()

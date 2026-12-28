@@ -26,7 +26,7 @@ pub const NOTE_PREFIX_KEY: &str = "engagement.note_prefix";
 /// An accepted earlier path: its removal is material state.
 #[derive(Debug, Clone)]
 pub struct PriorCut {
-    pub path: Toolpath,
+    pub path: std::sync::Arc<Toolpath>,
     pub radius: f64,
     pub axis: DVec3,
 }
@@ -621,7 +621,7 @@ mod tests {
         );
         // After a slot beside it (prior), the next pass at 3 mm offset has ae 3.
         let prior = PriorCut {
-            path: line(30.0, 18.0),
+            path: line(30.0, 18.0).into(),
             radius: 6.0,
             axis: DVec3::Z,
         };

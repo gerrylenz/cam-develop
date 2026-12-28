@@ -118,6 +118,94 @@ impl ParkedPath {
 #[derive(Debug, Default)]
 pub struct ParkedPaths {
     list: Vec<ParkedPath>,
+    states: KeptStates,
+}
+
+/// Memory of all kept material states together (the latest always stays).
+const STATES_MAX_BYTES: usize = 500 * 1024 * 1024;
+
+/// All a generation pass carries from one operation to the next: the
+/// material the accepted paths left, and what later operations ask of them.
+#[derive(Clone)]
+pub struct PassState {
+    pub(super) rest_hf: Option<HeightField>,
+    pub(super) rest_frame: Option<CutFrame>,
+    pub(super) guard_hf: Option<HeightField>,
+    pub(super) guard_kept: Vec<HeightField>,
+    pub(super) rest_kept: Vec<HeightField>,
+    pub(super) kept_fine: KeptFineField,
+    pub(super) engagement_priors: Vec<crate::cam::engagement_angle::PriorCut>,
+    pub(super) guard_priors: Vec<GuardPrior>,
+    pub(super) mantles: Vec<crate::cam::mantle::CutMantle>,
+    pub(super) rest3d: Option<RestVolume3D>,
+    pub(super) spindle_rest3d: Option<RestVolume3D>,
+    pub(super) spindle_cut: bool,
+    /// Without `spindle_rest3d` although a path was cut the spindle cannot
+    /// take: no start for a pocket.
+    pub(super) spindle_open: bool,
+    pub(super) rough3d_left_done: Vec<f64>,
+    pub(super) floored: std::collections::HashSet<FeatureId>,
+    pub(super) ok: usize,
+}
+
+impl std::fmt::Debug for PassState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PassState").field("paths", &self.guard_priors.len()).field("bytes", &self.bytes()).finish()
+    }
+}
+
+impl PassState {
+    /// Without the paths themselves (the states share them).
+    fn bytes(&self) -> usize {
+        let fields = self.rest_hf.iter().chain(&self.guard_hf).chain(&self.guard_kept).chain(&self.rest_kept).chain(self.kept_fine.0.iter().map(|k| &k.2.field));
+        // (Heights and those at the start.)
+        fields.map(|f| f.heights.len() * 16).sum::<usize>() + self.rest3d.iter().chain(&self.spindle_rest3d).map(RestVolume3D::bytes).sum::<usize>()
+    }
+}
+
+/// The oldest leave until the rest takes at most [`STATES_MAX_BYTES`]; the
+/// fine field (large, laid out again from the paths) stays with the latest.
+fn limit_states<T>(list: &mut Vec<T>, state: impl Fn(&mut T) -> &mut PassState) {
+    let n = list.len();
+    for s in &mut list[..n.saturating_sub(1)] {
+        state(s).kept_fine = KeptFineField::default();
+    }
+    let sizes: Vec<usize> = list.iter_mut().map(|s| state(s).bytes()).collect();
+    let mut sum: usize = sizes.iter().sum();
+    let mut gone = 0;
+    while gone + 1 < n && sum > STATES_MAX_BYTES {
+        sum -= sizes[gone];
+        gone += 1;
+    }
+    list.drain(..gone);
+}
+
+/// The material after an operation, and what it was made from.
+#[derive(Debug)]
+struct KeptState {
+    op: OperationId,
+    fits: Vec<Fit>,
+    /// [`CamSession::state_settings`].
+    settings: String,
+    state: PassState,
+}
+
+/// Material states of the last passes, oldest first: „Bahnen erzeugen“ of
+/// one operation starts at the one before it (2026-12-28).
+#[derive(Debug, Default)]
+pub struct KeptStates {
+    list: Vec<KeptState>,
+}
+
+/// What a path cuts, as one number.
+pub(super) fn path_sum(p: &Toolpath) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for q in &p.points {
+        q.position.to_array().map(f64::to_bits).hash(&mut h);
+        std::mem::discriminant(&q.motion).hash(&mut h);
+    }
+    h.finish()
 }
 
 /// The features both know are the same for a path made from
@@ -129,6 +217,12 @@ pub fn features_fit(a: &FeatureKeys, b: &FeatureKeys) -> bool {
 impl ParkedPaths {
     pub fn clear(&mut self) {
         self.list.clear();
+        self.forget_states();
+    }
+
+    /// The next pass of one operation computes those before it again.
+    pub fn forget_states(&mut self) {
+        self.states.list.clear();
     }
 
     #[cfg(test)]
@@ -268,8 +362,24 @@ impl CamSession {
         let fps = self.path_input_fingerprints(engine);
         let features = feature_keys(engine);
         self.path_features = Some(Arc::clone(&features));
-        self.path_origins.clear();
+        let mut old = std::mem::take(&mut self.path_origins);
+        let settings = self.state_settings();
+        for (op, state) in std::mem::take(&mut self.pass_states) {
+            let Some(inputs) = fps.get(&op).copied() else { continue };
+            let fit = Fit { inputs, env, features: Arc::clone(&features) };
+            let list = &mut self.parked.states.list;
+            list.retain(|s| s.op != op || !s.fits.contains(&fit));
+            list.push(KeptState { op, fits: vec![fit], settings: settings.clone(), state });
+        }
+        limit_states(&mut self.parked.states.list, |s| &mut s.state);
         for op in &engine.operations {
+            // Not touched by the pass: as it was.
+            if self.pass_redone.as_ref().is_some_and(|r| !r.contains(&op.id)) {
+                if let Some((t, o)) = op.toolpath_id.and_then(|t| Some((t, old.remove(&t)?))) {
+                    self.path_origins.insert(t, o);
+                }
+                continue;
+            }
             let Some(inputs) = fps.get(&op.id).copied() else { continue };
             let tid = op.toolpath_id.filter(|t| self.toolpaths.contains_key(t));
             if tid.is_none() && nothing_to_cut_note(op).is_none() {
@@ -303,6 +413,73 @@ impl CamSession {
                 }),
             }
         }
+    }
+
+    /// What the material states depend on beside the inputs of the paths.
+    fn state_settings(&self) -> String {
+        let mut done: Vec<_> = self.done_in_earlier_clamping.keys().collect();
+        done.sort_unstable();
+        format!("{:?}", (self.rest3d_max_cell_mm, self.rest3d_max_cells_per_axis, self.plan_field_resolution(), done))
+    }
+
+    /// The pass has the material after `op`.
+    pub(super) fn note_state(&mut self, op: OperationId, state: PassState) {
+        self.pass_states.push((op, state));
+        limit_states(&mut self.pass_states, |s| &mut s.1);
+    }
+
+    /// The jobs a pass for `target` alone has to go through (from, to) and the
+    /// material it starts with: that after the last operation before it whose
+    /// state is known for exactly what is there now, every path up to there
+    /// the one made then. `None`: from the first job on.
+    pub(super) fn resume_for(&self, engine: &CamEngine, env: u64, jobs: &[crate::cam::toolpath_job::ToolpathJobSpec], target: OperationId) -> (usize, usize, Option<PassState>) {
+        let of = |j: &crate::cam::toolpath_job::ToolpathJobSpec| j.operation_id == target;
+        let (Some(first), Some(last)) = (jobs.iter().position(of), jobs.iter().rposition(of)) else { return (0, 0, None) };
+        let end = last + 1;
+        let fps = self.path_input_fingerprints(engine);
+        let features = feature_keys(engine);
+        let settings = self.state_settings();
+        let fits = |fits: &[Fit], op: OperationId| fps.get(&op).is_some_and(|i| fits.iter().any(|f| (f.inputs, f.env) == (*i, env) && features_fit(&f.features, &features)));
+        // So far every path is the one its operation made.
+        let sound = jobs[..first]
+            .iter()
+            .position(|j| {
+                let tid = engine.operation(j.operation_id).and_then(|o| o.toolpath_id);
+                tid.is_some_and(|t| self.path_origins.get(&t).is_none_or(|o| o.op != j.operation_id || !fits(&o.fits, o.op)))
+            })
+            .unwrap_or(first);
+        for start in (1..=sound).rev() {
+            let op = jobs[start - 1].operation_id;
+            if jobs[start].operation_id == op {
+                continue;
+            }
+            let pocket = jobs[start..end].iter().any(|j| j.operation_kind == crate::cam::operations::OperationKind::PocketMilling);
+            let kept = self.parked.states.list.iter().rev().find(|s| s.op == op && s.settings == settings && fits(&s.fits, op) && !(pocket && s.state.spindle_open));
+            if let Some(s) = kept {
+                return (start, end, Some(s.state.clone()));
+            }
+        }
+        (0, end, None)
+    }
+
+    /// The operations after `target` whose path was not made from what is
+    /// there now; with `other` (it leaves other material than before) all.
+    pub(super) fn later_paths_that_do_not_fit(&self, engine: &CamEngine, target: OperationId, other: bool) -> Vec<OperationId> {
+        let fps = self.path_input_fingerprints(engine);
+        let features = feature_keys(engine);
+        let fits = |op: &crate::cam::operations::CamOperation, t: ToolpathId| {
+            let Some(now) = fps.get(&op.id) else { return false };
+            match self.path_origins.get(&t) {
+                Some(o) => o.fits.iter().any(|f| f.inputs == *now && features_fit(&f.features, &features)),
+                None => self.path_inputs.get(&op.id) == Some(now) && !self.path_features_changed(engine),
+            }
+        };
+        let after = engine.operation_order.iter().skip_while(|id| **id != target).skip(1);
+        after
+            .filter_map(|id| engine.operation(*id))
+            .filter(|o| o.toolpath_id.is_some_and(|t| other || !fits(o, t)))
+            .map(|o| o.id)
+            .collect()
     }
 
     /// The paths that were made from exactly what is there now (`env`: the
@@ -344,6 +521,17 @@ impl CamSession {
                 o.fits.push(now);
             }
         };
+        // The material up to an operation, too, while no path before it is
+        // outdated.
+        let order = engine.operation_order.iter();
+        let sound: std::collections::HashSet<_> = order.take_while(|id| !self.outdated_ops.contains(id)).copied().collect();
+        for s in self.parked.states.list.iter_mut().filter(|s| sound.contains(&s.op)) {
+            let Some(inputs) = fps.get(&s.op).copied().filter(|i| s.fits.iter().any(|f| f.inputs == *i)) else { continue };
+            let now = Fit { inputs, env, features: Arc::clone(&features) };
+            if !s.fits.contains(&now) {
+                s.fits.push(now);
+            }
+        }
         for op in engine.operations.iter().filter(|o| !self.outdated_ops.contains(&o.id)) {
             match op.toolpath_id {
                 Some(t) => {

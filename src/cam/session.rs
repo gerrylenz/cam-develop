@@ -269,13 +269,16 @@ struct FineGuardField {
     covers: Aabb,
 }
 
+/// An accepted path as the guard replays it: radius, cutter shape, axis.
+type GuardPrior = (std::sync::Arc<Toolpath>, f64, RemovalProfile, DVec3);
+
 /// The last [`fine_guard_field`] of a run, how it was laid out and how many of
 /// the accepted paths it holds: the next one on the same cells takes only the
 /// paths since (one job asks for it up to three times).
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct KeptFineField(Option<(FineFieldLayout, usize, FineGuardField)>);
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone)]
 struct FineFieldLayout {
     sub: [DVec3; 2],
     stock: crate::cam::stock::StockBox,
@@ -297,7 +300,7 @@ fn fine_guard_field(
     tool: &crate::cam::tool::CuttingToolSpec,
     stock: &crate::cam::stock::StockBox,
     frame: &crate::cam::cut_frame::CutFrame,
-    priors: &[(Toolpath, f64, RemovalProfile, DVec3)],
+    priors: &[GuardPrior],
     mantles: &[crate::cam::mantle::CutMantle],
     kept: &mut KeptFineField,
 ) -> Option<FineGuardField> {
@@ -351,7 +354,7 @@ fn judged_on_fine_field(
     params: &crate::cam::engagement_guard::GuardParams,
     stock: Option<&crate::cam::stock::StockBox>,
     frame: &crate::cam::cut_frame::CutFrame,
-    (priors, mantles): (&[(Toolpath, f64, RemovalProfile, DVec3)], &[crate::cam::mantle::CutMantle]),
+    (priors, mantles): (&[GuardPrior], &[crate::cam::mantle::CutMantle]),
 ) -> Option<crate::cam::engagement_guard::EngagementViolation> {
     if cells.0.max(cells.1) <= GUARD_CELL_SHARE * job.tool.diameter {
         return Some(coarse);
@@ -644,6 +647,15 @@ pub struct CamSession {
     /// „Bahnen erzeugen“ of this one operation: the others keep a path made
     /// from the same inputs.
     only_path_of: Option<OperationId>,
+    /// The operations the last pass made again, when it was for one
+    /// operation only; `None`: all. The others stayed as they were.
+    pass_redone: Option<std::collections::HashSet<OperationId>>,
+    /// The material after each operation of the running pass; kept
+    /// ([`parked::KeptStates`]) once the pass is through.
+    pass_states: Vec<(OperationId, parked::PassState)>,
+    /// Operations whose path the last pass made or took over (tests).
+    #[cfg(test)]
+    pub computed: Vec<OperationId>,
     /// Operations whose path the last pass took over (tests).
     #[cfg(test)]
     pub taken_over: Vec<OperationId>,
@@ -2918,7 +2930,7 @@ mod fine_guard_tests {
             )
         };
         // Roughed 3 mm deep beside x = 100: a step stands from there on.
-        let prior = |x: f64| (line(dvec3(x - 6.0, -10.0, 27.0), dvec3(x - 6.0, 110.0, 27.0)), 6.0, RemovalProfile::FlatEnd, DVec3::Z);
+        let prior = |x: f64| (line(dvec3(x - 6.0, -10.0, 27.0), dvec3(x - 6.0, 110.0, 27.0)).into(), 6.0, RemovalProfile::FlatEnd, DVec3::Z);
         // The finishing cutter runs `ae` into the step.
         let verdict = |ae: f64| {
             let f = fine_guard_field(Some(bb), &crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "t", 3.0), &stock, &frame, &[prior(100.0)], &[], &mut KeptFineField::default()).unwrap();
@@ -2957,10 +2969,10 @@ mod fine_guard_tests {
         let prior = |x: f64, axis: DVec3| {
             let ends = [dvec3(x, -10.0, 27.0), dvec3(x, 50.0, 27.0)];
             let points = ends.iter().map(|p| crate::cam::toolpath::ToolpathPoint::xyz(*p, crate::cam::toolpath::MotionType::Feed)).collect();
-            (Toolpath::new(crate::scene::object_id::ToolpathId(1), "", points), 6.0, RemovalProfile::FlatEnd, axis)
+            (Toolpath::new(crate::scene::object_id::ToolpathId(1), "", points).into(), 6.0, RemovalProfile::FlatEnd, axis)
         };
         let slanted = dvec3(0.0, 1.0, 1.0).normalize();
-        let field = |priors: &[(Toolpath, f64, RemovalProfile, DVec3)]| fine_guard_field(Some(bb), &tool, &stock, &frame, priors, &[], &mut KeptFineField::default()).expect("a field").field;
+        let field = |priors: &[GuardPrior]| fine_guard_field(Some(bb), &tool, &stock, &frame, priors, &[], &mut KeptFineField::default()).expect("a field").field;
         let (both, straight) = (field(&[prior(15.0, DVec3::Z), prior(45.0, slanted)]), field(&[prior(15.0, DVec3::Z)]));
         assert_eq!(both.heights, straight.heights);
         assert_ne!(straight.heights, field(&[]).heights);

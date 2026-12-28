@@ -1515,8 +1515,9 @@ nachfahren:
    und ihr Fenster ist offen.
 2. Wähle auf der Seite **Werkzeug** den Stichel und klicke auf **OK**.
 3. Klicke mit der rechten Maustaste auf die Kopie und wähle **Bahnen
-   erzeugen**. Das Programm rechnet dann nur diese Bahn; fertige Bahnen davor
-   übernimmt es.
+   erzeugen**. Das Programm rechnet dann nur diese Bahn, die anderen
+   bleiben unberührt. Nur bei einem frisch geladenen Projekt oder wenn sich
+   davor etwas geändert hat, rechnet es die Operationen davor einmal mit.
 
 **Duplizieren** gibt es für jede Operation. Die Kopie läuft immer nach ihrem
 Original. Klickst du noch einmal auf die Kachel **Kehlen**, ersetzt das nur die

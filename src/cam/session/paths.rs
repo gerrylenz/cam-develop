@@ -12,13 +12,20 @@ impl CamSession {
         scene: &mut Scene,
         doc: Option<&CadDocument>,
     ) -> Result<String, ToolpathGenError> {
-        // M56: every path is rebuilt below — nothing stays outdated.
-        self.outdated_ops.clear();
+        // M56: every path is rebuilt below — nothing stays outdated. (For one
+        // operation only what is made again, see `redo`.)
+        if self.only_path_of.is_none() {
+            self.outdated_ops.clear();
+        }
+        self.pass_redone = self.only_path_of.map(|t| [t].into());
+        self.pass_states.clear();
         self.note_parts(scene);
         self.pass_environment = None;
         // Refusals of the previous run are judged again below; findings of the
         // planner stay.
-        engine.machine_findings.retain(|f| !f.is_from_path());
+        if self.only_path_of.is_none() {
+            engine.machine_findings.retain(|f| !f.is_from_path());
+        }
         let tools: Vec<CuttingToolSpec> = self.tools.values().cloned().collect();
         // Phase 14.0 / 14.33.2 — materialize per-body B-Rep temps for FaceMilling
         // narrowphase and ThreeDFinishing (kept alive for the generate loop).
@@ -234,21 +241,45 @@ impl CamSession {
         if jobs.is_empty() {
             return Ok(t!("session.no_jobs").into());
         }
+        let env = self.path_environment(engine, scene);
+        // For one operation: from the material kept before it, and no further
+        // than it. The others are not touched.
+        let (start, end, mut resumed) = match self.only_path_of {
+            Some(t) => self.resume_for(engine, env, &jobs, t),
+            None => (0, jobs.len(), None),
+        };
+        let redo = self.only_path_of.map(|t| -> std::collections::HashSet<OperationId> { jobs[start..end].iter().map(|j| j.operation_id).chain([t]).collect() });
+        let again = |id: OperationId| redo.as_ref().is_none_or(|r| r.contains(&id));
         if let Some(p) = &self.gen_progress {
-            p.begin_pass(jobs.len());
+            p.begin_pass(end - start);
         }
         // Replace previous paths so playback/order stay in sync with the plan.
-        let env = self.path_environment(engine, scene);
         let mut take_over = self.only_path_of.map(|t| self.paths_to_take_over(engine, env, t)).unwrap_or_default();
         #[cfg(test)]
-        self.taken_over.clear();
-        self.clear_toolpaths(scene);
+        {
+            self.taken_over.clear();
+            self.computed.clear();
+        }
+        if let Some(redo) = &redo {
+            let gone: Vec<_> = engine.operations.iter().filter(|o| redo.contains(&o.id)).filter_map(|o| o.toolpath_id).collect();
+            for id in gone {
+                self.take_out(scene, id);
+            }
+            self.outdated_ops.retain(|id| !redo.contains(id));
+            let made: Vec<_> = engine.operations.iter().filter(|o| redo.contains(&o.id)).map(|o| (o.feature_id, o.kind)).collect();
+            engine.machine_findings.retain(|f| !f.is_from_path() || !made.iter().any(|(feature, kind)| *feature == f.feature_id && f.operation.is_none_or(|k| k == *kind)));
+            self.playback.reset();
+            self.clear_collision_diagnostic();
+        } else {
+            self.clear_toolpaths(scene);
+            self.toolpath_playback_order.clear();
+            self.toolpath_tool_radius.clear();
+            self.toolpath_flute_length.clear();
+            self.toolpath_removal_profile.clear();
+        }
+        self.pass_redone = redo.clone();
         self.making_paths = true;
         self.pass_environment = Some(env);
-        self.toolpath_playback_order.clear();
-        self.toolpath_tool_radius.clear();
-        self.toolpath_flute_length.clear();
-        self.toolpath_removal_profile.clear();
         self.last_finishing_quality = None;
         self.last_finishing_refinement = None;
         self.last_surface_domain_faces = None;
@@ -258,9 +289,16 @@ impl CamSession {
         // Phase 14.32.5 — new plan = new epoch; invalidate prior pocket diagnoses.
         // Phase 14.34.1 — bump session derivation seq in lockstep; refresh feature epoch + snapshots.
         self.bump_session_derivation(engine, doc);
-        self.pocket_diagnoses.clear();
-        self.engagement_reports.clear();
-        self.pocket_export_ok.clear();
+        // (What stays belongs to the new epoch: made from the same inputs. Its
+        // release goes with its path, see `take_out`.)
+        self.pocket_diagnoses.retain(|id, _| !again(*id));
+        self.engagement_reports.retain(|id, _| !again(*id));
+        for d in self.pocket_diagnoses.values_mut() {
+            d.derivation_seq = self.session_derivation_seq.0;
+        }
+        if redo.is_none() {
+            self.pocket_export_ok.clear();
+        }
         // Adaptive entry side „Automatisch“: the stock side without clamping.
         let fixture_boxes: Vec<Aabb> = self
             .fixture_ids(scene)
@@ -284,7 +322,7 @@ impl CamSession {
                 job.geometry_snapshot = Some(snap.clone());
             }
         }
-        for op in &mut engine.operations {
+        for op in engine.operations.iter_mut().filter(|o| again(o.id)) {
             op.toolpath_id = None;
             // Undo the downgrade of the previous run (Limited only; Infeasible
             // stays until validated again) and remember the starting point.
@@ -342,7 +380,7 @@ impl CamSession {
         // The mantles cut so far (Mantel abtragen, the rotary axis turning):
         // everything after them starts at the finished mantle.
         let mut mantles: Vec<crate::cam::mantle::CutMantle> = Vec::new();
-        let mut guard_priors: Vec<(Toolpath, f64, RemovalProfile, DVec3)> = Vec::new();
+        let mut guard_priors: Vec<GuardPrior> = Vec::new();
         let mut kept_fine = KeptFineField::default();
         let mut engagement_warned = 0usize;
         // The plate is material for planning and guard: floors below the stock
@@ -386,6 +424,8 @@ impl CamSession {
         // `plan_rest3d` is it.
         let mut spindle_rest3d: Option<RestVolume3D> = None;
         let mut spindle_cut = false;
+        // A path was left out of it with no pocket to come that asks for it.
+        let mut spindle_open = false;
         let spindle_tilt = crate::cam::machine_kinematics::MACHINE_PARALLEL_MAX_DEG.to_radians().cos();
         // Through features end in the plate, when there is one.
         let mut plate_refusals = HashMap::new();
@@ -410,7 +450,44 @@ impl CamSession {
         let mut turn_job;
         let mut mesh_job;
         let mut taken_job;
-        for (job_i, job) in jobs.iter().enumerate() {
+        if let Some(s) = resumed.take() {
+            (rest_hf, current_rest_frame, guard_hf) = (s.rest_hf, s.rest_frame, s.guard_hf);
+            (guard_kept, rest_kept, kept_fine) = (s.guard_kept, s.rest_kept, s.kept_fine);
+            (engagement_priors, guard_priors, mantles) = (s.engagement_priors, s.guard_priors, s.mantles);
+            (plan_rest3d, spindle_rest3d) = (s.rest3d, s.spindle_rest3d);
+            (spindle_cut, spindle_open) = (s.spindle_cut, s.spindle_open);
+            (rough3d_left_done, floored, ok) = (s.rough3d_left_done, s.floored, s.ok);
+        }
+        // The material as it stands, for a later pass of one operation.
+        macro_rules! state_now {
+            () => {
+                parked::PassState {
+                    rest_hf: rest_hf.clone(),
+                    rest_frame: current_rest_frame,
+                    guard_hf: guard_hf.clone(),
+                    guard_kept: guard_kept.clone(),
+                    rest_kept: rest_kept.clone(),
+                    kept_fine: kept_fine.clone(),
+                    engagement_priors: engagement_priors.clone(),
+                    guard_priors: guard_priors.clone(),
+                    mantles: mantles.clone(),
+                    rest3d: plan_rest3d.clone(),
+                    spindle_rest3d: spindle_rest3d.clone(),
+                    spindle_cut,
+                    spindle_open,
+                    rough3d_left_done: rough3d_left_done.clone(),
+                    floored: floored.clone(),
+                    ok,
+                }
+            };
+        }
+        let mut stopped = false;
+        for (job_i, job) in jobs.iter().enumerate().take(end).skip(start) {
+            if job_i > start && jobs[job_i - 1].operation_id != job.operation_id {
+                self.note_state(jobs[job_i - 1].operation_id, state_now!());
+            }
+            #[cfg(test)]
+            self.computed.push(job.operation_id);
             // Finished in an earlier clamping (a bore drilled through): no
             // path again.
             if let Some(done) = engine
@@ -489,10 +566,11 @@ impl CamSession {
             if let Some(p) = &self.gen_progress {
                 // Cancelled: the paths made so far stay, the rest is not computed.
                 if p.cancelled() {
+                    stopped = true;
                     break;
                 }
                 let name = engine.operation(job.operation_id).map_or_else(String::new, |o| o.name.clone());
-                p.at(job_i, name);
+                p.at(job_i - start, name);
             }
             let unchecked = part_refusal.as_ref().filter(|_| !has_own_part_check(job.operation_kind));
             if let Some(reason) = plate_refusals.get(&job.operation_id).or(unchecked) {
@@ -1257,7 +1335,7 @@ impl CamSession {
                         }
                         continue;
                     }
-                    let guard_tp = tp.clone();
+                    let guard_tp = std::sync::Arc::new(tp.clone());
                     let seq = engine
                         .operation_order
                         .iter()
@@ -1465,10 +1543,12 @@ impl CamSession {
                                     if let Some(s) = spindle_rest3d.as_mut() {
                                         s.apply_toolpath_append(path, 1.0, radius, job_frame.z, profile, flute);
                                     }
-                                } else if spindle_rest3d.is_none()
-                                    && jobs[job_i + 1..].iter().any(|j| j.operation_kind == crate::cam::operations::OperationKind::PocketMilling)
-                                {
-                                    spindle_rest3d = Some(vol.clone());
+                                } else if spindle_rest3d.is_none() {
+                                    if jobs[job_i + 1..].iter().any(|j| j.operation_kind == crate::cam::operations::OperationKind::PocketMilling) {
+                                        spindle_rest3d = Some(vol.clone());
+                                    } else {
+                                        spindle_open = true;
+                                    }
                                 }
                                 vol.apply_toolpath_append(
                                     path,
@@ -1705,6 +1785,9 @@ impl CamSession {
                 }
             }
         }
+        if end > start && !stopped {
+            self.note_state(jobs[end - 1].operation_id, state_now!());
+        }
         // A narrow slanted face the steps' cutter does not get to: the 3D
         // finishing after it took all of it (its path is checked for the depth
         // in the material) — nothing is missing. Without it the steps are.
@@ -1734,6 +1817,12 @@ impl CamSession {
             self.rebuild_occupancy();
             self.sync_octree_after_occupancy_change();
         }
+        // Between the paths that stayed: playback in machining order.
+        if redo.is_some() {
+            let at = |t: &ToolpathId| engine.operation_order.iter().position(|id| engine.operation(*id).is_some_and(|o| o.toolpath_id == Some(*t))).unwrap_or(usize::MAX);
+            self.toolpath_playback_order.sort_by_cached_key(at);
+            first_id = self.toolpath_playback_order.first().copied();
+        }
         // Activate first path in plan order; align HF frame to that path (Phase 9.2).
         if let Some(id) = first_id {
             self.active_toolpath = Some(id);
@@ -1747,7 +1836,7 @@ impl CamSession {
         // The blocked regions of the jobs before: [`Self::sync_safety_overlay`]
         // takes the new ones.
         self.safety_overlay.clear();
-        if ok == 0 && err > 0 {
+        if ok == 0 && err > 0 && redo.is_none() {
             return Err(ToolpathGenError::EmptyPath);
         }
         let mut msg = t!("session.paths_generated", ok = ok, n = jobs.len());
