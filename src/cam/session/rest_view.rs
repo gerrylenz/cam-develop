@@ -935,6 +935,31 @@ impl CamSession {
         })
     }
 
+    /// [`crate::cam::stock::trim_path_to_rest`] on what the operations
+    /// before left in this plan (`rest`). `clearance`: the entry clearance
+    /// beside the stock; `guard_cell`: cell of the field the entries are
+    /// judged on.
+    pub(super) fn trim_to_rest(&self, rest: &RestVolume3D, path: &mut Toolpath, tool: &CuttingToolSpec, clearance: f64, guard_cell: f64) {
+        let Some(stock) = self.stock.as_ref() else { return };
+        let ((nx, ny), size) = (rest.dexel_dims(), rest.bounds.size());
+        let cell = (size.x / nx.max(1) as f64).max(size.y / ny.max(1) as f64);
+        let (bb, r) = (stock.aabb, 0.5 * tool.diameter);
+        let plain = matches!(stock.shape, crate::cam::stock::StockShape::Aabb);
+        // Over the stock, or as far beside it as an entry from outside.
+        let may_descend = |p: DVec3| {
+            let d = (p - p.clamp(bb.min, bb.max)).truncate().length();
+            (plain && d <= (r - 2.0 * guard_cell).max(0.0)) || d >= r + clearance + guard_cell
+        };
+        crate::cam::stock::trim_path_to_rest(
+            path,
+            tool,
+            cell,
+            |x, y, lo, hi| rest.dexel_ray_at(x, y).is_some_and(|r| r.iter().any(|b| b[1].min(hi) - b[0].max(lo) > 1e-6)),
+            1.5 * guard_cell,
+            may_descend,
+        );
+    }
+
     /// Carve toolpath `tid` up to `prog` (0…1) into `vol`, with its tool.
     pub(super) fn carve_path_into(&self, vol: &mut RestVolume3D, tid: ToolpathId, prog: f64) {
         let Some(path) = self.toolpaths.get(&tid) else {

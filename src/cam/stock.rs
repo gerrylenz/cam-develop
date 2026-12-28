@@ -1150,6 +1150,8 @@ struct ColumnProbe {
     reach: f64,
     /// Spacing of the samples along a move.
     step: f64,
+    /// More samples under the tool (offsets from its centre).
+    inner: Vec<(f64, f64)>,
 }
 
 impl ColumnProbe {
@@ -1160,7 +1162,20 @@ impl ColumnProbe {
             ring: r - (cell * std::f64::consts::SQRT_2 + 0.05),
             reach: tool.flute_length.max(r).max(1.0),
             step: (0.25 * r).clamp(0.2, 1.0),
+            inner: Vec::new(),
         }
+    }
+
+    /// Samples at most 1 mm apart all over the tool: a rib or a corner that
+    /// stands between its centre and its rim is seen, too.
+    fn all_over(mut self) -> Self {
+        let rings = self.ring.max(0.0).ceil() as usize;
+        for i in 1..=rings {
+            let rr = self.ring * i as f64 / rings as f64;
+            let n = (std::f64::consts::TAU * rr).ceil().max(6.0) as usize;
+            self.inner.extend((0..n).map(|k| (k as f64 * std::f64::consts::TAU / n as f64).sin_cos()).map(|(s, c)| (rr * c, rr * s)));
+        }
+        self
     }
 
     /// The tool with its tip at `c` meets material.
@@ -1174,6 +1189,7 @@ impl ColumnProbe {
                 let a = k as f64 * std::f64::consts::TAU / 12.0;
                 material(c.x + self.ring * a.cos(), c.y + self.ring * a.sin(), lo, hi)
             })
+            || self.inner.iter().any(|(x, y)| material(c.x + x, c.y + y, lo, hi))
     }
 }
 
@@ -1190,11 +1206,40 @@ pub fn trim_path_to_columns(
     cell: f64,
     material: impl Fn(f64, f64, f64, f64) -> bool,
 ) -> bool {
+    trim_path(path, ColumnProbe::new(tool, cell), material, None)
+}
+
+/// The same on what the operations before left (2026-12-28), looked at all
+/// over the tool. The tool goes down again only where nothing stands within
+/// `margin` beyond it and `may_descend` agrees — else as far back as the
+/// path has such a place, at the latest where it went down itself. A way
+/// through the air shorter than going up and down is kept.
+pub fn trim_path_to_rest(
+    path: &mut crate::cam::toolpath::Toolpath,
+    tool: &crate::cam::tool::CuttingToolSpec,
+    cell: f64,
+    material: impl Fn(f64, f64, f64, f64) -> bool,
+    margin: f64,
+    may_descend: impl Fn(DVec3) -> bool,
+) -> bool {
+    let probe = ColumnProbe::new(tool, cell).all_over();
+    let mut wide = ColumnProbe::new(tool, cell);
+    wide.ring = wide.r + margin;
+    let wide = wide.all_over();
+    let entry = |p: DVec3| may_descend(p) && !wide.touches(p, &material);
+    trim_path(path, probe, &material, Some(&entry))
+}
+
+fn trim_path(
+    path: &mut crate::cam::toolpath::Toolpath,
+    probe: ColumnProbe,
+    material: impl Fn(f64, f64, f64, f64) -> bool,
+    entry: Option<&dyn Fn(DVec3) -> bool>,
+) -> bool {
     use crate::cam::toolpath::{MotionType, MoveRole, ToolpathPoint};
     if path.points.len() < 2 || path.rotary.is_some() || path.points.iter().any(|p| p.rotary_deg.is_some()) {
         return true;
     }
-    let probe = ColumnProbe::new(tool, cell);
     let lead = probe.r + 1.0;
     let top = path.points.iter().map(|p| p.position.z).fold(f64::NEG_INFINITY, f64::max);
     let first = path.points[0].clone();
@@ -1204,6 +1249,10 @@ pub fn trim_path_to_columns(
         q.motion = motion;
         q.role = role;
         q.program_stop = Default::default();
+        if motion == MotionType::Rapid {
+            // A rapid has no feed (the export refuses one with an F).
+            q.feed_rate = None;
+        }
         q
     };
     let mut out = vec![first.clone()];
@@ -1240,6 +1289,28 @@ pub fn trim_path_to_columns(
                 _ => keep.push([s - lead, s + lead]),
             }
         }
+        if let Some(entry) = entry {
+            let mut joined: Vec<[f64; 2]> = Vec::new();
+            for mut k in keep {
+                let before = joined.last().map_or(0.0, |j| j[1]);
+                // Back to a place where the tool may go down.
+                while k[0] > before {
+                    let at = samples.partition_point(|q| q.0 <= k[0]).max(1) - 1;
+                    k[0] = samples[at].0;
+                    if k[0] <= before || entry(samples[at].1) {
+                        break;
+                    }
+                    k[0] = if at == 0 { 0.0 } else { samples[at - 1].0 };
+                }
+                let up_and_down = 2.0 * (top - samples[samples.partition_point(|q| q.0 < k[0]).min(samples.len() - 1)].1.z);
+                match joined.last_mut() {
+                    Some(j) if k[0] - j[1] <= up_and_down => j[1] = k[1],
+                    None if k[0] <= up_and_down => joined.push([0.0, k[1]]),
+                    _ => joined.push(k),
+                }
+            }
+            keep = joined;
+        }
         let end = samples.last().map_or(0.0, |s| s.0);
         let point_at = |s: f64| -> (DVec3, usize) {
             let s = s.clamp(0.0, end);
@@ -1255,7 +1326,16 @@ pub fn trim_path_to_columns(
             let (p0, m0) = point_at(k[0]);
             let tpl = &run[m0];
             out.push(at(tpl, dvec3(p0.x, p0.y, top), MotionType::Rapid, MoveRole::RapidTraverse));
-            out.push(at(tpl, p0, MotionType::Feed, MoveRole::Plunge));
+            // Nothing stands there: down at rapid to just above.
+            if entry.is_some() && k[0] > 0.0 && p0.z + 1.0 < top {
+                out.push(at(tpl, dvec3(p0.x, p0.y, p0.z + 1.0), MotionType::Rapid, MoveRole::RapidTraverse));
+            }
+            // Where the path went down itself, it did so at rapid.
+            if entry.is_some() && k[0] <= 0.0 {
+                out.push(at(tpl, p0, MotionType::Rapid, MoveRole::RapidTraverse));
+            } else {
+                out.push(at(tpl, p0, MotionType::Feed, MoveRole::Plunge));
+            }
             // The corners of the run inside the stretch, then its end.
             let s_first = k[0].max(0.0);
             let s_last = k[1].min(end);
@@ -1691,5 +1771,49 @@ mod tests {
             !stock.contains_world(dvec3(16.0, 16.0, 5.0)),
             "L notch must stay empty"
         );
+    }
+
+    /// 2026-12-28: a roughing over stock the operations before cleared goes
+    /// down again only where it may, takes a short way through the air
+    /// along, and cuts every piece that stands.
+    #[test]
+    fn a_path_is_trimmed_to_what_stands() {
+        use crate::cam::toolpath::{MotionType as M, Toolpath, ToolpathPoint};
+        let tool = crate::cam::tool::CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "d10", 10.0);
+        let path = || {
+            let p = [(0.0, 20.0, M::Rapid), (0.0, 5.0, M::Rapid), (300.0, 5.0, M::Feed), (300.0, 20.0, M::Rapid)];
+            Toolpath::new(crate::scene::object_id::ToolpathId(1), "", p.iter().map(|&(x, z, m)| ToolpathPoint::xyz(dvec3(x, 0.0, z), m).with_rates((m == M::Feed).then_some(500.0), None)).collect())
+        };
+        // Ribs 1 mm wide at x = 100, 120 and 250, up to z 10.
+        let stands = |x: f64, _y: f64, lo: f64, hi: f64| [100.0, 120.0, 250.0].iter().any(|r| (x - r).abs() < 0.5) && lo < 10.0 && hi > 0.0;
+        let feeds = |tp: &Toolpath| -> Vec<(f64, f64)> {
+            tp.points.windows(2).filter(|w| w[1].motion == M::Feed && w[0].position.x != w[1].position.x).map(|w| (w[0].position.x, w[1].position.x)).collect()
+        };
+        let mut tp = path();
+        assert!(trim_path_to_rest(&mut tp, &tool, 0.2, stands, 3.0, |_| true));
+        let f = feeds(&tp);
+        assert_eq!(f.len(), 2, "{f:?}");
+        for ((a, b), (first, last)) in f.iter().zip([(100.0, 120.0), (250.0, 250.0)]) {
+            assert!(*a <= first - 5.0 - 3.0 && *a > first - 20.0 && *b >= last + 5.0 && *b < last + 15.0, "{f:?}");
+        }
+        assert!(tp.points.iter().all(|p| p.feed_rate.is_some() == (p.motion == M::Feed)));
+        // Rapids never go down where something stands.
+        for w in tp.points.windows(2).filter(|w| w[1].motion == M::Rapid) {
+            let (p, z) = (w[1].position, w[1].position.z);
+            assert!(z >= 10.0 || [100.0, 120.0, 250.0].iter().all(|r| (p.x - r).abs() > 5.0), "{p:?}");
+        }
+        // No place to go down between 200 and 300: back to the one before.
+        let mut tp = path();
+        assert!(trim_path_to_rest(&mut tp, &tool, 0.2, stands, 3.0, |p| p.x < 190.0));
+        assert!(feeds(&tp)[1].0 < 190.0, "{:?}", feeds(&tp));
+        // Nowhere: from where the path went down itself.
+        let mut tp = path();
+        assert!(trim_path_to_rest(&mut tp, &tool, 0.2, stands, 3.0, |_| false));
+        assert_eq!(feeds(&tp)[0].0, 0.0);
+        assert_eq!(feeds(&tp).len(), 1);
+        // Nothing stands: no cut is left.
+        let mut tp = path();
+        assert!(!trim_path_to_rest(&mut tp, &tool, 0.2, |_, _, _, _| false, 3.0, |_| true));
+        assert!(!tp.has_cutting_move());
     }
 }

@@ -198,6 +198,8 @@ This page lists every limitation the code shows.
     levels
   - pockets open from above are cleared too (entry from inside, helix);
     cavities under a roof (undercuts) are left standing
+  - what earlier operations took is left out; short ways through the air stay
+    where going up and down again would take longer or no entry is allowed
   - the steps between the levels are then cleared at intermediate levels
     (⅓ stepdown apart) with rings around the part; steps of up to ⅓ stepdown
     remain for the 3D finishing. Where the clearing finds no entry (free from

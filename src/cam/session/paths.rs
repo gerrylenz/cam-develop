@@ -882,9 +882,29 @@ impl CamSession {
             // A rest of an earlier clamping (2026-12-23): its path cuts
             // only where the stock that clamping left still is.
             let rest_op = engine.operation(job.operation_id).is_some_and(|o| o.rest_of.is_some()) && job.wcs.tool_axis().z > 1.0 - 1e-9;
+            let after_cuts = job.operation_kind == crate::cam::operations::OperationKind::ThreeDRoughing
+                && job.relief.is_none()
+                && ok > 0
+                && job.wcs.tool_axis().z > 1.0 - 1e-9;
             let pocket_gen = match pocket_gen {
                 Ok(mut tp) if rest_op => {
                     self.trim_to_taken_stock(plan_rest3d.as_ref(), &mut tp, &job.tool);
+                    Ok(tp)
+                }
+                // 3D roughing plans its levels from the full stock: where the
+                // operations before cleared it, it cut air (2026-12-28).
+                Ok(mut tp) if after_cuts => {
+                    if let (Some(rest), Some(ghf)) = (plan_rest3d.as_ref(), guard_hf.as_ref()) {
+                        let full = tp.clone();
+                        let (cx, cy) = ghf.cell_size_xy();
+                        self.trim_to_rest(rest, &mut tp, &job.tool, job.entry.outside_clearance_mm(job.tool.diameter), cx.max(cy));
+                        // An entry the guard does not take: as it was.
+                        if tp.has_cutting_move()
+                            && crate::cam::engagement_guard::check_toolpath_engagement(&tp, ghf, &self.guard_params(job, false)).is_some()
+                        {
+                            tp = full;
+                        }
+                    }
                     Ok(tp)
                 }
                 other => other,

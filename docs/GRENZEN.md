@@ -200,6 +200,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     Ebenen mehr stehen
   - von oben offene Taschen im Teil werden mitgeräumt (Einstieg von innen,
     Helix); Hohlräume unter einem Dach (Hinterschnitte) bleiben stehen
+  - was frühere Operationen schon weggenommen haben, wird ausgelassen; kurze
+    Wege durch die Luft bleiben, wo Abheben und Wiedereintauchen länger wäre
+    oder das Eintauchen nicht erlaubt ist
   - die Stufen zwischen den Ebenen werden danach auf Zwischenebenen (⅓
     Zustellung Abstand) mit Ringen um das Teil nachgeräumt; es bleiben Stufen
     bis zu ⅓ Zustellung stehen, die das 3D-Schlichten nimmt. Wo der
