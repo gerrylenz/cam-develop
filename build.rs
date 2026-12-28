@@ -19,6 +19,14 @@ fn main() {
         for arg in ["-Wl,-Bstatic", "-lstdc++", "-lwinpthread", "-lgcc_eh", "-lgcc", "-Wl,-Bdynamic", "-lmingwex", "-lmsvcrt", "-lkernel32"] {
             println!("cargo:rustc-link-arg={arg}");
         }
+        // LLD, where scripts/occt-env.sh found it.
+        println!("cargo:rerun-if-env-changed=CAM_LLD_DIR");
+        if let Ok(dir) = env::var("CAM_LLD_DIR") {
+            println!("cargo:rustc-link-arg=-B{dir}");
+            println!("cargo:rustc-link-arg=-fuse-ld=lld");
+            // The 2 MB stack of the GNU linker; LLD gives 1 MB.
+            println!("cargo:rustc-link-arg=-Wl,--stack,2097152");
+        }
     }
     emit_build_number();
     let (include_dir, library_dir) = find_occt();

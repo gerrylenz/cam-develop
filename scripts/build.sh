@@ -49,7 +49,7 @@ echo "cam-develop: CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
 if [[ "$CAM_WINDOWS" == 1 ]]; then
   export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-1}"
 fi
-cargo build --release "$@"
+cam_cargo build --release "$@"
 
 EXE=""
 [[ "$CAM_WINDOWS" == 1 ]] && EXE=".exe"

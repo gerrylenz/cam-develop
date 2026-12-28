@@ -29,6 +29,16 @@ if [[ "$CAM_WINDOWS" == 1 ]]; then
   # opencascade-sys's OCCT finder declares cmake_minimum_required < 3.5,
   # which CMake 4 refuses without this.
   export CMAKE_POLICY_VERSION_MINIMUM="${CMAKE_POLICY_VERSION_MINIMUM:-3.5}"
+  # Link with the LLD that comes with Rust (build.rs hands it to gcc); the GNU
+  # linker stays when it is missing or with CAM_LINKER=gnu.
+  unset CAM_LLD_DIR
+  if [[ "${CAM_LINKER:-lld}" == lld ]]; then
+    _lld="$(cygpath -m "$(rustc --print sysroot)")/lib/rustlib/x86_64-pc-windows-gnu/bin/gcc-ld"
+    if [[ -f "$_lld/ld.lld.exe" ]]; then
+      export CAM_LLD_DIR="$_lld"
+    fi
+    unset _lld
+  fi
 else
   export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$SYS/usr/bin:/usr/bin:/bin"
   export CC="${CC:-gcc}"
@@ -76,6 +86,28 @@ _force_local_target() {
 }
 _force_local_target
 unset -f _force_local_target
+
+# cargo with incremental builds: parts kept from a build that was broken off
+# may not fit together, and linking then fails on every later build (seen
+# 2026-12-28, with both linkers). They are dropped and it is built once more.
+cam_cargo() {
+  if [[ "${CARGO_INCREMENTAL:-0}" != 1 ]]; then
+    cargo "$@"
+    return
+  fi
+  local log rc=0 color=auto
+  [[ -t 2 ]] && color=always
+  log="$(mktemp)"
+  { CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-$color}" cargo "$@" 2>&1 | tee "$log" >&2; rc="${PIPESTATUS[0]}"; } || true
+  if [[ "$rc" != 0 ]] && grep -qE 'undefined (symbol|reference)' "$log"; then
+    echo "cam-develop: kept parts of earlier builds do not fit — building anew" >&2
+    rm -rf "${CARGO_TARGET_DIR:?}/release/incremental"
+    rc=0
+    cargo "$@" || rc=$?
+  fi
+  rm -f "$log"
+  return "$rc"
+}
 
 # OCCT 8, built once into the local cache by build-occt.sh (static libs).
 export OCCT_TAG="${OCCT_TAG:-V8_0_2}"
