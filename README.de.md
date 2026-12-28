@@ -59,6 +59,13 @@ liegt dort meist kurz nach dem Release ein portables ZIP: entpacken und
 `cam-develop.exe` starten. Entwickelt und getestet wird unter Linux; die
 Vergleichstests am Referenzteil laufen auch unter Windows.
 
+**macOS (Versuch):** Bei [v0.6.54](https://github.com/gerrylenz/cam-develop/releases/tag/v0.6.54) liegt ein ZIP für Macs
+mit Apple-Chip ab macOS 13.3: entpacken und `cam-develop.app` starten. macOS
+blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
+erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
+Import und Planen sind automatisch geprüft, von Hand auf einem Mac hat sie
+noch niemand erprobt.
+
 **Anleitung:** [`docs/ANLEITUNG.md`](docs/ANLEITUNG.md) erklärt in einfachen
 Sätzen jede Einstellung im Setup und führt an zwei Beispielen vom ersten
 Start bis zum fertigen NC-Programm.
@@ -969,7 +976,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md). Nach einem Push auf
 | Plasma | Fasen und andere Schnitte mit gekipptem Brenner; geformte Enden an Vierkant- und Rechteckrohren; verschachtelte Teile von Hand verschieben |
 | Import | IGES, OBJ, native CAD-Formate, DXF als 3D-Modell; Bohrungen und Taschen in offenen oder sehr feinen STL-Netzen erkennen; Passungen (H7) aus STEP lesen |
 | NC-Export | Plasmaprogramme in Zoll, Radiuskorrektur (G41/G42) außer zum Nachstellen des Maßes mit LinuxCNC |
-| Plattform | macOS |
+| Plattform | Macs mit Intel-Prozessor (kein fertiges Programm); macOS mit Apple-Chip ist ein Versuch |
 
 Unsichere Bahnen sperrt das Programm absichtlich, statt sie auszugeben. Alle
 Grenzen im Einzelnen stehen in [`docs/GRENZEN.md`](docs/GRENZEN.md).

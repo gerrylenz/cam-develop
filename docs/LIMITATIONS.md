@@ -437,7 +437,12 @@ This page lists every limitation the code shows.
 - **Developed and tested on Linux** (x86-64). For Windows there
   is a portable ZIP; the comparison tests on the reference part run there, but
   not all tests with every change. The scripts are Bash (Git Bash on Windows).
-  macOS is not supported.
+- **macOS is experimental:** a ZIP only for Macs with an Apple chip, macOS 13.3
+  or newer. The build checks start, import and planning on a test part
+  automatically; the other tests do not run there. Nobody has tried it by hand
+  on a Mac yet. The app is not registered with Apple and has to be allowed in
+  System Settings at the first start. The program does not install updates by
+  itself there.
 - Under Wayland the window runs through XWayland. With
   `CAM_DEVELOP_WAYLAND=1` it runs natively on Wayland.
 - The CAD kernel (Open CASCADE) is not thread-safe. That is why the import

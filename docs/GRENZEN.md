@@ -456,7 +456,13 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - **Entwickelt und getestet unter Linux** (x86-64). Für Windows gibt es ein
   portables ZIP; dort laufen die Vergleichstests am Referenzteil, aber nicht
   bei jeder Änderung alle Tests. Die Skripte sind Bash (unter Windows in Git
-  Bash). macOS wird nicht unterstützt.
+  Bash).
+- **macOS ist ein Versuch:** ein ZIP nur für Macs mit Apple-Chip, ab macOS
+  13.3. Beim Bau werden Start, Import und Planen an einem Testteil automatisch
+  geprüft, die übrigen Tests laufen dort nicht. Von Hand auf einem Mac ist es
+  noch nicht erprobt. Die App ist nicht bei Apple angemeldet und muss beim
+  ersten Start in den Systemeinstellungen erlaubt werden. Updates lädt das
+  Programm dort nicht selbst.
 - Unter Wayland läuft das Fenster über XWayland. Mit `CAM_DEVELOP_WAYLAND=1`
   läuft es nativ unter Wayland.
 - Der CAD-Kern (Open CASCADE) ist nicht threadsicher. Deshalb laufen der
