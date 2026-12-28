@@ -112,7 +112,7 @@ fn main() {
 
     let open_path = parse_open_arg();
     // Only the file was given (as a CAD does that sends its part) and a
-    // window has it open already: that one takes it.
+    // window is open already: that one takes it and asks.
     if let Some(path) = &open_path
         && only_open_args()
         && app::running::hand_over(path)
@@ -615,6 +615,10 @@ mod open_args_tests {
             assert_eq!(open_arg_in(&args(list)), None, "{list:?}");
             assert!(!only_open_in(&args(list)), "{list:?}");
         }
+        // As the open window starts it: not handed back.
+        let own = args(&["--open", "part.step", app::running::NEW_WINDOW]);
+        assert_eq!(open_arg_in(&own), Some(PathBuf::from("part.step")));
+        assert!(!only_open_in(&own));
         let both = args(&["old.step", "--open", "new.step"]);
         assert_eq!(open_arg_in(&both), Some(PathBuf::from("new.step")));
     }

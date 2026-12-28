@@ -103,7 +103,7 @@ pub struct CamApplication {
     /// Entered among the running programs (not in automation).
     running: Option<crate::app::running::Running>,
     /// The model was sent again: ask as soon as nothing else is going on.
-    sent_again: Option<std::path::PathBuf>,
+    sent_again: Vec<std::path::PathBuf>,
 }
 
 impl CamApplication {
@@ -162,7 +162,7 @@ impl CamApplication {
             pending_auto_path_scan: false,
             update_check_done: false,
             running: None,
-            sent_again: None,
+            sent_again: Vec::new(),
         }
     }
 
@@ -347,17 +347,22 @@ impl CamApplication {
         self.running = crate::app::running::Running::enter(move || ctx.request_repaint());
     }
 
-    /// The model was sent again by a second start: this window to the front
-    /// at once, the question when nothing else is going on.
+    /// A second start handed over its model: this window to the front at
+    /// once, the question when nothing else is going on.
     fn frame_sent_again(&mut self, ctx: &egui::Context) {
         let Some(running) = self.running.as_ref() else { return };
-        if let Some(path) = running.asked() {
+        let asked = running.asked();
+        if !asked.is_empty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             // Where the desktop does not let a window come forward by itself.
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
             self.state.status = t!("reload.waiting").into();
-            self.sent_again = Some(path);
+            for path in asked {
+                if !self.sent_again.contains(&path) {
+                    self.sent_again.push(path);
+                }
+            }
         }
         let busy = self.importing
             || self.quit_prompt
@@ -365,8 +370,14 @@ impl CamApplication {
             || self.pending_auto_plan
             || self.plan_run.as_ref().is_some_and(|r| r.busy())
             || self.paths_run.as_ref().is_some_and(|r| r.busy());
-        if !busy && self.state.can_ask_reload() && let Some(path) = self.sent_again.take() {
-            self.state.ask_reload(&path);
+        if !busy && !self.sent_again.is_empty() && self.state.can_ask_reload() {
+            let path = self.sent_again.remove(0);
+            if self.state.document.is_some() {
+                self.state.ask_reload(&path);
+            } else {
+                // Closed here in the meantime: room for it.
+                self.queue_open(path);
+            }
         }
     }
 

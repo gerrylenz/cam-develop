@@ -687,7 +687,8 @@ anlegen.
   das neue Teil über; ein Fenster nennt, was geändert, verschoben, entfallen
   und neu ist. Die Bahnen werden danach neu berechnet. Schickt das CAD
   dieselbe Datei noch einmal (`cam-develop teil.step`), fragt das
-  schon offene Fenster, ob es neu laden soll.
+  schon offene Fenster, ob es neu laden soll. Bei einer anderen Datei fragt
+  es, ob sie ein geänderter Stand ist oder ein eigenes Fenster bekommt.
 - **Setup-Fenster** mit Maschine (darin die Steuerung, für die das
   NC-Programm geschrieben wird), Achsen, Arbeitsraum, Sicherheit,
   Spannmitteln, Nullpunkt, Anzeige und Prüfungen. Jeder Parameter erklärt
@@ -787,6 +788,7 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 | `--self-test-import <step>` | Import ohne Oberfläche prüfen |
 | `--self-test-plan <step>` | Import, Erkennung, Plan und Bahnen ohne Oberfläche |
 | `--camera-view <ansicht>` | Startansicht |
+| `--new-window` | mit `--open`: nicht an ein offenes Fenster geben |
 | `--auto-exit-ms <n>` | nach n ms beenden |
 | `--record-demo <ordner>` | Ablauf selbst durchspielen und Bilder für eine Animation schreiben (`scripts/record-demo.sh`) |
 

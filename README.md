@@ -652,7 +652,8 @@ be edited, excluded or added by hand in the browser.
   new part; a window names what changed, moved, is gone and is new. The
   toolpaths are then calculated again. When the CAD sends the same file once
   more (`cam-develop part.step`), the window that has it open asks
-  whether to reload.
+  whether to reload. For another file it asks whether that is a changed state
+  or gets a window of its own.
 - **Setup window** with machine (including the control the NC program is
   written for), axes, work envelope, safety, fixtures, work offset, display
   and checks. Every parameter explains itself in a tooltip
@@ -741,6 +742,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 | `--self-test-import <step>` | check the import without a user interface |
 | `--self-test-plan <step>` | import, recognition, plan and toolpaths without a user interface |
 | `--camera-view <view>` | initial view |
+| `--new-window` | with `--open`: do not hand it to an open window |
 | `--auto-exit-ms <n>` | quit after n ms |
 | `--record-demo <dir>` | play the workflow by itself and write frames for an animation (`scripts/record-demo.sh`) |
 

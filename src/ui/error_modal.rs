@@ -202,11 +202,14 @@ pub fn show_question(ctx: &egui::Context, state: &mut AppState) {
         Some(Question::Repose { .. }) => (t!("state.repose_title"), t!("state.repose_confirm").into(), t!("state.repose_yes")),
         Some(Question::StepChanged { .. }) => (t!("project.step_changed_title"), t!("project.step_changed_question").into(), t!("project.step_changed_yes")),
         Some(Question::ReloadModel) => (t!("reload.title"), state.reload_question().into(), t!("reload.yes")),
+        Some(Question::OtherModel(step)) => (t!("reload.other_title"), state.other_model_question(step).into(), t!("reload.other_yes")),
         Some(Question::AddParts { .. }) => (t!("arrange.add_title"), t!("arrange.add_question").into(), t!("arrange.add_yes")),
         Some(Question::DropParts { names, .. }) => (t!("arrange.drop_title"), t!("arrange.drop_question", names = names).into(), t!("arrange.drop_yes")),
         Some(Question::MovePart { names, .. }) => (t!("arrange.move_title"), t!("arrange.move_question", names = names).into(), t!("arrange.move_yes")),
         None => return,
     };
+    let other = matches!(state.question, Some(Question::OtherModel(_)));
+    let mut new_window = false;
     let mut answer = None;
     let modal = egui::Modal::new(egui::Id::new("yes_no_question")).show(ctx, |ui| {
         ui.set_max_width(460.0);
@@ -218,11 +221,18 @@ pub fn show_question(ctx: &egui::Context, state: &mut AppState) {
             if crate::ui::chrome::icon_button(ui, "warning", yes).clicked() {
                 answer = Some(true);
             }
+            if other && crate::ui::chrome::icon_button(ui, "import", t!("reload.other_new_window")).clicked() {
+                new_window = true;
+            }
             if crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked() {
                 answer = Some(false);
             }
         });
     });
+    if new_window {
+        state.sent_to_new_window();
+        return;
+    }
     if answer.is_none() && modal.should_close() {
         answer = Some(false);
     }

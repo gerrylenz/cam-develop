@@ -164,8 +164,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   ist das ohne Folgen. Alle Bahnen und die späteren Einspannungen fallen weg,
   ebenso Mantel abtragen, Profil drehfräsen, Rundum 3D und von Hand aus
   Flächen gebildete Features ohne Gegenstück.
-- **Noch einmal gesendet:** Ein zweiter Start mit einer Datei geht nur dann an
-  das offene Fenster, wenn es dieselbe STEP-Datei am selben Ort geladen hat.
+- **Noch einmal gesendet:** Ein zweiter Start mit einer Datei geht nur an
+  ein offenes Fenster, wenn dort eine STEP-Datei geladen ist und die neue
+  auch eine ist. Ob sie zu diesem Teil gehört, entscheidest du in der Frage.
   Ob das Fenster nach vorn kommt oder nur in der Taskleiste auf sich
   aufmerksam macht, entscheidet der Desktop.
 

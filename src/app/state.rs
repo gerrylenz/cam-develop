@@ -112,6 +112,10 @@ pub enum Question {
     StepChanged { project: Box<crate::cam::project::CamProjectFile>, project_path: PathBuf, step: PathBuf },
     /// „Modell neu laden“ drops the paths and later clampings.
     ReloadModel,
+    /// Another STEP file was handed over by a second start: the changed part
+    /// of this window (yes), or a window of its own
+    /// ([`AppState::sent_to_new_window`]).
+    OtherModel(PathBuf),
     /// Files put beside the part: plan, stock and clampings go.
     AddParts { files: Vec<PathBuf> },
     /// Parts taken off the table, the others stay: their bodies in the file.
@@ -1336,6 +1340,13 @@ impl AppState {
                     self.reload_model(|_| Answer::Yes);
                 } else {
                     self.status = t!("reload.aborted").into();
+                }
+            }
+            Some(Question::OtherModel(step)) => {
+                if yes {
+                    self.load_as_changed(step);
+                } else {
+                    self.status = t!("reload.other_aborted").into();
                 }
             }
             Some(Question::DropParts { model, bodies, .. }) => {

@@ -1717,12 +1717,19 @@ mit **An App senden → Neue App…**; der Platzhalter heißt `{file}`. Nimm nic
   vorn, das es schon offen hat, und fragt, ob es das Modell neu laden soll.
   Läuft dort gerade eine Berechnung oder ist ein Dialog offen, kommt die
   Frage danach.
-- Ein anderes Teil öffnet ein eigenes Fenster. Dein offenes Projekt bleibt,
-  wie es ist.
+- Kommt eine andere Datei, fragt das offene Fenster, was sie ist. **Als
+  geänderten Stand laden** überträgt deine Operationen auf das neue Teil.
+  **In neuem Fenster öffnen** lässt dein offenes Projekt, wie es ist.
 
-Als „dasselbe Teil“ gilt dieselbe Datei am selben Ort. SolidCraft löscht
-gesendete Dateien nach sieben Tagen aus seinem eigenen Ordner; ein Projekt
-findet sein Modell dann nicht mehr. Lege die Datei deshalb in einem festen
+Als „dasselbe Teil“ gilt dieselbe Datei am selben Ort. SolidCraft legt eine
+andere Datei an, sobald du andere Körper mitschickst; meist ist dann **Als
+geänderten Stand laden** richtig. Sind mehrere Fenster offen, fragt das mit
+demselben Design, sonst das, in dem zuletzt ein Teil geladen wurde. Die
+gleiche Frage kommt, wenn du eine STEP-Datei im Dateimanager mit cam-develop
+öffnest.
+
+SolidCraft löscht gesendete Dateien nach sieben Tagen aus seinem eigenen
+Ordner; ein Projekt findet sein Modell dann nicht mehr. Lege die Datei deshalb in einem festen
 Ordner ab, wenn du das Projekt länger brauchst.
 
 ### Rückgängig

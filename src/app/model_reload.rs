@@ -273,6 +273,10 @@ fn special(f: &CamFeature) -> bool {
     from_chain(f) || f.stable_key.starts_with(CHAMFER_KEY) || crate::cam::engrave_template::is_template(f) || matches!(f.kind, FeatureKind::Mantle | FeatureKind::Turned | FeatureKind::RoundMesh)
 }
 
+fn file_name(p: &std::path::Path) -> String {
+    p.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 impl AppState {
     /// What the loaded model was read from (blake3, size) is what the file
     /// holds now; `Err`: the file cannot be read.
@@ -314,6 +318,13 @@ impl AppState {
             }
         }
         let Some(step) = self.model_path() else { return false };
+        self.reload_from(step);
+        true
+    }
+
+    /// The part anew from `step`, its own file or another one, the plan
+    /// going on with it.
+    fn reload_from(&mut self, step: std::path::PathBuf) {
         // Taken off a sheet or left by a clamping: not made again.
         let columns = self.cam.stock.as_ref().is_some_and(|s| matches!(s.shape, crate::cam::stock::StockShape::Columns { .. }));
         let first = self.active_clamping == 0;
@@ -323,7 +334,27 @@ impl AppState {
         let project = self.project_for_save(&path);
         let (project, clampings) = first_clamping(project);
         self.queue_changed(&path, project, step, Changed { stock, part, reload: true, clampings });
-        true
+    }
+
+    /// „Als geänderten Stand laden“: another file is the part of this window
+    /// now.
+    pub(crate) fn load_as_changed(&mut self, step: std::path::PathBuf) {
+        if self.document.is_none() {
+            self.status = t!("state.no_model").into();
+        } else if let Err(e) = file_fingerprint(&step) {
+            self.status = t!("project.step_unreadable", err = e);
+        } else {
+            self.reload_from(step);
+        }
+    }
+
+    /// „In neuem Fenster öffnen“: all stays here as it is.
+    pub(crate) fn sent_to_new_window(&mut self) {
+        let Some(Question::OtherModel(step)) = self.question.take() else { return };
+        self.status = match crate::app::running::open_window(&step) {
+            Ok(()) => t!("reload.other_window", file = file_name(&step)),
+            Err(e) => t!("reload.other_window_failed", file = file_name(&step), err = e),
+        };
     }
 
     /// No other question and no half-made input is in the way.
@@ -344,11 +375,12 @@ impl AppState {
             && !self.op_dialog_dirty()
     }
 
-    /// The model `path` was sent again by the CAD: always asks, whatever
-    /// there is to lose — it was not asked for in this window.
+    /// The model `path` was sent by the CAD: always asks, whatever there is
+    /// to lose — it was not asked for in this window. Another file than the
+    /// one loaded: whether it is a new state of this part.
     pub(crate) fn ask_reload(&mut self, path: &std::path::Path) {
         if !self.model_path().is_some_and(|m| crate::app::running::same_file(&m, path)) {
-            self.status = t!("reload.other_model").into();
+            self.question = Some(Question::OtherModel(path.to_path_buf()));
             return;
         }
         match self.model_file_changed() {
@@ -360,7 +392,16 @@ impl AppState {
 
     /// The question of [`Self::reload_model`].
     pub fn reload_question(&self) -> String {
-        let mut q = t!("reload.question").to_string();
+        self.with_clampings(t!("reload.question").to_string())
+    }
+
+    /// The question about another file, `step`.
+    pub fn other_model_question(&self, step: &std::path::Path) -> String {
+        let here = self.model_path().map(|p| file_name(&p)).unwrap_or_default();
+        self.with_clampings(t!("reload.other_question", new = file_name(step), here = here))
+    }
+
+    fn with_clampings(&self, mut q: String) -> String {
         if self.clampings.len() > 1 {
             q.push_str(&format!(" {}", t!("reload.question_clampings", n = self.clampings.len() - 1)));
         }

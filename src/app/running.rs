@@ -1,6 +1,8 @@
 //! Programs that are running and the model each has open, so a second start
 //! with the same file (a CAD sending its part again) goes to the
-//! window that has it instead of opening another one.
+//! window that has it instead of opening another one. Another STEP file goes
+//! to an open window too, which asks: the changed state of its part, or a
+//! window of its own ([`open_window`]).
 //!
 //! Plain files in `running` of the data folder, the same on every system, no
 //! port and no socket. Each program has, by its process number:
@@ -56,7 +58,7 @@ pub struct Running {
     _lock: File,
     /// What `<pid>.model` was written for.
     told: Option<PathBuf>,
-    asked: Arc<Mutex<Option<PathBuf>>>,
+    asked: Arc<Mutex<Vec<PathBuf>>>,
     end: Arc<AtomicBool>,
 }
 
@@ -77,7 +79,7 @@ impl Running {
         }
         let lock = File::create(base.with_extension("lock"))?;
         lock.try_lock().map_err(io::Error::from)?;
-        let asked = Arc::new(Mutex::new(None));
+        let asked = Arc::new(Mutex::new(Vec::new()));
         let end = Arc::new(AtomicBool::new(false));
         let me = Self { base: base.clone(), _lock: lock, told: None, asked: asked.clone(), end: end.clone() };
         // A thread, not the frames: a window at rest draws none.
@@ -87,7 +89,7 @@ impl Running {
                 if let Ok(text) = std::fs::read_to_string(&ask)
                     && std::fs::remove_file(&ask).is_ok()
                 {
-                    *asked.lock().unwrap() = Some(PathBuf::from(text));
+                    asked.lock().unwrap().push(PathBuf::from(text));
                     wake();
                 }
                 std::thread::sleep(LOOK);
@@ -103,8 +105,7 @@ impl Running {
         }
         let file = self.base.with_extension("model");
         // Only STEP files can be loaded again into the plan.
-        let step = |p: &&PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("step") || e.eq_ignore_ascii_case("stp"));
-        let done = match model.as_ref().filter(step).and_then(|p| name_of(p)) {
+        let done = match model.as_ref().filter(|p| is_step(p)).and_then(|p| name_of(p)) {
             Some(name) => write_whole(&file, &name).is_ok(),
             None => false,
         };
@@ -114,9 +115,9 @@ impl Running {
         self.told = model;
     }
 
-    /// The model that was sent again since the last call.
-    pub fn asked(&self) -> Option<PathBuf> {
-        self.asked.lock().unwrap().take()
+    /// The models sent since the last call, in their order.
+    pub fn asked(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
     }
 }
 
@@ -136,6 +137,20 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((name_of(a), name_of(b)), (Some(x), Some(y)) if x == y)
 }
 
+fn is_step(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("step") || e.eq_ignore_ascii_case("stp"))
+}
+
+/// The design a sent file is of, as far as its name tells: SolidCraft puts
+/// `-` and 16 hex digits behind it, others for every choice of bodies.
+fn design(model: &Path) -> Option<&str> {
+    let stem = model.file_stem()?.to_str()?;
+    Some(match stem.rsplit_once('-') {
+        Some((name, hash)) if hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => name,
+        _ => stem,
+    })
+}
+
 fn locks(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "lock")).collect()
@@ -152,17 +167,48 @@ fn sweep(dir: &Path) {
     }
 }
 
+/// Start the program once more with `model` in a window of its own, whatever
+/// the open ones have.
+pub fn open_window(model: &Path) -> io::Result<()> {
+    // The AppImage itself: what it unpacked goes when this window closes.
+    let program = match crate::app::updater::Updater::appimage_path() {
+        Some(p) => p,
+        None => std::env::current_exe()?,
+    };
+    let mut child = std::process::Command::new(program).arg("--open").arg(model).arg(NEW_WINDOW).spawn()?;
+    // Its end is taken note of, or it stays in the process list.
+    std::thread::Builder::new().name("window".into()).spawn(move || child.wait())?;
+    Ok(())
+}
+
+/// Not handed to an open window.
+pub const NEW_WINDOW: &str = "--new-window";
+
 /// A second start with `model`: hand it to the running program that has it
-/// open. `true`: that one took it, this start is done.
+/// open, else to the one it most likely belongs to (same folder and design,
+/// same folder, the model loaded last). `true`: that one took it, this start
+/// is done.
 pub fn hand_over(model: &Path) -> bool {
     folder().is_some_and(|dir| hand_over_in(&dir, model, ANSWER))
 }
 
 fn hand_over_in(dir: &Path, model: &Path, patience: Duration) -> bool {
     let Some(name) = name_of(model) else { return false };
-    locks(dir).into_iter().any(|lock| {
-        std::fs::read_to_string(lock.with_extension("model")).is_ok_and(|m| m == name) && alive(&lock) && ask(&lock.with_extension("ask"), &name, patience)
-    })
+    if !is_step(Path::new(&name)) {
+        return false;
+    }
+    let new = Path::new(&name);
+    let best = locks(dir)
+        .into_iter()
+        .filter_map(|lock| {
+            let file = lock.with_extension("model");
+            let has = PathBuf::from(std::fs::read_to_string(&file).ok()?);
+            let since = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+            let beside = has.parent() == new.parent();
+            alive(&lock).then(|| ((has == new, beside && design(&has) == design(new), beside, since), lock))
+        })
+        .max_by_key(|(rank, _)| *rank);
+    best.is_some_and(|(_, lock)| ask(&lock.with_extension("ask"), &name, patience))
 }
 
 fn ask(file: &Path, name: &str, patience: Duration) -> bool {
@@ -193,7 +239,7 @@ mod tests {
     fn wait_for(r: &Running) -> Option<PathBuf> {
         (0..100).find_map(|_| {
             std::thread::sleep(Duration::from_millis(20));
-            r.asked()
+            r.asked().pop()
         })
     }
 
@@ -216,12 +262,41 @@ mod tests {
         let other = tmp.path().join("running").join("..").join("a.step");
         assert!(hand_over_in(&dir, &other, short));
         assert!(wait_for(&two).is_some_and(|p| same_file(&p, &a)));
-        assert!(one.asked().is_none() && two.asked().is_none(), "once, and only there");
-        // Another part, a mesh, none: not given.
+        assert!(one.asked().is_empty() && two.asked().is_empty(), "once, and only there");
+        // A mesh is not given, nor anything to a window without a STEP file.
         two.tell(Some(part(tmp.path(), "c.stl")));
-        assert!(!hand_over_in(&dir, &a, short) && !hand_over_in(&dir, &tmp.path().join("c.stl"), short));
+        assert!(!hand_over_in(&dir, &tmp.path().join("c.stl"), short));
         one.tell(None);
-        assert!(!hand_over_in(&dir, &b, short));
+        assert!(!hand_over_in(&dir, &a, short) && !hand_over_in(&dir, &b, short));
+    }
+
+    #[test]
+    fn another_file_goes_to_the_window_it_belongs_to() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, sent) = (tmp.path().join("running"), tmp.path().join("sent"));
+        std::fs::create_dir_all(&sent).unwrap();
+        let short = Duration::from_millis(600);
+        let wins: Vec<Running> = [part(&sent, "plate-0123456789abcdef.step"), part(&sent, "lid.step"), part(tmp.path(), "last.step")]
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let mut r = Running::enter_in(&dir, i as u32 + 1, || {}).unwrap();
+                r.tell(Some(p));
+                std::thread::sleep(Duration::from_millis(20));
+                r
+            })
+            .collect();
+        let goes = |file: PathBuf, to: usize| {
+            assert!(hand_over_in(&dir, &file, short), "{file:?}");
+            assert!(wait_for(&wins[to]).is_some_and(|p| same_file(&p, &file)), "{file:?} to {to}");
+            assert!(wins.iter().all(|w| w.asked().is_empty()), "{file:?} once");
+        };
+        // The same design with other bodies, the same folder, anywhere.
+        goes(part(&sent, "plate-fedcba9876543210.step"), 0);
+        goes(part(&sent, "new.step"), 1);
+        let far = tmp.path().join("far");
+        std::fs::create_dir_all(&far).unwrap();
+        goes(part(&far, "plate.STP"), 2);
     }
 
     #[test]

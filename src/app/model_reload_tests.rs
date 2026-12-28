@@ -313,7 +313,7 @@ fn depths_go_with_the_feature() {
 }
 
 /// Sent again by the CAD: asked even where nothing is lost, „no“ keeps the
-/// part, an unchanged or another file asks nothing.
+/// part, an unchanged file asks nothing.
 #[test]
 fn a_model_sent_again_is_always_asked_about() {
     let dir = tempfile::tempdir().unwrap();
@@ -325,8 +325,6 @@ fn a_model_sent_again_is_always_asked_about() {
     s.ask_reload(&step);
     assert!(s.question.is_none(), "unchanged");
     plate(&step, SIZE, &[B1, B2], &[]);
-    s.ask_reload(&dir.path().join("other.step"));
-    assert!(s.question.is_none(), "another part");
     s.ask_reload(&step);
     assert!(s.question.is_some() && !s.can_ask_reload());
     s.answer_question(false);
@@ -337,6 +335,41 @@ fn a_model_sent_again_is_always_asked_about() {
     assert_eq!(hole(&s, 8.0).kind, FeatureKind::Hole);
     s.ask_reload(&step);
     assert!(s.question.is_none(), "loaded now");
+}
+
+/// Another file handed over: asked, and on „yes“ it is the part of this
+/// window, with the plan carried over; „no“ leaves all as it was.
+#[test]
+fn another_file_can_be_the_changed_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let (step, other) = (dir.path().join("part.step"), dir.path().join("other.step"));
+    plate(&step, SIZE, &[B1, B2], &[pocket(8.0)]);
+    let mut s = planned(&step);
+    let before = plan(&s);
+    plate(&other, SIZE, &[B1, B2, (15.0, 45.0, 7.0, 12.0)], &[pocket(8.0)]);
+    s.ask_reload(&other);
+    assert!(matches!(&s.question, Some(Question::OtherModel(p)) if *p == other));
+    let q = s.other_model_question(&other);
+    assert!(q.contains("part.step") && q.contains("other.step"), "{q}");
+    s.answer_question(false);
+    assert!(s.question.is_none() && s.pending_reimport.is_none() && plan(&s) == before);
+    assert_eq!(s.model_path(), Some(step.clone()));
+    // Gone before the answer: nothing is lost.
+    s.ask_reload(&dir.path().join("gone.step"));
+    s.answer_question(true);
+    assert!(s.pending_reimport.is_none() && plan(&s) == before, "{}", s.status);
+    s.ask_reload(&other);
+    s.answer_question(true);
+    import(&mut s);
+    assert_eq!(s.model_path(), Some(other.clone()));
+    assert_eq!(plan(&s), before);
+    no_paths(&s);
+    consistent(&s);
+    // From now on that file is the one of this window.
+    s.ask_reload(&other);
+    assert!(s.question.is_none(), "loaded now");
+    s.ask_reload(&step);
+    assert!(matches!(s.question, Some(Question::OtherModel(_))));
 }
 
 /// The question of a model sent again waits while another dialog is open.
