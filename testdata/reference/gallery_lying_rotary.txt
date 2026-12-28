@@ -35,7 +35,7 @@ PocketMilling | Tasche 35.0×20.0×8.0 F10 | A -90.0 | Limited
   note: Bahn verworfen: Keep-out-Kollision: Unmachined: Kollision — keine Stock-Mutation (Kollision während Bewegung (t=0.998): Spitze ↔ Maschinentisch (Maschinentisch))
   no path
 PocketMilling | Tasche 50.0×40.0×10.0 F48 | A -90.0 | Limited
-  path: 10857 points, 31681.5 mm, 4e522924b13aecb7
+  path: 10807 points, 31637.4 mm, fae6c4c6bb4929b4
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
 Drilling | Bohrung Ø10.000 Durchgang F19 | A -90.0 | Feasible
   path: 9466 points, 2073.8 mm, d31ca5216338c07c
@@ -58,4 +58,4 @@ Drilling | Bohrung Ø6.000 Durchgang (unter Senkstufe Ø14.0×3.0) | A -90.0 | F
 PocketMilling | Senkstufe Ø14.0×3.0 (Flachsenkung über Ø6.0) | A -90.0 | Feasible
   path: 6406 points, 1227.7 mm, c011a3a18f3f504c
   alone: refused: Export verweigert: Aufspannung mit Drehlage A=-90.000° — über „NC-Programm exportieren“ ausgeben (Rückzug, Drehachse, Klemmung)
-program: released, 75669 lines, c3af36b1dc1e57fd
+program: released, 75619 lines, 105210e2a3bd4ef9

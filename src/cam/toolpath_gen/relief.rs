@@ -2112,6 +2112,7 @@ mod tests {
             feed_scale: 1.0,
             notes: Vec::new(),
             spindle_dir: crate::cam::toolpath::SpindleState::Cw,
+            cleared: None,
         };
         let pieces = std::cell::RefCell::new(Vec::new());
         let emit = |b: &mut PathBuilder, last: &mut Option<DVec3>, _: Option<&HeightField>, piece: Vec<DVec3>, _: Vec<f64>| {

@@ -265,8 +265,13 @@ const COVERED_SHARE: f64 = 0.5;
 /// covers at least
 /// [`COVERED_SHARE`] of its footprint — the wall of a cavity open to the
 /// side (a pocket in a side face once the part lies on another one), not
-/// the floor of one open upward.
+/// the floor of one open upward. What lies over it with any other surface, or
+/// over a slanted face, is seen on the calculation mesh (2026-12-28).
 pub fn covered_from_above(face: &CadFace, body: &CadBody) -> bool {
+    covered_by_a_plane(face, body) || covered_on_the_mesh(face, body)
+}
+
+fn covered_by_a_plane(face: &CadFace, body: &CadBody) -> bool {
     let Some(fb) = face.bounding_box else { return false };
     if !face.surface_kind.is_planar() || face.normal.normalize_or_zero().z < 0.98 {
         return false;
@@ -286,6 +291,93 @@ pub fn covered_from_above(face: &CadFace, body: &CadBody) -> bool {
         let h = (fb.max.y.min(cb.max.y) - fb.min.y.max(cb.min.y)).max(0.0);
         w * h >= COVERED_SHARE * area
     })
+}
+
+/// A plane face looks up when its normal rises at least this much: steeper
+/// ones are walls.
+const LOOKS_UP_Z: f64 = 0.1;
+/// Nearer than this above a face is the face itself [mm].
+const OVER_EPS_MM: f64 = 0.05;
+/// Points looked at on a face, about.
+const OVER_POINTS: usize = 16;
+
+fn covered_on_the_mesh(face: &CadFace, body: &CadBody) -> bool {
+    if !face.surface_kind.is_planar() || face.normal.normalize_or_zero().z < LOOKS_UP_Z {
+        return false;
+    }
+    share_over(face, body, |_| true).is_some_and(|s| s >= COVERED_SHARE)
+}
+
+/// Is the part itself right over this level face looking down: a ceiling (the
+/// floor of a cavity open downward), whatever joins it to its walls? `None`
+/// without a mesh of the part.
+pub fn is_ceiling(face: &CadFace, body: &CadBody) -> Option<bool> {
+    // Right over a ceiling the material ends at a surface looking up; over a
+    // floor with an inverted normal comes air, up to one looking down.
+    share_over(face, body, |up| up).map(|s| s > 0.5)
+}
+
+/// Share of a face over which the part has a surface whose nearest one passes
+/// `takes` (does it look up?). `None` without a mesh of the part.
+fn share_over(face: &CadFace, body: &CadBody, takes: impl Fn(bool) -> bool) -> Option<f64> {
+    let fb = face.bounding_box?;
+    // Nothing of the part higher over it: no mesh needed.
+    let over = body.faces.iter().any(|c| {
+        c.id != face.id
+            && c.bounding_box.is_some_and(|b| {
+                b.max.z > fb.min.z + OVER_EPS_MM && b.min.x < fb.max.x && b.max.x > fb.min.x && b.min.y < fb.max.y && b.max.y > fb.min.y
+            })
+    });
+    if !over {
+        return Some(0.0);
+    }
+    let mesh = body.occt_shape.calc_mesh().ok()?;
+    let own = face.local_index as usize;
+    let mut pieces: Vec<[DVec3; 3]> = mesh.face_triangles(own).collect();
+    if pieces.is_empty() {
+        return None;
+    }
+    while pieces.len() < OVER_POINTS {
+        pieces = pieces
+            .into_iter()
+            .flat_map(|[a, b, c]| {
+                let (ab, bc, ca) = (0.5 * (a + b), 0.5 * (b + c), 0.5 * (c + a));
+                [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]
+            })
+            .collect();
+    }
+    // The largest ones of a finely divided face stand for it.
+    let area = |t: &[DVec3; 3]| 0.5 * (t[1] - t[0]).cross(t[2] - t[0]).length();
+    pieces.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    pieces.truncate(4 * OVER_POINTS);
+    // Per point: height and look of the nearest surface over it.
+    let mut nearest: Vec<(DVec3, f64, Option<(f64, bool)>)> = pieces.iter().map(|t| ((t[0] + t[1] + t[2]) / 3.0, area(t), None)).collect();
+    let (lo, hi) = nearest.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), (p, ..)| (l.min(*p), h.max(*p)));
+    for k in (0..mesh.faces.len()).filter(|k| *k != own && !mesh.sheets.contains(k)) {
+        for t in mesh.face_triangles(k) {
+            let (tl, th) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+            if th.z < lo.z || tl.x > hi.x || th.x < lo.x || tl.y > hi.y || th.y < lo.y {
+                continue;
+            }
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            if n.z.abs() < 1e-9 * n.length().max(1e-12) {
+                continue;
+            }
+            for (p, _, near) in &mut nearest {
+                let side = |a: DVec3, b: DVec3| ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) * n.z.signum();
+                if side(t[0], t[1]) < 0.0 || side(t[1], t[2]) < 0.0 || side(t[2], t[0]) < 0.0 {
+                    continue;
+                }
+                let z = t[0].z - ((p.x - t[0].x) * n.x + (p.y - t[0].y) * n.y) / n.z;
+                if z > p.z + OVER_EPS_MM && near.is_none_or(|(h, _)| z < h) {
+                    *near = Some((z, n.z > 0.0));
+                }
+            }
+        }
+    }
+    let all: f64 = nearest.iter().map(|(_, a, _)| a).sum();
+    let hit: f64 = nearest.iter().filter(|(_, _, n)| n.is_some_and(|(_, up)| takes(up))).map(|(_, a, _)| a).sum();
+    (all > 0.0).then(|| hit / all)
 }
 
 /// Bounds of neighbour `id` when it is a wall: a near-vertical plane or a

@@ -213,6 +213,9 @@ pub(crate) struct PathBuilder {
     pub(crate) notes: Vec<String>,
     /// Spindle direction of the following points (tapping reverses it).
     spindle_dir: SpindleState,
+    /// Path of the clearing before the wall passes of a pocket (world), when
+    /// it is known.
+    pub(crate) cleared: Option<Vec<DVec3>>,
 }
 
 impl PathBuilder {
@@ -231,6 +234,7 @@ impl PathBuilder {
             feed_scale: 1.0,
             notes: Vec::new(),
             spindle_dir: SpindleState::Cw,
+            cleared: None,
         }
     }
 
@@ -1166,7 +1170,7 @@ pub fn generate_with_pocket_mode(
     id: ToolpathId,
     pocket_mode: PocketPathMode,
 ) -> Result<Toolpath, ToolpathGenError> {
-    generate_with_rest_ex_mode(job, id, None, AdaptiveHfMode::FaceCleared, pocket_mode)
+    generate_with_rest_ex_mode(job, id, None, AdaptiveHfMode::FaceCleared, pocket_mode, None)
 }
 
 /// Like [`generate`], with optional remaining-stock heightfield for adaptive rest filtering.
@@ -1185,7 +1189,7 @@ pub fn generate_with_rest_ex(
     rest: Option<&HeightField>,
     hf_mode: AdaptiveHfMode,
 ) -> Result<Toolpath, ToolpathGenError> {
-    generate_with_rest_ex_mode(job, id, rest, hf_mode, PocketPathMode::Auto)
+    generate_with_rest_ex_mode(job, id, rest, hf_mode, PocketPathMode::Auto, None)
 }
 
 /// Nutfräsen runs along the frame's X: `frame` turned about its Z until X is
@@ -1257,12 +1261,20 @@ fn wcs_start_frame(job: &ToolpathJobSpec, frame: CutFrame) -> CutFrame {
     f
 }
 
+/// The wall finishing passes of a pocket after the path `clearing`: a short
+/// run where that one did not get to stays, see `pocket_wall_passes`.
+pub(crate) fn generate_pocket_walls_after(job: &ToolpathJobSpec, id: ToolpathId, clearing: &[ToolpathPoint]) -> Result<Toolpath, ToolpathGenError> {
+    let clearing = clearing.iter().map(|p| p.position).collect();
+    generate_with_rest_ex_mode(job, id, None, AdaptiveHfMode::FaceCleared, PocketPathMode::Auto, Some(clearing))
+}
+
 fn generate_with_rest_ex_mode(
     job: &ToolpathJobSpec,
     id: ToolpathId,
     rest: Option<&HeightField>,
     hf_mode: AdaptiveHfMode,
     pocket_mode: PocketPathMode,
+    cleared: Option<Vec<DVec3>>,
 ) -> Result<Toolpath, ToolpathGenError> {
     // 3D-Schruppen: the stock clearing of a prepared job (stock outline at
     // the floor, the part's terraces as obstacles with their heights).
@@ -1276,6 +1288,7 @@ fn generate_with_rest_ex_mode(
     };
     let frame = slot_frame(job, wcs_start_frame(job, cut_frame_for_job(job)));
     let mut b = PathBuilder::new(job, frame);
+    b.cleared = cleared;
     let name = format!(
         "{} · {}",
         job.operation_kind.label(),

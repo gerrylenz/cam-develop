@@ -3274,7 +3274,7 @@ wrap = "Abwickeln"
 mantle = "Mantel abtragen"
 
 [planning]
-face_covered = "{face}: vom Bauteil darüber verdeckt — die Wand einer seitlich offenen Tasche, von oben nicht erreichbar"
+face_covered = "{face}: vom Bauteil darüber verdeckt, von oben nicht erreichbar (zum Beispiel die Wand einer seitlich offenen Tasche)"
 inner_contour_no_tool = "Innenkontur {w} mm breit: kein Schaftfräser bis Ø{d} in der Werkzeugtabelle"
 inner_contour_corners = "Innenecken bleiben mit R{r} mm stehen (Werkzeug Ø{d}) — ein kleinerer Fräser macht sie enger"
 no_tile_for_feature = "für dieses Feature gibt es keine Strategie-Kachel"
@@ -5210,6 +5210,7 @@ rest_pieces_skipped = "Restmaterial: {n} Bahnstück(e) oder Taschenteil(e) ohne 
 wall_finish_no_passes = "Wand schlichten ohne Wand-Schlichtgänge"
 wall_pass_no_contour = "Wand-Schlichtgang ohne Taschenkontur"
 tool_not_fit_wall = "Werkzeug passt nicht an die Taschenwand"
+pocket_no_entry = "Ø{d} kommt in zu wenig von der Tasche hinein: Den meisten Bahnstücken fehlt die Länge für eine Rampe — kleineren Fräser wählen"
 wall_pass_no_length = "Wand-Schlichtgang ohne Länge"
 open_side_zigzag = "offene Seite mit Einfahrt von außen: Zickzack statt Spirale"
 outside_entry_layers = "Einfahrt von außen über die offene Seite: {n} Ebene(n) beginnen neben der Tasche (senkrecht durch Luft, waagerecht hinein)"

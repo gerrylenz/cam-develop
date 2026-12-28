@@ -497,16 +497,7 @@ fn inner_contour_depth_matches_pocket_of_same_floor() {
 /// Auto plan of `path` (default library + `extra` tools, stock from spec,
 /// paths computed); returns the state.
 pub(super) fn plan_with(path: &Path, extra: &[serde_json::Value]) -> AppState {
-    plan_with_ex(path, extra, false)
-}
-
-/// [`plan_with`]; `no_balls`: without the ball mill of the default table (a
-/// large part's 3D finishing with it takes long, the test is about else).
-fn plan_with_ex(path: &Path, extra: &[serde_json::Value], no_balls: bool) -> AppState {
     let mut s = load(path, None).unwrap();
-    if no_balls {
-        s.cam.tool_library.tools.retain(|t| t.kind != crate::cam::tool::ToolKind::BallMill);
-    }
     for t in extra {
         let t: crate::cam::tool_library::LibraryTool = serde_json::from_value(t.clone()).unwrap();
         s.cam.tool_library.tools.push(t);
@@ -572,24 +563,37 @@ fn deep_pocket_needs_flute_or_neck_length() {
     }
 }
 
+/// NIST ctc_04's 80 mm pocket is open downward as the part comes: material
+/// lies over its floor, so it is none; upside down it is one.
+#[test]
+fn a_pocket_open_downward_is_one_only_upside_down() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/nist/nist_ctc_04_asme1_ap242-e1.stp");
+    let deep = |pose: Option<DMat4>| {
+        let s = load(&file, pose).unwrap();
+        s.cam_engine.features.iter().filter(|f| f.kind == FeatureKind::Pocket && f.dimensions.depth > 79.0).count()
+    };
+    assert_eq!(deep(None), 0);
+    assert_eq!(deep(Some(DMat4::from_rotation_x(std::f64::consts::PI))), 1);
+}
+
 /// A blocked pocket names its concrete cause (accepted
-/// 2026-12-04): NIST ctc_04's 80 mm pocket — no tool long enough; a released
+/// 2026-12-04): tasche_1's 48 mm pocket — no tool long enough; a released
 /// pocket (pocket_island) is not blocked.
 #[test]
 fn blocked_pocket_status_names_the_cause() {
     use crate::app::op_status::{OpStatus, op_status};
     use crate::cam::operations::OperationKind as K;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
-    let s = plan_with_ex(&root.join("nist/nist_ctc_04_asme1_ap242-e1.stp"), &[], true);
+    let s = plan_with(&root.join("tasche_1.step"), &[]);
     let deep = s
         .cam_engine
         .operations
         .iter()
         .filter(|o| o.kind == K::PocketMilling)
-        .find(|o| s.cam_engine.features.iter().any(|f| f.id == o.feature_id && f.dimensions.depth > 79.0))
-        .expect("80 mm pocket op");
+        .find(|o| s.cam_engine.features.iter().any(|f| f.id == o.feature_id && f.dimensions.depth > 47.0))
+        .expect("48 mm pocket op");
     match op_status(&s.cam, deep) {
-        OpStatus::Blocked(r) => assert!(r.starts_with("Kein Werkzeug mit Schneiden-/Halslänge ≥ 82.0 mm"), "{r}"),
+        OpStatus::Blocked(r) => assert!(r.starts_with("Kein Werkzeug mit Schneiden-/Halslänge ≥ 48.0 mm"), "{r}"),
         st => panic!("{st:?}"),
     }
 

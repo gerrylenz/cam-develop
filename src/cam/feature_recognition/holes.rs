@@ -124,6 +124,38 @@ fn split_counterbores(
     out
 }
 
+/// A rounding at the foot of a counterbore up to this radius is left to the
+/// corner of a sharp cutter [mm]: it lies within what the part check allows
+/// beside a wall.
+const STEP_ROUNDING_MAX_MM: f64 = crate::geometry::tolerances::PART_LATERAL_TOL_MM;
+
+/// The faces of the rounding between a counterbore's wall and floor: curved,
+/// all of them between the two circles (`r_f`, `r_s`) and the two heights
+/// along the axis. Empty when they do not go all round.
+fn step_rounding(body: &CadBody, axis: DVec3, on_axis: DVec3, (floor, height): (f64, f64), (r_f, r_s): (f64, f64)) -> Vec<FaceId> {
+    const TOL_MM: f64 = 0.03;
+    let Ok(mesh) = body.occt_shape.calc_mesh() else { return Vec::new() };
+    let faces: Vec<&CadFace> = body
+        .faces
+        .iter()
+        .filter(|f| !f.surface_kind.is_planar() && !f.surface_kind.is_cylinder())
+        .filter(|f| {
+            let pts = mesh.face_vertices(f.local_index as usize);
+            !pts.is_empty()
+                && pts.iter().all(|p| {
+                    let h = p.dot(axis) - floor;
+                    let to = *p - on_axis;
+                    let r = (to - axis * to.dot(axis)).length();
+                    (-TOL_MM..=height + TOL_MM).contains(&h) && (r_f - TOL_MM..=r_s + TOL_MM).contains(&r)
+                })
+        })
+        .collect();
+    // Quarter circle turned about the axis (Guldin).
+    let quarter = std::f64::consts::FRAC_PI_2 * height * std::f64::consts::TAU * (r_f + height * std::f64::consts::FRAC_2_PI);
+    let area: f64 = faces.iter().flat_map(|f| mesh.face_triangles(f.local_index as usize)).map(|t| 0.5 * (t[1] - t[0]).cross(t[2] - t[0]).length()).sum();
+    if (area - quarter).abs() > 0.05 * quarter { Vec::new() } else { faces.iter().map(|f| f.id).collect() }
+}
+
 fn counterbore_parts(
     g: &CamFeature,
     cb: crate::cam::finding_classification::Counterbore,
@@ -157,13 +189,22 @@ fn counterbore_parts(
     // Opening side: sink sits above the bore along +axis.
     let sink_lo = sink.center.dot(axis) - 0.5 * sink_len;
     let bore_hi = bore.center.dot(axis) + 0.5 * bore_len;
-    if (sink_lo - bore_hi).abs() > 1e-3 {
+    // A small rounding between wall and floor: the wall ends its radius above
+    // the floor (2026-12-28). The step is made to size with a sharp cutter.
+    let rounding = sink_lo - bore_hi;
+    if !(-1e-3..=STEP_ROUNDING_MAX_MM + 1e-3).contains(&rounding) {
         return None;
     }
+    let rounding = if rounding > 1e-3 { rounding } else { 0.0 };
+    let (sink_lo, sink_len) = (sink_lo - rounding, sink_len + rounding);
     // Annular step floor: planar, normal = +axis, plane at sink_lo, on the axis.
     let r_s = 0.5 * cb.sink_diameter;
     let r_b = 0.5 * cb.bore_diameter;
-    let annulus = std::f64::consts::PI * (r_s * r_s - r_b * r_b);
+    let r_f = r_s - rounding;
+    if r_f <= r_b {
+        return None;
+    }
+    let annulus = std::f64::consts::PI * (r_f * r_f - r_b * r_b);
     let floor = body.faces.iter().find(|f| {
         if !f.surface_kind.is_planar() || f.normal.normalize_or_zero().dot(axis) < 0.999 {
             return false;
@@ -173,19 +214,36 @@ fn counterbore_parts(
             && (to - axis * to.dot(axis)).length() < 1e-3
             && (f.area - annulus).abs() < annulus * 0.02
     })?;
-    let (outer, _inner) =
+    let (mut outer, _inner) =
         face_wire_polylines(body, floor.local_index, DEFAULT_CHORD_TOL_MM).ok()?;
     if outer.len() < 3 {
         return None;
     }
-    // Outer wire must be the sink circle (exact radius within chord tolerance).
+    // Outer wire must be the sink circle (exact radius within chord tolerance;
+    // with a rounding the circle where that begins).
     let axis_pt = sink.center;
     let on_circle = outer.iter().all(|p| {
         let to = *p - axis_pt;
-        ((to - axis * to.dot(axis)).length() - r_s).abs() < 0.05
+        ((to - axis * to.dot(axis)).length() - r_f).abs() < 0.05
     });
     if !on_circle {
         return None;
+    }
+    let mut rounding_faces = Vec::new();
+    let mut sink_bb = sink_bb;
+    if rounding > 0.0 {
+        rounding_faces = step_rounding(body, axis, axis_pt, (sink_lo, rounding), (r_f, r_s));
+        if rounding_faces.is_empty() {
+            return None;
+        }
+        // The step's outline is the wall.
+        for p in &mut outer {
+            let to = *p - axis_pt;
+            let along = axis * to.dot(axis);
+            *p = axis_pt + along + (to - along) * (r_s / r_f);
+        }
+        let floor_bb = floor.bounding_box?;
+        sink_bb = Aabb { min: sink_bb.min.min(floor_bb.min), max: sink_bb.max.max(floor_bb.max) };
     }
 
     let mut step = CamFeature::pocket(
@@ -207,6 +265,7 @@ fn counterbore_parts(
         g.confidence,
     );
     step.face_ids.push(sink.id);
+    step.face_ids.extend(rounding_faces);
     step.boundary_polyline = outer;
     step.note_imported_dimensions(crate::cam::feature::DimensionOrigin::Wire);
 

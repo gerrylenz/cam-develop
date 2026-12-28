@@ -1514,6 +1514,8 @@ multi_orient.step           plate 220×140×50; horizontal pocket 48×32×8 @(40
             checked += 1;
         }
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(checked >= 1, "closed cavity pocket not recognized");
+        // Since 2026-12-28 its floor is known to be covered: reported, no pocket.
+        let covered = find_tilted_planar(&imp.features.iter().filter(|f| f.covered_above).cloned().collect::<Vec<_>>(), TILT_DEG).is_some();
+        assert!(checked >= 1 || covered, "closed cavity neither a pocket nor covered");
     }
 }

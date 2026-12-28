@@ -40,9 +40,11 @@ pub fn recognize_pockets(
             // A face looking down is a floor only with an inverted normal;
             // walls hanging below it make it a ceiling (a cavity open
             // downward — machined in the other pose, „Seite auf Tisch“).
+            // Joined to them by a rounding, only the bores going up from it
+            // are next to it: the part right over it tells (2026-12-28).
             if face.surface_kind.is_planar()
                 && face.normal.normalize_or_zero().dot(up) <= -0.98
-                && graph.and_then(|g| super::graph::walls_rise_above(face, body, g)) == Some(false)
+                && (graph.and_then(|g| super::graph::walls_rise_above(face, body, g)) == Some(false) || super::graph::is_ceiling(face, body) == Some(true))
             {
                 continue;
             }

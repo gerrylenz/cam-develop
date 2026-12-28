@@ -426,3 +426,46 @@ fn slanted_face_is_finished_at_every_angle() {
         }
     }
 }
+
+/// `nist_stc_10` laid on its side: what is open only downwards or covered is
+/// no pocket and no step but reported; the flat counterbores are one stepped
+/// bore each, their R0.2 floors no free form.
+#[test]
+fn a_housing_on_its_side_gets_only_what_the_tool_reaches() {
+    use crate::cam::OperationKind as K;
+    let pose = glam::DMat4::from_rotation_x(90.0_f64.to_radians());
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&testdata("nist/nist_stc_10_asme1_ap242-e2.stp"), 0.1, Some(pose)).unwrap();
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    s.apply_import(doc, scene, Some(pose));
+    let block = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+    s.cam.set_stock_from_aabb(&mut s.scene, block, 0.0).unwrap();
+    s.after_stock_change(None);
+    let run = |cmd: &str, s: &mut AppState| crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut crate::app::commands::NativeDialogs, false));
+    run("plan.auto", &mut s);
+    let of = |s: &AppState, name: &str| -> Vec<_> {
+        let ids: Vec<_> = s.cam_engine.features.iter().filter(|f| f.name.ends_with(name)).map(|f| f.id).collect();
+        s.cam_engine.operations.iter().filter(|o| ids.contains(&o.feature_id)).map(|o| (o.id, o.kind)).collect()
+    };
+    for face in [" F95", " F215", " F218"] {
+        assert!(of(&s, face).is_empty(), "{face}: {:?}", of(&s, face));
+        assert!(s.cam_engine.machine_findings.iter().any(|f| f.feature_name.ends_with(face)), "{face} is not reported");
+    }
+    let count = |k: K| s.cam_engine.operations.iter().filter(|o| o.kind == k).count();
+    assert_eq!((count(K::ThreeDFinishing), count(K::ThreeDRoughing)), (0, 0));
+    let sunk = s.cam_engine.operations.iter().filter(|o| o.kind == K::PocketMilling && o.name.contains("Ø10.0×2.0")).count();
+    assert_eq!(sunk, 4, "counterbores");
+
+    // The paths: a face judged on cells wider than its cutter, one with a
+    // wall beside it, and the corners around a large island, too short across
+    // for a ramp.
+    let wanted: Vec<_> = [" F5", " F9", " F51"].iter().flat_map(|f| of(&s, f)).map(|(id, _)| id).collect();
+    assert_eq!(wanted.len(), 3);
+    for o in s.cam_engine.operations.iter_mut() {
+        o.enabled = wanted.contains(&o.id);
+    }
+    run("plan.toolpaths", &mut s);
+    for o in s.cam_engine.operations.iter().filter(|o| o.enabled) {
+        assert!(o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes.last());
+    }
+}

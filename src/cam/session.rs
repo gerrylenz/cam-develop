@@ -333,6 +333,54 @@ fn fine_guard_field(
     Some(made)
 }
 
+/// The shared field's cells may be this share of the cutter's Ø at most for
+/// what it refuses to stand.
+const GUARD_CELL_SHARE: f64 = 0.25;
+
+/// What the engagement guard says to a path the shared field (`cells` wide)
+/// refused with `coarse`, on a field fine enough for its cutter: a Ø 2 cutter
+/// in cells of 2.5 mm met what it had long taken (2026-12-28). `coarse`
+/// stands where the shared field is fine enough itself or the fine one does
+/// not hold the whole path.
+#[allow(clippy::too_many_arguments)]
+fn judged_on_fine_field(
+    coarse: crate::cam::engagement_guard::EngagementViolation,
+    cells: (f64, f64),
+    tp: &Toolpath,
+    job: &crate::cam::toolpath_job::ToolpathJobSpec,
+    params: &crate::cam::engagement_guard::GuardParams,
+    stock: Option<&crate::cam::stock::StockBox>,
+    frame: &crate::cam::cut_frame::CutFrame,
+    (priors, mantles): (&[(Toolpath, f64, RemovalProfile, DVec3)], &[crate::cam::mantle::CutMantle]),
+) -> Option<crate::cam::engagement_guard::EngagementViolation> {
+    if cells.0.max(cells.1) <= GUARD_CELL_SHARE * job.tool.diameter {
+        return Some(coarse);
+    }
+    let Some(fine) = stock.and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, frame, priors, mantles, &mut KeptFineField::default())) else {
+        return Some(coarse);
+    };
+    let (cx, cy) = fine.field.cell_size_xy();
+    if cx.max(cy) >= 0.5 * cells.0.max(cells.1) {
+        return Some(coarse);
+    }
+    // Every feed with the whole cutter on it, or beside the stock.
+    let r = 0.5 * job.tool.diameter;
+    let whole = stock.map(|st| st.aabb);
+    let held = tp.points.windows(2).filter(|w| w[1].motion != crate::cam::toolpath::MotionType::Rapid).flatten().all(|q| {
+        (0..3).filter(|k| frame.z[*k].abs() <= 0.5).all(|k| {
+            let at = q.position[k];
+            let edge = |lo: bool| whole.is_some_and(|w| if lo { fine.covers.min[k] <= w.min[k] + 1e-9 } else { fine.covers.max[k] >= w.max[k] - 1e-9 });
+            (at - r >= fine.covers.min[k] - 1e-6 || edge(true)) && (at + r <= fine.covers.max[k] + 1e-6 || edge(false))
+        })
+    });
+    if !held {
+        return Some(coarse);
+    }
+    let mut params = *params;
+    params.removal_step = fine.step;
+    crate::cam::engagement_guard::check_toolpath_engagement(tp, &fine.field, &params)
+}
+
 /// M44c — identity of a part-dexel cache entry (part meshes + ray grid).
 #[derive(Debug, Clone, PartialEq)]
 struct PartDexelKey {

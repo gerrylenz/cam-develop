@@ -1150,6 +1150,9 @@ impl CamSession {
                             crate::cam::engagement_guard::check_toolpath_engagement(
                                 &tp, ghf, &params,
                             )
+                            .and_then(|v| {
+                                super::judged_on_fine_field(v, ghf.cell_size_xy(), &tp, job, &params, plan_stock.as_ref(), &job_frame, (&guard_priors, &mantles))
+                            })
                             .map(|v| v.message_de())
                             .map(|v| {
                                 // A chamfer needs the opening or the outside

@@ -251,7 +251,8 @@ impl CamSession {
             let Some(reason) = op.strategy_notes.iter().rev().find_map(|n| path_rejected_reason(n)).map(str::to_string) else {
                 continue;
             };
-            if !GUARD_KEYS.iter().any(|k| crate::i18n::starts_with_key(&reason, k)) {
+            // Nor where no piece of it is long enough to get in.
+            if !GUARD_KEYS.iter().any(|k| crate::i18n::starts_with_key(&reason, k)) && !crate::i18n::contains_key(&reason, "toolpath_gen.pocket_no_entry") {
                 continue;
             }
             let Some(cur) = op.tool_id.and_then(|id| self.tools.get(&id)) else { continue };

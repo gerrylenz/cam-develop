@@ -228,8 +228,13 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
         if walls {
             let mut wj = req.job.clone();
             wj.rough_finish = crate::cam::operations::RoughFinish::Finish;
-            match plan_path(&wj, 14322) {
-                Ok(w) => merged.points.extend(w.points),
+            let walls = crate::cam::toolpath_gen::generate_pocket_walls_after(&wj, ToolpathId(14322), &merged.points)
+                .map_err(|e| format!("toolpath_gen: {e}"));
+            match walls {
+                Ok(w) => {
+                    merged.points.extend(w.points);
+                    merged.notes.extend(w.notes);
+                }
                 Err(e) => {
                     return early(
                         PocketMachiningVerdict::Uncertain,

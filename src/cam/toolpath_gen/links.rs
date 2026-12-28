@@ -322,6 +322,15 @@ impl PocketLinker {
         true
     }
 
+    /// Consume a pending entry by a ramp along `path` (starting at the current
+    /// position), back and forth where it is shorter than the ramp; ends at its
+    /// start on the layer.
+    pub(crate) fn ramp_back_and_forth(&mut self, b: &mut PathBuilder, path: &[(f64, f64)]) {
+        if let Some(h0) = self.pending_entry.take() {
+            super::strategies::ramp_into_chain(b, path, h0, self.z);
+        }
+    }
+
     /// M36 — allow a helix of radius `r` around cut starts (see field doc).
     pub(crate) fn allow_entry_helix(&mut self, r: f64) {
         self.helix_radius = (r.is_finite() && r > 0.05).then_some(r);
@@ -441,6 +450,16 @@ impl PocketLinker {
         self.r_tool * RAMP_MIN_PASS_RADIUS_SHARE
     }
 
+    /// Shortest run on which a ramp gets down to the layer without the guard
+    /// taking it for a plunge ([`MAX_ENTRY_SLOPE`]: going back and forth does
+    /// not count, only how far it gets from its start) [mm].
+    ///
+    /// [`MAX_ENTRY_SLOPE`]: crate::cam::engagement_guard::MAX_ENTRY_SLOPE
+    pub(crate) fn accepted_ramp_pass(&self) -> f64 {
+        let down = (self.z_prev - self.z).max(0.0);
+        (1.1 * down / crate::cam::engagement_guard::MAX_ENTRY_SLOPE).min(RAMP_MAX_PASS_MM).max(self.min_ramp_pass())
+    }
+
     /// Distance of `(x, y)` from the nearest cut of this layer.
     pub(crate) fn distance_to_cuts(&self, x: f64, y: f64) -> f64 {
         self.current
@@ -470,6 +489,21 @@ impl PocketLinker {
             }
         }
         best.map(|(q, _)| q)
+    }
+
+    /// Has this layer cleared all under the cutter at `(x, y)`?
+    pub(crate) fn cleared_here(&self, x: f64, y: f64) -> bool {
+        self.cleared_along((x, y), (x, y))
+    }
+
+    /// Has this layer cleared all under the cutter from `a` to `c`?
+    pub(crate) fn cleared_along(&self, a: (f64, f64), c: (f64, f64)) -> bool {
+        disk_sweep_covered(a, c, self.r_tool, &self.current)
+    }
+
+    /// Does the cutter stand at `(x, y)` on this layer already?
+    pub(crate) fn goes_on_at_layer(&self, b: &PathBuilder, x: f64, y: f64) -> bool {
+        b.last_local().is_some_and(|p| (p.z - self.z).abs() < 1e-9 && (p.x - x).plane_len(p.y - y) < 1e-9)
     }
 
     /// Enter a cut at `(x, y)` sideways from `p` (a point of this layer's

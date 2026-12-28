@@ -3274,7 +3274,7 @@ wrap = "Wrapping"
 mantle = "Mantle clearing"
 
 [planning]
-face_covered = "{face}: covered by the part above — the wall of a pocket open to the side, out of reach from above"
+face_covered = "{face}: covered by the part above, out of reach from above (such as the wall of a pocket open to the side)"
 inner_contour_no_tool = "Inner contour {w} mm wide: no end mill up to Ø{d} in the tool table"
 inner_contour_corners = "Inner corners keep R{r} mm (tool Ø{d}) — a smaller cutter makes them tighter"
 no_tile_for_feature = "there is no strategy tile for this feature"
@@ -5210,6 +5210,7 @@ rest_pieces_skipped = "Rest material: {n} toolpath piece(s) or pocket part(s) wi
 wall_finish_no_passes = "Wall finishing without wall finishing passes"
 wall_pass_no_contour = "Wall finishing pass without pocket contour"
 tool_not_fit_wall = "Tool does not fit against the pocket wall"
+pocket_no_entry = "Ø{d} gets into too little of the pocket: most pieces of its path are too short for a ramp — choose a smaller cutter"
 wall_pass_no_length = "Wall finishing pass without length"
 open_side_zigzag = "open side with entry from outside: zigzag instead of spiral"
 outside_entry_layers = "Entry from outside over the open side: {n} level(s) start beside the pocket (vertically through air, horizontally in)"

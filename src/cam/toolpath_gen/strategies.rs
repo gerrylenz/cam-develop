@@ -4075,8 +4075,10 @@ pub(crate) fn pocket_clear(
         }
         return pocket_wall_passes(job, b);
     }
+    let from = b.points.len();
     pocket_clear_area(job, b, mode)?;
     if job.rough_finish == RoughFinish::Single && job.finish.wall_passes > 0 && job.finish.wall_step > 1e-6 {
+        b.cleared = Some(b.points[from..].iter().map(|p| p.position).collect());
         pocket_wall_passes(job, b)?;
     }
     Ok(())
@@ -4206,7 +4208,9 @@ fn run_reach(run: &[(f64, f64)]) -> f64 {
 /// its first ring from the layer above (never a plunge); the next ring of
 /// the layer is reached by a short radial feed. Islands get the same rings
 /// around them (clockwise, the last one tool radius off the island), in the
-/// layers below their top, after the outer wall.
+/// layers below their top, after the outer wall. Where the
+/// clearing ([`PathBuilder::cleared`]) did not get to, a run too
+/// short to ramp into stays as well.
 fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), ToolpathGenError> {
     let passes = job.finish.wall_passes;
     let step = job.finish.wall_step;
@@ -4320,6 +4324,22 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
             groups.push((island, Some(*h), false));
         }
     }
+    // The cuts of the clearing; the walls lie its allowance and at most the
+    // width between two rows beside them.
+    let clearing: Option<Vec<(DVec3, DVec3)>> = b.cleared.take().map(|pts| {
+        let pts: Vec<DVec3> = pts.into_iter().map(|p| b.frame.local(p)).collect();
+        pts.windows(2).filter(|w| (w[0].z - w[1].z).abs() < 1e-6).map(|w| (w[0], w[1])).collect()
+    });
+    let mut left = 0usize;
+    let beside = pocket_wall_stock(job) + stepover(job) + SIDE_ENTRY_TOL_MM;
+    let cleared_to = |q: (f64, f64), z: f64| {
+        clearing.as_ref().is_none_or(|cuts| {
+            cuts.iter().any(|(a, c)| {
+                let n = polygon::closest_on_segment((a.x, a.y), (c.x, c.y), q);
+                a.z < z + 1e-6 && (n.0 - q.0).plane_len(n.1 - q.1) <= beside
+            })
+        })
+    };
     let in_centre_region = |q: (f64, f64)| {
         centre_region.iter().any(|r| {
             super::region::point_in_poly(q.0, q.1, r) || super::poly_offset::dist_point_to_poly_boundary(q.0, q.1, r) <= 1e-6
@@ -4383,14 +4403,19 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
                         }
                         run.push(loop_xy[i + 1]);
                     }
-                    if (!seg_ok(i) || t == n) && run.len() >= 2 && (!strict || run_reach(&run) >= min_entry_run(job)) {
+                    let ends = !seg_ok(i) || t == n;
+                    let enters = |run: &[(f64, f64)]| {
+                        run_reach(run) >= min_entry_run(job) || (!strict && run.iter().all(|&q| cleared_to(q, z)))
+                    };
+                    if ends && run.len() >= 2 && enters(&run) {
                         enter(b, &run, z_prev, z)?;
                         for &(x, y) in run.iter().skip(1) {
                             b.feed_local(DVec3::new(x, y, z));
                         }
                         near = run[0];
                         run.clear();
-                    } else if !seg_ok(i) {
+                    } else if ends {
+                        left += usize::from(!strict && run.len() >= 2);
                         run.clear();
                     }
                 }
@@ -4400,6 +4425,9 @@ fn pocket_wall_passes(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), 
         }
     }
     lift(b);
+    if left > 0 {
+        b.notes.push(t!("toolpath_gen.rest_pieces_skipped", n = left));
+    }
     Ok(())
 }
 
@@ -4504,8 +4532,10 @@ fn pocket_clear_area(
     let mut any_feed = false;
     let mut rest_segments = 0usize;
     let mut outside_layers = 0usize;
+    let mut too_much_left = false;
     for part in 0..run.parts.len() {
-        let (fed, rest, outside) = run.part(job, b, part);
+        let (fed, rest, outside, too_much) = run.part(job, b, part);
+        too_much_left |= too_much;
         any_feed |= fed;
         // A further part the tool does not get into stays as rest material.
         rest_segments += if fed || part == 0 { rest } else { rest.min(1) };
@@ -4513,7 +4543,13 @@ fn pocket_clear_area(
     }
     if !any_feed {
         b.rapid_local(DVec3::new(0.0, 0.0, retract));
+        if rest_segments > 0 {
+            return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.pocket_no_entry", d = format!("{:.1}", job.tool.diameter))));
+        }
         return Err(ToolpathGenError::InvalidGeometry);
+    }
+    if too_much_left {
+        return Err(ToolpathGenError::InvalidContour(t!("toolpath_gen.pocket_no_entry", d = format!("{:.1}", job.tool.diameter))));
     }
     if rest_segments > 0 {
         b.notes.push(t!("toolpath_gen.rest_pieces_skipped", n = rest_segments));
@@ -4597,7 +4633,7 @@ impl RowsRun {
     /// Clears one part of the pocket in rows. A part after the first is only
     /// entered where the ramp fits for sure. Returns whether anything was cut,
     /// the rows left as rest material and the layers entered from outside.
-    fn part(&self, job: &ToolpathJobSpec, b: &mut PathBuilder, part: usize) -> (bool, usize, usize) {
+    fn part(&self, job: &ToolpathJobSpec, b: &mut PathBuilder, part: usize) -> (bool, usize, usize, bool) {
         let Self { retract, z_top, z_final, sd, so, .. } = *self;
         let (kh, entries) = (&self.kh, &self.entries);
         let (region, (x0, x1, y0, y1)) = &self.parts[part];
@@ -4607,10 +4643,15 @@ impl RowsRun {
         let mut linker = PocketLinker::new(job, retract, z_top, keepouts.clone());
         let mut any_feed = false;
         let mut rest_segments = 0usize;
-        // Shortest row entered from above.
-        let min_row = |linker: &PocketLinker| {
+        // Way of all rows and runs around the islands, and of those left [mm].
+        let (mut way, mut way_left) = (0.0_f64, 0.0_f64);
+        let mut runs_left = false;
+        // Shortest row entered from above. Where every row of the layer is
+        // shorter than the guard wants, the ramp is tried all the same.
+        let min_row = |linker: &PocketLinker, longest: f64| {
             if !strict {
-                linker.min_ramp_pass() - 1e-9
+                let safe = linker.accepted_ramp_pass();
+                (if longest >= safe { safe } else { linker.min_ramp_pass() }) - 1e-9
             } else if min_entry_run(job) <= super::links::RAMP_MAX_PASS_MM {
                 min_entry_run(job)
             } else {
@@ -4618,6 +4659,10 @@ impl RowsRun {
             }
         };
         let mut outside_layers = 0usize;
+        // Pieces a layer left: beside them the material is higher than the
+        // layer above, so no way down there.
+        let mut standing: Vec<Piece> = Vec::new();
+        let r_tool = tool_radius(job);
         for z in pocket_layers(job, z_top, z_final, sd) {
             linker.begin_layer(z);
             let keepouts = pocket_layer_keepouts(job, kh, z);
@@ -4701,8 +4746,12 @@ impl RowsRun {
                 }
                 None
             };
+            let longest = segments.iter().map(|s| (s.2 - s.1).abs()).fold(0.0, f64::max);
+            let min_row = min_row(&linker, longest);
             let mut done = vec![false; segments.len()];
             let mut deferred: Vec<usize> = Vec::new();
+            // Rows not entered from above, but still from the row beside them.
+            let mut only_step = vec![false; segments.len()];
             let mut layer_feed = false;
             // Entry from outside (accepted 2026-12-05): the layer starts beside
             // the pocket — down through air, in along the corridor to the first
@@ -4736,7 +4785,7 @@ impl RowsRun {
                 any_feed = true;
                 outside_layers += 1;
             }
-            for _ in 0..segments.len() {
+            for _ in 0..2 * segments.len() {
                 let cur = b
                     .last_local()
                     .filter(|p| (p.z - z).abs() < 1e-9 && layer_feed);
@@ -4766,6 +4815,9 @@ impl RowsRun {
                             // Layer start: keep the row order (first segment first).
                             None => (k as f64 + if rev { 0.5 } else { 0.0 }, false, None),
                         };
+                        if only_step[k] && !step {
+                            continue;
+                        }
                         let better = match &best {
                             None => true,
                             Some((_, _, bs, bd, _)) => (step && !bs) || (step == *bs && d < bd - 1e-9),
@@ -4778,13 +4830,24 @@ impl RowsRun {
                 let Some((k, rev, step, _, arc)) = best else {
                     break;
                 };
-                done[k] = true;
                 // Too short to ramp into (between islands' keep-outs): at the end
-                // of the layer, entered sideways (accepted 2026-12-04).
-                if !step && (segments[k].2 - segments[k].1).abs() < min_row(&linker) {
-                    deferred.push(k);
-                    continue;
+                // of the layer, entered sideways (accepted 2026-12-04). One the
+                // cutter fits on is taken along when a row beside it is cut.
+                if !step {
+                    let (sy, sx, ex) = segments[k];
+                    let len = (ex - sx).abs();
+                    let below = beside_standing(&standing, (sx, sy), (ex, sy), r_tool);
+                    if len < min_row || below {
+                        if len >= linker.min_ramp_pass() - 1e-9 {
+                            only_step[k] = true;
+                        } else {
+                            done[k] = true;
+                            deferred.push(k);
+                        }
+                        continue;
+                    }
                 }
+                done[k] = true;
                 let (sy, sx0, ex0) = segments[k];
                 let (sx, ex) = if rev { (ex0, sx0) } else { (sx0, ex0) };
                 if step {
@@ -4799,6 +4862,9 @@ impl RowsRun {
                 any_feed = true;
                 linker.cut_to(b, ex, sy);
             }
+            let waiting = (0..segments.len()).filter(|&k| !done[k]).collect::<Vec<_>>();
+            let again = strict || !waiting.is_empty();
+            deferred.extend(waiting);
             if strict && !layer_feed {
                 // Nothing cut here: the layers below have no way in either.
                 rest_segments += deferred.len();
@@ -4823,12 +4889,40 @@ impl RowsRun {
                     any_feed = true;
                     false
                 });
-                if !strict || deferred.is_empty() || deferred.len() == before {
+                if !again || deferred.is_empty() || deferred.len() == before {
                     break;
                 }
             }
-            rest_segments += deferred.len();
-
+            // Rows too short to ramp into that lie one above the other: down
+            // along a slot across them, then the rows out of the slot.
+            if !strict {
+                let clear = |a: (f64, f64), c: (f64, f64)| {
+                    segment_inside_region(a, c, region, (x0, x1, y0, y1)) && segment_hits_keepout(a, c, &keepouts).is_none()
+                };
+                for (x, rows) in stacked_rows(&segments, &deferred, so, &clear) {
+                    let (from, to) = ((x, segments[rows[0]].0), (x, segments[rows[rows.len() - 1]].0));
+                    if to.1 - from.1 < linker.accepted_ramp_pass() || beside_standing(&standing, from, to, r_tool) {
+                        continue;
+                    }
+                    linker.move_to_cut_start(b, job, from.0, from.1);
+                    linker.cut_to(b, to.0, to.1);
+                    let mut at = to;
+                    for &k in rows.iter().rev() {
+                        let (y, xa, xb) = segments[k];
+                        let (first, last) = if (xa - at.0).abs() <= (xb - at.0).abs() { (xa, xb) } else { (xb, xa) };
+                        if !step_ok(at, (first, y)) {
+                            linker.cut_to(b, x, at.1);
+                            linker.cut_to(b, x, y);
+                        }
+                        linker.cut_to(b, first, y);
+                        linker.cut_to(b, last, y);
+                        at = (last, y);
+                    }
+                    deferred.retain(|k| !rows.contains(k));
+                    layer_feed = true;
+                    any_feed = true;
+                }
+            }
             // A wall that runs (nearly) along the rows without one on it keeps
             // a strip: cut along the wall, sideways from the rows.
             if layer_feed && region.len() >= 3 {
@@ -4872,11 +4966,14 @@ impl RowsRun {
                         .collect(),
                 })
                 .collect();
+            let mut left_runs: Vec<Piece> = Vec::new();
             for pts in island_rings {
                 let ok = |q: (f64, f64)| {
                     segment_inside_region(q, q, region, (x0, x1, y0, y1))
                         && !inside_keepout(q.0, q.1, &keepouts)
                 };
+                // The free runs along the island.
+                let mut runs: Vec<Vec<(f64, f64)>> = Vec::new();
                 let mut run_open = false;
                 for w in pts.windows(2) {
                     let (a, c) = (w[0], w[1]);
@@ -4884,20 +4981,118 @@ impl RowsRun {
                         run_open = false;
                         continue;
                     }
-                    if !run_open {
-                        linker.move_to_cut_start(b, job, a.0, a.1);
-                        run_open = true;
+                    match runs.last_mut().filter(|_| run_open) {
+                        Some(run) => run.push(c),
+                        None => runs.push(vec![a, c]),
                     }
-                    linker.cut_to(b, c.0, c.1);
+                    run_open = true;
+                }
+                for run in runs {
+                    let (sx, sy) = run[0];
+                    way += polyline_len(&run);
+                    let below = beside_standing(&standing, run[0], run[1], r_tool);
+                    let first = (run[1].0 - sx).plane_len(run[1].1 - sy);
+                    // Down where this layer is cleared already, or on a ramp;
+                    // else from the side, else it stays: straight down into
+                    // the material costs the pocket its path (2026-12-28).
+                    if (!below && first >= linker.accepted_ramp_pass() - 1e-9) || linker.cleared_here(sx, sy) || linker.goes_on_at_layer(b, sx, sy) {
+                        linker.move_to_cut_start(b, job, sx, sy);
+                    } else if let Some(p) = linker.side_entry_point(sx, sy, so) {
+                        linker.enter_sideways(b, job, p, sx, sy);
+                    } else if !below && run_reach(&run) >= linker.accepted_ramp_pass() {
+                        linker.move_to_cut_start(b, job, sx, sy);
+                        linker.ramp_back_and_forth(b, &run);
+                    } else {
+                        rest_segments += 1;
+                        way_left += polyline_len(&run);
+                        runs_left = true;
+                        left_runs.extend(run.windows(2).map(|w| (w[0], w[1])));
+                        continue;
+                    }
+                    for &(x, y) in run.iter().skip(1) {
+                        linker.cut_to(b, x, y);
+                    }
                     any_feed = true;
                 }
             }
+            // What the runs around the islands cleared or gave a way into.
+            deferred.retain(|&k| {
+                let (sy, sx, ex) = segments[k];
+                if linker.cleared_along((sx, sy), (ex, sy)) {
+                    return false;
+                }
+                let entry = linker
+                    .side_entry_point(sx, sy, so)
+                    .map(|p| (p, sx, ex))
+                    .or_else(|| linker.side_entry_point(ex, sy, so).map(|p| (p, ex, sx)));
+                let Some((p, a, c)) = entry else {
+                    return true;
+                };
+                linker.enter_sideways(b, job, p, a, sy);
+                linker.cut_to(b, c, sy);
+                any_feed = true;
+                false
+            });
+            rest_segments += deferred.len();
+            let row_len = |k: usize| (segments[k].2 - segments[k].1).abs();
+            way += (0..segments.len()).map(row_len).sum::<f64>();
+            way_left += deferred.iter().map(|&k| row_len(k)).sum::<f64>();
+            standing.extend(left_runs);
+            standing.extend(deferred.iter().map(|&k| {
+                let (sy, sx, ex) = segments[k];
+                ((sx, sy), (ex, sy))
+            }));
         }
         if any_feed {
             linker.retract_out(b, job);
         }
-        (any_feed, rest_segments, outside_layers)
+        (any_feed, rest_segments, outside_layers, runs_left && way_left > MAX_LEFT_SHARE * way)
     }
+}
+
+/// Stacks of the rows `left` that a straight way across joins without leaving
+/// the region (`clear`): its x and the rows by rising y, each at most a
+/// stepover above the one before.
+fn stacked_rows(rows: &[(f64, f64, f64)], left: &[usize], so: f64, clear: &dyn Fn((f64, f64), (f64, f64)) -> bool) -> Vec<(f64, Vec<usize>)> {
+    let mut left = left.to_vec();
+    left.sort_by(|&a, &b| rows[a].0.total_cmp(&rows[b].0));
+    // Open stacks with the span of x all their rows have in common.
+    let mut stacks: Vec<(f64, f64, Vec<usize>)> = Vec::new();
+    for k in left {
+        let (y, a, b) = rows[k];
+        let (lo, hi) = (a.min(b), a.max(b));
+        let joined = stacks.iter_mut().find_map(|st| {
+            let (y0, yk) = (rows[st.2[0]].0, rows[st.2[st.2.len() - 1]].0);
+            let (l, h) = (st.0.max(lo), st.1.min(hi));
+            let x = 0.5 * (l + h);
+            (y > yk + 1e-9 && y - yk <= so + 1e-6 && l <= h && clear((x, y0), (x, y))).then_some((st, l, h))
+        });
+        match joined {
+            Some((st, l, h)) => {
+                (st.0, st.1) = (l, h);
+                st.2.push(k);
+            }
+            None => stacks.push((lo, hi, vec![k])),
+        }
+    }
+    stacks.into_iter().filter(|s| s.2.len() > 1).map(|(l, h, r)| (0.5 * (l + h), r)).collect()
+}
+
+/// A row or a stretch of a wall the clearing left (tool centre, cut frame).
+type Piece = ((f64, f64), (f64, f64));
+
+/// Does the cutter on `a`–`b` touch what one of the pieces left stands for?
+fn beside_standing(standing: &[Piece], a: (f64, f64), b: (f64, f64), r_tool: f64) -> bool {
+    standing.iter().any(|&(c, d)| segments_dist(a, b, c, d) < 2.0 * r_tool)
+}
+
+/// Smallest distance between two segments that do not cross [mm].
+fn segments_dist(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> f64 {
+    let to = |p: (f64, f64), s: (f64, f64), e: (f64, f64)| {
+        let q = polygon::closest_on_segment(s, e, p);
+        (q.0 - p.0).plane_len(q.1 - p.1)
+    };
+    to(a, c, d).min(to(b, c, d)).min(to(c, a, b)).min(to(d, a, b))
 }
 
 /// An entry from outside in the cut frame (see `pocket_open_sides`).
@@ -4985,6 +5180,10 @@ fn densify_closed(ring: &[(f64, f64)], step: f64) -> Vec<(f64, f64)> {
     }
     out
 }
+
+/// Share of the ways of a pocket with islands that may stay for want of room
+/// for a ramp; more is work for a smaller cutter (2026-12-28).
+const MAX_LEFT_SHARE: f64 = 0.25;
 
 /// Inward nudge of the outermost zigzag rows off the region edge [mm].
 const ROW_EDGE_EPS_MM: f64 = 1e-4;

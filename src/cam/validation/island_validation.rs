@@ -635,8 +635,14 @@ pub fn max_facing_tool_diameter(
     // keep-outs for path generation and 14.28, but do not limit Ø here.
     let set = facing_obstacle_set_ex(feature, approach, all, 10.0, brep_path);
     // In a pocket the cutter runs out over the edge between face and wall.
+    // An open side of it is no wall: there the part's own outline at the height
+    // of the face counts (2026-12-28).
     let room = pocket_around_face(feature, approach, all)
-        .map(|(_, gap)| (gap - 2.0 * crate::cam::toolpath_gen::keepout::KEEP_MARGIN_MM).max(0.5));
+        .and_then(|(_, gap)| match brep_path.and_then(|p| gap_to_the_part(feature, approach, p)) {
+            Some(seen) => Some(gap.max(seen)).filter(|g| g.is_finite()),
+            None => Some(gap),
+        })
+        .map(|gap| (gap - 2.0 * crate::cam::toolpath_gen::keepout::KEEP_MARGIN_MM).max(0.5));
     let face_r = face_half_extent(feature, approach);
     // keep_out = boss_r + D/2 + 0.5 must stay inside face_r − D/2
     // ⇒ D < face_r − boss_r − 0.5
@@ -655,6 +661,37 @@ pub fn max_facing_tool_diameter(
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     }
+}
+
+/// Least distance of the face's outline from the part standing higher beside
+/// it [mm], infinite where nothing does. `None`: not seen from above, or the
+/// part's sections cannot be made.
+fn gap_to_the_part(face: &CamFeature, approach: DVec3, brep: &std::path::Path) -> Option<f64> {
+    use crate::cam::toolpath_gen::poly_offset::dist_point_to_poly_boundary as dist;
+    /// Heights above the face looked at: just over it, then so far apart.
+    const OVER_MM: f64 = 0.2;
+    const STEP_MM: f64 = 2.0;
+    if approach.normalize_or_zero().z < 0.999 {
+        return None;
+    }
+    let mesh = crate::cad::calc_mesh::of_file(brep).ok()?;
+    let top = mesh.vertices.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+    let z0 = face.boundary_polyline.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max) + OVER_MM;
+    let outline: Vec<(f64, f64)> = face.boundary_polyline.iter().map(|p| (p.x, p.y)).collect();
+    let mut gap = f64::INFINITY;
+    let mut z = z0;
+    while z < top - 0.01 {
+        for ring in mesh.section(z)? {
+            let ring: Vec<(f64, f64)> = ring.iter().map(|p| (p.x, p.y)).collect();
+            if ring.len() < 3 {
+                continue;
+            }
+            // Between two outlines the shortest way starts at a corner of one.
+            gap = outline.iter().map(|&(x, y)| dist(x, y, &ring)).chain(ring.iter().map(|&(x, y)| dist(x, y, &outline))).fold(gap, f64::min);
+        }
+        z += STEP_MM;
+    }
+    Some(gap)
 }
 
 /// Half width of the face less that of the outline, the smaller one of the
