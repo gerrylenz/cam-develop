@@ -35,6 +35,12 @@ if [[ -z "$PREV" || "$(cat "$BUILD_SERIES_FILE" 2>/dev/null)" != "$SERIES" ]]; t
 else
   CAM_BUILD_NUMBER=$((PREV + 1))
 fi
+# CAM_RELEASE_BUILD=61: exactly this number, so the Windows and macOS files of
+# a release carry the number of the release (v0.6.61).
+if [[ -n "${CAM_RELEASE_BUILD:-}" ]]; then
+  [[ "$CAM_RELEASE_BUILD" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "CAM_RELEASE_BUILD is no number: $CAM_RELEASE_BUILD" >&2; exit 2; }
+  CAM_BUILD_NUMBER="$CAM_RELEASE_BUILD"
+fi
 printf '%s\n' "$SERIES" >"$BUILD_SERIES_FILE"
 CAM_BUILD_TIME="$(date '+%d.%m.%Y %H:%M')"
 export CAM_BUILD_NUMBER

@@ -5,6 +5,11 @@ name: macOS app
 
 on:
   workflow_dispatch:
+    inputs:
+      build:
+        description: "Build number of the release the ZIP is for (61 for v0.6.61); empty: one above the newest release"
+        required: false
+        default: ""
 
 concurrency:
   group: macos
@@ -46,6 +51,8 @@ jobs:
           key: ${{ steps.occt.outputs.cache-primary-key }}
 
       - name: App
+        env:
+          CAM_RELEASE_BUILD: ${{ inputs.build }}
         run: bash scripts/build-macos-app.sh
 
       # Before the checks: a build that fails one can still be looked at.
