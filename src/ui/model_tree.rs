@@ -531,33 +531,50 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
         OpFilter::Limited => groups[1].clone(),
         OpFilter::Other => groups[2].clone(),
     };
-    // A zero per raw block: the node names them all, each row its own.
+    // A zero per raw block: a node for each, with the operations written in it.
     let zeros = crate::cam::part_zero::block_zeros(&state.cam_engine, state.cam.stock.as_ref()).unwrap_or_default();
+    let slots = row_slots(state, &shown, &zeros);
+    let slot_of = |oid: &crate::scene::object_id::OperationId| shown.iter().position(|(_, o)| o == oid).and_then(|n| slots.get(n).copied().flatten());
     let setups: Vec<_> = state
         .cam_engine
         .setups
         .iter()
-        .map(|s| {
+        .flat_map(|s| {
             // By its work offset: „Setup n“ names the tabs (2026-12-23).
-            let own: Vec<_> = zeros.iter().filter(|z| z.setup == Some(s.id)).map(|z| z.slot.label()).collect();
-            let wcs = if own.is_empty() { s.wcs_slot.label().to_string() } else { own.join(" + ") };
-            let mut title = t!("tree.wcs_node", wcs = wcs).to_string();
-            if let Some(p) = s.rotary_position {
-                title.push_str(&format!(" · 3+1 {}={:.3}°", p.axis.label(), p.angle_deg));
+            let own: Vec<_> = zeros.iter().filter(|z| z.setup == Some(s.id)).map(|z| z.slot).collect();
+            if own.is_empty() {
+                let mut title = t!("tree.wcs_node", wcs = s.wcs_slot.label()).to_string();
+                if let Some(p) = s.rotary_position {
+                    title.push_str(&format!(" · 3+1 {}={:.3}°", p.axis.label(), p.angle_deg));
+                }
+                return vec![(s.id, None, title)];
             }
-            (s.id, title)
+            let mut nodes: Vec<_> = own.into_iter().map(|z| (s.id, Some(z), t!("tree.wcs_node", wcs = z.label()).to_string())).collect();
+            // An operation no block holds: seen, not left out.
+            if shown.iter().any(|(_, o)| state.cam_engine.operation(*o).and_then(|o| o.setup_id) == Some(s.id) && slot_of(o).is_none()) {
+                nodes.push((s.id, None, t!("tree.whole_stock").to_string()));
+            }
+            nodes
         })
         .collect();
     let mut setup_click = None;
-    for (sid, title) in &setups {
+    let mut before = None;
+    for (sid, slot, title) in &setups {
+        // The properties of the setup stand in its first node only.
+        let first = before.replace(*sid) != Some(*sid);
         let rows: Vec<_> = shown
             .iter()
             .copied()
             .filter(|(_, oid)| {
-                state.cam_engine.operation(*oid).and_then(|o| o.setup_id) == Some(*sid)
+                state.cam_engine.operation(*oid).and_then(|o| o.setup_id) == Some(*sid) && slot_of(oid) == *slot
             })
             .collect();
-        let selected = state.cam_engine.selected_setup == Some(*sid);
+        // Of several nodes the one with the selected operation.
+        let here = match state.cam_engine.selected_operation.filter(|id| shown.iter().any(|(_, o)| o == id)) {
+            Some(id) if !zeros.is_empty() => rows.iter().any(|(_, o)| *o == id),
+            _ => first,
+        };
+        let selected = state.cam_engine.selected_setup == Some(*sid) && here;
         // Run time of the setup: its enabled operations with a path.
         let times: Vec<f64> = rows
             .iter()
@@ -568,7 +585,7 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
             true => format!("{title} ({})", rows.len()),
             false => format!("{title} ({}) · {}", rows.len(), run_time_text(times.iter().sum())),
         };
-        let cid = ui.make_persistent_id(("cam_setup_node", sid.0));
+        let cid = ui.make_persistent_id(("cam_setup_node", sid.0, slot.map(|s| s.index())));
         CollapsingState::load_with_default_open(ui.ctx(), cid, true)
             .show_header(ui, |ui| {
                 crate::ui::svg_icons::row_icon(ui, "origin", 16.0, 1.0);
@@ -585,12 +602,14 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
             })
             .body(|ui| {
                 // M75: setup properties as a branch (was the properties panel).
-                egui::CollapsingHeader::new(egui::RichText::new(t!("tree.properties")).small())
-                    .id_salt(("setup_props", sid.0))
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        crate::ui::properties::show_setup_props_for(ui, state, *sid);
-                    });
+                if first {
+                    egui::CollapsingHeader::new(egui::RichText::new(t!("tree.properties")).small())
+                        .id_salt(("setup_props", sid.0))
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            crate::ui::properties::show_setup_props_for(ui, state, *sid);
+                        });
+                }
                 if rows.is_empty() {
                     ui.label(egui::RichText::new(t!("tree.no_operation")).small().weak().italics());
                 }
@@ -605,7 +624,7 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
                 .cam_engine
                 .operation(*oid)
                 .and_then(|o| o.setup_id)
-                .is_none_or(|sid| !setups.iter().any(|(s, _)| *s == sid))
+                .is_none_or(|sid| !setups.iter().any(|(s, ..)| *s == sid))
         })
         .collect();
     if !orphan.is_empty() {
@@ -747,13 +766,16 @@ fn part_names(state: &AppState, rows: &[(usize, crate::scene::object_id::Operati
 }
 
 /// Per row the work offset its path is written in, with a zero per raw
-/// block; empty with one zero for all (the node above names it).
-fn row_slots(state: &AppState, rows: &[(usize, crate::scene::object_id::OperationId)]) -> Vec<Option<&'static str>> {
-    let (engine, stock) = (&state.cam_engine, state.cam.stock.as_ref());
-    let Some(blocks) = crate::cam::part_zero::own_zeros(engine, stock) else { return Vec::new() };
-    let zeros = crate::cam::part_zero::block_zeros(engine, stock).unwrap_or_default();
+/// block; empty with one zero for all.
+fn row_slots(
+    state: &AppState,
+    rows: &[(usize, crate::scene::object_id::OperationId)],
+    zeros: &[crate::cam::part_zero::BlockZero],
+) -> Vec<Option<crate::cam::wcs::WcsSlot>> {
+    let engine = &state.cam_engine;
+    let Some(blocks) = crate::cam::part_zero::own_zeros(engine, state.cam.stock.as_ref()).filter(|_| !zeros.is_empty()) else { return Vec::new() };
     rows.iter()
-        .map(|(_, id)| engine.operation(*id).and_then(|o| crate::cam::part_zero::zero_among(engine, blocks, &zeros, o)).map(|z| z.slot.label()))
+        .map(|(_, id)| engine.operation(*id).and_then(|o| crate::cam::part_zero::zero_among(engine, blocks, zeros, o)).map(|z| z.slot))
         .collect()
 }
 
@@ -825,7 +847,6 @@ fn show_operation_rows(
     // stands in each row instead.
     let parts = part_names(state, rows);
     let by_part = state.cam_engine.part_by_part;
-    let slots = row_slots(state, rows);
     let mut heading: Option<&str> = None;
     let mut plan_part = None;
     for (n, (i, oid)) in rows.iter().map(|(i, id)| (*i, id)).enumerate() {
@@ -884,12 +905,8 @@ fn show_operation_rows(
             Some((h, f)) => (h, Some(f)),
             None => (op.name.as_str(), None),
         };
-        let details: Vec<&str> = slots
-            .get(n)
-            .copied()
-            .flatten()
+        let details: Vec<&str> = feature
             .into_iter()
-            .chain(feature)
             .chain(part.filter(|_| !by_part))
             .chain(suffix)
             .chain(std::iter::once(tool_tag.as_str()))

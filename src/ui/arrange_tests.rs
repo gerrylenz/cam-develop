@@ -699,7 +699,7 @@ fn every_part_comes_from_its_own_block_with_its_own_zero() {
     let lines = crate::app::commands::block_zero_lines(&s).unwrap();
     assert!(lines.len() == 2 && lines[0].contains("G54") && lines[1].contains("G55"), "{lines:?}");
 
-    // The list of operations: the node names both zeros, each row its own.
+    // The list of operations: a node per zero, below it its operations.
     s.browser_tab = crate::app::state::BrowserTab::Setup;
     let tree = |s: &mut AppState| -> Vec<String> {
         let mut seen = Vec::new();
@@ -712,21 +712,24 @@ fn every_part_comes_from_its_own_block_with_its_own_zero() {
         seen
     };
     let seen = tree(&mut s);
-    let node = |wcs: &str| format!("{} ({})", t!("tree.wcs_node", wcs = wcs), ops.len());
-    assert!(seen.iter().any(|t| t.starts_with(&node("G54 + G55"))), "{seen:?}");
+    let node = |wcs: &str, n: usize| format!("{} ({n})", t!("tree.wcs_node", wcs = wcs));
     // As ordered now: it starts at the zero, which was moved above.
     let slots: Vec<usize> = s.cam_engine.operation_order.iter().map(|o| {
         let b = s.cam_engine.feature(s.cam_engine.operation(*o).unwrap().feature_id).unwrap().body_id;
         blocks.iter().position(|x| x.bodies.contains(&b)).unwrap()
     }).collect();
-    for (i, k) in slots.iter().enumerate() {
-        let row = seen.iter().find(|t| t.starts_with(&format!("{}. ", i + 1)) && t.contains('\n')).unwrap_or_else(|| panic!("row {i}: {seen:?}"));
-        assert!(row.contains(["\nG54 · ", "\nG55 · "][*k]), "{row}");
-    }
-    // One zero for all: named once, by the node.
+    let number = |t: &String| t.split_once(". ").filter(|_| t.contains('\n')).and_then(|x| x.0.parse::<usize>().ok());
+    let start = |k: usize| seen.iter().position(|t| t.starts_with(&node(["G54", "G55"][k], slots.iter().filter(|s| **s == k).count()))).unwrap_or_else(|| panic!("{k}: {seen:?}"));
+    let (one, two) = (start(0), start(1));
+    assert!(one < two);
+    let of = |k: usize| -> Vec<usize> { slots.iter().enumerate().filter(|x| *x.1 == k).map(|x| x.0 + 1).collect() };
+    assert_eq!(seen[one..two].iter().filter_map(number).collect::<Vec<_>>(), of(0), "{seen:?}");
+    assert_eq!(seen[two..].iter().filter_map(number).collect::<Vec<_>>(), of(1), "{seen:?}");
+    assert_eq!(seen.iter().filter(|t| t.as_str() == t!("tree.properties")).count(), 1);
+    // One zero for all: one node.
     s.cam_engine.zero_per_block = false;
     let seen = tree(&mut s);
-    assert!(seen.iter().any(|t| t.starts_with(&node("G54"))) && !seen.iter().any(|t| t.contains("\nG5")), "{seen:?}");
+    assert!(seen.iter().any(|t| t.starts_with(&node("G54", ops.len()))) && !seen.iter().any(|t| t.contains("G55 (")), "{seen:?}");
     s.cam_engine.zero_per_block = true;
 
     // More blocks than offset words: refused.
