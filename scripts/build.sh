@@ -65,4 +65,8 @@ LOCAL_DIST="${XDG_CACHE_HOME:-$HOME/.cache}/cam-develop/dist"
 mkdir -p "$LOCAL_DIST"
 cp -f "$BIN_SRC" "$LOCAL_DIST/cam-develop$EXE"
 chmod +x "$LOCAL_DIST/cam-develop$EXE"
+# The number inside this program, for the packing scripts. The counter may have
+# moved on by then: every cargo run without CAM_BUILD_NUMBER (an editor's
+# check, for example) raises it.
+printf '%s\n' "$CAM_BUILD_NUMBER" >"$LOCAL_DIST/cam-develop.build_number"
 echo "Installed: $LOCAL_DIST/cam-develop$EXE (build #$CAM_BUILD_NUMBER · $CAM_BUILD_TIME)"

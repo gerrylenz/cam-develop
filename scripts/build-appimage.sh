@@ -65,7 +65,9 @@ fi
 
 # Version as in the title bar: major.minor from Cargo.toml, build number.
 VERSION_MM="$(sed -n 's/^version = "\([0-9]*\)\.\([0-9]*\)\..*/\1.\2/p' "$ROOT/Cargo.toml" | head -1)"
-BUILD="$(tr -cd '0-9' <"$CACHE/build_number" 2>/dev/null || echo 0)"
+# Of the program just built (scripts/build.sh), not the counter.
+BUILD="$(tr -cd '0-9' <"$DIST/cam-develop.build_number")"
+[[ -n "$BUILD" ]] || { echo "Build-Nummer des Programms fehlt: $DIST/cam-develop.build_number" >&2; exit 1; }
 VERSION="$VERSION_MM.$BUILD"
 
 OCCT_INST="${OCCT_INST:-$CACHE/occt-V8_0_2}"
