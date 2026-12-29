@@ -30,6 +30,14 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "machine.clear" => "fixtures_clear",
         "tools.table" => "tool",
         "app.setup" => "settings",
+        // Formen
+        "shape.rect" => "shape_rect",
+        "shape.frame" => "shape_frame",
+        "shape.triangle" => "shape_triangle",
+        "shape.polygon" => "shape_polygon",
+        "shape.disc" => "shape_disc",
+        "shape.shaft" => "shape_shaft",
+        "shape.tube" => "shape_tube",
         // Planen
         "plan.auto" | "plan.part" | "plan.dialog" | "plasma.plan" => "plan_auto",
         "process.milling" => "strat_pocket",

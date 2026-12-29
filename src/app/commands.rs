@@ -511,6 +511,27 @@ fn repose(state: &mut AppState, ctx: &mut CommandCtx, change: Result<crate::app:
 fn r_part_arrange(s: &mut AppState, _: &mut CommandCtx) {
     s.arrange.open = true;
 }
+fn r_shape_rect(s: &mut AppState, _: &mut CommandCtx) {
+    s.shapes.open(crate::cad::shapes::ShapeKind::Rect);
+}
+fn r_shape_frame(s: &mut AppState, _: &mut CommandCtx) {
+    s.shapes.open(crate::cad::shapes::ShapeKind::Frame);
+}
+fn r_shape_triangle(s: &mut AppState, _: &mut CommandCtx) {
+    s.shapes.open(crate::cad::shapes::ShapeKind::Triangle);
+}
+fn r_shape_polygon(s: &mut AppState, _: &mut CommandCtx) {
+    s.shapes.open(crate::cad::shapes::ShapeKind::Polygon);
+}
+fn r_shape_disc(s: &mut AppState, _: &mut CommandCtx) {
+    s.shapes.open(crate::cad::shapes::ShapeKind::Disc);
+}
+fn r_shape_shaft(s: &mut AppState, _: &mut CommandCtx) {
+    s.shapes.open(crate::cad::shapes::ShapeKind::Shaft);
+}
+fn r_shape_tube(s: &mut AppState, _: &mut CommandCtx) {
+    s.shapes.open(crate::cad::shapes::ShapeKind::Tube);
+}
 fn r_part_lay_face(state: &mut AppState, ctx: &mut CommandCtx) {
     let Some(&face) = state.cam_engine.selected_face_ids.first() else { return };
     let change = crate::app::part_pose::lay_face_pose(state, face);
@@ -2980,6 +3001,14 @@ static REGISTRY: &[CommandSpec] = &[
         has_selected_op,
         r_op_deselect
     ),
+    // Formen: simple parts without a CAD file
+    cmd!("shape.rect", Stock, None, not_importing, r_shape_rect),
+    cmd!("shape.frame", Stock, None, not_importing, r_shape_frame),
+    cmd!("shape.triangle", Stock, None, not_importing, r_shape_triangle),
+    cmd!("shape.polygon", Stock, None, not_importing, r_shape_polygon),
+    cmd!("shape.disc", Stock, None, not_importing, r_shape_disc),
+    cmd!("shape.shaft", Stock, None, not_importing, r_shape_shaft),
+    cmd!("shape.tube", Stock, None, not_importing, r_shape_tube),
     // Lage des Teils
     cmd!(
         "part.lay_face",

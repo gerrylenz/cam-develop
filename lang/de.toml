@@ -1125,6 +1125,8 @@ key_stops = "[ / ]        voriger / nächster Halt"
 key_tools = ", / .        voriger / nächster T-Wechsel"
 
 [toolbar.section]
+shapes_flat = "Eckig"
+shapes_round = "Rund"
 surface = "Oberfläche"
 plasma = "Plasma"
 stock = "Rohteil"
@@ -1705,6 +1707,34 @@ short = "Zeigen"
 label = "Operation abwählen"
 short = "Schließen"
 
+[cmd."shape.rect"]
+label = "Rechteck: Platte oder Block aus Maßen, ohne CAD-Datei"
+short = "Rechteck"
+
+[cmd."shape.frame"]
+label = "Rahmen: Rechteck mit Öffnung, aus Außenmaß und Wandbreite"
+short = "Rahmen"
+
+[cmd."shape.triangle"]
+label = "Dreieck: gleichseitig, gleichschenklig oder rechtwinklig"
+short = "Dreieck"
+
+[cmd."shape.polygon"]
+label = "Vieleck: Sechskant und andere, aus Schlüsselweite"
+short = "Vieleck"
+
+[cmd."shape.disc"]
+label = "Kreis: runde Scheibe aus Durchmesser und Höhe"
+short = "Kreis"
+
+[cmd."shape.shaft"]
+label = "Runde Welle aus Durchmesser und Länge"
+short = "Welle"
+
+[cmd."shape.tube"]
+label = "Rundrohr aus Durchmesser, Wandstärke und Länge"
+short = "Rohr"
+
 [cmd."part.arrange"]
 label = "Teile anordnen (verschiedene Teile nebeneinander auf dem Tisch, in einem Durchgang)"
 short = "Anordnen"
@@ -2050,6 +2080,7 @@ larger_than_table = " — Teil {sx} × {sy} mm größer als der Tisch {tx} × {t
 
 [state.tab]
 prepare = "VORBEREITEN"
+shapes = "FORMEN"
 plan = "PLANEN"
 check = "PRÜFEN"
 simulation = "SIMULATION"
@@ -2706,6 +2737,39 @@ common_note = "Für Teile mit geraden Kanten an allen vier Seiten (Ecken dürfen
 layout = "Anordnung {cols} × {rows}, Block ca. {w} × {h} mm"
 apply = "Übernehmen und planen"
 close = "Schließen"
+
+[shapes]
+title = "Einfaches Teil erstellen"
+length_x = "Länge (X)"
+width_y = "Breite (Y)"
+height = "Höhe (Z)"
+wall = "Wandstärke"
+triangle = "Form"
+triangle_equal = "gleichseitig"
+triangle_isosceles = "gleichschenklig"
+triangle_right = "rechtwinklig"
+base = "Grundseite (X)"
+triangle_height = "Höhe des Dreiecks (Y)"
+corners = "Ecken"
+flats = "Schlüsselweite (Innenkreis Ø)"
+diameter = "Durchmesser"
+bore = "Innendurchmesser"
+length = "Länge"
+axis = "Lage"
+axis_x = "liegend X"
+axis_y = "liegend Y"
+axis_z = "stehend"
+out_of_range = "{what}: von {min} bis {max} möglich"
+corners_range = "Ecken: von {min} bis {max} möglich"
+wall_too_thick = "Wandstärke {wall} lässt keine Öffnung, höchstens {max}"
+create = "Erstellen"
+replace = "Als neues Teil"
+beside = "Neben das Teil"
+beside_tip = "Legt die Form neben das geladene Teil auf den Tisch, an einen freien Platz."
+replaces = "„Als neues Teil“ ersetzt das geladene Teil, „Neben das Teil“ behält es."
+replaces_plan = "„Als neues Teil“ ersetzt das geladene Teil, „Neben das Teil“ behält es. Bei beidem werden Plan, Bahnen, Rohteil und Aufspannungen entfernt."
+no_folder = "Kein Ordner für die STEP-Datei gefunden"
+not_written = "Die STEP-Datei der Form konnte nicht geschrieben werden"
 
 [arrange]
 move_title = "Teil verschieben"

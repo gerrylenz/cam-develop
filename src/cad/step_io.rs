@@ -28,7 +28,6 @@ pub fn read_step(path: &Path) -> Result<Shape, String> {
 }
 
 /// `Shape::write_step` under the process-wide STEP lock.
-#[cfg(test)]
 pub fn write_step(shape: &Shape, path: &Path) -> Result<(), String> {
     locked(|| shape.write_step(path).map_err(|e| e.to_string()))
 }

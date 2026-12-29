@@ -15,6 +15,8 @@ use std::time::Duration;
 pub enum RibbonTab {
     #[default]
     Vorbereiten,
+    /// Simple parts made from their sizes.
+    Formen,
     Planen,
     Pruefen,
     Simulation,
@@ -26,8 +28,9 @@ pub enum RibbonTab {
 
 impl RibbonTab {
     /// Always-visible tabs in workflow order.
-    pub const ALL: [RibbonTab; 6] = [
+    pub const ALL: [RibbonTab; 7] = [
         RibbonTab::Vorbereiten,
+        RibbonTab::Formen,
         RibbonTab::Planen,
         RibbonTab::Pruefen,
         RibbonTab::Simulation,
@@ -38,6 +41,7 @@ impl RibbonTab {
     pub fn label(self) -> &'static str {
         match self {
             RibbonTab::Vorbereiten => t!("state.tab.prepare"),
+            RibbonTab::Formen => t!("state.tab.shapes"),
             RibbonTab::Planen => t!("state.tab.plan"),
             RibbonTab::Pruefen => t!("state.tab.check"),
             RibbonTab::Simulation => t!("state.tab.simulation"),
@@ -255,6 +259,8 @@ pub struct AppState {
     pub plasma_nest: crate::ui::plasma_nest::NestWindow,
     /// The window „Teile anordnen“ (milling).
     pub arrange: crate::ui::arrange::ArrangeWindow,
+    /// Simple parts without a CAD file.
+    pub shapes: crate::ui::shape_window::ShapeWindow,
     /// The sheet of a laid out STEP being imported: its size and the corner
     /// of the plates on it [mm].
     pub pending_sheet: Option<(std::path::PathBuf, glam::DVec2, glam::DVec2)>,
@@ -380,6 +386,7 @@ impl AppState {
             plasma_copies_open: false,
             plasma_nest: Default::default(),
             arrange: Default::default(),
+            shapes: Default::default(),
             pending_sheet: None,
             sheet_kerf: None,
             plasma_replan: false,

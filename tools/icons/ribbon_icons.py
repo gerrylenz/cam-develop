@@ -985,6 +985,73 @@ view_cube('view_iso', 'Isometrisch', ('top', 'front', 'right'))
 for _k, _t in (('front', 'Vorne'), ('top', 'Oben'), ('right', 'Rechts'), ('back', 'Hinten'), ('left', 'Links'), ('bottom', 'Unten')):
     view_cube('view_' + _k, _t, (_k,))
 
+# ------------------------------------------------------ simple shapes ----
+
+
+def prism(name, title, points, hole=None, h=14):
+    """Plate of a convex outline (counter-clockwise), lit from the left."""
+    def fn(ic):
+        pr = Iso().fit([(x, y, z) for x, y in points for z in (0, h)], 54, 54)
+        def walls(pts, sign):
+            for i, (a, b) in enumerate(zip(pts, pts[1:] + pts[:1])):
+                q = [pr.p(a[0], a[1], h), pr.p(b[0], b[1], h), pr.p(b[0], b[1], 0), pr.p(a[0], a[1], 0)]
+                area = sum(q[k][0] * q[(k + 1) % 4][1] - q[(k + 1) % 4][0] * q[k][1] for k in range(4))
+                if area * sign > 1e-6:
+                    ic.stroke(poly(q), INK, OW, fill=A3 if (q[0][0] + q[1][0]) / 2 > 32 else A2)
+        top = poly([pr.p(x, y, h) for x, y in points])
+        if hole:
+            walls(hole, -1 * SIDE)
+            walls(points, SIDE)
+            cut = poly([pr.p(x, y, h) for x, y in hole])
+            ic.els.append('<path d="%s%s" fill="%s" fill-rule="evenodd"/>' % (top, cut, A1))
+            ic.stroke(cut, INK, OW)
+            ic.stroke(top, INK, OW)
+        else:
+            walls(points, SIDE)
+            ic.stroke(top, INK, OW, fill=A1)
+    add(name, flat(name, title, fn))
+
+
+# Sign of a wall seen from outside, taken from the front of a square.
+_pr = box(10, 10, 10)
+_q = [_pr.p(-5, 5, 10), _pr.p(5, 5, 10), _pr.p(5, 5, 0), _pr.p(-5, 5, 0)]
+SIDE = 1 if sum(_q[k][0] * _q[(k + 1) % 4][1] - _q[(k + 1) % 4][0] * _q[k][1] for k in range(4)) < 0 else -1
+
+
+def _square(a, b):
+    return [(-a, -b), (a, -b), (a, b), (-a, b)]
+
+
+def _round(r, n=48):
+    return [(r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+
+
+prism('shape_rect', 'Rechteck', _square(20, 14))
+prism('shape_frame', 'Rahmen', _square(20, 20), _square(12, 12), 8)
+prism('shape_triangle', 'Dreieck', [(-18, -18), (18, -4), (-8, 20)], None, 12)
+prism('shape_polygon', 'Vieleck', _round(18, 6))
+
+
+def _disc(ic):
+    from lib import cylinder
+    cylinder(ic, 32, 26, 26, 12, ACTIVE)
+
+
+def _shaft(ic):
+    from lib import cylinder
+    cylinder(ic, 32, 13, 13, 38, ACTIVE)
+
+
+def _tube(ic):
+    from lib import cylinder
+    cylinder(ic, 32, 15, 18, 34, ACTIVE)
+    ic.stroke(ell(32, 15, 11, 11 / math.sqrt(3)), INK, OW, fill=P3)
+
+
+add('shape_disc', flat('shape_disc', 'Kreis', _disc))
+add('shape_shaft', flat('shape_shaft', 'Welle', _shaft))
+add('shape_tube', flat('shape_tube', 'Rohr', _tube))
+
 # ------------------------------------------------- dark theme and output ----
 
 MAP = {}

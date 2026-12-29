@@ -735,8 +735,8 @@ speichert es beim Beenden.
   - der Werkstoff. Ein Klick darauf öffnet die Liste der Werkstoffe.
 - **Prozesskarte** links unter der Titelleiste: Sie zeigt **Fräsen** oder
   **Plasma**. Ein Klick wechselt den Prozess.
-- **Reiter** daneben: VORBEREITEN, PLANEN, PRÜFEN, SIMULATION, EXPORT und
-  ANSICHT. Jeder Reiter hat seine Kacheln. Innerhalb ihrer Gruppe kannst du
+- **Reiter** daneben: VORBEREITEN, FORMEN, PLANEN, PRÜFEN, SIMULATION,
+  EXPORT und ANSICHT. Jeder Reiter hat seine Kacheln. Innerhalb ihrer Gruppe kannst du
   sie mit gedrückter Maustaste verschieben; Esc bricht ab. Die Reihenfolge
   bleibt gespeichert. Zurücksetzen kannst du sie im Menü der Gruppe (Klick
   auf den Gruppennamen, bei Gruppen mit mehr als zwei Befehlen).

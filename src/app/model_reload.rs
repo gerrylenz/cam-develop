@@ -371,6 +371,7 @@ impl AppState {
             && self.confirm_delete_clamping.is_none()
             && self.template_dialog.is_none()
             && self.stock_dialog.is_none()
+            && !self.shapes.open
             && !self.arrange.busy()
             && !self.op_dialog_dirty()
     }

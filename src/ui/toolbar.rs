@@ -618,6 +618,12 @@ fn process_card_ui(ctx: &egui::Context, card: Rect, state: &AppState) -> Option<
     chosen.filter(|p| *p != now).map(id_of)
 }
 
+/// Simple parts from their sizes; the same on every machine.
+const SHAPE_SECTIONS: &[(&str, &[&str])] = &[
+    ("toolbar.section.shapes_flat", &["shape.rect", "shape.frame", "shape.triangle", "shape.polygon"]),
+    ("toolbar.section.shapes_round", &["shape.disc", "shape.shaft", "shape.tube"]),
+];
+
 /// The ribbon of the machine's process: milling, or the plasma set (only
 /// what plasma cutting needs).
 pub fn ribbon_layout_for(tab: RibbonTab, process: crate::cam::plasma::MachineProcess) -> &'static [(&'static str, &'static [&'static str])] {
@@ -642,6 +648,7 @@ pub fn plasma_ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static
             ("toolbar.section.plasma", &["plasma.chart"]),
             ("toolbar.section.setup", &["app.setup"]),
         ],
+        RibbonTab::Formen => SHAPE_SECTIONS,
         RibbonTab::Planen => &[
             ("toolbar.section.toolpaths", &["plan.toolpaths"]),
             ("toolbar.section.plan", &["plasma.plan", "plasma.copies", "plasma.nest"]),
@@ -697,6 +704,7 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
             ("toolbar.section.tools", &["tools.table"]),
             ("toolbar.section.setup", &["app.setup"]),
         ],
+        RibbonTab::Formen => SHAPE_SECTIONS,
         RibbonTab::Planen => &[
             ("toolbar.section.toolpaths", &["plan.toolpaths"]),
             ("toolbar.section.plan", &["plan.dialog"]),

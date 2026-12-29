@@ -199,6 +199,10 @@ anlegen.
   Bauteilbaum per Rechtsklick fest, was sie sind: Fertigteil, Rohteil,
   Spannmittel oder Hilfsgeometrie. Ein Körper ohne Rolle wird wie das
   Fertigteil geschützt; solange einer offen ist, gibt es kein NC-Programm.
+- **Einfache Teile ohne CAD-Datei** (Reiter **Formen**): Rechteck, Rahmen,
+  Dreieck, Vieleck und Kreis als Platte, dazu Welle und Rohr. Du gibst die
+  Maße ein und bekommst ein normales Teil, auch neben ein geladenes. Die
+  STEP-Datei dazu liegt im Ordner `shapes` im Datenordner der App.
 - **Datei hinzufügen** (**Projekt → Datei hinzufügen…**): Ein weiteres Teil aus
   einer STEP-Datei kommt neben das geladene auf den Tisch, an einen freien
   Platz mit Abstand. Dieselbe Datei noch einmal ergibt ein zweites Stück.

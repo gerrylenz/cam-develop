@@ -6315,3 +6315,48 @@ fn v_grooves_in_a_step_shaft_are_v_carved() {
         assert!(prog.contains("G93"));
     }
 }
+
+/// A shaft and a tube made in the tab „Formen“ are clamped in the chuck, get
+/// round stock and are turned down to their diameter; the program goes out.
+#[test]
+fn a_shaft_and_a_tube_made_from_their_sizes_turn_on_the_axis() {
+    use crate::cad::shapes::{self, BarAxis, ShapeKind, ShapeSpec};
+    use crate::cam::OperationKind as K;
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let dir = tempfile::tempdir().unwrap();
+    for (kind, axis) in [(ShapeKind::Shaft, BarAxis::X), (ShapeKind::Tube, BarAxis::Z)] {
+        let step = shapes::make(&ShapeSpec { kind, axis, length: 100.0, ..Default::default() }, dir.path()).unwrap();
+        let mut s = load_with(&step, None, |s| {
+            s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+                name: RotaryAxisName::A,
+                axis_machine: DVec3::X,
+                limits_deg: Some((-180.0, 180.0)),
+                center_wcs: None,
+                reversed: false,
+                chuck: Some(chuck),
+            });
+            s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+            s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        })
+        .unwrap();
+        s.mount_clamp_len = 12.0;
+        let mut d = NoDialogs;
+        let mut run = |c: &str, s: &mut AppState| crate::app::commands::run(c, s, &mut crate::app::commands::CommandCtx::new(&mut d, false));
+        run("part.mount_rotary", &mut s);
+        let (path, pose, _) = s.pending_reimport.take().unwrap_or_else(|| panic!("{kind:?}: not clamped: {}", s.status));
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+        s.apply_import(doc, scene, Some(pose));
+        s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+        s.stock_spec = StockSpec { form: StockForm::Round, radial: 2.0, ..Default::default() };
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        run("strat.mantle", &mut s);
+        run("plan.toolpaths", &mut s);
+        let op = s.cam_engine.operations.iter().find(|o| o.kind == K::MantleClearing).unwrap_or_else(|| panic!("{kind:?}: {}", s.status));
+        let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{kind:?}: {:?} {}", op.strategy_notes, s.status))];
+        let low = tp.points.iter().map(|p| tp.rotary.unwrap().cylindrical(p.position).2).fold(f64::INFINITY, f64::min);
+        assert!((low - 25.0).abs() < 1e-3, "{kind:?}: down to radius {low}");
+        assert!(export_program(&mut s).is_some(), "{kind:?}: export refused: {}", s.status);
+    }
+}

@@ -137,6 +137,7 @@ fn g3_tabs_in_workflow_order() {
         labels,
         [
             "VORBEREITEN",
+            "FORMEN",
             "PLANEN",
             "PRÜFEN",
             "SIMULATION",
@@ -4640,5 +4641,26 @@ fn the_surface_levels_of_a_relief() {
             assert!(f.most <= *most + 1e-3 && cut > 1.2 * short, "{f:?}");
         }
         seen.push((f.most, cut));
+    }
+}
+
+/// A part made in the tab „Formen“ is planned as one from a CAD file: stock
+/// round it, operations, and a path for each. Bars go on the rotary axis:
+/// `a_shaft_and_a_tube_made_from_their_sizes_turn_on_the_axis`.
+#[test]
+fn simple_shapes_are_planned_like_any_other_part() {
+    use crate::cad::shapes::{self, ShapeKind, ShapeSpec};
+    let dir = tempfile::tempdir().unwrap();
+    for kind in ShapeKind::ALL.into_iter().filter(|k| !k.bar()) {
+        let step = shapes::make(&ShapeSpec { kind, ..Default::default() }, dir.path()).unwrap();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+        let mut s = headless_state();
+        s.replace_model(doc, scene);
+        s.last_path = Some(step);
+        for id in ["feature.recognize", "stock.from_model", "plan.auto", "plan.toolpaths"] {
+            assert_eq!(run(&mut s, id).0, Dispatch::Ran, "{kind:?} {id}: {}", s.status);
+        }
+        let ops: Vec<_> = s.cam_engine.operations.iter().map(|o| (o.name.clone(), o.toolpath_id.is_some(), o.strategy_notes.clone())).collect();
+        assert!(!ops.is_empty() && ops.iter().all(|o| o.1), "{kind:?}: {ops:?}");
     }
 }

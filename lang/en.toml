@@ -1125,6 +1125,8 @@ key_stops = "[ / ]        previous / next stop"
 key_tools = ", / .        previous / next tool change"
 
 [toolbar.section]
+shapes_flat = "Angular"
+shapes_round = "Round"
 surface = "Surface"
 plasma = "Plasma"
 stock = "Stock"
@@ -1705,6 +1707,34 @@ short = "Show"
 label = "Deselect operation"
 short = "Close"
 
+[cmd."shape.rect"]
+label = "Rectangle: plate or block from its sizes, without a CAD file"
+short = "Rectangle"
+
+[cmd."shape.frame"]
+label = "Frame: rectangle with an opening, from outer size and wall width"
+short = "Frame"
+
+[cmd."shape.triangle"]
+label = "Triangle: equilateral, isosceles or right-angled"
+short = "Triangle"
+
+[cmd."shape.polygon"]
+label = "Polygon: hexagon and others, from the width across flats"
+short = "Polygon"
+
+[cmd."shape.disc"]
+label = "Circle: round disc from diameter and height"
+short = "Circle"
+
+[cmd."shape.shaft"]
+label = "Round shaft from diameter and length"
+short = "Shaft"
+
+[cmd."shape.tube"]
+label = "Round tube from diameter, wall thickness and length"
+short = "Tube"
+
 [cmd."part.arrange"]
 label = "Arrange parts (different parts side by side on the table, in one run)"
 short = "Arrange"
@@ -2050,6 +2080,7 @@ larger_than_table = " — part {sx} × {sy} mm is larger than the table {tx} × 
 
 [state.tab]
 prepare = "PREPARE"
+shapes = "SHAPES"
 plan = "PLAN"
 check = "CHECK"
 simulation = "SIMULATION"
@@ -2706,6 +2737,39 @@ common_note = "For parts with straight edges on all four sides (corners may be r
 layout = "Layout {cols} × {rows}, block approx. {w} × {h} mm"
 apply = "Apply and plan"
 close = "Close"
+
+[shapes]
+title = "Create a simple part"
+length_x = "Length (X)"
+width_y = "Width (Y)"
+height = "Height (Z)"
+wall = "Wall thickness"
+triangle = "Shape"
+triangle_equal = "equilateral"
+triangle_isosceles = "isosceles"
+triangle_right = "right-angled"
+base = "Base (X)"
+triangle_height = "Height of the triangle (Y)"
+corners = "Corners"
+flats = "Across flats (inner circle Ø)"
+diameter = "Diameter"
+bore = "Inner diameter"
+length = "Length"
+axis = "Position"
+axis_x = "lying X"
+axis_y = "lying Y"
+axis_z = "standing"
+out_of_range = "{what}: from {min} to {max} possible"
+corners_range = "Corners: from {min} to {max} possible"
+wall_too_thick = "Wall thickness {wall} leaves no opening, at most {max}"
+create = "Create"
+replace = "As new part"
+beside = "Beside the part"
+beside_tip = "Puts the shape beside the loaded part on the table, at a free place."
+replaces = "“As new part” replaces the loaded part, “Beside the part” keeps it."
+replaces_plan = "“As new part” replaces the loaded part, “Beside the part” keeps it. Both remove plan, toolpaths, stock and clampings."
+no_folder = "No folder found for the STEP file"
+not_written = "The STEP file of the shape could not be written"
 
 [arrange]
 move_title = "Move part"

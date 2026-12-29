@@ -187,6 +187,10 @@ be edited, excluded or added by hand in the browser.
   are with a right-click in the part tree: finished part, stock, fixture or
   reference geometry. A body without a role is protected like the finished
   part; as long as one is open, there is no NC program.
+- **Simple parts without a CAD file** (tab **Shapes**): rectangle, frame,
+  triangle, polygon and circle as a plate, plus shaft and tube. Enter the
+  sizes and get an ordinary part, also beside a loaded one. Its STEP file is
+  kept in the folder `shapes` in the app's data folder.
 - **Add file** (**Project → Add file…**): another part from a STEP file goes
   beside the loaded one on the table, to a free place at a distance. The same
   file again makes a second piece.

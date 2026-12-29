@@ -29,6 +29,7 @@ pub mod step_importer;
 pub mod step_io;
 pub mod step_threads;
 pub mod relief;
+pub mod shapes;
 pub mod stl;
 pub mod surface_query;
 pub mod tessellation;

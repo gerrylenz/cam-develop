@@ -204,6 +204,9 @@ impl CamApplication {
             if let Some(v) = eframe::get_value(storage, "ui.stock_spec") {
                 state.stock_spec = v;
             }
+            if let Some(v) = eframe::get_value(storage, "ui.shape_spec") {
+                state.shapes.spec = v;
+            }
             if let Some(v) = eframe::get_value::<bool>(storage, "ui.place_on_table_on_import") {
                 state.place_on_table_on_import = v;
             }
@@ -1930,6 +1933,7 @@ impl eframe::App for CamApplication {
             );
         }
         eframe::set_value(storage, "ui.stock_spec", &self.state.stock_spec);
+        eframe::set_value(storage, "ui.shape_spec", &self.state.shapes.spec);
         eframe::set_value(storage, "ui.outside_clearance", &self.state.cam.entry_outside_clearance);
         eframe::set_value(storage, "ui.place_on_table_on_import", &self.state.place_on_table_on_import);
         eframe::set_value(storage, "ui.mount_clamp_len", &self.state.mount_clamp_len);
@@ -2842,7 +2846,8 @@ impl CamApplication {
         crate::ui::plasma_copies::show(ctx, &mut self.state);
         let laid_out = crate::ui::plasma_nest::show(ctx, &mut self.state, self.importing);
         let arranged = crate::ui::arrange::show(ctx, &mut self.state, self.importing);
-        if let Some(path) = laid_out.or(arranged) {
+        let shape = crate::ui::shape_window::show(ctx, &mut self.state, self.importing);
+        if let Some(path) = laid_out.or(arranged).or(shape) {
             self.start_import(path);
         }
         crate::ui::stock_dialog::show(ctx, &mut self.state);

@@ -103,11 +103,13 @@ fn write_sheet(job: &WriteJob, out: &Path) -> Result<(), String> {
 pub fn run_worker_if_asked() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (flag, file, out) = match args.as_slice() {
-        [flag, file, out, ..] if ["--nest-read", "--nest-write", "--arrange-read", "--arrange-write"].contains(&flag.as_str()) => (flag, PathBuf::from(file), PathBuf::from(out)),
+        [flag, file, out, ..] if ["--nest-read", "--nest-write", "--arrange-read", "--arrange-write", "--shape-write"].contains(&flag.as_str()) => (flag, PathBuf::from(file), PathBuf::from(out)),
         _ => return,
     };
     let result = if flag.starts_with("--arrange") {
         crate::cad::arrange::worker(flag, &file, &out, args.get(3).map(String::as_str))
+    } else if flag == "--shape-write" {
+        crate::cad::shapes::worker(&file, &out)
     } else if flag == "--nest-read" {
         let thickness = args.get(3).and_then(|t| t.parse().ok()).unwrap_or(1.0);
         flat_plates(&file, thickness).and_then(|p| {

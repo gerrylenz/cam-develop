@@ -14,6 +14,7 @@ pub mod process_bar;
 #[cfg(test)]
 mod process_bar_tests;
 pub mod properties;
+pub mod shape_window;
 pub mod shell;
 pub mod shortcuts;
 pub mod status_bar;
