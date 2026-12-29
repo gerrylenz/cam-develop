@@ -646,6 +646,22 @@ fn a_drawing_wound_round_a_tube_is_planned_by_the_auto_plan() {
 }
 
 fn wound_round_a_tube(sample: &str, cmd: &str, kind: crate::cam::OperationKind, lines: bool) {
+    wound_round(sample, cmd, kind, lines, false);
+}
+
+/// 2026-12-29: drawn wider until its ends meet, a drawing goes round exactly
+/// once (it jumped back) and is cut all round.
+#[test]
+fn a_drawing_goes_round_once_and_its_lines_meet() {
+    wound_round("schild.svg", "strat.engrave", crate::cam::OperationKind::WrappedEngraving, true, true);
+}
+
+#[test]
+fn a_drawing_goes_round_once_and_its_areas_meet() {
+    wound_round("schild.svg", "strat.vcarve", crate::cam::OperationKind::WrappedVCarving, false, true);
+}
+
+fn wound_round(sample: &str, cmd: &str, kind: crate::cam::OperationKind, lines: bool, closed: bool) {
     use crate::cad::shapes::ShapeKind;
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
     use crate::cam::toolpath::MotionType;
@@ -700,7 +716,7 @@ fn wound_round_a_tube(sample: &str, cmd: &str, kind: crate::cam::OperationKind, 
     off = d.clone();
     off.depth = 25.0;
     assert!(s.drawing_check(&off).is_err());
-    let height = {
+    let mut height = {
         let (lo, hi) = d.template.placed_extent(&d.place).unwrap();
         hi - lo
     };
@@ -715,6 +731,28 @@ fn wound_round_a_tube(sample: &str, cmd: &str, kind: crate::cam::OperationKind, 
         assert!(((q - g.axis_dir * q.dot(g.axis_dir)).length() - r).abs() < 1e-6);
     }
     assert!((f.dimensions.primary - height.x).abs() < 1e-6 && (f.dimensions.secondary - height.y).abs() < 1e-6, "{:?} {height}", f.dimensions);
+    // Pulled wider at the middle of a side: short of it, near it, past it.
+    let turn = std::f64::consts::TAU * r;
+    if closed {
+        use crate::app::template_move::TemplateDrag;
+        let sheet = crate::cam::engrave_template::Sheet::of(&f).unwrap();
+        let frame = frame_of(&s, fid);
+        let from = DVec2::new(0.5 * (frame.0.x + frame.1.x), frame.1.y);
+        let drawn = height.y;
+        let pulled = |to: f64| TemplateDrag { id: fid, sheet, frame, handle: Some(6), from, now: from + DVec2::new(0.0, to - drawn), off: false, fits: true };
+        for (to, want) in [(turn - 3.0, turn - 3.0), (turn - 1.0, turn), (turn + 0.4, turn), (turn + 30.0, turn)] {
+            let (lo, hi) = pulled(to).frame_now();
+            assert!((hi.y - lo.y - want).abs() < 1e-9 && s.template_lies(&pulled(to)).is_ok(), "{to}: {}", hi.y - lo.y);
+        }
+        assert!(s.change_template(&pulled(turn + 0.4)), "{}", s.status);
+        let (lo, hi) = frame_of(&s, fid);
+        height.y = hi.y - lo.y;
+        assert!((height.y - turn).abs() < 1e-6, "{height}");
+        // At a corner in proportion: no more than once round, too.
+        let at = TemplateDrag { handle: Some(2), from: frame.1, now: frame.1 + (frame.1 - frame.0) * 20.0, ..pulled(turn) };
+        let (lo, hi) = at.frame_now();
+        assert!((hi.y - lo.y - turn).abs() < 1e-9);
+    }
     // Seen from above where the window showed it.
     let first = d.template.placed_at(&d.place)[0].clone();
     let near_top = first.iter().min_by(|a, b| (a.y - m.start.y).abs().total_cmp(&(b.y - m.start.y).abs())).unwrap();

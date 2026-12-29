@@ -783,6 +783,9 @@ Teilerand: Graviert wird nur, was auf dem Teil liegt. Das gilt auch an
 durchgehenden Löchern. Die Zeichnung behält ihre Größe. Verschiebst du sie,
 kommt das Abgeschnittene wieder zum Vorschein.
 
+Um ein Rohr gewickelt geht eine Zeichnung höchstens einmal herum. Kommen sich
+Anfang und Ende beim Ziehen am Rahmen nahe, rasten sie genau aufeinander ein.
+
 ### 5.3 Nützliche Tasten
 
 | Taste | Wirkung |

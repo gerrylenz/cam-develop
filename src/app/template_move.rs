@@ -24,6 +24,10 @@ const HIDDEN_MM: f64 = 0.5;
 /// No drawing gets smaller than this [mm].
 const LEAST_MM: f64 = 1.0;
 
+/// Round a mantle the beginning and the end of a drawing snap together when
+/// they come this near, as a share of the whole way round.
+const MEETS: f64 = 0.01;
+
 /// The drawing being dragged.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TemplateDrag {
@@ -72,13 +76,30 @@ impl TemplateDrag {
             } else {
                 DVec2::new(((d.x + by.x) / if d.x.abs() > 1e-9 { d.x } else { return Change::default() }).max(least(size.x)), 1.0)
             };
+            let scale = DVec2::new(scale.x, if k % 2 == 0 { self.once_round(scale.y, size.y) } else { scale.y });
             return Change { anchor, scale, by: DVec2::ZERO };
         }
         // In proportion, the corner across from it stays.
         let anchor = h[(k + 2) % 4];
         let d = h[k] - anchor;
         let scale = ((d + by).dot(d) / d.length_squared().max(1e-12)).max(least(size.max_element()));
-        Change { anchor, scale: DVec2::splat(scale), by: DVec2::ZERO }
+        Change { anchor, scale: DVec2::splat(self.once_round(scale, size.y)), by: DVec2::ZERO }
+    }
+
+    /// `scale` of a drawing `height` high: wound round a mantle it goes round
+    /// once at most, and exactly once when its ends nearly meet (no hand
+    /// hits that, and a hair more was refused, 2026-12-29).
+    fn once_round(&self, scale: f64, height: f64) -> f64 {
+        match self.sheet {
+            Sheet::Round { radius, .. } if scale * height > (1.0 - MEETS) * std::f64::consts::TAU * radius => std::f64::consts::TAU * radius / height,
+            _ => scale,
+        }
+    }
+
+    /// Do its beginning and its end meet round the mantle?
+    fn closed(&self) -> bool {
+        let (lo, hi) = self.frame_now();
+        matches!(self.sheet, Sheet::Round { radius, .. } if hi.y - lo.y > std::f64::consts::TAU * radius - 1e-6)
     }
 
     pub fn frame_now(&self) -> (DVec2, DVec2) {
@@ -239,7 +260,8 @@ pub fn paint(painter: &egui::Painter, viewport: &Viewport, scene: &Scene, engine
         let Some((d, at)) = drag.and_then(|d| Some((d, seen(0.5 * (frame.0 + frame.1))?))) else { continue };
         let text = if d.handle.is_some() {
             let s = sheet.size(frame);
-            t!("template.view_size", w = format!("{:.1}", s.x), h = format!("{:.1}", s.y))
+            let size = t!("template.view_size", w = format!("{:.1}", s.x), h = format!("{:.1}", s.y));
+            if d.closed() { format!("{size} · {}", t!("template.view_closed")) } else { size }
         } else {
             let by = d.change().by;
             t!("template.view_moved", x = format!("{:+.1}", by.x), y = format!("{:+.1}", by.y))
