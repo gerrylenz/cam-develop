@@ -205,6 +205,7 @@ fn sizes(ui: &mut egui::Ui, s: &mut ShapeSpec) {
 pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Option<PathBuf> {
     if let Some((path, beside)) = state.shapes.poll() {
         if !beside && !importing {
+            state.pending_shape = Some((path.clone(), state.shapes.spec.stock()));
             return Some(path);
         }
         // Asked again: another part may have come in the meantime.
@@ -246,6 +247,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         if let Some(e) = bad.as_ref().or(w.error.as_ref()) {
             ui.colored_label(ui.visuals().warn_fg_color, e);
         }
+        ui.label(egui::RichText::new(if w.spec.stock().form == crate::cam::stock_spec::StockForm::Round { t!("shapes.stock_round") } else { t!("shapes.stock_rect") }).small().weak());
         if loaded {
             let note = if made { t!("shapes.replaces_plan") } else { t!("shapes.replaces") };
             ui.label(egui::RichText::new(note).small().weak());
@@ -333,6 +335,8 @@ mod tests {
         s.shapes.job = Some((rx, false));
         assert_eq!(draw(&mut s).0, Some(PathBuf::from("teil.step")));
         assert!(!s.shapes.open && draw(&mut s).0.is_none());
+        // Its raw block comes with it.
+        assert_eq!(s.pending_shape, Some((PathBuf::from("teil.step"), s.shapes.spec.stock())));
     }
 
     #[test]

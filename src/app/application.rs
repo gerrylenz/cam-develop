@@ -1852,6 +1852,7 @@ impl CamApplication {
                 }
                 if let Some(path) = self.state.last_path.clone() {
                     self.state.stock_from_sheet(&path);
+                    self.state.stock_of_shape(&path);
                 }
                 if self.state.pending_project.is_some() {
                     // Project load: part back to its place, then the stored plan.
@@ -1876,6 +1877,7 @@ impl CamApplication {
                 self.state.status = t!("app.import_failed", message = &message);
                 self.state.pending_project = None;
                 self.state.pending_restock = None;
+                self.state.pending_shape = None;
                 self.state.clamping_import_failed();
                 self.importing = false;
                 self.import_rx = None;

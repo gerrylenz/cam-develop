@@ -266,6 +266,8 @@ pub struct AppState {
     /// The sheet of a laid out STEP being imported: its size and the corner
     /// of the plates on it [mm].
     pub pending_sheet: Option<(std::path::PathBuf, glam::DVec2, glam::DVec2)>,
+    /// The simple part being imported and its raw block.
+    pub pending_shape: Option<(std::path::PathBuf, crate::cam::stock_spec::StockSpec)>,
     /// The sheet loaded from the layout with shared cuts and the kerf [mm]
     /// its parts lie apart.
     pub sheet_kerf: Option<(std::path::PathBuf, f64)>,
@@ -391,6 +393,7 @@ impl AppState {
             arrange: Default::default(),
             shapes: Default::default(),
             pending_sheet: None,
+            pending_shape: None,
             sheet_kerf: None,
             plasma_replan: false,
             history: Default::default(),
@@ -1004,6 +1007,17 @@ impl AppState {
             }
         }
         out
+    }
+
+    /// The simple part just imported gets its raw block.
+    pub fn stock_of_shape(&mut self, path: &std::path::Path) {
+        let Some((_, spec)) = self.pending_shape.take().filter(|s| s.0 == path) else { return };
+        let before = std::mem::take(&mut self.status);
+        let msg = match crate::app::commands::create_stock(self, spec) {
+            Ok(()) => std::mem::take(&mut self.status),
+            Err(e) => t!("commands.stock_error", err = e),
+        };
+        self.status = format!("{before} · {msg}");
     }
 
     /// The sheet of a laid out STEP just imported becomes its stock.

@@ -25,6 +25,7 @@ fn import(s: &mut AppState, path: &Path, pose: Option<DMat4>) {
     s.last_path = Some(path.to_path_buf());
     s.apply_import(doc, scene, pose);
     s.stock_from_sheet(path);
+    s.stock_of_shape(path);
 }
 
 /// A plate 100 × 60 × 10, and the drawing beside it.
@@ -410,4 +411,64 @@ fn rapids_run_at_the_safe_height_of_the_setup() {
     assert!((1.0 - 1e-6..32.0).contains(&small) && off < 32.0, "{small} {off}");
     assert!(made[0] > 5 && made[0] == made[1] && made[0] == made[2], "no path is lost: {made:?}");
     assert!(kinds.len() >= 4, "{kinds:?}");
+}
+
+/// A simple part comes with its raw block, as large as itself: round for a
+/// circle, a shaft and a tube (along their axis), else rectangular. It is
+/// planned as it is; on the plasma cutter the cuts are those without one.
+#[test]
+fn a_simple_part_brings_a_stock_of_its_own_size() {
+    use crate::cad::shapes::{BarAxis, ShapeKind as K};
+    use crate::cam::stock::StockShape;
+    let dir = tempfile::tempdir().unwrap();
+    let new = |spec: &ShapeSpec, process, stock: bool| {
+        let step = shapes::make(spec, dir.path()).unwrap();
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        s.cam.tool_library.machine.process = process;
+        s.cam.tool_library.machine.plasma.materials[0].thickness = 10.0;
+        s.pending_shape = stock.then(|| (step.clone(), spec.stock()));
+        import(&mut s, &step, None);
+        s
+    };
+    let d = ShapeSpec { height: 10.0, ..Default::default() };
+    let kinds = K::ALL.map(|kind| ShapeSpec { kind, ..d.clone() });
+    let lying = [BarAxis::Y, BarAxis::Z].map(|axis| ShapeSpec { kind: K::Shaft, axis, ..d.clone() });
+    // As long as it is thick.
+    let short = [BarAxis::X, BarAxis::Y].map(|axis| ShapeSpec { kind: K::Shaft, axis, length: 50.0, ..d.clone() });
+    for spec in kinds.iter().chain(&lying).chain(&short) {
+        let mut s = new(spec, MachineProcess::Milling, true);
+        let stock = s.cam.stock.clone().unwrap_or_else(|| panic!("{spec:?}: {}", s.status));
+        let p = part(&s);
+        assert!(close(stock.aabb.min, p.min) && close(stock.aabb.max, p.max), "{spec:?}: {:?} {p:?}", stock.aabb);
+        let round = matches!(spec.kind, K::Disc | K::Shaft | K::Tube);
+        assert_eq!(!matches!(stock.shape, StockShape::Aabb), round, "{spec:?}: {:?}", stock.shape);
+        if round {
+            let axis = match (spec.kind.bar(), spec.axis) {
+                (true, BarAxis::X) => DVec3::X,
+                (true, BarAxis::Y) => DVec3::Y,
+                _ => DVec3::Z,
+            };
+            assert!(stock.is_bar_along(axis), "{spec:?}: {:?}", stock.shape);
+        }
+        assert!((p.min.z - s.cam.stock_floor_z()).abs() < 1e-6 && s.pending_shape.is_none(), "{spec:?}");
+        // Turned or clamped in the chuck it is made again the same way.
+        assert_eq!(s.stock_origin, Some(crate::app::state::StockOrigin::Dialog(spec.stock())));
+        if spec.kind == K::Rect {
+            plan(&mut s);
+        }
+    }
+    for kind in [K::Rect, K::Frame, K::Disc] {
+        let cuts = |stock| {
+            let mut s = new(&ShapeSpec { kind, ..d.clone() }, MachineProcess::Plasma, stock);
+            run(&mut s, "plasma.plan");
+            run(&mut s, "plan.toolpaths");
+            s.cam.toolpaths.iter().map(|t| t.1.points.iter().map(|p| p.position).collect::<Vec<_>>()).collect::<Vec<_>>()
+        };
+        let (with, without) = (cuts(true), cuts(false));
+        assert!(!with.is_empty() && with.len() == without.len(), "{kind:?}");
+        for (a, b) in with.iter().zip(&without) {
+            assert!(a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (*p - *q).length() < 0.05), "{kind:?}: {:?} {:?}", &a[..3], &b[..3]);
+        }
+    }
 }

@@ -118,6 +118,27 @@ impl Default for ShapeSpec {
 const ROUND_POINTS: usize = 64;
 
 impl ShapeSpec {
+    /// Its raw block, without allowance: round for a circle, a shaft and a
+    /// tube, along their axis, else rectangular.
+    pub fn stock(&self) -> crate::cam::stock_spec::StockSpec {
+        use crate::cam::stock_spec::{RoundAxis, StockForm, StockSizing, StockSpec};
+        // „Automatisch“ finds the axis of a bar, and turns it with the bar when
+        // that is clamped on the rotary axis; not of one as long as it is thick.
+        let cube = (self.length - self.diameter).abs() <= 0.06 * self.length.max(self.diameter);
+        let round_axis = match self.axis {
+            _ if !self.kind.bar() => RoundAxis::Z,
+            BarAxis::X if cube => RoundAxis::X,
+            BarAxis::Y if cube => RoundAxis::Y,
+            _ => RoundAxis::Auto,
+        };
+        StockSpec {
+            form: if self.kind.round() { StockForm::Round } else { StockForm::Rect },
+            sizing: StockSizing::PartOnly,
+            round_axis,
+            ..StockSpec::default()
+        }
+    }
+
     /// Why no body can be made of these sizes.
     pub fn check(&self) -> Result<(), String> {
         use ShapeKind as K;

@@ -2108,8 +2108,11 @@ pub(crate) fn too_many_zeros(blocks: usize, offsets: &(usize, String)) -> Option
 }
 /// Rohteil-Dialog „Anlegen“: build and install; the error stays in the dialog.
 pub(crate) fn create_stock_from_spec(s: &mut AppState) -> Result<(), String> {
+    create_stock(s, s.stock_spec.clone())
+}
+/// The stock of `spec` round the model.
+pub(crate) fn create_stock(s: &mut AppState, spec: crate::cam::stock_spec::StockSpec) -> Result<(), String> {
     let bb = stock_aabb_from_model(s).ok_or(t!("commands.no_model_aabb"))?;
-    let spec = s.stock_spec.clone();
     let old = s.cam.stock.clone();
     if spec.own_zero && s.cam.wants_blocks(&s.scene, &spec) {
         if let Some(why) = too_many_zeros(s.cam.stock_groups(&s.scene)?.len(), &work_offsets(s)) {
