@@ -288,7 +288,7 @@ fn pieces_are_moved_and_turned_with_the_mouse() {
     };
     drag(&mut s, big.center(), big.center() + egui::vec2(20.0, -10.0) * per_mm);
     let p = s.arrange.pieces[0];
-    assert!((p.middle - DVec2::new(170.0, 160.0)).length() < 0.5 && s.arrange.selected == Some(0), "{p:?}");
+    assert!((p.middle - DVec2::new(170.0, 160.0)).length() < 0.5 && s.arrange.marked == [0], "{p:?}");
     let big = big.translate(egui::vec2(20.0, -10.0) * per_mm);
     drag(&mut s, big.center_top() - egui::vec2(0.0, 16.0), big.center() - egui::vec2(90.0, 1.0));
     let q = s.arrange.pieces[0];
@@ -296,12 +296,12 @@ fn pieces_are_moved_and_turned_with_the_mouse() {
     // Beside the pieces: nothing moves.
     let before = s.arrange.pieces.clone();
     drag(&mut s, big.center() + egui::vec2(0.0, 100.0) * per_mm, big.center());
-    assert_eq!((s.arrange.pieces.clone(), s.arrange.selected), (before, None));
+    assert_eq!((s.arrange.pieces.clone(), s.arrange.marked.clone()), (before, vec![]));
     assert!(s.arrange.open && s.arrange.job.is_none());
 }
 
-/// The buttons with their names: one more piece or one less, of the file in
-/// the list and of the piece picked in the view, and the automatic layout.
+/// Only what is marked goes, of whatever files; several are marked with Ctrl,
+/// a frame or from the list, and go, move and are duplicated together.
 #[test]
 fn pieces_are_duplicated_and_removed_by_named_buttons() {
     let dir = tempfile::tempdir().unwrap();
@@ -317,43 +317,103 @@ fn pieces_are_duplicated_and_removed_by_named_buttons() {
         let out = ctx.run(input, |ctx| assert!(show(ctx, s, false).is_none()));
         out.shapes.into_iter().filter_map(|c| if let egui::Shape::Text(t) = c.shape { Some((t.galley.text().to_string(), t.visual_bounding_rect())) } else { None }).collect()
     };
+    let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+    let press = |s: &mut AppState, from: egui::Pos2, to: egui::Pos2, button: egui::PointerButton, modifiers: egui::Modifiers| {
+        let b = |pos, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers };
+        let with = |s: &mut AppState, e: egui::Event| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0))), events: vec![e], modifiers, ..Default::default() };
+            let _ = ctx.run(input, |ctx| assert!(show(ctx, s, false).is_none()));
+        };
+        with(s, egui::Event::PointerMoved(from));
+        with(s, b(from, true));
+        if from != to {
+            for k in 1..=4 {
+                with(s, egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0)));
+            }
+        }
+        with(s, b(to, false));
+    };
+    const LEFT: egui::PointerButton = egui::PointerButton::Primary;
     // The `n`-th text `what` from the top, clicked.
-    let click = |s: &mut AppState, what: &str, n: usize| {
+    let click = |s: &mut AppState, what: &str, n: usize, modifiers: egui::Modifiers| {
         for _ in 0..3 {
             frame(s, vec![]);
         }
         let mut at: Vec<_> = frame(s, vec![]).into_iter().filter(|t| t.0 == what).map(|t| t.1.center()).collect();
         at.sort_by(|a, b| a.y.total_cmp(&b.y));
         let pos = *at.get(n).unwrap_or_else(|| panic!("{what} {n}: {at:?}"));
-        for e in [egui::Event::PointerMoved(pos)].into_iter().chain([true, false].map(|pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() })) {
-            frame(s, vec![e]);
-        }
+        press(s, pos, pos, LEFT, modifiers);
     };
+    // Where a point of the area is drawn: the outlines tell.
+    let outlines = |s: &mut AppState| -> Vec<egui::Rect> {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0))), ..Default::default() };
+        let out = ctx.run(input, |ctx| assert!(show(ctx, s, false).is_none()));
+        let want = s.arrange.pieces.len();
+        let all: Vec<_> = out.shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Path(p) if p.closed && p.points.len() == 4 && p.fill != egui::Color32::TRANSPARENT => Some(egui::Rect::from_points(&p.points)),
+            _ => None,
+        }).collect();
+        assert!(all.len() >= want);
+        all[all.len() - want..].to_vec()
+    };
+    let plain = egui::Modifiers::default();
     let counts = |s: &AppState| (0..s.arrange.rows.len()).map(|i| s.arrange.count(i)).collect::<Vec<_>>();
     let (more, less) = (t!("arrange.duplicate"), t!("arrange.remove"));
-    click(&mut s, more, 0);
-    assert_eq!(counts(&s), [2, 1]);
-    // The picked piece, turned: below the view.
-    s.arrange.pieces[0].angle_deg = 90.0;
-    s.arrange.pieces[0].middle = DVec2::new(200.0, 220.0);
-    s.arrange.selected = Some(0);
-    click(&mut s, more, 2);
-    assert_eq!(counts(&s), [3, 1]);
-    let new = s.arrange.pieces[s.arrange.selected.unwrap()];
-    assert!(new.angle_deg == 90.0 && new.was.is_none() && s.arrange.selected == Some(3), "{new:?}");
-    assert!(!s.arrange.in_conflict(AREA)[3], "{:?}", s.arrange.pieces);
-    let kept = s.arrange.pieces[..3].to_vec();
-    click(&mut s, less, 2);
-    assert_eq!((counts(&s), s.arrange.pieces.clone(), s.arrange.selected), (vec![3 - 1, 1], kept, None));
-    click(&mut s, t!("arrange.auto"), 0);
+    // Nothing marked: nothing to take away.
+    click(&mut s, less, 0, plain);
+    assert_eq!(counts(&s), [1, 1]);
+    // From the list one more of each file, then a layout with room.
+    click(&mut s, more, 0, plain);
+    click(&mut s, more, 1, plain);
+    assert_eq!(counts(&s), [2, 2]);
+    for (p, at) in s.arrange.pieces.iter_mut().zip([[60.0, 60.0], [330.0, 60.0], [60.0, 230.0], [330.0, 230.0]]) {
+        p.middle = DVec2::from(at);
+    }
+    s.arrange.pieces[2].angle_deg = 90.0;
+    let rows: Vec<usize> = s.arrange.pieces.iter().map(|p| p.row).collect();
+    assert_eq!(rows, [0, 1, 0, 1]);
+    let at = outlines(&mut s);
+    // One, and with Ctrl another of a different file; again takes it out.
+    press(&mut s, at[1].center(), at[1].center(), LEFT, plain);
+    press(&mut s, at[2].center(), at[2].center(), LEFT, ctrl);
+    assert_eq!(s.arrange.marked, [1, 2]);
+    press(&mut s, at[1].center(), at[1].center(), LEFT, ctrl);
+    assert_eq!(s.arrange.marked, [2]);
+    press(&mut s, at[1].center(), at[1].center(), LEFT, ctrl);
+    // Dragged by one of them both move, by the same.
+    let before = s.arrange.pieces.clone();
+    press(&mut s, at[1].center(), at[1].center() + egui::vec2(-20.0, 0.0), LEFT, plain);
+    let by: Vec<DVec2> = s.arrange.pieces.iter().zip(&before).map(|(a, b)| a.middle - b.middle).collect();
+    assert!(by[0] == DVec2::ZERO && by[3] == DVec2::ZERO && by[1].x < -5.0 && (by[1] - by[2]).length() < 1e-9, "{by:?}");
+    // One more of each, turned the same way, marked and free of the others.
+    click(&mut s, more, 2, plain);
+    assert_eq!((counts(&s), s.arrange.marked.clone()), (vec![3, 3], vec![4, 5]));
+    assert!(s.arrange.pieces[5].angle_deg == 90.0 && s.arrange.pieces[4].row == 1 && s.arrange.pieces[5].was.is_none());
+    let kept = s.arrange.pieces[..4].to_vec();
+    click(&mut s, less, 0, plain);
+    assert_eq!((s.arrange.pieces.clone(), s.arrange.marked.clone()), (kept.clone(), vec![]), "only the marked ones go");
+    // A frame round the two on the left; the menu of the right button.
+    let at = outlines(&mut s);
+    press(&mut s, at[2].union(at[0]).left_top() - egui::vec2(3.0, 3.0), at[2].union(at[0]).right_bottom() + egui::vec2(4.0, 4.0), LEFT, plain);
+    s.arrange.marked.sort();
+    let framed = s.arrange.marked.clone();
+    assert!(framed.contains(&0) && !framed.contains(&3), "{framed:?}");
+    press(&mut s, at[3].center(), at[3].center(), egui::PointerButton::Secondary, plain);
+    assert_eq!(s.arrange.marked, [3]);
+    let shown = frame(&mut s, vec![]).iter().filter(|t| t.0 == less).count();
+    assert_eq!(shown, 2, "below the view and in the menu");
+    click(&mut s, t!("arrange.auto"), 0, plain);
+    if s.arrange.job.is_none() {
+        // The first click only closed the menu.
+        click(&mut s, t!("arrange.auto"), 0, plain);
+    }
     wait(&mut s.arrange);
-    assert!(counts(&s) == [2, 1] && !s.arrange.in_conflict(AREA).contains(&true));
-    // The last piece of a file takes the file along; the list all of them.
-    s.arrange.selected = s.arrange.pieces.iter().position(|p| p.row == 1);
-    click(&mut s, less, 2);
-    assert_eq!(counts(&s), [2]);
-    click(&mut s, less, 0);
-    assert!(s.arrange.rows.is_empty() && s.arrange.pieces.is_empty() && s.arrange.open);
+    assert!(counts(&s) == [2, 2] && !s.arrange.in_conflict(AREA).contains(&true));
+    // All of a file from its name in the list; the other stays.
+    click(&mut s, "deckel.step", 0, plain);
+    assert!(s.arrange.marked.len() == 2 && s.arrange.marked.iter().all(|i| s.arrange.pieces[*i].row == 1));
+    click(&mut s, less, 0, plain);
+    assert_eq!((counts(&s), s.arrange.rows[0].name()), (vec![2], "halter.step".to_string()));
 }
 
 /// „Datei hinzufügen“ without the window: a free place beside the part, one
