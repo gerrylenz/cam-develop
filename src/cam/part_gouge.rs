@@ -852,11 +852,15 @@ impl PartGougeChecker {
     /// Visit rays with x in `row(y)` for rows y in [y_lo, y_hi], and the
     /// details between them (within `x_span`, which holds every row);
     /// `body(x, y)` gives the swept body's interval(s); the deepest overlap wins.
+    /// The body lies within `z`: a known ray without material there is not
+    /// asked for it.
+    #[allow(clippy::too_many_arguments)]
     fn scan(
         &self,
         y_lo: f64,
         y_hi: f64,
         x_span: (f64, f64),
+        z: (f64, f64),
         row: impl Fn(f64) -> Option<(f64, f64)>,
         body: impl Fn(f64, f64) -> [Option<(f64, f64)>; 2],
         segment: usize,
@@ -864,6 +868,7 @@ impl PartGougeChecker {
         let iy0 = (((y_lo - self.y0) / self.d - 0.5).ceil().max(0.0)) as usize;
         let iy1f = ((y_hi - self.y0) / self.d - 0.5).floor();
         let mut worst = None;
+        let clear = |col: Option<&Column>| col.is_some_and(|c| c.iter().all(|iv| iv[1] <= z.0 || iv[0] >= z.1));
         if !self.details.is_empty() && self.ny > 0 {
             let at = |y: f64| (((y - self.y0) / self.d).floor().max(0.0) as usize).min(self.ny - 1);
             for iy in at(y_lo)..=at(y_hi) {
@@ -871,6 +876,9 @@ impl PartGougeChecker {
                 let first = r.partition_point(|p| p.x < x_span.0);
                 for p in r[first..].iter().take_while(|p| p.x <= x_span.1) {
                     if p.y < y_lo || p.y > y_hi || !row(p.y).is_some_and(|(a, b)| p.x >= a && p.x <= b) {
+                        continue;
+                    }
+                    if clear(p.col.as_ref()) {
                         continue;
                     }
                     for iv in body(p.x, p.y).into_iter().flatten() {
@@ -897,6 +905,9 @@ impl PartGougeChecker {
             }
             let ix1 = (ix1f as usize).min(self.full.0 - 1);
             for ix in ix0..=ix1 {
+                if ix < self.nx && iy < self.ny && clear(self.rays[ix + iy * self.nx].as_ref()) {
+                    continue;
+                }
                 let (x, y) = self.ray_xy(ix, iy);
                 for iv in body(x, y).into_iter().flatten() {
                     if let Some((len, top, kind)) = self.overlap(ix, iy, iv.0, iv.1) {
@@ -982,6 +993,52 @@ impl PartGougeChecker {
         if r <= 0.0 || axis.length_squared() < 1e-12 || flute_len <= 0.0 {
             return None;
         }
+        // A long path on several threads: every segment is looked at all the
+        // same, and the hits are compared in the order of the path.
+        const AT_ONCE: usize = 64;
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1)).min(segments.len() / (2 * AT_ONCE));
+        if threads < 2 {
+            return self.sweep_run(path, segments, radius, axis, profile, flute_len, r, axial);
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let flag = crate::cam::cancel::token();
+        let mut hits: Vec<(usize, GougeHit)> = std::thread::scope(|sc| {
+            let run = || {
+                let _scope = crate::cam::cancel::scope(flag.clone());
+                let mut found = Vec::new();
+                loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let from = segments.start + k * AT_ONCE;
+                    if from >= segments.end {
+                        return found;
+                    }
+                    let part = from..(from + AT_ONCE).min(segments.end);
+                    found.extend(self.sweep_run(path, part, radius, axis, profile, flute_len, r, axial).map(|h| (k, h)));
+                }
+            };
+            let workers: Vec<_> = (0..threads).map(|_| sc.spawn(run)).collect();
+            // (A cancelled run leaves by unwinding, here too.)
+            let done: Vec<_> = workers.into_iter().map(|w| w.join()).collect();
+            done.into_iter().flat_map(|d| d.unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+        });
+        hits.sort_by_key(|h| h.0);
+        hits.into_iter().fold(None, |worst, h| deeper(worst, Some(h.1)))
+    }
+
+    /// [`Self::sweep`] of some segments, one after the other; `r` the radius
+    /// less the tolerance.
+    #[allow(clippy::too_many_arguments)]
+    fn sweep_run(
+        &self,
+        path: &Toolpath,
+        segments: std::ops::Range<usize>,
+        radius: f64,
+        axis: DVec3,
+        profile: RemovalProfile,
+        flute_len: f64,
+        r: f64,
+        axial: f64,
+    ) -> Option<GougeHit> {
         let r2 = r * r;
         let fixed_axis = axis;
         let mut worst: Option<GougeHit> = None;
@@ -1029,7 +1086,7 @@ impl PartGougeChecker {
             let hit = if vertical {
                 let rows = |y: f64| stadium_row_x(y, a, b, r);
                 let (y_lo, y_hi) = (a.y.min(b.y) - r, a.y.max(b.y) + r);
-                self.scan(y_lo, y_hi, (a.x.min(b.x) - r, a.x.max(b.x) + r), rows, |x, y| [flat_sweep_interval(x, y, a, b, r2, flute_len), None], i)
+                self.scan(y_lo, y_hi, (a.x.min(b.x) - r, a.x.max(b.x) + r), ANY_HEIGHT, rows, |x, y| [flat_sweep_interval(x, y, a, b, r2, flute_len), None], i)
             } else {
                 self.stamps(a, b, axis, radius, r, flute_len, i)
             };
@@ -1063,6 +1120,7 @@ impl PartGougeChecker {
                 tip.y - radius,
                 tip.y + radius,
                 (tip.x - radius, tip.x + radius),
+                ANY_HEIGHT,
                 |_| Some((tip.x - radius, tip.x + radius)),
                 |x, y| {
                     let d = (x - tip.x).hypot(y - tip.y);
@@ -1119,8 +1177,12 @@ impl PartGougeChecker {
                 lo.y - pad,
                 hi.y + pad,
                 (lo.x - pad, hi.x + pad),
+                (lo.z - pad, hi.z + pad),
                 |_| Some((lo.x - pad, hi.x + pad)),
                 |x, y| {
+                    if beside(x, y, tip, axis, pad) {
+                        return [None, None];
+                    }
                     let mut out: Option<(f64, f64)> = None;
                     for &(t0, t1, rr2) in &slices {
                         if let Some((z0, z1)) = cylinder_interval(x, y, tip + axis * t0, tip + axis * t1, rr2) {
@@ -1164,6 +1226,7 @@ impl PartGougeChecker {
                 lo.y - pad,
                 hi.y + pad,
                 (lo.x - pad, hi.x + pad),
+                (lo.z - pad, hi.z + pad),
                 |_| Some((lo.x - pad, hi.x + pad)),
                 |x, y| [cylinder_interval(x, y, tip, tip + far, r2), None],
                 segment,
@@ -1172,6 +1235,17 @@ impl PartGougeChecker {
         }
         worst
     }
+}
+
+/// The body's height is not told ([`PartGougeChecker::scan`]).
+const ANY_HEIGHT: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
+
+/// The vertical ray at (x, y) passes a tool of `radius` about `axis` (unit,
+/// through `tip`): further from the axis' line than that. A hair of room for
+/// rounding: in doubt it is not beside.
+fn beside(x: f64, y: f64, tip: DVec3, axis: DVec3, radius: f64) -> bool {
+    let across = axis.x.hypot(axis.y);
+    across > 1e-6 && ((x - tip.x) * axis.y - (y - tip.y) * axis.x).abs() > (radius + 1e-6) * across
 }
 
 /// Takes out of a column what is `free` between `lo` and `hi`.
@@ -1285,6 +1359,58 @@ mod tests {
                 assert!(!rows.hold(1.5, v0 + (i as f64 - 0.5) * 0.02, 1.0e3), "{k} {i}");
             }
         }
+    }
+
+    /// 2026-12-29: rays that cannot be met are left out and the segments go
+    /// to several threads: tilted cones, balls and flat tools find the same
+    /// as ray by ray, with nothing left out.
+    #[test]
+    fn a_tilted_sweep_finds_the_same_as_ray_by_ray() {
+        let c = checker(&box_tris(dvec3(0.0, 0.0, 0.0), dvec3(30.0, 20.0, 10.0)));
+        let rays = |tip: DVec3, axis: DVec3, r2: f64, len: f64| {
+            let mut worst = 0.0_f64;
+            for iy in 0..c.ny {
+                for ix in 0..c.nx {
+                    let (x, y) = c.ray_xy(ix, iy);
+                    if let Some((a, b)) = cylinder_interval(x, y, tip, tip + axis * len, r2) {
+                        worst = c.overlap(ix, iy, a, b).map_or(worst, |o| worst.max(o.0));
+                    }
+                }
+            }
+            worst
+        };
+        let mut seen = [0, 0];
+        for k in 0..60 {
+            let a = k as f64 * 0.7;
+            let axis = dvec3(0.8 * a.cos(), 0.8 * a.sin(), if k % 4 == 0 { 0.0 } else { 0.4 + 0.01 * k as f64 }).normalize();
+            let tip = dvec3(15.0 + 17.0 * (a * 1.3).cos(), 10.0 + 12.0 * (a * 0.9).sin(), 10.6 - 0.05 * k as f64);
+            let hit = c.stamps(tip, tip, axis, 2.0, 1.75, 25.0, 0).map_or(0.0, |h| h.depth);
+            let plain = rays(tip, axis, 1.75 * 1.75, 25.0);
+            assert!((hit - plain).abs() < 1e-9, "{k}: {hit} {plain}");
+            seen[usize::from(hit > 0.0)] += 1;
+            for (x, y) in [(tip.x + 1.0, tip.y - 1.0), (tip.x - 3.0, tip.y + 2.0), (15.2, 10.1)] {
+                let met = cylinder_interval(x, y, tip, tip + axis * 25.0, 4.0).is_some();
+                assert!(!(met && beside(x, y, tip, axis, 2.0)), "{k}");
+            }
+        }
+        assert!(seen[0] > 5 && seen[1] > 5, "{seen:?}");
+
+        // A long path: on threads and by itself the same hit; cancelled it stops.
+        let points: Vec<_> = (0..2000).map(|i| dvec3(-5.0 + 0.02 * i as f64, 10.0, 10.5 - if i == 1234 { 1.5 } else { 0.0 })).collect();
+        let mut path = line(points[0], points[1]);
+        let last = path.points[1].clone();
+        path.points.truncate(1);
+        path.points.extend(points[1..].iter().map(|p| ToolpathPoint { position: *p, ..last.clone() }));
+        let axis = dvec3(0.3, 0.2, 0.9).normalize();
+        for profile in [RemovalProfile::FlatEnd, RemovalProfile::BallNose] {
+            let all = c.sweep(&path, 0..1999, 2.0, axis, profile, 20.0, 0.25, 0.05);
+            assert_eq!(all, c.sweep_run(&path, 0..1999, 2.0, axis, profile, 20.0, 1.75, 0.05));
+            assert!(all.is_some_and(|h| (1233..=1234).contains(&h.segment)));
+        }
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let _scope = crate::cam::cancel::scope(Some(flag));
+        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.sweep(&path, 0..1999, 2.0, axis, RemovalProfile::FlatEnd, 20.0, 0.25, 0.05)));
+        assert!(stopped.is_err_and(|e| crate::cam::cancel::is_cancelled(e.as_ref())));
     }
 
     /// Closed box as triangles (outward winding).
