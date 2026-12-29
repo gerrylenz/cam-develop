@@ -361,7 +361,8 @@ anlegen.
   Teil. In der Draufsicht schiebst du sie mit der Maus oder gibst Lage,
   Breite, Drehung und Spiegelung ein. Daraus wird:
   - **Gravieren:** eine Gravur auf der Oberseite, entweder den gezeichneten
-    Linien nach oder als Flächen für Schrift (V-Carving, Strichmitte)
+    Linien nach oder als Flächen für Schrift (V-Carving, Strichmitte). Die
+    Tiefe änderst du später in der Operation unter **Höhen → Tiefe**.
   - **Tasche fräsen:** Taschen mit eigener Tiefe im Teil
   - **Durchbruch:** Öffnungen ganz durch das Teil, auch per Plasma
   - **Ausschneiden:** Die Zeichnung wird das Teil, das geladene Teil seine

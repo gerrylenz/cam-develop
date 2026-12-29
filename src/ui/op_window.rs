@@ -1425,12 +1425,23 @@ fn page_content(
                     rough_depth_row(ui, op);
                 } else {
                     row(ui, t!("op_window.heights.depth"), |ui| {
-                        ui.add(
+                        let engraves = matches!(
+                            op.kind,
+                            crate::cam::OperationKind::Engraving
+                                | crate::cam::OperationKind::VCarving
+                                | crate::cam::OperationKind::WrappedEngraving
+                                | crate::cam::OperationKind::WrappedVCarving
+                        );
+                        let r = ui.add(
                             egui::DragValue::new(&mut op.depth)
-                                .speed(0.1)
+                                .speed(if engraves { 0.01 } else { 0.1 })
+                                .max_decimals(if engraves { 2 } else { 3 })
                                 .range(0.0..=500.0)
                                 .unit(" mm"),
                         );
+                        if engraves {
+                            r.on_hover_text(t!("op_window.heights.engrave_hint"));
+                        }
                     });
                     if op.kind == crate::cam::OperationKind::CenterDrilling {
                         info(ui, t!("op_window.heights.depth"), t!("op_window.heights.center_auto"));

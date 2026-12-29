@@ -317,7 +317,9 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
     let width = if job.feature.secondary > 1e-6 { job.feature.secondary } else { 1.0 };
     let mut cut_any = false;
     let mut deepest: f64 = 0.0;
-    for ch in super::engraving::on_a_short_way(characters(&rings), None) {
+    // Where the tool was last; first the work zero.
+    let mut last = super::engraving::work_zero(job, b);
+    for ch in super::engraving::on_a_short_way(characters(&rings), last, None) {
         let layers = plan_layers(&ch, cone, max_depth, sd, Some(so), width, above);
         for layer in &layers {
             let z = z_s - layer.depth;
@@ -328,7 +330,8 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
             for ring in &layer.rings {
                 // Start at the vertex nearest to where the tool is.
                 let mut ring = ring.clone();
-                if let Some(a) = at {
+                if ring.len() > 2 {
+                    let a = at.unwrap_or(last);
                     ring.pop();
                     let i = (0..ring.len())
                         .min_by(|&i, &j| {
@@ -375,7 +378,7 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
                 .iter()
                 .map(|p| p.iter().map(|&(q, d)| (q, z_s - d)).collect())
                 .collect();
-            let mut cur = at.unwrap_or((0.0, 0.0));
+            let mut cur = at.unwrap_or(last);
             while !pieces.is_empty() {
                 let (i, rev) = pieces
                     .iter()
@@ -403,6 +406,7 @@ pub(crate) fn vcarve(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<(), T
                 cur = end;
                 cut_any = true;
             }
+            last = cur;
         }
     }
     if !cut_any {

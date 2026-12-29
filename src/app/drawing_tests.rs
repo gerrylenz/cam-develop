@@ -463,12 +463,159 @@ fn a_simple_part_brings_a_stock_of_its_own_size() {
             let mut s = new(&ShapeSpec { kind, ..d.clone() }, MachineProcess::Plasma, stock);
             run(&mut s, "plasma.plan");
             run(&mut s, "plan.toolpaths");
-            s.cam.toolpaths.iter().map(|t| t.1.points.iter().map(|p| p.position).collect::<Vec<_>>()).collect::<Vec<_>>()
+            // In the order of the plan (the paths themselves have none).
+            let paths = s.cam_engine.operations.iter().filter_map(|o| s.cam.toolpaths.get(&o.toolpath_id?));
+            paths.map(|t| t.points.iter().map(|p| p.position).collect::<Vec<_>>()).collect::<Vec<_>>()
         };
         let (with, without) = (cuts(true), cuts(false));
         assert!(!with.is_empty() && with.len() == without.len(), "{kind:?}");
         for (a, b) in with.iter().zip(&without) {
             assert!(a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (*p - *q).length() < 0.05), "{kind:?}: {:?} {:?}", &a[..3], &b[..3]);
         }
+    }
+}
+
+/// 2026-12-29: lettering starts at the end nearest to the work zero and goes
+/// through letter by letter, not from its middle: V-carved, engraved as areas
+/// and along the lines drawn.
+#[test]
+fn an_engraving_starts_near_the_work_zero() {
+    use crate::cam::toolpath::MotionType;
+    use crate::cam::OperationKind as K;
+    let dir = tempfile::tempdir().unwrap();
+    let svg = dir.path().join("reihe.svg");
+    // Six strokes 1.5 × 8 side by side, 10 mm apart.
+    let bars: String = (0..6).map(|i| format!("M{x} 0 h1.5 v8 h-1.5 Z ", x = 10 * i)).collect();
+    std::fs::write(&svg, format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="51.5mm" height="8mm" viewBox="0 0 51.5 8"><path d="{bars}"/></svg>"#)).unwrap();
+    let step = shapes::make(&ShapeSpec { height: 5.0, ..Default::default() }, dir.path()).unwrap();
+    for (cmd, kind, lines) in [("strat.vcarve", K::VCarving, false), ("strat.engrave", K::Engraving, false), ("strat.engrave", K::Engraving, true)] {
+        for right in [false, true] {
+            let mut s = AppState::new();
+            s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+            add_v_cutter(&mut s);
+            import(&mut s, &step, None);
+            commands::create_stock_from_spec(&mut s).unwrap();
+            let bb = part(&s);
+            let zero = if right { bb.max } else { DVec3::new(bb.min.x, bb.min.y, bb.max.z) };
+            s.cam.set_wcs_origin_everywhere(&mut s.cam_engine, zero);
+            s.open_drawing(&svg, DrawingUse::Engrave).unwrap();
+            let d = s.template_dialog.take().unwrap();
+            let fid = s.engrave_drawing(&d.name, &d.template, &d.place, 0.2, lines).unwrap();
+            run(&mut s, cmd);
+            run(&mut s, "plan.toolpaths");
+            let op = s.cam_engine.operations.iter().find(|o| o.feature_id == fid && o.kind == kind).unwrap_or_else(|| panic!("{cmd}: {}", s.status)).clone();
+            let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{cmd}: {:?} {}", op.strategy_notes, s.status))];
+            let left = d.place.center.x - 0.5 * d.place.width;
+            let mut seen: Vec<usize> = Vec::new();
+            for p in tp.points.iter().filter(|p| p.motion == MotionType::Feed) {
+                let i = ((p.position.x - left) / 10.0).round() as usize;
+                if seen.last() != Some(&i) {
+                    seen.push(i);
+                }
+            }
+            let mut want: Vec<usize> = (0..6).collect();
+            if right {
+                want.reverse();
+            }
+            assert_eq!(seen, want, "{cmd} lines {lines} right {right}");
+            // At the near end of the stroke, not in its middle.
+            let first = tp.points[0].position;
+            assert!((first.y - d.place.center.y) * (zero.y - d.place.center.y) > 0.0, "{cmd} lines {lines} right {right}: {first:?}");
+        }
+    }
+}
+
+/// Ø4, 90°, as in a usual tool table.
+fn add_v_cutter(s: &mut AppState) {
+    let lib = &mut s.cam.tool_library;
+    let mut point = lib.tools.iter().find(|t| t.kind == crate::cam::tool::ToolKind::EndMill).unwrap().clone();
+    point.number = 81;
+    point.kind = crate::cam::tool::ToolKind::ChamferMill;
+    point.diameter = 4.0;
+    point.tip_angle_deg = 90.0;
+    point.tip_diameter = 0.0;
+    point.corner_radius = 0.0;
+    point.flute_length = 6.0;
+    point.overall_length = 50.0;
+    lib.tools.push(point);
+}
+
+/// 2026-12-29: a drawing laid on 0.1 mm deep is engraved as deep as the
+/// operation says afterwards, deeper or shallower; 0 is the drawing's depth.
+#[test]
+fn the_depth_of_the_operation_counts_for_a_drawing() {
+    use crate::cam::toolpath::MotionType;
+    use crate::cam::OperationKind as K;
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/vorlagen/schild.svg");
+    let dir = tempfile::tempdir().unwrap();
+    let step = shapes::make(&ShapeSpec { height: 5.0, ..Default::default() }, dir.path()).unwrap();
+    for (cmd, kind, lines) in [("strat.vcarve", K::VCarving, false), ("strat.engrave", K::Engraving, false), ("strat.engrave", K::Engraving, true)] {
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        add_v_cutter(&mut s);
+        import(&mut s, &step, None);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        s.open_drawing(&sample, DrawingUse::Engrave).unwrap();
+        let d = s.template_dialog.take().unwrap();
+        let fid = s.engrave_drawing(&d.name, &d.template, &d.place, 0.1, lines).unwrap();
+        run(&mut s, cmd);
+        let top = part(&s).max.z;
+        // Along the lines nearly down to the table (at 5.0 mm the tool touches it).
+        let far = if lines { 4.9 } else { 0.6 };
+        for (wanted, deep) in [(0.1, 0.1), (0.3, 0.3), (0.05, 0.05), (0.0, 0.1), (far, far)] {
+            let i = s.cam_engine.operations.iter().position(|o| o.feature_id == fid && o.kind == kind).unwrap_or_else(|| panic!("{cmd}: {}", s.status));
+            s.cam_engine.operations[i].depth = wanted;
+            run(&mut s, "plan.toolpaths");
+            let op = s.cam_engine.operations[i].clone();
+            let what = format!("{cmd} lines {lines} {wanted}: {:?} {}", op.strategy_notes, s.status);
+            let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{what}"))];
+            let low = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position.z - top).fold(0.0, f64::min);
+            assert!((low + deep).abs() < 1e-3, "{low} {what}");
+            s.cam.active_toolpath = op.toolpath_id;
+            let rep = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
+            assert!(rep.hits.is_empty(), "{what}: {}", rep.summary());
+        }
+        // Only the stock (5 mm) sets a limit.
+        let i = s.cam_engine.operations.iter().position(|o| o.feature_id == fid && o.kind == kind).unwrap();
+        s.cam_engine.operations[i].depth = 5.5;
+        run(&mut s, "plan.toolpaths");
+        let op = &s.cam_engine.operations[i];
+        assert!(op.toolpath_id.is_none(), "{cmd} {lines}");
+        assert!(op.strategy_notes.iter().any(|n| n.contains("5.00 mm")), "{:?} {}", op.strategy_notes, s.status);
+        // Less again: nothing of the refusal stays.
+        s.cam_engine.operations[i].depth = 0.3;
+        run(&mut s, "plan.toolpaths");
+        assert!(s.cam_engine.operations[i].toolpath_id.is_some(), "{cmd} {lines}: {}", s.status);
+    }
+}
+
+/// The same for an engraving of the CAD model (0.8 mm deep): its depth is
+/// only where the operation starts from.
+#[test]
+fn the_depth_of_the_operation_counts_for_the_model() {
+    use crate::cam::toolpath::MotionType;
+    let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/engraved_cylinder.step");
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    let lib = &mut s.cam.tool_library;
+    let mut fine = lib.tools.iter().find(|t| t.kind == crate::cam::tool::ToolKind::EndMill).unwrap().clone();
+    fine.number = 82;
+    fine.diameter = 1.0;
+    fine.flute_length = 4.0;
+    lib.tools.push(fine);
+    import(&mut s, &step, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let f = s.cam_engine.features.iter().find(|f| f.kind == crate::cam::FeatureKind::Engraving && f.orientation.z > 0.9).unwrap().clone();
+    s.cam_engine.select_feature_only(f.id);
+    run(&mut s, "strat.engrave");
+    let floor = f.bounds.unwrap().min.z;
+    for wanted in [f.dimensions.depth, 0.4, 2.0] {
+        let i = s.cam_engine.operations.iter().position(|o| o.feature_id == f.id).unwrap_or_else(|| panic!("{}", s.status));
+        s.cam_engine.operations[i].depth = wanted;
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operations[i].clone();
+        let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{wanted}: {:?} {}", op.strategy_notes, s.status))];
+        let low = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position.z).fold(f64::INFINITY, f64::min);
+        assert!((low - floor - f.dimensions.depth + wanted).abs() < 0.02, "{wanted}: {low}, floor {floor}");
     }
 }

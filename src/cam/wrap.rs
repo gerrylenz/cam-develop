@@ -387,7 +387,7 @@ fn letters(rings: Vec<Vec<P>>, full_round: bool, r: f64, endless: bool) -> Vec<V
     if chars.len() < 2 {
         return vec![rings];
     }
-    on_a_short_way(chars, endless.then_some(r * std::f64::consts::TAU))
+    on_a_short_way(chars, (0.0, 0.0), endless.then_some(r * std::f64::consts::TAU))
         .into_iter()
         .map(|c| c.into_iter().map(|g| g.into_iter().map(|p| (p.0, p.1 / r)).collect()).collect())
         .collect()
@@ -764,7 +764,7 @@ pub(crate) fn wrap_point_toolpath(
     let mut e = Emit { w, cut, out: Vec::new(), at: None };
     let mut deepest: f64 = 0.0;
     let lap = cut.phi_window.is_none().then_some(outer * tau);
-    for ch in on_a_short_way(characters(&outline), lap) {
+    for ch in on_a_short_way(characters(&outline), (0.0, 0.0), lap) {
         let (lo, hi) = ch[0].iter().fold(((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY)), |a, p| {
             ((a.0.0.min(p.0), a.0.1.min(p.1)), (a.1.0.max(p.0), a.1.1.max(p.1)))
         });
@@ -926,15 +926,20 @@ pub fn wrap_line_toolpath(
         for k in 1..=n {
             let at = |k: usize| if k == n { floor } else { top - k as f64 * (top - floor) / n as f64 };
             let rho = at(k);
-            let outline = layer_outline(&rings, geom.full_round, rho, lap, Some(start));
+            // Deeper than the model the groove stays as at the model's floor.
+            let plan = rho.max(geom.floor_radius);
+            let outline = layer_outline(&rings, geom.full_round, plan, lap, Some(start));
             let mut chains: Vec<Vec<P>> = characters(&outline).iter().flat_map(|ch| plain_centre_lines(ch, line, mean_width(ch))).collect();
             if geom.full_round {
-                let (v0, v1) = (rho * start, rho * (start + std::f64::consts::TAU));
+                let (v0, v1) = (plan * start, plan * (start + std::f64::consts::TAU));
                 chains = chains
                     .iter()
                     .flat_map(|c| within_turn(&c.iter().map(|p| (*p, 0.0)).collect::<Vec<_>>(), v0, v1))
                     .map(|c| c.into_iter().map(|p| p.0).collect())
                     .collect();
+            }
+            if rho < plan {
+                chains.iter_mut().flatten().for_each(|p| p.1 *= rho / plan);
             }
             chains.retain(|c| c.len() >= 2 && length(c) > 0.05);
             if chains.is_empty() {

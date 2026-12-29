@@ -588,6 +588,7 @@ finish_note = "Geschruppt wird bis auf Endmaß in gleichen Lagen ≤ Zustellung 
 title = "Höhen"
 clearance = "Sicherheitsabstand"
 depth = "Tiefe"
+engrave_hint = "So tief wird graviert, höchstens so tief wie das Rohteil dick ist, rund um einen Stab bis kurz vor die Mitte. 0 = Tiefe der Zeichnung oder des Modells. Beim V-Carving bleiben schmale Striche flacher."
 top_auto = "aus Restmaterial (automatisch)"
 center_auto = "0 = so tief, bis der Kegel so breit ist wie die Bohrung (höchstens der Ø des Zentrierbohrers)"
 
@@ -3712,6 +3713,7 @@ vcarve_note = "V-Carving abgewickelt: Tiefe folgt der Breite (bis {depth} mm) im
 engrave_note = "Gravieren abgewickelt: Mittellinie im Mantel Ø{d}, bis {depth} mm tief; schmale Stellen flacher oder ausgelassen, Drehachse dreht simultan"
 engrave_stock = "Über dem Mantel stehen noch {over} mm Rohmaterial, und Gravieren fräst nur eine Rille hinein: vorher Mantel abtragen"
 engrave_limits = "Gravieren abgewickelt nur {depth} mm tief statt {want} mm: tiefer wäre der Kegel breiter als das Werkzeug"
+engrave_middle = "Gravur {depth} mm tief: das reicht bis zur Mitte des Stabs, mit diesem Werkzeug gehen weniger als {most} mm"
 holder_tight = "Halter von {tool} kommt Futter, Backen oder stehendem Rohmaterial zu nahe, kein passendes Werkzeug mit mehr Auskragung in der Tabelle — der Export wird voraussichtlich gesperrt"
 axis_travel = "Abwickeln: die Bahn braucht {need}° Drehung, mehr als der Weg der Drehachse"
 no_axis = "Abwickeln: keine Drehachse für die Bahn (Maschine mit Drehachse und bekanntem Achsmittelpunkt nötig)"
@@ -4016,7 +4018,6 @@ ceramic = "Schneidkeramik"
 note = "Auf Wunsch mit {tool}, das nicht passt: schneidet {groove} mm breit (Modell {width} mm)"
 no_line = "{tool} passt nicht hinein, und die Mittellinie ist zu kurz für eine Bahn"
 [engraving_tool]
-line_shallower = "{tool}: höchstens {d} statt {depth} mm tief — dort ist der Kegel zu Ende"
 tool_wider = "Werkzeug-Ø {d} > Strichbreite {width}"
 not_engraving_tool = "{tool} ist kein Gravierwerkzeug (Schaftfräser, Stichel oder Kegelfräser mit Winkel)"
 tip_wider = "Spitze Ø {d} > Strichbreite {width}"
@@ -4919,6 +4920,7 @@ slot = "Nut {length}×{width}×{depth}"
 through_opening = "Durchbruch {length}×{width}×{depth} F{face}"
 
 [validation]
+engraving_through = "Gravur {depth} mm tief, das Rohteil ist aber nur {thick} mm dick"
 inside_outer_contour = "[innerhalb Außenkontur]"
 inner_contour = "Innenkontur {n} ({class})"
 unknown_height = "[Höhe unbekannt] {name}"

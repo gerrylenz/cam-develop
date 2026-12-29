@@ -39,18 +39,13 @@ pub fn plan_for(tool: &CuttingToolSpec, follow_lines: bool, width: f64, depth: f
 }
 
 /// Along a line, the tool's middle on it: the groove is as wide as the tool
-/// cuts at `depth`; a pointed tool goes at most as deep as its cone.
+/// cuts at `depth` (below its cone a pointed one is as wide as its Ø).
 fn line_plan(tool: &CuttingToolSpec, depth: f64) -> Result<EngravePlan, String> {
     let refused = || t!("engraving_tool.not_engraving_tool", tool = &tool.name);
     let kind = tool.kind.normalize(tool.corner_radius);
     if let Some((tip_r, tan)) = tool.engraving_cone() {
-        let d = if tan > 1e-9 { depth.min((0.5 * tool.diameter - tip_r) / tan) } else { depth };
-        if d < MIN_APPROX_DEPTH_MM.min(depth) - 1e-9 {
-            return Err(refused());
-        }
-        let note = (d < depth - 1e-6).then(|| t!("engraving_tool.line_shallower", tool = &tool.name, d = format!("{d:.2}"), depth = format!("{depth:.2}")));
         let kind = if kind == ToolKind::TaperMill { EngraveKind::Taper } else { EngraveKind::Point };
-        return Ok(EngravePlan { kind, depth: d, r_top: tip_r + d * tan, rings: false, note });
+        return Ok(EngravePlan { kind, depth, r_top: (tip_r + depth * tan).min(tip_r.max(0.5 * tool.diameter)), rings: false, note: None });
     }
     if !matches!(kind, ToolKind::EndMill | ToolKind::BallMill | ToolKind::BullNose) {
         return Err(refused());
@@ -220,7 +215,8 @@ pub fn wrapped_plan(tool: &CuttingToolSpec, geom: &crate::cam::feature::WrapGeom
         (true, Some(a)) => (0.5 * a).to_radians().tan(),
         (true, None) => f64::INFINITY,
     };
-    let line = r + depth * slope;
+    // Below the model's floor there is no wall any more.
+    let line = r + depth.min(geom.outer_radius - geom.floor_radius) * slope;
     if line > half + 1e-6 {
         return Err(t!("engraving_tool.tool_wider", d = format!("{:.2}", 2.0 * r), width = width));
     }

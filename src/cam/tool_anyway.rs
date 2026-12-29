@@ -59,14 +59,16 @@ pub(crate) fn radius_at(tool: &CuttingToolSpec, t: f64) -> Option<f64> {
     }
 }
 
-/// Depth of a V-Carving: the operation's, at most the model's.
+/// Depth of an engraving: the operation's, also deeper than the model's;
+/// 0: the model's.
 pub fn vcarve_wanted(op_depth: f64, model: f64) -> f64 {
-    if op_depth > 1e-6 && model > 1e-6 { op_depth.min(model) } else { op_depth.max(model) }
+    if op_depth > 1e-6 { op_depth } else { model }
 }
 
 /// Does `op` refuse `tool` for the size of `feature`? `None`: it fits, or the
 /// operation has no such question.
 pub fn refusal(op: &CamOperation, feature: &CamFeature, tool: &CuttingToolSpec) -> Option<Refusal> {
+    let feature = &*crate::cam::engrave_template::for_op(op, feature);
     let d = &feature.dimensions;
     let (long, narrow) = (d.primary.max(d.secondary), d.primary.min(d.secondary));
     let wider = |w: f64| t!("validation.tool_wider", d = format!("{:.2}", tool.diameter), w = format!("{w:.2}"));
@@ -145,6 +147,25 @@ pub struct AnywayZone {
     /// A wrapped feature: its outlines about their axis instead of `rings`,
     /// `depth` down from its mantle.
     pub wrapped: Option<crate::cam::feature::WrapGeom>,
+}
+
+/// What an engraving round a bar cuts below the model's floor, down to the
+/// depth wanted (`None`: it goes no deeper than the model).
+pub fn deeper_zone(job: &ToolpathJobSpec) -> Option<AnywayZone> {
+    let g = job.wrap.as_ref()?.geom.clone();
+    let model = g.outer_radius - g.floor_radius;
+    let depth = vcarve_wanted(job.depth, model);
+    let floor = g.outer_radius - depth;
+    if depth <= model + 1e-6 || floor <= 1e-3 {
+        return None;
+    }
+    // Nearer to the axis a cutter takes a wider angle than at the model's
+    // floor, where its groove fits the outline; a point only gets narrower.
+    let overhang = match job.tool.engraving_cone().filter(|c| c.1 > 1e-6) {
+        Some(_) => 0.0,
+        None => radius_at(&job.tool, depth).unwrap_or(0.0) * (1.0 - floor / g.floor_radius),
+    };
+    Some(AnywayZone { rings: Vec::new(), frame: crate::cam::toolpath_gen::cut_frame_for_job(job), depth, overhang, wrapped: Some(g) })
 }
 
 /// The zone of `job` (`None`: its tool fits).

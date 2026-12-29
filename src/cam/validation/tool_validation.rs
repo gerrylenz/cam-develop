@@ -17,6 +17,7 @@ pub fn check_tool(
     };
 
     let mut report = FeasibilityReport::ok();
+    let feature = &*crate::cam::engrave_template::for_op(op, feature);
     // Zentrieren reaches only its spot depth.
     let depth = if op.kind == OperationKind::CenterDrilling {
         crate::cam::center_drilling::depth_of(op, feature, tool)
@@ -75,11 +76,7 @@ pub fn check_tool(
             }
         }
         OperationKind::VCarving | OperationKind::WrappedVCarving => {
-            let want = if op.depth > 1e-6 && feature.dimensions.depth > 1e-6 {
-                op.depth.min(feature.dimensions.depth)
-            } else {
-                op.depth.max(feature.dimensions.depth)
-            };
+            let want = crate::cam::tool_anyway::vcarve_wanted(op.depth, feature.dimensions.depth);
             match crate::cam::engraving_tool::vcarve_depth(tool, want) {
                 Err(e) => report.push(FeasibilityStatus::Infeasible, e),
                 Ok(d) if d < want - 1e-6 => report.push(

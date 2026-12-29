@@ -286,6 +286,7 @@ impl ToolpathJobSpec {
         inner_void_mask: Vec<bool>,
     ) -> Option<Self> {
         let tool_id = op.tool_id?;
+        let feature = &*crate::cam::engrave_template::for_op(op, feature);
         Some(Self {
             operation_id: op.id,
             // Stufenfräsen is computed by the 3D roughing over the face.

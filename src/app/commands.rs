@@ -3848,7 +3848,7 @@ fn resolve_simultaneous_export(
     } else {
         crate::cam::wrap::check_wrapped_path(
             prep.world_toolpath(),
-            job.geom.floor_radius,
+            crate::cam::toolpath_gen::wrapped_floor(op.kind, op.depth, &job),
             job.layer_top((tool.diameter * 0.5).max(0.1)),
             job.rapid_radius(op.kind, (tool.diameter * 0.5).max(0.1)),
             stepdown,

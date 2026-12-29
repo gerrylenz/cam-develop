@@ -588,6 +588,7 @@ finish_note = "Roughing goes to final size in equal layers ≤ stepdown ap; the 
 title = "Heights"
 clearance = "Clearance"
 depth = "Depth"
+engrave_hint = "The engraving gets this deep, at most as deep as the stock is thick, round a bar nearly to its middle. 0 = depth of the drawing or the model. V-carving leaves narrow strokes shallower."
 top_auto = "from rest material (automatic)"
 center_auto = "0 = as deep as the cone needs to be as wide as the hole (at most the centre drill Ø)"
 
@@ -3712,6 +3713,7 @@ vcarve_note = "Wrapped V-carving: depth follows the width (down to {depth} mm) i
 engrave_note = "Wrapped engraving: centre line in the mantle Ø{d}, down to {depth} mm; narrow places shallower or left out, rotary axis turning simultaneously"
 engrave_stock = "{over} mm of stock still stand over the mantle, and engraving cuts only a groove into it: clear the mantle first"
 engrave_limits = "Wrapped engraving only {depth} mm deep instead of {want} mm: deeper the cone would be wider than the tool"
+engrave_middle = "Engraving {depth} mm deep: that reaches the middle of the bar, with this tool less than {most} mm is possible"
 holder_tight = "The holder of {tool} comes too close to chuck, jaws or standing stock, no suitable tool with more stickout in the table — the export will probably be refused"
 axis_travel = "Wrapping: the path needs {need}° of turn, more than the rotary axis travels"
 no_axis = "Wrapping: no rotary axis for the path (needs a machine with a rotary axis whose centre is known)"
@@ -4016,7 +4018,6 @@ ceramic = "Ceramic"
 note = "On request with {tool}, which does not fit: cuts {groove} mm wide (model {width} mm)"
 no_line = "{tool} does not fit in, and the centre line is too short for a path"
 [engraving_tool]
-line_shallower = "{tool}: at most {d} instead of {depth} mm deep — the cone ends there"
 tool_wider = "Tool Ø {d} > stroke width {width}"
 not_engraving_tool = "{tool} is no engraving tool (end mill, engraver or taper mill with an angle)"
 tip_wider = "Tip Ø {d} > stroke width {width}"
@@ -4919,6 +4920,7 @@ slot = "Slot {length}×{width}×{depth}"
 through_opening = "Through opening {length}×{width}×{depth} F{face}"
 
 [validation]
+engraving_through = "Engraving {depth} mm deep, but the stock is only {thick} mm thick"
 inside_outer_contour = "[inside outer contour]"
 inner_contour = "Inner contour {n} ({class})"
 unknown_height = "[height unknown] {name}"

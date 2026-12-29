@@ -73,8 +73,33 @@ fn wrap_error(e: WrapError) -> ToolpathGenError {
     })
 }
 
+/// Radius of the lowest cut an operation of `kind`, `depth` deep, may make on
+/// the wrapped feature `w`: its floor, for an engraving wanted deeper that.
+pub(crate) fn wrapped_floor(kind: crate::cam::operations::OperationKind, depth: f64, w: &crate::cam::wrap::WrapJob) -> f64 {
+    use crate::cam::operations::OperationKind as K;
+    let (outer, floor) = (w.geom.outer_radius, w.geom.floor_radius);
+    match kind {
+        K::WrappedEngraving | K::WrappedVCarving => floor.min(outer - crate::cam::tool_anyway::vcarve_wanted(depth, outer - floor)),
+        _ => floor,
+    }
+}
+
+/// The depth wanted of an engraving round a bar and how much of it is below
+/// the model's floor. Err: it reaches the bar's middle (`r`: how near to it
+/// the tool may come).
+fn engraving_depth(job: &ToolpathJobSpec, w: &crate::cam::wrap::WrapJob, r: f64) -> Result<(f64, f64), ToolpathGenError> {
+    let model = w.geom.outer_radius - w.geom.floor_radius;
+    let wanted = crate::cam::tool_anyway::vcarve_wanted(job.depth, model);
+    let most = w.geom.outer_radius - r;
+    if wanted > model + 1e-6 && wanted >= most - 1e-3 {
+        return Err(ToolpathGenError::InvalidContour(t!("wrap.engrave_middle", depth = format!("{wanted:.2}"), most = format!("{:.2}", most.max(0.0)))));
+    }
+    Ok((wanted, (wanted - model).max(0.0)))
+}
+
 /// V-Carving abgewickelt: the cone and depth as the flat V-Carving takes
-/// them (the feature's depth is its mantle down to the floor).
+/// them (the feature's depth is its mantle down to the floor; the
+/// operation's counts, also a deeper one).
 fn wrapped_vcarving(
     job: &ToolpathJobSpec,
     id: crate::scene::object_id::ToolpathId,
@@ -86,8 +111,7 @@ fn wrapped_vcarving(
         return Err(ToolpathGenError::InvalidContour(t!("vcarve.need_cone", tool = job.tool.name)));
     };
     let (cone, narrow) = cone_in_groove(job, w, tr, k);
-    let model = w.geom.outer_radius - w.geom.floor_radius;
-    let wanted = if job.depth > 1e-6 { job.depth.min(model) } else { model };
+    let (wanted, deeper) = engraving_depth(job, w, tr)?;
     let by_tool = ((0.5 * job.tool.diameter - tr) / k).max(0.0);
     let max_depth = wanted.min(by_tool);
     if max_depth < 1e-3 {
@@ -105,7 +129,7 @@ fn wrapped_vcarving(
     // than its raster): no cut deeper than the cone may go on the mesh.
     if job.relief.is_some() {
         let map = super::rotary_mesh::job_map(job)?;
-        keep_cone_on_mesh(&mut pts, &map, &w.axis, cone, 0.5 * job.tool.diameter, w.geom.outer_radius);
+        keep_cone_on_mesh(&mut pts, &map, &w.axis, cone, 0.5 * job.tool.diameter, w.geom.outer_radius, deeper);
     }
     let mut tp = finish(job, id, w, pts)?;
     if by_tool < wanted - 1e-6 {
@@ -142,7 +166,8 @@ fn wrapped_engraving(
 ) -> Result<Toolpath, ToolpathGenError> {
     use crate::cam::engraving_tool::{WrappedPlan, wrapped_plan};
     let g = &w.geom;
-    let want = crate::cam::tool_anyway::vcarve_wanted(job.depth, g.outer_radius - g.floor_radius);
+    let near = job.tool.engraving_cone().filter(|c| c.1 > 1e-6 && job.tool_anyway.is_none()).map_or(cut.tool_radius, |c| c.0);
+    let (want, deeper) = engraving_depth(job, w, near)?;
     let plan = match job.tool_anyway {
         Some(c) => WrappedPlan::Line { depth: c.depth, line: crate::cam::wrap::anyway_line(g, c.groove) },
         None => wrapped_plan(&job.tool, g, want).map_err(ToolpathGenError::InvalidContour)?,
@@ -154,7 +179,7 @@ fn wrapped_engraving(
             let (mut pts, deepest) = crate::cam::wrap::wrap_point_toolpath(g, &w.axis, &cut, cone, depth, None, hop).map_err(wrap_error)?;
             if job.relief.is_some() {
                 let map = super::rotary_mesh::job_map(job)?;
-                keep_cone_on_mesh(&mut pts, &map, &w.axis, cone, 0.5 * job.tool.diameter, g.outer_radius);
+                keep_cone_on_mesh(&mut pts, &map, &w.axis, cone, 0.5 * job.tool.diameter, g.outer_radius, deeper);
             }
             (pts, deepest)
         }
@@ -178,7 +203,8 @@ fn wrapped_engraving(
 /// within the map's half cell (its cells stand that much over the surface
 /// and are taken that much nearer laterally). Between two points of a feed
 /// move the same every [`ON_MESH_STEP_MM`]: points are put in where the
-/// straight move would go too deep.
+/// straight move would go too deep. `deeper`: so much below the map the
+/// engraving is wanted.
 fn keep_cone_on_mesh(
     pts: &mut Vec<crate::cam::toolpath::ToolpathPoint>,
     map: &crate::cam::rotary_mesh::RadialMap,
@@ -186,6 +212,7 @@ fn keep_cone_on_mesh(
     cone: super::vcarve::VCone,
     r: f64,
     outer: f64,
+    deeper: f64,
 ) {
     let (_, du, _, _, _) = map.cells();
     let slack = map.raised_by() + 0.5 * du / cone.k.max(1e-6);
@@ -199,7 +226,7 @@ fn keep_cone_on_mesh(
         // only the map's own raise comes off there.
         // (None on a tip as fine as a cell.)
         let flat = Some(cone.tr - 0.5 * du).filter(|f| *f > 0.0).and_then(|f| map.cone_tip(u, phi, r, cone.k, f)).map(|t| t - map.raised_by());
-        flank.into_iter().chain(flat).reduce(f64::max).map(|t| t.min(outer)).filter(|low| rho < *low)
+        flank.into_iter().chain(flat).reduce(f64::max).map(|t| t.min(outer) - deeper).filter(|low| rho < *low)
     };
     let tau = std::f64::consts::TAU;
     let mut out: Vec<crate::cam::toolpath::ToolpathPoint> = Vec::with_capacity(pts.len());
@@ -300,7 +327,7 @@ mod tests {
             ToolpathPoint::xyz(ax.point_at(15.0, g, 12.0), MotionType::Rapid),
         ];
         let before = pts.clone();
-        keep_cone_on_mesh(&mut pts, &map, &ax, super::super::vcarve::VCone { tr: 0.0, k: 1.0 }, 2.0, 10.0);
+        keep_cone_on_mesh(&mut pts, &map, &ax, super::super::vcarve::VCone { tr: 0.0, k: 1.0 }, 2.0, 10.0, 0.0);
         let rho = |p: &ToolpathPoint| ax.cylindrical(p.position).2;
         assert!(rho(&pts[0]) > 9.6 && rho(&pts[0]) < 9.75, "{}", rho(&pts[0]));
         let n = pts.len();
@@ -310,7 +337,7 @@ mod tests {
         // its way, as planned up to there.
         let at = |x: f64| ToolpathPoint::xyz(ax.point_at(x, g, 9.1), MotionType::Feed);
         let mut pts = vec![at(12.0), at(18.0)];
-        keep_cone_on_mesh(&mut pts, &map, &ax, super::super::vcarve::VCone { tr: 0.0, k: 1.0 }, 2.0, 10.0);
+        keep_cone_on_mesh(&mut pts, &map, &ax, super::super::vcarve::VCone { tr: 0.0, k: 1.0 }, 2.0, 10.0, 0.0);
         let cyl: Vec<(f64, f64, f64)> = pts.iter().map(|p| ax.cylindrical(p.position)).collect();
         assert!((cyl[0].2 - 9.1).abs() < 1e-9 && (cyl[cyl.len() - 1].2 - 9.1).abs() < 1e-9);
         assert!(cyl.iter().filter(|c| (14.2..15.8).contains(&c.0)).count() > 10, "{}", cyl.len());
@@ -333,7 +360,7 @@ mod tests {
         let g = ax.cylindrical(glam::DVec3::new(15.0, 10.0, 0.0)).1;
         for tr in [0.15, 0.25, 0.3] {
             let mut pts = vec![ToolpathPoint::xyz(ax.point_at(15.0, g, 9.1), MotionType::Feed)];
-            keep_cone_on_mesh(&mut pts, &map, &ax, super::super::vcarve::VCone { tr, k: 1.0 }, 4.0, 10.0);
+            keep_cone_on_mesh(&mut pts, &map, &ax, super::super::vcarve::VCone { tr, k: 1.0 }, 4.0, 10.0, 0.0);
             let rho = ax.cylindrical(pts[0].position).2;
             assert!(rho > 9.49 && rho < 9.56, "tip {tr}: {rho}");
         }

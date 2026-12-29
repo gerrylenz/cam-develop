@@ -47,10 +47,17 @@ pub(crate) fn characters(rings: &[Vec<P>]) -> Vec<Vec<Vec<P>>> {
         .collect()
 }
 
+/// The work zero in the cut frame: the paths start near it (the frame's own
+/// origin is the middle of the lettering).
+pub(crate) fn work_zero(job: &ToolpathJobSpec, b: &PathBuilder) -> P {
+    let w = b.frame.local(job.wcs.origin);
+    (w.x, w.y)
+}
+
 /// The characters in the order of a short way between their middles, from
-/// (0, 0) on. `turn`: length of one turn in the second coordinate (lettering
+/// `from` on. `turn`: length of one turn in the second coordinate (lettering
 /// round an axis that turns endlessly: the way across the seam counts).
-pub(crate) fn on_a_short_way(chars: Vec<Vec<Vec<P>>>, turn: Option<f64>) -> Vec<Vec<Vec<P>>> {
+pub(crate) fn on_a_short_way(chars: Vec<Vec<Vec<P>>>, from: P, turn: Option<f64>) -> Vec<Vec<Vec<P>>> {
     if chars.len() < 2 {
         return chars;
     }
@@ -70,7 +77,7 @@ pub(crate) fn on_a_short_way(chars: Vec<Vec<Vec<P>>>, turn: Option<f64>) -> Vec<
     let order = crate::cam::planning::short_tour(
         &vec![Vec::new(); chars.len()],
         0,
-        &|b| dist((0.0, 0.0), mids[b]),
+        &|b| dist(from, mids[b]),
         &|a, b| dist(mids[a], mids[b]),
     );
     let mut chars: Vec<Option<Vec<Vec<P>>>> = chars.into_iter().map(Some).collect();
@@ -500,20 +507,30 @@ fn cut_chains(job: &ToolpathJobSpec, b: &mut PathBuilder, mut chains: Vec<Vec<P>
     if chains.is_empty() {
         return Err(ToolpathGenError::InvalidGeometry);
     }
-    // Nearest next chain (either end).
+    // Nearest next chain, from the work zero on: a line by either end, a
+    // closed one by any of its corners.
+    let closed = |c: &[P]| c.len() > 3 && c.first() == c.last();
     let mut order: Vec<Vec<P>> = Vec::new();
-    let mut cur = (0.0, 0.0);
+    let mut cur = work_zero(job, b);
     while !chains.is_empty() {
-        let (i, rev) = chains
+        let away = |p: &P| (p.0 - cur.0).plane_len(p.1 - cur.1);
+        let (i, k) = chains
             .iter()
             .enumerate()
-            .flat_map(|(i, c)| [(i, false, c[0]), (i, true, *c.last().unwrap())])
-            .map(|(i, rev, p)| ((i, rev), (p.0 - cur.0).plane_len(p.1 - cur.1)))
-            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|x| x.0)
+            .flat_map(|(i, c)| {
+                let last = c.len() - 1;
+                let every = if closed(c) { 1 } else { last };
+                (0..=last).step_by(every).map(move |k| (i, k))
+            })
+            .min_by(|a, b| away(&chains[a.0][a.1]).total_cmp(&away(&chains[b.0][b.1])))
             .unwrap();
         let mut c = chains.swap_remove(i);
-        if rev {
+        if closed(&c) {
+            c.pop();
+            let n = c.len();
+            c.rotate_left(k % n);
+            c.push(c[0]);
+        } else if k > 0 {
             c.reverse();
         }
         cur = *c.last().unwrap();

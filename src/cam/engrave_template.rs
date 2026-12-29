@@ -12,11 +12,13 @@
 
 use crate::cad::dxf::{Contour, Region, Seg};
 use crate::geometry::polygon;
+use std::borrow::Cow;
 use std::path::Path;
 
 use glam::{DMat2, DVec2, DVec3};
 
 use crate::cam::feature::{CamFeature, FeatureDimensions, FeatureKind};
+use crate::cam::operations::{CamOperation, OperationKind};
 use crate::geometry::bounding_box::Aabb;
 use crate::scene::object_id::{BodyId, FaceId, FeatureId};
 
@@ -438,6 +440,53 @@ pub fn depth_text(depth: f64) -> String {
     if (depth * 10.0 - (depth * 10.0).round()).abs() < 1e-6 { format!("{depth:.1}") } else { format!("{depth:.2}") }
 }
 
+/// The engraving `f` as deep as `op` cuts it („Höhen → Tiefe“, 0: as it is),
+/// also deeper than drawn or modelled: only the stock's thickness limits it
+/// ([`through_stock`]). Anything else stays as it is.
+pub fn for_op<'a>(op: &CamOperation, f: &'a CamFeature) -> Cow<'a, CamFeature> {
+    let model = f.dimensions.depth;
+    if !engraves(op, f) || op.depth <= 1e-6 || model <= 1e-6 {
+        return Cow::Borrowed(f);
+    }
+    let depth = op.depth;
+    if (depth - model).abs() < 1e-9 {
+        return Cow::Borrowed(f);
+    }
+    let axis = f.orientation.try_normalize().unwrap_or(DVec3::Z);
+    // The outlines lie on the floor, the top stays.
+    let by = axis * (model - depth);
+    let mut f = f.clone();
+    f.dimensions.depth = depth;
+    let lines = std::iter::once(&mut f.boundary_polyline).chain(f.inner_boundary_polylines.iter_mut());
+    let (mut lo, mut hi) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
+    for p in lines.flatten() {
+        *p += by;
+        lo = lo.min(*p).min(*p + axis * depth);
+        hi = hi.max(*p).max(*p + axis * depth);
+    }
+    if f.bounds.is_some() && lo.is_finite() {
+        f.bounds = Some(Aabb { min: lo, max: hi });
+    }
+    Cow::Owned(f)
+}
+
+/// Why `op` cannot engrave `f` as deep as wanted: the stock is thinner.
+pub fn through_stock(op: &CamOperation, f: &CamFeature, stock: &Aabb) -> Option<String> {
+    if !engraves(op, f) {
+        return None;
+    }
+    let f = for_op(op, f);
+    let up = f.orientation.try_normalize().unwrap_or(DVec3::Z);
+    let along = |b: &Aabb, d: DVec3| crate::cam::validation::aabb_max_along(b, d);
+    let thick = along(f.bounds.as_ref()?, up) + along(stock, -up);
+    let depth = f.dimensions.depth;
+    (depth > thick + 1e-3).then(|| t!("validation.engraving_through", depth = format!("{depth:.2}"), thick = format!("{thick:.2}")))
+}
+
+pub fn engraves(op: &CamOperation, f: &CamFeature) -> bool {
+    f.kind == FeatureKind::Engraving && matches!(op.kind, OperationKind::Engraving | OperationKind::VCarving)
+}
+
 /// Is `f` an engraving laid on from a template (not in the model)?
 pub fn is_template(f: &CamFeature) -> bool {
     f.kind == FeatureKind::Engraving && f.stable_key.starts_with(KEY_PREFIX)
@@ -563,5 +612,23 @@ mod tests {
         }
         let turned = t.placed_extent(&Placement { width: t.size().x, center: DVec2::ZERO, angle_deg: 90.0, mirror: false }).unwrap();
         assert!((turned.1.y - turned.0.y - t.size().x).abs() < 1e-6 && (turned.0 + turned.1).length() < 1e-6);
+    }
+
+    /// The operation's depth counts, 0 is the engraving's own; the top stays.
+    #[test]
+    fn the_depth_of_the_operation() {
+        let ring = vec![DVec2::new(0.0, 0.0), DVec2::new(20.0, 0.0), DVec2::new(20.0, 2.0), DVec2::new(0.0, 2.0)];
+        let f = feature(FeatureId(1), BodyId(1), "t", "template.1", &[ring], 10.0, 0.5).unwrap();
+        let mut op = CamOperation::base(crate::scene::object_id::OperationId(1), OperationKind::Engraving, "G", FeatureId(1));
+        for (wanted, deep) in [(0.0, 0.5), (0.2, 0.2), (0.5, 0.5), (5.0, 5.0)] {
+            op.depth = wanted;
+            let g = for_op(&op, &f);
+            assert!((g.dimensions.depth - deep).abs() < 1e-12);
+            assert!(g.inner_boundary_polylines.iter().flatten().all(|p| (p.z - 10.0 + deep).abs() < 1e-12));
+            let b = g.bounds.unwrap();
+            assert!((b.min.z - 10.0 + deep).abs() < 1e-12 && (b.max.z - 10.0).abs() < 1e-12, "{b:?}");
+            // Taken once more it stays.
+            assert!(matches!(for_op(&op, &g), Cow::Borrowed(_)));
+        }
     }
 }

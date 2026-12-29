@@ -5870,6 +5870,8 @@ fn wrapped_engraving_follows_the_centre_line_with_any_tool() {
         let mut t = lib.tools.iter().find(|t| t.kind == ToolKind::EndMill).expect("end mill").clone();
         (t.number, t.name, t.kind, t.diameter) = (90, "V-Fräser 90°".into(), ToolKind::ChamferMill, 6.0);
         (t.tip_angle_deg, t.tip_diameter, t.corner_radius, t.flute_length, t.overall_length) = (90.0, 0.1, 0.0, 4.0, 40.0);
+        lib.tools.push(t.clone());
+        (t.number, t.name, t.kind, t.diameter) = (91, "Schaftfräser Ø2".into(), ToolKind::EndMill, 2.0);
         lib.tools.push(t);
         "V-Fräser 90°"
     };
@@ -5920,6 +5922,33 @@ fn wrapped_engraving_follows_the_centre_line_with_any_tool() {
                 let e = s.cam.assert_part_intact(&s.cam_engine, &s.scene, s.document.as_ref(), &off, t, w.up);
                 assert!(e.is_err(), "a groove 3 mm beside the stroke passed");
             }
+        }
+        // 2026-12-29: deeper than the model by hand counts as well, a point
+        // as deep as the stroke is wide; not down to the bar's middle, and
+        // less again is fine again.
+        let slim = s.cam.tools.values().find(|t| t.name == "Schaftfräser Ø2").unwrap().clone();
+        let v = s.cam.tools.values().find(|t| t.name == point).unwrap().id;
+        for (tool, depth, deep) in [(slim.id, 2.0, Some(2.0)), (slim.id, 14.9, None), (slim.id, 1.5, Some(1.5)), (v, 2.0, Some(if flanks { 0.95 } else { 1.45 }))] {
+            if flanks && tool == slim.id {
+                continue;
+            }
+            let op = s.cam_engine.operation_mut(o.id).unwrap();
+            (op.tool_id, op.depth, op.tool_anyway) = (Some(tool), depth, None);
+            run_commands(&mut s, &["plan.toolpaths"]);
+            let now = s.cam_engine.operation(o.id).unwrap().clone();
+            let what = format!("{flanks} {depth}: {:?} · {}", now.strategy_notes, s.status);
+            let Some(deep) = deep else {
+                assert!(now.toolpath_id.is_none(), "{what}");
+                continue;
+            };
+            let id = now.toolpath_id.unwrap_or_else(|| panic!("{what}"));
+            assert_eq!(now.strategy_notes.iter().filter(|n| n.contains("mm tief;")).count(), 1, "{what}");
+            let tp = &s.cam.toolpaths[&id];
+            let w = tp.rotary.unwrap();
+            let lowest = tp.points.iter().map(|p| w.cylindrical(p.position).2).fold(f64::INFINITY, f64::min);
+            assert!((r0 - lowest - deep).abs() < 0.1, "{:.3} deep, {what}", r0 - lowest);
+            s.select_toolpath_gui(id);
+            assert!(export_program(&mut s).is_some(), "export refused: {} · {what}", s.status);
         }
     }
 }

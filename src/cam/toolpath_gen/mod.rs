@@ -18,6 +18,7 @@ pub(crate) mod side_facing;
 pub(crate) mod vcarve;
 mod detour;
 mod wrapping;
+pub(crate) use wrapping::wrapped_floor;
 pub mod profile_turning;
 pub mod rotary_mesh;
 mod strategies;

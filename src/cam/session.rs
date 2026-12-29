@@ -2651,15 +2651,17 @@ fn part_check_for_job(
         // A tool that does not fit, wanted all the same: what it cuts at the
         // feature, no more.
         _ if job.tool_anyway.is_some() => crate::cam::tool_anyway::zone(job).map(|z| part.without_anyway_zone(&z)),
-        // Gravurvorlage: an engraving without faces is not in the model; its
-        // outline down to its floor is exempt.
-        (K::Engraving | K::VCarving, _) if job.feature.kind == crate::cam::feature::FeatureKind::Engraving && job.feature.face_ids.is_empty() => {
+        // An engraving: its outline down to the depth wanted is exempt (one
+        // laid on is not in the model, one of the model may go deeper).
+        (K::Engraving | K::VCarving, _) if job.feature.kind == crate::cam::feature::FeatureKind::Engraving => {
             // Along the lines of a drawing: only the groove itself.
             let groove = job.feature.follow_lines.then(|| {
                 crate::cam::engraving_tool::plan_for(&job.tool, true, job.feature.secondary, job.feature.depth).map_or(0.0, |p| p.r_top)
             });
             Some(part.without_engraving(&job.feature.inner_boundary_polylines, groove))
         }
+        // The same round a bar, where it goes deeper than the model.
+        (K::WrappedEngraving | K::WrappedVCarving, _) => crate::cam::tool_anyway::deeper_zone(job).map(|z| part.without_anyway_zone(&z)),
         // M72: released dogbone reliefs.
         _ => {
             let zones = crate::cam::toolpath_gen::dogbone_zones_world(job);

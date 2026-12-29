@@ -347,6 +347,10 @@ impl CamSession {
                     && !crate::i18n::starts_with_key(n, OPEN_COUNTERSINK_NOTE)
                     && !crate::i18n::starts_with_key(n, OPEN_STEP_NOTE)
                     && !crate::i18n::starts_with_key(n, BORE_FINISH_NOTE)
+                    && !crate::i18n::starts_with_key(n, "vcarve.note")
+                    && !crate::i18n::starts_with_key(n, "vcarve.tool_limits")
+                    && !crate::i18n::starts_with_key(n, "wrap.vcarve_note")
+                    && !crate::i18n::starts_with_key(n, "wrap.engrave_note")
                     && !crate::i18n::starts_with_key(n, "pocket.gui.engine")
                     && !crate::i18n::starts_with_key(n, "pocket.balance.line")
                     && !crate::i18n::starts_with_key(n, "pocket.gui.balance_unproven")
@@ -432,6 +436,16 @@ impl CamSession {
         for job in &mut jobs {
             if let Err(why) = self.extend_into_plate(job) {
                 plate_refusals.insert(job.operation_id, why);
+            }
+        }
+        // An engraving goes as deep as wanted, but not through the stock.
+        for job in &jobs {
+            let (Some(stock), Some(op)) = (self.stock.as_ref(), engine.operation(job.operation_id)) else {
+                continue;
+            };
+            let why = engine.feature(job.feature.feature_id).and_then(|f| crate::cam::engrave_template::through_stock(op, f, &stock.of_body(f.body_id).aabb));
+            if let Some(why) = why {
+                plate_refusals.entry(job.operation_id).or_insert(why);
             }
         }
         // Nothing is machined on a fixture, a reference or the raw stock.
@@ -1144,7 +1158,7 @@ impl CamSession {
                         _ if tp.is_simultaneous() => match job.wrap.as_ref() {
                             Some(w) => crate::cam::wrap::check_wrapped_path(
                                 &tp,
-                                w.geom.floor_radius,
+                                crate::cam::toolpath_gen::wrapped_floor(job.operation_kind, job.depth, w),
                                 w.layer_top(crate::cam::toolpath_gen::tool_radius(job)),
                                 w.rapid_radius(job.operation_kind, crate::cam::toolpath_gen::tool_radius(job)),
                                 crate::cam::toolpath_gen::stepdown(job),
