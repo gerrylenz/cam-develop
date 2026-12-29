@@ -11,6 +11,7 @@ use crate::cad::arrange::{self, HULL_SLACK_MM, PartAt, PartShape, hull_distance}
 use crate::cam::nest::{self, NestPart, Nesting, SheetSettings};
 use crate::i18n::units::UnitField;
 use crate::scene::object::BodyRole;
+use crate::ui::svg_icons::menu_entry;
 use eframe::egui;
 use glam::{DMat4, DQuat, DVec2};
 use std::path::PathBuf;
@@ -313,27 +314,49 @@ impl ArrangeWindow {
             self.selected = None;
         }
         while self.count(row) < n {
-            let half = {
-                let (lo, hi) = self.rows[row].bounds();
-                (hi - lo) * 0.5
-            };
-            let boxes: Vec<(DVec2, DVec2)> = self.pieces.iter().map(|p| bounds(self.hull(p).into_iter())).collect();
-            let clear = self.apart();
-            // Beside or behind a piece, or at the edge of the area.
-            let starts = |k: usize| std::iter::once(HULL_SLACK_MM).chain(boxes.iter().map(move |b| b.1[k] + clear)).collect::<Vec<f64>>();
-            let (xs, mut ys) = (starts(0), starts(1));
-            ys.sort_by(f64::total_cmp);
-            let mut free: Option<DVec2> = None;
-            for (y, x) in ys.iter().flat_map(|y| xs.iter().map(move |x| (*y, *x))) {
-                let (lo, hi) = (DVec2::new(x, y), DVec2::new(x, y) + 2.0 * half);
-                let fits = (area - hi).min_element() >= HULL_SLACK_MM && boxes.iter().all(|b| (lo - b.1).max(b.0 - hi).max_element() >= clear - 1e-9);
-                if fits && free.is_none_or(|f| (y, x) < (f.y, f.x)) {
-                    free = Some(lo);
-                }
+            let angle_deg = self.pieces.iter().rfind(|p| p.row == row).map_or(0.0, |p| p.angle_deg);
+            self.add_piece(row, angle_deg, area);
+        }
+    }
+
+    /// One more piece of `row` at a free place, or beside the area.
+    fn add_piece(&mut self, row: usize, angle_deg: f64, area: DVec2) {
+        let mut piece = Piece { row, angle_deg, middle: DVec2::ZERO, was: None };
+        let (from, to) = bounds(self.hull(&piece).into_iter());
+        let size = to - from;
+        let boxes: Vec<(DVec2, DVec2)> = self.pieces.iter().map(|p| bounds(self.hull(p).into_iter())).collect();
+        let clear = self.apart();
+        // Beside or behind a piece, or at the edge of the area.
+        let starts = |k: usize| std::iter::once(HULL_SLACK_MM).chain(boxes.iter().map(move |b| b.1[k] + clear)).collect::<Vec<f64>>();
+        let (xs, mut ys) = (starts(0), starts(1));
+        ys.sort_by(f64::total_cmp);
+        let mut free: Option<DVec2> = None;
+        for (y, x) in ys.iter().flat_map(|y| xs.iter().map(move |x| (*y, *x))) {
+            let (lo, hi) = (DVec2::new(x, y), DVec2::new(x, y) + size);
+            let fits = (area - hi).min_element() >= HULL_SLACK_MM && boxes.iter().all(|b| (lo - b.1).max(b.0 - hi).max_element() >= clear - 1e-9);
+            if fits && free.is_none_or(|f| (y, x) < (f.y, f.x)) {
+                free = Some(lo);
             }
-            let beside = boxes.iter().map(|b| b.1.x).fold(area.x, f64::max) + clear;
-            let middle = free.unwrap_or(DVec2::new(beside, 0.0)) + half;
-            self.pieces.push(Piece { row, angle_deg: 0.0, middle, was: None });
+        }
+        let beside = boxes.iter().map(|b| b.1.x).fold(area.x, f64::max) + clear;
+        piece.middle = free.unwrap_or(DVec2::new(beside, 0.0)) - from;
+        self.pieces.push(piece);
+    }
+
+    /// A second piece like this one, turned the same way; it is selected.
+    fn duplicate(&mut self, i: usize, area: DVec2) {
+        let Some(p) = self.pieces.get(i).copied() else { return };
+        self.add_piece(p.row, p.angle_deg, area);
+        self.selected = Some(self.pieces.len() - 1);
+    }
+
+    /// Takes this one piece away; the last of its file takes the file along.
+    fn remove_piece(&mut self, i: usize) {
+        let Some(p) = self.pieces.get(i).copied() else { return };
+        self.pieces.remove(i);
+        self.selected = None;
+        if self.count(p.row) == 0 {
+            self.remove_row(p.row);
         }
     }
 
@@ -611,7 +634,7 @@ impl ArrangeWindow {
                         self.drag = self.selected.map(|i| Drag::Move(self.pieces[i].middle - to_area(at)));
                     }
                 }
-            } else if resp.clicked() {
+            } else if resp.clicked() || resp.secondary_clicked() {
                 self.selected = resp.interact_pointer_pos().and_then(|at| hit(self, at));
             }
             if let (Some(d), Some(i), Some(at)) = (self.drag, self.selected, resp.interact_pointer_pos()) {
@@ -628,6 +651,17 @@ impl ArrangeWindow {
         }
         if !resp.dragged() || busy {
             self.drag = None;
+        }
+        // Right click on a piece: its menu.
+        if let Some(i) = self.selected.filter(|_| !busy) {
+            let mut act = None;
+            resp.context_menu(|ui| {
+                act = piece_buttons(ui);
+                if act.is_some() {
+                    ui.close_menu();
+                }
+            });
+            self.act(act, i, area);
         }
         let painter = ui.painter_at(rect);
         let v = ui.visuals();
@@ -657,8 +691,9 @@ impl ArrangeWindow {
         }
     }
 
-    /// Place and angle of the selected piece as numbers.
-    fn selected_fields(&mut self, ui: &mut egui::Ui) {
+    /// Place and angle of the selected piece as numbers, and what can be done
+    /// with it.
+    fn selected_fields(&mut self, ui: &mut egui::Ui, area: DVec2) {
         let Some(i) = self.selected.filter(|i| *i < self.pieces.len()) else {
             ui.label(egui::RichText::new(t!("arrange.hint")).small().weak());
             return;
@@ -682,7 +717,38 @@ impl ArrangeWindow {
                 }
             }
         });
+        let mut act = None;
+        ui.horizontal(|ui| act = piece_buttons(ui));
+        self.act(act, i, area);
     }
+
+    fn act(&mut self, act: Option<Act>, i: usize, area: DVec2) {
+        match act {
+            Some(Act::Duplicate) => self.duplicate(i, area),
+            Some(Act::Remove) => self.remove_piece(i),
+            None => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Act {
+    Duplicate,
+    Remove,
+}
+
+/// „Duplizieren“ and „Entfernen“ for one piece.
+fn piece_buttons(ui: &mut egui::Ui) -> Option<Act> {
+    let mut act = None;
+    for (icon, label, tip, a) in [
+        ("duplicate", t!("arrange.duplicate"), t!("arrange.duplicate_piece_tip"), Act::Duplicate),
+        ("delete", t!("arrange.remove"), t!("arrange.remove_piece_tip"), Act::Remove),
+    ] {
+        if ui.add(menu_entry(ui.ctx(), Some(icon), label)).on_hover_text(tip).clicked() {
+            act = Some(a);
+        }
+    }
+    act
 }
 
 /// Whole degrees, held at the quarter turns; −180 < angle ≤ 180.
@@ -743,25 +809,37 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     let mut open = true;
     let busy = w.job.is_some() || importing;
     egui::Window::new(t!("arrange.title")).id(egui::Id::new("arrange_window")).open(&mut open).collapsible(false).default_width(760.0).show(ctx, |ui| {
-        let mut remove = None;
+        let (mut remove, mut more) = (None, None);
         egui::ScrollArea::vertical().id_salt("arrange_parts").max_height(140.0).show(ui, |ui| {
-            egui::Grid::new("arrange_list").num_columns(5).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
+            egui::Grid::new("arrange_list").num_columns(6).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
+                if !w.rows.is_empty() {
+                    for head in [t!("arrange.count"), t!("arrange.part"), t!("arrange.size")] {
+                        ui.label(egui::RichText::new(head).small().weak());
+                    }
+                    ui.end_row();
+                }
                 for i in 0..w.rows.len() {
                     let mut n = w.count(i);
-                    if ui.add_enabled(!busy, egui::DragValue::new(&mut n).range(0..=99).speed(0.1)).changed() {
+                    if ui.add_enabled(!busy, egui::DragValue::new(&mut n).range(0..=99).speed(0.1)).on_hover_text(t!("arrange.count_tip")).changed() {
                         w.set_count(i, n, area);
                     }
                     let (r, (lo, hi)) = (&w.rows[i], w.rows[i].bounds());
                     ui.label(r.name()).on_hover_text(r.file.display().to_string());
                     ui.label(crate::i18n::units::shown(format!("{:.1} × {:.1} × {:.1} mm", hi.x - lo.x, hi.y - lo.y, r.part.height)));
                     ui.label(if r.part.bodies > 1 { t!("arrange.bodies", n = r.part.bodies).to_string() } else { String::new() });
-                    if ui.add_enabled(!busy, egui::Button::new("✕").small()).on_hover_text(t!("plasma.nest.remove")).clicked() {
+                    if ui.add_enabled(!busy && n < 99, menu_entry(ui.ctx(), Some("duplicate"), t!("arrange.duplicate"))).on_hover_text(t!("arrange.duplicate_tip")).clicked() {
+                        more = Some((i, n + 1));
+                    }
+                    if ui.add_enabled(!busy, menu_entry(ui.ctx(), Some("delete"), t!("arrange.remove"))).on_hover_text(t!("arrange.remove_tip")).clicked() {
                         remove = Some(i);
                     }
                     ui.end_row();
                 }
             });
         });
+        if let Some((i, n)) = more {
+            w.set_count(i, n, area);
+        }
         if let Some(i) = remove {
             w.remove_row(i);
         }
@@ -772,7 +850,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             if ui.add_enabled(!busy, egui::Button::new(t!("arrange.add"))).clicked() {
                 w.read(crate::ui::dialogs::pick_part_files(), false, ctx);
             }
-            if ui.add_enabled(!busy && !w.pieces.is_empty(), egui::Button::new(t!("arrange.auto"))).on_hover_text(t!("arrange.auto_note")).clicked() {
+            if ui.add_enabled(!busy && !w.pieces.is_empty(), menu_entry(ui.ctx(), Some("nest"), t!("arrange.auto"))).on_hover_text(t!("arrange.auto_note")).clicked() {
                 w.start_layout(area, ctx);
             }
             if w.job.is_some() {
@@ -802,7 +880,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             return;
         }
         w.top_view(ui, area, busy);
-        ui.add_enabled_ui(!busy, |ui| w.selected_fields(ui));
+        ui.add_enabled_ui(!busy, |ui| w.selected_fields(ui, area));
         let wrong = w.in_conflict(area).contains(&true);
         if wrong {
             ui.colored_label(RED, t!("arrange.conflict"));

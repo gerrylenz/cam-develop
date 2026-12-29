@@ -943,8 +943,12 @@ bleiben Rohteil und Plan erhalten.
 1. Wähle den Reiter **VORBEREITEN** und klicke in der Gruppe „Lage“ auf
    **Anordnen**.
    Die Teile auf dem Tisch stehen schon im Fenster.
-2. Mit **Teile hinzufügen…** kommen weitere STEP-Dateien dazu. Links in der
-   Liste stellst du ein, wie oft jedes Teil gefräst wird.
+2. Mit **Teile hinzufügen…** kommen weitere STEP-Dateien dazu. In der
+   Liste stellst du unter „Stück“ ein, wie oft jedes Teil gefräst wird.
+   **Duplizieren** legt ein weiteres Stück dazu, **Entfernen** nimmt das Teil
+   mit allen Stücken weg. Für ein einzelnes Stück klickst du es in der
+   Draufsicht an; dieselben Schaltflächen stehen dann darunter und im Menü
+   der rechten Maustaste.
 3. Stelle den **Mindestabstand** ein. Er muss größer sein als der Fräser, der
    zwischen den Teilen hindurch soll.
 4. Ziehe die Teile in der Draufsicht an ihren Platz. Am Punkt über dem

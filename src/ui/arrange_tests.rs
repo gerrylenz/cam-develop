@@ -300,6 +300,62 @@ fn pieces_are_moved_and_turned_with_the_mouse() {
     assert!(s.arrange.open && s.arrange.job.is_none());
 }
 
+/// The buttons with their names: one more piece or one less, of the file in
+/// the list and of the piece picked in the view, and the automatic layout.
+#[test]
+fn pieces_are_duplicated_and_removed_by_named_buttons() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    crate::ui::theme::apply(&ctx);
+    let mut s = AppState::default();
+    s.arrange.read(two_parts(dir.path()), false, &ctx);
+    wait(&mut s.arrange);
+    s.arrange.open = true;
+    s.arrange.area = Some(AREA);
+    let frame = |s: &mut AppState, events: Vec<egui::Event>| -> Vec<(String, egui::Rect)> {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0))), events, ..Default::default() };
+        let out = ctx.run(input, |ctx| assert!(show(ctx, s, false).is_none()));
+        out.shapes.into_iter().filter_map(|c| if let egui::Shape::Text(t) = c.shape { Some((t.galley.text().to_string(), t.visual_bounding_rect())) } else { None }).collect()
+    };
+    // The `n`-th text `what` from the top, clicked.
+    let click = |s: &mut AppState, what: &str, n: usize| {
+        for _ in 0..3 {
+            frame(s, vec![]);
+        }
+        let mut at: Vec<_> = frame(s, vec![]).into_iter().filter(|t| t.0 == what).map(|t| t.1.center()).collect();
+        at.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let pos = *at.get(n).unwrap_or_else(|| panic!("{what} {n}: {at:?}"));
+        for e in [egui::Event::PointerMoved(pos)].into_iter().chain([true, false].map(|pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() })) {
+            frame(s, vec![e]);
+        }
+    };
+    let counts = |s: &AppState| (0..s.arrange.rows.len()).map(|i| s.arrange.count(i)).collect::<Vec<_>>();
+    let (more, less) = (t!("arrange.duplicate"), t!("arrange.remove"));
+    click(&mut s, more, 0);
+    assert_eq!(counts(&s), [2, 1]);
+    // The picked piece, turned: below the view.
+    s.arrange.pieces[0].angle_deg = 90.0;
+    s.arrange.pieces[0].middle = DVec2::new(200.0, 220.0);
+    s.arrange.selected = Some(0);
+    click(&mut s, more, 2);
+    assert_eq!(counts(&s), [3, 1]);
+    let new = s.arrange.pieces[s.arrange.selected.unwrap()];
+    assert!(new.angle_deg == 90.0 && new.was.is_none() && s.arrange.selected == Some(3), "{new:?}");
+    assert!(!s.arrange.in_conflict(AREA)[3], "{:?}", s.arrange.pieces);
+    let kept = s.arrange.pieces[..3].to_vec();
+    click(&mut s, less, 2);
+    assert_eq!((counts(&s), s.arrange.pieces.clone(), s.arrange.selected), (vec![3 - 1, 1], kept, None));
+    click(&mut s, t!("arrange.auto"), 0);
+    wait(&mut s.arrange);
+    assert!(counts(&s) == [2, 1] && !s.arrange.in_conflict(AREA).contains(&true));
+    // The last piece of a file takes the file along; the list all of them.
+    s.arrange.selected = s.arrange.pieces.iter().position(|p| p.row == 1);
+    click(&mut s, less, 2);
+    assert_eq!(counts(&s), [2]);
+    click(&mut s, less, 0);
+    assert!(s.arrange.rows.is_empty() && s.arrange.pieces.is_empty() && s.arrange.open);
+}
+
 /// „Datei hinzufügen“ without the window: a free place beside the part, one
 /// file that is written again, roles and the side laid down kept, a second
 /// piece of the same file; a file that cannot be read changes nothing.
