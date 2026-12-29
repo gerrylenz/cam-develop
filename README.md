@@ -61,7 +61,7 @@ for Windows is usually added there shortly after a release: unpack it and
 start `cam-develop.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
-**macOS (experimental):** [v0.6.54](https://github.com/gerrylenz/cam-develop/releases/tag/v0.6.54) has a ZIP for Macs with an
+**macOS (experimental):** [v0.6.60](https://github.com/gerrylenz/cam-develop/releases/tag/v0.6.60) has a ZIP for Macs with an
 Apple chip, macOS 13.3 or newer: unpack it and start `cam-develop.app`. macOS
 blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning
