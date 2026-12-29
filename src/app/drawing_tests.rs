@@ -633,6 +633,13 @@ fn a_drawing_is_wound_round_a_tube_as_areas() {
     wound_round_a_tube("schild.svg", "strat.vcarve", crate::cam::OperationKind::WrappedVCarving, false);
 }
 
+/// Areas within the openings of others: refused before, their own openings
+/// were cut.
+#[test]
+fn fine_areas_are_v_carved_round_a_tube() {
+    wound_round_a_tube("berlin.svg", "strat.vcarve", crate::cam::OperationKind::WrappedVCarving, false);
+}
+
 #[test]
 fn a_drawing_wound_round_a_tube_is_planned_by_the_auto_plan() {
     wound_round_a_tube("schild.svg", "plan.auto", crate::cam::OperationKind::WrappedEngraving, true);
@@ -1181,4 +1188,21 @@ fn the_edge_of_a_relief_is_found_quickly() {
     assert_eq!(l.len(), 2);
     assert!(l.iter().flatten().all(|p| p.x > -0.05 && p.x < 80.05));
     assert!(took.as_secs_f64() < 5.0, "{took:?}");
+}
+
+/// The same drawing flat on a plate.
+#[test]
+fn fine_areas_are_v_carved_on_a_plate() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = plate(dir.path(), MachineProcess::Milling, None);
+    add_v_cutter(&mut s);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    s.open_drawing(&Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/vorlagen/berlin.svg"), DrawingUse::Engrave).unwrap();
+    let mut d = s.template_dialog.take().unwrap();
+    d.place.width = 90.0;
+    let id = s.engrave_drawing(&d.name, &d.template, &d.place, 0.3, false, None).unwrap();
+    run(&mut s, "strat.vcarve");
+    run(&mut s, "plan.toolpaths");
+    let op = s.cam_engine.operations.iter().find(|o| o.feature_id == id).unwrap_or_else(|| panic!("{}", s.status));
+    assert!(op.toolpath_id.is_some(), "{:?} {}", op.strategy_notes, s.status);
 }

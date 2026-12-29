@@ -34,15 +34,26 @@ pub(crate) fn edge_dist(rings: &[Vec<P>], p: P) -> f64 {
 }
 
 /// Characters of the job: each outer ring (CCW in the frame) with the holes
-/// inside it.
+/// inside it. A hole within another of its holes belongs to what stands in
+/// that one (a frame, its opening, a letter in it, the eye of the letter):
+/// counted here too, the eye would be cut.
 pub(crate) fn characters(rings: &[Vec<P>]) -> Vec<Vec<Vec<P>>> {
     let (outers, holes): (Vec<&Vec<P>>, Vec<&Vec<P>>) = rings.iter().filter(|r| r.len() >= 3).partition(|r| polygon::signed_area(r) > 0.0);
+    // The largest first: one that holds another comes before it.
+    let mut holes: Vec<(usize, f64, &Vec<P>)> = holes.into_iter().enumerate().map(|(i, h)| (i, polygon::signed_area(h).abs(), h)).collect();
+    holes.sort_by(|a, b| b.1.total_cmp(&a.1));
     outers
         .iter()
         .map(|o| {
-            let mut c = vec![(*o).clone()];
-            c.extend(holes.iter().filter(|h| inside(&[(*o).clone()], h[0])).map(|h| (*h).clone()));
-            c
+            let mut own: Vec<(usize, f64, &Vec<P>)> = Vec::new();
+            for &(i, area, h) in holes.iter().filter(|h| polygon::contains(o, h.2[0])) {
+                if !own.iter().any(|(_, larger, g)| *larger > area && polygon::contains(g, h[0])) {
+                    own.push((i, area, h));
+                }
+            }
+            // In the order they came.
+            own.sort_by_key(|h| h.0);
+            std::iter::once((*o).clone()).chain(own.into_iter().map(|h| h.2.clone())).collect()
         })
         .collect()
 }
@@ -635,6 +646,26 @@ mod tests {
             let ls = plain_centre_lines(&ch, 0.0, mean_width(&ch));
             eprintln!("{name}: width {:.2}, {:.2} mm {:?}", mean_width(&ch), len(&ls), ls.iter().map(|l| (l[0], *l.last().unwrap(), l.len())).collect::<Vec<_>>());
             assert!((lo..hi).contains(&len(&ls)), "{name}: {} mm", len(&ls));
+        }
+    }
+
+    /// 2026-12-29: a frame, its opening, a letter in it and the letter's eye.
+    /// The eye belongs to the letter alone; the frame took it for an area and
+    /// it was cut (refused by the part check).
+    #[test]
+    fn an_eye_within_an_opening_is_no_area() {
+        let square = |h: f64, hole: bool| {
+            let mut r = vec![(-h, -h), (h, -h), (h, h), (-h, h)];
+            if hole {
+                r.reverse();
+            }
+            r
+        };
+        let rings = [square(1.0, true), square(10.0, false), square(8.0, true), square(3.0, false)];
+        let chars = characters(&rings);
+        assert_eq!(chars, vec![vec![rings[1].clone(), rings[2].clone()], vec![rings[3].clone(), rings[0].clone()]]);
+        for p in [(0.0, 0.0), (5.0, 0.0), (2.0, 0.0), (9.0, 0.0)] {
+            assert_eq!(chars.iter().any(|c| inside(c, p)), inside(&rings, p), "{p:?}");
         }
     }
 
