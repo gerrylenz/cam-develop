@@ -2716,9 +2716,9 @@ impl CamApplication {
 
     /// Workpiece move / regenerate / face pick after the viewport frame.
     fn after_viewport(&mut self, changed: bool) {
-        if let Some(p) = self.state.viewport.pending_wcs_node.take() {
+        if let Some((p, all)) = self.state.viewport.pending_wcs_node.take() {
             self.state.undoable(t!("undo.what.zero"), |s| {
-                s.status = s.cam.apply_wcs(&mut s.cam_engine, &mut s.scene, s.document.as_ref(), p);
+                s.status = s.cam.put_wcs_on_node(&mut s.cam_engine, &mut s.scene, s.document.as_ref(), p, all);
                 s.meshes_dirty = true;
             });
         }

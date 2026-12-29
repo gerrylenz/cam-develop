@@ -165,7 +165,7 @@ pub fn draw(
         }
     }
     if !opts.wcs_nodes.is_empty() {
-        draw_wcs_nodes(ui, &painter, rect, vp, opts.wcs_nodes);
+        draw_wcs_nodes(ui, &painter, rect, vp, opts.wcs_nodes, !opts.block_zeros.is_empty());
     }
     if opts.show_heightfield_wire {
         if let Some(hf) = opts.heightfield {
@@ -1538,7 +1538,7 @@ pub fn wcs_node_at(vp: DMat4, rect: egui::Rect, nodes: &[DVec3], pos: egui::Pos2
         .map(|(p, _)| p)
 }
 
-fn draw_wcs_nodes(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect, vp: DMat4, nodes: &[DVec3]) {
+fn draw_wcs_nodes(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect, vp: DMat4, nodes: &[DVec3], per_block: bool) {
     let t = crate::ui::theme::tokens();
     let hover = ui
         .input(|i| i.pointer.hover_pos())
@@ -1558,10 +1558,14 @@ fn draw_wcs_nodes(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect, vp: 
     }
     if let Some(p) = hover {
         if let Some(s) = project(vp, p, rect) {
+            let mut text = t!("overlays.wcs_here", x = format!("{:.1}", p.x), y = format!("{:.1}", p.y), z = format!("{:.1}", p.z));
+            if per_block {
+                text.push_str(&format!("\n{}", t!("overlays.wcs_here_block")));
+            }
             painter.text(
                 s + egui::vec2(10.0, -10.0),
                 egui::Align2::LEFT_BOTTOM,
-                t!("overlays.wcs_here", x = format!("{:.1}", p.x), y = format!("{:.1}", p.y), z = format!("{:.1}", p.z)),
+                text,
                 egui::FontId::proportional(12.0),
                 t.text,
             );

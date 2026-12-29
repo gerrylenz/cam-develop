@@ -1277,6 +1277,7 @@ tag_collision = "X"
 tag_clearance = "C"
 tag_uncertain = "U"
 wcs_here = "WCS here  ({x}, {y}, {z})"
+wcs_here_block = "for this block only · Shift+click: for all"
 
 
 [cmd."file.new"]
@@ -3033,6 +3034,7 @@ paths_errors = " · {n} errors ({e})"
 wcs_after_move = "WCS after move: ({x}, {y}, {z})"
 wcs_paths_regenerated = "WCS ({x}, {y}, {z}) · toolpaths regenerated: {msg}"
 wcs_set = "WCS set: ({x}, {y}, {z})"
+wcs_set_block = "{slot} set: ({x}, {y}, {z}) · the other blocks keep their zero"
 wcs_paths_error = "{head} · toolpaths: {e}"
 wcs_paths_new = "{head} · toolpaths regenerated: {msg}"
 tool_holder = "Tool holder"

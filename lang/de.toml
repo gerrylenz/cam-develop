@@ -1277,6 +1277,7 @@ tag_collision = "K"
 tag_clearance = "C"
 tag_uncertain = "U"
 wcs_here = "WCS hierher  ({x}, {y}, {z})"
+wcs_here_block = "nur für dieses Rohteil · Umschalt+Klick: für alle"
 
 
 [cmd."file.new"]
@@ -3033,6 +3034,7 @@ paths_errors = " · {n} Fehler ({e})"
 wcs_after_move = "WCS nach Verschieben: ({x}, {y}, {z})"
 wcs_paths_regenerated = "WCS ({x}, {y}, {z}) · Bahnen neu: {msg}"
 wcs_set = "WCS gesetzt: ({x}, {y}, {z})"
+wcs_set_block = "{slot} gesetzt: ({x}, {y}, {z}) · die anderen Rohteile behalten ihren Nullpunkt"
 wcs_paths_error = "{head} · Bahnen: {e}"
 wcs_paths_new = "{head} · Bahnen neu: {msg}"
 tool_holder = "Werkzeughalter"

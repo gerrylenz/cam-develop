@@ -59,6 +59,9 @@ pub struct CamEngine {
     /// Raw blocks of their own: each with its own zero (G54, G55 …).
     #[serde(default)]
     pub zero_per_block: bool,
+    /// The zeros put on single blocks; empty: the same place on every block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_places: Vec<crate::cam::part_zero::BlockPlace>,
     /// Faces selected for manual feature definition.
     #[serde(default)]
     pub selected_face_ids: Vec<FaceId>,
@@ -215,6 +218,7 @@ impl CamEngine {
         self.manual_order = snap.manual_order;
         self.part_by_part = snap.part_by_part;
         self.zero_per_block = snap.zero_per_block;
+        self.block_places = snap.block_places;
         self.last_report = snap.last_report;
         self.bump_ids_from_state();
     }
@@ -232,6 +236,7 @@ impl CamEngine {
             manual_order: self.manual_order,
             part_by_part: self.part_by_part,
             zero_per_block: self.zero_per_block,
+            block_places: self.block_places.clone(),
             last_report: self.last_report.clone(),
         }
     }
@@ -2950,6 +2955,8 @@ pub struct CamEngineSnapshot {
     pub part_by_part: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub zero_per_block: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_places: Vec<crate::cam::part_zero::BlockPlace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_report: Option<RecognitionReportSnapshot>,
 }

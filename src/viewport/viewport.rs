@@ -39,7 +39,8 @@ pub struct Viewport {
     pub part_drag: crate::app::part_move::PartDrag,
     pub piece_drag: Option<crate::app::part_move::PieceDrag>,
     /// A click on a Rohteil node (Vorbereiten): put the WCS there.
-    pub pending_wcs_node: Option<DVec3>,
+    /// With Shift (`true`): on every raw block.
+    pub pending_wcs_node: Option<(DVec3, bool)>,
     /// Chain under the pointer (an outline edge): drawn as a preview.
     pub hover_chain: Option<HoverChain>,
     /// B-Rep face under the pointer (no chain there, not dragging):
@@ -653,7 +654,7 @@ pub fn show(
             });
             if let Some(p) = node {
                 // A WCS node takes the click (no selection change).
-                viewport.pending_wcs_node = Some(p);
+                viewport.pending_wcs_node = Some((p, ui.input(|i| i.modifiers.shift)));
             } else if let Some(hc) = viewport.hover_chain.clone() {
                 // An outline edge takes the click: its whole chain.
                 let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);

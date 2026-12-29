@@ -60,7 +60,7 @@ impl CamSession {
         Self::nodes_of(st)
     }
 
-    fn nodes_of(st: &StockBox) -> Vec<glam::DVec3> {
+    pub(crate) fn nodes_of(st: &StockBox) -> Vec<glam::DVec3> {
         use glam::DVec3;
         if let crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis } = st.shape {
             // End faces and four rim points each, about the stock's axis.
@@ -98,9 +98,11 @@ impl CamSession {
 
     /// Put the WCS origin at `origin` for every path: the session, every
     /// setup's frame (the export's G54 … zero, orientation kept) and their WCS
-    /// slots, and the active slot.
+    /// slots, and the active slot; with a zero per raw block the same place on
+    /// every block again.
     pub fn set_wcs_origin_everywhere(&mut self, engine: &mut CamEngine, origin: glam::DVec3) {
         self.wcs_origin = origin;
+        engine.block_places.clear();
         let mut slots = vec![engine.wcs.active];
         for s in &mut engine.setups {
             s.frame.origin = origin;
@@ -153,6 +155,34 @@ impl CamSession {
             let _ = self.push_remaining_mesh(scene);
         }
         t!("session.wcs_paths_new", head = head, msg = msg)
+    }
+
+    /// The zero put on the raw stock's node `p` with a click. With a zero per
+    /// block it counts for that block, the others keep theirs (`all`: for the
+    /// same place of every block). Returns the status text.
+    pub fn put_wcs_on_node(&mut self, engine: &mut CamEngine, scene: &mut Scene, doc: Option<&CadDocument>, p: glam::DVec3, all: bool) -> String {
+        if all {
+            return self.apply_wcs(engine, scene, doc, p);
+        }
+        let Some((k, slot)) = crate::cam::part_zero::put_on_block(engine, self.stock.as_ref(), p) else {
+            return self.apply_wcs(engine, scene, doc, p);
+        };
+        let head = t!(
+            "session.wcs_set_block",
+            slot = slot.label(),
+            x = format!("{:.2}", p.x),
+            y = format!("{:.2}", p.y),
+            z = format!("{:.2}", p.z)
+        );
+        // The first block's zero is the one the paths are ordered from; that
+        // of another block changes nothing but the numbers in the program.
+        if k > 0 {
+            return head;
+        }
+        let places = engine.block_places.clone();
+        let msg = self.apply_wcs(engine, scene, doc, p);
+        engine.block_places = places;
+        format!("{head} · {msg}")
     }
 
     /// WCS at stock AABB center.

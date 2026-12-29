@@ -640,6 +640,39 @@ fn every_part_comes_from_its_own_block_with_its_own_zero() {
     s.cam_engine.zero_per_block = true;
     assert!(s.cam_engine.snapshot().zero_per_block);
 
+    // A click on a corner of the second block moves its zero only, and its
+    // paths stay; with Shift the same corner of every block.
+    let origins = |s: &AppState| -> Vec<DVec3> { crate::cam::part_zero::block_zeros(&s.cam_engine, s.cam.stock.as_ref()).unwrap().iter().map(|z| z.frame.origin).collect() };
+    let paths = |s: &AppState| -> Vec<_> { s.cam_engine.operations.iter().map(|o| o.toolpath_id).collect() };
+    let (a, b) = (blocks[0].stock.aabb, blocks[1].stock.aabb);
+    let (zeros, made) = (origins(&s), paths(&s));
+    assert_eq!(zeros, [a.min, b.min]);
+    let click = |s: &mut AppState, p: DVec3, all: bool| s.cam.put_wcs_on_node(&mut s.cam_engine, &mut s.scene, s.document.as_ref(), p, all);
+    let msg = click(&mut s, b.max, false);
+    assert!(msg.contains("G55"), "{msg}");
+    assert_eq!(origins(&s), [a.min, b.max]);
+    assert_eq!(paths(&s), made);
+    let program = crate::app::commands::build_program(&mut s, false).unwrap_or_else(|e| panic!("{e:?}"));
+    let x = largest_x(&program);
+    assert!(x[0].1 > 60.0 && x[1].1 < 20.0, "counted from the far corner: {x:?}");
+    // On the first block: the second keeps its own.
+    let top = DVec3::new(a.min.x, a.max.y, a.max.z);
+    click(&mut s, top, false);
+    assert_eq!(origins(&s), [top, b.max]);
+    assert!(s.cam_engine.operations.iter().filter(|o| o.enabled).all(|o| o.toolpath_id.is_some()), "{}", s.status);
+    // Kept in a project, and with a block that moves.
+    let snap = s.cam_engine.snapshot();
+    let back: crate::cam::engine::CamEngineSnapshot = serde_json::from_str(&serde_json::to_string(&snap).unwrap()).unwrap();
+    assert_eq!(back.block_places, s.cam_engine.block_places);
+    let by = DVec3::new(7.0, -3.0, 0.0);
+    let mut apart = blocks.clone();
+    apart[1].stock.translate(by);
+    let apart = crate::cam::stock::StockBox::from_blocks(apart).unwrap();
+    let z = crate::cam::part_zero::block_zeros(&s.cam_engine, Some(&apart)).unwrap();
+    assert!((z[0].frame.origin - top).length() < 1e-9 && (z[1].frame.origin - b.max - by).length() < 1e-9, "{z:?}");
+    click(&mut s, b.min, true);
+    assert_eq!(origins(&s), [a.min, b.min]);
+
     // Jaws on both blocks, none in the other block.
     s.cam.add_fixtures(&mut s.scene).unwrap();
     let jaws: Vec<_> = s.cam.fixture_object_ids().iter().map(|id| s.scene.get(*id).unwrap().bounding_box.unwrap()).collect();
@@ -665,6 +698,36 @@ fn every_part_comes_from_its_own_block_with_its_own_zero() {
     s.stock_dialog = None;
     let lines = crate::app::commands::block_zero_lines(&s).unwrap();
     assert!(lines.len() == 2 && lines[0].contains("G54") && lines[1].contains("G55"), "{lines:?}");
+
+    // The list of operations: the node names both zeros, each row its own.
+    s.browser_tab = crate::app::state::BrowserTab::Setup;
+    let tree = |s: &mut AppState| -> Vec<String> {
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let card = egui::Rect::from_min_size(egui::pos2(12.0, 12.0), egui::vec2(560.0, 2900.0));
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 3000.0))), ..Default::default() };
+            let out = ctx.run(input, |ctx| crate::ui::model_tree::show(ctx, s, card, 2900.0, card));
+            seen = out.shapes.into_iter().filter_map(|c| if let egui::Shape::Text(t) = c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+        }
+        seen
+    };
+    let seen = tree(&mut s);
+    let node = |wcs: &str| format!("{} ({})", t!("tree.wcs_node", wcs = wcs), ops.len());
+    assert!(seen.iter().any(|t| t.starts_with(&node("G54 + G55"))), "{seen:?}");
+    // As ordered now: it starts at the zero, which was moved above.
+    let slots: Vec<usize> = s.cam_engine.operation_order.iter().map(|o| {
+        let b = s.cam_engine.feature(s.cam_engine.operation(*o).unwrap().feature_id).unwrap().body_id;
+        blocks.iter().position(|x| x.bodies.contains(&b)).unwrap()
+    }).collect();
+    for (i, k) in slots.iter().enumerate() {
+        let row = seen.iter().find(|t| t.starts_with(&format!("{}. ", i + 1)) && t.contains('\n')).unwrap_or_else(|| panic!("row {i}: {seen:?}"));
+        assert!(row.contains(["\nG54 · ", "\nG55 · "][*k]), "{row}");
+    }
+    // One zero for all: named once, by the node.
+    s.cam_engine.zero_per_block = false;
+    let seen = tree(&mut s);
+    assert!(seen.iter().any(|t| t.starts_with(&node("G54"))) && !seen.iter().any(|t| t.contains("\nG5")), "{seen:?}");
+    s.cam_engine.zero_per_block = true;
 
     // More blocks than offset words: refused.
     let mut many = blocks.clone();

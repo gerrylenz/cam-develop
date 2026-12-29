@@ -911,8 +911,10 @@ statt einer Platte, stelle das im Rohteil-Fenster (Schritt 2) ein.
    auseinander.
 2. Lass **Eigener Nullpunkt je Block** eingeschaltet, wenn du jeden Block
    einzeln antastest. Der erste Block hat dann G54, der zweite G55 und so
-   weiter. Setze den Nullpunkt wie gewohnt einmal, zum Beispiel auf eine Ecke:
-   Er gilt an derselben Stelle jedes Blocks. Im Browser und am Anfang des
+   weiter. Klickst du im Tab **VORBEREITEN** auf einen Punkt eines Blocks, bekommt
+   nur dieser Block dort seinen Nullpunkt, die anderen behalten ihren. Mit
+   **Umschalt+Klick** und mit den Schaltflächen für den Nullpunkt gilt er an
+   derselben Stelle jedes Blocks. Im Browser und am Anfang des
    NC-Programms steht, welcher Nullpunkt zu welchem Teil gehört.
    Ohne den Haken zählen alle Teile von einem gemeinsamen Nullpunkt aus.
 3. Die Spannbacken kommen an jeden Block, links und rechts. Steht dort der

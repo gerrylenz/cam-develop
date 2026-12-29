@@ -531,13 +531,17 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
         OpFilter::Limited => groups[1].clone(),
         OpFilter::Other => groups[2].clone(),
     };
+    // A zero per raw block: the node names them all, each row its own.
+    let zeros = crate::cam::part_zero::block_zeros(&state.cam_engine, state.cam.stock.as_ref()).unwrap_or_default();
     let setups: Vec<_> = state
         .cam_engine
         .setups
         .iter()
         .map(|s| {
             // By its work offset: „Setup n“ names the tabs (2026-12-23).
-            let mut title = t!("tree.wcs_node", wcs = s.wcs_slot.label()).to_string();
+            let own: Vec<_> = zeros.iter().filter(|z| z.setup == Some(s.id)).map(|z| z.slot.label()).collect();
+            let wcs = if own.is_empty() { s.wcs_slot.label().to_string() } else { own.join(" + ") };
+            let mut title = t!("tree.wcs_node", wcs = wcs).to_string();
             if let Some(p) = s.rotary_position {
                 title.push_str(&format!(" · 3+1 {}={:.3}°", p.axis.label(), p.angle_deg));
             }
@@ -742,6 +746,17 @@ fn part_names(state: &AppState, rows: &[(usize, crate::scene::object_id::Operati
         .collect()
 }
 
+/// Per row the work offset its path is written in, with a zero per raw
+/// block; empty with one zero for all (the node above names it).
+fn row_slots(state: &AppState, rows: &[(usize, crate::scene::object_id::OperationId)]) -> Vec<Option<&'static str>> {
+    let (engine, stock) = (&state.cam_engine, state.cam.stock.as_ref());
+    let Some(blocks) = crate::cam::part_zero::own_zeros(engine, stock) else { return Vec::new() };
+    let zeros = crate::cam::part_zero::block_zeros(engine, stock).unwrap_or_default();
+    rows.iter()
+        .map(|(_, id)| engine.operation(*id).and_then(|o| crate::cam::part_zero::zero_among(engine, blocks, &zeros, o)).map(|z| z.slot.label()))
+        .collect()
+}
+
 /// Menu entry „Auto-Plan for this part only“, greyed with the reason.
 fn part_plan_button(ui: &mut egui::Ui, state: &AppState) -> bool {
     let can = crate::app::commands::can_plan_parts(state);
@@ -810,6 +825,7 @@ fn show_operation_rows(
     // stands in each row instead.
     let parts = part_names(state, rows);
     let by_part = state.cam_engine.part_by_part;
+    let slots = row_slots(state, rows);
     let mut heading: Option<&str> = None;
     let mut plan_part = None;
     for (n, (i, oid)) in rows.iter().map(|(i, id)| (*i, id)).enumerate() {
@@ -868,8 +884,12 @@ fn show_operation_rows(
             Some((h, f)) => (h, Some(f)),
             None => (op.name.as_str(), None),
         };
-        let details: Vec<&str> = feature
+        let details: Vec<&str> = slots
+            .get(n)
+            .copied()
+            .flatten()
             .into_iter()
+            .chain(feature)
             .chain(part.filter(|_| !by_part))
             .chain(suffix)
             .chain(std::iter::once(tool_tag.as_str()))
