@@ -26,6 +26,7 @@ var capabilities = {
   rotary: true,           // positioned rotary axis (G0 A..)
   simultaneous: true,     // 4-axis simultaneous (G93 inverse time)
   maxLineLength: 0,       // 0: no limit
+  workOffsets: 9,         // G54 .. G59, G59.1 .. G59.3 (left out: 6)
 };
 
 function out(e) { writeln(e.raw); }

@@ -139,8 +139,9 @@ This page lists every limitation the code shows.
   - all parts share one NC program. With "One block per part" in the stock
     window the same allowance applies to all blocks. Parts that lie in one
     another seen from above come from one block
-  - own zero points per block: six at most (G54 to G59) over all blocks and
-    setup directions, not with a position of the rotary axis. With several
+  - own zero points per block: nine at most (G54 to G59.3), the RS274NGC
+    standard allows no more; six (G54 to G59) except on LinuxCNC. They count
+    over all blocks and setup directions, not with a position of the rotary axis. With several
     setups they apply in the first one only; after it there is one common zero
     point again
   - the checks take the blocks as they are drawn. If they stand closer together

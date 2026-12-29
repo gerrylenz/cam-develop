@@ -789,6 +789,31 @@ fn every_part_comes_from_its_own_block_with_its_own_zero() {
     click(&mut s, b.min, true);
     assert_eq!(origins(&s), [a.min, b.min]);
 
+    // Nine blocks, the second part in the last: G59.3 in the program, which a
+    // control with six zeros does not get. A tenth is refused.
+    let of_blocks = |n: usize| {
+        let mut many = vec![blocks[0].clone()];
+        for k in 1..n - 1 {
+            let mut b = blocks[1].clone();
+            b.bodies = vec![];
+            b.stock.translate(DVec3::X * 100.0 * k as f64);
+            many.push(b);
+        }
+        many.push(blocks[1].clone());
+        crate::cam::stock::StockBox::from_blocks(many).unwrap()
+    };
+    let e = crate::cam::part_zero::block_zeros(&s.cam_engine, Some(&of_blocks(10))).unwrap_err();
+    assert!(e.contains("10") && e.contains("RS274NGC"), "{e}");
+    let two = s.cam.stock.replace(of_blocks(9));
+    let program = crate::app::commands::build_program(&mut s, false).unwrap_or_else(|e| panic!("{e:?}"));
+    let words: std::collections::BTreeSet<&str> = program.lines().filter(|l| !l.starts_with('(')).flat_map(str::split_whitespace).filter(|w| w.starts_with("G5") && *w != "G53").collect();
+    assert_eq!(words.into_iter().collect::<Vec<_>>(), ["G54", "G59.3"]);
+    let post = std::mem::replace(&mut s.cam.tool_library.machine.post, "mach3".into());
+    let e = crate::app::commands::build_program(&mut s, false).unwrap_err();
+    assert!(e.contains("G59.3") && e.contains("Mach3"), "{e}");
+    s.cam.stock = two;
+    s.cam.tool_library.machine.post = post;
+
     // Jaws on both blocks, none in the other block.
     s.cam.add_fixtures(&mut s.scene).unwrap();
     let jaws: Vec<_> = s.cam.fixture_object_ids().iter().map(|id| s.scene.get(*id).unwrap().bounding_box.unwrap()).collect();
@@ -847,18 +872,110 @@ fn every_part_comes_from_its_own_block_with_its_own_zero() {
     let seen = tree(&mut s);
     assert!(seen.iter().any(|t| t.starts_with(&node("G54", ops.len()))) && !seen.iter().any(|t| t.contains("G55 (")), "{seen:?}");
     s.cam_engine.zero_per_block = true;
+}
 
-    // More blocks than offset words: refused.
-    let mut many = blocks.clone();
-    for k in 1..=5 {
-        let mut b = blocks[1].clone();
-        b.bodies = vec![];
-        b.stock.translate(DVec3::X * 100.0 * k as f64);
-        many.push(b);
+/// Tapered parts packed head to tail: their boxes overlap, they do not. Each
+/// still is a part of its own — no block for several of them, but refused.
+/// Laid out with a raw block for each there is one per part.
+#[test]
+fn parts_packed_closely_do_not_share_a_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let file = dir.path().join("keil.step");
+    let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+    let wedge = opencascade::workplane::Workplane::xy().sketch().move_to(0.0, 0.0).line_to(100.0, 0.0).line_to(100.0, 10.0).line_to(0.0, 60.0).close();
+    let body: Shape = wedge.to_face().extrude(p(0.0, 0.0) + DVec3::Z * 10.0).into();
+    Shape::write_all_step(&[body], &file).unwrap();
+    let mut w = ArrangeWindow::default();
+    w.read(vec![file], false, &ctx);
+    wait(&mut w);
+    w.gap = 2.0;
+    w.set_count(0, 4, AREA);
+    // In pairs, point to root.
+    for (i, m) in [[80.0, 60.0], [80.0, 90.0], [250.0, 60.0], [250.0, 90.0]].into_iter().enumerate() {
+        w.pieces[i].middle = DVec2::from(m);
+        w.pieces[i].angle_deg = 180.0 * (i % 2) as f64;
     }
-    let many = crate::cam::stock::StockBox::from_blocks(many).unwrap();
-    let e = crate::cam::part_zero::block_zeros(&s.cam_engine, Some(&many)).unwrap_err();
-    assert!(e.contains('7'), "{e}");
+    assert!(!w.in_conflict(AREA).contains(&true));
+    w.start_writing(AREA, &ctx);
+    let path = wait(&mut w).unwrap_or_else(|| panic!("{:?}", w.message));
+    let s = import(&path);
+    assert_eq!(s.cam.stock_groups(&s.scene).unwrap().len(), 4);
+    let spec = crate::cam::stock_spec::StockSpec { per_part: true, ..Default::default() };
+    let e = s.cam.blocks_from_spec(&s.scene, &spec).unwrap_err();
+    assert!(e.contains(t!("arrange.own_block")), "{e}");
+
+    w.blocks = Some(spec.clone());
+    assert_eq!(w.in_conflict(AREA), [true; 4]);
+    w.start_layout(AREA, &ctx);
+    wait(&mut w);
+    assert!(!w.in_conflict(AREA).contains(&true), "{:?}", w.pieces);
+    w.set_count(0, 5, AREA);
+    assert!(!w.in_conflict(AREA).contains(&true), "one more finds room for its block: {:?}", w.pieces);
+    w.start_writing(AREA, &ctx);
+    let path = wait(&mut w).unwrap_or_else(|| panic!("{:?}", w.message));
+    let s = import(&path);
+    assert_eq!(s.cam.blocks_from_spec(&s.scene, &spec).unwrap().blocks().unwrap().len(), 5);
+}
+
+/// More parts with a zero each than there are zero points: both windows say
+/// so, the stock is refused; one common zero is the way out.
+#[test]
+fn more_parts_than_zero_points_are_pointed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    crate::ui::theme::apply(&ctx);
+    let file = dir.path().join("klotz.step");
+    Shape::write_all_step(&[Shape::box_from_corners(DVec3::ZERO, DVec3::new(20.0, 20.0, 10.0))], &file).unwrap();
+    let laid = |n: usize| {
+        let mut w = ArrangeWindow::default();
+        w.read(vec![file.clone()], false, &ctx);
+        wait(&mut w);
+        w.set_count(0, n, AREA);
+        for (i, p) in w.pieces.iter_mut().enumerate() {
+            p.middle = DVec2::new(40.0 + 60.0 * (i % 4) as f64, 40.0 + 60.0 * (i / 4) as f64);
+        }
+        w
+    };
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 1000.0));
+    let texts = |s: &mut AppState, show: &dyn Fn(&egui::Context, &mut AppState)| -> Vec<String> {
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let out = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| show(ctx, s));
+            seen = out.shapes.into_iter().filter_map(|c| if let egui::Shape::Text(t) = c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+        }
+        seen
+    };
+    let nine = |n: usize| t!("block_zero.over_nine", n = n);
+    for (n, post, says) in [(9, "linuxcnc", None), (10, "linuxcnc", Some(nine(10))), (6, "mach3", None), (7, "mach3", Some(t!("block_zero.over_six", n = 7, control = "Mach3")))] {
+        let mut w = laid(n);
+        w.start_writing(AREA, &ctx);
+        let path = wait(&mut w).unwrap_or_else(|| panic!("{:?}", w.message));
+        let mut s = import(&path);
+        // The window alone, without a model: that one would load its own list.
+        let mut alone = AppState::default();
+        for s in [&mut s, &mut alone] {
+            s.cam.tool_library.machine.post = post.into();
+            s.stock_spec = crate::cam::stock_spec::StockSpec { per_part: true, own_zero: true, ..Default::default() };
+        }
+        alone.arrange = laid(n);
+        alone.arrange.open = true;
+        let seen = texts(&mut alone, &|ctx, s| { show(ctx, s, false); });
+        let has = |seen: &[String]| says.as_ref().map(|w: &String| seen.iter().filter(|t| *t == w).count());
+        assert_eq!(has(&seen), says.as_ref().map(|_| 1), "{n} {post}: {seen:?}");
+        assert!(says.is_some() || !seen.iter().any(|t| t.contains("G59")), "{n} {post}: {seen:?}");
+
+        let made = crate::app::commands::create_stock_from_spec(&mut s);
+        assert_eq!(made.as_ref().err(), says.as_ref());
+        assert_eq!(s.cam.stock.is_none(), says.is_some());
+        let whole = s.cam.stock.as_ref().map_or(crate::geometry::bounding_box::Aabb { min: DVec3::ZERO, max: DVec3::splat(100.0) }, |s| s.aabb);
+        s.stock_dialog = Some(crate::ui::stock_dialog::StockDialog::open(&s, whole));
+        let seen = texts(&mut s, &|ctx, s| { crate::ui::stock_dialog::show(ctx, s); });
+        assert_eq!(has(&seen), says.as_ref().map(|_| 1), "{n} {post}: {seen:?}");
+        s.stock_spec.own_zero = false;
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        assert_eq!(s.cam.stock.as_ref().unwrap().blocks().unwrap().len(), n);
+    }
 }
 
 /// Right click on a part in the view: the menu of its browser row, for the

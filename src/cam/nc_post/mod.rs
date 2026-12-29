@@ -66,6 +66,8 @@ pub struct Capabilities {
     pub simultaneous: bool,
     /// Longest line the control reads (0: no limit).
     pub max_line_length: usize,
+    /// Work offsets of the control, up to 9 (G54 to G59.3); 0: not said.
+    pub work_offsets: usize,
     /// A post for the plasma cutter (else for milling).
     pub plasma: bool,
     /// Every length and feed written with its decimal point (Fanuc: `X10`
@@ -98,6 +100,7 @@ impl Default for Capabilities {
             rotary: false,
             simultaneous: false,
             max_line_length: 0,
+            work_offsets: 0,
             plasma: false,
             decimal_point: false,
             dwell_milliseconds: false,
@@ -228,6 +231,20 @@ pub fn script_from(name: &str, source: &str) -> Result<Script, String> {
     Ok(Script { name: name.into(), description: if description.is_empty() { name.into() } else { description }, caps, properties, source: source.into() })
 }
 
+impl Script {
+    /// How many work offsets the control has: what the script says; else six
+    /// (G54 to G59), and the nine of RS274NGC for LinuxCNC, whose script from
+    /// before this was a capability writes them as well.
+    pub fn work_offsets(&self) -> usize {
+        match self.caps.work_offsets {
+            0 if self.name == "linuxcnc" => 9,
+            0 => 6,
+            _ if self.caps.control() != Control::Common => 6,
+            n => n.min(9),
+        }
+    }
+}
+
 /// The script `name` from the data folder.
 pub fn load(name: &str) -> Result<Script, String> {
     let dir = posts_dir().ok_or_else(|| t!("nc_post.no_folder").to_string())?;
@@ -266,7 +283,7 @@ pub struct ToolInfo {
 pub struct SectionInfo {
     pub title: String,
     pub tool: Option<ToolInfo>,
-    /// Work offset (1 = G54).
+    /// Work offset (1 = G54 … 9 = G59.3).
     pub work_offset: u32,
     pub rotary: Option<f64>,
 }

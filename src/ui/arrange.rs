@@ -101,6 +101,11 @@ pub struct ArrangeWindow {
     /// How much wider than its part a raw block is (blocks of their own):
     /// new places are that much further apart.
     block: f64,
+    /// Every part comes from a raw block of its own, made like this: their
+    /// blocks must not meet either.
+    blocks: Option<crate::cam::stock_spec::StockSpec>,
+    /// The zero points of the control, read once per post script (its name).
+    offsets: Option<(String, (usize, String))>,
     job: Option<Job>,
     message: Option<String>,
     /// What the top view shows; stays while a piece is dragged.
@@ -142,6 +147,8 @@ impl Default for ArrangeWindow {
             area: None,
             gap: 15.0,
             block: 0.0,
+            blocks: None,
+            offsets: None,
             job: None,
             message: None,
             view: (DVec2::ZERO, DVec2::ONE),
@@ -290,17 +297,25 @@ impl ArrangeWindow {
         self.clear() + self.block
     }
 
+    /// The box a piece takes, with its raw block where it has its own.
+    fn room(&self, p: &Piece) -> (DVec2, DVec2) {
+        let hull = self.hull(p);
+        self.blocks.as_ref().map_or_else(|| bounds(hull.iter().copied()), |s| s.block_box(&hull))
+    }
+
     /// Per piece: beyond the area, or too close to another one.
     fn in_conflict(&self, area: DVec2) -> Vec<bool> {
         let hulls: Vec<Vec<DVec2>> = self.pieces.iter().map(|p| self.hull(p)).collect();
         let boxes: Vec<(DVec2, DVec2)> = hulls.iter().map(|h| bounds(h.iter().copied())).collect();
+        let rooms: Option<Vec<(DVec2, DVec2)>> = self.blocks.is_some().then(|| self.pieces.iter().map(|p| self.room(p)).collect());
         // 1 µm: rounding of what lies exactly at the limit.
         let (clear, tiny) = (self.clear() - 1e-3, 1e-3);
         let mut bad: Vec<bool> = boxes.iter().map(|(lo, hi)| lo.min_element() < HULL_SLACK_MM - tiny || (area - *hi).min_element() < HULL_SLACK_MM - tiny).collect();
         for i in 0..hulls.len() {
             for j in 0..i {
                 let apart = (boxes[i].0 - boxes[j].1).max(boxes[j].0 - boxes[i].1);
-                if apart.max_element() < clear && hull_distance(&hulls[i], &hulls[j]) < clear {
+                let meet = rooms.as_ref().is_some_and(|r| (r[i].0 - r[j].1).max(r[j].0 - r[i].1).max_element() < -1e-6);
+                if meet || apart.max_element() < clear && hull_distance(&hulls[i], &hulls[j]) < clear {
                     (bad[i], bad[j]) = (true, true);
                 }
             }
@@ -325,9 +340,9 @@ impl ArrangeWindow {
     /// One more piece of `row` at a free place, or beside the area.
     fn add_piece(&mut self, row: usize, angle_deg: f64, area: DVec2) {
         let mut piece = Piece { row, angle_deg, middle: DVec2::ZERO, was: None };
-        let (from, to) = bounds(self.hull(&piece).into_iter());
+        let (from, to) = self.room(&piece);
         let size = to - from;
-        let boxes: Vec<(DVec2, DVec2)> = self.pieces.iter().map(|p| bounds(self.hull(p).into_iter())).collect();
+        let boxes: Vec<(DVec2, DVec2)> = self.pieces.iter().map(|p| self.room(p)).collect();
         let clear = self.apart();
         // Beside or behind a piece, or at the edge of the area.
         let starts = |k: usize| std::iter::once(HULL_SLACK_MM).chain(boxes.iter().map(move |b| b.1[k] + clear)).collect::<Vec<f64>>();
@@ -405,8 +420,22 @@ impl ArrangeWindow {
     }
 
     fn start_layout(&mut self, area: DVec2, ctx: &egui::Context) {
-        let parts: Vec<NestPart> =
-            self.rows.iter().enumerate().map(|(i, r)| NestPart { rings: vec![r.part.hull.iter().map(|p| DVec2::from(*p)).collect()], count: self.count(i) }).collect();
+        // With raw blocks of their own a box as large as the block in every
+        // quarter turn.
+        let ring = |r: &Row| -> Vec<DVec2> {
+            let hull: Vec<DVec2> = r.part.hull.iter().map(|p| DVec2::from(*p)).collect();
+            let Some(spec) = &self.blocks else { return hull };
+            let (lo, hi) = r.bounds();
+            let mut more: f64 = 0.0;
+            for quarter in 0..4 {
+                let turned: Vec<DVec2> = hull.iter().map(|q| DVec2::from_angle(quarter as f64 * std::f64::consts::FRAC_PI_2).rotate(*q - r.middle())).collect();
+                let ((a, b), (c, d)) = (spec.block_box(&turned), bounds(turned.iter().copied()));
+                more = more.max((c - a).max(b - d).max_element());
+            }
+            let (lo, hi) = (lo - DVec2::splat(more), hi + DVec2::splat(more));
+            vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)]
+        };
+        let parts: Vec<NestPart> = self.rows.iter().enumerate().map(|(i, r)| NestPart { rings: vec![ring(r)], count: self.count(i) }).collect();
         let sheet = SheetSettings { width: area.x, height: area.y, margin: HULL_SLACK_MM, step_deg: 90.0, share: false };
         let clear = self.apart();
         self.message = None;
@@ -741,6 +770,10 @@ impl ArrangeWindow {
             let color = if bad[i] { RED } else { crate::ui::theme::tokens().select };
             let hull: Vec<egui::Pos2> = self.hull(p).into_iter().map(to_screen).collect();
             painter.add(egui::Shape::convex_polygon(hull, color.gamma_multiply(if picked { 0.30 } else { 0.12 }), egui::Stroke::new(if picked { 2.0_f32 } else { 1.0 }, color)));
+            if self.blocks.is_some() {
+                let (a, b) = self.room(p);
+                painter.rect_stroke(egui::Rect::from_two_pos(to_screen(a), to_screen(b)), 0.0, egui::Stroke::new(1.0_f32, color.gamma_multiply(0.6)), egui::StrokeKind::Middle);
+            }
             for l in &self.rows[p.row].part.lines {
                 painter.add(egui::Shape::line(l.iter().map(|q| to_screen(self.place(p, *q))).collect(), egui::Stroke::new(1.0_f32, color.gamma_multiply(0.7))));
             }
@@ -842,7 +875,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     let table = DVec2::new(table[0], table[1]);
     let area = state.arrange.area.unwrap_or(table);
     let model = state.arranged_model();
-    state.arrange.block = state.block_over_part();
+    state.arrange.blocks = state.stock_spec.per_part.then(|| state.stock_spec.clone());
+    state.arrange.block = if state.arrange.blocks.is_some() { 0.0 } else { state.block_over_part() };
     if let Some(path) = state.arrange.poll(area) {
         // Another model came in the meantime: that one stays.
         if importing || state.arrange.model != model {
@@ -946,6 +980,17 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             ui.label(t!("arrange.gap"));
             ui.add_enabled(!busy, egui::DragValue::new(&mut w.gap).range(0.5..=500.0).unit(" mm").speed(0.2)).on_hover_text(t!("arrange.gap_note"));
         });
+        // The same choice as in the stock window.
+        ui.add_enabled(!busy, egui::Checkbox::new(&mut state.stock_spec.per_part, t!("arrange.own_block"))).on_hover_text(t!("arrange.own_block_tip"));
+        if state.stock_spec.per_part && state.stock_spec.own_zero && w.pieces.len() > 6 {
+            let post = &state.cam.tool_library.machine.post;
+            if w.offsets.as_ref().is_none_or(|o| o.0 != *post) {
+                w.offsets = Some((post.clone(), crate::app::commands::work_offsets(state)));
+            }
+            if let Some(why) = w.offsets.as_ref().and_then(|o| crate::app::commands::too_many_zeros(w.pieces.len(), &o.1)) {
+                ui.colored_label(ui.visuals().warn_fg_color, why);
+            }
+        }
         if let Some(m) = &w.message {
             ui.colored_label(RED, m);
         }

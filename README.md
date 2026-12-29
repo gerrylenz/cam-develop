@@ -167,7 +167,7 @@ be edited, excluded or added by hand in the browser.
 
 - **Stock:** box or round, from the model with allowance, with fixed
   dimensions or from a selection.
-- **Work offsets** G54–G59: from a selection, a stock corner or the stock
+- **Work offsets** G54–G59, on LinuxCNC also G59.1–G59.3: from a selection, a stock corner or the stock
   center.
   A zero on the stock follows when the stock is made again; in the chuck of
   the 4th axis it lies on the axis at the stock's free end face.

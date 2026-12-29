@@ -907,8 +907,10 @@ statt einer Platte, stelle das im Rohteil-Fenster (Schritt 2) ein.
 
 1. Wähle bei „Teile“ **Ein Block je Teil**. Jedes Teil bekommt einen Block mit
    dem eingestellten Aufmaß. Unten im Fenster stehen die Maße aller Blöcke.
-   Überschneiden sich zwei Blöcke, lege die Teile mit **Anordnen** weiter
-   auseinander.
+   Überschneiden sich zwei Blöcke, meldet das Programm das. Öffne dann
+   **Anordnen**, schalte **Eigenes Rohteil je Teil** ein und klicke auf
+   **Automatisch anordnen**: Die Teile liegen danach so, dass jeder Block
+   Platz hat.
 2. Lass **Eigener Nullpunkt je Block** eingeschaltet, wenn du jeden Block
    einzeln antastest. Der erste Block hat dann G54, der zweite G55 und so
    weiter. Klickst du im Tab **VORBEREITEN** auf einen Punkt eines Blocks, bekommt
@@ -917,6 +919,8 @@ statt einer Platte, stelle das im Rohteil-Fenster (Schritt 2) ein.
    derselben Stelle jedes Blocks. Im Browser und am Anfang des
    NC-Programms steht, welcher Nullpunkt zu welchem Teil gehört.
    Ohne den Haken zählen alle Teile von einem gemeinsamen Nullpunkt aus.
+   Eigene Nullpunkte gibt es für höchstens neun Blöcke (G54 bis G59.3), mehr
+   lässt der RS274NGC-Standard nicht zu. Außer bei LinuxCNC sind es sechs.
 3. Die Spannbacken kommen an jeden Block, links und rechts. Steht dort der
    Nachbar im Weg, kommen sie vorn und hinten hin. Ist auch da kein Platz,
    meldet das Programm, wie viel Abstand nötig ist.

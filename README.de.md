@@ -177,7 +177,7 @@ anlegen.
 
 - **Rohteil:** quader- oder rundförmig, aus dem Modell mit Aufmaß, mit
   festen Maßen oder aus einer Auswahl.
-- **Werkstücknullpunkte** G54–G59: aus Auswahl, Rohteilecke oder
+- **Werkstücknullpunkte** G54–G59, bei LinuxCNC auch G59.1–G59.3: aus Auswahl, Rohteilecke oder
   Rohteilmitte. Ein Nullpunkt am Rohteil folgt einem neu angelegten Rohteil;
   im Futter der 4. Achse liegt er auf der Achse an dessen freier Stirnseite.
 - **Maschine:**

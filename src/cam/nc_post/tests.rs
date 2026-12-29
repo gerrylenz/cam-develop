@@ -865,3 +865,18 @@ fn heidenhain_reader_refuses_what_it_does_not_know() {
     assert!(klartext::read(&format!("{head}4 C X+10.1 Y+0 DR+ F100{end}")).is_err());
     assert!(klartext::read(&format!("{head}4 CP IPA-90 IZ+1 DR+ F100{end}")).is_err());
 }
+
+/// G59.1 to G59.3 are zeros of their own: read back as such, not as G59; six
+/// for a script that does not say more.
+#[test]
+fn the_nine_zeros_are_told_apart() {
+    let l = shipped("linuxcnc");
+    assert_eq!((l.work_offsets(), shipped("grbl").work_offsets(), shipped("heidenhain").work_offsets()), (9, 6, 6));
+    for g in ["G59", "G59.1", "G59.2", "G59.3"] {
+        let p = program(true).replace("\nG54\n", &format!("\n{g}\n"));
+        assert_eq!(post(&l, &p, &info()).unwrap(), p);
+    }
+    let p = program(true).replace("\nG54\n", "\nG59.1\n");
+    let wrong = script_from("t", &format!("{}\nfunction onWorkOffset(e) {{ writeln('G59'); }}", shipped("linuxcnc").source)).unwrap();
+    assert!(post(&wrong, &p, &info()).is_err());
+}

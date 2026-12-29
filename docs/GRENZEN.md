@@ -141,8 +141,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - alle Teile haben ein gemeinsames NC-Programm. Wählst du im Rohteil-Fenster
     „Ein Block je Teil“, gilt für alle Blöcke dasselbe Aufmaß. Teile, die von
     oben gesehen ineinander liegen, kommen aus einem Block
-  - eigene Nullpunkte je Block: höchstens sechs (G54 bis G59) über alle Blöcke
-    und Aufspannrichtungen, nicht mit einer Stellung der Drehachse. Bestehen
+  - eigene Nullpunkte je Block: höchstens neun (G54 bis G59.3), mehr lässt der
+    RS274NGC-Standard nicht zu; außer bei LinuxCNC sechs (G54 bis G59). Sie
+    zählen über alle Blöcke und Aufspannrichtungen, nicht mit einer Stellung der Drehachse. Bestehen
     mehrere Setups, gelten sie nur im ersten; danach gibt es wieder einen
     gemeinsamen Nullpunkt
   - die Prüfungen rechnen mit den Blöcken so, wie sie gezeichnet sind. Stehen

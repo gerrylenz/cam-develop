@@ -356,35 +356,46 @@ impl CamSession {
     }
 
     /// The parts that need a raw block each: the bodies a stock is made for,
-    /// those that share room seen from above together (they lie in one
+    /// those whose outlines meet seen from above together (they lie in one
     /// another, no two blocks could hold them), in the order of the file.
+    /// Parts that only lie close, one in the corner beside another, stay
+    /// apart: blocks that do not fit there are refused, not made into one.
     /// With the box round each; `Err` names a body without one.
-    pub fn stock_groups(scene: &Scene) -> Result<Vec<(Vec<CadObjectId>, Aabb)>, String> {
-        let mut out: Vec<(Vec<CadObjectId>, Aabb)> = Vec::new();
+    pub fn stock_groups(&self, scene: &Scene) -> Result<Vec<(Vec<CadObjectId>, Aabb)>, String> {
+        type Hulls = Vec<(Aabb, Vec<glam::DVec2>)>;
+        let mut out: Vec<(Vec<CadObjectId>, Hulls)> = Vec::new();
         for id in scene.stock_source_ids() {
             let Some(o) = scene.get(id).filter(|o| o.cad_body_id.is_some()) else { continue };
             let bb = Self::union_cad_aabb(scene, &[id]).ok_or_else(|| format!("{}: {}", o.name, t!("session.selection_no_bbox")))?;
-            let (mut ids, mut all) = (vec![id], bb);
-            // What joins may reach over another one.
-            while let Some(k) = out.iter().position(|(_, b)| {
-                let over = all.max.min(b.max) - all.min.max(b.min);
-                over.x > 1e-6 && over.y > 1e-6
-            }) {
-                let (more, b) = out.remove(k);
-                ids.extend(more);
-                all = Aabb { min: all.min.min(b.min), max: all.max.max(b.max) };
+            let mut points: Vec<(f64, f64)> = self.vertices_world_of(scene, id).iter().map(|v| (v.x, v.y)).collect();
+            if points.is_empty() {
+                points = vec![(bb.min.x, bb.min.y), (bb.max.x, bb.min.y), (bb.max.x, bb.max.y), (bb.min.x, bb.max.y)];
             }
-            out.push((ids, all));
+            let hull: Vec<glam::DVec2> = crate::geometry::polygon::convex_hull(&points).into_iter().map(glam::DVec2::from).collect();
+            let meets = |(b, h): &(Aabb, Vec<glam::DVec2>)| {
+                let over = bb.max.min(b.max) - bb.min.max(b.min);
+                over.x > 1e-6 && over.y > 1e-6 && crate::cad::arrange::hull_distance(&hull, h) <= 0.0
+            };
+            // It may join several that were apart.
+            let (joins, rest): (Vec<_>, Vec<_>) = out.into_iter().partition(|(_, of)| of.iter().any(meets));
+            out = rest;
+            let (mut ids, mut of) = (vec![id], vec![(bb, hull)]);
+            for (more, h) in joins {
+                ids.extend(more);
+                of.extend(h);
+            }
+            out.push((ids, of));
         }
         let first = |ids: &[CadObjectId]| ids.iter().filter_map(|i| scene.get(*i)?.cad_body_id).map(|b| b.0).min();
         out.sort_by_key(|(ids, _)| first(ids));
-        Ok(out)
+        let whole = |of: Hulls| of.into_iter().map(|h| h.0).reduce(|a, b| Aabb { min: a.min.min(b.min), max: a.max.max(b.max) });
+        Ok(out.into_iter().filter_map(|(ids, of)| Some((ids, whole(of)?))).collect())
     }
 
     /// A raw block of `spec` for every part. They all stand on the table:
     /// from the lowest underside up.
     pub fn blocks_from_spec(&self, scene: &Scene, spec: &crate::cam::stock_spec::StockSpec) -> Result<StockBox, String> {
-        let groups = Self::stock_groups(scene)?;
+        let groups = self.stock_groups(scene)?;
         let floor = groups.iter().map(|g| g.1.min.z).fold(f64::INFINITY, f64::min);
         let mut blocks = Vec::new();
         for (ids, mut part) in groups {
@@ -400,7 +411,7 @@ impl CamSession {
     /// Whether `spec` gives a raw block per part here: asked for, more than
     /// one part, and not on the rotary axis (the chuck holds one piece).
     pub fn wants_blocks(&self, scene: &Scene, spec: &crate::cam::stock_spec::StockSpec) -> bool {
-        spec.per_part && self.rotary_mount.is_none() && Self::stock_groups(scene).map_or(true, |g| g.len() > 1)
+        spec.per_part && self.rotary_mount.is_none() && self.stock_groups(scene).map_or(true, |g| g.len() > 1)
     }
 
     /// Rohteil-Dialog: build the stock for the workpiece envelope `part`

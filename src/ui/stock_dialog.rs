@@ -16,6 +16,8 @@ pub struct StockDialog {
     pub part: Aabb,
     /// How many raw blocks one per part would be (1: no choice to make).
     pub parts: usize,
+    /// Zero points of the control, and its name.
+    offsets: (usize, String),
     /// Workpiece vertices (world) for the round radius, taken on opening.
     pub verts: Vec<glam::DVec3>,
     /// Workpiece material (all operations take their cutting values from it).
@@ -34,9 +36,9 @@ impl StockDialog {
         }
         let parts = match state.cam.rotary_mount {
             Some(_) => 1,
-            None => crate::cam::CamSession::stock_groups(&state.scene).map_or(1, |g| g.len()),
+            None => state.cam.stock_groups(&state.scene).map_or(1, |g| g.len()),
         };
-        Self { spec, part, parts, verts, material: state.cam.library_material, error: None }
+        Self { spec, part, parts, offsets: crate::app::commands::work_offsets(state), verts, material: state.cam.library_material, error: None }
     }
 }
 
@@ -318,7 +320,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 ui.colored_label(ui.visuals().warn_fg_color, e);
             }
         }
-        if let Some(e) = &dlg.error {
+        let many = (dlg.parts > 1 && spec.per_part && spec.own_zero).then(|| crate::app::commands::too_many_zeros(dlg.parts, &dlg.offsets)).flatten();
+        if let Some(why) = &many {
+            ui.colored_label(ui.visuals().warn_fg_color, why);
+        }
+        if let Some(e) = dlg.error.as_ref().filter(|e| many.as_ref() != Some(*e)) {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         ui.separator();

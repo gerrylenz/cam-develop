@@ -3,7 +3,7 @@
 //!
 //! It understands the common RS-274 words of the controls the scripts are
 //! for: `G0`–`G3` (I J K or R; `G90.1` / `G91.1`), `G4`, `G17`, `G20`/`G21`,
-//! `G33.1`, `G40`, `G43 H`, `G49`, `G53`, `G54`–`G59`, `G61`/`G64`, `G80`,
+//! `G33.1`, `G40`, `G43 H`, `G49`, `G53`, `G54`–`G59.3`, `G61`/`G64`, `G80`,
 //! `G81`/`G83` (`G98`/`G99`), Fanuc's rigid tapping `M29` + `G84` and
 //! dwell `G4 X` (seconds), `G90`/`G91`, `G93`/`G94`, `M0`–`M9`, `M30`,
 //! `M48`/`M49`, `T`, `S`, `F`, `N` numbers, `%` and `O` lines, `( … )` and
@@ -369,6 +369,7 @@ pub fn read_with(text: &str, clamp: &str, unclamp: &str, rotary_letter: char, di
                         430 => {}
                         530 => g53 = true,
                         540..=590 if gi % 10 == 0 => st.wcs = (gi / 10 - 53) as u32,
+                        591..=593 if control == super::Control::Common => st.wcs = (gi - 584) as u32,
                         800 => {
                             cycle = None;
                             motion = None;

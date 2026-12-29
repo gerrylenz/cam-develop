@@ -2072,11 +2072,29 @@ pub(crate) fn open_stock_dialog(s: &mut AppState) {
     };
     s.stock_dialog = Some(crate::ui::stock_dialog::StockDialog::open(s, bb));
 }
+/// How many zero points the control of the machine has, and its name.
+pub(crate) fn work_offsets(s: &AppState) -> (usize, String) {
+    post_script(s).map_or((9, "RS274NGC".into()), |p| (p.work_offsets(), p.description))
+}
+/// Why `blocks` raw blocks cannot each have a zero of their own on a control
+/// with `offsets`; `None`: they can.
+pub(crate) fn too_many_zeros(blocks: usize, offsets: &(usize, String)) -> Option<String> {
+    match offsets {
+        (n, _) if blocks <= *n => None,
+        (9.., _) => Some(t!("block_zero.over_nine", n = blocks)),
+        (_, control) => Some(t!("block_zero.over_six", n = blocks, control = control)),
+    }
+}
 /// Rohteil-Dialog „Anlegen“: build and install; the error stays in the dialog.
 pub(crate) fn create_stock_from_spec(s: &mut AppState) -> Result<(), String> {
     let bb = stock_aabb_from_model(s).ok_or(t!("commands.no_model_aabb"))?;
     let spec = s.stock_spec.clone();
     let old = s.cam.stock.clone();
+    if spec.own_zero && s.cam.wants_blocks(&s.scene, &spec) {
+        if let Some(why) = too_many_zeros(s.cam.stock_groups(&s.scene)?.len(), &work_offsets(s)) {
+            return Err(why);
+        }
+    }
     s.cam.set_stock_from_spec(&mut s.scene, bb, &spec)?;
     s.cam_engine.zero_per_block = spec.per_part && spec.own_zero;
     s.stock_origin = Some(crate::app::state::StockOrigin::Dialog(spec));
@@ -4412,6 +4430,9 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
     }
     if sections.is_empty() {
         return Err(t!("commands.export.no_op_with_path").into());
+    }
+    if let Some(s) = sections.iter().filter_map(|s| s.slot).find(|s| s.index() >= script.work_offsets()) {
+        return Err(t!("nc_post.no_offset", c = script.description.as_str(), slot = s.label()));
     }
     if !script.caps.rotary && sections.iter().any(|s| s.rotary.is_some()) {
         // The milling scripts of the data folder that can position the axis.

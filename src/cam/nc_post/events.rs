@@ -31,7 +31,7 @@ pub enum Event {
     CutterComp { side: Option<String>, raw: String },
     /// `G94 G40 G80`: feed per minute, no compensation, no cycle.
     Modes { raw: String },
-    /// `G54` … `G59`.
+    /// `G54` … `G59.3` (index 1 … 9).
     WorkOffset { code: String, index: u32, raw: String },
     /// `G64 P… Q0`: path blending within `tolerance`.
     Blending { tolerance: f64, raw: String },
@@ -265,8 +265,8 @@ pub fn parse(text: &str, clamp: &str, unclamp: &str) -> Result<Vec<Event>, Strin
             _ => {
                 let toks: Vec<&str> = l.split_whitespace().collect();
                 let parsed = match toks.as_slice() {
-                    [g] if g.len() == 3 && g.starts_with("G5") && ('4'..='9').contains(&g.chars().nth(2).unwrap_or(' ')) => {
-                        let index = g[1..].parse::<u32>().map_err(|_| bad(i - 1, raw))? - 53;
+                    [g] if crate::cam::wcs::WcsSlot::ALL.iter().any(|s| s.label() == *g) => {
+                        let index = crate::cam::wcs::WcsSlot::ALL.iter().position(|s| s.label() == *g).ok_or_else(|| bad(i - 1, raw))? as u32 + 1;
                         Some(Event::WorkOffset { code: g.to_string(), index, raw: r.clone() })
                     }
                     ["G64", p, "Q0"] => num(p, 'P').map(|tolerance| Event::Blending { tolerance, raw: r.clone() }),

@@ -102,7 +102,7 @@ pub fn block_zeros(engine: &CamEngine, stock: Option<&StockBox>) -> Result<Vec<B
     if bases.is_empty() || engine.operations.iter().any(|o| o.enabled && o.setup_id.is_none_or(|id| engine.setup(id).is_none())) {
         bases.push((None, engine.wcs.active, *engine.wcs.active_frame()));
     }
-    let all: Vec<WcsSlot> = (0..6).filter_map(WcsSlot::from_index).collect();
+    let all: Vec<WcsSlot> = WcsSlot::ALL.to_vec();
     let mut taken: Vec<WcsSlot> = Vec::new();
     for b in &bases {
         if taken.contains(&b.1) {

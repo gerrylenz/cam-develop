@@ -404,7 +404,8 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
                         arc = Some(g as u32 == 3);
                     }
                     20 | 91 | 61 | 41 | 42 => return Err(err(t!("nc.g_not_allowed", g = g as u32))),
-                    54..=59 => slot = WcsSlot::from_index((g as usize) - 54),
+                    // G59.1 is not G59.
+                    54..=59 => slot = Some(WcsSlot::from_g(g).ok_or_else(|| err(t!("nc.g_not_allowed", g = g)))?),
                     _ => {}
                 }
             } else if let Some(v) = word(t, 'X') {

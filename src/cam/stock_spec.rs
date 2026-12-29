@@ -133,6 +133,30 @@ fn part_points(part: &Aabb, vertices: &[DVec3]) -> Vec<DVec3> {
 }
 
 impl StockSpec {
+    /// Seen from above, the room the raw block of a part with the outline
+    /// `points` takes (a bar lying on its side: as a box round it).
+    pub fn block_box(&self, points: &[glam::DVec2]) -> (glam::DVec2, glam::DVec2) {
+        use glam::DVec2;
+        let (lo, hi) = points.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(a, b), p| (a.min(*p), b.max(*p)));
+        let c = (lo + hi) * 0.5;
+        let about = |half: DVec2| (lo.min(c - half), hi.max(c + half));
+        let upright = matches!(self.round_axis, RoundAxis::Auto | RoundAxis::Z);
+        match (self.form, self.sizing) {
+            (StockForm::Rect, StockSizing::FromPart) => (lo - DVec2::new(self.x_neg, self.y_neg), hi + DVec2::new(self.x_pos, self.y_pos)),
+            (StockForm::Rect, StockSizing::PartOnly) => (lo, hi),
+            (StockForm::Rect, StockSizing::Exact) => about(DVec2::new(self.len_x, self.len_y) * 0.5),
+            (StockForm::Round, StockSizing::Exact) if upright => about(DVec2::splat(self.diameter * 0.5)),
+            (StockForm::Round, sizing) if upright => {
+                let r = points.iter().map(|p| p.distance(c)).fold(0.0, f64::max);
+                about(DVec2::splat(r + if sizing == StockSizing::FromPart { self.radial } else { 0.0 }))
+            }
+            (StockForm::Round, _) => {
+                let more = self.radial.max(self.z_neg).max(self.z_pos);
+                (lo - DVec2::splat(more), hi + DVec2::splat(more))
+            }
+        }
+    }
+
     /// Prefill the exact dimensions from the workpiece (envelope + the
     /// allowances, rounded up to whole mm), so switching to „exakt“ starts
     /// from a stock that fits.
