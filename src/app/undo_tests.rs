@@ -946,3 +946,90 @@ fn one_path_leaves_the_others_alone() {
     commands::request_toolpaths(&mut s, None);
     assert!(s.cam.taken_over.is_empty() && has.iter().all(|id| s.cam.computed.contains(id)));
 }
+
+/// Right click on a feature in the browser: it goes with its operations and
+/// their paths, a marked one with all marked; undo brings everything back.
+#[test]
+fn a_feature_is_deleted_from_its_menu_and_back() {
+    let mut s = with_paths();
+    s.browser_tab = crate::app::state::BrowserTab::Modell;
+    let (before, before_paths) = (plan(&s), paths(&s));
+    let ctx = egui::Context::default();
+    let frame = |s: &mut AppState, events: Vec<egui::Event>| {
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 3000.0));
+        let out = ctx.run(egui::RawInput { events, screen_rect: Some(area), ..Default::default() }, |ctx| {
+            crate::ui::model_tree::show(ctx, s, egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(600.0, 2900.0)), 2900.0, area);
+        });
+        fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect().center())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        out.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+        found
+    };
+    let click = |s: &mut AppState, pos: egui::Pos2, button| {
+        let press = |pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        frame(s, vec![egui::Event::PointerMoved(pos)]);
+        frame(s, vec![press(true)]);
+        frame(s, vec![press(false)]);
+        frame(s, Vec::new());
+        frame(s, Vec::new())
+    };
+    let at = |found: &[(String, egui::Pos2)], text: &str| found.iter().find(|t| t.0.starts_with(text)).unwrap_or_else(|| panic!("{text}: {found:?}")).1;
+
+    // An operation in the middle: later paths are made on what it leaves.
+    let (mid, _) = middle(&s);
+    let one = s.cam_engine.operation(mid).unwrap().feature_id;
+    let name = s.cam_engine.feature(one).unwrap().name.clone();
+    let of = |s: &AppState, f| s.cam_engine.operations.iter().filter(|o| o.feature_id == f).count();
+    let (features, ops, own) = (s.cam_engine.features.len(), s.cam_engine.operations.len(), of(&s, one));
+    // Selected: its folder opens.
+    s.cam_engine.selected_operation = None;
+    s.cam_engine.select_feature_only(one);
+    for _ in 0..20 {
+        frame(&mut s, Vec::new());
+    }
+    // Another one marked: the menu is for the row under the pointer.
+    let other = s.cam_engine.features.iter().find(|f| f.id != one && of(&s, f.id) > 0).unwrap().id;
+    s.cam_engine.select_feature_only(other);
+    let row = at(&frame(&mut s, Vec::new()), &name);
+    let menu = click(&mut s, row, egui::PointerButton::Secondary);
+    click(&mut s, at(&menu, t!("tree.feature.delete")), egui::PointerButton::Primary);
+    assert!(s.cam_engine.feature(one).is_none() && s.cam_engine.feature(other).is_some(), "{}", s.status);
+    assert_eq!((s.cam_engine.features.len(), s.cam_engine.operations.len(), of(&s, one)), (features - 1, ops - own, 0));
+    assert!(s.cam_engine.setups.iter().all(|u| !u.feature_ids.contains(&one)));
+    assert_eq!(s.cam_engine.selected_feature, Some(other));
+    assert!(s.status.starts_with(&name), "{}", s.status);
+    paths_sound(&s);
+    assert!(s.undo(), "{}", s.status);
+    assert_eq!((plan(&s), paths(&s)), (before.clone(), before_paths.clone()));
+
+    // Both marked, right click on one of them: both.
+    s.cam_engine.select_feature_only(other);
+    s.cam_engine.toggle_feature_mark(one);
+    let row = at(&frame(&mut s, Vec::new()), &name);
+    let menu = click(&mut s, row, egui::PointerButton::Secondary);
+    click(&mut s, at(&menu, &t!("tree.feature.delete_n", n = 2)), egui::PointerButton::Primary);
+    assert_eq!(s.cam_engine.features.len(), features - 2, "{}", s.status);
+    assert!(of(&s, one) + of(&s, other) == 0 && s.cam_engine.selected_feature.is_none());
+    paths_sound(&s);
+    assert!(s.undo() && plan(&s) == before && paths(&s) == before_paths);
+    assert!(s.redo());
+    assert_eq!(s.cam_engine.features.len(), features - 2);
+    paths_sound(&s);
+}
+
+/// The bore under a deleted counterbore is not drilled into the full stock.
+#[test]
+fn a_bore_stays_blocked_without_its_counterbore() {
+    let mut s = planned();
+    let Some((bore, step)) = s.cam_engine.features.iter().find_map(|f| Some((f.id, f.counterbore_step?))) else { panic!("no counterbore in the part") };
+    assert_eq!(s.delete_features(&[step]), 1);
+    assert_eq!(run(&mut s, "plan.toolpaths"), Dispatch::Ran);
+    let drills: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == bore && o.kind == crate::cam::OperationKind::Drilling).collect();
+    assert!(!drills.is_empty() && drills.iter().all(|o| o.toolpath_id.is_none()), "{}", s.status);
+}

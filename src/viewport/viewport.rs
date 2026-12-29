@@ -80,6 +80,11 @@ pub struct Viewport {
     /// The part last clicked with the right button (`None`: beside every
     /// part), and the view's response its menu hangs on, for the application.
     pub menu_object: Option<CadObjectId>,
+    /// A drawing laid on the part being dragged, let go, or clicked (its
+    /// feature, and whether it joins the marked ones), for the application.
+    pub template_drag: Option<crate::app::template_move::TemplateDrag>,
+    pub template_drop: Option<crate::app::template_move::TemplateDrag>,
+    pub template_pick: Option<(crate::scene::object_id::FeatureId, bool)>,
     pub response: Option<egui::Response>,
     /// Height of the ground grid (set by the application each frame: under
     /// the table, or in the machine's Z 0 plane when no table is shown).
@@ -219,6 +224,9 @@ impl Default for Viewport {
             gizmo_output: None,
             chuck_object: None,
             menu_object: None,
+            template_drag: None,
+            template_drop: None,
+            template_pick: None,
             response: None,
             clamp_axis: None,
             box_drag: None,
@@ -487,8 +495,13 @@ pub fn show(
             }
         }
 
+        // A drawing laid on the part: moved, or its size by a handle.
+        let template_busy = !gizmo_busy
+            && !chuck_busy
+            && crate::app::template_move::gesture(viewport, scene, cam_engine, ui, &response, vp_gizmo, rect, &make_ray);
+
         // CAD-style: RMB orbit, MMB pan, LMB select / drag workpiece on table.
-        if gizmo_busy || chuck_busy {
+        if gizmo_busy || chuck_busy || template_busy {
         } else if response.dragged_by(egui::PointerButton::Secondary) {
             if viewport.orbit.drag != DragMode::Orbit {
                 viewport.orbit.begin_orbit();
@@ -609,7 +622,7 @@ pub fn show(
 
         // Chain preview: the outline under the pointer (not while dragging).
         viewport.hover_chain = match response.hover_pos() {
-            Some(pos) if viewport.orbit.drag == DragMode::None => {
+            Some(pos) if viewport.orbit.drag == DragMode::None && viewport.template_drag.is_none() => {
                 let alt = ui.input(|i| i.modifiers.alt);
                 chain_at(scene, viewport.camera.view_proj(aspect), rect, pos, make_ray(pos), alt)
             }
@@ -617,7 +630,7 @@ pub fn show(
         };
         // Feature preview: the face under the pointer where no chain is.
         viewport.hover_face = match response.hover_pos() {
-            Some(pos) if viewport.orbit.drag == DragMode::None && viewport.hover_chain.is_none() => {
+            Some(pos) if viewport.orbit.drag == DragMode::None && viewport.template_drag.is_none() && viewport.hover_chain.is_none() => {
                 let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
                 pick_face(scene, make_ray(pos), &world_of).map(|f| (f.face_id, f.body_id))
             }
@@ -655,6 +668,11 @@ pub fn show(
             if let Some(p) = node {
                 // A WCS node takes the click (no selection change).
                 viewport.pending_wcs_node = Some((p, ui.input(|i| i.modifiers.shift)));
+            } else if let Some(id) = response
+                .interact_pointer_pos()
+                .and_then(|p| crate::app::template_move::clicked(viewport, scene, cam_engine, make_ray(p)))
+            {
+                viewport.template_pick = Some((id, ui.input(|i| i.modifiers.command || i.modifiers.shift)));
             } else if let Some(hc) = viewport.hover_chain.clone() {
                 // An outline edge takes the click: its whole chain.
                 let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
@@ -782,6 +800,15 @@ pub fn show(
             .collect();
         let color = egui::Color32::from_rgb(255, 150, 30);
         ui.painter_at(rect).add(egui::Shape::line(pts, egui::Stroke::new(3.0_f32, color)));
+    }
+
+    // Marked drawings: their frames.
+    {
+        let vp = viewport.camera.view_proj(aspect);
+        let (inv, perspective) = (vp.inverse(), matches!(viewport.camera.projection, Projection::Perspective));
+        let v = |x: f32, y: f32| DVec2::new(x as f64, y as f64);
+        let ray = |p: egui::Pos2| ray_from_ndc(inv, pointer_to_ndc(v(p.x, p.y), v(rect.min.x, rect.min.y), v(rect.width(), rect.height())), perspective);
+        crate::app::template_move::paint(&ui.painter_at(rect), viewport, scene, cam_engine, vp, rect, &ray);
     }
 
     // The clamping axis of the clicked face, on top of the scene.

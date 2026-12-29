@@ -506,6 +506,20 @@ impl CamEngine {
         Ok(())
     }
 
+    /// Takes features off the list; their operations must be gone already.
+    pub fn remove_features(&mut self, ids: &[FeatureId]) {
+        self.features.retain(|f| !ids.contains(&f.id));
+        for s in &mut self.setups {
+            s.feature_ids.retain(|f| !ids.contains(f));
+        }
+        self.machine_findings.retain(|f| !ids.contains(&f.feature_id));
+        self.selected_features.retain(|f| !ids.contains(f));
+        if self.selected_feature.is_some_and(|f| ids.contains(&f)) {
+            self.selected_feature = None;
+            self.selected_features.clear();
+        }
+    }
+
     pub fn split_feature_faces(
         &mut self,
         id: FeatureId,

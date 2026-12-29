@@ -16,6 +16,7 @@ pub mod part_pose;
 pub mod project_io;
 pub mod demo_recorder;
 pub mod drawing;
+pub mod template_move;
 #[cfg(test)]
 mod drawing_tests;
 pub mod plan_progress;

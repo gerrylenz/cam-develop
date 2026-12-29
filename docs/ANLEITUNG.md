@@ -770,6 +770,9 @@ speichert es beim Beenden.
 | Mausrad | zum Mauszeiger hin zoomen |
 | Klick auf eine Fläche | Fläche oder Feature wählen |
 | Strg oder Shift beim Klick | Auswahl erweitern |
+| Klick auf eine aufgelegte Zeichnung | Zeichnung markieren: Sie bekommt einen Rahmen mit vier Ecken; ein weiterer Klick wählt, was darunter liegt |
+| linke Taste auf einer aufgelegten Zeichnung ziehen | Zeichnung verschieben, auch um ein Rohr herum; Esc bricht ab |
+| linke Taste an einer Ecke des Rahmens ziehen | Zeichnung größer oder kleiner machen, im gleichen Verhältnis |
 | linke Taste am Teil ziehen | Teil auf dem Tisch verschieben; liegen mehrere Teile da, nur das angefasste |
 | Shift und linke Taste am Teil ziehen | alle Teile gemeinsam verschieben |
 | linke Taste neben dem Teil ziehen | Rahmen aufziehen und Features markieren |
@@ -862,6 +865,11 @@ Danach erkennt es die Features. Im Browser steht unter dem Teil
 
 Klicke ein Feature im Browser an. Die Ansicht zeigt es farbig. Mit dem
 Haken davor schließt du es von der Planung aus.
+
+**Ein Feature löschen:** Klicke es im Browser unter „Modell“ mit der rechten
+Maustaste an und wähle **Feature löschen**. Seine Operationen und deren Bahnen
+gehen mit, das Modell bleibt gleich. Sind mehrere Features markiert (Strg oder
+Shift beim Klick), gilt es für alle markierten. Strg+Z holt alles zurück.
 
 **Mehrere Körper in der Datei:** Das Programm weiß dann nicht, was das Teil
 und was zum Beispiel der Schraubstock ist. Jeder Körper steht im Bauteilbaum

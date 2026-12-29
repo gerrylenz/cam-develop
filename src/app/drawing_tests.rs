@@ -817,3 +817,220 @@ fn a_wound_drawing_keeps_its_size_on_another_mantle() {
     let (s, _) = plate(dir.path(), MachineProcess::Milling, None);
     assert!(s.drawing_mantles().is_empty());
 }
+
+/// The mouse on the view from above, as the window drives it.
+struct Mouse {
+    ctx: eframe::egui::Context,
+}
+
+impl Mouse {
+    const AREA: eframe::egui::Rect = eframe::egui::Rect { min: eframe::egui::Pos2::ZERO, max: eframe::egui::Pos2 { x: 800.0, y: 600.0 } };
+
+    fn new(s: &mut AppState) -> Mouse {
+        let c = part(s).center();
+        s.viewport.camera.look_along_feature(c, DVec3::Z, 200.0);
+        Mouse { ctx: Default::default() }
+    }
+
+    fn vp(s: &AppState) -> DMat4 {
+        s.viewport.camera.view_proj((Self::AREA.width() / Self::AREA.height()) as f64)
+    }
+
+    fn at(s: &AppState, p: DVec3) -> eframe::egui::Pos2 {
+        crate::viewport::overlays::project(Self::vp(s), p, Self::AREA).unwrap()
+    }
+
+    /// One frame; returns whether the button was the drawing's.
+    fn frame(&self, s: &mut AppState, events: Vec<eframe::egui::Event>, modifiers: eframe::egui::Modifiers) -> bool {
+        use crate::renderer::picking::{pointer_to_ndc, ray_from_ndc};
+        let (vp, mut busy) = (Self::vp(s), false);
+        let perspective = matches!(s.viewport.camera.projection, crate::renderer::camera::Projection::Perspective);
+        let input = eframe::egui::RawInput { events, modifiers, screen_rect: Some(Self::AREA), ..Default::default() };
+        let _ = self.ctx.run(input, |ctx| {
+            eframe::egui::CentralPanel::default().frame(eframe::egui::Frame::NONE).show(ctx, |ui| {
+                let (rect, r) = ui.allocate_exact_size(ui.available_size(), eframe::egui::Sense::click_and_drag());
+                assert_eq!(rect, Self::AREA);
+                let ray = |p: eframe::egui::Pos2| {
+                    let ndc = pointer_to_ndc(DVec2::new(p.x as f64, p.y as f64), DVec2::ZERO, DVec2::new(rect.width() as f64, rect.height() as f64));
+                    ray_from_ndc(vp.inverse(), ndc, perspective)
+                };
+                busy = crate::app::template_move::gesture(&mut s.viewport, &s.scene, &s.cam_engine, ui, &r, vp, rect, &ray);
+                if r.clicked() {
+                    let p = r.interact_pointer_pos().unwrap();
+                    s.viewport.template_pick = crate::app::template_move::clicked(&s.viewport, &s.scene, &s.cam_engine, ray(p)).map(|id| (id, false));
+                }
+                crate::app::template_move::paint(ui.painter(), &s.viewport, &s.scene, &s.cam_engine, vp, rect, &ray);
+            });
+        });
+        s.after_template_gesture();
+        busy
+    }
+
+    fn drag(&self, s: &mut AppState, from: DVec3, to: DVec3, modifiers: eframe::egui::Modifiers, esc: bool) -> bool {
+        use eframe::egui::{Event, Key, PointerButton};
+        let (a, b) = (Self::at(s, from), Self::at(s, to));
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers };
+        self.frame(s, vec![Event::PointerMoved(a)], modifiers);
+        s.gesture_starts();
+        self.frame(s, vec![button(a, true)], modifiers);
+        self.frame(s, vec![Event::PointerMoved(a.lerp(b, 0.5))], modifiers);
+        let busy = self.frame(s, vec![Event::PointerMoved(b)], modifiers);
+        if esc {
+            self.frame(s, vec![Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers }], modifiers);
+        }
+        self.frame(s, vec![button(b, false)], modifiers);
+        self.frame(s, vec![], modifiers);
+        assert!(s.viewport.template_drag.is_none() && s.viewport.template_drop.is_none());
+        busy
+    }
+
+    fn click(&self, s: &mut AppState, p: DVec3) {
+        self.drag(s, p, p, Default::default(), false);
+    }
+}
+
+fn frame_of(s: &AppState, id: crate::scene::object_id::FeatureId) -> (DVec2, DVec2) {
+    let f = s.cam_engine.feature(id).unwrap();
+    crate::cam::engrave_template::Sheet::of(f).unwrap().frame(f).unwrap()
+}
+
+/// 2026-12-29: a drawing laid on the part is marked, moved and made larger
+/// with the left button; its paths go and are made at the new place.
+#[test]
+fn a_laid_on_drawing_is_moved_and_resized_in_the_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, svg) = plate(dir.path(), MachineProcess::Milling, None);
+    add_v_cutter(&mut s);
+    run(&mut s, "stock.from_model");
+    s.open_drawing(&svg, DrawingUse::Engrave).unwrap();
+    let d = s.template_dialog.take().unwrap();
+    let id = s.engrave_drawing(&d.name, &d.template, &d.place, 0.2, true, None).unwrap();
+    let (lo, hi) = frame_of(&s, id);
+    assert!((hi - lo - DVec2::new(40.0, 20.0)).length() < 1e-3, "{lo} {hi}");
+    let top = part(&s).max.z;
+    let mid = (0.5 * (lo + hi)).extend(top);
+    run(&mut s, "strat.engrave");
+    run(&mut s, "plan.toolpaths");
+    // Every cut of the paths lies on the drawing.
+    let on_it = |s: &AppState| {
+        let (lo, hi) = frame_of(s, id);
+        let cuts: Vec<_> = s.cam.toolpaths.values().flat_map(|t| t.points.iter()).filter(|p| p.position.z < top - 0.1).map(|p| p.position.truncate()).collect();
+        assert!(!cuts.is_empty(), "{}", s.status);
+        assert!(cuts.iter().all(|p| p.cmpge(lo - 0.5).all() && p.cmple(hi + 0.5).all()));
+        let (a, b) = cuts.iter().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |e, p| (e.0.min(*p), e.1.max(*p)));
+        assert!((a - lo).length() < 1.0 && (b - hi).length() < 1.0, "{a} {b} {lo} {hi}");
+    };
+    on_it(&s);
+
+    // A click marks it; one beside it is not its.
+    let m = Mouse::new(&mut s);
+    s.cam_engine.clear_picks();
+    m.click(&mut s, mid + DVec3::new(35.0, 0.0, 0.0));
+    assert!(s.cam_engine.marked_features().is_empty());
+    m.click(&mut s, mid);
+    assert_eq!(s.cam_engine.marked_features(), [id]);
+
+    // Moved: the same drawing elsewhere, one step, the paths outdated.
+    let none = Default::default();
+    let before = s.cam_engine.feature(id).unwrap().clone();
+    assert!(m.drag(&mut s, mid, mid + DVec3::new(12.0, -9.0, 0.0), none, false));
+    let (a, b) = frame_of(&s, id);
+    let by = a - lo;
+    assert!((by - DVec2::new(12.0, -9.0)).length() < 0.3 && (b - hi - by).length() < 1e-9, "{by}");
+    let now = s.cam_engine.feature(id).unwrap().clone();
+    assert_eq!((now.id, &now.name, now.dimensions.depth, now.follow_lines), (before.id, &before.name, before.dimensions.depth, true));
+    assert!((now.position - before.position - by.extend(0.0)).length() < 1e-9);
+    assert!((now.bounds.unwrap().min.truncate() - a).length() < 1e-9 && now.bounds.unwrap().min.z == before.bounds.unwrap().min.z);
+    s.check_path_inputs();
+    assert!(s.cam.toolpaths.is_empty() && !s.cam_engine.operations.is_empty());
+    run(&mut s, "plan.toolpaths");
+    on_it(&s);
+
+    // Its size at the upper right corner: the lower left one stays.
+    let to = a + 1.5 * (b - a);
+    assert!(m.drag(&mut s, b.extend(top), to.extend(top), none, false));
+    let (c, e) = frame_of(&s, id);
+    assert!((c - a).length() < 1e-9 && (e - to).length() < 0.4, "{c} {e}");
+    assert!(((e - c).x / (e - c).y - (hi - lo).x / (hi - lo).y).abs() < 1e-9, "in proportion");
+    let f = s.cam_engine.feature(id).unwrap();
+    assert_eq!(f.dimensions.depth, 0.2);
+    let name = f.name.clone();
+    assert!(name.contains(&format!("({:.1} mm", (e - c).x)), "{name}");
+    assert!(s.cam_engine.operations.iter().filter(|o| o.feature_id == id).all(|o| !o.name.contains(&before.name)));
+    s.check_path_inputs();
+    run(&mut s, "plan.toolpaths");
+    on_it(&s);
+
+    // Off the part, called off, or with Shift (the whole part): it stays.
+    let at = (0.5 * (c + e)).extend(top);
+    assert!(m.drag(&mut s, at, at + DVec3::new(-125.0, 0.0, 0.0), none, false));
+    assert_eq!(frame_of(&s, id), (c, e));
+    assert_eq!(s.status, t!("template.stays", why = t!("drawing.misses")));
+    assert!(m.drag(&mut s, at, at + DVec3::new(-10.0, 0.0, 0.0), none, true));
+    assert!(!m.drag(&mut s, at, at + DVec3::new(-10.0, 0.0, 0.0), eframe::egui::Modifiers::SHIFT, false));
+    assert_eq!(frame_of(&s, id), (c, e));
+    // As small as it gets: never turned over.
+    assert!(m.drag(&mut s, e.extend(top), (c - 20.0).extend(top), none, false));
+    let (g, h) = frame_of(&s, id);
+    assert!((g - c).length() < 1e-9 && ((h - g).x - 1.0).abs() < 1e-6, "{g} {h}");
+    for _ in 0..3 {
+        assert!(s.undo(), "{}", s.status);
+    }
+    assert_eq!(frame_of(&s, id), (lo, hi));
+    assert_eq!(s.cam_engine.feature(id).unwrap().name, before.name);
+}
+
+/// The same on a tube: along it and round it, never off its end.
+#[test]
+fn a_wound_drawing_is_moved_and_resized_on_the_tube() {
+    use crate::cad::shapes::ShapeKind;
+    use crate::cam::engrave_template::Sheet;
+    let dir = tempfile::tempdir().unwrap();
+    let step = shapes::make(&ShapeSpec { kind: ShapeKind::Tube, diameter: 50.0, tube_wall: 5.0, length: 150.0, ..Default::default() }, dir.path()).unwrap();
+    let svg = dir.path().join("schild.svg");
+    std::fs::write(&svg, SIGN).unwrap();
+    let mut s = AppState::new();
+    import(&mut s, &step, None);
+    s.stock_spec = crate::cam::stock_spec::StockSpec { form: crate::cam::stock_spec::StockForm::Round, radial: 0.0, ..Default::default() };
+    commands::create_stock_from_spec(&mut s).unwrap();
+    s.open_drawing(&svg, DrawingUse::Engrave).unwrap();
+    let d = s.template_dialog.take().unwrap();
+    let id = s.engrave_drawing(&d.name, &d.template, &d.place, 0.3, true, d.mantle()).unwrap();
+    let (lo, hi) = frame_of(&s, id);
+    let size = hi - lo;
+    let sheet = |s: &AppState| Sheet::of(s.cam_engine.feature(id).unwrap()).unwrap();
+    let m = Mouse::new(&mut s);
+    let none = Default::default();
+    let mid = 0.5 * (lo + hi);
+
+    // 20 along, 15 mm round it.
+    let to = mid + DVec2::new(20.0, 15.0);
+    let (from, there) = (sheet(&s).world(mid), sheet(&s).world(to));
+    assert!(m.drag(&mut s, from, there, none, false));
+    let (a, b) = frame_of(&s, id);
+    assert!((0.5 * (a + b) - to).length() < 0.4 && (b - a - size).length() < 1e-6, "{a} {b} {}", s.status);
+    let f = s.cam_engine.feature(id).unwrap().clone();
+    let g = f.wrap.clone().unwrap();
+    assert!((f.position - sheet(&s).world(0.5 * (a + b))).length() < 1e-6);
+    for p in f.inner_boundary_polylines.iter().flatten() {
+        let q = *p - g.axis_point;
+        assert!(((q - g.axis_dir * q.dot(g.axis_dir)).length() - 25.0).abs() < 1e-6);
+    }
+    assert!((g.floor_radius - 24.7).abs() < 1e-9);
+
+    // Larger about the corner across: twice as far as its middle.
+    let half = 0.5 * (a + b);
+    let (from, there) = (sheet(&s).world(a), sheet(&s).world(b + 1.25 * (a - b)));
+    assert!(m.drag(&mut s, from, there, none, false));
+    let (c, e) = frame_of(&s, id);
+    assert!((e - b).length() < 1e-6 && ((e - c).x / size.x - 1.25).abs() < 0.02 && ((e - c).x / (e - c).y - size.x / size.y).abs() < 1e-6, "{c} {e} {half} {}", s.status);
+
+    // Off the end of the tube: it stays.
+    let p = 0.5 * (c + e);
+    let (from, there) = (sheet(&s).world(p), sheet(&s).world(p + DVec2::new(70.0, 0.0)));
+    assert!(m.drag(&mut s, from, there, none, false));
+    assert_eq!(frame_of(&s, id), (c, e));
+    assert_eq!(s.status, t!("template.stays", why = t!("drawing.off_mantle")));
+    assert!(s.undo() && s.undo());
+    assert_eq!(frame_of(&s, id), (lo, hi));
+}

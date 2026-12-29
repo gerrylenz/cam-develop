@@ -264,7 +264,7 @@ fn a_laid_on_engraving_is_seen_on_the_part() {
     let key = format!("{}1", et::KEY_PREFIX);
     let id = engine.add_chain_feature(&key, |id| et::feature(id, BodyId(2), "schild", &key, &rings, 5.0, 0.04)).unwrap();
     let mut picture = |engine: &crate::cam::CamEngine, shown: bool, below: bool| {
-        let lines = template_lines(engine, |_| shown);
+        let lines = template_lines(engine, None, |_| shown);
         assert!(lines.iter().flatten().all(|(a, b)| (a.z - 5.0).abs() < 1e-9 && (b.z - 5.0).abs() < 1e-9));
         gpu.sync_meshes(&scene);
         gpu.begin_toolpaths();

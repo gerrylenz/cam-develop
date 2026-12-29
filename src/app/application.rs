@@ -2632,7 +2632,7 @@ impl CamApplication {
                 );
                 overlay_opts.wcs_nodes = &wcs_nodes;
                 let scene = &self.state.scene;
-                overlay_opts.template_lines = crate::viewport::overlays::template_lines(&self.state.cam_engine, |b| {
+                overlay_opts.template_lines = crate::viewport::overlays::template_lines(&self.state.cam_engine, self.state.viewport.template_drag.as_ref(), |b| {
                     scene.objects.iter().any(|o| o.visible && o.cad_body_id == Some(b))
                 });
                 if !crate::app::commands::safety_regions_in_view(&self.state) {
@@ -2732,6 +2732,7 @@ impl CamApplication {
                 s.meshes_dirty = true;
             });
         }
+        self.state.after_template_gesture();
         let by = std::mem::take(&mut self.state.viewport.pending_move_delta_xy);
         let dropped = self.state.viewport.move_end_object.take();
         self.state.drag_on_table(by, dropped);

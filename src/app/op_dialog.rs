@@ -6,7 +6,7 @@
 
 use crate::app::state::AppState;
 use crate::cam::operations::{CamOperation, OperationKind};
-use crate::scene::object_id::OperationId;
+use crate::scene::object_id::{FeatureId, OperationId};
 
 /// M58 — pages of the operation window (left navigation), in groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -676,6 +676,37 @@ impl AppState {
             };
         }
         deleted
+    }
+
+    /// Delete features (browser) with their operations and the paths of
+    /// these; later paths are outdated as in [`Self::delete_operation`].
+    /// A bore under a deleted counterbore keeps its link: it stays blocked.
+    pub fn delete_features(&mut self, ids: &[FeatureId]) -> usize {
+        let names: Vec<_> = ids.iter().filter_map(|id| self.cam_engine.feature(*id)).map(|f| f.name.clone()).collect();
+        let what = match names.as_slice() {
+            [] => return 0,
+            [name] => name.clone(),
+            _ => t!("op_dialog.features_n", n = names.len()),
+        };
+        self.undoable(&t!("undo.what.delete", name = what), |s| {
+            let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| ids.contains(&o.feature_id)).map(|o| o.id).collect();
+            let with_path = |s: &Self| s.cam_engine.operations.iter().filter(|o| !ops.contains(&o.id) && o.toolpath_id.is_some()).count();
+            let before = with_path(s);
+            for id in &ops {
+                s.delete_operation_now(*id);
+            }
+            let outdated = before - with_path(s);
+            s.cam_engine.remove_features(ids);
+            s.meshes_dirty = true;
+            s.status = t!("op_dialog.deleted", name = what);
+            if !ops.is_empty() {
+                s.status.push_str(&t!("op_dialog.deleted_with_ops", n = ops.len()));
+            }
+            if outdated > 0 {
+                s.status.push_str(&t!("op_dialog.deleted_and_outdated", n = outdated));
+            }
+        });
+        names.len()
     }
 
     /// Switches operations on or off (browser).

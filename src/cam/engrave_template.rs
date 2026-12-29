@@ -623,6 +623,157 @@ pub fn wound_again(old: &CamFeature, body: BodyId, mantles: &[Mantle]) -> Option
     Some(f)
 }
 
+/// The surface a template lies on, laid flat: points on it in mm.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Sheet {
+    /// World XY at this height, seen from above.
+    Flat { z: f64 },
+    /// Along the axis and round it (from `e1` towards `dir × e1`).
+    Round { point: DVec3, dir: DVec3, e1: DVec3, radius: f64 },
+}
+
+/// Larger or smaller about `anchor`, then moved (points of a [`Sheet`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Change {
+    pub anchor: DVec2,
+    pub scale: f64,
+    pub by: DVec2,
+}
+
+impl Default for Change {
+    fn default() -> Self {
+        Self { anchor: DVec2::ZERO, scale: 1.0, by: DVec2::ZERO }
+    }
+}
+
+impl Change {
+    pub fn at(&self, p: DVec2) -> DVec2 {
+        self.anchor + (p - self.anchor) * self.scale + self.by
+    }
+}
+
+impl Sheet {
+    /// `None`: no template, or one that does not lie as it was laid.
+    pub fn of(f: &CamFeature) -> Option<Sheet> {
+        if !is_template(f) {
+            return None;
+        }
+        match f.wrap.as_ref() {
+            Some(g) => (g.outer_radius > 1e-6).then_some(Sheet::Round { point: g.axis_point, dir: g.axis_dir, e1: g.e1, radius: g.outer_radius }),
+            None => (f.orientation.z > 1.0 - 1e-9).then_some(Sheet::Flat { z: f.position.z }),
+        }
+    }
+
+    /// Corners of the drawing `f` on it.
+    pub fn frame(&self, f: &CamFeature) -> Option<(DVec2, DVec2)> {
+        let grow = |e: Option<(DVec2, DVec2)>, p: DVec2| Some(e.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
+        let e = match (self, f.wrap.as_ref()) {
+            (Sheet::Round { radius, .. }, Some(g)) => g.rings.iter().flatten().map(|p| DVec2::new(p.0, p.1 * radius)).fold(None, grow),
+            _ => f.inner_boundary_polylines.iter().flatten().map(|p| p.truncate()).fold(None, grow),
+        };
+        e.filter(|(lo, hi)| (*hi - *lo).max_element() > 1e-6)
+    }
+
+    /// Size of a frame [mm], along X or the axis first.
+    pub fn size(&self, frame: (DVec2, DVec2)) -> DVec2 {
+        frame.1 - frame.0
+    }
+
+    pub fn world(&self, p: DVec2) -> DVec3 {
+        match *self {
+            Sheet::Flat { z } => p.extend(z),
+            Sheet::Round { point, dir, radius, .. } => point + dir * p.x + self.normal(p) * radius,
+        }
+    }
+
+    fn normal(&self, p: DVec2) -> DVec3 {
+        match *self {
+            Sheet::Flat { .. } => DVec3::Z,
+            Sheet::Round { dir, e1, radius, .. } => {
+                let a = p.y / radius;
+                e1 * a.cos() + dir.cross(e1) * a.sin()
+            }
+        }
+    }
+
+    /// Seen from outside at `p` when looked along `look`.
+    pub fn faces(&self, p: DVec2, look: DVec3) -> bool {
+        self.normal(p).dot(look) < -1e-6
+    }
+
+    /// Where a point of the world lies on it, round it on the turn nearest
+    /// to `near`.
+    fn point_of(&self, q: DVec3, near: DVec2) -> DVec2 {
+        match *self {
+            Sheet::Flat { .. } => q.truncate(),
+            Sheet::Round { point, dir, e1, radius } => {
+                let d = q - point;
+                let turn = std::f64::consts::TAU * radius;
+                let y = d.dot(dir.cross(e1)).atan2(d.dot(e1)) * radius;
+                DVec2::new(d.dot(dir), y + ((near.y - y) / turn).round() * turn)
+            }
+        }
+    }
+
+    /// Where a line of sight meets it from outside, and how far along.
+    pub fn hit(&self, origin: DVec3, look: DVec3, near: DVec2) -> Option<(DVec2, f64)> {
+        let t = match *self {
+            Sheet::Flat { z } => (look.z < -1e-6).then(|| (z - origin.z) / look.z)?,
+            Sheet::Round { point, dir, radius, .. } => {
+                let across = |v: DVec3| v - dir * v.dot(dir);
+                let (o, l) = (across(origin - point), across(look));
+                let (a, b, c) = (l.length_squared(), o.dot(l), o.length_squared() - radius * radius);
+                let root = b * b - a * c;
+                (a > 1e-12 && root >= 0.0).then(|| (-b - root.sqrt()) / a)?
+            }
+        };
+        Some((self.point_of(origin + look * t, near), t))
+    }
+
+    /// A point of an outline drawn on it, after `c` (`middle` of the
+    /// drawing). Only to look at.
+    pub fn moved(&self, q: DVec3, middle: DVec2, c: &Change) -> DVec3 {
+        self.world(c.at(self.point_of(q, middle)))
+    }
+}
+
+/// The template `f` lying on `sheet` after `c`; as deep as before.
+pub fn changed(f: &CamFeature, sheet: &Sheet, c: &Change) -> CamFeature {
+    let mut f = f.clone();
+    f.dimensions.primary *= c.scale;
+    f.dimensions.secondary *= c.scale;
+    f.name = width_in_name(&f.name, c.scale);
+    if let (Sheet::Round { radius, .. }, true) = (sheet, f.wrap.is_some()) {
+        let middle = c.at(sheet.point_of(f.position, sheet.frame(&f).map_or(DVec2::ZERO, |(lo, hi)| 0.5 * (lo + hi))));
+        (f.position, f.orientation) = (sheet.world(middle), sheet.normal(middle));
+        for p in f.wrap.iter_mut().flat_map(|g| g.rings.iter_mut()).flatten() {
+            let q = c.at(DVec2::new(p.0, p.1 * radius));
+            *p = (q.x, q.y / radius);
+        }
+        draw_outlines(&mut f);
+        return f;
+    }
+    let lay = |p: &mut DVec3| *p = c.at(p.truncate()).extend(p.z);
+    lay(&mut f.position);
+    f.boundary_polyline.iter_mut().chain(f.inner_boundary_polylines.iter_mut().flatten()).for_each(lay);
+    if let Some(b) = f.bounds.as_mut() {
+        lay(&mut b.min);
+        lay(&mut b.max);
+    }
+    f
+}
+
+/// „… (50.0 mm, 0.3 mm tief)“: the width after a change of size. A name
+/// without it stays.
+fn width_in_name(name: &str, scale: f64) -> String {
+    let at = name.rfind('(').map(|i| i + 1);
+    let end = at.and_then(|i| name[i..].find(' ').map(|n| i + n));
+    match at.zip(end).and_then(|(a, b)| Some((a, b, name[a..b].parse::<f64>().ok()?))) {
+        Some((a, b, w)) if scale != 1.0 => format!("{}{:.1}{}", &name[..a], w * scale, &name[b..]),
+        _ => name.to_string(),
+    }
+}
+
 /// A depth with one decimal, a shallow one with two (0.04, not 0.0).
 pub fn depth_text(depth: f64) -> String {
     if (depth * 10.0 - (depth * 10.0).round()).abs() < 1e-6 { format!("{depth:.1}") } else { format!("{depth:.2}") }
