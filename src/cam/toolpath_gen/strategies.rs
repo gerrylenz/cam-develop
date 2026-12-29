@@ -71,7 +71,8 @@ pub(crate) fn floor_origin_axial_range(job: &ToolpathJobSpec, b: &PathBuilder) -
 /// layer without material information, and the base of its retract.
 fn floor_origin_stock_top(job: &ToolpathJobSpec, b: &PathBuilder) -> f64 {
     let overhang = stock_overhang_local(job, &b.frame);
-    let depth = cut_depth(job).max(0.2);
+    // At least 0.2 only without a stock above the floor to go by.
+    let depth = if overhang > 1e-6 { cut_depth(job) } else { cut_depth(job).max(0.2) };
     overhang.max(depth)
 }
 

@@ -254,6 +254,10 @@ fn can_reload_model(s: &AppState, importing: bool) -> Availability {
     not_importing(s, importing)?;
     if s.document.is_none() { Err(t!("state.no_model")) } else { Ok(()) }
 }
+fn can_lay_drawing(s: &AppState, importing: bool) -> Availability {
+    not_importing(s, importing)?;
+    if s.document.is_none() { Err(t!("drawing.no_part")) } else { Ok(()) }
+}
 pub(crate) fn can_add_parts(s: &AppState, importing: bool) -> Availability {
     not_importing(s, importing)?;
     if s.cam.is_plasma() {
@@ -1964,24 +1968,20 @@ fn only_wrapped_marked(s: &AppState) -> bool {
     let marked = s.cam_engine.marked_features();
     !marked.is_empty() && marked.iter().all(|id| s.cam_engine.feature(*id).is_some_and(|f| f.kind == crate::cam::FeatureKind::Wrapped))
 }
-/// Gravurvorlage laden…: a DXF / SVG drawing, then its window (size, depth).
+/// Gravurvorlage laden…: a drawing in the window, set to engraving.
 fn r_engrave_template(s: &mut AppState, ctx: &mut CommandCtx) {
-    let Some(path) = ctx.dialogs.pick_template() else { return };
-    open_engrave_template(s, &path);
+    pick_drawing(s, ctx, crate::app::drawing::DrawingUse::Engrave);
 }
-
-/// The template window for the drawing at `path` (an error in the status
-/// line): 80 % of the stock's width at most, 1 mm deep.
-pub fn open_engrave_template(s: &mut AppState, path: &std::path::Path) {
-    match crate::cam::engrave_template::read(path) {
-        Ok(t) => {
-            let natural = t.size().x;
-            let room = s.cam.stock.as_ref().map_or(f64::INFINITY, |st| 0.8 * st.aabb.size().x.min(st.aabb.size().y * t.size().x / t.size().y.max(1e-9)));
-            let width = if natural > room { room } else { natural };
-            let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("").to_string();
-            s.template_dialog = Some(crate::app::state::TemplateDialog { name, template: t, width: (width * 10.0).round() / 10.0, depth: 1.0 });
-        }
-        Err(e) => s.status = t!("template.load_failed", e = e),
+/// Zeichnung auflegen…: to mill or cut it; what exactly is asked there.
+fn r_drawing_place(s: &mut AppState, ctx: &mut CommandCtx) {
+    use crate::app::drawing::DrawingUse as U;
+    let what = if s.cam.is_plasma() { U::CutOut } else { U::Pocket };
+    pick_drawing(s, ctx, what);
+}
+fn pick_drawing(s: &mut AppState, ctx: &mut CommandCtx, what: crate::app::drawing::DrawingUse) {
+    let Some(path) = ctx.dialogs.pick_template() else { return };
+    if let Err(e) = s.open_drawing(&path, what) {
+        s.status = t!("template.load_failed", e = e);
     }
 }
 /// V-Carving: the engraving with a pointed tool, depth after the width.
@@ -3001,6 +3001,7 @@ static REGISTRY: &[CommandSpec] = &[
         has_selected_op,
         r_op_deselect
     ),
+    cmd!("drawing.place", StratSlot, None, can_lay_drawing, r_drawing_place),
     // Formen: simple parts without a CAD file
     cmd!("shape.rect", Stock, None, not_importing, r_shape_rect),
     cmd!("shape.frame", Stock, None, not_importing, r_shape_frame),

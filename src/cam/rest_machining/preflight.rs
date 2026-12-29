@@ -596,6 +596,10 @@ pub fn run_rest_preflight_with_export_wcs(
     };
     tp.name = op.name.clone();
     let path_removed = optimize_rest_toolpath_duplicates(&mut tp);
+    if let Some(sz) = access_ctx.and_then(|c| c.clearance_z).filter(|_| crate::cam::safe_height::applies(job.operation_kind, &tp)) {
+        let axis = candidate.approach.try_normalize().unwrap_or(DVec3::Z);
+        crate::cam::safe_height::lift(&mut tp, axis, crate::cam::safe_height::along(sz.z, stock, axis));
+    }
     // Phase 13.24/13.25 — PreparedExport + job/preflight fingerprints.
     let occ_fp_now = rest.occupancy_content_fingerprint();
     let occ_rev_now = rest.occupancy_revision();

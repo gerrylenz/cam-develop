@@ -6,7 +6,7 @@
 //! The part check then lets the wider cut pass there and nowhere else.
 
 use crate::cam::cut_frame::CutFrame;
-use crate::cam::engraving_tool::{engrave_plan, vcarve_depth};
+use crate::cam::engraving_tool::{plan_for, vcarve_depth};
 use crate::cam::feature::CamFeature;
 use crate::cam::operations::{CamOperation, OperationKind};
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
@@ -72,7 +72,7 @@ pub fn refusal(op: &CamOperation, feature: &CamFeature, tool: &CuttingToolSpec) 
     let wider = |w: f64| t!("validation.tool_wider", d = format!("{:.2}", tool.diameter), w = format!("{w:.2}"));
     // `ok`: the feature is long enough to go down along it.
     let (why, width, depth, ok) = match op.kind {
-        OperationKind::Engraving => (engrave_plan(tool, d.secondary, d.depth).err()?, d.secondary, d.depth, true),
+        OperationKind::Engraving => (plan_for(tool, feature.follow_lines, d.secondary, d.depth).err()?, d.secondary, d.depth, !feature.follow_lines),
         OperationKind::VCarving => {
             let want = vcarve_wanted(op.depth, d.depth);
             (vcarve_depth(tool, want).err()?, d.secondary, want, true)

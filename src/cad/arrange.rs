@@ -145,7 +145,7 @@ fn fingerprint(file: &Path) -> Result<String, String> {
 }
 
 /// The solids of a file, as the import takes them.
-fn solids(file: &Path) -> Result<Vec<Shape>, String> {
+pub(super) fn solids(file: &Path) -> Result<Vec<Shape>, String> {
     // Its mesh lies beside it by name: it would not come along.
     if crate::cad::relief::mesh_path(file).is_some_and(|m| m.is_file()) {
         return Err(t!("arrange.relief").into());

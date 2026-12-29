@@ -1277,6 +1277,7 @@ mod tests {
             operation_kind: OperationKind::ThreeDRoughing,
             rough_finish: RoughFinish::Rough,
             feature: FeatureJobSnapshot {
+                follow_lines: false,
                 inner_contour: false,
                 feature_id: FeatureId(1),
                 kind: FeatureKind::Other,

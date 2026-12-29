@@ -1052,6 +1052,15 @@ add('shape_disc', flat('shape_disc', 'Kreis', _disc))
 add('shape_shaft', flat('shape_shaft', 'Welle', _shaft))
 add('shape_tube', flat('shape_tube', 'Rohr', _tube))
 
+
+def _drawing(ic):
+    pr = box(36, 36, 8)
+    pr.box(ic, -18, -18, 0, 18, 18, 6)
+    ic.stroke(poly([pr.p(x, y, 6) for x, y in ((-11, -11), (11, -11), (11, 2), (2, 2), (2, 11), (-11, 11))]), A3, AW, fill=A2)
+
+
+add('drawing_place', flat('drawing_place', 'Zeichnung auflegen', _drawing))
+
 # ------------------------------------------------- dark theme and output ----
 
 MAP = {}

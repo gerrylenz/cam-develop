@@ -315,6 +315,7 @@ pub mod holder_room;
 pub mod wrap;
 pub mod linuxcnc_post;
 pub mod nc_post;
+pub mod safe_height;
 pub mod safety_overlay;
 pub mod display_settings;
 pub mod session;

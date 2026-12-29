@@ -367,11 +367,21 @@ pub(crate) fn engraving(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<()
     // End mill / taper mill / engraving point (2026-12-06): radius at the
     // top of the cut, depth (a point stops where the groove is as wide as
     // the stroke), rings when the tool is narrower than the stroke.
-    let plan = crate::cam::engraving_tool::engrave_plan(&job.tool, width, job.feature.depth)
+    let plan = crate::cam::engraving_tool::plan_for(&job.tool, job.feature.follow_lines, width, job.feature.depth)
         .map_err(ToolpathGenError::InvalidContour)?;
     let r = plan.r_top;
     let rings = local_rings(&job.feature.inner_boundary_polylines, &b.frame);
     let mut chains: Vec<Vec<P>> = Vec::new();
+    if job.feature.follow_lines {
+        // Just the lines drawn, once round each.
+        for mut ring in rings {
+            if ring.len() >= 2 {
+                ring.push(ring[0]);
+                chains.push(ring);
+            }
+        }
+        return cut_chains(job, b, chains, plan.depth);
+    }
     for ch in characters(&rings) {
         chains.extend(centre_lines(&ch, r, width));
         // Tool narrower than the stroke: rings at r, r + stepover, … inside.
@@ -537,11 +547,15 @@ fn cut_chains(job: &ToolpathJobSpec, b: &mut PathBuilder, mut chains: Vec<Vec<P>
         let mut reach: f64 = 0.0;
         let mut walked = 0.0;
         for w in c.windows(2) {
-            walked += (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
-            if walked > 20.0 {
+            // As far as the ramp goes, also within a long straight piece.
+            let l = (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
+            let t = if walked + l > 20.0 { (20.0 - walked) / l } else { 1.0 };
+            let q = (w[0].0 + t * (w[1].0 - w[0].0), w[0].1 + t * (w[1].1 - w[0].1));
+            reach = reach.max((q.0 - p0.0).plane_len(q.1 - p0.1));
+            walked += l;
+            if walked >= 20.0 {
                 break;
             }
-            reach = reach.max((w[1].0 - p0.0).plane_len(w[1].1 - p0.1));
         }
         if reach < 1e-3 {
             continue;
@@ -555,7 +569,8 @@ fn cut_chains(job: &ToolpathJobSpec, b: &mut PathBuilder, mut chains: Vec<Vec<P>
             for p in c.iter().skip(1) {
                 b.feed_local(DVec3::new(p.0, p.1, z));
             }
-            for p in c.iter().rev().skip(1) {
+            // Round a line of the drawing the tool is back where it began.
+            for p in c.iter().rev().skip(1).filter(|_| !job.feature.follow_lines) {
                 b.feed_local(DVec3::new(p.0, p.1, z));
             }
             if (z - z_final).abs() < 1e-9 {

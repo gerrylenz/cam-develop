@@ -716,6 +716,12 @@ pub fn show(
             if let Some((key, inst)) = crate::viewport::overlays::stock_outline_gpu(&overlay_opts) {
                 gpu.push_toolpath(crate::viewport::overlays::STOCK_GPU_ID, key, None, || inst);
             }
+            let laid = crate::viewport::overlays::template_lines_gpu(&overlay_opts.template_lines);
+            for (id, (key, inst)) in crate::viewport::overlays::TEMPLATE_GPU_IDS.into_iter().zip(laid) {
+                if !inst.is_empty() {
+                    gpu.push_toolpath(id, key, None, || inst);
+                }
+            }
             gpu.end_toolpaths();
             if let Some(tex) = gpu.render(
                 scene,

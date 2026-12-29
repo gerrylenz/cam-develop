@@ -687,8 +687,9 @@ impl PartGougeChecker {
     /// inside the engraving's outlines (world, even–odd; their height is the
     /// engraving's floor) from the floor up — the engraving is not in the
     /// model, cutting it is the operation's job. Every other ray and height
-    /// is kept.
-    pub fn without_engraving(&self, rings: &[Vec<DVec3>]) -> Self {
+    /// is kept. `groove`: instead of the areas only what lies within this
+    /// distance of the outlines (a groove along them).
+    pub fn without_engraving(&self, rings: &[Vec<DVec3>], groove: Option<f64>) -> Self {
         let mut c = self.clone();
         let rings: Vec<&Vec<DVec3>> = rings.iter().filter(|r| r.len() >= 3).collect();
         if rings.is_empty() {
@@ -708,8 +709,20 @@ impl PartGougeChecker {
             }
             ins
         };
+        let flat: Vec<Vec<(f64, f64)>> = rings.iter().map(|r| r.iter().map(|p| (p.x, p.y)).collect()).collect();
+        let reach = groove.map(|g| g + PART_AXIAL_TOL_MM);
+        let near = |x: f64, y: f64, m: f64| {
+            flat.iter().any(|r| {
+                r.iter().enumerate().any(|(i, a)| {
+                    let b = r[(i + 1) % r.len()];
+                    // Most segments are far away.
+                    x >= a.0.min(b.0) - m && x <= a.0.max(b.0) + m && y >= a.1.min(b.1) - m && y <= a.1.max(b.1) + m
+                        && crate::geometry::polygon::edge_distance(&[*a, b], (x, y)) <= m
+                })
+            })
+        };
         c.each_column(|x, y, col| {
-            if !inside(x, y) {
+            if !reach.map_or_else(|| inside(x, y), |m| near(x, y, m)) {
                 return;
             }
             for iv in col.iter_mut() {

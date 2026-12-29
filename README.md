@@ -334,10 +334,19 @@ be edited, excluded or added by hand in the browser.
   engraving, V-carving, pocket or slot, the program asks before calculating
   whether to create the path anyway, and states the width it cuts. The check
   against the finished part then allows only that cut.
-- **Load engraving template:** outlines from a DXF or SVG file
-  - preview with width, scale and depth
-  - placed as an engraving in the middle of the part's top face
-  - the automatic plan V-carves it when a pointed tool is available,
+- **Lay on a drawing** (SHAPES → **Lay on**, or **Template** straight
+  for engraving): outlines from a DXF or SVG file go onto the loaded part. In
+  the top view you drag them with the mouse, or enter position, width, angle
+  and mirroring. They become:
+  - **Engrave:** an engraving on the top face, either along the lines drawn
+    or as areas for lettering (V-carving, middle of the strokes)
+  - **Mill a pocket:** pockets of their own depth in the part
+  - **Opening:** openings right through the part, by plasma too
+  - **Cut out:** the drawing becomes the part and the loaded part its plate,
+    for milling or for the plasma cutter
+  - except when engraving, a new STEP file is written beside the model
+    (`…_zeichnung1.step`); the old one stays as it is
+  - the automatic plan V-carves areas when a pointed tool is available,
     otherwise engraves it
   - SVG: filled shapes only; convert text to paths first
 - **3D roughing:** clears in levels, adaptively like the clearing, with two
@@ -745,7 +754,7 @@ bash scripts/run.sh --open part.step     # start with a file
 ```
 
 The title bar shows the version: major and minor version from `Cargo.toml`,
-followed by the running build number (e.g. `0.6.12`).
+followed by the running build number (e.g. `0.7.12`).
 Each machine counts on its own; `build-appimage.sh` and
 `build-windows-zip.sh` check the number against the GitHub releases before
 building. `bash scripts/release.sh <notes.md>` publishes the newest AppImage

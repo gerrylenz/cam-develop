@@ -2654,7 +2654,11 @@ fn part_check_for_job(
         // Gravurvorlage: an engraving without faces is not in the model; its
         // outline down to its floor is exempt.
         (K::Engraving | K::VCarving, _) if job.feature.kind == crate::cam::feature::FeatureKind::Engraving && job.feature.face_ids.is_empty() => {
-            Some(part.without_engraving(&job.feature.inner_boundary_polylines))
+            // Along the lines of a drawing: only the groove itself.
+            let groove = job.feature.follow_lines.then(|| {
+                crate::cam::engraving_tool::plan_for(&job.tool, true, job.feature.secondary, job.feature.depth).map_or(0.0, |p| p.r_top)
+            });
+            Some(part.without_engraving(&job.feature.inner_boundary_polylines, groove))
         }
         // M72: released dogbone reliefs.
         _ => {

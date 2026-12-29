@@ -224,6 +224,11 @@ pub struct CamFeature {
     /// pose — not faced from above.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub covered_above: bool,
+    /// An engraving laid on from a drawing whose lines themselves are
+    /// engraved: the tool's middle runs on the outlines. Otherwise the
+    /// areas between them are the strokes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_lines: bool,
     /// Source of the current [`Self::dimensions`].
     #[serde(default)]
     pub dimension_origin: DimensionOrigin,
@@ -422,6 +427,7 @@ impl CamFeature {
             counterbore_step: None,
             geometry_uncertain: false,
             covered_above: false,
+            follow_lines: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,
@@ -478,6 +484,7 @@ impl CamFeature {
             counterbore_step: None,
             geometry_uncertain: false,
             covered_above: false,
+            follow_lines: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,
@@ -534,6 +541,7 @@ impl CamFeature {
             counterbore_step: None,
             geometry_uncertain: false,
             covered_above: false,
+            follow_lines: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,
@@ -592,6 +600,7 @@ impl CamFeature {
             counterbore_step: None,
             geometry_uncertain: false,
             covered_above: false,
+            follow_lines: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,
@@ -679,6 +688,7 @@ impl CamFeature {
             counterbore_step: None,
             geometry_uncertain: false,
             covered_above: false,
+            follow_lines: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,
@@ -735,6 +745,7 @@ impl CamFeature {
             counterbore_step: None,
             geometry_uncertain: false,
             covered_above: false,
+            follow_lines: false,
             dimension_origin: DimensionOrigin::Unknown,
             imported_dimension_origin: DimensionOrigin::Unknown,
             imported_dimensions: None,

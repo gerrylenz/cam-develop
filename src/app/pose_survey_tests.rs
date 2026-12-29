@@ -6062,9 +6062,13 @@ fn moves_of(p: &str) -> Vec<&str> {
 /// The same program line by line: the same words, every number within
 /// 0.002 mm (the paths are computed at another place in space, the last
 /// digits differ).
+#[track_caller]
 fn assert_same_moves(a: &str, b: &str) {
     let (a, b) = (moves_of(a), moves_of(b));
-    assert_eq!(a.len(), b.len());
+    if a.len() != b.len() {
+        let k = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(0);
+        panic!("{} | {} moves, first other one {k}: {:?} | {:?}", a.len(), b.len(), a.get(k), b.get(k));
+    }
     let mut most = 0.0_f64;
     for (x, y) in a.iter().zip(&b) {
         let (p, q): (Vec<&str>, Vec<&str>) = (x.split_whitespace().collect(), y.split_whitespace().collect());

@@ -271,6 +271,10 @@ pub fn evaluate_strategy_with(
             } else if align.abs() < tol.axis_align_min {
                 d.push(StrategyVerdict::Unsuitable, t!("strategy.engrave.axis").to_string());
                 d.indexed_setup_suggested = true;
+            } else if kind == OperationKind::VCarving && feature.follow_lines {
+                d.push(StrategyVerdict::Unsuitable, t!("strategy.engrave.lines_no_vcarve").to_string());
+            } else if feature.follow_lines {
+                d.messages.push(t!("strategy.engrave.lines_ok").into());
             } else if kind == OperationKind::VCarving {
                 d.messages.push(t!("strategy.engrave.vcarve_ok").into());
             } else {

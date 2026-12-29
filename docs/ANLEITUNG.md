@@ -379,8 +379,12 @@ Das Rohteil verschiebt den Arbeitsraum nicht.
 
 **Sicherheitshöhe (Safe-Z)**
 
-- **aktiv:** Zwischen den Bearbeitungen fährt das Werkzeug im Eilgang auf
-  dieser Höhe.
+- **aktiv:** Seitliche Eilgänge laufen mindestens auf dieser Höhe, zwischen den
+  Bearbeitungen und zwischen den Schnitten einer Bearbeitung. Ist der
+  **Sicherheitsabstand** einer Operation (Seite **Höhen**) größer, gilt er.
+  Ausgeschaltet gilt nur der Sicherheitsabstand der Operation. Berechne die
+  Bahnen nach einer Änderung neu. Nicht für Plasma und Bearbeitungen mit
+  drehender Achse.
 - **Ebene anzeigen:** Zeigt die Höhe als Fläche in der Ansicht.
 - **Höhe:** Das Z der Sicherheitshöhe im Werkstück-Nullpunkt.
 - **aus Rohteil:** Setzt die Höhe auf die Oberkante des Rohteils plus

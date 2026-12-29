@@ -20,7 +20,7 @@ const JOIN_TOL: f64 = 0.01;
 const MAX_INSERT_DEPTH: usize = 8;
 
 /// One drawing element in the XY plane (mm).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Seg {
     Line(DVec2, DVec2),
     /// Circular arc from angle `a0` by `sweep` (signed, CCW positive);
@@ -45,7 +45,7 @@ impl Seg {
             Seg::Curve(p) => *p.last().unwrap(),
         }
     }
-    fn mid(&self) -> DVec2 {
+    pub(crate) fn mid(&self) -> DVec2 {
         match self {
             Seg::Line(a, b) => (*a + *b) * 0.5,
             Seg::Arc { c, r, a0, sweep } => *c + *r * DVec2::from_angle(a0 + sweep * 0.5),
@@ -89,7 +89,7 @@ impl Seg {
     }
     /// The element under `x ↦ m·x + t`. An arc under a non-similar map
     /// (unequal block scales) becomes a curve.
-    fn transformed(&self, m: DMat2, t: DVec2) -> Seg {
+    pub(crate) fn transformed(&self, m: DMat2, t: DVec2) -> Seg {
         let f = |p: DVec2| m * p + t;
         match self {
             Seg::Line(a, b) => Seg::Line(f(*a), f(*b)),
@@ -126,7 +126,7 @@ pub struct Contour {
 }
 
 impl Contour {
-    fn new(segs: Vec<Seg>) -> Self {
+    pub(crate) fn new(segs: Vec<Seg>) -> Self {
         let mut poly = Vec::new();
         for s in &segs {
             s.sample(&mut poly);
@@ -696,7 +696,7 @@ fn snap(s: Seg, a: DVec2, b: DVec2) -> Seg {
 }
 
 /// Outlines with their holes from the nesting depth of the contours.
-fn nest(contours: Vec<Contour>) -> Vec<Region> {
+pub(crate) fn nest(contours: Vec<Contour>) -> Vec<Region> {
     let n = contours.len();
     // Parent: the smallest contour around a point of this one.
     let parent: Vec<Option<usize>> = (0..n)

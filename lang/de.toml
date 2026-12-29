@@ -1125,6 +1125,7 @@ key_stops = "[ / ]        voriger / nächster Halt"
 key_tools = ", / .        voriger / nächster T-Wechsel"
 
 [toolbar.section]
+drawing = "Zeichnung"
 shapes_flat = "Eckig"
 shapes_round = "Rund"
 surface = "Oberfläche"
@@ -1706,6 +1707,10 @@ short = "Zeigen"
 [cmd."op.deselect"]
 label = "Operation abwählen"
 short = "Schließen"
+
+[cmd."drawing.place"]
+label = "Zeichnung auflegen… (DXF/SVG auf das Teil legen und gravieren, als Tasche fräsen, durchschneiden oder ausschneiden)"
+short = "Auflegen"
 
 [cmd."shape.rect"]
 label = "Rechteck: Platte oder Block aus Maßen, ohne CAD-Datei"
@@ -2403,7 +2408,7 @@ travel_tip = "Verfahrbereich der Maschine eintragen. Ohne Eintrag prüft der Exp
 machine_zero_tip = "Wo der Nullpunkt der Maschine (X0 Y0 Z0 im Maschinensystem, G53) liegt, gemessen von der vorderen linken Tischecke, Z von der Tischunterseite. Ohne Eintrag gilt genau diese Ecke."
 machine_zero_axis_tip = "{axis}-Lage des Maschinennullpunkts, gemessen von der vorderen linken Tischecke (Z von der Tischunterseite). Beispiel: Steht die Werkzeugspitze genau dort und zeigt die Maschine dort {axis} = a, ist der Wert −a."
 limits_tip = "Der wirksame Arbeitsraum in der Ansicht, wie er geprüft wird."
-safe_z_tip = "Sicherheitshöhe: Ebene, auf der das Werkzeug zwischen Bearbeitungen im Eilgang verfährt. Eingeschaltet gilt sie für die Bahnen; die Ebene lässt sich in der Ansicht zeigen."
+safe_z_tip = "Sicherheitshöhe: Ebene, auf der das Werkzeug zwischen Bearbeitungen im Eilgang verfährt. Eingeschaltet gilt sie für die Eilgänge aller Bahnen, auch innerhalb einer Bearbeitung; ein größerer Sicherheitsabstand der Operation geht vor. Danach Bahnen neu berechnen. Die Ebene lässt sich in der Ansicht zeigen."
 height_tip = "Z der Sicherheitshöhe im Werkstück-Koordinatensystem. „aus Rohteil“ setzt sie auf Rohteil-Oberkante plus Abstand."
 offset_above_stock_tip = "Abstand über der Rohteil-Oberkante, den „aus Rohteil“ für die Sicherheitshöhe nimmt."
 clearance_tip = "Abstand der Werkzeugkante vom Rohteil, bevor neben dem Rohteil senkrecht abgesenkt wird. Ohne eigenen Wert: 1 × Werkzeugdurchmesser."
@@ -3583,6 +3588,8 @@ tilt = "Bohren ausgeschlossen: Achse weicht {tilt}° von der Werkzeugachse ab"
 ok = "Bohren: Achsausrichtung {tilt}°"
 
 [strategy.engrave]
+lines_ok = "Gravieren: den gezeichneten Linien nach, Werkzeugmitte auf der Linie"
+lines_no_vcarve = "V-Carving braucht Flächen: Diese Vorlage folgt den Linien. Nimm Gravieren oder lege sie noch einmal als „Flächen (Schrift)“ auf"
 wrong_feature = "Gravieren nur an einer Gravur — Feature ist {kind}"
 axis = "Gravieren: Werkzeugachse nicht senkrecht zum Gravurgrund"
 ok = "Gravieren: Mittellinie je Strich, Schaftfräser Ø ≤ Strichbreite"
@@ -4007,6 +4014,7 @@ ceramic = "Schneidkeramik"
 note = "Auf Wunsch mit {tool}, das nicht passt: schneidet {groove} mm breit (Modell {width} mm)"
 no_line = "{tool} passt nicht hinein, und die Mittellinie ist zu kurz für eine Bahn"
 [engraving_tool]
+line_shallower = "{tool}: höchstens {d} statt {depth} mm tief — dort ist der Kegel zu Ende"
 tool_wider = "Werkzeug-Ø {d} > Strichbreite {width}"
 not_engraving_tool = "{tool} ist kein Gravierwerkzeug (Schaftfräser, Stichel oder Kegelfräser mit Winkel)"
 tip_wider = "Spitze Ø {d} > Strichbreite {width}"
@@ -4034,16 +4042,52 @@ note = "Material über dem Modell, quer zur Fläche gemessen, alle {ray} ein Mes
 again = "Neu messen"
 status = "{name}: {share} % der Fläche höchstens 0.1 mm über dem Modell, größter Rest {max} mm"
 
+[drawing]
+engrave_what = "Gravieren"
+engrave_lines = "Linien nachfahren"
+engrave_lines_hint = "Das Werkzeug fährt genau auf den gezeichneten Linien."
+engrave_areas = "Flächen (Schrift)"
+engrave_areas_hint = "Die Flächen zwischen den Linien sind die Striche: für Schrift, mit V-Carving oder einer Bahn in der Mitte der Striche."
+no_part = "zuerst ein Teil laden oder unter FORMEN eine Platte erstellen"
+x = "Mitte X"
+y = "Mitte Y"
+xy_hint = "Mitte der Zeichnung, gemessen von der linken unteren Ecke des Teils. Verschieben geht auch mit der Maus in der Draufsicht."
+angle = "Drehung"
+mirror = "spiegeln"
+centre = "Mittig auf das Teil"
+why_plasma = "nicht mit der Plasmaanlage — sie schneidet nur durch"
+why_on_axis = "nicht für ein Teil im Futter der Drehachse — zuerst auf den Tisch legen"
+why_clampings = "nicht mit mehreren Einspannungen"
+why_relief = "nicht für ein Relief aus einer STL-Datei"
+too_deep = "Die Tasche geht durch das Teil ({h} hoch) — dafür „Durchbruch“ wählen"
+off_plate = "Die Zeichnung ragt über das Teil hinaus"
+misses = "Die Zeichnung trifft das Teil nicht"
+falls_apart = "So zerfällt das Teil in mehrere Stücke oder verschwindet ganz — dafür „Ausschneiden“ wählen"
+not_written = "Das Teil mit der Zeichnung konnte nicht geschrieben werden"
+drops_plan = "Plan, Bahnen und Aufspannungen werden entfernt, weil sich das Teil ändert."
+done = "Zeichnung {name} in das Teil geschnitten"
+
+[drawing.use]
+engrave = "Gravieren"
+pocket = "Tasche fräsen"
+through = "Durchbruch"
+cut_out = "Ausschneiden"
+
+[drawing.note]
+engrave = "Liegt als Gravur auf der Oberseite; danach Gravieren oder Auto-Plan, bei Flächen auch V-Carving."
+pocket = "Die Flächen der Zeichnung werden so tief ins Teil geschnitten; danach planen wie jede Tasche."
+through = "Die Zeichnung wird ganz durch das Teil geschnitten. Was in einer Öffnung steht (das Innere eines O), fällt mit heraus. Zum Fräsen die Opferplatte einlegen."
+cut_out = "Die Zeichnung wird das Teil, das geladene Teil ist die Platte dafür. Innenkonturen werden Löcher. Beim Fräsen halten Haltestege an der Kontur das Teil fest."
+
 [template]
-title = "Gravurvorlage laden"
+added_lines = "Gravurvorlage {name} auf das Bauteil gelegt — jetzt Gravieren wählen"
+title = "Zeichnung auflegen"
 natural = "Originalgröße {w} × {h} mm · {n} Konturen"
 width = "Breite"
 height = "Höhe {h} mm"
 scale = "Maßstab"
 depth = "Tiefe"
 depth_hint = "Gravieren: Tiefe der Gravur. V-Carving: die tiefste Stelle; schmale Striche bleiben flacher, so tief wie das V reicht"
-place_note = "Die Vorlage wird mittig auf die Oberseite des Bauteils gelegt und als Gravur-Feature markiert — danach Gravieren oder V-Carving wählen."
-larger_than_stock = "Größer als das Rohteil"
 apply = "Übernehmen"
 cancel = "Abbrechen"
 no_stock = "Gravurvorlage: zuerst ein Rohteil anlegen"

@@ -1763,9 +1763,11 @@ fn safety(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
         param(ui, "setup.height");
         ui.horizontal(|ui| {
-            let mut z = state.cam.clearance_z;
+            // Over the work zero, as the playback and the program count.
+            let zero = state.cam.wcs_origin.z;
+            let mut z = state.cam.clearance_z - zero;
             if ui.add(egui::DragValue::new(&mut z).range(-50.0..=500.0).speed(0.5).prefix("Z ").unit(" mm")).changed() {
-                state.cam.clearance_z = z;
+                state.cam.clearance_z = z + zero;
                 state.cam.clear_collision_diagnostic();
             }
             if chrome::icon_button(ui, "stock_model", t!("setup.from_stock")).clicked() {

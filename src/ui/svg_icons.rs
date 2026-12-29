@@ -31,6 +31,7 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "tools.table" => "tool",
         "app.setup" => "settings",
         // Formen
+        "drawing.place" => "drawing_place",
         "shape.rect" => "shape_rect",
         "shape.frame" => "shape_frame",
         "shape.triangle" => "shape_triangle",

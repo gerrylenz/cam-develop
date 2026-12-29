@@ -1,0 +1,413 @@
+//! A drawing on a plate, from the window to the paths: see
+//! [`crate::app::drawing`].
+
+use crate::app::commands::{self, CommandCtx, NativeDialogs};
+use crate::app::drawing::DrawingUse;
+use crate::app::state::AppState;
+use crate::cad::kernel::OcctKernel;
+use crate::cad::shapes::{self, ShapeSpec};
+use crate::cad::step_importer::StepImporter;
+use crate::cam::plasma::MachineProcess;
+use crate::geometry::bounding_box::Aabb;
+use glam::{DMat4, DVec2, DVec3};
+use std::path::{Path, PathBuf};
+
+/// 40 × 20 mm: a plate 40 × 20 with a Ø8 hole at (30, 10).
+const SIGN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20">
+    <path fill-rule="evenodd" d="M0 0 H40 V20 H0 Z M26 10 A4 4 0 0 0 34 10 A4 4 0 0 0 26 10 Z" fill="black"/></svg>"#;
+
+fn run(s: &mut AppState, id: &str) {
+    commands::run(id, s, &mut CommandCtx::new(&mut NativeDialogs, false));
+}
+
+fn import(s: &mut AppState, path: &Path, pose: Option<DMat4>) {
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(path, 0.2, pose).unwrap();
+    s.last_path = Some(path.to_path_buf());
+    s.apply_import(doc, scene, pose);
+    s.stock_from_sheet(path);
+}
+
+/// A plate 100 × 60 × 10, and the drawing beside it.
+fn plate(dir: &Path, process: MachineProcess, pose: Option<DMat4>) -> (AppState, PathBuf) {
+    let svg = dir.join("schild.svg");
+    std::fs::write(&svg, SIGN).unwrap();
+    let step = shapes::make(&ShapeSpec { height: 10.0, ..Default::default() }, dir).unwrap();
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    s.cam.tool_library.machine.process = process;
+    // The cut chart line for this plate.
+    s.cam.tool_library.machine.plasma.materials[0].thickness = 10.0;
+    import(&mut s, &step, pose);
+    (s, svg)
+}
+
+/// What the window and the application do with „Übernehmen“.
+fn apply(s: &mut AppState) -> Result<(), String> {
+    let d = s.template_dialog.take().unwrap();
+    let (job, model) = s.drawing_job(&d)?;
+    let path = crate::cad::drawing::make(&job, &model)?;
+    match s.take_drawing(&d, path) {
+        Some(p) => import(s, &p, None),
+        None => {
+            let (p, pose, _) = s.pending_reimport.take().unwrap();
+            import(s, &p, (pose != DMat4::IDENTITY).then_some(pose));
+        }
+    }
+    Ok(())
+}
+
+fn part(s: &AppState) -> Aabb {
+    commands::stock_aabb_from_model(s).unwrap()
+}
+
+fn plan(s: &mut AppState) {
+    run(s, "plan.auto");
+    run(s, "plan.toolpaths");
+    let ops = &s.cam_engine.operations;
+    assert!(!ops.is_empty(), "{}", s.status);
+    for o in ops {
+        // The plate's own top is flush with its raw block.
+        if o.strategy_notes.iter().any(|n| crate::i18n::contains_key(n, "session.nothing_to_cut_no_material")) {
+            continue;
+        }
+        assert!(o.toolpath_id.is_some(), "{}: {:?} {}", o.name, o.strategy_notes, s.status);
+    }
+}
+
+fn close(a: DVec3, b: DVec3) -> bool {
+    (a - b).abs().max_element() < 0.02
+}
+
+/// Milled as a pocket 3 mm deep: it lies where the drawing lay (left of the
+/// middle, turned by 90°), its hole stands as an island, the stock is made
+/// again and every operation gets a path.
+#[test]
+fn a_drawing_is_milled_as_a_pocket_where_it_lies() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, svg) = plate(dir.path(), MachineProcess::Milling, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    s.open_drawing(&svg, DrawingUse::Pocket).unwrap();
+    let before = part(&s);
+    let d = s.template_dialog.as_mut().unwrap();
+    assert!((d.place.width - 40.0).abs() < 1e-4);
+    d.place.center = DVec2::new(before.min.x + 30.0, before.min.y + 30.0);
+    d.place.angle_deg = 90.0;
+    d.depth = 3.0;
+    apply(&mut s).unwrap();
+    let now = part(&s);
+    assert!(close(now.min, before.min) && close(now.max, before.max), "{now:?} {before:?}");
+    assert!(s.cam.stock.is_some(), "{}", s.status);
+    let f = s.cam_engine.features.iter().find(|f| f.kind == crate::cam::FeatureKind::Pocket).unwrap_or_else(|| panic!("{:?}", s.cam_engine.features.iter().map(|f| &f.name).collect::<Vec<_>>()));
+    let bb = f.bounds.unwrap();
+    assert!((f.dimensions.depth - 3.0).abs() < 1e-3, "{:?}", f.dimensions);
+    assert!((bb.min - DVec3::new(before.min.x + 20.0, before.min.y + 10.0, before.max.z - 3.0)).abs().max_element() < 0.05, "{bb:?} {before:?}");
+    assert!((bb.max.x - before.min.x - 40.0).abs() < 0.05 && (bb.max.y - before.min.y - 50.0).abs() < 0.05, "{bb:?}");
+    plan(&mut s);
+    assert!(s.cam_engine.operations.iter().any(|o| o.kind == crate::cam::OperationKind::PocketMilling), "{}", s.status);
+}
+
+/// The same on a plate stood on its edge before (its pose is not the file's):
+/// the drawing is cut into the side that is up now.
+#[test]
+fn a_drawing_goes_into_the_side_that_is_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let pose = DMat4::from_rotation_x(std::f64::consts::PI) * DMat4::from_rotation_z(0.5 * std::f64::consts::PI);
+    let (mut s, svg) = plate(dir.path(), MachineProcess::Milling, Some(pose));
+    s.open_drawing(&svg, DrawingUse::Pocket).unwrap();
+    let before = part(&s);
+    assert!((before.size().y - 100.0).abs() < 0.01, "{before:?}");
+    s.template_dialog.as_mut().unwrap().depth = 2.0;
+    apply(&mut s).unwrap();
+    let f = s.cam_engine.features.iter().find(|f| f.kind == crate::cam::FeatureKind::Pocket).expect("pocket");
+    let bb = f.bounds.unwrap();
+    assert!((bb.min.z - part(&s).max.z + 2.0).abs() < 0.02 && (f.dimensions.depth - 2.0).abs() < 1e-3, "{bb:?}");
+    assert!((bb.center() - before.center()).truncate().length() < 0.05 && (bb.size().x - 40.0).abs() < 0.05, "{bb:?}");
+}
+
+/// Cut through: the inside falls out with it.
+#[test]
+fn a_drawing_is_cut_through_the_plate() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, svg) = plate(dir.path(), MachineProcess::Milling, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    s.open_drawing(&svg, DrawingUse::Through).unwrap();
+    apply(&mut s).unwrap();
+    let doc = s.document.as_ref().unwrap();
+    // The block's 6 faces and the 4 walls of the opening.
+    assert_eq!((doc.bodies.len(), doc.face_count()), (1, 10));
+    // As with every opening: something to mill into under the plate.
+    run(&mut s, "machine.plate");
+    assert!(s.cam.plate().is_some(), "{}", s.status);
+    plan(&mut s);
+    let low = s.cam.toolpaths.values().flat_map(|t| &t.points).map(|p| p.position.z).fold(f64::INFINITY, f64::min);
+    assert!(low < part(&s).min.z, "through: {low}");
+}
+
+/// Cut out: the outline is the part with its round hole, the plate its raw
+/// block, in the place where the drawing lay on it; milled and by plasma.
+#[test]
+fn a_drawing_is_cut_out_of_the_plate() {
+    for process in [MachineProcess::Milling, MachineProcess::Plasma] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, svg) = plate(dir.path(), process, None);
+        s.open_drawing(&svg, DrawingUse::CutOut).unwrap();
+        let min = part(&s).min;
+        s.template_dialog.as_mut().unwrap().place.center = DVec2::new(min.x + 35.0, min.y + 25.0);
+        apply(&mut s).unwrap();
+        let (now, stock) = (part(&s), s.cam.stock.as_ref().expect("the plate").aabb);
+        assert!(close(now.size(), DVec3::new(40.0, 20.0, 10.0)) && close(stock.size(), DVec3::new(100.0, 60.0, 10.0)), "{now:?} {stock:?}");
+        assert!(close(now.min - stock.min, DVec3::new(15.0, 15.0, 0.0)), "{now:?} {stock:?}");
+        let doc = s.document.as_ref().unwrap();
+        // A round hole is one round face, not a row of flats.
+        assert!((7..=8).contains(&doc.face_count()), "{} faces", doc.face_count());
+        assert!(s.unclassified_notice().is_none());
+        plan(&mut s);
+        if process == MachineProcess::Plasma {
+            assert_eq!(s.cam_engine.operations.len(), 2, "{}", s.status);
+            let g = commands::build_program(&mut s, false).unwrap();
+            assert_eq!(g.matches("M3 $0 S1").count(), 2, "{g}");
+        }
+    }
+}
+
+/// Lettering of curves (the sample templates) comes out as sound bodies.
+#[test]
+fn sample_drawings_are_cut() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/vorlagen");
+    for (name, regions) in [("schild.svg", 2), ("text.svg", 3), ("rahmen.dxf", 2), ("example.svg", 7)] {
+        for what in [DrawingUse::Pocket, DrawingUse::CutOut] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut s, _) = plate(dir.path(), MachineProcess::Milling, None);
+            s.open_drawing(&samples.join(name), what).unwrap();
+            assert_eq!(s.template_dialog.as_ref().unwrap().template.regions.len(), regions, "{name}");
+            apply(&mut s).unwrap_or_else(|e| panic!("{name} {what:?}: {e}"));
+            let n = s.document.as_ref().unwrap().bodies.len();
+            assert_eq!(n, if what == DrawingUse::CutOut { regions } else { 1 }, "{name} {what:?}");
+        }
+    }
+}
+
+#[test]
+fn what_cannot_be_done_is_said_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, svg) = plate(dir.path(), MachineProcess::Milling, None);
+    s.open_drawing(&svg, DrawingUse::Pocket).unwrap();
+    let mut d = s.template_dialog.take().unwrap();
+    assert!(s.drawing_check(&d).is_ok());
+    d.depth = 10.0;
+    assert!(s.drawing_check(&d).is_err(), "through the plate");
+    d.what = DrawingUse::CutOut;
+    d.place.center.x += 40.0;
+    assert_eq!(s.drawing_check(&d).unwrap_err(), t!("drawing.off_plate").to_string());
+    d.what = DrawingUse::Through;
+    d.place.center.x += 200.0;
+    assert_eq!(s.drawing_check(&d).unwrap_err(), t!("drawing.misses").to_string());
+    // Right across: the plate would be in two pieces, no file is left.
+    d.place.center = part(&s).center().truncate();
+    let files = || std::fs::read_dir(dir.path()).unwrap().count();
+    let before = files();
+    let (mut job, model) = s.drawing_job(&d).unwrap();
+    for o in &mut job.outlines {
+        *o = crate::cad::drawing::Outline {
+            outer: {
+                let c = part(&s).center().truncate();
+                let p = [(-5.0, -50.0), (5.0, -50.0), (5.0, 50.0), (-5.0, 50.0)].map(|(x, y)| c + DVec2::new(x, y));
+                (0..4).map(|i| crate::cad::dxf::Seg::Line(p[i], p[(i + 1) % 4])).collect()
+            },
+            holes: vec![],
+        };
+    }
+    assert_eq!(crate::cad::drawing::make(&job, &model).unwrap_err(), t!("drawing.falls_apart").to_string());
+    assert_eq!(files(), before);
+    // No engraving without a stock; none at all by plasma.
+    assert!(s.drawing_refused(DrawingUse::Engrave).is_some() && s.drawing_refused(DrawingUse::Through).is_none());
+    s.cam.tool_library.machine.process = MachineProcess::Plasma;
+    assert!(s.drawing_refused(DrawingUse::Pocket).is_some() && s.drawing_refused(DrawingUse::CutOut).is_none());
+}
+
+/// The window: every use can be seen, the mouse moves the drawing, and the
+/// written file leads to the import.
+#[test]
+fn the_window_moves_the_drawing_and_hands_the_part_over() {
+    use eframe::egui::{self, Event, PointerButton, Pos2};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, svg) = plate(dir.path(), MachineProcess::Milling, None);
+    s.open_drawing(&svg, DrawingUse::CutOut).unwrap();
+    let start = s.template_dialog.as_ref().unwrap().place.center;
+    let ctx = egui::Context::default();
+    let mut text = String::new();
+    let mut frame = |s: &mut AppState, events: Vec<Event>| {
+        let screen = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 900.0));
+        let mut made = None;
+        let out = ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| made = crate::ui::template_window::show(ctx, s, false));
+        text.clear();
+        for c in out.shapes {
+            if let egui::Shape::Text(t) = &c.shape {
+                text.push_str(t.galley.text());
+                text.push('\n');
+            }
+        }
+        (made, ctx.memory(|m| m.area_rect(egui::Id::new("engrave_template_window"))), text.clone())
+    };
+    frame(&mut s, vec![]);
+    let (_, area, seen) = frame(&mut s, vec![]);
+    for u in DrawingUse::ALL {
+        assert!(seen.contains(u.label()), "{seen}");
+    }
+    let area = area.unwrap();
+    let from = Pos2::new(area.left() + 150.0, area.center().y + 20.0);
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+    frame(&mut s, vec![Event::PointerMoved(from)]);
+    frame(&mut s, vec![button(from, true)]);
+    frame(&mut s, vec![Event::PointerMoved(from + egui::vec2(20.0, -10.0))]);
+    frame(&mut s, vec![button(from + egui::vec2(20.0, -10.0), false)]);
+    let by = s.template_dialog.as_ref().unwrap().place.center - start;
+    assert!(by.x > 1.0 && by.y > 0.5 && (by.x / by.y - 2.0).abs() < 1e-3, "{by:?}");
+    // A failure stays in the window, a file goes on to the import.
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Err("disk full".to_string())).unwrap();
+    s.drawing_job = Some(rx);
+    frame(&mut s, vec![]);
+    assert!(frame(&mut s, vec![]).2.contains("disk full"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Ok(PathBuf::from("neu.step"))).unwrap();
+    s.drawing_job = Some(rx);
+    assert_eq!(frame(&mut s, vec![]).0, Some(PathBuf::from("neu.step")));
+    assert!(s.template_dialog.is_none() && s.pending_sheet.is_some());
+}
+
+/// 2026-12-29: engraved, the tool's middle runs on the lines drawn, all of
+/// them and nowhere else — not along the middle of the areas between them.
+/// By the tile and by the auto plan; the part check lets only the groove be
+/// cut, and the program can be written. As areas (lettering) it stays V-carved.
+#[test]
+fn an_engraving_follows_the_lines_drawn() {
+    use crate::cam::toolpath::MotionType;
+    use crate::cam::OperationKind as K;
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/vorlagen/schild.svg");
+    for (cmd, depth) in [("strat.engrave", 0.1), ("plan.auto", 0.04), ("plan.auto", 0.3)] {
+        let dir = tempfile::tempdir().unwrap();
+        let step = shapes::make(&ShapeSpec { height: 1.0, ..Default::default() }, dir.path()).unwrap();
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        // A pointed tool as in a usual tool table: 90°, Ø4.
+        let lib = &mut s.cam.tool_library;
+        let mut point = lib.tools.iter().find(|t| t.kind == crate::cam::tool::ToolKind::EndMill).unwrap().clone();
+        point.number = 81;
+        point.name = "Fasenfräser D4 90 Grad".into();
+        point.kind = crate::cam::tool::ToolKind::ChamferMill;
+        point.diameter = 4.0;
+        point.tip_angle_deg = 90.0;
+        point.tip_diameter = 0.0;
+        point.corner_radius = 0.0;
+        point.flute_length = 6.0;
+        point.overall_length = 50.0;
+        lib.tools.push(point);
+        import(&mut s, &step, None);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        s.open_drawing(&sample, DrawingUse::Engrave).unwrap();
+        let d = s.template_dialog.take().unwrap();
+        assert!(d.follow_lines);
+        let fid = s.engrave_drawing(&d.name, &d.template, &d.place, depth, d.follow_lines).unwrap();
+        run(&mut s, cmd);
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == fid).unwrap_or_else(|| panic!("{cmd}: {}", s.status)).clone();
+        assert_eq!(op.kind, K::Engraving);
+        let tp = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{cmd} {depth}: {:?} {}", op.strategy_notes, s.status))];
+        let top = part(&s).max.z;
+        let rings: Vec<Vec<(f64, f64)>> = d.template.placed_at(&d.place).iter().map(|r| r.iter().map(|p| (p.x, p.y)).collect()).collect();
+        let off = |rings: &[Vec<(f64, f64)>], p: (f64, f64)| rings.iter().map(|r| crate::geometry::polygon::edge_distance(r, p)).fold(f64::INFINITY, f64::min);
+        let mut cut = Vec::new();
+        let mut length = 0.0;
+        for w in tp.points.windows(2) {
+            let (a, b) = (w[0].position, w[1].position);
+            if w[1].motion == MotionType::Rapid || a.z > top + 1e-6 || b.z > top + 1e-6 {
+                continue;
+            }
+            for t in [0.0, 0.5, 1.0] {
+                let p = a.lerp(b, t);
+                assert!(off(&rings, (p.x, p.y)) < 0.01, "{cmd}: beside the lines at {p:?}");
+            }
+            if (a.z - top + depth).abs() < 1e-6 && (b.z - top + depth).abs() < 1e-6 {
+                cut.push(vec![(a.x, a.y), (b.x, b.y)]);
+                length += a.distance(b);
+            }
+        }
+        for p in rings.iter().flatten() {
+            assert!(off(&cut, *p) < 0.02, "{cmd}: {p:?} is not engraved, {} off, {} pieces, lowest {}", off(&cut, *p), cut.len(), tp.points.iter().map(|q| q.position.z - top).fold(0.0, f64::min));
+        }
+        let drawn: f64 = rings.iter().map(|r| (0..r.len()).map(|i| { let (a, b) = (r[i], r[(i + 1) % r.len()]); (b.0 - a.0).hypot(b.1 - a.1) }).sum::<f64>()).sum();
+        assert!(length >= drawn - 0.1 && length < drawn + 25.0 * rings.len() as f64, "once round each: {length} of {drawn}");
+        if let Ok(f) = std::env::var("ENGRAVE_SVG") {
+            let mut o = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1000\" height=\"600\" viewBox=\"0 0 100 60\"><rect width=\"100\" height=\"60\" fill=\"#999\"/>");
+            let m = part(&s).min;
+            for c in &cut {
+                o += &format!("<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#c00\" stroke-width=\".3\"/>", c[0].0 - m.x, 60.0 - c[0].1 + m.y, c[1].0 - m.x, 60.0 - c[1].1 + m.y);
+            }
+            std::fs::write(f, o + "</svg>").unwrap();
+        }
+        s.cam.active_toolpath = op.toolpath_id;
+        let rep = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
+        assert!(rep.hits.is_empty(), "{cmd}: {}", rep.summary());
+        // V-Carving is said to need areas.
+        let n = s.cam_engine.operations.len();
+        s.cam_engine.select_feature_only(fid);
+        run(&mut s, "strat.vcarve");
+        assert_eq!(s.cam_engine.operations.len(), n, "{}", s.status);
+        // As areas: the auto plan V-carves.
+        let areas = s.engrave_drawing(&d.name, &d.template, &d.place, depth.max(0.1), false).unwrap();
+        run(&mut s, "plan.auto");
+        assert!(s.cam_engine.operations.iter().any(|o| o.feature_id == areas && o.kind == K::VCarving), "{}", s.status);
+    }
+}
+
+/// 2026-12-29: the safe height of the setup is where every sideways rapid
+/// runs, of every operation of a plan; a larger clearance of an operation
+/// goes first, and switched off the operation's clearance holds alone.
+#[test]
+fn rapids_run_at_the_safe_height_of_the_setup() {
+    use crate::cam::toolpath::MotionType;
+    let mut kinds = std::collections::BTreeSet::new();
+    let gallery = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    import(&mut s, &gallery, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    run(&mut s, "plan.auto");
+    let mut made = Vec::new();
+    // Lowest sideways rapid of each path, over the stock's top.
+    let mut heights = |s: &mut AppState, over: f64, on: bool| {
+        let top = s.cam.stock.as_ref().unwrap().aabb.max.z;
+        s.cam.clearance_enabled = on;
+        s.cam.clearance_z = top + over;
+        run(s, "plan.toolpaths");
+        let mut low = f64::INFINITY;
+        let mut n = 0;
+        for o in &s.cam_engine.operations {
+            let Some(tp) = o.toolpath_id.and_then(|t| s.cam.toolpaths.get(&t)) else { continue };
+            if o.approach.z < 0.999 {
+                continue;
+            }
+            n += 1;
+            kinds.insert(format!("{:?}", o.kind));
+            for w in tp.points.windows(2) {
+                let (a, b) = (w[0].position, w[1].position);
+                if w[1].motion == MotionType::Rapid && (b - a).truncate().length() > 1e-3 {
+                    low = low.min(a.z.min(b.z) - top);
+                }
+            }
+            for e in [&tp.points[0], tp.points.last().unwrap()] {
+                assert!(!on || e.position.z - top >= over - 1e-6, "{}: starts or ends at {}", o.name, e.position.z - top);
+            }
+        }
+        made.push(n);
+        low
+    };
+    let high = heights(&mut s, 32.0, true);
+    let small = heights(&mut s, 1.0, true);
+    let off = heights(&mut s, 32.0, false);
+    assert!((high - 32.0).abs() < 1e-6, "{high}");
+    assert!((1.0 - 1e-6..32.0).contains(&small) && off < 32.0, "{small} {off}");
+    assert!(made[0] > 5 && made[0] == made[1] && made[0] == made[2], "no path is lost: {made:?}");
+    assert!(kinds.len() >= 4, "{kinds:?}");
+}

@@ -17,6 +17,7 @@
 pub mod arrange;
 pub mod assembly;
 pub mod calc_mesh;
+pub mod drawing;
 pub mod dxf;
 #[cfg(test)]
 mod edge_lines_tests;

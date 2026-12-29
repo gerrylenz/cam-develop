@@ -29,6 +29,45 @@ pub struct EngravePlan {
     pub note: Option<String>,
 }
 
+/// Auto-Plan takes no tool whose groove along a line is wider [mm]; by hand
+/// any may be chosen.
+pub const MAX_LINE_GROOVE_MM: f64 = 3.0;
+
+/// How `tool` engraves `f`: its strokes, or the lines of the drawing.
+pub fn plan_for(tool: &CuttingToolSpec, follow_lines: bool, width: f64, depth: f64) -> Result<EngravePlan, String> {
+    if follow_lines { line_plan(tool, depth) } else { engrave_plan(tool, width, depth) }
+}
+
+/// Along a line, the tool's middle on it: the groove is as wide as the tool
+/// cuts at `depth`; a pointed tool goes at most as deep as its cone.
+fn line_plan(tool: &CuttingToolSpec, depth: f64) -> Result<EngravePlan, String> {
+    let refused = || t!("engraving_tool.not_engraving_tool", tool = &tool.name);
+    let kind = tool.kind.normalize(tool.corner_radius);
+    if let Some((tip_r, tan)) = tool.engraving_cone() {
+        let d = if tan > 1e-9 { depth.min((0.5 * tool.diameter - tip_r) / tan) } else { depth };
+        if d < MIN_APPROX_DEPTH_MM.min(depth) - 1e-9 {
+            return Err(refused());
+        }
+        let note = (d < depth - 1e-6).then(|| t!("engraving_tool.line_shallower", tool = &tool.name, d = format!("{d:.2}"), depth = format!("{depth:.2}")));
+        let kind = if kind == ToolKind::TaperMill { EngraveKind::Taper } else { EngraveKind::Point };
+        return Ok(EngravePlan { kind, depth: d, r_top: tip_r + d * tan, rings: false, note });
+    }
+    if !matches!(kind, ToolKind::EndMill | ToolKind::BallMill | ToolKind::BullNose) {
+        return Err(refused());
+    }
+    let r_top = crate::cam::tool_anyway::radius_at(tool, depth).ok_or_else(refused)?;
+    Ok(EngravePlan { kind: EngraveKind::Flat, depth, r_top, rings: false, note: None })
+}
+
+/// Auto-Plan rank of `tool` along lines (higher is better): the full depth,
+/// a pointed tool, then the finer groove.
+pub fn line_rank(tool: &CuttingToolSpec, depth: f64) -> Option<f64> {
+    let p = line_plan(tool, depth).ok()?;
+    let share = if depth > 1e-9 { (p.depth / depth).min(1.0) } else { 1.0 };
+    let pointed = if p.kind == EngraveKind::Flat { 0.0 } else { 100.0 };
+    (2.0 * p.r_top <= MAX_LINE_GROOVE_MM).then_some(1000.0 * share + pointed - 2.0 * p.r_top)
+}
+
 /// How `tool` engraves a stroke `width` wide and `depth` deep.
 pub fn engrave_plan(tool: &CuttingToolSpec, width: f64, depth: f64) -> Result<EngravePlan, String> {
     let kind = tool.kind.normalize(tool.corner_radius);

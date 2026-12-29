@@ -46,6 +46,9 @@ pub struct FeatureJobSnapshot {
     /// The contour of an opening: Konturfräsen runs inside the outline.
     #[serde(default)]
     pub inner_contour: bool,
+    /// [`CamFeature::follow_lines`].
+    #[serde(default)]
+    pub follow_lines: bool,
     /// [`FeatureKind::Chamfer`]: side, width and angle of the edge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chamfer: Option<crate::cam::feature::ChamferGeom>,
@@ -88,6 +91,7 @@ impl FeatureJobSnapshot {
             imported_dimension_origin: f.imported_dimension_origin,
             outer_part_contour: f.is_outer_part_contour(),
             inner_contour: f.inner_contour,
+            follow_lines: f.follow_lines,
             chamfer: f.chamfer,
             open_side_entries: Vec::new(),
             material_top_axis: None,

@@ -355,10 +355,19 @@ anlegen.
   Berechnen, ob die Bahn trotzdem entstehen soll, und nennt die Breite, die
   es schneidet. Die Prüfung gegen das fertige Teil lässt dann nur diesen
   Schnitt zu.
-- **Gravurvorlage laden:** Umrisse aus einer DXF- oder SVG-Datei
-  - Vorschau mit Breite, Maßstab und Tiefe
-  - wird als Gravur mittig auf die Oberseite des Bauteils gelegt
-  - der Automatikplan graviert sie mit V-Carving, wenn ein Spitzwerkzeug da
+- **Zeichnung auflegen** (FORMEN → **Auflegen**, oder **Vorlage** gleich zum
+  Gravieren): Umrisse aus einer DXF- oder SVG-Datei kommen auf das geladene
+  Teil. In der Draufsicht schiebst du sie mit der Maus oder gibst Lage,
+  Breite, Drehung und Spiegelung ein. Daraus wird:
+  - **Gravieren:** eine Gravur auf der Oberseite, entweder den gezeichneten
+    Linien nach oder als Flächen für Schrift (V-Carving, Strichmitte)
+  - **Tasche fräsen:** Taschen mit eigener Tiefe im Teil
+  - **Durchbruch:** Öffnungen ganz durch das Teil, auch per Plasma
+  - **Ausschneiden:** Die Zeichnung wird das Teil, das geladene Teil seine
+    Platte, zum Fräsen oder für den Plasmaschneider
+  - Außer beim Gravieren entsteht neben dem Modell eine neue STEP-Datei
+    (`…_zeichnung1.step`); die alte bleibt, wie sie ist.
+  - der Automatikplan graviert Flächen mit V-Carving, wenn ein Spitzwerkzeug da
     ist, sonst wie eine Gravur
   - SVG: nur gefüllte Flächen; Schrift vorher in Pfade umwandeln
 - **3D-Schruppen:** räumt in Ebenen, adaptiv wie das Räumen, mit zwei
@@ -795,7 +804,7 @@ packt sie als portables ZIP (`cam-develop-<version>-windows-x86_64.zip`):
 entpacken und `cam-develop.exe` starten, ohne Installation und ohne MinGW.
 
 In der Titelleiste steht die Version: Haupt- und Nebenversion aus
-`Cargo.toml`, dahinter die fortlaufende Build-Nummer (z. B. `0.6.12`).
+`Cargo.toml`, dahinter die fortlaufende Build-Nummer (z. B. `0.7.12`).
 Jeder Rechner zählt selbst; `build-appimage.sh` und `build-windows-zip.sh`
 gleichen die Nummer vor dem Bau mit den Releases auf GitHub ab.
 `bash scripts/release.sh <notizen.md>` veröffentlicht das zuletzt gebaute

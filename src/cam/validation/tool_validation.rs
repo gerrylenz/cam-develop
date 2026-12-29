@@ -106,7 +106,7 @@ pub fn check_tool(
         OperationKind::Engraving => {
             // Gravieren (accepted 2026-12-06): end mill Ø ≤ stroke width,
             // taper mill fitting at depth, or engraving point (V groove).
-            match crate::cam::engraving_tool::engrave_plan(tool, feature.dimensions.secondary, feature.dimensions.depth) {
+            match crate::cam::engraving_tool::plan_for(tool, feature.follow_lines, feature.dimensions.secondary, feature.dimensions.depth) {
                 Err(e) => report.push(FeasibilityStatus::Infeasible, e),
                 Ok(p) => {
                     if let Some(n) = p.note {

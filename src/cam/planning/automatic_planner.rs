@@ -346,13 +346,14 @@ fn pick_tool(
         }
         if kind == OperationKind::Engraving {
             let (w, d) = (feature.dimensions.secondary, feature.dimensions.depth);
-            let Ok(p) = crate::cam::engraving_tool::engrave_plan(t, w, d) else {
+            let Ok(p) = crate::cam::engraving_tool::plan_for(t, feature.follow_lines, w, d) else {
                 continue;
             };
             if d > 0.0 && t.reach_depth() + 1e-6 < p.depth {
                 continue;
             }
-            let Some(score) = crate::cam::engraving_tool::engrave_rank(t, w, d) else {
+            let rank = if feature.follow_lines { crate::cam::engraving_tool::line_rank(t, d) } else { crate::cam::engraving_tool::engrave_rank(t, w, d) };
+            let Some(score) = rank else {
                 continue;
             };
             let better = match best {
@@ -1815,6 +1816,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             // can do it; an engraving from the model keeps its walls.
             FeatureKind::Engraving
                 if crate::cam::engrave_template::is_template(feat)
+                    && !feat.follow_lines
                     && pick_tool(input.tools, OperationKind::VCarving, feat, None).is_some() =>
             {
                 OperationKind::VCarving

@@ -246,3 +246,50 @@ fn the_work_envelope_is_hidden_behind_the_part() {
     assert!(above > 200, "envelope above the part is visible: {above}");
     assert!(inside * 20 < above, "envelope inside the part is hidden: {inside}");
 }
+
+/// 2026-12-29: an engraving laid on from a drawing is not in the model; its
+/// outlines are drawn on the face, orange when marked, hidden from below.
+#[test]
+fn a_laid_on_engraving_is_seen_on_the_part() {
+    use crate::cam::engrave_template as et;
+    use crate::viewport::overlays::{TEMPLATE_GPU_IDS, template_lines, template_lines_gpu};
+    let Some(mut gpu) = try_gpu() else {
+        eprintln!("TEMPLATE SKIPPED: no wgpu adapter");
+        return;
+    };
+    let scene = box_scene();
+    let t = et::read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/vorlagen/schild.svg")).unwrap();
+    let rings = t.placed(16.0, glam::DVec2::new(10.0, 5.0));
+    let mut engine = crate::cam::CamEngine::new();
+    let key = format!("{}1", et::KEY_PREFIX);
+    let id = engine.add_chain_feature(&key, |id| et::feature(id, BodyId(2), "schild", &key, &rings, 5.0, 0.04)).unwrap();
+    let mut picture = |engine: &crate::cam::CamEngine, shown: bool, below: bool| {
+        let lines = template_lines(engine, |_| shown);
+        assert!(lines.iter().flatten().all(|(a, b)| (a.z - 5.0).abs() < 1e-9 && (b.z - 5.0).abs() < 1e-9));
+        gpu.sync_meshes(&scene);
+        gpu.begin_toolpaths();
+        for (id, (key, inst)) in TEMPLATE_GPU_IDS.into_iter().zip(template_lines_gpu(&lines)) {
+            gpu.push_toolpath(id, key, None, || inst);
+        }
+        gpu.end_toolpaths();
+        let mut c = Camera::default();
+        c.look_along_feature(DVec3::new(10.0, 5.0, 2.5), if below { DVec3::NEG_Z } else { DVec3::Z }, 30.0);
+        gpu.render_offscreen_rgba(&scene, &c, DisplayMode::Shaded, [640, 480])
+    };
+    let blue = |px: &[u8]| px.chunks_exact(4).filter(|p| p[2] > 120 && p[0] < 90 && p[1] < 130).count();
+    engine.select_feature_only(id);
+    let marked = picture(&engine, true, false);
+    if let Ok(p) = std::env::var("TEMPLATE_PNG") {
+        std::fs::write(p, &marked).unwrap();
+    }
+    assert!(orange_pixels(&marked) > 300, "{}", orange_pixels(&marked));
+    assert_eq!(orange_pixels(&picture(&engine, true, true)), 0, "from below");
+    assert_eq!(orange_pixels(&picture(&engine, false, false)), 0, "the body is hidden");
+    engine.selected_feature = None;
+    engine.selected_features.clear();
+    let plain = picture(&engine, true, false);
+    assert!(blue(&plain) > 300 && orange_pixels(&plain) == 0, "{} {}", blue(&plain), orange_pixels(&plain));
+    engine.features[0].enabled = false;
+    assert_eq!(blue(&picture(&engine, true, false)), 0, "switched off");
+    assert_eq!((et::depth_text(0.04), et::depth_text(1.0)), ("0.04".to_string(), "1.0".to_string()));
+}

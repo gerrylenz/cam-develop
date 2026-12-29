@@ -2608,11 +2608,11 @@ impl CamApplication {
                     .and_then(|id| self.state.cam_engine.feature(id))
                     .map(|f| {
                         format!(
-                            "{}  {:.1}×{:.1}×{:.1}",
+                            "{}  {:.1}×{:.1}×{}",
                             f.kind.label(),
                             f.dimensions.primary,
                             f.dimensions.secondary,
-                            f.dimensions.depth
+                            crate::cam::engrave_template::depth_text(f.dimensions.depth)
                         )
                     });
                 // Vorbereiten: Rohteil corners / face centres set the WCS on click.
@@ -2629,6 +2629,10 @@ impl CamApplication {
                     feature_dim_label.as_deref(),
                 );
                 overlay_opts.wcs_nodes = &wcs_nodes;
+                let scene = &self.state.scene;
+                overlay_opts.template_lines = crate::viewport::overlays::template_lines(&self.state.cam_engine, |b| {
+                    scene.objects.iter().any(|o| o.visible && o.cad_body_id == Some(b))
+                });
                 if !crate::app::commands::safety_regions_in_view(&self.state) {
                     overlay_opts.show_keepouts = false;
                     overlay_opts.show_material_islands = false;
@@ -2851,7 +2855,9 @@ impl CamApplication {
             self.start_import(path);
         }
         crate::ui::stock_dialog::show(ctx, &mut self.state);
-        crate::ui::template_window::show(ctx, &mut self.state);
+        if let Some(path) = crate::ui::template_window::show(ctx, &mut self.state, self.importing) {
+            self.start_import(path);
+        }
         crate::ui::surface_window::show(ctx, &mut self.state);
     }
 }
@@ -2945,6 +2951,7 @@ pub(crate) fn build_overlay_opts<'a>(
             .filter(|_| cam.show_rest_components)
             .map(|c| c.inner_boundary_polylines.as_slice()),
         show_features: !engine.features.is_empty() || engine.selected_feature.is_some(),
+        template_lines: Default::default(),
         show_feature_outlines: vp.show_feature_outlines,
         feature_bounds: engine
             .selected_feature

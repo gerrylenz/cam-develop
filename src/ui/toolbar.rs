@@ -618,11 +618,12 @@ fn process_card_ui(ctx: &egui::Context, card: Rect, state: &AppState) -> Option<
     chosen.filter(|p| *p != now).map(id_of)
 }
 
-/// Simple parts from their sizes; the same on every machine.
-const SHAPE_SECTIONS: &[(&str, &[&str])] = &[
-    ("toolbar.section.shapes_flat", &["shape.rect", "shape.frame", "shape.triangle", "shape.polygon"]),
-    ("toolbar.section.shapes_round", &["shape.disc", "shape.shaft", "shape.tube"]),
-];
+const FLAT_SHAPES: (&str, &[&str]) = ("toolbar.section.shapes_flat", &["shape.rect", "shape.frame", "shape.triangle", "shape.polygon"]);
+const ROUND_SHAPES: (&str, &[&str]) = ("toolbar.section.shapes_round", &["shape.disc", "shape.shaft", "shape.tube"]);
+/// Simple parts from their sizes, and drawings laid on a part.
+const SHAPE_SECTIONS: &[(&str, &[&str])] = &[FLAT_SHAPES, ROUND_SHAPES, ("toolbar.section.drawing", &["drawing.place", "engrave.template"])];
+/// The plasma cutter does not engrave.
+const PLASMA_SHAPE_SECTIONS: &[(&str, &[&str])] = &[FLAT_SHAPES, ROUND_SHAPES, ("toolbar.section.drawing", &["drawing.place"])];
 
 /// The ribbon of the machine's process: milling, or the plasma set (only
 /// what plasma cutting needs).
@@ -648,7 +649,7 @@ pub fn plasma_ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static
             ("toolbar.section.plasma", &["plasma.chart"]),
             ("toolbar.section.setup", &["app.setup"]),
         ],
-        RibbonTab::Formen => SHAPE_SECTIONS,
+        RibbonTab::Formen => PLASMA_SHAPE_SECTIONS,
         RibbonTab::Planen => &[
             ("toolbar.section.toolpaths", &["plan.toolpaths"]),
             ("toolbar.section.plan", &["plasma.plan", "plasma.copies", "plasma.nest"]),
@@ -715,7 +716,7 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
             ("toolbar.section.milling_3d", &["strat.rough3d", "strat.rough3d_part", "strat.steps", "strat.3d", "strat.pencil"]),
             ("toolbar.section.milling_4axis", &["strat.side_face", "strat.mantle", "strat.turning", "strat.round_mesh", "strat.wrap", "strat.wrap_vcarve", "strat.wrap_engrave"]),
             ("toolbar.section.holes", &["strat.center", "strat.drill", "strat.ream", "strat.thread", "strat.tap"]),
-            ("toolbar.section.edges", &["strat.chamfer", "engrave.template", "strat.engrave", "strat.vcarve"]),
+            ("toolbar.section.edges", &["strat.chamfer", "strat.engrave", "strat.vcarve"]),
             // Adding and removing operations: far right (2026-12-18),
             // "Bahnen" is the first tile. Setups: „+“ and „×“ at their tabs
             // in the browser (2026-12-24).

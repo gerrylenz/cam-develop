@@ -224,11 +224,17 @@ impl AppState {
                 let v = &project.view;
                 // A clamping switched to has a stock of its own: its safe
                 // height stands over that stock, not over the one before.
-                let other_safety = setup.clearance_enabled != Some(v.clearance_enabled)
-                    || (switched_to.is_none() && setup.clearance_z.is_some_and(|z| (z - v.clearance_z).abs() > 1e-9))
+                let made_for = self.cam.clearance_z;
+                let mut other_safety = setup.clearance_enabled != Some(v.clearance_enabled)
                     || setup.clearance_offset.is_some_and(|o| (o - v.clearance_offset.max(0.0)).abs() > 1e-9);
                 let raster = (self.cam.heightfield_resolution, self.cam.occupancy_resolution, self.cam.octree_max_depth);
                 setup.apply_values(self);
+                // The setup's height may come from a lower stock: inside this
+                // one it is no safe height (the rapids run at it, 2026-12-29).
+                if self.cam.stock.as_ref().is_some_and(|b| self.cam.clearance_z <= b.aabb.max.z) {
+                    self.cam.sync_clearance_from_stock();
+                }
+                other_safety |= switched_to.is_none() && (self.cam.clearance_z - made_for).abs() > 1e-9;
                 // What the paths of the plan before were made from: not of
                 // this plan (its operation ids are the same numbers, a
                 // clamping switched to would lose every path to the

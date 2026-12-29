@@ -290,6 +290,9 @@ impl CamSession {
             stock: Some(&stock),
             table: table_bb.as_ref(),
             fixtures: &fixture_bbs,
+            clearance_z: self.clearance_z_active().map(|z| {
+                crate::cam::collision::heuristics::SafeZ::for_tool_axis(z, cand.approach, None)
+            }),
             work_envelope: self.work_envelope_active(),
             envelope_quality:
                 crate::cam::rest_machining::GeometryQuality::ConservativeBoundingVolume,

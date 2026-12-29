@@ -223,7 +223,9 @@ pub struct AppState {
     pub question: Option<Question>,
     /// „Gravurvorlage laden…“: the drawing read, waiting for its size and
     /// depth in its window.
-    pub template_dialog: Option<TemplateDialog>,
+    pub template_dialog: Option<crate::app::drawing::DrawingDialog>,
+    /// The STEP file of that window being written.
+    pub drawing_job: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
     /// M56 — open operation dialog (draft copy), shown in the right card.
     pub op_dialog: Option<crate::app::op_dialog::OpDialog>,
     pub tessellation_quality: TessellationQuality,
@@ -366,6 +368,7 @@ impl AppState {
             tool_question: None,
             question: None,
             template_dialog: None,
+            drawing_job: None,
             op_dialog: None,
             tessellation_quality: quality,
             tessellation_tolerance: quality.linear_deflection(),
@@ -1586,6 +1589,7 @@ impl AppState {
     /// be faced away with it; within the stock), `depth` deep, as an
     /// engraving feature of the model's first body; marked, so a strategy
     /// tile (Gravieren / V-Carving) plans it.
+    #[cfg(test)]
     pub fn add_engrave_template(
         &mut self,
         name: &str,
@@ -1593,15 +1597,30 @@ impl AppState {
         width: f64,
         depth: f64,
     ) -> Result<crate::scene::object_id::FeatureId, String> {
-        self.undoable(t!("undo.what.template"), |s| s.add_engrave_template_now(name, t, width, depth))
+        let c = crate::app::commands::stock_aabb_from_model(self).ok_or("no part")?.center();
+        let at = crate::cam::engrave_template::Placement { width, center: glam::DVec2::new(c.x, c.y), angle_deg: 0.0, mirror: false };
+        self.engrave_drawing(name, t, &at, depth, false)
+    }
+
+    /// The drawing `t` as an engraving, laid as `at` says.
+    pub fn engrave_drawing(
+        &mut self,
+        name: &str,
+        t: &crate::cam::engrave_template::Template,
+        at: &crate::cam::engrave_template::Placement,
+        depth: f64,
+        follow_lines: bool,
+    ) -> Result<crate::scene::object_id::FeatureId, String> {
+        self.undoable(t!("undo.what.template"), |s| s.add_engrave_template_now(name, t, at, depth, follow_lines))
     }
 
     fn add_engrave_template_now(
         &mut self,
         name: &str,
         t: &crate::cam::engrave_template::Template,
-        width: f64,
+        at: &crate::cam::engrave_template::Placement,
         depth: f64,
+        follow_lines: bool,
     ) -> Result<crate::scene::object_id::FeatureId, String> {
         use crate::cam::engrave_template as et;
         let bb = self.cam.stock.as_ref().map(|s| s.aabb).ok_or_else(|| t!("template.no_stock").to_string())?;
@@ -1612,23 +1631,27 @@ impl AppState {
             .and_then(|d| d.bodies.iter().find(|b| !other.contains(&b.id)))
             .map(|b| b.id)
             .ok_or_else(|| t!("roles.why_no_part").to_string())?;
+        let width = at.width;
         if width <= 1e-6 || depth <= 1e-6 {
             return Err(t!("template.bad_size").into());
         }
         let part = crate::app::commands::stock_aabb_from_model(self).unwrap_or(bb);
         let top = part.max.z.min(bb.max.z);
-        let c = part.center();
-        let rings = t.placed(width, glam::DVec2::new(c.x, c.y));
+        let rings = t.placed_at(at);
         let n = self.cam_engine.features.iter().filter(|f| et::is_template(f)).count() + 1;
         let mut k = n;
         while self.cam_engine.features.iter().any(|f| f.stable_key == format!("{}{k}", et::KEY_PREFIX)) {
             k += 1;
         }
         let key = format!("{}{k}", et::KEY_PREFIX);
-        let label = t!("template.feature_name", name = name, w = format!("{width:.1}"), depth = format!("{depth:.1}"));
-        let id = self.cam_engine.add_chain_feature(&key, |id| et::feature(id, body, &label, &key, &rings, top, depth))?;
+        let label = t!("template.feature_name", name = name, w = format!("{width:.1}"), depth = et::depth_text(depth));
+        let id = self.cam_engine.add_chain_feature(&key, |id| {
+            let mut f = et::feature(id, body, &label, &key, &rings, top, depth)?;
+            f.follow_lines = follow_lines;
+            Ok(f)
+        })?;
         self.cam_engine.select_feature_only(id);
-        self.status = t!("template.added", name = name);
+        self.status = if follow_lines { t!("template.added_lines", name = name) } else { t!("template.added", name = name) };
         Ok(id)
     }
 
@@ -1639,6 +1662,7 @@ impl AppState {
         self.tool_question = None;
         self.question = None;
         self.template_dialog = None;
+        self.drawing_job = None;
         self.op_dialog = None;
         self.document = None;
         self.scene = Scene::new();
@@ -1751,16 +1775,4 @@ pub enum StockOrigin {
     Dialog(crate::cam::stock_spec::StockSpec),
     Model { margin: f64 },
     Selection { margin: f64 },
-}
-
-/// „Gravurvorlage laden…“ window: the drawing and the size and depth asked.
-#[derive(Debug, Clone)]
-pub struct TemplateDialog {
-    /// File name (for the feature's name).
-    pub name: String,
-    pub template: crate::cam::engrave_template::Template,
-    /// Width on the stock [mm] (height in proportion).
-    pub width: f64,
-    /// Engraving depth [mm] (V-Carving: the deepest it goes).
-    pub depth: f64,
 }

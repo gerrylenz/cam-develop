@@ -1086,6 +1086,12 @@ impl CamSession {
                     }
                 }
                 Ok(mut tp) => {
+                    // The rapids at the setup's safe height, before the checks.
+                    if let (Some(z), Some(stock)) = (self.clearance_z_active(), self.stock.as_ref()) {
+                        if crate::cam::safe_height::applies(job.operation_kind, &tp) {
+                            crate::cam::safe_height::lift(&mut tp, job_frame.z, crate::cam::safe_height::along(z, stock, job_frame.z));
+                        }
+                    }
                     // Read before the notes move to the operation (after it
                     // every 3D roughing counted as cleared, 2026-12-15).
                     let steps_cleared = crate::cam::toolpath_gen::rough3d::steps_cleared(&tp);

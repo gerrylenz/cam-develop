@@ -27,6 +27,11 @@ pub fn read_step(path: &Path) -> Result<Shape, String> {
     locked(|| Shape::read_step(path).map_err(|e| e.to_string()))
 }
 
+/// Several bodies into one file, under the process-wide STEP lock.
+pub fn write_all_step(shapes: &[Shape], path: &Path) -> Result<(), String> {
+    locked(|| Shape::write_all_step(shapes, path).map_err(|e| e.to_string()))
+}
+
 /// `Shape::write_step` under the process-wide STEP lock.
 pub fn write_step(shape: &Shape, path: &Path) -> Result<(), String> {
     locked(|| shape.write_step(path).map_err(|e| e.to_string()))

@@ -109,6 +109,7 @@ fn hash_feature<H: Hasher>(h: &mut H, f: &CamFeature) {
         counterbore_step,
         geometry_uncertain,
         covered_above,
+        follow_lines,
         dimension_origin,
         imported_dimension_origin,
         imported_dimensions,
@@ -128,7 +129,7 @@ fn hash_feature<H: Hasher>(h: &mut H, f: &CamFeature) {
     std::mem::discriminant(hole_kind).hash(h);
     std::mem::discriminant(dimension_origin).hash(h);
     std::mem::discriminant(imported_dimension_origin).hash(h);
-    (geometry_uncertain, has_draft_walls, covered_above, flat_floor, inner_contour).hash(h);
+    (geometry_uncertain, has_draft_walls, covered_above, follow_lines, flat_floor, inner_contour).hash(h);
     face_ids.hash(h);
     edge_ids.hash(h);
     island_face_ids.hash(h);

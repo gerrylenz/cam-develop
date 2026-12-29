@@ -99,6 +99,9 @@ pub struct CamOverlayOpts<'a> {
     /// Optional dimension label at selected feature position.
     pub feature_dim_label: Option<&'a str>,
     pub show_features: bool,
+    /// Outlines of the engravings laid on from a drawing (they are not in the
+    /// model), without and with the mark.
+    pub template_lines: [Vec<(DVec3, DVec3)>; 2],
     /// M53 — draw the feature outline boxes (all + marked feature).
     pub show_feature_outlines: bool,
     /// Phase 14.24 — authoritative keep-out / island / uncertain overlay.
@@ -1389,6 +1392,9 @@ const ENVELOPE_WIDTH: f32 = 1.6;
 pub const ENVELOPE_GPU_ID: crate::scene::object_id::ToolpathId = crate::scene::object_id::ToolpathId(u64::MAX);
 /// The same for the stock outline.
 pub const STOCK_GPU_ID: crate::scene::object_id::ToolpathId = crate::scene::object_id::ToolpathId(u64::MAX - 1);
+/// The engravings from a drawing, unmarked and marked.
+pub const TEMPLATE_GPU_IDS: [crate::scene::object_id::ToolpathId; 2] =
+    [crate::scene::object_id::ToolpathId(u64::MAX - 2), crate::scene::object_id::ToolpathId(u64::MAX - 3)];
 
 /// The twelve edges of the work envelope as corner pairs.
 fn envelope_edges(bb: &Aabb) -> [(DVec3, DVec3); 12] {
@@ -1458,6 +1464,28 @@ pub fn stock_outline_gpu(opts: &CamOverlayOpts<'_>) -> Option<(u64, Vec<crate::r
         opts.stock_blocks.iter().filter_map(|b| outline_segments(round_of(&b.stock), Some(b.stock.aabb))).flatten().collect()
     };
     Some(lines_gpu(&segs, STOCK_FRONT, 2.0, DMat4::IDENTITY))
+}
+
+/// The outlines of the shown engravings from a drawing, on the face they are
+/// cut into: `[unmarked, marked]`. `shown` says whether a body is.
+pub fn template_lines(engine: &crate::cam::CamEngine, shown: impl Fn(crate::scene::object_id::BodyId) -> bool) -> [Vec<(DVec3, DVec3)>; 2] {
+    let marked = engine.marked_features();
+    let mut out = [Vec::new(), Vec::new()];
+    for f in engine.features.iter().filter(|f| f.enabled && crate::cam::engrave_template::is_template(f) && shown(f.body_id)) {
+        // The rings lie on the floor; seen is what is on the face.
+        let up = f.orientation.normalize_or_zero() * f.dimensions.depth;
+        let segs = f.inner_boundary_polylines.iter().flat_map(|r| r.windows(2).map(|w| (w[0] + up, w[1] + up)));
+        out[usize::from(marked.contains(&f.id))].extend(segs);
+    }
+    out
+}
+
+/// They for the GPU line pass: the marked ones orange as marked faces are.
+pub fn template_lines_gpu(lines: &[Vec<(DVec3, DVec3)>; 2]) -> [(u64, Vec<crate::renderer::mesh::PathInstance>); 2] {
+    [
+        lines_gpu(&lines[0], egui::Color32::from_rgb(20, 70, 170), 2.0, DMat4::IDENTITY),
+        lines_gpu(&lines[1], egui::Color32::from_rgb(255, 140, 20), 2.5, DMat4::IDENTITY),
+    ]
 }
 
 /// Base point, radius, length and axis of a round stock.

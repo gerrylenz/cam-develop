@@ -1125,6 +1125,7 @@ key_stops = "[ / ]        previous / next stop"
 key_tools = ", / .        previous / next tool change"
 
 [toolbar.section]
+drawing = "Drawing"
 shapes_flat = "Angular"
 shapes_round = "Round"
 surface = "Surface"
@@ -1706,6 +1707,10 @@ short = "Show"
 [cmd."op.deselect"]
 label = "Deselect operation"
 short = "Close"
+
+[cmd."drawing.place"]
+label = "Lay on a drawing… (put a DXF/SVG on the part and engrave it, mill it as a pocket, cut it through or cut it out)"
+short = "Lay on"
 
 [cmd."shape.rect"]
 label = "Rectangle: plate or block from its sizes, without a CAD file"
@@ -2403,7 +2408,7 @@ travel_tip = "Enter the machine's travel. Without it the export does not check w
 machine_zero_tip = "Where the machine's zero (X0 Y0 Z0 in machine coordinates, G53) lies, measured from the front left corner of the table, Z from its underside. Without an entry that corner is taken."
 machine_zero_axis_tip = "{axis} position of the machine zero, measured from the front left corner of the table (Z from its underside). Example: with the tool tip exactly there and the machine showing {axis} = a there, the value is −a."
 limits_tip = "The working space in effect in the view, as it is checked."
-safe_z_tip = "Safe height: the plane on which the tool moves in rapid between cuts. When on it applies to the paths; the plane can be shown in the view."
+safe_z_tip = "Safe height: the plane on which the tool moves in rapid between cuts. When on it applies to the rapids of all paths, also within an operation; a larger clearance of the operation goes first. Recalculate the paths afterwards. The plane can be shown in the view."
 height_tip = "Z of the safe height in the work coordinate system. “from stock” sets it to the stock top plus the offset."
 offset_above_stock_tip = "Distance above the stock top that “from stock” uses for the safe height."
 clearance_tip = "Distance of the tool edge from the stock before plunging beside the stock. Without an own value: 1 × tool diameter."
@@ -3583,6 +3588,8 @@ tilt = "Drilling excluded: axis deviates {tilt}° from the tool axis"
 ok = "Drilling: axis alignment {tilt}°"
 
 [strategy.engrave]
+lines_ok = "Engrave: along the lines drawn, the tool's middle on the line"
+lines_no_vcarve = "V-Carving needs areas: this template follows the lines. Use Engrave or lay it on again as “Areas (lettering)”"
 wrong_feature = "Engrave only on an engraving — feature is {kind}"
 axis = "Engrave: tool axis not perpendicular to the engraving floor"
 ok = "Engrave: centreline per stroke, end mill Ø ≤ stroke width"
@@ -4007,6 +4014,7 @@ ceramic = "Ceramic"
 note = "On request with {tool}, which does not fit: cuts {groove} mm wide (model {width} mm)"
 no_line = "{tool} does not fit in, and the centre line is too short for a path"
 [engraving_tool]
+line_shallower = "{tool}: at most {d} instead of {depth} mm deep — the cone ends there"
 tool_wider = "Tool Ø {d} > stroke width {width}"
 not_engraving_tool = "{tool} is no engraving tool (end mill, engraver or taper mill with an angle)"
 tip_wider = "Tip Ø {d} > stroke width {width}"
@@ -4034,16 +4042,52 @@ note = "Material above the model, measured square to the surface, one point ever
 again = "Measure again"
 status = "{name}: {share} % of the surface at most 0.1 mm above the model, largest rest {max} mm"
 
+[drawing]
+engrave_what = "Engrave"
+engrave_lines = "Follow the lines"
+engrave_lines_hint = "The tool runs exactly on the lines drawn."
+engrave_areas = "Areas (lettering)"
+engrave_areas_hint = "The areas between the lines are the strokes: for lettering, with V-carving or a path along the middle of the strokes."
+no_part = "load a part first, or create a plate under SHAPES"
+x = "Middle X"
+y = "Middle Y"
+xy_hint = "Middle of the drawing, measured from the lower left corner of the part. It can also be moved with the mouse in the top view."
+angle = "Rotation"
+mirror = "mirror"
+centre = "To the middle of the part"
+why_plasma = "not on the plasma cutter — it only cuts through"
+why_on_axis = "not for a part in the chuck of the rotary axis — lay it on the table first"
+why_clampings = "not with several clampings"
+why_relief = "not for a relief from an STL file"
+too_deep = "The pocket goes through the part ({h} high) — choose “Opening” for that"
+off_plate = "The drawing reaches beyond the part"
+misses = "The drawing does not meet the part"
+falls_apart = "This way the part falls into several pieces or is gone — choose “Cut out” for that"
+not_written = "The part with the drawing could not be written"
+drops_plan = "Plan, toolpaths and clampings are removed because the part changes."
+done = "Drawing {name} cut into the part"
+
+[drawing.use]
+engrave = "Engrave"
+pocket = "Mill a pocket"
+through = "Opening"
+cut_out = "Cut out"
+
+[drawing.note]
+engrave = "Lies on the top as an engraving; then Engrave or auto plan, with areas also V-carving."
+pocket = "The areas of the drawing are cut this deep into the part; then plan as any pocket."
+through = "The drawing is cut right through the part. What stands in an opening (the inside of an O) falls out with it. Put in the sacrificial plate for milling."
+cut_out = "The drawing becomes the part, the loaded part is the plate for it. Inner outlines become holes. When milling, tabs on the contour hold the part."
+
 [template]
-title = "Load engraving template"
+added_lines = "Engraving template {name} laid onto the part — now choose Engrave"
+title = "Lay on a drawing"
 natural = "Original size {w} × {h} mm · {n} outlines"
 width = "Width"
 height = "height {h} mm"
 scale = "Scale"
 depth = "Depth"
 depth_hint = "Engrave: depth of the engraving. V-Carving: the deepest point; narrow strokes stay shallower, as deep as the V reaches"
-place_note = "The template is laid onto the middle of the part's top and marked as an engraving feature — then choose Engrave or V-Carving."
-larger_than_stock = "Larger than the stock"
 apply = "Apply"
 cancel = "Cancel"
 no_stock = "Engraving template: create a stock first"
