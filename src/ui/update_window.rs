@@ -105,16 +105,17 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     state.updater.open = open;
 }
 
-/// Notes of every newer release, newest first.
+/// Notes of every newer release, newest first, in the language set.
 fn changes(ui: &mut egui::Ui, r: &crate::app::updater::ReleaseInfo) {
     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
         for c in &r.changes {
             let title = if c.name.trim().is_empty() { c.version.to_string() } else { c.name.clone() };
             ui.label(egui::RichText::new(title).strong());
-            if c.notes.trim().is_empty() {
+            let notes = crate::app::updater::notes_in(&c.notes, crate::i18n::lang().code());
+            if notes.is_empty() {
                 small(ui, t!("update.no_notes"));
             } else {
-                ui.label(c.notes.trim());
+                ui.label(notes);
             }
             ui.add_space(6.0);
         }

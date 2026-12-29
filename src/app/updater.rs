@@ -131,6 +131,28 @@ pub fn notes_since(releases: &serde_json::Value, current: Version) -> Vec<Releas
     v
 }
 
+/// The part of release notes in the language `code`: German first, the same in
+/// English below a line „# English“ (since v0.7.41). Any other language reads
+/// the English part; notes in one language only stay whole.
+pub fn notes_in<'a>(notes: &'a str, code: &str) -> &'a str {
+    let line_start = |want: &str| {
+        let mut at = 0;
+        notes.split_inclusive('\n').find_map(|l| {
+            let from = at;
+            at += l.len();
+            (l.trim() == want).then_some((from, at))
+        })
+    };
+    let Some((german_ends, english)) = line_start("# English") else { return notes.trim() };
+    if code != "de" {
+        return notes[english..].trim();
+    }
+    // Without the rule between them and the pointer to the English part.
+    let german = notes[..german_ends].trim();
+    let german = german.strip_suffix("---").unwrap_or(german).trim();
+    german.strip_prefix("*English text below.*").unwrap_or(german).trim()
+}
+
 /// Tag of the newest release at or below `current`.
 pub fn last_release_tag(releases: &serde_json::Value, current: Version) -> Option<String> {
     versioned(releases).into_iter().filter(|(v, ..)| *v <= current).max_by_key(|(v, ..)| *v).map(|(_, t, _)| t)
@@ -526,6 +548,21 @@ mod tests {
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap()
+    }
+
+    #[test]
+    fn notes_are_shown_in_one_language() {
+        let both = "*English text below.*\r\n\r\n## Neu\r\n\r\n- **English** heißt nicht # English\r\n\r\n---\r\n\r\n# English\r\n\r\n## New\r\n\r\n- one\r\n";
+        for text in [both.to_string(), both.replace('\r', "")] {
+            let (de, en) = (notes_in(&text, "de"), notes_in(&text, "en"));
+            assert!(de.starts_with("## Neu") && de.ends_with("# English") && !de.contains("text below") && !de.contains("---"), "{de}");
+            assert!(en.starts_with("## New") && en.ends_with("- one"), "{en}");
+            assert_eq!(notes_in(&text, "fr"), en);
+        }
+        for code in ["de", "en"] {
+            assert_eq!(notes_in("## Neu\n\n- eins\n", code), "## Neu\n\n- eins");
+            assert_eq!(notes_in("", code), "");
+        }
     }
 
     #[test]
