@@ -448,6 +448,20 @@ impl CamSession {
                 plate_refusals.entry(job.operation_id).or_insert(why);
             }
         }
+        // A drawing laid on ends at the part's edge.
+        if jobs.iter().any(crate::cam::part_edge::concerns) {
+            let parts = parts_as_they_stand(scene, doc);
+            for job in jobs.iter_mut().filter(|j| crate::cam::part_edge::concerns(j)) {
+                let ended = match &parts {
+                    Ok(Some(parts)) => crate::cam::part_edge::end_at(job, parts),
+                    Ok(None) => Ok(()),
+                    Err(why) => Err(why.clone()),
+                };
+                if let Err(why) = ended {
+                    plate_refusals.entry(job.operation_id).or_insert(why);
+                }
+            }
+        }
         // Nothing is machined on a fixture, a reference or the raw stock.
         for job in &jobs {
             if let Err(why) = assert_machined_body(scene, job.feature.body_id) {

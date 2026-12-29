@@ -778,6 +778,11 @@ speichert es beim Beenden.
 | Shift und linke Taste am Teil ziehen | alle Teile gemeinsam verschieben |
 | linke Taste neben dem Teil ziehen | Rahmen aufziehen und Features markieren |
 
+Ragt eine flach aufgelegte Zeichnung über das Teil hinaus, endet sie am
+Teilerand: Graviert wird nur, was auf dem Teil liegt. Das gilt auch an
+durchgehenden Löchern. Die Zeichnung behält ihre Größe. Verschiebst du sie,
+kommt das Abgeschnittene wieder zum Vorschein.
+
 ### 5.3 Nützliche Tasten
 
 | Taste | Wirkung |

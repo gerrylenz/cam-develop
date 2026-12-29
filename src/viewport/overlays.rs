@@ -1468,8 +1468,9 @@ pub fn stock_outline_gpu(opts: &CamOverlayOpts<'_>) -> Option<(u64, Vec<crate::r
 
 /// The outlines of the shown engravings from a drawing, on the face they are
 /// cut into: `[unmarked, marked]`. `shown` says whether a body is; the one
-/// of `drag` is drawn where it is dragged to.
-pub fn template_lines(engine: &crate::cam::CamEngine, drag: Option<&crate::app::template_move::TemplateDrag>, shown: impl Fn(crate::scene::object_id::BodyId) -> bool) -> [Vec<(DVec3, DVec3)>; 2] {
+/// of `drag` is drawn where it is dragged to, whole; the others end at the
+/// part's edge (`on_part`).
+pub fn template_lines(engine: &crate::cam::CamEngine, on_part: &crate::cam::session::LaidOnLines, drag: Option<&crate::app::template_move::TemplateDrag>, shown: impl Fn(crate::scene::object_id::BodyId) -> bool) -> [Vec<(DVec3, DVec3)>; 2] {
     let marked = engine.marked_features();
     let mut out = [Vec::new(), Vec::new()];
     for f in engine.features.iter().filter(|f| f.enabled && crate::cam::engrave_template::is_template(f) && shown(f.body_id)) {
@@ -1477,7 +1478,8 @@ pub fn template_lines(engine: &crate::cam::CamEngine, drag: Option<&crate::app::
         let up = if f.wrap.is_some() { DVec3::ZERO } else { f.orientation.normalize_or_zero() * f.dimensions.depth };
         let drag = drag.filter(|d| d.id == f.id).map(|d| (d.sheet, 0.5 * (d.frame.0 + d.frame.1), d.change()));
         let at = |p: DVec3| drag.map_or(p + up, |(sheet, middle, c)| sheet.moved(p, middle, &c));
-        let segs = f.inner_boundary_polylines.iter().flat_map(|r| r.windows(2).map(|w| (at(w[0]), at(w[1]))));
+        let rings = on_part.cut_off(f.id).filter(|_| drag.is_none()).unwrap_or(&f.inner_boundary_polylines);
+        let segs = rings.iter().flat_map(|r| r.windows(2).map(|w| (at(w[0]), at(w[1]))));
         out[usize::from(marked.contains(&f.id))].extend(segs);
     }
     out

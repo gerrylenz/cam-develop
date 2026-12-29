@@ -913,7 +913,9 @@ fn a_laid_on_drawing_is_moved_and_resized_in_the_view() {
     run(&mut s, "plan.toolpaths");
     // Every cut of the paths lies on the drawing.
     let on_it = |s: &AppState| {
+        // (Its part on the plate, 2026-12-29.)
         let (lo, hi) = frame_of(s, id);
+        let (lo, hi) = (lo.max(part(s).min.truncate()), hi.min(part(s).max.truncate()));
         let cuts: Vec<_> = s.cam.toolpaths.values().flat_map(|t| t.points.iter()).filter(|p| p.position.z < top - 0.1).map(|p| p.position.truncate()).collect();
         assert!(!cuts.is_empty(), "{}", s.status);
         assert!(cuts.iter().all(|p| p.cmpge(lo - 0.5).all() && p.cmple(hi + 0.5).all()));
@@ -1069,4 +1071,114 @@ fn a_wound_drawing_is_moved_and_resized_on_the_tube() {
     assert_eq!(s.status, t!("template.stays", why = t!("drawing.off_mantle")));
     assert!(s.undo() && s.undo());
     assert_eq!(frame_of(&s, id), (lo, hi));
+}
+
+/// 2026-12-29: a drawing larger than the part (a hexagon in a square stock)
+/// is engraved on the part only: no cut goes further beyond its edge than the
+/// groove is wide, all of it on the part is cut, and the whole drawing is
+/// kept for when it is moved.
+#[test]
+fn a_drawing_larger_than_the_part_ends_at_its_edge() {
+    ends_at_the_edge(SIGN, &[("strat.engrave", true, 0.3), ("strat.engrave", false, 0.3)]);
+}
+
+/// Many fine lines, 1 mm deep.
+#[test]
+fn a_skyline_larger_than_the_part_ends_at_its_edge() {
+    let svg = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/vorlagen/berlin.svg")).unwrap();
+    ends_at_the_edge(&svg, &[("strat.engrave", true, 1.0)]);
+}
+
+#[test]
+fn a_v_carving_larger_than_the_part_ends_at_its_edge() {
+    ends_at_the_edge(SIGN, &[("strat.vcarve", false, 0.8)]);
+}
+
+fn ends_at_the_edge(drawing: &str, cases: &[(&str, bool, f64)]) {
+    use crate::cam::toolpath::MotionType;
+    use crate::geometry::polygon;
+    let dir = tempfile::tempdir().unwrap();
+    let svg = dir.path().join("schild.svg");
+    std::fs::write(&svg, drawing).unwrap();
+    let step = shapes::make(&ShapeSpec { kind: shapes::ShapeKind::Polygon, corners: 6, flats: 50.0, height: 2.0, ..Default::default() }, dir.path()).unwrap();
+    for &(cmd, lines, depth) in cases {
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        add_v_cutter(&mut s);
+        import(&mut s, &step, None);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        s.open_drawing(&svg, DrawingUse::Engrave).unwrap();
+        let mut d = s.template_dialog.take().unwrap();
+        d.place.width = 80.0;
+        let id = s.engrave_drawing(&d.name, &d.template, &d.place, depth, lines, None).unwrap();
+        let laid = s.cam_engine.feature(id).unwrap().clone();
+        run(&mut s, cmd);
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == id).unwrap_or_else(|| panic!("{cmd}: {}", s.status)).clone();
+        let tp = s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{cmd} {lines}: {:?} {}", op.strategy_notes, s.status))].clone();
+        let tool = s.cam.tools[&op.tool_id.unwrap()].clone();
+        assert_eq!(s.cam_engine.feature(id).unwrap().inner_boundary_polylines, laid.inner_boundary_polylines, "kept whole");
+        let (c, top) = (part(&s).center(), part(&s).max.z);
+        // Distance beyond the six sides.
+        let beyond = |p: DVec3| (0..6).map(|k| { let a = std::f64::consts::FRAC_PI_2 + k as f64 * std::f64::consts::FRAC_PI_3; (p.x - c.x) * a.cos() + (p.y - c.y) * a.sin() - 25.0 }).fold(f64::MIN, f64::max);
+        let r = 0.5 * tool.diameter;
+        let mut cut: Vec<Vec<(f64, f64)>> = Vec::new();
+        let mut furthest = f64::MIN;
+        for w in tp.points.windows(2) {
+            let (a, b) = (w[0].position, w[1].position);
+            if w[1].motion == MotionType::Rapid || a.z.min(b.z) > top - 1e-6 {
+                continue;
+            }
+            furthest = furthest.max(beyond(a)).max(beyond(b));
+            cut.push(vec![(a.x, a.y), (b.x, b.y)]);
+        }
+        eprintln!("{cmd} {lines}: Ø{} {} cuts, {furthest:.3} beyond", tool.diameter, cut.len());
+        assert!(furthest > -0.3 && furthest < r + 0.05, "{cmd} {lines}: {furthest} beyond the edge, tool Ø{}", tool.diameter);
+        let off = |p: DVec3| cut.iter().map(|c| polygon::edge_distance(c, (p.x, p.y))).fold(f64::INFINITY, f64::min);
+        for q in laid.inner_boundary_polylines.iter().flat_map(|r| r.windows(2)).flat_map(|w| (0..5).map(move |k| w[0].lerp(w[1], k as f64 / 5.0))) {
+            // (Engraved as areas, a pointed tool only runs along their middle.)
+            if beyond(q) < -0.01 && (lines || cmd == "strat.vcarve") {
+                assert!(off(q) < if lines { 0.02 } else { r + 0.05 }, "{cmd} {lines}: {q} on the part is not cut, {}", off(q));
+            }
+        }
+        // The view: the same lines, up to the edge itself; whole when it lies on the part.
+        s.laid_on_lines.follow(&s.cam_engine, &s.scene, s.document.as_ref());
+        let seen = s.laid_on_lines.cut_off(id).expect("cut off");
+        let far = seen.iter().flatten().map(|p| beyond(*p)).fold(f64::MIN, f64::max);
+        assert!(far > -0.01 && far < 0.05, "{far}");
+        let part_checked = s.cam.assert_part_intact(&s.cam_engine, &s.scene, s.document.as_ref(), &tp, &tool, DVec3::Z);
+        assert!(part_checked.is_ok(), "{part_checked:?}");
+        let mut small = d.place;
+        small.width = 20.0;
+        let whole = s.engrave_drawing(&d.name, &d.template, &small, depth, lines, None).unwrap();
+        s.laid_on_lines.follow(&s.cam_engine, &s.scene, s.document.as_ref());
+        assert!(s.laid_on_lines.cut_off(whole).is_none() && s.laid_on_lines.cut_off(id).is_some());
+    }
+}
+
+/// How long it takes where the part's surface is many triangles.
+#[test]
+fn the_edge_of_a_relief_is_found_quickly() {
+    let dir = tempfile::tempdir().unwrap();
+    let svg = dir.path().join("schild.svg");
+    std::fs::write(&svg, SIGN).unwrap();
+    let mut tris = Vec::new();
+    const N: usize = 400;
+    let at = |i: usize, j: usize| DVec3::new(i as f64 * 0.2, j as f64 * 0.2, 5.0 + (i as f64 * 0.07).sin() * (j as f64 * 0.05).cos());
+    for i in 0..N {
+        for j in 0..N {
+            tris.extend([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+        }
+    }
+    let mesh = crate::cad::calc_mesh::CalcMesh { indices: (0..tris.len() as u32).collect(), vertices: tris, faces: Vec::new(), sheets: Vec::new() };
+    let parts = crate::cam::part_edge::Parts(vec![(std::sync::Arc::new(mesh), DMat4::IDENTITY)]);
+    let ring = vec![DVec2::new(-20.0, 10.0), DVec2::new(100.0, 10.0), DVec2::new(100.0, 70.0), DVec2::new(-20.0, 70.0)];
+    let f = crate::cam::engrave_template::feature(crate::scene::object_id::FeatureId(1), crate::scene::object_id::BodyId(1), "x", "template.1", &[ring], 6.0, 4.0).unwrap();
+    let t = std::time::Instant::now();
+    let l = crate::cam::part_edge::lines_on(&f, &parts).unwrap();
+    let took = t.elapsed();
+    eprintln!("{} triangles: {took:?}", 2 * N * N);
+    assert_eq!(l.len(), 2);
+    assert!(l.iter().flatten().all(|p| p.x > -0.05 && p.x < 80.05));
+    assert!(took.as_secs_f64() < 5.0, "{took:?}");
 }

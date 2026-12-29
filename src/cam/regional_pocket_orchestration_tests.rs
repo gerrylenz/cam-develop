@@ -64,6 +64,7 @@ fn pocket_job(primary: f64, secondary: f64, depth: f64, tool_d: f64) -> Toolpath
             follow_lines: false,
             inner_contour: false,
             laid_on: false,
+            cut_region: None,
             feature_id: FeatureId(1),
             kind: FeatureKind::Pocket,
             body_id: BodyId(1),

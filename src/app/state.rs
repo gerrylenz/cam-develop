@@ -224,6 +224,8 @@ pub struct AppState {
     /// „Gravurvorlage laden…“: the drawing read, waiting for its size and
     /// depth in its window.
     pub template_dialog: Option<crate::app::drawing::DrawingDialog>,
+    /// Where the drawings laid on end at the part's edge, for the view.
+    pub laid_on_lines: crate::cam::session::LaidOnLines,
     /// The STEP file of that window being written.
     pub drawing_job: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
     /// M56 — open operation dialog (draft copy), shown in the right card.
@@ -370,6 +372,7 @@ impl AppState {
             tool_question: None,
             question: None,
             template_dialog: None,
+            laid_on_lines: Default::default(),
             drawing_job: None,
             op_dialog: None,
             tessellation_quality: quality,

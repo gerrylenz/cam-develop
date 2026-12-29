@@ -2632,7 +2632,8 @@ impl CamApplication {
                 );
                 overlay_opts.wcs_nodes = &wcs_nodes;
                 let scene = &self.state.scene;
-                overlay_opts.template_lines = crate::viewport::overlays::template_lines(&self.state.cam_engine, self.state.viewport.template_drag.as_ref(), |b| {
+                self.state.laid_on_lines.follow(&self.state.cam_engine, scene, self.state.document.as_ref());
+                overlay_opts.template_lines = crate::viewport::overlays::template_lines(&self.state.cam_engine, &self.state.laid_on_lines, self.state.viewport.template_drag.as_ref(), |b| {
                     scene.objects.iter().any(|o| o.visible && o.cad_body_id == Some(b))
                 });
                 if !crate::app::commands::safety_regions_in_view(&self.state) {

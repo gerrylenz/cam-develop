@@ -293,6 +293,7 @@ pub mod rest_dexel_mesh;
 pub mod rest_radial;
 pub mod surface_measure;
 pub mod part_details;
+pub(crate) mod part_edge;
 pub mod part_gouge;
 #[cfg(test)]
 mod m42_dexel_tests;

@@ -1279,6 +1279,7 @@ mod tests {
             feature: FeatureJobSnapshot {
                 follow_lines: false,
                 laid_on: false,
+                cut_region: None,
                 inner_contour: false,
                 feature_id: FeatureId(1),
                 kind: FeatureKind::Other,

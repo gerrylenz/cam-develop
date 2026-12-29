@@ -387,7 +387,7 @@ pub(crate) fn engraving(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<()
                 chains.push(ring);
             }
         }
-        return cut_chains(job, b, chains, plan.depth);
+        return cut_chains(job, b, on_the_part(job, b, chains)?, plan.depth);
     }
     for ch in characters(&rings) {
         chains.extend(centre_lines(&ch, r, width));
@@ -409,7 +409,19 @@ pub(crate) fn engraving(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<()
             }
         }
     }
-    cut_chains(job, b, chains, plan.depth)
+    cut_chains(job, b, on_the_part(job, b, chains)?, plan.depth)
+}
+
+/// What of the lines lies on the part ([`crate::cam::part_edge`]).
+fn on_the_part(job: &ToolpathJobSpec, b: &PathBuilder, chains: Vec<Vec<P>>) -> Result<Vec<Vec<P>>, ToolpathGenError> {
+    let Some(region) = &job.feature.cut_region else {
+        return Ok(chains);
+    };
+    match crate::cam::part_edge::cut_lines(&chains, &local_rings(region, &b.frame)) {
+        None => Ok(chains),
+        Some(left) if left.is_empty() && !chains.is_empty() => Err(ToolpathGenError::InvalidContour(t!("drawing.misses").into())),
+        Some(left) => Ok(left),
+    }
 }
 
 /// World rings in the cut frame, without the repeated last point.
@@ -587,7 +599,7 @@ fn cut_chains(job: &ToolpathJobSpec, b: &mut PathBuilder, mut chains: Vec<Vec<P>
                 b.feed_local(DVec3::new(p.0, p.1, z));
             }
             // Round a line of the drawing the tool is back where it began.
-            for p in c.iter().rev().skip(1).filter(|_| !job.feature.follow_lines) {
+            for p in c.iter().rev().skip(1).filter(|_| !(job.feature.follow_lines && c.first() == c.last())) {
                 b.feed_local(DVec3::new(p.0, p.1, z));
             }
             if (z - z_final).abs() < 1e-9 {

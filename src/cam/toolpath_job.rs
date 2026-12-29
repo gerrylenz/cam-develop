@@ -52,6 +52,11 @@ pub struct FeatureJobSnapshot {
     /// Laid on from a drawing: the model does not have it.
     #[serde(default)]
     pub laid_on: bool,
+    /// A drawing that goes beyond the part, engraved along lines: where the
+    /// lines run (outlines and holes; `cam::part_edge`, set by the session).
+    /// `None`: everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_region: Option<Vec<Vec<DVec3>>>,
     /// [`FeatureKind::Chamfer`]: side, width and angle of the edge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chamfer: Option<crate::cam::feature::ChamferGeom>,
@@ -96,6 +101,7 @@ impl FeatureJobSnapshot {
             inner_contour: f.inner_contour,
             follow_lines: f.follow_lines,
             laid_on: crate::cam::engrave_template::is_template(f),
+            cut_region: None,
             chamfer: f.chamfer,
             open_side_entries: Vec::new(),
             material_top_axis: None,

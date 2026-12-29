@@ -223,6 +223,7 @@ mod tests {
                 follow_lines: false,
                 inner_contour: false,
                 laid_on: false,
+                cut_region: None,
                 feature_id: FeatureId(1),
                 kind: crate::cam::feature::FeatureKind::PlanarFace,
                 body_id: BodyId(1),

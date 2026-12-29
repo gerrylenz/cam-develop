@@ -2634,6 +2634,71 @@ fn assert_machined_body(scene: &Scene, body: BodyId) -> Result<(), String> {
     }
 }
 
+/// The meshes the parts are checked by, where they stand; `None`: there is no
+/// part. `Err`: one has none, so nobody knows where it ends.
+pub(crate) fn parts_as_they_stand(scene: &Scene, doc: Option<&CadDocument>) -> Result<Option<crate::cam::part_edge::Parts>, String> {
+    let mut out = Vec::new();
+    for o in crate::cam::part_gouge::part_objects(scene) {
+        let mesh = crate::cam::part_gouge::part_mesh(scene, doc, o).ok_or_else(|| t!("gouge.no_mesh", name = &o.name))?;
+        out.push((mesh, scene.world_matrix(o.id).unwrap_or(glam::DMat4::IDENTITY)));
+    }
+    Ok((!out.is_empty()).then_some(crate::cam::part_edge::Parts(out)))
+}
+
+/// What of the drawings laid on is seen on the parts, kept for the view.
+#[derive(Default)]
+pub struct LaidOnLines {
+    parts: u64,
+    kept: HashMap<crate::scene::object_id::FeatureId, (u64, Option<Vec<Vec<DVec3>>>)>,
+}
+
+impl LaidOnLines {
+    /// Made again where a drawing or a part changed; all of them otherwise
+    /// as they were. A part nobody knows the shape of cuts nothing off here.
+    pub fn follow(&mut self, engine: &CamEngine, scene: &Scene, doc: Option<&CadDocument>) {
+        use crate::cam::engrave_template::is_template;
+        use std::hash::{Hash, Hasher};
+        let laid = |f: &&crate::cam::feature::CamFeature| f.enabled && f.wrap.is_none() && is_template(f);
+        if !engine.features.iter().any(|f| laid(&f)) {
+            self.kept.clear();
+            return;
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for o in crate::cam::part_gouge::part_objects(scene) {
+            (o.id, o.cad_body_id, o.mesh_id).hash(&mut h);
+            scene.world_matrix(o.id).map(|m| m.to_cols_array().map(f64::to_bits)).hash(&mut h);
+        }
+        let key = h.finish();
+        if key != self.parts {
+            self.kept.clear();
+            self.parts = key;
+        }
+        self.kept.retain(|id, _| engine.features.iter().any(|f| f.id == *id && laid(&f)));
+        let mut parts = None;
+        for f in engine.features.iter().filter(laid) {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            let mut n = 0usize;
+            for p in f.inner_boundary_polylines.iter().flat_map(|r| r.iter().take(2)) {
+                p.to_array().map(f64::to_bits).hash(&mut h);
+                n += 1;
+            }
+            (n, f.bounds.map(|b| [b.min, b.max].map(|p| p.to_array().map(f64::to_bits)))).hash(&mut h);
+            let key = h.finish();
+            if self.kept.get(&f.id).is_some_and(|k| k.0 == key) {
+                continue;
+            }
+            let parts = parts.get_or_insert_with(|| parts_as_they_stand(scene, doc).ok().flatten());
+            let lines = parts.as_ref().and_then(|p| crate::cam::part_edge::lines_on(f, p));
+            self.kept.insert(f.id, (key, lines));
+        }
+    }
+
+    /// The lines of `id` where it goes beyond the part.
+    pub fn cut_off(&self, id: crate::scene::object_id::FeatureId) -> Option<&[Vec<DVec3>]> {
+        self.kept.get(&id)?.1.as_deref()
+    }
+}
+
 /// The part without what the operation is meant to cut of it, for its path;
 /// `None`: nothing is exempt.
 fn part_check_for_job(
