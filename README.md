@@ -56,16 +56,42 @@ states the reason instead of silently choosing a fallback.
 Linux x86_64 (glibc ≥ 2.39, e.g. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 `chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
 Older versions and checksums are under
-[Releases](https://github.com/gerrylenz/cam-develop/releases). A portable ZIP
-for Windows is usually added there shortly after a release: unpack it and
+[Releases](https://github.com/gerrylenz/cam-develop/releases). Some
+versions come with a portable ZIP for Windows: unpack it and
 start `cam-develop.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
-**macOS (experimental):** [v0.6.60](https://github.com/gerrylenz/cam-develop/releases/tag/v0.6.60) has a ZIP for Macs with an
+**macOS (experimental):** [v0.6.66](https://github.com/gerrylenz/cam-develop/releases/tag/v0.6.66) has a ZIP for Macs with an
 Apple chip, macOS 13.3 or newer: unpack it and start `cam-develop.app`. macOS
 blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning
 are checked automatically, nobody has tried it by hand on a Mac yet.
+
+### New in version 0.7 (since 0.6)
+
+- **Start without a CAD file:** the **SHAPES** tab makes rectangle, frame,
+  triangle, polygon, circle, shaft and tube from their sizes, with the stock
+  to match.
+- **Lay on drawings (DXF or SVG):** as an engraving, a pocket, an opening or
+  the part cut out. In the 3D view you move, resize and stretch an engraving
+  laid on with the mouse.
+- **Wind round a tube or shaft:** the drawing is engraved with the 4th axis.
+  Once all the way round, its start and end snap together.
+- **Engraving:** exactly along the lines and as deep as the operation says.
+  Where a drawing reaches beyond the part, the engraving ends at the part's
+  edge.
+- **Safe height:** sideways rapids run at least at the height from
+  Setup → Safety.
+- **Faster:** the check against the finished part runs on several cores.
+
+The new functions of 0.7, G41/G42 and the 3D toolpaths have not been tried on
+a machine yet: look at them in the simulation and run the program in the air
+first.
+
+**Coming from 0.6 or older:** click **Toolpaths** once in existing projects,
+saved toolpaths do not change by themselves. Before that, check the safe
+height and, for engravings, the depth under **Heights**. All changes are
+listed under [Releases](https://github.com/gerrylenz/cam-develop/releases).
 
 ### New in version 0.6 (since 0.5)
 
@@ -86,13 +112,6 @@ are checked automatically, nobody has tried it by hand on a Mac yet.
 - **Engraving points** have a section of their own in the tool table.
 - **Faster:** Auto-Plan and toolpaths of large parts are calculated on several
   cores (from 0.6.50 on).
-
-G41/G42 and the 3D toolpaths have not been tried on a machine yet: look at
-them in the simulation and run the program in the air first.
-
-**Coming from 0.5:** click **Toolpaths** once in existing projects,
-saved toolpaths do not change by themselves. All changes are listed under
-[Releases](https://github.com/gerrylenz/cam-develop/releases).
 
 ⭐ **Like cam-develop?** A star at the top right of this page helps others
 find the project and tells me the work on it is worth continuing.
@@ -343,7 +362,9 @@ be edited, excluded or added by hand in the browser.
     or as areas for lettering (V-carving, middle of the strokes). Change
     its depth later in the operation under **Heights → Depth**. On a tube or
     a shaft the drawing is wound round the mantle and engraved on the 4th
-    axis (tick “Wind round the mantle”)
+    axis (tick “Wind round the mantle”). A click in the 3D view marks the
+    engraving: then you move it with the mouse and change its size at the
+    frame. Laid on flat, only what lies on the part is engraved
   - **Mill a pocket:** pockets of their own depth in the part
   - **Opening:** openings right through the part, by plasma too
   - **Cut out:** the drawing becomes the part and the loaded part its plate,
@@ -708,7 +729,8 @@ be edited, excluded or added by hand in the browser.
   disable, duplicate (the same work once more, for example with a finer
   tool) and delete by right-click. It shows the estimated run time of each
   operation and of the setup and switches to the Setup tab once toolpaths
-  were made.
+  were made. In the Model tab a right-click deletes a feature with its
+  operations and toolpaths.
 - **Compute a single toolpath:** right-click on an operation → **Generate
   toolpaths** computes this operation only. Later toolpaths stay as long as
   they still fit, otherwise they are marked as outdated. After a project is
@@ -830,6 +852,9 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 | mouse wheel | zoom towards the mouse pointer |
 | click | select face/feature; Ctrl or Shift extends the selection |
 | click on an edge | select an edge chain (with Alt single edges, for chamfers) |
+| click on an engraving laid on | mark it; it gets a frame with handles |
+| left-drag on the engraving | move it, round a tube as well |
+| left-drag on a handle | change its size: in proportion at the corners, one way only at the sides |
 | left-drag on the part | move the workpiece on the table; of several arranged parts only the one grabbed |
 | Shift + left-drag on the part | move all parts together |
 | left-drag beside the part | draw a frame and mark features; Ctrl or Shift extends the selection |

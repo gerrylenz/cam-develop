@@ -55,11 +55,11 @@ Linux x86_64 (glibc ≥ 2.39, z. B. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 `chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
 Ältere Versionen und Prüfsummen stehen unter
 [Releases](https://github.com/gerrylenz/cam-develop/releases). Für Windows
-liegt dort meist kurz nach dem Release ein portables ZIP: entpacken und
+liegt bei einigen Versionen ein portables ZIP dabei: entpacken und
 `cam-develop.exe` starten. Entwickelt und getestet wird unter Linux; die
 Vergleichstests am Referenzteil laufen auch unter Windows.
 
-**macOS (Versuch):** Bei [v0.6.60](https://github.com/gerrylenz/cam-develop/releases/tag/v0.6.60) liegt ein ZIP für Macs
+**macOS (Versuch):** Bei [v0.6.66](https://github.com/gerrylenz/cam-develop/releases/tag/v0.6.66) liegt ein ZIP für Macs
 mit Apple-Chip ab macOS 13.3: entpacken und `cam-develop.app` starten. macOS
 blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
 erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
@@ -69,6 +69,33 @@ noch niemand erprobt.
 **Anleitung:** [`docs/ANLEITUNG.md`](docs/ANLEITUNG.md) erklärt in einfachen
 Sätzen jede Einstellung im Setup und führt an zwei Beispielen vom ersten
 Start bis zum fertigen NC-Programm.
+
+### Neu in Version 0.7 (gegenüber 0.6)
+
+- **Ohne CAD-Datei anfangen:** Der Reiter **FORMEN** erstellt Rechteck,
+  Rahmen, Dreieck, Vieleck, Kreis, Welle und Rohr aus Maßen, mit passendem
+  Rohteil.
+- **Zeichnungen auflegen (DXF oder SVG):** als Gravur, Tasche, Durchbruch oder
+  ausgeschnittenes Teil. In der 3D-Ansicht verschiebst, vergrößerst und
+  streckst du eine aufgelegte Gravur mit der Maus.
+- **Um Rohr und Welle wickeln:** Die Zeichnung wird mit der 4. Achse graviert.
+  Einmal ganz herum rasten Anfang und Ende aufeinander ein.
+- **Gravieren:** genau den Linien nach und so tief, wie es in der Operation
+  steht. Ragt eine Zeichnung über das Teil hinaus, endet die Gravur am
+  Teilerand.
+- **Sicherheitshöhe:** Seitliche Eilgänge laufen mindestens auf der Höhe aus
+  Setup → Sicherheit.
+- **Schneller:** Die Prüfung gegen das fertige Teil rechnet auf mehreren
+  Kernen.
+
+Die neuen Funktionen aus 0.7, G41/G42 und die 3D-Bahnen sind noch an keiner
+Maschine erprobt: Sieh sie dir in der Simulation an und fahre das Programm
+zuerst in der Luft.
+
+**Umstieg von 0.6 oder älter:** Klicke in bestehenden Projekten einmal auf
+**Bahnen**, gespeicherte Bahnen ändern sich nicht von selbst. Prüfe vorher die
+Sicherheitshöhe und bei Gravuren die Tiefe unter **Höhen**. Alle Änderungen
+stehen bei den [Releases](https://github.com/gerrylenz/cam-develop/releases).
 
 ### Neu in Version 0.6 (gegenüber 0.5)
 
@@ -90,13 +117,6 @@ Start bis zum fertigen NC-Programm.
 - **Gravierstichel** haben in der Werkzeugtabelle einen eigenen Abschnitt.
 - **Schneller:** Auto-Plan und Bahnen großer Teile rechnen auf mehreren
   Kernen (ab 0.6.50).
-
-G41/G42 und die 3D-Bahnen sind noch an keiner Maschine erprobt: Sieh sie dir
-in der Simulation an und fahre das Programm zuerst in der Luft.
-
-**Umstieg von 0.5:** Klicke in bestehenden Projekten einmal auf **Bahnen**,
-gespeicherte Bahnen ändern sich nicht von selbst. Alle Änderungen stehen bei
-den [Releases](https://github.com/gerrylenz/cam-develop/releases).
 
 ⭐ **Gefällt dir cam-develop?** Ein Stern oben rechts auf dieser Seite hilft
 anderen, das Projekt zu finden, und zeigt mir, dass sich die Weiterentwicklung
@@ -364,7 +384,10 @@ anlegen.
     Linien nach oder als Flächen für Schrift (V-Carving, Strichmitte). Die
     Tiefe änderst du später in der Operation unter **Höhen → Tiefe**. Auf
     einem Rohr oder einer Welle wird die Zeichnung um den Mantel gewickelt und
-    auf der 4. Achse graviert (Haken „Um den Mantel wickeln“).
+    auf der 4. Achse graviert (Haken „Um den Mantel wickeln“). Ein Klick in
+    der 3D-Ansicht markiert die Gravur: Dann verschiebst du sie mit der Maus
+    und änderst am Rahmen ihre Größe. Flach aufgelegt wird nur graviert, was
+    auf dem Teil liegt.
   - **Tasche fräsen:** Taschen mit eigener Tiefe im Teil
   - **Durchbruch:** Öffnungen ganz durch das Teil, auch per Plasma
   - **Ausschneiden:** Die Zeichnung wird das Teil, das geladene Teil seine
@@ -749,7 +772,8 @@ anlegen.
   Deaktivieren, Duplizieren (dieselbe Bearbeitung noch einmal, zum Beispiel
   mit einem feineren Werkzeug) und Löschen per Rechtsklick. Er zeigt die geschätzte Laufzeit
   jeder Operation und der Aufspannung und wechselt nach dem Erzeugen der
-  Bahnen in den Tab „Setup“.
+  Bahnen in den Tab „Setup“. Im Tab „Modell“ löscht ein Rechtsklick ein
+  Feature samt seinen Operationen und Bahnen.
 - **Eine einzelne Bahn rechnen:** Rechtsklick auf eine Operation → **Bahnen
   erzeugen** rechnet nur diese Operation. Bahnen danach bleiben stehen,
   solange sie noch passen, sonst werden sie als veraltet markiert. Nach dem
@@ -881,6 +905,9 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 | Mausrad | zum Mauszeiger hin zoomen |
 | Klick | Fläche/Feature wählen; Strg oder Shift erweitert die Auswahl |
 | Klick auf eine Kante | Kantenzug wählen (mit Alt einzelne Kanten für Fasen) |
+| Klick auf eine aufgelegte Gravur | markieren; sie bekommt einen Rahmen mit Griffen |
+| linke Taste auf der Gravur ziehen | Gravur verschieben, auch um ein Rohr herum |
+| linke Taste an einem Griff ziehen | Größe ändern: an den Ecken im gleichen Verhältnis, an den Seiten nur in eine Richtung |
 | linke Taste am Teil ziehen | Werkstück auf dem Tisch verschieben |
 | linke Taste neben dem Teil ziehen | Rahmen aufziehen und Features markieren; Strg oder Shift erweitert die Auswahl |
 | Klick / Ziehen am Futter | Drehachse drehen (siehe Simulation) |
