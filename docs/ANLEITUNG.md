@@ -770,9 +770,10 @@ speichert es beim Beenden.
 | Mausrad | zum Mauszeiger hin zoomen |
 | Klick auf eine Fläche | Fläche oder Feature wählen |
 | Strg oder Shift beim Klick | Auswahl erweitern |
-| Klick auf eine aufgelegte Zeichnung | Zeichnung markieren: Sie bekommt einen Rahmen mit vier Ecken; ein weiterer Klick wählt, was darunter liegt |
+| Klick auf eine aufgelegte Zeichnung | Zeichnung markieren: Sie bekommt einen Rahmen mit Griffen an Ecken und Seiten; ein weiterer Klick wählt, was darunter liegt |
 | linke Taste auf einer aufgelegten Zeichnung ziehen | Zeichnung verschieben, auch um ein Rohr herum; Esc bricht ab |
 | linke Taste an einer Ecke des Rahmens ziehen | Zeichnung größer oder kleiner machen, im gleichen Verhältnis |
+| linke Taste in der Mitte einer Rahmenseite ziehen | Zeichnung nur in dieser Richtung strecken oder stauchen |
 | linke Taste am Teil ziehen | Teil auf dem Tisch verschieben; liegen mehrere Teile da, nur das angefasste |
 | Shift und linke Taste am Teil ziehen | alle Teile gemeinsam verschieben |
 | linke Taste neben dem Teil ziehen | Rahmen aufziehen und Features markieren |

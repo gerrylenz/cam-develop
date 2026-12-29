@@ -384,6 +384,18 @@ fn orient(rings: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
         .collect()
 }
 
+/// Twice the largest distance of a centre-line point to its character's
+/// outline (`size`: of all).
+fn widest_stroke(rings: &[Vec<DVec2>], size: DVec2) -> f64 {
+    let local: Vec<Vec<(f64, f64)>> = rings.iter().map(|r| r.iter().map(|p| (p.x, p.y)).collect()).collect();
+    let width = crate::cam::toolpath_gen::engraving::characters(&local)
+        .iter()
+        .flat_map(|ch| crate::cam::toolpath_gen::engraving::axis_distances(ch))
+        .fold(0.0_f64, f64::max)
+        * 2.0;
+    if width > 1e-6 { width } else { size.min_element() }
+}
+
 /// The engraving feature of a template laid out as `rings` (world XY) on
 /// the plane `top_z`, `depth` deep, on `body`; `key` its stable key (with
 /// [`KEY_PREFIX`]).
@@ -397,15 +409,7 @@ pub fn feature(id: FeatureId, body: BodyId, name: &str, key: &str, rings: &[Vec<
         lo = lo.min(*p);
         hi = hi.max(*p);
     }
-    // Widest stroke: twice the largest distance of a centre-line point to
-    // its character's outline.
-    let local: Vec<Vec<(f64, f64)>> = rings.iter().map(|r| r.iter().map(|p| (p.x, p.y)).collect()).collect();
-    let width = crate::cam::toolpath_gen::engraving::characters(&local)
-        .iter()
-        .flat_map(|ch| crate::cam::toolpath_gen::engraving::axis_distances(ch))
-        .fold(0.0_f64, f64::max)
-        * 2.0;
-    let width = if width > 1e-6 { width } else { (hi - lo).min_element() };
+    let width = widest_stroke(rings, hi - lo);
     let ring3 = |r: &Vec<DVec2>| {
         let mut v: Vec<DVec3> = r.iter().map(|p| DVec3::new(p.x, p.y, z)).collect();
         v.push(v[0]);
@@ -636,13 +640,14 @@ pub enum Sheet {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Change {
     pub anchor: DVec2,
-    pub scale: f64,
+    /// Along each side of the sheet.
+    pub scale: DVec2,
     pub by: DVec2,
 }
 
 impl Default for Change {
     fn default() -> Self {
-        Self { anchor: DVec2::ZERO, scale: 1.0, by: DVec2::ZERO }
+        Self { anchor: DVec2::ZERO, scale: DVec2::ONE, by: DVec2::ZERO }
     }
 }
 
@@ -740,9 +745,10 @@ impl Sheet {
 /// The template `f` lying on `sheet` after `c`; as deep as before.
 pub fn changed(f: &CamFeature, sheet: &Sheet, c: &Change) -> CamFeature {
     let mut f = f.clone();
-    f.dimensions.primary *= c.scale;
-    f.dimensions.secondary *= c.scale;
-    f.name = width_in_name(&f.name, c.scale);
+    let even = (c.scale.x - c.scale.y).abs() < 1e-12;
+    if let Some((lo, hi)) = sheet.frame(&f) {
+        f.name = width_in_name(&f.name, even.then_some(c.scale.x), (hi - lo) * c.scale);
+    }
     if let (Sheet::Round { radius, .. }, true) = (sheet, f.wrap.is_some()) {
         let middle = c.at(sheet.point_of(f.position, sheet.frame(&f).map_or(DVec2::ZERO, |(lo, hi)| 0.5 * (lo + hi))));
         (f.position, f.orientation) = (sheet.world(middle), sheet.normal(middle));
@@ -750,6 +756,8 @@ pub fn changed(f: &CamFeature, sheet: &Sheet, c: &Change) -> CamFeature {
             let q = c.at(DVec2::new(p.0, p.1 * radius));
             *p = (q.x, q.y / radius);
         }
+        f.dimensions.primary *= c.scale.x;
+        f.dimensions.secondary *= c.scale.y;
         draw_outlines(&mut f);
         return f;
     }
@@ -760,18 +768,34 @@ pub fn changed(f: &CamFeature, sheet: &Sheet, c: &Change) -> CamFeature {
         lay(&mut b.min);
         lay(&mut b.max);
     }
+    if even {
+        f.dimensions.primary *= c.scale.x;
+        f.dimensions.secondary *= c.scale.x;
+    } else if let Some((lo, hi)) = sheet.frame(&f) {
+        // (The last point of a closed line is its first.)
+        let rings: Vec<Vec<DVec2>> = f.inner_boundary_polylines.iter().map(|r| r[..r.len().saturating_sub(1)].iter().map(|p| p.truncate()).collect()).collect();
+        f.dimensions.primary = (hi - lo).max_element();
+        f.dimensions.secondary = widest_stroke(&rings, hi - lo);
+    }
     f
 }
 
-/// „… (50.0 mm, 0.3 mm tief)“: the width after a change of size. A name
+/// „… (50.0 mm, 0.3 mm tief)“: the width after a change of size; stretched
+/// one way (`even`: `None`) its `size`, „(50.0 × 20.0 mm, …“. A name
 /// without it stays.
-fn width_in_name(name: &str, scale: f64) -> String {
-    let at = name.rfind('(').map(|i| i + 1);
-    let end = at.and_then(|i| name[i..].find(' ').map(|n| i + n));
-    match at.zip(end).and_then(|(a, b)| Some((a, b, name[a..b].parse::<f64>().ok()?))) {
-        Some((a, b, w)) if scale != 1.0 => format!("{}{:.1}{}", &name[..a], w * scale, &name[b..]),
-        _ => name.to_string(),
+fn width_in_name(name: &str, even: Option<f64>, size: DVec2) -> String {
+    if even == Some(1.0) {
+        return name.to_string();
     }
+    let at = name.rfind('(').map(|i| i + 1);
+    let Some((a, b)) = at.and_then(|a| Some((a, a + name[a..].find(" mm")?))) else { return name.to_string() };
+    let was: Vec<f64> = name[a..b].split(" × ").filter_map(|n| n.parse().ok()).collect();
+    let now = match (was.as_slice(), even) {
+        ([w], Some(k)) => format!("{:.1}", w * k),
+        ([_] | [_, _], _) => format!("{:.1} × {:.1}", size.x, size.y),
+        _ => return name.to_string(),
+    };
+    format!("{}{now}{}", &name[..a], &name[b..])
 }
 
 /// A depth with one decimal, a shallow one with two (0.04, not 0.0).

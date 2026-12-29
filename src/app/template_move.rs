@@ -1,6 +1,7 @@
 //! A drawing laid on the part (an engraving feature from a template) moved
 //! and made larger or smaller with the mouse in the view: marked it has a
-//! frame with a handle at each corner. While it is dragged it is only drawn
+//! frame with handles: a corner keeps the proportions, the middle of a side
+//! stretches it one way. While it is dragged it is only drawn
 //! at the new place; let go, the feature is changed in one step
 //! ([`AppState::change_template`]) and its paths are outdated.
 
@@ -30,8 +31,8 @@ pub struct TemplateDrag {
     pub sheet: Sheet,
     /// Its extent on the sheet when the drag began.
     pub frame: (DVec2, DVec2),
-    /// Grabbed at this corner (resize), else inside (move).
-    pub corner: Option<usize>,
+    /// Grabbed at this handle ([`handles`], resize), else inside (move).
+    pub handle: Option<usize>,
     pub from: DVec2,
     pub now: DVec2,
     /// Called off with Esc: nothing happens until the button is let go.
@@ -45,20 +46,39 @@ fn corners((lo, hi): (DVec2, DVec2)) -> [DVec2; 4] {
     [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)]
 }
 
+/// The handles: the corners (0–3), then the middles of the sides (4–7, from
+/// corner k − 4 to the next).
+fn handles(frame: (DVec2, DVec2)) -> [DVec2; 8] {
+    let c = corners(frame);
+    std::array::from_fn(|k| if k < 4 { c[k] } else { 0.5 * (c[k - 4] + c[(k - 3) % 4]) })
+}
+
 impl TemplateDrag {
     pub fn change(&self) -> Change {
         if self.off {
             return Change::default();
         }
         let by = self.now - self.from;
-        let Some(k) = self.corner else { return Change { by, ..Default::default() } };
+        let Some(k) = self.handle else { return Change { by, ..Default::default() } };
+        let size = (self.frame.1 - self.frame.0).max(DVec2::splat(1e-9));
+        let h = handles(self.frame);
+        let least = |mm: f64| (LEAST_MM / mm).min(1.0);
+        if k >= 4 {
+            // One way only, the side across from it stays.
+            let anchor = h[4 + (k - 2) % 4];
+            let d = h[k] - anchor;
+            let scale = if k % 2 == 0 {
+                DVec2::new(1.0, ((d.y + by.y) / if d.y.abs() > 1e-9 { d.y } else { return Change::default() }).max(least(size.y)))
+            } else {
+                DVec2::new(((d.x + by.x) / if d.x.abs() > 1e-9 { d.x } else { return Change::default() }).max(least(size.x)), 1.0)
+            };
+            return Change { anchor, scale, by: DVec2::ZERO };
+        }
         // In proportion, the corner across from it stays.
-        let c = corners(self.frame);
-        let anchor = c[(k + 2) % 4];
-        let d = c[k] - anchor;
-        let least = LEAST_MM / d.abs().max_element().max(1e-9);
-        let scale = ((d + by).dot(d) / d.length_squared().max(1e-12)).max(least.min(1.0));
-        Change { anchor, scale, by: DVec2::ZERO }
+        let anchor = h[(k + 2) % 4];
+        let d = h[k] - anchor;
+        let scale = ((d + by).dot(d) / d.length_squared().max(1e-12)).max(least(size.max_element()));
+        Change { anchor, scale: DVec2::splat(scale), by: DVec2::ZERO }
     }
 
     pub fn frame_now(&self) -> (DVec2, DVec2) {
@@ -95,19 +115,37 @@ fn under(scene: &Scene, engine: &CamEngine, ray: Ray) -> Option<(FeatureId, Shee
     (!hidden).then_some(hit)
 }
 
-/// The handle of a marked drawing under the pointer.
-fn handle_at(scene: &Scene, engine: &CamEngine, vp: DMat4, rect: egui::Rect, pos: egui::Pos2, make_ray: &dyn Fn(egui::Pos2) -> Ray) -> Option<(FeatureId, Sheet, (DVec2, DVec2), usize)> {
+/// The handles that show, on the screen: those of a side only where it is
+/// long enough there.
+fn handles_seen(sheet: &Sheet, frame: (DVec2, DVec2), vp: DMat4, rect: egui::Rect, make_ray: &dyn Fn(egui::Pos2) -> Ray) -> Vec<(usize, egui::Pos2)> {
+    let at = |p: DVec2| project(vp, sheet.world(p), rect);
+    let h = handles(frame);
+    let long = |k: usize| k < 4 || at(h[k - 4]).zip(at(h[k])).is_some_and(|(a, b)| a.distance(b) > 2.0 * HANDLE_PX);
+    (0..8)
+        .filter(|k| long(*k))
+        .filter_map(|k| at(h[k]).filter(|q| sheet.faces(h[k], make_ray(*q).direction)).map(|q| (k, q)))
+        .collect()
+}
+
+/// The handle of a marked drawing under the pointer, and where it is.
+fn handle_at(scene: &Scene, engine: &CamEngine, vp: DMat4, rect: egui::Rect, pos: egui::Pos2, make_ray: &dyn Fn(egui::Pos2) -> Ray) -> Option<(FeatureId, Sheet, (DVec2, DVec2), usize, egui::Pos2)> {
     let marked = engine.marked_features();
     movable(scene, engine)
         .filter(|m| marked.contains(&m.0))
-        .flat_map(|(id, sheet, frame)| corners(frame).into_iter().enumerate().map(move |(k, c)| (id, sheet, frame, k, c)))
-        .filter_map(|(id, sheet, frame, k, c)| {
-            let p = project(vp, sheet.world(c), rect)?;
-            let near = p.distance(pos);
-            (near <= HANDLE_PX && sheet.faces(c, make_ray(p).direction)).then_some((near, (id, sheet, frame, k)))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|h| h.1)
+        .flat_map(|(id, sheet, frame)| handles_seen(&sheet, frame, vp, rect, make_ray).into_iter().map(move |(k, p)| (id, sheet, frame, k, p)))
+        .filter(|h| h.4.distance(pos) <= HANDLE_PX)
+        .min_by(|a, b| a.4.distance(pos).total_cmp(&b.4.distance(pos)))
+}
+
+/// The arrows for a handle drawn at `p`, its drawing's middle at `middle`.
+fn arrows(middle: egui::Pos2, p: egui::Pos2) -> egui::CursorIcon {
+    let turn = (p - middle).angle().to_degrees().rem_euclid(180.0);
+    match ((turn + 22.5) / 45.0) as usize {
+        1 => egui::CursorIcon::ResizeNwSe,
+        2 => egui::CursorIcon::ResizeVertical,
+        3 => egui::CursorIcon::ResizeNeSw,
+        _ => egui::CursorIcon::ResizeHorizontal,
+    }
 }
 
 /// The left button on a drawing: begins, follows and ends a drag. `true`:
@@ -130,17 +168,18 @@ pub fn gesture(
         if let Some(pos) = origin.filter(|_| begins) {
             let ray = make_ray(pos);
             let grabbed = handle_at(scene, engine, vp, rect, pos, make_ray)
-                .and_then(|(id, sheet, frame, k)| Some((id, sheet, frame, Some(k), sheet.hit(ray.origin, ray.direction, corners(frame)[k])?.0)))
+                .and_then(|(id, sheet, frame, k, _)| Some((id, sheet, frame, Some(k), sheet.hit(ray.origin, ray.direction, handles(frame)[k])?.0)))
                 .or_else(|| under(scene, engine, ray).map(|(id, sheet, frame, p)| (id, sheet, frame, None, p)));
-            if let Some((id, sheet, frame, corner, from)) = grabbed {
+            if let Some((id, sheet, frame, handle, from)) = grabbed {
                 if !engine.marked_features().contains(&id) {
                     viewport.template_pick = Some((id, false));
                 }
-                viewport.template_drag = Some(TemplateDrag { id, sheet, frame, corner, from, now: from, off: false, fits: true });
+                viewport.template_drag = Some(TemplateDrag { id, sheet, frame, handle, from, now: from, off: false, fits: true });
             }
         } else if let Some(pos) = response.hover_pos().filter(|_| !button) {
-            if let Some((.., k)) = handle_at(scene, engine, vp, rect, pos, make_ray) {
-                ui.ctx().set_cursor_icon(if k % 2 == 0 { egui::CursorIcon::ResizeNeSw } else { egui::CursorIcon::ResizeNwSe });
+            if let Some((_, sheet, frame, _, p)) = handle_at(scene, engine, vp, rect, pos, make_ray) {
+                let middle = project(vp, sheet.world(0.5 * (frame.0 + frame.1)), rect).unwrap_or(p);
+                ui.ctx().set_cursor_icon(arrows(middle, p));
             } else if under(scene, engine, make_ray(pos)).is_some() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
@@ -192,13 +231,13 @@ pub fn paint(painter: &egui::Painter, viewport: &Viewport, scene: &Scene, engine
                 }
             }
         }
-        for p in c.into_iter().filter_map(seen) {
+        for (_, p) in handles_seen(&sheet, frame, vp, rect, make_ray) {
             let r = egui::Rect::from_center_size(p, egui::vec2(9.0, 9.0));
             painter.rect_filled(r, 1.0, egui::Color32::WHITE);
             painter.rect_stroke(r, 1.0, egui::Stroke::new(1.5_f32, color), egui::StrokeKind::Middle);
         }
         let Some((d, at)) = drag.and_then(|d| Some((d, seen(0.5 * (frame.0 + frame.1))?))) else { continue };
-        let text = if d.corner.is_some() {
+        let text = if d.handle.is_some() {
             let s = sheet.size(frame);
             t!("template.view_size", w = format!("{:.1}", s.x), h = format!("{:.1}", s.y))
         } else {
@@ -279,7 +318,7 @@ impl AppState {
             for o in s.cam_engine.operations.iter_mut().filter(|o| o.feature_id == d.id) {
                 o.name = o.name.replace(&old.name, &new.name);
             }
-            s.status = if d.corner.is_some() {
+            s.status = if d.handle.is_some() {
                 t!("template.resized", name = new.name, w = format!("{:.1}", size.x), h = format!("{:.1}", size.y))
             } else {
                 t!("template.moved", name = new.name)

@@ -961,6 +961,25 @@ fn a_laid_on_drawing_is_moved_and_resized_in_the_view() {
     run(&mut s, "plan.toolpaths");
     on_it(&s);
 
+    // Stretched at the middle of a side: one way, the side across stays.
+    let stroke = s.cam_engine.feature(id).unwrap().dimensions.secondary;
+    let right = DVec2::new(e.x, 0.5 * (c.y + e.y)).extend(top);
+    assert!(m.drag(&mut s, right, right + DVec3::new(-15.0, 8.0, 0.0), none, false));
+    let (p, q) = frame_of(&s, id);
+    assert!((p - c).length() < 1e-9 && (q.y - e.y).abs() < 1e-9 && (q.x - e.x + 15.0).abs() < 0.4, "{p} {q}");
+    let f = s.cam_engine.feature(id).unwrap().clone();
+    assert!(f.name.contains(&format!("({:.1} × {:.1} mm", (q - p).x, (q - p).y)), "{}", f.name);
+    assert!((f.dimensions.primary - (q - p).max_element()).abs() < 1e-9 && f.dimensions.secondary <= stroke + 1e-6 && f.dimensions.secondary > 0.0);
+    s.check_path_inputs();
+    run(&mut s, "plan.toolpaths");
+    on_it(&s);
+    let low = DVec2::new(0.5 * (p.x + q.x), p.y).extend(top);
+    assert!(m.drag(&mut s, low, low + DVec3::new(9.0, -5.0, 0.0), none, false));
+    let (g, h) = frame_of(&s, id);
+    assert!((h - q).length() < 1e-9 && (g.x - p.x).abs() < 1e-9 && (g.y - p.y + 5.0).abs() < 0.4, "{g} {h}");
+    assert!(s.undo() && s.undo());
+    assert_eq!(frame_of(&s, id), (c, e));
+
     // Off the part, called off, or with Shift (the whole part): it stays.
     let at = (0.5 * (c + e)).extend(top);
     assert!(m.drag(&mut s, at, at + DVec3::new(-125.0, 0.0, 0.0), none, false));
@@ -1024,6 +1043,23 @@ fn a_wound_drawing_is_moved_and_resized_on_the_tube() {
     assert!(m.drag(&mut s, from, there, none, false));
     let (c, e) = frame_of(&s, id);
     assert!((e - b).length() < 1e-6 && ((e - c).x / size.x - 1.25).abs() < 0.02 && ((e - c).x / (e - c).y - size.x / size.y).abs() < 1e-6, "{c} {e} {half} {}", s.status);
+
+    // Only longer, then only wider round it.
+    let (l, h) = (e - c, 0.5 * (c + e));
+    let (from, there) = (DVec2::new(e.x, h.y), DVec2::new(e.x + 10.0, h.y));
+    let (from, there) = (sheet(&s).world(from), sheet(&s).world(there));
+    assert!(m.drag(&mut s, from, there, none, false));
+    let (p, q) = frame_of(&s, id);
+    assert!((q.x - p.x - l.x - 10.0).abs() < 0.4 && (q.y - p.y - l.y).abs() < 1e-6 && (p.x - c.x).abs() < 1e-6, "{p} {q} {}", s.status);
+    let f = s.cam_engine.feature(id).unwrap();
+    assert!((f.dimensions.primary - (q - p).x).abs() < 1e-6 && (f.dimensions.secondary - (q - p).y).abs() < 1e-6);
+    let mid = 0.5 * (p.x + q.x);
+    let (from, there) = (sheet(&s).world(DVec2::new(mid, p.y)), sheet(&s).world(DVec2::new(mid, p.y + 6.0)));
+    assert!(m.drag(&mut s, from, there, none, false));
+    let (u, v) = frame_of(&s, id);
+    assert!((u.y - p.y - 6.0).abs() < 0.4 && (v - q).length() < 1e-6 && (u.x - p.x).abs() < 1e-6, "{u} {v} {}", s.status);
+    assert!(s.undo() && s.undo());
+    assert_eq!(frame_of(&s, id), (c, e));
 
     // Off the end of the tube: it stays.
     let p = 0.5 * (c + e);
