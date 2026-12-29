@@ -1215,10 +1215,14 @@ impl Rows {
             for i in 0..r.len() {
                 let (a, b) = (r[i], r[(i + 1) % r.len()]);
                 let (a, b) = if a.1 <= b.1 { (a, b) } else { (b, a) };
-                // Rows whose middle lies in [a, b).
-                let first = ((a.1 - v0) / Self::STEP - 0.5).ceil().max(0.0) as usize;
+                // Rows whose middle lies in [a, b), both ends told by the same
+                // comparison: a corner on a row counts for one of its edges.
+                let first = ((a.1 - v0) / Self::STEP - 1.5).floor().max(0.0) as usize;
                 for (k, h) in hits.iter_mut().enumerate().skip(first) {
                     let v = v0 + (k as f64 + 0.5) * Self::STEP;
+                    if v < a.1 {
+                        continue;
+                    }
                     if v >= b.1 {
                         break;
                     }
@@ -1265,6 +1269,23 @@ mod tests {
     use crate::cam::toolpath::{MotionType, ToolpathPoint};
     use crate::scene::object_id::ToolpathId;
     use glam::dvec3;
+
+    /// 2026-12-29: corners on the middle of a row, a rounding error off it:
+    /// every row still has its beginning and its end.
+    #[test]
+    fn rows_with_corners_on_them_have_no_gaps() {
+        for k in 0..400 {
+            // A tall strip, its right side a chain of corners 0.01 apart.
+            let v0 = 0.0001 * (k * 37) as f64;
+            let mut ring = vec![(0.0, v0 + 4.0), (0.0, v0)];
+            ring.extend((0..=400).map(|i| (1.0 + 0.001 * (i % 3) as f64, v0 + i as f64 * 0.01)));
+            let rows = Rows::of(&[ring]);
+            for i in 1..200 {
+                assert!(rows.hold(0.5, v0 + (i as f64 - 0.5) * 0.02, 1.0e3), "{k} {i}");
+                assert!(!rows.hold(1.5, v0 + (i as f64 - 0.5) * 0.02, 1.0e3), "{k} {i}");
+            }
+        }
+    }
 
     /// Closed box as triangles (outward winding).
     fn box_tris(a: DVec3, b: DVec3) -> Vec<[DVec3; 3]> {

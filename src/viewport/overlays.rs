@@ -1473,7 +1473,7 @@ pub fn template_lines(engine: &crate::cam::CamEngine, shown: impl Fn(crate::scen
     let mut out = [Vec::new(), Vec::new()];
     for f in engine.features.iter().filter(|f| f.enabled && crate::cam::engrave_template::is_template(f) && shown(f.body_id)) {
         // The rings lie on the floor; seen is what is on the face.
-        let up = f.orientation.normalize_or_zero() * f.dimensions.depth;
+        let up = if f.wrap.is_some() { DVec3::ZERO } else { f.orientation.normalize_or_zero() * f.dimensions.depth };
         let segs = f.inner_boundary_polylines.iter().flat_map(|r| r.windows(2).map(|w| (w[0] + up, w[1] + up)));
         out[usize::from(marked.contains(&f.id))].extend(segs);
     }

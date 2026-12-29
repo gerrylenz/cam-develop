@@ -341,7 +341,9 @@ be edited, excluded or added by hand in the browser.
   and mirroring. They become:
   - **Engrave:** an engraving on the top face, either along the lines drawn
     or as areas for lettering (V-carving, middle of the strokes). Change
-    its depth later in the operation under **Heights → Depth**
+    its depth later in the operation under **Heights → Depth**. On a tube or
+    a shaft the drawing is wound round the mantle and engraved on the 4th
+    axis (tick “Wind round the mantle”)
   - **Mill a pocket:** pockets of their own depth in the part
   - **Opening:** openings right through the part, by plasma too
   - **Cut out:** the drawing becomes the part and the loaded part its plate,

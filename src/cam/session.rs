@@ -2661,6 +2661,13 @@ fn part_check_for_job(
             Some(part.without_engraving(&job.feature.inner_boundary_polylines, groove))
         }
         // The same round a bar, where it goes deeper than the model.
+        // Laid on from a drawing it is not in the model at all.
+        (K::Wrapping, _) if job.feature.laid_on => {
+            // Abwickeln goes to the feature's floor, whatever the depth says.
+            let mut job = job.clone();
+            job.depth = 0.0;
+            crate::cam::tool_anyway::deeper_zone(&job).map(|z| part.without_anyway_zone(&z))
+        }
         (K::WrappedEngraving | K::WrappedVCarving, _) => crate::cam::tool_anyway::deeper_zone(job).map(|z| part.without_anyway_zone(&z)),
         // M72: released dogbone reliefs.
         _ => {

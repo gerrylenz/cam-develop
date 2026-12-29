@@ -1403,7 +1403,18 @@ jeden Strich einmal in der Mitte ab, breite Stellen räumt es nicht aus.
   vor dem Berechnen, ob es die Bahn trotzdem anlegen soll.
 - Trage vorher das Übermaß rundum ab (Rundum 3D oder Mantel abtragen). Sonst
   fräst das Gravieren nur eine Rille in das Rohmaterial.
-- Der Auto-Plan legt diese Operation nicht von selbst an.
+- Der Auto-Plan legt diese Operation für Schrift im Modell nicht von selbst an.
+
+**Eine Zeichnung um ein Rohr oder eine Welle wickeln:**
+
+1. Klicke unter FORMEN auf **Vorlage** und wähle eine DXF- oder SVG-Datei. Das
+   Teil braucht schon ein Rohteil.
+2. Das Fenster zeigt den Mantel abgewickelt, die Oberseite liegt in der Mitte.
+   Der Haken **Um den Mantel wickeln** ist gesetzt. Lege Breite, Lage und
+   Tiefe fest und klicke auf **Übernehmen**.
+3. Spanne das Teil unter VORBEREITEN mit **4. Achse**, falls es noch auf dem
+   Tisch liegt. Die Zeichnung geht mit.
+4. Markiere die Zeichnung und wähle **Gravieren**, bei Flächen auch V-Carving.
 
 Die Statuszeile meldet außerdem:
 

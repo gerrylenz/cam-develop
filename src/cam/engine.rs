@@ -1202,8 +1202,19 @@ impl CamEngine {
                     _ => WrapFit::All,
                 };
                 let engrave = strategy == OperationKind::WrappedEngraving;
-                let along = |t: &CuttingToolSpec| feat.wrap.as_ref().and_then(|g| crate::cam::engraving_tool::wrapped_depth(t, g).ok());
-                let tool = if strategy == OperationKind::WrappedVCarving || engrave {
+                let along = |t: &CuttingToolSpec| match feat.wrap.as_ref() {
+                    Some(_) if feat.follow_lines => Some(depth),
+                    g => g.and_then(|g| crate::cam::engraving_tool::wrapped_depth(t, g).ok()),
+                };
+                let tool = if engrave && feat.follow_lines {
+                    // The lines of a drawing: as the flat Gravieren takes it.
+                    tools
+                        .iter()
+                        .filter(|t| t.reach_depth() + 1e-6 >= depth)
+                        .filter_map(|t| crate::cam::engraving_tool::line_rank(t, depth).map(|r| (t, held(t), r)))
+                        .max_by(|(a, ha, ra), (b, hb, rb)| ha.cmp(hb).then(ra.total_cmp(rb)).then(b.id.0.cmp(&a.id.0)))
+                        .map(|(t, h, _)| (t, h))
+                } else if strategy == OperationKind::WrappedVCarving || engrave {
                     // Flanks read from a mesh: the angle nearest to theirs
                     // (the V cut as it is) among those reaching the depth.
                     let flank = feat.wrap.as_ref().and_then(|g| g.flank_deg);

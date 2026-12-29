@@ -3689,6 +3689,7 @@ no_cylinder = "keine Zylinderfläche um die Drehachse außerhalb der Futterbacke
 note = "Mantel abtragen: {levels} Ebenen, {depth} mm Übermaß bis Ø{d}, Drehachse dreht simultan"
 
 [strategy.wrap]
+lines_only = "Diese Vorlage folgt den Linien. Nimm Gravieren oder lege sie noch einmal als „Flächen (Schrift)“ auf"
 ok = "Abwickeln: Umriss um die Drehachse abgewickelt, Werkzeug radial, Drehachse dreht beim Schneiden"
 axis = "Abwickeln: die Wellenachse steht nicht quer zur Spindel"
 wrong_feature = "Abwickeln nur an einem abgewickelten Feature (Nut/Tasche im Wellenmantel) — Feature ist {kind}"
@@ -4046,6 +4047,11 @@ again = "Neu messen"
 status = "{name}: {share} % der Fläche höchstens 0.1 mm über dem Modell, größter Rest {max} mm"
 
 [drawing]
+wind = "Um den Mantel wickeln"
+wind_hint = "Die Zeichnung folgt der Rundung und wird auf der 4. Achse graviert. Ohne Haken liegt sie eben auf der Oberseite."
+unrolled = "Mantel Ø{d} abgewickelt, oben = Mitte"
+off_mantle = "Die Zeichnung ragt über den Mantel hinaus. Mach sie kleiner oder verschiebe sie"
+past_middle = "So tief reicht die Gravur bis zur Mitte des Teils ({r} unter dem Mantel)"
 engrave_what = "Gravieren"
 engrave_lines = "Linien nachfahren"
 engrave_lines_hint = "Das Werkzeug fährt genau auf den gezeichneten Linien."
@@ -4083,6 +4089,7 @@ through = "Die Zeichnung wird ganz durch das Teil geschnitten. Was in einer Öff
 cut_out = "Die Zeichnung wird das Teil, das geladene Teil ist die Platte dafür. Innenkonturen werden Löcher. Beim Fräsen halten Haltestege an der Kontur das Teil fest."
 
 [template]
+added_wound = "Gravurvorlage {name} um den Mantel gewickelt — jetzt unter VORBEREITEN mit „4. Achse“ spannen, dann Gravieren wählen"
 added_lines = "Gravurvorlage {name} auf das Bauteil gelegt — jetzt Gravieren wählen"
 title = "Zeichnung auflegen"
 natural = "Originalgröße {w} × {h} mm · {n} Konturen"

@@ -610,6 +610,9 @@ impl AppState {
     fn template_again(&self, old: &CamFeature) -> Option<CamFeature> {
         let other = self.scene.unmachined_bodies();
         let body = self.document.as_ref()?.bodies.iter().find(|b| !other.contains(&b.id))?.id;
+        if old.wrap.is_some() {
+            return crate::cam::engrave_template::wound_again(old, body, &self.drawing_mantles());
+        }
         let top = crate::cam::CamSession::union_cad_aabb(&self.scene, &self.scene.part_body_ids())?.max.z;
         let mut f = old.clone();
         f.body_id = body;

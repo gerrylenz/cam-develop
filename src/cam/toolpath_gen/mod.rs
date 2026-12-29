@@ -1782,6 +1782,7 @@ mod tests {
             rough_finish: RoughFinish::Rough,
             feature: FeatureJobSnapshot {
                 follow_lines: false,
+                laid_on: false,
                 inner_contour: false,
                 feature_id: FeatureId(1),
                 kind: feature,

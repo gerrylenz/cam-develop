@@ -4,7 +4,7 @@
 
 use crate::app::state::{AppState, StockOrigin};
 use crate::cad::drawing::{CutJob, Outline, Work};
-use crate::cam::engrave_template::{Placement, Template};
+use crate::cam::engrave_template::{Mantle, Placement, Template};
 use crate::geometry::bounding_box::Aabb;
 use glam::{DMat4, DVec2};
 use std::path::{Path, PathBuf};
@@ -64,7 +64,32 @@ pub struct DrawingDialog {
     /// The part, and its edges seen from above.
     pub part: Aabb,
     pub lines: Vec<Vec<DVec2>>,
+    /// The mantles of a round part, the thickest first.
+    pub mantles: Vec<Mantle>,
+    /// Engrave: wound round the mantle (else flat, from above).
+    pub wind: bool,
     pub error: Option<String>,
+}
+
+impl DrawingDialog {
+    /// The mantle the drawing is wound round: the one its middle lies on.
+    pub fn mantle(&self) -> Option<&Mantle> {
+        if self.what != DrawingUse::Engrave || !self.wind {
+            return None;
+        }
+        let on = |m: &&Mantle| {
+            let (lo, hi) = m.area();
+            let at = (self.place.center - lo).dot(m.dir.truncate());
+            at >= 0.0 && at <= (hi - lo).dot(m.dir.truncate())
+        };
+        self.mantles.iter().find(on).or(self.mantles.first())
+    }
+
+    /// What the drawing is laid on, seen from above: the part, or its
+    /// mantle unrolled.
+    pub fn area(&self) -> (DVec2, DVec2) {
+        self.mantle().map_or_else(|| (self.part.min.truncate(), self.part.max.truncate()), |m| m.area())
+    }
 }
 
 impl AppState {
@@ -73,12 +98,23 @@ impl AppState {
     pub fn open_drawing(&mut self, path: &Path, what: DrawingUse) -> Result<(), String> {
         let template = crate::cam::engrave_template::read(path)?;
         let part = crate::app::commands::stock_aabb_from_model(self).ok_or(t!("drawing.no_part"))?;
-        let (size, room) = (template.size(), part.size());
+        let mantles = self.drawing_mantles();
+        let (size, mut room) = (template.size(), part.size().truncate());
+        if let Some(m) = mantles.first().filter(|_| what == DrawingUse::Engrave) {
+            let (lo, hi) = m.area();
+            room = hi - lo;
+        }
         let fits = 0.8 * room.x.min(room.y * size.x / size.y.max(1e-9));
         // A drawing of the plate's own size to cut out stays as it is.
         let keep = size.x <= fits || (what == DrawingUse::CutOut && size.x <= room.x + 1e-6 && size.y <= room.y + 1e-6);
         let width = if keep { size.x } else { (fits * 10.0).floor().max(1.0) / 10.0 };
-        let c = part.center();
+        let c = match mantles.first().filter(|_| what == DrawingUse::Engrave) {
+            Some(m) => {
+                let (lo, hi) = m.area();
+                0.5 * (lo + hi)
+            }
+            None => part.center().truncate(),
+        };
         let mut lines = Vec::new();
         if let Some(doc) = self.document.as_ref() {
             for id in self.scene.part_body_ids() {
@@ -95,13 +131,35 @@ impl AppState {
             template,
             what,
             follow_lines: true,
-            place: Placement { width, center: DVec2::new(c.x, c.y), angle_deg: 0.0, mirror: false },
+            place: Placement { width, center: c, angle_deg: 0.0, mirror: false },
             depth: 1.0,
             part,
             lines,
+            wind: !mantles.is_empty(),
+            mantles,
             error: None,
         });
         Ok(())
+    }
+
+    /// The mantles a drawing can be wound round: the outer cylinders of the
+    /// part, lying along X or Y.
+    pub fn drawing_mantles(&self) -> Vec<Mantle> {
+        let other = self.scene.unmachined_bodies();
+        let Some(body) = self.document.as_ref().and_then(|d| d.bodies.iter().find(|b| !other.contains(&b.id))) else { return Vec::new() };
+        if body.relief.is_some() {
+            return Vec::new();
+        }
+        let id = self.scene.part_body_ids().into_iter().find(|id| self.scene.get(*id).is_some_and(|o| o.cad_body_id == Some(body.id)));
+        let Some(at) = id.and_then(|id| self.scene.world_matrix(id)) else { return Vec::new() };
+        // Thinner ones beside it are its steps; a cylinder standing in or on
+        // a plate is none to wind a drawing round.
+        let all = Mantle::of(body.faces.iter(), at);
+        let Some(part) = crate::app::commands::stock_aabb_from_model(self) else { return Vec::new() };
+        let Some(big) = all.first().copied() else { return Vec::new() };
+        let round = (part.max.z - big.start.z - big.radius).abs() < 1e-3;
+        let line = |m: &Mantle| m.dir == big.dir && (m.start - big.start).cross(big.dir).length() < 1e-4;
+        if round { all.into_iter().filter(line).collect() } else { Vec::new() }
     }
 
     /// Why `what` cannot be done here at all.
@@ -140,6 +198,16 @@ impl AppState {
             return Err(t!("drawing.too_deep", h = format!("{:.2} mm", d.part.size().z)).into());
         }
         let (lo, hi) = d.template.placed_extent(&d.place).ok_or(t!("template.no_outline"))?;
+        if let Some(m) = d.mantle() {
+            let (min, max) = m.area();
+            if lo.cmplt(min - 1e-6).any() || hi.cmpgt(max + 1e-6).any() {
+                return Err(t!("drawing.off_mantle").into());
+            }
+            if d.depth >= m.radius - 1e-3 {
+                return Err(t!("drawing.past_middle", r = format!("{:.2} mm", m.radius)));
+            }
+            return Ok(());
+        }
         let (min, max) = (d.part.min.truncate(), d.part.max.truncate());
         if d.what == DrawingUse::CutOut && (lo.cmplt(min - 1e-6).any() || hi.cmpgt(max + 1e-6).any()) {
             return Err(t!("drawing.off_plate").into());

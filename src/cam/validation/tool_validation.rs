@@ -90,7 +90,7 @@ pub fn check_tool(
             None => report.push(FeasibilityStatus::Unknown, t!("strategy.wrap.no_outline")),
             Some(g) => {
                 let want = crate::cam::tool_anyway::vcarve_wanted(op.depth, g.outer_radius - g.floor_radius);
-                match crate::cam::engraving_tool::wrapped_plan(tool, g, want) {
+                match crate::cam::engraving_tool::wrapped_plan_for(tool, g, feature.follow_lines, want) {
                     Err(e) => report.push(FeasibilityStatus::Infeasible, e),
                     Ok(p) if p.depth() < want - 1e-6 => report.push(
                         FeasibilityStatus::Limited,

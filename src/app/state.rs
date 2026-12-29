@@ -932,6 +932,7 @@ impl AppState {
         // keep their roles.
         let same = self.document.as_ref().is_some_and(|d| d.source_path == document.source_path);
         let kept = if same { self.body_role_records() } else { Vec::new() };
+        let wound = if same { self.wound_templates() } else { None };
         self.replace_model(document, scene);
         self.take_import_roles(&kept);
         self.model_pose = pose.unwrap_or(glam::DMat4::IDENTITY);
@@ -1006,7 +1007,45 @@ impl AppState {
                 out.push_str(&format!(" · {w}"));
             }
         }
+        if let Some((was, features)) = wound {
+            self.wound_templates_again(was, features);
+        }
         out
+    }
+
+    /// The drawings wound round the part and where it lies, to go with it
+    /// into the chuck or back on the table. Not with several clampings or a
+    /// project on its way: those bring their own features.
+    fn wound_templates(&self) -> Option<(glam::DMat4, Vec<(usize, crate::cam::feature::CamFeature)>)> {
+        if self.pending_project.is_some() || !self.clampings.is_empty() || self.clamping_switch.is_some() {
+            return None;
+        }
+        let doc = self.document.as_ref()?;
+        let features: Vec<_> = self
+            .cam_engine
+            .features
+            .iter()
+            .filter(|f| f.wrap.is_some() && crate::cam::engrave_template::is_template(f))
+            .filter_map(|f| Some((doc.bodies.iter().position(|b| b.id == f.body_id)?, f.clone())))
+            .collect();
+        (!features.is_empty()).then_some((crate::app::part_pose::model_world_pose(self)?, features))
+    }
+
+    fn wound_templates_again(&mut self, was: glam::DMat4, features: Vec<(usize, crate::cam::feature::CamFeature)>) {
+        let Some(now) = crate::app::part_pose::model_world_pose(self) else { return };
+        let by = now * was.inverse();
+        for (k, f) in features {
+            let Some(body) = self.document.as_ref().and_then(|d| d.bodies.get(k)).map(|b| b.id) else { continue };
+            let mut n = crate::cam::engrave_template::wound_moved(&f, by);
+            n.body_id = body;
+            let key = n.stable_key.clone();
+            if let Ok(id) = self.cam_engine.add_chain_feature(&key, |id| {
+                n.id = id;
+                Ok(n)
+            }) {
+                self.cam_engine.select_feature_only(id);
+            }
+        }
     }
 
     /// The simple part just imported gets its raw block.
@@ -1613,10 +1652,11 @@ impl AppState {
     ) -> Result<crate::scene::object_id::FeatureId, String> {
         let c = crate::app::commands::stock_aabb_from_model(self).ok_or("no part")?.center();
         let at = crate::cam::engrave_template::Placement { width, center: glam::DVec2::new(c.x, c.y), angle_deg: 0.0, mirror: false };
-        self.engrave_drawing(name, t, &at, depth, false)
+        self.engrave_drawing(name, t, &at, depth, false, None)
     }
 
-    /// The drawing `t` as an engraving, laid as `at` says.
+    /// The drawing `t` as an engraving, laid as `at` says, or wound round
+    /// `mantle` (then `at` is where it lies on it unrolled).
     pub fn engrave_drawing(
         &mut self,
         name: &str,
@@ -1624,8 +1664,9 @@ impl AppState {
         at: &crate::cam::engrave_template::Placement,
         depth: f64,
         follow_lines: bool,
+        mantle: Option<&crate::cam::engrave_template::Mantle>,
     ) -> Result<crate::scene::object_id::FeatureId, String> {
-        self.undoable(t!("undo.what.template"), |s| s.add_engrave_template_now(name, t, at, depth, follow_lines))
+        self.undoable(t!("undo.what.template"), |s| s.add_engrave_template_now(name, t, at, depth, follow_lines, mantle))
     }
 
     fn add_engrave_template_now(
@@ -1635,6 +1676,7 @@ impl AppState {
         at: &crate::cam::engrave_template::Placement,
         depth: f64,
         follow_lines: bool,
+        mantle: Option<&crate::cam::engrave_template::Mantle>,
     ) -> Result<crate::scene::object_id::FeatureId, String> {
         use crate::cam::engrave_template as et;
         let bb = self.cam.stock.as_ref().map(|s| s.aabb).ok_or_else(|| t!("template.no_stock").to_string())?;
@@ -1660,12 +1702,18 @@ impl AppState {
         let key = format!("{}{k}", et::KEY_PREFIX);
         let label = t!("template.feature_name", name = name, w = format!("{width:.1}"), depth = et::depth_text(depth));
         let id = self.cam_engine.add_chain_feature(&key, |id| {
-            let mut f = et::feature(id, body, &label, &key, &rings, top, depth)?;
+            let mut f = match mantle {
+                Some(m) => et::wound(id, body, &label, &key, &rings, m, depth)?,
+                None => et::feature(id, body, &label, &key, &rings, top, depth)?,
+            };
             f.follow_lines = follow_lines;
             Ok(f)
         })?;
         self.cam_engine.select_feature_only(id);
         self.status = if follow_lines { t!("template.added_lines", name = name) } else { t!("template.added", name = name) };
+        if mantle.is_some() && self.cam.rotary_mount.is_none() {
+            self.status = t!("template.added_wound", name = name);
+        }
         Ok(id)
     }
 

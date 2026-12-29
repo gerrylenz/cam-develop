@@ -315,7 +315,9 @@ pub fn evaluate_strategy_with(
         // (the rotary axis turns it under the tool).
         OperationKind::Wrapping => match feature.wrap.as_ref() {
             Some(w) if feature.kind == FeatureKind::Wrapped => {
-                if w.flanks {
+                if feature.follow_lines {
+                    d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.lines_only"));
+                } else if w.flanks {
                     // Cleared to its floor, the flanks would be cut away.
                     d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.flanks"));
                 } else if w.axis_dir.dot(tool_axis.normalize_or_zero()).abs() > SIDE_FACE_MAX_COS {
@@ -330,7 +332,9 @@ pub fn evaluate_strategy_with(
         // walls) about a shaft square to the spindle, cut with a pointed tool.
         OperationKind::WrappedVCarving => match feature.wrap.as_ref() {
             Some(w) if feature.kind == FeatureKind::Wrapped => {
-                if w.axis_dir.dot(tool_axis.normalize_or_zero()).abs() > SIDE_FACE_MAX_COS {
+                if feature.follow_lines {
+                    d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.lines_only"));
+                } else if w.axis_dir.dot(tool_axis.normalize_or_zero()).abs() > SIDE_FACE_MAX_COS {
                     d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.axis"));
                 } else if w.flanks {
                     d.push(StrategyVerdict::Suitable, t!("strategy.wrap_vcarve.ok"));

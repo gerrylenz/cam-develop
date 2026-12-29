@@ -362,7 +362,9 @@ anlegen.
   Breite, Drehung und Spiegelung ein. Daraus wird:
   - **Gravieren:** eine Gravur auf der Oberseite, entweder den gezeichneten
     Linien nach oder als Flächen für Schrift (V-Carving, Strichmitte). Die
-    Tiefe änderst du später in der Operation unter **Höhen → Tiefe**.
+    Tiefe änderst du später in der Operation unter **Höhen → Tiefe**. Auf
+    einem Rohr oder einer Welle wird die Zeichnung um den Mantel gewickelt und
+    auf der 4. Achse graviert (Haken „Um den Mantel wickeln“).
   - **Tasche fräsen:** Taschen mit eigener Tiefe im Teil
   - **Durchbruch:** Öffnungen ganz durch das Teil, auch per Plasma
   - **Ausschneiden:** Die Zeichnung wird das Teil, das geladene Teil seine

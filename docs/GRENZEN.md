@@ -105,7 +105,14 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   - die Tiefe ist überall gleich; bei spitzem Werkzeug wird sie flacher, wo
     der Strich schmaler ist als die Rille; Schaft- und Kugelfräser müssen in
     den Strich passen, sonst fragt das Programm nach
-  - der Auto-Plan setzt es nicht ein, nur die Kachel „G-Wickeln“
+  - der Auto-Plan setzt es nur für aufgelegte Zeichnungen ein, die den Linien
+    folgen, sonst nur die Kachel „G-Wickeln“
+- **Zeichnung um den Mantel wickeln:**
+  - nur zum Gravieren und nur auf zylindrischen Mänteln, die längs X oder Y
+    liegen und bis zur höchsten Stelle des Teils reichen; nicht auf Kegeln
+    und nicht auf Netzen (STL)
+  - die Zeichnung muss ganz auf den Mantel passen und reicht höchstens einmal
+    herum
 - Für V-Carving und Gravieren abgewickelt muss die Welle ebenso auf der
   Drehachse gespannt sein.
 - **Keine 5-Achs-Bearbeitung** und keine zweite Drehachse. Lagen, die nur mit

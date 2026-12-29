@@ -1411,9 +1411,14 @@ fn plan_wrapped_features(
     let flanked = |id: &crate::scene::object_id::FeatureId| {
         s.cam_engine.feature(*id).and_then(|f| f.wrap.as_ref()).is_some_and(|w| w.flanks)
     };
-    let (v, walls): (Vec<_>, Vec<_>) = wrapped.iter().copied().partition(|id| flanked(id));
+    // A drawing wound round it: along its lines, areas V-carved where there
+    // is a pointed tool (as on a flat part).
+    let pointed = tools.iter().any(|t| t.engraving_cone().is_some_and(|c| c.1 > 1e-6));
+    let laid = |id: &crate::scene::object_id::FeatureId| s.cam_engine.feature(*id).filter(|f| crate::cam::engrave_template::is_template(f));
+    let (lines, rest): (Vec<_>, Vec<_>) = wrapped.iter().copied().partition(|id| laid(id).is_some_and(|f| f.follow_lines));
+    let (v, walls): (Vec<_>, Vec<_>) = rest.into_iter().partition(|id| flanked(id) || (pointed && laid(id).is_some()));
     let mut msgs = Vec::new();
-    for (ids, kind) in [(walls, crate::cam::OperationKind::Wrapping), (v, crate::cam::OperationKind::WrappedVCarving)] {
+    for (ids, kind) in [(walls, crate::cam::OperationKind::Wrapping), (v, crate::cam::OperationKind::WrappedVCarving), (lines, crate::cam::OperationKind::WrappedEngraving)] {
         if !ids.is_empty() {
             msgs.push(s.cam_engine.run_scoped_plan_ex(
                 tools,
@@ -1975,7 +1980,14 @@ fn r_engrave_template(s: &mut AppState, ctx: &mut CommandCtx) {
 /// Zeichnung auflegen…: to mill or cut it; what exactly is asked there.
 fn r_drawing_place(s: &mut AppState, ctx: &mut CommandCtx) {
     use crate::app::drawing::DrawingUse as U;
-    let what = if s.cam.is_plasma() { U::CutOut } else { U::Pocket };
+    let what = if s.cam.is_plasma() {
+        U::CutOut
+    } else if s.drawing_mantles().is_empty() {
+        U::Pocket
+    } else {
+        // Round: only an engraving goes round it.
+        U::Engrave
+    };
     pick_drawing(s, ctx, what);
 }
 fn pick_drawing(s: &mut AppState, ctx: &mut CommandCtx, what: crate::app::drawing::DrawingUse) {

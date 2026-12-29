@@ -3689,6 +3689,7 @@ no_cylinder = "no cylindrical face about the rotary axis outside the chuck jaws"
 note = "Mantle clearing: {levels} levels, {depth} mm excess down to Ø{d}, rotary axis turns simultaneously"
 
 [strategy.wrap]
+lines_only = "This template follows the lines. Use Engrave or lay it on again as “Areas (lettering)”"
 ok = "Wrapping: outline unrolled about the rotary axis, tool radial, the rotary axis turns while cutting"
 axis = "Wrapping: the shaft axis is not square to the spindle"
 wrong_feature = "Wrapping only on a wrapped feature (groove/pocket in a shaft mantle) — feature is {kind}"
@@ -4046,6 +4047,11 @@ again = "Measure again"
 status = "{name}: {share} % of the surface at most 0.1 mm above the model, largest rest {max} mm"
 
 [drawing]
+wind = "Wind round the mantle"
+wind_hint = "The drawing follows the curve and is engraved on the 4th axis. Without the tick it lies flat on the top."
+unrolled = "Mantle Ø{d} unrolled, middle = top"
+off_mantle = "The drawing reaches beyond the mantle. Make it smaller or move it"
+past_middle = "So deep the engraving reaches the middle of the part ({r} below the mantle)"
 engrave_what = "Engrave"
 engrave_lines = "Follow the lines"
 engrave_lines_hint = "The tool runs exactly on the lines drawn."
@@ -4083,6 +4089,7 @@ through = "The drawing is cut right through the part. What stands in an opening 
 cut_out = "The drawing becomes the part, the loaded part is the plate for it. Inner outlines become holes. When milling, tabs on the contour hold the part."
 
 [template]
+added_wound = "Engraving template {name} wound round the mantle — now clamp the part with “4th axis” under PREPARE, then choose Engrave"
 added_lines = "Engraving template {name} laid onto the part — now choose Engrave"
 title = "Lay on a drawing"
 natural = "Original size {w} × {h} mm · {n} outlines"

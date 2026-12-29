@@ -164,13 +164,13 @@ fn wrapped_engraving(
     w: &crate::cam::wrap::WrapJob,
     cut: WrapCut,
 ) -> Result<Toolpath, ToolpathGenError> {
-    use crate::cam::engraving_tool::{WrappedPlan, wrapped_plan};
+    use crate::cam::engraving_tool::{WrappedPlan, wrapped_plan_for};
     let g = &w.geom;
     let near = job.tool.engraving_cone().filter(|c| c.1 > 1e-6 && job.tool_anyway.is_none()).map_or(cut.tool_radius, |c| c.0);
     let (want, deeper) = engraving_depth(job, w, near)?;
     let plan = match job.tool_anyway {
         Some(c) => WrappedPlan::Line { depth: c.depth, line: crate::cam::wrap::anyway_line(g, c.groove) },
-        None => wrapped_plan(&job.tool, g, want).map_err(ToolpathGenError::InvalidContour)?,
+        None => wrapped_plan_for(&job.tool, g, job.feature.follow_lines, want).map_err(ToolpathGenError::InvalidContour)?,
     };
     let (pts, deepest) = match plan {
         WrappedPlan::Point { depth, tip, tan } => {
@@ -184,7 +184,7 @@ fn wrapped_engraving(
             (pts, deepest)
         }
         WrappedPlan::Line { depth, line } => {
-            let pts = crate::cam::wrap::wrap_line_toolpath(g, &w.axis, &cut, line, depth, w.material.as_ref()).map_err(wrap_error)?;
+            let pts = crate::cam::wrap::wrap_line_toolpath(g, &w.axis, &cut, line, depth, w.material.as_ref(), job.feature.follow_lines).map_err(wrap_error)?;
             (pts, depth)
         }
     };

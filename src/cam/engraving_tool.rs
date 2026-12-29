@@ -194,6 +194,12 @@ impl WrappedPlan {
     }
 }
 
+/// [`wrapped_plan`], or along the lines drawn (`follow_lines`): the tool's
+/// middle on them, at one depth.
+pub fn wrapped_plan_for(tool: &CuttingToolSpec, geom: &crate::cam::feature::WrapGeom, follow_lines: bool, depth: f64) -> Result<WrappedPlan, String> {
+    if follow_lines { line_plan(tool, depth).map(|p| WrappedPlan::Line { depth: p.depth, line: p.r_top }) } else { wrapped_plan(tool, geom, depth) }
+}
+
 /// The way `tool` engraves `geom` along its centre lines `depth` deep.
 /// Err: it does not fit into the strokes, or does not mill along a line.
 pub fn wrapped_plan(tool: &CuttingToolSpec, geom: &crate::cam::feature::WrapGeom, depth: f64) -> Result<WrappedPlan, String> {

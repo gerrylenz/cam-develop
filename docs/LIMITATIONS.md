@@ -104,7 +104,13 @@ This page lists every limitation the code shows.
   - the depth is the same everywhere; with a pointed tool it gets less where
     the stroke is narrower than the groove; end and ball mills must fit into
     the stroke, otherwise the program asks
-  - the auto plan does not use it, only the "Wrap E" tile
+  - the auto plan uses it only for drawings laid on that follow the lines,
+    otherwise only the "Wrap E" tile does
+- **Winding a drawing round the mantle:**
+  - only for engraving and only on cylindrical mantles lying along X or Y that
+    reach the highest point of the part; not on cones and not on meshes (STL)
+  - the drawing must fit on the mantle as a whole and goes round it once at
+    most
 - For wrapped V-carving and wrapped engraving the shaft must be clamped on the
   rotary axis too.
 - **No 5-axis machining** and no second rotary axis.

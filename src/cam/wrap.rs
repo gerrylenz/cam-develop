@@ -898,6 +898,7 @@ pub(crate) fn wrap_point_toolpath(
 /// Gravieren abgewickelt with a cutter that is no point: once along the
 /// centre lines where the outline is at least `line` away, `depth` below the
 /// mantle, in layers from the material down, each entered by a ramp.
+/// `follow`: on the outlines themselves (the lines of a drawing), once round.
 pub fn wrap_line_toolpath(
     geom: &crate::cam::feature::WrapGeom,
     w: &WrapAxis,
@@ -905,6 +906,7 @@ pub fn wrap_line_toolpath(
     line: f64,
     depth: f64,
     material: Option<&MaterialMap>,
+    follow: bool,
 ) -> Result<Vec<crate::cam::toolpath::ToolpathPoint>, WrapError> {
     use crate::cam::toolpath::MoveRole;
     use crate::cam::toolpath_gen::engraving::{characters, mean_width, plain_centre_lines};
@@ -920,7 +922,7 @@ pub fn wrap_line_toolpath(
     // All round: planned past the seam (the lines stop short of the
     // outline's ends) and cut to one turn.
     let start = cut.phi_window.map(|w| w.0).unwrap_or_else(|| rings.iter().flatten().map(|p| p.1).fold(f64::INFINITY, f64::min));
-    let lap = 2.0 * (line + stroke_width(geom));
+    let lap = if follow { 0.0 } else { 2.0 * (line + stroke_width(geom)) };
     let length = |c: &Vec<P>| c.windows(2).map(|s| (s[1].0 - s[0].0).plane_len(s[1].1 - s[0].1)).sum::<f64>();
     for rings in letters(rings, geom.full_round, outer, cut.phi_window.is_none()) {
         for k in 1..=n {
@@ -929,7 +931,11 @@ pub fn wrap_line_toolpath(
             // Deeper than the model the groove stays as at the model's floor.
             let plan = rho.max(geom.floor_radius);
             let outline = layer_outline(&rings, geom.full_round, plan, lap, Some(start));
-            let mut chains: Vec<Vec<P>> = characters(&outline).iter().flat_map(|ch| plain_centre_lines(ch, line, mean_width(ch))).collect();
+            let mut chains: Vec<Vec<P>> = if follow {
+                outline.iter().filter(|r| r.len() >= 2).map(|r| r.iter().copied().chain([r[0]]).collect()).collect()
+            } else {
+                characters(&outline).iter().flat_map(|ch| plain_centre_lines(ch, line, mean_width(ch))).collect()
+            };
             if geom.full_round {
                 let (v0, v1) = (plan * start, plan * (start + std::f64::consts::TAU));
                 chains = chains
@@ -1936,7 +1942,7 @@ mod tests {
             let c = WrapCut { top_radius: r, clear_radius: r, tool_radius: 0.5, ..cut() };
             let point = wrap_point_toolpath(&g, &w, &c, cone, 0.3, None, None).unwrap();
             assert!((point.1 - 0.3).abs() < 1e-9);
-            let mill = wrap_line_toolpath(&g, &w, &c, 0.5, 0.3, None).unwrap();
+            let mill = wrap_line_toolpath(&g, &w, &c, 0.5, 0.3, None, false).unwrap();
             for (pts, slope) in [(point.0, f64::INFINITY), (mill, c.ramp_slope)] {
                 let mut tp = crate::cam::toolpath::Toolpath::new(crate::scene::object_id::ToolpathId(1), "g", pts.clone());
                 tp.rotary = Some(w);
@@ -1964,7 +1970,7 @@ mod tests {
             ..pocket_geom()
         };
         let c = WrapCut { top_radius: r, clear_radius: r, tool_radius: 0.5, phi_window: Some((0.0, tau)), ..cut() };
-        let pts = wrap_line_toolpath(&g, &w, &c, 0.5, 0.3, None).unwrap();
+        let pts = wrap_line_toolpath(&g, &w, &c, 0.5, 0.3, None, false).unwrap();
         let degs: Vec<f64> = pts.iter().filter(|p| p.role == MoveRole::Cut).filter_map(|p| p.rotary_deg).collect();
         let (lo, hi) = degs.iter().fold((f64::MAX, f64::MIN), |m, d| (m.0.min(*d), m.1.max(*d)));
         assert!(hi - lo > 359.0 && hi - lo <= 360.0 + 1e-6, "{lo}…{hi}");

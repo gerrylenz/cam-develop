@@ -93,7 +93,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     }
     if apply {
         if d.what == DrawingUse::Engrave {
-            match state.engrave_drawing(&d.name, &d.template, &d.place, d.depth, d.follow_lines) {
+            match state.engrave_drawing(&d.name, &d.template, &d.place, d.depth, d.follow_lines, d.mantle()) {
                 Ok(_) => return None,
                 Err(e) => d.error = Some(e),
             }
@@ -119,7 +119,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
 
 fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64) {
     let natural = d.template.size().x;
-    let corner = d.part.min.truncate();
+    let corner = d.area().0;
     egui::Grid::new("engrave_template_grid").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
         ui.label(t!("template.width"));
         ui.horizontal(|ui| {
@@ -154,9 +154,15 @@ fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64) {
         ui.end_row();
         ui.label("");
         if ui.button(t!("drawing.centre")).clicked() {
-            d.place.center = d.part.center().truncate();
+            let (lo, hi) = d.area();
+            d.place.center = 0.5 * (lo + hi);
         }
         ui.end_row();
+        if d.what == DrawingUse::Engrave && !d.mantles.is_empty() {
+            ui.label("");
+            ui.checkbox(&mut d.wind, t!("drawing.wind")).on_hover_text(t!("drawing.wind_hint"));
+            ui.end_row();
+        }
         if d.what == DrawingUse::Engrave {
             ui.label(t!("drawing.engrave_what"));
             ui.vertical(|ui| {
@@ -181,7 +187,8 @@ fn top_view(ui: &mut egui::Ui, d: &mut DrawingDialog, bad: bool) {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(420.0, 300.0), egui::Sense::drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
-    let (lo, hi) = (d.part.min.truncate(), d.part.max.truncate());
+    let (lo, hi) = d.area();
+    let mantle = d.mantle().copied();
     let ext = (hi - lo).max(DVec2::splat(1e-9));
     let pad = 24.0;
     let s = ((rect.width() - 2.0 * pad) as f64 / ext.x).min((rect.height() - 2.0 * pad) as f64 / ext.y);
@@ -195,10 +202,20 @@ fn top_view(ui: &mut egui::Ui, d: &mut DrawingDialog, bad: bool) {
         egui::pos2(rect.center().x + q.x as f32, rect.center().y - q.y as f32)
     };
     let t = crate::ui::theme::tokens();
-    for l in &d.lines {
+    if let Some(m) = &mantle {
+        // Unrolled: its top in the middle, the sides a quarter turn off it.
+        let side = m.dir.cross(glam::DVec3::Z).truncate() * m.radius * std::f64::consts::FRAC_PI_2;
+        for k in [-1.0, 0.0, 1.0] {
+            let from = m.start.truncate() + side * k;
+            let line = [at(from), at(from + m.dir.truncate() * m.length)];
+            painter.extend(egui::Shape::dashed_line(&line, egui::Stroke::new(1.0_f32, t.text_dim), if k == 0.0 { 8.0 } else { 3.0 }, 5.0));
+        }
+        painter.text(rect.left_top() + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, t!("drawing.unrolled", d = format!("{:.1}", 2.0 * m.radius)), egui::FontId::proportional(11.0), t.text_dim);
+    }
+    for l in d.lines.iter().filter(|_| mantle.is_none()) {
         painter.add(egui::Shape::line(l.iter().map(|p| at(*p)).collect(), egui::Stroke::new(1.0_f32, t.text_dim)));
     }
-    if d.lines.is_empty() {
+    if d.lines.is_empty() || mantle.is_some() {
         painter.rect_stroke(egui::Rect::from_two_pos(at(lo), at(hi)), 0.0, egui::Stroke::new(1.0_f32, t.text_dim), egui::StrokeKind::Middle);
     }
     let color = if bad { WARN } else { t.accent };

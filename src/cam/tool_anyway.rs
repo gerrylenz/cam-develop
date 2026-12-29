@@ -82,8 +82,8 @@ pub fn refusal(op: &CamOperation, feature: &CamFeature, tool: &CuttingToolSpec) 
         OperationKind::WrappedEngraving => {
             let g = feature.wrap.as_ref()?;
             let want = vcarve_wanted(op.depth, g.outer_radius - g.floor_radius);
-            let why = crate::cam::engraving_tool::wrapped_plan(tool, g, want).err()?;
-            (why, crate::cam::wrap::stroke_width(g), want, true)
+            let why = crate::cam::engraving_tool::wrapped_plan_for(tool, g, feature.follow_lines, want).err()?;
+            (why, crate::cam::wrap::stroke_width(g), want, !feature.follow_lines)
         }
         OperationKind::SlotMilling if feature.round_bottom_radius.is_some() => {
             let w = 2.0 * feature.round_bottom_radius.unwrap_or(0.0);
@@ -156,7 +156,13 @@ pub fn deeper_zone(job: &ToolpathJobSpec) -> Option<AnywayZone> {
     let model = g.outer_radius - g.floor_radius;
     let depth = vcarve_wanted(job.depth, model);
     let floor = g.outer_radius - depth;
-    if depth <= model + 1e-6 || floor <= 1e-3 {
+    if floor <= 1e-3 {
+        return None;
+    }
+    if job.feature.laid_on {
+        return Some(laid_on_zone(job, g, depth));
+    }
+    if depth <= model + 1e-6 {
         return None;
     }
     // Nearer to the axis a cutter takes a wider angle than at the model's
@@ -166,6 +172,31 @@ pub fn deeper_zone(job: &ToolpathJobSpec) -> Option<AnywayZone> {
         None => radius_at(&job.tool, depth).unwrap_or(0.0) * (1.0 - floor / g.floor_radius),
     };
     Some(AnywayZone { rings: Vec::new(), frame: crate::cam::toolpath_gen::cut_frame_for_job(job), depth, overhang, wrapped: Some(g) })
+}
+
+/// What a drawing wound round a bar takes off, down to `depth`: the areas
+/// within its outlines, along its lines only the groove itself.
+fn laid_on_zone(job: &ToolpathJobSpec, mut g: crate::cam::feature::WrapGeom, depth: f64) -> AnywayZone {
+    let (outer, floor) = (g.outer_radius, g.outer_radius - depth);
+    let mut overhang = 0.0;
+    if job.feature.follow_lines {
+        // As wide at the mantle as the angle it takes at its floor.
+        let r = plan_for(&job.tool, true, 0.0, depth).map_or(0.0, |p| p.r_top) * outer / floor;
+        // The line itself, not a difference of areas: an outline may cross
+        // itself or another.
+        let lines: Vec<Vec<(f64, f64)>> = g
+            .rings
+            .iter()
+            .filter(|x| r > 1e-9 && !x.is_empty())
+            .map(|x| x.iter().chain([&x[0]]).map(|p| (p.0, p.1 * outer)).collect())
+            .collect();
+        let band = crate::cam::toolpath_gen::adaptive::sweep(&lines, r);
+        g.rings = band.into_iter().map(|x| x.into_iter().map(|p| (p.0, p.1 / outer)).collect()).collect();
+    } else if job.tool.engraving_cone().filter(|c| c.1 > 1e-6).is_none() {
+        let model = g.floor_radius;
+        overhang = radius_at(&job.tool, depth).unwrap_or(0.0) * (1.0 - floor / model).max(0.0);
+    }
+    AnywayZone { rings: Vec::new(), frame: crate::cam::toolpath_gen::cut_frame_for_job(job), depth, overhang, wrapped: Some(g) }
 }
 
 /// The zone of `job` (`None`: its tool fits).

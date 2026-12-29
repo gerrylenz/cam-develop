@@ -49,6 +49,9 @@ pub struct FeatureJobSnapshot {
     /// [`CamFeature::follow_lines`].
     #[serde(default)]
     pub follow_lines: bool,
+    /// Laid on from a drawing: the model does not have it.
+    #[serde(default)]
+    pub laid_on: bool,
     /// [`FeatureKind::Chamfer`]: side, width and angle of the edge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chamfer: Option<crate::cam::feature::ChamferGeom>,
@@ -92,6 +95,7 @@ impl FeatureJobSnapshot {
             outer_part_contour: f.is_outer_part_contour(),
             inner_contour: f.inner_contour,
             follow_lines: f.follow_lines,
+            laid_on: crate::cam::engrave_template::is_template(f),
             chamfer: f.chamfer,
             open_side_entries: Vec::new(),
             material_top_axis: None,

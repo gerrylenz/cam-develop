@@ -309,7 +309,7 @@ fn an_engraving_follows_the_lines_drawn() {
         s.open_drawing(&sample, DrawingUse::Engrave).unwrap();
         let d = s.template_dialog.take().unwrap();
         assert!(d.follow_lines);
-        let fid = s.engrave_drawing(&d.name, &d.template, &d.place, depth, d.follow_lines).unwrap();
+        let fid = s.engrave_drawing(&d.name, &d.template, &d.place, depth, d.follow_lines, None).unwrap();
         run(&mut s, cmd);
         run(&mut s, "plan.toolpaths");
         let op = s.cam_engine.operations.iter().find(|o| o.feature_id == fid).unwrap_or_else(|| panic!("{cmd}: {}", s.status)).clone();
@@ -356,7 +356,7 @@ fn an_engraving_follows_the_lines_drawn() {
         run(&mut s, "strat.vcarve");
         assert_eq!(s.cam_engine.operations.len(), n, "{}", s.status);
         // As areas: the auto plan V-carves.
-        let areas = s.engrave_drawing(&d.name, &d.template, &d.place, depth.max(0.1), false).unwrap();
+        let areas = s.engrave_drawing(&d.name, &d.template, &d.place, depth.max(0.1), false, None).unwrap();
         run(&mut s, "plan.auto");
         assert!(s.cam_engine.operations.iter().any(|o| o.feature_id == areas && o.kind == K::VCarving), "{}", s.status);
     }
@@ -500,7 +500,7 @@ fn an_engraving_starts_near_the_work_zero() {
             s.cam.set_wcs_origin_everywhere(&mut s.cam_engine, zero);
             s.open_drawing(&svg, DrawingUse::Engrave).unwrap();
             let d = s.template_dialog.take().unwrap();
-            let fid = s.engrave_drawing(&d.name, &d.template, &d.place, 0.2, lines).unwrap();
+            let fid = s.engrave_drawing(&d.name, &d.template, &d.place, 0.2, lines, None).unwrap();
             run(&mut s, cmd);
             run(&mut s, "plan.toolpaths");
             let op = s.cam_engine.operations.iter().find(|o| o.feature_id == fid && o.kind == kind).unwrap_or_else(|| panic!("{cmd}: {}", s.status)).clone();
@@ -557,7 +557,7 @@ fn the_depth_of_the_operation_counts_for_a_drawing() {
         commands::create_stock_from_spec(&mut s).unwrap();
         s.open_drawing(&sample, DrawingUse::Engrave).unwrap();
         let d = s.template_dialog.take().unwrap();
-        let fid = s.engrave_drawing(&d.name, &d.template, &d.place, 0.1, lines).unwrap();
+        let fid = s.engrave_drawing(&d.name, &d.template, &d.place, 0.1, lines, None).unwrap();
         run(&mut s, cmd);
         let top = part(&s).max.z;
         // Along the lines nearly down to the table (at 5.0 mm the tool touches it).
@@ -618,4 +618,202 @@ fn the_depth_of_the_operation_counts_for_the_model() {
         let low = tp.points.iter().filter(|p| p.motion == MotionType::Feed).map(|p| p.position.z).fold(f64::INFINITY, f64::min);
         assert!((low - floor - f.dimensions.depth + wanted).abs() < 0.02, "{wanted}: {low}, floor {floor}");
     }
+}
+
+/// 2026-12-29: laid on a tube, a drawing lay flat on its top. It is wound
+/// round the mantle, goes with the part into the chuck and is engraved on
+/// the 4th axis: along its lines or as areas, only where it is drawn.
+#[test]
+fn a_drawing_is_wound_round_a_tube_along_its_lines() {
+    wound_round_a_tube("berlin.svg", "strat.engrave", crate::cam::OperationKind::WrappedEngraving, true);
+}
+
+#[test]
+fn a_drawing_is_wound_round_a_tube_as_areas() {
+    wound_round_a_tube("schild.svg", "strat.vcarve", crate::cam::OperationKind::WrappedVCarving, false);
+}
+
+#[test]
+fn a_drawing_wound_round_a_tube_is_planned_by_the_auto_plan() {
+    wound_round_a_tube("schild.svg", "plan.auto", crate::cam::OperationKind::WrappedEngraving, true);
+}
+
+fn wound_round_a_tube(sample: &str, cmd: &str, kind: crate::cam::OperationKind, lines: bool) {
+    use crate::cad::shapes::ShapeKind;
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use crate::cam::toolpath::MotionType;
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/vorlagen").join(sample);
+    let dir = tempfile::tempdir().unwrap();
+    let step = shapes::make(&ShapeSpec { kind: ShapeKind::Tube, diameter: 50.0, tube_wall: 5.0, length: 150.0, ..Default::default() }, dir.path()).unwrap();
+    let (r, depth) = (25.0, 0.3);
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    add_v_cutter(&mut s);
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+        name: RotaryAxisName::A,
+        axis_machine: DVec3::X,
+        limits_deg: None,
+        center_wcs: None,
+        reversed: false,
+        chuck: Some(chuck),
+    });
+    s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+    s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+    import(&mut s, &step, None);
+    s.stock_spec = crate::cam::stock_spec::StockSpec { form: crate::cam::stock_spec::StockForm::Round, radial: 0.0, ..Default::default() };
+    commands::create_stock_from_spec(&mut s).unwrap();
+
+    s.open_drawing(&sample, DrawingUse::Engrave).unwrap();
+    // The window offers it and shows the mantle unrolled.
+    let ctx = eframe::egui::Context::default();
+    let mut seen = String::new();
+    for _ in 0..3 {
+        let out = ctx.run(Default::default(), |ctx| {
+            crate::ui::template_window::show(ctx, &mut s, false);
+        });
+        seen = out.shapes.iter().filter_map(|c| if let eframe::egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("\n");
+    }
+    assert!(seen.contains(t!("drawing.wind")) && seen.contains(t!("drawing.unrolled", d = "50.0").as_str()), "{seen}");
+    let mut d = s.template_dialog.take().unwrap();
+    let m = *d.mantle().expect("round");
+    assert!((m.radius - r).abs() < 1e-6 && (m.length - 150.0).abs() < 1e-6, "{m:?}");
+    // As high as three quarters of the way round, more than the tube is wide.
+    let size = d.template.size();
+    d.place.width = 118.0 * size.x / size.y;
+    if d.place.width > 100.0 {
+        d.place.width = 100.0;
+    }
+    s.drawing_check(&d).unwrap();
+    let mut off = d.clone();
+    off.place.center += m.dir.truncate() * 60.0;
+    assert_eq!(s.drawing_check(&off).unwrap_err(), t!("drawing.off_mantle"));
+    off.wind = false;
+    assert!(off.mantle().is_none());
+    off = d.clone();
+    off.depth = 25.0;
+    assert!(s.drawing_check(&off).is_err());
+    let height = {
+        let (lo, hi) = d.template.placed_extent(&d.place).unwrap();
+        hi - lo
+    };
+    let fid = s.engrave_drawing(&d.name, &d.template, &d.place, depth, lines, d.mantle()).unwrap();
+    assert_eq!(s.status, t!("template.added_wound", name = &d.name));
+    let f = s.cam_engine.feature(fid).unwrap().clone();
+    assert_eq!(f.kind, crate::cam::FeatureKind::Wrapped);
+    // Its outlines lie on the mantle, as long round it as drawn.
+    let g = f.wrap.clone().unwrap();
+    for p in f.inner_boundary_polylines.iter().flatten() {
+        let q = *p - g.axis_point;
+        assert!(((q - g.axis_dir * q.dot(g.axis_dir)).length() - r).abs() < 1e-6);
+    }
+    assert!((f.dimensions.primary - height.x).abs() < 1e-6 && (f.dimensions.secondary - height.y).abs() < 1e-6, "{:?} {height}", f.dimensions);
+    // Seen from above where the window showed it.
+    let first = d.template.placed_at(&d.place)[0].clone();
+    let near_top = first.iter().min_by(|a, b| (a.y - m.start.y).abs().total_cmp(&(b.y - m.start.y).abs())).unwrap();
+    let phi = (near_top.y - m.start.y) / r;
+    let there = DVec3::new(near_top.x, m.start.y + r * phi.sin(), m.start.z + r * phi.cos());
+    assert!(f.inner_boundary_polylines.iter().flatten().any(|p| (*p - there).length() < 1e-6), "mirrored or moved");
+
+    // Not clamped yet: no path, said why. Then into the chuck.
+    s.cam_engine.select_feature_only(fid);
+    if cmd != "plan.auto" {
+        run(&mut s, cmd);
+        assert!(!s.cam_engine.operations.iter().any(|o| o.kind == kind && o.toolpath_id.is_some()), "{}", s.status);
+        s.cam_engine.operations.clear();
+        s.cam_engine.recompute_order();
+    }
+    let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+    assert!(s.request_mount(change, mount, |_| true));
+    let (path, pose, _) = s.pending_reimport.take().unwrap();
+    import(&mut s, &path, Some(pose));
+    let wound: Vec<_> = s.cam_engine.features.iter().filter(|f| crate::cam::engrave_template::is_template(f)).cloned().collect();
+    assert_eq!(wound.len(), 1, "it goes with the part: {}", s.status);
+    let f = &wound[0];
+    let m = s.drawing_mantles()[0];
+    let g = f.wrap.clone().unwrap();
+    assert!((g.axis_point - m.start).cross(m.dir).length() < 1e-4 && (m.start.z - 80.0).abs() < 1e-6, "{g:?} {m:?}");
+    // On this mantle again it is the same.
+    let again = crate::cam::engrave_template::wound_again(f, f.body_id, &[m]).unwrap();
+    for (a, b) in again.inner_boundary_polylines.iter().flatten().zip(f.inner_boundary_polylines.iter().flatten()) {
+        assert!((*a - *b).length() < 1e-6);
+    }
+
+    run(&mut s, cmd);
+    // The tube's bore is no matter here.
+    for o in s.cam_engine.operations.iter_mut().filter(|o| o.feature_id != f.id) {
+        o.enabled = false;
+    }
+    s.cam_engine.recompute_order();
+    run(&mut s, "plan.toolpaths");
+    let op = s.cam_engine.operations.iter().find(|o| o.feature_id == f.id).unwrap_or_else(|| panic!("{cmd}: {}", s.status)).clone();
+    assert_eq!(op.kind, kind, "{cmd}");
+    let id = op.toolpath_id.unwrap_or_else(|| panic!("{cmd}: {:?} {}", op.strategy_notes, s.status));
+    let tp = s.cam.toolpaths[&id].clone();
+    let w = tp.rotary.unwrap();
+    let flat: Vec<Vec<(f64, f64)>> = f.inner_boundary_polylines.iter().map(|l| l.iter().map(|p| {
+        let c = w.cylindrical(*p);
+        (c.0, c.1)
+    }).collect()).collect();
+    let gap = |u: f64, phi: f64| {
+        flat.iter().flat_map(|l| l.windows(2)).map(|s| {
+            let v = |p: f64| (p - phi + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+            let (a, b) = (DVec2::new(s[0].0 - u, v(s[0].1) * r), DVec2::new(s[1].0 - u, v(s[1].1) * r));
+            if (a - b).length() > 100.0 { return f64::INFINITY; }
+            let t = (-a.dot(b - a) / (b - a).length_squared().max(1e-18)).clamp(0.0, 1.0);
+            (a + (b - a) * t).length()
+        }).fold(f64::INFINITY, f64::min)
+    };
+    let mut low = r;
+    let mut turned: (f64, f64) = (0.0, 0.0);
+    for (i, p) in tp.points.iter().filter(|p| p.motion == MotionType::Feed).enumerate() {
+        let (u, phi, rho) = w.cylindrical(p.position);
+        low = low.min(rho);
+        turned = (turned.0.min(phi), turned.1.max(phi));
+        // Every point against every line would take minutes.
+        if lines && i % 37 == 0 {
+            assert!(gap(u, phi) < 0.02, "{cmd}: {:.3} beside the lines", gap(u, phi));
+        }
+    }
+    assert!((r - low - depth).abs() < 2e-3, "{cmd}: {} deep", r - low);
+    assert!((turned.1 - turned.0) * r > 0.9 * height.y, "all round it: {turned:?} {height}");
+    s.cam.active_toolpath = Some(id);
+    let rep = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
+    assert!(rep.hits.is_empty(), "{cmd}: {}", rep.summary());
+    s.select_toolpath_gui(id);
+    let program = commands::build_program(&mut s, false).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    assert!(program.contains(" A") && program.contains("G93"));
+    // Deeper than wanted, or beside the drawing: the part is held.
+    let tool = s.cam.tools[&op.tool_id.unwrap()].clone();
+    for (du, dr) in [(1.5, 0.0), (0.0, -0.5)] {
+        let mut wrong = tp.clone();
+        for p in wrong.points.iter_mut() {
+            let (u, phi, rho) = w.cylindrical(p.position);
+            p.position = w.point_at(u + du, phi, rho + dr);
+        }
+        let e = s.cam.assert_part_intact(&s.cam_engine, &s.scene, s.document.as_ref(), &wrong, &tool, w.up);
+        assert!(e.is_err(), "{cmd}: {du} beside, {dr} deeper passed");
+    }
+}
+
+/// On a mantle of another size the drawing keeps its own; too long for it
+/// it is left out. A plate has no mantle.
+#[test]
+fn a_wound_drawing_keeps_its_size_on_another_mantle() {
+    use crate::cam::engrave_template::{Mantle, wound, wound_again};
+    use crate::scene::object_id::{BodyId, FeatureId};
+    let m = |radius: f64, length: f64| Mantle { start: DVec3::new(5.0, 2.0, radius), dir: DVec3::Y, length, radius };
+    let (lo, hi) = m(10.0, 80.0).area();
+    let c = 0.5 * (lo + hi);
+    let ring = vec![c + DVec2::new(-8.0, -20.0), c + DVec2::new(8.0, -20.0), c + DVec2::new(8.0, 20.0), c + DVec2::new(-8.0, 20.0)];
+    let f = wound(FeatureId(1), BodyId(1), "x", "template.1", &[ring], &m(10.0, 80.0), 0.2).unwrap();
+    assert!((f.dimensions.primary - 40.0).abs() < 1e-9 && (f.dimensions.secondary - 16.0).abs() < 1e-9);
+    assert!(crate::geometry::polygon::signed_area(&f.wrap.as_ref().unwrap().rings[0]) > 0.0);
+    let g = wound_again(&f, BodyId(2), &[m(12.5, 80.0)]).unwrap().wrap.unwrap();
+    let wide = g.rings[0].iter().map(|p| p.1 * 12.5).fold((f64::INFINITY, f64::NEG_INFINITY), |a, v| (a.0.min(v), a.1.max(v)));
+    assert!((wide.1 - wide.0 - 16.0).abs() < 1e-9 && (g.floor_radius - 12.3).abs() < 1e-9);
+    assert!(wound_again(&f, BodyId(2), &[m(12.5, 30.0)]).is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let (s, _) = plate(dir.path(), MachineProcess::Milling, None);
+    assert!(s.drawing_mantles().is_empty());
 }

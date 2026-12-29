@@ -17,7 +17,7 @@ use std::path::Path;
 
 use glam::{DMat2, DVec2, DVec3};
 
-use crate::cam::feature::{CamFeature, FeatureDimensions, FeatureKind};
+use crate::cam::feature::{CamFeature, FeatureDimensions, FeatureKind, WrapGeom};
 use crate::cam::operations::{CamOperation, OperationKind};
 use crate::geometry::bounding_box::Aabb;
 use crate::scene::object_id::{BodyId, FaceId, FeatureId};
@@ -435,6 +435,194 @@ pub fn feature(id: FeatureId, body: BodyId, name: &str, key: &str, rings: &[Vec<
     Ok(f)
 }
 
+/// The mantle of a round part lying along X or Y, which a drawing is wound
+/// round: seen from above, the middle of the drawing's height is the top.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mantle {
+    /// The axis where the mantle begins.
+    pub start: DVec3,
+    /// +X or +Y.
+    pub dir: DVec3,
+    pub length: f64,
+    pub radius: f64,
+}
+
+impl Mantle {
+    /// The outer cylinders of `faces` (world: `at`) lying along X or Y; faces
+    /// of one cylinder count as one.
+    pub fn of<'a>(faces: impl Iterator<Item = &'a crate::cad::geometry::CadFace>, at: glam::DMat4) -> Vec<Mantle> {
+        let mut out: Vec<Mantle> = Vec::new();
+        for f in faces.filter(|f| f.cylinder_convex == Some(true)) {
+            let (Some(radius), Some(axis), Some(b)) = (f.cylinder_radius, f.cylinder_axis, f.bounding_box) else { continue };
+            let axis = at.transform_vector3(axis).normalize_or_zero();
+            let Some(dir) = [DVec3::X, DVec3::Y].into_iter().find(|d| d.cross(axis).length() < 1e-6 && axis != DVec3::ZERO) else { continue };
+            let ends = [b.min, b.max].map(|p| at.transform_point3(p).dot(dir));
+            let (mut from, mut to) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+            let c = at.transform_point3(f.center);
+            let foot = c - dir * c.dot(dir);
+            let same = |m: &Mantle| m.dir == dir && (m.radius - radius).abs() < 1e-6 && (m.start - dir * m.start.dot(dir) - foot).length() < 1e-4;
+            // The halves of one cylinder, or stretches of it that meet.
+            while let Some(i) = out.iter().position(|m| same(m) && m.start.dot(dir) <= to + 1e-6 && m.start.dot(dir) + m.length >= from - 1e-6) {
+                let m = out.swap_remove(i);
+                (from, to) = (from.min(m.start.dot(dir)), to.max(m.start.dot(dir) + m.length));
+            }
+            out.push(Mantle { start: foot + dir * from, dir, length: to - from, radius });
+        }
+        out.retain(|m| m.length > 1e-6 && m.radius > 1e-6);
+        out.sort_by(|a, b| b.radius.total_cmp(&a.radius));
+        out
+    }
+
+    /// Unrolled as seen from above (world XY): its corners.
+    pub fn area(&self) -> (DVec2, DVec2) {
+        let side = (self.dir.cross(DVec3::Z) * std::f64::consts::PI * self.radius).truncate().abs();
+        (self.start.truncate() - side, (self.start + self.dir * self.length).truncate() + side)
+    }
+
+    /// (u from the start, φ from the top) of a point of [`Self::area`].
+    fn unroll(&self, p: DVec2) -> (f64, f64) {
+        let d = p - self.start.truncate();
+        (d.dot(self.dir.truncate()), d.dot(self.dir.cross(DVec3::Z).truncate()) / self.radius)
+    }
+
+    fn holds(&self, rings: &[Vec<(f64, f64)>]) -> bool {
+        const E: f64 = 1e-6;
+        rings.iter().flatten().all(|p| p.0 >= -E && p.0 <= self.length + E && p.1.abs() <= std::f64::consts::PI + E)
+    }
+}
+
+/// A template laid out as `rings` (world XY, on the mantle unrolled) wound
+/// round `m`, `depth` deep: a wrapped feature like lettering of the model.
+pub fn wound(id: FeatureId, body: BodyId, name: &str, key: &str, rings: &[Vec<DVec2>], m: &Mantle, depth: f64) -> Result<CamFeature, String> {
+    // Seen from outside u × φ is the other way round than X × Y.
+    let rings: Vec<Vec<(f64, f64)>> = rings.iter().map(|r| r.iter().rev().map(|p| m.unroll(*p)).collect()).collect();
+    wound_rings(id, body, name, key, rings, m, depth)
+}
+
+fn wound_rings(id: FeatureId, body: BodyId, name: &str, key: &str, rings: Vec<Vec<(f64, f64)>>, m: &Mantle, depth: f64) -> Result<CamFeature, String> {
+    if rings.iter().all(|r| r.is_empty()) {
+        return Err(t!("template.no_outline").into());
+    }
+    if !m.holds(&rings) {
+        return Err(t!("drawing.off_mantle").into());
+    }
+    if depth >= m.radius - 1e-3 {
+        return Err(t!("drawing.past_middle", r = format!("{:.2} mm", m.radius)));
+    }
+    let (lo, hi) = rings.iter().flatten().fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |a, p| (a.0.min(DVec2::from(*p)), a.1.max(DVec2::from(*p))));
+    let (size, mid) = (hi - lo, 0.5 * (lo + hi));
+    let e2 = m.dir.cross(DVec3::Z);
+    let radial = |phi: f64| DVec3::Z * phi.cos() + e2 * phi.sin();
+    let mut f = CamFeature::pocket(
+        id,
+        name,
+        body,
+        FaceId(0),
+        m.start + m.dir * mid.x + radial(mid.y) * m.radius,
+        radial(mid.y),
+        size.x,
+        size.y * m.radius,
+        depth,
+        None,
+        1.0,
+    );
+    f.kind = FeatureKind::Wrapped;
+    f.face_ids.clear();
+    f.dimensions = FeatureDimensions { primary: size.x, secondary: size.y * m.radius, depth };
+    f.stable_key = key.to_string();
+    f.wrap = Some(WrapGeom {
+        axis_point: m.start,
+        axis_dir: m.dir,
+        e1: DVec3::Z,
+        floor_radius: m.radius - depth,
+        outer_radius: m.radius,
+        full_round: false,
+        rings,
+        mantle: None,
+        profile: None,
+        flanks: false,
+        flank_deg: None,
+    });
+    draw_outlines(&mut f);
+    Ok(f)
+}
+
+/// The outlines of a wound template in space, on the mantle, and the box
+/// round them.
+fn draw_outlines(f: &mut CamFeature) {
+    let Some(g) = f.wrap.as_ref() else { return };
+    let (r, e2) = (g.outer_radius, g.axis_dir.cross(g.e1));
+    let at = |u: f64, phi: f64| g.axis_point + g.axis_dir * u + (g.e1 * phi.cos() + e2 * phi.sin()) * r;
+    let lines: Vec<Vec<DVec3>> = g
+        .rings
+        .iter()
+        .filter(|ring| !ring.is_empty())
+        .map(|ring| {
+            let mut line = vec![at(ring[0].0, ring[0].1)];
+            for i in 0..ring.len() {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                line.extend(crate::cam::wrap::densify_unrolled((a.0, a.1 * r), (b.0, b.1 * r), r, r, 0.005).into_iter().map(|p| at(p.0, p.1 / r)));
+            }
+            line
+        })
+        .collect();
+    let (lo, hi) = lines.iter().flatten().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |a, p| (a.0.min(*p), a.1.max(*p)));
+    f.bounds = Some(Aabb { min: lo, max: hi });
+    f.boundary_polyline = lines.first().cloned().unwrap_or_default();
+    f.inner_boundary_polylines = lines;
+}
+
+/// The wound template `f` moved with its part (a pose without scale).
+pub fn wound_moved(f: &CamFeature, by: glam::DMat4) -> CamFeature {
+    let mut f = f.clone();
+    f.position = by.transform_point3(f.position);
+    f.orientation = by.transform_vector3(f.orientation).normalize_or_zero();
+    if let Some(g) = f.wrap.as_mut() {
+        g.axis_point = by.transform_point3(g.axis_point);
+        g.axis_dir = by.transform_vector3(g.axis_dir).normalize_or_zero();
+        g.e1 = by.transform_vector3(g.e1).normalize_or_zero();
+    }
+    draw_outlines(&mut f);
+    f
+}
+
+/// The wound template `old` on the changed part, its size kept: on the
+/// mantle of `mantles` nearest in size on the same axis direction. `None`:
+/// it has none, or the drawing does not fit on it.
+pub fn wound_again(old: &CamFeature, body: BodyId, mantles: &[Mantle]) -> Option<CamFeature> {
+    let g = old.wrap.as_ref()?;
+    let m = mantles
+        .iter()
+        .filter(|m| m.dir.cross(g.axis_dir).length() < 1e-6)
+        .min_by(|a, b| (a.radius - g.outer_radius).abs().total_cmp(&(b.radius - g.outer_radius).abs()))?;
+    // From the mantle's start and the top, whichever way the axis ran.
+    let e2 = m.dir.cross(DVec3::Z);
+    let turn = g.e1.dot(e2).atan2(g.e1.z);
+    let s = g.axis_dir.dot(m.dir).signum();
+    let u0 = (g.axis_point - m.start).dot(m.dir);
+    let k = g.outer_radius / m.radius;
+    let rings: Vec<Vec<(f64, f64)>> = g.rings.iter().map(|r| r.iter().map(|p| (u0 + s * p.0, turn + s * p.1 * k)).collect()).collect();
+    let mid = rings.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+    let by = (0.5 * (mid.0 + mid.1) / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+    let rings = rings.into_iter().map(|r| r.into_iter().map(|p| (p.0, p.1 - by)).collect()).collect::<Vec<Vec<(f64, f64)>>>();
+    // (Turned past the bottom it still goes round no more than once.)
+    let (lo, hi) = (mid.0 - by, mid.1 - by);
+    let fits = hi - lo <= std::f64::consts::TAU + 1e-6 && rings.iter().flatten().all(|p| p.0 >= -1e-6 && p.0 <= m.length + 1e-6);
+    let depth = old.dimensions.depth;
+    if !fits || depth >= m.radius - 1e-3 {
+        return None;
+    }
+    let mut f = old.clone();
+    f.body_id = body;
+    let mid = 0.5 * (lo + hi);
+    let u = rings.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+    f.orientation = DVec3::Z * mid.cos() + e2 * mid.sin();
+    f.position = m.start + m.dir * (0.5 * (u.0 + u.1)) + f.orientation * m.radius;
+    f.wrap = Some(WrapGeom { axis_point: m.start, axis_dir: m.dir, e1: DVec3::Z, floor_radius: m.radius - depth, outer_radius: m.radius, rings, ..g.clone() });
+    draw_outlines(&mut f);
+    Some(f)
+}
+
 /// A depth with one decimal, a shallow one with two (0.04, not 0.0).
 pub fn depth_text(depth: f64) -> String {
     if (depth * 10.0 - (depth * 10.0).round()).abs() < 1e-6 { format!("{depth:.1}") } else { format!("{depth:.2}") }
@@ -489,7 +677,7 @@ pub fn engraves(op: &CamOperation, f: &CamFeature) -> bool {
 
 /// Is `f` an engraving laid on from a template (not in the model)?
 pub fn is_template(f: &CamFeature) -> bool {
-    f.kind == FeatureKind::Engraving && f.stable_key.starts_with(KEY_PREFIX)
+    matches!(f.kind, FeatureKind::Engraving | FeatureKind::Wrapped) && f.stable_key.starts_with(KEY_PREFIX)
 }
 
 #[cfg(test)]
