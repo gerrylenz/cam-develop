@@ -1029,7 +1029,7 @@ mod tests {
             stock_span: Some((-10.0, 102.0)),
             cleared: None,
             turned: None,
-            room: None,
+            room: None, bore: 0.0,
         }
     }
 

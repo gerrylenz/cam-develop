@@ -77,6 +77,8 @@ pub struct StockSpec {
     pub diameter: f64,
     /// Exact height (round: length along its axis).
     pub height: f64,
+    /// Round: wall of a tube; 0: solid.
+    pub wall: f64,
     /// Round: axis of the cylinder.
     pub round_axis: RoundAxis,
     /// Several parts: a raw block for each, else one for all of them.
@@ -103,6 +105,7 @@ impl Default for StockSpec {
             len_y: 0.0,
             diameter: 0.0,
             height: 0.0,
+            wall: 0.0,
             round_axis: RoundAxis::Auto,
             per_part: false,
             own_zero: true,
@@ -186,7 +189,7 @@ impl StockSpec {
                 (s.len_x, s.len_y, s.height) = (over(size.x), over(size.y), over(size.z));
                 s.diameter = over(size.x.hypot(size.y).ceil());
             }
-            StockShape::Cylinder { center, radius, half_len, axis } => {
+            StockShape::Cylinder { center, radius, half_len, axis, bore } => {
                 let k = (0..3).find(|k| axis[*k].abs() > 1.0 - 1e-9)?;
                 s.form = StockForm::Round;
                 if s.resolved_axis(part, clamped) != k {
@@ -201,6 +204,7 @@ impl StockSpec {
                 s.z_pos = over(center[k] + half_len - part.max[k]);
                 (s.diameter, s.height) = (over(2.0 * radius), over(2.0 * half_len));
                 (s.len_x, s.len_y) = (s.diameter, s.diameter);
+                s.wall = if *bore > 0.0 { over(radius - bore) } else { 0.0 };
             }
             _ => return None,
         }
@@ -212,6 +216,31 @@ impl StockSpec {
     #[cfg(test)]
     pub fn build(&self, part: &Aabb, vertices: &[DVec3]) -> Result<StockBox, String> {
         self.build_ex(part, vertices, None)
+    }
+
+    /// The round `stock` made of these values as a tube with their wall.
+    /// `inner`: radius about its axis within which the part has no material;
+    /// a wall that would not hold the part is refused.
+    pub fn hollow(&self, stock: StockBox, inner: f64) -> Result<StockBox, String> {
+        let crate::cam::stock::StockShape::Cylinder { radius, .. } = stock.shape else { return Ok(stock) };
+        if self.wall == 0.0 {
+            return Ok(stock);
+        }
+        if !(self.wall.is_finite() && self.wall > 0.0) {
+            return Err(t!("stock_spec.must_be_non_negative", what = t!("stock_spec.dim.wall")));
+        }
+        let bore = radius - self.wall;
+        if bore < 0.05 {
+            return Err(t!("stock_spec.wall_too_thick", r = format!("{radius:.2}")));
+        }
+        if bore > inner + 0.01 {
+            return Err(if inner < 0.05 {
+                t!("stock_spec.wall_part_solid").to_string()
+            } else {
+                t!("stock_spec.wall_too_thin", need = format!("{:.2}", radius - inner))
+            });
+        }
+        Ok(stock.with_bore(bore))
     }
 
     /// The round axis in effect: chosen, else `clamped` (the rotary axis the
@@ -527,7 +556,7 @@ mod tests {
         assert_eq!(spec.resolved_axis(&disc, None), 2, "a disc stands on Z");
         assert_eq!(spec.resolved_axis(&bar, Some(DVec3::Y)), 1, "clamped axis wins");
         let s = spec.build_ex(&bar, &verts, None).unwrap();
-        let StockShape::Cylinder { center, radius, half_len, axis } = s.shape else { panic!("{:?}", s.shape) };
+        let StockShape::Cylinder { center, radius, half_len, axis, .. } = s.shape else { panic!("{:?}", s.shape) };
         assert_eq!(axis, DVec3::X);
         assert!((radius - 22.0).abs() < 1e-6 && (half_len - 54.0).abs() < 1e-9);
         assert!((center - dvec3(51.0, 0.0, 20.0)).length() < 1e-9);
@@ -538,11 +567,70 @@ mod tests {
         let StockShape::Cylinder { axis, .. } = sy.shape else { panic!() };
         assert_eq!(axis, DVec3::Y);
         // Old file: no axis → Z.
-        let mut v = serde_json::to_value(&StockShape::Cylinder { center: DVec3::ZERO, radius: 1.0, half_len: 1.0, axis: DVec3::Z }).unwrap();
+        let mut v = serde_json::to_value(&StockShape::Cylinder { center: DVec3::ZERO, radius: 1.0, half_len: 1.0, axis: DVec3::Z, bore: 0.0 }).unwrap();
         v.as_object_mut().unwrap().values_mut().for_each(|x| {
             x.as_object_mut().map(|o| o.remove("axis"));
         });
         let old: StockShape = serde_json::from_value(v).unwrap();
         assert!(matches!(old, StockShape::Cylinder { axis, .. } if axis == DVec3::Z));
+    }
+
+    /// A tube as stock: no material in its bore, its outside for all that
+    /// asks how far it reaches; its values come back from its shape, and a
+    /// file without a bore is a solid bar.
+    #[test]
+    fn a_wall_makes_a_tube() {
+        let bar = Aabb { min: dvec3(0.0, -25.0, -25.0), max: dvec3(100.0, 25.0, 25.0) };
+        let verts = [dvec3(0.0, 25.0, 0.0), dvec3(100.0, 0.0, 25.0), dvec3(50.0, 0.0, -25.0)];
+        let spec = StockSpec { form: StockForm::Round, radial: 1.0, z_neg: 2.0, z_pos: 3.0, wall: 4.0, ..StockSpec::default() };
+        let solid = spec.build_ex(&bar, &verts, None).unwrap();
+        let tube = spec.hollow(solid.clone(), 23.0).unwrap();
+        assert_eq!((tube.aabb.min, tube.aabb.max, tube.bore()), (solid.aabb.min, solid.aabb.max, 22.0));
+        for (r, inside) in [(0.0, false), (21.9, false), (22.1, true), (25.9, true), (26.1, false)] {
+            let p = dvec3(50.0, r, 0.0);
+            assert_eq!(tube.contains_world(p), inside, "{r}");
+            assert_eq!(tube.encloses(p), r < 26.0, "{r}");
+        }
+        assert!((tube.volume() - std::f64::consts::PI * (26.0 * 26.0 - 22.0 * 22.0) * 105.0).abs() < 1e-6);
+        // Down through it: two walls; beside the bore one; along it none.
+        let down = |y: f64| tube.ray_material(dvec3(50.0, y, 40.0), -DVec3::Z);
+        let two = down(0.0);
+        assert!(two.len() == 2 && (two[0].0 - 14.0).abs() < 1e-9 && (two[0].1 - 18.0).abs() < 1e-9 && (two[1].0 - 62.0).abs() < 1e-9 && (two[1].1 - 66.0).abs() < 1e-9, "{two:?}");
+        assert_eq!(down(24.0).len(), 1);
+        assert!(tube.ray_material(dvec3(-50.0, 0.0, 0.0), DVec3::X).is_empty());
+        assert_eq!(tube.ray_solid_interval(dvec3(50.0, 0.0, 40.0), -DVec3::Z), solid.ray_solid_interval(dvec3(50.0, 0.0, 40.0), -DVec3::Z));
+        // The rest material is hollow, too: cells and rays.
+        let rest = crate::cam::rest_volume3d::RestVolume3D::from_stock(&tube, 1.0);
+        assert!(!rest.contains_world(dvec3(50.0, 0.0, 0.0)) && rest.contains_world(dvec3(50.0, 24.0, 0.0)));
+        let v = rest.dexel_volume_mm3();
+        assert!((v / tube.volume() - 1.0).abs() < 0.03, "{v} · {}", tube.volume());
+
+        let back = StockSpec::of_stock(&tube, &bar, &verts, None).unwrap();
+        assert!((back.wall - 4.0).abs() < 1e-6 && (back.radial - 1.0).abs() < 1e-6, "{back:?}");
+        assert_eq!(StockSpec::of_stock(&solid, &bar, &verts, None).unwrap().wall, 0.0);
+
+        // Refused: thinner than the part, for a solid part, thicker than the radius.
+        for (wall, inner) in [(2.5, 23.0), (4.0, 0.0), (26.0, 23.0), (-1.0, 23.0), (f64::NAN, 23.0)] {
+            assert!(StockSpec { wall, ..spec.clone() }.hollow(solid.clone(), inner).is_err(), "{wall} {inner}");
+        }
+        let mut old = serde_json::to_value(&tube.shape).unwrap();
+        old["cylinder"].as_object_mut().unwrap().remove("bore");
+        assert!(matches!(serde_json::from_value(old).unwrap(), StockShape::Cylinder { bore, .. } if bore == 0.0));
+    }
+
+    /// How near a part comes to the axis: a facet of a bore counts at its
+    /// corners, a web or an end face across the bore does not get past.
+    #[test]
+    fn what_stands_in_the_bore_is_seen() {
+        let at = |deg: f64, r: f64, x: f64| dvec3(x, r * deg.to_radians().cos(), r * deg.to_radians().sin());
+        let near = |t| crate::cam::stock::inner_reach(DVec3::ZERO, DVec3::X, t);
+        assert!((near([at(0.0, 20.0, 0.0), at(10.0, 20.0, 0.0), at(0.0, 20.0, 30.0)]) - 20.0).abs() < 1e-9);
+        // A flat web 12 mm beside the middle.
+        let a = 12f64.hypot(16.0);
+        let deg = (16.0f64 / 12.0).atan().to_degrees();
+        assert!((near([at(-deg, a, 0.0), at(deg, a, 0.0), at(deg, a, 5.0)]) - 12.0).abs() < 1e-9);
+        // An end face over the middle.
+        assert_eq!(near([at(0.0, 20.0, 0.0), at(120.0, 20.0, 0.0), at(240.0, 20.0, 0.0)]), 0.0);
+        assert_eq!(near([DVec3::NAN; 3]), 0.0);
     }
 }

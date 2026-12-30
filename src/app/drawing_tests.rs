@@ -661,6 +661,74 @@ fn wound_round_a_tube(sample: &str, cmd: &str, kind: crate::cam::OperationKind, 
     wound_round(sample, cmd, kind, lines, false);
 }
 
+/// A tube as stock: only a wall that holds the part, told again when the
+/// stock is edited, and an engraving deeper than the wall is warned of.
+#[test]
+fn a_tube_is_made_of_a_tube_and_a_deep_engraving_is_warned_of() {
+    use crate::cad::shapes::ShapeKind;
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    let dir = tempfile::tempdir().unwrap();
+    let make = |kind| shapes::make(&ShapeSpec { kind, diameter: 50.0, tube_wall: 5.0, length: 150.0, ..Default::default() }, dir.path()).unwrap();
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/vorlagen/schild.svg");
+    let round = |wall: f64| StockSpec { form: StockForm::Round, radial: 1.0, wall, ..Default::default() };
+    let mut s = AppState::new();
+    s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis { name: RotaryAxisName::A, axis_machine: DVec3::X, limits_deg: None, center_wcs: None, reversed: false, chuck: Some(chuck) });
+    s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+    s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+
+    // A solid shaft needs a solid bar.
+    import(&mut s, &make(ShapeKind::Shaft), None);
+    assert_eq!(commands::create_stock(&mut s, round(6.0)).unwrap_err(), t!("stock_spec.wall_part_solid"));
+    import(&mut s, &make(ShapeKind::Tube), None);
+    assert_eq!(commands::create_stock(&mut s, round(5.5)).unwrap_err(), t!("stock_spec.wall_too_thin", need = "6.00"));
+    let part = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+    // The dialog offers the thinnest wall and shows the tube.
+    s.stock_spec = round(6.0);
+    let dlg = crate::ui::stock_dialog::StockDialog::open(&s, part);
+    assert!((dlg.inner[0] - 20.0).abs() < 1e-3 && dlg.inner[1] < 0.05 && dlg.inner[2] < 0.05, "{:?}", dlg.inner);
+    s.stock_dialog = Some(dlg.clone());
+    let ctx = eframe::egui::Context::default();
+    let mut seen = String::new();
+    for _ in 0..3 {
+        let out = ctx.run(Default::default(), |ctx| crate::ui::stock_dialog::show(ctx, &mut s));
+        seen = out.shapes.iter().filter_map(|c| if let eframe::egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("\n");
+    }
+    assert!(seen.contains(t!("stock_dialog.wall_fit", need = "6.00").as_str()), "{seen}");
+    assert!(seen.contains(t!("stock_dialog.result_tube", d = "52.00", len = "152.00", wall = "6.00", inner = "40.00").as_str()), "{seen}");
+    s.stock_dialog = None;
+    crate::ui::stock_dialog::accept(&mut s, &dlg).unwrap();
+    assert!((s.cam.stock.as_ref().unwrap().bore() - 20.0).abs() < 1e-3);
+    assert_eq!(s.stock_spec.wall, 0.0, "the next part starts solid");
+    let again = s.cam.spec_of_stock(&s.scene, part, None).unwrap();
+    assert!((again.wall - 6.0).abs() < 1e-3, "{again:?}");
+
+    for (depth, through) in [(3.0, false), (5.5, true)] {
+        import(&mut s, &make(ShapeKind::Tube), None);
+        // The stock as big as the tube: 5 mm of wall under the engraving.
+        commands::create_stock(&mut s, StockSpec { radial: 0.0, ..round(5.0) }).unwrap();
+        s.open_drawing(&sample, DrawingUse::Engrave).unwrap();
+        let mut d = s.template_dialog.take().unwrap();
+        d.place.width = 60.0;
+        s.engrave_drawing(&d.name, &d.template, &d.place, depth, true, d.mantle()).unwrap();
+        let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+        assert!(s.request_mount(change, mount, |_| true));
+        let (path, pose, _) = s.pending_reimport.take().unwrap();
+        import(&mut s, &path, Some(pose));
+        assert!((s.cam.stock.as_ref().unwrap().bore() - 20.0).abs() < 1e-3, "clamped, the stock stays a tube: {}", s.status);
+        let fid = s.cam_engine.features.iter().find(|f| crate::cam::engrave_template::is_template(f) && (f.dimensions.depth - depth).abs() < 1e-6).unwrap().id;
+        s.cam_engine.select_feature_only(fid);
+        run(&mut s, "strat.engrave");
+        run(&mut s, "plan.toolpaths");
+        let o = s.cam_engine.operations.iter().find(|o| o.feature_id == fid).unwrap_or_else(|| panic!("{depth}: {}", s.status)).clone();
+        assert!(o.toolpath_id.is_some(), "{depth}: {:?} {}", o.strategy_notes, s.status);
+        let want = t!("wrap.engrave_through", depth = format!("{depth:.2}"), wall = "5.00");
+        assert_eq!(o.strategy_notes.iter().any(|n| n.contains(want.as_str())), through, "{depth}: {:?}", o.strategy_notes);
+    }
+}
+
 /// 2026-12-29: drawn wider until its ends meet, a drawing goes round exactly
 /// once (it jumped back) and is cut all round.
 #[test]

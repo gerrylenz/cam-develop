@@ -72,7 +72,7 @@ pub struct CamOverlayOpts<'a> {
     /// Round stock (centre of the underside, radius, height): drawn as a
     /// cylinder instead of its envelope box.
     /// Round stock: base point, radius, length, axis.
-    pub stock_cylinder: Option<(DVec3, f64, f64, DVec3)>,
+    pub stock_cylinder: Option<RoundOutline>,
     /// Vorbereiten: Rohteil nodes that set the WCS on click.
     pub wcs_nodes: &'a [DVec3],
     /// Copies of the part on the plasma sheet: right click finds them.
@@ -155,14 +155,14 @@ pub fn draw(
     if opts.show_stock && !opts.toolpaths_in_gpu {
         for b in opts.stock_blocks {
             match round_of(&b.stock) {
-                Some((base, r, h, axis)) => draw_stock_cylinder(&painter, rect, vp, base, r, h, axis),
+                Some(round) => draw_stock_cylinder(&painter, rect, vp, round),
                 None => draw_stock_aabb(&painter, rect, vp, &b.stock.aabb),
             }
         }
         if !opts.stock_blocks.is_empty() {
             // Drawn above.
-        } else if let Some((base, r, h, axis)) = opts.stock_cylinder {
-            draw_stock_cylinder(&painter, rect, vp, base, r, h, axis);
+        } else if let Some(round) = opts.stock_cylinder {
+            draw_stock_cylinder(&painter, rect, vp, round);
         } else if let Some(bb) = opts.stock_aabb {
             draw_stock_aabb(&painter, rect, vp, &bb);
         }
@@ -1493,27 +1493,33 @@ pub fn template_lines_gpu(lines: &[Vec<(DVec3, DVec3)>; 2]) -> [(u64, Vec<crate:
     ]
 }
 
-/// Base point, radius, length and axis of a round stock.
-pub fn round_of(s: &crate::cam::stock::StockBox) -> Option<(DVec3, f64, f64, DVec3)> {
+/// Base point, radius, length, axis and bore (radius) of a round stock.
+pub type RoundOutline = (DVec3, f64, f64, DVec3, f64);
+
+pub fn round_of(s: &crate::cam::stock::StockBox) -> Option<RoundOutline> {
     match s.shape {
-        crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis } => Some((center - axis * half_len, radius, 2.0 * half_len, axis)),
+        crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis, bore } => Some((center - axis * half_len, radius, 2.0 * half_len, axis, bore)),
         _ => None,
     }
 }
 
-fn outline_segments(round: Option<(DVec3, f64, f64, DVec3)>, bb: Option<Aabb>) -> Option<Vec<(DVec3, DVec3)>> {
-    Some(if let Some((base, r, h, axis)) = round {
+fn outline_segments(round: Option<RoundOutline>, bb: Option<Aabb>) -> Option<Vec<(DVec3, DVec3)>> {
+    Some(if let Some((base, r, h, axis, bore)) = round {
         let n = 64;
         let (e1, e2) = crate::cam::stock::cylinder_basis(axis);
-        let at = |k: usize, z: f64| {
+        let ring = |r: f64, k: usize, z: f64| {
             let a = 2.0 * std::f64::consts::PI * k as f64 / n as f64;
             base + e1 * (r * a.cos()) + e2 * (r * a.sin()) + axis * z
         };
+        let at = |k: usize, z: f64| ring(r, k, z);
+        // A tube: its bore as a ring at each end.
+        let inner = (0..n).filter(|_| bore > 0.0).flat_map(|k| [0.0, h].map(|z| (ring(bore, k, z), ring(bore, k + 1, z))));
         (0..n)
             .flat_map(|k| {
                 let side = (k % 8 == 0).then(|| (at(k, 0.0), at(k, h)));
                 [Some((at(k, 0.0), at(k + 1, 0.0))), Some((at(k, h), at(k + 1, h))), side].into_iter().flatten()
             })
+            .chain(inner)
             .collect()
     } else {
         envelope_edges(&bb?).to_vec()
@@ -1639,7 +1645,7 @@ fn stock_edge(painter: &egui::Painter, rect: egui::Rect, vp: DMat4, a: DVec3, b:
     }
 }
 
-fn draw_stock_cylinder(painter: &egui::Painter, rect: egui::Rect, vp: DMat4, base: DVec3, r: f64, h: f64, axis: DVec3) {
+fn draw_stock_cylinder(painter: &egui::Painter, rect: egui::Rect, vp: DMat4, (base, r, h, axis, bore): RoundOutline) {
     let n = 64;
     let (e1, e2) = crate::cam::stock::cylinder_basis(axis);
     let at = |k: usize, z: f64| {
@@ -1656,6 +1662,13 @@ fn draw_stock_cylinder(painter: &egui::Painter, rect: egui::Rect, vp: DMat4, bas
         stock_edge(painter, rect, vp, at(k, h), at(k + 1, h), side[k] || top);
         if k % 8 == 0 {
             stock_edge(painter, rect, vp, at(k, 0.0), at(k, h), side[k] && side[(k + n - 1) % n]);
+        }
+        if bore > 0.0 {
+            let q = bore / r;
+            for (z, seen) in [(0.0, bottom), (h, top)] {
+                let c = base + axis * z;
+                stock_edge(painter, rect, vp, c.lerp(at(k, z), q), c.lerp(at(k + 1, z), q), seen);
+            }
         }
     }
 }

@@ -376,13 +376,13 @@ impl CamSession {
         let step = cell + DVec3::splat(TOL_MM);
         let holds = |p: DVec3| {
             p.is_finite()
-                && (-1..=1).any(|i| (-1..=1).any(|j| (-1..=1).any(|k| stock.contains_world(p + step * DVec3::new(i as f64, j as f64, k as f64)))))
+                && (-1..=1).any(|i| (-1..=1).any(|j| (-1..=1).any(|k| stock.encloses(p + step * DVec3::new(i as f64, j as f64, k as f64)))))
         };
         let v = |i: u32| m.vertices.get(i as usize).map_or(DVec3::NAN, |v| w.transform_point3(*v));
         m.indices.len() >= 3
             && m.indices.chunks_exact(3).all(|t| {
                 let [a, b, c] = [v(t[0]), v(t[1]), v(t[2])];
-                holds(a) && holds(b) && holds(c) && holds((a + b + c) / 3.0)
+                holds(a) && holds(b) && holds(c) && holds((a + b + c) / 3.0) && stock.bore_clear_of([a, b, c], TOL_MM)
             })
     }
 

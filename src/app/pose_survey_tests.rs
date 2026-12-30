@@ -5223,6 +5223,39 @@ fn shaped_ends_are_milled(cases: &[(&str, Option<(f64, f64)>, Option<f64>)]) {
     }
 }
 
+/// Out of a tube instead of a solid bar: planned, checked and exported the
+/// same, and nothing is left in the bore.
+#[test]
+fn a_shaped_tube_end_is_milled_out_of_a_tube() {
+    for name in ["rund_45", "rund_45x2"] {
+        let step = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("testdata/stl/{name}.step"));
+        let mut s = tube_clamped_for_milling(&step, None, Some(0.0));
+        let m = s.cam.rotary_mount.unwrap();
+        let inner = s.cam.inner_radius(&s.scene, &s.scene.stock_source_ids(), m.jaw_end(), m.axis);
+        let outer = 0.5 * s.cam.stock.as_ref().unwrap().size().z;
+        assert!(inner > 0.8 * outer && inner < outer, "{name}: {inner} of {outer}");
+        s.cam.stock = s.cam.stock.take().map(|b| b.with_bore(inner));
+        run_commands(&mut s, &["plan.auto", "plan.toolpaths"]);
+        let o = s.cam_engine.operations.iter().find(|o| o.kind == crate::cam::OperationKind::TubeEnd).unwrap_or_else(|| panic!("{name}: {}", s.status)).clone();
+        let id = o.toolpath_id.unwrap_or_else(|| panic!("{name}: {:?}", o.strategy_notes));
+        s.select_toolpath_gui(id);
+        let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+        assert!(report.hits.is_empty(), "{name}: {} {:?}", report.summary(), report.hits);
+        s.cam.playback.progress = 1.0;
+        let _ = s.cam.sync_heightfield(&mut s.scene);
+        let stock = s.cam.stock.clone().unwrap();
+        let rest = s.cam.rest3d.as_ref().expect("rest volume");
+        let left = rest.dexel_volume_mm3();
+        assert!(left > 0.0 && left < stock.volume(), "{name}: {left} of {}", stock.volume());
+        for k in 0..=20 {
+            let p = stock.aabb.center() + m.axis * (k as f64 / 20.0 - 0.5) * stock.size().dot(m.axis.abs());
+            assert!(!rest.contains_world(p), "{name}: a core at {p}");
+        }
+        assert!(s.cam.radial_rest().is_some(), "{name}: shown all round");
+        assert!(export_program(&mut s).is_some(), "{name}: export refused: {}", s.status);
+    }
+}
+
 /// A straight end is cut only by the tile, with the tool the user picks as
 /// with any other; without raw tube beyond it, on a solid bar or on a part
 /// that is not clamped the tile says why there is nothing to do.

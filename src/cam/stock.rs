@@ -88,13 +88,17 @@ pub enum StockShape {
     },
     /// Round blank: axis through `center` along `axis` (world X, Y or Z;
     /// older files: Z), `radius`, `half_len` either side of `center` along
-    /// it. The envelope AABB is its exact bounding box.
+    /// it. The envelope AABB is its exact bounding box. A tube has a `bore`
+    /// (radius; 0: solid, as in older files): there is no material in it, yet
+    /// all that asks how far the stock reaches keeps to the outside.
     Cylinder {
         center: DVec3,
         radius: f64,
         half_len: f64,
         #[serde(default = "cylinder_axis_default")]
         axis: DVec3,
+        #[serde(default)]
+        bore: f64,
     },
     /// Vertical material columns, row-major `ix + iy*nx`, each column the
     /// sorted material intervals `[z_lo, z_hi]` on the vertical through its
@@ -240,7 +244,7 @@ impl StockBox {
             StockShape::OrientedBox { center, x, y, z, half_extents: h } => {
                 center.dot(n) + h.x.abs() * x.dot(n).abs() + h.y.abs() * y.dot(n).abs() + h.z.abs() * z.dot(n).abs()
             }
-            StockShape::Cylinder { center, radius, half_len, axis } => {
+            StockShape::Cylinder { center, radius, half_len, axis, .. } => {
                 let a = if axis.length_squared() < 1e-12 { DVec3::Z } else { axis.normalize() };
                 let along = a.dot(n);
                 center.dot(n) + half_len * along.abs() + radius * (1.0 - along * along).max(0.0).sqrt()
@@ -282,6 +286,7 @@ impl StockBox {
                 radius: r,
                 half_len: 0.5 * h,
                 axis: DVec3::Z,
+                bore: 0.0,
             },
         }
     }
@@ -598,7 +603,7 @@ impl StockBox {
             aabb: Aabb { min: center - ext, max: center + ext },
             margin: 0.0,
             bottom_flush: false,
-            shape: StockShape::Cylinder { center, radius: r, half_len: half, axis: a },
+            shape: StockShape::Cylinder { center, radius: r, half_len: half, axis: a, bore: 0.0 },
         }
     }
 
@@ -880,8 +885,8 @@ impl StockBox {
             StockShape::OrientedBox { half_extents, .. } => {
                 8.0 * half_extents.x * half_extents.y * half_extents.z
             }
-            StockShape::Cylinder { radius, half_len, .. } => {
-                std::f64::consts::PI * radius * radius * 2.0 * half_len
+            StockShape::Cylinder { radius, half_len, bore, .. } => {
+                std::f64::consts::PI * (radius * radius - bore * bore) * 2.0 * half_len
             }
             StockShape::Occupancy {
                 bounds,
@@ -922,10 +927,11 @@ impl StockBox {
                     && ly <= half_extents.y + 1e-9
                     && lz <= half_extents.z + 1e-9
             }
-            StockShape::Cylinder { center, radius, half_len, axis } => {
+            StockShape::Cylinder { center, radius, half_len, axis, bore } => {
                 let d = p - *center;
                 let along = d.dot(*axis);
-                along.abs() <= half_len + 1e-9 && d.length_squared() - along * along <= (radius + 1e-9) * (radius + 1e-9)
+                let r2 = d.length_squared() - along * along;
+                along.abs() <= half_len + 1e-9 && r2 <= (radius + 1e-9) * (radius + 1e-9) && (*bore <= 0.0 || r2 >= (bore - 1e-9).max(0.0).powi(2))
             }
             StockShape::Occupancy {
                 bounds,
@@ -974,7 +980,7 @@ impl StockBox {
                 z,
                 half_extents,
             } => obb_corners(*center, *x, *y, *z, *half_extents).to_vec(),
-            StockShape::Cylinder { center, radius, half_len, axis } => {
+            StockShape::Cylinder { center, radius, half_len, axis, .. } => {
                 // Circumscribed 32-gon at both ends: its hull holds the solid.
                 let n = 32;
                 let rr = radius / (std::f64::consts::PI / n as f64).cos();
@@ -1057,8 +1063,9 @@ impl StockBox {
                 };
                 ray_aabb_interval(o_l, d_l, &local_bb)
             }
-            StockShape::Cylinder { center, radius, half_len, axis } => {
-                // In the cylinder's own frame (its axis as local Z).
+            StockShape::Cylinder { center, radius, half_len, axis, .. } => {
+                // In the cylinder's own frame (its axis as local Z). A bore
+                // counts as material here: from the first to the last.
                 let (e1, e2) = cylinder_basis(*axis);
                 let to = |v: DVec3| DVec3::new(v.dot(e1), v.dot(e2), v.dot(*axis));
                 ray_cylinder_interval(to(origin - *center), to(dir), *radius, *half_len)
@@ -1080,6 +1087,63 @@ impl StockBox {
                 Some((t0.min(t1), t0.max(t1)))
             }
         }
+    }
+
+    /// The bore of a tube (radius; 0: solid or no round stock).
+    pub fn bore(&self) -> f64 {
+        match self.shape {
+            StockShape::Cylinder { bore, .. } => bore,
+            _ => 0.0,
+        }
+    }
+
+    /// The round stock as a tube with this bore (radius).
+    pub fn with_bore(mut self, r: f64) -> Self {
+        if let StockShape::Cylinder { bore, .. } = &mut self.shape {
+            *bore = r.max(0.0);
+        }
+        self
+    }
+
+    /// Inside the stock, a tube's bore counted as material: where a rapid
+    /// has no business.
+    pub fn encloses(&self, p: DVec3) -> bool {
+        match &self.shape {
+            StockShape::Cylinder { bore, .. } if *bore > 0.0 => self.clone().with_bore(0.0).contains_world(p),
+            StockShape::Blocks(b) => b.iter().any(|b| b.stock.encloses(p)),
+            _ => self.contains_world(p),
+        }
+    }
+
+    /// The triangle of a part's surface keeps out of the bore of the tube it
+    /// lies in (`tol` [mm]).
+    pub fn bore_clear_of(&self, t: [DVec3; 3], tol: f64) -> bool {
+        match &self.shape {
+            StockShape::Cylinder { center, axis, bore, .. } => *bore <= 0.0 || inner_reach(*center, *axis, t) >= bore - tol,
+            StockShape::Blocks(b) => b.iter().filter(|b| b.stock.bore() > 0.0 && b.stock.encloses((t[0] + t[1] + t[2]) / 3.0)).all(|b| b.stock.bore_clear_of(t, tol)),
+            _ => true,
+        }
+    }
+
+    /// The material on the ray `origin + t * dir`: one interval, two through
+    /// a tube's bore ([`Self::ray_solid_interval`] spans both).
+    pub fn ray_material(&self, origin: DVec3, dir: DVec3) -> Vec<(f64, f64)> {
+        if let StockShape::Blocks(b) = &self.shape {
+            if b.iter().any(|b| b.stock.bore() > 0.0) {
+                let mut all: Vec<_> = b.iter().flat_map(|b| b.stock.ray_material(origin, dir)).collect();
+                all.sort_by(|a, b| a.0.total_cmp(&b.0));
+                return all;
+            }
+        }
+        let Some((t0, t1)) = self.ray_solid_interval(origin, dir) else { return Vec::new() };
+        let StockShape::Cylinder { center, half_len, axis, bore, .. } = &self.shape else { return vec![(t0, t1)] };
+        if *bore <= 0.0 {
+            return vec![(t0, t1)];
+        }
+        let (e1, e2) = cylinder_basis(*axis);
+        let to = |v: DVec3| DVec3::new(v.dot(e1), v.dot(e2), v.dot(*axis));
+        let Some((b0, b1)) = ray_cylinder_interval(to(origin - *center), to(dir), *bore, *half_len) else { return vec![(t0, t1)] };
+        [(t0, b0), (b1, t1)].into_iter().filter(|(a, b)| b - a > 1e-9).collect()
     }
 
     /// Sample column along `dir` between `t_lo`..`t_hi` using `contains_world`.
@@ -1111,6 +1175,36 @@ impl StockBox {
         } else {
             None
         }
+    }
+}
+
+/// How near the triangle `t` of a part's surface comes to the line through
+/// `center` along `axis`. A facet of a bore dips below the round it stands
+/// for: up to [`FACET_DIP_MM`] it counts at its corners.
+pub fn inner_reach(center: DVec3, axis: DVec3, t: [DVec3; 3]) -> f64 {
+    const FACET_DIP_MM: f64 = 0.3;
+    let (e1, e2) = cylinder_basis(axis);
+    let q = t.map(|p| glam::DVec2::new((p - center).dot(e1), (p - center).dot(e2)));
+    let corners = q.iter().map(|p| p.length()).fold(f64::INFINITY, f64::min);
+    let edges = [(q[0], q[1]), (q[1], q[2]), (q[2], q[0])];
+    let near = edges
+        .iter()
+        .map(|(a, b)| {
+            let d = *b - *a;
+            let s = if d.length_squared() > 1e-24 { (-a.dot(d) / d.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+            (*a + d * s).length()
+        })
+        .fold(corners, f64::min);
+    let turns = edges.map(|(a, b)| a.perp_dot(b));
+    let flat = (q[1] - q[0]).perp_dot(q[2] - q[0]).abs() < 1e-12;
+    let near = if !flat && (turns.iter().all(|v| *v >= 0.0) || turns.iter().all(|v| *v <= 0.0)) { 0.0 } else { near };
+    // (NaN: nobody can tell, as if it reached the middle.)
+    if !near.is_finite() {
+        0.0
+    } else if near >= corners - FACET_DIP_MM {
+        corners
+    } else {
+        near
     }
 }
 

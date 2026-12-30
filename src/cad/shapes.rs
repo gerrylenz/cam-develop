@@ -135,6 +135,8 @@ impl ShapeSpec {
             form: if self.kind.round() { StockForm::Round } else { StockForm::Rect },
             sizing: StockSizing::PartOnly,
             round_axis,
+            // A tube is made of a tube.
+            wall: if self.kind == ShapeKind::Tube { self.tube_wall } else { 0.0 },
             ..StockSpec::default()
         }
     }

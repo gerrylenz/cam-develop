@@ -713,10 +713,10 @@ impl RestVolume3D {
                 let x = bounds.min.x + (fx as f64 + 0.5) * cx_s / k as f64;
                 let y = bounds.min.y + (fy as f64 + 0.5) * cy_s / k as f64;
                 let mut col = Vec::new();
-                if let Some((t0, t1)) = stock.ray_solid_interval(dvec3(x, y, 0.0), DVec3::Z) {
+                for (t0, t1) in stock.ray_material(dvec3(x, y, 0.0), DVec3::Z) {
                     let (z0, z1) = (t0.max(bounds.min.z), t1.min(bounds.max.z));
                     if z0 <= z1 {
-                        col.push([z0, z1]);
+                        add(&mut col, z0, z1);
                     }
                 }
                 // Centre ray: keep every virgin authority cell centre inside.

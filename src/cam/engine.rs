@@ -2356,9 +2356,14 @@ impl CamEngine {
             crate::cam::stock::StockShape::Cylinder { axis: sa, center, .. } if sa.cross(dir).length() < 1e-6 && dist(*center) < 1e-6 => None,
             _ => crate::cam::wrap::MaterialMap::for_feature(&geom, &axis, 30.0, |o, d| s.ray_solid_interval(o, d).map(|(_, t1)| t1)),
         });
+        // A tube about the axis: below this radius there is nothing to cut.
+        let bore = stock.map_or(0.0, |s| match s.shape {
+            crate::cam::stock::StockShape::Cylinder { center, axis: sa, bore, .. } if sa.cross(dir).length() < 1e-6 && dist(center) < 1e-3 => bore,
+            _ => 0.0,
+        });
         let cleared = self.mantle_cut_before(feature);
         let stock_span = geom.mantle.and(stock).map(|s| stock_along(s, &axis));
-        Ok(crate::cam::wrap::WrapJob { geom, axis, stock_radius, limits_deg, material, stock_span, cleared, turned: None, room: None })
+        Ok(crate::cam::wrap::WrapJob { geom, axis, stock_radius, limits_deg, material, stock_span, cleared, turned: None, room: None, bore })
     }
 
     /// The tightest mantle an operation before the one on `feature` cuts over
@@ -3016,7 +3021,7 @@ pub(crate) fn stock_outline_on_face_plane(
     }
     let mut pts: Vec<DVec3> = Vec::new();
     match &stock.shape {
-        crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis } => {
+        crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis, .. } => {
             const SEG: usize = 72;
             let (e1, e2) = crate::cam::stock::cylinder_basis(*axis);
             for z in [-half_len, *half_len] {

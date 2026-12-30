@@ -1444,7 +1444,9 @@ jeden Strich einmal in der Mitte ab, breite Stellen räumt es nicht aus.
 1. Spanne das Rohr unter VORBEREITEN mit **4. Achse**. Das Ende, das du fräsen
    willst, zeigt vom Futter weg.
 2. Stell das Rohteil auf **rund**, mit dem Durchmesser des Rohrs, und auf der
-   freien Seite länger als das Teil, zum Beispiel um 30 mm.
+   freien Seite länger als das Teil, zum Beispiel um 30 mm. Trage bei
+   **Wandstärke** die Wand des Rohrs ein. Der Knopf **übernehmen** setzt die
+   dünnste Wand, in die das Teil noch passt.
 3. Ein schräges oder geformtes Ende plant **Auto-Plan** von selbst. Für ein
    gerades Ende klicke auf PLANEN → 4. Achse → **Rohrende**.
 4. Lies die Hinweise an der Operation. Dort steht, wie viel am Rand stehen
@@ -1452,8 +1454,13 @@ jeden Strich einmal in der Mitte ab, breite Stellen räumt es nicht aus.
 5. Das Reststück fällt am Schluss ab. Stütze es. Eine dünne Wand schwingt und
    kann einreißen; ein Stopfen im Rohr hilft.
 
-Das Programm rechnet ein rundes Rohteil als volle Stange. In der Simulation
-bleibt deshalb innen ein Kern stehen, den es bei einem Rohr nicht gibt.
+Mit Wandstärke 0 rechnet das Programm das Rohteil als volle Stange. In der
+Simulation bleibt dann innen ein Kern stehen, den es bei einem Rohr nicht gibt.
+
+Die Wandstärke gilt für jedes runde Rohteil. Ist eine Gravur um ein solches
+Rohr tiefer als die Wand, steht das als Hinweis an der Operation. Für die
+Eilgänge gilt das Rohr weiter als voll: Durch die Bohrung fährt das Werkzeug
+nicht im Eilgang.
 
 **Eine Zeichnung um ein Rohr oder eine Welle wickeln:**
 

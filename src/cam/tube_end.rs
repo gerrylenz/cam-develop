@@ -339,7 +339,7 @@ mod tests {
             stock_span: None,
             cleared: None,
             turned: None,
-            room: None,
+            room: None, bore: 0.0,
         }
     }
 

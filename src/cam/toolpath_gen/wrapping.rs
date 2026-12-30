@@ -188,7 +188,15 @@ fn wrapped_vcarving(
     }
     tp.notes.extend(narrow);
     tp.notes.push(t!("wrap.vcarve_note", d = format!("{:.1}", 2.0 * w.geom.outer_radius), depth = format!("{deepest:.2}")));
+    tp.notes.extend(through_wall(w, deepest));
     Ok(tp)
+}
+
+/// A warning when an engraving `depth` deep goes through the wall of the tube
+/// the stock is.
+fn through_wall(w: &crate::cam::wrap::WrapJob, depth: f64) -> Option<String> {
+    let wall = w.geom.outer_radius - w.bore;
+    (w.bore > 0.0 && depth > wall - 1e-3).then(|| t!("wrap.engrave_through", depth = format!("{depth:.2}"), wall = format!("{:.2}", wall.max(0.0))))
 }
 
 /// The cone a pointed tool is planned with in a groove of `w`: its own, in a
@@ -241,6 +249,7 @@ fn wrapped_engraving(
     };
     let mut tp = finish(job, id, w, pts)?;
     tp.notes.push(t!("wrap.engrave_note", d = format!("{:.1}", 2.0 * g.outer_radius), depth = format!("{deepest:.2}")));
+    tp.notes.extend(through_wall(w, deepest));
     // One groove clears nothing beside it.
     let over = cut.top_radius - g.outer_radius;
     if over > 0.05 {

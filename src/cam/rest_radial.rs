@@ -80,6 +80,8 @@ pub struct RadialRest {
     rho: Vec<f32>,
     /// Largest radius of the stock.
     top: f64,
+    /// Bore of a tube about the axis (0: solid): no material below it.
+    bore: f64,
 }
 
 /// The finished part on the same rays: its radius (0 = none) and how square
@@ -132,7 +134,14 @@ impl RadialRest {
             let (u, _, r) = axis.cylindrical(c);
             (u0, u1, reach) = (u0.min(u), u1.max(u), reach.max(r));
         }
-        if u1 - u0 < 1e-3 || reach < 1e-3 || !stock.contains_world(axis.point_at(0.5 * (u0 + u1), 0.0, 0.0)) {
+        // A tube: only one about this axis can be seen from it.
+        let bore = stock.bore();
+        if let crate::cam::stock::StockShape::Cylinder { center, axis: a, .. } = stock.shape {
+            if bore > 0.0 && (a.cross(axis.dir).length() > 1e-6 || axis.cylindrical(center).2 > 1e-3) {
+                return None;
+            }
+        }
+        if u1 - u0 < 1e-3 || reach < 1e-3 || !stock.encloses(axis.point_at(0.5 * (u0 + u1), 0.0, 0.0)) {
             return None;
         }
         let exit = |u: f64, phi: f64| stock.ray_solid_interval(axis.point_at(u, phi, 0.0), axis.radial(phi)).map_or(0.0, |iv| iv.1.max(0.0));
@@ -153,7 +162,7 @@ impl RadialRest {
             }
         });
         let top = rho.iter().copied().fold(0.0f32, f32::max) as f64;
-        Some(Self { grid, rho, top })
+        Some(Self { grid, rho, top, bore })
     }
 
     /// Cuts the stretch `from`…`to` (progress by length) of `path`; the
@@ -307,7 +316,7 @@ impl RadialRest {
     /// Material as volume [mm³].
     #[cfg(test)]
     pub fn volume(&self) -> f64 {
-        self.rho.iter().map(|r| 0.5 * (*r as f64).powi(2)).sum::<f64>() * self.grid.dphi() * self.grid.du
+        self.rho.iter().map(|r| 0.5 * ((*r as f64).powi(2) - self.bore * self.bore).max(0.0)).sum::<f64>() * self.grid.dphi() * self.grid.du
     }
 
     /// The mantle between `along.0` and `along.1` (along the axis) against
@@ -323,7 +332,7 @@ impl RadialRest {
                     continue;
                 }
                 let at = g.axis.point + g.axis.dir * g.u_at(i) + g.axis.radial(g.phi_at(j)) * want;
-                out.push(crate::cam::surface_measure::Sample { over: (self.rho[k] as f64 - want) * level, area: want * g.dphi() * g.du / level, at });
+                out.push(crate::cam::surface_measure::Sample { over: (self.material(k) - want) * level, area: want * g.dphi() * g.du / level, at });
             }
         }
         out
@@ -333,9 +342,19 @@ impl RadialRest {
     /// surface, like [`crate::cam::rest_dexel_mesh::ray_classes`].
     fn class(&self, part: Option<&RadialPart>, k: usize, tol: f64) -> u8 {
         let Some(p) = part else { return class::UNKNOWN };
-        let (rest, want) = (self.rho[k] as f64, p.rho[k] as f64);
+        let (rest, want) = (self.material(k), p.rho[k] as f64);
         let d = (rest - want) * if want > 0.0 { p.slope[k] as f64 } else { 1.0 };
         if d < -tol { class::GOUGE } else { excess_class(d.max(0.0), tol) }
+    }
+
+    /// Cut down into the bore of a tube: no material on that ray.
+    fn open(&self, k: usize) -> bool {
+        self.bore > 0.0 && self.rho[k] as f64 <= self.bore + 1e-6
+    }
+
+    /// Radius of the material on a ray (0: none).
+    fn material(&self, k: usize) -> f64 {
+        if self.open(k) { 0.0 } else { self.rho[k] as f64 }
     }
 
     /// Mesh of patch `n`; colours per vertex when compared with `part`.
@@ -361,7 +380,7 @@ impl RadialRest {
                 let (i, j) = (row(a), (j0 + b) % g.nphi);
                 let u = g.u0 + ((i0 + a as i64) as f64 + 0.5).clamp(0.0, g.nu as f64) * g.du;
                 let phi = g.phi_at(j);
-                let rho = self.rho[i * g.nphi + j] as f64;
+                let rho = (self.rho[i * g.nphi + j] as f64).max(self.bore);
                 let (im, ip) = (i.saturating_sub(1), (i + 1).min(g.nu - 1));
                 let slope_u = (self.rho[ip * g.nphi + j] - self.rho[im * g.nphi + j]) as f64 / ((ip - im).max(1) as f64 * g.du);
                 let (jm, jp) = ((j + g.nphi - 1) % g.nphi, (j + 1) % g.nphi);
@@ -376,6 +395,8 @@ impl RadialRest {
             }
             made[v]
         };
+        // Between rays that all end in a tube's bore there is nothing.
+        let gap = |a: usize, b: usize| [(a, b), (a + 1, b), (a + 1, b + 1), (a, b + 1)].iter().all(|(a, b)| self.open(cell(*a, *b)));
         let mut indices = Vec::new();
         // Counter-clockwise from outside: round the axis first, then along it.
         let mut face = |a: usize, b: usize, h: usize, w: usize| {
@@ -387,6 +408,9 @@ impl RadialRest {
                 let (h, w) = (TILE.min(rows - 1 - ta), TILE.min(cols - 1 - tb));
                 let (r0, c0) = (self.rho[cell(ta, tb)], classes[ta * cols + tb]);
                 let even = (0..=h).all(|a| (0..=w).all(|b| (self.rho[cell(ta + a, tb + b)] - r0).abs() <= EVEN_MM && classes[(ta + a) * cols + tb + b] == c0));
+                if even && self.open(cell(ta, tb)) {
+                    continue;
+                }
                 if even {
                     // Round it at most half a tile a face (stays round).
                     let half = w.div_ceil(2);
@@ -397,13 +421,48 @@ impl RadialRest {
                 } else {
                     for a in 0..h {
                         for b in 0..w {
-                            face(ta + a, tb + b, 1, 1);
+                            if !gap(ta + a, tb + b) {
+                                face(ta + a, tb + b, 1, 1);
+                            }
                         }
                     }
                 }
             }
         }
         mesh.indices = indices;
+        if self.bore > 0.0 {
+            // The wall from inside, open where the tool came through.
+            let grey = class_color(excess_class(0.0, tol));
+            let mut quad = |a: usize, b: usize, h: usize, w: usize| {
+                let base = mesh.vertices.len() as u32;
+                for (a, b) in [(a, b), (a + h, b), (a + h, b + w), (a, b + w)] {
+                    let u = g.u0 + ((i0 + a as i64) as f64 + 0.5).clamp(0.0, g.nu as f64) * g.du;
+                    let phi = g.phi_at((j0 + b) % g.nphi);
+                    mesh.vertices.push(g.axis.point_at(u, phi, self.bore));
+                    mesh.normals.push(-g.axis.radial(phi));
+                    if part.is_some() {
+                        colors.push(grey);
+                    }
+                }
+                mesh.indices.extend_from_slice(&[base, base + 2, base + 3, base, base + 1, base + 2]);
+            };
+            for ta in (0..rows - 1).step_by(TILE) {
+                for tb in (0..cols - 1).step_by(TILE) {
+                    let (h, w) = (TILE.min(rows - 1 - ta), TILE.min(cols - 1 - tb));
+                    if (0..=h).all(|a| (0..=w).all(|b| !self.open(cell(ta + a, tb + b)))) {
+                        let half = w.div_ceil(2);
+                        quad(ta, tb, h, half);
+                        if w > half {
+                            quad(ta, tb + half, h, w - half);
+                        }
+                    } else {
+                        for (a, b) in (0..h).flat_map(|a| (0..w).map(move |b| (ta + a, tb + b))).filter(|(a, b)| !gap(*a, *b)) {
+                            quad(a, b, 1, 1);
+                        }
+                    }
+                }
+            }
+        }
         (mesh, part.map(|_| colors))
     }
 
@@ -416,6 +475,27 @@ impl RadialRest {
             let over = part.map_or(0.0, |p| if i == 0 { p.span.0 - u } else { u - p.span.1 });
             let col = class_color(excess_class(over.max(0.0), tol));
             let base = mesh.vertices.len() as u32;
+            if self.bore > 0.0 {
+                // A tube: the ring between its bore and its outside.
+                for j in 0..g.nphi {
+                    let phi = g.phi_at(j);
+                    for r in [self.bore, (self.rho[i * g.nphi + j] as f64).max(self.bore)] {
+                        mesh.vertices.push(g.axis.point_at(u, phi, r));
+                    }
+                }
+                let n2 = 2 * g.nphi as u32;
+                for (j, k) in (0..g.nphi).map(|j| (j, (j + 1) % g.nphi)) {
+                    if self.open(i * g.nphi + j) && self.open(i * g.nphi + k) {
+                        continue;
+                    }
+                    let (a, b) = (base + 2 * j as u32, base + (2 * j as u32 + 2) % n2);
+                    let q = [a, a + 1, b + 1, b];
+                    mesh.indices.extend_from_slice(&if i == 0 { [q[0], q[2], q[1], q[0], q[3], q[2]] } else { [q[0], q[1], q[2], q[0], q[2], q[3]] });
+                }
+                mesh.normals.resize(mesh.vertices.len(), n);
+                colors.resize(mesh.vertices.len(), col);
+                continue;
+            }
             mesh.vertices.push(g.axis.point_at(u, 0.0, 0.0));
             for j in 0..g.nphi {
                 mesh.vertices.push(g.axis.point_at(u, g.phi_at(j), self.rho[i * g.nphi + j] as f64));
@@ -548,7 +628,7 @@ mod tests {
     fn bar() -> StockBox {
         let c = DVec3::new(20.0, 5.0, 50.0);
         let h = DVec3::new(20.0, R, R);
-        StockBox { aabb: Aabb { min: c - h, max: c + h }, margin: 0.0, bottom_flush: false, shape: StockShape::Cylinder { center: c, radius: R, half_len: 20.0, axis: DVec3::X } }
+        StockBox { aabb: Aabb { min: c - h, max: c + h }, margin: 0.0, bottom_flush: false, shape: StockShape::Cylinder { center: c, radius: R, half_len: 20.0, axis: DVec3::X, bore: 0.0 } }
     }
 
     /// A path over (u, φ, ρ), the tool radial; its first move is a rapid.
@@ -713,5 +793,44 @@ mod tests {
         s.aabb.min.z += 40.0;
         s.aabb.max.z += 40.0;
         assert!(RadialRest::from_stock(&s, axis(), 0.2).is_none());
+    }
+
+    /// A tube: a groove deeper than its wall opens it, there is no material
+    /// in its bore, and the wall is closed inside and at its ends.
+    #[test]
+    fn a_tube_is_hollow_and_a_deep_groove_opens_it() {
+        let tube = bar().with_bore(15.0);
+        let mut r = RadialRest::from_stock(&tube, axis(), CELL_COARSE_MM).unwrap();
+        assert!((r.volume() / tube.volume() - 1.0).abs() < 1e-3);
+        // The meshes: nothing in the bore, every face turned away from the
+        // wall; how many faces look into the bore.
+        let inside = |r: &RadialRest| {
+            let mut n = 0.0;
+            for m in (0..r.grid.patch_count()).map(|k| r.patch_mesh(k, MeshId(1), None, 0.1).0).chain([r.caps_mesh(MeshId(1), None, 0.1).0]) {
+                assert_eq!(m.vertices.len(), m.normals.len());
+                for t in m.indices.chunks_exact(3) {
+                    let q = [t[0], t[1], t[2]].map(|i| m.vertices[i as usize]);
+                    assert!(q.iter().all(|v| axis().cylindrical(*v).2 > 15.0 - 1e-3), "material in the bore: {q:?}");
+                    let normal = (q[1] - q[0]).cross(q[2] - q[0]);
+                    let seen = m.normals[t[0] as usize];
+                    assert!(normal.length() < 1e-9 || normal.dot(seen) > -1e-3 * normal.length(), "{q:?}");
+                    let phi = axis().cylindrical(q[0]).1;
+                    if seen.dot(axis().radial(phi)) < -0.99 {
+                        n += 0.5 * normal.length();
+                    }
+                }
+            }
+            n
+        };
+        let whole = inside(&r);
+        assert!((whole / (TAU * 15.0 * 40.0) - 1.0).abs() < 0.01, "{whole}");
+        let mut touched = vec![false; r.grid.patch_count()];
+        let flat = RadialTool { radius: 2.0, profile: RemovalProfile::FlatEnd };
+        r.carve(&path(&round(20.0, 14.0, 0.0, 1.0)), 0.0, 1.0, flat, &mut touched);
+        // A slot one radian long and the tool's 4 mm wide, its ends round.
+        let gone = whole - inside(&r);
+        assert!(gone > 0.7 * 4.0 * 15.0 && gone < 1.2 * (4.0 * 15.0 + 13.0), "{gone}");
+        // Not about the tube's own axis: not shown that way.
+        assert!(RadialRest::from_stock(&tube.clone().translated(DVec3::Y), axis(), CELL_COARSE_MM).is_none());
     }
 }

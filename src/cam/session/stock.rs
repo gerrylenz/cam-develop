@@ -204,6 +204,9 @@ impl CamSession {
         let scene_id = Self::alloc_scene_id(scene);
         let size = stock.size();
         let name = match stock.shape {
+            crate::cam::stock::StockShape::Cylinder { radius, half_len, bore, .. } if bore > 0.0 => {
+                t!("session.stock_name_tube", d = format!("{:.1}", 2.0 * radius), w = format!("{:.1}", radius - bore), l = format!("{:.1}", 2.0 * half_len))
+            }
             crate::cam::stock::StockShape::Cylinder { radius, half_len, .. } => {
                 t!("session.stock_name_round", d = format!("{:.1}", 2.0 * radius), l = format!("{:.1}", 2.0 * half_len))
             }
@@ -402,7 +405,7 @@ impl CamSession {
             part.min.z = floor;
             let verts: Vec<DVec3> = ids.iter().flat_map(|id| self.vertices_world_of(scene, *id)).collect();
             let name = || ids.iter().filter_map(|i| scene.get(*i)).map(|o| o.name.as_str()).collect::<Vec<_>>().join(", ");
-            let stock = spec.build_ex(&part, &verts, None).map_err(|e| format!("{}: {e}", name()))?;
+            let stock = spec.build_ex(&part, &verts, None).and_then(|s| self.hollowed(scene, &ids, s, spec)).map_err(|e| format!("{}: {e}", name()))?;
             blocks.push(crate::cam::stock::StockBlock { bodies: ids.iter().filter_map(|i| scene.get(*i)?.cad_body_id).collect(), stock });
         }
         StockBox::from_blocks(blocks)
@@ -447,7 +450,37 @@ impl CamSession {
                 }
             }
         }
-        spec.build_ex(&part, &verts, self.rotary_mount.map(|m| m.axis))
+        let stock = spec.build_ex(&part, &verts, self.rotary_mount.map(|m| m.axis))?;
+        self.hollowed(scene, &scene.stock_source_ids(), stock, spec)
+    }
+
+    /// The round `stock` with the wall of `spec`, when the parts `ids` leave
+    /// its bore free.
+    fn hollowed(&self, scene: &Scene, ids: &[CadObjectId], stock: StockBox, spec: &crate::cam::stock_spec::StockSpec) -> Result<StockBox, String> {
+        if spec.wall == 0.0 {
+            return Ok(stock);
+        }
+        let crate::cam::stock::StockShape::Cylinder { center, axis, .. } = stock.shape else { return Ok(stock) };
+        spec.hollow(stock, self.inner_radius(scene, ids, center, axis))
+    }
+
+    /// Radius about the line through `center` along `axis` within which the
+    /// parts `ids` have no material (0 also where nobody can tell).
+    pub fn inner_radius(&self, scene: &Scene, ids: &[CadObjectId], center: DVec3, axis: DVec3) -> f64 {
+        let mut near = f64::INFINITY;
+        for id in ids {
+            let mesh = match self.body_mesh(scene, *id) {
+                Ok(Some(m)) => m,
+                Ok(None) => continue,
+                Err(_) => return 0.0,
+            };
+            let world = scene.world_matrix(*id).unwrap_or(glam::DMat4::IDENTITY);
+            for t in mesh.indices.chunks_exact(3) {
+                let t = [t[0], t[1], t[2]].map(|i| mesh.vertices.get(i as usize).map_or(DVec3::NAN, |v| world.transform_point3(*v)));
+                near = near.min(crate::cam::stock::inner_reach(center, axis, t));
+            }
+        }
+        if near.is_finite() { near } else { 0.0 }
     }
 
     /// The dialog's values for the stock there is: `made` with, while they
@@ -461,6 +494,7 @@ impl CamSession {
             std::mem::discriminant(&b.shape) == std::mem::discriminant(&now.shape)
                 && (b.aabb.min - now.aabb.min).length() < 1e-3
                 && (b.aabb.max - now.aabb.max).length() < 1e-3
+                && (b.bore() - now.bore()).abs() < 1e-3
         };
         if let Some(spec) = made.filter(|spec| self.stock_of_spec(scene, part, spec).is_ok_and(|b| same(&b))) {
             let mut spec = spec.clone();

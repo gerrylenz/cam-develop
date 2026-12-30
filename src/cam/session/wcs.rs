@@ -62,7 +62,7 @@ impl CamSession {
 
     pub(crate) fn nodes_of(st: &StockBox) -> Vec<glam::DVec3> {
         use glam::DVec3;
-        if let crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis } = st.shape {
+        if let crate::cam::stock::StockShape::Cylinder { center, radius, half_len, axis, .. } = st.shape {
             // End faces and four rim points each, about the stock's axis.
             let (e1, e2) = crate::cam::stock::cylinder_basis(axis);
             let mut v = Vec::new();

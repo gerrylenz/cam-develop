@@ -125,6 +125,10 @@ pub struct WrapJob {
     /// by the engine for that strategy only).
     #[serde(skip)]
     pub room: Option<crate::cam::holder_room::Obstacles>,
+    /// Radius of the bore when the stock is a tube about the axis [mm]
+    /// (0: solid or unknown).
+    #[serde(default)]
+    pub bore: f64,
 }
 
 /// The mantle an earlier operation cut over a feature.
@@ -1670,7 +1674,7 @@ mod tests {
             Some(t(o.y, d.y).min(t(o.z - 80.0, d.z)))
         };
         let map = MaterialMap::for_feature(&g, &w, 30.0, exit).unwrap();
-        let job = WrapJob { geom: g.clone(), axis: w, stock_radius: half * 2f64.sqrt(), limits_deg: None, material: Some(map.clone()), stock_span: None, cleared: None, turned: None, room: None };
+        let job = WrapJob { geom: g.clone(), axis: w, stock_radius: half * 2f64.sqrt(), limits_deg: None, material: Some(map.clone()), stock_span: None, cleared: None, turned: None, room: None, bore: 0.0 };
         let r = 2.0;
         let top = job.layer_top(r);
         assert!((top - half * 2f64.sqrt()).abs() < 0.05, "top {top}");
@@ -1786,7 +1790,7 @@ mod tests {
                         stock_span: Some((-52.0, 52.0)),
                         cleared: None,
                         turned: None,
-                        room: None,
+                        room: None, bore: 0.0,
                     };
                     let top = job.layer_top(r);
                     let c = WrapCut { tool_radius: r, stepover: 4.8, top_radius: top, clear_radius: job.clear_radius(), phi_window: phi_window_of_limits(job.limits_deg), ..cut() };

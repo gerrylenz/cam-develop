@@ -20,6 +20,9 @@ pub struct StockDialog {
     offsets: (usize, String),
     /// Workpiece vertices (world) for the round radius, taken on opening.
     pub verts: Vec<glam::DVec3>,
+    /// Radius the part leaves free about a round stock along X, Y, Z (0:
+    /// it is solid there), taken on opening.
+    pub inner: [f64; 3],
     /// Workpiece material (all operations take their cutting values from it).
     pub material: Material,
     pub error: Option<String>,
@@ -51,11 +54,19 @@ impl StockDialog {
                 *v = f;
             }
         }
+        let ids = state.scene.stock_source_ids();
+        let inner = [0, 1, 2].map(|k| {
+            let mut axis = glam::DVec3::ZERO;
+            axis[k] = 1.0;
+            // Clamped along it: about the rotary axis, as the stock is made.
+            let mount = state.cam.rotary_mount.filter(|m| m.axis[k].abs() > 1.0 - 1e-9);
+            state.cam.inner_radius(&state.scene, &ids, mount.map_or((part.min + part.max) * 0.5, |m| m.jaw_end()), axis)
+        });
         let parts = match state.cam.rotary_mount {
             Some(_) => 1,
             None => state.cam.stock_groups(&state.scene).map_or(1, |g| g.len()),
         };
-        Self { spec, part, parts, offsets: crate::app::commands::work_offsets(state), verts, material: state.cam.library_material, error: None, edited: None }
+        Self { spec, part, parts, offsets: crate::app::commands::work_offsets(state), verts, inner, material: state.cam.library_material, error: None, edited: None }
     }
 }
 
@@ -303,6 +314,28 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         } else {
             stock_sketch(ui, spec, dlg.part.size().z);
         }
+        if spec.form == StockForm::Round {
+            let one = dlg.parts <= 1 || !spec.per_part;
+            let inner = dlg.inner[axis_k];
+            // The thinnest wall that still holds the part.
+            let least = StockSpec { wall: 0.0, ..spec.clone() }.build_ex(&dlg.part, &dlg.verts, clamped).ok().and_then(|s| match s.shape {
+                crate::cam::stock::StockShape::Cylinder { radius, .. } if one && inner > 0.05 && radius - inner > 0.01 => Some(radius - inner),
+                _ => None,
+            });
+            ui.horizontal(|ui| {
+                ui.label(t!("stock_dialog.wall")).on_hover_text(t!("stock_dialog.wall_hint"));
+                ui.add(egui::DragValue::new(&mut spec.wall).range(0.0..=1000.0).speed(0.1).unit(" mm")).on_hover_text(t!("stock_dialog.wall_hint"));
+                ui.label(egui::RichText::new(t!("stock_dialog.wall_full")).weak());
+                if let Some(least) = least {
+                    ui.add_space(10.0);
+                    ui.label(egui::RichText::new(t!("stock_dialog.wall_fit", need = format!("{least:.2}"))).weak());
+                    if ui.button(t!("stock_dialog.wall_take")).clicked() {
+                        // (Up to the next hundredth: never thinner than the part.)
+                        spec.wall = ((least * 100.0 - 1e-6).ceil() / 100.0).max(0.01);
+                    }
+                }
+            });
+        }
         if spec.sizing == StockSizing::Exact {
             ui.label(
                 egui::RichText::new(t!("stock_dialog.exact_note"))
@@ -314,7 +347,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         let made = if dlg.parts > 1 && spec.per_part {
             state.cam.blocks_from_spec(&state.scene, spec)
         } else {
-            spec.build_ex(&dlg.part, &dlg.verts, clamped)
+            spec.build_ex(&dlg.part, &dlg.verts, clamped).and_then(|s| spec.hollow(s, dlg.inner[axis_k]))
         };
         match made {
             Ok(st) if st.blocks().is_some() => {
@@ -326,6 +359,13 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             Ok(st) => {
                 let z = st.size();
                 let txt = match st.shape {
+                    crate::cam::stock::StockShape::Cylinder { radius, half_len, bore, .. } if bore > 0.0 => t!(
+                        "stock_dialog.result_tube",
+                        d = format!("{:.2}", 2.0 * radius),
+                        len = format!("{:.2}", 2.0 * half_len),
+                        wall = format!("{:.2}", radius - bore),
+                        inner = format!("{:.2}", 2.0 * bore)
+                    ),
                     crate::cam::stock::StockShape::Cylinder { radius, half_len, .. } => {
                         t!("stock_dialog.result_round", d = format!("{:.2}", 2.0 * radius), len = format!("{:.2}", 2.0 * half_len))
                     }
@@ -387,7 +427,11 @@ pub(crate) fn accept(state: &mut AppState, dlg: &StockDialog) -> Result<usize, S
     let Some(before) = &dlg.edited else {
         state.stock_spec = dlg.spec.clone();
         return state.undoable(crate::i18n::tr("cmd.stock.dialog.label"), |s| {
-            crate::app::commands::create_stock_from_spec(s).map(|()| s.set_workpiece_material(dlg.material))
+            crate::app::commands::create_stock_from_spec(s).map(|()| {
+                // The wall belongs to this part; the next one may be solid.
+                s.stock_spec.wall = 0.0;
+                s.set_workpiece_material(dlg.material)
+            })
         });
     };
     if *before == dlg.spec && dlg.material == state.cam.library_material {
