@@ -3661,6 +3661,7 @@ wrong_feature = "Mantel abtragen nur an einem Mantel — Feature ist {kind}"
 
 [strategy.plasma]
 ok = "Plasmaschneiden: Platte von oben, alle Konturen durch"
+tube_ok = "Plasmaschneiden: Rohr, die Drehachse dreht jede Stelle nach oben"
 
 [strategy.turning]
 ok = "Profil drehfräsen: Werkzeug radial, das Teil dreht sich, der Fräser folgt dem Profil"

@@ -5097,6 +5097,37 @@ fn a_round_tube_is_mitred() {
     check_tube_mode_program(&g, 3);
 }
 
+/// 2026-12-30: a thin tube (Ø50, wall 0.5) without any opening, its free end
+/// cut at 45°, across the chuck's axis: the cut is bound to an end face for
+/// want of another feature and was refused because that face does not look
+/// at the torch. Picked by its slanted face as well.
+#[test]
+fn a_mitre_on_a_tube_without_openings_is_cut() {
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let tube: Shape = Shape::cylinder(DVec3::ZERO, 25.0, DVec3::X, 130.0).subtract(&Shape::cylinder(DVec3::new(-1.0, 0.0, 0.0), 24.5, DVec3::X, 132.0)).into();
+    let beyond = Shape::box_from_corners(DVec3::new(0.0, -300.0, -300.0), DVec3::new(300.0, 300.0, 300.0)).rotated(DVec3::Z, 45f64.to_radians()).translated(DVec3::new(105.0, 0.0, 0.0));
+    let mut s = clamped_for_plasma(tube.subtract(&beyond).into(), dir.path(), None);
+    s.cam.tool_library.machine.plasma.materials[0].thickness = 0.5;
+    let part = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+    s.cam.set_stock_from_aabb(&mut s.scene, Aabb { min: part.min, max: part.max + DVec3::X * 30.0 }, 0.0).unwrap();
+    let _ = s.after_stock_change(None);
+    let slanted = s.document.as_ref().unwrap().bodies[0].faces.iter().find(|f| f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane && f.normal.dot(DVec3::X).abs() < 0.9).unwrap().id;
+    for picked in [vec![], vec![slanted]] {
+        s.cam_engine.selected_face_ids = picked;
+        run_commands(&mut s, &["plan.auto", "plan.toolpaths"]);
+        assert_eq!(s.cam_engine.operations.len(), 1, "{}", s.status);
+        assert!(!s.status.contains(&*t!("plasma.selection_no_contour").to_string()), "{}", s.status);
+        let op = s.cam_engine.operations[0].clone();
+        assert!(op.name.contains("Ablängen") && op.strategy_notes.iter().all(|n| !n.contains("Spindel")), "{} {:?}", op.name, op.strategy_notes);
+        s.cam.active_toolpath = Some(op.toolpath_id.unwrap_or_else(|| panic!("{:?}", op.strategy_notes)));
+        let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+        assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
+        let g = crate::app::commands::build_program(&mut s, false).unwrap();
+        check_tube_mode_program(&g, 1);
+    }
+}
+
 /// 2026-12-20: a rectangular tube cut to length. 200 × 40 × 30, wall 3, Ø10
 /// on top, the free end mitred at 45° (X 150…190), the stock its box and
 /// 30 mm longer at the chuck: the hole, then the mitre, the straight end at

@@ -2048,7 +2048,7 @@ impl CamEngine {
                 .and_then(|tid| tools_map.iter().find(|t| t.id == tid));
             let setup = op.setup_id.and_then(|sid| self.setup(sid)).cloned();
             let setup_axis = setup.as_ref().map(|s| s.tool_axis()).unwrap_or(op.approach);
-            let decision = crate::cam::strategy::evaluate_strategy(feature, op.kind, op.approach);
+            let decision = crate::cam::strategy::evaluate_operation(feature, &op, op.approach);
             let machine =
                 crate::cam::strategy::evaluate_machine_capability(op.approach, setup_axis);
             let mut report = validate_operation(ValidationContext {

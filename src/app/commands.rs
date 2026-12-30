@@ -1127,6 +1127,10 @@ fn plan_plasma(s: &mut AppState) -> String {
             if let Some(it) = item {
                 op.name = t!("plasma.op_name", what = it.label.clone()).into();
                 op.plasma_contour = Some(it.key);
+                if it.key.tube {
+                    // Judged by its contour, not by the feature it is bound to.
+                    op.strategy_notes.clear();
+                }
             }
         }
     }

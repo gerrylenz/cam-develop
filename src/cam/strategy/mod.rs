@@ -187,6 +187,19 @@ pub fn evaluate_strategy(
     evaluate_strategy_with(feature, kind, tool_axis, StrategyTolerances::global())
 }
 
+/// [`evaluate_strategy`] of a planned operation. A plasma cut on a tube is
+/// bound to any feature of the body (its end face, when it has no openings);
+/// where that one looks says nothing about the cut: its contour was read
+/// from the B-Rep and the rotary axis turns it up to the torch.
+pub fn evaluate_operation(feature: &CamFeature, op: &crate::cam::operations::CamOperation, tool_axis: DVec3) -> StrategyDecision {
+    if op.kind == OperationKind::PlasmaCutting && op.plasma_contour.is_some_and(|c| c.tube) {
+        let mut d = StrategyDecision::suitable();
+        d.push(StrategyVerdict::Suitable, t!("strategy.plasma.tube_ok"));
+        return d;
+    }
+    evaluate_strategy(feature, op.kind, tool_axis)
+}
+
 pub fn evaluate_strategy_with(
     feature: &CamFeature,
     kind: OperationKind,

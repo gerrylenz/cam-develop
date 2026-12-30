@@ -1150,6 +1150,10 @@ pub struct PlasmaContour {
     pub normal: DVec3,
     /// A hole / opening (else an outline).
     pub hole: bool,
+    /// Of a tube in the chuck: the rotary axis turns it up to the torch
+    /// (false in plans saved before 2026-12-30: plan those again).
+    #[serde(default)]
+    pub tube: bool,
 }
 
 /// How far a planned contour may move and still be the same [mm].
@@ -1191,7 +1195,7 @@ impl ContourItem {
             label = t!("plasma.contour_side", what = label, a = format!("{a:.0}")).into();
         }
         Self {
-            key: PlasmaContour { at: origin + ux * m.x + uy * m.y, normal: ux.cross(uy), hole: c.is_hole() },
+            key: PlasmaContour { at: origin + ux * m.x + uy * m.y, normal: ux.cross(uy), hole: c.is_hole(), tube: side.is_some() },
             label,
             origin,
             ux,
@@ -1206,7 +1210,7 @@ impl ContourItem {
     fn new_cut_off(lo: f64, hi: f64, side: f64, ax: &crate::cam::wrap::WrapAxis, wall: f64, r_mid: f64) -> Self {
         let x = 0.5 * (lo + hi);
         Self {
-            key: PlasmaContour { at: ax.point + ax.dir * x, normal: ax.dir * side, hole: false },
+            key: PlasmaContour { at: ax.point + ax.dir * x, normal: ax.dir * side, hole: false, tube: true },
             label: t!("plasma.contour_cut_off", x = format!("{x:.1}")).into(),
             origin: DVec3::ZERO,
             ux: DVec3::X,
@@ -1223,7 +1227,7 @@ impl ContourItem {
         let m = c.centre();
         let mut it = Self::new(c, DVec3::ZERO, DVec3::X, DVec3::Y, t.wall * 0.5, None);
         it.label = t!("plasma.contour_at", what = it.label, a = format!("{:.0}", (m.y / r).to_degrees())).into();
-        it.key = PlasmaContour { at: rolled(ax, r, m, r), normal: ax.radial(-m.y / r), hole: true };
+        it.key = PlasmaContour { at: rolled(ax, r, m, r), normal: ax.radial(-m.y / r), hole: true, tube: true };
         it.round = Some((*ax, r));
         it
     }
@@ -1241,11 +1245,12 @@ impl ContourItem {
     /// thickness; 0 inside a hole (a bore's centre lies on its axis).
     pub fn face_distance(&self, c: DVec3, n: DVec3) -> Option<f64> {
         if let Some((ax, _)) = self.round.filter(|_| self.cut_off) {
-            // The end face it makes.
-            if n.normalize_or_zero().dot(ax.dir).abs() < 0.99 {
+            // The end face it makes; that of a mitre is slanted.
+            let (lo, hi) = bounds(&self.points);
+            let least = if hi.x - lo.x > 0.1 { 0.1 } else { 0.99 };
+            if n.normalize_or_zero().dot(ax.dir).abs() < least {
                 return None;
             }
-            let (lo, hi) = bounds(&self.points);
             let u = (c - ax.point).dot(ax.dir);
             return Some((lo.x - u).max(u - hi.x).max(0.0));
         }

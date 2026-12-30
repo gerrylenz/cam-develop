@@ -1,7 +1,7 @@
 use crate::cam::feasibility::{FeasibilityReport, FeasibilityStatus};
 use crate::cam::feature::{CamFeature, FeatureKind};
 use crate::cam::operations::{CamOperation, OperationKind};
-use crate::cam::strategy::evaluate_strategy;
+use crate::cam::strategy::evaluate_operation;
 use crate::geometry::bounding_box::Aabb;
 
 #[cfg(test)]
@@ -28,7 +28,7 @@ pub fn check_geometry_with_body(
     } else {
         glam::DVec3::Z
     };
-    let decision = evaluate_strategy(feature, op.kind, tool_axis);
+    let decision = evaluate_operation(feature, op, tool_axis);
     let strat = decision.to_feasibility_report();
     // (The B-Rep passes are not how a rest finishing or a pencil pass runs; its note says it.)
     for m in strat.messages.into_iter().filter(|m| !((op.rest_finish || op.pencil) && m == t!("strategy.threed.ok"))) {

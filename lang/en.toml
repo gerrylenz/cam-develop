@@ -3661,6 +3661,7 @@ wrong_feature = "Mantle clearing only on a mantle — the feature is {kind}"
 
 [strategy.plasma]
 ok = "Plasma cutting: plate from above, every contour through"
+tube_ok = "Plasma cutting: tube, the rotary axis turns every point up"
 
 [strategy.turning]
 ok = "Profile turning: the tool radial, the part turning, the cutter following the profile"
