@@ -686,7 +686,19 @@ fn a_tube_is_made_of_a_tube_and_a_deep_engraving_is_warned_of() {
     assert_eq!(commands::create_stock(&mut s, round(5.5)).unwrap_err(), t!("stock_spec.wall_too_thin", need = "6.00"));
     let part = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
     // The dialog offers the thinnest wall and shows the tube.
-    s.stock_spec = round(6.0);
+    // A tube is offered as a tube, with the allowance as part of the wall; a
+    // shaft and a ring as solid.
+    s.stock_spec = round(0.0);
+    let dlg = crate::ui::stock_dialog::StockDialog::open(&s, part);
+    assert!((dlg.spec.wall - 6.0).abs() < 1e-9 && dlg.wall_auto, "{}", dlg.spec.wall);
+    for (kind, length) in [(ShapeKind::Shaft, 150.0), (ShapeKind::Tube, 20.0)] {
+        let step = shapes::make(&ShapeSpec { kind, diameter: 50.0, tube_wall: 5.0, length, ..Default::default() }, dir.path()).unwrap();
+        let mut other = AppState::new();
+        import(&mut other, &step, None);
+        other.stock_spec = round(0.0);
+        let part = crate::cam::CamSession::union_cad_aabb(&other.scene, &other.model_object_ids()).unwrap();
+        assert_eq!(crate::ui::stock_dialog::StockDialog::open(&other, part).spec.wall, 0.0, "{kind:?} {length}");
+    }
     let dlg = crate::ui::stock_dialog::StockDialog::open(&s, part);
     assert!((dlg.inner[0] - 20.0).abs() < 1e-3 && dlg.inner[1] < 0.05 && dlg.inner[2] < 0.05, "{:?}", dlg.inner);
     s.stock_dialog = Some(dlg.clone());
