@@ -10,8 +10,9 @@
 > Personen wird keine Haftung übernommen (Abschnitte 7 und 8 der
 > [Lizenz](LICENSE)).
 
-Das Programm hieß bis Version 0.7.96 cam-develop. Repository, Downloads und
-Datenordner tragen den alten Namen noch.
+Das Programm hieß bis Version 0.7.96 cam-develop; so heißen auch noch dessen
+Downloads und das Repository. Werkzeuge und Einstellungen übernimmt CAMbene
+beim ersten Start.
 
 *Am schönsten finde ich den Moment, wenn aus einer Idee etwas entsteht. So
 entstand auch CAMbene: ein CAM-Programm für CNC-Maschinen, das dabei
@@ -168,7 +169,7 @@ lohnt.
   zum Anzeigen und Prüfen fremder Bahnen. Unterstützt werden G0/G1, G2/G3 in
   der XY-Ebene, F, S, T, M3–M5, M7–M9, M0/M1 und reine XYZ-Tabellen.
   Programme in Zoll (`G20`) werden in Millimeter umgerechnet.
-- **Werkzeugbibliothek aus Fusion 360** (`tools.json`, mit Haltern). Die Bibliotheken liegen im Ordner `tools` des Datenordners `~/.config/cam-develop`, Futter und Spannbacken in `fixtures`; fehlen sie oder gibt es neuere Fassungen, bietet das Programm beim Start den Download von GitHub an (siehe [Daten](#daten)).
+- **Werkzeugbibliothek aus Fusion 360** (`tools.json`, mit Haltern). Die Bibliotheken liegen im Ordner `tools` des Datenordners `~/.config/cambene`, Futter und Spannbacken in `fixtures`; fehlen sie oder gibt es neuere Fassungen, bietet das Programm beim Start den Download von GitHub an (siehe [Daten](#daten)).
 - **Projekte** (`.camproj`).
 
 ### Feature-Erkennung
@@ -861,9 +862,9 @@ bash scripts/run.sh --open teil.step     # mit Datei starten
 **Windows:** Die Skripte laufen in Git Bash mit der Rust-Toolchain
 `x86_64-pc-windows-gnu`. `cargo`, `git`, MinGW-`gcc`, `cmake` und `ninja`
 müssen im `PATH` liegen (zum Beispiel aus WinLibs). OCCT wird dort mit Ninja
-gebaut, die Binary heißt `cam-develop.exe`. `bash scripts/build-windows-zip.sh`
-packt sie als portables ZIP (`cam-develop-<version>-windows-x86_64.zip`):
-entpacken und `cam-develop.exe` starten, ohne Installation und ohne MinGW.
+gebaut, die Binary heißt `cam-develop.exe`, im ZIP `CAMbene.exe`. `bash scripts/build-windows-zip.sh`
+packt sie als portables ZIP (`CAMbene-<version>-windows-x86_64.zip`):
+entpacken und `CAMbene.exe` starten, ohne Installation und ohne MinGW.
 
 In der Titelleiste steht die Version: Haupt- und Nebenversion aus
 `Cargo.toml`, dahinter die fortlaufende Build-Nummer (z. B. `0.7.12`).
@@ -961,7 +962,7 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 
 ## Daten
 
-- **Werkzeugtabelle und Einstellungen:** `~/.config/cam-develop/`
+- **Werkzeugtabelle und Einstellungen:** `~/.config/cambene/`
 - **App-Daten** im selben Ordner: `tools` (Werkzeug- und Halterbibliotheken),
   `fixtures` (Tisch, Futter und Spannbacke als STEP), `lang` (eigene Texte und
   weitere Sprachen), `posts` (Postprozessoren als JavaScript), `standard` (Werkzeuge und Halter,
@@ -980,7 +981,7 @@ Einstellungen über `userdata/` im Repository sichern und zurückspielen.
 
 ### Eigener Postprozessor
 
-1. Eine mitgelieferte Datei aus `~/.config/cam-develop/posts` unter neuem
+1. Eine mitgelieferte Datei aus `~/.config/cambene/posts` unter neuem
    Namen kopieren, zum Beispiel `grbl.js` nach `meine_fraese.js`. Mit neuem
    Namen bleibt sie bei Updates der App-Daten unberührt. `linuxcnc.js`
    beschreibt alle Ereignisse und ihre Felder, `grbl.js` zeigt Umschreiben

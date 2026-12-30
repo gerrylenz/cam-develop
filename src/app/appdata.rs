@@ -1,4 +1,4 @@
-//! Data folders of the app in its data folder (`~/.config/cam-develop`, the
+//! Data folders of the app in its data folder (`~/.config/cambene`, the
 //! folder of `cam_tools.json` and `app.ron`): `tools` (Fusion tool and
 //! holder libraries, the import opens there), `fixtures` (the STEP models
 //! of the machine table, the chuck and the vise jaws), `lang` (further languages, see
@@ -62,7 +62,7 @@ pub fn expected() -> Vec<Entry> {
     parse_manifest(MANIFEST).unwrap_or_default()
 }
 
-/// The app folder: the data folder (`~/.config/cam-develop`), the same
+/// The app folder: the data folder (`~/.config/cambene`), the same
 /// wherever the AppImage lies or whatever it is called; `CAM_APP_DIR`
 /// replaces it.
 pub fn app_dir() -> Option<PathBuf> {

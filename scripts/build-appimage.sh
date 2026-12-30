@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the program (scripts/build.sh) and packs it into an AppImage:
-#   ~/.cache/cam-develop/dist/cam-develop-<version>-x86_64.AppImage
+#   ~/.cache/cam-develop/dist/CAMbene-<version>-x86_64.AppImage
 #
 #   bash scripts/build-appimage.sh
 #
@@ -126,14 +126,16 @@ exec "$HERE/usr/bin/cam-develop" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
 
-OUT="$DIST/cam-develop-$VERSION-x86_64.AppImage"
+OUT="$DIST/CAMbene-$VERSION-x86_64.AppImage"
 rm -f "$OUT" "$OUT.zsync" "$OUT.sha256"
 # latest-all: the newest release, pre-releases included (AppImageUpdate).
-UPDATE_INFO="gh-releases-zsync|gerrylenz|cam-develop|latest-all|cam-develop-*-x86_64.AppImage.zsync"
+UPDATE_INFO="gh-releases-zsync|gerrylenz|cam-develop|latest-all|CAMbene-*-x86_64.AppImage.zsync"
 ( cd "$DIST" && ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream -u "$UPDATE_INFO" "$APPDIR" "$OUT" )
 [[ -f "$OUT.zsync" ]] || echo "Warnung: keine .zsync-Datei erzeugt ($OUT.zsync)" >&2
 ( cd "$DIST" && sha256sum "$(basename "$OUT")" >"$OUT.sha256" )
 # A name that stays: always the last one built, for programs that start it
 # (a CAD that sends its part).
+ln -sfn "$(basename "$OUT")" "$DIST/CAMbene.AppImage"
+# The earlier name, for a CAD that has it entered.
 ln -sfn "$(basename "$OUT")" "$DIST/cam-develop.AppImage"
 ls -lh "$OUT" "$OUT.sha256" "$OUT.zsync" 2>/dev/null

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Windows (Git Bash): builds the program (scripts/build.sh) and packs it as a
-# portable ZIP — unpack anywhere, start cam-develop.exe:
-#   ~/.cache/cam-develop/dist/cam-develop-<version>-windows-x86_64.zip
+# portable ZIP — unpack anywhere, start CAMbene.exe:
+#   ~/.cache/cam-develop/dist/CAMbene-<version>-windows-x86_64.zip
 #
 #   bash scripts/build-windows-zip.sh
 #
@@ -58,12 +58,12 @@ OCCT_RES="$OCCT_INST/share/opencascade/resources"
 [[ -d "$OCCT_RES" ]] || OCCT_RES="$OCCT_INST/src"
 OCCT_DOC="$OCCT_INST/share/doc/opencascade"
 
-NAME="cam-develop-$VERSION-windows-x86_64"
+NAME="CAMbene-$VERSION-windows-x86_64"
 STAGE="$CACHE/windows-zip/$NAME"
 rm -rf "$CACHE/windows-zip"
 mkdir -p "$STAGE/occt" "$STAGE/doc"
 
-cp "$BIN" "$STAGE/cam-develop.exe"
+cp "$BIN" "$STAGE/CAMbene.exe"
 # Table, chuck and vise jaw come from the fixtures folder of the data folder
 # (src/app/appdata.rs: downloaded at the first start).
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$STAGE/doc/"

@@ -9,8 +9,9 @@
 > No liability is accepted for damage to machine, tool, workpiece or persons
 > (sections 7 and 8 of the [license](LICENSE)).
 
-Up to version 0.7.96 the program was called cam-develop. The repository, the
-downloads and the data folder still have the old name.
+Up to version 0.7.96 the program was called cam-develop; its downloads and the
+repository still are. CAMbene takes tools and settings over at its first
+start.
 
 *The moment I love most is when an idea turns into something real. That's how
 CAMbene came about: a CAM program for CNC machines that helps bring ideas
@@ -160,7 +161,7 @@ find the project and tells me the work on it is worth continuing.
   view and check toolpaths from elsewhere. Supported: G0/G1, G2/G3 in the XY
   plane, F, S, T, M3–M5, M7–M9, M0/M1 and plain XYZ tables. Programs in
   inches (`G20`) are converted to millimetres.
-- **Tool library from Fusion 360** (`tools.json`, with holders). The libraries live in the `tools` folder of the data folder `~/.config/cam-develop`, chuck and vise jaws in `fixtures`; when they are missing or newer versions exist, the program offers to download them from GitHub at start (see [Data](#data)).
+- **Tool library from Fusion 360** (`tools.json`, with holders). The libraries live in the `tools` folder of the data folder `~/.config/cambene`, chuck and vise jaws in `fixtures`; when they are missing or newer versions exist, the program offers to download them from GitHub at start (see [Data](#data)).
 - **Projects** (`.camproj`).
 
 ### Feature recognition
@@ -907,7 +908,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 
 ## Data
 
-- **Tool table and settings:** `~/.config/cam-develop/`
+- **Tool table and settings:** `~/.config/cambene/`
 - **App data** in the same folder: `tools` (tool and holder libraries),
   `fixtures` (table, chuck and vise jaw as STEP), `lang` (own texts and further
   languages), `posts` (post processors as JavaScript), `standard` (tools and holders a new
@@ -927,7 +928,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 
 ### Own post processor
 
-1. Copy a shipped file in `~/.config/cam-develop/posts` under a new name,
+1. Copy a shipped file in `~/.config/cambene/posts` under a new name,
    for example `grbl.js` to `my_mill.js`. With a new name, updates of the
    app data leave it alone. `linuxcnc.js` describes every event and its
    fields, `grbl.js` shows rewriting and refusing.

@@ -12,8 +12,9 @@
 #   - the AppImage was not built from HEAD, or its checksum does not match.
 #
 # The release holds the AppImage, its .sha256 and .zsync, and a copy under the
-# fixed name cam-develop-x86_64.AppImage (download link in the README). A
-# Windows ZIP of the same version is added when it lies next to them.
+# fixed name CAMbene-x86_64.AppImage (download link in the README). All of it
+# is there under the earlier name cam-develop too: programs up to 0.7.96 look
+# for their update by that name, and links to it are around. A Windows ZIP of the same version is added when it lies next to them.
 # Needs gh, logged in.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,11 +30,11 @@ NOTES="${1:-}"
 
 # The newest AppImage, not the counter: test builds count up as well.
 SERIES="$(release_series "$ROOT")"
-BUILD="$(find "$DIST" -maxdepth 1 -name "cam-develop-$SERIES.*-x86_64.AppImage" 2>/dev/null |
-  sed -n "s#^.*/cam-develop-${SERIES/./\\.}\.\([0-9][0-9]*\)-x86_64\.AppImage\$#\1#p" | sort -n | tail -1)"
+BUILD="$(find "$DIST" -maxdepth 1 -name "CAMbene-$SERIES.*-x86_64.AppImage" 2>/dev/null |
+  sed -n "s#^.*/CAMbene-${SERIES/./\\.}\.\([0-9][0-9]*\)-x86_64\.AppImage\$#\1#p" | sort -n | tail -1)"
 [[ -n "$BUILD" ]] || fail "kein AppImage $SERIES.x unter $DIST (scripts/build-appimage.sh)."
 VERSION="$SERIES.$BUILD"
-APPIMAGE="cam-develop-$VERSION-x86_64.AppImage"
+APPIMAGE="CAMbene-$VERSION-x86_64.AppImage"
 
 check_number() {
   local published
@@ -62,14 +63,21 @@ grep -aqF "$HEAD_SHA" "$TMP/squashfs-root/usr/bin/cam-develop" ||
   fail "$APPIMAGE stammt nicht von HEAD ($HEAD_SHA). Neu bauen: scripts/build-appimage.sh"
 
 FILES=("$DIST/$APPIMAGE" "$DIST/$APPIMAGE.sha256" "$DIST/$APPIMAGE.zsync")
-ZIP="$DIST/cam-develop-$VERSION-windows-x86_64.zip"
+ZIP="$DIST/CAMbene-$VERSION-windows-x86_64.zip"
 [[ -s "$ZIP" && -s "$ZIP.sha256" ]] && FILES+=("$ZIP" "$ZIP.sha256")
 
 echo "v$VERSION geprüft: Commit ${HEAD_SHA:0:7}, höher als alle Releases auf GitHub."
 [[ "$NOTES" == --check ]] && exit 0
 
-cp -f "$DIST/$APPIMAGE" "$TMP/cam-develop-x86_64.AppImage"
-FILES+=("$TMP/cam-develop-x86_64.AppImage")
+OLD="cam-develop-$VERSION-x86_64.AppImage"
+cp -f "$DIST/$APPIMAGE" "$TMP/CAMbene-x86_64.AppImage"
+ln "$TMP/CAMbene-x86_64.AppImage" "$TMP/cam-develop-x86_64.AppImage"
+ln "$TMP/CAMbene-x86_64.AppImage" "$TMP/$OLD"
+sed "s/$APPIMAGE/$OLD/" "$DIST/$APPIMAGE.sha256" >"$TMP/$OLD.sha256"
+# The .zsync names the file it belongs to (CAMbene-…), next to it in the release.
+cp -f "$DIST/$APPIMAGE.zsync" "$TMP/$OLD.zsync"
+FILES+=("$TMP/CAMbene-x86_64.AppImage" "$TMP/cam-develop-x86_64.AppImage"
+  "$TMP/$OLD" "$TMP/$OLD.sha256" "$TMP/$OLD.zsync")
 # Once more right before publishing: another machine may have been faster.
 check_number
 gh release create "v$VERSION" --repo "$RELEASE_REPO" --latest --target "$HEAD_SHA" \

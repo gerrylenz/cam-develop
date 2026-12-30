@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tool library, machine profile and app settings of cam-develop between this
+# Tool library, machine profile and app settings of CAMbene between this
 # repository (userdata/) and the data folder of the machine.
 #   bash scripts/userdata.sh save      data folder → userdata/ (then commit)
 #   bash scripts/userdata.sh restore   userdata/ → data folder (after a pull)
@@ -9,10 +9,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="$ROOT/userdata"
 case "$(uname -s)" in
-  Darwin) DATA="$HOME/Library/Application Support/cam-develop" ;;
-  MINGW*|MSYS*|CYGWIN*) DATA="${LOCALAPPDATA}/cam-develop" ;;
-  *) DATA="${XDG_CONFIG_HOME:-$HOME/.config}/cam-develop" ;;
+  Darwin) DATA="$HOME/Library/Application Support/cambene" ;;
+  MINGW*|MSYS*|CYGWIN*) DATA="${LOCALAPPDATA}/cambene" ;;
+  *) DATA="${XDG_CONFIG_HOME:-$HOME/.config}/cambene" ;;
 esac
+# Not taken over yet: the program up to 0.7.96 kept it as cam-develop.
+[[ -d "$DATA" || ! -d "$(dirname "$DATA")/cam-develop" ]] || DATA="$(dirname "$DATA")/cam-develop"
 FILES=(cam_tools.json app.ron)
 case "${1:-}" in
   save)

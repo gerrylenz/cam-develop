@@ -580,8 +580,9 @@ Diese Seite zeigt Befunde. Du stellst hier nichts ein.
 ## 2. Was das Programm macht
 
 CAMbene ist ein CAM-Programm für Fräsmaschinen und Plasmaschneider.
-Bis Version 0.7.96 hieß es cam-develop; Dateien und Ordner tragen den alten
-Namen noch.
+Bis Version 0.7.96 hieß es cam-develop. Werkzeuge und Einstellungen von dort
+übernimmt es beim ersten Start in den Ordner `~/.config/cambene`; der alte
+Ordner `~/.config/cam-develop` bleibt liegen und wird nicht mehr benutzt.
 Diese Anleitung behandelt das Fräsen.
 
 Der Ablauf ist immer gleich:
@@ -626,7 +627,7 @@ alles selbst ein. Das passiert der Reihe nach:
 
 ### 4.1 Der Datenordner wird angelegt
 
-Das Programm legt den Datenordner `~/.config/cam-develop` an. Darin legt es
+Das Programm legt den Datenordner `~/.config/cambene` an. Darin legt es
 fünf Unterordner an:
 
 | Ordner | Inhalt |
@@ -732,7 +733,7 @@ Zum Schluss legt das Programm den Maschinentisch in die Ansicht. Die
 Statuszeile meldet „Tisch geladen“. Der Tisch steht mit seiner vorderen
 linken Ecke und seiner Unterseite im Maschinennullpunkt (X0 Y0 Z0).
 
-Alle Einstellungen speichert das Programm in `~/.config/cam-develop`. Beim
+Alle Einstellungen speichert das Programm in `~/.config/cambene`. Beim
 nächsten Start sind sie wieder da. Fensteraufteilung, Anzeige und Kacheln
 speichert es beim Beenden.
 
@@ -849,7 +850,7 @@ Werkzeuge mit Nummer, Typ, Durchmesser, Schneidenlänge und Halter.
 - Die Nummer ist die T-Nummer im NC-Programm.
 - Mit dem Import kannst du Werkzeuge aus einer Fusion-360-Bibliothek
   übernehmen. Der Dialog öffnet den Ordner `tools` des Datenordners.
-- Speichere die Tabelle. Sie liegt in `~/.config/cam-develop/cam_tools.json`.
+- Speichere die Tabelle. Sie liegt in `~/.config/cambene/cam_tools.json`.
 
 Der Auto-Plan nimmt nur Werkzeuge aus dieser Tabelle. Fehlt ein passendes
 Werkzeug, meldet er es mit Vorschlägen.
@@ -1490,7 +1491,7 @@ Schrift. Schriften mit dem Hinweis „nur Zahlen“ haben keine Buchstaben.
 
 **Eigene Schriften** musst du nicht im System installieren. Öffne die
 Schriftauswahl, klicke auf **Eigene Schriften …** und kopiere die Dateien in
-den Ordner, der aufgeht (`~/.config/cam-develop/fonts`). Es gehen TTF und OTF
+den Ordner, der aufgeht (`~/.config/cambene/fonts`). Es gehen TTF und OTF
 und Einlinien-Schriften als SVG-Schrift. Sie erscheinen gleich in der Liste.
 
 **Text oder Zeichnung später ändern:** Klicke im Browser im Tab **Modell** mit
@@ -1901,11 +1902,11 @@ Was das Programm grundsätzlich nicht kann, steht in
 
 | Was | Wo |
 |---|---|
-| Werkzeugtabelle, Maschine, Werkstoffe | `~/.config/cam-develop/cam_tools.json` |
-| Fenster und Anzeige | `~/.config/cam-develop/app.ron` |
-| App-Daten | `~/.config/cam-develop/tools`, `fixtures`, `lang`, `posts`, `standard` |
-| Setups unter eigenem Namen | `~/.config/cam-develop/setups/` |
-| Eigene Schriften | `~/.config/cam-develop/fonts/` |
+| Werkzeugtabelle, Maschine, Werkstoffe | `~/.config/cambene/cam_tools.json` |
+| Fenster und Anzeige | `~/.config/cambene/app.ron` |
+| App-Daten | `~/.config/cambene/tools`, `fixtures`, `lang`, `posts`, `standard` |
+| Setups unter eigenem Namen | `~/.config/cambene/setups/` |
+| Eigene Schriften | `~/.config/cambene/fonts/` |
 | Zwischenspeicher | `~/.cache/cam-develop/` |
 | Aus einer STL erzeugte Modelle | neben der STL-Datei (`…_relief.step`, `…_relief.stl`) |
 

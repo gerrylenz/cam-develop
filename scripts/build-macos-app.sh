@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # macOS: builds the program (scripts/build.sh) and packs it as an app in a ZIP:
-#   ~/.cache/cam-develop/dist/cam-develop-<version>-macos-<arm64|x86_64>.zip
+#   ~/.cache/cam-develop/dist/CAMbene-<version>-macos-<arm64|x86_64>.zip
 #
 #   bash scripts/build-macos-app.sh
 #
@@ -58,7 +58,7 @@ OCCT_RES="$OCCT_INST/share/opencascade/resources"
 OCCT_DOC="$OCCT_INST/share/doc/opencascade"
 
 STAGE="$CACHE/macos-app"
-APP="$STAGE/cam-develop.app"
+APP="$STAGE/CAMbene.app"
 RES="$APP/Contents/Resources"
 rm -rf "$STAGE"
 mkdir -p "$APP/Contents/MacOS" "$RES/occt" "$RES/doc"
@@ -114,7 +114,7 @@ plutil -lint "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 
-OUT="$DIST/cam-develop-$VERSION-macos-$(uname -m).zip"
+OUT="$DIST/CAMbene-$VERSION-macos-$(uname -m).zip"
 rm -f "$OUT" "$OUT.sha256"
 mkdir -p "$DIST"
 # ditto keeps the signature and the executable bit.

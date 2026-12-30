@@ -60,14 +60,14 @@ jobs:
         with:
           name: cam-develop-macos
           path: |
-            ~/.cache/cam-develop/dist/cam-develop-*-macos-*.zip
-            ~/.cache/cam-develop/dist/cam-develop-*-macos-*.zip.sha256
+            ~/.cache/cam-develop/dist/CAMbene-*-macos-*.zip
+            ~/.cache/cam-develop/dist/CAMbene-*-macos-*.zip.sha256
           if-no-files-found: error
           retention-days: 14
 
       - name: Import and planning
         run: |
-          app="$HOME/.cache/cam-develop/macos-app/cam-develop.app/Contents/MacOS/cam-develop"
+          app="$HOME/.cache/cam-develop/macos-app/CAMbene.app/Contents/MacOS/cam-develop"
           "$app" --self-test-import testdata/feature_gallery.step
           "$app" --self-test-plan testdata/feature_gallery.step
 
@@ -77,7 +77,7 @@ jobs:
         id: window
         continue-on-error: true
         run: |
-          app="$HOME/.cache/cam-develop/macos-app/cam-develop.app/Contents/MacOS/cam-develop"
+          app="$HOME/.cache/cam-develop/macos-app/CAMbene.app/Contents/MacOS/cam-develop"
           "$app" --open testdata/feature_gallery.step --auto-exit-ms 40000 &
           pid=$!
           sleep 25

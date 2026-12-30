@@ -1,6 +1,6 @@
 //! Persistent CAM tool library (the author's own library, carried over from solidcraft-cam).
 //!
-//! Stored as `cam_tools.json` under the cam-develop data folder. On first load,
+//! Stored as `cam_tools.json` under the app data folder. On first load,
 //! migrates the user's earlier `cam_tools.json` from the SolidCraft data folder when present.
 
 use crate::cam::tool::{CuttingToolSpec, ToolKind};
@@ -25,25 +25,36 @@ pub fn take_load_note() -> Option<String> {
 
 pub const TOOLS_FILE: &str = "cam_tools.json";
 
-/// App data folder (tool library, machine profile, app settings): on Linux
-/// `$XDG_CONFIG_HOME/cam-develop`, i.e. `~/.config/cam-develop`.
-pub fn data_dir() -> Option<PathBuf> {
-    let env = |k: &str| {
-        std::env::var_os(k)
-            .filter(|d| !d.is_empty())
-            .map(PathBuf::from)
-    };
+/// Name of the app data folder, and the one up to version 0.7.96.
+const DATA_FOLDER: &str = "cambene";
+const OLD_DATA_FOLDER: &str = "cam-develop";
+
+fn env_path(k: &str) -> Option<PathBuf> {
+    std::env::var_os(k).filter(|d| !d.is_empty()).map(PathBuf::from)
+}
+
+/// Where the system keeps the data folders of programs.
+fn data_root() -> Option<PathBuf> {
     if cfg!(windows) {
-        Some(env("LOCALAPPDATA")?.join("cam-develop"))
+        env_path("LOCALAPPDATA")
     } else if cfg!(target_os = "macos") {
-        Some(env("HOME")?.join("Library/Application Support/cam-develop"))
+        Some(env_path("HOME")?.join("Library/Application Support"))
     } else {
-        Some(
-            env("XDG_CONFIG_HOME")
-                .or_else(|| env("HOME").map(|h| h.join(".config")))?
-                .join("cam-develop"),
-        )
+        env_path("XDG_CONFIG_HOME").or_else(|| env_path("HOME").map(|h| h.join(".config")))
     }
+}
+
+/// App data folder (tool library, machine profile, app settings): on Linux
+/// `$XDG_CONFIG_HOME/cambene`, i.e. `~/.config/cambene`.
+pub fn data_dir() -> Option<PathBuf> {
+    data_root().map(|r| data_dir_in(&r))
+}
+
+/// The folder of the earlier name stays in use as long as its files are not
+/// taken over ([`migrate_data_dir`]), so nothing looks lost.
+fn data_dir_in(root: &Path) -> PathBuf {
+    let (new, old) = (root.join(DATA_FOLDER), root.join(OLD_DATA_FOLDER));
+    if !new.is_dir() && old.is_dir() { old } else { new }
 }
 
 /// Earlier app data folder on Linux (`~/.local/share/cam-develop`).
@@ -51,13 +62,9 @@ fn old_data_dir() -> Option<PathBuf> {
     if cfg!(windows) || cfg!(target_os = "macos") {
         return None;
     }
-    let env = |k: &str| std::env::var_os(k).filter(|d| !d.is_empty()).map(PathBuf::from);
-    Some(env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share")))?.join("cam-develop"))
+    Some(env_path("XDG_DATA_HOME").or_else(|| env_path("HOME").map(|h| h.join(".local/share")))?.join(OLD_DATA_FOLDER))
 }
 
-/// Takes the files of the earlier data folder over into [`data_dir`] once
-/// (only those not there yet); the old folder stays as it is. Returns the
-/// files copied.
 /// The app settings file (window, panels, display, clamping length …).
 /// eframe's `persistence_path` is this file, not the folder: given the
 /// folder, eframe neither loads nor saves and reports nothing.
@@ -65,21 +72,73 @@ pub fn settings_file() -> Option<PathBuf> {
     Some(data_dir()?.join("app.ron"))
 }
 
+/// Takes the files of the earlier data folders over into [`data_dir`] once;
+/// the old folders stay as they are. Returns what was made.
 pub fn migrate_data_dir() -> Vec<PathBuf> {
+    let mut made = Vec::new();
+    if let Some(root) = data_root() {
+        match rename_data_dir(&root) {
+            Ok(Some(dir)) => made.push(dir),
+            Ok(None) => {}
+            Err(e) => eprintln!("cam-develop: {}: {e}", root.join(DATA_FOLDER).display()),
+        }
+    }
     let (Some(old), Some(new)) = (old_data_dir(), data_dir()) else {
-        return Vec::new();
+        return made;
     };
     if old == new || !old.is_dir() {
-        return Vec::new();
+        return made;
     }
-    let mut copied = Vec::new();
     for name in [TOOLS_FILE, "app.ron"] {
         let (from, to) = (old.join(name), new.join(name));
         if from.is_file() && !to.exists() && fs::create_dir_all(&new).is_ok() && fs::copy(&from, &to).is_ok() {
-            copied.push(to);
+            made.push(to);
         }
     }
-    copied
+    made
+}
+
+/// Copies `cam-develop` in `root` to `cambene` when only the first is there.
+/// The copy gets its name when it is complete: one that fails, or a second
+/// program started meanwhile, leaves no half-filled folder behind.
+fn rename_data_dir(root: &Path) -> std::io::Result<Option<PathBuf>> {
+    let (new, old) = (root.join(DATA_FOLDER), root.join(OLD_DATA_FOLDER));
+    if new.exists() || !old.is_dir() {
+        return Ok(None);
+    }
+    let part = root.join(format!(".{DATA_FOLDER}-{}.part", std::process::id()));
+    let result = copy_folder(&old, &part, 0).and_then(|()| fs::rename(&part, &new));
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&part);
+        // Another program was faster: its copy counts.
+        if new.is_dir() {
+            return Ok(None);
+        }
+    }
+    result.map(|()| Some(new))
+}
+
+fn copy_folder(from: &Path, to: &Path, depth: u32) -> std::io::Result<()> {
+    if depth > 16 {
+        return Err(std::io::Error::other("folders nested too deep"));
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let (path, name) = (entry.path(), entry.file_name());
+        // `running`: the open windows of the program, nothing to keep.
+        if depth == 0 && name == "running" {
+            continue;
+        }
+        // A link to nowhere is no file to keep.
+        let Ok(meta) = fs::metadata(&path) else { continue };
+        if meta.is_dir() {
+            copy_folder(&path, &to.join(name), depth + 1)?;
+        } else if meta.is_file() {
+            fs::copy(&path, to.join(name))?;
+        }
+    }
+    Ok(())
 }
 
 fn solidcraft_tools_path() -> Option<PathBuf> {
@@ -2140,7 +2199,59 @@ mod data_dir_tests {
         assert_eq!(file, dir.join("app.ron"));
     }
 
-    /// App data in ~/.config/cam-develop; the earlier ~/.local/share folder
+    /// Everything of the folder of the earlier name is there under the new
+    /// one after the first start, and later starts leave it alone.
+    #[test]
+    fn data_folder_of_the_earlier_name_is_taken_over_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (old, new) = (root.join("cam-develop"), root.join("cambene"));
+        assert_eq!(data_dir_in(root), new, "first start ever");
+        assert!(rename_data_dir(root).unwrap().is_none() && !new.exists());
+
+        for (name, text) in
+            [(TOOLS_FILE, "my tools"), ("app.ron", "my window"), ("posts/own.js", "post"), ("setups/a/b.json", "setup"), ("tools/.installed.json", "{}"), ("running/1.lock", "")]
+        {
+            let p = old.join(name);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        }
+        assert_eq!(data_dir_in(root), old, "in use until it is taken over");
+        assert_eq!(rename_data_dir(root).unwrap(), Some(new.clone()));
+        assert_eq!(data_dir_in(root), new);
+        for (name, text) in
+            [(TOOLS_FILE, "my tools"), ("app.ron", "my window"), ("posts/own.js", "post"), ("setups/a/b.json", "setup"), ("tools/.installed.json", "{}")]
+        {
+            assert_eq!(fs::read_to_string(new.join(name)).unwrap(), text, "{name}");
+            assert_eq!(fs::read_to_string(old.join(name)).unwrap(), text, "the old folder stays: {name}");
+        }
+        assert!(!new.join("running").exists());
+
+        fs::write(new.join(TOOLS_FILE), "newer tools").unwrap();
+        assert!(rename_data_dir(root).unwrap().is_none());
+        assert_eq!(fs::read_to_string(new.join(TOOLS_FILE)).unwrap(), "newer tools");
+        let left: Vec<_> = fs::read_dir(root).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left.len(), 2, "no part folder left: {left:?}");
+    }
+
+    /// A folder that cannot be copied stays in use.
+    #[test]
+    fn a_data_folder_that_cannot_be_taken_over_stays_in_use() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join("cam-develop");
+        let mut deep = old.clone();
+        for _ in 0..20 {
+            deep.push("d");
+        }
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(old.join(TOOLS_FILE), "my tools").unwrap();
+        assert!(rename_data_dir(tmp.path()).is_err());
+        assert_eq!(data_dir_in(tmp.path()), old);
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(old.join(TOOLS_FILE)).unwrap(), "my tools");
+    }
+
+    /// App data in ~/.config/cambene; the earlier ~/.local/share folder
     /// is taken over once, files already there are kept.
     #[test]
     fn data_dir_is_the_config_folder_and_old_files_move_over_once() {
@@ -2159,14 +2270,14 @@ mod data_dir_tests {
         fs::create_dir_all(&old).unwrap();
         fs::write(old.join(TOOLS_FILE), "old tools").unwrap();
         fs::write(old.join("app.ron"), "old app").unwrap();
-        assert_eq!(data_dir(), Some(config.join("cam-develop")));
+        assert_eq!(data_dir(), Some(config.join("cambene")));
         let copied = migrate_data_dir();
         assert_eq!(copied.len(), 2);
-        assert_eq!(fs::read_to_string(config.join("cam-develop").join(TOOLS_FILE)).unwrap(), "old tools");
+        assert_eq!(fs::read_to_string(config.join("cambene").join(TOOLS_FILE)).unwrap(), "old tools");
         // Second start: nothing overwritten.
-        fs::write(config.join("cam-develop").join("app.ron"), "new app").unwrap();
+        fs::write(config.join("cambene").join("app.ron"), "new app").unwrap();
         assert!(migrate_data_dir().is_empty());
-        assert_eq!(fs::read_to_string(config.join("cam-develop").join("app.ron")).unwrap(), "new app");
+        assert_eq!(fs::read_to_string(config.join("cambene").join("app.ron")).unwrap(), "new app");
         unsafe {
             match saved.0 {
                 Some(v) => std::env::set_var("XDG_DATA_HOME", v),

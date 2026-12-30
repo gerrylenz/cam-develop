@@ -20,6 +20,12 @@ use std::sync::{Arc, Mutex};
 /// GitHub repository the releases come from.
 pub const REPO: &str = "gerrylenz/cam-develop";
 
+/// The AppImage of version `v` in a release. A release also has it under the
+/// earlier name, for the programs up to 0.7.96 that look for that one only.
+fn appimage_names(v: &str) -> [String; 2] {
+    [format!("CAMbene-{v}-x86_64.AppImage"), format!("cam-develop-{v}-x86_64.AppImage")]
+}
+
 /// eframe storage key of the automatic check setting.
 pub const AUTO_CHECK_KEY: &str = "ui.update_auto_check";
 
@@ -206,8 +212,10 @@ pub fn pick_newest(releases: &serde_json::Value, current: Version) -> Option<Rel
         // The versioned file only: a release also carries a copy under a fixed
         // name for the README's download link.
         let tag = r["tag_name"].as_str().unwrap_or_default();
-        let want = format!("cam-develop-{}-x86_64.AppImage", tag.trim_start_matches('v'));
-        let appimage = assets.iter().find(|a| a.name == want).cloned();
+        let appimage = appimage_names(tag.trim_start_matches('v'))
+            .iter()
+            .find_map(|want| assets.iter().find(|a| a.name == *want))
+            .cloned();
         let sha256 = appimage.as_ref().and_then(|ai| {
             let want = format!("{}.sha256", ai.name);
             assets.iter().find(|a| a.name == want).cloned()
@@ -620,6 +628,27 @@ mod tests {
         let got = pick_newest(&serde_json::json!([r]), v("0.3.1")).unwrap();
         assert_eq!(got.appimage.as_ref().unwrap().name, "cam-develop-0.3.1700-x86_64.AppImage");
         assert_eq!(got.sha256.as_ref().unwrap().name, "cam-develop-0.3.1700-x86_64.AppImage.sha256");
+    }
+
+    /// The new file name is taken, whatever the order; a release with the
+    /// earlier name alone still counts.
+    #[test]
+    fn appimage_is_found_under_the_new_and_the_earlier_name() {
+        let old = release("v0.8.3", false, false);
+        let mut both = old.clone();
+        let assets = both["assets"].as_array_mut().unwrap();
+        for a in old["assets"].as_array().unwrap() {
+            let text = a.to_string().replace("cam-develop-", "CAMbene-");
+            assets.push(serde_json::from_str(&text).unwrap());
+        }
+        let name = |r: &serde_json::Value| {
+            let got = pick_newest(&serde_json::json!([r]), v("0.7.96")).unwrap();
+            assert!(got.installable());
+            (got.appimage.unwrap().name, got.sha256.unwrap().name)
+        };
+        let new = "CAMbene-0.8.3-x86_64.AppImage";
+        assert_eq!(name(&both), (new.into(), format!("{new}.sha256")));
+        assert_eq!(name(&old).0, "cam-develop-0.8.3-x86_64.AppImage");
     }
 
     #[test]

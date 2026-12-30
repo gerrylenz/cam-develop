@@ -383,8 +383,9 @@ fn run_gui(
         );
     }
 
-    // App data in the user's config folder (~/.config/cam-develop); files of
-    // the earlier folder (~/.local/share/cam-develop) are taken over once.
+    // App data in the user's config folder (~/.config/cambene); files of the
+    // earlier folders (cam-develop there and in ~/.local/share) are taken
+    // over once.
     for f in crate::cam::tool_library::migrate_data_dir() {
         eprintln!("cam-develop: übernommen nach {}", f.display());
     }

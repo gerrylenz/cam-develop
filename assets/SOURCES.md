@@ -29,7 +29,7 @@ Repository (Apache-2.0). Die Schriften in `fonts/` sind fremd, siehe unten.
   `icons/app_logo.ico` (2026-12-19, Windows-Programm-Icon, 16 bis 256 px)
   ist ebenso gerendert (`cargo test --release make_app_logo_ico -- --ignored`).
 - `../appdata/` (2026-12-18) — Dateien, die das Programm im Datenordner
-  (`~/.config/cam-develop`) erwartet und beim Start von GitHub (Branch main) nachlädt:
+  (`~/.config/cambene`) erwartet und beim Start von GitHub (Branch main) nachlädt:
   `tools/` (Fusion-Werkzeug- und Halterbibliotheken `tools.json`,
   `tools1.json`, `holder.json`) und `fixtures/` (Futter und
   `spannbacke.step`, Schraubstockbacke 20 × 100 × 40 mit Riffelung und zwei

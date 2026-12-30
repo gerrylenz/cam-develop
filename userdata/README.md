@@ -1,7 +1,7 @@
 # Nutzerdaten
 
-Die App liest und schreibt ihre Daten im Benutzerordner `~/.config/cam-develop`
-(vorher `~/.local/share/cam-develop` — wird beim ersten Start übernommen).
+Die App liest und schreibt ihre Daten im Benutzerordner `~/.config/cambene`
+(vorher `cam-develop` dort oder in `~/.local/share` — wird beim ersten Start übernommen).
 Dieser Ordner im Repo ist die Kopie zum Mitnehmen:
 
 - `cam_tools.json` — Werkzeugbibliothek und Maschinenprofil (Spindelleistung, Steifigkeit Portal %).
