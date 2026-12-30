@@ -27,7 +27,6 @@ impl CamSession {
 
     pub fn reset_wcs(&mut self) {
         self.wcs_origin = glam::DVec3::ZERO;
-        self.zero_placed = true;
     }
 
     /// WCS at selection AABB center (multi-select aware).
@@ -129,7 +128,6 @@ impl CamSession {
         doc: Option<&CadDocument>,
         origin: glam::DVec3,
     ) -> String {
-        self.zero_placed = true;
         self.set_wcs_origin_everywhere(engine, origin);
         let head = t!(
             "session.wcs_set",
@@ -163,7 +161,6 @@ impl CamSession {
     /// block it counts for that block, the others keep theirs (`all`: for the
     /// same place of every block). Returns the status text.
     pub fn put_wcs_on_node(&mut self, engine: &mut CamEngine, scene: &mut Scene, doc: Option<&CadDocument>, p: glam::DVec3, all: bool) -> String {
-        self.zero_placed = true;
         if all {
             return self.apply_wcs(engine, scene, doc, p);
         }

@@ -1268,7 +1268,6 @@ fn wcs_follows_a_new_stock() {
     let mut s = headless_state();
     load_gallery(&mut s);
     commands::create_stock_from_spec(&mut s).unwrap();
-    s.cam.zero_placed = true; // by hand
     let at = |b: crate::geometry::bounding_box::Aabb, k: [f64; 3]| b.min + (b.max - b.min) * glam::DVec3::from_array(k);
     for (i, k) in [[0.0, 0.0, 0.0], [0.5, 0.5, 1.0], [1.0, 0.0, 1.0], [0.5, 0.5, 0.5]].into_iter().enumerate() {
         for remove in [false, true] {
@@ -1292,27 +1291,6 @@ fn wcs_follows_a_new_stock() {
     s.stock_spec.x_neg += 3.0;
     commands::create_stock_from_spec(&mut s).unwrap();
     assert_eq!(s.cam.wcs_origin, o);
-}
-
-/// 2026-12-30: a zero nobody placed lies in Z on top of the stock, also of
-/// the next one; one placed by hand, the world's too, stays where it was put.
-#[test]
-fn an_unplaced_zero_lies_on_top_of_the_stock() {
-    let mut s = headless_state();
-    load_gallery(&mut s);
-    let xy = s.cam.wcs_origin.truncate();
-    for more in [0.0, 3.0, 1.5] {
-        s.stock_spec.z_pos += more;
-        commands::create_stock_from_spec(&mut s).unwrap();
-        let top = s.cam.stock.as_ref().unwrap().aabb.max.z;
-        assert!((s.cam.wcs_origin.z - top).abs() < 1e-9 && top.abs() > 1.0, "{:?} {top}", s.cam.wcs_origin);
-        assert!((s.cam.wcs_origin.truncate() - xy).length() < 1e-9);
-        assert_eq!(s.cam_engine.wcs.active_frame().origin, s.cam.wcs_origin);
-    }
-    assert_eq!(run(&mut s, "wcs.reset").0, Dispatch::Ran);
-    s.stock_spec.z_pos += 2.0;
-    commands::create_stock_from_spec(&mut s).unwrap();
-    assert!(s.cam.wcs_origin.length() < 1e-9, "{:?}", s.cam.wcs_origin);
 }
 
 /// 2026-12-21: another stock afterwards — every path is outdated, also one
