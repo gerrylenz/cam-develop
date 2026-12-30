@@ -1977,6 +1977,14 @@ fn only_wrapped_marked(s: &AppState) -> bool {
 fn r_engrave_template(s: &mut AppState, ctx: &mut CommandCtx) {
     pick_drawing(s, ctx, crate::app::drawing::DrawingUse::Engrave);
 }
+/// Text…: written in the window and laid on like a drawing.
+fn r_text(s: &mut AppState, _: &mut CommandCtx) {
+    use crate::app::drawing::DrawingUse as U;
+    let what = if s.cam.is_plasma() { U::Through } else { U::Engrave };
+    if let Err(e) = s.open_text(what) {
+        s.status = e;
+    }
+}
 /// Zeichnung auflegen…: to mill or cut it; what exactly is asked there.
 fn r_drawing_place(s: &mut AppState, ctx: &mut CommandCtx) {
     use crate::app::drawing::DrawingUse as U;
@@ -3017,6 +3025,7 @@ static REGISTRY: &[CommandSpec] = &[
         r_op_deselect
     ),
     cmd!("drawing.place", StratSlot, None, can_lay_drawing, r_drawing_place),
+    cmd!("drawing.text", StratSlot, None, can_lay_drawing, r_text),
     // Formen: simple parts without a CAD file
     cmd!("shape.rect", Stock, None, not_importing, r_shape_rect),
     cmd!("shape.frame", Stock, None, not_importing, r_shape_frame),

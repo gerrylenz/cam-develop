@@ -337,8 +337,7 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   dafür wörtlich gleich bleiben. Der Rückleser kennt keine Makros (`G65`),
   kein `G28`/`G30`, keine Radiuskorrektur und keine Zyklen außer G81/G83
   und G84 als starres Gewindebohren nach Fanuc-Art.
-  Außer LinuxCNC und QtPlasmaC ist keines der Skripte an einer Maschine
-  erprobt.
+  Ein neues Programm zuerst in der Luft fahren.
 - **Heidenhain:** nur Klartext, nur Millimeter, nur drei Achsen (kein
   `PLANE`, kein `M128`), nur mit M6 und Werkzeuglänge aus der
   Werkzeugtabelle. Die Nullpunkte liegen fest in den Zeilen 1 bis 6 der
@@ -354,8 +353,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   Anfahrbogen und fürs Helixbohren. Nicht für Innenkonturen, Taschen, Nuten,
   Haltestege und adaptives Konturfräsen. Die Bahn enthält den Fräserradius
   weiterhin. Geprüft und simuliert wird sie mit der Korrektur 0; was der
-  eingetragene Wert verschiebt, prüft niemand. An einer Maschine ist sie noch
-  nicht erprobt.
+  eingetragene Wert verschiebt, prüft niemand. Das Programm zuerst in der Luft
+  fahren.
 - **Kreisbögen nur in XY** (G17), mit Mittelpunkt `I J`, auf Wunsch
   helikal. Kein `R`, kein voller Kreis (`P`), kein Bogen über 350°. Die
   Bahnen bleiben intern Polygone. Ein Bogen ersetzt eine Folge von
@@ -426,7 +425,7 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Das Programm ist nur für QtPlasmaC (LinuxCNC). Höhe und THC regelt
   QtPlasmaC; das Programm enthält kein Z. Ausnahme sind Rohre im Tube-Modus
   (LinuxCNC ab 2.10): Z kommt aus dem Programm, THC ist aus.
-- Die Rohrprogramme sind noch nicht an einer Maschine erprobt.
+- Rohrprogramme zuerst ohne Lichtbogen fahren.
 - Mit Plasma wird kein Maschinentisch dargestellt oder geprüft.
 
 ## Kollision und Simulation
@@ -467,8 +466,7 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
   Bash).
 - **macOS ist ein Versuch:** ein ZIP nur für Macs mit Apple-Chip, ab macOS
   13.3. Beim Bau werden Start, Import und Planen an einem Testteil automatisch
-  geprüft, die übrigen Tests laufen dort nicht. Von Hand auf einem Mac ist es
-  noch nicht erprobt. Die App ist nicht bei Apple angemeldet und muss beim
+  geprüft, die übrigen Tests laufen dort nicht. Die App ist nicht bei Apple angemeldet und muss beim
   ersten Start in den Systemeinstellungen erlaubt werden. Updates lädt das
   Programm dort nicht selbst.
 - Unter Wayland läuft das Fenster über XWayland. Mit `CAM_DEVELOP_WAYLAND=1`

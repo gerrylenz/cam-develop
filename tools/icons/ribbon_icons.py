@@ -1061,6 +1061,16 @@ def _drawing(ic):
 
 add('drawing_place', flat('drawing_place', 'Zeichnung auflegen', _drawing))
 
+
+def _text(ic):
+    pr = box(36, 36, 8)
+    pr.box(ic, -18, -18, 0, 18, 18, 6)
+    # A capital T on the plate, its foot to the front.
+    ic.stroke(poly([pr.p(x, y, 6) for x, y in ((-12, 12), (-12, 6), (-3, 6), (-3, -12), (3, -12), (3, 6), (12, 6), (12, 12))]), A3, 2.55, fill=A2)
+
+
+add('drawing_text', flat('drawing_text', 'Text', _text))
+
 # ------------------------------------------------- dark theme and output ----
 
 MAP = {}

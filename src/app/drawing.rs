@@ -1,10 +1,12 @@
-//! A drawing (DXF, SVG) laid on the part: engraved, milled as pockets, cut
+//! A drawing (DXF, SVG, or a text written here) laid on the part: engraved, milled as pockets, cut
 //! through, or cut out of the plate. The window is
 //! [`crate::ui::template_window`], the geometry [`crate::cad::drawing`].
 
 use crate::app::state::{AppState, StockOrigin};
 use crate::cad::drawing::{CutJob, Outline, Work};
+use crate::app::fonts::{self, Font};
 use crate::cam::engrave_template::{Mantle, Placement, Template};
+use crate::cam::lettering::{self, Lettering};
 use crate::geometry::bounding_box::Aabb;
 use glam::{DMat4, DVec2};
 use std::path::{Path, PathBuf};
@@ -49,12 +51,35 @@ impl DrawingUse {
     }
 }
 
+/// The text of a drawing that is written, not read from a file.
+#[derive(Debug, Clone)]
+pub struct Written {
+    pub letters: Lettering,
+    pub font: Font,
+    /// What the font list is narrowed down to.
+    pub search: String,
+    /// … and to those of single lines.
+    pub only_lines: bool,
+    /// What the drawing shows now.
+    shown: Option<(Lettering, String, fonts::Style)>,
+}
+
+/// How the last text was written, kept for the next one.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TextSetup {
+    pub letters: Lettering,
+    pub family: String,
+    pub style: fonts::Style,
+}
+
 /// The window: the drawing, what becomes of it and where it lies.
 #[derive(Debug, Clone)]
 pub struct DrawingDialog {
     /// File name (for names of features and parts).
     pub name: String,
     pub template: Template,
+    /// The drawing is this text (else read from a file).
+    pub text: Option<Written>,
     pub what: DrawingUse,
     /// Engrave: along the lines drawn (else the areas between them).
     pub follow_lines: bool,
@@ -72,6 +97,29 @@ pub struct DrawingDialog {
 }
 
 impl DrawingDialog {
+    /// A text: its drawing made anew where the text, its font or its size
+    /// was changed. A width set by hand counts as another height of letters.
+    pub fn write_text(&mut self) -> Result<(), String> {
+        let Some(w) = self.text.as_mut() else { return Ok(()) };
+        let size = self.template.size().x;
+        if size > MIN_WIDTH && (self.place.width - size).abs() > 1e-6 && w.shown.as_ref().is_some_and(|s| s.0 == w.letters) {
+            w.letters.height = (w.letters.height * self.place.width / size).clamp(TEXT_HEIGHT.0, TEXT_HEIGHT.1);
+        }
+        let now = (w.letters.clone(), w.font.family.clone(), w.font.style.clone());
+        if w.shown.as_ref() != Some(&now) {
+            self.template = lettering::outlines(&w.letters, &w.font.data, w.font.style.index)?;
+            self.name = short(&w.letters.text);
+            w.shown = Some(now);
+            // Single lines are followed; areas are the strokes of letters.
+            self.follow_lines = self.template.strokes;
+        }
+        if !self.template.rings.is_empty() {
+            // (An upright line alone has none.)
+            self.place.width = self.template.size().x.max(MIN_WIDTH);
+        }
+        Ok(())
+    }
+
     /// The mantle the drawing is wound round: the one its middle lies on.
     pub fn mantle(&self) -> Option<&Mantle> {
         if self.what != DrawingUse::Engrave || !self.wind {
@@ -92,11 +140,52 @@ impl DrawingDialog {
     }
 }
 
+/// Smallest width in the window [mm].
+pub const MIN_WIDTH: f64 = 0.01;
+
+/// Smallest and largest height of the letters of a text [mm].
+pub const TEXT_HEIGHT: (f64, f64) = (0.2, 2000.0);
+
+/// A text as a name: one line, not too long.
+fn short(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= 24 { line } else { line.chars().take(23).chain(['…']).collect() }
+}
+
 impl AppState {
-    /// The window for the drawing at `path`: at its own size in the middle
-    /// of the part, smaller where it would not fit.
+    /// The window for a text, as the last one was written.
+    pub fn open_text(&mut self, what: DrawingUse) -> Result<(), String> {
+        let (letters, font) = match &self.text_setup {
+            // A font no longer there: the one built in.
+            Some(t) => (t.letters.clone(), fonts::load(&t.family, &t.style).unwrap_or_else(|_| fonts::built_in())),
+            None => (Lettering::default(), fonts::built_in()),
+        };
+        let mut template = lettering::outlines(&letters, &font.data, font.style.index)?;
+        let mut letters = letters;
+        if template.rings.is_empty() {
+            letters.text = Lettering::default().text;
+            template = lettering::outlines(&letters, &font.data, font.style.index)?;
+        }
+        self.lay_on(short(&letters.text), template, what)?;
+        if let Some(d) = self.template_dialog.as_mut() {
+            d.follow_lines = d.template.strokes;
+            let shown = Some((letters.clone(), font.family.clone(), font.style.clone()));
+            d.text = Some(Written { letters, font, search: String::new(), only_lines: false, shown });
+            // Made smaller to fit: with letters of that size.
+            d.write_text()?;
+        }
+        Ok(())
+    }
+
+    /// The window for the drawing at `path`.
     pub fn open_drawing(&mut self, path: &Path, what: DrawingUse) -> Result<(), String> {
         let template = crate::cam::engrave_template::read(path)?;
+        self.lay_on(path.file_stem().and_then(|n| n.to_str()).unwrap_or("").to_string(), template, what)
+    }
+
+    /// The window for `template`: at its own size in the middle of the part,
+    /// smaller where it would not fit.
+    fn lay_on(&mut self, name: String, template: Template, what: DrawingUse) -> Result<(), String> {
         let part = crate::app::commands::stock_aabb_from_model(self).ok_or(t!("drawing.no_part"))?;
         let mantles = self.drawing_mantles();
         let (size, mut room) = (template.size(), part.size().truncate());
@@ -127,8 +216,9 @@ impl AppState {
             }
         }
         self.template_dialog = Some(DrawingDialog {
-            name: path.file_stem().and_then(|n| n.to_str()).unwrap_or("").to_string(),
+            name,
             template,
+            text: None,
             what,
             follow_lines: true,
             place: Placement { width, center: c, angle_deg: 0.0, mirror: false },
@@ -190,6 +280,12 @@ impl AppState {
     pub fn drawing_check(&self, d: &DrawingDialog) -> Result<(), String> {
         if let Some(why) = self.drawing_refused(d.what) {
             return Err(why.into());
+        }
+        if d.text.is_some() && d.template.rings.is_empty() {
+            return Err(t!("lettering.empty").into());
+        }
+        if d.template.strokes && d.what != DrawingUse::Engrave {
+            return Err(t!("lettering.lines_only").into());
         }
         if d.place.width <= 1e-6 || (d.what.has_depth() && d.depth <= 1e-6) {
             return Err(t!("template.bad_size").into());

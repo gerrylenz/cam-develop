@@ -327,8 +327,7 @@ This page lists every limitation the code shows.
   conditions (QtPlasmaC tube mode) must stay word for word the same for
   this. The reader knows no macros (`G65`), no `G28`/`G30`, no cutter radius
   compensation and no cycles except G81/G83 and G84 as Fanuc-style rigid
-  tapping. Apart from LinuxCNC and
-  QtPlasmaC none of the scripts has been tried on a machine.
+  tapping. Run a new program in the air first.
 - **Heidenhain:** Klartext only, millimetres only, three axes only (no
   `PLANE`, no `M128`), only with M6 and the tool length from the tool table.
   The work offsets are fixed to rows 1 to 6 of the preset table. In deep
@@ -343,8 +342,8 @@ This page lists every limitation the code shows.
   lead-in arc and for helical boring. Not for inner contours, pockets, slots,
   holding tabs and adaptive contour milling. The path still contains the
   cutter radius. It is checked and simulated with a correction of 0; nothing
-  checks what the value entered shifts. It has not been tried on a machine
-  yet.
+  checks what the value entered shifts. Run the program in the air
+  first.
 - **Arcs only in XY** (G17), with the centre as `I J`, optionally helical.
   No `R`, no full circle (`P`), no arc over 350°. Internally the toolpaths
   stay polygons. An arc replaces a run of feed moves only when every point
@@ -409,7 +408,7 @@ This page lists every limitation the code shows.
 - The program is for QtPlasmaC (LinuxCNC) only. QtPlasmaC controls height
   and THC; the program has no Z. The exception is tubes in tube mode (LinuxCNC
   2.10 and later): Z comes from the program, THC is off.
-- The tube programs have not been tried on a machine yet.
+- Run tube programs without the arc first.
 - With Plasma no machine table is shown or checked.
 
 ## Collision and simulation
@@ -446,8 +445,7 @@ This page lists every limitation the code shows.
   not all tests with every change. The scripts are Bash (Git Bash on Windows).
 - **macOS is experimental:** a ZIP only for Macs with an Apple chip, macOS 13.3
   or newer. The build checks start, import and planning on a test part
-  automatically; the other tests do not run there. Nobody has tried it by hand
-  on a Mac yet. The app is not registered with Apple and has to be allowed in
+  automatically; the other tests do not run there. The app is not registered with Apple and has to be allowed in
   System Settings at the first start. The program does not install updates by
   itself there.
 - Under Wayland the window runs through XWayland. With

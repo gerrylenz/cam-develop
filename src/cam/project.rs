@@ -239,6 +239,9 @@ pub struct ViewSnapshot {
     pub show_wcs: bool,
     #[serde(default = "default_wcs_origin")]
     pub wcs_origin: [f64; 3],
+    /// By hand; a project from before it was noted keeps its zero.
+    #[serde(default = "default_true")]
+    pub zero_placed: bool,
     /// Offset applied by „Bahn an WCS legen“ (Phase 37).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wcs_place_offset: Option<[f64; 3]>,

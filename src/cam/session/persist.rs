@@ -133,6 +133,7 @@ impl CamSession {
                 work_envelope: self.work_envelope,
                 show_wcs: self.show_wcs,
                 wcs_origin: [self.wcs_origin.x, self.wcs_origin.y, self.wcs_origin.z],
+                zero_placed: self.zero_placed,
                 wcs_place_offset: self.wcs_place_offset.map(|o| [o.x, o.y, o.z]),
                 auto_place_on_wcs: self.auto_place_on_wcs,
                 rotary_mount: self.rotary_mount,
@@ -270,6 +271,7 @@ impl CamSession {
         self.sync_work_envelope();
         self.show_wcs = v.show_wcs;
         self.wcs_origin = glam::dvec3(v.wcs_origin[0], v.wcs_origin[1], v.wcs_origin[2]);
+        self.zero_placed = v.zero_placed;
         self.wcs_place_offset = v.wcs_place_offset.map(|o| glam::dvec3(o[0], o[1], o[2]));
         self.auto_place_on_wcs = v.auto_place_on_wcs;
         self.heightfield_resolution = v.heightfield_resolution.clamp(8, 128);

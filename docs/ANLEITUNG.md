@@ -1015,6 +1015,10 @@ neue Schnittwerte.
 
 Der Nullpunkt (WCS) ist der Punkt, an dem du an der Maschine antastest.
 
+Solange du ihn nicht selbst setzt, liegt Z beim Fräsen auf der Oberseite des
+Rohteils und geht mit, wenn du das Rohteil änderst. X und Y stellst du hier
+ein.
+
 Klicke in der Gruppe „WCS“ auf:
 
 - **Roh Min:** die vordere linke untere Ecke des Rohteils, oder
@@ -1433,6 +1437,38 @@ jeden Strich einmal in der Mitte ab, breite Stellen räumt es nicht aus.
    Tisch liegt. Die Zeichnung geht mit.
 4. Markiere die Zeichnung und wähle **Gravieren**, bei Flächen auch V-Carving.
 
+**Einen Text schreiben und gravieren** (auf einer Platte oder um eine Welle):
+
+1. Klicke unter FORMEN auf **Text**. Zum Gravieren braucht das Teil schon ein
+   Rohteil.
+2. Tippe den Text ein, auch mehrere Zeilen. Wähle **Schriftart** und Schnitt.
+   Zur Wahl stehen die Schriften deines Computers und eine eingebaute, aber
+   nur solche, die alle Zeichen deines Textes haben. Jeder Name steht in
+   seiner eigenen Schrift da. Die
+   Draufsicht zeigt sofort, wie der Text liegt.
+3. Stelle die **Schrifthöhe** ein (Höhe der Großbuchstaben). Änderst du
+   stattdessen die Breite, wächst die Schrift mit. **Abstand** rückt die
+   Buchstaben auseinander oder zusammen.
+4. Lege Lage und Tiefe fest und klicke auf **Übernehmen**. Statt Gravieren
+   gehen auch Tasche, Durchbruch und Ausschneiden.
+5. Wähle **V-Carving** oder **Gravieren** wie bei einer Zeichnung.
+
+**Einlinien-Schriften** sind zum Gravieren gemacht: Ihre Buchstaben bestehen
+aus einzelnen Linien, und der Fräser fährt jeden Strich einmal ab. In der
+Schriftauswahl steht rechts „Einlinie“ dabei; der Haken **nur
+Einlinien-Schriften** blendet die anderen aus. Danach wählst du **Gravieren**.
+Für V-Carving, Tasche, Durchbruch und Ausschneiden brauchst du eine normale
+Schrift. Schriften mit dem Hinweis „nur Zahlen“ haben keine Buchstaben.
+
+**Eigene Schriften** musst du nicht im System installieren. Öffne die
+Schriftauswahl, klicke auf **Eigene Schriften …** und kopiere die Dateien in
+den Ordner, der aufgeht (`~/.config/cam-develop/fonts`). Es gehen TTF und OTF
+und Einlinien-Schriften als SVG-Schrift. Sie erscheinen gleich in der Liste.
+
+Der Text wird beim Übernehmen zu Umrissen. Willst du ihn später ändern,
+lösche die Gravur und klicke wieder auf **Text**: Text, Schriftart und Höhe
+vom letzten Mal stehen noch da.
+
 Die Statuszeile meldet außerdem:
 
 > abgelehnt: Rundum Ø50.0 × 141.0: kein Kugelfräser zum Schlichten, dessen
@@ -1837,6 +1873,7 @@ Was das Programm grundsätzlich nicht kann, steht in
 | Fenster und Anzeige | `~/.config/cam-develop/app.ron` |
 | App-Daten | `~/.config/cam-develop/tools`, `fixtures`, `lang`, `posts`, `standard` |
 | Setups unter eigenem Namen | `~/.config/cam-develop/setups/` |
+| Eigene Schriften | `~/.config/cam-develop/fonts/` |
 | Zwischenspeicher | `~/.cache/cam-develop/` |
 | Aus einer STL erzeugte Modelle | neben der STL-Datei (`…_relief.step`, `…_relief.stl`) |
 

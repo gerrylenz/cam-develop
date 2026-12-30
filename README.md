@@ -65,7 +65,7 @@ comparison tests on the reference part also run on Windows.
 Apple chip, macOS 13.3 or newer: unpack it and start `cam-develop.app`. macOS
 blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning
-are checked automatically, nobody has tried it by hand on a Mac yet.
+are checked automatically.
 
 ### New in version 0.7 (since 0.6)
 
@@ -75,6 +75,8 @@ are checked automatically, nobody has tried it by hand on a Mac yet.
 - **Lay on drawings (DXF or SVG):** as an engraving, a pocket, an opening or
   the part cut out. In the 3D view you move, resize and stretch an engraving
   laid on with the mouse.
+- **Write a text:** type it in the **SHAPES** tab, choose a font and lay it on
+  like a drawing.
 - **Wind round a tube or shaft:** the drawing is engraved with the 4th axis.
   Once all the way round, its start and end snap together.
 - **Engraving:** exactly along the lines and as deep as the operation says.
@@ -84,9 +86,8 @@ are checked automatically, nobody has tried it by hand on a Mac yet.
   Setup → Safety.
 - **Faster:** the check against the finished part runs on several cores.
 
-The new functions of 0.7, G41/G42 and the 3D toolpaths have not been tried on
-a machine yet: look at them in the simulation and run the program in the air
-first.
+Look at every new program in the simulation first, and run it in the air
+first on the machine.
 
 **Coming from 0.6 or older:** click **Toolpaths** once in existing projects,
 saved toolpaths do not change by themselves. Before that, check the safe
@@ -374,6 +375,19 @@ be edited, excluded or added by hand in the browser.
   - the automatic plan V-carves areas when a pointed tool is available,
     otherwise engraves it
   - SVG: filled shapes only; convert text to paths first
+- **Lay on a text** (SHAPES → **Text**): type one or more lines and choose
+  any TrueType or OpenType font of the computer; one is built in. Only fonts
+  that have all characters of the text are offered, each name written in its
+  own font. Letter
+  height, letter and line spacing and alignment can be set. The text is then
+  laid on like a drawing: engraved, V-carved, milled as a pocket, cut through,
+  cut out or wound round a shaft. Letters that overlap become one outline.
+  Characters the font does not have are named in the window
+  - **Single-line fonts:** 17 font families for engraving are built in, all
+    with umlauts. Their letters are lines, not outlines: the tool runs once
+    along each stroke
+  - **Own fonts:** the font list opens a folder of the program; TTF, OTF and
+    single-line SVG fonts copied there appear at once, without installing them
 - **3D roughing:** clears in levels, adaptively like the clearing, with two
   tiles: "3D feature" only over the marked features (one tool radius larger
   all round), "3D part" without a selection the whole stock around the part
@@ -570,8 +584,8 @@ be edited, excluded or added by hand in the browser.
     Machine, below the control): program and sequence numbers, tool list,
     `M1`, preselected tool, optional `/` blocks, `G53` or `G28`, end position,
     `G187`, chip conveyor, coolant (`M8`, `M88`, `M83`, `M73`), arcs with `R`,
-    tapping with `G95`. Not there: probing, tool measuring, 5 axes. Not yet
-    run on a machine.
+    tapping with `G95`. Not there: probing, tool measuring, 5 axes. Run a
+    new program in the air first.
   - `heidenhain.js` (iTNC 530, TNC 320/620/640, TNC 7) writes Klartext (`.h`)
     instead of G-code: `TOOL CALL`, `L … FMAX`, circles as `CC`/`C`, helices as
     `CP IPA`, drilling as cycle 200, tapping as cycle 207, the retract with
@@ -580,7 +594,7 @@ be edited, excluded or added by hand in the browser.
     length from the tool table. Millimetres and three axes only; the rotary
     axis, simultaneous 4-axis and the floating tap holder are refused.
     Settings: notes, tool list, `M1`, `TOOL DEF`, path tolerance with
-    cycle 32. Not yet run on a machine.
+    cycle 32. Run a new program in the air first.
   - A script may declare settings of its own (`properties`, read with
     `property(id)`); they are shown there and kept in the machine profile.
   - `uccnc.js` writes `G4 P` in milliseconds (UCCNC's default), a plain
@@ -689,8 +703,7 @@ be edited, excluded or added by hand in the browser.
     `G38.2` and moves to all heights itself. This needs LinuxCNC 2.10 or later
     (development version) and `plasmac.probe-out` connected to
     `motion.probe-input`. For LinuxCNC 2.9 a program without Z can be chosen
-    under Setup → Plasma. Neither has been tried on a machine yet: do the
-    first run without the arc.
+    under Setup → Plasma. Do the first run without the arc.
 
 ### Project and user interface
 
@@ -1000,6 +1013,7 @@ Apache-2.0 (see [`assets/SOURCES.md`](assets/SOURCES.md)).
 | [Open CASCADE Technology](https://dev.opencascade.org/) 8.0.2 (through `opencascade` and `opencascade-sys` from the fork [gerrylenz/opencascade-rs](https://github.com/gerrylenz/opencascade-rs/tree/occt-8), branch `occt-8`) | LGPL-2.1 with OCCT exception | linked **statically**, see below |
 | [`clipper2-rust`](https://github.com/larsbrubaker/clipper2-rust) (Rust port of [Clipper2](https://github.com/PolyClipping/Clipper2)) | BSL-1.0 | polygon offsets |
 | egui default fonts (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | embedded in the binary |
+| single-line fonts for engraving: Relief SingleLine, EMS, Twin Sans, Hershey (in `assets/fonts/single_line/`) | OFL-1.1, Hershey fonts licence | embedded in the binary; authors and sources in [`assets/SOURCES.md`](assets/SOURCES.md) |
 | tools and colour palette for drawing the icons (in `third_party/`) | MIT or Apache-2.0 | license texts in the folder; the icons themselves are original work |
 | [`boa_engine`](https://github.com/boa-dev/boa) (JavaScript engine of the post processors) | MIT or Unlicense | linked into the binary |
 | Mozilla root certificates ([`webpki-roots`](https://github.com/rustls/webpki-roots), for the update check) | CDLA-Permissive-2.0 | embedded in the binary |

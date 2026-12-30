@@ -852,6 +852,9 @@ pub struct CamSession {
     /// Margin around stock when syncing envelope from Rohteil.
     /// Workpiece coordinate system origin (Phase 32).
     pub wcs_origin: glam::DVec3,
+    /// The zero was put where it is by hand. Until then its Z is the top of
+    /// the stock.
+    pub zero_placed: bool,
     pub show_wcs: bool,
     /// Phase 14.24 — authoritative keep-out / island / uncertain overlay (read-only).
     pub safety_overlay: CamSafetyOverlay,
@@ -1219,6 +1222,7 @@ impl CamSession {
             work_envelope_enabled: true,
             show_work_envelope: true,
             wcs_origin: glam::DVec3::ZERO,
+            zero_placed: false,
             show_wcs: true,
             safety_overlay: CamSafetyOverlay::default(),
             // Off in a new installation (2026-12-24); the choice made in the

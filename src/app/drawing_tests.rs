@@ -665,6 +665,7 @@ fn wound_round(sample: &str, cmd: &str, kind: crate::cam::OperationKind, lines: 
     use crate::cad::shapes::ShapeKind;
     use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
     use crate::cam::toolpath::MotionType;
+    let text = sample.strip_prefix("text:");
     let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/vorlagen").join(sample);
     let dir = tempfile::tempdir().unwrap();
     let step = shapes::make(&ShapeSpec { kind: ShapeKind::Tube, diameter: 50.0, tube_wall: 5.0, length: 150.0, ..Default::default() }, dir.path()).unwrap();
@@ -687,7 +688,15 @@ fn wound_round(sample: &str, cmd: &str, kind: crate::cam::OperationKind, lines: 
     s.stock_spec = crate::cam::stock_spec::StockSpec { form: crate::cam::stock_spec::StockForm::Round, radial: 0.0, ..Default::default() };
     commands::create_stock_from_spec(&mut s).unwrap();
 
-    s.open_drawing(&sample, DrawingUse::Engrave).unwrap();
+    match text {
+        Some(text) => {
+            write(&mut s, text, DrawingUse::Engrave);
+            if lines {
+                single_line(&mut s, "EMS Tech");
+            }
+        }
+        None => s.open_drawing(&sample, DrawingUse::Engrave).unwrap(),
+    }
     // The window offers it and shows the mantle unrolled.
     let ctx = eframe::egui::Context::default();
     let mut seen = String::new();
@@ -1243,4 +1252,176 @@ fn fine_areas_are_v_carved_on_a_plate() {
     run(&mut s, "plan.toolpaths");
     let op = s.cam_engine.operations.iter().find(|o| o.feature_id == id).unwrap_or_else(|| panic!("{}", s.status));
     assert!(op.toolpath_id.is_some(), "{:?} {}", op.strategy_notes, s.status);
+}
+
+/// The window for `text` in the font built in, its letters 10 mm high.
+fn write(s: &mut AppState, text: &str, what: DrawingUse) {
+    s.open_text(what).unwrap();
+    let d = s.template_dialog.as_mut().unwrap();
+    let w = d.text.as_mut().unwrap();
+    w.letters.text = text.into();
+    w.letters.height = 10.0;
+    d.write_text().unwrap();
+}
+
+/// A text written here is laid on, engraved along its strokes and V-carved.
+#[test]
+fn a_text_is_engraved_on_a_plate() {
+    use crate::cam::OperationKind as K;
+    for (cmd, kind) in [("strat.engrave", K::Engraving), ("strat.vcarve", K::VCarving)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _) = plate(dir.path(), MachineProcess::Milling, None);
+        add_v_cutter(&mut s);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        write(&mut s, "Größe 8\nÄB", DrawingUse::Engrave);
+        let d = s.template_dialog.take().unwrap();
+        assert!(!d.follow_lines && d.name == "Größe 8 ÄB" && d.template.notes.is_empty(), "{:?}", d.template.notes);
+        s.drawing_check(&d).unwrap();
+        let id = s.engrave_drawing(&d.name, &d.template, &d.place, 0.3, d.follow_lines, None).unwrap();
+        run(&mut s, cmd);
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == id).unwrap_or_else(|| panic!("{}", s.status));
+        assert_eq!(op.kind, kind);
+        assert!(op.toolpath_id.is_some(), "{:?} {}", op.strategy_notes, s.status);
+    }
+}
+
+#[test]
+fn a_text_is_wound_round_a_tube() {
+    wound_round_a_tube("text:Ø 8 Äg", "strat.vcarve", crate::cam::OperationKind::WrappedVCarving, false);
+}
+
+/// Letters with and without an inside, as pockets and as parts.
+#[test]
+fn a_text_is_milled_and_cut_out() {
+    for (what, faces) in [(DrawingUse::Pocket, 1), (DrawingUse::Through, 1), (DrawingUse::CutOut, 3)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _) = plate(dir.path(), MachineProcess::Milling, None);
+        write(&mut s, "O8T", what);
+        assert_eq!(s.template_dialog.as_ref().unwrap().template.regions.iter().map(|r| r.holes.len()).sum::<usize>(), 3);
+        apply(&mut s).unwrap_or_else(|e| panic!("{what:?}: {e}"));
+        assert_eq!(s.document.as_ref().unwrap().bodies.len(), faces, "{what:?}");
+    }
+}
+
+/// The width set by hand makes the letters higher, typing keeps their
+/// height; an empty text is said; the next text is written as the last.
+#[test]
+fn a_text_follows_its_window() {
+    use eframe::egui::{self, Event, Key};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = plate(dir.path(), MachineProcess::Milling, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    run(&mut s, "drawing.text");
+    let ctx = egui::Context::default();
+    let frame = |s: &mut AppState, events: Vec<Event>| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
+        let out = ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+            crate::ui::template_window::show(ctx, s, false);
+        });
+        let text = |c: egui::epaint::ClippedShape| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None };
+        out.shapes.into_iter().filter_map(text).collect::<Vec<_>>().join("\n")
+    };
+    for _ in 0..3 {
+        frame(&mut s, vec![]);
+    }
+    // What stood there is marked: typing replaces it.
+    frame(&mut s, vec![Event::Text("Hallo".into())]);
+    let d = s.template_dialog.as_ref().unwrap();
+    assert_eq!((d.text.as_ref().unwrap().letters.text.as_str(), d.name.as_str(), d.template.regions.len()), ("Hallo", "Hallo", 5));
+    let (w, h) = (d.place.width, d.text.as_ref().unwrap().letters.height);
+    s.template_dialog.as_mut().unwrap().place.width = 1.5 * w;
+    let seen = frame(&mut s, vec![]);
+    let d = s.template_dialog.as_ref().unwrap();
+    assert!((d.text.as_ref().unwrap().letters.height - 1.5 * h).abs() < 1e-6 && (d.template.size().x - 1.5 * w).abs() < 1e-6);
+    let area = ctx.memory(|m| m.area_rect(egui::Id::new("engrave_template_window"))).unwrap();
+    assert!(area.width() < 850.0 && area.height() < 700.0, "{area:?}");
+    assert!(seen.contains(t!("lettering.title")) && seen.contains(t!("lettering.font")) && !seen.contains(t!("template.scale")), "{seen}");
+    // A font not chosen yet has a sign no letter stands for.
+    frame(&mut s, vec![Event::Text("\u{4e2d}".into())]);
+    assert!(frame(&mut s, vec![]).contains(t!("lettering.missing", c = "\u{4e2d}").as_str()));
+    for _ in 0..6 {
+        frame(&mut s, vec![Event::Key { key: Key::Backspace, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+    }
+    assert!(s.template_dialog.as_ref().unwrap().template.rings.is_empty());
+    assert!(frame(&mut s, vec![]).contains(t!("lettering.empty")));
+    let setup = crate::app::drawing::TextSetup {
+        letters: crate::cam::lettering::Lettering { text: "neu".into(), height: 4.0, ..Default::default() },
+        family: "gone".into(),
+        style: crate::app::fonts::Style { name: "Bold".into(), file: Some(dir.path().join("gone.ttf")), index: 0 },
+    };
+    s.text_setup = Some(serde_json::from_str(&serde_json::to_string(&setup).unwrap()).unwrap());
+    s.open_text(DrawingUse::Engrave).unwrap();
+    let w = s.template_dialog.as_ref().unwrap().text.as_ref().unwrap();
+    assert_eq!((w.letters.text.as_str(), w.letters.height, w.font.family.as_str()), ("neu", 4.0, "Ubuntu"));
+}
+
+/// The text in the window in a font of single lines.
+fn single_line(s: &mut AppState, family: &str) {
+    let d = s.template_dialog.as_mut().unwrap();
+    let style = crate::app::fonts::Style { name: "Regular".into(), file: None, index: 0 };
+    d.text.as_mut().unwrap().font = crate::app::fonts::load(family, &style).unwrap();
+    d.write_text().unwrap();
+    assert!(d.template.strokes && d.follow_lines && d.template.regions.is_empty());
+}
+
+/// A font of single lines: the tool runs once along every stroke, with any
+/// tool that engraves lines, and nowhere else.
+#[test]
+fn single_line_letters_are_cut_once_along() {
+    use crate::cam::toolpath::MotionType;
+    for text in ["Hi. 8", "I"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, _) = plate(dir.path(), MachineProcess::Milling, None);
+        add_v_cutter(&mut s);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        write(&mut s, text, DrawingUse::Engrave);
+        single_line(&mut s, "Relief SingleLine");
+        let mut d = s.template_dialog.take().unwrap();
+        // Areas it has none.
+        for what in [DrawingUse::Pocket, DrawingUse::Through, DrawingUse::CutOut] {
+            d.what = what;
+            d.depth = 0.3;
+            assert_eq!(s.drawing_check(&d).unwrap_err(), t!("lettering.lines_only"));
+        }
+        d.what = DrawingUse::Engrave;
+        s.drawing_check(&d).unwrap();
+        // (The dot of the i stands above the capitals.)
+        assert!((9.9..12.5).contains(&d.template.size().y), "{}", d.template.size());
+        let id = s.engrave_drawing(&d.name, &d.template, &d.place, 0.3, d.follow_lines, None).unwrap();
+        run(&mut s, "strat.engrave");
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operations.iter().find(|o| o.feature_id == id).unwrap_or_else(|| panic!("{}", s.status));
+        let path = &s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{:?} {}", op.strategy_notes, s.status))];
+        let drawn: Vec<Vec<DVec2>> = d.template.placed_at(&d.place);
+        let floor = path.points.iter().map(|p| p.position.z).fold(f64::INFINITY, f64::min);
+        assert!((part(&s).max.z - floor - 0.3).abs() < 1e-6, "{floor}");
+        // On the lines only, and each of them reached.
+        let near = |p: DVec2, l: &[DVec2]| (0..l.len()).map(|i| {
+            let (a, b) = (l[i], l[(i + 1) % l.len()]);
+            p.distance(a + (b - a) * ((p - a).dot(b - a) / (b - a).length_squared().max(1e-18)).clamp(0.0, 1.0))
+        }).fold(f64::INFINITY, f64::min);
+        let mut cut = 0.0;
+        for w in path.points.windows(2) {
+            if w[1].motion != MotionType::Rapid && w[1].position.z < floor + 1e-6 && w[0].position.z < floor + 1e-6 {
+                let (a, b) = (w[0].position.truncate(), w[1].position.truncate());
+                cut += a.distance(b);
+                assert!(drawn.iter().any(|l| near(b, l) < 0.02), "{b}");
+            }
+        }
+        for l in &drawn {
+            for p in l {
+                assert!(path.points.iter().any(|q| q.position.z < floor + 1e-6 && q.position.truncate().distance(*p) < 0.6), "{text}: {p} not cut");
+            }
+        }
+        // (A ring there and back is twice its line.)
+        let ring = |l: &Vec<DVec2>| (0..l.len()).map(|i| l[i].distance(l[(i + 1) % l.len()])).sum::<f64>();
+        let once: f64 = drawn.iter().map(|l| if crate::cam::line_font::is_line(&l.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()) { 0.5 * ring(l) } else { ring(l) }).sum();
+        assert!(cut > 0.97 * once && cut < 1.6 * once, "{text}: {cut} of {once}");
+    }
+}
+
+#[test]
+fn single_line_letters_are_wound_round_a_tube() {
+    wound_round_a_tube("text:Ø 8 Äg", "strat.engrave", crate::cam::OperationKind::WrappedEngraving, true);
 }

@@ -11,6 +11,7 @@ pub(crate) static FILES: &[(&str, &str)] = &[
     ("collision_next", include_str!("../../assets/icons/ribbon/collision_next.svg")),
     ("delete", include_str!("../../assets/icons/ribbon/delete.svg")),
     ("drawing_place", include_str!("../../assets/icons/ribbon/drawing_place.svg")),
+    ("drawing_text", include_str!("../../assets/icons/ribbon/drawing_text.svg")),
     ("duplicate", include_str!("../../assets/icons/ribbon/duplicate.svg")),
     ("engrave_template", include_str!("../../assets/icons/ribbon/engrave_template.svg")),
     ("export_wcs", include_str!("../../assets/icons/ribbon/export_wcs.svg")),

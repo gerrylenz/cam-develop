@@ -1722,6 +1722,10 @@ short = "Close"
 label = "Lay on a drawing… (put a DXF/SVG on the part and engrave it, mill it as a pocket, cut it through or cut it out)"
 short = "Lay on"
 
+[cmd."drawing.text"]
+label = "Text… (write a text, choose a font, lay it on the part and engrave it, mill it as a pocket, cut it through or cut it out)"
+short = "Text"
+
 [cmd."shape.rect"]
 label = "Rectangle: plate or block from its sizes, without a CAD file"
 short = "Rectangle"
@@ -4096,6 +4100,34 @@ engrave = "Lies on the top as an engraving; then Engrave or auto plan, with area
 pocket = "The areas of the drawing are cut this deep into the part; then plan as any pocket."
 through = "The drawing is cut right through the part. What stands in an opening (the inside of an O) falls out with it. Put in the sacrificial plate for milling."
 cut_out = "The drawing becomes the part, the loaded part is the plate for it. Inner outlines become holes. When milling, tabs on the contour hold the part."
+
+[lettering]
+title = "Lay on a text"
+hint = "Enter a text"
+font = "Font"
+search = "Search for a font"
+searching = "Searching for fonts …"
+no_font = "No font has all characters of this text"
+height = "Letter height"
+height_hint = "Height of the capital letters"
+spacing = "Spacing"
+spacing_hint = "Added between the letters, in percent of the letter height"
+line = "Line spacing"
+left = "left"
+centre = "centred"
+right = "right"
+empty = "Enter a text"
+missing = "This font does not have these characters: {c}"
+only_digits_missing = "This font has digits only. Missing: {c}"
+only_lines = "single-line fonts only"
+only_lines_hint = "Fonts of single lines for engraving: the tool runs once along each stroke."
+lines_only = "A single-line font has no areas — it can only be engraved"
+tag_lines = "single line"
+tag_digits = "digits only"
+own_folder = "Own fonts …"
+own_folder_hint = "Opens the folder for your own fonts: {dir}. Fonts copied there (TTF, OTF, single-line SVG fonts) appear in the list at once, without installing them on the system."
+folder_failed = "Folder for own fonts not opened: {e}"
+font_failed = "Font not readable: {e}"
 
 [template]
 added_wound = "Engraving template {name} wound round the mantle — now clamp the part with “4th axis” under PREPARE, then choose Engrave"

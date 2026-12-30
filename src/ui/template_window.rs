@@ -1,10 +1,13 @@
-//! „Zeichnung auflegen…“: a drawing (DXF, SVG) on the part, seen from above.
+//! „Zeichnung auflegen…“ and „Text…“: a drawing (DXF, SVG) or a text on the
+//! part, seen from above.
 //! It is pushed about with the mouse or placed by numbers, and engraved,
 //! milled as pockets, cut through the part or cut out of it
 //! ([`crate::app::drawing`]).
 
-use crate::app::drawing::{DrawingDialog, DrawingUse};
+use crate::app::drawing::{DrawingDialog, DrawingUse, TextSetup, Written, TEXT_HEIGHT};
+use crate::app::fonts;
 use crate::app::state::AppState;
+use crate::cam::lettering::Align;
 use crate::i18n::units::UnitField;
 use eframe::egui;
 use glam::DVec2;
@@ -33,23 +36,31 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     let aspect = if size.x > 1e-9 { size.y / size.x } else { 1.0 };
     let bad = state.drawing_check(&d).err();
     let before = (d.place, d.what, d.depth);
-    egui::Window::new(t!("template.title"))
+    let mut unread = None;
+    let font = d.text.as_ref().map(|w| w.font.style.clone());
+    let title = if d.text.is_some() { t!("lettering.title") } else { t!("template.title") };
+    egui::Window::new(title)
         .id(egui::Id::new("engrave_template_window"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .show(ctx, |ui| {
-            ui.label(egui::RichText::new(&d.name).strong());
-            ui.label(
-                egui::RichText::new(t!("template.natural", w = format!("{:.1}", size.x), h = format!("{:.1}", size.y), n = d.template.rings.len()))
-                    .small()
-                    .weak(),
-            );
+            if let Some(w) = d.text.as_mut() {
+                unread = ui.add_enabled_ui(!busy, |ui| text_fields(ui, w)).inner.err();
+            } else {
+                ui.label(egui::RichText::new(&d.name).strong());
+                ui.label(
+                    egui::RichText::new(t!("template.natural", w = format!("{:.1}", size.x), h = format!("{:.1}", size.y), n = d.template.rings.len()))
+                        .small()
+                        .weak(),
+                );
+            }
             ui.add_space(4.0);
             ui.add_enabled_ui(!busy, |ui| {
                 ui.horizontal(|ui| {
                     for u in DrawingUse::ALL {
-                        let why = state.drawing_refused(u);
+                        let lines = d.template.strokes && u != DrawingUse::Engrave;
+                        let why = state.drawing_refused(u).or(lines.then(|| t!("lettering.lines_only")));
                         let r = ui.add_enabled(why.is_none(), egui::SelectableLabel::new(d.what == u, u.label()));
                         let r = r.on_hover_text(u.note()).on_disabled_hover_text(why.unwrap_or_default());
                         if r.clicked() {
@@ -87,11 +98,18 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     if before != (d.place, d.what, d.depth) {
         d.error = None;
     }
+    let new_font = d.text.as_ref().map(|w| w.font.style.clone());
+    if let Some(e) = unread.or(d.write_text().err()) {
+        d.error = Some(e);
+    } else if new_font != font {
+        d.error = None;
+    }
     if !open || cancel {
         state.drawing_job = None;
         return None;
     }
     if apply {
+        state.text_setup = d.text.as_ref().map(|w| TextSetup { letters: w.letters.clone(), family: w.font.family.clone(), style: w.font.style.clone() }).or(state.text_setup.take());
         if d.what == DrawingUse::Engrave {
             match state.engrave_drawing(&d.name, &d.template, &d.place, d.depth, d.follow_lines, d.mantle()) {
                 Ok(_) => return None,
@@ -117,22 +135,119 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     None
 }
 
+/// The text itself, its font and how it is set. Err: a font chosen that
+/// cannot be read (the one before stays).
+fn text_fields(ui: &mut egui::Ui, w: &mut Written) -> Result<(), String> {
+    let l = &mut w.letters;
+    let edit = ui.add(egui::TextEdit::multiline(&mut l.text).id(egui::Id::new("lettering_text")).desired_rows(2).desired_width(f32::INFINITY).hint_text(t!("lettering.hint")));
+    let first = egui::Id::new("lettering_first");
+    let now = ui.ctx().cumulative_pass_nr();
+    if ui.data(|m| m.get_temp::<u64>(first)).is_none_or(|seen| now > seen + 1) {
+        // Just opened: typing replaces the text there.
+        edit.request_focus();
+        let mut s = egui::TextEdit::load_state(ui.ctx(), edit.id).unwrap_or_default();
+        s.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(l.text.chars().count()))));
+        s.store(ui.ctx(), edit.id);
+    }
+    ui.data_mut(|m| m.insert_temp(first, now));
+    let mut chosen = Ok(());
+    ui.horizontal(|ui| {
+        ui.label(t!("lettering.font"));
+        let mut family: Option<fonts::Family> = None;
+        egui::ComboBox::from_id_salt("lettering_font")
+            .selected_text(&w.font.family)
+            .width(260.0)
+            .height(420.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show_ui(ui, |ui| {
+                ui.add(egui::TextEdit::singleline(&mut w.search).hint_text(t!("lettering.search")).desired_width(f32::INFINITY));
+                ui.horizontal(|ui| {
+                    let r = ui.button(t!("lettering.own_folder"));
+                    let hint = fonts::own_folder().map(|d| t!("lettering.own_folder_hint", dir = d.display())).unwrap_or_default();
+                    if r.on_hover_text(hint).clicked() {
+                        chosen = fonts::open_own_folder();
+                    }
+                });
+                // Fonts copied there meanwhile appear.
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                ui.checkbox(&mut w.only_lines, t!("lettering.only_lines")).on_hover_text(t!("lettering.only_lines_hint"));
+                let Some(all) = fonts::all() else {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(t!("lettering.searching"));
+                    });
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                    return;
+                };
+                let search = w.search.trim().to_lowercase();
+                let found: Vec<_> = all.iter().filter(|f| f.name.to_lowercase().contains(&search) && (f.lines || !w.only_lines) && f.offered(&l.text).next().is_some()).collect();
+                if found.is_empty() && search.is_empty() {
+                    ui.label(t!("lettering.no_font"));
+                }
+                family = crate::ui::font_names::list(ui, &found, &w.font.family).cloned();
+                if family.is_some() {
+                    ui.memory_mut(|m| m.close_popup());
+                }
+            });
+        if let Some(f) = family {
+            // The same style again where the family has it.
+            let style = f.offered(&l.text).find(|s| s.name == w.font.style.name).or_else(|| f.offered(&l.text).next());
+            chosen = style.map_or(Ok(()), |s| fonts::load(&f.name, s).map(|f| w.font = f));
+        }
+        let all = fonts::all().unwrap_or_default();
+        let styles: Vec<_> = all.iter().find(|f| f.name == w.font.family).map_or(Vec::new(), |f| f.offered(&l.text).collect());
+        let mut style = None;
+        ui.add_enabled_ui(styles.iter().any(|s| **s != w.font.style), |ui| {
+            egui::ComboBox::from_id_salt("lettering_style").selected_text(&w.font.style.name).width(130.0).show_ui(ui, |ui| {
+                for s in &styles {
+                    if ui.selectable_label(**s == w.font.style, &s.name).clicked() {
+                        style = Some(*s);
+                    }
+                }
+            });
+        });
+        if let Some(s) = style {
+            let name = w.font.family.clone();
+            chosen = fonts::load(&name, s).map(|f| w.font = f);
+        }
+    });
+    let l = &mut w.letters;
+    let lines = l.text.lines().count() > 1;
+    ui.horizontal(|ui| {
+        ui.label(t!("lettering.height")).on_hover_text(t!("lettering.height_hint"));
+        ui.add(egui::DragValue::new(&mut l.height).range(TEXT_HEIGHT.0..=TEXT_HEIGHT.1).speed(0.1).max_decimals(2).unit(" mm")).on_hover_text(t!("lettering.height_hint"));
+        ui.label(t!("lettering.spacing")).on_hover_text(t!("lettering.spacing_hint"));
+        ui.add(egui::DragValue::new(&mut l.spacing).range(-50.0..=300.0).speed(0.5).max_decimals(1).suffix(" %")).on_hover_text(t!("lettering.spacing_hint"));
+        ui.add_enabled_ui(lines, |ui| {
+            ui.label(t!("lettering.line"));
+            ui.add(egui::DragValue::new(&mut l.line).range(30.0..=400.0).speed(1.0).max_decimals(0).suffix(" %"));
+            for (a, name) in [(Align::Left, t!("lettering.left")), (Align::Centre, t!("lettering.centre")), (Align::Right, t!("lettering.right"))] {
+                ui.selectable_value(&mut l.align, a, name);
+            }
+        });
+    });
+    chosen
+}
+
 fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64) {
     let natural = d.template.size().x;
     let corner = d.area().0;
     egui::Grid::new("engrave_template_grid").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
         ui.label(t!("template.width"));
         ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut d.place.width).range(0.1..=5000.0).speed(0.5).max_decimals(2).unit(" mm"));
+            ui.add(egui::DragValue::new(&mut d.place.width).range(crate::app::drawing::MIN_WIDTH..=5000.0).speed(0.5).max_decimals(2).unit(" mm"));
             ui.label(egui::RichText::new(t!("template.height", h = format!("{:.1}", d.place.width * aspect))).weak());
         });
         ui.end_row();
-        ui.label(t!("template.scale"));
-        let mut pct = if natural > 1e-9 { d.place.width / natural * 100.0 } else { 100.0 };
-        if ui.add(egui::DragValue::new(&mut pct).range(0.1..=100_000.0).speed(1.0).max_decimals(1).suffix(" %")).changed() {
-            d.place.width = natural * pct / 100.0;
+        // A text is set anew in every size: its letters' height says it.
+        if d.text.is_none() {
+            ui.label(t!("template.scale"));
+            let mut pct = if natural > 1e-9 { d.place.width / natural * 100.0 } else { 100.0 };
+            if ui.add(egui::DragValue::new(&mut pct).range(0.1..=100_000.0).speed(1.0).max_decimals(1).suffix(" %")).changed() {
+                d.place.width = natural * pct / 100.0;
+            }
+            ui.end_row();
         }
-        ui.end_row();
         for (label, v, from) in [(t!("drawing.x"), &mut d.place.center.x, corner.x), (t!("drawing.y"), &mut d.place.center.y, corner.y)] {
             ui.label(label).on_hover_text(t!("drawing.xy_hint"));
             let mut at = *v - from;
@@ -163,7 +278,7 @@ fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64) {
             ui.checkbox(&mut d.wind, t!("drawing.wind")).on_hover_text(t!("drawing.wind_hint"));
             ui.end_row();
         }
-        if d.what == DrawingUse::Engrave {
+        if d.what == DrawingUse::Engrave && !d.template.strokes {
             ui.label(t!("drawing.engrave_what"));
             ui.vertical(|ui| {
                 ui.radio_value(&mut d.follow_lines, true, t!("drawing.engrave_lines")).on_hover_text(t!("drawing.engrave_lines_hint"));

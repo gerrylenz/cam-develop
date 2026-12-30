@@ -621,9 +621,9 @@ fn process_card_ui(ctx: &egui::Context, card: Rect, state: &AppState) -> Option<
 const FLAT_SHAPES: (&str, &[&str]) = ("toolbar.section.shapes_flat", &["shape.rect", "shape.frame", "shape.triangle", "shape.polygon"]);
 const ROUND_SHAPES: (&str, &[&str]) = ("toolbar.section.shapes_round", &["shape.disc", "shape.shaft", "shape.tube"]);
 /// Simple parts from their sizes, and drawings laid on a part.
-const SHAPE_SECTIONS: &[(&str, &[&str])] = &[FLAT_SHAPES, ROUND_SHAPES, ("toolbar.section.drawing", &["drawing.place", "engrave.template"])];
+const SHAPE_SECTIONS: &[(&str, &[&str])] = &[FLAT_SHAPES, ROUND_SHAPES, ("toolbar.section.drawing", &["drawing.place", "engrave.template", "drawing.text"])];
 /// The plasma cutter does not engrave.
-const PLASMA_SHAPE_SECTIONS: &[(&str, &[&str])] = &[FLAT_SHAPES, ROUND_SHAPES, ("toolbar.section.drawing", &["drawing.place"])];
+const PLASMA_SHAPE_SECTIONS: &[(&str, &[&str])] = &[FLAT_SHAPES, ROUND_SHAPES, ("toolbar.section.drawing", &["drawing.place", "drawing.text"])];
 
 /// The ribbon of the machine's process: milling, or the plasma set (only
 /// what plasma cutting needs).

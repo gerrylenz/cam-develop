@@ -1,7 +1,7 @@
 # Herkunft der Dateien in `assets/`
 
 Alle Modelle sind eigene Geometrie und stehen unter derselben Lizenz wie das
-Repository (Apache-2.0).
+Repository (Apache-2.0). Die Schriften in `fonts/` sind fremd, siehe unten.
 
 - `../appdata/fixtures/tisch.step` (seit 2026-12-21 dort) — T-Nuten-Tisch 600 × 900 × 20, erzeugt von
   `scripts/gen_t_slot_table_step.rs`.
@@ -36,3 +36,18 @@ Repository (Apache-2.0).
   Senkbohrungen, eigene Geometrie, erzeugt von `make_vise_jaw_step` in
   `src/cam/machine.rs`). `appdata/manifest.json` listet sie mit Größe und
   SHA-256 — nach jeder Änderung `bash scripts/appdata-manifest.sh`.
+- `fonts/single_line/` (2026-12-30) — Einlinien-Schriften zum Gravieren,
+  unveränderte SVG-Dateien; Urheber und Lizenz stehen auch in jeder Datei:
+  - `ReliefSingleLine.svg` — Relief SingleLine, © The Relief SingleLine
+    Project Authors, <https://github.com/isdat-type/Relief-SingleLine>,
+    SIL Open Font License 1.1 (`OFL.txt`)
+  - `EMS*.svg` — EMS-Schriften von Sheldon B. Michaels, als SVG von Windell
+    H. Oskay, <https://gitlab.com/oskay/svg-fonts>, SIL Open Font License 1.1
+  - `TwinSans.svg` — Twin Sans von Keith Packard, gleiche Quelle, SIL Open
+    Font License 1.1
+  - `Hershey*.svg` — Hershey-Schriften, gleiche Quelle. The Hershey Fonts were
+    originally created by Dr. A. V. Hershey while working at the U. S. National
+    Bureau of Standards. The format of the Font data in this distribution was
+    originally created by James Hurt, Cognition, Inc., 900 Technology Park
+    Drive, Billerica, MA 01821. Frei nutzbar, auch gewerblich, wenn dieser
+    Hinweis dabei bleibt.

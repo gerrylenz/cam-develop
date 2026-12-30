@@ -63,8 +63,7 @@ Vergleichstests am Referenzteil laufen auch unter Windows.
 mit Apple-Chip ab macOS 13.3: entpacken und `cam-develop.app` starten. macOS
 blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
 erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
-Import und Planen sind automatisch geprüft, von Hand auf einem Mac hat sie
-noch niemand erprobt.
+Import und Planen sind automatisch geprüft.
 
 **Anleitung:** [`docs/ANLEITUNG.md`](docs/ANLEITUNG.md) erklärt in einfachen
 Sätzen jede Einstellung im Setup und führt an zwei Beispielen vom ersten
@@ -78,6 +77,8 @@ Start bis zum fertigen NC-Programm.
 - **Zeichnungen auflegen (DXF oder SVG):** als Gravur, Tasche, Durchbruch oder
   ausgeschnittenes Teil. In der 3D-Ansicht verschiebst, vergrößerst und
   streckst du eine aufgelegte Gravur mit der Maus.
+- **Text schreiben:** im Reiter **FORMEN** eintippen, Schriftart wählen und wie
+  eine Zeichnung auflegen.
 - **Um Rohr und Welle wickeln:** Die Zeichnung wird mit der 4. Achse graviert.
   Einmal ganz herum rasten Anfang und Ende aufeinander ein.
 - **Gravieren:** genau den Linien nach und so tief, wie es in der Operation
@@ -88,9 +89,8 @@ Start bis zum fertigen NC-Programm.
 - **Schneller:** Die Prüfung gegen das fertige Teil rechnet auf mehreren
   Kernen.
 
-Die neuen Funktionen aus 0.7, G41/G42 und die 3D-Bahnen sind noch an keiner
-Maschine erprobt: Sieh sie dir in der Simulation an und fahre das Programm
-zuerst in der Luft.
+Sieh dir jedes neue Programm zuerst in der Simulation an und fahre es an der
+Maschine zuerst in der Luft.
 
 **Umstieg von 0.6 oder älter:** Klicke in bestehenden Projekten einmal auf
 **Bahnen**, gespeicherte Bahnen ändern sich nicht von selbst. Prüfe vorher die
@@ -397,6 +397,20 @@ anlegen.
   - der Automatikplan graviert Flächen mit V-Carving, wenn ein Spitzwerkzeug da
     ist, sonst wie eine Gravur
   - SVG: nur gefüllte Flächen; Schrift vorher in Pfade umwandeln
+- **Text auflegen** (FORMEN → **Text**): Du tippst eine oder mehrere Zeilen und
+  wählst eine TrueType- oder OpenType-Schrift des Computers; eine ist
+  eingebaut. Zur Wahl stehen nur Schriften, die alle Zeichen des Textes haben,
+  jeder Name steht in seiner eigenen Schrift da. Schrifthöhe, Buchstaben- und
+  Zeilenabstand und Ausrichtung sind einstellbar. Danach wird der Text wie eine
+  Zeichnung aufgelegt: graviert, mit V-Carving, als Tasche, als Durchbruch,
+  ausgeschnitten oder um eine Welle gewickelt. Buchstaben, die sich
+  überlappen, werden ein Umriss. Fehlende Zeichen nennt das Fenster
+  - **Einlinien-Schriften:** 17 Schriftfamilien zum Gravieren sind eingebaut,
+    alle mit Umlauten. Ihre Buchstaben sind Linien statt Umrisse: Der Fräser
+    fährt jeden Strich einmal ab
+  - **Eigene Schriften:** Die Schriftauswahl öffnet einen Ordner des
+    Programms. TTF, OTF und Einlinien-Schriften als SVG, die du dorthin
+    kopierst, erscheinen sofort, ohne Installation im System
 - **3D-Schruppen:** räumt in Ebenen, adaptiv wie das Räumen, mit zwei
   Kacheln: „3D Feature“ nur über den markierten Features (rundum einen
   Werkzeugradius größer), „3D Teil“ ohne Auswahl das ganze Rohteil um das
@@ -602,8 +616,8 @@ anlegen.
     Steuerung): Programm- und Satznummern, Werkzeugliste, `M1`, vorgewähltes
     Werkzeug, ausblendbare Sätze `/`, `G53` oder `G28`, Endposition, `G187`,
     Späneförderer, Kühlung (`M8`, `M88`, `M83`, `M73`), Bögen mit `R`, Gewinde
-    mit `G95`. Nicht dabei: Messtaster, Werkzeugvermessung, 5 Achsen. Noch
-    nicht an einer Maschine gelaufen.
+    mit `G95`. Nicht dabei: Messtaster, Werkzeugvermessung, 5 Achsen. Ein neues
+    Programm zuerst in der Luft fahren.
   - `heidenhain.js` (iTNC 530, TNC 320/620/640, TNC 7) schreibt Klartext
     (`.h`) statt G-Code: `TOOL CALL`, `L … FMAX`, Kreise als `CC`/`C`,
     Schraubenlinien als `CP IPA`, Bohren als Zyklus 200, Gewindebohren als
@@ -612,8 +626,8 @@ anlegen.
     denn `TOOL CALL` nimmt die Länge immer aus der Werkzeugtabelle. Nur in
     Millimetern und dreiachsig; Drehachse, 4-Achs-simultan und
     Ausgleichsfutter werden abgelehnt. Einstellungen: Hinweise,
-    Werkzeugliste, `M1`, `TOOL DEF`, Bahntoleranz mit Zyklus 32. Noch nicht
-    an einer Maschine gelaufen.
+    Werkzeugliste, `M1`, `TOOL DEF`, Bahntoleranz mit Zyklus 32. Ein neues
+    Programm zuerst in der Luft fahren.
   - Ein Skript kann eigene Einstellungen nennen (`properties`, gelesen mit
     `property(id)`); sie stehen dort und bleiben im Maschinenprofil.
   - `uccnc.js` schreibt `G4 P` in Millisekunden (Voreinstellung von UCCNC),
@@ -729,8 +743,7 @@ anlegen.
     mit `G38.2` an und fährt alle Höhen selbst. Dafür braucht es LinuxCNC ab
     2.10 (Entwicklungsversion) und `plasmac.probe-out` an
     `motion.probe-input`. Für LinuxCNC 2.9 lässt sich unter Setup → Plasma ein
-    Programm ohne Z wählen. Beide sind noch nicht an einer Maschine erprobt:
-    den ersten Lauf ohne Lichtbogen fahren.
+    Programm ohne Z wählen. Den ersten Lauf ohne Lichtbogen fahren.
 
 ### Projekt und Bedienung
 
@@ -1052,6 +1065,7 @@ Apache-2.0 (siehe [`assets/SOURCES.md`](assets/SOURCES.md)).
 | [Open CASCADE Technology](https://dev.opencascade.org/) 8.0.2 (über `opencascade` und `opencascade-sys` aus dem Fork [gerrylenz/opencascade-rs](https://github.com/gerrylenz/opencascade-rs/tree/occt-8), Branch `occt-8`) | LGPL-2.1 mit OCCT-Ausnahme | wird **statisch** gelinkt, siehe unten |
 | [`clipper2-rust`](https://github.com/larsbrubaker/clipper2-rust) (Rust-Port von [Clipper2](https://github.com/PolyClipping/Clipper2)) | BSL-1.0 | Polygon-Offsets |
 | egui-Standardschriften (`epaint_default_fonts`) | OFL-1.1, Ubuntu Font Licence | in die Binary eingebettet |
+| Einlinien-Schriften zum Gravieren: Relief SingleLine, EMS, Twin Sans, Hershey (in `assets/fonts/single_line/`) | OFL-1.1, Hershey-Lizenz | in die Binary eingebettet; Urheber und Quellen in [`assets/SOURCES.md`](assets/SOURCES.md) |
 | Werkzeuge und Farbpalette zum Zeichnen der Icons (in `third_party/`) | MIT oder Apache-2.0 | Lizenztexte im Ordner; die Icons selbst sind eigene Arbeit |
 | [`boa_engine`](https://github.com/boa-dev/boa) (JavaScript-Engine der Postprozessoren) | MIT oder Unlicense | in die Binary gelinkt |
 | Mozilla-Stammzertifikate ([`webpki-roots`](https://github.com/rustls/webpki-roots), für die Update-Suche) | CDLA-Permissive-2.0 | in die Binary eingebettet |

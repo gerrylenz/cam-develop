@@ -38,8 +38,8 @@ ureq = "3"
 sha2 = "0.10"
 # Post processors as JavaScript (data folder `posts`; MIT OR Unlicense).
 boa_engine = "0.21"
-# Glyph outlines for the generator scripts (already in the tree via egui).
-ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+# Glyph outlines and kerning for lettering (already in the tree via egui).
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout"] }
 
 [patch.crates-io]
 # Fork of bschwind/opencascade-rs that builds against OCCT 8 (and 7.8).

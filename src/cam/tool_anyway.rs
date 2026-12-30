@@ -188,7 +188,7 @@ fn laid_on_zone(job: &ToolpathJobSpec, mut g: crate::cam::feature::WrapGeom, dep
             .rings
             .iter()
             .filter(|x| r > 1e-9 && !x.is_empty())
-            .map(|x| x.iter().chain([&x[0]]).map(|p| (p.0, p.1 * outer)).collect())
+            .map(|x| crate::cam::line_font::along(x).into_iter().map(|p| (p.0, p.1 * outer)).collect())
             .collect();
         let band = crate::cam::toolpath_gen::adaptive::sweep(&lines, r);
         g.rings = band.into_iter().map(|x| x.into_iter().map(|p| (p.0, p.1 / outer)).collect()).collect();

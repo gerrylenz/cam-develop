@@ -224,6 +224,8 @@ pub struct AppState {
     /// „Gravurvorlage laden…“: the drawing read, waiting for its size and
     /// depth in its window.
     pub template_dialog: Option<crate::app::drawing::DrawingDialog>,
+    /// How the last text was written.
+    pub text_setup: Option<crate::app::drawing::TextSetup>,
     /// Where the drawings laid on end at the part's edge, for the view.
     pub laid_on_lines: crate::cam::session::LaidOnLines,
     /// The STEP file of that window being written.
@@ -372,6 +374,7 @@ impl AppState {
             tool_question: None,
             question: None,
             template_dialog: None,
+            text_setup: None,
             laid_on_lines: Default::default(),
             drawing_job: None,
             op_dialog: None,
@@ -936,6 +939,11 @@ impl AppState {
         let same = self.document.as_ref().is_some_and(|d| d.source_path == document.source_path);
         let kept = if same { self.body_role_records() } else { Vec::new() };
         let wound = if same { self.wound_templates() } else { None };
+        // Another part: its zero is to be placed anew. (The same one laid
+        // another way keeps it.)
+        if pose.is_none() && self.pending_restock.is_none() {
+            self.cam.zero_placed = false;
+        }
         self.replace_model(document, scene);
         self.take_import_roles(&kept);
         self.model_pose = pose.unwrap_or(glam::DMat4::IDENTITY);
@@ -1086,6 +1094,8 @@ impl AppState {
     /// goes to the free end of the new stock, on the axis; on the table a zero
     /// on a corner, face centre or the middle of the old stock goes to the
     /// same place of the new one. Every other zero stays with the part.
+    /// A zero nobody has placed yet lies in Z on top of the stock, where it is
+    /// touched off (under the plasma the torch finds the sheet by itself).
     /// Returns the status addition.
     pub fn after_stock_change(&mut self, old: Option<crate::geometry::bounding_box::Aabb>) -> Option<String> {
         let mut out: Vec<String> = self.zeros_follow_stock(old).into_iter().collect();
@@ -1113,7 +1123,13 @@ impl AppState {
             let o = crate::geometry::bounding_box::Aabb { min: o.min + moved, max: o.max + moved };
             self.removed_stock = Some((o, self.cam_engine.workpiece_xy));
         }
+        let own = self.cam.wcs_origin;
+        let unplaced = !self.cam.zero_placed && self.cam.rotary_mount.is_none() && !self.cam.is_plasma() && self.clampings.is_empty();
         let to: Box<dyn Fn(glam::DVec3) -> Option<glam::DVec3>> = match self.cam.rotary_mount {
+            None if unplaced && new.is_some() => {
+                let top = new.map_or(0.0, |b| b.max.z);
+                Box::new(move |p| (p.distance(own) < NEAR).then(|| p.truncate().extend(top)))
+            }
             Some(m) => {
                 let free = move |b: crate::geometry::bounding_box::Aabb| b.min.dot(m.axis).max(b.max.dot(m.axis));
                 let target = free(new.or_else(|| part(self))?);

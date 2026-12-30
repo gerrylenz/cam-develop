@@ -21,6 +21,7 @@ pub struct Place {
     fixtures: Vec<(SceneObject, Option<RenderMeshData>)>,
     table: bool,
     wcs_origin: DVec3,
+    zero_placed: bool,
     /// The safe plane stands above the stock; with the distance it had.
     clearance: (f64, f64),
 }
@@ -52,6 +53,7 @@ impl CamSession {
                 .collect(),
             table: self.table_present(scene),
             wcs_origin: self.wcs_origin,
+            zero_placed: self.zero_placed,
             clearance: (self.clearance_z, self.clearance_offset),
         }
     }
@@ -107,6 +109,7 @@ impl CamSession {
         }
         self.stock_aabb_fallback_reason = p.stock_reason.clone();
         self.wcs_origin = p.wcs_origin;
+        self.zero_placed = p.zero_placed;
         for (object, mesh) in &p.fixtures {
             let mut o = object.clone();
             o.id = Self::alloc_scene_id(scene);

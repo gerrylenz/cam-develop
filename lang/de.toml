@@ -1722,6 +1722,10 @@ short = "Schließen"
 label = "Zeichnung auflegen… (DXF/SVG auf das Teil legen und gravieren, als Tasche fräsen, durchschneiden oder ausschneiden)"
 short = "Auflegen"
 
+[cmd."drawing.text"]
+label = "Text… (Text schreiben, Schriftart wählen, auf das Teil legen und gravieren, als Tasche fräsen, durchschneiden oder ausschneiden)"
+short = "Text"
+
 [cmd."shape.rect"]
 label = "Rechteck: Platte oder Block aus Maßen, ohne CAD-Datei"
 short = "Rechteck"
@@ -4096,6 +4100,34 @@ engrave = "Liegt als Gravur auf der Oberseite; danach Gravieren oder Auto-Plan, 
 pocket = "Die Flächen der Zeichnung werden so tief ins Teil geschnitten; danach planen wie jede Tasche."
 through = "Die Zeichnung wird ganz durch das Teil geschnitten. Was in einer Öffnung steht (das Innere eines O), fällt mit heraus. Zum Fräsen die Opferplatte einlegen."
 cut_out = "Die Zeichnung wird das Teil, das geladene Teil ist die Platte dafür. Innenkonturen werden Löcher. Beim Fräsen halten Haltestege an der Kontur das Teil fest."
+
+[lettering]
+title = "Text auflegen"
+hint = "Text eingeben"
+font = "Schriftart"
+search = "Schriftart suchen"
+searching = "Schriftarten werden gesucht …"
+no_font = "Keine Schriftart hat alle Zeichen dieses Textes"
+height = "Schrifthöhe"
+height_hint = "Höhe der Großbuchstaben"
+spacing = "Abstand"
+spacing_hint = "Zusätzlicher Abstand zwischen den Buchstaben, in Prozent der Schrifthöhe"
+line = "Zeilenabstand"
+left = "links"
+centre = "mittig"
+right = "rechts"
+empty = "Gib einen Text ein"
+missing = "Diese Schriftart hat diese Zeichen nicht: {c}"
+only_digits_missing = "Diese Schriftart hat nur Zahlen. Es fehlt: {c}"
+only_lines = "nur Einlinien-Schriften"
+only_lines_hint = "Schriften aus einzelnen Linien zum Gravieren: Der Fräser fährt jeden Strich einmal ab."
+lines_only = "Eine Einlinien-Schrift hat keine Flächen — sie lässt sich nur gravieren"
+tag_lines = "Einlinie"
+tag_digits = "nur Zahlen"
+own_folder = "Eigene Schriften …"
+own_folder_hint = "Öffnet den Ordner für eigene Schriften: {dir}. Hineinkopierte Schriften (TTF, OTF, SVG-Einlinien-Schriften) erscheinen gleich in der Liste, ohne sie im System zu installieren."
+folder_failed = "Ordner für eigene Schriften nicht geöffnet: {e}"
+font_failed = "Schriftart nicht lesbar: {e}"
 
 [template]
 added_wound = "Gravurvorlage {name} um den Mantel gewickelt — jetzt unter VORBEREITEN mit „4. Achse“ spannen, dann Gravieren wählen"

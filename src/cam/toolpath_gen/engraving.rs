@@ -392,12 +392,8 @@ pub(crate) fn engraving(job: &ToolpathJobSpec, b: &mut PathBuilder) -> Result<()
     let mut chains: Vec<Vec<P>> = Vec::new();
     if job.feature.follow_lines {
         // Just the lines drawn, once round each.
-        for mut ring in rings {
-            if ring.len() >= 2 {
-                ring.push(ring[0]);
-                chains.push(ring);
-            }
-        }
+        // (Single lines once along.)
+        chains.extend(rings.iter().filter(|r| r.len() >= 2).map(|r| crate::cam::line_font::along(r)));
         return cut_chains(job, b, on_the_part(job, b, chains)?, plan.depth);
     }
     for ch in characters(&rings) {
@@ -602,12 +598,19 @@ fn cut_chains(job: &ToolpathJobSpec, b: &mut PathBuilder, mut chains: Vec<Vec<P>
         }
         let sd_chain = sd.min(0.25 * reach * 0.95);
         let mut z = z_top;
+        let mut end = p0;
         loop {
             let z_from = z;
             z = next_layer(z, sd_chain, z_final);
             ramp_along(b, c, z_from, z, slope);
             for p in c.iter().skip(1) {
                 b.feed_local(DVec3::new(p.0, p.1, z));
+            }
+            // An open line of a drawing is done at its end, without the way
+            // back over it.
+            if job.feature.follow_lines && c.first() != c.last() && (z - z_final).abs() < 1e-9 {
+                end = *c.last().unwrap();
+                break;
             }
             // Round a line of the drawing the tool is back where it began.
             for p in c.iter().rev().skip(1).filter(|_| !(job.feature.follow_lines && c.first() == c.last())) {
@@ -617,7 +620,7 @@ fn cut_chains(job: &ToolpathJobSpec, b: &mut PathBuilder, mut chains: Vec<Vec<P>
                 break;
             }
         }
-        b.rapid_local(DVec3::new(p0.0, p0.1, retract));
+        b.rapid_local(DVec3::new(end.0, end.1, retract));
     }
     Ok(())
 }

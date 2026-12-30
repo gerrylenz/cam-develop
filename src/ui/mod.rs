@@ -19,6 +19,7 @@ pub mod shell;
 pub mod shortcuts;
 pub mod status_bar;
 pub mod stock_dialog;
+pub mod font_names;
 pub mod template_window;
 pub mod surface_window;
 pub mod svg_icons;

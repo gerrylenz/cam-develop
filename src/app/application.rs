@@ -204,6 +204,9 @@ impl CamApplication {
             if let Some(v) = eframe::get_value(storage, "ui.stock_spec") {
                 state.stock_spec = v;
             }
+            if let Some(v) = eframe::get_value(storage, "ui.text_setup") {
+                state.text_setup = v;
+            }
             if let Some(v) = eframe::get_value(storage, "ui.shape_spec") {
                 state.shapes.spec = v;
             }
@@ -1916,6 +1919,7 @@ impl eframe::App for CamApplication {
             return;
         }
         eframe::set_value(storage, "ui.card_offsets", &self.state.card_offsets);
+        eframe::set_value(storage, "ui.text_setup", &self.state.text_setup);
         eframe::set_value(storage, "ui.ribbon_unpinned", &self.state.ribbon_unpinned);
         eframe::set_value(storage, "ui.ribbon_order", &self.state.ribbon_order);
         eframe::set_value(storage, "ui.browser_width", &self.state.browser_width);

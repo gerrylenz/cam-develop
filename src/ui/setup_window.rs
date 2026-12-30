@@ -1970,7 +1970,10 @@ fn wcs_origin(ui: &mut egui::Ui, state: &mut AppState) {
             ui.end_row();
         }
         if o != state.cam.wcs_origin {
-            state.undoable_joined(t!("setup.wcs_origin"), "wcs", |s| s.cam.wcs_origin = o);
+            state.undoable_joined(t!("setup.wcs_origin"), "wcs", |s| {
+                s.cam.wcs_origin = o;
+                s.cam.zero_placed = true;
+            });
         }
         if done {
             state.history.end_joined();

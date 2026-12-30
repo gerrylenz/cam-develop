@@ -24,6 +24,8 @@ use crate::scene::object_id::{BodyId, FaceId, FeatureId};
 
 /// Chord error of arcs and curves in the outlines [mm].
 const CHORD_MM: f64 = 0.01;
+/// A drawing not wider than this has no width [mm].
+pub const NO_WIDTH: f64 = 1e-3;
 /// Prefix of the stable key of a template feature (kept by recognition).
 pub const KEY_PREFIX: &str = "template.";
 /// SVG user unit (CSS px, 96 per inch) in mm.
@@ -37,6 +39,9 @@ pub struct Template {
     /// The same outlines with their arcs and curves, holes at their outlines.
     pub regions: Vec<Region>,
     pub notes: Vec<String>,
+    /// Single lines, no areas: a ring that runs there and back is an open
+    /// line ([`crate::cam::line_font::along`]). Only to be engraved.
+    pub strokes: bool,
 }
 
 /// Where a drawing lies: mirrored first (left to right), then turned about
@@ -73,7 +78,8 @@ impl Template {
     /// The map `p ↦ m·p + t` that lays the drawing as `at` says.
     fn map(&self, at: &Placement) -> Option<(DMat2, DVec2)> {
         let (lo, hi) = self.extent()?;
-        let s = at.width / (hi.x - lo.x).max(1e-9);
+        // (A single upright line has no width to go by.)
+        let s = if hi.x - lo.x > NO_WIDTH { at.width / (hi.x - lo.x) } else { 1.0 };
         let m = DMat2::from_angle(at.angle_deg.to_radians()) * DMat2::from_diagonal(DVec2::new(if at.mirror { -s } else { s }, s));
         Some((m, at.center - m * ((lo + hi) * 0.5)))
     }
@@ -127,7 +133,7 @@ pub fn from_dxf(d: &crate::cad::dxf::DxfDrawing) -> Result<Template, String> {
             rings.push(contour_points(h));
         }
     }
-    let mut t = Template { rings: orient(rings), regions: d.regions.clone(), notes: Vec::new() };
+    let mut t = Template { rings: orient(rings), regions: d.regions.clone(), notes: Vec::new(), strokes: false };
     if d.open_chains > 0 {
         t.notes.push(t!("template.open_lines", n = d.open_chains));
     }
@@ -163,12 +169,12 @@ fn arc_steps(r: f64, sweep: f64) -> usize {
 pub fn parse_svg(text: &str) -> Result<Template, String> {
     use resvg::usvg;
     let tree = usvg::Tree::from_str(text, &usvg::Options::default()).map_err(|e| t!("template.svg_failed", e = e))?;
-    let mut rings: Vec<Vec<DVec2>> = Vec::new();
-    let mut contours: Vec<Contour> = Vec::new();
+    let mut pen = Pen::default();
     let mut strokes = 0usize;
-    collect_svg(tree.root(), &mut rings, &mut contours, &mut strokes);
+    collect_svg(tree.root(), &mut pen, &mut strokes);
+    let Pen { rings, mut contours, .. } = pen;
     contours.retain(|c| c.area() > 1e-9);
-    let mut t = Template { rings: orient(rings), regions: crate::cad::dxf::nest(contours), notes: Vec::new() };
+    let mut t = Template { rings: orient(rings), regions: crate::cad::dxf::nest(contours), notes: Vec::new(), strokes: false };
     if text.contains("<text") {
         t.notes.push(t!("template.svg_text").into());
     }
@@ -241,15 +247,105 @@ fn contour_of(segs: Vec<Seg>) -> Contour {
     Contour::new(out)
 }
 
-fn collect_svg(g: &resvg::usvg::Group, rings: &mut Vec<Vec<DVec2>>, contours: &mut Vec<Contour>, strokes: &mut usize) {
+/// Draws closed outlines in mm: as polygons, and with their arcs and curves.
+#[derive(Default)]
+pub(super) struct Pen {
+    pub rings: Vec<Vec<DVec2>>,
+    pub contours: Vec<Contour>,
+    /// Lines ended by [`Self::stroke`].
+    pub lines: Vec<Vec<DVec2>>,
+    cur: Vec<DVec2>,
+    segs: Vec<Seg>,
+    last: DVec2,
+}
+
+impl Pen {
+    pub fn move_to(&mut self, p: DVec2) {
+        self.close();
+        self.cur.push(p);
+        self.last = p;
+    }
+
+    pub fn line_to(&mut self, p: DVec2) {
+        if self.last.distance(p) > 1e-6 {
+            self.segs.push(Seg::Line(self.last, p));
+        }
+        self.cur.push(p);
+        self.last = p;
+    }
+
+    pub fn quad_to(&mut self, c: DVec2, b: DVec2) {
+        let a = self.last;
+        self.curve(a.distance(c) + c.distance(b), b, |t| a * (1.0 - t) * (1.0 - t) + c * 2.0 * t * (1.0 - t) + b * t * t);
+    }
+
+    pub fn cubic_to(&mut self, c1: DVec2, c2: DVec2, b: DVec2) {
+        let a = self.last;
+        self.curve(a.distance(c1) + c1.distance(c2) + c2.distance(b), b, |t| {
+            let u = 1.0 - t;
+            a * u * u * u + c1 * 3.0 * u * u * t + c2 * 3.0 * u * t * t + b * t * t * t
+        });
+    }
+
+    /// The curve `at` (0 to 1) ending in `end`, its control polygon `len` long.
+    fn curve(&mut self, len: f64, end: DVec2, at: impl Fn(f64) -> DVec2) {
+        let n = curve_steps(len);
+        self.cur.extend((1..=n).map(|i| at(i as f64 / n as f64)));
+        if len > 1e-6 {
+            let n = piece_steps(len);
+            let p: Vec<DVec2> = (0..=n).map(|i| at(i as f64 / n as f64)).collect();
+            self.segs.push(piece(&p));
+        }
+        self.last = end;
+    }
+
+    /// Ends the line drawn, open as it is.
+    pub fn stroke(&mut self) {
+        self.segs.clear();
+        let mut l = std::mem::take(&mut self.cur);
+        l.dedup_by(|a, b| a.distance(*b) < 1e-9);
+        match l.len() {
+            0 => {}
+            1 => self.lines.push(vec![l[0], l[0]]),
+            _ => self.lines.push(l),
+        }
+    }
+
+    /// A line to where the one drawn began.
+    pub fn back_to_start(&mut self) {
+        if let Some(p) = self.cur.first().copied() {
+            self.line_to(p);
+        }
+    }
+
+    /// Ends the outline; one left open is closed by a line.
+    pub fn close(&mut self) {
+        let mut segs = std::mem::take(&mut self.segs);
+        let mut cur = std::mem::take(&mut self.cur);
+        if let (Some(a), Some(b)) = (segs.first().map(Seg::start), segs.last().map(Seg::end)) {
+            if a.distance(b) > 1e-6 {
+                segs.push(Seg::Line(b, a));
+            }
+        }
+        if cur.len() >= 2 && cur[0].distance(*cur.last().unwrap()) < 1e-6 {
+            cur.pop();
+        }
+        if cur.len() >= 3 {
+            self.contours.push(contour_of(segs));
+            self.rings.push(cur);
+        }
+    }
+}
+
+fn collect_svg(g: &resvg::usvg::Group, pen: &mut Pen, strokes: &mut usize) {
     use resvg::tiny_skia::{PathSegment, Point};
     use resvg::usvg::Node;
     for node in g.children() {
         match node {
-            Node::Group(g) => collect_svg(g, rings, contours, strokes),
+            Node::Group(g) => collect_svg(g, pen, strokes),
             Node::Path(p) if p.is_visible() => {
                 // Lines only (no fill, or none closing an area): skipped.
-                let before = rings.len();
+                let before = pen.rings.len();
                 if p.fill().is_none() {
                     *strokes += 1;
                     continue;
@@ -261,79 +357,18 @@ fn collect_svg(g: &resvg::usvg::Group, rings: &mut Vec<Vec<DVec2>>, contours: &m
                     // Px → mm, y up.
                     DVec2::new(q.x as f64 * SVG_PX_MM, -(q.y as f64) * SVG_PX_MM)
                 };
-                let mut cur: Vec<DVec2> = Vec::new();
-                let mut last = Point::zero();
-                let mut segs: Vec<Seg> = Vec::new();
-                let mut close = |cur: &mut Vec<DVec2>, segs: &mut Vec<Seg>, rings: &mut Vec<Vec<DVec2>>| {
-                    let mut segs = std::mem::take(segs);
-                    if let (Some(a), Some(b)) = (segs.first().map(Seg::start), segs.last().map(Seg::end)) {
-                        if a.distance(b) > 1e-6 {
-                            segs.push(Seg::Line(b, a));
-                        }
-                    }
-                    if cur.len() >= 2 && cur[0].distance(*cur.last().unwrap()) < 1e-6 {
-                        cur.pop();
-                    }
-                    if cur.len() >= 3 {
-                        contours.push(contour_of(segs));
-                        rings.push(std::mem::take(cur));
-                    }
-                    cur.clear();
-                };
                 for seg in p.data().segments() {
                     match seg {
-                        PathSegment::MoveTo(q) => {
-                            close(&mut cur, &mut segs, rings);
-                            cur.push(map(q));
-                            last = q;
-                        }
-                        PathSegment::LineTo(q) => {
-                            if map(last).distance(map(q)) > 1e-6 {
-                                segs.push(Seg::Line(map(last), map(q)));
-                            }
-                            cur.push(map(q));
-                            last = q;
-                        }
-                        PathSegment::QuadTo(c, q) => {
-                            let (a, c, b) = (map(last), map(c), map(q));
-                            let n = curve_steps(a.distance(c) + c.distance(b));
-                            for i in 1..=n {
-                                let t = i as f64 / n as f64;
-                                cur.push(a * (1.0 - t) * (1.0 - t) + c * 2.0 * t * (1.0 - t) + b * t * t);
-                            }
-                            let n = piece_steps(a.distance(c) + c.distance(b));
-                            let p: Vec<DVec2> = (0..=n).map(|i| i as f64 / n as f64).map(|t| a * (1.0 - t) * (1.0 - t) + c * 2.0 * t * (1.0 - t) + b * t * t).collect();
-                            if a.distance(c) + c.distance(b) > 1e-6 {
-                                segs.push(piece(&p));
-                            }
-                            last = q;
-                        }
-                        PathSegment::CubicTo(c1, c2, q) => {
-                            let (a, c1, c2, b) = (map(last), map(c1), map(c2), map(q));
-                            let n = curve_steps(a.distance(c1) + c1.distance(c2) + c2.distance(b));
-                            for i in 1..=n {
-                                let t = i as f64 / n as f64;
-                                let u = 1.0 - t;
-                                cur.push(a * u * u * u + c1 * 3.0 * u * u * t + c2 * 3.0 * u * t * t + b * t * t * t);
-                            }
-                            let long = a.distance(c1) + c1.distance(c2) + c2.distance(b);
-                            let n = piece_steps(long);
-                            let p: Vec<DVec2> = (0..=n)
-                                .map(|i| i as f64 / n as f64)
-                                .map(|t| (t, 1.0 - t))
-                                .map(|(t, u)| a * u * u * u + c1 * 3.0 * u * u * t + c2 * 3.0 * u * t * t + b * t * t * t)
-                                .collect();
-                            if long > 1e-6 {
-                                segs.push(piece(&p));
-                            }
-                            last = q;
-                        }
-                        PathSegment::Close => close(&mut cur, &mut segs, rings),
+                        PathSegment::MoveTo(q) => pen.move_to(map(q)),
+                        PathSegment::LineTo(q) => pen.line_to(map(q)),
+                        PathSegment::QuadTo(c, q) => pen.quad_to(map(c), map(q)),
+                        PathSegment::CubicTo(c1, c2, q) => pen.cubic_to(map(c1), map(c2), map(q)),
+                        PathSegment::Close => pen.close(),
                     }
                 }
                 // An unclosed subpath of a filled path is filled closed.
-                close(&mut cur, &mut segs, rings);
-                if rings.len() == before && p.stroke().is_some() {
+                pen.close();
+                if pen.rings.len() == before && p.stroke().is_some() {
                     *strokes += 1;
                 }
             }
@@ -355,7 +390,7 @@ fn curve_steps(len: f64) -> usize {
 
 /// Even–odd nesting: a ring inside an even number of others is a region
 /// (counter-clockwise), inside an odd number a hole (clockwise).
-fn orient(rings: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
+pub(super) fn orient(rings: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
     let rings: Vec<Vec<DVec2>> = rings.into_iter().filter(|r| r.len() >= 3 && polygon::signed_area(r).abs() > 1e-9).collect();
     let depth: Vec<usize> = rings
         .iter()
@@ -384,10 +419,18 @@ fn orient(rings: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
         .collect()
 }
 
+/// Stands for the width of single lines, where one is asked for [mm].
+const LINE_WIDTH: f64 = 0.1;
+
 /// Twice the largest distance of a centre-line point to its character's
 /// outline (`size`: of all).
 fn widest_stroke(rings: &[Vec<DVec2>], size: DVec2) -> f64 {
     let local: Vec<Vec<(f64, f64)>> = rings.iter().map(|r| r.iter().map(|p| (p.x, p.y)).collect()).collect();
+    // Lines there and back have no area (and no stroke width).
+    let local: Vec<_> = local.into_iter().filter(|r| !crate::cam::line_font::is_line(r)).collect();
+    if local.is_empty() {
+        return LINE_WIDTH;
+    }
     let width = crate::cam::toolpath_gen::engraving::characters(&local)
         .iter()
         .flat_map(|ch| crate::cam::toolpath_gen::engraving::axis_distances(ch))
@@ -532,7 +575,8 @@ fn wound_rings(id: FeatureId, body: BodyId, name: &str, key: &str, rings: Vec<Ve
     );
     f.kind = FeatureKind::Wrapped;
     f.face_ids.clear();
-    f.dimensions = FeatureDimensions { primary: size.x, secondary: size.y * m.radius, depth };
+    // (A single line along or round the bar has only one of them.)
+    f.dimensions = FeatureDimensions { primary: size.x.max(NO_WIDTH), secondary: (size.y * m.radius).max(NO_WIDTH), depth };
     f.stable_key = key.to_string();
     f.wrap = Some(WrapGeom {
         axis_point: m.start,

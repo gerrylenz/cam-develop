@@ -383,7 +383,14 @@ type P = (f64, f64);
 fn letters(rings: Vec<Vec<P>>, full_round: bool, r: f64, endless: bool) -> Vec<Vec<Vec<P>>> {
     use crate::cam::toolpath_gen::engraving::{characters, on_a_short_way};
     let flat: Vec<Vec<P>> = rings.iter().map(|g| g.iter().map(|p| (p.0, p.1 * r)).collect()).collect();
-    let chars = if full_round { Vec::new() } else { characters(&flat) };
+    let chars = if full_round {
+        Vec::new()
+    } else if flat.iter().any(|g| crate::cam::line_font::is_line(g)) {
+        // Single lines have no areas: each for itself.
+        flat.into_iter().map(|g| vec![g]).collect()
+    } else {
+        characters(&flat)
+    };
     if chars.len() < 2 {
         return vec![rings];
     }
@@ -932,7 +939,7 @@ pub fn wrap_line_toolpath(
             let plan = rho.max(geom.floor_radius);
             let outline = layer_outline(&rings, geom.full_round, plan, lap, Some(start));
             let mut chains: Vec<Vec<P>> = if follow {
-                outline.iter().filter(|r| r.len() >= 2).map(|r| r.iter().copied().chain([r[0]]).collect()).collect()
+                outline.iter().filter(|r| r.len() >= 2).map(|r| crate::cam::line_font::along(r)).collect()
             } else {
                 characters(&outline).iter().flat_map(|ch| plain_centre_lines(ch, line, mean_width(ch))).collect()
             };

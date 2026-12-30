@@ -15,6 +15,8 @@ pub mod surface_level;
 pub mod chuck_model;
 pub mod engraving_tool;
 pub mod engrave_template;
+pub mod lettering;
+pub mod line_font;
 pub mod collision;
 pub mod collision_diagnostic;
 pub mod cut_frame;
